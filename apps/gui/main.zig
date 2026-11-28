@@ -3629,6 +3629,10 @@ fn frame() !dvui.App.Result {
         sample_round_rect = false;
         loadRoundRectSample();
     }
+    if (sample_ellipses) {
+        sample_ellipses = false;
+        loadEllipsesSample();
+    }
     if (sample_circles) {
         sample_circles = false;
         loadCirclesSample();
@@ -3704,6 +3708,8 @@ fn frame() !dvui.App.Result {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
                 sample_round_rect = true;
+            } else if (std.mem.eql(u8, which, "ellipses")) {
+                sample_ellipses = true;
             } else if (std.mem.eql(u8, which, "circles")) {
                 sample_circles = true;
             } else if (std.mem.eql(u8, which, "arcs")) {
@@ -9580,6 +9586,7 @@ var sample_round_rect = false;
 /// Properties shows its radius, start and end.
 var sample_arcs = false;
 var sample_circles = false;
+var sample_ellipses = false;
 var sample_texts = false;
 /// GRAVEN_SAMPLE=connections: the sketch panel sample with a second
 /// connection, its end free, a dot at its end.
@@ -22244,6 +22251,20 @@ fn loadCirclesSample() void {
     if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
 }
 
+/// Ellipses as library objects: one turned 20° (chosen), and an
+/// elliptical arc beside it.
+fn loadEllipsesSample() void {
+    newSketchInOwnSpace();
+    followHome();
+    if (sketch_edit == null) return;
+    const a = skEdit(.{ .ellipse = .{ .c = .{ .x = -25, .y = 0 }, .major = .{ .x = -8, .y = 0 }, .b = 9 } }) orelse return;
+    const it = skItem() orelse return;
+    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
+    if ((it.sketch.groups.get(oa) catch return).paramNamed("angle")) |p| _ = skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(20) } });
+    _ = skEdit(.{ .ellipse = .{ .c = .{ .x = 25, .y = 0 }, .major = .{ .x = 40, .y = 0 }, .b = 8, .ends = .{ -0.3, 3.6 } } });
+    if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
+}
+
 fn loadTessellationSample() void {
     newSketchInOwnSpace();
     followHome();
@@ -31860,12 +31881,12 @@ fn viewPlace(space: usize, view: usize) ?SkPlace {
     return p;
 }
 
-const SkTool = enum { none, point, segment, polyline, arc_centre, arc_3pt, arc_tangent, circle, circle_2pt, circle_3pt, circle_tangent, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners };
+const SkTool = enum { none, point, segment, polyline, arc_centre, arc_3pt, arc_tangent, ellipse_arc, circle, circle_2pt, circle_3pt, circle_tangent, ellipse_centre, ellipse_axis, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners };
 
 /// The geometry buttons, in order, and each one's sub-options (its tools),
 /// the first its default. A button remembers the sub-option last used.
 const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect };
-const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{.polyline}, &.{ .arc_centre, .arc_3pt, .arc_tangent }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners } };
+const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{.polyline}, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners } };
 var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners };
 /// The tessellate tool's tile (its sides) and whether it keeps whole
 /// tiles only, for the next tessellation.
@@ -31889,6 +31910,9 @@ fn skToolIcon(t: SkTool) icons.GIcon {
         .circle_2pt => .tool_circle_2pt,
         .circle_tangent => .tool_circle_tangent,
         .arc_tangent => .tool_arc_tangent,
+        .ellipse_centre => .tool_ellipse_centre,
+        .ellipse_axis => .tool_ellipse_axis,
+        .ellipse_arc => .tool_ellipse_arc,
         .polygon => .tool_polygon,
         .polar_grid => .tool_polar_grid,
         .rect_array => .tool_rect_array,
@@ -31958,7 +31982,7 @@ var sk_tool: SkTool = .none;
 /// New geometry is construction geometry.
 var sk_construction = false;
 /// The clicks of the drawing tool so far, in the sketch's frame.
-var sk_clicks: [3]geom.Point = undefined;
+var sk_clicks: [4]geom.Point = undefined;
 var sk_nclicks: usize = 0;
 
 /// Something picked in a sketch: a point of a geometry, a curve, or a
@@ -32999,6 +33023,32 @@ fn skLineOf(s: *const skl.Sketch, g: skl.Geometry) ?struct { p: geom.Point, d: g
 fn skNearestOn(s: *const skl.Sketch, g: skl.Geometry, gi: skl.GeomId, q: geom.Point) ?geom.Point {
     switch (g.kind) {
         .point, .affine, .tessellation => return null,
+        // An ellipse: the nearest point of it drawn finely (a tenth of a
+        // pixel), then on the chord there.
+        .ellipse => {
+            const a = dvui.currentWindow().arena();
+            var segs: std.ArrayList(geom.Segment) = .empty;
+            s.appendSegments(a, g, &segs) catch return null;
+            if (segs.items.len == 0) return null;
+            var pts: std.ArrayList(geom.Point) = .empty;
+            pts.append(a, segs.items[0].start()) catch return null;
+            for (segs.items) |seg| flatten(a, &pts, seg, 0.1 / state.view.ppm) catch return null;
+            var best: ?geom.Point = null;
+            var bd = std.math.inf(f64);
+            for (pts.items[0 .. pts.items.len - 1], pts.items[1..]) |p0, p1| {
+                const vx = p1.x - p0.x;
+                const vy = p1.y - p0.y;
+                const l2 = vx * vx + vy * vy;
+                const t = if (l2 > 0) std.math.clamp(((q.x - p0.x) * vx + (q.y - p0.y) * vy) / l2, 0, 1) else 0;
+                const at: geom.Point = .{ .x = p0.x + t * vx, .y = p0.y + t * vy };
+                const d = skDist(at, q);
+                if (d < bd) {
+                    bd = d;
+                    best = at;
+                }
+            }
+            return best;
+        },
         // Its nearest ring or border (indexed curves of it).
         .polar_grid => {
             const n = (skl.pieces.nearestPart(s, dvui.currentWindow().arena(), gi, q) catch null) orelse return null;
@@ -33086,6 +33136,7 @@ fn skPointsOf(g: skl.Geometry, buf: *[sk_points_max]skl.PointRef, id: skl.GeomId
         .segment => &.{ .start, .end },
         .circle => &.{.centre},
         .arc => &.{ .centre, .start, .end },
+        .ellipse => |e| if (e.ends != null) &.{ .centre, .major, .minor, .start, .end } else &.{ .centre, .major, .minor },
         .ray => &.{.origin},
         .line, .polar_grid => &.{},
         .tessellation => &.{.centre},
@@ -33262,6 +33313,9 @@ fn skSnapper(it: SkPlace, moving: ?geom.Point) *const geom.snap.Snapper {
                 .arc => for ([_]@FieldType(skl.PointRef, "role"){ .centre, .start, .end }) |role| {
                     if (P.at(sk, id, role)) |q| Add.pt(&s, a, q, o, moving);
                 },
+                .ellipse => for ([_]@FieldType(skl.PointRef, "role"){ .centre, .major, .minor, .start, .end }) |role| {
+                    if (P.at(sk, id, role)) |q| Add.pt(&s, a, q, o, moving);
+                },
                 .ray => |r| if (P.at(sk, id, .origin)) |q| {
                     Add.pt(&s, a, q, o, moving);
                     const ang = sk.vars.items[r.angle];
@@ -33323,7 +33377,8 @@ fn skToolClicks(t: SkTool) usize {
         .none => 0,
         .point => 1,
         .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners, .arc_tangent, .circle_2pt, .circle_tangent => 2,
-        .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial => 3,
+        .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis => 3,
+        .ellipse_arc => 4,
         .tessellate => 1,
     };
 }
@@ -33332,7 +33387,7 @@ fn skToolClicks(t: SkTool) usize {
 /// typed for it (x, y, length or radius, angle; see `skStepFields`), and
 /// what it was locked onto (a point or a curve).
 const SkClickGiven = struct { typed: [4]?f64 = .{ null, null, null, null }, on: ?SkPick = null };
-var sk_given: [3]SkClickGiven = .{ .{}, .{}, .{} };
+var sk_given: [4]SkClickGiven = .{ .{}, .{}, .{}, .{} };
 /// Each drawing tool's geometry and the constraints its clicks give it
 /// are one undo step.
 var sk_tool_seq: u64 = 0;
@@ -33511,6 +33566,33 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         } else {
             tell("Start a tangent arc on the end of a line or an arc. ");
         },
+        // An ellipse (the owner, 2026-11-28): its centre, the end of its
+        // first axis, a point it passes through; or both ends of its first
+        // axis, then a point it passes through.
+        .ellipse_centre, .ellipse_axis => {
+            const centre = if (sk_tool == .ellipse_centre) c[0] else skMid(c[0], c[1]);
+            if (ellipseMinor(centre, c[1], c[2])) |b| {
+                made = skEdit(.{ .ellipse = .{ .c = centre, .major = c[1], .b = b, .construction = cons } });
+                roles = if (sk_tool == .ellipse_centre) .{ .{ .point = .centre }, .{ .point = .major }, .on } else .{ .on, .{ .point = .major }, .on };
+            } else tell("The point is on its axis: no ellipse passes through it there. ");
+        },
+        // An elliptical arc: its centre, the end of its first axis, where
+        // it starts (it passes through), where it ends; counter-clockwise.
+        .ellipse_arc => if (ellipseMinor(c[0], c[1], c[2])) |b| {
+            const u: geom.Point = .{ .x = c[1].x - c[0].x, .y = c[1].y - c[0].y };
+            const l = std.math.hypot(u.x, u.y);
+            const v: geom.Point = .{ .x = -u.y / l * b, .y = u.x / l * b };
+            const t0 = skl.ellipseParam(c[0], u, v, c[2]);
+            const t1 = skl.ellipseParam(c[0], u, v, c[3]);
+            made = skEdit(.{ .ellipse = .{ .c = c[0], .major = c[1], .b = b, .ends = .{ t0, t1 }, .construction = cons } });
+            roles = .{ .{ .point = .centre }, .{ .point = .major }, .{ .point = .start } };
+            // Its end, locked onto something: held there.
+            if (made) |g| if (sk_given[3].on) |on| switch (on) {
+                .point => |q| _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, q } } } }),
+                .curve => |cv| _ = skEdit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = .{ .geom = g, .role = .end }, .on = cv } } } }),
+                else => {},
+            };
+        } else tell("The start is on its axis: no ellipse passes through it there. "),
         .circle_3pt => if (circleThrough(c[0], c[1], c[2])) |centre| {
             made = skEdit(.{ .circle = .{ .c = centre, .r = skDist(centre, c[0]), .construction = cons, .object = true } });
             roles = .{ .on, .on, .on };
@@ -33583,6 +33665,22 @@ fn skTangentFrom(given: SkClickGiven) ?struct { end: skl.PointRef, p: geom.Point
         },
         else => return null,
     }
+}
+
+/// The second semi-axis of the ellipse about `c` whose first runs to
+/// `major` and which passes through `p`; null when there is none (on the
+/// first axis, or a point at least as far along it as `major`, gives the
+/// distance off the axis, if any).
+fn ellipseMinor(c: geom.Point, major: geom.Point, p: geom.Point) ?f64 {
+    const a = skDist(c, major);
+    if (!(a > 1e-9)) return null;
+    const ux = (major.x - c.x) / a;
+    const uy = (major.y - c.y) / a;
+    const x = (p.x - c.x) * ux + (p.y - c.y) * uy;
+    const y = @abs(-(p.x - c.x) * uy + (p.y - c.y) * ux);
+    if (!(y > 1e-9)) return null;
+    const k = 1 - (x / a) * (x / a);
+    return if (k > 1e-6) y / @sqrt(k) else y;
 }
 
 /// Where a tangent circle touches (its first click, at `p`, on a curve
@@ -34571,6 +34669,11 @@ fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
                     break :blk .{ .x = cc.x + sk_.vars.items[ci.r] * 0.7071, .y = cc.y + sk_.vars.items[ci.r] * 0.7071 };
                 },
                 .arc => |ar| skArcMid(skVal(sk_, ar.c), skVal(sk_, ar.a), skVal(sk_, ar.b)),
+                .ellipse => |e| blk: {
+                    const k = sk_.ellipseFrame(e);
+                    const t = k.t0 + k.sweep / 2;
+                    break :blk .{ .x = k.c.x + k.u.x * @cos(t) + k.v.x * @sin(t), .y = k.c.y + k.u.y * @cos(t) + k.v.y * @sin(t) };
+                },
                 .ray => |ry| skVal(sk_, ry.o),
                 .line => |ln| blk: {
                     const th = sk_.vars.items[ln.theta];
@@ -35197,7 +35300,7 @@ fn skDrawGeometry(area: dvui.Rect.Physical, it: SkPlace, g: skl.Geometry, colour
                 } else dvui.Path.stroke(.{ .points = phys }, .{ .thickness = thick, .color = .{ .color = colour } });
             }
         },
-        .segment, .circle, .arc => {
+        .segment, .circle, .arc, .ellipse => {
             var segs: std.ArrayList(geom.Segment) = .empty;
             s.appendSegments(a, g, &segs) catch return;
             var pts: std.ArrayList(geom.Point) = .empty;
@@ -35574,6 +35677,33 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
                     var buf4: [4]geom.Segment = undefined;
                     if (r > 1e-9 and sweep > 1e-9) skPreview(area, it, geom.arc(ta.c, r, a0, sweep, &buf4));
                 } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+            },
+            // An ellipse: to its first axis's end, then through the
+            // pointer; an elliptical arc: then from where it starts round
+            // to the pointer (the rest faint).
+            .ellipse_centre, .ellipse_axis, .ellipse_arc => {
+                const centre = if (sk_tool == .ellipse_axis) skMid(sk_clicks[0], if (sk_nclicks >= 2) sk_clicks[1] else p) else sk_clicks[0];
+                if (sk_nclicks == 1) {
+                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+                } else {
+                    const through = if (sk_nclicks == 3) sk_clicks[2] else p;
+                    if (ellipseMinor(centre, sk_clicks[1], through)) |b| {
+                        const u: geom.Point = .{ .x = sk_clicks[1].x - centre.x, .y = sk_clicks[1].y - centre.y };
+                        const l = std.math.hypot(u.x, u.y);
+                        const v: geom.Point = .{ .x = -u.y / l * b, .y = u.x / l * b };
+                        var buf4: [4]geom.Segment = undefined;
+                        if (sk_nclicks == 3) {
+                            skPreviewFaint(area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
+                            const t0 = skl.ellipseParam(centre, u, v, sk_clicks[2]);
+                            var sweep = skl.ellipseParam(centre, u, v, p) - t0;
+                            if (sweep <= 0) sweep += 2 * std.math.pi;
+                            skPreview(area, it, geom.ellipseArc(centre, u, v, t0, sweep, &buf4));
+                        } else if (sk_tool == .ellipse_arc) {
+                            skPreviewFaint(area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
+                        } else skPreview(area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
+                    }
+                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, centre), skPx(area, it, sk_clicks[1]) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
+                }
             },
             // A circle on a diameter: through both ends.
             .circle_2pt => {
@@ -36078,6 +36208,16 @@ fn skToolOverlay(g: SkGeo, key: dvui.Rect.Physical) void {
         dvui.label(@src(), "Tangent circle, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
         return;
     }
+    if (sk_tool == .ellipse_centre or sk_tool == .ellipse_axis or sk_tool == .ellipse_arc) {
+        const steps = switch (sk_tool) {
+            .ellipse_centre => &[_][]const u8{ "click its centre", "click the end of its first axis", "click a point it passes through" },
+            .ellipse_axis => &[_][]const u8{ "click one end of its first axis", "click the other end", "click a point it passes through" },
+            else => &[_][]const u8{ "click its centre", "click the end of its first axis", "click where it starts (it passes through there)", "click where it ends, counter-clockwise" },
+        };
+        const name = if (sk_tool == .ellipse_arc) "Elliptical arc" else "Ellipse";
+        dvui.label(@src(), "{s}, step {d} of {d}: {s}", .{ name, sk_nclicks + 1, steps.len, steps[@min(sk_nclicks, steps.len - 1)] }, .{ .color_text = .{ .color = faint } });
+        return;
+    }
     if (sk_tool == .circle_2pt) {
         const steps = [_][]const u8{ "click one end of its diameter", "click the other end" };
         dvui.label(@src(), "Circle on a diameter, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
@@ -36474,6 +36614,7 @@ fn skRefIcon(s: *const skl.Sketch, r: skl.Ref) icons.GIcon {
         .segment => .geo_segment,
         .circle => .geo_circle,
         .arc => .geo_arc,
+        .ellipse => |e| if (e.ends != null) .geo_arc else .geo_circle,
         .line => .geo_line,
         .ray => .geo_ray,
     };
@@ -36493,6 +36634,7 @@ fn skRefName(buf: []u8, s: *const skl.Sketch, r: skl.Ref) []const u8 {
         .segment => if (geo.construction) "construction segment" else "segment",
         .circle => if (geo.construction) "construction circle" else "circle",
         .arc => if (geo.construction) "construction arc" else "arc",
+        .ellipse => |e| if (e.ends != null) (if (geo.construction) "construction elliptical arc" else "elliptical arc") else if (geo.construction) "construction ellipse" else "ellipse",
         .line => "construction line",
         .ray => "ray",
         .polar_grid => "polar grid",
@@ -36508,6 +36650,8 @@ fn skRefName(buf: []u8, s: *const skl.Sketch, r: skl.Ref) []const u8 {
             .centre => "centre of ",
             .origin => "origin of ",
             .node => skNodeName(&nb, p),
+            .major => "first axis end of ",
+            .minor => "second axis end of ",
         },
     };
     const text = if (geo.reference) std.fmt.bufPrint(buf, "{s}{s}", .{ role, kind }) catch kind else std.fmt.bufPrint(buf, "{s}{s} {d}", .{ role, kind, g }) catch kind;

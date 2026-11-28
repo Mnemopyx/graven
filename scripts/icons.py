@@ -448,6 +448,35 @@ def tool_circle_tangent():
             + hot(cx, cy + r) + hot(*pt(cx, cy, r, -math.pi / 4)))
 
 
+ELLIPSE = (12, 10, 9.5, 6.0)  # centre, semi-axes
+
+
+def ellipse_pts(cx, cy, a, b, t0=0.0, t1=2 * math.pi, n=40):
+    return [(cx + a * math.cos(t0 + (t1 - t0) * i / n), cy + b * math.sin(t0 + (t1 - t0) * i / n)) for i in range(n + 1)]
+
+
+def tool_ellipse_centre():
+    cx, cy, a, b = ELLIPSE
+    through = (cx + a * math.cos(-2.2), cy + b * math.sin(-2.2))
+    return (closed_fill(ellipse_pts(cx, cy, a, b)[:-1]) + construction([(cx, cy), (cx + a, cy)])
+            + hot(cx, cy) + hot(cx + a, cy) + hot(*through))
+
+
+def tool_ellipse_axis():
+    cx, cy, a, b = ELLIPSE
+    through = (cx + a * math.cos(-1.3), cy + b * math.sin(-1.3))
+    return (closed_fill(ellipse_pts(cx, cy, a, b)[:-1]) + construction([(cx - a, cy), (cx + a, cy)])
+            + hot(cx - a, cy) + hot(cx + a, cy) + hot(*through))
+
+
+def tool_ellipse_arc():
+    cx, cy, a, b = ELLIPSE
+    t0, t1 = -2.6, -0.3
+    s, e = (cx + a * math.cos(t0), cy + b * math.sin(t0)), (cx + a * math.cos(t1), cy + b * math.sin(t1))
+    return (construction([(cx, cy), (cx + a, cy)]) + [("ink", ellipse_pts(cx, cy, a, b, t0, t1, 24))]
+            + hot(cx, cy) + hot(cx + a, cy) + hot(*s) + hot(*e))
+
+
 def tool_polygon():
     cx, cy, r = 12, 10, 8.5
     vs = [pt(cx, cy, r, -math.pi / 2 + k * math.pi / 3) for k in range(6)]
@@ -544,6 +573,9 @@ ICONS = {
     "text-style": rect(2.5, 9.5, 19, 6.5, "subject", 0.8) + polyline([(5, 3), (13, 3)]) + line(9, 3, 9, 13.5) + polyline([(14.5, 13.5), (17, 6.5), (19.5, 13.5)]) + line(15.4, 11, 18.6, 11),
     # Drawing tools (the click-point rule): the points clicked hot, the
     # construction thin and dashed, the result inked over a subtle cool fill.
+    "tool-ellipse-centre": tool_ellipse_centre(),
+    "tool-ellipse-axis": tool_ellipse_axis(),
+    "tool-ellipse-arc": tool_ellipse_arc(),
     "tool-rect-corners": tool_rect_corners(),
     "tool-rect-centre": tool_rect_centre(),
     "roundrect-corners": roundrect_corners(),

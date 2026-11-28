@@ -129,6 +129,12 @@ pub fn apply(s: *Sketch, a: Allocator, gpa: Allocator, id: GroupId, pid: u32, v:
         try s.constraints.append(a, held(s, q.measure, now));
     }
     try s.constraints.append(a, held(s, p.measure, v));
+    // A curve's own object (a circle, an arc, an ellipse) keeps its
+    // centre where it is: turned or resized about it.
+    if (g.geometry.items.len == 1) {
+        const c: PointRef = .{ .geom = g.geometry.items[0], .role = .centre };
+        if (s.point(c)) |at| try s.constraints.append(a, .{ .kind = .{ .fixed = .{ .p = c, .at = at } } }) else |_| {}
+    }
     const res = try root.solver.solve(s, gpa);
     s.constraints.shrinkRetainingCapacity(n0);
     if (!res.solved or turnedOver(s, g, saved)) {
@@ -415,6 +421,29 @@ pub fn tangentCircle(p: Point, n: Point, q: Point) ?struct { c: Point, r: f64 } 
     return .{ .c = .{ .x = p.x + n.x * rho, .y = p.y + n.y * rho }, .r = @abs(rho) };
 }
 
+pub const ellipse_type = "ellipse";
+pub const ellipse_arc_type = "elliptical arc";
+
+/// Adds an ellipse (with `ends`, an elliptical arc) as a library object
+/// (the owner, 2026-11-28): no contract beyond its own; parameters `a` and
+/// `b` (its semi-axes: from its centre to its `major` and `minor` points),
+/// `angle` (its first axis's direction), and for an arc `start` and `end`
+/// (its ends' directions from its centre). See `Sketch.addEllipse`.
+pub fn addEllipse(s: *Sketch, a: Allocator, c: Point, major: Point, b: f64, ends: ?[2]f64, construction: bool) Error!GeomId {
+    const g = try s.addEllipse(a, c, major, b, ends, construction);
+    const id = try s.makeGroup(a, &.{g}, &.{}, .library, true);
+    try s.groups.setTypeName(a, id, if (ends == null) ellipse_type else ellipse_arc_type);
+    const centre: PointRef = .{ .geom = g, .role = .centre };
+    _ = try s.groups.addParam(a, id, "a", .length, .mm, .{ .kind = .{ .distance = .{ .a = centre, .b = .{ .geom = g, .role = .major }, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "b", .length, .mm, .{ .kind = .{ .distance = .{ .a = centre, .b = .{ .geom = g, .role = .minor }, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "angle", .angle, .deg, .{ .kind = .{ .direction = .{ .a = centre, .b = .{ .geom = g, .role = .major }, .value = 0 } } });
+    if (ends != null) {
+        _ = try s.groups.addParam(a, id, "start", .angle, .deg, .{ .kind = .{ .direction = .{ .a = centre, .b = .{ .geom = g, .role = .start }, .value = 0 } } });
+        _ = try s.groups.addParam(a, id, "end", .angle, .deg, .{ .kind = .{ .direction = .{ .a = centre, .b = .{ .geom = g, .role = .end }, .value = 0 } } });
+    }
+    return g;
+}
+
 // Tests -------------------------------------------------------------------------
 
 const testing = std.testing;
@@ -650,3 +679,58 @@ test "a rectangle: by corners or about its centre, its size free and applied, it
         }
     }
 }
+
+test "an ellipse as a library object: its axes and turn applied, five freedoms; an arc of one, seven" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var s = try Sketch.init(gpa);
+    defer s.deinit(gpa);
+    const g = try addEllipse(&s, gpa, .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, 4, null, false);
+    _ = try s.solve(gpa);
+    const id = s.geometry.items[g].group;
+    try testing.expectEqualStrings(ellipse_type, (try object(&s, id)).type_name);
+    try testing.expectEqual(@as(usize, 5), (try s.analyse(gpa, arena.allocator())).dof);
+    const pa = try param(&s, id, "a");
+    const pb = try param(&s, id, "b");
+    const pt = try param(&s, id, "angle");
+    try testing.expectApproxEqAbs(10, try value(&s, id, pa), 1e-9);
+    try testing.expectApproxEqAbs(4, try value(&s, id, pb), 1e-9);
+    try apply(&s, gpa, gpa, id, pt, std.math.degreesToRadians(30));
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(30), try value(&s, id, pt), 1e-6);
+    try testing.expectApproxEqAbs(10, try value(&s, id, pa), 1e-6);
+    try testing.expectApproxEqAbs(4, try value(&s, id, pb), 1e-6);
+    {
+        // Drawn where it is: each conic's ends on it, turned.
+        var segs: std.ArrayList(geom.Segment) = .empty;
+        defer segs.deinit(gpa);
+        try s.appendSegments(gpa, s.geometry.items[g], &segs);
+        const e = s.geometry.items[g].kind.ellipse;
+        for (segs.items) |sg| {
+            var l: root.geometry.Local = .{ .s = s.store() };
+            const q = sg.conic.p[2];
+            try testing.expectApproxEqAbs(0, l.onEllipse(.{ .x = .c(q.x), .y = .c(q.y) }, e).v, 1e-6);
+        }
+    }
+    try apply(&s, gpa, gpa, id, pb, 6);
+    try testing.expectApproxEqAbs(6, try value(&s, id, pb), 1e-6);
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(30), try value(&s, id, pt), 1e-6);
+
+    // An arc: from t = 0 to a half turn; its ends stay on it as it grows.
+    const h = try addEllipse(&s, gpa, .{ .x = 40, .y = 0 }, .{ .x = 50, .y = 0 }, 5, .{ 0, std.math.pi }, false);
+    _ = try s.solve(gpa);
+    try testing.expectEqual(@as(usize, 12), (try s.analyse(gpa, arena.allocator())).dof);
+    const ha = s.geometry.items[h].group;
+    try testing.expectEqualStrings(ellipse_arc_type, (try object(&s, ha)).type_name);
+    try apply(&s, gpa, gpa, ha, try param(&s, ha, "a"), 15);
+    const e = s.geometry.items[h].kind.ellipse;
+    for (e.ends.?) |q| {
+        var l: root.geometry.Local = .{ .s = s.store() };
+        try testing.expectApproxEqAbs(0, l.onEllipse(l.p(q), e).v, 1e-6);
+    }
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    defer segs.deinit(gpa);
+    try s.appendSegments(gpa, s.geometry.items[h], &segs);
+    try testing.expectEqual(@as(usize, 2), segs.items.len);
+}
+

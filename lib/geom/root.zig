@@ -204,6 +204,20 @@ pub fn arc(centre: Point, r: f64, from: f64, sweep: f64, out: *[4]Segment) []Seg
     return out[0..n];
 }
 
+/// An arc of the ellipse centre + u cos t + v sin t (u, v conjugate
+/// semi-diameters; at right angles, its semi-axes), t from `from` through
+/// `sweep`: the circle's arc as exact conics, mapped (an affine map keeps a
+/// conic's weight), up to four into `out`.
+pub fn ellipseArc(centre: Point, u: Point, v: Point, from: f64, sweep: f64, out: *[4]Segment) []Segment {
+    const segs = arc(.{ .x = 0, .y = 0 }, 1, from, sweep, out);
+    for (segs) |*sg| for (&sg.conic.p) |*q| {
+        // Copied first: the result is written into `q` as it is made.
+        const o = q.*;
+        q.* = .{ .x = centre.x + u.x * o.x + v.x * o.y, .y = centre.y + u.y * o.x + v.y * o.y };
+    };
+    return segs;
+}
+
 pub const Segment = union(enum) {
     line: [2]Point,
     quad: [3]Point,

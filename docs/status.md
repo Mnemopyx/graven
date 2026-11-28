@@ -1019,6 +1019,17 @@ The owner: a simple rectangle, centre-mirrored and corner to corner.
 - **Rectangle object** (`library.addRect`): type `rect`, four sides joined end to end, three corners square (the fourth follows); about a centre (variant `centre`), a centre point held midway between opposite corners (`symmetric`), so it is mirrored about it. Parameters `w`, `h`. Held level by a `parallel` to the x axis outside the object, as a round-rect. 4 freedoms (x, y, w, h).
 - **Tools**: on the Rectangle button (key 0; was Round-rect), M through Two corners, Centre and corner, Rounded centre, Rounded two corners. The centre variant's first click locks onto what it is on; the preview draws the outline and, about a centre, its mirror axes. Icons `tool-rect-corners`, `tool-rect-centre`.
 
+### Ellipses and elliptical arcs as library objects (2026-11-28, built)
+
+The owner: ellipses and elliptical arcs.
+
+- **Geometry** (`lib/constraint/geometry.zig`, kind `ellipse`): a centre and two axis ends (`major`, `minor`; roles of their own), and for an arc its two ends. Internal rows hold the axes square (their cosine 0, normalised so the solve does not stall) and each arc end on the ellipse (`Local.onEllipse`). Free: 5 (ellipse), 7 (arc). Drawn exactly: `geom.ellipseArc` maps the unit circle's conics affinely (`Sketch.ellipseFrame`, `ellipseParam` for the eccentric anomaly).
+- **Object** (`library.addEllipse`): types `ellipse` and `elliptical arc`; parameters `a` and `b` (semi-axes), `angle` (the first axis's direction), and for an arc `start` and `end`. Applying a parameter now holds a single-curve object's centre fixed, so circles, arcs and ellipses turn and resize about their centre.
+- **Tools**: on the Circle button (key 5), M through to Ellipse (centre, first axis end, a point it passes through) and Ellipse by axis (both ends of the first axis, then a point); on the Arc button (key 4), Elliptical (centre, first axis end, a point, then where it ends, counter-clockwise). Previews and step labels for each; icons `tool-ellipse-centre`, `tool-ellipse-axis`, `tool-ellipse-arc`. Points, snaps, picking and Properties take ellipses like any curve.
+- **Ink**: pieces cut ellipses where they cross lines (exact, in the unit circle's space), circles and other ellipses (sampled, then bisected), so a piece or an enclosed area including an ellipse can be inked or filled. Test `pieces: an ellipse cut by a segment and a circle…`.
+- Sample `GRAVEN_SAMPLE=ellipses`: a turned ellipse (a 17, b 9, angle 20°, chosen) and an elliptical arc.
+- Not yet: tangency to an ellipse (no tangent constraint or tool on one), crossings that only touch, and an ellipse–ellipse crossing found numerically rather than exactly.
+
 ## Icon hinting at 24, 32 and 48 px (2026-11-28, built)
 
 The owner (2026-11-28): nudge icons' horizontal and vertical lines onto pixel boundaries for clarity; only needed at 24, 32 and 48 px. The field scales freely, so the snapping cannot live in one drawing: each icon gets a cell of its own for each of those sizes.
