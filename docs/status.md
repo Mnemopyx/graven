@@ -1012,6 +1012,13 @@ The owner: circles as objects; centre and radius; two points a diameter apart; t
 - Icons by the click-point rule: `tool-circle-2pt`, `tool-circle-tangent`, and `tool-arc-tangent` (it had none); geometry a tool starts from drawn thin and solid (`existing` in `scripts/icons.py`).
 - `GRAVEN_SAMPLE=circles`: about a centre (r applied to 12, chosen), on a diameter, tangent to a line, tangent to a circle.
 
+### Rectangles as library objects (2026-11-28, built)
+
+The owner: a simple rectangle, centre-mirrored and corner to corner.
+
+- **Rectangle object** (`library.addRect`): type `rect`, four sides joined end to end, three corners square (the fourth follows); about a centre (variant `centre`), a centre point held midway between opposite corners (`symmetric`), so it is mirrored about it. Parameters `w`, `h`. Held level by a `parallel` to the x axis outside the object, as a round-rect. 4 freedoms (x, y, w, h).
+- **Tools**: on the Rectangle button (key 0; was Round-rect), M through Two corners, Centre and corner, Rounded centre, Rounded two corners. The centre variant's first click locks onto what it is on; the preview draws the outline and, about a centre, its mirror axes. Icons `tool-rect-corners`, `tool-rect-centre`.
+
 ## Icon hinting at 24, 32 and 48 px (2026-11-28, built)
 
 The owner (2026-11-28): nudge icons' horizontal and vertical lines onto pixel boundaries for clarity; only needed at 24, 32 and 48 px. The field scales freely, so the snapping cannot live in one drawing: each icon gets a cell of its own for each of those sizes.

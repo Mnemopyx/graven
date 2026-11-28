@@ -293,6 +293,23 @@ RR = (2.0, 1.5, 22.0, 17.5, 5.0)
 H = math.sqrt(0.5)  # an arc's radius at 45 degrees
 
 
+def tool_rect_corners():
+    """Rectangle by opposite corners: the two corners (hot)."""
+    x0, y0, x1, y1, _ = RR
+    box = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    return made(box) + drawn(box) + hot(x0, y0) + hot(x1, y1)
+
+
+def tool_rect_centre():
+    """Rectangle about its centre, mirrored: the centre (hot) where the
+    dashed mirror axes cross, and a corner (hot)."""
+    x0, y0, x1, y1, _ = RR
+    box = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    return (made(box) + construction([(mx, y0 - 1.2), (mx, y1 + 1.2)]) + construction([(x0 - 1.2, my), (x1 + 1.2, my)])
+            + drawn(box) + hot(mx, my) + hot(x1, y1))
+
+
 def roundrect_corners():
     """Round rectangle by opposite corners: the two corners dragged between
     (hot) on the dashed construction rectangle, and the third click, the
@@ -507,6 +524,8 @@ ICONS = {
     "text-style": rect(2.5, 9.5, 19, 6.5, "subject", 0.8) + polyline([(5, 3), (13, 3)]) + line(9, 3, 9, 13.5) + polyline([(14.5, 13.5), (17, 6.5), (19.5, 13.5)]) + line(15.4, 11, 18.6, 11),
     # Drawing tools (the click-point rule): the points clicked hot, the
     # construction thin and dashed, the result inked over a subtle cool fill.
+    "tool-rect-corners": tool_rect_corners(),
+    "tool-rect-centre": tool_rect_centre(),
     "roundrect-corners": roundrect_corners(),
     "roundrect-centre": roundrect_centre(),
     # The sketch editor's geometry tools, a variant each.

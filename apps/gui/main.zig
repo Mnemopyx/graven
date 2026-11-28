@@ -30709,13 +30709,13 @@ fn viewPlace(space: usize, view: usize) ?SkPlace {
     return p;
 }
 
-const SkTool = enum { none, point, segment, polyline, arc_centre, arc_3pt, arc_tangent, circle, circle_2pt, circle_3pt, circle_tangent, line, ray, polar_grid, rect_array, polygon, tessellate, dial, round_rect_centre, round_rect_corners };
+const SkTool = enum { none, point, segment, polyline, arc_centre, arc_3pt, arc_tangent, circle, circle_2pt, circle_3pt, circle_tangent, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners };
 
 /// The geometry buttons, in order, and each one's sub-options (its tools),
 /// the first its default. A button remembers the sub-option last used.
 const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect };
-const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{.polyline}, &.{ .arc_centre, .arc_3pt, .arc_tangent }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .round_rect_centre, .round_rect_corners } };
-var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .round_rect_centre };
+const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{.polyline}, &.{ .arc_centre, .arc_3pt, .arc_tangent }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners } };
+var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners };
 /// The tessellate tool's tile (its sides) and whether it keeps whole
 /// tiles only, for the next tessellation.
 var tess_sides: u32 = 6;
@@ -30743,6 +30743,8 @@ fn skToolIcon(t: SkTool) icons.GIcon {
         .rect_array => .tool_rect_array,
         .tessellate => .tool_tessellate,
         .dial => .tool_dial,
+        .rect_corners => .tool_rect_corners,
+        .rect_centre => .tool_rect_centre,
         .round_rect_centre => .roundrect_centre,
         .round_rect_corners => .roundrect_corners,
         else => .geo_point,
@@ -32168,7 +32170,7 @@ fn skToolClicks(t: SkTool) usize {
     return switch (t) {
         .none => 0,
         .point => 1,
-        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .round_rect_centre, .round_rect_corners, .arc_tangent, .circle_2pt, .circle_tangent => 2,
+        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners, .arc_tangent, .circle_2pt, .circle_tangent => 2,
         .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial => 3,
         .tessellate => 1,
     };
@@ -32290,6 +32292,20 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         // centre (held as a point of it, the object mirrored about it)
         // then a corner; or two opposite corners. Its corners a fifth of
         // its shorter side round; its size and corners its parameters.
+        // A rectangle (the owner, 2026-11-28): about its centre (held as a
+        // point of it, mirrored about it) then a corner; or two opposite
+        // corners. Its width and height its parameters.
+        .rect_corners, .rect_centre => {
+            const variant: skl.library.RoundRectVariant = if (sk_tool == .rect_centre) .centre else .corners;
+            const b = skl.library.roundRectBox(variant, c[0], c[1]);
+            if (b.width() > 1e-9 and b.height() > 1e-9) {
+                if (skEdit(.{ .rect = .{ .variant = variant, .b = b, .construction = cons } })) |g| if (skItem()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                    if (variant == .centre) skClickConstraints(g + skl.library.Rect.centre, .{ .{ .point = .point }, .none, .none });
+                    skSelectObject(it.sketch, o, false, null);
+                    tell("Rectangle made: drag it to resize; its width and height are in Properties. ");
+                };
+            } else tell("A rectangle needs a width and a height. ");
+        },
         .round_rect_centre, .round_rect_corners => {
             const variant: skl.library.RoundRectVariant = if (sk_tool == .round_rect_centre) .centre else .corners;
             const b = skl.library.roundRectBox(variant, c[0], c[1]);
@@ -34424,6 +34440,23 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
                 }
                 skDot(skPx(area, it, at.p), 3 * px, colors.select);
             },
+            // A rectangle: the outline as it would be placed (about its
+            // centre: its mirror axes too).
+            .rect_corners, .rect_centre => {
+                const b = skl.library.roundRectBox(if (sk_tool == .rect_centre) .centre else .corners, sk_clicks[0], p);
+                if (b.width() > 1e-9 and b.height() > 1e-9) {
+                    const q = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
+                    var segs: [4]geom.Segment = undefined;
+                    for (0..4) |i| segs[i] = .{ .line = .{ q[i], q[(i + 1) % 4] } };
+                    skPreview(area, it, &segs);
+                    if (sk_tool == .rect_centre) {
+                        const c0 = sk_clicks[0];
+                        const faint_sel: dvui.Color = colors.select.opacity(0.5);
+                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = b.x0, .y = c0.y }), skPx(area, it, .{ .x = b.x1, .y = c0.y }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
+                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = c0.x, .y = b.y0 }), skPx(area, it, .{ .x = c0.x, .y = b.y1 }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
+                    }
+                }
+            },
             // A round-rect: the whole outline as it would be placed.
             .round_rect_centre, .round_rect_corners => {
                 const b = skl.library.roundRectBox(if (sk_tool == .round_rect_centre) .centre else .corners, sk_clicks[0], p);
@@ -34896,6 +34929,14 @@ fn skToolOverlay(g: SkGeo, key: dvui.Rect.Physical) void {
     if (sk_tool == .circle_2pt) {
         const steps = [_][]const u8{ "click one end of its diameter", "click the other end" };
         dvui.label(@src(), "Circle on a diameter, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
+        return;
+    }
+    if (sk_tool == .rect_corners or sk_tool == .rect_centre) {
+        const steps = if (sk_tool == .rect_centre)
+            [_][]const u8{ "click its centre", "click a corner" }
+        else
+            [_][]const u8{ "click a corner", "click the opposite corner" };
+        dvui.label(@src(), "Rectangle, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
         return;
     }
     if (g == .round_rect) {

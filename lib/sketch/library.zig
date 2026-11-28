@@ -299,6 +299,60 @@ pub fn addRoundRect(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom
     return id;
 }
 
+// Rectangle ---------------------------------------------------------------------
+
+pub const rect_type = "rect";
+
+/// A plain rectangle's members: its sides in order, then (about a centre)
+/// its centre point.
+pub const Rect = struct {
+    pub const bottom = 0;
+    pub const right = 1;
+    pub const top = 2;
+    pub const left = 3;
+    pub const centre = 4;
+};
+
+/// Adds a rectangle as a library object (the owner, 2026-11-28): four
+/// sides joined end to end, three corners square (the fourth follows);
+/// about a centre (variant `centre`), a centre point midway between
+/// opposite corners, so it is mirrored about it. Parameters `w` and `h`.
+/// Held level by a `parallel` to the sketch's x axis outside the object,
+/// as a round-rect is. Box `b` as `roundRectBox` gives it.
+pub fn addRect(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom.Box, construction: bool) Error!GroupId {
+    if (!(b.width() > 0) or !(b.height() > 0)) return error.WrongKind;
+    const first = s.geometry.items.len;
+    const c = [4]Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
+    for (0..4) |i| _ = try s.addSegment(a, c[i], c[(i + 1) % 4], construction);
+    if (variant == .centre) _ = try s.addPoint(a, .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 }, true);
+    const at = struct {
+        fn f(base: usize, k: u32) GeomId {
+            return @intCast(base + k);
+        }
+    }.f;
+    for (0..4) |i| _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ .{ .geom = at(first, @intCast(i)), .role = .end }, .{ .geom = at(first, @intCast((i + 1) % 4)), .role = .start } } } });
+    for (0..3) |i| _ = try s.addConstraint(a, .{ .kind = .{ .perpendicular = .{ .a = at(first, @intCast(i)), .b = at(first, @intCast(i + 1)) } } });
+    if (variant == .centre) {
+        // Midway between opposite corners (the bottom's start and the
+        // top's): with the corners square, the middle of the whole.
+        _ = try s.addConstraint(a, .{ .kind = .{ .symmetric = .{
+            .p = .{ .geom = at(first, Rect.bottom), .role = .start },
+            .q = .{ .geom = at(first, Rect.top), .role = .start },
+            .point = .{ .geom = at(first, Rect.centre), .role = .point },
+        } } });
+    }
+    var ids: std.ArrayList(GeomId) = .empty;
+    defer ids.deinit(a);
+    for (first..s.geometry.items.len) |g| try ids.append(a, @intCast(g));
+    const id = try s.makeGroup(a, ids.items, &.{}, .library, true);
+    try s.groups.setTypeName(a, id, rect_type);
+    try s.groups.setProp(a, id, "construction", if (construction) 1 else 0);
+    _ = try s.groups.addParam(a, id, "w", .length, .mm, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, Rect.right), .role = .start }, .line = at(first, Rect.left), .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "h", .length, .mm, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, Rect.top), .role = .start }, .line = at(first, Rect.bottom), .value = 0 } } });
+    _ = try s.addConstraint(a, .{ .kind = .{ .parallel = .{ .a = at(first, Rect.bottom), .b = root.h_axis } } });
+    return id;
+}
+
 // Arc ---------------------------------------------------------------------------
 
 pub const arc_type = "arc";
@@ -563,4 +617,36 @@ test "a circle tangent at a point and through another" {
     const d = tangentCircle(.{ .x = 0, .y = 0 }, .{ .x = 0, .y = -1 }, .{ .x = 10, .y = 10 }).?;
     try testing.expectApproxEqAbs(10, d.c.y, 1e-9);
     try testing.expect(tangentCircle(.{ .x = 0, .y = 0 }, .{ .x = 0, .y = 1 }, .{ .x = 5, .y = 0 }) == null);
+}
+
+test "a rectangle: by corners or about its centre, its size free and applied, its centre mirrored" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    for ([_]RoundRectVariant{ .corners, .centre }) |variant| {
+        var s = try Sketch.init(gpa);
+        defer s.deinit(gpa);
+        const id = try addRect(&s, gpa, variant, roundRectBox(variant, .{ .x = 10, .y = 5 }, .{ .x = 50, .y = 25 }), false);
+        _ = try s.solve(gpa);
+        const an = try s.analyse(gpa, arena.allocator());
+        // Free: x, y, w, h (its turn held by the level constraint).
+        try testing.expectEqual(@as(usize, 4), an.dof);
+        try testing.expectEqual(@as(usize, 0), an.redundant.len);
+        try testing.expectEqualStrings(rect_type, (try object(&s, id)).type_name);
+        const w = try param(&s, id, "w");
+        const h = try param(&s, id, "h");
+        try testing.expectApproxEqAbs(@as(f64, if (variant == .centre) 80 else 40), try value(&s, id, w), 1e-9);
+        try apply(&s, gpa, gpa, id, w, 30);
+        try testing.expectApproxEqAbs(30, try value(&s, id, w), 1e-6);
+        try testing.expectApproxEqAbs(@as(f64, if (variant == .centre) 40 else 20), try value(&s, id, h), 1e-6);
+        if (variant == .centre) {
+            // Still centred where it was.
+            const g = (try object(&s, id)).geometry.items[Rect.centre];
+            const c = try s.point(.{ .geom = g, .role = .point });
+            try testing.expectApproxEqAbs(10, c.x, 1e-6);
+            try testing.expectApproxEqAbs(5, c.y, 1e-6);
+            const p = try s.point(.{ .geom = (try object(&s, id)).geometry.items[Rect.bottom], .role = .start });
+            try testing.expectApproxEqAbs(-5, p.x, 1e-6);
+        }
+    }
 }

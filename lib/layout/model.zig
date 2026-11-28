@@ -1547,6 +1547,8 @@ pub const SketchEdit = union(enum) {
     /// in box `b`, about its centre (mirrored about it) or not, corner
     /// radius `r` (0: a fifth of its shorter side).
     round_rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, r: f64 = 0, construction: bool = false },
+    /// A rectangle, a library object (`sketch_.library.addRect`).
+    rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, construction: bool = false },
     /// A library object's parameter applied (`sketch_.library.apply`): its
     /// geometry changed to measure `value` (mm, or radians) for one solve,
     /// nothing held after.
@@ -6535,6 +6537,10 @@ pub const Model = struct {
             },
             .round_rect => |e| {
                 const obj = sketch_.library.addRoundRect(sk, al, e.variant, e.b, e.r, e.construction) catch |err| return libraryError(err);
+                out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
+            },
+            .rect => |e| {
+                const obj = sketch_.library.addRect(sk, al, e.variant, e.b, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
             },
             .param_apply => |e| sketch_.library.apply(sk, al, gpa, e.object, e.param, e.value) catch |err| return libraryError(err),
