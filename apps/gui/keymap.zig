@@ -139,6 +139,7 @@ pub const action_defs = [_]A{
     .{ .name = "project.reference-part" },
     .{ .name = "project.add-file" },
     .{ .name = "project.add-link" },
+    .{ .name = "project.fetch-links" },
     .{ .name = "project.save-project" },
     .{ .name = "file.save" },
     .{ .name = "file.save-as" },

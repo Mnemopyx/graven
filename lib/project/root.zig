@@ -323,6 +323,113 @@ pub fn folderOf(gpa: Allocator, io: std.Io, file_path: []const u8) ?[]u8 {
     return null;
 }
 
+/// Linked files, once fetched, are kept in a cache shared by every
+/// project: `<cache>/links/<sha256>/<name>`, the name the URI's last path
+/// segment. A file is found by its hash, so two projects linking the same
+/// font share one copy, and a changed file at the URI is never taken for it.
+pub const LinkState = enum {
+    /// No SHA-256 given: it is pinned when first fetched.
+    unpinned,
+    /// Pinned, not in the cache.
+    missing,
+    /// In the cache and its hash checked.
+    ok,
+    /// In the cache, but not what its hash says (it is not used).
+    mismatch,
+};
+
+/// The file name a link is kept under: the URI's last path segment, its
+/// query and fragment left off ("file" when it has none).
+pub fn linkName(uri: []const u8) []const u8 {
+    var u = uri;
+    if (std.mem.indexOfAny(u8, u, "?#")) |i| u = u[0..i];
+    const slash = std.mem.lastIndexOfScalar(u8, u, '/') orelse return if (u.len > 0) u else "file";
+    const name = u[slash + 1 ..];
+    // Not a file name: the URI ends in a slash or names only a host.
+    if (name.len == 0 or std.mem.endsWith(u8, u[0..slash], ":/")) return "file";
+    return name;
+}
+
+/// The cache folder for files with hash `sha256` (hex).
+pub fn linkDir(a: Allocator, cache_root: []const u8, sha256: []const u8) Allocator.Error![]u8 {
+    return std.fs.path.join(a, &.{ cache_root, "links", sha256 });
+}
+
+/// Where `link` is kept in the cache; null when it is not pinned.
+pub fn linkPath(a: Allocator, cache_root: []const u8, link: Link) Allocator.Error!?[]u8 {
+    if (link.sha256.len == 0) return null;
+    return try std.fs.path.join(a, &.{ cache_root, "links", link.sha256, linkName(link.uri) });
+}
+
+/// The SHA-256 of `bytes`, in lower-case hex.
+pub fn sha256Hex(bytes: []const u8) [64]u8 {
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+    return std.fmt.bytesToHex(digest, .lower);
+}
+
+/// Whether hex hashes `x` and `y` are the same, whatever their case.
+pub fn sameHash(x: []const u8, y: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(std.mem.trim(u8, x, " "), std.mem.trim(u8, y, " "));
+}
+
+/// What the cache holds for `link`: its file read and its hash checked.
+pub fn linkState(a: Allocator, io: std.Io, cache_root: []const u8, link: Link) LinkState {
+    const file = (linkPath(a, cache_root, link) catch return .missing) orelse return .unpinned;
+    defer a.free(file);
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, file, a, .limited(1 << 30)) catch return .missing;
+    defer a.free(bytes);
+    const got = sha256Hex(bytes);
+    return if (sameHash(&got, link.sha256)) .ok else .mismatch;
+}
+
+pub const StoreError = error{ HashMismatch, CannotWrite } || Allocator.Error;
+
+/// Keeps `bytes`, fetched for `link`, in the cache, when they are what its
+/// hash says; an unpinned link is pinned to them. Returns their hash (hex,
+/// owned by `a`), to be written into the project when it was unpinned.
+pub fn storeLink(a: Allocator, io: std.Io, cache_root: []const u8, link: Link, bytes: []const u8) StoreError![]u8 {
+    const got = sha256Hex(bytes);
+    if (link.sha256.len > 0 and !sameHash(&got, link.sha256)) return error.HashMismatch;
+    const dir = try linkDir(a, cache_root, &got);
+    defer a.free(dir);
+    std.Io.Dir.cwd().createDirPath(io, dir) catch return error.CannotWrite;
+    const file = try std.fs.path.join(a, &.{ dir, linkName(link.uri) });
+    defer a.free(file);
+    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = bytes }) catch return error.CannotWrite;
+    return a.dupe(u8, &got);
+}
+
+/// The folders, besides `<project>/fonts`, that the fonts of the project
+/// at `root` are in: the folders of its font files, and the cache folders
+/// of its font links that are fetched and check out. Allocated from `a`
+/// (an arena); empty when the project file cannot be read.
+pub fn fontDirs(a: Allocator, io: std.Io, root: []const u8, cache_root: ?[]const u8) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    const file = try std.fs.path.join(a, &.{ root, file_name });
+    const text = std.Io.Dir.cwd().readFileAlloc(io, file, a, .limited(4 << 20)) catch return out.items;
+    var p = parse(a, text, null) catch return out.items;
+    defer p.deinit();
+    const own_fonts = try std.fs.path.join(a, &.{ root, "fonts" });
+    for (p.files.items) |f| {
+        if (f.role != .font) continue;
+        const d = try std.fs.path.join(a, &.{ root, std.fs.path.dirname(f.path) orelse "." });
+        if (std.mem.eql(u8, d, own_fonts) or contains(out.items, d)) continue;
+        try out.append(a, d);
+    }
+    if (cache_root) |c| for (p.links.items) |l| {
+        if (l.role != .font or linkState(a, io, c, l) != .ok) continue;
+        const d = try linkDir(a, c, l.sha256);
+        if (!contains(out.items, d)) try out.append(a, d);
+    };
+    return out.items;
+}
+
+fn contains(list: []const []const u8, s: []const u8) bool {
+    for (list) |x| if (std.mem.eql(u8, x, s)) return true;
+    return false;
+}
+
 const testing = std.testing;
 
 test "a project file read and written again keeps its metadata, parts, files, links and unknown keys" {
@@ -385,4 +492,26 @@ test "parts added by file get unique keys" {
     try testing.expectEqualStrings("key-pad", p.parts.items[0].key);
     try testing.expectEqualStrings("key-pad-2", p.parts.items[1].key);
     try testing.expectEqual(@as(?usize, 1), p.partOf("other/key-pad.graven"));
+}
+
+test "a linked file is kept by its hash, checked when read back, and a changed one refused" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(root);
+    try testing.expectEqualStrings("SomeFont.otf", linkName("https://example.com/fonts/SomeFont.otf?v=2"));
+    try testing.expectEqualStrings("file", linkName("https://example.com/"));
+    var link: Link = .{ .key = "f", .uri = "https://example.com/f/A.otf", .role = .font };
+    try testing.expectEqual(LinkState.unpinned, linkState(testing.allocator, io, root, link));
+    const pin = try storeLink(testing.allocator, io, root, link, "font bytes");
+    defer testing.allocator.free(pin);
+    link.sha256 = pin;
+    try testing.expectEqual(LinkState.ok, linkState(testing.allocator, io, root, link));
+    try testing.expectError(error.HashMismatch, storeLink(testing.allocator, io, root, link, "other bytes"));
+    // The cached file changed under it: no longer taken.
+    const file = (try linkPath(testing.allocator, root, link)).?;
+    defer testing.allocator.free(file);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = "tampered" });
+    try testing.expectEqual(LinkState.mismatch, linkState(testing.allocator, io, root, link));
 }

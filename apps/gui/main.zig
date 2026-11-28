@@ -28,6 +28,7 @@ const richtext = @import("graven_richtext");
 const icons = @import("icons.zig");
 const iconfile = @import("iconfile.zig");
 const motd = @import("motd.zig");
+const links = @import("links.zig");
 const display = @import("display.zig");
 const screen_profile = @import("screen_profile.zig");
 const canvas_theme = @import("canvas_theme.zig");
@@ -1670,6 +1671,7 @@ fn ensureProject() void {
 
 /// Closes the project (its parts are closed already).
 fn dropProject() void {
+    link_states_stale = true;
     if (project_open) project.deinit();
     project_open = false;
     if (project_dir) |d| state.gpa.free(d);
@@ -1753,6 +1755,7 @@ fn saveProjectTo(dir_in: []const u8) void {
 /// Opens the project in folder `path` (or whose project file `path` is):
 /// its parts, each in a part of its own; the first's view shown.
 fn openProject(path: []const u8) void {
+    link_states_stale = true;
     const a = dvui.currentWindow().arena();
     const is_file = std.mem.eql(u8, std.fs.path.basename(path), graven_project.file_name);
     const dir = if (is_file) (std.fs.path.dirname(path) orelse ".") else path;
@@ -1928,9 +1931,16 @@ fn homeView() void {
         var lb: [200]u8 = undefined;
         _ = homeRow(.file, std.fmt.bufPrint(&lb, "{s}  ·  {s}{s}{s}", .{ f.path, @tagName(f.role), if (f.licence.len > 0) "  ·  " else "", f.licence }) catch f.path, listTag("project.files", f.key), @intCast(k), 500 + k);
     }
+    const states = linkStates();
     for (project.links.items, 0..) |l, k| {
         var lb: [300]u8 = undefined;
-        _ = homeRow(.file, std.fmt.bufPrint(&lb, "{s}  ·  {s}  ·  linked, not shipped", .{ l.uri, @tagName(l.role) }) catch l.uri, listTag("project.links", l.key), @intCast(k), 700 + k);
+        const st: []const u8 = if (links.busy()) "fetching…" else if (k < states.len) switch (states[k]) {
+            .ok => "linked, fetched and checked",
+            .missing => "linked, not fetched",
+            .unpinned => "linked, not fetched (pinned when fetched)",
+            .mismatch => "linked: the copy fetched does not match its SHA-256, not used",
+        } else "linked";
+        _ = homeRow(.file, std.fmt.bufPrint(&lb, "{s}  ·  {s}  ·  {s}", .{ l.uri, @tagName(l.role), st }) catch l.uri, listTag("project.links", l.key), @intCast(k), 700 + k);
     }
     if (project.files.items.len == 0 and project.links.items.len == 0) {
         dvui.labelNoFmt(@src(), "None yet: fonts and other files shipped with the project, or linked where they cannot be.", .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
@@ -1940,6 +1950,12 @@ fn homeView() void {
         defer row.deinit();
         keyButton(@src(), "add-file", 0, .{});
         keyButton(@src(), "add-link", 0, .{});
+        for (states) |st| {
+            if (st != .ok and !links.busy()) {
+                keyButton(@src(), "fetch-links", 0, .{});
+                break;
+            }
+        }
     }
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 18 } });
@@ -2011,8 +2027,86 @@ fn addProjectLink(uri: []const u8) void {
         if (std.ascii.eqlIgnoreCase(ext, e)) break true;
     } else false;
     project.links.append(project.arena.allocator(), .{ .key = key, .uri = project.own(uri) catch return, .role = if (font) .font else .other }) catch return;
+    link_states_stale = true;
     if (project_dir != null) _ = writeProjectFile();
     tell("Linked: the file is not shipped with the project. ");
+}
+
+/// What the cache holds for each of the project's links, worked out again
+/// only when something may have changed it (a file read and hashed each).
+var link_states: std.ArrayList(graven_project.LinkState) = .empty;
+var link_states_stale = true;
+
+fn linkStates() []const graven_project.LinkState {
+    if (!link_states_stale and link_states.items.len == project.links.items.len) return link_states.items;
+    link_states_stale = false;
+    link_states.clearRetainingCapacity();
+    const cache = platform.appDir(state.gpa, .cache) catch null;
+    defer if (cache) |c| state.gpa.free(c);
+    for (project.links.items) |l| {
+        const st: graven_project.LinkState = if (cache) |c| graven_project.linkState(state.gpa, dvui.io, c, l) else if (l.sha256.len == 0) .unpinned else .missing;
+        link_states.append(state.gpa, st) catch break;
+    }
+    return link_states.items;
+}
+
+/// Fetches the project's links not yet in the cache (or not matching it).
+fn fetchLinks() void {
+    const a = dvui.currentWindow().arena();
+    const cache = platform.appDir(a, .cache) catch {
+        tell("There is no cache folder to fetch into. ");
+        return;
+    };
+    const states = linkStates();
+    var todo: std.ArrayList(links.Job) = .empty;
+    for (project.links.items, 0..) |l, k| {
+        if (k < states.len and states[k] == .ok) continue;
+        todo.append(a, .{ .key = l.key, .uri = l.uri, .role = l.role, .sha256 = l.sha256 }) catch return;
+    }
+    if (todo.items.len == 0) {
+        tell("Every linked file is fetched and checked. ");
+        return;
+    }
+    if (links.start(dvui.io, cache, todo.items)) tell("Fetching the linked files… ");
+}
+
+/// Takes in a fetch's outcomes: unpinned links pinned to what came, the
+/// project file written, and every part's fonts looked for again.
+fn linksFetched(done: []const links.Outcome) void {
+    link_states_stale = true;
+    var got: usize = 0;
+    var pinned = false;
+    var first_why: ?[]const u8 = null;
+    var first_key: []const u8 = "";
+    for (done) |o| {
+        const hash = o.sha256 orelse {
+            if (first_why == null) {
+                first_why = o.why;
+                first_key = o.key;
+            }
+            continue;
+        };
+        got += 1;
+        for (project.links.items) |*l| if (std.mem.eql(u8, l.key, o.key) and l.sha256.len == 0) {
+            l.sha256 = project.own(hash) catch l.sha256;
+            pinned = true;
+        };
+    }
+    if (pinned and project_dir != null) _ = writeProjectFile();
+    // The fonts fetched are in folders the parts look in: load them again.
+    if (got > 0) {
+        const was = cur_part;
+        for (0..open_parts.items.len) |j| {
+            switchPart(j);
+            doc_fonts_loaded = false;
+        }
+        switchPart(was);
+    }
+    if (first_why) |why|
+        tell(std.fmt.bufPrint(&status_buf, "Fetched {d} of {d} linked files; {s}: {s}. ", .{ got, done.len, first_key, why }) catch "Some linked files could not be fetched. ")
+    else
+        tell(std.fmt.bufPrint(&status_buf, "Fetched and checked {d} linked file{s}. ", .{ got, if (got == 1) "" else "s" }) catch "Fetched the linked files. ");
+    dvui.refresh(null, @src(), null);
 }
 
 fn init(win: *dvui.Window) !void {
@@ -3525,6 +3619,7 @@ fn frame() !dvui.App.Result {
         if (open_parts.items.len > 0 and vl.views[vl.active].part != id) activatePart(id);
     }
     if (open_parts.items.len > 0) backToActivePart();
+    if (links.poll()) |done| linksFetched(done);
     // The screen's profile changed, or the window went to another screen.
     if (dvui.backend.kind == .sdl3) if (screen_profile.takeChanged()) {
         reloadScreenProfile();
@@ -19156,6 +19251,11 @@ const button_handlers = [_]ButtonHandler{
             file_prompt = .add_link;
             file_prompt_new = true;
             file_prompt_system = false;
+        }
+    }.f),
+    handler("project.fetch-links", struct {
+        fn f(_: i32) void {
+            fetchLinks();
         }
     }.f),
     handler("project.save-project", struct {

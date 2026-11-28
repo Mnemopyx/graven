@@ -189,6 +189,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "graven_fontsearch", .module = fontsearch },
             .{ .name = "graven_platform", .module = platform },
             .{ .name = "graven_glyphic", .module = glyphic },
+            .{ .name = "graven_project", .module = project },
         },
     });
 

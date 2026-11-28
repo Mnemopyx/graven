@@ -296,6 +296,7 @@ pub const all = [_]Element{
     .{ .id = "project.reference-part", .kind = .button, .label = "Refer to a part…" },
     .{ .id = "project.add-file", .kind = .button, .label = "Add file…" },
     .{ .id = "project.add-link", .kind = .button, .label = "Link a file…" },
+    .{ .id = "project.fetch-links", .kind = .button, .label = "Fetch linked files" },
     .{ .id = "project.save-project", .kind = .button, .label = "Save project" },
     .{ .id = "project.parts.*", .kind = .button, .label = "A part of the project, shown" },
     .{ .id = "project.listed.*", .kind = .button, .label = "A part of the project not open: opened" },

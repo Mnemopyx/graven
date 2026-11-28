@@ -1,6 +1,9 @@
 //! Font folders a document's fonts are found in before the installed ones:
 //! a `fonts` folder beside the document (the examples' `examples/fonts`),
-//! then `$GRAVEN_FONTS`, else a `fonts` folder beside the executable when
+//! then the `fonts` folder of the project the document is in (the folder
+//! above it holding `graven-project.toml`), the folders of the font files
+//! it lists and the cache folders of its fetched font links (each checked
+//! against its SHA-256), then `$GRAVEN_FONTS`, else a `fonts` folder beside the executable when
 //! there is one (a packaged build, such as the Windows one), else a `fonts`
 //! folder in the working folder (the math packages' fonts, from
 //! scripts/fetch-fonts.py). The GUI and the CLI
@@ -15,6 +18,7 @@ const platform = @import("graven_platform");
 const layout = @import("graven_layout");
 const glyphic = @import("graven_glyphic");
 const fontsearch = @import("graven_fontsearch");
+const project = @import("graven_project");
 
 const Allocator = std.mem.Allocator;
 
@@ -22,7 +26,17 @@ const Allocator = std.mem.Allocator;
 /// order, without repeats; allocated from `a`.
 pub fn dirsFor(a: Allocator, io: std.Io, doc_path: ?[]const u8) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
-    if (doc_path) |p| try out.append(a, try std.fs.path.join(a, &.{ std.fs.path.dirname(p) orelse ".", "fonts" }));
+    if (doc_path) |p| {
+        const beside = try std.fs.path.join(a, &.{ std.fs.path.dirname(p) orelse ".", "fonts" });
+        try out.append(a, beside);
+        if (project.folderOf(a, io, p)) |root| {
+            const own = try std.fs.path.join(a, &.{ root, "fonts" });
+            if (!std.mem.eql(u8, own, beside)) try out.append(a, own);
+            // Its font files elsewhere in it, and its fetched font links.
+            const cache = platform.appDir(a, .cache) catch null;
+            for (try project.fontDirs(a, io, root, cache)) |d| try out.append(a, d);
+        }
+    }
     const set = platform.env("GRAVEN_FONTS") orelse "";
     const shared: []const u8 = if (set.len > 0) set else try besideExe(a, io) orelse "fonts";
     for (out.items) |o| {
