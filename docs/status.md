@@ -1049,3 +1049,15 @@ The owner (2026-11-28): rework the icons to follow the style guide as the round-
 - Unchanged (not drawing tools): select, zoom, layers, text style, fit to tiles, constrain, panes, geometry and constraint kinds.
 - Seen: before/after sheets at 24, 32, 48 (hinted) and 64 px, light and dark; the canvas and sketch ribbons under Xvfb at 2880 × 1920, 200 %, Small and Medium keys.
 - Not exact: the canvas's polar array is dragged centre to edge (two points) while its icon (shared with the sketch's polar grid) shows three.
+
+## The rest of the icons to the finalized style (2026-11-28, built)
+
+The owner (2026-11-28): re-create every icon to the style the round-rect icons finalized; panels and tracks keep their own colours.
+
+- **Points and annotation, one rule each:** a point already there (not clicked) is a `mark` dot the hot points' size (r 2.0) with the same thin ring (`dot`); annotation (dimensions and their extension lines, ticks, angle arcs, right-angle marks, a constraint's sign) is thin and solid (`ANNOT` 0.9, `note`); construction stays thin and dashed (a symmetry axis is now construction). Dimensions everywhere are drawn as annotation.
+- **Selection:** Select area shows its drag's two corners hot, the pointer at the second; Select boundaries a hot click on the container's edge under the pointer.
+- **Geometry kinds:** circle filled `result` (closed drawn geometry); line and ray dashed at full weight, as their tools (construction-only kinds); points the new size.
+- **Layers:** three stacked sheets, each filled and outlined, the top one `base`.
+- **Polar array on the canvas:** its own icon, `tool-polar-array` (dragged centre to edge: the centre and one rim point hot, a full array of rings and spokes), so it no longer shares the sketch polar grid's three-click icon.
+- Unchanged, already by the rules: zoom to context, text style, fit to tiles, the pane icons, con-locked, con-parallel, geo-edge.
+- Seen: before/after sheets (24, 32, 48 hinted, 64 px, light and dark); the GUI under Xvfb at 200 %.

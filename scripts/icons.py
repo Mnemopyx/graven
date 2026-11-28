@@ -250,7 +250,7 @@ def dimension(a, b, off):
     b2 = (b[0] + nx, b[1] + ny)
     gap = 0.25
     ext = line(a[0] + nx * gap, a[1] + ny * gap, a2[0] + nx * 0.2, a2[1] + ny * 0.2) + line(b[0] + nx * gap, b[1] + ny * gap, b2[0] + nx * 0.2, b2[1] + ny * 0.2)
-    return ext + arrow(a2[0], a2[1], b2[0], b2[1], 2.2) + arrow(b2[0], b2[1], a2[0], a2[1], 2.2)
+    return note(ext + arrow(a2[0], a2[1], b2[0], b2[1], 2.2) + arrow(b2[0], b2[1], a2[0], a2[1], 2.2))
 
 
 def ring(cx, cy, r, a0=0.0, a1=2 * math.pi, n=32):
@@ -258,9 +258,18 @@ def ring(cx, cy, r, a0=0.0, a1=2 * math.pi, n=32):
     return [("ink", arc(cx, cy, r, a0, a1, n))]
 
 
-def dot(x, y, r=1.7):
-    """A sketch point."""
-    return circle(x, y, r, "mark")
+def dot(x, y, r=2.0):
+    """A sketch point already there (not clicked): the hot points' size and
+    thin ring, in the mark slot."""
+    return width(circle(x, y, r, "mark"), 0.9)
+
+
+ANNOT = 0.9  # annotation: dimensions, ticks, angle marks, a constraint's sign
+
+
+def note(parts):
+    """`parts` as annotation: thin, solid."""
+    return width(parts, ANNOT)
 
 
 def hot(x, y, r=2.0):
@@ -496,6 +505,17 @@ def tool_polar_grid():
     return out + hot(cx, cy) + hot(*pt(cx, cy, r, a0)) + hot(*pt(cx, cy, r, a1))
 
 
+def tool_polar_array():
+    """The canvas's polar array: dragged from its centre out to its edge."""
+    cx, cy, r = 12, 10, 8.5
+    rim = pt(cx, cy, r, -math.pi / 4)
+    out = closed_fill(arc(cx, cy, r, 0, 2 * math.pi, 40)[:-1]) + ring(cx, cy, r * 0.55)
+    for k in range(6):
+        a = -math.pi / 4 + k * math.pi / 3
+        out += line(*pt(cx, cy, r * 0.55, a), *pt(cx, cy, r, a))
+    return out + hot(cx, cy) + hot(*rim)
+
+
 def tool_dial():
     cx, cy, r = 12, 10.5, 8.5
     a0, a1 = math.pi * 0.75, math.pi * 2.25  # a 270 degree gauge, through the top
@@ -538,12 +558,12 @@ ICONS = {
     # Guides.
     "construction-line": dashes([(1.5, 16.5), (22.5, 3.5)], 2.4, 1.8) + hot(7, 13.1) + hot(17, 6.9),
     # The view's layers.
-    "layers": polygon([(12, 2), (21, 6.5), (12, 11), (3, 6.5)], "neutral") + polyline([(3, 10), (12, 14.5), (21, 10)]) + polyline([(3, 13.5), (12, 18), (21, 13.5)]),
+    "layers": polygon([(12, 9), (21, 13.5), (12, 18), (3, 13.5)], "neutral") + polygon([(12, 5.5), (21, 10), (12, 14.5), (3, 10)], "neutral") + polygon([(12, 2), (21, 6.5), (12, 11), (3, 6.5)], "base"),
     # The view: what is chosen, framed.
     "zoom-to-context": [("fill", [(3, 2), (21, 2), (21, 17), (3, 17)], "base")] + corners(3, 2, 21, 17, 4) + rect(8, 6.5, 8, 6, "focus", 0.8),
     # Choosing: a container's boundary (haloed), an area.
-    "select-boundaries": [("fill", rounded(1.2, 1.2, 17.6, 15.6, 2.4), "focus")] + rect(3, 3, 14, 12, "base") + rect(5, 7.2, 10, 3.6, "subject", 0.6) + pointer(15.5, 9.5),
-    "select-area": container(3, 2.5, 15, 12, "focus") + pointer(15.5, 9.5),
+    "select-boundaries": [("fill", rounded(1.2, 1.2, 17.6, 15.6, 2.4), "focus")] + rect(3, 3, 14, 12, "base") + rect(5, 7.2, 10, 3.6, "subject", 0.6) + hot(17, 11.5) + pointer(17, 11.5),
+    "select-area": container(3, 2.5, 15, 12, "focus") + hot(3, 2.5) + hot(18, 14.5) + pointer(18, 14.5),
     # Sketching inside a sketch: one made; a shape drawn; constrained.
     # One click: where its origin goes (its axes dashed), a drawing in it.
     "new-sketch": container(2.5, 2.5, 19, 15, "paper") + construction([(7, 2.5), (7, 17.5)]) + construction([(2.5, 13), (21.5, 13)]) + curve([(9.5, 10.5), (12, 5.5), (15.5, 9), (19, 5)]) + hot(7, 13),
@@ -576,9 +596,10 @@ ICONS = {
     "tool-polygon": tool_polygon(),
     "tool-rect-array": tool_rect_array(),
     "tool-polar-grid": tool_polar_grid(),
+    "tool-polar-array": tool_polar_array(),
     "tool-dial": tool_dial(),
     "tool-tessellate": tool_tessellate(),
-    "constrain": line(4, 15, 18, 9) + circle(4, 15, 1.8, "mark") + circle(18, 9, 1.8, "mark") + dimension((4, 15), (18, 9), 4.2),
+    "constrain": line(4, 15, 18, 9) + dot(4, 15) + dot(18, 9) + dimension((4, 15), (18, 9), 4.2),
     # Panes, each named by its official name ("pane-" + its id): drawn in
     # its heading and on its tab, so a pane is known at a glance wherever
     # it is docked.
@@ -589,30 +610,30 @@ ICONS = {
     # Sketch geometry, as Properties names a constraint's objects.
     "geo-point": dot(12, 11, 2.6),
     "geo-segment": line(5, 17, 19, 5) + dot(5, 17) + dot(19, 5),
-    "geo-circle": ring(12, 11, 7.5) + dot(12, 11, 1.3),
-    "geo-arc": ring(12, 13, 8, math.pi, 2 * math.pi, 16) + dot(4, 13) + dot(20, 13) + dot(12, 13, 1.3),
-    "geo-line": dashes([(2, 18), (22, 4)], 2.4, 1.6),
-    "geo-ray": dot(4, 16) + arrow(4, 16, 21, 5),
+    "geo-circle": closed_fill(arc(12, 11, 7.5, 0, 2 * math.pi, 40)[:-1]) + dot(12, 11, 1.3),
+    "geo-arc": ring(12, 14, 8.5, math.pi, 2 * math.pi, 16) + dot(3.5, 14) + dot(20.5, 14) + dot(12, 14, 1.3),
+    "geo-line": dashes([(1.5, 17.5), (22.5, 1.5)], 2.0, 1.5),
+    "geo-ray": dashes([(4, 16), (20.5, 3.4)], 2.0, 1.5) + arrow(4, 16, 20.5, 3.4, 3.0)[1:] + dot(4, 16),
     "geo-edge": [("fill", [(4, 4), (20, 4), (20, 18), (4, 18)], "base")] + line(4, 4, 4, 18) + dashes([(4, 4), (20, 4), (20, 18), (4, 18)], 2, 1.5),
     # Constraint kinds.
     "con-coincident": line(3, 17, 12, 10) + line(12, 10, 21, 15) + dot(12, 10, 2.4),
-    "con-horizontal": line(4, 12, 20, 12) + dot(4, 12) + dot(20, 12) + line(12, 5, 12, 8),
-    "con-vertical": line(12, 3, 12, 19) + dot(12, 3) + dot(12, 19) + line(5, 11, 8, 11),
-    "con-on-object": ring(12, 20, 13, math.pi * 1.15, math.pi * 1.85, 16) + dot(12, 7, 2.2),
+    "con-horizontal": line(4, 12, 20, 12) + dot(4, 12) + dot(20, 12) + note(line(12, 4.5, 12, 8)),
+    "con-vertical": line(12, 3.5, 12, 18.5) + dot(12, 3.5) + dot(12, 18.5) + note(line(4.5, 11, 8, 11)),
+    "con-on-object": ring(12, 20, 13, math.pi * 1.15, math.pi * 1.85, 16) + dot(12, 7),
     "con-locked": rect(6, 10, 12, 9, "mark", 1.0) + ring(12, 10, 4, math.pi, 2 * math.pi, 12) + line(12, 13.5, 12, 15.5),
     "con-distance": dot(4, 16) + dot(20, 8) + dimension((4, 16), (20, 8), 3.5),
-    "con-distance-x": dot(4, 16) + dot(20, 16) + line(4, 14, 4, 6) + line(20, 14, 20, 6) + arrow(12, 8, 4, 8, 2.2) + arrow(12, 8, 20, 8, 2.2),
-    "con-distance-y": dot(6, 3.5) + dot(6, 18.5) + line(8, 3.5, 18, 3.5) + line(8, 18.5, 18, 18.5) + arrow(16, 11, 16, 3.5, 2.2) + arrow(16, 11, 16, 18.5, 2.2),
-    "con-line-distance": line(3, 18, 21, 18) + dot(12, 5) + arrow(12, 11.5, 12, 5.5, 2.2) + arrow(12, 11.5, 12, 18, 2.2),
-    "con-radius": ring(12, 11, 8) + dot(12, 11, 1.3) + arrow(12, 11, 17.6, 5.4, 2.4),
-    "con-diameter": ring(12, 11, 8) + arrow(12, 11, 17.6, 5.4, 2.4) + arrow(12, 11, 6.4, 16.6, 2.4),
-    "con-angle": line(4, 18, 21, 18) + line(4, 18, 17, 5) + ring(4, 18, 10, -math.pi / 4, 0, 8),
+    "con-distance-x": dot(4, 16) + dot(20, 16) + note(line(4, 13.5, 4, 6) + line(20, 13.5, 20, 6) + arrow(12, 8, 4, 8, 2.2) + arrow(12, 8, 20, 8, 2.2)),
+    "con-distance-y": dot(5, 4) + dot(5, 18) + note(line(7.5, 4, 18, 4) + line(7.5, 18, 18, 18) + arrow(16, 11, 16, 4, 2.2) + arrow(16, 11, 16, 18, 2.2)),
+    "con-line-distance": line(3, 18, 21, 18) + dot(12, 5) + note(arrow(12, 11.5, 12, 7, 2.2) + arrow(12, 11.5, 12, 18, 2.2)),
+    "con-radius": ring(12, 11, 8) + dot(12, 11, 1.3) + note(arrow(12, 11, 17.6, 5.4, 2.4)),
+    "con-diameter": ring(12, 11, 8) + note(arrow(12, 11, 17.6, 5.4, 2.4) + arrow(12, 11, 6.4, 16.6, 2.4)),
+    "con-angle": line(4, 18, 21, 18) + line(4, 18, 17, 5) + note(ring(4, 18, 10, -math.pi / 4, 0, 8)),
     "con-parallel": line(4, 14, 14, 4) + line(10, 20, 20, 10),
-    "con-perpendicular": line(4, 18, 20, 18) + line(12, 18, 12, 4) + polyline([(12, 14), (16, 14), (16, 18)]),
-    "con-tangent": ring(10, 12, 6.5) + line(3, 5.5, 21, 5.5) + dot(10, 5.5, 1.5),
-    "con-equal": line(3, 8, 13, 8) + line(11, 15, 21, 15) + line(8, 6, 8, 10) + line(16, 13, 16, 17),
-    "con-equal-distance": line(3, 12, 21, 12) + dot(3, 12) + dot(12, 12) + dot(21, 12) + line(6.5, 9.5, 8.5, 14.5) + line(15.5, 9.5, 17.5, 14.5),
-    "con-symmetric": dashes([(12, 2), (12, 20)], 2, 1.5) + dot(5, 11) + dot(19, 11) + arrow(9.5, 11, 6.5, 11, 2) + arrow(14.5, 11, 17.5, 11, 2),
+    "con-perpendicular": line(4, 18, 20, 18) + line(12, 18, 12, 4) + note(polyline([(12, 14), (16, 14), (16, 18)])),
+    "con-tangent": ring(10, 12, 6.5) + line(3, 5.5, 21, 5.5) + dot(10, 5.5),
+    "con-equal": line(3, 8, 13, 8) + line(11, 15, 21, 15) + note(line(8, 5.5, 8, 10.5) + line(16, 12.5, 16, 17.5)),
+    "con-equal-distance": line(3, 12, 21, 12) + dot(3, 12) + dot(12, 12) + dot(21, 12) + note(line(6.5, 9, 8.5, 15) + line(15.5, 9, 17.5, 15)),
+    "con-symmetric": construction([(12, 2), (12, 20)]) + dot(5, 11) + dot(19, 11) + note(arrow(9.5, 11, 6.5, 11, 2) + arrow(14.5, 11, 17.5, 11, 2)),
 }
 
 # --- Hinting -----------------------------------------------------------------

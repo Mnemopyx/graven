@@ -125,6 +125,7 @@ pub const GIcon = enum {
     tool_polygon,
     tool_rect_array,
     tool_polar_grid,
+    tool_polar_array,
     tool_dial,
     tool_tessellate,
 

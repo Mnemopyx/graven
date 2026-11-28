@@ -16124,7 +16124,7 @@ fn toolBar() void {
         const on = state.tool == .add_array;
         var awd: dvui.WidgetData = undefined;
         ribbon_next_drop = .array;
-        keyIcon(@src(), "add-array", (if (array_tool.polar) icons.graven(.tool_polar_grid) else icons.graven(.tool_rect_array)) orelse dvui.entypo.grid, 0, .{
+        keyIcon(@src(), "add-array", (if (array_tool.polar) icons.graven(.tool_polar_array) else icons.graven(.tool_rect_array)) orelse dvui.entypo.grid, 0, .{
             .data_out = &awd,
             .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
