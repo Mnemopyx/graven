@@ -619,6 +619,80 @@ pub const LegendSheet = struct {
     /// A text sheet's column shown in its text holders (0: the default);
     /// an empty cell shows the default.
     shown: usize = 0,
+    /// A data sheet (the owner, 2026-11-28: fastener sizes): its rows
+    /// stand on their own, named, for parameters to read by name and then
+    /// hold by ID (`sheetValue`); its scope is `.none` and it drives no
+    /// slot.
+    data: bool = false,
+    /// What each column holds, by place (beside `columns`): markup, or a
+    /// measurement in its unit (`ColumnMeasure`). A column past its end
+    /// holds markup, as every column of a legend or text sheet does.
+    measures: std.ArrayList(ColumnMeasure) = .empty,
+    /// The built-in sheet it is a copy of (`datasheets.builtins`, its id),
+    /// and that built-in's version. A copy of a built-in is read-only
+    /// (its cells are a standard's); `copySheet` makes an editable one.
+    builtin: []const u8 = "",
+    builtin_version: u32 = 0,
+
+    /// What column `col` (from 0, after the name column) holds.
+    pub fn measure(sh: *const LegendSheet, col: usize) ColumnMeasure {
+        return if (col < sh.measures.items.len) sh.measures.items[col] else .{};
+    }
+
+    pub fn readOnly(sh: *const LegendSheet) bool {
+        return sh.builtin.len > 0;
+    }
+};
+
+/// What a sheet column's cells hold: markup (a legend's, a text's), or a
+/// measurement: a length or an angle in `unit` (a bare number in a cell is
+/// in it; a cell may name another unit of its kind), or a plain number (a
+/// count, threads per inch).
+pub const ColumnKind = enum {
+    markup,
+    length,
+    angle,
+    number,
+};
+
+pub const ColumnMeasure = struct {
+    kind: ColumnKind = .markup,
+    unit: units_.Unit = .mm,
+
+    /// How the column's unit is written in a header: "mm", "in", "deg";
+    /// "#" for a plain number; "" for markup.
+    pub fn symbol(cm: ColumnMeasure) []const u8 {
+        return switch (cm.kind) {
+            .markup => "",
+            .number => "#",
+            .length, .angle => cm.unit.symbol(),
+        };
+    }
+
+    /// The measure a header's bracketed unit names ("mm", "in", "deg",
+    /// "#"), or null.
+    pub fn ofSymbol(sym: []const u8) ?ColumnMeasure {
+        if (std.mem.eql(u8, sym, "#")) return .{ .kind = .number };
+        const u = units_.bySymbol(sym) orelse return null;
+        const d = u.def().dimension orelse return null;
+        return .{ .kind = if (d == .angle) .angle else .length, .unit = u };
+    }
+
+    /// A cell's value in base units (mm, degrees; a number as it is), or
+    /// null for an empty cell, markup, or text that is not one.
+    pub fn value(cm: ColumnMeasure, text: []const u8) ?f64 {
+        const t = std.mem.trim(u8, text, " ");
+        if (t.len == 0) return null;
+        switch (cm.kind) {
+            .markup => return null,
+            .number => return std.fmt.parseFloat(f64, t) catch null,
+            .length, .angle => {
+                const q = units_.Quantity.parse(t, cm.unit) orelse return null;
+                if (q.needsReference()) return null;
+                return q.resolve(null);
+            },
+        }
+    }
 };
 
 /// A key's row: its name, and a cell for each column (markup; missing
@@ -892,6 +966,7 @@ pub const MeasureUnit = struct {
     unit: units_.Unit,
 };
 const units_ = @import("graven_constraint").units;
+const datasheets_ = @import("datasheets.zig");
 
 pub const TileRegion = struct {
     id: ObjectId = .none,
@@ -5481,7 +5556,7 @@ pub const Model = struct {
         var near: std.ArrayList(TileId) = .empty;
         defer near.deinit(al);
         for (m.sheets.items, 0..) |sh, si| {
-            if (sh.texts) continue;
+            if (sh.texts or sh.data) continue;
             const col = for (sh.columns.items, 0..) |c, k| {
                 if (std.mem.eql(u8, c, slot)) break k;
             } else continue;
@@ -5566,6 +5641,7 @@ pub const Model = struct {
     /// The object a sheet's row names, looked up by `name`: a key in its
     /// scope; for a text sheet, a caption, else a track, of that name.
     fn sheetLookup(m: *const Model, al: Allocator, sh: *const LegendSheet, name: []const u8) Allocator.Error!?ObjectId {
+        if (sh.data) return null;
         if (!sh.texts) return m.keyInScope(al, sh.scope, name);
         for (m.sketches.items) |it| for (it.captions.items) |sc| if (std.mem.eql(u8, sc.name, name)) return sc.id;
         for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| {
@@ -5977,7 +6053,7 @@ pub const Model = struct {
         var done: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
         defer done.deinit(al);
         for (m.sheets.items) |sh| {
-            if (sh.texts) continue;
+            if (sh.texts or sh.data) continue;
             for (sh.rows.items) |row| {
                 // Its key, by the ID it is linked to.
                 const key = row.target;
@@ -6063,6 +6139,7 @@ pub const Model = struct {
     /// others the columns' slots, which follow.
     pub fn setSheetCell(m: *Model, id: ObjectId, row: usize, col: usize, text: []const u8) Error!void {
         const sh = try m.sheetById(id);
+        if (sh.readOnly()) return error.Sealed;
         if (row >= sh.rows.items.len or col > sh.columns.items.len) return error.NoSuchItem;
         const r = &sh.rows.items[row];
         if (col == 0) {
@@ -6084,6 +6161,7 @@ pub const Model = struct {
     /// cells empty.
     pub fn addSheetRow(m: *Model, id: ObjectId, at: ?usize, key: []const u8) Error!void {
         const sh = try m.sheetById(id);
+        if (sh.readOnly()) return error.Sealed;
         var row: SheetRow = .{ .key = try m.a().dupe(u8, key) };
         for (sh.columns.items) |_| try row.cells.append(m.a(), "");
         try sh.rows.insert(m.a(), @min(at orelse sh.rows.items.len, sh.rows.items.len), row);
@@ -6095,6 +6173,7 @@ pub const Model = struct {
     /// hold, no longer driven.
     pub fn removeSheetRow(m: *Model, id: ObjectId, row: usize) Error!void {
         const sh = try m.sheetById(id);
+        if (sh.readOnly()) return error.Sealed;
         if (row >= sh.rows.items.len) return error.NoSuchItem;
         _ = sh.rows.orderedRemove(row);
         try m.syncSheets();
@@ -6107,7 +6186,9 @@ pub const Model = struct {
         const si = m.sheetIndex(id) orelse return error.NoSuchObject;
         const al = m.arena.child_allocator;
         const sh = &m.sheets.items[si];
+        if (sh.readOnly()) return error.Sealed;
         const k = @min(at orelse sh.columns.items.len, sh.columns.items.len);
+        if (k < sh.measures.items.len) try sh.measures.insert(m.a(), k, .{});
         try sh.columns.insert(m.a(), k, try m.a().dupe(u8, slot));
         var near: std.ArrayList(TileId) = .empty;
         defer near.deinit(al);
@@ -6135,8 +6216,10 @@ pub const Model = struct {
     /// its slots keep what they hold, no longer driven.
     pub fn removeSheetColumn(m: *Model, id: ObjectId, col: usize) Error!void {
         const sh = try m.sheetById(id);
+        if (sh.readOnly()) return error.Sealed;
         if (col >= sh.columns.items.len) return error.NoSuchItem;
         _ = sh.columns.orderedRemove(col);
+        if (col < sh.measures.items.len) _ = sh.measures.orderedRemove(col);
         for (sh.rows.items) |*row| if (col < row.cells.items.len) {
             _ = row.cells.orderedRemove(col);
         };
@@ -6147,6 +6230,97 @@ pub const Model = struct {
     pub fn renameSheet(m: *Model, id: ObjectId, name: []const u8) Error!void {
         (try m.sheetById(id)).name = try m.a().dupe(u8, name);
         m.revision += 1;
+    }
+
+    /// Adds a copy of built-in sheet `builtin_id` (`datasheets.builtins`)
+    /// to the document, so the file holds what it uses, read-only; one
+    /// already copied (of that built-in, unchanged since it is read-only)
+    /// is returned instead. Returns its ID.
+    pub fn addBuiltinSheet(m: *Model, builtin_id: []const u8) Error!ObjectId {
+        for (m.sheets.items) |sh| if (std.mem.eql(u8, sh.builtin, builtin_id)) return sh.id;
+        const b = datasheets_.builtin(builtin_id) orelse return error.NoSuchObject;
+        const al = m.arena.child_allocator;
+        var t = datasheets_.parse(al, b.csv) catch return error.BadValue;
+        defer t.deinit(al);
+        var sh: LegendSheet = .{
+            .id = m.newId(),
+            .name = try m.a().dupe(u8, b.name),
+            .scope = .none,
+            .data = true,
+            .builtin = try m.a().dupe(u8, b.id),
+            .builtin_version = b.version,
+        };
+        for (t.columns) |c| {
+            try sh.columns.append(m.a(), try m.a().dupe(u8, c.name));
+            try sh.measures.append(m.a(), c.measure);
+        }
+        for (t.rows) |r| {
+            var row: SheetRow = .{ .key = try m.a().dupe(u8, r[0]) };
+            for (r[1..]) |cell| try row.cells.append(m.a(), try m.a().dupe(u8, cell));
+            try sh.rows.append(m.a(), row);
+        }
+        try sh.sources.append(m.a(), .{ .uri = try std.fmt.allocPrint(m.a(), "graven:sheets/{s}@{d}", .{ b.id, b.version }) });
+        try m.sheets.append(m.a(), sh);
+        m.revision += 1;
+        return sh.id;
+    }
+
+    /// A new data sheet named `name` with sheet `id`'s columns, measures
+    /// and rows: an editable copy (of a built-in, or of any sheet).
+    /// Returns its ID.
+    pub fn copySheet(m: *Model, id: ObjectId, name: []const u8) Error!ObjectId {
+        const from = m.sheets.items[m.sheetIndex(id) orelse return error.NoSuchObject];
+        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = from.scope, .texts = from.texts, .data = from.data, .shown = from.shown };
+        for (from.columns.items) |c| try sh.columns.append(m.a(), c);
+        for (from.measures.items) |c| try sh.measures.append(m.a(), c);
+        for (from.rows.items) |r| {
+            var row: SheetRow = .{ .key = r.key };
+            for (r.cells.items) |c| try row.cells.append(m.a(), c);
+            try sh.rows.append(m.a(), row);
+        }
+        for (from.sources.items) |src| try sh.sources.append(m.a(), src);
+        try m.sheets.append(m.a(), sh);
+        m.revision += 1;
+        try m.syncSheets();
+        return sh.id;
+    }
+
+    /// Sets what column `col` (from 0) of sheet `id` holds: markup, or a
+    /// measurement in a unit. The cells stay as written; a bare number in
+    /// one is read in the new unit.
+    pub fn setSheetColumnMeasure(m: *Model, id: ObjectId, col: usize, measure: ColumnMeasure) Error!void {
+        const sh = try m.sheetById(id);
+        if (sh.readOnly()) return error.Sealed;
+        if (col >= sh.columns.items.len) return error.NoSuchItem;
+        while (sh.measures.items.len <= col) try sh.measures.append(m.a(), .{});
+        sh.measures.items[col] = measure;
+        m.revision += 1;
+    }
+
+    /// The row of sheet `id` named `name`, or null.
+    pub fn sheetRowNamed(m: *const Model, id: ObjectId, name: []const u8) ?usize {
+        const sh = m.sheets.items[m.sheetIndex(id) orelse return null];
+        for (sh.rows.items, 0..) |r, i| if (std.mem.eql(u8, r.key, name)) return i;
+        return null;
+    }
+
+    /// The column of sheet `id` named `name` (from 0, after the name
+    /// column), or null.
+    pub fn sheetColumnNamed(m: *const Model, id: ObjectId, name: []const u8) ?usize {
+        const sh = m.sheets.items[m.sheetIndex(id) orelse return null];
+        for (sh.columns.items, 0..) |c, i| if (std.mem.eql(u8, c, name)) return i;
+        return null;
+    }
+
+    /// The value of sheet `id`'s cell at `row`, column `col` (from 0,
+    /// after the name column), in base units (mm, degrees; a number as
+    /// it is); null for an empty cell, a markup column, or a cell that is
+    /// not a measurement.
+    pub fn sheetValue(m: *const Model, id: ObjectId, row: usize, col: usize) ?f64 {
+        const sh = &m.sheets.items[m.sheetIndex(id) orelse return null];
+        if (row >= sh.rows.items.len) return null;
+        const cells = sh.rows.items[row].cells.items;
+        return sh.measure(col).value(if (col < cells.len) cells[col] else "");
     }
 
     /// Removes sheet `id`: the slots it drove keep what they hold.
@@ -6178,6 +6352,22 @@ pub const Model = struct {
     pub fn sheetProblems(m: *const Model, al: Allocator, id: ObjectId, rows: *std.ArrayList(usize), cols: *std.ArrayList(usize)) Allocator.Error!void {
         const si = m.sheetIndex(id) orelse return;
         const sh = m.sheets.items[si];
+        if (sh.data) {
+            // A data sheet: columns of measurements whose cells do not
+            // read as one; its rows stand on their own.
+            for (sh.columns.items, 0..) |_, ci| {
+                const cm = sh.measure(ci);
+                if (cm.kind == .markup) continue;
+                for (sh.rows.items) |row| {
+                    const text = if (ci < row.cells.items.len) row.cells.items[ci] else "";
+                    if (std.mem.trim(u8, text, " ").len > 0 and cm.value(text) == null) {
+                        try cols.append(al, ci);
+                        break;
+                    }
+                }
+            }
+            return;
+        }
         if (sh.texts) {
             // A text sheet: rows naming no text holder; its columns are
             // languages, none unused.
@@ -11360,4 +11550,39 @@ test "an array grid's spacing and first point, typed, move its object; a grid fo
     try m.movePanel(plate, .{ .x = 5, .y = 7 });
     try std.testing.expectApproxEqAbs(12.565, m.gridOrigin(.{ .panel = plate }, gi).x, 1e-9);
     try std.testing.expectApproxEqAbs(50, m.gridOrigin(.{ .panel = plate }, gi).y, 1e-9);
+}
+
+test "a built-in data sheet: copied once, read-only, values in base units; an editable copy" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const id = try m.addBuiltinSheet("unified-inch");
+    try std.testing.expectEqual(id, try m.addBuiltinSheet("unified-inch"));
+    try std.testing.expectEqual(@as(usize, 1), m.sheets.items.len);
+    const row = m.sheetRowNamed(id, "1/4-20").?;
+    const col = m.sheetColumnNamed(id, "Clearance normal").?;
+    try std.testing.expectApproxEqAbs(0.2656 * 25.4, m.sheetValue(id, row, col).?, 1e-9);
+    try std.testing.expectEqual(@as(?f64, 20), m.sheetValue(id, row, m.sheetColumnNamed(id, "Threads per inch").?));
+    try std.testing.expectEqual(@as(?f64, null), m.sheetValue(id, row, m.sheetColumnNamed(id, "Normal drill").?));
+    try std.testing.expectError(error.Sealed, m.setSheetCell(id, row, col + 1, "0.3"));
+    const copy = try m.copySheet(id, "My inch screws");
+    try m.setSheetCell(copy, row, col + 1, "7mm");
+    try std.testing.expectApproxEqAbs(7, m.sheetValue(copy, row, col).?, 1e-9);
+    var rows: std.ArrayList(usize) = .empty;
+    defer rows.deinit(std.testing.allocator);
+    var cols: std.ArrayList(usize) = .empty;
+    defer cols.deinit(std.testing.allocator);
+    try m.sheetProblems(std.testing.allocator, copy, &rows, &cols);
+    try std.testing.expectEqual(@as(usize, 0), rows.items.len + cols.items.len);
+    try m.setSheetCell(copy, row, col + 1, "7deg");
+    try m.sheetProblems(std.testing.allocator, copy, &rows, &cols);
+    try std.testing.expectEqualSlices(usize, &.{col}, cols.items);
+    // The file keeps both, the built-in's copy still read-only.
+    const native = @import("native.zig");
+    const bytes = try native.encode(std.testing.allocator, &m);
+    defer std.testing.allocator.free(bytes);
+    var back = try native.decode(std.testing.allocator, bytes);
+    defer back.deinit();
+    try std.testing.expect(back.sheets.items[0].readOnly());
+    try std.testing.expectEqual(ColumnKind.number, back.sheets.items[0].measure(m.sheetColumnNamed(id, "Threads per inch").?).kind);
 }

@@ -22,6 +22,7 @@ pub const native = @import("native.zig");
 pub const history = @import("history.zig");
 pub const fonts = @import("fonts.zig");
 pub const import = @import("import.zig");
+pub const datasheets = @import("datasheets.zig");
 pub const constrain = @import("constrain.zig");
 pub const edit = @import("edit.zig");
 pub const caret = @import("caret.zig");

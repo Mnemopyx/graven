@@ -917,8 +917,8 @@ const Context = union(enum) {
             .prototype => "Tile prototype",
             .flows => "Flows",
             .flow => "Flow",
-            .sheets => "Legend sheets",
-            .sheet => "Legend sheet",
+            .sheets => "Sheets",
+            .sheet => |id| sheetKindName(id),
             .styles => "Text styles",
             .style => "Text style",
             .templates => "Style templates",
@@ -3649,7 +3649,15 @@ fn frame() !dvui.App.Result {
     // Buttons pressed last frame (or by a script): their actions.
     dispatchButtons();
     // GRAVEN_SHEET=1: the document's first sheet opened beside the canvas,
-    // once (for looking at sheets under a test display).
+    // once (for looking at sheets under a test display); the id of a
+    // built-in sheet (`iso-metric-coarse`): that one added, chosen and
+    // opened.
+    // (A few frames in: a sample is loaded first.)
+    if (env_sheet_frames < 5) env_sheet_frames += 1;
+    if (!env_sheet_opened and env_sheet_frames >= 5) if (platform.env("GRAVEN_SHEET")) |which| if (layout.datasheets.builtin(which) != null) {
+        env_sheet_opened = true;
+        addBuiltinSheet(which);
+    };
     if (!env_sheet_opened and state.model.sheets.items.len > 0) {
         env_sheet_opened = true;
         if (platform.env("GRAVEN_SHEET") != null) open_texts_sheet = state.model.sheets.items[0].id;
@@ -7059,10 +7067,25 @@ fn partTree() void {
     };
 }
 
-/// The legend sheets, in the Browser.
+/// Built-in sheet `builtin_id` in the document (added, read-only, if it
+/// is not there yet), chosen and opened beside the canvas.
+fn addBuiltinSheet(builtin_id: []const u8) void {
+    const id = act(.addBuiltinSheet, .{builtin_id}) catch return;
+    state.context = .{ .sheet = id };
+    openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+}
+
+/// What kind of sheet `id` is, for its properties' heading.
+fn sheetKindName(id: layout.model.ObjectId) []const u8 {
+    const si = state.model.sheetIndex(id) orelse return "Sheet";
+    const sh = state.model.sheets.items[si];
+    return if (sh.data) "Data sheet" else if (sh.texts) "Text sheet" else "Legend sheet";
+}
+
+/// The sheets, in the Browser: always there, for the built-ins (on its
+/// properties) even before the document has one.
 fn sheetsTree() void {
-    if (state.model.sheets.items.len == 0) return;
-    if (!treeNode(.sheets, "Legend sheets", 1, true, false)) return;
+    if (!treeNode(.sheets, "Sheets", 1, state.model.sheets.items.len > 0, false)) return;
     for (state.model.sheets.items) |sh| _ = treeNode(.{ .sheet = sh.id }, sh.name, 2, false, false);
 }
 
@@ -7097,6 +7120,24 @@ fn sheetProperties(id: layout.model.ObjectId) void {
     }
     propText("Columns", "name, {s}", .{cb[0..n]}, 2);
     propText("Rows", "{d}", .{sh.rows.items.len}, 3);
+    if (sh.data) {
+        // A data sheet: its rows stand alone, named, for parameters to
+        // read; a built-in's copy is read-only.
+        if (layout.datasheets.builtin(sh.builtin)) |b| {
+            propText("Standards", "{s}", .{b.standards}, 8);
+            propText("Read-only", "a copy of Graven's built-in sheet (version {d})", .{sh.builtin_version}, 9);
+        }
+        const a = dvui.currentWindow().arena();
+        var rows: std.ArrayList(usize) = .empty;
+        var cols: std.ArrayList(usize) = .empty;
+        m.sheetProblems(a, id, &rows, &cols) catch {};
+        if (cols.items.len > 0) propText("Not values", "{d} column{s} hold cells that are not measurements", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
+        propText("", "Each row is named; a measurement column's unit is in its heading. Holes and other objects read a row by its name.", .{}, 6);
+        keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        if (sh.readOnly()) keyButton(@src(), "make-an-editable-copy", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        return;
+    }
     if (sh.texts) {
         // A text sheet: which column its text holders show.
         {
@@ -8880,7 +8921,7 @@ var tab_add_from: [docviews.max_nodes]dvui.Rect.Natural = @splat(.{});
 /// pop-up (0 canvas and frames, 1 legend sheets, 2 manufacturing plans).
 const ViewContext = struct { view: docviews.View, space: usize = 0, name: []const u8, group: u2 };
 
-const context_groups = [_][]const u8{ "Canvas and frames", "Legend sheets", "Manufacturing plans", "Sketches" };
+const context_groups = [_][]const u8{ "Canvas and frames", "Sheets", "Manufacturing plans", "Sketches" };
 
 /// The document's contexts, in the pop-up's order.
 fn viewContexts(out: []ViewContext) []ViewContext {
@@ -9208,6 +9249,7 @@ var sheet_focus_for: u64 = 0;
 var sheet_editor_id: ?dvui.Id = null;
 /// Whether GRAVEN_SHEET has been looked at (see `frame`).
 var env_sheet_opened = false;
+var env_sheet_frames: u8 = 0;
 /// Whether the selected cell is in edit mode (its markup in an editor)
 /// rather than display mode (the glyphics it sets).
 var sheet_editing: bool = false;
@@ -9399,7 +9441,8 @@ fn sheetView(v: u8) void {
             // the focus colour.
             const shown = sh.texts and ci == @min(sh.shown, sh.columns.items.len -| 1);
             var hb: [80]u8 = undefined;
-            const label = if (shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{c}) catch c else c;
+            const ms = sh.measure(ci);
+            const label = if (shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{c}) catch c else if (ms.kind != .markup) std.fmt.bufPrint(&hb, "{s} ({s})", .{ c, ms.symbol() }) catch c else c;
             dvui.labelNoFmt(@src(), label, .{}, .{ .min_size_content = .{ .w = sheet_col_w }, .max_size_content = .width(sheet_col_w), .font = head_font, .padding = .{ .x = 6, .y = 3, .h = 3 }, .color_text = if (unused) .{ .color = colors.overflow } else if (shown) .{ .color = colors.paper } else null, .background = shown, .color_fill = .{ .color = if (shown) dvui.themeGet().focus else colors.titlebar.opacity(0) }, .border = .{ .x = 1 }, .color_border = .{ .color = colors.edge.opacity(0.3) }, .id_extra = ci });
         }
     }
@@ -9469,7 +9512,13 @@ fn sheetView(v: u8) void {
             });
             defer cell.deinit();
             const rs = cell.data().contentRectScale();
-            if (c == 0 or !drawCellMarkup(rs.r, 0, cell_font.lineHeight() * 0.55 * rs.s, sheetCellStyle(si, r, c), text, ink)) {
+            const value_cell = c > 0 and sh.measure(c - 1).kind != .markup;
+            if (value_cell) {
+                // A measurement: as written, in the interface's figures,
+                // flagged when it does not read as one.
+                const ok = text.len == 0 or sh.measure(c - 1).value(text) != null;
+                dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok) ink else colors.overflow } });
+            } else if (c == 0 or (sh.data and c > 0) or !drawCellMarkup(rs.r, 0, cell_font.lineHeight() * 0.55 * rs.s, sheetCellStyle(si, r, c), text, ink)) {
                 dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = ink } });
             }
             for (dvui.events()) |*e| {
@@ -9556,13 +9605,24 @@ fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout
 /// is typed; ending it keeps what was typed (each change went to the
 /// sheet as it was typed) and gives the name column's name to its key.
 fn sheetEdit(on: bool) void {
+    if (on and sheetReadOnly()) {
+        tell("A built-in sheet is read-only: Make an editable copy in its properties to change it. ");
+        return;
+    }
     if (!on) commitSheetName();
     sheet_editing = on;
     sheet_focus_for = 0;
 }
 
+/// Whether the selected cell's sheet is a built-in's read-only copy.
+fn sheetReadOnly() bool {
+    const si = state.model.sheetIndex(sheet_sel.sheet) orelse return false;
+    return state.model.sheets.items[si].readOnly();
+}
+
 /// Typing on a shown cell: it is edited anew, with what was typed.
 fn sheetEditWith(typed: []const u8) void {
+    if (sheetReadOnly()) return sheetEdit(true);
     const id = sheet_sel.sheet;
     if (sheet_sel.col == 0) {
         var ne: @TypeOf(sheet_name_edit.?) = .{ .sheet = id, .row = sheet_sel.row };
@@ -14875,7 +14935,12 @@ fn interfaceRow(key: []const u8) bool {
 fn sheetsProperties() void {
     const saved_group = pushGroup("sheets");
     defer popGroup(saved_group);
-    propText("Legend sheets", "{d}", .{state.model.sheets.items.len}, 1);
+    propText("Sheets", "{d}", .{state.model.sheets.items.len}, 1);
+    // Graven's built-in sheets: a click adds a read-only copy (or shows
+    // the one there is) and opens it beside the canvas.
+    propText("Built-in", "fastener sizes from the standards", .{}, 2);
+    keyButton(@src(), "add-iso-metric-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    keyButton(@src(), "add-unified-inch-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     if (labelSheetFind(undefined, label_store.sheet) == null) keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -17428,7 +17493,7 @@ fn lowerKind() []const u8 {
         .prototype => "tiles of the prototype",
         .flows => "flows",
         .flow => "the flow's tracks",
-        .sheets => "legend sheets",
+        .sheets => "sheets",
         .sheet => "the sheet's keys",
         .styles => "text styles",
         .style => "text style",
@@ -19893,6 +19958,31 @@ const button_handlers = [_]ButtonHandler{
                 else => return,
             };
             openBeside(.{ .kind = .sheet, .target = @intFromEnum(id) });
+        }
+    }.f),
+    handler("sheet.make-an-editable-copy", struct {
+        fn f(_: i32) void {
+            const id = switch (state.context) {
+                .sheet => |id| id,
+                else => return,
+            };
+            const si = state.model.sheetIndex(id) orelse return;
+            var nb: [160]u8 = undefined;
+            const name = std.fmt.bufPrint(&nb, "{s} (mine)", .{state.model.sheets.items[si].name}) catch "Sheet (mine)";
+            if (act(.copySheet, .{ id, name })) |copy| {
+                state.context = .{ .sheet = copy };
+                openBeside(.{ .kind = .sheet, .target = @backingInt(copy) });
+            } else |_| {}
+        }
+    }.f),
+    handler("sheets.add-iso-metric-screws", struct {
+        fn f(_: i32) void {
+            addBuiltinSheet("iso-metric-coarse");
+        }
+    }.f),
+    handler("sheets.add-unified-inch-screws", struct {
+        fn f(_: i32) void {
+            addBuiltinSheet("unified-inch");
         }
     }.f),
     handler("sheet.remove-sheet", struct {
