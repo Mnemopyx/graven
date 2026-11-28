@@ -75,11 +75,49 @@ pub const Found = struct {
 const Carrier = union(enum) {
     straight: struct { p: Point, d: Point, t0: f64, t1: f64 },
     round: struct { c: Point, r: f64, a0: f64, sweep: f64, closed: bool },
+    /// An ellipse, or an arc of it: c + u cos(a0 + t) + v sin(a0 + t), u
+    /// and v its semi-axes (v a quarter turn counter-clockwise from u), t
+    /// from 0 through `sweep`.
+    oval: struct { c: Point, u: Point, v: Point, a0: f64, sweep: f64, closed: bool },
+
+    /// Not straight: round or oval, its parameter an angle.
+    fn turns(k: Carrier) bool {
+        return k != .straight;
+    }
+
+    /// How far a round or oval one turns (straight: 0).
+    fn sweepOf(k: Carrier) f64 {
+        return switch (k) {
+            .straight => 0,
+            .round => |r| r.sweep,
+            .oval => |o| o.sweep,
+        };
+    }
+
+    /// Point `q` in an oval's own frame, its semi-axes 1.
+    fn unit(o: @FieldType(Carrier, "oval"), q: Point) Point {
+        const d: Point = .{ .x = q.x - o.c.x, .y = q.y - o.c.y };
+        return .{ .x = (d.x * o.u.x + d.y * o.u.y) / (o.u.x * o.u.x + o.u.y * o.u.y), .y = (d.x * o.v.x + d.y * o.v.y) / (o.v.x * o.v.x + o.v.y * o.v.y) };
+    }
+
+    /// Signed, roughly how far `q` is off it (round or oval; inside
+    /// negative); straight: across it.
+    fn side(k: Carrier, q: Point) f64 {
+        return switch (k) {
+            .straight => |st| (q.x - st.p.x) * st.d.y - (q.y - st.p.y) * st.d.x,
+            .round => |r| std.math.hypot(q.x - r.c.x, q.y - r.c.y) - r.r,
+            .oval => |o| blk: {
+                const w = unit(o, q);
+                break :blk (std.math.hypot(w.x, w.y) - 1) * @sqrt(std.math.hypot(o.u.x, o.u.y) * std.math.hypot(o.v.x, o.v.y));
+            },
+        };
+    }
 
     fn at(k: Carrier, t: f64) Point {
         return switch (k) {
             .straight => |s| .{ .x = s.p.x + s.d.x * t, .y = s.p.y + s.d.y * t },
             .round => |r| .{ .x = r.c.x + r.r * @cos(r.a0 + t), .y = r.c.y + r.r * @sin(r.a0 + t) },
+            .oval => |o| .{ .x = o.c.x + o.u.x * @cos(o.a0 + t) + o.v.x * @sin(o.a0 + t), .y = o.c.y + o.u.y * @cos(o.a0 + t) + o.v.y * @sin(o.a0 + t) },
         };
     }
 
@@ -89,6 +127,7 @@ const Carrier = union(enum) {
         return switch (k) {
             .straight => |s| (q.x - s.p.x) * s.d.x + (q.y - s.p.y) * s.d.y,
             .round => |r| wrap(std.math.atan2(q.y - r.c.y, q.x - r.c.x) - r.a0),
+            .oval => |o| wrap(root.ellipseParam(o.c, o.u, o.v, q) - o.a0),
         };
     }
 
@@ -97,6 +136,12 @@ const Carrier = union(enum) {
         return switch (k) {
             .straight => |s| s.d,
             .round => |r| .{ .x = -@sin(r.a0 + t), .y = @cos(r.a0 + t) },
+            .oval => |o| blk: {
+                const x = -o.u.x * @sin(o.a0 + t) + o.v.x * @cos(o.a0 + t);
+                const y = -o.u.y * @sin(o.a0 + t) + o.v.y * @cos(o.a0 + t);
+                const l = std.math.hypot(x, y);
+                break :blk .{ .x = x / l, .y = y / l };
+            },
         };
     }
 
@@ -105,6 +150,10 @@ const Carrier = union(enum) {
         return switch (k) {
             .straight => |s| t >= s.t0 - tol and t <= s.t1 + tol,
             .round => |r| r.closed or t <= r.sweep + tol / r.r or t >= 2 * std.math.pi - tol / r.r,
+            .oval => |o| blk: {
+                const rmin = @min(std.math.hypot(o.u.x, o.u.y), std.math.hypot(o.v.x, o.v.y));
+                break :blk o.closed or t <= o.sweep + tol / rmin or t >= 2 * std.math.pi - tol / rmin;
+            },
         };
     }
 
@@ -113,23 +162,28 @@ const Carrier = union(enum) {
         return switch (k) {
             .straight => |s| @abs((q.x - s.p.x) * s.d.y - (q.y - s.p.y) * s.d.x),
             .round => |r| @abs(std.math.hypot(q.x - r.c.x, q.y - r.c.y) - r.r),
+            .oval => @abs(k.side(q)),
         };
     }
 
     fn closed(k: Carrier) bool {
-        return k == .round and k.round.closed;
+        return switch (k) {
+            .straight => false,
+            .round => |r| r.closed,
+            .oval => |o| o.closed,
+        };
     }
 
     /// The point of it (within its range) nearest `q`.
     fn nearest(k: Carrier, q: Point) Point {
         switch (k) {
             .straight => |st| return k.at(std.math.clamp(k.param(q), st.t0, st.t1)),
-            .round => |r| {
+            .round, .oval => {
                 const t = k.param(q);
-                if (r.closed or t <= r.sweep) return k.at(t);
+                if (k.closed() or t <= k.sweepOf()) return k.at(t);
                 // Past its end: the nearer end.
                 const e0 = k.at(0);
-                const e1 = k.at(r.sweep);
+                const e1 = k.at(k.sweepOf());
                 return if (std.math.hypot(e0.x - q.x, e0.y - q.y) < std.math.hypot(e1.x - q.x, e1.y - q.y)) e0 else e1;
             },
         }
@@ -183,6 +237,11 @@ fn carrier(s: *const Sketch, g: Geometry) ?Carrier {
             var sweep = wrap(std.math.atan2(p1.y - c.y, p1.x - c.x) - a0);
             if (sweep <= 0) sweep = 2 * std.math.pi;
             return .{ .round = .{ .c = c, .r = r, .a0 = a0, .sweep = sweep, .closed = false } };
+        },
+        .ellipse => |e| {
+            const f = s.ellipseFrame(e);
+            if (!(std.math.hypot(f.u.x, f.u.y) > eps) or !(std.math.hypot(f.v.x, f.v.y) > eps)) return null;
+            return .{ .oval = .{ .c = f.c, .u = f.u, .v = f.v, .a0 = f.t0, .sweep = f.sweep, .closed = e.ends == null } };
         },
         // A macro's sections are not pieces yet (they have no IDs of
         // their own to choose).
@@ -321,16 +380,18 @@ pub fn nearestPart(s: *const Sketch, a: Allocator, g: GeomId, q: Point) Allocato
 fn isCurve(g: Geometry) bool {
     if (g.removed or g.reference) return false;
     return switch (g.kind) {
-        .segment, .line, .ray, .circle, .arc => true,
+        .segment, .line, .ray, .circle, .arc, .ellipse => true,
         else => false,
     };
 }
 
-/// Where two carriers meet (within both ranges), at most two points.
-fn meet(a: Carrier, b: Carrier, out: *[2]Point) usize {
-    var cand: [2]Point = undefined;
+/// Where two carriers meet (within both ranges), at most four points.
+fn meet(a: Carrier, b: Carrier, out: *[4]Point) usize {
+    var cand: [4]Point = undefined;
     var n: usize = 0;
-    switch (a) {
+    if (a == .oval or b == .oval) {
+        n = meetOval(a, b, &cand);
+    } else switch (a) {
         .straight => |sa| switch (b) {
             .straight => |sb| {
                 const den = sa.d.x * sb.d.y - sa.d.y * sb.d.x;
@@ -339,10 +400,13 @@ fn meet(a: Carrier, b: Carrier, out: *[2]Point) usize {
                 cand[0] = a.at(t);
                 n = 1;
             },
-            .round => |rb| n = lineCircle(sa.p, sa.d, rb.c, rb.r, &cand),
+            .round => |rb| n = lineCircle(sa.p, sa.d, rb.c, rb.r, cand[0..2]),
+            .oval => unreachable,
         },
+        .oval => unreachable,
         .round => |ra| switch (b) {
-            .straight => |sb| n = lineCircle(sb.p, sb.d, ra.c, ra.r, &cand),
+            .straight => |sb| n = lineCircle(sb.p, sb.d, ra.c, ra.r, cand[0..2]),
+            .oval => unreachable,
             .round => |rb| {
                 const dx = rb.c.x - ra.c.x;
                 const dy = rb.c.y - ra.c.y;
@@ -369,6 +433,55 @@ fn meet(a: Carrier, b: Carrier, out: *[2]Point) usize {
         k += 1;
     }
     return k;
+}
+
+/// Where an oval meets another carrier (unbounded; `meet` holds them to
+/// their ranges): a line exactly, in the oval's own frame where it is a
+/// unit circle; a circle or another oval where one's signed distance off
+/// the other changes sign along it (sampled, then halved down), so a
+/// touch without crossing is missed.
+fn meetOval(a: Carrier, b: Carrier, out: *[4]Point) usize {
+    if (a == .straight or b == .straight) {
+        const st = if (a == .straight) a.straight else b.straight;
+        const o = if (a == .oval) a.oval else b.oval;
+        const p = Carrier.unit(o, st.p);
+        const q = Carrier.unit(o, .{ .x = st.p.x + st.d.x, .y = st.p.y + st.d.y });
+        const dl = std.math.hypot(q.x - p.x, q.y - p.y);
+        if (!(dl > 1e-15)) return 0;
+        var local: [2]Point = undefined;
+        const n = lineCircle(p, .{ .x = (q.x - p.x) / dl, .y = (q.y - p.y) / dl }, .{ .x = 0, .y = 0 }, 1, &local);
+        for (local[0..n], 0..) |w, i| out[i] = .{ .x = o.c.x + o.u.x * w.x + o.v.x * w.y, .y = o.c.y + o.u.y * w.x + o.v.y * w.y };
+        return n;
+    }
+    // Along the oval (b, or a when b is round), against the other.
+    const along = if (b == .oval) b else a;
+    const other = if (b == .oval) a else b;
+    const steps = 360;
+    var n: usize = 0;
+    var t0: f64 = 0;
+    var f0 = other.side(along.at(0));
+    for (1..steps + 1) |i| {
+        const t1 = 2 * std.math.pi * @as(f64, @floatFromInt(i)) / steps;
+        const f1 = other.side(along.at(t1));
+        if ((f0 <= 0) != (f1 <= 0) and n < out.len) {
+            var lo = t0;
+            var hi = t1;
+            var flo = f0;
+            for (0..60) |_| {
+                const mid = (lo + hi) / 2;
+                const fm = other.side(along.at(mid));
+                if ((fm <= 0) == (flo <= 0)) {
+                    lo = mid;
+                    flo = fm;
+                } else hi = mid;
+            }
+            out[n] = along.at((lo + hi) / 2);
+            n += 1;
+        }
+        t0 = t1;
+        f0 = f1;
+    }
+    return n;
 }
 
 fn lineCircle(p: Point, d: Point, c: Point, r: f64, out: *[2]Point) usize {
@@ -398,6 +511,12 @@ fn endsOf(g: Geometry, id: GeomId, buf: *[2]PointRef) []PointRef {
             return buf[0..1];
         },
         .segment, .arc => {
+            buf[0] = .{ .geom = id, .role = .start };
+            buf[1] = .{ .geom = id, .role = .end };
+            return buf[0..2];
+        },
+        .ellipse => |e| {
+            if (e.ends == null) return buf[0..0];
             buf[0] = .{ .geom = id, .role = .start };
             buf[1] = .{ .geom = id, .role = .end };
             return buf[0..2];
@@ -433,12 +552,12 @@ pub fn cutsOnCurve(s: *const Sketch, a: Allocator, cv: Curve) Allocator.Error![]
         const p = s.point(r) catch continue;
         var t = k.param(p);
         // An open round one's start read as a turn round.
-        if (k == .round and !k.round.closed and t > k.round.sweep and k.off(p) < eps and std.math.hypot(p.x - k.at(0).x, p.y - k.at(0).y) < eps) t = 0;
+        if (k.turns() and !k.closed() and t > k.sweepOf() and k.off(p) < eps and std.math.hypot(p.x - k.at(0).x, p.y - k.at(0).y) < eps) t = 0;
         try list.append(a, .{ .t = t, .at = p, .cut = .{ .point = r } });
     }
-    if (geo.kind == .arc and cv.part.isWhole() and list.items.len == 2) {
+    if ((geo.kind == .arc or geo.kind == .ellipse) and cv.part.isWhole() and list.items.len == 2) {
         list.items[0].t = 0;
-        list.items[1].t = k.round.sweep;
+        list.items[1].t = k.sweepOf();
     }
     for (s.geometry.items, 0..) |o, oi| {
         if (oi == g or o.removed or o.reference) continue;
@@ -454,7 +573,7 @@ pub fn cutsOnCurve(s: *const Sketch, a: Allocator, cv: Curve) Allocator.Error![]
         // A macro's own curves meet at its bind points, cuts already.
         if (o.geom == g) continue;
         const ko = curveCarrier(s, o) orelse continue;
-        var pts: [2]Point = undefined;
+        var pts: [4]Point = undefined;
         for (pts[0..meet(k, ko, &pts)]) |p| try list.append(a, .{ .t = k.param(p), .at = p, .cut = .{ .cross = .{ .other = o.geom, .other_part = o.part, .at = p } } });
     }
     // In order along it, then one cut per place (the first: an end, a
@@ -604,6 +723,17 @@ fn between(a: Allocator, k: Carrier, p0: Point, p1: Point, out: *std.ArrayList(g
             Sketch.setStart(&out.items[first], p0);
             Sketch.setEnd(&out.items[out.items.len - 1], p1);
         },
+        .oval => |o| {
+            const t0 = k.param(p0);
+            var sweep = wrap(k.param(p1) - t0);
+            if (sweep < 1e-12) sweep = 2 * std.math.pi;
+            var buf: [4]geom.Segment = undefined;
+            const segs = geom.ellipseArc(o.c, o.u, o.v, o.a0 + t0, sweep, &buf);
+            const first = out.items.len;
+            try out.appendSlice(a, segs);
+            Sketch.setStart(&out.items[first], p0);
+            Sketch.setEnd(&out.items[out.items.len - 1], p1);
+        },
     }
 }
 
@@ -707,7 +837,7 @@ pub fn crossingsNear(s: *const Sketch, q: Point, radius: f64, out: []Crossing) u
             if (!isCurve(gb)) continue;
             const kb = carrier(s, gb) orelse continue;
             if (kb.off(q) > radius) continue;
-            var pts: [2]Point = undefined;
+            var pts: [4]Point = undefined;
             for (pts[0..meet(ka, kb, &pts)]) |p| {
                 const d = std.math.hypot(p.x - q.x, p.y - q.y);
                 if (d > radius) continue;
@@ -833,12 +963,12 @@ pub fn loopAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error!?[]F
     const ray: Carrier = .{ .straight = .{ .p = q, .d = rd, .t0 = 0, .t1 = far } };
     var best: ?struct { e: usize, fwd: bool, s: f64 } = null;
     for (es, 0..) |e, ei| {
-        var pts: [2]Point = undefined;
+        var pts: [4]Point = undefined;
         // Against the edge's carrier limited to its own range.
         const n = meet(ray, e.k, &pts);
         for (pts[0..n]) |p| {
             var t = e.k.param(p);
-            if (e.k == .round and t < e.t0 - 1e-12) t += 2 * std.math.pi;
+            if (e.k.turns() and t < e.t0 - 1e-12) t += 2 * std.math.pi;
             if (t < e.t0 - 1e-12 or t > e.t1 + 1e-12) continue;
             const sd = ray.param(p);
             if (sd <= eps) continue;
@@ -889,7 +1019,7 @@ pub fn loopAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error!?[]F
         if (twice) continue;
         const e = es[h.e];
         // Its signed area (shoelace over a few steps along it).
-        const n: usize = if (e.k == .round) 32 else 1;
+        const n: usize = if (e.k.turns()) 32 else 1;
         for (0..n) |i| {
             const ta = e.t0 + (e.t1 - e.t0) * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
             const tb = e.t0 + (e.t1 - e.t0) * @as(f64, @floatFromInt(i + 1)) / @as(f64, @floatFromInt(n));
@@ -987,4 +1117,31 @@ test "pieces: a crossing as a constraint target" {
     _ = try s.drag(a, testing.allocator, .{ .geom = 3, .role = .end }, .{ .x = 10, .y = 14 });
     const p = try s.point(r);
     try testing.expect(std.math.hypot(p.x - 5, p.y - 5) > 0.1);
+}
+
+test "pieces: an ellipse cut by a segment and a circle, and the area they share" {
+    const testing = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = try Sketch.init(a);
+    const e = try s.addEllipse(a, .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, 5, null, false);
+    _ = try s.addSegment(a, .{ .x = -20, .y = 0 }, .{ .x = 20, .y = 0 }, false);
+    _ = try s.addCircle(a, .{ .x = 10, .y = 0 }, 3, false);
+    // Two crossings with the segment (its ends), two with the circle.
+    const cuts = try cutsOn(&s, a, e);
+    try testing.expectEqual(4, cuts.len);
+    for (cuts) |c| {
+        const k = carrier(&s, s.geometry.items[e]).?;
+        try testing.expect(k.off(c.at) < 1e-6);
+    }
+    // Inside the ellipse and the circle, above the segment: three pieces
+    // closing on themselves.
+    const loop = (try loopAround(&s, a, .{ .x = 8.5, .y = 1 })).?;
+    try testing.expectEqual(3, loop.len);
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    for (loop) |f| try foundSegments(&s, a, f, &segs);
+    const ch = try Sketch.chain(a, segs.items);
+    try testing.expectEqual(1, ch.contours.len);
+    try testing.expectEqual(0, ch.open);
 }

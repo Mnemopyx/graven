@@ -535,6 +535,12 @@ pub fn place(s: *Sketch, a: Allocator, id: GroupId, to: Placement) Error!void {
                 P.set(v, map, ar.a);
                 P.set(v, map, ar.b);
             },
+            .ellipse => |e| {
+                P.set(v, map, e.c);
+                P.set(v, map, e.major);
+                P.set(v, map, e.minor);
+                if (e.ends) |en| for (en) |q| P.set(v, map, q);
+            },
             .ray => |ry| {
                 P.set(v, map, ry.o);
                 const d = map.dir(.{ .x = @cos(v[ry.angle]), .y = @sin(v[ry.angle]) });

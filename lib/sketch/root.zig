@@ -240,6 +240,25 @@ pub const Sketch = struct {
         return s.add(a, .{ .kind = .{ .arc = .{ .c = try s.pt(a, c, false), .a = try s.pt(a, p0, false), .b = try s.pt(a, end, false) } }, .construction = construction });
     }
 
+    /// An ellipse about `c`, its first semi-axis out to `major`, its
+    /// second `b` long a quarter turn on (counter-clockwise); with `ends`
+    /// (values of t, as `ellipseParam` gives them), the arc of it
+    /// counter-clockwise from the first to the second.
+    pub fn addEllipse(s: *Sketch, a: Allocator, c: Point, major: Point, b: f64, ends: ?[2]f64, construction: bool) Error!GeomId {
+        const u: Point = .{ .x = major.x - c.x, .y = major.y - c.y };
+        const len = @sqrt(u.x * u.x + u.y * u.y);
+        if (!(len > 0) or !(b > 0)) return error.WrongKind;
+        const v: Point = .{ .x = -u.y / len * b, .y = u.x / len * b };
+        const on = struct {
+            fn f(cc: Point, uu: Point, vv: Point, t: f64) Point {
+                return .{ .x = cc.x + uu.x * @cos(t) + vv.x * @sin(t), .y = cc.y + uu.y * @cos(t) + vv.y * @sin(t) };
+            }
+        }.f;
+        var e: geometry.Ellipse = .{ .c = try s.pt(a, c, false), .major = try s.pt(a, major, false), .minor = try s.pt(a, .{ .x = c.x + v.x, .y = c.y + v.y }, false) };
+        if (ends) |t| e.ends = .{ try s.pt(a, on(c, u, v, t[0]), false), try s.pt(a, on(c, u, v, t[1]), false) };
+        return s.add(a, .{ .kind = .{ .ellipse = e }, .construction = construction });
+    }
+
     /// An infinite line through `through` at `angle` to the horizontal:
     /// construction, always.
     pub fn addLine(s: *Sketch, a: Allocator, through: Point, angle: f64) Error!GeomId {
@@ -294,7 +313,7 @@ pub const Sketch = struct {
         const geo = try s.get(g);
         if (geo.reference) return error.WrongKind;
         geo.removed = true;
-        var buf: [8]VarId = undefined;
+        var buf: [10]VarId = undefined;
         for (s.varsOf(geo.*, &buf)) |v| s.fixed.items[v] = true;
         var i: usize = s.constraints.items.len;
         while (i > 0) {
@@ -304,7 +323,7 @@ pub const Sketch = struct {
     }
 
     /// The unknowns of a geometry, in `buf`.
-    pub fn varsOf(_: *const Sketch, g: Geometry, buf: *[8]VarId) []VarId {
+    pub fn varsOf(_: *const Sketch, g: Geometry, buf: *[10]VarId) []VarId {
         const list: []const VarId = switch (g.kind) {
             .point => |p| &.{ p.x, p.y },
             // Placed by others' unknowns (a document's boxes), never a
@@ -313,9 +332,10 @@ pub const Sketch = struct {
             .segment => |sg| &.{ sg.a.x, sg.a.y, sg.b.x, sg.b.y },
             .circle => |c| &.{ c.c.x, c.c.y, c.r },
             .arc => |ar| &.{ ar.c.x, ar.c.y, ar.a.x, ar.a.y, ar.b.x, ar.b.y },
+            .ellipse => |e| if (e.ends) |en| &.{ e.c.x, e.c.y, e.major.x, e.major.y, e.minor.x, e.minor.y, en[0].x, en[0].y, en[1].x, en[1].y } else &.{ e.c.x, e.c.y, e.major.x, e.major.y, e.minor.x, e.minor.y },
             .line => |ln| &.{ ln.theta, ln.rho },
             .ray => |ry| &.{ ry.o.x, ry.o.y, ry.angle },
-            .polar_grid => |pg| return pg.unknowns(buf),
+            .polar_grid => |pg| return pg.unknowns(buf[0..8]),
             .tessellation => |t| &.{ t.c.x, t.c.y, t.spacing, t.angle, t.margin },
         };
         @memcpy(buf[0..list.len], list);
@@ -839,6 +859,26 @@ pub const Sketch = struct {
         return null;
     }
 
+    /// Ellipse `e` as centre + u cos t + v sin t (u, v its semi-axes),
+    /// and the range of t it covers: all of it, or counter-clockwise from
+    /// its start to its end.
+    pub fn ellipseFrame(s: *const Sketch, e: geometry.Ellipse) struct { c: Point, u: Point, v: Point, t0: f64, sweep: f64 } {
+        const c = s.val(e.c);
+        const m = s.val(e.major);
+        const n = s.val(e.minor);
+        var u: Point = .{ .x = m.x - c.x, .y = m.y - c.y };
+        var v: Point = .{ .x = n.x - c.x, .y = n.y - c.y };
+        // Counter-clockwise: v a quarter turn on from u.
+        if (u.x * v.y - u.y * v.x < 0) v = .{ .x = -v.x, .y = -v.y };
+        if (!(u.x * u.x + u.y * u.y > 0)) u = .{ .x = 1e-9, .y = 0 };
+        if (!(v.x * v.x + v.y * v.y > 0)) v = .{ .x = -u.y, .y = u.x };
+        const en = e.ends orelse return .{ .c = c, .u = u, .v = v, .t0 = 0, .sweep = 2 * std.math.pi };
+        const t0 = ellipseParam(c, u, v, s.val(en[0]));
+        var sweep = ellipseParam(c, u, v, s.val(en[1])) - t0;
+        if (sweep <= 0) sweep += 2 * std.math.pi;
+        return .{ .c = c, .u = u, .v = v, .t0 = t0, .sweep = sweep };
+    }
+
     pub fn val(s: *const Sketch, p: Pt) Point {
         return .{ .x = s.vars.items[p.x], .y = s.vars.items[p.y] };
     }
@@ -860,6 +900,16 @@ pub const Sketch = struct {
                 // Its ends exactly on its end points.
                 segs[0].conic.p[0] = p0;
                 segs[segs.len - 1].conic.p[2] = p1;
+                try out.appendSlice(a, segs);
+            },
+            .ellipse => |e| {
+                const k = s.ellipseFrame(e);
+                const segs = geom.ellipseArc(k.c, k.u, k.v, k.t0, k.sweep, &buf);
+                if (e.ends) |en| {
+                    // Its ends exactly on its end points.
+                    segs[0].conic.p[0] = s.val(en[0]);
+                    segs[segs.len - 1].conic.p[2] = s.val(en[1]);
+                }
                 try out.appendSlice(a, segs);
             },
             .polar_grid => |pg| try s.polarGridSegments(a, pg, out),
@@ -949,4 +999,13 @@ test {
     _ = library;
     _ = pieces;
     _ = tessellation;
+}
+
+/// Where `q` is round the ellipse centre + u cos t + v sin t (u, v at
+/// right angles): its t (the eccentric anomaly).
+pub fn ellipseParam(c: Point, u: Point, v: Point, q: Point) f64 {
+    const d: Point = .{ .x = q.x - c.x, .y = q.y - c.y };
+    const x = (d.x * u.x + d.y * u.y) / (u.x * u.x + u.y * u.y);
+    const y = (d.x * v.x + d.y * v.y) / (v.x * v.x + v.y * v.y);
+    return std.math.atan2(y, x);
 }

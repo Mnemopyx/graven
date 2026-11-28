@@ -41,6 +41,13 @@ pub const Affine = struct {
     }
 };
 
+pub const Ellipse = struct {
+    c: Pt,
+    major: Pt,
+    minor: Pt,
+    ends: ?[2]Pt = null,
+};
+
 pub const Geometry = struct {
     kind: union(enum) {
         point: Pt,
@@ -53,6 +60,13 @@ pub const Geometry = struct {
         /// Counter-clockwise from `a` to `b` about `c`; its radius is
         /// |a - c|, and an internal equation keeps |b - c| the same.
         arc: struct { c: Pt, a: Pt, b: Pt },
+        /// An ellipse (the owner, 2026-11-28): about `c`, its semi-axes
+        /// from `c` to `major` and to `minor` (points of it, roles `major`
+        /// and `minor`; an internal equation keeps them at right angles;
+        /// `major` names the first axis, whichever is longer). With `ends`,
+        /// an arc of it, counter-clockwise from the first to the second
+        /// (roles `start`, `end`; internal equations keep them on it).
+        ellipse: Ellipse,
         /// Infinite: the points p with n·p = rho, n = (cos theta, sin theta).
         line: struct { theta: VarId, rho: VarId },
         /// From `o` in direction (cos angle, sin angle), without end.
@@ -85,7 +99,7 @@ pub const Geometry = struct {
 /// the last, which stays the last whatever its count).
 pub const PointRef = struct {
     geom: GeomId,
-    role: enum { point, start, end, centre, origin, node } = .point,
+    role: enum { point, start, end, centre, origin, node, major, minor } = .point,
     i: u32 = 0,
     j: u32 = 0,
 };
@@ -389,6 +403,14 @@ pub const Store = struct {
                 .centre => a.c,
                 else => error.NoSuchPoint,
             },
+            .ellipse => |e| switch (r.role) {
+                .centre => e.c,
+                .major => e.major,
+                .minor => e.minor,
+                .start => if (e.ends) |en| en[0] else error.NoSuchPoint,
+                .end => if (e.ends) |en| en[1] else error.NoSuchPoint,
+                else => error.NoSuchPoint,
+            },
             .ray => |ry| if (r.role == .origin) ry.o else error.NoSuchPoint,
             .line => error.NoSuchPoint,
             // Its bind points have no unknowns of their own: see `point`.
@@ -443,6 +465,23 @@ pub const Store = struct {
                 var l: Local = .{ .s = s };
                 const d = l.arcResidual(ar);
                 try out.add(.{ .kind = solve.Owner.internal, .index = @intCast(gi) }, d, l.used());
+            },
+            .ellipse => |e| {
+                // Its axes at right angles; an arc's ends on it.
+                {
+                    var l: Local = .{ .s = s };
+                    const cc = l.p(e.c);
+                    const u = l.p(e.major).sub(cc);
+                    const v = l.p(e.minor).sub(cc);
+                    // The cosine of the angle between them: free of scale.
+                    const d = u.dot(v).div(u.len().mul(v.len()));
+                    try out.add(.{ .kind = solve.Owner.internal, .index = @intCast(gi) }, d, l.used());
+                }
+                if (e.ends) |en| for (en) |q| {
+                    var l: Local = .{ .s = s };
+                    const d = l.onEllipse(l.p(q), e);
+                    try out.add(.{ .kind = solve.Owner.internal, .index = @intCast(gi) }, d, l.used());
+                };
             },
             else => {},
         };
@@ -897,6 +936,7 @@ pub const Local = struct {
                         const cc = l.p(ar.c);
                         break :blk (try l.ref(po.p)).sub(cc).len().sub(l.p(ar.a).sub(cc).len());
                     },
+                    .ellipse => |e| l.onEllipse(try l.ref(po.p), e),
                     .point, .affine, .polar_grid, .tessellation => return error.WrongKind,
                 };
             },
@@ -1000,6 +1040,21 @@ pub const Local = struct {
     }
 
     /// An arc's own equation: its end on its circle.
+    /// How far `q` is off ellipse `e`, roughly in its units: with U and V
+    /// its coordinates along the semi-axes as shares of them, sqrt(U² +
+    /// V²) - 1, scaled by the semi-axes' geometric mean.
+    pub fn onEllipse(l: *Local, q: V, e: Ellipse) D {
+        const cc = l.p(e.c);
+        const ma = l.p(e.major).sub(cc);
+        const mi = l.p(e.minor).sub(cc);
+        const d = q.sub(cc);
+        const a2 = ma.dot(ma);
+        const b2 = mi.dot(mi);
+        const u = d.dot(ma).div(a2);
+        const v = d.dot(mi).div(b2);
+        return u.mul(u).add(v.mul(v)).sqrt().sub(D.c(1)).mul(a2.mul(b2).sqrt().sqrt());
+    }
+
     pub fn arcResidual(l: *Local, ar: @FieldType(@FieldType(Geometry, "kind"), "arc")) D {
         const cc = l.p(ar.c);
         return l.p(ar.b).sub(cc).len().sub(l.p(ar.a).sub(cc).len());

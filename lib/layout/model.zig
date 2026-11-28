@@ -1547,6 +1547,10 @@ pub const SketchEdit = union(enum) {
     /// in box `b`, about its centre (mirrored about it) or not, corner
     /// radius `r` (0: a fifth of its shorter side).
     round_rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, r: f64 = 0, construction: bool = false },
+    /// An ellipse, or with `ends` (values of its t) an elliptical arc,
+    /// a library object (`sketch_.library.addEllipse`): about `c`, its
+    /// first semi-axis to `major`, its second `b` long.
+    ellipse: struct { c: geom.Point, major: geom.Point, b: f64, ends: ?[2]f64 = null, construction: bool = false },
     /// A rectangle, a library object (`sketch_.library.addRect`).
     rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, construction: bool = false },
     /// A library object's parameter applied (`sketch_.library.apply`): its
@@ -6539,6 +6543,7 @@ pub const Model = struct {
                 const obj = sketch_.library.addRoundRect(sk, al, e.variant, e.b, e.r, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
             },
+            .ellipse => |e| out = sketch_.library.addEllipse(sk, al, e.c, e.major, e.b, e.ends, e.construction) catch |err| return libraryError(err),
             .rect => |e| {
                 const obj = sketch_.library.addRect(sk, al, e.variant, e.b, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
