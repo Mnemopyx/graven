@@ -644,6 +644,36 @@ pub const LegendSheet = struct {
     }
 };
 
+/// A library object's parameter taking its value from a sheet's cell (the
+/// owner, 2026-11-28: a hole's diameter from a fastener sheet's row). The
+/// sheet is held by ID; its row and column by name, found once and kept
+/// in step when either is renamed. A parameter is not a constraint: the
+/// cell's value is applied when the link is made and whenever the cell's
+/// value changes, and between, the object stays free (drag it, and the
+/// link says it differs, `paramLinkState`).
+pub const ParamLink = struct {
+    id: ObjectId = .none,
+    /// The sketch (`SketchItem.id`), the object in it and its parameter.
+    sketch: ObjectId,
+    object: u32,
+    param: u32,
+    sheet: ObjectId,
+    row: []const u8,
+    column: []const u8,
+    /// The value last applied, base units; null until one is.
+    applied: ?f64 = null,
+};
+
+/// How a parameter link stands (`Model.paramLinkState`).
+pub const ParamLinkState = enum {
+    /// The parameter measures the cell's value.
+    holds,
+    /// The geometry has moved off it since (dragged, or the shape refused).
+    differs,
+    /// Its sheet, row or column is gone, or the cell is not a value.
+    no_value,
+};
+
 /// What a sheet column's cells hold: markup (a legend's, a text's), or a
 /// measurement: a length or an angle in `unit` (a bare number in a cell is
 /// in it; a cell may name another unit of its kind), or a plain number (a
@@ -2445,6 +2475,8 @@ pub const Model = struct {
     flows: std.ArrayList(Flow) = .empty,
     /// Legend sheets: keypads' slot content as tables (see `LegendSheet`).
     sheets: std.ArrayList(LegendSheet) = .empty,
+    /// Library objects' parameters taking their values from sheets' cells.
+    param_links: std.ArrayList(ParamLink) = .empty,
     /// The process profiles its panels are made with (see `process`).
     processes: std.ArrayList(Process) = .empty,
     /// The materials its plans make parts of (see `manufacture`).
@@ -6043,6 +6075,7 @@ pub const Model = struct {
         // among them), then a sketch's captions in its uses: content
         // driven from elsewhere, as a sheet's cells drive slots.
         try m.linkSheetRows();
+        try m.syncParamLinks();
         try m.syncTextSheets();
         try m.syncCaptions();
         try m.syncDials();
@@ -6148,6 +6181,9 @@ pub const Model = struct {
             if (std.mem.eql(u8, r.key, text)) return;
             const al = m.arena.child_allocator;
             if (try m.sheetRowLink(al, sh, r)) |t| try m.renameLinked(t, text);
+            for (m.param_links.items) |*l| if (l.sheet == id and std.mem.eql(u8, l.row, r.key)) {
+                l.row = try m.a().dupe(u8, text);
+            };
             m.sheets.items[m.sheetIndex(id).?].rows.items[row].key = try m.a().dupe(u8, text);
         } else {
             while (r.cells.items.len < sh.columns.items.len) try r.cells.append(m.a(), "");
@@ -6321,6 +6357,97 @@ pub const Model = struct {
         if (row >= sh.rows.items.len) return null;
         const cells = sh.rows.items[row].cells.items;
         return sh.measure(col).value(if (col < cells.len) cells[col] else "");
+    }
+
+    /// Links parameter `param` of library object `object` in sketch
+    /// `index` to sheet `sheet`'s cell at row `row`, column `column` (by
+    /// name): the cell's value is applied now (refused, nothing linked,
+    /// when the shape or a dimension will not take it) and again whenever
+    /// it changes. A link the parameter had is replaced. Returns its ID.
+    pub fn linkParam(m: *Model, index: usize, object: u32, param: u32, sheet: ObjectId, row: []const u8, column: []const u8) Error!ObjectId {
+        const it = try m.sketchAt(index);
+        const g = it.sketch.groups.get(object) catch return error.NoSuchObject;
+        if (g.param(param) == null) return error.NoSuchItem;
+        const r = m.sheetRowNamed(sheet, row) orelse return error.NoSuchRow;
+        const c = m.sheetColumnNamed(sheet, column) orelse return error.NoSuchItem;
+        const v = m.sheetValue(sheet, r, c) orelse return error.BadValue;
+        _ = try m.editSketch(index, .{ .param_apply = .{ .object = object, .param = param, .value = v } });
+        const link: ParamLink = .{
+            .id = m.newId(),
+            .sketch = it.id,
+            .object = object,
+            .param = param,
+            .sheet = sheet,
+            .row = try m.a().dupe(u8, row),
+            .column = try m.a().dupe(u8, column),
+            .applied = v,
+        };
+        if (m.paramLinkIndex(it.id, object, param)) |k| {
+            m.param_links.items[k] = link;
+        } else try m.param_links.append(m.a(), link);
+        m.revision += 1;
+        return link.id;
+    }
+
+    /// Removes the link of parameter `param` of object `object` in sketch
+    /// `index`: the geometry stays as it is.
+    pub fn unlinkParam(m: *Model, index: usize, object: u32, param: u32) Error!void {
+        const it = try m.sketchAt(index);
+        const k = m.paramLinkIndex(it.id, object, param) orelse return error.NoSuchItem;
+        _ = m.param_links.orderedRemove(k);
+        m.revision += 1;
+    }
+
+    /// The link of parameter `param` of object `object` in the sketch
+    /// with ID `sketch`, by its place in `param_links`.
+    pub fn paramLinkIndex(m: *const Model, sketch: ObjectId, object: u32, param: u32) ?usize {
+        for (m.param_links.items, 0..) |l, k| if (l.sketch == sketch and l.object == object and l.param == param) return k;
+        return null;
+    }
+
+    /// The value link `l`'s cell holds now, base units; null when its
+    /// sheet, row or column is gone or the cell is not a value.
+    pub fn paramLinkValue(m: *const Model, l: ParamLink) ?f64 {
+        const r = m.sheetRowNamed(l.sheet, l.row) orelse return null;
+        const c = m.sheetColumnNamed(l.sheet, l.column) orelse return null;
+        return m.sheetValue(l.sheet, r, c);
+    }
+
+    /// How link `l` stands: its parameter measuring its cell's value, off
+    /// it, or the cell gone.
+    pub fn paramLinkState(m: *const Model, l: ParamLink) ParamLinkState {
+        const v = m.paramLinkValue(l) orelse return .no_value;
+        const si = m.sketchIndex(l.sketch) orelse return .no_value;
+        const now = sketch_.library.value(&m.sketches.items[si].sketch, l.object, l.param) catch return .no_value;
+        return if (@abs(now - v) <= 1e-9 * @max(1, @abs(v))) .holds else .differs;
+    }
+
+    /// Keeps the parameter links: a link whose object or parameter is gone
+    /// (removed, exploded) is dropped; one whose cell's value changed
+    /// since it was applied is applied again (when the shape refuses,
+    /// it is left differing). Run in `syncSheets`.
+    fn syncParamLinks(m: *Model) Error!void {
+        var k: usize = 0;
+        while (k < m.param_links.items.len) {
+            const l = m.param_links.items[k];
+            const si = m.sketchIndex(l.sketch) orelse {
+                _ = m.param_links.orderedRemove(k);
+                m.revision += 1;
+                continue;
+            };
+            const gone = if (m.sketches.items[si].sketch.groups.get(l.object)) |g| g.param(l.param) == null else |_| true;
+            if (gone) {
+                _ = m.param_links.orderedRemove(k);
+                m.revision += 1;
+                continue;
+            }
+            if (m.paramLinkValue(l)) |v| if (l.applied == null or l.applied.? != v) {
+                m.param_links.items[k].applied = v;
+                _ = m.editSketch(si, .{ .param_apply = .{ .object = l.object, .param = l.param, .value = v } }) catch {};
+                m.revision += 1;
+            };
+            k += 1;
+        }
     }
 
     /// Removes sheet `id`: the slots it drove keep what they hold.
@@ -11585,4 +11712,36 @@ test "a built-in data sheet: copied once, read-only, values in base units; an ed
     defer back.deinit();
     try std.testing.expect(back.sheets.items[0].readOnly());
     try std.testing.expectEqual(ColumnKind.number, back.sheets.items[0].measure(m.sheetColumnNamed(id, "Threads per inch").?).kind);
+}
+
+test "a parameter linked to a sheet's cell: applied, again when the cell changes, renamed rows followed, dropped with its object" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const si = try m.addSketchSpace("Plate");
+    const g = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5, .object = true } });
+    const sk = &m.sketches.items[si].sketch;
+    const obj = sk.geometry.items[g].group;
+    const r = (try sk.groups.get(obj)).paramNamed("r").?.id;
+    const sheet = try m.copySheet(try m.addBuiltinSheet("iso-metric-coarse"), "Mine");
+    _ = try m.linkParam(si, obj, r, sheet, "M3", "Clearance normal");
+    try std.testing.expectApproxEqAbs(3.4, try sketch_.library.value(&m.sketches.items[si].sketch, obj, r), 1e-6);
+    try std.testing.expectEqual(ParamLinkState.holds, m.paramLinkState(m.param_links.items[0]));
+    // The cell changes: applied again.
+    const row = m.sheetRowNamed(sheet, "M3").?;
+    try m.setSheetCell(sheet, row, m.sheetColumnNamed(sheet, "Clearance normal").? + 1, "3.5");
+    try std.testing.expectApproxEqAbs(3.5, try sketch_.library.value(&m.sketches.items[si].sketch, obj, r), 1e-6);
+    // The row renamed: the link follows.
+    try m.setSheetCell(sheet, row, 0, "M3 (mine)");
+    try std.testing.expectEqualStrings("M3 (mine)", m.param_links.items[0].row);
+    // Resized by hand: free, and the link says it differs.
+    _ = try m.editSketch(si, .{ .param_apply = .{ .object = obj, .param = r, .value = 4 } });
+    try std.testing.expectEqual(ParamLinkState.differs, m.paramLinkState(m.param_links.items[0]));
+    // The sheet gone: no value.
+    try m.removeSheet(sheet);
+    try std.testing.expectEqual(ParamLinkState.no_value, m.paramLinkState(m.param_links.items[0]));
+    // Exploded: the link goes with its parameter.
+    _ = try m.editSketch(si, .{ .explode = obj });
+    try m.syncSheets();
+    try std.testing.expectEqual(@as(usize, 0), m.param_links.items.len);
 }

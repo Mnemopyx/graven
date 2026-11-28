@@ -19975,6 +19975,26 @@ const button_handlers = [_]ButtonHandler{
             } else |_| {}
         }
     }.f),
+    handler("object.link-to-sheet", struct {
+        fn f(_: i32) void {
+            const want = plink_pick orelse return;
+            const row = plink_row[0..want.row_len];
+            const col = plink_col[0..want.col_len];
+            _ = act(.linkParam, .{ plink.sketch, plink.object, want.param, want.sheet, row, col }) catch {
+                tell("That value cannot be applied: a dimension holds it otherwise, or the shape cannot take it. ");
+                return;
+            };
+        }
+    }.f),
+    handler("object.unlink", struct {
+        fn f(arg: i32) void {
+            const it = state.model.sketchAt(plink.sketch) catch return;
+            const g = it.sketch.groups.get(plink.object) catch return;
+            const k: usize = @intCast(arg);
+            if (k >= g.params.items.len) return;
+            act(.unlinkParam, .{ plink.sketch, plink.object, g.params.items[k].id }) catch {};
+        }
+    }.f),
     handler("sheets.add-iso-metric-screws", struct {
         fn f(_: i32) void {
             addBuiltinSheet("iso-metric-coarse");
@@ -22329,8 +22349,133 @@ fn libraryProperties(it: SkPlace, obj: skl.GroupId) void {
             }
         }
     }
+    paramLinks(it, obj, g);
     keyButton(@src(), "explode", 0, .{ .id_extra = 9790, .margin = .{ .y = 6 } });
 }
+
+/// The object a parameter link is being made for (set as its properties
+/// are drawn), and the choices made so far: its parameter, the sheet (a
+/// data sheet of the document, then the built-ins not in it yet), the row
+/// and the column.
+var plink: struct { sketch: usize = 0, object: u32 = 0, param: usize = 0, sheet: usize = 0, row: usize = 0, column: usize = 0 } = .{};
+
+/// The data sheets a parameter may be linked to, by name, then the
+/// built-ins the document has no copy of yet ("Built-in: …"); `ids`
+/// gets each one's sheet ID (`.none` for a built-in, `builtin` its id).
+fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *std.ArrayList(layout.model.ObjectId), builtins: *std.ArrayList([]const u8)) void {
+    const m = &state.model;
+    for (m.sheets.items) |sh| if (sh.data) {
+        names.append(ar, sh.name) catch return;
+        ids.append(ar, sh.id) catch return;
+        builtins.append(ar, "") catch return;
+    };
+    for (layout.datasheets.builtins) |b| {
+        const there = for (m.sheets.items) |sh| {
+            if (std.mem.eql(u8, sh.builtin, b.id)) break true;
+        } else false;
+        if (there) continue;
+        names.append(ar, std.fmt.allocPrint(ar, "Built-in: {s}", .{b.name}) catch return) catch return;
+        ids.append(ar, .none) catch return;
+        builtins.append(ar, b.id) catch return;
+    }
+}
+
+/// A library object's parameters linked to sheets' cells (the owner,
+/// 2026-11-28): each link, how it stands, and Unlink; then the choices
+/// to link one (parameter, sheet, row, column) and Link.
+fn paramLinks(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
+    const m = &state.model;
+    const index = m.sketchIndex(it.item.id) orelse return;
+    const ar = dvui.currentWindow().arena();
+    if (plink.sketch != index or plink.object != obj) plink = .{ .sketch = index, .object = obj };
+    for (g.params.items, 0..) |p, k| {
+        const li = m.paramLinkIndex(it.item.id, obj, p.id) orelse continue;
+        const l = m.param_links.items[li];
+        const sheet_name = if (m.sheetIndex(l.sheet)) |si| m.sheets.items[si].name else "(sheet removed)";
+        const how: []const u8 = switch (m.paramLinkState(l)) {
+            .holds => "",
+            .differs => " \u{2022} differs: moved since",
+            .no_value => " \u{2022} no value there",
+        };
+        listItem("object.sheet-link", p.name);
+        propText(std.fmt.allocPrint(ar, "{s} from", .{p.name}) catch p.name, "{s} \u{00b7} {s} \u{00b7} {s}{s}", .{ l.row, l.column, sheet_name, how }, 9800 + k);
+        keyButton(@src(), "unlink", @intCast(k), .{ .id_extra = 9820 + k, .margin = .{ .y = 2 } });
+    }
+    // Making a link.
+    if (g.params.items.len == 0) return;
+    var pnames: std.ArrayList([]const u8) = .empty;
+    for (g.params.items) |p| pnames.append(ar, p.name) catch return;
+    plink.param = @min(plink.param, pnames.items.len - 1);
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9840 });
+        defer row.deinit();
+        propName("Link");
+        _ = tdropdown(@src(), pnames.items, .{ .choice = &plink.param }, .{}, .{ .expand = .horizontal, .id_extra = 9840 });
+    }
+    var snames: std.ArrayList([]const u8) = .empty;
+    var sids: std.ArrayList(layout.model.ObjectId) = .empty;
+    var sbuilt: std.ArrayList([]const u8) = .empty;
+    plinkSheets(ar, &snames, &sids, &sbuilt);
+    if (snames.items.len == 0) return;
+    plink.sheet = @min(plink.sheet, snames.items.len - 1);
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9841 });
+        defer row.deinit();
+        propName("From sheet");
+        if (tdropdown(@src(), snames.items, .{ .choice = &plink.sheet }, .{}, .{ .expand = .horizontal, .id_extra = 9841 })) {
+            // A built-in chosen: the document takes its copy now.
+            if (sids.items[plink.sheet] == .none) {
+                const id = act(.addBuiltinSheet, .{sbuilt.items[plink.sheet]}) catch return;
+                var k: usize = 0;
+                for (m.sheets.items) |sh| if (sh.data) {
+                    if (sh.id == id) plink.sheet = k;
+                    k += 1;
+                };
+            }
+            plink.row = 0;
+            plink.column = 0;
+            return;
+        }
+    }
+    const sheet = sids.items[plink.sheet];
+    const si = m.sheetIndex(sheet) orelse return;
+    const sh = m.sheets.items[si];
+    if (sh.rows.items.len == 0) return;
+    var rnames: std.ArrayList([]const u8) = .empty;
+    for (sh.rows.items) |r| rnames.append(ar, r.key) catch return;
+    plink.row = @min(plink.row, rnames.items.len - 1);
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9842 });
+        defer row.deinit();
+        propName("Row");
+        _ = tdropdown(@src(), rnames.items, .{ .choice = &plink.row }, .{}, .{ .expand = .horizontal, .id_extra = 9842 });
+    }
+    // Its columns of the parameter's kind (a length, an angle).
+    const want: layout.model.ColumnKind = if (g.params.items[plink.param].dimension == .angle) .angle else .length;
+    var cnames: std.ArrayList([]const u8) = .empty;
+    for (sh.columns.items, 0..) |c, ci| if (sh.measure(ci).kind == want) cnames.append(ar, c) catch return;
+    if (cnames.items.len == 0) return;
+    plink.column = @min(plink.column, cnames.items.len - 1);
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9843 });
+        defer row.deinit();
+        propName("Column");
+        _ = tdropdown(@src(), cnames.items, .{ .choice = &plink.column }, .{}, .{ .expand = .horizontal, .id_extra = 9843 });
+    }
+    // Copied: the frame's memory is gone when the button acts.
+    const rn = rnames.items[plink.row];
+    const cn = cnames.items[plink.column];
+    if (rn.len > plink_row.len or cn.len > plink_col.len) return;
+    @memcpy(plink_row[0..rn.len], rn);
+    @memcpy(plink_col[0..cn.len], cn);
+    plink_pick = .{ .param = g.params.items[plink.param].id, .sheet = sheet, .row_len = rn.len, .col_len = cn.len };
+    keyButton(@src(), "link-to-sheet", 0, .{ .id_extra = 9844, .margin = .{ .y = 4 } });
+}
+
+/// What Link to sheet links, as last drawn.
+var plink_pick: ?struct { param: u32, sheet: layout.model.ObjectId, row_len: usize, col_len: usize } = null;
+var plink_row: [128]u8 = undefined;
+var plink_col: [128]u8 = undefined;
 
 /// The message when a macro's count would go below its bindings (kept, as
 /// the sketch's note outlives the frame).
