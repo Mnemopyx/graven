@@ -32043,10 +32043,48 @@ fn skToolAllowed(t: SkTool) bool {
 /// Chooses tool `t` (remembered for its button), starting it afresh.
 fn skChooseTool(t: SkTool) void {
     if (!skToolAllowed(t)) return;
+    // An area tool starts at the face under the pointer.
+    if (t == .tessellate and sk_tool != .tessellate) sk_area_level = 0;
     sk_tool = t;
     sk_ink_tool = .none;
     sk_nclicks = 0;
     if (skGeoOf(t)) |g| sk_geo_last[@intFromEnum(g)] = t;
+    // Selection first: closed paths chosen are tessellated at once.
+    if (t == .tessellate) skTessellateSelection();
+}
+
+/// Tessellate with closed paths chosen (curves, pieces, an object chosen
+/// whole): they are tessellated, combined even-odd. An object's
+/// construction (a polygon's circles) is left out when the rest closes by
+/// itself.
+fn skTessellateSelection() void {
+    const it = skItem() orelse return;
+    var buf: [256]skl.pieces.Found = undefined;
+    const all = skFound(&buf);
+    if (all.len == 0) return;
+    var drawn_buf: [256]skl.pieces.Found = undefined;
+    var n: usize = 0;
+    for (all) |f| if (f.geom < it.sketch.geometry.items.len and !it.sketch.geometry.items[f.geom].construction) {
+        drawn_buf[n] = f;
+        n += 1;
+    };
+    const fs = if (n > 0 and skFoundCloses(it.sketch, drawn_buf[0..n])) drawn_buf[0..n] else all;
+    if (!skFoundCloses(it.sketch, fs)) return tell("Tessellate: the selection is not a closed path; click inside an area instead. ");
+    if (skEdit(.{ .tessellate_pieces = .{ .found = fs, .sides = tess_sides, .whole = tess_whole } })) |g| {
+        sk_area_tess = g;
+        sk_sel.clearRetainingCapacity();
+        if (skl.composite.objectOf(it.sketch, g)) |o| skSelectObject(it.sketch, o, false, null);
+        tell("The selection tessellated; Ctrl+click adds more areas to it. ");
+    }
+}
+
+/// Whether pieces `fs` make closed paths, end to end.
+fn skFoundCloses(s: *const skl.Sketch, fs: []const skl.pieces.Found) bool {
+    const a = dvui.currentWindow().arena();
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    for (fs) |f| skl.pieces.foundSegments(s, a, f, &segs) catch return false;
+    const ch = skl.Sketch.chain(a, segs.items) catch return false;
+    return ch.contours.len > 0 and ch.open == 0;
 }
 
 /// M: the active button's next sub-option it allows.
@@ -32552,26 +32590,99 @@ var sk_ink_tool: SkInkTool = .none;
 fn skToggleInkTool(t: SkInkTool) void {
     const was = sk_ink_tool == t and sk_tool == .none;
     sk_ink_tool = if (was) .none else t;
+    sk_area_level = 0;
     if (sk_ink_tool == .none) return tell(if (t == .stroke) "Stroke tool off. " else "Fill tool off. ");
     sk_tool = .none;
     sk_nclicks = 0;
-    tell(if (t == .stroke) "Stroke tool: Ctrl+click a piece of a line or arc to stroke it in the current stroke style, again to take it off. " else "Fill tool: Ctrl+click inside an area to fill it in the current fill style, again to take it off. ");
+    tell(if (t == .stroke) "Stroke tool: Ctrl+click a piece of a line or arc to stroke it in the current stroke style, again to take it off. " else "Fill tool: click inside an area to fill it (again to take it off); Tab for a larger area round the pointer; Ctrl+click adds more to the last fill. ");
 }
 
-/// Ctrl+click with the fill tool at `q`: the area round it filled in the
-/// current fill style, or that fill taken off.
-fn skFillAt(s: *const skl.Sketch, q: geom.Point) void {
+/// The areas a fill or a tessellation may take (the owner, 2026-11-28):
+/// at the pointer, the face it is in, then each closed path round it
+/// (`skl.pieces.areasAround`, smallest first). Tab and Shift+Tab step
+/// through them; the level reached stays for the clicks after, until
+/// Escape (back to the face) or the tool is left.
+var sk_area_level: u32 = 0;
+/// The fill or tessellation the last click made, which a Ctrl+click adds
+/// to (or takes from): the fill's index in the drawing, the
+/// tessellation's geometry.
+var sk_area_fill: ?usize = null;
+var sk_area_tess: ?u32 = null;
+
+/// Whether a tool that takes areas is on: the fill tool, or Tessellate.
+fn skAreaTool() bool {
+    return (sk_ink_tool == .fill and sk_tool == .none) or sk_tool == .tessellate;
+}
+
+/// The areas round `q`, from the frame's arena.
+fn skAreas(s: *const skl.Sketch, q: geom.Point) []skl.pieces.Area {
+    return skl.pieces.areasAround(s, dvui.currentWindow().arena(), q) catch &.{};
+}
+
+/// The area round `q` at the level chosen (the largest when there are
+/// fewer).
+fn skAreaAt(s: *const skl.Sketch, q: geom.Point) ?skl.pieces.Area {
+    const all = skAreas(s, q);
+    if (all.len == 0) return null;
+    return all[@min(sk_area_level, all.len - 1)];
+}
+
+/// Tab (or Shift+Tab, `back`) with an area tool: the next area out (or
+/// in) round the pointer.
+fn skAreaStep(back: bool) void {
+    const it = skItem() orelse return;
+    const q = sk_pointer orelse return;
+    const all = skAreas(it.sketch, q);
+    if (all.len == 0) return tell("No closed path round the pointer. ");
+    const now = @min(sk_area_level, @as(u32, @intCast(all.len - 1)));
+    sk_area_level = if (back) now -| 1 else @min(now + 1, @as(u32, @intCast(all.len - 1)));
+    tell(skAreaNote(all, sk_area_level));
+}
+
+/// What area level `k` of `all` is, for the status line.
+fn skAreaNote(all: []const skl.pieces.Area, k: u32) []const u8 {
+    const a = all[@min(k, all.len - 1)];
+    return std.fmt.bufPrint(&status_buf, "{s} ({d} of {d}): Tab a larger one, Shift+Tab a smaller; click to {s}, Ctrl+click to add it to the last. ", .{
+        if (a.kind == .face) "The face here" else "The path round it",
+        @min(k, all.len - 1) + 1,
+        all.len,
+        if (sk_tool == .tessellate) "tessellate it" else "fill it",
+    }) catch "";
+}
+
+/// A click with the fill tool at `q`: the area round it (at the level
+/// chosen) filled in the current fill style, or, filled already, that
+/// fill taken off. With Ctrl (`add`), the area goes into the fill the
+/// last click made, or comes out of it where it is in it already
+/// (even-odd: a face beside it joins it, a path inside it makes a hole).
+fn skFillAt(s: *const skl.Sketch, q: geom.Point, add: bool) void {
     const r = sketch_edit orelse return;
-    const loop = (skl.pieces.loopAround(s, dvui.currentWindow().arena(), q) catch null) orelse {
+    const area = skAreaAt(s, q) orelse {
         tell("Fill: no closed path round that place. ");
         return;
     };
-    const on = state.model.piecesFill(r.sketch, loop) == null;
-    act(.fillPiecesDraft, .{ r.sketch, loop, fill_enclosed, on }) catch |err| {
+    if (add) if (sk_area_fill) |k| {
+        act(.fillXorDraft, .{ r.sketch, k, area.found }) catch |err| {
+            tell(if (err == error.NotEnclosed) "Fill: joined so, its path would not close. " else "The fill could not be changed. ");
+            return;
+        };
+        // Taken off whole: nothing left to add to.
+        if (state.model.sketchFigure(state.model.sketches.items[r.sketch].id)) |fi| {
+            if (k >= skMarks(fi).fills.len) sk_area_fill = null;
+        }
+        tell("Fill changed: the area joined to it, or taken out of it. ");
+        return;
+    };
+    const was = state.model.piecesFill(r.sketch, area.found);
+    const on = was == null;
+    // A path takes in what is inside it; a face leaves its islands out.
+    const enclosed = area.kind == .path or fill_enclosed;
+    act(.fillPiecesDraft, .{ r.sketch, area.found, enclosed, on }) catch |err| {
         tell(if (err == error.NotEnclosed) "Fill: that area's path does not close. " else "The fill could not be made. ");
         return;
     };
-    tell(if (on) "Filled in the current fill style. " else "Fill taken off. ");
+    sk_area_fill = if (on) state.model.piecesFill(r.sketch, area.found) else null;
+    tell(if (on) "Filled in the current fill style; Ctrl+click adds more to it. " else "Fill taken off. ");
 }
 
 /// Ctrl+click with the stroke tool: the piece under the pointer stroked
@@ -33633,11 +33744,18 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         // A tessellation (the owner, 2026-11-28): one click inside a
         // closed path fills it, a tile centred there; its spacing, turn,
         // margin and offset are its properties after.
-        .tessellate => if (skEdit(.{ .tessellate = .{ .at = c[0], .sides = tess_sides, .whole = tess_whole } })) |g| {
+        .tessellate => if (sk_press_ctrl and sk_area_tess != null) {
+            // Ctrl+click: the area joins the last tessellation made (or
+            // comes out of it).
+            if (skEdit(.{ .tessellate_area = .{ .g = sk_area_tess.?, .at = c[0], .level = sk_area_level } })) |_| {
+                tell("Tessellation changed: the area joined to it, or taken out of it. ");
+            } else tell("That area cannot be joined to the tessellation. ");
+        } else if (skEdit(.{ .tessellate = .{ .at = c[0], .sides = tess_sides, .whole = tess_whole, .level = sk_area_level } })) |g| {
+            sk_area_tess = g;
             if (skItem()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                 skSelectObject(it.sketch, o, false, null);
             };
-            tell("Tessellation made: drag its centre to move the pattern; its spacing, turn and margin are in Properties. ");
+            tell("Tessellation made: Ctrl+click adds more areas to it; drag its centre to move the pattern; its spacing, turn and margin are in Properties. ");
         } else {
             tell("No closed path round that place to fill. ");
         },
@@ -34862,9 +34980,12 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
         const inv = keymap.match1(e, kmode("sketch")) orelse return;
         var used = true;
         switch (inv.action) {
-            kact("sketch.tab") => skTab(area, inv.arg == 1),
+            kact("sketch.tab") => if (skAreaTool()) skAreaStep(inv.arg == 1) else skTab(area, inv.arg == 1),
             kact("sketch.cancel") => {
-                if (sk_lock != null) {
+                if (skAreaTool() and sk_area_level > 0) {
+                    sk_area_level = 0;
+                    tell("Back to the face under the pointer. ");
+                } else if (sk_lock != null) {
                     sk_lock = null;
                 } else if (sk_nclicks > 0) {
                     sk_nclicks = 0;
@@ -34951,15 +35072,18 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 return;
             }
             if (!me.button.pointer() or sk_summary) return;
+            sk_press_ctrl = primaryMod(me.mod);
+            sk_press_shift = me.mod.shift();
             if (sk_tool != .none) {
                 if (skClickPoint()) |p| skToolClick(p, skGivenNow(true));
                 sk_lock = null;
                 return;
             }
-            sk_press_ctrl = primaryMod(me.mod);
-            sk_press_shift = me.mod.shift();
             const target = skTarget();
-            if (sk_press_shift) {
+            // The fill tool: a click fills (no drag of what is under it).
+            if (sk_ink_tool == .fill and !sk_press_shift) {
+                sk_box = .{ .start = q, .at = q };
+            } else if (sk_press_shift) {
                 sk_box = .{ .start = q, .at = q };
             } else if (target != null and target.?.pick == .point and !sk_press_ctrl) {
                 sk_drag = .{ .p = target.?.pick.point, .moved = false, .start = q };
@@ -35014,8 +35138,10 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             } else if (sk_box) |b| {
                 sk_box = null;
                 if (skDist(b.start, b.at) * state.view.ppm < 4) {
-                    if (sk_ink_tool != .none and sk_tool == .none and sk_press_ctrl and !sk_press_shift) {
-                        if (sk_ink_tool == .stroke) skStrokeAt(it.sketch) else skFillAt(it.sketch, b.start);
+                    if (sk_ink_tool == .fill and sk_tool == .none and !sk_press_shift) {
+                        skFillAt(it.sketch, b.start, sk_press_ctrl);
+                    } else if (sk_ink_tool == .stroke and sk_tool == .none and sk_press_ctrl and !sk_press_shift) {
+                        skStrokeAt(it.sketch);
                     } else if (sk_press_shift) {
                         skPieceSelect(it.sketch, b.start);
                     } else if (skTarget()) |t| skClickSelect(t.pick, sk_press_ctrl) else if (!sk_press_ctrl) sk_sel.clearRetainingCapacity();
@@ -35467,12 +35593,15 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: SkPlace) void {
         },
         else => {},
     };
+    // Tessellate shows the area a click takes.
+    if (sk_tool == .tessellate and sk_box == null) {
+        skDrawAreaPreview(area, it);
+        return;
+    }
     if (!(sk_shift or sk_ink_tool != .none) or sk_tool != .none or sk_box != null) return;
-    // The fill tool shows the area under the pointer only.
+    // The fill tool shows the area a click takes (at the level chosen).
     if (sk_ink_tool == .fill and !sk_shift) {
-        const q = sk_pointer orelse return;
-        const loop = (skl.pieces.loopAround(s, ar, q) catch null) orelse return;
-        for (loop) |f| skDrawFound(area, it, f, colors.select.opacity(0.5), 4 * px);
+        skDrawAreaPreview(area, it);
         return;
     }
     if (skHoverPiece(s)) |f| {
@@ -35488,6 +35617,28 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: SkPlace) void {
         const loop = (skl.pieces.loopAround(s, ar, q) catch null) orelse return;
         for (loop) |f| skDrawFound(area, it, f, colors.select.opacity(0.5), 4 * px);
     }
+}
+
+/// The area a click of the fill or tessellate tool takes, at the pointer:
+/// its path, and its level beside the pointer (Face, or Path n of m).
+fn skDrawAreaPreview(area: dvui.Rect.Physical, it: SkPlace) void {
+    const q = sk_pointer orelse return;
+    const all = skAreas(it.sketch, q);
+    if (all.len == 0) return;
+    const k = @min(sk_area_level, @as(u32, @intCast(all.len - 1)));
+    const px = dvui.windowNaturalScale();
+    for (all[k].found) |f| {
+        skDrawFound(area, it, f, colors.select.opacity(0.3), 9 * px);
+        skDrawFound(area, it, f, colors.select.opacity(0.9), 2 * px);
+    }
+    var lb: [48]u8 = undefined;
+    const text = if (all[k].kind == .face) std.fmt.bufPrint(&lb, "Face  ·  Tab: larger", .{}) catch "" else std.fmt.bufPrint(&lb, "Path {d} of {d}  ·  Tab", .{ k + 1, all.len }) catch "";
+    const at = skPx(area, it, q);
+    const font = dvui.Font.theme(.body).larger(-2);
+    const sz = font.textSize(text);
+    const r: dvui.Rect.Physical = .{ .x = at.x + 14 * px, .y = at.y + 14 * px, .w = (sz.w + 8) * px, .h = (sz.h + 4) * px };
+    r.fill(.all(3 * px), .{ .color = .{ .color = colors.titlebar.opacity(0.95) } });
+    dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = r, .s = px }, .p = .{ .x = r.x + 4 * px, .y = r.y + 2 * px }, .color = colors.select }) catch {};
 }
 
 /// A chosen piece of a curve, stroked on the screen.

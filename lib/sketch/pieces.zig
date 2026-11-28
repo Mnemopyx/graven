@@ -950,21 +950,156 @@ fn neg(p: Point) Point {
 }
 
 /// The pieces of the smallest closed path of the sketch's curves round
-/// `q`: a connected path, end to end, to fill. Null when nothing closes
-/// round it.
+/// `q` (the face it is in): a connected path, end to end, to fill. Null
+/// when nothing closes round it.
 pub fn loopAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error!?[]Found {
     var nodes: std.ArrayList(Point) = .empty;
     const es = try edges(s, a, &nodes);
+    const f = (try faceAround(a, es, q)) orelse return null;
+    return f.found;
+}
+
+/// An area a fill or a tessellation may take at a place (the owner,
+/// 2026-11-28): the face there, every curve cutting it, construction
+/// included; or a closed path of curves joined end to end round it (a
+/// polygon's sides, a circle), the curves inside it left aside.
+pub const Area = struct {
+    pub const Kind = enum { face, path };
+    kind: Kind,
+    /// Its boundary, end to end.
+    found: []Found,
+    /// mm², enclosed.
+    area: f64,
+};
+
+/// The areas round `q`, smallest first: the face it is in, then each
+/// closed path round it (in each set of curves joined end to end, the
+/// innermost one round `q`). A path the same as the face is given once,
+/// as a path (its curves whole). Allocated from `a`.
+pub fn areasAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error![]Area {
+    var out: std.ArrayList(Area) = .empty;
+    var nodes: std.ArrayList(Point) = .empty;
+    const es = try edges(s, a, &nodes);
+    // Whether the face has islands (curves inside it, not on its path):
+    // then it differs from the path round it, which takes them in.
+    var islands = false;
+    if (try faceAround(a, es, q)) |f| {
+        try out.append(a, .{ .kind = .face, .found = f.found, .area = f.area });
+        for (es) |e| {
+            if (for (f.found) |x| {
+                if (std.meta.eql(x, e.f)) break true;
+            } else false) continue;
+            if (insidePoly(f.poly, e.k.at((e.t0 + e.t1) / 2))) {
+                islands = true;
+                break;
+            }
+        }
+    }
+    // Curves whole, joined only at their ends: each set joined end to end
+    // on its own.
+    var wnodes: std.ArrayList(Point) = .empty;
+    const ws = try wholeEdges(s, a, &wnodes);
+    const comp = try a.alloc(usize, wnodes.items.len);
+    for (comp, 0..) |*c, i| c.* = i;
+    const find = struct {
+        fn f(cs: []usize, i: usize) usize {
+            var x = i;
+            while (cs[x] != x) x = cs[x];
+            return x;
+        }
+    }.f;
+    for (ws) |e| {
+        const r0 = find(comp, e.n0);
+        const r1 = find(comp, e.n1);
+        if (r0 != r1) comp[r0] = r1;
+    }
+    var done: std.ArrayList(usize) = .empty;
+    var sub: std.ArrayList(Edge) = .empty;
+    for (ws) |e0| {
+        const r = find(comp, e0.n0);
+        if (std.mem.indexOfScalar(usize, done.items, r) != null) continue;
+        try done.append(a, r);
+        sub.clearRetainingCapacity();
+        for (ws) |e| if (find(comp, e.n0) == r) try sub.append(a, e);
+        const f = (try faceAround(a, sub.items, q)) orelse continue;
+        // The same area as one already found: given once, as the path.
+        var same = false;
+        for (out.items) |*o| if (@abs(o.area - f.area) <= 1e-3 * @max(1, f.area) and !(o.kind == .face and islands)) {
+            same = true;
+            o.* = .{ .kind = .path, .found = f.found, .area = f.area };
+        };
+        if (!same) try out.append(a, .{ .kind = .path, .found = f.found, .area = f.area });
+    }
+    std.mem.sort(Area, out.items, {}, struct {
+        fn lt(_: void, x: Area, y: Area) bool {
+            return x.area < y.area;
+        }
+    }.lt);
+    return out.items;
+}
+
+/// Every bounded curve whole, as an edge from its start to its end (a
+/// closed one a loop of its own); lines and rays, having no ends, left
+/// out.
+fn wholeEdges(s: *const Sketch, a: Allocator, nodes: *std.ArrayList(Point)) Allocator.Error![]Edge {
+    var out: std.ArrayList(Edge) = .empty;
+    var loops: std.ArrayList(Edge) = .empty;
+    for (try curves(s, a)) |cv| {
+        const k = curveCarrier(s, cv) orelse continue;
+        const t0: f64 = switch (k) {
+            .straight => |st| st.t0,
+            else => 0,
+        };
+        const t1: f64 = switch (k) {
+            .straight => |st| st.t1,
+            else => if (k.closed()) 2 * std.math.pi else k.sweepOf(),
+        };
+        if (!std.math.isFinite(t0) or !std.math.isFinite(t1) or !(t1 > t0)) continue;
+        const p0 = k.at(t0);
+        const p1 = k.at(t1);
+        // A closed one has no ends: a node of its own (given after the
+        // rest), never joined to another curve's end lying where it starts.
+        if (k.closed()) {
+            try loops.append(a, .{ .f = .{ .geom = cv.geom, .part = cv.part }, .p0 = p0, .p1 = p1, .d0 = k.tangent(t0), .d1 = neg(k.tangent(t1)), .n0 = 0, .n1 = 0, .k = k, .t0 = t0, .t1 = t1 });
+            continue;
+        }
+        const n0 = try nodeOf(a, nodes, p0);
+        const n1 = try nodeOf(a, nodes, p1);
+        try out.append(a, .{ .f = .{ .geom = cv.geom, .part = cv.part }, .p0 = p0, .p1 = p1, .d0 = k.tangent(t0), .d1 = neg(k.tangent(t1)), .n0 = n0, .n1 = n1, .k = k, .t0 = t0, .t1 = t1 });
+    }
+    for (loops.items) |*l| {
+        try nodes.append(a, l.p0);
+        l.n0 = nodes.items.len - 1;
+        l.n1 = l.n0;
+        try out.append(a, l.*);
+    }
+    return out.items;
+}
+
+fn nodeOf(a: Allocator, ns: *std.ArrayList(Point), p: Point) Allocator.Error!usize {
+    for (ns.items, 0..) |q, i| if (std.math.hypot(p.x - q.x, p.y - q.y) < eps) return i;
+    try ns.append(a, p);
+    return ns.items.len - 1;
+}
+
+const Face = struct { found: []Found, area: f64, poly: []Point };
+
+/// The face of edges `es` round `q`: the pieces of the smallest closed
+/// path of them with `q` inside, and its area. A ray from `q` meets edges
+/// in turn; round from each (q on its left, the leaving edge turning
+/// most left at each node), the first path that goes anticlockwise and
+/// holds `q` is the face (an island it meets first goes round the other
+/// way, or does not hold q).
+fn faceAround(a: Allocator, es: []const Edge, q: Point) Allocator.Error!?Face {
     if (es.len == 0) return null;
-    // A ray from q (not along an axis, so it seldom grazes a corner): the
-    // first piece it crosses, travelled with q on its left.
+    // A ray from q (not along an axis, so it seldom grazes a corner).
     const rd: Point = .{ .x = @cos(0.1234567), .y = @sin(0.1234567) };
     const far = 1e7;
     const ray: Carrier = .{ .straight = .{ .p = q, .d = rd, .t0 = 0, .t1 = far } };
-    var best: ?struct { e: usize, fwd: bool, s: f64 } = null;
+    const Hit = struct { e: usize, fwd: bool, s: f64 };
+    var hits: std.ArrayList(Hit) = .empty;
     for (es, 0..) |e, ei| {
         var pts: [4]Point = undefined;
-        // Against the edge's carrier limited to its own range.
         const n = meet(ray, e.k, &pts);
         for (pts[0..n]) |p| {
             var t = e.k.param(p);
@@ -972,16 +1107,30 @@ pub fn loopAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error!?[]F
             if (t < e.t0 - 1e-12 or t > e.t1 + 1e-12) continue;
             const sd = ray.param(p);
             if (sd <= eps) continue;
-            if (best != null and best.?.s <= sd) continue;
             const tg = e.k.tangent(t);
-            best = .{ .e = ei, .fwd = rd.x * tg.y - rd.y * tg.x > 0, .s = sd };
+            try hits.append(a, .{ .e = ei, .fwd = rd.x * tg.y - rd.y * tg.x > 0, .s = sd });
         }
     }
-    const start = best orelse return null;
-    // Round the face: at each node, the leaving piece turning most left.
-    var path: std.ArrayList(struct { e: usize, fwd: bool }) = .empty;
-    var cur_e = start.e;
-    var cur_f = start.fwd;
+    std.mem.sort(Hit, hits.items, {}, struct {
+        fn lt(_: void, x: Hit, y: Hit) bool {
+            return x.s < y.s;
+        }
+    }.lt);
+    for (hits.items, 0..) |h, hi| {
+        if (hi >= 64) break;
+        if (try faceFrom(a, es, h.e, h.fwd, q)) |f| return f;
+    }
+    return null;
+}
+
+/// Round the path from edge `e0` (forward or not), turning most left at
+/// each node: its pieces and area, when it goes anticlockwise and holds
+/// `q`.
+fn faceFrom(a: Allocator, es: []const Edge, e0: usize, f0: bool, q: Point) Allocator.Error!?Face {
+    const Step = struct { e: usize, fwd: bool };
+    var path: std.ArrayList(Step) = .empty;
+    var cur_e = e0;
+    var cur_f = f0;
     var steps: usize = 0;
     while (steps < 4 * es.len + 4) : (steps += 1) {
         try path.append(a, .{ .e = cur_e, .fwd = cur_f });
@@ -989,7 +1138,7 @@ pub fn loopAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error!?[]F
         const v = if (cur_f) e.n1 else e.n0;
         // Arriving direction, reversed: the way back along it.
         const back = if (cur_f) e.d1 else e.d0;
-        var pick: ?struct { e: usize, fwd: bool, ang: f64 } = null;
+        var pick: ?struct { e: usize, fwd: bool, ang: f64, bend: f64 } = null;
         for (es, 0..) |o, oi| {
             for ([_]bool{ true, false }) |fw| {
                 const from = if (fw) o.n0 else o.n1;
@@ -997,19 +1146,29 @@ pub fn loopAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error!?[]F
                 const dout = if (fw) o.d0 else o.d1;
                 const ccw = std.math.atan2(back.x * dout.y - back.y * dout.x, back.x * dout.x + back.y * dout.y);
                 var cw = wrap(-ccw);
+                // Straight back, read either side of a whole turn.
+                if (cw > 2 * std.math.pi - 1e-7) cw = 0;
                 const same = oi == cur_e and fw != cur_f;
-                if (same or cw < 1e-9) cw = 2 * std.math.pi;
-                if (pick == null or cw < pick.?.ang) pick = .{ .e = oi, .fwd = fw, .ang = cw };
+                // Leaving the same way (tangent curves), the one bending
+                // more to the left turns most left; leaving back the way
+                // it came, only one bending to the right of the way back
+                // turns at all (a cusp: its own way back, or one bending
+                // left of it, is the last).
+                const bend = leftBend(o.k, fw);
+                const back_bend = -leftBend(e.k, cur_f);
+                if (same or (cw < 1e-7 and !(bend < back_bend - 1e-12))) cw = 2 * std.math.pi;
+                if (pick == null or cw < pick.?.ang - 1e-7 or (@abs(cw - pick.?.ang) <= 1e-7 and bend > pick.?.bend)) pick = .{ .e = oi, .fwd = fw, .ang = cw, .bend = bend };
             }
         }
         const nx = pick orelse break;
         cur_e = nx.e;
         cur_f = nx.fwd;
-        if (cur_e == start.e and cur_f == start.fwd) break;
+        if (cur_e == e0 and cur_f == f0) break;
     } else return null;
-    if (!(cur_e == start.e and cur_f == start.fwd)) return null;
+    if (!(cur_e == e0 and cur_f == f0)) return null;
     // Pieces travelled both ways (spurs) are not part of the boundary.
     var out: std.ArrayList(Found) = .empty;
+    var poly: std.ArrayList(Point) = .empty;
     var area: f64 = 0;
     for (path.items) |h| {
         var twice = false;
@@ -1018,14 +1177,20 @@ pub fn loopAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error!?[]F
         };
         if (twice) continue;
         const e = es[h.e];
-        // Its signed area (shoelace over a few steps along it).
-        const n: usize = if (e.k.turns()) 32 else 1;
+        // Its signed area (shoelace over a few steps along it), and the
+        // path as a polygon, to test q against.
+        // Round ones in steps of a 256th of a turn at most, so a curve
+        // cut in pieces measures as it does whole.
+        const n: usize = if (e.k.turns()) @max(4, @as(usize, @intFromFloat(@ceil(@abs(e.t1 - e.t0) / (2.0 * std.math.pi / 256.0))))) else 1;
         for (0..n) |i| {
-            const ta = e.t0 + (e.t1 - e.t0) * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
-            const tb = e.t0 + (e.t1 - e.t0) * @as(f64, @floatFromInt(i + 1)) / @as(f64, @floatFromInt(n));
+            const fi: f64 = @floatFromInt(i);
+            const fn_: f64 = @floatFromInt(n);
+            const ta = if (h.fwd) e.t0 + (e.t1 - e.t0) * fi / fn_ else e.t1 - (e.t1 - e.t0) * fi / fn_;
+            const tb = if (h.fwd) e.t0 + (e.t1 - e.t0) * (fi + 1) / fn_ else e.t1 - (e.t1 - e.t0) * (fi + 1) / fn_;
             const pa = e.k.at(ta);
             const pb = e.k.at(tb);
-            area += (pa.x * pb.y - pb.x * pa.y) * (if (h.fwd) @as(f64, 1) else -1) / 2;
+            area += (pa.x * pb.y - pb.x * pa.y) / 2;
+            try poly.append(a, pa);
         }
         var dup = false;
         for (out.items) |o| if (std.meta.eql(o, e.f)) {
@@ -1033,9 +1198,34 @@ pub fn loopAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error!?[]F
         };
         if (!dup) try out.append(a, e.f);
     }
-    // Travelled clockwise: the outside of everything, not an area round q.
+    // Travelled clockwise: the outside of what it went round.
     if (!(area > 0) or out.items.len == 0) return null;
-    return out.items;
+    if (!insidePoly(poly.items, q)) return null;
+    return .{ .found = out.items, .area = area, .poly = poly.items };
+}
+
+/// How much carrier `k` bends to the left, travelled forward or not
+/// (its curvature, signed; straight 0).
+fn leftBend(k: Carrier, fwd: bool) f64 {
+    const c: f64 = switch (k) {
+        .straight => 0,
+        .round => |r| 1 / r.r,
+        .oval => |o| 1 / @sqrt(std.math.hypot(o.u.x, o.u.y) * std.math.hypot(o.v.x, o.v.y)),
+    };
+    return if (fwd) c else -c;
+}
+
+/// Whether `q` is inside polygon `p` (even-odd).
+fn insidePoly(p: []const Point, q: Point) bool {
+    var in = false;
+    var j = p.len -% 1;
+    for (p, 0..) |pi, i| {
+        defer j = i;
+        if (p.len == 0) break;
+        const pj = p[j];
+        if ((pi.y > q.y) != (pj.y > q.y) and q.x < (pj.x - pi.x) * (q.y - pi.y) / (pj.y - pi.y) + pi.x) in = !in;
+    }
+    return in;
 }
 
 test "pieces: a segment cut by a crossing, attached, and a square's inside" {
@@ -1144,4 +1334,53 @@ test "pieces: an ellipse cut by a segment and a circle, and the area they share"
     const ch = try Sketch.chain(a, segs.items);
     try testing.expectEqual(1, ch.contours.len);
     try testing.expectEqual(0, ch.open);
+}
+
+test "areas round a place: a regular polygon's face, its path and its circles, smallest first" {
+    const testing = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = try Sketch.init(a);
+    // A hexagon, radius 10, with its construction circumcircle and
+    // inscribed circle (as the polygon tool makes it).
+    const refs = try @import("polygon.zig").addRegular(&s, a, .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, 6, false);
+    _ = try s.solve(testing.allocator);
+    const hex: f64 = 6 * @sqrt(3.0) / 4.0 * 100.0;
+    const inner_r = 10 * @cos(std.math.pi / 6.0);
+    // Near the centre: inside the inscribed circle (a path of its own, and
+    // the face), then the hexagon, then the circumcircle.
+    const mid = try areasAround(&s, a, .{ .x = 1, .y = 1 });
+    try testing.expectEqual(@as(usize, 3), mid.len);
+    try testing.expectEqual(Area.Kind.path, mid[0].kind);
+    try testing.expectApproxEqRel(std.math.pi * inner_r * inner_r, mid[0].area, 1e-2);
+    try testing.expectApproxEqRel(hex, mid[1].area, 1e-6);
+    try testing.expectEqual(@as(usize, 6), mid[1].found.len);
+    for (mid[1].found) |f| try testing.expect(f.whole());
+    try testing.expectApproxEqRel(std.math.pi * 100.0, mid[2].area, 1e-2);
+    try testing.expectEqual(refs.circle, mid[2].found[0].geom);
+    // By a corner, between the inscribed circle and the sides: the sliver
+    // there first (a face), then the hexagon (its path).
+    const corner = try areasAround(&s, a, .{ .x = 9.3, .y = 0 });
+    try testing.expectEqual(@as(usize, 3), corner.len);
+    try testing.expectEqual(Area.Kind.face, corner[0].kind);
+    try testing.expectEqual(Area.Kind.path, corner[1].kind);
+    try testing.expectApproxEqRel(hex, corner[1].area, 1e-6);
+    try testing.expectApproxEqRel(std.math.pi * 100.0, corner[2].area, 1e-2);
+    // A square with nothing in it: its face and its path are one.
+    var sq = try Sketch.init(a);
+    _ = try sq.addSegment(a, .{ .x = 0, .y = 0 }, .{ .x = 4, .y = 0 }, false);
+    _ = try sq.addSegment(a, .{ .x = 4, .y = 0 }, .{ .x = 4, .y = 4 }, false);
+    _ = try sq.addSegment(a, .{ .x = 4, .y = 4 }, .{ .x = 0, .y = 4 }, false);
+    _ = try sq.addSegment(a, .{ .x = 0, .y = 4 }, .{ .x = 0, .y = 0 }, false);
+    const one = try areasAround(&sq, a, .{ .x = 1, .y = 1 });
+    try testing.expectEqual(@as(usize, 1), one.len);
+    try testing.expectEqual(Area.Kind.path, one[0].kind);
+    // The face round a place with an island in it (a ring between the
+    // circles, met first by the ray from inside it) is still found.
+    var r = try Sketch.init(a);
+    _ = try r.addCircle(a, .{ .x = 0, .y = 0 }, 10, false);
+    _ = try r.addCircle(a, .{ .x = 3, .y = 0 }, 2, false);
+    const ring = (try loopAround(&r, a, .{ .x = -5, .y = 0 })).?;
+    try testing.expectEqual(@as(usize, 1), ring.len);
 }

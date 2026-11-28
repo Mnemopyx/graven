@@ -1539,7 +1539,18 @@ pub const SketchEdit = union(enum) {
     /// the smallest closed path of the sketch's curves round `at` filled
     /// with tiles of `sides` (3, 4, 6), one centred at `at`, `spacing` mm
     /// apart centre to centre (0: a fifth of the area's smaller side).
-    tessellate: struct { at: geom.Point, sides: u32 = 6, spacing: f64 = 0, whole: bool = false },
+    /// `level`: which of the areas round `at` it fills
+    /// (`sketch_.pieces.areasAround`, smallest first: 0 the face there,
+    /// then the closed paths round it); past the last, the last.
+    tessellate: struct { at: geom.Point, sides: u32 = 6, spacing: f64 = 0, whole: bool = false, level: u32 = 0 },
+    /// Tessellation geometry `g`'s area with the area round `at` (at
+    /// `level`, as `tessellate`'s) added, or taken out where it has its
+    /// pieces already (even-odd: a face beside it joined, a path inside it
+    /// a hole).
+    tessellate_area: struct { g: u32, at: geom.Point, level: u32 = 0 },
+    /// A tessellation filling the closed paths pieces `found` make
+    /// (chosen first: combined even-odd), one tile centred in their box.
+    tessellate_pieces: struct { found: []const sketch_.pieces.Found, sides: u32 = 6, whole: bool = false },
     /// A regular polygon (see `sketch_.polygon`) of `sides`, centred at
     /// `c`, a corner at `corner`.
     polygon: struct { c: geom.Point, corner: geom.Point, sides: u32, construction: bool = false },
@@ -6531,20 +6542,30 @@ pub const Model = struct {
                 };
             },
             .tessellate => |e| {
-                const loop = (try sketch_.pieces.loopAround(sk, al, e.at)) orelse return error.NotEnclosed;
-                var ps: std.ArrayList(sketch_.pieces.Piece) = .empty;
-                for (loop) |f| if (try sketch_.pieces.attach(sk, al, f, true)) |p| try ps.append(al, p);
-                if (ps.items.len == 0) return error.NotEnclosed;
-                var spacing = e.spacing;
-                if (!(spacing > 0)) {
-                    var segs: std.ArrayList(geom.Segment) = .empty;
-                    for (ps.items) |p| try sketch_.pieces.appendSegments(sk, al, p, &segs);
-                    var b: geom.Box = .empty;
-                    for (segs.items) |sg| b = b.join(sg.bounds());
-                    spacing = if (b.isEmpty()) 10 else @max(0.5, @min(b.width(), b.height()) / 5);
-                }
-                const obj = sketch_.composite.addTessellation(sk, al, ps.items, e.at, e.sides, spacing, e.whole) catch |err| return compositeError(err);
-                out = sketch_.composite.macroGeometry(sk, obj) orelse return error.BadSize;
+                const areas = try sketch_.pieces.areasAround(sk, al, e.at);
+                if (areas.len == 0) return error.NotEnclosed;
+                out = try tessellateFound(sk, al, areas[@min(e.level, areas.len - 1)].found, e.at, e.sides, e.spacing, e.whole);
+            },
+            .tessellate_pieces => |e| out = try tessellateFound(sk, al, e.found, null, e.sides, 0, e.whole),
+            .tessellate_area => |e| {
+                if (e.g >= sk.geometry.items.len) return error.NoSuchItem;
+                const t = switch (sk.geometry.items[e.g].kind) {
+                    .tessellation => |t| t,
+                    else => return error.NoSuchItem,
+                };
+                if (t.outline >= sk.tilings.items.len) return error.NoSuchItem;
+                const areas = try sketch_.pieces.areasAround(sk, al, e.at);
+                if (areas.len == 0) return error.NotEnclosed;
+                var add: std.ArrayList(sketch_.pieces.Piece) = .empty;
+                for (areas[@min(e.level, areas.len - 1)].found) |f| if (try sketch_.pieces.attach(sk, al, f, true)) |p| try add.append(al, p);
+                const o = &sk.tilings.items[t.outline];
+                var next: std.ArrayList(sketch_.pieces.Piece) = .empty;
+                try next.appendSlice(al, o.pieces.items);
+                try xorPieces(al, &next, add.items);
+                // Nothing left: the tessellation has no area; refused.
+                if (next.items.len == 0) return error.NotEnclosed;
+                o.pieces = next;
+                out = e.g;
             },
             .polar_grid => |e| {
                 const obj = sketch_.composite.addPolarGrid(sk, al, e.c, e.r[0], e.r[1], e.t[0], e.t[1], e.cols, e.rings) catch |err| return compositeError(err);
@@ -8425,6 +8446,57 @@ pub const Model = struct {
         const kept = m.swapMarks(fi);
         errdefer _ = m.swapMarks(fi);
         try m.setFillPieces(index, geoms.items, ps.items, enclosed, on);
+        m.endMarksDraft(fi, kept);
+        try m.syncSketchFigures(it.id);
+        m.revision += 1;
+    }
+
+    /// Fill `k` of sketch `index`'s drawing (as the editor shows it) with
+    /// the pieces of `found` added to its boundary, or taken out where it
+    /// has them already (even-odd: a face beside it joined, a path inside
+    /// it a hole); taken off when nothing is left.
+    pub fn fillXorDraft(m: *Model, index: usize, k: usize, found: []const sketch_.pieces.Found) Error!void {
+        const fi = try m.beginMarksDraft(index);
+        const it = &m.sketches.items[index];
+        var made = false;
+        var add: std.ArrayList(figure_.Piece) = .empty;
+        for (found) |f| {
+            const n = it.sketch.constraints.items.len;
+            const p = (try sketch_.pieces.attach(&it.sketch, m.a(), f, true)) orelse return error.NoSuchItem;
+            made = made or it.sketch.constraints.items.len != n;
+            try add.append(m.a(), p);
+        }
+        if (made) {
+            it.version +%= 1;
+            _ = try it.sketch.solve(m.arena.child_allocator);
+        }
+        const kept = m.swapMarks(fi);
+        errdefer _ = m.swapMarks(fi);
+        const f = &m.figures.items[fi];
+        if (k >= f.fills.len) return error.NoSuchItem;
+        const old = f.fills[k];
+        var all: std.ArrayList(figure_.Piece) = .empty;
+        for (old.geoms) |g| try all.append(m.a(), .{ .geom = g });
+        try all.appendSlice(m.a(), old.pieces);
+        try xorPieces(m.a(), &all, add.items);
+        var geoms: std.ArrayList(u32) = .empty;
+        var ps: std.ArrayList(figure_.Piece) = .empty;
+        for (all.items) |p| if (p.whole() and p.part.isWhole()) try geoms.append(m.a(), p.geom) else try ps.append(m.a(), p);
+        std.mem.sort(u32, geoms.items, {}, std.sort.asc(u32));
+        var fills: std.ArrayList(figure_.Fill) = .empty;
+        try fills.appendSlice(m.a(), f.fills);
+        if (all.items.len == 0) {
+            _ = fills.orderedRemove(k);
+        } else {
+            var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+            defer scratch.deinit();
+            const next: figure_.Fill = .{ .geoms = geoms.items, .pieces = ps.items, .style = old.style, .enclosed = old.enclosed };
+            const ch = try sketch_.Sketch.chain(scratch.allocator(), try fillBoundary(scratch.allocator(), &it.sketch, next));
+            if (ch.contours.len == 0 or ch.open > 0) return error.NotEnclosed;
+            fills.items[k] = next;
+        }
+        f.fills = fills.items;
+        try m.syncSketchFigures(it.id);
         m.endMarksDraft(fi, kept);
         try m.syncSketchFigures(it.id);
         m.revision += 1;
@@ -11147,6 +11219,39 @@ test "several drawings over one sketch: the editor inks in the current one, a pa
 /// the transforms it leaves free; constraints from its parts to geometry
 /// outside it are made and edited as any others. Dragging is a transform
 /// and goes through; where a dimension is drawn is not a change to it.
+/// A tessellation of the closed paths pieces `found` make in `sk`, one
+/// tile centred at `at` (null: their box's centre), `spacing` apart (0: a
+/// fifth of the box's smaller side): its geometry.
+fn tessellateFound(sk: *sketch_.Sketch, al: std.mem.Allocator, found: []const sketch_.pieces.Found, at: ?geom.Point, sides: u32, spacing_in: f64, whole: bool) Model.Error!u32 {
+    var ps: std.ArrayList(sketch_.pieces.Piece) = .empty;
+    for (found) |f| if (try sketch_.pieces.attach(sk, al, f, true)) |p| try ps.append(al, p);
+    if (ps.items.len == 0) return error.NotEnclosed;
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    for (ps.items) |p| try sketch_.pieces.appendSegments(sk, al, p, &segs);
+    const ch = try sketch_.Sketch.chain(al, segs.items);
+    if (ch.contours.len == 0 or ch.open > 0) return error.NotEnclosed;
+    var b: geom.Box = .empty;
+    for (segs.items) |sg| b = b.join(sg.bounds());
+    var spacing = spacing_in;
+    if (!(spacing > 0)) spacing = if (b.isEmpty()) 10 else @max(0.5, @min(b.width(), b.height()) / 5);
+    const c = at orelse geom.Point{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
+    const obj = sketch_.composite.addTessellation(sk, al, ps.items, c, sides, spacing, whole) catch |err| return compositeError(err);
+    return sketch_.composite.macroGeometry(sk, obj) orelse return error.BadSize;
+}
+
+/// Pieces `add` put in `list`, or taken out where it holds them already:
+/// a boundary combined even-odd (two faces' shared side goes; a path
+/// inside another becomes a hole). `list` grows from the model's arena.
+fn xorPieces(a: std.mem.Allocator, list: *std.ArrayList(sketch_.pieces.Piece), add: []const sketch_.pieces.Piece) std.mem.Allocator.Error!void {
+    outer: for (add) |p| {
+        for (list.items, 0..) |q, i| if (q.eql(p)) {
+            _ = list.orderedRemove(i);
+            continue :outer;
+        };
+        try list.append(a, p);
+    }
+}
+
 fn sealedEdit(sk: *const sketch_.Sketch, edit: SketchEdit) Model.Error!void {
     const c_ = sketch_.composite;
     const refused = switch (edit) {
