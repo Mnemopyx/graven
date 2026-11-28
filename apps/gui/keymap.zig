@@ -35,6 +35,8 @@ pub const modes = [_]M{
     .{ .name = "view", .kind = .minor, .parent = "global", .allows = &.{ "view", "views", "fab" } },
     // No document yet.
     .{ .name = "start", .kind = .major, .parent = "global", .allows = &.{"start"} },
+    // A new part, before it is started with a canvas or a sketch.
+    .{ .name = "part-start", .kind = .major, .parent = "global", .allows = &.{ "part-start", "views" } },
     // The canvas, and what nests in it.
     .{ .name = "canvas", .kind = .major, .parent = "global", .allows = &.{ "canvas.object", "canvas.tile", "canvas.tool", "level", "tool", "ribbon", "views" } },
     // Engagement points near the pointer (or one locked onto).
@@ -120,10 +122,24 @@ pub const action_defs = [_]A{
     .{ .name = "panes.layout-next" },
     .{ .name = "panes.layout-save-as" },
     .{ .name = "panes.layout-reset" },
+    // A new part (the owner, 2026-11-28: the first thing made; several
+    // are open at once).
     .{ .name = "file.new" },
-    // A new drawing: a sketch in its own space (a canvas first, if none).
+    // A new drawing: a sketch in its own space (in a new part, if none).
     .{ .name = "file.new-drawing" },
     .{ .name = "file.open" },
+    // The current part closed (asked about when unsaved).
+    .{ .name = "file.close-part" },
+    // The project: opened (its folder), saved (each part, then its file).
+    .{ .name = "file.open-project" },
+    .{ .name = "file.save-project" },
+    // The project's home page's buttons.
+    .{ .name = "project.new-part" },
+    .{ .name = "project.load-part" },
+    .{ .name = "project.reference-part" },
+    .{ .name = "project.add-file" },
+    .{ .name = "project.add-link" },
+    .{ .name = "project.save-project" },
     .{ .name = "file.save" },
     .{ .name = "file.save-as" },
     .{ .name = "edit.undo", .repeat = true },
@@ -168,10 +184,14 @@ pub const action_defs = [_]A{
     // The card's width, device pixels.
     .{ .name = "dialog.calibrate-size.grow", .repeat = true, .param = .int },
 
-    // The units' index: 0 mm, 1 inches.
-    .{ .name = "start.new-canvas", .param = .int },
-    .{ .name = "start.new-canvas-last" },
+    // A new part; the units' index: 0 mm, 1 inches.
+    .{ .name = "start.new-part", .param = .int },
+    .{ .name = "start.new-part-last" },
+    // What a new part starts with.
+    .{ .name = "part-start.canvas" },
+    .{ .name = "part-start.sketch" },
     .{ .name = "start.open" },
+    .{ .name = "start.open-project" },
     .{ .name = "start.new-drawing" },
     .{ .name = "start.display-correction" },
     // Which recent file, from 0.
@@ -370,6 +390,7 @@ fn flowMoves() [20]B {
 pub const binds = [_]B{
     .{ .mode = "global", .chord = "primary+n", .action = "file.new" },
     .{ .mode = "global", .chord = "primary+shift+n", .action = "file.new-drawing" },
+    .{ .mode = "global", .chord = "primary+shift+w", .action = "file.close-part" },
     .{ .mode = "global", .chord = "primary+tab", .action = "views.next", .arg = 0 },
     .{ .mode = "sheet", .chord = "up", .action = "sheet.move", .arg = 0 },
     .{ .mode = "sheet", .chord = "down", .action = "sheet.move", .arg = 1 },
@@ -452,12 +473,15 @@ pub const binds = [_]B{
     .{ .mode = "dialog.calibrate-size", .chord = "shift+left", .action = "dialog.calibrate-size.grow", .arg = -10 },
     .{ .mode = "dialog.calibrate-size", .chord = "shift+right", .action = "dialog.calibrate-size.grow", .arg = 10 },
 
-    .{ .mode = "start", .chord = "m", .action = "start.new-canvas", .arg = 0 },
-    .{ .mode = "start", .chord = "i", .action = "start.new-canvas", .arg = 1 },
+    .{ .mode = "start", .chord = "m", .action = "start.new-part", .arg = 0 },
+    .{ .mode = "start", .chord = "i", .action = "start.new-part", .arg = 1 },
+    .{ .mode = "part-start", .chord = "c", .action = "part-start.canvas" },
+    .{ .mode = "part-start", .chord = "s", .action = "part-start.sketch" },
     .{ .mode = "start", .chord = "o", .action = "start.open" },
+    .{ .mode = "start", .chord = "p", .action = "start.open-project" },
     .{ .mode = "start", .chord = "s", .action = "start.new-drawing" },
     .{ .mode = "start", .chord = "d", .action = "start.display-correction" },
-} ++ enters("start", "start.new-canvas-last") ++ recents() ++
+} ++ enters("start", "start.new-part-last") ++ recents() ++
     arrows("canvas", "canvas.object.nudge") ++ shiftArrows("canvas", "canvas.object.nudge-far") ++ [_]B{
     .{ .mode = "canvas", .chord = "delete", .action = "canvas.object.delete" },
     .{ .mode = "canvas", .chord = "primary+backslash", .action = "canvas.tile.edit-text" },

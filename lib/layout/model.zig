@@ -2536,16 +2536,42 @@ pub const Model = struct {
         return n;
     }
 
-    /// Makes the document a canvas (space 0), in `units`. Returns the
-    /// canvas's index among the spaces.
+    /// Gives the part its canvas, in `units`. Returns the canvas's index
+    /// among the spaces. A part need not have one (the owner, 2026-11-28:
+    /// a part may start with a sketch, in its own space); it has at most
+    /// one, the first space that is not a sketch's own (`canvasIndex`), so
+    /// space 0 in every document made before parts.
     pub fn startCanvas(m: *Model, units: Units) Error!usize {
-        if (m.panels.items.len > 0 or m.spaces.items.len > 0) return error.NoRoom;
-        m.units = units;
+        if (m.panels.items.len > 0 and m.spaces.items.len == 0) return error.NoRoom;
+        if (m.canvasIndex() != null) return error.NoRoom;
+        // A part's units are chosen when it is made; its first canvas keeps
+        // them once there is something in it measured in them.
+        if (m.spaces.items.len == 0) m.units = units;
         m.has_sheet = false;
+        const ci = m.spaces.items.len;
         try m.spaces.append(m.a(), .{ .id = m.newId(), .name = "Canvas" });
-        try m.addBaseLayer(0);
+        try m.addBaseLayer(ci);
         m.revision += 1;
-        return 0;
+        return ci;
+    }
+
+    /// The canvas's index among the spaces: the first space that is not a
+    /// sketch's own (frames are made after it); null for a part with none.
+    pub fn canvasIndex(m: *const Model) ?usize {
+        for (m.spaces.items, 0..) |sp, i| if (sp.home == .none) return i;
+        return null;
+    }
+
+    /// Whether space `space` is the canvas (not a frame, not a sketch's
+    /// own space).
+    pub fn isCanvas(m: *const Model, space: usize) bool {
+        return if (m.canvasIndex()) |ci| ci == space else false;
+    }
+
+    /// Whether the part has nothing in it yet: no canvas, no sketch, no
+    /// sheet (a new part, before its first content is chosen).
+    pub fn isEmptyPart(m: *const Model) bool {
+        return !m.has_sheet and m.spaces.items.len == 0 and m.panels.items.len == 0;
     }
 
     /// A new object ID.
@@ -2557,8 +2583,7 @@ pub const Model = struct {
 
     /// The canvas, as a parent, if the document is a canvas.
     pub fn canvas(m: *const Model) ?Parent {
-        if (m.spaces.items.len == 0) return null;
-        return .{ .space = 0 };
+        return .{ .space = m.canvasIndex() orelse return null };
     }
 
     /// The content layouts (tracks and regions) in `parent`.
@@ -2678,7 +2703,7 @@ pub const Model = struct {
     /// Adds a frame: a space of its own, with `bound` (its own coordinates,
     /// mm) or none yet. Returns its index among the spaces.
     pub fn addFrame(m: *Model, name: []const u8, edge: ?geom.Box) Error!usize {
-        if (m.spaces.items.len == 0) return error.NoRoom;
+        if (m.canvasIndex() == null) return error.NoRoom;
         if (edge) |b| if (!(b.width() > 0 and b.height() > 0)) return error.BadSize;
         const sid = m.spaces.items.len;
         const id = m.newId();
@@ -2699,7 +2724,7 @@ pub const Model = struct {
     /// Sets a frame's boundary, as Fit frame does with its contents'
     /// extents plus a margin.
     pub fn setFrameBound(m: *Model, space: usize, edge: geom.Box) Error!void {
-        if (space == 0 or space >= m.spaces.items.len) return error.NoSuchItem;
+        if (m.isCanvas(space) or space >= m.spaces.items.len) return error.NoSuchItem;
         if (!(edge.width() > 0 and edge.height() > 0)) return error.BadSize;
         m.spaces.items[space].bound = edge;
         m.revision += 1;
@@ -3456,7 +3481,9 @@ pub const Model = struct {
         p.regions = .empty;
         p.art = .empty;
         // On a canvas, a panel given no space goes on the canvas.
-        if (p.space == .none and m.spaces.items.len > 0) p.space = m.spaces.items[0].id;
+        if (p.space == .none) if (m.canvasIndex()) |ci| {
+            p.space = m.spaces.items[ci].id;
+        };
         if (p.space != .none and m.spaceIndex(p.space) == null) return error.NoSuchItem;
         try m.panels.append(m.a(), p);
         m.revision += 1;
@@ -3940,7 +3967,9 @@ pub const Model = struct {
     /// origin at the space's. Returns the sketch's index; its space is the
     /// last.
     pub fn addSketchSpace(m: *Model, name: []const u8) Error!usize {
-        if (m.spaces.items.len == 0) return error.NoRoom;
+        // A part may start with a sketch: no canvas needed (the owner,
+        // 2026-11-28), but not a worksheet document.
+        if (m.has_sheet) return error.NoRoom;
         const id = m.newId();
         try m.sketches.append(m.a(), .{
             .id = id,

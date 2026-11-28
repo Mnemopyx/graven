@@ -1,0 +1,388 @@
+//! A Graven project (the owner, 2026-11-28): the top level, above parts. A
+//! project is a folder holding a project file, `graven-project.toml`, at
+//! its root: the project's metadata (name, description, authors, licence,
+//! version), its parts (each a `.graven` file, one part each), the other
+//! files that go with it (fonts, images), and links to files distributed
+//! separately (by URI: a font that may not or need not be shipped with it),
+//! each pinned by its SHA-256 so what is fetched is what was meant.
+//!
+//! The file is TOML, in the subset `graven_config` reads: each part, file
+//! and link is a table of its own under `parts.`, `files.` and `links.`,
+//! named by a key (kebab-case), since arrays of tables are not read:
+//!
+//!     [project]
+//!     name = "Calculator front"
+//!     authors = ["…"]
+//!     licence = "CC-BY-4.0"
+//!
+//!     [parts.keypad]
+//!     file = "parts/keypad.graven"
+//!
+//!     [files.inter-medium]
+//!     path = "fonts/Inter-Medium.otf"
+//!     role = "font"
+//!     sha256 = "…"
+//!
+//!     [links.some-font]
+//!     uri = "https://…/SomeFont.otf"
+//!     role = "font"
+//!     sha256 = "…"
+//!     note = "Bought separately: put it in fonts/"
+//!
+//! Keys Graven does not know are kept and written back.
+
+const std = @import("std");
+const config = @import("graven_config");
+const toml = config.toml;
+const Allocator = std.mem.Allocator;
+
+/// The project file's name, at the project folder's root.
+pub const file_name = "graven-project.toml";
+
+/// What a file or a link is for.
+pub const Role = enum {
+    font,
+    image,
+    figure,
+    sheet,
+    other,
+
+    pub fn parse(s: []const u8) Role {
+        return std.meta.stringToEnum(Role, s) orelse .other;
+    }
+};
+
+pub const Part = struct {
+    /// Its table's key (kebab-case).
+    key: []const u8,
+    /// The part's file, relative to the project folder.
+    file: []const u8,
+    description: []const u8 = "",
+};
+
+/// A file shipped in the project folder.
+pub const File = struct {
+    key: []const u8,
+    path: []const u8,
+    role: Role = .other,
+    /// Hex; empty when not pinned.
+    sha256: []const u8 = "",
+    licence: []const u8 = "",
+};
+
+/// A file not shipped: where it is fetched from, and what it must be.
+pub const Link = struct {
+    key: []const u8,
+    uri: []const u8,
+    role: Role = .other,
+    sha256: []const u8 = "",
+    licence: []const u8 = "",
+    /// For a person: how to get it where it cannot be fetched.
+    note: []const u8 = "",
+};
+
+pub const Project = struct {
+    arena: std.heap.ArenaAllocator,
+    name: []const u8 = "",
+    description: []const u8 = "",
+    authors: []const []const u8 = &.{},
+    /// An SPDX expression.
+    licence: []const u8 = "",
+    version: []const u8 = "",
+    parts: std.ArrayList(Part) = .empty,
+    files: std.ArrayList(File) = .empty,
+    links: std.ArrayList(Link) = .empty,
+    /// Keys Graven does not know, kept to be written back.
+    unknown: std.ArrayList(toml.Entry) = .empty,
+
+    pub fn init(gpa: Allocator) Project {
+        return .{ .arena = .init(gpa) };
+    }
+
+    pub fn deinit(p: *Project) void {
+        p.arena.deinit();
+        p.* = undefined;
+    }
+
+    fn a(p: *Project) Allocator {
+        return p.arena.allocator();
+    }
+
+    /// A copy of `s` the project owns.
+    pub fn own(p: *Project, s: []const u8) Allocator.Error![]const u8 {
+        return p.a().dupe(u8, s);
+    }
+
+    /// Adds part file `file` (relative to the folder) under a key made from
+    /// its name, unique among the parts. Returns its index.
+    pub fn addPart(p: *Project, file: []const u8) Allocator.Error!usize {
+        var kb: [64]u8 = undefined;
+        const base = std.fs.path.stem(file);
+        const key = try p.uniqueKey(keyFrom(&kb, base), .parts);
+        try p.parts.append(p.a(), .{ .key = key, .file = try p.own(file) });
+        return p.parts.items.len - 1;
+    }
+
+    /// The part whose file is `file`, if any.
+    pub fn partOf(p: *const Project, file: []const u8) ?usize {
+        for (p.parts.items, 0..) |pt, i| if (std.mem.eql(u8, pt.file, file)) return i;
+        return null;
+    }
+
+    const Kind = enum { parts, files, links };
+
+    fn taken(p: *const Project, key: []const u8, kind: Kind) bool {
+        switch (kind) {
+            inline else => |k| for (@field(p, @tagName(k)).items) |e| {
+                if (std.mem.eql(u8, e.key, key)) return true;
+            },
+        }
+        return false;
+    }
+
+    fn uniqueKey(p: *Project, base: []const u8, kind: Kind) Allocator.Error![]const u8 {
+        if (!p.taken(base, kind)) return p.own(base);
+        var n: usize = 2;
+        while (true) : (n += 1) {
+            const k = try std.fmt.allocPrint(p.a(), "{s}-{d}", .{ base, n });
+            if (!p.taken(k, kind)) return k;
+        }
+    }
+
+    /// The project file's text.
+    pub fn toText(p: *const Project, gpa: Allocator) Allocator.Error![]u8 {
+        var d = toml.Doc.init(gpa);
+        defer d.deinit();
+        try putStr(&d, "project.name", p.name);
+        try putStr(&d, "project.description", p.description);
+        if (p.authors.len > 0) {
+            const vs = try d.arena.allocator().alloc(toml.Value, p.authors.len);
+            for (p.authors, vs) |s, *v| v.* = .{ .string = s };
+            try d.set("project.authors", .{ .array = vs });
+        }
+        try putStr(&d, "project.licence", p.licence);
+        try putStr(&d, "project.version", p.version);
+        var kb: [160]u8 = undefined;
+        for (p.parts.items) |pt| {
+            try d.set(path(&kb, "parts", pt.key, "file"), .{ .string = pt.file });
+            try putStr(&d, path(&kb, "parts", pt.key, "description"), pt.description);
+        }
+        for (p.files.items) |f| {
+            try d.set(path(&kb, "files", f.key, "path"), .{ .string = f.path });
+            try d.set(path(&kb, "files", f.key, "role"), .{ .string = @tagName(f.role) });
+            try putStr(&d, path(&kb, "files", f.key, "sha256"), f.sha256);
+            try putStr(&d, path(&kb, "files", f.key, "licence"), f.licence);
+        }
+        for (p.links.items) |l| {
+            try d.set(path(&kb, "links", l.key, "uri"), .{ .string = l.uri });
+            try d.set(path(&kb, "links", l.key, "role"), .{ .string = @tagName(l.role) });
+            try putStr(&d, path(&kb, "links", l.key, "sha256"), l.sha256);
+            try putStr(&d, path(&kb, "links", l.key, "licence"), l.licence);
+            try putStr(&d, path(&kb, "links", l.key, "note"), l.note);
+        }
+        for (p.unknown.items) |e| try d.set(e.key, e.value);
+        return d.toText(gpa);
+    }
+};
+
+fn putStr(d: *toml.Doc, key: []const u8, s: []const u8) Allocator.Error!void {
+    if (s.len > 0) try d.set(key, .{ .string = s });
+}
+
+fn path(buf: []u8, table: []const u8, key: []const u8, field: []const u8) []const u8 {
+    return std.fmt.bufPrint(buf, "{s}.{s}.{s}", .{ table, key, field }) catch "";
+}
+
+/// A table key from a name: lower case, letters and digits, runs of
+/// anything else one hyphen.
+pub fn keyFrom(buf: []u8, name: []const u8) []const u8 {
+    var n: usize = 0;
+    var dash = false;
+    for (name) |c| {
+        if (n + 1 >= buf.len) break;
+        if (std.ascii.isAlphanumeric(c)) {
+            if (dash and n > 0) {
+                buf[n] = '-';
+                n += 1;
+            }
+            dash = false;
+            buf[n] = std.ascii.toLower(c);
+            n += 1;
+        } else dash = true;
+    }
+    if (n == 0) return "part";
+    return buf[0..n];
+}
+
+pub const ParseError = toml.ParseError;
+
+/// Reads a project file's text.
+pub fn parse(gpa: Allocator, text: []const u8, diag: ?*toml.Diagnostic) ParseError!Project {
+    var d = try toml.parse(gpa, text, diag);
+    defer d.deinit();
+    var p: Project = .init(gpa);
+    errdefer p.deinit();
+    const a = p.a();
+    for (d.entries.items) |e| {
+        var it = std.mem.splitScalar(u8, e.key, '.');
+        const table = it.next() orelse continue;
+        const str: ?[]const u8 = if (e.value == .string) try a.dupe(u8, e.value.string) else null;
+        if (std.mem.eql(u8, table, "project")) {
+            const field = it.rest();
+            if (std.mem.eql(u8, field, "authors") and e.value == .array) {
+                var list: std.ArrayList([]const u8) = .empty;
+                for (e.value.array) |v| if (v == .string) try list.append(a, try a.dupe(u8, v.string));
+                p.authors = list.items;
+                continue;
+            }
+            if (str) |s| {
+                if (std.mem.eql(u8, field, "name")) {
+                    p.name = s;
+                    continue;
+                } else if (std.mem.eql(u8, field, "description")) {
+                    p.description = s;
+                    continue;
+                } else if (std.mem.eql(u8, field, "licence") or std.mem.eql(u8, field, "license")) {
+                    p.licence = s;
+                    continue;
+                } else if (std.mem.eql(u8, field, "version")) {
+                    p.version = s;
+                    continue;
+                }
+            }
+        } else if (std.mem.eql(u8, table, "parts") or std.mem.eql(u8, table, "files") or std.mem.eql(u8, table, "links")) {
+            const key = it.next() orelse continue;
+            const field = it.rest();
+            if (str) |s| if (try setField(&p, table, key, field, s)) continue;
+        }
+        // Not Graven's: kept as it was.
+        try p.unknown.append(a, .{ .key = try a.dupe(u8, e.key), .value = try dupeValue(a, e.value) });
+    }
+    return p;
+}
+
+fn setField(p: *Project, table: []const u8, key: []const u8, field: []const u8, s: []const u8) Allocator.Error!bool {
+    const a = p.a();
+    if (std.mem.eql(u8, table, "parts")) {
+        const e = for (p.parts.items) |*x| {
+            if (std.mem.eql(u8, x.key, key)) break x;
+        } else blk: {
+            try p.parts.append(a, .{ .key = try a.dupe(u8, key), .file = "" });
+            break :blk &p.parts.items[p.parts.items.len - 1];
+        };
+        if (std.mem.eql(u8, field, "file")) e.file = s else if (std.mem.eql(u8, field, "description")) e.description = s else return false;
+        return true;
+    }
+    if (std.mem.eql(u8, table, "files")) {
+        const e = for (p.files.items) |*x| {
+            if (std.mem.eql(u8, x.key, key)) break x;
+        } else blk: {
+            try p.files.append(a, .{ .key = try a.dupe(u8, key), .path = "" });
+            break :blk &p.files.items[p.files.items.len - 1];
+        };
+        if (std.mem.eql(u8, field, "path")) e.path = s else if (std.mem.eql(u8, field, "role")) e.role = .parse(s) else if (std.mem.eql(u8, field, "sha256")) e.sha256 = s else if (std.mem.eql(u8, field, "licence") or std.mem.eql(u8, field, "license")) e.licence = s else return false;
+        return true;
+    }
+    const e = for (p.links.items) |*x| {
+        if (std.mem.eql(u8, x.key, key)) break x;
+    } else blk: {
+        try p.links.append(a, .{ .key = try a.dupe(u8, key), .uri = "" });
+        break :blk &p.links.items[p.links.items.len - 1];
+    };
+    if (std.mem.eql(u8, field, "uri")) e.uri = s else if (std.mem.eql(u8, field, "role")) e.role = .parse(s) else if (std.mem.eql(u8, field, "sha256")) e.sha256 = s else if (std.mem.eql(u8, field, "licence") or std.mem.eql(u8, field, "license")) e.licence = s else if (std.mem.eql(u8, field, "note")) e.note = s else return false;
+    return true;
+}
+
+fn dupeValue(a: Allocator, v: toml.Value) Allocator.Error!toml.Value {
+    return switch (v) {
+        .string => |s| .{ .string = try a.dupe(u8, s) },
+        .array => |xs| blk: {
+            const out = try a.alloc(toml.Value, xs.len);
+            for (xs, out) |x, *o| o.* = try dupeValue(a, x);
+            break :blk .{ .array = out };
+        },
+        else => v,
+    };
+}
+
+/// The project folder holding `file_path` (its folder or one above it,
+/// whichever first holds a project file), if any: the folder's path, owned
+/// by `gpa`.
+pub fn folderOf(gpa: Allocator, io: std.Io, file_path: []const u8) ?[]u8 {
+    var dir: ?[]const u8 = std.fs.path.dirname(file_path);
+    var hops: usize = 0;
+    while (dir) |d| : (hops += 1) {
+        if (hops > 32) break;
+        const candidate = std.fs.path.join(gpa, &.{ d, file_name }) catch return null;
+        defer gpa.free(candidate);
+        if (std.Io.Dir.cwd().access(io, candidate, .{})) |_| {
+            return gpa.dupe(u8, d) catch null;
+        } else |_| {}
+        dir = std.fs.path.dirname(d);
+    }
+    return null;
+}
+
+const testing = std.testing;
+
+test "a project file read and written again keeps its metadata, parts, files, links and unknown keys" {
+    const text =
+        \\[project]
+        \\name = "Calculator front"
+        \\description = "A keypad and its plate"
+        \\authors = ["A. Maker", "B. Maker"]
+        \\licence = "CC-BY-4.0"
+        \\version = "0.1"
+        \\
+        \\[parts.keypad]
+        \\file = "parts/keypad.graven"
+        \\
+        \\[parts.plate]
+        \\file = "parts/plate.graven"
+        \\description = "Engraved"
+        \\
+        \\[files.inter-medium]
+        \\path = "fonts/Inter-Medium.otf"
+        \\role = "font"
+        \\sha256 = "abc"
+        \\licence = "OFL-1.1"
+        \\
+        \\[links.some-font]
+        \\uri = "https://example.com/SomeFont.otf"
+        \\role = "font"
+        \\sha256 = "def"
+        \\note = "Bought separately"
+        \\
+        \\[extra]
+        \\kept = true
+        \\
+    ;
+    var p = try parse(testing.allocator, text, null);
+    defer p.deinit();
+    try testing.expectEqualStrings("Calculator front", p.name);
+    try testing.expectEqual(2, p.authors.len);
+    try testing.expectEqual(2, p.parts.items.len);
+    try testing.expectEqualStrings("parts/plate.graven", p.parts.items[1].file);
+    try testing.expectEqualStrings("Engraved", p.parts.items[1].description);
+    try testing.expectEqual(Role.font, p.files.items[0].role);
+    try testing.expectEqualStrings("https://example.com/SomeFont.otf", p.links.items[0].uri);
+    try testing.expectEqual(1, p.unknown.items.len);
+    const out = try p.toText(testing.allocator);
+    defer testing.allocator.free(out);
+    var q = try parse(testing.allocator, out, null);
+    defer q.deinit();
+    try testing.expectEqualStrings(p.description, q.description);
+    try testing.expectEqualStrings(p.links.items[0].note, q.links.items[0].note);
+    try testing.expectEqual(p.parts.items.len, q.parts.items.len);
+    try testing.expectEqual(1, q.unknown.items.len);
+}
+
+test "parts added by file get unique keys" {
+    var p: Project = .init(testing.allocator);
+    defer p.deinit();
+    _ = try p.addPart("parts/Key Pad.graven");
+    _ = try p.addPart("other/key-pad.graven");
+    try testing.expectEqualStrings("key-pad", p.parts.items[0].key);
+    try testing.expectEqualStrings("key-pad-2", p.parts.items[1].key);
+    try testing.expectEqual(@as(?usize, 1), p.partOf("other/key-pad.graven"));
+}

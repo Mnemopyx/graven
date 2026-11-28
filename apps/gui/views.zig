@@ -18,6 +18,9 @@ pub const Kind = enum {
     sheet,
     /// A manufacturing plan: its parts as made, its operations as layers.
     manufacture,
+    /// The project's home page (the owner, 2026-11-28): its name and
+    /// information, its parts and files.
+    home,
 };
 
 /// A view: what it shows, and where it looks (a canvas's centre, mm, and
@@ -30,6 +33,10 @@ pub const View = struct {
     cx: f64 = 0,
     cy: f64 = 0,
     ppm: f64 = 0,
+    /// The part it shows (a part's session number, see main.zig's
+    /// `parts`): split tabs may show different parts side by side (the
+    /// owner, 2026-11-28). Set again when a part's file is opened.
+    part: u32 = 0,
     /// For a context with ordered pages (a document of frames as pages,
     /// to come): the page this view shows, from 0. Each view its own, so
     /// two windows can show two pages of one document.
@@ -393,10 +400,10 @@ pub const Layout = struct {
         l.maximized = v;
     }
 
-    /// The open views showing `kind` `target`, into `out`.
-    pub fn viewsOf(l: *const Layout, kind: Kind, target: u32, out: []u8) []u8 {
+    /// The open views of part `part` showing `kind` `target`, into `out`.
+    pub fn viewsOf(l: *const Layout, part: u32, kind: Kind, target: u32, out: []u8) []u8 {
         var n: usize = 0;
-        for (0..max_views) |i| if (l.open[i] and l.views[i].kind == kind and l.views[i].target == target and n < out.len) {
+        for (0..max_views) |i| if (l.open[i] and l.views[i].part == part and l.views[i].kind == kind and l.views[i].target == target and n < out.len) {
             out[n] = @intCast(i);
             n += 1;
         };
@@ -440,7 +447,7 @@ test "tabs: added current and active; closing one shows its neighbour" {
     try testing.expect(l.valid());
     try testing.expectEqual(l.currentOf(l.leafOf(0).?), l.active);
     var buf: [4]u8 = undefined;
-    try testing.expectEqualSlices(u8, &.{c}, l.viewsOf(.canvas, 3, &buf));
+    try testing.expectEqualSlices(u8, &.{c}, l.viewsOf(0, .canvas, 3, &buf));
 }
 
 test "maximize one view and back; a split ends it" {

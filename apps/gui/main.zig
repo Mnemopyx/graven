@@ -19,6 +19,7 @@ const text_sample = @import("text_sample.zig");
 const desktop = @import("desktop.zig");
 const ghost_pane = @import("ghost.zig");
 const settings_file = @import("settings.zig");
+const graven_project = @import("graven_project");
 const history = layout.history;
 const locale = @import("locale.zig");
 const fontwin = @import("fontwin.zig");
@@ -115,6 +116,13 @@ pub const testing_api = struct {
     pub fn planChecks(id: layout.model.ObjectId) []const OpChecked {
         return if (planChecksFor(id)) plan_checks else &.{};
     }
+    /// How many parts are open, and the current one's name.
+    pub fn partCount() usize {
+        return open_parts.items.len;
+    }
+    pub fn partName_() []const u8 {
+        return state.file_name;
+    }
     /// The active view's kind, and what it shows.
     pub fn activeView() docviews.View {
         return vl.views[vl.active];
@@ -145,7 +153,7 @@ pub const testing_api = struct {
     /// How many views show sheet `i`.
     pub fn sheetViews(i: usize) usize {
         var buf: [docviews.max_views]u8 = undefined;
-        return vl.viewsOf(.sheet, @intFromEnum(state.model.sheets.items[i].id), &buf).len;
+        return vl.viewsOf(curPartId(), .sheet, @intFromEnum(state.model.sheets.items[i].id), &buf).len;
     }
     /// The split holding the active view's window: its direction (0 side
     /// by side, 1 stacked), share, and whether the active view's window is
@@ -886,7 +894,7 @@ const Context = union(enum) {
             .worksheet => "Worksheet",
             .panel => "Panel",
             // A track laid out in advance is a track, not a region.
-            .space => |si| if (si == 0) "Canvas" else "Frame",
+            .space => |si| if (state.model.isCanvas(si)) "Canvas" else "Frame",
             .region => |r| if (state.model.hasParent(r.parent) and r.region < state.model.regionsIn(r.parent).len and state.model.regionsIn(r.parent)[r.region].kind == .track) "Content layout: single track" else "Content layout",
             .row => "Row",
             .tile => "Tile",
@@ -1125,8 +1133,892 @@ fn sq(x: f64) f64 {
 
 var state: State = undefined;
 
+// Parts ------------------------------------------------------------------------
+//
+// Graven holds several parts at once (the owner, 2026-11-28): each a design
+// of its own, from its own file, with its own object tree, undo history and
+// autosave. The part open in the active view is the one the code works on:
+// its state is in the globals below, as when Graven held one document; each
+// other part's is parked in its `Part`, and a part is swapped in to be drawn
+// in a view of its own, or for the Browser to list it. A file is one part;
+// assemblies of parts are to come.
+
+/// The globals that are a part's own, by name (each field is the global
+/// of that name). Everything about one document: the model and its
+/// history, its file, what is chosen and being edited in it, and the
+/// caches worked out from it. What is the app's (the fonts installed, the
+/// panes, the views' layout, the tools' settings) stays global.
+const Parked = struct {
+    state: @TypeOf(state),
+    hist: @TypeOf(hist),
+    doc_generation: @TypeOf(doc_generation),
+    thread_entries: @TypeOf(thread_entries),
+    submitted_rev: @TypeOf(submitted_rev),
+    catching_up: @TypeOf(catching_up),
+    shown_space: @TypeOf(shown_space),
+    selection: @TypeOf(selection),
+    canvas_owner: @TypeOf(canvas_owner),
+    canvas_rect: @TypeOf(canvas_rect),
+    canvas_free: @TypeOf(canvas_free),
+    canvas_px: @TypeOf(canvas_px),
+    file_path: @TypeOf(file_path),
+    fonts_from: @TypeOf(fonts_from),
+    autosave_paused: @TypeOf(autosave_paused),
+    resolved: @TypeOf(resolved),
+    resolved_rev: @TypeOf(resolved_rev),
+    resolved_gen: @TypeOf(resolved_gen),
+    doc_fonts: @TypeOf(doc_fonts),
+    doc_fonts_for: @TypeOf(doc_fonts_for),
+    doc_fonts_loaded: @TypeOf(doc_fonts_loaded),
+    atlas: @TypeOf(atlas),
+    label_store: @TypeOf(label_store),
+    preview_steps: @TypeOf(preview_steps),
+    // What is chosen, typed into or being edited.
+    track_cursor: @TypeOf(track_cursor),
+    flow_anchor: @TypeOf(flow_anchor),
+    sketch_edit: @TypeOf(sketch_edit),
+    panel_edit: @TypeOf(panel_edit),
+    pe_hover: @TypeOf(pe_hover),
+    pe_press: @TypeOf(pe_press),
+    canvas_eq: @TypeOf(canvas_eq),
+    equation_edit: @TypeOf(equation_edit),
+    expr_track: @TypeOf(expr_track),
+    active_layer: @TypeOf(active_layer),
+    insert_figure: @TypeOf(insert_figure),
+    join_from: @TypeOf(join_from),
+    polygon_pts: @TypeOf(polygon_pts),
+    polygon_panel: @TypeOf(polygon_panel),
+    hover_target: @TypeOf(hover_target),
+    sk_sel: @TypeOf(sk_sel),
+    sk_inside: @TypeOf(sk_inside),
+    sk_clicked: @TypeOf(sk_clicked),
+    sk_clicks: @TypeOf(sk_clicks),
+    sk_nclicks: @TypeOf(sk_nclicks),
+    sk_given: @TypeOf(sk_given),
+    sk_grid: @TypeOf(sk_grid),
+    sk_lock: @TypeOf(sk_lock),
+    sk_drag: @TypeOf(sk_drag),
+    sk_dim_drag: @TypeOf(sk_dim_drag),
+    sk_box: @TypeOf(sk_box),
+    sk_dim: @TypeOf(sk_dim),
+    sk_last_pick: @TypeOf(sk_last_pick),
+    sk_flash: @TypeOf(sk_flash),
+    sk_pw_for: @TypeOf(sk_pw_for),
+    path_selected: @TypeOf(path_selected),
+    picked_constraint: @TypeOf(picked_constraint),
+    hunt: @TypeOf(hunt),
+    sel_press: @TypeOf(sel_press),
+    resize_drag: @TypeOf(resize_drag),
+    dim_drag: @TypeOf(dim_drag),
+    path_drag: @TypeOf(path_drag),
+    engage_lock: @TypeOf(engage_lock),
+    engage_drag: @TypeOf(engage_drag),
+    engage_at: @TypeOf(engage_at),
+    engage_rev: @TypeOf(engage_rev),
+    constrain_first: @TypeOf(constrain_first),
+    constrain_hover: @TypeOf(constrain_hover),
+    constrain_prompt: @TypeOf(constrain_prompt),
+    constrain_batch: @TypeOf(constrain_batch),
+    last_click: @TypeOf(last_click),
+    sample_edit_home: @TypeOf(sample_edit_home),
+    close_home: @TypeOf(close_home),
+    delete_sketch: @TypeOf(delete_sketch),
+    flow_remove_armed: @TypeOf(flow_remove_armed),
+    remove_figure_armed: @TypeOf(remove_figure_armed),
+    text_style: @TypeOf(text_style),
+    chosen_view_layer: @TypeOf(chosen_view_layer),
+    open_texts_sheet: @TypeOf(open_texts_sheet),
+    sheet_sel: @TypeOf(sheet_sel),
+    sheet_name_edit: @TypeOf(sheet_name_edit),
+    border_pending: @TypeOf(border_pending),
+    lay_flash: @TypeOf(lay_flash),
+    level_trail: @TypeOf(level_trail),
+    level_trail_n: @TypeOf(level_trail_n),
+    level_back: @TypeOf(level_back),
+    reveal_pending: @TypeOf(reveal_pending),
+    guide_start: @TypeOf(guide_start),
+    segment_picks: @TypeOf(segment_picks),
+    op_hidden: @TypeOf(op_hidden),
+    // Worked out from the part (many keyed by its revision or by object
+    // IDs, which parts share).
+    sk_an: @TypeOf(sk_an),
+    sk_an_arena: @TypeOf(sk_an_arena),
+    sk_an_rev: @TypeOf(sk_an_rev),
+    free_cache: @TypeOf(free_cache),
+    movable_cache: @TypeOf(movable_cache),
+    problems: @TypeOf(problems),
+    problems_arena: @TypeOf(problems_arena),
+    problems_logged: @TypeOf(problems_logged),
+    last_checks: @TypeOf(last_checks),
+    checks: @TypeOf(checks),
+    checks_arena: @TypeOf(checks_arena),
+    checks_rev: @TypeOf(checks_rev),
+    checks_gen: @TypeOf(checks_gen),
+    checks_ms: @TypeOf(checks_ms),
+    check_cache: @TypeOf(check_cache),
+    check_cache_gen: @TypeOf(check_cache_gen),
+    mfg_arena: @TypeOf(mfg_arena),
+    mfg_parts: @TypeOf(mfg_parts),
+    mfg_rev: @TypeOf(mfg_rev),
+    mfg_gen: @TypeOf(mfg_gen),
+    mfg_plan: @TypeOf(mfg_plan),
+    plan_checks_arena: @TypeOf(plan_checks_arena),
+    plan_checks: @TypeOf(plan_checks),
+    plan_checks_plan: @TypeOf(plan_checks_plan),
+    plan_checks_rev: @TypeOf(plan_checks_rev),
+    plan_checks_gen: @TypeOf(plan_checks_gen),
+    figure_tris: @TypeOf(figure_tris),
+    figure_tris_arena: @TypeOf(figure_tris_arena),
+    figure_draft_tris: @TypeOf(figure_draft_tris),
+    constraint_issues: @TypeOf(constraint_issues),
+    constraint_issues_rev: @TypeOf(constraint_issues_rev),
+};
+
+/// An open part: its number for the session (what views name it by) and,
+/// while it is not the current one, its state.
+const Part = struct {
+    id: u32,
+    parked: Parked,
+    /// Loaded into the project from elsewhere: Save project writes a copy
+    /// of it into the project's folder (a part referred to stays where it
+    /// is).
+    copy_in: bool = false,
+};
+
+/// The open parts, in the order they were opened or made. Empty: the
+/// start screen.
+var open_parts: std.ArrayList(*Part) = .empty;
+/// The part whose state is in the globals.
+var cur_part: usize = 0;
+var next_part_id: u32 = 1;
+/// The part's own globals as they start, kept from before anything ran:
+/// what a new part's are set to.
+var fresh_globals: Parked = undefined;
+var fresh_taken = false;
+/// Each document's generation is its own (caches name it): never reused.
+var generation_counter: u64 = 0;
+
+fn nextGeneration() u64 {
+    generation_counter += 1;
+    return generation_counter;
+}
+
+/// Keeps the part's globals as they start (once, before any is changed).
+fn takeFreshGlobals() void {
+    if (fresh_taken) return;
+    fresh_taken = true;
+    inline for (@typeInfo(Parked).@"struct".field_names) |name| {
+        if (comptime std.mem.eql(u8, name, "state") or std.mem.eql(u8, name, "hist")) continue;
+        @field(fresh_globals, name) = @field(@This(), name);
+    }
+}
+
+/// Exchanges the globals with `p`.
+fn swapGlobals(p: *Parked) void {
+    inline for (@typeInfo(Parked).@"struct".field_names) |name| std.mem.swap(@TypeOf(@field(p, name)), &@field(p, name), &@field(@This(), name));
+}
+
+/// The current part's session number; 0 when none is open.
+fn curPartId() u32 {
+    if (cur_part >= open_parts.items.len) return 0;
+    return open_parts.items[cur_part].id;
+}
+
+fn partIndex(id: u32) ?usize {
+    for (open_parts.items, 0..) |p, i| if (p.id == id) return i;
+    return null;
+}
+
+/// Makes part `j` the current one: its state into the globals, the one
+/// before's parked. The fonts installed stay the app's.
+fn switchPart(j: usize) void {
+    if (j == cur_part or j >= open_parts.items.len) return;
+    const fonts = state.fonts;
+    if (cur_part < open_parts.items.len) swapGlobals(&open_parts.items[cur_part].parked);
+    swapGlobals(&open_parts.items[j].parked);
+    state.fonts = fonts;
+    cur_part = j;
+}
+
+/// The part view `v` shows made the current one (for drawing it), if it
+/// is open; whether it is.
+fn enterViewPart(v: u8) bool {
+    const j = partIndex(vl.views[v].part) orelse return false;
+    switchPart(j);
+    return true;
+}
+
+/// The active view's part current again, after drawing another's.
+fn backToActivePart() void {
+    if (partIndex(vl.views[vl.active].part)) |j| switchPart(j);
+}
+
+/// Whether view `v` is open and shows the current part.
+fn partView(v: usize) bool {
+    return vl.open[v] and vl.views[v].part == curPartId();
+}
+
+/// The globals set as a new part's: nothing in it, nothing chosen.
+fn freshPartGlobals(gpa: std.mem.Allocator, fonts: []Font, choice: usize) void {
+    inline for (@typeInfo(Parked).@"struct".field_names) |name| {
+        if (comptime std.mem.eql(u8, name, "state") or std.mem.eql(u8, name, "hist")) continue;
+        @field(@This(), name) = @field(fresh_globals, name);
+    }
+    // Lists are the part's own: none shares the start's.
+    selection = .empty;
+    polygon_pts = .empty;
+    sk_sel = .empty;
+    sk_clicked = .empty;
+    segment_picks = .empty;
+    problems_arena = .init(std.heap.smp_allocator);
+    problems_logged = .empty;
+    figure_tris = .empty;
+    figure_draft_tris = .empty;
+    op_hidden = .empty;
+    label_store = .{ .gpa = std.heap.page_allocator };
+    doc_fonts = .init(std.heap.page_allocator);
+    state = .{ .gpa = gpa, .fonts = fonts, .font_choice = choice, .model = .init(gpa), .flat = .{ .arena = .init(gpa) } };
+    state.model.has_sheet = false;
+    state.view.fit = canvas_view;
+    hist = .init(gpa);
+    canvas_owner = docviews.none;
+    doc_generation = nextGeneration();
+}
+
+/// Names a new part "Part n", the first n no open part is called.
+fn namePart() void {
+    var n: usize = 1;
+    while (n < 1000) : (n += 1) {
+        var nb: [32]u8 = undefined;
+        const name = std.fmt.bufPrint(&nb, "Part {d}", .{n}) catch return;
+        const taken = for (0..open_parts.items.len) |i| {
+            if (i != cur_part and std.mem.eql(u8, partName(i), name)) break true;
+        } else false;
+        if (!taken) {
+            // Kept for the session, as a file's name is (a few bytes).
+            state.file_name = std.heap.page_allocator.dupe(u8, name) catch "Part";
+            state.file_name_set = false;
+            return;
+        }
+    }
+}
+
+/// A new, empty part, made the current one, in a tab of its own (the
+/// active window's), or the first view when it is the only part. It has
+/// no canvas: what it starts with is chosen in its view (a canvas or a
+/// sketch).
+fn newPart(units: layout.model.Units) void {
+    ensureProject();
+    const rec = state.gpa.create(Part) catch return;
+    if (open_parts.items.len > 0) {
+        // The one before parked; the globals the new one's.
+        const gpa = state.gpa;
+        const fonts = state.fonts;
+        const choice = state.font_choice;
+        swapGlobals(&open_parts.items[cur_part].parked);
+        freshPartGlobals(gpa, fonts, choice);
+    } else {
+        // From the start screen: what the globals hold is no part's.
+        newCanvas();
+        canvas_owner = docviews.none;
+        doc_generation = nextGeneration();
+    }
+    rec.* = .{ .id = next_part_id, .parked = fresh_globals };
+    next_part_id += 1;
+    open_parts.append(state.gpa, rec) catch {
+        state.gpa.destroy(rec);
+        return;
+    };
+    cur_part = open_parts.items.len - 1;
+    state.model.has_sheet = false;
+    state.model.units = units;
+    last_units = units;
+    hist.reset(&state.model) catch {};
+    canvas_prompt = false;
+    namePart();
+    state.context = .file;
+    showPartView(open_parts.items.len == 1);
+}
+
+/// The current part's first view: the only one (`only`: the views start
+/// over), else a tab in the active window.
+fn showPartView(only: bool) void {
+    const look: View = .{ .fit = canvas_view };
+    if (only) {
+        resetViews();
+        vl.views[0].part = curPartId();
+        canvas_owner = 0;
+        state.view = look;
+        return;
+    }
+    const leaf = vl.leafOf(vl.active) orelse return;
+    const nv = vl.addTab(vl.currentOf(leaf), .{ .part = curPartId() }) orelse {
+        tell("No more views fit. ");
+        return;
+    };
+    view_slots[nv] = .{ .view = look, .space = shown_space };
+    view_preview[nv] = false;
+    activateView(nv);
+}
+
+/// The current part's canvas, as what it starts with or added later.
+fn startPartCanvas(units: layout.model.Units) void {
+    if (state.model.isEmptyPart()) {
+        // Its first content: where its history starts.
+        const ci = state.model.startCanvas(units) catch return;
+        hist.reset(&state.model) catch {};
+        state.context = .{ .space = ci };
+        shown_space = ci;
+        state.view.fit = canvas_view;
+        return;
+    }
+    const ci = act(.startCanvas, .{units}) catch {
+        tell("The part has a canvas already. ");
+        return;
+    };
+    const leaf = vl.leafOf(vl.active) orelse return;
+    _ = openInWindow(leaf, .{ .target = spaceTarget(ci), .part = curPartId() }, ci, false);
+    state.context = .{ .space = ci };
+}
+
+/// Closes part `j`: its views, its state. The start screen when it was the
+/// last.
+fn closePart(j: usize) void {
+    if (j >= open_parts.items.len) return;
+    switchPart(j);
+    const id = curPartId();
+    if (sketch_edit != null) leaveSketch();
+    dropPartState();
+    const rec = open_parts.orderedRemove(j);
+    state.gpa.destroy(rec);
+    if (open_parts.items.len == 0) {
+        // The last part: the project closes with it.
+        cur_part = 0;
+        newCanvas();
+        dropProject();
+        return;
+    }
+    // Its views go; another part's view is active.
+    var other: u8 = docviews.none;
+    for (0..docviews.max_views) |k| {
+        if (vl.open[k] and vl.views[k].part != id) {
+            other = @intCast(k);
+            break;
+        }
+    }
+    const to = partIndex(vl.views[other].part) orelse 0;
+    // The globals (the closed part's, gone) take the next part's.
+    cur_part = to;
+    swapGlobals(&open_parts.items[to].parked);
+    if (vl.views[vl.active].part == id) vl.select(other);
+    for (0..docviews.max_views) |k| {
+        const v: u8 = @intCast(k);
+        if (!vl.open[v] or vl.views[v].part != id) continue;
+        if (view_slots[v].flat) |*f| f.arena.deinit();
+        view_slots[v] = .{};
+        view_preview[v] = false;
+        _ = vl.close(v);
+    }
+    activateView(vl.active);
+    tell("The part is closed. ");
+}
+
+/// Frees what the current part holds (it is being closed).
+fn dropPartState() void {
+    forgetThreads();
+    clearPlaced();
+    if (state.labels) |*l| l.deinit();
+    state.labels = null;
+    if (resolved) |*r| r.deinit();
+    resolved = null;
+    if (atlas) |*a| a.deinit();
+    atlas = null;
+    if (state.face) |f| f.deinit();
+    state.face = null;
+    state.font_loaded = null;
+    state.flat.arena.deinit();
+    state.flat = .{ .arena = .init(state.gpa) };
+    state.expanded.deinit(state.gpa);
+    state.expanded = .empty;
+    state.model.deinit();
+    state.model = .init(state.gpa);
+    hist.deinit();
+    hist = .init(state.gpa);
+    if (file_path) |f| state.gpa.free(f);
+    file_path = null;
+    if (fonts_from) |f| state.gpa.free(f);
+    fonts_from = null;
+    doc_fonts.deinit(state.gpa);
+    doc_fonts = .init(state.gpa);
+    if (doc_fonts_for) |h| state.gpa.free(h);
+    doc_fonts_for = null;
+    doc_fonts_loaded = false;
+    selection.clearAndFree(state.gpa);
+    clearChecks();
+    clearPlanChecks();
+}
+
+/// Frees every part but the current one (Graven is closing).
+fn dropOtherParts() void {
+    var j = open_parts.items.len;
+    while (j > 0) {
+        j -= 1;
+        if (j == cur_part) continue;
+        var keep = cur_part;
+        switchPart(j);
+        dropPartState();
+        // The kept part back in the globals; the dropped one's record goes.
+        swapGlobals(&open_parts.items[keep].parked);
+        state.gpa.destroy(open_parts.orderedRemove(j));
+        if (j < keep) keep -= 1;
+        cur_part = keep;
+    }
+}
+
+/// A part's name, as the Browser and tabs show it: its file's, else the
+/// name it was given.
+fn partName(j: usize) []const u8 {
+    if (j == cur_part) return state.file_name;
+    return open_parts.items[j].parked.state.file_name;
+}
+
+/// What a click in a part not current asked for: that part made active
+/// at the frame's end (its view, or a new tab for it).
+var part_to_activate: ?u32 = null;
+
+fn activatePart(id: u32) void {
+    const j = partIndex(id) orelse return;
+    // The view it was last seen in, else any of its, else a new tab.
+    var best: u8 = docviews.none;
+    for (0..docviews.max_views) |k| {
+        if (!vl.open[k] or vl.views[k].part != id) continue;
+        if (best == docviews.none) best = @intCast(k);
+        if (vl.leafOf(@intCast(k))) |leaf| if (vl.nodes[leaf].tabs[vl.nodes[leaf].current] == k) {
+            best = @intCast(k);
+            break;
+        };
+    }
+    if (best != docviews.none) {
+        activateView(best);
+        return;
+    }
+    switchPart(j);
+    showPartView(false);
+}
+
+/// Part `id` shown in window `leaf`: its tab there if it has one, else a
+/// new tab of its canvas (or its first space; an empty part's start).
+fn showPartInWindow(leaf: u8, id: u32) void {
+    const j = partIndex(id) orelse return;
+    switchPart(j);
+    const space = state.model.canvasIndex() orelse 0;
+    _ = openInWindow(leaf, .{ .target = spaceTarget(space), .part = id }, space, false);
+}
+
+/// An empty part's view: what to start it with. C a canvas (in the part's
+/// units), S a sketch in its own space.
+fn partStartChooser(active: bool) void {
+    var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .gravity_y = 0.4, .min_size_content = .{ .w = 340 } });
+    defer col.deinit();
+    if (active) partStartKeys(col.data());
+    var tb: [96]u8 = undefined;
+    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&tb, "Start {s} with", .{state.file_name}) catch "Start the part with", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
+    var ub: [64]u8 = undefined;
+    const sub = std.fmt.bufPrint(&ub, "A workspace for panels and text, in {s}", .{state.model.units.symbol()}) catch "";
+    if (startRow(.file_plus, "Canvas", sub, "C", 101, false)) startPartCanvas(state.model.units);
+    if (startRow(.file_plus, "Sketch", "Construction geometry, then ink, in its own tab", "S", 102, false)) newDrawing();
+}
+
+/// C and S while an empty part's view is active.
+fn partStartKeys(wd: *dvui.WidgetData) void {
+    if (filePromptOpen()) return;
+    for (dvui.events()) |*e| {
+        const inv = keymap.match1(e, kmode("part-start")) orelse continue;
+        switch (inv.action) {
+            kact("part-start.canvas") => startPartCanvas(state.model.units),
+            kact("part-start.sketch") => newDrawing(),
+            else => continue,
+        }
+        e.handle(@src(), wd);
+        dvui.refresh(null, @src(), null);
+    }
+}
+
+// The project -------------------------------------------------------------------
+//
+// The top level (the owner, 2026-11-28): a folder holding its project file
+// (graven-project.toml: graven_project), its parts and the files that go
+// with them. One is open while any part is: a part made or opened alone
+// is in an untitled project, held in memory until saved to a folder. Its
+// home page, a view of its own, shows its name and information, its parts
+// and files, and makes, loads or refers to parts and adds files and links.
+
+var project: graven_project.Project = undefined;
+var project_open = false;
+/// Its folder, once saved or opened (owned); null while untitled.
+var project_dir: ?[]u8 = null;
+
+/// The project, made untitled if none is open.
+fn ensureProject() void {
+    if (project_open) return;
+    project = .init(state.gpa);
+    project.name = "Untitled project";
+    project_open = true;
+    if (project_dir) |d| state.gpa.free(d);
+    project_dir = null;
+}
+
+/// Closes the project (its parts are closed already).
+fn dropProject() void {
+    if (project_open) project.deinit();
+    project_open = false;
+    if (project_dir) |d| state.gpa.free(d);
+    project_dir = null;
+}
+
+/// The project's name, as the Browser and its home page show it.
+fn projectName() []const u8 {
+    if (!project_open) return "Project";
+    return if (project.name.len > 0) project.name else "Untitled project";
+}
+
+/// `path` relative to the project's folder (forward slashes), when it is
+/// inside it or near it; else `path` as it is.
+fn projectRelative(a: std.mem.Allocator, path: []const u8) []const u8 {
+    const dir = project_dir orelse return path;
+    const abs: []const u8 = platform.absolutePath(dvui.io, a, path) orelse return path;
+    const rel = std.fs.path.relativeAlloc(a, "/", null, dir, abs) catch return path;
+    for (rel) |*c| if (c.* == '\\') {
+        c.* = '/';
+    };
+    return rel;
+}
+
+/// The project file's path, in its folder.
+fn projectFilePath(a: std.mem.Allocator) ?[]const u8 {
+    const dir = project_dir orelse return null;
+    return std.fs.path.join(a, &.{ dir, graven_project.file_name }) catch null;
+}
+
+/// Writes the project file (the project has a folder). Whether written.
+fn writeProjectFile() bool {
+    const a = dvui.currentWindow().arena();
+    const path = projectFilePath(a) orelse return false;
+    const text = project.toText(state.gpa) catch return false;
+    defer state.gpa.free(text);
+    return writeWhole(path, text);
+}
+
+/// Saves the project to folder `dir`: each open part with no file of its
+/// own into the folder's parts/, then the project file, listing every
+/// part (a part opened from elsewhere by reference, where it is).
+fn saveProjectTo(dir_in: []const u8) void {
+    ensureProject();
+    const a = dvui.currentWindow().arena();
+    std.Io.Dir.cwd().createDirPath(dvui.io, dir_in) catch {
+        tell("The project's folder could not be made there. ");
+        return;
+    };
+    const dir: []const u8 = platform.absolutePath(dvui.io, a, dir_in) orelse dir_in;
+    const parts_dir = std.fs.path.join(a, &.{ dir, "parts" }) catch return;
+    const next = state.gpa.dupe(u8, dir) catch return;
+    if (project_dir) |d| state.gpa.free(d);
+    project_dir = next;
+    if (std.mem.eql(u8, project.name, "Untitled project")) project.name = project.own(std.fs.path.basename(dir)) catch project.name;
+    const was = cur_part;
+    defer switchPart(was);
+    for (0..open_parts.items.len) |j| {
+        switchPart(j);
+        if (file_path == null or open_parts.items[j].copy_in) {
+            open_parts.items[j].copy_in = false;
+            std.Io.Dir.cwd().createDirPath(dvui.io, parts_dir) catch {};
+            var kb: [64]u8 = undefined;
+            const stem = graven_project.keyFrom(&kb, state.file_name);
+            const target = std.fmt.allocPrint(a, "{s}/{s}{s}", .{ parts_dir, stem, doc_ext }) catch continue;
+            if (!writeDocument(target)) continue;
+        } else if (hist.isDirty()) {
+            _ = writeDocument(file_path.?);
+        }
+        const rel = projectRelative(a, file_path.?);
+        if (project.partOf(rel) == null) _ = project.addPart(rel) catch {};
+    }
+    if (!writeProjectFile()) {
+        tell("The project file could not be written. ");
+        return;
+    }
+    if (projectFilePath(a)) |p| noteRecent(p);
+    tell("The project is saved. ");
+}
+
+/// Opens the project in folder `path` (or whose project file `path` is):
+/// its parts, each in a part of its own; the first's view shown.
+fn openProject(path: []const u8) void {
+    const a = dvui.currentWindow().arena();
+    const is_file = std.mem.eql(u8, std.fs.path.basename(path), graven_project.file_name);
+    const dir = if (is_file) (std.fs.path.dirname(path) orelse ".") else path;
+    const file = std.fs.path.join(a, &.{ dir, graven_project.file_name }) catch return;
+    const text = std.Io.Dir.cwd().readFileAlloc(dvui.io, file, state.gpa, .limited(1 << 24)) catch {
+        tell("There is no project there (no graven-project.toml). ");
+        return;
+    };
+    defer state.gpa.free(text);
+    const parsed = graven_project.parse(state.gpa, text, null) catch {
+        tell("The project file could not be read. ");
+        return;
+    };
+    if (open_parts.items.len > 0) {
+        tell("Close the open parts first: one project is open at a time. ");
+        var p = parsed;
+        p.deinit();
+        return;
+    }
+    dropProject();
+    project = parsed;
+    project_open = true;
+    project_dir = state.gpa.dupe(u8, platform.absolutePath(dvui.io, a, dir) orelse dir) catch null;
+    noteRecent(file);
+    var opened: usize = 0;
+    for (project.parts.items) |pt| {
+        const p = std.fs.path.join(a, &.{ dir, pt.file }) catch continue;
+        const before = open_parts.items.len;
+        openDocument(p);
+        if (open_parts.items.len > before) opened += 1;
+    }
+    if (opened == 0) {
+        // A project with no parts yet: its home page.
+        showHome();
+    }
+    tell(std.fmt.bufPrint(&status_buf, "Opened the project {s}: {d} part{s}. ", .{ projectName(), opened, if (opened == 1) "" else "s" }) catch "Opened the project. ");
+}
+
+/// Save project: in its folder, or a folder asked for.
+fn saveProject() void {
+    if (project_dir) |d| {
+        const copy = dvui.currentWindow().arena().dupe(u8, d) catch return;
+        saveProjectTo(copy);
+    } else askForFile(.save_project);
+}
+
+/// The project's home page, in the active window (its tab there if it
+/// has one).
+fn showHome() void {
+    ensureProject();
+    for (0..docviews.max_views) |k| {
+        if (vl.open[k] and vl.views[k].kind == .home) {
+            vl.select(@intCast(k));
+            return;
+        }
+    }
+    if (open_parts.items.len == 0) {
+        resetViews();
+        vl.views[0] = .{ .kind = .home };
+        canvas_prompt = false;
+        return;
+    }
+    const leaf = vl.leafOf(vl.active) orelse return;
+    const nv = vl.addTab(vl.currentOf(leaf), .{ .kind = .home, .part = curPartId() }) orelse {
+        tell("No more views fit. ");
+        return;
+    };
+    vl.select(nv);
+}
+
+/// A row of the home page: `label`, then a field for `value`; the text
+/// typed when it changed.
+fn homeField(label: []const u8, value: []const u8, id: usize, tag: []const u8) ?[]const u8 {
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 2 } });
+    defer row.deinit();
+    dvui.labelNoFmt(@src(), label, .{}, .{ .min_size_content = .{ .w = 110 }, .gravity_y = 0.5 });
+    checkElement(tag, .field, label);
+    var te = dvui.textEntry(@src(), .{ .text_initial = value }, .{ .expand = .horizontal, .tag = tag });
+    defer te.deinit();
+    const focused = dvui.focusedWidgetId() == te.data().id;
+    if (focused) home_focus = te.data().id;
+    // Accepted by Enter or by leaving the field; until then, typing.
+    const left = !focused and home_focus == te.data().id;
+    if (left) home_focus = null;
+    const now = te.textGet();
+    if ((te.enter_pressed or left) and !std.mem.eql(u8, now, value)) {
+        return dvui.currentWindow().arena().dupe(u8, now) catch null;
+    }
+    // Not being typed in: it shows the project as it is.
+    if (!focused and !std.mem.eql(u8, now, value)) te.textSet(value, false);
+    return null;
+}
+
+/// The home page's field last typed in.
+var home_focus: ?dvui.Id = null;
+
+/// The project's home page: its name and information, its parts (a click
+/// shows one; those not open open), its files and links, and what adds to
+/// it.
+fn homeView() void {
+    ensureProject();
+    const saved_group = pushGroup("project");
+    defer popGroup(saved_group);
+    var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.desk } });
+    defer scroll.deinit();
+    var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = 560 }, .max_size_content = .width(720), .padding = .{ .y = 28, .h = 28 } });
+    defer col.deinit();
+    dvui.labelNoFmt(@src(), projectName(), .{}, .{ .font = dvui.Font.theme(.title).larger(4), .margin = .{ .h = 4 } });
+    const where = project_dir orelse "Not saved yet: Save project puts it in a folder of its own";
+    dvui.labelNoFmt(@src(), where, .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) }, .margin = .{ .h = 14 } });
+
+    var changed = false;
+    if (homeField("Name", project.name, 1, "project.name")) |v| {
+        project.name = project.own(v) catch project.name;
+        changed = true;
+    }
+    if (homeField("Description", project.description, 2, "project.description")) |v| {
+        project.description = project.own(v) catch project.description;
+        changed = true;
+    }
+    {
+        var ab: [512]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&ab);
+        for (project.authors, 0..) |au, i| w.print("{s}{s}", .{ if (i > 0) ", " else "", au }) catch {};
+        if (homeField("Authors", w.buffered(), 3, "project.authors")) |v| {
+            var list: std.ArrayList([]const u8) = .empty;
+            var it = std.mem.splitScalar(u8, v, ',');
+            while (it.next()) |x| {
+                const t = std.mem.trim(u8, x, " ");
+                if (t.len > 0) list.append(project.arena.allocator(), project.own(t) catch continue) catch {};
+            }
+            project.authors = list.items;
+            changed = true;
+        }
+    }
+    if (homeField("Licence", project.licence, 4, "project.licence")) |v| {
+        project.licence = project.own(v) catch project.licence;
+        changed = true;
+    }
+    if (homeField("Version", project.version, 5, "project.version")) |v| {
+        project.version = project.own(v) catch project.version;
+        changed = true;
+    }
+    // Written at once when it has a folder; else with Save project.
+    if (changed and project_dir != null) _ = writeProjectFile();
+
+    homeHeading("Parts", 10);
+    {
+        // Every part open, and those the project lists that are not.
+        for (open_parts.items, 0..) |op, j| {
+            var lb: [160]u8 = undefined;
+            const name = partName(j);
+            const file = if (j == cur_part) file_path else op.parked.file_path;
+            const text = std.fmt.bufPrint(&lb, "{s}{s}{s}", .{ name, if (file != null) "  ·  " else "  ·  not saved", if (file) |f| projectRelative(dvui.currentWindow().arena(), f) else "" }) catch name;
+            if (homeRow(.file, text, listTag("project.parts", name), @intCast(op.id), 100 + j)) {}
+        }
+        for (project.parts.items, 0..) |pt, k| {
+            if (projectPartOpen(pt.file)) continue;
+            var lb: [160]u8 = undefined;
+            const text = std.fmt.bufPrint(&lb, "{s}  ·  not open", .{pt.file}) catch pt.file;
+            _ = homeRow(.folder_open, text, listTag("project.listed", pt.key), @intCast(k), 300 + k);
+        }
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
+        defer row.deinit();
+        keyButton(@src(), "new-part", 0, .{});
+        keyButton(@src(), "load-part", 0, .{});
+        keyButton(@src(), "reference-part", 0, .{});
+    }
+    homeHeading("Files and links", 11);
+    for (project.files.items, 0..) |f, k| {
+        var lb: [200]u8 = undefined;
+        _ = homeRow(.file, std.fmt.bufPrint(&lb, "{s}  ·  {s}{s}{s}", .{ f.path, @tagName(f.role), if (f.licence.len > 0) "  ·  " else "", f.licence }) catch f.path, listTag("project.files", f.key), @intCast(k), 500 + k);
+    }
+    for (project.links.items, 0..) |l, k| {
+        var lb: [300]u8 = undefined;
+        _ = homeRow(.file, std.fmt.bufPrint(&lb, "{s}  ·  {s}  ·  linked, not shipped", .{ l.uri, @tagName(l.role) }) catch l.uri, listTag("project.links", l.key), @intCast(k), 700 + k);
+    }
+    if (project.files.items.len == 0 and project.links.items.len == 0) {
+        dvui.labelNoFmt(@src(), "None yet: fonts and other files shipped with the project, or linked where they cannot be.", .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
+        defer row.deinit();
+        keyButton(@src(), "add-file", 0, .{});
+        keyButton(@src(), "add-link", 0, .{});
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 18 } });
+        defer row.deinit();
+        keyButton(@src(), "save-project", 0, .{});
+    }
+}
+
+fn homeHeading(text: []const u8, id: usize) void {
+    dvui.labelNoFmt(@src(), text, .{}, .{ .id_extra = id, .font = dvui.Font.theme(.heading), .margin = .{ .y = 18, .h = 6 } });
+}
+
+/// A list row of the home page; whether it was clicked (pushed as the
+/// tag's button event, with `arg`).
+fn homeRow(comptime i: icons.Icon, text: []const u8, tag: []const u8, arg: i32, id: usize) bool {
+    recordDrawn(tag, arg);
+    var bw: dvui.ButtonWidget = undefined;
+    bw.init(@src(), .{}, .{ .id_extra = id, .expand = .horizontal, .tag = tag, .margin = .all(1), .padding = .{ .x = 6, .w = 6, .y = 4, .h = 4 }, .corners = .all(5) });
+    bw.processEvents();
+    bw.drawBackground();
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        icons.image(@src(), i, 18, 0, null);
+        dvui.labelNoFmt(@src(), text, .{}, .{ .gravity_y = 0.5, .padding = .{ .x = 8 } });
+    }
+    const clicked = bw.clicked();
+    if (clicked) pushButtonEvent(tag, arg);
+    bw.drawFocus();
+    bw.deinit();
+    return clicked;
+}
+
+/// Whether the part file `rel` (relative to the project's folder) is open.
+fn projectPartOpen(rel: []const u8) bool {
+    const a = dvui.currentWindow().arena();
+    for (open_parts.items, 0..) |op, j| {
+        const f = (if (j == cur_part) file_path else op.parked.file_path) orelse continue;
+        if (std.mem.eql(u8, projectRelative(a, f), rel)) return true;
+    }
+    return false;
+}
+
+/// Adds file `path` to the project (its role from its extension), by its
+/// path relative to the folder.
+fn addProjectFile(path: []const u8) void {
+    ensureProject();
+    const a = dvui.currentWindow().arena();
+    const ext = std.fs.path.extension(path);
+    const role: graven_project.Role = for ([_][]const u8{ ".otf", ".ttf", ".ttc", ".otc", ".woff", ".woff2" }) |e| {
+        if (std.ascii.eqlIgnoreCase(ext, e)) break .font;
+    } else if (std.ascii.eqlIgnoreCase(ext, ".svg")) .figure else if (std.ascii.eqlIgnoreCase(ext, ".png") or std.ascii.eqlIgnoreCase(ext, ".jpg")) .image else if (std.ascii.eqlIgnoreCase(ext, ".csv")) .sheet else .other;
+    const rel = projectRelative(a, path);
+    var kb: [64]u8 = undefined;
+    const key = project.own(graven_project.keyFrom(&kb, std.fs.path.stem(path))) catch return;
+    project.files.append(project.arena.allocator(), .{ .key = key, .path = project.own(rel) catch return, .role = role }) catch return;
+    if (project_dir != null) _ = writeProjectFile();
+    tell("Added to the project's files. ");
+}
+
+/// Adds a link to a file distributed separately (by URI).
+fn addProjectLink(uri: []const u8) void {
+    ensureProject();
+    const base = std.fs.path.basename(uri);
+    var kb: [64]u8 = undefined;
+    const key = project.own(graven_project.keyFrom(&kb, std.fs.path.stem(base))) catch return;
+    const ext = std.fs.path.extension(base);
+    const font = for ([_][]const u8{ ".otf", ".ttf", ".ttc", ".woff", ".woff2" }) |e| {
+        if (std.ascii.eqlIgnoreCase(ext, e)) break true;
+    } else false;
+    project.links.append(project.arena.allocator(), .{ .key = key, .uri = project.own(uri) catch return, .role = if (font) .font else .other }) catch return;
+    if (project_dir != null) _ = writeProjectFile();
+    tell("Linked: the file is not shipped with the project. ");
+}
+
 fn init(win: *dvui.Window) !void {
     const gpa = win.gpa;
+    // The part's own globals as they start: a new part's.
+    takeFreshGlobals();
     initWindowFrame(win);
     // Match the desktop now, then follow its changes.
     main_window = win;
@@ -1138,6 +2030,7 @@ fn init(win: *dvui.Window) !void {
     desktop.watch(dvui.io, settings, wakeGui);
     state = .{ .gpa = gpa, .model = .init(gpa), .flat = .{ .arena = .init(gpa) } };
     hist = .init(gpa);
+    doc_generation = nextGeneration();
     initWriter();
     // Work starts on a canvas, not a worksheet: the user picks its units.
     state.model.has_sheet = false;
@@ -1310,15 +2203,10 @@ fn newCanvas() void {
     selection.clearRetainingCapacity();
 }
 
-/// Makes the canvas in `units`, and makes it the context.
+/// A new part, started with a canvas in `units`, the canvas the context.
 fn createCanvas(units: layout.model.Units) void {
-    const ci = state.model.startCanvas(units) catch return;
-    // The new canvas is where its history starts: nothing to undo.
-    hist.reset(&state.model) catch {};
-    last_units = units;
-    canvas_prompt = false;
-    state.context = .{ .space = ci };
-    state.view.fit = canvas_view;
+    newPart(units);
+    startPartCanvas(units);
 }
 
 // The start screen ---------------------------------------------------------
@@ -1760,8 +2648,9 @@ fn startKeys(wd: *dvui.WidgetData) void {
     for (dvui.events()) |*e| {
         const inv = keymap.match1(e, kmode("start")) orelse continue;
         switch (inv.action) {
-            kact("start.new-canvas") => createCanvas(if (inv.arg == 1) .inch else .mm),
+            kact("start.new-part") => newPart(if (inv.arg == 1) .inch else .mm),
             kact("start.open") => proceed(.open),
+            kact("start.open-project") => askForFile(.open_project),
             kact("start.new-drawing") => newDrawing(),
             kact("start.display-correction") => display_window = true,
             kact("start.open-recent") => openRecent(@intCast(inv.arg)),
@@ -1869,10 +2758,11 @@ fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []c
 
 fn startChoices() void {
     dvui.labelNoFmt(@src(), "Start", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
-    if (startRow(.file_plus, "New canvas, millimetres", "", "M", 1, false)) createCanvas(.mm);
-    if (startRow(.file_plus, "New canvas, inches", "", "I", 2, false)) createCanvas(.inch);
-    if (startRow(.file_plus, "New drawing", "A sketch, in its own tab", "S", 5, false)) newDrawing();
-    if (startRow(.folder_open, "Open file…", "", "O", 3, false)) proceed(.open);
+    if (startRow(.file_plus, "New project, millimetres", "Its first part, then a canvas or a sketch in it", "M", 1, false)) newPart(.mm);
+    if (startRow(.file_plus, "New project, inches", "", "I", 2, false)) newPart(.inch);
+    if (startRow(.file_plus, "New project with a sketch", "Its first part, a sketch in its own tab", "S", 5, false)) newDrawing();
+    if (startRow(.folder_open, "Open project…", "A folder with graven-project.toml", "P", 6, false)) askForFile(.open_project);
+    if (startRow(.folder_open, "Open part…", "A .graven file (its project too, if it is in one)", "O", 3, false)) proceed(.open);
     if (startRow(.monitor, "Display correction…", "If Graven looks too bright or washed out", "D", 4, false)) display_window = true;
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 14, .h = 6 } });
@@ -2051,6 +2941,13 @@ fn protoPos(id: layout.model.PrototypeId) usize {
 }
 
 fn deinit(_: *dvui.Window) void {
+    // The other parts' state freed; the current one's below, as ever.
+    dropOtherParts();
+    for (open_parts.items) |p| state.gpa.destroy(p);
+    open_parts.clearAndFree(state.gpa);
+    cur_part = 0;
+    next_part_id = 1;
+    dropProject();
     motd.deinit();
     if (found_profiles_arena) |*ar| ar.deinit();
     for (recent_files.items) |f| state.gpa.free(f);
@@ -2620,6 +3517,14 @@ var elements_log_opened = false;
 
 fn frame() !dvui.App.Result {
     keymap.beginFrame();
+    // The part a Browser click in another part asked for; then the active
+    // view's part the current one (a part drawn in another view, or listed
+    // in the Browser, was made current for that).
+    if (part_to_activate) |id| {
+        part_to_activate = null;
+        if (open_parts.items.len > 0 and vl.views[vl.active].part != id) activatePart(id);
+    }
+    if (open_parts.items.len > 0) backToActivePart();
     // The screen's profile changed, or the window went to another screen.
     if (dvui.backend.kind == .sdl3) if (screen_profile.takeChanged()) {
         reloadScreenProfile();
@@ -2848,7 +3753,7 @@ fn frame() !dvui.App.Result {
     if (titleBar()) |r| return r;
 
     // No document yet: the start screen, none of the canvas's interface.
-    if (!canvas_prompt) ribbon();
+    if (!canvas_prompt and !state.model.isEmptyPart() and activeKind() != .home) ribbon();
     if (canvas_prompt) {
         startScreen();
         startPrompts();
@@ -2896,7 +3801,7 @@ fn frame() !dvui.App.Result {
     try overlays();
     logStatus();
     // The ribbon's drops, over the panes.
-    if (!canvas_prompt) ribbonDrops();
+    if (!canvas_prompt and !state.model.isEmptyPart()) ribbonDrops();
     savePrefsIfChanged();
     updateWindowTitle();
     if (quit_now) return .close;
@@ -2948,7 +3853,7 @@ const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane, &bo
 /// The document's file, once saved or opened (owned).
 var file_path: ?[]u8 = null;
 
-const FilePromptKind = enum { open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_drawing, export_drawing_outlined, open_profile };
+const FilePromptKind = enum { open_project, save_project, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_drawing, export_drawing_outlined, open_profile };
 /// A file name is being asked for.
 var file_prompt: ?FilePromptKind = null;
 var file_prompt_new = false;
@@ -2957,6 +3862,8 @@ var file_prompt_new = false;
 const Pending = union(enum) {
     new_canvas,
     open,
+    /// The current part closed.
+    close_part,
     quit,
     /// An example document, opened as an untitled copy.
     example: []const u8,
@@ -3002,19 +3909,31 @@ fn updateWindowTitle() void {
 }
 
 /// Does `p` now, or first asks about unsaved changes.
+/// A new part, Open and an example add a part: nothing is left. Closing
+/// the part, or Graven (each part in turn), asks first.
 fn leave(p: Pending) void {
-    if (!canvas_prompt and hist.isDirty()) {
-        leave_prompt = p;
-    } else proceed(p);
+    switch (p) {
+        .new_canvas, .open, .example => proceed(p),
+        .close_part, .quit => if (!canvas_prompt and hist.isDirty()) {
+            leave_prompt = p;
+        } else proceed(p),
+    }
 }
 
 fn proceed(p: Pending) void {
     switch (p) {
-        .new_canvas => newCanvas(),
+        .new_canvas => newPart(last_units),
         .open => {
             askForFile(.open);
         },
-        .quit => quit_now = true,
+        .close_part => closePart(cur_part),
+        // Each part closed in turn, each with unsaved changes asked about.
+        .quit => if (open_parts.items.len == 0) {
+            quit_now = true;
+        } else {
+            closePart(cur_part);
+            leave(.quit);
+        },
         .example => |path| openExample(path),
     }
 }
@@ -3573,6 +4492,15 @@ fn importSheet(path: []const u8) void {
 /// Opens the document at `path`, replacing the one open; when it holds
 /// unsaved steps, asks first whether to keep them.
 fn openDocument(path: []const u8) void {
+    // A part of a project, with none open: the project, this part among
+    // its parts.
+    if (!project_open and open_parts.items.len == 0) {
+        if (graven_project.folderOf(state.gpa, dvui.io, path)) |dir| {
+            defer state.gpa.free(dir);
+            openProject(dir);
+            if (projectPartOpen(projectRelative(dvui.currentWindow().arena(), path))) return;
+        }
+    }
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(1 << 30)) catch {
         tell("That file could not be read. ");
         return;
@@ -3617,6 +4545,8 @@ fn openExample(path: []const u8) void {
     opened.discardUnsaved() catch {};
     install(&opened, path);
     setFilePath(null);
+    // Untitled, as a new part is: "Part n".
+    namePart();
     fonts_from = state.gpa.dupe(u8, path) catch null;
     hist.markSaved();
     // Shown whole: its panels fill the view.
@@ -3630,7 +4560,10 @@ fn openExample(path: []const u8) void {
 
 /// Makes `opened` the document open, from `path`.
 fn install(opened: *history.Opened, path: []const u8) void {
-    newCanvas();
+    // A part of its own; a new part still empty (nothing in it, nothing
+    // done) gives way to it.
+    const reuse = open_parts.items.len > 0 and file_path == null and !hist.isDirty() and hist.stepCount() == 0;
+    if (!reuse) newPart(last_units);
     label_store.forget();
     forgetThreads();
     state.model.deinit();
@@ -3639,7 +4572,8 @@ fn install(opened: *history.Opened, path: []const u8) void {
     hist = opened.history;
     canvas_prompt = false;
     shown_space = 0;
-    state.context = if (state.model.spaces.items.len > 0) .{ .space = 0 } else .worksheet;
+    shown_space = state.model.canvasIndex() orelse 0;
+    state.context = if (state.model.spaces.items.len > 0) .{ .space = shown_space } else .worksheet;
     for (state.model.styles.items) |st| {
         if (std.mem.eql(u8, st.name, "Label")) state.label_style = st.id;
     }
@@ -3764,6 +4698,12 @@ fn systemFileDialog() bool {
 /// it reads; to save or export, a name to write. Null when cancelled.
 fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
     return switch (kind) {
+        .open_project => dvui.dialogNativeFileOpen(a, .{ .title = "Open a project", .filters = &.{graven_project.file_name}, .filter_description = "Graven projects" }) catch null,
+        .save_project => if (dvui.dialogNativeFolderSelect(a, .{ .title = "Save the project in a folder" }) catch null) |d| (a.dupeSentinel(u8, d, 0) catch null) else null,
+        .load_part, .reference_part => dvui.dialogNativeFileOpen(a, .{ .title = if (kind == .load_part) "Load a part into the project" else "Refer to a part where it is", .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven parts" }) catch null,
+        .add_file => dvui.dialogNativeFileOpen(a, .{ .title = "Add a file to the project" }) catch null,
+        // A web address: typed, in Graven's prompt.
+        .add_link => null,
         .open => dvui.dialogNativeFileOpen(a, .{ .title = "Open a document", .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
         .import_text => dvui.dialogNativeFileOpen(a, .{ .title = "Import text", .filters = &.{ "*.rtf", "*.txt" }, .filter_description = "RTF or plain text" }) catch null,
         .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a legend sheet", .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
@@ -3781,6 +4721,15 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
 /// What the file prompt does with the file chosen.
 fn fileChosen(kind: FilePromptKind, path: []const u8) void {
     switch (kind) {
+        .open_project => openProject(path),
+        .save_project => saveProjectTo(path),
+        .load_part, .reference_part => {
+            const before = open_parts.items.len;
+            openDocument(path);
+            if (kind == .load_part and open_parts.items.len > before) open_parts.items[cur_part].copy_in = true;
+        },
+        .add_file => addProjectFile(path),
+        .add_link => addProjectLink(path),
         .open => openDocument(path),
         .import_text => importText(path),
         .import_sheet => importSheet(path),
@@ -3839,6 +4788,12 @@ fn filePrompt(kind: FilePromptKind) void {
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
     defer body.deinit();
     dvui.labelNoFmt(@src(), switch (kind) {
+        .open_project => "Open a project (its folder, or its graven-project.toml)",
+        .save_project => "Save the project in a folder",
+        .load_part => "Load a part into the project (copied in when the project is saved)",
+        .reference_part => "Refer to a part where it is",
+        .add_file => "Add a file to the project (a font, an image …)",
+        .add_link => "Link a file not shipped with the project (its web address)",
         .open => "Open a document",
         .save_as => "Save the document as",
         .import_text => importTitle(),
@@ -3869,6 +4824,7 @@ fn filePrompt(kind: FilePromptKind) void {
         propName("File");
         const initial = switch (kind) {
             .save_as => file_path orelse "untitled" ++ doc_ext,
+            .save_project => project_dir orelse "",
             .export_sheet => sheetExportName(),
             .export_3mf => threeMfName(),
             .export_drawing, .export_drawing_outlined => drawingSvgName(),
@@ -3890,7 +4846,9 @@ fn filePrompt(kind: FilePromptKind) void {
         defer row.deinit();
         keyButton(@src(), "cancel", 0, .{});
         keyButton(@src(), switch (kind) {
-            .open => "open",
+            .open, .open_project, .load_part, .reference_part => "open",
+            .save_project => "save",
+            .add_file, .add_link => "use",
             .save_as => "save",
             .import_text, .import_sheet, .import_figure, .replace_figure => "import",
             .open_profile => "use",
@@ -3927,8 +4885,9 @@ fn leavePrompt(p: Pending) void {
     defer body.deinit();
     dvui.label(@src(), "{s} has unsaved changes", .{state.file_name}, .{ .font = dvui.Font.theme(.heading) });
     const doing = switch (p) {
-        .new_canvas => "starting a new canvas",
+        .new_canvas => "starting a new part",
         .open => "opening another document",
+        .close_part => "closing it",
         .quit => "quitting",
         .example => "opening the example",
     };
@@ -4134,6 +5093,9 @@ fn runAction(inv: keymap.Invocation) bool {
         kact("file.new") => leave(.new_canvas),
         kact("file.new-drawing") => newDrawing(),
         kact("file.open") => leave(.open),
+        kact("file.close-part") => if (!canvas_prompt) leave(.close_part),
+        kact("file.open-project") => askForFile(.open_project),
+        kact("file.save-project") => if (!canvas_prompt) saveProject(),
         kact("file.save"), kact("file.save-as"), kact("edit.undo"), kact("edit.redo") => {
             if (canvas_prompt) return false;
             switch (inv.action) {
@@ -5570,13 +6532,17 @@ fn titleBar() ?dvui.App.Result {
         // On the start screen there is no document to name.
         if (canvas_prompt) {
             dvui.labelNoFmt(@src(), "Graven", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+        } else if (activeKind() == .home) {
+            // The project's home page: the project.
+            dvui.labelNoFmt(@src(), projectName(), .{}, .{ .font = styled(.theme(.body), project_dir == null), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+            dvui.labelNoFmt(@src(), "  —  Project", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else {
             dvui.labelNoFmt(@src(), state.file_name, .{}, .{ .font = styled(.theme(.body), !state.file_name_set), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         }
-        dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        if (openCanvas()) {
+        if (activeKind() != .home) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+        if (activeKind() == .home) {} else if (openCanvas()) {
             var tb: [64]u8 = undefined;
-            const t = if (canvas_prompt) "Start" else if (shown_space > 0 and shown_space < state.model.spaces.items.len) std.fmt.bufPrint(&tb, "{s}, {s}", .{ state.model.spaces.items[shown_space].name, state.model.units.symbol() }) catch "Frame" else std.fmt.bufPrint(&tb, "Canvas, {s}", .{state.model.units.symbol()}) catch "Canvas";
+            const t = if (canvas_prompt or state.model.isEmptyPart()) "Start" else if (!state.model.isCanvas(shown_space) and shown_space < state.model.spaces.items.len) std.fmt.bufPrint(&tb, "{s}, {s}", .{ state.model.spaces.items[shown_space].name, state.model.units.symbol() }) catch "Frame" else std.fmt.bufPrint(&tb, "Canvas, {s}", .{state.model.units.symbol()}) catch "Canvas";
             dvui.labelNoFmt(@src(), t, .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else dvui.labelNoFmt(@src(), state.model.sheet.name, .{}, .{ .font = styled(.theme(.body), state.model.sheet.default_name), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
     }
@@ -5662,6 +6628,9 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.file.new", null, "global", kact("file.new"), 0, false, 1)) m.close();
         if (menuAction("menu.file.new-drawing", null, "global", kact("file.new-drawing"), 0, false, 5)) m.close();
         if (menuAction("menu.file.open", null, "global", kact("file.open"), 0, false, 2)) m.close();
+        if (!canvas_prompt) if (menuAction("menu.file.close-part", null, "global", kact("file.close-part"), 0, false, 6)) m.close();
+        if (menuAction("menu.file.open-project", null, "global", kact("file.open-project"), 0, false, 7)) m.close();
+        if (!canvas_prompt) if (menuAction("menu.file.save-project", null, "global", kact("file.save-project"), 0, false, 8)) m.close();
         if (!canvas_prompt) {
             if (menuAction("menu.file.save", null, "global", kact("file.save"), 0, false, 3)) m.close();
             if (menuAction("menu.file.save-as", null, "global", kact("file.save-as"), 0, false, 4)) m.close();
@@ -5868,9 +6837,48 @@ fn menu() ?dvui.App.Result {
 fn treeContent() void {
     var scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .hide, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
     defer scroll.deinit();
-    // Nothing to show until the canvas is made.
+    // Nothing to show until a part is made.
     if (canvas_prompt) return;
+    // The parts, at the top (the owner, 2026-11-28): each its own tree,
+    // listed with its state swapped in. A choice in a part not current
+    // makes it current.
+    projectRow();
+    const was = cur_part;
+    defer switchPart(was);
+    for (0..open_parts.items.len) |j| {
+        switchPart(j);
+        tree_part_current = j == was;
+        // Under the project.
+        var pb = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = open_parts.items[j].id, .margin = .{ .x = 14 } });
+        defer pb.deinit();
+        const before = state.context;
+        partTree();
+        if (j != was and !state.context.eql(before)) part_to_activate = open_parts.items[j].id;
+    }
+}
 
+/// The project, atop the Browser: a click shows its home page.
+fn projectRow() void {
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+    defer row.deinit();
+    icons.image(@src(), .folder_open, 16, 0, null);
+    const home_shown = vl.views[vl.active].kind == .home;
+    if (dvui.labelClick(@src(), "{s}", .{projectName()}, .{}, .{
+        .tag = "tree/project",
+        .expand = .horizontal,
+        .background = home_shown,
+        .color_fill = if (home_shown) .{ .color = dvui.themeGet().focus.opacity(0.25) } else null,
+        .font = styled(.theme(.heading), project_dir == null),
+        .padding = .{ .x = 6, .y = 2, .h = 2 },
+    })) showHome();
+}
+
+/// Whether the part the Browser lists now is the current one (its tree
+/// starts open; another's closed).
+var tree_part_current = true;
+
+/// A part's tree: the part (its file) holds everything.
+fn partTree() void {
     // The file holds everything: its worksheet, and the tile prototypes its
     // tiles are made from.
     if (!treeNode(.file, state.file_name, 0, true, !state.file_name_set)) return;
@@ -6031,7 +7039,7 @@ fn worksheetTree() void {
         for (state.model.spaces.items, 0..) |sp, si| {
             // A sketch's own space is the sketch's, under Sketches.
             if (sp.home != .none) continue;
-            const title = if (si == 0) std.fmt.bufPrint(&tb, "Canvas, {s}", .{state.model.units.symbol()}) catch "Canvas" else sp.name;
+            const title = if (state.model.isCanvas(si)) std.fmt.bufPrint(&tb, "Canvas, {s}", .{state.model.units.symbol()}) catch "Canvas" else sp.name;
             if (!treeNode(.{ .space = si }, title, 1, true, sp.default_name)) continue;
             for (sp.groups.items) |g| {
                 if (state.model.parentGroup(g.id) == null) groupTree(g.id, 2);
@@ -6166,7 +7174,8 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
     const node_tag = treePathTag(depth, text, "");
     const id: usize = @truncate(key ^ salt);
     const open = state.expanded.get(key) orelse switch (ctx) {
-        .file, .worksheet, .space, .panel, .region, .prototypes, .flows => true,
+        .file => tree_part_current,
+        .worksheet, .space, .panel, .region, .prototypes, .flows => true,
         else => false,
     };
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .x = @floatFromInt(depth * 14) } });
@@ -6947,6 +7956,8 @@ fn takeCanvas(to: u8) void {
 /// Makes view `to` the active one (a canvas view takes the canvas's
 /// state too).
 fn activateView(to: u8) void {
+    // Its part the current one.
+    _ = enterViewPart(to);
     if (vl.views[to].kind == .canvas) takeCanvas(to);
     vl.select(to);
     // Keys go to the view now active.
@@ -6961,7 +7972,7 @@ fn resetViews() void {
         if (sl.flat) |*f| f.arena.deinit();
         sl.* = .{};
     }
-    vl = docviews.Layout.init(.{});
+    vl = docviews.Layout.init(.{ .part = curPartId() });
     canvas_owner = 0;
     view_to_activate = null;
     view_preview = @splat(false);
@@ -6996,7 +8007,7 @@ fn keepWorkedPreview() void {
 /// otherwise permanent (and a tab already there becomes permanent too).
 fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 {
     for (vl.nodes[leaf].tabList()) |t| {
-        if (vl.views[t].kind != view.kind) continue;
+        if (vl.views[t].kind != view.kind or !partView(t)) continue;
         if (if (view.kind == .canvas) viewSpace(t) == space else vl.views[t].target == view.target) {
             if (!preview) view_preview[t] = false;
             activateView(t);
@@ -7009,10 +8020,11 @@ fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 
         tell("No more views fit. ");
         return null;
     };
+    vl.views[nv].part = curPartId();
     vl.active = from;
     // A sketch's own space opens on its origin, 100 mm across.
     const home_fit: geom.Box = .{ .x0 = -50, .y0 = -35, .x1 = 50, .y1 = 35 };
-    if (view.kind == .canvas) view_slots[nv] = .{ .view = .{ .fit = if (space == 0) canvas_view else if (state.model.isHome(space)) home_fit else null }, .space = space };
+    if (view.kind == .canvas) view_slots[nv] = .{ .view = .{ .fit = if (state.model.isCanvas(space)) canvas_view else if (state.model.isHome(space)) home_fit else null }, .space = space };
     view_preview[nv] = preview;
     // What was done to open it is not work in it.
     preview_steps = hist.stepCount();
@@ -7044,9 +8056,9 @@ fn viewSpace(i: u8) usize {
 fn syncViews() void {
     for (0..docviews.max_views) |k| {
         const i: u8 = @intCast(k);
-        if (!vl.open[i] or vl.views[i].kind != .canvas) continue;
+        if (!partView(i) or vl.views[i].kind != .canvas) continue;
         const v: View = if (i == canvas_owner) state.view else view_slots[i].view;
-        vl.views[i] = .{ .kind = .canvas, .target = spaceTarget(viewSpace(i)), .cx = v.cx, .cy = v.cy, .ppm = v.ppm };
+        vl.views[i] = .{ .kind = .canvas, .target = spaceTarget(viewSpace(i)), .cx = v.cx, .cy = v.cy, .ppm = v.ppm, .part = curPartId() };
     }
 }
 
@@ -7056,13 +8068,41 @@ var views_bytes: []u8 = &.{};
 fn encodeViews() []const u8 {
     syncViews();
     state.gpa.free(views_bytes);
-    views_bytes = layout.native.encodeValue(state.gpa, docviews.Layout, vl) catch &.{};
+    views_bytes = layout.native.encodeValue(state.gpa, docviews.Layout, partLayout()) catch &.{};
     return views_bytes;
+}
+
+/// The views of the current part, as its file keeps them: the layout as
+/// it is when every view is its, else its views as tabs of one window.
+fn partLayout() docviews.Layout {
+    var others = false;
+    for (0..docviews.max_views) |k| {
+        if (vl.open[k] and !partView(k)) others = true;
+    }
+    if (!others) return vl;
+    var out: ?docviews.Layout = null;
+    for (0..docviews.max_views) |k| {
+        if (!partView(k)) continue;
+        if (out) |*l| {
+            _ = l.addTab(l.active, vl.views[k]);
+        } else out = .init(vl.views[k]);
+    }
+    return out orelse .init(.{ .target = spaceTarget(shown_space), .part = curPartId() });
+}
+
+/// Whether a part other than the current one has a view open.
+fn otherPartsShown() bool {
+    for (0..docviews.max_views) |k| {
+        if (vl.open[k] and !partView(k)) return true;
+    }
+    return false;
 }
 
 /// The layout a file kept, if it is sound: each view where it looked. A
 /// sheet view whose sheet is gone shows the canvas instead.
 fn loadViews(bytes: []const u8) void {
+    // Beside other parts: it shows in the tab it was given (`install`).
+    if (otherPartsShown()) return;
     resetViews();
     if (bytes.len == 0) return;
     var arena: std.heap.ArenaAllocator = .init(state.gpa);
@@ -7070,6 +8110,8 @@ fn loadViews(bytes: []const u8) void {
     const got = layout.native.decodeValue(arena.allocator(), docviews.Layout, bytes) catch return;
     if (!got.valid()) return;
     vl = got;
+    // Its views are its own, whatever part they were before.
+    for (&vl.views) |*v| v.part = curPartId();
     canvas_owner = docviews.none;
     // The canvas's state goes to the active view if it is a canvas, else
     // the first canvas view.
@@ -7077,8 +8119,8 @@ fn loadViews(bytes: []const u8) void {
     for (0..docviews.max_views) |k| {
         const i: u8 = @intCast(k);
         if (!vl.open[i]) continue;
-        if (vl.views[i].kind == .sheet and state.model.sheetIndex(@enumFromInt(vl.views[i].target)) == null) vl.views[i] = .{};
-        if (vl.views[i].kind == .manufacture and state.model.planIndex(@enumFromInt(vl.views[i].target)) == null) vl.views[i] = .{};
+        if (vl.views[i].kind == .sheet and state.model.sheetIndex(@enumFromInt(vl.views[i].target)) == null) vl.views[i] = .{ .part = curPartId() };
+        if (vl.views[i].kind == .manufacture and state.model.planIndex(@enumFromInt(vl.views[i].target)) == null) vl.views[i] = .{ .part = curPartId() };
         if (vl.views[i].kind == .canvas and (owner == docviews.none or i == vl.active)) owner = i;
     }
     for (0..docviews.max_views) |k| {
@@ -7097,6 +8139,19 @@ fn loadViews(bytes: []const u8) void {
 /// A view's tab label: its space's or sheet's name (numbered when two
 /// show one).
 fn viewLabel(buf: []u8, i: u8) []const u8 {
+    const was = cur_part;
+    _ = enterViewPart(i);
+    defer switchPart(was);
+    var own: [96]u8 = undefined;
+    const label = viewLabelOwn(&own, i);
+    // Several parts open: whose view it is.
+    if (open_parts.items.len < 2 or vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "{s}", .{label}) catch label;
+    return std.fmt.bufPrint(buf, "{s} · {s}", .{ state.file_name, label }) catch label;
+}
+
+fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
+    if (vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "Project: {s}", .{projectName()}) catch "Project";
+    if (state.model.isEmptyPart()) return "Start";
     if (vl.views[i].kind == .manufacture) {
         const pi = state.model.planIndex(@enumFromInt(vl.views[i].target)) orelse return "Plan";
         return std.fmt.bufPrint(buf, "Making: {s}", .{state.model.plans.items[pi].name}) catch "Plan";
@@ -7107,7 +8162,7 @@ fn viewLabel(buf: []u8, i: u8) []const u8 {
     }
     const space = viewSpace(i);
     var name: []const u8 = "Canvas";
-    if (space < state.model.spaces.items.len) name = if (space == 0) "Canvas" else state.model.spaces.items[space].name;
+    if (space < state.model.spaces.items.len) name = if (state.model.isCanvas(space)) "Canvas" else state.model.spaces.items[space].name;
     // A sketch's own space: the sketch's name.
     if (space < state.model.spaces.items.len) if (state.model.sketchIndex(state.model.spaces.items[space].home)) |ski| {
         return std.fmt.bufPrint(buf, "Sketch: {s}", .{state.model.sketches.items[ski].name}) catch "Sketch";
@@ -7118,7 +8173,7 @@ fn viewLabel(buf: []u8, i: u8) []const u8 {
     var alike: usize = 0;
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (!vl.open[j] or vl.views[j].kind != .canvas) continue;
+        if (!partView(j) or vl.views[j].kind != .canvas) continue;
         if (viewSpace(j) != space) continue;
         alike += 1;
         if (j == i) nth = alike;
@@ -7639,8 +8694,13 @@ fn viewLeaf(leaf: u8, shown: u8) void {
     if (!vl.open[shown]) return;
     switch (vl.views[shown].kind) {
         .canvas => canvasView(shown),
-        .sheet => sheetView(shown),
-        .manufacture => manufactureView(shown),
+        .home => homeView(),
+        .sheet, .manufacture => {
+            const was = cur_part;
+            if (!enterViewPart(shown)) return;
+            defer switchPart(was);
+            if (vl.views[shown].kind == .sheet) sheetView(shown) else manufactureView(shown);
+        },
     }
 }
 
@@ -7648,6 +8708,10 @@ fn viewLeaf(leaf: u8, shown: u8) void {
 /// always was (taking input when it is active); another with its own
 /// state swapped in for the drawing.
 fn canvasView(v: u8) void {
+    const was = cur_part;
+    if (!enterViewPart(v)) return;
+    defer switchPart(was);
+    if (state.model.isEmptyPart()) return partStartChooser(v == vl.active);
     if (v == canvas_owner) return canvas(v == vl.active, v);
     swapView(v);
     if (shown_space >= @max(1, state.model.spaces.items.len)) shown_space = 0;
@@ -7851,6 +8915,27 @@ fn tabAddPopup(leaf: u8) void {
         bw.deinit();
     }
     if (first == null) dvui.labelNoFmt(@src(), "Nothing by that name", .{}, .{ .margin = .{ .x = 4, .y = 4 } });
+    // The other open parts: one shown here, side by side with this one's
+    // views (the owner, 2026-11-28).
+    var other_parts = false;
+    for (open_parts.items, 0..) |op, j| {
+        if (j == cur_part or !filterMatches(partName(j), filter)) continue;
+        if (!other_parts) {
+            other_parts = true;
+            dvui.labelNoFmt(@src(), "Other parts", .{}, .{ .id_extra = 2003, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+        }
+        const tag = listTag("views.parts", partName(j));
+        recordDrawn(tag, @intCast(op.id));
+        var bw: dvui.ButtonWidget = undefined;
+        bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = 4000 + j, .tag = tag, .margin = .all(1), .padding = .{ .x = 6, .w = 6, .y = 3, .h = 4 } });
+        bw.processEvents();
+        bw.drawBackground();
+        var lb: [96]u8 = undefined;
+        dvui.labelNoFmt(@src(), std.fmt.bufPrint(&lb, "    {s}", .{partName(j)}) catch "", .{}, .{ .gravity_y = 0.5, .padding = .all(0), .margin = .all(0) });
+        if (bw.clicked()) pushButtonEvent(tag, @intCast(op.id));
+        bw.drawFocus();
+        bw.deinit();
+    }
     if (state.model.spaces.items.len > 0) {
         const saved_group = pushGroup("views");
         defer popGroup(saved_group);
@@ -7877,7 +8962,7 @@ fn splitView(dir: docviews.Dir) void {
     const kind = vl.views[from].kind;
     const target = vl.views[from].target;
     // A sheet's: another view of the sheet; a canvas's: of its space.
-    const nv = vl.split(from, dir, if (kind == .sheet) .{ .kind = .sheet, .target = target } else .{ .target = spaceTarget(space) }) orelse {
+    const nv = vl.split(from, dir, if (kind == .sheet) .{ .kind = .sheet, .target = target, .part = curPartId() } else .{ .target = spaceTarget(space), .part = curPartId() }) orelse {
         tell("No more views fit. ");
         return;
     };
@@ -7893,7 +8978,7 @@ fn splitView(dir: docviews.Dir) void {
 /// active; or, when one already shows it, makes that one active.
 fn openBeside(view: docviews.View) void {
     var buf: [docviews.max_views]u8 = undefined;
-    const have = vl.viewsOf(view.kind, view.target, &buf);
+    const have = vl.viewsOf(curPartId(), view.kind, view.target, &buf);
     if (have.len > 0) {
         activateView(have[0]);
         return;
@@ -7913,6 +8998,7 @@ fn openBeside(view: docviews.View) void {
         tell("No more views fit. ");
         return;
     };
+    vl.views[nv].part = curPartId();
     vl.active = from;
     view_preview[nv] = true;
     preview_steps = hist.stepCount();
@@ -7920,6 +9006,8 @@ fn openBeside(view: docviews.View) void {
 }
 
 fn closeView(v: u8) void {
+    // In its part's terms: the canvas's state its part's.
+    _ = enterViewPart(v);
     var open_n: usize = 0;
     for (vl.open) |o| {
         if (o) open_n += 1;
@@ -7944,11 +9032,11 @@ fn closeView(v: u8) void {
     if (v == canvas_owner) {
         // Its state goes to another canvas view, if there is one.
         var heir: u8 = docviews.none;
-        if (vl.views[to].kind == .canvas) {
+        if (vl.views[to].kind == .canvas and partView(to)) {
             heir = to;
         } else for (0..docviews.max_views) |k| {
             const j: u8 = @intCast(k);
-            if (vl.open[j] and j != v and vl.views[j].kind == .canvas) {
+            if (partView(j) and j != v and vl.views[j].kind == .canvas) {
                 heir = j;
                 break;
             }
@@ -7969,7 +9057,7 @@ fn showSpaceView(space: usize) void {
     const target = spaceTarget(space);
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (!vl.open[j] or vl.views[j].kind != .canvas) continue;
+        if (!partView(j) or vl.views[j].kind != .canvas) continue;
         if (viewSpace(j) == space) {
             activateView(j);
             vl.toggleMaximize(j);
@@ -7984,7 +9072,7 @@ fn showSpaceView(space: usize) void {
 /// As `showSpaceView`, for sheet `id`.
 fn showSheetView(id: layout.model.ObjectId) void {
     var buf: [docviews.max_views]u8 = undefined;
-    const have = vl.viewsOf(.sheet, @intFromEnum(id), &buf);
+    const have = vl.viewsOf(curPartId(), .sheet, @intFromEnum(id), &buf);
     if (have.len > 0) {
         activateView(have[0]);
         vl.toggleMaximize(have[0]);
@@ -8750,8 +9838,8 @@ fn selectionProperties() !void {
     for (state.model.spaces.items, 0..) |sp, si| {
         if (si == shown_space or sp.home != .none) continue;
         var buf: [96]u8 = undefined;
-        const text = if (si == 0) ui_labels.get("selection.move-to-canvas") else ui_labels.fill(&buf, ui_labels.get("selection.move-to-frame"), .{sp.name});
-        keyButtonText(@src(), text, @intCast(si), .{ .expand = .horizontal, .id_extra = si, .tag = uniqueTag(if (si == 0) "selection.move-to-canvas" else "selection.move-to-frame") });
+        const text = if (state.model.isCanvas(si)) ui_labels.get("selection.move-to-canvas") else ui_labels.fill(&buf, ui_labels.get("selection.move-to-frame"), .{sp.name});
+        keyButtonText(@src(), text, @intCast(si), .{ .expand = .horizontal, .id_extra = si, .tag = uniqueTag(if (state.model.isCanvas(si)) "selection.move-to-canvas" else "selection.move-to-frame") });
     }
 }
 
@@ -8945,7 +10033,7 @@ fn drawPicked(area: dvui.Rect.Physical) void {
 fn canvasProperties() !void {
     const saved_group = pushGroup("canvas");
     defer popGroup(saved_group);
-    const sp = state.model.spaces.items[0];
+    const sp = state.model.spaces.items[state.model.canvasIndex() orelse return];
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 1 });
         defer row.deinit();
@@ -11289,7 +12377,7 @@ fn planProperties(id: ObjectId) void {
 /// Opens (or shows) a manufacturing view of plan `id`, as a tab.
 fn showManufactureView(id: ObjectId) void {
     var buf: [docviews.max_views]u8 = undefined;
-    const have = vl.viewsOf(.manufacture, @intFromEnum(id), &buf);
+    const have = vl.viewsOf(curPartId(), .manufacture, @intFromEnum(id), &buf);
     if (have.len > 0) {
         activateView(have[0]);
         return;
@@ -13161,7 +14249,7 @@ fn moveViewKey(code: dvui.enums.Key) bool {
 /// The shown frame's boundary, with its name above it: in the warning colour
 /// when content reaches past it.
 fn drawFrameBound(area: dvui.Rect.Physical) void {
-    if (shown_space == 0 or shown_space >= state.model.spaces.items.len) return;
+    if (state.model.isCanvas(shown_space) or shown_space >= state.model.spaces.items.len) return;
     const sp = state.model.spaces.items[shown_space];
     const b = sp.bound orelse return;
     const px = dvui.windowNaturalScale();
@@ -13582,6 +14670,8 @@ fn updateModeStack() void {
     push(&st, &n, kmode("global"));
     if (canvas_prompt) {
         push(&st, &n, kmode("start"));
+    } else if (activeKind() == .canvas and state.model.isEmptyPart()) {
+        push(&st, &n, kmode("part-start"));
     } else if (activeKind() == .sheet) {
         push(&st, &n, kmode("sheet"));
         if (sheet_editing) push(&st, &n, kmode("sheet.edit"));
@@ -13722,7 +14812,7 @@ fn loadInterfaceSample() void {
     const de = [_][2][]const u8{
         .{ "menu.file", "Datei" },            .{ "menu.edit", "Bearbeiten" },
         .{ "menu.text", "Text" },             .{ "menu.view", "Ansicht" },
-        .{ "menu.file.new", "Neue Leinwand…" }, .{ "menu.file.open", "Öffnen…" },
+        .{ "menu.file.new", "Neues Teil" }, .{ "menu.file.open", "Öffnen…" },
         .{ "menu.file.save", "Speichern" },   .{ "menu.file.save-as", "Speichern unter…" },
         .{ "menu.file.quit", "Beenden" },     .{ "tool.add-panel", "Platte hinzufügen" },
         .{ "tool.add-panel:tip", "Platte hinzufügen: ihren Umriss auf dem Blatt aufziehen" },
@@ -13991,9 +15081,9 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         // input but Enter, which makes it (unless an open or save prompt
         // is on top, which takes the Enter).
         if (canvas_prompt) {
-            if (!filePromptOpen() and if (keymap.match1(e, kmode("start"))) |inv| inv.action == kact("start.new-canvas-last") else false) {
+            if (!filePromptOpen() and if (keymap.match1(e, kmode("start"))) |inv| inv.action == kact("start.new-part-last") else false) {
                 e.handle(@src(), box.data());
-                createCanvas(last_units);
+                newPart(last_units);
                 dvui.refresh(null, @src(), box.data().id);
             }
             continue;
@@ -16216,7 +17306,7 @@ fn lowerKind() []const u8 {
     return switch (state.context) {
         .file => "file",
         .worksheet => "worksheet",
-        .space => |si| if (si == 0) "canvas" else "frame",
+        .space => |si| if (state.model.isCanvas(si)) "canvas" else "frame",
         .panel => "panel",
         .region => "region",
         .row => "row",
@@ -17766,6 +18856,7 @@ fn ribbon() void {
     switch (activeKind()) {
         .sheet => return sheetRibbon(),
         .manufacture => return planRibbon(),
+        .home => return,
         .canvas => {},
     }
     toolPalette();
@@ -18030,6 +19121,66 @@ const button_handlers = [_]ButtonHandler{
             const all = viewContexts(&buf);
             if (arg < 0 or arg >= all.len) return;
             addToWindow(leaf, all[@intCast(arg)]);
+        }
+    }.f),
+    // The project's home page.
+    handler("project.new-part", struct {
+        fn f(_: i32) void {
+            newPart(last_units);
+        }
+    }.f),
+    handler("project.load-part", struct {
+        fn f(_: i32) void {
+            askForFile(.load_part);
+        }
+    }.f),
+    handler("project.reference-part", struct {
+        fn f(_: i32) void {
+            askForFile(.reference_part);
+        }
+    }.f),
+    handler("project.add-file", struct {
+        fn f(_: i32) void {
+            askForFile(.add_file);
+        }
+    }.f),
+    handler("project.add-link", struct {
+        fn f(_: i32) void {
+            file_prompt = .add_link;
+            file_prompt_new = true;
+            file_prompt_system = false;
+        }
+    }.f),
+    handler("project.save-project", struct {
+        fn f(_: i32) void {
+            saveProject();
+        }
+    }.f),
+    handler("project.parts.*", struct {
+        fn f(arg: i32) void {
+            if (arg > 0) activatePart(@intCast(arg));
+        }
+    }.f),
+    handler("project.listed.*", struct {
+        fn f(arg: i32) void {
+            if (arg < 0 or arg >= project.parts.items.len) return;
+            const dir = project_dir orelse return;
+            const p = std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, project.parts.items[@intCast(arg)].file }) catch return;
+            openDocument(p);
+        }
+    }.f),
+    handler("project.files.*", struct {
+        fn f(_: i32) void {}
+    }.f),
+    handler("project.links.*", struct {
+        fn f(_: i32) void {}
+    }.f),
+    handler("views.parts.*", struct {
+        fn f(arg: i32) void {
+            const leaf = tab_add_leaf orelse vl.leafOf(vl.active) orelse return;
+            tab_add_leaf = null;
+            if (arg <= 0) return;
+            showPartInWindow(leaf, @intCast(arg));
         }
     }.f),
     handler("views.close", struct {
@@ -20332,7 +21483,7 @@ fn properties() !void {
             try propFont("Legend font", 5);
         },
         .space => |si| if (si < state.model.spaces.items.len) {
-            if (si == 0) try canvasProperties() else try frameProperties(si);
+            if (state.model.isCanvas(si)) try canvasProperties() else try frameProperties(si);
         },
         .panel => |pi| {
             const panel = state.model.panels.items[pi];
@@ -31621,11 +32772,12 @@ fn deleteSketchNow(id: layout.model.ObjectId) void {
 fn closeSpaceViews(space: usize) void {
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (!vl.open[j] or vl.views[j].kind != .canvas or viewSpace(j) != space) continue;
+        if (!partView(j) or vl.views[j].kind != .canvas or viewSpace(j) != space) continue;
         closeView(j);
         if (vl.open[j] and viewSpace(j) == space) {
             // The only view: it shows the canvas instead.
-            if (j == canvas_owner) shown_space = 0 else view_slots[j].space = 0;
+            const to = state.model.canvasIndex() orelse 0;
+            if (j == canvas_owner) shown_space = to else view_slots[j].space = to;
             if (j == canvas_owner) state.view.fit = canvas_view;
         }
     }
@@ -31668,7 +32820,7 @@ fn skPending() bool {
 /// canvas in the last units first, when there is none). Started at the
 /// next frame's start, not in the middle of drawing a menu or the canvas.
 fn newDrawing() void {
-    if (canvas_prompt) createCanvas(last_units);
+    if (canvas_prompt) newPart(last_units);
     new_drawing = true;
     dvui.refresh(null, @src(), null);
 }

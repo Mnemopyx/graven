@@ -288,10 +288,41 @@ pub fn dumpTagsWith(part: []const u8) void {
     while (it.next()) |e| if (std.mem.indexOf(u8, e.key_ptr.*, part) != null) std.debug.print("  {s}\n", .{e.key_ptr.*});
 }
 
-test "the start screen's M makes a new canvas in millimetres" {
+test "the start screen's M makes a new part in millimetres; C starts it with a canvas" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
+    try std.testing.expectEqual(@as(usize, 1), api.model().spaces.items.len);
+}
+
+test "parts: two open at once, the second started with a sketch and no canvas; closing it leaves the first" {
+    var r = try Run.start();
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try std.testing.expectEqual(@as(usize, 1), api.partCount());
+    try std.testing.expectEqualStrings("Part 1", api.partName_());
+    try r.run("file.new");
+    try std.testing.expectEqual(@as(usize, 2), api.partCount());
+    try std.testing.expect(api.model().isEmptyPart());
+    // S: its first sketch, in its own space; no canvas.
+    try r.key(.s, .none);
+    try r.frames(3);
+    try std.testing.expectEqual(@as(usize, 1), api.model().sketches.items.len);
+    try std.testing.expectEqual(@as(?usize, null), api.model().canvasIndex());
+    try std.testing.expectEqual(@as(u32, 2), api.activeView().part);
+    // Both listed at the Browser's top.
+    _ = try r.tagStarting("tree/Part 1");
+    _ = try r.tagStarting("tree/Part 2");
+    // Its sketch is unsaved: asked about first.
+    try r.run("file.close-part");
+    try std.testing.expectEqual(@as(usize, 2), api.partCount());
+    try r.press("dialog.leave.don-t-save");
+    try std.testing.expectEqual(@as(usize, 1), api.partCount());
+    try std.testing.expectEqualStrings("Part 1", api.partName_());
     try std.testing.expectEqual(@as(usize, 1), api.model().spaces.items.len);
 }
 
@@ -299,6 +330,9 @@ test "a text style made and set in the Browser and its properties" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.select("Styles");
     try r.press("styles.add-a-style");
     const m = api.model();
@@ -468,6 +502,9 @@ fn screen(p: struct { f64, f64 }) !dvui.Point.Physical {
 /// the panel.
 fn makeKeyboard(r: *Run) !void {
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try makeStyle(r, "legend", "2.6");
     try checkSaveable("a style");
     try makeStyle(r, "legend words", "1.6");
@@ -803,6 +840,9 @@ fn place(r: *Run, editing: []const u8, places: []const u8, pi: usize, c: u32, ro
 
 fn make15c(r: *Run) !void {
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.select("Styles");
     try r.press("styles.package.stix-two");
     try make15cStyle(r, "15C key", "2.1");
@@ -1005,6 +1045,9 @@ test "a process profile added from the built-ins, edited, its limits overridden 
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.select("Processes");
     try r.press("processes.builtin.generic-fdm-0-4-mm-nozzle");
     const m = api.model();
@@ -1043,6 +1086,9 @@ test "the checks run when asked (C), as result layers; a panel checked alone; cl
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     // Nothing is checked until asked.
     try std.testing.expectEqual(@as(usize, 0), api.checkedPanels().len);
@@ -1084,6 +1130,9 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     const m = api.model();
     // The example's fabrication, upgraded: Plan 1, opened in its view.
@@ -1194,20 +1243,23 @@ test "a click on a key makes the key the context, its properties shown" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "PC keyboard");
     try r.clickAt(api.tileCenter("K2").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
     // Likewise with its panel chosen in the Browser first.
-    try r.click("tree/untitled/Canvas, mm/PC keyboard (ANSI 104)");
+    try r.click("tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)");
     try r.clickAt(api.tileCenter("K3").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
     _ = try r.rectOf("tile.gap-before");
     // And after the flow cursor has been in its track, then the track and
     // the panel chosen in the Browser (as when keys are filled in).
-    try r.click("tree/untitled/Canvas, mm/PC keyboard (ANSI 104)/Row2");
+    try r.click("tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)/Row2");
     try r.clickAt(try screen(.{ 400, 100 }));
-    try r.click("tree/untitled/Canvas, mm/PC keyboard (ANSI 104)/Row2");
-    try r.click("tree/untitled/Canvas, mm/PC keyboard (ANSI 104)");
+    try r.click("tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)/Row2");
+    try r.click("tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)");
     try r.clickAt(api.tileCenter("K4").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
 }
@@ -1216,6 +1268,9 @@ test "after Tab hunts a Ctrl-click selection, the keyboard stays with the canvas
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     // Ctrl-click near a key's edge: the nearest container is selected.
     const p = api.gridPoint(api.panelNamed("HP-15C keys").?, 0, 0, 0).?;
@@ -1235,6 +1290,9 @@ test "a region's rows made into tracks, one a row: the panel the same; a track r
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.select("Canvas");
     try r.press("tool.add-panel");
     try r.drag(try screen(.{ 10, 10 }), try screen(.{ 160, 90 }));
@@ -1306,6 +1364,9 @@ test "the log: what is said collects, a repeat counted; the checks' counts noted
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.frames(3);
     const before = api.logEntries().len;
     // Nothing to undo, twice: one message, counted twice.
@@ -1319,14 +1380,14 @@ test "the log: what is said collects, a repeat counted; the checks' counts noted
     try std.testing.expectEqual(@as(u32, 2), e[e.len - 1].count);
     // A panel with a track, then the panel made narrower than its track:
     // the track reaches past its outline, a warning in the log.
-    try r.click("tree/untitled/Canvas, mm");
+    try r.click("tree/Part 1/Canvas, mm");
     try r.click("tool.add-panel");
     try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/untitled/Canvas, mm/Panel1");
+    try r.click("tree/Part 1/Canvas, mm/Panel1");
     try r.press("tool.layout-single-track");
     try r.drag(try screen(.{ 15, 20 }), try screen(.{ 75, 21 }));
     try r.frames(3);
-    try r.click("tree/untitled/Canvas, mm/Panel1");
+    try r.click("tree/Part 1/Canvas, mm/Panel1");
     try r.field("panel.width", "30");
     try r.frames(4);
     e = api.logEntries();
@@ -1347,6 +1408,9 @@ test "a style's font not installed is a problem: logged once, its fixes offered;
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.frames(3);
     const m = api.model();
     const st = try m.addStyle("Missing", .{ .cap_height = 3 });
@@ -1378,10 +1442,13 @@ test "a field changes nothing while typed; leaving it or Enter accepts, one undo
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
-    try r.click("tree/untitled/Canvas, mm");
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.click("tree/Part 1/Canvas, mm");
     try r.click("tool.add-panel");
     try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/untitled/Canvas, mm/Panel1");
+    try r.click("tree/Part 1/Canvas, mm/Panel1");
     const steps = api.undoSteps();
     try typeInto(&r, "panel.name", "Front");
     // Typed, not yet accepted: the model is as it was.
@@ -1406,10 +1473,13 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
-    try r.click("tree/untitled/Canvas, mm");
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.click("tree/Part 1/Canvas, mm");
     try r.click("tool.add-panel");
     try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/untitled/Canvas, mm/Panel1");
+    try r.click("tree/Part 1/Canvas, mm/Panel1");
     const t = std.testing;
     const m = api.model();
     const pi = panelNamed("Panel1").?;
@@ -1439,10 +1509,13 @@ test "a field given what it cannot take, or left by Esc, goes back to how it was
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
-    try r.click("tree/untitled/Canvas, mm");
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.click("tree/Part 1/Canvas, mm");
     try r.click("tool.add-panel");
     try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/untitled/Canvas, mm/Panel1");
+    try r.click("tree/Part 1/Canvas, mm/Panel1");
     const pi = panelNamed("Panel1").?;
     const w = api.model().panels.items[pi].w;
     // Not a number: refused, the width as it was.
@@ -1470,14 +1543,17 @@ test "a click elsewhere accepts the field first, then does what it was for" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
-    try r.click("tree/untitled/Canvas, mm");
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.click("tree/Part 1/Canvas, mm");
     try r.click("tool.add-panel");
     try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/untitled/Canvas, mm/Panel1");
+    try r.click("tree/Part 1/Canvas, mm/Panel1");
     try typeInto(&r, "panel.name", "Front");
     // A click on another node of the Browser: the name is taken, and the
     // node chosen.
-    try r.click("tree/untitled/Text styles");
+    try r.click("tree/Part 1/Text styles");
     try r.frames(3);
     try std.testing.expect(panelNamed("Front") != null);
     try std.testing.expectEqualStrings("styles", api.contextName());
@@ -1487,6 +1563,9 @@ test "a button is a virtual key: its action runs from a press, and only a shown 
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "PC keyboard");
     const kb = "\"PC keyboard (ANSI 104)\"";
     // Not shown with the panel as the context: a script cannot press it.
@@ -1505,6 +1584,9 @@ test "the discovery path: a track's groups and elements, and which are shown now
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "PC keyboard");
     try r.select("\"PC keyboard (ANSI 104)\".Row1");
     try r.frames(2);
@@ -1554,6 +1636,9 @@ test "a slot edited on the canvas outlines its objects; a click chooses one, mea
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     // Close in on the √x key, mid-canvas.
     api.centreOnTile("R1C1", 30);
@@ -1593,6 +1678,9 @@ test "objects chosen and nudged on the canvas: Up chooses, Tab steps, arrows nud
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     api.centreOnTile("R1C1", 30);
     try r.frames(2);
@@ -1651,6 +1739,9 @@ test "Ctrl+< and Ctrl+> go a level out and in: a key's text, the key, its track,
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "PC keyboard");
     api.centreOnTile("K30", 10);
     try r.frames(2);
@@ -1701,6 +1792,9 @@ test "pointing: by a key's outline the key, inside it a slot's text, the caret w
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     const cw = dvui.currentWindow();
     api.centreOnTile("R1C3", 30);
@@ -1746,6 +1840,9 @@ test "Select boundaries: a mode toggled by its button or B, kept through Esc; th
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     defer api.setBoundaryMode(false);
     api.centreOnTile("R1C3", 20);
@@ -1797,6 +1894,9 @@ test "construction lines: made by a drag and by two clicks, chosen by a click ne
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.press("tool.construction-line");
     try std.testing.expectEqualStrings("construction", api.toolName());
     // A drag from (80, 50) to (110, 80) mm, mid-canvas: a 45° line.
@@ -1829,6 +1929,9 @@ test "a click puts the caret anywhere inside an expression's braces: between a w
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     api.centreOnTile("R2C3", 30);
     try r.frames(2);
@@ -1854,6 +1957,9 @@ test "a window's tabs: + adds a context from its pop-up (by a click, or by typin
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "PC keyboard");
     try std.testing.expectEqual(1, api.windowCount());
     try std.testing.expectEqual(1, api.activeTabs());
@@ -1919,6 +2025,9 @@ test "preview tabs: a context opened from the Browser takes the window's preview
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "PC keyboard");
     try std.testing.expect(api.makeSheetLikeFirst("Second legends"));
     try r.frames(2);
@@ -1958,6 +2067,9 @@ test "tabs: a split's grip shows its options: swap sides, even out, stacked; a d
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.press("views.split-across");
     try r.frames(2);
     var sp = api.activeSplit().?;
@@ -1993,6 +2105,9 @@ test "the ribbon's Layers panel shows the view's layers, top first; an eye hides
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.press("ribbon.layers");
     try r.frames(3);
     try std.testing.expectEqualStrings("layers", api.dropOpen());
@@ -2033,6 +2148,9 @@ test "the ribbon's Layers panel holds the view's own layers too: the grid hidden
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.press("ribbon.layers");
     try r.frames(3);
     try std.testing.expectEqual(0, api.viewLayer("grid").?.below);
@@ -2058,6 +2176,9 @@ test "the ribbon: the canvas tools there, each with its key: P, R, Shift+R, T, S
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     _ = try r.rectOf("tool.layout-column-of-rows");
     // The canvas takes the keys once clicked in.
     try r.clickAt(api.screenOf(150, 100).?);
@@ -2078,6 +2199,9 @@ test "the ribbon's drops: no Add shape on the canvas; in a panel, the ▾ after 
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.clickAt(api.screenOf(150, 100).?);
     // On the canvas, no Add shape: nothing is drawn directly on it.
     _ = try r.rectOf("tool.layout-column-of-rows");
@@ -2115,8 +2239,11 @@ test "reveal: a choice in the Browser brings it into view, moving only as much a
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "PC keyboard");
-    const kb = "tree/untitled/Canvas, mm/PC keyboard (ANSI 104)";
+    const kb = "tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)";
     const inside = struct {
         fn f(b: dvui.Rect.Physical) bool {
             const c = api.canvasClear().?;
@@ -2161,6 +2288,9 @@ test "reveal: a manufacturing view stays when the Browser chooses what it shows,
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     try r.select("Plans.Plan1");
     try r.press("plan.open-in-a-manufacturing-view");
@@ -2171,14 +2301,14 @@ test "reveal: a manufacturing view stays when the Browser chooses what it shows,
     // in, the zoom kept, the plan's view still the one shown.
     api.setActiveLook(v0.cx + 3000, v0.cy, v0.ppm);
     try r.frames(2);
-    try r.click("tree/untitled/Canvas, mm/HP-15C keys");
+    try r.click("tree/Part 1/Canvas, mm/HP-15C keys");
     try r.frames(3);
     const v1 = api.activeView();
     try std.testing.expectEqual(.manufacture, v1.kind);
     try std.testing.expect(v1.ppm == v0.ppm);
     try std.testing.expect(@abs(v1.cx - v0.cx) < 1000);
     // Chosen again, already in view: nothing moves.
-    try r.click("tree/untitled/Canvas, mm/HP-15C keys");
+    try r.click("tree/Part 1/Canvas, mm/HP-15C keys");
     try r.frames(3);
     const v2 = api.activeView();
     try std.testing.expect(v2.cx == v1.cx and v2.cy == v1.cy and v2.ppm == v1.ppm);
@@ -2188,6 +2318,9 @@ test "reveal: a Browser choice brings up the view that shows it, forwarding the 
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "PC keyboard");
     // A sheet view made current in the canvas's window.
     api.openSheetFromBrowser(0);
@@ -2196,7 +2329,7 @@ test "reveal: a Browser choice brings up the view that shows it, forwarding the 
     try std.testing.expectEqual(2, api.activeTabs());
     // A track chosen: the window's canvas tab comes forward, no new tab,
     // and the track is in view.
-    try r.click("tree/untitled/Canvas, mm/PC keyboard (ANSI 104)/Row5");
+    try r.click("tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)/Row5");
     try r.frames(2);
     try std.testing.expectEqual(.canvas, api.activeView().kind);
     try std.testing.expectEqual(2, api.activeTabs());
@@ -2209,6 +2342,9 @@ test "reveal: stepping by keys brings what it steps to into view; pointing does 
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "PC keyboard");
     const inside = struct {
         fn f(b: dvui.Rect.Physical) bool {
@@ -2252,6 +2388,9 @@ test "flow marks are a view layer: in the Layers panel, hidden by its eye and sh
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "PC keyboard");
     try r.press("ribbon.layers");
     try r.frames(3);
@@ -2276,6 +2415,9 @@ test "the grid is the canvas's: shown and its spacing are document steps, undone
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.press("ribbon.layers");
     try r.frames(3);
     try r.press("layers-palette.grid.choose");
@@ -2301,6 +2443,9 @@ test "rows on the canvas: R, then a drag, lays out a column of rows" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.clickAt(api.screenOf(150, 100).?);
     try r.key(.r, .none);
     try std.testing.expectEqualStrings("add_tracks", api.toolName());
@@ -2315,6 +2460,9 @@ test "a horizontal construction line chosen with Constrain and held a distance f
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.press("tool.construction-line");
     try r.clickAt(api.screenOf(70, 20).?);
     try r.clickAt(api.screenOf(130, 20).?);
@@ -2343,6 +2491,9 @@ test "the Text style panel: a style added there is the one new rows are set in" 
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.clickAt(api.screenOf(150, 100).?);
     try r.press("ribbon.styles");
     try r.frames(3);
@@ -2370,6 +2521,9 @@ test "Select boundaries: a track's whole outline, all its rows, is its boundary;
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     // Three rows of 6 mm down from `o`, 60 mm long: the first two hold
     // content, the third is empty. Pointed at 15 mm along, clear of the
     // selected track's drag points (its corners and mid-sides).
@@ -2398,6 +2552,9 @@ test "with Select boundaries on, a construction line near the pointer is a bound
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.press("tool.construction-line");
     try r.clickAt(api.screenOf(70, 20).?);
     try r.clickAt(api.screenOf(130, 20).?);
@@ -2414,6 +2571,9 @@ test "a construction line chosen, then K: H holds it horizontal; K, D and a clic
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.press("tool.construction-line");
     try r.clickAt(api.screenOf(60, 10).?);
     try r.clickAt(api.screenOf(140, 50).?);
@@ -2451,6 +2611,9 @@ test "a click on empty canvas or frame chooses it, Select boundaries on or off, 
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     defer api.setBoundaryMode(false);
     for ([_]bool{ false, true }) |boundaries| {
@@ -2501,6 +2664,9 @@ test "File, Import figure: an SVG's drawing a figure in the Browser's Figures, i
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.frames(2);
     const i = api.importFigureFile("examples/figures/caps-and-joins.svg").?;
     try r.frames(2);
@@ -2527,6 +2693,9 @@ test "columns chosen, then K: W equal widths, G gaps, T tops from a construction
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try api.loadColumns(false);
     try r.frames(3);
     const cols = [_][]const u8{ "Panel.Column1", "Panel.Column2", "Panel.Column3" };
@@ -2580,6 +2749,9 @@ test "equal widths are peers: the first chosen sets the width, then whichever is
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try api.loadColumns(false);
     try r.frames(3);
     const cols = [_][]const u8{ "Panel.Column2", "Panel.Column1", "Panel.Column3" };
@@ -2616,6 +2788,9 @@ test "K, M on a column: a reference dimension that follows and moves nothing" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try api.loadColumns(false);
     try r.frames(3);
     const cols = [_][]const u8{ "Panel.Column1", "Panel.Column2" };
@@ -2625,6 +2800,9 @@ test "K, M on a column: a reference dimension that follows and moves nothing" {
     try r.key(.k, .none);
     try r.frames(2);
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.frames(2);
     const b1 = api.boxAt(cols[0]).?;
     try r.clickAt(api.screenOf(30 + b1.x1, 20 + (b1.y0 + b1.y1) / 2).?);
@@ -2640,6 +2818,9 @@ test "a removed column takes its constraints with it, in the same step; undo bri
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try api.loadColumns(true);
     try r.frames(3);
     try std.testing.expectEqual(8, api.constraintCount());
@@ -2659,6 +2840,9 @@ test "a click on a tile's text in a text flow edits that text, the caret where p
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     // The keyboard's key prototype, for tiles; the text sample's track,
     // set in a text style, the cursor in it.
     try openExample(&r, "PC keyboard");
@@ -2711,6 +2895,9 @@ test "Delete sketch: a new drawing's sketch removed with its own space, its tab 
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     try r.run("file.new-drawing");
     try r.frames(4);
     const m = api.model();
@@ -2738,6 +2925,9 @@ test "fab ink: a sketch panel's ink and solid fills are layers' sources, made in
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     const pi = api.loadSketchFab() orelse return error.NoPanel;
     try r.frames(3);
     const m = api.model();
@@ -2795,6 +2985,9 @@ test "paragraph rules: a heading given a rule above and below in Properties, dra
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     const o = try api.loadTextSample();
     try r.frames(2);
     // A heading typed before the text, ended by Enter; the cursor put back in it.
@@ -2829,6 +3022,9 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
+    // A new part, started with a canvas.
+    try r.key(.c, .none);
+    try r.frames(2);
     const m = api.model();
     // The first text layout: the Default template, made with it.
     try r.press("tool.layout-single-track");
