@@ -396,6 +396,32 @@ def tool_circle_3pt():
             + sum((hot(*pt(cx, cy, r, a)) for a in (-math.pi / 2, math.pi * 5 / 6, math.pi / 6)), []))
 
 
+def existing(parts):
+    """Geometry already in the sketch that a tool starts from: thin and
+    solid (neither construction, dashed, nor what the tool makes)."""
+    return width(parts, 0.9)
+
+
+def tool_arc_tangent():
+    # From the end of a line, on along it, turning.
+    cx, cy, r = 11, 9.5, 7.5
+    end = pt(cx, cy, r, -math.pi / 4)
+    return (existing(line(2, cy + r, cx, cy + r)) + ring(cx, cy, r, -math.pi / 4, math.pi / 2, 24)
+            + hot(cx, cy + r) + hot(*end))
+
+
+def tool_circle_2pt():
+    cx, cy, r = CIRCLE
+    a, b = pt(cx, cy, r, math.pi * 3 / 4), pt(cx, cy, r, -math.pi / 4)
+    return (closed_fill(arc(cx, cy, r, 0, 2 * math.pi, 40)[:-1]) + construction([a, b]) + hot(*a) + hot(*b))
+
+
+def tool_circle_tangent():
+    cx, cy, r = CIRCLE
+    return (closed_fill(arc(cx, cy, r, 0, 2 * math.pi, 40)[:-1]) + existing(line(2, cy + r, 22, cy + r))
+            + hot(cx, cy + r) + hot(*pt(cx, cy, r, -math.pi / 4)))
+
+
 def tool_polygon():
     cx, cy, r = 12, 10, 8.5
     vs = [pt(cx, cy, r, -math.pi / 2 + k * math.pi / 3) for k in range(6)]
@@ -493,6 +519,9 @@ ICONS = {
     "tool-arc-3pt": tool_arc_3pt(),
     "tool-circle-centre": tool_circle_centre(),
     "tool-circle-3pt": tool_circle_3pt(),
+    "tool-arc-tangent": tool_arc_tangent(),
+    "tool-circle-2pt": tool_circle_2pt(),
+    "tool-circle-tangent": tool_circle_tangent(),
     "tool-polygon": tool_polygon(),
     "tool-rect-array": tool_rect_array(),
     "tool-polar-grid": tool_polar_grid(),

@@ -2724,6 +2724,10 @@ fn frame() !dvui.App.Result {
         sample_round_rect = false;
         loadRoundRectSample();
     }
+    if (sample_circles) {
+        sample_circles = false;
+        loadCirclesSample();
+    }
     if (sample_arcs) {
         sample_arcs = false;
         loadArcsSample();
@@ -2795,6 +2799,8 @@ fn frame() !dvui.App.Result {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
                 sample_round_rect = true;
+            } else if (std.mem.eql(u8, which, "circles")) {
+                sample_circles = true;
             } else if (std.mem.eql(u8, which, "arcs")) {
                 sample_arcs = true;
             } else if (std.mem.eql(u8, which, "columns")) loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {};
@@ -8485,6 +8491,7 @@ var sample_round_rect = false;
 /// line with a tangent arc leaving its end; the first arc chosen, so
 /// Properties shows its radius, start and end.
 var sample_arcs = false;
+var sample_circles = false;
 var sample_texts = false;
 /// GRAVEN_SAMPLE=connections: the sketch panel sample with a second
 /// connection, its end free, a dot at its end.
@@ -21063,6 +21070,29 @@ fn loadArcsSample() void {
     if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
 }
 
+/// Circles as library objects: about a centre (its radius applied to
+/// 12, chosen), on a diameter, tangent to a line and tangent to a circle.
+fn loadCirclesSample() void {
+    newSketchInOwnSpace();
+    followHome();
+    if (sketch_edit == null) return;
+    const lib = skl.library;
+    const a = skEdit(.{ .circle = .{ .c = .{ .x = -40, .y = 0 }, .r = 8, .object = true } }) orelse return;
+    const it = skItem() orelse return;
+    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
+    if ((it.sketch.groups.get(oa) catch return).paramNamed("r")) |p| _ = skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = 12 } });
+    _ = skEdit(.{ .circle = .{ .c = .{ .x = -10, .y = 0 }, .r = 8, .object = true } });
+    const line = skEdit(.{ .segment = .{ .a = .{ .x = 5, .y = -12 }, .b = .{ .x = 40, .y = -12 } } }) orelse return;
+    if (lib.tangentCircle(.{ .x = 20, .y = -12 }, .{ .x = 0, .y = 1 }, .{ .x = 26, .y = 2 })) |tc| if (skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .object = true } })) |g| {
+        _ = skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = line, .b = g } } } });
+    };
+    const big = skEdit(.{ .circle = .{ .c = .{ .x = 50, .y = 0 }, .r = 7, .object = true } }) orelse return;
+    if (lib.tangentCircle(.{ .x = 57, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 61, .y = 6 })) |tc| if (skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .object = true } })) |g| {
+        _ = skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = big, .b = g } } } });
+    };
+    if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
+}
+
 fn loadTessellationSample() void {
     newSketchInOwnSpace();
     followHome();
@@ -30679,12 +30709,12 @@ fn viewPlace(space: usize, view: usize) ?SkPlace {
     return p;
 }
 
-const SkTool = enum { none, point, segment, polyline, arc_centre, arc_3pt, arc_tangent, circle, circle_3pt, line, ray, polar_grid, rect_array, polygon, tessellate, dial, round_rect_centre, round_rect_corners };
+const SkTool = enum { none, point, segment, polyline, arc_centre, arc_3pt, arc_tangent, circle, circle_2pt, circle_3pt, circle_tangent, line, ray, polar_grid, rect_array, polygon, tessellate, dial, round_rect_centre, round_rect_corners };
 
 /// The geometry buttons, in order, and each one's sub-options (its tools),
 /// the first its default. A button remembers the sub-option last used.
 const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect };
-const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{.polyline}, &.{ .arc_centre, .arc_3pt, .arc_tangent }, &.{ .circle, .circle_3pt }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .round_rect_centre, .round_rect_corners } };
+const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{.polyline}, &.{ .arc_centre, .arc_3pt, .arc_tangent }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .round_rect_centre, .round_rect_corners } };
 var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .round_rect_centre };
 /// The tessellate tool's tile (its sides) and whether it keeps whole
 /// tiles only, for the next tessellation.
@@ -30705,6 +30735,9 @@ fn skToolIcon(t: SkTool) icons.GIcon {
         .arc_3pt => .tool_arc_3pt,
         .circle => .tool_circle_centre,
         .circle_3pt => .tool_circle_3pt,
+        .circle_2pt => .tool_circle_2pt,
+        .circle_tangent => .tool_circle_tangent,
+        .arc_tangent => .tool_arc_tangent,
         .polygon => .tool_polygon,
         .polar_grid => .tool_polar_grid,
         .rect_array => .tool_rect_array,
@@ -32135,7 +32168,7 @@ fn skToolClicks(t: SkTool) usize {
     return switch (t) {
         .none => 0,
         .point => 1,
-        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .round_rect_centre, .round_rect_corners, .arc_tangent => 2,
+        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .round_rect_centre, .round_rect_corners, .arc_tangent, .circle_2pt, .circle_tangent => 2,
         .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial => 3,
         .tessellate => 1,
     };
@@ -32157,10 +32190,21 @@ var sk_edit_merge: ?u64 = null;
 fn skToolClick(p: geom.Point, given: SkClickGiven) void {
     sk_clicks[sk_nclicks] = p;
     sk_given[sk_nclicks] = given;
-    // A tangent arc starts on an end: the one under the pointer, locked
-    // or not.
-    if (sk_tool == .arc_tangent and sk_nclicks == 0 and given.on == null and sk_nhits > 0)
+    // A tangent arc starts on an end, a tangent circle on a curve: the
+    // one under the pointer, locked or not.
+    if ((sk_tool == .arc_tangent or sk_tool == .circle_tangent) and sk_nclicks == 0 and given.on == null and sk_nhits > 0)
         sk_given[0].on = sk_hits[0].pick;
+    // Nothing to be tangent to: the first click is refused, not taken.
+    if (sk_nclicks == 0) {
+        if (sk_tool == .arc_tangent and skTangentFrom(sk_given[0]) == null) {
+            tell("Start a tangent arc on the end of a line or an arc. ");
+            return;
+        }
+        if (sk_tool == .circle_tangent and skTangentAt(sk_given[0], p) == null) {
+            tell("Start a tangent circle on a line, an arc or a circle. ");
+            return;
+        }
+    }
     sk_nclicks += 1;
     if (sk_nclicks < skToolClicks(sk_tool)) return;
     const c = sk_clicks;
@@ -32183,8 +32227,26 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
             roles = .{ .{ .point = .start }, .{ .point = .end }, .none };
         },
         .circle => if (skDist(c[0], c[1]) > 1e-9) {
-            made = skEdit(.{ .circle = .{ .c = c[0], .r = skDist(c[0], c[1]), .construction = cons } });
+            made = skEdit(.{ .circle = .{ .c = c[0], .r = skDist(c[0], c[1]), .construction = cons, .object = true } });
             roles = .{ .{ .point = .centre }, .on, .none };
+        },
+        // Two points: the ends of a diameter (the owner, 2026-11-28).
+        .circle_2pt => if (skDist(c[0], c[1]) > 1e-9) {
+            const mid: geom.Point = .{ .x = (c[0].x + c[1].x) / 2, .y = (c[0].y + c[1].y) / 2 };
+            made = skEdit(.{ .circle = .{ .c = mid, .r = skDist(c[0], c[1]) / 2, .construction = cons, .object = true } });
+            roles = .{ .on, .on, .none };
+        },
+        // Tangent to a curve where the first click touches it, through
+        // the second click (the owner, 2026-11-28); kept tangent.
+        .circle_tangent => if (skTangentAt(sk_given[0], c[0])) |at| {
+            if (skl.library.tangentCircle(at.p, at.n, c[1])) |tc| {
+                made = skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .construction = cons, .object = true } });
+                if (made) |g| _ = skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = at.curve, .b = g } } } });
+                roles = .{ .none, .on, .none };
+                sk_given[0] = .{};
+            } else tell("That point is on the tangent line: no circle touches there and passes through it. ");
+        } else {
+            tell("Start a tangent circle on a line, an arc or a circle. ");
         },
         .line => if (skDist(c[0], c[1]) > 1e-9) {
             made = skEdit(.{ .line = .{ .through = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
@@ -32282,7 +32344,7 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
             tell("Start a tangent arc on the end of a line or an arc. ");
         },
         .circle_3pt => if (circleThrough(c[0], c[1], c[2])) |centre| {
-            made = skEdit(.{ .circle = .{ .c = centre, .r = skDist(centre, c[0]), .construction = cons } });
+            made = skEdit(.{ .circle = .{ .c = centre, .r = skDist(centre, c[0]), .construction = cons, .object = true } });
             roles = .{ .on, .on, .on };
         } else {
             tell("The three points are in line: no circle passes through them. ");
@@ -32353,6 +32415,58 @@ fn skTangentFrom(given: SkClickGiven) ?struct { end: skl.PointRef, p: geom.Point
         },
         else => return null,
     }
+}
+
+/// Where a tangent circle touches (its first click, at `p`, on a curve
+/// or on a point of one): the curve, the nearest point on it, and its
+/// normal there (unit, either way).
+fn skTangentAt(given: SkClickGiven, p: geom.Point) ?struct { curve: skl.GeomId, p: geom.Point, n: geom.Point } {
+    const it = skItem() orelse return null;
+    const on = given.on orelse return null;
+    const g: skl.GeomId = switch (on) {
+        .point => |q| q.geom,
+        .curve => |cv| cv,
+        else => return null,
+    };
+    const s = it.sketch;
+    if (g >= s.geometry.items.len) return null;
+    const unit = struct {
+        fn f(x: f64, y: f64) ?geom.Point {
+            const l = std.math.hypot(x, y);
+            return if (l > 1e-12) .{ .x = x / l, .y = y / l } else null;
+        }
+    }.f;
+    // Straight: the foot of `p` on it, the normal its own.
+    const Straight = struct { o: geom.Point, d: geom.Point };
+    const straight: ?Straight = switch (s.geometry.items[g].kind) {
+        .segment => |sg| blk: {
+            const a = s.val(sg.a);
+            const b = s.val(sg.b);
+            break :blk .{ .o = a, .d = unit(b.x - a.x, b.y - a.y) orelse return null };
+        },
+        .ray => |r| blk: {
+            const t = s.vars.items[r.angle];
+            break :blk .{ .o = s.val(r.o), .d = .{ .x = @cos(t), .y = @sin(t) } };
+        },
+        .line => |l| blk: {
+            const th = s.vars.items[l.theta];
+            const rho = s.vars.items[l.rho];
+            break :blk .{ .o = .{ .x = rho * @cos(th), .y = rho * @sin(th) }, .d = .{ .x = -@sin(th), .y = @cos(th) } };
+        },
+        else => null,
+    };
+    if (straight) |st| {
+        const k = (p.x - st.o.x) * st.d.x + (p.y - st.o.y) * st.d.y;
+        return .{ .curve = g, .p = .{ .x = st.o.x + k * st.d.x, .y = st.o.y + k * st.d.y }, .n = .{ .x = -st.d.y, .y = st.d.x } };
+    }
+    // Round: the point of it towards `p`, the normal through its centre.
+    const cc: geom.Point, const r: f64 = switch (s.geometry.items[g].kind) {
+        .circle => |ci| .{ s.val(ci.c), s.vars.items[ci.r] },
+        .arc => |ar| .{ s.val(ar.c), skDist(s.val(ar.c), s.val(ar.a)) },
+        else => return null,
+    };
+    const n = unit(p.x - cc.x, p.y - cc.y) orelse return null;
+    return .{ .curve = g, .p = .{ .x = cc.x + n.x * r, .y = cc.y + n.y * r }, .n = n };
 }
 
 /// The polar grid tool's sweep: how far the pointer has turned about the
@@ -34293,6 +34407,23 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
                     if (r > 1e-9 and sweep > 1e-9) skPreview(area, it, geom.arc(ta.c, r, a0, sweep, &buf4));
                 } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
             },
+            // A circle on a diameter: through both ends.
+            .circle_2pt => {
+                const c0 = sk_clicks[0];
+                const r = skDist(c0, p) / 2;
+                var buf4: [4]geom.Segment = undefined;
+                if (r > 1e-9) skPreview(area, it, geom.arc(.{ .x = (c0.x + p.x) / 2, .y = (c0.y + p.y) / 2 }, r, 0, 2 * std.math.pi, &buf4));
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
+            },
+            // A tangent circle: touching where the first click was,
+            // through the pointer.
+            .circle_tangent => if (skTangentAt(sk_given[0], sk_clicks[0])) |at| {
+                if (skl.library.tangentCircle(at.p, at.n, p)) |tc| {
+                    var buf4: [4]geom.Segment = undefined;
+                    skPreview(area, it, geom.arc(tc.c, tc.r, 0, 2 * std.math.pi, &buf4));
+                }
+                skDot(skPx(area, it, at.p), 3 * px, colors.select);
+            },
             // A round-rect: the whole outline as it would be placed.
             .round_rect_centre, .round_rect_corners => {
                 const b = skl.library.roundRectBox(if (sk_tool == .round_rect_centre) .centre else .corners, sk_clicks[0], p);
@@ -34755,6 +34886,16 @@ fn skToolOverlay(g: SkGeo, key: dvui.Rect.Physical) void {
     if (sk_tool == .arc_tangent) {
         const steps = [_][]const u8{ "click the end of a line or an arc", "click where it ends" };
         dvui.label(@src(), "Tangent arc, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
+        return;
+    }
+    if (sk_tool == .circle_tangent) {
+        const steps = [_][]const u8{ "click a line, an arc or a circle where it touches", "click a point it passes through" };
+        dvui.label(@src(), "Tangent circle, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
+        return;
+    }
+    if (sk_tool == .circle_2pt) {
+        const steps = [_][]const u8{ "click one end of its diameter", "click the other end" };
+        dvui.label(@src(), "Circle on a diameter, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
         return;
     }
     if (g == .round_rect) {

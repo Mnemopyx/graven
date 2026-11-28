@@ -1001,7 +1001,16 @@ The owner: parameterized arcs (centre, start angle, end angle, radius; three poi
 - **Tools** (key 4, M for the next): Centre (centre, start, end), 3 points (end, end, a point on it), and **Tangent**: from the end of a line or an arc (the end under the pointer), leaving it the way it runs, to a second click; joined there (coincident) and tangent (its radius `normal` to a line, `tangent` to an arc). `library.tangentArc` makes its geometry; the preview is drawn while placing.
 - **Constraints the user adds go outside library objects** (`Groups.userHome`): an object holds only its contract, so a user's dimension on a round-rect or an arc is not sealed into it and survives Explode as itself.
 - `GRAVEN_SAMPLE=arcs`: a centre arc (its end applied to 200°, chosen), a 3-point arc, a line with a tangent arc.
-- Not yet: circles as objects (a circle's `r` and centre); elliptical, hyperbolic and parabolic arcs; arc slots; a tangent arc that starts at a point on a curve (only ends now).
+- Not yet: elliptical, hyperbolic and parabolic arcs; arc slots; a tangent arc that starts at a point on a curve (only ends now).
+
+### Circles as library objects (2026-11-28, built)
+
+The owner: circles as objects; centre and radius; two points a diameter apart; tangent, then a point.
+
+- **Circle object** (`library.addCircle`): type `circle`, one parameter `r` (radius); its centre is a point, placed and constrained as any other. Every circle the tools draw is one.
+- **Tools** (key 5, M for the next): Centre (centre, a point on it), **Diameter** (two points, the ends of a diameter; both held on it), 3 points, **Tangent** (a line, ray, arc or circle where it touches, then a point it passes through; `library.tangentCircle`; held by a `tangent` constraint, its side and inside or outside set from where it is drawn). The tangent tools' first click takes the curve under the pointer, locked or not, and is refused when there is none.
+- Icons by the click-point rule: `tool-circle-2pt`, `tool-circle-tangent`, and `tool-arc-tangent` (it had none); geometry a tool starts from drawn thin and solid (`existing` in `scripts/icons.py`).
+- `GRAVEN_SAMPLE=circles`: about a centre (r applied to 12, chosen), on a diameter, tangent to a line, tangent to a circle.
 
 ## Icon hinting at 24, 32 and 48 px (2026-11-28, built)
 

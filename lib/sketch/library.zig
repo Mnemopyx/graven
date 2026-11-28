@@ -335,6 +335,32 @@ pub fn tangentArc(p: Point, t: Point, q: Point) ?struct { c: Point, a: Point, b:
     return if (rho > 0) .{ .c = c, .a = p, .b = q, .from_p = true } else .{ .c = c, .a = q, .b = p, .from_p = false };
 }
 
+pub const circle_type = "circle";
+
+/// A circle about `c` of radius `r` as a library object: the circle
+/// itself, no contract; its parameter `r` (its radius). Its centre is a
+/// point, placed and constrained as any other (the owner, 2026-11-28).
+pub fn addCircle(s: *Sketch, a: Allocator, c: Point, r: f64, construction: bool) Error!GeomId {
+    const g = try s.addCircle(a, c, r, construction);
+    const id = try s.makeGroup(a, &.{g}, &.{}, .library, true);
+    try s.groups.setTypeName(a, id, circle_type);
+    _ = try s.groups.addParam(a, id, "r", .length, .mm, .{ .kind = .{ .radius = .{ .g = g, .value = 0 } } });
+    return g;
+}
+
+/// The circle through `p` and `q` that is tangent at `p` to a curve whose
+/// normal there is `n` (a unit vector, either way): its centre and radius.
+/// Null when `q` is on the tangent line (the circle would be infinite) or
+/// is `p`.
+pub fn tangentCircle(p: Point, n: Point, q: Point) ?struct { c: Point, r: f64 } {
+    const dx = q.x - p.x;
+    const dy = q.y - p.y;
+    const along = n.x * dx + n.y * dy;
+    if (@abs(along) < 1e-9 * @max(1, @sqrt(dx * dx + dy * dy))) return null;
+    const rho = (dx * dx + dy * dy) / (2 * along);
+    return .{ .c = .{ .x = p.x + n.x * rho, .y = p.y + n.y * rho }, .r = @abs(rho) };
+}
+
 // Tests -------------------------------------------------------------------------
 
 const testing = std.testing;
@@ -506,4 +532,35 @@ test "a tangent arc leaves a line's end along it, turning either way" {
     try testing.expect(!right.from_p);
     try testing.expectApproxEqAbs(-10, right.c.y, 1e-9);
     try testing.expect(tangentArc(.{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 5, .y = 0 }) == null);
+}
+
+test "a circle as a library object: its radius applied, its centre left free" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var s = try Sketch.init(gpa);
+    defer s.deinit(gpa);
+    const g = try addCircle(&s, gpa, .{ .x = 3, .y = 4 }, 5, false);
+    _ = try s.solve(gpa);
+    const id = s.geometry.items[g].group;
+    try testing.expectEqualStrings(circle_type, (try object(&s, id)).type_name);
+    const r = try param(&s, id, "r");
+    try testing.expectApproxEqAbs(5, try value(&s, id, r), 1e-9);
+    try apply(&s, gpa, gpa, id, r, 8);
+    try testing.expectApproxEqAbs(8, try value(&s, id, r), 1e-6);
+    const an = try s.analyse(gpa, arena.allocator());
+    try testing.expectEqual(@as(usize, 3), an.dof);
+    try explode(&s, gpa, id);
+    try testing.expectEqual(group.none, s.geometry.items[g].group);
+}
+
+test "a circle tangent at a point and through another" {
+    const c = tangentCircle(.{ .x = 0, .y = 0 }, .{ .x = 0, .y = 1 }, .{ .x = 10, .y = 10 }).?;
+    try testing.expectApproxEqAbs(0, c.c.x, 1e-9);
+    try testing.expectApproxEqAbs(10, c.c.y, 1e-9);
+    try testing.expectApproxEqAbs(10, c.r, 1e-9);
+    // The normal the other way: the same circle.
+    const d = tangentCircle(.{ .x = 0, .y = 0 }, .{ .x = 0, .y = -1 }, .{ .x = 10, .y = 10 }).?;
+    try testing.expectApproxEqAbs(10, d.c.y, 1e-9);
+    try testing.expect(tangentCircle(.{ .x = 0, .y = 0 }, .{ .x = 0, .y = 1 }, .{ .x = 5, .y = 0 }) == null);
 }

@@ -1510,7 +1510,9 @@ pub const SketchView = struct {
 pub const SketchEdit = union(enum) {
     point: struct { at: geom.Point, construction: bool = false },
     segment: struct { a: geom.Point, b: geom.Point, construction: bool = false },
-    circle: struct { c: geom.Point, r: f64, construction: bool = false },
+    /// As a library object (`sketch_.library.addCircle`: its radius its
+    /// parameter) when `object`.
+    circle: struct { c: geom.Point, r: f64, construction: bool = false, object: bool = false },
     /// About `c`, counter-clockwise from `a` to `b`'s angle.
     /// As a library object (`sketch_.library.addArc`: its radius, start
     /// and end angles its parameters) when `object`.
@@ -6472,7 +6474,10 @@ pub const Model = struct {
         switch (edit) {
             .point => |e| out = try sk.addPoint(al, e.at, e.construction),
             .segment => |e| out = try sk.addSegment(al, e.a, e.b, e.construction),
-            .circle => |e| out = try sk.addCircle(al, e.c, e.r, e.construction),
+            .circle => |e| out = if (e.object)
+                sketch_.library.addCircle(sk, al, e.c, e.r, e.construction) catch |err| return libraryError(err)
+            else
+                try sk.addCircle(al, e.c, e.r, e.construction),
             .arc => |e| out = if (e.object)
                 sketch_.library.addArc(sk, al, e.c, e.a, e.b, e.construction) catch |err| return libraryError(err)
             else
