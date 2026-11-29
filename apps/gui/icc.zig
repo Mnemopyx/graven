@@ -310,6 +310,9 @@ pub const Transform = struct {
     lin: [256]f32,
     /// Linear sRGB to the screen's linear values.
     m: [3][3]f32,
+    /// XYZ under D50 (the profile connection space) to the screen's
+    /// linear values: for colours given in Lab, not passed through sRGB.
+    from_xyz: [3][3]f32,
     /// Per channel: the light (by its square root, `out_n` steps) to the
     /// value sent, 0 to 255.
     out: [3][out_n]u8,
@@ -321,6 +324,7 @@ pub const Transform = struct {
         for (&t.lin, 0..) |*e, i| e.* = @floatCast(srgbToLinear(@as(f64, @floatFromInt(i)) / 255));
         for (0..3) |i| for (0..3) |j| {
             t.m[i][j] = @floatCast(m[i][j]);
+            t.from_xyz[i][j] = @floatCast(inv[i][j]);
         };
         for (0..3) |ch| for (&t.out[ch], 0..) |*e, k| {
             const s = @as(f64, @floatFromInt(k)) / (out_n - 1);
@@ -344,7 +348,34 @@ pub const Transform = struct {
         }
         return out;
     }
+
+    /// The value to send for a colour given as XYZ under D50 (from Lab),
+    /// straight to the screen's primaries: not clipped to sRGB first, so a
+    /// wide-gamut screen shows what sRGB cannot. Clipped to the screen's
+    /// own gamut.
+    pub fn applyXyz(t: *const Transform, c: [3]f64) [3]u8 {
+        var out: [3]u8 = undefined;
+        for (0..3) |ch| {
+            const v: f32 = @floatCast(t.from_xyz[ch][0] * c[0] + t.from_xyz[ch][1] * c[1] + t.from_xyz[ch][2] * c[2]);
+            const s = @sqrt(std.math.clamp(v, 0, 1));
+            out[ch] = t.out[ch][@intFromFloat(@round(s * (out_n - 1)))];
+        }
+        return out;
+    }
 };
+
+/// XYZ under D50 to sRGB values (Bradford-adapted, as `srgb_to_d50`
+/// inverted), clipped: for a screen with no profile, taken to be sRGB.
+pub fn xyzToSrgb(c: [3]f64) [3]u8 {
+    const inv = invert(srgb_to_d50).?;
+    var out: [3]u8 = undefined;
+    for (0..3) |ch| {
+        const l = std.math.clamp(inv[ch][0] * c[0] + inv[ch][1] * c[1] + inv[ch][2] * c[2], 0, 1);
+        const g = if (l <= 0.0031308) 12.92 * l else 1.055 * std.math.pow(f64, l, 1.0 / 2.4) - 0.055;
+        out[ch] = @intFromFloat(@round(g * 255));
+    }
+    return out;
+}
 
 // Building profiles, for the tests (and for a profile made from a screen's
 // reported primaries, later).
@@ -473,6 +504,27 @@ test "a wide-gamut screen gets sRGB's red less saturated, its white unchanged" {
     try testing.expect(red[1] > 0);
     const w = t.apply(.{ 255, 255, 255 });
     for (w) |c| try testing.expect(c >= 253);
+}
+
+test "a colour given as XYZ reaches the screen as its sRGB value does, and past sRGB where the screen can" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const t = Transform.init(try parse(a, try build(a, "P3", p3_d50, 2.2, null)), .{}).?;
+    // sRGB red as XYZ: the same value as through sRGB.
+    const red_xyz = [3]f64{ srgb_to_d50[0][0], srgb_to_d50[1][0], srgb_to_d50[2][0] };
+    const via_srgb = t.apply(.{ 255, 0, 0 });
+    const direct = t.applyXyz(red_xyz);
+    for (0..3) |ch| try testing.expectApproxEqAbs(@as(f64, @floatFromInt(via_srgb[ch])), @as(f64, @floatFromInt(direct[ch])), 1);
+    // P3's own red, outside sRGB: full red on the P3 screen; clipped
+    // through sRGB it would not be.
+    const p3_red = [3]f64{ p3_d50[0][0], p3_d50[1][0], p3_d50[2][0] };
+    const r = t.applyXyz(p3_red);
+    // (Within the profile's s15.16 rounding, which the gamma curve
+    // lifts near black.)
+    try testing.expect(r[0] >= 254 and r[1] <= 4 and r[2] <= 4);
+    try testing.expect(r[1] < via_srgb[1] / 2);
+    try testing.expectEqual([3]u8{ 255, 0, 0 }, xyzToSrgb(red_xyz));
 }
 
 test "calibration curves are applied only when asked" {

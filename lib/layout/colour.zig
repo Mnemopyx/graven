@@ -142,8 +142,9 @@ pub fn sameName(a: []const u8, b: []const u8) bool {
     return na.len > 0 and std.mem.eql(u8, na, normalName(b, &bb));
 }
 
-fn labToSrgb(l: Lab) art.Color {
-    // Lab → XYZ under D50 (CSS Color 4's white: 0.3457/0.3585).
+/// Lab to XYZ under D50 (CSS Color 4's white: 0.3457/0.3585): what a
+/// screen's ICC profile takes.
+pub fn labToXyz(l: Lab) [3]f64 {
     const wd50 = [3]f64{ 0.3457 / 0.3585, 1.0, (1.0 - 0.3457 - 0.3585) / 0.3585 };
     const k: f64 = 24389.0 / 27.0;
     const e: f64 = 216.0 / 24389.0;
@@ -155,6 +156,11 @@ fn labToSrgb(l: Lab) art.Color {
         wd50[1] * (if (l.l > k * e) fy * fy * fy else l.l / k),
         wd50[2] * (if (fz * fz * fz > e) fz * fz * fz else (116 * fz - 16) / k),
     };
+    return xyz50;
+}
+
+fn labToSrgb(l: Lab) art.Color {
+    const xyz50 = labToXyz(l);
     // Bradford D50 → D65, then XYZ → linear sRGB (CSS Color 4's matrices).
     const d50_to_d65 = [3][3]f64{
         .{ 0.955473421488075, -0.02309845494876471, 0.06325924320057072 },

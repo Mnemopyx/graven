@@ -9624,8 +9624,7 @@ fn sheetView(v: u8) void {
                     defer hb.deinit();
                     const sw = cell_font.lineHeight();
                     if (layout.colour.parse(text)) |cv| {
-                        const s = cv.toSrgb();
-                        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = display.fix(dvui.Color{ .r = s.r, .g = s.g, .b = s.b }) }, .border = .all(1), .color_border = .{ .color = colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
+                        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = screenColour(cv) }, .border = .all(1), .color_border = .{ .color = colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
                     }
                     dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else colors.overflow } });
                 } else dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok) ink else colors.overflow } });
@@ -24846,6 +24845,8 @@ fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.mode
     defer row.deinit();
     prop_plain = true;
     propName(name);
+    const dc_early: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i] else null;
+    const shown: dvui.Color = if (dc_early) |c| screenColour(c.value) else display.fix(dvui.Color{ .r = colour.r, .g = colour.g, .b = colour.b });
     // The swatch: a click opens the colours to choose from.
     {
         const tag = uniqueTag("colour.choose");
@@ -24854,7 +24855,7 @@ fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.mode
         bw.init(@src(), .{}, .{ .id_extra = n, .tag = tag, .gravity_y = 0.5, .margin = .{ .w = 6 }, .padding = .all(2), .border = .all(1) });
         bw.processEvents();
         bw.drawBackground();
-        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 18, .h = 14 }, .background = true, .color_fill = .{ .color = display.fix(dvui.Color{ .r = colour.r, .g = colour.g, .b = colour.b }) }, .id_extra = n }).deinit();
+        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 18, .h = 14 }, .background = true, .color_fill = .{ .color = shown }, .id_extra = n }).deinit();
         if (colour_pop_for == n) colour_pop_from = bw.data().rectScale().r.toNatural();
         if (bw.clicked()) pushButtonEvent(tag, @intCast(n));
         bw.deinit();
@@ -24924,9 +24925,20 @@ fn colourNameMatches(name: []const u8, filter: []const u8) bool {
     return std.mem.indexOf(u8, layout.colour.normalName(name, &nb), f) != null;
 }
 
+/// A colour as the screen shows it, in its own space: sRGB through the
+/// screen's profile; Lab (blueprint "Named colours", stage 4) from XYZ
+/// straight to the screen's primaries, so a wide-gamut screen shows what
+/// sRGB cannot. Not lit by the canvas theme: swatches in the interface.
+fn screenColour(v: layout.colour.Value) dvui.Color {
+    return switch (v) {
+        .srgb => |c| display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }),
+        .lab => |l| display.fixXyz(dvui.Color, layout.colour.labToXyz(l)),
+    };
+}
+
 /// One choice in the colour pop-up: its swatch and name; true when
 /// clicked.
-fn colourChoice(name: []const u8, c: layout.art.Color, k: usize) bool {
+fn colourChoice(name: []const u8, v: layout.colour.Value, k: usize) bool {
     const tag = listTag("colour.choices", name);
     recordDrawn(tag, @intCast(k));
     var bw: dvui.ButtonWidget = undefined;
@@ -24936,7 +24948,7 @@ fn colourChoice(name: []const u8, c: layout.art.Color, k: usize) bool {
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer row.deinit();
-        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 22, .h = 14 }, .gravity_y = 0.5, .background = true, .border = .all(1), .color_border = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.3) }, .color_fill = .{ .color = display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }) }, .margin = .{ .w = 8 } }).deinit();
+        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 22, .h = 14 }, .gravity_y = 0.5, .background = true, .border = .all(1), .color_border = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.3) }, .color_fill = .{ .color = screenColour(v) }, .margin = .{ .w = 8 } }).deinit();
         dvui.labelNoFmt(@src(), name, .{}, .{ .gravity_y = 0.5, .padding = .all(0) });
     }
     const clicked = bw.clicked();
@@ -24983,7 +24995,7 @@ fn colourPopup() void {
         if (!any) colourHeading("This document", 9000);
         any = true;
         if (first == null) first = c.name;
-        if (colourChoice(c.name, c.value.toSrgb(), k)) chosen = c.name;
+        if (colourChoice(c.name, c.value, k)) chosen = c.name;
         k += 1;
     }
     // The catalogues: the document's colour sheets, then the built-ins.
@@ -25002,7 +25014,7 @@ fn colourPopup() void {
             if (!headed) colourHeading(sh.name, 9100 + si);
             headed = true;
             if (first == null) first = row.key;
-            if (colourChoice(row.key, v.toSrgb(), k)) chosen = row.key;
+            if (colourChoice(row.key, v, k)) chosen = row.key;
             k += 1;
         }
     }
@@ -25019,7 +25031,7 @@ fn colourPopup() void {
             if (!headed) colourHeading(std.fmt.allocPrint(ar, "{s} (built in)", .{colour_catalogue_names[bi]}) catch colour_catalogue_names[bi], 9200 + bi);
             headed = true;
             if (first == null) first = r[0];
-            if (colourChoice(r[0], v.toSrgb(), k)) chosen = r[0];
+            if (colourChoice(r[0], v, k)) chosen = r[0];
             k += 1;
         }
     }
