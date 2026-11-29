@@ -4371,6 +4371,28 @@ pub const Model = struct {
         return art_.transformShapes(al, ink, t);
     }
 
+    /// A transformed figure placement's ink, in the panel frame: the
+    /// figure's geometry transformed first (fitted to the placement's
+    /// width as made, then its transform about its origin), its ink made
+    /// after, so strokes keep their weight (the owner, 2026-11-29). Null
+    /// when `x` is not a transformed figure placement.
+    pub fn figureInkMapped(m: *const Model, al: std.mem.Allocator, x: PanelArt) std.mem.Allocator.Error!?[]const art_.Shape {
+        if (x.figure == .none or x.xf.isIdentity()) return null;
+        const fi = m.figureIndex(x.figure) orelse return null;
+        const f = m.figures.items[fi];
+        const plain = try figure_.ink(al, f, figure_tolerance);
+        const b = figure_.inkBounds(plain);
+        const lb = x.localBox();
+        if (b.isEmpty() or !(b.width() > 0) or lb.isEmpty()) return null;
+        const k = lb.width() / b.width();
+        // Native to its own frame (as figureShapes makes it), and back.
+        const n = geom.Affine.translate(-b.x0, -b.y0).then(geom.Affine.scale(k));
+        const n_inv = n.inverse() orelse return null;
+        const pre = n.then(x.xf.about(x.holds.on(lb))).then(n_inv);
+        const ink = try figure_.ink(al, try figure_.mapped(al, f, pre), figure_tolerance);
+        return try art_.transformShapes(al, ink, n.then(geom.Affine.translate(x.at.x, x.at.y)));
+    }
+
     /// Places figure `figure` on panel `panel` as line art: its ink's
     /// bottom left at `at` (panel frame), `w` mm wide; what flows under it
     /// flows round its box at the placement margin. Its index among the

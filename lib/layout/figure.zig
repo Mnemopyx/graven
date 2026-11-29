@@ -226,6 +226,27 @@ fn distToLine(p: Point, a: Point, b: Point) f64 {
 }
 
 /// Its ink's bounds (what a placement's box boundary holds).
+/// Figure `f` with its paths' geometry mapped by `m`, before any ink is
+/// made from them: a transform is the geometry's, and ink (strokes, their
+/// widths, dashes and caps) is applied after it (the owner, 2026-11-29),
+/// so line weights stay true however it is skewed or scaled.
+pub fn mapped(a: Allocator, f: Figure, m: geom.Affine) Allocator.Error!Figure {
+    var out = f;
+    const paths = try a.alloc(Path, f.paths.len);
+    for (f.paths, paths) |p, *q| {
+        q.* = p;
+        const sps = try a.alloc(Subpath, p.subpaths.len);
+        for (p.subpaths, sps) |sp, *o| {
+            const segs = try a.alloc(Segment, sp.segments.len);
+            for (sp.segments, segs) |sg, *os| os.* = sg.transformed(m);
+            o.* = .{ .segments = segs, .closed = sp.closed };
+        }
+        q.subpaths = sps;
+    }
+    out.paths = paths;
+    return out;
+}
+
 pub fn inkBounds(shapes: []const art.Shape) Box {
     var b: Box = .empty;
     for (shapes) |s| b = b.join(s.outline.bounds());

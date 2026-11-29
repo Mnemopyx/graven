@@ -1455,7 +1455,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     var placed_art: std.ArrayList(PlacedArt) = .empty;
     var placed_rules: std.ArrayList(PlacedRule) = .empty;
     for (m.artIn(parent), 0..) |pa, ai| {
-        try placed_art.append(a, .{ .index = ai, .box = pa.box(), .shapes = try art.transformShapes(a, pa.shapes, pa.matrix()), .cutout = pa.cutout });
+        try placed_art.append(a, .{ .index = ai, .box = pa.box(), .shapes = (try m.figureInkMapped(a, pa)) orelse try art.transformShapes(a, pa.shapes, pa.matrix()), .cutout = pa.cutout });
         bounds = bounds.join(pa.box());
         if (pa.wrap == .none) continue;
         const k = try KeepOut.of(a, pa);
