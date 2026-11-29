@@ -532,6 +532,7 @@ pub const all = [_]Element{
     .{ .id = "grid.stamp.*.offset-up", .kind = .field, .label = "Offset up, mm" },
     .{ .id = "grid.stamp.*.prototype", .kind = .choice, .label = "Prototype" },
     .{ .id = "grid.stamp.*.remove-stamp", .kind = .button, .label = "Remove stamp" },
+    .{ .id = "grid.stamp.*.turn-with-the-grid", .kind = .toggle, .label = "Turn with the grid" },
     .{ .id = "grid.stamp.*.width", .kind = .field, .label = "Width, mm" },
     .{ .id = "grid.stretch-across", .kind = .field, .label = "Stretch across" },
     .{ .id = "grid.stretch-down", .kind = .field, .label = "Stretch down" },

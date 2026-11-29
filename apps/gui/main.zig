@@ -10362,7 +10362,7 @@ fn artProperties(pi: usize, index: usize) !void {
     const b = pa.box();
     propText("Box", "({d:.1}, {d:.1}) to ({d:.1}, {d:.1}) mm", .{ b.x0, b.y0, b.x1, b.y1 }, 2);
     propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 3);
-    if (transformProps(pa.xf, 30)) |xf| actM(mergeKey(.{ "artTransform", pa.id }), .setArtTransform, .{ pi, index, xf }) catch {
+    if (transformProps(pa.xf, 30, 0)) |xf| actM(mergeKey(.{ "artTransform", pa.id }), .setArtTransform, .{ pi, index, xf }) catch {
         tell("That transform would flatten it. ");
     };
     var wrap = pa.wrap;
@@ -10502,7 +10502,7 @@ fn xfDragTo(at: geom.Point, shift: bool) void {
 /// about its object origin, the same fields for every kind of object. Its
 /// geometry is kept as made; these numbers are all that change. Returns
 /// the transform when a field changes it.
-fn transformProps(xf: geom.Transform, n: usize) ?geom.Transform {
+fn transformProps(xf: geom.Transform, n: usize, which: i32) ?geom.Transform {
     const saved_group = pushGroup("transform");
     defer popGroup(saved_group);
     var out = xf;
@@ -10530,7 +10530,7 @@ fn transformProps(xf: geom.Transform, n: usize) ?geom.Transform {
         out.scale_y = v;
         changed = true;
     };
-    if (!xf.isIdentity()) keyButton(@src(), "reset", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = n + 5 });
+    if (!xf.isIdentity()) keyButton(@src(), "reset", which, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = n + 5 });
     return if (changed) out else null;
 }
 
@@ -11706,6 +11706,19 @@ fn gridProperties(pi: Parent, gi: usize) !void {
         }
         if (numberProp("Offset up, mm", st.offset.y, -1000, 1000, n + 7)) |v| {
             next.offset.y = v;
+            st_changed = true;
+        }
+        {
+            // Turned with the grid (a polar grid's column, a fill's
+            // pattern), then by its own transform about each point.
+            var on = st.turn;
+            if (tcheckbox(@src(), &on, "Turn with the grid", .{ .id_extra = n + 11 })) {
+                next.turn = on;
+                st_changed = true;
+            }
+        }
+        if (transformProps(st.xf, n + 12, @intCast(si))) |xf| {
+            next.xf = xf;
             st_changed = true;
         }
         if (st_changed) actM(mergeKey(.{ "stamp", pi, gi, si }), .setStamp, .{ pi, gi, si, next }) catch {
@@ -21149,13 +21162,22 @@ const button_handlers = [_]ButtonHandler{
         }
     }.f),
     handler("transform.reset", struct {
-        fn f(_: i32) void {
+        fn f(arg: i32) void {
             if (skItem()) |it| {
                 if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_transform = .{ .object = obj, .xf = .identity } });
                 return;
             }
             switch (state.context) {
                 .art => |l| act(.setArtTransform, .{ l.panel, l.index, geom.Transform.identity }) catch {},
+                // A stamp's (its index the argument).
+                .grid => |g| {
+                    const stamps = state.model.gridsIn(g.parent)[g.index].stamps.items;
+                    const si: usize = @intCast(@max(0, arg));
+                    if (si >= stamps.len) return;
+                    var next = stamps[si];
+                    next.xf = .identity;
+                    act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
+                },
                 else => {},
             }
         }
@@ -22493,7 +22515,7 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
     propText(asElement("object.kind"), "{s}", .{kind_name}, 9700);
     // Its transform, the same fields as every object's: over its geometry
     // as it is, its own constraints acting before it.
-    if (transformProps(g.xf, 9740)) |xf| {
+    if (transformProps(g.xf, 9740, 0)) |xf| {
         if (skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
     }
     if (g.kind == .library) return libraryProperties(it, obj);
@@ -33005,6 +33027,14 @@ fn loadGridFillSample() void {
     // GRAVEN_FILL_MARGIN=mm: the fill's margin changed after (corners
     // left outside: their instances flagged).
     if (platform.env("GRAVEN_FILL_MARGIN")) |v| Set.f(index, obj, "margin", std.fmt.parseFloat(f64, v) catch 2);
+    // GRAVEN_FILL_ANGLE=degrees: the pattern turned after; the cells turn
+    // with it (GRAVEN_STAMP_TURN=0: they keep upright).
+    if (platform.env("GRAVEN_FILL_ANGLE")) |v| Set.f(index, obj, "angle", std.math.degreesToRadians(std.fmt.parseFloat(f64, v) catch 0));
+    if (platform.env("GRAVEN_STAMP_TURN")) |v| if (std.mem.eql(u8, v, "0")) {
+        var st = state.model.gridsIn(.{ .panel = pi })[gi].stamps.items[0];
+        st.turn = false;
+        _ = act(.setStamp, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0), st }) catch {};
+    };
     // GRAVEN_SKETCH_EDIT=1: its sketch being edited, in its own space (the
     // triangles' corners shown as points).
     if (platform.env("GRAVEN_SKETCH_EDIT") != null) sample_edit_home = act(.homeSpace, .{index}) catch null;

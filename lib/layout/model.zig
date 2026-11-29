@@ -1957,6 +1957,12 @@ pub const Stamp = struct {
     /// stamp's prototype.
     sketch: ObjectId = .none,
     params: []const TileParam = &.{},
+    /// Its own transform (the owner, 2026-11-29): rotate, skew, scale about
+    /// each instance's grid point, its shape kept as made.
+    xf: geom.Transform = .{},
+    /// Whether its instances turn with their grid: a polar grid's column,
+    /// a grid fill's pattern (`Model.gridTurn`), before its own transform.
+    turn: bool = true,
 };
 
 /// A tile made from a stamp and bound to a grid point: it sits where the
@@ -5086,6 +5092,32 @@ pub const Model = struct {
             break :blk .{ .x = p.x + st.offset.x, .y = p.y + st.offset.y };
         };
         return .{ .x0 = c.x - w / 2, .x1 = c.x + w / 2, .y0 = c.y - h / 2, .y1 = c.y + h / 2 };
+    }
+
+    /// How far grid `gi` turns at point (`col`, `row`), radians
+    /// anticlockwise: a polar grid's column from its first, a grid fill's
+    /// pattern; nothing for a Cartesian grid.
+    pub fn gridTurn(m: *const Model, parent: Parent, gi: usize, col: f64) f64 {
+        if (m.fillFrame(parent, gi)) |ff| return ff.sk.vars.items[ff.t.angle];
+        const sh = m.gridShape(parent, gi);
+        if (sh.polar != null) return -std.math.degreesToRadians(col * sh.stepX());
+        return 0;
+    }
+
+    /// Instance `ii` of grid `gi`'s shape to where it is drawn: its
+    /// stamp's transform, then the turn its grid gives it, about its grid
+    /// point (its box's centre less the stamp's offset). Null when it has
+    /// none.
+    pub fn instanceMatrix(m: *const Model, parent: Parent, gi: usize, ii: usize) ?geom.Affine {
+        const g = m.gridsIn(parent)[gi];
+        const inst = g.instances.items[ii];
+        const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp) orelse return null];
+        var xf = st.xf;
+        if (st.turn and inst.loose == null) xf.rotate += m.gridTurn(parent, gi, @as(f64, @floatFromInt(inst.col)) + @as(f64, @floatFromInt(inst.cols - 1)) / 2);
+        if (xf.isIdentity()) return null;
+        const box = m.instanceBox(parent, gi, ii) orelse return null;
+        const c: geom.Point = .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 };
+        return xf.about(.{ .x = c.x - st.offset.x, .y = c.y - st.offset.y });
     }
 
     /// The grid and instance tile `id` is bound to, if any.

@@ -1521,10 +1521,14 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 break :blk one;
             },
         };
-        const kept = if (fill_clip) |fc| try clipShapes(a, shapes, fc) else shapes;
+        // Turned with its grid and by its stamp's own transform, from the
+        // shape as made.
+        const xm = m.instanceMatrix(parent, gi, ii);
+        const turned = if (xm) |mx| try art.transformShapes(a, shapes, mx) else shapes;
+        const kept = if (fill_clip) |fc| try clipShapes(a, turned, fc) else turned;
         if (fill_clip != null and kept.len == 0 and shapes.len > 0) continue;
         try tiles.append(a, .{ .id = inst.tile, .region = 0, .row = 0, .pitch_box = box, .body = body, .face = proto.face_inset.inset(body), .shapes = kept, .grid = st.role });
-        if (st.role != .legend) bounds = bounds.join(box);
+        if (st.role != .legend) bounds = bounds.join(if (xm) |mx| mappedBox(box, mx) else box);
     }
     }
     // Holes that overlap: the panel is cut by their union, seldom what was
@@ -3128,4 +3132,11 @@ test "text on a sketch's panel flows round the sketch's ink" {
     try testing.expect(n > 0);
     try testing.expectEqual(@as(usize, 2), s.body.?.contours.len);
     try testing.expectApproxEqAbs(@as(f64, 53.5), s.body.?.contours[1].bounds().x0, 0.01);
+}
+
+/// Box `b` mapped by `m`: the bounds of its corners.
+fn mappedBox(b: geom.Box, m: geom.Affine) geom.Box {
+    var out: geom.Box = .empty;
+    for ([_]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } }) |p| out = out.addPoint(m.apply(p));
+    return out;
 }
