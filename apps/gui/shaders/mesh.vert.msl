@@ -1,0 +1,43 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct View
+{
+    float4x4 clip;
+    float4 light;
+    float4 shade;
+};
+
+struct main0_out
+{
+    float4 v_colour [[user(locn0)]];
+    float4 gl_Position [[position]];
+};
+
+struct main0_in
+{
+    float3 a_pos [[attribute(0)]];
+    float3 a_normal [[attribute(1)]];
+    float4 a_colour [[attribute(2)]];
+};
+
+vertex main0_out main0(main0_in in [[stage_in]], constant View& _19 [[buffer(0)]])
+{
+    main0_out out = {};
+    out.gl_Position = _19.clip * float4(in.a_pos, 1.0);
+    float _45;
+    if (_19.shade.x > 0.5)
+    {
+        _45 = 0.449999988079071044921875 + (0.550000011920928955078125 * fast::max(0.0, dot(fast::normalize(in.a_normal), _19.light.xyz)));
+    }
+    else
+    {
+        _45 = 1.0;
+    }
+    float k = _45;
+    out.v_colour = float4(in.a_colour.xyz * k, in.a_colour.w);
+    return out;
+}
+

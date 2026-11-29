@@ -1,0 +1,55 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct View
+{
+    float4x4 clip;
+    float4 view;
+};
+
+struct main0_out
+{
+    float4 v_colour [[user(locn0)]];
+    float4 gl_Position [[position]];
+};
+
+struct main0_in
+{
+    float3 a_p0 [[attribute(0)]];
+    float3 a_p1 [[attribute(1)]];
+    float2 a_corner [[attribute(2)]];
+    float4 a_colour [[attribute(3)]];
+};
+
+vertex main0_out main0(main0_in in [[stage_in]], constant View& _13 [[buffer(0)]])
+{
+    main0_out out = {};
+    float4 c0 = _13.clip * float4(in.a_p0, 1.0);
+    float4 c1 = _13.clip * float4(in.a_p1, 1.0);
+    float2 px = _13.view.xy * 0.5;
+    float2 d = (c1.xy - c0.xy) * px;
+    float len = length(d);
+    float2 _66;
+    if (len > 9.9999999747524270787835121154785e-07)
+    {
+        _66 = d / float2(len);
+    }
+    else
+    {
+        _66 = float2(1.0, 0.0);
+    }
+    float2 dir = _66;
+    float2 n = float2(-dir.y, dir.x);
+    float4 p = mix(c0, c1, float4(in.a_corner.x));
+    float4 _116 = p;
+    float2 _118 = _116.xy + ((((n * in.a_corner.y) + (dir * ((in.a_corner.x * 2.0) - 1.0))) * _13.view.z) / px);
+    p.x = _118.x;
+    p.y = _118.y;
+    p.z -= _13.view.w;
+    out.gl_Position = p;
+    out.v_colour = in.a_colour;
+    return out;
+}
+

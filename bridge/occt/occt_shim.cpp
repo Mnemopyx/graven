@@ -4,6 +4,12 @@
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <Poly_Triangulation.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
+#include <BRepLib.hxx>
+#include <NCollection_Map.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopExp.hxx>
 #include <TopLoc_Location.hxx>
 #include <cstdlib>
 #include <BRepAlgoAPI_Common.hxx>
@@ -416,11 +422,20 @@ extern "C" int os_solid_mesh(const os_solid *s, double deflection, double angle,
     out->idx = nullptr;
     out->n_verts = 0;
     out->n_tris = 0;
+    out->edges = nullptr;
+    out->n_edges = 0;
     return guarded([&]() -> int {
         silence_occt();
         TopoDS_Shape shape = s->shape;
         BRepMesh_IncrementalMesh mesher(shape, deflection, Standard_False, angle, Standard_True);
         if (!mesher.IsDone()) return fail("meshing failed");
+        // Edges where faces meet tangentially (a curve's facets) marked
+        // as smooth, so only creases are drawn as lines.
+        BRepLib::EncodeRegularity(shape, 0.3490658503988659 /* 20 degrees */);
+        TopTools_IndexedDataMapOfShapeListOfShape edge_faces;
+        TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces);
+        NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> edges_done;
+        std::vector<unsigned> edges;
         std::vector<float> xyz;
         std::vector<unsigned> idx;
         for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
@@ -445,7 +460,33 @@ extern "C" int os_solid_mesh(const os_solid *s, double deflection, double angle,
                 idx.push_back(base + (unsigned)(b - 1));
                 idx.push_back(base + (unsigned)(c - 1));
             }
+            for (TopExp_Explorer ee(face, TopAbs_EDGE); ee.More(); ee.Next()) {
+                const TopoDS_Edge &edge = TopoDS::Edge(ee.Current());
+                if (BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, face)) continue;
+                const int k = edge_faces.FindIndex(edge);
+                if (k > 0) {
+                    const TopTools_ListOfShape &fs = edge_faces.FindFromIndex(k);
+                    if (fs.Extent() == 2) {
+                        const TopoDS_Face &f1 = TopoDS::Face(fs.First());
+                        const TopoDS_Face &f2 = TopoDS::Face(fs.Last());
+                        if (BRep_Tool::HasContinuity(edge, f1, f2) && BRep_Tool::Continuity(edge, f1, f2) != GeomAbs_C0) continue;
+                    }
+                }
+                if (!edges_done.Add(edge)) continue;
+                TopLoc_Location eloc;
+                Handle(Poly_PolygonOnTriangulation) pol = BRep_Tool::PolygonOnTriangulation(edge, tri, eloc);
+                if (pol.IsNull()) continue;
+                const auto &nodes = pol->Nodes();
+                for (int i = nodes.Lower(); i < nodes.Upper(); ++i) {
+                    edges.push_back(base + (unsigned)(nodes(i) - 1));
+                    edges.push_back(base + (unsigned)(nodes(i + 1) - 1));
+                }
+            }
         }
+        out->n_edges = edges.size() / 2;
+        out->edges = (unsigned *)std::malloc(sizeof(unsigned) * (edges.empty() ? 1 : edges.size()));
+        if (!out->edges) return fail("out of memory");
+        std::copy(edges.begin(), edges.end(), out->edges);
         out->n_verts = xyz.size() / 3;
         out->n_tris = idx.size() / 3;
         out->xyz = (float *)std::malloc(sizeof(float) * (xyz.empty() ? 1 : xyz.size()));
@@ -467,6 +508,8 @@ extern "C" void os_mesh_free(os_mesh *m) {
     if (!m) return;
     std::free(m->xyz);
     std::free(m->idx);
+    std::free(m->edges);
     m->xyz = nullptr;
     m->idx = nullptr;
+    m->edges = nullptr;
 }

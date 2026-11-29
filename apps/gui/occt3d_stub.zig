@@ -14,6 +14,9 @@ pub const Mesh = struct {
     pos: []const [3]f32 = &.{},
     tris: []const [3]u32 = &.{},
     colour: []const layout.model.FabColour = &.{},
+    /// Feature edges (creases between faces) as line segments, two
+    /// positions each, for drawing as lines.
+    edges: []const [2]u32 = &.{},
     /// Faces OCCT would not sweep (simplified too far: a stroke's sides
     /// crossing), left out.
     skipped: usize = 0,

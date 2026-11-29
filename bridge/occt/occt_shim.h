@@ -78,13 +78,18 @@ void os_solid_free(os_solid *s);
 /* A solid's surface as triangles, for drawing: OCCT's mesher
    (BRepMesh) within `deflection` (mm) and `angle` (radians) of the exact
    surface. Each face's triangles wound with its outward side
-   counter-clockwise. `xyz` holds 3 floats a vertex, `idx` 3 a triangle;
-   free with os_mesh_free. */
+   counter-clockwise. `xyz` holds 3 floats a vertex, `idx` 3 a triangle.
+   `edges` holds the solid's feature edges as line segments, 2 vertex
+   indices each (into `xyz`): every edge of the solid where its faces meet
+   at a crease (not tangent within 20 degrees), each once, seams left out.
+   Free with os_mesh_free. */
 typedef struct {
     float *xyz;
     size_t n_verts;
     unsigned *idx;
     size_t n_tris;
+    unsigned *edges;
+    size_t n_edges;
 } os_mesh;
 
 int os_solid_mesh(const os_solid *s, double deflection, double angle, os_mesh *out);

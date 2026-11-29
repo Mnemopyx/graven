@@ -1,0 +1,441 @@
+//! Drawing through the GPU (decided 2026-11-29, the owner: "select the
+//! driver at runtime based upon availability").
+//!
+//! Graven stays on DVUI's SDL3 backend, which draws through an SDL
+//! renderer. SDL picks the renderer's driver when the window is made; Graven
+//! asks for SDL's "gpu" driver first (SDL GPU: Vulkan, Direct3D 12 or Metal)
+//! and then every other driver this SDL has, in SDL's own order, so a
+//! machine without SDL GPU (a virtual machine, remote desktop, an old
+//! graphics chip) still gets a window, drawn through OpenGL, Direct3D 11 or
+//! in software. `SDL_RENDER_DRIVER` in the environment still wins (e.g.
+//! `SDL_RENDER_DRIVER=opengl` to try the fallback).
+//!
+//! On the gpu driver, the SDL GPU device behind the renderer is Graven's to
+//! use as well (`device`): the 3D manufacturing views draw there with their
+//! own depth buffer and shaders, into a texture the renderer shows.
+
+const std = @import("std");
+const dvui = @import("dvui");
+
+/// Before SDL makes the window: SDL's gpu driver first, then the rest.
+pub fn chooseDriver() void {
+    if (dvui.backend.kind != .sdl3) return;
+    const c = dvui.backend.c;
+    var buf: [256]u8 = undefined;
+    var len: usize = 0;
+    const first = "gpu";
+    @memcpy(buf[0..first.len], first);
+    len = first.len;
+    const n = c.SDL_GetNumRenderDrivers();
+    var i: c_int = 0;
+    while (i < n) : (i += 1) {
+        const np = c.SDL_GetRenderDriver(i);
+        if (np == null) continue;
+        const name = std.mem.span(np);
+        if (std.mem.eql(u8, name, first)) continue;
+        if (len + 1 + name.len + 1 > buf.len) break;
+        buf[len] = ',';
+        @memcpy(buf[len + 1 ..][0..name.len], name);
+        len += 1 + name.len;
+    }
+    buf[len] = 0;
+    _ = c.SDL_SetHint(c.SDL_HINT_RENDER_DRIVER, @ptrCast(&buf));
+}
+
+fn renderer() ?*dvui.backend.c.SDL_Renderer {
+    if (dvui.backend.kind != .sdl3) return null;
+    return dvui.currentWindow().backend.impl.renderer;
+}
+
+/// The SDL GPU device behind the window's renderer, when it draws through
+/// SDL GPU.
+pub fn device() ?*dvui.backend.c.SDL_GPUDevice {
+    const r = renderer() orelse return null;
+    return dvui.backend.c.SDL_GetGPURendererDevice(r);
+}
+
+/// What draws the window, for people: "SDL GPU (vulkan)", "opengl", ….
+pub fn describe(buf: []u8) []const u8 {
+    if (dvui.backend.kind != .sdl3) return "a test backend";
+    const c = dvui.backend.c;
+    const r = renderer() orelse return "unknown";
+    const np = c.SDL_GetRendererName(r);
+    if (np == null) return "unknown";
+    const name = std.mem.span(np);
+    if (device()) |d| {
+        const p = c.SDL_GetGPUDeviceDriver(d);
+        const drv: []const u8 = if (p != null) std.mem.span(p) else "?";
+        return std.fmt.bufPrint(buf, "SDL GPU ({s})", .{drv}) catch name;
+    }
+    return std.fmt.bufPrint(buf, "{s} (no SDL GPU here)", .{name}) catch name;
+}
+
+/// Said once at start, for the log.
+pub fn report() void {
+    var buf: [96]u8 = undefined;
+    std.log.info("drawing through {s}", .{describe(&buf)});
+}
+
+// ---------------------------------------------------------------------------
+// The 3D views' meshes on the GPU.
+//
+// On SDL's gpu driver, a 3D view's mesh is uploaded once (when it or the
+// display correction changes) and drawn each frame by Graven's own pipeline,
+// with a depth buffer and 4× multisampling, into a texture the SDL renderer
+// then shows in the view like any image. Occlusion is exact, whatever the
+// shapes. Elsewhere (no SDL GPU, or no shaders for its driver) `drawMesh`
+// answers false and the view draws on the CPU as before.
+
+const c3 = if (dvui.backend.kind == .sdl3) dvui.backend.c else struct {};
+
+/// A mesh vertex as the pipeline reads it: position (mm), the face's
+/// normal, colour (sRGB, display correction applied).
+pub const MeshVertex = extern struct {
+    pos: [3]f32,
+    normal: [3]f32,
+    colour: [4]u8,
+};
+
+/// A feature edge's vertex: the segment's two ends (mm), which corner of
+/// its quad this is (end 0 or 1, side -1 or 1), and its colour.
+pub const EdgeVertex = extern struct {
+    p0: [3]f32,
+    p1: [3]f32,
+    corner: [2]f32,
+    colour: [4]u8,
+};
+
+const Code = struct { spv: []const u8, msl: []const u8 };
+const mesh_vert: Code = .{ .spv = @embedFile("shaders/mesh.vert.spv"), .msl = @embedFile("shaders/mesh.vert.msl") };
+const edge_vert: Code = .{ .spv = @embedFile("shaders/edge.vert.spv"), .msl = @embedFile("shaders/edge.vert.msl") };
+const mesh_frag: Code = .{ .spv = @embedFile("shaders/mesh.frag.spv"), .msl = @embedFile("shaders/mesh.frag.msl") };
+
+const colour_format = if (dvui.backend.kind == .sdl3) c3.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM else 0;
+
+const Uniforms = extern struct {
+    clip: [16]f32,
+    light: [4]f32,
+    shade: [4]f32,
+};
+
+const EdgeUniforms = extern struct {
+    clip: [16]f32,
+    /// Target width and height (pixels), half the line's width (pixels),
+    /// its pull towards the viewer (depth).
+    view: [4]f32,
+};
+
+/// What a view draws into, kept while its size holds.
+const Target = struct {
+    w: u32 = 0,
+    h: u32 = 0,
+    colour: ?*c3.SDL_GPUTexture = null,
+    msaa: ?*c3.SDL_GPUTexture = null,
+    depth: ?*c3.SDL_GPUTexture = null,
+    tex: ?*c3.SDL_Texture = null,
+};
+
+const max_targets = 16;
+
+const State = struct {
+    dev: *c3.SDL_GPUDevice,
+    pipeline: *c3.SDL_GPUGraphicsPipeline,
+    edge_pipeline: *c3.SDL_GPUGraphicsPipeline,
+    depth_format: c3.SDL_GPUTextureFormat,
+    samples: c3.SDL_GPUSampleCount,
+    vbuf: ?*c3.SDL_GPUBuffer = null,
+    vcap: u32 = 0,
+    vcount: u32 = 0,
+    ebuf: ?*c3.SDL_GPUBuffer = null,
+    ecap: u32 = 0,
+    ecount: u32 = 0,
+    key: u64 = std.math.maxInt(u64),
+    targets: [max_targets]Target = @splat(.{}),
+};
+
+var state: ?State = null;
+/// Set up once and failed: the CPU draws 3D from then on.
+var unusable = false;
+
+fn shader(dev: *c3.SDL_GPUDevice, stage: c3.SDL_GPUShaderStage, uniforms: u32, src: Code) ?*c3.SDL_GPUShader {
+    const formats = c3.SDL_GetGPUShaderFormats(dev);
+    var info = std.mem.zeroes(c3.SDL_GPUShaderCreateInfo);
+    info.stage = stage;
+    info.num_uniform_buffers = uniforms;
+    if (formats & c3.SDL_GPU_SHADERFORMAT_SPIRV != 0) {
+        const code = src.spv;
+        info.format = c3.SDL_GPU_SHADERFORMAT_SPIRV;
+        info.code = code.ptr;
+        info.code_size = code.len;
+        info.entrypoint = "main";
+    } else if (formats & c3.SDL_GPU_SHADERFORMAT_MSL != 0) {
+        const code = src.msl;
+        info.format = c3.SDL_GPU_SHADERFORMAT_MSL;
+        info.code = code.ptr;
+        info.code_size = code.len;
+        info.entrypoint = "main0";
+    } else return null;
+    return c3.SDL_CreateGPUShader(dev, &info);
+}
+
+fn setup(dev: *c3.SDL_GPUDevice) ?State {
+    const vs = shader(dev, c3.SDL_GPU_SHADERSTAGE_VERTEX, 1, mesh_vert) orelse return null;
+    defer c3.SDL_ReleaseGPUShader(dev, vs);
+    const es = shader(dev, c3.SDL_GPU_SHADERSTAGE_VERTEX, 1, edge_vert) orelse return null;
+    defer c3.SDL_ReleaseGPUShader(dev, es);
+    const fs = shader(dev, c3.SDL_GPU_SHADERSTAGE_FRAGMENT, 0, mesh_frag) orelse return null;
+    defer c3.SDL_ReleaseGPUShader(dev, fs);
+    const depth_format: c3.SDL_GPUTextureFormat = if (c3.SDL_GPUTextureSupportsFormat(dev, c3.SDL_GPU_TEXTUREFORMAT_D32_FLOAT, c3.SDL_GPU_TEXTURETYPE_2D, c3.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET))
+        c3.SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+    else
+        c3.SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    const samples: c3.SDL_GPUSampleCount = if (c3.SDL_GPUTextureSupportsSampleCount(dev, colour_format, c3.SDL_GPU_SAMPLECOUNT_4) and
+        c3.SDL_GPUTextureSupportsSampleCount(dev, depth_format, c3.SDL_GPU_SAMPLECOUNT_4))
+        c3.SDL_GPU_SAMPLECOUNT_4
+    else
+        c3.SDL_GPU_SAMPLECOUNT_1;
+
+    var vb = std.mem.zeroes(c3.SDL_GPUVertexBufferDescription);
+    vb.slot = 0;
+    vb.pitch = @sizeOf(MeshVertex);
+    vb.input_rate = c3.SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    const attrs = [_]c3.SDL_GPUVertexAttribute{
+        .{ .location = 0, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(MeshVertex, "pos") },
+        .{ .location = 1, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(MeshVertex, "normal") },
+        .{ .location = 2, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, .offset = @offsetOf(MeshVertex, "colour") },
+    };
+    var ct = std.mem.zeroes(c3.SDL_GPUColorTargetDescription);
+    ct.format = colour_format;
+    var pi = std.mem.zeroes(c3.SDL_GPUGraphicsPipelineCreateInfo);
+    pi.vertex_shader = vs;
+    pi.fragment_shader = fs;
+    pi.vertex_input_state = .{ .vertex_buffer_descriptions = &vb, .num_vertex_buffers = 1, .vertex_attributes = &attrs, .num_vertex_attributes = attrs.len };
+    pi.primitive_type = c3.SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pi.rasterizer_state.fill_mode = c3.SDL_GPU_FILLMODE_FILL;
+    pi.rasterizer_state.cull_mode = c3.SDL_GPU_CULLMODE_NONE;
+    pi.multisample_state.sample_count = samples;
+    pi.depth_stencil_state.enable_depth_test = true;
+    pi.depth_stencil_state.enable_depth_write = true;
+    pi.depth_stencil_state.compare_op = c3.SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+    pi.target_info = .{ .color_target_descriptions = &ct, .num_color_targets = 1, .depth_stencil_format = depth_format, .has_depth_stencil_target = true };
+    const pipeline = c3.SDL_CreateGPUGraphicsPipeline(dev, &pi) orelse return null;
+
+    var eb = vb;
+    eb.pitch = @sizeOf(EdgeVertex);
+    const eattrs = [_]c3.SDL_GPUVertexAttribute{
+        .{ .location = 0, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(EdgeVertex, "p0") },
+        .{ .location = 1, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(EdgeVertex, "p1") },
+        .{ .location = 2, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = @offsetOf(EdgeVertex, "corner") },
+        .{ .location = 3, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, .offset = @offsetOf(EdgeVertex, "colour") },
+    };
+    var pe = pi;
+    pe.vertex_shader = es;
+    pe.vertex_input_state = .{ .vertex_buffer_descriptions = &eb, .num_vertex_buffers = 1, .vertex_attributes = &eattrs, .num_vertex_attributes = eattrs.len };
+    pe.depth_stencil_state.enable_depth_write = false;
+    const edge_pipeline = c3.SDL_CreateGPUGraphicsPipeline(dev, &pe) orelse {
+        c3.SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        return null;
+    };
+    return .{ .dev = dev, .pipeline = pipeline, .edge_pipeline = edge_pipeline, .depth_format = depth_format, .samples = samples };
+}
+
+/// The GPU's state for 3D, made the first time it is asked for.
+fn get() ?*State {
+    if (dvui.backend.kind != .sdl3 or unusable) return null;
+    if (state) |*s| return s;
+    const dev = device() orelse {
+        unusable = true;
+        return null;
+    };
+    state = setup(dev) orelse {
+        std.log.info("3D views: drawn on the CPU (no shaders for this GPU driver: {s})", .{c3.SDL_GetError()});
+        unusable = true;
+        return null;
+    };
+    return &state.?;
+}
+
+/// Whether 3D views draw on the GPU here.
+pub fn meshesOnGpu() bool {
+    return get() != null;
+}
+
+/// Whether the mesh held is the one with `key`.
+pub fn meshUploaded(key: u64) bool {
+    const s = get() orelse return false;
+    return s.key == key;
+}
+
+/// Uploads `verts` (three per triangle) and `edges` (six per segment) as
+/// the mesh to draw, unless the one held already has this `key`.
+pub fn uploadMesh(key: u64, verts: []const MeshVertex, edges: []const EdgeVertex) bool {
+    const s = get() orelse return false;
+    if (s.key == key) return true;
+    s.key = std.math.maxInt(u64);
+    if (!upload(s, &s.vbuf, &s.vcap, std.mem.sliceAsBytes(verts))) return false;
+    s.vcount = @intCast(verts.len);
+    if (!upload(s, &s.ebuf, &s.ecap, std.mem.sliceAsBytes(edges))) return false;
+    s.ecount = @intCast(edges.len);
+    s.key = key;
+    return true;
+}
+
+/// `data` into vertex buffer `buf` (made or grown as needed).
+fn upload(s: *State, buf: *?*c3.SDL_GPUBuffer, cap: *u32, data: []const u8) bool {
+    const bytes: u32 = @intCast(data.len);
+    if (bytes == 0) return true;
+    if (buf.* == null or cap.* < bytes) {
+        if (buf.*) |b| c3.SDL_ReleaseGPUBuffer(s.dev, b);
+        buf.* = null;
+        buf.* = c3.SDL_CreateGPUBuffer(s.dev, &.{ .usage = c3.SDL_GPU_BUFFERUSAGE_VERTEX, .size = bytes, .props = 0 }) orelse return false;
+        cap.* = bytes;
+    }
+    const tb = c3.SDL_CreateGPUTransferBuffer(s.dev, &.{ .usage = c3.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = bytes, .props = 0 }) orelse return false;
+    defer c3.SDL_ReleaseGPUTransferBuffer(s.dev, tb);
+    const p: [*]u8 = @ptrCast(c3.SDL_MapGPUTransferBuffer(s.dev, tb, false) orelse return false);
+    @memcpy(p[0..bytes], data);
+    c3.SDL_UnmapGPUTransferBuffer(s.dev, tb);
+    const cmd = c3.SDL_AcquireGPUCommandBuffer(s.dev) orelse return false;
+    const cp = c3.SDL_BeginGPUCopyPass(cmd);
+    c3.SDL_UploadToGPUBuffer(cp, &.{ .transfer_buffer = tb, .offset = 0 }, &.{ .buffer = buf.*, .offset = 0, .size = bytes }, false);
+    c3.SDL_EndGPUCopyPass(cp);
+    return c3.SDL_SubmitGPUCommandBuffer(cmd);
+}
+
+fn releaseTarget(s: *State, t: *Target) void {
+    if (t.tex) |x| c3.SDL_DestroyTexture(x);
+    if (t.colour) |x| c3.SDL_ReleaseGPUTexture(s.dev, x);
+    if (t.msaa) |x| c3.SDL_ReleaseGPUTexture(s.dev, x);
+    if (t.depth) |x| c3.SDL_ReleaseGPUTexture(s.dev, x);
+    t.* = .{};
+}
+
+fn gpuTexture(s: *State, w: u32, h: u32, format: c3.SDL_GPUTextureFormat, usage: c3.SDL_GPUTextureUsageFlags, samples: c3.SDL_GPUSampleCount) ?*c3.SDL_GPUTexture {
+    return c3.SDL_CreateGPUTexture(s.dev, &.{
+        .type = c3.SDL_GPU_TEXTURETYPE_2D,
+        .format = format,
+        .usage = usage,
+        .width = w,
+        .height = h,
+        .layer_count_or_depth = 1,
+        .num_levels = 1,
+        .sample_count = samples,
+        .props = 0,
+    });
+}
+
+fn targetFor(s: *State, slot: usize, w: u32, h: u32) ?*Target {
+    const t = &s.targets[slot % max_targets];
+    if (t.tex != null and t.w == w and t.h == h) return t;
+    releaseTarget(s, t);
+    t.w = w;
+    t.h = h;
+    t.colour = gpuTexture(s, w, h, colour_format, c3.SDL_GPU_TEXTUREUSAGE_SAMPLER | c3.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, c3.SDL_GPU_SAMPLECOUNT_1) orelse return null;
+    if (s.samples != c3.SDL_GPU_SAMPLECOUNT_1)
+        t.msaa = gpuTexture(s, w, h, colour_format, c3.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, s.samples) orelse return null;
+    t.depth = gpuTexture(s, w, h, s.depth_format, c3.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, s.samples) orelse return null;
+    // The renderer shows Graven's texture as one of its own.
+    const props = c3.SDL_CreateProperties();
+    defer c3.SDL_DestroyProperties(props);
+    _ = c3.SDL_SetPointerProperty(props, c3.SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, t.colour);
+    _ = c3.SDL_SetNumberProperty(props, c3.SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, c3.SDL_PIXELFORMAT_ABGR8888);
+    _ = c3.SDL_SetNumberProperty(props, c3.SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, c3.SDL_TEXTUREACCESS_STATIC);
+    _ = c3.SDL_SetNumberProperty(props, c3.SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
+    _ = c3.SDL_SetNumberProperty(props, c3.SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
+    t.tex = c3.SDL_CreateTextureWithProperties(renderer().?, props) orelse return null;
+    // Premultiplied, as everything DVUI draws.
+    _ = c3.SDL_SetTextureBlendMode(t.tex, c3.SDL_ComposeCustomBlendMode(c3.SDL_BLENDFACTOR_ONE, c3.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c3.SDL_BLENDOPERATION_ADD, c3.SDL_BLENDFACTOR_ONE, c3.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c3.SDL_BLENDOPERATION_ADD));
+    return t;
+}
+
+/// A view's camera: its axes (right, up, away from the viewer), the point
+/// at the view's centre (mm), its scale (pixels per mm), and how far from
+/// that point the mesh reaches (mm), for the depth range.
+pub const Camera = struct {
+    axes: [3][3]f64,
+    target: [3]f64,
+    ppm: f64,
+    reach: f64,
+    light: [3]f64,
+    /// Half a feature edge's width, pixels (0: none drawn).
+    edge_half_px: f32 = 0,
+};
+
+/// Draws the uploaded mesh as `cam` sees it into `area` (view `slot`'s own
+/// texture). False: nothing drawn, and the CPU should draw it.
+pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
+    const s = get() orelse return false;
+    if (s.vbuf == null or s.vcount == 0) return s.vcount == 0 and s.key != std.math.maxInt(u64);
+    const w: u32 = @intFromFloat(@max(1, @min(8192, @round(area.w))));
+    const h: u32 = @intFromFloat(@max(1, @min(8192, @round(area.h))));
+    const t = targetFor(s, slot, w, h) orelse {
+        releaseTarget(s, &s.targets[slot % max_targets]);
+        return false;
+    };
+
+    // Clip space: x and y as the CPU path places them, depth across the
+    // mesh's reach (0 nearest), w 1 (a parallel projection).
+    const ax = cam.axes;
+    const sx = cam.ppm * 2 / @as(f64, @floatFromInt(w));
+    const sy = cam.ppm * 2 / @as(f64, @floatFromInt(h));
+    const sz = 0.5 / @max(cam.reach, 1e-3);
+    const rows = [3][4]f64{
+        .{ ax[0][0] * sx, ax[0][1] * sx, ax[0][2] * sx, -dot(ax[0], cam.target) * sx },
+        .{ ax[1][0] * sy, ax[1][1] * sy, ax[1][2] * sy, -dot(ax[1], cam.target) * sy },
+        .{ ax[2][0] * sz, ax[2][1] * sz, ax[2][2] * sz, 0.5 - dot(ax[2], cam.target) * sz },
+    };
+    var u: Uniforms = .{ .clip = undefined, .light = .{ @floatCast(cam.light[0]), @floatCast(cam.light[1]), @floatCast(cam.light[2]), 0 }, .shade = .{ 1, 0, 0, 0 } };
+    // Column-major, as GLSL reads it.
+    for (0..4) |col| {
+        for (0..3) |row| u.clip[col * 4 + row] = @floatCast(rows[row][col]);
+        u.clip[col * 4 + 3] = if (col == 3) 1 else 0;
+    }
+
+    const cmd = c3.SDL_AcquireGPUCommandBuffer(s.dev) orelse return false;
+    var ct = std.mem.zeroes(c3.SDL_GPUColorTargetInfo);
+    ct.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = 0 };
+    ct.load_op = c3.SDL_GPU_LOADOP_CLEAR;
+    if (t.msaa) |m| {
+        ct.texture = m;
+        ct.resolve_texture = t.colour;
+        ct.store_op = c3.SDL_GPU_STOREOP_RESOLVE;
+    } else {
+        ct.texture = t.colour;
+        ct.store_op = c3.SDL_GPU_STOREOP_STORE;
+    }
+    var dt = std.mem.zeroes(c3.SDL_GPUDepthStencilTargetInfo);
+    dt.texture = t.depth;
+    dt.clear_depth = 1;
+    dt.load_op = c3.SDL_GPU_LOADOP_CLEAR;
+    dt.store_op = c3.SDL_GPU_STOREOP_DONT_CARE;
+    dt.stencil_load_op = c3.SDL_GPU_LOADOP_DONT_CARE;
+    dt.stencil_store_op = c3.SDL_GPU_STOREOP_DONT_CARE;
+    const pass = c3.SDL_BeginGPURenderPass(cmd, &ct, 1, &dt) orelse {
+        _ = c3.SDL_CancelGPUCommandBuffer(cmd);
+        return false;
+    };
+    c3.SDL_BindGPUGraphicsPipeline(pass, s.pipeline);
+    c3.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = s.vbuf, .offset = 0 }, 1);
+    c3.SDL_PushGPUVertexUniformData(cmd, 0, &u, @sizeOf(Uniforms));
+    c3.SDL_DrawGPUPrimitives(pass, s.vcount, 1, 0, 0);
+    if (cam.edge_half_px > 0 and s.ecount > 0 and s.ebuf != null) {
+        // Pulled forward by about a pixel's worth of depth, at least a
+        // hundredth of a millimetre.
+        const pull: f32 = @floatCast(sz * @max(0.01, 1.5 / cam.ppm));
+        const eu: EdgeUniforms = .{ .clip = u.clip, .view = .{ @floatFromInt(w), @floatFromInt(h), cam.edge_half_px, pull } };
+        c3.SDL_BindGPUGraphicsPipeline(pass, s.edge_pipeline);
+        c3.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = s.ebuf, .offset = 0 }, 1);
+        c3.SDL_PushGPUVertexUniformData(cmd, 0, &eu, @sizeOf(EdgeUniforms));
+        c3.SDL_DrawGPUPrimitives(pass, s.ecount, 1, 0, 0);
+    }
+    c3.SDL_EndGPURenderPass(pass);
+    if (!c3.SDL_SubmitGPUCommandBuffer(cmd)) return false;
+
+    const tex: dvui.Texture = .{ .ptr = t.tex.?, .width = w, .height = h, .format = .rgba_32, .interpolation = .linear, .wrap_u = .clamp, .wrap_v = .clamp };
+    dvui.renderTexture(tex, .{ .r = .{ .x = area.x, .y = area.y, .w = @floatFromInt(w), .h = @floatFromInt(h) }, .s = 1 }, .{}) catch return false;
+    return true;
+}
+
+fn dot(a: [3]f64, b: [3]f64) f64 {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
