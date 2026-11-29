@@ -33681,7 +33681,7 @@ var sk_pull: ?struct { g: skl.GeomId, t: f64, at: geom.Point, start: geom.Point,
 /// A straight segment being dragged (the owner, 2026-11-29: a
 /// round-rect's sides dragged out or in): where the pointer was last, and
 /// (a side of an object) the normal it moves along, else anywhere.
-var sk_seg_drag: ?struct { g: skl.GeomId, last: geom.Point, start: geom.Point, normal: ?geom.Point, moved: bool, seq: u64 } = null;
+var sk_seg_drag: ?struct { g: skl.GeomId, start: geom.Point, normal: ?geom.Point, moved: bool, seq: u64 } = null;
 /// A drag of a dimension's value: the value slides along its line and the
 /// line across with it (its placement, saved with it).
 var sk_dim_drag: ?struct { c: skl.ConstraintId, moved: bool, start: geom.Point, seq: u64 } = null;
@@ -34301,6 +34301,54 @@ fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
 
 /// A Bézier curve under the press (`target`, a curve), to pull by the
 /// point of it nearest `q`: the curve, that point's t, and the point.
+/// The drag under way (a point, a straight segment, a Bézier curve
+/// pulled): where it started, whether it has moved, what a click on it
+/// alone would have chosen.
+fn skDragMoving() ?struct { start: geom.Point, moved: *bool, pick: SkPick } {
+    if (sk_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .point = d.p } };
+    if (sk_seg_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
+    if (sk_pull) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
+    return null;
+}
+
+/// The drag under way as one edit, the pointer at `at` (sketch
+/// coordinates): what it makes of sketch `s` as it was at the press. The
+/// same edit makes the sandboxes it is drawn from while it goes and the
+/// document's change when let go (the owner, 2026-11-29: drawing and
+/// moving through one path).
+fn skDragEdit(s: *const skl.Sketch, at: geom.Point) ?layout.model.SketchEdit {
+    if (sk_drag) |d| {
+        // A point whose drag sets its object's parameter (a round-rect's
+        // corner centre: its radius).
+        if (skl.composite.objectOf(s, d.p.geom)) |o| if (skl.library.dragParam(s, o, d.p, at)) |dp|
+            return .{ .param_apply = .{ .object = o, .param = dp.param, .value = dp.value } };
+        return .{ .drag = .{ .p = d.p, .to = at } };
+    }
+    if (sk_seg_drag) |d| {
+        var by: geom.Point = .{ .x = at.x - d.start.x, .y = at.y - d.start.y };
+        if (d.normal) |n| {
+            const k = by.x * n.x + by.y * n.y;
+            by = .{ .x = n.x * k, .y = n.y * k };
+        }
+        return .{ .drag_segment = .{ .g = d.g, .by = by } };
+    }
+    if (sk_pull) |d| return .{ .bezier_pull = .{ .g = d.g, .t = d.t, .to = .{ .x = d.at.x + at.x - d.start.x, .y = d.at.y + at.y - d.start.y } } };
+    return null;
+}
+
+/// Sketch `s` with the drag under way made in a copy of it, the pointer at
+/// `at`; null when no drag has moved (or it cannot be made).
+fn skDragSandbox(s: *const skl.Sketch, at: geom.Point) ?*skl.Sketch {
+    const d = skDragMoving() orelse return null;
+    if (!d.moved.*) return null;
+    const ed = skDragEdit(s, at) orelse return null;
+    const ar = dvui.currentWindow().arena();
+    const sb = ar.create(skl.Sketch) catch return null;
+    sb.* = s.clone(ar) catch return null;
+    _ = layout.model.Model.applySketchEdit(sb, ar, ar, ed) catch return null;
+    return sb;
+}
+
 /// A straight segment pressed: dragged. A side of an object moves only
 /// across itself (sides dragged out or in, the object's shape kept); a
 /// free one anywhere.
@@ -37229,7 +37277,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 sk_pull = .{ .g = pl.g, .t = pl.t, .at = pl.at, .start = q, .moved = false, .seq = sk_drag_seq };
             } else if (if (sk_press_ctrl) null else skSegDragTarget(it.sketch, target)) |sd| {
                 sk_drag_seq += 1;
-                sk_seg_drag = .{ .g = sd.g, .last = q, .start = q, .normal = sd.normal, .moved = false, .seq = sk_drag_seq };
+                sk_seg_drag = .{ .g = sd.g, .start = q, .normal = sd.normal, .moved = false, .seq = sk_drag_seq };
             } else if (target != null and target.?.pick == .constraint and !sk_press_ctrl and target.?.pick.constraint < it.sketch.constraints.items.len and skDimPlaceable(it.sketch, it.sketch.constraints.items[target.?.pick.constraint])) {
                 sk_drag_seq += 1;
                 sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sk_drag_seq };
@@ -37239,40 +37287,11 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             e.handle(@src(), box.data());
             if (xf_drag != null) {
                 xfDragTo(at_space, me.mod.shift(), me.p);
-            } else if (sk_drag) |*d| {
-                const moved_px = skDist(d.start, q) * state.view.ppm;
-                if (d.moved or moved_px > 3) {
-                    d.moved = true;
-                    const r = sketch_edit.?;
-                    // A point whose drag sets its object's parameter (a
-                    // round-rect's corner centre: its radius).
-                    const lp = if (skl.composite.objectOf(it.sketch, d.p.geom)) |o|
-                        if (skl.library.dragParam(it.sketch, o, d.p, q)) |dp| .{ o, dp } else null
-                    else
-                        null;
-                    if (lp) |x| {
-                        _ = actM(mergeKey(.{ "skdrag", sk_drag_seq }), .editSketchDraft, .{ r.sketch, .{ .param_apply = .{ .object = x[0], .param = x[1].param, .value = x[1].value } } }) catch {};
-                    } else _ = actM(mergeKey(.{ "skdrag", sk_drag_seq }), .editSketchDraft, .{ r.sketch, .{ .drag = .{ .p = d.p, .to = skSnap(q) } } }) catch {};
-                }
-            } else if (sk_seg_drag) |*d| {
-                if (d.moved or skDist(d.start, q) * state.view.ppm > 3) {
-                    d.moved = true;
-                    var by: geom.Point = .{ .x = q.x - d.last.x, .y = q.y - d.last.y };
-                    if (d.normal) |n| {
-                        const k = by.x * n.x + by.y * n.y;
-                        by = .{ .x = n.x * k, .y = n.y * k };
-                    }
-                    d.last = q;
-                    const r = sketch_edit.?;
-                    _ = actM(mergeKey(.{ "skseg", d.seq }), .editSketchDraft, .{ r.sketch, .{ .drag_segment = .{ .g = d.g, .by = by } } }) catch {};
-                }
-            } else if (sk_pull) |*d| {
-                if (d.moved or skDist(d.start, q) * state.view.ppm > 3) {
-                    d.moved = true;
-                    const r = sketch_edit.?;
-                    const to: geom.Point = .{ .x = d.at.x + q.x - d.start.x, .y = d.at.y + q.y - d.start.y };
-                    _ = actM(mergeKey(.{ "skpull", d.seq }), .editSketchDraft, .{ r.sketch, .{ .bezier_pull = .{ .g = d.g, .t = d.t, .to = to } } }) catch {};
-                }
+            } else if (skDragMoving()) |d| {
+                // A drag is made in a sandbox while it goes (drawn at the
+                // pointer, where a snap puts it beside): the document
+                // changes once, when it is let go (`skDragEdit`).
+                if (!d.moved.* and skDist(d.start, q) * state.view.ppm > 3) d.moved.* = true;
             } else if (sk_dim_drag) |*d| {
                 const moved_px = skDist(d.start, q) * state.view.ppm;
                 if (d.moved or moved_px > 3) {
@@ -37305,16 +37324,13 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 xf_drag = null;
                 if (clicked) xfChoosePivot(at_space);
                 refreshProblems();
-            } else if (sk_drag) |d| {
-                if (!d.moved) skClickSelect(.{ .point = d.p }, false);
+            } else if (skDragMoving()) |d| {
+                if (d.moved.*) {
+                    if (skDragEdit(it.sketch, skSnap(q))) |ed| _ = skEdit(ed);
+                } else skClickSelect(d.pick, false);
                 sk_drag = null;
-            } else if (sk_seg_drag) |d| {
-                if (!d.moved) skClickSelect(.{ .curve = d.g }, false);
                 sk_seg_drag = null;
-            } else if (sk_pull) |d| {
-                if (!d.moved) skClickSelect(.{ .curve = d.g }, false);
                 sk_pull = null;
-    sk_seg_drag = null;
             } else if (sk_dim_drag) |d| {
                 if (!d.moved) skClickSelect(.{ .constraint = d.c }, false);
                 sk_dim_drag = null;
@@ -37910,7 +37926,13 @@ fn skConstraintTag(c: skl.Constraint) layout.tags.Tag {
 
 /// The sketch being edited, over the dimmed canvas.
 fn drawSketchMode(area: dvui.Rect.Physical) void {
-    const it = skItem() orelse return;
+    const it_doc = skItem() orelse return;
+    // A drag under way is drawn from a sandbox, made with the pointer
+    // where it is; the document changes when it is let go.
+    var it = it_doc;
+    if (if (sk_lock) |l| l.at else sk_pointer) |raw| if (skDragSandbox(it_doc.sketch, raw)) |sb| {
+        it.sketch = sb;
+    };
     const s = it.sketch;
     const px = dvui.windowNaturalScale();
     area.fill(.square, .{ .color = .{ .color = colors.paper.opacity(0.72) } });
@@ -38057,21 +38079,26 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
             if (!sparkCursor(q, true)) scintillate(q, 8 * px);
         } else skRing(q, 6 * px, colors.select, 1.5 * px);
     }
-    // The drawing tool's clicks so far, to the pointer. Snapping, the
-    // pointer's own place is drawn too, faint and dashed (the owner,
-    // 2026-11-29: how near the next grid line is), then where a click
-    // puts it.
-    if (sk_tool != .none and sk_nclicks > 0) if (skClickPoint()) |p| {
-        if (sk_lock == null) if (sk_pointer) |raw| if (skDist(raw, p) * state.view.ppm > 0.5) skToolPreview(area, it, raw, px, true);
-        skToolPreview(area, it, p, px, false);
+    // What is being drawn or dragged follows the pointer itself; where a
+    // click (or letting go) would put it, snapped, is drawn beside it
+    // dashed in the snap's colour, a ring where the pointer lands (the
+    // owner, 2026-11-29: a near miss one grid line over shows).
+    const pointer: ?geom.Point = if (sk_lock) |l| l.at else sk_pointer;
+    if (sk_tool != .none and sk_nclicks > 0) if (pointer) |raw| if (skClickPoint()) |p| {
+        skToolPreview(area, it, raw, px, false);
+        if (skDist(raw, p) * state.view.ppm > 0.5) skToolPreview(area, it, p, px, true);
         for (sk_clicks[0..sk_nclicks]) |c| skDot(skPx(area, it, c), 3 * px, colors.select);
     };
-    // Snapped away from the pointer (a click, a drag): the pointer's own
-    // place a small cross, a faint line from it to where it lands.
-    if (sk_lock == null and (sk_tool != .none or (sk_drag != null and sk_drag.?.moved))) if (sk_pointer) |raw| {
-        const at = if (sk_drag) |d| (it.sketch.point(d.p) catch null) else skClickPoint();
-        if (at) |q| if (skDist(raw, q) * state.view.ppm > 0.5) skSnapGhost(skPx(area, it, raw), skPx(area, it, q), px);
-    };
+    if (pointer) |raw| {
+        if (skDragMoving() != null) {
+            const to = skSnap(raw);
+            if (skDist(raw, to) * state.view.ppm > 0.5) {
+                if (skDragSandbox(it_doc.sketch, to)) |sb| skDrawChanged(area, it, s, sb);
+                skSnapGhost(skPx(area, it, raw), skPx(area, it, to), px);
+            }
+        } else if (sk_tool != .none) if (skClickPoint()) |to| if (skDist(raw, to) * state.view.ppm > 0.5)
+            skSnapGhost(skPx(area, it, raw), skPx(area, it, to), px);
+    }
     if (sk_box) |b| {
         const r = state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
         r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.1) } });
@@ -38101,12 +38128,12 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
 /// itself (`skToolMake`) in a copy of the sketch and drawn, the copy then
 /// dropped (the owner, 2026-11-29: one path for what tools make and what
 /// they show, not a drawing per tool). A guide from the last click to
-/// the pointer. `ghost`: faint and dashed (the pointer's own place, a
-/// snap aside).
+/// the pointer. `ghost`: dashed in the snap's colour (where a click puts
+/// it, snapped).
 fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32, ghost: bool) void {
     const ar = dvui.currentWindow().arena();
     const last = sk_clicks[sk_nclicks - 1];
-    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = px, .color = .{ .color = (if (ghost) skGhostColour() else colors.select).opacity(0.5) } });
+    if (!ghost) dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = px, .color = .{ .color = colors.select.opacity(0.5) } });
     // Tessellating finds the area round each click: not done each frame.
     if (sk_tool == .tessellate) return;
     var sb = it.sketch.clone(ar) catch return;
@@ -38169,20 +38196,34 @@ fn skStageClicks(p: geom.Point) [4]geom.Point {
     return c;
 }
 
-/// The pointer's own place, snapped away from: the text's ink, faint (not
-/// the selection's blue the snapped preview is drawn in).
+/// Where a snap puts what is drawn or dragged: the snap's colour (not the
+/// selection's blue it is drawn in at the pointer).
 fn skGhostColour() dvui.Color {
-    return dvui.themeGet().color(.content, .text).opacity(0.5);
+    return colors.snap.opacity(0.85);
 }
 
-/// The pointer's place (a small cross) and a faint line to where it
-/// snaps to.
+/// The geometry of sandbox `to` that is not where it is in `from` (the
+/// same sketch, made differently), dashed in the snap's colour.
+fn skDrawChanged(area: dvui.Rect.Physical, it: SkPlace, from: *const skl.Sketch, to: *const skl.Sketch) void {
+    const ar = dvui.currentWindow().arena();
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    var ba: [10]skl.VarId = undefined;
+    for (to.geometry.items, 0..) |g, gi| {
+        if (g.removed or gi < 3) continue;
+        const moved = gi >= from.geometry.items.len or for (to.varsOf(g, &ba)) |v| {
+            if (v >= from.vars.items.len or @abs(from.vars.items[v] - to.vars.items[v]) > 1e-9) break true;
+        } else false;
+        if (!moved or g.kind == .point) continue;
+        to.appendSegments(ar, g, &segs) catch {};
+    }
+    for (segs.items) |sg| skPreviewAs(true, area, it, &.{sg});
+}
+
+/// Where the pointer at `raw` snaps to: a ring there in the snap's
+/// colour, a dashed line to it from the pointer.
 fn skSnapGhost(raw: dvui.Point.Physical, to: dvui.Point.Physical, px: f32) void {
-    const c = skGhostColour();
-    const k = 4 * px;
-    dvui.Path.stroke(.{ .points = &.{ .{ .x = raw.x - k, .y = raw.y }, .{ .x = raw.x + k, .y = raw.y } } }, .{ .thickness = px, .color = .{ .color = c } });
-    dvui.Path.stroke(.{ .points = &.{ .{ .x = raw.x, .y = raw.y - k }, .{ .x = raw.x, .y = raw.y + k } } }, .{ .thickness = px, .color = .{ .color = c } });
-    skDashed(&.{ raw, to }, c, px);
+    skDashed(&.{ raw, to }, colors.snap.opacity(0.7), px);
+    skRing(to, 4 * px, colors.snap, 1.5 * px);
 }
 
 /// `ghost`: faint and dashed.
