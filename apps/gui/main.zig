@@ -33420,19 +33420,6 @@ fn loadEurorackSample() void {
         const g = Do.roundRect(index, .{ .x0 = 1.2, .y0 = -50, .x1 = 13.8, .y1 = -1.3 }, 1.5);
         for (Do.curves(index, g, &cs)) |c| Do.ink(index, c);
     }
-    // The logo: a wave of four half turns under the name.
-    {
-        const wy: f64 = 46.5;
-        const r: f64 = 1.6;
-        var k: usize = 0;
-        while (k < 4) : (k += 1) {
-            const cx = -3.0 * r + 2.0 * r * @as(f64, @floatFromInt(k));
-            const up = k % 2 == 0;
-            const a: geom.Point = .{ .x = cx + (if (up) r else -r), .y = wy };
-            const b: geom.Point = .{ .x = cx + (if (up) -r else r), .y = wy };
-            Do.ink(index, Do.edit(index, .{ .arc = .{ .c = .{ .x = cx, .y = wy }, .a = a, .b = b } }));
-        }
-    }
     const pi_panel = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = W / 2, .y = H / 2 } }) catch return;
     _ = act(.renamePanel, .{ pi_panel, @as([]const u8, "Eddy") }) catch {};
     // Its ink area: 7 mm clear of the top and bottom edges (where the
@@ -33442,6 +33429,23 @@ fn loadEurorackSample() void {
     // and the holes keep text 0.4 mm off, not 1 mm.
     for (m.panels.items[pi_panel].art.items, 0..) |a, k| {
         if (a.sketch_ink) _ = act(.setArtWrap, .{ pi_panel, k, a.wrap, @as(f64, 0.4) }) catch {};
+    }
+    // The logo: two periods of a sine wave under the name, a figure of
+    // cubic Béziers (as an SVG path's C commands import), placed on the
+    // panel as its art.
+    {
+        const amp: f64 = 1.4;
+        const len: f64 = 13.0;
+        const pen: f64 = 0.3;
+        const segs = sineCubics(dvui.currentWindow().arena(), len, amp, 2, 8) catch return;
+        const sub = [_]layout.figure.Subpath{.{ .segments = segs }};
+        const path = [_]layout.figure.Path{.{ .subpaths = &sub, .stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = pen, .cap = .round, .join = .round } }};
+        if (m.addFigure("Sine", &path, "")) |fi| {
+            const at: geom.Point = .{ .x = W / 2 - (len + pen) / 2, .y = H / 2 + 46.5 - amp - pen / 2 };
+            if (act(.placeFigureOnPanel, .{ pi_panel, fi, at, len + pen })) |ai| {
+                _ = act(.setArtWrap, .{ pi_panel, ai, m.panels.items[pi_panel].art.items[ai].wrap, @as(f64, 0.4) }) catch {};
+            } else |_| {}
+        } else |_| {}
     }
     // Labels: tracks centred over their parts (panel frame: its lower
     // left at 0, 0; a track's origin its top left).
@@ -33481,6 +33485,32 @@ fn loadEurorackSample() void {
     hist.snapshot(m) catch {};
     state.context = .{ .panel = pi_panel };
     state.view.fit = .{ .x0 = -10, .y0 = -5, .x1 = W + 10, .y1 = H + 5 };
+}
+
+/// `periods` periods of a sine wave `len` mm long, `amp` mm high either
+/// side of y = 0, from x = 0, as cubic Béziers: `per` to a period, each
+/// the Hermite cubic matching the sine and its slope at both ends (8 to a
+/// period: within 0.03 % of the amplitude).
+fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u32) ![]geom.Segment {
+    const n = periods * per;
+    const out = try a.alloc(geom.Segment, n);
+    const k = 2.0 * std.math.pi * @as(f64, @floatFromInt(periods)) / len;
+    const h = len / @as(f64, @floatFromInt(n));
+    for (out, 0..) |*sg, i| {
+        const x0 = h * @as(f64, @floatFromInt(i));
+        const x1 = x0 + h;
+        const y0 = amp * @sin(k * x0);
+        const y1 = amp * @sin(k * x1);
+        const d0 = amp * k * @cos(k * x0);
+        const d1 = amp * k * @cos(k * x1);
+        sg.* = .{ .cubic = .{
+            .{ .x = x0, .y = y0 },
+            .{ .x = x0 + h / 3, .y = y0 + d0 * h / 3 },
+            .{ .x = x1 - h / 3, .y = y1 - d1 * h / 3 },
+            .{ .x = x1, .y = y1 },
+        } };
+    }
+    return out;
 }
 
 fn loadSketchPanelSample() void {
