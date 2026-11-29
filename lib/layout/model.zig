@@ -6813,6 +6813,41 @@ pub const Model = struct {
         return sh.id;
     }
 
+    /// Adds a colour catalogue of the user's (blueprint "Named colours for
+    /// ink and fills", stage 5): an editable data sheet named `name` (made
+    /// unique) from `csv` in the catalogues' form ("Name,Colour [colour]",
+    /// `palette.toCsv`), so the document holds it whole. Returns its ID.
+    pub fn addColourSheet(m: *Model, name: []const u8, csv: []const u8) Error!ObjectId {
+        const al = m.arena.child_allocator;
+        var t = datasheets_.parse(al, csv) catch return error.BadValue;
+        defer t.deinit(al);
+        const has_colour = for (t.columns) |c| {
+            if (c.measure.kind == .colour) break true;
+        } else false;
+        if (!has_colour or t.rows.len == 0) return error.BadValue;
+        // Its name as given (a palette's own, "PLA filaments"), numbered
+        // when a sheet has it.
+        const base = if (std.mem.trim(u8, name, " ").len > 0) std.mem.trim(u8, name, " ") else "Colours";
+        var unique = try m.a().dupe(u8, base);
+        var k: usize = 2;
+        while (for (m.sheets.items) |o| {
+            if (std.mem.eql(u8, o.name, unique)) break true;
+        } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s} {d}", .{ base, k });
+        var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
+        for (t.columns) |c| {
+            try sh.columns.append(m.a(), try m.a().dupe(u8, c.name));
+            try sh.measures.append(m.a(), c.measure);
+        }
+        for (t.rows) |r| {
+            var row: SheetRow = .{ .key = try m.a().dupe(u8, r[0]) };
+            for (r[1..]) |cell| try row.cells.append(m.a(), try m.a().dupe(u8, cell));
+            try sh.rows.append(m.a(), row);
+        }
+        try m.sheets.append(m.a(), sh);
+        m.revision += 1;
+        return sh.id;
+    }
+
     /// A new data sheet named `name` with sheet `id`'s columns, measures
     /// and rows: an editable copy (of a built-in, or of any sheet).
     /// Returns its ID.
@@ -12444,6 +12479,21 @@ test "named colours: a CSS name taken by a pen and a fill, linked, detached, sav
     try std.testing.expectEqual(@as(usize, 2), back.colours.items.len);
     try std.testing.expectEqual(c.id, back.fill_styles.items[0].colour);
     try std.testing.expectEqual(@as(u8, 0xc8), back.colours.items[1].value.srgb.r);
+}
+
+test "a palette of the user's as a colour sheet: its names found before the built-ins'" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const pen = try m.addStrokeStyle("Pen", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3 });
+    const sh = try m.addColourSheet("Filaments", "Name,Colour [colour]\n\"Galaxy Black\",#1b1b1f\n\"Gold\",#c8961e\n");
+    try std.testing.expect(!m.sheets.items[m.sheetIndex(sh).?].readOnly());
+    // "gold" is a CSS name too: the user's catalogue comes first.
+    try m.setStrokeColourByName(pen, "gold");
+    try std.testing.expectEqual(art_.Color{ .r = 0xc8, .g = 0x96, .b = 0x1e }, m.stroke_styles.items[0].stroke.color);
+    try std.testing.expectEqual(sh, m.colours.items[0].sheet);
+    try std.testing.expectEqual(@as(usize, 1), m.sheets.items.len);
+    try std.testing.expectError(error.BadValue, m.addColourSheet("x", "Name,Size [mm]\nA,3\n"));
 }
 
 test "a parameter linked to a sheet's cell: applied, again when the cell changes, renamed rows followed, dropped with its object" {

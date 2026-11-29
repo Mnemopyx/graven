@@ -826,6 +826,7 @@ pub const all = [_]Element{
     .{ .id = "colour.filter", .kind = .field, .label = "Find a colour" },
     .{ .id = "colour.choices.*", .kind = .button, .label = "A colour to take" },
     .{ .id = "sheets.add-css-colours", .kind = .button, .label = "CSS named colours", .tip = "Add the built-in sheet of the 148 CSS named colours (steelblue, gold, ...) with their sRGB values to the document, read-only" },
+    .{ .id = "sheets.import-colours", .kind = .button, .label = "Import colours…", .tip = "Read a palette (Adobe swatch exchange .ase, GIMP .gpl, or a CSV of names and colours) into a colour sheet of the document: its names are offered for pens and fills" },
     .{ .id = "sheets.make-interface-sheet", .kind = .button, .label = "Make an interface sheet", .tip = "A text sheet of the interface's labels, a row each: what a language column of it says, the interface says" },
     .{ .id = "caption.add-caption", .kind = .button, .action = "sketch.caption", .label = "Add caption", .tip = "Add caption: a leader out square to the selected side or curve (or from the selected point on one), jogged level, and a track of text held to its end" },
     .{ .id = "caption.connect", .kind = .button, .action = "sketch.connect", .label = "Connect", .tip = "Connect: a connection from the selected point, side or curve (or from nowhere), to the second selected point if there is one" },

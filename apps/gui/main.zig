@@ -3677,6 +3677,14 @@ fn frame() !dvui.App.Result {
         env_sheet_opened = true;
         addBuiltinSheet(which);
     };
+    // GRAVEN_PALETTE=file: that palette imported as a colour sheet, once.
+    if (!env_palette_done and env_sheet_frames >= 5) {
+        env_palette_done = true;
+        if (platform.env("GRAVEN_PALETTE")) |p| {
+            importColours(p);
+            env_sheet_opened = true;
+        }
+    }
     if (!env_sheet_opened and state.model.sheets.items.len > 0) {
         env_sheet_opened = true;
         if (platform.env("GRAVEN_SHEET") != null) open_texts_sheet = state.model.sheets.items[0].id;
@@ -4009,7 +4017,7 @@ const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane, &bo
 /// The document's file, once saved or opened (owned).
 var file_path: ?[]u8 = null;
 
-const FilePromptKind = enum { open_project, save_project, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_drawing, export_drawing_outlined, open_profile };
+const FilePromptKind = enum { open_project, save_project, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_drawing, export_drawing_outlined, open_profile, import_colours };
 /// A file name is being asked for.
 var file_prompt: ?FilePromptKind = null;
 var file_prompt_new = false;
@@ -4645,6 +4653,46 @@ fn importSheet(path: []const u8) void {
     tell(msg);
 }
 
+/// Reads the palette at `path` (`layout.palette`) into a colour sheet of
+/// the document's, recording where it came from, as one undoable step; the
+/// sheet opens beside the canvas, and its names are offered for pens and
+/// fills before the built-in ones.
+fn importColours(path: []const u8) void {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(16 << 20)) catch {
+        tell("That file could not be read. ");
+        return;
+    };
+    defer state.gpa.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    defer arena.deinit();
+    const aa = arena.allocator();
+    const p = layout.palette.read(aa, bytes) catch {
+        tell("No colours were found in that file: Graven reads Adobe swatch exchange (.ase), GIMP palettes (.gpl), and tables of names and colours. ");
+        return;
+    };
+    const csv = layout.palette.toCsv(aa, p) catch return;
+    import_count += 1;
+    const key = mergeKey(.{ "colour import", import_count });
+    const name = if (p.name.len > 0) p.name else std.fs.path.stem(path);
+    const id = hist.doMerged(&state.model, key, .addColourSheet, .{ name, csv }) catch {
+        tell("Those colours could not be imported. ");
+        return;
+    };
+    {
+        const abs = std.fs.path.resolve(aa, &.{path}) catch path;
+        const doc_dir: ?[]const u8 = if (file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
+        const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
+        const hash = layout.import.sha256Hex(bytes);
+        if (uri.len > 0) _ = hist.doMerged(&state.model, key, .addSheetSource, .{ id, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
+    }
+    openBeside(.{ .kind = .sheet, .target = @intFromEnum(id) });
+    const msg = std.fmt.bufPrint(&import_status_buf, "Imported {d} colour{s}.{s} ", .{
+        p.entries.len, if (p.entries.len == 1) "" else "s",
+        if (p.skipped > 0) " Some swatches were left out (CMYK, or no colour)." else "",
+    }) catch "Imported. ";
+    tell(msg);
+}
+
 /// Opens the document at `path`, replacing the one open; when it holds
 /// unsaved steps, asks first whether to keep them.
 fn openDocument(path: []const u8) void {
@@ -4863,6 +4911,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .open => dvui.dialogNativeFileOpen(a, .{ .title = "Open a document", .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
         .import_text => dvui.dialogNativeFileOpen(a, .{ .title = "Import text", .filters = &.{ "*.rtf", "*.txt" }, .filter_description = "RTF or plain text" }) catch null,
         .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a legend sheet", .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
+        .import_colours => dvui.dialogNativeFileOpen(a, .{ .title = "Import colours", .filters = &.{ "*.ase", "*.gpl", "*.csv", "*.txt" }, .filter_description = "Palettes (Adobe swatch exchange, GIMP, CSV)" }) catch null,
         .import_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Import a figure", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .replace_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Replace the figure's drawing", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = "The screen's colour profile", .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
@@ -4889,6 +4938,7 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
         .open => openDocument(path),
         .import_text => importText(path),
         .import_sheet => importSheet(path),
+        .import_colours => importColours(path),
         .import_figure => importFigure(path),
         .replace_figure => replaceFigureFrom(path),
         .open_profile => {
@@ -4954,6 +5004,7 @@ fn filePrompt(kind: FilePromptKind) void {
         .save_as => "Save the document as",
         .import_text => importTitle(),
         .import_sheet => sheetImportTitle(),
+        .import_colours => "Import colours: a palette (Adobe .ase, GIMP .gpl, or a CSV of names and colours)",
         .import_figure => "Import a figure from an SVG file",
         .replace_figure => "Replace the figure's drawing from an SVG file",
         .open_profile => "The screen's colour profile (an ICC file)",
@@ -5006,7 +5057,7 @@ fn filePrompt(kind: FilePromptKind) void {
             .save_project => "save",
             .add_file, .add_link => "use",
             .save_as => "save",
-            .import_text, .import_sheet, .import_figure, .replace_figure => "import",
+            .import_text, .import_sheet, .import_figure, .replace_figure, .import_colours => "import",
             .open_profile => "use",
             .export_sheet, .export_3mf, .export_drawing, .export_drawing_outlined => "export",
         }, 0, .{});
@@ -9296,6 +9347,7 @@ var sheet_focus_for: u64 = 0;
 var sheet_editor_id: ?dvui.Id = null;
 /// Whether GRAVEN_SHEET has been looked at (see `frame`).
 var env_sheet_opened = false;
+var env_palette_done = false;
 var env_sheet_frames: u8 = 0;
 /// Whether the selected cell is in edit mode (its markup in an editor)
 /// rather than display mode (the glyphics it sets).
@@ -9707,7 +9759,16 @@ fn sheetViewProperties() void {
     if (sheet_sel.row < sh.rows.items.len) {
         const row = sh.rows.items[sheet_sel.row];
         propText("Row", "{d} of {d}", .{ sheet_sel.row + 1, sh.rows.items.len }, 9701);
-        if (sh.texts) {
+        if (sh.data) {
+            // A data sheet (fastener sizes, a colour catalogue): its rows
+            // stand on their own, named, linked to nothing.
+            propText("Name", "{s}", .{row.key}, 9702);
+            if (sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len) {
+                const ci = sheet_sel.col - 1;
+                const text = if (ci < row.cells.items.len) row.cells.items[ci] else "";
+                propText(sh.columns.items[ci], "{s}", .{text}, 9703);
+            }
+        } else if (sh.texts) {
             // A text holder: a caption or a track, held by its ID.
             const link = sheetRowLink(si, sheet_sel.row);
             if (link) |l| {
@@ -9722,15 +9783,16 @@ fn sheetViewProperties() void {
             const t = m.tileConst(key);
             propText("Tile", "{s} ({s})", .{ t.designator, m.prototypeOf(key).name }, 9702);
         } else propText("Tile", "none named {s} here", .{row.key}, 9702);
-        if (!sh.texts and sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len) {
+        if (!sh.texts and !sh.data and sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len) {
             const slot = sh.columns.items[sheet_sel.col - 1];
             propText("Slot", "{s}{s}", .{ slot, if (sheetCellTarget() == null) " (not on this key)" else "" }, 9703);
         }
     }
-    if (!sh.texts) {
+    if (!sh.texts and !sh.data) {
         keyButton(@src(), "name-tiles-by-grid-position-r1c1", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         keyButton(@src(), "name-tiles-by-their-first-legend", 0, .{ .expand = .horizontal });
     }
+    if (sh.readOnly()) return;
     keyButton(@src(), "add-a-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     if (sh.rows.items.len > 0) keyButton(@src(), "remove-this-row", 0, .{ .expand = .horizontal });
 }
@@ -15263,6 +15325,7 @@ fn sheetsProperties() void {
     keyButton(@src(), "add-iso-metric-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     keyButton(@src(), "add-unified-inch-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     keyButton(@src(), "add-css-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    keyButton(@src(), "import-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     if (labelSheetFind(undefined, label_store.sheet) == null) keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -20388,6 +20451,11 @@ const button_handlers = [_]ButtonHandler{
             colour_pop_for = @intCast(arg);
             colour_pop_new = true;
             @memset(&colour_pop_filter, 0);
+        }
+    }.f),
+    handler("sheets.import-colours", struct {
+        fn f(_: i32) void {
+            askForFile(.import_colours);
         }
     }.f),
     handler("sheets.add-css-colours", struct {
