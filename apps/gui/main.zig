@@ -3848,6 +3848,8 @@ fn frame() !dvui.App.Result {
                 sample_objects = true;
             } else if (std.mem.eql(u8, which, "tessellation")) {
                 sample_tessellation = true;
+            } else if (std.mem.eql(u8, which, "eurorack")) {
+                loadEurorackSample();
             } else if (std.mem.eql(u8, which, "grid-fill")) {
                 loadGridFillSample();
             } else if (std.mem.eql(u8, which, "dial")) {
@@ -33338,6 +33340,196 @@ fn loadGridFillSample() void {
     // GRAVEN_SKETCH_EDIT=1: its sketch being edited, in its own space (the
     // triangles' corners shown as points).
     if (platform.env("GRAVEN_SKETCH_EDIT") != null) sample_edit_home = act(.homeSpace, .{index}) catch null;
+}
+
+/// GRAVEN_SAMPLE=eurorack (the owner, 2026-11-29): a 6 HP Eurorack front
+/// panel after the Doepfer A-100 mechanics (3U: 128.5 mm tall; 6 HP:
+/// 30.0 mm wide; mounting slots 3.2 mm wide, centred 3.0 mm in from the
+/// top and bottom edges and 7.5 mm in from the left), for an original
+/// module, "Eddy", a slow drifting modulator. A sketch made a panel: a
+/// 7 mm hole for a 9 mm pot with a dial of ticks round it, a 6.2 mm hole
+/// for a mini toggle, a 3.1 mm hole for a 3 mm LED, six 6 mm holes for
+/// 3.5 mm jacks (inputs ringed, outputs boxed), the slots as round-rects;
+/// the art inked, the labels tracks centred on their parts; made as a
+/// 2 mm plate with the holes cut and the ink printed.
+fn loadEurorackSample() void {
+    const m = &state.model;
+    const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
+    m.sketches.items[index].shape = null;
+    m.sketches.items[index].name = "Eddy panel";
+    const hp: f64 = 6.0;
+    const W = hp * 5.0; // 6 HP is 30.0 mm (Doepfer's table)
+    const H: f64 = 128.5;
+    var wb: [16]u8 = undefined;
+    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = std.fmt.bufPrint(&wb, "{d}", .{W}) catch "30" } } }) catch {};
+    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "128.5" } } }) catch {};
+    const E = layout.model.SketchEdit;
+    const Do = struct {
+        fn edit(i: usize, e: E) ?u32 {
+            return act(.editSketch, .{ i, e }) catch null;
+        }
+        fn circle(i: usize, x: f64, y: f64, r: f64) ?u32 {
+            return edit(i, .{ .circle = .{ .c = .{ .x = x, .y = y }, .r = r } });
+        }
+        fn ink(i: usize, g: ?u32) void {
+            if (g) |x| _ = act(.setInk, .{ i, x, true }) catch {};
+        }
+        fn hole(i: usize, g: ?u32) void {
+            if (g) |x| _ = act(.setFill, .{ i, @as([]const u32, &.{x}), true, true }) catch {};
+        }
+        /// A round-rect's curves (its centre point left out).
+        fn curves(i: usize, first: ?u32, out: *[8]u32) []const u32 {
+            const sk = &state.model.sketches.items[i].sketch;
+            const obj = skl.composite.objectOf(sk, first orelse return &.{}) orelse return &.{};
+            const grp = sk.groups.get(obj) catch return &.{};
+            var n: usize = 0;
+            for (grp.geometry.items) |g| {
+                if (n == out.len) break;
+                if (sk.geometry.items[g].kind == .point) continue;
+                out[n] = g;
+                n += 1;
+            }
+            return out[0..n];
+        }
+        fn roundRect(i: usize, b: geom.Box, r: f64) ?u32 {
+            return edit(i, .{ .round_rect = .{ .variant = .corners, .b = b, .r = r } });
+        }
+    };
+    // The sketch is centred on its origin: x ±15, y ±64.25.
+    const x0 = -W / 2;
+    const y1 = H / 2;
+    // Mounting slots: 3.2 mm wide, 5 mm long, their centres 7.5 mm in
+    // from the left and 3 mm in from the top and bottom.
+    for ([_]f64{ y1 - 3, -(y1 - 3) }) |sy| {
+        const sx = x0 + 7.5;
+        var cs: [8]u32 = undefined;
+        const g = Do.roundRect(index, .{ .x0 = sx - 2.5, .y0 = sy - 1.6, .x1 = sx + 2.5, .y1 = sy + 1.6 }, 1.6);
+        const c = Do.curves(index, g, &cs);
+        if (c.len > 0) _ = act(.setFill, .{ index, c, true, true }) catch {};
+    }
+    // The pot: a 7 mm hole for a 9 mm pot's bushing, a dial of 11 ticks
+    // over 300° round it (7 o'clock to 5 o'clock, clockwise).
+    const pot: geom.Point = .{ .x = 0, .y = 29 };
+    Do.hole(index, Do.circle(index, pot.x, pot.y, 3.5));
+    const pi = std.math.pi;
+    const dial = Do.edit(index, .{ .dial = .{ .c = pot, .radii = .{ 10, 8.4, 9.0, 11.5 }, .t = .{ 1.25 * pi + pi / 12.0, -0.25 * pi - pi / 12.0 }, .large = 10, .small = 1 } });
+    Do.ink(index, dial);
+    // The knob's skirt, drawn where the knob will sit.
+    Do.ink(index, Do.circle(index, pot.x, pot.y, 7.0));
+    // Toggle (6.2 mm, a mini toggle's 1/4" bushing) left, LED (3.1 mm)
+    // right, on one row.
+    const row_y = 6.0;
+    Do.hole(index, Do.circle(index, -7.5, row_y, 3.1));
+    Do.ink(index, Do.circle(index, -7.5, row_y, 4.6));
+    Do.hole(index, Do.circle(index, 7.5, row_y, 1.55));
+    Do.ink(index, Do.circle(index, 7.5, row_y, 2.6));
+    // A rule across, between the controls and the jacks.
+    Do.ink(index, Do.edit(index, .{ .segment = .{ .a = .{ .x = x0 + 2, .y = 0.3 }, .b = .{ .x = -x0 - 2, .y = 0.3 } } }));
+    // Jacks: 6 mm holes (Thonkiconn PJ398SM), two columns 15 mm apart,
+    // three rows 15 mm apart. Inputs on the left ringed; outputs on the
+    // right in one box.
+    const jack_ys = [_]f64{ -12, -28, -44 };
+    for (jack_ys) |jy| {
+        Do.hole(index, Do.circle(index, -7.5, jy, 3.0));
+        Do.ink(index, Do.circle(index, -7.5, jy, 4.4));
+        Do.hole(index, Do.circle(index, 7.5, jy, 3.0));
+    }
+    {
+        var cs: [8]u32 = undefined;
+        const g = Do.roundRect(index, .{ .x0 = 1.2, .y0 = -50, .x1 = 13.8, .y1 = -1.3 }, 1.5);
+        for (Do.curves(index, g, &cs)) |c| Do.ink(index, c);
+    }
+    const pi_panel = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = W / 2, .y = H / 2 } }) catch return;
+    _ = act(.renamePanel, .{ pi_panel, @as([]const u8, "Eddy") }) catch {};
+    // Its ink area: 7 mm clear of the top and bottom edges (where the
+    // rails and the screw heads are), 1.5 mm of the sides.
+    _ = act(.setPanelMargins, .{ pi_panel, layout.model.Sides{ .left = 1.5, .right = 1.5, .top = 7, .bottom = 7 } }) catch {};
+    // Legends sit close to their parts on a panel this narrow: the ink
+    // and the holes keep text 0.4 mm off, not 1 mm.
+    for (m.panels.items[pi_panel].art.items, 0..) |a, k| {
+        if (a.sketch_ink) _ = act(.setArtWrap, .{ pi_panel, k, a.wrap, @as(f64, 0.4) }) catch {};
+    }
+    // The logo: two periods of a sine wave under the name, a figure of
+    // cubic Béziers (as an SVG path's C commands import), placed on the
+    // panel as its art.
+    {
+        const amp: f64 = 1.4;
+        const len: f64 = 13.0;
+        const pen: f64 = 0.3;
+        const segs = sineCubics(dvui.currentWindow().arena(), len, amp, 2, 8) catch return;
+        const sub = [_]layout.figure.Subpath{.{ .segments = segs }};
+        const path = [_]layout.figure.Path{.{ .subpaths = &sub, .stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = pen, .cap = .round, .join = .round } }};
+        if (m.addFigure("Sine", &path, "")) |fi| {
+            const at: geom.Point = .{ .x = W / 2 - (len + pen) / 2, .y = H / 2 + 46.5 - amp - pen / 2 };
+            if (act(.placeFigureOnPanel, .{ pi_panel, fi, at, len + pen })) |ai| {
+                _ = act(.setArtWrap, .{ pi_panel, ai, m.panels.items[pi_panel].art.items[ai].wrap, @as(f64, 0.4) }) catch {};
+            } else |_| {}
+        } else |_| {}
+    }
+    // Labels: tracks centred over their parts (panel frame: its lower
+    // left at 0, 0; a track's origin its top left).
+    const title = act(.addStyle, .{ "Module name", layout.model.StyleSize{ .cap_height = 3.6 } }) catch return;
+    const small = act(.addStyle, .{ "Panel label", layout.model.StyleSize{ .cap_height = 1.8 } }) catch return;
+    const P = layout.model.Parent{ .panel = pi_panel };
+    const Label = struct {
+        fn put(p: layout.model.Parent, name: []const u8, style: layout.model.StyleId, cap: f64, cx: f64, base: f64, w: f64, text: []const u8) void {
+            const pitch = cap * 1.9;
+            const r = state.model.addTracks(p, .{ .name = name, .origin = .{ .x = cx - w / 2, .y = base + cap * 1.35 }, .style = style, .count = 1, .length = w / pitch, .pitch = pitch }) catch return;
+            _ = act(.setTrackFlow, .{ p, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
+            state.model.insertRun(p, r, 0, .{ .style = style, .content = text }) catch {};
+        }
+    };
+    const cx = W / 2;
+    const yy = H / 2;
+    Label.put(P, "Name", title, 3.6, cx, yy + 51, 26, "EDDY");
+    Label.put(P, "Rate", small, 1.8, cx, yy + 41.5, 20, "RATE");
+    Label.put(P, "Shape", small, 1.8, cx - 7.5, yy + row_y + 4.6 + 1.6, 13, "SHAPE");
+    Label.put(P, "Phase", small, 1.8, cx + 7.5, yy + row_y + 4.6 + 1.6, 13, "PHASE");
+    const ins = [_][]const u8{ "CV", "SYNC", "HOLD" };
+    const outs = [_][]const u8{ "SINE", "SQUARE", "DRIFT" };
+    for (jack_ys, ins, outs) |jy, a, b| {
+        Label.put(P, a, small, 1.8, cx - 7.5, yy + jy + 4.4 + 1.6, 13, a);
+        Label.put(P, b, small, 1.8, cx + 7.5, yy + jy + 4.4 + 1.6, 11, b);
+    }
+    Label.put(P, "In", small, 1.8, cx - 7.5, yy - 56, 13, "IN");
+    Label.put(P, "Out", small, 1.8, cx + 7.5, yy - 56, 11, "OUT");
+    // Made as a 2 mm aluminium plate: the holes cut through, the ink and
+    // the text printed on its face.
+    _ = act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = 2, .layers = &.{
+        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "aluminium", .color = .hex("#c9ccd0") } } },
+        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
+        .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
+    } } }) catch {};
+    hist.snapshot(m) catch {};
+    state.context = .{ .panel = pi_panel };
+    state.view.fit = .{ .x0 = -10, .y0 = -5, .x1 = W + 10, .y1 = H + 5 };
+}
+
+/// `periods` periods of a sine wave `len` mm long, `amp` mm high either
+/// side of y = 0, from x = 0, as cubic Béziers: `per` to a period, each
+/// the Hermite cubic matching the sine and its slope at both ends (8 to a
+/// period: within 0.03 % of the amplitude).
+fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u32) ![]geom.Segment {
+    const n = periods * per;
+    const out = try a.alloc(geom.Segment, n);
+    const k = 2.0 * std.math.pi * @as(f64, @floatFromInt(periods)) / len;
+    const h = len / @as(f64, @floatFromInt(n));
+    for (out, 0..) |*sg, i| {
+        const x0 = h * @as(f64, @floatFromInt(i));
+        const x1 = x0 + h;
+        const y0 = amp * @sin(k * x0);
+        const y1 = amp * @sin(k * x1);
+        const d0 = amp * k * @cos(k * x0);
+        const d1 = amp * k * @cos(k * x1);
+        sg.* = .{ .cubic = .{
+            .{ .x = x0, .y = y0 },
+            .{ .x = x0 + h / 3, .y = y0 + d0 * h / 3 },
+            .{ .x = x1 - h / 3, .y = y1 - d1 * h / 3 },
+            .{ .x = x1, .y = y1 },
+        } };
+    }
+    return out;
 }
 
 fn loadSketchPanelSample() void {
