@@ -188,8 +188,8 @@ pub fn macroGeometry(s: *const Sketch, id: GroupId) ?GeomId {
     };
 }
 
-/// A tessellation's value `name` set: its properties `sides` (3, 4, 6)
-/// and `whole` (0 or 1), or its driving values `spacing`, `angle`
+/// A tessellation's value `name` set: its properties `sides` (3, 4, 6),
+/// `whole` and `grid` (a grid fill: its corners points; 0 or 1), or its driving values `spacing`, `angle`
 /// (radians), `margin`, `x` and `y` (its tile centre). Nothing is made
 /// again: its tiles are worked out from these.
 fn setTessellation(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f64) Error!void {
@@ -206,6 +206,9 @@ fn setTessellation(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, valu
     } else if (eq(u8, name, "whole")) {
         t.whole = value != 0;
         try s.groups.setProp(a, id, name, if (t.whole) 1 else 0);
+    } else if (eq(u8, name, "grid")) {
+        t.grid = value != 0;
+        try s.groups.setProp(a, id, name, if (t.grid) 1 else 0);
     } else if (eq(u8, name, "spacing")) {
         if (!(value > 0)) return error.WrongKind;
         v[t.spacing] = value;

@@ -1595,8 +1595,10 @@ pub const SketchItem = struct {
 
 /// The sketches Graven offers ready-made (see `Model.addShapeSketch`):
 /// closed shapes centred on their origin, sized by parameters `w` and `h`
-/// (and `r`, a rounded rectangle's corner radius).
-pub const ShapeSketch = enum { circle, rectangle, rounded_rectangle, slot };
+/// (and `r`, a rounded rectangle's corner radius). A hexagon's corners
+/// point up and down, its flat sides `w` apart and its top and bottom
+/// corners `h` (regular when `h` is `w` · 2/√3).
+pub const ShapeSketch = enum { circle, rectangle, rounded_rectangle, slot, hexagon };
 
 /// A view of a sketch placed in a space: what shows there of the sketch,
 /// its origin at `at`. A sketch is the document's; drawing one on a canvas
@@ -1938,6 +1940,12 @@ pub const GridShape = struct {
     /// and the step down (`stepY`) the distance between rings, mm. Null: a
     /// Cartesian grid.
     polar: ?Polar = null,
+    /// A grid fill's (see `Model.fillFrame`): its points are a
+    /// tessellation's corners inside its area, named by the pattern (an
+    /// instance's `col` and `row` are the corner's bind point,
+    /// `geometry.Tessellation.nodeRef`), not counted out in columns and
+    /// rows; its steps are the side of its tiles.
+    fill: bool = false,
 
     pub const Polar = struct {
         /// The first ring's radius (row 0), mm.
@@ -1980,6 +1988,10 @@ pub const Grid = struct {
     /// reads: found by its group, so it survives the object being made
     /// again. Older documents name the parts by `array` instead.
     object: ?sketch_.GroupId = null,
+    /// A grid fill (`Model.fillFrame`): its points the corners of the
+    /// tessellation `object` inside its area. Made and dropped with it
+    /// (`Model.syncGridFills`).
+    fill: bool = false,
     stamps: std.ArrayList(Stamp) = .empty,
     instances: std.ArrayList(GridInstance) = .empty,
 };
@@ -2418,6 +2430,24 @@ fn buildShape(al: Allocator, gpa: Allocator, sk: *sketch_.Sketch, kind: ShapeSke
             try dim(al, sk, .{ .distance_x = .{ .a = o, .b = .{ .geom = ar, .role = .centre }, .value = c } }, "w / 2 - h / 2");
             try dim(al, sk, .{ .distance_y = .{ .a = o, .b = .{ .geom = ar, .role = .centre }, .value = 0 } }, "");
             try dim(al, sk, .{ .distance_x = .{ .a = .{ .geom = al_, .role = .centre }, .b = .{ .geom = ar, .role = .centre }, .value = 2 * c } }, "w - h");
+        },
+        .hexagon => {
+            try sk.setParam(al, "h", "11.547005383792516");
+            const hh: f64 = w / std.math.sqrt(3.0);
+            const pts = [6]geom.Point{ P(0, hh), P(-w / 2, hh / 2), P(-w / 2, -hh / 2), P(0, -hh), P(w / 2, -hh / 2), P(w / 2, hh / 2) };
+            var segs: [6]sketch_.GeomId = undefined;
+            for (0..6) |i| segs[i] = try sk.addSegment(al, pts[i], pts[(i + 1) % 6], false);
+            for (0..6) |i| _ = try sk.addConstraint(al, .{ .kind = .{ .coincident = .{ .{ .geom = segs[i], .role = .end }, .{ .geom = segs[(i + 1) % 6], .role = .start } } } });
+            for (0..6) |i| {
+                const v: Ref = .{ .geom = segs[i], .role = .start };
+                if (i % 3 == 0) {
+                    _ = try sk.addConstraint(al, .{ .kind = .{ .vertical = .{ .points = .{ o, v } } } });
+                    try dim(al, sk, .{ .distance_y = .{ .a = o, .b = v, .value = hh } }, "h / 2");
+                } else {
+                    try dim(al, sk, .{ .distance_x = .{ .a = o, .b = v, .value = w / 2 } }, "w / 2");
+                    try dim(al, sk, .{ .distance_y = .{ .a = o, .b = v, .value = hh / 2 } }, "h / 4");
+                }
+            }
         },
     }
     _ = try sk.solve(gpa);
@@ -4442,6 +4472,15 @@ pub const Model = struct {
             try p.regions.insert(m.a(), 0, moved);
         }
         for (p.regions.items) |x| m.forget(x.id);
+        // Its grid fills (their stamps and instances) move with it.
+        {
+            var gi = src.grids.items.len;
+            while (gi > 0) {
+                gi -= 1;
+                if (!src.grids.items[gi].fill or src.grids.items[gi].sketch != v.sketch) continue;
+                try p.grids.insert(m.a(), 0, src.grids.orderedRemove(gi));
+            }
+        }
         _ = m.spaces.items[space].sketch_views.orderedRemove(view);
         try m.panels.append(m.a(), p);
         try m.syncSketchPanelInk(m.panels.items.len - 1);
@@ -4461,6 +4500,17 @@ pub const Model = struct {
     /// Grid `gi`'s shape, `hops` links from the grid asked about: an
     /// array's from its sketch, wherever in the chain it is.
     fn gridShapeFrom(m: *const Model, parent: Parent, gi: usize, hops: usize) GridShape {
+        if (m.fillFrame(parent, gi)) |ff| {
+            var sh = m.gridsIn(parent)[gi].shape;
+            const side = ff.side();
+            sh.pitch_x = side;
+            sh.pitch_y = side;
+            sh.stretch_x = 1;
+            sh.stretch_y = 1;
+            sh.polar = null;
+            sh.fill = true;
+            return sh;
+        }
         if (m.arrayLayout(parent, gi)) |al| return al.shape;
         const g = m.gridsIn(parent)[gi];
         if (g.link != .none and hops < 16) {
@@ -4480,6 +4530,7 @@ pub const Model = struct {
 
     /// Where point (`col`, `row`) of grid `gi` is, mm in the panel frame.
     pub fn gridPoint(m: *const Model, parent: Parent, gi: usize, col: f64, row: f64) geom.Point {
+        if (m.fillFrame(parent, gi)) |ff| return ff.point(@intFromFloat(@max(0, @round(col))), @intFromFloat(@max(0, @round(row))));
         const go = m.gridOrigin(parent, gi);
         const sh = m.gridShape(parent, gi);
         if (sh.polar) |pol| {
@@ -4496,6 +4547,7 @@ pub const Model = struct {
         const g = m.gridsIn(parent)[gi];
         const si = m.sketchIndex(g.sketch) orelse return null;
         const obj = g.object orelse return null;
+        if (m.fillFrame(parent, gi) != null) return null;
         const space = switch (parent) {
             .space => |i| i,
             .panel => |pi| m.spaceOf(pi),
@@ -4586,6 +4638,208 @@ pub const Model = struct {
                 return .{ .shape = sh, .origin = .{ .x = o.x + b.x0 + sh.pitch_x / 2, .y = o.y + b.y1 - sh.pitch_y / 2 } };
             },
         }
+    }
+
+    /// A grid fill's source (the owner, 2026-11-29): the tessellation
+    /// whose corners are its points, in the sketch as this use of it has
+    /// it, and where that sketch's origin is in the grid's parent's frame.
+    pub const FillFrame = struct {
+        sk: *const sketch_.Sketch,
+        geom: sketch_.GeomId,
+        t: sketch_.geometry.Tessellation,
+        at: geom.Point,
+
+        /// Its tiles' side, mm: what its points are apart.
+        pub fn side(f: FillFrame) f64 {
+            const sp = f.sk.vars.items[f.t.spacing];
+            return switch (f.t.sides) {
+                3 => sp * std.math.sqrt(3.0),
+                6 => sp / std.math.sqrt(3.0),
+                else => sp,
+            };
+        }
+
+        /// Point (`col`, `row`) (a bind point's i and j), in the parent's
+        /// frame, wherever the area is.
+        pub fn point(f: FillFrame, col: u32, row: u32) geom.Point {
+            const q = f.t.node(f.sk.vars.items, col, row) catch return f.at;
+            return .{ .x = f.at.x + q.x, .y = f.at.y + q.y };
+        }
+
+        /// Its points inside its area now, into `a`.
+        pub fn nodes(f: FillFrame, al: Allocator) Allocator.Error![]GridNode {
+            const ns = try sketch_.tessellation.nodes(f.sk, al, f.t);
+            const out = try al.alloc(GridNode, ns.len);
+            for (ns, out) |n, *o| {
+                const r = sketch_.geometry.Tessellation.nodeRef(n.i, n.j, n.k);
+                o.* = .{ .col = r[0], .row = r[1], .at = .{ .x = f.at.x + n.at.x, .y = f.at.y + n.at.y } };
+            }
+            return out;
+        }
+
+        /// Its area less its margin, in the parent's frame: what its
+        /// instances' shapes are clipped to.
+        pub fn clip(f: FillFrame, al: Allocator) Allocator.Error!?geom.Outline {
+            const ar = (try sketch_.tessellation.area(f.sk, al, f.t)) orelse return null;
+            const o = sketch_.tessellation.options(f.sk, f.t);
+            const less = try geom.tessellate.areaLess(al, ar, o.margin, o.tol);
+            return less.transformed(al, geom.Affine.translate(f.at.x, f.at.y)) catch error.OutOfMemory;
+        }
+    };
+
+    /// A grid's point, by its name (column and row, or a grid fill's
+    /// corner) and where it is in the parent's frame.
+    pub const GridNode = struct { col: u32, row: u32, at: geom.Point };
+
+    /// Grid `gi`'s source when it is a grid fill (its object a
+    /// tessellation with `grid` set); null for any other grid.
+    pub fn fillFrame(m: *const Model, parent: Parent, gi: usize) ?FillFrame {
+        const g = m.gridsIn(parent)[gi];
+        const obj = g.object orelse return null;
+        const si = m.sketchIndex(g.sketch) orelse return null;
+        const item = &m.sketches.items[si];
+        const at: geom.Point = switch (parent) {
+            .space => |sp| blk: {
+                if (sp >= m.spaces.items.len) return null;
+                for (m.spaces.items[sp].sketch_views.items) |v| if (v.sketch == g.sketch) break :blk v.at;
+                return null;
+            },
+            .panel => |pi| blk: {
+                const p = m.panels.items[pi];
+                if (p.sketch == g.sketch) break :blk .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y };
+                const sp = m.spaceOf(pi);
+                if (sp >= m.spaces.items.len) return null;
+                for (m.spaces.items[sp].sketch_views.items) |v| if (v.sketch == g.sketch) break :blk .{ .x = v.at.x - p.origin.x, .y = v.at.y - p.origin.y };
+                return null;
+            },
+        };
+        // Its own space shows the sketch as edited; elsewhere as accepted.
+        const home = switch (parent) {
+            .space => |sp| m.spaces.items[sp].home == g.sketch,
+            .panel => false,
+        };
+        const sk: *const sketch_.Sketch = if (home) &item.sketch else item.usedConst();
+        const mg = sketch_.composite.macroGeometry(sk, obj) orelse return null;
+        const t = switch (sk.geometry.items[mg].kind) {
+            .tessellation => |t| t,
+            else => return null,
+        };
+        if (!t.grid) return null;
+        return .{ .sk = sk, .geom = mg, .t = t, .at = at };
+    }
+
+    /// Grid `gi`'s points (a Cartesian or polar grid's every column and
+    /// row, a grid fill's corners inside its area), into `a`.
+    pub fn gridNodes(m: *const Model, al: Allocator, parent: Parent, gi: usize) Allocator.Error![]GridNode {
+        if (m.fillFrame(parent, gi)) |ff| return ff.nodes(al);
+        const sh = m.gridShape(parent, gi);
+        const out = try al.alloc(GridNode, @as(usize, sh.cols) * sh.rows);
+        for (0..sh.rows) |r| for (0..sh.cols) |c| {
+            out[r * sh.cols + c] = .{ .col = @intCast(c), .row = @intCast(r), .at = m.gridPoint(parent, gi, @floatFromInt(c), @floatFromInt(r)) };
+        };
+        return out;
+    }
+
+    /// Grid `gi`'s point nearest `at` (its parent's frame), within
+    /// `radius` mm.
+    pub fn nearestGridNode(m: *const Model, parent: Parent, gi: usize, at: geom.Point, radius: f64) ?GridNode {
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        var best: ?GridNode = null;
+        var bd = radius;
+        for (m.gridNodes(scratch.allocator(), parent, gi) catch return null) |n| {
+            const d = std.math.hypot(n.at.x - at.x, n.at.y - at.y);
+            if (d <= bd) {
+                bd = d;
+                best = n;
+            }
+        }
+        return best;
+    }
+
+    /// Whether grid `gi` has point (`col`, `row`) now.
+    pub fn gridHas(m: *const Model, parent: Parent, gi: usize, col: u32, row: u32) bool {
+        if (m.fillFrame(parent, gi)) |ff| {
+            var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+            defer scratch.deinit();
+            for (ff.nodes(scratch.allocator()) catch return false) |n| if (n.col == col and n.row == row) return true;
+            return false;
+        }
+        const sh = m.gridShape(parent, gi);
+        return col < sh.cols and row < sh.rows;
+    }
+
+    /// Instances of grid fills whose corner has left the area (the
+    /// outline drawn in, a margin widened): kept bound where the pattern
+    /// puts the corner, a problem to fix (remove them, or leave them
+    /// loose); back in place should the area grow again. Into `out`, as
+    /// (parent, grid, instance).
+    pub const Stranded = struct { parent: Parent, grid: usize, index: usize };
+    pub fn strandedInstances(m: *const Model, al: Allocator, out: *std.ArrayList(Stranded)) Allocator.Error!void {
+        for (0..m.parentCount()) |pk| {
+            const parent = m.parentAt(pk);
+            for (m.gridsIn(parent), 0..) |g, gi| {
+                const ff = m.fillFrame(parent, gi) orelse continue;
+                const ns = try ff.nodes(al);
+                for (g.instances.items, 0..) |inst, ii| {
+                    if (inst.loose != null) continue;
+                    const there = for (ns) |n| {
+                        if (n.col == inst.col and n.row == inst.row) break true;
+                    } else false;
+                    if (!there) try out.append(al, .{ .parent = parent, .grid = gi, .index = ii });
+                }
+            }
+        }
+    }
+
+    /// Keeps a grid for each grid fill in each use of its sketch (a view
+    /// in a space, a panel made from it), and drops grids whose
+    /// tessellation is no longer a grid fill or no longer there. Run after
+    /// every action, as dials' labels are kept.
+    pub fn syncGridFills(m: *Model) Error!void {
+        // Grids no longer wanted.
+        for (0..m.parentCount()) |pk| {
+            const parent = m.parentAt(pk);
+            var gi: usize = m.gridsIn(parent).len;
+            while (gi > 0) {
+                gi -= 1;
+                const g = m.gridsIn(parent)[gi];
+                if (!g.fill) continue;
+                if (m.fillFrame(parent, gi) == null) try m.removeGrid(parent, gi);
+            }
+        }
+        for (m.sketches.items) |item| {
+            const sk = &item.sketch;
+            for (sk.geometry.items, 0..) |gm, gid| {
+                if (gm.removed) continue;
+                const t = switch (gm.kind) {
+                    .tessellation => |t| t,
+                    else => continue,
+                };
+                if (!t.grid) continue;
+                const obj = sketch_.composite.objectOf(sk, @intCast(gid)) orelse continue;
+                for (m.spaces.items, 0..) |sp, si| for (sp.sketch_views.items) |v| if (v.sketch == item.id) {
+                    try m.ensureFillGrid(.{ .space = si }, item.id, obj);
+                };
+                for (m.panels.items, 0..) |p, pi| if (p.sketch == item.id) try m.ensureFillGrid(.{ .panel = pi }, item.id, obj);
+            }
+        }
+    }
+
+    fn ensureFillGrid(m: *Model, parent: Parent, sketch: ObjectId, obj: sketch_.GroupId) Error!void {
+        for (m.gridsIn(parent)) |g| if (g.fill and g.sketch == sketch and g.object != null and g.object.? == obj) return;
+        const gi = try m.addGrid(parent, .{ .x = 0, .y = 0 }, .{ .cols = 1, .rows = 1, .pitch_x = 1, .pitch_y = 1 });
+        const g = &m.gridsIn(parent)[gi];
+        g.sketch = sketch;
+        g.object = obj;
+        g.fill = true;
+        if (m.fillFrame(parent, gi) == null) {
+            _ = m.gridList(parent).orderedRemove(gi);
+            return;
+        }
+        var name_buf: [32]u8 = undefined;
+        const name = m.freshName(&name_buf, m.containerOf(parent), "Grid fill");
+        g.name = try m.a().dupe(u8, name);
     }
 
     /// Grid `gi`'s point (0, 0), mm in its parent's frame (an array's from
@@ -4705,6 +4959,15 @@ pub const Model = struct {
     /// borders, half a step past its outer points; a polar grid's, the
     /// square round its outer ring.
     pub fn gridExtent(m: *const Model, parent: Parent, gi: usize) geom.Box {
+        if (m.fillFrame(parent, gi)) |ff| {
+            var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+            defer scratch.deinit();
+            var b: geom.Box = .empty;
+            for (ff.nodes(scratch.allocator()) catch &.{}) |n| b = b.addPoint(n.at);
+            if (b.isEmpty()) b = geom.Box.empty.addPoint(ff.at);
+            const h = ff.side() / 2;
+            return .{ .x0 = b.x0 - h, .x1 = b.x1 + h, .y0 = b.y0 - h, .y1 = b.y1 + h };
+        }
         const go = m.gridOrigin(parent, gi);
         const sh = m.gridShape(parent, gi);
         if (sh.polar) |pol| {
@@ -4732,7 +4995,7 @@ pub const Model = struct {
         const sh = m.gridShape(parent, gi);
         // A polar grid's spans do not grow the box (its steps are an angle
         // and a ring): the stamp's size, at the spanned points' middle.
-        const polar = sh.polar != null;
+        const polar = sh.polar != null or sh.fill;
         const w = if (polar) st.w else st.w + @as(f64, @floatFromInt(inst.cols - 1)) * sh.stepX();
         const h = if (polar) st.h else st.h + @as(f64, @floatFromInt(inst.rows - 1)) * sh.stepY();
         const c: geom.Point = inst.loose orelse blk: {
@@ -4782,6 +5045,8 @@ pub const Model = struct {
     pub fn setGridShape(m: *Model, parent: Parent, gi: usize, shape: GridShape, dropped: Dropped) Error!void {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
         if (shape.cols == 0 or shape.rows == 0 or !(shape.pitch_x > 0 and shape.pitch_y > 0) or !(shape.stretch_x > 0 and shape.stretch_y > 0)) return error.BadSize;
+        // A grid fill's points are its tessellation's: set there.
+        if (m.fillFrame(parent, gi) != null) return error.BadSize;
         const id = m.gridsIn(parent)[gi].id;
         // Settle the ones about to lose their points first, at their places
         // under the old shape.
@@ -4836,6 +5101,7 @@ pub const Model = struct {
     /// Moves grid `gi`'s point (0, 0) to `origin`.
     pub fn moveGrid(m: *Model, parent: Parent, gi: usize, origin: geom.Point) Error!void {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
+        if (m.fillFrame(parent, gi) != null) return error.BadSize;
         if (m.arrayFrame(parent, gi) != null) {
             // An array's points are its sketch's: the object is moved.
             try m.shapeArray(parent, gi, m.gridShape(parent, gi), origin);
@@ -4941,8 +5207,7 @@ pub const Model = struct {
             if (si >= g.stamps.items.len) return error.NoSuchItem;
             break :blk g.stamps.items[si];
         };
-        const sh = m.gridShape(parent, gi);
-        if (col >= sh.cols or row >= sh.rows) return error.NoSuchItem;
+        if (!m.gridHas(parent, gi, col, row)) return error.NoSuchItem;
         if (m.instanceAt(parent, gi, st.id, col, row) != null) return error.NoRoom;
         var buf: [48]u8 = undefined;
         const prefix: []const u8 = switch (st.role) {
@@ -4964,12 +5229,15 @@ pub const Model = struct {
         const g = m.gridsIn(parent)[gi];
         if (si >= g.stamps.items.len) return error.NoSuchItem;
         const sid = g.stamps.items[si].id;
+        _ = sh;
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
         var n: usize = 0;
-        for (0..sh.rows) |r| for (0..sh.cols) |c| {
-            if (m.instanceAt(parent, gi, sid, @intCast(c), @intCast(r)) != null) continue;
-            _ = try m.addInstance(parent, gi, si, @intCast(c), @intCast(r));
+        for (try m.gridNodes(scratch.allocator(), parent, gi)) |p| {
+            if (m.instanceAt(parent, gi, sid, p.col, p.row) != null) continue;
+            _ = try m.addInstance(parent, gi, si, p.col, p.row);
             n += 1;
-        };
+        }
         return n;
     }
 
@@ -4982,7 +5250,9 @@ pub const Model = struct {
         var g = &m.gridsIn(parent)[gi];
         if (ii >= g.instances.items.len) return error.NoSuchItem;
         const inst = g.instances.items[ii];
-        if (cols == 0 or rows == 0 or inst.col + cols > sh.cols or inst.row + rows > sh.rows) return error.BadSize;
+        // A grid fill's corners are no columns and rows: no spans.
+        if (sh.fill and (cols != 1 or rows != 1)) return error.BadSize;
+        if (!sh.fill and (cols == 0 or rows == 0 or inst.col + cols > sh.cols or inst.row + rows > sh.rows)) return error.BadSize;
         const tile_id = inst.tile;
         var k: usize = 0;
         while (k < g.instances.items.len) {
@@ -5009,7 +5279,9 @@ pub const Model = struct {
     pub fn placeInstance(m: *Model, parent: Parent, gi: usize, si: usize, col: u32, row: u32, cols: u32, rows: u32) Error!TileId {
         if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
         const sh = m.gridShape(parent, gi);
-        if (cols == 0 or rows == 0 or col + cols > sh.cols or row + rows > sh.rows) return error.BadSize;
+        if (sh.fill) {
+            if (cols != 1 or rows != 1 or !m.gridHas(parent, gi, col, row)) return error.BadSize;
+        } else if (cols == 0 or rows == 0 or col + cols > sh.cols or row + rows > sh.rows) return error.BadSize;
         const g = &m.gridsIn(parent)[gi];
         if (si >= g.stamps.items.len) return error.NoSuchItem;
         const sid = g.stamps.items[si].id;
@@ -5052,10 +5324,21 @@ pub const Model = struct {
         const g = &m.gridsIn(parent)[gi];
         if (ii >= g.instances.items.len) return error.NoSuchItem;
         const inst = &g.instances.items[ii];
-        if (col + inst.cols > sh.cols or row + inst.rows > sh.rows) return error.BadSize;
+        if (sh.fill) {
+            if (!m.gridHas(parent, gi, col, row)) return error.BadSize;
+        } else if (col + inst.cols > sh.cols or row + inst.rows > sh.rows) return error.BadSize;
         inst.col = col;
         inst.row = row;
         inst.loose = null;
+        m.revision += 1;
+    }
+
+    /// Leaves instance `ii` where it is, no longer bound to its point.
+    pub fn unbindInstance(m: *Model, parent: Parent, gi: usize, ii: usize) Error!void {
+        if (!m.hasParent(parent) or gi >= m.gridsIn(parent).len) return error.NoSuchItem;
+        if (ii >= m.gridsIn(parent)[gi].instances.items.len) return error.NoSuchItem;
+        const b = m.instanceBox(parent, gi, ii) orelse return error.NoSuchItem;
+        m.gridsIn(parent)[gi].instances.items[ii].loose = .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
         m.revision += 1;
     }
 
@@ -6079,6 +6362,7 @@ pub const Model = struct {
         try m.syncTextSheets();
         try m.syncCaptions();
         try m.syncDials();
+        try m.syncGridFills();
         if (m.sheets.items.len == 0) return;
         const al = m.arena.child_allocator;
         var near: std.ArrayList(TileId) = .empty;
@@ -6541,6 +6825,7 @@ pub const Model = struct {
             .rectangle => "Rectangle",
             .rounded_rectangle => "RoundedRectangle",
             .slot => "Slot",
+            .hexagon => "Hexagon",
         };
         var sk = try sketch_.Sketch.init(m.a());
         try buildShape(m.a(), m.arena.child_allocator, &sk, kind);
@@ -10748,7 +11033,7 @@ test "ready-made shape sketches are fully constrained, sized by their parameters
     defer m.deinit();
     var scratch: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer scratch.deinit();
-    for ([_]ShapeSketch{ .circle, .rectangle, .rounded_rectangle, .slot }) |kind| {
+    for ([_]ShapeSketch{ .circle, .rectangle, .rounded_rectangle, .slot, .hexagon }) |kind| {
         const si = try m.addShapeSketch(kind);
         const sk = &m.sketches.items[si].sketch;
         const an = try sk.analyse(std.testing.allocator, scratch.allocator());

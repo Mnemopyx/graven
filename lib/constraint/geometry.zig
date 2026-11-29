@@ -269,9 +269,50 @@ pub const Tessellation = struct {
     /// Whole tiles only (else those crossing the edge are cut to it).
     whole: bool = false,
     outline: u32 = 0,
+    /// A grid fill (the owner, 2026-11-29): its tiles' corners inside the
+    /// area are points (`PointRef.node`, named by `nodeRef`), drawn,
+    /// bindable, and a grid's points where stamps are put.
+    grid: bool = false,
 
     pub fn unknowns(t: Tessellation) [5]VarId {
         return .{ t.c.x, t.c.y, t.spacing, t.angle, t.margin };
+    }
+
+    /// Lattice indices are kept unsigned in a bind point's (i, j), offset
+    /// by this; `j` also holds the corner `k` (`j = (j' + bias) * 4 + k`).
+    pub const node_bias: i64 = 1 << 20;
+
+    /// The bind point (`.node`'s i and j) of corner `k` at lattice point
+    /// (i, j) of the pattern (`geom.tessellate.Node`).
+    pub fn nodeRef(i: i64, j: i64, k: u8) [2]u32 {
+        return .{ @intCast(i + node_bias), @intCast((j + node_bias) * 4 + k) };
+    }
+
+    /// The pattern's lattice point and corner a bind point's (i, j) names.
+    pub fn nodeOf(i: u32, j: u32) struct { i: i64, j: i64, k: u8 } {
+        return .{ .i = @as(i64, i) - node_bias, .j = @divFloor(@as(i64, j), 4) - node_bias, .k = @intCast(j % 4) };
+    }
+
+    /// The corner's place for a spacing of 1 and no turn, from the tile
+    /// centred at `c`: null when the tile has no such corner.
+    pub fn nodeLocal(t: Tessellation, i: u32, j: u32) ?Point {
+        const ti = geom.tessellate.tilingFor(t.sides) orelse return null;
+        const n = nodeOf(i, j);
+        if (n.k >= ti.vertices.len) return null;
+        const fi: f64 = @floatFromInt(n.i);
+        const fj: f64 = @floatFromInt(n.j);
+        const v = ti.vertices[n.k];
+        return .{ .x = fi * ti.u.x + fj * ti.v.x + v.x, .y = fi * ti.u.y + fj * ti.v.y + v.y };
+    }
+
+    /// Where bind point (i, j) is now (wherever the area is).
+    pub fn node(t: Tessellation, vars: []const f64, i: u32, j: u32) Error!Point {
+        const q = t.nodeLocal(i, j) orelse return error.NoSuchPoint;
+        const sp = vars[t.spacing];
+        const a = vars[t.angle];
+        const c = @cos(a) * sp;
+        const sn = @sin(a) * sp;
+        return .{ .x = vars[t.c.x] + c * q.x - sn * q.y, .y = vars[t.c.y] + sn * q.x + c * q.y };
     }
 };
 
@@ -424,6 +465,7 @@ pub const Store = struct {
         if (r.geom < s.geometry.len and !s.geometry[r.geom].removed) switch (s.geometry[r.geom].kind) {
             .affine => |af| return if (r.role == .point) .{ .x = af.x.at(s.vars), .y = af.y.at(s.vars) } else error.NoSuchPoint,
             .polar_grid => |pg| if (r.role == .node) return pg.node(s.vars, r.i, r.j),
+            .tessellation => |t| if (r.role == .node) return t.node(s.vars, r.i, r.j),
             else => {},
         };
         const p = try s.pointOf(r);
@@ -439,6 +481,10 @@ pub const Store = struct {
                 if (p.geom >= s.geometry.len or s.geometry[p.geom].removed) return true;
                 switch (s.geometry[p.geom].kind) {
                     .polar_grid => |pg| if (!pg.has(p.i, p.j)) return true,
+                    // Its lattice runs on past the area: a corner is
+                    // always somewhere (outside the area, a problem the
+                    // sketch reports, not the solver).
+                    .tessellation => |t| if (t.nodeLocal(p.i, p.j) == null) return true,
                     else => return true,
                 }
             },
@@ -766,6 +812,16 @@ pub const Local = struct {
                 const t = t0.add(l.get(pg.t[1]).sub(t0).scale(fi));
                 const c = l.p(pg.c);
                 return .{ .x = c.x.add(rad.mul(t.cos())), .y = c.y.add(rad.mul(t.sin())) };
+            },
+            // c + spacing · R(angle) · q, q the corner in the lattice.
+            .tessellation => |ts| if (r.role == .node) {
+                const q = ts.nodeLocal(r.i, r.j) orelse return error.NoSuchPoint;
+                const sp = l.get(ts.spacing);
+                const a = l.get(ts.angle);
+                const c = l.p(ts.c);
+                const cs = a.cos().mul(sp);
+                const sn = a.sin().mul(sp);
+                return .{ .x = c.x.add(cs.scale(q.x)).sub(sn.scale(q.y)), .y = c.y.add(sn.scale(q.x)).add(cs.scale(q.y)) };
             },
             else => {},
         };

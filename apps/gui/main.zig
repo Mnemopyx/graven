@@ -3807,6 +3807,8 @@ fn frame() !dvui.App.Result {
                 sample_objects = true;
             } else if (std.mem.eql(u8, which, "tessellation")) {
                 sample_tessellation = true;
+            } else if (std.mem.eql(u8, which, "grid-fill")) {
+                loadGridFillSample();
             } else if (std.mem.eql(u8, which, "dial")) {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
@@ -11361,7 +11363,7 @@ fn panelGrids(pi: usize) !void {
 fn stampShape(pi: Parent, gi: usize, si: usize, st: layout.model.Stamp, n: usize) !void {
     const Shape = layout.model.ShapeSketch;
     const kinds = std.enums.values(Shape);
-    const ready = [_][]const u8{ "Circle", "Rectangle", "Rounded rectangle", "Slot" };
+    const ready = [_][]const u8{ "Circle", "Rectangle", "Rounded rectangle", "Slot", "Hexagon" };
     const ar = dvui.currentWindow().arena();
     const sketches = state.model.sketches.items;
     var names: std.ArrayList([]const u8) = .empty;
@@ -11444,56 +11446,65 @@ fn gridProperties(pi: Parent, gi: usize) !void {
         if (followers > 0) propText("Followed by", "{d} grids", .{followers}, 3);
     }
     heading("Points", .{}, 10);
-    var changed = false;
-    const polar = sh.polar != null;
-    if (numberProp(if (polar) "Around" else "Columns", @floatFromInt(sh.cols), 1, 200, 11)) |v| {
-        sh.cols = @intFromFloat(@round(v));
-        changed = true;
-    }
-    if (numberProp(if (polar) "Rings" else "Rows", @floatFromInt(sh.rows), 1, 200, 12)) |v| {
-        sh.rows = @intFromFloat(@round(v));
-        changed = true;
-    }
-    if (numberProp(if (polar) "Angle between, °" else "Spacing across, mm", sh.pitch_x, 0.1, 1000, 13)) |v| {
-        sh.pitch_x = v;
-        changed = true;
-    }
-    if (numberProp(if (polar) "Ring spacing, mm" else "Spacing down, mm", sh.pitch_y, 0.1, 1000, 14)) |v| {
-        sh.pitch_y = v;
-        changed = true;
-    }
-    if (sh.polar) |*pol| {
-        if (numberProp("First ring radius, mm", pol.radius, 0, 10000, 31)) |v| {
-            pol.radius = v;
+    if (sh.fill) {
+        // A grid fill's points are its tessellation's corners: set there.
+        const ns = state.model.gridNodes(dvui.currentWindow().arena(), pi, gi) catch &.{};
+        propText("Points", "{d}: its tiles' corners inside the fill", .{ns.len}, 11);
+        propText("Apart", "{d:.3} mm", .{sh.stepX()}, 12);
+        propText("", "Its spacing, turn, offset and margin are the tessellation's, in the sketch.", .{}, 13);
+    } else {
+        var changed = false;
+        const polar = sh.polar != null;
+        if (numberProp(if (polar) "Around" else "Columns", @floatFromInt(sh.cols), 1, 200, 11)) |v| {
+            sh.cols = @intFromFloat(@round(v));
             changed = true;
         }
-        if (numberProp("Start angle, °", pol.start, -360, 360, 32)) |v| {
-            pol.start = v;
+        if (numberProp(if (polar) "Rings" else "Rows", @floatFromInt(sh.rows), 1, 200, 12)) |v| {
+            sh.rows = @intFromFloat(@round(v));
             changed = true;
         }
+        if (numberProp(if (polar) "Angle between, °" else "Spacing across, mm", sh.pitch_x, 0.1, 1000, 13)) |v| {
+            sh.pitch_x = v;
+            changed = true;
+        }
+        if (numberProp(if (polar) "Ring spacing, mm" else "Spacing down, mm", sh.pitch_y, 0.1, 1000, 14)) |v| {
+            sh.pitch_y = v;
+            changed = true;
+        }
+        if (sh.polar) |*pol| {
+            if (numberProp("First ring radius, mm", pol.radius, 0, 10000, 31)) |v| {
+                pol.radius = v;
+                changed = true;
+            }
+            if (numberProp("Start angle, °", pol.start, -360, 360, 32)) |v| {
+                pol.start = v;
+                changed = true;
+            }
+        }
+        if (numberProp("Stretch across", sh.stretch_x, 0.01, 100, 15)) |v| {
+            sh.stretch_x = v;
+            changed = true;
+        }
+        if (numberProp("Stretch down", sh.stretch_y, 0.01, 100, 16)) |v| {
+            sh.stretch_y = v;
+            changed = true;
+        }
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 17 });
+            defer row.deinit();
+            propName("Points removed");
+            const names = [_][]const u8{ "remove what is on them", "leave it in place" };
+            var choice: usize = if (grid_dropped == .remove) 0 else 1;
+            if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 17 })) grid_dropped = if (choice == 0) .remove else .leave;
+        }
+        if (changed) actM(mergeKey(.{ "grid", pi, gi }), .setGridShape, .{ pi, gi, sh, grid_dropped }) catch {
+            tell("That shape cannot be used. ");
+        };
+        const go = state.model.gridOrigin(pi, gi);
+        if (numberProp("First point across, mm", go.x, -10000, 10000, 18)) |v| try actM(mergeKey(.{ "gridat", pi, gi }), .moveGrid, .{ pi, gi, geom.Point{ .x = v, .y = go.y } });
+        if (numberProp("First point up, mm", go.y, -10000, 10000, 19)) |v| try actM(mergeKey(.{ "gridat", pi, gi }), .moveGrid, .{ pi, gi, geom.Point{ .x = go.x, .y = v } });
+
     }
-    if (numberProp("Stretch across", sh.stretch_x, 0.01, 100, 15)) |v| {
-        sh.stretch_x = v;
-        changed = true;
-    }
-    if (numberProp("Stretch down", sh.stretch_y, 0.01, 100, 16)) |v| {
-        sh.stretch_y = v;
-        changed = true;
-    }
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 17 });
-        defer row.deinit();
-        propName("Points removed");
-        const names = [_][]const u8{ "remove what is on them", "leave it in place" };
-        var choice: usize = if (grid_dropped == .remove) 0 else 1;
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 17 })) grid_dropped = if (choice == 0) .remove else .leave;
-    }
-    if (changed) actM(mergeKey(.{ "grid", pi, gi }), .setGridShape, .{ pi, gi, sh, grid_dropped }) catch {
-        tell("That shape cannot be used. ");
-    };
-    const go = state.model.gridOrigin(pi, gi);
-    if (numberProp("First point across, mm", go.x, -10000, 10000, 18)) |v| try actM(mergeKey(.{ "gridat", pi, gi }), .moveGrid, .{ pi, gi, geom.Point{ .x = v, .y = go.y } });
-    if (numberProp("First point up, mm", go.y, -10000, 10000, 19)) |v| try actM(mergeKey(.{ "gridat", pi, gi }), .moveGrid, .{ pi, gi, geom.Point{ .x = go.x, .y = v } });
 
     // Its stamps.
     const lifo = dvui.currentWindow().lifo();
@@ -11683,8 +11694,14 @@ fn peTarget() ?struct { parent: Parent, grid: usize, stamp: usize } {
 fn peGridAt(at: geom.Point) ?GridAt {
     const pe = panel_edit orelse return null;
     if (pe.panel >= state.model.panels.items.len or pe.grid >= state.model.gridsIn(.{ .panel = pe.panel }).len) return null;
-    const o = onSheetPoint(.{ .panel = pe.panel }, state.model.gridPoint(.{ .panel = pe.panel }, pe.grid, 0, 0));
     const sh = state.model.gridShape(.{ .panel = pe.panel }, pe.grid);
+    if (sh.fill) {
+        // The corner nearest, within half a side (`at` on the sheet).
+        const po = onSheetPoint(.{ .panel = pe.panel }, .{ .x = 0, .y = 0 });
+        const n = state.model.nearestGridNode(.{ .panel = pe.panel }, pe.grid, .{ .x = at.x - po.x, .y = at.y - po.y }, sh.stepX() / 2) orelse return null;
+        return .{ .col = n.col, .row = n.row };
+    }
+    const o = onSheetPoint(.{ .panel = pe.panel }, state.model.gridPoint(.{ .panel = pe.panel }, pe.grid, 0, 0));
     const c = @round((at.x - o.x) / sh.stepX());
     const r = @round((o.y - at.y) / sh.stepY());
     if (c < 0 or r < 0 or c >= @as(f64, @floatFromInt(sh.cols)) or r >= @as(f64, @floatFromInt(sh.rows))) return null;
@@ -11707,6 +11724,7 @@ fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const rows = @max(from.row, hover.row) - r0 + 1;
     const st = state.model.gridsIn(t.parent)[t.grid].stamps.items[t.stamp];
     const sh = state.model.gridShape(t.parent, t.grid);
+    if (sh.fill and (cols != 1 or rows != 1)) return;
     const w = st.w + @as(f64, @floatFromInt(cols - 1)) * sh.stepX();
     const h = st.h + @as(f64, @floatFromInt(rows - 1)) * sh.stepY();
     const p = state.model.gridPoint(t.parent, t.grid, @as(f64, @floatFromInt(c0)) + @as(f64, @floatFromInt(cols - 1)) / 2, @as(f64, @floatFromInt(r0)) + @as(f64, @floatFromInt(rows - 1)) / 2);
@@ -19747,6 +19765,11 @@ const button_handlers = [_]ButtonHandler{
             const inst = state.model.gridsIn(at.parent)[at.grid].instances.items[at.index];
             const c = inst.loose orelse return;
             const sh = state.model.gridShape(at.parent, at.grid);
+            if (sh.fill) {
+                const n = state.model.nearestGridNode(at.parent, at.grid, c, std.math.inf(f64)) orelse return tell("The grid fill has no points. ");
+                act(.bindInstance, .{ at.parent, at.grid, at.index, n.col, n.row }) catch tell("It does not fit on the grid. ");
+                return;
+            }
             const o = state.model.gridPoint(at.parent, at.grid, 0, 0);
             const col = @min(@as(f64, @floatFromInt(sh.cols - inst.cols)), @max(0, @round((c.x - o.x) / sh.stepX())));
             const row = @min(@as(f64, @floatFromInt(sh.rows - inst.rows)), @max(0, @round((o.y - c.y) / sh.stepY())));
@@ -22653,6 +22676,9 @@ fn tessellationProperties(it: SkPlace, obj: skl.GroupId) void {
     if (choiceRow(comptime elements.get("object.tile").label, &tess_names, cur, 9720)) |k| Set.f(obj, "sides", @floatFromInt(tess_tile_sides[k]));
     var whole = t.whole;
     if (tcheckbox(@src(), &whole, comptime elements.get("object.whole-tiles-only").label, .{ .id_extra = 9721 })) Set.f(obj, "whole", if (whole) 1 else 0);
+    // A grid fill: its corners are points that take stamps.
+    var grid = t.grid;
+    if (tcheckbox(@src(), &grid, comptime elements.get("object.grid-fill").label, .{ .id_extra = 9722 })) Set.f(obj, "grid", if (grid) 1 else 0);
     const Field = struct { id: []const u8, label: []const u8, prop: []const u8, value: f64, min: f64, max: f64, k: f64 };
     const deg = 180.0 / std.math.pi;
     const fields = [_]Field{
@@ -24622,6 +24648,10 @@ const ProblemKind = enum {
     /// longer give (fewer columns or rings): kept, holding nothing until
     /// the count is back or it is removed.
     bind_point_gone,
+    /// An instance of a grid fill whose corner has left the fill's area
+    /// (its outline drawn in, its margin widened): kept bound where the
+    /// pattern puts the corner, back in place should the area grow again.
+    grid_point_gone,
 };
 
 /// Where a problem shows: a box on the sheet (mm), in a parent's frame
@@ -24676,6 +24706,11 @@ fn fixes(kind: ProblemKind) []const Fix {
             .{ .label = "Choose their array: its spacing and the holes' size…", .run = fixChooseGrid },
             .{ .label = "Choose the first hole…", .run = fixChooseTile },
         },
+        .grid_point_gone => &.{
+            .{ .label = "Remove the instance", .run = fixRemoveInstance },
+            .{ .label = "Leave it where it is, unbound", .run = fixUnbindInstance },
+            .{ .label = "Edit the sketch: the fill's outline or margin…", .run = fixEditSketch },
+        },
         .bind_point_gone => &.{
             .{ .label = "Raise its count back, so the point is there again", .run = fixRaiseCount },
             .{ .label = "Remove the constraint", .run = fixRemoveConstraint },
@@ -24718,6 +24753,25 @@ fn fixChooseTile(p: *const Problem) void {
     if (sketch_edit != null) leaveSketch();
     state.context = .{ .tile = t };
     showProperties();
+}
+
+/// The grid instance of problem `p`'s tile.
+fn problemInstance(p: *const Problem) ?struct { parent: Parent, grid: usize, index: usize } {
+    const t = p.tile orelse return null;
+    const at = state.model.gridInstanceOf(t) orelse return null;
+    return .{ .parent = at.parent, .grid = at.grid, .index = at.index };
+}
+
+fn fixRemoveInstance(p: *const Problem) void {
+    const at = problemInstance(p) orelse return;
+    act(.removeInstance, .{ at.parent, at.grid, at.index }) catch return;
+    refreshProblems();
+}
+
+fn fixUnbindInstance(p: *const Problem) void {
+    const at = problemInstance(p) orelse return;
+    act(.unbindInstance, .{ at.parent, at.grid, at.index }) catch return;
+    refreshProblems();
 }
 
 fn fixChooseGrid(p: *const Problem) void {
@@ -24887,6 +24941,19 @@ fn refreshProblems() void {
                 const text = std.fmt.allocPrint(a, "Holes {s} and {s} overlap ({d:.2} mm² shared): the panel is cut by their union.", .{ state.model.tileConst(t).designator, state.model.tileConst(o).designator, iss.amount }) catch continue;
                 list.append(a, .{ .kind = .holes_overlap, .key = problemKey(.holes_overlap, &.{ pk, @backingInt(t), @backingInt(o) }, ""), .level = .warning, .text = text, .tile = t, .parent = w.parent, .grid = ts.grid, .sketch = ts.sketch, .areas = areas.items }) catch {};
             }
+        }
+    }
+    // Grid fills' instances whose corner has left the area.
+    {
+        var lost: std.ArrayList(layout.model.Model.Stranded) = .empty;
+        state.model.strandedInstances(a, &lost) catch {};
+        for (lost.items) |x| {
+            const g = state.model.gridsIn(x.parent)[x.grid];
+            const inst = g.instances.items[x.index];
+            var areas: std.ArrayList(ProblemArea) = .empty;
+            if (state.model.instanceBox(x.parent, x.grid, x.index)) |b| areas.append(a, .{ .parent = x.parent, .box = onSheet(x.parent, b) }) catch {};
+            const text = std.fmt.allocPrint(a, "{s} of {s}: its corner is outside the fill now; it stays where the pattern puts it.", .{ state.model.tileConst(inst.tile).designator, g.name }) catch continue;
+            list.append(a, .{ .kind = .grid_point_gone, .key = problemKey(.grid_point_gone, &.{ @backingInt(inst.tile), inst.col, inst.row }, ""), .level = .warning, .text = text, .tile = inst.tile, .parent = x.parent, .grid = x.grid, .sketch = state.model.sketchIndex(g.sketch), .areas = areas.items }) catch {};
         }
     }
     // Constraints on bind points a macro object's counts took away.
@@ -32554,6 +32621,62 @@ fn loadArraySample() void {
     state.view.fit = null;
 }
 
+/// GRAVEN_SAMPLE=grid-fill (the owner, 2026-11-29): a hexagonal mesh in a
+/// face. A rectangle's face filled with triangles as a grid fill, 2 mm
+/// kept clear inside it; made a panel; a regular hexagon cut on every
+/// corner of the triangles (1.2 mm webs between them), those at the edge
+/// clipped to the fill.
+fn loadGridFillSample() void {
+    const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
+    state.model.sketches.items[index].shape = null;
+    state.model.sketches.items[index].name = "Mesh";
+    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "80" } } }) catch {};
+    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "50" } } }) catch {};
+    {
+        const sk = &state.model.sketches.items[index].sketch;
+        for (sk.geometry.items, 0..) |g, gi| {
+            if (g.removed or g.reference or g.construction) continue;
+            if (g.kind == .segment) _ = act(.setInk, .{ index, @as(u32, @intCast(gi)), true }) catch {};
+        }
+    }
+    // Triangles with sides of 8 mm (centres 8/√3 apart), a corner at the
+    // middle.
+    const side = 8.0;
+    const g = act(.editSketch, .{ index, layout.model.SketchEdit{ .tessellate = .{ .at = .{ .x = 0, .y = 0 }, .sides = 3, .spacing = side / @sqrt(3.0) } } }) catch return;
+    const obj = blk: {
+        const sk = &state.model.sketches.items[index].sketch;
+        break :blk skl.composite.objectOf(sk, g) orelse return;
+    };
+    const Set = struct {
+        fn f(i: usize, o: skl.GroupId, name: []const u8, v: f64) void {
+            _ = act(.editSketch, .{ i, layout.model.SketchEdit{ .object_prop = .{ .object = o, .name = name, .value = v } } }) catch {};
+        }
+    };
+    Set.f(index, obj, "margin", 2);
+    // A corner of the triangles on the face's middle: the tile centred
+    // there moved down by its centre's height over its base.
+    Set.f(index, obj, "y", side / @sqrt(3.0) / 2.0);
+    Set.f(index, obj, "grid", 1);
+    const pi = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
+    state.model.syncGridFills() catch {};
+    const grids = state.model.gridsIn(.{ .panel = pi });
+    const gi = for (grids, 0..) |x, k| {
+        if (x.fill) break k;
+    } else return;
+    const proto = act(.addPrototype, .{layout.model.TilePrototype{ .name = "Cell" }}) catch return;
+    const hex = act(.addShapeSketch, .{layout.model.ShapeSketch.hexagon}) catch return;
+    const w = side - 1.2;
+    _ = act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = proto, .role = .hole, .w = w, .h = w * 2 / @sqrt(3.0), .sketch = state.model.sketches.items[hex].id } }) catch return;
+    _ = act(.fillGrid, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0) }) catch {};
+    state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = gi } };
+    // GRAVEN_FILL_MARGIN=mm: the fill's margin changed after (corners
+    // left outside: their instances flagged).
+    if (platform.env("GRAVEN_FILL_MARGIN")) |v| Set.f(index, obj, "margin", std.fmt.parseFloat(f64, v) catch 2);
+    // GRAVEN_SKETCH_EDIT=1: its sketch being edited, in its own space (the
+    // triangles' corners shown as points).
+    if (platform.env("GRAVEN_SKETCH_EDIT") != null) sample_edit_home = act(.homeSpace, .{index}) catch null;
+}
+
 fn loadSketchPanelSample() void {
     const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "70" } } }) catch {};
@@ -33538,8 +33661,21 @@ const sk_points_max = 1024;
 
 /// The points of a geometry, with their roles: a macro's bind points too,
 /// the last of each run as `last` (it stays the last as counts change).
-fn skPointsOf(g: skl.Geometry, buf: *[sk_points_max]skl.PointRef, id: skl.GeomId) []skl.PointRef {
+fn skPointsOf(s: *const skl.Sketch, g: skl.Geometry, buf: *[sk_points_max]skl.PointRef, id: skl.GeomId) []skl.PointRef {
     switch (g.kind) {
+        // A grid fill's: its centre and its tiles' corners inside its area.
+        .tessellation => |t| if (t.grid) {
+            buf[0] = .{ .geom = id, .role = .centre };
+            var n: usize = 1;
+            const ns = skl.tessellation.nodes(s, dvui.currentWindow().arena(), t) catch &.{};
+            for (ns) |x| {
+                if (n >= buf.len) break;
+                const r = skl.geometry.Tessellation.nodeRef(x.i, x.j, x.k);
+                buf[n] = .{ .geom = id, .role = .node, .i = r[0], .j = r[1] };
+                n += 1;
+            }
+            return buf[0..n];
+        },
         // A dial's: each large tick's two ends and label place, each
         // small tick's inner end (the last tick as `last`).
         .polar_grid => |pg| if (pg.dial != null) {
@@ -33605,7 +33741,7 @@ fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) vo
         const tags = layout.tags.ofGeometry(g);
         if (!hidden.shows(tags)) continue;
         var buf: [sk_points_max]skl.PointRef = undefined;
-        for (skPointsOf(g, &buf, @intCast(gi))) |r| {
+        for (skPointsOf(s, g, &buf, @intCast(gi))) |r| {
             if (!hidden.showsTag(.points) and !g.reference) break;
             const p = s.point(r) catch continue;
             const d0 = skDist(p, q);
@@ -33775,7 +33911,7 @@ fn skSnapper(it: SkPlace, moving: ?geom.Point) *const geom.snap.Snapper {
                 // A macro's centre and bind points.
                 .polar_grid, .tessellation => {
                     var buf: [sk_points_max]skl.PointRef = undefined;
-                    for (skPointsOf(g, &buf, id)) |r| if (sk.point(r) catch null) |q| Add.pt(&s, a, q, o, moving);
+                    for (skPointsOf(sk, g, &buf, id)) |r| if (sk.point(r) catch null) |q| Add.pt(&s, a, q, o, moving);
                 },
             }
         }
@@ -35635,7 +35771,7 @@ fn skBoxSelect(s: *const skl.Sketch, a: geom.Point, b: geom.Point, add: bool) vo
     for (s.geometry.items, 0..) |g, gi| {
         if (g.removed or g.reference) continue;
         var buf: [sk_points_max]skl.PointRef = undefined;
-        const pts = skPointsOf(g, &buf, @intCast(gi));
+        const pts = skPointsOf(s, g, &buf, @intCast(gi));
         var all = pts.len > 0 and g.kind != .ray;
         for (pts) |r| {
             const p = s.point(r) catch continue;
@@ -35985,7 +36121,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         skDrawGeometry(area, it, g, if (g.construction) colour.opacity(0.75) else colour, if (g.construction) px else 2 * px, g.construction);
         if (!it.shows(.points)) continue;
         var buf: [sk_points_max]skl.PointRef = undefined;
-        for (skPointsOf(g, &buf, id)) |r| {
+        for (skPointsOf(s, g, &buf, id)) |r| {
             const p = s.point(r) catch continue;
             const sel = skSelected(.{ .point = r });
             const rad: f32 = if (sel) 4 else 2.5;

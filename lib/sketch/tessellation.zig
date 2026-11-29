@@ -101,6 +101,50 @@ fn hashOf(ar: geom.Outline, o: tess.Options) u64 {
     return h.final();
 }
 
+// Grid fills' corners, cached the same way.
+const NodeEntry = struct { key: u64, nodes: []tess.Node };
+var node_cache: [16]?NodeEntry = @splat(null);
+var node_next: usize = 0;
+
+/// A grid fill's points (the owner, 2026-11-29): the corners of its tiles
+/// inside its area less its margin, each named by its place in the
+/// pattern (`geometry.Tessellation.nodeRef`), so a point keeps its name as
+/// the area changes. Into `a` (empty when the area does not close).
+pub fn nodes(s: *const Sketch, a: Allocator, t: Tessellation) Allocator.Error![]tess.Node {
+    var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer scratch.deinit();
+    const sa = scratch.allocator();
+    const ar = (try area(s, sa, t)) orelse return &.{};
+    var o = options(s, t);
+    if (tess.tilingFor(o.sides) == null or !(o.spacing > 0)) return &.{};
+    o.nodes = true;
+    const key = hashOf(ar, o);
+    {
+        cache_lock.lock();
+        defer cache_lock.unlock();
+        for (node_cache) |e| if (e) |x| if (x.key == key) return a.dupe(tess.Node, x.nodes);
+    }
+    const r = tess.tessellate(sa, ar, o) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return &.{},
+    };
+    cache_lock.lock();
+    defer cache_lock.unlock();
+    if (std.heap.page_allocator.dupe(tess.Node, r.nodes)) |keep| {
+        if (node_cache[node_next]) |old| std.heap.page_allocator.free(old.nodes);
+        node_cache[node_next] = .{ .key = key, .nodes = keep };
+        node_next = (node_next + 1) % node_cache.len;
+    } else |_| {}
+    return a.dupe(tess.Node, r.nodes);
+}
+
+/// Whether grid fill `t` has bind point (i, j) inside its area now.
+pub fn hasNode(s: *const Sketch, a: Allocator, t: Tessellation, i: u32, j: u32) Allocator.Error!bool {
+    const n = root.geometry.Tessellation.nodeOf(i, j);
+    for (try nodes(s, a, t)) |x| if (x.i == n.i and x.j == n.j and x.k == n.k) return true;
+    return false;
+}
+
 /// Its edges (and rim) as drawn: what `Sketch.appendSegments` gives for it.
 pub fn appendEdges(s: *const Sketch, a: Allocator, t: Tessellation, out: *std.ArrayList(geom.Segment)) Allocator.Error!void {
     var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
@@ -132,6 +176,37 @@ pub fn appendEdges(s: *const Sketch, a: Allocator, t: Tessellation, out: *std.Ar
 }
 
 // Tests ----------------------------------------------------------------------
+
+test "a grid fill's corners: bind points that hold constraints and keep their names" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = try Sketch.init(a);
+    const sq = [4]GeomId{
+        try s.addSegment(a, .{ .x = 0, .y = 0 }, .{ .x = 30, .y = 0 }, false),
+        try s.addSegment(a, .{ .x = 30, .y = 0 }, .{ .x = 30, .y = 30 }, false),
+        try s.addSegment(a, .{ .x = 30, .y = 30 }, .{ .x = 0, .y = 30 }, false),
+        try s.addSegment(a, .{ .x = 0, .y = 30 }, .{ .x = 0, .y = 0 }, false),
+    };
+    var ps: [4]pieces.Piece = undefined;
+    for (sq, &ps) |g, *p| p.* = .{ .geom = g };
+    const g = try add(&s, a, &ps, .{ .x = 5, .y = 5 }, 4, 10, false);
+    s.geometry.items[g].kind.tessellation.grid = true;
+    const ns = try nodes(&s, a, s.geometry.items[g].kind.tessellation);
+    try testing.expectEqual(@as(usize, 16), ns.len);
+    // A corner as a bind point: where the lattice puts it.
+    const n0 = ns[0];
+    const ref = root.geometry.Tessellation.nodeRef(n0.i, n0.j, n0.k);
+    const at = try s.point(.{ .geom = g, .role = .node, .i = ref[0], .j = ref[1] });
+    try testing.expectApproxEqAbs(n0.at.x, at.x, 1e-9);
+    try testing.expectApproxEqAbs(n0.at.y, at.y, 1e-9);
+    // Held to the origin, it moves the pattern.
+    _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .node, .i = ref[0], .j = ref[1] }, .{ .geom = root.origin } } } });
+    _ = try s.solve(a);
+    const now = try s.point(.{ .geom = g, .role = .node, .i = ref[0], .j = ref[1] });
+    try testing.expectApproxEqAbs(0, now.x, 1e-6);
+    try testing.expectApproxEqAbs(0, now.y, 1e-6);
+}
 
 const testing = std.testing;
 

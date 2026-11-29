@@ -828,6 +828,7 @@ pub const all = [_]Element{
     .{ .id = "object.rings", .kind = .field, .label = "Rings" },
     .{ .id = "object.tile", .kind = .field, .label = "Tile" },
     .{ .id = "object.whole-tiles-only", .kind = .toggle, .label = "Whole tiles only" },
+    .{ .id = "object.grid-fill", .kind = .toggle, .label = "Grid fill: corners take stamps" },
     .{ .id = "object.spacing", .kind = .field, .label = "Spacing, mm" },
     .{ .id = "object.turn", .kind = .field, .label = "Turn, °" },
     .{ .id = "object.margin", .kind = .field, .label = "Margin, mm" },

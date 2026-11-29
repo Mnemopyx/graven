@@ -1378,6 +1378,31 @@ pub const Path = struct {
     }
 };
 
+/// `shapes` clipped to `area`: each shape's outline cut to it, those
+/// left with nothing dropped.
+fn clipShapes(a: Allocator, shapes: []const art.Shape, area: geom.Outline) Allocator.Error![]const art.Shape {
+    var out: std.ArrayList(art.Shape) = .empty;
+    for (shapes) |sh| {
+        const b = sh.outline.bounds();
+        const ab = area.bounds();
+        if (b.x1 < ab.x0 or b.x0 > ab.x1 or b.y1 < ab.y0 or b.y0 > ab.y1) continue;
+        const parts = geom.boolean.clip(a, &.{sh.outline}, area) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                try out.append(a, sh);
+                continue;
+            },
+        };
+        for (parts) |o| {
+            if (o.contours.len == 0) continue;
+            var c = sh;
+            c.outline = o;
+            try out.append(a, c);
+        }
+    }
+    return out.items;
+}
+
 /// Places every tile and label of one panel.
 /// See `Placed.body`.
 fn panelBody(a: Allocator, edge: geom.Outline, arts: []const PlacedArt, tiles: []const PlacedTile) Allocator.Error!geom.Outline {
@@ -1437,7 +1462,12 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         if (pa.wrap_tracks) try keepouts.append(a, k);
     }
     // Grids' instances: tiles at their points.
-    for (m.gridsIn(parent), 0..) |g, gi| for (g.instances.items, 0..) |inst, ii| {
+    for (m.gridsIn(parent), 0..) |g, gi| {
+    // A grid fill's instances are clipped to its area less its margin
+    // (the owner, 2026-11-29: a hexagon cutout on each corner, cut where
+    // the area ends).
+    const fill_clip: ?geom.Outline = if (m.fillFrame(parent, gi)) |ff| try ff.clip(a) else null;
+    for (g.instances.items, 0..) |inst, ii| {
         const box = m.instanceBox(parent, gi, ii) orelse continue;
         const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp).?];
         const t = m.tileConst(inst.tile);
@@ -1490,9 +1520,12 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 break :blk one;
             },
         };
-        try tiles.append(a, .{ .id = inst.tile, .region = 0, .row = 0, .pitch_box = box, .body = body, .face = proto.face_inset.inset(body), .shapes = shapes, .grid = st.role });
+        const kept = if (fill_clip) |fc| try clipShapes(a, shapes, fc) else shapes;
+        if (fill_clip != null and kept.len == 0 and shapes.len > 0) continue;
+        try tiles.append(a, .{ .id = inst.tile, .region = 0, .row = 0, .pitch_box = box, .body = body, .face = proto.face_inset.inset(body), .shapes = kept, .grid = st.role });
         if (st.role != .legend) bounds = bounds.join(box);
-    };
+    }
+    }
     // Holes that overlap: the panel is cut by their union, seldom what was
     // meant. Each pair once, the first hole's tile named first.
     for (tiles.items, 0..) |t, i| {

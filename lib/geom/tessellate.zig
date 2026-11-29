@@ -53,6 +53,9 @@ pub const Options = struct {
     cells: bool = false,
     /// At most this many tiles (a fine spacing over a large area).
     max_tiles: usize = 40_000,
+    /// The tiles' corners inside the area too (`Result.nodes`): a grid
+    /// fill's points.
+    nodes: bool = false,
 };
 
 pub const Result = struct {
@@ -65,6 +68,10 @@ pub const Result = struct {
     /// Where each tile kept is: what a tile with content of its own (a
     /// game tile, a figure) is placed by, one in each cell.
     places: []Place = &.{},
+    /// The corners of the tiles kept that lie inside the area or on its
+    /// edge (with `Options.nodes`): a grid fill's points, each named by
+    /// its place in the pattern (`Node`), not by the area.
+    nodes: []Node = &.{},
     /// Tiles kept (whole and cut).
     tiles: usize = 0,
     /// Whole tiles among them.
@@ -86,12 +93,29 @@ pub const Place = struct {
     whole: bool,
 };
 
+/// A corner of the pattern, a grid fill's point: vertex `k` of lattice
+/// point (i, j) (`Tiling.vertices`), and where it is. Its name follows
+/// the pattern alone (its offset, spacing, turn and tile), so a point
+/// keeps it while the area round it changes: an instance bound to it
+/// stays bound, and one whose point left the area finds it again when the
+/// area grows back.
+pub const Node = struct {
+    i: i64,
+    j: i64,
+    k: u8,
+    at: Point,
+};
+
 /// A lattice and the tiles at each of its points, for a spacing of 1:
-/// vertices relative to the lattice point, anticlockwise.
+/// vertices relative to the lattice point, anticlockwise. `vertices`:
+/// the corners belonging to each lattice point, so that every corner of
+/// the pattern is one of them at one lattice point (triangles and squares
+/// one, hexagons two).
 pub const Tiling = struct {
     u: Point,
     v: Point,
     tiles: []const []const Point,
+    vertices: []const Point,
 };
 
 const r3 = @sqrt(3.0);
@@ -111,9 +135,24 @@ const hex_tile = blk: {
 const tri_up = [_]Point{ .{ .x = -r3 / 2.0, .y = -0.5 }, .{ .x = r3 / 2.0, .y = -0.5 }, .{ .x = 0, .y = 1 } };
 const tri_down = [_]Point{ .{ .x = r3 / 2.0, .y = -0.5 }, .{ .x = r3, .y = 1 }, .{ .x = 0, .y = 1 } };
 
-pub const squares: Tiling = .{ .u = .{ .x = 1, .y = 0 }, .v = .{ .x = 0, .y = 1 }, .tiles = &.{&square_tile} };
-pub const hexagons: Tiling = .{ .u = .{ .x = 1, .y = 0 }, .v = .{ .x = 0.5, .y = r3 / 2.0 }, .tiles = &.{&hex_tile} };
-pub const triangles: Tiling = .{ .u = .{ .x = r3, .y = 0 }, .v = .{ .x = r3 / 2.0, .y = 1.5 }, .tiles = &.{ &tri_up, &tri_down } };
+pub const squares: Tiling = .{ .u = .{ .x = 1, .y = 0 }, .v = .{ .x = 0, .y = 1 }, .tiles = &.{&square_tile}, .vertices = &.{square_tile[0]} };
+// A hexagon's top and bottom corners: the other four are those of its
+// neighbours.
+pub const hexagons: Tiling = .{ .u = .{ .x = 1, .y = 0 }, .v = .{ .x = 0.5, .y = r3 / 2.0 }, .tiles = &.{&hex_tile}, .vertices = &.{ hex_tile[1], hex_tile[4] } };
+pub const triangles: Tiling = .{ .u = .{ .x = r3, .y = 0 }, .v = .{ .x = r3 / 2.0, .y = 1.5 }, .tiles = &.{ &tri_up, &tri_down }, .vertices = &.{tri_up[0]} };
+
+/// Where node (i, j, k) of tiling `t` lies with options `o` (whatever
+/// the area).
+pub fn nodeAt(t: Tiling, o: Options, i: i64, j: i64, k: usize) Point {
+    const c = @cos(o.angle) * o.spacing;
+    const s = @sin(o.angle) * o.spacing;
+    const fi: f64 = @floatFromInt(i);
+    const fj: f64 = @floatFromInt(j);
+    const p = t.vertices[k];
+    const x = fi * t.u.x + fj * t.v.x + p.x;
+    const y = fi * t.u.y + fj * t.v.y + p.y;
+    return .{ .x = o.origin.x + c * x - s * y, .y = o.origin.y + s * x + c * y };
+}
 
 /// The tiling of tiles of `sides`.
 pub fn tilingFor(sides: u32) ?Tiling {
@@ -448,6 +487,8 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
     var edges: std.ArrayList(struct { p: Point, q: Point, cut: bool }) = .empty;
     var cells: std.ArrayList(Outline) = .empty;
     var places: std.ArrayList(Place) = .empty;
+    // Corners of tiles kept (for nodes), by key.
+    var corners_kept: std.AutoHashMapUnmanaged([2]i64, void) = .empty;
     const unit = o.spacing * 1e-7;
     var buf: [8]Point = undefined;
     var j = ja;
@@ -471,6 +512,7 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
                 }
                 const nf: f64 = @floatFromInt(tile.len);
                 try places.append(a, .{ .i = i, .j = j, .k = @intCast(k), .centre = .{ .x = m.x / nf, .y = m.y / nf }, .angle = o.angle + @as(f64, if (k == 1) std.math.pi else 0), .whole = lies == .whole });
+                if (o.nodes) for (tile) |p| try corners_kept.put(a, cornerKey(p, unit), {});
                 for (tile, 0..) |p, n| {
                     const q = tile[(n + 1) % tile.len];
                     const gop = try seen.getOrPut(a, keyOf(p, q, unit));
@@ -538,6 +580,21 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
         }
         if (run_from) |rf| try out.append(a, .{ .line = .{ lerp(e.p, e.q, rf), e.q } });
     }
+    if (o.nodes) {
+        var nodes: std.ArrayList(Node) = .empty;
+        const near_d = o.spacing * 1e-6;
+        var jj = ja;
+        while (jj <= jb + 1) : (jj += 1) {
+            var ii = ia;
+            while (ii <= ib + 1) : (ii += 1) for (0..t.vertices.len) |k| {
+                const p = nodeAt(t, o, ii, jj, k);
+                if (!corners_kept.contains(cornerKey(p, unit))) continue;
+                if (!ar.inside(p) and !onEdge(&ar, p, near_d)) continue;
+                try nodes.append(a, .{ .i = ii, .j = jj, .k = @intCast(k), .at = p });
+            };
+        }
+        res.nodes = nodes.items;
+    }
     res.edges = out.items;
     res.cells = cells.items;
     res.places = places.items;
@@ -547,6 +604,39 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
         res.rim = rim;
     }
     return res;
+}
+
+/// The area `outline` (even-odd) brought in by `margin`, as flat
+/// polygons (curves to within `tol`): what a tessellation fills.
+pub fn areaLess(a: Allocator, outline: Outline, margin: f64, tol: f64) Allocator.Error!Outline {
+    var polys = try flatAreas(a, outline, tol);
+    if (polys.len > 0 and margin > 0) polys = try inset(a, polys, margin, tol);
+    return areaOutline(a, polys);
+}
+
+fn cornerKey(p: Point, unit: f64) [2]i64 {
+    return .{ @intFromFloat(@round(p.x / (unit * 100))), @intFromFloat(@round(p.y / (unit * 100))) };
+}
+
+/// Whether `p` lies within `d` of the area's edge.
+fn onEdge(ar: *const Area, p: Point, d: f64) bool {
+    const C = struct {
+        ar: *const Area,
+        p: Point,
+        d: f64,
+        hit: bool = false,
+        fn f(c: *@This(), si: u32) void {
+            const sg = c.ar.segs[si];
+            const dx = sg[1].x - sg[0].x;
+            const dy = sg[1].y - sg[0].y;
+            const l2 = dx * dx + dy * dy;
+            const t = if (l2 > 0) std.math.clamp(((c.p.x - sg[0].x) * dx + (c.p.y - sg[0].y) * dy) / l2, 0, 1) else 0;
+            if (std.math.hypot(sg[0].x + t * dx - c.p.x, sg[0].y + t * dy - c.p.y) <= c.d) c.hit = true;
+        }
+    };
+    var c: C = .{ .ar = ar, .p = p, .d = d };
+    ar.near(.{ .x0 = p.x - d, .y0 = p.y - d, .x1 = p.x + d, .y1 = p.y + d }, &c, C.f);
+    return c.hit;
 }
 
 fn areaOutline(a: Allocator, polys: []const []Point) Allocator.Error!Outline {
@@ -632,6 +722,37 @@ test "hexagons and triangles: neighbours a spacing apart, a margin kept clear" {
     const lined = try rect(a, -62, -15, -27, 15);
     const r = try tessellate(a, lined, .{ .sides = 6, .spacing = 6, .origin = .{ .x = -50, .y = 0 } });
     for (r.edges) |sg| for (sg.line) |p| try testing.expect(p.x >= -62 - 1e-9);
+}
+
+test "nodes: the corners inside, named by the pattern, kept as the area changes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Squares 10 apart centred at (5, 5) over a 30 square: 4 × 4 corners.
+    const sq = try rect(a, 0, 0, 30, 30);
+    const r = try tessellate(a, sq, .{ .sides = 4, .spacing = 10, .origin = .{ .x = 5, .y = 5 }, .nodes = true });
+    try testing.expectEqual(@as(usize, 16), r.nodes.len);
+    // A larger area keeps those names at the same places.
+    const big = try rect(a, 0, 0, 50, 30);
+    const r2 = try tessellate(a, big, .{ .sides = 4, .spacing = 10, .origin = .{ .x = 5, .y = 5 }, .nodes = true });
+    try testing.expectEqual(@as(usize, 24), r2.nodes.len);
+    for (r.nodes) |n| {
+        const found = for (r2.nodes) |m| {
+            if (m.i == n.i and m.j == n.j and m.k == n.k) break m;
+        } else return error.TestUnexpectedResult;
+        try testing.expectApproxEqAbs(n.at.x, found.at.x, 1e-9);
+        try testing.expectApproxEqAbs(n.at.y, found.at.y, 1e-9);
+    }
+    // Hexagons: two corners a lattice point, each corner once; triangles
+    // one, each corner of three tiles.
+    const wide = try rect(a, -40, -40, 40, 40);
+    for ([_]u32{ 3, 6 }) |n| {
+        const h = try tessellate(a, wide, .{ .sides = n, .spacing = 8, .angle = 0.2, .whole = true, .nodes = true });
+        try testing.expect(h.nodes.len > 20);
+        for (h.nodes, 0..) |x, xi| for (h.nodes[xi + 1 ..]) |y| {
+            try testing.expect(std.math.hypot(x.at.x - y.at.x, x.at.y - y.at.y) > 1);
+        };
+    }
 }
 
 test "a ring: tiles kept out of its hole" {
