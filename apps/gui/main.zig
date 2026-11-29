@@ -17892,7 +17892,7 @@ fn toolBar() void {
         const art_on = state.tool == .add_art;
         var awd: dvui.WidgetData = undefined;
         ribbon_next_drop = .shape;
-        keyIcon(@src(), "add-shape", icons.graven(.add_shape) orelse dvui.entypo.circle, 0, .{
+        keyIcon(@src(), "add-shape", shapeIcon(@intFromEnum(shape_kind)), 0, .{
             .data_out = &awd,
             .color_fill = if (art_on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
@@ -17906,28 +17906,24 @@ fn toolBar() void {
         // and columns (top to bottom).
         // And a third: one track, laid out where it is drawn, running the
         // way the drag goes.
-        inline for (.{
-            .{ layout.model.Major.row, "tool.layout-column-of-rows", dvui.entypo.menu, layout.model.TileRegion.Kind.region },
-            .{ layout.model.Major.column, "tool.layout-row-of-columns", dvui.entypo.bar_graph, layout.model.TileRegion.Kind.region },
-            .{ layout.model.Major.row, "tool.layout-single-track", dvui.entypo.flow_line, layout.model.TileRegion.Kind.track },
-            .{ layout.model.Major.column, "tool.layout-single-column", dvui.entypo.flow_line, layout.model.TileRegion.Kind.track },
-        }, 0..) |mode, mi| {
-            const mode_on = state.tool == .add_tracks and tracks_tool.kind == mode[3] and tracks_tool.major == mode[0];
-            var twd: dvui.WidgetData = undefined;
-            if (mi == 0) ribbon_next_drop = .tracks;
-            const own: ?[]const u8 = switch (mi) {
-                0 => icons.graven(.add_rows),
-                1 => icons.graven(.add_columns),
-                2 => icons.graven(.add_track),
-                else => icons.graven(.add_column_track),
-            };
-            keyIcon(@src(), mode[1], own orelse mode[2], 0, .{
-                .tag = uniqueTag(mode[1]),
-                .id_extra = mi,
-                .data_out = &twd,
-                .color_fill = if (mode_on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-            });
-            elementTip(@src(), twd.borderRectScale().r, mode[1], false, mi);
+        // One key for the content layout tool (the owner, 2026-11-29:
+        // a tool's variants in its ▾'s strip): it shows, and starts, the
+        // variant chosen last; each variant keeps its own keyboard key.
+        const ids = [_][]const u8{ "tool.layout-column-of-rows", "tool.layout-row-of-columns", "tool.layout-single-track", "tool.layout-single-column" };
+        const mi = trackVariant();
+        const mode_on = state.tool == .add_tracks;
+        var twd: dvui.WidgetData = undefined;
+        ribbon_next_drop = .tracks;
+        switch (mi) {
+            inline 0...3 => |k| {
+                keyIcon(@src(), ids[k], trackIcon(k), 0, .{
+                    .tag = uniqueTag(ids[k]),
+                    .data_out = &twd,
+                    .color_fill = if (mode_on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
+                });
+                elementTip(@src(), twd.borderRectScale().r, ids[k], false, 0);
+            },
+            else => {},
         }
     }
     // Array: a grid of cells, its counts chosen in its drop, then dragged
@@ -18921,6 +18917,8 @@ fn ribbonKeyMargin() f32 {
 /// icon large in the upper part. `o.color_fill`, when given, tints it (a
 /// tool on). Whether it was clicked.
 fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8, o: dvui.Options, drop: ?Drop, wd: *dvui.WidgetData) bool {
+    const drop_arg = ribbon_next_drop_arg;
+    ribbon_next_drop_arg = 0;
     var bw: dvui.ButtonWidget = undefined;
     bw.init(src, .{}, .{ .id_extra = o.id_extra, .tag = o.tag, .margin = .all(0), .padding = .all(0), .min_size_content = .{ .w = ribbonPitch(), .h = ribbonPitch() }, .max_size_content = .{ .w = ribbonPitch(), .h = ribbonPitch() }, .gravity_y = 0.5, .background = false, .label = .{ .text = name } });
     // A key with a drop: its top right corner is the drop's ▾, taking its
@@ -18939,7 +18937,7 @@ fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8,
             .press => e.handle(@src(), bw.data()),
             .release => {
                 e.handle(@src(), bw.data());
-                pushButtonEvent(uniqueTag(d.id()), 0);
+                pushButtonEvent(uniqueTag(d.id()), drop_arg);
             },
             else => {},
         }
@@ -18977,7 +18975,7 @@ fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8,
     // On, hovered, pressed: tints over the shade; its drop open, the
     // panel's tint.
     if (o.color_fill) |cf| r.fill(.all(2 * s), .{ .color = cf });
-    if (drop != null and drop_open == drop) r.fill(.all(2 * s), .{ .color = .{ .color = openKeyTint() } });
+    if (drop != null and drop_open == drop and (drop.? != .sketch_tool or std.meta.eql(drop_anchor.get(.sketch_tool), r.toNatural()))) r.fill(.all(2 * s), .{ .color = .{ .color = openKeyTint() } });
     if (bw.pressed()) {
         r.fill(.all(2 * s), .{ .color = .{ .color = dvui.Color.black.opacity(0.10) } });
     } else if (bw.hovered()) r.fill(.all(2 * s), .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.12) } });
@@ -19060,6 +19058,9 @@ const Drop = enum {
     styles,
     /// Add array's kind and cell counts.
     array,
+    /// A sketch tool's variants (`drop_sk_group` says which tool): a
+    /// strip of their icons (the owner, 2026-11-29).
+    sketch_tool,
 
     fn panel(d: Drop) bool {
         return d == .layers or d == .styles;
@@ -19072,6 +19073,7 @@ const Drop = enum {
             .tracks => "ribbon.drop.tracks",
             .styles => "ribbon.styles",
             .array => "ribbon.drop.array",
+            .sketch_tool => "ribbon.drop.sketch-tool",
         };
     }
 
@@ -19086,8 +19088,10 @@ const Drop = enum {
     }
 };
 
-/// The next ribbon button's drop (set just before drawing it).
+/// The next ribbon button's drop (set just before drawing it), and what
+/// its ▾ passes to the drop's action (which sketch tool's variants).
 var ribbon_next_drop: ?Drop = null;
+var ribbon_next_drop_arg: i32 = 0;
 /// The next ribbon key's key text, when it is not found from its action
 /// (a mode's own keys, as the sketch editor's).
 var ribbon_next_badge: ?[]const u8 = null;
@@ -19133,7 +19137,10 @@ fn dropCorner(d: Drop, cz: dvui.Rect.Physical, key: dvui.Rect.Physical, id_extra
     const s = dvui.windowNaturalScale();
     const corners: dvui.CornerRect.Physical = .{ .bl = .theme(3 * s) };
     cz.fill(corners, .{ .color = .{ .color = display.fix(dvui.Color{ .r = 0xe9, .g = 0xe7, .b = 0xe2 }) } });
-    if (drop_open == d) {
+    // One drop serves every sketch tool's ▾: open here when it hangs from
+    // this key.
+    const here = drop_open == d and (d != .sketch_tool or std.meta.eql(drop_anchor.get(d), key.toNatural()));
+    if (here) {
         cz.fill(corners, .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.35) } });
     } else if (cz.contains(dvui.currentWindow().mouse_pt)) cz.fill(corners, .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.18) } });
     // Its element, for finding it by name.
@@ -19153,8 +19160,9 @@ fn dropCorner(d: Drop, cz: dvui.Rect.Physical, key: dvui.Rect.Physical, id_extra
     for (p) |q| tb.appendVertex(.{ .pos = q, .col = col });
     tb.appendTriangles(&ccw(p[0], p[1], p[2], 0, 1, 2));
     dvui.renderTriangles(tb.build_unowned(), null) catch {};
-    // The drop hangs from the key.
-    drop_anchor.set(d, key.toNatural());
+    // The drop hangs from the key (a sketch tool's from the key whose ▾
+    // opened it: `skKeyRects`).
+    if (d != .sketch_tool) drop_anchor.set(d, key.toNatural());
 }
 
 /// A ribbon key's drop corner's side, logical.
@@ -19207,6 +19215,7 @@ fn ribbonDrops() void {
         .shape => shapeMenu(),
         .tracks => tracksMenu(),
         .array => arrayMenu(),
+        .sketch_tool => skVariantStrip(),
     }
 }
 
@@ -19338,7 +19347,23 @@ fn dropItem(comptime list: []const u8, name: []const u8, arg: i32, on: bool, id_
 const shape_names = [_][]const u8{ "Rectangle", "Rounded rectangle", "Circle", "Ellipse", "Slot", "Polygon" };
 
 fn shapeMenu() void {
-    for (shape_names, 0..) |n, i| dropItem("ribbon.shape", n, @intCast(i), state.tool == .add_art and @intFromEnum(shape_kind) == i, i);
+    var items: [shape_names.len]StripItem = undefined;
+    for (shape_names, 0..) |n, i| items[i] = .{ .tag = listTag("ribbon.shape", n), .icon = shapeIcon(i), .tip = n, .arg = @intCast(i), .on = state.tool == .add_art and @intFromEnum(shape_kind) == i };
+    variantStrip(&items);
+}
+
+/// Add shape's kinds' icons (the sketch tools' that draw the same).
+fn shapeIcon(i: usize) []const u8 {
+    const g: ?[]const u8 = switch (i) {
+        0 => icons.graven(.tool_rect_corners),
+        1 => icons.graven(.roundrect_corners),
+        2 => icons.graven(.tool_circle_centre),
+        3 => icons.graven(.tool_ellipse_centre),
+        4 => icons.graven(.tool_slot),
+        5 => icons.graven(.tool_polygon),
+        else => null,
+    };
+    return g orelse icons.graven(.add_shape) orelse dvui.entypo.circle;
 }
 
 const array_names = [_][]const u8{ "Rectangular array", "Polar array" };
@@ -19346,7 +19371,9 @@ const array_names = [_][]const u8{ "Rectangular array", "Polar array" };
 /// Add array's drop: its kind, its counts, and Apply (which arms the tool:
 /// the next drag lays out the cells).
 fn arrayMenu() void {
-    for (array_names, 0..) |n, i| dropItem("ribbon.array", n, @intCast(i), (i == 1) == array_tool.polar, i);
+    var items: [array_names.len]StripItem = undefined;
+    for (array_names, 0..) |n, i| items[i] = .{ .tag = listTag("ribbon.array", n), .icon = (if (i == 1) icons.graven(.tool_polar_array) else icons.graven(.tool_rect_array)) orelse dvui.entypo.grid, .tip = n, .arg = @intCast(i), .on = (i == 1) == array_tool.polar };
+    variantStrip(&items);
     const saved = pushGroup("array");
     defer popGroup(saved);
     var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .min_size_content = .{ .w = 200 }, .padding = .{ .x = 10, .w = 10, .y = 4, .h = 6 } });
@@ -19371,15 +19398,28 @@ fn arrayMenu() void {
 const track_names = [_][]const u8{ "Layout: column of rows", "Layout: row of columns", "Layout: single track", "Layout: single column" };
 
 fn tracksMenu() void {
-    for (track_names, 0..) |n, i| {
-        const on = state.tool == .add_tracks and switch (i) {
-            0 => tracks_tool.kind == .region and tracks_tool.major == .row,
-            1 => tracks_tool.kind == .region and tracks_tool.major == .column,
-            2 => tracks_tool.kind == .track and tracks_tool.major == .row,
-            else => tracks_tool.kind == .track and tracks_tool.major == .column,
-        };
-        dropItem("ribbon.tracks", n, @intCast(i), on, i);
-    }
+    var items: [track_names.len]StripItem = undefined;
+    for (track_names, 0..) |n, i| items[i] = .{ .tag = listTag("ribbon.tracks", n), .icon = trackIcon(i), .tip = n, .arg = @intCast(i), .on = state.tool == .add_tracks and trackVariant() == i };
+    variantStrip(&items);
+}
+
+/// The content layout tool's variant now (its kind and direction), in
+/// `track_names` order.
+fn trackVariant() usize {
+    return switch (tracks_tool.kind) {
+        .region => if (tracks_tool.major == .row) 0 else 1,
+        .track => if (tracks_tool.major == .row) 2 else 3,
+    };
+}
+
+fn trackIcon(i: usize) []const u8 {
+    const g: ?[]const u8 = switch (i) {
+        0 => icons.graven(.add_rows),
+        1 => icons.graven(.add_columns),
+        2 => icons.graven(.add_track),
+        else => icons.graven(.add_column_track),
+    };
+    return g orelse dvui.entypo.menu;
 }
 
 /// The text style chosen in the Text style panel: new text rows (Add rows,
@@ -20764,6 +20804,20 @@ const button_handlers = [_]ButtonHandler{
             openDrop(.array);
         }
     }.f),
+    handler("ribbon.drop.sketch-tool", struct {
+        fn f(arg: i32) void {
+            const g: usize = @intCast(arg);
+            if (g >= sk_geo_tools.len) return;
+            // Its ▾ again: shut.
+            const same = drop_open == .sketch_tool and drop_sk_group == g;
+            drop_sk_group = g;
+            drop_anchor.set(.sketch_tool, sk_key_rects[g]);
+            if (same) openDrop(.sketch_tool) else {
+                drop_open = null;
+                openDrop(.sketch_tool);
+            }
+        }
+    }.f),
     handler("tool.add-array", struct {
         fn f(_: i32) void {
             // On: off. Off: its drop, to choose the counts and Apply.
@@ -21299,6 +21353,8 @@ const button_handlers = [_]ButtonHandler{
     handler("sketch.tool.*", struct {
         fn f(arg: i32) void {
             skChooseTool(@enumFromInt(@as(u8, @intCast(arg))));
+            // Chosen from its tool's strip: the strip shuts.
+            if (drop_open == .sketch_tool) drop_open = null;
         }
     }.f),
     handler("sketch.constrain.*", struct {
@@ -26651,6 +26707,9 @@ fn validateCursor() void {
 }
 
 fn cursorKeysReach() bool {
+    // A drop open with the keyboard (a tool's variant strip takes its
+    // numbers): its keys, not the canvas's.
+    if (drop_win) |w| if (dvui.focusedSubwindowId() == w) return false;
     const focused = dvui.focusedWidgetId() orelse return true;
     if (canvas_id != null and focused == canvas_id.?) return true;
     for (palette_ids[0..palette_id_count]) |id| if (id == focused) return true;
@@ -38287,7 +38346,14 @@ fn sketchPalette() void {
             const on = if (skGeoOf(sk_tool)) |x| @intFromEnum(x) == gi else false;
             // The icon of the variant it places next.
             const tvg = icons.gravenAny(skToolIcon(sk_geo_last[gi])) orelse dvui.entypo.dot_single;
-            const kr = skPaletteKey(@src(), name, tvg, @intCast(gi), 10 + gi, on);
+            // A tool with variants: a ▾ in its corner for their strip.
+            if (sk_geo_tools[gi].len > 1) {
+                ribbon_next_drop = .sketch_tool;
+                ribbon_next_drop_arg = gi;
+            }
+            const variant: ?[]const u8 = if (sk_geo_tools[gi].len > 1) skToolName(sk_geo_last[gi]) else null;
+            const kr = skPaletteKeyV(@src(), name, tvg, @intCast(gi), 10 + gi, on, variant);
+            sk_key_rects[gi] = kr.toNatural();
             if (on) below = kr;
         }
     }
@@ -38328,8 +38394,91 @@ fn sketchPalette() void {
     skToolOverlay(g, below);
 }
 
+/// Where each Geometry key was last drawn (natural): a variant strip
+/// hangs from its key.
+var sk_key_rects: [sk_geo_tools.len]dvui.Rect.Natural = @splat(.{});
+/// Which sketch tool's variants the open `.sketch_tool` drop shows.
+var drop_sk_group: usize = 0;
+
+/// One key of a variant strip: its element tag, icon, tip and the
+/// argument its action takes.
+const StripItem = struct { tag: []const u8, icon: []const u8, tip: []const u8, arg: i32, on: bool, allowed: bool = true };
+
+/// A tool's variants as a strip of keys (the owner, 2026-11-29): each its
+/// icon, its number (1, 2, … chooses it while the strip has the keyboard)
+/// and a tip. Choosing one runs its action, which shuts the strip and
+/// starts that variant (the tool's key shows it from then on).
+fn variantStrip(items: []const StripItem) void {
+    for (dvui.events()) |*e| {
+        if (e.handled or e.evt != .key) continue;
+        const k = e.evt.key;
+        if (k.action != .down) continue;
+        const n: ?usize = switch (k.code) {
+            .one, .kp_1 => 0, .two, .kp_2 => 1, .three, .kp_3 => 2, .four, .kp_4 => 3,
+            .five, .kp_5 => 4, .six, .kp_6 => 5, .seven, .kp_7 => 6, .eight, .kp_8 => 7,
+            else => null,
+        };
+        const i = n orelse continue;
+        if (i >= items.len or !items[i].allowed) continue;
+        e.handle(@src(), dvui.currentWindow().data());
+        pushButtonEvent(items[i].tag, items[i].arg);
+        return;
+    }
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .padding = .all(4) });
+    defer row.deinit();
+    const was = in_ribbon;
+    in_ribbon = true;
+    defer in_ribbon = was;
+    for (items, 0..) |it, i| {
+        var cell = dvui.box(@src(), .{}, .{ .id_extra = i });
+        defer cell.deinit();
+        const prev_a = faintUnless(it.allowed);
+        defer dvui.alphaSet(prev_a);
+        var nb: [4]u8 = undefined;
+        ribbon_next_badge = std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch null;
+        var wd: dvui.WidgetData = undefined;
+        keyIcon(@src(), it.tag, it.icon, it.arg, .{ .tag = it.tag, .data_out = &wd, .id_extra = i, .color_fill = if (it.on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
+        dvui.tooltip(@src(), .{ .active_rect = wd.borderRectScale().r }, "{s} ({d})", .{ it.tip, i + 1 }, .{ .id_extra = i });
+    }
+}
+
+/// A sketch tool's variants (`variantStrip`).
+fn skVariantStrip() void {
+    const g = drop_sk_group;
+    if (g >= sk_geo_tools.len) return;
+    const tools = sk_geo_tools[g];
+    const tool_name = switch (g) {
+        inline 0...sk_palette_ids.len - 1 => |k| ui_labels.get(sk_palette_ids[k]),
+        else => "",
+    };
+    const ar = dvui.currentWindow().arena();
+    var items: [8]StripItem = undefined;
+    for (tools, 0..) |t, i| {
+        const allowed = skToolAllowed(t);
+        const id = std.fmt.allocPrint(ar, "sketch.tool.{s}", .{skToolId(t)}) catch return;
+        recordDrawn(id, @intFromEnum(t));
+        items[i] = .{
+            .tag = uniqueTag(id),
+            .icon = icons.gravenAny(skToolIcon(t)) orelse dvui.entypo.dot_single,
+            .tip = std.fmt.allocPrint(ar, "{s}: {s}{s}", .{ tool_name, skToolName(t), if (allowed) "" else " (construction only: G first)" }) catch "",
+            .arg = @intFromEnum(t),
+            .on = sk_tool == t,
+            .allowed = allowed,
+        };
+    }
+    variantStrip(items[0..tools.len]);
+}
+
+/// The Geometry keys' element ids, by tool.
+const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect" };
+
 /// A key of the sketch ribbon's Geometry group, tinted while on.
 fn skPaletteKey(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, arg: i32, id_extra: usize, on: bool) dvui.Rect.Physical {
+    return skPaletteKeyV(src, id, tvg, arg, id_extra, on, null);
+}
+
+/// The same, a tool with variants naming the one it places next.
+fn skPaletteKeyV(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, arg: i32, id_extra: usize, on: bool, variant: ?[]const u8) dvui.Rect.Physical {
     // Its own parent, so its tooltip's ID is its own.
     var b = dvui.box(src, .{}, .{ .id_extra = id_extra, .gravity_y = 0.5 });
     defer b.deinit();
@@ -38337,7 +38486,9 @@ fn skPaletteKey(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: [
     keyIcon(@src(), id, tvg, arg, .{ .data_out = &wd, .tag = uniqueTag(id), .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
     const r = wd.borderRectScale().r;
     const e = comptime elements.get(id);
-    if (e.tip.len > 0) elementTip(@src(), r, id, false, 0) else dvui.tooltip(@src(), .{ .active_rect = r }, "{s}", .{ui_labels.get(id)}, .{});
+    if (variant) |v|
+        dvui.tooltip(@src(), .{ .active_rect = r }, "{s}: {s}", .{ ui_labels.get(id), v }, .{})
+    else if (e.tip.len > 0) elementTip(@src(), r, id, false, 0) else dvui.tooltip(@src(), .{ .active_rect = r }, "{s}", .{ui_labels.get(id)}, .{});
     return r;
 }
 
@@ -38503,21 +38654,11 @@ fn skToolOverlay(g: SkGeo, key: dvui.Rect.Physical) void {
     defer hp.end();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 300 }, .padding = .all(6) });
     defer body.deinit();
-    if (tools.len > 1) {
-        var flex = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .expand = .horizontal });
-        defer flex.deinit();
-        for (tools, 0..) |t, i| {
-            const name = skToolName(t);
-            if (!skToolAllowed(t)) {
-                dvui.labelNoFmt(@src(), name, .{}, .{ .id_extra = i, .margin = .all(1), .padding = pad, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.35) } });
-                continue;
-            }
-            const on = sk_tool == t;
-            keyButton(@src(), skToolId(t), @intFromEnum(t), .{ .id_extra = i, .margin = .all(1), .padding = pad, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
-        }
-    }
+    // Its variants are in the strip its key's ▾ opens (M steps through
+    // them here).
+    _ = pad;
     const faint = dvui.themeGet().color(.control, .text).opacity(0.65);
-    if (tools.len > 1) dvui.labelNoFmt(@src(), "M: next option", .{}, .{ .color_text = .{ .color = faint } });
+    if (tools.len > 1) dvui.labelNoFmt(@src(), "M: next variant", .{}, .{ .color_text = .{ .color = faint } });
     if (g == .line and !sk_construction) dvui.labelNoFmt(@src(), "Ray and line: construction only", .{}, .{ .color_text = .{ .color = faint } });
     // A polar grid has no options to set first: its counts are its
     // properties, set once it is placed.

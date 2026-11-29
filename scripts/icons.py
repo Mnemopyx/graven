@@ -309,6 +309,16 @@ def tool_rect_corners():
     return made(box) + drawn(box) + hot(x0, y0) + hot(x1, y1)
 
 
+def tool_slot():
+    """A slot dragged out between two corners: the corners (hot) on the
+    dashed box, the stadium (round ends) made in it."""
+    x0, y0, x1, y1 = 2.0, 5.0, 22.0, 15.0
+    r = (y1 - y0) / 2
+    cy = (y0 + y1) / 2
+    out = arc(x1 - r, cy, r, -math.pi / 2, math.pi / 2, 12) + arc(x0 + r, cy, r, math.pi / 2, math.pi * 3 / 2, 12)
+    return construction(closed([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])) + closed_fill(out) + hot(x0, y0) + hot(x1, y1)
+
+
 def tool_rect_centre():
     """Rectangle about its centre, mirrored: the centre (hot) where the
     dashed mirror axes cross, and a corner (hot)."""
@@ -595,6 +605,7 @@ ICONS = {
     "text-style": rect(2.5, 9.5, 19, 6.5, "subject", 0.8) + polyline([(5, 3), (13, 3)]) + line(9, 3, 9, 13.5) + polyline([(14.5, 13.5), (17, 6.5), (19.5, 13.5)]) + line(15.4, 11, 18.6, 11),
     # Drawing tools (the click-point rule): the points clicked hot, the
     # construction thin and dashed, the result inked over a subtle cool fill.
+    "tool-slot": tool_slot(),
     "tool-ellipse-centre": tool_ellipse_centre(),
     "tool-ellipse-axis": tool_ellipse_axis(),
     "tool-ellipse-arc": tool_ellipse_arc(),

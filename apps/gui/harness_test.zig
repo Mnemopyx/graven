@@ -533,7 +533,7 @@ fn makeKeyboard(r: *Run) !void {
         var nb: [16]u8 = undefined;
         const name = try std.fmt.bufPrint(&nb, "Row{d}", .{k});
         try r.select("\"PC keyboard (ANSI 104)\"");
-        try r.press("tool.layout-single-track");
+        try r.run("tool.layout-single-track");
         if (k == 1) try r.choose("tool.add-tracks.size-to", "Tile: key");
         try r.drag(try screen(.{ 20, 120 }), try screen(.{ 200, 121 }));
         try r.field("track.name", name);
@@ -1298,7 +1298,7 @@ test "a region's rows made into tracks, one a row: the panel the same; a track r
     try r.drag(try screen(.{ 10, 10 }), try screen(.{ 160, 90 }));
     try r.select("Panel1");
     // Two rows of keys in a region: three, a line break, two.
-    try r.press("tool.layout-column-of-rows");
+    try r.run("tool.layout-column-of-rows");
     try r.drag(try screen(.{ 15, 85 }), try screen(.{ 120, 45 }));
     try r.field("track.length", "5");
     try r.field("track.depth", "2");
@@ -1384,7 +1384,7 @@ test "the log: what is said collects, a repeat counted; the checks' counts noted
     try r.click("tool.add-panel");
     try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
     try r.click("tree/Part 1/Canvas, mm/Panel1");
-    try r.press("tool.layout-single-track");
+    try r.run("tool.layout-single-track");
     try r.drag(try screen(.{ 15, 20 }), try screen(.{ 75, 21 }));
     try r.frames(3);
     try r.click("tree/Part 1/Canvas, mm/Panel1");
@@ -3027,7 +3027,7 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     try r.frames(2);
     const m = api.model();
     // The first text layout: the Default template, made with it.
-    try r.press("tool.layout-single-track");
+    try r.run("tool.layout-single-track");
     try r.drag(api.screenOf(20, 120).?, api.screenOf(140, 121).?);
     try r.frames(2);
     try std.testing.expectEqual(1, m.templates.items.len);
@@ -3039,7 +3039,7 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     const saved = m.templates.items[1];
     // The next one made from it, chosen in the tool's options.
     try r.key(.escape, .none);
-    try r.press("tool.layout-single-track");
+    try r.run("tool.layout-single-track");
     try r.frames(2);
     try r.choose("tool.add-tracks.template", saved.name);
     try r.drag(api.screenOf(20, 80).?, api.screenOf(140, 81).?);
@@ -3049,7 +3049,7 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     try std.testing.expect(fl.style == saved.text);
     // And the tool remembers it for the next.
     try r.key(.escape, .none);
-    try r.press("tool.layout-single-track");
+    try r.run("tool.layout-single-track");
     try r.drag(api.screenOf(20, 40).?, api.screenOf(140, 41).?);
     try r.frames(2);
     try std.testing.expect(m.flows.items[m.flows.items.len - 1].template == saved.id);
@@ -3062,7 +3062,7 @@ test "Layout: single column: one upright column, its text stacked a character at
     try r.key(.c, .none);
     try r.frames(2);
     const m = api.model();
-    try r.press("tool.layout-single-column");
+    try r.run("tool.layout-single-column");
     try r.frames(1);
     try std.testing.expectEqualStrings("add_tracks", api.toolName());
     // Dragged out either way: it stands up, a column.

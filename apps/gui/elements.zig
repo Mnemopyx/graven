@@ -1055,6 +1055,7 @@ pub const all = [_]Element{
     .{ .id = "ribbon.drop.shape", .kind = .button, .label = "Shapes" },
     .{ .id = "ribbon.drop.tracks", .kind = .button, .label = "Rows, columns, track" },
     .{ .id = "ribbon.drop.array", .kind = .button, .label = "Array: kind and cell counts" },
+    .{ .id = "ribbon.drop.sketch-tool", .kind = .button, .label = "The tool's variants" },
     .{ .id = "ribbon.array.*", .kind = .button, .label = "A kind of array" },
     .{ .id = "tessellate.triangles", .kind = .button, .label = "Triangles" },
     .{ .id = "tessellate.squares", .kind = .button, .label = "Squares" },

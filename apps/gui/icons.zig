@@ -122,6 +122,7 @@ pub const GIcon = enum {
     tool_arc_tangent,
     tool_rect_corners,
     tool_rect_centre,
+    tool_slot,
     tool_ellipse_centre,
     tool_ellipse_axis,
     tool_ellipse_arc,

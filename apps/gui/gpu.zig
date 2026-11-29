@@ -126,7 +126,9 @@ const EdgeUniforms = extern struct {
 };
 
 /// What a view draws into, kept while its size holds.
-const Target = struct {
+/// (Only with SDL3: other backends, the GUI tests' among them, have no
+/// SDL GPU types.)
+const Target = if (dvui.backend.kind != .sdl3) struct {} else struct {
     w: u32 = 0,
     h: u32 = 0,
     colour: ?*c3.SDL_GPUTexture = null,
@@ -137,7 +139,7 @@ const Target = struct {
 
 const max_targets = 16;
 
-const State = struct {
+const State = if (dvui.backend.kind != .sdl3) struct {} else struct {
     dev: *c3.SDL_GPUDevice,
     pipeline: *c3.SDL_GPUGraphicsPipeline,
     edge_pipeline: *c3.SDL_GPUGraphicsPipeline,
@@ -262,6 +264,7 @@ pub fn meshesOnGpu() bool {
 
 /// Whether the mesh held is the one with `key`.
 pub fn meshUploaded(key: u64) bool {
+    if (dvui.backend.kind != .sdl3) return false;
     const s = get() orelse return false;
     return s.key == key;
 }
@@ -269,6 +272,7 @@ pub fn meshUploaded(key: u64) bool {
 /// Uploads `verts` (three per triangle) and `edges` (six per segment) as
 /// the mesh to draw, unless the one held already has this `key`.
 pub fn uploadMesh(key: u64, verts: []const MeshVertex, edges: []const EdgeVertex) bool {
+    if (dvui.backend.kind != .sdl3) return false;
     const s = get() orelse return false;
     if (s.key == key) return true;
     s.key = std.math.maxInt(u64);
@@ -364,6 +368,7 @@ pub const Camera = struct {
 /// Draws the uploaded mesh as `cam` sees it into `area` (view `slot`'s own
 /// texture). False: nothing drawn, and the CPU should draw it.
 pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
+    if (dvui.backend.kind != .sdl3) return false;
     const s = get() orelse return false;
     if (s.vbuf == null or s.vcount == 0) return s.vcount == 0 and s.key != std.math.maxInt(u64);
     const w: u32 = @intFromFloat(@max(1, @min(8192, @round(area.w))));
