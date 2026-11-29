@@ -3182,3 +3182,48 @@ fn mappedBox(b: geom.Box, m: geom.Affine) geom.Box {
     for ([_]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } }) |p| out = out.addPoint(m.apply(p));
     return out;
 }
+
+test "a flow from a turned track into an unturned one: each track maps only its own share" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    const p = try m.addPanel("page", 200, 100);
+    const body = try m.addStyle("Body", .{ .cap_height = 4 });
+    const a = try m.addTracks(.{ .panel = p }, .{ .name = "a", .origin = .{ .x = 10, .y = 90 }, .style = body, .count = 1, .length = 3, .pitch = 10 });
+    const b = try m.addTracks(.{ .panel = p }, .{ .name = "b", .origin = .{ .x = 110, .y = 90 }, .style = body, .count = 1, .length = 3, .pitch = 10 });
+    try m.joinTracks(.{ .panel = p }, a, b);
+    // Three words; 30 mm rows hold two, so the third goes on into b.
+    try m.insertRun(.{ .panel = p }, a, 0, .{ .style = body, .content = "HOD ADD HOD" });
+    try m.setRegionTransform(.{ .panel = p }, a, .{ .rotate = std.math.pi / 2.0 });
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    var s = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s.deinit();
+    var in_a: usize = 0;
+    var in_b: usize = 0;
+    for (s.labels) |l| if (l.run != null) {
+        if (l.member.? == a) {
+            in_a += 1;
+            // Turned a quarter: drawn upright, its frame mapped.
+            try testing.expect(l.mapped());
+            try testing.expectApproxEqAbs(@as(f64, 1), l.lin.b, 1e-9);
+            // Still within a's turned band (about its centre, 25 mm by 85).
+            try testing.expect(l.origin.x > 10 and l.origin.x < 40);
+        } else {
+            try testing.expectEqual(b, l.member.?);
+            in_b += 1;
+            // b's share unmapped, on b's own line.
+            try testing.expect(!l.mapped());
+            try testing.expect(l.origin.x >= 110 and l.origin.x < 140);
+            try testing.expect(l.origin.y > 80 and l.origin.y < 90);
+        }
+    };
+    try testing.expectEqual(2, in_a);
+    try testing.expectEqual(1, in_b);
+    for (s.tracks) |t| {
+        if (t.member == a) try testing.expect(t.map != null) else try testing.expect(t.map == null);
+    }
+}

@@ -3751,11 +3751,17 @@ fn frame() !dvui.App.Result {
     // GRAVEN_TRACK_TURN=degrees: every track of the sample turned so, once
     // it has some (track rotation to look at).
     if (!track_turn_done) if (platform.env("GRAVEN_TRACK_TURN")) |v| {
-        const deg = std.fmt.parseFloat(f64, v) catch 0;
+        // "deg" turns every track; "deg,n" only the nth (counted over all).
+        var parts = std.mem.splitScalar(u8, v, ',');
+        const deg = std.fmt.parseFloat(f64, parts.first()) catch 0;
+        const only: ?usize = if (parts.next()) |n| std.fmt.parseInt(usize, n, 10) catch null else null;
+        var seen: usize = 0;
         for (0..state.model.parentCount()) |k| {
             const pi = state.model.parentAt(k);
             for (state.model.regionsIn(pi), 0..) |_, ri| {
                 track_turn_done = true;
+                seen += 1;
+                if (only) |o| if (o != seen - 1) continue;
                 act(.setRegionTransform, .{ pi, ri, geom.Transform{ .rotate = std.math.degreesToRadians(deg) } }) catch {};
             }
         }
@@ -3837,7 +3843,7 @@ fn frame() !dvui.App.Result {
                 sample_circles = true;
             } else if (std.mem.eql(u8, which, "arcs")) {
                 sample_arcs = true;
-            } else if (std.mem.eql(u8, which, "columns")) loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {};
+            } else if (std.mem.eql(u8, which, "columns")) loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {};
         }
         // GRAVEN_FIGURE=file.svg: that drawing imported as a figure, made
         // the context.
@@ -10678,7 +10684,8 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
             if (i.kind == .past_soft_area and i.region == t.region and i.row == t.track) break true;
         } else false;
         const colour = if (outside) colors.overflow else if (past_soft) colors.overflow.opacity(0.5) else colors.guide.opacity(0.35);
-        state.view.rect(area, onSheet(pi, t.box)).stroke(.square, .{ .thickness = if (outside) 1.5 * px else px, .color = .{ .color = colour } });
+        const seg_px = mappedBoxPx(area, sheetMap(pi, t), onSheet(pi, t.unmapped()));
+        dvui.Path.stroke(.{ .points = &seg_px }, .{ .thickness = if (outside) 1.5 * px else px, .color = .{ .color = colour } });
     }
     // Every track's full extent, which its rows or columns expand into,
     // as a thin outline (a segment's length centred on its path, as far
@@ -18057,7 +18064,7 @@ fn regionMakeTracks() void {
     if (placed_rows.len == 0) return;
     const a = dvui.currentWindow().arena();
     const origins = a.alloc(geom.Point, placed_rows.len) catch return;
-    for (placed_rows, origins) |t, *o| o.* = .{ .x = t.box.x0, .y = t.box.y1 };
+    for (placed_rows, origins) |t, *o| o.* = .{ .x = t.unmapped().x0, .y = t.unmapped().y1 };
     if (act(.splitIntoTracks, .{ r.parent, r.region, origins })) |n| {
         track_cursor = null;
         tell(std.fmt.bufPrint(&import_status_buf, "{d} tracks, its flow running through them. ", .{n}) catch "Made tracks. ");
@@ -26016,10 +26023,11 @@ fn drawFlowSelection(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
         // when it goes on beyond it.
         if (st.parent.eql(pi)) for (placed.tracks) |t| {
             if (!t.flow_parent.eql(c.parent) or t.region != c.region or t.track != st.segment) continue;
-            const b = onSheet(pi, t.box);
+            const b = onSheet(pi, t.unmapped());
             const x1 = if (e < hi) b.x1 else b.x0 + to;
             const r: geom.Box = .{ .x0 = b.x0 + st.along, .x1 = @max(b.x0 + st.along, x1), .y0 = b.y0, .y1 = b.y1 };
-            state.view.rect(area, r).fill(.square, .{ .color = .{ .color = colors.select.opacity(0.22) } });
+            const sel_px = mappedBoxPx(area, sheetMap(pi, t), r);
+            dvui.Path.fillConvex(.{ .points = sel_px[0..4] }, .{ .color = .{ .color = colors.select.opacity(0.22) } });
             break;
         };
         k = e + 1;
@@ -29497,6 +29505,28 @@ fn contentBand(area: dvui.Rect.Physical, pi: Parent, ri: usize, on: bool) void {
     for (sides) |sd| state.view.rect(area, sd).fill(.square, .{ .color = .{ .color = tint } });
 }
 
+/// Placed track `t`'s map as it acts on sheet points (its transform is
+/// about the parent's own origin), or null for an unmapped track.
+fn sheetMap(pi: Parent, t: layout.place.PlacedTrack) ?geom.Affine {
+    const mx = t.map orelse return null;
+    const po = parentOrigin(pi);
+    return geom.Affine.translate(-po.x, -po.y).then(mx).then(geom.Affine.translate(po.x, po.y));
+}
+
+/// Box `b` in a track's own frame, mapped by `tm`: its corners in pixels,
+/// closed (the first again at the end).
+fn mappedBoxPx(area: dvui.Rect.Physical, tm: ?geom.Affine, b: geom.Box) [5]dvui.Point.Physical {
+    const c = [_]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x0, .y = b.y0 } };
+    var o: [5]dvui.Point.Physical = undefined;
+    for (c, &o) |q, *r| r.* = mapPx(area, tm, q);
+    return o;
+}
+
+/// Sheet point `q` in a track's own frame, mapped by `tm`, in pixels.
+fn mapPx(area: dvui.Rect.Physical, tm: ?geom.Affine, q: geom.Point) dvui.Point.Physical {
+    return state.view.toPx(area, if (tm) |m| m.apply(q) else q);
+}
+
 /// What the flow holds that output leaves out, drawn faintly while editing:
 /// each hard break as a down-and-left arrow (a carriage return) at the end
 /// of its segment's content, each paragraph separator as a pilcrow, each
@@ -29508,9 +29538,12 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     for (placed.wraps) |w| {
         const r = state.model.regionsIn(w.flow_parent)[w.region];
         if (r.major() != .row) continue;
-        const band = for (placed.tracks) |t| {
-            if (t.region == w.region and t.flow_parent.eql(w.flow_parent) and t.track == w.segment) break onSheet(pi, t.box);
+        const ft = for (placed.tracks) |t| {
+            if (t.region == w.region and t.flow_parent.eql(w.flow_parent) and t.track == w.segment) break t;
         } else continue;
+        // In the track's own frame, mapped after (a turned track).
+        const band = onSheet(pi, ft.unmapped());
+        const tm = sheetMap(pi, ft);
         const u = r.pitch * 0.32;
         const x0 = band.x0 + w.along + u * 0.25;
         const mid = (band.y0 + band.y1) / 2 + u * 0.35;
@@ -29518,12 +29551,12 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
         const low = mid - u;
         const pts = [_]geom.Point{ .{ .x = x0, .y = mid }, .{ .x = right, .y = mid }, .{ .x = right, .y = low } };
         var phys: [3]dvui.Point.Physical = undefined;
-        for (pts, &phys) |q, *o| o.* = state.view.toPx(area, q);
+        for (pts, &phys) |q, *o| o.* = mapPx(area, tm, q);
         dvui.Path.stroke(.{ .points = &phys }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
         const h = u * 0.3;
         const head = [_]geom.Point{ .{ .x = right - h, .y = low + h }, .{ .x = right, .y = low }, .{ .x = right + h, .y = low + h } };
         var hp: [3]dvui.Point.Physical = undefined;
-        for (head, &hp) |q, *o| o.* = state.view.toPx(area, q);
+        for (head, &hp) |q, *o| o.* = mapPx(area, tm, q);
         dvui.Path.stroke(.{ .points = &hp }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
     }
     // Groups: a tie along the foot of the row (or the side of the column)
@@ -29538,30 +29571,39 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
         const r = state.model.regionsIn(it.flow_parent)[it.region];
         // Bound by hand, or a letter tile to its word.
         if (nx.index != it.index + 1 or !state.model.bound(state.model.flowItems(it.flow_parent, it.region), it.index)) continue;
-        const band = for (placed.tracks) |t| {
-            if (t.region == it.region and t.flow_parent.eql(it.flow_parent) and t.track == it.segment) break onSheet(pi, t.box);
+        const ft = for (placed.tracks) |t| {
+            if (t.region == it.region and t.flow_parent.eql(it.flow_parent) and t.track == it.segment) break t;
         } else continue;
+        // In the track's own frame, mapped after (a turned track).
+        const band = onSheet(pi, ft.unmapped());
+        const tm = sheetMap(pi, ft);
         const a_mid = (it.span[0] + it.span[1]) / 2;
         const b_mid = (nx.span[0] + nx.span[1]) / 2;
         const inset = r.pitch * 0.08;
         const p0: geom.Point = if (r.major() == .row) .{ .x = band.x0 + a_mid, .y = band.y0 + inset } else .{ .x = band.x1 - inset, .y = band.y1 - a_mid };
         const p1: geom.Point = if (r.major() == .row) .{ .x = band.x0 + b_mid, .y = band.y0 + inset } else .{ .x = band.x1 - inset, .y = band.y1 - b_mid };
-        dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, p0), state.view.toPx(area, p1) } }, .{ .thickness = 2 * px, .color = .{ .color = colors.select.opacity(0.7) } });
+        dvui.Path.stroke(.{ .points = &.{ mapPx(area, tm, p0), mapPx(area, tm, p1) } }, .{ .thickness = 2 * px, .color = .{ .color = colors.select.opacity(0.7) } });
     }
     for (placed.items) |it| {
         const what = (modelItem(pi, it) orelse continue).what;
         const r = state.model.regionsIn(it.flow_parent)[it.region];
         if (what != .hard_break and what != .paragraph and !(what == .run and what.run.content.len == 0)) continue;
-        const band = for (placed.tracks) |t| {
-            if (t.region == it.region and t.flow_parent.eql(it.flow_parent) and t.track == it.segment) break onSheet(pi, t.box);
+        const ft = for (placed.tracks) |t| {
+            if (t.region == it.region and t.flow_parent.eql(it.flow_parent) and t.track == it.segment) break t;
         } else continue;
+        // In the track's own frame, mapped after (a turned track).
+        const band = onSheet(pi, ft.unmapped());
+        const tm = sheetMap(pi, ft);
         const rows = r.major() == .row;
         if (what == .run) {
             const box: geom.Box = if (rows)
                 .{ .x0 = band.x0 + it.span[0], .x1 = band.x0 + it.span[1], .y0 = band.y0 + r.pitch * 0.2, .y1 = band.y1 - r.pitch * 0.2 }
             else
                 .{ .x0 = band.x0 + r.pitch * 0.2, .x1 = band.x1 - r.pitch * 0.2, .y1 = band.y1 - it.span[0], .y0 = band.y1 - it.span[1] };
-            state.view.rect(area, box).stroke(.square, .{ .thickness = px, .color = .{ .color = ghost } });
+            const corners = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };
+            var cp: [5]dvui.Point.Physical = undefined;
+            for (corners, &cp) |q, *o| o.* = mapPx(area, tm, q);
+            dvui.Path.stroke(.{ .points = &cp }, .{ .thickness = px, .color = .{ .color = ghost } });
             continue;
         }
         const u = r.pitch * 0.32;
@@ -29576,7 +29618,7 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
             var bowl: [10]dvui.Point.Physical = undefined;
             for (&bowl, 0..) |*o, k| {
                 const t = std.math.pi * (0.5 + @as(f64, @floatFromInt(k)) / 9.0);
-                o.* = state.view.toPx(area, .{ .x = s1 + bowl_r * @cos(t), .y = top - bowl_r + bowl_r * @sin(t) });
+                o.* = mapPx(area, tm, .{ .x = s1 + bowl_r * @cos(t), .y = top - bowl_r + bowl_r * @sin(t) });
             }
             dvui.Path.stroke(.{ .points = &bowl }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
             const lines = [_][2]geom.Point{
@@ -29584,7 +29626,7 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
                 .{ .{ .x = s1, .y = top }, .{ .x = s1, .y = bottom } },
                 .{ .{ .x = s2, .y = top }, .{ .x = s2, .y = bottom } },
             };
-            for (lines) |ln| dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, ln[0]), state.view.toPx(area, ln[1]) } }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
+            for (lines) |ln| dvui.Path.stroke(.{ .points = &.{ mapPx(area, tm, ln[0]), mapPx(area, tm, ln[1]) } }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
             continue;
         }
         // The arrow, about a third of a unit, just past the content: down
@@ -29595,12 +29637,12 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
         const low = ytop - u;
         const pts = [_]geom.Point{ .{ .x = right, .y = ytop }, .{ .x = right, .y = low }, .{ .x = x0, .y = low } };
         var phys: [3]dvui.Point.Physical = undefined;
-        for (pts, &phys) |q, *o| o.* = state.view.toPx(area, q);
+        for (pts, &phys) |q, *o| o.* = mapPx(area, tm, q);
         dvui.Path.stroke(.{ .points = &phys }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
         const h = u * 0.3;
         const head = [_]geom.Point{ .{ .x = x0 + h, .y = low + h }, .{ .x = x0, .y = low }, .{ .x = x0 + h, .y = low - h } };
         var hp: [3]dvui.Point.Physical = undefined;
-        for (head, &hp) |q, *o| o.* = state.view.toPx(area, q);
+        for (head, &hp) |q, *o| o.* = mapPx(area, tm, q);
         dvui.Path.stroke(.{ .points = &hp }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
     }
 }
@@ -30346,7 +30388,10 @@ fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
         const pi = state.model.parentAt(pk);
         if (!shownIn(pi)) continue;
         const pl = placedOf(pi) orelse continue;
-        for (pl.tracks) |t| if (contains(onSheet(pi, t.box), at)) return .{ .parent = pi, .region = t.member };
+        for (pl.tracks) |t| {
+            const loc = trackLocal(pi, t, at);
+            if (contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
+        }
         for (state.model.regionsIn(pi), 0..) |r, k| if (contains(onSheet(pi, r.bounds()), at)) return .{ .parent = pi, .region = k };
     }
     return null;
@@ -30369,6 +30414,14 @@ fn joinClick(at: geom.Point) void {
     tell("Joined: the flow goes on into it. ");
 }
 
+/// Direction `angle` as map `mx` turns it.
+fn mappedAngle(mx: ?geom.Affine, angle: f64) f64 {
+    const m = mx orelse return angle;
+    const d = m.apply(.{ .x = @cos(angle), .y = @sin(angle) });
+    const o = m.apply(.{ .x = 0, .y = 0 });
+    return std.math.atan2(d.y - o.y, d.x - o.x);
+}
+
 /// Each thread's links, faintly: from where its flow leaves one track (its
 /// last segment there) to where it enters the next, by the shortest route
 /// that leaves and arrives along the tracks with a bounded bend
@@ -30383,28 +30436,37 @@ fn drawThreads(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place
         if (m.spaceOfParent(nt.parent) != m.spaceOfParent(pi)) continue;
         // Leaving: its last segment the flow reached, else its first.
         var from_box: geom.Box = r.boxAt(.{ .along = r.pathAt(0), .across = 0 });
+        var from_map: ?geom.Affine = r.matrix();
         for (placed.tracks) |t| if (t.member == ri) {
-            from_box = t.box;
+            from_box = t.unmapped();
+            from_map = t.map;
         };
         const nr = m.regionsIn(nt.parent)[nt.region];
         var to_box: geom.Box = nr.boxAt(.{ .along = nr.pathAt(0), .across = 0 });
+        var to_map: ?geom.Affine = nr.matrix();
         if (placedOf(nt.parent)) |npl| for (npl.tracks) |t| if (t.member == nt.region and t.local == 0) {
-            to_box = t.box;
+            to_box = t.unmapped();
+            to_map = t.map;
         };
         const rows = r.major() == .row;
-        const p0: geom.Point = if (rows) .{ .x = from_box.x1, .y = (from_box.y0 + from_box.y1) / 2 } else .{ .x = (from_box.x0 + from_box.x1) / 2, .y = from_box.y0 };
-        const p1: geom.Point = if (rows) .{ .x = to_box.x0, .y = (to_box.y0 + to_box.y1) / 2 } else .{ .x = (to_box.x0 + to_box.x1) / 2, .y = to_box.y1 };
+        const q0: geom.Point = if (rows) .{ .x = from_box.x1, .y = (from_box.y0 + from_box.y1) / 2 } else .{ .x = (from_box.x0 + from_box.x1) / 2, .y = from_box.y0 };
+        const q1: geom.Point = if (rows) .{ .x = to_box.x0, .y = (to_box.y0 + to_box.y1) / 2 } else .{ .x = (to_box.x0 + to_box.x1) / 2, .y = to_box.y1 };
+        // A turned track's ends, and its direction there, as mapped.
+        const p0 = if (from_map) |mx| mx.apply(q0) else q0;
+        const p1 = if (to_map) |mx| mx.apply(q1) else q1;
         // Rows run to the right, columns down: the route leaves the one
         // track's end that way and comes into the next track's start
         // that way, bending no more sharply than `thread_bend` of the
         // track's thickness allows.
         const angle: f64 = if (rows) 0 else -std.math.pi / 2.0;
+        const angle0 = mappedAngle(from_map, angle);
+        const angle1 = mappedAngle(to_map, angle);
         const thick = if (rows) from_box.height() else from_box.width();
         const radius = std.math.clamp(thread_bend * thick, 1.0, 8.0);
         const lead = thread_lead * radius;
         const rt = geom.dubins.route(
-            .{ .at = onSheetPoint(pi, p0), .angle = angle, .lead = lead },
-            .{ .at = onSheetPoint(nt.parent, p1), .angle = angle, .lead = lead },
+            .{ .at = onSheetPoint(pi, p0), .angle = angle0, .lead = lead },
+            .{ .at = onSheetPoint(nt.parent, p1), .angle = angle1, .lead = lead },
             radius,
         );
         var mm_buf: [256]geom.Point = undefined;
@@ -31530,7 +31592,8 @@ fn textTrackAt(at: geom.Point) ?struct { parent: Parent, region: usize } {
         const regions = state.model.regionsIn(pi);
         for (pl.tracks) |t| {
             if (t.member >= regions.len or regions[t.member].style == null) continue;
-            if (contains(onSheet(pi, t.box), at)) return .{ .parent = pi, .region = t.member };
+            const loc = trackLocal(pi, t, at);
+            if (contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
         }
     }
     return null;
@@ -33100,6 +33163,22 @@ fn loadColumnsSampleWith(constrained: bool) !void {
         if (across != 0) _ = act(.setConstraintPlace, .{ id, layout.model.ConstraintPlace{ .offset = across } }) catch {};
     }
     state.view.fit = .{ .x0 = 25, .y0 = 15, .x1 = 245, .y1 = 185 };
+}
+
+/// GRAVEN_SAMPLE=flow-turned: the free columns joined into one flow, text
+/// running from the first, turned 15°, into the second and third.
+fn loadFlowTurned() !void {
+    try loadColumnsSampleWith(false);
+    const m = &state.model;
+    const p: Parent = .{ .panel = m.panels.items.len - 1 };
+    try m.joinTracks(p, 0, 1);
+    try m.joinTracks(p, 1, 2);
+    const words = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump. Sphinx of black quartz, judge my vow. ";
+    var buf: [words.len * 8]u8 = undefined;
+    for (0..8) |k| @memcpy(buf[k * words.len ..][0..words.len], words);
+    try m.insertRun(p, 0, 0, .{ .style = try labelStyle(), .content = &buf });
+    try hist.snapshot(m);
+    try act(.setRegionTransform, .{ p, 0, geom.Transform{ .rotate = std.math.degreesToRadians(15.0) } });
 }
 
 fn loadSketchSample() void {
