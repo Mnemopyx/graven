@@ -3677,6 +3677,14 @@ fn frame() !dvui.App.Result {
         env_sheet_opened = true;
         addBuiltinSheet(which);
     };
+    // GRAVEN_PALETTE=file: that palette imported as a colour sheet, once.
+    if (!env_palette_done and env_sheet_frames >= 5) {
+        env_palette_done = true;
+        if (platform.env("GRAVEN_PALETTE")) |p| {
+            importColours(p);
+            env_sheet_opened = true;
+        }
+    }
     if (!env_sheet_opened and state.model.sheets.items.len > 0) {
         env_sheet_opened = true;
         if (platform.env("GRAVEN_SHEET") != null) open_texts_sheet = state.model.sheets.items[0].id;
@@ -4015,7 +4023,7 @@ const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane, &bo
 /// The document's file, once saved or opened (owned).
 var file_path: ?[]u8 = null;
 
-const FilePromptKind = enum { open_project, save_project, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_drawing, export_drawing_outlined, open_profile };
+const FilePromptKind = enum { open_project, save_project, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_drawing, export_drawing_outlined, open_profile, import_colours };
 /// A file name is being asked for.
 var file_prompt: ?FilePromptKind = null;
 var file_prompt_new = false;
@@ -4651,6 +4659,46 @@ fn importSheet(path: []const u8) void {
     tell(msg);
 }
 
+/// Reads the palette at `path` (`layout.palette`) into a colour sheet of
+/// the document's, recording where it came from, as one undoable step; the
+/// sheet opens beside the canvas, and its names are offered for pens and
+/// fills before the built-in ones.
+fn importColours(path: []const u8) void {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(16 << 20)) catch {
+        tell("That file could not be read. ");
+        return;
+    };
+    defer state.gpa.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    defer arena.deinit();
+    const aa = arena.allocator();
+    const p = layout.palette.read(aa, bytes) catch {
+        tell("No colours were found in that file: Graven reads Adobe swatch exchange (.ase), GIMP palettes (.gpl), and tables of names and colours. ");
+        return;
+    };
+    const csv = layout.palette.toCsv(aa, p) catch return;
+    import_count += 1;
+    const key = mergeKey(.{ "colour import", import_count });
+    const name = if (p.name.len > 0) p.name else std.fs.path.stem(path);
+    const id = hist.doMerged(&state.model, key, .addColourSheet, .{ name, csv }) catch {
+        tell("Those colours could not be imported. ");
+        return;
+    };
+    {
+        const abs = std.fs.path.resolve(aa, &.{path}) catch path;
+        const doc_dir: ?[]const u8 = if (file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
+        const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
+        const hash = layout.import.sha256Hex(bytes);
+        if (uri.len > 0) _ = hist.doMerged(&state.model, key, .addSheetSource, .{ id, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
+    }
+    openBeside(.{ .kind = .sheet, .target = @intFromEnum(id) });
+    const msg = std.fmt.bufPrint(&import_status_buf, "Imported {d} colour{s}.{s} ", .{
+        p.entries.len, if (p.entries.len == 1) "" else "s",
+        if (p.skipped > 0) " Some swatches were left out (CMYK, or no colour)." else "",
+    }) catch "Imported. ";
+    tell(msg);
+}
+
 /// Opens the document at `path`, replacing the one open; when it holds
 /// unsaved steps, asks first whether to keep them.
 fn openDocument(path: []const u8) void {
@@ -4869,6 +4917,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .open => dvui.dialogNativeFileOpen(a, .{ .title = "Open a document", .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
         .import_text => dvui.dialogNativeFileOpen(a, .{ .title = "Import text", .filters = &.{ "*.rtf", "*.txt" }, .filter_description = "RTF or plain text" }) catch null,
         .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a legend sheet", .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
+        .import_colours => dvui.dialogNativeFileOpen(a, .{ .title = "Import colours", .filters = &.{ "*.ase", "*.gpl", "*.csv", "*.txt" }, .filter_description = "Palettes (Adobe swatch exchange, GIMP, CSV)" }) catch null,
         .import_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Import a figure", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .replace_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Replace the figure's drawing", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = "The screen's colour profile", .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
@@ -4895,6 +4944,7 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
         .open => openDocument(path),
         .import_text => importText(path),
         .import_sheet => importSheet(path),
+        .import_colours => importColours(path),
         .import_figure => importFigure(path),
         .replace_figure => replaceFigureFrom(path),
         .open_profile => {
@@ -4960,6 +5010,7 @@ fn filePrompt(kind: FilePromptKind) void {
         .save_as => "Save the document as",
         .import_text => importTitle(),
         .import_sheet => sheetImportTitle(),
+        .import_colours => "Import colours: a palette (Adobe .ase, GIMP .gpl, or a CSV of names and colours)",
         .import_figure => "Import a figure from an SVG file",
         .replace_figure => "Replace the figure's drawing from an SVG file",
         .open_profile => "The screen's colour profile (an ICC file)",
@@ -5012,7 +5063,7 @@ fn filePrompt(kind: FilePromptKind) void {
             .save_project => "save",
             .add_file, .add_link => "use",
             .save_as => "save",
-            .import_text, .import_sheet, .import_figure, .replace_figure => "import",
+            .import_text, .import_sheet, .import_figure, .replace_figure, .import_colours => "import",
             .open_profile => "use",
             .export_sheet, .export_3mf, .export_drawing, .export_drawing_outlined => "export",
         }, 0, .{});
@@ -9302,6 +9353,7 @@ var sheet_focus_for: u64 = 0;
 var sheet_editor_id: ?dvui.Id = null;
 /// Whether GRAVEN_SHEET has been looked at (see `frame`).
 var env_sheet_opened = false;
+var env_palette_done = false;
 var env_sheet_frames: u8 = 0;
 /// Whether the selected cell is in edit mode (its markup in an editor)
 /// rather than display mode (the glyphics it sets).
@@ -9495,7 +9547,7 @@ fn sheetView(v: u8) void {
             const shown = sh.texts and ci == @min(sh.shown, sh.columns.items.len -| 1);
             var hb: [80]u8 = undefined;
             const ms = sh.measure(ci);
-            const label = if (shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{c}) catch c else if (ms.kind != .markup) std.fmt.bufPrint(&hb, "{s} ({s})", .{ c, ms.symbol() }) catch c else c;
+            const label = if (shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{c}) catch c else if (ms.kind != .markup and ms.kind != .colour) std.fmt.bufPrint(&hb, "{s} ({s})", .{ c, ms.symbol() }) catch c else c;
             dvui.labelNoFmt(@src(), label, .{}, .{ .min_size_content = .{ .w = sheet_col_w }, .max_size_content = .width(sheet_col_w), .font = head_font, .padding = .{ .x = 6, .y = 3, .h = 3 }, .color_text = if (unused) .{ .color = colors.overflow } else if (shown) .{ .color = colors.paper } else null, .background = shown, .color_fill = .{ .color = if (shown) dvui.themeGet().focus else colors.titlebar.opacity(0) }, .border = .{ .x = 1 }, .color_border = .{ .color = colors.edge.opacity(0.3) }, .id_extra = ci });
         }
     }
@@ -9569,8 +9621,19 @@ fn sheetView(v: u8) void {
             if (value_cell) {
                 // A measurement: as written, in the interface's figures,
                 // flagged when it does not read as one.
-                const ok = text.len == 0 or sh.measure(c - 1).value(text) != null;
-                dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok) ink else colors.overflow } });
+                const ms = sh.measure(c - 1);
+                const ok = ms.accepts(text);
+                if (ms.kind == .colour) {
+                    // A colour: its swatch (shown as the screen shows it,
+                    // not lit by the canvas), then its text.
+                    var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
+                    defer hb.deinit();
+                    const sw = cell_font.lineHeight();
+                    if (layout.colour.parse(text)) |cv| {
+                        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = screenColour(cv) }, .border = .all(1), .color_border = .{ .color = colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
+                    }
+                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else colors.overflow } });
+                } else dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok) ink else colors.overflow } });
             } else if (c == 0 or (sh.data and c > 0) or !drawCellMarkup(rs.r, 0, cell_font.lineHeight() * 0.55 * rs.s, sheetCellStyle(si, r, c), text, ink)) {
                 dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = ink } });
             }
@@ -9701,7 +9764,16 @@ fn sheetViewProperties() void {
     if (sheet_sel.row < sh.rows.items.len) {
         const row = sh.rows.items[sheet_sel.row];
         propText("Row", "{d} of {d}", .{ sheet_sel.row + 1, sh.rows.items.len }, 9701);
-        if (sh.texts) {
+        if (sh.data) {
+            // A data sheet (fastener sizes, a colour catalogue): its rows
+            // stand on their own, named, linked to nothing.
+            propText("Name", "{s}", .{row.key}, 9702);
+            if (sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len) {
+                const ci = sheet_sel.col - 1;
+                const text = if (ci < row.cells.items.len) row.cells.items[ci] else "";
+                propText(sh.columns.items[ci], "{s}", .{text}, 9703);
+            }
+        } else if (sh.texts) {
             // A text holder: a caption or a track, held by its ID.
             const link = sheetRowLink(si, sheet_sel.row);
             if (link) |l| {
@@ -9716,15 +9788,16 @@ fn sheetViewProperties() void {
             const t = m.tileConst(key);
             propText("Tile", "{s} ({s})", .{ t.designator, m.prototypeOf(key).name }, 9702);
         } else propText("Tile", "none named {s} here", .{row.key}, 9702);
-        if (!sh.texts and sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len) {
+        if (!sh.texts and !sh.data and sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len) {
             const slot = sh.columns.items[sheet_sel.col - 1];
             propText("Slot", "{s}{s}", .{ slot, if (sheetCellTarget() == null) " (not on this key)" else "" }, 9703);
         }
     }
-    if (!sh.texts) {
+    if (!sh.texts and !sh.data) {
         keyButton(@src(), "name-tiles-by-grid-position-r1c1", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         keyButton(@src(), "name-tiles-by-their-first-legend", 0, .{ .expand = .horizontal });
     }
+    if (sh.readOnly()) return;
     keyButton(@src(), "add-a-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     if (sh.rows.items.len > 0) keyButton(@src(), "remove-this-row", 0, .{ .expand = .horizontal });
 }
@@ -15254,9 +15327,11 @@ fn sheetsProperties() void {
     propText("Sheets", "{d}", .{state.model.sheets.items.len}, 1);
     // Graven's built-in sheets: a click adds a read-only copy (or shows
     // the one there is) and opens it beside the canvas.
-    propText("Built-in", "fastener sizes from the standards", .{}, 2);
+    propText("Built-in", "fastener sizes from the standards; colour names", .{}, 2);
     keyButton(@src(), "add-iso-metric-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     keyButton(@src(), "add-unified-inch-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    keyButton(@src(), "add-css-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    keyButton(@src(), "import-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     if (labelSheetFind(undefined, label_store.sheet) == null) keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -20377,6 +20452,23 @@ const button_handlers = [_]ButtonHandler{
             addBuiltinSheet("unified-inch");
         }
     }.f),
+    handler("colour.choose", struct {
+        fn f(arg: i32) void {
+            colour_pop_for = @intCast(arg);
+            colour_pop_new = true;
+            @memset(&colour_pop_filter, 0);
+        }
+    }.f),
+    handler("sheets.import-colours", struct {
+        fn f(_: i32) void {
+            askForFile(.import_colours);
+        }
+    }.f),
+    handler("sheets.add-css-colours", struct {
+        fn f(_: i32) void {
+            addBuiltinSheet("css-named-colours");
+        }
+    }.f),
     handler("sheet.remove-sheet", struct {
         fn f(_: i32) void {
             const id = switch (state.context) {
@@ -22801,6 +22893,7 @@ fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *s
         builtins.append(ar, "") catch return;
     };
     for (layout.datasheets.builtins) |b| {
+        if (b.colours) continue;
         const there = for (m.sheets.items) |sh| {
             if (std.mem.eql(u8, sh.builtin, b.id)) break true;
         } else false;
@@ -24776,6 +24869,223 @@ fn colourEntry(name: []const u8, colour: ?layout.art.Color, allow_none: bool, n:
     };
     if (colour != null and std.meta.eql(c, colour.?)) return null;
     return @as(?layout.art.Color, c);
+}
+
+/// What a colour field was given: a value typed (`#rrggbb`, `rgb()`), or
+/// a colour's name (the document's, or a catalogue's: the CSS names).
+const ColourPick = union(enum) { value: layout.art.Color, name: []const u8 };
+
+/// A pen's or fill style's colour: its swatch, then the name of the
+/// document colour it takes (and the catalogue that colour comes from),
+/// or its value. A name or a value may be typed; names are matched
+/// loosely ("Steel Blue"). Null until a different one is accepted.
+fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.model.ObjectId, n: usize) ?ColourPick {
+    const m = &state.model;
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    defer row.deinit();
+    prop_plain = true;
+    propName(name);
+    const dc_early: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i] else null;
+    const shown: dvui.Color = if (dc_early) |c| screenColour(c.value) else display.fix(dvui.Color{ .r = colour.r, .g = colour.g, .b = colour.b });
+    // The swatch: a click opens the colours to choose from.
+    {
+        const tag = uniqueTag("colour.choose");
+        recordDrawn(tag, @intCast(n));
+        var bw: dvui.ButtonWidget = undefined;
+        bw.init(@src(), .{}, .{ .id_extra = n, .tag = tag, .gravity_y = 0.5, .margin = .{ .w = 6 }, .padding = .all(2), .border = .all(1) });
+        bw.processEvents();
+        bw.drawBackground();
+        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 18, .h = 14 }, .background = true, .color_fill = .{ .color = shown }, .id_extra = n }).deinit();
+        if (colour_pop_for == n) colour_pop_from = bw.data().rectScale().r.toNatural();
+        if (bw.clicked()) pushButtonEvent(tag, @intCast(n));
+        bw.deinit();
+    }
+    if (colour_pop_for == n) colourPopup();
+    if (colour_pop_pick) |p| if (p.n == n) {
+        colour_pop_pick = null;
+        return .{ .name = colour_pop_name[0..p.len] };
+    };
+    var buf: [7]u8 = undefined;
+    const dc: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i] else null;
+    const text: []const u8 = if (dc) |c| c.name else colour.format(&buf);
+    var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = if (dc != null) null else .theme(.mono), .id_extra = n });
+    const offered = accepted.accept(te, text);
+    te.deinit();
+    if (dc) |c| if (c.linked()) {
+        const from = if (m.sheetIndex(c.sheet)) |si| m.sheets.items[si].name else "a removed sheet";
+        dvui.labelNoFmt(@src(), from, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-3), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) }, .margin = .{ .x = 6 }, .id_extra = n });
+    };
+    const typed = std.mem.trim(u8, offered orelse return null, " ");
+    if (typed.len == 0 or std.mem.eql(u8, typed, text)) return null;
+    if (layout.colour.parse(typed)) |v| {
+        const c = v.toSrgb();
+        if (dc == null and std.meta.eql(c, colour)) return null;
+        return .{ .value = c };
+    }
+    return .{ .name = typed };
+}
+
+/// The colour field whose colours are shown to choose from (its `n`),
+/// where its swatch is, and what was chosen (a name, for that field).
+var colour_pop_for: ?usize = null;
+var colour_pop_new = false;
+var colour_pop_from: dvui.Rect.Natural = .{};
+var colour_pop_filter: [64]u8 = @splat(0);
+var colour_pop_name: [128]u8 = undefined;
+var colour_pop_pick: ?struct { n: usize, len: usize } = null;
+
+fn colourPopClosed(_: *anyopaque, _: dvui.MenuWidget.CloseReason) void {
+    colour_pop_for = null;
+}
+
+/// The built-in colour catalogues, read once.
+var colour_catalogues: ?[]layout.datasheets.Parsed = null;
+var colour_catalogue_names: [8][]const u8 = undefined;
+
+fn builtinCatalogues() []layout.datasheets.Parsed {
+    if (colour_catalogues) |c| return c;
+    var list: std.ArrayList(layout.datasheets.Parsed) = .empty;
+    for (layout.datasheets.builtins) |b| {
+        if (!b.colours or list.items.len == colour_catalogue_names.len) continue;
+        const p = layout.datasheets.parse(state.gpa, b.csv) catch continue;
+        colour_catalogue_names[list.items.len] = b.name;
+        list.append(state.gpa, p) catch break;
+    }
+    colour_catalogues = list.items;
+    return list.items;
+}
+
+/// Whether colour name `name` holds `filter`, both compared as names are
+/// (case, spaces and hyphens aside).
+fn colourNameMatches(name: []const u8, filter: []const u8) bool {
+    var fb: [64]u8 = undefined;
+    const f = layout.colour.normalName(filter, &fb);
+    if (f.len == 0) return true;
+    var nb: [128]u8 = undefined;
+    return std.mem.indexOf(u8, layout.colour.normalName(name, &nb), f) != null;
+}
+
+/// A colour as the screen shows it, in its own space: sRGB through the
+/// screen's profile; Lab (blueprint "Named colours", stage 4) from XYZ
+/// straight to the screen's primaries, so a wide-gamut screen shows what
+/// sRGB cannot. Not lit by the canvas theme: swatches in the interface.
+fn screenColour(v: layout.colour.Value) dvui.Color {
+    return switch (v) {
+        .srgb => |c| display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }),
+        .lab => |l| display.fixXyz(dvui.Color, layout.colour.labToXyz(l)),
+    };
+}
+
+/// One choice in the colour pop-up: its swatch and name; true when
+/// clicked.
+fn colourChoice(name: []const u8, v: layout.colour.Value, k: usize) bool {
+    const tag = listTag("colour.choices", name);
+    recordDrawn(tag, @intCast(k));
+    var bw: dvui.ButtonWidget = undefined;
+    bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = k, .tag = tag, .margin = .all(1), .padding = .{ .x = 6, .w = 6, .y = 2, .h = 2 } });
+    bw.processEvents();
+    bw.drawBackground();
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 22, .h = 14 }, .gravity_y = 0.5, .background = true, .border = .all(1), .color_border = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.3) }, .color_fill = .{ .color = screenColour(v) }, .margin = .{ .w = 8 } }).deinit();
+        dvui.labelNoFmt(@src(), name, .{}, .{ .gravity_y = 0.5, .padding = .all(0) });
+    }
+    const clicked = bw.clicked();
+    bw.deinit();
+    return clicked;
+}
+
+fn colourHeading(text: []const u8, k: usize) void {
+    dvui.labelNoFmt(@src(), text, .{}, .{ .id_extra = k, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+}
+
+/// The colours a colour field may take (the owner, 2026-11-29: a palette
+/// and a search): a filter, then the document's colours, then each
+/// catalogue's names (the document's colour sheets, then the built-ins it
+/// has not copied), those the filter matches; Enter takes the first.
+fn colourPopup() void {
+    const n = colour_pop_for orelse return;
+    const m = &state.model;
+    const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&colour_pop_for), .close = colourPopClosed });
+    defer _ = dvui.MenuWidget.Root.set(prev_root);
+    var fm = dvui.floatingMenu(@src(), .{ .from = colour_pop_from, .style = .popup }, .{ .min_size_content = .{ .w = 260 } });
+    defer fm.deinit();
+    const filter_tag = uniqueTag("colour.filter");
+    checkElement(filter_tag, .field, "Find a colour");
+    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = &colour_pop_filter }, .placeholder = "Find a colour: a name, or part of one" }, .{ .expand = .horizontal, .tag = filter_tag });
+    if (colour_pop_new) {
+        dvui.focusSubwindow(fm.data().id, null);
+        dvui.focusWidget(te.data().id, fm.data().id, null);
+        colour_pop_new = false;
+    }
+    const filter = std.mem.trim(u8, te.textGet(), " ");
+    const enter = te.enter_pressed;
+    te.deinit();
+    var scroll = dvui.scrollArea(@src(), .{}, .{ .max_size_content = .{ .w = 320, .h = 380 }, .expand = .horizontal });
+    defer scroll.deinit();
+    var chosen: ?[]const u8 = null;
+    var first: ?[]const u8 = null;
+    var k: usize = 0;
+    const most = 200;
+    // The document's colours.
+    var any = false;
+    for (m.colours.items) |c| {
+        if (!colourNameMatches(c.name, filter)) continue;
+        if (!any) colourHeading("This document", 9000);
+        any = true;
+        if (first == null) first = c.name;
+        if (colourChoice(c.name, c.value, k)) chosen = c.name;
+        k += 1;
+    }
+    // The catalogues: the document's colour sheets, then the built-ins.
+    const ar = dvui.currentWindow().arena();
+    for (m.sheets.items, 0..) |sh, si| {
+        if (!sh.data) continue;
+        const col = for (0..sh.columns.items.len) |ci| {
+            if (sh.measure(ci).kind == .colour) break ci;
+        } else continue;
+        var headed = false;
+        for (sh.rows.items) |row| {
+            if (k >= most) break;
+            if (!colourNameMatches(row.key, filter)) continue;
+            const v = layout.colour.parse(if (col < row.cells.items.len) row.cells.items[col] else "") orelse continue;
+            if (m.colourNamedHere(row.key) != null) continue;
+            if (!headed) colourHeading(sh.name, 9100 + si);
+            headed = true;
+            if (first == null) first = row.key;
+            if (colourChoice(row.key, v, k)) chosen = row.key;
+            k += 1;
+        }
+    }
+    for (builtinCatalogues(), 0..) |p, bi| {
+        const there = for (m.sheets.items) |sh| {
+            if (std.mem.eql(u8, sh.name, colour_catalogue_names[bi]) and sh.builtin.len > 0) break true;
+        } else false;
+        if (there) continue;
+        var headed = false;
+        for (p.rows) |r| {
+            if (k >= most) break;
+            if (!colourNameMatches(r[0], filter)) continue;
+            const v = layout.colour.parse(r[1]) orelse continue;
+            if (!headed) colourHeading(std.fmt.allocPrint(ar, "{s} (built in)", .{colour_catalogue_names[bi]}) catch colour_catalogue_names[bi], 9200 + bi);
+            headed = true;
+            if (first == null) first = r[0];
+            if (colourChoice(r[0], v, k)) chosen = r[0];
+            k += 1;
+        }
+    }
+    if (k == 0) colourHeading("No colour has that name. Type #rrggbb in the field for a value.", 9300);
+    if (chosen == null and enter) chosen = first;
+    if (chosen) |name| {
+        const len = @min(name.len, colour_pop_name.len);
+        @memcpy(colour_pop_name[0..len], name[0..len]);
+        colour_pop_pick = .{ .n = n, .len = len };
+        colour_pop_for = null;
+        @memset(&colour_pop_filter, 0);
+        fm.close();
+        dvui.refresh(null, @src(), null);
+    }
 }
 
 /// A tile's width or height: a choice of the sizes its prototype allows
@@ -34016,11 +34326,14 @@ fn sketchInkProperties() void {
             next.width = w;
             _ = actM(mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, st.name, next }) catch {};
         }
-        if (colourEntry("Colour", st.stroke.color, false, 8200)) |c| {
-            var next = st.stroke;
-            next.color = c.?;
-            actV(.setStrokeStyle, .{ st.id, st.name, next });
-        }
+        if (namedColourEntry("Colour", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
+            .value => |c| {
+                var next = st.stroke;
+                next.color = c;
+                actV(.setStrokeStyle, .{ st.id, st.name, next });
+            },
+            .name => |nm| _ = act(.setStrokeColourByName, .{ st.id, nm }) catch tell(std.fmt.allocPrint(dvui.currentWindow().arena(), "No colour is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No colour of that name. "),
+        };
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8201 });
             defer row.deinit();
@@ -34219,6 +34532,13 @@ fn sketchFillProperties() void {
                 changed = true;
             }
         }
+        if (namedColourEntry("Colour", st.color, st.colour, 8188)) |cp| switch (cp) {
+            .value => |c| {
+                next.color = c;
+                changed = true;
+            },
+            .name => |nm| _ = act(.setFillColourByName, .{ st.id, nm }) catch tell(std.fmt.allocPrint(dvui.currentWindow().arena(), "No colour is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No colour of that name. "),
+        };
         switch (st.pattern) {
             .solid => {},
             .hatch => |h| {

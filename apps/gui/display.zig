@@ -130,6 +130,14 @@ pub fn fix(c: anytype) @TypeOf(c) {
     return out;
 }
 
+/// A colour given as XYZ under D50 (a Lab colour's), as the screen shows
+/// it: through its profile straight from XYZ, or as sRGB with none; then
+/// the correction. Alpha opaque.
+pub fn fixXyz(comptime Color: type, c: [3]f64) Color {
+    const v = if (profile) |*p| p.applyXyz(c) else icc.xyzToSrgb(c);
+    return .{ .r = table[v[0]], .g = table[v[1]], .b = table[v[2]] };
+}
+
 /// An optional colour corrected.
 pub fn fixOpt(c: anytype) @TypeOf(c) {
     return if (c) |v| fix(v) else null;
