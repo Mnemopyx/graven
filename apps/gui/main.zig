@@ -34877,6 +34877,13 @@ fn skEdit(edit: layout.model.SketchEdit) ?u32 {
     };
 }
 
+/// Whether the sketch being edited is drawn on a canvas or frame (where
+/// its box is its container), not in its own space.
+fn skOnWorkspace() bool {
+    const r = sketch_edit orelse return false;
+    return !state.model.isHome(r.space);
+}
+
 /// The sketch's box in the space (its own box moved by its origin).
 fn sketchBox(it: SkPlace) ?geom.Box {
     const b = (it.sketch.box(dvui.currentWindow().arena()) catch return null) orelse return null;
@@ -35334,12 +35341,28 @@ fn skTypedTarget(p: geom.Point) geom.Point {
 
 // Drawing tools -----------------------------------------------------------------
 
+/// The corner of box `b` nearest `p`.
+fn skNearestCorner(b: geom.Box, p: geom.Point) geom.Point {
+    return .{ .x = if (@abs(p.x - b.x0) <= @abs(p.x - b.x1)) b.x0 else b.x1, .y = if (@abs(p.y - b.y0) <= @abs(p.y - b.y1)) b.y0 else b.y1 };
+}
+
+/// A round-rect's corner radius as point `p` sets it: `p` is where the
+/// corner arc nearest it has its centre, so the radius is how far in
+/// from that corner it is (the mean of across and down), from a
+/// hundredth of the shorter side to just under half of it.
+fn skRoundRectRadius(b: geom.Box, p: geom.Point) f64 {
+    const k = skNearestCorner(b, p);
+    const d = (@abs(p.x - k.x) + @abs(p.y - k.y)) / 2;
+    const short = @min(b.width(), b.height());
+    return std.math.clamp(d, short * 0.01, short * 0.499);
+}
+
 fn skToolClicks(t: SkTool) usize {
     return switch (t) {
         .none => 0,
         .point => 1,
-        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners, .arc_tangent, .circle_2pt, .circle_tangent => 2,
-        .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis => 3,
+        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .arc_tangent, .circle_2pt, .circle_tangent => 2,
+        .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners => 3,
         .ellipse_arc, .bezier => 4,
         .tessellate => 1,
     };
@@ -35466,8 +35489,8 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         },
         // A round-rect, a library object (the owner, 2026-11-28): its
         // centre (held as a point of it, the object mirrored about it)
-        // then a corner; or two opposite corners. Its corners a fifth of
-        // its shorter side round; its size and corners its parameters.
+        // then a corner; or two opposite corners; then its corners pulled
+        // in (below). Its size and corners its parameters.
         // A rectangle (the owner, 2026-11-28): about its centre (held as a
         // point of it, mirrored about it) then a corner; or two opposite
         // corners. Its width and height its parameters.
@@ -35482,11 +35505,15 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
                 };
             } else tell("A rectangle needs a width and a height. ");
         },
+        // The owner, 2026-11-29: placed as a rectangle first, then a third
+        // click pulls its corners in: it is where a corner arc's centre
+        // goes, which sets the radius.
         .round_rect_centre, .round_rect_corners => {
             const variant: skl.library.RoundRectVariant = if (sk_tool == .round_rect_centre) .centre else .corners;
             const b = skl.library.roundRectBox(variant, c[0], c[1]);
             if (b.width() > 1e-9 and b.height() > 1e-9) {
-                if (skEdit(.{ .round_rect = .{ .variant = variant, .b = b, .construction = cons } })) |g| if (skItem()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                const r = skRoundRectRadius(b, c[2]);
+                if (skEdit(.{ .round_rect = .{ .variant = variant, .b = b, .r = r, .construction = cons } })) |g| if (skItem()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                     // A click locked onto something, or typed, holds its
                     // centre there.
                     if (variant == .centre) skClickConstraints(g + skl.library.RoundRect.centre, .{ .{ .point = .point }, .none, .none });
@@ -36275,7 +36302,8 @@ const EqualSets = struct {
     }
 
     fn build(e: *EqualSets, ar: std.mem.Allocator, s: *const skl.Sketch) void {
-        for (s.constraints.items) |c| {
+        for (s.constraints.items, 0..) |c, ci| {
+            if (skConstraintTucked(s, @intCast(ci))) continue;
             const pr = pair(c, s) orelse continue;
             const i = e.add(ar, pr[0]);
             const j = e.add(ar, pr[1]);
@@ -36360,6 +36388,22 @@ fn skMemberValue(s: *const skl.Sketch, m: EqualSets.Member) ?f64 {
 
 /// Each equal set's members marked with its name, and its value noted
 /// once, at the middle of its members (sets meeting there stacked).
+/// An object's own constraints (its shape's contract: a round-rect's
+/// perpendicular sides, a polygon's equal sides) are not marked unless
+/// the object is being worked inside (a second click into it), or one of
+/// them is in trouble (the owner, 2026-11-29: they say nothing while the
+/// object is used whole). Its parameters are in Properties.
+fn skConstraintTucked(s: *const skl.Sketch, ci: skl.ConstraintId) bool {
+    if (!skl.composite.sealedConstraint(s, ci)) return false;
+    const o = s.groups.objectOf(s.constraints.items[ci].group);
+    if (sk_inside) |in| if (in == o) return false;
+    if (sk_an) |an| {
+        for (an.conflicting) |k| if (k == ci) return false;
+        for (an.redundant) |k| if (k == ci) return false;
+    }
+    return true;
+}
+
 fn skDrawEqualSets(area: dvui.Rect.Physical, it: SkPlace, e: *const EqualSets) void {
     const s = it.sketch;
     const px = dvui.windowNaturalScale();
@@ -37531,7 +37575,9 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     // The origin and axes, faintly; the box.
     if (it.shows(.frame)) {
         for (s.geometry.items[0..3]) |g| skDrawGeometry(area, it, g, colors.guide.opacity(0.4), px, true);
-        if (sketchBox(it)) |b| guideBox(area, b, colors.guide.opacity(0.6), px);
+        // The box only on a canvas or frame, where it is the sketch's
+        // container; in its own space a sketch needs none.
+        if (skOnWorkspace()) if (sketchBox(it)) |b| guideBox(area, b, colors.guide.opacity(0.6), px);
     }
     for (s.geometry.items, 0..) |g, gi| {
         if (g.removed or g.reference) continue;
@@ -37571,6 +37617,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     // layer says.
     for (s.constraints.items, 0..) |c, ci| {
         if (!it.shows(skConstraintTag(c))) continue;
+        if (skConstraintTucked(s, @intCast(ci))) continue;
         const anchor = skAnchor(s, c) orelse continue;
         const q = skPx(area, it, anchor);
         var colour = colors.guide;
@@ -37812,14 +37859,30 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
                     }
                 }
             },
-            // A round-rect: the whole outline as it would be placed.
+            // A round-rect: first its rectangle, square-cornered; once that
+            // is placed, the corners pulled in to the radius the pointer
+            // sets (where a corner arc's centre goes, marked).
             .round_rect_centre, .round_rect_corners => {
-                const b = skl.library.roundRectBox(if (sk_tool == .round_rect_centre) .centre else .corners, sk_clicks[0], p);
+                const variant: skl.library.RoundRectVariant = if (sk_tool == .round_rect_centre) .centre else .corners;
+                const b = skl.library.roundRectBox(variant, sk_clicks[0], if (sk_nclicks >= 2) sk_clicks[1] else p);
                 if (b.width() > 1e-9 and b.height() > 1e-9) {
-                    const ar = dvui.currentWindow().arena();
-                    var segs: std.ArrayList(geom.Segment) = .empty;
-                    skl.library.roundRectShape(ar, b, skl.library.startRadius(b), &segs) catch {};
-                    skPreview(area, it, segs.items);
+                    if (sk_nclicks < 2) {
+                        const q = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
+                        var segs: [4]geom.Segment = undefined;
+                        for (0..4) |i| segs[i] = .{ .line = .{ q[i], q[(i + 1) % 4] } };
+                        skPreview(area, it, &segs);
+                    } else {
+                        const r = skRoundRectRadius(b, p);
+                        const ar = dvui.currentWindow().arena();
+                        var segs: std.ArrayList(geom.Segment) = .empty;
+                        skl.library.roundRectShape(ar, b, r, &segs) catch {};
+                        skPreview(area, it, segs.items);
+                        const k = skNearestCorner(b, p);
+                        const ac: geom.Point = .{ .x = k.x + (if (k.x == b.x0) r else -r), .y = k.y + (if (k.y == b.y0) r else -r) };
+                        const faint_sel: dvui.Color = colors.select.opacity(0.5);
+                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = ac.x, .y = k.y }), skPx(area, it, ac), skPx(area, it, .{ .x = k.x, .y = ac.y }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
+                        skDot(skPx(area, it, ac), 3 * px, colors.select);
+                    }
                 }
             },
             .polygon => if (skDist(sk_clicks[0], p) > 1e-9) {
@@ -37994,7 +38057,7 @@ fn skSummary(area: dvui.Rect.Physical) void {
         if (x.redundant.len > 0) dvui.label(@src(), "Redundant: {d} constraint{s}, marked in the list.", .{ x.redundant.len, if (x.redundant.len == 1) "" else "s" }, .{ .color_text = .{ .color = colors.overflow } });
     }
     dvui.label(@src(), "{d} geometr{s}, {d} constraint{s}.", .{ n_geo, if (n_geo == 1) "y" else "ies", it.sketch.constraints.items.len, if (it.sketch.constraints.items.len == 1) "" else "s" }, .{});
-    if (sketchBox(it)) |b| dvui.label(@src(), "Box {d:.2} × {d:.2} {s}.", .{ b.width() * docUnits().perMm(), b.height() * docUnits().perMm(), docUnits().symbol() }, .{});
+    if (skOnWorkspace()) if (sketchBox(it)) |b| dvui.label(@src(), "Box {d:.2} × {d:.2} {s}.", .{ b.width() * docUnits().perMm(), b.height() * docUnits().perMm(), docUnits().symbol() }, .{});
     dvui.labelNoFmt(@src(), "Enter accepts and leaves · Esc goes back to sketching", .{}, .{ .margin = .{ .y = 8 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } });
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
     defer row.deinit();
@@ -38311,10 +38374,10 @@ fn skToolOverlay(g: SkGeo, key: dvui.Rect.Physical) void {
     }
     if (g == .round_rect) {
         const steps = if (sk_tool == .round_rect_centre)
-            [_][]const u8{ "click its centre", "click a corner" }
+            [_][]const u8{ "click its centre", "click a corner", "pull a corner in: click where its arc's centre goes" }
         else
-            [_][]const u8{ "click a corner", "click the opposite corner" };
-        dvui.label(@src(), "Round-rect, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
+            [_][]const u8{ "click a corner", "click the opposite corner", "pull a corner in: click where its arc's centre goes" };
+        dvui.label(@src(), "Round-rect, step {d} of 3: {s}", .{ @as(usize, @min(sk_nclicks, 2)) + 1, steps[@min(sk_nclicks, 2)] }, .{ .color_text = .{ .color = faint } });
         return;
     }
     if (sk_tool == .polar_grid) {
