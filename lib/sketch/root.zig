@@ -396,11 +396,43 @@ pub const Sketch = struct {
     /// sketch is solved with the point held at `to`, then without, so it
     /// settles back onto what its constraints allow, the least way.
     pub fn drag(s: *Sketch, a: Allocator, gpa: Allocator, r: PointRef, to: Point) Error!solver.Result {
-        _ = try s.point(r);
-        try s.constraints.append(a, .{ .kind = .{ .fixed = .{ .p = r, .at = to } } });
+        return s.dragAll(a, gpa, &.{.{ .p = r, .to = to }});
+    }
+
+    pub const Hold = struct { p: PointRef, to: Point };
+
+    /// Moves points `holds` towards their places together, as `drag`
+    /// moves one.
+    pub fn dragAll(s: *Sketch, a: Allocator, gpa: Allocator, holds: []const Hold) Error!solver.Result {
+        const n0 = s.constraints.items.len;
+        defer s.constraints.shrinkRetainingCapacity(n0);
+        for (holds) |h| {
+            _ = try s.point(h.p);
+            try s.constraints.append(a, .{ .kind = .{ .fixed = .{ .p = h.p, .at = h.to } } });
+        }
+        library.holdUntouched(s, a, holds) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {},
+        };
         _ = try solver.solve(s, gpa);
-        _ = s.constraints.pop();
+        s.constraints.shrinkRetainingCapacity(n0);
         return s.solve(gpa);
+    }
+
+    /// Moves straight segment `g` by `by` as far as its constraints let
+    /// it (both its ends held there for a solve, then let go): a side
+    /// dragged out or in.
+    pub fn dragSegment(s: *Sketch, a: Allocator, gpa: Allocator, g: GeomId, by: Point) Error!solver.Result {
+        const geo = try s.get(g);
+        if (geo.kind != .segment) return error.WrongKind;
+        const ra: PointRef = .{ .geom = g, .role = .start };
+        const rb: PointRef = .{ .geom = g, .role = .end };
+        const pa = try s.point(ra);
+        const pb = try s.point(rb);
+        return s.dragAll(a, gpa, &.{
+            .{ .p = ra, .to = .{ .x = pa.x + by.x, .y = pa.y + by.y } },
+            .{ .p = rb, .to = .{ .x = pb.x + by.x, .y = pb.y + by.y } },
+        });
     }
 
     /// Sets geometry `g` to construction or not (infinite lines and rays

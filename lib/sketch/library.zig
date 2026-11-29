@@ -428,6 +428,74 @@ pub fn addRoundRect(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom
     return id;
 }
 
+/// For a drag of points `holds`: each library object they are in keeps
+/// the parameters that measure none of the dragged geometry (the owner,
+/// 2026-11-29: a round-rect's side dragged out changes its width only,
+/// its height and corners kept). Appended to the sketch's constraints for
+/// the drag's solve; the caller takes them off.
+pub fn holdUntouched(s: *Sketch, a: Allocator, holds: []const Sketch.Hold) Error!void {
+    var done: [8]GroupId = undefined;
+    var nd: usize = 0;
+    for (holds) |h| {
+        if (h.p.geom >= s.geometry.items.len) continue;
+        const at = s.groups.objectOf(s.geometry.items[h.p.geom].group);
+        if (at == group.none or !isObject(s, at)) continue;
+        if (std.mem.indexOfScalar(GroupId, done[0..nd], at) != null) continue;
+        if (nd < done.len) {
+            done[nd] = at;
+            nd += 1;
+        }
+        const g = try object(s, at);
+        for (g.params.items) |q| {
+            const touched = for (holds) |o| {
+                if (root.refersTo(q.measure, o.p.geom)) break true;
+            } else false;
+            if (touched) continue;
+            const now = measure(s, q.measure) orelse continue;
+            try s.constraints.append(a, held(s, q.measure, now));
+        }
+    }
+}
+
+/// A parameter a drag of point `p` of object `id` sets (the owner,
+/// 2026-11-29: a round-rect's corner radius changes when the centre of a
+/// corner arc is dragged), and the value that brings `p` nearest `to`
+/// (sketch coordinates): its corner and sides stay. Null: the point
+/// drags as any point does.
+pub fn dragParam(s: *const Sketch, id: GroupId, p: PointRef, to: Point) ?struct { param: u32, value: f64 } {
+    const g = object(s, id) catch return null;
+    if (!std.mem.eql(u8, g.type_name, round_rect)) return null;
+    if (p.role != .centre) return null;
+    const items = g.geometry.items;
+    if (items.len < 8) return null;
+    const first = items[0];
+    const is_arc = for (RoundRect.arcs) |k| {
+        if (p.geom == first + k) break true;
+    } else false;
+    if (!is_arc) return null;
+    const pr = g.paramNamed("r") orelse return null;
+    const c = s.point(p) catch return null;
+    const a = s.point(.{ .geom = p.geom, .role = .start }) catch return null;
+    const b = s.point(.{ .geom = p.geom, .role = .end }) catch return null;
+    // The corner the arc rounds: c + (a - c) + (b - c); the centre slides
+    // along the diagonal from it, r along each side.
+    const u: Point = .{ .x = a.x + b.x - 2 * c.x, .y = a.y + b.y - 2 * c.y };
+    const k: Point = .{ .x = c.x + u.x, .y = c.y + u.y };
+    const uu = u.x * u.x + u.y * u.y;
+    if (!(uu > 0)) return null;
+    const r_now = measure(s, pr.measure) orelse return null;
+    // u is r (sketch scale) times the diagonal's unit pair: t of it.
+    const t = ((k.x - to.x) * u.x + (k.y - to.y) * u.y) / uu;
+    var r = t * r_now;
+    // No larger than half the shorter side, nor nothing.
+    var most = std.math.inf(f64);
+    for ([_][]const u8{ "w", "h" }) |n| if (g.paramNamed(n)) |q| {
+        if (measure(s, q.measure)) |v| most = @min(most, v / 2);
+    };
+    r = @max(@min(r, most * 0.999), r_now * 0.001 + 1e-3);
+    return .{ .param = pr.id, .value = r };
+}
+
 // Rectangle ---------------------------------------------------------------------
 
 pub const rect_type = "rect";
@@ -937,4 +1005,40 @@ test "transforms over an object's geometry: its own constraints before, outside 
     const corner2 = try s.point(.{ .geom = top, .role = .start });
     try testing.expectApproxEqAbs(corner2.x, e2.x, 1e-9);
     try testing.expectApproxEqAbs(corner2.y, e2.y, 1e-9);
+}
+
+test "a round-rect's corner arc's centre dragged sets its radius, the sides staying" {
+    const gpa = testing.allocator;
+    var s = try Sketch.init(gpa);
+    defer s.deinit(gpa);
+    const id = try addRoundRect(&s, gpa, .corners, .{ .x0 = 0, .y0 = 0, .x1 = 40, .y1 = 30 }, 6, false);
+    _ = try s.solve(gpa);
+    const first = (try object(&s, id)).geometry.items[0];
+    // The top right corner's arc: its centre (34, 24) to (30, 21).
+    const p: PointRef = .{ .geom = first + RoundRect.arcs[1], .role = .centre };
+    const d = dragParam(&s, id, p, .{ .x = 30, .y = 21 }).?;
+    try testing.expectApproxEqAbs(9.5, d.value, 1e-9);
+    try apply(&s, gpa, gpa, id, d.param, d.value);
+    const c = try s.point(p);
+    try testing.expectApproxEqAbs(30.5, c.x, 1e-6);
+    try testing.expectApproxEqAbs(20.5, c.y, 1e-6);
+    // The right side stays at 40.
+    try testing.expectApproxEqAbs(40, (try s.point(.{ .geom = first + RoundRect.right, .role = .start })).x, 1e-6);
+    // Not a corner's centre: none.
+    try testing.expect(dragParam(&s, id, .{ .geom = first + RoundRect.right, .role = .start }, .{ .x = 50, .y = 10 }) == null);
+}
+
+test "a round-rect's side dragged out changes its width only" {
+    const gpa = testing.allocator;
+    var s = try Sketch.init(gpa);
+    defer s.deinit(gpa);
+    const id = try addRoundRect(&s, gpa, .corners, .{ .x0 = 0, .y0 = 0, .x1 = 40, .y1 = 30 }, 6, false);
+    _ = try s.solve(gpa);
+    const first = (try object(&s, id)).geometry.items[0];
+    _ = try s.dragSegment(gpa, gpa, first + RoundRect.right, .{ .x = 8, .y = 0 });
+    try testing.expectApproxEqAbs(48, try value(&s, id, try param(&s, id, "w")), 1e-6);
+    try testing.expectApproxEqAbs(30, try value(&s, id, try param(&s, id, "h")), 1e-6);
+    try testing.expectApproxEqAbs(6, try value(&s, id, try param(&s, id, "r")), 1e-6);
+    // The left side stays.
+    try testing.expectApproxEqAbs(0, (try s.point(.{ .geom = first + RoundRect.left, .role = .start })).x, 1e-6);
 }

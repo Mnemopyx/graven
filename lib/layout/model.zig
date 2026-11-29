@@ -1840,6 +1840,8 @@ pub const SketchEdit = union(enum) {
     value: struct { c: sketch_.ConstraintId, value: f64 },
     /// A point moved towards `to` as far as its constraints let it.
     drag: struct { p: sketch_.PointRef, to: geom.Point },
+    /// A straight segment moved by `by` (`Sketch.dragSegment`).
+    drag_segment: struct { g: sketch_.GeomId, by: geom.Point },
     /// A dimension made reference (it reports) or driving again.
     reference: struct { c: sketch_.ConstraintId, on: bool },
     /// Where a dimension is drawn.
@@ -7499,6 +7501,11 @@ pub const Model = struct {
             .crossing => |x| out = ((try sketch_.pieces.attachCrossing(sk, al, x, true)) orelse return error.NoSuchItem).geom,
             .drag => |e| {
                 _ = try sk.drag(al, gpa, e.p, e.to);
+                m.revision += 1;
+                return 0;
+            },
+            .drag_segment => |e| {
+                _ = try sk.dragSegment(al, gpa, e.g, e.by);
                 m.revision += 1;
                 return 0;
             },

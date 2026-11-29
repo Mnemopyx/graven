@@ -5351,8 +5351,7 @@ fn runAction(inv: keymap.Invocation) bool {
             return true;
         },
         kact("view.snap-grid") => {
-            snap_grid = !snap_grid;
-            tell(if (snap_grid) "Drags snap to the grid (Alt held lets go). " else "Drags no longer snap to the grid. ");
+            toggleSnapGrid();
             return true;
         },
         kact("view.reveal") => {
@@ -15180,6 +15179,11 @@ fn rulerAxis(r: dvui.Rect.Physical, area: dvui.Rect.Physical, list: []const Tick
 
 /// Whether drags snap to the grid.
 var snap_grid: bool = true;
+
+fn toggleSnapGrid() void {
+    snap_grid = !snap_grid;
+    tell(if (snap_grid) "Drags snap to the grid (Alt held lets go). " else "Drags no longer snap to the grid. ");
+}
 /// Whether drags snap to other objects' edges and centres, to
 /// construction lines and their crossings (smart guides).
 var snap_objects: bool = true;
@@ -15297,7 +15301,7 @@ fn snap(p: geom.Point) geom.Point {
 /// construction line, along it; to a crossing or a point, a ring; to the
 /// grid, a line across the canvas.
 fn drawSnapGuides(area: dvui.Rect.Physical) void {
-    const dragging = engage_drag != null or resize_drag != null or (sel_press != null and sel_press.?.moved) or state.moving != null or (state.drag != null and !band_drag) or (sk_drag != null and sk_drag.?.moved) or (sk_pull != null and sk_pull.?.moved);
+    const dragging = engage_drag != null or resize_drag != null or (sel_press != null and sel_press.?.moved) or state.moving != null or (state.drag != null and !band_drag) or (sk_drag != null and sk_drag.?.moved) or (sk_pull != null and sk_pull.?.moved) or (sk_seg_drag != null and sk_seg_drag.?.moved);
     if (!dragging) {
         snap_guide = .{};
         return;
@@ -19651,6 +19655,15 @@ fn ribbon() void {
         drop_anchor.set(.layers, r.toNatural());
         elementTip(@src(), r, "ribbon.layers", false, 0);
     }
+    // Snap to grid, lit while on (the owner, 2026-11-29: a toggle key).
+    {
+        var gwd: dvui.WidgetData = undefined;
+        keyIcon(@src(), "snap-grid", icons.graven(.snap_grid) orelse dvui.entypo.grid, 0, .{
+            .data_out = &gwd,
+            .color_fill = if (snap_grid) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
+        });
+        elementTip(@src(), gwd.borderRectScale().r, "tool.snap-grid", false, 0);
+    }
     {
         var swd: dvui.WidgetData = undefined;
         const r = keyIconData(@src(), "styles", icons.graven(.text_style) orelse dvui.entypo.text, &swd, "ribbon.styles");
@@ -19989,6 +20002,11 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     // The tools.
     // The ribbon's Zoom to context: the view action its key (0) runs.
+    handler("view.snap-grid", struct {
+        fn f(_: i32) void {
+            toggleSnapGrid();
+        }
+    }.f),
     handler("view.zoom-fit", struct {
         fn f(_: i32) void {
             zoomToContext();
@@ -33660,6 +33678,10 @@ var sk_drag: ?struct { p: skl.PointRef, moved: bool, start: geom.Point } = null;
 /// A Bézier curve being pulled by a point along it (the owner,
 /// 2026-11-29): its t there, where that point was and where the press was.
 var sk_pull: ?struct { g: skl.GeomId, t: f64, at: geom.Point, start: geom.Point, moved: bool, seq: u64 } = null;
+/// A straight segment being dragged (the owner, 2026-11-29: a
+/// round-rect's sides dragged out or in): where the pointer was last, and
+/// (a side of an object) the normal it moves along, else anywhere.
+var sk_seg_drag: ?struct { g: skl.GeomId, last: geom.Point, start: geom.Point, normal: ?geom.Point, moved: bool, seq: u64 } = null;
 /// A drag of a dimension's value: the value slides along its line and the
 /// line across with it (its placement, saved with it).
 var sk_dim_drag: ?struct { c: skl.ConstraintId, moved: bool, start: geom.Point, seq: u64 } = null;
@@ -34279,6 +34301,23 @@ fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
 
 /// A Bézier curve under the press (`target`, a curve), to pull by the
 /// point of it nearest `q`: the curve, that point's t, and the point.
+/// A straight segment pressed: dragged. A side of an object moves only
+/// across itself (sides dragged out or in, the object's shape kept); a
+/// free one anywhere.
+fn skSegDragTarget(s: *const skl.Sketch, target: anytype) ?struct { g: skl.GeomId, normal: ?geom.Point } {
+    const tg = target orelse return null;
+    if (tg.pick != .curve) return null;
+    const g = tg.pick.curve;
+    if (g >= s.geometry.items.len) return null;
+    if (s.geometry.items[g].kind != .segment or s.geometry.items[g].reference) return null;
+    if (skl.composite.objectOf(s, g) == null) return .{ .g = g, .normal = null };
+    const a = s.point(.{ .geom = g, .role = .start }) catch return null;
+    const b = s.point(.{ .geom = g, .role = .end }) catch return null;
+    const len = @sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+    if (!(len > 0)) return null;
+    return .{ .g = g, .normal = .{ .x = -(b.y - a.y) / len, .y = (b.x - a.x) / len } };
+}
+
 fn skPullTarget(s: *const skl.Sketch, target: anytype, q: geom.Point) ?struct { g: skl.GeomId, t: f64, at: geom.Point } {
     const tg = target orelse return null;
     if (tg.pick != .curve) return null;
@@ -34862,6 +34901,7 @@ fn leaveSketch() void {
     sk_lock = null;
     sk_drag = null;
     sk_pull = null;
+    sk_seg_drag = null;
     sk_dim_drag = null;
     sk_box = null;
     sk_sel.clearRetainingCapacity();
@@ -34956,6 +34996,7 @@ fn skDiscard() void {
     sk_sel.clearRetainingCapacity();
     sk_drag = null;
     sk_pull = null;
+    sk_seg_drag = null;
     sk_dim_drag = null;
     tell("The sketch's changes since the last update are discarded. ");
 }
@@ -37144,6 +37185,9 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 // A Bézier curve pressed between its points: pulled there.
                 sk_drag_seq += 1;
                 sk_pull = .{ .g = pl.g, .t = pl.t, .at = pl.at, .start = q, .moved = false, .seq = sk_drag_seq };
+            } else if (if (sk_press_ctrl) null else skSegDragTarget(it.sketch, target)) |sd| {
+                sk_drag_seq += 1;
+                sk_seg_drag = .{ .g = sd.g, .last = q, .start = q, .normal = sd.normal, .moved = false, .seq = sk_drag_seq };
             } else if (target != null and target.?.pick == .constraint and !sk_press_ctrl and target.?.pick.constraint < it.sketch.constraints.items.len and skDimPlaceable(it.sketch, it.sketch.constraints.items[target.?.pick.constraint])) {
                 sk_drag_seq += 1;
                 sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sk_drag_seq };
@@ -37158,7 +37202,27 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 if (d.moved or moved_px > 3) {
                     d.moved = true;
                     const r = sketch_edit.?;
-                    _ = actM(mergeKey(.{ "skdrag", sk_drag_seq }), .editSketchDraft, .{ r.sketch, .{ .drag = .{ .p = d.p, .to = skSnap(q) } } }) catch {};
+                    // A point whose drag sets its object's parameter (a
+                    // round-rect's corner centre: its radius).
+                    const lp = if (skl.composite.objectOf(it.sketch, d.p.geom)) |o|
+                        if (skl.library.dragParam(it.sketch, o, d.p, q)) |dp| .{ o, dp } else null
+                    else
+                        null;
+                    if (lp) |x| {
+                        _ = actM(mergeKey(.{ "skdrag", sk_drag_seq }), .editSketchDraft, .{ r.sketch, .{ .param_apply = .{ .object = x[0], .param = x[1].param, .value = x[1].value } } }) catch {};
+                    } else _ = actM(mergeKey(.{ "skdrag", sk_drag_seq }), .editSketchDraft, .{ r.sketch, .{ .drag = .{ .p = d.p, .to = skSnap(q) } } }) catch {};
+                }
+            } else if (sk_seg_drag) |*d| {
+                if (d.moved or skDist(d.start, q) * state.view.ppm > 3) {
+                    d.moved = true;
+                    var by: geom.Point = .{ .x = q.x - d.last.x, .y = q.y - d.last.y };
+                    if (d.normal) |n| {
+                        const k = by.x * n.x + by.y * n.y;
+                        by = .{ .x = n.x * k, .y = n.y * k };
+                    }
+                    d.last = q;
+                    const r = sketch_edit.?;
+                    _ = actM(mergeKey(.{ "skseg", d.seq }), .editSketchDraft, .{ r.sketch, .{ .drag_segment = .{ .g = d.g, .by = by } } }) catch {};
                 }
             } else if (sk_pull) |*d| {
                 if (d.moved or skDist(d.start, q) * state.view.ppm > 3) {
@@ -37202,10 +37266,13 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             } else if (sk_drag) |d| {
                 if (!d.moved) skClickSelect(.{ .point = d.p }, false);
                 sk_drag = null;
+            } else if (sk_seg_drag) |d| {
+                if (!d.moved) skClickSelect(.{ .curve = d.g }, false);
+                sk_seg_drag = null;
             } else if (sk_pull) |d| {
                 if (!d.moved) skClickSelect(.{ .curve = d.g }, false);
                 sk_pull = null;
-    sk_pull = null;
+    sk_seg_drag = null;
             } else if (sk_dim_drag) |d| {
                 if (!d.moved) skClickSelect(.{ .constraint = d.c }, false);
                 sk_dim_drag = null;
@@ -37948,218 +38015,20 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
             if (!sparkCursor(q, true)) scintillate(q, 8 * px);
         } else skRing(q, 6 * px, colors.select, 1.5 * px);
     }
-    // The drawing tool's clicks so far, to the pointer.
+    // The drawing tool's clicks so far, to the pointer. Snapping, the
+    // pointer's own place is drawn too, faint and dashed (the owner,
+    // 2026-11-29: how near the next grid line is), then where a click
+    // puts it.
     if (sk_tool != .none and sk_nclicks > 0) if (skClickPoint()) |p| {
-        const last = sk_clicks[sk_nclicks - 1];
-        switch (sk_tool) {
-            .circle => {
-                const r = skDist(sk_clicks[0], p);
-                var buf4: [4]geom.Segment = undefined;
-                const segs = geom.arc(sk_clicks[0], r, 0, 2 * std.math.pi, &buf4);
-                skPreview(area, it, segs);
-            },
-            // Three points: the circle (or arc) through the two clicks
-            // and the pointer, before the third click.
-            .circle_3pt, .arc_3pt => if (sk_nclicks == 2) {
-                const c = sk_clicks;
-                if (circleThrough(c[0], c[1], p)) |centre| {
-                    const r = skDist(centre, c[0]);
-                    var buf4: [4]geom.Segment = undefined;
-                    if (sk_tool == .circle_3pt) {
-                        skPreview(area, it, geom.arc(centre, r, 0, 2 * std.math.pi, &buf4));
-                    } else {
-                        // From the first click to the second, the way
-                        // round that passes the pointer.
-                        const a0 = std.math.atan2(c[0].y - centre.y, c[0].x - centre.x);
-                        const sweep = normAngle(std.math.atan2(c[1].y - centre.y, c[1].x - centre.x) - a0);
-                        const through = normAngle(std.math.atan2(p.y - centre.y, p.x - centre.x) - a0);
-                        skPreview(area, it, geom.arc(centre, r, a0, if (through < sweep) sweep else sweep - 2 * std.math.pi, &buf4));
-                    }
-                } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c[0]), skPx(area, it, c[1]) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } }),
-            // An arc about its centre: from its start to the pointer's
-            // angle, counter-clockwise.
-            .arc_centre => if (sk_nclicks == 2) {
-                const c0 = sk_clicks[0];
-                const r = skDist(c0, sk_clicks[1]);
-                const a0 = std.math.atan2(sk_clicks[1].y - c0.y, sk_clicks[1].x - c0.x);
-                const sweep = normAngle(std.math.atan2(p.y - c0.y, p.x - c0.x) - a0);
-                var buf4: [4]geom.Segment = undefined;
-                if (r > 1e-9 and sweep > 1e-9) skPreview(area, it, geom.arc(c0, r, a0, sweep, &buf4));
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
-            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } }),
-            // A polar grid: after its centre, the circle its first side's
-            // radius gives and that side; after the first side, the whole
-            // grid as it would be placed, with its counts.
-            .polar_grid => if (sk_nclicks == 1) {
-                const c0 = sk_clicks[0];
-                const r = skDist(c0, p);
-                var buf4: [4]geom.Segment = undefined;
-                if (r > 1e-9) skPreviewFaint(area, it, geom.arc(c0, r, 0, 2 * std.math.pi, &buf4));
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-            } else if (skPolarGridStaged(sk_clicks[0], sk_clicks[1], p)) |pg| {
-                const ar = dvui.currentWindow().arena();
-                var segs: std.ArrayList(geom.Segment) = .empty;
-                skl.polarGridShape(ar, pg.c, pg.r, pg.t, array_tool.around, array_tool.rings, &segs) catch {};
-                for (segs.items) |sg| skPreview(area, it, &.{sg});
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
-            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } }),
-            // A dial: after its centre, its rim's circle and first angle;
-            // after that, the whole dial as it would be placed, its labels'
-            // places dotted.
-            .dial => if (sk_nclicks == 1) {
-                const c0 = sk_clicks[0];
-                const r = skDist(c0, p);
-                var buf4: [4]geom.Segment = undefined;
-                if (r > 1e-9) skPreviewFaint(area, it, geom.arc(c0, r, 0, 2 * std.math.pi, &buf4));
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-            } else if (skDialStaged(sk_clicks[0], sk_clicks[1], p)) |d| {
-                const ar = dvui.currentWindow().arena();
-                var segs: std.ArrayList(geom.Segment) = .empty;
-                skl.dialShape(ar, d.c, d.radii, d.t, dial_tool.large, dial_tool.small, &segs) catch {};
-                for (segs.items) |sg| skPreview(area, it, &.{sg});
-                const sweep = d.t[1] - d.t[0];
-                const full = @abs(@abs(sweep) - 2 * std.math.pi) < 1e-9;
-                const n = if (full) dial_tool.large else dial_tool.large + 1;
-                for (0..n) |k| {
-                    const t = d.t[0] + sweep * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(dial_tool.large));
-                    skDot(skPx(area, it, .{ .x = d.c.x + d.radii[3] * @cos(t), .y = d.c.y + d.radii[3] * @sin(t) }), 2.5 * px, colors.select);
-                }
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
-            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } }),
-            // A tangent arc: from the end it leaves, to the pointer.
-            .arc_tangent => if (skTangentFrom(sk_given[0])) |from| {
-                if (skl.library.tangentArc(from.p, from.t, p)) |ta| {
-                    const r = skDist(ta.c, ta.a);
-                    const a0 = std.math.atan2(ta.a.y - ta.c.y, ta.a.x - ta.c.x);
-                    const sweep = normAngle(std.math.atan2(ta.b.y - ta.c.y, ta.b.x - ta.c.x) - a0);
-                    var buf4: [4]geom.Segment = undefined;
-                    if (r > 1e-9 and sweep > 1e-9) skPreview(area, it, geom.arc(ta.c, r, a0, sweep, &buf4));
-                } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-            },
-            // A Bézier curve: its chord to the pointer; then the curve with
-            // the start's handle at the pointer; then the end's; each
-            // handle drawn from its end.
-            .bezier => if (sk_nclicks == 1) {
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-            } else {
-                const p0 = sk_clicks[0];
-                const p3 = sk_clicks[1];
-                const c1 = if (sk_nclicks >= 3) sk_clicks[2] else p;
-                const c2 = if (sk_nclicks >= 3) p else p3;
-                skPreview(area, it, &.{.{ .cubic = .{ p0, c1, c2, p3 } }});
-                const faint = colors.select.opacity(0.5);
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, p0), skPx(area, it, c1) } }, .{ .thickness = 1 * px, .color = .{ .color = faint } });
-                skDot(skPx(area, it, c1), 2.5 * px, faint);
-                if (sk_nclicks >= 3) {
-                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, p3), skPx(area, it, c2) } }, .{ .thickness = 1 * px, .color = .{ .color = faint } });
-                    skDot(skPx(area, it, c2), 2.5 * px, faint);
-                }
-            },
-            // An ellipse: to its first axis's end, then through the
-            // pointer; an elliptical arc: then from where it starts round
-            // to the pointer (the rest faint).
-            .ellipse_centre, .ellipse_axis, .ellipse_arc => {
-                const centre = if (sk_tool == .ellipse_axis) skMid(sk_clicks[0], if (sk_nclicks >= 2) sk_clicks[1] else p) else sk_clicks[0];
-                if (sk_nclicks == 1) {
-                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-                } else {
-                    const through = if (sk_nclicks == 3) sk_clicks[2] else p;
-                    if (ellipseMinor(centre, sk_clicks[1], through)) |b| {
-                        const u: geom.Point = .{ .x = sk_clicks[1].x - centre.x, .y = sk_clicks[1].y - centre.y };
-                        const l = std.math.hypot(u.x, u.y);
-                        const v: geom.Point = .{ .x = -u.y / l * b, .y = u.x / l * b };
-                        var buf4: [4]geom.Segment = undefined;
-                        if (sk_nclicks == 3) {
-                            skPreviewFaint(area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
-                            const t0 = skl.ellipseParam(centre, u, v, sk_clicks[2]);
-                            var sweep = skl.ellipseParam(centre, u, v, p) - t0;
-                            if (sweep <= 0) sweep += 2 * std.math.pi;
-                            skPreview(area, it, geom.ellipseArc(centre, u, v, t0, sweep, &buf4));
-                        } else if (sk_tool == .ellipse_arc) {
-                            skPreviewFaint(area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
-                        } else skPreview(area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
-                    }
-                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, centre), skPx(area, it, sk_clicks[1]) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
-                }
-            },
-            // A circle on a diameter: through both ends.
-            .circle_2pt => {
-                const c0 = sk_clicks[0];
-                const r = skDist(c0, p) / 2;
-                var buf4: [4]geom.Segment = undefined;
-                if (r > 1e-9) skPreview(area, it, geom.arc(.{ .x = (c0.x + p.x) / 2, .y = (c0.y + p.y) / 2 }, r, 0, 2 * std.math.pi, &buf4));
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
-            },
-            // A tangent circle: touching where the first click was,
-            // through the pointer.
-            .circle_tangent => if (skTangentAt(sk_given[0], sk_clicks[0])) |at| {
-                if (skl.library.tangentCircle(at.p, at.n, p)) |tc| {
-                    var buf4: [4]geom.Segment = undefined;
-                    skPreview(area, it, geom.arc(tc.c, tc.r, 0, 2 * std.math.pi, &buf4));
-                }
-                skDot(skPx(area, it, at.p), 3 * px, colors.select);
-            },
-            // A rectangle: the outline as it would be placed (about its
-            // centre: its mirror axes too).
-            .rect_corners, .rect_centre => {
-                const b = skl.library.roundRectBox(if (sk_tool == .rect_centre) .centre else .corners, sk_clicks[0], p);
-                if (b.width() > 1e-9 and b.height() > 1e-9) {
-                    const q = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
-                    var segs: [4]geom.Segment = undefined;
-                    for (0..4) |i| segs[i] = .{ .line = .{ q[i], q[(i + 1) % 4] } };
-                    skPreview(area, it, &segs);
-                    if (sk_tool == .rect_centre) {
-                        const c0 = sk_clicks[0];
-                        const faint_sel: dvui.Color = colors.select.opacity(0.5);
-                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = b.x0, .y = c0.y }), skPx(area, it, .{ .x = b.x1, .y = c0.y }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
-                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = c0.x, .y = b.y0 }), skPx(area, it, .{ .x = c0.x, .y = b.y1 }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
-                    }
-                }
-            },
-            // A round-rect: first its rectangle, square-cornered; once that
-            // is placed, the corners pulled in to the radius the pointer
-            // sets (where a corner arc's centre goes, marked).
-            .round_rect_centre, .round_rect_corners => {
-                const variant: skl.library.RoundRectVariant = if (sk_tool == .round_rect_centre) .centre else .corners;
-                const b = skl.library.roundRectBox(variant, sk_clicks[0], if (sk_nclicks >= 2) sk_clicks[1] else p);
-                if (b.width() > 1e-9 and b.height() > 1e-9) {
-                    if (sk_nclicks < 2) {
-                        const q = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
-                        var segs: [4]geom.Segment = undefined;
-                        for (0..4) |i| segs[i] = .{ .line = .{ q[i], q[(i + 1) % 4] } };
-                        skPreview(area, it, &segs);
-                    } else {
-                        const r = skRoundRectRadius(b, p);
-                        const ar = dvui.currentWindow().arena();
-                        var segs: std.ArrayList(geom.Segment) = .empty;
-                        skl.library.roundRectShape(ar, b, r, &segs) catch {};
-                        skPreview(area, it, segs.items);
-                        const k = skNearestCorner(b, p);
-                        const ac: geom.Point = .{ .x = k.x + (if (k.x == b.x0) r else -r), .y = k.y + (if (k.y == b.y0) r else -r) };
-                        const faint_sel: dvui.Color = colors.select.opacity(0.5);
-                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = ac.x, .y = k.y }), skPx(area, it, ac), skPx(area, it, .{ .x = k.x, .y = ac.y }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
-                        skDot(skPx(area, it, ac), 3 * px, colors.select);
-                    }
-                }
-            },
-            .polygon => if (skDist(sk_clicks[0], p) > 1e-9) {
-                const c0 = sk_clicks[0];
-                const r = skDist(c0, p);
-                const t0 = std.math.atan2(p.y - c0.y, p.x - c0.x);
-                const n = polygon_sides;
-                const ar = dvui.currentWindow().arena();
-                const segs = ar.alloc(geom.Segment, n) catch return;
-                for (0..n) |i| {
-                    const ta = t0 + 2 * std.math.pi * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
-                    const tb = t0 + 2 * std.math.pi * @as(f64, @floatFromInt(i + 1)) / @as(f64, @floatFromInt(n));
-                    segs[i] = .{ .line = .{ .{ .x = c0.x + r * @cos(ta), .y = c0.y + r * @sin(ta) }, .{ .x = c0.x + r * @cos(tb), .y = c0.y + r * @sin(tb) } } };
-                }
-                skPreview(area, it, segs);
-            },
-            else => dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } }),
-        }
+        if (sk_lock == null) if (sk_pointer) |raw| if (skDist(raw, p) * state.view.ppm > 0.5) skToolPreview(area, it, raw, px, true);
+        skToolPreview(area, it, p, px, false);
         for (sk_clicks[0..sk_nclicks]) |c| skDot(skPx(area, it, c), 3 * px, colors.select);
+    };
+    // Snapped away from the pointer (a click, a drag): the pointer's own
+    // place a small cross, a faint line from it to where it lands.
+    if (sk_lock == null and (sk_tool != .none or (sk_drag != null and sk_drag.?.moved))) if (sk_pointer) |raw| {
+        const at = if (sk_drag) |d| (it.sketch.point(d.p) catch null) else skClickPoint();
+        if (at) |q| if (skDist(raw, q) * state.view.ppm > 0.5) skSnapGhost(skPx(area, it, raw), skPx(area, it, q), px);
     };
     if (sk_box) |b| {
         const r = state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
@@ -38197,13 +38066,250 @@ fn skPreviewFaint(area: dvui.Rect.Physical, it: SkPlace, segs: []const geom.Segm
     skDashed(phys, colors.select.opacity(0.5), dvui.windowNaturalScale());
 }
 
+/// While a tool places (or the pointer snaps away from itself): the
+/// preview of what a click at `p` makes, the tool's clicks so far to it.
+/// `ghost`: faint and dashed (the pointer's own place, a snap aside).
+fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32, ghost: bool) void {
+    const last = sk_clicks[sk_nclicks - 1];
+        switch (sk_tool) {
+            .circle => {
+                const r = skDist(sk_clicks[0], p);
+                var buf4: [4]geom.Segment = undefined;
+                const segs = geom.arc(sk_clicks[0], r, 0, 2 * std.math.pi, &buf4);
+                skPreviewAs(ghost, area, it, segs);
+            },
+            // Three points: the circle (or arc) through the two clicks
+            // and the pointer, before the third click.
+            .circle_3pt, .arc_3pt => if (sk_nclicks == 2) {
+                const c = sk_clicks;
+                if (circleThrough(c[0], c[1], p)) |centre| {
+                    const r = skDist(centre, c[0]);
+                    var buf4: [4]geom.Segment = undefined;
+                    if (sk_tool == .circle_3pt) {
+                        skPreviewAs(ghost, area, it, geom.arc(centre, r, 0, 2 * std.math.pi, &buf4));
+                    } else {
+                        // From the first click to the second, the way
+                        // round that passes the pointer.
+                        const a0 = std.math.atan2(c[0].y - centre.y, c[0].x - centre.x);
+                        const sweep = normAngle(std.math.atan2(c[1].y - centre.y, c[1].x - centre.x) - a0);
+                        const through = normAngle(std.math.atan2(p.y - centre.y, p.x - centre.x) - a0);
+                        skPreviewAs(ghost, area, it, geom.arc(centre, r, a0, if (through < sweep) sweep else sweep - 2 * std.math.pi, &buf4));
+                    }
+                } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c[0]), skPx(area, it, c[1]) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } }),
+            // An arc about its centre: from its start to the pointer's
+            // angle, counter-clockwise.
+            .arc_centre => if (sk_nclicks == 2) {
+                const c0 = sk_clicks[0];
+                const r = skDist(c0, sk_clicks[1]);
+                const a0 = std.math.atan2(sk_clicks[1].y - c0.y, sk_clicks[1].x - c0.x);
+                const sweep = normAngle(std.math.atan2(p.y - c0.y, p.x - c0.x) - a0);
+                var buf4: [4]geom.Segment = undefined;
+                if (r > 1e-9 and sweep > 1e-9) skPreviewAs(ghost, area, it, geom.arc(c0, r, a0, sweep, &buf4));
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
+            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } }),
+            // A polar grid: after its centre, the circle its first side's
+            // radius gives and that side; after the first side, the whole
+            // grid as it would be placed, with its counts.
+            .polar_grid => if (sk_nclicks == 1) {
+                const c0 = sk_clicks[0];
+                const r = skDist(c0, p);
+                var buf4: [4]geom.Segment = undefined;
+                if (r > 1e-9) skPreviewFaint(area, it, geom.arc(c0, r, 0, 2 * std.math.pi, &buf4));
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+            } else if (skPolarGridStaged(sk_clicks[0], sk_clicks[1], p)) |pg| {
+                const ar = dvui.currentWindow().arena();
+                var segs: std.ArrayList(geom.Segment) = .empty;
+                skl.polarGridShape(ar, pg.c, pg.r, pg.t, array_tool.around, array_tool.rings, &segs) catch {};
+                for (segs.items) |sg| skPreviewAs(ghost, area, it, &.{sg});
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
+            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } }),
+            // A dial: after its centre, its rim's circle and first angle;
+            // after that, the whole dial as it would be placed, its labels'
+            // places dotted.
+            .dial => if (sk_nclicks == 1) {
+                const c0 = sk_clicks[0];
+                const r = skDist(c0, p);
+                var buf4: [4]geom.Segment = undefined;
+                if (r > 1e-9) skPreviewFaint(area, it, geom.arc(c0, r, 0, 2 * std.math.pi, &buf4));
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+            } else if (skDialStaged(sk_clicks[0], sk_clicks[1], p)) |d| {
+                const ar = dvui.currentWindow().arena();
+                var segs: std.ArrayList(geom.Segment) = .empty;
+                skl.dialShape(ar, d.c, d.radii, d.t, dial_tool.large, dial_tool.small, &segs) catch {};
+                for (segs.items) |sg| skPreviewAs(ghost, area, it, &.{sg});
+                const sweep = d.t[1] - d.t[0];
+                const full = @abs(@abs(sweep) - 2 * std.math.pi) < 1e-9;
+                const n = if (full) dial_tool.large else dial_tool.large + 1;
+                for (0..n) |k| {
+                    const t = d.t[0] + sweep * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(dial_tool.large));
+                    skDot(skPx(area, it, .{ .x = d.c.x + d.radii[3] * @cos(t), .y = d.c.y + d.radii[3] * @sin(t) }), 2.5 * px, colors.select);
+                }
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
+            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } }),
+            // A tangent arc: from the end it leaves, to the pointer.
+            .arc_tangent => if (skTangentFrom(sk_given[0])) |from| {
+                if (skl.library.tangentArc(from.p, from.t, p)) |ta| {
+                    const r = skDist(ta.c, ta.a);
+                    const a0 = std.math.atan2(ta.a.y - ta.c.y, ta.a.x - ta.c.x);
+                    const sweep = normAngle(std.math.atan2(ta.b.y - ta.c.y, ta.b.x - ta.c.x) - a0);
+                    var buf4: [4]geom.Segment = undefined;
+                    if (r > 1e-9 and sweep > 1e-9) skPreviewAs(ghost, area, it, geom.arc(ta.c, r, a0, sweep, &buf4));
+                } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+            },
+            // A Bézier curve: its chord to the pointer; then the curve with
+            // the start's handle at the pointer; then the end's; each
+            // handle drawn from its end.
+            .bezier => if (sk_nclicks == 1) {
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+            } else {
+                const p0 = sk_clicks[0];
+                const p3 = sk_clicks[1];
+                const c1 = if (sk_nclicks >= 3) sk_clicks[2] else p;
+                const c2 = if (sk_nclicks >= 3) p else p3;
+                skPreviewAs(ghost, area, it, &.{.{ .cubic = .{ p0, c1, c2, p3 } }});
+                const faint = colors.select.opacity(0.5);
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, p0), skPx(area, it, c1) } }, .{ .thickness = 1 * px, .color = .{ .color = faint } });
+                skDot(skPx(area, it, c1), 2.5 * px, faint);
+                if (sk_nclicks >= 3) {
+                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, p3), skPx(area, it, c2) } }, .{ .thickness = 1 * px, .color = .{ .color = faint } });
+                    skDot(skPx(area, it, c2), 2.5 * px, faint);
+                }
+            },
+            // An ellipse: to its first axis's end, then through the
+            // pointer; an elliptical arc: then from where it starts round
+            // to the pointer (the rest faint).
+            .ellipse_centre, .ellipse_axis, .ellipse_arc => {
+                const centre = if (sk_tool == .ellipse_axis) skMid(sk_clicks[0], if (sk_nclicks >= 2) sk_clicks[1] else p) else sk_clicks[0];
+                if (sk_nclicks == 1) {
+                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+                } else {
+                    const through = if (sk_nclicks == 3) sk_clicks[2] else p;
+                    if (ellipseMinor(centre, sk_clicks[1], through)) |b| {
+                        const u: geom.Point = .{ .x = sk_clicks[1].x - centre.x, .y = sk_clicks[1].y - centre.y };
+                        const l = std.math.hypot(u.x, u.y);
+                        const v: geom.Point = .{ .x = -u.y / l * b, .y = u.x / l * b };
+                        var buf4: [4]geom.Segment = undefined;
+                        if (sk_nclicks == 3) {
+                            skPreviewFaint(area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
+                            const t0 = skl.ellipseParam(centre, u, v, sk_clicks[2]);
+                            var sweep = skl.ellipseParam(centre, u, v, p) - t0;
+                            if (sweep <= 0) sweep += 2 * std.math.pi;
+                            skPreviewAs(ghost, area, it, geom.ellipseArc(centre, u, v, t0, sweep, &buf4));
+                        } else if (sk_tool == .ellipse_arc) {
+                            skPreviewFaint(area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
+                        } else skPreviewAs(ghost, area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
+                    }
+                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, centre), skPx(area, it, sk_clicks[1]) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
+                }
+            },
+            // A circle on a diameter: through both ends.
+            .circle_2pt => {
+                const c0 = sk_clicks[0];
+                const r = skDist(c0, p) / 2;
+                var buf4: [4]geom.Segment = undefined;
+                if (r > 1e-9) skPreviewAs(ghost, area, it, geom.arc(.{ .x = (c0.x + p.x) / 2, .y = (c0.y + p.y) / 2 }, r, 0, 2 * std.math.pi, &buf4));
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
+            },
+            // A tangent circle: touching where the first click was,
+            // through the pointer.
+            .circle_tangent => if (skTangentAt(sk_given[0], sk_clicks[0])) |at| {
+                if (skl.library.tangentCircle(at.p, at.n, p)) |tc| {
+                    var buf4: [4]geom.Segment = undefined;
+                    skPreviewAs(ghost, area, it, geom.arc(tc.c, tc.r, 0, 2 * std.math.pi, &buf4));
+                }
+                skDot(skPx(area, it, at.p), 3 * px, colors.select);
+            },
+            // A rectangle: the outline as it would be placed (about its
+            // centre: its mirror axes too).
+            .rect_corners, .rect_centre => {
+                const b = skl.library.roundRectBox(if (sk_tool == .rect_centre) .centre else .corners, sk_clicks[0], p);
+                if (b.width() > 1e-9 and b.height() > 1e-9) {
+                    const q = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
+                    var segs: [4]geom.Segment = undefined;
+                    for (0..4) |i| segs[i] = .{ .line = .{ q[i], q[(i + 1) % 4] } };
+                    skPreviewAs(ghost, area, it, &segs);
+                    if (sk_tool == .rect_centre) {
+                        const c0 = sk_clicks[0];
+                        const faint_sel: dvui.Color = colors.select.opacity(0.5);
+                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = b.x0, .y = c0.y }), skPx(area, it, .{ .x = b.x1, .y = c0.y }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
+                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = c0.x, .y = b.y0 }), skPx(area, it, .{ .x = c0.x, .y = b.y1 }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
+                    }
+                }
+            },
+            // A round-rect: first its rectangle, square-cornered; once that
+            // is placed, the corners pulled in to the radius the pointer
+            // sets (where a corner arc's centre goes, marked).
+            .round_rect_centre, .round_rect_corners => {
+                const variant: skl.library.RoundRectVariant = if (sk_tool == .round_rect_centre) .centre else .corners;
+                const b = skl.library.roundRectBox(variant, sk_clicks[0], if (sk_nclicks >= 2) sk_clicks[1] else p);
+                if (b.width() > 1e-9 and b.height() > 1e-9) {
+                    if (sk_nclicks < 2) {
+                        const q = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
+                        var segs: [4]geom.Segment = undefined;
+                        for (0..4) |i| segs[i] = .{ .line = .{ q[i], q[(i + 1) % 4] } };
+                        skPreviewAs(ghost, area, it, &segs);
+                    } else {
+                        const r = skRoundRectRadius(b, p);
+                        const ar = dvui.currentWindow().arena();
+                        var segs: std.ArrayList(geom.Segment) = .empty;
+                        skl.library.roundRectShape(ar, b, r, &segs) catch {};
+                        skPreviewAs(ghost, area, it, segs.items);
+                        const k = skNearestCorner(b, p);
+                        const ac: geom.Point = .{ .x = k.x + (if (k.x == b.x0) r else -r), .y = k.y + (if (k.y == b.y0) r else -r) };
+                        const faint_sel: dvui.Color = colors.select.opacity(0.5);
+                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = ac.x, .y = k.y }), skPx(area, it, ac), skPx(area, it, .{ .x = k.x, .y = ac.y }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
+                        skDot(skPx(area, it, ac), 3 * px, colors.select);
+                    }
+                }
+            },
+            .polygon => if (skDist(sk_clicks[0], p) > 1e-9) {
+                const c0 = sk_clicks[0];
+                const r = skDist(c0, p);
+                const t0 = std.math.atan2(p.y - c0.y, p.x - c0.x);
+                const n = polygon_sides;
+                const ar = dvui.currentWindow().arena();
+                const segs = ar.alloc(geom.Segment, n) catch return;
+                for (0..n) |i| {
+                    const ta = t0 + 2 * std.math.pi * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
+                    const tb = t0 + 2 * std.math.pi * @as(f64, @floatFromInt(i + 1)) / @as(f64, @floatFromInt(n));
+                    segs[i] = .{ .line = .{ .{ .x = c0.x + r * @cos(ta), .y = c0.y + r * @sin(ta) }, .{ .x = c0.x + r * @cos(tb), .y = c0.y + r * @sin(tb) } } };
+                }
+                skPreviewAs(ghost, area, it, segs);
+            },
+            else => skPreviewAs(ghost, area, it, &.{.{ .line = .{ last, p } }}),
+        }
+}
+
+/// The pointer's own place, snapped away from: the text's ink, faint (not
+/// the selection's blue the snapped preview is drawn in).
+fn skGhostColour() dvui.Color {
+    return dvui.themeGet().color(.content, .text).opacity(0.5);
+}
+
+/// The pointer's place (a small cross) and a faint line to where it
+/// snaps to.
+fn skSnapGhost(raw: dvui.Point.Physical, to: dvui.Point.Physical, px: f32) void {
+    const c = skGhostColour();
+    const k = 4 * px;
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = raw.x - k, .y = raw.y }, .{ .x = raw.x + k, .y = raw.y } } }, .{ .thickness = px, .color = .{ .color = c } });
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = raw.x, .y = raw.y - k }, .{ .x = raw.x, .y = raw.y + k } } }, .{ .thickness = px, .color = .{ .color = c } });
+    skDashed(&.{ raw, to }, c, px);
+}
+
 fn skPreview(area: dvui.Rect.Physical, it: SkPlace, segs: []const geom.Segment) void {
+    skPreviewAs(false, area, it, segs);
+}
+
+/// `ghost`: faint and dashed.
+fn skPreviewAs(ghost: bool, area: dvui.Rect.Physical, it: SkPlace, segs: []const geom.Segment) void {
     const a = dvui.currentWindow().arena();
     var pts: std.ArrayList(geom.Point) = .empty;
     pts.append(a, segs[0].start()) catch return;
     for (segs) |seg| flatten(a, &pts, seg, 0.5 / state.view.ppm) catch return;
     const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
     for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
+    if (ghost) return skDashed(phys, skGhostColour(), dvui.windowNaturalScale());
     dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 1.5 * dvui.windowNaturalScale(), .color = .{ .color = colors.select } });
 }
 

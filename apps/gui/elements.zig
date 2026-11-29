@@ -1096,6 +1096,7 @@ pub const all = [_]Element{
     .{ .id = "views.contexts.*", .kind = .button, .label = "A context to show in this window" },
     .{ .id = "views.parts.*", .kind = .button, .label = "Another open part, shown in this window" },
     .{ .id = "tool.shape", .kind = .choice, .label = "Shape" },
+    .{ .id = "tool.snap-grid", .kind = .button, .action = "view.snap-grid", .label = "Snap to grid", .tip = "Snap to grid: drags and clicks land on the grid's crossings (Alt held lets go); lit while on" },
     .{ .id = "tool.zoom-to-context", .kind = .button, .action = "view.zoom-fit", .label = "Zoom to context", .tip = "Zoom to fit the {}" },
     .{ .id = "view.edits", .kind = .value, .label = "Edits" },
     .{ .id = "view.moves", .kind = .value, .label = "Moves" },
