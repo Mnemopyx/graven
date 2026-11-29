@@ -504,6 +504,8 @@ pub const binds = [_]B{
     .{ .mode = "canvas", .chord = "t", .action = "tool.layout-single-track" },
     .{ .mode = "canvas", .chord = "s", .action = "tool.add-shape" },
     .{ .mode = "canvas", .chord = "a", .action = "tool.select-area" },
+    .{ .mode = "canvas", .chord = "o", .action = "tool.transform" },
+    .{ .mode = "canvas", .chord = "m", .action = "tool.transform-mode" },
     .{ .mode = "canvas", .chord = "n", .action = "tool.new-sketch" },
     .{ .mode = "canvas", .chord = "k", .action = "tool.constrain" },
     .{ .mode = "canvas", .chord = "f", .action = "tool.fit-to-tiles" },

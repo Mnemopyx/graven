@@ -760,7 +760,7 @@ const State = struct {
 };
 
 /// What a canvas drag does: pick things, or draw out a new panel.
-const Tool = enum { select, construction, add_panel, add_tracks, add_art, select_area, constrain, join, new_sketch, insert_figure, add_array };
+const Tool = enum { select, construction, add_panel, add_tracks, add_art, select_area, constrain, join, new_sketch, insert_figure, add_array, transform };
 
 /// The array tool's choices (its drop): the cell counts across and down.
 /// Apply arms the tool; a drag then lays the array's cells over the area
@@ -10344,7 +10344,7 @@ fn artProperties(pi: usize, index: usize) !void {
         const fname = if (state.model.figureIndex(pa.figure)) |fi| state.model.figures.items[fi].name else "(removed)";
         propText("Figure", "{s}", .{fname}, 20);
         var wb: [32]u8 = undefined;
-        if (sizesProp("Width, mm", std.fmt.bufPrint(&wb, "{d:.2}", .{pa.box().width()}) catch "", 21)) |list| if (list.len == 1) {
+        if (sizesProp("Width, mm", std.fmt.bufPrint(&wb, "{d:.2}", .{pa.localBox().width()}) catch "", 21)) |list| if (list.len == 1) {
             act(.setFigureArtWidth, .{ pi, index, list[0] }) catch {
                 tell("A width must be more than 0. ");
             };
@@ -10390,6 +10390,89 @@ fn artProperties(pi: usize, index: usize) !void {
         if (tcheckbox(@src(), &on, "Move out from under it", .{ .id_extra = 6 })) try act(.setArtWrapsTracks, .{pi, index, on});
     }
     try shapeProperties(pi, index);
+}
+
+/// What the Transform tool's drag changes (M cycles).
+const XfMode = enum { rotate, skew, scale };
+var xf_mode: XfMode = .rotate;
+/// The Transform tool's drag: where it started, the transform then, and
+/// the object's origin on the sheet and its own frame's linear part
+/// (its rotation, for skewing and scaling along its own axes).
+var xf_drag: ?struct { start: geom.Point, xf: geom.Transform, pivot: geom.Point, local: geom.Affine } = null;
+
+/// The chosen object's transform and its origin on the sheet, if it is
+/// one that has a transform.
+fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affine } {
+    switch (state.context) {
+        .art => |l| {
+            if (l.panel >= state.model.panels.items.len) return null;
+            const list = state.model.panels.items[l.panel].art.items;
+            if (l.index >= list.len) return null;
+            const pa = list[l.index];
+            const lb = pa.localBox();
+            if (lb.isEmpty()) return null;
+            const o = panelOrigin(l.panel);
+            const p = pa.matrix().apply(pa.holds.on(lb));
+            return .{ .xf = pa.xf, .pivot = .{ .x = p.x + o.x, .y = p.y + o.y }, .local = (geom.Transform{ .rotate = pa.xf.rotate }).linear() };
+        },
+        else => return null,
+    }
+}
+
+/// Sets the chosen object's transform (one step per drag).
+fn setXfTarget(xf: geom.Transform) void {
+    switch (state.context) {
+        .art => |l| {
+            const id = state.model.panels.items[l.panel].art.items[l.index].id;
+            actM(mergeKey(.{ "xfDrag", id }), .setArtTransform, .{ l.panel, l.index, xf }) catch {};
+        },
+        else => {},
+    }
+}
+
+/// The Transform tool's drag at `at`: a turn by the angle swept about the
+/// origin (Shift: to 15°), a skew along the object's own x by how far the
+/// pointer went across, or a scale by how far out it went along each of
+/// its axes (Shift: both alike).
+fn xfDragTo(at: geom.Point, shift: bool) void {
+    const d = xf_drag orelse return;
+    var xf = d.xf;
+    const v0: geom.Point = .{ .x = d.start.x - d.pivot.x, .y = d.start.y - d.pivot.y };
+    const v1: geom.Point = .{ .x = at.x - d.pivot.x, .y = at.y - d.pivot.y };
+    // Into the object's own axes (its rotation undone).
+    const inv = d.local.inverse() orelse return;
+    const l0 = inv.apply(v0);
+    const l1 = inv.apply(v1);
+    const step = 15.0 * std.math.pi / 180.0;
+    switch (xf_mode) {
+        .rotate => {
+            if (std.math.hypot(v0.x, v0.y) < 1e-6 or std.math.hypot(v1.x, v1.y) < 1e-6) return;
+            xf.rotate = d.xf.rotate + std.math.atan2(v1.y, v1.x) - std.math.atan2(v0.y, v0.x);
+            if (shift) xf.rotate = @round(xf.rotate / step) * step;
+            // Kept within a turn either way.
+            xf.rotate = std.math.atan2(@sin(xf.rotate), @cos(xf.rotate));
+        },
+        .skew => {
+            if (@abs(l0.y) < 1e-3) return;
+            const t = @tan(d.xf.skew_x) + (l1.x - l0.x) / l0.y;
+            xf.skew_x = std.math.atan(t);
+            if (shift) xf.skew_x = @round(xf.skew_x / (step / 3.0)) * (step / 3.0);
+        },
+        .scale => {
+            if (shift) {
+                const r0 = std.math.hypot(l0.x, l0.y);
+                if (r0 < 1e-3) return;
+                const k = std.math.hypot(l1.x, l1.y) / r0;
+                xf.scale_x = d.xf.scale_x * k;
+                xf.scale_y = d.xf.scale_y * k;
+            } else {
+                if (@abs(l0.x) > 1e-3) xf.scale_x = d.xf.scale_x * l1.x / l0.x;
+                if (@abs(l0.y) > 1e-3) xf.scale_y = d.xf.scale_y * l1.y / l0.y;
+            }
+            if (@abs(xf.scale_x) < 1e-3 or @abs(xf.scale_y) < 1e-3) return;
+        },
+    }
+    if (xf.valid()) setXfTarget(xf);
 }
 
 /// An object's transform (the owner, 2026-11-29): rotate, skew and scale
@@ -10570,7 +10653,10 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
             .art => |l| pi.eql(.{ .panel = l.panel }) and l.index == pa.index,
             else => false,
         };
-        if (sel) marchingBox(area, onSheet(pi, pa.box), colors.select, 1.5 * px);
+        if (sel) {
+            const ma = state.model.panels.items[pi.panelIndex().?].art.items[pa.index];
+            if (ma.xf.isIdentity()) marchingBox(area, onSheet(pi, pa.box), colors.select, 1.5 * px) else marchingMapped(area, ma.localBox(), ma.matrix().then(geom.Affine.translate(o.x, o.y)), colors.select, 1.5 * px);
+        }
     }
     // Paragraph rules, in their pens' ink.
     for (placed.rules) |r| {
@@ -15797,6 +15883,11 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                         guide_press_px = me.p;
                     }
                     state.press_consumed = true;
+                } else if (state.tool == .transform and me.button.pointer()) {
+                    // The chosen object's transform, dragged about its
+                    // origin (rotate, skew or scale: M switches).
+                    if (xfTarget()) |t| xf_drag = .{ .start = state.view.toMm(area, me.p), .xf = t.xf, .pivot = t.pivot, .local = t.local };
+                    state.press_consumed = true;
                 } else if (state.tool == .select_area and me.button.pointer()) {
                     const at = state.view.toMm(area, me.p);
                     state.drag = .{ .start = at, .at = at };
@@ -15909,6 +16000,10 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     e.handle(@src(), box.data());
                     engageMotion(state.view.toMm(area, me.p));
                     dvui.refresh(null, @src(), box.data().id);
+                } else if (xf_drag != null) {
+                    e.handle(@src(), box.data());
+                    xfDragTo(state.view.toMm(area, me.p), me.mod.shift());
+                    dvui.refresh(null, @src(), box.data().id);
                 } else if (resize_drag != null or sel_press != null) {
                     e.handle(@src(), box.data());
                     selectionDrag(state.view.toMm(area, me.p));
@@ -15986,6 +16081,9 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     const clicked = sel_press != null and !sel_press.?.moved;
                     selectionDragEnd();
                     if (clicked) clickAt(state.view.toMm(area, me.p), me.p);
+                } else if (xf_drag != null) {
+                    xf_drag = null;
+                    state.press_consumed = false;
                 } else if (state.drag != null and band_drag) {
                     const d = state.drag.?;
                     state.drag = null;
@@ -17475,6 +17573,17 @@ fn toolBar() void {
             .color_fill = if (sel_on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         elementTip(@src(), swd.borderRectScale().r, "tool.select-area", false, 0);
+    }
+    if (showTool(on_canvas or state.context == .art)) {
+        const prev_a = faintUnless(xfTarget() != null);
+        defer dvui.alphaSet(prev_a);
+        const on = state.tool == .transform;
+        var twd: dvui.WidgetData = undefined;
+        keyIcon(@src(), "transform", dvui.entypo.cycle, 0, .{
+            .data_out = &twd,
+            .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
+        });
+        elementTip(@src(), twd.borderRectScale().r, "tool.transform", false, 0);
     }
     if (showTool(state.context == .worksheet or on_canvas)) {
         const prev_a = faintUnless(state.context == .worksheet or on_canvas);
@@ -19630,6 +19739,23 @@ const button_handlers = [_]ButtonHandler{
             if (canvas_eq != null) leaveCanvasEquation();
             boundary_mode = !boundary_mode;
             tell(if (boundary_mode) "Select boundaries on: the nearest boundary is highlighted; a click selects its container (B turns it off). " else "Select boundaries off. ");
+        }
+    }.f),
+    handler("tool.transform", struct {
+        fn f(_: i32) void {
+            state.drag = null;
+            xf_drag = null;
+            state.tool = if (state.tool == .transform) .select else .transform;
+            if (state.tool == .transform and xfTarget() == null) tell("Transform: choose an object first (line art or a placed figure). ");
+        }
+    }.f),
+    handler("tool.transform-mode", struct {
+        fn f(_: i32) void {
+            xf_mode = switch (xf_mode) {
+                .rotate => .skew,
+                .skew => .scale,
+                .scale => .rotate,
+            };
         }
     }.f),
     handler("tool.select-area", struct {
@@ -24454,6 +24580,11 @@ fn statusContent() void {
         .add_panel => "Add panel: drag out its outline · Esc cancels",
         .add_art => if (shape_kind == .polygon) "Add polygon: click each corner; click the first again, or Enter, to close · Esc cancels" else "Add shape: drag out its box · Esc cancels",
         .select_area => "Select area: drag around the objects to pick · Esc cancels",
+        .transform => switch (xf_mode) {
+            .rotate => "Transform, rotate: drag round the object's origin (Shift: 15° steps) · M: skew, scale · Esc ends",
+            .skew => "Transform, skew: drag across to lean it along its own x (Shift: 5° steps) · M: scale, rotate · Esc ends",
+            .scale => "Transform, scale: drag out or in along its axes (Shift: both alike) · M: rotate, skew · Esc ends",
+        },
         .construction => if (guide_pending) "Construction line: click its second point (Shift: 15° steps) · Esc cancels" else "Construction line: drag from a point to another, or click both (Shift: 15° steps) · Esc ends",
         .add_tracks => if (tracks_tool.kind == .track) "Layout: single track: drag it out, right or down; content runs the way it is drawn · Esc cancels" else if (tracks_tool.major == .row) "Layout: column of rows: drag it out; content flows through its rows in order · Esc cancels" else "Layout: row of columns: drag it out; content flows through its columns in order · Esc cancels",
         .join => "Join: click the track the flow goes on into · Esc cancels",
@@ -28125,7 +28256,7 @@ fn eachBoundary(k: anytype) void {
             if (pa.index < state.model.panels.items[ai].art.items.len) {
                 const ma = state.model.panels.items[ai].art.items[pa.index];
                 if (ma.figure != .none and ma.border.fractions() != null) {
-                    if (ma.border.outline(a, ma.box(), ma.clearance)) |ol| {
+                    if (ma.borderOutline(a)) |ol| {
                         bd = Boundary.outline(a, ol, tol, o) catch bd;
                     } else |_| {}
                 }
@@ -28845,14 +28976,26 @@ fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.
 /// fixed in screen size whatever the zoom. Keeps the canvas redrawing
 /// while it shows.
 fn marchingBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color, width: f32) void {
-    const ns = dvui.windowNaturalScale();
     const r = state.view.rect(area, b);
-    const pts = [_]dvui.Point.Physical{ .{ .x = r.x, .y = r.y }, .{ .x = r.x + r.w, .y = r.y }, .{ .x = r.x + r.w, .y = r.y + r.h }, .{ .x = r.x, .y = r.y + r.h } };
+    marchingQuad(.{ .{ .x = r.x, .y = r.y }, .{ .x = r.x + r.w, .y = r.y }, .{ .x = r.x + r.w, .y = r.y + r.h }, .{ .x = r.x, .y = r.y + r.h } }, colour, width);
+}
+
+/// A transformed object's selection: its box as made, mapped by `m` (its
+/// own frame to the sheet), marching like `marchingBox`.
+fn marchingMapped(area: dvui.Rect.Physical, b: geom.Box, m: geom.Affine, colour: dvui.Color, width: f32) void {
+    const c = [_]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
+    var pts: [4]dvui.Point.Physical = undefined;
+    for (c, &pts) |q, *o| o.* = state.view.toPx(area, m.apply(q));
+    marchingQuad(pts, colour, width);
+}
+
+fn marchingQuad(pts: [4]dvui.Point.Physical, colour: dvui.Color, width: f32) void {
+    const ns = dvui.windowNaturalScale();
     const dash: f32 = 6 * ns;
     const phase: f32 = @floatCast(@mod(@as(f64, @floatFromInt(@divTrunc(dvui.frameTimeNS(), std.time.ns_per_ms))) * 0.03 * ns, 2 * dash));
     glowUnder(&pts, true, width, colour);
     // Under the dashes, a faint solid line, so the box reads between them.
-    r.stroke(.square, .{ .thickness = width, .color = .{ .color = colour.opacity(0.25) } });
+    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = width, .color = .{ .color = colour.opacity(0.25) }, .closed = true });
     var walked: f32 = -phase;
     for (0..4) |i| {
         const a = pts[i];

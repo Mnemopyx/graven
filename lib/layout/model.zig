@@ -1311,6 +1311,14 @@ pub const PanelArt = struct {
         return p.xf.about(p.holds.on(lb)).then(t);
     }
 
+    /// A figure placement's border (box or wrap) at its clearance, in the
+    /// panel frame: made round its ink as made, then transformed with it.
+    pub fn borderOutline(p: PanelArt, a: std.mem.Allocator) std.mem.Allocator.Error!geom.Outline {
+        if (p.xf.isIdentity()) return p.border.outline(a, p.box(), p.clearance);
+        const o = try p.border.outline(a, p.localBox(), p.clearance);
+        return o.transformed(a, p.matrix()) catch return error.OutOfMemory;
+    }
+
     /// Its shapes' bounds, mm in the panel frame (as transformed).
     pub fn box(p: PanelArt) geom.Box {
         if (p.xf.isIdentity()) {
@@ -4126,7 +4134,7 @@ pub const Model = struct {
         x.border.radius = radius;
         if (kind == .dubins) {
             const fi = m.figureIndex(x.figure) orelse return error.NoSuchItem;
-            const w = x.box().width();
+            const w = x.localBox().width();
             x.border.path = try m.figureWrap(fi, w, x.clearance, radius);
             x.border.made_w = w;
         }
@@ -4424,11 +4432,11 @@ pub const Model = struct {
         };
         for (m.panels.items) |*p| for (p.art.items) |*x| {
             if (x.figure != f.id or x.sketch_ink) continue;
-            const w = x.box().width();
+            const w = x.localBox().width();
             x.shapes = try m.figureShapes(index, if (w > 0) w else 10);
             if (x.border.kind == .dubins) {
-                x.border.path = try m.figureWrap(index, x.box().width(), x.clearance, x.border.radius);
-                x.border.made_w = x.box().width();
+                x.border.path = try m.figureWrap(index, x.localBox().width(), x.clearance, x.border.radius);
+                x.border.made_w = x.localBox().width();
             }
         };
         m.revision += 1;

@@ -910,7 +910,7 @@ pub const KeepOut = struct {
         // A figure's placement with a wrap: its tracks flow round the wrap,
         // which holds the clearance already.
         if (pa.figure != .none and pa.wrap != .none) if (pa.border.fractions() != null) {
-            const o = try pa.border.outline(a, b, pa.clearance);
+            const o = try pa.borderOutline(a);
             var polys: std.ArrayList([]const Point) = .empty;
             var wb: Box = .empty;
             for (o.contours) |c| {
