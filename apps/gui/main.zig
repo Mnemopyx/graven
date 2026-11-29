@@ -8024,6 +8024,15 @@ const Palette = struct {
     select: dvui.Color = .{ .r = 0x1f, .g = 0x6f, .b = 0xe0 },
     /// Construction lines: guides, never output.
     construction: dvui.Color = .{ .r = 0x8a, .g = 0x4f, .b = 0xd8 },
+    /// Sketch geometry held fully by its constraints (the owner,
+    /// 2026-11-29): a deep teal (OKLCH 215), apart from the guides' green
+    /// its constraint marks are drawn in.
+    fixed: dvui.Color = .{ .r = 0x0f, .g = 0x6f, .b = 0x80 },
+    /// Sketch curves on a closed path whose joins are held (`enclosed`):
+    /// the area they bound can be filled and can hold other objects. An
+    /// amber (OKLCH 70); held fully as well, a dark umber of it.
+    enclosed: dvui.Color = .{ .r = 0xb8, .g = 0x76, .b = 0x0a },
+    enclosed_fixed: dvui.Color = .{ .r = 0x7a, .g = 0x4a, .b = 0x00 },
     /// Snap guides to other objects and lines while dragging (smart
     /// guides): a magenta apart from the selection and construction hues.
     snap: dvui.Color = .{ .r = 0xd8, .g = 0x2f, .b = 0x8c },
@@ -8111,6 +8120,9 @@ fn setPalette() void {
         colors.construction = .{ .r = ct.fluor_construction.r, .g = ct.fluor_construction.g, .b = ct.fluor_construction.b };
         colors.overflow = .{ .r = ct.fluor_overflow.r, .g = ct.fluor_overflow.g, .b = ct.fluor_overflow.b };
         colors.missing = .{ .r = ct.fluor_missing.r, .g = ct.fluor_missing.g, .b = ct.fluor_missing.b };
+        colors.fixed = .{ .r = ct.fluor_fixed.r, .g = ct.fluor_fixed.g, .b = ct.fluor_fixed.b };
+        colors.enclosed = .{ .r = ct.fluor_enclosed.r, .g = ct.fluor_enclosed.g, .b = ct.fluor_enclosed.b };
+        colors.enclosed_fixed = .{ .r = ct.fluor_enclosed_fixed.r, .g = ct.fluor_enclosed_fixed.g, .b = ct.fluor_enclosed_fixed.b };
     }
     display.fixAll(dvui.Color, &colors);
 }
@@ -37706,13 +37718,19 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         // container; in its own space a sketch needs none.
         if (skOnWorkspace()) if (sketchBox(it)) |b| guideBox(area, b, colors.guide.opacity(0.6), px);
     }
+    // Curves bounding an area for certain (their joins held).
+    const enclosing = skl.enclosed.curves(s, dvui.currentWindow().arena()) catch &.{};
     for (s.geometry.items, 0..) |g, gi| {
         if (g.removed or g.reference) continue;
         // Each kind of thing drawn as its layer says (`layout.tags`).
         const tags = layout.tags.ofGeometry(g);
         if (!it.hidden.shows(tags)) continue;
         const id: skl.GeomId = @intCast(gi);
-        var colour = if (isFree(an, id)) colors.ink else colors.guide;
+        // Free or held fully; on a held closed path or not.
+        const encl = gi < enclosing.len and enclosing[gi];
+        var colour = if (isFree(an, id))
+            (if (encl) colors.enclosed else colors.ink)
+        else if (encl) colors.enclosed_fixed else colors.fixed;
         if (conflicted(an, s, id)) colour = colors.overflow;
         if (skSelected(.{ .curve = id })) colour = colors.select;
         skDrawGeometry(area, it, g, if (g.construction) colour.opacity(0.75) else colour, if (g.construction) px else 2 * px, g.construction);

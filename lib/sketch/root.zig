@@ -36,6 +36,8 @@ pub const library = @import("library.zig");
 /// Pieces of curves between their cuts (ends, points on them, crossings),
 /// chosen for ink and fills.
 pub const pieces = @import("pieces.zig");
+/// Which curves bound an area for certain (held joins).
+pub const enclosed = @import("enclosed.zig");
 /// Tessellations: areas filled with tiles, macro objects.
 pub const tessellation = @import("tessellation.zig");
 
@@ -1060,6 +1062,7 @@ test {
     _ = composite;
     _ = library;
     _ = pieces;
+    _ = enclosed;
     _ = tessellation;
 }
 

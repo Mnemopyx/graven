@@ -51,6 +51,11 @@ pub const fluor_select = rgb(0xe6, 0xff, 0x2e);
 pub const fluor_guide = rgb(0x3c, 0xff, 0x8c);
 pub const fluor_construction = rgb(0xff, 0x52, 0xd6);
 pub const fluor_overflow = rgb(0xff, 0x7a, 0x1c);
+/// Sketch geometry held fully: cyan; curves on a held closed path:
+/// amber, a pale gold when held fully as well.
+pub const fluor_fixed = rgb(0x2e, 0xe6, 0xff);
+pub const fluor_enclosed = rgb(0xff, 0xb0, 0x1c);
+pub const fluor_enclosed_fixed = rgb(0xff, 0xe4, 0x9a);
 /// A tile missing a glyph: the warning pigment, faint, over the face.
 pub const fluor_missing = rgb(0x6e, 0x2c, 0x2a);
 
