@@ -937,7 +937,8 @@ pub const KeepOut = struct {
                 };
                 for (1..n + 1) |i| try pts.append(a, pointOn(sg, @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
             }
-            for (pts.items) |*q| q.* = .{ .x = q.x + pa.at.x, .y = q.y + pa.at.y };
+            const mx = pa.matrix();
+            for (pts.items) |*q| q.* = mx.apply(q.*);
             try polys.append(a, pts.items);
         };
         return .{ .box = b, .polys = polys.items, .clearance = pa.clearance };
@@ -1454,7 +1455,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     var placed_art: std.ArrayList(PlacedArt) = .empty;
     var placed_rules: std.ArrayList(PlacedRule) = .empty;
     for (m.artIn(parent), 0..) |pa, ai| {
-        try placed_art.append(a, .{ .index = ai, .box = pa.box(), .shapes = try art.dupeShapes(a, pa.shapes, pa.at), .cutout = pa.cutout });
+        try placed_art.append(a, .{ .index = ai, .box = pa.box(), .shapes = try art.transformShapes(a, pa.shapes, pa.matrix()), .cutout = pa.cutout });
         bounds = bounds.join(pa.box());
         if (pa.wrap == .none) continue;
         const k = try KeepOut.of(a, pa);

@@ -89,7 +89,132 @@ pub const Affine = struct {
     pub fn mirrors(m: Affine) bool {
         return m.a * m.d - m.b * m.c < 0;
     }
+
+    pub fn det(m: Affine) f64 {
+        return m.a * m.d - m.b * m.c;
+    }
+
+    /// The inverse, if it has one.
+    pub fn inverse(m: Affine) ?Affine {
+        const d = m.det();
+        if (!(@abs(d) > 1e-12)) return null;
+        const a = m.d / d;
+        const b = -m.b / d;
+        const c = -m.c / d;
+        const dd = m.a / d;
+        return .{ .a = a, .b = b, .c = c, .d = dd, .e = -(a * m.e + c * m.f), .f = -(b * m.e + dd * m.f) };
+    }
 };
+
+/// An object's transform (the owner, 2026-11-29): not applied to its
+/// geometry, which is kept as it was made, but a handful of numbers over
+/// it, from which the matrix is made afresh whenever it is wanted. A
+/// second rotation adds to `rotate`; nothing is turned twice, so no
+/// precision is lost however often it is changed. Applied in a fixed
+/// order about a pivot (the object's origin): scale, skew (along the
+/// object's own axes, so a lean turns with it), rotate. Moving is the
+/// object's own position, not part of this. An affine map keeps lines
+/// lines and conics exact conics (a skewed circle is an exact ellipse).
+pub const Transform = struct {
+    /// Radians, counter-clockwise.
+    rotate: f64 = 0,
+    /// Radians: x leans by tan(skew_x) per unit of y, y by tan(skew_y)
+    /// per unit of x.
+    skew_x: f64 = 0,
+    skew_y: f64 = 0,
+    scale_x: f64 = 1,
+    scale_y: f64 = 1,
+
+    pub const identity: Transform = .{};
+
+    pub fn isIdentity(t: Transform) bool {
+        return t.rotate == 0 and t.skew_x == 0 and t.skew_y == 0 and t.scale_x == 1 and t.scale_y == 1;
+    }
+
+    /// The transform that is linear matrix `m` (its move ignored): any
+    /// 2D matrix that does not flatten, a mirror included (a negative
+    /// scale_y). Exact to rounding: `m` is rotate · skew_x · scale (its
+    /// QR decomposition), skew_y left 0. Null for a flattening one.
+    pub fn fromLinear(m: Affine) ?Transform {
+        const sx = std.math.hypot(m.a, m.b);
+        if (!(sx > 1e-12) or !(@abs(m.det()) > 1e-12)) return null;
+        const th = std.math.atan2(m.b, m.a);
+        const cs = m.a / sx;
+        const sn = m.b / sx;
+        const upper = cs * m.c + sn * m.d;
+        const sy = -sn * m.c + cs * m.d;
+        return .{ .rotate = th, .scale_x = sx, .scale_y = sy, .skew_x = std.math.atan(upper / sy) };
+    }
+
+    /// `t` and then matrix `m` (its move ignored), as one transform.
+    pub fn then(t: Transform, m: Affine) ?Transform {
+        return fromLinear(t.linear().then(m));
+    }
+
+    /// The matrix about the origin.
+    pub fn linear(t: Transform) Affine {
+        const s: Affine = .{ .a = t.scale_x, .d = t.scale_y };
+        const k: Affine = .{ .c = @tan(t.skew_x), .b = @tan(t.skew_y) };
+        const cs = @cos(t.rotate);
+        const sn = @sin(t.rotate);
+        const r: Affine = .{ .a = cs, .b = sn, .c = -sn, .d = cs };
+        return s.then(k).then(r);
+    }
+
+    /// The matrix about `pivot`.
+    pub fn about(t: Transform, pivot: Point) Affine {
+        if (t.isIdentity()) return .identity;
+        return Affine.translate(-pivot.x, -pivot.y).then(t.linear()).then(Affine.translate(pivot.x, pivot.y));
+    }
+
+    /// Whether it is one that can be used: finite, and not flattening
+    /// the object to a line (a skew of 45° both ways, a scale of 0).
+    pub fn valid(t: Transform) bool {
+        inline for (.{ t.rotate, t.skew_x, t.skew_y, t.scale_x, t.scale_y }) |v| if (!std.math.isFinite(v)) return false;
+        if (@abs(t.skew_x) >= std.math.pi / 2.0 - 1e-6 or @abs(t.skew_y) >= std.math.pi / 2.0 - 1e-6) return false;
+        return @abs(t.linear().det()) > 1e-9;
+    }
+
+    /// Whether it keeps shapes' angles and proportions (a turn and a
+    /// uniform scale): what constraints on curves can see through.
+    pub fn similar(t: Transform) bool {
+        return t.skew_x == 0 and t.skew_y == 0 and t.scale_x == t.scale_y;
+    }
+};
+
+/// The bounds of `o` mapped by `m`, exactly (each segment's own).
+pub fn mappedBounds(o: Outline, m: Affine) Box {
+    var b: Box = .empty;
+    for (o.contours) |c| for (c.segments) |sg| {
+        b = b.join(sg.transformed(m).bounds());
+    };
+    return b;
+}
+
+test "transform: kept as numbers, made afresh" {
+    var t: Transform = .{};
+    const p: Point = .{ .x = 3, .y = 1 };
+    // A turn a thousand times by 0.36°: once, by 360°.
+    for (0..1000) |_| t.rotate += std.math.tau / 1000.0;
+    const q = t.about(.{ .x = 1, .y = 1 }).apply(p);
+    try std.testing.expectApproxEqAbs(p.x, q.x, 1e-12);
+    try std.testing.expectApproxEqAbs(p.y, q.y, 1e-12);
+    // A skew along x leans x by y.
+    const k: Transform = .{ .skew_x = std.math.pi / 4.0 };
+    const s = k.about(.{ .x = 0, .y = 0 }).apply(.{ .x = 0, .y = 2 });
+    try std.testing.expectApproxEqAbs(@as(f64, 2), s.x, 1e-12);
+    try std.testing.expect(!(Transform{ .skew_x = std.math.pi / 4.0, .skew_y = std.math.pi / 4.0 }).valid());
+    const inv = t.about(.{ .x = 5, .y = 0 }).then(k.about(.{ .x = 0, .y = 0 })).inverse().?;
+    const back = inv.apply(k.about(.{ .x = 0, .y = 0 }).apply(t.about(.{ .x = 5, .y = 0 }).apply(p)));
+    try std.testing.expectApproxEqAbs(p.x, back.x, 1e-9);
+    // Any matrix, a mirror among them, is one exactly.
+    const ms = [_]Affine{ .{ .a = -1 }, .{ .a = 0.3, .b = -2, .c = 1.7, .d = 0.4 }, .{ .a = 0, .b = 1, .c = 1, .d = 0 }, .{ .a = 2, .b = 0.5, .c = -0.25, .d = -3 } };
+    for (ms) |mm| {
+        const back_m = Transform.fromLinear(mm).?.linear();
+        inline for (.{ "a", "b", "c", "d" }) |f| try std.testing.expectApproxEqAbs(@field(mm, f), @field(back_m, f), 1e-12);
+    }
+    try std.testing.expect(Transform.fromLinear(.{ .a = 1, .b = 2, .c = 2, .d = 4 }) == null);
+}
 
 /// An axis-aligned box. `empty` has no extent and unions as nothing.
 pub const Box = struct {

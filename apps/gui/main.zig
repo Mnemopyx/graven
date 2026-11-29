@@ -3801,7 +3801,7 @@ fn frame() !dvui.App.Result {
             } else if (std.mem.eql(u8, which, "sketch-fab")) {
                 sample_fab = true;
                 loadSketchPanelSample();
-            } else if (std.mem.eql(u8, which, "drawing-panel")) loadDrawingPanelSample() else if (std.mem.eql(u8, which, "faults")) loadFaultsSample() else if (std.mem.eql(u8, which, "array")) loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
+            } else if (std.mem.eql(u8, which, "drawing-panel")) loadDrawingPanelSample() else if (std.mem.eql(u8, which, "transforms")) loadTransformsSample() else if (std.mem.eql(u8, which, "faults")) loadFaultsSample() else if (std.mem.eql(u8, which, "array")) loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
                 sample_sketch_space = true;
             } else if (std.mem.eql(u8, which, "objects")) {
                 sample_objects = true;
@@ -10355,6 +10355,9 @@ fn artProperties(pi: usize, index: usize) !void {
     const b = pa.box();
     propText("Box", "({d:.1}, {d:.1}) to ({d:.1}, {d:.1}) mm", .{ b.x0, b.y0, b.x1, b.y1 }, 2);
     propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 3);
+    if (transformProps(pa.xf, 30)) |xf| actM(mergeKey(.{ "artTransform", pa.id }), .setArtTransform, .{ pi, index, xf }) catch {
+        tell("That transform would flatten it. ");
+    };
     var wrap = pa.wrap;
     var clearance = pa.clearance;
     var changed = false;
@@ -10387,6 +10390,42 @@ fn artProperties(pi: usize, index: usize) !void {
         if (tcheckbox(@src(), &on, "Move out from under it", .{ .id_extra = 6 })) try act(.setArtWrapsTracks, .{pi, index, on});
     }
     try shapeProperties(pi, index);
+}
+
+/// An object's transform (the owner, 2026-11-29): rotate, skew and scale
+/// about its object origin, the same fields for every kind of object. Its
+/// geometry is kept as made; these numbers are all that change. Returns
+/// the transform when a field changes it.
+fn transformProps(xf: geom.Transform, n: usize) ?geom.Transform {
+    const saved_group = pushGroup("transform");
+    defer popGroup(saved_group);
+    var out = xf;
+    var changed = false;
+    const deg = 180.0 / std.math.pi;
+    const angles = [_]struct { label: []const u8, v: *f64, lim: f64 }{
+        .{ .label = "Rotate, °", .v = &out.rotate, .lim = 360 },
+        .{ .label = "Skew X, °", .v = &out.skew_x, .lim = 89 },
+        .{ .label = "Skew Y, °", .v = &out.skew_y, .lim = 89 },
+    };
+    for (angles, 0..) |f, k| {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + k });
+        defer row.deinit();
+        propName(f.label);
+        if (accepted.unitNumberField(@src(), f.v.* * deg, -f.lim, f.lim, .deg, .{ .expand = .horizontal, .id_extra = n + k })) |v| {
+            f.v.* = v / deg;
+            changed = true;
+        }
+    }
+    if (numberProp("Scale X", out.scale_x, -1000, 1000, n + 3)) |v| if (v != 0) {
+        out.scale_x = v;
+        changed = true;
+    };
+    if (numberProp("Scale Y", out.scale_y, -1000, 1000, n + 4)) |v| if (v != 0) {
+        out.scale_y = v;
+        changed = true;
+    };
+    if (!xf.isIdentity()) keyButton(@src(), "reset", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = n + 5 });
+    return if (changed) out else null;
 }
 
 /// Line art's shape: what it was drawn as, a rounded rectangle's corner
@@ -20952,6 +20991,14 @@ const button_handlers = [_]ButtonHandler{
             act(.setArtBorder, .{ l.panel, l.index, border_pending.kind, border_pending.radius }) catch {
                 tell("The border could not be made. ");
             };
+        }
+    }.f),
+    handler("transform.reset", struct {
+        fn f(_: i32) void {
+            switch (state.context) {
+                .art => |l| act(.setArtTransform, .{ l.panel, l.index, geom.Transform.identity }) catch {},
+                else => {},
+            }
         }
     }.f),
     handler("art.show-figure", struct {
@@ -32784,6 +32831,36 @@ fn loadDrawingPanelSample() void {
     state.view.cy = 25;
     state.view.ppm = 9;
     state.view.fit = null;
+}
+
+/// GRAVEN_SAMPLE=transforms: a sketch's drawing placed on a panel four
+/// times, as made, turned 30°, skewed 20° along x and mirrored and
+/// stretched, each about its centre; text flows round their boxes. The
+/// turned one is chosen.
+fn loadTransformsSample() void {
+    const index = act(.addSketchSpace, .{@as([]const u8, "Badge")}) catch return;
+    const ring = act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } } }) catch return;
+    const a = act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = -6 }, .b = .{ .x = 6, .y = 6 } } } }) catch return;
+    const b = act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = 6 }, .b = .{ .x = 6, .y = -2 } } } }) catch return;
+    for ([_]u32{ ring, a, b }) |g| _ = act(.setInk, .{ index, g, true }) catch {};
+    const m = &state.model;
+    const pi = m.addPanel("Plate", 130, 50) catch return;
+    const fi = m.sketchFigure(m.sketches.items[index].id) orelse return;
+    const xfs = [_]geom.Transform{
+        .{},
+        .{ .rotate = 30.0 * std.math.pi / 180.0 },
+        .{ .skew_x = 20.0 * std.math.pi / 180.0 },
+        .{ .scale_x = -1, .scale_y = 0.6, .rotate = -15.0 * std.math.pi / 180.0 },
+    };
+    var chosen: usize = 0;
+    for (xfs, 0..) |xf, k| {
+        const ai = act(.placeFigureOnPanel, .{ pi, fi, geom.Point{ .x = 8 + 30 * @as(f64, @floatFromInt(k)), .y = 20 }, @as(f64, 22) }) catch return;
+        m.panels.items[pi].art.items[ai].holds = .{ .x = .mid, .y = .mid };
+        _ = act(.setArtTransform, .{ pi, ai, xf }) catch {};
+        if (k == 1) chosen = ai;
+    }
+    state.context = .{ .art = .{ .panel = pi, .index = chosen } };
+    state.view.fit = .{ .x0 = -5, .y0 = -5, .x1 = 135, .y1 = 55 };
 }
 
 /// GRAVEN_SAMPLE=faults: a plate with two arrays of rounded-rectangle

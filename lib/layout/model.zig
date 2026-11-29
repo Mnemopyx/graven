@@ -74,6 +74,20 @@ pub const Third = enum { low, mid, high };
 pub const OriginPoint = struct {
     x: Third = .low,
     y: Third = .low,
+
+    /// Where it is on box `b`.
+    pub fn on(o: OriginPoint, b: geom.Box) geom.Point {
+        const f = struct {
+            fn f(t: Third, lo: f64, hi: f64) f64 {
+                return switch (t) {
+                    .low => lo,
+                    .mid => (lo + hi) / 2,
+                    .high => hi,
+                };
+            }
+        }.f;
+        return .{ .x = f(o.x, b.x0, b.x1), .y = f(o.y, b.y0, b.y1) };
+    }
 };
 
 /// A feature of an object that constraints act on: an edge, a centre
@@ -1269,6 +1283,9 @@ pub const PanelArt = struct {
     /// a cutout from one of its cutout fills. Made again whenever the
     /// sketch is accepted or its drawing changes; never edited by hand.
     sketch_ink: bool = false,
+    /// Its transform (rotate, skew, scale) about its object origin, over
+    /// its shapes as made (the owner, 2026-11-29).
+    xf: geom.Transform = .{},
 
     /// Its outline, if it is one closed path (one shape, one contour):
     /// what Make panel can take as a panel's edge.
@@ -1277,12 +1294,34 @@ pub const PanelArt = struct {
         return p.shapes[0].outline;
     }
 
-    /// Its shapes' bounds, mm in the panel frame.
-    pub fn box(p: PanelArt) geom.Box {
+    /// Its shapes' bounds in its own frame, untransformed.
+    pub fn localBox(p: PanelArt) geom.Box {
         var b: geom.Box = .empty;
         for (p.shapes) |s| b = b.join(s.outline.bounds());
-        if (b.isEmpty()) return b;
-        return .{ .x0 = b.x0 + p.at.x, .x1 = b.x1 + p.at.x, .y0 = b.y0 + p.at.y, .y1 = b.y1 + p.at.y };
+        return b;
+    }
+
+    /// Its own frame to the panel frame: its transform about its object
+    /// origin, then moved to `at`.
+    pub fn matrix(p: PanelArt) geom.Affine {
+        const t = geom.Affine.translate(p.at.x, p.at.y);
+        if (p.xf.isIdentity()) return t;
+        const lb = p.localBox();
+        if (lb.isEmpty()) return t;
+        return p.xf.about(p.holds.on(lb)).then(t);
+    }
+
+    /// Its shapes' bounds, mm in the panel frame (as transformed).
+    pub fn box(p: PanelArt) geom.Box {
+        if (p.xf.isIdentity()) {
+            const b = p.localBox();
+            if (b.isEmpty()) return b;
+            return .{ .x0 = b.x0 + p.at.x, .x1 = b.x1 + p.at.x, .y0 = b.y0 + p.at.y, .y1 = b.y1 + p.at.y };
+        }
+        const m = p.matrix();
+        var b: geom.Box = .empty;
+        for (p.shapes) |s| b = b.join(geom.mappedBounds(s.outline, m));
+        return b;
     }
 };
 
@@ -3796,6 +3835,17 @@ pub const Model = struct {
         if (!(clearance >= 0)) return error.BadSize;
         list[index].wrap = wrap;
         list[index].clearance = clearance;
+        m.revision += 1;
+    }
+
+    /// Sets line art's transform (rotate, skew, scale about its object
+    /// origin), over its shapes as made: they are never changed by it.
+    pub fn setArtTransform(m: *Model, panel: usize, index: usize, xf: geom.Transform) Error!void {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        const list = m.panels.items[panel].art.items;
+        if (index >= list.len) return error.NoSuchItem;
+        if (!xf.valid()) return error.BadSize;
+        list[index].xf = xf;
         m.revision += 1;
     }
 
