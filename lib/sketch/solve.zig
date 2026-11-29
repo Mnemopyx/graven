@@ -71,6 +71,12 @@ fn joinCoincident(s: *Sketch, gpa: Allocator) root.Error!void {
     var any = false;
     for (s.constraints.items) |c| switch (c.kind) {
         .coincident => |ps| {
+            // Points in frames of their own (an object's transform
+            // between them) share no coordinates: not joined.
+            if (s.groups.transformed) {
+                const st = s.store();
+                if (!std.meta.eql(st.geomMat(ps[0].geom), st.geomMat(ps[1].geom))) continue;
+            }
             // A bind point (no unknowns of its own) is not joined.
             const p = s.pointOf(ps[0]) catch continue;
             const q = s.pointOf(ps[1]) catch continue;

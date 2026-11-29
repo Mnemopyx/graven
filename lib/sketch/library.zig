@@ -86,7 +86,8 @@ fn held(s: *const Sketch, c: Constraint, v: f64) Constraint {
     var k = c;
     k.driving = true;
     k.expr = "";
-    k.group = group.none;
+    // Held in its object's own coordinates (before its transform): the
+    // group its parameter measures in.
     switch (k.kind) {
         .angle => |*d| d.value = v,
         .direction => |*d| d.value = v,
@@ -168,6 +169,109 @@ fn turnedOver(s: *const Sketch, g: *const group.Group, before: []const f64) bool
 pub fn explode(s: *Sketch, a: Allocator, id: GroupId) Error!void {
     _ = try object(s, id);
     try s.ungroup(a, id);
+}
+
+// Transforms ---------------------------------------------------------------------
+
+/// Sets object `id`'s transform (the owner, 2026-11-29): any 2D matrix
+/// over its geometry as it is, about its centre (its box's, taken the
+/// first time it is given one). Its own constraints and parameters act on
+/// its geometry before the transform; constraints from it to anything
+/// outside see it transformed. Nothing of its geometry changes, so a
+/// transform changed again and again loses nothing.
+///
+/// Its shape is its own: when something outside holds it (a side held
+/// level, an edge to a line) so that the transform could only be met by
+/// reshaping or turning back its geometry, nothing changes and it is a
+/// Conflict.
+pub fn setTransform(s: *Sketch, a: Allocator, gpa: Allocator, id: GroupId, xf: geom.Transform) Error!void {
+    const g = try s.groups.get(id);
+    if (!xf.valid()) return error.Conflict;
+    const old_xf = g.xf;
+    const old_frame = g.frame;
+    const pivot: ?Point = if (g.xf.isIdentity()) try pivotOf(s, a, id) else null;
+    const before = try shapeOf(s, a, id);
+    defer a.free(before);
+    const vars = try a.dupe(f64, s.vars.items);
+    defer a.free(vars);
+    s.groups.setTransform(id, xf, pivot) catch return error.Conflict;
+    // Solved with the object's own unknowns held: what is joined to it
+    // from outside follows it, never the reverse.
+    var held_vars: std.ArrayList(root.geometry.VarId) = .empty;
+    defer held_vars.deinit(a);
+    {
+        var ids: std.ArrayList(GeomId) = .empty;
+        defer ids.deinit(a);
+        s.groups.internalGeometry(a, id, &ids) catch return error.Conflict;
+        var buf: [10]root.geometry.VarId = undefined;
+        for (ids.items) |gi| for (s.varsOf(s.geometry.items[gi], &buf)) |v| if (!s.fixed.items[v]) {
+            try held_vars.append(a, v);
+            s.fixed.items[v] = true;
+        };
+    }
+    const res = s.solve(gpa) catch null;
+    for (held_vars.items) |v| s.fixed.items[v] = false;
+    const after = try shapeOf(s, a, id);
+    defer a.free(after);
+    const same = before.len == after.len and for (before, after) |p, q| {
+        if (@abs(p.x - q.x) > 1e-7 or @abs(p.y - q.y) > 1e-7) break false;
+    } else true;
+    const solved = if (res) |r| r.solved else false;
+    if (!same or !solved) {
+        @memcpy(s.vars.items[0..vars.len], vars);
+        const gg = try s.groups.get(id);
+        gg.frame = old_frame;
+        s.groups.setTransform(id, old_xf, null) catch {};
+        return error.Conflict;
+    }
+}
+
+/// Object `id`'s geometry in its own coordinates, up to a move: each
+/// curve's ends less the first's start.
+fn shapeOf(s: *const Sketch, a: Allocator, id: GroupId) Error![]Point {
+    var ids: std.ArrayList(GeomId) = .empty;
+    defer ids.deinit(a);
+    s.groups.internalGeometry(a, id, &ids) catch return error.Conflict;
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    defer segs.deinit(a);
+    for (ids.items) |gi| try s.appendLocalSegments(a, s.geometry.items[gi], &segs);
+    const out = try a.alloc(Point, segs.items.len * 2);
+    if (segs.items.len == 0) return out;
+    const o = segs.items[0].start();
+    for (segs.items, 0..) |sg, i| {
+        const p = sg.start();
+        const q = sg.end();
+        out[2 * i] = .{ .x = p.x - o.x, .y = p.y - o.y };
+        out[2 * i + 1] = .{ .x = q.x - o.x, .y = q.y - o.y };
+    }
+    return out;
+}
+
+/// What object `id` turns about, in its own coordinates: its frame's
+/// origin once it has a transform, else its box's centre.
+pub fn pivotOf(s: *const Sketch, a: Allocator, id: GroupId) Error!Point {
+    const g = try s.groups.get(id);
+    if (!g.xf.isIdentity()) return .{ .x = g.frame.x, .y = g.frame.y };
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    defer segs.deinit(a);
+    var ids: std.ArrayList(GeomId) = .empty;
+    defer ids.deinit(a);
+    s.groups.internalGeometry(a, id, &ids) catch return error.Conflict;
+    var b: geom.Box = .empty;
+    for (ids.items) |gi| {
+        segs.clearRetainingCapacity();
+        try s.appendLocalSegments(a, s.geometry.items[gi], &segs);
+        for (segs.items) |sg| b = b.join(sg.bounds());
+        switch (s.geometry.items[gi].kind) {
+            .point => |q| {
+                const v = s.val(q);
+                b = b.addPoint(v);
+            },
+            else => {},
+        }
+    }
+    if (b.isEmpty()) return .{ .x = g.frame.x, .y = g.frame.y };
+    return .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
 }
 
 // Round-rect --------------------------------------------------------------------
@@ -734,3 +838,74 @@ test "an ellipse as a library object: its axes and turn applied, five freedoms; 
     try testing.expectEqual(@as(usize, 2), segs.items.len);
 }
 
+
+test "transforms over an object's geometry: its own constraints before, outside ones after" {
+    const gpa = testing.allocator;
+    var s = try Sketch.init(gpa);
+    defer s.deinit(gpa);
+    // A circle skewed 30° and squashed: an exact ellipse; r still 10.
+    const c = try addCircle(&s, gpa, .{ .x = -30, .y = 0 }, 10, false);
+    const oc = s.geometry.items[c].group;
+    try setTransform(&s, gpa, gpa, oc, .{ .skew_x = std.math.degreesToRadians(30), .scale_y = 0.7 });
+    const line = try s.addSegment(gpa, .{ .x = -55, .y = -14 }, .{ .x = -5, .y = -12 }, false);
+    _ = try s.addConstraint(gpa, .{ .kind = .{ .tangent = .{ .a = line, .b = c } } });
+    try testing.expect((try s.solve(gpa)).solved);
+    const pr = (try object(&s, oc)).paramNamed("r").?.id;
+    try apply(&s, gpa, gpa, oc, pr, 10);
+    try testing.expectApproxEqAbs(10, try value(&s, oc, pr), 1e-6);
+    {
+        // The line touches the curve as drawn: its conics, mapped.
+        var segs: std.ArrayList(geom.Segment) = .empty;
+        defer segs.deinit(gpa);
+        try s.appendSegments(gpa, s.geometry.items[c], &segs);
+        const p0 = try s.point(.{ .geom = line, .role = .start });
+        const p1 = try s.point(.{ .geom = line, .role = .end });
+        const d: Point = .{ .x = p1.x - p0.x, .y = p1.y - p0.y };
+        const len = @sqrt(d.x * d.x + d.y * d.y);
+        var least: f64 = std.math.inf(f64);
+        var most: f64 = -std.math.inf(f64);
+        for (segs.items) |sg| for (0..65) |i| {
+            const q = sg.at(@as(f64, @floatFromInt(i)) / 64.0);
+            const off = ((q.x - p0.x) * d.y - (q.y - p0.y) * d.x) / len;
+            least = @min(least, off);
+            most = @max(most, off);
+        };
+        // All on one side, touching.
+        try testing.expect(@min(@abs(least), @abs(most)) < 1e-3);
+        try testing.expect(least > -1e-3 or most < 1e-3);
+    }
+    // A rectangle turned 30°, a line's end held to its corner after the
+    // turn; the rectangle stays 30 × 20 in its own coordinates.
+    const orr = try addRect(&s, gpa, .corners, .{ .x0 = 10, .y0 = -10, .x1 = 40, .y1 = 10 }, false);
+    var k = s.constraints.items.len;
+    const bottom = (try object(&s, orr)).geometry.items[Rect.bottom];
+    while (k > 0) {
+        k -= 1;
+        const ck = s.constraints.items[k].kind;
+        if (ck == .parallel and (ck.parallel.a == bottom or ck.parallel.b == bottom)) {
+            try s.removeConstraint(@intCast(k));
+            break;
+        }
+    }
+    try setTransform(&s, gpa, gpa, orr, .{ .rotate = std.math.degreesToRadians(30) });
+    const top = (try object(&s, orr)).geometry.items[Rect.top];
+    const lead = try s.addSegment(gpa, .{ .x = 60, .y = 25 }, .{ .x = 45, .y = 15 }, false);
+    _ = try s.addConstraint(gpa, .{ .kind = .{ .coincident = .{ .{ .geom = lead, .role = .end }, .{ .geom = top, .role = .start } } } });
+    try testing.expect((try s.solve(gpa)).solved);
+    const e = try s.point(.{ .geom = lead, .role = .end });
+    const corner = try s.point(.{ .geom = top, .role = .start });
+    try testing.expectApproxEqAbs(corner.x, e.x, 1e-9);
+    try testing.expectApproxEqAbs(corner.y, e.y, 1e-9);
+    // Free, the rectangle's own size gives a little too (least change);
+    // its shape is its own: still square-cornered.
+    const w = (try object(&s, orr)).paramNamed("w").?.id;
+    const w0 = try value(&s, orr, w);
+    // Turned again and again (the lead's end follows): its size does not
+    // drift.
+    for (0..100) |i| try setTransform(&s, gpa, gpa, orr, .{ .rotate = std.math.degreesToRadians(30 + @as(f64, @floatFromInt(i))) });
+    try testing.expectApproxEqAbs(w0, try value(&s, orr, w), 1e-12);
+    const e2 = try s.point(.{ .geom = lead, .role = .end });
+    const corner2 = try s.point(.{ .geom = top, .role = .start });
+    try testing.expectApproxEqAbs(corner2.x, e2.x, 1e-9);
+    try testing.expectApproxEqAbs(corner2.y, e2.y, 1e-9);
+}

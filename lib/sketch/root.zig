@@ -71,7 +71,7 @@ pub const Param = struct {
     expr: []const u8,
 };
 
-pub const Error = Allocator.Error || error{ NoSuchGeometry, NoSuchPoint, WrongKind, NotConstruction, NoSuchConstraint, BadName, NoSuchParameter, Negative };
+pub const Error = Allocator.Error || error{ NoSuchGeometry, NoSuchPoint, WrongKind, NotConstruction, NoSuchConstraint, BadName, NoSuchParameter, Negative, NotSimilar };
 
 pub const origin: GeomId = 0;
 pub const h_axis: GeomId = 1;
@@ -388,7 +388,7 @@ pub const Sketch = struct {
 
     /// The sketch as a solve sees it.
     pub fn store(s: *const Sketch) geometry.Store {
-        return .{ .vars = s.vars.items, .fixed = s.fixed.items, .geometry = s.geometry.items };
+        return .{ .vars = s.vars.items, .fixed = s.fixed.items, .geometry = s.geometry.items, .groups = if (s.groups.transformed) s.groups.list.items else &.{} };
     }
 
     /// The unknowns of point `r`.
@@ -883,7 +883,20 @@ pub const Sketch = struct {
         return .{ .x = s.vars.items[p.x], .y = s.vars.items[p.y] };
     }
 
+    /// Geometry `g`'s curves in the sketch: made in its own coordinates,
+    /// then mapped by its group's transform (exactly: a circle under a
+    /// skew is an exact ellipse, its conics mapped).
     pub fn appendSegments(s: *const Sketch, a: Allocator, g: Geometry, out: *std.ArrayList(geom.Segment)) Allocator.Error!void {
+        const from = out.items.len;
+        try s.appendLocalSegments(a, g, out);
+        if (!s.groups.transformed) return;
+        const m = s.groups.matrix(g.group);
+        for (out.items[from..]) |*sg| sg.* = sg.transformed(m);
+    }
+
+    /// Geometry `g`'s curves in its own coordinates (its group's
+    /// transform left out).
+    pub fn appendLocalSegments(s: *const Sketch, a: Allocator, g: Geometry, out: *std.ArrayList(geom.Segment)) Allocator.Error!void {
         var buf: [4]geom.Segment = undefined;
         switch (g.kind) {
             .segment => |sg| try out.append(a, .{ .line = .{ s.val(sg.a), s.val(sg.b) } }),

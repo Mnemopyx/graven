@@ -1725,6 +1725,9 @@ pub const SketchEdit = union(enum) {
     /// A library object exploded (`sketch_.library.explode`): the object
     /// and its parameters gone, its geometry and constraints ordinary.
     explode: sketch_.GroupId,
+    /// An object's transform set (`sketch_.library.setTransform`): any 2D
+    /// matrix over its geometry as it is (the owner, 2026-11-29).
+    object_transform: struct { object: sketch_.GroupId, xf: geom.Transform },
     /// A composite object's construction property set (sides, columns,
     /// rings, rows): the object made again where it is
     /// (`sketch_.composite.setProp`).
@@ -7282,6 +7285,7 @@ pub const Model = struct {
             },
             .param_apply => |e| sketch_.library.apply(sk, al, gpa, e.object, e.param, e.value) catch |err| return libraryError(err),
             .explode => |id| sketch_.library.explode(sk, al, id) catch |err| return libraryError(err),
+            .object_transform => |e| sketch_.library.setTransform(sk, al, gpa, e.object, e.xf) catch |err| return libraryError(err),
             .object_place => |e| sketch_.composite.place(sk, al, e.object, e.to) catch |err| return compositeError(err),
             .remove_object => |id| sketch_.composite.removeObject(sk, al, id) catch |err| return compositeError(err),
             .construction => |e| try sk.setConstruction(e.g, e.on),

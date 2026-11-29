@@ -16,7 +16,8 @@ const Point = geom.Point;
 const D = dual.D;
 const V = dual.V;
 
-pub const Error = error{ NoSuchGeometry, NoSuchPoint, WrongKind };
+pub const Error = error{ NoSuchGeometry, NoSuchPoint, WrongKind, NotSimilar };
+const group_ = @import("group.zig");
 
 pub const VarId = u32;
 pub const GeomId = u32;
@@ -424,6 +425,21 @@ pub const Store = struct {
     vars: []const f64,
     fixed: []const bool,
     geometry: []const Geometry,
+    /// Its groups, for their transforms (`group.Group.mat`), when any
+    /// has one; empty when none does.
+    groups: []const group_.Group = &.{},
+
+    /// Group `id`'s members' own coordinates to the sketch's.
+    pub fn gmat(s: Store, id: GroupId) geom.Affine {
+        if (s.groups.len == 0 or id == no_group or id >= s.groups.len) return .identity;
+        return s.groups[id].mat;
+    }
+
+    /// Geometry `g`'s own coordinates to the sketch's.
+    pub fn geomMat(s: Store, g: GeomId) geom.Affine {
+        if (s.groups.len == 0 or g >= s.geometry.len) return .identity;
+        return s.gmat(s.geometry[g].group);
+    }
 
     /// The unknowns of point `r`.
     pub fn pointOf(s: Store, r: PointRef) Error!Pt {
@@ -460,8 +476,17 @@ pub const Store = struct {
         };
     }
 
-    /// Where point `r` is now.
+    /// Where point `r` is now, in the sketch (its group's transform
+    /// applied).
     pub fn point(s: Store, r: PointRef) Error!Point {
+        const q = try s.localPoint(r);
+        if (s.groups.len == 0) return q;
+        return s.geomMat(r.geom).apply(q);
+    }
+
+    /// Where point `r` is now in its own coordinates (before its group's
+    /// transform).
+    pub fn localPoint(s: Store, r: PointRef) Error!Point {
         if (r.geom < s.geometry.len and !s.geometry[r.geom].removed) switch (s.geometry[r.geom].kind) {
             .affine => |af| return if (r.role == .point) .{ .x = af.x.at(s.vars), .y = af.y.at(s.vars) } else error.NoSuchPoint,
             .polar_grid => |pg| if (r.role == .node) return pg.node(s.vars, r.i, r.j),
@@ -538,7 +563,12 @@ pub const Store = struct {
             if (!c.driving or s.abandoned(c)) continue;
             var l: Local = .{ .s = s };
             var res: [2]D = undefined;
-            const k = try l.residuals(c, &res);
+            // One a transform makes meaningless (a radius across a skew):
+            // left out, and flagged by the sketch.
+            const k = l.residuals(c, &res) catch |e| switch (e) {
+                error.NotSimilar => continue,
+                else => return e,
+            };
             for (res[0..k]) |d| try out.add(.{ .index = @intCast(ci) }, d, l.used());
         }
     }
@@ -777,6 +807,21 @@ pub const Local = struct {
     s: Store,
     ids: [dual.n]VarId = undefined,
     count: usize = 0,
+    /// While a constraint across transformed groups is evaluated: its
+    /// points' x unknowns, each with the matrix from its own coordinates
+    /// to the frame the constraint is evaluated in, and radii with their
+    /// scale (`setFrame`).
+    nmap: usize = 0,
+    map_var: [24]VarId = undefined,
+    map_m: [24]geom.Affine = undefined,
+    nscale: usize = 0,
+    scale_var: [4]VarId = undefined,
+    scale_k: [4]f64 = undefined,
+    /// Geometry whose bind points `ref` maps itself (no unknowns of its
+    /// own), with their matrices.
+    ngeo: usize = 0,
+    geo_id: [4]GeomId = undefined,
+    geo_m: [4]geom.Affine = undefined,
 
     /// Var `id` as a dual: seeded when it is an unknown, constant when fixed.
     pub fn get(l: *Local, id: VarId) D {
@@ -795,12 +840,147 @@ pub const Local = struct {
     }
 
     pub fn p(l: *Local, q: Pt) V {
-        return .{ .x = l.get(q.x), .y = l.get(q.y) };
+        const v: V = .{ .x = l.get(q.x), .y = l.get(q.y) };
+        for (l.map_var[0..l.nmap], l.map_m[0..l.nmap]) |x, m| if (x == q.x) return mapV(m, v);
+        return v;
+    }
+
+    fn mapV(m: geom.Affine, v: V) V {
+        return .{
+            .x = v.x.scale(m.a).add(v.y.scale(m.c)).add(D.c(m.e)),
+            .y = v.x.scale(m.b).add(v.y.scale(m.d)).add(D.c(m.f)),
+        };
+    }
+
+    /// A radius var as seen in the constraint's frame (scaled by a
+    /// similarity's factor).
+    fn radius(l: *Local, id: VarId) D {
+        const d = l.get(id);
+        for (l.scale_var[0..l.nscale], l.scale_k[0..l.nscale]) |x, k| if (x == id) return d.scale(k);
+        return d;
+    }
+
+    fn similar(m: geom.Affine) bool {
+        // Columns of one length, at right angles.
+        const la = m.a * m.a + m.b * m.b;
+        const lc = m.c * m.c + m.d * m.d;
+        return @abs(la - lc) <= 1e-12 * @max(la, 1) and @abs(m.a * m.c + m.b * m.d) <= 1e-12 * @max(la, 1);
+    }
+
+    fn isIdentity(m: geom.Affine) bool {
+        return m.a == 1 and m.b == 0 and m.c == 0 and m.d == 1 and m.e == 0 and m.f == 0;
+    }
+
+    /// Sets up the frame constraint `c` is evaluated in, when it names
+    /// geometry in transformed groups (the owner, 2026-11-29: a group's
+    /// own constraints act before its transform, one across to the
+    /// outside after it). Its frame is its own group's, where every
+    /// geometry it names is mapped to; but a curve under a skew or an
+    /// uneven scale is no longer a circle there, so a constraint that
+    /// survives any affine map (coincidence, incidence, tangency,
+    /// parallels) is then evaluated in that curve's own frame instead, and
+    /// one that does not (a radius, a distance to it) is NotSimilar.
+    pub fn setFrame(l: *Local, c: Constraint) Error!void {
+        l.nmap = 0;
+        l.nscale = 0;
+        l.ngeo = 0;
+        if (l.s.groups.len == 0) return;
+        var buf: [4]Ref = undefined;
+        const rs = refs(c, &buf);
+        const mc = l.s.gmat(c.group);
+        var frame = mc;
+        var round_group: ?GroupId = null;
+        const inv_c = mc.inverse() orelse return error.NotSimilar;
+        for (rs) |r| switch (r) {
+            .geom => |g| {
+                if (g >= l.s.geometry.len) continue;
+                const gg = l.s.geometry[g];
+                const t = l.s.gmat(gg.group).then(inv_c);
+                if (isIdentity(t) or similar(t)) continue;
+                switch (gg.kind) {
+                    .circle, .arc, .ellipse => {
+                        if (round_group) |rg| if (rg != gg.group) return error.NotSimilar;
+                        round_group = gg.group;
+                    },
+                    else => {},
+                }
+            },
+            .point => {},
+        };
+        if (round_group) |rg| {
+            switch (c.kind) {
+                .coincident, .point_on, .tangent, .parallel => {},
+                else => return error.NotSimilar,
+            }
+            frame = l.s.gmat(rg);
+        }
+        const inv = frame.inverse() orelse return error.NotSimilar;
+        for (rs) |r| {
+            const g = switch (r) {
+                .geom => |g| g,
+                .point => |pr| pr.geom,
+            };
+            if (g >= l.s.geometry.len) continue;
+            const gg = l.s.geometry[g];
+            const t = l.s.gmat(gg.group).then(inv);
+            if (isIdentity(t)) continue;
+            switch (gg.kind) {
+                .point => |q| l.addMap(q, t),
+                .segment => |sg| {
+                    l.addMap(sg.a, t);
+                    l.addMap(sg.b, t);
+                },
+                .circle => |ci| {
+                    l.addMap(ci.c, t);
+                    if (!similar(t)) return error.NotSimilar;
+                    if (l.nscale < l.scale_var.len) {
+                        l.scale_var[l.nscale] = ci.r;
+                        l.scale_k[l.nscale] = @sqrt(@abs(t.det()));
+                        l.nscale += 1;
+                    }
+                },
+                .arc => |ar| {
+                    l.addMap(ar.c, t);
+                    l.addMap(ar.a, t);
+                    l.addMap(ar.b, t);
+                },
+                .ellipse => |e| {
+                    l.addMap(e.c, t);
+                    l.addMap(e.major, t);
+                    l.addMap(e.minor, t);
+                    if (e.ends) |en| {
+                        l.addMap(en[0], t);
+                        l.addMap(en[1], t);
+                    }
+                },
+                .affine => if (l.ngeo < l.geo_id.len) {
+                    l.geo_id[l.ngeo] = g;
+                    l.geo_m[l.ngeo] = t;
+                    l.ngeo += 1;
+                },
+                // Lines by angle and offset, macros by their angles:
+                // not mapped yet.
+                .line, .ray, .polar_grid, .tessellation => return error.NotSimilar,
+            }
+        }
+    }
+
+    fn addMap(l: *Local, q: Pt, m: geom.Affine) void {
+        for (l.map_var[0..l.nmap]) |x| if (x == q.x) return;
+        if (l.nmap == l.map_var.len) return;
+        l.map_var[l.nmap] = q.x;
+        l.map_m[l.nmap] = m;
+        l.nmap += 1;
     }
 
     pub fn ref(l: *Local, r: PointRef) Error!V {
         if (r.geom < l.s.geometry.len and !l.s.geometry[r.geom].removed) switch (l.s.geometry[r.geom].kind) {
-            .affine => |af| return if (r.role == .point) .{ .x = l.coord(af.x), .y = l.coord(af.y) } else error.NoSuchPoint,
+            .affine => |af| {
+                if (r.role != .point) return error.NoSuchPoint;
+                const v: V = .{ .x = l.coord(af.x), .y = l.coord(af.y) };
+                for (l.geo_id[0..l.ngeo], l.geo_m[0..l.ngeo]) |g, m| if (g == r.geom) return mapV(m, v);
+                return v;
+            },
             .polar_grid => |pg| if (r.role == .node) {
                 // c + r_j (cos t_i, sin t_i), each interpolated between
                 // the grid's two.
@@ -924,7 +1104,7 @@ pub const Local = struct {
     /// A circle's or arc's centre and radius.
     pub fn round(l: *Local, g: GeomId) Error!struct { c: V, r: D } {
         return switch ((try l.geo(g)).kind) {
-            .circle => |ci| .{ .c = l.p(ci.c), .r = l.get(ci.r) },
+            .circle => |ci| .{ .c = l.p(ci.c), .r = l.radius(ci.r) },
             .arc => |ar| blk: {
                 const c = l.p(ar.c);
                 break :blk .{ .c = c, .r = l.p(ar.a).sub(c).len() };
@@ -969,6 +1149,7 @@ pub const Local = struct {
 
     /// The constraint's residuals into `out`; how many (1 or 2).
     pub fn residuals(l: *Local, c: Constraint, out: *[2]D) Error!usize {
+        try l.setFrame(c);
         switch (c.kind) {
             .coincident => |ps| {
                 const a = try l.ref(ps[0]);
@@ -987,7 +1168,7 @@ pub const Local = struct {
                 }
                 out[0] = switch (g.kind) {
                     .segment, .line, .ray => try l.signedDistance(po.p, po.on),
-                    .circle => |ci| (try l.ref(po.p)).sub(l.p(ci.c)).len().sub(l.get(ci.r)),
+                    .circle => |ci| (try l.ref(po.p)).sub(l.p(ci.c)).len().sub(l.radius(ci.r)),
                     .arc => |ar| blk: {
                         const cc = l.p(ar.c);
                         break :blk (try l.ref(po.p)).sub(cc).len().sub(l.p(ar.a).sub(cc).len());
@@ -1007,12 +1188,12 @@ pub const Local = struct {
             .distance_y => |d| out[0] = (try l.ref(d.b)).y.sub((try l.ref(d.a)).y).scale(d.side).sub(D.c(d.value)),
             .line_distance => |d| out[0] = (try l.signedDistance(d.p, d.line)).scale(d.side).sub(D.c(d.value)),
             .radius => |r| out[0] = switch ((try l.geo(r.g)).kind) {
-                .circle => |ci| l.get(ci.r).sub(D.c(r.value)),
+                .circle => |ci| l.radius(ci.r).sub(D.c(r.value)),
                 .arc => |ar| l.p(ar.a).sub(l.p(ar.c)).len().sub(D.c(r.value)),
                 else => return error.WrongKind,
             },
             .diameter => |r| out[0] = switch ((try l.geo(r.g)).kind) {
-                .circle => |ci| l.get(ci.r).scale(2).sub(D.c(r.value)),
+                .circle => |ci| l.radius(ci.r).scale(2).sub(D.c(r.value)),
                 .arc => |ar| l.p(ar.a).sub(l.p(ar.c)).len().scale(2).sub(D.c(r.value)),
                 else => return error.WrongKind,
             },

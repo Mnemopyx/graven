@@ -32,6 +32,7 @@
 const std = @import("std");
 const geometry = @import("geometry.zig");
 const units = @import("units.zig");
+const geom = @import("graven_geom");
 
 const Allocator = std.mem.Allocator;
 const Geometry = geometry.Geometry;
@@ -120,13 +121,27 @@ pub const Group = struct {
     /// The ID the next parameter added takes.
     next_param: u32 = 0,
     frame: Frame = .{},
+    /// Its transform (the owner, 2026-11-29): rotate, skew, scale (any 2D
+    /// matrix) about its frame's origin, over its members as they are:
+    /// they keep their own coordinates, and its own constraints act on
+    /// those (before the transform); a constraint from a member to
+    /// anything outside sees the member transformed.
+    xf: geom.Transform = .{},
     /// Its own members (not those of its child groups). Rebuilt from the
     /// primitives, never saved.
     geometry: std.ArrayList(GeomId) = .empty,
     constraints: std.ArrayList(ConstraintId) = .empty,
     children: std.ArrayList(GroupId) = .empty,
+    /// Its members' own coordinates to the sketch's: its transform, then
+    /// its parents'. Made again from `xf` (`Groups.updateMatrices`).
+    mat: geom.Affine = .{},
 
-    pub const unsaved = .{ "geometry", "constraints", "children" };
+    pub const unsaved = .{ "geometry", "constraints", "children", "mat" };
+
+    /// Its own transform's matrix (its parents' left out).
+    pub fn own(g: *const Group) geom.Affine {
+        return g.xf.about(.{ .x = g.frame.x, .y = g.frame.y });
+    }
 
     /// A construction property's value, if it has it.
     pub fn prop(g: *const Group, name: []const u8) ?f64 {
@@ -151,6 +166,50 @@ pub const Error = Allocator.Error || error{ NoSuchGroup, NotSiblings, Sealed, Na
 
 pub const Groups = struct {
     list: std.ArrayList(Group) = .empty,
+    /// Whether any group has a transform (none: every matrix is the
+    /// identity, and solving skips mapping).
+    transformed: bool = false,
+
+    pub const unsaved = .{"transformed"};
+
+    /// Each group's `mat` made again from the transforms.
+    pub fn updateMatrices(gs: *Groups) void {
+        gs.transformed = false;
+        for (gs.list.items) |g| if (!g.removed and !g.xf.isIdentity()) {
+            gs.transformed = true;
+        };
+        for (gs.list.items, 0..) |*g, i| g.mat = gs.chain(@intCast(i));
+    }
+
+    fn chain(gs: *const Groups, id: GroupId) geom.Affine {
+        var m: geom.Affine = .identity;
+        var at = id;
+        var guard: usize = 0;
+        while (at != none and at < gs.list.items.len and guard < 64) : (guard += 1) {
+            const g = &gs.list.items[at];
+            if (!g.removed) m = m.then(g.own());
+            at = g.parent;
+        }
+        return m;
+    }
+
+    /// Group `id`'s members' coordinates to the sketch's.
+    pub fn matrix(gs: *const Groups, id: GroupId) geom.Affine {
+        if (!gs.transformed or id == none or id >= gs.list.items.len) return .identity;
+        return gs.list.items[id].mat;
+    }
+
+    /// Sets group `id`'s transform; its frame's origin (the pivot) to
+    /// `pivot` (its members' coordinates) when given.
+    pub fn setTransform(gs: *Groups, id: GroupId, xf: geom.Transform, pivot: ?geom.Point) Error!void {
+        const g = try gs.get(id);
+        if (pivot) |p| {
+            g.frame.x = p.x;
+            g.frame.y = p.y;
+        }
+        g.xf = xf;
+        gs.updateMatrices();
+    }
 
     pub fn deinit(gs: *Groups, a: Allocator) void {
         for (gs.list.items) |*g| freeGroup(g, a);
@@ -170,10 +229,10 @@ pub const Groups = struct {
 
     /// A copy in `a`, sharing nothing with this one.
     pub fn clone(gs: *const Groups, a: Allocator) Allocator.Error!Groups {
-        var c: Groups = .{};
+        var c: Groups = .{ .transformed = gs.transformed };
         errdefer c.deinit(a);
         for (gs.list.items) |g| {
-            try c.list.append(a, .{ .parent = g.parent, .kind = g.kind, .sealed = g.sealed, .removed = g.removed, .frame = g.frame });
+            try c.list.append(a, .{ .parent = g.parent, .kind = g.kind, .sealed = g.sealed, .removed = g.removed, .frame = g.frame, .xf = g.xf, .mat = g.mat });
             const at = &c.list.items[c.list.items.len - 1];
             for (g.props.items) |p| try at.props.append(a, .{ .name = try a.dupe(u8, p.name), .value = p.value });
             at.type_name = try a.dupe(u8, g.type_name);
@@ -428,7 +487,11 @@ pub const Groups = struct {
         const g = try gs.get(id);
         if (g.paramNamed(name) != null) return error.NameTaken;
         const pid = g.next_param;
-        try g.params.append(a, .{ .id = pid, .name = try a.dupe(u8, name), .dimension = dimension, .unit = unit, .measure = measure });
+        // It measures the object as it is in its own coordinates (before
+        // its transform).
+        var mc = measure;
+        mc.group = id;
+        try g.params.append(a, .{ .id = pid, .name = try a.dupe(u8, name), .dimension = dimension, .unit = unit, .measure = mc });
         g.next_param += 1;
         return pid;
     }
@@ -483,6 +546,10 @@ pub const Groups = struct {
             if (g.removed) continue;
             if (g.parent != none and g.parent < n) try gs.list.items[g.parent].children.append(a, @intCast(i));
         }
+        // Parameters measure in their object's own coordinates.
+        for (gs.list.items, 0..) |*g, i| for (g.params.items) |*p| {
+            p.measure.group = @intCast(i);
+        };
         for (geo, 0..) |*g, i| {
             if (g.group == none) continue;
             if (g.group >= n or gs.list.items[g.group].removed) {
@@ -499,6 +566,7 @@ pub const Groups = struct {
             }
             try gs.list.items[c.group].constraints.append(a, @intCast(i));
         }
+        gs.updateMatrices();
     }
 
     /// Everything inside group `id`, its child groups' too.

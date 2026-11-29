@@ -3740,6 +3740,10 @@ fn frame() !dvui.App.Result {
         sample_circles = false;
         loadCirclesSample();
     }
+    if (sample_sketch_transforms) {
+        sample_sketch_transforms = false;
+        loadSketchTransformsSample();
+    }
     if (sample_arcs) {
         sample_arcs = false;
         loadArcsSample();
@@ -3815,6 +3819,8 @@ fn frame() !dvui.App.Result {
                 sample_round_rect = true;
             } else if (std.mem.eql(u8, which, "ellipses")) {
                 sample_ellipses = true;
+            } else if (std.mem.eql(u8, which, "sketch-transforms")) {
+                sample_sketch_transforms = true;
             } else if (std.mem.eql(u8, which, "circles")) {
                 sample_circles = true;
             } else if (std.mem.eql(u8, which, "arcs")) {
@@ -9737,6 +9743,7 @@ var sample_dial = false;
 /// its centre, one by two corners, its corner radius
 /// applied as 6 mm; the first chosen, so Properties shows its parameters.
 var sample_round_rect = false;
+var sample_sketch_transforms = false;
 /// GRAVEN_SAMPLE=arcs: arcs as library objects in a new sketch: one by its
 /// centre (its end then applied as 200°), one through three points, and a
 /// line with a tangent arc leaving its end; the first arc chosen, so
@@ -10403,6 +10410,14 @@ var xf_drag: ?struct { start: geom.Point, xf: geom.Transform, pivot: geom.Point,
 /// The chosen object's transform and its origin on the sheet, if it is
 /// one that has a transform.
 fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affine } {
+    // In the sketch editor: the object chosen there.
+    if (skItem()) |it| {
+        const obj = skSelectedObject(it) orelse return null;
+        const g = it.sketch.groups.get(obj) catch return null;
+        const lp = skl.library.pivotOf(it.sketch, dvui.currentWindow().arena(), obj) catch return null;
+        const p = it.sketch.groups.matrix(obj).apply(lp);
+        return .{ .xf = g.xf, .pivot = .{ .x = p.x + it.at.x, .y = p.y + it.at.y }, .local = (geom.Transform{ .rotate = g.xf.rotate }).linear() };
+    }
     switch (state.context) {
         .art => |l| {
             if (l.panel >= state.model.panels.items.len) return null;
@@ -10421,6 +10436,14 @@ fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affin
 
 /// Sets the chosen object's transform (one step per drag).
 fn setXfTarget(xf: geom.Transform) void {
+    if (skItem()) |it| {
+        const obj = skSelectedObject(it) orelse return;
+        const saved = sk_edit_merge;
+        sk_edit_merge = mergeKey(.{ "xfDrag", it.item.id, obj });
+        defer sk_edit_merge = saved;
+        _ = skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } });
+        return;
+    }
     switch (state.context) {
         .art => |l| {
             const id = state.model.panels.items[l.panel].art.items[l.index].id;
@@ -16084,6 +16107,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 } else if (xf_drag != null) {
                     xf_drag = null;
                     state.press_consumed = false;
+                    refreshProblems();
                 } else if (state.drag != null and band_drag) {
                     const d = state.drag.?;
                     state.drag = null;
@@ -21121,6 +21145,10 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     handler("transform.reset", struct {
         fn f(_: i32) void {
+            if (skItem()) |it| {
+                if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_transform = .{ .object = obj, .xf = .identity } });
+                return;
+            }
             switch (state.context) {
                 .art => |l| act(.setArtTransform, .{ l.panel, l.index, geom.Transform.identity }) catch {},
                 else => {},
@@ -22458,6 +22486,11 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
         .library => "Library object",
     };
     propText(asElement("object.kind"), "{s}", .{kind_name}, 9700);
+    // Its transform, the same fields as every object's: over its geometry
+    // as it is, its own constraints acting before it.
+    if (transformProps(g.xf, 9740)) |xf| {
+        if (skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
+    }
     if (g.kind == .library) return libraryProperties(it, obj);
     if (g.kind == .tessellation) return tessellationProperties(it, obj);
     if (g.kind == .dial) return dialProperties(it, obj);
@@ -22780,6 +22813,50 @@ fn loadCirclesSample() void {
         _ = skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = big, .b = g } } } });
     };
     if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
+}
+
+/// GRAVEN_SAMPLE=sketch-transforms: objects in a sketch with transforms
+/// over their geometry as made: a circle (r 10) skewed 30° and squashed to
+/// 70 %, an exact ellipse now, a line outside it held tangent (evaluated
+/// in the circle's own frame, where tangency is the same); a rectangle
+/// (30 × 20) turned 30°, a line's end held to its corner (after the turn).
+/// The circle is chosen: its parameter still says r 10.
+fn loadSketchTransformsSample() void {
+    newSketchInOwnSpace();
+    followHome();
+    if (sketch_edit == null) return;
+    const c = skEdit(.{ .circle = .{ .c = .{ .x = -30, .y = 0 }, .r = 10, .object = true } }) orelse return;
+    var it = skItem() orelse return;
+    const oc = skl.composite.objectOf(it.sketch, c) orelse return;
+    _ = skEdit(.{ .object_transform = .{ .object = oc, .xf = .{ .skew_x = std.math.degreesToRadians(30), .scale_y = 0.7 } } });
+    const line = skEdit(.{ .segment = .{ .a = .{ .x = -55, .y = -14 }, .b = .{ .x = -5, .y = -12 } } }) orelse return;
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = line, .b = c } } } });
+    // r as made, applied again: the tangent line follows.
+    it = skItem() orelse return;
+    if ((it.sketch.groups.get(oc) catch return).paramNamed("r")) |p| _ = skEdit(.{ .param_apply = .{ .object = oc, .param = p.id, .value = 10 } });
+    const rg = skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = 10, .y0 = -10, .x1 = 40, .y1 = 10 } } }) orelse return;
+    it = skItem() orelse return;
+    const orr = skl.composite.objectOf(it.sketch, rg) orelse return;
+    // Free to turn: its side held level let go.
+    it = skItem() orelse return;
+    {
+        const bottom = (it.sketch.groups.get(orr) catch return).geometry.items[skl.library.Rect.bottom];
+        var k = it.sketch.constraints.items.len;
+        while (k > 0) {
+            k -= 1;
+            const ck = it.sketch.constraints.items[k].kind;
+            if (ck == .parallel and (ck.parallel.a == bottom or ck.parallel.b == bottom)) {
+                _ = skEdit(.{ .unconstrain = @intCast(k) });
+                break;
+            }
+        }
+    }
+    _ = skEdit(.{ .object_transform = .{ .object = orr, .xf = .{ .rotate = std.math.degreesToRadians(30) } } });
+    it = skItem() orelse return;
+    const top = (it.sketch.groups.get(orr) catch return).geometry.items[skl.library.Rect.top];
+    const lead = skEdit(.{ .segment = .{ .a = .{ .x = 60, .y = 25 }, .b = .{ .x = 45, .y = 15 } } }) orelse return;
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = lead, .role = .end }, .{ .geom = top, .role = .start } } } } });
+    if (skItem()) |now| skSelectObject(now.sketch, oc, false, null);
 }
 
 /// Ellipses as library objects: one turned 20° (chosen), and an
@@ -24830,6 +24907,10 @@ const ProblemKind = enum {
     /// (its outline drawn in, its margin widened): kept bound where the
     /// pattern puts the corner, back in place should the area grow again.
     grid_point_gone,
+    /// A constraint across an object's skew or uneven scale that has no
+    /// meaning there (a radius of a skewed circle, a distance to it): left
+    /// out of solving until the transform allows it or it is removed.
+    skewed_constraint,
 };
 
 /// Where a problem shows: a box on the sheet (mm), in a parent's frame
@@ -24889,6 +24970,11 @@ fn fixes(kind: ProblemKind) []const Fix {
             .{ .label = "Leave it where it is, unbound", .run = fixUnbindInstance },
             .{ .label = "Edit the sketch: the fill's outline or margin…", .run = fixEditSketch },
         },
+        .skewed_constraint => &.{
+            .{ .label = "Remove the constraint", .run = fixRemoveConstraint },
+            .{ .label = "Reset the object's transform", .run = fixResetTransform },
+            .{ .label = "Edit the sketch…", .run = fixEditSketch },
+        },
         .bind_point_gone => &.{
             .{ .label = "Raise its count back, so the point is there again", .run = fixRaiseCount },
             .{ .label = "Remove the constraint", .run = fixRemoveConstraint },
@@ -24913,6 +24999,12 @@ fn fixRaiseCount(p: *const Problem) void {
     const obj = p.object orelse return;
     if (p.need_columns) |n| _ = fixSketchEdit(index, .{ .object_prop = .{ .object = obj, .name = "columns", .value = @floatFromInt(n) } });
     if (p.need_rings) |n| _ = fixSketchEdit(index, .{ .object_prop = .{ .object = obj, .name = "rings", .value = @floatFromInt(n) } });
+}
+
+fn fixResetTransform(p: *const Problem) void {
+    const index = p.sketch orelse return;
+    const o = p.object orelse return;
+    _ = fixSketchEdit(index, .{ .object_transform = .{ .object = o, .xf = .identity } });
 }
 
 fn fixRemoveConstraint(p: *const Problem) void {
@@ -25169,6 +25261,36 @@ fn refreshProblems() void {
             else if (nc) |n| std.fmt.bufPrint(&wb, "{d} columns", .{n}) catch "" else if (nr) |n| std.fmt.bufPrint(&wb, "{d} rings", .{n}) catch "" else "more";
             const text = std.fmt.allocPrint(a, "Sketch “{s}”: a {s} constraint is on a bind point its polar grid no longer has (it needs {s}): kept, holding nothing.", .{ item.name, @tagName(c.kind), want }) catch continue;
             list.append(a, .{ .kind = .bind_point_gone, .key = problemKey(.bind_point_gone, &.{ k, ci }, ""), .level = .warning, .text = text, .sketch = k, .constraint = ci, .object = obj, .need_columns = nc, .need_rings = nr, .areas = areas.items }) catch {};
+        }
+    }
+    // Constraints a transform leaves without meaning (a radius across a
+    // skew): flagged, not applied.
+    for (state.model.sketches.items, 0..) |*item, k| {
+        const sk = &item.sketch;
+        if (!sk.groups.transformed) continue;
+        const st = sk.store();
+        for (sk.constraints.items, 0..) |c, ci| {
+            if (!c.driving) continue;
+            var l: skl.geometry.Local = .{ .s = st };
+            l.setFrame(c) catch {
+                var rb: [4]skl.Ref = undefined;
+                var obj: ?u32 = null;
+                for (skl.refs(c, &rb)) |r| {
+                    const g = switch (r) {
+                        .geom => |g| g,
+                        .point => |pr| pr.geom,
+                    };
+                    if (g < sk.geometry.items.len) {
+                        var at = sk.geometry.items[g].group;
+                        while (at != skl.group.none) : (at = sk.groups.parentOf(at)) {
+                            const gg = sk.groups.get(at) catch break;
+                            if (!gg.xf.isIdentity()) obj = at;
+                        }
+                    }
+                }
+                const text = std.fmt.allocPrint(a, "Sketch “{s}”: a {s} constraint is on an object that is skewed or scaled unevenly, where it has no meaning: kept, not applied.", .{ item.name, @tagName(c.kind) }) catch continue;
+                list.append(a, .{ .kind = .skewed_constraint, .key = problemKey(.skewed_constraint, &.{ k, ci }, ""), .level = .warning, .text = text, .sketch = k, .constraint = @intCast(ci), .object = obj }) catch {};
+            };
         }
     }
     problems = list.items;
