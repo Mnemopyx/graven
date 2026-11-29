@@ -30,6 +30,7 @@ const iconfile = @import("iconfile.zig");
 const motd = @import("motd.zig");
 const links = @import("links.zig");
 const display = @import("display.zig");
+const gpu = @import("gpu.zig");
 const screen_profile = @import("screen_profile.zig");
 const canvas_theme = @import("canvas_theme.zig");
 const spark = @import("cursor.zig");
@@ -78,6 +79,7 @@ fn start() dvui.App.StartOptions {
         // The identifier becomes the Wayland app id, which the desktop uses
         // to find Graven's .desktop file and icon.
         _ = c.SDL_SetAppMetadata("Graven", layout.version, "com.mnemopyx.graven");
+        gpu.chooseDriver();
     }
     return .{
         .size = .{ .w = 1500, .h = 820 },
@@ -2164,6 +2166,7 @@ fn init(win: *dvui.Window) !void {
     if (dvui.backend.kind == .sdl3) {
         screen_profile.load(win.backend.impl.window);
         screen_profile.startWatching();
+        gpu.report();
     }
     applyDesktop(win, desk);
     // This version's news for the start screen: the cache at once, a
@@ -2441,7 +2444,7 @@ fn displayWindow() void {
     const ws = win.rect_pixels;
     const ns = dvui.windowNaturalScale();
     const w: f32 = 480;
-    const h: f32 = 430;
+    const h: f32 = 456;
     var r: dvui.Rect = .{ .x = (ws.w / ns - w) / 2, .y = (ws.h / ns - h) / 2, .w = w, .h = h };
     // Opaque: the gauge is judged against nothing showing through.
     var fw = dvui.floatingWindow(@src(), .{ .rect = &r, .resize = .none }, overlayOptions(14).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
@@ -2454,6 +2457,10 @@ fn displayWindow() void {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 4, .h = 8 } });
         tl.addText("For a screen that shows Graven too bright or washed out. The screen's colour profile converts every colour first; Midtones above 1 then darken greys and deepen colour, and Brightest lowers white. Kept for this machine; exports are not affected.", .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.75) } });
         tl.deinit();
+    }
+    {
+        var buf: [96]u8 = undefined;
+        dvui.label(@src(), "Drawn through {s}", .{gpu.describe(&buf)}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.75) }, .padding = .{ .h = 6 } });
     }
     var close = false;
     for (dvui.events()) |*e| {
@@ -3677,6 +3684,17 @@ fn frame() !dvui.App.Result {
         env_sheet_opened = true;
         addBuiltinSheet(which);
     };
+    // GRAVEN_VIEW3D=1: the document's first plan opened in a manufacturing
+    // view, shown in 3D (with GRAVEN_SAMPLE=hp15c, for instance).
+    if (!env_view3d_done and env_sheet_frames >= 5) {
+        if (platform.env("GRAVEN_VIEW3D") == null) env_view3d_done = true;
+        if (!env_view3d_done and state.model.plans.items.len > 0) {
+            env_view3d_done = true;
+            showManufactureView(state.model.plans.items[0].id);
+            cams[vl.active].on = true;
+            cams[vl.active].set = false;
+        }
+    }
     // GRAVEN_PALETTE=file: that palette imported as a colour sheet, once.
     if (!env_palette_done and env_sheet_frames >= 5) {
         env_palette_done = true;
@@ -13579,6 +13597,7 @@ const Cam3d = struct {
     target: [3]f64 = .{ 0, 0, 0 },
 };
 var cams: [docviews.max_views]Cam3d = @splat(.{});
+var env_view3d_done = false;
 
 var mesh_arena: ?std.heap.ArenaAllocator = null;
 var mesh: occt3d.Mesh = .{};
@@ -13748,13 +13767,105 @@ fn camAxes(c: Cam3d) [3][3]f64 {
     return .{ .{ cy, sy, 0 }, .{ -sy * cp, cy * cp, sp }, .{ -sy * sp, cy * sp, -cp } };
 }
 
+/// The mesh's bounds (mm), for its depth range on the GPU.
+var gpu_mesh_box: [2][3]f64 = .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
+
+/// The mesh uploaded to the GPU (again when it or the display correction
+/// changed): three vertices a triangle, each with its face's normal and
+/// its corrected colour. Its bounds; null where the GPU does not draw 3D.
+fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
+    if (!gpu.meshesOnGpu()) return null;
+    var h = std.hash.Wyhash.init(mesh_gen);
+    h.update(std.mem.asBytes(&display.get()));
+    if (display.profileInUse()) |p| h.update(p.name);
+    h.update(std.mem.asBytes(&ms.pos.ptr));
+    h.update(std.mem.asBytes(&ms.tris.len));
+    const key = h.final();
+    const ar = dvui.currentWindow().arena();
+    if (!gpu.meshUploaded(key)) {
+        const verts = ar.alloc(gpu.MeshVertex, 3 * ms.tris.len) catch return null;
+        var lo: [3]f64 = @splat(std.math.inf(f64));
+        var hi: [3]f64 = @splat(-std.math.inf(f64));
+        for (ms.tris, 0..) |t, k| {
+            const p0 = v64(ms.pos[t[0]]);
+            const n = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
+            const col = ms.colour[k].color;
+            const fixed = display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b });
+            for (t, 0..) |vi, j| {
+                const p = ms.pos[vi];
+                for (0..3) |a| {
+                    lo[a] = @min(lo[a], p[a]);
+                    hi[a] = @max(hi[a], p[a]);
+                }
+                verts[3 * k + j] = .{ .pos = p, .normal = .{ @floatCast(n[0]), @floatCast(n[1]), @floatCast(n[2]) }, .colour = .{ fixed.r, fixed.g, fixed.b, 255 } };
+            }
+        }
+        // Feature edges, each in a colour that stands off its part's: a
+        // dark part's edges lighter, a light part's darker.
+        // Where two parts' colours meet flush (an inlay's outline in the
+        // top it sits in), the colours already show the edge: no line.
+        const vcol = ar.alloc([4]u8, ms.pos.len) catch return null;
+        const Spot = struct { colour: [4]u8, mixed: bool };
+        var spots: std.AutoHashMapUnmanaged([3]i32, Spot) = .empty;
+        for (ms.tris, 0..) |t, k| for (t) |vi| {
+            const col = verts[3 * k].colour;
+            vcol[vi] = col;
+            const g = spots.getOrPut(ar, spotKey(ms.pos[vi])) catch return null;
+            if (!g.found_existing) {
+                g.value_ptr.* = .{ .colour = col, .mixed = false };
+            } else if (!std.mem.eql(u8, &g.value_ptr.colour, &col)) g.value_ptr.mixed = true;
+        };
+        var kept: usize = 0;
+        const everts = ar.alloc(gpu.EdgeVertex, 6 * ms.edges.len) catch return null;
+        const corners = [6][2]f32{ .{ 0, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ 0, -1 }, .{ 1, 1 }, .{ 0, 1 } };
+        for (ms.edges) |e| {
+            const m0 = if (spots.get(spotKey(ms.pos[e[0]]))) |sp| sp.mixed else false;
+            const m1 = if (spots.get(spotKey(ms.pos[e[1]]))) |sp| sp.mixed else false;
+            if (m0 and m1) continue;
+            const k = kept;
+            kept += 1;
+            const fc = vcol[e[0]];
+            const lum = (0.3 * @as(f32, @floatFromInt(fc[0])) + 0.59 * @as(f32, @floatFromInt(fc[1])) + 0.11 * @as(f32, @floatFromInt(fc[2]))) / 255;
+            var ec: [4]u8 = .{ 0, 0, 0, 255 };
+            for (0..3) |ch| {
+                const x: f32 = @floatFromInt(fc[ch]);
+                ec[ch] = @intFromFloat(if (lum < 0.35) x + (255 - x) * 0.3 else x * 0.45);
+            }
+            for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[e[0]], .p1 = ms.pos[e[1]], .corner = cn, .colour = ec };
+        }
+        if (!gpu.uploadMesh(key, verts, everts[0 .. 6 * kept])) return null;
+        gpu_mesh_box = if (ms.tris.len > 0) .{ lo, hi } else .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
+    }
+    return gpu_mesh_box;
+}
+
+/// A position to a ten-thousandth of a millimetre, to find where parts meet.
+fn spotKey(p: [3]f32) [3]i32 {
+    return .{ @intFromFloat(@round(p[0] * 1e4)), @intFromFloat(@round(p[1] * 1e4)), @intFromFloat(@round(p[2] * 1e4)) };
+}
+
+/// How far from `from` box `b` reaches (mm).
+fn boxReach(b: [2][3]f64, from: [3]f64) f64 {
+    var r: f64 = 0;
+    for (0..3) |a| {
+        const d = @max(@abs(b[0][a] - from[a]), @abs(b[1][a] - from[a]));
+        r += d * d;
+    }
+    return @sqrt(r) + 1;
+}
+
 /// The mesh drawn as camera `c` sees it, within `area`: triangles facing
 /// it, in an order exact for prisms seen from above (see below), each
 /// shaded by how it faces a light over the viewer's left shoulder.
-fn drawMesh(area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) void {
+fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) void {
     const ar = dvui.currentWindow().arena();
     const ax = camAxes(c);
     const light = vunit(.{ -ax[2][0] * 0.7 + ax[1][0] * 0.5 - ax[0][0] * 0.3, -ax[2][1] * 0.7 + ax[1][1] * 0.5 - ax[0][1] * 0.3, -ax[2][2] * 0.7 + ax[1][2] * 0.5 - ax[0][2] * 0.3 });
+    // On SDL GPU: drawn there, with a depth buffer (apps/gui/gpu.zig).
+    if (gpuMesh(ms)) |reach_from| {
+        const reach = boxReach(reach_from, c.target);
+        if (gpu.drawMesh(view, area, .{ .axes = ax, .target = c.target, .ppm = c.ppm, .reach = reach, .light = light, .edge_half_px = 0.4 * dvui.windowNaturalScale() })) return;
+    }
     const cx = area.x + area.w / 2;
     const cy = area.y + area.h / 2;
     // The parts are prisms (flat tops, upright walls) seen from above, so
@@ -13948,7 +14059,7 @@ fn manufactureView(v: u8) void {
         const got = planMesh(plan);
         if (got) |ms| {
             if (!cam.set) fitCam(cam, area, ms);
-            drawMesh(area, cam.*, ms);
+            drawMesh(v, area, cam.*, ms);
         }
         var cap3 = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
         var cb3: [200]u8 = undefined;

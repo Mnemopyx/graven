@@ -1,0 +1,22 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct main0_out
+{
+    float4 o_colour [[color(0)]];
+};
+
+struct main0_in
+{
+    float4 v_colour [[user(locn0)]];
+};
+
+fragment main0_out main0(main0_in in [[stage_in]])
+{
+    main0_out out = {};
+    out.o_colour = float4(in.v_colour.xyz * in.v_colour.w, in.v_colour.w);
+    return out;
+}
+
