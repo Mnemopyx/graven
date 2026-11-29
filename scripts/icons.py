@@ -554,6 +554,8 @@ ICONS = {
     "add-rows": container(2.5, 2, 19, 16) + rect(4.5, 4, 15, 3.4, "subject", 0.6) + rect(4.5, 8.3, 15, 3.4, "subject", 0.6) + rect(4.5, 12.6, 15, 3.4, "subject", 0.6) + drag_corners(4.5, 4, 19.5, 16),
     "add-columns": container(2.5, 2, 19, 16) + rect(4.5, 4, 3.4, 12, "subject", 0.6) + rect(10.3, 4, 3.4, 12, "subject", 0.6) + rect(16.1, 4, 3.4, 12, "subject", 0.6) + drag_corners(4.5, 4, 19.5, 16),
     "add-track": rect(2.5, 7.5, 19, 4.5, "subject", 0.8) + hot(2.5, 9.75) + hot(21.5, 9.75),
+    # A single column: the same track stood up, drawn from its foot.
+    "add-column-track": rect(9.75, 2.5, 4.5, 19, "subject", 0.8) + hot(12, 21.5) + hot(12, 2.5),
     "fit-to-tiles": container(2.5, 3, 19, 5.5) + rect(2.5, 3, 9, 5.5, "subject", 0.6) + container(2.5, 10.5, 19, 5.5) + rect(2.5, 10.5, 13, 5.5, "subject", 0.6) + arrow(21, 5.75, 13, 5.75) + arrow(21, 13.25, 17, 13.25),
     # Guides.
     "construction-line": dashes([(1.5, 16.5), (22.5, 3.5)], 2.4, 1.8) + hot(7, 13.1) + hot(17, 6.9),
@@ -1002,7 +1004,7 @@ def ribbon(json_path, out_path):
 
     meta = json.load(open(json_path))
     atlas = np.array(Image.open(os.path.join(os.path.dirname(json_path), "graven.png")).convert("RGBA"))
-    keys = {"add-panel": "P", "add-rows": "R", "add-columns": "\u21e7R", "add-track": "T", "fit-to-tiles": "F", "construction-line": "G", "layers": "L",
+    keys = {"add-panel": "P", "add-rows": "R", "add-columns": "\u21e7R", "add-track": "T", "add-column-track": "\u21e7T", "fit-to-tiles": "F", "construction-line": "G", "layers": "L",
             "zoom-to-context": "0", "select-boundaries": "B", "select-area": "A", "new-sketch": "N", "add-shape": "S", "constrain": "K"}
     font = ImageFont.truetype(os.path.join(HERE, "..", "apps", "gui", "uifont", "DejaVuSans-Bold.ttf"), 20)
     label = ImageFont.truetype(os.path.join(HERE, "..", "apps", "gui", "uifont", "DejaVuSans.ttf"), 22)

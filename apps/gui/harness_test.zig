@@ -3054,3 +3054,29 @@ test "a new text layout's flow starts from the template chosen in the Add tracks
     try r.frames(2);
     try std.testing.expect(m.flows.items[m.flows.items.len - 1].template == saved.id);
 }
+
+test "Layout: single column: one upright column, its text stacked a character at a time down it" {
+    var r = try Run.start();
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    const m = api.model();
+    try r.press("tool.layout-single-column");
+    try r.frames(1);
+    try std.testing.expectEqualStrings("add_tracks", api.toolName());
+    // Dragged out either way: it stands up, a column.
+    try r.drag(api.screenOf(30, 80).?, api.screenOf(31, 20).?);
+    try r.frames(2);
+    try dvui.testing.writeText("ENTER");
+    try r.frames(3);
+    const regs = m.regionsIn(.{ .space = api.shownSpace() });
+    try std.testing.expectEqual(@as(usize, 1), regs.len);
+    try std.testing.expect(regs[0].kind == .track);
+    try std.testing.expect(regs[0].major() == .column);
+    // A character at a time, down the column, each upright.
+    const boxes = api.placedLabelBoxes();
+    try std.testing.expect(boxes.len >= 5);
+    for (boxes[1..], boxes[0 .. boxes.len - 1]) |b, a| try std.testing.expect(b.y1 < a.y1);
+    try saveAs(&r, scratch ++ "/single-column.graven");
+}

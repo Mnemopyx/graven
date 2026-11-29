@@ -503,6 +503,7 @@ pub const binds = [_]B{
     .{ .mode = "canvas", .chord = "r", .action = "tool.layout-column-of-rows" },
     .{ .mode = "canvas", .chord = "shift+r", .action = "tool.layout-row-of-columns" },
     .{ .mode = "canvas", .chord = "t", .action = "tool.layout-single-track" },
+    .{ .mode = "canvas", .chord = "shift+t", .action = "tool.layout-single-column" },
     .{ .mode = "canvas", .chord = "s", .action = "tool.add-shape" },
     .{ .mode = "canvas", .chord = "a", .action = "tool.select-area" },
     .{ .mode = "canvas", .chord = "o", .action = "tool.transform" },

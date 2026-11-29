@@ -424,6 +424,15 @@ pub const testing_api = struct {
         const p = shownParent() orelse return 0;
         return if (placedOf(p)) |pl| pl.rules.len else 0;
     }
+    /// The boxes of the labels placed in the parent shown (text in tracks
+    /// and on tiles), mm.
+    pub fn placedLabelBoxes() []const geom.Box {
+        const p = shownParent() orelse return &.{};
+        const pl = placedOf(p) orelse return &.{};
+        const out = dvui.currentWindow().arena().alloc(geom.Box, pl.labels.len) catch return &.{};
+        for (pl.labels, out) |l, *o| o.* = l.box;
+        return out;
+    }
     pub fn loadTextSample() !geom.Point {
         return loadText();
     }
@@ -798,12 +807,22 @@ var tracks_tool: struct {
     size_to: SizeTo = .{ .prototype = .none },
     major: layout.model.Major = .row,
     /// A region (rows or columns added as content needs them) or one
-    /// track laid out in advance, running the way it is drawn.
+    /// track laid out in advance: a single track (`major` .row: the
+    /// single-row case of a column of rows, running right) or a single
+    /// column (.column: the single-column case of a row of columns, its
+    /// content upright, down it; the owner, 2026-11-29).
     kind: layout.model.TileRegion.Kind = .region,
     /// The style template a new text layout's flow starts from (`.none`,
     /// or one since removed: the Default).
     template: layout.model.ObjectId = .none,
 } = .{};
+
+/// The tracks tool's name, as its button and heading give it.
+fn tracksToolName() []const u8 {
+    return if (tracks_tool.kind == .track)
+        (if (tracks_tool.major == .row) "Layout: single track" else "Layout: single column")
+    else if (tracks_tool.major == .row) "Layout: column of rows" else "Layout: row of columns";
+}
 
 /// What new tracks are sized to: a tile prototype's smallest tile, or a
 /// text style's line pitch. A null style is the default Label style, made
@@ -17180,7 +17199,7 @@ fn validTracksSizeTo() void {
 fn tracksToolOptions() !void {
     const saved_group = pushGroup("tool.add-tracks");
     defer popGroup(saved_group);
-    headingAs("tool.add-tracks", "{s}", .{if (tracks_tool.kind == .track) "Layout: single track" else if (tracks_tool.major == .row) "Layout: column of rows" else "Layout: row of columns"}, 9000);
+    headingAs("tool.add-tracks", "{s}", .{tracksToolName()}, 9000);
     const protos = state.model.prototypes.items;
     const styles = state.model.styles.items;
     validTracksSizeTo();
@@ -17212,8 +17231,10 @@ fn tracksToolOptions() !void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9002 });
         defer row.deinit();
         propName(if (tracks_tool.kind == .track) "Runs" else "Tracks");
-        if (tracks_tool.kind == .track) {
-            dvui.labelNoFmt(@src(), "the way it is drawn: right or down", .{}, .{ .expand = .horizontal });
+        if (tracks_tool.kind == .track and tracks_tool.major == .row) {
+            dvui.labelNoFmt(@src(), "right, the way it reads", .{}, .{ .expand = .horizontal });
+        } else if (tracks_tool.kind == .track) {
+            dvui.labelNoFmt(@src(), "down, a column: content upright, filling down it", .{}, .{ .expand = .horizontal });
         } else {
             const names = [_][]const u8{ "Rows (column of rows)", "Columns (row of columns)" };
             var choice: usize = @backingInt(tracks_tool.major);
@@ -17334,11 +17355,9 @@ fn planTracks(from: geom.Point, at: geom.Point) ?TrackPlan {
         .space => |si| .{ .space = si },
         else => return null,
     };
-    // A track runs the way it is drawn; a region the way the tool says.
-    const major: layout.model.Major = if (tracks_tool.kind == .track)
-        (if (@abs(at.x - from.x) >= @abs(at.y - from.y)) .row else .column)
-    else
-        tracks_tool.major;
+    // A single track runs right, a single column stands up; a region runs
+    // the way the tool says.
+    const major: layout.model.Major = tracks_tool.major;
     // The unit (mm per u), and in it: the thickness of one track, the
     // shortest length and the step along.
     var pitch: f64 = undefined;
@@ -17393,7 +17412,7 @@ fn drawTrackPlan(area: dvui.Rect.Physical, plan: TrackPlan) void {
         dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, a_pt), state.view.toPx(area, b_pt) } }, .{ .thickness = px, .color = .{ .color = colour.opacity(0.6) } });
     }
     var buf: [64]u8 = undefined;
-    const word = if (tracks_tool.kind == .track) (if (plan.major == .row) "track, right" else "track, down") else if (plan.major == .row) "row" else "column";
+    const word = if (tracks_tool.kind == .track) (if (plan.major == .row) "track, right" else "column, down") else if (plan.major == .row) "row" else "column";
     const plural = if (n == 1) "" else "s";
     // Text tracks in mm: a unit of one line pitch means little to anyone.
     const text = if (tracks_tool.size_to == .style)
@@ -17651,14 +17670,16 @@ fn toolBar() void {
             .{ layout.model.Major.row, "tool.layout-column-of-rows", dvui.entypo.menu, layout.model.TileRegion.Kind.region },
             .{ layout.model.Major.column, "tool.layout-row-of-columns", dvui.entypo.bar_graph, layout.model.TileRegion.Kind.region },
             .{ layout.model.Major.row, "tool.layout-single-track", dvui.entypo.flow_line, layout.model.TileRegion.Kind.track },
+            .{ layout.model.Major.column, "tool.layout-single-column", dvui.entypo.flow_line, layout.model.TileRegion.Kind.track },
         }, 0..) |mode, mi| {
-            const mode_on = state.tool == .add_tracks and tracks_tool.kind == mode[3] and (mode[3] == .track or tracks_tool.major == mode[0]);
+            const mode_on = state.tool == .add_tracks and tracks_tool.kind == mode[3] and tracks_tool.major == mode[0];
             var twd: dvui.WidgetData = undefined;
             if (mi == 0) ribbon_next_drop = .tracks;
             const own: ?[]const u8 = switch (mi) {
                 0 => icons.graven(.add_rows),
                 1 => icons.graven(.add_columns),
-                else => icons.graven(.add_track),
+                2 => icons.graven(.add_track),
+                else => icons.graven(.add_column_track),
             };
             keyIcon(@src(), mode[1], own orelse mode[2], 0, .{
                 .tag = uniqueTag(mode[1]),
@@ -18817,7 +18838,7 @@ const Drop = enum {
     /// The tool action whose key, held, opens it.
     fn heldBy(a: keymap.ActionId) ?Drop {
         if (a == kact("tool.add-shape")) return .shape;
-        if (a == kact("tool.layout-column-of-rows") or a == kact("tool.layout-row-of-columns") or a == kact("tool.layout-single-track")) return .tracks;
+        if (a == kact("tool.layout-column-of-rows") or a == kact("tool.layout-row-of-columns") or a == kact("tool.layout-single-track") or a == kact("tool.layout-single-column")) return .tracks;
         if (a == kact("ribbon.layers")) return .layers;
         if (a == kact("ribbon.styles")) return .styles;
         if (a == kact("tool.add-array")) return .array;
@@ -19107,14 +19128,15 @@ fn arrayMenu() void {
     keyButton(@src(), "apply", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
 }
 
-const track_names = [_][]const u8{ "Layout: column of rows", "Layout: row of columns", "Layout: single track" };
+const track_names = [_][]const u8{ "Layout: column of rows", "Layout: row of columns", "Layout: single track", "Layout: single column" };
 
 fn tracksMenu() void {
     for (track_names, 0..) |n, i| {
         const on = state.tool == .add_tracks and switch (i) {
             0 => tracks_tool.kind == .region and tracks_tool.major == .row,
             1 => tracks_tool.kind == .region and tracks_tool.major == .column,
-            else => tracks_tool.kind == .track,
+            2 => tracks_tool.kind == .track and tracks_tool.major == .row,
+            else => tracks_tool.kind == .track and tracks_tool.major == .column,
         };
         dropItem("ribbon.tracks", n, @intCast(i), on, i);
     }
@@ -19854,6 +19876,11 @@ const button_handlers = [_]ButtonHandler{
             tracksMode(.row, .track);
         }
     }.f),
+    handler("tool.layout-single-column", struct {
+        fn f(_: i32) void {
+            tracksMode(.column, .track);
+        }
+    }.f),
     handler("tool.fit-to-tiles", struct {
         fn f(_: i32) void {
             const r = switch (state.context) {
@@ -20535,6 +20562,7 @@ const button_handlers = [_]ButtonHandler{
                 0 => tracksMode(.row, .region),
                 1 => tracksMode(.column, .region),
                 2 => tracksMode(.row, .track),
+                3 => tracksMode(.column, .track),
                 else => {},
             }
         }
@@ -21672,7 +21700,7 @@ fn paletteInsert(tile: bool, arg: i32) void {
 /// The Add rows, Add columns or Add track tool, on or off.
 fn tracksMode(major: layout.model.Major, kind: layout.model.TileRegion.Kind) void {
     state.drag = null;
-    const on = state.tool == .add_tracks and tracks_tool.kind == kind and (kind == .track or tracks_tool.major == major);
+    const on = state.tool == .add_tracks and tracks_tool.kind == kind and tracks_tool.major == major;
     if (on) {
         state.tool = .select;
     } else {
@@ -22140,7 +22168,7 @@ fn properties() !void {
             if (numberProp(asElement("track.origin.across"), region.origin.x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "track at", r.parent, r.region }), .moveRegion, .{ r.parent, r.region, geom.Point{ .x = v, .y = region.origin.y } }) catch {};
             if (numberProp(asElement("track.origin.up"), region.origin.y, -100000, 100000, 21)) |v| actM(mergeKey(.{ "track at", r.parent, r.region }), .moveRegion, .{ r.parent, r.region, geom.Point{ .x = region.origin.x, .y = v } }) catch {};
             const is_track = region.kind == .track;
-            propText(asElement("track.kind"), "{s}", .{if (is_track) "single track, laid out in advance" else if (region.major() == .row) "column of rows, added as content needs them" else "row of columns, added as content needs them"}, 130);
+            propText(asElement("track.kind"), "{s}", .{if (is_track and region.major() == .column) "single column, laid out in advance" else if (is_track) "single track, laid out in advance" else if (region.major() == .row) "column of rows, added as content needs them" else "row of columns, added as content needs them"}, 130);
             // Which way its baselines run and how content stands on them:
             // rows and columns are two settings of these.
             if (numberProp(asElement("track.direction"), region.direction, -360, 360, 131)) |v| setOrientationOf(r.parent, r.region, v, region.rotation);
@@ -24828,7 +24856,7 @@ fn statusContent() void {
             .scale => "Transform, scale: drag out or in along its axes (Shift: both alike) · M: rotate, skew · Esc ends",
         },
         .construction => if (guide_pending) "Construction line: click its second point (Shift: 15° steps) · Esc cancels" else "Construction line: drag from a point to another, or click both (Shift: 15° steps) · Esc ends",
-        .add_tracks => if (tracks_tool.kind == .track) "Layout: single track: drag it out, right or down; content runs the way it is drawn · Esc cancels" else if (tracks_tool.major == .row) "Layout: column of rows: drag it out; content flows through its rows in order · Esc cancels" else "Layout: row of columns: drag it out; content flows through its columns in order · Esc cancels",
+        .add_tracks => if (tracks_tool.kind == .track and tracks_tool.major == .row) "Layout: single track: drag it out; content runs right along it · Esc cancels" else if (tracks_tool.kind == .track) "Layout: single column: drag it out; content fills down it, upright · Esc cancels" else if (tracks_tool.major == .row) "Layout: column of rows: drag it out; content flows through its rows in order · Esc cancels" else "Layout: row of columns: drag it out; content flows through its columns in order · Esc cancels",
         .join => "Join: click the track the flow goes on into · Esc cancels",
         .add_array => (if (array_tool.polar)
             std.fmt.allocPrint(dvui.currentWindow().arena(), "Add polar array: drag from its centre out to its edge; {d} around, {d} rings · Esc cancels", .{ array_tool.around, array_tool.rings })

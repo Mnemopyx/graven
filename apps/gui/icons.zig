@@ -68,6 +68,7 @@ pub const GIcon = enum {
     add_rows,
     add_columns,
     add_track,
+    add_column_track,
     fit_to_tiles,
     construction_line,
     layers,
