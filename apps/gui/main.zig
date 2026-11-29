@@ -5483,6 +5483,7 @@ const Prefs = struct {
     grid: bg_grid.Mode,
     snap_grid: bool,
     snap_objects: bool,
+    sk_auto: SkAuto,
     boundary_mode: bool,
     canvas_theme: canvas_theme.Theme,
     scroll: ScrollMode,
@@ -5510,7 +5511,7 @@ var saved_prefs: ?Prefs = null;
 fn currentPrefs() Prefs {
     var name: [40]u8 = @splat(0);
     @memcpy(name[0..layout_name.len], layout_name);
-    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
+    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
 }
 
 /// Reads the config files and applies what they set; what they leave out
@@ -5543,6 +5544,18 @@ fn loadPrefs() void {
     };
     if (ps.get("view.snap_objects")) |v| if (v == .boolean) {
         snap_objects = v.boolean;
+    };
+    if (ps.get("sketch.auto_coincide")) |v| if (v == .boolean) {
+        sk_auto.coincide = v.boolean;
+    };
+    if (ps.get("sketch.auto_on_curve")) |v| if (v == .boolean) {
+        sk_auto.on_curve = v.boolean;
+    };
+    if (ps.get("sketch.auto_level")) |v| if (v == .boolean) {
+        sk_auto.level = v.boolean;
+    };
+    if (ps.get("sketch.auto_level_percent")) |v| if (tomlFloat(v)) |f| {
+        sk_auto.level_pct = std.math.clamp(f, 0, 50);
     };
     if (ps.get("ribbon.size")) |v| if (v == .string) if (std.meta.stringToEnum(RibbonSize, v.string)) |z| {
         ribbon_size = z;
@@ -5692,6 +5705,10 @@ fn savePrefsIfChanged() void {
     ps.put("view.grid", .{ .string = @tagName(now.grid) }, .shared);
     ps.put("view.snap_grid", .{ .boolean = now.snap_grid }, .shared);
     ps.put("view.snap_objects", .{ .boolean = now.snap_objects }, .shared);
+    ps.put("sketch.auto_coincide", .{ .boolean = now.sk_auto.coincide }, .shared);
+    ps.put("sketch.auto_on_curve", .{ .boolean = now.sk_auto.on_curve }, .shared);
+    ps.put("sketch.auto_level", .{ .boolean = now.sk_auto.level }, .shared);
+    ps.put("sketch.auto_level_percent", .{ .float = now.sk_auto.level_pct }, .shared);
     ps.put("view.boundary_mode", .{ .boolean = now.boundary_mode }, .shared);
     ps.put("view.canvas_theme", .{ .string = @tagName(now.canvas_theme) }, .shared);
     ps.put("view.scrolling", .{ .string = @tagName(now.scroll) }, .local);
@@ -35217,9 +35234,119 @@ fn skTarget() ?SkHit {
 /// Where a click lands: on the locked point of interest, else at the
 /// pointer.
 fn skClickPoint() ?geom.Point {
+    sk_auto_on = null;
+    sk_auto_level = null;
     if (sk_lock) |l| return l.at;
     const p = sk_pointer orelse return null;
-    return skTypedTarget(skSnap(p));
+    return skAutoPoint(skTypedTarget(skSnap(p)));
+}
+
+// Auto constraints (the owner, 2026-11-29: joined and closed paths made
+// easier) ------------------------------------------------------------------
+
+/// The auto-constraint modes: a click landing exactly on another
+/// element's point is held there (coincident); one placed on a curve is
+/// held on it (point on); a line drawn within `level_pct` (its slope, in
+/// percent) of horizontal or vertical is made so and held so. Not for
+/// composite or macro objects for now, neither made nor landed on. Alt
+/// held: none.
+const SkAuto = struct { coincide: bool = true, on_curve: bool = true, level: bool = true, level_pct: f32 = 5 };
+var sk_auto: SkAuto = .{};
+/// What the last `skClickPoint` put the click on, and the level it made
+/// the line (0: horizontal, 90: vertical): given to the click.
+var sk_auto_on: ?SkPick = null;
+var sk_auto_level: ?f64 = null;
+
+/// Whether drawing tool `t` takes auto constraints: not the tools that
+/// make composite or macro objects.
+fn skAutoTool(t: SkTool) bool {
+    return switch (t) {
+        .none, .polygon, .polar_grid, .rect_array, .dial, .tessellate => false,
+        else => true,
+    };
+}
+
+/// Whether geometry `g` may be auto-constrained to: not a member of a
+/// composite or macro object (library objects, such as circles and arcs,
+/// are basic shapes and may).
+fn skAutoTarget(s: *const skl.Sketch, g: skl.GeomId) bool {
+    if (g < 3) return true;
+    const o = skl.composite.objectOf(s, g) orelse return true;
+    const grp = s.groups.get(o) catch return false;
+    return grp.kind == .library or grp.kind == .plain;
+}
+
+/// Click point `q` (snapped) as the auto-constraint modes take it.
+fn skAutoPoint(q0: geom.Point) geom.Point {
+    var q = q0;
+    if (!skAutoTool(sk_tool) or altHeld()) return q;
+    const it = skItem() orelse return q;
+    const s = it.sketch;
+    const typed = sk_step_of.tool == sk_tool and sk_step_of.n == sk_nclicks;
+    // On a point already there: held to it.
+    if (sk_auto.coincide) {
+        const eps = 1e-6;
+        for (sk_hits[0..sk_nhits]) |h| switch (h.pick) {
+            .point => |r| if (skDist(h.at, q) < eps and skAutoTarget(s, r.geom)) {
+                sk_auto_on = h.pick;
+                return q;
+            },
+            .crossing => |x| if (skDist(x.at, q) < eps and skAutoTarget(s, x.a) and skAutoTarget(s, x.b)) {
+                sk_auto_on = h.pick;
+                return q;
+            },
+            else => {},
+        };
+    }
+    // A line's second end near level: made level.
+    var level_from: ?geom.Point = null;
+    if (sk_auto.level and sk_nclicks > 0 and (sk_tool == .segment or sk_tool == .polyline) and
+        !(typed and (sk_step_typed[2] != null or sk_step_typed[3] != null)))
+    {
+        const b = sk_clicks[sk_nclicks - 1];
+        const dx = q.x - b.x;
+        const dy = q.y - b.y;
+        const k = sk_auto.level_pct / 100.0;
+        if (@abs(dx) > 1e-9 and @abs(dy) <= k * @abs(dx)) {
+            q.y = b.y;
+            sk_auto_level = 0;
+            level_from = b;
+        } else if (@abs(dy) > 1e-9 and @abs(dx) <= k * @abs(dy)) {
+            q.x = b.x;
+            sk_auto_level = 90;
+            level_from = b;
+        }
+    }
+    // Near a curve: placed on it (where a level line meets it, when the
+    // line was made level), and held on it.
+    if (sk_auto.on_curve) {
+        const reach = 6 * dvui.windowNaturalScale() / state.view.ppm;
+        for (sk_hits[0..sk_nhits]) |h| switch (h.pick) {
+            .curve => |cv| {
+                if (cv < 3 or !skAutoTarget(s, cv)) continue;
+                const g = s.geometry.items[cv];
+                if (g.removed) continue;
+                var on = skNearestOn(s, g, cv, q) orelse continue;
+                if (level_from) |b| {
+                    // Alternate between the curve and the level line
+                    // until they meet (they cross there).
+                    var t = q;
+                    for (0..40) |_| {
+                        const n = skNearestOn(s, g, cv, t) orelse break;
+                        t = if (sk_auto_level.? == 0) .{ .x = n.x, .y = b.y } else .{ .x = b.x, .y = n.y };
+                    }
+                    on = skNearestOn(s, g, cv, t) orelse continue;
+                    if (skDist(on, t) > 1e-7) continue;
+                    on = t;
+                }
+                if (skDist(on, q) > reach) continue;
+                sk_auto_on = .{ .curve = cv };
+                return on;
+            },
+            else => {},
+        };
+    }
+    return q;
 }
 
 /// Sketch point `p` (in the sketch's frame) snapped, through the shared
@@ -38552,6 +38679,13 @@ fn skGivenNow(locked: bool) SkClickGiven {
     if (locked) if (sk_lock) |l| {
         g.on = l.pick;
     };
+    // What the auto-constraint modes found (`skAutoPoint`).
+    if (locked and g.on == null) {
+        g.on = sk_auto_on;
+        if (sk_auto_level) |deg| if (g.typed[3] == null) {
+            g.typed[3] = deg;
+        };
+    }
     return g;
 }
 
@@ -38577,9 +38711,23 @@ fn sketchModeProperties() void {
     if (skSelectedObject(it)) |obj| objectProperties(it, obj);
     sketchInkProperties();
     sketchFillProperties();
+    skAutoProperties();
     skConstraintList(it);
     sketchPhysicalWhen(it);
     sketchParameters(it);
+}
+
+/// The auto-constraint modes (`SkAuto`), for every sketch.
+fn skAutoProperties() void {
+    const saved_group = pushGroup("auto-constraints");
+    defer popGroup(saved_group);
+    heading("{s}", .{"Auto constraints"}, 8301);
+    _ = tcheckbox(@src(), &sk_auto.coincide, "Join points that land on points", .{ .id_extra = 8302 });
+    _ = tcheckbox(@src(), &sk_auto.on_curve, "Hold points placed on curves", .{ .id_extra = 8303 });
+    _ = tcheckbox(@src(), &sk_auto.level, "Level lines near horizontal or vertical", .{ .id_extra = 8304 });
+    if (sk_auto.level) if (numberProp("Within slope, %", sk_auto.level_pct, 0, 50, 8305)) |v| {
+        sk_auto.level_pct = @floatCast(v);
+    };
 }
 
 /// A primitive a constraint names, picked in Properties to show it on the
