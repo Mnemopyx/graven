@@ -127,6 +127,9 @@ pub const Group = struct {
     /// those (before the transform); a constraint from a member to
     /// anything outside sees the member transformed.
     xf: geom.Transform = .{},
+    /// A move after the transform, kept so that the pivot can follow its
+    /// members (`Groups.reanchor`) with the drawing unchanged.
+    shift: geom.Point = .{ .x = 0, .y = 0 },
     /// Its own members (not those of its child groups). Rebuilt from the
     /// primitives, never saved.
     geometry: std.ArrayList(GeomId) = .empty,
@@ -140,7 +143,7 @@ pub const Group = struct {
 
     /// Its own transform's matrix (its parents' left out).
     pub fn own(g: *const Group) geom.Affine {
-        return g.xf.about(.{ .x = g.frame.x, .y = g.frame.y });
+        return g.xf.about(.{ .x = g.frame.x, .y = g.frame.y }).then(geom.Affine.translate(g.shift.x, g.shift.y));
     }
 
     /// A construction property's value, if it has it.
@@ -175,7 +178,7 @@ pub const Groups = struct {
     /// Each group's `mat` made again from the transforms.
     pub fn updateMatrices(gs: *Groups) void {
         gs.transformed = false;
-        for (gs.list.items) |g| if (!g.removed and !g.xf.isIdentity()) {
+        for (gs.list.items) |g| if (!g.removed and (!g.xf.isIdentity() or g.shift.x != 0 or g.shift.y != 0)) {
             gs.transformed = true;
         };
         for (gs.list.items, 0..) |*g, i| g.mat = gs.chain(@intCast(i));
@@ -211,6 +214,21 @@ pub const Groups = struct {
         gs.updateMatrices();
     }
 
+    /// Moves group `id`'s pivot to `pivot` (its members' coordinates),
+    /// its drawing unchanged: the difference the transform makes there
+    /// goes into its shift.
+    pub fn reanchor(gs: *Groups, id: GroupId, pivot: geom.Point) Error!void {
+        const g = try gs.get(id);
+        const m = g.xf.linear();
+        const d: geom.Point = .{ .x = pivot.x - g.frame.x, .y = pivot.y - g.frame.y };
+        const md = m.apply(d);
+        g.shift.x += md.x - d.x;
+        g.shift.y += md.y - d.y;
+        g.frame.x = pivot.x;
+        g.frame.y = pivot.y;
+        gs.updateMatrices();
+    }
+
     pub fn deinit(gs: *Groups, a: Allocator) void {
         for (gs.list.items) |*g| freeGroup(g, a);
         gs.list.deinit(a);
@@ -232,7 +250,7 @@ pub const Groups = struct {
         var c: Groups = .{ .transformed = gs.transformed };
         errdefer c.deinit(a);
         for (gs.list.items) |g| {
-            try c.list.append(a, .{ .parent = g.parent, .kind = g.kind, .sealed = g.sealed, .removed = g.removed, .frame = g.frame, .xf = g.xf, .mat = g.mat });
+            try c.list.append(a, .{ .parent = g.parent, .kind = g.kind, .sealed = g.sealed, .removed = g.removed, .frame = g.frame, .xf = g.xf, .shift = g.shift, .mat = g.mat });
             const at = &c.list.items[c.list.items.len - 1];
             for (g.props.items) |p| try at.props.append(a, .{ .name = try a.dupe(u8, p.name), .value = p.value });
             at.type_name = try a.dupe(u8, g.type_name);

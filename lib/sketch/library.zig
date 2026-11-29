@@ -189,7 +189,11 @@ pub fn setTransform(s: *Sketch, a: Allocator, gpa: Allocator, id: GroupId, xf: g
     if (!xf.valid()) return error.Conflict;
     const old_xf = g.xf;
     const old_frame = g.frame;
-    const pivot: ?Point = if (g.xf.isIdentity()) try pivotOf(s, a, id) else null;
+    const old_shift = g.shift;
+    // About the object's middle as it is now (its geometry may have moved
+    // since it was last transformed), its drawing kept.
+    s.groups.reanchor(id, try pivotOf(s, a, id)) catch return error.Conflict;
+    const pivot: ?Point = null;
     const before = try shapeOf(s, a, id);
     defer a.free(before);
     const vars = try a.dupe(f64, s.vars.items);
@@ -221,6 +225,7 @@ pub fn setTransform(s: *Sketch, a: Allocator, gpa: Allocator, id: GroupId, xf: g
         @memcpy(s.vars.items[0..vars.len], vars);
         const gg = try s.groups.get(id);
         gg.frame = old_frame;
+        gg.shift = old_shift;
         s.groups.setTransform(id, old_xf, null) catch {};
         return error.Conflict;
     }
@@ -247,11 +252,10 @@ fn shapeOf(s: *const Sketch, a: Allocator, id: GroupId) Error![]Point {
     return out;
 }
 
-/// What object `id` turns about, in its own coordinates: its frame's
-/// origin once it has a transform, else its box's centre.
+/// What object `id` turns about, in its own coordinates: its box's centre
+/// as it is now (`setTransform` moves the pivot there, the drawing kept).
 pub fn pivotOf(s: *const Sketch, a: Allocator, id: GroupId) Error!Point {
     const g = try s.groups.get(id);
-    if (!g.xf.isIdentity()) return .{ .x = g.frame.x, .y = g.frame.y };
     var segs: std.ArrayList(geom.Segment) = .empty;
     defer segs.deinit(a);
     var ids: std.ArrayList(GeomId) = .empty;
@@ -873,6 +877,16 @@ test "transforms over an object's geometry: its own constraints before, outside 
         // All on one side, touching.
         try testing.expect(@min(@abs(least), @abs(most)) < 1e-3);
         try testing.expect(least > -1e-3 or most < 1e-3);
+    }
+    {
+        // Turned again after its centre moved in its own coordinates (r
+        // applied, the line held tangent): about its centre as it is now,
+        // which stays where it is drawn.
+        const at = try s.point(.{ .geom = c, .role = .centre });
+        try setTransform(&s, gpa, gpa, oc, .{ .rotate = 1, .skew_x = std.math.degreesToRadians(30), .scale_y = 0.7 });
+        const now = try s.point(.{ .geom = c, .role = .centre });
+        try testing.expectApproxEqAbs(at.x, now.x, 1e-9);
+        try testing.expectApproxEqAbs(at.y, now.y, 1e-9);
     }
     // A rectangle turned 30°, a line's end held to its corner after the
     // turn; the rectangle stays 30 × 20 in its own coordinates.

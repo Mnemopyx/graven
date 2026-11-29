@@ -20882,6 +20882,11 @@ const button_handlers = [_]ButtonHandler{
             if (arg >= 3) polygon_sides = @intCast(arg);
         }
     }.f),
+    handler("sketch.transform", struct {
+        fn f(_: i32) void {
+            skToggleTransform();
+        }
+    }.f),
     handler("sketch.tool.*", struct {
         fn f(arg: i32) void {
             skChooseTool(@enumFromInt(@as(u8, @intCast(arg))));
@@ -24652,7 +24657,7 @@ fn statusContent() void {
     }) catch "";
     dvui.labelNoFmt(@src(), counts, .{}, field);
 
-    const hint = switch (state.tool) {
+    const hint = switch (if (sk_xf and sketch_edit != null) .transform else state.tool) {
         .select => state.status,
         .add_panel => "Add panel: drag out its outline · Esc cancels",
         .add_art => if (shape_kind == .polygon) "Add polygon: click each corner; click the first again, or Enter, to close · Esc cancels" else "Add shape: drag out its box · Esc cancels",
@@ -32662,6 +32667,7 @@ fn skChooseTool(t: SkTool) void {
     sk_tool = t;
     sk_ink_tool = .none;
     sk_nclicks = 0;
+    sk_xf = false;
     if (skGeoOf(t)) |g| sk_geo_last[@intFromEnum(g)] = t;
     // Selection first: closed paths chosen are tessellated at once.
     if (t == .tessellate) skTessellateSelection();
@@ -32731,6 +32737,21 @@ fn skSetConstruction(on: bool) void {
     if (!on) sk_geo_last[@intFromEnum(SkGeo.line)] = .segment;
 }
 var sk_tool: SkTool = .none;
+/// The Transform tool in the sketch editor (Q): a drag rotates, skews or
+/// scales the chosen object about its origin (M switches), as on the
+/// canvas; a click with nothing chosen chooses.
+var sk_xf = false;
+
+fn skToggleTransform() void {
+    xf_drag = null;
+    sk_xf = !sk_xf;
+    if (sk_xf) {
+        sk_tool = .none;
+        sk_ink_tool = .none;
+        sk_nclicks = 0;
+        if (xfTarget() == null) tell("Transform: choose an object first (a click on it). ");
+    }
+}
 /// New geometry is construction geometry.
 var sk_construction = false;
 /// The clicks of the drawing tool so far, in the sketch's frame.
@@ -33155,6 +33176,7 @@ fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
     shown_space = space;
     state.tool = .select;
     sk_tool = .none;
+    sk_xf = false;
     sk_nclicks = 0;
     sk_sel.clearRetainingCapacity();
     sk_clicked.clearRetainingCapacity();
@@ -33930,36 +33952,50 @@ fn skLineOf(s: *const skl.Sketch, g: skl.Geometry) ?struct { p: geom.Point, d: g
     }
 }
 
+/// The nearest point of geometry `g` as drawn (its curves flattened to a
+/// tenth of a pixel, then on the chord there).
+fn skNearestDrawn(s: *const skl.Sketch, g: skl.Geometry, q: geom.Point) ?geom.Point {
+    const a = dvui.currentWindow().arena();
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    s.appendSegments(a, g, &segs) catch return null;
+    if (segs.items.len == 0) return null;
+    var best: ?geom.Point = null;
+    var bd = std.math.inf(f64);
+    for (segs.items) |seg| {
+        var pts: std.ArrayList(geom.Point) = .empty;
+        pts.append(a, seg.start()) catch return null;
+        flatten(a, &pts, seg, 0.1 / state.view.ppm) catch return null;
+        for (pts.items[0 .. pts.items.len - 1], pts.items[1..]) |p0, p1| {
+            const vx = p1.x - p0.x;
+            const vy = p1.y - p0.y;
+            const l2 = vx * vx + vy * vy;
+            const t = if (l2 > 0) std.math.clamp(((q.x - p0.x) * vx + (q.y - p0.y) * vy) / l2, 0, 1) else 0;
+            const at: geom.Point = .{ .x = p0.x + t * vx, .y = p0.y + t * vy };
+            const d = skDist(at, q);
+            if (d < bd) {
+                bd = d;
+                best = at;
+            }
+        }
+    }
+    return best;
+}
+
 /// The nearest place on geometry `g` to `q`, if it has one there.
 fn skNearestOn(s: *const skl.Sketch, g: skl.Geometry, gi: skl.GeomId, q: geom.Point) ?geom.Point {
+    // Geometry under its object's transform: the nearest point of it as
+    // drawn (mapped), whatever its kind.
+    const mapped = s.groups.transformed and !std.meta.eql(s.groups.matrix(g.group), geom.Affine.identity);
+    switch (g.kind) {
+        .point, .affine, .tessellation => return null,
+        .polar_grid => {},
+        else => if (mapped) return skNearestDrawn(s, g, q),
+    }
     switch (g.kind) {
         .point, .affine, .tessellation => return null,
         // An ellipse: the nearest point of it drawn finely (a tenth of a
         // pixel), then on the chord there.
-        .ellipse => {
-            const a = dvui.currentWindow().arena();
-            var segs: std.ArrayList(geom.Segment) = .empty;
-            s.appendSegments(a, g, &segs) catch return null;
-            if (segs.items.len == 0) return null;
-            var pts: std.ArrayList(geom.Point) = .empty;
-            pts.append(a, segs.items[0].start()) catch return null;
-            for (segs.items) |seg| flatten(a, &pts, seg, 0.1 / state.view.ppm) catch return null;
-            var best: ?geom.Point = null;
-            var bd = std.math.inf(f64);
-            for (pts.items[0 .. pts.items.len - 1], pts.items[1..]) |p0, p1| {
-                const vx = p1.x - p0.x;
-                const vy = p1.y - p0.y;
-                const l2 = vx * vx + vy * vy;
-                const t = if (l2 > 0) std.math.clamp(((q.x - p0.x) * vx + (q.y - p0.y) * vy) / l2, 0, 1) else 0;
-                const at: geom.Point = .{ .x = p0.x + t * vx, .y = p0.y + t * vy };
-                const d = skDist(at, q);
-                if (d < bd) {
-                    bd = d;
-                    best = at;
-                }
-            }
-            return best;
-        },
+        .ellipse => return skNearestDrawn(s, g, q),
         // Its nearest ring or border (indexed curves of it).
         .polar_grid => {
             const n = (skl.pieces.nearestPart(s, dvui.currentWindow().arena(), gi, q) catch null) orelse return null;
@@ -35702,6 +35738,9 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                     sk_lock = null;
                 } else if (sk_nclicks > 0) {
                     sk_nclicks = 0;
+                } else if (sk_xf) {
+                    sk_xf = false;
+                    xf_drag = null;
                 } else if (sk_tool != .none) {
                     sk_tool = .none;
                 } else if (sk_ink_tool != .none) {
@@ -35724,7 +35763,14 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             kact("sketch.constraint.radius") => skConstrain(.radius, area),
             kact("sketch.constraint.angle") => skConstrain(.angle, area),
             kact("sketch.constraint.lock") => skConstrain(.fixed, area),
-            kact("sketch.tool.next") => skCycleTool(),
+            kact("sketch.tool.next") => if (sk_xf) {
+                xf_mode = switch (xf_mode) {
+                    .rotate => .skew,
+                    .skew => .scale,
+                    .scale => .rotate,
+                };
+            } else skCycleTool(),
+            kact("sketch.transform") => skToggleTransform(),
             kact("sketch.ink") => skInk(),
             kact("sketch.stroke-tool") => skToggleInkTool(.stroke),
             kact("sketch.fill-tool") => skToggleInkTool(.fill),
@@ -35774,7 +35820,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 const dy = me.p.y - sk_lock_px.y;
                 if (dx * dx + dy * dy > 60 * 60 * dvui.windowNaturalScale() * dvui.windowNaturalScale()) sk_lock = null;
             }
-            dvui.cursorSet(if (sk_tool != .none) .crosshair else .arrow);
+            dvui.cursorSet(if (sk_tool != .none or sk_xf) .crosshair else .arrow);
             if (moved) dvui.refresh(null, @src(), box.data().id);
         },
         .press => if (area.contains(me.p)) {
@@ -35792,6 +35838,10 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 sk_lock = null;
                 return;
             }
+            if (sk_xf and !sk_press_shift and !sk_press_ctrl) if (xfTarget()) |t| {
+                xf_drag = .{ .start = at_space, .xf = t.xf, .pivot = t.pivot, .local = t.local };
+                return;
+            };
             const target = skTarget();
             // The fill tool: a click fills (no drag of what is under it).
             if (sk_ink_tool == .fill and !sk_press_shift) {
@@ -35808,7 +35858,9 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
         },
         .motion => if (dvui.captured(box.data().id)) {
             e.handle(@src(), box.data());
-            if (sk_drag) |*d| {
+            if (xf_drag != null) {
+                xfDragTo(at_space, me.mod.shift());
+            } else if (sk_drag) |*d| {
                 const moved_px = skDist(d.start, q) * state.view.ppm;
                 if (d.moved or moved_px > 3) {
                     d.moved = true;
@@ -35842,7 +35894,10 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
         },
         .release => if (dvui.captured(box.data().id)) {
             e.handle(@src(), box.data());
-            if (sk_drag) |d| {
+            if (xf_drag != null) {
+                xf_drag = null;
+                refreshProblems();
+            } else if (sk_drag) |d| {
                 if (!d.moved) skClickSelect(.{ .point = d.p }, false);
                 sk_drag = null;
             } else if (sk_dim_drag) |d| {
