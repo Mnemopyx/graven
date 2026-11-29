@@ -1212,7 +1212,6 @@ const Parked = struct {
     polygon_panel: @TypeOf(polygon_panel),
     hover_target: @TypeOf(hover_target),
     sk_sel: @TypeOf(sk_sel),
-    sk_inside: @TypeOf(sk_inside),
     sk_clicked: @TypeOf(sk_clicked),
     sk_clicks: @TypeOf(sk_clicks),
     sk_nclicks: @TypeOf(sk_nclicks),
@@ -34176,7 +34175,6 @@ fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
     sk_nclicks = 0;
     sk_sel.clearRetainingCapacity();
     sk_clicked.clearRetainingCapacity();
-    sk_inside = null;
     sk_lock = null;
     sk_summary = false;
     sk_dim = null;
@@ -36163,9 +36161,6 @@ fn skPruneSelection() void {
         };
         if (g >= s.geometry.items.len or s.geometry.items[g].removed) _ = sk_clicked.orderedRemove(k);
     }
-    if (sk_inside) |in| if (in >= s.groups.list.items.len or s.groups.list.items[in].removed or !s.groups.list.items[in].sealed) {
-        sk_inside = null;
-    };
 }
 
 fn skIsStraight(s: *const skl.Sketch, g: skl.GeomId) bool {
@@ -36535,7 +36530,7 @@ fn skMemberValue(s: *const skl.Sketch, m: EqualSets.Member) ?f64 {
 fn skConstraintTucked(s: *const skl.Sketch, ci: skl.ConstraintId) bool {
     if (!skl.composite.sealedConstraint(s, ci)) return false;
     const o = s.groups.objectOf(s.constraints.items[ci].group);
-    if (sk_inside) |in| if (in == o) return false;
+    if (skInside(s)) |in| if (in == o) return false;
     if (sk_an) |an| {
         for (an.conflicting) |k| if (k == ci) return false;
         for (an.redundant) |k| if (k == ci) return false;
@@ -36938,6 +36933,12 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                     sk_tool = .none;
                 } else if (sk_ink_tool != .none) {
                     sk_ink_tool = .none;
+                } else if (skInside(it.sketch)) |in| {
+                    // Back out of the object worked in: it chosen whole
+                    // again, its own constraint marks tucked away.
+                    const piece: ?SkPick = if (sk_sel.items.len > 0) sk_sel.items[0] else null;
+                    sk_sel.clearRetainingCapacity();
+                    skSelectObject(it.sketch, in, false, piece);
                 } else sk_sel.clearRetainingCapacity();
             },
             kact("sketch.finish") => {
@@ -37148,12 +37149,39 @@ fn skTab(area: dvui.Rect.Physical, back: bool) void {
     sk_lock_px = skPx(area, it, sk_lock.?.at);
 }
 
-/// The composite object the sketch editor is working inside (entered by
-/// a second click on one already chosen): its pieces are picked one by
-/// one, to constrain them to what is outside it. Elsewhere a click on a
-/// piece of an object picks the object whole (sealing, the owner,
-/// 2026-11-26).
-var sk_inside: ?skl.GroupId = null;
+/// The object the sketch editor is working inside (entered by a second
+/// click on one already chosen): its pieces are picked one by one, to
+/// constrain them to what is outside it. Elsewhere a click on a piece of
+/// an object picks the object whole (sealing, the owner, 2026-11-26).
+/// Read from the selection, never kept (the owner, 2026-11-29: no state
+/// to fall out of step): what is selected of objects is all one object's,
+/// but not the whole of it (plain geometry selected beside it, to be
+/// constrained to it, leaves it so). Clearing the selection steps out.
+fn skInside(s: *const skl.Sketch) ?skl.GroupId {
+    if (sk_sel.items.len == 0) return null;
+    var obj: ?skl.GroupId = null;
+    for (sk_sel.items) |p| {
+        const o = switch (p) {
+            .curve => |c| skl.composite.objectOf(s, c),
+            .point => |r| skl.composite.objectOf(s, r.geom),
+            .piece => |f| skl.composite.objectOf(s, f.geom),
+            .constraint => |ci| if (ci < s.constraints.items.len) blk: {
+                const g = s.groups.objectOf(s.constraints.items[ci].group);
+                break :blk if (g == skl.group.none) null else g;
+            } else null,
+            .crossing => null,
+        } orelse continue;
+        if (obj) |x| if (x != o) return null;
+        obj = o;
+    }
+    const o = obj orelse return null;
+    // Chosen whole: not inside (every piece of it selected).
+    var picks: std.ArrayList(SkPick) = .empty;
+    defer picks.deinit(state.gpa);
+    skObjectPicks(s, o, &picks);
+    for (picks.items) |q| if (!skSelected(q)) return o;
+    return null;
+}
 
 /// The piece clicked to choose each object chosen whole: it stands for
 /// the object where one piece is wanted (a constraint to geometry outside
@@ -37200,7 +37228,7 @@ fn skPickObject(s: *const skl.Sketch, p: SkPick) ?skl.GroupId {
         .piece => return null,
     };
     const o = skl.composite.objectOf(s, g) orelse return null;
-    if (sk_inside) |in| if (in == o) return null;
+    if (skInside(s)) |in| if (in == o) return null;
     return o;
 }
 
@@ -37262,28 +37290,14 @@ fn skClickSelect(p: SkPick, toggle: bool) void {
     if (skItem()) |it| {
         const s = it.sketch;
         if (skPickObject(s, p)) |o| {
+            // Chosen whole already: in, the piece alone selected
+            // (`skInside` reads that).
             if (!toggle and skObjectChosen(s, o)) {
-                sk_inside = o;
                 sk_sel.clearRetainingCapacity();
                 sk_sel.append(state.gpa, p) catch {};
-            } else {
-                if (!toggle) sk_inside = null;
-                skSelectObject(s, o, toggle, p);
-            }
+            } else skSelectObject(s, o, toggle, p);
             return;
         }
-        // Outside the object worked in: out of it.
-        if (!toggle) if (sk_inside) |in| {
-            const g: ?skl.GeomId = switch (p) {
-                .curve => |c| c,
-                .point => |r| r.geom,
-                .constraint => null,
-                .crossing => null,
-                .piece => |f| f.geom,
-            };
-            const o = if (g) |x| skl.composite.objectOf(s, x) else null;
-            if (o == null or o.? != in) sk_inside = null;
-        };
     }
     for (sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
         if (toggle) _ = sk_sel.orderedRemove(i);
