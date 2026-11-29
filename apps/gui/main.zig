@@ -16107,6 +16107,22 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         if (e.evt == .key) {
             // Keys reach the canvas only while it has focus.
             const del = if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.object.delete") else false;
+            // Esc with an object chosen steps back out (the owner,
+            // 2026-11-29, as in the sketch editor): a panel's art to its
+            // panel, anything else to nothing chosen.
+            const esc = if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tool.cancel") else false;
+            if (esc and state.tool == .select and track_cursor == null and state.moving == null and !std.meta.eql(state.context, workspaceContext())) {
+                e.handle(@src(), box.data());
+                state.context = switch (state.context) {
+                    .art => |l| .{ .panel = l.panel },
+                    else => workspaceContext(),
+                };
+                selection.clearRetainingCapacity();
+                segment_picks.clearRetainingCapacity();
+                picked_constraint = null;
+                dvui.refresh(null, @src(), box.data().id);
+                continue;
+            }
             if (del and picked_constraint != null) {
                 act(.removeConstraint, .{picked_constraint.?}) catch {};
                 picked_constraint = null;
@@ -33720,7 +33736,10 @@ fn loadFlowTurned() !void {
 
 fn loadSketchSample() void {
     const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
-    enterSketchAt(index, shown_space, .{ .x = 0, .y = 0 });
+    // Placed on the canvas as New sketch places one (a view of it there),
+    // so it stays there, chosen again, once left.
+    const vi = act(.addSketchView, .{ shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
+    enterSketch(.{ .space = shown_space, .index = vi });
     const sk = &state.model.sketches.items[index].sketch;
     for (sk.constraints.items, 0..) |c, ci| {
         if (std.mem.eql(u8, c.expr, "w")) _ = skEdit(.{ .place = .{ .c = @intCast(ci), .place = .{ .offset = -12, .text = 3 } } });
