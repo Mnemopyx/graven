@@ -3748,6 +3748,18 @@ fn frame() !dvui.App.Result {
         sample_arcs = false;
         loadArcsSample();
     }
+    // GRAVEN_TRACK_TURN=degrees: every track of the sample turned so, once
+    // it has some (track rotation to look at).
+    if (!track_turn_done) if (platform.env("GRAVEN_TRACK_TURN")) |v| {
+        const deg = std.fmt.parseFloat(f64, v) catch 0;
+        for (0..state.model.parentCount()) |k| {
+            const pi = state.model.parentAt(k);
+            for (state.model.regionsIn(pi), 0..) |_, ri| {
+                track_turn_done = true;
+                act(.setRegionTransform, .{ pi, ri, geom.Transform{ .rotate = std.math.degreesToRadians(deg) } }) catch {};
+            }
+        }
+    };
     skPruneSelection();
     ghost_pane.fieldsFollowTheme();
     const frame_start: std.Io.Timestamp = .now(dvui.io, .awake);
@@ -9744,6 +9756,7 @@ var sample_dial = false;
 /// applied as 6 mm; the first chosen, so Properties shows its parameters.
 var sample_round_rect = false;
 var sample_sketch_transforms = false;
+var track_turn_done = false;
 /// GRAVEN_SAMPLE=arcs: arcs as library objects in a new sketch: one by its
 /// centre (its end then applied as 200°), one through three points, and a
 /// line with a tangent arc leaving its end; the first arc chosen, so
@@ -10453,6 +10466,14 @@ fn xfChoosePivot(at: geom.Point) void {
             act(.setArtPivot, .{ l.panel, l.index, @as(?geom.Point, q) }) catch return;
             tell("Turns about the point clicked (Pivot at centre in Properties goes back). ");
         },
+        .region => |r| {
+            const reg = state.model.regionsIn(r.parent)[r.region];
+            const po = parentOrigin(r.parent);
+            var q: geom.Point = .{ .x = at.x - po.x, .y = at.y - po.y };
+            if (reg.matrix()) |mx| q = (mx.inverse() orelse return).apply(q);
+            act(.setRegionPivot, .{ r.parent, r.region, @as(?geom.Point, .{ .x = q.x - reg.origin.x, .y = q.y - reg.origin.y }) }) catch return;
+            tell("Turns about the point clicked (Pivot at centre in Properties goes back). ");
+        },
         else => {},
     }
 }
@@ -10480,6 +10501,15 @@ fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affin
             const p = pa.matrix().apply(pa.pivotLocal());
             return .{ .xf = pa.xf, .pivot = .{ .x = p.x + o.x, .y = p.y + o.y }, .local = (geom.Transform{ .rotate = pa.xf.rotate }).linear() };
         },
+        .region => |r| {
+            const regs = state.model.regionsIn(r.parent);
+            if (r.region >= regs.len) return null;
+            const reg = regs[r.region];
+            const po = parentOrigin(r.parent);
+            const pv = reg.pivotAt();
+            const p = if (reg.matrix()) |mx| mx.apply(pv) else pv;
+            return .{ .xf = reg.xf, .pivot = .{ .x = p.x + po.x, .y = p.y + po.y }, .local = (geom.Transform{ .rotate = reg.xf.rotate + std.math.degreesToRadians(reg.turn) }).linear() };
+        },
         else => return null,
     }
 }
@@ -10499,6 +10529,7 @@ fn setXfTarget(xf: geom.Transform) void {
             const id = state.model.panels.items[l.panel].art.items[l.index].id;
             actM(mergeKey(.{ "xfDrag", id }), .setArtTransform, .{ l.panel, l.index, xf }) catch {};
         },
+        .region => |r| actM(mergeKey(.{ "xfDrag", state.model.regionsIn(r.parent)[r.region].id }), .setRegionTransform, .{ r.parent, r.region, xf }) catch {},
         else => {},
     }
 }
@@ -10760,9 +10791,9 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
             .glyph => |g| if (g.face < faceTable().len) dumpGlyph(area, faceTable()[g.face], g, at),
             .path => {},
         };
-        // A turned track's glyphs from their outlines, turned.
-        const turned = l.turn != 0;
-        const fr = PxFrame.ofView(area, at).turned(l.turn);
+        // A turned track's glyphs from their outlines, mapped.
+        const turned = l.mapped();
+        const fr = PxFrame.ofView(area, at).mapped(l.lin);
         const from_atlas = !turned and !show_construction and !exact_text and drawLabelGlyphs(area, l.render, at, ink);
         const pieces = state.flat.getWith(l.render, faceTable(), from_atlas) catch continue;
         for (pieces) |piece| {
@@ -10787,10 +10818,9 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         if (show_construction) drawConstruction(area, l, o);
         drawCanvasEq(area, pi, l, o);
         if (caretIn(pi, l)) |c| {
-            const x = l.origin.x + o.x + c.x;
-            const y = l.origin.y + o.y;
-            const a = state.view.toPx(area, .{ .x = x, .y = y + c.y0 });
-            const b = state.view.toPx(area, .{ .x = x, .y = y + c.y1 });
+            const f = l.frame().then(geom.Affine.translate(o.x, o.y));
+            const a = state.view.toPx(area, f.apply(.{ .x = c.x, .y = c.y0 }));
+            const b = state.view.toPx(area, f.apply(.{ .x = c.x, .y = c.y1 }));
             dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
         }
     }
@@ -10813,15 +10843,15 @@ const PxFrame = struct {
     ox: f64,
     oy: f64,
     s: f64,
-    /// A turn before it is placed (a turned track's label): cos, sin.
-    rc: f64 = 1,
-    rs: f64 = 0,
+    /// A linear map before it is placed (a turned track's label).
+    lin: geom.Affine = .identity,
 
-    /// The same, turned first by `t` radians anticlockwise.
-    fn turned(f: PxFrame, t: f64) PxFrame {
+    /// The same, mapped first by `m`'s linear part.
+    fn mapped(f: PxFrame, m: geom.Affine) PxFrame {
         var o = f;
-        o.rc = @cos(t);
-        o.rs = @sin(t);
+        o.lin = m;
+        o.lin.e = 0;
+        o.lin.f = 0;
         return o;
     }
 
@@ -10836,8 +10866,9 @@ const PxFrame = struct {
     }
 
     fn px(f: PxFrame, p: geom.Point) dvui.Point.Physical {
-        const x = f.rc * p.x - f.rs * p.y;
-        const y = f.rs * p.x + f.rc * p.y;
+        const q = f.lin.apply(p);
+        const x = q.x;
+        const y = q.y;
         return .{ .x = @floatCast(f.ox + x * f.s), .y = @floatCast(f.oy - y * f.s) };
     }
 };
@@ -19856,7 +19887,7 @@ const button_handlers = [_]ButtonHandler{
             state.drag = null;
             xf_drag = null;
             state.tool = if (state.tool == .transform) .select else .transform;
-            if (state.tool == .transform and xfTarget() == null) tell("Transform: choose an object first (line art or a placed figure). ");
+            if (state.tool == .transform and xfTarget() == null) tell("Transform: choose an object first (a track, line art or a placed figure). ");
         }
     }.f),
     handler("tool.transform-mode", struct {
@@ -21242,6 +21273,7 @@ const button_handlers = [_]ButtonHandler{
             }
             switch (state.context) {
                 .art => |l| act(.setArtPivot, .{ l.panel, l.index, @as(?geom.Point, null) }) catch {},
+                .region => |r| act(.setRegionPivot, .{ r.parent, r.region, @as(?geom.Point, null) }) catch {},
                 .grid => |g| {
                     const stamps = state.model.gridsIn(g.parent)[g.index].stamps.items;
                     const si: usize = @intCast(@max(0, arg));
@@ -21262,6 +21294,7 @@ const button_handlers = [_]ButtonHandler{
             }
             switch (state.context) {
                 .art => |l| act(.setArtTransform, .{ l.panel, l.index, geom.Transform.identity }) catch {},
+                .region => |r| act(.setRegionTransform, .{ r.parent, r.region, geom.Transform.identity }) catch {},
                 // A stamp's (its index the argument).
                 .grid => |g| {
                     const stamps = state.model.gridsIn(g.parent)[g.index].stamps.items;
@@ -22106,6 +22139,11 @@ fn properties() !void {
             if (numberProp(asElement("track.direction"), region.direction, -360, 360, 131)) |v| setOrientationOf(r.parent, r.region, v, region.rotation);
             if (numberProp(asElement("track.rotation"), region.rotation, -360, 360, 132)) |v| setOrientationOf(r.parent, r.region, region.direction, v);
             if (!region.supported()) propText(asElement("track.orientation-issue"), "{s}", .{"set as the nearest of rows or columns for now"}, 133);
+            // Its transform (the owner, 2026-11-29: track rotation): set as
+            // unturned, then turned, skewed or scaled whole.
+            if (transformProps(region.xf, 9800, 0, region.pivot != null)) |xf| actM(mergeKey(.{ "trackTransform", r.parent, r.region }), .setRegionTransform, .{ r.parent, r.region, xf }) catch {
+                tell("That transform cannot be used. ");
+            };
             {
                 const rows = region.major() == .row;
                 const along = if (rows) region.w else region.h;
@@ -25680,7 +25718,19 @@ fn isBreak(pi: Parent, it: layout.place.PlacedItem) bool {
 
 /// The cursor a click at worksheet point `at` puts in the context region's
 /// tracks: in the row or column under it, between the items either side.
-fn cursorAt(at: geom.Point) ?TrackCursor {
+/// Sheet point `at` in placed track `t`'s own frame (before its track's
+/// transform), and its band there, both on the sheet: what the pointer is
+/// measured against along a turned track.
+fn trackLocal(pi: Parent, t: layout.place.PlacedTrack, at: geom.Point) struct { at: geom.Point, b: geom.Box } {
+    const b = onSheet(pi, t.unmapped());
+    const mx = t.map orelse return .{ .at = at, .b = b };
+    const inv = mx.inverse() orelse return .{ .at = at, .b = b };
+    const po = parentOrigin(pi);
+    const q = inv.apply(.{ .x = at.x - po.x, .y = at.y - po.y });
+    return .{ .at = .{ .x = q.x + po.x, .y = q.y + po.y }, .b = b };
+}
+
+fn cursorAt(at_sheet: geom.Point) ?TrackCursor {
     if (canvas_eq != null) leaveCanvasEquation();
     const cr = contextRegion() orelse return null;
     const crp = placedOf(cr.parent) orelse return null;
@@ -25689,7 +25739,9 @@ fn cursorAt(at: geom.Point) ?TrackCursor {
     const head = state.model.threadHead(cr.parent, cr.region);
     for (crp.tracks) |t| {
         if (!t.flow_parent.eql(head.parent) or t.region != head.region) continue;
-        const b = onSheet(cr.parent, t.box);
+        const tl = trackLocal(cr.parent, t, at_sheet);
+        const b = tl.b;
+        const at = tl.at;
         if (!contains(b, at)) continue;
         const along = if (t.major == .row) at.x - b.x0 else b.y1 - at.y;
         flow_anchor = null;
@@ -25707,7 +25759,7 @@ fn cursorAt(at: geom.Point) ?TrackCursor {
     // tracks starts it, at its beginning.
     if (state.model.flowItems(head.parent, head.region).len == 0) {
         const r = state.model.regionsIn(cr.parent)[cr.region];
-        if (contains(onSheet(cr.parent, r.bounds()), at)) {
+        if (contains(onSheet(cr.parent, r.bounds()), at_sheet)) {
             flow_anchor = null;
             typing_seq += 1;
             return .{ .parent = head.parent, .region = head.region, .index = 0 };
@@ -25727,7 +25779,7 @@ fn cursorAt(at: geom.Point) ?TrackCursor {
 /// The text track one of whose placed segments holds worksheet point `at`
 /// clearly inside: farther than a couple of edge widths from its sides (a
 /// quarter of the segment's height or width at most).
-fn textSegmentAt(at: geom.Point) ?struct { parent: Parent, region: usize } {
+fn textSegmentAt(at_sheet: geom.Point) ?struct { parent: Parent, region: usize } {
     const margin_full = 2 * edgeMm();
     for (0..state.model.parentCount()) |k| {
         const pi = state.model.parentAt(k);
@@ -25736,7 +25788,9 @@ fn textSegmentAt(at: geom.Point) ?struct { parent: Parent, region: usize } {
         const regions = state.model.regionsIn(pi);
         for (pl.tracks) |t| {
             if (t.member >= regions.len or regions[t.member].style == null) continue;
-            const b = onSheet(pi, t.box);
+            const tl = trackLocal(pi, t, at_sheet);
+            const b = tl.b;
+            const at = tl.at;
             const m = @min(margin_full, 0.25 * @min(b.width(), b.height()));
             if (at.x >= b.x0 + m and at.x <= b.x1 - m and at.y >= b.y0 + m and at.y <= b.y1 - m) return .{ .parent = pi, .region = t.member };
         }
@@ -25747,13 +25801,15 @@ fn textSegmentAt(at: geom.Point) ?struct { parent: Parent, region: usize } {
 /// The place in the flow of thread head `head` nearest worksheet point
 /// `at` on panel `pi`: in the segment holding it, else (`clamp`, for a
 /// drag) the nearest of the thread's segments there.
-fn flowPlaceAt(pi: Parent, head: layout.model.TrackRef, at: geom.Point, clamp: bool) ?layout.model.FlowPos {
+fn flowPlaceAt(pi: Parent, head: layout.model.TrackRef, at_sheet: geom.Point, clamp: bool) ?layout.model.FlowPos {
     const pl = placedOf(pi) orelse return null;
     var best_t: ?layout.place.PlacedTrack = null;
     var best_d: f64 = std.math.inf(f64);
     for (pl.tracks) |t| {
         if (!t.flow_parent.eql(head.parent) or t.region != head.region) continue;
-        const b = onSheet(pi, t.box);
+        const tl = trackLocal(pi, t, at_sheet);
+        const b = tl.b;
+        const at = tl.at;
         const dx = @max(@max(b.x0 - at.x, at.x - b.x1), 0);
         const dy = @max(@max(b.y0 - at.y, at.y - b.y1), 0);
         const d = dx * dx + dy * dy;
@@ -25764,7 +25820,9 @@ fn flowPlaceAt(pi: Parent, head: layout.model.TrackRef, at: geom.Point, clamp: b
     }
     const t = best_t orelse return null;
     if (best_d > 0 and !clamp) return null;
-    const b = onSheet(pi, t.box);
+    const tl = trackLocal(pi, t, at_sheet);
+    const b = tl.b;
+    const at = tl.at;
     const cx = std.math.clamp(at.x, b.x0, b.x1);
     const cy = std.math.clamp(at.y, b.y0, b.y1);
     const along = if (t.major == .row) cx - b.x0 else b.y1 - cy;
@@ -28483,7 +28541,15 @@ fn eachBoundary(k: anytype) void {
         // Its segments that hold content, each a boundary within it.
         for (placed.tracks) |t| {
             const b = onSheet(pi, t.box);
-            const bd = Boundary.box(a, b) catch continue;
+            const bd = (if (t.map) |mx| blk: {
+                const u = t.band;
+                const pts = a.alloc(geom.Point, 4) catch continue;
+                for ([_]geom.Point{ .{ .x = u.x0, .y = u.y0 }, .{ .x = u.x1, .y = u.y0 }, .{ .x = u.x1, .y = u.y1 }, .{ .x = u.x0, .y = u.y1 } }, pts) |c, *q| {
+                    const m = mx.apply(c);
+                    q.* = .{ .x = m.x + o.x, .y = m.y + o.y };
+                }
+                break :blk Boundary.polygon(a, pts);
+            } else Boundary.box(a, b)) catch continue;
             k.consider(.{ .row = .{ .parent = t.flow_parent, .region = t.region, .row = t.track, .box = b } }, bd, false);
         }
         if (pi.panelIndex()) |ai| for (placed.art) |pa| {
@@ -29183,11 +29249,15 @@ fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.
     for (placed.tracks) |t| {
         if (!t.flow_parent.eql(c.parent) or t.region != c.region or t.track != at.segment) continue;
         const pos = at.along;
-        const b = onSheet(pi, t.box);
+        // In the track's own frame (a turned track's band as placed before
+        // its turn), mapped to the sheet after.
+        const b = onSheet(pi, t.unmapped());
+        const po = parentOrigin(pi);
+        const tm: ?geom.Affine = if (t.map) |mx| geom.Affine.translate(-po.x, -po.y).then(mx).then(geom.Affine.translate(po.x, po.y)) else null;
         // The cursor pulses: it is where typing goes.
         const focus = colors.select.opacity(pulse());
         // The segment, faintly, then the bar a little past its edges.
-        state.view.rect(area, b).fill(.square, .{ .color = .{ .color = focus.opacity(0.06) } });
+        if (tm == null) state.view.rect(area, b).fill(.square, .{ .color = .{ .color = focus.opacity(0.06) } });
         const over = 1.0;
         var p0: geom.Point = if (t.major == .row) .{ .x = b.x0 + pos, .y = b.y0 - over } else .{ .x = b.x0 - over, .y = b.y1 - pos };
         var p1: geom.Point = if (t.major == .row) .{ .x = b.x0 + pos, .y = b.y1 + over } else .{ .x = b.x1 + over, .y = b.y1 - pos };
@@ -29206,6 +29276,10 @@ fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.
                 p0.y += lean;
                 p1.y -= lean;
             }
+        }
+        if (tm) |mx| {
+            p0 = mx.apply(p0);
+            p1 = mx.apply(p1);
         }
         speckleCaretWide(state.view.toPx(area, p0), state.view.toPx(area, p1), if (bold) 2.5 else 1);
         markCaret(state.view.toPx(area, p0), state.view.toPx(area, p1));
@@ -32504,19 +32578,26 @@ fn pathRegion() ?struct { parent: Parent, region: usize } {
 fn pathToMm(pi: Parent, ri: usize, along: f64, across: f64) geom.Point {
     const o = parentOrigin(pi);
     const r = state.model.regionsIn(pi)[ri];
-    return if (r.major() == .row)
-        .{ .x = o.x + r.origin.x + along * r.pitch, .y = o.y + r.origin.y - (across + 0.5) * r.pitch }
+    var q: geom.Point = if (r.major() == .row)
+        .{ .x = r.origin.x + along * r.pitch, .y = r.origin.y - (across + 0.5) * r.pitch }
     else
-        .{ .x = o.x + r.origin.x + (across + 0.5) * r.pitch, .y = o.y + r.origin.y - along * r.pitch };
+        .{ .x = r.origin.x + (across + 0.5) * r.pitch, .y = r.origin.y - along * r.pitch };
+    // A turned track's: mapped as its content is.
+    if (r.matrix()) |mx| q = mx.apply(q);
+    return .{ .x = o.x + q.x, .y = o.y + q.y };
 }
 
 fn pathFromMm(pi: Parent, ri: usize, p: geom.Point) struct { along: f64, across: f64 } {
     const o = parentOrigin(pi);
     const r = state.model.regionsIn(pi)[ri];
+    var q: geom.Point = .{ .x = p.x - o.x, .y = p.y - o.y };
+    if (r.matrix()) |mx| if (mx.inverse()) |inv| {
+        q = inv.apply(q);
+    };
     return if (r.major() == .row)
-        .{ .along = (p.x - o.x - r.origin.x) / r.pitch, .across = (o.y + r.origin.y - p.y) / r.pitch - 0.5 }
+        .{ .along = (q.x - r.origin.x) / r.pitch, .across = (r.origin.y - q.y) / r.pitch - 0.5 }
     else
-        .{ .along = (o.y + r.origin.y - p.y) / r.pitch, .across = (p.x - o.x - r.origin.x) / r.pitch - 0.5 };
+        .{ .along = (r.origin.y - q.y) / r.pitch, .across = (q.x - r.origin.x) / r.pitch - 0.5 };
 }
 
 /// How far across the path is drawn: its soft area, its last point, or

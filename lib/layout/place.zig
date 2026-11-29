@@ -79,16 +79,33 @@ pub const PlacedLabel = struct {
     style: StyleId,
     /// Owned by the `Labels` cache, valid until it next changes.
     render: *const rendering.Render,
-    /// Its turn about `origin`, radians anticlockwise (its track's
-    /// `turn`): the render's geometry is turned so, then moved there.
-    turn: f64 = 0,
+    /// Its track's transform's linear part (a turned track's `turn` and
+    /// `xf`): the render's geometry is mapped so, then moved to `origin`.
+    lin: geom.Affine = .identity,
+    /// The track of its parent it lies in (a threaded flow's later track
+    /// among them), if it is a track's own text.
+    member: ?usize = null,
+    /// Its origin as placed before its track was mapped (null: `origin`):
+    /// where carets along its track are measured.
+    unmapped: ?Point = null,
 
-    /// Where the render's geometry goes in the panel frame: turned, then
+    /// Its origin in its track's own frame (before the track's transform).
+    pub fn at(l: PlacedLabel) Point {
+        return l.unmapped orelse l.origin;
+    }
+
+    /// Whether it is drawn turned, skewed or scaled.
+    pub fn mapped(l: PlacedLabel) bool {
+        return !std.meta.eql(l.lin, geom.Affine.identity);
+    }
+
+    /// Where the render's geometry goes in the panel frame: mapped, then
     /// moved to `origin`.
     pub fn frame(l: PlacedLabel) geom.Affine {
-        const c = @cos(l.turn);
-        const s = @sin(l.turn);
-        return .{ .a = c, .b = s, .c = -s, .d = c, .e = l.origin.x, .f = l.origin.y };
+        var f = l.lin;
+        f.e = l.origin.x;
+        f.f = l.origin.y;
+        return f;
     }
 
     /// Box `b` in the render's frame, as placed (its bounds once turned).
@@ -100,15 +117,6 @@ pub const PlacedLabel = struct {
     }
 };
 
-/// Turns box `b` about `o` by (cos, sin) `cs`: its bounds once turned.
-fn turnedBox(b: Box, o: Point, cs: [2]f64) Box {
-    var out: Box = .empty;
-    for ([_]Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x1, .y = b.y1 } }) |q| {
-        const d: Point = .{ .x = q.x - o.x, .y = q.y - o.y };
-        out = out.addPoint(.{ .x = o.x + cs[0] * d.x - cs[1] * d.y, .y = o.y + cs[1] * d.x + cs[0] * d.y });
-    }
-    return out;
-}
 
 /// Why a prototype sketch gives no shape for a tile's size and parameters.
 pub const SketchFault = union(enum) {
@@ -214,6 +222,15 @@ pub const PlacedTrack = struct {
     box: Box,
     /// Its origin on the track's path, u from the region's origin.
     origin: model.Segment = .{},
+    /// Its track's transform (`TileRegion.matrix`), if any: `box` is then
+    /// the mapped band's bounds, and `band` the band as placed before it.
+    map: ?geom.Affine = null,
+    band: Box = .empty,
+
+    /// The band in its track's own frame (before the track's transform).
+    pub fn unmapped(t: PlacedTrack) Box {
+        return if (t.map != null) t.band else t.box;
+    }
 };
 
 /// An item of a track's flow as placed: the segment it landed in, and
@@ -1979,6 +1996,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     const cap = labels.context(item.what.run.style).?.cap_height;
                     const hd = hr.design;
                     try placed_labels.append(a, .{
+                        .member = if (own) thread[path.member.items[sg]] else null,
                         .tile = if (own) null else synth_owner.items[ri],
                         .slot = if (own) item_of.items[index] else synth_which.items[ri],
                         .box = .{ .x0 = band.x0 + end, .x1 = band.x0 + end + (hd.x1 - hd.x0), .y0 = band.y0, .y1 = band.y1 },
@@ -2055,6 +2073,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         else
                             .{ .x0 = band.x0, .x1 = band.x1, .y1 = band.y1 - start, .y0 = band.y1 - end };
                         try placed_labels.append(a, .{
+                            .member = if (own) thread[path.member.items[sg]] else null,
                             .run = if (own) .{ .region = fri, .parent = fpi, .item = item_of.items[index], .from = src_off.items[first], .len = src_off.items[index] + src_len.items[index] - src_off.items[first] } else null,
                             .tile_run = if (own) null else .{ .item = item_of.items[index], .from = src_off.items[first], .len = src_off.items[index] + src_len.items[index] - src_off.items[first] },
                             .tile = if (own) null else synth_owner.items[ri],
@@ -2158,29 +2177,52 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         try issues.append(a, .{ .kind = kind, .tile = synth_owner.items[r], .slot = synth_which.items[r], .syntax = i.syntax });
     }
 
-    // Turned tracks: placed as unturned, then turned whole about their
-    // origins, their text and their bands (as bounds).
+    // Turned tracks (a track's `turn` and its transform): placed as
+    // unturned, then mapped whole, their text, their tiles and their bands
+    // (as bounds).
     {
         const regs_here = m.regionsIn(parent);
-        for (placed_labels.items) |*l| {
-            const r = l.run orelse continue;
-            if (!r.parent.eql(parent) or r.region >= regs_here.len) continue;
-            const deg = regs_here[r.region].turn;
-            if (deg == 0) continue;
-            const o = regs_here[r.region].origin;
-            const t = std.math.degreesToRadians(deg);
-            const cs = [2]f64{ @cos(t), @sin(t) };
-            const d: Point = .{ .x = l.origin.x - o.x, .y = l.origin.y - o.y };
-            l.origin = .{ .x = o.x + cs[0] * d.x - cs[1] * d.y, .y = o.y + cs[1] * d.x + cs[0] * d.y };
-            l.box = turnedBox(l.box, o, cs);
-            l.turn = t;
+        const mats = try a.alloc(?geom.Affine, regs_here.len);
+        var any = false;
+        for (regs_here, mats) |r, *mx| {
+            mx.* = r.matrix();
+            if (mx.* != null) any = true;
         }
-        for (tracks.items) |*tr| {
-            if (!tr.parent.eql(parent) or tr.member >= regs_here.len) continue;
-            const deg = regs_here[tr.member].turn;
-            if (deg == 0) continue;
-            const t = std.math.degreesToRadians(deg);
-            tr.box = turnedBox(tr.box, regs_here[tr.member].origin, .{ @cos(t), @sin(t) });
+        if (any) {
+            for (tiles.items) |*t| {
+                if (t.grid != null or t.region >= mats.len) continue;
+                const mx = mats[t.region] orelse continue;
+                t.shapes = try art.transformShapes(a, t.shapes, mx);
+                t.pitch_box = mappedBox(t.pitch_box, mx);
+                t.body = mappedBox(t.body, mx);
+                t.face = mappedBox(t.face, mx);
+            }
+            for (placed_labels.items) |*l| {
+                const mx: geom.Affine = if (l.member) |k| blk: {
+                    if (k >= mats.len) continue;
+                    break :blk mats[k] orelse continue;
+                } else if (l.tile) |tid| blk: {
+                    const t = for (tiles.items) |t| {
+                        if (t.id == tid) break t;
+                    } else continue;
+                    if (t.grid != null or t.region >= mats.len) continue;
+                    break :blk mats[t.region] orelse continue;
+                } else continue;
+                l.unmapped = l.origin;
+                l.origin = mx.apply(l.origin);
+                l.box = mappedBox(l.box, mx);
+                var lin = mx;
+                lin.e = 0;
+                lin.f = 0;
+                l.lin = l.lin.then(lin);
+            }
+            for (tracks.items) |*tr| {
+                if (!tr.parent.eql(parent) or tr.member >= mats.len) continue;
+                const mx = mats[tr.member] orelse continue;
+                tr.band = tr.box;
+                tr.map = mx;
+                tr.box = mappedBox(tr.box, mx);
+            }
         }
     }
 

@@ -72,7 +72,7 @@ fn trackHolding(pl: *const place.Placed, fp: Parent, fr: usize, p: geom.Point) ?
     var best_d: f64 = std.math.inf(f64);
     for (pl.tracks) |t| {
         if (!t.flow_parent.eql(fp) or t.region != fr) continue;
-        const b = t.box;
+        const b = t.unmapped();
         const dy = if (p.y < b.y0) b.y0 - p.y else if (p.y > b.y1) p.y - b.y1 else 0;
         const dx = if (p.x < b.x0) b.x0 - p.x else if (p.x > b.x1) p.x - b.x1 else 0;
         const d = dx + dy;
@@ -116,7 +116,7 @@ pub fn stops(a: Allocator, m: *const model.Model, solved: []const place.Placed, 
             if (!r.parent.eql(fp) or r.region != fr or r.item >= items.len or items[r.item].what != .run) continue;
             const run = items[r.item].what.run;
             const content = run.content;
-            const t = trackHolding(pl, fp, fr, l.origin) orelse continue;
+            const t = trackHolding(pl, fp, fr, l.at()) orelse continue;
             const piece_end = r.from + r.len;
             const add = struct {
                 fn f(lst: *std.ArrayList(Stop), al: Allocator, item: usize, off: u32, len: usize, parent: Parent, seg: usize, along: f64, edge: bool) Allocator.Error!void {
@@ -132,27 +132,27 @@ pub fn stops(a: Allocator, m: *const model.Model, solved: []const place.Placed, 
                 .glyph => |g| {
                     if (g.source < r.from or g.source >= piece_end) continue;
                     if (insideChar(cs, g.source)) continue;
-                    try add(&list, a, r.item, g.source, content.len, pi, t.track, l.origin.x + g.transform.e - t.box.x0, false);
+                    try add(&list, a, r.item, g.source, content.len, pi, t.track, l.at().x + g.transform.e - t.unmapped().x0, false);
                 },
                 else => {},
             };
             for (cs) |ch| {
                 if (ch.start < r.from or ch.start >= piece_end) continue;
-                if (l.render.caret(ch.start)) |cr| try add(&list, a, r.item, ch.start, content.len, pi, t.track, l.origin.x + cr.x - t.box.x0, false);
+                if (l.render.caret(ch.start)) |cr| try add(&list, a, r.item, ch.start, content.len, pi, t.track, l.at().x + cr.x - t.unmapped().x0, false);
             }
-            if (l.render.caret(piece_end)) |cr| try add(&list, a, r.item, piece_end, content.len, pi, t.track, l.origin.x + cr.x - t.box.x0, false);
+            if (l.render.caret(piece_end)) |cr| try add(&list, a, r.item, piece_end, content.len, pi, t.track, l.at().x + cr.x - t.unmapped().x0, false);
             if (run.equation) {
                 // An equation's anchor points, where Tab puts the caret (an
                 // empty slot has no glyph to stop at).
                 for (try edit.slots(a, content)) |s| {
                     if (s < r.from or s >= piece_end) continue;
-                    if (l.render.caret(s)) |cr| try add(&list, a, r.item, s, content.len, pi, t.track, l.origin.x + cr.x - t.box.x0, false);
+                    if (l.render.caret(s)) |cr| try add(&list, a, r.item, s, content.len, pi, t.track, l.at().x + cr.x - t.unmapped().x0, false);
                 }
             } else for (try edit.emphasisEdges(a, content)) |s| {
                 // Either side of a change of emphasis: shown where the next
                 // stop is (set below).
                 if (s < r.from or s >= piece_end) continue;
-                const x = if (l.render.caret(s)) |cr| l.origin.x + cr.x - t.box.x0 else 0;
+                const x = if (l.render.caret(s)) |cr| l.at().x + cr.x - t.unmapped().x0 else 0;
                 try add(&list, a, r.item, s, content.len, pi, t.track, x, true);
             }
         }

@@ -1042,6 +1042,15 @@ pub const TileRegion = struct {
     /// and what stands on it (a dial's label along its tangent). 0 for a
     /// region, whose tracks run `direction`'s way.
     turn: f64 = 0,
+    /// Its transform (the owner, 2026-11-29: track rotation): rotate, skew,
+    /// scale about its pivot, after it is placed as made (and after
+    /// `turn`); its content is set as unturned, then mapped whole.
+    xf: geom.Transform = .{},
+    /// The point it turns about, from `origin`, mm (null: its soft area's
+    /// centre), and a move after the transform that keeps it drawn where it
+    /// was when the pivot changes (`Model.setRegionPivot`).
+    pivot: ?geom.Point = null,
+    shift: geom.Point = .{ .x = 0, .y = 0 },
     stack: Side = .right,
     /// Its object origin on its soft area; by default the top-left corner,
     /// where `origin` is.
@@ -1239,6 +1248,25 @@ pub const TileRegion = struct {
     /// frame: unshaped, the track's boundary; its frame for constraints.
     pub fn softArea(r: TileRegion) geom.Box {
         return .{ .x0 = r.origin.x, .x1 = r.origin.x + r.w * r.pitch, .y1 = r.origin.y, .y0 = r.origin.y - r.h * r.pitch };
+    }
+
+    /// The point its transform turns about, mm in the panel frame as
+    /// placed unturned.
+    pub fn pivotAt(r: TileRegion) geom.Point {
+        if (r.pivot) |p| return .{ .x = r.origin.x + p.x, .y = r.origin.y + p.y };
+        const b = r.softArea();
+        return .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
+    }
+
+    /// Its content as placed unturned to where it is drawn: its `turn`
+    /// about its origin, then its transform about its pivot, then its
+    /// shift. Null when it has none.
+    pub fn matrix(r: TileRegion) ?geom.Affine {
+        if (r.turn == 0 and r.xf.isIdentity() and r.shift.x == 0 and r.shift.y == 0) return null;
+        var m: geom.Affine = .identity;
+        if (r.turn != 0) m = (geom.Transform{ .rotate = std.math.degreesToRadians(r.turn) }).about(r.origin);
+        if (!r.xf.isIdentity()) m = m.then(r.xf.about(m.apply(r.pivotAt())));
+        return m.then(geom.Affine.translate(r.shift.x, r.shift.y));
     }
 };
 
@@ -10158,6 +10186,37 @@ pub const Model = struct {
 
     /// Sets a track region's extent, in its pitch: `along` its tracks and
     /// `across` them (how many tracks deep, fractions allowed).
+    /// Sets track `region`'s transform (rotate, skew, scale about its
+    /// pivot); its content is set as before, then mapped.
+    pub fn setRegionTransform(m: *Model, parent: Parent, region: usize, xf: geom.Transform) Error!void {
+        if (!m.hasParent(parent)) return error.NoSuchItem;
+        const regs = m.regionsIn(parent);
+        if (region >= regs.len) return error.NoSuchItem;
+        if (!xf.valid()) return error.BadSize;
+        regs[region].xf = xf;
+        m.revision += 1;
+    }
+
+    /// Chooses the point track `region` turns about, mm from its origin
+    /// (null: its centre). It stays drawn where it is: the difference its
+    /// transform makes at the new point goes into its shift.
+    pub fn setRegionPivot(m: *Model, parent: Parent, region: usize, pivot: ?geom.Point) Error!void {
+        if (!m.hasParent(parent)) return error.NoSuchItem;
+        const regs = m.regionsIn(parent);
+        if (region >= regs.len) return error.NoSuchItem;
+        const r = &regs[region];
+        const was = r.pivotAt();
+        r.pivot = pivot;
+        const now = r.pivotAt();
+        // In the frame the transform acts in: after the track's turn.
+        const t = (geom.Transform{ .rotate = std.math.degreesToRadians(r.turn) }).linear();
+        const d = t.apply(.{ .x = now.x - was.x, .y = now.y - was.y });
+        const ld = r.xf.linear().apply(d);
+        r.shift.x += ld.x - d.x;
+        r.shift.y += ld.y - d.y;
+        m.revision += 1;
+    }
+
     pub fn setRegionSize(m: *Model, parent: Parent, region: usize, along: f64, across: f64) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchItem;
         if (!(along > 0) or !(across > 0)) return error.BadSize;
