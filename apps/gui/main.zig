@@ -24757,6 +24757,49 @@ fn colourEntry(name: []const u8, colour: ?layout.art.Color, allow_none: bool, n:
     return @as(?layout.art.Color, c);
 }
 
+/// What a colour field was given: a value typed (`#rrggbb`, `rgb()`), or
+/// a colour's name (the document's, or a catalogue's: the CSS names).
+const ColourPick = union(enum) { value: layout.art.Color, name: []const u8 };
+
+/// A pen's or fill style's colour: its swatch, then the name of the
+/// document colour it takes (and the catalogue that colour comes from),
+/// or its value. A name or a value may be typed; names are matched
+/// loosely ("Steel Blue"). Null until a different one is accepted.
+fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.model.ObjectId, n: usize) ?ColourPick {
+    const m = &state.model;
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    defer row.deinit();
+    prop_plain = true;
+    propName(name);
+    var swatch = dvui.box(@src(), .{}, .{
+        .min_size_content = .{ .w = 16, .h = 16 },
+        .gravity_y = 0.5,
+        .margin = .{ .w = 6 },
+        .border = .all(1),
+        .background = true,
+        .color_fill = .{ .color = display.fix(dvui.Color{ .r = colour.r, .g = colour.g, .b = colour.b }) },
+    });
+    swatch.deinit();
+    var buf: [7]u8 = undefined;
+    const dc: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i] else null;
+    const text: []const u8 = if (dc) |c| c.name else colour.format(&buf);
+    var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = if (dc != null) null else .theme(.mono), .id_extra = n });
+    const offered = accepted.accept(te, text);
+    te.deinit();
+    if (dc) |c| if (c.linked()) {
+        const from = if (m.sheetIndex(c.sheet)) |si| m.sheets.items[si].name else "a removed sheet";
+        dvui.labelNoFmt(@src(), from, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-3), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) }, .margin = .{ .x = 6 }, .id_extra = n });
+    };
+    const typed = std.mem.trim(u8, offered orelse return null, " ");
+    if (typed.len == 0 or std.mem.eql(u8, typed, text)) return null;
+    if (layout.colour.parse(typed)) |v| {
+        const c = v.toSrgb();
+        if (dc == null and std.meta.eql(c, colour)) return null;
+        return .{ .value = c };
+    }
+    return .{ .name = typed };
+}
+
 /// A tile's width or height: a choice of the sizes its prototype allows
 /// along that axis, a fixed 1 u where it may not grow, or the value alone
 /// where any size goes. A size outside the rules stays listed, marked.
@@ -33976,11 +34019,14 @@ fn sketchInkProperties() void {
             next.width = w;
             _ = actM(mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, st.name, next }) catch {};
         }
-        if (colourEntry("Colour", st.stroke.color, false, 8200)) |c| {
-            var next = st.stroke;
-            next.color = c.?;
-            actV(.setStrokeStyle, .{ st.id, st.name, next });
-        }
+        if (namedColourEntry("Colour", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
+            .value => |c| {
+                var next = st.stroke;
+                next.color = c;
+                actV(.setStrokeStyle, .{ st.id, st.name, next });
+            },
+            .name => |nm| _ = act(.setStrokeColourByName, .{ st.id, nm }) catch tell(std.fmt.allocPrint(dvui.currentWindow().arena(), "No colour is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No colour of that name. "),
+        };
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8201 });
             defer row.deinit();
@@ -34179,6 +34225,13 @@ fn sketchFillProperties() void {
                 changed = true;
             }
         }
+        if (namedColourEntry("Colour", st.color, st.colour, 8188)) |cp| switch (cp) {
+            .value => |c| {
+                next.color = c;
+                changed = true;
+            },
+            .name => |nm| _ = act(.setFillColourByName, .{ st.id, nm }) catch tell(std.fmt.allocPrint(dvui.currentWindow().arena(), "No colour is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No colour of that name. "),
+        };
         switch (st.pattern) {
             .solid => {},
             .hatch => |h| {

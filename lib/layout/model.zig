@@ -206,6 +206,33 @@ pub const StrokeStyle = struct {
     id: ObjectId = .none,
     name: []const u8,
     stroke: figure_.Stroke,
+    /// The document colour its colour is (`DocColour`), kept in its
+    /// stroke's colour; `.none`: the stroke's own value.
+    colour: ObjectId = .none,
+};
+
+/// A named colour of the document (blueprint "Named colours for ink and
+/// fills", the owner, 2026-11-29): pens and fill styles name one by its
+/// ID, and take its value. Taken from a colour catalogue (a sheet with a
+/// colour column: the built-in CSS named colours, or one of the user's),
+/// it stays linked to that row: found by name once, then held by the
+/// sheet's ID and the row's name (a read-only catalogue's rows never
+/// rename). A linked colour's value is the row's; it is changed only once
+/// detached.
+pub const DocColour = struct {
+    id: ObjectId = .none,
+    name: []const u8,
+    /// Additive (sRGB) as a CSS name is in design; subtractive (Lab)
+    /// colours come with the manufacturing view.
+    value: colour_.Value,
+    /// The catalogue sheet it is linked to; `.none`: its own value.
+    sheet: ObjectId = .none,
+    /// The catalogue row it is linked to, by its name.
+    row: []const u8 = "",
+
+    pub fn linked(c: DocColour) bool {
+        return c.sheet != .none;
+    }
 };
 
 /// What a connection's end is drawn with.
@@ -240,6 +267,9 @@ pub const FillStyle = struct {
     color: art_.Color,
     pattern: figure_.Pattern,
     cutout: bool = false,
+    /// The document colour its colour is (`DocColour`), kept in `color`;
+    /// `.none`: `color`'s own value.
+    colour: ObjectId = .none,
 };
 
 /// A paragraph style's ID: its own object ID.
@@ -2610,6 +2640,8 @@ pub const Model = struct {
     fill_styles: std.ArrayList(FillStyle) = .empty,
     /// The fill style new fills take.
     current_fill: ObjectId = .none,
+    /// Named colours pens and fill styles take (`DocColour`).
+    colours: std.ArrayList(DocColour) = .empty,
     /// The stroke style new ink takes (`.none`: the first, or a default
     /// made when first wanted).
     current_stroke: ObjectId = .none,
@@ -9014,6 +9046,8 @@ pub const Model = struct {
         var st = style;
         st.id = id;
         st.name = try m.a().dupe(u8, style.name);
+        // A colour given as a value lets go of the named colour.
+        if (!std.meta.eql(m.fill_styles.items[i].color, style.color)) st.colour = .none;
         m.fill_styles.items[i] = st;
         try m.syncSketchFigures(.none);
         m.revision += 1;
@@ -9363,7 +9397,10 @@ pub const Model = struct {
     pub fn setStrokeStyle(m: *Model, id: ObjectId, name: []const u8, stroke: figure_.Stroke) Error!void {
         const i = m.strokeStyleIndex(id) orelse return error.NoSuchStyle;
         try checkStroke(stroke);
-        m.stroke_styles.items[i] = .{ .id = id, .name = try m.a().dupe(u8, name), .stroke = try m.ownStroke(stroke) };
+        const was = m.stroke_styles.items[i];
+        // A colour typed as a value lets go of the named colour.
+        const keep = if (std.meta.eql(was.stroke.color, stroke.color)) was.colour else .none;
+        m.stroke_styles.items[i] = .{ .id = id, .name = try m.a().dupe(u8, name), .stroke = try m.ownStroke(stroke), .colour = keep };
         try m.syncSketchFigures(.none);
         m.revision += 1;
     }
@@ -9380,6 +9417,145 @@ pub const Model = struct {
     pub fn currentStroke(m: *const Model) ?ObjectId {
         if (m.strokeStyleIndex(m.current_stroke) != null) return m.current_stroke;
         return if (m.stroke_styles.items.len > 0) m.stroke_styles.items[0].id else null;
+    }
+
+    // ---- Named colours (blueprint "Named colours for ink and fills") ----
+
+    pub fn colourIndex(m: *const Model, id: ObjectId) ?usize {
+        for (m.colours.items, 0..) |c, i| if (c.id == id) return i;
+        return null;
+    }
+
+    /// The document colour named `name` (names matched loosely), or null.
+    pub fn colourNamedHere(m: *const Model, name: []const u8) ?ObjectId {
+        for (m.colours.items) |c| if (colour_.sameName(c.name, name)) return c.id;
+        return null;
+    }
+
+    /// Adds a colour of its own value (`text`, CSS Color 4 notation),
+    /// named `name`; returns its ID. A name already taken is refused.
+    pub fn addColour(m: *Model, name: []const u8, text: []const u8) Error!ObjectId {
+        const v = colour_.parse(text) orelse return error.BadValue;
+        if (std.mem.trim(u8, name, " ").len == 0 or m.colourNamedHere(name) != null) return error.BadValue;
+        const id = m.newId();
+        try m.colours.append(m.a(), .{ .id = id, .name = try m.a().dupe(u8, std.mem.trim(u8, name, " ")), .value = v });
+        m.revision += 1;
+        return id;
+    }
+
+    /// The colour named `name`: the document's own, else a catalogue's
+    /// row of that name (the document's colour sheets first, then the
+    /// built-in catalogues, copied in when used), added to the document
+    /// linked to its row. Names are matched loosely ("Steel Blue" finds
+    /// `steelblue`); the colour takes the row's spelling. Returns its ID.
+    pub fn colourByName(m: *Model, name: []const u8) Error!ObjectId {
+        if (m.colourNamedHere(name)) |id| return id;
+        const found = m.catalogueRow(name) orelse found: {
+            for (datasheets_.builtins) |b| {
+                if (!b.colours) continue;
+                var p = datasheets_.parse(m.arena.child_allocator, b.csv) catch continue;
+                defer p.deinit(m.arena.child_allocator);
+                if (datasheets_.colourNamed(p, name) == null) continue;
+                _ = try m.addBuiltinSheet(b.id);
+                break :found m.catalogueRow(name) orelse return error.NoSuchObject;
+            }
+            return error.NoSuchObject;
+        };
+        const id = m.newId();
+        try m.colours.append(m.a(), .{ .id = id, .name = try m.a().dupe(u8, found.row), .value = found.value, .sheet = found.sheet, .row = try m.a().dupe(u8, found.row) });
+        m.revision += 1;
+        return id;
+    }
+
+    const CatalogueRow = struct { sheet: ObjectId, row: []const u8, value: colour_.Value };
+
+    /// The row named `name` in a colour sheet of the document (a data
+    /// sheet with a colour column), the first found.
+    fn catalogueRow(m: *const Model, name: []const u8) ?CatalogueRow {
+        for (m.sheets.items) |sh| {
+            if (!sh.data) continue;
+            const col = for (0..sh.columns.items.len) |ci| {
+                if (sh.measure(ci).kind == .colour) break ci;
+            } else continue;
+            for (sh.rows.items) |row| {
+                if (!colour_.sameName(row.key, name)) continue;
+                const text = if (col < row.cells.items.len) row.cells.items[col] else "";
+                const v = colour_.parse(text) orelse continue;
+                return .{ .sheet = sh.id, .row = row.key, .value = v };
+            }
+        }
+        return null;
+    }
+
+    /// Changes colour `id`'s own value; a linked colour is refused (detach
+    /// it first). Pens and fill styles taking it follow.
+    pub fn setColourValue(m: *Model, id: ObjectId, text: []const u8) Error!void {
+        const i = m.colourIndex(id) orelse return error.NoSuchObject;
+        if (m.colours.items[i].linked()) return error.Sealed;
+        m.colours.items[i].value = colour_.parse(text) orelse return error.BadValue;
+        try m.syncColours();
+        m.revision += 1;
+    }
+
+    /// Lets colour `id` go of its catalogue row: its value stays, now its
+    /// own.
+    pub fn detachColour(m: *Model, id: ObjectId) Error!void {
+        const i = m.colourIndex(id) orelse return error.NoSuchObject;
+        m.colours.items[i].sheet = .none;
+        m.colours.items[i].row = "";
+        m.revision += 1;
+    }
+
+    /// Makes stroke style `style` take colour `colour` (`.none`: keep its
+    /// value as its own).
+    pub fn setStrokeColour(m: *Model, style: ObjectId, colour: ObjectId) Error!void {
+        const i = m.strokeStyleIndex(style) orelse return error.NoSuchStyle;
+        if (colour != .none and m.colourIndex(colour) == null) return error.NoSuchObject;
+        m.stroke_styles.items[i].colour = colour;
+        try m.syncColours();
+        m.revision += 1;
+    }
+
+    /// Makes fill style `style` take colour `colour` (`.none`: keep its
+    /// value as its own).
+    pub fn setFillColour(m: *Model, style: ObjectId, colour: ObjectId) Error!void {
+        const i = m.fillStyleIndex(style) orelse return error.NoSuchStyle;
+        if (colour != .none and m.colourIndex(colour) == null) return error.NoSuchObject;
+        m.fill_styles.items[i].colour = colour;
+        try m.syncColours();
+        m.revision += 1;
+    }
+
+    /// Stroke style `style` takes the colour named `name` (`colourByName`):
+    /// one step.
+    pub fn setStrokeColourByName(m: *Model, style: ObjectId, name: []const u8) Error!void {
+        if (m.strokeStyleIndex(style) == null) return error.NoSuchStyle;
+        try m.setStrokeColour(style, try m.colourByName(name));
+    }
+
+    /// Fill style `style` takes the colour named `name`: one step.
+    pub fn setFillColourByName(m: *Model, style: ObjectId, name: []const u8) Error!void {
+        if (m.fillStyleIndex(style) == null) return error.NoSuchStyle;
+        try m.setFillColour(style, try m.colourByName(name));
+    }
+
+    /// Puts each named colour's value into the pens and fill styles that
+    /// take it (as sRGB, the space they draw in for now), and redraws
+    /// their ink and fills.
+    fn syncColours(m: *Model) Error!void {
+        for (m.stroke_styles.items) |*st| if (m.colourIndex(st.colour)) |ci| {
+            st.stroke.color = withAlpha(m.colours.items[ci].value.toSrgb(), st.stroke.color.a);
+        };
+        for (m.fill_styles.items) |*st| if (m.colourIndex(st.colour)) |ci| {
+            st.color = withAlpha(m.colours.items[ci].value.toSrgb(), st.color.a);
+        };
+        try m.syncSketchFigures(.none);
+    }
+
+    fn withAlpha(c: art_.Color, alpha: u8) art_.Color {
+        var o = c;
+        o.a = alpha;
+        return o;
     }
 
     /// A new paragraph style. Returns its ID.
@@ -12226,6 +12402,48 @@ test "a built-in data sheet: copied once, read-only, values in base units; an ed
     defer back.deinit();
     try std.testing.expect(back.sheets.items[0].readOnly());
     try std.testing.expectEqual(ColumnKind.number, back.sheets.items[0].measure(m.sheetColumnNamed(id, "Threads per inch").?).kind);
+}
+
+test "named colours: a CSS name taken by a pen and a fill, linked, detached, saved" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const pen = try m.addStrokeStyle("Pen", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3 });
+    const hatch = try m.addFillStyle(.{ .name = "Fill", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .solid });
+    // A loose name finds the CSS row; the catalogue is copied in once.
+    try m.setStrokeColourByName(pen, "Steel Blue");
+    try m.setFillColourByName(hatch, "steelblue");
+    try std.testing.expectEqual(@as(usize, 1), m.colours.items.len);
+    try std.testing.expectEqual(@as(usize, 1), m.sheets.items.len);
+    const c = m.colours.items[0];
+    try std.testing.expectEqualStrings("steelblue", c.name);
+    try std.testing.expect(c.linked() and c.value.additive());
+    const sb = art_.Color{ .r = 0x46, .g = 0x82, .b = 0xb4 };
+    try std.testing.expectEqual(sb, m.stroke_styles.items[0].stroke.color);
+    try std.testing.expectEqual(sb, m.fill_styles.items[0].color);
+    try std.testing.expectError(error.NoSuchObject, m.colourByName("steel"));
+    // A linked value is the row's until detached; then pens follow it.
+    try std.testing.expectError(error.Sealed, m.setColourValue(c.id, "#ff0000"));
+    try m.detachColour(c.id);
+    try m.setColourValue(c.id, "#ff0000");
+    try std.testing.expectEqual(art_.Color{ .r = 255, .g = 0, .b = 0 }, m.stroke_styles.items[0].stroke.color);
+    // A value typed on the pen lets go of the colour.
+    var st = m.stroke_styles.items[0].stroke;
+    st.color = .{ .r = 1, .g = 2, .b = 3 };
+    try m.setStrokeStyle(pen, "Pen", st);
+    try std.testing.expectEqual(ObjectId.none, m.stroke_styles.items[0].colour);
+    try std.testing.expectEqual(c.id, m.fill_styles.items[0].colour);
+    // Own colours: named once.
+    _ = try m.addColour("Gold leaf", "#c8961e");
+    try std.testing.expectError(error.BadValue, m.addColour("gold-leaf", "#000000"));
+    const native = @import("native.zig");
+    const bytes = try native.encode(std.testing.allocator, &m);
+    defer std.testing.allocator.free(bytes);
+    var back = try native.decode(std.testing.allocator, bytes);
+    defer back.deinit();
+    try std.testing.expectEqual(@as(usize, 2), back.colours.items.len);
+    try std.testing.expectEqual(c.id, back.fill_styles.items[0].colour);
+    try std.testing.expectEqual(@as(u8, 0xc8), back.colours.items[1].value.srgb.r);
 }
 
 test "a parameter linked to a sheet's cell: applied, again when the cell changes, renamed rows followed, dropped with its object" {
