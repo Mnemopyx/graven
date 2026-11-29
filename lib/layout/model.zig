@@ -7388,6 +7388,39 @@ pub const Model = struct {
         defer m.syncSketchFigures(sid) catch {};
         const al = m.a();
         const gpa = m.arena.child_allocator;
+        switch (edit) {
+            .object_prop => |e| {
+                try sealedEdit(sk, edit);
+                // The sketch's own allocator: what it makes lives in it.
+                var remap: sketch_.composite.Remap = .{ .held = try m.heldPieces(m.a(), index) };
+                sketch_.composite.setProp(sk, al, e.object, e.name, e.value, &remap) catch |err| return compositeError(err);
+                try m.followRemap(index, &remap);
+                // Its array grids take its counts.
+                const obj = sk.groups.get(e.object) catch return error.BadSize;
+                for (m.panels.items) |*pn| for (pn.grids.items) |*g| m.gridCounts(g, sid, e.object, obj);
+                for (m.spaces.items) |*sp| for (sp.grids.items) |*g| m.gridCounts(g, sid, e.object, obj);
+                            _ = try sk.solve(gpa);
+                m.revision += 1;
+                return 0;
+            },
+            .drag, .drag_segment, .bezier_pull => {
+                _ = try applySketchEdit(sk, al, gpa, edit);
+                m.revision += 1;
+                return 0;
+            },
+            else => {},
+        }
+        const out = try applySketchEdit(sk, al, gpa, edit);
+        m.revision += 1;
+        return out;
+    }
+
+    /// Edit `edit` made on sketch `sk` alone, with no model round it: a
+    /// sketch's own geometry and constraints (the owner, 2026-11-29: a
+    /// drawing tool's preview is its edit made on a copy, so the tool's
+    /// geometry is made by one path). Not `object_prop`, which follows
+    /// into the model. `al` the sketch's allocator, `gpa` scratch.
+    pub fn applySketchEdit(sk: *sketch_.Sketch, al: Allocator, gpa: Allocator, edit: SketchEdit) Error!u32 {
         try sealedEdit(sk, edit);
         var out: u32 = 0;
         switch (edit) {
@@ -7452,16 +7485,7 @@ pub const Model = struct {
                 const obj = sketch_.composite.addPolygon(sk, al, e.c, e.corner, e.sides, e.construction) catch |err| return compositeError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[1];
             },
-            .object_prop => |e| {
-                // The sketch's own allocator: what it makes lives in it.
-                var remap: sketch_.composite.Remap = .{ .held = try m.heldPieces(m.a(), index) };
-                sketch_.composite.setProp(sk, al, e.object, e.name, e.value, &remap) catch |err| return compositeError(err);
-                try m.followRemap(index, &remap);
-                // Its array grids take its counts.
-                const obj = sk.groups.get(e.object) catch return error.BadSize;
-                for (m.panels.items) |*pn| for (pn.grids.items) |*g| m.gridCounts(g, sid, e.object, obj);
-                for (m.spaces.items) |*sp| for (sp.grids.items) |*g| m.gridCounts(g, sid, e.object, obj);
-            },
+            .object_prop => return error.WrongKind,
             .round_rect => |e| {
                 const obj = sketch_.library.addRoundRect(sk, al, e.variant, e.b, e.r, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
@@ -7470,7 +7494,6 @@ pub const Model = struct {
             .bezier => |e| out = try sk.addBezier(al, e.p[0], e.p[1], e.p[2], e.p[3], e.construction),
             .bezier_pull => |e| {
                 _ = try sk.pullBezier(al, gpa, e.g, e.t, e.to);
-                m.revision += 1;
                 return 0;
             },
             .rect => |e| {
@@ -7501,17 +7524,14 @@ pub const Model = struct {
             .crossing => |x| out = ((try sketch_.pieces.attachCrossing(sk, al, x, true)) orelse return error.NoSuchItem).geom,
             .drag => |e| {
                 _ = try sk.drag(al, gpa, e.p, e.to);
-                m.revision += 1;
                 return 0;
             },
             .drag_segment => |e| {
                 _ = try sk.dragSegment(al, gpa, e.g, e.by);
-                m.revision += 1;
                 return 0;
             },
         }
         _ = try sk.solve(gpa);
-        m.revision += 1;
         return out;
     }
 

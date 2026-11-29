@@ -35681,53 +35681,103 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
     defer sk_edit_merge = null;
     // Each click's part of the geometry made: one of its points, or a
     // point on it.
+    var mk: SkMake = .{};
+    const done = skToolMake(&mk, c, cons);
+    const made = done.made;
+    const roles = done.roles;
+    if (made) |g| skClickConstraints(g, roles);
+    // A polyline goes on from its last point (joined to it); other tools
+    // start again.
+    if (sk_tool == .polyline) {
+        sk_clicks[0] = c[1];
+        sk_given[0] = .{};
+        if (made) |g| sk_given[0].on = .{ .point = .{ .geom = g, .role = .end } };
+        sk_nclicks = 1;
+    } else sk_nclicks = 0;
+}
+
+/// Where a drawing tool's edits go (the owner, 2026-11-29: what a tool
+/// makes and what its preview shows come from one path): the document
+/// (its clicks done), or `sandbox`, a copy of the sketch a preview is made
+/// in and dropped. Only the document's is told, chosen or remembered.
+const SkMake = struct {
+    sandbox: ?*skl.Sketch = null,
+
+    fn commits(mk: *const SkMake) bool {
+        return mk.sandbox == null;
+    }
+
+    fn edit(mk: *const SkMake, e: layout.model.SketchEdit) ?u32 {
+        const sb = mk.sandbox orelse return skEdit(e);
+        const ar = dvui.currentWindow().arena();
+        return layout.model.Model.applySketchEdit(sb, ar, ar, e) catch null;
+    }
+
+    fn say(mk: *const SkMake, text: []const u8) void {
+        if (mk.commits()) tell(text);
+    }
+
+    fn item(mk: *const SkMake) ?SkPlace {
+        return if (mk.commits()) skItem() else null;
+    }
+
+    fn select(mk: *const SkMake, sk: *const skl.Sketch, o: skl.GroupId, toggle: bool, piece: ?SkPick) void {
+        if (mk.commits()) skSelectObject(sk, o, toggle, piece);
+    }
+};
+
+/// What drawing tool `sk_tool` makes from clicks `c` (as many as it
+/// takes), its geometry construction when `cons`: through `mk`, into the
+/// document or a preview's sandbox. The geometry made (for the clicks'
+/// constraints) and each click's part of it.
+fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u32, roles: [3]SkClickRole } {
     var roles = [3]SkClickRole{ .none, .none, .none };
     var made: ?u32 = null;
     switch (sk_tool) {
         .none => {},
         .point => {
-            made = skEdit(.{ .point = .{ .at = c[0], .construction = cons } });
+            made = mk.edit(.{ .point = .{ .at = c[0], .construction = cons } });
             roles[0] = .{ .point = .point };
         },
         .segment, .polyline => if (skDist(c[0], c[1]) > 1e-9) {
-            made = skEdit(.{ .segment = .{ .a = c[0], .b = c[1], .construction = cons } });
+            made = mk.edit(.{ .segment = .{ .a = c[0], .b = c[1], .construction = cons } });
             roles = .{ .{ .point = .start }, .{ .point = .end }, .none };
         },
         // A cubic Bézier curve (the owner, 2026-11-29): where it starts,
         // where it ends, then the start's handle (it leaves toward it),
         // then the end's (it arrives from it).
         .bezier => if (skDist(c[0], c[1]) > 1e-9) {
-            made = skEdit(.{ .bezier = .{ .p = .{ c[0], c[2], c[3], c[1] }, .construction = cons } });
+            made = mk.edit(.{ .bezier = .{ .p = .{ c[0], c[2], c[3], c[1] }, .construction = cons } });
             roles = .{ .{ .point = .start }, .{ .point = .end }, .none };
         },
         .circle => if (skDist(c[0], c[1]) > 1e-9) {
-            made = skEdit(.{ .circle = .{ .c = c[0], .r = skDist(c[0], c[1]), .construction = cons, .object = true } });
+            made = mk.edit(.{ .circle = .{ .c = c[0], .r = skDist(c[0], c[1]), .construction = cons, .object = true } });
             roles = .{ .{ .point = .centre }, .on, .none };
         },
         // Two points: the ends of a diameter (the owner, 2026-11-28).
         .circle_2pt => if (skDist(c[0], c[1]) > 1e-9) {
             const mid: geom.Point = .{ .x = (c[0].x + c[1].x) / 2, .y = (c[0].y + c[1].y) / 2 };
-            made = skEdit(.{ .circle = .{ .c = mid, .r = skDist(c[0], c[1]) / 2, .construction = cons, .object = true } });
+            made = mk.edit(.{ .circle = .{ .c = mid, .r = skDist(c[0], c[1]) / 2, .construction = cons, .object = true } });
             roles = .{ .on, .on, .none };
         },
         // Tangent to a curve where the first click touches it, through
         // the second click (the owner, 2026-11-28); kept tangent.
         .circle_tangent => if (skTangentAt(sk_given[0], c[0])) |at| {
             if (skl.library.tangentCircle(at.p, at.n, c[1])) |tc| {
-                made = skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .construction = cons, .object = true } });
-                if (made) |g| _ = skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = at.curve, .b = g } } } });
+                made = mk.edit(.{ .circle = .{ .c = tc.c, .r = tc.r, .construction = cons, .object = true } });
+                if (made) |g| _ = mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = at.curve, .b = g } } } });
                 roles = .{ .none, .on, .none };
-                sk_given[0] = .{};
-            } else tell("That point is on the tangent line: no circle touches there and passes through it. ");
+                if (mk.commits()) sk_given[0] = .{};
+            } else mk.say("That point is on the tangent line: no circle touches there and passes through it. ");
         } else {
-            tell("Start a tangent circle on a line, an arc or a circle. ");
+            mk.say("Start a tangent circle on a line, an arc or a circle. ");
         },
         .line => if (skDist(c[0], c[1]) > 1e-9) {
-            made = skEdit(.{ .line = .{ .through = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
+            made = mk.edit(.{ .line = .{ .through = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
             roles = .{ .on, .on, .none };
         },
         .ray => if (skDist(c[0], c[1]) > 1e-9) {
-            made = skEdit(.{ .ray = .{ .o = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
+            made = mk.edit(.{ .ray = .{ .o = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
             roles = .{ .{ .point = .origin }, .on, .none };
         },
         // An array: its centre then its edge (its first border there), or
@@ -35737,10 +35787,10 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         // angle and radius (the sweep as the pointer went round). Its
         // counts are the last used, changed after in its properties.
         .polar_grid => if (skPolarGridStaged(c[0], c[1], c[2])) |pg| {
-            made = skEdit(.{ .polar_grid = .{ .c = pg.c, .r = pg.r, .t = pg.t, .cols = array_tool.around, .rings = array_tool.rings } });
+            made = mk.edit(.{ .polar_grid = .{ .c = pg.c, .r = pg.r, .t = pg.t, .cols = array_tool.around, .rings = array_tool.rings } });
             roles = .{ .{ .point = .centre }, .{ .node = .{ 0, 0 } }, .{ .node = .{ skl.geometry.last, skl.geometry.last } } };
         } else {
-            tell("A polar grid needs a radius and an angle between its two sides. ");
+            mk.say("A polar grid needs a radius and an angle between its two sides. ");
         },
         // A dial, placed in stages as a polar grid is (the owner,
         // 2026-11-28): its centre, held; its first angle and rim radius,
@@ -35748,17 +35798,17 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         // labels' radius in proportion, its counts a clock's; all changed
         // after (dragged, constrained, in Properties).
         .dial => if (skDialStaged(c[0], c[1], c[2])) |d| {
-            made = skEdit(.{ .dial = .{ .c = d.c, .radii = d.radii, .t = d.t, .large = dial_tool.large, .small = dial_tool.small } });
+            made = mk.edit(.{ .dial = .{ .c = d.c, .radii = d.radii, .t = d.t, .large = dial_tool.large, .small = dial_tool.small } });
             roles = .{ .{ .point = .centre }, .{ .node = .{ 0, 0 } }, .none };
-            if (made) |g| if (skItem()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                skSelectObject(it.sketch, o, false, null);
+            if (made) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                mk.select(it.sketch, o, false, null);
             };
-            tell("Dial made: its counts, direction and labels are in Properties. ");
+            mk.say("Dial made: its counts, direction and labels are in Properties. ");
         } else {
-            tell("A dial needs a radius and an angle between its ends. ");
+            mk.say("A dial needs a radius and an angle between its ends. ");
         },
         .rect_array => if (@abs(c[0].x - c[1].x) > 1e-9 and @abs(c[0].y - c[1].y) > 1e-9) {
-            _ = skEdit(.{ .array = .{ .polar = false, .at = c[0], .to = c[1], .cols = array_tool.cols, .rows = array_tool.rows } });
+            _ = mk.edit(.{ .array = .{ .polar = false, .at = c[0], .to = c[1], .cols = array_tool.cols, .rows = array_tool.rows } });
         },
         // A round-rect, a library object (the owner, 2026-11-28): its
         // centre (held as a point of it, the object mirrored about it)
@@ -35771,12 +35821,12 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
             const variant: skl.library.RoundRectVariant = if (sk_tool == .rect_centre) .centre else .corners;
             const b = skl.library.roundRectBox(variant, c[0], c[1]);
             if (b.width() > 1e-9 and b.height() > 1e-9) {
-                if (skEdit(.{ .rect = .{ .variant = variant, .b = b, .construction = cons } })) |g| if (skItem()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                if (mk.edit(.{ .rect = .{ .variant = variant, .b = b, .construction = cons } })) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                     if (variant == .centre) skClickConstraints(g + skl.library.Rect.centre, .{ .{ .point = .point }, .none, .none });
-                    skSelectObject(it.sketch, o, false, null);
-                    tell("Rectangle made: drag it to resize; its width and height are in Properties. ");
+                    mk.select(it.sketch, o, false, null);
+                    mk.say("Rectangle made: drag it to resize; its width and height are in Properties. ");
                 };
-            } else tell("A rectangle needs a width and a height. ");
+            } else mk.say("A rectangle needs a width and a height. ");
         },
         // The owner, 2026-11-29: placed as a rectangle first, then a third
         // click pulls its corners in: it is where a corner arc's centre
@@ -35786,18 +35836,18 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
             const b = skl.library.roundRectBox(variant, c[0], c[1]);
             if (b.width() > 1e-9 and b.height() > 1e-9) {
                 const r = skRoundRectRadius(b, c[2]);
-                if (skEdit(.{ .round_rect = .{ .variant = variant, .b = b, .r = r, .construction = cons } })) |g| if (skItem()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                if (mk.edit(.{ .round_rect = .{ .variant = variant, .b = b, .r = r, .construction = cons } })) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                     // A click locked onto something, or typed, holds its
                     // centre there.
                     if (variant == .centre) skClickConstraints(g + skl.library.RoundRect.centre, .{ .{ .point = .point }, .none, .none });
-                    skSelectObject(it.sketch, o, false, null);
-                    tell("Round-rect made: drag it to resize; its width, height and corner radius are in Properties. ");
+                    mk.select(it.sketch, o, false, null);
+                    mk.say("Round-rect made: drag it to resize; its width, height and corner radius are in Properties. ");
                 };
-            } else tell("A round-rect needs a width and a height. ");
+            } else mk.say("A round-rect needs a width and a height. ");
         },
         // A regular polygon: its centre, then a corner.
         .polygon => if (skDist(c[0], c[1]) > 1e-9) {
-            _ = skEdit(.{ .polygon = .{ .c = c[0], .corner = c[1], .sides = polygon_sides, .construction = cons } });
+            _ = mk.edit(.{ .polygon = .{ .c = c[0], .corner = c[1], .sides = polygon_sides, .construction = cons } });
         },
         // A tessellation (the owner, 2026-11-28): one click inside a
         // closed path fills it, a tile centred there; its spacing, turn,
@@ -35805,20 +35855,20 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         .tessellate => if (sk_press_ctrl and sk_area_tess != null) {
             // Ctrl+click: the area joins the last tessellation made (or
             // comes out of it).
-            if (skEdit(.{ .tessellate_area = .{ .g = sk_area_tess.?, .at = c[0], .level = sk_area_level } })) |_| {
-                tell("Tessellation changed: the area joined to it, or taken out of it. ");
-            } else tell("That area cannot be joined to the tessellation. ");
-        } else if (skEdit(.{ .tessellate = .{ .at = c[0], .sides = tess_sides, .whole = tess_whole, .level = sk_area_level } })) |g| {
-            sk_area_tess = g;
-            if (skItem()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                skSelectObject(it.sketch, o, false, null);
+            if (mk.edit(.{ .tessellate_area = .{ .g = sk_area_tess.?, .at = c[0], .level = sk_area_level } })) |_| {
+                mk.say("Tessellation changed: the area joined to it, or taken out of it. ");
+            } else mk.say("That area cannot be joined to the tessellation. ");
+        } else if (mk.edit(.{ .tessellate = .{ .at = c[0], .sides = tess_sides, .whole = tess_whole, .level = sk_area_level } })) |g| {
+            if (mk.commits()) sk_area_tess = g;
+            if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                mk.select(it.sketch, o, false, null);
             };
-            tell("Tessellation made: Ctrl+click adds more areas to it; drag its centre to move the pattern; its spacing, turn and margin are in Properties. ");
+            mk.say("Tessellation made: Ctrl+click adds more areas to it; drag its centre to move the pattern; its spacing, turn and margin are in Properties. ");
         } else {
-            tell("No closed path round that place to fill. ");
+            mk.say("No closed path round that place to fill. ");
         },
         .arc_centre => if (skDist(c[0], c[1]) > 1e-9) {
-            made = skEdit(.{ .arc = .{ .c = c[0], .a = c[1], .b = c[2], .construction = cons, .object = true } });
+            made = mk.edit(.{ .arc = .{ .c = c[0], .a = c[1], .b = c[2], .construction = cons, .object = true } });
             roles = .{ .{ .point = .centre }, .{ .point = .start }, .none };
         },
         // A tangent arc (the owner, 2026-11-28): from the end of a line or
@@ -35827,20 +35877,20 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         // an arc, tangent).
         .arc_tangent => if (skTangentFrom(sk_given[0])) |from| {
             if (skl.library.tangentArc(from.p, from.t, c[1])) |ta| {
-                made = skEdit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .construction = cons, .object = true } });
+                made = mk.edit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .construction = cons, .object = true } });
                 if (made) |g| {
                     const at: skl.PointRef = .{ .geom = g, .role = if (ta.from_p) .start else .end };
-                    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, from.end } } } });
+                    _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, from.end } } } });
                     _ = if (from.line)
-                        skEdit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = from.end.geom } } } })
+                        mk.edit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = from.end.geom } } } })
                     else
-                        skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = from.end.geom, .b = g } } } });
+                        mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = from.end.geom, .b = g } } } });
                     roles = .{ .none, .{ .point = if (ta.from_p) .end else .start }, .none };
-                    sk_given[0] = .{};
+                    if (mk.commits()) sk_given[0] = .{};
                 }
-            } else tell("The end is in line with where the arc leaves: no arc turns there. ");
+            } else mk.say("The end is in line with where the arc leaves: no arc turns there. ");
         } else {
-            tell("Start a tangent arc on the end of a line or an arc. ");
+            mk.say("Start a tangent arc on the end of a line or an arc. ");
         },
         // An ellipse (the owner, 2026-11-28): its centre, the end of its
         // first axis, a point it passes through; or both ends of its first
@@ -35848,9 +35898,9 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         .ellipse_centre, .ellipse_axis => {
             const centre = if (sk_tool == .ellipse_centre) c[0] else skMid(c[0], c[1]);
             if (ellipseMinor(centre, c[1], c[2])) |b| {
-                made = skEdit(.{ .ellipse = .{ .c = centre, .major = c[1], .b = b, .construction = cons } });
+                made = mk.edit(.{ .ellipse = .{ .c = centre, .major = c[1], .b = b, .construction = cons } });
                 roles = if (sk_tool == .ellipse_centre) .{ .{ .point = .centre }, .{ .point = .major }, .on } else .{ .on, .{ .point = .major }, .on };
-            } else tell("The point is on its axis: no ellipse passes through it there. ");
+            } else mk.say("The point is on its axis: no ellipse passes through it there. ");
         },
         // An elliptical arc: its centre, the end of its first axis, where
         // it starts (it passes through), where it ends; counter-clockwise.
@@ -35860,20 +35910,20 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
             const v: geom.Point = .{ .x = -u.y / l * b, .y = u.x / l * b };
             const t0 = skl.ellipseParam(c[0], u, v, c[2]);
             const t1 = skl.ellipseParam(c[0], u, v, c[3]);
-            made = skEdit(.{ .ellipse = .{ .c = c[0], .major = c[1], .b = b, .ends = .{ t0, t1 }, .construction = cons } });
+            made = mk.edit(.{ .ellipse = .{ .c = c[0], .major = c[1], .b = b, .ends = .{ t0, t1 }, .construction = cons } });
             roles = .{ .{ .point = .centre }, .{ .point = .major }, .{ .point = .start } };
             // Its end, locked onto something: held there.
             if (made) |g| if (sk_given[3].on) |on| switch (on) {
-                .point => |q| _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, q } } } }),
-                .curve => |cv| _ = skEdit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = .{ .geom = g, .role = .end }, .on = cv } } } }),
+                .point => |q| _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, q } } } }),
+                .curve => |cv| _ = mk.edit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = .{ .geom = g, .role = .end }, .on = cv } } } }),
                 else => {},
             };
-        } else tell("The start is on its axis: no ellipse passes through it there. "),
+        } else mk.say("The start is on its axis: no ellipse passes through it there. "),
         .circle_3pt => if (circleThrough(c[0], c[1], c[2])) |centre| {
-            made = skEdit(.{ .circle = .{ .c = centre, .r = skDist(centre, c[0]), .construction = cons, .object = true } });
+            made = mk.edit(.{ .circle = .{ .c = centre, .r = skDist(centre, c[0]), .construction = cons, .object = true } });
             roles = .{ .on, .on, .on };
         } else {
-            tell("The three points are in line: no circle passes through them. ");
+            mk.say("The three points are in line: no circle passes through them. ");
         },
         .arc_3pt => if (circleThrough(c[0], c[2], c[1])) |centre| {
             // From the first click to the second, through the third: the
@@ -35882,25 +35932,17 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
             const sweep = normAngle(std.math.atan2(c[1].y - centre.y, c[1].x - centre.x) - a0);
             const through = normAngle(std.math.atan2(c[2].y - centre.y, c[2].x - centre.x) - a0);
             if (through < sweep) {
-                made = skEdit(.{ .arc = .{ .c = centre, .a = c[0], .b = c[1], .construction = cons, .object = true } });
+                made = mk.edit(.{ .arc = .{ .c = centre, .a = c[0], .b = c[1], .construction = cons, .object = true } });
                 roles = .{ .{ .point = .start }, .{ .point = .end }, .on };
             } else {
-                made = skEdit(.{ .arc = .{ .c = centre, .a = c[1], .b = c[0], .construction = cons, .object = true } });
+                made = mk.edit(.{ .arc = .{ .c = centre, .a = c[1], .b = c[0], .construction = cons, .object = true } });
                 roles = .{ .{ .point = .end }, .{ .point = .start }, .on };
             }
         } else {
-            tell("The three points are in line: no arc passes through them. ");
+            mk.say("The three points are in line: no arc passes through them. ");
         },
     }
-    if (made) |g| skClickConstraints(g, roles);
-    // A polyline goes on from its last point (joined to it); other tools
-    // start again.
-    if (sk_tool == .polyline) {
-        sk_clicks[0] = c[1];
-        sk_given[0] = .{};
-        if (made) |g| sk_given[0].on = .{ .point = .{ .geom = g, .role = .end } };
-        sk_nclicks = 1;
-    } else sk_nclicks = 0;
+    return .{ .made = made, .roles = roles };
 }
 
 /// Where a tangent arc starts (its first click, locked onto the end of a
@@ -38055,230 +38097,76 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     if (sk_summary) skSummary(area);
 }
 
-/// A guide while placing (a radius's circle): faint.
-fn skPreviewFaint(area: dvui.Rect.Physical, it: SkPlace, segs: []const geom.Segment) void {
-    const a = dvui.currentWindow().arena();
-    var pts: std.ArrayList(geom.Point) = .empty;
-    pts.append(a, segs[0].start()) catch return;
-    for (segs) |seg| flatten(a, &pts, seg, 0.5 / state.view.ppm) catch return;
-    const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-    for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
-    skDashed(phys, colors.select.opacity(0.5), dvui.windowNaturalScale());
+/// While a tool places: what a click at `p` would make, made by the tool
+/// itself (`skToolMake`) in a copy of the sketch and drawn, the copy then
+/// dropped (the owner, 2026-11-29: one path for what tools make and what
+/// they show, not a drawing per tool). A guide from the last click to
+/// the pointer. `ghost`: faint and dashed (the pointer's own place, a
+/// snap aside).
+fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32, ghost: bool) void {
+    const ar = dvui.currentWindow().arena();
+    const last = sk_clicks[sk_nclicks - 1];
+    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = px, .color = .{ .color = (if (ghost) skGhostColour() else colors.select).opacity(0.5) } });
+    // Tessellating finds the area round each click: not done each frame.
+    if (sk_tool == .tessellate) return;
+    var sb = it.sketch.clone(ar) catch return;
+    const n0 = sb.geometry.items.len;
+    const mk: SkMake = .{ .sandbox = &sb };
+    _ = skToolMake(&mk, skStageClicks(p), sk_construction);
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    for (sb.geometry.items[@min(n0, sb.geometry.items.len)..]) |g| {
+        if (g.removed) continue;
+        switch (g.kind) {
+            .point => |q| if (!ghost) skDot(skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, colors.select),
+            else => sb.appendSegments(ar, g, &segs) catch {},
+        }
+    }
+    for (segs.items) |sg| skPreviewAs(ghost, area, it, &.{sg});
 }
 
-/// While a tool places (or the pointer snaps away from itself): the
-/// preview of what a click at `p` makes, the tool's clicks so far to it.
-/// `ghost`: faint and dashed (the pointer's own place, a snap aside).
-fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32, ghost: bool) void {
-    const last = sk_clicks[sk_nclicks - 1];
-        switch (sk_tool) {
-            .circle => {
-                const r = skDist(sk_clicks[0], p);
-                var buf4: [4]geom.Segment = undefined;
-                const segs = geom.arc(sk_clicks[0], r, 0, 2 * std.math.pi, &buf4);
-                skPreviewAs(ghost, area, it, segs);
-            },
-            // Three points: the circle (or arc) through the two clicks
-            // and the pointer, before the third click.
-            .circle_3pt, .arc_3pt => if (sk_nclicks == 2) {
-                const c = sk_clicks;
-                if (circleThrough(c[0], c[1], p)) |centre| {
-                    const r = skDist(centre, c[0]);
-                    var buf4: [4]geom.Segment = undefined;
-                    if (sk_tool == .circle_3pt) {
-                        skPreviewAs(ghost, area, it, geom.arc(centre, r, 0, 2 * std.math.pi, &buf4));
-                    } else {
-                        // From the first click to the second, the way
-                        // round that passes the pointer.
-                        const a0 = std.math.atan2(c[0].y - centre.y, c[0].x - centre.x);
-                        const sweep = normAngle(std.math.atan2(c[1].y - centre.y, c[1].x - centre.x) - a0);
-                        const through = normAngle(std.math.atan2(p.y - centre.y, p.x - centre.x) - a0);
-                        skPreviewAs(ghost, area, it, geom.arc(centre, r, a0, if (through < sweep) sweep else sweep - 2 * std.math.pi, &buf4));
-                    }
-                } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c[0]), skPx(area, it, c[1]) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } }),
-            // An arc about its centre: from its start to the pointer's
-            // angle, counter-clockwise.
-            .arc_centre => if (sk_nclicks == 2) {
-                const c0 = sk_clicks[0];
-                const r = skDist(c0, sk_clicks[1]);
-                const a0 = std.math.atan2(sk_clicks[1].y - c0.y, sk_clicks[1].x - c0.x);
-                const sweep = normAngle(std.math.atan2(p.y - c0.y, p.x - c0.x) - a0);
-                var buf4: [4]geom.Segment = undefined;
-                if (r > 1e-9 and sweep > 1e-9) skPreviewAs(ghost, area, it, geom.arc(c0, r, a0, sweep, &buf4));
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
-            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } }),
-            // A polar grid: after its centre, the circle its first side's
-            // radius gives and that side; after the first side, the whole
-            // grid as it would be placed, with its counts.
-            .polar_grid => if (sk_nclicks == 1) {
-                const c0 = sk_clicks[0];
-                const r = skDist(c0, p);
-                var buf4: [4]geom.Segment = undefined;
-                if (r > 1e-9) skPreviewFaint(area, it, geom.arc(c0, r, 0, 2 * std.math.pi, &buf4));
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-            } else if (skPolarGridStaged(sk_clicks[0], sk_clicks[1], p)) |pg| {
-                const ar = dvui.currentWindow().arena();
-                var segs: std.ArrayList(geom.Segment) = .empty;
-                skl.polarGridShape(ar, pg.c, pg.r, pg.t, array_tool.around, array_tool.rings, &segs) catch {};
-                for (segs.items) |sg| skPreviewAs(ghost, area, it, &.{sg});
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
-            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } }),
-            // A dial: after its centre, its rim's circle and first angle;
-            // after that, the whole dial as it would be placed, its labels'
-            // places dotted.
-            .dial => if (sk_nclicks == 1) {
-                const c0 = sk_clicks[0];
-                const r = skDist(c0, p);
-                var buf4: [4]geom.Segment = undefined;
-                if (r > 1e-9) skPreviewFaint(area, it, geom.arc(c0, r, 0, 2 * std.math.pi, &buf4));
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-            } else if (skDialStaged(sk_clicks[0], sk_clicks[1], p)) |d| {
-                const ar = dvui.currentWindow().arena();
-                var segs: std.ArrayList(geom.Segment) = .empty;
-                skl.dialShape(ar, d.c, d.radii, d.t, dial_tool.large, dial_tool.small, &segs) catch {};
-                for (segs.items) |sg| skPreviewAs(ghost, area, it, &.{sg});
-                const sweep = d.t[1] - d.t[0];
-                const full = @abs(@abs(sweep) - 2 * std.math.pi) < 1e-9;
-                const n = if (full) dial_tool.large else dial_tool.large + 1;
-                for (0..n) |k| {
-                    const t = d.t[0] + sweep * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(dial_tool.large));
-                    skDot(skPx(area, it, .{ .x = d.c.x + d.radii[3] * @cos(t), .y = d.c.y + d.radii[3] * @sin(t) }), 2.5 * px, colors.select);
-                }
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
-            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } }),
-            // A tangent arc: from the end it leaves, to the pointer.
-            .arc_tangent => if (skTangentFrom(sk_given[0])) |from| {
-                if (skl.library.tangentArc(from.p, from.t, p)) |ta| {
-                    const r = skDist(ta.c, ta.a);
-                    const a0 = std.math.atan2(ta.a.y - ta.c.y, ta.a.x - ta.c.x);
-                    const sweep = normAngle(std.math.atan2(ta.b.y - ta.c.y, ta.b.x - ta.c.x) - a0);
-                    var buf4: [4]geom.Segment = undefined;
-                    if (r > 1e-9 and sweep > 1e-9) skPreviewAs(ghost, area, it, geom.arc(ta.c, r, a0, sweep, &buf4));
-                } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-            },
-            // A Bézier curve: its chord to the pointer; then the curve with
-            // the start's handle at the pointer; then the end's; each
-            // handle drawn from its end.
-            .bezier => if (sk_nclicks == 1) {
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-            } else {
-                const p0 = sk_clicks[0];
-                const p3 = sk_clicks[1];
-                const c1 = if (sk_nclicks >= 3) sk_clicks[2] else p;
-                const c2 = if (sk_nclicks >= 3) p else p3;
-                skPreviewAs(ghost, area, it, &.{.{ .cubic = .{ p0, c1, c2, p3 } }});
-                const faint = colors.select.opacity(0.5);
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, p0), skPx(area, it, c1) } }, .{ .thickness = 1 * px, .color = .{ .color = faint } });
-                skDot(skPx(area, it, c1), 2.5 * px, faint);
-                if (sk_nclicks >= 3) {
-                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, p3), skPx(area, it, c2) } }, .{ .thickness = 1 * px, .color = .{ .color = faint } });
-                    skDot(skPx(area, it, c2), 2.5 * px, faint);
-                }
-            },
-            // An ellipse: to its first axis's end, then through the
-            // pointer; an elliptical arc: then from where it starts round
-            // to the pointer (the rest faint).
-            .ellipse_centre, .ellipse_axis, .ellipse_arc => {
-                const centre = if (sk_tool == .ellipse_axis) skMid(sk_clicks[0], if (sk_nclicks >= 2) sk_clicks[1] else p) else sk_clicks[0];
-                if (sk_nclicks == 1) {
-                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
-                } else {
-                    const through = if (sk_nclicks == 3) sk_clicks[2] else p;
-                    if (ellipseMinor(centre, sk_clicks[1], through)) |b| {
-                        const u: geom.Point = .{ .x = sk_clicks[1].x - centre.x, .y = sk_clicks[1].y - centre.y };
-                        const l = std.math.hypot(u.x, u.y);
-                        const v: geom.Point = .{ .x = -u.y / l * b, .y = u.x / l * b };
-                        var buf4: [4]geom.Segment = undefined;
-                        if (sk_nclicks == 3) {
-                            skPreviewFaint(area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
-                            const t0 = skl.ellipseParam(centre, u, v, sk_clicks[2]);
-                            var sweep = skl.ellipseParam(centre, u, v, p) - t0;
-                            if (sweep <= 0) sweep += 2 * std.math.pi;
-                            skPreviewAs(ghost, area, it, geom.ellipseArc(centre, u, v, t0, sweep, &buf4));
-                        } else if (sk_tool == .ellipse_arc) {
-                            skPreviewFaint(area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
-                        } else skPreviewAs(ghost, area, it, geom.ellipseArc(centre, u, v, 0, 2 * std.math.pi, &buf4));
-                    }
-                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, centre), skPx(area, it, sk_clicks[1]) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
-                }
-            },
-            // A circle on a diameter: through both ends.
-            .circle_2pt => {
-                const c0 = sk_clicks[0];
-                const r = skDist(c0, p) / 2;
-                var buf4: [4]geom.Segment = undefined;
-                if (r > 1e-9) skPreviewAs(ghost, area, it, geom.arc(.{ .x = (c0.x + p.x) / 2, .y = (c0.y + p.y) / 2 }, r, 0, 2 * std.math.pi, &buf4));
-                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, c0), skPx(area, it, p) } }, .{ .thickness = 1 * px, .color = .{ .color = colors.select.opacity(0.5) } });
-            },
-            // A tangent circle: touching where the first click was,
-            // through the pointer.
-            .circle_tangent => if (skTangentAt(sk_given[0], sk_clicks[0])) |at| {
-                if (skl.library.tangentCircle(at.p, at.n, p)) |tc| {
-                    var buf4: [4]geom.Segment = undefined;
-                    skPreviewAs(ghost, area, it, geom.arc(tc.c, tc.r, 0, 2 * std.math.pi, &buf4));
-                }
-                skDot(skPx(area, it, at.p), 3 * px, colors.select);
-            },
-            // A rectangle: the outline as it would be placed (about its
-            // centre: its mirror axes too).
-            .rect_corners, .rect_centre => {
-                const b = skl.library.roundRectBox(if (sk_tool == .rect_centre) .centre else .corners, sk_clicks[0], p);
-                if (b.width() > 1e-9 and b.height() > 1e-9) {
-                    const q = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
-                    var segs: [4]geom.Segment = undefined;
-                    for (0..4) |i| segs[i] = .{ .line = .{ q[i], q[(i + 1) % 4] } };
-                    skPreviewAs(ghost, area, it, &segs);
-                    if (sk_tool == .rect_centre) {
-                        const c0 = sk_clicks[0];
-                        const faint_sel: dvui.Color = colors.select.opacity(0.5);
-                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = b.x0, .y = c0.y }), skPx(area, it, .{ .x = b.x1, .y = c0.y }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
-                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = c0.x, .y = b.y0 }), skPx(area, it, .{ .x = c0.x, .y = b.y1 }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
-                    }
-                }
-            },
-            // A round-rect: first its rectangle, square-cornered; once that
-            // is placed, the corners pulled in to the radius the pointer
-            // sets (where a corner arc's centre goes, marked).
-            .round_rect_centre, .round_rect_corners => {
-                const variant: skl.library.RoundRectVariant = if (sk_tool == .round_rect_centre) .centre else .corners;
-                const b = skl.library.roundRectBox(variant, sk_clicks[0], if (sk_nclicks >= 2) sk_clicks[1] else p);
-                if (b.width() > 1e-9 and b.height() > 1e-9) {
-                    if (sk_nclicks < 2) {
-                        const q = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
-                        var segs: [4]geom.Segment = undefined;
-                        for (0..4) |i| segs[i] = .{ .line = .{ q[i], q[(i + 1) % 4] } };
-                        skPreviewAs(ghost, area, it, &segs);
-                    } else {
-                        const r = skRoundRectRadius(b, p);
-                        const ar = dvui.currentWindow().arena();
-                        var segs: std.ArrayList(geom.Segment) = .empty;
-                        skl.library.roundRectShape(ar, b, r, &segs) catch {};
-                        skPreviewAs(ghost, area, it, segs.items);
-                        const k = skNearestCorner(b, p);
-                        const ac: geom.Point = .{ .x = k.x + (if (k.x == b.x0) r else -r), .y = k.y + (if (k.y == b.y0) r else -r) };
-                        const faint_sel: dvui.Color = colors.select.opacity(0.5);
-                        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, .{ .x = ac.x, .y = k.y }), skPx(area, it, ac), skPx(area, it, .{ .x = k.x, .y = ac.y }) } }, .{ .thickness = 1 * px, .color = .{ .color = faint_sel } });
-                        skDot(skPx(area, it, ac), 3 * px, colors.select);
-                    }
-                }
-            },
-            .polygon => if (skDist(sk_clicks[0], p) > 1e-9) {
-                const c0 = sk_clicks[0];
-                const r = skDist(c0, p);
-                const t0 = std.math.atan2(p.y - c0.y, p.x - c0.x);
-                const n = polygon_sides;
-                const ar = dvui.currentWindow().arena();
-                const segs = ar.alloc(geom.Segment, n) catch return;
-                for (0..n) |i| {
-                    const ta = t0 + 2 * std.math.pi * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n));
-                    const tb = t0 + 2 * std.math.pi * @as(f64, @floatFromInt(i + 1)) / @as(f64, @floatFromInt(n));
-                    segs[i] = .{ .line = .{ .{ .x = c0.x + r * @cos(ta), .y = c0.y + r * @sin(ta) }, .{ .x = c0.x + r * @cos(tb), .y = c0.y + r * @sin(tb) } } };
-                }
-                skPreviewAs(ghost, area, it, segs);
-            },
-            else => skPreviewAs(ghost, area, it, &.{.{ .line = .{ last, p } }}),
+/// The clicks a tool's preview is made from: those made, the pointer `p`
+/// as the next, and any after it standing in for stages not reached (a
+/// full turn for a sweep not yet given, a round-rect's starting radius,
+/// an ellipse half as wide as long, a Bézier curve's handles on its ends).
+fn skStageClicks(p: geom.Point) [4]geom.Point {
+    var c = sk_clicks;
+    const n = sk_nclicks;
+    const need = skToolClicks(sk_tool);
+    for (n..@max(need, n + 1)) |i| if (i < c.len) {
+        c[i] = p;
+    };
+    const turned = struct {
+        fn f(about: geom.Point, q: geom.Point, by: f64) geom.Point {
+            const dx = q.x - about.x;
+            const dy = q.y - about.y;
+            return .{ .x = about.x + dx * @cos(by) - dy * @sin(by), .y = about.y + dx * @sin(by) + dy * @cos(by) };
         }
+    }.f;
+    switch (sk_tool) {
+        .arc_centre => if (n == 1) {
+            c[2] = turned(c[0], p, -1e-3);
+        },
+        .ellipse_centre, .ellipse_axis, .ellipse_arc => if (n == 1) {
+            const centre = if (sk_tool == .ellipse_axis) skMid(c[0], p) else c[0];
+            c[2] = .{ .x = centre.x - (p.y - centre.y) / 2, .y = centre.y + (p.x - centre.x) / 2 };
+            c[3] = turned(centre, c[2], -1e-3);
+        } else if (n == 2 and sk_tool == .ellipse_arc) {
+            c[3] = turned(c[0], p, -1e-3);
+        },
+        .round_rect_centre, .round_rect_corners => if (n == 1) {
+            const b = skl.library.roundRectBox(if (sk_tool == .round_rect_centre) .centre else .corners, c[0], p);
+            const r = skl.library.startRadius(b);
+            c[2] = .{ .x = b.x1 - r, .y = b.y1 - r };
+        },
+        .bezier => if (n == 1) {
+            c[2] = c[0];
+            c[3] = p;
+        } else if (n == 2) {
+            c[3] = c[1];
+        },
+        else => {},
+    }
+    return c;
 }
 
 /// The pointer's own place, snapped away from: the text's ink, faint (not
@@ -38295,10 +38183,6 @@ fn skSnapGhost(raw: dvui.Point.Physical, to: dvui.Point.Physical, px: f32) void 
     dvui.Path.stroke(.{ .points = &.{ .{ .x = raw.x - k, .y = raw.y }, .{ .x = raw.x + k, .y = raw.y } } }, .{ .thickness = px, .color = .{ .color = c } });
     dvui.Path.stroke(.{ .points = &.{ .{ .x = raw.x, .y = raw.y - k }, .{ .x = raw.x, .y = raw.y + k } } }, .{ .thickness = px, .color = .{ .color = c } });
     skDashed(&.{ raw, to }, c, px);
-}
-
-fn skPreview(area: dvui.Rect.Physical, it: SkPlace, segs: []const geom.Segment) void {
-    skPreviewAs(false, area, it, segs);
 }
 
 /// `ghost`: faint and dashed.
