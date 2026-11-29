@@ -538,6 +538,12 @@ pub fn place(s: *Sketch, a: Allocator, id: GroupId, to: Placement) Error!void {
                 P.set(v, map, ar.a);
                 P.set(v, map, ar.b);
             },
+            .bezier => |bz| {
+                P.set(v, map, bz.a);
+                P.set(v, map, bz.c1);
+                P.set(v, map, bz.c2);
+                P.set(v, map, bz.b);
+            },
             .ellipse => |e| {
                 P.set(v, map, e.c);
                 P.set(v, map, e.major);

@@ -49,6 +49,19 @@ pub const Ellipse = struct {
     ends: ?[2]Pt = null,
 };
 
+/// A cubic Bézier curve (the owner, 2026-11-29): from `a` to `b`, its
+/// shape from two control points, `c1` (the start's handle: the curve
+/// leaves `a` toward it, its tangent there 3 (c1 - a)) and `c2` (the end's
+/// handle: it arrives at `b` from it, its tangent there 3 (b - c2)). All
+/// four are ordinary points (roles `start`, `control1`, `control2`,
+/// `end`), constrained like any other.
+pub const Bezier = struct {
+    a: Pt,
+    c1: Pt,
+    c2: Pt,
+    b: Pt,
+};
+
 pub const Geometry = struct {
     kind: union(enum) {
         point: Pt,
@@ -68,6 +81,8 @@ pub const Geometry = struct {
         /// an arc of it, counter-clockwise from the first to the second
         /// (roles `start`, `end`; internal equations keep them on it).
         ellipse: Ellipse,
+        /// A cubic Bézier curve: see `Bezier`.
+        bezier: Bezier,
         /// Infinite: the points p with n·p = rho, n = (cos theta, sin theta).
         line: struct { theta: VarId, rho: VarId },
         /// From `o` in direction (cos angle, sin angle), without end.
@@ -100,7 +115,7 @@ pub const Geometry = struct {
 /// the last, which stays the last whatever its count).
 pub const PointRef = struct {
     geom: GeomId,
-    role: enum { point, start, end, centre, origin, node, major, minor } = .point,
+    role: enum { point, start, end, centre, origin, node, major, minor, control1, control2 } = .point,
     i: u32 = 0,
     j: u32 = 0,
 };
@@ -466,6 +481,13 @@ pub const Store = struct {
                 .minor => e.minor,
                 .start => if (e.ends) |en| en[0] else error.NoSuchPoint,
                 .end => if (e.ends) |en| en[1] else error.NoSuchPoint,
+                else => error.NoSuchPoint,
+            },
+            .bezier => |bz| switch (r.role) {
+                .start => bz.a,
+                .control1 => bz.c1,
+                .control2 => bz.c2,
+                .end => bz.b,
                 else => error.NoSuchPoint,
             },
             .ray => |ry| if (r.role == .origin) ry.o else error.NoSuchPoint,
@@ -944,6 +966,12 @@ pub const Local = struct {
                     l.addMap(ar.a, t);
                     l.addMap(ar.b, t);
                 },
+                .bezier => |bz| {
+                    l.addMap(bz.a, t);
+                    l.addMap(bz.c1, t);
+                    l.addMap(bz.c2, t);
+                    l.addMap(bz.b, t);
+                },
                 .ellipse => |e| {
                     l.addMap(e.c, t);
                     l.addMap(e.major, t);
@@ -1174,6 +1202,7 @@ pub const Local = struct {
                         break :blk (try l.ref(po.p)).sub(cc).len().sub(l.p(ar.a).sub(cc).len());
                     },
                     .ellipse => |e| l.onEllipse(try l.ref(po.p), e),
+                    .bezier => |bz| l.onBezier(try l.ref(po.p), bz),
                     .point, .affine, .polar_grid, .tessellation => return error.WrongKind,
                 };
             },
@@ -1280,6 +1309,35 @@ pub const Local = struct {
     /// How far `q` is off ellipse `e`, roughly in its units: with U and V
     /// its coordinates along the semi-axes as shares of them, sqrt(U² +
     /// V²) - 1, scaled by the semi-axes' geometric mean.
+    /// How far `q` is off Bézier curve `bz`, signed (left of it
+    /// positive): measured from the nearest point of it, B(t*), across its
+    /// tangent there. t* is found from the values alone and held: at the
+    /// nearest point the distance does not change with t to first order,
+    /// so the derivatives are right (the envelope theorem).
+    pub fn onBezier(l: *Local, q: V, bz: Bezier) D {
+        const p0 = l.p(bz.a);
+        const p1 = l.p(bz.c1);
+        const p2 = l.p(bz.c2);
+        const p3 = l.p(bz.b);
+        const P = geom.Point;
+        const ctl = [4]P{ .{ .x = p0.x.v, .y = p0.y.v }, .{ .x = p1.x.v, .y = p1.y.v }, .{ .x = p2.x.v, .y = p2.y.v }, .{ .x = p3.x.v, .y = p3.y.v } };
+        const t = geom.cubicNearest(ctl, .{ .x = q.x.v, .y = q.y.v });
+        const u = 1 - t;
+        const w = [4]f64{ u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t };
+        const dw = [4]f64{ -3 * u * u, 3 * u * u - 6 * u * t, 6 * u * t - 3 * t * t, 3 * t * t };
+        const ps = [4]V{ p0, p1, p2, p3 };
+        var b: V = .{ .x = D.c(0), .y = D.c(0) };
+        var d: V = .{ .x = D.c(0), .y = D.c(0) };
+        for (ps, w, dw) |pp, k, dk| {
+            b = .{ .x = b.x.add(pp.x.mul(D.c(k))), .y = b.y.add(pp.y.mul(D.c(k))) };
+            d = .{ .x = d.x.add(pp.x.mul(D.c(dk))), .y = d.y.add(pp.y.mul(D.c(dk))) };
+        }
+        // A tangent of no length (a handle on its end): its chord.
+        if (!(d.x.v * d.x.v + d.y.v * d.y.v > 1e-24)) d = p3.sub(p0);
+        if (!(d.x.v * d.x.v + d.y.v * d.y.v > 1e-24)) return q.sub(p0).len();
+        return d.unit().cross(q.sub(b));
+    }
+
     pub fn onEllipse(l: *Local, q: V, e: Ellipse) D {
         const cc = l.p(e.c);
         const ma = l.p(e.major).sub(cc);

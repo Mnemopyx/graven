@@ -519,12 +519,90 @@ fn quadAt(p: [3]Point, t: f64) Point {
     };
 }
 
-fn cubicAt(p: [4]Point, t: f64) Point {
+/// Cubic Bézier `p` at `t` (0 its start, 1 its end).
+pub fn cubicAt(p: [4]Point, t: f64) Point {
     const u = 1 - t;
     return .{
         .x = u * u * u * p[0].x + 3 * u * u * t * p[1].x + 3 * u * t * t * p[2].x + t * t * t * p[3].x,
         .y = u * u * u * p[0].y + 3 * u * u * t * p[1].y + 3 * u * t * t * p[2].y + t * t * t * p[3].y,
     };
+}
+
+/// Cubic Bézier `p`'s derivative at `t` (its tangent, as long as its
+/// speed).
+pub fn cubicDeriv(p: [4]Point, t: f64) Point {
+    const u = 1 - t;
+    const a = 3 * u * u;
+    const b = 6 * u * t;
+    const c = 3 * t * t;
+    return .{
+        .x = a * (p[1].x - p[0].x) + b * (p[2].x - p[1].x) + c * (p[3].x - p[2].x),
+        .y = a * (p[1].y - p[0].y) + b * (p[2].y - p[1].y) + c * (p[3].y - p[2].y),
+    };
+}
+
+/// The t (0 to 1) of the point of cubic Bézier `p` nearest `q`: the best
+/// of 64 samples, then Newton's steps on (B(t) - q)·B'(t) = 0.
+pub fn cubicNearest(p: [4]Point, q: Point) f64 {
+    const n = 64;
+    var best: f64 = 0;
+    var bd = std.math.inf(f64);
+    for (0..n + 1) |i| {
+        const t = @as(f64, @floatFromInt(i)) / n;
+        const b = cubicAt(p, t);
+        const d = (b.x - q.x) * (b.x - q.x) + (b.y - q.y) * (b.y - q.y);
+        if (d < bd) {
+            bd = d;
+            best = t;
+        }
+    }
+    var t = best;
+    for (0..8) |_| {
+        const b = cubicAt(p, t);
+        const d1 = cubicDeriv(p, t);
+        // The second derivative.
+        const u = 1 - t;
+        const d2: Point = .{
+            .x = 6 * u * (p[2].x - 2 * p[1].x + p[0].x) + 6 * t * (p[3].x - 2 * p[2].x + p[1].x),
+            .y = 6 * u * (p[2].y - 2 * p[1].y + p[0].y) + 6 * t * (p[3].y - 2 * p[2].y + p[1].y),
+        };
+        const f = (b.x - q.x) * d1.x + (b.y - q.y) * d1.y;
+        const df = d1.x * d1.x + d1.y * d1.y + (b.x - q.x) * d2.x + (b.y - q.y) * d2.y;
+        if (!(@abs(df) > 1e-18)) break;
+        const next = std.math.clamp(t - f / df, 0, 1);
+        if (@abs(next - t) < 1e-14) {
+            t = next;
+            break;
+        }
+        t = next;
+    }
+    const bt = cubicAt(p, t);
+    const dt = (bt.x - q.x) * (bt.x - q.x) + (bt.y - q.y) * (bt.y - q.y);
+    return if (dt <= bd) t else best;
+}
+
+/// The part of cubic Bézier `p` from `t0` to `t1` (t0 < t1), itself a
+/// cubic Bézier (de Casteljau's subdivision, twice).
+pub fn cubicPart(p: [4]Point, t0: f64, t1: f64) [4]Point {
+    const right = cubicSplit(p, t0)[1];
+    if (!(t0 < 1)) return .{ p[3], p[3], p[3], p[3] };
+    return cubicSplit(right, std.math.clamp((t1 - t0) / (1 - t0), 0, 1))[0];
+}
+
+/// Cubic Bézier `p` cut at `t` into two.
+pub fn cubicSplit(p: [4]Point, t: f64) [2][4]Point {
+    const L = struct {
+        fn lerp(a: Point, b: Point, k: f64) Point {
+            return .{ .x = a.x + (b.x - a.x) * k, .y = a.y + (b.y - a.y) * k };
+        }
+    };
+    const a = L.lerp(p[0], p[1], t);
+    const b = L.lerp(p[1], p[2], t);
+    const c = L.lerp(p[2], p[3], t);
+    const d = L.lerp(a, b, t);
+    const e = L.lerp(b, c, t);
+    const f = L.lerp(d, e, t);
+    return .{ .{ p[0], a, d, f }, .{ f, e, c, p[3] } };
 }
 
 /// A closed contour: each segment starts where the previous one ends, and

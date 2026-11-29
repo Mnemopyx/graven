@@ -386,6 +386,26 @@ def tool_line():
     return dashes([(1.5, 17.5), (22.5, 1.5)], 2.0, 1.5) + hot(7, 13.3) + hot(17, 5.7)
 
 
+def bez_pts(p0, p1, p2, p3, n=24):
+    """A cubic Bézier curve as a polyline of `n` steps."""
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        u = 1 - t
+        out.append((u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
+                    u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1]))
+    return out
+
+
+BEZ = ((3, 17), (5, 2.5), (19, 21), (21, 6))  # start, its handle, the end's handle, end
+
+
+def tool_bezier():
+    p0, c1, c2, p3 = BEZ
+    return (construction([p0, c1]) + construction([p3, c2]) + [("ink", bez_pts(p0, c1, c2, p3))]
+            + hot(*p0) + hot(*c1) + hot(*c2) + hot(*p3))
+
+
 def tool_polyline():
     p = [(3, 16), (8, 4.5), (15, 13.5), (21, 3.5)]
     return polyline(p) + sum((hot(*q) for q in p), [])
@@ -588,6 +608,7 @@ ICONS = {
     "tool-ray": tool_ray(),
     "tool-line": tool_line(),
     "tool-polyline": tool_polyline(),
+    "tool-bezier": tool_bezier(),
     "tool-arc-centre": tool_arc_centre(),
     "tool-arc-3pt": tool_arc_3pt(),
     "tool-circle-centre": tool_circle_centre(),
@@ -614,6 +635,7 @@ ICONS = {
     "geo-segment": line(5, 17, 19, 5) + dot(5, 17) + dot(19, 5),
     "geo-circle": closed_fill(arc(12, 11, 7.5, 0, 2 * math.pi, 40)[:-1]) + dot(12, 11, 1.3),
     "geo-arc": ring(12, 14, 8.5, math.pi, 2 * math.pi, 16) + dot(3.5, 14) + dot(20.5, 14) + dot(12, 14, 1.3),
+    "geo-bezier": [("ink", bez_pts((3, 17), (6, 3), (18, 20), (21, 5)))] + dot(3, 17) + dot(21, 5),
     "geo-line": dashes([(1.5, 17.5), (22.5, 1.5)], 2.0, 1.5),
     "geo-ray": dashes([(4, 16), (20.5, 3.4)], 2.0, 1.5) + arrow(4, 16, 20.5, 3.4, 3.0)[1:] + dot(4, 16),
     "geo-edge": [("fill", [(4, 4), (20, 4), (20, 18), (4, 18)], "base")] + line(4, 4, 4, 18) + dashes([(4, 4), (20, 4), (20, 18), (4, 18)], 2, 1.5),

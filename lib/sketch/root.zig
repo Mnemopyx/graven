@@ -259,6 +259,53 @@ pub const Sketch = struct {
         return s.add(a, .{ .kind = .{ .ellipse = e }, .construction = construction });
     }
 
+    /// A cubic Bézier curve from `p0` to `p3`, its handles `c1` (the
+    /// start's) and `c2` (the end's).
+    pub fn addBezier(s: *Sketch, a: Allocator, p0: Point, c1: Point, c2: Point, p3: Point, construction: bool) Error!GeomId {
+        return s.add(a, .{ .kind = .{ .bezier = .{ .a = try s.pt(a, p0, false), .c1 = try s.pt(a, c1, false), .c2 = try s.pt(a, c2, false), .b = try s.pt(a, p3, false) } }, .construction = construction });
+    }
+
+    /// Bézier curve `bz`'s four points as they are now.
+    pub fn bezierPoints(s: *const Sketch, bz: geometry.Bezier) [4]Point {
+        return .{ s.val(bz.a), s.val(bz.c1), s.val(bz.c2), s.val(bz.b) };
+    }
+
+    /// Pulls Bézier curve `g` so that its point at `t` goes to `to` (the
+    /// owner, 2026-11-29: a point along the path pulled, the curve made to
+    /// pass through it): its ends stay; its handles move, as little as
+    /// will do it (the least change: each by its basis weight over the sum
+    /// of their squares), then the constraints are solved with them held
+    /// there (as a drag holds a point), and let go. Near an end, where a
+    /// handle barely moves the curve, the change is bounded.
+    pub fn pullBezier(s: *Sketch, a: Allocator, gpa: Allocator, g: GeomId, t_in: f64, to: Point) Error!solver.Result {
+        const geo = try s.get(g);
+        const bz = switch (geo.kind) {
+            .bezier => |b| b,
+            else => return error.WrongKind,
+        };
+        const t = std.math.clamp(t_in, 0.02, 0.98);
+        const p = s.bezierPoints(bz);
+        const now = geom.cubicAt(p, t);
+        const d: Point = .{ .x = to.x - now.x, .y = to.y - now.y };
+        const u = 1 - t;
+        const w1 = 3 * u * u * t;
+        const w2 = 3 * u * t * t;
+        const k = w1 * w1 + w2 * w2;
+        const n0 = s.constraints.items.len;
+        const Fix = struct {
+            fn at(sk: *Sketch, al: Allocator, id: GeomId, role: @FieldType(PointRef, "role"), q: Point) !void {
+                try sk.constraints.append(al, .{ .kind = .{ .fixed = .{ .p = .{ .geom = id, .role = role }, .at = q } } });
+            }
+        };
+        try Fix.at(s, a, g, .start, p[0]);
+        try Fix.at(s, a, g, .end, p[3]);
+        try Fix.at(s, a, g, .control1, .{ .x = p[1].x + d.x * w1 / k, .y = p[1].y + d.y * w1 / k });
+        try Fix.at(s, a, g, .control2, .{ .x = p[2].x + d.x * w2 / k, .y = p[2].y + d.y * w2 / k });
+        _ = try solver.solve(s, gpa);
+        s.constraints.shrinkRetainingCapacity(n0);
+        return s.solve(gpa);
+    }
+
     /// An infinite line through `through` at `angle` to the horizontal:
     /// construction, always.
     pub fn addLine(s: *Sketch, a: Allocator, through: Point, angle: f64) Error!GeomId {
@@ -333,6 +380,7 @@ pub const Sketch = struct {
             .circle => |c| &.{ c.c.x, c.c.y, c.r },
             .arc => |ar| &.{ ar.c.x, ar.c.y, ar.a.x, ar.a.y, ar.b.x, ar.b.y },
             .ellipse => |e| if (e.ends) |en| &.{ e.c.x, e.c.y, e.major.x, e.major.y, e.minor.x, e.minor.y, en[0].x, en[0].y, en[1].x, en[1].y } else &.{ e.c.x, e.c.y, e.major.x, e.major.y, e.minor.x, e.minor.y },
+            .bezier => |bz| &.{ bz.a.x, bz.a.y, bz.c1.x, bz.c1.y, bz.c2.x, bz.c2.y, bz.b.x, bz.b.y },
             .line => |ln| &.{ ln.theta, ln.rho },
             .ray => |ry| &.{ ry.o.x, ry.o.y, ry.angle },
             .polar_grid => |pg| return pg.unknowns(buf[0..8]),
@@ -925,6 +973,7 @@ pub const Sketch = struct {
                 }
                 try out.appendSlice(a, segs);
             },
+            .bezier => |bz| try out.append(a, .{ .cubic = s.bezierPoints(bz) }),
             .polar_grid => |pg| try s.polarGridSegments(a, pg, out),
             .tessellation => |t| try tessellation.appendEdges(s, a, t, out),
             .point, .affine, .line, .ray => {},

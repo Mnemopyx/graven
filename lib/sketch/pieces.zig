@@ -79,10 +79,12 @@ const Carrier = union(enum) {
     /// and v its semi-axes (v a quarter turn counter-clockwise from u), t
     /// from 0 through `sweep`.
     oval: struct { c: Point, u: Point, v: Point, a0: f64, sweep: f64, closed: bool },
+    /// A cubic Bézier curve, its control points `p`, t from 0 to 1.
+    bez: struct { p: [4]Point },
 
-    /// Not straight: round or oval, its parameter an angle.
+    /// Round or oval: its parameter an angle.
     fn turns(k: Carrier) bool {
-        return k != .straight;
+        return k == .round or k == .oval;
     }
 
     /// How far a round or oval one turns (straight: 0).
@@ -91,6 +93,7 @@ const Carrier = union(enum) {
             .straight => 0,
             .round => |r| r.sweep,
             .oval => |o| o.sweep,
+            .bez => 1,
         };
     }
 
@@ -110,6 +113,13 @@ const Carrier = union(enum) {
                 const w = unit(o, q);
                 break :blk (std.math.hypot(w.x, w.y) - 1) * @sqrt(std.math.hypot(o.u.x, o.u.y) * std.math.hypot(o.v.x, o.v.y));
             },
+            // Across its tangent at the nearest point of it.
+            .bez => |b| blk: {
+                const t = geom.cubicNearest(b.p, q);
+                const at_ = geom.cubicAt(b.p, t);
+                const d = bezDir(b.p, t);
+                break :blk (q.x - at_.x) * d.y - (q.y - at_.y) * d.x;
+            },
         };
     }
 
@@ -118,6 +128,7 @@ const Carrier = union(enum) {
             .straight => |s| .{ .x = s.p.x + s.d.x * t, .y = s.p.y + s.d.y * t },
             .round => |r| .{ .x = r.c.x + r.r * @cos(r.a0 + t), .y = r.c.y + r.r * @sin(r.a0 + t) },
             .oval => |o| .{ .x = o.c.x + o.u.x * @cos(o.a0 + t) + o.v.x * @sin(o.a0 + t), .y = o.c.y + o.u.y * @cos(o.a0 + t) + o.v.y * @sin(o.a0 + t) },
+            .bez => |b| geom.cubicAt(b.p, t),
         };
     }
 
@@ -128,6 +139,7 @@ const Carrier = union(enum) {
             .straight => |s| (q.x - s.p.x) * s.d.x + (q.y - s.p.y) * s.d.y,
             .round => |r| wrap(std.math.atan2(q.y - r.c.y, q.x - r.c.x) - r.a0),
             .oval => |o| wrap(root.ellipseParam(o.c, o.u, o.v, q) - o.a0),
+            .bez => |b| geom.cubicNearest(b.p, q),
         };
     }
 
@@ -142,6 +154,7 @@ const Carrier = union(enum) {
                 const l = std.math.hypot(x, y);
                 break :blk .{ .x = x / l, .y = y / l };
             },
+            .bez => |b| bezDir(b.p, t),
         };
     }
 
@@ -154,6 +167,8 @@ const Carrier = union(enum) {
                 const rmin = @min(std.math.hypot(o.u.x, o.u.y), std.math.hypot(o.v.x, o.v.y));
                 break :blk o.closed or t <= o.sweep + tol / rmin or t >= 2 * std.math.pi - tol / rmin;
             },
+            // Its parameter is always on it.
+            .bez => t >= -1e-9 and t <= 1 + 1e-9,
         };
     }
 
@@ -163,6 +178,10 @@ const Carrier = union(enum) {
             .straight => |s| @abs((q.x - s.p.x) * s.d.y - (q.y - s.p.y) * s.d.x),
             .round => |r| @abs(std.math.hypot(q.x - r.c.x, q.y - r.c.y) - r.r),
             .oval => @abs(k.side(q)),
+            .bez => |b| blk: {
+                const at_ = geom.cubicAt(b.p, geom.cubicNearest(b.p, q));
+                break :blk std.math.hypot(q.x - at_.x, q.y - at_.y);
+            },
         };
     }
 
@@ -171,6 +190,7 @@ const Carrier = union(enum) {
             .straight => false,
             .round => |r| r.closed,
             .oval => |o| o.closed,
+            .bez => false,
         };
     }
 
@@ -178,6 +198,7 @@ const Carrier = union(enum) {
     fn nearest(k: Carrier, q: Point) Point {
         switch (k) {
             .straight => |st| return k.at(std.math.clamp(k.param(q), st.t0, st.t1)),
+            .bez => return k.at(k.param(q)),
             .round, .oval => {
                 const t = k.param(q);
                 if (k.closed() or t <= k.sweepOf()) return k.at(t);
@@ -189,6 +210,23 @@ const Carrier = union(enum) {
         }
     }
 };
+
+/// A Bézier curve's direction of travel at `t`, unit (where its speed is
+/// nought, at a handle drawn onto its end: along its chord).
+fn bezDir(p: [4]Point, t: f64) Point {
+    var d = geom.cubicDeriv(p, t);
+    var l = std.math.hypot(d.x, d.y);
+    if (!(l > 1e-12)) {
+        d = geom.cubicDeriv(p, std.math.clamp(t, 1e-3, 1 - 1e-3));
+        l = std.math.hypot(d.x, d.y);
+    }
+    if (!(l > 1e-12)) {
+        d = .{ .x = p[3].x - p[0].x, .y = p[3].y - p[0].y };
+        l = std.math.hypot(d.x, d.y);
+    }
+    if (!(l > 1e-12)) return .{ .x = 1, .y = 0 };
+    return .{ .x = d.x / l, .y = d.y / l };
+}
 
 fn wrap(t: f64) f64 {
     const tau = 2 * std.math.pi;
@@ -242,6 +280,13 @@ fn carrier(s: *const Sketch, g: Geometry) ?Carrier {
             const f = s.ellipseFrame(e);
             if (!(std.math.hypot(f.u.x, f.u.y) > eps) or !(std.math.hypot(f.v.x, f.v.y) > eps)) return null;
             return .{ .oval = .{ .c = f.c, .u = f.u, .v = f.v, .a0 = f.t0, .sweep = f.sweep, .closed = e.ends == null } };
+        },
+        .bezier => |bz| {
+            const p = s.bezierPoints(bz);
+            var span: f64 = 0;
+            for (p[1..]) |q| span = @max(span, std.math.hypot(q.x - p[0].x, q.y - p[0].y));
+            if (!(span > eps)) return null;
+            return .{ .bez = .{ .p = p } };
         },
         // A macro's sections are not pieces yet (they have no IDs of
         // their own to choose).
@@ -380,7 +425,7 @@ pub fn nearestPart(s: *const Sketch, a: Allocator, g: GeomId, q: Point) Allocato
 fn isCurve(g: Geometry) bool {
     if (g.removed or g.reference) return false;
     return switch (g.kind) {
-        .segment, .line, .ray, .circle, .arc, .ellipse => true,
+        .segment, .line, .ray, .circle, .arc, .ellipse, .bezier => true,
         else => false,
     };
 }
@@ -389,7 +434,9 @@ fn isCurve(g: Geometry) bool {
 fn meet(a: Carrier, b: Carrier, out: *[4]Point) usize {
     var cand: [4]Point = undefined;
     var n: usize = 0;
-    if (a == .oval or b == .oval) {
+    if (a == .bez or b == .bez) {
+        n = meetBez(a, b, &cand);
+    } else if (a == .oval or b == .oval) {
         n = meetOval(a, b, &cand);
     } else switch (a) {
         .straight => |sa| switch (b) {
@@ -401,12 +448,12 @@ fn meet(a: Carrier, b: Carrier, out: *[4]Point) usize {
                 n = 1;
             },
             .round => |rb| n = lineCircle(sa.p, sa.d, rb.c, rb.r, cand[0..2]),
-            .oval => unreachable,
+            .oval, .bez => unreachable,
         },
-        .oval => unreachable,
+        .oval, .bez => unreachable,
         .round => |ra| switch (b) {
             .straight => |sb| n = lineCircle(sb.p, sb.d, ra.c, ra.r, cand[0..2]),
-            .oval => unreachable,
+            .oval, .bez => unreachable,
             .round => |rb| {
                 const dx = rb.c.x - ra.c.x;
                 const dy = rb.c.y - ra.c.y;
@@ -433,6 +480,45 @@ fn meet(a: Carrier, b: Carrier, out: *[4]Point) usize {
         k += 1;
     }
     return k;
+}
+
+/// Where a Bézier curve meets another carrier: where the other's signed
+/// distance changes sign along the curve (sampled, then halved down),
+/// kept only where the point is on the other too (a Bézier's distance
+/// changes sign past its ends as well). A touch without crossing is
+/// missed.
+fn meetBez(a: Carrier, b: Carrier, out: *[4]Point) usize {
+    const along = if (a == .bez) a else b;
+    const other = if (a == .bez) b else a;
+    const steps = 128;
+    var n: usize = 0;
+    var t0: f64 = 0;
+    var f0 = other.side(along.at(0));
+    for (1..steps + 1) |i| {
+        const t1 = @as(f64, @floatFromInt(i)) / steps;
+        const f1 = other.side(along.at(t1));
+        if ((f0 <= 0) != (f1 <= 0) and n < out.len) {
+            var lo = t0;
+            var hi = t1;
+            var flo = f0;
+            for (0..60) |_| {
+                const mid = (lo + hi) / 2;
+                const fm = other.side(along.at(mid));
+                if ((fm <= 0) == (flo <= 0)) {
+                    lo = mid;
+                    flo = fm;
+                } else hi = mid;
+            }
+            const p = along.at((lo + hi) / 2);
+            if (other.off(p) < 1e-6) {
+                out[n] = p;
+                n += 1;
+            }
+        }
+        t0 = t1;
+        f0 = f1;
+    }
+    return n;
 }
 
 /// Where an oval meets another carrier (unbounded; `meet` holds them to
@@ -515,6 +601,11 @@ fn endsOf(g: Geometry, id: GeomId, buf: *[2]PointRef) []PointRef {
             buf[1] = .{ .geom = id, .role = .end };
             return buf[0..2];
         },
+        .bezier => {
+            buf[0] = .{ .geom = id, .role = .start };
+            buf[1] = .{ .geom = id, .role = .end };
+            return buf[0..2];
+        },
         .ellipse => |e| {
             if (e.ends == null) return buf[0..0];
             buf[0] = .{ .geom = id, .role = .start };
@@ -555,7 +646,7 @@ pub fn cutsOnCurve(s: *const Sketch, a: Allocator, cv: Curve) Allocator.Error![]
         if (k.turns() and !k.closed() and t > k.sweepOf() and k.off(p) < eps and std.math.hypot(p.x - k.at(0).x, p.y - k.at(0).y) < eps) t = 0;
         try list.append(a, .{ .t = t, .at = p, .cut = .{ .point = r } });
     }
-    if ((geo.kind == .arc or geo.kind == .ellipse) and cv.part.isWhole() and list.items.len == 2) {
+    if ((geo.kind == .arc or geo.kind == .ellipse or geo.kind == .bezier) and cv.part.isWhole() and list.items.len == 2) {
         list.items[0].t = 0;
         list.items[1].t = k.sweepOf();
     }
@@ -722,6 +813,21 @@ fn between(a: Allocator, k: Carrier, p0: Point, p1: Point, out: *std.ArrayList(g
             // Ends exactly at the points, so pieces chain.
             Sketch.setStart(&out.items[first], p0);
             Sketch.setEnd(&out.items[out.items.len - 1], p1);
+        },
+        .bez => |b| {
+            var t0 = k.param(p0);
+            var t1 = k.param(p1);
+            var flip = false;
+            if (t1 < t0) {
+                std.mem.swap(f64, &t0, &t1);
+                flip = true;
+            }
+            var part = geom.cubicPart(b.p, t0, t1);
+            if (flip) part = .{ part[3], part[2], part[1], part[0] };
+            // Ends exactly at the points, so pieces chain.
+            part[0] = p0;
+            part[3] = p1;
+            try out.append(a, .{ .cubic = part });
         },
         .oval => |o| {
             const t0 = k.param(p0);
@@ -1181,7 +1287,7 @@ fn faceFrom(a: Allocator, es: []const Edge, e0: usize, f0: bool, q: Point) Alloc
         // path as a polygon, to test q against.
         // Round ones in steps of a 256th of a turn at most, so a curve
         // cut in pieces measures as it does whole.
-        const n: usize = if (e.k.turns()) @max(4, @as(usize, @intFromFloat(@ceil(@abs(e.t1 - e.t0) / (2.0 * std.math.pi / 256.0))))) else 1;
+        const n: usize = if (e.k.turns()) @max(4, @as(usize, @intFromFloat(@ceil(@abs(e.t1 - e.t0) / (2.0 * std.math.pi / 256.0))))) else if (e.k == .bez) @max(4, @as(usize, @intFromFloat(@ceil(@abs(e.t1 - e.t0) * 64)))) else 1;
         for (0..n) |i| {
             const fi: f64 = @floatFromInt(i);
             const fn_: f64 = @floatFromInt(n);
@@ -1211,6 +1317,19 @@ fn leftBend(k: Carrier, fwd: bool) f64 {
         .straight => 0,
         .round => |r| 1 / r.r,
         .oval => |o| 1 / @sqrt(std.math.hypot(o.u.x, o.u.y) * std.math.hypot(o.v.x, o.v.y)),
+        // Its turning over its length, as one bend.
+        .bez => |b| blk: {
+            const d0 = bezDir(b.p, 0);
+            const d1 = bezDir(b.p, 1);
+            const turn = std.math.atan2(d0.x * d1.y - d0.y * d1.x, d0.x * d1.x + d0.y * d1.y);
+            var len: f64 = 0;
+            for (0..16) |i| {
+                const pa = geom.cubicAt(b.p, @as(f64, @floatFromInt(i)) / 16);
+                const pb = geom.cubicAt(b.p, @as(f64, @floatFromInt(i + 1)) / 16);
+                len += std.math.hypot(pb.x - pa.x, pb.y - pa.y);
+            }
+            break :blk if (len > 0) turn / len else 0;
+        },
     };
     return if (fwd) c else -c;
 }
@@ -1383,4 +1502,53 @@ test "areas round a place: a regular polygon's face, its path and its circles, s
     _ = try r.addCircle(a, .{ .x = 3, .y = 0 }, 2, false);
     const ring = (try loopAround(&r, a, .{ .x = -5, .y = 0 })).?;
     try testing.expectEqual(@as(usize, 1), ring.len);
+}
+
+test "pieces: a Bézier curve cut by a segment, the area under it, a point held on it, pulled through a point" {
+    const testing = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = try Sketch.init(a);
+    // An arch from (0, 0) to (30, 0), its handles straight up.
+    const g = try s.addBezier(a, .{ .x = 0, .y = 0 }, .{ .x = 0, .y = 20 }, .{ .x = 30, .y = 20 }, .{ .x = 30, .y = 0 }, false);
+    // A segment across its base, joined to its ends; one across it.
+    const base = try s.addSegment(a, .{ .x = 0, .y = 0 }, .{ .x = 30, .y = 0 }, false);
+    _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .start }, .{ .geom = base, .role = .start } } } });
+    _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, .{ .geom = base, .role = .end } } } });
+    _ = try s.addSegment(a, .{ .x = -5, .y = 10 }, .{ .x = 35, .y = 10 }, false);
+    _ = try s.solve(a);
+    const cuts = try cutsOn(&s, a, g);
+    // Its two ends, and two crossings at y = 10.
+    try testing.expectEqual(4, cuts.len);
+    for (cuts) |c| {
+        const k = carrier(&s, s.geometry.items[g]).?;
+        try testing.expect(k.off(c.at) < 1e-6);
+    }
+    // Under the cut line, above the base: the curve's two pieces, the
+    // base and the cut segment's piece.
+    const loop = (try loopAround(&s, a, .{ .x = 15, .y = 3 })).?;
+    try testing.expectEqual(4, loop.len);
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    for (loop) |f| try foundSegments(&s, a, f, &segs);
+    const ch = try Sketch.chain(a, segs.items);
+    try testing.expectEqual(1, ch.contours.len);
+    try testing.expectEqual(0, ch.open);
+    // A point held on it stays on it as a handle moves.
+    const p = try s.addPoint(a, .{ .x = 15, .y = 15 }, false);
+    _ = try s.addConstraint(a, .{ .kind = .{ .point_on = .{ .p = .{ .geom = p, .role = .point }, .on = g } } });
+    _ = try s.solve(a);
+    {
+        const k = carrier(&s, s.geometry.items[g]).?;
+        try testing.expect(k.off(try s.point(.{ .geom = p, .role = .point })) < 1e-6);
+    }
+    // Pulled: its middle taken to y = 25, its ends where they were.
+    _ = try s.pullBezier(a, a, g, 0.5, .{ .x = 15, .y = 25 });
+    const bz = s.bezierPoints(s.geometry.items[g].kind.bezier);
+    const mid = geom.cubicAt(bz, 0.5);
+    try testing.expectApproxEqAbs(25, mid.y, 1e-6);
+    try testing.expectApproxEqAbs(0, bz[0].x, 1e-9);
+    try testing.expectApproxEqAbs(30, bz[3].x, 1e-9);
+    const k = carrier(&s, s.geometry.items[g]).?;
+    try testing.expect(k.off(try s.point(.{ .geom = p, .role = .point })) < 1e-6);
 }

@@ -1157,6 +1157,7 @@ pub const all = [_]Element{
     .{ .id = "sketch.tool.point", .kind = .button, .action = "sketch.tool.*", .label = "Point" },
     .{ .id = "sketch.tool.segment", .kind = .button, .action = "sketch.tool.*", .label = "Segment" },
     .{ .id = "sketch.tool.polyline", .kind = .button, .action = "sketch.tool.*", .label = "Polyline" },
+    .{ .id = "sketch.tool.bezier", .kind = .button, .action = "sketch.tool.*", .label = "Bézier curve" },
     .{ .id = "sketch.tool.arc-centre", .kind = .button, .action = "sketch.tool.*", .label = "Centre" },
     .{ .id = "sketch.tool.arc-3pt", .kind = .button, .action = "sketch.tool.*", .label = "3 points" },
     .{ .id = "sketch.tool.arc-tangent", .kind = .button, .action = "sketch.tool.*", .label = "Tangent" },

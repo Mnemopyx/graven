@@ -1756,6 +1756,12 @@ pub const SketchEdit = union(enum) {
     /// a library object (`sketch_.library.addEllipse`): about `c`, its
     /// first semi-axis to `major`, its second `b` long.
     ellipse: struct { c: geom.Point, major: geom.Point, b: f64, ends: ?[2]f64 = null, construction: bool = false },
+    /// A cubic Bézier curve (`sketch_.Sketch.addBezier`): its start, the
+    /// start's handle, the end's handle and its end, in that order.
+    bezier: struct { p: [4]geom.Point, construction: bool = false },
+    /// Bézier curve `g` pulled so its point at `t` goes to `to`
+    /// (`sketch_.Sketch.pullBezier`): its handles move, its ends stay.
+    bezier_pull: struct { g: u32, t: f64, to: geom.Point },
     /// A rectangle, a library object (`sketch_.library.addRect`).
     rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, construction: bool = false },
     /// A library object's parameter applied (`sketch_.library.apply`): its
@@ -7375,6 +7381,12 @@ pub const Model = struct {
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
             },
             .ellipse => |e| out = sketch_.library.addEllipse(sk, al, e.c, e.major, e.b, e.ends, e.construction) catch |err| return libraryError(err),
+            .bezier => |e| out = try sk.addBezier(al, e.p[0], e.p[1], e.p[2], e.p[3], e.construction),
+            .bezier_pull => |e| {
+                _ = try sk.pullBezier(al, gpa, e.g, e.t, e.to);
+                m.revision += 1;
+                return 0;
+            },
             .rect => |e| {
                 const obj = sketch_.library.addRect(sk, al, e.variant, e.b, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];

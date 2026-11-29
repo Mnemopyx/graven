@@ -3755,6 +3755,10 @@ fn frame() !dvui.App.Result {
         sample_ellipses = false;
         loadEllipsesSample();
     }
+    if (sample_bezier) {
+        sample_bezier = false;
+        loadBezierSample();
+    }
     if (sample_circles) {
         sample_circles = false;
         loadCirclesSample();
@@ -3858,6 +3862,8 @@ fn frame() !dvui.App.Result {
                 sample_round_rect = true;
             } else if (std.mem.eql(u8, which, "ellipses")) {
                 sample_ellipses = true;
+            } else if (std.mem.eql(u8, which, "bezier")) {
+                sample_bezier = true;
             } else if (std.mem.eql(u8, which, "sketch-transforms")) {
                 sample_sketch_transforms = true;
             } else if (std.mem.eql(u8, which, "circles")) {
@@ -9791,6 +9797,7 @@ var track_turn_done = false;
 var sample_arcs = false;
 var sample_circles = false;
 var sample_ellipses = false;
+var sample_bezier = false;
 var sample_texts = false;
 /// GRAVEN_SAMPLE=connections: the sketch panel sample with a second
 /// connection, its end free, a dot at its end.
@@ -15077,7 +15084,7 @@ fn snap(p: geom.Point) geom.Point {
 /// construction line, along it; to a crossing or a point, a ring; to the
 /// grid, a line across the canvas.
 fn drawSnapGuides(area: dvui.Rect.Physical) void {
-    const dragging = engage_drag != null or resize_drag != null or (sel_press != null and sel_press.?.moved) or state.moving != null or (state.drag != null and !band_drag) or (sk_drag != null and sk_drag.?.moved);
+    const dragging = engage_drag != null or resize_drag != null or (sel_press != null and sel_press.?.moved) or state.moving != null or (state.drag != null and !band_drag) or (sk_drag != null and sk_drag.?.moved) or (sk_pull != null and sk_pull.?.moved);
     if (!dragging) {
         snap_guide = .{};
         return;
@@ -23066,6 +23073,39 @@ fn loadEllipsesSample() void {
     if ((it.sketch.groups.get(oa) catch return).paramNamed("angle")) |p| _ = skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(20) } });
     _ = skEdit(.{ .ellipse = .{ .c = .{ .x = 25, .y = 0 }, .major = .{ .x = 40, .y = 0 }, .b = 8, .ends = .{ -0.3, 3.6 } } });
     if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
+}
+
+/// GRAVEN_SAMPLE=bezier: Bézier curves in a new sketch: an S-curve
+/// (chosen, its handles shown) with a segment across it, and an arch
+/// closed by a segment, its area filled. GRAVEN_BEZIER_PULL=x,y: the
+/// S-curve's middle then pulled to there.
+fn loadBezierSample() void {
+    newSketchInOwnSpace();
+    followHome();
+    if (sketch_edit == null) return;
+    const s_curve = skEdit(.{ .bezier = .{ .p = .{ .{ .x = -40, .y = -10 }, .{ .x = -30, .y = 25 }, .{ .x = -10, .y = -25 }, .{ .x = 0, .y = 10 } } } }) orelse return;
+    _ = skEdit(.{ .segment = .{ .a = .{ .x = -45, .y = 0 }, .b = .{ .x = 5, .y = 0 } } });
+    const arch = skEdit(.{ .bezier = .{ .p = .{ .{ .x = 15, .y = -10 }, .{ .x = 15, .y = 20 }, .{ .x = 45, .y = 20 }, .{ .x = 45, .y = -10 } } } }) orelse return;
+    const base = skEdit(.{ .segment = .{ .a = .{ .x = 15, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .start }, .{ .geom = base, .role = .start } } } } });
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .end }, .{ .geom = base, .role = .end } } } } });
+    const r = sketch_edit.?;
+    for ([_]u32{ s_curve, arch, base }) |g| _ = act(.setInk, .{ r.sketch, g, true }) catch {};
+    if (act(.addFillStyle, .{layout.model.FillStyle{ .name = "Blue", .color = .hex("#3a7fc0"), .pattern = .solid }})) |id| {
+        _ = act(.setCurrentFill, .{id}) catch {};
+        _ = act(.setFill, .{ r.sketch, @as([]const u32, &.{ arch, base }), true, true }) catch {};
+    } else |_| {}
+    if (platform.env("GRAVEN_BEZIER_PULL")) |v| {
+        var parts = std.mem.splitScalar(u8, v, ',');
+        const x = std.fmt.parseFloat(f64, parts.first()) catch 0;
+        const y = std.fmt.parseFloat(f64, parts.next() orelse "0") catch 0;
+        _ = skEdit(.{ .bezier_pull = .{ .g = s_curve, .t = 0.5, .to = .{ .x = x, .y = y } } });
+    }
+    skClickSelect(.{ .curve = s_curve }, false);
+    state.view.cx = 2;
+    state.view.cy = 0;
+    state.view.ppm = 12;
+    state.view.fit = null;
 }
 
 fn loadTessellationSample() void {
@@ -32889,12 +32929,12 @@ fn viewPlace(space: usize, view: usize) ?SkPlace {
     return p;
 }
 
-const SkTool = enum { none, point, segment, polyline, arc_centre, arc_3pt, arc_tangent, ellipse_arc, circle, circle_2pt, circle_3pt, circle_tangent, ellipse_centre, ellipse_axis, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners };
+const SkTool = enum { none, point, segment, polyline, bezier, arc_centre, arc_3pt, arc_tangent, ellipse_arc, circle, circle_2pt, circle_3pt, circle_tangent, ellipse_centre, ellipse_axis, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners };
 
 /// The geometry buttons, in order, and each one's sub-options (its tools),
 /// the first its default. A button remembers the sub-option last used.
 const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect };
-const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{.polyline}, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners } };
+const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{ .polyline, .bezier }, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners } };
 var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners };
 /// The tessellate tool's tile (its sides) and whether it keeps whole
 /// tiles only, for the next tessellation.
@@ -32911,6 +32951,7 @@ fn skToolIcon(t: SkTool) icons.GIcon {
         .ray => .tool_ray,
         .line => .tool_line,
         .polyline => .tool_polyline,
+        .bezier => .tool_bezier,
         .arc_centre => .tool_arc_centre,
         .arc_3pt => .tool_arc_3pt,
         .circle => .tool_circle_centre,
@@ -33078,6 +33119,9 @@ var sk_lock_index: usize = 0;
 var sk_pointer: ?geom.Point = null;
 /// A point being dragged (`moved` once it has), each drag one undo step.
 var sk_drag: ?struct { p: skl.PointRef, moved: bool, start: geom.Point } = null;
+/// A Bézier curve being pulled by a point along it (the owner,
+/// 2026-11-29): its t there, where that point was and where the press was.
+var sk_pull: ?struct { g: skl.GeomId, t: f64, at: geom.Point, start: geom.Point, moved: bool, seq: u64 } = null;
 /// A drag of a dimension's value: the value slides along its line and the
 /// line across with it (its placement, saved with it).
 var sk_dim_drag: ?struct { c: skl.ConstraintId, moved: bool, start: geom.Point, seq: u64 } = null;
@@ -33420,6 +33464,22 @@ fn loadEurorackSample() void {
         const g = Do.roundRect(index, .{ .x0 = 1.2, .y0 = -50, .x1 = 13.8, .y1 = -1.3 }, 1.5);
         for (Do.curves(index, g, &cs)) |c| Do.ink(index, c);
     }
+    // The logo: two periods of a sine wave under the name, eight Bézier
+    // curves in the sketch (a quarter period each, matching the sine and
+    // its slope at both ends), joined end to end and inked: editable
+    // geometry, its handles dragged or the curve pulled by a point on it.
+    {
+        const segs = sineCubics(dvui.currentWindow().arena(), 13.0, 1.4, 2, 4) catch return;
+        var prev: ?u32 = null;
+        for (segs) |sg| {
+            var q = sg.cubic;
+            for (&q) |*v| v.* = .{ .x = v.x - 6.5, .y = v.y + 46.5 };
+            const g = Do.edit(index, .{ .bezier = .{ .p = q } }) orelse continue;
+            Do.ink(index, g);
+            if (prev) |pg| _ = Do.edit(index, .{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = pg, .role = .end }, .{ .geom = g, .role = .start } } } } });
+            prev = g;
+        }
+    }
     const pi_panel = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = W / 2, .y = H / 2 } }) catch return;
     _ = act(.renamePanel, .{ pi_panel, @as([]const u8, "Eddy") }) catch {};
     // Its ink area: 7 mm clear of the top and bottom edges (where the
@@ -33429,23 +33489,6 @@ fn loadEurorackSample() void {
     // and the holes keep text 0.4 mm off, not 1 mm.
     for (m.panels.items[pi_panel].art.items, 0..) |a, k| {
         if (a.sketch_ink) _ = act(.setArtWrap, .{ pi_panel, k, a.wrap, @as(f64, 0.4) }) catch {};
-    }
-    // The logo: two periods of a sine wave under the name, a figure of
-    // cubic Béziers (as an SVG path's C commands import), placed on the
-    // panel as its art.
-    {
-        const amp: f64 = 1.4;
-        const len: f64 = 13.0;
-        const pen: f64 = 0.3;
-        const segs = sineCubics(dvui.currentWindow().arena(), len, amp, 2, 8) catch return;
-        const sub = [_]layout.figure.Subpath{.{ .segments = segs }};
-        const path = [_]layout.figure.Path{.{ .subpaths = &sub, .stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = pen, .cap = .round, .join = .round } }};
-        if (m.addFigure("Sine", &path, "")) |fi| {
-            const at: geom.Point = .{ .x = W / 2 - (len + pen) / 2, .y = H / 2 + 46.5 - amp - pen / 2 };
-            if (act(.placeFigureOnPanel, .{ pi_panel, fi, at, len + pen })) |ai| {
-                _ = act(.setArtWrap, .{ pi_panel, ai, m.panels.items[pi_panel].art.items[ai].wrap, @as(f64, 0.4) }) catch {};
-            } else |_| {}
-        } else |_| {}
     }
     // Labels: tracks centred over their parts (panel frame: its lower
     // left at 0, 0; a track's origin its top left).
@@ -33489,8 +33532,8 @@ fn loadEurorackSample() void {
 
 /// `periods` periods of a sine wave `len` mm long, `amp` mm high either
 /// side of y = 0, from x = 0, as cubic Béziers: `per` to a period, each
-/// the Hermite cubic matching the sine and its slope at both ends (8 to a
-/// period: within 0.03 % of the amplitude).
+/// the Hermite cubic matching the sine and its slope at both ends (4 to a
+/// period: within about 1 % of the amplitude; 8: under 0.1 %).
 fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u32) ![]geom.Segment {
     const n = periods * per;
     const out = try a.alloc(geom.Segment, n);
@@ -33692,6 +33735,22 @@ fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
     track_cursor = null;
     if (canvas_id) |id| dvui.focusWidget(id, null, null);
     tell("Sketch mode: draw from the palette; Tab locks the pointer; Enter shows the summary. ");
+}
+
+/// A Bézier curve under the press (`target`, a curve), to pull by the
+/// point of it nearest `q`: the curve, that point's t, and the point.
+fn skPullTarget(s: *const skl.Sketch, target: anytype, q: geom.Point) ?struct { g: skl.GeomId, t: f64, at: geom.Point } {
+    const tg = target orelse return null;
+    if (tg.pick != .curve) return null;
+    const g = tg.pick.curve;
+    if (g >= s.geometry.items.len) return null;
+    const bz = switch (s.geometry.items[g].kind) {
+        .bezier => |b| b,
+        else => return null,
+    };
+    const p = s.bezierPoints(bz);
+    const t = geom.cubicNearest(p, q);
+    return .{ .g = g, .t = t, .at = geom.cubicAt(p, t) };
 }
 
 /// What a caption may be added to: the one selected point (on a side, a
@@ -34252,6 +34311,7 @@ fn leaveSketch() void {
     sk_dim = null;
     sk_lock = null;
     sk_drag = null;
+    sk_pull = null;
     sk_dim_drag = null;
     sk_box = null;
     sk_sel.clearRetainingCapacity();
@@ -34345,6 +34405,7 @@ fn skDiscard() void {
     };
     sk_sel.clearRetainingCapacity();
     sk_drag = null;
+    sk_pull = null;
     sk_dim_drag = null;
     tell("The sketch's changes since the last update are discarded. ");
 }
@@ -34499,6 +34560,7 @@ fn skNearestOn(s: *const skl.Sketch, g: skl.Geometry, gi: skl.GeomId, q: geom.Po
         // An ellipse: the nearest point of it drawn finely (a tenth of a
         // pixel), then on the chord there.
         .ellipse => return skNearestDrawn(s, g, q),
+        .bezier => |bz| return geom.cubicAt(s.bezierPoints(bz), geom.cubicNearest(s.bezierPoints(bz), q)),
         // Its nearest ring or border (indexed curves of it).
         .polar_grid => {
             const n = (skl.pieces.nearestPart(s, dvui.currentWindow().arena(), gi, q) catch null) orelse return null;
@@ -34600,6 +34662,7 @@ fn skPointsOf(s: *const skl.Sketch, g: skl.Geometry, buf: *[sk_points_max]skl.Po
         .circle => &.{.centre},
         .arc => &.{ .centre, .start, .end },
         .ellipse => |e| if (e.ends != null) &.{ .centre, .major, .minor, .start, .end } else &.{ .centre, .major, .minor },
+        .bezier => &.{ .start, .control1, .control2, .end },
         .ray => &.{.origin},
         .line, .polar_grid => &.{},
         .tessellation => &.{.centre},
@@ -34779,6 +34842,11 @@ fn skSnapper(it: SkPlace, moving: ?geom.Point) *const geom.snap.Snapper {
                 .ellipse => for ([_]@FieldType(skl.PointRef, "role"){ .centre, .major, .minor, .start, .end }) |role| {
                     if (P.at(sk, id, role)) |q| Add.pt(&s, a, q, o, moving);
                 },
+                // Its ends snap; its handles do not (they are shape, not
+                // place).
+                .bezier => for ([_]@FieldType(skl.PointRef, "role"){ .start, .end }) |role| {
+                    if (P.at(sk, id, role)) |q| Add.pt(&s, a, q, o, moving);
+                },
                 .ray => |r| if (P.at(sk, id, .origin)) |q| {
                     Add.pt(&s, a, q, o, moving);
                     const ang = sk.vars.items[r.angle];
@@ -34841,7 +34909,7 @@ fn skToolClicks(t: SkTool) usize {
         .point => 1,
         .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners, .arc_tangent, .circle_2pt, .circle_tangent => 2,
         .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis => 3,
-        .ellipse_arc => 4,
+        .ellipse_arc, .bezier => 4,
         .tessellate => 1,
     };
 }
@@ -34896,6 +34964,13 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         },
         .segment, .polyline => if (skDist(c[0], c[1]) > 1e-9) {
             made = skEdit(.{ .segment = .{ .a = c[0], .b = c[1], .construction = cons } });
+            roles = .{ .{ .point = .start }, .{ .point = .end }, .none };
+        },
+        // A cubic Bézier curve (the owner, 2026-11-29): where it starts,
+        // where it ends, then the start's handle (it leaves toward it),
+        // then the end's (it arrives from it).
+        .bezier => if (skDist(c[0], c[1]) > 1e-9) {
+            made = skEdit(.{ .bezier = .{ .p = .{ c[0], c[2], c[3], c[1] }, .construction = cons } });
             roles = .{ .{ .point = .start }, .{ .point = .end }, .none };
         },
         .circle => if (skDist(c[0], c[1]) > 1e-9) {
@@ -36144,6 +36219,7 @@ fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
                     const t = k.t0 + k.sweep / 2;
                     break :blk .{ .x = k.c.x + k.u.x * @cos(t) + k.v.x * @sin(t), .y = k.c.y + k.u.y * @cos(t) + k.v.y * @sin(t) };
                 },
+                .bezier => |bz| geom.cubicAt(sk_.bezierPoints(bz), 0.5),
                 .ray => |ry| skVal(sk_, ry.o),
                 .line => |ln| blk: {
                     const th = sk_.vars.items[ln.theta];
@@ -36354,6 +36430,10 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             } else if (target != null and target.?.pick == .point and !sk_press_ctrl) {
                 sk_drag = .{ .p = target.?.pick.point, .moved = false, .start = q };
                 sk_drag_seq += 1;
+            } else if (if (sk_press_ctrl) null else skPullTarget(it.sketch, target, q)) |pl| {
+                // A Bézier curve pressed between its points: pulled there.
+                sk_drag_seq += 1;
+                sk_pull = .{ .g = pl.g, .t = pl.t, .at = pl.at, .start = q, .moved = false, .seq = sk_drag_seq };
             } else if (target != null and target.?.pick == .constraint and !sk_press_ctrl and target.?.pick.constraint < it.sketch.constraints.items.len and skDimPlaceable(it.sketch, it.sketch.constraints.items[target.?.pick.constraint])) {
                 sk_drag_seq += 1;
                 sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sk_drag_seq };
@@ -36369,6 +36449,13 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                     d.moved = true;
                     const r = sketch_edit.?;
                     _ = actM(mergeKey(.{ "skdrag", sk_drag_seq }), .editSketchDraft, .{ r.sketch, .{ .drag = .{ .p = d.p, .to = skSnap(q) } } }) catch {};
+                }
+            } else if (sk_pull) |*d| {
+                if (d.moved or skDist(d.start, q) * state.view.ppm > 3) {
+                    d.moved = true;
+                    const r = sketch_edit.?;
+                    const to: geom.Point = .{ .x = d.at.x + q.x - d.start.x, .y = d.at.y + q.y - d.start.y };
+                    _ = actM(mergeKey(.{ "skpull", d.seq }), .editSketchDraft, .{ r.sketch, .{ .bezier_pull = .{ .g = d.g, .t = d.t, .to = to } } }) catch {};
                 }
             } else if (sk_dim_drag) |*d| {
                 const moved_px = skDist(d.start, q) * state.view.ppm;
@@ -36405,6 +36492,10 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             } else if (sk_drag) |d| {
                 if (!d.moved) skClickSelect(.{ .point = d.p }, false);
                 sk_drag = null;
+            } else if (sk_pull) |d| {
+                if (!d.moved) skClickSelect(.{ .curve = d.g }, false);
+                sk_pull = null;
+    sk_pull = null;
             } else if (sk_dim_drag) |d| {
                 if (!d.moved) skClickSelect(.{ .constraint = d.c }, false);
                 sk_dim_drag = null;
@@ -36799,7 +36890,7 @@ fn skDrawGeometry(area: dvui.Rect.Physical, it: SkPlace, g: skl.Geometry, colour
                 } else dvui.Path.stroke(.{ .points = phys }, .{ .thickness = thick, .color = .{ .color = colour } });
             }
         },
-        .segment, .circle, .arc, .ellipse => {
+        .segment, .circle, .arc, .ellipse, .bezier => {
             var segs: std.ArrayList(geom.Segment) = .empty;
             s.appendSegments(a, g, &segs) catch return;
             var pts: std.ArrayList(geom.Point) = .empty;
@@ -37022,6 +37113,14 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         if (skSelected(.{ .curve = id })) colour = colors.select;
         skDrawGeometry(area, it, g, if (g.construction) colour.opacity(0.75) else colour, if (g.construction) px else 2 * px, g.construction);
         if (!it.shows(.points)) continue;
+        // A Bézier curve's handles: thin lines from its ends to their
+        // control points (dragged to shape it).
+        if (g.kind == .bezier) {
+            const q = s.bezierPoints(g.kind.bezier);
+            const hc = colour.opacity(0.6);
+            dvui.Path.stroke(.{ .points = &.{ skPx(area, it, q[0]), skPx(area, it, q[1]) } }, .{ .thickness = px, .color = .{ .color = hc } });
+            dvui.Path.stroke(.{ .points = &.{ skPx(area, it, q[3]), skPx(area, it, q[2]) } }, .{ .thickness = px, .color = .{ .color = hc } });
+        }
         var buf: [sk_points_max]skl.PointRef = undefined;
         for (skPointsOf(s, g, &buf, id)) |r| {
             const p = s.point(r) catch continue;
@@ -37201,6 +37300,25 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
                     var buf4: [4]geom.Segment = undefined;
                     if (r > 1e-9 and sweep > 1e-9) skPreview(area, it, geom.arc(ta.c, r, a0, sweep, &buf4));
                 } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+            },
+            // A Bézier curve: its chord to the pointer; then the curve with
+            // the start's handle at the pointer; then the end's; each
+            // handle drawn from its end.
+            .bezier => if (sk_nclicks == 1) {
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, sk_clicks[0]), skPx(area, it, p) } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+            } else {
+                const p0 = sk_clicks[0];
+                const p3 = sk_clicks[1];
+                const c1 = if (sk_nclicks >= 3) sk_clicks[2] else p;
+                const c2 = if (sk_nclicks >= 3) p else p3;
+                skPreview(area, it, &.{.{ .cubic = .{ p0, c1, c2, p3 } }});
+                const faint = colors.select.opacity(0.5);
+                dvui.Path.stroke(.{ .points = &.{ skPx(area, it, p0), skPx(area, it, c1) } }, .{ .thickness = 1 * px, .color = .{ .color = faint } });
+                skDot(skPx(area, it, c1), 2.5 * px, faint);
+                if (sk_nclicks >= 3) {
+                    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, p3), skPx(area, it, c2) } }, .{ .thickness = 1 * px, .color = .{ .color = faint } });
+                    skDot(skPx(area, it, c2), 2.5 * px, faint);
+                }
             },
             // An ellipse: to its first axis's end, then through the
             // pointer; an elliptical arc: then from where it starts round
@@ -37732,6 +37850,11 @@ fn skToolOverlay(g: SkGeo, key: dvui.Rect.Physical) void {
         dvui.label(@src(), "Tangent circle, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
         return;
     }
+    if (sk_tool == .bezier) {
+        const steps = [_][]const u8{ "click where it starts", "click where it ends", "click the start's handle: it leaves toward it", "click the end's handle: it arrives from it" };
+        dvui.label(@src(), "Bézier curve, step {d} of 4: {s}", .{ @as(usize, @min(sk_nclicks, 3)) + 1, steps[@min(sk_nclicks, 3)] }, .{ .color_text = .{ .color = faint } });
+        return;
+    }
     if (sk_tool == .ellipse_centre or sk_tool == .ellipse_axis or sk_tool == .ellipse_arc) {
         const steps = switch (sk_tool) {
             .ellipse_centre => &[_][]const u8{ "click its centre", "click the end of its first axis", "click a point it passes through" },
@@ -38139,6 +38262,7 @@ fn skRefIcon(s: *const skl.Sketch, r: skl.Ref) icons.GIcon {
         .circle => .geo_circle,
         .arc => .geo_arc,
         .ellipse => |e| if (e.ends != null) .geo_arc else .geo_circle,
+        .bezier => .geo_bezier,
         .line => .geo_line,
         .ray => .geo_ray,
     };
@@ -38159,6 +38283,7 @@ fn skRefName(buf: []u8, s: *const skl.Sketch, r: skl.Ref) []const u8 {
         .circle => if (geo.construction) "construction circle" else "circle",
         .arc => if (geo.construction) "construction arc" else "arc",
         .ellipse => |e| if (e.ends != null) (if (geo.construction) "construction elliptical arc" else "elliptical arc") else if (geo.construction) "construction ellipse" else "ellipse",
+        .bezier => if (geo.construction) "construction Bézier curve" else "Bézier curve",
         .line => "construction line",
         .ray => "ray",
         .polar_grid => "polar grid",
@@ -38176,6 +38301,8 @@ fn skRefName(buf: []u8, s: *const skl.Sketch, r: skl.Ref) []const u8 {
             .node => skNodeName(&nb, p),
             .major => "first axis end of ",
             .minor => "second axis end of ",
+            .control1 => "start's handle of ",
+            .control2 => "end's handle of ",
         },
     };
     const text = if (geo.reference) std.fmt.bufPrint(buf, "{s}{s}", .{ role, kind }) catch kind else std.fmt.bufPrint(buf, "{s}{s} {d}", .{ role, kind, g }) catch kind;
