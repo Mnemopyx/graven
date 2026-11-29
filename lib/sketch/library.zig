@@ -231,6 +231,14 @@ pub fn setTransform(s: *Sketch, a: Allocator, gpa: Allocator, id: GroupId, xf: g
     }
 }
 
+/// Chooses the point object `id` turns about (null: its middle). Its
+/// drawing is unchanged; the next transform turns about it.
+pub fn setPivot(s: *Sketch, id: GroupId, r: ?root.geometry.PointRef) Error!void {
+    if (r) |ref| _ = try s.point(ref);
+    const g = try s.groups.get(id);
+    g.pivot = r;
+}
+
 /// Object `id`'s geometry in its own coordinates, up to a move: each
 /// curve's ends less the first's start.
 fn shapeOf(s: *const Sketch, a: Allocator, id: GroupId) Error![]Point {
@@ -252,10 +260,17 @@ fn shapeOf(s: *const Sketch, a: Allocator, id: GroupId) Error![]Point {
     return out;
 }
 
-/// What object `id` turns about, in its own coordinates: its box's centre
-/// as it is now (`setTransform` moves the pivot there, the drawing kept).
+/// What object `id` turns about, in its own coordinates: the point chosen
+/// for it (`setPivot`), else its box's centre, as they are now
+/// (`setTransform` moves the pivot there, the drawing kept).
 pub fn pivotOf(s: *const Sketch, a: Allocator, id: GroupId) Error!Point {
     const g = try s.groups.get(id);
+    // A point chosen: where it is now, in the object's own coordinates.
+    if (g.pivot) |r| chosen: {
+        const p = s.point(r) catch break :chosen;
+        const inv = s.groups.matrix(id).inverse() orelse break :chosen;
+        return inv.apply(p);
+    }
     var segs: std.ArrayList(geom.Segment) = .empty;
     defer segs.deinit(a);
     var ids: std.ArrayList(GeomId) = .empty;

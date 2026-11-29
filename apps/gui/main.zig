@@ -9853,6 +9853,7 @@ fn canvas(active: bool, view: u8) void {
     if (sketch_edit != null) {
         drawSketchMode(area);
         drawSnapGuides(area);
+        drawPivot(area);
         return;
     }
     if (panel_edit != null) {
@@ -9871,6 +9872,7 @@ fn canvas(active: bool, view: u8) void {
     drawHover(area);
     drawEngagement(area);
     drawSnapGuides(area);
+    drawPivot(area);
 
     // Tracks being drawn out: the region they snap to, divided into them,
     // and their count and length.
@@ -10362,7 +10364,7 @@ fn artProperties(pi: usize, index: usize) !void {
     const b = pa.box();
     propText("Box", "({d:.1}, {d:.1}) to ({d:.1}, {d:.1}) mm", .{ b.x0, b.y0, b.x1, b.y1 }, 2);
     propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 3);
-    if (transformProps(pa.xf, 30, 0)) |xf| actM(mergeKey(.{ "artTransform", pa.id }), .setArtTransform, .{ pi, index, xf }) catch {
+    if (transformProps(pa.xf, 30, 0, pa.pivot != null)) |xf| actM(mergeKey(.{ "artTransform", pa.id }), .setArtTransform, .{ pi, index, xf }) catch {
         tell("That transform would flatten it. ");
     };
     var wrap = pa.wrap;
@@ -10405,7 +10407,55 @@ var xf_mode: XfMode = .rotate;
 /// The Transform tool's drag: where it started, the transform then, and
 /// the object's origin on the sheet and its own frame's linear part
 /// (its rotation, for skewing and scaling along its own axes).
-var xf_drag: ?struct { start: geom.Point, xf: geom.Transform, pivot: geom.Point, local: geom.Affine } = null;
+var xf_drag: ?struct { start: geom.Point, xf: geom.Transform, pivot: geom.Point, local: geom.Affine, start_px: dvui.Point.Physical = .{}, moved: bool = false } = null;
+
+/// While the Transform tool is on: the point the chosen object turns
+/// about, a ring with a cross (the owner, 2026-11-29: its centre unless
+/// another point is chosen; a click without a drag chooses one).
+fn drawPivot(area: dvui.Rect.Physical) void {
+    const on = if (sketch_edit != null) sk_xf else state.tool == .transform;
+    if (!on) return;
+    const t = xfTarget() orelse return;
+    const ns = dvui.windowNaturalScale();
+    const c = state.view.toPx(area, t.pivot);
+    const r: f32 = 6 * ns;
+    var ring: [33]dvui.Point.Physical = undefined;
+    for (&ring, 0..) |*q, i| {
+        const a = @as(f32, @floatFromInt(i)) / 32.0 * 2 * std.math.pi;
+        q.* = .{ .x = c.x + r * @cos(a), .y = c.y + r * @sin(a) };
+    }
+    dvui.Path.stroke(.{ .points = &ring }, .{ .thickness = 1.5 * ns, .color = .{ .color = colors.select } });
+    const k: f32 = 10 * ns;
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x - k, .y = c.y }, .{ .x = c.x + k, .y = c.y } } }, .{ .thickness = 1 * ns, .color = .{ .color = colors.select } });
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x, .y = c.y - k }, .{ .x = c.x, .y = c.y + k } } }, .{ .thickness = 1 * ns, .color = .{ .color = colors.select } });
+}
+
+/// A click of the Transform tool without a drag, at `at` (the sheet, mm):
+/// chooses the point the object turns about. In a sketch, the sketch's
+/// point under the pointer (none: nothing changes); for line art, the
+/// place clicked.
+fn xfChoosePivot(at: geom.Point) void {
+    if (skItem()) |it| {
+        const obj = skSelectedObject(it) orelse return;
+        const t = skTarget() orelse return;
+        switch (t.pick) {
+            .point => |r| if (skEdit(.{ .object_pivot = .{ .object = obj, .point = r } }) != null) tell("Turns about the point clicked (Pivot at centre in Properties goes back). "),
+            else => {},
+        }
+        return;
+    }
+    switch (state.context) {
+        .art => |l| {
+            const pa = state.model.panels.items[l.panel].art.items[l.index];
+            const o = panelOrigin(l.panel);
+            const inv = pa.matrix().inverse() orelse return;
+            const q = inv.apply(.{ .x = at.x - o.x, .y = at.y - o.y });
+            act(.setArtPivot, .{ l.panel, l.index, @as(?geom.Point, q) }) catch return;
+            tell("Turns about the point clicked (Pivot at centre in Properties goes back). ");
+        },
+        else => {},
+    }
+}
 
 /// The chosen object's transform and its origin on the sheet, if it is
 /// one that has a transform.
@@ -10427,7 +10477,7 @@ fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affin
             const lb = pa.localBox();
             if (lb.isEmpty()) return null;
             const o = panelOrigin(l.panel);
-            const p = pa.matrix().apply(pa.holds.on(lb));
+            const p = pa.matrix().apply(pa.pivotLocal());
             return .{ .xf = pa.xf, .pivot = .{ .x = p.x + o.x, .y = p.y + o.y }, .local = (geom.Transform{ .rotate = pa.xf.rotate }).linear() };
         },
         else => return null,
@@ -10457,7 +10507,15 @@ fn setXfTarget(xf: geom.Transform) void {
 /// origin (Shift: to 15°), a skew along the object's own x by how far the
 /// pointer went across, or a scale by how far out it went along each of
 /// its axes (Shift: both alike).
-fn xfDragTo(at: geom.Point, shift: bool) void {
+fn xfDragTo(at: geom.Point, shift: bool, px: dvui.Point.Physical) void {
+    if (xf_drag) |*dd| if (!dd.moved) {
+        // A few pixels before it counts as a drag (less: a click, which
+        // chooses the pivot).
+        const dx = px.x - dd.start_px.x;
+        const dy = px.y - dd.start_px.y;
+        if (dx * dx + dy * dy < 16 * dvui.windowNaturalScale() * dvui.windowNaturalScale()) return;
+        dd.moved = true;
+    };
     const d = xf_drag orelse return;
     var xf = d.xf;
     const v0: geom.Point = .{ .x = d.start.x - d.pivot.x, .y = d.start.y - d.pivot.y };
@@ -10502,7 +10560,7 @@ fn xfDragTo(at: geom.Point, shift: bool) void {
 /// about its object origin, the same fields for every kind of object. Its
 /// geometry is kept as made; these numbers are all that change. Returns
 /// the transform when a field changes it.
-fn transformProps(xf: geom.Transform, n: usize, which: i32) ?geom.Transform {
+fn transformProps(xf: geom.Transform, n: usize, which: i32, pivot_chosen: bool) ?geom.Transform {
     const saved_group = pushGroup("transform");
     defer popGroup(saved_group);
     var out = xf;
@@ -10531,6 +10589,10 @@ fn transformProps(xf: geom.Transform, n: usize, which: i32) ?geom.Transform {
         changed = true;
     };
     if (!xf.isIdentity()) keyButton(@src(), "reset", which, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = n + 5 });
+    // The point it turns about: its centre unless one was chosen (a click
+    // of the Transform tool).
+    propText("Pivot", "{s}", .{if (pivot_chosen) "a point chosen" else "its centre"}, n + 6);
+    if (pivot_chosen) keyButton(@src(), "pivot-centre", which, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = n + 7 });
     return if (changed) out else null;
 }
 
@@ -11717,8 +11779,17 @@ fn gridProperties(pi: Parent, gi: usize) !void {
                 st_changed = true;
             }
         }
-        if (transformProps(st.xf, n + 12, @intCast(si))) |xf| {
+        if (transformProps(st.xf, n + 12, @intCast(si), st.pivot.x != 0 or st.pivot.y != 0)) |xf| {
             next.xf = xf;
+            st_changed = true;
+        }
+        // Its own transform's pivot, from each instance's centre.
+        if (numberProp("Pivot across, mm", st.pivot.x, -1000, 1000, n + 21)) |v| {
+            next.pivot.x = v;
+            st_changed = true;
+        }
+        if (numberProp("Pivot up, mm", st.pivot.y, -1000, 1000, n + 22)) |v| {
+            next.pivot.y = v;
             st_changed = true;
         }
         if (st_changed) actM(mergeKey(.{ "stamp", pi, gi, si }), .setStamp, .{ pi, gi, si, next }) catch {
@@ -15922,7 +15993,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 } else if (state.tool == .transform and me.button.pointer()) {
                     // The chosen object's transform, dragged about its
                     // origin (rotate, skew or scale: M switches).
-                    if (xfTarget()) |t| xf_drag = .{ .start = state.view.toMm(area, me.p), .xf = t.xf, .pivot = t.pivot, .local = t.local };
+                    if (xfTarget()) |t| xf_drag = .{ .start = state.view.toMm(area, me.p), .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
                     state.press_consumed = true;
                 } else if (state.tool == .select_area and me.button.pointer()) {
                     const at = state.view.toMm(area, me.p);
@@ -16038,7 +16109,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     dvui.refresh(null, @src(), box.data().id);
                 } else if (xf_drag != null) {
                     e.handle(@src(), box.data());
-                    xfDragTo(state.view.toMm(area, me.p), me.mod.shift());
+                    xfDragTo(state.view.toMm(area, me.p), me.mod.shift(), me.p);
                     dvui.refresh(null, @src(), box.data().id);
                 } else if (resize_drag != null or sel_press != null) {
                     e.handle(@src(), box.data());
@@ -16118,8 +16189,10 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     selectionDragEnd();
                     if (clicked) clickAt(state.view.toMm(area, me.p), me.p);
                 } else if (xf_drag != null) {
+                    const clicked = !xf_drag.?.moved;
                     xf_drag = null;
                     state.press_consumed = false;
+                    if (clicked) xfChoosePivot(snap(state.view.toMm(area, me.p)));
                     refreshProblems();
                 } else if (state.drag != null and band_drag) {
                     const d = state.drag.?;
@@ -21161,6 +21234,26 @@ const button_handlers = [_]ButtonHandler{
             };
         }
     }.f),
+    handler("transform.pivot-centre", struct {
+        fn f(arg: i32) void {
+            if (skItem()) |it| {
+                if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_pivot = .{ .object = obj, .point = null } });
+                return;
+            }
+            switch (state.context) {
+                .art => |l| act(.setArtPivot, .{ l.panel, l.index, @as(?geom.Point, null) }) catch {},
+                .grid => |g| {
+                    const stamps = state.model.gridsIn(g.parent)[g.index].stamps.items;
+                    const si: usize = @intCast(@max(0, arg));
+                    if (si >= stamps.len) return;
+                    var next = stamps[si];
+                    next.pivot = .{ .x = 0, .y = 0 };
+                    act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
+                },
+                else => {},
+            }
+        }
+    }.f),
     handler("transform.reset", struct {
         fn f(arg: i32) void {
             if (skItem()) |it| {
@@ -22515,7 +22608,7 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
     propText(asElement("object.kind"), "{s}", .{kind_name}, 9700);
     // Its transform, the same fields as every object's: over its geometry
     // as it is, its own constraints acting before it.
-    if (transformProps(g.xf, 9740, 0)) |xf| {
+    if (transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
         if (skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
     }
     if (g.kind == .library) return libraryProperties(it, obj);
@@ -35869,7 +35962,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 return;
             }
             if (sk_xf and !sk_press_shift and !sk_press_ctrl) if (xfTarget()) |t| {
-                xf_drag = .{ .start = at_space, .xf = t.xf, .pivot = t.pivot, .local = t.local };
+                xf_drag = .{ .start = at_space, .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
                 return;
             };
             const target = skTarget();
@@ -35889,7 +35982,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
         .motion => if (dvui.captured(box.data().id)) {
             e.handle(@src(), box.data());
             if (xf_drag != null) {
-                xfDragTo(at_space, me.mod.shift());
+                xfDragTo(at_space, me.mod.shift(), me.p);
             } else if (sk_drag) |*d| {
                 const moved_px = skDist(d.start, q) * state.view.ppm;
                 if (d.moved or moved_px > 3) {
@@ -35925,7 +36018,9 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
         .release => if (dvui.captured(box.data().id)) {
             e.handle(@src(), box.data());
             if (xf_drag != null) {
+                const clicked = !xf_drag.?.moved;
                 xf_drag = null;
+                if (clicked) xfChoosePivot(at_space);
                 refreshProblems();
             } else if (sk_drag) |d| {
                 if (!d.moved) skClickSelect(.{ .point = d.p }, false);

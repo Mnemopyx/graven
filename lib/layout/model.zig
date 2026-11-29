@@ -1283,9 +1283,23 @@ pub const PanelArt = struct {
     /// a cutout from one of its cutout fills. Made again whenever the
     /// sketch is accepted or its drawing changes; never edited by hand.
     sketch_ink: bool = false,
-    /// Its transform (rotate, skew, scale) about its object origin, over
-    /// its shapes as made (the owner, 2026-11-29).
+    /// Its transform (rotate, skew, scale) about its pivot, over its
+    /// shapes as made (the owner, 2026-11-29).
     xf: geom.Transform = .{},
+    /// The point it turns about, in its own frame (the owner, 2026-11-29:
+    /// its centre unless another point is chosen). Null: its centre.
+    pivot: ?geom.Point = null,
+    /// A move after the transform, kept so the pivot can be changed with
+    /// the drawing unchanged (`Model.setArtPivot`).
+    shift: geom.Point = .{ .x = 0, .y = 0 },
+
+    /// The point it turns about, in its own frame.
+    pub fn pivotLocal(p: PanelArt) geom.Point {
+        if (p.pivot) |q| return q;
+        const lb = p.localBox();
+        if (lb.isEmpty()) return .{ .x = 0, .y = 0 };
+        return .{ .x = (lb.x0 + lb.x1) / 2, .y = (lb.y0 + lb.y1) / 2 };
+    }
 
     /// Its outline, if it is one closed path (one shape, one contour):
     /// what Make panel can take as a panel's edge.
@@ -1304,24 +1318,22 @@ pub const PanelArt = struct {
     /// Its own frame to the panel frame: its transform about its object
     /// origin, then moved to `at`.
     pub fn matrix(p: PanelArt) geom.Affine {
-        const t = geom.Affine.translate(p.at.x, p.at.y);
+        const t = geom.Affine.translate(p.at.x + p.shift.x, p.at.y + p.shift.y);
         if (p.xf.isIdentity()) return t;
-        const lb = p.localBox();
-        if (lb.isEmpty()) return t;
-        return p.xf.about(p.holds.on(lb)).then(t);
+        return p.xf.about(p.pivotLocal()).then(t);
     }
 
     /// A figure placement's border (box or wrap) at its clearance, in the
     /// panel frame: made round its ink as made, then transformed with it.
     pub fn borderOutline(p: PanelArt, a: std.mem.Allocator) std.mem.Allocator.Error!geom.Outline {
-        if (p.xf.isIdentity()) return p.border.outline(a, p.box(), p.clearance);
+        if (p.xf.isIdentity() and p.shift.x == 0 and p.shift.y == 0) return p.border.outline(a, p.box(), p.clearance);
         const o = try p.border.outline(a, p.localBox(), p.clearance);
         return o.transformed(a, p.matrix()) catch return error.OutOfMemory;
     }
 
     /// Its shapes' bounds, mm in the panel frame (as transformed).
     pub fn box(p: PanelArt) geom.Box {
-        if (p.xf.isIdentity()) {
+        if (p.xf.isIdentity() and p.shift.x == 0 and p.shift.y == 0) {
             const b = p.localBox();
             if (b.isEmpty()) return b;
             return .{ .x0 = b.x0 + p.at.x, .x1 = b.x1 + p.at.x, .y0 = b.y0 + p.at.y, .y1 = b.y1 + p.at.y };
@@ -1728,6 +1740,8 @@ pub const SketchEdit = union(enum) {
     /// An object's transform set (`sketch_.library.setTransform`): any 2D
     /// matrix over its geometry as it is (the owner, 2026-11-29).
     object_transform: struct { object: sketch_.GroupId, xf: geom.Transform },
+    /// The point an object turns about (null: its middle).
+    object_pivot: struct { object: sketch_.GroupId, point: ?sketch_.PointRef },
     /// A composite object's construction property set (sides, columns,
     /// rings, rows): the object made again where it is
     /// (`sketch_.composite.setProp`).
@@ -1958,8 +1972,11 @@ pub const Stamp = struct {
     sketch: ObjectId = .none,
     params: []const TileParam = &.{},
     /// Its own transform (the owner, 2026-11-29): rotate, skew, scale about
-    /// each instance's grid point, its shape kept as made.
+    /// each instance's centre (or `pivot` from it), its shape kept as made.
     xf: geom.Transform = .{},
+    /// What its own transform turns about, from each instance's centre, mm
+    /// (the owner, 2026-11-29: the centre unless another point is chosen).
+    pivot: geom.Point = .{ .x = 0, .y = 0 },
     /// Whether its instances turn with their grid: a polar grid's column,
     /// a grid fill's pattern (`Model.gridTurn`), before its own transform.
     turn: bool = true,
@@ -3866,6 +3883,24 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+    /// Chooses the point line art turns about, in its own frame (null: its
+    /// centre). Its drawing is unchanged: what the transform does at the
+    /// new point goes into its shift.
+    pub fn setArtPivot(m: *Model, panel: usize, index: usize, pivot: ?geom.Point) Error!void {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        const list = m.panels.items[panel].art.items;
+        if (index >= list.len) return error.NoSuchItem;
+        const pa = &list[index];
+        const was = pa.pivotLocal();
+        pa.pivot = pivot;
+        const now = pa.pivotLocal();
+        const d: geom.Point = .{ .x = now.x - was.x, .y = now.y - was.y };
+        const ld = pa.xf.linear().apply(d);
+        pa.shift.x += ld.x - d.x;
+        pa.shift.y += ld.y - d.y;
+        m.revision += 1;
+    }
+
     /// Sets whether the tracks under line art flow around it (else only
     /// labels do).
     pub fn setArtWrapsTracks(m: *Model, panel: usize, index: usize, on: bool) Error!void {
@@ -5105,19 +5140,20 @@ pub const Model = struct {
     }
 
     /// Instance `ii` of grid `gi`'s shape to where it is drawn: its
-    /// stamp's transform, then the turn its grid gives it, about its grid
-    /// point (its box's centre less the stamp's offset). Null when it has
-    /// none.
+    /// stamp's transform about its centre (or the stamp's pivot from it),
+    /// then the turn its grid gives it about its grid point (its centre
+    /// less the stamp's offset). Null when it has none.
     pub fn instanceMatrix(m: *const Model, parent: Parent, gi: usize, ii: usize) ?geom.Affine {
         const g = m.gridsIn(parent)[gi];
         const inst = g.instances.items[ii];
         const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp) orelse return null];
-        var xf = st.xf;
-        if (st.turn and inst.loose == null) xf.rotate += m.gridTurn(parent, gi, @as(f64, @floatFromInt(inst.col)) + @as(f64, @floatFromInt(inst.cols - 1)) / 2);
-        if (xf.isIdentity()) return null;
+        const turn = if (st.turn and inst.loose == null) m.gridTurn(parent, gi, @as(f64, @floatFromInt(inst.col)) + @as(f64, @floatFromInt(inst.cols - 1)) / 2) else 0;
+        if (st.xf.isIdentity() and turn == 0) return null;
         const box = m.instanceBox(parent, gi, ii) orelse return null;
         const c: geom.Point = .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 };
-        return xf.about(.{ .x = c.x - st.offset.x, .y = c.y - st.offset.y });
+        const own = st.xf.about(.{ .x = c.x + st.pivot.x, .y = c.y + st.pivot.y });
+        if (turn == 0) return own;
+        return own.then((geom.Transform{ .rotate = turn }).about(.{ .x = c.x - st.offset.x, .y = c.y - st.offset.y }));
     }
 
     /// The grid and instance tile `id` is bound to, if any.
@@ -7318,6 +7354,7 @@ pub const Model = struct {
             .param_apply => |e| sketch_.library.apply(sk, al, gpa, e.object, e.param, e.value) catch |err| return libraryError(err),
             .explode => |id| sketch_.library.explode(sk, al, id) catch |err| return libraryError(err),
             .object_transform => |e| sketch_.library.setTransform(sk, al, gpa, e.object, e.xf) catch |err| return libraryError(err),
+            .object_pivot => |e| sketch_.library.setPivot(sk, e.object, e.point) catch |err| return libraryError(err),
             .object_place => |e| sketch_.composite.place(sk, al, e.object, e.to) catch |err| return compositeError(err),
             .remove_object => |id| sketch_.composite.removeObject(sk, al, id) catch |err| return compositeError(err),
             .construction => |e| try sk.setConstruction(e.g, e.on),
@@ -12145,4 +12182,25 @@ test "a parameter linked to a sheet's cell: applied, again when the cell changes
     _ = try m.editSketch(si, .{ .explode = obj });
     try m.syncSheets();
     try std.testing.expectEqual(@as(usize, 0), m.param_links.items.len);
+}
+
+test "line art turns about its centre, or a point chosen, its drawing kept when the pivot moves" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const p = try m.placePanel(.{ .name = "A", .w = 50, .h = 50 });
+    const i = try m.addArt(p, .{ .name = "art", .at = .{ .x = 10, .y = 5 }, .shapes = &.{} });
+    try m.setArtTransform(p, i, .{ .rotate = 0.7, .skew_x = 0.2 });
+    const q: geom.Point = .{ .x = 3, .y = -2 };
+    const before = m.panels.items[p].art.items[i].matrix().apply(q);
+    try m.setArtPivot(p, i, .{ .x = 4, .y = 1 });
+    const pa = m.panels.items[p].art.items[i];
+    const after = pa.matrix().apply(q);
+    try std.testing.expectApproxEqAbs(before.x, after.x, 1e-12);
+    try std.testing.expectApproxEqAbs(before.y, after.y, 1e-12);
+    // The next turn leaves the chosen point where it is drawn.
+    const at = pa.matrix().apply(.{ .x = 4, .y = 1 });
+    try m.setArtTransform(p, i, .{ .rotate = 1.9, .skew_x = 0.2 });
+    const now = m.panels.items[p].art.items[i].matrix().apply(.{ .x = 4, .y = 1 });
+    try std.testing.expectApproxEqAbs(at.x, now.x, 1e-12);
+    try std.testing.expectApproxEqAbs(at.y, now.y, 1e-12);
 }

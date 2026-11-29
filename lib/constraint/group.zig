@@ -130,6 +130,10 @@ pub const Group = struct {
     /// A move after the transform, kept so that the pivot can follow its
     /// members (`Groups.reanchor`) with the drawing unchanged.
     shift: geom.Point = .{ .x = 0, .y = 0 },
+    /// The point it turns about (the owner, 2026-11-29: its middle unless
+    /// another point is chosen): any point of the sketch, its own or
+    /// another's, followed as it moves. Null: its middle.
+    pivot: ?geometry.PointRef = null,
     /// Its own members (not those of its child groups). Rebuilt from the
     /// primitives, never saved.
     geometry: std.ArrayList(GeomId) = .empty,
@@ -250,7 +254,7 @@ pub const Groups = struct {
         var c: Groups = .{ .transformed = gs.transformed };
         errdefer c.deinit(a);
         for (gs.list.items) |g| {
-            try c.list.append(a, .{ .parent = g.parent, .kind = g.kind, .sealed = g.sealed, .removed = g.removed, .frame = g.frame, .xf = g.xf, .shift = g.shift, .mat = g.mat });
+            try c.list.append(a, .{ .parent = g.parent, .kind = g.kind, .sealed = g.sealed, .removed = g.removed, .frame = g.frame, .xf = g.xf, .shift = g.shift, .pivot = g.pivot, .mat = g.mat });
             const at = &c.list.items[c.list.items.len - 1];
             for (g.props.items) |p| try at.props.append(a, .{ .name = try a.dupe(u8, p.name), .value = p.value });
             at.type_name = try a.dupe(u8, g.type_name);
