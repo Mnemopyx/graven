@@ -3636,6 +3636,7 @@ var elements_log_opened = false;
 
 fn frame() !dvui.App.Result {
     keymap.beginFrame();
+    defer noteTextFocus();
     // The part a Browser click in another part asked for; then the active
     // view's part the current one (a part drawn in another view, or listed
     // in the Browser, was made current for that).
@@ -26637,7 +26638,19 @@ fn cursorKeysReach() bool {
     const focused = dvui.focusedWidgetId() orelse return true;
     if (canvas_id != null and focused == canvas_id.?) return true;
     for (palette_ids[0..palette_id_count]) |id| if (id == focused) return true;
-    return false;
+    // A button (a ribbon key, a tool's option) keeps the keyboard after
+    // a click, but types nothing: the keys still reach the canvas. Only a
+    // field that takes text keeps them.
+    if (text_focus) |t| return t != focused;
+    return true;
+}
+
+/// The widget that took text last frame (a focused entry asks DVUI for
+/// text input as it draws), so a key this frame knows a field has it.
+var text_focus: ?dvui.Id = null;
+
+fn noteTextFocus() void {
+    text_focus = if (dvui.currentWindow().text_input_rect != null) dvui.focusedWidgetId() else null;
 }
 
 /// Acts on a key for the flow cursor; whether it was one.
@@ -33446,6 +33459,7 @@ fn skChooseTool(t: SkTool) void {
     sk_tool = t;
     sk_ink_tool = .none;
     sk_nclicks = 0;
+    sk_lock = null;
     sk_xf = false;
     if (skGeoOf(t)) |g| sk_geo_last[@intFromEnum(g)] = t;
     // Selection first: closed paths chosen are tessellated at once.
@@ -35537,6 +35551,9 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
         }
     }
     sk_nclicks += 1;
+    // A polar grid's or dial's sweep is followed afresh from its first
+    // side (not from a grid drawn before from the same place).
+    if ((sk_tool == .polar_grid or sk_tool == .dial) and sk_nclicks == 2) sk_grid = .{};
     if (sk_nclicks < skToolClicks(sk_tool)) return;
     const c = sk_clicks;
     const cons = sk_construction;
@@ -37290,9 +37307,13 @@ fn skClickSelect(p: SkPick, toggle: bool) void {
     if (skItem()) |it| {
         const s = it.sketch;
         if (skPickObject(s, p)) |o| {
-            // Chosen whole already: in, the piece alone selected
-            // (`skInside` reads that).
-            if (!toggle and skObjectChosen(s, o)) {
+            // Chosen whole already by a click on it: in, the piece alone
+            // selected (`skInside` reads that). One chosen by its tool
+            // as it was made is not yet clicked: this click chooses it.
+            const clicked = for (sk_clicked.items) |x| {
+                if (x.obj == o) break true;
+            } else false;
+            if (!toggle and clicked and skObjectChosen(s, o)) {
                 sk_sel.clearRetainingCapacity();
                 sk_sel.append(state.gpa, p) catch {};
             } else skSelectObject(s, o, toggle, p);
