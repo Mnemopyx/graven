@@ -9487,7 +9487,7 @@ fn sheetView(v: u8) void {
             const shown = sh.texts and ci == @min(sh.shown, sh.columns.items.len -| 1);
             var hb: [80]u8 = undefined;
             const ms = sh.measure(ci);
-            const label = if (shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{c}) catch c else if (ms.kind != .markup) std.fmt.bufPrint(&hb, "{s} ({s})", .{ c, ms.symbol() }) catch c else c;
+            const label = if (shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{c}) catch c else if (ms.kind != .markup and ms.kind != .colour) std.fmt.bufPrint(&hb, "{s} ({s})", .{ c, ms.symbol() }) catch c else c;
             dvui.labelNoFmt(@src(), label, .{}, .{ .min_size_content = .{ .w = sheet_col_w }, .max_size_content = .width(sheet_col_w), .font = head_font, .padding = .{ .x = 6, .y = 3, .h = 3 }, .color_text = if (unused) .{ .color = colors.overflow } else if (shown) .{ .color = colors.paper } else null, .background = shown, .color_fill = .{ .color = if (shown) dvui.themeGet().focus else colors.titlebar.opacity(0) }, .border = .{ .x = 1 }, .color_border = .{ .color = colors.edge.opacity(0.3) }, .id_extra = ci });
         }
     }
@@ -9561,8 +9561,20 @@ fn sheetView(v: u8) void {
             if (value_cell) {
                 // A measurement: as written, in the interface's figures,
                 // flagged when it does not read as one.
-                const ok = text.len == 0 or sh.measure(c - 1).value(text) != null;
-                dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok) ink else colors.overflow } });
+                const ms = sh.measure(c - 1);
+                const ok = ms.accepts(text);
+                if (ms.kind == .colour) {
+                    // A colour: its swatch (shown as the screen shows it,
+                    // not lit by the canvas), then its text.
+                    var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
+                    defer hb.deinit();
+                    const sw = cell_font.lineHeight();
+                    if (layout.colour.parse(text)) |cv| {
+                        const s = cv.toSrgb();
+                        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = display.fix(dvui.Color{ .r = s.r, .g = s.g, .b = s.b }) }, .border = .all(1), .color_border = .{ .color = colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
+                    }
+                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else colors.overflow } });
+                } else dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok) ink else colors.overflow } });
             } else if (c == 0 or (sh.data and c > 0) or !drawCellMarkup(rs.r, 0, cell_font.lineHeight() * 0.55 * rs.s, sheetCellStyle(si, r, c), text, ink)) {
                 dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = ink } });
             }
@@ -15245,9 +15257,10 @@ fn sheetsProperties() void {
     propText("Sheets", "{d}", .{state.model.sheets.items.len}, 1);
     // Graven's built-in sheets: a click adds a read-only copy (or shows
     // the one there is) and opens it beside the canvas.
-    propText("Built-in", "fastener sizes from the standards", .{}, 2);
+    propText("Built-in", "fastener sizes from the standards; colour names", .{}, 2);
     keyButton(@src(), "add-iso-metric-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     keyButton(@src(), "add-unified-inch-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    keyButton(@src(), "add-css-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     if (labelSheetFind(undefined, label_store.sheet) == null) keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -20368,6 +20381,11 @@ const button_handlers = [_]ButtonHandler{
             addBuiltinSheet("unified-inch");
         }
     }.f),
+    handler("sheets.add-css-colours", struct {
+        fn f(_: i32) void {
+            addBuiltinSheet("css-named-colours");
+        }
+    }.f),
     handler("sheet.remove-sheet", struct {
         fn f(_: i32) void {
             const id = switch (state.context) {
@@ -22792,6 +22810,7 @@ fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *s
         builtins.append(ar, "") catch return;
     };
     for (layout.datasheets.builtins) |b| {
+        if (b.colours) continue;
         const there = for (m.sheets.items) |sh| {
             if (std.mem.eql(u8, sh.builtin, b.id)) break true;
         } else false;

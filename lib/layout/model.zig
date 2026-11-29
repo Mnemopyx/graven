@@ -697,6 +697,9 @@ pub const ColumnKind = enum {
     length,
     angle,
     number,
+    /// A colour in CSS Color 4 notation (`colour.zig`): a colour
+    /// catalogue's values (the owner, 2026-11-29).
+    colour,
 };
 
 pub const ColumnMeasure = struct {
@@ -709,6 +712,7 @@ pub const ColumnMeasure = struct {
         return switch (cm.kind) {
             .markup => "",
             .number => "#",
+            .colour => "colour",
             .length, .angle => cm.unit.symbol(),
         };
     }
@@ -717,6 +721,7 @@ pub const ColumnMeasure = struct {
     /// "#"), or null.
     pub fn ofSymbol(sym: []const u8) ?ColumnMeasure {
         if (std.mem.eql(u8, sym, "#")) return .{ .kind = .number };
+        if (std.mem.eql(u8, sym, "colour") or std.mem.eql(u8, sym, "color")) return .{ .kind = .colour };
         const u = units_.bySymbol(sym) orelse return null;
         const d = u.def().dimension orelse return null;
         return .{ .kind = if (d == .angle) .angle else .length, .unit = u };
@@ -728,7 +733,7 @@ pub const ColumnMeasure = struct {
         const t = std.mem.trim(u8, text, " ");
         if (t.len == 0) return null;
         switch (cm.kind) {
-            .markup => return null,
+            .markup, .colour => return null,
             .number => return std.fmt.parseFloat(f64, t) catch null,
             .length, .angle => {
                 const q = units_.Quantity.parse(t, cm.unit) orelse return null;
@@ -736,6 +741,17 @@ pub const ColumnMeasure = struct {
                 return q.resolve(null);
             },
         }
+    }
+
+    /// Whether a cell's text reads as the column holds it: anything in
+    /// markup; empty, or a value (a colour for a colour column).
+    pub fn accepts(cm: ColumnMeasure, text: []const u8) bool {
+        const t = std.mem.trim(u8, text, " ");
+        return switch (cm.kind) {
+            .markup => true,
+            .colour => t.len == 0 or colour_.parse(t) != null,
+            else => t.len == 0 or cm.value(t) != null,
+        };
     }
 };
 
@@ -1011,6 +1027,7 @@ pub const MeasureUnit = struct {
 };
 const units_ = @import("graven_constraint").units;
 const datasheets_ = @import("datasheets.zig");
+const colour_ = @import("colour.zig");
 
 pub const TileRegion = struct {
     id: ObjectId = .none,
@@ -6950,7 +6967,7 @@ pub const Model = struct {
                 if (cm.kind == .markup) continue;
                 for (sh.rows.items) |row| {
                     const text = if (ci < row.cells.items.len) row.cells.items[ci] else "";
-                    if (std.mem.trim(u8, text, " ").len > 0 and cm.value(text) == null) {
+                    if (!cm.accepts(text)) {
                         try cols.append(al, ci);
                         break;
                     }

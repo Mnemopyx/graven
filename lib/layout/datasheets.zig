@@ -13,6 +13,7 @@
 const std = @import("std");
 const model = @import("model.zig");
 const import = @import("import.zig");
+const colour = @import("colour.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Builtin = struct {
@@ -25,6 +26,9 @@ pub const Builtin = struct {
     /// Where the values come from.
     standards: []const u8,
     csv: []const u8,
+    /// A colour catalogue: names and a colour column, nothing to link a
+    /// parameter to.
+    colours: bool = false,
 };
 
 pub const builtins = [_]Builtin{
@@ -41,6 +45,14 @@ pub const builtins = [_]Builtin{
         .version = 1,
         .standards = "ASME B1.1 (threads); ASME B18.2.8 (clearance holes, close/normal/loose, with their drills); tap drills for a 75 % thread",
         .csv = @embedFile("sheets/unified-inch.csv"),
+    },
+    .{
+        .id = "css-named-colours",
+        .name = "CSS named colours",
+        .version = 1,
+        .standards = "CSS Color Module Level 4, \u{00a7}6.1 Named Colors (W3C): the 148 names and their sRGB values",
+        .csv = @embedFile("sheets/css-named-colours.csv"),
+        .colours = true,
     },
 };
 
@@ -107,7 +119,7 @@ test "every built-in reads: named rows, every measurement cell a value" {
         try testing.expect(p.rows.len >= 10);
         for (p.rows) |r| for (p.columns, 0..) |c, i| {
             if (c.measure.kind == .markup or r[i + 1].len == 0) continue;
-            testing.expect(c.measure.value(r[i + 1]) != null) catch |err| {
+            testing.expect(c.measure.accepts(r[i + 1]) and r[i + 1].len > 0) catch |err| {
                 std.debug.print("{s} {s} {s}: \"{s}\"\n", .{ b.id, r[0], c.name, r[i + 1] });
                 return err;
             };
@@ -117,6 +129,7 @@ test "every built-in reads: named rows, every measurement cell a value" {
 
 test "clearance holes grow with the fit and clear the screw" {
     for (builtins) |b| {
+        if (b.colours) continue;
         var p = try parse(testing.allocator, b.csv);
         defer p.deinit(testing.allocator);
         var idx: [4]usize = undefined;
@@ -133,4 +146,28 @@ test "clearance holes grow with the fit and clear the screw" {
             }
         }
     }
+}
+
+/// The colour named `name` in colour catalogue `p` (its first colour
+/// column), names matched loosely (`colour.sameName`); null when no row
+/// names it.
+pub fn colourNamed(p: Parsed, name: []const u8) ?colour.Value {
+    const col = for (p.columns, 0..) |c, i| {
+        if (c.measure.kind == .colour) break i;
+    } else return null;
+    for (p.rows) |r| if (colour.sameName(r[0], name)) return colour.parse(r[col + 1]);
+    return null;
+}
+
+test "the CSS named colours: all 148, each an sRGB colour, found by loose names" {
+    var p = try parse(testing.allocator, builtin("css-named-colours").?.csv);
+    defer p.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 148), p.rows.len);
+    for (p.rows) |r| try testing.expect(colour.parse(r[1]).?.additive());
+    const sb = colourNamed(p, "Steel Blue").?.srgb;
+    try testing.expectEqual(@as(u8, 0x46), sb.r);
+    try testing.expectEqual(@as(u8, 0xb4), sb.b);
+    try testing.expectEqual(colourNamed(p, "grey").?.srgb, colourNamed(p, "Gray").?.srgb);
+    try testing.expectEqual(@as(u8, 0x66), colourNamed(p, "rebecca-purple").?.srgb.r);
+    try testing.expect(colourNamed(p, "steel") == null);
 }
