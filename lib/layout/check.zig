@@ -59,6 +59,15 @@ pub const Kind = enum {
     depth,
     colours,
     size,
+    /// A cut's point sharper than the cutter holds (value: degrees).
+    corner,
+    /// A cut's curve tighter than the cutter turns (value: radius, mm).
+    radius,
+    /// A closed cut smaller than the cutter makes cleanly (value: its
+    /// inscribed diameter, mm).
+    hole,
+    /// A piece a cut frees that is small enough to be lost (value: mm²).
+    piece,
 
     pub fn label(k: Kind) []const u8 {
         return switch (k) {
@@ -68,6 +77,10 @@ pub const Kind = enum {
             .depth => "Depths",
             .colours => "Colours",
             .size => "Size",
+            .corner => "Sharp points",
+            .radius => "Tight curves",
+            .hole => "Small holes",
+            .piece => "Small pieces",
         };
     }
 };
@@ -427,6 +440,10 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
         };
     }
 
+    // A cutter's paths, contour by contour: sharp points, tight curves,
+    // small holes, small pieces.
+    if (profile.kind().cuts()) for (feats.items) |ft| try cutContours(a, &out, ft, lim);
+
     // The process simulated: what it lays or cuts, path by path.
     const sim: struct { w: f64, kind: process.Kind } = switch (profile.params) {
         .fdm => |f| .{ .w = f.line_width, .kind = .fdm },
@@ -699,6 +716,134 @@ fn insideAll(polys: []const Poly, pt: Point) bool {
     return in;
 }
 
+/// The turn at `p[k]`, radians, left positive: from the side before it to
+/// the side after.
+fn turnAt(p: []const Point, k: usize) f64 {
+    const n = p.len;
+    const a0 = p[(k + n - 1) % n];
+    const b0 = p[k];
+    const c0 = p[(k + 1) % n];
+    const ux = b0.x - a0.x;
+    const uy = b0.y - a0.y;
+    const vx = c0.x - b0.x;
+    const vy = c0.y - b0.y;
+    return std.math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+}
+
+/// The radius of the circle through `p[k]` and its neighbours.
+fn circumradius(p: []const Point, k: usize) f64 {
+    const n = p.len;
+    const a0 = p[(k + n - 1) % n];
+    const b0 = p[k];
+    const c0 = p[(k + 1) % n];
+    const ab = @sqrt((b0.x - a0.x) * (b0.x - a0.x) + (b0.y - a0.y) * (b0.y - a0.y));
+    const bc = @sqrt((c0.x - b0.x) * (c0.x - b0.x) + (c0.y - b0.y) * (c0.y - b0.y));
+    const ca = @sqrt((a0.x - c0.x) * (a0.x - c0.x) + (a0.y - c0.y) * (a0.y - c0.y));
+    const cross = @abs((b0.x - a0.x) * (c0.y - a0.y) - (b0.y - a0.y) * (c0.x - a0.x));
+    if (cross < 1e-15) return std.math.inf(f64);
+    return ab * bc * ca / (2 * cross);
+}
+
+fn perimeter(p: []const Point) f64 {
+    var s: f64 = 0;
+    for (p, 0..) |q, k| {
+        const r = p[(k + 1) % p.len];
+        s += @sqrt((r.x - q.x) * (r.x - q.x) + (r.y - q.y) * (r.y - q.y));
+    }
+    return s;
+}
+
+/// A cut feature's contours judged as a cutter goes round them (every
+/// loop of `ft` is a cut path):
+/// - a sharp point: a vertex whose wedge, on either side, is narrower
+///   than the corner band (a blade tears or drags it);
+/// - a tight curve: a run of at least two vertices each turning less
+///   than 45° the same way (a curve, not a corner), the tightest circle
+///   through three of them below the radius band;
+/// - a small hole: a closed cut whose inscribed diameter, estimated as
+///   4 × area / perimeter (exact for a circle and for regular polygons),
+///   is below the hole band: a void's outer loops, a body's holes;
+/// - a small piece: what a closed cut frees (a void's region, a body cut
+///   out), its area below the piece band.
+fn cutContours(a: Allocator, out: *std.ArrayList(Finding), ft: Feature, lim: process.Limits) !void {
+    // A face's polys are in the panel frame.
+    const off = Point{ .x = 0, .y = 0 };
+    const mark = @max(0.5, tolerance * 20);
+    var face_area: f64 = 0;
+    for (ft.face.polys) |poly| {
+        if (poly.len < 3) continue;
+        const ar = polyArea(poly);
+        face_area += ar;
+        var lb = Box.empty;
+        for (poly) |q| lb = lb.addPoint(.{ .x = q.x + off.x, .y = q.y + off.y });
+        if (lim.corner) |band| for (0..poly.len) |k| {
+            const wedge = std.math.radiansToDegrees(std.math.pi - @abs(turnAt(poly, k)));
+            const v = band.judge(wedge);
+            if (v == .pass) continue;
+            const q = poly[k];
+            try out.append(a, .{ .kind = .corner, .verdict = v, .box = .{ .x0 = q.x + off.x - mark, .y0 = q.y + off.y - mark, .x1 = q.x + off.x + mark, .y1 = q.y + off.y + mark }, .z = ft.z, .layer = ft.layer, .value = wedge });
+        };
+        if (lim.radius) |band| {
+            // Runs of curve vertices, started after a vertex that is not
+            // one, so a run is never split at the loop's start.
+            const curve_turn = std.math.pi / 4.0;
+            var start: ?usize = null;
+            for (0..poly.len) |k| {
+                if (@abs(turnAt(poly, k)) >= curve_turn) {
+                    start = k;
+                    break;
+                }
+            }
+            const s0 = start orelse 0;
+            var run_box = Box.empty;
+            var run_len: usize = 0;
+            var run_sign: f64 = 0;
+            var run_min: f64 = std.math.inf(f64);
+            var step: usize = 1;
+            while (step <= poly.len) : (step += 1) {
+                const k = (s0 + step) % poly.len;
+                const t = turnAt(poly, k);
+                const curve = @abs(t) < curve_turn and @abs(t) > 1e-9 and (run_len == 0 or std.math.sign(t) == run_sign);
+                if (curve) {
+                    if (run_len == 0) run_sign = std.math.sign(t);
+                    run_len += 1;
+                    run_min = @min(run_min, circumradius(poly, k));
+                    run_box = run_box.addPoint(.{ .x = poly[k].x + off.x, .y = poly[k].y + off.y });
+                }
+                if (!curve or step == poly.len) {
+                    if (run_len >= 2) {
+                        const v = band.judge(run_min);
+                        if (v != .pass) try out.append(a, .{ .kind = .radius, .verdict = v, .box = .{ .x0 = run_box.x0 - mark, .y0 = run_box.y0 - mark, .x1 = run_box.x1 + mark, .y1 = run_box.y1 + mark }, .z = ft.z, .layer = ft.layer, .value = run_min });
+                    }
+                    run_len = 0;
+                    run_min = std.math.inf(f64);
+                    run_box = Box.empty;
+                    // A vertex that broke a run by turning the other way
+                    // starts the next.
+                    if (@abs(t) < curve_turn and @abs(t) > 1e-9) {
+                        run_sign = std.math.sign(t);
+                        run_len = 1;
+                        run_min = circumradius(poly, k);
+                        run_box = run_box.addPoint(.{ .x = poly[k].x + off.x, .y = poly[k].y + off.y });
+                    }
+                }
+            }
+        }
+        if (lim.hole) |band| {
+            const is_hole = if (ft.role == .void) ar > 0 else ar < 0;
+            if (is_hole) {
+                const d = 4 * @abs(ar) / perimeter(poly);
+                const v = band.judge(d);
+                if (v != .pass) try out.append(a, .{ .kind = .hole, .verdict = v, .box = lb, .z = ft.z, .layer = ft.layer, .value = d });
+            }
+        }
+    }
+    if (lim.piece) |band| if (ft.role != .inlay) {
+        const v = band.judge(@abs(face_area));
+        if (v != .pass) try out.append(a, .{ .kind = .piece, .verdict = v, .box = ft.face.box, .z = ft.z, .layer = ft.layer, .value = @abs(face_area) });
+    };
+}
+
 fn polyArea(p: []const Point) f64 {
     var s: f64 = 0;
     for (p, 0..) |q, k| {
@@ -876,4 +1021,39 @@ test "polygon distance: two squares 0.1 mm apart; far ones at the limit" {
     const y = try squareFace(a, 1.1, 0, 2, 1);
     try testing.expectApproxEqAbs(0.1, distance(x.polys, y.polys, 1), 1e-12);
     try testing.expectEqual(0.5, distance(x.polys, (try squareFace(a, 5, 5, 6, 6)).polys, 0.5));
+}
+
+test "a cutter's contours: a sharp point, a tight curve, a small hole, a small piece" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lim = process.builtin("Generic drag-knife cutter").?.limitsAt(0.3);
+    // A slug cut out: a circle 0.8 mm across (32 sides), and a 10° spike.
+    var circle: [32]Point = undefined;
+    for (&circle, 0..) |*q, k| {
+        const th = 2 * std.math.pi * @as(f64, @floatFromInt(k)) / 32;
+        q.* = .{ .x = 5 + 0.4 * @cos(th), .y = 5 + 0.4 * @sin(th) };
+    }
+    const spike = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 20, .y = 1.75 }, .{ .x = 0, .y = 3.5 } };
+    var out: std.ArrayList(Finding) = .empty;
+    const polys_c = [_]Poly{&circle};
+    try cutContours(a, &out, .{ .face = .{ .polys = &polys_c, .box = .{ .x0 = 0, .y0 = 0, .x1 = 10, .y1 = 10 }, .shape = 1 }, .role = .void, .z = .{ 0, 1 }, .colour = null }, lim);
+    var kinds: std.EnumSet(Kind) = .empty;
+    for (out.items) |f| kinds.insert(f.kind);
+    // r 0.4 < 0.5: fails; 0.8 mm hole < 1.5: fails; 0.5 mm² < 25: marginal.
+    try std.testing.expect(kinds.contains(.radius) and kinds.contains(.hole) and kinds.contains(.piece) and !kinds.contains(.corner));
+    for (out.items) |f| if (f.kind == .radius) {
+        try std.testing.expectEqual(Verdict.fail, f.verdict);
+        try std.testing.expectApproxEqAbs(0.4, f.value, 1e-9);
+    };
+    out.clearRetainingCapacity();
+    const polys_s = [_]Poly{&spike};
+    try cutContours(a, &out, .{ .face = .{ .polys = &polys_s, .box = .{ .x0 = 0, .y0 = 0, .x1 = 20, .y1 = 3.5 }, .shape = 2 }, .role = .void, .z = .{ 0, 1 }, .colour = null }, lim);
+    var sharp: usize = 0;
+    for (out.items) |f| if (f.kind == .corner) {
+        sharp += 1;
+        try std.testing.expectEqual(Verdict.fail, f.verdict);
+        try std.testing.expectApproxEqAbs(10.0, f.value, 0.05);
+    };
+    try std.testing.expectEqual(@as(usize, 1), sharp);
 }

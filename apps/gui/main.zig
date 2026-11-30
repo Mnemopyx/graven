@@ -3684,7 +3684,7 @@ fn frame() !dvui.App.Result {
     // built-in sheet (`iso-metric-coarse`): that one added, chosen and
     // opened.
     // (A few frames in: a sample is loaded first.)
-    if (env_sheet_frames < 5) env_sheet_frames += 1;
+    if (env_sheet_frames < 30) env_sheet_frames += 1;
     if (!env_sheet_opened and env_sheet_frames >= 5) if (platform.env("GRAVEN_SHEET")) |which| if (layout.datasheets.builtin(which) != null) {
         env_sheet_opened = true;
         addBuiltinSheet(which);
@@ -3698,6 +3698,20 @@ fn frame() !dvui.App.Result {
             showManufactureView(state.model.plans.items[0].id);
             cams[vl.active].on = true;
             cams[vl.active].set = false;
+        }
+    }
+    // GRAVEN_PLAN_CHECK=1: the last plan opened in a manufacturing view
+    // (from above) and checked, once its panels are laid out.
+    if (!env_plan_check_done and env_sheet_frames >= 5) {
+        if (platform.env("GRAVEN_PLAN_CHECK") == null or state.model.plans.items.len == 0) env_plan_check_done = true;
+        if (!env_plan_check_done) {
+            const pid = state.model.plans.items[state.model.plans.items.len - 1].id;
+            if (env_sheet_frames == 5) showManufactureView(pid);
+            if (env_sheet_frames >= 20) {
+                env_plan_check_done = true;
+                runPlanChecks(pid);
+                state.context = .{ .plan = pid };
+            }
         }
     }
     // GRAVEN_PALETTE=file: that palette imported as a colour sheet, once.
@@ -13285,7 +13299,31 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
         @constCast(n.operations)[k].passes = @intFromFloat(@round(v));
         actM(mergeKey(.{ "operation passes", id, k }), .setPlan, .{ id, n }) catch {};
     }
-    if (opCheckCounts(id, k)) |cc| propText("Checked", "{d} failing, {d} marginal · {d} paths", .{ cc.fails, cc.marginal, cc.paths }, n0 + 7);
+    if (opCheckCounts(id, k)) |cc| {
+        propText("Checked", "{d} failing, {d} marginal · {d} paths", .{ cc.fails, cc.marginal, cc.paths }, n0 + 7);
+        // Check by check, those with findings: what they found.
+        for (std.enums.values(layout.check.Kind), 0..) |kind, ki| {
+            var fl: usize = 0;
+            var mg: usize = 0;
+            var worst_value: ?f64 = null;
+            for (plan_checks) |oc| if (oc.op == k) for (oc.report.findings) |f| if (f.kind == kind) {
+                if (f.verdict == .fail) fl += 1 else mg += 1;
+                if (worst_value == null or f.value < worst_value.?) worst_value = f.value;
+            };
+            if (fl + mg == 0) continue;
+            listItem("plan.operation.check", kind.label());
+            const unit: []const u8 = switch (kind) {
+                .corner => "°",
+                .radius, .hole, .cap, .depth => " mm",
+                .piece => " mm²",
+                else => "",
+            };
+            if (unit.len > 0)
+                propText(kind.label(), "{d} failing, {d} marginal · least {d:.2}{s}", .{ fl, mg, worst_value.?, unit }, n0 + 80 + ki)
+            else
+                propText(kind.label(), "{d} failing, {d} marginal", .{ fl, mg }, n0 + 80 + ki);
+        }
+    }
     const prof = m.profileById(op.process);
     // Each part's stackup layers: made by it or not, and in what colour.
     var j: usize = 0;
@@ -13610,8 +13648,10 @@ fn opCheckCounts(id: ObjectId, k: usize) ?struct { fails: usize, marginal: usize
     var any = false;
     for (plan_checks) |oc| if (oc.op == k) {
         any = true;
-        fails += oc.report.count(.stroke, .fail) + oc.report.count(.gap, .fail) + oc.report.count(.cap, .fail) + oc.report.count(.depth, .fail) + oc.report.count(.colours, .fail) + oc.report.count(.size, .fail);
-        marginal += oc.report.count(.stroke, .marginal) + oc.report.count(.gap, .marginal) + oc.report.count(.cap, .marginal) + oc.report.count(.depth, .marginal);
+        for (std.enums.values(layout.check.Kind)) |kind| {
+            fails += oc.report.count(kind, .fail);
+            marginal += oc.report.count(kind, .marginal);
+        }
         paths += oc.report.paths.len;
     };
     return if (any) .{ .fails = fails, .marginal = marginal, .paths = paths } else null;
@@ -13683,6 +13723,7 @@ const Cam3d = struct {
 };
 var cams: [docviews.max_views]Cam3d = @splat(.{});
 var env_view3d_done = false;
+var env_plan_check_done = false;
 
 var mesh_arena: ?std.heap.ArenaAllocator = null;
 var mesh: occt3d.Mesh = .{};
@@ -25012,6 +25053,16 @@ fn processProperties(id: layout.model.ObjectId) void {
     }
     const l = p.limits();
     if (l.layer) |lh| propText("Depths", "whole layers of {d} mm, {d} at least", .{ lh, l.min_layers }, 40);
+    // A cutter's limits on its paths (from its settings, at its nominal
+    // thickness; a part's own thickness sets them when checked).
+    inline for (.{ .{ "Sharp points", "corner", "°" }, .{ "Tight curves", "radius", " mm" }, .{ "Small holes", "hole", " mm" }, .{ "Small pieces", "piece", " mm²" } }, 0..) |cl, k| {
+        if (@field(l, cl[1])) |b| {
+            if (b.fail > 0)
+                propText(cl[0], "pass at {d:.2}" ++ cl[2] ++ ", fail below {d:.2}" ++ cl[2], .{ b.pass, b.fail }, 50 + k)
+            else
+                propText(cl[0], "pass at {d:.2}" ++ cl[2] ++ ", marginal below", .{b.pass}, 50 + k);
+        }
+    }
     propText("Colours", "{d} at most in a part", .{l.colours}, 41);
     if (own) keyButton(@src(), "use-the-limits-its-settings-give", 0, .{ .expand = .horizontal, .id_extra = 42 });
     if (changed) {
@@ -25914,6 +25965,9 @@ const ProblemKind = enum {
     /// meaning there (a radius of a skewed circle, a distance to it): left
     /// out of solving until the transform allows it or it is removed.
     skewed_constraint,
+    /// A plan's cutting operation has fewer passes than its part's
+    /// thickness takes on its blade cutter.
+    few_passes,
 };
 
 /// Where a problem shows: a box on the sheet (mm), in a parent's frame
@@ -25942,6 +25996,11 @@ const Problem = struct {
     object: ?u32 = null,
     need_columns: ?u32 = null,
     need_rings: ?u32 = null,
+    /// The manufacturing plan and its operation it is about, and the
+    /// passes that operation needs.
+    plan: ?ObjectId = null,
+    operation: ?usize = null,
+    need_passes: ?u32 = null,
     areas: []const ProblemArea = &.{},
 };
 
@@ -25978,12 +26037,33 @@ fn fixes(kind: ProblemKind) []const Fix {
             .{ .label = "Reset the object's transform", .run = fixResetTransform },
             .{ .label = "Edit the sketch…", .run = fixEditSketch },
         },
+        .few_passes => &.{
+            .{ .label = "Set the operation's passes to what the part takes", .run = fixSetPasses },
+            .{ .label = "Choose the plan…", .run = fixChoosePlan },
+        },
         .bind_point_gone => &.{
             .{ .label = "Raise its count back, so the point is there again", .run = fixRaiseCount },
             .{ .label = "Remove the constraint", .run = fixRemoveConstraint },
             .{ .label = "Edit the sketch…", .run = fixEditSketch },
         },
     };
+}
+
+fn fixSetPasses(p: *const Problem) void {
+    const id = p.plan orelse return;
+    const k = p.operation orelse return;
+    const need = p.need_passes orelse return;
+    const pi = state.model.planIndex(id) orelse return;
+    const plan = state.model.plans.items[pi];
+    if (k >= plan.operations.len) return;
+    const n = planCopy(plan);
+    @constCast(n.operations)[k].passes = need;
+    act(.setPlan, .{ id, n }) catch return;
+    refreshProblems();
+}
+
+fn fixChoosePlan(p: *const Problem) void {
+    state.context = .{ .plan = p.plan orelse return };
 }
 
 /// An edit to document sketch `index`: its draft while it is being edited.
@@ -26294,6 +26374,17 @@ fn refreshProblems() void {
                 const text = std.fmt.allocPrint(a, "Sketch “{s}”: a {s} constraint is on an object that is skewed or scaled unevenly, where it has no meaning: kept, not applied.", .{ item.name, @tagName(c.kind) }) catch continue;
                 list.append(a, .{ .kind = .skewed_constraint, .key = problemKey(.skewed_constraint, &.{ k, ci }, ""), .level = .warning, .text = text, .sketch = k, .constraint = @intCast(ci), .object = obj }) catch {};
             };
+        }
+    }
+    // Plans' cutting operations with too few passes for the part.
+    for (state.model.plans.items) |plan| {
+        const ws = manufacture.warnings(a, &state.model, plan) catch continue;
+        for (ws) |w| {
+            if (w.kind != .few_passes) continue;
+            const k = w.operation orelse continue;
+            const have = plan.operations[k].passes;
+            const text = std.fmt.allocPrint(a, "Plan “{s}”, operation {d} ({s}): {s} takes {d} passes to cut through; it has {d}.", .{ plan.name, k + 1, plan.operations[k].name, panelNameOf(w.panel), w.passes, have }) catch continue;
+            list.append(a, .{ .kind = .few_passes, .key = problemKey(.few_passes, &.{ @backingInt(plan.id), k, @backingInt(w.panel), w.passes }, ""), .level = .warning, .text = text, .plan = plan.id, .operation = k, .need_passes = w.passes }) catch {};
         }
     }
     problems = list.items;
@@ -34470,8 +34561,38 @@ fn loadEurorackSample() void {
         .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
         .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
     } } }) catch {};
+    // GRAVEN_CUTTER=drag, steered or rotary: the panel cut from 1.5 mm
+    // greyboard on that blade cutter, a plan for it (GRAVEN_CONTEXT=plan:
+    // its Properties; Check this plan then shows its small holes and tight
+    // curves).
+    if (platform.env("GRAVEN_CUTTER")) |b| {
+        const Mf = layout.model.manufacture;
+        var f = m.panels.items[pi_panel].fab;
+        f.thickness = 1.5;
+        const ls = std.heap.smp_allocator.dupe(layout.model.FabLayer, f.layers) catch return;
+        for (ls) |*l| if (l.depth != null and std.mem.eql(u8, l.name, "Plate")) {
+            l.depth = 1.5;
+        };
+        f.layers = ls;
+        _ = act(.setPanelFab, .{ pi_panel, f }) catch {};
+        const name = if (std.mem.eql(u8, b, "drag")) "Generic drag-knife cutter" else if (std.mem.eql(u8, b, "rotary")) "Generic rotary-blade cutter" else "Generic steered-knife cutter";
+        const mat = act(.addMaterial, .{Mf.libraryMaterial("Greyboard, game board").?}) catch return;
+        const cutter = act(.addProcess, .{layout.model.process.builtin(name).?}) catch return;
+        const pid = m.panels.items[pi_panel].id;
+        const plan = act(.addPlan, .{Mf.Plan{
+            .name = "Cut from card",
+            .parts = &.{.{ .panel = pid, .material = mat }},
+            .operations = &.{
+                .{ .name = "Cut", .process = cutter, .targets = &.{ .{ .panel = pid, .layer = "Plate" }, .{ .panel = pid, .layer = "Holes" } } },
+            },
+        }}) catch return;
+        _ = plan;
+    }
     hist.snapshot(m) catch {};
     state.context = .{ .panel = pi_panel };
+    if (platform.env("GRAVEN_CONTEXT")) |c| if (std.mem.eql(u8, c, "plan") and m.plans.items.len > 0) {
+        state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
+    };
     state.view.fit = .{ .x0 = -10, .y0 = -5, .x1 = W + 10, .y1 = H + 5 };
 }
 
