@@ -433,6 +433,7 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
         .laser_cut => |l| .{ .w = l.kerf, .kind = .laser_cut },
         .waterjet => |w| .{ .w = w.kerf, .kind = .waterjet },
         .laser_engrave => |l| .{ .w = l.spot, .kind = .laser_engrave },
+        .print => |p| .{ .w = p.min_line, .kind = .print },
     };
     {
         var paths: std.ArrayList(Path) = .empty;
@@ -447,7 +448,7 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
             const outward, const most: usize = switch (sim.kind) {
                 .fdm => .{ ft.role == .void, if (ft.role == .inlay) 64 else 2 },
                 .laser_cut, .waterjet => .{ ft.role == .body, 1 },
-                .laser_engrave => .{ false, if (ft.role == .body) 3 else 64 },
+                .laser_engrave, .print => .{ false, if (ft.role == .body) 3 else 64 },
             };
             var h: std.hash.Wyhash = .init(3);
             h.update(std.mem.asBytes(&ft.face.shape));

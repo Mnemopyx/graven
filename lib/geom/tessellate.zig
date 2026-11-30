@@ -45,6 +45,11 @@ pub const Options = struct {
     origin: Point = .{ .x = 0, .y = 0 },
     /// Kept clear inside the outline.
     margin: f64 = 0,
+    /// Kept clear between tiles (the owner, 2026-11-30: a thin web of waste
+    /// round each piece cut from a sheet, which its print's bleed runs
+    /// into): each tile brought in by half of it, so its edges are its own
+    /// (none shared). 0: tiles share their edges.
+    gap: f64 = 0,
     /// Whole tiles only; else tiles crossing the edge are cut to it.
     whole: bool = false,
     /// Flattening tolerance for curves in the outline.
@@ -180,6 +185,83 @@ fn placeTile(t: Tiling, o: Options, i: i64, j: i64, k: usize, buf: []Point) []Po
         buf[n] = .{ .x = o.origin.x + c * x - s * y, .y = o.origin.y + s * x + c * y };
     }
     return buf[0..proto.len];
+}
+
+/// Tile `k` at lattice point (i, j) with options `o` (its gap taken off),
+/// cut to `outline` (even-odd) less the margin, as an outline: a cell's
+/// own area, named by its place in the pattern; null when none of it is
+/// in the area (or, with `whole`, not all of it).
+pub fn cellAt(a: Allocator, outline: Outline, o: Options, i: i64, j: i64, k: usize) Error!?Outline {
+    const t = tilingFor(o.sides) orelse return error.BadTiling;
+    if (k >= t.tiles.len or !(o.spacing > 0)) return null;
+    var buf: [8]Point = undefined;
+    var gbuf: [8]Point = undefined;
+    const full = placeTile(t, o, i, j, k, &buf);
+    const tile = if (o.gap > 0) shrunk(full, o.gap / 2, &gbuf) orelse return null else full;
+    var polys = try flatAreas(a, outline, o.tol);
+    if (polys.len == 0) return null;
+    if (o.margin > 0) polys = try inset(a, polys, o.margin, o.tol);
+    if (polys.len == 0) return null;
+    const ar = try Area.init(a, polys, o.spacing);
+    const lies = classify(&ar, tile);
+    if (lies == .outside or (lies == .cut and o.whole)) return null;
+    const cs = try a.alloc(Contour, 1);
+    cs[0] = .{ .segments = try lines(a, try a.dupe(Point, tile), false) };
+    const cell: Outline = .{ .contours = cs };
+    if (lies == .whole) return cell;
+    const cut = boolean.clip(a, &.{cell}, try areaOutline(a, polys)) catch return null;
+    return if (cut.len > 0) cut[0] else null;
+}
+
+/// The tile whose area holds `p` (with options `o`): its lattice point
+/// and number, whatever the area (null: in a gap between tiles).
+pub fn tileHolding(o: Options, p: Point) ?struct { i: i64, j: i64, k: u8 } {
+    const t = tilingFor(o.sides) orelse return null;
+    if (!(o.spacing > 0)) return null;
+    const c = @cos(o.angle) * o.spacing;
+    const s = @sin(o.angle) * o.spacing;
+    const U: Point = .{ .x = c * t.u.x - s * t.u.y, .y = s * t.u.x + c * t.u.y };
+    const V: Point = .{ .x = c * t.v.x - s * t.v.y, .y = s * t.v.x + c * t.v.y };
+    const det = U.x * V.y - U.y * V.x;
+    const dx = p.x - o.origin.x;
+    const dy = p.y - o.origin.y;
+    const fi = @floor((dx * V.y - dy * V.x) / det);
+    const fj = @floor((U.x * dy - U.y * dx) / det);
+    var buf: [8]Point = undefined;
+    var gbuf: [8]Point = undefined;
+    var dj: i64 = -2;
+    while (dj <= 2) : (dj += 1) {
+        var di: i64 = -2;
+        while (di <= 2) : (di += 1) {
+            const i = @as(i64, @intFromFloat(fi)) + di;
+            const j = @as(i64, @intFromFloat(fj)) + dj;
+            for (0..t.tiles.len) |k| {
+                const full = placeTile(t, o, i, j, k, &buf);
+                const tile = if (o.gap > 0) shrunk(full, o.gap / 2, &gbuf) orelse continue else full;
+                if (insidePoly(tile, p)) return .{ .i = i, .j = j, .k = @intCast(k) };
+            }
+        }
+    }
+    return null;
+}
+
+/// Regular tile `tile` brought in by `d` (each side moved in, parallel),
+/// into `buf`; null when nothing is left of it.
+fn shrunk(tile: []const Point, d: f64, buf: []Point) ?[]Point {
+    var m: Point = .{ .x = 0, .y = 0 };
+    for (tile) |p| {
+        m.x += p.x;
+        m.y += p.y;
+    }
+    const nf: f64 = @floatFromInt(tile.len);
+    m = .{ .x = m.x / nf, .y = m.y / nf };
+    // Its apothem: centre to a side's middle.
+    const mid: Point = .{ .x = (tile[0].x + tile[1].x) / 2, .y = (tile[0].y + tile[1].y) / 2 };
+    const ap = @sqrt((mid.x - m.x) * (mid.x - m.x) + (mid.y - m.y) * (mid.y - m.y));
+    if (!(ap > d)) return null;
+    const k = (ap - d) / ap;
+    for (tile, 0..) |p, n| buf[n] = .{ .x = m.x + (p.x - m.x) * k, .y = m.y + (p.y - m.y) * k };
+    return buf[0..tile.len];
 }
 
 /// The area as flat polygons, its segments binned for quick lookup.
@@ -491,12 +573,14 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
     var corners_kept: std.AutoHashMapUnmanaged([2]i64, void) = .empty;
     const unit = o.spacing * 1e-7;
     var buf: [8]Point = undefined;
+    var gbuf: [8]Point = undefined;
     var j = ja;
     outer: while (j <= jb) : (j += 1) {
         var i = ia;
         while (i <= ib) : (i += 1) {
             for (0..t.tiles.len) |k| {
-                const tile = placeTile(t, o, i, j, k, &buf);
+                const full = placeTile(t, o, i, j, k, &buf);
+                const tile = if (o.gap > 0) shrunk(full, o.gap / 2, &gbuf) orelse continue else full;
                 const lies = classify(&ar, tile);
                 if (lies == .outside or (lies == .cut and o.whole)) continue;
                 if (res.tiles >= o.max_tiles) {
@@ -512,7 +596,7 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
                 }
                 const nf: f64 = @floatFromInt(tile.len);
                 try places.append(a, .{ .i = i, .j = j, .k = @intCast(k), .centre = .{ .x = m.x / nf, .y = m.y / nf }, .angle = o.angle + @as(f64, if (k == 1) std.math.pi else 0), .whole = lies == .whole });
-                if (o.nodes) for (tile) |p| try corners_kept.put(a, cornerKey(p, unit), {});
+                if (o.nodes) for (full) |p| try corners_kept.put(a, cornerKey(p, unit), {});
                 for (tile, 0..) |p, n| {
                     const q = tile[(n + 1) % tile.len];
                     const gop = try seen.getOrPut(a, keyOf(p, q, unit));

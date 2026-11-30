@@ -134,6 +134,7 @@ pub const library = [_]Material{
     .{ .name = "Engraving laminate, black over white", .kind = .polymer, .form = .sheet, .surface = .laminate, .finishes = &.{black}, .core = white, .thicknesses = &.{1.6} },
     .{ .name = "Aluminium 5052, black anodised", .kind = .metal, .form = .sheet, .surface = .anodised, .finishes = &.{black}, .core = silver, .thicknesses = &.{ 1.5, 2, 3 } },
     .{ .name = "Stainless steel 304", .kind = .metal, .form = .sheet, .finishes = &.{.{ .name = "brushed steel", .color = rgb(0xb4, 0xb8, 0xbc) }}, .thicknesses = &.{ 1, 1.5, 2 } },
+    .{ .name = "Greyboard, game board", .kind = .paper, .form = .sheet, .finishes = &.{.{ .name = "grey", .color = rgb(0x9a, 0x96, 0x8e) }}, .thicknesses = &.{ 1.5, 2, 2.5 } },
     .{ .name = "Birch plywood", .kind = .wood, .form = .sheet, .finishes = &.{.{ .name = "birch", .color = rgb(0xe2, 0xc9, 0x9a) }}, .thicknesses = &.{ 3, 6 } },
 };
 
@@ -171,6 +172,10 @@ pub fn fit(kind: process.Kind, m: Material) struct { fit: Fit, why: []const u8 =
             .sheet, .block => if (m.kind == .paper) .{ .fit = .poor, .why = "water soaks paper and card" } else .{ .fit = .good },
             .filament => .{ .fit = .no, .why = "a waterjet cuts sheet and plate" },
         },
+        .print => switch (m.form) {
+            .sheet, .block => if (m.kind == .glass or m.kind == .metal) .{ .fit = .poor, .why = "ink keys poorly to a bare, smooth surface without a primer" } else .{ .fit = .good },
+            .filament => .{ .fit = .no, .why = "a printer prints on a face, not filament" },
+        },
     };
 }
 
@@ -181,6 +186,8 @@ pub fn results(a: Allocator, kind: process.Kind, m: Material) Allocator.Error![]
     switch (kind) {
         .fdm => try out.appendSlice(a, m.finishes),
         .laser_cut, .waterjet => {},
+        // Full colour: what its image fills say, not a finish to choose.
+        .print => {},
         .laser_engrave => switch (m.surface) {
             // The coat taken off: what is under it.
             .anodised, .coated, .laminate => if (m.core) |c| try out.append(a, c),
@@ -215,6 +222,30 @@ pub const Operation = struct {
     targets: []const Target = &.{},
     /// Repeats over the same path (engraving deeper, cutting thicker).
     passes: u32 = 1,
+    /// A cut's tabs: bridges left uncut, holding each piece in the sheet
+    /// until broken out by hand.
+    tabs: Tabs = .{},
+};
+
+/// Tabs on a cut (the owner, 2026-11-30): `per_piece` bridges `width` mm
+/// wide spaced evenly round each closed path cut (none: 0). Kept as data
+/// on the cut paths (`produce.CutPath.tabs`), so a toolpath stage can read
+/// where they are, as well as drawn as breaks in the cut's file.
+pub const Tabs = struct {
+    per_piece: u32 = 0,
+    width: f64 = 0.5,
+};
+
+/// How a sheet printed before it is cut is registered to the cutter: the
+/// marks printed on it, which the cutter's camera finds. An input to the
+/// plan's files (`produce.marksFor` chooses it), so a cutter's profile can
+/// later give its own scheme and the area it accepts.
+pub const MarkScheme = struct {
+    kind: enum { none, corners } = .corners,
+    /// A mark's size across, mm.
+    size: f64 = 5,
+    /// Clear between the part's box and its marks, mm.
+    clear: f64 = 5,
 };
 
 pub const Plan = struct {

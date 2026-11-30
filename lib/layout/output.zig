@@ -5,6 +5,7 @@ const font = @import("graven_font");
 const place = @import("place.zig");
 const art = @import("art.zig");
 const figure = @import("figure.zig");
+const model = @import("model.zig");
 
 const geom = @import("graven_geom");
 
@@ -70,6 +71,9 @@ pub const PanelSvgOptions = struct {
     /// Further outlines drawn in the ink, mm in the panel frame (engine
     /// v2's legends, set in place of v1's).
     extra: []const geom.Outline = &.{},
+    /// The document's image files, for image fills (none: drawn in their
+    /// tints).
+    images: []const model.ImageFile = &.{},
 };
 
 /// A placed panel for display: each tile drawn from its prototype's art as
@@ -96,6 +100,7 @@ pub fn panelSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
     );
     try w.print("<g transform=\"matrix(1 0 0 -1 {d} {d})\">\n", .{ -x0, y1 });
     var gradients: usize = 0;
+    var pics: Pictures = .{ .images = opts.images };
     // The panel's body: its outline with the cutouts and holes cut out of
     // it, exactly (a hole across the edge leaves a notch, overlapping holes
     // cut their union).
@@ -128,8 +133,18 @@ pub fn panelSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
         }
         if (s.outline.contours.len == 0) continue;
         var fill_buf: [32]u8 = undefined;
+        if (s.paint.fill == .image) if (try pics.paint(w, s.outline, s.paint.fill.image)) {
+            if (s.paint.edge) |e| {
+                var b: [16]u8 = undefined;
+                try w.print("<path fill=\"none\" stroke=\"{s}\" stroke-width=\"{d}\" d=\"", .{ try colour(&b, e), s.paint.edge_width });
+                try pathData(w, s.outline);
+                try w.writeAll("\"/>\n");
+            }
+            continue;
+        };
         const fill: []const u8 = switch (s.paint.fill) {
             .none => "none",
+            .image => |im| try colour(&fill_buf, im.tint),
             .solid => |c| try colour(&fill_buf, c),
             .linear => |l| blk: {
                 // In user space, so it sits where placement put it.
@@ -293,6 +308,160 @@ fn xmlText(w: *std.Io.Writer, s: []const u8) !void {
 }
 
 /// "#rrggbb", with "rgba(…)" only for a translucent colour.
+/// A registration mark, centred at `at`, `size` across.
+pub const Mark = struct { at: geom.Point, size: f64 };
+
+/// Marks as printed: a filled disc, a cross cut out of it (`print`); as
+/// drawn in a cutter's file: their outlines in `stroke`, a colour the
+/// cutter reads as registration, not as a cut.
+fn writeMarks(w: *std.Io.Writer, marks: []const Mark, print: bool, stroke: []const u8, width: f64) !void {
+    for (marks) |mk| {
+        const r = mk.size / 2;
+        const c = mk.at;
+        if (print) {
+            try w.print("<circle cx=\"{d}\" cy=\"{d}\" r=\"{d}\" fill=\"#000\"/>\n", .{ c.x, c.y, r });
+            try w.print("<path d=\"M{d} {d}H{d}M{d} {d}V{d}\" stroke=\"#fff\" stroke-width=\"{d}\"/>\n", .{ c.x - r, c.y, c.x + r, c.x, c.y - r, c.y + r, r / 6 });
+        } else {
+            try w.print("<circle cx=\"{d}\" cy=\"{d}\" r=\"{d}\" fill=\"none\" stroke=\"{s}\" stroke-width=\"{d}\"/>\n", .{ c.x, c.y, r, stroke, width });
+            try w.print("<path d=\"M{d} {d}H{d}M{d} {d}V{d}\" fill=\"none\" stroke=\"{s}\" stroke-width=\"{d}\"/>\n", .{ c.x - r, c.y, c.x + r, c.x, c.y - r, c.y + r, stroke, width });
+        }
+    }
+}
+
+/// The colour a cutter's file draws registration marks in.
+pub const mark_stroke = "#0000ff";
+
+/// A cutter's file: runs of points (mm, y up; a closed run's last point
+/// joins its first), as hairlines in `stroke`, on page `page` (no margin
+/// added), with the sheet's registration marks.
+pub fn cutSvg(gpa: std.mem.Allocator, runs: []const []const geom.Point, closed: []const bool, page: geom.Box, marks: []const Mark, stroke: []const u8, width: f64) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    const w = &out.writer;
+    try w.print("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{d}mm\" height=\"{d}mm\" viewBox=\"0 0 {d} {d}\">\n", .{ page.width(), page.height(), page.width(), page.height() });
+    try w.print("<g transform=\"matrix(1 0 0 -1 {d} {d})\">\n", .{ -page.x0, page.y1 });
+    try w.print("<g fill=\"none\" stroke=\"{s}\" stroke-width=\"{d}\">\n", .{ stroke, width });
+    for (runs, closed) |r, c| {
+        if (r.len < 2) continue;
+        try w.writeAll("<path d=\"");
+        for (r, 0..) |p, i| try w.print("{s}{d} {d}", .{ if (i == 0) "M" else "L", p.x, p.y });
+        if (c) try w.writeAll("Z");
+        try w.writeAll("\"/>\n");
+    }
+    try w.writeAll("</g>\n");
+    try writeMarks(w, marks, false, mark_stroke, width);
+    try w.writeAll("</g>\n</svg>\n");
+    return out.toOwnedSlice();
+}
+
+/// What a sheet's printer prints of a placed part, on page `page`: its
+/// line art's fills and ink in their colours, its image fills each
+/// printed its bleed past its edge, and its text, with the sheet's
+/// registration marks. Images are laid in two passes, each grown by its
+/// bleed first and then each cut exactly to its own area over them all,
+/// so a bleed only shows where no other image is (into the web of waste
+/// between pieces, or none where pieces share a cut).
+pub fn printSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []const *font.Face, page: geom.Box, marks: []const Mark, images: []const model.ImageFile, ink: []const u8) ![]u8 {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    const w = &out.writer;
+    try w.print("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{d}mm\" height=\"{d}mm\" viewBox=\"0 0 {d} {d}\">\n", .{ page.width(), page.height(), page.width(), page.height() });
+    try w.print("<g transform=\"matrix(1 0 0 -1 {d} {d})\">\n", .{ -page.x0, page.y1 });
+    var shapes: std.ArrayList(art.Shape) = .empty;
+    for (placed.art) |pa| if (!pa.cutout) try shapes.appendSlice(a, pa.shapes);
+    for (placed.rules) |r| try shapes.appendSlice(a, r.shapes);
+    var pics: Pictures = .{ .images = images };
+    // The bleeds, under everything.
+    for (shapes.items) |s| if (s.paint.fill == .image) {
+        const im = s.paint.fill.image;
+        if (!(im.bleed > 0)) continue;
+        const grown = try geom.grow.grow(a, s.outline, im.bleed, 0.01);
+        if (!try pics.paint(w, grown, im)) {
+            var b: [16]u8 = undefined;
+            try w.print("<path fill=\"{s}\" d=\"", .{try colour(&b, im.tint)});
+            try pathData(w, grown);
+            try w.writeAll("\"/>\n");
+        }
+    };
+    for (shapes.items) |s| {
+        if (s.outline.contours.len == 0) continue;
+        var b: [32]u8 = undefined;
+        switch (s.paint.fill) {
+            .none => {},
+            .image => |im| if (!try pics.paint(w, s.outline, im)) {
+                try w.print("<path fill=\"{s}\" d=\"", .{try colour(&b, im.tint)});
+                try pathData(w, s.outline);
+                try w.writeAll("\"/>\n");
+            },
+            .solid, .linear => {
+                const c = s.paint.fill.at(.{ .x = 0, .y = 0 }).?;
+                try w.print("<path fill=\"{s}\" d=\"", .{try colour(&b, c)});
+                try pathData(w, s.outline);
+                try w.writeAll("\"/>\n");
+            },
+        }
+        if (s.paint.edge) |e| {
+            try w.print("<path fill=\"none\" stroke=\"{s}\" stroke-width=\"{d}\" d=\"", .{ try colour(&b, e), s.paint.edge_width });
+            try pathData(w, s.outline);
+            try w.writeAll("\"/>\n");
+        }
+    }
+    try w.print("<g fill=\"{s}\" fill-rule=\"nonzero\">\n", .{ink});
+    for (placed.labels) |l| {
+        const outlines = try l.render.outlines(a, faces);
+        for (outlines) |o| try path(w, try o.transformed(a, l.frame()));
+    }
+    try w.writeAll("</g>\n");
+    try writeMarks(w, marks, true, "", 0);
+    try w.writeAll("</g>\n</svg>\n");
+    return out.toOwnedSlice();
+}
+
+/// Images written into an SVG: each file once, in a `defs` of its own
+/// (base64), then used wherever it paints, each use clipped to its area.
+pub const Pictures = struct {
+    images: []const model.ImageFile,
+    /// Which files are written (by index), and the clips made so far.
+    written: [64]bool = @splat(false),
+    clips: usize = 0,
+
+    /// Image fill `ip` painted over area `clip` (mm, the frame drawn in);
+    /// false when its file is not to hand (the caller paints its tint).
+    pub fn paint(p: *Pictures, w: *std.Io.Writer, clip: geom.Outline, ip: art.ImagePaint) !bool {
+        const k = for (p.images, 0..) |f, i| {
+            if (f.id == ip.image) break i;
+        } else return false;
+        if (k >= p.written.len) return false;
+        const inv = ip.uv.inverse() orelse return false;
+        const f = p.images[k];
+        if (!p.written[k]) {
+            p.written[k] = true;
+            const png = f.data.len >= 8 and std.mem.eql(u8, f.data[0..8], "\x89PNG\r\n\x1a\n");
+            try w.print("<defs><image id=\"image{d}\" x=\"0\" y=\"0\" width=\"1\" height=\"1\" preserveAspectRatio=\"none\" href=\"data:image/{s};base64,", .{ k, if (png) "png" else "jpeg" });
+            const enc = std.base64.standard.Encoder;
+            var chunk: [3 * 1024]u8 = undefined;
+            var out: [4 * 1024]u8 = undefined;
+            var at: usize = 0;
+            while (at < f.data.len) {
+                const n = @min(chunk.len, f.data.len - at);
+                @memcpy(chunk[0..n], f.data[at .. at + n]);
+                try w.writeAll(enc.encode(&out, chunk[0..n]));
+                at += n;
+            }
+            try w.writeAll("\"/></defs>\n");
+        }
+        try w.print("<clipPath id=\"area{d}\"><path d=\"", .{p.clips});
+        try pathData(w, clip);
+        try w.writeAll("\"/></clipPath>\n");
+        try w.print("<g clip-path=\"url(#area{d})\"><use href=\"#image{d}\" transform=\"matrix({d} {d} {d} {d} {d} {d})\"/></g>\n", .{ p.clips, k, inv.a, inv.b, inv.c, inv.d, inv.e, inv.f });
+        p.clips += 1;
+        return true;
+    }
+};
+
 fn colour(buf: []u8, c: art.Color) ![]const u8 {
     if (c.a == 255) return std.fmt.bufPrint(buf, "#{x:0>2}{x:0>2}{x:0>2}", .{ c.r, c.g, c.b });
     return std.fmt.bufPrint(buf, "rgba({d},{d},{d},{d:.3})", .{ c.r, c.g, c.b, @as(f64, @floatFromInt(c.a)) / 255 });

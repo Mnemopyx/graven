@@ -46,6 +46,9 @@ pub const Stroke = struct {
 pub const Path = struct {
     subpaths: []const Subpath,
     fill: ?art.Color = null,
+    /// An image painting the fill's area instead of its colour (`fill`
+    /// then the colour standing for it).
+    image: ?art.ImagePaint = null,
     fill_rule: FillRule = .nonzero,
     stroke: ?Stroke = null,
     /// Its fill is a pen's mark (a connection's arrowhead or dot): ink,
@@ -57,6 +60,23 @@ pub const Path = struct {
 pub const Pattern = union(enum) {
     solid,
     hatch: Hatch,
+    /// One of the document's images, covering the area (cropped to it,
+    /// its proportions kept) and printed `bleed` past its edge.
+    image: Image,
+
+    pub const Image = struct {
+        /// The image (`Model.image_files`).
+        image: @import("model.zig").ObjectId,
+        /// How far past the area's edge it is printed, mm, so that it
+        /// reaches the cut edge however the cut and the print register.
+        bleed: f64 = 2,
+        /// 1: just covers the area and its bleed; more enlarges it.
+        scale: f64 = 1,
+        /// Its centre moved from the area's, mm.
+        offset: Point = .{ .x = 0, .y = 0 },
+        /// Degrees, anticlockwise.
+        turn: f64 = 0,
+    };
 
     pub const Hatch = struct {
         /// Degrees, anticlockwise from the x axis.
@@ -80,6 +100,12 @@ pub const Fill = struct {
     /// Its fill style (`Model.fill_styles`).
     style: @import("model.zig").ObjectId,
     enclosed: bool = false,
+    /// Or a tessellation's cell (the owner, 2026-11-30: a tile's own
+    /// image): its boundary is that cell's, whatever the tessellation's
+    /// spacing, gap or area becomes, named by its place in the pattern.
+    cell: ?Cell = null,
+
+    pub const Cell = struct { geom: u32, i: i64, j: i64, k: u8 };
 };
 
 /// Part of a sketch's curve, between two points on it (`sketch.pieces`).
@@ -186,7 +212,8 @@ pub fn ink(a: Allocator, f: Figure, tol: f64) Allocator.Error![]const art.Shape 
                 };
                 o = geom.boolean.combine(a, &.{o}, .{ .ctx = undefined, .inside = R.inside }) catch o;
             }
-            if (o.contours.len > 0) try out.append(a, .{ .name = if (p.pen) "mark" else "fill", .outline = o, .paint = .{ .fill = .{ .solid = c }, .pen = p.pen } });
+            const paint: art.Fill = if (p.image) |im| .{ .image = im } else .{ .solid = c };
+            if (o.contours.len > 0) try out.append(a, .{ .name = if (p.pen) "mark" else "fill", .outline = o, .paint = .{ .fill = paint, .pen = p.pen } });
         }
         if (p.stroke) |st| {
             var lines: std.ArrayList(geom.stroke.Polyline) = .empty;
@@ -242,9 +269,34 @@ pub fn mapped(a: Allocator, f: Figure, m: geom.Affine) Allocator.Error!Figure {
             o.* = .{ .segments = segs, .closed = sp.closed };
         }
         q.subpaths = sps;
+        if (p.image) |im| q.image = im.transformed(m);
     }
     out.paths = paths;
     return out;
+}
+
+/// The map from mm to an image's square (u right, v down) that lays an
+/// image of `px_w` × `px_h` pixels over `area` as `pat` says: centred on
+/// it (moved by its offset), turned, and just covering it grown by the
+/// bleed all round (times its scale), its proportions kept.
+pub fn coverMap(area: Box, px_w: u32, px_h: u32, pat: Pattern.Image) geom.Affine {
+    const r = @as(f64, @floatFromInt(@max(px_w, 1))) / @as(f64, @floatFromInt(@max(px_h, 1)));
+    const b = @max(0, pat.bleed);
+    const th = pat.turn * std.math.pi / 180;
+    const c: Point = .{ .x = (area.x0 + area.x1) / 2 + pat.offset.x, .y = (area.y0 + area.y1) / 2 + pat.offset.y };
+    // The area's box turned into the image's frame, so a turned image
+    // still covers it.
+    const cs = @abs(@cos(th));
+    const sn = @abs(@sin(th));
+    const aw = area.width() + 2 * b;
+    const ah = area.height() + 2 * b;
+    const need_w = aw * cs + ah * sn;
+    const need_h = aw * sn + ah * cs;
+    const k = if (pat.scale > 0) pat.scale else 1;
+    const w = @max(need_w, need_h * r) * k;
+    const h = w / r;
+    const unturn: geom.Affine = .{ .a = @cos(-th), .b = @sin(-th), .c = -@sin(-th), .d = @cos(-th) };
+    return geom.Affine.translate(-c.x, -c.y).then(unturn).then(.{ .a = 1 / w, .d = -1 / h, .e = 0.5, .f = 0.5 });
 }
 
 pub fn inkBounds(shapes: []const art.Shape) Box {

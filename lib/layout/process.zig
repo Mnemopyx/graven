@@ -48,11 +48,16 @@ pub const Kind = enum {
     laser_engrave,
     /// A waterjet cutting through sheet or plate of nearly anything.
     waterjet,
+    /// Printing in full colour onto a sheet's face (a flatbed UV or inkjet
+    /// printer), before its parts are cut from it: images printed past
+    /// the cut by their bleed, registered to the cutter by marks.
+    print,
 
     pub fn class(k: Kind) Class {
         return switch (k) {
             .fdm => .additive,
             .laser_cut, .laser_engrave, .waterjet => .subtractive,
+            .print => .finishing,
         };
     }
 
@@ -62,6 +67,7 @@ pub const Kind = enum {
             .laser_cut => "Laser cutting",
             .laser_engrave => "Laser engraving and marking",
             .waterjet => "Waterjet cutting",
+            .print => "Printing (flatbed UV or inkjet)",
         };
     }
 
@@ -113,11 +119,24 @@ pub const Waterjet = struct {
     bed: [2]f64 = .{ 1500, 3000 },
 };
 
+/// A flatbed printer's settings.
+pub const Print = struct {
+    /// Dots per inch it prints at.
+    dpi: f64 = 600,
+    /// The finest line it holds, mm.
+    min_line: f64 = 0.1,
+    /// How far its print may land from where it was meant, mm: what a
+    /// bleed must cover.
+    registration: f64 = 0.5,
+    bed: [2]f64 = .{ 600, 900 },
+};
+
 pub const Params = union(Kind) {
     fdm: Fdm,
     laser_cut: LaserCut,
     laser_engrave: LaserEngrave,
     waterjet: Waterjet,
+    print: Print,
 };
 
 /// A limit on a measure where less is worse (a stroke's width, a gap, a
@@ -204,6 +223,10 @@ pub const Profile = struct {
                 if (!(w.kerf > 0) or !(w.max_thickness > 0)) return false;
                 for (w.bed) |b| if (!(b > 0)) return false;
             },
+            .print => |pr| {
+                if (!(pr.dpi > 0) or !(pr.min_line > 0) or !(pr.registration >= 0)) return false;
+                for (pr.bed) |b| if (!(b > 0)) return false;
+            },
         }
         for ([_]?Band{ p.stroke, p.gap, p.cap }) |b| if (b) |x| if (!x.valid()) return false;
         return true;
@@ -248,6 +271,17 @@ pub fn derived(params: Params) Limits {
             .colours = 1,
             .build = .{ l.bed[0], l.bed[1], 50 },
         },
+        // A print: a line passes at twice the finest it holds; colours as
+        // many as it mixes (shown as one: full colour).
+        .print => |p| .{
+            .stroke = .{ .pass = 2 * p.min_line, .fail = p.min_line },
+            .gap = .{ .pass = 2 * p.min_line, .fail = p.min_line },
+            .cap = .{ .pass = 15 * p.min_line, .fail = 8 * p.min_line },
+            .layer = null,
+            .min_layers = 0,
+            .colours = 1 << 24,
+            .build = .{ p.bed[0], p.bed[1], 50 },
+        },
     };
 }
 
@@ -276,6 +310,7 @@ pub const builtins = [_]Profile{
     .{ .name = "Generic laser engraver", .params = .{ .laser_engrave = .{} } },
     .{ .name = "Generic fibre laser marker", .params = .{ .laser_engrave = .{ .spot = 0.03, .depth_per_pass = 0.01, .bed = .{ 200, 200 } } } },
     .{ .name = "Generic waterjet", .params = .{ .waterjet = .{} } },
+    .{ .name = "Generic flatbed UV print, 600 dpi", .params = .{ .print = .{} } },
 };
 
 /// The built-in named `name`, or null.

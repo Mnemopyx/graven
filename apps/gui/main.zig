@@ -869,6 +869,9 @@ const Context = union(enum) {
     /// The document's figures (line art kept as prototypes), and one.
     figures,
     figure_def: usize,
+    /// The document's image files (what image fills paint with), and one.
+    image_files,
+    image_file: usize,
     /// A grid on a panel.
     grid: struct { parent: Parent, index: usize },
     /// The file's tile prototypes, and one of them.
@@ -933,6 +936,8 @@ const Context = union(enum) {
             .sketch_def => "Sketch",
             .figures => "Figures",
             .figure_def => "Figure",
+            .image_files => "Images",
+            .image_file => "Image file",
             .grid => "Grid",
             .prototypes => "Tile prototypes",
             .prototype => "Tile prototype",
@@ -3882,6 +3887,8 @@ fn frame() !dvui.App.Result {
                 loadEurorackSample();
             } else if (std.mem.eql(u8, which, "grid-fill")) {
                 loadGridFillSample();
+            } else if (std.mem.eql(u8, which, "hex-tiles")) {
+                loadHexTilesSample();
             } else if (std.mem.eql(u8, which, "dial")) {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
@@ -5446,6 +5453,8 @@ fn contextValid(c: Context) bool {
         .sketch_def => |i| i < m.sketches.items.len,
         .figures => true,
         .figure_def => |i| i < m.figures.items.len,
+        .image_files => true,
+        .image_file => |i| i < m.image_files.items.len,
         .grid => |g| m.hasParent(g.parent) and g.index < m.gridsIn(g.parent).len,
         .prototype => |id| m.protoIndex(id) != null,
         .flows => true,
@@ -7180,6 +7189,9 @@ fn partTree() void {
     if (treeNode(.figures, "Figures", 1, state.model.figures.items.len > 0, false)) {
         for (state.model.figures.items, 0..) |f, i| _ = treeNode(.{ .figure_def = i }, f.name, 2, false, f.default_name);
     }
+    if (state.model.image_files.items.len > 0) if (treeNode(.image_files, "Images", 1, true, false)) {
+        for (state.model.image_files.items, 0..) |f, i| _ = treeNode(.{ .image_file = i }, f.name, 2, false, false);
+    };
     // Every constraint, wherever it is and whether what it names is still
     // there (the owner, 2026-11-24): one place to choose any of them.
     if (state.model.constraints.items.len > 0) if (treeNode(.constraints, "Constraints", 1, true, false)) {
@@ -7540,7 +7552,7 @@ fn inContext(pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .figure_place, .constraints, .constraint => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .figure_place, .constraints, .constraint => false,
     };
 }
 
@@ -11114,6 +11126,8 @@ fn fillRegion(area: dvui.Rect.Physical, region: geom.fill.Region, at: geom.Point
 /// Fills a resolved region through frame `fr` (see `fillRegion`).
 fn fillRegionIn(region: geom.fill.Region, fr: PxFrame, paint: Paint) void {
     const lifo = dvui.currentWindow().lifo();
+    // An image fill: its pixels through its map, else its tint.
+    const tex = paint.texture();
     const Index = dvui.Vertex.Index;
     // Vertex indices may be 16-bit: the triangles go in batches.
     const batch = 20000;
@@ -11125,11 +11139,11 @@ fn fillRegionIn(region: geom.fill.Region, fr: PxFrame, paint: Paint) void {
         for (tris, 0..) |t, k| {
             var v: [3]dvui.Point.Physical = undefined;
             for (t, &v) |q, *out| out.* = fr.px(q);
-            for (v, t) |pos, q| b.appendVertex(.{ .pos = pos, .col = paint.at(q) });
+            for (v, t) |pos, q| b.appendVertex(.{ .pos = pos, .col = paint.at(q, tex != null), .uv = paint.uv(q) });
             const i: Index = @intCast(3 * k);
             b.appendTriangles(&ccw(v[0], v[1], v[2], i, i + 1, i + 2));
         }
-        dvui.renderTriangles(b.build_unowned(), null) catch {};
+        dvui.renderTriangles(b.build_unowned(), tex) catch {};
     }
     for (region.loops) |loop| {
         if (loop.len < 3 or loop.len > 30000) continue;
@@ -11157,8 +11171,8 @@ fn fillRegionIn(region: geom.fill.Region, fr: PxFrame, paint: Paint) void {
                 nx *= 2 / len;
                 ny *= 2 / len;
             }
-            b.appendVertex(.{ .pos = p, .col = paint.at(loop[i]) });
-            b.appendVertex(.{ .pos = .{ .x = p.x + nx, .y = p.y + ny }, .col = .transparent });
+            b.appendVertex(.{ .pos = p, .col = paint.at(loop[i], tex != null), .uv = paint.uv(loop[i]) });
+            b.appendVertex(.{ .pos = .{ .x = p.x + nx, .y = p.y + ny }, .col = .transparent, .uv = paint.uv(loop[i]) });
         }
         for (0..n) |i| {
             const j = (i + 1) % n;
@@ -11168,7 +11182,7 @@ fn fillRegionIn(region: geom.fill.Region, fr: PxFrame, paint: Paint) void {
             b.appendTriangles(&ccw(v[ii].pos, v[ii + 1].pos, v[jj].pos, ii, ii + 1, jj));
             b.appendTriangles(&ccw(v[ii + 1].pos, v[jj + 1].pos, v[jj].pos, ii + 1, jj + 1, jj));
         }
-        dvui.renderTriangles(b.build_unowned(), null) catch {};
+        dvui.renderTriangles(b.build_unowned(), tex) catch {};
     }
 }
 
@@ -11178,15 +11192,46 @@ const Paint = union(enum) {
     flat: dvui.Color,
     art: layout.art.Fill,
 
-    /// The premultiplied colour at `q`, in the region's frame.
-    fn at(p: Paint, q: geom.Point) dvui.Color.PMA {
-        const c: dvui.Color = switch (p) {
+    /// The premultiplied colour at `q`, in the region's frame (`textured`:
+    /// an image's pixels are drawn, tinted only by the display's white).
+    fn at(p: Paint, q: geom.Point, textured: bool) dvui.Color.PMA {
+        const c: dvui.Color = if (textured) docColor(.{ .r = 255, .g = 255, .b = 255 }) else switch (p) {
             .flat => |c| c,
             .art => |f| if (f.at(q)) |ac| docColor(.{ .r = ac.r, .g = ac.g, .b = ac.b, .a = ac.a }) else .transparent,
         };
         return .fromColor(c.opacity(dvui.currentWindow().alpha));
     }
+
+    /// An image fill's texture, when it has one to hand.
+    fn texture(p: Paint) ?dvui.Texture {
+        return switch (p) {
+            .art => |f| if (f == .image) imageFileTexture(f.image.image) else null,
+            else => null,
+        };
+    }
+
+    /// Where `q` (the region's frame) falls in an image fill's image.
+    fn uv(p: Paint, q: geom.Point) @Vector(2, f32) {
+        return switch (p) {
+            .art => |f| if (f == .image) uvOf(f.image.uv, q) else @splat(0),
+            else => @splat(0),
+        };
+    }
 };
+
+fn uvOf(m: geom.Affine, q: geom.Point) @Vector(2, f32) {
+    const t = m.apply(q);
+    return .{ @floatCast(t.x), @floatCast(t.y) };
+}
+
+/// The texture of the document's image file `id` (made once from its
+/// bytes, and kept by DVUI); null when it is gone or cannot be read.
+fn imageFileTexture(id: layout.model.ObjectId) ?dvui.Texture {
+    const i = state.model.imageFileIndex(id) orelse return null;
+    const f = state.model.image_files.items[i];
+    const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = f.data, .name = f.name } };
+    return src.getTexture() catch null;
+}
 
 /// The unit normal to the right of the edge from `p` to `q`, on screen.
 fn outward(p: dvui.Point.Physical, q: dvui.Point.Physical) dvui.Point.Physical {
@@ -12369,7 +12414,7 @@ fn figurePlaceOf(id: layout.model.ObjectId) ?layout.model.FigurePlace {
 
 /// A figure's ink as triangles in its own coordinates, worked out once
 /// per figure (its paths' identity) and kept.
-const FigureTris = struct { paths: [*]const layout.figure.Path, bounds: geom.Box, colors: []layout.art.Color, tris: [][]const [3]geom.Point };
+const FigureTris = struct { paths: [*]const layout.figure.Path, bounds: geom.Box, fills: []layout.art.Fill, tris: [][]const [3]geom.Point };
 var figure_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, FigureTris) = .empty;
 var figure_tris_arena: ?std.heap.ArenaAllocator = null;
 
@@ -12396,12 +12441,12 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
     if (figure_tris_arena == null) figure_tris_arena = .init(state.gpa);
     const a = figure_tris_arena.?.allocator();
     const shapes = layout.figure.ink(a, f, figure_tol) catch return null;
-    const colors_ = a.alloc(layout.art.Color, shapes.len) catch return null;
+    const fills = a.alloc(layout.art.Fill, shapes.len) catch return null;
     const tris = a.alloc([]const [3]geom.Point, shapes.len) catch return null;
-    for (shapes, colors_, tris) |sh, *c, *t| {
+    for (shapes, fills, tris) |sh, *c, *t| {
         c.* = switch (sh.paint.fill) {
-            .solid => |col| col,
-            else => .{ .r = 0, .g = 0, .b = 0, .a = 255 },
+            .solid, .image => sh.paint.fill,
+            else => .{ .solid = .{ .r = 0, .g = 0, .b = 0, .a = 255 } },
         };
         const lines = a.alloc([]const geom.Point, sh.outline.contours.len) catch return null;
         for (sh.outline.contours, lines) |ct, *l| {
@@ -12415,7 +12460,7 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
         };
         t.* = region.triangles;
     }
-    return .{ .paths = f.paths.ptr, .bounds = layout.figure.inkBounds(shapes), .colors = colors_, .tris = tris };
+    return .{ .paths = f.paths.ptr, .bounds = layout.figure.inkBounds(shapes), .fills = fills, .tris = tris };
 }
 
 /// Figure `fi`'s ink drawn into `ink` (mm in the shown space), at `alpha`.
@@ -12430,7 +12475,9 @@ fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, alpha
     const sy = ink.height() / fb.height();
     const lifo = dvui.currentWindow().lifo();
     const Index = dvui.Vertex.Index;
-    for (ft.tris, ft.colors) |tris, col| {
+    for (ft.tris, ft.fills) |tris, fill| {
+        const tex: ?dvui.Texture = if (fill == .image) imageFileTexture(fill.image.image) else null;
+        const col = if (tex != null) layout.art.Color{ .r = 255, .g = 255, .b = 255 } else fill.at(.{ .x = 0, .y = 0 }) orelse continue;
         const pma: dvui.Color.PMA = .fromColor(docColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a }).opacity(alpha * dvui.currentWindow().alpha));
         const batch = 20000;
         var from: usize = 0;
@@ -12441,11 +12488,11 @@ fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, alpha
             for (part, 0..) |t, j| {
                 var v: [3]dvui.Point.Physical = undefined;
                 for (t, &v) |q, *o| o.* = state.view.toPx(area, .{ .x = ink.x0 + (q.x - fb.x0) * sx, .y = ink.y0 + (q.y - fb.y0) * sy });
-                for (v) |pos| tb.appendVertex(.{ .pos = pos, .col = pma });
+                for (v, t) |pos, q| tb.appendVertex(.{ .pos = pos, .col = pma, .uv = if (tex != null) uvOf(fill.image.uv, q) else @splat(0) });
                 const i: Index = @intCast(3 * j);
                 tb.appendTriangles(&ccw(v[0], v[1], v[2], i, i + 1, i + 2));
             }
-            dvui.renderTriangles(tb.build_unowned(), null) catch {};
+            dvui.renderTriangles(tb.build_unowned(), tex) catch {};
         }
     }
 }
@@ -14686,6 +14733,51 @@ fn imagePrompt() void {
     if (!go or path.len == 0) return;
     image_prompt = false;
     placeImage(path);
+}
+
+/// Asks for an image file (the system's dialog) and keeps it in the
+/// document; its index among the document's images.
+fn pickImageFile() ?usize {
+    const path = (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Import an image", .filters = &.{ "*.png", "*.jpg", "*.jpeg" }, .filter_description = "PNG or JPEG images" }) catch null) orelse return null;
+    return importImageFile(path);
+}
+
+/// Reads image file `path` into the document's images (Browser, Images):
+/// what image fills paint with. Its index, or null (said why).
+fn importImageFile(path: []const u8) ?usize {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(256 << 20)) catch {
+        tell("That file could not be read. ");
+        return null;
+    };
+    defer state.gpa.free(bytes);
+    var pw: c_int = 0;
+    var ph: c_int = 0;
+    var channels: c_int = 0;
+    const px = dvui.c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &pw, &ph, &channels, 4);
+    if (px == null or pw <= 0 or ph <= 0) {
+        tell("That is not a PNG or JPEG image. ");
+        return null;
+    }
+    defer dvui.c.stbi_image_free(px);
+    // Its mean colour, standing for it where one colour must.
+    const n: usize = @intCast(pw * ph);
+    var sum: [3]u64 = .{ 0, 0, 0 };
+    const step = @max(1, n / 65536);
+    var seen: u64 = 0;
+    var i: usize = 0;
+    while (i < n) : (i += step) {
+        for (0..3) |ch| sum[ch] += px[4 * i + ch];
+        seen += 1;
+    }
+    const tint: layout.art.Color = .{ .r = @intCast(sum[0] / seen), .g = @intCast(sum[1] / seen), .b = @intCast(sum[2] / seen) };
+    const base = std.fs.path.basename(path);
+    const stem = base[0 .. base.len - std.fs.path.extension(base).len];
+    const ii = act(.addImageFile, .{ stem, bytes, @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), tint, base }) catch {
+        tell("The image could not be kept. ");
+        return null;
+    };
+    tell("Image kept in the document: choose it in an image fill. ");
+    return ii;
 }
 
 /// Reads image file `path` and places it in the shown space.
@@ -18090,6 +18182,8 @@ fn lowerKind() []const u8 {
         .material => "material",
         .figures => "figures",
         .figure_def => "figure",
+        .image_files => "images",
+        .image_file => "image file",
         .figure_place => "placed figure",
     };
 }
@@ -21453,6 +21547,24 @@ const button_handlers = [_]ButtonHandler{
             newFillStyle();
         }
     }.f),
+    handler("images.import-image", struct {
+        fn f(_: i32) void {
+            if (pickImageFile()) |ii| state.context = .{ .image_file = ii };
+        }
+    }.f),
+    handler("fill.import-image", struct {
+        fn f(_: i32) void {
+            // Imported, and the current fill style painted with it.
+            const ii = pickImageFile() orelse return;
+            const m = &state.model;
+            const id = m.currentFill() orelse return;
+            var st = m.fill_styles.items[m.fillStyleIndex(id) orelse return];
+            if (st.pattern == .image) {
+                st.pattern.image.image = m.image_files.items[ii].id;
+                _ = act(.setFillStyle, .{ id, st }) catch {};
+            }
+        }
+    }.f),
     handler("sketch.ink", struct {
         fn f(_: i32) void {
             skInk();
@@ -22603,6 +22715,8 @@ fn properties() !void {
         .sketch_def => |i| sketchDefProperties(i),
         .figures => figuresProperties(),
         .figure_def => |i| figureProperties(i),
+        .image_files => imageFilesProperties(),
+        .image_file => |i| imageFileProperties(i),
         .grid => |g| try gridProperties(g.parent, g.index),
         .prototypes => propText("Prototypes", "{d}", .{state.model.prototypes.items.len}, 1),
         .prototype => |id| {
@@ -23499,6 +23613,7 @@ fn tessellationProperties(it: SkPlace, obj: skl.GroupId) void {
         .{ .id = "object.spacing", .label = comptime elements.get("object.spacing").label, .prop = "spacing", .value = v[t.spacing], .min = 0.01, .max = 10_000, .k = 1 },
         .{ .id = "object.turn", .label = comptime elements.get("object.turn").label, .prop = "angle", .value = v[t.angle] * deg, .min = -360, .max = 360, .k = deg },
         .{ .id = "object.margin", .label = comptime elements.get("object.margin").label, .prop = "margin", .value = v[t.margin], .min = 0, .max = 10_000, .k = 1 },
+        .{ .id = "object.gap", .label = comptime elements.get("object.gap").label, .prop = "gap", .value = t.gap, .min = 0, .max = 10_000, .k = 1 },
         .{ .id = "object.offset-x", .label = comptime elements.get("object.offset-x").label, .prop = "x", .value = v[t.c.x], .min = -1e6, .max = 1e6, .k = 1 },
         .{ .id = "object.offset-y", .label = comptime elements.get("object.offset-y").label, .prop = "y", .value = v[t.c.y], .min = -1e6, .max = 1e6, .k = 1 },
     };
@@ -24753,13 +24868,14 @@ fn processProperties(id: layout.model.ObjectId) void {
             }
             next.params = .{ .fdm = fdm };
         },
-        inline .laser_cut, .laser_engrave, .waterjet => |x, tag| {
+        inline .laser_cut, .laser_engrave, .waterjet, .print => |x, tag| {
             heading("{s}", .{p.kind().label()}, 10);
             var nx = x;
             const fields = switch (tag) {
                 .laser_cut => .{ .{ "Kerf, mm", "kerf" }, .{ "Spot, mm", "spot" }, .{ "Thickest sheet, mm", "max_thickness" } },
                 .laser_engrave => .{ .{ "Spot, mm", "spot" }, .{ "Depth a pass, mm", "depth_per_pass" } },
                 .waterjet => .{ .{ "Kerf, mm", "kerf" }, .{ "Thickest plate, mm", "max_thickness" } },
+                .print => .{ .{ "Resolution, dpi", "dpi" }, .{ "Finest line, mm", "min_line" }, .{ "Registration, mm", "registration" } },
                 else => unreachable,
             };
             inline for (fields, 0..) |fld, k| {
@@ -24999,6 +25115,7 @@ fn paintEditor(paint: layout.art.Paint, n: usize) ?layout.art.Paint {
                 .none => .hex("#ffffff"),
                 .solid => |c| c,
                 .linear => |l| l.start,
+                .image => |im| im.tint,
             };
             const last: layout.art.Color = switch (p.fill) {
                 .linear => |l| l.end,
@@ -25041,6 +25158,7 @@ fn paintEditor(paint: layout.art.Paint, n: usize) ?layout.art.Paint {
     }
     switch (p.fill) {
         .none => propText("Fill", "none", .{}, n),
+        .image => propText("Fill", "an image", .{}, n),
         .solid => |c| if (colourEntry("Fill", c, false, n)) |v| {
             p.fill = .{ .solid = v.? };
             changed = true;
@@ -33991,6 +34109,87 @@ fn loadGridFillSample() void {
     if (platform.env("GRAVEN_SKETCH_EDIT") != null) sample_edit_home = act(.homeSpace, .{index}) catch null;
 }
 
+/// GRAVEN_SAMPLE=hex-tiles (the owner, 2026-11-30): a sheet of hexagonal
+/// land tiles for a board game, printed then cut. A board 330 × 300 mm
+/// filled with whole hexagons 66 mm apart, a 3 mm web of waste between
+/// them; each hexagon filled with one of six placeholder terrains
+/// (`examples/hex-tiles/`, from `scripts/terrain-tiles.py`), each an
+/// image fill style printed 1.5 mm past the cut; made a panel.
+fn loadHexTilesSample() void {
+    const m = &state.model;
+    const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
+    m.sketches.items[index].shape = null;
+    m.sketches.items[index].name = "Tile sheet";
+    // Five rows of hexagons 66 mm apart (63 mm across their flats, 3 mm of
+    // web between), 3 mm clear of the sheet's edge.
+    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "336" } } }) catch {};
+    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "310" } } }) catch {};
+    const tg = act(.editSketch, .{ index, layout.model.SketchEdit{ .tessellate = .{ .at = .{ .x = 0, .y = 0 }, .sides = 6, .spacing = 66, .whole = true } } }) catch return;
+    if (skl.composite.objectOf(&m.sketches.items[index].sketch, tg)) |obj| {
+        _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .object_prop = .{ .object = obj, .name = "gap", .value = 3 } } }) catch {};
+        _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .object_prop = .{ .object = obj, .name = "margin", .value = 3 } } }) catch {};
+    }
+    // The terrains, each an image fill style.
+    const names = [_][]const u8{ "Forest", "Field", "Hills", "Pasture", "Mountains", "Desert" };
+    var styles: [names.len]layout.model.ObjectId = undefined;
+    var made: usize = 0;
+    for (names) |n| {
+        var pb: [96]u8 = undefined;
+        const path = std.fmt.bufPrint(&pb, "examples/hex-tiles/{s}.png", .{n}) catch continue;
+        const ii = importImageFile(path) orelse continue;
+        const im = m.image_files.items[ii];
+        styles[made] = act(.addFillStyle, .{layout.model.FillStyle{ .name = n, .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = 1.5 } } }}) catch continue;
+        made += 1;
+    }
+    if (made == 0) return tell("The sample's images (examples/hex-tiles/) were not found: run it from the repository's root. ");
+    // Each whole hexagon filled, the terrains dealt in a fixed shuffle.
+    var scratch: std.heap.ArenaAllocator = .init(state.gpa);
+    defer scratch.deinit();
+    const sa = scratch.allocator();
+    const places = blk: {
+        const sk = &m.sketches.items[index].sketch;
+        const t = switch (sk.geometry.items[tg].kind) {
+            .tessellation => |x| x,
+            else => return,
+        };
+        const r = skl.tessellation.tiles(sk, sa, t, false) catch return;
+        break :blk r.places;
+    };
+    var rng = std.Random.DefaultPrng.init(0x6e7a);
+    for (places) |pl| {
+        const k = rng.random().uintLessThan(usize, made);
+        _ = act(.setCurrentFill, .{styles[k]}) catch continue;
+        _ = act(.setCellFill, .{ index, layout.figure.Fill.Cell{ .geom = tg, .i = pl.i, .j = pl.j, .k = pl.k }, true, false }) catch {};
+    }
+    const pi = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
+    // Made from 2 mm greyboard: printed (the images, their bleed into the
+    // web), then each hexagon laser cut free but for two tabs.
+    const Mf = layout.model.manufacture;
+    _ = act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 2, .layers = &.{
+        .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "greyboard", .color = .hex("#9a968e") } } },
+        .{ .name = "Print", .source = .{ .fills = "" }, .surface = .base_top, .dir = .up, .depth = 0.02, .op = .{ .add = .{ .name = "print", .color = .hex("#b0a070") } } },
+        .{ .name = "Pieces", .source = .{ .fills = "" }, .op = .subtract },
+    } } }) catch {};
+    const mat = act(.addMaterial, .{Mf.libraryMaterial("Greyboard, game board").?}) catch return;
+    const printer = act(.addProcess, .{layout.model.process.builtin("Generic flatbed UV print, 600 dpi").?}) catch return;
+    const cutter = act(.addProcess, .{layout.model.process.builtin("Generic CO2 laser cutter").?}) catch return;
+    const pid = m.panels.items[pi].id;
+    _ = act(.addPlan, .{Mf.Plan{
+        .name = "Print and cut",
+        .parts = &.{.{ .panel = pid, .material = mat }},
+        .operations = &.{
+            .{ .name = "Print", .process = printer, .targets = &.{.{ .panel = pid, .layer = "Print" }} },
+            .{ .name = "Cut", .process = cutter, .targets = &.{.{ .panel = pid, .layer = "Pieces" }}, .tabs = .{ .per_piece = 2, .width = 0.6 } },
+        },
+    }}) catch {};
+    hist.snapshot(m) catch {};
+    state.context = .{ .panel = pi };
+    // GRAVEN_SAVE=file.graven: the sample written there (as examples/
+    // hex-tiles.graven was made).
+    if (platform.env("GRAVEN_SAVE")) |path| _ = writeDocument(path);
+    if (platform.env("GRAVEN_SKETCH_EDIT") != null) sample_edit_home = act(.homeSpace, .{index}) catch null;
+}
+
 /// GRAVEN_SAMPLE=eurorack (the owner, 2026-11-29): a 6 HP Eurorack front
 /// panel after the Doepfer A-100 mechanics (3U: 128.5 mm tall; 6 HP:
 /// 30.0 mm wide; mounting slots 3.2 mm wide, centred 3.0 mm in from the
@@ -34637,6 +34836,20 @@ fn skAreaNote(all: []const skl.pieces.Area, k: u32) []const u8 {
 /// (even-odd: a face beside it joins it, a path inside it makes a hole).
 fn skFillAt(s: *const skl.Sketch, q: geom.Point, add: bool) void {
     const r = sketch_edit orelse return;
+    // Inside a tessellation's cell (the face level): that cell filled, or
+    // its fill taken off; it stays that cell however the pattern changes.
+    if (!add and sk_area_level == 0) if (skCellAt(s, q)) |cell| {
+        const fi = state.model.sketchFigure(state.model.sketches.items[r.sketch].id);
+        const was = if (fi) |f| for (skMarks(f).fills) |fl| {
+            if (fl.cell) |c| if (std.meta.eql(c, cell)) break true;
+        } else false else false;
+        act(.setCellFill, .{ r.sketch, cell, !was, true }) catch {
+            tell("The cell could not be filled. ");
+            return;
+        };
+        tell(if (was) "Cell's fill taken off. " else "Cell filled in the current fill style. ");
+        return;
+    };
     const area = skAreaAt(s, q) orelse {
         tell("Fill: no closed path round that place. ");
         return;
@@ -34663,6 +34876,26 @@ fn skFillAt(s: *const skl.Sketch, q: geom.Point, add: bool) void {
     };
     sk_area_fill = if (on) state.model.piecesFill(r.sketch, area.found) else null;
     tell(if (on) "Filled in the current fill style; Ctrl+click adds more to it. " else "Fill taken off. ");
+}
+
+/// The tessellation cell of sketch `s` round `q`, if any (the last
+/// tessellation drawn wins).
+fn skCellAt(s: *const skl.Sketch, q: geom.Point) ?layout.figure.Fill.Cell {
+    const a = dvui.currentWindow().arena();
+    var gi = s.geometry.items.len;
+    while (gi > 0) {
+        gi -= 1;
+        const g = s.geometry.items[gi];
+        if (g.removed) continue;
+        const t = switch (g.kind) {
+            .tessellation => |x| x,
+            else => continue,
+        };
+        if (t.grid) continue;
+        const c = (skl.tessellation.cellAround(s, a, t, q) catch null) orelse continue;
+        return .{ .geom = @intCast(gi), .i = c.i, .j = c.j, .k = c.k };
+    }
+    return null;
 }
 
 /// Ctrl+click with the stroke tool: the piece under the pointer stroked
@@ -34911,11 +35144,24 @@ fn sketchFillProperties() void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8183 });
             defer row.deinit();
             propName("Pattern");
-            const kinds = [_][]const u8{ "Solid", "Hatch" };
+            const kinds = [_][]const u8{ "Solid", "Hatch", "Image" };
             var k: usize = @intFromEnum(std.meta.activeTag(st.pattern));
             if (tdropdown(@src(), &kinds, .{ .choice = &k }, .{}, .{ .expand = .horizontal, .id_extra = 8183 })) {
-                next.pattern = if (k == 0) .solid else .{ .hatch = .{} };
-                changed = true;
+                if (k == 2) {
+                    // The document's first image, or one asked for.
+                    if (m.image_files.items.len == 0) {
+                        if (pickImageFile()) |ii| {
+                            next.pattern = .{ .image = .{ .image = m.image_files.items[ii].id } };
+                            changed = true;
+                        }
+                    } else {
+                        next.pattern = .{ .image = .{ .image = m.image_files.items[0].id } };
+                        changed = true;
+                    }
+                } else {
+                    next.pattern = if (k == 0) .solid else .{ .hatch = .{} };
+                    changed = true;
+                }
             }
         }
         if (namedColourEntry("Colour", st.color, st.colour, 8188)) |cp| switch (cp) {
@@ -34942,6 +35188,35 @@ fn sketchFillProperties() void {
                     changed = true;
                 }
                 if (changed and std.meta.activeTag(next.pattern) == .hatch) next.pattern = .{ .hatch = nh };
+            },
+            .image => |im| {
+                var ni = im;
+                const inames = ar.alloc([]const u8, m.image_files.items.len) catch return;
+                for (m.image_files.items, 0..) |f, i| inames[i] = f.name;
+                var ic: usize = m.imageFileIndex(im.image) orelse 0;
+                {
+                    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8190 });
+                    defer row.deinit();
+                    propName("Image");
+                    if (inames.len > 0 and tdropdown(@src(), inames, .{ .choice = &ic }, .{}, .{ .expand = .horizontal, .id_extra = 8190 })) {
+                        ni.image = m.image_files.items[ic].id;
+                        changed = true;
+                    }
+                }
+                if (numberProp("Bleed, mm", im.bleed, 0, 50, 8191)) |v| {
+                    ni.bleed = v;
+                    changed = true;
+                }
+                if (numberProp("Scale", im.scale, 0.05, 50, 8192)) |v| {
+                    ni.scale = v;
+                    changed = true;
+                }
+                if (numberProp("Turn, °", im.turn, -360, 360, 8193)) |v| {
+                    ni.turn = v;
+                    changed = true;
+                }
+                if (changed and std.meta.activeTag(next.pattern) == .image) next.pattern = .{ .image = ni };
+                keyButton(@src(), "import-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
             },
         }
         var cut = st.cutout;
@@ -37908,16 +38183,37 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: SkPlace) void {
 /// its path, and its level beside the pointer (Face, or Path n of m).
 fn skDrawAreaPreview(area: dvui.Rect.Physical, it: SkPlace) void {
     const q = sk_pointer orelse return;
+    const px = dvui.windowNaturalScale();
+    // A tessellation's cell, at the face level (the fill tool's).
+    if (sk_ink_tool == .fill and sk_area_level == 0) if (skCellAt(it.sketch, q)) |c| {
+        const t = it.sketch.geometry.items[c.geom].kind.tessellation;
+        const ar = dvui.currentWindow().arena();
+        if (skl.tessellation.cell(it.sketch, ar, t, c.i, c.j, c.k) catch null) |o| for (o.contours) |ct| {
+            if (ct.segments.len == 0) continue;
+            const phys = ar.alloc(dvui.Point.Physical, ct.segments.len + 1) catch return;
+            for (ct.segments, 0..) |sg, i| phys[i] = skPx(area, it, sg.start());
+            phys[ct.segments.len] = phys[0];
+            dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 9 * px, .color = .{ .color = colors.select.opacity(0.3) } });
+            dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 2 * px, .color = .{ .color = colors.select.opacity(0.9) } });
+        };
+        skAreaLabel(area, it, q, "Tile cell  ·  Tab: larger");
+        return;
+    };
     const all = skAreas(it.sketch, q);
     if (all.len == 0) return;
     const k = @min(sk_area_level, @as(u32, @intCast(all.len - 1)));
-    const px = dvui.windowNaturalScale();
     for (all[k].found) |f| {
         skDrawFound(area, it, f, colors.select.opacity(0.3), 9 * px);
         skDrawFound(area, it, f, colors.select.opacity(0.9), 2 * px);
     }
     var lb: [48]u8 = undefined;
     const text = if (all[k].kind == .face) std.fmt.bufPrint(&lb, "Face  ·  Tab: larger", .{}) catch "" else std.fmt.bufPrint(&lb, "Path {d} of {d}  ·  Tab", .{ k + 1, all.len }) catch "";
+    skAreaLabel(area, it, q, text);
+}
+
+/// The area tools' note beside the pointer.
+fn skAreaLabel(area: dvui.Rect.Physical, it: SkPlace, q: geom.Point, text: []const u8) void {
+    const px = dvui.windowNaturalScale();
     const at = skPx(area, it, q);
     const font = dvui.Font.theme(.body).larger(-2);
     const sz = font.textSize(text);
@@ -39381,6 +39677,31 @@ fn sketchDefProperties(index: usize) void {
 }
 
 /// The document's figures: how many, and Import SVG.
+/// The document's image files: how many, and Import image.
+fn imageFilesProperties() void {
+    const saved_group = pushGroup("images");
+    defer popGroup(saved_group);
+    propText("Images", "{d}", .{state.model.image_files.items.len}, 1);
+    keyButton(@src(), "import-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+}
+
+/// An image file's properties: its name, file, pixels, and the fill
+/// styles painting with it.
+fn imageFileProperties(index: usize) void {
+    const saved_group = pushGroup("image-file");
+    defer popGroup(saved_group);
+    if (index >= state.model.image_files.items.len) return;
+    const f = state.model.image_files.items[index];
+    propText("Name", "{s}", .{f.name}, 1);
+    if (f.source.len > 0) propText("From", "{s}", .{f.source}, 2);
+    propText("Pixels", "{d} × {d}", .{ f.px_w, f.px_h }, 3);
+    var uses: usize = 0;
+    for (state.model.fill_styles.items) |st| if (st.pattern == .image and st.pattern.image.image == f.id) {
+        uses += 1;
+    };
+    propText("Fill styles", "{d}", .{uses}, 4);
+}
+
 fn figuresProperties() void {
     const saved_group = pushGroup("figures");
     defer popGroup(saved_group);

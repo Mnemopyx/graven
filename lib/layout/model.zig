@@ -1859,6 +1859,21 @@ pub const SketchEdit = union(enum) {
     crossing: sketch_.pieces.Crossing,
 };
 
+/// An image file kept in the document (PNG or JPEG, its bytes as they
+/// were), by name: what image fills paint with (`figure.Pattern.image`).
+/// One file, used by any number of fills.
+pub const ImageFile = struct {
+    id: ObjectId = .none,
+    name: []const u8,
+    px_w: u32,
+    px_h: u32,
+    data: []const u8,
+    /// The file it came from (its name only).
+    source: []const u8 = "",
+    /// Its mean colour, standing for it where one colour must.
+    tint: art_.Color = .{ .r = 160, .g = 160, .b = 150 },
+};
+
 pub const Image = struct {
     id: ObjectId = .none,
     name: []const u8,
@@ -2636,6 +2651,8 @@ pub const Model = struct {
     /// The document's figures: line art kept as prototypes, ink only
     /// (see `figure.zig`).
     figures: std.ArrayList(figure_.Figure) = .empty,
+    /// Image files kept in the document, which image fills paint with.
+    image_files: std.ArrayList(ImageFile) = .empty,
     /// The built-in Blank prototype, once a blank has been made.
     blank_prototype: ?PrototypeId = null,
     styles: std.ArrayList(TextStyle) = .empty,
@@ -4417,6 +4434,31 @@ pub const Model = struct {
 
     /// Adds a figure made of `paths` (copied), its name `name`, from file
     /// `source` (a name, or ""). Returns its index.
+    /// Keeps image file `data` (`px_w` × `px_h` pixels, mean colour
+    /// `tint`) in the document as `name` (made unique among its images);
+    /// its index.
+    pub fn addImageFile(m: *Model, name: []const u8, data: []const u8, px_w: u32, px_h: u32, tint: art_.Color, source: []const u8) Error!usize {
+        if (px_w == 0 or px_h == 0 or data.len == 0) return error.BadSize;
+        const al = m.a();
+        var buf: [96]u8 = undefined;
+        var n = name;
+        var k: usize = 2;
+        while (m.imageFileByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
+        try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = try al.dupe(u8, data), .source = try al.dupe(u8, source), .tint = tint });
+        m.revision += 1;
+        return m.image_files.items.len - 1;
+    }
+
+    pub fn imageFileIndex(m: *const Model, id: ObjectId) ?usize {
+        for (m.image_files.items, 0..) |f, i| if (f.id == id) return i;
+        return null;
+    }
+
+    pub fn imageFileByName(m: *const Model, name: []const u8) ?usize {
+        for (m.image_files.items, 0..) |f, i| if (std.mem.eql(u8, f.name, name)) return i;
+        return null;
+    }
+
     pub fn addFigure(m: *Model, name: []const u8, paths: []const figure_.Path, source: []const u8) Error!usize {
         const al = m.a();
         const copy = try al.alloc(figure_.Path, paths.len);
@@ -8747,7 +8789,13 @@ pub const Model = struct {
             if (region.contours.len == 0) continue;
             const sub = try al.alloc(figure_.Subpath, region.contours.len);
             for (region.contours, sub) |c, *sp| sp.* = .{ .segments = c.segments, .closed = true };
-            try paths.append(al, .{ .subpaths = sub, .fill = st.color, .fill_rule = .evenodd });
+            var path: figure_.Path = .{ .subpaths = sub, .fill = st.color, .fill_rule = .evenodd };
+            if (st.pattern == .image) if (m.imageFileIndex(st.pattern.image.image)) |ii| {
+                const im = m.image_files.items[ii];
+                path.fill = im.tint;
+                path.image = .{ .image = im.id, .uv = figure_.coverMap(region.bounds(), im.px_w, im.px_h, st.pattern.image), .bleed = @max(0, st.pattern.image.bleed), .tint = im.tint };
+            };
+            try paths.append(al, path);
         }
         // Each style's ink joined into runs (`Sketch.runs`), so a pen's
         // joins fall at the corners and its caps only at true ends.
@@ -8991,6 +9039,16 @@ pub const Model = struct {
     /// pieces.
     fn fillBoundary(al: std.mem.Allocator, sk: *const sketch_.Sketch, fill: figure_.Fill) Error![]geom.Segment {
         var segs: std.ArrayList(geom.Segment) = .empty;
+        if (fill.cell) |c| {
+            if (c.geom >= sk.geometry.items.len or sk.geometry.items[c.geom].removed) return segs.items;
+            const t = switch (sk.geometry.items[c.geom].kind) {
+                .tessellation => |x| x,
+                else => return segs.items,
+            };
+            const o = (try sketch_.tessellation.cell(sk, al, t, c.i, c.j, c.k)) orelse return segs.items;
+            for (o.contours) |ct| try segs.appendSlice(al, ct.segments);
+            return segs.items;
+        }
         try segs.appendSlice(al, try sk.segmentsOf(al, fill.geoms));
         for (fill.pieces) |pc| try sketch_.pieces.appendSegments(sk, al, pc, &segs);
         return segs.items;
@@ -9030,7 +9088,7 @@ pub const Model = struct {
         }
         const holes = inputs.items.len - 1;
         switch (pattern) {
-            .solid => {},
+            .solid, .image => {},
             .hatch => |h| {
                 if (!(h.spacing > 0) or !(h.width > 0)) return .blank;
                 // Strips across the box, at the angle, a spacing apart.
@@ -9099,6 +9157,7 @@ pub const Model = struct {
         switch (st.pattern) {
             .solid => {},
             .hatch => |h| if (!(h.spacing > 0) or !(h.width > 0) or !std.math.isFinite(h.angle) or !(h.width < h.spacing) or !std.math.isFinite(h.spacing)) return error.BadValue,
+            .image => |im| if (!(im.bleed >= 0) or !(im.scale > 0) or !std.math.isFinite(im.turn) or !std.math.isFinite(im.offset.x) or !std.math.isFinite(im.offset.y)) return error.BadValue,
         }
     }
 
@@ -9429,7 +9488,31 @@ pub const Model = struct {
 
     /// Whether fill `fl`'s boundary is whole curves `geoms` and pieces
     /// `ps` (any order).
+    /// Fills cell (i, j, k) of tessellation geometry `g` of sketch `index`
+    /// in the current fill style (one there already takes it), or takes
+    /// its fill off (`on` false): as a draft while the sketch is being
+    /// edited (`draft`), else at once.
+    pub fn setCellFill(m: *Model, index: usize, cell: figure_.Fill.Cell, on: bool, draft: bool) Error!void {
+        const item = try m.sketchAt(index);
+        if (cell.geom >= item.sketch.geometry.items.len or item.sketch.geometry.items[cell.geom].kind != .tessellation) return error.NoSuchItem;
+        const fi = if (draft) try m.beginMarksDraft(index) else (try m.sketchFigureFor(index, true)).?;
+        const kept = if (draft) m.swapMarks(fi) else undefined;
+        const f = &m.figures.items[fi];
+        var fills: std.ArrayList(figure_.Fill) = .empty;
+        for (f.fills) |k| {
+            if (k.cell) |c| if (std.meta.eql(c, cell)) continue;
+            try fills.append(m.a(), k);
+        }
+        if (on) try fills.append(m.a(), .{ .geoms = &.{}, .cell = cell, .style = try m.fillStyleForNew(), .enclosed = true });
+        f.fills = fills.items;
+        if (draft) m.endMarksDraft(fi, kept);
+        try m.syncSketchFigures(item.id);
+        if (!draft) for (m.panels.items, 0..) |pn, pi| if (pn.sketch == item.id) try m.syncSketchPanel(pi);
+        m.revision += 1;
+    }
+
     fn sameBoundary(fl: figure_.Fill, geoms: []const u32, ps: []const figure_.Piece) bool {
+        if (fl.cell != null) return false;
         if (fl.geoms.len != geoms.len or fl.pieces.len != ps.len) return false;
         for (geoms) |g| if (std.mem.indexOfScalar(u32, fl.geoms, g) == null) return false;
         for (ps) |p| {

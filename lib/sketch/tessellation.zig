@@ -65,7 +65,7 @@ pub fn area(s: *const Sketch, a: Allocator, t: Tessellation) Allocator.Error!?ge
 /// Its options for `geom.tessellate`, from the sketch's values.
 pub fn options(s: *const Sketch, t: Tessellation) tess.Options {
     const v = s.vars.items;
-    return .{ .sides = t.sides, .spacing = v[t.spacing], .angle = v[t.angle], .origin = s.val(t.c), .margin = @max(0, v[t.margin]), .whole = t.whole };
+    return .{ .sides = t.sides, .spacing = v[t.spacing], .angle = v[t.angle], .origin = s.val(t.c), .margin = @max(0, v[t.margin]), .whole = t.whole, .gap = if (t.grid) 0 else @max(0, t.gap) };
 }
 
 /// Its tiles in full (edges, rim, places; cells when `cells`), from `a`.
@@ -136,6 +136,23 @@ pub fn nodes(s: *const Sketch, a: Allocator, t: Tessellation) Allocator.Error![]
         node_next = (node_next + 1) % node_cache.len;
     } else |_| {}
     return a.dupe(tess.Node, r.nodes);
+}
+
+/// The area of cell (i, j, k) of tessellation `t` now (gap taken off, cut
+/// to its area), from `a`; null when it has no such cell.
+pub fn cell(s: *const Sketch, a: Allocator, t: Tessellation, i: i64, j: i64, k: u8) Allocator.Error!?geom.Outline {
+    const ar = (try area(s, a, t)) orelse return null;
+    return tess.cellAt(a, ar, options(s, t), i, j, k) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => null,
+    };
+}
+
+/// The cell of tessellation `t` round `p`, if it has one there.
+pub fn cellAround(s: *const Sketch, a: Allocator, t: Tessellation, p: geom.Point) Allocator.Error!?struct { i: i64, j: i64, k: u8 } {
+    const h = tess.tileHolding(options(s, t), p) orelse return null;
+    if ((try cell(s, a, t, h.i, h.j, h.k)) == null) return null;
+    return .{ .i = h.i, .j = h.j, .k = h.k };
 }
 
 /// Whether grid fill `t` has bind point (i, j) inside its area now.

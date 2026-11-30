@@ -289,6 +289,9 @@ pub const Tessellation = struct {
     /// area are points (`PointRef.node`, named by `nodeRef`), drawn,
     /// bindable, and a grid's points where stamps are put.
     grid: bool = false,
+    /// Kept clear between tiles, mm (`geom.tessellate.Options.gap`); not
+    /// for a grid fill, whose corners are shared.
+    gap: f64 = 0,
 
     pub fn unknowns(t: Tessellation) [5]VarId {
         return .{ t.c.x, t.c.y, t.spacing, t.angle, t.margin };

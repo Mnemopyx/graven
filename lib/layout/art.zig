@@ -86,17 +86,48 @@ pub const Linear = struct {
     }
 };
 
+/// An image painting an area: which of the document's images
+/// (`Model.image_files`), and where it lies, as the map from the shape's
+/// frame (mm) to the image's own square (u right, v down, 0 to 1 across
+/// it). Whatever moves the shape moves the map with it (`transformed`).
+pub const ImagePaint = struct {
+    image: model.ObjectId,
+    uv: geom.Affine,
+    /// How far past the area's edge it is printed, mm (`bleed`).
+    bleed: f64 = 0,
+    /// Its colour where one colour must stand for it (a plain drawing).
+    tint: Color = .{ .r = 160, .g = 160, .b = 150 },
+
+    /// The same image on a shape moved by `m`.
+    pub fn transformed(ip: ImagePaint, m: geom.Affine) ImagePaint {
+        var out = ip;
+        if (m.inverse()) |inv| out.uv = inv.then(ip.uv);
+        return out;
+    }
+};
+
 pub const Fill = union(enum) {
     none,
     solid: Color,
     linear: Linear,
+    image: ImagePaint,
 
-    /// The colour at `p` (for a gradient, in the frame its end points are in).
+    /// The colour at `p` (for a gradient, in the frame its end points are
+    /// in; for an image, its tint).
     pub fn at(f: Fill, p: Point) ?Color {
         return switch (f) {
             .none => null,
             .solid => |c| c,
             .linear => |l| l.at(p),
+            .image => |im| im.tint,
+        };
+    }
+
+    /// The same fill on a shape moved by `m` (an image's map follows it).
+    pub fn transformed(f: Fill, m: geom.Affine) Fill {
+        return switch (f) {
+            .image => |im| .{ .image = im.transformed(m) },
+            else => f,
         };
     }
 };
@@ -515,7 +546,9 @@ pub fn dupeShapes(a: Allocator, shapes: []const Shape, d: Point) Allocator.Error
             for (c.segments, segs) |sg, *os| os.* = sg.transformed(m);
             oc.* = .{ .segments = segs };
         }
-        o.* = .{ .name = try a.dupe(u8, sh.name), .outline = .{ .contours = contours }, .paint = sh.paint };
+        var paint = sh.paint;
+        paint.fill = paint.fill.transformed(m);
+        o.* = .{ .name = try a.dupe(u8, sh.name), .outline = .{ .contours = contours }, .paint = paint };
     }
     return out;
 }
@@ -530,7 +563,9 @@ pub fn transformShapes(a: Allocator, shapes: []const Shape, m: geom.Affine) Allo
             for (c.segments, segs) |sg, *os| os.* = sg.transformed(m);
             oc.* = .{ .segments = segs };
         }
-        o.* = .{ .name = try a.dupe(u8, sh.name), .outline = .{ .contours = contours }, .paint = sh.paint };
+        var paint = sh.paint;
+        paint.fill = paint.fill.transformed(m);
+        o.* = .{ .name = try a.dupe(u8, sh.name), .outline = .{ .contours = contours }, .paint = paint };
     }
     return out;
 }

@@ -172,8 +172,14 @@ pub fn addTessellation(s: *Sketch, a: Allocator, outline: []const root.pieces.Pi
     const id = try seal(s, a, first, .tessellation);
     try s.groups.setProp(a, id, "sides", @floatFromInt(sides));
     try s.groups.setProp(a, id, "whole", if (whole) 1 else 0);
+    // A thin web between the pieces by default (the owner, 2026-11-30:
+    // the common case, cut from a sheet), no wider than a tenth of them.
+    try setTessellation(s, a, id, "gap", @min(default_gap, spacing / 10));
     return id;
 }
+
+/// A new tessellation's gap between tiles, mm.
+pub const default_gap = 3.0;
 
 /// A macro object's one geometry (a polar grid's, a tessellation's), if
 /// it is one.
@@ -209,6 +215,10 @@ fn setTessellation(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, valu
     } else if (eq(u8, name, "grid")) {
         t.grid = value != 0;
         try s.groups.setProp(a, id, name, if (t.grid) 1 else 0);
+    } else if (eq(u8, name, "gap")) {
+        if (value < 0) return error.WrongKind;
+        t.gap = value;
+        try s.groups.setProp(a, id, name, value);
     } else if (eq(u8, name, "spacing")) {
         if (!(value > 0)) return error.WrongKind;
         v[t.spacing] = value;
