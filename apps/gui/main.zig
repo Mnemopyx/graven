@@ -16356,14 +16356,14 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     }
                     dvui.refresh(null, @src(), box.data().id);
                 };
+                // The drawn pointer (`drawPointer`), redrawn as the
+                // pointer moves.
+                if (me.p.x != pointer_last_px.x or me.p.y != pointer_last_px.y) dvui.refresh(null, @src(), box.data().id);
+                pointer_last_px = me.p;
                 if (pointer_mark != null or resize_drag != null) {
                     // Set above.
                 } else if (drawing) {
-                    // The drawn pointer stands in (`drawPointer`), redrawn as
-                    // the pointer moves.
                     dvui.cursorSet(.hidden);
-                    if (me.p.x != pointer_last_px.x or me.p.y != pointer_last_px.y) dvui.refresh(null, @src(), box.data().id);
-                    pointer_last_px = me.p;
                 } else if (state.moving != null) {
                     dvui.cursorSet(.arrow_all);
                 } else if (panelToMove(state.view.toMm(area, me.p)) != null) {
@@ -32298,20 +32298,24 @@ var pointer_last_px: dvui.Point.Physical = .{};
 /// pointer's radius.
 const pick_radius: f32 = 10;
 
-/// Whether the pointer over the canvas is drawn: a drawing tool is
-/// chosen, or something is being dragged in a sketch (read from the
-/// tools and drags under way, not kept).
+/// Whether the pointer over the canvas is drawn (read from what is under
+/// way, not kept).
 fn drawnPointerWanted() bool {
-    if (sketch_edit != null) return sk_tool != .none or sk_xf or (if (skDragMoving()) |d| d.moved.* else false);
-    return state.tool != .select;
+    // Selecting too (the owner, 2026-11-30): over the canvas the ring is
+    // the pointer, unless a mark of its own stands in (a hand, a lock).
+    return pointer_mark == null or sketch_edit != null;
 }
 
 /// The drawn pointer (`pickRing`) at the pointer, where it is over the canvas `area`.
 fn drawPointer(area: dvui.Rect.Physical) void {
     if (!drawnPointerWanted()) return;
-    const q = dvui.currentWindow().mouse_pt;
+    const cw = dvui.currentWindow();
+    const q = cw.mouse_pt;
     if (!area.contains(q)) return;
-    dvui.cursorSet(.hidden);
+    // A pointer with a meaning of its own asked for this frame (resize
+    // arrows, a move, text's I-beam) is left to show.
+    if (cw.cursor_requested) |c| if (c != .arrow and c != .crosshair and c != .hidden) return;
+    cw.cursor_requested = .hidden;
     pickRing(q);
 }
 
@@ -37584,7 +37588,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 const dy = me.p.y - sk_lock_px.y;
                 if (dx * dx + dy * dy > 60 * 60 * dvui.windowNaturalScale() * dvui.windowNaturalScale()) sk_lock = null;
             }
-            dvui.cursorSet(if (drawnPointerWanted()) .hidden else .arrow);
+            dvui.cursorSet(.hidden);
             if (moved) dvui.refresh(null, @src(), box.data().id);
         },
         .press => if (area.contains(me.p)) {
