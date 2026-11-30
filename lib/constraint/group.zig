@@ -531,7 +531,13 @@ pub const Groups = struct {
     /// its contract (the constraints made with it); a dimension the user
     /// puts on it (pinning its width) is the user's, at the level outside,
     /// editable there and kept when it is exploded.
+    /// One measured against the sketch's axes (`geometry.axisBound`:
+    /// horizontal, vertical, fixed, along x or y) names the frame outside
+    /// every group, so it belongs there, whatever object its geometry is
+    /// in: a polygon's side made horizontal is the user's, not the
+    /// polygon's contract, and it turns the polygon.
     pub fn userHome(gs: *const Groups, geo: []const Geometry, c: Constraint) GroupId {
+        if (geometry.axisBound(c)) return none;
         var h = gs.home(geo, c);
         while (h != none and h < gs.list.items.len and gs.list.items[h].kind == .library) h = gs.parentOf(h);
         return h;

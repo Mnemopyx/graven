@@ -438,3 +438,147 @@ test "a group of sketch geometry: constraints inside it are its own, and stay ri
     try s.ungroup(ga, obj);
     for (s.constraints.items) |k| try testing.expectEqual(sk.group.none, k.group);
 }
+
+// Horizontal and vertical on objects and their parts (the owner,
+// 2026-11-30: "doesn't seem to work at all"). They name the sketch's own
+// axes, outside every object, so they are the user's (never an object's
+// sealed contract), and they hold in the sketch's frame whatever group
+// transform the geometry sits under.
+
+fn level(s: *const Sketch, g: sk.GeomId) !f64 {
+    const a = try s.point(.{ .geom = g, .role = .start });
+    const b = try s.point(.{ .geom = g, .role = .end });
+    return b.y - a.y;
+}
+
+fn sideLength(s: *const Sketch, g: sk.GeomId) !f64 {
+    const a = try s.point(.{ .geom = g, .role = .start });
+    const b = try s.point(.{ .geom = g, .role = .end });
+    return @sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+}
+
+test "a regular polygon's side made horizontal: the polygon turns, still regular" {
+    var arena: std.heap.ArenaAllocator = .init(ga);
+    defer arena.deinit();
+    const al = arena.allocator();
+    var s = try Sketch.init(al);
+    // A pentagon whose first corner is up and to the right: no side level.
+    const id = try sk.composite.addPolygon(&s, al, pt(0, 0), pt(7, 7), 5, false);
+    const g = try s.groups.get(id);
+    var sides: std.ArrayList(sk.GeomId) = .empty;
+    for (g.geometry.items) |m| if (s.geometry.items[m].kind == .segment) try sides.append(al, m);
+    try testing.expectEqual(5, sides.items.len);
+    const side = sides.items[2];
+    try testing.expect(@abs(try level(&s, side)) > 1);
+    const h: sk.Constraint = .{ .kind = .{ .horizontal = .{ .geom = side } } };
+    // Not the object's own: allowed, and held outside it.
+    try testing.expect(!sk.composite.sealsConstraint(&s, h));
+    const ci = try s.addConstraint(al, h);
+    try testing.expectEqual(sk.group.none, s.constraints.items[ci].group);
+    _ = try s.solve(al);
+    try testing.expectApproxEqAbs(0, try level(&s, side), 1e-7);
+    const len0 = try sideLength(&s, sides.items[0]);
+    for (sides.items) |x| try testing.expectApproxEqAbs(len0, try sideLength(&s, x), 1e-6);
+    const an = try s.analyse(al, al);
+    try testing.expectEqual(0, an.conflicting.len);
+
+    // Two of its corners vertical instead: the same, by points.
+    _ = try s.removeConstraint(ci);
+    const v: sk.Constraint = .{ .kind = .{ .vertical = .{ .points = .{ .{ .geom = sides.items[0], .role = .start }, .{ .geom = sides.items[2], .role = .start } } } } };
+    try testing.expect(!sk.composite.sealsConstraint(&s, v));
+    _ = try s.addConstraint(al, v);
+    _ = try s.solve(al);
+    const p0 = try s.point(.{ .geom = sides.items[0], .role = .start });
+    const p2 = try s.point(.{ .geom = sides.items[2], .role = .start });
+    try testing.expectApproxEqAbs(p0.x, p2.x, 1e-7);
+
+    // More sides: the vertical is carried over, still outside the object.
+    var remap: sk.composite.Remap = .{};
+    try sk.composite.setProp(&s, al, id, "sides", 6, &remap);
+    try testing.expectEqual(0, remap.dropped);
+    var outside: usize = 0;
+    for (s.constraints.items) |c| if (c.kind == .vertical and c.group == sk.group.none) {
+        outside += 1;
+    };
+    try testing.expectEqual(1, outside);
+}
+
+test "horizontal on a polar array's spoke and a polar grid's bind points" {
+    var arena: std.heap.ArenaAllocator = .init(ga);
+    defer arena.deinit();
+    const al = arena.allocator();
+    var s = try Sketch.init(al);
+    const arr = try sk.composite.addPolar(&s, al, pt(0, 0), 20, 0.4, 2 * std.math.pi, 6, 1);
+    var spoke: ?sk.GeomId = null;
+    for ((try s.groups.get(arr)).geometry.items) |m| if (s.geometry.items[m].kind == .segment) {
+        spoke = m;
+        break;
+    };
+    if (spoke) |sp| {
+        const h: sk.Constraint = .{ .kind = .{ .horizontal = .{ .geom = sp } } };
+        try testing.expect(!sk.composite.sealsConstraint(&s, h));
+        _ = try s.addConstraint(al, h);
+        _ = try s.solve(al);
+        try testing.expectApproxEqAbs(0, try level(&s, sp), 1e-7);
+    }
+
+    const pg = try sk.composite.addPolarGrid(&s, al, pt(50, 0), 5, 15, 0.3, 2.0, 4, 2);
+    const m = sk.composite.macroGeometry(&s, pg).?;
+    const h: sk.Constraint = .{ .kind = .{ .horizontal = .{ .points = .{ .{ .geom = m, .role = .node, .i = 0, .j = 0 }, .{ .geom = m, .role = .node, .i = 0, .j = 2 } } } } };
+    try testing.expect(!sk.composite.sealsConstraint(&s, h));
+    const ci = try s.addConstraint(al, h);
+    try testing.expectEqual(sk.group.none, s.constraints.items[ci].group);
+    _ = try s.solve(al);
+    const a = try s.point(.{ .geom = m, .role = .node, .i = 0, .j = 0 });
+    const b = try s.point(.{ .geom = m, .role = .node, .i = 0, .j = 2 });
+    try testing.expectApproxEqAbs(a.y, b.y, 1e-7);
+}
+
+test "a round-rect's side vertical, and a turned group's segment horizontal in the sketch's frame" {
+    var arena: std.heap.ArenaAllocator = .init(ga);
+    defer arena.deinit();
+    const al = arena.allocator();
+    var s = try Sketch.init(al);
+    const rr = try sk.library.addRoundRect(&s, al, .corners, .{ .x0 = 0, .y0 = 0, .x1 = 30, .y1 = 20 }, 3, false);
+    // Its second side (the right): nearly upright once turned a little.
+    var side: ?sk.GeomId = null;
+    var nth: usize = 0;
+    for ((try s.groups.get(rr)).geometry.items) |m| if (s.geometry.items[m].kind == .segment) {
+        nth += 1;
+        if (nth == 2) {
+            side = m;
+            break;
+        }
+    };
+    // Its level hold (bottom parallel to the x axis, outside it) taken
+    // off and the object turned a little; then a side made vertical turns
+    // it square again.
+    const sd = side.?;
+    for (s.constraints.items, 0..) |c, ci| if (c.kind == .parallel and c.group == sk.group.none) {
+        try s.removeConstraint(@intCast(ci));
+        break;
+    };
+    const turn = try s.addConstraint(al, .{ .kind = .{ .angle = .{ .a = sk.h_axis, .b = sd, .value = std.math.pi / 2.0 - 0.2 } } });
+    _ = try s.solve(al);
+    try s.removeConstraint(turn);
+    const v: sk.Constraint = .{ .kind = .{ .vertical = .{ .geom = sd } } };
+    try testing.expect(!sk.composite.sealsConstraint(&s, v));
+    _ = try s.addConstraint(al, v);
+    try testing.expect((try s.solve(al)).solved);
+    const a = try s.point(.{ .geom = sd, .role = .start });
+    const b = try s.point(.{ .geom = sd, .role = .end });
+    try testing.expectApproxEqAbs(a.x, b.x, 1e-7);
+
+    // A segment in a group turned 30°: horizontal as seen in the sketch.
+    var t = try Sketch.init(al);
+    const seg = try t.addSegment(al, pt(0, 0), pt(10, 0), false);
+    const grp = try t.makeGroup(al, &.{seg}, &.{}, .plain, false);
+    try t.groups.setTransform(grp, .{ .rotate = std.math.pi / 6.0 }, pt(0, 0));
+    _ = try t.addConstraint(al, .{ .kind = .{ .horizontal = .{ .geom = seg } } });
+    _ = try t.solve(al);
+    // (`point` is in the sketch's frame, after the group's transform.)
+    const pa = try t.point(.{ .geom = seg, .role = .start });
+    const pb = try t.point(.{ .geom = seg, .role = .end });
+    try testing.expectApproxEqAbs(pa.y, pb.y, 1e-7);
+}
+

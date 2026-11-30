@@ -35833,6 +35833,10 @@ fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) vo
     var xs: [8]skl.pieces.Crossing = undefined;
     for (xs[0..skl.pieces.crossingsNear(s, q, radius, &xs)]) |x| {
         if (sk_nhits >= sk_hits.len) break;
+        // One inside an object (a polygon's side touching its own
+        // inscribed circle) is its own construction: from outside, a
+        // click there picks the object by its curve, as anywhere on it.
+        if (skCrossingSealed(s, x)) continue;
         const d = skDist(x.at, q);
         var k = sk_nhits;
         while (k > 0 and pdist[k - 1] > d) : (k -= 1) {
@@ -37922,6 +37926,15 @@ fn skEffective(a: std.mem.Allocator) []const SkPick {
         out.append(a, piece.?) catch return sk_sel.items;
     }
     return out.items;
+}
+
+/// Whether crossing `x` is between two curves of one object the editor
+/// is not inside: not offered as a pick (its curve is).
+fn skCrossingSealed(s: *const skl.Sketch, x: skl.pieces.Crossing) bool {
+    const o = skl.composite.objectOf(s, x.a) orelse return false;
+    if (skl.composite.objectOf(s, x.b) != o) return false;
+    if (skInside(s)) |in| if (in == o) return false;
+    return true;
 }
 
 /// The object a click on `p` picks whole: the object round its geometry,

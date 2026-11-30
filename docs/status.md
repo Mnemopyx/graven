@@ -1199,3 +1199,20 @@ The owner asked for path length calculation and selective marking of equal-lengt
 - **Editor:** Divide path (Y, Ink group beside Connect): the selected curves or pieces, one path. Ticks across the path, every Nth longer; the pointer snaps to marks (the snapper's points) and Tab locks on them; a click on a mark chooses the divided path; Delete or Remove marks takes them off. Properties: the selection's Path length; a divided path's Length, Parts, Part length (typed: the nearest whole count), Longer every. `GRAVEN_SAMPLE=wires`.
 - **Not yet:** marks shown outside the editor (views, panels); placing stamps or grid points on marks (the grid-fill route); an icon of Graven's own; marks from a start offset or by a fixed spacing that leaves a remainder.
 - Seen in passing: Auto constraints' "Within slope, %" shows a mm unit pop-up (its label's % is read as a length).
+
+
+## Horizontal and vertical on objects and their parts (2026-11-30)
+
+The owner: H and V on polygons or their sides did nothing. Three causes, fixed in the shared code:
+
+- **Refused as sealed.** A constraint naming only one object's parts was homed in that object and refused as its contract ("Part of an object"). Constraints measured against the sketch's axes (horizontal, vertical, fixed, distance along x or y, a direction from the x axis, equal x/y spans: `geometry.axisBound`) now always home at the sketch (`Groups.userHome`), so they are the user's: a polygon's side made horizontal turns the polygon, and the same holds for array spokes, polar grid and dial bind points, tessellation nodes, round-rects and plain geometry. A builder's own H/V (a rectangular array's) still moves into its object when the object is made (`Groups.make`/`adopt` use `home`).
+- **Group transforms ignored.** Horizontal/vertical on a segment read its ends' raw unknowns, so under a turned group it held the line level in the group's own frame. It now maps them as every other constraint does (`Local.p`).
+- **Click missed the side.** A click at a polygon side's middle picked the invisible crossing of the side with the polygon's own inscribed circle, so nothing showed as chosen and H did not fit. Crossings between two curves of one object are not offered while the editor is outside it (`skCrossingSealed`).
+
+Tests: `zig build test -Dtest-filter=horizontal`.
+
+Seen and not changed:
+- The least-change solve may shrink a polygon a little as it turns it (its size is free); holding the size while untouched, as library objects do on drags, would keep it.
+- A side at right angles to the wanted direction (H on an upright side) can stall: the residual has no first-order change there.
+- Round-rects and rectangles are held level by an outside "parallel to the x axis", not by H; H on one is redundant until that is removed. Rectangular arrays are held square by their own H/V, in their own frame.
+- Canvas guide lines' H/V (`holdGuide`, the K menu) are a separate implementation from the sketch's `lib/constraint` ones.
