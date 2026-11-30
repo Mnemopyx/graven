@@ -172,6 +172,11 @@ pub fn fit(kind: process.Kind, m: Material) struct { fit: Fit, why: []const u8 =
             .sheet, .block => if (m.kind == .paper) .{ .fit = .poor, .why = "water soaks paper and card" } else .{ .fit = .good },
             .filament => .{ .fit = .no, .why = "a waterjet cuts sheet and plate" },
         },
+        .blade_cut => switch (m.kind) {
+            .paper, .polymer => if (m.form == .sheet) .{ .fit = .good } else .{ .fit = .no, .why = "a blade cutter cuts sheet" },
+            .wood => if (m.form == .sheet) .{ .fit = .poor, .why = "a blade cuts only thin wood (balsa, veneer)" } else .{ .fit = .no, .why = "a blade cutter cuts sheet" },
+            .metal, .glass, .stone => .{ .fit = .no, .why = "a blade cannot cut metal, glass or stone" },
+        },
         .print => switch (m.form) {
             .sheet, .block => if (m.kind == .glass or m.kind == .metal) .{ .fit = .poor, .why = "ink keys poorly to a bare, smooth surface without a primer" } else .{ .fit = .good },
             .filament => .{ .fit = .no, .why = "a printer prints on a face, not filament" },
@@ -185,7 +190,7 @@ pub fn results(a: Allocator, kind: process.Kind, m: Material) Allocator.Error![]
     var out: std.ArrayList(Finish) = .empty;
     switch (kind) {
         .fdm => try out.appendSlice(a, m.finishes),
-        .laser_cut, .waterjet => {},
+        .laser_cut, .waterjet, .blade_cut => {},
         // Full colour: what its image fills say, not a finish to choose.
         .print => {},
         .laser_engrave => switch (m.surface) {
@@ -308,8 +313,12 @@ pub const Warning = struct {
         no_such_target,
         /// A stackup layer of a part that no operation makes.
         unmade_layer,
-        /// The part is thicker than the process can cut through.
+        /// The part is thicker than the process can cut through (for a
+        /// blade cutter: or than its most passes reach).
         too_thick,
+        /// A blade cutter's operation has fewer passes than the part's
+        /// thickness takes; `passes` says how many.
+        few_passes,
         /// The operation's process profile is not the document's.
         no_process,
     },
@@ -318,6 +327,8 @@ pub const Warning = struct {
     panel: ObjectId = .none,
     layer: []const u8 = "",
     why: []const u8 = "",
+    /// The passes it takes (few_passes).
+    passes: u32 = 0,
 };
 
 /// What is worth a second look in plan `p` of model `m`.
@@ -360,9 +371,14 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
             const thickest: ?f64 = switch (prof.params) {
                 .laser_cut => |l| l.max_thickness,
                 .waterjet => |w| w.max_thickness,
+                .blade_cut => |b| @min(b.max_thickness, b.depth_per_pass * @as(f64, @floatFromInt(b.max_passes))),
                 else => null,
             };
             if (thickest) |th| if (fab.thickness > th + 1e-9) try out.append(a, .{ .kind = .too_thick, .operation = oi, .panel = t.panel });
+            if (prof.params == .blade_cut and !(fab.thickness > thickest.? + 1e-9)) {
+                const need = prof.params.blade_cut.passes(fab.thickness);
+                if (op.passes < need) try out.append(a, .{ .kind = .few_passes, .operation = oi, .panel = t.panel, .passes = need });
+            }
             // Marked after this part was cut free by an earlier operation.
             if (!kind.cuts()) for (p.operations[0..oi]) |earlier| {
                 const ep = m.profileById(earlier.process) orelse continue;
