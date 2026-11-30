@@ -5276,18 +5276,6 @@ fn historyKeys(wd: *dvui.WidgetData) void {
 fn runAction(inv: keymap.Invocation) bool {
     switch (inv.action) {
         kact("panes.toggle-auto") => toggleAutoPanes(),
-        kact("view.pointer") => {
-            pointer_style = switch (inv.arg) {
-                1 => .ring_cross,
-                2 => .reticle,
-                else => .ring,
-            };
-            state.status = switch (pointer_style) {
-                .ring => "Pointer: a ring as wide as what a click picks. ",
-                .ring_cross => "Pointer: a ring as wide as what a click picks, a crosshair in it. ",
-                .reticle => "Pointer: a reticle ticked on the grid. ",
-            };
-        },
         kact("view.scrolling") => {
             scroll_mode = switch (inv.arg) {
                 1 => .zoom,
@@ -5498,7 +5486,6 @@ const Prefs = struct {
     boundary_mode: bool,
     canvas_theme: canvas_theme.Theme,
     scroll: ScrollMode,
-    pointer: PointerStyle,
     ribbon: RibbonSize,
     display: display.Correction,
     /// The screen profile chosen (`screen_profile.configValue`), hashed.
@@ -5523,7 +5510,7 @@ var saved_prefs: ?Prefs = null;
 fn currentPrefs() Prefs {
     var name: [40]u8 = @splat(0);
     @memcpy(name[0..layout_name.len], layout_name);
-    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .scroll = scroll_mode, .pointer = pointer_style, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
+    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
 }
 
 /// Reads the config files and applies what they set; what they leave out
@@ -5582,12 +5569,6 @@ fn loadPrefs() void {
     // How scrolling acts: the machine's, as its pointing devices are.
     if (ps.get("view.scrolling")) |v| if (v == .string) if (std.meta.stringToEnum(ScrollMode, v.string)) |m| {
         scroll_mode = m;
-    };
-    if (ps.get("view.pointer")) |v| if (v == .string) if (std.meta.stringToEnum(PointerStyle, v.string)) |m| {
-        pointer_style = m;
-    };
-    if (platform.env("GRAVEN_POINTER")) |v| if (std.meta.stringToEnum(PointerStyle, v)) |m| {
-        pointer_style = m;
     };
     {
         var dc: display.Correction = .{};
@@ -5730,7 +5711,6 @@ fn savePrefsIfChanged() void {
     ps.put("view.boundary_mode", .{ .boolean = now.boundary_mode }, .shared);
     ps.put("view.canvas_theme", .{ .string = @tagName(now.canvas_theme) }, .shared);
     ps.put("view.scrolling", .{ .string = @tagName(now.scroll) }, .local);
-    ps.put("view.pointer", .{ .string = @tagName(now.pointer) }, .shared);
     // The ribbon's key size: this machine's (its screen).
     ps.put("ribbon.size", .{ .string = @tagName(now.ribbon) }, .local);
     // The screen's correction belongs to this machine.
@@ -7055,10 +7035,6 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @intFromEnum(t), false, 40 + ti)) m.close();
         }
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 93 });
-        if (menuAction("menu.view.pointer-ring", pointer_style == .ring, "view", kact("view.pointer"), 0, false, 50)) m.close();
-        if (menuAction("menu.view.pointer-ring-cross", pointer_style == .ring_cross, "view", kact("view.pointer"), 1, false, 51)) m.close();
-        if (menuAction("menu.view.pointer-reticle", pointer_style == .reticle, "view", kact("view.pointer"), 2, false, 52)) m.close();
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
         if (menuAction("menu.view.scrolling-auto", scroll_mode == .auto, "view", kact("view.scrolling"), 0, false, 30)) m.close();
         if (menuAction("menu.view.scrolling-zoom", scroll_mode == .zoom, "view", kact("view.scrolling"), 1, false, 31)) m.close();
         if (menuAction("menu.view.scrolling-pan", scroll_mode == .pan, "view", kact("view.scrolling"), 2, false, 32)) m.close();
@@ -10044,7 +10020,7 @@ fn canvas(active: bool, view: u8) void {
         drawSketchMode(area);
         drawSnapGuides(area);
         drawPivot(area);
-        drawReticle(area);
+        drawPointer(area);
         return;
     }
     if (panel_edit != null) {
@@ -10064,7 +10040,7 @@ fn canvas(active: bool, view: u8) void {
     drawEngagement(area);
     drawSnapGuides(area);
     drawPivot(area);
-    drawReticle(area);
+    drawPointer(area);
 
     // Tracks being drawn out: the region they snap to, divided into them,
     // and their count and length.
@@ -16291,11 +16267,11 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 if (pointer_mark != null or resize_drag != null) {
                     // Set above.
                 } else if (drawing) {
-                    // The reticle stands in (`drawReticle`), redrawn as
+                    // The drawn pointer stands in (`drawPointer`), redrawn as
                     // the pointer moves.
                     dvui.cursorSet(.hidden);
-                    if (me.p.x != reticle_last_px.x or me.p.y != reticle_last_px.y) dvui.refresh(null, @src(), box.data().id);
-                    reticle_last_px = me.p;
+                    if (me.p.x != pointer_last_px.x or me.p.y != pointer_last_px.y) dvui.refresh(null, @src(), box.data().id);
+                    pointer_last_px = me.p;
                 } else if (state.moving != null) {
                     dvui.cursorSet(.arrow_all);
                 } else if (panelToMove(state.view.toMm(area, me.p)) != null) {
@@ -32190,53 +32166,44 @@ fn engageAction(inv: keymap.Invocation) bool {
     }
 }
 
-// The reticle --------------------------------------------------------------
+// The drawn pointer -------------------------------------------------------
 //
 // Drawing and dragging, the system pointer is hidden over the canvas and a
-// reticle drawn in its place (the owner, 2026-11-30): what is drawn goes
-// where a snap puts it, and the reticle's ticks show at a glance how far
-// that is from the pointer.
+// ring with a crosshair drawn in its place (the owner, 2026-11-30): what is
+// drawn goes where a snap puts it, and how far that is from the pointer
+// shows against the ring, whose edge is the pick radius.
 
-var reticle_last_px: dvui.Point.Physical = .{};
+var pointer_last_px: dvui.Point.Physical = .{};
 
 /// How far from the pointer a click picks a point (logical pixels): the
 /// sketch's hits and the canvas's engagement points, and the ring
 /// pointer's radius.
 const pick_radius: f32 = 10;
 
-/// The drawn pointer's look (View menu; the owner, 2026-11-30: options to
-/// compare): a ring the size of the pick radius, the ring with a light
-/// crosshair, or the ticked reticle.
-const PointerStyle = enum { ring, ring_cross, reticle };
-var pointer_style: PointerStyle = .ring;
-
-/// Whether the pointer over the canvas is the reticle: a drawing tool is
+/// Whether the pointer over the canvas is drawn: a drawing tool is
 /// chosen, or something is being dragged in a sketch (read from the
 /// tools and drags under way, not kept).
-fn reticleWanted() bool {
+fn drawnPointerWanted() bool {
     if (sketch_edit != null) return sk_tool != .none or sk_xf or (if (skDragMoving()) |d| d.moved.* else false);
     return state.tool != .select;
 }
 
-/// The reticle at the pointer, where it is over the canvas `area`.
-fn drawReticle(area: dvui.Rect.Physical) void {
-    if (!reticleWanted()) return;
+/// The drawn pointer (`pickRing`) at the pointer, where it is over the canvas `area`.
+fn drawPointer(area: dvui.Rect.Physical) void {
+    if (!drawnPointerWanted()) return;
     const q = dvui.currentWindow().mouse_pt;
     if (!area.contains(q)) return;
     dvui.cursorSet(.hidden);
-    switch (pointer_style) {
-        .ring => pickRing(q, false),
-        .ring_cross => pickRing(q, true),
-        .reticle => reticle(q),
-    }
+    pickRing(q);
 }
 
 /// The ring pointer centred on `q` (device pixels): a ghost ring whose
 /// outer edge is the pick radius, so what it takes in is what a click
 /// picks (and what is highlighted under it); a point or an edge is
-/// centred in it by eye. With `cross`, a light crosshair inside, short
-/// of the centre. Ink on a paper halo, the inside faintly tinted.
-fn pickRing(q: dvui.Point.Physical, cross: bool) void {
+/// centred in it by eye. A light crosshair inside, short of the centre.
+/// Ink on a paper halo, the inside faintly tinted. (The owner,
+/// 2026-11-30, chose it over a plain ring and a ticked reticle.)
+fn pickRing(q: dvui.Point.Physical) void {
     const ns = dvui.windowNaturalScale();
     const r = pick_radius * ns;
     var pts: [48]dvui.Point.Physical = undefined;
@@ -32247,68 +32214,11 @@ fn pickRing(q: dvui.Point.Physical, cross: bool) void {
     dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colors.select.opacity(0.06) } });
     dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 3 * ns, .color = .{ .color = colors.paper.opacity(0.85) }, .closed = true });
     dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = ns, .color = .{ .color = colors.ink.opacity(0.8) }, .closed = true });
-    if (cross) {
-        const lo = 2.5 * ns;
-        const hi = r - 2 * ns;
-        const c = colors.ink.opacity(0.4);
-        const dirs = [_][2]f32{ .{ 1, 0 }, .{ -1, 0 }, .{ 0, 1 }, .{ 0, -1 } };
-        for (dirs) |d| dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x + d[0] * lo, .y = q.y + d[1] * lo }, .{ .x = q.x + d[0] * hi, .y = q.y + d[1] * hi } } }, .{ .thickness = ns, .color = .{ .color = c } });
-    } else {
-        // Its centre, a dot.
-        skDot(q, 1 * ns, colors.ink.opacity(0.7));
-    }
-}
-
-/// A reticle centred on `q` (device pixels): four arms with a gap in the
-/// middle, ticked along their length. Long ticks fall on the snap grid's
-/// steps (every one, or every 2nd, 5th, 10th … where they would crowd),
-/// short ones on fifths of a step where those are far enough apart, so
-/// the distance from the pointer to the snapped place reads off them;
-/// without a grid, a tick every 5 logical pixels, every 5th long. Ink on
-/// a paper halo, to show on anything.
-fn reticle(q: dvui.Point.Physical) void {
-    const ns = dvui.windowNaturalScale();
-    var step: f32 = 5 * ns;
-    var fifths = false;
-    if (snapStep()) |g| {
-        const base: f32 = @floatCast(g * state.view.ppm);
-        if (base > 0) {
-            step = base;
-            const mult = [_]f32{ 2, 5, 10, 20, 50, 100 };
-            var i: usize = 0;
-            while (step < 5 * ns and i < mult.len) : (i += 1) step = base * mult[i];
-            if (step / 5 >= 4 * ns) {
-                step /= 5;
-                fifths = true;
-            }
-        }
-    }
-    const gap = 3 * ns;
-    const arm = std.math.clamp(4 * (if (fifths) step * 5 else step), 24 * ns, 44 * ns);
-    const max_ticks = 16;
-    const nticks: usize = @min(@as(usize, @intFromFloat(@floor(arm / step))), max_ticks);
-    const Seg = [2]dvui.Point.Physical;
-    var segs: [4 + 4 * max_ticks]Seg = undefined;
-    var n: usize = 0;
+    const lo = 2.5 * ns;
+    const hi = r - 2 * ns;
+    const c = colors.ink.opacity(0.4);
     const dirs = [_][2]f32{ .{ 1, 0 }, .{ -1, 0 }, .{ 0, 1 }, .{ 0, -1 } };
-    for (dirs) |d| {
-        segs[n] = .{ .{ .x = q.x + d[0] * gap, .y = q.y + d[1] * gap }, .{ .x = q.x + d[0] * arm, .y = q.y + d[1] * arm } };
-        n += 1;
-        for (1..nticks + 1) |k| {
-            const at = step * @as(f32, @floatFromInt(k));
-            const long = k % 5 == 0;
-            const half: f32 = @as(f32, if (long) 4.5 else if (fifths) 1.5 else 2.5) * ns;
-            const c: dvui.Point.Physical = .{ .x = q.x + d[0] * at, .y = q.y + d[1] * at };
-            segs[n] = .{ .{ .x = c.x - d[1] * half, .y = c.y - d[0] * half }, .{ .x = c.x + d[1] * half, .y = c.y + d[0] * half } };
-            n += 1;
-        }
-    }
-    for ([_]bool{ true, false }) |halo| for (segs[0..n]) |sg| {
-        dvui.Path.stroke(.{ .points = &sg }, .{
-            .thickness = if (halo) 3 * ns else ns,
-            .color = .{ .color = if (halo) colors.paper.opacity(0.85) else colors.ink },
-        });
-    };
+    for (dirs) |d| dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x + d[0] * lo, .y = q.y + d[1] * lo }, .{ .x = q.x + d[0] * hi, .y = q.y + d[1] * hi } } }, .{ .thickness = ns, .color = .{ .color = c } });
 }
 
 /// The hand or lock at the pointer, over the selection.
@@ -37399,7 +37309,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 const dy = me.p.y - sk_lock_px.y;
                 if (dx * dx + dy * dy > 60 * 60 * dvui.windowNaturalScale() * dvui.windowNaturalScale()) sk_lock = null;
             }
-            dvui.cursorSet(if (reticleWanted()) .hidden else .arrow);
+            dvui.cursorSet(if (drawnPointerWanted()) .hidden else .arrow);
             if (moved) dvui.refresh(null, @src(), box.data().id);
         },
         .press => if (area.contains(me.p)) {
@@ -38234,23 +38144,23 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         const q = skPx(area, it, t.at);
         const locked = sk_lock != null;
         // Locked, it stands in for the pointer: it scintillates (drawn
-        // beside the reticle, which is the pointer then).
+        // beside the drawn pointer).
         if (locked) {
-            if (reticleWanted() or !sparkCursor(q, true)) scintillate(q, 8 * px);
+            if (drawnPointerWanted() or !sparkCursor(q, true)) scintillate(q, 8 * px);
         } else {
             // Within the pick radius: what a click picks, highlighted (a
             // curve along its length, a point ringed).
             // The ring pointer marks the reach itself: a curve is not
             // ringed as well, a point gets a dot.
-            const ring = reticleWanted() and pointer_style != .reticle;
+            const ring = drawnPointerWanted();
             if (t.pick == .curve and t.pick.curve < s.geometry.items.len) skDrawGeometry(area, it, s.geometry.items[t.pick.curve], colors.select.opacity(0.55), 4 * px, false);
             if (!ring) skRing(q, 4 * px, colors.select, 1.5 * px) else if (t.pick != .curve) skDot(q, 3.5 * px, colors.select);
         }
     }
     // What is being drawn or dragged is drawn where a click (or letting
     // go) puts it: snapped when snapping is on, else at the pointer (the
-    // owner, 2026-11-30). The pointer is the reticle (`drawReticle`), its
-    // ticks showing how far that is; the snapped place gets a ring.
+    // owner, 2026-11-30). The pointer is a ring (`drawPointer`), showing
+    // how far that is against the pick radius; the snapped place gets a ring.
     const to: ?geom.Point = if (skDragMoving() != null) skDragTo() else if (sk_tool != .none) skClickPoint() else null;
     if (sk_tool != .none and sk_nclicks > 0) if (to) |p| {
         skToolPreview(area, it, p, px);
