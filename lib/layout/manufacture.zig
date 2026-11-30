@@ -377,7 +377,11 @@ pub fn warnings(a: Allocator, m: *const model.Model, p: Plan) Allocator.Error![]
             if (thickest) |th| if (fab.thickness > th + 1e-9) try out.append(a, .{ .kind = .too_thick, .operation = oi, .panel = t.panel });
             if (prof.params == .blade_cut and !(fab.thickness > thickest.? + 1e-9)) {
                 const need = prof.params.blade_cut.passes(fab.thickness);
-                if (op.passes < need) try out.append(a, .{ .kind = .few_passes, .operation = oi, .panel = t.panel, .passes = need });
+                // Once for the operation and part, whatever layers it takes.
+                const said = for (out.items) |w| {
+                    if (w.kind == .few_passes and w.operation == oi and w.panel == t.panel) break true;
+                } else false;
+                if (op.passes < need and !said) try out.append(a, .{ .kind = .few_passes, .operation = oi, .panel = t.panel, .passes = need });
             }
             // Marked after this part was cut free by an earlier operation.
             if (!kind.cuts()) for (p.operations[0..oi]) |earlier| {

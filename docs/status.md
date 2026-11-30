@@ -1187,7 +1187,9 @@ The owner's example: hexagonal land tiles for a board game, cut from greyboard (
 
 Design in the blueprint ("Blade cutting: a digital craft cutter as a process"). Built: process `blade_cut` (`process.zig`, class subtractive, cuts) with `BladeCut` settings (blade: drag, steered, rotary, tangential; corners: swing, overcut, lift; tip offset, corner angle, overcut, depth a pass, most passes, thickest sheet, mat, print area, registration); three built-ins (Generic drag-knife, steered-knife and rotary-blade cutters); limits from the material's thickness (`Profile.limitsAt`, used by the checks): web max(1, 2t) / max(0.5, t), slot max(0.5, t) / 0.25, cap max(5, 4t) / max(3, 2t), the mat as the build. Materials fit (paper and polymer sheet good, thin wood poor, metal, glass, stone no). Plan warnings: too thick (past thickest sheet or most passes × depth), and `few_passes` (the part takes more passes than the operation has). Properties for the profile. `GRAVEN_SAMPLE=hex-tiles GRAVEN_CUTTER=drag|steered|rotary` cuts on a blade cutter; `GRAVEN_CONTEXT=process|plan` shows its Properties.
 
-To do: stage 2, contour checks (corner angle, radius, hole, piece) for every cutter, in the problems pane with fixes (Set passes, Use the long mat); stage 3, the toolpath stage (cut order, swing, overcut, lift, loop overcut, tab ends) drawn in the manufacturing view; stage 4, print then cut (print area and registration checks; marks from the cutter's profile via `produce.marksFor`); stage 5, plotter output (HPGL).
+Stage 2 built (2026-11-30): contour checks on every cutter's paths (`check.cutContours`): sharp points (a vertex's wedge, degrees), tight curves (runs of vertices turning < 45° one way, the tightest circle through three), small holes (inscribed diameter as 4A/P) and small pieces (area a closed cut frees). Bands in `process.Limits` (`corner`, `radius`, `hole`, `piece`): blade cutter per blade and thickness as designed; laser hole max(4 kerf, t) / max(2 kerf, t/2) and piece 4 mm² (marginal); waterjet hole max(3 kerf, t) / 1.5 kerf, piece 25 mm². Shown with the plan's findings (boxes), counted per check under each operation (with the least value), and as read-only limits in the profile's Properties. Too few passes is a problem (log, right-click: Set the operation's passes, Choose the plan). `GRAVEN_SAMPLE=eurorack GRAVEN_CUTTER=steered GRAVEN_PLAN_CHECK=1`: the Eurorack panel cut from 1.5 mm card, its plan opened from above and checked.
+
+To do: the Use the long mat fix (the size check is a finding, not a problem yet); stage 3, the toolpath stage (cut order, swing, overcut, lift, loop overcut, tab ends) drawn in the manufacturing view; stage 4, print then cut (print area and registration checks; marks from the cutter's profile via `produce.marksFor`); stage 5, plotter output (HPGL).
 
 ## Path lengths and divided paths (2026-11-30, built)
 
@@ -1208,3 +1210,20 @@ The owner: a tool to constrain a path's length, obeying the other constraints, t
 - **Sketch:** wires gain `offset` (mm). Closed path: count marks from offset (mod length). Open: marks at offset + k·part within the path. Tests: offsets ±, a held length over segment + arc + Bézier, part length on a held count, a held circle, a conflicting radius flagged.
 - **Editor:** a divided path's Properties: Offset, Held, Hold length, Hold part length; a plain path selection: Hold length (a count-0 wire made for it). D on a chosen divided path holds its length. The value is typed on the canvas as for other dimensions ("L 120.00", "part 5.00"); conflicting holds and the path are drawn red.
 - **Not yet:** a held length outside the sketch editor; a fixed spacing with a remainder.
+
+
+## Horizontal and vertical on objects and their parts (2026-11-30)
+
+The owner: H and V on polygons or their sides did nothing. Three causes, fixed in the shared code:
+
+- **Refused as sealed.** A constraint naming only one object's parts was homed in that object and refused as its contract ("Part of an object"). Constraints measured against the sketch's axes (horizontal, vertical, fixed, distance along x or y, a direction from the x axis, equal x/y spans: `geometry.axisBound`) now always home at the sketch (`Groups.userHome`), so they are the user's: a polygon's side made horizontal turns the polygon, and the same holds for array spokes, polar grid and dial bind points, tessellation nodes, round-rects and plain geometry. A builder's own H/V (a rectangular array's) still moves into its object when the object is made (`Groups.make`/`adopt` use `home`).
+- **Group transforms ignored.** Horizontal/vertical on a segment read its ends' raw unknowns, so under a turned group it held the line level in the group's own frame. It now maps them as every other constraint does (`Local.p`).
+- **Click missed the side.** A click at a polygon side's middle picked the invisible crossing of the side with the polygon's own inscribed circle, so nothing showed as chosen and H did not fit. Crossings between two curves of one object are not offered while the editor is outside it (`skCrossingSealed`).
+
+Tests: `zig build test -Dtest-filter=horizontal`.
+
+Seen and not changed:
+- The least-change solve may shrink a polygon a little as it turns it (its size is free); holding the size while untouched, as library objects do on drags, would keep it.
+- A side at right angles to the wanted direction (H on an upright side) can stall: the residual has no first-order change there.
+- Round-rects and rectangles are held level by an outside "parallel to the x axis", not by H; H on one is redundant until that is removed. Rectangular arrays are held square by their own H/V, in their own frame.
+- Canvas guide lines' H/V (`holdGuide`, the K menu) are a separate implementation from the sketch's `lib/constraint` ones.

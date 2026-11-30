@@ -259,6 +259,14 @@ pub const Limits = struct {
     /// The most colours one part may have; the build volume.
     colours: u32,
     build: [3]f64,
+    /// A cutter's limits on its cut paths (null where it does not cut, or
+    /// the measure does not limit it): the angle of a sharp point,
+    /// degrees; the tightest curve, mm (radius); the smallest closed cut,
+    /// mm (inscribed diameter); a free piece's area, mm².
+    corner: ?Band = null,
+    radius: ?Band = null,
+    hole: ?Band = null,
+    piece: ?Band = null,
 };
 
 pub const Profile = struct {
@@ -368,8 +376,22 @@ pub fn derivedAt(params: Params, thickness: ?f64) Limits {
             .colours = f.slots,
             .build = f.build,
         },
-        .laser_cut => |l| cutting(l.kerf, l.bed, l.max_thickness),
-        .waterjet => |w| cutting(w.kerf, w.bed, w.max_thickness),
+        .laser_cut => |l| blk: {
+            // A hole narrower than the sheet is thick chars and tapers;
+            // pieces smaller than 4 mm² fall through the bed.
+            const t = thickness orelse 0;
+            var c = cutting(l.kerf, l.bed, l.max_thickness);
+            c.hole = .{ .pass = @max(4 * l.kerf, t), .fail = @max(2 * l.kerf, t / 2) };
+            c.piece = .{ .pass = 4, .fail = 0 };
+            break :blk c;
+        },
+        .waterjet => |w| blk: {
+            const t = thickness orelse 0;
+            var c = cutting(w.kerf, w.bed, w.max_thickness);
+            c.hole = .{ .pass = @max(3 * w.kerf, t), .fail = 1.5 * w.kerf };
+            c.piece = .{ .pass = 25, .fail = 0 };
+            break :blk c;
+        },
         .laser_engrave => |l| .{
             .stroke = .{ .pass = 2 * l.spot, .fail = l.spot },
             .gap = .{ .pass = 2 * l.spot, .fail = l.spot },
@@ -400,6 +422,18 @@ pub fn derivedAt(params: Params, thickness: ?f64) Limits {
                 .min_layers = 0,
                 .colours = 1,
                 .build = .{ b.mat[0], b.mat[1], b.max_thickness },
+                // A drag knife tears a point sharper than 30°; a blade
+                // turned by the machine, 20°.
+                .corner = if (b.blade == .drag) .{ .pass = 30, .fail = 15 } else .{ .pass = 20, .fail = 10 },
+                .radius = switch (b.blade) {
+                    .drag => .{ .pass = 4 * b.tip_offset, .fail = 2 * b.tip_offset },
+                    .steered, .tangential => .{ .pass = @max(1.0, 2 * t), .fail = t },
+                    .rotary => .{ .pass = 5, .fail = 2.5 },
+                },
+                .hole = .{ .pass = @max(3.0, 3 * t), .fail = @max(1.5, 1.5 * t) },
+                // Tiny pieces lift off the mat or are lost when weeding:
+                // marginal, never failing.
+                .piece = .{ .pass = 25, .fail = 0 },
             };
         },
     };
@@ -478,6 +512,12 @@ test "a blade cutter: no kerf, bands from the material's thickness, passes to cu
     try testing.expectEqual(@as(u32, 8), steered.params.blade_cut.passes(1.5));
     try testing.expectEqual(@as(u32, 1), drag.params.blade_cut.passes(0.3));
     try testing.expectEqual(305.0, drag.limits().build[0]);
+    // A drag knife's 0.25 mm offset: curves pass at 1 mm, fail below 0.5.
+    try testing.expectEqual(1.0, drag.limits().radius.?.pass);
+    try testing.expectEqual(0.5, drag.limits().radius.?.fail);
+    try testing.expectEqual(3.0, steered.limitsAt(2).hole.?.fail);
+    try testing.expectEqual(20.0, steered.limits().corner.?.pass);
+    try testing.expect(builtin("Generic FDM, 0.4 mm nozzle").?.limits().hole == null);
     var bad = drag;
     bad.params.blade_cut.max_passes = 0;
     try testing.expect(!bad.valid());

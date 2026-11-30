@@ -879,6 +879,27 @@ pub fn pointRefs(c: *Constraint, buf: *[8]*PointRef) []*PointRef {
     return buf[0..n];
 }
 
+/// Whether constraint `c` is measured against the sketch's own axes:
+/// level, upright, held at a place, a distance along x or y, a direction
+/// from the x axis. Such a constraint relates what it names to the frame
+/// outside every group (the owner, 2026-11-30: a polygon's side made
+/// horizontal turns the polygon), so it is never an object's own and is
+/// evaluated in the sketch's frame (`Groups.userHome`).
+pub fn axisBound(c: Constraint) bool {
+    return switch (c.kind) {
+        .horizontal, .vertical, .fixed, .distance_x, .distance_y, .direction => true,
+        .equal_distance => |e| spanAxis(e.a) or spanAxis(e.b),
+        else => false,
+    };
+}
+
+fn spanAxis(sp: Span) bool {
+    return switch (sp) {
+        .x, .y => true,
+        else => false,
+    };
+}
+
 /// Whether constraint `c` refers to geometry `g`.
 pub fn refersTo(c: Constraint, g: GeomId) bool {
     const lin = struct {
@@ -1273,7 +1294,13 @@ pub const Local = struct {
                 return if (vertical) b.x.sub(a.x) else b.y.sub(a.y);
             },
             .geom => |g| return switch ((try l.geo(g)).kind) {
-                .segment => |sg| if (vertical) l.get(sg.b.x).sub(l.get(sg.a.x)) else l.get(sg.b.y).sub(l.get(sg.a.y)),
+                // Its ends as mapped into the constraint's frame (a group's
+                // transform), as any point is.
+                .segment => |sg| blk: {
+                    const a = l.p(sg.a);
+                    const b = l.p(sg.b);
+                    break :blk if (vertical) b.x.sub(a.x) else b.y.sub(a.y);
+                },
                 // A horizontal line's normal is vertical: cos theta = 0.
                 .line => |ln| if (vertical) l.get(ln.theta).sin() else l.get(ln.theta).cos(),
                 .ray => |r| if (vertical) l.get(r.angle).cos() else l.get(r.angle).sin(),
