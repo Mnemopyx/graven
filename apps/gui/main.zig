@@ -10020,6 +10020,7 @@ fn canvas(active: bool, view: u8) void {
         drawSketchMode(area);
         drawSnapGuides(area);
         drawPivot(area);
+        drawReticle(area);
         return;
     }
     if (panel_edit != null) {
@@ -10039,6 +10040,7 @@ fn canvas(active: bool, view: u8) void {
     drawEngagement(area);
     drawSnapGuides(area);
     drawPivot(area);
+    drawReticle(area);
 
     // Tracks being drawn out: the region they snap to, divided into them,
     // and their count and length.
@@ -16265,7 +16267,11 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 if (pointer_mark != null or resize_drag != null) {
                     // Set above.
                 } else if (drawing) {
-                    dvui.cursorSet(.crosshair);
+                    // The reticle stands in (`drawReticle`), redrawn as
+                    // the pointer moves.
+                    dvui.cursorSet(.hidden);
+                    if (me.p.x != reticle_last_px.x or me.p.y != reticle_last_px.y) dvui.refresh(null, @src(), box.data().id);
+                    reticle_last_px = me.p;
                 } else if (state.moving != null) {
                     dvui.cursorSet(.arrow_all);
                 } else if (panelToMove(state.view.toMm(area, me.p)) != null) {
@@ -32160,6 +32166,84 @@ fn engageAction(inv: keymap.Invocation) bool {
     }
 }
 
+// The reticle --------------------------------------------------------------
+//
+// Drawing and dragging, the system pointer is hidden over the canvas and a
+// reticle drawn in its place (the owner, 2026-11-30): what is drawn goes
+// where a snap puts it, and the reticle's ticks show at a glance how far
+// that is from the pointer.
+
+var reticle_last_px: dvui.Point.Physical = .{};
+
+/// Whether the pointer over the canvas is the reticle: a drawing tool is
+/// chosen, or something is being dragged in a sketch (read from the
+/// tools and drags under way, not kept).
+fn reticleWanted() bool {
+    if (sketch_edit != null) return sk_tool != .none or sk_xf or (if (skDragMoving()) |d| d.moved.* else false);
+    return state.tool != .select;
+}
+
+/// The reticle at the pointer, where it is over the canvas `area`.
+fn drawReticle(area: dvui.Rect.Physical) void {
+    if (!reticleWanted()) return;
+    const q = dvui.currentWindow().mouse_pt;
+    if (!area.contains(q)) return;
+    dvui.cursorSet(.hidden);
+    reticle(q);
+}
+
+/// A reticle centred on `q` (device pixels): four arms with a gap in the
+/// middle, ticked along their length. Long ticks fall on the snap grid's
+/// steps (every one, or every 2nd, 5th, 10th … where they would crowd),
+/// short ones on fifths of a step where those are far enough apart, so
+/// the distance from the pointer to the snapped place reads off them;
+/// without a grid, a tick every 5 logical pixels, every 5th long. Ink on
+/// a paper halo, to show on anything.
+fn reticle(q: dvui.Point.Physical) void {
+    const ns = dvui.windowNaturalScale();
+    var step: f32 = 5 * ns;
+    var fifths = false;
+    if (snapStep()) |g| {
+        const base: f32 = @floatCast(g * state.view.ppm);
+        if (base > 0) {
+            step = base;
+            const mult = [_]f32{ 2, 5, 10, 20, 50, 100 };
+            var i: usize = 0;
+            while (step < 5 * ns and i < mult.len) : (i += 1) step = base * mult[i];
+            if (step / 5 >= 4 * ns) {
+                step /= 5;
+                fifths = true;
+            }
+        }
+    }
+    const gap = 3 * ns;
+    const arm = std.math.clamp(4 * (if (fifths) step * 5 else step), 24 * ns, 44 * ns);
+    const max_ticks = 16;
+    const nticks: usize = @min(@as(usize, @intFromFloat(@floor(arm / step))), max_ticks);
+    const Seg = [2]dvui.Point.Physical;
+    var segs: [4 + 4 * max_ticks]Seg = undefined;
+    var n: usize = 0;
+    const dirs = [_][2]f32{ .{ 1, 0 }, .{ -1, 0 }, .{ 0, 1 }, .{ 0, -1 } };
+    for (dirs) |d| {
+        segs[n] = .{ .{ .x = q.x + d[0] * gap, .y = q.y + d[1] * gap }, .{ .x = q.x + d[0] * arm, .y = q.y + d[1] * arm } };
+        n += 1;
+        for (1..nticks + 1) |k| {
+            const at = step * @as(f32, @floatFromInt(k));
+            const long = k % 5 == 0;
+            const half: f32 = @as(f32, if (long) 4.5 else if (fifths) 1.5 else 2.5) * ns;
+            const c: dvui.Point.Physical = .{ .x = q.x + d[0] * at, .y = q.y + d[1] * at };
+            segs[n] = .{ .{ .x = c.x - d[1] * half, .y = c.y - d[0] * half }, .{ .x = c.x + d[1] * half, .y = c.y + d[0] * half } };
+            n += 1;
+        }
+    }
+    for ([_]bool{ true, false }) |halo| for (segs[0..n]) |sg| {
+        dvui.Path.stroke(.{ .points = &sg }, .{
+            .thickness = if (halo) 3 * ns else ns,
+            .color = .{ .color = if (halo) colors.paper.opacity(0.85) else colors.ink },
+        });
+    };
+}
+
 /// The hand or lock at the pointer, over the selection.
 fn drawPointerMark() void {
     const pm = pointer_mark orelse return;
@@ -34334,6 +34418,14 @@ fn skDragEdit(s: *const skl.Sketch, at: geom.Point) ?layout.model.SketchEdit {
     }
     if (sk_pull) |d| return .{ .bezier_pull = .{ .g = d.g, .t = d.t, .to = .{ .x = d.at.x + at.x - d.start.x, .y = d.at.y + at.y - d.start.y } } };
     return null;
+}
+
+/// Where the drag under way is taken: the locked point, else the pointer
+/// snapped (the pointer itself when snapping is off or Alt is held).
+fn skDragTo() ?geom.Point {
+    if (skDragMoving() == null) return null;
+    if (sk_lock) |l| return l.at;
+    return skSnap(sk_pointer orelse return null);
 }
 
 /// Sketch `s` with the drag under way made in a copy of it, the pointer at
@@ -37240,7 +37332,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 const dy = me.p.y - sk_lock_px.y;
                 if (dx * dx + dy * dy > 60 * 60 * dvui.windowNaturalScale() * dvui.windowNaturalScale()) sk_lock = null;
             }
-            dvui.cursorSet(if (sk_tool != .none or sk_xf) .crosshair else .arrow);
+            dvui.cursorSet(if (reticleWanted()) .hidden else .arrow);
             if (moved) dvui.refresh(null, @src(), box.data().id);
         },
         .press => if (area.contains(me.p)) {
@@ -37326,7 +37418,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 refreshProblems();
             } else if (skDragMoving()) |d| {
                 if (d.moved.*) {
-                    if (skDragEdit(it.sketch, skSnap(q))) |ed| _ = skEdit(ed);
+                    if (skDragEdit(it.sketch, skDragTo() orelse skSnap(q))) |ed| _ = skEdit(ed);
                 } else skClickSelect(d.pick, false);
                 sk_drag = null;
                 sk_seg_drag = null;
@@ -37927,10 +38019,10 @@ fn skConstraintTag(c: skl.Constraint) layout.tags.Tag {
 /// The sketch being edited, over the dimmed canvas.
 fn drawSketchMode(area: dvui.Rect.Physical) void {
     const it_doc = skItem() orelse return;
-    // A drag under way is drawn from a sandbox, made with the pointer
-    // where it is; the document changes when it is let go.
+    // A drag under way is drawn from a sandbox, made where letting go
+    // would put it; the document changes when it is let go.
     var it = it_doc;
-    if (if (sk_lock) |l| l.at else sk_pointer) |raw| if (skDragSandbox(it_doc.sketch, raw)) |sb| {
+    if (skDragTo()) |to| if (skDragSandbox(it_doc.sketch, to)) |sb| {
         it.sketch = sb;
     };
     const s = it.sketch;
@@ -38074,31 +38166,23 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     if (skTarget()) |t| {
         const q = skPx(area, it, t.at);
         const locked = sk_lock != null;
-        // Locked, it stands in for the pointer: it scintillates.
+        // Locked, it stands in for the pointer: it scintillates (drawn
+        // beside the reticle, which is the pointer then).
         if (locked) {
-            if (!sparkCursor(q, true)) scintillate(q, 8 * px);
+            if (reticleWanted() or !sparkCursor(q, true)) scintillate(q, 8 * px);
         } else skRing(q, 6 * px, colors.select, 1.5 * px);
     }
-    // What is being drawn or dragged follows the pointer itself; where a
-    // click (or letting go) would put it, snapped, is drawn beside it
-    // dashed in the snap's colour, a ring where the pointer lands (the
-    // owner, 2026-11-29: a near miss one grid line over shows).
-    const pointer: ?geom.Point = if (sk_lock) |l| l.at else sk_pointer;
-    if (sk_tool != .none and sk_nclicks > 0) if (pointer) |raw| if (skClickPoint()) |p| {
-        skToolPreview(area, it, raw, px, false);
-        if (skDist(raw, p) * state.view.ppm > 0.5) skToolPreview(area, it, p, px, true);
+    // What is being drawn or dragged is drawn where a click (or letting
+    // go) puts it: snapped when snapping is on, else at the pointer (the
+    // owner, 2026-11-30). The pointer is the reticle (`drawReticle`), its
+    // ticks showing how far that is; the snapped place gets a ring.
+    const to: ?geom.Point = if (skDragMoving() != null) skDragTo() else if (sk_tool != .none) skClickPoint() else null;
+    if (sk_tool != .none and sk_nclicks > 0) if (to) |p| {
+        skToolPreview(area, it, p, px);
         for (sk_clicks[0..sk_nclicks]) |c| skDot(skPx(area, it, c), 3 * px, colors.select);
     };
-    if (pointer) |raw| {
-        if (skDragMoving() != null) {
-            const to = skSnap(raw);
-            if (skDist(raw, to) * state.view.ppm > 0.5) {
-                if (skDragSandbox(it_doc.sketch, to)) |sb| skDrawChanged(area, it, s, sb);
-                skSnapGhost(skPx(area, it, raw), skPx(area, it, to), px);
-            }
-        } else if (sk_tool != .none) if (skClickPoint()) |to| if (skDist(raw, to) * state.view.ppm > 0.5)
-            skSnapGhost(skPx(area, it, raw), skPx(area, it, to), px);
-    }
+    if (to) |p| if (sk_pointer) |raw| if (sk_lock == null and skDist(raw, p) * state.view.ppm > 0.5)
+        skRing(skPx(area, it, p), 4 * px, colors.snap, 1.5 * px);
     if (sk_box) |b| {
         const r = state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
         r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.1) } });
@@ -38128,12 +38212,11 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
 /// itself (`skToolMake`) in a copy of the sketch and drawn, the copy then
 /// dropped (the owner, 2026-11-29: one path for what tools make and what
 /// they show, not a drawing per tool). A guide from the last click to
-/// the pointer. `ghost`: dashed in the snap's colour (where a click puts
-/// it, snapped).
-fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32, ghost: bool) void {
+/// where a click puts the next.
+fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) void {
     const ar = dvui.currentWindow().arena();
     const last = sk_clicks[sk_nclicks - 1];
-    if (!ghost) dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = px, .color = .{ .color = colors.select.opacity(0.5) } });
+    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = px, .color = .{ .color = colors.select.opacity(0.5) } });
     // Tessellating finds the area round each click: not done each frame.
     if (sk_tool == .tessellate) return;
     var sb = it.sketch.clone(ar) catch return;
@@ -38144,11 +38227,11 @@ fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32, 
     for (sb.geometry.items[@min(n0, sb.geometry.items.len)..]) |g| {
         if (g.removed) continue;
         switch (g.kind) {
-            .point => |q| if (!ghost) skDot(skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, colors.select),
+            .point => |q| skDot(skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, colors.select),
             else => sb.appendSegments(ar, g, &segs) catch {},
         }
     }
-    for (segs.items) |sg| skPreviewAs(ghost, area, it, &.{sg});
+    for (segs.items) |sg| skPreview(area, it, &.{sg});
 }
 
 /// The clicks a tool's preview is made from: those made, the pointer `p`
@@ -38196,45 +38279,14 @@ fn skStageClicks(p: geom.Point) [4]geom.Point {
     return c;
 }
 
-/// Where a snap puts what is drawn or dragged: the snap's colour (not the
-/// selection's blue it is drawn in at the pointer).
-fn skGhostColour() dvui.Color {
-    return colors.snap.opacity(0.85);
-}
-
-/// The geometry of sandbox `to` that is not where it is in `from` (the
-/// same sketch, made differently), dashed in the snap's colour.
-fn skDrawChanged(area: dvui.Rect.Physical, it: SkPlace, from: *const skl.Sketch, to: *const skl.Sketch) void {
-    const ar = dvui.currentWindow().arena();
-    var segs: std.ArrayList(geom.Segment) = .empty;
-    var ba: [10]skl.VarId = undefined;
-    for (to.geometry.items, 0..) |g, gi| {
-        if (g.removed or gi < 3) continue;
-        const moved = gi >= from.geometry.items.len or for (to.varsOf(g, &ba)) |v| {
-            if (v >= from.vars.items.len or @abs(from.vars.items[v] - to.vars.items[v]) > 1e-9) break true;
-        } else false;
-        if (!moved or g.kind == .point) continue;
-        to.appendSegments(ar, g, &segs) catch {};
-    }
-    for (segs.items) |sg| skPreviewAs(true, area, it, &.{sg});
-}
-
-/// Where the pointer at `raw` snaps to: a ring there in the snap's
-/// colour, a dashed line to it from the pointer.
-fn skSnapGhost(raw: dvui.Point.Physical, to: dvui.Point.Physical, px: f32) void {
-    skDashed(&.{ raw, to }, colors.snap.opacity(0.7), px);
-    skRing(to, 4 * px, colors.snap, 1.5 * px);
-}
-
-/// `ghost`: faint and dashed.
-fn skPreviewAs(ghost: bool, area: dvui.Rect.Physical, it: SkPlace, segs: []const geom.Segment) void {
+/// Geometry being drawn or dragged, in the selection's colour.
+fn skPreview(area: dvui.Rect.Physical, it: SkPlace, segs: []const geom.Segment) void {
     const a = dvui.currentWindow().arena();
     var pts: std.ArrayList(geom.Point) = .empty;
     pts.append(a, segs[0].start()) catch return;
     for (segs) |seg| flatten(a, &pts, seg, 0.5 / state.view.ppm) catch return;
     const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
     for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
-    if (ghost) return skDashed(phys, skGhostColour(), dvui.windowNaturalScale());
     dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 1.5 * dvui.windowNaturalScale(), .color = .{ .color = colors.select } });
 }
 
