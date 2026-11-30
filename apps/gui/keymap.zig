@@ -159,6 +159,10 @@ pub const action_defs = [_]A{
     .{ .name = "view.zoom-hold", .param = .int },
     // How scrolling acts on the canvas: arg 0 automatic, 1 zooms, 2 pans.
     .{ .name = "view.scrolling", .param = .int },
+    // The pointer drawn over the canvas while drawing or dragging: arg 0
+    // a ring the size of the pick radius, 1 the ring with a crosshair in
+    // it, 2 the ticked reticle.
+    .{ .name = "view.pointer", .param = .int },
     // What is being edited, legible, with as much around it as shows so.
     .{ .name = "view.frame-edit" },
     // The context brought into view: nothing if it is already inside the
