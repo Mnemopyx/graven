@@ -52,11 +52,16 @@ pub const Kind = enum {
     /// printer), before its parts are cut from it: images printed past
     /// the cut by their bleed, registered to the cutter by marks.
     print,
+    /// A digital craft cutter's blade cutting sheet on a mat (a drag knife,
+    /// a steered knife or a rotary wheel): paper, card, vinyl, thin board.
+    /// The blade parts the material rather than taking it out, so it has
+    /// no kerf to speak of; what limits it is how the blade is turned.
+    blade_cut,
 
     pub fn class(k: Kind) Class {
         return switch (k) {
             .fdm => .additive,
-            .laser_cut, .laser_engrave, .waterjet => .subtractive,
+            .laser_cut, .laser_engrave, .waterjet, .blade_cut => .subtractive,
             .print => .finishing,
         };
     }
@@ -68,12 +73,13 @@ pub const Kind = enum {
             .laser_engrave => "Laser engraving and marking",
             .waterjet => "Waterjet cutting",
             .print => "Printing (flatbed UV or inkjet)",
+            .blade_cut => "Blade cutting (digital craft cutter)",
         };
     }
 
     /// Whether it cuts parts free (through the stock).
     pub fn cuts(k: Kind) bool {
-        return k == .laser_cut or k == .waterjet;
+        return k == .laser_cut or k == .waterjet or k == .blade_cut;
     }
 };
 
@@ -131,12 +137,91 @@ pub const Print = struct {
     bed: [2]f64 = .{ 600, 900 },
 };
 
+/// How a blade cutter's blade is turned (design 2026-11-30, "Blade
+/// cutting" in the blueprint).
+pub const Blade = enum {
+    /// A swivel knife trailing its axis by a tip offset: the material
+    /// turns it.
+    drag,
+    /// A knife the machine turns while it is in the material: thick card
+    /// and chipboard, in several passes.
+    steered,
+    /// A rolling wheel, steered: fabric and felt.
+    rotary,
+    /// An industrial knife that lifts, turns to the new heading and
+    /// plunges.
+    tangential,
+
+    pub fn label(b: Blade) []const u8 {
+        return switch (b) {
+            .drag => "Drag knife",
+            .steered => "Steered knife",
+            .rotary => "Rotary wheel",
+            .tangential => "Tangential knife",
+        };
+    }
+};
+
+/// What a blade does where a path turns more than the corner angle.
+pub const Corner = enum {
+    /// Runs on past the corner by the tip offset and sweeps an arc of that
+    /// radius about it to the new heading (a drag knife's).
+    swing,
+    /// Runs past the corner by the overcut before the next side starts.
+    overcut,
+    /// Lifts, turns to the new heading and plunges.
+    lift,
+
+    pub fn label(c: Corner) []const u8 {
+        return switch (c) {
+            .swing => "Swing",
+            .overcut => "Overcut",
+            .lift => "Lift",
+        };
+    }
+};
+
+/// A blade cutter's settings. Lengths in mm; the mat and the printable
+/// area across by deep.
+pub const BladeCut = struct {
+    blade: Blade = .drag,
+    /// How far a drag knife's tip trails its swivel axis, mm (0 for a
+    /// blade the machine turns).
+    tip_offset: f64 = 0.25,
+    corner: Corner = .swing,
+    /// Turns sharper than this, degrees, get the corner handling.
+    corner_angle: f64 = 10,
+    /// How far a closed loop runs past its start, and an overcut corner
+    /// past its point, mm.
+    overcut: f64 = 0.5,
+    /// What one pass cuts through, mm.
+    depth_per_pass: f64 = 0.5,
+    /// The most passes it makes.
+    max_passes: u32 = 4,
+    /// The thickest material it takes, mm.
+    max_thickness: f64 = 1.0,
+    /// Its mat's cut area, mm: 305 × 305 (12 × 12 in), or 305 × 610.
+    mat: [2]f64 = .{ 305, 305 },
+    /// The largest area its mark reader accepts for print then cut, mm
+    /// (inside the marks, on a Letter page).
+    printable: [2]f64 = .{ 171.5, 235 },
+    /// How far a cut may land from the printed artwork, mm.
+    registration: f64 = 0.5,
+
+    /// The passes material `thickness` mm thick takes.
+    pub fn passes(b: BladeCut, thickness: f64) u32 {
+        if (!(thickness > 0)) return 1;
+        return @max(1, @as(u32, @intFromFloat(@ceil(thickness / b.depth_per_pass - 1e-9))));
+    }
+};
+
 pub const Params = union(Kind) {
     fdm: Fdm,
     laser_cut: LaserCut,
     laser_engrave: LaserEngrave,
     waterjet: Waterjet,
     print: Print,
+    blade_cut: BladeCut,
 };
 
 /// A limit on a measure where less is worse (a stroke's width, a gap, a
@@ -195,7 +280,13 @@ pub const Profile = struct {
     /// The limits: from the parameters, each overridden where the profile
     /// says so.
     pub fn limits(p: Profile) Limits {
-        var l = derived(p.params);
+        return p.limitsAt(null);
+    }
+
+    /// The limits for material `thickness` mm thick (null: the process's
+    /// own nominal; only a blade cutter's depend on it).
+    pub fn limitsAt(p: Profile, thickness: ?f64) Limits {
+        var l = derivedAt(p.params, thickness);
         if (p.stroke) |b| l.stroke = b;
         if (p.gap) |b| l.gap = b;
         if (p.cap) |b| l.cap = b;
@@ -227,6 +318,12 @@ pub const Profile = struct {
                 if (!(pr.dpi > 0) or !(pr.min_line > 0) or !(pr.registration >= 0)) return false;
                 for (pr.bed) |b| if (!(b > 0)) return false;
             },
+            .blade_cut => |b| {
+                if (!(b.tip_offset >= 0) or !(b.overcut >= 0) or !(b.depth_per_pass > 0) or !(b.max_thickness > 0)) return false;
+                if (!(b.corner_angle >= 0 and b.corner_angle < 180) or !(b.registration >= 0) or b.max_passes == 0) return false;
+                for (b.mat) |x| if (!(x > 0)) return false;
+                for (b.printable) |x| if (!(x > 0)) return false;
+            },
         }
         for ([_]?Band{ p.stroke, p.gap, p.cap }) |b| if (b) |x| if (!x.valid()) return false;
         return true;
@@ -249,7 +346,18 @@ pub const Profile = struct {
 /// passes at ten spots and fails below five. Neither lays layers or
 /// colours of its own: the material shows (one colour); the build is
 /// its bed, as deep as the thickest stock (cutting) or a typical one.
+///
+/// Blade cutting (material t mm thick; a pass's depth where t is not
+/// given): a web passes at max(1, 2t) and fails below max(0.5, t), as it
+/// tears beside the blade; a slot passes at max(0.5, t) and fails below
+/// 0.25 mm, its sliver dragged out; a cut-out letter's cap height passes
+/// at max(5, 4t) and fails below max(3, 2t). The build is its mat.
 pub fn derived(params: Params) Limits {
+    return derivedAt(params, null);
+}
+
+/// As `derived`, for material `thickness` mm thick.
+pub fn derivedAt(params: Params, thickness: ?f64) Limits {
     return switch (params) {
         .fdm => |f| .{
             .stroke = .{ .pass = f.line_width, .fail = f.nozzle * 0.5 },
@@ -282,6 +390,18 @@ pub fn derived(params: Params) Limits {
             .colours = 1 << 24,
             .build = .{ p.bed[0], p.bed[1], 50 },
         },
+        .blade_cut => |b| blk: {
+            const t = thickness orelse @min(b.depth_per_pass, b.max_thickness);
+            break :blk .{
+                .stroke = .{ .pass = @max(1.0, 2 * t), .fail = @max(0.5, t) },
+                .gap = .{ .pass = @max(0.5, t), .fail = 0.25 },
+                .cap = .{ .pass = @max(5.0, 4 * t), .fail = @max(3.0, 2 * t) },
+                .layer = null,
+                .min_layers = 0,
+                .colours = 1,
+                .build = .{ b.mat[0], b.mat[1], b.max_thickness },
+            };
+        },
     };
 }
 
@@ -311,6 +431,9 @@ pub const builtins = [_]Profile{
     .{ .name = "Generic fibre laser marker", .params = .{ .laser_engrave = .{ .spot = 0.03, .depth_per_pass = 0.01, .bed = .{ 200, 200 } } } },
     .{ .name = "Generic waterjet", .params = .{ .waterjet = .{} } },
     .{ .name = "Generic flatbed UV print, 600 dpi", .params = .{ .print = .{} } },
+    .{ .name = "Generic drag-knife cutter", .params = .{ .blade_cut = .{} } },
+    .{ .name = "Generic steered-knife cutter", .params = .{ .blade_cut = .{ .blade = .steered, .tip_offset = 0, .corner = .lift, .corner_angle = 25, .overcut = 1.0, .depth_per_pass = 0.2, .max_passes = 20, .max_thickness = 2.4 } } },
+    .{ .name = "Generic rotary-blade cutter", .params = .{ .blade_cut = .{ .blade = .rotary, .tip_offset = 0, .corner = .lift, .corner_angle = 25, .overcut = 0.5, .depth_per_pass = 2.0, .max_passes = 1, .max_thickness = 2.0 } } },
 };
 
 /// The built-in named `name`, or null.
@@ -339,6 +462,25 @@ test "every built-in is sound, in its process's class; finer nozzles reach finer
     try testing.expectEqual(@as(?f64, 0.1), fine.layer);
     try testing.expectApproxEqAbs(1.5, usual.cap.pass, 1e-12);
     try testing.expectApproxEqAbs(1.0, usual.cap.fail, 1e-12);
+}
+
+test "a blade cutter: no kerf, bands from the material's thickness, passes to cut through" {
+    const drag = builtin("Generic drag-knife cutter").?;
+    const steered = builtin("Generic steered-knife cutter").?;
+    try testing.expect(Kind.blade_cut.cuts());
+    try testing.expectEqual(Class.subtractive, drag.class());
+    // Thin card: a web passes at 1 mm; 2 mm board: at 4 mm, failing below 2.
+    try testing.expectEqual(1.0, drag.limitsAt(0.3).stroke.pass);
+    try testing.expectEqual(4.0, steered.limitsAt(2).stroke.pass);
+    try testing.expectEqual(2.0, steered.limitsAt(2).stroke.fail);
+    try testing.expectEqual(0.25, steered.limitsAt(2).gap.fail);
+    try testing.expectEqual(@as(u32, 10), steered.params.blade_cut.passes(2));
+    try testing.expectEqual(@as(u32, 8), steered.params.blade_cut.passes(1.5));
+    try testing.expectEqual(@as(u32, 1), drag.params.blade_cut.passes(0.3));
+    try testing.expectEqual(305.0, drag.limits().build[0]);
+    var bad = drag;
+    bad.params.blade_cut.max_passes = 0;
+    try testing.expect(!bad.valid());
 }
 
 test "a band judges: pass, marginal, fail" {

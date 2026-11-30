@@ -242,8 +242,9 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
     var report: Report = .{ .profile = null, .findings = &.{}, .worst = .initFill(.pass) };
     const profile = scope.profile;
     report.profile = profile;
+    const pf = m.panels.items[panel].fab;
     {
-        const l = profile.limits();
+        const l = profile.limitsAt(pf.thickness);
         var t = scope.tolerance;
         for ([_]f64{ l.stroke.fail, l.gap.fail, l.stroke.pass, l.gap.pass }) |b| if (b > 0) {
             t = @min(t, b / 10);
@@ -251,8 +252,7 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
         tolerance = t;
         report.tolerance = t;
     }
-    const lim = profile.limits();
-    const pf = m.panels.items[panel].fab;
+    const lim = profile.limitsAt(pf.thickness);
     var out: std.ArrayList(Finding) = .empty;
     var own_cache: Cache = .init(a);
     const c = cache orelse &own_cache;
@@ -434,6 +434,8 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
         .waterjet => |w| .{ .w = w.kerf, .kind = .waterjet },
         .laser_engrave => |l| .{ .w = l.spot, .kind = .laser_engrave },
         .print => |p| .{ .w = p.min_line, .kind = .print },
+        // A blade takes nothing out: its path drawn as a fine line.
+        .blade_cut => .{ .w = 0.05, .kind = .blade_cut },
     };
     {
         var paths: std.ArrayList(Path) = .empty;
@@ -447,7 +449,7 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
             // a part, inside a hole; an engraving's passes until filled.
             const outward, const most: usize = switch (sim.kind) {
                 .fdm => .{ ft.role == .void, if (ft.role == .inlay) 64 else 2 },
-                .laser_cut, .waterjet => .{ ft.role == .body, 1 },
+                .laser_cut, .waterjet, .blade_cut => .{ ft.role == .body, 1 },
                 .laser_engrave, .print => .{ false, if (ft.role == .body) 3 else 64 },
             };
             var h: std.hash.Wyhash = .init(3);

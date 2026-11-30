@@ -13145,6 +13145,7 @@ fn warningText(buf: []u8, w: manufacture.Warning) []const u8 {
         .no_such_target => std.fmt.bufPrint(buf, "Operation {d} names {s}{s}{s}, which is not one of the plan's parts' layers.", .{ op, panel, if (w.layer.len > 0) " · " else "", w.layer }),
         .unmade_layer => std.fmt.bufPrint(buf, "{s} · {s}: no operation makes it.", .{ panel, w.layer }),
         .too_thick => std.fmt.bufPrint(buf, "Operation {d}: {s} is thicker than its process cuts.", .{ op, panel }),
+        .few_passes => std.fmt.bufPrint(buf, "Operation {d}: {s} takes {d} passes to cut through; the operation has fewer.", .{ op, panel, w.passes }),
         .no_process => std.fmt.bufPrint(buf, "Operation {d} has no process.", .{op}),
     } catch "";
 }
@@ -24894,6 +24895,59 @@ fn processProperties(id: layout.model.ObjectId) void {
             }
             next.params = @unionInit(layout.model.process.Params, @tagName(tag), nx);
         },
+        .blade_cut => |b| {
+            heading("{s}", .{p.kind().label()}, 10);
+            var nb = b;
+            const blades = comptime blk: {
+                var names: [std.enums.values(process.Blade).len][]const u8 = undefined;
+                for (std.enums.values(process.Blade), 0..) |v, k| names[k] = v.label();
+                break :blk names;
+            };
+            const corners = comptime blk: {
+                var names: [std.enums.values(process.Corner).len][]const u8 = undefined;
+                for (std.enums.values(process.Corner), 0..) |v, k| names[k] = v.label();
+                break :blk names;
+            };
+            if (choiceRow("Blade", &blades, @intFromEnum(b.blade), 11)) |c| {
+                nb.blade = @enumFromInt(c);
+                changed = true;
+                key = mergeKey(.{ "process", id, "blade" });
+            }
+            if (choiceRow("Corners", &corners, @intFromEnum(b.corner), 12)) |c| {
+                nb.corner = @enumFromInt(c);
+                changed = true;
+                key = mergeKey(.{ "process", id, "corner" });
+            }
+            inline for (.{
+                .{ "Tip offset, mm", "tip_offset", 0.0, 5.0 },
+                .{ "Corner angle, °", "corner_angle", 0.0, 179.0 },
+                .{ "Overcut, mm", "overcut", 0.0, 10.0 },
+                .{ "Depth a pass, mm", "depth_per_pass", 0.01, 10.0 },
+                .{ "Thickest sheet, mm", "max_thickness", 0.01, 50.0 },
+                .{ "Registration, mm", "registration", 0.0, 10.0 },
+            }, 0..) |fld, k| {
+                if (numberProp(fld[0], @field(b, fld[1]), fld[2], fld[3], 13 + k)) |v| {
+                    @field(nb, fld[1]) = v;
+                    changed = true;
+                    key = mergeKey(.{ "process", id, fld[1] });
+                }
+            }
+            if (numberProp("Most passes", @floatFromInt(b.max_passes), 1, 100, 19)) |v| {
+                nb.max_passes = @intFromFloat(@round(v));
+                changed = true;
+                key = mergeKey(.{ "process", id, "max_passes" });
+            }
+            inline for (.{ .{ "Mat", "mat" }, .{ "Print area", "printable" } }, 0..) |area, j| {
+                inline for (.{ "across", "deep" }, 0..) |axis, k| {
+                    if (numberProp(area[0] ++ " " ++ axis ++ ", mm", @field(b, area[1])[k], 1, 10000, 20 + 2 * j + k)) |v| {
+                        @field(nb, area[1])[k] = v;
+                        changed = true;
+                        key = mergeKey(.{ "process", id, area[1], k });
+                    }
+                }
+            }
+            next.params = .{ .blade_cut = nb };
+        },
     }
     heading("Limits", .{}, 30);
     const own = p.stroke != null or p.gap != null or p.cap != null;
@@ -34176,7 +34230,15 @@ fn loadHexTilesSample() void {
     } } }) catch {};
     const mat = act(.addMaterial, .{Mf.libraryMaterial("Greyboard, game board").?}) catch return;
     const printer = act(.addProcess, .{layout.model.process.builtin("Generic flatbed UV print, 600 dpi").?}) catch return;
-    const cutter = act(.addProcess, .{layout.model.process.builtin("Generic CO2 laser cutter").?}) catch return;
+    // GRAVEN_CUTTER=drag, steered or rotary: cut on that generic blade
+    // cutter instead of the laser (GRAVEN_CONTEXT=process or plan: its
+    // Properties shown).
+    const blade = platform.env("GRAVEN_CUTTER");
+    const cutter_name = if (blade) |b|
+        (if (std.mem.eql(u8, b, "drag")) "Generic drag-knife cutter" else if (std.mem.eql(u8, b, "rotary")) "Generic rotary-blade cutter" else "Generic steered-knife cutter")
+    else
+        "Generic CO2 laser cutter";
+    const cutter = act(.addProcess, .{layout.model.process.builtin(cutter_name).?}) catch return;
     const pid = m.panels.items[pi].id;
     _ = act(.addPlan, .{Mf.Plan{
         .name = "Print and cut",
@@ -34188,6 +34250,10 @@ fn loadHexTilesSample() void {
     }}) catch {};
     hist.snapshot(m) catch {};
     state.context = .{ .panel = pi };
+    if (platform.env("GRAVEN_CONTEXT")) |c| {
+        if (std.mem.eql(u8, c, "process")) state.context = .{ .process = cutter };
+        if (std.mem.eql(u8, c, "plan") and m.plans.items.len > 0) state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
+    }
     // GRAVEN_SAVE=file.graven: the sample written there (as examples/
     // hex-tiles.graven was made).
     if (platform.env("GRAVEN_SAVE")) |path| _ = writeDocument(path);
