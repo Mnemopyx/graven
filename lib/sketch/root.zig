@@ -483,7 +483,7 @@ pub const Sketch = struct {
 
     /// The sketch as a solve sees it.
     pub fn store(s: *const Sketch) geometry.Store {
-        return .{ .vars = s.vars.items, .fixed = s.fixed.items, .geometry = s.geometry.items, .groups = if (s.groups.transformed) s.groups.list.items else &.{} };
+        return .{ .vars = s.vars.items, .fixed = s.fixed.items, .geometry = s.geometry.items, .groups = if (s.groups.transformed) s.groups.list.items else &.{}, .wires = s.wires.items };
     }
 
     /// The unknowns of point `r`.
@@ -577,7 +577,7 @@ pub const Sketch = struct {
         if (id >= s.constraints.items.len) return error.NoSuchConstraint;
         if (value < 0 and s.constraints.items[id].kind != .angle) return error.Negative;
         switch (s.constraints.items[id].kind) {
-            inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle => |*d| d.value = value,
+            inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length => |*d| d.value = value,
             else => return error.WrongKind,
         }
     }
@@ -706,6 +706,12 @@ pub const Sketch = struct {
                 return std.math.atan2(da.cross(db).v, da.dot(db).v);
             },
             inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter => |*d| d.value = 0,
+            // Its whole length, or (per part) a part's.
+            .path_length => |pl| {
+                const w = l.s.wire(pl.wire) orelse return null;
+                const len = l.s.pathLength(w) catch return null;
+                return if (pl.per_part) len / @as(f64, @floatFromInt(@max(w.count, 1))) else len;
+            },
             else => return null,
         }
         var out: [2]D = undefined;
@@ -728,7 +734,7 @@ pub const Sketch = struct {
                     while (d.value - x > std.math.pi / 2.0) x += std.math.pi;
                     d.value = x;
                 },
-                inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter => |*d| d.value = @abs(v),
+                inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .path_length => |*d| d.value = @abs(v),
                 else => {},
             }
         }

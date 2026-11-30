@@ -62,6 +62,42 @@ pub const Bezier = struct {
     b: Pt,
 };
 
+/// Part of curve `geom` from point `from` to point `to` (both lying on
+/// it): along a straight one, either way; round a circle, counter-clockwise
+/// from `from`. Without ends, the whole curve. (A sketch's pieces,
+/// `sketch.pieces`: named here so a path's length can be constrained.)
+pub const Piece = struct {
+    geom: GeomId,
+    /// Which of its curves (a macro's: indexed, `Part`).
+    part: Part = .{},
+    from: ?PointRef = null,
+    to: ?PointRef = null,
+
+    pub fn whole(p: Piece) bool {
+        return p.from == null or p.to == null;
+    }
+
+    pub fn eql(a: Piece, b: Piece) bool {
+        return std.meta.eql(a, b);
+    }
+};
+
+/// A path of pieces of curves (the owner, 2026-11-30: a "wire"), joined
+/// end to end, marked in `count` equal parts (none: 0), every `major`th
+/// mark drawn longer (0: none). Its length can be constrained
+/// (`Constraint.path_length`); its marks are not points (`sketch.wires`).
+pub const Wire = struct {
+    pieces: std.ArrayList(Piece) = .empty,
+    count: u32 = 10,
+    major: u32 = 0,
+    /// Where the marks start, mm along the path from its start (either
+    /// way; round a closed path, as far round): marks fall every part
+    /// length from there, as many as fit on an open path.
+    offset: f64 = 0,
+    /// Taken away: kept so the others' indices hold.
+    removed: bool = false,
+};
+
 pub const Geometry = struct {
     kind: union(enum) {
         point: Pt,
@@ -411,6 +447,10 @@ pub const Constraint = struct {
         /// `p` and `q` mirrored about a straight geometry (`line`), or
         /// about a point (`point`): one of them.
         symmetric: struct { p: PointRef, q: PointRef, line: ?GeomId = null, point: ?PointRef = null },
+        /// A path's length (the owner, 2026-11-30): wire `wire`'s
+        /// (`Store.wires`), `value` mm; or (`per_part`) `value` its part
+        /// length, so the whole is that times its count of parts.
+        path_length: struct { wire: u32, value: f64, per_part: bool = false },
     },
     name: []const u8 = "",
     /// Driving: it sets the geometry. Reference (a dimension only): it
@@ -430,7 +470,7 @@ pub const Constraint = struct {
     /// Whether it has a value (a dimension).
     pub fn isDimension(c: Constraint) bool {
         return switch (c.kind) {
-            .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle => true,
+            .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length => true,
             else => false,
         };
     }
@@ -446,6 +486,8 @@ pub const Store = struct {
     /// Its groups, for their transforms (`group.Group.mat`), when any
     /// has one; empty when none does.
     groups: []const group_.Group = &.{},
+    /// Its paths (`Wire`), for constraints on their lengths.
+    wires: []const Wire = &.{},
 
     /// Group `id`'s members' own coordinates to the sketch's.
     pub fn gmat(s: Store, id: GroupId) geom.Affine {
@@ -525,6 +567,15 @@ pub const Store = struct {
     /// Whether `c` names a bind point its macro no longer has (its count
     /// was lowered): it is kept, flagged, and left out of solving.
     pub fn abandoned(s: Store, c: Constraint) bool {
+        // A path that is gone, or has a curve gone.
+        if (c.kind == .path_length) {
+            const w = s.wire(c.kind.path_length.wire) orelse return true;
+            for (w.pieces.items) |p| {
+                if (p.geom >= s.geometry.len or s.geometry[p.geom].removed) return true;
+                for ([_]?PointRef{ p.from, p.to }) |r| if (r) |q| if (q.geom >= s.geometry.len or s.geometry[q.geom].removed) return true;
+            }
+            return w.pieces.items.len == 0;
+        }
         var buf: [4]Ref = undefined;
         for (refs(c, &buf)) |r| switch (r) {
             .point => |p| if (p.role == .node) {
@@ -550,6 +601,38 @@ pub const Store = struct {
             }
         }
         return false;
+    }
+
+    /// Wire `i`, if it is there.
+    pub fn wire(s: Store, i: u32) ?Wire {
+        if (i >= s.wires.len or s.wires[i].removed) return null;
+        return s.wires[i];
+    }
+
+    /// The length of wire `w`'s path now, mm.
+    pub fn pathLength(s: Store, w: Wire) Error!f64 {
+        var sum: f64 = 0;
+        for (w.pieces.items) |p| {
+            var l: Local = .{ .s = s };
+            sum += (try l.pieceLength(p)).v;
+        }
+        return sum;
+    }
+
+    /// A path-length constraint's row: its pieces' lengths summed (each
+    /// a dual over its own unknowns), less what it is held to.
+    fn pathLengthRow(s: Store, c: Constraint, ci: u32, out: *solve.Rows) !void {
+        const pl = c.kind.path_length;
+        const w = s.wire(pl.wire) orelse return;
+        const want = if (pl.per_part) pl.value * @as(f64, @floatFromInt(@max(w.count, 1))) else pl.value;
+        for (w.pieces.items, 0..) |p, k| {
+            var l: Local = .{ .s = s };
+            var d = try l.pieceLength(p);
+            if (k == 0) {
+                d = d.sub(D.c(want));
+                try out.add(.{ .index = ci }, d, l.used());
+            } else try out.addToLast(d, l.used());
+        }
     }
 
     /// The rows a solve takes (`solve.Rows`): each arc's own equation
@@ -586,6 +669,10 @@ pub const Store = struct {
             // count took away holds nothing until it is back (a problem
             // to fix: `abandoned`).
             if (!c.driving or s.abandoned(c)) continue;
+            if (c.kind == .path_length) {
+                try s.pathLengthRow(c, @intCast(ci), out);
+                continue;
+            }
             var l: Local = .{ .s = s };
             var res: [2]D = undefined;
             // One a transform makes meaningless (a radius across a skew):
@@ -674,6 +761,8 @@ pub fn refs(c: Constraint, buf: *[4]Ref) []const Ref {
             if (sy.line) |l| add(buf, &n, .{ .geom = l });
             if (sy.point) |q| add(buf, &n, .{ .point = q });
         },
+        // Its path's curves are the wire's (`Store.wires`), not its own.
+        .path_length => {},
     }
     return buf[0..n];
 }
@@ -719,6 +808,8 @@ pub fn mapGeoms(c: *Constraint, ctx: anytype, comptime map: fn (@TypeOf(ctx), Ge
         .symmetric => |*sy| M.p(&sy.p, ctx) and M.p(&sy.q, ctx) and
             (if (sy.line) |*l| M.g(l, ctx) else true) and
             (if (sy.point) |*q| M.p(q, ctx) else true),
+        // Its wire's pieces are mapped with the wire.
+        .path_length => true,
     };
 }
 
@@ -783,6 +874,7 @@ pub fn pointRefs(c: *Constraint, buf: *[8]*PointRef) []*PointRef {
             P.add(buf, &n, &sy.q);
             if (sy.point) |*q| P.add(buf, &n, q);
         },
+        .path_length => {},
     }
     return buf[0..n];
 }
@@ -811,7 +903,29 @@ pub fn refersTo(c: Constraint, g: GeomId) bool {
         .direction => |d| d.a.geom == g or d.b.geom == g,
         .normal => |nm| nm.from.geom == g or nm.to.geom == g or nm.line == g,
         .symmetric => |sy| sy.p.geom == g or sy.q.geom == g or (sy.line != null and sy.line.? == g) or (sy.point != null and sy.point.?.geom == g),
+        .path_length => false,
     };
+}
+
+/// Panels of Gauss–Legendre nodes a curve's length is integrated over
+/// (fixed, so the sum's derivatives are exact for it): 16 × 8 nodes,
+/// near 1e-12 of the length on a smooth curve.
+const quad_panels: f64 = 16;
+const gl_x = [8]f64{ -0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498, 0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363 };
+const gl_w = [8]f64{ 0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620, 0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763 };
+
+/// The turn counter-clockwise from `a`'s direction to `b`'s, in (0, 2π]
+/// (none at all: a whole turn).
+fn turnCcw(a: V, b: V) D {
+    var t = D.atan2(a.cross(b), a.dot(b));
+    if (t.v <= 1e-12) t = t.add(D.c(2 * std.math.pi));
+    return t;
+}
+
+/// Where `d` (from an ellipse's centre) is round it, as the angle φ of
+/// c + u cos φ + v sin φ (u, v its semi-axes, at right angles).
+fn ellipseAngle(d: V, u: V, v: V) D {
+    return D.atan2(d.dot(v).div(v.dot(v)), d.dot(u).div(u.dot(u)));
 }
 
 /// A length whatever the order of its ends.
@@ -1180,6 +1294,15 @@ pub const Local = struct {
 
     /// The constraint's residuals into `out`; how many (1 or 2).
     pub fn residuals(l: *Local, c: Constraint, out: *[2]D) Error!usize {
+        // A path's length: its value alone here (a solve sums its pieces'
+        // rows: `Store.pathLengthRow`).
+        if (c.kind == .path_length) {
+            const pl = c.kind.path_length;
+            const w = l.s.wire(pl.wire) orelse return error.NoSuchGeometry;
+            const want = if (pl.per_part) pl.value * @as(f64, @floatFromInt(@max(w.count, 1))) else pl.value;
+            out[0] = D.c((try l.s.pathLength(w)) - want);
+            return 1;
+        }
         try l.setFrame(c);
         switch (c.kind) {
             .coincident => |ps| {
@@ -1278,6 +1401,7 @@ pub const Local = struct {
                 out[0] = phi.sub(D.c(k));
             },
             .normal => |nm| out[0] = (try l.ref(nm.to)).sub(try l.ref(nm.from)).dot(try l.direction(nm.line)),
+            .path_length => unreachable,
             .symmetric => |sy| {
                 const pp = try l.ref(sy.p);
                 const q = try l.ref(sy.q);
@@ -1351,6 +1475,87 @@ pub const Local = struct {
         const u = d.dot(ma).div(a2);
         const v = d.dot(mi).div(b2);
         return u.mul(u).add(v.mul(v)).sqrt().sub(D.c(1)).mul(a2.mul(b2).sqrt().sqrt());
+    }
+
+    /// The length of piece `p` as a dual over its unknowns: exact for a
+    /// segment, circle and arc (radius times turn); an ellipse integrated
+    /// in its angle at fixed Gauss–Legendre nodes, so its derivatives are
+    /// those of the sum; a Bézier the same in its parameter, a piece's
+    /// ends' parameters found from the values and held.
+    pub fn pieceLength(l: *Local, pc: Piece) Error!D {
+        if (!pc.part.isWhole()) return error.WrongKind;
+        const g = try l.geo(pc.geom);
+        const ends: ?[2]V = if (pc.whole()) null else .{ try l.ref(pc.from.?), try l.ref(pc.to.?) };
+        switch (g.kind) {
+            .segment => |sg| {
+                const e = ends orelse .{ l.p(sg.a), l.p(sg.b) };
+                return e[1].sub(e[0]).len();
+            },
+            .circle => |ci| {
+                const r = l.get(ci.r);
+                const e = ends orelse return r.scale(2 * std.math.pi);
+                const cc = l.p(ci.c);
+                return r.mul(turnCcw(e[0].sub(cc), e[1].sub(cc)));
+            },
+            .arc => |ar| {
+                const cc = l.p(ar.c);
+                const r = l.p(ar.a).sub(cc).len();
+                const e = ends orelse .{ l.p(ar.a), l.p(ar.b) };
+                return r.mul(turnCcw(e[0].sub(cc), e[1].sub(cc)));
+            },
+            .ellipse => |el| {
+                const cc = l.p(el.c);
+                const u = l.p(el.major).sub(cc);
+                const v = l.p(el.minor).sub(cc);
+                var lo = D.c(0);
+                var sweep = D.c(2 * std.math.pi);
+                const e: ?[2]V = ends orelse if (el.ends) |en| .{ l.p(en[0]), l.p(en[1]) } else null;
+                if (e) |pq| {
+                    lo = ellipseAngle(pq[0].sub(cc), u, v);
+                    sweep = ellipseAngle(pq[1].sub(cc), u, v).sub(lo);
+                    if (sweep.v <= 1e-12) sweep = sweep.add(D.c(2 * std.math.pi));
+                }
+                // ∫ |-u sin φ + v cos φ| dφ, φ = lo + sweep·s.
+                var sum = D.c(0);
+                for (0..@as(usize, @intFromFloat(quad_panels))) |k| for (gl_x, gl_w) |x, w| {
+                    const s = (@as(f64, @floatFromInt(k)) + (x + 1) / 2) / quad_panels;
+                    const ph = lo.add(sweep.scale(s));
+                    const cs = ph.cos();
+                    const sn = ph.sin();
+                    const dx = v.x.mul(cs).sub(u.x.mul(sn));
+                    const dy = v.y.mul(cs).sub(u.y.mul(sn));
+                    sum = sum.add(dx.mul(dx).add(dy.mul(dy)).sqrt().scale(w / 2));
+                };
+                return sum.mul(sweep).scale(1.0 / quad_panels);
+            },
+            .bezier => |bz| {
+                const ps = [4]V{ l.p(bz.a), l.p(bz.c1), l.p(bz.c2), l.p(bz.b) };
+                var t0: f64 = 0;
+                var t1: f64 = 1;
+                if (ends) |e| {
+                    const P = geom.Point;
+                    const ctl = [4]P{ .{ .x = ps[0].x.v, .y = ps[0].y.v }, .{ .x = ps[1].x.v, .y = ps[1].y.v }, .{ .x = ps[2].x.v, .y = ps[2].y.v }, .{ .x = ps[3].x.v, .y = ps[3].y.v } };
+                    t0 = geom.cubicNearest(ctl, .{ .x = e[0].x.v, .y = e[0].y.v });
+                    t1 = geom.cubicNearest(ctl, .{ .x = e[1].x.v, .y = e[1].y.v });
+                    if (t1 < t0) std.mem.swap(f64, &t0, &t1);
+                }
+                var sum = D.c(0);
+                for (0..@as(usize, @intFromFloat(quad_panels))) |k| for (gl_x, gl_w) |x, w| {
+                    const t = t0 + (t1 - t0) * (@as(f64, @floatFromInt(k)) + (x + 1) / 2) / quad_panels;
+                    const u = 1 - t;
+                    const dw = [4]f64{ -3 * u * u, 3 * u * u - 6 * u * t, 6 * u * t - 3 * t * t, 3 * t * t };
+                    var dx = D.c(0);
+                    var dy = D.c(0);
+                    for (ps, dw) |pp, dk| {
+                        dx = dx.add(pp.x.scale(dk));
+                        dy = dy.add(pp.y.scale(dk));
+                    }
+                    sum = sum.add(dx.mul(dx).add(dy.mul(dy)).sqrt().scale(w / 2));
+                };
+                return sum.scale((t1 - t0) / quad_panels);
+            },
+            else => return error.WrongKind,
+        }
     }
 
     pub fn arcResidual(l: *Local, ar: @FieldType(@FieldType(Geometry, "kind"), "arc")) D {

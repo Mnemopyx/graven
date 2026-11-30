@@ -21397,6 +21397,25 @@ const button_handlers = [_]ButtonHandler{
             sk_summary = false;
         }
     }.f),
+    handler("wire.hold-length", struct {
+        fn f(_: i32) void {
+            const w = skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
+            skHoldWireLength(w, false);
+        }
+    }.f),
+    handler("path.hold-length", struct {
+        fn f(_: i32) void {
+            const w = skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
+            skHoldWireLength(w, false);
+        }
+    }.f),
+    handler("wire.hold-part-length", struct {
+        fn f(_: i32) void {
+            const it = skItem() orelse return;
+            const w = skSelectedWire(it.sketch) orelse return;
+            skHoldWireLength(w, true);
+        }
+    }.f),
     handler("wire.remove-marks", struct {
         fn f(_: i32) void {
             const it = skItem() orelse return;
@@ -37042,6 +37061,19 @@ fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
     };
 }
 
+/// D: a distance or diameter as the selection takes one; else, a divided
+/// path chosen, or curves making one path (a Bézier, a run of pieces),
+/// its length held (the owner, 2026-11-30).
+fn skDistanceOrPathLength(area: dvui.Rect.Physical) void {
+    var buf: [8]skl.Constraint = undefined;
+    const it = skItem() orelse return;
+    const wire_chosen = skSelectedWire(it.sketch) != null;
+    if (!wire_chosen and skConstraintsFor(.distance, &buf) > 0) return skConstrain(.distance, area);
+    const w = skPathToHold() orelse return skConstrain(.distance, area);
+    sk_last_area = area;
+    skHoldWireLength(w, false);
+}
+
 /// A new radius or diameter on a curve that has one already: turned a
 /// quarter turn from it, so the two do not lie on one another.
 fn skTurnClearOfOthers(id: skl.ConstraintId) void {
@@ -37077,6 +37109,7 @@ fn skShownValue(c: skl.Constraint) ?f64 {
         inline .distance, .distance_x, .distance_y => |d| d.value * docUnits().perMm(),
         .line_distance => |d| d.value * docUnits().perMm(),
         inline .radius, .diameter => |r| r.value * docUnits().perMm(),
+        .path_length => |pl| pl.value * docUnits().perMm(),
         .angle => |a| a.value * 180 / std.math.pi,
         else => null,
     };
@@ -37338,6 +37371,7 @@ fn skConstraintText(buf: []u8, c: skl.Constraint) []const u8 {
         .direction => "Direction",
         .equal_distance => "Equal distance",
         .equal_angle => "Equal angles",
+        .path_length => |pl| if (pl.per_part) "Path part length" else "Path length",
     };
     // Implied: shown, not solved (it follows from the rest).
     if (!c.driving and !c.isDimension()) {
@@ -37441,6 +37475,8 @@ fn skDimLabel(tb: []u8, c: skl.Constraint) []const u8 {
         .diameter => "⌀",
         .distance_x => "↔",
         .distance_y => "↕",
+        // Along a path: its whole length, or a part's times its parts.
+        .path_length => |pl| if (pl.per_part) "part " else "L ",
         else => "",
     };
     if (!c.driving) return std.fmt.bufPrint(tb, "({s}{d:.2}{s})", .{ pre, @abs(v), u }) catch "";
@@ -37584,6 +37620,8 @@ fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
         .symmetric => |sy| skMid(s.point(sy.p) catch return null, s.point(sy.q) catch return null),
         .normal => |nm| s.point(nm.to) catch null,
         .direction => |d| s.point(d.b) catch null,
+        // Halfway along its path.
+        .path_length => |pl| skWireMiddle(s, pl.wire),
         .equal_distance => |e| switch (e.b) {
             .points, .x, .y => |ps| skMid(s.point(ps[0]) catch return null, s.point(ps[1]) catch return null),
             .to_line => |t| s.point(t.p) catch null,
@@ -37605,6 +37643,7 @@ fn sketchLetsGo(e: *const dvui.Event, area: dvui.Rect.Physical) bool {
 
 /// Takes every canvas event while sketch mode is on.
 fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
+    sk_last_area = area;
     const it = skItem() orelse {
         leaveSketch();
         return;
@@ -37666,7 +37705,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             kact("sketch.constraint.tangent") => skConstrain(.tangent, area),
             kact("sketch.constraint.perpendicular") => skConstrain(.perpendicular, area),
             kact("sketch.constraint.equal") => skConstrain(.equal, area),
-            kact("sketch.constraint.distance") => skConstrain(.distance, area),
+            kact("sketch.constraint.distance") => skDistanceOrPathLength(area),
             kact("sketch.constraint.radius") => skConstrain(.radius, area),
             kact("sketch.constraint.angle") => skConstrain(.angle, area),
             kact("sketch.constraint.lock") => skConstrain(.fixed, area),
@@ -38343,6 +38382,10 @@ fn skDividePath() void {
     }
 }
 
+/// The sketch editor's area at its last event (where a value typed for a
+/// constraint made from Properties opens).
+var sk_last_area: dvui.Rect.Physical = .{};
+
 /// Parts a newly divided path is marked in (the last chosen).
 var sk_wire_parts: u32 = 10;
 
@@ -38375,6 +38418,67 @@ fn skSelectedWire(s: *const skl.Sketch) ?u32 {
         else => {},
     };
     return null;
+}
+
+/// Whether constraint `c` names geometry `g`, a path's length its path's
+/// curves among them.
+fn skTouches(s: *const skl.Sketch, c: skl.Constraint, g: skl.GeomId) bool {
+    if (skl.refersTo(c, g)) return true;
+    const pl = switch (c.kind) {
+        .path_length => |pl| pl,
+        else => return false,
+    };
+    const w = skl.wires.get(s, pl.wire) orelse return false;
+    for (w.pieces.items) |p| if (p.geom == g) return true;
+    return false;
+}
+
+/// Halfway along wire `w`'s path, where its length is noted.
+fn skWireMiddle(s: *const skl.Sketch, w: u32) ?geom.Point {
+    const wire = skl.wires.get(s, w) orelse return null;
+    const r = skl.wires.measure(s, dvui.currentWindow().arena(), wire.pieces.items) catch return null;
+    const p = r.m.at(r.m.length() / 2) orelse return null;
+    return p.at;
+}
+
+/// The length constraint on wire `w`, if it has one.
+fn skWireLength(s: *const skl.Sketch, w: u32) ?skl.ConstraintId {
+    for (s.constraints.items, 0..) |c, ci| switch (c.kind) {
+        .path_length => |pl| if (pl.wire == w) return @intCast(ci),
+        else => {},
+    };
+    return null;
+}
+
+/// Holds wire `w`'s path to its length now: the whole (`per_part`
+/// off) or a part's times its count of parts; replaces a length held
+/// already. The value then opens for typing, as a dimension's does.
+fn skHoldWireLength(w: u32, per_part: bool) void {
+    const it = skItem() orelse return;
+    const wire = skl.wires.get(it.sketch, w) orelse return;
+    if (per_part and wire.count == 0) return tell("Hold part length: the path has no parts; set Parts first. ");
+    const ar = dvui.currentWindow().arena();
+    const len = skl.wires.length(it.sketch, ar, wire.pieces.items) catch return;
+    const v = if (per_part) len / @as(f64, @floatFromInt(wire.count)) else len;
+    if (skWireLength(it.sketch, w)) |old| _ = skEdit(.{ .unconstrain = old });
+    if (skEdit(.{ .constrain = .{ .kind = .{ .path_length = .{ .wire = w, .value = v, .per_part = per_part } } } })) |id| {
+        sk_sel.clearRetainingCapacity();
+        sk_sel.append(state.gpa, .{ .wire = w }) catch {};
+        sk_dim = .{ .c = id, .at = skDimAnchor(sk_last_area, id) orelse .{ .x = sk_last_area.x + sk_last_area.w / 2, .y = sk_last_area.y + sk_last_area.h / 2 } };
+        tell(if (per_part) "The path's part length is held; type a new one. " else "The path's length is held; type a new one. ");
+    }
+}
+
+/// The selected curves and pieces as a path to hold the length of: a
+/// divided path chosen, else the selection made a path with no marks
+/// (null when it is not one path).
+fn skPathToHold() ?u32 {
+    const it = skItem() orelse return null;
+    if (skSelectedWire(it.sketch)) |w| return w;
+    var buf: [256]skl.pieces.Found = undefined;
+    const fs = skFound(&buf);
+    if (fs.len == 0 or !skFoundOnePath(it.sketch, fs)) return null;
+    return skEdit(.{ .wire = .{ .found = fs, .count = 0 } });
 }
 
 /// Each divided path's marks: ticks across it (a major one longer), the
@@ -38433,17 +38537,26 @@ fn skPathProperties(it: SkPlace) void {
         if (numberProp("Parts", @floatFromInt(w.count), 1, @floatFromInt(skl.wires.max_count), 8403)) |v| {
             const n: u32 = @intFromFloat(@round(v));
             sk_wire_parts = n;
-            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = n, .major = w.major } });
+            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = n, .major = w.major, .offset = w.offset } });
         }
         if (len > 0) if (numberProp("Part length, mm", len / @as(f64, @floatFromInt(@max(w.count, 1))), 1e-3, len, 8404)) |v| {
             // As near that part length as whole parts come.
             const n: u32 = @intFromFloat(std.math.clamp(@round(len / v), 1, @as(f64, @floatFromInt(skl.wires.max_count))));
             sk_wire_parts = n;
-            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = n, .major = w.major } });
+            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = n, .major = w.major, .offset = w.offset } });
         };
         if (numberProp("Longer every", @floatFromInt(w.major), 0, @floatFromInt(skl.wires.max_count), 8405)) |v| {
-            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = w.count, .major = @intFromFloat(@round(v)) } });
+            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = w.count, .major = @intFromFloat(@round(v)), .offset = w.offset } });
         }
+        if (numberProp("Offset, mm", w.offset, -len, len, 8407)) |v| {
+            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = w.count, .major = w.major, .offset = v } });
+        }
+        if (skWireLength(s, wi)) |ci| {
+            var tb: [96]u8 = undefined;
+            propText("Held", "{s}", .{skConstraintText(&tb, s.constraints.items[ci])}, 8408);
+        }
+        keyButton(@src(), "hold-length", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
+        if (w.count > 0) keyButton(@src(), "hold-part-length", 0, .{ .expand = .horizontal });
         keyButton(@src(), "remove-marks", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
         return;
     }
@@ -38451,6 +38564,7 @@ fn skPathProperties(it: SkPlace) void {
     const saved_group = pushGroup("path");
     defer popGroup(saved_group);
     propText("Path length", "{d:.3} {s}", .{ len * u.perMm(), u.symbol() }, 8406);
+    keyButton(@src(), "hold-length", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
 }
 
 /// The area a click of the fill or tessellate tool takes, at the pointer:
@@ -38558,7 +38672,7 @@ fn skRing(c: dvui.Point.Physical, r: f32, colour: dvui.Color, thick: f32) void {
 /// A constraint's tag: a dimension's (its value shown) or a mark's.
 fn skConstraintTag(c: skl.Constraint) layout.tags.Tag {
     return switch (c.kind) {
-        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle => .dimensions,
+        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length => .dimensions,
         else => .constraints,
     };
 }
@@ -38583,7 +38697,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     const conflicted = struct {
         fn f(anl: ?skl.solver.Analysis, sk_: *const skl.Sketch, g: skl.GeomId) bool {
             const x = anl orelse return false;
-            for (x.conflicting) |ci| if (ci < sk_.constraints.items.len and skl.refersTo(sk_.constraints.items[ci], g)) return true;
+            for (x.conflicting) |ci| if (ci < sk_.constraints.items.len and skTouches(sk_, sk_.constraints.items[ci], g)) return true;
             return false;
         }
     }.f;
@@ -38686,7 +38800,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
             .normal => "\u{E000}",
             .direction => "dir",
             .equal_distance => "=",
-            .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle => blk: {
+            .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length => blk: {
                 // A reference dimension in parentheses, fainter.
                 if (!c.driving) colour = colour.opacity(0.55);
                 break :blk skDimLabel(&tb, c);
@@ -39750,6 +39864,7 @@ fn skConstraintIcon(c: skl.Constraint) icons.GIcon {
         .symmetric => .con_symmetric,
         .normal => .con_tangent,
         .direction => .con_angle,
+        .path_length => .con_distance,
     };
 }
 

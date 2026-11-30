@@ -1863,7 +1863,8 @@ pub const SketchEdit = union(enum) {
     wire: struct { found: []const sketch_.pieces.Found, count: u32 },
     /// Wire `w`'s parts, and every how many marks one is drawn longer
     /// (0: none).
-    wire_count: struct { w: u32, count: u32, major: u32 = 0 },
+    /// Where its marks start, mm along the path (`offset`).
+    wire_count: struct { w: u32, count: u32, major: u32 = 0, offset: f64 = 0 },
     /// Wire `w` taken away (its marks gone; the path stays).
     unwire: u32,
 };
@@ -7590,9 +7591,12 @@ pub const Model = struct {
             },
             .wire_count => |e| {
                 if (e.w >= sk.wires.items.len or sk.wires.items[e.w].removed) return error.NoSuchItem;
-                if (e.count == 0 or e.count > sketch_.wires.max_count) return error.BadSize;
+                if (e.count > sketch_.wires.max_count or !std.math.isFinite(e.offset)) return error.BadSize;
                 sk.wires.items[e.w].count = e.count;
                 sk.wires.items[e.w].major = e.major;
+                sk.wires.items[e.w].offset = e.offset;
+                // A held part length follows the count: solved again.
+                _ = try sk.solve(gpa);
                 return e.w;
             },
             .unwire => |w| {

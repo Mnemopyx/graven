@@ -90,6 +90,17 @@ pub const Rows = struct {
         };
     }
 
+    /// Adds `d` (its value and derivatives) into the last row: a row
+    /// that is a sum of parts each over its own unknowns (a path's length).
+    pub fn addToLast(rows: *Rows, d: dual.D, ids: []const u32) Allocator.Error!void {
+        const i = rows.r.items.len - 1;
+        rows.r.items[i] += d.v;
+        const start = i * rows.n;
+        for (ids, 0..) |id, k| if (rows.col[id]) |c| {
+            rows.j.items[start + c] += d.d[k];
+        };
+    }
+
     fn m(rows: Rows) usize {
         return rows.r.items.len;
     }

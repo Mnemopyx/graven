@@ -29,24 +29,8 @@ const last = root.geometry.last;
 /// How near counts as on, mm.
 pub const eps = 1e-6;
 
-/// Part of curve `geom` from point `from` to point `to` (both lying on
-/// it): along a straight one, either way; round a circle, counter-clockwise
-/// from `from`. Without ends, the whole curve.
-pub const Piece = struct {
-    geom: GeomId,
-    /// Which of its curves (a macro's: indexed, `geometry.Part`).
-    part: Part = .{},
-    from: ?PointRef = null,
-    to: ?PointRef = null,
-
-    pub fn whole(p: Piece) bool {
-        return p.from == null or p.to == null;
-    }
-
-    pub fn eql(a: Piece, b: Piece) bool {
-        return std.meta.eql(a, b);
-    }
-};
+/// Part of a curve between two points on it (`geometry.Piece`).
+pub const Piece = root.geometry.Piece;
 
 /// Where a piece ends, as chosen: a point (a curve's own end, or a point
 /// lying on it), or where another curve crosses it, near `at`.
