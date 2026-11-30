@@ -6,6 +6,8 @@ Graven has about 32,000 lines of Zig and 209 tests. It has 127 commits since 4 N
 
 **Applications** (the owner, 2026-11-20, adding tabletop gaming): keypads and keycaps; control panels; tabletop gaming: game boards, tiles, tokens and markers.
 
+**Production focus** (the owner, 2026-11-30): consumer and low-end commercial devices for prototypes, one-offs and very small runs, and production houses taking small orders up to large runs; high-end in-house industrial production is out of scope. See [production-focus.md](production-focus.md). Not yet built for houses: a PDF/X writer, CMYK with an output intent, spot-colour cut layers, crop marks, the cutters' optical mark schemes as profiles.
+
 ## What exists
 
 ### Legend engine (`lib/glyphic`, `lib/font`, `lib/geom`)

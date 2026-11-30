@@ -10,7 +10,7 @@ Legends on a panel are recognised as pictures more than read, so Graven treats e
 - **Outputs:** SVG, and STEP (with colours and names) through an OCCT bridge.
 - **Processes, in order:** colour FDM 3D printing, PCB legends, dye sublimation.
 
-The full design is in the [Graven design blueprint](https://claude.ai/artifact/QGhg35uPYQE2q4crhg2uFQ). For working on the code, start with [CLAUDE.md](CLAUDE.md) (setup, commands, conventions), [docs/handoff.md](docs/handoff.md) (open threads) and [docs/ui-inventory.md](docs/ui-inventory.md) (the GUI as it stands).
+The full design is in the [Graven design blueprint](https://claude.ai/artifact/QGhg35uPYQE2q4crhg2uFQ). For working on the code, start with [CLAUDE.md](CLAUDE.md) (setup, commands, conventions), [docs/handoff.md](docs/handoff.md) (open threads) and [docs/ui-inventory.md](docs/ui-inventory.md) (the GUI as it stands). What Graven makes things for, and what follows for its exports: [docs/production-focus.md](docs/production-focus.md).
 
 ## Status
 
