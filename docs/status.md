@@ -1188,3 +1188,20 @@ The owner's example: hexagonal land tiles for a board game, cut from greyboard (
 Design in the blueprint ("Blade cutting: a digital craft cutter as a process"). Built: process `blade_cut` (`process.zig`, class subtractive, cuts) with `BladeCut` settings (blade: drag, steered, rotary, tangential; corners: swing, overcut, lift; tip offset, corner angle, overcut, depth a pass, most passes, thickest sheet, mat, print area, registration); three built-ins (Generic drag-knife, steered-knife and rotary-blade cutters); limits from the material's thickness (`Profile.limitsAt`, used by the checks): web max(1, 2t) / max(0.5, t), slot max(0.5, t) / 0.25, cap max(5, 4t) / max(3, 2t), the mat as the build. Materials fit (paper and polymer sheet good, thin wood poor, metal, glass, stone no). Plan warnings: too thick (past thickest sheet or most passes × depth), and `few_passes` (the part takes more passes than the operation has). Properties for the profile. `GRAVEN_SAMPLE=hex-tiles GRAVEN_CUTTER=drag|steered|rotary` cuts on a blade cutter; `GRAVEN_CONTEXT=process|plan` shows its Properties.
 
 To do: stage 2, contour checks (corner angle, radius, hole, piece) for every cutter, in the problems pane with fixes (Set passes, Use the long mat); stage 3, the toolpath stage (cut order, swing, overcut, lift, loop overcut, tab ends) drawn in the manufacturing view; stage 4, print then cut (print area and registration checks; marks from the cutter's profile via `produce.marksFor`); stage 5, plotter output (HPGL).
+
+
+## Horizontal and vertical on objects and their parts (2026-11-30)
+
+The owner: H and V on polygons or their sides did nothing. Three causes, fixed in the shared code:
+
+- **Refused as sealed.** A constraint naming only one object's parts was homed in that object and refused as its contract ("Part of an object"). Constraints measured against the sketch's axes (horizontal, vertical, fixed, distance along x or y, a direction from the x axis, equal x/y spans: `geometry.axisBound`) now always home at the sketch (`Groups.userHome`), so they are the user's: a polygon's side made horizontal turns the polygon, and the same holds for array spokes, polar grid and dial bind points, tessellation nodes, round-rects and plain geometry. A builder's own H/V (a rectangular array's) still moves into its object when the object is made (`Groups.make`/`adopt` use `home`).
+- **Group transforms ignored.** Horizontal/vertical on a segment read its ends' raw unknowns, so under a turned group it held the line level in the group's own frame. It now maps them as every other constraint does (`Local.p`).
+- **Click missed the side.** A click at a polygon side's middle picked the invisible crossing of the side with the polygon's own inscribed circle, so nothing showed as chosen and H did not fit. Crossings between two curves of one object are not offered while the editor is outside it (`skCrossingSealed`).
+
+Tests: `zig build test -Dtest-filter=horizontal`.
+
+Seen and not changed:
+- The least-change solve may shrink a polygon a little as it turns it (its size is free); holding the size while untouched, as library objects do on drags, would keep it.
+- A side at right angles to the wanted direction (H on an upright side) can stall: the residual has no first-order change there.
+- Round-rects and rectangles are held level by an outside "parallel to the x axis", not by H; H on one is redundant until that is removed. Rectangular arrays are held square by their own H/V, in their own frame.
+- Canvas guide lines' H/V (`holdGuide`, the K menu) are a separate implementation from the sketch's `lib/constraint` ones.
