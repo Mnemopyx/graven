@@ -1857,6 +1857,15 @@ pub const SketchEdit = union(enum) {
     /// Where two curves cross, made a point held on both (one already
     /// there is used): a constraint's target. Returns the point's ID.
     crossing: sketch_.pieces.Crossing,
+    /// A grid along a path (the owner, 2026-11-30: marks along a "wire"):
+    /// the path pieces `found` make, marked in `count` equal parts
+    /// (`sketch_.wires`). Returns its index in the sketch's wires.
+    wire: struct { found: []const sketch_.pieces.Found, count: u32 },
+    /// Wire `w`'s parts, and every how many marks one is drawn longer
+    /// (0: none).
+    wire_count: struct { w: u32, count: u32, major: u32 = 0 },
+    /// Wire `w` taken away (its marks gone; the path stays).
+    unwire: u32,
 };
 
 /// An image file kept in the document (PNG or JPEG, its bytes as they
@@ -7416,6 +7425,14 @@ pub const Model = struct {
                 f.fills = marks.fills;
             }
         };
+        // Its wires' paths follow too; one whose path is gone goes.
+        for (it.sketch.wires.items) |*w| {
+            if (w.removed) continue;
+            var keep: std.ArrayList(sketch_.pieces.Piece) = .empty;
+            for (w.pieces.items) |p| if (remapPiece(remap, p)) |q| try keep.append(m.a(), q);
+            if (keep.items.len == 0) w.removed = true;
+            w.pieces = keep;
+        }
     }
 
     /// Changes a sketch (see `SketchEdit`) and solves it again. Returns the
@@ -7564,6 +7581,25 @@ pub const Model = struct {
             .unparam => |name| try sk.removeParam(name),
             .physical_when => |e| try sk.setPhysicalWhen(al, e.g, e.param),
             .crossing => |x| out = ((try sketch_.pieces.attachCrossing(sk, al, x, true)) orelse return error.NoSuchItem).geom,
+            .wire => |e| {
+                var ps: std.ArrayList(sketch_.pieces.Piece) = .empty;
+                for (e.found) |f| if (try sketch_.pieces.attach(sk, al, f, true)) |p| try ps.append(al, p);
+                if (ps.items.len == 0) return error.NoSuchItem;
+                if (!try sketch_.wires.onePath(sk, al, ps.items)) return error.BadJoin;
+                out = sketch_.wires.add(sk, al, ps.items, e.count) catch return error.BadSize;
+            },
+            .wire_count => |e| {
+                if (e.w >= sk.wires.items.len or sk.wires.items[e.w].removed) return error.NoSuchItem;
+                if (e.count == 0 or e.count > sketch_.wires.max_count) return error.BadSize;
+                sk.wires.items[e.w].count = e.count;
+                sk.wires.items[e.w].major = e.major;
+                return e.w;
+            },
+            .unwire => |w| {
+                if (w >= sk.wires.items.len) return error.NoSuchItem;
+                sk.wires.items[w].removed = true;
+                return 0;
+            },
             .drag => |e| {
                 _ = try sk.drag(al, gpa, e.p, e.to);
                 return 0;

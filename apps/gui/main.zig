@@ -3790,6 +3790,10 @@ fn frame() !dvui.App.Result {
         sample_bezier = false;
         loadBezierSample();
     }
+    if (sample_wires) {
+        sample_wires = false;
+        loadWiresSample();
+    }
     if (sample_circles) {
         sample_circles = false;
         loadCirclesSample();
@@ -3897,6 +3901,8 @@ fn frame() !dvui.App.Result {
                 sample_ellipses = true;
             } else if (std.mem.eql(u8, which, "bezier")) {
                 sample_bezier = true;
+            } else if (std.mem.eql(u8, which, "wires")) {
+                sample_wires = true;
             } else if (std.mem.eql(u8, which, "sketch-transforms")) {
                 sample_sketch_transforms = true;
             } else if (std.mem.eql(u8, which, "circles")) {
@@ -9929,6 +9935,7 @@ var sample_arcs = false;
 var sample_circles = false;
 var sample_ellipses = false;
 var sample_bezier = false;
+var sample_wires = false;
 var sample_texts = false;
 /// GRAVEN_SAMPLE=connections: the sketch panel sample with a second
 /// connection, its end free, a dot at its end.
@@ -21390,6 +21397,14 @@ const button_handlers = [_]ButtonHandler{
             sk_summary = false;
         }
     }.f),
+    handler("wire.remove-marks", struct {
+        fn f(_: i32) void {
+            const it = skItem() orelse return;
+            const w = skSelectedWire(it.sketch) orelse return;
+            sk_sel.clearRetainingCapacity();
+            if (skEdit(.{ .unwire = w }) != null) tell("The marks are off the path. ");
+        }
+    }.f),
     handler("object.explode", struct {
         fn f(_: i32) void {
             const it = skItem() orelse return;
@@ -21594,6 +21609,11 @@ const button_handlers = [_]ButtonHandler{
     handler("sketch.connect", struct {
         fn f(_: i32) void {
             skConnect();
+        }
+    }.f),
+    handler("sketch.divide", struct {
+        fn f(_: i32) void {
+            skDividePath();
         }
     }.f),
     handler("sketch-mode.constraint", struct {
@@ -23105,7 +23125,7 @@ fn skSelectedObject(it: SkPlace) ?skl.GroupId {
             .point => |r| r.geom,
             .constraint => continue,
             .piece => |f| f.geom,
-            .crossing => continue,
+            .crossing, .wire => continue,
         };
         if (skl.composite.objectOf(it.sketch, g)) |o| return o;
     }
@@ -23552,6 +23572,36 @@ fn loadBezierSample() void {
     state.view.fit = null;
 }
 
+/// Divided paths (the owner, 2026-11-30): a Bézier S-curve in 12 parts
+/// (every third mark longer), a circle in 24 (every sixth), and a path
+/// of a segment, a quarter arc and a segment in 8; the S-curve's marks
+/// chosen.
+fn loadWiresSample() void {
+    newSketchInOwnSpace();
+    followHome();
+    if (sketch_edit == null) return;
+    const s_curve = skEdit(.{ .bezier = .{ .p = .{ .{ .x = -60, .y = -10 }, .{ .x = -50, .y = 25 }, .{ .x = -30, .y = -25 }, .{ .x = -20, .y = 10 } } } }) orelse return;
+    const circle = skEdit(.{ .circle = .{ .c = .{ .x = 10, .y = 0 }, .r = 15 } }) orelse return;
+    // Down, round a quarter (counter-clockwise from its left to its
+    // bottom), then across.
+    const s1 = skEdit(.{ .segment = .{ .a = .{ .x = 35, .y = 15 }, .b = .{ .x = 35, .y = -5 } } }) orelse return;
+    const arc = skEdit(.{ .arc = .{ .c = .{ .x = 45, .y = -5 }, .a = .{ .x = 35, .y = -5 }, .b = .{ .x = 45, .y = -15 } } }) orelse return;
+    const s2 = skEdit(.{ .segment = .{ .a = .{ .x = 45, .y = -15 }, .b = .{ .x = 65, .y = -15 } } }) orelse return;
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = s1, .role = .end }, .{ .geom = arc, .role = .start } } } } });
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arc, .role = .end }, .{ .geom = s2, .role = .start } } } } });
+    const w_s = skEdit(.{ .wire = .{ .found = &.{.{ .geom = s_curve }}, .count = 12 } }) orelse return;
+    _ = skEdit(.{ .wire_count = .{ .w = w_s, .count = 12, .major = 3 } });
+    const w_c = skEdit(.{ .wire = .{ .found = &.{.{ .geom = circle }}, .count = 24 } }) orelse return;
+    _ = skEdit(.{ .wire_count = .{ .w = w_c, .count = 24, .major = 6 } });
+    _ = skEdit(.{ .wire = .{ .found = &.{ .{ .geom = s1 }, .{ .geom = arc }, .{ .geom = s2 } }, .count = 8 } });
+    sk_sel.clearRetainingCapacity();
+    sk_sel.append(state.gpa, .{ .wire = w_s }) catch {};
+    state.view.cx = 2;
+    state.view.cy = 0;
+    state.view.ppm = 12;
+    state.view.fit = null;
+}
+
 fn loadTessellationSample() void {
     newSketchInOwnSpace();
     followHome();
@@ -23717,7 +23767,7 @@ fn skSelectedConnection(it: SkPlace) ?u32 {
             .point => |r| r.geom,
             .constraint => continue,
             .piece => |f| f.geom,
-            .crossing => continue,
+            .crossing, .wire => continue,
         };
         for (it.sketch.connectors.items, 0..) |c, ci| {
             if (c.start == g or c.end == g or std.mem.indexOfScalar(skl.GeomId, c.path.items, g) != null) return @intCast(ci);
@@ -23742,7 +23792,7 @@ fn skConnect() void {
             .curve => |g| from = .{ .curve = g },
             .constraint => {},
             .piece => |f| from = .{ .curve = f.geom },
-            .crossing => {},
+            .crossing, .wire => {},
         }
     }
     if (picks.len >= 2) switch (picks[1]) {
@@ -33854,7 +33904,7 @@ fn skSetConstruction(on: bool) void {
         },
         .constraint => {},
         .piece => {},
-        .crossing => {},
+        .crossing, .wire => {},
     };
     if (!on and (sk_tool == .ray or sk_tool == .line)) skChooseTool(.segment);
     if (!on) sk_geo_last[@intFromEnum(SkGeo.line)] = .segment;
@@ -33894,6 +33944,8 @@ const SkPick = union(enum) {
     /// makes a point there, held on both, and constrains that (the owner,
     /// 2026-11-26).
     crossing: skl.pieces.Crossing,
+    /// A path divided in equal parts (`skl.wires`), by one of its marks.
+    wire: u32,
 };
 var sk_sel: std.ArrayList(SkPick) = .empty;
 
@@ -35813,6 +35865,20 @@ fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) vo
         sk_hits[sk_nhits] = .{ .pick = .{ .constraint = @intCast(ci) }, .at = text_at };
         sk_nhits += 1;
     }
+    // A divided path's marks (after points and dimensions, before
+    // curves): a click on one chooses the path's marks; Tab locks on.
+    if (hidden.showsTag(.constraints)) {
+        const ar = dvui.currentWindow().arena();
+        for (s.wires.items, 0..) |w, wi| {
+            if (w.removed) continue;
+            for (skl.wires.marks(s, ar, w) catch continue) |mk| {
+                if (sk_nhits >= sk_hits.len) break;
+                if (skDist(mk.at, q) > radius) continue;
+                sk_hits[sk_nhits] = .{ .pick = .{ .wire = @intCast(wi) }, .at = mk.at };
+                sk_nhits += 1;
+            }
+        }
+    }
     for (curves[0..ncurves]) |c| {
         if (sk_nhits >= sk_hits.len) break;
         sk_hits[sk_nhits] = c;
@@ -36033,6 +36099,11 @@ fn skSnapper(it: SkPlace, moving: ?geom.Point) *const geom.snap.Snapper {
                     for (skPointsOf(sk, g, &buf, id)) |r| if (sk.point(r) catch null) |q| Add.pt(&s, a, q, o, moving);
                 },
             }
+        }
+        // Divided paths' marks: a grid along each path.
+        for (sk.wires.items) |w| {
+            if (w.removed) continue;
+            for (skl.wires.marks(sk, a, w) catch continue) |mk| s.addPoint(a, .{ .x = mk.at.x + o.x, .y = mk.at.y + o.y }) catch {};
         }
         s.addCrossings(a) catch {};
     }
@@ -36642,7 +36713,7 @@ fn skClickConstraints(g: skl.GeomId, roles: [3]SkClickRole) void {
                 .curve => |cv| if (own) |r| if (cv != g) {
                     _ = skEdit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = r, .on = cv } } } });
                 },
-                .constraint, .piece => {},
+                .constraint, .piece, .wire => {},
                 .crossing => |x| if (own) |r| if (skEdit(.{ .crossing = x })) |id| {
                     _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ r, .{ .geom = id, .role = .point } } } } });
                 },
@@ -36732,6 +36803,7 @@ fn skParts() SkSelParts {
             out.points[out.np] = skCrossingRef(x);
             out.np += 1;
         },
+        .wire => {},
     };
     return out;
 }
@@ -36787,6 +36859,7 @@ fn skPruneSelection() void {
             .constraint => |c| c < s.constraints.items.len,
             .piece => |f| f.geom < s.geometry.items.len and !s.geometry.items[f.geom].removed,
             .crossing => |x| x.a < s.geometry.items.len and !s.geometry.items[x.a].removed and x.b < s.geometry.items.len and !s.geometry.items[x.b].removed,
+            .wire => |w| skl.wires.get(s, w) != null,
         };
         if (!keep) _ = sk_sel.orderedRemove(i);
     }
@@ -36797,7 +36870,7 @@ fn skPruneSelection() void {
         const g = switch (sk_clicked.items[k].pick) {
             .curve => |c| c,
             .point => |r| r.geom,
-            .constraint, .crossing, .piece => continue,
+            .constraint, .crossing, .piece, .wire => continue,
         };
         if (g >= s.geometry.items.len or s.geometry.items[g].removed) _ = sk_clicked.orderedRemove(k);
     }
@@ -37611,6 +37684,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             kact("sketch.fill") => skFill(),
             kact("sketch.caption") => skAddCaption(),
             kact("sketch.connect") => skConnect(),
+            kact("sketch.divide") => skDividePath(),
             kact("sketch.end.update") => if (sketch_edit) |r| skAccept(r.sketch),
             kact("sketch.end.discard") => skDiscard(),
             kact("sketch.show.ink-only") => skToggleInkOnly(),
@@ -37803,7 +37877,7 @@ fn skInside(s: *const skl.Sketch) ?skl.GroupId {
                 const g = s.groups.objectOf(s.constraints.items[ci].group);
                 break :blk if (g == skl.group.none) null else g;
             } else null,
-            .crossing => null,
+            .crossing, .wire => null,
         } orelse continue;
         if (obj) |x| if (x != o) return null;
         obj = o;
@@ -37857,7 +37931,7 @@ fn skPickObject(s: *const skl.Sketch, p: SkPick) ?skl.GroupId {
         .curve => |c| c,
         .point => |r| r.geom,
         .constraint => return null,
-        .crossing => return null,
+        .crossing, .wire => return null,
         // A piece is always the geometry's own (ink inside an object).
         .piece => return null,
     };
@@ -38068,6 +38142,7 @@ fn skDeleteSelection() void {
             .point => |r| if (r.role == .point) geos.append(state.gpa, r.geom) catch {},
             .piece => {},
             .crossing => {},
+            .wire => |w| _ = skEdit(.{ .unwire = w }),
         }
     }
     // Constraints last first, so the indices hold.
@@ -38247,6 +38322,135 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: SkPlace) void {
         const loop = (skl.pieces.loopAround(s, ar, q) catch null) orelse return;
         for (loop) |f| skDrawFound(area, it, f, colors.select.opacity(0.5), 4 * px);
     }
+}
+
+// Divided paths (the owner, 2026-11-30: a path's length, and equal parts
+// marked along it as a grid, not as points) ------------------------------
+
+/// Divide path (Y): the selected curves and pieces of curves, one path
+/// end to end, marked in equal parts (`skl.wires`); the marks are then
+/// chosen.
+fn skDividePath() void {
+    const it = skItem() orelse return;
+    var buf: [256]skl.pieces.Found = undefined;
+    const fs = skFound(&buf);
+    if (fs.len == 0) return tell("Divide path: select a curve, or pieces of curves end to end (Shift+click), first. ");
+    if (!skFoundOnePath(it.sketch, fs)) return tell("Divide path: the selection is not one path end to end. ");
+    if (skEdit(.{ .wire = .{ .found = fs, .count = sk_wire_parts } })) |w| {
+        sk_sel.clearRetainingCapacity();
+        sk_sel.append(state.gpa, .{ .wire = w }) catch {};
+        tell("The path is marked in equal parts; set how many in Properties. ");
+    }
+}
+
+/// Parts a newly divided path is marked in (the last chosen).
+var sk_wire_parts: u32 = 10;
+
+/// Whether pieces `fs` make one path, end to end (open or closed).
+fn skFoundOnePath(s: *const skl.Sketch, fs: []const skl.pieces.Found) bool {
+    const a = dvui.currentWindow().arena();
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    for (fs) |f| skl.pieces.foundSegments(s, a, f, &segs) catch return false;
+    const rs = skl.Sketch.runs(a, segs.items) catch return false;
+    return rs.len == 1;
+}
+
+/// The length of the selected curves and pieces, mm (null: none).
+fn skSelectionLength(s: *const skl.Sketch) ?f64 {
+    var buf: [256]skl.pieces.Found = undefined;
+    const fs = skFound(&buf);
+    if (fs.len == 0) return null;
+    const a = dvui.currentWindow().arena();
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    for (fs) |f| skl.pieces.foundSegments(s, a, f, &segs) catch return null;
+    if (segs.items.len == 0) return null;
+    var m = geom.arclength.Measure.init(a, segs.items) catch return null;
+    return m.length();
+}
+
+/// The divided path chosen (its marks), if one is.
+fn skSelectedWire(s: *const skl.Sketch) ?u32 {
+    for (sk_sel.items) |p| switch (p) {
+        .wire => |w| if (skl.wires.get(s, w) != null) return w,
+        else => {},
+    };
+    return null;
+}
+
+/// Each divided path's marks: ticks across it (a major one longer), the
+/// chosen path's in the selection's colour, its path under them.
+fn skDrawWires(area: dvui.Rect.Physical, it: SkPlace) void {
+    const s = it.sketch;
+    if (!it.shows(.constraints)) return;
+    const px = dvui.windowNaturalScale();
+    const ar = dvui.currentWindow().arena();
+    const per_px = px / state.view.ppm;
+    for (s.wires.items, 0..) |w, wi| {
+        if (w.removed) continue;
+        const chosen = skSelected(.{ .wire = @intCast(wi) });
+        const colour = if (chosen) colors.select else colors.guide;
+        if (chosen) for (w.pieces.items) |p| {
+            var segs: std.ArrayList(geom.Segment) = .empty;
+            skl.pieces.appendSegments(s, ar, p, &segs) catch continue;
+            for (segs.items) |sg| {
+                var pts: std.ArrayList(geom.Point) = .empty;
+                pts.append(ar, sg.start()) catch continue;
+                flatten(ar, &pts, sg, 0.5 / state.view.ppm) catch continue;
+                const phys = ar.alloc(dvui.Point.Physical, pts.items.len) catch continue;
+                for (pts.items, phys) |q, *o| o.* = skPx(area, it, q);
+                dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 5 * px, .color = .{ .color = colors.select.opacity(0.25) } });
+            }
+        };
+        const ms = skl.wires.marks(s, ar, w) catch continue;
+        // Marks closer than 3 px drawn every so often only.
+        const part = (skl.wires.partLength(s, ar, w) catch 0) / per_px;
+        const step: usize = if (part >= 3) 1 else @intFromFloat(@ceil(3 / @max(part, 1e-3)));
+        for (ms) |mk| {
+            if (!mk.major and mk.index % step != 0) continue;
+            const half: f64 = @as(f64, if (mk.major) 8 else 5) * per_px;
+            const n: geom.Point = .{ .x = -mk.dir.y * half, .y = mk.dir.x * half };
+            const a = skPx(area, it, .{ .x = mk.at.x - n.x, .y = mk.at.y - n.y });
+            const b = skPx(area, it, .{ .x = mk.at.x + n.x, .y = mk.at.y + n.y });
+            dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = @as(f32, if (mk.major or chosen) 1.6 else 1.2) * px, .color = .{ .color = colour } });
+        }
+    }
+}
+
+/// Properties of what is chosen along paths: the selected curves'
+/// length, and a divided path's (its length, parts, part length, every
+/// how many a longer mark; Remove marks).
+fn skPathProperties(it: SkPlace) void {
+    const s = it.sketch;
+    const u = docUnits();
+    if (skSelectedWire(s)) |wi| {
+        const saved_group = pushGroup("wire");
+        defer popGroup(saved_group);
+        const ar = dvui.currentWindow().arena();
+        const w = s.wires.items[wi];
+        heading("{s}", .{"Divided path"}, 8401);
+        const len = skl.wires.length(s, ar, w.pieces.items) catch 0;
+        propText("Length", "{d:.3} {s}", .{ len * u.perMm(), u.symbol() }, 8402);
+        if (numberProp("Parts", @floatFromInt(w.count), 1, @floatFromInt(skl.wires.max_count), 8403)) |v| {
+            const n: u32 = @intFromFloat(@round(v));
+            sk_wire_parts = n;
+            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = n, .major = w.major } });
+        }
+        if (len > 0) if (numberProp("Part length, mm", len / @as(f64, @floatFromInt(@max(w.count, 1))), 1e-3, len, 8404)) |v| {
+            // As near that part length as whole parts come.
+            const n: u32 = @intFromFloat(std.math.clamp(@round(len / v), 1, @as(f64, @floatFromInt(skl.wires.max_count))));
+            sk_wire_parts = n;
+            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = n, .major = w.major } });
+        };
+        if (numberProp("Longer every", @floatFromInt(w.major), 0, @floatFromInt(skl.wires.max_count), 8405)) |v| {
+            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = w.count, .major = @intFromFloat(@round(v)) } });
+        }
+        keyButton(@src(), "remove-marks", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
+        return;
+    }
+    const len = skSelectionLength(s) orelse return;
+    const saved_group = pushGroup("path");
+    defer popGroup(saved_group);
+    propText("Path length", "{d:.3} {s}", .{ len * u.perMm(), u.symbol() }, 8406);
 }
 
 /// The area a click of the fill or tessellate tool takes, at the pointer:
@@ -38431,6 +38635,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         }
     }
     skDrawPieces(area, it);
+    skDrawWires(area, it);
     skDrawFlash(area, it);
     // Equal sizes and angles in named sets: each member marked with its
     // set's name, the set's value noted once.
@@ -39024,6 +39229,16 @@ fn sketchInkKeys() void {
         elementTip(@src(), wj.borderRectScale().r, "caption.connect", false, 0);
     }
     {
+        const saved_group = pushGroup("wire");
+        defer popGroup(saved_group);
+        var fbuf: [256]skl.pieces.Found = undefined;
+        const prev_a = faintUnless(skFound(&fbuf).len > 0);
+        defer dvui.alphaSet(prev_a);
+        var wd: dvui.WidgetData = undefined;
+        keyIcon(@src(), "divide-path", dvui.entypo.dots_three_horizontal, 0, .{ .data_out = &wd });
+        elementTip(@src(), wd.borderRectScale().r, "wire.divide-path", false, 0);
+    }
+    {
         // Ink only: the sketch's layer shows its ink alone (`layout.tags`),
         // tinted while it does.
         const saved_group = pushGroup("sketch.show");
@@ -39356,6 +39571,7 @@ fn sketchModeProperties() void {
     }
     if (skSelectedConnection(it)) |ci| connectionProperties(sketch_edit.?.sketch, ci);
     if (skSelectedObject(it)) |obj| objectProperties(it, obj);
+    skPathProperties(it);
     sketchInkProperties();
     sketchFillProperties();
     skAutoProperties();
@@ -39401,7 +39617,7 @@ fn skConstraintList(it: SkPlace) void {
             .point => |r| r.geom,
             .constraint => continue,
             .piece => |f| f.geom,
-            .crossing => continue,
+            .crossing, .wire => continue,
         };
         if (np < picked.len) {
             picked[np] = g;
@@ -39623,7 +39839,7 @@ fn sketchPhysicalWhen(it: SkPlace) void {
         .point => |r| if (r.role == .point) r.geom else return,
         .constraint => return,
         .piece => return,
-        .crossing => return,
+        .crossing, .wire => return,
     };
     const geo = it.sketch.geometry.items[g];
     if (!geo.construction or geo.kind == .line or geo.kind == .ray) return;

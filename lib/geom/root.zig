@@ -35,6 +35,9 @@ pub const tessellate = @import("tessellate.zig");
 /// Snapping drags to targets (edges, centres, lines, points, the grid),
 /// with the guides that show it.
 pub const snap = @import("snap.zig");
+/// Lengths along curves (exact where there is a closed form, integrated
+/// otherwise) and places at lengths along a path: equal subdivisions.
+pub const arclength = @import("arclength.zig");
 
 pub const Point = struct {
     x: f64,
@@ -753,6 +756,7 @@ test "affine composition applies left to right" {
 }
 
 test {
+    _ = arclength;
     _ = spring;
     _ = fill;
     _ = boolean;

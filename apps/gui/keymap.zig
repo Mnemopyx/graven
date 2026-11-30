@@ -66,7 +66,7 @@ pub const modes = [_]M{
     // A panel's grid instances being placed.
     .{ .name = "panel-edit", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{"panel-edit"} },
     // A sketch being drawn and constrained, and its summary.
-    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform" } },
+    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform" } },
     .{ .name = "sketch.summary", .kind = .sub, .parent = "sketch", .allows = &.{"sketch.summary"} },
     // Text being typed somewhere, the canvas or a field (whatever asked
     // for text input last frame): the digraph key, and the two characters
@@ -309,6 +309,7 @@ pub const action_defs = [_]A{
     .{ .name = "sketch.fill", .repeat = true },
     .{ .name = "sketch.caption" },
     .{ .name = "sketch.connect" },
+    .{ .name = "sketch.divide" },
     .{ .name = "sketch.summary.leave", .repeat = true },
     .{ .name = "sketch.summary.back", .repeat = true },
 
@@ -722,6 +723,8 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "f", .action = "sketch.fill" },
     .{ .mode = "sketch", .chord = "n", .action = "sketch.caption" },
     .{ .mode = "sketch", .chord = "j", .action = "sketch.connect" },
+    // Divide path (the owner, 2026-11-30): equal parts marked along it.
+    .{ .mode = "sketch", .chord = "y", .action = "sketch.divide" },
 } ++ enters("sketch.summary", "sketch.summary.leave") ++ [_]B{
     .{ .mode = "sketch.summary", .chord = "escape", .action = "sketch.summary.back" },
 };

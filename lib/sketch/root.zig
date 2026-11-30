@@ -40,6 +40,9 @@ pub const pieces = @import("pieces.zig");
 pub const enclosed = @import("enclosed.zig");
 /// Tessellations: areas filled with tiles, macro objects.
 pub const tessellation = @import("tessellation.zig");
+/// Paths marked in equal parts: grids along paths (wires).
+pub const wires = @import("wires.zig");
+const wires_ = wires;
 
 const Allocator = std.mem.Allocator;
 const Point = geom.Point;
@@ -153,6 +156,8 @@ pub const Sketch = struct {
     /// The areas its tessellations fill (`Geometry.tessellation.outline`
     /// indexes it): each a closed path of its curves, as pieces.
     tilings: std.ArrayList(tessellation.Outline) = .empty,
+    /// Paths marked in equal parts (`wires.zig`): grids along paths.
+    wires: std.ArrayList(wires_.Wire) = .empty,
 
     pub fn init(a: Allocator) Error!Sketch {
         var s: Sketch = .{};
@@ -175,6 +180,8 @@ pub const Sketch = struct {
         s.groups.deinit(a);
         for (s.tilings.items) |*t| t.pieces.deinit(a);
         s.tilings.deinit(a);
+        for (s.wires.items) |*w| w.pieces.deinit(a);
+        s.wires.deinit(a);
     }
 
     /// A copy in `a`, sharing nothing with this one (constraint names
@@ -202,6 +209,12 @@ pub const Sketch = struct {
             var copy: tessellation.Outline = .{};
             try copy.pieces.appendSlice(a, t.pieces.items);
             try c.tilings.append(a, copy);
+        }
+        for (s.wires.items) |w| {
+            var copy = w;
+            copy.pieces = .empty;
+            try copy.pieces.appendSlice(a, w.pieces.items);
+            try c.wires.append(a, copy);
         }
         return c;
     }
@@ -1096,6 +1109,7 @@ test {
     _ = pieces;
     _ = enclosed;
     _ = tessellation;
+    _ = wires;
 }
 
 /// Where `q` is round the ellipse centre + u cos t + v sin t (u, v at
