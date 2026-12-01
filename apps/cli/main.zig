@@ -712,6 +712,9 @@ fn printChecks(init: std.process.Init, m: *const layout.Model, pi: usize, placed
             .stroke, .gap => std.debug.print(" z {d:.2}-{d:.2}{s}{s}", .{ f.z[0], f.z[1], if (f.colour != null) " " else "", f.colour orelse "" }),
             .cap, .depth => std.debug.print(" {d:.3} mm", .{f.value}),
             .colours => std.debug.print(" {d}", .{f.value}),
+            .corner => std.debug.print(" {d:.1} deg", .{f.value}),
+            .radius, .hole => std.debug.print(" {d:.3} mm", .{f.value}),
+            .piece => std.debug.print(" {d:.2} mm2", .{f.value}),
             .size => std.debug.print(" {d:.1} x {d:.1} x {d:.1}", .{ f.extent[0], f.extent[1], f.extent[2] }),
         }
         std.debug.print("\n", .{});
