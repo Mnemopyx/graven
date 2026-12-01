@@ -39,6 +39,8 @@
 #include <Precision.hxx>
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Writer.hxx>
+#include <STEPControl_Reader.hxx>
+#include <Interface_Static.hxx>
 #include <STEPControl_StepModelType.hxx>
 #include <ShapeFix_Face.hxx>
 #include <Standard_Failure.hxx>
@@ -512,4 +514,19 @@ extern "C" void os_mesh_free(os_mesh *m) {
     m->xyz = nullptr;
     m->idx = nullptr;
     m->edges = nullptr;
+}
+
+extern "C" int os_read_step(const char *path, os_solid **out) {
+    *out = nullptr;
+    return guarded([&]() -> int {
+        silence_occt();
+        STEPControl_Reader reader;
+        Interface_Static::SetCVal("xstep.cascade.unit", "MM");
+        if (reader.ReadFile(path) != IFSelect_RetDone) return fail(std::string("could not read STEP file ") + path);
+        if (reader.TransferRoots() == 0) return fail("the STEP file holds no shape");
+        TopoDS_Shape shape = reader.OneShape();
+        if (shape.IsNull()) return fail("the STEP file holds no shape");
+        *out = new os_solid{shape};
+        return OS_OK;
+    });
 }

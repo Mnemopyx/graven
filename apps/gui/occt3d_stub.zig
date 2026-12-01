@@ -27,6 +27,17 @@ pub fn meshSlabs(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, o
     return error.Unavailable;
 }
 
+pub const RefMesh = struct {
+    pos: []const [3]f32 = &.{},
+    tris: []const [3]u32 = &.{},
+    edges: []const [2]u32 = &.{},
+};
+
+pub fn meshStep(a: Allocator, path: []const u8, deflection: f64) Error!RefMesh {
+    _ = .{ a, path, deflection };
+    return error.Unavailable;
+}
+
 pub fn writeStep(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, name: []const u8, path: []const u8) Error!void {
     _ = .{ gpa, a, slabs, name, path };
     return error.Unavailable;

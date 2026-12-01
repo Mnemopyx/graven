@@ -872,6 +872,9 @@ const Context = union(enum) {
     /// The document's image files (what image fills paint with), and one.
     image_files,
     image_file: usize,
+    /// The document's 3D references (parts read from STEP files), and one.
+    references3d,
+    reference3d: usize,
     /// A grid on a panel.
     grid: struct { parent: Parent, index: usize },
     /// The file's tile prototypes, and one of them.
@@ -938,6 +941,8 @@ const Context = union(enum) {
             .figure_def => "Figure",
             .image_files => "Images",
             .image_file => "Image file",
+            .references3d => "3D references",
+            .reference3d => "3D reference",
             .grid => "Grid",
             .prototypes => "Tile prototypes",
             .prototype => "Tile prototype",
@@ -5243,6 +5248,7 @@ fn contextOfRef(ref: layout.model.Model.Ref) ?Context {
             .processes => .processes,
             .materials => .materials,
             .plans => .plans,
+            .references3d => .references3d,
             .paragraph_styles => null,
         },
         .style => |id| .{ .style = id },
@@ -5254,6 +5260,7 @@ fn contextOfRef(ref: layout.model.Model.Ref) ?Context {
         .process => |id| .{ .process = id },
         .material => |id| .{ .material = id },
         .plan => |id| .{ .plan = id },
+        .reference3d => |i| .{ .reference3d = i },
         .paragraph_style => null,
     };
 }
@@ -5475,6 +5482,8 @@ fn contextValid(c: Context) bool {
         .figure_def => |i| i < m.figures.items.len,
         .image_files => true,
         .image_file => |i| i < m.image_files.items.len,
+        .references3d => true,
+        .reference3d => |i| i < m.references3d.items.len,
         .grid => |g| m.hasParent(g.parent) and g.index < m.gridsIn(g.parent).len,
         .prototype => |id| m.protoIndex(id) != null,
         .flows => true,
@@ -7212,6 +7221,10 @@ fn partTree() void {
     if (state.model.image_files.items.len > 0) if (treeNode(.image_files, "Images", 1, true, false)) {
         for (state.model.image_files.items, 0..) |f, i| _ = treeNode(.{ .image_file = i }, f.name, 2, false, false);
     };
+    // Always listed: where 3D references are added.
+    if (treeNode(.references3d, "3D references", 1, state.model.references3d.items.len > 0, false)) {
+        for (state.model.references3d.items, 0..) |r, i| _ = treeNode(.{ .reference3d = i }, r.name, 2, false, false);
+    }
     // Every constraint, wherever it is and whether what it names is still
     // there (the owner, 2026-11-24): one place to choose any of them.
     if (state.model.constraints.items.len > 0) if (treeNode(.constraints, "Constraints", 1, true, false)) {
@@ -7572,7 +7585,7 @@ fn inContext(pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .figure_place, .constraints, .constraint => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .figure_place, .constraints, .constraint => false,
     };
 }
 
@@ -13748,6 +13761,8 @@ const MeshJob = struct {
     /// The plan's tolerance: OCCT's mesh deflection.
     tolerance: f64,
     parts: []const struct { slabs: []const layout.fab.Slab, offset: [2]f64 },
+    /// 3D references shown with the parts (tiles' keycaps).
+    instances: []const RefInstance = &.{},
     result: occt3d.Mesh = .{},
     failed: ?[]const u8 = null,
     ms: f64 = 0,
@@ -13763,11 +13778,158 @@ const MeshJob = struct {
                 break;
             };
         }
+        if (job.failed == null) placeInstances(a, job.instances, job.tolerance, &job.result) catch {
+            job.failed = "out of memory";
+        };
         job.ms = clock.lap();
         job.done.store(true, .release);
     }
 };
 var mesh_job: ?*MeshJob = null;
+
+/// A 3D reference shown in a 3D view: its file (as found), its up axis
+/// and colour, and where it stands: centred on (x, y), its foot at z,
+/// turned `turn` degrees about the vertical.
+const RefInstance = struct {
+    path: []const u8,
+    name: []const u8,
+    up: layout.model.Up3d,
+    colour: layout.model.FabColour,
+    x: f64,
+    y: f64,
+    z: f64,
+    turn: f64,
+};
+
+/// 3D reference files read and meshed, by path, in Graven's axes (z up),
+/// kept while the app runs: only the build in the background touches it
+/// (one at a time). A file that could not be read is kept as null.
+var ref_meshes: std.StringHashMapUnmanaged(?occt3d.RefMesh) = .empty;
+var ref_arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
+/// Files that could not be read in the last build, for the view to say.
+var ref_missing: std.atomic.Value(usize) = .init(0);
+
+/// Reference file `path`'s mesh, z up (read and meshed the first time).
+fn refMesh(path: []const u8, up: layout.model.Up3d, tolerance: f64) ?occt3d.RefMesh {
+    const a = ref_arena.allocator();
+    var kb: [1100]u8 = undefined;
+    const key = std.fmt.bufPrint(&kb, "{s}|{s}|{d}", .{ @tagName(up), path, tolerance }) catch return null;
+    if (ref_meshes.get(key)) |got| return got;
+    const k = a.dupe(u8, key) catch return null;
+    var got: ?occt3d.RefMesh = occt3d.meshStep(a, path, tolerance) catch null;
+    if (got) |*rm| {
+        // Into Graven's axes: the file's up axis made z.
+        const pos = a.dupe([3]f32, rm.pos) catch return null;
+        for (pos) |*p| {
+            const q = p.*; // a copy: the result aliases p
+            p.* = switch (up) {
+                .z => q,
+                .y => .{ q[0], -q[2], q[1] },
+                .x => .{ q[1], q[2], q[0] },
+            };
+        }
+        rm.pos = pos;
+    }
+    ref_meshes.put(a, k, got) catch return null;
+    return got;
+}
+
+/// `instances` meshed (each file once) and appended to `into`, in `a`.
+fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, tolerance: f64, into: *occt3d.Mesh) !void {
+    if (instances.len == 0) return;
+    var pos: std.ArrayList([3]f32) = .empty;
+    var tris: std.ArrayList([3]u32) = .empty;
+    var colour: std.ArrayList(layout.model.FabColour) = .empty;
+    var edges: std.ArrayList([2]u32) = .empty;
+    try pos.appendSlice(a, into.pos);
+    try tris.appendSlice(a, into.tris);
+    try colour.appendSlice(a, into.colour);
+    try edges.appendSlice(a, into.edges);
+    var missing: usize = 0;
+    for (instances) |in| {
+        const rm = refMesh(in.path, in.up, tolerance) orelse {
+            missing += 1;
+            continue;
+        };
+        if (rm.pos.len == 0) continue;
+        // Its footprint's centre and its foot.
+        var lo: [3]f32 = rm.pos[0];
+        var hi: [3]f32 = rm.pos[0];
+        for (rm.pos) |p| for (0..3) |k| {
+            lo[k] = @min(lo[k], p[k]);
+            hi[k] = @max(hi[k], p[k]);
+        };
+        const cx = (lo[0] + hi[0]) / 2;
+        const cy = (lo[1] + hi[1]) / 2;
+        const t = std.math.degreesToRadians(in.turn);
+        const ct: f32 = @floatCast(@cos(t));
+        const st: f32 = @floatCast(@sin(t));
+        const base: u32 = @intCast(pos.items.len);
+        for (rm.pos) |p| {
+            const dx = p[0] - cx;
+            const dy = p[1] - cy;
+            try pos.append(a, .{ @as(f32, @floatCast(in.x)) + dx * ct - dy * st, @as(f32, @floatCast(in.y)) + dx * st + dy * ct, @as(f32, @floatCast(in.z)) + p[2] - lo[2] });
+        }
+        for (rm.tris) |tr| {
+            try tris.append(a, .{ base + tr[0], base + tr[1], base + tr[2] });
+            try colour.append(a, in.colour);
+        }
+        for (rm.edges) |e| try edges.append(a, .{ base + e[0], base + e[1] });
+    }
+    ref_missing.store(missing, .release);
+    into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped };
+}
+
+/// Reference file `path` as Graven finds it: relative to the document's
+/// folder (the example's, for an example), else as it is.
+fn refPath(a: std.mem.Allocator, path: []const u8) []const u8 {
+    if (std.fs.path.isAbsolute(path)) return path;
+    const doc = fonts_from orelse file_path orelse return path;
+    const dir = std.fs.path.dirname(doc) orelse return path;
+    return std.fs.path.join(a, &.{ dir, path }) catch path;
+}
+
+/// Whether any of panel `pi`'s tiles carries a 3D reference.
+fn panelCarriesSolids(pi: usize) bool {
+    const m = &state.model;
+    const placed = placedOf(.{ .panel = pi }) orelse return false;
+    for (placed.tiles) |pt| {
+        const ti = m.tileIndex(pt.id) orelse continue;
+        const t = m.tiles.items[ti];
+        const pk = m.protoIndex(t.prototype) orelse continue;
+        if (m.prototypes.items[pk].solidFor(t.w, t.h) != null) return true;
+    }
+    return false;
+}
+
+/// The 3D references panel `pi`'s tiles carry (their prototypes' solids
+/// for their sizes), each centred on its tile's body, standing at `z`.
+fn tileInstances(a: std.mem.Allocator, pi: usize, z: f64, into: *std.ArrayList(RefInstance)) !void {
+    const m = &state.model;
+    const placed = placedOf(.{ .panel = pi }) orelse return;
+    const o = panelOrigin(pi);
+    for (placed.tiles) |pt| {
+        if (pt.spacer or pt.grid != null) continue;
+        const ti = m.tileIndex(pt.id) orelse continue;
+        const tile = m.tiles.items[ti];
+        if (tile.removed) continue;
+        const pk = m.protoIndex(tile.prototype) orelse continue;
+        const so = m.prototypes.items[pk].solidFor(tile.w, tile.h) orelse continue;
+        const ri = m.reference3dIndex(so.reference) orelse continue;
+        const ref = m.references3d.items[ri];
+        const b = pt.body;
+        try into.append(a, .{
+            .path = refPath(a, ref.path),
+            .name = ref.name,
+            .up = ref.up,
+            .colour = .{ .name = ref.name, .color = ref.colour },
+            .x = o.x + (b.x0 + b.x1) / 2,
+            .y = o.y + (b.y0 + b.y1) / 2,
+            .z = z,
+            .turn = so.turn,
+        });
+    }
+}
 
 const Clock = struct {
     last: i128,
@@ -13836,6 +13998,7 @@ fn planMesh(plan: manufacture.Plan) ?occt3d.Mesh {
     const a = job.arena.allocator();
     var clock = Clock.start();
     var parts: std.ArrayList(@typeInfo(@TypeOf(job.parts)).pointer.child) = .empty;
+    var instances: std.ArrayList(RefInstance) = .empty;
     for (plan.parts) |pt| {
         const pi = m.panelIndex(pt.panel) orelse continue;
         if (placedOf(.{ .panel = pi }) == null) continue;
@@ -13852,8 +14015,12 @@ fn planMesh(plan: manufacture.Plan) ?occt3d.Mesh {
         }
         const o = panelOrigin(pi);
         parts.append(a, .{ .slabs = slabs, .offset = .{ o.x, o.y } }) catch continue;
+        var top: f64 = 0;
+        for (exact) |sl| top = @max(top, sl.z1);
+        tileInstances(a, pi, top, &instances) catch {};
     }
     job.parts = parts.items;
+    job.instances = instances.items;
     _ = clock.lap();
     job.thread = std.Thread.spawn(.{}, MeshJob.run, .{job}) catch {
         job.run();
@@ -14061,6 +14228,18 @@ fn fitCam(c: *Cam3d, area: dvui.Rect.Physical, ms: occt3d.Mesh) void {
     const span = @max(hi[0] - lo[0], hi[1] - lo[1]);
     c.ppm = 0.85 * @min(area.w, area.h) / @max(span, 1);
     c.set = true;
+    // GRAVEN_CAM3D=yaw,pitch[,zoom[,x,y]]: the camera's turn and tilt
+    // (degrees), zoom over the fit, and the point looked at (mm), for
+    // screenshots.
+    if (platform.env("GRAVEN_CAM3D")) |spec| {
+        var v: [5]?f64 = @splat(null);
+        var it = std.mem.splitScalar(u8, spec, ',');
+        for (&v) |*x| x.* = if (it.next()) |t| std.fmt.parseFloat(f64, std.mem.trim(u8, t, " ")) catch null else null;
+        if (v[0]) |y| c.yaw = std.math.degreesToRadians(y);
+        if (v[1]) |pt| c.pitch = std.math.degreesToRadians(pt);
+        if (v[2]) |z| c.ppm *= z;
+        if (v[3] != null and v[4] != null) c.target = .{ v[3].?, v[4].?, c.target[2] };
+    }
 }
 
 /// Manufacturing view `v`: its plan's parts where they sit on the canvas,
@@ -18233,6 +18412,8 @@ fn lowerKind() []const u8 {
         .figure_def => "figure",
         .image_files => "images",
         .image_file => "image file",
+        .references3d => "3D references",
+        .reference3d => "3D reference",
         .figure_place => "placed figure",
     };
 }
@@ -21225,10 +21406,11 @@ const button_handlers = [_]ButtonHandler{
     handler("plans.add-a-plan", struct {
         fn f(_: i32) void {
             const m = &state.model;
-            // Over every panel with fabrication layers, of no material yet.
+            // Over every panel with fabrication layers, or tiles carrying
+            // 3D references, of no material yet.
             const ar = dvui.currentWindow().arena();
             var parts: std.ArrayList(manufacture.Part) = .empty;
-            for (m.panels.items) |pn| if (pn.fab.layers.len > 0 and pn.id != .none) {
+            for (m.panels.items, 0..) |pn, pi| if ((pn.fab.layers.len > 0 or panelCarriesSolids(pi)) and pn.id != .none) {
                 parts.append(ar, .{ .panel = pn.id }) catch return;
             };
             var pb: [32]u8 = undefined;
@@ -21621,6 +21803,27 @@ const button_handlers = [_]ButtonHandler{
     handler("fill.new-fill-style", struct {
         fn f(_: i32) void {
             newFillStyle();
+        }
+    }.f),
+    handler("references3d.add-a-3d-reference", struct {
+        fn f(_: i32) void {
+            const path = (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Add a 3D reference", .filters = &.{ "*.step", "*.stp" }, .filter_description = "STEP files" }) catch null) orelse return;
+            addReference3d(path);
+        }
+    }.f),
+    handler("reference3d.remove", struct {
+        fn f(_: i32) void {
+            const i = switch (state.context) {
+                .reference3d => |i| i,
+                else => return,
+            };
+            const m = &state.model;
+            if (i >= m.references3d.items.len) return;
+            act(.removeReference3d, .{m.references3d.items[i].id}) catch {
+                tell("Tiles carry that 3D reference: choose none for them in their prototype first. ");
+                return;
+            };
+            state.context = .references3d;
         }
     }.f),
     handler("images.import-image", struct {
@@ -22798,6 +23001,8 @@ fn properties() !void {
         .figure_def => |i| figureProperties(i),
         .image_files => imageFilesProperties(),
         .image_file => |i| imageFileProperties(i),
+        .references3d => references3dProperties(),
+        .reference3d => |i| reference3dProperties(i),
         .grid => |g| try gridProperties(g.parent, g.index),
         .prototypes => propText("Prototypes", "{d}", .{state.model.prototypes.items.len}, 1),
         .prototype => |id| {
@@ -23050,6 +23255,8 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     }
     endSection();
     keyButton(@src(), "add-track", 0, .{ .id_extra = 799, .gravity_x = 1, .margin = .{ .y = 8 } });
+
+    prototypeSolids(id, p);
 
     heading("Art", .{}, 600);
     const art = p.art orelse {
@@ -40212,6 +40419,150 @@ fn sketchDefProperties(index: usize) void {
 }
 
 /// The document's figures: how many, and Import SVG.
+/// The document's 3D references: how many; a file to add, typed or
+/// chosen.
+fn references3dProperties() void {
+    const saved_group = pushGroup("references3d");
+    defer popGroup(saved_group);
+    propText("3D references", "{d}", .{state.model.references3d.items.len}, 1);
+    if (!occt3d.available) propText("Shown", "{s}", .{"not in this build (no OCCT)"}, 2);
+    // A path typed (relative to the document's folder) adds it.
+    if (textProp("Add from file", "", 3)) |path| addReference3d(path);
+    keyButton(@src(), "add-a-3d-reference", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+}
+
+/// Adds STEP file `path` as a 3D reference, named for the file, kept
+/// relative to the document's folder where it is inside it; chosen.
+fn addReference3d(path: []const u8) void {
+    const ext = std.fs.path.extension(path);
+    if (!std.ascii.eqlIgnoreCase(ext, ".step") and !std.ascii.eqlIgnoreCase(ext, ".stp")) {
+        tell("A 3D reference is a STEP file (.step or .stp). ");
+        return;
+    }
+    var kept = path;
+    if (std.fs.path.isAbsolute(path)) if (fonts_from orelse file_path) |doc| if (std.fs.path.dirname(doc)) |dir| {
+        const abs_dir: []const u8 = platform.absolutePath(dvui.io, dvui.currentWindow().arena(), dir) orelse dir;
+        if (std.mem.startsWith(u8, path, abs_dir) and path.len > abs_dir.len + 1 and std.fs.path.isSep(path[abs_dir.len])) kept = path[abs_dir.len + 1 ..];
+    };
+    const base = std.fs.path.basename(path);
+    const stem = base[0 .. base.len - ext.len];
+    const i = act(.addReference3d, .{ stem, kept, layout.model.Up3d.z }) catch {
+        tell("That 3D reference could not be added. ");
+        return;
+    };
+    state.context = .{ .reference3d = i };
+    tell("3D reference added: give tiles it in their prototype's 3D references, and see it in a manufacturing view in 3D. ");
+}
+
+/// A 3D reference's properties: its name, file, up axis and colour; how
+/// many tiles carry it; Remove.
+fn reference3dProperties(index: usize) void {
+    const saved_group = pushGroup("reference3d");
+    defer popGroup(saved_group);
+    const m = &state.model;
+    if (index >= m.references3d.items.len) return;
+    const r = m.references3d.items[index];
+    var next = r;
+    var changed = false;
+    if (textProp("Name", r.name, 1)) |v| {
+        next.name = v;
+        changed = true;
+    }
+    if (textProp("File", r.path, 2)) |v| {
+        next.path = v;
+        changed = true;
+    }
+    {
+        const names = [_][]const u8{ "z", "y", "x" };
+        if (choiceRow("Up axis", &names, @intFromEnum(r.up), 3)) |k| {
+            next.up = @enumFromInt(k);
+            changed = true;
+        }
+    }
+    {
+        var hb: [8]u8 = undefined;
+        const hex = std.fmt.bufPrint(&hb, "#{x:0>2}{x:0>2}{x:0>2}", .{ r.colour.r, r.colour.g, r.colour.b }) catch "";
+        if (textProp("Colour", hex, 4)) |v| {
+            const t = std.mem.trimStart(u8, std.mem.trim(u8, v, " "), "#");
+            if (t.len == 6) if (std.fmt.parseInt(u24, t, 16)) |x| {
+                next.colour = .{ .r = @intCast(x >> 16), .g = @intCast((x >> 8) & 0xff), .b = @intCast(x & 0xff) };
+                changed = true;
+            } else |_| {};
+        }
+    }
+    if (changed) actM(mergeKey(.{ "reference3d", r.id }), .setReference3d, .{ r.id, next }) catch tell("That name or file cannot be used. ");
+    var uses: usize = 0;
+    for (m.tiles.items) |t| {
+        if (t.removed) continue;
+        const pk = m.protoIndex(t.prototype) orelse continue;
+        const so = m.prototypes.items[pk].solidFor(t.w, t.h) orelse continue;
+        if (so.reference == r.id) uses += 1;
+    }
+    propText("Tiles carrying it", "{d}", .{uses}, 5);
+    keyButton(@src(), "remove", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+}
+
+/// A prototype's 3D references by tile size: a row for each size its tiles
+/// take (and each size given one), the reference its tiles of that size
+/// carry and how far it is turned.
+fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototype) void {
+    const m = &state.model;
+    if (m.references3d.items.len == 0 and p.solids.len == 0) return;
+    const ar = dvui.currentWindow().arena();
+    var sizes: std.ArrayList([2]f64) = .empty;
+    const has = struct {
+        fn f(list: []const [2]f64, w: f64, h: f64) bool {
+            for (list) |x| if (@abs(x[0] - w) < 1e-6 and @abs(x[1] - h) < 1e-6) return true;
+            return false;
+        }
+    }.f;
+    for (m.tiles.items) |t| {
+        if (t.removed or t.prototype != id or has(sizes.items, t.w, t.h)) continue;
+        sizes.append(ar, .{ t.w, t.h }) catch return;
+    }
+    for (p.solids) |so| if (!has(sizes.items, so.w, so.h)) sizes.append(ar, .{ so.w, so.h }) catch return;
+    std.mem.sort([2]f64, sizes.items, {}, struct {
+        fn lt(_: void, a: [2]f64, b: [2]f64) bool {
+            return if (a[1] != b[1]) a[1] < b[1] else a[0] < b[0];
+        }
+    }.lt);
+    heading("3D references", .{}, 1500);
+    const names = ar.alloc([]const u8, m.references3d.items.len + 1) catch return;
+    names[0] = "none";
+    for (m.references3d.items, 1..) |r, k| names[k] = r.name;
+    for (sizes.items, 0..) |sz, k| {
+        const label = std.fmt.allocPrint(ar, "{d} × {d} u", .{ sz[0], sz[1] }) catch return;
+        const key = std.fmt.allocPrint(ar, "w{d} h{d}", .{ sz[0], sz[1] }) catch return;
+        const cur = p.solidFor(sz[0], sz[1]);
+        var choice: usize = 0;
+        if (cur) |so| if (m.reference3dIndex(so.reference)) |ri| {
+            choice = ri + 1;
+        };
+        var next: ?layout.model.TileSolid = null;
+        listItem("prototype.solid", key);
+        if (choiceRow(label, names, choice, 1501 + 2 * k)) |c| {
+            next = .{ .w = sz[0], .h = sz[1], .reference = if (c == 0) .none else m.references3d.items[c - 1].id, .turn = if (cur) |so| so.turn else 0 };
+        }
+        if (cur) |so| {
+            listItem("prototype.solid-turn", key);
+            if (numberProp("Turned, °", so.turn, -360, 360, 1502 + 2 * k)) |v| {
+                var n = so;
+                n.turn = v;
+                next = n;
+            }
+        }
+        const want = next orelse continue;
+        var list: std.ArrayList(layout.model.TileSolid) = .empty;
+        for (p.solids) |so| if (!(@abs(so.w - sz[0]) < 1e-6 and @abs(so.h - sz[1]) < 1e-6)) list.append(ar, so) catch return;
+        if (want.reference != .none) list.append(ar, want) catch return;
+        var np = p;
+        np.solids = list.items;
+        actM(mergeKey(.{ "proto solid", id, k }), .setPrototype, .{ id, np }) catch {};
+        return;
+    }
+    endSection();
+}
+
 /// The document's image files: how many, and Import image.
 fn imageFilesProperties() void {
     const saved_group = pushGroup("images");

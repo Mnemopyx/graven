@@ -57,6 +57,32 @@ pub fn meshSlabs(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, o
     into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped + built.skipped.len };
 }
 
+/// A 3D reference file's surface (STEP), meshed within `deflection` mm,
+/// in the file's own axes (mm), one colour: what `placeInstances` copies.
+pub const RefMesh = struct {
+    pos: []const [3]f32 = &.{},
+    tris: []const [3]u32 = &.{},
+    edges: []const [2]u32 = &.{},
+};
+
+/// STEP file `path` read and meshed (in `a`).
+pub fn meshStep(a: Allocator, path: []const u8, deflection: f64) Error!RefMesh {
+    const z = try a.dupeSentinel(u8, path, 0);
+    var s: ?*c.os_solid = null;
+    if (c.os_read_step(z.ptr, &s) != c.OS_OK) return error.Occt;
+    defer c.os_solid_free(s);
+    var m: c.os_mesh = undefined;
+    if (c.os_solid_mesh(s, deflection, 0.5, &m) != c.OS_OK) return error.Occt;
+    defer c.os_mesh_free(&m);
+    const pos = try a.alloc([3]f32, m.n_verts);
+    for (pos, 0..) |*p, i| p.* = .{ m.xyz[3 * i], m.xyz[3 * i + 1], m.xyz[3 * i + 2] };
+    const tris = try a.alloc([3]u32, m.n_tris);
+    for (tris, 0..) |*t, i| t.* = .{ m.idx[3 * i], m.idx[3 * i + 1], m.idx[3 * i + 2] };
+    const edges = try a.alloc([2]u32, m.n_edges);
+    for (edges, 0..) |*e, i| e.* = .{ m.edges[2 * i], m.edges[2 * i + 1] };
+    return .{ .pos = pos, .tris = tris, .edges = edges };
+}
+
 /// `slabs` as OCCT solids, one a colour, written as STEP at `path` (each
 /// solid named `name` and its colour), as graven-fab writes a part.
 pub fn writeStep(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, name: []const u8, path: []const u8) Error!void {

@@ -594,7 +594,37 @@ fn makeKeyboard(r: *Run) !void {
     try r.frames(1);
     try r.key(.enter, .none);
     try r.frames(3);
+    try r.run("views.close");
+
+    // Keycaps for its 3D view: the DSA profile's STEP files (beside the
+    // example in keycaps/dsa, MIT licensed), y up in their files, added as
+    // 3D references; the key prototype's tiles carry them by size, a 2 u
+    // cap stood on end for a 1 × 2 u tile.
+    for (dsa_caps) |cap| {
+        try r.select("3D references");
+        var pb: [96]u8 = undefined;
+        try r.field("references3d.add-from-file", try std.fmt.bufPrint(&pb, "keycaps/dsa/{s}.step", .{cap[0]}));
+        try r.choose("reference3d.up-axis", "y");
+    }
+    try r.select("Prototypes.key");
+    for (dsa_caps) |cap| {
+        var kb: [32]u8 = undefined;
+        try r.choose(try std.fmt.bufPrint(&kb, "prototype.solid.{s}", .{cap[1]}), cap[0]);
+    }
+    try r.choose("prototype.solid.w1-h2", "DSA 2u");
+    try r.field("prototype.solid-turn.w1-h2", "90");
+    // A plan, to see it in a manufacturing view.
+    try r.select("Plans");
+    try r.press("plans.add-a-plan");
 }
+
+/// The DSA keycaps' files and the tile sizes they are for (as Properties
+/// names the sizes).
+const dsa_caps = [_][2][]const u8{
+    .{ "DSA 1u", "w1-h1" },                             .{ "DSA 1.25u", "w1-25-h1" }, .{ "DSA 1.5u", "w1-5-h1" },
+    .{ "DSA 1.75u", "w1-75-h1" },                       .{ "DSA 2u", "w2-h1" },       .{ "DSA 2.25u", "w2-25-h1" },
+    .{ "DSA 2.75u", "w2-75-h1" },                       .{ "DSA Spacebar 6.25u (50mm spacing)", "w6-25-h1" },
+};
 
 test "the PC keyboard, made in the GUI" {
     var r = try Run.start();
@@ -611,9 +641,16 @@ test "the PC keyboard, made in the GUI" {
     for (m.styles.items) |st| try std.testing.expect(!std.mem.eql(u8, st.name, "Label"));
     // The legend sheet's view, opened beside the canvas by the import,
     // closed: the example opens on its canvas.
-    try std.testing.expectEqual(.sheet, api.activeView().kind);
-    try r.run("views.close");
     try std.testing.expectEqual(.canvas, api.activeView().kind);
+    // Its keycaps: eight 3D references, the key prototype's sizes all
+    // carrying one.
+    try std.testing.expectEqual(8, m.references3d.items.len);
+    for (m.references3d.items) |ref| {
+        if (ref.up != .y) std.debug.print("{s}: up {s}\n", .{ ref.name, @tagName(ref.up) });
+        try std.testing.expectEqual(.y, ref.up);
+    }
+    for (m.prototypes.items) |p| if (std.mem.eql(u8, p.name, "key")) try std.testing.expectEqual(9, p.solids.len);
+    try std.testing.expectEqual(1, m.plans.items.len);
     // Saved as made: the example document's source.
     try saveAs(&r, scratch ++ "/pc-keyboard.graven");
     try sameAsExample(m, "examples/pc-keyboard.graven", &.{"PC keyboard (ANSI 104)"});

@@ -557,6 +557,8 @@ pub const TilePrototype = struct {
     spacer: bool = false,
     /// A sketch its tiles are drawn from, in place of `art`.
     sketch: ?PrototypeSketch = null,
+    /// The 3D references its tiles carry, by tile size (see `TileSolid`).
+    solids: []const TileSolid = &.{},
     /// What happens to one of its tiles that lands at the start of a
     /// segment after a soft break: kept (blanks, like a keyboard's gaps), or
     /// dropped (a space between words).
@@ -570,6 +572,12 @@ pub const TilePrototype = struct {
     /// below the row (a drop cap) closes that stretch of the rows after.
     /// Null sets tiles from the row's top.
     baseline: ?f64 = null,
+
+    /// The 3D reference its tiles of size `w` × `h` u carry, if any.
+    pub fn solidFor(p: TilePrototype, w: f64, h: f64) ?TileSolid {
+        for (p.solids) |so| if (@abs(so.w - w) < 1e-6 and @abs(so.h - h) < 1e-6 and so.reference != .none) return so;
+        return null;
+    }
 
     /// mm per u for its tiles in a track of pitch `track_pitch`.
     pub fn unitIn(p: TilePrototype, track_pitch: f64) f64 {
@@ -1884,6 +1892,39 @@ pub const ImageFile = struct {
     tint: art_.Color = .{ .r = 160, .g = 160, .b = 150 },
 };
 
+/// A 3D part read for reference (a STEP file): shown in 3D views and,
+/// later, picked by face and projected into 2D views, but never changed or
+/// written out by Graven (the owner, 2026-11-30: no 3D design). The file
+/// stays where it is, outside the document: its path is kept, relative to
+/// the document's folder (or absolute), and what is made from it (its
+/// mesh) is made again when it is opened. Blueprint "3D reference parts".
+pub const Reference3d = struct {
+    id: ObjectId = .none,
+    name: []const u8,
+    /// Its file, relative to the document's folder, or absolute.
+    path: []const u8,
+    /// Which of the file's axes points up, out of the panel it stands on
+    /// (many tools model with y up).
+    up: Up3d = .z,
+    /// Its colour where it is shown.
+    colour: art_.Color = .{ .r = 0xee, .g = 0xec, .b = 0xe6 },
+};
+
+pub const Up3d = enum { z, y, x };
+
+/// A 3D reference a prototype's tiles of one size carry: each such tile
+/// shows it centred on the tile, standing on its panel, turned `turn`
+/// degrees about the vertical (a 2 u keycap stood on end for a 1 × 2 u
+/// tile). The first step from tiles to 3D geometry (the owner,
+/// 2026-12-01).
+pub const TileSolid = struct {
+    /// The tile size it is for, u.
+    w: f64 = 1,
+    h: f64 = 1,
+    reference: ObjectId = .none,
+    turn: f64 = 0,
+};
+
 pub const Image = struct {
     id: ObjectId = .none,
     name: []const u8,
@@ -2663,6 +2704,8 @@ pub const Model = struct {
     figures: std.ArrayList(figure_.Figure) = .empty,
     /// Image files kept in the document, which image fills paint with.
     image_files: std.ArrayList(ImageFile) = .empty,
+    /// 3D parts read for reference, by file (see `Reference3d`).
+    references3d: std.ArrayList(Reference3d) = .empty,
     /// The built-in Blank prototype, once a blank has been made.
     blank_prototype: ?PrototypeId = null,
     styles: std.ArrayList(TextStyle) = .empty,
@@ -2708,7 +2751,7 @@ pub const Model = struct {
     /// Bumped by every action, so callers can tell when to re-solve.
     revision: u64 = 0,
 
-    pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict } || sketch_.Error;
+    pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict } || sketch_.Error;
 
     pub fn init(gpa: Allocator) Model {
         return .{ .arena = .init(gpa) };
@@ -3213,16 +3256,17 @@ pub const Model = struct {
         process: ObjectId,
         material: ObjectId,
         plan: ObjectId,
+        reference3d: usize,
     };
 
-    pub const Collection = enum { styles, paragraph_styles, prototypes, flows, sheets, sketches, figures, processes, materials, plans };
+    pub const Collection = enum { styles, paragraph_styles, prototypes, flows, sheets, sketches, figures, processes, materials, plans, references3d };
 
     /// The collections' names in paths.
     pub const collection_names = [_]struct { []const u8, Collection }{
         .{ "Styles", .styles },       .{ "ParagraphStyles", .paragraph_styles }, .{ "Prototypes", .prototypes },
         .{ "Flows", .flows },         .{ "Sheets", .sheets },                    .{ "Sketches", .sketches },
         .{ "Processes", .processes }, .{ "Materials", .materials },              .{ "Plans", .plans },
-        .{ "Figures", .figures },
+        .{ "Figures", .figures },     .{ "3D references", .references3d },
     };
 
     /// The object a name path reaches: names joined by "." (a name that is
@@ -3305,6 +3349,7 @@ pub const Model = struct {
                 .sheets => for (m.sheets.items) |sh| if (eq(u8, sh.name, name)) return .{ .sheet = sh.id },
                 .sketches => for (m.sketches.items, 0..) |sk, i| if (eq(u8, sk.name, name)) return .{ .sketch = i },
                 .figures => for (m.figures.items, 0..) |f, i| if (eq(u8, f.name, name)) return .{ .figure = i },
+                .references3d => for (m.references3d.items, 0..) |r, i| if (eq(u8, r.name, name)) return .{ .reference3d = i },
                 .processes => for (m.processes.items) |pr| if (eq(u8, pr.profile.name, name)) return .{ .process = pr.id },
                 .materials => for (m.materials.items) |mt| if (eq(u8, mt.material.name, name)) return .{ .material = mt.id },
                 .plans => for (m.plans.items) |pl| if (eq(u8, pl.name, name)) return .{ .plan = pl.id },
@@ -4457,6 +4502,51 @@ pub const Model = struct {
         try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = try al.dupe(u8, data), .source = try al.dupe(u8, source), .tint = tint });
         m.revision += 1;
         return m.image_files.items.len - 1;
+    }
+
+    /// Adds 3D reference file `path` as `name` (made unique among them);
+    /// its index.
+    pub fn addReference3d(m: *Model, name: []const u8, path: []const u8, up: Up3d) Error!usize {
+        if (path.len == 0) return error.BadValue;
+        const al = m.a();
+        var buf: [128]u8 = undefined;
+        var n = name;
+        var k: usize = 2;
+        while (m.reference3dByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
+        try m.references3d.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .path = try al.dupe(u8, path), .up = up });
+        m.revision += 1;
+        return m.references3d.items.len - 1;
+    }
+
+    /// Changes 3D reference `id` (its name, file, up axis or colour).
+    pub fn setReference3d(m: *Model, id: ObjectId, r: Reference3d) Error!void {
+        const i = m.reference3dIndex(id) orelse return error.NoSuchObject;
+        if (r.path.len == 0 or r.name.len == 0) return error.BadValue;
+        if (m.reference3dByName(r.name)) |j| if (j != i) return error.BadValue;
+        var c = r;
+        c.id = id;
+        c.name = try m.a().dupe(u8, r.name);
+        c.path = try m.a().dupe(u8, r.path);
+        m.references3d.items[i] = c;
+        m.revision += 1;
+    }
+
+    /// Removes 3D reference `id`; refused while a prototype's tiles carry it.
+    pub fn removeReference3d(m: *Model, id: ObjectId) Error!void {
+        const i = m.reference3dIndex(id) orelse return error.NoSuchObject;
+        for (m.prototypes.items) |p| for (p.solids) |so| if (so.reference == id) return error.ReferenceInUse;
+        _ = m.references3d.orderedRemove(i);
+        m.revision += 1;
+    }
+
+    pub fn reference3dIndex(m: *const Model, id: ObjectId) ?usize {
+        for (m.references3d.items, 0..) |r, i| if (r.id == id) return i;
+        return null;
+    }
+
+    pub fn reference3dByName(m: *const Model, name: []const u8) ?usize {
+        for (m.references3d.items, 0..) |r, i| if (std.mem.eql(u8, r.name, name)) return i;
+        return null;
     }
 
     pub fn imageFileIndex(m: *const Model, id: ObjectId) ?usize {
@@ -10881,6 +10971,7 @@ pub const Model = struct {
         if (p.art) |art| copy.art = try art_.dupe(m.a(), art);
         copy.widths = try m.a().dupe(f64, p.widths);
         copy.heights = try m.a().dupe(f64, p.heights);
+        copy.solids = try m.a().dupe(TileSolid, p.solids);
         return copy;
     }
 

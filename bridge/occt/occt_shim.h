@@ -95,6 +95,11 @@ typedef struct {
 int os_solid_mesh(const os_solid *s, double deflection, double angle, os_mesh *out);
 void os_mesh_free(os_mesh *m);
 
+/* The shape a STEP file holds (every root, as one compound), read
+   for reference: viewing, picking faces, projecting. Its length unit is
+   converted to mm. */
+int os_read_step(const char *path, os_solid **out);
+
 /* Adds a solid to the document as one named, coloured part (a copy: the
    solid can be freed afterwards). */
 int os_doc_add_solid(os_doc *doc, const char *name, const double rgb[3], const os_solid *s);
