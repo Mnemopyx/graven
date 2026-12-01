@@ -6,9 +6,12 @@
 # One archive per target, all built the same way on Linux (Windows is
 # cross-built: zig c++ -target x86_64-windows-gnu).
 #
-# Run it by hand (Actions > OCCT prebuilt > Run workflow; this needs the file
-# on the default branch), or by pushing a tag named occt-build-* (from any
-# branch): a tag naming a target (occt-build-x86_64-windows-gnu-2) builds only
+# Run it by hand (Actions > OCCT prebuilt > Run workflow, choosing the branch
+# and the targets), or from a cloud session, whose git proxy drops tag pushes:
+#   gh api -X POST repos/Mnemopyx/graven/actions/workflows/occt-prebuilt.yml/dispatches \
+#     -f ref=ui-dev -f inputs[targets]=x86_64-windows-gnu
+# (the run uses this file as it is on that branch). Or push a tag named
+# occt-build-* (from any branch): a tag naming a target (occt-build-x86_64-windows-gnu-2) builds only
 # that one, any other tag every target. Afterwards, record each archive in
 # build.zig.zon:
 #   zig fetch --save=occt_<arch>_<os>_<abi> <the release asset's URL>
