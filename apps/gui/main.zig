@@ -32783,9 +32783,22 @@ const pick_radius: f32 = 10;
 /// Whether the pointer over the canvas is drawn (read from what is under
 /// way, not kept).
 fn drawnPointerWanted() bool {
+    // Layers first (the owner, 2026-12-01): a menu, a drop-down or a
+    // floating pane over the canvas is above it, so under the pointer it
+    // has the system pointer.
+    if (!pointerOnThisLayer()) return false;
     // Selecting too (the owner, 2026-11-30): over the canvas the ring is
     // the pointer, unless a mark of its own stands in (a hand, a lock).
     return pointer_mark == null or sketch_edit != null;
+}
+
+/// Whether the topmost layer (DVUI subwindow: the main window, a floating
+/// pane, a menu, a drop-down, a dialog) under the pointer is the one being
+/// drawn now. What is drawn in place of the system pointer is drawn only
+/// on the layer that has the pointer; a layer above it keeps the system's.
+fn pointerOnThisLayer() bool {
+    const cw = dvui.currentWindow();
+    return cw.subwindows.windowFor(cw.mouse_pt) == dvui.subwindowCurrentId();
 }
 
 /// The drawn pointer (`pickRing`) at the pointer, where it is over the canvas `area`.
