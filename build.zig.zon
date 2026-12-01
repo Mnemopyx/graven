@@ -24,6 +24,12 @@
             .hash = "N-V-__8AAORc5QueVgyEZJ-GSQCUkWN22-dpBivERYVcc0EZ",
             .lazy = true,
         },
+        // The same for x86_64 Windows (MinGW ABI), cross-built with zig c++.
+        .occt_x86_64_windows_gnu = .{
+            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-e8ff83f3/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-e8ff83f3.tar.xz",
+            .hash = "N-V-__8AAAjKfQ1PBQ2WHJeU9I6SfWAOB7AFi3hkL3UWNbsE",
+            .lazy = true,
+        },
         // DVUI (pre-1.0, pinned to a commit) for the GUI; fetched only by `zig build gui`.
         .dvui = .{
             .url = "git+https://github.com/david-vanderson/dvui#76b90d415f2da915b1593feab601417e5519e687",
