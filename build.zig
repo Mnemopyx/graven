@@ -280,7 +280,7 @@ pub fn build(b: *std.Build) void {
         });
         // Its 3D views: through OCCT when the build has it, else a stub
         // that says so.
-        gui.root_module.addImport("graven_occt3d", if (occt) |o| occtView3d(b, target, optimize, o, gui.root_module, layout) else b.createModule(.{
+        gui.root_module.addImport("graven_occt3d", if (occt) |o| occtView3d(b, target, optimize, o, gui.root_module, layout, platform) else b.createModule(.{
             .root_source_file = b.path("apps/gui/occt3d_stub.zig"),
             .target = target,
             .optimize = optimize,
@@ -422,7 +422,7 @@ pub fn build(b: *std.Build) void {
     }) })).step);
 
     // The OCCT bridge (options read above): zig build occt-test, fab.
-    const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders };
+    const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform };
     if (occt) |o| addOcctBridge(b, target, optimize, o, fab_mods);
 }
 
@@ -483,7 +483,7 @@ const occt_toolkits = [_][]const u8{
 };
 
 /// The Graven modules graven-fab uses.
-const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module };
+const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module };
 
 fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, mods: FabModules) void {
     // A build is tied to the zig that made it: its C++ is Zig's libc++.
@@ -521,6 +521,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
         .imports = &.{
             .{ .name = "occt_shim", .module = shim },
             .{ .name = "graven_layout", .module = mods.layout },
+            .{ .name = "graven_platform", .module = mods.platform },
         },
     });
     const fab_mod = occtModule(b, target, optimize, occt, b.path("apps/fab/main.zig"), shim);
@@ -534,7 +535,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
 
 /// The GUI's 3D module through OCCT (bridge/occt/view3d.zig), with `gui`
 /// (its root module) linking the shim and OCCT.
-fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, gui: *std.Build.Module, layout: *std.Build.Module) *std.Build.Module {
+fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, gui: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module) *std.Build.Module {
     const shim = b.addTranslateC(.{
         .root_source_file = b.path("bridge/occt/occt_shim.h"),
         .target = target,
@@ -548,19 +549,33 @@ fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .imports = &.{
             .{ .name = "occt_shim", .module = shim },
             .{ .name = "graven_layout", .module = layout },
+            .{ .name = "graven_platform", .module = platform },
         },
     });
 }
 
-/// `mod` linking the OCCT shim and OCCT's toolkits (C++).
+/// `mod` linking the OCCT shim and OCCT's toolkits (C++), the same on every
+/// target: static libraries in lib/, headers in include/opencascade
+/// (scripts/build-occt.sh lays a Windows build out so too). The shim is
+/// compiled with OCCT's own definitions: OCC_CONVERT_SIGNALS, which OCCT
+/// sets for every non-MSVC build (without it the headers define
+/// Standard_ErrorHandler::Callback inline, clashing with TKernel's at a
+/// Windows link); OCCT_STATIC_BUILD, so its headers do not declare
+/// dllimport on Windows; _USE_MATH_DEFINES for MinGW's M_PI; NOMINMAX.
+/// OCCT's Windows code calls a few system libraries Linux has in libc.
 fn linkOcct(b: *std.Build, mod: *std.Build.Module, occt: Occt) void {
     mod.link_libc = true;
     mod.link_libcpp = true;
     mod.addIncludePath(b.path("bridge/occt"));
     mod.addIncludePath(occt.path(b, "include/opencascade"));
-    mod.addCSourceFile(.{ .file = b.path("bridge/occt/occt_shim.cpp"), .flags = &.{"-std=c++17"} });
+    mod.addCSourceFile(.{ .file = b.path("bridge/occt/occt_shim.cpp"), .flags = &.{ "-std=c++17", "-DOCCT_STATIC_BUILD", "-DOCC_CONVERT_SIGNALS", "-D_USE_MATH_DEFINES", "-DNOMINMAX" } });
     for (occt_toolkits) |tk| mod.addObjectFile(occt.path(b, b.fmt("lib/lib{s}.a", .{tk})));
+    if (mod.resolved_target.?.result.os.tag == .windows)
+        for (occt_windows_libs) |lib| mod.linkSystemLibrary(lib, .{});
 }
+
+/// The Windows system libraries OCCT's toolkits call (adm/cmake/occt_csf.cmake).
+const occt_windows_libs = [_][]const u8{ "advapi32", "user32", "gdi32", "shell32", "ws2_32", "psapi", "winmm", "ole32" };
 
 /// A module rooted at `root` that links the OCCT shim and OCCT itself.
 fn occtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, root: std.Build.LazyPath, shim: *std.Build.Module) *std.Build.Module {
@@ -568,15 +583,8 @@ fn occtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .root_source_file = root,
         .target = target,
         .optimize = optimize,
-        .link_libc = true,
-        .link_libcpp = true,
     });
     mod.addImport("occt_shim", shim);
-    mod.addIncludePath(b.path("bridge/occt"));
-    mod.addIncludePath(occt.path(b, "include/opencascade"));
-    mod.addCSourceFile(.{ .file = b.path("bridge/occt/occt_shim.cpp"), .flags = &.{"-std=c++17"} });
-    for (occt_toolkits) |tk| {
-        mod.addObjectFile(occt.path(b, b.fmt("lib/lib{s}.a", .{tk})));
-    }
+    linkOcct(b, mod, occt);
     return mod;
 }

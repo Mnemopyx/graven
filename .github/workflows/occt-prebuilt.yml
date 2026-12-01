@@ -3,14 +3,23 @@
 # GitHub release, so a first Graven build can fetch it (-Docct-prebuilt)
 # instead of building OCCT.
 #
+# One archive per target, all built the same way on Linux (Windows is
+# cross-built: zig c++ -target x86_64-windows-gnu).
+#
 # Run it by hand (Actions > OCCT prebuilt > Run workflow; this needs the file
 # on the default branch), or by pushing a tag named occt-build-* (from any
-# branch). Afterwards, record the archive in build.zig.zon:
-#   zig fetch --save=occt_x86_64_linux_gnu <the release asset's URL>
+# branch): a tag naming a target (occt-build-x86_64-windows-gnu-2) builds only
+# that one, any other tag every target. Afterwards, record each archive in
+# build.zig.zon:
+#   zig fetch --save=occt_<arch>_<os>_<abi> <the release asset's URL>
 name: OCCT prebuilt
 
 on:
   workflow_dispatch:
+    inputs:
+      targets:
+        description: "Zig targets, space-separated"
+        default: "x86_64-linux-gnu x86_64-windows-gnu"
   push:
     tags: ["occt-build-*"]
 
@@ -18,9 +27,34 @@ permissions:
   contents: write
 
 jobs:
+  targets:
+    runs-on: ubuntu-24.04
+    outputs:
+      list: ${{ steps.pick.outputs.list }}
+    steps:
+      - id: pick
+        env:
+          INPUT: ${{ inputs.targets }}
+          REF: ${{ github.ref_name }}
+        run: |
+          all="x86_64-linux-gnu x86_64-windows-gnu"
+          picked=${INPUT:-}
+          if [ -z "$picked" ]; then
+            for t in $all; do case $REF in *"$t"*) picked="$picked $t" ;; esac; done
+          fi
+          [ -n "$picked" ] || picked=$all
+          echo "list=$(printf '%s\n' $picked | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: targets
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.list) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    env:
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,15 +62,26 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build
+          # Windows builds' bridge test runs under Wine.
+          case $TARGET in *-windows-*) sudo apt-get install -y wine64 ;; esac
           # The zig Graven builds with: the archive is tied to its libc++.
           python3 -m pip install --user ziglang==0.17.0
           echo "ZIG=$(python3 -c 'import ziglang, os; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')" >> "$GITHUB_ENV"
 
       - name: Build OCCT (baseline CPU)
-        run: CPU=baseline scripts/build-occt.sh "$RUNNER_TEMP/occt-install" "$RUNNER_TEMP/occt-work"
+        run: |
+          # The runner's own target is built natively, as before; others cross.
+          case $TARGET in x86_64-linux-gnu) cross= ;; *) cross=$TARGET ;; esac
+          TARGET=$cross CPU=baseline scripts/build-occt.sh "$RUNNER_TEMP/occt-install" "$RUNNER_TEMP/occt-work"
 
       - name: Check the bridge against it
-        run: '"$ZIG" build occt-test -Docct="$RUNNER_TEMP/occt-install"'
+        run: |
+          case $TARGET in
+            *-windows-*)
+              "$ZIG" build install fab -Dtarget="$TARGET" -Docct="$RUNNER_TEMP/occt-install"
+              WINEDEBUG=-all wine64 zig-out/bin/occt-bridge-test.exe ;;
+            *) "$ZIG" build occt-test -Dtarget="$TARGET" -Docct="$RUNNER_TEMP/occt-install" ;;
+          esac
 
       - name: Package
         id: package
