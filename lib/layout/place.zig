@@ -492,7 +492,7 @@ pub const Labels = struct {
     /// A tile's shapes from its prototype's sketch: the sketch solved with
     /// its size parameters set to the pitch box's size (mm) and the tile's
     /// own parameters, its closed profiles placed at the pitch box's corner
-    /// plus the offset, each drawn as an outline. Null when it does not
+    /// (or centre, `centred`) plus the offset, each drawn as an outline. Null when it does not
     /// solve to full constraint, or solves inside out (`sketchFault` says
     /// why). Solutions are cached.
     pub fn sketchShapes(l: *Labels, a: Allocator, ps: model.PrototypeSketch, params: []const model.TileParam, box: Box) Allocator.Error!?[]const art.Shape {
@@ -508,7 +508,8 @@ pub const Labels = struct {
             break :blk got;
         };
         const cs = got.contours orelse return null;
-        const move = geom.Affine.translate(box.x0 + ps.offset.x, box.y0 + ps.offset.y);
+        const at: geom.Point = if (ps.centred) .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 } else .{ .x = box.x0, .y = box.y0 };
+        const move = geom.Affine.translate(at.x + ps.offset.x, at.y + ps.offset.y);
         const shapes = try a.alloc(art.Shape, cs.len);
         for (cs, shapes) |c, *sh| {
             const one = try a.alloc(geom.Contour, 1);
@@ -528,8 +529,9 @@ pub const Labels = struct {
         const sa = scratch.allocator();
         var sk = try ps.sketch.clone(sa);
         var buf: [64]u8 = undefined;
-        try sk.setParam(sa, ps.width_param, try std.fmt.bufPrint(&buf, "{d}", .{box.width()}));
-        try sk.setParam(sa, ps.height_param, try std.fmt.bufPrint(&buf, "{d}", .{box.height()}));
+        // No size parameter: a sketch of one size (external geometry, say).
+        if (ps.width_param.len > 0) try sk.setParam(sa, ps.width_param, try std.fmt.bufPrint(&buf, "{d}", .{box.width()}));
+        if (ps.height_param.len > 0) try sk.setParam(sa, ps.height_param, try std.fmt.bufPrint(&buf, "{d}", .{box.height()}));
         for (params) |p| for (sk.params.items) |sp| if (std.mem.eql(u8, sp.name, p.name)) {
             try sk.setParam(sa, p.name, try std.fmt.bufPrint(&buf, "{d}", .{p.value}));
         };

@@ -3754,6 +3754,50 @@ fn frame() !dvui.App.Result {
         openHome(home);
         followHome();
     }
+    if (sample_keycap_sketch) {
+        // GRAVEN_SAMPLE=keycap-sketch: the PC keyboard; a new sketch in
+        // its own space with the DSA 1u cap's top face and its foot as
+        // external geometry, the top chosen (Properties shows the object
+        // and the faces to add).
+        sample_keycap_sketch = false;
+        newSketchInOwnSpace();
+        followHome();
+        if (sketch_edit != null) if (state.model.reference3dByName("DSA 1u")) |ri| {
+            sk_ext_ref = ri;
+            if (refFaces(ri)) |faces| {
+                const ups = upFaces(dvui.currentWindow().arena(), faces);
+                if (ups.len > 0) {
+                    // The foot as construction; the dish (one closed
+                    // path) as the sketch's profile.
+                    sk_construction = true;
+                    skAddExternalFace(ups[ups.len - 1]);
+                    sk_construction = false;
+                    const dish = for (ups) |fi| {
+                        if (faces[fi].surface == .sphere) break fi;
+                    } else ups[0];
+                    skAddExternalFace(dish);
+                    if (skItem()) |it| {
+                        const n = it.sketch.geometry.items.len;
+                        if (n > 0) skClickSelect(.{ .curve = @intCast(n - 1) }, false);
+                    }
+                }
+            }
+        };
+        // GRAVEN_SAMPLE=keycap-tile: that sketch then applied to the key
+        // prototype, one size, placed from its tiles' centres.
+        if (sample_keycap_tile) if (sketch_edit) |r| {
+            sample_keycap_tile = false;
+            const index = r.sketch;
+            finishSketch();
+            for (state.model.prototypes.items) |pr| if (std.mem.eql(u8, pr.name, "key")) {
+                if (act(.applySketch, .{ pr.id, index, "", "", geom.Point{ .x = 0, .y = 0 } })) {
+                    actV(.setPrototypeSketchCentred, .{ pr.id, true });
+                    state.context = .{ .prototype = pr.id };
+                } else |err| tell(applyError(err));
+                break;
+            };
+        };
+    }
     if (sample_sketch_space) {
         sample_sketch_space = false;
         newSketchInOwnSpace();
@@ -3902,6 +3946,10 @@ fn frame() !dvui.App.Result {
                 loadSketchPanelSample();
             } else if (std.mem.eql(u8, which, "drawing-panel")) loadDrawingPanelSample() else if (std.mem.eql(u8, which, "transforms")) loadTransformsSample() else if (std.mem.eql(u8, which, "faults")) loadFaultsSample() else if (std.mem.eql(u8, which, "array")) loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
                 sample_sketch_space = true;
+            } else if (std.mem.eql(u8, which, "keycap-sketch") or std.mem.eql(u8, which, "keycap-tile")) {
+                openExample("examples/pc-keyboard.graven");
+                sample_keycap_sketch = true;
+                sample_keycap_tile = std.mem.eql(u8, which, "keycap-tile");
             } else if (std.mem.eql(u8, which, "objects")) {
                 sample_objects = true;
             } else if (std.mem.eql(u8, which, "tessellation")) {
@@ -9945,6 +9993,8 @@ var status_name_buf: [64]u8 = undefined;
 /// `GRAVEN_SAMPLE=sketch-space`: a new sketch in its own space, made on
 /// the first frame (once the views are set up).
 var sample_sketch_space = false;
+var sample_keycap_sketch = false;
+var sample_keycap_tile = false;
 var sample_objects = false;
 var sample_tessellation = false;
 var sample_dial = false;
@@ -20287,6 +20337,11 @@ const button_handlers = [_]ButtonHandler{
             saveProject();
         }
     }.f),
+    handler("external.face.*", struct {
+        fn f(arg: i32) void {
+            if (arg >= 0) skAddExternalFace(@intCast(arg));
+        }
+    }.f),
     handler("project.parts.*", struct {
         fn f(arg: i32) void {
             if (arg > 0) activatePart(@intCast(arg));
@@ -22158,9 +22213,14 @@ const button_handlers = [_]ButtonHandler{
             const id = contextPrototype() orelse return;
             if (proto_sk_choice >= state.model.sketches.items.len) return;
             const params = state.model.sketches.items[proto_sk_choice].sketch.params.items;
-            if (proto_sk_w >= params.len or proto_sk_h >= params.len) return;
+            // Choice 0 is no parameter: the sketch keeps its one size.
+            if (proto_sk_w > params.len or proto_sk_h > params.len) return;
+            const wn: []const u8 = if (proto_sk_w == 0) "" else params[proto_sk_w - 1].name;
+            const hn: []const u8 = if (proto_sk_h == 0) "" else params[proto_sk_h - 1].name;
             const off: geom.Point = .{ .x = proto_sk_off[0], .y = proto_sk_off[1] };
-            if (act(.applySketch, .{ id, proto_sk_choice, params[proto_sk_w].name, params[proto_sk_h].name, off })) {
+            if (act(.applySketch, .{ id, proto_sk_choice, wn, hn, off })) {
+                const now = state.model.proto(id).sketch.?.centred;
+                if (now != proto_sk_centred) actV(.setPrototypeSketchCentred, .{ id, proto_sk_centred });
                 tell("Applied: the prototype has its own copy of the sketch. ");
             } else |err| tell(applyError(err));
         }
@@ -23416,6 +23476,7 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
         .caption => "Caption",
         .plain => "Group",
         .library => "Library object",
+        .external => "External geometry",
     };
     propText(asElement("object.kind"), "{s}", .{kind_name}, 9700);
     // Its transform, the same fields as every object's: over its geometry
@@ -38638,6 +38699,58 @@ fn skDrawGeometry(area: dvui.Rect.Physical, it: SkPlace, g: skl.Geometry, colour
     }
 }
 
+/// The external-geometry object geometry `g` is in, if it is in one.
+fn skExternalObject(s: *const skl.Sketch, g: skl.GeomId) ?skl.GroupId {
+    const obj = skl.composite.objectOf(s, g) orelse return null;
+    const grp = s.groups.get(obj) catch return null;
+    return if (grp.kind == .external) obj else null;
+}
+
+/// Whether constraint `c` is one of an external-geometry object's own
+/// (the joins between its pieces).
+fn skExternalOwn(s: *const skl.Sketch, c: skl.Constraint) bool {
+    if (c.driving) return false;
+    const ps = switch (c.kind) {
+        .coincident => |x| x,
+        else => return false,
+    };
+    const o = skExternalObject(s, ps[0].geom) orelse return false;
+    return skExternalObject(s, ps[1].geom) == o;
+}
+
+/// Whether point `p`, an end of segment `g` of external object `obj`, is
+/// a corner: no other segment of it goes on from there within 20°, or
+/// none goes on at all.
+fn skExternalCorner(s: *const skl.Sketch, obj: skl.GroupId, g: skl.GeomId, p: geom.Point) bool {
+    const grp = s.groups.get(obj) catch return true;
+    const sg = switch (s.geometry.items[g].kind) {
+        .segment => |x| x,
+        else => return true,
+    };
+    const a = s.vars.items;
+    const pa: geom.Point = .{ .x = a[sg.a.x], .y = a[sg.a.y] };
+    const pb: geom.Point = .{ .x = a[sg.b.x], .y = a[sg.b.y] };
+    // Its direction away from p.
+    const far = if (@abs(pa.x - p.x) + @abs(pa.y - p.y) < 1e-9) pb else pa;
+    const d0 = geom.Point{ .x = far.x - p.x, .y = far.y - p.y };
+    for (grp.geometry.items) |h| {
+        if (h == g) continue;
+        const o = switch (s.geometry.items[h].kind) {
+            .segment => |x| x,
+            else => continue,
+        };
+        const qa: geom.Point = .{ .x = a[o.a.x], .y = a[o.a.y] };
+        const qb: geom.Point = .{ .x = a[o.b.x], .y = a[o.b.y] };
+        const other = if (@abs(qa.x - p.x) + @abs(qa.y - p.y) < 1e-6) qb else if (@abs(qb.x - p.x) + @abs(qb.y - p.y) < 1e-6) qa else continue;
+        const d1 = geom.Point{ .x = other.x - p.x, .y = other.y - p.y };
+        // Going straight on: the two directions away from p opposed.
+        const l = @sqrt((d0.x * d0.x + d0.y * d0.y) * (d1.x * d1.x + d1.y * d1.y));
+        if (l == 0) continue;
+        return (d0.x * d1.x + d0.y * d1.y) / l > -0.94;
+    }
+    return true;
+}
+
 /// An open polyline, dashed on the screen.
 fn skDashed(pts: []const dvui.Point.Physical, colour: dvui.Color, thick: f32) void {
     const dash: f32 = 5 * dvui.windowNaturalScale();
@@ -39082,9 +39195,13 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
             dvui.Path.stroke(.{ .points = &.{ skPx(area, it, q[3]), skPx(area, it, q[2]) } }, .{ .thickness = px, .color = .{ .color = hc } });
         }
         var buf: [sk_points_max]skl.PointRef = undefined;
+        const ext = skExternalObject(s, id);
         for (skPointsOf(s, g, &buf, id)) |r| {
             const p = s.point(r) catch continue;
             const sel = skSelected(.{ .point = r });
+            // External geometry's curves come as many short pieces: only
+            // their corners and loose ends are drawn as points.
+            if (ext) |obj| if (!sel and !skExternalCorner(s, obj, id, p)) continue;
             const rad: f32 = if (sel) 4 else 2.5;
             skDot(skPx(area, it, p), rad * px, if (sel) colors.select else colour);
         }
@@ -40030,9 +40147,168 @@ fn sketchModeProperties() void {
     sketchInkProperties();
     sketchFillProperties();
     skAutoProperties();
+    skExternalProperties();
     skConstraintList(it);
     sketchPhysicalWhen(it);
     sketchParameters(it);
+}
+
+/// 3D references' faces, z up (as the 3D view shows them), by file and
+/// up axis: read once, when a sketch first asks (a STEP file reads in a
+/// fraction of a second). Null: it could not be read.
+var ref_faces: std.StringHashMapUnmanaged(?[]const occt3d.Face) = .empty;
+var ref_faces_arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
+
+fn upToZ(up: layout.model.Up3d, p: [3]f64) [3]f64 {
+    return switch (up) {
+        .z => p,
+        .y => .{ p[0], -p[2], p[1] },
+        .x => .{ p[1], p[2], p[0] },
+    };
+}
+
+/// 3D reference `ri`'s faces, z up, centred as tiles carry it: the middle
+/// of its footprint at x = y = 0, its foot at z = 0.
+fn refFaces(ri: usize) ?[]const occt3d.Face {
+    const m = &state.model;
+    if (ri >= m.references3d.items.len) return null;
+    const ref = m.references3d.items[ri];
+    const a = ref_faces_arena.allocator();
+    const path = refPath(dvui.currentWindow().arena(), ref.path);
+    var kb: [1100]u8 = undefined;
+    const key = std.fmt.bufPrint(&kb, "{s}|{s}", .{ @tagName(ref.up), path }) catch return null;
+    if (ref_faces.get(key)) |got| return got;
+    const k = a.dupe(u8, key) catch return null;
+    const read = occt3d.stepFaces(a, path, 0.02) catch null;
+    var got: ?[]const occt3d.Face = null;
+    if (read) |faces| {
+        var lo: [3]f64 = @splat(std.math.inf(f64));
+        var hi: [3]f64 = @splat(-std.math.inf(f64));
+        for (faces) |f| for (f.polys) |pl| for (pl) |q| {
+            const p = upToZ(ref.up, q);
+            for (0..3) |i| {
+                lo[i] = @min(lo[i], p[i]);
+                hi[i] = @max(hi[i], p[i]);
+            }
+        };
+        const mid: [3]f64 = .{ (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] };
+        const out = a.alloc(occt3d.Face, faces.len) catch return null;
+        for (faces, out) |f, *o| {
+            const polys = a.alloc([]const [3]f64, f.polys.len) catch return null;
+            for (f.polys, polys) |pl, *op| {
+                const pts = a.alloc([3]f64, pl.len) catch return null;
+                for (pl, pts) |q, *d| {
+                    const p = upToZ(ref.up, q);
+                    d.* = .{ p[0] - mid[0], p[1] - mid[1], p[2] - mid[2] };
+                }
+                op.* = pts;
+            }
+            const c = upToZ(ref.up, f.centroid);
+            o.* = .{ .surface = f.surface, .area = f.area, .centroid = .{ c[0] - mid[0], c[1] - mid[1], c[2] - mid[2] }, .normal = upToZ(ref.up, f.normal), .polys = polys };
+        }
+        got = out;
+    }
+    ref_faces.put(a, k, got) catch return null;
+    return got;
+}
+
+/// The 3D reference whose faces the sketch editor offers (an index).
+var sk_ext_ref: usize = 0;
+
+/// The faces of `faces` that face up or down (seen from above, they are
+/// not edge-on), highest first, as indices.
+fn upFaces(a: std.mem.Allocator, faces: []const occt3d.Face) []usize {
+    var out: std.ArrayList(usize) = .empty;
+    for (faces, 0..) |f, i| if (@abs(f.normal[2]) > 0.5 and f.area > 0.5) out.append(a, i) catch return out.items;
+    std.mem.sort(usize, out.items, faces, struct {
+        fn lt(fs: []const occt3d.Face, x: usize, y: usize) bool {
+            return fs[x].centroid[2] > fs[y].centroid[2];
+        }
+    }.lt);
+    return out.items;
+}
+
+/// External geometry for the sketch being edited (the owner, 2026-12-01):
+/// a 3D reference's faces that face up or down, each added as its edges
+/// seen from above (fixed, construction), centred as tiles carry the part.
+fn skExternalProperties() void {
+    const m = &state.model;
+    if (m.references3d.items.len == 0) return;
+    const saved_group = pushGroup("external");
+    defer popGroup(saved_group);
+    heading("{s}", .{"External geometry"}, 8401);
+    if (!occt3d.available) {
+        propText("Faces", "{s}", .{"not in this build (no OCCT)"}, 8402);
+        return;
+    }
+    const ar = dvui.currentWindow().arena();
+    if (sk_ext_ref >= m.references3d.items.len) sk_ext_ref = 0;
+    const names = ar.alloc([]const u8, m.references3d.items.len) catch return;
+    for (m.references3d.items, names) |r, *n| n.* = r.name;
+    if (choiceRow("From", names, sk_ext_ref, 8403)) |k| sk_ext_ref = k;
+    const faces = refFaces(sk_ext_ref) orelse {
+        propText("Faces", "{s}", .{"its file could not be read"}, 8404);
+        return;
+    };
+    // The part's footprint: faces much smaller across (a stem's ribs)
+    // are left out.
+    var span: f64 = 0;
+    for (faces) |f| for (f.polys) |pl| for (pl) |p| {
+        span = @max(span, @max(@abs(p[0]), @abs(p[1])));
+    };
+    var small: usize = 0;
+    var k: usize = 0;
+    for (upFaces(ar, faces)) |fi| {
+        const f = faces[fi];
+        var lo: [2]f64 = @splat(std.math.inf(f64));
+        var hi: [2]f64 = @splat(-std.math.inf(f64));
+        for (f.polys) |pl| for (pl) |p| for (0..2) |i| {
+            lo[i] = @min(lo[i], p[i]);
+            hi[i] = @max(hi[i], p[i]);
+        };
+        if (@max(hi[0] - lo[0], hi[1] - lo[1]) < 0.5 * span) {
+            small += 1;
+            continue;
+        }
+        defer k += 1;
+        const label = std.fmt.allocPrint(ar, "{s} {s} {d:.1} × {d:.1}, z {d:.1} mm", .{ surfaceName(f.surface), if (f.normal[2] > 0) "↑" else "↓", hi[0] - lo[0], hi[1] - lo[1], f.centroid[2] }) catch continue;
+        const key = std.fmt.allocPrint(ar, "{d}", .{fi + 1}) catch continue;
+        keyButtonText(@src(), label, @intCast(fi), .{ .tag = listTag("external.face", key), .expand = .horizontal, .id_extra = 8410 + k, .margin = .{ .y = 2 } });
+    }
+    if (small > 0) propText("Left out", "{d} small faces", .{small}, 8405);
+}
+
+fn surfaceName(sf: occt3d.Surface) []const u8 {
+    return switch (sf) {
+        .plane => "Plane",
+        .cylinder => "Cylinder",
+        .cone => "Cone",
+        .sphere => "Sphere",
+        .torus => "Torus",
+        .bspline => "Freeform",
+        .other => "Surface",
+    };
+}
+
+/// Face `fi` of the 3D reference chosen in the sketch editor, added to
+/// the sketch as external geometry: its edges seen from above.
+fn skAddExternalFace(fi: usize) void {
+    const m = &state.model;
+    const faces = refFaces(sk_ext_ref) orelse return;
+    if (fi >= faces.len) return;
+    const a = dvui.currentWindow().arena();
+    const curves = a.alloc([]const geom.Point, faces[fi].polys.len) catch return;
+    for (faces[fi].polys, curves) |pl, *c| {
+        const pts = a.alloc(geom.Point, pl.len) catch return;
+        for (pl, pts) |p, *q| q.* = .{ .x = p[0], .y = p[1] };
+        c.* = pts;
+    }
+    // Construction or not as new geometry is (the construction key): not,
+    // its closed paths are the sketch's profiles, a tile's outline.
+    if (skEdit(.{ .external = .{ .curves = curves, .reference = m.references3d.items[sk_ext_ref].id, .face = @intCast(fi), .construction = sk_construction } }) != null) {
+        tell(if (sk_construction) "Face added as external geometry: fixed, construction; constrain to it, ink it or trace it. " else "Face added as external geometry: fixed; its closed paths are the sketch's profiles. ");
+        refreshProblems();
+    }
 }
 
 /// The auto-constraint modes (`SkAuto`), for every sketch.
@@ -40092,6 +40368,8 @@ fn skConstraintList(it: SkPlace) void {
             };
             if (!hit) continue;
         }
+        // External geometry's own joins: part of what it is, not a choice.
+        if (skExternalOwn(s, c)) continue;
         shown += 1;
         var flagged: ?dvui.Color = null;
         if (an) |x| {
@@ -40824,9 +41102,12 @@ fn sketchPanelProperties(pi: usize) void {
 // switches on is switched per tile, in the tile's properties.
 
 var proto_sk_choice: usize = 0;
-var proto_sk_w: usize = 0;
-var proto_sk_h: usize = 1;
+/// Indices into the sketch's parameters after "none" (one size).
+var proto_sk_w: usize = 1;
+var proto_sk_h: usize = 2;
 var proto_sk_off: [2]f64 = .{ 0, 0 };
+var proto_sk_centred = false;
+const placed_from_names = [_][]const u8{ "its corner", "its centre" };
 var proto_preview: [2]f64 = .{ 1, 1 };
 
 
@@ -40841,8 +41122,11 @@ fn prototypeSketch(id: layout.model.PrototypeId) void {
         const from_ref: ?usize = state.model.sketchIndex(ps.from);
         const from_name: []const u8 = if (from_ref) |fi| state.model.sketches.items[fi].name else "a sketch since removed";
         propText("Copy of", "{s}", .{from_name}, 8401);
-        propText("Width from", "{s}", .{ps.width_param}, 8402);
-        propText("Height from", "{s}", .{ps.height_param}, 8403);
+        propText("Width from", "{s}", .{if (ps.width_param.len == 0) "none: one size" else ps.width_param}, 8402);
+        propText("Height from", "{s}", .{if (ps.height_param.len == 0) "none: one size" else ps.height_param}, 8403);
+        if (choiceRow("Placed from", &placed_from_names, @intFromBool(ps.centred), 8407)) |c| {
+            actV(.setPrototypeSketchCentred, .{ id, c == 1 });
+        }
         propText("Offset", "({d:.2}, {d:.2}) mm", .{ ps.offset.x, ps.offset.y }, 8404);
         // The size preview: solved at another size, the tiles untouched.
         for ([_][]const u8{ "Preview width, u", "Preview height, u" }, 0..) |label, k| {
@@ -40878,20 +41162,20 @@ fn prototypeSketch(id: layout.model.PrototypeId) void {
     }
     const chosen = proto_sk_choice;
     const sk = &state.model.sketches.items[chosen].sketch;
-    if (sk.params.items.len == 0) {
-        propText("Parameters", "{s}", .{"none: give the sketch two, for width and height"}, 8412);
-        return;
-    }
-    const pnames = arena.alloc([]const u8, sk.params.items.len) catch return;
-    for (sk.params.items, pnames) |pp, *n| n.* = pp.name;
-    if (proto_sk_w >= pnames.len) proto_sk_w = 0;
-    if (proto_sk_h >= pnames.len) proto_sk_h = @min(1, pnames.len - 1);
+    // "none" first: a sketch of one size (external geometry, say) takes no
+    // size parameters.
+    const pnames = arena.alloc([]const u8, sk.params.items.len + 1) catch return;
+    pnames[0] = "none: one size";
+    for (sk.params.items, pnames[1..]) |pp, *n| n.* = pp.name;
+    if (proto_sk_w >= pnames.len) proto_sk_w = @min(1, pnames.len - 1);
+    if (proto_sk_h >= pnames.len) proto_sk_h = @min(2, pnames.len - 1);
     inline for (.{ .{ "Width from", &proto_sk_w, 8413 }, .{ "Height from", &proto_sk_h, 8414 } }) |row_def| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = row_def[2] });
         defer row.deinit();
         propName(row_def[0]);
         _ = tdropdown(@src(), pnames, .{ .choice = row_def[1] }, .{}, .{ .expand = .horizontal });
     }
+    if (choiceRow("Placed from", &placed_from_names, @intFromBool(proto_sk_centred), 8416)) |c| proto_sk_centred = c == 1;
     for ([_][]const u8{ "Offset across, mm", "Offset up, mm" }, 0..) |label, k| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8415 + k * 10 });
         defer row.deinit();

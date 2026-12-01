@@ -582,3 +582,22 @@ test "a round-rect's side vertical, and a turned group's segment horizontal in t
     try testing.expectApproxEqAbs(pa.y, pb.y, 1e-7);
 }
 
+
+test "external geometry: fixed polylines whose near ends meet close into one profile, solved fully" {
+    var arena: std.heap.ArenaAllocator = .init(ga);
+    defer arena.deinit();
+    const al = arena.allocator();
+    var s = try Sketch.init(al);
+    // A square as two polylines (edges as a 3D part gives them), their
+    // shared ends apart by less than 1e-6.
+    const one = [_]geom.Point{ pt(0, 0), pt(10, 0), pt(10, 10) };
+    const two = [_]geom.Point{ pt(10, 10 + 4e-7), pt(0, 10), pt(-3e-7, 0) };
+    const id = try sk.composite.addExternal(&s, al, &.{ &one, &two }, false);
+    try testing.expectEqual(4, (try s.groups.get(id)).geometry.items.len);
+    _ = try s.solve(al);
+    const an = try s.analyse(al, al);
+    try testing.expect(an.fully_constrained);
+    const prof = try s.profiles(al);
+    try testing.expectEqual(1, prof.contours.len);
+    try testing.expectEqual(0, prof.open);
+}

@@ -66,6 +66,12 @@ pub const Kind = enum {
     /// older Graven that does not know the type still loads it), its size
     /// and shape read and set through its parameters (`Group.params`).
     library,
+    /// Geometry brought in from outside the sketch (the owner, 2026-12-01:
+    /// a 3D reference's edges or faces projected into it): fixed curves,
+    /// to constrain to, ink or trace, never moved; its properties name
+    /// where it came from (a 3D reference's ID, `reference`, and its face,
+    /// `face`), so it can be brought in again when that changes.
+    external,
 };
 
 /// A library object's parameter (the owner, 2026-11-28): not a

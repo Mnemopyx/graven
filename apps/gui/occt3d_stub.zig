@@ -38,6 +38,21 @@ pub fn meshStep(a: Allocator, path: []const u8, deflection: f64) Error!RefMesh {
     return error.Unavailable;
 }
 
+pub const Face = struct {
+    surface: Surface,
+    area: f64,
+    centroid: [3]f64,
+    normal: [3]f64,
+    polys: []const []const [3]f64,
+};
+
+pub const Surface = enum { plane, cylinder, cone, sphere, torus, bspline, other };
+
+pub fn stepFaces(a: Allocator, path: []const u8, deflection: f64) Error![]const Face {
+    _ = .{ a, path, deflection };
+    return error.Unavailable;
+}
+
 pub fn writeStep(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, name: []const u8, path: []const u8) Error!void {
     _ = .{ gpa, a, slabs, name, path };
     return error.Unavailable;

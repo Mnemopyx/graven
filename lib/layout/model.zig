@@ -815,12 +815,15 @@ pub const PrototypeSketch = struct {
     /// The sketch it was copied from.
     from: ObjectId,
     sketch: sketch_.Sketch,
-    /// The parameters that take a tile's horizontal and vertical size, mm.
+    /// The parameters that take a tile's horizontal and vertical size, mm;
+    /// empty for none: the sketch has one size (external geometry from a
+    /// 3D reference, say).
     width_param: []const u8,
     height_param: []const u8,
     /// Where the sketch's origin sits from the tile's origin (its pitch
-    /// box's bottom-left corner), mm.
+    /// box's bottom-left corner, or its centre when `centred`), mm.
     offset: geom.Point = .{ .x = 0, .y = 0 },
+    centred: bool = false,
     /// The source's version, when it is drawn from a sketch live (a grid
     /// stamp's): a change to it solves its instances again.
     version: u32 = 0,
@@ -1758,6 +1761,11 @@ pub const SketchView = struct {
 /// frame, mm and radians).
 pub const SketchEdit = union(enum) {
     point: struct { at: geom.Point, construction: bool = false },
+    /// External geometry (`sketch_.composite.addExternal`): polylines in
+    /// the sketch's plane, fixed, made as the app projected them from 3D
+    /// reference `reference`'s face `face` (kept as the object's
+    /// properties), construction unless `construction` is false.
+    external: struct { curves: []const []const geom.Point, reference: ObjectId = .none, face: u32 = 0, construction: bool = true },
     segment: struct { a: geom.Point, b: geom.Point, construction: bool = false },
     /// As a library object (`sketch_.library.addCircle`: its radius its
     /// parameter) when `object`.
@@ -7631,6 +7639,12 @@ pub const Model = struct {
                 const obj = sketch_.composite.addDial(sk, al, e.c, e.radii, e.t[0], e.t[1], e.large, e.small) catch |err| return compositeError(err);
                 out = sketch_.composite.macroGeometry(sk, obj) orelse return error.BadSize;
             },
+            .external => |e| {
+                const obj = sketch_.composite.addExternal(sk, al, e.curves, e.construction) catch |err| return compositeError(err);
+                sk.groups.setProp(al, obj, "reference", @floatFromInt(@intFromEnum(e.reference))) catch |err| return compositeError(err);
+                sk.groups.setProp(al, obj, "face", @floatFromInt(e.face)) catch |err| return compositeError(err);
+                out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
+            },
             .polygon => |e| {
                 const obj = sketch_.composite.addPolygon(sk, al, e.c, e.corner, e.sides, e.construction) catch |err| return compositeError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[1];
@@ -10899,6 +10913,7 @@ pub const Model = struct {
         const an = try copy.analyse(m.arena.child_allocator, scratch.allocator());
         if (!an.fully_constrained) return error.NotFullyConstrained;
         for ([_][]const u8{ width_param, height_param }) |name| {
+            if (name.len == 0) continue; // no size parameter: one size
             const found = for (copy.params.items) |p| {
                 if (std.mem.eql(u8, p.name, name)) break true;
             } else false;
@@ -10911,6 +10926,8 @@ pub const Model = struct {
             .width_param = try m.a().dupe(u8, width_param),
             .height_param = try m.a().dupe(u8, height_param),
             .offset = offset,
+            // Applied again: still placed from where it was.
+            .centred = if (m.proto(id).sketch) |old| old.centred else false,
         };
         m.revision += 1;
     }
@@ -10920,6 +10937,15 @@ pub const Model = struct {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
         const ps = &(m.proto(id).sketch orelse return error.NoSuchItem);
         ps.offset = offset;
+        m.revision += 1;
+    }
+
+    /// Places prototype `id`'s sketch from its tiles' centres (or their
+    /// bottom-left corners).
+    pub fn setPrototypeSketchCentred(m: *Model, id: PrototypeId, centred: bool) Error!void {
+        if (m.protoIndex(id) == null) return error.NoSuchPrototype;
+        const ps = &(m.proto(id).sketch orelse return error.NoSuchItem);
+        ps.centred = centred;
         m.revision += 1;
     }
 

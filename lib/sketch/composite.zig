@@ -122,6 +122,56 @@ pub fn addPolygon(s: *Sketch, a: Allocator, c: Point, corner: Point, n: u32, con
     return id;
 }
 
+/// External geometry as an object (`group.Kind.external`): polylines
+/// (each two points or more, closed when its last point is its first)
+/// as segments whose ends are fixed, construction or not. Consecutive
+/// segments, and polylines whose ends meet (within 1e-6 mm), are held
+/// joined by coincident constraints that are not driving (the points are
+/// fixed: nothing to solve), so the paths they close bound areas.
+pub fn addExternal(s: *Sketch, a: Allocator, curves: []const []const Point, construction: bool) Error!GroupId {
+    const first = s.geometry.items.len;
+    var ends: std.ArrayList(struct { p: Point, g: GeomId, role: @FieldType(root.PointRef, "role") }) = .empty;
+    defer ends.deinit(a);
+    // Polylines' ends that meet within 1e-6 made the same point exactly,
+    // so the geometry chains into closed profiles.
+    var snapped: std.ArrayList(Point) = .empty;
+    defer snapped.deinit(a);
+    const snap = struct {
+        fn f(list: *std.ArrayList(Point), al: Allocator, p: Point) Allocator.Error!Point {
+            for (list.items) |q| if (@abs(p.x - q.x) <= 1e-6 and @abs(p.y - q.y) <= 1e-6) return q;
+            try list.append(al, p);
+            return p;
+        }
+    }.f;
+    for (curves) |pts_in| {
+        if (pts_in.len < 2) continue;
+        const pts = try a.dupe(Point, pts_in);
+        defer a.free(pts);
+        pts[0] = try snap(&snapped, a, pts[0]);
+        pts[pts.len - 1] = try snap(&snapped, a, pts[pts.len - 1]);
+        var prev: ?GeomId = null;
+        for (pts[0 .. pts.len - 1], pts[1..]) |p0, p1| {
+            if (p0.x == p1.x and p0.y == p1.y) continue;
+            const g = try s.add(a, .{ .kind = .{ .segment = .{ .a = try s.pt(a, p0, true), .b = try s.pt(a, p1, true) } }, .construction = construction });
+            if (prev) |q| _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ .{ .geom = q, .role = .end }, .{ .geom = g, .role = .start } } }, .driving = false });
+            if (prev == null) try ends.append(a, .{ .p = p0, .g = g, .role = .start });
+            prev = g;
+        }
+        if (prev) |q| try ends.append(a, .{ .p = pts[pts.len - 1], .g = q, .role = .end });
+    }
+    if (s.geometry.items.len == first) return error.NoSuchGeometry;
+    // Polylines' ends that meet, joined (each end once, to the first it meets).
+    for (ends.items, 0..) |e, i| for (ends.items[0..i]) |f| {
+        if (@abs(e.p.x - f.p.x) > 1e-6 or @abs(e.p.y - f.p.y) > 1e-6) continue;
+        if (e.g == f.g) continue;
+        _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ .{ .geom = f.g, .role = f.role }, .{ .geom = e.g, .role = e.role } } }, .driving = false });
+        break;
+    };
+    const id = try seal(s, a, first, .external);
+    try s.groups.setProp(a, id, "construction", if (construction) 1 else 0);
+    return id;
+}
+
 /// A polar array (`arrays.addPolar`) as an object.
 pub fn addPolar(s: *Sketch, a: Allocator, c: Point, r: f64, first_angle: f64, sweep: f64, cols: u32, rings: u32) Error!GroupId {
     const first = s.geometry.items.len;

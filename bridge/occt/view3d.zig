@@ -83,6 +83,57 @@ pub fn meshStep(a: Allocator, path: []const u8, deflection: f64) Error!RefMesh {
     return .{ .pos = pos, .tris = tris, .edges = edges };
 }
 
+/// A face of a 3D reference (`stepFaces`): its surface's kind, area (mm²),
+/// centroid and normal (outward) in the file's axes, and its boundary's
+/// edges as polylines (mm).
+pub const Face = struct {
+    surface: Surface,
+    area: f64,
+    centroid: [3]f64,
+    normal: [3]f64,
+    polys: []const []const [3]f64,
+};
+
+pub const Surface = enum { plane, cylinder, cone, sphere, torus, bspline, other };
+
+/// STEP file `path`'s faces, their edges within `deflection` mm (in `a`).
+pub fn stepFaces(a: Allocator, path: []const u8, deflection: f64) Error![]const Face {
+    const z = try a.dupeSentinel(u8, path, 0);
+    var s: ?*c.os_solid = null;
+    if (c.os_read_step(z.ptr, &s) != c.OS_OK) return error.Occt;
+    defer c.os_solid_free(s);
+    var f: c.os_faces = undefined;
+    if (c.os_shape_faces(s, deflection, &f) != c.OS_OK) return error.Occt;
+    defer c.os_faces_free(&f);
+    const faces = try a.alloc(Face, f.n_faces);
+    for (faces, 0..) |*out, i| {
+        const fi = f.faces[i];
+        const polys = try a.alloc([]const [3]f64, fi.n_polys);
+        for (polys, 0..) |*pl, k| {
+            const p = f.polys[fi.first_poly + k];
+            const pts = try a.alloc([3]f64, p.n_pts);
+            for (pts, 0..) |*q, j| q.* = .{ f.pts[3 * (p.first_pt + j)], f.pts[3 * (p.first_pt + j) + 1], f.pts[3 * (p.first_pt + j) + 2] };
+            pl.* = pts;
+        }
+        out.* = .{
+            .surface = switch (fi.surface) {
+                c.OS_SURF_PLANE => .plane,
+                c.OS_SURF_CYLINDER => .cylinder,
+                c.OS_SURF_CONE => .cone,
+                c.OS_SURF_SPHERE => .sphere,
+                c.OS_SURF_TORUS => .torus,
+                c.OS_SURF_BSPLINE => .bspline,
+                else => .other,
+            },
+            .area = fi.area,
+            .centroid = fi.centroid,
+            .normal = fi.normal,
+            .polys = polys,
+        };
+    }
+    return faces;
+}
+
 /// `slabs` as OCCT solids, one a colour, written as STEP at `path` (each
 /// solid named `name` and its colour), as graven-fab writes a part.
 pub fn writeStep(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, name: []const u8, path: []const u8) Error!void {

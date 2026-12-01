@@ -40,6 +40,10 @@
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Writer.hxx>
 #include <STEPControl_Reader.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepLProp_SLProps.hxx>
+#include <GCPnts_QuasiUniformDeflection.hxx>
+#include <BRepTools.hxx>
 #include <Interface_Static.hxx>
 #include <STEPControl_StepModelType.hxx>
 #include <ShapeFix_Face.hxx>
@@ -529,4 +533,88 @@ extern "C" int os_read_step(const char *path, os_solid **out) {
         *out = new os_solid{shape};
         return OS_OK;
     });
+}
+
+extern "C" int os_shape_faces(const os_solid *s, double deflection, os_faces *out) {
+    *out = os_faces{};
+    return guarded([&]() -> int {
+        silence_occt();
+        std::vector<os_face_info> faces;
+        std::vector<os_poly> polys;
+        std::vector<double> pts;
+        for (TopExp_Explorer ex(s->shape, TopAbs_FACE); ex.More(); ex.Next()) {
+            const TopoDS_Face &face = TopoDS::Face(ex.Current());
+            os_face_info fi{};
+            BRepAdaptor_Surface surf(face);
+            switch (surf.GetType()) {
+            case GeomAbs_Plane: fi.surface = OS_SURF_PLANE; break;
+            case GeomAbs_Cylinder: fi.surface = OS_SURF_CYLINDER; break;
+            case GeomAbs_Cone: fi.surface = OS_SURF_CONE; break;
+            case GeomAbs_Sphere: fi.surface = OS_SURF_SPHERE; break;
+            case GeomAbs_Torus: fi.surface = OS_SURF_TORUS; break;
+            case GeomAbs_BSplineSurface: case GeomAbs_BezierSurface: fi.surface = OS_SURF_BSPLINE; break;
+            default: fi.surface = OS_SURF_OTHER; break;
+            }
+            GProp_GProps props;
+            BRepGProp::SurfaceProperties(face, props);
+            fi.area = props.Mass();
+            const gp_Pnt c = props.CentreOfMass();
+            fi.centroid[0] = c.X(); fi.centroid[1] = c.Y(); fi.centroid[2] = c.Z();
+            double u0, u1, v0, v1;
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            BRepLProp_SLProps sl(surf, (u0 + u1) / 2, (v0 + v1) / 2, 1, 1e-7);
+            if (sl.IsNormalDefined()) {
+                gp_Dir n = sl.Normal();
+                if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+                fi.normal[0] = n.X(); fi.normal[1] = n.Y(); fi.normal[2] = n.Z();
+            }
+            fi.first_poly = polys.size();
+            for (TopExp_Explorer ee(face, TopAbs_EDGE); ee.More(); ee.Next()) {
+                const TopoDS_Edge &edge = TopoDS::Edge(ee.Current());
+                if (BRep_Tool::Degenerated(edge)) continue;
+                BRepAdaptor_Curve curve(edge);
+                os_poly pl{pts.size() / 3, 0};
+                if (curve.GetType() == GeomAbs_Line) {
+                    for (double t : {curve.FirstParameter(), curve.LastParameter()}) {
+                        gp_Pnt p = curve.Value(t);
+                        pts.push_back(p.X()); pts.push_back(p.Y()); pts.push_back(p.Z());
+                    }
+                    pl.n_pts = 2;
+                } else {
+                    GCPnts_QuasiUniformDeflection d(curve, deflection);
+                    if (!d.IsDone()) continue;
+                    for (int i = 1; i <= d.NbPoints(); ++i) {
+                        gp_Pnt p = d.Value(i);
+                        pts.push_back(p.X()); pts.push_back(p.Y()); pts.push_back(p.Z());
+                    }
+                    pl.n_pts = (size_t)d.NbPoints();
+                }
+                if (pl.n_pts >= 2) polys.push_back(pl);
+                else pts.resize(pl.first_pt * 3);
+            }
+            fi.n_polys = polys.size() - fi.first_poly;
+            faces.push_back(fi);
+        }
+        out->faces = (os_face_info *)std::malloc(sizeof(os_face_info) * (faces.size() + 1));
+        out->polys = (os_poly *)std::malloc(sizeof(os_poly) * (polys.size() + 1));
+        out->pts = (double *)std::malloc(sizeof(double) * (pts.size() + 1));
+        if (!out->faces || !out->polys || !out->pts) {
+            os_faces_free(out);
+            return fail("out of memory");
+        }
+        std::copy(faces.begin(), faces.end(), out->faces);
+        std::copy(polys.begin(), polys.end(), out->polys);
+        std::copy(pts.begin(), pts.end(), out->pts);
+        out->n_faces = faces.size();
+        out->n_polys = polys.size();
+        out->n_pts = pts.size() / 3;
+        return OS_OK;
+    });
+}
+
+extern "C" void os_faces_free(os_faces *f) {
+    std::free(f->faces);
+    std::free(f->polys);
+    std::free(f->pts);
+    *f = os_faces{};
 }

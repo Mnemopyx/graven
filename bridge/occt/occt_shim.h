@@ -100,6 +100,32 @@ void os_mesh_free(os_mesh *m);
    converted to mm. */
 int os_read_step(const char *path, os_solid **out);
 
+/* A shape's faces, for picking and projecting: each face's surface kind,
+   area, centroid and normal (at the middle of its parameter range,
+   outward), and its boundary edges as polylines within `deflection` mm
+   of the exact curves (3 doubles a point). Free with os_faces_free. */
+enum os_surface { OS_SURF_PLANE = 1, OS_SURF_CYLINDER, OS_SURF_CONE, OS_SURF_SPHERE, OS_SURF_TORUS, OS_SURF_BSPLINE, OS_SURF_OTHER };
+typedef struct {
+    int surface;
+    double area;
+    double centroid[3];
+    double normal[3];
+    size_t first_poly, n_polys; /* into os_faces.polys */
+} os_face_info;
+typedef struct {
+    size_t first_pt, n_pts; /* into os_faces.pts, points */
+} os_poly;
+typedef struct {
+    os_face_info *faces;
+    size_t n_faces;
+    os_poly *polys;
+    size_t n_polys;
+    double *pts;
+    size_t n_pts;
+} os_faces;
+int os_shape_faces(const os_solid *s, double deflection, os_faces *out);
+void os_faces_free(os_faces *f);
+
 /* Adds a solid to the document as one named, coloured part (a copy: the
    solid can be freed afterwards). */
 int os_doc_add_solid(os_doc *doc, const char *name, const double rgb[3], const os_solid *s);
