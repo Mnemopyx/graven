@@ -13,7 +13,7 @@ name="Graven-$ver-win64-$rev"
 pre=$(mktemp -d)
 trap 'rm -rf "$pre"' EXIT
 "$Z" build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe --prefix "$pre/inst"
-"$Z" build gui-build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe --prefix "$pre/inst"
+"$Z" build gui-build fab -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe --prefix "$pre/inst"
 ls fonts/*.otf fonts/*.ttf >/dev/null 2>&1 || { echo "no fonts in fonts/: run scripts/fetch-fonts.py" >&2; exit 1; }
 d="$pre/$name"
 mkdir -p "$d/examples"

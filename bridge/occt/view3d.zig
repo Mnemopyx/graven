@@ -2,8 +2,8 @@
 //! as solids (fab.zig, one a colour), then meshed by OCCT's mesher, for the
 //! GUI's manufacturing view to draw (decided 2026-11-19: OCCT models and
 //! meshes, Graven draws; blueprint "Manufacturing visualization through
-//! OCCT"). The GUI imports this, or apps/gui/occt3d_stub.zig when it is
-//! built without OCCT; both answer `available`.
+//! OCCT"). The GUI imports it as graven_occt3d (OCCT is part of every
+//! build, decided 2026-12-01).
 
 const std = @import("std");
 const c = @import("occt_shim");
@@ -11,9 +11,7 @@ const layout = @import("graven_layout");
 const fab = @import("fab.zig");
 const Allocator = std.mem.Allocator;
 
-pub const available = true;
-
-pub const Error = Allocator.Error || error{ Occt, Unavailable };
+pub const Error = Allocator.Error || error{Occt};
 
 /// Triangles to draw: positions (mm), each triangle's corners (wound with
 /// the outside counter-clockwise) and colour.

@@ -1,6 +1,6 @@
 # Builds OCCT with scripts/build-occt.sh, packages it with
 # scripts/package-occt.sh, and publishes the archive and its SHA-256 as a
-# GitHub release, so a first Graven build can fetch it (-Docct-prebuilt)
+# GitHub release, so a Graven build fetches it (every build links OCCT)
 # instead of building OCCT.
 #
 # One archive per target, all built the same way on Linux (Windows is
@@ -107,7 +107,7 @@ jobs:
         run: |
           name='${{ steps.package.outputs.name }}'
           {
-            echo "Prebuilt static OCCT for Graven (\`zig build -Docct-prebuilt\`)."
+            echo "Prebuilt static OCCT for Graven (fetched by \`zig build\` through build.zig.zon)."
             echo
             echo '```'
             cat "$RUNNER_TEMP/package.txt"

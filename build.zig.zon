@@ -16,8 +16,9 @@
             .hash = "N-V-__8AAIgn4APR8Smd_123K4liHh5-u1Vsg83sw_j1xS4Q",
         },
         // Prebuilt OCCT 8.0.1 for the bridge, x86_64 Linux (glibc), baseline
-        // CPU, built with zig 0.17.0 by the OCCT prebuilt workflow; fetched
-        // only by -Docct-prebuilt. A package per target: occt_<arch>_<os>_<abi>.
+        // CPU, built with zig 0.17.0 by the OCCT prebuilt workflow; linked by
+        // the GUI, graven-fab and the bridge test (OCCT is part of Graven),
+        // fetched on first use. A package per target: occt_<arch>_<os>_<abi>.
         .occt_x86_64_linux_gnu = .{
             .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-linux-gnu-zig0.17.0-47050a1a/occt-8.0.1-x86_64-linux-gnu-zig0.17.0-47050a1a.tar.xz",
             .hash = "N-V-__8AAORc5QueVgyEZJ-GSQCUkWN22-dpBivERYVcc0EZ",

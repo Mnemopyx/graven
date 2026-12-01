@@ -131,6 +131,10 @@ pub const testing_api = struct {
     pub fn activeView() docviews.View {
         return vl.views[vl.active];
     }
+    /// Whether the active view shows its plan in 3D, through OCCT.
+    pub fn view3dOn() bool {
+        return cams[vl.active].on;
+    }
     /// How many windows (splits) the view area has.
     pub fn windowCount() usize {
         var n: usize = 0;
@@ -13264,11 +13268,10 @@ fn planEditor(id: ObjectId) void {
     // How the plan's view shows it, when one is active.
     if (activeKind() == .manufacture and vl.views[vl.active].target == @intFromEnum(id)) {
         const cam = &cams[vl.active];
-        const names = [_][]const u8{ "From above", if (occt3d.available) "3D, through OCCT" else "3D, through OCCT (not in this build)" };
+        const names = [_][]const u8{ "From above", "3D, through OCCT" };
         if (choiceRow("Shown as", &names, if (cam.on) 1 else 0, 103)) |k| {
             cam.on = k == 1;
             cam.set = false;
-            if (cam.on and !occt3d.available) tell("This build has no OCCT: build the GUI with -Docct-prebuilt for 3D views. ");
         }
     }
     if (numberProp("Max error, mm", p.tolerance, 0.001, 1, 104)) |v| {
@@ -13686,7 +13689,7 @@ fn writePlanFiles(id: ObjectId) void {
             written += 1;
             bytes += f.data.len;
         }
-        if (occt3d.available and out.printed.len > 0) {
+        if (out.printed.len > 0) {
             const path = std.fmt.allocPrint(a, "{s}/{s}.step", .{ dir, out.print_stem }) catch continue;
             occt3d.writeStep(state.gpa, a, out.printed, m.panels.items[panel].name, path) catch {
                 failed = std.fs.path.basename(path);
@@ -13700,7 +13703,7 @@ fn writePlanFiles(id: ObjectId) void {
     else if (written == 0)
         std.fmt.bufPrint(&plan_write_status, "{s} makes nothing yet: give its operations processes and layers. ", .{plan.name}) catch "Nothing to write. "
     else
-        std.fmt.bufPrint(&plan_write_status, "Wrote {d} file{s} of {s} to {s} ({d} KB){s}. ", .{ written + steps, if (written + steps == 1) "" else "s", plan.name, dir, bytes / 1024, if (occt3d.available) "" else "; STEP needs a build with OCCT" }) catch "Written. ";
+        std.fmt.bufPrint(&plan_write_status, "Wrote {d} file{s} of {s} to {s} ({d} KB). ", .{ written + steps, if (written + steps == 1) "" else "s", plan.name, dir, bytes / 1024 }) catch "Written. ";
 }
 
 /// Operation `k`'s last results, summed over its parts.
@@ -13770,8 +13773,8 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
 
 // The manufacturing view in 3D, through OCCT -------------------------------------
 //
-// A plan's parts built as solids and meshed by OCCT (bridge/occt/view3d.zig;
-// a stub, saying so, when the GUI is built without OCCT), drawn here:
+// A plan's parts built as solids and meshed by OCCT (bridge/occt/view3d.zig),
+// drawn here:
 // triangles back to front, shaded by their facing. A drag orbits, Shift and
 // a drag pans, the wheel zooms.
 
@@ -14031,13 +14034,6 @@ fn planMesh(plan: manufacture.Plan) ?occt3d.Mesh {
     meshJobCollect();
     const current = mesh_plan == plan.id and mesh_rev == m.revision and mesh_gen == doc_generation;
     if (current) return if (mesh_failed == null) mesh else null;
-    if (!occt3d.available) {
-        mesh_failed = occt3d.lastError();
-        mesh_plan = plan.id;
-        mesh_rev = m.revision;
-        mesh_gen = doc_generation;
-        return null;
-    }
     // One build at a time: a newer one starts when it is done.
     if (mesh_job != null) {
         dvui.refresh(null, @src(), null);
@@ -40272,10 +40268,6 @@ fn skExternalProperties() void {
     const saved_group = pushGroup("external");
     defer popGroup(saved_group);
     heading("{s}", .{"External geometry"}, 8401);
-    if (!occt3d.available) {
-        propText("Faces", "{s}", .{"not in this build (no OCCT)"}, 8402);
-        return;
-    }
     const ar = dvui.currentWindow().arena();
     if (sk_ext_ref >= m.references3d.items.len) sk_ext_ref = 0;
     const names = ar.alloc([]const u8, m.references3d.items.len) catch return;
@@ -40738,7 +40730,6 @@ fn references3dProperties() void {
     const saved_group = pushGroup("references3d");
     defer popGroup(saved_group);
     propText("3D references", "{d}", .{state.model.references3d.items.len}, 1);
-    if (!occt3d.available) propText("Shown", "{s}", .{"not in this build (no OCCT)"}, 2);
     // A path typed (relative to the document's folder) adds it.
     if (textProp("Add from file", "", 3)) |path| addReference3d(path);
     keyButton(@src(), "add-a-3d-reference", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });

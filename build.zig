@@ -34,9 +34,9 @@ pub fn build(b: *std.Build) void {
     brotli_dec.root_module.addCSourceFiles(.{
         .root = brotli_src,
         .files = &.{
-            "common/constants.c",     "common/context.c",   "common/dictionary.c", "common/platform.c",
-            "common/shared_dictionary.c", "common/transform.c", "dec/bit_reader.c", "dec/decode.c",
-            "dec/huffman.c",          "dec/state.c",
+            "common/constants.c",         "common/context.c",   "common/dictionary.c", "common/platform.c",
+            "common/shared_dictionary.c", "common/transform.c", "dec/bit_reader.c",    "dec/decode.c",
+            "dec/huffman.c",              "dec/state.c",
         },
     });
     const brotli_c = b.addTranslateC(.{ .root_source_file = b.path("lib/brotli/brotli.h"), .target = target, .optimize = optimize });
@@ -216,7 +216,6 @@ pub fn build(b: *std.Build) void {
     run_cli.addPassthruArgs();
     b.step("run", "Run the graven CLI").dependOn(&run_cli.step);
 
-
     // The font tool: graven-fonts index | search | show | families | install | remove | convert.
     const fonts_tool = b.addExecutable(.{
         .name = "graven-fonts",
@@ -234,39 +233,84 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(fonts_tool);
 
-    // OCCT, optional, from either
-    //   -Docct=<prefix>   an OCCT 8.0.1 install built with scripts/build-occt.sh
-    //   -Docct-prebuilt   the release archive of one (scripts/package-occt.sh),
-    //                     fetched as a package named in build.zig.zon
-    // With it: graven-fab, the bridge test, and the GUI's 3D views.
-    const occt_prefix = b.option([]const u8, "occt", "OCCT install prefix (enables the OCCT bridge)");
-    const occt_prebuilt = b.option(bool, "occt-prebuilt", "Fetch the prebuilt OCCT release archive (enables the OCCT bridge)") orelse false;
-    const occt: ?Occt = if (occt_prefix) |prefix| .{ .prefix = prefix } else if (occt_prebuilt) blk: {
-        const name = occtPackageName(b, target) orelse break :blk null;
-        break :blk if (b.lazyDependency(name, .{})) |dep| .{ .dep = dep } else null;
-    } else null;
+    // OCCT 8.0.1, part of Graven (decided 2026-12-01): the GUI (3D views,
+    // STEP files, 3D references), graven-fab and the bridge test link it.
+    // By default the prebuilt release archive for the target, a package in
+    // build.zig.zon named occt_<arch>_<os>_<abi> (scripts/package-occt.sh,
+    // published by the OCCT prebuilt workflow), fetched on first use;
+    //   -Docct=<prefix>   an install built with scripts/build-occt.sh instead
+    //                     (the workflow's own check; a target with no
+    //                     prebuilt yet, such as macOS).
+    // The command-line tools (graven, graven-fonts) do not need it.
+    const occt_prefix = b.option([]const u8, "occt", "OCCT install prefix, instead of the prebuilt archive for the target");
+    const occt = resolveOcct(b, target, occt_prefix);
 
     // GUI editor: zig build gui (fetches DVUI and SDL3 on first use).
     const gui_step = b.step("gui", "Build and run the GUI editor");
-    if (b.lazyDependency("dvui", .{ .target = target, .optimize = optimize, .backend = .sdl3 })) |dvui_dep| {
-        // FreeType 2.14.1's autohinter subtracts from an empty contour's
-        // sentinel (LONG_MIN) when it adjusts accents (aflatin.c, vertical
-        // separation): harmless as compiled for release, but a trap in a
-        // Debug build's C sanitizer, on ā, ē and the like. The same
-        // dependency DVUI links, so its sanitizer is off for FreeType alone.
-        if (dvui_dep.builder.lazyDependency("freetype", .{ .target = target, .optimize = optimize })) |ft| {
-            ft.artifact("freetype").root_module.sanitize_c = .off;
+    const gui_build_step = b.step("gui-build", "Build the GUI editor without running it");
+    if (occt == .missing) {
+        gui_step.dependOn(occt.missing);
+        gui_build_step.dependOn(occt.missing);
+    } else if (occt == .ok) {
+        if (b.lazyDependency("dvui", .{ .target = target, .optimize = optimize, .backend = .sdl3 })) |dvui_dep| {
+            // FreeType 2.14.1's autohinter subtracts from an empty contour's
+            // sentinel (LONG_MIN) when it adjusts accents (aflatin.c, vertical
+            // separation): harmless as compiled for release, but a trap in a
+            // Debug build's C sanitizer, on ā, ē and the like. The same
+            // dependency DVUI links, so its sanitizer is off for FreeType alone.
+            if (dvui_dep.builder.lazyDependency("freetype", .{ .target = target, .optimize = optimize })) |ft| {
+                ft.artifact("freetype").root_module.sanitize_c = .off;
+            }
+            const gui = b.addExecutable(.{
+                .name = "graven-gui",
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path("apps/gui/main.zig"),
+                    .target = target,
+                    .optimize = optimize,
+                    .imports = &.{
+                        .{ .name = "dvui", .module = dvui_dep.module("dvui_sdl3") },
+                        .{ .name = "graven_layout", .module = layout },
+                        .{ .name = "graven_config", .module = config },
+                        .{ .name = "graven_project", .module = project },
+                        .{ .name = "graven_fontsearch", .module = fontsearch },
+                        .{ .name = "graven_fonts_local", .module = fonts_local },
+                        .{ .name = "graven_fonts_folders", .module = fonts_folders },
+                        .{ .name = "graven_richtext", .module = richtext },
+                        .{ .name = "graven_glyphic", .module = glyphic },
+                        .{ .name = "graven_platform", .module = platform },
+                        .{ .name = "graven_keys", .module = keys },
+                    },
+                }),
+            });
+            // Its 3D views, STEP files and 3D references, through OCCT.
+            gui.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, occt.ok, gui.root_module, layout, platform));
+            const install_gui = b.addInstallArtifact(gui, .{});
+            const run_gui = b.addRunArtifact(gui);
+            run_gui.step.dependOn(&install_gui.step);
+            run_gui.addPassthruArgs();
+            gui_step.dependOn(&run_gui.step);
+            gui_build_step.dependOn(&install_gui.step);
         }
-        const gui = b.addExecutable(.{
-            .name = "graven-gui",
-            .root_module = b.createModule(.{
-                .root_source_file = b.path("apps/gui/main.zig"),
+    }
+    // The GUI driven without a screen: Graven's frames under DVUI's testing
+    // backend, its widgets found by tag (apps/gui/harness_test.zig).
+    const gui_test_step = b.step("gui-test", "Drive the GUI headless: the examples made in it");
+    // Only the GUI tests whose names hold this text (`-Dgui-filter=tabs`):
+    // a change to the interface runs the tests about it.
+    const gui_filter = b.option([]const u8, "gui-filter", "Run only the GUI tests whose names contain this");
+    if (occt == .missing) {
+        gui_test_step.dependOn(occt.missing);
+    } else if (occt == .ok) {
+        if (b.lazyDependency("dvui", .{ .target = target, .optimize = optimize, .backend = .testing })) |dvui_dep| {
+            const t = b.addTest(.{ .filters = if (gui_filter) |f| b.dupeStrings(&.{f}) else &.{}, .root_module = b.createModule(.{
+                .root_source_file = b.path("apps/gui/harness_test.zig"),
                 .target = target,
                 .optimize = optimize,
+                .link_libc = true,
                 .imports = &.{
-                    .{ .name = "dvui", .module = dvui_dep.module("dvui_sdl3") },
+                    .{ .name = "dvui", .module = dvui_dep.module("dvui_testing") },
                     .{ .name = "graven_layout", .module = layout },
-                        .{ .name = "graven_config", .module = config },
+                    .{ .name = "graven_config", .module = config },
                     .{ .name = "graven_project", .module = project },
                     .{ .name = "graven_fontsearch", .module = fontsearch },
                     .{ .name = "graven_fonts_local", .module = fonts_local },
@@ -276,63 +320,17 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "graven_platform", .module = platform },
                     .{ .name = "graven_keys", .module = keys },
                 },
-            }),
-        });
-        // Its 3D views: through OCCT when the build has it, else a stub
-        // that says so.
-        gui.root_module.addImport("graven_occt3d", if (occt) |o| occtView3d(b, target, optimize, o, gui.root_module, layout, platform) else b.createModule(.{
-            .root_source_file = b.path("apps/gui/occt3d_stub.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{.{ .name = "graven_layout", .module = layout }},
-        }));
-        const install_gui = b.addInstallArtifact(gui, .{});
-        const run_gui = b.addRunArtifact(gui);
-        run_gui.step.dependOn(&install_gui.step);
-        run_gui.addPassthruArgs();
-        gui_step.dependOn(&run_gui.step);
-        b.step("gui-build", "Build the GUI editor without running it").dependOn(&install_gui.step);
-    }
-    // The GUI driven without a screen: Graven's frames under DVUI's testing
-    // backend, its widgets found by tag (apps/gui/harness_test.zig).
-    const gui_test_step = b.step("gui-test", "Drive the GUI headless: the examples made in it");
-    // Only the GUI tests whose names hold this text (`-Dgui-filter=tabs`):
-    // a change to the interface runs the tests about it.
-    const gui_filter = b.option([]const u8, "gui-filter", "Run only the GUI tests whose names contain this");
-    if (b.lazyDependency("dvui", .{ .target = target, .optimize = optimize, .backend = .testing })) |dvui_dep| {
-        const t = b.addTest(.{ .filters = if (gui_filter) |f| b.dupeStrings(&.{f}) else &.{}, .root_module = b.createModule(.{
-            .root_source_file = b.path("apps/gui/harness_test.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-            .imports = &.{
-                .{ .name = "dvui", .module = dvui_dep.module("dvui_testing") },
-                .{ .name = "graven_layout", .module = layout },
-                .{ .name = "graven_config", .module = config },
-                .{ .name = "graven_project", .module = project },
-                .{ .name = "graven_fontsearch", .module = fontsearch },
-                .{ .name = "graven_fonts_local", .module = fonts_local },
-                .{ .name = "graven_fonts_folders", .module = fonts_folders },
-                .{ .name = "graven_richtext", .module = richtext },
-                .{ .name = "graven_glyphic", .module = glyphic },
-                .{ .name = "graven_platform", .module = platform },
-                .{ .name = "graven_keys", .module = keys },
-                .{ .name = "graven_occt3d", .module = b.createModule(.{
-                    .root_source_file = b.path("apps/gui/occt3d_stub.zig"),
-                    .target = target,
-                    .optimize = optimize,
-                    .imports = &.{.{ .name = "graven_layout", .module = layout }},
-                }) },
-            },
-        }) });
-        const run = b.addRunArtifact(t);
-        // From the repository's root: the examples and their fonts.
-        run.setCwd(b.path("."));
-        // A scratch config and font index; no message of the day.
-        run.setEnvironmentVariable("GRAVEN_CONFIG_DIR", "/tmp/graven-gui-test/config");
-        run.setEnvironmentVariable("GRAVEN_FONTS_INDEX", "/tmp/graven-gui-test/fonts-index.json");
-        run.setEnvironmentVariable("GRAVEN_MOTD_URL", "none");
-        gui_test_step.dependOn(&run.step);
+            }) });
+            t.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, occt.ok, t.root_module, layout, platform));
+            const run = b.addRunArtifact(t);
+            // From the repository's root: the examples and their fonts.
+            run.setCwd(b.path("."));
+            // A scratch config and font index; no message of the day.
+            run.setEnvironmentVariable("GRAVEN_CONFIG_DIR", "/tmp/graven-gui-test/config");
+            run.setEnvironmentVariable("GRAVEN_FONTS_INDEX", "/tmp/graven-gui-test/fonts-index.json");
+            run.setEnvironmentVariable("GRAVEN_MOTD_URL", "none");
+            gui_test_step.dependOn(&run.step);
+        }
     }
 
     // Library tests.
@@ -421,9 +419,49 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     }) })).step);
 
-    // The OCCT bridge (options read above): zig build occt-test, fab.
+    // The OCCT bridge (OCCT resolved above): zig build occt-test, fab.
     const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform };
-    if (occt) |o| addOcctBridge(b, target, optimize, o, fab_mods);
+    const occt_test_step = b.step("occt-test", "Build and run the OCCT bridge test");
+    const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
+    switch (occt) {
+        .ok => |o| addOcctBridge(b, target, optimize, o, fab_mods, occt_test_step, fab_step),
+        .missing => |fail| {
+            occt_test_step.dependOn(fail);
+            fab_step.dependOn(fail);
+        },
+        .pending => {},
+    }
+}
+
+/// OCCT for this build: linked, missing (a step that fails, saying why and
+/// what to do), or pending (its package is being fetched: Zig runs the
+/// build script again once it is).
+const OcctFound = union(enum) { ok: Occt, missing: *std.Build.Step, pending };
+
+fn resolveOcct(b: *std.Build, target: std.Build.ResolvedTarget, prefix: ?[]const u8) OcctFound {
+    const occt: Occt = if (prefix) |p| .{ .prefix = p } else blk: {
+        const t = target.result;
+        const name = b.fmt("occt_{s}_{s}_{s}", .{ @tagName(t.cpu.arch), @tagName(t.os.tag), @tagName(t.abi) });
+        for (b.available_deps) |d| if (std.mem.eql(u8, d[0], name)) {
+            break :blk .{ .dep = b.lazyDependency(name, .{}) orelse return .pending };
+        };
+        return .{ .missing = &b.addFail(b.fmt(
+            "OCCT: there is no prebuilt OCCT for this target yet (no {s} in build.zig.zon). " ++
+                "Build one with scripts/build-occt.sh and pass -Docct=<its prefix>.",
+            .{name},
+        )).step };
+    };
+    // A build is tied to the zig that made it: its C++ is Zig's libc++.
+    if (occt.manifest(b)) |text| {
+        var lines = std.mem.tokenizeScalar(u8, text, '\n');
+        while (lines.next()) |line| if (std.mem.startsWith(u8, line, "zig=")) {
+            const built = std.mem.trim(u8, line["zig=".len..], " \r");
+            const running = @import("builtin").zig_version_string;
+            if (!std.mem.eql(u8, built, running))
+                return .{ .missing = &b.addFail(b.fmt("OCCT was built with zig {s}, but this is zig {s}: rebuild it with scripts/build-occt.sh", .{ built, running })).step };
+        };
+    }
+    return .{ .ok = occt };
 }
 
 /// The OCCT build to link: an install prefix, or the fetched release archive.
@@ -452,28 +490,6 @@ const Occt = union(enum) {
     }
 };
 
-/// The build.zig.zon name of the prebuilt OCCT archive for `target`
-/// (occt_<arch>_<os>_<abi>), or null, with the reason reported, when there
-/// is none.
-fn occtPackageName(b: *std.Build, target: std.Build.ResolvedTarget) ?[]const u8 {
-    const t = target.result;
-    const name = b.fmt("occt_{s}_{s}_{s}", .{ @tagName(t.cpu.arch), @tagName(t.os.tag), @tagName(t.abi) });
-    for (b.available_deps) |d| if (std.mem.eql(u8, d[0], name)) return name;
-    occtFail(b, b.fmt(
-        "-Docct-prebuilt: no prebuilt OCCT for this target (no {s} in build.zig.zon). " ++
-            "Build one with scripts/build-occt.sh and use -Docct=<prefix>.",
-        .{name},
-    ));
-    return null;
-}
-
-/// The OCCT steps, failing with `msg`.
-fn occtFail(b: *std.Build, msg: []const u8) void {
-    const fail = &b.addFail(msg).step;
-    b.step("occt-test", "Build and run the OCCT bridge test").dependOn(fail);
-    b.step("fab", "Build graven-fab (parts as solids, through OCCT)").dependOn(fail);
-}
-
 /// Static OCCT toolkits needed for planar faces, XDE and STEP output.
 const occt_toolkits = [_][]const u8{
     "TKDESTEP",   "TKXCAF", "TKVCAF",      "TKV3d",     "TKService",  "TKHLR",
@@ -485,19 +501,7 @@ const occt_toolkits = [_][]const u8{
 /// The Graven modules graven-fab uses.
 const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module };
 
-fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, mods: FabModules) void {
-    // A build is tied to the zig that made it: its C++ is Zig's libc++.
-    if (occt.manifest(b)) |text| {
-        var lines = std.mem.tokenizeScalar(u8, text, '\n');
-        while (lines.next()) |line| if (std.mem.startsWith(u8, line, "zig=")) {
-            const built = std.mem.trim(u8, line["zig=".len..], " \r");
-            const running = @import("builtin").zig_version_string;
-            if (!std.mem.eql(u8, built, running)) {
-                occtFail(b, b.fmt("OCCT was built with zig {s}, but this is zig {s}: rebuild it with scripts/build-occt.sh", .{ built, running }));
-                return;
-            }
-        };
-    }
+fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, mods: FabModules, test_step: *std.Build.Step, fab_step: *std.Build.Step) void {
     // Zig 0.17 has no @cImport: the shim header becomes a module here.
     const shim_h = b.addTranslateC(.{
         .root_source_file = b.path("bridge/occt/occt_shim.h"),
@@ -511,7 +515,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     const test_mod = occtModule(b, target, optimize, occt, b.path("bridge/occt/test/main.zig"), shim);
     const exe = b.addExecutable(.{ .name = "occt-bridge-test", .root_module = test_mod });
     b.installArtifact(exe);
-    b.step("occt-test", "Build and run the OCCT bridge test").dependOn(&b.addRunArtifact(exe).step);
+    test_step.dependOn(&b.addRunArtifact(exe).step);
 
     // graven-fab: parts' fabrication plans built into solids.
     const fab = b.createModule(.{
@@ -530,7 +534,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     fab_mod.addImport("graven_fonts_folders", mods.folders);
     const fab_exe = b.addExecutable(.{ .name = "graven-fab", .root_module = fab_mod });
     const install_fab = b.addInstallArtifact(fab_exe, .{});
-    b.step("fab", "Build graven-fab (parts as solids, through OCCT)").dependOn(&install_fab.step);
+    fab_step.dependOn(&install_fab.step);
 }
 
 /// The GUI's 3D module through OCCT (bridge/occt/view3d.zig), with `gui`

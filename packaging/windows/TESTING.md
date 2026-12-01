@@ -48,7 +48,6 @@ Graven keeps its settings in `%APPDATA%\Graven` and its caches and font index in
 
 ## Known gaps in this build
 
-- No STEP export and no 3D manufacturing views: these need OCCT, which is not yet built for Windows. The views say so.
 - Fonts installed only for your user (rather than for all users) may not be found yet.
 - The program is not signed, and there is no installer, Start menu entry or file association.
 - The console window opens with the editor; a later build will hide it.

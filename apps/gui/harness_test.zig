@@ -1238,10 +1238,10 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     try r.press("plan.open-in-a-manufacturing-view");
     try r.frames(2);
     try std.testing.expectEqual(.manufacture, api.activeView().kind);
-    // Shown in 3D: this build (the harness's) has no OCCT, and says so.
-    try r.choose("plan.shown-as", "3D, through OCCT (not in this build)");
+    // Shown in 3D, through OCCT (every build has it).
+    try r.choose("plan.shown-as", "3D, through OCCT");
     try r.frames(2);
-    try std.testing.expect(std.mem.indexOf(u8, api.statusText(), "no OCCT") != null);
+    try std.testing.expect(api.view3dOn());
     // Plan 1 stays the one exported.
     try std.testing.expectEqual(m.plans.items[0].id, m.active_plan);
     try saveAs(&r, scratch ++ "/hp15c-plans.graven");

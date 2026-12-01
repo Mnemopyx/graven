@@ -1,5 +1,5 @@
-//! graven-fab: parts as solids for manufacture, through OCCT. Built only
-//! with the OCCT bridge (zig build fab -Docct-prebuilt, or -Docct=<prefix>).
+//! graven-fab: parts as solids for manufacture, through OCCT
+//! (zig build fab; OCCT from the prebuilt archive, or -Docct=<prefix>).
 
 const std = @import("std");
 const layout = @import("graven_layout");
