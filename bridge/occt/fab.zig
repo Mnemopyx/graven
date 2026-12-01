@@ -4,6 +4,7 @@
 //! cannot overlap, and a part takes a fraction of a second.
 
 const std = @import("std");
+const platform = @import("graven_platform");
 const c = @import("occt_shim");
 const layout = @import("graven_layout");
 const geom = @import("graven_layout").geom;
@@ -204,9 +205,7 @@ pub const Clock = struct {
     last: i128,
 
     fn now() i128 {
-        var ts: std.posix.timespec = undefined;
-        _ = std.posix.system.clock_gettime(.MONOTONIC, &ts);
-        return @as(i128, ts.sec) * std.time.ns_per_s + ts.nsec;
+        return platform.monotonicNs();
     }
 
     pub fn start() Clock {

@@ -43,6 +43,7 @@ $Z build gui-build            # the GUI (graven-gui)
 $Z build gui-build -Doptimize=ReleaseFast --prefix /tmp/rel   # for timing
 $Z build fab -Docct-prebuilt  # graven-fab, with the OCCT bridge (prebuilt release archive)
 $Z build gui-build -Docct-prebuilt   # the GUI with OCCT: manufacturing views in 3D (without it, they say so)
+$Z build fab gui-build -Dtarget=x86_64-windows-gnu -Docct-prebuilt   # the same for Windows (OCCT cross-built: TARGET=x86_64-windows-gnu scripts/build-occt.sh)
 $Z build gui-test             # the GUI driven headless (apps/gui/harness_test.zig): both examples made in it, compared with their files
 $Z build gui-test -Dgui-filter=tabs   # only the GUI tests whose names hold "tabs"
 ```
