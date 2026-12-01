@@ -26,6 +26,7 @@ const fontwin = @import("fontwin.zig");
 const folders = @import("graven_fonts_folders");
 const richtext = @import("graven_richtext");
 const icons = @import("icons.zig");
+const menus = @import("menus.zig");
 const iconfile = @import("iconfile.zig");
 const motd = @import("motd.zig");
 const links = @import("links.zig");
@@ -6956,7 +6957,7 @@ fn menu() ?dvui.App.Result {
     frameHole(m.data().borderRectScale().r);
     defer m.deinit();
     if (tmenuE(@src(), "menu.file", null, .{ .submenu = true }, .{})) |r| {
-        var fw = dvui.floatingMenu(@src(), .{ .from = r }, .{});
+        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
         if (menuAction("menu.file.new", null, "global", kact("file.new"), 0, false, 1)) m.close();
         if (menuAction("menu.file.new-drawing", null, "global", kact("file.new-drawing"), 0, false, 5)) m.close();
@@ -7040,7 +7041,7 @@ fn menu() ?dvui.App.Result {
         }
     }
     if (tmenuE(@src(), "menu.edit", null, .{ .submenu = true }, .{})) |r| {
-        var fw = dvui.floatingMenu(@src(), .{ .from = r }, .{});
+        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
         if (menuAction("menu.edit.undo", null, "global", kact("edit.undo"), 0, !hist.canUndo(), 1)) m.close();
         if (menuAction("menu.edit.redo", null, "global", kact("edit.redo"), 0, !hist.canRedo(), 2)) {
@@ -7056,7 +7057,7 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, track_cursor == null, 6)) m.close();
     }
     if (tmenuE(@src(), "menu.text", null, .{ .submenu = true }, .{})) |r| {
-        var fw = dvui.floatingMenu(@src(), .{ .from = r }, .{});
+        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
         if (tmenuE(@src(), "menu.text.fonts", null, .{}, .{ .expand = .horizontal }) != null) {
             fontwin.open = true;
@@ -7074,7 +7075,7 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.text.edit.case-title", null, "canvas.flow", kact("text.edit.case-title"), 0, no_sel, 15)) m.close();
     }
     if (tmenuE(@src(), "menu.view", null, .{ .submenu = true }, .{})) |r| {
-        var fw = dvui.floatingMenu(@src(), .{ .from = r }, .{});
+        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
         if (menuAction("menu.view.zoom-fit", false, "view", kact("view.zoom-fit"), 0, false, 1)) m.close();
         if (menuAction("menu.view.zoom-all", false, "view", kact("view.zoom-all"), 0, false, 2)) m.close();
@@ -7139,7 +7140,7 @@ fn menu() ?dvui.App.Result {
         }
         // Pane layouts: which is in use, and saving or resetting it.
         if (tmenuE(@src(), "menu.view.pane-layout", false, .{ .submenu = true }, .{ .expand = .horizontal })) |lr| {
-            var lm = dvui.floatingMenu(@src(), .{ .from = lr }, .{});
+            var lm = menus.floatingMenu(@src(), .{ .from = lr }, .{});
             defer lm.deinit();
             for (layoutNames(), 0..) |n, li| {
                 const on = std.mem.eql(u8, n, layout_name);
@@ -8904,7 +8905,7 @@ fn dividerMenuClosed(_: *anyopaque, _: dvui.MenuWidget.CloseReason) void {
 fn dividerMenu(n: u8) void {
     const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&divider_menu), .close = dividerMenuClosed });
     defer _ = dvui.MenuWidget.Root.set(prev_root);
-    var fm = dvui.floatingMenu(@src(), .{ .from = divider_from[n], .style = .popup }, .{ .id_extra = n });
+    var fm = menus.floatingMenu(@src(), .{ .from = divider_from[n], .style = .popup }, .{ .id_extra = n });
     defer fm.deinit();
     if (divider_menu_new) {
         dvui.focusSubwindow(fm.data().id, null);
@@ -9228,7 +9229,7 @@ fn filterMatches(name: []const u8, filter: []const u8) bool {
 fn tabAddPopup(leaf: u8) void {
     const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&tab_add_leaf), .close = tabAddClosed });
     defer _ = dvui.MenuWidget.Root.set(prev_root);
-    var fm = dvui.floatingMenu(@src(), .{ .from = tab_add_from[leaf], .style = .popup }, .{ .min_size_content = .{ .w = 240 } });
+    var fm = menus.floatingMenu(@src(), .{ .from = tab_add_from[leaf], .style = .popup }, .{ .min_size_content = .{ .w = 240 } });
     defer fm.deinit();
     var buf: [128]ViewContext = undefined;
     const all = viewContexts(&buf);
@@ -16162,6 +16163,23 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             }
             continue;
         }
+        // With a menu open, the pointer over the canvas only dismisses it
+        // (`menus`): a press gives the canvas the focus and does nothing
+        // else (its release finds nothing captured); moving shows no hover.
+        // The focus event is left to close the menu.
+        if (e.evt == .mouse and !e.handled and menus.open()) {
+            const me = e.evt.mouse;
+            if (me.floating_win == dvui.subwindowCurrentId() and area.contains(me.p)) switch (me.action) {
+                .press => {
+                    e.handle(@src(), box.data());
+                    dvui.focusWidget(box.data().id, null, e.num);
+                    dvui.refresh(null, @src(), box.data().id);
+                    continue;
+                },
+                .motion, .position, .wheel_x, .wheel_y => continue,
+                else => {},
+            };
+        }
         // A right-click on a problem's highlight: its fixes.
         if (e.evt == .mouse and !e.handled) {
             const me = e.evt.mouse;
@@ -18992,7 +19010,8 @@ var test_choice: ?struct { tag: []const u8, label: []const u8 } = null;
 
 /// `dvui.dropdown`, which the tests can make choose (`test_choice`).
 fn tdropdown(src: std.builtin.SourceLocation, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, opts: dvui.Options) bool {
-    const picked = dvui.dropdown(src, entries, choice, init_opts, opts);
+    _ = init_opts;
+    const picked = menus.dropdown(src, entries, choice.choice, opts);
     if (test_choice) |want| if (choice == .choice and std.mem.eql(u8, want.tag, last_row_tag)) {
         for (entries, 0..) |e, i| if (std.mem.eql(u8, e, want.label)) {
             test_choice = null;
@@ -19187,7 +19206,7 @@ fn constrainMenu() void {
     const cm = constrain_menu orelse return;
     const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&constrain_menu), .close = constrainMenuClosed });
     defer _ = dvui.MenuWidget.Root.set(prev_root);
-    var fm = dvui.floatingMenu(@src(), .{ .from = constrain_menu_from, .style = .popup }, .{});
+    var fm = menus.floatingMenu(@src(), .{ .from = constrain_menu_from, .style = .popup }, .{});
     defer fm.deinit();
     const straight = guideFeature(cm.space, cm.index) != null;
     inline for (.{ "constrain-menu.horizontal", "constrain-menu.vertical", "constrain-menu.distance" }, 0..) |id, i| {
@@ -19258,7 +19277,7 @@ fn ribbonSizeMenuClosed(_: *anyopaque, _: dvui.MenuWidget.CloseReason) void {
 fn ribbonSizeMenu() void {
     const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&ribbon_size_menu), .close = ribbonSizeMenuClosed });
     defer _ = dvui.MenuWidget.Root.set(prev_root);
-    var fm = dvui.floatingMenu(@src(), .{ .from = ribbon_size_from, .style = .popup }, .{});
+    var fm = menus.floatingMenu(@src(), .{ .from = ribbon_size_from, .style = .popup }, .{});
     defer fm.deinit();
     inline for (comptime std.enums.values(RibbonSize), 0..) |z, i| {
         const tag = uniqueTag(z.tag());
@@ -25805,7 +25824,7 @@ fn colourPopup() void {
     const m = &state.model;
     const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&colour_pop_for), .close = colourPopClosed });
     defer _ = dvui.MenuWidget.Root.set(prev_root);
-    var fm = dvui.floatingMenu(@src(), .{ .from = colour_pop_from, .style = .popup }, .{ .min_size_content = .{ .w = 260 } });
+    var fm = menus.floatingMenu(@src(), .{ .from = colour_pop_from, .style = .popup }, .{ .min_size_content = .{ .w = 260 } });
     defer fm.deinit();
     const filter_tag = uniqueTag("colour.filter");
     checkElement(filter_tag, .field, "Find a colour");
@@ -26742,7 +26761,7 @@ fn problemMenu() void {
     const pm = problem_menu orelse return;
     const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&problem_menu_root), .close = problemMenuClosed });
     defer _ = dvui.MenuWidget.Root.set(prev_root);
-    var fm = dvui.floatingMenu(@src(), .{ .from = pm.from, .style = .popup }, .{});
+    var fm = menus.floatingMenu(@src(), .{ .from = pm.from, .style = .popup }, .{});
     defer fm.deinit();
     const saved_group = pushGroup("problem");
     defer popGroup(saved_group);
@@ -32787,6 +32806,9 @@ fn drawnPointerWanted() bool {
     // floating pane over the canvas is above it, so under the pointer it
     // has the system pointer.
     if (!pointerOnThisLayer()) return false;
+    // An open menu is the focus until dismissed: the system pointer shows
+    // everywhere, the canvas too (`menus`).
+    if (menus.open()) return false;
     // Selecting too (the owner, 2026-11-30): over the canvas the ring is
     // the pointer, unless a mark of its own stands in (a hand, a lock).
     return pointer_mark == null or sketch_edit != null;
@@ -33023,7 +33045,7 @@ fn objectsMenu() void {
     };
     const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&constrain_objects_menu), .close = objectsMenuClosed });
     defer _ = dvui.MenuWidget.Root.set(prev_root);
-    var fm = dvui.floatingMenu(@src(), .{ .from = constrain_menu_from, .style = .popup }, .{});
+    var fm = menus.floatingMenu(@src(), .{ .from = constrain_menu_from, .style = .popup }, .{});
     defer fm.deinit();
     inline for (objects_menu_ids, 0..) |id, i| {
         const tag = uniqueTag(id);

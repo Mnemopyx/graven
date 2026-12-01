@@ -14,6 +14,7 @@
 
 const std = @import("std");
 const dvui = @import("dvui");
+const menus = @import("menus.zig");
 const units = @import("graven_layout").units;
 
 /// Called when a field offers its text, before the caller takes it: the
@@ -361,7 +362,7 @@ pub fn unitNumberField(src: std.builtin.SourceLocation, value: f64, min: f64, ma
         var tag_buf: [200]u8 = undefined;
         const tag = std.fmt.bufPrint(&tag_buf, "{s}:unit", .{id}) catch id;
         const tag_a = dvui.currentWindow().arena().dupe(u8, tag) catch tag;
-        if (dvui.dropdown(@src(), entries[0..n], .{ .choice = &choice }, .{}, .{
+        if (menus.dropdown(@src(), entries[0..n], &choice, .{
             .id_extra = opts.id_extra,
             .tag = tag_a,
             .min_size_content = .{ .w = 50 },
@@ -451,7 +452,7 @@ pub fn quantityField(src: std.builtin.SourceLocation, q: ?units.Quantity, defaul
         var tag_buf: [200]u8 = undefined;
         const tag = std.fmt.bufPrint(&tag_buf, "{s}:unit", .{id}) catch id;
         const tag_a = dvui.currentWindow().arena().dupe(u8, tag) catch tag;
-        if (dvui.dropdown(@src(), entries[0..n], .{ .choice = &choice }, .{}, .{
+        if (menus.dropdown(@src(), entries[0..n], &choice, .{
             .id_extra = opts.id_extra,
             .tag = tag_a,
             .min_size_content = .{ .w = 50 },

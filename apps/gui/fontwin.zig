@@ -14,6 +14,7 @@ const glyphic = @import("graven_glyphic");
 const display = @import("display.zig");
 const keymap = @import("keymap.zig");
 const dvui = @import("dvui");
+const menus = @import("menus.zig");
 const layout = @import("graven_layout");
 const fs = @import("graven_fontsearch");
 const local = @import("graven_fonts_local");
@@ -372,8 +373,8 @@ fn criteria() void {
         var g = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 260 }, .max_size_content = .width(260), .padding = .{ .w = 16 } });
         defer g.deinit();
         heading(@src(), "Style");
-        _ = dvui.dropdown(@src(), &.{ "Serif or sans", "Serif", "Sans" }, .{ .choice = &serif_choice }, .{}, .{ .expand = .horizontal });
-        _ = dvui.dropdown(@src(), &.{ "Upright or italic", "Upright", "Italic" }, .{ .choice = &slant_choice }, .{}, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+        _ = menus.dropdown(@src(), &.{ "Serif or sans", "Serif", "Sans" }, &serif_choice, .{ .expand = .horizontal });
+        _ = menus.dropdown(@src(), &.{ "Upright or italic", "Upright", "Italic" }, &slant_choice, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{});
             defer row.deinit();
@@ -390,7 +391,7 @@ fn criteria() void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
             dvui.labelNoFmt(@src(), "Embedding at least", .{}, .{ .gravity_y = 0.5 });
-            _ = dvui.dropdown(@src(), &.{ "Any", "Installable", "Editable", "Preview and print" }, .{ .choice = &embed_choice }, .{}, .{ .min_size_content = .{ .w = 150 } });
+            _ = menus.dropdown(@src(), &.{ "Any", "Installable", "Editable", "Preview and print" }, &embed_choice, .{ .min_size_content = .{ .w = 150 } });
         }
         {
             // Licences in a row (none ticked: any).
@@ -1542,7 +1543,7 @@ fn compose(host: Host) void {
     const snames = a.alloc([]const u8, m.styles.items.len) catch return;
     for (m.styles.items, snames) |st, *n| n.* = st.name;
     style_choice = @min(style_choice, snames.len - 1);
-    _ = dvui.dropdown(@src(), snames, .{ .choice = &style_choice }, .{}, .{ .expand = .horizontal });
+    _ = menus.dropdown(@src(), snames, &style_choice, .{ .expand = .horizontal });
     const st = m.styles.items[style_choice];
     const sel = selected;
     var sel_name: [128]u8 = undefined;
