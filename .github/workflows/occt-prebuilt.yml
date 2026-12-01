@@ -9,8 +9,11 @@
 # Run it by hand (Actions > OCCT prebuilt > Run workflow, choosing the branch
 # and the targets), or from a cloud session, whose git proxy drops tag pushes:
 #   gh api -X POST repos/Mnemopyx/graven/actions/workflows/occt-prebuilt.yml/dispatches \
-#     -f ref=ui-dev -f inputs[targets]=x86_64-windows-gnu
-# (the run uses this file as it is on that branch). Or push a tag named
+#     -f ref=main -f inputs[targets]=x86_64-windows-gnu
+# (the run uses this file as it is on that branch). Run it on main, after
+# fast-forwarding main from ui-dev: run on a branch whose workflow files differ
+# from main's, it builds but cannot create the release's tag (403, "Resource
+# not accessible by integration"). Or push a tag named
 # occt-build-* (from any branch): a tag naming a target (occt-build-x86_64-windows-gnu-2) builds only
 # that one, any other tag every target. Afterwards, record each archive in
 # build.zig.zon:
