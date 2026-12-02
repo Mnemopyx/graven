@@ -940,7 +940,7 @@ const Context = union(enum) {
             .selection => "Selection",
             .view => "View",
             .layer => "Layer",
-            .image => "Image",
+            .image => "Reference image",
             .guide => "Construction line",
             .sketch => "Sketch view",
             .sketches => "Sketches",
@@ -4021,6 +4021,15 @@ fn frame() !dvui.App.Result {
             if (canvas_prompt) createCanvas(.mm);
             importFigure(path);
         }
+        // GRAVEN_IMAGE=file.png: that image placed as a reference image,
+        // made the context.
+        if (platform.env("GRAVEN_IMAGE")) |path| {
+            if (canvas_prompt) createCanvas(.mm);
+            placeImage(path);
+        }
+        // GRAVEN_WORK_AREA=x0,y0,x1,y1: a frame with that boundary (mm),
+        // the canvas's panels moved into it, shown (the work area check).
+        if (platform.env("GRAVEN_WORK_AREA")) |v| sampleWorkArea(v);
         // GRAVEN_VIEW=cx,cy,ppm: the view's centre (mm) and zoom (px/mm).
         if (platform.env("GRAVEN_VIEW")) |v| {
             var it = std.mem.splitScalar(u8, v, ',');
@@ -15073,7 +15082,7 @@ fn imagePrompt() void {
         image_prompt_system = false;
         image_prompt = false;
         dvui.refresh(null, @src(), null);
-        if (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Place an image", .filters = &.{ "*.png", "*.jpg", "*.jpeg" }, .filter_description = "PNG or JPEG images" }) catch null) |path| placeImage(path);
+        if (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Place a reference image", .filters = &.{ "*.png", "*.jpg", "*.jpeg" }, .filter_description = "PNG or JPEG images" }) catch null) |path| placeImage(path);
         return;
     }
     const saved_group = pushGroup("dialog.image");
@@ -15087,7 +15096,7 @@ fn imagePrompt() void {
     defer fw.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
     defer body.deinit();
-    dvui.labelNoFmt(@src(), "Place image (PNG or JPEG)", .{}, .{ .font = dvui.Font.theme(.heading) });
+    dvui.labelNoFmt(@src(), "Place reference image (PNG or JPEG)", .{}, .{ .font = dvui.Font.theme(.heading) });
     var go = false;
     var cancel = false;
     for (dvui.events()) |*e| {
@@ -15179,7 +15188,22 @@ fn importImageFile(path: []const u8) ?usize {
     return ii;
 }
 
-/// Reads image file `path` and places it in the shown space.
+/// The shown space's References layer (output none: shown, never made),
+/// made at the top of its stack if it has none.
+fn referenceLayer() ?layout.model.ObjectId {
+    if (shown_space >= state.model.spaces.items.len) return null;
+    for (state.model.spaces.items[shown_space].layers.items) |l| {
+        if (std.mem.eql(u8, l.name, "References") and l.output == .none) return l.id;
+    }
+    const li = act(.addLayer, .{ shown_space, @as([]const u8, "References") }) catch return null;
+    var l = state.model.spaces.items[shown_space].layers.items[li];
+    l.output = .none;
+    act(.setLayer, .{ shown_space, li, l }) catch return null;
+    return state.model.spaces.items[shown_space].layers.items[li].id;
+}
+
+/// Reads image file `path` and places it in the shown space, as a
+/// reference image.
 fn placeImage(path: []const u8) void {
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(256 << 20)) catch {
         tell("That file could not be read. ");
@@ -15197,12 +15221,19 @@ fn placeImage(path: []const u8) void {
     const w = @as(f64, @floatFromInt(pw)) / 150.0 * 25.4;
     const hgt = w * @as(f64, @floatFromInt(ph)) / @as(f64, @floatFromInt(pw));
     const at: geom.Point = .{ .x = state.view.cx - w / 2, .y = state.view.cy - hgt / 2 };
-    const ii = act(.addImage, .{shown_space, std.fs.path.basename(path), bytes, @intCast(pw), @intCast(ph), at, w, newObjectLayer()}) catch {
+    // A placed image is a reference to trace over (the owner, 2026-12-02):
+    // on the space's References layer, which is shown but never made.
+    // Images that are made go through image fills.
+    const layer = referenceLayer() orelse {
+        tell("The References layer could not be made. ");
+        return;
+    };
+    const ii = act(.addImage, .{shown_space, std.fs.path.basename(path), bytes, @intCast(pw), @intCast(ph), at, w, layer}) catch {
         tell("The image could not be placed. ");
         return;
     };
     state.context = .{ .image = .{ .space = shown_space, .index = ii } };
-    tell("Placed at 150 dpi: set its width in its properties. ");
+    tell("A reference image, at 150 dpi, on the References layer (never made): set its width in its properties. ");
 }
 
 // Views ---------------------------------------------------------------------
@@ -15430,13 +15461,14 @@ fn moveViewKey(code: dvui.enums.Key) bool {
 }
 
 /// The shown frame's boundary, with its name above it: in the warning colour
-/// when content reaches past it.
+/// when a panel's manufacture reaches past it (an `outside_work_area`
+/// problem; annotations and construction never count).
 fn drawFrameBound(area: dvui.Rect.Physical) void {
     if (state.model.isCanvas(shown_space) or shown_space >= state.model.spaces.items.len) return;
     const sp = state.model.spaces.items[shown_space];
     const b = sp.bound orelse return;
     const px = dvui.windowNaturalScale();
-    const past = !layout.model.within(spaceExtents(), b);
+    const past = workAreaPast(shown_space);
     const colour = if (past) colors.overflow else colors.guide;
     state.view.rect(area, b).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
     const corner = state.view.toPx(area, .{ .x = b.x0, .y = b.y1 });
@@ -26498,6 +26530,9 @@ const ProblemKind = enum {
     /// A plan's cutting operation has fewer passes than its part's
     /// thickness takes on its blade cutter.
     few_passes,
+    /// A panel's manufacturing features (its outline, holes, parts, ink,
+    /// text) reach past the boundary of the work area it is placed in.
+    outside_work_area,
 };
 
 /// Where a problem shows: a box on the sheet (mm), in a parent's frame
@@ -26531,6 +26566,8 @@ const Problem = struct {
     plan: ?ObjectId = null,
     operation: ?usize = null,
     need_passes: ?u32 = null,
+    /// The work area (frame: index in `Model.spaces`) it is about.
+    space: ?usize = null,
     areas: []const ProblemArea = &.{},
 };
 
@@ -26571,6 +26608,11 @@ fn fixes(kind: ProblemKind) []const Fix {
             .{ .label = "Set the operation's passes to what the part takes", .run = fixSetPasses },
             .{ .label = "Choose the plan…", .run = fixChoosePlan },
         },
+        .outside_work_area => &.{
+            .{ .label = "Show where it reaches past", .run = fixShowPast },
+            .{ .label = "Choose the panel…", .run = fixChoosePanel },
+            .{ .label = "Fit the work area round its contents", .run = fixFitWorkArea },
+        },
         .bind_point_gone => &.{
             .{ .label = "Raise its count back, so the point is there again", .run = fixRaiseCount },
             .{ .label = "Remove the constraint", .run = fixRemoveConstraint },
@@ -26590,6 +26632,108 @@ fn fixSetPasses(p: *const Problem) void {
     @constCast(n.operations)[k].passes = need;
     act(.setPlan, .{ id, n }) catch return;
     refreshProblems();
+}
+
+fn fixShowPast(p: *const Problem) void {
+    const si = p.space orelse return;
+    var b: geom.Box = .empty;
+    for (p.areas) |ar| b = b.join(ar.box);
+    if (b.isEmpty()) return;
+    shown_space = si;
+    state.context = .{ .space = si };
+    const m = @max(5.0, 0.25 * @max(b.width(), b.height()));
+    state.view.fit = .{ .x0 = b.x0 - m, .y0 = b.y0 - m, .x1 = b.x1 + m, .y1 = b.y1 + m };
+}
+
+fn fixChoosePanel(p: *const Problem) void {
+    const parent = p.parent orelse return;
+    const pi = switch (parent) {
+        .panel => |pi| pi,
+        .space => return,
+    };
+    if (sketch_edit != null) leaveSketch();
+    state.context = .{ .panel = pi };
+    showProperties();
+}
+
+fn fixFitWorkArea(p: *const Problem) void {
+    const si = p.space orelse return;
+    const e = extentsOf(si, 0);
+    if (e.isEmpty()) return;
+    const margin = 5.0;
+    act(.setFrameBound, .{ si, .{ .x0 = e.x0 - margin, .y0 = e.y0 - margin, .x1 = e.x1 + margin, .y1 = e.y1 + margin } }) catch return;
+    refreshProblems();
+}
+
+/// Each panel in a work area (a frame with a boundary) whose manufacturing
+/// features reach past that boundary: one problem a panel, each feature
+/// past it highlighted where it is outside (`layout.workarea`).
+fn workAreaProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
+    const m = &state.model;
+    for (m.spaces.items, 0..) |sp, si| {
+        if (m.isCanvas(si)) continue;
+        const b = sp.bound orelse continue;
+        for (m.panels.items, 0..) |pn, pi| {
+            if (pn.space != sp.id) continue;
+            const placed = placedOf(.{ .panel = pi }) orelse continue;
+            const o = pn.origin;
+            const bound = layout.workarea.boxOutline(a, .{ .x0 = b.x0 - o.x, .y0 = b.y0 - o.y, .x1 = b.x1 - o.x, .y1 = b.y1 - o.y }) catch continue;
+            const past = layout.workarea.outside(a, m, pi, placed, faceTable(), bound) catch continue;
+            if (past.len == 0) continue;
+            var areas: std.ArrayList(ProblemArea) = .empty;
+            var counts = std.EnumArray(layout.workarea.Kind, usize).initFill(0);
+            var depth: f64 = 0;
+            for (past) |x| {
+                areas.append(a, .{ .parent = .{ .panel = pi }, .box = .{ .x0 = x.box.x0 + o.x, .y0 = x.box.y0 + o.y, .x1 = x.box.x1 + o.x, .y1 = x.box.y1 + o.y } }) catch {};
+                counts.getPtr(x.kind).* += 1;
+                depth = @max(depth, x.depth);
+            }
+            // What reaches past, named: its outline, then counts.
+            var what: std.ArrayList(u8) = .empty;
+            const names = [_]struct { k: layout.workarea.Kind, one: []const u8, many: []const u8 }{
+                .{ .k = .outline, .one = "its outline", .many = "its outline" },
+                .{ .k = .hole, .one = "a hole", .many = "holes" },
+                .{ .k = .part, .one = "a part", .many = "parts" },
+                .{ .k = .ink, .one = "ink", .many = "ink" },
+                .{ .k = .text, .one = "text", .many = "text" },
+            };
+            for (names) |n| {
+                const c = counts.get(n.k);
+                if (c == 0) continue;
+                if (what.items.len > 0) what.appendSlice(a, ", ") catch {};
+                if (c == 1 or n.k == .outline or n.k == .ink or n.k == .text) what.appendSlice(a, n.one) catch {} else what.print(a, "{d} {s}", .{ c, n.many }) catch {};
+                // A hole or part named by its designator (the first).
+                if (n.k == .hole or n.k == .part) for (past) |x| if (x.kind == n.k) if (x.tile) |t| {
+                    what.print(a, " ({s}{s})", .{ m.tileConst(t).designator, if (c > 1) ", …" else "" }) catch {};
+                    break;
+                };
+            }
+            const text = std.fmt.allocPrint(a, "Panel “{s}” reaches up to {d:.2} mm past work area “{s}”: {s}.", .{ pn.name, depth, sp.name, what.items }) catch continue;
+            list.append(a, .{ .kind = .outside_work_area, .key = problemKey(.outside_work_area, &.{ @backingInt(pn.id), @backingInt(sp.id) }, ""), .level = .warning, .text = text, .parent = .{ .panel = pi }, .space = si, .areas = areas.items }) catch {};
+        }
+    }
+}
+
+/// GRAVEN_WORK_AREA: a frame "Work area" bounded by `v` (x0,y0,x1,y1 mm)
+/// holding the canvas's panels, shown.
+fn sampleWorkArea(v: []const u8) void {
+    var it = std.mem.splitScalar(u8, v, ',');
+    var c: [4]f64 = undefined;
+    for (&c) |*x| x.* = std.fmt.parseFloat(f64, it.next() orelse return) catch return;
+    const f = act(.addFrame, .{ @as([]const u8, "Work area"), @as(?geom.Box, .{ .x0 = c[0], .y0 = c[1], .x1 = c[2], .y1 = c[3] }) }) catch return;
+    var ids: std.ArrayList(ObjectId) = .empty;
+    const cv = state.model.canvasIndex() orelse return;
+    for (state.model.panels.items) |pn| if (pn.space == spaceId(cv)) ids.append(state.gpa, pn.id) catch {};
+    if (ids.items.len > 0) _ = act(.moveToSpace, .{ @as([]const ObjectId, ids.items), f }) catch {};
+    shown_space = f;
+    state.context = .{ .space = f };
+    state.view.fit = .{ .x0 = c[0] - 20, .y0 = c[1] - 20, .x1 = c[2] + 20, .y1 = c[3] + 20 };
+}
+
+/// Whether a panel in frame `si` reaches past its boundary.
+fn workAreaPast(si: usize) bool {
+    for (problems) |p| if (p.kind == .outside_work_area and p.space == si) return true;
+    return false;
 }
 
 fn fixChoosePlan(p: *const Problem) void {
@@ -26917,6 +27061,8 @@ fn refreshProblems() void {
             list.append(a, .{ .kind = .few_passes, .key = problemKey(.few_passes, &.{ @backingInt(plan.id), k, @backingInt(w.panel), w.passes }, ""), .level = .warning, .text = text, .plan = plan.id, .operation = k, .need_passes = w.passes }) catch {};
         }
     }
+    // Panels whose manufacture reaches past their work area.
+    workAreaProblems(a, &list);
     problems = list.items;
     // Newly found: logged once (a missing font on the status line too, as
     // before); gone: forgotten, so it is logged again should it come back.

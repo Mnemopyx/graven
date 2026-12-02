@@ -4432,6 +4432,9 @@ pub const Model = struct {
 
     /// Starts a new sketch, with a view of it in space `space`, its origin
     /// at `at`. Returns the sketch's index; the view is the space's last.
+    /// Kept for older op logs and tests only: a sketch is never made on a
+    /// canvas (the owner, 2026-12-02). New sketches are made in their own
+    /// space (`addSketchSpace`) and placed by a view (`addSketchView`).
     pub fn addSketch(m: *Model, space: usize, name: []const u8, at: geom.Point) Error!usize {
         if (space >= m.spaces.items.len) return error.NoSuchItem;
         const id = m.newId();
@@ -7110,6 +7113,7 @@ pub const Model = struct {
         try m.syncCaptions();
         try m.syncDials();
         try m.syncGridFills();
+        try m.syncPrototypeSketches();
         if (m.sheets.items.len == 0) return;
         const al = m.arena.child_allocator;
         var near: std.ArrayList(TileId) = .empty;
@@ -11333,8 +11337,41 @@ pub const Model = struct {
             .offset = offset,
             // Applied again: still placed from where it was.
             .centred = if (m.proto(id).sketch) |old| old.centred else false,
+            .version = src.version,
         };
         m.revision += 1;
+    }
+
+    /// Prototypes' sketches follow their sources (the owner, 2026-12-02: a
+    /// live link, as a stamp's is): when a source sketch has changed since
+    /// its copy was taken, the copy is taken again from the sketch as last
+    /// accepted. A source that no longer fits (not fully constrained, or a
+    /// size parameter gone) leaves the copy as it was.
+    pub fn syncPrototypeSketches(m: *Model) Error!void {
+        for (m.prototypes.items) |*pr| {
+            const ps = &(pr.sketch orelse continue);
+            if (ps.from == .none) continue;
+            const ski = m.sketchIndex(ps.from) orelse continue;
+            const it = &m.sketches.items[ski];
+            if (it.version == ps.version) continue;
+            ps.version = it.version;
+            var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+            defer scratch.deinit();
+            var copy = try it.usedConst().clone(m.a());
+            _ = copy.solve(m.arena.child_allocator) catch continue;
+            const an = copy.analyse(m.arena.child_allocator, scratch.allocator()) catch continue;
+            if (!an.fully_constrained) continue;
+            const fits = for ([_][]const u8{ ps.width_param, ps.height_param }) |name| {
+                if (name.len == 0) continue;
+                const found = for (copy.params.items) |p| {
+                    if (std.mem.eql(u8, p.name, name)) break true;
+                } else false;
+                if (!found) break false;
+            } else true;
+            if (!fits) continue;
+            ps.sketch = copy;
+            m.revision += 1;
+        }
     }
 
     /// Moves the sketch of prototype `id` on its tiles.
