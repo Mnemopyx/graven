@@ -321,14 +321,19 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
         },
         .art => {
             const x = &p.art.items[loc.index];
-            if (vertical) x.at.y += lo - sh.lo else x.at.x += lo - sh.lo;
             // A figure's placement: its ink made again at the width (its
-            // height follows, its proportions kept).
-            if (!vertical and x.figure != .none and @abs(s - (sh.hi - sh.lo)) > 1e-9) {
-                if (m.figureIndex(x.figure)) |fi| if (m.figureShapes(fi, s)) |shapes| {
+            // height follows, its proportions kept). A turned or skewed
+            // placement's bounds scale with its ink, so the ink is made at
+            // its own width times the change, then the whole is moved.
+            if (!vertical and x.figure != .none and @abs(s - (sh.hi - sh.lo)) > 1e-9 and sh.hi - sh.lo > 1e-12) {
+                const lw = x.localBox().width() * s / (sh.hi - sh.lo);
+                if (m.figureIndex(x.figure)) |fi| if (m.figureShapes(fi, lw)) |shapes| {
                     if (shapes.len > 0) x.shapes = shapes;
                 } else |_| {};
             }
+            const b = x.box();
+            const now = if (b.isEmpty()) (if (vertical) x.at.y else x.at.x) else (if (vertical) b.y0 else b.x0);
+            if (vertical) x.at.y += lo - now else x.at.x += lo - now;
         },
         .control_point => {
             const r = &m.regionsIn(loc.parent)[loc.index];

@@ -96,6 +96,7 @@ Screen points for clicks are device pixels (twice the layout's). Environment swi
 | `GRAVEN_SKETCH_EDIT=1` | with `GRAVEN_SAMPLE=sketch-panel`: its sketch opened in the editor, in its own space (tag visibility, Ink only: W) |
 | `GRAVEN_SHEET=1` or a built-in sheet's id | the document's first sheet opened beside the canvas (e.g. with `GRAVEN_SAMPLE=hp15c`); `iso-metric-coarse` or `unified-inch`: that built-in fastener sheet added, chosen and opened |
 | `GRAVEN_FIGURE=file.svg` | that SVG drawing imported as a figure at start (File, Import figure), made the context |
+| `GRAVEN_IMAGE=file.png` | that PNG or JPEG placed as a reference image at start (File, Place reference image: on the References layer, never made), made the context |
 
 `graven-gui file.graven` opens a document. `scripts/xclick.py x,y [x,y …]` clicks at screen points (XTest), to drive it.
 

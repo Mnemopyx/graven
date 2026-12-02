@@ -937,7 +937,7 @@ const Context = union(enum) {
             .selection => "Selection",
             .view => "View",
             .layer => "Layer",
-            .image => "Image",
+            .image => "Reference image",
             .guide => "Construction line",
             .sketch => "Sketch view",
             .sketches => "Sketches",
@@ -4017,6 +4017,12 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_FIGURE")) |path| {
             if (canvas_prompt) createCanvas(.mm);
             importFigure(path);
+        }
+        // GRAVEN_IMAGE=file.png: that image placed as a reference image,
+        // made the context.
+        if (platform.env("GRAVEN_IMAGE")) |path| {
+            if (canvas_prompt) createCanvas(.mm);
+            placeImage(path);
         }
         // GRAVEN_VIEW=cx,cy,ppm: the view's centre (mm) and zoom (px/mm).
         if (platform.env("GRAVEN_VIEW")) |v| {
@@ -15055,7 +15061,7 @@ fn imagePrompt() void {
         image_prompt_system = false;
         image_prompt = false;
         dvui.refresh(null, @src(), null);
-        if (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Place an image", .filters = &.{ "*.png", "*.jpg", "*.jpeg" }, .filter_description = "PNG or JPEG images" }) catch null) |path| placeImage(path);
+        if (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Place a reference image", .filters = &.{ "*.png", "*.jpg", "*.jpeg" }, .filter_description = "PNG or JPEG images" }) catch null) |path| placeImage(path);
         return;
     }
     const saved_group = pushGroup("dialog.image");
@@ -15069,7 +15075,7 @@ fn imagePrompt() void {
     defer fw.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
     defer body.deinit();
-    dvui.labelNoFmt(@src(), "Place image (PNG or JPEG)", .{}, .{ .font = dvui.Font.theme(.heading) });
+    dvui.labelNoFmt(@src(), "Place reference image (PNG or JPEG)", .{}, .{ .font = dvui.Font.theme(.heading) });
     var go = false;
     var cancel = false;
     for (dvui.events()) |*e| {
@@ -15161,7 +15167,22 @@ fn importImageFile(path: []const u8) ?usize {
     return ii;
 }
 
-/// Reads image file `path` and places it in the shown space.
+/// The shown space's References layer (output none: shown, never made),
+/// made at the top of its stack if it has none.
+fn referenceLayer() ?layout.model.ObjectId {
+    if (shown_space >= state.model.spaces.items.len) return null;
+    for (state.model.spaces.items[shown_space].layers.items) |l| {
+        if (std.mem.eql(u8, l.name, "References") and l.output == .none) return l.id;
+    }
+    const li = act(.addLayer, .{ shown_space, @as([]const u8, "References") }) catch return null;
+    var l = state.model.spaces.items[shown_space].layers.items[li];
+    l.output = .none;
+    act(.setLayer, .{ shown_space, li, l }) catch return null;
+    return state.model.spaces.items[shown_space].layers.items[li].id;
+}
+
+/// Reads image file `path` and places it in the shown space, as a
+/// reference image.
 fn placeImage(path: []const u8) void {
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(256 << 20)) catch {
         tell("That file could not be read. ");
@@ -15179,12 +15200,19 @@ fn placeImage(path: []const u8) void {
     const w = @as(f64, @floatFromInt(pw)) / 150.0 * 25.4;
     const hgt = w * @as(f64, @floatFromInt(ph)) / @as(f64, @floatFromInt(pw));
     const at: geom.Point = .{ .x = state.view.cx - w / 2, .y = state.view.cy - hgt / 2 };
-    const ii = act(.addImage, .{shown_space, std.fs.path.basename(path), bytes, @intCast(pw), @intCast(ph), at, w, newObjectLayer()}) catch {
+    // A placed image is a reference to trace over (the owner, 2026-12-02):
+    // on the space's References layer, which is shown but never made.
+    // Images that are made go through image fills.
+    const layer = referenceLayer() orelse {
+        tell("The References layer could not be made. ");
+        return;
+    };
+    const ii = act(.addImage, .{shown_space, std.fs.path.basename(path), bytes, @intCast(pw), @intCast(ph), at, w, layer}) catch {
         tell("The image could not be placed. ");
         return;
     };
     state.context = .{ .image = .{ .space = shown_space, .index = ii } };
-    tell("Placed at 150 dpi: set its width in its properties. ");
+    tell("A reference image, at 150 dpi, on the References layer (never made): set its width in its properties. ");
 }
 
 // Views ---------------------------------------------------------------------

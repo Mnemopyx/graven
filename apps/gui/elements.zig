@@ -364,7 +364,7 @@ pub const all = [_]Element{
     .{ .id = "menu.file.export-drawing-svg", .kind = .item, .label = "Export drawing as SVG…" },
     .{ .id = "menu.file.export-drawing-svg-outlined", .kind = .item, .label = "Export drawing as SVG, strokes outlined…" },
     .{ .id = "menu.file.import-legend-sheet", .kind = .item, .label = "Import legend sheet (CSV)…" },
-    .{ .id = "menu.file.place-image", .kind = .item, .label = "Place image…" },
+    .{ .id = "menu.file.place-image", .kind = .item, .label = "Place reference image…", .tip = "A PNG or JPEG to trace over: on the References layer, shown but never made" },
     .{ .id = "menu.file.export-svg", .kind = .item, .label = "Export SVG…" },
     .{ .id = "menu.file.quit", .kind = .item, .label = "Quit" },
     .{ .id = "menu.text.fonts", .kind = .item, .label = "Fonts…" },
