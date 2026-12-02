@@ -122,8 +122,62 @@ fn sketchPointAt(m: *const Model, loc: Loc) ?geom.Point {
     const v = m.spaces.items[loc.holder].sketch_views.items[loc.index];
     const r = loc.point orelse return v.at;
     const si = m.sketchIndex(v.sketch) orelse return null;
-    const p = m.sketches.items[si].usedConst().point(r) catch return null;
+    const p = viewSketch(m, loc.holder, si).point(r) catch return null;
     return .{ .x = v.at.x + p.x, .y = v.at.y + p.y };
+}
+
+/// The sketch a view of sketch `si` in space `space` shows: in the
+/// sketch's own space, as edited (what is drawn there, a caption's text
+/// following it live); elsewhere as last accepted.
+fn viewSketch(m: *const Model, space: usize, si: usize) *const model.sketch_.Sketch {
+    const it = &m.sketches.items[si];
+    if (m.spaces.items[space].home == it.id) return &it.sketch;
+    return it.usedConst();
+}
+
+/// Each caption's leader end and its text's side, made to agree before
+/// solving: when the end has not moved since they last agreed
+/// (`SketchCaption.held`) but the text has, the leader's end is moved to
+/// the text's side (its run out and level jog changed); the solve then
+/// holds the text to the end as ever. One constraint system, either side
+/// leading (the owner, 2026-12-01).
+fn followCaptions(m: *Model, gpa: Allocator) Allocator.Error!void {
+    for (m.sketches.items, 0..) |*it, si| for (it.captions.items) |*sc| {
+        var xs: ?model.Constraint = null;
+        var ys: ?model.Constraint = null;
+        for (m.constraints.items) |c| {
+            if (c.a.object != sc.base or c.b.point == null) continue;
+            const r = c.b.point.?;
+            if (r.geom != sc.end.geom or r.role != sc.end.role) continue;
+            if (c.b.feature == .origin_x) xs = c else if (c.b.feature == .origin_y) ys = c;
+        }
+        const cx = xs orelse continue;
+        const cy = ys orelse continue;
+        const vloc = locate(m, cx.b.object) orelse continue;
+        if (vloc.kind != .sketch_point) continue;
+        const v = m.spaces.items[vloc.holder].sketch_views.items[vloc.index];
+        const shown = viewSketch(m, vloc.holder, si);
+        const e = shown.point(sc.end) catch continue;
+        const pa = parentOf(m, sc.base) orelse continue;
+        const tx = featureInSpace(m, pa, cx.a) orelse continue;
+        const ty = featureInSpace(m, pa, cy.a) orelse continue;
+        const target: geom.Point = .{ .x = tx - v.at.x, .y = ty - v.at.y };
+        const eps = 1e-6;
+        const moved_end = if (sc.held) |h| @abs(h.x - e.x) > eps or @abs(h.y - e.y) > eps else true;
+        const apart = @abs(target.x - e.x) > eps or @abs(target.y - e.y) > eps;
+        if (!moved_end and apart and cx.value == 0 and cy.value == 0) {
+            // The text moved: the leader follows, in the sketch as edited
+            // and as accepted alike.
+            _ = model.sketch_.connector.moveEndTo(&it.sketch, gpa, sc.connector, target) catch false;
+            if (it.accepted) |*acc| _ = model.sketch_.connector.moveEndTo(acc, gpa, sc.connector, target) catch false;
+            it.version +%= 1;
+            m.syncSketchFigures(it.id) catch {};
+            for (m.panels.items, 0..) |pn, pi| if (pn.sketch == it.id) {
+                m.syncSketchPanel(pi) catch {};
+            };
+        }
+        sc.held = viewSketch(m, vloc.holder, si).point(sc.end) catch null;
+    };
 }
 
 /// Whether constraint `c` names an object that is gone (removed since
@@ -586,6 +640,7 @@ fn acrossOf(m: *const Model, parent: Parent, end: model.ConstraintEnd, vertical:
 /// never moves for its children.
 pub fn solve(m: *Model, gpa: Allocator, issues: ?*std.ArrayList(Issue)) Allocator.Error!void {
     if (m.constraints.items.len == 0) return;
+    try followCaptions(m, gpa);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();

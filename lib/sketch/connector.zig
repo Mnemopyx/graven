@@ -319,6 +319,81 @@ pub fn reach(s: *Sketch, a: Allocator, ci: usize, p: PointRef) Error!void {
     try rebuildArriving(s, a, ci, .dubins, if (c.level) null else std.math.atan2(to.y - at.y, to.x - at.x));
 }
 
+/// Moves connection `ci`'s end to `to` by its own dimensions, then
+/// solves: a level leader's run out along the normal and its level jog
+/// (the jog's side flips when `to` lies the other way), or a free end's
+/// distances from the start. What holds it (a caption's text) leads, the
+/// leader follows. False when its path has no dimensions to change (an
+/// end held by another point, a Dubins path).
+pub fn moveEndTo(s: *Sketch, gpa: Allocator, ci: usize, to: Point) Error!bool {
+    if (ci >= s.connectors.items.len) return false;
+    const c = s.connectors.items[ci];
+    if (c.held_end or c.kind != .segments or c.path.items.len != 2) return false;
+    const at = try s.point(pref(c.start));
+    const l1 = c.path.items[0];
+    const l2 = c.path.items[1];
+    const same = struct {
+        fn f(x: PointRef, y: PointRef) bool {
+            return x.geom == y.geom and x.role == y.role;
+        }
+    }.f;
+    const l1a: PointRef = .{ .geom = l1, .role = .start };
+    const l1b: PointRef = .{ .geom = l1, .role = .end };
+    const l2a: PointRef = .{ .geom = l2, .role = .start };
+    const l2b: PointRef = .{ .geom = l2, .role = .end };
+    var changed = false;
+    if (c.level) {
+        // to = at + out·u + jog, the jog level: out from the rise.
+        const u = try leaving(s, c);
+        const out = if (@abs(u.y) > 1e-6) @max(0.5, (to.y - at.y) / u.y) else @max(0.5, @abs(to.x - at.x) / 2);
+        const bend: Point = .{ .x = at.x + u.x * out, .y = at.y + u.y * out };
+        const jog = to.x - bend.x;
+        const right = jog >= 0;
+        for (s.constraints.items) |*k| switch (k.kind) {
+            .distance => |*d| if ((same(d.a, l1a) and same(d.b, l1b)) or (same(d.a, l1b) and same(d.b, l1a))) {
+                d.value = out;
+                changed = true;
+            },
+            .distance_x => |*d| if ((same(d.a, l2a) and same(d.b, l2b)) or (same(d.a, l2b) and same(d.b, l2a))) {
+                d.value = @abs(jog);
+                d.side = if (same(d.a, l2a) == right) 1 else -1;
+                changed = true;
+            },
+            else => {},
+        };
+        s.connectors.items[ci].right = right;
+        // Started near where it goes, so the solve keeps its shape.
+        const s1 = s.geometry.items[l1].kind.segment;
+        const s2 = s.geometry.items[l2].kind.segment;
+        s.vars.items[s1.b.x] = bend.x;
+        s.vars.items[s1.b.y] = bend.y;
+        s.vars.items[s2.a.x] = bend.x;
+        s.vars.items[s2.a.y] = bend.y;
+        s.vars.items[s2.b.x] = to.x;
+        s.vars.items[s2.b.y] = to.y;
+    } else {
+        for (s.constraints.items) |*k| switch (k.kind) {
+            .distance_x => |*d| if (same(d.a, pref(c.start)) and same(d.b, pref(c.end))) {
+                d.value = @abs(to.x - at.x);
+                d.side = if (to.x >= at.x) 1 else -1;
+                changed = true;
+            },
+            .distance_y => |*d| if (same(d.a, pref(c.start)) and same(d.b, pref(c.end))) {
+                d.value = @abs(to.y - at.y);
+                d.side = if (to.y >= at.y) 1 else -1;
+                changed = true;
+            },
+            else => {},
+        };
+    }
+    if (!changed) return false;
+    const ep = s.geometry.items[c.end].kind.point;
+    s.vars.items[ep.x] = to.x;
+    s.vars.items[ep.y] = to.y;
+    _ = try s.solve(gpa);
+    return true;
+}
+
 /// Holds straight geometry `g`'s direction to the connection's normal
 /// (none for a free start).
 fn holdNormal(s: *Sketch, a: Allocator, c: Connector, g: GeomId) Error!void {

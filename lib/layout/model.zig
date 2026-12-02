@@ -1672,6 +1672,11 @@ pub const SketchCaption = struct {
     base: ObjectId,
     /// Its leader: a connection in the sketch (`Sketch.connectors`).
     connector: u32 = 0,
+    /// Where the leader's end was (in the sketch) when it and the text
+    /// last agreed: the end moved since, the text follows it; else the
+    /// text moved, and the leader's end follows the text's side
+    /// (`constrain.followCaptions`; the owner, 2026-12-01).
+    held: ?geom.Point = null,
 };
 
 /// A dial's labels (the owner, 2026-11-28): a sequence of glyphs round
@@ -7448,7 +7453,7 @@ pub const Model = struct {
 
     /// Brings a sketch panel's edge up to date with its sketch; what is on
     /// the panel keeps where it is in the space.
-    fn syncSketchPanel(m: *Model, panel: usize) Error!void {
+    pub fn syncSketchPanel(m: *Model, panel: usize) Error!void {
         const p = &m.panels.items[panel];
         if (p.sketch == .none) return;
         const si = m.sketchIndex(p.sketch) orelse return;
@@ -12449,6 +12454,43 @@ test "a sketch's caption shows in its panel: at its leader's end, with the base 
         }
         break :blk n;
     });
+}
+
+test "a caption's text and its leader's end are one system: either moved, the other follows" {
+    const constrain = @import("constrain.zig");
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const si = try m.addSketchSpace("Dial");
+    const home = m.homeOf(m.sketches.items[si].id).?;
+    const g = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } });
+    const style = try m.addStyle("Label", .{ .cap_height = 3 });
+    const view = m.spaces.items[home].sketch_views.items[0].id;
+    const cap = try m.addCaption(view, .{ .curve = g }, style, 4, 30);
+    try constrain.solve(&m, std.testing.allocator, null);
+    const sc = m.sketches.items[si].captions.items[0];
+    const at = m.spaces.items[home].sketch_views.items[0].at;
+    // Free to move: the leader follows.
+    const fr = try constrain.freedom(std.testing.allocator, &m, m.regionsIn(cap.parent)[cap.region].id);
+    try std.testing.expect(fr.x and fr.y);
+    // The text moved up and right: the leader's end is at its left side.
+    var r = m.regionsIn(cap.parent)[cap.region];
+    try m.moveRegion(cap.parent, cap.region, .{ .x = r.origin.x + 6, .y = r.origin.y + 5 });
+    try constrain.solve(&m, std.testing.allocator, null);
+    r = m.regionsIn(cap.parent)[cap.region];
+    var e = try m.sketches.items[si].sketch.point(sc.end);
+    try std.testing.expectApproxEqAbs(r.softArea().x0, at.x + e.x, 1e-6);
+    try std.testing.expectApproxEqAbs((r.softArea().y0 + r.softArea().y1) / 2, at.y + e.y, 1e-6);
+    // The leader still starts on the circle.
+    const c = m.sketches.items[si].sketch.connectors.items[sc.connector];
+    const st = try m.sketches.items[si].sketch.point(.{ .geom = c.start });
+    try std.testing.expectApproxEqAbs(10, std.math.hypot(st.x, st.y), 1e-6);
+    // The leader's end moved in the sketch: the text follows it.
+    _ = try sketch_.connector.moveEndTo(&m.sketches.items[si].sketch, std.testing.allocator, sc.connector, .{ .x = e.x + 3, .y = e.y + 2 });
+    try constrain.solve(&m, std.testing.allocator, null);
+    e = try m.sketches.items[si].sketch.point(sc.end);
+    r = m.regionsIn(cap.parent)[cap.region];
+    try std.testing.expectApproxEqAbs(r.softArea().x0, at.x + e.x, 1e-6);
 }
 
 test "a caption's leader is a connection: drawn in its style, an arrow at the start, converted to a Dubins path in place" {
