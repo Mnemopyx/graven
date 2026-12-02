@@ -902,24 +902,24 @@ fn make15c(r: *Run) !void {
     // The key: its top (4.9 mm) above its front face (2.1 mm). The white
     // legend on the top, the blue one on the front face.
     try makePlainPrototype(r, "15C key", "0");
-    try setTrack(r, "top", "15C key", "centre", .{ "0", "0", top15_inset, "2.1" });
+    try setTrack(r, "top", "15C key", "center", .{ "0", "0", top15_inset, "2.1" });
     try addTrack(r, "top", 2, "g");
-    try setTrack(r, "g", "15C g", "centre", .{ "0", "0", g15_inset, "0" });
+    try setTrack(r, "g", "15C g", "center", .{ "0", "0", g15_inset, "0" });
 
     // ENTER: as tall as a key and a row pitch; its word down the top.
     try makePlainPrototype(r, "15C ENTER key", "0");
-    try setTrack(r, "top", "15C key", "centre", .{ "2.175", "2.175", "1", "2.1" });
+    try setTrack(r, "top", "15C key", "center", .{ "2.175", "2.175", "1", "2.1" });
     try r.choose("prototype.slot.top.runs", "down columns");
     try addTrack(r, "top", 2, "g");
-    try setTrack(r, "g", "15C g", "centre", .{ "0", "0", enter_g15_inset, "0" });
+    try setTrack(r, "g", "15C g", "center", .{ "0", "0", enter_g15_inset, "0" });
 
     try makePlainPrototype(r, "15C gold legend", "0");
     try r.field("prototype.slot.top.name", "f");
-    try setTrack(r, "f", "15C f", "centre", .{ "0", "0", "0", "0" });
+    try setTrack(r, "f", "15C f", "center", .{ "0", "0", "0", "0" });
 
     try makePlainPrototype(r, "15C CLEAR", "0");
     try r.field("prototype.slot.top.name", "clear");
-    try setTrack(r, "clear", "15C CLEAR", "centre", .{ "0", "0", "0", "0" });
+    try setTrack(r, "clear", "15C CLEAR", "center", .{ "0", "0", "0", "0" });
 
     // The plate and the keys, side by side, 15 mm apart.
     try make15cPanel(r, "Panel1", "HP-15C plate", .{ 10, 10 }, "0");
@@ -1012,8 +1012,8 @@ fn make15c(r: *Run) !void {
     try r.press("panel.fab.layer.2.through-the-whole-part");
     try r.press("panel.fab.add-layer");
     try r.field("panel.fab.layer.3.name", "Gold legends");
-    try r.field("panel.fab.layer.3.colour-name", "gold");
-    try r.field("panel.fab.layer.3.colour", "#c8961e");
+    try r.field("panel.fab.layer.3.color-name", "gold");
+    try r.field("panel.fab.layer.3.color", "#c8961e");
     try r.select("\"HP-15C keys\"");
     try r.choose("panel.fab.process", "Generic FDM, 0.2 mm nozzle");
     try r.field("panel.fab.thickness", "5");
@@ -1026,8 +1026,8 @@ fn make15c(r: *Run) !void {
     try r.press("panel.fab.add-layer");
     try r.field("panel.fab.layer.3.name", "Blue legends");
     try r.choose("panel.fab.layer.3.slot", "g");
-    try r.field("panel.fab.layer.3.colour-name", "blue");
-    try r.field("panel.fab.layer.3.colour", "#3a7fc0");
+    try r.field("panel.fab.layer.3.color-name", "blue");
+    try r.field("panel.fab.layer.3.color", "#3a7fc0");
 
     // The legends: a sheet over the keys' grid, its keys named by their
     // place, a table imported into it.

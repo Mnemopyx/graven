@@ -15,6 +15,7 @@
 //! desktop that manages nothing loads none.
 
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const dvui = @import("dvui");
 const platform = @import("graven_platform");
 const icc = @import("icc.zig");
@@ -67,14 +68,14 @@ pub fn fromConfig(v: []const u8) void {
 }
 
 fn say(comptime fmt: []const u8, args: anytype) void {
-    const s = std.fmt.bufPrint(&status_buf, fmt, args) catch status_buf[0..];
+    const s = i18n.format(&status_buf, fmt, args);
     status_len = s.len;
     std.log.info("screen profile: {s}", .{s});
 }
 
 fn describe(err: anyerror) []const u8 {
     return switch (err) {
-        error.Malformed => "not a colour profile, or a damaged one",
+        error.Malformed => i18n.text("not a color profile, or a damaged one"),
         error.NotRgbDisplay => "not an RGB screen's profile",
         error.TablesOnly => "a profile of lookup tables only, which Graven cannot use yet",
         error.FileNotFound => "not found",
@@ -88,13 +89,13 @@ fn use(bytes: []const u8, source: display.ProfileSource, label: []const u8, cali
     defer arena.deinit();
     const p = icc.parse(arena.allocator(), bytes) catch |err| {
         display.setProfile(null, "", source);
-        say("{s}: {s}; colours are sent as they are.", .{ label, describe(err) });
+        say("{s}: {s}; colors are sent as they are.", .{ label, describe(err) });
         return;
     };
     const cal = calibration and p.calibration != null;
     const t = icc.Transform.init(p, .{ .calibration = cal }) orelse {
         display.setProfile(null, "", source);
-        say("{s}: its primaries cannot be inverted; colours are sent as they are.", .{label});
+        say("{s}: its primaries cannot be inverted; colors are sent as they are.", .{label});
         return;
     };
     const name = if (p.name.len > 0) p.name else label;
@@ -110,13 +111,13 @@ pub fn load(window: anytype) void {
     switch (choice) {
         .none => {
             display.setProfile(null, "", .system);
-            say("None: colours are sent as they are, for an sRGB screen.", .{});
+            say("None: colors are sent as they are, for an sRGB screen.", .{});
         },
         .file => {
             const path = file();
             const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, std.heap.page_allocator, .limited(16 << 20)) catch |err| {
                 display.setProfile(null, "", .file);
-                say("{s}: {s}; colours are sent as they are.", .{ std.fs.path.basename(path), describe(err) });
+                say("{s}: {s}; colors are sent as they are.", .{ std.fs.path.basename(path), describe(err) });
                 return;
             };
             defer std.heap.page_allocator.free(bytes);
@@ -138,12 +139,12 @@ pub fn load(window: anytype) void {
             const manages = std.mem.eql(u8, driver, "wayland") and bytes.len > 0 or std.mem.eql(u8, driver, "cocoa");
             if (manages) {
                 display.setProfile(null, "", .system);
-                say("The desktop converts colours to the screen itself; Graven sends them as they are.", .{});
+                say("The desktop converts colors to the screen itself; Graven sends them as they are.", .{});
                 return;
             }
             if (bytes.len == 0) {
                 display.setProfile(null, "", .system);
-                say("The desktop gives no profile for this screen. If colours look wrong, choose the screen's profile file.", .{});
+                say("The desktop gives no profile for this screen. If colors look wrong, choose the screen's profile file.", .{});
                 return;
             }
             use(bytes, .system, "The system's profile", false);

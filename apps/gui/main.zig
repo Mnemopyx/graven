@@ -53,6 +53,7 @@ const accepted = @import("fields.zig");
 const elements = @import("elements.zig");
 const ui_labels = @import("labels.zig");
 const messages = @import("messages.zig");
+const i18n = @import("i18n.zig");
 
 const geom = layout.geom;
 /// An object's boundary as a path (Select boundaries).
@@ -1869,7 +1870,7 @@ fn showHome() void {
 fn homeField(label: []const u8, value: []const u8, id: usize, tag: []const u8) ?[]const u8 {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 2 } });
     defer row.deinit();
-    dvui.labelNoFmt(@src(), label, .{}, .{ .min_size_content = .{ .w = 110 }, .gravity_y = 0.5 });
+    dvui.labelNoFmt(@src(), i18n.text(label), .{}, .{ .min_size_content = .{ .w = 110 }, .gravity_y = 0.5 });
     checkElement(tag, .field, label);
     var te = dvui.textEntry(@src(), .{ .text_initial = value }, .{ .expand = .horizontal, .tag = tag });
     defer te.deinit();
@@ -1929,7 +1930,7 @@ fn homeView() void {
             changed = true;
         }
     }
-    if (homeField("Licence", project.licence, 4, "project.licence")) |v| {
+    if (homeField("License", project.licence, 4, "project.licence")) |v| {
         project.licence = project.own(v) catch project.licence;
         changed = true;
     }
@@ -2188,7 +2189,23 @@ fn init(win: *dvui.Window) !void {
     applyDesktop(win, desk);
     // This version's news for the start screen: the cache at once, a
     // fetch (at most daily) on a thread of its own.
-    motd.start(state.gpa, dvui.io, layout.version);
+    startMotd();
+}
+
+/// The start screen's news in the interface's language: its own message
+/// where there is one, down the language's chain (motd.zig).
+fn startMotd() void {
+    var chain: [10][]const u8 = undefined;
+    var n: usize = 0;
+    if (ui_lang.find(ui_lang.tag) == null and !std.mem.eql(u8, ui_lang.tag, "en-US") and !std.mem.eql(u8, ui_lang.tag, "en")) {
+        chain[n] = ui_lang.tag;
+        n += 1;
+    }
+    for (ui_lang.chain[0..ui_lang.chain_len]) |c| if (n < chain.len) {
+        chain[n] = c.tag;
+        n += 1;
+    };
+    motd.start(state.gpa, dvui.io, layout.version, ui_lang.tag, chain[0..n]);
 }
 
 /// Asking for a new canvas's units, before anything is drawn.
@@ -2356,7 +2373,7 @@ const start_pane_width = 300;
 
 /// What the splash says the licence is (LICENSE: the libraries LGPL, the
 /// applications AGPL).
-const licence_text = "Licence: AGPL-3.0 (libraries LGPL-3.0)";
+const licence_text = "License: AGPL-3.0 (libraries LGPL-3.0)";
 
 /// Files opened or saved lately, the latest first (absolute paths), kept
 /// in the local config as `files.recent`.
@@ -2472,7 +2489,7 @@ fn displayWindow() void {
     const ink = dvui.themeGet().color(.window, .text);
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 4, .h = 8 } });
-        tl.addText("For a screen that shows Graven too bright or washed out. The screen's colour profile converts every colour first; Midtones above 1 then darken greys and deepen colour, and Brightest lowers white. Kept for this machine; exports are not affected.", .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.75) } });
+        tl.addText(i18n.text("For a screen that shows Graven too bright or washed out. The screen's color profile converts every color first; Midtones above 1 then darken grays and deepen color, and Brightest lowers white. Kept for this machine; exports are not affected."), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.75) } });
         tl.deinit();
     }
     {
@@ -2811,7 +2828,7 @@ fn splash() void {
     dvui.labelNoFmt(@src(), "Graven", .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(14) });
     tagline();
     dvui.label(@src(), "Version {s}", .{layout.version}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1) });
-    dvui.labelNoFmt(@src(), licence_text, .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+    dvui.labelNoFmt(@src(), i18n.text(licence_text), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
 }
 
 /// The tagline under the name (the owner, 2026-12-01), its terms each
@@ -2858,7 +2875,8 @@ fn motdPane() void {
     {
         var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both });
         defer scroll.deinit();
-        var it = std.mem.splitSequence(u8, motd.text(), "\n\n");
+        const news = if (motd.from() == .builtin) (i18n.id("motd.builtin") orelse motd.text()) else motd.text();
+        var it = std.mem.splitSequence(u8, news, "\n\n");
         var k: usize = 0;
         while (it.next()) |para_raw| : (k += 1) {
             const para = std.mem.trim(u8, para_raw, " \n\r");
@@ -2900,8 +2918,8 @@ fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []c
         {
             var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .gravity_y = 0.5, .padding = .{ .x = 10 } });
             defer col.deinit();
-            dvui.labelNoFmt(@src(), label, .{}, .{ .color_text = .{ .color = text_col.opacity(if (faint) 0.5 else 1) } });
-            if (sub.len > 0) dvui.labelNoFmt(@src(), sub, .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .color_text = .{ .color = text_col.opacity(0.55) } });
+            dvui.labelNoFmt(@src(), i18n.text(label), .{}, .{ .color_text = .{ .color = text_col.opacity(if (faint) 0.5 else 1) } });
+            if (sub.len > 0) dvui.labelNoFmt(@src(), i18n.text(sub), .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .color_text = .{ .color = text_col.opacity(0.55) } });
         }
         if (key.len > 0) dvui.labelNoFmt(@src(), key, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .padding = .{ .x = 6, .w = 6, .y = 1, .h = 1 }, .background = true, .corners = .all(4), .color_fill = .{ .color = text_col.opacity(0.08) }, .color_text = .{ .color = text_col.opacity(0.7) } });
     }
@@ -2913,7 +2931,7 @@ fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []c
 
 fn startChoices() void {
     dvui.labelNoFmt(@src(), "Start", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
-    if (startRow(.file_plus, "New project, millimetres", "Its first part, then a canvas or a sketch in it", "M", 1, false)) newPart(.mm);
+    if (startRow(.file_plus, "New project, millimeters", "Its first part, then a canvas or a sketch in it", "M", 1, false)) newPart(.mm);
     if (startRow(.file_plus, "New project, inches", "", "I", 2, false)) newPart(.inch);
     if (startRow(.file_plus, "New project with a sketch", "Its first part, a sketch in its own tab", "S", 5, false)) newDrawing();
     if (startRow(.folder_open, "Open project…", "A folder with graven-project.toml", "P", 6, false)) askForFile(.open_project);
@@ -3104,6 +3122,10 @@ fn deinit(_: *dvui.Window) void {
     next_part_id = 1;
     dropProject();
     motd.deinit();
+    if (ui_lang_ready) {
+        i18n.current = null;
+        ui_lang.deinit();
+    }
     if (found_profiles_arena) |*ar| ar.deinit();
     for (recent_files.items) |f| state.gpa.free(f);
     recent_files.deinit(state.gpa);
@@ -4555,7 +4577,7 @@ fn importText(path: []const u8) void {
     const sk = rep.skipped;
     if (missing > 0) w.print(" {d} font famil{s} not installed.", .{ missing, if (missing == 1) "y" else "ies" }) catch {};
     if (rep.tabs > 0) w.print(" {d} tab{s} set as spaces.", .{ rep.tabs, if (rep.tabs == 1) "" else "s" }) catch {};
-    if (rep.coloured > 0) w.print(" Colour not kept ({d} span{s}).", .{ rep.coloured, if (rep.coloured == 1) "" else "s" }) catch {};
+    if (rep.coloured > 0) i18n.print(w, " Color not kept ({d} span{s}).", .{ rep.coloured, if (rep.coloured == 1) "" else "s" }) catch {};
     if (sk.pictures > 0) w.print(" {d} picture{s} left out.", .{ sk.pictures, if (sk.pictures == 1) "" else "s" }) catch {};
     if (sk.table_rows > 0) w.print(" Tables as tabbed lines ({d} row{s}).", .{ sk.table_rows, if (sk.table_rows == 1) "" else "s" }) catch {};
     if (sk.footnotes > 0) w.print(" {d} footnote{s} left out.", .{ sk.footnotes, if (sk.footnotes == 1) "" else "s" }) catch {};
@@ -4701,7 +4723,7 @@ fn exportDrawingSvg(path: []const u8, outlined: bool) void {
     const pending = f.pending != null or (if (state.model.sketchIndex(f.sketch)) |si| state.model.sketches.items[si].accepted != null else false);
     state.status = std.fmt.bufPrint(&import_status_buf, "Exported {s} as SVG, strokes {s} ({d} KB){s}. ", .{
         std.fs.path.basename(path),
-        if (outlined) "outlined" else "as centrelines",
+        if (outlined) "outlined" else i18n.text("as centerlines"),
         (data.len + 1023) / 1024,
         if (pending) "; changes not yet accepted (Update) are left out" else "",
     }) catch "Exported. ";
@@ -4817,7 +4839,7 @@ fn importColours(path: []const u8) void {
     defer arena.deinit();
     const aa = arena.allocator();
     const p = layout.palette.read(aa, bytes) catch {
-        tell("No colours were found in that file: Graven reads Adobe swatch exchange (.ase), GIMP palettes (.gpl), and tables of names and colours. ");
+        tell("No colors were found in that file: Graven reads Adobe swatch exchange (.ase), GIMP palettes (.gpl), and tables of names and colors. ");
         return;
     };
     const csv = layout.palette.toCsv(aa, p) catch return;
@@ -4825,7 +4847,7 @@ fn importColours(path: []const u8) void {
     const key = mergeKey(.{ "colour import", import_count });
     const name = if (p.name.len > 0) p.name else std.fs.path.stem(path);
     const id = hist.doMerged(&state.model, key, .addColourSheet, .{ name, csv }) catch {
-        tell("Those colours could not be imported. ");
+        tell("Those colors could not be imported. ");
         return;
     };
     {
@@ -4836,10 +4858,10 @@ fn importColours(path: []const u8) void {
         if (uri.len > 0) _ = hist.doMerged(&state.model, key, .addSheetSource, .{ id, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
     }
     openBeside(.{ .kind = .sheet, .target = @intFromEnum(id) });
-    const msg = std.fmt.bufPrint(&import_status_buf, "Imported {d} colour{s}.{s} ", .{
+    const msg = i18n.format(&import_status_buf, "Imported {d} color{s}.{s} ", .{
         p.entries.len, if (p.entries.len == 1) "" else "s",
-        if (p.skipped > 0) " Some swatches were left out (CMYK, or no colour)." else "",
-    }) catch "Imported. ";
+        if (p.skipped > 0) i18n.text(" Some swatches were left out (CMYK, or no color).") else "",
+    });
     tell(msg);
 }
 
@@ -5061,14 +5083,14 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .open => dvui.dialogNativeFileOpen(a, .{ .title = "Open a document", .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
         .import_text => dvui.dialogNativeFileOpen(a, .{ .title = "Import text", .filters = &.{ "*.rtf", "*.txt" }, .filter_description = "RTF or plain text" }) catch null,
         .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a legend sheet", .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
-        .import_colours => dvui.dialogNativeFileOpen(a, .{ .title = "Import colours", .filters = &.{ "*.ase", "*.gpl", "*.csv", "*.txt" }, .filter_description = "Palettes (Adobe swatch exchange, GIMP, CSV)" }) catch null,
+        .import_colours => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("Import colors"), .filters = &.{ "*.ase", "*.gpl", "*.csv", "*.txt" }, .filter_description = "Palettes (Adobe swatch exchange, GIMP, CSV)" }) catch null,
         .import_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Import a figure", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .replace_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Replace the figure's drawing", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
-        .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = "The screen's colour profile", .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
+        .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("The screen's color profile"), .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
         .save_as => dvui.dialogNativeFileSave(a, .{ .title = "Save the document as", .path = file_path orelse "untitled" ++ doc_ext, .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
         .export_sheet => dvui.dialogNativeFileSave(a, .{ .title = "Export the legend sheet", .path = sheetExportName(), .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
         .export_3mf => dvui.dialogNativeFileSave(a, .{ .title = "Export the panel as 3MF", .path = threeMfName(), .filters = &.{"*.3mf"}, .filter_description = "3MF files" }) catch null,
-        .export_drawing => dvui.dialogNativeFileSave(a, .{ .title = "Export the drawing as SVG (centrelines)", .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
+        .export_drawing => dvui.dialogNativeFileSave(a, .{ .title = i18n.text("Export the drawing as SVG (centerlines)"), .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .export_drawing_outlined => dvui.dialogNativeFileSave(a, .{ .title = "Export the drawing as SVG (strokes outlined)", .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
     };
 }
@@ -5154,13 +5176,13 @@ fn filePrompt(kind: FilePromptKind) void {
         .save_as => "Save the document as",
         .import_text => importTitle(),
         .import_sheet => sheetImportTitle(),
-        .import_colours => "Import colours: a palette (Adobe .ase, GIMP .gpl, or a CSV of names and colours)",
+        .import_colours => i18n.text("Import colors: a palette (Adobe .ase, GIMP .gpl, or a CSV of names and colors)"),
         .import_figure => "Import a figure from an SVG file",
         .replace_figure => "Replace the figure's drawing from an SVG file",
-        .open_profile => "The screen's colour profile (an ICC file)",
+        .open_profile => i18n.text("The screen's color profile (an ICC file)"),
         .export_sheet => "Export the legend sheet as CSV",
         .export_3mf => "Export the panel as 3MF (its fabrication layers)",
-        .export_drawing => "Export the drawing as SVG (centrelines)",
+        .export_drawing => i18n.text("Export the drawing as SVG (centerlines)"),
         .export_drawing_outlined => "Export the drawing as SVG (strokes outlined)",
     }, .{}, .{ .font = dvui.Font.theme(.heading) });
     var go = false;
@@ -5475,7 +5497,7 @@ fn runAction(inv: keymap.Invocation) bool {
         kact("view.canvas-theme") => setCanvasTheme(if (inv.arg < 0 or inv.arg >= canvas_theme.all.len) canvas_theme.current.next() else @enumFromInt(inv.arg)),
         kact("view.snap-objects") => {
             snap_objects = !snap_objects;
-            tell(if (snap_objects) "Drags snap to other objects' edges and centres and to construction lines (hold Alt for free). " else "Drags no longer snap to other objects (hold Alt to snap). ");
+            tell(if (snap_objects) "Drags snap to other objects' edges and centers and to construction lines (hold Alt for free). " else "Drags no longer snap to other objects (hold Alt to snap). ");
             return true;
         },
         kact("view.snap-grid") => {
@@ -5768,6 +5790,52 @@ fn loadPrefs() void {
 
 /// Preferred languages, most preferred first.
 var languages: []const locale.Locale = &.{};
+
+/// The interface's language (i18n.zig): its catalogues and chain.
+var ui_lang: i18n.Set = undefined;
+var ui_lang_ready = false;
+/// The language chosen (`[interface] language`, a tag); "" for the
+/// system's.
+var ui_lang_choice: [24]u8 = undefined;
+var ui_lang_choice_len: usize = 0;
+
+/// The language the interface speaks: the one chosen, else
+/// `GRAVEN_LANGUAGE`, else the system's first, else US English.
+fn uiLanguageTag(buf: []u8) []const u8 {
+    if (ui_lang_choice_len > 0) return ui_lang_choice[0..ui_lang_choice_len];
+    if (platform.env("GRAVEN_LANGUAGE")) |v| if (v.len > 0) return v;
+    if (languages.len > 0) return languages[0].tag(buf);
+    return "en-US";
+}
+
+/// Puts the language chosen (or the system's) in use, at once: every
+/// label is looked up each frame.
+fn applyLanguage() void {
+    if (!ui_lang_ready) {
+        ui_lang = i18n.Set.init(state.gpa);
+        ui_lang.addBuiltins();
+        ui_lang_ready = true;
+    }
+    var buf: [24]u8 = undefined;
+    ui_lang.setLanguage(uiLanguageTag(&buf));
+    i18n.current = &ui_lang;
+}
+
+/// Chooses language `tag` ("" for the system's), keeps it in the config,
+/// and fetches the news in it.
+fn chooseLanguage(tag: []const u8) void {
+    const n = @min(tag.len, ui_lang_choice.len);
+    @memcpy(ui_lang_choice[0..n], tag[0..n]);
+    ui_lang_choice_len = n;
+    applyLanguage();
+    label_store.setLanguage(if (n > 0) tag else null) catch {};
+    if (prefs_store) |*ps| {
+        ps.put("interface.language", .{ .string = tag }, .shared);
+        if (ps.save(dvui.io)) |msg| tell(msg);
+    }
+    motd.deinit();
+    startMotd();
+}
 var measurement: locale.Measurement = .metric;
 var measurement_source: locale.Source = .default;
 
@@ -10558,7 +10626,7 @@ fn canvasProperties() !void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 1 });
         defer row.deinit();
         propName("Units");
-        const names = [_][]const u8{ "Millimetres", "Inches", "Mils" };
+        const names = [_][]const u8{ "Millimeters", "Inches", "Mils" };
         var choice: usize = @intFromEnum(state.model.units);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 1 })) actV(.setCanvasUnits, .{@enumFromInt(choice)});
     }
@@ -10572,7 +10640,26 @@ fn canvasProperties() !void {
         var buf: [96]u8 = undefined;
         var tb: [16]u8 = undefined;
         const lang = if (languages.len > 0) languages[0].tag(&tb) else "not given";
-        propText("Language", "{s}", .{std.fmt.bufPrint(&buf, "{s}{s}", .{ lang, if (languages.len > 1) " and others" else "" }) catch lang}, 8);
+        {
+            // The interface's language (i18n.zig): the system's, or one
+            // chosen; switched at once.
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8 });
+            defer row.deinit();
+            propName("Language");
+            var names: [i18n.offered.len][]const u8 = undefined;
+            var choice: usize = 0;
+            const chosen = ui_lang_choice[0..ui_lang_choice_len];
+            for (i18n.offered, 0..) |o, i| {
+                names[i] = o.name;
+                if (std.ascii.eqlIgnoreCase(o.tag, chosen)) choice = i;
+            }
+            if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 8 })) chooseLanguage(i18n.offered[choice].tag);
+        }
+        if (ui_lang_choice_len == 0)
+            propText("In use", "{s}, the system's", .{ui_lang.tag}, 10)
+        else
+            propText("In use", "{s} (system: {s})", .{ ui_lang.tag, lang }, 10);
+        _ = &buf;
         const from = switch (measurement_source) {
             .config => "your settings",
             .system => "the system",
@@ -10796,7 +10883,7 @@ fn xfChoosePivot(at: geom.Point) void {
         const obj = skSelectedObject(it) orelse return;
         const t = skTarget() orelse return;
         switch (t.pick) {
-            .point => |r| if (skEdit(.{ .object_pivot = .{ .object = obj, .point = r } }) != null) tell("Turns about the point clicked (Pivot at centre in Properties goes back). "),
+            .point => |r| if (skEdit(.{ .object_pivot = .{ .object = obj, .point = r } }) != null) tell("Turns about the point clicked (Pivot at center in Properties goes back). "),
             else => {},
         }
         return;
@@ -10808,7 +10895,7 @@ fn xfChoosePivot(at: geom.Point) void {
             const inv = pa.matrix().inverse() orelse return;
             const q = inv.apply(.{ .x = at.x - o.x, .y = at.y - o.y });
             act(.setArtPivot, .{ l.panel, l.index, @as(?geom.Point, q) }) catch return;
-            tell("Turns about the point clicked (Pivot at centre in Properties goes back). ");
+            tell("Turns about the point clicked (Pivot at center in Properties goes back). ");
         },
         .region => |r| {
             const reg = state.model.regionsIn(r.parent)[r.region];
@@ -10816,7 +10903,7 @@ fn xfChoosePivot(at: geom.Point) void {
             var q: geom.Point = .{ .x = at.x - po.x, .y = at.y - po.y };
             if (reg.matrix()) |mx| q = (mx.inverse() orelse return).apply(q);
             act(.setRegionPivot, .{ r.parent, r.region, @as(?geom.Point, .{ .x = q.x - reg.origin.x, .y = q.y - reg.origin.y }) }) catch return;
-            tell("Turns about the point clicked (Pivot at centre in Properties goes back). ");
+            tell("Turns about the point clicked (Pivot at center in Properties goes back). ");
         },
         else => {},
     }
@@ -10966,7 +11053,7 @@ fn transformProps(xf: geom.Transform, n: usize, which: i32, pivot_chosen: bool) 
     if (!xf.isIdentity()) keyButton(@src(), "reset", which, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = n + 5 });
     // The point it turns about: its centre unless one was chosen (a click
     // of the Transform tool).
-    propText("Pivot", "{s}", .{if (pivot_chosen) "a point chosen" else "its centre"}, n + 6);
+    propText("Pivot", "{s}", .{if (pivot_chosen) "a point chosen" else i18n.text("its center")}, n + 6);
     if (pivot_chosen) keyButton(@src(), "pivot-centre", which, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = n + 7 });
     return if (changed) out else null;
 }
@@ -11937,11 +12024,11 @@ fn panelFab(pi: usize) !void {
             .add, .inlay => |c| {
                 var col = c;
                 var col_changed = false;
-                if (textProp("Colour name", c.name, n + 5)) |v| {
+                if (textProp("Color name", c.name, n + 5)) |v| {
                     col.name = v;
                     col_changed = true;
                 }
-                if (colourEntry("Colour", c.color, false, n + 6)) |v| {
+                if (colourEntry("Color", c.color, false, n + 6)) |v| {
                     col.color = v.?;
                     col_changed = true;
                 }
@@ -13361,7 +13448,7 @@ fn warningText(buf: []u8, w: manufacture.Warning) []const u8 {
     return switch (w.kind) {
         .no_material => std.fmt.bufPrint(buf, "{s} has no material.", .{panel}),
         .unsuited => std.fmt.bufPrint(buf, "Operation {d} on {s}: {s}.", .{ op, panel, if (w.why.len > 0) w.why else "its process does not suit the material" }),
-        .colour_unavailable => std.fmt.bufPrint(buf, "Operation {d}: {s} cannot be given that colour on {s}'s material.", .{ op, w.layer, panel }),
+        .colour_unavailable => return i18n.format(buf, "Operation {d}: {s} cannot be given that color on {s}'s material.", .{ op, w.layer, panel }),
         .mark_after_cut => std.fmt.bufPrint(buf, "Operation {d} marks {s} after it was cut free: it may have moved (mark first).", .{ op, panel }),
         .no_such_target => std.fmt.bufPrint(buf, "Operation {d} names {s}{s}{s}, which is not one of the plan's parts' layers.", .{ op, panel, if (w.layer.len > 0) " · " else "", w.layer }),
         .unmade_layer => std.fmt.bufPrint(buf, "{s} · {s}: no operation makes it.", .{ panel, w.layer }),
@@ -13568,7 +13655,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
             // Its colour: none, or one the process gives on this material.
             const cur = op.targets[x].colour;
             var names: std.ArrayList([]const u8) = .empty;
-            try names.append(ar, "no colour of its own");
+            try names.append(ar, i18n.text("no color of its own"));
             for (palette) |f| try names.append(ar, f.name);
             var at: usize = 0;
             if (cur) |c| {
@@ -13621,7 +13708,7 @@ fn materialProperties(id: ObjectId) void {
     var buf: [256]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
     for (x.finishes, 0..) |f, k| w.print("{s}{s}", .{ if (k > 0) ", " else "", f.name }) catch break;
-    propText("Colours", "{s}", .{w.buffered()}, 5);
+    propText("Colors", "{s}", .{w.buffered()}, 5);
     if (x.core) |c| propText("Under it", "{s}", .{c.name}, 6);
     if (x.thicknesses.len > 0) {
         var tb: [128]u8 = undefined;
@@ -14616,7 +14703,7 @@ const CheckLayer = enum {
         return switch (l) {
             .strokes => "Check: strokes",
             .gaps => "Check: gaps",
-            .other => "Check: cap height, depths, colours, size",
+            .other => i18n.text("Check: cap height, depths, colors, size"),
             .simulation => "Simulation: FDM walls",
         };
     }
@@ -14873,7 +14960,7 @@ fn panelChecks(pi: usize) void {
         listItem("panel.checks.limit", k.label());
         propText(k.label(), "{s}", .{text}, 422 + i);
     }
-    propText("Part", "{d:.1} × {d:.1} × {d:.1} mm, {d} colour{s}", .{ r.extent[0], r.extent[1], r.extent[2], r.colours, if (r.colours == 1) "" else "s" }, 430);
+    propText("Part", "{d:.1} × {d:.1} × {d:.1} mm, {d} color{s}", .{ r.extent[0], r.extent[1], r.extent[2], r.colours, if (r.colours == 1) "" else "s" }, 430);
 }
 
 /// A space's layers, top first, for its properties: each one shown or
@@ -15989,7 +16076,13 @@ fn loadLabels(ps: *const settings_file.Store) void {
         if (v == .string) label_store.put(k["labels.".len..], v.string) catch {};
     }
     if (ps.get("interface.sheet")) |v| if (v == .string) label_store.setSheet(v.string) catch {};
-    if (ps.get("interface.language")) |v| if (v == .string) label_store.setLanguage(v.string) catch {};
+    if (ps.get("interface.language")) |v| if (v == .string) {
+        if (v.string.len > 0) label_store.setLanguage(v.string) catch {};
+        const n = @min(v.string.len, ui_lang_choice.len);
+        @memcpy(ui_lang_choice[0..n], v.string[0..n]);
+        ui_lang_choice_len = n;
+    };
+    applyLanguage();
 }
 
 /// Whether `key` names an interface element (or a tooltip of one): an
@@ -16008,7 +16101,7 @@ fn sheetsProperties() void {
     propText("Sheets", "{d}", .{state.model.sheets.items.len}, 1);
     // Graven's built-in sheets: a click adds a read-only copy (or shows
     // the one there is) and opens it beside the canvas.
-    propText("Built-in", "fastener sizes from the standards; colour names", .{}, 2);
+    propText("Built-in", "fastener sizes from the standards; color names", .{}, 2);
     keyButton(@src(), "add-iso-metric-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     keyButton(@src(), "add-unified-inch-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     keyButton(@src(), "add-css-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
@@ -18291,7 +18384,7 @@ fn addPolarFromDrag(c: geom.Point, at: geom.Point) void {
     const parent = arrayParent() orelse return;
     const R = @sqrt((at.x - c.x) * (at.x - c.x) + (at.y - c.y) * (at.y - c.y));
     if (!(R > 0.5)) {
-        tell("The array was too small: drag from its centre out to its edge. ");
+        tell("The array was too small: drag from its center out to its edge. ");
         return;
     }
     // Its first border: column 0 straight up, the sweep either side.
@@ -19156,7 +19249,14 @@ var test_choice: ?struct { tag: []const u8, label: []const u8 } = null;
 /// `dvui.dropdown`, which the tests can make choose (`test_choice`).
 fn tdropdown(src: std.builtin.SourceLocation, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, opts: dvui.Options) bool {
     _ = init_opts;
-    const picked = menus.dropdown(src, entries, choice.choice, opts);
+    // Shown in the interface's language; picked (and asked for by tests)
+    // by the code's own words.
+    const shown: []const []const u8 = blk: {
+        const out = dvui.currentWindow().arena().alloc([]const u8, entries.len) catch break :blk entries;
+        for (entries, out) |e, *o| o.* = i18n.text(e);
+        break :blk out;
+    };
+    const picked = menus.dropdown(src, shown, choice.choice, opts);
     if (test_choice) |want| if (choice == .choice and std.mem.eql(u8, want.tag, last_row_tag)) {
         for (entries, 0..) |e, i| if (std.mem.eql(u8, e, want.label)) {
             test_choice = null;
@@ -19175,7 +19275,7 @@ fn tcheckbox(src: std.builtin.SourceLocation, target: *bool, label: ?[]const u8,
         next_kind = .toggle;
         o.tag = tagFor(l);
     };
-    const clicked = dvui.checkbox(src, target, label, o);
+    const clicked = dvui.checkbox(src, target, if (label) |l| i18n.text(l) else null, o);
     if (!clicked and pressedByScript(o.tag)) {
         target.* = !target.*;
         return true;
@@ -22758,7 +22858,8 @@ fn tmenu(src: std.builtin.SourceLocation, label: []const u8, init_opts: dvui.Men
 /// A properties section's heading: its id is its text as an identifier
 /// (see `headingAs` where the text varies).
 fn heading(comptime fmt: []const u8, args: anytype, n: usize) void {
-    dvui.label(@src(), fmt, args, .{ .font = .theme(.heading), .id_extra = n, .padding = .{ .y = 8, .h = 4 } });
+    var tb: [256]u8 = undefined;
+    dvui.labelNoFmt(@src(), i18n.format(&tb, fmt, args), .{}, .{ .font = .theme(.heading), .id_extra = n, .padding = .{ .y = 8, .h = 4 } });
     var buf: [160]u8 = undefined;
     setTagScopeText(std.fmt.bufPrint(&buf, fmt, args) catch "");
     // A heading names nothing: its elements are the function's group's.
@@ -22784,7 +22885,8 @@ fn endSection() void {
 /// A section heading whose elements are in logical group `id`, whatever
 /// its text says (`plan.operation.2`, `tile.slot.top`).
 fn headingAs(id: []const u8, comptime fmt: []const u8, args: anytype, n: usize) void {
-    dvui.label(@src(), fmt, args, .{ .font = .theme(.heading), .id_extra = n, .padding = .{ .y = 8, .h = 4 } });
+    var tb: [256]u8 = undefined;
+    dvui.labelNoFmt(@src(), i18n.format(&tb, fmt, args), .{}, .{ .font = .theme(.heading), .id_extra = n, .padding = .{ .y = 8, .h = 4 } });
     tag_scope = std.fmt.bufPrint(&tag_scope_buf, "{s}", .{id}) catch "";
     setGroup("{s}", .{id});
 }
@@ -22804,8 +22906,9 @@ fn propValue(name: []const u8, default: bool, comptime fmt: []const u8, args: an
     defer row.deinit();
     next_kind = .value;
     tagParent(name);
-    dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = label_width }, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
-    dvui.label(@src(), fmt, args, .{ .expand = .horizontal, .font = styled(.theme(.body), default) });
+    dvui.labelNoFmt(@src(), i18n.text(name), .{}, .{ .min_size_content = .{ .w = label_width }, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
+    var vb: [1024]u8 = undefined;
+    dvui.labelNoFmt(@src(), i18n.format(&vb, fmt, args), .{}, .{ .expand = .horizontal, .font = styled(.theme(.body), default) });
 }
 
 /// The left-hand name of a property row.
@@ -22822,7 +22925,7 @@ fn propName(name: []const u8) void {
     const marked = prop_marked;
     prop_marked = false;
     // A measurement's unit is its pop-up's, not its label's.
-    const label = if (accepted.measure_id != null) std.mem.trim(u8, name[0 .. std.mem.lastIndexOfScalar(u8, name, ',') orelse name.len], " ") else name;
+    const label = i18n.text(if (accepted.measure_id != null) std.mem.trim(u8, name[0 .. std.mem.lastIndexOfScalar(u8, name, ',') orelse name.len], " ") else name);
     const shown = if (marked) std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} *", .{label}) catch label else label;
     const col = if (marked) dvui.Color{ .r = 0xff, .g = 0xc0, .b = 0x60 } else dvui.themeGet().color(.control, .text).opacity(0.65);
     dvui.labelNoFmt(@src(), shown, .{}, .{ .min_size_content = .{ .w = label_width }, .gravity_y = 0.5, .color_text = .{ .color = col } });
@@ -22937,7 +23040,7 @@ fn worksheetProperties() !void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer row.deinit();
         propName("Units");
-        const names = [_][]const u8{ "Millimetres", "Inches" };
+        const names = [_][]const u8{ "Millimeters", "Inches" };
         var choice: usize = @backingInt(sheet.units);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .font = styled(.theme(.body), sheet.default_units) })) {
             actV(.setUnits, .{@fromBackingInt(@intCast(choice))});
@@ -23567,7 +23670,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 2 });
             defer row.deinit();
             propName("Set from");
-            const names = [_][]const u8{ "start", "centre", "end" };
+            const names = [_][]const u8{ "start", "center", "end" };
             var choice: usize = @intFromEnum(tt.alignment);
             if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n + 2 })) {
                 next.alignment = @enumFromInt(choice);
@@ -24425,7 +24528,7 @@ fn trackFlowProperties(pi: Parent, ri: usize) !void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 20 });
         defer row.deinit();
         propName(asElement("track.content"));
-        const names = [_][]const u8{ "From the start", "Centred", "Back from the end" };
+        const names = [_][]const u8{ "From the start", "Centered", "Back from the end" };
         var choice: usize = @intFromEnum(alignment);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 20 })) {
             alignment = @enumFromInt(choice);
@@ -24455,7 +24558,7 @@ fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const layo
         defer row.deinit();
         prop_marked = if (ref) |r| r.alignment != ps.alignment else false;
         propName("Lines");
-        const names = [_][]const u8{ "From the start", "Centred", "Back from the end", "Justified" };
+        const names = [_][]const u8{ "From the start", "Centered", "Back from the end", "Justified" };
         var choice: usize = @intFromEnum(ps.alignment);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 904 + n })) {
             ps.alignment = @enumFromInt(choice);
@@ -25626,7 +25729,7 @@ fn processProperties(id: layout.model.ObjectId) void {
                 propText(cl[0], "pass at {d:.2}" ++ cl[2] ++ ", marginal below", .{b.pass}, 50 + k);
         }
     }
-    propText("Colours", "{d} at most in a part", .{l.colours}, 41);
+    propText("Colors", "{d} at most in a part", .{l.colours}, 41);
     if (own) keyButton(@src(), "use-the-limits-its-settings-give", 0, .{ .expand = .horizontal, .id_extra = 42 });
     if (changed) {
         const done = if (key != 0) actM(key, .setProcess, .{ id, next }) else act(.setProcess, .{ id, next });
@@ -25826,7 +25929,7 @@ fn paintEditor(paint: layout.art.Paint, n: usize) ?layout.art.Paint {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 10 });
         defer row.deinit();
         propName("Fill kind");
-        const kinds = [_][]const u8{ "none", "one colour", "a gradient" };
+        const kinds = [_][]const u8{ "none", "one color", "a gradient" };
         var choice: usize = @intFromEnum(std.meta.activeTag(p.fill));
         if (tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @intFromEnum(std.meta.activeTag(p.fill))) {
             const first: layout.art.Color = switch (p.fill) {
@@ -26069,7 +26172,7 @@ fn colourChoice(name: []const u8, v: layout.colour.Value, k: usize) bool {
 }
 
 fn colourHeading(text: []const u8, k: usize) void {
-    dvui.labelNoFmt(@src(), text, .{}, .{ .id_extra = k, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = k, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
 }
 
 /// The colours a colour field may take (the owner, 2026-11-29: a palette
@@ -26084,8 +26187,8 @@ fn colourPopup() void {
     var fm = menus.floatingMenu(@src(), .{ .from = colour_pop_from, .style = .popup }, .{ .min_size_content = .{ .w = 260 } });
     defer fm.deinit();
     const filter_tag = uniqueTag("colour.filter");
-    checkElement(filter_tag, .field, "Find a colour");
-    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = &colour_pop_filter }, .placeholder = "Find a colour: a name, or part of one" }, .{ .expand = .horizontal, .tag = filter_tag });
+    checkElement(filter_tag, .field, "Find a color");
+    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = &colour_pop_filter }, .placeholder = i18n.text("Find a color: a name, or part of one") }, .{ .expand = .horizontal, .tag = filter_tag });
     if (colour_pop_new) {
         dvui.focusSubwindow(fm.data().id, null);
         dvui.focusWidget(te.data().id, fm.data().id, null);
@@ -26147,7 +26250,7 @@ fn colourPopup() void {
             k += 1;
         }
     }
-    if (k == 0) colourHeading("No colour has that name. Type #rrggbb in the field for a value.", 9300);
+    if (k == 0) colourHeading("No color has that name. Type #rrggbb in the field for a value.", 9300);
     if (chosen == null and enter) chosen = first;
     if (chosen) |name| {
         const len = @min(name.len, colour_pop_name.len);
@@ -26283,13 +26386,13 @@ fn statusContent() void {
         .add_tracks => if (tracks_tool.kind == .track and tracks_tool.major == .row) "Layout: single track: drag it out; content runs right along it · Esc cancels" else if (tracks_tool.kind == .track) "Layout: single column: drag it out; content fills down it, upright · Esc cancels" else if (tracks_tool.major == .row) "Layout: column of rows: drag it out; content flows through its rows in order · Esc cancels" else "Layout: row of columns: drag it out; content flows through its columns in order · Esc cancels",
         .join => "Join: click the track the flow goes on into · Esc cancels",
         .add_array => (if (array_tool.polar)
-            std.fmt.allocPrint(dvui.currentWindow().arena(), "Add polar array: drag from its centre out to its edge; {d} around, {d} rings · Esc cancels", .{ array_tool.around, array_tool.rings })
+            i18n.allocPrint(dvui.currentWindow().arena(), "Add polar array: drag from its center out to its edge; {d} around, {d} rings · Esc cancels", .{ array_tool.around, array_tool.rings })
         else
             std.fmt.allocPrint(dvui.currentWindow().arena(), "Add array: drag out its {d} × {d} cells · Esc cancels", .{ array_tool.cols, array_tool.rows })) catch "Add array: drag out its cells · Esc cancels",
         .insert_figure => "Insert figure: drag out its size (its proportions kept), or click for its own size · Esc cancels",
-        .constrain => if (constrain_first == null) "Constrain: click an edge, centre line or origin line of what is to move · Esc cancels" else "Constrain: click what it keeps to (its own, a peer's, or the parent's) · Esc cancels",
+        .constrain => if (constrain_first == null) "Constrain: click an edge, center line or origin line of what is to move · Esc cancels" else "Constrain: click what it keeps to (its own, a peer's, or the parent's) · Esc cancels",
     };
-    dvui.labelNoFmt(@src(), hint, .{}, field.override(.{ .expand = .horizontal }).override(muted));
+    dvui.labelNoFmt(@src(), i18n.text(hint), .{}, field.override(.{ .expand = .horizontal }).override(muted));
 
     var right_buf: [160]u8 = undefined;
     const font = if (state.fonts.len > 0) state.fonts[state.font_choice].name else "-";
@@ -26317,7 +26420,9 @@ fn statusKey(text: []const u8) @TypeOf(logged_status) {
 }
 
 /// Says `text` to the user: on the status line, and into the log.
-fn say(level: messages.Level, text: []const u8) void {
+fn say(level: messages.Level, us_text: []const u8) void {
+    // In the interface's language (a whole message: i18n.zig).
+    const text = i18n.text(us_text);
     state.status = text;
     logged_status = statusKey(text);
     msg_log.post(level, text, nowSeconds());
@@ -26334,7 +26439,7 @@ fn sayFmt(level: messages.Level, comptime fmt: []const u8, args: anytype) void {
     const S = struct {
         var buf: [512]u8 = undefined;
     };
-    say(level, std.fmt.bufPrint(&S.buf, fmt, args) catch return);
+    say(level, i18n.format(&S.buf, fmt, args));
 }
 
 /// Once a frame: a status message set without `say` goes into the log.
@@ -33580,10 +33685,14 @@ fn addMeasure(a: ConstraintEnd, b: ConstraintEnd) void {
 var constrain_measure = false;
 
 fn featureName(f: Feature) []const u8 {
+    return i18n.text(featureNameUs(f));
+}
+
+fn featureNameUs(f: Feature) []const u8 {
     return switch (f) {
         .left => "left edge",
         .right => "right edge",
-        .centre_x => "centre",
+        .centre_x => "center",
         .origin_x => "origin",
         .bottom => "bottom edge",
         .top => "top edge",
@@ -36052,13 +36161,13 @@ fn sketchInkProperties() void {
             next.width = w;
             _ = actM(mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, st.name, next }) catch {};
         }
-        if (namedColourEntry("Colour", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
+        if (namedColourEntry("Color", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
             .value => |c| {
                 var next = st.stroke;
                 next.color = c;
                 actV(.setStrokeStyle, .{ st.id, st.name, next });
             },
-            .name => |nm| _ = act(.setStrokeColourByName, .{ st.id, nm }) catch tell(std.fmt.allocPrint(dvui.currentWindow().arena(), "No colour is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No colour of that name. "),
+            .name => |nm| _ = act(.setStrokeColourByName, .{ st.id, nm }) catch tell(i18n.allocPrint(dvui.currentWindow().arena(), "No color is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No color of that name. "),
         };
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8201 });
@@ -36282,12 +36391,12 @@ fn sketchFillProperties() void {
                 }
             }
         }
-        if (namedColourEntry("Colour", st.color, st.colour, 8188)) |cp| switch (cp) {
+        if (namedColourEntry("Color", st.color, st.colour, 8188)) |cp| switch (cp) {
             .value => |c| {
                 next.color = c;
                 changed = true;
             },
-            .name => |nm| _ = act(.setFillColourByName, .{ st.id, nm }) catch tell(std.fmt.allocPrint(dvui.currentWindow().arena(), "No colour is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No colour of that name. "),
+            .name => |nm| _ = act(.setFillColourByName, .{ st.id, nm }) catch tell(i18n.allocPrint(dvui.currentWindow().arena(), "No color is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No color of that name. "),
         };
         switch (st.pattern) {
             .solid => {},
@@ -37433,7 +37542,7 @@ fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u
             if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                 mk.select(it.sketch, o, false, null);
             };
-            mk.say("Tessellation made: Ctrl+click adds more areas to it; drag its centre to move the pattern; its spacing, turn and margin are in Properties. ");
+            mk.say("Tessellation made: Ctrl+click adds more areas to it; drag its center to move the pattern; its spacing, turn and margin are in Properties. ");
         } else {
             mk.say("No closed path round that place to fill. ");
         },
@@ -41315,7 +41424,7 @@ fn skRefName(buf: []u8, s: *const skl.Sketch, r: skl.Ref) []const u8 {
             .point => "",
             .start => "start of ",
             .end => "end of ",
-            .centre => "centre of ",
+            .centre => i18n.text("center of "),
             .origin => "origin of ",
             .node => skNodeName(&nb, p),
             .major => "first axis end of ",
@@ -41540,7 +41649,7 @@ fn reference3dProperties(index: usize) void {
     {
         var hb: [8]u8 = undefined;
         const hex = std.fmt.bufPrint(&hb, "#{x:0>2}{x:0>2}{x:0>2}", .{ r.colour.r, r.colour.g, r.colour.b }) catch "";
-        if (textProp("Colour", hex, 4)) |v| {
+        if (textProp("Color", hex, 4)) |v| {
             const t = std.mem.trimStart(u8, std.mem.trim(u8, v, " "), "#");
             if (t.len == 6) if (std.fmt.parseInt(u24, t, 16)) |x| {
                 next.colour = .{ .r = @intCast(x >> 16), .g = @intCast((x >> 8) & 0xff), .b = @intCast(x & 0xff) };
@@ -41887,7 +41996,7 @@ var proto_sk_w: usize = 1;
 var proto_sk_h: usize = 2;
 var proto_sk_off: [2]f64 = .{ 0, 0 };
 var proto_sk_centred = false;
-const placed_from_names = [_][]const u8{ "its corner", "its centre" };
+const placed_from_names = [_][]const u8{ "its corner", "its center" };
 var proto_preview: [2]f64 = .{ 1, 1 };
 
 

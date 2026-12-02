@@ -29,6 +29,13 @@
 
 const std = @import("std");
 const elements = @import("elements.zig");
+const i18n = @import("i18n.zig");
+
+/// The registry's text for `key` in the interface's language: a
+/// catalogue's overlay (i18n.zig), else the registry's US English.
+fn inLanguage(key: []const u8, default: []const u8) []const u8 {
+    return i18n.id(key) orelse default;
+}
 
 /// The labels in use (the GUI's settings) and the sheets they read: set
 /// by the GUI at start; until then, the registry's.
@@ -39,14 +46,14 @@ pub var reader: ?Sheets = null;
 /// else the registry's; null when the registry has no such element.
 pub fn of(id: []const u8) ?[]const u8 {
     const e = elements.find(id) orelse return null;
-    const s = store orelse return e.label;
+    const s = store orelse return inLanguage(id, e.label);
     return s.label(id, e.label, reader);
 }
 
 /// The label of element `id`, checked when built.
 pub fn get(comptime id: []const u8) []const u8 {
     const e = comptime elements.get(id);
-    const s = store orelse return e.label;
+    const s = store orelse return inLanguage(id, e.label);
     return s.label(id, e.label, reader);
 }
 
@@ -55,8 +62,9 @@ pub fn get(comptime id: []const u8) []const u8 {
 pub fn tip(comptime id: []const u8, alt: bool) []const u8 {
     const e = comptime elements.get(id);
     const default = if (alt and e.tip_alt.len > 0) e.tip_alt else e.tip;
-    const s = store orelse return default;
-    return s.label(if (alt and e.tip_alt.len > 0) id ++ ":tip-alt" else id ++ ":tip", default, reader);
+    const key = if (alt and e.tip_alt.len > 0) id ++ ":tip-alt" else id ++ ":tip";
+    const s = store orelse return inLanguage(key, default);
+    return s.label(key, default, reader);
 }
 
 /// The label of element or group `id` (a menu's: "File"), checked when
@@ -68,7 +76,7 @@ pub fn any(comptime id: []const u8) []const u8 {
         for (elements.groups) |g| if (std.mem.eql(u8, g.id, id)) break :blk g.label;
         @compileError("no element or group \"" ++ id ++ "\"");
     };
-    const s = store orelse return default;
+    const s = store orelse return inLanguage(id, default);
     return s.label(id, default, reader);
 }
 
@@ -221,7 +229,7 @@ pub const Store = struct {
             .text => |t| return t,
             .cell => |c| return s.cellText(c, sheets) orelse default,
         };
-        return s.cellText(.{ .sheet = s.sheet, .row = base }, sheets) orelse default;
+        return s.cellText(.{ .sheet = s.sheet, .row = base }, sheets) orelse inLanguage(base, default);
     }
 
     /// Cell `c`'s text: its column, else the language in use, else the

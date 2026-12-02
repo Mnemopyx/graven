@@ -1,0 +1,6 @@
+# Canadian English: what it says differently from US English.
+# Its spelling follows en-001 (colour, centre, licence, grey, metre,
+# catalogue) though CLDR sends en-CA straight to en, so it reads
+# en-001 after itself; entries here are only where Canada differs from
+# en-001 too (-ize, program, tire, aluminum ...). None yet.
+parent = "en-001"

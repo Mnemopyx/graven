@@ -10,6 +10,7 @@
 //! removed, the removal saying first what goes with the file.
 
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const glyphic = @import("graven_glyphic");
 const display = @import("display.zig");
 const keymap = @import("keymap.zig");
@@ -282,7 +283,7 @@ fn keepBarRoom(src: std.builtin.SourceLocation) *dvui.BoxWidget {
 }
 
 fn heading(src: std.builtin.SourceLocation, s: []const u8) void {
-    dvui.labelNoFmt(src, s, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .y = 8, .h = 4 } });
+    dvui.labelNoFmt(src, i18n.text(s), .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .y = 8, .h = 4 } });
 }
 
 /// The window, while open. Call once a frame from the editor's frame.
@@ -386,7 +387,7 @@ fn criteria() void {
     {
         var g = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
         defer g.deinit();
-        heading(@src(), "Licence terms");
+        heading(@src(), "License terms");
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
@@ -397,11 +398,11 @@ fn criteria() void {
             // Licences in a row (none ticked: any).
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .margin = .{ .y = 4 } });
             defer row.deinit();
-            dvui.labelNoFmt(@src(), "Licence", .{}, .{ .gravity_y = 0.5 });
+            dvui.labelNoFmt(@src(), i18n.text("License"), .{}, .{ .gravity_y = 0.5 });
             for (licence_names, 0..) |n, i| _ = dvui.checkbox(@src(), &licences[i], n, .{ .id_extra = i });
         }
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .y = 2 } });
-        tl.addText("None ticked: any. Terms are shown as each font states them; Graven does not set them, or judge what your own licence allows.", .{ .font = dvui.Font.theme(.body).larger(-2) });
+        tl.addText(i18n.text("None ticked: any. Terms are shown as each font states them; Graven does not set them, or judge what your own license allows."), .{ .font = dvui.Font.theme(.body).larger(-2) });
         tl.deinit();
     }
 }
@@ -838,8 +839,8 @@ fn licenceName(l: fs.Licence) []const u8 {
         .apache => "Apache",
         .ufl => "UFL",
         .gpl => "GPL",
-        .other => "other licence",
-        .unstated => "licence not stated",
+        .other => i18n.text("other license"),
+        .unstated => i18n.text("license not stated"),
     };
 }
 
@@ -1480,7 +1481,7 @@ fn details(i: usize) void {
     if (m.contrast) |v| w.print(" contrast {d:.2},", .{v}) catch {};
     if (m.width) |v| w.print(" width {d:.2},", .{v}) catch {};
     if (m.serif) |v| w.print(" {s}.", .{if (v) "serifs" else "no serifs"}) catch {};
-    w.print("\nEmbedding, as the font's OS/2 table states it: {s}. Licence, as its name table states it: {s}.", .{ embedName(r.embedding), licenceName(r.licence) }) catch {};
+    i18n.print(&w, "\nEmbedding, as the font's OS/2 table states it: {s}. License, as its name table states it: {s}.", .{ embedName(r.embedding), licenceName(r.licence) }) catch {};
     if (r.licence_text.len > 0) w.print(" \"{s}\"", .{r.licence_text[0..@min(r.licence_text.len, 300)]}) catch {};
     w.print("\nFrom {s}: {s}", .{ r.source, r.location }) catch {};
     tl.addText(w.buffered(), .{ .font = dvui.Font.theme(.body).larger(-1) });
