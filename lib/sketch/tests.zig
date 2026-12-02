@@ -601,3 +601,30 @@ test "external geometry: fixed polylines whose near ends meet close into one pro
     try testing.expectEqual(1, prof.contours.len);
     try testing.expectEqual(0, prof.open);
 }
+
+test "construction tags: a curve, an object whole, its own construction kept" {
+    var arena: std.heap.ArenaAllocator = .init(ga);
+    defer arena.deinit();
+    const al = arena.allocator();
+    var s = try Sketch.init(al);
+    const seg = try s.addSegment(al, pt(20, 0), pt(30, 0), false);
+    const id = try sk.composite.addPolygon(&s, al, pt(0, 0), pt(7, 7), 5, false);
+    const g = try s.groups.get(id);
+    const items = g.geometry.items;
+    // Its circles have no tag of their own; a side stands for the object.
+    try testing.expectEqual(null, sk.composite.tagOf(&s, items[0]));
+    try testing.expectEqual(null, sk.composite.tagOf(&s, items[items.len - 1]));
+    var side: sk.GeomId = 0;
+    for (items) |m| if (s.geometry.items[m].kind == .segment) {
+        side = m;
+    };
+    try testing.expectEqual(false, sk.composite.tagOf(&s, side).?);
+    try sk.composite.setTags(&s, al, &.{ seg, side }, true);
+    try testing.expect(s.geometry.items[seg].construction);
+    for (items) |m| if (s.geometry.items[m].kind == .segment) try testing.expect(s.geometry.items[m].construction);
+    try testing.expectEqual(1, (try s.groups.get(id)).prop("construction").?);
+    // Back to profile: the circles stay construction.
+    try sk.composite.setTags(&s, al, &.{side}, false);
+    try testing.expect(s.geometry.items[items[0]].construction);
+    for (items) |m| if (s.geometry.items[m].kind == .segment) try testing.expect(!s.geometry.items[m].construction);
+}

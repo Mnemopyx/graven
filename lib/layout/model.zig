@@ -1851,7 +1851,10 @@ pub const SketchEdit = union(enum) {
     /// A composite object (or group) removed whole: its members, the
     /// constraints on them, the group.
     remove_object: sketch_.GroupId,
-    construction: struct { g: sketch_.GeomId, on: bool },
+    /// Geometry made construction or profile (the owner, 2026-12-02: one
+    /// toggle for every kind, `sketch_.composite.setTags`): one in an
+    /// object sets the object's tag. One step, however many.
+    construction: struct { gs: []const sketch_.GeomId, on: bool },
     remove: sketch_.GeomId,
     constrain: sketch_.Constraint,
     unconstrain: sketch_.ConstraintId,
@@ -7672,7 +7675,7 @@ pub const Model = struct {
             .object_pivot => |e| sketch_.library.setPivot(sk, e.object, e.point) catch |err| return libraryError(err),
             .object_place => |e| sketch_.composite.place(sk, al, e.object, e.to) catch |err| return compositeError(err),
             .remove_object => |id| sketch_.composite.removeObject(sk, al, id) catch |err| return compositeError(err),
-            .construction => |e| try sk.setConstruction(e.g, e.on),
+            .construction => |e| sketch_.composite.setTags(sk, al, e.gs, e.on) catch |err| return compositeError(err),
             .remove => |g| try sk.removeGeometry(g),
             .constrain => |c| {
                 var k = c;
@@ -12579,7 +12582,6 @@ fn sealedEdit(sk: *const sketch_.Sketch, edit: SketchEdit) Model.Error!void {
     const c_ = sketch_.composite;
     const refused = switch (edit) {
         .remove => |g| c_.sealedGeometry(sk, g),
-        .construction => |e| c_.sealedGeometry(sk, e.g),
         .physical_when => |e| c_.sealedGeometry(sk, e.g),
         .constrain => |c| c_.sealsConstraint(sk, c),
         .unconstrain => |c| c_.sealedConstraint(sk, c),
