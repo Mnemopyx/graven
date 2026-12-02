@@ -15696,7 +15696,7 @@ fn snap(p: geom.Point) geom.Point {
 /// construction line, along it; to a crossing or a point, a ring; to the
 /// grid, a line across the canvas.
 fn drawSnapGuides(area: dvui.Rect.Physical) void {
-    const dragging = engage_drag != null or resize_drag != null or (sel_press != null and sel_press.?.moved) or state.moving != null or (state.drag != null and !band_drag) or (sk_drag != null and sk_drag.?.moved) or (sk_pull != null and sk_pull.?.moved) or (sk_seg_drag != null and sk_seg_drag.?.moved);
+    const dragging = engage_drag != null or resize_drag != null or (sel_press != null and sel_press.?.moved) or state.moving != null or (state.drag != null and !band_drag) or (sk_drag != null and sk_drag.?.moved) or (sk_pull != null and sk_pull.?.moved) or (sk_seg_drag != null and sk_seg_drag.?.moved) or (sk_path_drag != null and sk_path_drag.?.moved);
     if (!dragging) {
         snap_guide = .{};
         return;
@@ -34445,6 +34445,11 @@ var sk_drag: ?struct { p: skl.PointRef, moved: bool, start: geom.Point } = null;
 /// A Bézier curve being pulled by a point along it (the owner,
 /// 2026-11-29): its t there, where that point was and where the press was.
 var sk_pull: ?struct { g: skl.GeomId, t: f64, at: geom.Point, start: geom.Point, moved: bool, seq: u64 } = null;
+/// A selected path dragged as a unit (the owner, 2026-12-01): a press on
+/// one of its curves moves every curve chosen.
+var sk_path_drag: ?struct { g: skl.GeomId, start: geom.Point, moved: bool, seq: u64 } = null;
+var sk_path_geoms: [256]skl.GeomId = undefined;
+var sk_path_n: usize = 0;
 /// A straight segment being dragged (the owner, 2026-11-29: a
 /// round-rect's sides dragged out or in): where the pointer was last, and
 /// (a side of an object) the normal it moves along, else anywhere.
@@ -35198,6 +35203,7 @@ fn skDragMoving() ?struct { start: geom.Point, moved: *bool, pick: SkPick } {
     if (sk_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .point = d.p } };
     if (sk_seg_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
     if (sk_pull) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
+    if (sk_path_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
     return null;
 }
 
@@ -35223,6 +35229,7 @@ fn skDragEdit(s: *const skl.Sketch, at: geom.Point) ?layout.model.SketchEdit {
         return .{ .drag_segment = .{ .g = d.g, .by = by } };
     }
     if (sk_pull) |d| return .{ .bezier_pull = .{ .g = d.g, .t = d.t, .to = .{ .x = d.at.x + at.x - d.start.x, .y = d.at.y + at.y - d.start.y } } };
+    if (sk_path_drag) |d| return .{ .drag_geoms = .{ .gs = sk_path_geoms[0..sk_path_n], .by = .{ .x = at.x - d.start.x, .y = at.y - d.start.y } } };
     return null;
 }
 
@@ -35262,6 +35269,34 @@ fn skSegDragTarget(s: *const skl.Sketch, target: anytype) ?struct { g: skl.GeomI
     const len = @sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
     if (!(len > 0)) return null;
     return .{ .g = g, .normal = .{ .x = -(b.y - a.y) / len, .y = (b.x - a.x) / len } };
+}
+
+/// A press on a curve of a selected path (two or more curves or pieces
+/// chosen, this one among them): the drag that moves them all. Whether
+/// it started.
+fn skPathDragStart(target: anytype, q: geom.Point) bool {
+    const tg = target orelse return false;
+    if (tg.pick != .curve) return false;
+    const g = tg.pick.curve;
+    var n: usize = 0;
+    var on = false;
+    for (sk_sel.items) |p| {
+        const pg: skl.GeomId = switch (p) {
+            .curve => |c| c,
+            .piece => |f| f.geom,
+            else => continue,
+        };
+        if (pg == g) on = true;
+        if (std.mem.indexOfScalar(skl.GeomId, sk_path_geoms[0..n], pg) != null) continue;
+        if (n == sk_path_geoms.len) break;
+        sk_path_geoms[n] = pg;
+        n += 1;
+    }
+    if (!on or n < 2) return false;
+    sk_path_n = n;
+    sk_drag_seq += 1;
+    sk_path_drag = .{ .g = g, .start = q, .moved = false, .seq = sk_drag_seq };
+    return true;
 }
 
 fn skPullTarget(s: *const skl.Sketch, target: anytype, q: geom.Point) ?struct { g: skl.GeomId, t: f64, at: geom.Point } {
@@ -35938,6 +35973,7 @@ fn leaveSketch() void {
     sk_lock = null;
     sk_drag = null;
     sk_pull = null;
+    sk_path_drag = null;
     sk_seg_drag = null;
     sk_dim_drag = null;
     sk_box = null;
@@ -36033,6 +36069,7 @@ fn skDiscard() void {
     sk_sel.clearRetainingCapacity();
     sk_drag = null;
     sk_pull = null;
+    sk_path_drag = null;
     sk_seg_drag = null;
     sk_dim_drag = null;
     tell("The sketch's changes since the last update are discarded. ");
@@ -38317,6 +38354,8 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             } else if (target != null and target.?.pick == .point and !sk_press_ctrl) {
                 sk_drag = .{ .p = target.?.pick.point, .moved = false, .start = q };
                 sk_drag_seq += 1;
+            } else if (!sk_press_ctrl and skPathDragStart(target, q)) {
+                // A selected path: dragged whole.
             } else if (if (sk_press_ctrl) null else skPullTarget(it.sketch, target, q)) |pl| {
                 // A Bézier curve pressed between its points: pulled there.
                 sk_drag_seq += 1;
@@ -38377,6 +38416,8 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 sk_drag = null;
                 sk_seg_drag = null;
                 sk_pull = null;
+                sk_path_drag = null;
+    sk_path_drag = null;
             } else if (sk_dim_drag) |d| {
                 if (!d.moved) skClickSelect(.{ .constraint = d.c }, false);
                 sk_dim_drag = null;

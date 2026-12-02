@@ -460,6 +460,26 @@ pub const Sketch = struct {
         });
     }
 
+    /// Geometry `gs` moved by `by` together, as far as its constraints let
+    /// it (a selected path dragged as a unit, the owner, 2026-12-01): every
+    /// point defining each held at its place moved, in one solve. A point
+    /// shared or joined by a constraint moves once.
+    pub fn dragGeoms(s: *Sketch, a: Allocator, gpa: Allocator, gs: []const GeomId, by: Point) Error!solver.Result {
+        var holds: std.ArrayList(Hold) = .empty;
+        const roles = [_]@FieldType(PointRef, "role"){ .point, .start, .end, .centre, .origin, .through, .control1, .control2, .major, .minor };
+        for (gs) |g| {
+            _ = try s.get(g);
+            for (roles) |role| {
+                const r: PointRef = .{ .geom = g, .role = role };
+                _ = s.store().pointOf(r) catch continue;
+                const p = try s.point(r);
+                try holds.append(a, .{ .p = r, .to = .{ .x = p.x + by.x, .y = p.y + by.y } });
+            }
+        }
+        if (holds.items.len == 0) return error.WrongKind;
+        return s.dragAll(a, gpa, holds.items);
+    }
+
     /// Sets geometry `g` to construction or not (infinite lines and rays
     /// stay construction).
     /// Makes construction geometry `g` output while parameter `param` is

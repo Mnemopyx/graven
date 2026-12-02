@@ -1863,6 +1863,9 @@ pub const SketchEdit = union(enum) {
     drag: struct { p: sketch_.PointRef, to: geom.Point },
     /// A straight segment moved by `by` (`Sketch.dragSegment`).
     drag_segment: struct { g: sketch_.GeomId, by: geom.Point },
+    /// Geometry moved by `by` together (a selected path dragged as a unit:
+    /// `Sketch.dragGeoms`).
+    drag_geoms: struct { gs: []const sketch_.GeomId, by: geom.Point },
     /// A dimension made reference (it reports) or driving again.
     reference: struct { c: sketch_.ConstraintId, on: bool },
     /// Where a dimension is drawn.
@@ -7566,7 +7569,7 @@ pub const Model = struct {
                 m.revision += 1;
                 return 0;
             },
-            .drag, .drag_segment, .bezier_pull => {
+            .drag, .drag_segment, .drag_geoms, .bezier_pull => {
                 _ = try applySketchEdit(sk, al, gpa, edit);
                 m.revision += 1;
                 return 0;
@@ -7719,6 +7722,10 @@ pub const Model = struct {
             },
             .drag_segment => |e| {
                 _ = try sk.dragSegment(al, gpa, e.g, e.by);
+                return 0;
+            },
+            .drag_geoms => |e| {
+                _ = try sk.dragGeoms(al, gpa, e.gs, e.by);
                 return 0;
             },
         }
