@@ -38,6 +38,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y zip
 
+      - name: Zig packages
+        # Zig 0.17's own git fetch fails on the runner too (HttpConnectionClosing); the prefetcher caches every package itself.
+        run: python3 scripts/zig-prefetch.py --zig "$ZIG"
+
       - name: Fonts
         run: python3 scripts/fetch-fonts.py
 
