@@ -8139,6 +8139,12 @@ const Palette = struct {
     /// (grid.zig); its major lines at `grid_major`, minor ones fading.
     grid: dvui.Color = .{ .r = 0x3c, .g = 0x4a, .b = 0x5c },
     grid_major: f32 = 0.26,
+    /// A ribbon key's drop tab (its ▾ corner): the icons' ink (Style B,
+    /// `INK` in scripts/icons.py) as its ground, the ▾ in their light ink
+    /// on dark panes (`DARK_INK`), so it reads over any icon (the owner,
+    /// 2026-12-02: darker ground, light arrow).
+    drop_tab: dvui.Color = .{ .r = 0x2a, .g = 0x25, .b = 0x30 },
+    drop_mark: dvui.Color = .{ .r = 0xec, .g = 0xe6, .b = 0xf2 },
 };
 
 const light_palette: Palette = .{
@@ -8156,6 +8162,8 @@ const dark_palette: Palette = .{
     .edge = .{ .r = 0x6a, .g = 0x68, .b = 0x64 },
     .grid = .{ .r = 0xb8, .g = 0xc4, .b = 0xd4 },
     .grid_major = 0.16,
+    // Darker than the dark keys, still the icons' ink hue.
+    .drop_tab = .{ .r = 0x14, .g = 0x11, .b = 0x18 },
 };
 
 var colors: Palette = light_palette;
@@ -19528,25 +19536,25 @@ fn openDrop(d: ?Drop) void {
 
 /// The ▾ after a ribbon button: its drop's button. Returns its rect.
 /// A ribbon key's drop: a ▾ in its top right corner `cz`, on a small tab
-/// of the key's own colour so it reads over the icon; tinted while hovered
+/// of the icons' dark ink so its light ▾ reads over the icon; tinted while hovered
 /// and while its drop is open. (The press is taken in `ribbonKey`.)
 fn dropCorner(d: Drop, cz: dvui.Rect.Physical, key: dvui.Rect.Physical, id_extra: usize) void {
     const tag = uniqueTag(d.id());
     recordDrawn(tag, 0);
     const s = dvui.windowNaturalScale();
     const corners: dvui.CornerRect.Physical = .{ .bl = .theme(3 * s) };
-    cz.fill(corners, .{ .color = .{ .color = display.fix(dvui.Color{ .r = 0xe9, .g = 0xe7, .b = 0xe2 }) } });
+    cz.fill(corners, .{ .color = .{ .color = colors.drop_tab } });
     // One drop serves every sketch tool's ▾: open here when it hangs from
     // this key.
     const here = drop_open == d and (d != .sketch_tool or std.meta.eql(drop_anchor.get(d), key.toNatural()));
     if (here) {
-        cz.fill(corners, .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.35) } });
-    } else if (cz.contains(dvui.currentWindow().mouse_pt)) cz.fill(corners, .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.18) } });
+        cz.fill(corners, .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.8) } });
+    } else if (cz.contains(dvui.currentWindow().mouse_pt)) cz.fill(corners, .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.45) } });
     // Its element, for finding it by name.
     var zb = dvui.box(@src(), .{}, .{ .rect = .{ .x = ribbonPitch() - dropCorner_(), .y = 0, .w = dropCorner_(), .h = dropCorner_() }, .tag = tag, .id_extra = 7000 + 100 * @as(usize, @intFromEnum(d)) + id_extra });
     zb.deinit();
-    // The ▾: a solid triangle in the ink.
-    const ink = dvui.themeGet().color(.control, .text);
+    // The ▾: a solid triangle in the light ink.
+    const ink = colors.drop_mark;
     const cx = cz.x + cz.w / 2 + 0.5 * s;
     const cy = cz.y + cz.h / 2 - 0.5 * s;
     const hw = 3.2 * ribbonScale() * s;
