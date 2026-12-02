@@ -4049,6 +4049,7 @@ fn frame() !dvui.App.Result {
     caret_mark = null;
     defer {
         digraphHint();
+        keyChoiceHint();
         caseHint();
         caseOverlay();
         text_wanted = dvui.currentWindow().textInputRequested();
@@ -16179,6 +16180,111 @@ fn digraphEvents() void {
 /// While a digraph is typed: the pairs the first character starts, by
 /// the text being typed; a moment after a pair that stood for nothing,
 /// that.
+/// A key choice open (`keymap.choice`, G … in a sketch): the keys typed,
+/// then what each next key does's list, after Emacs), at the canvas's top left. Read from
+/// the keymap each frame.
+fn keyChoiceHint() void {
+    const S = struct {
+        var shown: bool = false;
+        var typed_buf: [64]u8 = undefined;
+        var typed_len: usize = 0;
+    };
+    var tb: [64]u8 = undefined;
+    const typed = keymap.choiceTyped(&tb);
+    // Laid out over two frames: ask for the second when it changes.
+    const same = (typed == null and !S.shown) or (typed != null and S.shown and std.mem.eql(u8, typed.?, S.typed_buf[0..S.typed_len]));
+    if (!same) dvui.refresh(null, @src(), null);
+    S.shown = typed != null;
+    if (typed) |t| {
+        S.typed_len = @min(t.len, S.typed_buf.len);
+        @memcpy(S.typed_buf[0..S.typed_len], t[0..S.typed_len]);
+    }
+    const t = typed orelse return;
+    var ob: [32]keymap.Offer = undefined;
+    const offers = keymap.choiceOffers(&ob);
+    const font = ghost_pane.fieldFont();
+    const line_h = font.textHeight() + 12;
+    const cols: usize = if (offers.len > 6) 2 else 1;
+    const rows = (offers.len + cols - 1) / cols;
+    const col_w: f32 = 190;
+    const w: f32 = 16 + col_w * @as(f32, @floatFromInt(cols));
+    const h: f32 = 20 + line_h * @as(f32, @floatFromInt(rows + 1));
+    // The canvas's lower left corner, over the expression bar (clear of the
+    // drops that hang from the ribbon).
+    const ca = canvas_rect;
+    const foot: f32 = if (bottom_pane.drawn()) statusHeight() else 0;
+    const at: dvui.Rect = .{ .x = ca.x + 12, .y = @max(ca.y, ca.y + ca.h - foot - h - 12), .w = w, .h = h };
+    var fw: dvui.FloatingWidget = undefined;
+    fw.init(@src(), .{ .stay_above_parent = false, .mouse_events = false }, .{
+        .rect = at,
+        .background = true,
+        .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
+        .color_border = .{ .color = dvui.themeGet().focus },
+        .border = .all(1),
+        .corners = .all(6),
+        .padding = .all(6),
+    });
+    defer fw.deinit();
+    dvui.raiseSubwindow(fw.data().id);
+    {
+        var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer hb.deinit();
+        keyCap(@src(), t, 0, true);
+        dvui.labelNoFmt(@src(), "Esc: cancel", .{}, .{ .font = font, .gravity_x = 1, .gravity_y = 0.5, .expand = .horizontal, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) } });
+    }
+    var grid = dvui.box(@src(), .{ .dir = .horizontal }, .{});
+    defer grid.deinit();
+    for (0..cols) |c| {
+        var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = c, .min_size_content = .{ .w = col_w, .h = 0 } });
+        defer col.deinit();
+        for (offers[c * rows .. @min(offers.len, (c + 1) * rows)], 0..) |of, i| {
+            const id = c * 100 + i;
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = id });
+            defer row.deinit();
+            var kb: [32]u8 = undefined;
+            keyCap(@src(), keymap.chordText(&kb, of.key) orelse "?", id, false);
+            var lb: [96]u8 = undefined;
+            const label = offerLabel(of.binding);
+            const text = if (of.more) std.fmt.bufPrint(&lb, "{s} \u{2026}", .{label}) catch label else label;
+            dvui.labelNoFmt(@src(), text, .{}, .{ .font = font, .id_extra = id, .gravity_y = 0.5 });
+        }
+    }
+}
+
+/// A key's name in a small cap (`typed`: the keys typed so far, lit).
+fn keyCap(src: std.builtin.SourceLocation, text: []const u8, id_extra: usize, typed: bool) void {
+    const focus = dvui.themeGet().focus;
+    dvui.labelNoFmt(src, text, .{}, .{
+        .id_extra = id_extra,
+        .font = ghost_pane.fieldFont().withWeight(.bold),
+        .background = true,
+        .color_fill = .{ .color = if (typed) focus else focus.opacity(0.18) },
+        .color_text = if (typed) .{ .color = dvui.Color.white } else null,
+        .corners = .all(4),
+        .padding = .{ .x = 6, .y = 1, .w = 6, .h = 1 },
+        .margin = .{ .x = 0, .y = 2, .w = 8, .h = 2 },
+        .min_size_content = .{ .w = 12, .h = 0 },
+        .gravity_y = 0.5,
+    });
+}
+
+/// What a binding a choice offers does, as the interface names it: the
+/// label of a button shown for it (last frame), else its tool's or its
+/// action's element's.
+fn offerLabel(b: keymap.R.Binding) []const u8 {
+    for (drawn_buttons_prev.items) |d| {
+        if (d.arg != b.arg) continue;
+        if (buttonActionId(d.id) != b.action) continue;
+        return ui_labels.of(d.id) orelse d.id;
+    }
+    if (b.action == kact("sketch.tool.*")) {
+        const n: u8 = @intCast(b.arg);
+        if (std.enums.fromInt(SkTool, n)) |tl| return skToolName(tl);
+    }
+    const name = keymap.R.actionName(b.action);
+    return ui_labels.of(name) orelse name;
+}
+
 fn digraphHint() void {
     const S = struct {
         var shown: [3]u32 = .{ 0, 0, 0 };
@@ -19233,7 +19339,16 @@ fn keyButtonText(src: std.builtin.SourceLocation, text: []const u8, arg: i32, op
     }
     const tag = o.tag.?;
     recordDrawn(tag, arg);
-    if (dvui.button(src, text, .{}, o)) pushButtonEvent(tag, arg);
+    var cb: [48]u8 = undefined;
+    const ch = choiceLook(&cb, tag, arg);
+    // Offered by a key choice: its keys before its text, ringed.
+    var lb: [128]u8 = undefined;
+    const shown = if (ch.rest) |r| std.fmt.bufPrint(&lb, "{s}  {s}", .{ r, text }) catch text else text;
+    if (ch.rest != null) {
+        o.border = .all(2);
+        o.color_border = .{ .color = dvui.themeGet().focus };
+    }
+    if (dvui.button(src, shown, .{}, o)) pushButtonEvent(tag, arg);
 }
 
 /// Element `id`'s tooltip over `r` (`alt`: its other one, see
@@ -19262,17 +19377,43 @@ fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []const 
     const out = o.data_out;
     o.data_out = &wd;
     // In the ribbon: a larger button, its icon in the upper part, its key
-    // in a fade across the bottom.
+    // in a fade across the bottom. With a key choice open (G …), the keys
+    // it offers lit, the keys left to type in their fade, the rest faint.
     var kb: [48]u8 = undefined;
-    const badge = if (in_ribbon) (ribbon_next_badge orelse badgeText(&kb, tag, arg)) else null;
+    var cb: [48]u8 = undefined;
+    const ch = choiceLook(&cb, tag, arg);
+    const badge = if (ch.rest) |r| r else if (in_ribbon) (ribbon_next_badge orelse badgeText(&kb, tag, arg)) else null;
     ribbon_next_badge = null;
     const drop = if (in_ribbon) ribbon_next_drop else null;
     ribbon_next_drop = null;
+    if (ch.own) o.color_fill = .{ .color = dvui.themeGet().focus.opacity(0.35) };
+    const prev_a = if (ch.faint) dvui.alpha(0.35) else dvui.alpha(1);
     if (in_ribbon) {
         if (ribbonKey(src, name, tvg, o, drop, &wd)) pushButtonEvent(tag, arg);
     } else if (dvui.buttonIcon(src, name, tvg, .{}, .{}, o)) pushButtonEvent(tag, arg);
+    dvui.alphaSet(prev_a);
     if (out) |d| d.* = wd;
-    if (badge) |b| keyFade(wd.borderRectScale().r, b);
+    const r = wd.borderRectScale().r;
+    if (ch.rest != null or ch.own) choiceRing(r);
+    if (badge) |b| if (in_ribbon) keyFade(r, b) else keyBadge(r, b);
+}
+
+/// How a button looks with a key choice open (`keymap.choice`): one it
+/// offers (`rest`: the keys left to type for it), the choice's own key
+/// (the mode shown, G P's Polygon), or neither (faint, in the ribbon).
+const ChoiceLook = struct { rest: ?[]const u8 = null, own: bool = false, faint: bool = false };
+fn choiceLook(buf: *[48]u8, tag: []const u8, arg: i32) ChoiceLook {
+    if (keymap.choice == null) return .{};
+    const a = buttonActionId(tag) orelse return .{ .faint = in_ribbon };
+    if (keymap.choiceRest(buf, a, arg)) |r| return .{ .rest = r };
+    if (keymap.choiceOwn(a, arg)) return .{ .own = true };
+    return .{ .faint = in_ribbon };
+}
+
+/// A ring round a key a choice offers.
+fn choiceRing(r: dvui.Rect.Physical) void {
+    const s = dvui.windowNaturalScale();
+    r.outset(.all(1 * s)).stroke(.all(4 * s), .{ .thickness = 2 * s, .color = .{ .color = dvui.themeGet().focus } });
 }
 
 /// The ribbon's keys: square, side by side at this pitch, logical (64
@@ -34585,7 +34726,7 @@ fn viewPlace(space: usize, view: usize) ?SkPlace {
     return p;
 }
 
-const SkTool = enum { none, point, segment, polyline, bezier, arc_centre, arc_3pt, arc_tangent, ellipse_arc, circle, circle_2pt, circle_3pt, circle_tangent, ellipse_centre, ellipse_axis, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners };
+const SkTool = @import("sketch_tools.zig").SkTool;
 
 /// The geometry buttons, in order, and each one's sub-options (its tools),
 /// the first its default. A button remembers the sub-option last used.
@@ -34756,7 +34897,7 @@ fn skToggleConstruction() void {
         }
     }
     skSetConstruction(!sk_construction);
-    tell(if (sk_construction) "New geometry is construction (G again: profile). " else "New geometry is profile geometry (G again: construction). ");
+    tell(if (sk_construction) "New geometry is construction (G N again: profile). " else "New geometry is profile geometry (G N again: construction). ");
 }
 
 /// Sets construction geometry on or off for new geometry; off, a ray or
@@ -40522,7 +40663,7 @@ fn skVariantStrip() void {
         items[i] = .{
             .tag = uniqueTag(id),
             .icon = icons.gravenAny(skToolIcon(t)) orelse dvui.entypo.dot_single,
-            .tip = std.fmt.allocPrint(ar, "{s}: {s}{s}", .{ tool_name, skToolName(t), if (allowed) "" else " (construction only: G first)" }) catch "",
+            .tip = std.fmt.allocPrint(ar, "{s}: {s}{s}", .{ tool_name, skToolName(t), if (allowed) "" else " (construction only: G N first)" }) catch "",
             .arg = @intFromEnum(t),
             .on = sk_tool == t,
             .allowed = allowed,

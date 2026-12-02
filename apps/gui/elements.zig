@@ -1036,7 +1036,7 @@ pub const all = [_]Element{
     .{ .id = "ink.dashes", .kind = .choice, .label = "Dashes" },
     .{ .id = "ink.dash-pattern", .kind = .field, .label = "Dash pattern, mm" },
     .{ .id = "ink.drawing", .kind = .choice, .label = "Drawing" },
-    .{ .id = "sketch.palette.construction", .kind = .button, .label = "Construction", .tip = "Construction (G): shows what is selected, construction or profile (half lit: both), and changes it; with nothing selected, sets what new geometry is (construction: dashed, never output)" },
+    .{ .id = "sketch.palette.construction", .kind = .button, .label = "Construction", .tip = "Construction (G N): shows what is selected, construction or profile (half lit: both), and changes it; with nothing selected, sets what new geometry is (construction: dashed, never output)" },
     .{ .id = "sketch.palette.select", .kind = .button, .label = "Select", .tip = "Select: pick geometry and constraints; drag points" },
     .{ .id = "sketch.panels", .kind = .value, .label = "Panels" },
     .{ .id = "sketch.parameters.remove-parameter", .kind = .button, .label = "Remove parameter" },
