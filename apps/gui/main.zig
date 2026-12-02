@@ -35481,7 +35481,7 @@ fn skToggleInkTool(t: SkInkTool) void {
     if (sk_ink_tool == .none) return tell(if (t == .stroke) "Stroke tool off. " else "Fill tool off. ");
     sk_tool = .none;
     sk_nclicks = 0;
-    tell(if (t == .stroke) "Stroke tool: Ctrl+click a piece of a line or arc to stroke it in the current stroke style, again to take it off. " else "Fill tool: click inside an area to fill it (again to take it off); Tab for a larger area round the pointer; Ctrl+click adds more to the last fill. ");
+    tell(if (t == .stroke) "Stroke tool: click a piece of a line or arc to stroke it in the current stroke style, again to take it off. " else "Fill tool: click inside an area to fill it (again to take it off); Tab for a larger area round the pointer; Ctrl+click adds more to the last fill. ");
 }
 
 /// The areas a fill or a tessellation may take (the owner, 2026-11-28):
@@ -38524,9 +38524,10 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             };
             const target = skTarget();
             // A second press on a curve soon after the first: its chain.
-            if (!sk_press_shift and sk_ink_tool != .fill) if (target) |t| if (skChainOnSecondPress(it.sketch, t.pick, sk_press_ctrl)) return;
-            // The fill tool: a click fills (no drag of what is under it).
-            if (sk_ink_tool == .fill and !sk_press_shift) {
+            if (!sk_press_shift and sk_ink_tool == .none) if (target) |t| if (skChainOnSecondPress(it.sketch, t.pick, sk_press_ctrl)) return;
+            // The fill and stroke tools: a click fills or strokes (no drag
+            // of what is under it).
+            if (sk_ink_tool != .none and sk_tool == .none and !sk_press_shift) {
                 sk_box = .{ .start = q, .at = q };
             } else if (sk_press_shift) {
                 sk_box = .{ .start = q, .at = q };
@@ -38605,7 +38606,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 if (skDist(b.start, b.at) * state.view.ppm < 4) {
                     if (sk_ink_tool == .fill and sk_tool == .none and !sk_press_shift) {
                         skFillAt(it.sketch, b.start, sk_press_ctrl);
-                    } else if (sk_ink_tool == .stroke and sk_tool == .none and sk_press_ctrl and !sk_press_shift) {
+                    } else if (sk_ink_tool == .stroke and sk_tool == .none and !sk_press_shift) {
                         skStrokeAt(it.sketch);
                     } else if (sk_press_shift) {
                         skPieceSelect(it.sketch, b.start);
