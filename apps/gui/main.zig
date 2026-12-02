@@ -21735,7 +21735,7 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     handler("sketch.palette.construction", struct {
         fn f(_: i32) void {
-            skSetConstruction(!sk_construction);
+            skToggleConstruction();
         }
     }.f),
     handler("sketch.palette.*", struct {
@@ -34302,19 +34302,62 @@ fn skCycleTool() void {
     }
 }
 
-/// Sets construction geometry on or off for new geometry and the
-/// selection; off, a ray or line tool falls back to the segment.
+/// The geometry selected that has a construction tag to show or change
+/// (`skl.composite.tagOf`): curves, and the curves of objects chosen.
+fn skTagged(s: *const skl.Sketch, a: std.mem.Allocator) []skl.GeomId {
+    var out: std.ArrayList(skl.GeomId) = .empty;
+    for (sk_sel.items) |p| {
+        const g: skl.GeomId = switch (p) {
+            .curve => |g| g,
+            .piece => |f| f.geom,
+            .point, .constraint, .crossing, .wire => continue,
+        };
+        if (skl.composite.tagOf(s, g) == null) continue;
+        if (std.mem.indexOfScalar(skl.GeomId, out.items, g) != null) continue;
+        out.append(a, g) catch break;
+    }
+    return out.items;
+}
+
+/// What the construction key shows (the owner, 2026-12-02: as FreeCAD's
+/// toggle): with geometry selected, its tag (`.mixed` when it differs);
+/// with none, the tag new geometry gets. Read from the selection each
+/// time, never kept.
+const SkTagShown = enum { profile, construction, mixed };
+fn skConstructionShown() SkTagShown {
+    const default: SkTagShown = if (sk_construction) .construction else .profile;
+    const it = skItem() orelse return default;
+    const gs = skTagged(it.sketch, dvui.currentWindow().arena());
+    if (gs.len == 0) return default;
+    var any_on = false;
+    var any_off = false;
+    for (gs) |g| {
+        if (it.sketch.geometry.items[g].construction) any_on = true else any_off = true;
+    }
+    return if (any_on and any_off) .mixed else if (any_on) .construction else .profile;
+}
+
+/// The construction key (G): with geometry selected, its tag changed
+/// (mixed: all made construction), the default for new geometry left as
+/// it is; with none, the default for new geometry toggled.
+fn skToggleConstruction() void {
+    if (skItem()) |it| {
+        const gs = skTagged(it.sketch, dvui.currentWindow().arena());
+        if (gs.len > 0) {
+            const on = skConstructionShown() != .construction;
+            if (skEdit(.{ .construction = .{ .gs = gs, .on = on } }) != null)
+                tell(if (on) "Made construction: it guides, never output. " else "Made profile geometry: it is drawn and output. ");
+            return;
+        }
+    }
+    skSetConstruction(!sk_construction);
+    tell(if (sk_construction) "New geometry is construction (G again: profile). " else "New geometry is profile geometry (G again: construction). ");
+}
+
+/// Sets construction geometry on or off for new geometry; off, a ray or
+/// line tool falls back to the segment.
 fn skSetConstruction(on: bool) void {
     sk_construction = on;
-    for (sk_sel.items) |p| switch (p) {
-        .curve => |g| _ = skEdit(.{ .construction = .{ .g = g, .on = on } }),
-        .point => |r| if (r.role == .point) {
-            _ = skEdit(.{ .construction = .{ .g = r.geom, .on = on } });
-        },
-        .constraint => {},
-        .piece => {},
-        .crossing, .wire => {},
-    };
     if (!on and (sk_tool == .ray or sk_tool == .line)) skChooseTool(.segment);
     if (!on) sk_geo_last[@intFromEnum(SkGeo.line)] = .segment;
 }
@@ -39582,7 +39625,12 @@ fn sketchPalette() void {
         var geo = keyRow(@src(), .{ .gravity_y = 0.5 });
         defer geo.deinit();
         _ = skPaletteKey(@src(), "sketch.palette.select", dvui.entypo.mouse_pointer, 0, 0, sk_tool == .none);
-        _ = skPaletteKey(@src(), "sketch.palette.construction", icons.graven(.construction_line) orelse dvui.entypo.flow_line, 0, 1, sk_construction);
+        {
+            // Its state: the selection's tag, else new geometry's.
+            const shown = skConstructionShown();
+            const kr = skPaletteKey(@src(), "sketch.palette.construction", icons.graven(.construction_line) orelse dvui.entypo.flow_line, 0, 1, shown == .construction);
+            if (shown == .mixed) skMixedMark(kr);
+        }
         const names = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect" };
         inline for (names, 0..) |name, gi| {
             const on = if (skGeoOf(sk_tool)) |x| @intFromEnum(x) == gi else false;
@@ -39717,6 +39765,16 @@ const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.li
 /// A key of the sketch ribbon's Geometry group, tinted while on.
 fn skPaletteKey(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, arg: i32, id_extra: usize, on: bool) dvui.Rect.Physical {
     return skPaletteKeyV(src, id, tvg, arg, id_extra, on, null);
+}
+
+/// A key's mixed state (a tri-state's dash): half its fill, a bar across
+/// its foot.
+fn skMixedMark(r: dvui.Rect.Physical) void {
+    const focus = dvui.themeGet().focus;
+    r.fill(.all(3 * dvui.windowNaturalScale()), .{ .color = .{ .color = focus.opacity(0.15) } });
+    const k = dvui.windowNaturalScale();
+    const y = r.y + r.h - 4 * k;
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = r.x + r.w * 0.3, .y = y }, .{ .x = r.x + r.w * 0.7, .y = y } } }, .{ .thickness = 2 * k, .color = .{ .color = focus } });
 }
 
 /// The same, a tool with variants naming the one it places next.

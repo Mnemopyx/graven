@@ -455,6 +455,88 @@ pub fn objectOf(s: *const Sketch, g: GeomId) ?GroupId {
     return if (at == group.none) null else at;
 }
 
+// The construction tag (the owner, 2026-12-02: as FreeCAD's toggle):
+// every curve is construction or profile, and so is every object that can
+// be either (a polygon, a library object, external geometry), its tag
+// that of its profile members; its own construction (a polygon's circles,
+// a centre point) stays construction. Arrays and macros are guides, their
+// tag fixed. One path for every kind: `tagOf` reads, `setTags` sets.
+
+/// Whether object `o`'s tag can be changed (its kind can be drawn as
+/// construction or as profile).
+pub fn tagged(s: *const Sketch, o: GroupId) bool {
+    const g = s.groups.get(o) catch return false;
+    return switch (g.kind) {
+        .regular_polygon, .library, .external, .plain => true,
+        else => false,
+    };
+}
+
+/// Whether member `m` of object `o` is the object's own construction,
+/// construction whatever the object's tag.
+fn ownConstruction(s: *const Sketch, o: GroupId, m: GeomId) bool {
+    const geo = s.geometry.items[m];
+    if (geo.kind == .point or geo.kind == .affine) return true;
+    const g = s.groups.get(o) catch return true;
+    if (g.kind == .regular_polygon) {
+        const items = g.geometry.items;
+        // The circle through the corners first, the inscribed circle last.
+        return items.len > 0 and (m == items[0] or m == items[items.len - 1]);
+    }
+    return false;
+}
+
+/// Geometry `g`'s construction tag as a toggle shows it: null where it
+/// has none to change (a point, the sketch's reference, a removed one, a
+/// guide's part, an object's own construction). Infinite lines and rays
+/// are construction.
+pub fn tagOf(s: *const Sketch, g: GeomId) ?bool {
+    if (g >= s.geometry.items.len) return null;
+    const geo = s.geometry.items[g];
+    if (geo.removed or geo.reference) return null;
+    if (geo.kind == .point or geo.kind == .affine) return null;
+    if (objectOf(s, g)) |o| {
+        if (!tagged(s, o) or ownConstruction(s, o, g)) return null;
+    }
+    return geo.construction;
+}
+
+/// Sets the construction tag of every geometry in `gs` to `on`; one in an
+/// object sets the object's (its property and every profile member).
+/// Ones with no tag (`tagOf`) are passed over, and so are lines and rays
+/// when `on` is false; none changed at all, and one was a line or ray:
+/// `error.NotConstruction`.
+pub fn setTags(s: *Sketch, a: Allocator, gs: []const GeomId, on: bool) Error!void {
+    var changed = false;
+    var refused = false;
+    for (gs) |g| {
+        if (tagOf(s, g) == null) continue;
+        if (objectOf(s, g)) |o| {
+            try s.groups.setProp(a, o, "construction", if (on) 1 else 0);
+            var members: std.ArrayList(GeomId) = .empty;
+            defer members.deinit(a);
+            try s.groups.internalGeometry(a, o, &members);
+            for (members.items) |m| {
+                if (m >= s.geometry.items.len or tagOf(s, m) == null) continue;
+                const k = s.geometry.items[m].kind;
+                if (!on and (k == .line or k == .ray)) continue;
+                s.geometry.items[m].construction = on;
+                changed = true;
+            }
+            continue;
+        }
+        s.setConstruction(g, on) catch |err| switch (err) {
+            error.NotConstruction => {
+                refused = true;
+                continue;
+            },
+            else => return err,
+        };
+        changed = true;
+    }
+    if (!changed and refused) return error.NotConstruction;
+}
+
 // Sealing (the owner, 2026-11-26): an object's members and its own
 // constraints are not edited one by one; only its properties, the
 // transforms it leaves free, and constraints from its parts to what is
