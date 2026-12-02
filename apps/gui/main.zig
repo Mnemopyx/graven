@@ -39641,7 +39641,8 @@ fn sketchPalette() void {
         defer popGroup(saved_group);
         var geo = keyRow(@src(), .{ .gravity_y = 0.5 });
         defer geo.deinit();
-        _ = skPaletteKey(@src(), "sketch.palette.select", dvui.entypo.mouse_pointer, 0, 0, sk_tool == .none);
+        // No Select key: selecting is what the sketch does when no tool is
+        // on (Travis, 2026-12-01); Esc (or S) leaves a tool.
         {
             // Its state: the selection's tag, else new geometry's.
             const shown = skConstructionShown();
