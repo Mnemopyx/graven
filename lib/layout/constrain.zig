@@ -245,7 +245,8 @@ fn shapeOf(m: *const Model, loc: Loc, vertical: bool) Shape {
     // `holder` in the panels).
     const p: *model.Panel = if (loc.kind == .panel or loc.kind == .art) &m.panels.items[loc.holder] else undefined;
     return switch (loc.kind) {
-        .panel => pick(p.box(), p.holds, vertical, true),
+        // A shape is resized only where its parameters size it.
+        .panel => pick(p.box(), p.holds, vertical, p.construction == null or model.Model.shapeSized(p.*)),
         .region => blk: {
             const r = m.regionsIn(loc.parent)[loc.index];
             break :blk pick(r.softArea(), r.holds, vertical, true);
@@ -302,7 +303,27 @@ fn place(m: *Model, loc: Loc, vertical: bool, o: f64, s: f64) void {
     // `holder` in the panels).
     const p: *model.Panel = if (loc.kind == .panel or loc.kind == .art) &m.panels.items[loc.holder] else undefined;
     switch (loc.kind) {
-        .panel => if (vertical) {
+        // A shape (its outline its own construction's): moved with it,
+        // and sized by its parameters; what is solved to within a
+        // nanometre of where it is stays put.
+        .panel => if (p.construction != null) {
+            const pi = loc.holder;
+            const at = if (vertical) p.origin.y else p.origin.x;
+            const size = if (vertical) p.h else p.w;
+            if (@abs(s - size) > 1e-9) m.setShapeParam(pi, if (vertical) "h" else "w", s) catch {};
+            const q = &m.panels.items[pi];
+            const now = if (vertical) q.origin.y else q.origin.x;
+            const d = lo - now;
+            if (@abs(lo - at) > 1e-9 and @abs(d) > 0) {
+                if (vertical) {
+                    q.origin.y = lo;
+                    q.sketch_at.y += d;
+                } else {
+                    q.origin.x = lo;
+                    q.sketch_at.x += d;
+                }
+            }
+        } else if (vertical) {
             p.origin.y = lo;
             p.h = s;
         } else {

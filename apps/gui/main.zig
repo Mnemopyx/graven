@@ -800,9 +800,11 @@ var insert_figure: layout.model.ObjectId = .none;
 /// Join: the track a click on another track threads on into.
 var join_from: ?struct { parent: Parent, region: usize } = null;
 
-/// What Add shape draws: a closed path, dragged out as a box (a polygon
-/// is clicked corner by corner).
-const ShapeKind = enum { rect, rounded, circle, ellipse, slot, polygon };
+/// What Add shape draws (the owner, 2026-12-02): an enclosed library
+/// object or a regular polygon, dragged out as a box: a shaped container.
+const ShapeKind = enum { rect, rounded, circle, ellipse, polygon };
+/// A polygon's sides.
+var shape_sides: u32 = 6;
 var shape_kind: ShapeKind = .rounded;
 /// A polygon's corners so far, on panel `polygon_panel`, worksheet mm.
 var polygon_pts: std.ArrayList(geom.Point) = .empty;
@@ -925,7 +927,8 @@ const Context = union(enum) {
         return switch (c) {
             .file => "File",
             .worksheet => "Worksheet",
-            .panel => "Panel",
+            // A shape not promoted is a container only.
+            .panel => |pi| if (pi < state.model.panels.items.len and !state.model.panels.items[pi].promoted) "Shape" else "Panel",
             // A track laid out in advance is a track, not a region.
             .space => |si| if (state.model.isCanvas(si)) "Canvas" else "Frame",
             .region => |r| if (state.model.hasParent(r.parent) and r.region < state.model.regionsIn(r.parent).len and state.model.regionsIn(r.parent)[r.region].kind == .track) "Content layout: single track" else "Content layout",
@@ -4010,7 +4013,7 @@ fn frame() !dvui.App.Result {
                 sample_circles = true;
             } else if (std.mem.eql(u8, which, "arcs")) {
                 sample_arcs = true;
-            } else if (std.mem.eql(u8, which, "columns")) loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {};
+            } else if (std.mem.eql(u8, which, "columns")) loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) loadShapesSample() catch {};
         }
         // GRAVEN_FIGURE=file.svg: that drawing imported as a figure, made
         // the context.
@@ -10574,24 +10577,34 @@ fn canvasProperties() !void {
     placeViewButtons(0);
 }
 
-/// Makes line art from a finished drag: the chosen shape filling the box
-/// (a circle in its shorter side), on its panel, made the context.
-fn addArtFromDrag(b: geom.Box) void {
+/// Makes a shape from a finished drag (the owner, 2026-12-02): the kind
+/// chosen filling the box (a circle and a polygon in its shorter side), a
+/// container straight on the canvas or frame shown, or on the panel
+/// chosen; it is made the context.
+fn addShapeFromDrag(b: geom.Box) void {
     defer state.tool = .select;
-    const pi = switch (state.context) {
-        .panel => |pi| pi,
-        else => return,
-    };
     if (!(b.width() >= 1 and b.height() >= 1)) return;
-    const prim: layout.art.Primitive = switch (shape_kind) {
-        .rect => .{ .rect = .{ .w = b.width(), .h = b.height() } },
-        .rounded => .{ .rounded = .{ .w = b.width(), .h = b.height(), .r = @min(3.0, @min(b.width(), b.height()) / 4) } },
-        .circle => .{ .circle = @min(b.width(), b.height()) },
-        .ellipse => .{ .ellipse = .{ .w = b.width(), .h = b.height() } },
-        .slot => .{ .slot = .{ .w = b.width(), .h = b.height() } },
-        .polygon => return,
+    const on: layout.model.ObjectId = switch (state.context) {
+        .panel => |pi| state.model.panels.items[pi].id,
+        else => .none,
     };
-    addPrimitive(pi, prim, .{ .x = b.x0, .y = b.y0 });
+    const space = switch (state.context) {
+        .panel => |pi| state.model.spaceOf(pi),
+        else => shown_space,
+    };
+    const kind: layout.model.Model.ShapeKind = switch (shape_kind) {
+        .rect => .rect,
+        .rounded => .round_rect,
+        .circle => .circle,
+        .ellipse => .ellipse,
+        .polygon => .polygon,
+    };
+    const pi = act(.addShape, .{ space, on, kind, b, shape_sides }) catch {
+        tell("The shape was not made. ");
+        return;
+    };
+    if (state.model.spaces.items.len > 0) hist.join(&state.model, .setPanelLayer, .{ pi, newObjectLayer() }) catch {};
+    state.context = .{ .panel = pi };
 }
 
 /// Adds primitive `prim` as line art on panel `pi`, its box's corner at
@@ -11620,8 +11633,10 @@ fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.model
         };
         // While dragged, compliance is shown live for the preview position.
         const off = if (state.moving != null and state.moving.?.panel == pi) !state.model.compliantAt(pi, panelOrigin(pi)) else panelIssue(pi) != null;
-        // A panel past the sheet's edge is outlined in the warning colour.
-        const edge = if (is_context) colors.select else if (off) colors.overflow else colors.panel_edge;
+        // A panel past the sheet's edge is outlined in the warning colour;
+        // a shape not promoted (a container only), as construction is.
+        const promoted = state.model.panels.items[pi].promoted;
+        const edge = if (is_context) colors.select else if (off) colors.overflow else if (!promoted) colors.guide.opacity(0.8) else colors.panel_edge;
         const thickness = if (is_context or off) 2 * px else px;
         // A panel made from a closed path is drawn as that path; its
         // margins (still a band inside its box) are not shown.
@@ -11632,6 +11647,8 @@ fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.model
         const body: ?geom.Outline = if (pl) |q| q.body else null;
         if (shaped) {
             strokeOutline(area, body orelse pl.?.edge.?, panelOrigin(pi), thickness, edge);
+            // Its ink area: its outline moved in by its margins.
+            if (inkRegionCached(pi)) |ink| strokeOutline(area, ink, panelOrigin(pi), px, colors.guide.opacity(0.45));
         } else {
             drawPanelMargins(area, pi);
             // The selected panel's outline marches; others are content edges.
@@ -13404,7 +13421,8 @@ fn planEditor(id: ObjectId) void {
         names.append(ar, "choose a panel") catch return;
         pids.append(ar, .none) catch return;
         for (m.panels.items) |pn| {
-            if (pn.id == .none or p.part(pn.id) != null) continue;
+            // Only panels are parts: a shape not promoted is never made.
+            if (pn.id == .none or !pn.promoted or p.part(pn.id) != null) continue;
             names.append(ar, pn.name) catch return;
             pids.append(ar, pn.id) catch return;
         }
@@ -16003,8 +16021,7 @@ fn loadInterfaceSample() void {
         .{ "menu.text", "Text" },             .{ "menu.view", "Ansicht" },
         .{ "menu.file.new", "Neues Teil" }, .{ "menu.file.open", "Öffnen…" },
         .{ "menu.file.save", "Speichern" },   .{ "menu.file.save-as", "Speichern unter…" },
-        .{ "menu.file.quit", "Beenden" },     .{ "tool.add-panel", "Platte hinzufügen" },
-        .{ "tool.add-panel:tip", "Platte hinzufügen: ihren Umriss auf dem Blatt aufziehen" },
+        .{ "menu.file.quit", "Beenden" },
         .{ "tool.constrain", "Bemaßen" },     .{ "tool.new-sketch", "Neue Skizze" },
         .{ "sheets.make-interface-sheet", "Oberflächenblatt anlegen" },
         .{ "sheet.cell.add-a-row", "Zeile hinzufügen" }, .{ "sheet.cell.remove-this-row", "Diese Zeile entfernen" },
@@ -16810,13 +16827,12 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 } else if (state.tool == .add_art and me.button.pointer()) {
                     // Line art is drawn from a point on its panel; a polygon
                     // takes a click per corner.
+                    // A shape: on the panel chosen, or straight on the
+                    // canvas or frame shown.
                     const at = state.view.toMm(area, me.p);
-                    if (state.context == .panel and panelHolds(state.context.panel, at)) {
+                    if ((state.context == .panel and panelHolds(state.context.panel, at)) or state.context == .space) {
                         const p = snap(at);
-                        if (shape_kind == .polygon) {
-                            polygonClick(state.context.panel, p);
-                            state.press_consumed = true;
-                        } else state.drag = .{ .start = p, .at = p };
+                        state.drag = .{ .start = p, .at = p };
                     }
                 } else if (state.tool == .add_array and me.button.pointer()) {
                     // An array is a container: on the workspace, or on the
@@ -17010,7 +17026,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     switch (state.tool) {
                         .add_tracks => addTracksFromDrag(d.start, d.at),
                         .add_array => if (array_tool.polar) addPolarFromDrag(d.start, d.at) else addArrayFromDrag(dragBox(d.start, d.at)),
-                        .add_art => addArtFromDrag(dragBox(d.start, d.at)),
+                        .add_art => addShapeFromDrag(dragBox(d.start, d.at)),
                         .select_area => selectArea(dragBox(d.start, d.at)),
                         .insert_figure => insertFigureFromDrag(d.start, d.at),
                         else => addPanelFromDrag(dragBox(d.start, d.at)),
@@ -18393,9 +18409,9 @@ fn toolBar() void {
         elementTip(@src(), swd.borderRectScale().r, "tool.new-sketch", false, 0);
     }
 
-    // Line art only inside a panel: on the canvas's own panel (or a
-    // frame's) it would be drawn directly on the canvas.
-    if (inDrawingContainer()) {
+    // Shapes (containers): straight on the canvas or a frame, or on a
+    // panel (the owner, 2026-12-02).
+    if (showTool(inDrawingContainer() or on_canvas)) {
         const art_on = state.tool == .add_art;
         var awd: dvui.WidgetData = undefined;
         ribbon_next_drop = .shape;
@@ -18496,18 +18512,6 @@ fn toolBar() void {
             .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         elementTip(@src(), twd.borderRectScale().r, "tool.transform", false, 0);
-    }
-    if (showTool(state.context == .worksheet or on_canvas)) {
-        const prev_a = faintUnless(state.context == .worksheet or on_canvas);
-        defer dvui.alphaSet(prev_a);
-        // A mode tool: shown pressed while active; pressing again cancels.
-        const on = state.tool == .add_panel;
-        var awd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "add-panel", icons.graven(.add_panel) orelse dvui.entypo.squared_plus, 0, .{
-            .data_out = &awd,
-            .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        elementTip(@src(), awd.borderRectScale().r, "tool.add-panel", false, 0);
     }
     // Insert figure: the figure chosen in the Browser, dragged out on the
     // canvas or frame shown.
@@ -19856,7 +19860,7 @@ fn dropItem(comptime list: []const u8, name: []const u8, arg: i32, on: bool, id_
     bw.deinit();
 }
 
-const shape_names = [_][]const u8{ "Rectangle", "Rounded rectangle", "Circle", "Ellipse", "Slot", "Polygon" };
+const shape_names = [_][]const u8{ "Rectangle", "Rounded rectangle", "Circle", "Ellipse", "Polygon" };
 
 fn shapeMenu() void {
     var items: [shape_names.len]StripItem = undefined;
@@ -19871,8 +19875,7 @@ fn shapeIcon(i: usize) []const u8 {
         1 => icons.graven(.roundrect_corners),
         2 => icons.graven(.tool_circle_centre),
         3 => icons.graven(.tool_ellipse_centre),
-        4 => icons.graven(.tool_slot),
-        5 => icons.graven(.tool_polygon),
+        4 => icons.graven(.tool_polygon),
         else => null,
     };
     return g orelse icons.graven(.add_shape) orelse dvui.entypo.circle;
@@ -20665,8 +20668,8 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     handler("tool.add-shape", struct {
         fn f(_: i32) void {
-            if (!inDrawingContainer() and state.tool != .add_art) {
-                tell("Shapes are drawn inside a panel: choose one first (nothing is drawn directly on the canvas). ");
+            if (!inDrawingContainer() and state.context != .space and state.tool != .add_art) {
+                tell("Shapes are drawn on the canvas, a frame or a panel: choose one first. ");
                 return;
             }
             state.drag = null;
@@ -21387,8 +21390,8 @@ const button_handlers = [_]ButtonHandler{
         fn f(arg: i32) void {
             if (arg < 0 or arg >= shape_names.len) return;
             drop_open = null;
-            if (!inDrawingContainer()) {
-                tell("Shapes are drawn inside a panel: choose one first (nothing is drawn directly on the canvas). ");
+            if (!inDrawingContainer() and state.context != .space) {
+                tell("Shapes are drawn on the canvas, a frame or a panel: choose one first. ");
                 return;
             }
             shape_kind = @enumFromInt(arg);
@@ -21594,7 +21597,7 @@ const button_handlers = [_]ButtonHandler{
             // 3D references, of no material yet.
             const ar = dvui.currentWindow().arena();
             var parts: std.ArrayList(manufacture.Part) = .empty;
-            for (m.panels.items, 0..) |pn, pi| if ((pn.fab.layers.len > 0 or panelCarriesSolids(pi)) and pn.id != .none) {
+            for (m.panels.items, 0..) |pn, pi| if ((pn.fab.layers.len > 0 or panelCarriesSolids(pi)) and pn.id != .none and pn.promoted) {
                 parts.append(ar, .{ .panel = pn.id }) catch return;
             };
             var pb: [32]u8 = undefined;
@@ -22433,10 +22436,41 @@ const button_handlers = [_]ButtonHandler{
             state.context = .{ .space = c.space };
         }
     }.f),
-    handler("tool.add-panel", struct {
+    // Promote to panel (the owner, 2026-12-02): a shape, or an enclosed
+    // sketch's view, becomes a panel, a part its process makes.
+    handler("tool.promote-to-panel", struct {
         fn f(_: i32) void {
-            state.tool = if (state.tool == .add_panel) .select else .add_panel;
-            state.drag = null;
+            switch (state.context) {
+                .panel => |pi| {
+                    if (state.model.panels.items[pi].promoted) {
+                        tell("It is a panel already. ");
+                        return;
+                    }
+                    act(.setPanelPromoted, .{ pi, true }) catch return;
+                    tell("Promoted to a panel: a part its process makes; its parameters still drive its outline. ");
+                },
+                .sketch => |v| {
+                    if (act(.makeSketchPanel, .{ v.space, v.index })) |pi| {
+                        state.context = .{ .panel = pi };
+                        tell("Promoted to a panel, made from the sketch's outlines: it follows the sketch. ");
+                    } else |err| state.status = switch (err) {
+                        error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
+                        else => "The panel was not made. ",
+                    };
+                },
+                else => tell("Choose a shape, or a view of an enclosed sketch, to promote. "),
+            }
+        }
+    }.f),
+    handler("panel.demote", struct {
+        fn f(_: i32) void {
+            const pi = switch (state.context) {
+                .panel => |pi| pi,
+                else => return,
+            };
+            if (state.model.panels.items[pi].construction == null) return;
+            act(.setPanelPromoted, .{ pi, false }) catch return;
+            tell("A shape again: a container only, which no plan makes. ");
         }
     }.f),
 };
@@ -22969,6 +23003,86 @@ fn panelMargins(pi: usize) !void {
     if (changed) act(.setPanelMargins, .{pi, m}) catch {};
 }
 
+/// A parameter's label, its element named (`panel.shape.<name>`); null
+/// for one not shown.
+fn shapeParamLabel(name: []const u8) ?[]const u8 {
+    inline for (.{ "w", "h", "r", "a", "b", "angle" }) |n| if (std.mem.eql(u8, name, n)) return asElement("panel.shape." ++ n);
+    return null;
+}
+
+/// Shaped panels' ink areas, made once a revision of the model (offsetting
+/// an outline is not free): by panel index.
+var ink_cache: std.AutoHashMapUnmanaged(usize, geom.Outline) = .empty;
+var ink_cache_rev: u64 = std.math.maxInt(u64);
+var ink_cache_gen: @TypeOf(doc_generation) = 0;
+var ink_cache_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+
+fn inkRegionCached(pi: usize) ?geom.Outline {
+    if (ink_cache_rev != state.model.revision or ink_cache_gen != doc_generation) {
+        ink_cache.clearRetainingCapacity();
+        _ = ink_cache_arena.reset(.retain_capacity);
+        ink_cache_rev = state.model.revision;
+        ink_cache_gen = doc_generation;
+    }
+    if (ink_cache.get(pi)) |o| return o;
+    const o = state.model.inkRegion(ink_cache_arena.allocator(), pi, 0.05) catch return null;
+    ink_cache.put(state.gpa, pi, o) catch {};
+    return o;
+}
+
+/// How many panels there are: shapes promoted (a shape not promoted is a
+/// container only).
+fn promotedPanels() usize {
+    var n: usize = 0;
+    for (state.model.panels.items) |p| {
+        if (p.promoted) n += 1;
+    }
+    return n;
+}
+
+const wrap_names = [_][]const u8{ "Not at all", "Round its bounds", "Round its outline" };
+
+/// A shape's own outline (the owner, 2026-12-02): what it is, its
+/// parameters (each change one step, its outline following), whether a
+/// process makes it (Promote to panel), and how the text and tiles round
+/// it flow round it.
+fn shapedContainerProperties(pi: usize) void {
+    const saved_group = pushGroup("panel.shape");
+    defer popGroup(saved_group);
+    const panel = state.model.panels.items[pi];
+    const sk = if (panel.construction) |*c| c else return;
+    const obj = panel.object orelse return;
+    const g = sk.groups.get(obj) catch return;
+    const lib = skl.library;
+    const kind: []const u8 = if (g.kind == .regular_polygon) "Regular polygon" else if (std.mem.eql(u8, g.type_name, lib.rect_type)) "Rectangle" else if (std.mem.eql(u8, g.type_name, lib.round_rect)) "Round-rect" else if (std.mem.eql(u8, g.type_name, lib.circle_type)) "Circle" else if (std.mem.eql(u8, g.type_name, lib.ellipse_type)) "Ellipse" else g.type_name;
+    propText(asElement("panel.shape.kind"), "{s}", .{kind}, 40);
+    if (g.kind == .library) {
+        for (g.params.items, 0..) |pr, k| {
+            const v = lib.value(sk, obj, pr.id) catch continue;
+            const angle = pr.dimension == .angle;
+            const shown = if (angle) std.math.radiansToDegrees(v) else v;
+            const label = shapeParamLabel(pr.name) orelse continue;
+            if (numberProp(label, @round(shown * 1e6) / 1e6, if (angle) -360 else 0.01, 100000, 41 + k)) |nv| {
+                if (@abs(nv - shown) > 1e-9) actM(mergeKey(.{ "shape param", pi, k }), .setShapeParam, .{ pi, pr.name, nv }) catch tell("Its shape cannot take that value. ");
+            }
+        }
+    } else if (g.prop("sides")) |n| {
+        if (numberProp(asElement("panel.shape.sides"), n, 3, 64, 49)) |nv| {
+            if (@round(nv) != n) act(.setShapeParam, .{ pi, "sides", @round(nv) }) catch tell("A polygon has 3 to 64 sides. ");
+        }
+    }
+    propText(asElement("panel.shape.made-as"), "{s}", .{if (panel.promoted) "a panel: a part its process makes" else "a container only (not made)"}, 50);
+    if (panel.promoted)
+        actionButton(@src(), "panel.demote", null, 0, .{ .expand = .horizontal, .id_extra = 51 })
+    else
+        actionButton(@src(), "tool.promote-to-panel", null, 0, .{ .expand = .horizontal, .id_extra = 51 });
+    next_element = "panel.shape.wrap";
+    if (choiceRow(comptime elements.get("panel.shape.wrap").label, &wrap_names, @intFromEnum(panel.wrap), 52)) |w| act(.setPanelWrap, .{ pi, @as(layout.model.Wrap, @enumFromInt(w)), panel.clearance }) catch {};
+    if (panel.wrap != .none) if (numberProp(asElement("panel.shape.clearance"), panel.clearance, 0, 1000, 53)) |v| {
+        if (v != panel.clearance) actM(mergeKey(.{ "shape clearance", pi }), .setPanelWrap, .{ pi, panel.wrap, v }) catch {};
+    };
+}
+
 /// The font property: a list of installed fonts, with arrows to step
 /// through them. All labels share one face for now; per-style fonts come
 /// with the style editor.
@@ -23047,10 +23161,11 @@ fn properties() !void {
             if (numberProp("Origin up, mm", panel.origin.y, -100000, 100000, 11)) |v| actM(mergeKey(.{ "panel at", pi }), .movePanel, .{ pi, geom.Point{ .x = panel.origin.x, .y = v } }) catch {
                 tell("The panel cannot go there. ");
             };
-            if (panel.edge == null and panel.sketch == .none) {
+            // A shape's size is its parameters' (below).
+            if (panel.edge == null and panel.sketch == .none and panel.construction == null) {
                 if (numberProp("Width, mm", panel.w, 0.01, 100000, 3)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, v, panel.h }) catch {};
                 if (numberProp("Height, mm", panel.h, 0.01, 100000, 12)) |v| actM(mergeKey(.{ "panel size", pi }), .setPanelSize, .{ pi, panel.w, v }) catch {};
-            } else propText("Size", "{d:.2} × {d:.2} mm", .{ panel.w, panel.h }, 3);
+            } else if (panel.construction == null) propText("Size", "{d:.2} × {d:.2} mm", .{ panel.w, panel.h }, 3);
             propText("Content layouts", "{d}", .{panel.regions.items.len}, 4);
             if (panel.regions.items.len > 0) {
                 // Its keys named in order: its tracks in turn, each flow's
@@ -23063,7 +23178,7 @@ fn properties() !void {
                 var lb: [64]u8 = undefined;
                 actionButton(@src(), "panel.name-tiles", std.fmt.bufPrint(&lb, "Name tiles in order: {s}1, {s}2 …", .{ prefix, prefix }) catch "Name tiles in order", 0, .{ .expand = .horizontal, .id_extra = 31 });
             }
-            if (panel.sketch != .none) sketchPanelProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
+            if (panel.sketch != .none) sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
             if (state.model.spaces.items.len > 0) if (layerChoice(state.model.spaceOf(pi), panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{pi, l});
             var cutouts: usize = 0;
             for (panel.art.items) |pa| {
@@ -26117,7 +26232,7 @@ fn statusContent() void {
     var lack_buf: [48]u8 = undefined;
     const lack = if (lacking > 0) std.fmt.bufPrint(&lack_buf, " · {d} lacking bold/italic", .{lacking}) catch "" else "";
     const counts = std.fmt.bufPrint(&counts_buf, "{d} panels ({d} out of compliance) · {d} tiles · {d} text pieces · {d} missing glyphs{s} · {d} overflows · {d} in margins{s}{s}", .{
-        state.model.panels.items.len, state.panel_issues.len, tiles, labels, missing, lack, overflow, state.intrusions.len, layer_flags,
+        promotedPanels(), state.panel_issues.len, tiles, labels, missing, lack, overflow, state.intrusions.len, layer_flags,
         if (catching_up) " · reflowing flows…" else "",
     }) catch "";
     dvui.labelNoFmt(@src(), counts, .{}, field);
@@ -34696,6 +34811,39 @@ fn loadColumnsSampleWith(constrained: bool) !void {
         if (across != 0) _ = act(.setConstraintPlace, .{ id, layout.model.ConstraintPlace{ .offset = across } }) catch {};
     }
     state.view.fit = .{ .x0 = 25, .y0 = 15, .x1 = 245, .y1 = 185 };
+}
+
+/// GRAVEN_SAMPLE=shapes (the owner, 2026-12-02: shaped containers): a
+/// circle on the canvas whose text fits inside it; an ellipse the canvas's
+/// own text flows round; a round-rect promoted to a panel, a hexagon drawn
+/// on it that the panel's text flows round.
+fn loadShapesSample() !void {
+    const m = &state.model;
+    const space = shown_space;
+    const style = try labelStyle();
+    const words = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump. Sphinx of black quartz, judge my vow. ";
+    var buf: [words.len * 4]u8 = undefined;
+    for (0..4) |k| @memcpy(buf[k * words.len ..][0..words.len], words);
+    // A circle, its text inside it.
+    const circle = try m.addShape(space, .none, .circle, .{ .x0 = 0, .y0 = 0, .x1 = 80, .y1 = 80 }, 0);
+    _ = try m.addTracks(.{ .panel = circle }, .{ .name = "Inside", .origin = .{ .x = 0, .y = 80 }, .style = style, .count = 16, .length = 80.0 / 5.0, .pitch = 5 });
+    try m.insertRun(.{ .panel = circle }, 0, 0, .{ .style = style, .content = buf[0 .. words.len * 2] });
+    // An ellipse the canvas's text flows round.
+    _ = try m.addShape(space, .none, .ellipse, .{ .x0 = 135, .y0 = 25, .x1 = 175, .y1 = 55 }, 0);
+    const r = try m.addTracks(.{ .space = space }, .{ .name = "Around", .origin = .{ .x = 100, .y = 80 }, .style = style, .count = 16, .length = 110.0 / 5.0, .pitch = 5 });
+    try m.insertRun(.{ .space = space }, r, 0, .{ .style = style, .content = &buf });
+    // A round-rect promoted to a panel, a hexagon on it.
+    const rr = try m.addShape(space, .none, .round_rect, .{ .x0 = 0, .y0 = -90, .x1 = 210, .y1 = -15 }, 0);
+    try m.setShapeParam(rr, "r", 12);
+    try m.setPanelPromoted(rr, true);
+    try m.setPanelMargins(rr, .all(5));
+    const pid = m.panels.items[rr].id;
+    _ = try m.addShape(space, pid, .polygon, .{ .x0 = 80, .y0 = -75, .x1 = 130, .y1 = -30 }, 6);
+    const po = m.panels.items[rr].origin;
+    _ = try m.addTracks(.{ .panel = rr }, .{ .name = "Text", .origin = .{ .x = 0, .y = -15 - po.y }, .style = style, .count = 16, .length = 210.0 / 5.0, .pitch = 5 });
+    try m.insertRun(.{ .panel = rr }, 0, 0, .{ .style = style, .content = buf[0 .. words.len * 2] });
+    try hist.snapshot(m);
+    state.view.fit = .{ .x0 = -10, .y0 = -100, .x1 = 220, .y1 = 90 };
 }
 
 /// GRAVEN_SAMPLE=flow-turned: the free columns joined into one flow, text

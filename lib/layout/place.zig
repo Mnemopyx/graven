@@ -923,6 +923,30 @@ pub const KeepOut = struct {
     /// Empty to wrap by the bounds.
     polys: []const []const Point,
     clearance: f64,
+    /// Kept inside rather than out (a shaped container's ink area, which
+    /// its own tracks fit: the owner, 2026-12-02): closes what lies
+    /// outside its polygons.
+    inside: bool = false,
+
+    /// Outline `o` (shifted by `d`) as a keep-out, its curves flattened.
+    pub fn ofOutline(a: Allocator, o: geom.Outline, d: Point, clearance: f64, inside: bool) Allocator.Error!KeepOut {
+        var polys: std.ArrayList([]const Point) = .empty;
+        var wb: Box = .empty;
+        for (o.contours) |c| {
+            var pts: std.ArrayList(Point) = .empty;
+            for (c.segments) |sg| {
+                if (pts.items.len == 0) try pts.append(a, sg.start());
+                const n: usize = if (sg == .line) 1 else 16;
+                for (1..n + 1) |i| try pts.append(a, pointOn(sg, @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
+            }
+            for (pts.items) |*q| {
+                q.* = .{ .x = q.x + d.x, .y = q.y + d.y };
+                wb = wb.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
+            }
+            try polys.append(a, pts.items);
+        }
+        return .{ .box = wb, .polys = polys.items, .clearance = clearance, .inside = inside };
+    }
 
     pub fn of(a: Allocator, pa: model.PanelArt) Allocator.Error!KeepOut {
         const b = pa.box();
@@ -968,6 +992,7 @@ pub const KeepOut = struct {
     /// the band. Ink is measured on lines across the band, as contact
     /// profiles measure glyphs, so a gap in the art leaves an open span.
     pub fn closes(k: KeepOut, a: Allocator, rows: bool, band: Box, out: *std.ArrayList([2]f64)) Allocator.Error!void {
+        if (k.inside) return k.closesOutside(a, rows, band, out);
         const c = k.clearance;
         const grown: Box = .{ .x0 = k.box.x0 - c, .x1 = k.box.x1 + c, .y0 = k.box.y0 - c, .y1 = k.box.y1 + c };
         if (k.box.isEmpty() or !model.overlaps(grown, band)) return;
@@ -1030,6 +1055,67 @@ pub const KeepOut = struct {
             cur = sp;
         }
         try addSpan(a, out, rows, band, cur, b0, b1);
+    }
+
+    /// Kept inside: the stretches of the band not inside its polygons
+    /// (nonzero) on every one of the lines across it, so what is set
+    /// there lies wholly inside.
+    fn closesOutside(k: KeepOut, a: Allocator, rows: bool, band: Box, out: *std.ArrayList([2]f64)) Allocator.Error!void {
+        const b0 = if (rows) band.x0 else band.y0;
+        const b1 = if (rows) band.x1 else band.y1;
+        var open: std.ArrayList([2]f64) = .empty;
+        try open.append(a, .{ b0, b1 });
+        const lo = if (rows) band.y0 else band.x0;
+        const hi = if (rows) band.y1 else band.x1;
+        const lines = 12;
+        const Cross = struct { at: f64, dir: i32 };
+        var cross: std.ArrayList(Cross) = .empty;
+        var ins: std.ArrayList([2]f64) = .empty;
+        var next: std.ArrayList([2]f64) = .empty;
+        for (0..lines + 1) |i| {
+            const v = lo + (hi - lo) * @as(f64, @floatFromInt(i)) / lines;
+            cross.clearRetainingCapacity();
+            for (k.polys) |poly| for (poly, 0..) |p, j| {
+                const q = poly[(j + 1) % poly.len];
+                const pa = if (rows) p.y else p.x;
+                const qa = if (rows) q.y else q.x;
+                const pb = if (rows) p.x else p.y;
+                const qb = if (rows) q.x else q.y;
+                const up = pa <= v and v < qa;
+                const down = qa <= v and v < pa;
+                if (!up and !down) continue;
+                const t = (v - pa) / (qa - pa);
+                try cross.append(a, .{ .at = pb + (qb - pb) * t, .dir = if (up) 1 else -1 });
+            };
+            std.mem.sort(Cross, cross.items, {}, struct {
+                fn lt(_: void, x: Cross, y: Cross) bool {
+                    return x.at < y.at;
+                }
+            }.lt);
+            ins.clearRetainingCapacity();
+            var wind: i32 = 0;
+            var from: f64 = 0;
+            for (cross.items) |x| {
+                const was = wind;
+                wind += x.dir;
+                if (was == 0 and wind != 0) from = x.at;
+                if (was != 0 and wind == 0) try ins.append(a, .{ from, x.at });
+            }
+            // What is open stays open only where this line is inside too.
+            next.clearRetainingCapacity();
+            for (open.items) |o| for (ins.items) |n| {
+                const l = @max(o[0], n[0]);
+                const h = @min(o[1], n[1]);
+                if (h > l) try next.append(a, .{ l, h });
+            };
+            std.mem.swap(std.ArrayList([2]f64), &open, &next);
+        }
+        var at = b0;
+        for (open.items) |o| {
+            if (o[0] > at) try addSpan(a, out, rows, band, .{ at, o[0] }, b0, b1);
+            at = @max(at, o[1]);
+        }
+        if (at < b1) try addSpan(a, out, rows, band, .{ at, b1 }, b0, b1);
     }
 
     fn addSpan(a: Allocator, out: *std.ArrayList([2]f64), rows: bool, band: Box, sp: [2]f64, b0: f64, b1: f64) Allocator.Error!void {
@@ -1480,6 +1566,42 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         const k = try KeepOut.of(a, pa);
         try label_keepouts.append(a, k);
         if (pa.wrap_tracks) try keepouts.append(a, k);
+    }
+    // A shaped container's tracks fit inside its ink area: its outline
+    // moved in by its margins (the owner, 2026-12-02). A box's ink area
+    // is not imposed, as it never was.
+    if (parent.panelIndex()) |pi| if (m.panels.items[pi].edge != null) {
+        const ink = try m.inkRegion(a, pi, 0.05);
+        if (ink.contours.len > 0) {
+            const k = try KeepOut.ofOutline(a, .{ .contours = ink.contours[0..1] }, .{ .x = 0, .y = 0 }, 0, true);
+            try keepouts.append(a, k);
+            try label_keepouts.append(a, k);
+        }
+    };
+    // Shapes drawn here (on this space, or on this panel) that wrap: the
+    // text and tiles of the tracks here flow round them.
+    {
+        const here_id: model.ObjectId = switch (parent) {
+            .space => |si| if (si < m.spaces.items.len) m.spaces.items[si].id else .none,
+            .panel => |pi| m.panels.items[pi].id,
+        };
+        const po: Point = if (parent.panelIndex()) |pi| m.panels.items[pi].origin else .{ .x = 0, .y = 0 };
+        for (m.panels.items, 0..) |q, qi| {
+            if (q.wrap == .none) continue;
+            if (parent.panelIndex()) |pi| if (pi == qi) continue;
+            const on_here = switch (parent) {
+                .space => q.space == here_id and q.holder == .none,
+                .panel => q.holder == here_id,
+            };
+            if (!on_here) continue;
+            const d: Point = .{ .x = q.origin.x - po.x, .y = q.origin.y - po.y };
+            const k: KeepOut = if (q.wrap == .bounds)
+                .{ .box = .{ .x0 = d.x, .y0 = d.y, .x1 = d.x + q.w, .y1 = d.y + q.h }, .polys = &.{}, .clearance = q.clearance }
+            else
+                try KeepOut.ofOutline(a, try m.panelOutline(a, qi), d, q.clearance, false);
+            try keepouts.append(a, k);
+            try label_keepouts.append(a, k);
+        }
     }
     // Grids' instances: tiles at their points.
     for (m.gridsIn(parent), 0..) |g, gi| {

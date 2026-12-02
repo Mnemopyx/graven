@@ -500,6 +500,20 @@ fn screen(p: struct { f64, f64 }) !dvui.Point.Physical {
 /// one another), 104 keys from the content palette, their names (across
 /// the panel), gaps and heights, and their legends from a CSV table over
 /// the panel.
+/// A panel drawn as the owner draws one (2026-12-02): a rectangle shape
+/// dragged out on the canvas (Add shape, its kind from the ▾), then
+/// promoted (P). Its default name is a panel's ("Panel1").
+fn drawPanel(r: *Run, from: dvui.Point.Physical, to: dvui.Point.Physical) !void {
+    try r.press("ribbon.drop.shape");
+    try r.frames(2);
+    try r.press("ribbon.shape.rectangle");
+    try r.frames(2);
+    try r.drag(from, to);
+    try r.frames(2);
+    try r.run("tool.promote-to-panel");
+    try r.frames(2);
+}
+
 fn makeKeyboard(r: *Run) !void {
     try r.key(.m, .none);
     // A new part, started with a canvas.
@@ -513,14 +527,13 @@ fn makeKeyboard(r: *Run) !void {
 
     // The panel: drawn out, then typed exactly.
     try r.select("Canvas");
-    try r.press("tool.add-panel");
-    try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
+    try drawPanel(r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
     try r.select("Panel1");
     try r.field("panel.name", "PC keyboard (ANSI 104)");
     try r.field("panel.origin-across", "0");
     try r.field("panel.origin-up", "0");
-    try r.field("panel.width", "448.625");
-    try r.field("panel.height", "143.825");
+    try r.field("panel.shape.w", "448.625");
+    try r.field("panel.shape.h", "143.825");
     inline for (.{ "left", "right", "top", "bottom" }) |side| try r.field("panel.margins." ++ side, "5");
 
     try checkSaveable("the panel");
@@ -852,14 +865,13 @@ const clear15 = .{ .row = 2, .first = 1, .last = 4, .word = "CLEAR" };
 /// name, origin, 128 × 62 mm and 3 mm margins.
 fn make15cPanel(r: *Run, default: []const u8, name: []const u8, at: [2]f64, origin_x: []const u8) !void {
     try r.select("Canvas");
-    try r.press("tool.add-panel");
-    try r.drag(try screen(.{ at[0], at[1] }), try screen(.{ at[0] + 30, at[1] + 20 }));
+    try drawPanel(r, try screen(.{ at[0], at[1] }), try screen(.{ at[0] + 30, at[1] + 20 }));
     try r.select(default);
     try r.field("panel.name", name);
     try r.field("panel.origin-across", origin_x);
     try r.field("panel.origin-up", "0");
-    try r.field("panel.width", "128");
-    try r.field("panel.height", "62");
+    try r.field("panel.shape.w", "128");
+    try r.field("panel.shape.h", "62");
     inline for (.{ "left", "right", "top", "bottom" }) |side| try r.field("panel.margins." ++ side, "3");
 }
 
@@ -1331,8 +1343,7 @@ test "a region's rows made into tracks, one a row: the panel the same; a track r
     try r.key(.c, .none);
     try r.frames(2);
     try r.select("Canvas");
-    try r.press("tool.add-panel");
-    try r.drag(try screen(.{ 10, 10 }), try screen(.{ 160, 90 }));
+    try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 160, 90 }));
     try r.select("Panel1");
     // Two rows of keys in a region: three, a line break, two.
     try r.run("tool.layout-column-of-rows");
@@ -1418,14 +1429,13 @@ test "the log: what is said collects, a repeat counted; the checks' counts noted
     // A panel with a track, then the panel made narrower than its track:
     // the track reaches past its outline, a warning in the log.
     try r.click("tree/Part 1/Canvas, mm");
-    try r.click("tool.add-panel");
-    try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
+    try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
     try r.click("tree/Part 1/Canvas, mm/Panel1");
     try r.run("tool.layout-single-track");
     try r.drag(try screen(.{ 15, 20 }), try screen(.{ 75, 21 }));
     try r.frames(3);
     try r.click("tree/Part 1/Canvas, mm/Panel1");
-    try r.field("panel.width", "30");
+    try r.field("panel.shape.w", "30");
     try r.frames(4);
     e = api.logEntries();
     var warned = false;
@@ -1483,8 +1493,7 @@ test "a field changes nothing while typed; leaving it or Enter accepts, one undo
     try r.key(.c, .none);
     try r.frames(2);
     try r.click("tree/Part 1/Canvas, mm");
-    try r.click("tool.add-panel");
-    try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
+    try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
     try r.click("tree/Part 1/Canvas, mm/Panel1");
     const steps = api.undoSteps();
     try typeInto(&r, "panel.name", "Front");
@@ -1514,32 +1523,31 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     try r.key(.c, .none);
     try r.frames(2);
     try r.click("tree/Part 1/Canvas, mm");
-    try r.click("tool.add-panel");
-    try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
+    try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
     try r.click("tree/Part 1/Canvas, mm/Panel1");
     const t = std.testing;
     const m = api.model();
     const pi = panelNamed("Panel1").?;
     var buf: [64]u8 = undefined;
-    const key = try std.fmt.bufPrint(&buf, "{d}/panel.width", .{@intFromEnum(m.panels.items[pi].id)});
+    const key = try std.fmt.bufPrint(&buf, "{d}/panel.shape.w", .{@intFromEnum(m.panels.items[pi].id)});
     // Typed in inches: the value converted, inches its unit now.
-    try r.field("panel.width", "2in");
+    try r.field("panel.shape.w", "2in");
     try t.expectApproxEqAbs(50.8, m.panels.items[pi].w, 1e-9);
     try t.expectEqual(layout.units.Unit.in, m.measureUnit(key).?);
     // A bare number is in its unit.
-    try r.field("panel.width", "3");
+    try r.field("panel.shape.w", "3");
     try t.expectApproxEqAbs(76.2, m.panels.items[pi].w, 1e-9);
     // Picked from the pop-up: shown in points, the value unchanged.
     try r.choose("panel.width:unit", "pt");
     try t.expectEqual(layout.units.Unit.pt, m.measureUnit(key).?);
     try t.expectApproxEqAbs(76.2, m.panels.items[pi].w, 1e-9);
-    try r.field("panel.width", "+36");
+    try r.field("panel.shape.w", "+36");
     try t.expectApproxEqAbs(76.2 + 12.7, m.panels.items[pi].w, 1e-9);
-    try r.field("panel.width", "50%");
+    try r.field("panel.shape.w", "50%");
     try t.expectApproxEqAbs((76.2 + 12.7) / 2.0, m.panels.items[pi].w, 1e-9);
     // Its height keeps the label's unit.
     var hb: [64]u8 = undefined;
-    try t.expect(m.measureUnit(try std.fmt.bufPrint(&hb, "{d}/panel.height", .{@intFromEnum(m.panels.items[pi].id)})) == null);
+    try t.expect(m.measureUnit(try std.fmt.bufPrint(&hb, "{d}/panel.shape.h", .{@intFromEnum(m.panels.items[pi].id)})) == null);
 }
 
 test "a field given what it cannot take, or left by Esc, goes back to how it was" {
@@ -1550,18 +1558,17 @@ test "a field given what it cannot take, or left by Esc, goes back to how it was
     try r.key(.c, .none);
     try r.frames(2);
     try r.click("tree/Part 1/Canvas, mm");
-    try r.click("tool.add-panel");
-    try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
+    try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
     try r.click("tree/Part 1/Canvas, mm/Panel1");
     const pi = panelNamed("Panel1").?;
     const w = api.model().panels.items[pi].w;
     // Not a number: refused, the width as it was.
-    try typeInto(&r, "panel.width", "wide");
+    try typeInto(&r, "panel.shape.w", "wide");
     api.leaveField();
     try r.frames(3);
     try std.testing.expectEqual(w, api.model().panels.items[pi].w);
     // Esc: back, nothing changed.
-    try typeInto(&r, "panel.width", "120");
+    try typeInto(&r, "panel.shape.w", "120");
     try r.key(.escape, .none);
     try r.frames(3);
     // Left after Esc: still nothing to take.
@@ -1584,8 +1591,7 @@ test "a click elsewhere accepts the field first, then does what it was for" {
     try r.key(.c, .none);
     try r.frames(2);
     try r.click("tree/Part 1/Canvas, mm");
-    try r.click("tool.add-panel");
-    try r.drag(try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
+    try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
     try r.click("tree/Part 1/Canvas, mm/Panel1");
     try typeInto(&r, "panel.name", "Front");
     // A click on another node of the Browser: the name is taken, and the
@@ -2232,7 +2238,7 @@ test "the ribbon: the canvas tools there, each with its key: P, R, Shift+R, T, S
     try std.testing.expectEqualStrings("construction", api.toolName());
 }
 
-test "the ribbon's drops: no Add shape on the canvas; in a panel, the ▾ after it opens its kinds, one chosen picks the tool; R held opens the tracks' kinds, tapped picks rows; Esc closes" {
+test "the ribbon's drops: Add shape on the canvas and in a panel, the ▾ after it opens its kinds, one chosen picks the tool; R held opens the tracks' kinds, tapped picks rows; Esc closes" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
@@ -2240,9 +2246,9 @@ test "the ribbon's drops: no Add shape on the canvas; in a panel, the ▾ after 
     try r.key(.c, .none);
     try r.frames(2);
     try r.clickAt(api.screenOf(150, 100).?);
-    // On the canvas, no Add shape: nothing is drawn directly on it.
+    // On the canvas, Add shape: a shape is a container.
     _ = try r.rectOf("tool.layout-column-of-rows");
-    try std.testing.expect(dvui.tagGet("tool.add-shape") == null);
+    _ = try r.rectOf("tool.add-shape");
     // Inside a panel it is there.
     try openExample(&r, "PC keyboard");
     try r.select("\"PC keyboard (ANSI 104)\"");
@@ -2666,13 +2672,12 @@ test "a click on empty canvas or frame chooses it, Select boundaries on or off, 
         try r.frames(2);
         try std.testing.expect(api.contextIsCanvas());
         try std.testing.expectEqual(0, api.selectionCount());
-        // The canvas's tools: a sketch, tracks, a panel, an area; no shape
-        // (nothing is drawn directly on it).
+        // The canvas's tools: a sketch, tracks, a shape (a container,
+        // promoted to make a panel), an area.
         _ = try r.rectOf("tool.new-sketch");
         _ = try r.rectOf("tool.layout-column-of-rows");
-        _ = try r.rectOf("tool.add-panel");
+        _ = try r.rectOf("tool.add-shape");
         _ = try r.rectOf("tool.select-area");
-        try std.testing.expect(dvui.tagGet("tool.add-shape") == null);
     }
     // The same in a frame: what Select area takes moved into a new one.
     api.setBoundaryMode(false);
@@ -2694,7 +2699,7 @@ test "a click on empty canvas or frame chooses it, Select boundaries on or off, 
     try std.testing.expectEqual(1, api.shownSpace());
     try std.testing.expectEqual(0, api.selectionCount());
     _ = try r.rectOf("tool.new-sketch");
-    try std.testing.expect(dvui.tagGet("tool.add-shape") == null);
+    _ = try r.rectOf("tool.add-shape");
 }
 
 test "File, Import figure: an SVG's drawing a figure in the Browser's Figures, its properties shown; renamed, removed, the removal undone" {

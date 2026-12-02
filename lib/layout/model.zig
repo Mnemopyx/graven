@@ -2293,6 +2293,28 @@ pub const Panel = struct {
     grids: std.ArrayList(Grid) = .empty,
     /// How it is made: its stack of layer operations (see `Fab`).
     fab: Fab = .{},
+    /// A shaped container's own construction (the owner, 2026-12-02): an
+    /// enclosed library object (rectangle, round-rect, circle, ellipse)
+    /// or a regular polygon, `object` in it, with construction of its own
+    /// in no sketch (as an array's), its origin at `sketch_at` in the
+    /// space. Its parameters drive the outline (`syncSketchPanel`). Null
+    /// for a sketch's panel, or an older document's line-art edge.
+    construction: ?sketch_.Sketch = null,
+    object: ?sketch_.GroupId = null,
+    /// Whether a manufacturing process cares about its outline (Promote
+    /// to panel): a panel, a part a plan can make. A shape not promoted
+    /// is a container only, like the canvas's tracks never manufactured.
+    /// Older documents' panels are all promoted.
+    promoted: bool = true,
+    /// The panel a shape was drawn on (`.none`: straight on its space).
+    /// It moves with that panel, and that panel's tracks flow round it.
+    holder: ObjectId = .none,
+    /// Keep-out (the owner, 2026-12-02: wrap is on the pushing object):
+    /// how the text and tiles of the tracks around it, not in it, flow
+    /// round it: not at all, round its bounds, or round its outline
+    /// (`.ink`), at `clearance` mm. Only text and tiles move for it.
+    wrap: Wrap = .none,
+    clearance: f64 = 1,
 
     /// The panel's outline on the worksheet.
     pub fn box(p: Panel) geom.Box {
@@ -3863,6 +3885,7 @@ pub const Model = struct {
             ce.prim = try art_.dupePrimitive(m.a(), e.prim);
             c.edge = ce;
         }
+        if (p.construction) |sk| c.construction = try sk.clone(m.a());
         try m.panels.append(m.a(), c);
         return m.panels.items.len - 1;
     }
@@ -3895,6 +3918,9 @@ pub const Model = struct {
             p.space = m.spaces.items[ci].id;
         };
         if (p.space != .none and m.spaceIndex(p.space) == null) return error.NoSuchItem;
+        // A plain w × h panel is a promoted rectangle (the owner,
+        // 2026-12-02), its construction its own.
+        try m.ownRectOutline(&p);
         try m.panels.append(m.a(), p);
         m.revision += 1;
         return m.panels.items.len - 1;
@@ -3958,6 +3984,17 @@ pub const Model = struct {
         if (!m.gripsSheet(p.box())) return error.OffSheet;
         const was = m.panels.items[panel].origin;
         m.panels.items[panel].origin = origin;
+        const dx = origin.x - was.x;
+        const dy = origin.y - was.y;
+        // Its own construction goes with it, and the shapes drawn on it.
+        if (m.panels.items[panel].construction != null) {
+            const sa = &m.panels.items[panel].sketch_at;
+            sa.* = .{ .x = sa.x + dx, .y = sa.y + dy };
+        }
+        const pid = m.panels.items[panel].id;
+        for (m.panels.items, 0..) |q, k| if (q.holder == pid and k != panel) {
+            m.movePanel(k, .{ .x = q.origin.x + dx, .y = q.origin.y + dy }) catch {};
+        };
         // Its arrays' sketches move with it (their views are in the space).
         const space = m.spaceOf(panel);
         if (space < m.spaces.items.len) for (m.panels.items[panel].grids.items) |g| {
@@ -4004,7 +4041,13 @@ pub const Model = struct {
         if (panel >= m.panels.items.len) return error.NoSuchItem;
         if (!(w > 0) or !(h > 0)) return error.BadSize;
         const p = &m.panels.items[panel];
-        if (p.edge != null or p.sketch != .none) return error.BadSize;
+        // A shape sized by its parameters: its width and height applied.
+        if (shapeSized(p.*)) {
+            try m.setShapeParam(panel, "w", w);
+            try m.setShapeParam(panel, "h", h);
+            return;
+        }
+        if (p.edge != null or p.sketch != .none or p.construction != null) return error.BadSize;
         p.w = w;
         p.h = h;
         m.revision += 1;
@@ -4799,6 +4842,9 @@ pub const Model = struct {
     pub fn insertSketchPanel(m: *Model, space: usize, index: usize, at: geom.Point) Error!usize {
         const it = try m.sketchAt(index);
         _ = (try m.sketchEdge(it.used(), true, true)) orelse return error.NotEnclosed;
+        // The ID its edge took here when it was made twice (op logs replay
+        // with the IDs they had).
+        _ = m.newId();
         const vi = try m.addSketchView(space, index, at);
         return m.makeSketchPanel(space, vi);
     }
@@ -4822,10 +4868,12 @@ pub const Model = struct {
             .drawing = if (m.sketchFigure(v.sketch)) |fi| m.figures.items[fi].id else .none,
         };
         const edge = (try m.sketchEdge(m.sketches.items[si].used(), true, m.sketchFigure(v.sketch) != null)) orelse return error.NotEnclosed;
+        var edge_art = edge.art;
+        edge_art.id = m.newId();
         p.origin = .{ .x = v.at.x + edge.min.x, .y = v.at.y + edge.min.y };
         p.w = edge.w;
         p.h = edge.h;
-        p.edge = edge.art;
+        p.edge = edge_art;
         // What the outermost outline encloses moves onto the panel.
         const outer: geom.Outline = .{ .contours = edge.art.shapes[0].outline.contours[0..1] };
         const off: geom.Point = p.origin;
@@ -5369,6 +5417,208 @@ pub const Model = struct {
         };
         m.revision += 1;
         return gi;
+    }
+
+    /// What Add shape draws (the owner, 2026-12-02): an enclosed library
+    /// object, or a regular polygon.
+    pub const ShapeKind = enum { rect, round_rect, circle, ellipse, polygon };
+
+    /// A shape's own construction: object `kind` filling box `b` (its
+    /// frame's; a circle and a polygon round its middle, in its shorter
+    /// side; a polygon of `sides` with a corner straight up), solved.
+    fn shapeConstruction(m: *Model, kind: ShapeKind, b: geom.Box, sides: u32) Error!struct { sketch: sketch_.Sketch, object: sketch_.GroupId } {
+        if (!(b.width() > 0 and b.height() > 0)) return error.BadSize;
+        const al = m.a();
+        var sk = try sketch_.Sketch.init(al);
+        const c: geom.Point = .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
+        const r = @min(b.width(), b.height()) / 2;
+        const lib = sketch_.library;
+        const obj: sketch_.GroupId = switch (kind) {
+            .rect => lib.addRect(&sk, al, .corners, b, false) catch |e| return libraryError(e),
+            .round_rect => lib.addRoundRect(&sk, al, .corners, b, @min(3.0, r / 2), false) catch |e| return libraryError(e),
+            .circle => sketch_.composite.objectOf(&sk, lib.addCircle(&sk, al, c, r, false) catch |e| return libraryError(e)) orelse return error.BadSize,
+            .ellipse => sketch_.composite.objectOf(&sk, lib.addEllipse(&sk, al, c, .{ .x = b.x1, .y = c.y }, b.height() / 2, null, false) catch |e| return libraryError(e)) orelse return error.BadSize,
+            .polygon => sketch_.composite.addPolygon(&sk, al, c, .{ .x = c.x, .y = c.y + r }, @max(3, sides), false) catch |e| return compositeError(e),
+        };
+        _ = try sk.solve(m.arena.child_allocator);
+        return .{ .sketch = sk, .object = obj };
+    }
+
+    /// Adds a shaped container (the owner, 2026-12-02): `kind` filling box
+    /// `b` (space `space`'s frame), straight on the space or, with `on`, on
+    /// that panel there, its construction its own (in no sketch). A
+    /// container (tracks and figures go in it; the text and tiles round it
+    /// flow round its outline), but not a panel until promoted
+    /// (`setPanelPromoted`). Returns its index among the panels.
+    pub fn addShape(m: *Model, space: usize, on: ObjectId, kind: ShapeKind, b: geom.Box, sides: u32) Error!usize {
+        if (space >= m.spaces.items.len) return error.NoSuchItem;
+        if (on != .none and m.panelIndex(on) == null) return error.NoSuchItem;
+        const local: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = b.width(), .y1 = b.height() };
+        const made = try m.shapeConstruction(kind, local, sides);
+        var name_buf: [64]u8 = undefined;
+        const label = switch (kind) {
+            .rect => "Rectangle",
+            .round_rect => "RoundRect",
+            .circle => "Circle",
+            .ellipse => "Ellipse",
+            .polygon => "Polygon",
+        };
+        const name = m.nextPanelName(&name_buf, m.spaces.items[space].id, label);
+        try m.panels.append(m.a(), .{
+            .id = m.newId(),
+            .name = try m.a().dupe(u8, name),
+            .default_name = true,
+            .space = m.spaces.items[space].id,
+            .origin = .{ .x = b.x0, .y = b.y0 },
+            .w = b.width(),
+            .h = b.height(),
+            .margins = .all(2),
+            .construction = made.sketch,
+            .object = made.object,
+            .sketch_at = .{ .x = b.x0, .y = b.y0 },
+            .promoted = false,
+            .holder = on,
+            .wrap = .ink,
+        });
+        const pi = m.panels.items.len - 1;
+        try m.syncSketchPanel(pi);
+        m.revision += 1;
+        return pi;
+    }
+
+    /// Sets parameter `name` of shape `panel`'s object (`w`, `h`, `r`, `a`,
+    /// `b`, `angle`; a polygon's `sides`): its outline follows, what is on
+    /// it keeping where it is. A value its construction cannot take is
+    /// refused, nothing changed.
+    pub fn setShapeParam(m: *Model, panel: usize, name: []const u8, value: f64) Error!void {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        const p = &m.panels.items[panel];
+        const sk = if (p.construction) |*c| c else return error.NoSuchItem;
+        const obj = p.object orelse return error.NoSuchItem;
+        const g = sk.groups.get(obj) catch return error.NoSuchItem;
+        const gpa = m.arena.child_allocator;
+        const x0 = p.origin.x;
+        const y0 = p.origin.y;
+        if (g.kind == .library) {
+            const pr = g.paramNamed(name) orelse return error.NoSuchItem;
+            const v = if (pr.dimension == .angle) std.math.degreesToRadians(value) else value;
+            sketch_.library.apply(sk, m.a(), gpa, obj, pr.id, v) catch |e| return libraryError(e);
+        } else {
+            if (g.prop(name) == null) return error.NoSuchItem;
+            if (std.mem.eql(u8, name, "sides") and !(value >= 3 and value <= 64)) return error.BadValue;
+            var remap: sketch_.composite.Remap = .{};
+            sketch_.composite.setProp(sk, m.a(), obj, name, @round(value), &remap) catch |e| return compositeError(e);
+            _ = try sk.solve(gpa);
+        }
+        try m.syncSketchPanel(panel);
+        // A width or height grows from its bottom-left corner, as a
+        // panel's always did.
+        if (std.mem.eql(u8, name, "w") or std.mem.eql(u8, name, "h")) {
+            const q = &m.panels.items[panel];
+            const d: geom.Point = .{ .x = x0 - q.origin.x, .y = y0 - q.origin.y };
+            if (d.x != 0 or d.y != 0) {
+                q.sketch_at = .{ .x = q.sketch_at.x + d.x, .y = q.sketch_at.y + d.y };
+                try m.syncSketchPanel(panel);
+            }
+        }
+        m.revision += 1;
+    }
+
+    /// Promotes shape `panel` to a panel (`on`), a part a plan can make
+    /// whose outline its process must hold, or takes it back to a plain
+    /// shaped container.
+    pub fn setPanelPromoted(m: *Model, panel: usize, on: bool) Error!void {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        const p = &m.panels.items[panel];
+        p.promoted = on;
+        // A panel's default name says what it is now.
+        if (p.default_name) {
+            var buf: [64]u8 = undefined;
+            const name = m.nextPanelName(&buf, p.space, if (on) "Panel" else "Shape");
+            m.panels.items[panel].name = try m.a().dupe(u8, name);
+        }
+        // Back to a shape: no plan makes it.
+        if (!on) {
+            const id = m.panels.items[panel].id;
+            for (m.plans.items) |*pl| {
+                var kept: std.ArrayList(manufacture.Part) = .empty;
+                for (pl.parts) |pt| if (pt.panel != id) try kept.append(m.a(), pt);
+                if (kept.items.len != pl.parts.len) pl.parts = kept.items;
+            }
+        }
+        m.revision += 1;
+    }
+
+    /// How text and tiles round shape `panel` flow round it (see
+    /// `Panel.wrap`).
+    pub fn setPanelWrap(m: *Model, panel: usize, wrap: Wrap, clearance: f64) Error!void {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        if (!(clearance >= 0)) return error.BadSize;
+        m.panels.items[panel].wrap = wrap;
+        m.panels.items[panel].clearance = clearance;
+        m.revision += 1;
+    }
+
+    /// Gives plain panel `p` (a w × h box, no sketch, no edge) its outline
+    /// as a rectangle of its own construction, at its box (the owner,
+    /// 2026-12-02: plain panels are promoted rectangles). The box is kept
+    /// as it was, so nothing it holds moves.
+    fn ownRectOutline(m: *Model, p: *Panel) Error!void {
+        if (p.sketch != .none or p.edge != null or p.construction != null or p.space == .none) return;
+        if (!(p.w > 0 and p.h > 0)) return;
+        const made = try m.shapeConstruction(.rect, .{ .x0 = 0, .y0 = 0, .x1 = p.w, .y1 = p.h }, 4);
+        p.construction = made.sketch;
+        p.object = made.object;
+        p.sketch_at = p.origin;
+    }
+
+    /// On load: every plain panel made a promoted rectangle; shapes'
+    /// construction has its groups' member lists rebuilt.
+    pub fn ownPanelOutlines(m: *Model) Error!void {
+        for (m.panels.items) |*p| {
+            if (p.construction) |*c| try c.rebuildGroups(m.a()) else try m.ownRectOutline(p);
+        }
+    }
+
+    /// Whether panel `p`'s own construction measures its size by `w` and
+    /// `h` (a rectangle or round-rect).
+    pub fn shapeSized(p: Panel) bool {
+        const sk = if (p.construction) |*c| c else return false;
+        const g = sk.groups.get(p.object orelse return false) catch return false;
+        return g.kind == .library and g.paramNamed("w") != null and g.paramNamed("h") != null;
+    }
+
+    /// Panel `pi`'s outline in its own frame (from (0, 0) to (w, h)): its
+    /// edge, else its box.
+    pub fn panelOutline(m: *const Model, al: std.mem.Allocator, pi: usize) std.mem.Allocator.Error!geom.Outline {
+        const p = m.panels.items[pi];
+        if (p.edge) |e| if (e.shapes.len > 0) return e.shapes[0].outline;
+        return boxOutline(al, .{ .x0 = 0, .y0 = 0, .x1 = p.w, .y1 = p.h });
+    }
+
+    /// Panel `pi`'s ink area in its own frame (the owner, 2026-12-02:
+    /// margins as an offset of the real outline): its outermost outline
+    /// moved in by its smallest margin, and kept within its box less its
+    /// margins where they differ side to side; a rectangle's is its box
+    /// less its margins, exactly. Straight pieces within `tol`.
+    pub fn inkRegion(m: *const Model, al: std.mem.Allocator, pi: usize, tol: f64) std.mem.Allocator.Error!geom.Outline {
+        const p = m.panels.items[pi];
+        const local: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = p.w, .y1 = p.h };
+        const inset = p.margins.inset(local);
+        if (p.edge == null or p.edge.?.shapes.len == 0) {
+            if (!(inset.width() > 0 and inset.height() > 0)) return .{ .contours = &.{} };
+            return boxOutline(al, inset);
+        }
+        const outer: geom.Outline = .{ .contours = p.edge.?.shapes[0].outline.contours[0..1] };
+        const d = @min(@min(p.margins.left, p.margins.right), @min(p.margins.top, p.margins.bottom));
+        var shrunk = try shrinkOutline(al, outer, d, tol);
+        const even = p.margins.left == d and p.margins.right == d and p.margins.top == d and p.margins.bottom == d;
+        if (!even and shrunk.contours.len > 0) {
+            if (!(inset.width() > 0 and inset.height() > 0)) return .{ .contours = &.{} };
+            const kept = geom.boolean.clip(al, &.{shrunk}, try boxOutline(al, inset)) catch return shrunk;
+            shrunk = if (kept.len > 0) kept[0] else .{ .contours = &.{} };
+        }
+        return shrunk;
     }
 
     /// On load: each array's own construction has its groups' member
@@ -7444,7 +7694,7 @@ pub const Model = struct {
         const shapes = try m.a().alloc(art_.Shape, 1);
         shapes[0] = .{ .name = "edge", .outline = .{ .contours = kept.items }, .paint = .{} };
         return .{
-            .art = .{ .id = m.newId(), .name = "edge", .at = .{ .x = 0, .y = 0 }, .shapes = shapes },
+            .art = .{ .name = "edge", .at = .{ .x = 0, .y = 0 }, .shapes = shapes },
             .min = .{ .x = b.x0, .y = b.y0 },
             .w = b.width(),
             .h = b.height(),
@@ -7455,10 +7705,15 @@ pub const Model = struct {
     /// the panel keeps where it is in the space.
     pub fn syncSketchPanel(m: *Model, panel: usize) Error!void {
         const p = &m.panels.items[panel];
-        if (p.sketch == .none) return;
-        const si = m.sketchIndex(p.sketch) orelse return;
+        // A shape's construction of its own, else its sketch's.
+        const sk: *const sketch_.Sketch = if (p.construction) |*c| c else blk: {
+            if (p.sketch == .none) return;
+            const si = m.sketchIndex(p.sketch) orelse return;
+            break :blk m.sketches.items[si].used();
+        };
+        const drawn = p.construction == null and m.sketchFigure(p.sketch) != null;
         // A sketch that no longer encloses leaves the edge as it was.
-        const edge = (try m.sketchEdge(m.sketches.items[si].used(), p.islands, m.sketchFigure(p.sketch) != null)) orelse return;
+        const edge = (try m.sketchEdge(sk, p.islands, drawn)) orelse return;
         const origin: geom.Point = .{ .x = p.sketch_at.x + edge.min.x, .y = p.sketch_at.y + edge.min.y };
         const d: geom.Point = .{ .x = p.origin.x - origin.x, .y = p.origin.y - origin.y };
         for (p.regions.items) |*rg| rg.origin = .{ .x = rg.origin.x + d.x, .y = rg.origin.y + d.y };
@@ -7466,8 +7721,39 @@ pub const Model = struct {
         p.origin = origin;
         p.w = edge.w;
         p.h = edge.h;
-        p.edge = edge.art;
+        // A shape's sizes as typed, not as solved to the last bit (62, not
+        // 62.000000000000014).
+        if (p.construction != null) {
+            p.w = cleanMm(p.w);
+            p.h = cleanMm(p.h);
+            p.origin = .{ .x = cleanMm(p.origin.x), .y = cleanMm(p.origin.y) };
+        }
+        // A shape that is its box (a rectangle, level) keeps no edge: its
+        // box is its outline, as a plain panel's was.
+        // (Its ID is taken only when kept, so a document's op log replays
+        // with the IDs it had.)
+        if (p.construction != null and isBoxOutline(edge.art)) {
+            p.edge = null;
+        } else {
+            var e = edge.art;
+            e.id = m.newId();
+            p.edge = e;
+        }
+        // The shapes drawn on it keep where they are in the space.
         try m.syncSketchPanelInk(panel);
+    }
+
+    /// Whether line art `pa` is one axis-aligned rectangle of straight
+    /// sides.
+    fn isBoxOutline(pa: PanelArt) bool {
+        if (pa.shapes.len != 1) return false;
+        const o = pa.shapes[0].outline;
+        if (o.contours.len != 1 or o.contours[0].segments.len != 4) return false;
+        for (o.contours[0].segments) |sg| switch (sg) {
+            .line => |l| if (@abs(l[0].x - l[1].x) > 1e-9 and @abs(l[0].y - l[1].y) > 1e-9) return false,
+            else => return false,
+        };
+        return true;
     }
 
     /// Makes a sketch panel's art from its sketch's drawings again: each
@@ -8009,6 +8295,10 @@ pub const Model = struct {
     pub fn removePanel(m: *Model, panel: usize) void {
         const p = m.panels.orderedRemove(panel);
         m.forget(p.id);
+        // The shapes drawn on it stay, straight on its space.
+        for (m.panels.items) |*q| if (q.holder == p.id) {
+            q.holder = .none;
+        };
         for (p.regions.items) |r| m.forget(r.id);
         for (p.art.items) |pa| m.forget(pa.id);
         // Its tracks leave their flows; a flow left with none keeps its
@@ -12286,6 +12576,46 @@ test "an older file's per-panel process settings become profiles: the 0.4 mm bui
     try std.testing.expectEqual(@as(usize, 2), m.processes.items.len);
 }
 
+test "shaped containers: drawn on a canvas, sized by parameters, promoted; a plain panel is a promoted rectangle; margins offset the outline" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const ci = try m.startCanvas(.mm);
+    // A circle: its outline its own construction's, not a panel yet.
+    const c = try m.addShape(ci, .none, .circle, .{ .x0 = 10, .y0 = 10, .x1 = 50, .y1 = 50 }, 0);
+    const cp = m.panels.items[c];
+    try std.testing.expect(!cp.promoted and cp.edge != null and cp.construction != null);
+    try std.testing.expectApproxEqAbs(@as(f64, 40), cp.w, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 10), cp.origin.x, 1e-6);
+    // Its radius set: centred where it was.
+    try m.setShapeParam(c, "r", 10);
+    try std.testing.expectApproxEqAbs(@as(f64, 20), m.panels.items[c].w, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 20), m.panels.items[c].origin.x, 1e-6);
+    // Its ink area: the circle moved in by its margins (2 mm): 16 across.
+    var scratch: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer scratch.deinit();
+    const ink = try m.inkRegion(scratch.allocator(), c, 0.01);
+    const ib = ink.bounds();
+    try std.testing.expectApproxEqAbs(@as(f64, 16), ib.width(), 0.05);
+    try std.testing.expectApproxEqAbs(@as(f64, 2), ib.x0, 0.05);
+    // Promoted, its default name a panel's.
+    try m.setPanelPromoted(c, true);
+    try std.testing.expect(m.panels.items[c].promoted);
+    try std.testing.expectEqualStrings("Panel1", m.panels.items[c].name);
+    // A plain w x h panel: a promoted rectangle, its box its outline (no
+    // edge); its width a parameter, grown from its bottom-left corner.
+    const p = try m.placePanel(.{ .name = "Plate", .origin = .{ .x = 100, .y = 0 }, .w = 60, .h = 30 });
+    try std.testing.expect(m.panels.items[p].construction != null and m.panels.items[p].edge == null);
+    try m.setPanelSize(p, 80, 30);
+    try std.testing.expectEqual(@as(f64, 80), m.panels.items[p].w);
+    try std.testing.expectEqual(@as(f64, 100), m.panels.items[p].origin.x);
+    try std.testing.expect(m.panels.items[p].edge == null);
+    // Moved, its construction goes with it.
+    try m.movePanel(p, .{ .x = 110, .y = 5 });
+    try m.setShapeParam(p, "h", 40);
+    try std.testing.expectEqual(@as(f64, 110), m.panels.items[p].origin.x);
+    try std.testing.expectEqual(@as(f64, 5), m.panels.items[p].origin.y);
+}
+
 test "construction lines: added named, clipped to a box, set by their locks, removed" {
     const testing = std.testing;
     var m: Model = .init(testing.allocator);
@@ -12738,6 +13068,60 @@ fn sealedEdit(sk: *const sketch_.Sketch, edit: SketchEdit) Model.Error!void {
         else => false,
     };
     if (refused) return error.Sealed;
+}
+
+/// `v` mm, to the nanometre where it is that close to it: what a solve
+/// leaves of a value typed.
+fn cleanMm(v: f64) f64 {
+    const r = @round(v * 1e9) / 1e9;
+    return if (@abs(v - r) < 1e-10) r else v;
+}
+
+/// Box `b` as an outline, counter-clockwise.
+fn boxOutline(a: std.mem.Allocator, b: geom.Box) std.mem.Allocator.Error!geom.Outline {
+    const segs = try a.alloc(geom.Segment, 4);
+    const c = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
+    for (0..4) |i| segs[i] = .{ .line = .{ c[i], c[(i + 1) % 4] } };
+    const cs = try a.alloc(geom.Contour, 1);
+    cs[0] = .{ .segments = segs };
+    return .{ .contours = cs };
+}
+
+/// Outline `o` (filled even-odd) moved in by `d` mm: what is left when
+/// everything within `d` of its edge is taken away. Grown from outside
+/// (`geom.grow` on the box round it with `o` as a hole), the holes of
+/// the result being `o` shrunk. Straight pieces within `tol`; `d` of zero
+/// or less gives `o`.
+pub fn shrinkOutline(a: std.mem.Allocator, o: geom.Outline, d: f64, tol: f64) std.mem.Allocator.Error!geom.Outline {
+    if (!(d > 0) or o.contours.len == 0) return o;
+    const b = o.bounds();
+    const pad = d * 2 + 1;
+    const big = try boxOutline(a, .{ .x0 = b.x0 - pad, .y0 = b.y0 - pad, .x1 = b.x1 + pad, .y1 = b.y1 + pad });
+    var cs: std.ArrayList(geom.Contour) = .empty;
+    try cs.append(a, big.contours[0]);
+    // Each of its contours wound against the box's, so it is a hole in it.
+    for (o.contours) |c| {
+        const segs = try a.alloc(geom.Segment, c.segments.len);
+        for (c.segments, 0..) |sg, i| segs[c.segments.len - 1 - i] = sg.reversed();
+        var area: f64 = 0;
+        for (c.segments) |sg| area += sg.areaTerm();
+        try cs.append(a, if (area > 0) .{ .segments = segs } else c);
+    }
+    const grown = try geom.grow.grow(a, .{ .contours = cs.items }, d, tol);
+    // Its holes: every loop but the outermost (the largest).
+    var big_i: usize = 0;
+    var big_a: f64 = -1;
+    for (grown.contours, 0..) |c, i| {
+        var area: f64 = 0;
+        for (c.segments) |sg| area += sg.areaTerm();
+        if (@abs(area) > big_a) {
+            big_a = @abs(area);
+            big_i = i;
+        }
+    }
+    var kept: std.ArrayList(geom.Contour) = .empty;
+    for (grown.contours, 0..) |c, i| if (i != big_i) try kept.append(a, c);
+    return .{ .contours = kept.items };
 }
 
 fn libraryError(err: sketch_.library.Error) Model.Error {

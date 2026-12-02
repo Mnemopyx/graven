@@ -499,7 +499,7 @@ pub const binds = [_]B{
     // Construction line (a guide), on and off.
     .{ .mode = "canvas", .chord = "g", .action = "tool.construction-line" },
     // The ribbon's tools, a single key each (shown on their buttons).
-    .{ .mode = "canvas", .chord = "p", .action = "tool.add-panel" },
+    .{ .mode = "canvas", .chord = "p", .action = "tool.promote-to-panel" },
     .{ .mode = "canvas", .chord = "i", .action = "tool.insert-figure" },
     .{ .mode = "canvas", .chord = "r", .action = "tool.layout-column-of-rows" },
     .{ .mode = "canvas", .chord = "shift+r", .action = "tool.layout-row-of-columns" },
