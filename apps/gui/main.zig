@@ -32862,7 +32862,7 @@ fn drawPointer(area: dvui.Rect.Physical) void {
 /// outer edge is the pick radius, so what it takes in is what a click
 /// picks (and what is highlighted under it); a point or an edge is
 /// centred in it by eye. A light crosshair inside, short of the centre.
-/// Ink on a paper halo, the inside faintly tinted. (The owner,
+/// Dark ink outlined in white, the inside faintly tinted. (The owner,
 /// 2026-11-30, chose it over a plain ring and a ticked reticle.)
 fn pickRing(q: dvui.Point.Physical) void {
     const ns = dvui.windowNaturalScale();
@@ -32873,8 +32873,10 @@ fn pickRing(q: dvui.Point.Physical) void {
         p.* = .{ .x = q.x + (r - 0.5 * ns) * @cos(t), .y = q.y + (r - 0.5 * ns) * @sin(t) };
     }
     dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colors.select.opacity(0.06) } });
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 3 * ns, .color = .{ .color = colors.paper.opacity(0.85) }, .closed = true });
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = ns, .color = .{ .color = colors.ink.opacity(0.8) }, .closed = true });
+    // A thin white outline round the dark ring, as the other pointer
+    // sprites have (the owner, 2026-12-01), so it shows on dark ink too.
+    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 2.6 * ns, .color = .{ .color = dvui.Color.white }, .closed = true });
+    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 1.2 * ns, .color = .{ .color = colors.ink.opacity(0.9) }, .closed = true });
     const lo = 2.5 * ns;
     const hi = r - 2 * ns;
     const c = colors.ink.opacity(0.4);
