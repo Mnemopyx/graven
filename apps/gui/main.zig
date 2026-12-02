@@ -11660,14 +11660,20 @@ var grid_dropped: layout.model.Model.Dropped = .leave;
 fn drawGrids(area: dvui.Rect.Physical, pi: Parent) void {
     const px = dvui.windowNaturalScale();
     for (state.model.gridsIn(pi), 0..) |grid, gi| {
-        // An array's borders are its sketch's geometry, drawn as the
-        // sketch.
-        if (grid.array != null or grid.object != null) continue;
-        const sh = state.model.gridShape(pi, gi);
         const sel = switch (state.context) {
             .grid => |g| g.parent.eql(pi) and g.index == gi,
             else => false,
         };
+        // An array with construction of its own (in no sketch): its
+        // lines and points, drawn as construction where it is placed.
+        if (grid.construction) |*c| {
+            drawArrayConstruction(area, pi, c, grid.at, sel);
+            continue;
+        }
+        // An array's borders are its sketch's geometry, drawn as the
+        // sketch.
+        if (grid.array != null or grid.object != null) continue;
+        const sh = state.model.gridShape(pi, gi);
         const colour = if (sel) colors.select.opacity(0.35) else colors.guide.opacity(0.15);
         const cols: f64 = @floatFromInt(sh.cols);
         const rows: f64 = @floatFromInt(sh.rows);
@@ -11690,6 +11696,40 @@ fn drawGrids(area: dvui.Rect.Physical, pi: Parent) void {
         for (0..sh.rows) |r| {
             const rf: f64 = @floatFromInt(r);
             gridLine(area, pi, gi, -0.5, rf, cols - 0.5, rf, colour, px);
+        }
+    }
+}
+
+/// An array's own construction geometry (sketch `s`, its origin at `at`
+/// in parent `pi`'s frame): its curves as thin construction lines, its
+/// points as dots; in the selection's colour when chosen.
+fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Sketch, at: geom.Point, sel: bool) void {
+    const px = dvui.windowNaturalScale();
+    const a = dvui.currentWindow().arena();
+    const colour = if (sel) colors.select.opacity(0.85) else colors.guide.opacity(0.55);
+    const toPx = struct {
+        fn f(ar: dvui.Rect.Physical, p0: Parent, o: geom.Point, p: geom.Point) dvui.Point.Physical {
+            const b = onSheet(p0, pointBox(.{ .x = o.x + p.x, .y = o.y + p.y }));
+            return state.view.toPx(ar, .{ .x = b.x0, .y = b.y0 });
+        }
+    }.f;
+    for (s.geometry.items) |g| {
+        if (g.removed) continue;
+        switch (g.kind) {
+            .point => |p| if (sel) skDot(toPx(area, pi, at, skVal(s, p)), 2 * px, colour),
+            .segment, .circle, .arc, .ellipse, .bezier, .polar_grid, .tessellation => {
+                var segs: std.ArrayList(geom.Segment) = .empty;
+                s.appendSegments(a, g, &segs) catch return;
+                for (segs.items) |seg| {
+                    var pts: std.ArrayList(geom.Point) = .empty;
+                    pts.append(a, seg.start()) catch return;
+                    flatten(a, &pts, seg, 0.5 / state.view.ppm) catch return;
+                    const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
+                    for (pts.items, phys) |p, *o| o.* = toPx(area, pi, at, p);
+                    dvui.Path.stroke(.{ .points = phys }, .{ .thickness = px, .color = .{ .color = colour } });
+                }
+            },
+            else => {},
         }
     }
 }

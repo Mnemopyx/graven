@@ -2222,6 +2222,13 @@ pub const Grid = struct {
     /// puts it; its counts are its own (`shape.cols`, `shape.rows`).
     sketch: ObjectId = .none,
     array: ?sketch_.arrays.Refs = null,
+    /// An array drawn on a canvas, frame or panel (the owner, 2026-12-01:
+    /// a container with construction lines and points of its own, in no
+    /// sketch): its construction geometry and constraints, the array
+    /// object `object` in it, solved on the same constraint library as a
+    /// sketch. `at`: where its origin is, in the parent's frame.
+    construction: ?sketch_.Sketch = null,
+    at: geom.Point = .{ .x = 0, .y = 0 },
     /// The array object (a composite in that sketch) whose parts it
     /// reads: found by its group, so it survives the object being made
     /// again. Older documents name the parts by `array` instead.
@@ -4910,8 +4917,10 @@ pub const Model = struct {
 
     /// An array grid made as an object: its sketch (by index), the object,
     /// and where the sketch's origin is in the grid's parent's frame.
-    fn arrayFrame(m: *const Model, parent: Parent, gi: usize) ?struct { sketch: usize, object: sketch_.GroupId, at: geom.Point } {
+    fn arrayFrame(m: *const Model, parent: Parent, gi: usize) ?struct { sketch: usize, object: sketch_.GroupId, at: geom.Point, own: bool = false } {
         const g = m.gridsIn(parent)[gi];
+        // Its own construction: no sketch.
+        if (g.construction != null) return .{ .sketch = 0, .object = g.object orelse return null, .at = g.at, .own = true };
         const si = m.sketchIndex(g.sketch) orelse return null;
         const obj = g.object orelse return null;
         if (m.fillFrame(parent, gi) != null) return null;
@@ -4939,12 +4948,12 @@ pub const Model = struct {
     /// ring's radius is half its ring spacing, always.
     fn shapeArray(m: *Model, parent: Parent, gi: usize, shape: GridShape, origin: geom.Point) Error!void {
         const fr = m.arrayFrame(parent, gi) orelse return error.NoSuchItem;
-        const sk = &m.sketches.items[fr.sketch].sketch;
+        const sk = if (fr.own) &m.gridsIn(parent)[gi].construction.? else &m.sketches.items[fr.sketch].sketch;
         const obj = sk.groups.get(fr.object) catch return error.NoSuchItem;
         const polar = obj.kind == .polar_array;
         const old = m.gridsIn(parent)[gi].shape;
-        if (shape.cols != old.cols) _ = try m.editSketch(fr.sketch, .{ .object_prop = .{ .object = fr.object, .name = "columns", .value = @floatFromInt(shape.cols) } });
-        if (shape.rows != old.rows) _ = try m.editSketch(fr.sketch, .{ .object_prop = .{ .object = fr.object, .name = if (polar) "rings" else "rows", .value = @floatFromInt(shape.rows) } });
+        if (shape.cols != old.cols) try m.arrayEdit(parent, gi, fr.sketch, fr.own, .{ .object_prop = .{ .object = fr.object, .name = "columns", .value = @floatFromInt(shape.cols) } });
+        if (shape.rows != old.rows) try m.arrayEdit(parent, gi, fr.sketch, fr.own, .{ .object_prop = .{ .object = fr.object, .name = if (polar) "rings" else "rows", .value = @floatFromInt(shape.rows) } });
         const px = shape.pitch_x * shape.stretch_x;
         const py = shape.pitch_y * shape.stretch_y;
         const cols: f64 = @floatFromInt(shape.cols);
@@ -4955,37 +4964,76 @@ pub const Model = struct {
             var step = sweep / cols;
             if (sweep < 2 * std.math.pi - 1e-9 and @abs(std.math.degreesToRadians(px) - step) > 1e-12) {
                 step = std.math.degreesToRadians(px);
-                _ = try m.editSketch(fr.sketch, .{ .object_prop = .{ .object = fr.object, .name = "sweep", .value = @min(2 * std.math.pi, step * cols) } });
+                try m.arrayEdit(parent, gi, fr.sketch, fr.own, .{ .object_prop = .{ .object = fr.object, .name = "sweep", .value = @min(2 * std.math.pi, step * cols) } });
             }
             const start = if (shape.polar) |pol| pol.start else 90;
             break :blk .{ .polar = .{ .c = o, .r = rows * py, .first = std.math.degreesToRadians(start) + step / 2 } };
         } else .{ .rect = .{ .x0 = o.x - px / 2, .x1 = o.x - px / 2 + cols * px, .y0 = o.y + py / 2 - rows * py, .y1 = o.y + py / 2 } };
-        _ = try m.editSketch(fr.sketch, .{ .object_place = .{ .object = fr.object, .to = to } });
+        try m.arrayEdit(parent, gi, fr.sketch, fr.own, .{ .object_place = .{ .object = fr.object, .to = to } });
+    }
+
+    /// An edit to array grid `gi`'s geometry: its own construction's, or
+    /// (an array in a sketch) sketch `si`'s.
+    fn arrayEdit(m: *Model, parent: Parent, gi: usize, si: usize, own: bool, edit: SketchEdit) Error!void {
+        if (!own) {
+            _ = try m.editSketch(si, edit);
+            return;
+        }
+        const g = &m.gridsIn(parent)[gi];
+        const sk = &g.construction.?;
+        const gpa = m.arena.child_allocator;
+        switch (edit) {
+            .object_prop => |e| {
+                var remap: sketch_.composite.Remap = .{};
+                sketch_.composite.setProp(sk, m.a(), e.object, e.name, e.value, &remap) catch |err| return compositeError(err);
+                const obj = sk.groups.get(e.object) catch return error.BadSize;
+                const n = struct {
+                    fn f(o: *const sketch_.group.Group, name: []const u8) ?u32 {
+                        const v = o.prop(name) orelse return null;
+                        return @intFromFloat(@max(1, @round(v)));
+                    }
+                }.f;
+                if (n(obj, "columns")) |c| g.shape.cols = c;
+                if (n(obj, "rows") orelse n(obj, "rings")) |r| g.shape.rows = r;
+            },
+            else => _ = try applySketchEdit(sk, m.a(), gpa, edit),
+        }
+        _ = try sk.solve(gpa);
+        m.revision += 1;
     }
 
     /// An array grid's shape and origin (in its parent's frame), from its
     /// sketch as solved; null for a grid of another kind, or one whose
     /// sketch or view is gone.
     pub fn arrayLayout(m: *const Model, parent: Parent, gi: usize) ?struct { shape: GridShape, origin: geom.Point } {
-        const g = m.gridsIn(parent)[gi];
-        const si = m.sketchIndex(g.sketch) orelse return null;
-        const refs = if (g.object) |o| (sketch_.composite.arrayRefs(m.sketches.items[si].usedConst(), o) catch return null) else g.array orelse return null;
-        const space = switch (parent) {
-            .space => |i| i,
-            .panel => |pi| m.spaceOf(pi),
-        };
-        if (space >= m.spaces.items.len) return null;
-        var at: ?geom.Point = null;
-        for (m.spaces.items[space].sketch_views.items) |v| if (v.sketch == g.sketch) {
-            at = v.at;
-            break;
-        };
-        var o = at orelse return null;
-        if (parent == .panel) {
-            const po = m.panels.items[parent.panel].origin;
-            o = .{ .x = o.x - po.x, .y = o.y - po.y };
+        const g = &m.gridsIn(parent)[gi];
+        var sk: *const sketch_.Sketch = undefined;
+        var o: geom.Point = undefined;
+        if (g.construction) |*own| {
+            // Its own construction, placed in its parent at `at`.
+            sk = own;
+            o = g.at;
+        } else {
+            const si = m.sketchIndex(g.sketch) orelse return null;
+            sk = m.sketches.items[si].usedConst();
+            const space = switch (parent) {
+                .space => |i| i,
+                .panel => |pi| m.spaceOf(pi),
+            };
+            if (space >= m.spaces.items.len) return null;
+            var at: ?geom.Point = null;
+            for (m.spaces.items[space].sketch_views.items) |v| if (v.sketch == g.sketch) {
+                at = v.at;
+                break;
+            };
+            o = at orelse return null;
+            if (parent == .panel) {
+                const po = m.panels.items[parent.panel].origin;
+                o = .{ .x = o.x - po.x, .y = o.y - po.y };
+            }
         }
-        const cells = sketch_.arrays.cells(m.sketches.items[si].usedConst(), refs) catch return null;
+        const refs = if (g.object) |ob| (sketch_.composite.arrayRefs(sk, ob) catch return null) else g.array orelse return null;
+        const cells = sketch_.arrays.cells(sk, refs) catch return null;
         const cols: f64 = @floatFromInt(@max(1, g.shape.cols));
         const rows: f64 = @floatFromInt(@max(1, g.shape.rows));
         var sh = g.shape;
@@ -5299,27 +5347,77 @@ pub const Model = struct {
     pub fn addArray(m: *Model, parent: Parent, at: geom.Point, polar: bool, cols: u32, rows: u32, size: geom.Point, sweep: f64) Error!usize {
         if (!m.hasParent(parent)) return error.NoSuchItem;
         if (cols == 0 or rows == 0) return error.BadSize;
-        const space = switch (parent) {
-            .space => |i| i,
-            .panel => |pi| m.spaceOf(pi),
-        };
-        if (space >= m.spaces.items.len) return error.NoSuchItem;
-        var name_buf: [32]u8 = undefined;
-        const sk_name = m.freshName(&name_buf, .sketches, "Array");
         var sk = try sketch_.Sketch.init(m.a());
         const obj = (if (polar)
             sketch_.composite.addPolar(&sk, m.a(), .{ .x = 0, .y = 0 }, size.x, std.math.degreesToRadians(size.y), std.math.degreesToRadians(sweep), cols, rows)
         else
             sketch_.composite.addRect(&sk, m.a(), .{ .x0 = 0, .y0 = -size.y, .x1 = size.x, .y1 = 0 }, cols, rows)) catch return error.BadSize;
-        const sid = m.newId();
-        try m.sketches.append(m.a(), .{ .id = sid, .name = try m.a().dupe(u8, sk_name), .default_name = true, .sketch = sk });
-        try m.spaces.items[space].sketch_views.append(m.a(), .{ .id = m.newId(), .sketch = sid, .at = at });
+        _ = try sk.solve(m.arena.child_allocator);
         const gi = try m.addGrid(parent, .{ .x = 0, .y = 0 }, .{ .cols = cols, .rows = rows, .pitch_x = 1, .pitch_y = 1 });
         const g = &m.gridsIn(parent)[gi];
-        g.sketch = sid;
+        // Its own construction, in no sketch (the owner, 2026-12-01).
+        g.construction = sk;
         g.object = obj;
+        g.at = switch (parent) {
+            .space => at,
+            .panel => |pi| .{ .x = at.x - m.panels.items[pi].origin.x, .y = at.y - m.panels.items[pi].origin.y },
+        };
         m.revision += 1;
         return gi;
+    }
+
+    /// On load: each array's own construction has its groups' member
+    /// lists rebuilt, and an older array's hidden sketch (an array object
+    /// in a sketch no other grid, panel, drawing or space uses, placed in
+    /// the array's space by a view) is made the array's own construction,
+    /// the sketch and its view removed (the owner, 2026-12-01: arrays are
+    /// containers with construction of their own, in no sketch).
+    pub fn ownArrayConstruction(m: *Model) Error!void {
+        var parents: std.ArrayList(Parent) = .empty;
+        defer parents.deinit(m.arena.child_allocator);
+        for (0..m.spaces.items.len) |i| try parents.append(m.arena.child_allocator, .{ .space = i });
+        for (0..m.panels.items.len) |i| try parents.append(m.arena.child_allocator, .{ .panel = i });
+        for (parents.items) |parent| for (m.gridsIn(parent)) |*g| {
+            if (g.construction) |*c| try c.rebuildGroups(m.a());
+        };
+        for (parents.items) |parent| {
+            var gi: usize = 0;
+            while (gi < m.gridsIn(parent).len) : (gi += 1) {
+                const g = &m.gridsIn(parent)[gi];
+                if (g.construction != null or g.sketch == .none or g.object == null or g.shape.fill) continue;
+                const sid = g.sketch;
+                const si = m.sketchIndex(sid) orelse continue;
+                if (m.homeOf(sid) != null) continue;
+                var used = false;
+                for (m.panels.items) |pn| used = used or pn.sketch == sid;
+                for (m.figures.items) |f| used = used or f.sketch == sid;
+                var uses: usize = 0;
+                for (parents.items) |p2| for (m.gridsIn(p2)) |g2| {
+                    if (g2.sketch == sid) uses += 1;
+                };
+                if (used or uses != 1) continue;
+                const space = m.spaceOfParent(parent);
+                var at: ?geom.Point = null;
+                var views: usize = 0;
+                for (m.spaces.items) |sp| for (sp.sketch_views.items) |v| if (v.sketch == sid) {
+                    views += 1;
+                };
+                for (m.spaces.items[space].sketch_views.items) |v| if (v.sketch == sid) {
+                    at = v.at;
+                };
+                if (views != 1) continue;
+                var o = at orelse continue;
+                if (parent == .panel) {
+                    const po = m.panels.items[parent.panel].origin;
+                    o = .{ .x = o.x - po.x, .y = o.y - po.y };
+                }
+                const it = &m.sketches.items[si];
+                g.construction = it.accepted orelse it.sketch;
+                g.at = o;
+                g.sketch = .none;
+                try m.removeSketch(si);
+            }
+        }
     }
 
     /// Grid `gi`'s extent, mm in its parent's frame: its cells' outer

@@ -428,6 +428,12 @@ pub fn decodeModelBlockKeepingRoots(gpa: Allocator, b: Block) Error!model.Model 
         try it.sketch.rebuildGroups(m.arena.allocator());
         if (it.accepted) |*acc| try acc.rebuildGroups(m.arena.allocator());
     }
+    // Its arrays' own construction: groups rebuilt; an older array's
+    // hidden sketch (used by it alone, placed by a view) made its own.
+    m.ownArrayConstruction() catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {},
+    };
     // Its captions' leaders end level (connections were all level then).
     for (m.sketches.items) |*it| for (it.captions.items) |sc| {
         if (sc.connector < it.sketch.connectors.items.len) it.sketch.connectors.items[sc.connector].level = true;
