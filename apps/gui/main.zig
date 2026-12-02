@@ -34,6 +34,7 @@ const display = @import("display.zig");
 const gpu = @import("gpu.zig");
 const screen_profile = @import("screen_profile.zig");
 const canvas_theme = @import("canvas_theme.zig");
+const construction_style = @import("construction.zig");
 const spark = @import("cursor.zig");
 const layouts = @import("layouts.zig");
 const docviews = @import("views.zig");
@@ -5640,6 +5641,7 @@ const Prefs = struct {
     sk_auto: SkAuto,
     boundary_mode: bool,
     canvas_theme: canvas_theme.Theme,
+    construction: construction_style.Style,
     scroll: ScrollMode,
     ribbon: RibbonSize,
     display: display.Correction,
@@ -5665,7 +5667,7 @@ var saved_prefs: ?Prefs = null;
 fn currentPrefs() Prefs {
     var name: [40]u8 = @splat(0);
     @memcpy(name[0..layout_name.len], layout_name);
-    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
+    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
 }
 
 /// Reads the config files and applies what they set; what they leave out
@@ -5746,6 +5748,20 @@ fn loadPrefs() void {
     if (ps.get("view.show_text_construction")) |v| if (v == .boolean) {
         show_construction = v.boolean;
     };
+    // The construction style: a colour (a hue's name, "theme" or
+    // #rrggbb), a line pattern and a point mark; GRAVEN_CONSTRUCTION
+    // ("dotted,ring,#0080ff", any of them) overrides it for a run.
+    if (ps.get("view.construction_color")) |v| if (v == .string) {
+        _ = construction_style.setColourName(v.string);
+    };
+    if (ps.get("view.construction_pattern")) |v| if (v == .string) if (std.meta.stringToEnum(construction_style.Pattern, v.string)) |x| {
+        construction_style.style.pattern = x;
+    };
+    if (ps.get("view.construction_points")) |v| if (v == .string) if (std.meta.stringToEnum(construction_style.Mark, v.string)) |x| {
+        construction_style.style.mark = x;
+    };
+    if (platform.env("GRAVEN_CONSTRUCTION")) |e| construction_style.parse(e);
+    setPalette();
     // Hot corners: an action's name each, or "" for nothing.
     for ([_][]const u8{ "top_left", "top_right", "bottom_left", "bottom_right" }, 0..) |name, i| {
         var kb: [48]u8 = undefined;
@@ -5911,6 +5927,10 @@ fn savePrefsIfChanged() void {
     ps.put("sketch.auto_level_percent", .{ .float = now.sk_auto.level_pct }, .shared);
     ps.put("view.boundary_mode", .{ .boolean = now.boundary_mode }, .shared);
     ps.put("view.canvas_theme", .{ .string = @tagName(now.canvas_theme) }, .shared);
+    var cb: [8]u8 = undefined;
+    ps.put("view.construction_color", .{ .string = construction_style.colourName(&cb) }, .shared);
+    ps.put("view.construction_pattern", .{ .string = @tagName(now.construction.pattern) }, .shared);
+    ps.put("view.construction_points", .{ .string = @tagName(now.construction.mark) }, .shared);
     ps.put("view.scrolling", .{ .string = @tagName(now.scroll) }, .local);
     // The ribbon's key size: this machine's (its screen).
     ps.put("ribbon.size", .{ .string = @tagName(now.ribbon) }, .local);
@@ -7251,6 +7271,34 @@ fn menu() ?dvui.App.Result {
                 if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @intFromEnum(t), false, 40 + ti)) m.close();
             }
         }
+        // The construction style: everything drawn to help drawing, in
+        // one colour, line pattern and point mark.
+        if (tmenuE(@src(), "menu.view.construction-style", false, .{ .submenu = true }, .{ .expand = .horizontal })) |cr| {
+            var cm = menus.floatingMenu(@src(), .{ .from = cr }, .{});
+            defer cm.deinit();
+            const cs = &construction_style.style;
+            inline for (construction_style.hues, 0..) |h, hi| {
+                if (tmenuE(@src(), "menu.view.construction.color." ++ h.name, construction_style.hueIndex() == hi, .{}, .{ .expand = .horizontal, .id_extra = hi }) != null) {
+                    cs.rgb = h.rgb;
+                    setPalette();
+                    m.close();
+                }
+            }
+            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 95 });
+            inline for (comptime std.enums.values(construction_style.Pattern), 0..) |x, xi| {
+                if (tmenuE(@src(), "menu.view.construction.pattern." ++ comptime kebabName(@tagName(x)), cs.pattern == x, .{}, .{ .expand = .horizontal, .id_extra = 20 + xi }) != null) {
+                    cs.pattern = x;
+                    m.close();
+                }
+            }
+            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 96 });
+            inline for (comptime std.enums.values(construction_style.Mark), 0..) |x, xi| {
+                if (tmenuE(@src(), "menu.view.construction.points." ++ @tagName(x), cs.mark == x, .{}, .{ .expand = .horizontal, .id_extra = 40 + xi }) != null) {
+                    cs.mark = x;
+                    m.close();
+                }
+            }
+        }
         if (tmenuE(@src(), "menu.view.show-text-construction", show_construction, .{}, .{ .expand = .horizontal }) != null) {
             show_construction = !show_construction;
             m.close();
@@ -8258,7 +8306,9 @@ const Palette = struct {
     /// The active selection, the flow cursor and shapes being drawn: their
     /// own blue (OKLCH 255), and they move (marching dashes, a pulse).
     select: dvui.Color = .{ .r = 0x1f, .g = 0x6f, .b = 0xe0 },
-    /// Construction lines: guides, never output.
+    /// Construction: construction lines and geometry, and every drawing
+    /// assist (snap guides, handles, a tool's clicks), never output. The
+    /// construction style (construction.zig) may choose another colour.
     construction: dvui.Color = .{ .r = 0x8a, .g = 0x4f, .b = 0xd8 },
     /// Sketch geometry held fully by its constraints (the owner,
     /// 2026-11-29): a deep teal (OKLCH 215), apart from the guides' green
@@ -8269,9 +8319,6 @@ const Palette = struct {
     /// amber (OKLCH 70); held fully as well, a dark umber of it.
     enclosed: dvui.Color = .{ .r = 0xb8, .g = 0x76, .b = 0x0a },
     enclosed_fixed: dvui.Color = .{ .r = 0x7a, .g = 0x4a, .b = 0x00 },
-    /// Snap guides to other objects and lines while dragging (smart
-    /// guides): a magenta apart from the selection and construction hues.
-    snap: dvui.Color = .{ .r = 0xd8, .g = 0x2f, .b = 0x8c },
     /// What fails a check: overflow, past an edge, ink in a margin.
     overflow: dvui.Color = .{ .r = 0xf3, .g = 0x46, .b = 0x00 },
     /// The background grid's ink: a cool neutral, laid on at low opacity
@@ -8368,6 +8415,8 @@ fn setPalette() void {
         colors.enclosed = .{ .r = ct.fluor_enclosed.r, .g = ct.fluor_enclosed.g, .b = ct.fluor_enclosed.b };
         colors.enclosed_fixed = .{ .r = ct.fluor_enclosed_fixed.r, .g = ct.fluor_enclosed_fixed.g, .b = ct.fluor_enclosed_fixed.b };
     }
+    // The construction style's colour, if one is chosen over the theme's.
+    colors.construction = construction_style.colour(colors.construction);
     display.fixAll(dvui.Color, &colors);
 }
 
@@ -15931,29 +15980,27 @@ fn drawSnapGuides(area: dvui.Rect.Physical) void {
         snap_guide = .{};
         return;
     }
+    // Drawing assists: in the construction style, the grid's a little
+    // fainter than a snap to another object's.
     const t = dvui.windowNaturalScale();
-    const grid_ink: dvui.ColorOrGradient = .{ .color = colors.select.opacity(0.55) };
-    const ink: dvui.ColorOrGradient = .{ .color = colors.snap };
+    const grid_ink = colors.construction.opacity(0.6);
+    const ink = colors.construction;
     const Draw = struct {
-        fn guide(ar: dvui.Rect.Physical, g: geom.snap.Target, vertical: bool, th: f32, gi: dvui.ColorOrGradient, oi: dvui.ColorOrGradient) void {
+        fn guide(ar: dvui.Rect.Physical, g: geom.snap.Target, vertical: bool, th: f32, gi: dvui.Color, oi: dvui.Color) void {
             const full = !std.math.isFinite(g.lo);
             const a0: geom.Point = if (vertical) .{ .x = g.lo, .y = g.at } else .{ .x = g.at, .y = g.lo };
             const a1: geom.Point = if (vertical) .{ .x = g.hi, .y = g.at } else .{ .x = g.at, .y = g.hi };
             if (full) {
                 const q = state.view.toPx(ar, .{ .x = g.at, .y = g.at });
                 const pts: [2]dvui.Point.Physical = if (vertical) .{ .{ .x = ar.x, .y = q.y }, .{ .x = ar.x + ar.w, .y = q.y } } else .{ .{ .x = q.x, .y = ar.y }, .{ .x = q.x, .y = ar.y + ar.h } };
-                dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = th, .color = if (g.kind == .grid) gi else oi });
+                construction_style.line(&pts, if (g.kind == .grid) gi else oi, th);
                 return;
             }
             const p0 = state.view.toPx(ar, a0);
             const p1 = state.view.toPx(ar, a1);
-            dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = th, .color = oi });
-            // Small crosses at its ends, as smart guides mark them.
-            const r = 3 * th;
-            for ([_]dvui.Point.Physical{ p0, p1 }) |c| {
-                dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x - r, .y = c.y - r }, .{ .x = c.x + r, .y = c.y + r } } }, .{ .thickness = th, .color = oi });
-                dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x - r, .y = c.y + r }, .{ .x = c.x + r, .y = c.y - r } } }, .{ .thickness = th, .color = oi });
-            }
+            construction_style.line(&.{ p0, p1 }, oi, th);
+            // Its ends marked, the points it lines up.
+            for ([_]dvui.Point.Physical{ p0, p1 }) |c| construction_style.point(c, oi, 3.5);
         }
     };
     if (snap_guide.x) |g| Draw.guide(area, g, false, t, grid_ink, ink);
@@ -15962,9 +16009,9 @@ fn drawSnapGuides(area: dvui.Rect.Physical) void {
         .none => {},
         .line => |l| {
             const g: layout.model.Guide = .{ .at = l.at, .angle = std.math.atan2(l.dir.y, l.dir.x) * 180 / std.math.pi };
-            if (g.clip(guideClipBox(area, shown_space))) |seg| dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) } }, .{ .thickness = 1.5 * t, .color = ink });
+            if (g.clip(guideClipBox(area, shown_space))) |seg| construction_style.line(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, ink, 1.5 * t);
         },
-        .point => |p| skRing(state.view.toPx(area, p), 5 * t, colors.snap, 1.5 * t),
+        .point => |p| construction_style.point(state.view.toPx(area, p), ink, 5),
     }
 }
 
@@ -30211,7 +30258,9 @@ fn drawGuides(area: dvui.Rect.Physical) void {
             .guide => |c| c.space == shown_space and c.index == gi,
             else => false,
         };
-        dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) } }, .{ .thickness = (if (chosen) @as(f32, 1.6) else 1) * ns, .color = .{ .color = colors.construction.opacity(if (chosen) 1 else 0.7) } });
+        const c = if (chosen) colors.select else colors.construction;
+        if (fluorescent(c)) glowUnder(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, false, ns, c);
+        construction_style.line(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, c, (if (chosen) @as(f32, 1.6) else 1) * ns);
     }
 }
 
@@ -30226,8 +30275,8 @@ fn drawConstructionPreview(area: dvui.Rect.Physical) void {
     if (shiftHeld()) angle = @round(angle / 15) * 15;
     const g: layout.model.Guide = .{ .at = p0, .angle = angle };
     const seg = g.clip(guideClipBox(area, shown_space)) orelse return;
-    dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) } }, .{ .thickness = ns, .color = .{ .color = colors.construction.opacity(0.45) } });
-    skRing(state.view.toPx(area, p0), 4 * ns, colors.construction, 1.5 * ns);
+    construction_style.line(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, colors.construction, ns);
+    construction_style.point(state.view.toPx(area, p0), colors.construction, 5);
 }
 
 /// Whether Shift is held now.
@@ -39708,7 +39757,7 @@ fn drawSketches(area: dvui.Rect.Physical) void {
             defer dvui.clipSet(clip);
             for (it.sketch.geometry.items) |g| {
                 if (g.removed or g.reference or !g.construction or !it.hidden.shows(layout.tags.ofGeometry(g))) continue;
-                skDrawGeometry(area, it, g, colors.guide.opacity(0.35), px, true);
+                skDrawGeometry(area, it, g, colors.construction.opacity(0.5), px, true);
             }
         }
         for (it.sketch.geometry.items) |g| {
@@ -39742,7 +39791,10 @@ fn skDrawGeometry(area: dvui.Rect.Physical, it: SkPlace, g: skl.Geometry, colour
     const s = it.sketch;
     const a = dvui.currentWindow().arena();
     switch (g.kind) {
-        .point => |p| skDot(skPx(area, it, skVal(s, p)), 2.5 * dvui.windowNaturalScale(), colour),
+        .point => |p| if (dashed)
+            construction_style.point(skPx(area, it, skVal(s, p)), colour, 4)
+        else
+            skDot(skPx(area, it, skVal(s, p)), 2.5 * dvui.windowNaturalScale(), colour),
         .affine => {},
         // A macro's sections (a tessellation's edges), each stroked on
         // its own.
@@ -39839,28 +39891,9 @@ fn skExternalCorner(s: *const skl.Sketch, obj: skl.GroupId, g: skl.GeomId, p: ge
     return true;
 }
 
-/// An open polyline, dashed on the screen.
+/// An open polyline in the construction style's pattern.
 fn skDashed(pts: []const dvui.Point.Physical, colour: dvui.Color, thick: f32) void {
-    const dash: f32 = 5 * dvui.windowNaturalScale();
-    var phase: f32 = 0;
-    for (1..pts.len) |i| {
-        const a = pts[i - 1];
-        const b = pts[i];
-        const len = @sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
-        if (len == 0) continue;
-        var t: f32 = 0;
-        while (t < len) {
-            const in_dash = @mod(phase + t, 2 * dash) < dash;
-            const step = @min(len - t, dash - @mod(phase + t, dash));
-            if (in_dash) {
-                const p0: dvui.Point.Physical = .{ .x = a.x + (b.x - a.x) * t / len, .y = a.y + (b.y - a.y) * t / len };
-                const p1: dvui.Point.Physical = .{ .x = a.x + (b.x - a.x) * (t + step) / len, .y = a.y + (b.y - a.y) * (t + step) / len };
-                dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = thick, .color = .{ .color = colour } });
-            }
-            t += @max(step, 0.01);
-        }
-        phase += len;
-    }
+    construction_style.line(pts, colour, thick);
 }
 
 /// The selected pieces of curves, and with Shift held (no tool), what a
@@ -40277,17 +40310,20 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         var colour = if (isFree(an, id))
             (if (encl) colors.enclosed else colors.ink)
         else if (encl) colors.enclosed_fixed else colors.fixed;
+        // Construction in the construction style: its colour (deeper
+        // when held fully), its pattern; a conflict or the selection
+        // still shows over it.
+        if (g.construction) colour = if (isFree(an, id)) colors.construction else mix(colors.construction, colors.ink, 0.35);
         if (conflicted(an, s, id)) colour = colors.overflow;
         if (skSelected(.{ .curve = id })) colour = colors.select;
-        skDrawGeometry(area, it, g, if (g.construction) colour.opacity(0.75) else colour, if (g.construction) px else 2 * px, g.construction);
+        skDrawGeometry(area, it, g, colour, if (g.construction) px else 2 * px, g.construction);
         if (!it.shows(.points)) continue;
-        // A Bézier curve's handles: thin lines from its ends to their
-        // control points (dragged to shape it).
+        // A Bézier curve's handles: construction lines from its ends to
+        // their control points (dragged to shape it), never output.
         if (g.kind == .bezier) {
             const q = s.bezierPoints(g.kind.bezier);
-            const hc = colour.opacity(0.6);
-            dvui.Path.stroke(.{ .points = &.{ skPx(area, it, q[0]), skPx(area, it, q[1]) } }, .{ .thickness = px, .color = .{ .color = hc } });
-            dvui.Path.stroke(.{ .points = &.{ skPx(area, it, q[3]), skPx(area, it, q[2]) } }, .{ .thickness = px, .color = .{ .color = hc } });
+            skDashed(&.{ skPx(area, it, q[0]), skPx(area, it, q[1]) }, colors.construction, px);
+            skDashed(&.{ skPx(area, it, q[3]), skPx(area, it, q[2]) }, colors.construction, px);
         }
         var buf: [sk_points_max]skl.PointRef = undefined;
         const ext = skExternalObject(s, id);
@@ -40297,6 +40333,12 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
             // External geometry's curves come as many short pieces: only
             // their corners and loose ends are drawn as points.
             if (ext) |obj| if (!sel and !skExternalCorner(s, obj, id, p)) continue;
+            // Construction geometry's points and a curve's handles are
+            // construction points.
+            if (!sel and (g.construction or r.role == .control1 or r.role == .control2)) {
+                construction_style.point(skPx(area, it, p), if (g.construction) colour else colors.construction, 4);
+                continue;
+            }
             const rad: f32 = if (sel) 4 else 2.5;
             skDot(skPx(area, it, p), rad * px, if (sel) colors.select else colour);
         }
@@ -40402,10 +40444,10 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     const to: ?geom.Point = if (skDragMoving() != null) skDragTo() else if (sk_tool != .none) skClickPoint() else null;
     if (sk_tool != .none and sk_nclicks > 0) if (to) |p| {
         skToolPreview(area, it, p, px);
-        for (sk_clicks[0..sk_nclicks]) |c| skDot(skPx(area, it, c), 3 * px, colors.select);
+        for (sk_clicks[0..sk_nclicks]) |c| construction_style.point(skPx(area, it, c), colors.construction, 5);
     };
     if (to) |p| if (sk_pointer) |raw| if (sk_lock == null and skDist(raw, p) * state.view.ppm > 0.5)
-        skRing(skPx(area, it, p), 4 * px, colors.snap, 1.5 * px);
+        construction_style.point(skPx(area, it, p), colors.construction, 5);
     if (sk_box) |b| {
         const r = state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
         r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.1) } });
@@ -40439,22 +40481,28 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
 fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) void {
     const ar = dvui.currentWindow().arena();
     const last = sk_clicks[sk_nclicks - 1];
-    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = px, .color = .{ .color = colors.select.opacity(0.5) } });
+    skDashed(&.{ skPx(area, it, last), skPx(area, it, p) }, colors.construction, px);
     // Tessellating finds the area round each click: not done each frame.
     if (sk_tool == .tessellate) return;
     var sb = it.sketch.clone(ar) catch return;
     const n0 = sb.geometry.items.len;
     const mk: SkMake = .{ .sandbox = &sb };
     _ = skToolMake(&mk, skStageClicks(p), sk_construction);
-    var segs: std.ArrayList(geom.Segment) = .empty;
+    // What it makes as construction (a polygon's circle, construction
+    // mode's lines) in the construction style; the rest as the selection.
     for (sb.geometry.items[@min(n0, sb.geometry.items.len)..]) |g| {
         if (g.removed) continue;
+        if (g.construction) {
+            skDrawGeometry(area, it, g, colors.construction, px, true);
+            continue;
+        }
+        var segs: std.ArrayList(geom.Segment) = .empty;
         switch (g.kind) {
             .point => |q| skDot(skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, colors.select),
             else => sb.appendSegments(ar, g, &segs) catch {},
         }
+        for (segs.items) |sg| skPreview(area, it, &.{sg});
     }
-    for (segs.items) |sg| skPreview(area, it, &.{sg});
 }
 
 /// The clicks a tool's preview is made from: those made, the pointer `p`
