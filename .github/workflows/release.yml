@@ -38,9 +38,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y zip
 
+      - name: Zig package cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/zig/p
+          key: zig-pkg-${{ hashFiles('build.zig.zon') }}
+          restore-keys: zig-pkg-
+
       - name: Zig packages
-        # Zig 0.17's own git fetch fails on the runner too (HttpConnectionClosing); the prefetcher caches every package itself.
-        run: python3 scripts/zig-prefetch.py --zig "$ZIG"
+        # Zig 0.17's own git fetch fails on the runner too (HttpConnectionClosing); the prefetcher caches every
+        # package itself (skipping those already cached), retried in case GitHub drops a connection.
+        run: |
+          for i in 1 2 3; do python3 scripts/zig-prefetch.py --zig "$ZIG" && exit 0; sleep $((i * 20)); done
+          exit 1
 
       - name: Fonts
         run: python3 scripts/fetch-fonts.py
