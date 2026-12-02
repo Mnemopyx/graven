@@ -35,6 +35,13 @@
 "sketch.tool.round-rect-centre" = "Rounded, centre"
 "transform.pivot-centre" = "Pivot at centre"
 "transform.pivot-centre:tip" = "Turn about its centre again (a click of the Transform tool chooses another point)"
+"menu.view.construction.color" = "The construction colour"
+"menu.view.construction.color.theme" = "Colour: the canvas theme's"
+"menu.view.construction.color.violet" = "Colour: violet"
+"menu.view.construction.color.blue" = "Colour: blue"
+"menu.view.construction.color.cyan" = "Colour: cyan"
+"menu.view.construction.color.orange" = "Colour: orange"
+"menu.view.construction.color.gray" = "Colour: grey"
 
 [texts]
 " Color not kept ({d} span{s})." = " Colour not kept ({d} span{s})."

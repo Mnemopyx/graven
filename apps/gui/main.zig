@@ -34,6 +34,7 @@ const display = @import("display.zig");
 const gpu = @import("gpu.zig");
 const screen_profile = @import("screen_profile.zig");
 const canvas_theme = @import("canvas_theme.zig");
+const construction_style = @import("construction.zig");
 const spark = @import("cursor.zig");
 const layouts = @import("layouts.zig");
 const docviews = @import("views.zig");
@@ -5661,6 +5662,7 @@ const Prefs = struct {
     sk_auto: SkAuto,
     boundary_mode: bool,
     canvas_theme: canvas_theme.Theme,
+    construction: construction_style.Style,
     scroll: ScrollMode,
     ribbon: RibbonSize,
     display: display.Correction,
@@ -5686,7 +5688,7 @@ var saved_prefs: ?Prefs = null;
 fn currentPrefs() Prefs {
     var name: [40]u8 = @splat(0);
     @memcpy(name[0..layout_name.len], layout_name);
-    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
+    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
 }
 
 /// Reads the config files and applies what they set; what they leave out
@@ -5767,6 +5769,20 @@ fn loadPrefs() void {
     if (ps.get("view.show_text_construction")) |v| if (v == .boolean) {
         show_construction = v.boolean;
     };
+    // The construction style: a colour (a hue's name, "theme" or
+    // #rrggbb), a line pattern and a point mark; GRAVEN_CONSTRUCTION
+    // ("dotted,ring,#0080ff", any of them) overrides it for a run.
+    if (ps.get("view.construction_color")) |v| if (v == .string) {
+        _ = construction_style.setColourName(v.string);
+    };
+    if (ps.get("view.construction_pattern")) |v| if (v == .string) if (std.meta.stringToEnum(construction_style.Pattern, v.string)) |x| {
+        construction_style.style.pattern = x;
+    };
+    if (ps.get("view.construction_points")) |v| if (v == .string) if (std.meta.stringToEnum(construction_style.Mark, v.string)) |x| {
+        construction_style.style.mark = x;
+    };
+    if (platform.env("GRAVEN_CONSTRUCTION")) |e| construction_style.parse(e);
+    setPalette();
     // Hot corners: an action's name each, or "" for nothing.
     for ([_][]const u8{ "top_left", "top_right", "bottom_left", "bottom_right" }, 0..) |name, i| {
         var kb: [48]u8 = undefined;
@@ -5932,6 +5948,10 @@ fn savePrefsIfChanged() void {
     ps.put("sketch.auto_level_percent", .{ .float = now.sk_auto.level_pct }, .shared);
     ps.put("view.boundary_mode", .{ .boolean = now.boundary_mode }, .shared);
     ps.put("view.canvas_theme", .{ .string = @tagName(now.canvas_theme) }, .shared);
+    var cb: [8]u8 = undefined;
+    ps.put("view.construction_color", .{ .string = construction_style.colourName(&cb) }, .shared);
+    ps.put("view.construction_pattern", .{ .string = @tagName(now.construction.pattern) }, .shared);
+    ps.put("view.construction_points", .{ .string = @tagName(now.construction.mark) }, .shared);
     ps.put("view.scrolling", .{ .string = @tagName(now.scroll) }, .local);
     // The ribbon's key size: this machine's (its screen).
     ps.put("ribbon.size", .{ .string = @tagName(now.ribbon) }, .local);
@@ -7272,6 +7292,34 @@ fn menu() ?dvui.App.Result {
             defer tm.deinit();
             inline for (canvas_theme.all, 0..) |t, ti| {
                 if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @intFromEnum(t), false, 40 + ti)) m.close();
+            }
+        }
+        // The construction style: everything drawn to help drawing, in
+        // one colour, line pattern and point mark.
+        if (tmenuE(@src(), "menu.view.construction-style", false, .{ .submenu = true }, .{ .expand = .horizontal })) |cr| {
+            var cm = menus.floatingMenu(@src(), .{ .from = cr }, .{});
+            defer cm.deinit();
+            const cs = &construction_style.style;
+            inline for (construction_style.hues, 0..) |h, hi| {
+                if (tmenuE(@src(), "menu.view.construction.color." ++ h.name, construction_style.hueIndex() == hi, .{}, .{ .expand = .horizontal, .id_extra = hi }) != null) {
+                    cs.rgb = h.rgb;
+                    setPalette();
+                    m.close();
+                }
+            }
+            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 95 });
+            inline for (comptime std.enums.values(construction_style.Pattern), 0..) |x, xi| {
+                if (tmenuE(@src(), "menu.view.construction.pattern." ++ comptime kebabName(@tagName(x)), cs.pattern == x, .{}, .{ .expand = .horizontal, .id_extra = 20 + xi }) != null) {
+                    cs.pattern = x;
+                    m.close();
+                }
+            }
+            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 96 });
+            inline for (comptime std.enums.values(construction_style.Mark), 0..) |x, xi| {
+                if (tmenuE(@src(), "menu.view.construction.points." ++ @tagName(x), cs.mark == x, .{}, .{ .expand = .horizontal, .id_extra = 40 + xi }) != null) {
+                    cs.mark = x;
+                    m.close();
+                }
             }
         }
         if (tmenuE(@src(), "menu.view.show-text-construction", show_construction, .{}, .{ .expand = .horizontal }) != null) {
@@ -8678,7 +8726,9 @@ const Palette = struct {
     /// The active selection, the flow cursor and shapes being drawn: their
     /// own blue (OKLCH 255), and they move (marching dashes, a pulse).
     select: dvui.Color = .{ .r = 0x1f, .g = 0x6f, .b = 0xe0 },
-    /// Construction lines: guides, never output.
+    /// Construction: construction lines and geometry, and every drawing
+    /// assist (snap guides, handles, a tool's clicks), never output. The
+    /// construction style (construction.zig) may choose another colour.
     construction: dvui.Color = .{ .r = 0x8a, .g = 0x4f, .b = 0xd8 },
     /// Sketch geometry held fully by its constraints (the owner,
     /// 2026-11-29): a deep teal (OKLCH 215), apart from the guides' green
@@ -8689,9 +8739,6 @@ const Palette = struct {
     /// amber (OKLCH 70); held fully as well, a dark umber of it.
     enclosed: dvui.Color = .{ .r = 0xb8, .g = 0x76, .b = 0x0a },
     enclosed_fixed: dvui.Color = .{ .r = 0x7a, .g = 0x4a, .b = 0x00 },
-    /// Snap guides to other objects and lines while dragging (smart
-    /// guides): a magenta apart from the selection and construction hues.
-    snap: dvui.Color = .{ .r = 0xd8, .g = 0x2f, .b = 0x8c },
     /// What fails a check: overflow, past an edge, ink in a margin.
     overflow: dvui.Color = .{ .r = 0xf3, .g = 0x46, .b = 0x00 },
     /// The background grid's ink: a cool neutral, laid on at low opacity
@@ -8788,6 +8835,8 @@ fn setPalette() void {
         colors.enclosed = .{ .r = ct.fluor_enclosed.r, .g = ct.fluor_enclosed.g, .b = ct.fluor_enclosed.b };
         colors.enclosed_fixed = .{ .r = ct.fluor_enclosed_fixed.r, .g = ct.fluor_enclosed_fixed.g, .b = ct.fluor_enclosed_fixed.b };
     }
+    // The construction style's colour, if one is chosen over the theme's.
+    colors.construction = construction_style.colour(colors.construction);
     display.fixAll(dvui.Color, &colors);
 }
 
@@ -10657,6 +10706,14 @@ fn canvas(active: bool, view: u8) void {
         const ns_ = dvui.windowNaturalScale();
         dvui.wantTextInput(.{ .x = area.x / ns_, .y = area.y / ns_, .w = area.w / ns_, .h = area.h / ns_ });
     }
+    // The loupe's pointer: inside it, the hand moves the canvas pointer at
+    // a third of its speed, so what is under the reticle moves with it.
+    if (active) loupePointer(box, area);
+    // DVUI stamps the next frame's button and position events with the
+    // window's pointer: give it back the real one when the canvas is done.
+    defer if (active and loupe_anchor != null) {
+        dvui.currentWindow().mouse_pt = loupe_real;
+    };
     // An inactive view only shows: a press in it makes it the active one.
     if (active) canvasEvents(box, area) else for (dvui.events()) |*e| {
         if (!dvui.eventMatchSimple(e, box.data())) continue;
@@ -10667,36 +10724,20 @@ fn canvas(active: bool, view: u8) void {
         }
     }
     const px = dvui.windowNaturalScale();
-    if (open) {
-        // An open canvas: drafting surface everywhere, and its axes
-        // through the origin.
-        area.fill(.square, .{ .color = .{ .color = colors.paper } });
-    } else {
+    if (!open) {
         // Work happens on the worksheet: the view's centre stays on the sheet.
         state.view.cx = std.math.clamp(state.view.cx, 0, sheet.w);
         state.view.cy = std.math.clamp(state.view.cy, 0, sheet.h);
-        const sheet_rect = state.view.rect(area, sheet.box());
-        sheet_rect.fill(.square, .{ .color = .{ .color = colors.paper } });
-        // The grid across the whole canvas, desk and sheet alike.
-        drawGrid(area);
-        drawMargins(area, sheet);
-        sheet_rect.stroke(.square, .{ .thickness = px, .color = .{ .color = colors.edge } });
     }
 
     // Re-flatten label outlines when the zoom has moved more than 2x.
     const tol = 0.2 / state.view.ppm;
     if (state.flat.tol == 0 or tol < state.flat.tol / 2 or tol > state.flat.tol * 2) state.flat.reset(tol);
 
-    // An open canvas: the document's layers and the view's own (grid,
-    // axes, check results, construction lines) in their stacking order;
-    // then a frame's bound, over them.
-    if (open) drawStack(area, shown_space, active) else {
-        drawSpacePanels(area, null, null);
-        drawChecks(area, null, null);
-    }
-    if (open) drawFrameBound(area);
-    if (open) drawSketches(area);
-    drawProblems(area);
+    // The quick zoom, over everything but the rulers (deferred after them,
+    // so it runs first, while the canvas's clip still holds).
+    defer if (active) drawLoupe(area);
+    drawDocument(area, active);
     // What only the active view shows: modes and the pointer's marks.
     if (!active) {
         drawPicked(area);
@@ -10749,6 +10790,187 @@ fn canvas(active: bool, view: u8) void {
             .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) },
         });
     }
+}
+
+/// The surface and the document's own drawing, as the view shows it: the
+/// sheet or open canvas, the layers, frames, sketches and problems.
+fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
+    const px = dvui.windowNaturalScale();
+    const sheet = state.model.sheet;
+    const open = openCanvas();
+    if (open) {
+        // An open canvas: drafting surface everywhere, and its axes
+        // through the origin.
+        area.fill(.square, .{ .color = .{ .color = colors.paper } });
+    } else {
+        const sheet_rect = state.view.rect(area, sheet.box());
+        sheet_rect.fill(.square, .{ .color = .{ .color = colors.paper } });
+        // The grid across the whole canvas, desk and sheet alike.
+        drawGrid(area);
+        drawMargins(area, sheet);
+        sheet_rect.stroke(.square, .{ .thickness = px, .color = .{ .color = colors.edge } });
+    }
+    // An open canvas: the document's layers and the view's own (grid,
+    // axes, check results, construction lines) in their stacking order;
+    // then a frame's bound, over them.
+    if (open) drawStack(area, shown_space, active) else {
+        drawSpacePanels(area, null, null);
+        drawChecks(area, null, null);
+    }
+    if (open) drawFrameBound(area);
+    if (open) drawSketches(area);
+    drawProblems(area);
+}
+
+// The quick zoom (Z): a loupe round the pointer showing what is under it
+// three times larger (the wheel over it: 1.5 to 12), on every design space
+// (canvas, frame, sketch), the pointer slowed inside it to match. Z
+// tapped (let go within 300 ms) turns it on or off; Z held longer shows
+// it until let go; Z held and dragged zooms the view instead, as before.
+
+/// The loupe turned on by a tap of Z.
+var loupe_on = false;
+/// Its magnification: 3 to start; the wheel over it changes it (1.5 to 12).
+var loupe_scale: f64 = 3;
+/// The loupe's centre while it shows (device pixels), and where the
+/// system pointer really is. Inside the loupe the canvas pointer is the
+/// real one brought towards the centre by the magnification, so the hand
+/// moves it at 1/scale of its speed and what is under the reticle in the
+/// loupe moves with the hand; at the loupe's edge the hand pushes the
+/// loupe along at full speed, as screen magnifiers follow the pointer.
+var loupe_anchor: ?dvui.Point.Physical = null;
+var loupe_real: dvui.Point.Physical = .{};
+/// How far inside the loupe's edge the pointer pushes it, natural pixels.
+const loupe_edge: f32 = 28;
+/// How long Z is held before it shows the loupe only while held.
+const loupe_hold_ns: i128 = 300 * std.time.ns_per_ms;
+/// The loupe's side, in natural pixels.
+const loupe_side: f32 = 280;
+
+/// Whether the loupe shows now: turned on, or Z held past a tap and not
+/// zooming the view by a drag.
+fn loupeShown() bool {
+    if (loupe_on) return zoom_drag == null;
+    const zh = zoom_hold orelse return false;
+    if (zh.out or zh.used) return false;
+    return dvui.frameTimeNS() - zh.since >= loupe_hold_ns;
+}
+
+/// The canvas point the loupe's pointer stands for: `q` drawn towards the
+/// loupe's centre by its magnification.
+fn loupeMap(a: dvui.Point.Physical, q: dvui.Point.Physical) dvui.Point.Physical {
+    const k: f32 = @floatCast(1 / loupe_scale);
+    return .{ .x = a.x + (q.x - a.x) * k, .y = a.y + (q.y - a.y) * k };
+}
+
+/// The loupe's pointer, before the canvas sees this frame's events: the
+/// loupe's centre follows the real pointer at its edge, and every mouse
+/// event (and the window's pointer) is brought to the canvas point it
+/// stands for, so all tools, picks and snaps act at the loupe's gain
+/// with nothing of their own. The wheel over the loupe changes its
+/// magnification. When the loupe goes, the system pointer is put where
+/// the canvas pointer was (where the system allows it).
+fn loupePointer(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
+    const cw = dvui.currentWindow();
+    if (!loupeShown()) {
+        if (loupe_anchor) |a| {
+            loupe_anchor = null;
+            const to = loupeMap(a, loupe_real);
+            cw.mouse_pt = to;
+            if (zoom_drag == null) _ = warpPointerToPx(to);
+        }
+        return;
+    }
+    const ns = dvui.windowNaturalScale();
+    const inner = (loupe_side / 2 - loupe_edge) * ns;
+    if (loupe_anchor == null) {
+        loupe_real = cw.mouse_pt;
+        loupe_anchor = if (area.contains(cw.mouse_pt)) cw.mouse_pt else area.center();
+    }
+    for (dvui.events()) |*e| {
+        if (e.evt != .mouse or e.handled) continue;
+        const me = &e.evt.mouse;
+        switch (me.action) {
+            .wheel_y => |dy| if (area.contains(me.p)) {
+                e.handle(@src(), box.data());
+                loupe_scale = std.math.clamp(loupe_scale * @exp(@log(1.003) * @as(f64, dy)), 1.5, 12);
+                continue;
+            },
+            else => {},
+        }
+        const before = loupeMap(loupe_anchor.?, loupe_real);
+        if (me.action == .motion or me.action == .position or me.action == .press or me.action == .release) {
+            loupe_real = me.p;
+        }
+        // The edge pushes the loupe along.
+        const a = &loupe_anchor.?;
+        a.x = std.math.clamp(a.x, loupe_real.x - inner, loupe_real.x + inner);
+        a.y = std.math.clamp(a.y, loupe_real.y - inner, loupe_real.y + inner);
+        const to = loupeMap(a.*, loupe_real);
+        me.p = to;
+        if (me.action == .motion) me.action = .{ .motion = .{ .x = to.x - before.x, .y = to.y - before.y } };
+    }
+    cw.mouse_pt = loupeMap(loupe_anchor.?, loupe_real);
+}
+
+/// Puts the system pointer at `q` (device pixels) where the system allows
+/// it (X11, Windows, macOS; not Wayland). Whether it did.
+fn warpPointerToPx(q: dvui.Point.Physical) bool {
+    if (dvui.backend.kind != .sdl3) return false;
+    const c = dvui.backend.c;
+    const drv = c.SDL_GetCurrentVideoDriver() orelse return false;
+    if (std.mem.eql(u8, std.mem.span(drv), "wayland")) return false;
+    // Window coordinates per pixel as SDL has them (not DVUI's natural
+    // scale, which X11's scaling factor sets without changing them).
+    const win = dvui.currentWindow().backend.impl.window;
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var pw: c_int = 0;
+    var ph: c_int = 0;
+    if (!c.SDL_GetWindowSize(win, &w, &h) or !c.SDL_GetWindowSizeInPixels(win, &pw, &ph) or w <= 0 or pw <= 0) return false;
+    const k = @as(f32, @floatFromInt(w)) / @as(f32, @floatFromInt(pw));
+    c.SDL_WarpMouseInWindow(win, q.x * k, q.y * k);
+    return true;
+}
+
+/// The loupe about the pointer: the document drawn again at three times
+/// the view's scale, the point under the pointer staying under it, in a
+/// square clipped to the canvas, with what the mode draws over it.
+fn drawLoupe(area: dvui.Rect.Physical) void {
+    // While Z is held short of a hold, ask for the frame that shows it.
+    if (zoom_hold) |zh| if (!zh.used and !zh.out and dvui.frameTimeNS() - zh.since < loupe_hold_ns) dvui.refresh(null, @src(), null);
+    if (!loupeShown()) return;
+    // Centred on its anchor; the reticle where the hand really is.
+    const p = loupe_anchor orelse return;
+    const ns = dvui.windowNaturalScale();
+    const half = loupe_side / 2 * ns;
+    const r: dvui.Rect.Physical = .{ .x = p.x - half, .y = p.y - half, .w = 2 * half, .h = 2 * half };
+    // A soft shadow and a frame, drawn first, in the canvas's clip.
+    r.outsetAll(3 * ns).offsetPoint(.{ .x = 2 * ns, .y = 3 * ns }).fill(.all(6 * ns), .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
+    const saved = state.view;
+    defer state.view = saved;
+    zoomAbout(area, p, loupe_scale);
+    {
+        const prev = dvui.clip(r);
+        defer dvui.clipSet(prev);
+        area.fill(.square, .{ .color = .{ .color = colors.desk } });
+        drawDocument(area, true);
+        if (sketch_edit != null) {
+            drawSketchMode(area);
+            drawSnapGuides(area);
+        } else if (panel_edit != null) {
+            drawPanelEdit(area);
+        } else {
+            drawPicked(area);
+            drawSelection(area);
+            drawConstraintMarks(area);
+            drawHover(area);
+        }
+    }
+    r.stroke(.all(4 * ns), .{ .thickness = 1.5 * ns, .color = .{ .color = colors.ink.opacity(0.55) } });
+    // The pointer, over the loupe, where the hand is: the main pass's
+    // was covered.
+    if (drawnPointerWanted()) pickRing(loupe_real);
 }
 
 /// The margins as translucent bands inside the sheet's edge, and the ink
@@ -16365,29 +16587,27 @@ fn drawSnapGuides(area: dvui.Rect.Physical) void {
         snap_guide = .{};
         return;
     }
+    // Drawing assists: in the construction style, the grid's a little
+    // fainter than a snap to another object's.
     const t = dvui.windowNaturalScale();
-    const grid_ink: dvui.ColorOrGradient = .{ .color = colors.select.opacity(0.55) };
-    const ink: dvui.ColorOrGradient = .{ .color = colors.snap };
+    const grid_ink = colors.construction.opacity(0.6);
+    const ink = colors.construction;
     const Draw = struct {
-        fn guide(ar: dvui.Rect.Physical, g: geom.snap.Target, vertical: bool, th: f32, gi: dvui.ColorOrGradient, oi: dvui.ColorOrGradient) void {
+        fn guide(ar: dvui.Rect.Physical, g: geom.snap.Target, vertical: bool, th: f32, gi: dvui.Color, oi: dvui.Color) void {
             const full = !std.math.isFinite(g.lo);
             const a0: geom.Point = if (vertical) .{ .x = g.lo, .y = g.at } else .{ .x = g.at, .y = g.lo };
             const a1: geom.Point = if (vertical) .{ .x = g.hi, .y = g.at } else .{ .x = g.at, .y = g.hi };
             if (full) {
                 const q = state.view.toPx(ar, .{ .x = g.at, .y = g.at });
                 const pts: [2]dvui.Point.Physical = if (vertical) .{ .{ .x = ar.x, .y = q.y }, .{ .x = ar.x + ar.w, .y = q.y } } else .{ .{ .x = q.x, .y = ar.y }, .{ .x = q.x, .y = ar.y + ar.h } };
-                dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = th, .color = if (g.kind == .grid) gi else oi });
+                construction_style.line(&pts, if (g.kind == .grid) gi else oi, th);
                 return;
             }
             const p0 = state.view.toPx(ar, a0);
             const p1 = state.view.toPx(ar, a1);
-            dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = th, .color = oi });
-            // Small crosses at its ends, as smart guides mark them.
-            const r = 3 * th;
-            for ([_]dvui.Point.Physical{ p0, p1 }) |c| {
-                dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x - r, .y = c.y - r }, .{ .x = c.x + r, .y = c.y + r } } }, .{ .thickness = th, .color = oi });
-                dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x - r, .y = c.y + r }, .{ .x = c.x + r, .y = c.y - r } } }, .{ .thickness = th, .color = oi });
-            }
+            construction_style.line(&.{ p0, p1 }, oi, th);
+            // Its ends marked, the points it lines up.
+            for ([_]dvui.Point.Physical{ p0, p1 }) |c| construction_style.point(c, oi, 3.5);
         }
     };
     if (snap_guide.x) |g| Draw.guide(area, g, false, t, grid_ink, ink);
@@ -16396,9 +16616,9 @@ fn drawSnapGuides(area: dvui.Rect.Physical) void {
         .none => {},
         .line => |l| {
             const g: layout.model.Guide = .{ .at = l.at, .angle = std.math.atan2(l.dir.y, l.dir.x) * 180 / std.math.pi };
-            if (g.clip(guideClipBox(area, shown_space))) |seg| dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) } }, .{ .thickness = 1.5 * t, .color = ink });
+            if (g.clip(guideClipBox(area, shown_space))) |seg| construction_style.line(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, ink, 1.5 * t);
         },
-        .point => |p| skRing(state.view.toPx(area, p), 5 * t, colors.snap, 1.5 * t),
+        .point => |p| construction_style.point(state.view.toPx(area, p), ink, 5),
     }
 }
 
@@ -17007,7 +17227,8 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 }
             } else if (inv.action == kact("view.zoom-hold")) {
                 if (cursorKeysReach()) {
-                    zoom_hold = .{ .out = inv.arg == 1 };
+                    // A key repeating while held keeps the hold it began.
+                    if (zoom_hold == null) zoom_hold = .{ .out = inv.arg == 1, .since = dvui.frameTimeNS() };
                     e.handle(@src(), box.data());
                     continue;
                 }
@@ -17036,10 +17257,17 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             // Tapped, no drag: a step about the pointer.
             const zh = zoom_hold.?;
             zoom_hold = null;
-            if (!zh.used) {
+            if (zh.used) {
+                // A Z-drag zoomed the view.
+            } else if (zh.out) {
+                // Shift+Z tapped: a zoom step out about the pointer.
                 const pct = zoomPercent();
-                const to = display.nextZoom(pct, !zh.out);
+                const to = display.nextZoom(pct, false);
                 if (pct > 0) zoomAbout(area, dvui.currentWindow().mouse_pt, to / pct);
+            } else if (dvui.frameTimeNS() - zh.since < loupe_hold_ns) {
+                // Z tapped: the loupe on or off. (Held, it showed only
+                // while held.)
+                loupe_on = !loupe_on;
             }
             e.handle(@src(), box.data());
             dvui.refresh(null, @src(), box.data().id);
@@ -17760,7 +17988,7 @@ pub const ScrollMode = enum { auto, zoom, pan };
 var scroll_mode: ScrollMode = .auto;
 
 /// Z held: zooming out when tapped, and whether a drag has used it.
-var zoom_hold: ?struct { out: bool = false, used: bool = false } = null;
+var zoom_hold: ?struct { out: bool = false, used: bool = false, since: i128 = 0 } = null;
 /// A Z-drag: where it zooms about.
 var zoom_drag: ?dvui.Point.Physical = null;
 /// A Shift+Space pan's axis, once the drag has chosen it.
@@ -30646,7 +30874,9 @@ fn drawGuides(area: dvui.Rect.Physical) void {
             .guide => |c| c.space == shown_space and c.index == gi,
             else => false,
         };
-        dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) } }, .{ .thickness = (if (chosen) @as(f32, 1.6) else 1) * ns, .color = .{ .color = colors.construction.opacity(if (chosen) 1 else 0.7) } });
+        const c = if (chosen) colors.select else colors.construction;
+        if (fluorescent(c)) glowUnder(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, false, ns, c);
+        construction_style.line(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, c, (if (chosen) @as(f32, 1.6) else 1) * ns);
     }
 }
 
@@ -30661,8 +30891,8 @@ fn drawConstructionPreview(area: dvui.Rect.Physical) void {
     if (shiftHeld()) angle = @round(angle / 15) * 15;
     const g: layout.model.Guide = .{ .at = p0, .angle = angle };
     const seg = g.clip(guideClipBox(area, shown_space)) orelse return;
-    dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) } }, .{ .thickness = ns, .color = .{ .color = colors.construction.opacity(0.45) } });
-    skRing(state.view.toPx(area, p0), 4 * ns, colors.construction, 1.5 * ns);
+    construction_style.line(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, colors.construction, ns);
+    construction_style.point(state.view.toPx(area, p0), colors.construction, 5);
 }
 
 /// Whether Shift is held now.
@@ -33463,15 +33693,9 @@ fn engageLock(back: bool) bool {
 /// Puts the system pointer on canvas point `p` where the system allows it
 /// (X11; not Wayland).
 fn warpPointerTo(p: geom.Point) void {
-    if (dvui.backend.kind != .sdl3) return;
-    const c = dvui.backend.c;
-    const drv = c.SDL_GetCurrentVideoDriver() orelse return;
-    if (std.mem.eql(u8, std.mem.span(drv), "wayland")) return;
     const area = canvas_px orelse return;
     const q = state.view.toPx(area, p);
-    const ns = dvui.windowNaturalScale();
-    c.SDL_WarpMouseInWindow(dvui.currentWindow().backend.impl.window, q.x / ns, q.y / ns);
-    engage_lock_px = q;
+    if (warpPointerToPx(q)) engage_lock_px = q;
 }
 
 /// The canvas area last drawn, device pixels.
@@ -40142,7 +40366,7 @@ fn drawSketches(area: dvui.Rect.Physical) void {
             defer dvui.clipSet(clip);
             for (it.sketch.geometry.items) |g| {
                 if (g.removed or g.reference or !g.construction or !it.hidden.shows(layout.tags.ofGeometry(g))) continue;
-                skDrawGeometry(area, it, g, colors.guide.opacity(0.35), px, true);
+                skDrawGeometry(area, it, g, colors.construction.opacity(0.5), px, true);
             }
         }
         for (it.sketch.geometry.items) |g| {
@@ -40176,7 +40400,10 @@ fn skDrawGeometry(area: dvui.Rect.Physical, it: SkPlace, g: skl.Geometry, colour
     const s = it.sketch;
     const a = dvui.currentWindow().arena();
     switch (g.kind) {
-        .point => |p| skDot(skPx(area, it, skVal(s, p)), 2.5 * dvui.windowNaturalScale(), colour),
+        .point => |p| if (dashed)
+            construction_style.point(skPx(area, it, skVal(s, p)), colour, 4)
+        else
+            skDot(skPx(area, it, skVal(s, p)), 2.5 * dvui.windowNaturalScale(), colour),
         .affine => {},
         // A macro's sections (a tessellation's edges), each stroked on
         // its own.
@@ -40273,28 +40500,9 @@ fn skExternalCorner(s: *const skl.Sketch, obj: skl.GroupId, g: skl.GeomId, p: ge
     return true;
 }
 
-/// An open polyline, dashed on the screen.
+/// An open polyline in the construction style's pattern.
 fn skDashed(pts: []const dvui.Point.Physical, colour: dvui.Color, thick: f32) void {
-    const dash: f32 = 5 * dvui.windowNaturalScale();
-    var phase: f32 = 0;
-    for (1..pts.len) |i| {
-        const a = pts[i - 1];
-        const b = pts[i];
-        const len = @sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
-        if (len == 0) continue;
-        var t: f32 = 0;
-        while (t < len) {
-            const in_dash = @mod(phase + t, 2 * dash) < dash;
-            const step = @min(len - t, dash - @mod(phase + t, dash));
-            if (in_dash) {
-                const p0: dvui.Point.Physical = .{ .x = a.x + (b.x - a.x) * t / len, .y = a.y + (b.y - a.y) * t / len };
-                const p1: dvui.Point.Physical = .{ .x = a.x + (b.x - a.x) * (t + step) / len, .y = a.y + (b.y - a.y) * (t + step) / len };
-                dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = thick, .color = .{ .color = colour } });
-            }
-            t += @max(step, 0.01);
-        }
-        phase += len;
-    }
+    construction_style.line(pts, colour, thick);
 }
 
 /// The selected pieces of curves, and with Shift held (no tool), what a
@@ -40711,17 +40919,20 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         var colour = if (isFree(an, id))
             (if (encl) colors.enclosed else colors.ink)
         else if (encl) colors.enclosed_fixed else colors.fixed;
+        // Construction in the construction style: its colour (deeper
+        // when held fully), its pattern; a conflict or the selection
+        // still shows over it.
+        if (g.construction) colour = if (isFree(an, id)) colors.construction else mix(colors.construction, colors.ink, 0.35);
         if (conflicted(an, s, id)) colour = colors.overflow;
         if (skSelected(.{ .curve = id })) colour = colors.select;
-        skDrawGeometry(area, it, g, if (g.construction) colour.opacity(0.75) else colour, if (g.construction) px else 2 * px, g.construction);
+        skDrawGeometry(area, it, g, colour, if (g.construction) px else 2 * px, g.construction);
         if (!it.shows(.points)) continue;
-        // A Bézier curve's handles: thin lines from its ends to their
-        // control points (dragged to shape it).
+        // A Bézier curve's handles: construction lines from its ends to
+        // their control points (dragged to shape it), never output.
         if (g.kind == .bezier) {
             const q = s.bezierPoints(g.kind.bezier);
-            const hc = colour.opacity(0.6);
-            dvui.Path.stroke(.{ .points = &.{ skPx(area, it, q[0]), skPx(area, it, q[1]) } }, .{ .thickness = px, .color = .{ .color = hc } });
-            dvui.Path.stroke(.{ .points = &.{ skPx(area, it, q[3]), skPx(area, it, q[2]) } }, .{ .thickness = px, .color = .{ .color = hc } });
+            skDashed(&.{ skPx(area, it, q[0]), skPx(area, it, q[1]) }, colors.construction, px);
+            skDashed(&.{ skPx(area, it, q[3]), skPx(area, it, q[2]) }, colors.construction, px);
         }
         var buf: [sk_points_max]skl.PointRef = undefined;
         const ext = skExternalObject(s, id);
@@ -40731,6 +40942,12 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
             // External geometry's curves come as many short pieces: only
             // their corners and loose ends are drawn as points.
             if (ext) |obj| if (!sel and !skExternalCorner(s, obj, id, p)) continue;
+            // Construction geometry's points and a curve's handles are
+            // construction points.
+            if (!sel and (g.construction or r.role == .control1 or r.role == .control2)) {
+                construction_style.point(skPx(area, it, p), if (g.construction) colour else colors.construction, 4);
+                continue;
+            }
             const rad: f32 = if (sel) 4 else 2.5;
             skDot(skPx(area, it, p), rad * px, if (sel) colors.select else colour);
         }
@@ -40836,10 +41053,10 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     const to: ?geom.Point = if (skDragMoving() != null) skDragTo() else if (sk_tool != .none) skClickPoint() else null;
     if (sk_tool != .none and sk_nclicks > 0) if (to) |p| {
         skToolPreview(area, it, p, px);
-        for (sk_clicks[0..sk_nclicks]) |c| skDot(skPx(area, it, c), 3 * px, colors.select);
+        for (sk_clicks[0..sk_nclicks]) |c| construction_style.point(skPx(area, it, c), colors.construction, 5);
     };
     if (to) |p| if (sk_pointer) |raw| if (sk_lock == null and skDist(raw, p) * state.view.ppm > 0.5)
-        skRing(skPx(area, it, p), 4 * px, colors.snap, 1.5 * px);
+        construction_style.point(skPx(area, it, p), colors.construction, 5);
     if (sk_box) |b| {
         const r = state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
         r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.1) } });
@@ -40873,22 +41090,28 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
 fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) void {
     const ar = dvui.currentWindow().arena();
     const last = sk_clicks[sk_nclicks - 1];
-    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, last), skPx(area, it, p) } }, .{ .thickness = px, .color = .{ .color = colors.select.opacity(0.5) } });
+    skDashed(&.{ skPx(area, it, last), skPx(area, it, p) }, colors.construction, px);
     // Tessellating finds the area round each click: not done each frame.
     if (sk_tool == .tessellate) return;
     var sb = it.sketch.clone(ar) catch return;
     const n0 = sb.geometry.items.len;
     const mk: SkMake = .{ .sandbox = &sb };
     _ = skToolMake(&mk, skStageClicks(p), sk_construction);
-    var segs: std.ArrayList(geom.Segment) = .empty;
+    // What it makes as construction (a polygon's circle, construction
+    // mode's lines) in the construction style; the rest as the selection.
     for (sb.geometry.items[@min(n0, sb.geometry.items.len)..]) |g| {
         if (g.removed) continue;
+        if (g.construction) {
+            skDrawGeometry(area, it, g, colors.construction, px, true);
+            continue;
+        }
+        var segs: std.ArrayList(geom.Segment) = .empty;
         switch (g.kind) {
             .point => |q| skDot(skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, colors.select),
             else => sb.appendSegments(ar, g, &segs) catch {},
         }
+        for (segs.items) |sg| skPreview(area, it, &.{sg});
     }
-    for (segs.items) |sg| skPreview(area, it, &.{sg});
 }
 
 /// The clicks a tool's preview is made from: those made, the pointer `p`
