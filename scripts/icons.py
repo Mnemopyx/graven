@@ -666,13 +666,31 @@ def fill_selection():
     return [("fill", grown(FILL_AREA, 2.6), "focus")] + polygon(FILL_AREA, "subject")
 
 
+def paint_can(cx, cy):
+    """The fill tool's pointer, the classic paint can: tipped to the left,
+    its paint pouring from the lip, the drop (hot) where the click lands."""
+    a = math.radians(-45)
+    rot = lambda pts: [(cx + x * math.cos(a) - y * math.sin(a), cy + x * math.sin(a) + y * math.cos(a)) for x, y in pts]
+    w, h = 2.7, 3.1
+    body = rot([(-w, -h), (w, -h), (w, h) , (-w, h)])
+    handle = rot(arc(0, -h, w, math.pi, 2 * math.pi, 12))
+    mouth = rot(ellipse_pts(0, -h, w, 1.1)[:-1])
+    lip = body[0]
+    r = 1.6
+    dc = (lip[0], lip[1] + 4.6)
+    drop = [lip] + arc(dc[0], dc[1], r, -math.pi * 0.2, math.pi * 1.2, 12)
+    return (polygon(body, "neutral") + polygon(mouth, "subject") + [("ink", handle)]
+            + width(polygon(drop, "hot"), 0.9))
+
+
 def fill_tool():
     """The fill tool: a click inside an area (the smallest closed path round
-    it) fills it."""
-    x0, y0, x1, y1 = 2.5, 2.5, 21.5, 16.5
-    return (polygon([(x0, y0), (x1, y0), (x0, y1)], "subject")
-            + existing(drawn([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]) + line(x0, y1, x1, y0))
-            + hot(7.5, 6.5) + pointer(7.5, 6.5))
+    it) fills it; the paint can there."""
+    x0, y0, x1, y1 = 2.0, 1.5, 22.0, 17.5
+    xs = 14.5  # where the line across the rectangle leaves its top
+    return (polygon([(x0, y0), (xs, y0), (x1, y1), (x0, y1)], "subject")
+            + existing(drawn([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]) + line(xs, y0, x1, y1))
+            + paint_can(10.8, 9.2))
 
 
 def add_caption():
