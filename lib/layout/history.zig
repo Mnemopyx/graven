@@ -830,7 +830,7 @@ pub const Writer = struct {
 };
 
 /// The tool and version segments record.
-pub const tool_version = "Graven 0.0.0";
+pub const tool_version = "Graven 0.1.0";
 
 /// A writer ID from 16 random bytes: a version 4 UUID.
 pub fn writerId(random: [16]u8) [16]u8 {

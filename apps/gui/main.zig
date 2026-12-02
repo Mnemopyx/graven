@@ -2806,9 +2806,41 @@ fn splash() void {
     // (made by scripts/logo.py).
     _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = graven_mark_png, .name = "graven-mark.png" } }, .shrink = .ratio }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = 150, .h = 150 }, .margin = .{ .h = 18 } });
     dvui.labelNoFmt(@src(), "Graven", .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(14) });
-    dvui.labelNoFmt(@src(), "Text, symbols and legends, set as exact geometry", .{}, .{ .gravity_x = 0.5, .padding = .{ .y = 4, .h = 10 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.7) } });
+    tagline();
     dvui.label(@src(), "Version {s}", .{layout.version}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1) });
     dvui.labelNoFmt(@src(), licence_text, .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+}
+
+/// The tagline under the name (the owner, 2026-12-01), its terms each
+/// with a tooltip saying what it means here.
+fn tagline() void {
+    const parts = [_]struct { text: []const u8, tip: ?[]const u8 = null }{
+        .{ .text = "CAD", .tip = "Computer-aided design: geometry drawn, constrained and measured exactly (sketches, dimensions, constraints)" },
+        .{ .text = "/" },
+        .{ .text = "CAM", .tip = "Computer-aided manufacturing: that geometry made into what machines and services take (cut, engraved, printed: SVG, 3MF, STEP, PDF)" },
+        .{ .text = " for " },
+        .{ .text = "glyphic", .tip = "Glyphic: of carved or engraved characters and symbols (Greek glyphē, a carving): text and symbols set as shapes whose legibility and look matter" },
+        .{ .text = " and " },
+        .{ .text = "graphic", .tip = "Graphic: of drawing and marks: line art, strokes, fills and images, placed and made with the text" },
+        .{ .text = " representation" },
+    };
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5, .padding = .{ .y = 4, .h = 10 } });
+    defer row.deinit();
+    const ink = dvui.themeGet().color(.window, .text);
+    inline for (parts, 0..) |p, i| {
+        // A term: underlined faintly with dots, its tooltip on hover.
+        var wd: dvui.WidgetData = undefined;
+        dvui.labelNoFmt(@src(), p.text, .{}, .{ .id_extra = i, .padding = .{}, .data_out = &wd, .color_text = .{ .color = ink.opacity(if (p.tip != null) 0.85 else 0.7) } });
+        if (p.tip) |tip| {
+            const r = wd.borderRectScale().r;
+            const ns = dvui.windowNaturalScale();
+            var x = r.x;
+            while (x < r.x + r.w) : (x += 3 * ns) {
+                (dvui.Rect.Physical{ .x = x, .y = r.y + r.h - 1.5 * ns, .w = 1.2 * ns, .h = 1.2 * ns }).fill(.{}, .{ .color = .{ .color = ink.opacity(0.45) } });
+            }
+            dvui.tooltip(@src(), .{ .active_rect = r }, "{s}", .{tip}, .{ .id_extra = i });
+        }
+    }
 }
 
 /// The message of the day: a `# ` line a heading, paragraphs between
