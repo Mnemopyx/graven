@@ -7099,67 +7099,91 @@ fn menu() ?dvui.App.Result {
     if (tmenuE(@src(), "menu.view", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
+        // Related choices gathered under one item each, their choices in
+        // a submenu (the owner, 2026-12-01: a shorter View menu).
         if (menuAction("menu.view.zoom-fit", false, "view", kact("view.zoom-fit"), 0, false, 1)) m.close();
         if (menuAction("menu.view.zoom-all", false, "view", kact("view.zoom-all"), 0, false, 2)) m.close();
-        if (menuAction("menu.view.frame-edit", false, "view", kact("view.frame-edit"), 0, false, 7)) m.close();
-        if (menuAction("menu.view.reveal", false, "view", kact("view.reveal"), 0, false, 9)) m.close();
-        if (menuAction("menu.panes.toggle-auto", false, "global", kact("panes.toggle-auto"), 0, false, 8)) m.close();
+        if (tmenuE(@src(), "menu.view.zoom", false, .{ .submenu = true }, .{ .expand = .horizontal })) |zr| {
+            var zm = menus.floatingMenu(@src(), .{ .from = zr }, .{});
+            defer zm.deinit();
+            if (menuAction("menu.view.actual-size", false, "view", kact("view.zoom-to"), 100, false, 3)) m.close();
+            if (menuAction("menu.view.zoom-200", false, "view", kact("view.zoom-to"), 200, false, 4)) m.close();
+            if (menuAction("menu.view.zoom-in", false, "view", kact("view.zoom-in"), 0, false, 5)) m.close();
+            if (menuAction("menu.view.zoom-out", false, "view", kact("view.zoom-out"), 0, false, 6)) m.close();
+            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
+            if (menuAction("menu.view.frame-edit", false, "view", kact("view.frame-edit"), 0, false, 7)) m.close();
+            if (menuAction("menu.view.reveal", false, "view", kact("view.reveal"), 0, false, 9)) m.close();
+        }
+        if (tmenuE(@src(), "menu.view.views", false, .{ .submenu = true }, .{ .expand = .horizontal })) |vr| {
+            var vm = menus.floatingMenu(@src(), .{ .from = vr }, .{});
+            defer vm.deinit();
+            if (menuAction("menu.views.split-across", false, "global", kact("views.split-across"), 0, false, 20)) m.close();
+            if (menuAction("menu.views.split-down", false, "global", kact("views.split-down"), 0, false, 21)) m.close();
+            if (menuAction("menu.views.maximize", vl.maximized != docviews.none, "global", kact("views.maximize"), 0, false, 22)) m.close();
+            if (menuAction("menu.views.next", false, "global", kact("views.next"), 0, false, 23)) m.close();
+            if (menuAction("menu.views.close", false, "global", kact("views.close"), 0, vl.open[vl.active] and blk: {
+                var c: usize = 0;
+                for (vl.open) |o| {
+                    if (o) c += 1;
+                }
+                break :blk c <= 1;
+            }, 24)) m.close();
+        }
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
-        if (menuAction("menu.views.split-across", false, "global", kact("views.split-across"), 0, false, 20)) m.close();
-        if (menuAction("menu.views.split-down", false, "global", kact("views.split-down"), 0, false, 21)) m.close();
-        if (menuAction("menu.views.maximize", vl.maximized != docviews.none, "global", kact("views.maximize"), 0, false, 22)) m.close();
-        if (menuAction("menu.views.next", false, "global", kact("views.next"), 0, false, 23)) m.close();
-        if (menuAction("menu.views.close", false, "global", kact("views.close"), 0, vl.open[vl.active] and blk: {
-            var c: usize = 0;
-            for (vl.open) |o| {
-                if (o) c += 1;
-            }
-            break :blk c <= 1;
-        }, 24)) m.close();
-        if (menuAction("menu.view.actual-size", false, "view", kact("view.zoom-to"), 100, false, 3)) m.close();
-        if (menuAction("menu.view.zoom-200", false, "view", kact("view.zoom-to"), 200, false, 4)) m.close();
-        if (menuAction("menu.view.zoom-in", false, "view", kact("view.zoom-in"), 0, false, 5)) m.close();
-        if (menuAction("menu.view.zoom-out", false, "view", kact("view.zoom-out"), 0, false, 6)) m.close();
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
         // DVUI's interface font has no check mark; a bullet marks what is on.
         // The grid: whether this canvas or frame has one (the document's),
-        // and how grids are drawn (a preference): lines, dots or pluses.
-        {
+        // and how grids are drawn (a preference): lines, dots or pluses;
+        // and snapping.
+        if (tmenuE(@src(), "menu.view.grid-snap", false, .{ .submenu = true }, .{ .expand = .horizontal })) |gr| {
+            var gm_ = menus.floatingMenu(@src(), .{ .from = gr }, .{});
+            defer gm_.deinit();
             const on = ViewLayer.grid.shown();
             if (tmenuE(@src(), "menu.view.grid", on, .{}, .{ .expand = .horizontal, .id_extra = 3 }) != null) {
                 ViewLayer.grid.toggle();
                 m.close();
             }
+            inline for (.{ bg_grid.Mode.lines, bg_grid.Mode.dots, bg_grid.Mode.pluses }, 0..) |gm, gi| {
+                if (tmenuE(@src(), "menu.view.grids-as." ++ @tagName(gm), gridLook() == gm, .{}, .{ .expand = .horizontal, .id_extra = gi }) != null) {
+                    grid_mode = gm;
+                    m.close();
+                }
+            }
+            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 94 });
+            if (menuAction("menu.view.snap-grid", snap_grid, "view", kact("view.snap-grid"), 0, false, 11)) m.close();
+            if (menuAction("menu.view.snap-objects", snap_objects, "view", kact("view.snap-objects"), 0, false, 12)) m.close();
         }
-        inline for (.{ bg_grid.Mode.lines, bg_grid.Mode.dots, bg_grid.Mode.pluses }, 0..) |gm, gi| {
-            if (tmenuE(@src(), "menu.view.grids-as." ++ @tagName(gm), gridLook() == gm, .{}, .{ .expand = .horizontal, .id_extra = gi }) != null) {
-                grid_mode = gm;
-                m.close();
+        if (tmenuE(@src(), "menu.view.canvas-theme", false, .{ .submenu = true }, .{ .expand = .horizontal })) |tr| {
+            var tm = menus.floatingMenu(@src(), .{ .from = tr }, .{});
+            defer tm.deinit();
+            inline for (canvas_theme.all, 0..) |t, ti| {
+                if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @intFromEnum(t), false, 40 + ti)) m.close();
             }
         }
-        if (menuAction("menu.view.snap-grid", snap_grid, "view", kact("view.snap-grid"), 0, false, 11)) m.close();
-        if (menuAction("menu.view.snap-objects", snap_objects, "view", kact("view.snap-objects"), 0, false, 12)) m.close();
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 94 });
-        inline for (canvas_theme.all, 0..) |t, ti| {
-            if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @intFromEnum(t), false, 40 + ti)) m.close();
-        }
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 93 });
-        if (menuAction("menu.view.scrolling-auto", scroll_mode == .auto, "view", kact("view.scrolling"), 0, false, 30)) m.close();
-        if (menuAction("menu.view.scrolling-zoom", scroll_mode == .zoom, "view", kact("view.scrolling"), 1, false, 31)) m.close();
-        if (menuAction("menu.view.scrolling-pan", scroll_mode == .pan, "view", kact("view.scrolling"), 2, false, 32)) m.close();
-        if (tmenuE(@src(), "menu.view.display-correction", false, .{}, .{ .expand = .horizontal }) != null) {
-            display_window = true;
-            m.close();
-        }
-        if (tmenuE(@src(), "menu.view.calibrate-screen-size", false, .{}, .{ .expand = .horizontal }) != null) {
-            openSizeWindow();
-            m.close();
-        }
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 90 });
         if (tmenuE(@src(), "menu.view.show-text-construction", show_construction, .{}, .{ .expand = .horizontal }) != null) {
             show_construction = !show_construction;
             m.close();
         }
+        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 93 });
+        if (tmenuE(@src(), "menu.view.scrolling", false, .{ .submenu = true }, .{ .expand = .horizontal })) |sr| {
+            var sm = menus.floatingMenu(@src(), .{ .from = sr }, .{});
+            defer sm.deinit();
+            if (menuAction("menu.view.scrolling-auto", scroll_mode == .auto, "view", kact("view.scrolling"), 0, false, 30)) m.close();
+            if (menuAction("menu.view.scrolling-zoom", scroll_mode == .zoom, "view", kact("view.scrolling"), 1, false, 31)) m.close();
+            if (menuAction("menu.view.scrolling-pan", scroll_mode == .pan, "view", kact("view.scrolling"), 2, false, 32)) m.close();
+        }
+        if (tmenuE(@src(), "menu.view.screen", false, .{ .submenu = true }, .{ .expand = .horizontal })) |dr| {
+            var dm = menus.floatingMenu(@src(), .{ .from = dr }, .{});
+            defer dm.deinit();
+            if (tmenuE(@src(), "menu.view.display-correction", false, .{}, .{ .expand = .horizontal }) != null) {
+                display_window = true;
+                m.close();
+            }
+            if (tmenuE(@src(), "menu.view.calibrate-screen-size", false, .{}, .{ .expand = .horizontal }) != null) {
+                openSizeWindow();
+                m.close();
+            }
+        }
+        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 90 });
         // Pane layouts: which is in use, and saving or resetting it.
         if (tmenuE(@src(), "menu.view.pane-layout", false, .{ .submenu = true }, .{ .expand = .horizontal })) |lr| {
             var lm = menus.floatingMenu(@src(), .{ .from = lr }, .{});
@@ -7177,12 +7201,17 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.panes.layout-reset", false, "global", kact("panes.layout-reset"), 0, false, 22)) m.close();
         }
         // Each pane pinned in or auto-hide, as a click on its tab sets it.
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 9 });
-        for (all_panes, 0..) |pane, pi| {
-            var buf: [96]u8 = undefined;
-            if (tmenuNamed(@src(), "menu.view.pane-pinned", menuText(ui_labels.fill(&buf, ui_labels.get("menu.view.pane-pinned"), .{pane.name}), pane.pinned), .{}, .{ .expand = .horizontal, .id_extra = 40 + pi }) != null) {
-                applyTab(pane, .toggle);
-                m.close();
+        if (tmenuE(@src(), "menu.view.panes", false, .{ .submenu = true }, .{ .expand = .horizontal })) |pr| {
+            var pm = menus.floatingMenu(@src(), .{ .from = pr }, .{});
+            defer pm.deinit();
+            if (menuAction("menu.panes.toggle-auto", false, "global", kact("panes.toggle-auto"), 0, false, 8)) m.close();
+            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 9 });
+            for (all_panes, 0..) |pane, pi| {
+                var buf: [96]u8 = undefined;
+                if (tmenuNamed(@src(), "menu.view.pane-pinned", menuText(ui_labels.fill(&buf, ui_labels.get("menu.view.pane-pinned"), .{pane.name}), pane.pinned), .{}, .{ .expand = .horizontal, .id_extra = 40 + pi }) != null) {
+                    applyTab(pane, .toggle);
+                    m.close();
+                }
             }
         }
     }
