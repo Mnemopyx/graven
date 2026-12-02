@@ -776,7 +776,7 @@ const State = struct {
 };
 
 /// What a canvas drag does: pick things, or draw out a new panel.
-const Tool = enum { select, construction, add_panel, add_tracks, add_art, select_area, constrain, join, new_sketch, insert_figure, add_array, transform };
+const Tool = enum { select, construction, add_panel, add_tracks, add_art, select_area, constrain, join, insert_figure, add_array, transform };
 
 /// The array tool's choices (its drop): the cell counts across and down.
 /// Apply arms the tool; a drag then lays the array's cells over the area
@@ -3875,6 +3875,17 @@ fn frame() !dvui.App.Result {
     if (sample_bezier) {
         sample_bezier = false;
         loadBezierSample();
+    }
+    // New sketch from the canvas's key or button: made here, between
+    // frames, so its tab opens (made amid the canvas's events, the tab
+    // was taken back).
+    if (new_sketch_pending) {
+        new_sketch_pending = false;
+        newSketchInOwnSpace();
+    }
+    if (open_sketch_pending) |ski| {
+        open_sketch_pending = null;
+        if (act(.homeSpace, .{ski})) |home| openHome(home) else |_| tell("The sketch's own space was not made. ");
     }
     if (sample_wires) {
         sample_wires = false;
@@ -10072,6 +10083,11 @@ var sample_arcs = false;
 var sample_circles = false;
 var sample_ellipses = false;
 var sample_bezier = false;
+/// New sketch asked for from the canvas: made at the next frame's start.
+var new_sketch_pending = false;
+/// A sketch to edit, asked for from a view of it: its own space opened
+/// at the next frame's start.
+var open_sketch_pending: ?usize = null;
 var sample_wires = false;
 var sample_texts = false;
 /// GRAVEN_SAMPLE=connections: the sketch panel sample with a second
@@ -16779,10 +16795,6 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                         const p = snap(at);
                         state.drag = .{ .start = p, .at = p };
                     }
-                } else if (state.tool == .new_sketch and me.button.pointer()) {
-                    state.tool = .select;
-                    state.press_consumed = true;
-                    newSketchAt(state.view.toMm(area, me.p));
                 } else if (state.tool == .constrain and me.button.pointer()) {
                     constrainClick();
                     state.press_consumed = true;
@@ -18328,16 +18340,15 @@ fn toolBar() void {
     // the context yet; elsewhere only those that apply.
     // On a canvas or in a frame: start a sketch where the next click lands.
     // Nothing is drawn directly on a canvas or in a frame, only inside a
-    // container (the owner, 2026-11-22). A sketch is one: what is drawn in
-    // it stays in it. New sketch: one where the next click lands.
+    // container (the owner, 2026-11-22). New sketch: always in its own
+    // space (the owner, 2026-12-01: no sketch is made on a canvas; a view
+    // of one is placed there once it exists).
     if (showTool(on_canvas)) {
         const prev_a = faintUnless(on_canvas);
         defer dvui.alphaSet(prev_a);
-        const on = state.tool == .new_sketch;
         var swd: dvui.WidgetData = undefined;
         keyIcon(@src(), "new-sketch", icons.graven(.new_sketch) orelse dvui.entypo.pencil, 0, .{
             .data_out = &swd,
-            .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         elementTip(@src(), swd.borderRectScale().r, "tool.new-sketch", false, 0);
     }
@@ -20608,7 +20619,8 @@ const button_handlers = [_]ButtonHandler{
     handler("tool.new-sketch", struct {
         fn f(_: i32) void {
             state.drag = null;
-            state.tool = if (state.tool == .new_sketch) .select else .new_sketch;
+            new_sketch_pending = true;
+            dvui.refresh(null, @src(), null);
         }
     }.f),
     handler("tool.add-shape", struct {
@@ -22052,7 +22064,7 @@ const button_handlers = [_]ButtonHandler{
                 .sketch => |v| v,
                 else => return,
             };
-            enterSketch(.{ .space = v.space, .index = v.index });
+            editInOwnSpace(.{ .space = v.space, .index = v.index });
         }
     }.f),
     handler("sketch-view.make-panel", struct {
@@ -26087,7 +26099,6 @@ fn statusContent() void {
             std.fmt.allocPrint(dvui.currentWindow().arena(), "Add polar array: drag from its centre out to its edge; {d} around, {d} rings · Esc cancels", .{ array_tool.around, array_tool.rings })
         else
             std.fmt.allocPrint(dvui.currentWindow().arena(), "Add array: drag out its {d} × {d} cells · Esc cancels", .{ array_tool.cols, array_tool.rows })) catch "Add array: drag out its cells · Esc cancels",
-        .new_sketch => "New sketch: click where its origin goes · Esc cancels",
         .insert_figure => "Insert figure: drag out its size (its proportions kept), or click for its own size · Esc cancels",
         .constrain => if (constrain_first == null) "Constrain: click an edge, centre line or origin line of what is to move · Esc cancels" else "Constrain: click what it keeps to (its own, a peer's, or the parent's) · Esc cancels",
     };
@@ -34573,6 +34584,15 @@ fn skAnalysis() ?skl.solver.Analysis {
     return sk_an;
 }
 
+/// Edits the sketch view `ref` shows, in the sketch's own space (the
+/// owner, 2026-12-01: sketches are not made or edited on a canvas; a
+/// view there shows one).
+fn editInOwnSpace(ref: SketchRef) void {
+    const v = state.model.sketchView(ref.space, ref.index) catch return;
+    open_sketch_pending = state.model.sketchIndex(v.sketch) orelse return;
+    dvui.refresh(null, @src(), null);
+}
+
 fn enterSketch(ref: SketchRef) void {
     const v = state.model.sketchView(ref.space, ref.index) catch return;
     enterSketchAt(state.model.sketchIndex(v.sketch) orelse return, ref.space, v.at);
@@ -36159,19 +36179,6 @@ fn skDiscard() void {
     tell("The sketch's changes since the last update are discarded. ");
 }
 
-/// A new sketch in the shown space, its origin at `at`, then edited.
-fn newSketchAt(at: geom.Point) void {
-    var buf: [32]u8 = undefined;
-    const name = state.model.freshName(&buf, .sketches, "Sketch");
-    const p: geom.Point = .{ .x = @round(at.x * 2) / 2, .y = @round(at.y * 2) / 2 };
-    const idx = act(.addSketch, .{ shown_space, name, p }) catch {
-        tell("The sketch was not started. ");
-        return;
-    };
-    state.model.sketches.items[idx].default_name = true;
-    enterSketch(.{ .space = shown_space, .index = state.model.spaces.items[shown_space].sketch_views.items.len - 1 });
-}
-
 /// Why the last sketch edit was refused, shown before the sketch's
 /// readout (which is written every frame) until `sk_note_until`.
 var sk_note: []const u8 = "";
@@ -36268,7 +36275,7 @@ fn pickSketch(ref: SketchRef) void {
     const now = dvui.frameTimeNS();
     if (sk_last_pick) |lp| if (std.meta.eql(lp.ref, ref) and now - lp.ns < 500 * std.time.ns_per_ms) {
         sk_last_pick = null;
-        enterSketch(ref);
+        editInOwnSpace(ref);
         return;
     };
     sk_last_pick = .{ .ref = ref, .ns = now };

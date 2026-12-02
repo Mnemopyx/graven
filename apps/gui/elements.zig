@@ -1098,7 +1098,7 @@ pub const all = [_]Element{
     .{ .id = "tool.delete-prototype", .kind = .button, .label = "Delete prototype", .tip = "Delete: only while no tile is made from it" },
     .{ .id = "tool.duplicate-prototype", .kind = .button, .label = "Duplicate prototype", .tip = "Duplicate: a copy to make a variant of" },
     .{ .id = "tool.fit-to-tiles", .kind = .button, .label = "Fit to tiles", .tip = "Fit to tiles: make the rows or columns as long as the longest paragraph" },
-    .{ .id = "tool.new-sketch", .kind = .button, .label = "New sketch", .tip = "New sketch: click where its origin goes, then draw and constrain it" },
+    .{ .id = "tool.new-sketch", .kind = .button, .label = "New sketch", .tip = "New sketch, in its own space: draw and constrain it there, then place views of it on a canvas" },
     .{ .id = "tool.transform", .kind = .button, .label = "Transform", .tip = "Transform: drag to rotate, skew or scale the chosen object about its origin (M switches); its geometry is kept as made" },
     .{ .id = "tool.transform-mode", .kind = .button, .label = "Rotate, skew or scale", .tip = "The Transform tool's drag: rotate, skew or scale" },
     .{ .id = "tool.select-area", .kind = .button, .label = "Select area", .tip = "Select area: drag around objects to pick them together, to move or copy into a frame" },
