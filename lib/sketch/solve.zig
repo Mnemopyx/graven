@@ -129,7 +129,7 @@ pub fn analyse(s: *Sketch, gpa: Allocator, out: Allocator) root.Error!Analysis {
             .affine => false,
             .segment => |sg| free_var[sg.a.x] or free_var[sg.a.y] or free_var[sg.b.x] or free_var[sg.b.y],
             .circle => |ci| free_var[ci.c.x] or free_var[ci.c.y] or free_var[ci.r],
-            .arc => |ar| free_var[ar.c.x] or free_var[ar.c.y] or free_var[ar.a.x] or free_var[ar.a.y] or free_var[ar.b.x] or free_var[ar.b.y],
+            .arc => |ar| free_var[ar.c.x] or free_var[ar.c.y] or free_var[ar.a.x] or free_var[ar.a.y] or free_var[ar.b.x] or free_var[ar.b.y] or (if (ar.through) |m| free_var[m.x] or free_var[m.y] else false),
             .ellipse, .bezier => blk: {
                 var vb: [10]root.VarId = undefined;
                 for (s.varsOf(g, &vb)) |v| {

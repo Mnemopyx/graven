@@ -108,8 +108,10 @@ pub const Geometry = struct {
         segment: struct { a: Pt, b: Pt },
         circle: struct { c: Pt, r: VarId },
         /// Counter-clockwise from `a` to `b` about `c`; its radius is
-        /// |a - c|, and an internal equation keeps |b - c| the same.
-        arc: struct { c: Pt, a: Pt, b: Pt },
+        /// |a - c|, and an internal equation keeps |b - c| the same. How
+        /// it was drawn (`by`) is how it is shown and edited (the owner,
+        /// 2026-12-02): see `Arc`.
+        arc: Arc,
         /// An ellipse (the owner, 2026-11-28): about `c`, its semi-axes
         /// from `c` to `major` and to `minor` (points of it, roles `major`
         /// and `minor`; an internal equation keeps them at right angles;
@@ -145,13 +147,38 @@ pub const Geometry = struct {
     group: GroupId = no_group,
 };
 
+/// How an arc was drawn, which is how it is shown and edited (the owner,
+/// 2026-12-02: "the way the geometry is drawn is also how the geometry is
+/// shown and edited"). The same circle's piece in each; what differs is
+/// which of its points are its handles:
+/// * `centre`: about its centre, from its start to its end; its centre,
+///   start and end are its points.
+/// * `three_points`: from its start to its end through a third point of
+///   it (`through`, role `through`, held on it by an internal equation);
+///   its start, through point and end are its points, its centre only
+///   follows from them.
+/// * `tangent`: leaving the end of another curve along it, to its end
+///   (the join and the tangency are ordinary constraints); its start and
+///   end are its points.
+pub const ArcBy = enum { centre, three_points, tangent };
+
+/// An arc (see `Geometry.kind.arc`, `ArcBy`).
+pub const Arc = struct {
+    c: Pt,
+    a: Pt,
+    b: Pt,
+    by: ArcBy = .centre,
+    /// A three-point arc's third point: on it, between its ends as drawn.
+    through: ?Pt = null,
+};
+
 /// A point of a geometry: a point itself, a segment's or arc's start or
 /// end, a circle's or arc's centre, a ray's origin; a macro's bind point
 /// (`node`: a polar grid's `i`th angle, `j`th radius, either `last` for
 /// the last, which stays the last whatever its count).
 pub const PointRef = struct {
     geom: GeomId,
-    role: enum { point, start, end, centre, origin, node, major, minor, control1, control2 } = .point,
+    role: enum { point, start, end, centre, origin, node, major, minor, control1, control2, through } = .point,
     i: u32 = 0,
     j: u32 = 0,
 };
@@ -518,6 +545,7 @@ pub const Store = struct {
                 .start => a.a,
                 .end => a.b,
                 .centre => a.c,
+                .through => a.through orelse error.NoSuchPoint,
                 else => error.NoSuchPoint,
             },
             .ellipse => |e| switch (r.role) {
@@ -644,6 +672,13 @@ pub const Store = struct {
                 var l: Local = .{ .s = s };
                 const d = l.arcResidual(ar);
                 try out.add(.{ .kind = solve.Owner.internal, .index = @intCast(gi) }, d, l.used());
+                // A three-point arc's third point on it.
+                if (ar.through) |m| {
+                    var lm: Local = .{ .s = s };
+                    const cc = lm.p(ar.c);
+                    const dm = lm.p(m).sub(cc).len().sub(lm.p(ar.a).sub(cc).len());
+                    try out.add(.{ .kind = solve.Owner.internal, .index = @intCast(gi) }, dm, lm.used());
+                }
             },
             .ellipse => |e| {
                 // Its axes at right angles; an arc's ends on it.
@@ -1103,6 +1138,7 @@ pub const Local = struct {
                     l.addMap(ar.c, t);
                     l.addMap(ar.a, t);
                     l.addMap(ar.b, t);
+                    if (ar.through) |m| l.addMap(m, t);
                 },
                 .bezier => |bz| {
                     l.addMap(bz.a, t);
@@ -1585,7 +1621,7 @@ pub const Local = struct {
         }
     }
 
-    pub fn arcResidual(l: *Local, ar: @FieldType(@FieldType(Geometry, "kind"), "arc")) D {
+    pub fn arcResidual(l: *Local, ar: Arc) D {
         const cc = l.p(ar.c);
         return l.p(ar.b).sub(cc).len().sub(l.p(ar.a).sub(cc).len());
     }

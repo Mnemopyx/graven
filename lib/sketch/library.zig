@@ -553,18 +553,36 @@ pub fn addRect(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom.Box,
 // Arc ---------------------------------------------------------------------------
 
 pub const arc_type = "arc";
+pub const arc3_type = "3-point arc";
+pub const tangent_arc_type = "tangent arc";
+
+/// An arc's object type, by how it was drawn.
+pub fn arcType(by: root.geometry.ArcBy) []const u8 {
+    return switch (by) {
+        .centre => arc_type,
+        .three_points => arc3_type,
+        .tangent => tangent_arc_type,
+    };
+}
 
 /// Adds an arc as a library object (the owner, 2026-11-28: parameterized
 /// arcs): about `c`, counter-clockwise from `p0` to `p1`'s angle. It has
 /// no contract beyond its own (its ends on one circle); its parameters `r`
 /// (its radius), `start` and `end` (its ends' directions from its centre,
-/// counter-clockwise from the x axis). However it was placed (by its
-/// centre, by three points, tangent to a line), it is the same object.
+/// counter-clockwise from the x axis).
 /// Returns its geometry; its object is that geometry's group.
 pub fn addArc(s: *Sketch, a: Allocator, c: Point, p0: Point, p1: Point, construction: bool) Error!GeomId {
-    const g = try s.addArc(a, c, p0, p1, construction);
+    return addArcBy(s, a, c, p0, p1, .centre, null, construction);
+}
+
+/// An arc as a library object, drawn `by` one of the ways arcs are drawn
+/// (the owner, 2026-12-02: a three-point arc stays one, its three points
+/// its handles; it is not a centre-point arc once drawn). Its type names
+/// the way (`arcType`); its parameters are the same.
+pub fn addArcBy(s: *Sketch, a: Allocator, c: Point, p0: Point, p1: Point, by: root.geometry.ArcBy, through: ?Point, construction: bool) Error!GeomId {
+    const g = try s.addArcBy(a, c, p0, p1, by, through, construction);
     const id = try s.makeGroup(a, &.{g}, &.{}, .library, true);
-    try s.groups.setTypeName(a, id, arc_type);
+    try s.groups.setTypeName(a, id, arcType(by));
     _ = try s.groups.addParam(a, id, "r", .length, .mm, .{ .kind = .{ .radius = .{ .g = g, .value = 0 } } });
     _ = try s.groups.addParam(a, id, "start", .angle, .deg, .{ .kind = .{ .direction = .{ .a = .{ .geom = g, .role = .centre }, .b = .{ .geom = g, .role = .start }, .value = 0 } } });
     _ = try s.groups.addParam(a, id, "end", .angle, .deg, .{ .kind = .{ .direction = .{ .a = .{ .geom = g, .role = .centre }, .b = .{ .geom = g, .role = .end }, .value = 0 } } });
@@ -765,6 +783,35 @@ test "an object of a type this Graven does not know is still measured and applie
         c.deinit(gpa);
     }
     try testing.expectApproxEqAbs(25, try value(&c, id, len), 1e-6);
+}
+
+test "a three-point arc stays one: its third point a handle on it, its end dragged" {
+    const gpa = testing.allocator;
+    var s = try Sketch.init(gpa);
+    defer s.deinit(gpa);
+    // Through (10, 0), (0, 10) and (-10, 0): about the origin.
+    const g = try addArcBy(&s, gpa, .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = -10, .y = 0 }, .three_points, .{ .x = 0, .y = 10 }, false);
+    _ = try s.solve(gpa);
+    try testing.expectEqualStrings(arc3_type, (try object(&s, s.geometry.items[g].group)).type_name);
+    const m: PointRef = .{ .geom = g, .role = .through };
+    try testing.expectApproxEqAbs(10, (try s.point(m)).y, 1e-9);
+    // Its end dragged: the arc still passes through its third point.
+    _ = try s.drag(gpa, gpa, .{ .geom = g, .role = .end }, .{ .x = -14, .y = 2 });
+    const c = try s.point(.{ .geom = g, .role = .centre });
+    const a = try s.point(.{ .geom = g, .role = .start });
+    const q = try s.point(m);
+    try testing.expectApproxEqAbs(std.math.hypot(a.x - c.x, a.y - c.y), std.math.hypot(q.x - c.x, q.y - c.y), 1e-6);
+    // Its third point dragged: the arc follows it.
+    _ = try s.drag(gpa, gpa, m, .{ .x = 0, .y = 14 });
+    const c2 = try s.point(.{ .geom = g, .role = .centre });
+    const q2 = try s.point(m);
+    const a2 = try s.point(.{ .geom = g, .role = .start });
+    try testing.expectApproxEqAbs(std.math.hypot(a2.x - c2.x, a2.y - c2.y), std.math.hypot(q2.x - c2.x, q2.y - c2.y), 1e-6);
+    try testing.expect(q2.y > 12);
+    // A copy (as undo keeps) is a three-point arc still.
+    var cp = try s.clone(gpa);
+    defer cp.deinit(gpa);
+    try testing.expectEqual(root.geometry.ArcBy.three_points, cp.geometry.items[g].kind.arc.by);
 }
 
 test "an arc as a library object: radius, start and end applied one at a time, a user dimension outside it" {

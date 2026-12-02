@@ -249,10 +249,22 @@ pub const Sketch = struct {
     /// An arc about `c`, counter-clockwise from `p0` to the point at `p1`'s
     /// angle on the circle through `p0`.
     pub fn addArc(s: *Sketch, a: Allocator, c: Point, p0: Point, p1: Point, construction: bool) Error!GeomId {
+        return s.addArcBy(a, c, p0, p1, .centre, null, construction);
+    }
+
+    /// An arc drawn `by` one of the ways arcs are drawn (`geometry.ArcBy`):
+    /// about `c`, counter-clockwise from `p0` to `p1`'s angle; a
+    /// three-point arc passes through `through` too (onto its circle).
+    pub fn addArcBy(s: *Sketch, a: Allocator, c: Point, p0: Point, p1: Point, by: geometry.ArcBy, through: ?Point, construction: bool) Error!GeomId {
         const r = @sqrt((p0.x - c.x) * (p0.x - c.x) + (p0.y - c.y) * (p0.y - c.y));
         const t = std.math.atan2(p1.y - c.y, p1.x - c.x);
         const end: Point = .{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
-        return s.add(a, .{ .kind = .{ .arc = .{ .c = try s.pt(a, c, false), .a = try s.pt(a, p0, false), .b = try s.pt(a, end, false) } }, .construction = construction });
+        const m: ?Pt = if (by == .three_points) blk: {
+            const q = through orelse return error.WrongKind;
+            const tm = std.math.atan2(q.y - c.y, q.x - c.x);
+            break :blk try s.pt(a, .{ .x = c.x + r * @cos(tm), .y = c.y + r * @sin(tm) }, false);
+        } else null;
+        return s.add(a, .{ .kind = .{ .arc = .{ .c = try s.pt(a, c, false), .a = try s.pt(a, p0, false), .b = try s.pt(a, end, false), .by = by, .through = m } }, .construction = construction });
     }
 
     /// An ellipse about `c`, its first semi-axis out to `major`, its
@@ -393,7 +405,7 @@ pub const Sketch = struct {
             .affine => &.{},
             .segment => |sg| &.{ sg.a.x, sg.a.y, sg.b.x, sg.b.y },
             .circle => |c| &.{ c.c.x, c.c.y, c.r },
-            .arc => |ar| &.{ ar.c.x, ar.c.y, ar.a.x, ar.a.y, ar.b.x, ar.b.y },
+            .arc => |ar| if (ar.through) |m| &.{ ar.c.x, ar.c.y, ar.a.x, ar.a.y, ar.b.x, ar.b.y, m.x, m.y } else &.{ ar.c.x, ar.c.y, ar.a.x, ar.a.y, ar.b.x, ar.b.y },
             .ellipse => |e| if (e.ends) |en| &.{ e.c.x, e.c.y, e.major.x, e.major.y, e.minor.x, e.minor.y, en[0].x, en[0].y, en[1].x, en[1].y } else &.{ e.c.x, e.c.y, e.major.x, e.major.y, e.minor.x, e.minor.y },
             .bezier => |bz| &.{ bz.a.x, bz.a.y, bz.c1.x, bz.c1.y, bz.c2.x, bz.c2.y, bz.b.x, bz.b.y },
             .line => |ln| &.{ ln.theta, ln.rho },

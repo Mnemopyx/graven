@@ -1773,7 +1773,9 @@ pub const SketchEdit = union(enum) {
     /// About `c`, counter-clockwise from `a` to `b`'s angle.
     /// As a library object (`sketch_.library.addArc`: its radius, start
     /// and end angles its parameters) when `object`.
-    arc: struct { c: geom.Point, a: geom.Point, b: geom.Point, construction: bool = false, object: bool = false },
+    /// Drawn `by` (`sketch_.geometry.ArcBy`), which is how it is shown and
+    /// edited: a three-point arc keeps `through` as its third point.
+    arc: struct { c: geom.Point, a: geom.Point, b: geom.Point, by: sketch_.geometry.ArcBy = .centre, through: ?geom.Point = null, construction: bool = false, object: bool = false },
     line: struct { through: geom.Point, angle: f64 },
     ray: struct { o: geom.Point, angle: f64 },
     /// An array's geometry (see `sketch_.arrays`): polar, centred at `at`
@@ -7589,9 +7591,9 @@ pub const Model = struct {
             else
                 try sk.addCircle(al, e.c, e.r, e.construction),
             .arc => |e| out = if (e.object)
-                sketch_.library.addArc(sk, al, e.c, e.a, e.b, e.construction) catch |err| return libraryError(err)
+                sketch_.library.addArcBy(sk, al, e.c, e.a, e.b, e.by, e.through, e.construction) catch |err| return libraryError(err)
             else
-                try sk.addArc(al, e.c, e.a, e.b, e.construction),
+                try sk.addArcBy(al, e.c, e.a, e.b, e.by, e.through, e.construction),
             .line => |e| out = try sk.addLine(al, e.through, e.angle),
             .ray => |e| out = try sk.addRay(al, e.o, e.angle),
             .array => |e| {

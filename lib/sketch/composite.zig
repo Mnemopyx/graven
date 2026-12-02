@@ -597,6 +597,7 @@ pub fn place(s: *Sketch, a: Allocator, id: GroupId, to: Placement) Error!void {
                 P.set(v, map, ar.c);
                 P.set(v, map, ar.a);
                 P.set(v, map, ar.b);
+                if (ar.through) |m| P.set(v, map, m);
             },
             .bezier => |bz| {
                 P.set(v, map, bz.a);

@@ -23790,10 +23790,10 @@ fn loadArcsSample() void {
     const oa = skl.composite.objectOf(it.sketch, a) orelse return;
     if ((it.sketch.groups.get(oa) catch return).paramNamed("end")) |p| _ = skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(200) } });
     if (circleThrough(.{ .x = -5, .y = -5 }, .{ .x = 15, .y = -5 }, .{ .x = 5, .y = 8 })) |c| {
-        _ = skEdit(.{ .arc = .{ .c = c, .a = .{ .x = 15, .y = -5 }, .b = .{ .x = -5, .y = -5 }, .object = true } });
+        _ = skEdit(.{ .arc = .{ .c = c, .a = .{ .x = 15, .y = -5 }, .b = .{ .x = -5, .y = -5 }, .by = .three_points, .through = .{ .x = 5, .y = 8 }, .object = true } });
     }
     const line = skEdit(.{ .segment = .{ .a = .{ .x = 25, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;
-    if (lib.tangentArc(.{ .x = 45, .y = -10 }, .{ .x = 1, .y = 0 }, .{ .x = 55, .y = 5 })) |ta| if (skEdit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .object = true } })) |g| {
+    if (lib.tangentArc(.{ .x = 45, .y = -10 }, .{ .x = 1, .y = 0 }, .{ .x = 55, .y = 5 })) |ta| if (skEdit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .object = true } })) |g| {
         const at: skl.PointRef = .{ .geom = g, .role = if (ta.from_p) .start else .end };
         _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, .{ .geom = line, .role = .end } } } } });
         _ = skEdit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = line } } } });
@@ -36211,7 +36211,14 @@ fn skPointsOf(s: *const skl.Sketch, g: skl.Geometry, buf: *[sk_points_max]skl.Po
         .point, .affine => &.{.point},
         .segment => &.{ .start, .end },
         .circle => &.{.centre},
-        .arc => &.{ .centre, .start, .end },
+        // As it was drawn (the owner, 2026-12-02): a three-point arc by
+        // its three points, a tangent arc by its ends; only an arc drawn
+        // about its centre offers its centre.
+        .arc => |ar| switch (ar.by) {
+            .centre => &.{ .centre, .start, .end },
+            .three_points => if (ar.through != null) &.{ .start, .through, .end } else &.{ .start, .end },
+            .tangent => &.{ .start, .end },
+        },
         .ellipse => |e| if (e.ends != null) &.{ .centre, .major, .minor, .start, .end } else &.{ .centre, .major, .minor },
         .bezier => &.{ .start, .control1, .control2, .end },
         .ray => &.{.origin},
@@ -36853,7 +36860,7 @@ fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u
         // an arc, tangent).
         .arc_tangent => if (skTangentFrom(sk_given[0])) |from| {
             if (skl.library.tangentArc(from.p, from.t, c[1])) |ta| {
-                made = mk.edit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .construction = cons, .object = true } });
+                made = mk.edit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .construction = cons, .object = true } });
                 if (made) |g| {
                     const at: skl.PointRef = .{ .geom = g, .role = if (ta.from_p) .start else .end };
                     _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, from.end } } } });
@@ -36907,12 +36914,14 @@ fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u
             const a0 = std.math.atan2(c[0].y - centre.y, c[0].x - centre.x);
             const sweep = normAngle(std.math.atan2(c[1].y - centre.y, c[1].x - centre.x) - a0);
             const through = normAngle(std.math.atan2(c[2].y - centre.y, c[2].x - centre.x) - a0);
+            // A three-point arc it stays (the owner, 2026-12-02): the
+            // third click is its point `through`, a handle like its ends.
             if (through < sweep) {
-                made = mk.edit(.{ .arc = .{ .c = centre, .a = c[0], .b = c[1], .construction = cons, .object = true } });
-                roles = .{ .{ .point = .start }, .{ .point = .end }, .on };
+                made = mk.edit(.{ .arc = .{ .c = centre, .a = c[0], .b = c[1], .by = .three_points, .through = c[2], .construction = cons, .object = true } });
+                roles = .{ .{ .point = .start }, .{ .point = .end }, .{ .point = .through } };
             } else {
-                made = mk.edit(.{ .arc = .{ .c = centre, .a = c[1], .b = c[0], .construction = cons, .object = true } });
-                roles = .{ .{ .point = .end }, .{ .point = .start }, .on };
+                made = mk.edit(.{ .arc = .{ .c = centre, .a = c[1], .b = c[0], .by = .three_points, .through = c[2], .construction = cons, .object = true } });
+                roles = .{ .{ .point = .end }, .{ .point = .start }, .{ .point = .through } };
             }
         } else {
             mk.say("The three points are in line: no arc passes through them. ");
@@ -40505,6 +40514,7 @@ fn skRefName(buf: []u8, s: *const skl.Sketch, r: skl.Ref) []const u8 {
             .minor => "second axis end of ",
             .control1 => "start's handle of ",
             .control2 => "end's handle of ",
+            .through => "third point of ",
         },
     };
     const text = if (geo.reference) std.fmt.bufPrint(buf, "{s}{s}", .{ role, kind }) catch kind else std.fmt.bufPrint(buf, "{s}{s} {d}", .{ role, kind, g }) catch kind;
