@@ -38168,9 +38168,9 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
         const inv = keymap.match1(e, kmode("sketch")) orelse return;
         var used = true;
         switch (inv.action) {
-            kact("sketch.tab") => if (skAreaTool()) skAreaStep(inv.arg == 1) else skTab(area, inv.arg == 1),
+            kact("sketch.tab") => if (skAreaTool() or skRegionPicking()) skAreaStep(inv.arg == 1) else skTab(area, inv.arg == 1),
             kact("sketch.cancel") => {
-                if (skAreaTool() and sk_area_level > 0) {
+                if ((skAreaTool() or skRegionPicking()) and sk_area_level > 0) {
                     sk_area_level = 0;
                     tell("Back to the face under the pointer. ");
                 } else if (sk_lock != null) {
@@ -38289,6 +38289,8 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 return;
             };
             const target = skTarget();
+            // A second press on a curve soon after the first: its chain.
+            if (!sk_press_shift and sk_ink_tool != .fill) if (target) |t| if (skChainOnSecondPress(it.sketch, t.pick, sk_press_ctrl)) return;
             // The fill tool: a click fills (no drag of what is under it).
             if (sk_ink_tool == .fill and !sk_press_shift) {
                 sk_box = .{ .start = q, .at = q };
@@ -38369,7 +38371,11 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                         skStrokeAt(it.sketch);
                     } else if (sk_press_shift) {
                         skPieceSelect(it.sketch, b.start);
-                    } else if (skTarget()) |t| skClickSelect(t.pick, sk_press_ctrl) else if (!sk_press_ctrl) sk_sel.clearRetainingCapacity();
+                    } else if (skTarget()) |t| {
+                        skClickSelect(t.pick, sk_press_ctrl);
+                    } else if (skAreaAt(it.sketch, b.start)) |region| {
+                        skRegionSelect(region, sk_press_ctrl);
+                    } else if (!sk_press_ctrl) sk_sel.clearRetainingCapacity();
                 } else skBoxSelect(it.sketch, b.start, b.at, sk_press_ctrl);
             }
             sk_lock = null;
@@ -38616,6 +38622,69 @@ fn skPieceSelect(s: *const skl.Sketch, q: geom.Point) void {
         } else if (!skSelected(p)) sk_sel.append(state.gpa, p) catch {};
     }
     tell(if (all) "Path taken out of the selection. " else "Path round the area selected: F fills it, I inks it. ");
+}
+
+/// Region picking (the owner, 2026-12-01, after Fusion's profiles): with
+/// no tool on and nothing under the pointer, the region it is in is shown
+/// (the smallest bounded by drawn geometry, construction ignored; Tab and
+/// Shift+Tab step out and in), and a click selects its boundary.
+fn skRegionPicking() bool {
+    return sk_tool == .none and (sk_ink_tool == .none or sk_ink_tool == .stroke) and !sk_shift and !sk_xf and
+        sk_box == null and sk_drag == null and sk_pointer != null and skTarget() == null;
+}
+
+/// A click in region `r`: its boundary selected (Ctrl, `add`: in, or out
+/// when all of it is in already).
+fn skRegionSelect(r: skl.pieces.Area, add: bool) void {
+    var all = add;
+    if (add) for (r.found) |f| if (!skSelected(skFoundPick(f))) {
+        all = false;
+    };
+    if (!add) sk_sel.clearRetainingCapacity();
+    for (r.found) |f| {
+        const p = skFoundPick(f);
+        if (all) {
+            for (sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
+                _ = sk_sel.orderedRemove(i);
+                break;
+            };
+        } else if (!skSelected(p)) sk_sel.append(state.gpa, p) catch {};
+    }
+    tell(if (all) "Region's boundary taken out of the selection. " else "Region's boundary selected: F fills it, I inks it; Tab over it picks a larger one. ");
+}
+
+/// The last click on a curve, for a second click on it soon after (a
+/// double-click): its chain.
+var sk_chain_click: ?struct { ns: i128, g: skl.GeomId } = null;
+const sk_double_ns: i128 = 450 * std.time.ns_per_ms;
+
+/// A press on `p`: a second press on the same curve soon after the first
+/// (a double-click) selects its chain (`pieces.chainFrom`: joined end to
+/// end, stopping at a branch), added to the selection with Ctrl; in an
+/// object too (its first click chose the object). Whether it did.
+fn skChainOnSecondPress(s: *const skl.Sketch, p: SkPick, add: bool) bool {
+    const g = switch (p) {
+        .curve => |g| g,
+        else => {
+            sk_chain_click = null;
+            return false;
+        },
+    };
+    const now = platform.monotonicNs();
+    if (sk_chain_click) |c| if (c.g == g and now - c.ns < sk_double_ns) {
+        sk_chain_click = null;
+        const chain = skl.pieces.chainFrom(s, dvui.currentWindow().arena(), g) catch return false;
+        if (chain.len == 0) return false;
+        if (!add) sk_sel.clearRetainingCapacity();
+        for (chain) |f| {
+            const q = skFoundPick(f);
+            if (!skSelected(q)) sk_sel.append(state.gpa, q) catch {};
+        }
+        tell(if (chain.len == 1) "Chain: that curve alone (nothing joined to its ends, or a branch there). " else "Chain selected: the curves joined end to end, up to any branch. ");
+        return true;
+    };
+    sk_chain_click = .{ .ns = now, .g = g };
+    return false;
 }
 
 /// `p` in or out of the selection as it is (never widened to an object:
@@ -38899,6 +38968,13 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: SkPlace) void {
     };
     // Tessellate shows the area a click takes.
     if (sk_tool == .tessellate and sk_box == null) {
+        skDrawAreaPreview(area, it);
+        return;
+    }
+    // Selecting, the pointer over no geometry: the region it is in (the
+    // smallest bounded by drawn geometry, or larger by Tab), which a click
+    // selects the boundary of.
+    if (skRegionPicking()) {
         skDrawAreaPreview(area, it);
         return;
     }

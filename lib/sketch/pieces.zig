@@ -1098,6 +1098,48 @@ pub fn encloses(s: *const Sketch, a: Allocator, found: []const Found) Allocator.
     return ch.contours.len > 0 and ch.open == 0;
 }
 
+/// The chain through curve `g` (a double-click's, the owner, 2026-12-01):
+/// the curves joined to it end to end, followed from each of its ends
+/// while a joint has one way on, stopping where three or more curves
+/// meet (a branch) or where the chain closes. Whole curves; construction
+/// left out unless `g` is construction. Empty when `g` is not a curve.
+pub fn chainFrom(s: *const Sketch, a: Allocator, g: GeomId) Allocator.Error![]Found {
+    if (g >= s.geometry.items.len) return &.{};
+    const which: Which = if (s.geometry.items[g].construction) .all else .drawn;
+    var nodes: std.ArrayList(Point) = .empty;
+    const ws = try wholeEdges(s, a, &nodes, which);
+    const start = for (ws, 0..) |e, i| {
+        if (e.f.geom == g and e.f.part.isWhole()) break i;
+    } else return &.{};
+    const used = try a.alloc(bool, ws.len);
+    @memset(used, false);
+    used[start] = true;
+    var out: std.ArrayList(Found) = .empty;
+    try out.append(a, ws[start].f);
+    // Walk out from each end of the first curve.
+    for ([_]usize{ ws[start].n0, ws[start].n1 }, 0..) |first, side| {
+        if (side == 1 and ws[start].n0 == ws[start].n1) break; // a loop of its own
+        var at = first;
+        while (true) {
+            var next: ?usize = null;
+            var ways: usize = 0;
+            for (ws, 0..) |e, i| {
+                if (e.n0 != at and e.n1 != at) continue;
+                ways += 1;
+                if (!used[i]) next = i;
+            }
+            // `ways` counts every curve at the joint, the one arrived by
+            // among them: two means one way on.
+            if (ways != 2) break;
+            const i = next orelse break; // closed: back at the start
+            used[i] = true;
+            try out.append(a, ws[i].f);
+            at = if (ws[i].n0 == at) ws[i].n1 else ws[i].n0;
+        }
+    }
+    return out.items;
+}
+
 fn areasAroundOf(s: *const Sketch, a: Allocator, q: Point, which: Which) Allocator.Error![]Area {
     var out: std.ArrayList(Area) = .empty;
     var nodes: std.ArrayList(Point) = .empty;
@@ -1519,6 +1561,45 @@ test "areas round a place: a regular polygon's face, its path and its circles, s
     _ = try r.addCircle(a, .{ .x = 3, .y = 0 }, 2, false);
     const ring = (try loopAround(&r, a, .{ .x = -5, .y = 0 })).?;
     try testing.expectEqual(@as(usize, 1), ring.len);
+}
+
+test "drawn areas leave construction out; a chain stops at a branch" {
+    const testing = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = try Sketch.init(a);
+    // A hexagon with its construction circles: near the centre, the
+    // hexagon is the first area of drawn geometry.
+    _ = try @import("polygon.zig").addRegular(&s, a, .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, 6, false);
+    _ = try s.solve(testing.allocator);
+    const mid = try inkAreasAround(&s, a, .{ .x = 1, .y = 1 });
+    try testing.expectEqual(@as(usize, 1), mid.len);
+    try testing.expectApproxEqRel(6 * @sqrt(3.0) / 4.0 * 100.0, mid[0].area, 1e-6);
+    // An open path of three segments, a fourth branching off its middle
+    // joint, a fifth off by itself.
+    var c = try Sketch.init(a);
+    const g0 = try c.addSegment(a, .{ .x = 0, .y = 0 }, .{ .x = 4, .y = 0 }, false);
+    const g1 = try c.addSegment(a, .{ .x = 4, .y = 0 }, .{ .x = 4, .y = 4 }, false);
+    const g2 = try c.addSegment(a, .{ .x = 4, .y = 4 }, .{ .x = 8, .y = 4 }, false);
+    _ = try c.addSegment(a, .{ .x = 8, .y = 4 }, .{ .x = 8, .y = 8 }, false);
+    _ = try c.addSegment(a, .{ .x = 8, .y = 4 }, .{ .x = 12, .y = 4 }, false);
+    _ = try c.addSegment(a, .{ .x = 20, .y = 0 }, .{ .x = 24, .y = 0 }, false);
+    // From the first: on to the branch at (8, 4), no further.
+    const ch = try chainFrom(&c, a, g0);
+    try testing.expectEqual(@as(usize, 3), ch.len);
+    var seen: [3]bool = @splat(false);
+    for (ch) |f| for ([_]GeomId{ g0, g1, g2 }, 0..) |g, i| {
+        if (f.geom == g) seen[i] = true;
+    };
+    try testing.expect(seen[0] and seen[1] and seen[2]);
+    // A closed square: the whole loop, from any side.
+    var sq = try Sketch.init(a);
+    const q0 = try sq.addSegment(a, .{ .x = 0, .y = 0 }, .{ .x = 4, .y = 0 }, false);
+    _ = try sq.addSegment(a, .{ .x = 4, .y = 0 }, .{ .x = 4, .y = 4 }, false);
+    _ = try sq.addSegment(a, .{ .x = 4, .y = 4 }, .{ .x = 0, .y = 4 }, false);
+    _ = try sq.addSegment(a, .{ .x = 0, .y = 4 }, .{ .x = 0, .y = 0 }, false);
+    try testing.expectEqual(@as(usize, 4), (try chainFrom(&sq, a, q0)).len);
 }
 
 test "pieces: a Bézier curve cut by a segment, the area under it, a point held on it, pulled through a point" {
