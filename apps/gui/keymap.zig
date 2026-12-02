@@ -717,7 +717,6 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "u", .action = "sketch.end.update" },
     .{ .mode = "sketch", .chord = "x", .action = "sketch.end.discard" },
     .{ .mode = "sketch", .chord = "w", .action = "sketch.show.ink-only" },
-    .{ .mode = "sketch", .chord = "i", .action = "sketch.ink" },
     .{ .mode = "sketch", .chord = "k", .action = "sketch.stroke-tool" },
     .{ .mode = "sketch", .chord = "f", .action = "sketch.fill" },
     .{ .mode = "sketch", .chord = "n", .action = "sketch.caption" },

@@ -21988,7 +21988,7 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     handler("sketch.stroke-tool", struct {
         fn f(_: i32) void {
-            skToggleInkTool(.stroke);
+            skStroke();
         }
     }.f),
     handler("sketch.fill-tool", struct {
@@ -35464,6 +35464,23 @@ fn skInk() void {
     tell(if (all) "Ink taken off. " else "Inked in the current stroke style. ");
 }
 
+/// Whether every one of `fs` is stroked in the sketch's drawing.
+fn skAllStroked(fs: []const skl.pieces.Found) bool {
+    const r = sketch_edit orelse return false;
+    for (fs) |f| if (!state.model.pieceInked(r.sketch, f)) return false;
+    return true;
+}
+
+/// Stroke (K; the owner, 2026-12-01: one key for the selection and the
+/// tool, as Fill): curves or pieces chosen, they are stroked in the
+/// current stroke style (or, all stroked already, their stroke taken
+/// off); none, the stroke tool on (or off, pressed again).
+fn skStroke() void {
+    var buf: [256]skl.pieces.Found = undefined;
+    if (skFound(&buf).len > 0) return skInk();
+    skToggleInkTool(.stroke);
+}
+
 /// The ink tools (the owner, 2026-11-28: inking by tool modes), one at a
 /// time. The stroke tool (K): the piece of a curve under the pointer is
 /// shown, and Ctrl+click strokes it in the current stroke style or takes
@@ -38451,7 +38468,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             } else skCycleTool(),
             kact("sketch.transform") => skToggleTransform(),
             kact("sketch.ink") => skInk(),
-            kact("sketch.stroke-tool") => skToggleInkTool(.stroke),
+            kact("sketch.stroke-tool") => skStroke(),
             kact("sketch.fill-tool") => skToggleInkTool(.fill),
             kact("sketch.fill") => skFill(),
             kact("sketch.caption") => skAddCaption(),
@@ -40189,19 +40206,12 @@ fn sketchInkKeys() void {
     defer row.deinit();
     skDrawingChoice();
     {
+        // Stroke (the owner, 2026-12-01): one key, as Fill. With curves
+        // chosen it strokes them (or takes their stroke off), tinted while
+        // every one is stroked; with none, the stroke tool, tinted while on.
         const saved_group = pushGroup("ink");
         defer popGroup(saved_group);
-        const prev_a = faintUnless(gs.len > 0);
-        defer dvui.alphaSet(prev_a);
-        var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "ink-selection", icons.graven(.ink_selection) orelse dvui.entypo.brush, 0, .{ .data_out = &wd });
-        elementTip(@src(), wd.borderRectScale().r, "ink.ink-selection", false, 0);
-    }
-    {
-        // The stroke tool: a mode, tinted while on.
-        const saved_group = pushGroup("ink");
-        defer popGroup(saved_group);
-        const on = sk_ink_tool == .stroke and sk_tool == .none;
+        const on = (sk_ink_tool == .stroke and sk_tool == .none) or (gs.len > 0 and skAllStroked(gs));
         var wd: dvui.WidgetData = undefined;
         keyIcon(@src(), "stroke-tool", icons.graven(.stroke_tool) orelse dvui.entypo.pencil, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
         elementTip(@src(), wd.borderRectScale().r, "ink.stroke-tool", on, 0);
