@@ -2795,30 +2795,16 @@ fn startKeys(wd: *dvui.WidgetData) void {
     }
 }
 
-/// Graven's mark (a keycap with a legend on it), its name, version and
-/// licence, centred.
+const graven_mark_png = @embedFile("logo/graven-mark.png");
+
+/// Graven's mark, its name, version and licence, centred.
 fn splash() void {
     var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .gravity_y = 0.42 });
     defer col.deinit();
-    {
-        const size: f32 = 150;
-        var mark = dvui.box(@src(), .{}, .{ .gravity_x = 0.5, .min_size_content = .{ .w = size, .h = size }, .margin = .{ .h = 18 } });
-        defer mark.deinit();
-        const r = mark.data().contentRectScale().r;
-        const ns = dvui.windowNaturalScale();
-        const ink = dvui.themeGet().color(.window, .text);
-        // The key: its body, and its face a little up from the skirt.
-        r.fill(.all(26 * ns), .{ .color = .{ .color = ink.opacity(0.14) } });
-        const inset = 14 * ns;
-        const face: dvui.Rect.Physical = .{ .x = r.x + inset, .y = r.y + inset * 0.6, .w = r.w - 2 * inset, .h = r.h - 2.2 * inset };
-        face.fill(.all(18 * ns), .{ .color = .{ .color = colors.desk } });
-        face.stroke(.all(18 * ns), .{ .thickness = 1.5 * ns, .color = .{ .color = ink.opacity(0.35) } });
-        // Its legends: G, and √x set small below, as on a calculator key.
-        var ov = dvui.overlay(@src(), .{ .expand = .both });
-        defer ov.deinit();
-        dvui.labelNoFmt(@src(), "G", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.36, .font = dvui.Font.theme(.title).larger(30) });
-        dvui.labelNoFmt(@src(), "√x", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.8, .font = dvui.Font.theme(.body).larger(2), .color_text = .{ .color = ink.opacity(0.6) } });
-    }
+    // The mark (the owner, 2026-12-01): the halftone grotesque in a
+    // border, a capital G outlined over it, the image dimmed inside the G
+    // (made by scripts/logo.py).
+    _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = graven_mark_png, .name = "graven-mark.png" } }, .shrink = .ratio }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = 150, .h = 150 }, .margin = .{ .h = 18 } });
     dvui.labelNoFmt(@src(), "Graven", .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(14) });
     dvui.labelNoFmt(@src(), "Text, symbols and legends, set as exact geometry", .{}, .{ .gravity_x = 0.5, .padding = .{ .y = 4, .h = 10 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.7) } });
     dvui.label(@src(), "Version {s}", .{layout.version}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1) });
