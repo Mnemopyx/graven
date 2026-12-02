@@ -101,6 +101,15 @@ pub const testing_api = struct {
     pub fn model() *Model {
         return &state.model;
     }
+    /// Whether the Browser's row for the context is shown, or else which
+    /// closed row it marks as holding it (its fold key; null: none).
+    pub fn browserMark() ?u64 {
+        for (tree_rows.items) |row| if (row.has_children and !row.open and selPathHas(row.fkey)) return row.fkey;
+        return null;
+    }
+    pub fn foldKeyOfPanel(pi: usize) u64 {
+        return foldKey(.{ .panel = pi });
+    }
     /// The fabrication checks last run: the panels checked (none when
     /// cleared or for another document), and whether out of date.
     pub fn checkedPanels() []const usize {
@@ -771,8 +780,9 @@ const State = struct {
     font_set: bool = false,
     /// What the tree, canvas, tools and properties are about.
     context: Context = .worksheet,
-    /// Tree nodes the user has opened or closed, by context key.
-    expanded: std.AutoHashMapUnmanaged(u64, bool) = .empty,
+    /// Browser nodes the user has opened or closed, by fold key
+    /// (`foldKey`, `Fold`).
+    expanded: std.AutoHashMapUnmanaged(u64, Fold) = .empty,
     status: []const u8 = "",
 };
 
@@ -3125,6 +3135,9 @@ fn deinit(_: *dvui.Window) void {
     if (ui_lang_ready) {
         i18n.current = null;
         ui_lang.deinit();
+        // Made again by the next start (the GUI tests start it again in
+        // one process).
+        ui_lang_ready = false;
     }
     if (found_profiles_arena) |*ar| ar.deinit();
     for (recent_files.items) |f| state.gpa.free(f);
@@ -5509,6 +5522,14 @@ fn runAction(inv: keymap.Invocation) bool {
             if (canvas_prompt) return false;
             revealContext();
         },
+        kact("browser.reveal") => {
+            if (canvas_prompt) return false;
+            revealInBrowser();
+        },
+        kact("browser.collapse") => {
+            if (canvas_prompt) return false;
+            collapseBrowser();
+        },
         kact("view.zoom-fit"), kact("view.zoom-all"), kact("view.zoom-to"), kact("view.zoom-in"), kact("view.zoom-out"), kact("view.frame-edit") => {
             if (canvas_prompt or !(state.view.ppm > 0)) return false;
             switch (inv.action) {
@@ -7205,6 +7226,8 @@ fn menu() ?dvui.App.Result {
             _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
             if (menuAction("menu.view.frame-edit", false, "view", kact("view.frame-edit"), 0, false, 7)) m.close();
             if (menuAction("menu.view.reveal", false, "view", kact("view.reveal"), 0, false, 9)) m.close();
+            if (menuAction("menu.browser.reveal", false, "view", kact("browser.reveal"), 0, false, 10)) m.close();
+            if (menuAction("menu.browser.collapse", false, "browser", kact("browser.collapse"), 0, false, 11)) m.close();
         }
         if (tmenuE(@src(), "menu.view.views", false, .{ .submenu = true }, .{ .expand = .horizontal })) |vr| {
             var vm = menus.floatingMenu(@src(), .{ .from = vr }, .{});
@@ -7311,11 +7334,24 @@ fn menu() ?dvui.App.Result {
 }
 
 /// The tree itself, in whatever holds it; scrolls by wheel, with no bars.
+/// A filter above it.
 fn treeContent() void {
-    var scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .hide, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
-    defer scroll.deinit();
     // Nothing to show until a part is made.
     if (canvas_prompt) return;
+    treeFilterEntry();
+    var scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .hide, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
+    defer scroll.deinit();
+    // The body takes the keyboard after a choice in it (its keys: arrows,
+    // Home, End, Enter, minus).
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both });
+    defer body.deinit();
+    tree_box_id = body.data().id;
+    if (tree_seen == null or !tree_seen.?.eql(state.context)) {
+        tree_seen = state.context;
+        tree_scroll_due = true;
+    }
+    tree_rows.clearRetainingCapacity();
+    tree_filter_next.clearRetainingCapacity();
     // The parts, at the top (the owner, 2026-11-28): each its own tree,
     // listed with its state swapped in. A choice in a part not current
     // makes it current.
@@ -7325,12 +7361,63 @@ fn treeContent() void {
     for (0..open_parts.items.len) |j| {
         switchPart(j);
         tree_part_current = j == was;
+        if (tree_part_current) tree_sel_len = selPath(&tree_sel_path).len;
+        @memset(&tree_chain, 0);
+        @memset(&tree_vis_chain, 0);
         // Under the project.
         var pb = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = open_parts.items[j].id, .margin = .{ .x = 14 } });
         defer pb.deinit();
         const before = state.context;
         partTree();
         if (j != was and !state.context.eql(before)) part_to_activate = open_parts.items[j].id;
+    }
+    // What holds a match, for the next frame; drawn again when it differs.
+    if (tree_filter_len > 0 and !sameKeys(&tree_filter_seen, &tree_filter_next)) dvui.refresh(null, @src(), null);
+    std.mem.swap(std.AutoHashMapUnmanaged(u64, void), &tree_filter_seen, &tree_filter_next);
+    // Nothing to scroll to (the row is not drawn): nothing owed.
+    tree_scroll_due = false;
+    for (dvui.events()) |*e| {
+        if (browserKey(e)) e.handle(@src(), body.data());
+    }
+}
+
+fn sameKeys(a: *const std.AutoHashMapUnmanaged(u64, void), b: *const std.AutoHashMapUnmanaged(u64, void)) bool {
+    if (a.count() != b.count()) return false;
+    var it = a.keyIterator();
+    while (it.next()) |k| if (!b.contains(k.*)) return false;
+    return true;
+}
+
+/// The Browser's filter field: typing shows the rows whose names hold the
+/// words, with what they lie in; Escape (or emptying it) gives the tree
+/// back as it was left.
+fn treeFilterEntry() void {
+    var te = dvui.textEntry(@src(), .{ .text_initial = treeFilter(), .placeholder = ui_labels.get("tree.filter") }, .{ .expand = .horizontal, .tag = "tree.filter", .margin = .{ .x = 4, .w = 4, .y = 2, .h = 4 } });
+    defer te.deinit();
+    const focused = dvui.focusedWidgetId() == te.data().id;
+    if (focused) for (dvui.events()) |*e| {
+        if (e.handled or e.evt != .key) continue;
+        const k = e.evt.key;
+        if (k.action != .down) continue;
+        if (k.code == .escape) {
+            e.handle(@src(), te.data());
+            te.textSet("", false);
+        } else if (k.code == .down or k.code == .enter) {
+            // Into the rows: the first match chosen.
+            e.handle(@src(), te.data());
+            const first = for (tree_rows.items) |r| {
+                if (r.match) break r;
+            } else null;
+            if (first) |r| chooseInBrowser(r.ctx) else focusBrowser();
+        }
+    };
+    const t = te.textGet();
+    const n = @min(t.len, tree_filter_buf.len);
+    if (n != tree_filter_len or !std.mem.eql(u8, t[0..n], treeFilter())) {
+        @memcpy(tree_filter_buf[0..n], t[0..n]);
+        tree_filter_len = n;
+        tree_filter_seen.clearRetainingCapacity();
+        dvui.refresh(null, @src(), null);
     }
 }
 
@@ -7688,17 +7775,45 @@ fn treePathTag(depth: usize, text: []const u8, suffix: []const u8) []const u8 {
 
 fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bool, default: bool, salt: u64) bool {
     const key = ctx.key();
+    const fkey = foldKey(ctx);
+    const d = @min(depth, tree_chain.len - 1);
     const node_tag = treePathTag(depth, text, "");
     const id: usize = @truncate(key ^ salt);
-    const open = state.expanded.get(key) orelse switch (ctx) {
-        .file => tree_part_current,
-        .worksheet, .space, .panel, .region, .prototypes, .flows => true,
-        else => false,
+    const filtering = tree_filter_len > 0;
+    // While filtering: a row shows when its name matches, or (as the last
+    // frame found) something inside it does; every branch is walked.
+    // (A row shown twice, a track under its panel and its flow, is told
+    // apart by its salt.)
+    const vkey = fkey ^ salt;
+    const matches = filtering and std.ascii.findIgnoreCase(text, treeFilter()) != null;
+    if (matches) for (tree_vis_chain[0..d]) |k| {
+        if (k != 0) tree_filter_next.put(state.gpa, k, {}) catch {};
     };
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .x = @floatFromInt(depth * 14) } });
+    tree_chain[d] = fkey;
+    @memset(tree_chain[d + 1 ..], 0);
+    tree_vis_chain[d] = vkey;
+    @memset(tree_vis_chain[d + 1 ..], 0);
+    if (filtering and !matches and !tree_filter_seen.contains(vkey)) return true;
+    const open = if (filtering) true else foldOpen(fkey, d, foldDefault(ctx));
+    // The row that holds the context, while it is closed: where the
+    // context is, derived from it each frame.
+    const holds = has_children and !open and tree_part_current and selPathHas(fkey);
+    const selected = state.context.eql(ctx);
+    if (tree_part_current) tree_rows.append(state.gpa, .{ .ctx = ctx, .fkey = fkey, .depth = depth, .has_children = has_children, .open = open, .match = matches }) catch {};
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+        .expand = .horizontal,
+        .id_extra = id,
+        .margin = .{ .x = @floatFromInt(depth * 14) },
+        .background = holds,
+        .color_fill = if (holds) .{ .color = dvui.themeGet().focus.opacity(0.16) } else null,
+    });
     defer row.deinit();
+    if ((selected or holds) and tree_scroll_due) {
+        tree_scroll_due = false;
+        dvui.scrollTo(.{ .screen_rect = row.data().borderRectScale().r });
+    }
     if (has_children) {
-        if (tbuttonIcon(@src(), if (open) ui_labels.get("tree.close") else ui_labels.get("tree.open"), if (open) dvui.entypo.chevron_small_down else dvui.entypo.chevron_small_right, .{}, .{}, .{
+        if (tbuttonIcon(@src(), if (open) ui_labels.get("tree.close") else ui_labels.get("tree.open"), if (open) dvui.entypo.chevron_small_down else dvui.entypo.chevron_small_right, .{}, if (holds) .{ .fill_color = .{ .color = dvui.themeGet().focus } } else .{}, .{
             .min_size_content = .{ .w = 12, .h = 12 },
             .padding = .all(1),
             .margin = .all(1),
@@ -7707,12 +7822,13 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
             .border = .all(0),
             .tag = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}#open", .{node_tag}) catch null,
         })) {
-            state.expanded.put(state.gpa, key, !open) catch {};
+            // Alt+click: the whole branch, as in most design apps.
+            setFold(fkey, !open, dvui.currentWindow().modifiers.alt());
+            focusBrowser();
         }
     } else {
         _ = dvui.spacer(@src(), .{ .min_size_content = .{ .w = 16 } });
     }
-    const selected = state.context.eql(ctx);
     const flagged = switch (ctx) {
         .panel => |pi| panelIssue(pi) != null,
         .constraint => |cid| if (constraintById(cid)) |c| constrain.abandoned(&state.model, c) or constraintIssue(cid) != null else false,
@@ -7720,7 +7836,8 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
     };
     if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{
         .tag = node_tag,
-        .color_text = if (flagged) .{ .color = colors.overflow } else null,
+        // While filtering, the rows shown only for what is inside them dimmed.
+        .color_text = if (flagged) .{ .color = colors.overflow } else if (filtering and !matches) .{ .color = dvui.themeGet().color(.control, .text).opacity(0.55) } else null,
         .expand = .horizontal,
         .background = selected,
         .color_fill = if (selected) .{ .color = dvui.themeGet().focus.opacity(0.25) } else null,
@@ -7734,11 +7851,7 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
             if (ctx == .space) showSpaceView(ctx.space);
             if (ctx == .sheet) showSheetView(ctx.sheet);
         } else tree_click = .{ .key = key, .ms = now };
-        state.context = ctx;
-        bringUpContext(ctx);
-        // The keyboard goes to the canvas, where keys act on the context
-        // (Delete, arrows moving a track).
-        if (canvas_id) |cid| dvui.focusWidget(cid, null, null);
+        chooseInBrowser(ctx);
     }
     return open;
 }
@@ -7746,20 +7859,327 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
 /// When and which Browser row was last clicked, for double-clicks.
 var tree_click: struct { key: u64 = 0, ms: i64 = 0 } = .{};
 
-/// Opens the tree down to `ctx`, so a context chosen on the canvas shows.
-fn revealInTree(ctx: Context) void {
-    const id = switch (ctx) {
-        .tile => |t| t,
-        else => return,
+/// A context chosen in the Browser, by a click or its keys: shown where it
+/// lies, the Browser keeping the keyboard (Enter hands it to the canvas;
+/// keys it does not take, Delete among them, still reach the canvas).
+fn chooseInBrowser(ctx: Context) void {
+    state.context = ctx;
+    bringUpContext(ctx);
+    focusBrowser();
+}
+
+// The Browser's folds --------------------------------------------------------
+//
+// A node opens or closes only when the user says: its chevron, Alt+click
+// for its whole branch, Reveal in Browser, the Browser's keys. Nothing
+// chosen on the canvas or made opens anything (the owner, 2026-12-02);
+// instead the closed row that holds the context is tinted, its chevron in
+// the accent colour, derived from the context each frame. Each word on a
+// node is stamped with when it was said, so a branch closed later outranks
+// a node inside it opened earlier, with nothing walked. They are kept in
+// the file with its views.
+
+/// What was said of a node (`foldKey`): itself, and its whole branch.
+const Fold = struct {
+    open: bool = false,
+    at: u64 = 0,
+    branch_open: bool = false,
+    branch_at: u64 = 0,
+};
+
+/// The stamp of the last fold said.
+var fold_clock: u64 = 0;
+
+/// The fold keys of the rows drawn above the one being drawn, by depth;
+/// and the same with each row's salt, for the filter.
+var tree_chain: [16]u64 = @splat(0);
+var tree_vis_chain: [16]u64 = @splat(0);
+
+/// A node's own key for its fold: by the object's id where it has one, so a
+/// fold stays with its object when others before it go.
+fn foldKey(ctx: Context) u64 {
+    const m = &state.model;
+    var h: std.hash.Wyhash = .init(0xf01d);
+    switch (ctx) {
+        .panel => |pi| if (pi < m.panels.items.len and m.panels.items[pi].id != .none) {
+            std.hash.autoHash(&h, @as(u8, 1));
+            std.hash.autoHash(&h, m.panels.items[pi].id);
+            return h.final();
+        },
+        .space => |si| if (si < m.spaces.items.len and m.spaces.items[si].id != .none) {
+            std.hash.autoHash(&h, @as(u8, 2));
+            std.hash.autoHash(&h, m.spaces.items[si].id);
+            return h.final();
+        },
+        .region => |r| if (regionId(r.parent, r.region)) |rid| {
+            std.hash.autoHash(&h, @as(u8, 3));
+            std.hash.autoHash(&h, rid);
+            return h.final();
+        },
+        .row => |r| if (regionId(r.parent, r.region)) |rid| {
+            std.hash.autoHash(&h, @as(u8, 4));
+            std.hash.autoHash(&h, rid);
+            std.hash.autoHash(&h, r.row);
+            return h.final();
+        },
+        else => {},
+    }
+    return ctx.key();
+}
+
+fn regionId(p: Parent, region: usize) ?layout.model.ObjectId {
+    if (!state.model.hasParent(p)) return null;
+    const rs = state.model.regionsIn(p);
+    if (region >= rs.len or rs[region].id == .none) return null;
+    return rs[region].id;
+}
+
+/// How a node starts before anything is said of it: the current part with
+/// its worksheet, canvas and frames open; everything in them closed.
+fn foldDefault(ctx: Context) bool {
+    return switch (ctx) {
+        .file => tree_part_current,
+        .worksheet, .space => true,
+        else => false,
     };
-    const f = findTile(id) orelse return;
-    for ([_]Context{
-        .worksheet,
-        parentContext(f.parent),
-        .{ .region = .{ .parent = f.parent, .region = f.tile.region } },
-        .{ .row = .{ .parent = f.parent, .region = f.tile.region, .row = f.tile.row } },
-    }) |c| state.expanded.put(state.gpa, c.key(), true) catch {};
-    state.expanded.put(state.gpa, Context.key(.file), true) catch {};
+}
+
+/// Whether node `fkey` at `depth` is open: the latest word said of it or of
+/// a branch it lies in, else its default.
+fn foldOpen(fkey: u64, depth: usize, default: bool) bool {
+    var open = default;
+    var at: u64 = 0;
+    if (state.expanded.get(fkey)) |f| if (f.at > 0) {
+        open = f.open;
+        at = f.at;
+    };
+    for (tree_chain[0..@min(depth, tree_chain.len)]) |k| {
+        if (k == 0) continue;
+        const f = state.expanded.get(k) orelse continue;
+        if (f.branch_at > at) {
+            open = f.branch_open;
+            at = f.branch_at;
+        }
+    }
+    return open;
+}
+
+/// Node `fkey` opened or closed by the user, with its branch too when
+/// `branch`.
+fn setFold(fkey: u64, open: bool, branch: bool) void {
+    fold_clock += 1;
+    const gop = state.expanded.getOrPut(state.gpa, fkey) catch return;
+    if (!gop.found_existing) gop.value_ptr.* = .{};
+    gop.value_ptr.open = open;
+    gop.value_ptr.at = fold_clock;
+    if (branch) {
+        gop.value_ptr.branch_open = open;
+        gop.value_ptr.branch_at = fold_clock;
+    }
+    dvui.refresh(null, @src(), null);
+}
+
+/// The fold keys of the Browser nodes the context lies inside (in the
+/// current part), outermost first.
+fn selPath(buf: []u64) []u64 {
+    var n: usize = 0;
+    const add = struct {
+        fn f(b: []u64, len: *usize, c: Context) void {
+            if (len.* < b.len) {
+                b[len.*] = foldKey(c);
+                len.* += 1;
+            }
+        }
+    }.f;
+    add(buf, &n, .file);
+    const m = &state.model;
+    const ParentPath = struct {
+        fn of(b: []u64, len: *usize, p: Parent) void {
+            const mm = &state.model;
+            if (!mm.hasParent(p)) return;
+            add(b, len, .worksheet);
+            switch (p) {
+                .space => |si| add(b, len, .{ .space = si }),
+                .panel => |pi| {
+                    if (mm.spaceIndex(mm.panels.items[pi].space)) |si| add(b, len, .{ .space = si });
+                    add(b, len, .{ .panel = pi });
+                },
+            }
+        }
+    };
+    switch (state.context) {
+        .tile => |t| if (findTile(t)) |f| {
+            ParentPath.of(buf, &n, f.parent);
+            add(buf, &n, .{ .region = .{ .parent = f.parent, .region = f.tile.region } });
+            add(buf, &n, .{ .row = .{ .parent = f.parent, .region = f.tile.region, .row = f.tile.row } });
+        },
+        .row => |r| {
+            ParentPath.of(buf, &n, r.parent);
+            add(buf, &n, .{ .region = .{ .parent = r.parent, .region = r.region } });
+        },
+        .region => |r| ParentPath.of(buf, &n, r.parent),
+        .grid => |g| ParentPath.of(buf, &n, g.parent),
+        .panel => |pi| if (pi < m.panels.items.len) {
+            add(buf, &n, .worksheet);
+            if (m.spaceIndex(m.panels.items[pi].space)) |si| add(buf, &n, .{ .space = si });
+        },
+        .art => |a| ParentPath.of(buf, &n, .{ .panel = a.panel }),
+        .view => |s| for ([_]Context{ .worksheet, .{ .space = s.space } }) |c| add(buf, &n, c),
+        .image => |s| for ([_]Context{ .worksheet, .{ .space = s.space } }) |c| add(buf, &n, c),
+        .figure_place => |s| for ([_]Context{ .worksheet, .{ .space = s.space } }) |c| add(buf, &n, c),
+        .group => |g| {
+            for (m.spaces.items, 0..) |sp, si| for (sp.groups.items) |gg| if (gg.id == g) add(buf, &n, .{ .space = si });
+            var up = m.parentGroup(g);
+            while (up) |u| : (up = m.parentGroup(u)) add(buf, &n, .{ .group = u });
+        },
+        .prototype => add(buf, &n, .prototypes),
+        .style => add(buf, &n, .styles),
+        .template => add(buf, &n, .templates),
+        .process => add(buf, &n, .processes),
+        .plan => add(buf, &n, .plans),
+        .material => add(buf, &n, .materials),
+        .sketch_def => add(buf, &n, .sketches),
+        .figure_def => add(buf, &n, .figures),
+        .image_file => add(buf, &n, .image_files),
+        .reference3d => add(buf, &n, .references3d),
+        .constraint => add(buf, &n, .constraints),
+        .flow => add(buf, &n, .flows),
+        .sheet => add(buf, &n, .sheets),
+        else => {},
+    }
+    return buf[0..n];
+}
+
+/// The context's path this frame (`treeContent` works it out).
+var tree_sel_path: [16]u64 = undefined;
+var tree_sel_len: usize = 0;
+
+fn selPathHas(fkey: u64) bool {
+    return std.mem.indexOfScalar(u64, tree_sel_path[0..tree_sel_len], fkey) != null;
+}
+
+/// `browser.reveal`: the Browser opened down to the context (the user's
+/// own opening, so it stays) and scrolled to it.
+fn revealInBrowser() void {
+    var buf: [16]u64 = undefined;
+    for (selPath(&buf)) |k| setFold(k, true, false);
+    tree_scroll_due = true;
+    if (!tree_pane.drawn()) applyTab(&tree_pane, .toggle);
+    dvui.refresh(null, @src(), null);
+}
+
+/// `browser.collapse`: every branch of the current part closed, its
+/// worksheet, canvas and frames left open (the context's row is then
+/// marked where it lies).
+fn collapseBrowser() void {
+    const top = foldKey(.file);
+    setFold(top, false, true);
+    setFold(top, true, false);
+    setFold(foldKey(.worksheet), true, false);
+    for (0..state.model.spaces.items.len) |si| setFold(foldKey(.{ .space = si }), true, false);
+    tree_scroll_due = true;
+}
+
+/// A Browser row as drawn this frame (the current part's), for its keys.
+const TreeRow = struct { ctx: Context, fkey: u64, depth: usize, has_children: bool, open: bool, match: bool };
+var tree_rows: std.ArrayList(TreeRow) = .empty;
+
+/// The context last seen by the Browser: when it changes, the Browser
+/// scrolls just enough to show its row (or the closed row holding it).
+var tree_seen: ?Context = null;
+var tree_scroll_due = false;
+
+/// The Browser's body, which takes the keyboard after a choice in it.
+var tree_box_id: ?dvui.Id = null;
+
+fn browserFocused() bool {
+    const id = tree_box_id orelse return false;
+    return dvui.focusedWidgetId() == id;
+}
+
+fn focusBrowser() void {
+    if (tree_box_id) |id| dvui.focusWidget(id, null, null);
+}
+
+/// The Browser's filter: rows whose names hold it, with the rows they lie
+/// in; what showed last frame says which rows hold a match.
+var tree_filter_buf: [64]u8 = undefined;
+var tree_filter_len: usize = 0;
+var tree_filter_seen: std.AutoHashMapUnmanaged(u64, void) = .empty;
+var tree_filter_next: std.AutoHashMapUnmanaged(u64, void) = .empty;
+
+fn treeFilter() []const u8 {
+    return tree_filter_buf[0..tree_filter_len];
+}
+
+/// The row the Browser's keys start from: the context's, else the closed
+/// row holding it.
+fn browserCurrent() ?usize {
+    for (tree_rows.items, 0..) |r, i| if (r.ctx.eql(state.context)) return i;
+    for (tree_rows.items, 0..) |r, i| if (r.has_children and !r.open and selPathHas(r.fkey)) return i;
+    return null;
+}
+
+/// A Browser key: whether it was one, done.
+fn browserKey(e: *dvui.Event) bool {
+    if (e.handled or !browserFocused()) return false;
+    const inv = keymap.match1(e, kmode("browser")) orelse return false;
+    return browserAction(inv);
+}
+
+fn browserAction(inv: keymap.Invocation) bool {
+    const rows = tree_rows.items;
+    if (inv.action == kact("browser.leave")) {
+        canvas_focus_next = true;
+        dvui.refresh(null, @src(), null);
+        return true;
+    }
+    if (inv.action == kact("browser.collapse")) {
+        collapseBrowser();
+        return true;
+    }
+    if (inv.action != kact("browser.move") or rows.len == 0) return false;
+    const cur = browserCurrent();
+    const to: ?usize = switch (inv.arg) {
+        // Up, down.
+        0 => if (cur) |c| (if (c > 0) c - 1 else c) else rows.len - 1,
+        1 => if (cur) |c| @min(c + 1, rows.len - 1) else 0,
+        // Right: a closed row opens; an open one steps in.
+        2 => blk: {
+            const c = cur orelse break :blk 0;
+            const r = rows[c];
+            if (!r.has_children) break :blk null;
+            if (!r.open) {
+                setFold(r.fkey, true, false);
+                break :blk null;
+            }
+            break :blk if (c + 1 < rows.len and rows[c + 1].depth > r.depth) c + 1 else null;
+        },
+        // Left: an open row closes; a closed one steps out to its parent.
+        3 => blk: {
+            const c = cur orelse break :blk 0;
+            const r = rows[c];
+            if (r.has_children and r.open and !(tree_filter_len > 0)) {
+                setFold(r.fkey, false, false);
+                break :blk null;
+            }
+            var k = c;
+            while (k > 0) {
+                k -= 1;
+                if (rows[k].depth < r.depth) break :blk k;
+            }
+            break :blk null;
+        },
+        4 => 0,
+        5 => rows.len - 1,
+        else => null,
+    };
+    if (to) |t| {
+        chooseInBrowser(rows[t].ctx);
+        tree_scroll_due = true;
+    }
+    dvui.refresh(null, @src(), null);
+    return true;
 }
 
 /// Whether a placed tile on panel `pi` belongs to the context, for canvas
@@ -8605,7 +9025,14 @@ var views_bytes: []u8 = &.{};
 fn encodeViews() []const u8 {
     syncViews();
     state.gpa.free(views_bytes);
-    views_bytes = layout.native.encodeValue(state.gpa, docviews.Layout, partLayout()) catch &.{};
+    var l = partLayout();
+    // The Browser's folds go with them.
+    var folds: std.ArrayList(docviews.Fold) = .empty;
+    defer folds.deinit(state.gpa);
+    var it = state.expanded.iterator();
+    while (it.next()) |kv| folds.append(state.gpa, .{ .key = kv.key_ptr.*, .open = kv.value_ptr.open, .at = kv.value_ptr.at, .branch_open = kv.value_ptr.branch_open, .branch_at = kv.value_ptr.branch_at }) catch {};
+    l.folds = folds.items;
+    views_bytes = layout.native.encodeValue(state.gpa, docviews.Layout, l) catch &.{};
     return views_bytes;
 }
 
@@ -8638,13 +9065,20 @@ fn otherPartsShown() bool {
 /// The layout a file kept, if it is sound: each view where it looked. A
 /// sheet view whose sheet is gone shows the canvas instead.
 fn loadViews(bytes: []const u8) void {
+    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    defer arena.deinit();
+    const decoded: ?docviews.Layout = if (bytes.len == 0) null else layout.native.decodeValue(arena.allocator(), docviews.Layout, bytes) catch null;
+    // The Browser as it was left.
+    state.expanded.clearRetainingCapacity();
+    if (decoded) |d| for (d.folds) |f| {
+        state.expanded.put(state.gpa, f.key, .{ .open = f.open, .at = f.at, .branch_open = f.branch_open, .branch_at = f.branch_at }) catch {};
+        fold_clock = @max(fold_clock, @max(f.at, f.branch_at));
+    };
     // Beside other parts: it shows in the tab it was given (`install`).
     if (otherPartsShown()) return;
     resetViews();
-    if (bytes.len == 0) return;
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
-    defer arena.deinit();
-    const got = layout.native.decodeValue(arena.allocator(), docviews.Layout, bytes) catch return;
+    var got = decoded orelse return;
+    got.folds = &.{};
     if (!got.valid()) return;
     vl = got;
     // Its views are its own, whatever part they were before.
@@ -16024,6 +16458,7 @@ fn updateModeStack() void {
     if (filePromptOpen() or export_prompt or layout_prompt or image_prompt or constrain_prompt != null or display_window) {
         push(&st, &n, kmode("dialog"));
     } else if (size_window) push(&st, &n, kmode("dialog.calibrate-size"));
+    if (browserFocused()) push(&st, &n, kmode("browser"));
     if (text_wanted != null or dg_entry.active()) push(&st, &n, kmode("text-entry"));
     if (dg_entry.active()) push(&st, &n, kmode("digraph"));
     keymap.setStack(st[0..n]);
@@ -16514,6 +16949,12 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
     validateCursor();
     followLeading();
     for (dvui.events()) |*e| {
+        // The Browser's keys while it has the keyboard (it may be drawn
+        // after the canvas).
+        if (browserKey(e)) {
+            e.handle(@src(), box.data());
+            continue;
+        }
         // While a new canvas's units are asked for, the canvas takes no
         // input but Enter, which makes it (unless an open or save prompt
         // is on top, which takes the Enter).
@@ -17947,7 +18388,6 @@ fn pick(at: geom.Point) void {
     }
     // A grouped object is picked as its group: one move places them all.
     if (groupOf(state.context)) |g| state.context = .{ .group = g };
-    revealInTree(state.context);
 }
 
 /// Adds the panel drawn out with the add panel tool. A drag under 1 mm on
@@ -17972,8 +18412,6 @@ fn addPanelFromDrag(b: geom.Box) void {
     // Tools are not modes: a use ends the tool, and the context it was
     // chosen in stays, so the next panel is one press away.
     state.tool = .select;
-    state.expanded.put(state.gpa, Context.key(.file), true) catch {};
-    state.expanded.put(state.gpa, Context.key(.worksheet), true) catch {};
 }
 
 const Flags = struct { missing: bool = false, overflow: bool = false, size: bool = false };
@@ -18515,7 +18953,6 @@ fn addArrayGrid(parent: Parent, at: geom.Point, polar: bool, cols: u32, rows: u3
         return;
     };
     state.context = .{ .grid = .{ .parent = parent, .index = gi } };
-    state.expanded.put(state.gpa, Context.key(parentContext(parent)), true) catch {};
 }
 
 /// Add array: a rectangular array over box `b` (sheet mm): its sketch's
@@ -18569,7 +19006,6 @@ fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
     // Empty tracks, the user fills them: the cursor waits at the start.
     state.context = .{ .region = .{ .parent = plan.parent, .region = r } };
     track_cursor = .{ .parent = plan.parent, .region = r, .index = 0 };
-    state.expanded.put(state.gpa, Context.key(parentContext(plan.parent)), true) catch {};
 }
 
 /// Tools for the current context, as icon buttons; with Add shape on,
@@ -27749,7 +28185,6 @@ fn textPress(at: geom.Point, extend: bool) bool {
     text_drag = true;
     text_drag_parent = t.parent;
     last_click = null;
-    revealInTree(state.context);
     return true;
 }
 var text_drag_parent: Parent = .{ .space = 0 };
@@ -36050,7 +36485,6 @@ fn skAddCaption() void {
     leaveSketch();
     state.context = .{ .region = .{ .parent = cap.parent, .region = cap.region } };
     track_cursor = .{ .parent = cap.parent, .region = cap.region, .index = 0 };
-    state.expanded.put(state.gpa, Context.key(parentContext(cap.parent)), true) catch {};
 }
 
 /// The selected curves and pieces of curves, as chosen pieces (a curve
@@ -42012,7 +42446,6 @@ fn showFigure(id: layout.model.ObjectId) void {
     };
     selection.clearRetainingCapacity();
     state.context = .{ .figure_def = fi };
-    state.expanded.put(state.gpa, Context.key(.figures), true) catch {};
 }
 
 /// Draws figure `index`'s ink (`shapes`, bounds `b`) fitted into `r`.
@@ -42080,7 +42513,6 @@ fn importFigure(path: []const u8) void {
         return;
     };
     state.context = .{ .figure_def = i };
-    state.expanded.put(state.gpa, Context.key(.figures), true) catch {};
     const rep = r.report;
     const sb = &import_status_buf;
     state.status = if (rep.skipped() + rep.gradients + rep.dashes == 0)

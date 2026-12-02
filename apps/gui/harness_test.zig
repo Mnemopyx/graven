@@ -77,6 +77,9 @@ pub const Run = struct {
     /// The widget tagged `tag`, once it is laid out (a new one takes its
     /// size a frame or two after it first appears).
     fn rectOf(r: *Run, tag: []const u8) !dvui.Rect.Physical {
+        // A Browser row inside closed nodes: opened down to it, as a person
+        // would (the Browser opens nothing by itself).
+        if (std.mem.startsWith(u8, tag, "tree/")) try r.openTreeTo(tag);
         // Laid out, and where it was a frame ago: settled.
         var last: ?dvui.Rect.Physical = null;
         for (0..30) |_| {
@@ -112,6 +115,28 @@ pub const Run = struct {
     }
 
     /// Clicks the middle of the widget tagged `tag`.
+    /// Opens the Browser's nodes down to row `tag` (a `tree/` path), each
+    /// by its chevron, where the row is not shown yet.
+    pub fn openTreeTo(r: *Run, tag: []const u8) !void {
+        const path = tag[0 .. std.mem.indexOfScalar(u8, tag, '#') orelse tag.len];
+        try r.frames(1);
+        if (dvui.tagGet(path) != null) return;
+        var i: usize = "tree/".len;
+        while (std.mem.indexOfScalarPos(u8, path, i, '/')) |slash| : (i = slash + 1) {
+            const up = path[0..slash];
+            const next_end = std.mem.indexOfScalarPos(u8, path, slash + 1, '/') orelse path.len;
+            if (dvui.tagGet(path[0..next_end]) != null) continue;
+            var buf: [512]u8 = undefined;
+            const chevron = std.fmt.bufPrint(&buf, "{s}#open", .{up}) catch return;
+            var tries: usize = 0;
+            const d = while (tries < 10) : (tries += 1) {
+                if (dvui.tagGet(chevron)) |d| if (d.visible) break d;
+                try r.frames(1);
+            } else return;
+            try r.clickAt(.{ .x = d.rect.x + d.rect.w / 2, .y = d.rect.y + d.rect.h / 2 });
+        }
+    }
+
     pub fn click(r: *Run, tag: []const u8) !void {
         try r.clickIn(tag, 0.5, 0.5);
     }
@@ -2325,6 +2350,65 @@ test "reveal: a choice in the Browser brings it into view, moving only as much a
     try r.run("view.reveal");
     try r.frames(2);
     try std.testing.expect(inside(api.contextOnScreen().?));
+}
+
+test "browser: a choice on the canvas opens nothing; the closed row holding it is marked; Reveal opens down to it" {
+    var r = try Run.start();
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try openExample(&r, "PC keyboard");
+    const kb = "tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)";
+    // The example opens with its panel closed: no rows, no keys listed.
+    try r.frames(2);
+    try std.testing.expect(dvui.tagGet(kb) != null);
+    try std.testing.expect(dvui.tagGet(kb ++ "/Row2") == null);
+    // A key chosen: nothing opens, the panel's row holds it.
+    try r.select("\"PC keyboard (ANSI 104)\".Row2.K30");
+    try r.frames(2);
+    try std.testing.expect(dvui.tagGet(kb ++ "/Row2") == null);
+    try std.testing.expectEqual(api.foldKeyOfPanel(0), api.browserMark().?);
+    // Reveal in Browser: open down to it, the key's row shown.
+    try r.run("browser.reveal");
+    try r.frames(3);
+    try std.testing.expect(dvui.tagGet(kb ++ "/Row2") != null);
+    try std.testing.expect(api.browserMark() == null);
+    // Collapse: back to the panel, marked again.
+    try r.run("browser.collapse");
+    try r.frames(3);
+    try std.testing.expect(dvui.tagGet(kb ++ "/Row2") == null);
+    try std.testing.expectEqual(api.foldKeyOfPanel(0), api.browserMark().?);
+}
+
+test "browser: what was opened is kept with the file" {
+    var r = try Run.start();
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try openExample(&r, "PC keyboard");
+    const kb = "tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)";
+    try r.openTreeTo(kb ++ "/Row3/K40  W");
+    try std.testing.expect(dvui.tagGet(kb ++ "/Row3") != null);
+    const path = scratch ++ "/folds.graven";
+    try saveAs(&r, path);
+    const opened = "tree/folds.graven/Canvas, mm/PC keyboard (ANSI 104)";
+    // Closed, then opened from the file: as it was left.
+    try r.click(opened ++ "#open");
+    try r.frames(2);
+    try std.testing.expect(dvui.tagGet(opened ++ "/Row3") == null);
+    try r.run("file.close-part");
+    try r.frames(3);
+    try r.click("menu.file");
+    try r.click("menu.file.open");
+    try dvui.testing.pressKey(.a, .lcontrol);
+    try r.frames(1);
+    try dvui.testing.writeText(path);
+    try r.frames(1);
+    try r.key(.enter, .none);
+    try r.frames(5);
+    try std.testing.expect(dvui.tagGet(opened ++ "/Row3/K40  W") != null);
 }
 
 test "reveal: a manufacturing view stays when the Browser chooses what it shows, and reveals it there" {

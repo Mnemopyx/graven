@@ -67,6 +67,16 @@ pub const Node = struct {
 
 pub const none: u8 = 0xff;
 
+/// A Browser node opened or closed (`key`: its fold key), and when; and
+/// its whole branch, and when.
+pub const Fold = struct {
+    key: u64 = 0,
+    open: bool = false,
+    at: u64 = 0,
+    branch_open: bool = false,
+    branch_at: u64 = 0,
+};
+
 pub const Layout = struct {
     views: [max_views]View = @splat(.{}),
     open: [max_views]bool = @splat(false),
@@ -76,6 +86,10 @@ pub const Layout = struct {
     active: u8 = 0,
     /// The view filling the region alone, if one does.
     maximized: u8 = none,
+    /// The Browser's nodes the user opened or closed, kept with the views
+    /// when the file is written (empty in the live layout: the Browser
+    /// holds them).
+    folds: []const Fold = &.{},
 
     /// A layout of one view, `first`.
     pub fn init(first: View) Layout {

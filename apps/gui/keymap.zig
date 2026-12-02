@@ -33,7 +33,7 @@ pub const modes = [_]M{
     .{ .name = "dialog.calibrate-size", .kind = .dialog, .lifetime = .until_left, .parent = "global", .extends = "dialog", .allows = &.{"dialog.calibrate-size"} },
     // The view of the canvas, a sketch or a panel being edited: zoom.
     // Layered on those major modes; its unchorded keys give way to typing.
-    .{ .name = "view", .kind = .minor, .parent = "global", .allows = &.{ "view", "views", "fab" } },
+    .{ .name = "view", .kind = .minor, .parent = "global", .allows = &.{ "view", "views", "fab", "browser" } },
     // No document yet.
     .{ .name = "start", .kind = .major, .parent = "global", .allows = &.{"start"} },
     // A new part, before it is started with a canvas or a sketch.
@@ -72,6 +72,9 @@ pub const modes = [_]M{
     // Text being typed somewhere, the canvas or a field (whatever asked
     // for text input last frame): the digraph key, and the two characters
     // after it.
+    // The Browser, while it has the keyboard (after a choice in it): its
+    // rows walked by the arrows; keys it does not take reach the canvas.
+    .{ .name = "browser", .kind = .minor, .parent = "global", .allows = &.{"browser"} },
     .{ .name = "text-entry", .kind = .minor, .parent = "global", .allows = &.{"text"} },
     .{ .name = "digraph", .kind = .sub, .lifetime = .until_left, .parent = "text-entry", .takes_text = true, .allows = &.{"digraph"} },
 };
@@ -167,6 +170,17 @@ pub const action_defs = [_]A{
     // bring it there. The Browser does it on a choice. No key yet (the
     // owner, 2026-11-22).
     .{ .name = "view.reveal" },
+    // The Browser opened down to the context and scrolled to it (its rows
+    // never open by themselves: the owner, 2026-12-02).
+    .{ .name = "browser.reveal" },
+    // Every branch of the Browser closed but the part's worksheet, canvas
+    // and frames.
+    .{ .name = "browser.collapse" },
+    // The Browser's keys: up (0), down (1), right: open or in (2), left:
+    // close or out (3), first (4), last (5).
+    .{ .name = "browser.move", .repeat = true, .param = .int },
+    // The keyboard back to the canvas.
+    .{ .name = "browser.leave" },
     .{ .name = "view.zoom-in", .repeat = true },
     .{ .name = "view.zoom-out", .repeat = true },
     // Drags snap to the grid, or not.
@@ -407,6 +421,17 @@ pub const binds = [_]B{
     .{ .mode = "global", .chord = "primary+shift+n", .action = "file.new-drawing" },
     .{ .mode = "global", .chord = "primary+shift+w", .action = "file.close-part" },
     .{ .mode = "global", .chord = "primary+tab", .action = "views.next", .arg = 0 },
+    .{ .mode = "browser", .chord = "up", .action = "browser.move", .arg = 0 },
+    .{ .mode = "browser", .chord = "down", .action = "browser.move", .arg = 1 },
+    .{ .mode = "browser", .chord = "right", .action = "browser.move", .arg = 2 },
+    .{ .mode = "browser", .chord = "left", .action = "browser.move", .arg = 3 },
+    .{ .mode = "browser", .chord = "home", .action = "browser.move", .arg = 4 },
+    .{ .mode = "browser", .chord = "end", .action = "browser.move", .arg = 5 },
+    .{ .mode = "browser", .chord = "enter", .action = "browser.leave" },
+    .{ .mode = "browser", .chord = "escape", .action = "browser.leave" },
+    .{ .mode = "browser", .chord = "minus", .action = "browser.collapse" },
+    // Reveal in Browser: the period, as Blender's Show Active.
+    .{ .mode = "view", .chord = "period", .action = "browser.reveal" },
     .{ .mode = "sheet", .chord = "up", .action = "sheet.move", .arg = 0 },
     .{ .mode = "sheet", .chord = "down", .action = "sheet.move", .arg = 1 },
     .{ .mode = "sheet", .chord = "right", .action = "sheet.move", .arg = 2 },
