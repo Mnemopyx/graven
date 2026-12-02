@@ -572,6 +572,223 @@ def tool_tessellate():
     return out + hot(x0 + 1.5 * r, y0 + h)
 
 
+# --- Ink, fill and the sketch's other commands -------------------------------
+#
+# A stroke the Ink group makes is drawn as what it is on the sheet: a band of
+# ink, its region outlined like every other (filled "subject": what the
+# command makes). Geometry the command starts from is thin (existing()).
+# The commands on the selection show it haloed in focus, as Select
+# boundaries does; the tools a click puts to work show the click (hot) and
+# the pointer, as the select tools do.
+
+
+def offset_line(pts, d):
+    """`pts` moved `d` to their left (looking along them), mitred."""
+    out = []
+    n = len(pts)
+    for i in range(n):
+        ns = []
+        for a, b in ((pts[i - 1], pts[i]) if i > 0 else (None, None), (pts[i], pts[i + 1]) if i + 1 < n else (None, None)):
+            if a is None:
+                continue
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            k = math.hypot(dx, dy) or 1.0
+            ns.append((dy / k, -dx / k))
+        nx, ny = sum(v[0] for v in ns), sum(v[1] for v in ns)
+        k = math.hypot(nx, ny) or 1.0
+        nx, ny = nx / k, ny / k
+        cos = max(0.5, nx * ns[0][0] + ny * ns[0][1])
+        out.append((pts[i][0] + nx * d / cos, pts[i][1] + ny * d / cos))
+    return out
+
+
+def band_outline(pts, w):
+    """The outline of a stroke `w` wide along open `pts`, round capped."""
+    h = w / 2
+    left, right = offset_line(pts, h), offset_line(pts, -h)
+    def cap(c, a):
+        return arc(c[0], c[1], h, a, a + math.pi, 8)[1:-1]
+    (x0, y0), (x1, y1) = pts[0], pts[1]
+    (xa, ya), (xb, yb) = pts[-2], pts[-1]
+    a_end = math.atan2(yb - ya, xb - xa) - math.pi / 2
+    a_start = math.atan2(y1 - y0, x1 - x0) + math.pi / 2
+    return left + cap(pts[-1], a_end) + right[::-1] + cap(pts[0], a_start)
+
+
+def band(pts, w=3.4, kind="subject"):
+    """A stroke of ink as made: a band, outlined."""
+    o = band_outline(pts, w)
+    return [("fill", o, kind), ("ink", closed(o))]
+
+
+def halo(pts, w=7.0):
+    """The selection's halo along open `pts` (focus, no ink)."""
+    return [("fill", band_outline(pts, w), "focus")]
+
+
+def grown(poly, d):
+    """Closed `poly` grown `d` outward (either winding), its corners round."""
+    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(poly, poly[1:] + poly[:1]))
+    sgn = 1 if area > 0 else -1
+    out = []
+    n = len(poly)
+    for i in range(n):
+        p0, p1, p2 = poly[i - 1], poly[i], poly[(i + 1) % n]
+        a_in = math.atan2(p1[1] - p0[1], p1[0] - p0[0]) - sgn * math.pi / 2
+        a_out = math.atan2(p2[1] - p1[1], p2[0] - p1[0]) - sgn * math.pi / 2
+        while sgn * (a_out - a_in) < 0:
+            a_out += sgn * 2 * math.pi
+        out += arc(p1[0], p1[1], d, a_in, a_out, 6)
+    return out
+
+
+INK_PATH = bez_pts((3.5, 14.5), (7.5, 1.5), (14.5, 18.5), (20.5, 4.5), 20)
+
+
+def ink_selection():
+    """Ink the selection: the chosen line, haloed, given its stroke."""
+    return halo(INK_PATH) + band(INK_PATH)
+
+
+def stroke_tool():
+    """The stroke tool: a click on a piece of a line between its crossings
+    strokes that piece."""
+    y = 9.0
+    return (existing(line(2, y, 22, y) + line(5.5, 2.5, 5.5, 16.5) + line(18.5, 2.5, 18.5, 16.5))
+            + band([(5.5, y), (18.5, y)]) + hot(10, y) + pointer(10, y))
+
+
+FILL_AREA = [(4, 6.5), (11.5, 2.5), (20.5, 5.5), (19, 15.5), (6.5, 16)]
+
+
+def fill_selection():
+    """Fill the selection: the chosen closed path, haloed, its area filled."""
+    return [("fill", grown(FILL_AREA, 2.6), "focus")] + polygon(FILL_AREA, "subject")
+
+
+def fill_tool():
+    """The fill tool: a click inside an area (the smallest closed path round
+    it) fills it."""
+    x0, y0, x1, y1 = 2.5, 2.5, 21.5, 16.5
+    return (polygon([(x0, y0), (x1, y0), (x0, y1)], "subject")
+            + existing(drawn([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]) + line(x0, y1, x1, y0))
+            + hot(7.5, 6.5) + pointer(7.5, 6.5))
+
+
+def add_caption():
+    """Add caption: a leader out square from a curve, jogged level, and a
+    track of text held to its end."""
+    cx, cy, r = 6, 12.5, 4.5
+    p = pt(cx, cy, r, -math.pi / 4)
+    ty = 5.0
+    knee = (p[0] + (p[1] - ty), ty)
+    return (existing(ring(cx, cy, r)) + rect(14.5, ty - 2.5, 8, 5, "subject", 0.8)
+            + polyline([p, knee, (14.5, ty)]) + dot(*p, 1.6))
+
+
+def connect():
+    """Connect: a connection from a point on a side, a straight lead, a
+    turn and a straight lead, a dot at its end."""
+    sx, sy = 6.5, 16.0
+    r = 4.5
+    path = [(sx, sy), (sx, 9.5)] + arc(sx + r, 9.5, r, math.pi, 1.5 * math.pi, 10)[1:] + [(19.5, 9.5 - r)]
+    return existing(line(2, sy, 13, sy)) + polyline(path) + dot(sx, sy, 1.6) + dot(19.5, 9.5 - r)
+
+
+def divide_path():
+    """Divide path: a curve marked in equal parts along its length."""
+    cx, cy, r, a0, a1 = 12, 17, 10.5, math.pi + 0.25, 2 * math.pi - 0.25
+    out = ring(cx, cy, r, a0, a1, 32)
+    n = 4
+    for k in range(n + 1):
+        out += dot(*pt(cx, cy, r, a0 + (a1 - a0) * k / n), 1.5)
+    return out
+
+
+def ink_only():
+    """Ink only: the drawing seen alone (an eye over the stroke it shows)."""
+    # The lids: arcs through the corners (2, 10) and (22, 10), 6.6 apart.
+    r, k = 10.64, 0.349
+    eye = arc(12, 13.64, r, math.pi + k, 2 * math.pi - k, 16) + arc(12, 6.36, r, k, math.pi - k, 16)[1:-1]
+    return polygon(eye, "paper") + circle(12, 10, 4.2, "subject") + circle(12, 10, 1.5, "base")
+
+
+def new_drawing():
+    """New drawing: a sheet with a stroke on it, added."""
+    return (rect(2.5, 2.5, 15, 15, "paper", 1.2) + band(bez_pts((5.5, 13.5), (8, 4), (12, 15), (14.5, 5.5), 14), 2.8)
+            + adds())
+
+
+def check_mark():
+    """Finish: a tick, as a band."""
+    return band([(4, 10.5), (9.5, 16), (20.5, 4)], 3.6, "base")
+
+
+def turn_arrow(cx, cy, r, a0, a1, head=3.0, n=16):
+    """An arc from `a0` to `a1` (clockwise on screen when a1 > a0), its
+    head at the end."""
+    pts = arc(cx, cy, r, a0, a1, n)
+    end = pts[-1]
+    d = 1 if a1 > a0 else -1
+    t = a1 + d * math.pi / 2  # the direction it runs at its end
+    back = (end[0] - head * math.cos(t), end[1] - head * math.sin(t))
+    h1 = (back[0] + head * 0.6 * math.cos(t + math.pi / 2), back[1] + head * 0.6 * math.sin(t + math.pi / 2))
+    h2 = (back[0] - head * 0.6 * math.cos(t + math.pi / 2), back[1] - head * 0.6 * math.sin(t + math.pi / 2))
+    return [("ink", pts), ("ink", [h1, end, h2])]
+
+
+def update_sketch():
+    """Update: the sketch's edits carried out to its drawings (two arrows
+    round a sheet)."""
+    return (rect(8, 5.5, 8, 9, "paper", 0.8) + turn_arrow(12, 10, 8, -math.pi * 0.95, -math.pi * 0.2)
+            + turn_arrow(12, 10, 8, math.pi * 0.05, math.pi * 0.8))
+
+
+def discard_edits():
+    """Discard: back to the sketch as it was (an arrow turning back over
+    a sheet)."""
+    return (rect(9.5, 6.5, 8, 10, "paper", 0.8) + turn_arrow(11.5, 10, 7.5, math.pi * 0.15, -math.pi * 1.05, 3.0, 20))
+
+
+def transform_tool():
+    """Transform: art turned about its centre (where it was, dashed)."""
+    c = (10.5, 10.5)
+    h = 5.0
+    sq = [(-h, -h), (h, -h), (h, h), (-h, h)]
+    a = math.radians(-25)
+    turned = [(c[0] + x * math.cos(a) - y * math.sin(a), c[1] + x * math.sin(a) + y * math.cos(a)) for x, y in sq]
+    return (polygon(turned, "subject") + construction(closed([(c[0] + x, c[1] + y) for x, y in sq]))
+            + turn_arrow(c[0], c[1], 10.0, -math.pi * 0.42, -math.pi * 0.02, 2.8, 10))
+
+
+def star(cx, cy, r, ri, n=5):
+    return [pt(cx, cy, r if k % 2 == 0 else ri, -math.pi / 2 + k * math.pi / n) for k in range(2 * n)]
+
+
+def insert_figure():
+    """Insert figure: the figure (line art) dragged out between two corners."""
+    x0, y0, x1, y1 = 2.5, 2.5, 21.5, 17.5
+    return (construction(closed([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])) + polygon(star(12, 10.5, 7.2, 3.1), "subject")
+            + drag_corners(x0, y0, x1, y1))
+
+
+def add_prototype():
+    """Add a tile prototype: a tile, added."""
+    return rect(2.5, 3, 14, 13, "subject", 2.0) + adds()
+
+
+def duplicate_prototype():
+    """Duplicate the prototype: a tile and its copy."""
+    return rect(7.5, 2, 13.5, 12, "neutral", 2.0) + rect(3, 6, 13.5, 12, "subject", 2.0)
+
+
+def delete_prototype():
+    """Delete the prototype: a bin."""
+    body = [(5.5, 6.5), (18.5, 6.5), (17, 18), (7, 18)]
+    return (polygon(body, "neutral") + line(9.7, 9.5, 10.2, 15.5) + line(14.3, 9.5, 13.8, 15.5)
+            + rect(3.5, 4, 17, 2.5, "mark", 0.6) + polyline([(9.5, 4), (10, 2), (14, 2), (14.5, 4)]))
+
+
 def drag_corners(x0, y0, x1, y1):
     """The two corners a drag runs between."""
     return hot(x0, y0) + hot(x1, y1)
@@ -636,6 +853,25 @@ ICONS = {
     "tool-polar-array": tool_polar_array(),
     "tool-dial": tool_dial(),
     "tool-tessellate": tool_tessellate(),
+    # The sketch ribbon's Ink group and its other commands.
+    "ink-selection": ink_selection(),
+    "stroke-tool": stroke_tool(),
+    "fill-selection": fill_selection(),
+    "fill-tool": fill_tool(),
+    "add-caption": add_caption(),
+    "connect": connect(),
+    "divide-path": divide_path(),
+    "ink-only": ink_only(),
+    "new-drawing": new_drawing(),
+    "sketch-update": update_sketch(),
+    "sketch-discard": discard_edits(),
+    "sketch-finish": check_mark(),
+    # The canvas ribbon's tools that had no icon of Graven's own.
+    "transform": transform_tool(),
+    "insert-figure": insert_figure(),
+    "add-prototype": add_prototype(),
+    "duplicate-prototype": duplicate_prototype(),
+    "delete-prototype": delete_prototype(),
     "constrain": line(4, 15, 18, 9) + dot(4, 15) + dot(18, 9) + dimension((4, 15), (18, 9), 4.2),
     # Panes, each named by its official name ("pane-" + its id): drawn in
     # its heading and on its tab, so a pane is known at a glance wherever
