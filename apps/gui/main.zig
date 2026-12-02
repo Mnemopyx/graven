@@ -10272,6 +10272,14 @@ fn canvas(active: bool, view: u8) void {
         const ns_ = dvui.windowNaturalScale();
         dvui.wantTextInput(.{ .x = area.x / ns_, .y = area.y / ns_, .w = area.w / ns_, .h = area.h / ns_ });
     }
+    // The loupe's pointer: inside it, the hand moves the canvas pointer at
+    // a third of its speed, so what is under the reticle moves with it.
+    if (active) loupePointer(box, area);
+    // DVUI stamps the next frame's button and position events with the
+    // window's pointer: give it back the real one when the canvas is done.
+    defer if (active and loupe_anchor != null) {
+        dvui.currentWindow().mouse_pt = loupe_real;
+    };
     // An inactive view only shows: a press in it makes it the active one.
     if (active) canvasEvents(box, area) else for (dvui.events()) |*e| {
         if (!dvui.eventMatchSimple(e, box.data())) continue;
@@ -10282,36 +10290,20 @@ fn canvas(active: bool, view: u8) void {
         }
     }
     const px = dvui.windowNaturalScale();
-    if (open) {
-        // An open canvas: drafting surface everywhere, and its axes
-        // through the origin.
-        area.fill(.square, .{ .color = .{ .color = colors.paper } });
-    } else {
+    if (!open) {
         // Work happens on the worksheet: the view's centre stays on the sheet.
         state.view.cx = std.math.clamp(state.view.cx, 0, sheet.w);
         state.view.cy = std.math.clamp(state.view.cy, 0, sheet.h);
-        const sheet_rect = state.view.rect(area, sheet.box());
-        sheet_rect.fill(.square, .{ .color = .{ .color = colors.paper } });
-        // The grid across the whole canvas, desk and sheet alike.
-        drawGrid(area);
-        drawMargins(area, sheet);
-        sheet_rect.stroke(.square, .{ .thickness = px, .color = .{ .color = colors.edge } });
     }
 
     // Re-flatten label outlines when the zoom has moved more than 2x.
     const tol = 0.2 / state.view.ppm;
     if (state.flat.tol == 0 or tol < state.flat.tol / 2 or tol > state.flat.tol * 2) state.flat.reset(tol);
 
-    // An open canvas: the document's layers and the view's own (grid,
-    // axes, check results, construction lines) in their stacking order;
-    // then a frame's bound, over them.
-    if (open) drawStack(area, shown_space, active) else {
-        drawSpacePanels(area, null, null);
-        drawChecks(area, null, null);
-    }
-    if (open) drawFrameBound(area);
-    if (open) drawSketches(area);
-    drawProblems(area);
+    // The quick zoom, over everything but the rulers (deferred after them,
+    // so it runs first, while the canvas's clip still holds).
+    defer if (active) drawLoupe(area);
+    drawDocument(area, active);
     // What only the active view shows: modes and the pointer's marks.
     if (!active) {
         drawPicked(area);
@@ -10364,6 +10356,187 @@ fn canvas(active: bool, view: u8) void {
             .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) },
         });
     }
+}
+
+/// The surface and the document's own drawing, as the view shows it: the
+/// sheet or open canvas, the layers, frames, sketches and problems.
+fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
+    const px = dvui.windowNaturalScale();
+    const sheet = state.model.sheet;
+    const open = openCanvas();
+    if (open) {
+        // An open canvas: drafting surface everywhere, and its axes
+        // through the origin.
+        area.fill(.square, .{ .color = .{ .color = colors.paper } });
+    } else {
+        const sheet_rect = state.view.rect(area, sheet.box());
+        sheet_rect.fill(.square, .{ .color = .{ .color = colors.paper } });
+        // The grid across the whole canvas, desk and sheet alike.
+        drawGrid(area);
+        drawMargins(area, sheet);
+        sheet_rect.stroke(.square, .{ .thickness = px, .color = .{ .color = colors.edge } });
+    }
+    // An open canvas: the document's layers and the view's own (grid,
+    // axes, check results, construction lines) in their stacking order;
+    // then a frame's bound, over them.
+    if (open) drawStack(area, shown_space, active) else {
+        drawSpacePanels(area, null, null);
+        drawChecks(area, null, null);
+    }
+    if (open) drawFrameBound(area);
+    if (open) drawSketches(area);
+    drawProblems(area);
+}
+
+// The quick zoom (Z): a loupe round the pointer showing what is under it
+// three times larger (the wheel over it: 1.5 to 12), on every design space
+// (canvas, frame, sketch), the pointer slowed inside it to match. Z
+// tapped (let go within 300 ms) turns it on or off; Z held longer shows
+// it until let go; Z held and dragged zooms the view instead, as before.
+
+/// The loupe turned on by a tap of Z.
+var loupe_on = false;
+/// Its magnification: 3 to start; the wheel over it changes it (1.5 to 12).
+var loupe_scale: f64 = 3;
+/// The loupe's centre while it shows (device pixels), and where the
+/// system pointer really is. Inside the loupe the canvas pointer is the
+/// real one brought towards the centre by the magnification, so the hand
+/// moves it at 1/scale of its speed and what is under the reticle in the
+/// loupe moves with the hand; at the loupe's edge the hand pushes the
+/// loupe along at full speed, as screen magnifiers follow the pointer.
+var loupe_anchor: ?dvui.Point.Physical = null;
+var loupe_real: dvui.Point.Physical = .{};
+/// How far inside the loupe's edge the pointer pushes it, natural pixels.
+const loupe_edge: f32 = 28;
+/// How long Z is held before it shows the loupe only while held.
+const loupe_hold_ns: i128 = 300 * std.time.ns_per_ms;
+/// The loupe's side, in natural pixels.
+const loupe_side: f32 = 280;
+
+/// Whether the loupe shows now: turned on, or Z held past a tap and not
+/// zooming the view by a drag.
+fn loupeShown() bool {
+    if (loupe_on) return zoom_drag == null;
+    const zh = zoom_hold orelse return false;
+    if (zh.out or zh.used) return false;
+    return dvui.frameTimeNS() - zh.since >= loupe_hold_ns;
+}
+
+/// The canvas point the loupe's pointer stands for: `q` drawn towards the
+/// loupe's centre by its magnification.
+fn loupeMap(a: dvui.Point.Physical, q: dvui.Point.Physical) dvui.Point.Physical {
+    const k: f32 = @floatCast(1 / loupe_scale);
+    return .{ .x = a.x + (q.x - a.x) * k, .y = a.y + (q.y - a.y) * k };
+}
+
+/// The loupe's pointer, before the canvas sees this frame's events: the
+/// loupe's centre follows the real pointer at its edge, and every mouse
+/// event (and the window's pointer) is brought to the canvas point it
+/// stands for, so all tools, picks and snaps act at the loupe's gain
+/// with nothing of their own. The wheel over the loupe changes its
+/// magnification. When the loupe goes, the system pointer is put where
+/// the canvas pointer was (where the system allows it).
+fn loupePointer(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
+    const cw = dvui.currentWindow();
+    if (!loupeShown()) {
+        if (loupe_anchor) |a| {
+            loupe_anchor = null;
+            const to = loupeMap(a, loupe_real);
+            cw.mouse_pt = to;
+            if (zoom_drag == null) _ = warpPointerToPx(to);
+        }
+        return;
+    }
+    const ns = dvui.windowNaturalScale();
+    const inner = (loupe_side / 2 - loupe_edge) * ns;
+    if (loupe_anchor == null) {
+        loupe_real = cw.mouse_pt;
+        loupe_anchor = if (area.contains(cw.mouse_pt)) cw.mouse_pt else area.center();
+    }
+    for (dvui.events()) |*e| {
+        if (e.evt != .mouse or e.handled) continue;
+        const me = &e.evt.mouse;
+        switch (me.action) {
+            .wheel_y => |dy| if (area.contains(me.p)) {
+                e.handle(@src(), box.data());
+                loupe_scale = std.math.clamp(loupe_scale * @exp(@log(1.003) * @as(f64, dy)), 1.5, 12);
+                continue;
+            },
+            else => {},
+        }
+        const before = loupeMap(loupe_anchor.?, loupe_real);
+        if (me.action == .motion or me.action == .position or me.action == .press or me.action == .release) {
+            loupe_real = me.p;
+        }
+        // The edge pushes the loupe along.
+        const a = &loupe_anchor.?;
+        a.x = std.math.clamp(a.x, loupe_real.x - inner, loupe_real.x + inner);
+        a.y = std.math.clamp(a.y, loupe_real.y - inner, loupe_real.y + inner);
+        const to = loupeMap(a.*, loupe_real);
+        me.p = to;
+        if (me.action == .motion) me.action = .{ .motion = .{ .x = to.x - before.x, .y = to.y - before.y } };
+    }
+    cw.mouse_pt = loupeMap(loupe_anchor.?, loupe_real);
+}
+
+/// Puts the system pointer at `q` (device pixels) where the system allows
+/// it (X11, Windows, macOS; not Wayland). Whether it did.
+fn warpPointerToPx(q: dvui.Point.Physical) bool {
+    if (dvui.backend.kind != .sdl3) return false;
+    const c = dvui.backend.c;
+    const drv = c.SDL_GetCurrentVideoDriver() orelse return false;
+    if (std.mem.eql(u8, std.mem.span(drv), "wayland")) return false;
+    // Window coordinates per pixel as SDL has them (not DVUI's natural
+    // scale, which X11's scaling factor sets without changing them).
+    const win = dvui.currentWindow().backend.impl.window;
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var pw: c_int = 0;
+    var ph: c_int = 0;
+    if (!c.SDL_GetWindowSize(win, &w, &h) or !c.SDL_GetWindowSizeInPixels(win, &pw, &ph) or w <= 0 or pw <= 0) return false;
+    const k = @as(f32, @floatFromInt(w)) / @as(f32, @floatFromInt(pw));
+    c.SDL_WarpMouseInWindow(win, q.x * k, q.y * k);
+    return true;
+}
+
+/// The loupe about the pointer: the document drawn again at three times
+/// the view's scale, the point under the pointer staying under it, in a
+/// square clipped to the canvas, with what the mode draws over it.
+fn drawLoupe(area: dvui.Rect.Physical) void {
+    // While Z is held short of a hold, ask for the frame that shows it.
+    if (zoom_hold) |zh| if (!zh.used and !zh.out and dvui.frameTimeNS() - zh.since < loupe_hold_ns) dvui.refresh(null, @src(), null);
+    if (!loupeShown()) return;
+    // Centred on its anchor; the reticle where the hand really is.
+    const p = loupe_anchor orelse return;
+    const ns = dvui.windowNaturalScale();
+    const half = loupe_side / 2 * ns;
+    const r: dvui.Rect.Physical = .{ .x = p.x - half, .y = p.y - half, .w = 2 * half, .h = 2 * half };
+    // A soft shadow and a frame, drawn first, in the canvas's clip.
+    r.outsetAll(3 * ns).offsetPoint(.{ .x = 2 * ns, .y = 3 * ns }).fill(.all(6 * ns), .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
+    const saved = state.view;
+    defer state.view = saved;
+    zoomAbout(area, p, loupe_scale);
+    {
+        const prev = dvui.clip(r);
+        defer dvui.clipSet(prev);
+        area.fill(.square, .{ .color = .{ .color = colors.desk } });
+        drawDocument(area, true);
+        if (sketch_edit != null) {
+            drawSketchMode(area);
+            drawSnapGuides(area);
+        } else if (panel_edit != null) {
+            drawPanelEdit(area);
+        } else {
+            drawPicked(area);
+            drawSelection(area);
+            drawConstraintMarks(area);
+            drawHover(area);
+        }
+    }
+    r.stroke(.all(4 * ns), .{ .thickness = 1.5 * ns, .color = .{ .color = colors.ink.opacity(0.55) } });
+    // The pointer, over the loupe, where the hand is: the main pass's
+    // was covered.
+    if (drawnPointerWanted()) pickRing(loupe_real);
 }
 
 /// The margins as translucent bands inside the sheet's edge, and the ink
@@ -16613,7 +16786,8 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 }
             } else if (inv.action == kact("view.zoom-hold")) {
                 if (cursorKeysReach()) {
-                    zoom_hold = .{ .out = inv.arg == 1 };
+                    // A key repeating while held keeps the hold it began.
+                    if (zoom_hold == null) zoom_hold = .{ .out = inv.arg == 1, .since = dvui.frameTimeNS() };
                     e.handle(@src(), box.data());
                     continue;
                 }
@@ -16642,10 +16816,17 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             // Tapped, no drag: a step about the pointer.
             const zh = zoom_hold.?;
             zoom_hold = null;
-            if (!zh.used) {
+            if (zh.used) {
+                // A Z-drag zoomed the view.
+            } else if (zh.out) {
+                // Shift+Z tapped: a zoom step out about the pointer.
                 const pct = zoomPercent();
-                const to = display.nextZoom(pct, !zh.out);
+                const to = display.nextZoom(pct, false);
                 if (pct > 0) zoomAbout(area, dvui.currentWindow().mouse_pt, to / pct);
+            } else if (dvui.frameTimeNS() - zh.since < loupe_hold_ns) {
+                // Z tapped: the loupe on or off. (Held, it showed only
+                // while held.)
+                loupe_on = !loupe_on;
             }
             e.handle(@src(), box.data());
             dvui.refresh(null, @src(), box.data().id);
@@ -17366,7 +17547,7 @@ pub const ScrollMode = enum { auto, zoom, pan };
 var scroll_mode: ScrollMode = .auto;
 
 /// Z held: zooming out when tapped, and whether a drag has used it.
-var zoom_hold: ?struct { out: bool = false, used: bool = false } = null;
+var zoom_hold: ?struct { out: bool = false, used: bool = false, since: i128 = 0 } = null;
 /// A Z-drag: where it zooms about.
 var zoom_drag: ?dvui.Point.Physical = null;
 /// A Shift+Space pan's axis, once the drag has chosen it.
@@ -33077,15 +33258,9 @@ fn engageLock(back: bool) bool {
 /// Puts the system pointer on canvas point `p` where the system allows it
 /// (X11; not Wayland).
 fn warpPointerTo(p: geom.Point) void {
-    if (dvui.backend.kind != .sdl3) return;
-    const c = dvui.backend.c;
-    const drv = c.SDL_GetCurrentVideoDriver() orelse return;
-    if (std.mem.eql(u8, std.mem.span(drv), "wayland")) return;
     const area = canvas_px orelse return;
     const q = state.view.toPx(area, p);
-    const ns = dvui.windowNaturalScale();
-    c.SDL_WarpMouseInWindow(dvui.currentWindow().backend.impl.window, q.x / ns, q.y / ns);
-    engage_lock_px = q;
+    if (warpPointerToPx(q)) engage_lock_px = q;
 }
 
 /// The canvas area last drawn, device pixels.

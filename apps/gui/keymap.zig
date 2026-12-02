@@ -155,8 +155,9 @@ pub const action_defs = [_]A{
     .{ .name = "view.zoom-to", .param = .int },
     // Held: a drag pans, whatever is under it (a while-held mode).
     .{ .name = "view.pan-hold" },
-    // Held: a drag zooms (up in, down out) about where it starts; tapped
-    // alone, a zoom step in (arg 0) or out (1) about the pointer.
+    // Held: a drag zooms (up in, down out) about where it starts. Arg 0
+    // (Z): tapped, the quick-zoom loupe on or off; held past 300 ms, the
+    // loupe while held. Arg 1 (Shift+Z): tapped, a zoom step out.
     .{ .name = "view.zoom-hold", .param = .int },
     // How scrolling acts on the canvas: arg 0 automatic, 1 zooms, 2 pans.
     .{ .name = "view.scrolling", .param = .int },

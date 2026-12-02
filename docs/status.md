@@ -179,7 +179,7 @@ v1 (`lib/engine`) was deleted on 2026-11-16 (step 5 of the route onto v2); glyph
   - **Held keys stand in for awkward button drags,** as keymap actions:
     - Space and a drag pans (as before), Shift with it along the axis the drag first goes;
     - Z held and a drag zooms about where it starts (up in, doubling every 120 px);
-    - Z tapped zooms in one level about the pointer, Shift+Z out (`view.zoom-hold`).
+    - Z tapped zooms in one level about the pointer, Shift+Z out (`view.zoom-hold`). (Since 2026-12-02 Z tapped toggles the quick-zoom loupe instead; Shift+Z still zooms out a level.)
   - **Scrolling** (View › Scrolling; `view.scrolling`, kept per machine as `view.scrolling` in the local config):
     - automatic (the default): a trackpad's smooth scrolling pans, a mouse wheel's notches zoom, by DVUI's guess from the scroll amounts at each scroll (on macOS the system's flag);
     - or always zooms, or always pans.
@@ -1281,3 +1281,11 @@ The owner, 2026-12-02: the interface's source strings are US English, and en-US,
 - Canvas Properties: Language (Automatic, English (United States), (Canada), (Australia), (United Kingdom)), switched live and kept in settings as `interface.language`; In use shows the language in effect. `GRAVEN_LANGUAGE=tag` sets it for a run.
 - Messages of the day: `motd/<version>.md` in US English, `motd/<version>.en-001.md` (and `.en-CA.md` only if it differs) beside it, fetched down the chain; cached per language.
 - `scripts/i18n-check.py`: US spellings in interface strings with no en-001 entry, and en-001 keys no longer in the source (exit 1 if any). Run it after adding interface text.
+
+- **Quick zoom loupe** (2026-12-02, the owner's request: accessibility for low vision, and precise work in dense geometry; main.zig "The quick zoom"):
+  - Z tapped (let go within 300 ms) turns a loupe on or off; Z held past 300 ms shows it only while held; Z held and dragged still zooms the view; Shift+Z tapped still zooms out a level. Every design space: canvas, frame, sketch editor, panel editing.
+  - The loupe: a 280 px square about the pointer, the document and the mode's marks (hover, picks, selection, sketch geometry, snaps) drawn again at 3x; the wheel over it sets its magnification (1.5 to 12x).
+  - **Pointer gain 1/scale inside it** (decided here; the owner asked for a suggestion): mouse events and the window's pointer are mapped, before the canvas sees them, to the point the loupe shows under the reticle, so the hand moves the canvas pointer at a third of its speed and what is under the reticle moves with the hand; every tool, pick and snap works through it with nothing of its own. At the loupe's edge (28 px in) the hand pushes it along at full speed, as screen magnifiers follow the pointer. When it closes, the system pointer is put on the point it stood for (not on Wayland, which forbids warping).
+  - Warping now converts by SDL's own window-to-pixel ratio (`warpPointerToPx`), which was off by the scale under X11's scaling factor (also the engagement lock's warp).
+  - Checked under Xvfb (bezier and eurorack samples): tap, hold, release; 90 px of hand moved the pointer 2.5 mm (30 px of view); a click through the loupe picked a segment's end; on close the pointer went to it.
+  - Open: a round lens; the loupe's size from the keys; settings (scale, size, gain) in Preferences.
