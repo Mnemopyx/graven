@@ -5452,7 +5452,7 @@ fn runAction(inv: keymap.Invocation) bool {
         kact("view.canvas-theme") => setCanvasTheme(if (inv.arg < 0 or inv.arg >= canvas_theme.all.len) canvas_theme.current.next() else @enumFromInt(inv.arg)),
         kact("view.snap-objects") => {
             snap_objects = !snap_objects;
-            tell(if (snap_objects) "Drags snap to other objects' edges and centres and to construction lines (Alt held lets go). " else "Drags no longer snap to other objects. ");
+            tell(if (snap_objects) "Drags snap to other objects' edges and centres and to construction lines (hold Alt for free). " else "Drags no longer snap to other objects (hold Alt to snap). ");
             return true;
         },
         kact("view.snap-grid") => {
@@ -15568,8 +15568,8 @@ fn rulerAxis(r: dvui.Rect.Physical, area: dvui.Rect.Physical, list: []const Tick
 // track's or line art's corners) goes to the nearest line of the finest
 // units the grid shows at the zoom (the nudge's minor unit), so the step
 // follows the zoom and the document's units (inches by ruler fractions).
-// Guides mark the lines it is on while it is dragged. Alt held lets go
-// (the drag is free while it is held); View › Snap to grid (%) turns it
+// Guides mark the lines it is on while it is dragged. Alt held flips it
+// (snapping while it is held if off, free if on; the owner, 2026-12-01); View › Snap to grid (%) turns it
 // off; no grid shown, no snapping.
 
 /// Whether drags snap to the grid.
@@ -15577,7 +15577,7 @@ var snap_grid: bool = true;
 
 fn toggleSnapGrid() void {
     snap_grid = !snap_grid;
-    tell(if (snap_grid) "Drags snap to the grid (Alt held lets go). " else "Drags no longer snap to the grid. ");
+    tell(if (snap_grid) "Drags and drawing snap to the grid (hold Alt for free). " else "Drags and drawing no longer snap to the grid (hold Alt to snap). ");
 }
 /// Whether drags snap to other objects' edges and centres, to
 /// construction lines and their crossings (smart guides).
@@ -15592,6 +15592,18 @@ var boundary_mode = false;
 /// when the drag ends.
 var snap_guide: geom.snap.Result = .{};
 
+/// Whether drags and drawing snap to the grid now: as its button is set,
+/// the other way while Alt is held (the owner, 2026-12-01: a modifier
+/// held flips it for the moment, during drawing and moves alike).
+fn snapGridOn() bool {
+    return snap_grid != altHeld();
+}
+
+/// The same for snapping to objects.
+fn snapObjectsOn() bool {
+    return snap_objects != altHeld();
+}
+
 fn altHeld() bool {
     if (dvui.backend.kind != .sdl3) return false;
     const c = dvui.backend.c;
@@ -15600,7 +15612,7 @@ fn altHeld() bool {
 
 /// The grid step drags snap to now (canvas mm), or null when they do not.
 fn snapStep() ?f64 {
-    if (!snap_grid or !ViewLayer.grid.shown() or !(state.view.ppm > 0) or altHeld()) return null;
+    if (!snapGridOn() or !ViewLayer.grid.shown() or !(state.view.ppm > 0)) return null;
     const st = nudgeStep(false);
     return if (st > 0 and std.math.isFinite(st)) st else null;
 }
@@ -15632,14 +15644,14 @@ fn movesWith(id: layout.model.ObjectId, moving: []const layout.model.ObjectId) b
 /// What a drag of `moving` snaps to (the one shared snapper,
 /// `geom.snap`): in the shown space, every other container's edges and
 /// centre lines, the frame's boundary, the construction lines shown and
-/// their crossings; the grid's step where nothing is near. Alt held: none.
+/// their crossings; the grid's step where nothing is near. Alt held: each the other way.
 fn dragSnapper(moving: []const layout.model.ObjectId) *const geom.snap.Snapper {
     const now_frame = dvui.frameTimeNS();
     const key: layout.model.ObjectId = if (moving.len > 0) moving[0] else .none;
     if (snap_cache.frame == now_frame and snap_cache.key == key) return &snap_cache.s;
     const a = dvui.currentWindow().arena();
     var s: geom.snap.Snapper = .{ .grid = snapStep() };
-    if (snap_objects and !altHeld() and state.view.ppm > 0) {
+    if (snapObjectsOn() and state.view.ppm > 0) {
         for (constrainables(a)) |id| {
             if (isControlPoint(id) or movesWith(id, moving)) continue;
             const b = containerBox(id) orelse continue;
@@ -20081,7 +20093,7 @@ fn ribbon() void {
         var gwd: dvui.WidgetData = undefined;
         keyIcon(@src(), "snap-grid", icons.graven(.snap_grid) orelse dvui.entypo.grid, 0, .{
             .data_out = &gwd,
-            .color_fill = if (snap_grid) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
+            .color_fill = if (snapGridOn()) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         elementTip(@src(), gwd.borderRectScale().r, "tool.snap-grid", false, 0);
     }
@@ -36597,7 +36609,7 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
 /// snapper (`geom.snap`, as the canvas's drags): onto the sketch's other
 /// points (and lined up with them across either axis), segments'
 /// midpoints, its infinite lines and their crossings; else the grid of the
-/// space the sketch is placed in. Alt held: free. `moving`: the point
+/// space the sketch is placed in. Alt held flips grid and object snapping. `moving`: the point
 /// being dragged (it and what lies on it are no targets).
 fn skSnap(p: geom.Point) geom.Point {
     const it = skItem() orelse return p;
@@ -36615,7 +36627,7 @@ fn skSnapper(it: SkPlace, moving: ?geom.Point) *const geom.snap.Snapper {
     if (sk_snap_cache.frame == now_frame) return &sk_snap_cache.s;
     const a = dvui.currentWindow().arena();
     var s: geom.snap.Snapper = .{ .grid = snapStep() };
-    if (snap_objects and !altHeld() and state.view.ppm > 0) {
+    if (snapObjectsOn() and state.view.ppm > 0) {
         const sk = it.sketch;
         const o = it.at;
         const Add = struct {
