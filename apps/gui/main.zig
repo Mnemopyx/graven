@@ -35407,7 +35407,11 @@ fn skAreaTool() bool {
 
 /// The areas round `q`, from the frame's arena.
 fn skAreas(s: *const skl.Sketch, q: geom.Point) []skl.pieces.Area {
-    return skl.pieces.areasAround(s, dvui.currentWindow().arena(), q) catch &.{};
+    // The fill tool's: to the nearest path of drawn geometry, construction
+    // ignored (the owner, 2026-12-01); a tessellation's, every curve.
+    const ar = dvui.currentWindow().arena();
+    if (sk_tool != .tessellate) return skl.pieces.inkAreasAround(s, ar, q) catch &.{};
+    return skl.pieces.areasAround(s, ar, q) catch &.{};
 }
 
 /// The area round `q` at the level chosen (the largest when there are
@@ -35702,8 +35706,12 @@ fn skFill() void {
     const r = sketch_edit orelse return;
     var buf: [256]skl.pieces.Found = undefined;
     const fs = skFound(&buf);
-    if (fs.len == 0) {
-        tell("Fill: select the lines and arcs (or the circle) around the area first, or Shift+click inside it. ");
+    // No closed path chosen: the choice let go, and the fill tool on (or
+    // off, pressed again), a click filling the area round it.
+    if (!skSelEncloses(fs)) {
+        sk_sel.clearRetainingCapacity();
+        if (sk_ink_tool == .fill and sk_tool == .none) return skToggleInkTool(.fill);
+        if (sk_ink_tool != .fill or sk_tool != .none) skToggleInkTool(.fill);
         return;
     }
     const on = skFillOf(fs) == null;
@@ -35712,6 +35720,13 @@ fn skFill() void {
         return;
     };
     tell(if (on) "Filled in the current fill style. " else "Fill taken off. ");
+}
+
+/// Whether the chosen pieces `fs` close a path, end to end (Fill toggles
+/// its fill then; otherwise Fill is the fill tool).
+fn skSelEncloses(fs: []const skl.pieces.Found) bool {
+    const it = skItem() orelse return false;
+    return skl.pieces.encloses(it.sketch, dvui.currentWindow().arena(), fs) catch false;
 }
 
 /// Fill in sketch-mode Properties: filling the selection, the fill style
@@ -39877,22 +39892,15 @@ fn sketchInkKeys() void {
         elementTip(@src(), wd.borderRectScale().r, "ink.stroke-tool", on, 0);
     }
     {
+        // Fill (the owner, 2026-12-01): one key. With a closed path chosen
+        // it is a toggle, tinted while that path is filled; with none, the
+        // fill tool, tinted while on.
         const saved_group = pushGroup("fill");
         defer popGroup(saved_group);
-        const prev_a = faintUnless(gs.len > 0);
-        defer dvui.alphaSet(prev_a);
+        const on = (sk_ink_tool == .fill and sk_tool == .none) or (skSelEncloses(gs) and skFillOf(gs) != null);
         var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "fill-selection", icons.graven(.fill_selection) orelse dvui.entypo.drop, 0, .{ .data_out = &wd });
-        elementTip(@src(), wd.borderRectScale().r, "fill.fill-selection", false, 0);
-    }
-    {
-        // The fill tool: a mode, tinted while on.
-        const saved_group = pushGroup("fill");
-        defer popGroup(saved_group);
-        const on = sk_ink_tool == .fill and sk_tool == .none;
-        var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "fill-tool", icons.graven(.fill_tool) orelse dvui.entypo.palette, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
-        elementTip(@src(), wd.borderRectScale().r, "fill.fill-tool", on, 0);
+        keyIcon(@src(), "fill-selection", icons.graven(.fill_area) orelse dvui.entypo.drop, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
+        elementTip(@src(), wd.borderRectScale().r, "fill.fill-selection", on, 0);
     }
     {
         const saved_group = pushGroup("caption");

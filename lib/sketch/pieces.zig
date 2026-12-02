@@ -990,7 +990,7 @@ const Edge = struct {
     t1: f64,
 };
 
-fn edges(s: *const Sketch, a: Allocator, nodes: *std.ArrayList(Point)) Allocator.Error![]Edge {
+fn edges(s: *const Sketch, a: Allocator, nodes: *std.ArrayList(Point), which: Which) Allocator.Error![]Edge {
     var out: std.ArrayList(Edge) = .empty;
     const node = struct {
         fn f(al: Allocator, ns: *std.ArrayList(Point), p: Point) Allocator.Error!usize {
@@ -1000,6 +1000,7 @@ fn edges(s: *const Sketch, a: Allocator, nodes: *std.ArrayList(Point)) Allocator
         }
     }.f;
     for (try curves(s, a)) |cv| {
+        if (!which.takes(s, cv)) continue;
         const k = curveCarrier(s, cv) orelse continue;
         const id = cv.geom;
         const cuts = try cutsOnCurve(s, a, cv);
@@ -1044,7 +1045,7 @@ fn neg(p: Point) Point {
 /// when nothing closes round it.
 pub fn loopAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error!?[]Found {
     var nodes: std.ArrayList(Point) = .empty;
-    const es = try edges(s, a, &nodes);
+    const es = try edges(s, a, &nodes, .all);
     const f = (try faceAround(a, es, q)) orelse return null;
     return f.found;
 }
@@ -1067,9 +1068,40 @@ pub const Area = struct {
 /// innermost one round `q`). A path the same as the face is given once,
 /// as a path (its curves whole). Allocated from `a`.
 pub fn areasAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error![]Area {
+    return areasAroundOf(s, a, q, .all);
+}
+
+/// The same, of the curves that are not construction only (the fill
+/// tool's: the owner, 2026-12-01, a click fills to the nearest path of
+/// drawn geometry round it, construction lines crossing it ignored).
+pub fn inkAreasAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error![]Area {
+    return areasAroundOf(s, a, q, .drawn);
+}
+
+/// Which curves bound areas: every one, or those not construction.
+const Which = enum {
+    all,
+    drawn,
+    fn takes(w: Which, s: *const Sketch, cv: Curve) bool {
+        return w == .all or !s.geometry.items[cv.geom].construction;
+    }
+};
+
+/// Whether the pieces `found`, end to end, close round an area (Fill's
+/// test of a selection).
+pub fn encloses(s: *const Sketch, a: Allocator, found: []const Found) Allocator.Error!bool {
+    if (found.len == 0) return false;
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    for (found) |f| try foundSegments(s, a, f, &segs);
+    if (segs.items.len == 0) return false;
+    const ch = try Sketch.chain(a, segs.items);
+    return ch.contours.len > 0 and ch.open == 0;
+}
+
+fn areasAroundOf(s: *const Sketch, a: Allocator, q: Point, which: Which) Allocator.Error![]Area {
     var out: std.ArrayList(Area) = .empty;
     var nodes: std.ArrayList(Point) = .empty;
-    const es = try edges(s, a, &nodes);
+    const es = try edges(s, a, &nodes, which);
     // Whether the face has islands (curves inside it, not on its path):
     // then it differs from the path round it, which takes them in.
     var islands = false;
@@ -1088,7 +1120,7 @@ pub fn areasAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error![]A
     // Curves whole, joined only at their ends: each set joined end to end
     // on its own.
     var wnodes: std.ArrayList(Point) = .empty;
-    const ws = try wholeEdges(s, a, &wnodes);
+    const ws = try wholeEdges(s, a, &wnodes, which);
     const comp = try a.alloc(usize, wnodes.items.len);
     for (comp, 0..) |*c, i| c.* = i;
     const find = struct {
@@ -1131,10 +1163,11 @@ pub fn areasAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error![]A
 /// Every bounded curve whole, as an edge from its start to its end (a
 /// closed one a loop of its own); lines and rays, having no ends, left
 /// out.
-fn wholeEdges(s: *const Sketch, a: Allocator, nodes: *std.ArrayList(Point)) Allocator.Error![]Edge {
+fn wholeEdges(s: *const Sketch, a: Allocator, nodes: *std.ArrayList(Point), which: Which) Allocator.Error![]Edge {
     var out: std.ArrayList(Edge) = .empty;
     var loops: std.ArrayList(Edge) = .empty;
     for (try curves(s, a)) |cv| {
+        if (!which.takes(s, cv)) continue;
         const k = curveCarrier(s, cv) orelse continue;
         const t0: f64 = switch (k) {
             .straight => |st| st.t0,

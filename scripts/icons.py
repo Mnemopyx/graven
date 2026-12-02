@@ -661,10 +661,10 @@ def stroke_tool():
 FILL_AREA = [(3, 6), (11.5, 1.5), (21, 4.5), (20, 16.5), (5, 17)]
 
 
-def fill_selection():
-    """Fill the selection: the chosen closed path, haloed, its area filled
-    (area fill: the paint can in it)."""
-    return [("fill", grown(FILL_AREA, 1.8), "focus")] + polygon(FILL_AREA, "subject") + paint_can(12.0, 9.8)
+def fill_area():
+    """Fill (the owner, 2026-12-01: any fill shows the paint can): a closed
+    path, its area filled, the paint can in it."""
+    return polygon(FILL_AREA, "subject") + paint_can(12.0, 9.8)
 
 
 def paint_can(cx, cy):
@@ -682,15 +682,6 @@ def paint_can(cx, cy):
     drop = [lip] + arc(dc[0], dc[1], r, -math.pi * 0.2, math.pi * 1.2, 12)
     return (polygon(body, "neutral") + polygon(mouth, "subject") + [("ink", handle)]
             + width(polygon(drop, "hot"), 0.9))
-
-
-def fill_tool():
-    """The fill tool: a click inside an area (the smallest closed path round
-    it) fills it."""
-    x0, y0, x1, y1 = 2.5, 2.5, 21.5, 16.5
-    return (polygon([(x0, y0), (x1, y0), (x0, y1)], "subject")
-            + existing(drawn([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]) + line(x0, y1, x1, y0))
-            + hot(7.5, 6.5) + pointer(7.5, 6.5))
 
 
 def add_caption():
@@ -874,8 +865,7 @@ ICONS = {
     # The sketch ribbon's Ink group and its other commands.
     "ink-selection": ink_selection(),
     "stroke-tool": stroke_tool(),
-    "fill-selection": fill_selection(),
-    "fill-tool": fill_tool(),
+    "fill-area": fill_area(),
     "add-caption": add_caption(),
     "connect": connect(),
     "divide-path": divide_path(),

@@ -913,7 +913,7 @@ pub const all = [_]Element{
     .{ .id = "connector.start", .kind = .choice, .label = "At its start" },
     .{ .id = "connector.end", .kind = .choice, .label = "At its end" },
     .{ .id = "connector.size", .kind = .field, .label = "Mark size, mm" },
-    .{ .id = "fill.fill-selection", .kind = .button, .action = "sketch.fill", .label = "Fill selection", .tip = "Fill: fill the area the selection closes in the current fill style, or take its fill off (Shift+click inside an area selects the path round it)" },
+    .{ .id = "fill.fill-selection", .kind = .button, .action = "sketch.fill", .label = "Fill", .tip = "Fill: with a closed path chosen, fill it in the current fill style or take its fill off; with none, the fill tool: click inside an area to fill it to the nearest drawn path round it (construction ignored), Tab for a larger one; F again leaves it", .tip_alt = "Fill: on (the chosen path is filled, or the fill tool is on); F takes the fill off, or leaves the tool" },
     .{ .id = "fill.take-off-fill", .kind = .button, .action = "sketch.fill", .label = "Take off fill" },
     .{ .id = "fill.fill-enclosed-paths", .kind = .toggle, .label = "Fill enclosed paths" },
     .{ .id = "fill.fill-style", .kind = .choice, .label = "Fill style" },
