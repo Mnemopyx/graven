@@ -2,8 +2,11 @@
 //! fabrication slabs (fab.slabs): each colour region of each slab becomes a
 //! closed prism mesh (its faces triangulated by geom.fill, its walls from
 //! the same boundary loops, so every edge is shared by exactly two
-//! triangles), one object per colour and slab, all parts of one object for
-//! the part. The colours are 3MF base materials. No OCCT, and no 3D
+//! triangles), one mesh per colour (or per colour and slab). A part made of
+//! several pieces apart from each other (tiles laid out on a sheet, say)
+//! gives one object per piece, its colours the components inside it, so a
+//! slicer can arrange the pieces on its plate; a part in one piece is one
+//! object. The colours are 3MF base materials. No OCCT, and no 3D
 //! booleans: the slabs' regions do not overlap.
 //!
 //! The package is a ZIP stored without compression: [Content_Types].xml,
@@ -360,6 +363,8 @@ pub const Part = struct {
     colour: []const u8,
     color: art.Color,
     mesh: Mesh,
+    /// The piece of the part it belongs to (`pieces`), from 0.
+    piece: u32 = 0,
 };
 
 /// How a part's meshes are grouped.
@@ -370,8 +375,167 @@ pub const Grouping = enum {
     colours,
 };
 
-/// The part's meshes, grouped by `grouping`.
+/// The part's meshes, grouped by `grouping`, within each of its pieces
+/// (`pieces`): a mesh never spans two.
 pub fn parts(a: Allocator, slabs: []const fab.Slab, tol: f64, grouping: Grouping) ![]const Part {
+    const per = try pieces(a, slabs);
+    var out: std.ArrayList(Part) = .empty;
+    var k: u32 = 0;
+    for (per) |sl| {
+        const ps = try partsOf(a, sl, tol, grouping);
+        if (ps.len == 0) continue;
+        for (ps) |p| {
+            var q = p;
+            q.piece = k;
+            try out.append(a, q);
+        }
+        k += 1;
+    }
+    return out.items;
+}
+
+/// The part's slabs split into its pieces: the parts of its footprint (the
+/// union of every slab's regions) apart from one another, each an outer
+/// contour with the holes in it, in the order the union gives them. Each
+/// region's own pieces (an outer contour and its holes, exactly as they
+/// are) go to the piece of the footprint holding a point inside them, so
+/// the geometry is the same to the bit, only shared out. One piece: the
+/// slabs as they are.
+pub fn pieces(a: Allocator, slabs: []const fab.Slab) ![]const []const fab.Slab {
+    var all: std.ArrayList(geom.Outline) = .empty;
+    for (slabs) |sl| for (sl.regions) |reg| try all.append(a, reg.outline);
+    const one = try a.dupe([]const fab.Slab, &.{slabs});
+    if (all.items.len == 0) return one;
+    const Any = struct {
+        fn inside(_: *const anyopaque, in: []const bool) bool {
+            for (in) |x| if (x) return true;
+            return false;
+        }
+    };
+    const footprint = try geom.boolean.combine(a, all.items, .{ .ctx = undefined, .inside = Any.inside });
+    const islands = try split(a, footprint);
+    if (islands.len <= 1) return one;
+    const boxes = try a.alloc(geom.Box, islands.len);
+    for (islands, boxes) |isl, *b| b.* = isl.outline.bounds();
+    // Each island's slabs: the same heights, each region cut down to the
+    // pieces of it that lie there.
+    const out = try a.alloc([]fab.Slab, islands.len);
+    for (out) |*o| {
+        o.* = try a.alloc(fab.Slab, slabs.len);
+        for (o.*, slabs) |*d, sl| d.* = .{ .z0 = sl.z0, .z1 = sl.z1, .regions = &.{} };
+    }
+    const lists = try a.alloc(std.ArrayList(fab.Region), islands.len);
+    for (slabs, 0..) |sl, si| {
+        for (lists) |*l| l.* = .empty;
+        for (sl.regions) |reg| {
+            const contours = try a.alloc(std.ArrayList(geom.Contour), islands.len);
+            for (contours) |*c| c.* = .empty;
+            for (try split(a, reg.outline)) |pc| {
+                const at = try interiorPoint(a, pc.outline);
+                const k = for (islands, boxes, 0..) |isl, b, k| {
+                    if (at.x < b.x0 or at.x > b.x1 or at.y < b.y0 or at.y > b.y1) continue;
+                    if (geom.boolean.contains(isl.outline, at)) break k;
+                } else nearest: {
+                    // Not inside any (a sliver at an edge, to rounding):
+                    // the island whose box is nearest.
+                    var best: usize = 0;
+                    var bd = std.math.inf(f64);
+                    for (boxes, 0..) |b, k| {
+                        const dx = @max(b.x0 - at.x, 0, at.x - b.x1);
+                        const dy = @max(b.y0 - at.y, 0, at.y - b.y1);
+                        if (dx * dx + dy * dy < bd) {
+                            bd = dx * dx + dy * dy;
+                            best = k;
+                        }
+                    }
+                    break :nearest best;
+                };
+                try contours[k].appendSlice(a, pc.outline.contours);
+            }
+            for (contours, lists) |c, *l| if (c.items.len > 0) {
+                try l.append(a, .{ .colour = reg.colour, .outline = .{ .contours = c.items } });
+            };
+        }
+        for (lists, out) |l, o| o[si].regions = l.items;
+    }
+    const result = try a.alloc([]const fab.Slab, islands.len);
+    for (out, result) |o, *r| r.* = o;
+    return result;
+}
+
+/// An outer contour (counter-clockwise) with the holes in it.
+const Island = struct { outline: geom.Outline };
+
+/// `o`'s contours grouped into islands: each outer contour with the holes
+/// whose smallest outer contour around them it is (exact areas and tests).
+fn split(a: Allocator, o: geom.Outline) ![]const Island {
+    const n = o.contours.len;
+    const areas = try a.alloc(f64, n);
+    const boxes = try a.alloc(geom.Box, n);
+    for (o.contours, areas, boxes) |c, *ar, *b| {
+        ar.* = if (c.segments.len == 0) 0 else c.signedArea();
+        b.* = if (c.segments.len == 0) geom.Box.empty else c.bounds();
+    }
+    const index = try a.alloc(?usize, n);
+    var outers: std.ArrayList(usize) = .empty;
+    for (areas, index) |ar, *ix| {
+        ix.* = null;
+        if (ar > 0) {
+            ix.* = outers.items.len;
+            try outers.append(a, outers.items.len);
+        }
+    }
+    const groups = try a.alloc(std.ArrayList(geom.Contour), outers.items.len);
+    for (groups) |*g| g.* = .empty;
+    for (o.contours, areas, index) |c, ar, ix| if (ix) |k| try groups[k].append(a, c) else if (ar < 0) {
+        const p = c.segments[0].at(0.5);
+        var owner: ?usize = null;
+        var owner_area: f64 = 0;
+        for (o.contours, areas, boxes, index) |oc, oa, b, oix| {
+            const k = oix orelse continue;
+            if (p.x < b.x0 or p.x > b.x1 or p.y < b.y0 or p.y > b.y1) continue;
+            if (owner != null and oa >= owner_area) continue;
+            if (!geom.boolean.contains(.{ .contours = &.{oc} }, p)) continue;
+            owner = k;
+            owner_area = oa;
+        }
+        if (owner) |k| try groups[k].append(a, c);
+    };
+    const out = try a.alloc(Island, groups.len);
+    for (groups, out) |g, *isl| isl.* = .{ .outline = .{ .contours = g.items } };
+    return out;
+}
+
+/// A point well inside `o` (an island): the centre of the largest triangle
+/// of its face, flattened.
+fn interiorPoint(a: Allocator, o: geom.Outline) !geom.Point {
+    const rs = try rings(a, o, default_tolerance);
+    var best: ?geom.Point = null;
+    var best_area: f64 = 0;
+    for (rs.rings, rs.areas, 0..) |outer, ar, k| {
+        if (ar <= 0) continue;
+        var holes: std.ArrayList([]const geom.Point) = .empty;
+        var pts: std.ArrayList(geom.Point) = .empty;
+        try pts.appendSlice(a, outer);
+        for (rs.rings, rs.owner) |ring, ow| if (ow == k) {
+            try holes.append(a, ring);
+            try pts.appendSlice(a, ring);
+        };
+        for (try geom.earcut.triangulate(a, outer, holes.items)) |t| {
+            const p = pts.items[t[0]];
+            const q = pts.items[t[1]];
+            const r = pts.items[t[2]];
+            const tri = @abs((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+            if (tri > best_area) {
+                best_area = tri;
+                best = .{ .x = (p.x + q.x + r.x) / 3, .y = (p.y + q.y + r.y) / 3 };
+            }
+        }
+    }
+    return best orelse o.contours[0].segments[0].start();
+}
+
+fn partsOf(a: Allocator, slabs: []const fab.Slab, tol: f64, grouping: Grouping) ![]const Part {
     if (grouping == .colours) return colourParts(a, slabs, tol);
     var out: std.ArrayList(Part) = .empty;
     for (slabs) |slab| for (slab.regions) |reg| {
@@ -443,7 +607,9 @@ pub fn orient(a: Allocator, ps: []const Part, bed: Bed) Allocator.Error![]const 
     return out;
 }
 
-/// A 3MF package of `parts` as one object named `name`.
+/// A 3MF package of `parts`: one object named `name` when they are one
+/// piece; otherwise one object a piece, "`name` 1", "`name` 2" …, each
+/// its own build item (a slicer arranges them apart).
 pub fn package(a: Allocator, name: []const u8, ps: []const Part) ![]u8 {
     const model_xml = try modelXml(a, name, ps);
     return zipStored(a, &.{
@@ -501,12 +667,21 @@ fn modelXml(a: Allocator, name: []const u8, ps: []const Part) ![]u8 {
         for (p.mesh.triangles) |t| try w.print("<triangle v1=\"{d}\" v2=\"{d}\" v3=\"{d}\"/>\n", .{ t[0], t[1], t[2] });
         try w.writeAll("</triangles></mesh></object>\n");
     }
-    const whole = ps.len + 2;
-    try w.print("<object id=\"{d}\" type=\"model\" name=\"", .{whole});
-    try xmlText(w, name);
-    try w.writeAll("\"><components>\n");
-    for (0..ps.len) |i| try w.print("<component objectid=\"{d}\"/>\n", .{i + 2});
-    try w.print("</components></object>\n</resources>\n<build><item objectid=\"{d}\"/></build>\n</model>\n", .{whole});
+    var count: u32 = 0;
+    for (ps) |p| count = @max(count, p.piece + 1);
+    // One object a piece, its meshes its components.
+    const first: usize = ps.len + 2;
+    for (0..count) |k| {
+        try w.print("<object id=\"{d}\" type=\"model\" name=\"", .{first + k});
+        try xmlText(w, name);
+        if (count > 1) try w.print(" {d}", .{k + 1});
+        try w.writeAll("\"><components>\n");
+        for (ps, 0..) |p, i| if (p.piece == k) try w.print("<component objectid=\"{d}\"/>\n", .{i + 2});
+        try w.writeAll("</components></object>\n");
+    }
+    try w.writeAll("</resources>\n<build>\n");
+    for (0..count) |k| try w.print("<item objectid=\"{d}\"/>\n", .{first + k});
+    try w.writeAll("</build>\n</model>\n");
     return out.toOwnedSlice();
 }
 
@@ -712,4 +887,44 @@ test "one colour's bands as one closed solid, and turned over onto its top" {
     var zmin = std.math.inf(f64);
     for (flipped[0].mesh.vertices) |v| zmin = @min(zmin, v[2]);
     try testing.expectEqual(@as(f64, 0), zmin);
+}
+
+test "a part in two pieces apart: one object a piece, its colours inside it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rect = struct {
+        fn ring(al: Allocator, x0: f64, y0: f64, x1: f64, y1: f64, ccw: bool) !geom.Contour {
+            const c = [4]geom.Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
+            const segs = try al.alloc(geom.Segment, 4);
+            for (0..4) |i| segs[i] = if (ccw) .{ .line = .{ c[i], c[(i + 1) % 4] } } else .{ .line = .{ c[(4 - i) % 4], c[(3 - i + 4) % 4] } };
+            return .{ .segments = segs };
+        }
+    }.ring;
+    // Two tiles 10 apart, each white with a black inlay on top: one region
+    // of each colour spans both tiles, as a slab's boolean gives it.
+    const black: @import("model.zig").FabColour = .{ .name = "black", .color = .hex("#000000") };
+    const white: @import("model.zig").FabColour = .{ .name = "white", .color = .hex("#ffffff") };
+    const base = geom.Outline{ .contours = try a.dupe(geom.Contour, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 20, 0, 30, 10, true) }) };
+    const pocketed = geom.Outline{ .contours = try a.dupe(geom.Contour, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 3, 3, 7, 7, false), try rect(a, 20, 0, 30, 10, true), try rect(a, 23, 3, 27, 7, false) }) };
+    const inlay = geom.Outline{ .contours = try a.dupe(geom.Contour, &.{ try rect(a, 3, 3, 7, 7, true), try rect(a, 23, 3, 27, 7, true) }) };
+    const slabs = [_]fab.Slab{
+        .{ .z0 = 0, .z1 = 1, .regions = &.{.{ .colour = white, .outline = base }} },
+        .{ .z0 = 1, .z1 = 2, .regions = &.{ .{ .colour = white, .outline = pocketed }, .{ .colour = black, .outline = inlay } } },
+    };
+    const ps = try parts(a, &slabs, default_tolerance, .colours);
+    try testing.expectEqual(@as(usize, 4), ps.len);
+    var vol = [2]f64{ 0, 0 };
+    for (ps) |p| {
+        try testing.expect(try closed(a, p.mesh));
+        vol[p.piece] += volume(p.mesh);
+        // Each mesh lies within its own tile.
+        for (p.mesh.vertices) |v| try testing.expect((v[0] < 15) == (p.piece == 0));
+    }
+    try testing.expectApproxEqAbs(@as(f64, 200), vol[0], 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 200), vol[1], 1e-9);
+    const zip = try package(a, "Tiles", ps);
+    try testing.expect(std.mem.indexOf(u8, zip, "name=\"Tiles 1\"") != null);
+    try testing.expect(std.mem.indexOf(u8, zip, "name=\"Tiles 2\"") != null);
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, zip, "<item "));
 }
