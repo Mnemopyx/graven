@@ -17,6 +17,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const actions = @import("actions.zig");
 const kb = @import("graven_keys");
+const SkTool = @import("sketch_tools.zig").SkTool;
 
 pub const Direction = actions.Direction;
 
@@ -66,7 +67,7 @@ pub const modes = [_]M{
     // A panel's grid instances being placed.
     .{ .name = "panel-edit", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{"panel-edit"} },
     // A sketch being drawn and constrained, and its summary.
-    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform" } },
+    .{ .name = "sketch", .kind = .major, .lifetime = .until_left, .parent = "global", .allows = &.{ "sketch.tab", "sketch.cancel", "sketch.finish", "sketch.delete", "sketch.constraint", "sketch.tool", "sketch.ink", "sketch.stroke-tool", "sketch.fill-tool", "sketch.fill", "sketch.caption", "sketch.connect", "sketch.divide", "sketch.end", "sketch.show", "sketch.palette", "sketch.transform", "polygon", "tessellate" } },
     .{ .name = "sketch.summary", .kind = .sub, .parent = "sketch", .allows = &.{"sketch.summary"} },
     // Text being typed somewhere, the canvas or a field (whatever asked
     // for text input last frame): the digraph key, and the two characters
@@ -311,6 +312,17 @@ pub const action_defs = [_]A{
     .{ .name = "sketch.connect" },
     .{ .name = "sketch.divide" },
     .{ .name = "sketch.summary.leave", .repeat = true },
+    // The polygon tool's sides and the tessellate tool's tile (buttons of
+    // their drops, and sequences' choices): the argument, the sides.
+    .{ .name = "polygon.triangle", .param = .int },
+    .{ .name = "polygon.square", .param = .int },
+    .{ .name = "polygon.pentagon", .param = .int },
+    .{ .name = "polygon.hexagon", .param = .int },
+    .{ .name = "polygon.heptagon", .param = .int },
+    .{ .name = "polygon.octagon", .param = .int },
+    .{ .name = "tessellate.triangles", .param = .int },
+    .{ .name = "tessellate.squares", .param = .int },
+    .{ .name = "tessellate.hexagons", .param = .int },
     .{ .name = "sketch.summary.back", .repeat = true },
 
     // Two characters typed next stand for a third (digraphs.zig).
@@ -686,7 +698,7 @@ pub const binds = [_]B{
     // The palette (2026-11-27): S select, G construction (as on the
     // canvas), 1 to 7 its geometry buttons in order.
     .{ .mode = "sketch", .chord = "s", .action = "sketch.palette.select" },
-    .{ .mode = "sketch", .chord = "g", .action = "sketch.palette.construction" },
+    // G: geometry by sequence (`geometry_sequences`), G N construction.
     .{ .mode = "sketch", .chord = "one", .action = "sketch.palette.*", .arg = 0 },
     .{ .mode = "sketch", .chord = "two", .action = "sketch.palette.*", .arg = 1 },
     .{ .mode = "sketch", .chord = "three", .action = "sketch.palette.*", .arg = 2 },
@@ -723,8 +735,50 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "j", .action = "sketch.connect" },
     // Divide path (the owner, 2026-11-30): equal parts marked along it.
     .{ .mode = "sketch", .chord = "y", .action = "sketch.divide" },
-} ++ enters("sketch.summary", "sketch.summary.leave") ++ [_]B{
+} ++ geometry_sequences ++ enters("sketch.summary", "sketch.summary.leave") ++ [_]B{
     .{ .mode = "sketch.summary", .chord = "escape", .action = "sketch.summary.back" },
+};
+
+/// The sketch's geometry sequences, as FreeCAD's (the owner, 2026-12-02):
+/// G opens the choice, the Geometry keys lit; a tool's letter chooses its
+/// Geometry key (the variant last used), a digit after it one of its
+/// variants in the order of its strip; a polygon's digit its sides, a
+/// tessellation's its tile's.
+const geometry_sequences = blk: {
+    const digits = [_][]const u8{ "one", "two", "three", "four", "five", "six", "seven", "eight", "nine" };
+    const Group = struct { key: []const u8, palette: i32, tools: []const SkTool = &.{} };
+    const groups = [_]Group{
+        .{ .key = "y", .palette = 0 },
+        .{ .key = "l", .palette = 1, .tools = &.{ .segment, .ray, .line } },
+        .{ .key = "m", .palette = 2, .tools = &.{ .polyline, .bezier } },
+        .{ .key = "a", .palette = 3, .tools = &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc } },
+        .{ .key = "c", .palette = 4, .tools = &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis } },
+        .{ .key = "p", .palette = 5 },
+        .{ .key = "x", .palette = 6, .tools = &.{ .polar_grid, .rect_array } },
+        .{ .key = "t", .palette = 7 },
+        .{ .key = "d", .palette = 8 },
+        .{ .key = "r", .palette = 9, .tools = &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners } },
+    };
+    var out: []const B = &.{};
+    for (groups) |g| {
+        out = out ++ [_]B{.{ .mode = "sketch", .chord = "g " ++ g.key, .action = "sketch.palette.*", .arg = g.palette }};
+        for (g.tools, 0..) |t, i| out = out ++ [_]B{.{ .mode = "sketch", .chord = "g " ++ g.key ++ " " ++ digits[i], .action = "sketch.tool.*", .arg = @intFromEnum(t) }};
+    }
+    out = out ++ [_]B{
+        .{ .mode = "sketch", .chord = "g b", .action = "sketch.tool.*", .arg = @intFromEnum(SkTool.bezier) },
+        .{ .mode = "sketch", .chord = "g p three", .action = "polygon.triangle", .arg = 3 },
+        .{ .mode = "sketch", .chord = "g p four", .action = "polygon.square", .arg = 4 },
+        .{ .mode = "sketch", .chord = "g p five", .action = "polygon.pentagon", .arg = 5 },
+        .{ .mode = "sketch", .chord = "g p six", .action = "polygon.hexagon", .arg = 6 },
+        .{ .mode = "sketch", .chord = "g p seven", .action = "polygon.heptagon", .arg = 7 },
+        .{ .mode = "sketch", .chord = "g p eight", .action = "polygon.octagon", .arg = 8 },
+        .{ .mode = "sketch", .chord = "g t three", .action = "tessellate.triangles", .arg = 3 },
+        .{ .mode = "sketch", .chord = "g t four", .action = "tessellate.squares", .arg = 4 },
+        .{ .mode = "sketch", .chord = "g t six", .action = "tessellate.hexagons", .arg = 6 },
+        // Construction, as FreeCAD's G N.
+        .{ .mode = "sketch", .chord = "g n", .action = "sketch.palette.construction" },
+    };
+    break :blk out[0..out.len].*;
 };
 
 /// 1 to 9: the recent files on the start screen.
@@ -796,6 +850,10 @@ var stack_len: usize = 0;
 pub fn setStack(s: []const ModeId) void {
     stack_len = @min(s.len, stack_buf.len);
     @memcpy(stack_buf[0..stack_len], s[0..stack_len]);
+    // A choice lasts only while its mode does.
+    if (choice) |c| if (std.mem.indexOfScalar(ModeId, s, c.mode) == null) {
+        choice = null;
+    };
 }
 
 pub fn stack() []const ModeId {
@@ -876,6 +934,14 @@ fn watch(_: ?*anyopaque, ev: [*c]dvui.backend.c.SDL_Event) callconv(.c) bool {
 /// At the start of a frame: watches SDL's events (once), reads the layout
 /// again if it changed, and gives this frame's key events their positions.
 pub fn beginFrame() void {
+    frame_no +%= 1;
+    // A click (anywhere) leaves a choice open.
+    if (choice != null) for (dvui.events()) |*e| switch (e.evt) {
+        .mouse => |me| if (me.action == .press) {
+            choice = null;
+        },
+        else => {},
+    };
     if (dvui.backend.kind != .sdl3) return;
     const c = dvui.backend.c;
     if (!watching) {
@@ -995,37 +1061,57 @@ fn hitsKey(e: *const dvui.Event, k: dvui.Event.Key, mods: actions.Mods, chord: R
     }
 }
 
+/// Whether key event `e` (modifiers `mods`) is `chord`'s key, in a mode
+/// `masked` by one that takes typed text.
+fn hits(e: *const dvui.Event, k: dvui.Event.Key, mods: actions.Mods, chord: R.KeyChord, masked: bool) bool {
+    return switch (chord.what) {
+        .code => |code| code == k.code and chord.mods.eql(mods) and
+            !(masked and !chord.mods.chorded() and printable(code)),
+        .pos, .sym => hitsKey(e, k, mods, chord) and
+            !(masked and !chord.mods.chorded() and printable(k.code)),
+        .bind => |name| k.matchBind(name),
+        .char => false,
+    };
+}
+
+fn invocation(b: R.Binding) Invocation {
+    return .{ .action = b.action, .arg = b.arg, .chorded = switch (b.chord.what) {
+        .code, .pos, .sym => b.chord.mods.chorded(),
+        else => true,
+    } };
+}
+
 /// The action event `e` asks for in `in` (innermost first): the first
 /// binding that matches, in the first mode that has one. A key down, or a
 /// repeat for an action that repeats; a typed character for a `char:`
-/// binding. Null: none (the event is left alone).
+/// binding. Null: none (the event is left alone). A key that starts or
+/// goes on with a sequence is the sequence's (`Choice`).
 pub fn match(e: *const dvui.Event, in: []const ModeId) ?Invocation {
     if (e.handled) return null;
     switch (e.evt) {
         .key => |k| {
             if (k.action == .up) return null;
+            if (seqStep(e, k)) |step| return step.forModes(e, in);
             const mods = modsOf(k);
             for (in) |m| {
                 const masked = maskedByText(m);
+                // A key that starts a sequence here opens its choice
+                // (whatever a plain binding of the same key would do).
+                if (k.action == .down and !isModifier(k.code)) for (R.tables[m]) |b| {
+                    if (b.prefix.len == 0 or !hits(e, k, mods, b.prefix[0], masked)) continue;
+                    return remember(e, advance(m, &.{}, b.prefix[0])).forModes(e, in);
+                };
                 for (R.tables[m]) |b| {
+                    if (b.prefix.len > 0) continue;
                     if (k.action == .repeat and !R.def(b.action).repeat) continue;
-                    const hit = switch (b.chord.what) {
-                        .code => |code| code == k.code and b.chord.mods.eql(mods) and
-                            !(masked and !b.chord.mods.chorded() and printable(code)),
-                        .pos, .sym => hitsKey(e, k, mods, b.chord) and
-                            !(masked and !b.chord.mods.chorded() and printable(k.code)),
-                        .bind => |name| k.matchBind(name),
-                        .char => false,
-                    };
-                    if (hit) return logged(.{ .action = b.action, .arg = b.arg, .chorded = switch (b.chord.what) {
-                        .code, .pos, .sym => b.chord.mods.chorded(),
-                        else => true,
-                    } }, m);
+                    if (hits(e, k, mods, b.chord, masked)) return logged(invocation(b), m);
                 }
             }
             return null;
         },
         .text => |t| {
+            // The character a key of a sequence typed: the sequence's.
+            if (choice != null or seq_frame == frame_no) return null;
             const txt = switch (t.action) {
                 .value => |v| v.txt,
                 else => return null,
@@ -1041,6 +1127,187 @@ pub fn match(e: *const dvui.Event, in: []const ModeId) ?Invocation {
         },
         else => return null,
     }
+}
+
+// Sequences: a modal choice ---------------------------------------------------
+
+/// The choice open now (a sequence's first keys typed, `g p`): in which
+/// mode, and those keys. What it offers is read from the mode's bindings
+/// that go on from them; nothing else is kept.
+pub const Choice = struct {
+    mode: ModeId,
+    keys: [max_seq]R.KeyChord = undefined,
+    len: usize = 0,
+
+    pub fn typed(c: *const Choice) []const R.KeyChord {
+        return c.keys[0..c.len];
+    }
+};
+const max_seq = 6;
+pub var choice: ?Choice = null;
+
+/// Frames, counted, so an event is known again when asked about twice.
+var frame_no: u64 = 0;
+/// The frame in which a key last went to a sequence (its typed character
+/// goes with it).
+var seq_frame: u64 = std.math.maxInt(u64);
+
+/// What a key did to a sequence: an action to run in a mode (a prefix's,
+/// or the choice made), or nothing but the sequence's own step.
+const Step = struct {
+    inv: ?Invocation,
+    mode: ModeId,
+
+    fn forModes(st: Step, e: *const dvui.Event, in: []const ModeId) ?Invocation {
+        if (st.inv) |inv| {
+            if (std.mem.indexOfScalar(ModeId, in, st.mode) != null) return inv;
+            return null;
+        }
+        // A step with no action of its own: nobody else's key.
+        @constCast(e).handled = true;
+        return null;
+    }
+};
+
+/// The last key event a sequence took, and what it made of it: asked about
+/// again (by each place that takes keys), the same answer.
+var seq_event: ?struct { frame: u64, num: u16, step: Step } = null;
+
+fn isModifier(code: dvui.enums.Key) bool {
+    return switch (code) {
+        .left_shift, .right_shift, .left_control, .right_control, .left_alt, .right_alt, .left_command, .right_command, .caps_lock, .num_lock => true,
+        else => false,
+    };
+}
+
+/// Key event `e` for a sequence: one already taken, or a step of the open
+/// choice. Null: not a sequence's (yet).
+fn seqStep(e: *const dvui.Event, k: dvui.Event.Key) ?Step {
+    if (seq_event) |se| if (se.frame == frame_no and se.num == e.num) return se.step;
+    if (isModifier(k.code)) return null;
+    const mods = modsOf(k);
+    if (choice) |*c| {
+        // A held key's repeats: nothing more.
+        if (k.action == .repeat) return remember(e, .{ .inv = null, .mode = c.mode });
+        const masked = maskedByText(c.mode);
+        var next: ?R.KeyChord = null;
+        for (R.tables[c.mode]) |b| if (b.goesOnFrom(c.typed()) and hits(e, k, mods, b.key(c.len), masked)) {
+            next = b.key(c.len);
+            break;
+        };
+        const n = next orelse {
+            // Esc, or a key nothing goes on with: the choice is left. A
+            // chorded key (Ctrl+Z) then does what it does anyway.
+            const m = c.mode;
+            choice = null;
+            if (mods.chorded() and k.code != .escape) return null;
+            return remember(e, .{ .inv = null, .mode = m });
+        };
+        return remember(e, advance(c.mode, c.typed(), n));
+    }
+    return null;
+}
+
+/// Keys `typed` in mode `m`, then `n`: the choice goes on (with the
+/// action bound to the keys so far, if any) or is made.
+fn advance(m: ModeId, typed: []const R.KeyChord, n: R.KeyChord) Step {
+    var c: Choice = .{ .mode = m };
+    @memcpy(c.keys[0..typed.len], typed);
+    c.keys[typed.len] = n;
+    c.len = typed.len + 1;
+    var exact: ?R.Binding = null;
+    var more = false;
+    for (R.tables[m]) |b| {
+        if (b.isSeq(c.typed())) exact = exact orelse b;
+        if (b.goesOnFrom(c.typed()) and b.len() <= max_seq) more = true;
+    }
+    choice = if (more) c else null;
+    if (log) {
+        std.debug.print("key: sequence", .{});
+        for (c.typed()) |t| {
+            var buf: [32]u8 = undefined;
+            std.debug.print(" {s}", .{chordText(&buf, t) orelse "?"});
+        }
+        std.debug.print("{s}\n", .{if (more) " …" else ""});
+    }
+    return .{ .inv = if (exact) |b| logged(invocation(b), m) else null, .mode = m };
+}
+
+fn remember(e: *const dvui.Event, st: Step) Step {
+    seq_event = .{ .frame = frame_no, .num = e.num, .step = st };
+    seq_frame = frame_no;
+    return st;
+}
+
+/// Leaves the choice open now, if any (a click elsewhere; Esc is matched
+/// here already).
+pub fn leaveChoice() void {
+    choice = null;
+}
+
+/// With a choice open: the keys still to type for action `a` (argument
+/// `arg`) in it, the next first, into `buf`, or null when it is not one
+/// the choice offers. What the interface lights up.
+pub fn choiceRest(buf: []u8, a: ActionId, arg: i32) ?[]const u8 {
+    const c = choice orelse return null;
+    var best: ?R.Binding = null;
+    for (R.tables[c.mode]) |b| {
+        if (b.action != a or b.arg != arg or !b.goesOnFrom(c.typed())) continue;
+        if (best == null or b.len() < best.?.len()) best = b;
+    }
+    const b = best orelse return null;
+    var w: std.Io.Writer = .fixed(buf);
+    for (c.len..b.len()) |i| {
+        var cb: [32]u8 = undefined;
+        if (i > c.len) w.writeByte(' ') catch return null;
+        w.writeAll(chordText(&cb, b.key(i)) orelse return null) catch return null;
+    }
+    return w.buffered();
+}
+
+/// Whether action `a` (argument `arg`) is the one the keys typed so far
+/// ran: the choice's own key (G P's Polygon), lit as the mode shown.
+pub fn choiceOwn(a: ActionId, arg: i32) bool {
+    const c = choice orelse return false;
+    for (R.tables[c.mode]) |b| if (b.action == a and b.arg == arg and b.isSeq(c.typed())) return true;
+    return false;
+}
+
+/// The keys typed so far in the choice open now ("G P"), or null.
+pub fn choiceTyped(buf: []u8) ?[]const u8 {
+    const c = choice orelse return null;
+    var w: std.Io.Writer = .fixed(buf);
+    for (c.typed(), 0..) |t, i| {
+        var cb: [32]u8 = undefined;
+        if (i > 0) w.writeByte(' ') catch return null;
+        w.writeAll(chordText(&cb, t) orelse "?") catch return null;
+    }
+    return w.buffered();
+}
+
+/// What the open choice offers, one per next key: that key, and the
+/// binding a key goes to (the one it makes, else the shortest going on
+/// from it), and whether more keys come after it.
+pub const Offer = struct { key: R.KeyChord, binding: R.Binding, more: bool };
+pub fn choiceOffers(out: []Offer) []Offer {
+    const c = choice orelse return out[0..0];
+    var n: usize = 0;
+    for (R.tables[c.mode]) |b| {
+        if (!b.goesOnFrom(c.typed())) continue;
+        const nk = b.key(c.len);
+        const at = for (out[0..n], 0..) |o, i| {
+            if (o.key.eql(nk)) break i;
+        } else null;
+        if (at) |i| {
+            if (b.len() == c.len + 1) out[i].binding = b else out[i].more = true;
+            if (out[i].binding.len() > c.len + 1 and b.len() < out[i].binding.len()) out[i].binding = b;
+            continue;
+        }
+        if (n == out.len) break;
+        out[n] = .{ .key = nk, .binding = b, .more = b.len() > c.len + 1 };
+        n += 1;
+    }
+    return out[0..n];
 }
 
 /// Whether a mode inside `m` in the stack binds event `e`: then the inner
@@ -1095,7 +1362,7 @@ pub fn released(e: *const dvui.Event, m: ModeId) ?ActionId {
         else => return null,
     };
     if (k.action != .up) return null;
-    for (R.tables[m]) |b| switch (b.chord.what) {
+    for (R.tables[m]) |b| if (b.prefix.len == 0) switch (b.chord.what) {
         .code => |code| if (code == k.code) return b.action,
         .pos => |p| if (positionOf(e, k)) |at| if (at.eql(p)) return b.action,
         .sym => |sym| if (layout.find(sym)) |f| if (positionOf(e, k)) |at| if (at.eql(f.pos)) return b.action,
@@ -1125,24 +1392,40 @@ pub fn shortcutPreferring(buf: []u8, m: ModeId, a: ActionId, arg: i32, chorded: 
     var best: ?R.Binding = null;
     for (R.tables[m]) |b| {
         if (b.action != a or b.arg != arg or b.chord.what == .bind) continue;
-        if (best == null or (best.?.chord.mods.chorded() != chorded and b.chord.mods.chorded() == chorded)) best = b;
+        const better = if (best) |o|
+            (o.prefix.len > 0 and b.prefix.len == 0) or
+                (o.prefix.len == b.prefix.len and o.chord.mods.chorded() != chorded and b.chord.mods.chorded() == chorded)
+        else
+            true;
+        if (better) best = b;
     }
     const b = best orelse return null;
     var w: std.Io.Writer = .fixed(buf);
+    for (0..b.len()) |i| {
+        var cb: [32]u8 = undefined;
+        if (i > 0) w.writeByte(' ') catch return null;
+        w.writeAll(chordText(&cb, b.key(i)) orelse return null) catch return null;
+    }
+    return w.buffered();
+}
+
+/// One chord as shown ("Ctrl+Shift+S", "G").
+pub fn chordText(buf: []u8, c: R.KeyChord) ?[]const u8 {
+    var w: std.Io.Writer = .fixed(buf);
     const kn = platform.key_names;
-    if (b.chord.mods.ctrl) w.writeAll(kn.ctrl) catch return null;
-    if (b.chord.mods.cmd) w.writeAll(kn.cmd) catch return null;
-    if (b.chord.mods.alt) w.writeAll(kn.alt) catch return null;
-    if (b.chord.mods.shift) w.writeAll(kn.shift) catch return null;
-    switch (b.chord.what) {
-        .char, .sym => |c| w.writeAll(c) catch return null,
+    if (c.mods.ctrl) w.writeAll(kn.ctrl) catch return null;
+    if (c.mods.cmd) w.writeAll(kn.cmd) catch return null;
+    if (c.mods.alt) w.writeAll(kn.alt) catch return null;
+    if (c.mods.shift) w.writeAll(kn.shift) catch return null;
+    switch (c.what) {
+        .char, .sym => |t| w.writeAll(t) catch return null,
         .code => |k| w.writeAll(keyName(k)) catch return null,
         .pos => |p| {
             // What the key types here, a letter as its capital.
             const t = layout.typed(p, false);
             if (t.len == 1 and std.ascii.isLower(t[0])) w.writeByte(std.ascii.toUpper(t[0])) catch return null else if (t.len > 0) w.writeAll(t) catch return null else w.writeAll(&p.name()) catch return null;
         },
-        .bind => unreachable,
+        .bind => return null,
     }
     return w.buffered();
 }

@@ -20,6 +20,15 @@
 //! argument (a direction, a count, a percentage): one action, several keys
 //! (`selection.nudge` on all four arrows).
 //!
+//! A binding's chord may be a **sequence** of chords (`g p six`, as
+//! FreeCAD's G, P, 6): its first keys are a prefix that puts the mode into a
+//! modal choice, its last key the choice. The choice in progress is no mode
+//! of its own and no flag: it is the keys typed so far, and what it offers
+//! is read from the bindings that go on from them. A prefix may be bound
+//! too (`g p` to the polygon tool): its action runs as the choice opens,
+//! and the choice stays open while longer sequences go on from it. Esc
+//! leaves a choice; so does a key nothing goes on with.
+//!
 //! All of this is fixed at compile time and checked there: an unknown
 //! action, mode or key, an action bound in a mode that does not allow it,
 //! the same chord twice in a mode, a mode whose parents or bases loop, an
@@ -105,6 +114,8 @@ pub const BindDef = struct {
     /// `char:x`, the character typed (whatever key and layout made it), or
     /// `bind:name`, a text field binding of the toolkit's (word left, copy
     /// …), as the platform has it.
+    /// Several such chords separated by spaces are a sequence (`g p six`):
+    /// keys by name, position or symbol, never `char:` or `bind:`.
     chord: []const u8,
     action: []const u8,
     arg: i32 = 0,
@@ -208,6 +219,53 @@ pub fn parseChord(comptime Key: type, comptime s: []const u8, comptime mac: bool
     };
 }
 
+/// Where the chords of sequence `s` start and end: spaces between them,
+/// outside a quoted symbol (`' '` is one chord).
+fn seqParts(comptime s: []const u8) []const []const u8 {
+    comptime {
+        if (std.mem.startsWith(u8, s, "char:") or std.mem.startsWith(u8, s, "bind:")) {
+            const one = [_][]const u8{s};
+            return &one;
+        }
+        var parts: []const []const u8 = &.{};
+        var from: usize = 0;
+        var quoted = false;
+        for (s, 0..) |ch, i| {
+            if (ch == '\'' and (quoted or i == from or s[i - 1] == '+' or s[i - 1] == '^')) {
+                quoted = !quoted;
+            } else if (ch == ' ' and !quoted) {
+                if (i > from) parts = parts ++ [_][]const u8{s[from..i]};
+                from = i + 1;
+            }
+        }
+        if (from < s.len) parts = parts ++ [_][]const u8{s[from..]};
+        if (parts.len == 0) @compileError("empty chord");
+        return parts;
+    }
+}
+
+/// `s` as a sequence of chords (one, for a plain chord), at compile time.
+pub fn parseSeq(comptime Key: type, comptime s: []const u8, comptime mac: bool) []const Chord(Key) {
+    return comptime parse: {
+        const parts = seqParts(s);
+        var out: [parts.len]Chord(Key) = undefined;
+        for (parts, 0..) |p, i| {
+            out[i] = parseChord(Key, p, mac);
+            if (parts.len > 1 and (out[i].what == .char or out[i].what == .bind))
+                @compileError("a sequence takes keys, not typed characters or text bindings: \"" ++ s ++ "\"");
+        }
+        const final = out;
+        break :parse &final;
+    };
+}
+
+/// Whether sequences `a` and `b` are the same keys.
+pub fn seqEql(comptime Key: type, a: []const Chord(Key), b: []const Chord(Key)) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |x, y| if (!x.eql(y)) return false;
+    return true;
+}
+
 /// A chord's key part when it is a position (`@D01`).
 fn keyPart(comptime Key: type, comptime s: []const u8, comptime rest: []const u8) ?Chord(Key).What {
     if (rest.len == 0 or rest[0] != '@') return null;
@@ -288,7 +346,7 @@ pub fn Registry(
             for (binds[0..i], parsed[0..i]) |o, oc| {
                 if (!eqlStr(o.mode, b.mode)) continue;
                 if (!osOverlap(o.os, b.os)) continue;
-                if (oc.eql(c)) @compileError("mode \"" ++ b.mode ++ "\": \"" ++ b.chord ++ "\" bound twice");
+                if (seqEql(Key, oc, c)) @compileError("mode \"" ++ b.mode ++ "\": \"" ++ b.chord ++ "\" bound twice");
             }
         }
     }
@@ -299,9 +357,36 @@ pub fn Registry(
         pub const KeyChord = Chord(Key);
 
         pub const Binding = struct {
+            /// Its last key (its only one, unless it is a sequence).
             chord: KeyChord,
             action: ActionId,
             arg: i32,
+            /// A sequence's keys before `chord` (none for a plain chord).
+            prefix: []const KeyChord = &.{},
+
+            /// Its keys: `prefix`, then `chord`.
+            pub fn len(b: Binding) usize {
+                return b.prefix.len + 1;
+            }
+
+            /// Its `i`th key.
+            pub fn key(b: Binding, i: usize) KeyChord {
+                return if (i < b.prefix.len) b.prefix[i] else b.chord;
+            }
+
+            /// Whether its first keys are `typed` (and more come after).
+            pub fn goesOnFrom(b: Binding, typed: []const KeyChord) bool {
+                if (b.len() <= typed.len) return false;
+                for (typed, 0..) |t, i| if (!b.key(i).eql(t)) return false;
+                return true;
+            }
+
+            /// Whether its keys are exactly `typed`.
+            pub fn isSeq(b: Binding, typed: []const KeyChord) bool {
+                if (b.len() != typed.len) return false;
+                for (typed, 0..) |t, i| if (!b.key(i).eql(t)) return false;
+                return true;
+            }
         };
 
         pub const mode_defs = modes;
@@ -409,11 +494,11 @@ pub fn Registry(
                     for (binds, all_chords) |b, c| {
                         if (!eqlStr(b.mode, modes[m].name) or !osFits(b.os, mac)) continue;
                         var shadowed = false;
-                        for (list[0..n]) |have| if (have.chord.eql(c)) {
+                        for (list[0..n]) |have| if (have.prefix.len == c.len - 1 and have.chord.eql(c[c.len - 1]) and seqEql(Key, have.prefix, c[0 .. c.len - 1])) {
                             shadowed = true;
                         };
                         if (shadowed) continue;
-                        list[n] = .{ .chord = c, .action = @intCast(findAction(actions, b.action).?), .arg = b.arg };
+                        list[n] = .{ .chord = c[c.len - 1], .prefix = c[0 .. c.len - 1], .action = @intCast(findAction(actions, b.action).?), .arg = b.arg };
                         n += 1;
                     }
                 }
@@ -425,11 +510,11 @@ pub fn Registry(
     };
 }
 
-fn parseAll(comptime Key: type, comptime binds: []const BindDef, comptime mac: bool) [binds.len]Chord(Key) {
+fn parseAll(comptime Key: type, comptime binds: []const BindDef, comptime mac: bool) [binds.len][]const Chord(Key) {
     comptime {
         @setEvalBranchQuota(10_000_000);
-        var out: [binds.len]Chord(Key) = undefined;
-        for (binds, 0..) |b, i| out[i] = parseChord(Key, b.chord, mac);
+        var out: [binds.len][]const Chord(Key) = undefined;
+        for (binds, 0..) |b, i| out[i] = parseSeq(Key, b.chord, mac);
         const final = out;
         return final;
     }
@@ -564,4 +649,22 @@ test "under: whole name segments only" {
     try testing.expect(under("canvas.flow.paste", "canvas.flow"));
     try testing.expect(under("canvas", "canvas"));
     try testing.expect(!under("canvasx.a", "canvas"));
+}
+
+test "sequences: split at spaces, a quoted space one chord, a prefix kept apart" {
+    const s = parseSeq(TestKey, "y a z", false);
+    try testing.expectEqual(3, s.len);
+    try testing.expectEqual(TestKey.a, s[1].what.code);
+    try testing.expectEqual(1, parseSeq(TestKey, "char: ", false).len);
+    try testing.expectEqual(2, parseSeq(TestKey, "ctrl+' ' a", false).len);
+    const SeqR = Registry(TestKey, false, &test_modes, &test_actions, &[_]BindDef{
+        .{ .mode = "dialog", .chord = "y", .action = "dialog.confirm" },
+        .{ .mode = "dialog", .chord = "y a", .action = "dialog.cancel" },
+        .{ .mode = "dialog", .chord = "y z", .action = "dialog.cancel" },
+    });
+    const t = SeqR.tables[SeqR.mode("dialog")];
+    try testing.expectEqual(3, t.len);
+    try testing.expectEqual(0, t[0].prefix.len);
+    try testing.expect(t[1].goesOnFrom(&.{t[0].chord}));
+    try testing.expect(t[2].isSeq(&.{ t[0].chord, parseChord(TestKey, "z", false) }));
 }
