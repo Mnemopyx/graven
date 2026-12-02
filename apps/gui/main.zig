@@ -10507,19 +10507,14 @@ fn moveGroupKey(code: dvui.enums.Key) bool {
 
 /// Outlines what the selection or the selected group holds.
 fn drawPicked(area: dvui.Rect.Physical) void {
-    const px = dvui.windowNaturalScale();
-    const focus = colors.select;
     switch (state.context) {
         // Drawn whatever the context (see drawSelection).
         .selection => {},
+        // Its members, each by its own boundary: no box round the group
+        // (the owner, 2026-12-01: nothing is bounded unasked).
         .group => |g| {
             const grp = state.model.group(g) orelse return;
-            for (grp.members.items) |mb| {
-                const b = idBox(mb);
-                if (!b.isEmpty()) state.view.rect(area, b).stroke(.square, .{ .thickness = px, .color = .{ .color = focus.opacity(0.6) } });
-            }
-            const all = idBox(g);
-            if (!all.isEmpty()) marchingBox(area, .{ .x0 = all.x0 - 2, .y0 = all.y0 - 2, .x1 = all.x1 + 2, .y1 = all.y1 + 2 }, focus, 1.5 * px);
+            drawGroupMembers(area, grp.members.items, 0);
         },
         else => {},
     }
@@ -29943,10 +29938,10 @@ fn eachBoundary(k: anytype) void {
             const bd = Boundary.box(a, im.box()) catch continue;
             k.consider(.{ .image = .{ .space = shown_space, .index = ii } }, bd, false);
         }
-        // Sketches' views, by their bounds (a sketch is a container).
+        // Sketches' views, by their curves: a sketch has no box round it
+        // (the owner, 2026-12-01: sketches are not bounded).
         for (sp.sketch_views.items, 0..) |_, i| {
-            const b = sketchBox(viewPlace(shown_space, i) orelse continue) orelse continue;
-            const bd = Boundary.box(a, b) catch continue;
+            const bd = sketchBoundary(a, viewPlace(shown_space, i) orelse continue) orelse continue;
             k.consider(.{ .sketch = .{ .space = shown_space, .index = i } }, bd, false);
         }
     }
@@ -32955,6 +32950,12 @@ fn drawSelection(area: dvui.Rect.Physical) void {
             haloPath(area, bd, colors.select);
             continue;
         };
+        // A group: its members, each by its own boundary, not a box round
+        // them all (the owner, 2026-12-01: nothing is bounded unasked).
+        if (state.model.group(id)) |grp| {
+            drawGroupMembers(area, grp.members.items, 0);
+            continue;
+        }
         const b = containerBox(id) orelse continue;
         const r = state.view.rect(area, b);
         r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.14) } });
@@ -32969,6 +32970,29 @@ fn drawSelection(area: dvui.Rect.Physical) void {
         const grip: dvui.Rect.Physical = .{ .x = q.x - s, .y = q.y - s, .w = 2 * s, .h = 2 * s };
         grip.fill(.square, .{ .color = .{ .color = colors.paper } });
         grip.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+    }
+}
+
+/// A chosen group's members shown chosen, each by its boundary (a
+/// group within, by its members in turn).
+fn drawGroupMembers(area: dvui.Rect.Physical, members: []const layout.model.ObjectId, depth: u32) void {
+    if (depth > 16) return;
+    const px = dvui.windowNaturalScale();
+    const bds = dvui.currentWindow().arena().alloc(?Boundary, members.len) catch return;
+    boundariesOfObjects(members, bds);
+    for (members, bds) |mid, maybe| {
+        if (state.model.group(mid)) |g| {
+            drawGroupMembers(area, g.members.items, depth + 1);
+            continue;
+        }
+        if (maybe) |bd| if (bd.asBox() == null) {
+            haloPath(area, bd, colors.select);
+            continue;
+        };
+        const b = containerBox(mid) orelse continue;
+        const r = state.view.rect(area, b);
+        r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.14) } });
+        r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select.opacity(0.7) } });
     }
 }
 
@@ -36184,14 +36208,55 @@ fn sketchBox(it: SkPlace) ?geom.Box {
     return .{ .x0 = b.x0 + it.at.x, .y0 = b.y0 + it.at.y, .x1 = b.x1 + it.at.x, .y1 = b.y1 + it.at.y };
 }
 
-/// The sketch under space point `at` in the shown space, by its box.
+/// A sketch's curves in the space, each an open line of points (its
+/// lines and rays, unbounded, left out): what picks it and what is
+/// haloed when it is chosen. No box: a sketch is not bounded.
+fn sketchBoundary(a: std.mem.Allocator, it: SkPlace) ?Boundary {
+    var rings: std.ArrayList(geom.path.Ring) = .empty;
+    var segs: std.ArrayList(geom.Segment) = .empty;
+    for (it.sketch.geometry.items) |g| {
+        if (g.removed or g.reference) continue;
+        switch (g.kind) {
+            .point, .affine, .line, .ray => continue,
+            else => {},
+        }
+        segs.clearRetainingCapacity();
+        it.sketch.appendSegments(a, g, &segs) catch continue;
+        for (segs.items) |seg| {
+            const n: usize = if (seg == .line) 1 else 24;
+            const pts = a.alloc(geom.Point, n + 1) catch return null;
+            for (pts, 0..) |*q, k| {
+                const p = seg.at(@as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n)));
+                q.* = .{ .x = p.x + it.at.x, .y = p.y + it.at.y };
+            }
+            rings.append(a, .{ .pts = pts, .closed = false }) catch return null;
+        }
+    }
+    if (rings.items.len == 0) return null;
+    return .{ .rings = rings.items };
+}
+
+/// How far a sketch's curves reach, across and up (no margin added).
+fn sketchExtent(it: SkPlace) ?geom.Box {
+    const bd = sketchBoundary(dvui.currentWindow().arena(), it) orelse return null;
+    return pathBounds(bd);
+}
+
+/// The sketch under space point `at` in the shown space: one of its
+/// curves within reach of the pointer.
 fn sketchUnder(at: geom.Point) ?SketchRef {
     if (shown_space >= state.model.spaces.items.len) return null;
+    const a = dvui.currentWindow().arena();
+    const reach = if (state.view.ppm > 0) pick_radius * dvui.windowNaturalScale() / state.view.ppm else 1.0;
     var found: ?SketchRef = null;
+    var best = reach;
     for (state.model.spaces.items[shown_space].sketch_views.items, 0..) |_, i| {
-        const b = sketchBox(viewPlace(shown_space, i) orelse continue) orelse continue;
-        const m = 1.0;
-        if (at.x >= b.x0 - m and at.x <= b.x1 + m and at.y >= b.y0 - m and at.y <= b.y1 + m) found = .{ .space = shown_space, .index = i };
+        const bd = sketchBoundary(a, viewPlace(shown_space, i) orelse continue) orelse continue;
+        const n = bd.nearest(at) orelse continue;
+        if (n.d <= best) {
+            best = n.d;
+            found = .{ .space = shown_space, .index = i };
+        }
     }
     return found;
 }
@@ -39064,7 +39129,8 @@ fn drawSketches(area: dvui.Rect.Physical) void {
             .sketch => |sc| sc.space == ref.space and sc.index == ref.index,
             else => false,
         };
-        if (picked) guideBox(area, b, colors.select, px);
+        // Chosen: its curves haloed (a sketch has no box round it).
+        if (picked) if (sketchBoundary(dvui.currentWindow().arena(), it)) |bd| haloPath(area, bd, colors.select);
     }
 }
 
@@ -39605,7 +39671,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         for (s.geometry.items[0..3]) |g| skDrawGeometry(area, it, g, colors.guide.opacity(0.4), px, true);
         // The box only on a canvas or frame, where it is the sketch's
         // container; in its own space a sketch needs none.
-        if (skOnWorkspace()) if (sketchBox(it)) |b| guideBox(area, b, colors.guide.opacity(0.6), px);
+
     }
     // Curves bounding an area for certain (their joins held).
     const enclosing = skl.enclosed.curves(s, dvui.currentWindow().arena()) catch &.{};
@@ -39964,7 +40030,7 @@ fn skSummary(area: dvui.Rect.Physical) void {
         if (x.redundant.len > 0) dvui.label(@src(), "Redundant: {d} constraint{s}, marked in the list.", .{ x.redundant.len, if (x.redundant.len == 1) "" else "s" }, .{ .color_text = .{ .color = colors.overflow } });
     }
     dvui.label(@src(), "{d} geometr{s}, {d} constraint{s}.", .{ n_geo, if (n_geo == 1) "y" else "ies", it.sketch.constraints.items.len, if (it.sketch.constraints.items.len == 1) "" else "s" }, .{});
-    if (skOnWorkspace()) if (sketchBox(it)) |b| dvui.label(@src(), "Box {d:.2} × {d:.2} {s}.", .{ b.width() * docUnits().perMm(), b.height() * docUnits().perMm(), docUnits().symbol() }, .{});
+    if (skOnWorkspace()) if (sketchExtent(it)) |b| dvui.label(@src(), "Extent {d:.2} × {d:.2} {s}.", .{ b.width() * docUnits().perMm(), b.height() * docUnits().perMm(), docUnits().symbol() }, .{});
     dvui.labelNoFmt(@src(), "Enter accepts and leaves · Esc goes back to sketching", .{}, .{ .margin = .{ .y = 8 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } });
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
     defer row.deinit();
@@ -41014,7 +41080,7 @@ fn sketchProperties(space: usize, index: usize) void {
     const it = viewPlace(space, index) orelse return;
     propText("Sketch", "{s}", .{it.name}, 1);
     propText("Origin", "({d:.2}, {d:.2}) {s}", .{ it.at.x * docUnits().perMm(), it.at.y * docUnits().perMm(), docUnits().symbol() }, 2);
-    if (sketchBox(it)) |b| propText("Box", "{d:.2} × {d:.2} {s}", .{ b.width() * docUnits().perMm(), b.height() * docUnits().perMm(), docUnits().symbol() }, 3);
+    if (sketchExtent(it)) |b| propText("Extent", "{d:.2} × {d:.2} {s}", .{ b.width() * docUnits().perMm(), b.height() * docUnits().perMm(), docUnits().symbol() }, 3);
     var arena: std.heap.ArenaAllocator = .init(state.gpa);
     defer arena.deinit();
     if (it.sketch.analyse(state.gpa, arena.allocator())) |x| {
