@@ -39892,93 +39892,29 @@ fn skDrawingChoice() void {
     elementTip(@src(), wd.borderRectScale().r, "ink.new-drawing", false, 0);
 }
 
-/// The overlay below the geometry buttons for the active one: its
-/// sub-options first (M goes to the next), then the step being placed,
-/// with typed values for it.
+/// The drop below the geometry buttons for the active tool: only for a
+/// tool with something to choose before it is placed (a polygon's sides,
+/// an array's counts, a tessellation's tile). Drawing tools otherwise hang
+/// nothing in the way of drawing (Travis, 2026-12-02): variants are in the
+/// strip its key's ▾ opens (M still steps through them), and what a
+/// step wants shows on the canvas as it is placed.
 fn skToolOverlay(g: SkGeo, key: dvui.Rect.Physical) void {
+    const has_options = (g == .array and sk_tool != .polar_grid) or g == .polygon or g == .tessellate;
+    if (!has_options) return;
     const saved_group = pushGroup("sketch.tool");
     defer popGroup(saved_group);
-    const pad: dvui.Rect = .{ .x = 6, .w = 6, .y = 3, .h = 3 };
-    const tools = sk_geo_tools[@intFromEnum(g)];
     // Hanging from the tool's key, as every drop does; it stays while the
     // tool is on.
     var hp = hangBegin(@src(), key, hang_sketch_tool, false);
     defer hp.end();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 300 }, .padding = .all(6) });
     defer body.deinit();
-    // Its variants are in the strip its key's ▾ opens (M steps through
-    // them here).
-    _ = pad;
-    const faint = dvui.themeGet().color(.control, .text).opacity(0.65);
-    if (tools.len > 1) dvui.labelNoFmt(@src(), "M: next variant", .{}, .{ .color_text = .{ .color = faint } });
-    if (g == .line and !sk_construction) dvui.labelNoFmt(@src(), "Ray and line: construction only", .{}, .{ .color_text = .{ .color = faint } });
-    // A polar grid has no options to set first: its counts are its
-    // properties, set once it is placed.
-    if (g == .array and sk_tool != .polar_grid) skArrayCounts();
-    if (g == .polygon) skPolygonSides();
-    if (g == .tessellate) {
-        skTessOptions();
-        dvui.labelNoFmt(@src(), "Click inside a closed path to fill it", .{}, .{ .color_text = .{ .color = faint } });
-        return;
+    switch (g) {
+        .array => skArrayCounts(),
+        .polygon => skPolygonSides(),
+        .tessellate => skTessOptions(),
+        else => {},
     }
-    if (sk_tool == .dial) {
-        const steps = [_][]const u8{ "click its centre", "click its rim where it starts", "turn either way, click where it ends (round to the start: all the way)" };
-        dvui.label(@src(), "Dial, step {d} of 3: {s}", .{ sk_nclicks + 1, steps[@min(sk_nclicks, 2)] }, .{ .color_text = .{ .color = faint } });
-        return;
-    }
-    if (sk_tool == .arc_tangent) {
-        const steps = [_][]const u8{ "click the end of a line or an arc", "click where it ends" };
-        dvui.label(@src(), "Tangent arc, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
-        return;
-    }
-    if (sk_tool == .circle_tangent) {
-        const steps = [_][]const u8{ "click a line, an arc or a circle where it touches", "click a point it passes through" };
-        dvui.label(@src(), "Tangent circle, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
-        return;
-    }
-    if (sk_tool == .bezier) {
-        const steps = [_][]const u8{ "click where it starts", "click where it ends", "click the start's handle: it leaves toward it", "click the end's handle: it arrives from it" };
-        dvui.label(@src(), "Bézier curve, step {d} of 4: {s}", .{ @as(usize, @min(sk_nclicks, 3)) + 1, steps[@min(sk_nclicks, 3)] }, .{ .color_text = .{ .color = faint } });
-        return;
-    }
-    if (sk_tool == .ellipse_centre or sk_tool == .ellipse_axis or sk_tool == .ellipse_arc) {
-        const steps = switch (sk_tool) {
-            .ellipse_centre => &[_][]const u8{ "click its centre", "click the end of its first axis", "click a point it passes through" },
-            .ellipse_axis => &[_][]const u8{ "click one end of its first axis", "click the other end", "click a point it passes through" },
-            else => &[_][]const u8{ "click its centre", "click the end of its first axis", "click where it starts (it passes through there)", "click where it ends, counter-clockwise" },
-        };
-        const name = if (sk_tool == .ellipse_arc) "Elliptical arc" else "Ellipse";
-        dvui.label(@src(), "{s}, step {d} of {d}: {s}", .{ name, sk_nclicks + 1, steps.len, steps[@min(sk_nclicks, steps.len - 1)] }, .{ .color_text = .{ .color = faint } });
-        return;
-    }
-    if (sk_tool == .circle_2pt) {
-        const steps = [_][]const u8{ "click one end of its diameter", "click the other end" };
-        dvui.label(@src(), "Circle on a diameter, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
-        return;
-    }
-    if (sk_tool == .rect_corners or sk_tool == .rect_centre) {
-        const steps = if (sk_tool == .rect_centre)
-            [_][]const u8{ "click its centre", "click a corner" }
-        else
-            [_][]const u8{ "click a corner", "click the opposite corner" };
-        dvui.label(@src(), "Rectangle, step {d} of 2: {s}", .{ @as(usize, @min(sk_nclicks, 1)) + 1, steps[@min(sk_nclicks, 1)] }, .{ .color_text = .{ .color = faint } });
-        return;
-    }
-    if (g == .round_rect) {
-        const steps = if (sk_tool == .round_rect_centre)
-            [_][]const u8{ "click its centre", "click a corner", "pull a corner in: click where its arc's centre goes" }
-        else
-            [_][]const u8{ "click a corner", "click the opposite corner", "pull a corner in: click where its arc's centre goes" };
-        dvui.label(@src(), "Round-rect, step {d} of 3: {s}", .{ @as(usize, @min(sk_nclicks, 2)) + 1, steps[@min(sk_nclicks, 2)] }, .{ .color_text = .{ .color = faint } });
-        return;
-    }
-    if (sk_tool == .polar_grid) {
-        const steps = [_][]const u8{ "click its centre", "click its first side: its angle and radius", "turn either way, click its second side: its angle and radius (at the centre: 0)" };
-        dvui.label(@src(), "Polar grid, step {d} of 3: {s}", .{ sk_nclicks + 1, steps[@min(sk_nclicks, 2)] }, .{ .color_text = .{ .color = faint } });
-        return;
-    }
-    dvui.label(@src(), "{s}: point {d} of {d}", .{ skToolName(sk_tool), sk_nclicks + 1, skToolClicks(sk_tool) }, .{ .color_text = .{ .color = faint } });
-    skStepFields();
 }
 
 /// The array macro's counts (the array tool's, shared): a polar array's
