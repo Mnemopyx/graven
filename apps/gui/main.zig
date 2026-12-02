@@ -37350,6 +37350,112 @@ fn circleThrough(a: geom.Point, b: geom.Point, c: geom.Point) ?geom.Point {
 
 const SkKind = enum { coincident, horizontal, vertical, point_on, distance, distance_x, distance_y, radius, diameter, angle, fixed, parallel, perpendicular, tangent, equal, symmetric };
 
+/// Where the selection names a joint: two curves (segments, arcs,
+/// Béziers) with an end of each at one place, or (one point chosen) the
+/// joint there; for an angle, not two straight ones (those take Angle).
+fn skJointFor(s: *const skl.Sketch, p: SkSelParts) ?[2]skl.PointRef {
+    const tol = 1e-6;
+    const ends = [_]@FieldType(skl.PointRef, "role"){ .start, .end };
+    const has = struct {
+        fn f(sk: *const skl.Sketch, g: skl.GeomId) bool {
+            if (g >= sk.geometry.items.len) return false;
+            return switch (sk.geometry.items[g].kind) {
+                .segment, .arc, .bezier => true,
+                else => false,
+            };
+        }
+    }.f;
+    if (p.np == 0 and p.nc == 2) {
+        const a = p.curves[0];
+        const b = p.curves[1];
+        if (a == b or !has(s, a) or !has(s, b)) return null;
+        for (ends) |ra| for (ends) |rb| {
+            const ea: skl.PointRef = .{ .geom = a, .role = ra };
+            const eb: skl.PointRef = .{ .geom = b, .role = rb };
+            const qa = s.point(ea) catch continue;
+            const qb = s.point(eb) catch continue;
+            if (@abs(qa.x - qb.x) < tol and @abs(qa.y - qb.y) < tol) return .{ ea, eb };
+        };
+        return null;
+    }
+    // One end chosen: the other curve's end at the same place.
+    if (p.np == 1 and p.nc == 0) {
+        const r = p.points[0];
+        if (r.role != .start and r.role != .end) return null;
+        if (!has(s, r.geom)) return null;
+        const q = s.point(r) catch return null;
+        for (s.geometry.items, 0..) |_, gi| {
+            const g: skl.GeomId = @intCast(gi);
+            if (g == r.geom or !has(s, g) or s.geometry.items[g].removed) continue;
+            for (ends) |rb| {
+                const eb: skl.PointRef = .{ .geom = g, .role = rb };
+                const qb = s.point(eb) catch continue;
+                if (@abs(q.x - qb.x) < tol and @abs(q.y - qb.y) < tol) return .{ r, eb };
+            }
+        }
+    }
+    return null;
+}
+
+/// The way a curve leaves its end `r` into the curve (unit), as
+/// `Local.endDirection` has it.
+fn skEndDir(s: *const skl.Sketch, r: skl.PointRef) ?geom.Point {
+    if (r.geom >= s.geometry.items.len) return null;
+    const q = s.point(r) catch return null;
+    const at_start = r.role == .start;
+    const d: geom.Point = switch (s.geometry.items[r.geom].kind) {
+        .segment, .bezier => blk: {
+            const role: @FieldType(skl.PointRef, "role") = switch (s.geometry.items[r.geom].kind) {
+                .segment => if (at_start) .end else .start,
+                else => if (at_start) .control1 else .control2,
+            };
+            const o = s.point(.{ .geom = r.geom, .role = role }) catch return null;
+            break :blk .{ .x = o.x - q.x, .y = o.y - q.y };
+        },
+        .arc => blk: {
+            const c = s.point(.{ .geom = r.geom, .role = .centre }) catch return null;
+            const v: geom.Point = .{ .x = q.x - c.x, .y = q.y - c.y };
+            break :blk if (at_start) .{ .x = -v.y, .y = v.x } else .{ .x = v.y, .y = -v.x };
+        },
+        else => return null,
+    };
+    const l = @sqrt(d.x * d.x + d.y * d.y);
+    if (l < 1e-12) return null;
+    return .{ .x = d.x / l, .y = d.y / l };
+}
+
+/// Before a joint angle is made: a Bézier's handle at the joint turned
+/// to meet it (the second curve's, else the first's), so the handle
+/// moves rather than the least change the solve would find moving the
+/// rest (the owner, 2026-12-01).
+fn skJointHandleFirst(j: anytype) void {
+    const it = skItem() orelse return;
+    const s = it.sketch;
+    const da = skEndDir(s, j.a) orelse return;
+    const db = skEndDir(s, j.b) orelse return;
+    const cv = @cos(j.value);
+    const sv = @sin(j.value);
+    // b's way out: a's way in turned by the value; a's: the reverse.
+    const want_b: geom.Point = .{ .x = -(da.x * cv - da.y * sv), .y = -(da.x * sv + da.y * cv) };
+    const want_a: geom.Point = .{ .x = -(db.x * cv + db.y * sv), .y = -(-db.x * sv + db.y * cv) };
+    for ([_]struct { r: skl.PointRef, d: geom.Point }{ .{ .r = j.b, .d = want_b }, .{ .r = j.a, .d = want_a } }) |e| {
+        if (e.r.geom >= s.geometry.items.len or s.geometry.items[e.r.geom].kind != .bezier) continue;
+        const h: skl.PointRef = .{ .geom = e.r.geom, .role = if (e.r.role == .start) .control1 else .control2 };
+        const q = s.point(e.r) catch return;
+        const hp = s.point(h) catch return;
+        const len = skDist(q, hp);
+        _ = skEdit(.{ .drag = .{ .p = h, .to = .{ .x = q.x + e.d.x * len, .y = q.y + e.d.y * len } } });
+        return;
+    }
+}
+
+/// A joint (`skJointFor`) with a curve at it.
+fn skCurvedJoint(s: *const skl.Sketch, p: SkSelParts) ?[2]skl.PointRef {
+    const j = skJointFor(s, p) orelse return null;
+    if (skIsStraight(s, j[0].geom) and skIsStraight(s, j[1].geom)) return null;
+    return j;
+}
+
 const SkSelParts = struct {
     points: [8]skl.PointRef = undefined,
     np: usize = 0,
@@ -37534,7 +37640,14 @@ fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
                 n += 1;
             }
         },
-        .angle => if (p.np == 0 and (p.nc == 1 or p.nc == 2)) {
+        // Two curves whose ends meet, not both straight: the turn at
+        // their joint, as it is now.
+        .angle => if (skCurvedJoint(s, p)) |j| {
+            var c: skl.Constraint = .{ .kind = .{ .joint_angle = .{ .a = j[0], .b = j[1] } } };
+            c.kind.joint_angle.value = s.measure(c) orelse 0;
+            out[0] = c;
+            n = 1;
+        } else if (p.np == 0 and (p.nc == 1 or p.nc == 2)) {
             const ga = if (p.nc == 2) p.curves[0] else skl.h_axis;
             const gb = p.curves[p.nc - 1];
             if (!skIsStraight(s, ga) or !skIsStraight(s, gb)) return 0;
@@ -37554,7 +37667,12 @@ fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
             out[0] = if (kind == .parallel) .{ .kind = .{ .parallel = .{ .a = p.curves[0], .b = p.curves[1] } } } else .{ .kind = .{ .perpendicular = .{ .a = p.curves[0], .b = p.curves[1] } } };
             n = 1;
         },
-        .tangent => if (p.np == 0 and p.nc == 2) {
+        // Two curves whose ends meet: a smooth joint, the path going on
+        // along one tangent there (the owner, 2026-12-01).
+        .tangent => if (skJointFor(s, p)) |j| {
+            out[0] = .{ .kind = .{ .joint_angle = .{ .a = j[0], .b = j[1], .value = 0 } } };
+            n = 1;
+        } else if (p.np == 0 and p.nc == 2) {
             const a = p.curves[0];
             const b = p.curves[1];
             const ok = (skIsRound(s, a) and skIsRound(s, b)) or (skIsRound(s, a) and skIsStraight(s, b)) or (skIsStraight(s, a) and skIsRound(s, b));
@@ -37605,7 +37723,10 @@ fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
         return;
     }
     var last: ?u32 = null;
-    for (buf[0..n]) |c| last = skEdit(.{ .constrain = c });
+    for (buf[0..n]) |c| {
+        if (c.kind == .joint_angle) skJointHandleFirst(c.kind.joint_angle);
+        last = skEdit(.{ .constrain = c });
+    }
     sk_sel.clearRetainingCapacity();
     if (last) |id| switch (kind) {
         .distance, .distance_x, .distance_y, .radius, .diameter, .angle => {
@@ -37667,6 +37788,7 @@ fn skShownValue(c: skl.Constraint) ?f64 {
         inline .radius, .diameter => |r| r.value * docUnits().perMm(),
         .path_length => |pl| pl.value * docUnits().perMm(),
         .angle => |a| a.value * 180 / std.math.pi,
+        .joint_angle => |j| j.value * 180 / std.math.pi,
         else => null,
     };
 }
@@ -37896,9 +38018,15 @@ fn skEqualAngle(c: skl.Constraint) ?f64 {
     return v * 180 / std.math.pi;
 }
 
+/// Whether a constraint's value is an angle (shown in degrees, and may
+/// be negative).
+fn skIsAngle(c: skl.Constraint) bool {
+    return c.kind == .angle or c.kind == .joint_angle;
+}
+
 fn skFromShown(c: skl.Constraint, v: f64) f64 {
     return switch (c.kind) {
-        .angle => v * std.math.pi / 180,
+        .angle, .joint_angle => v * std.math.pi / 180,
         else => v / docUnits().perMm(),
     };
 }
@@ -37928,6 +38056,7 @@ fn skConstraintText(buf: []u8, c: skl.Constraint) []const u8 {
         .equal_distance => "Equal distance",
         .equal_angle => "Equal angles",
         .path_length => |pl| if (pl.per_part) "Path part length" else "Path length",
+        .joint_angle => |j| if (j.value == 0) "Smooth joint" else "Joint angle",
     };
     // Implied: shown, not solved (it follows from the rest).
     if (!c.driving and !c.isDimension()) {
@@ -37937,7 +38066,7 @@ fn skConstraintText(buf: []u8, c: skl.Constraint) []const u8 {
     // Equal angles: what they come to, followed (in parentheses).
     if (c.kind == .equal_angle) if (skEqualAngle(c)) |v| return std.fmt.bufPrint(buf, "{s} ({d:.3}°)", .{ name, v }) catch name;
     if (skShownValue(c)) |v| {
-        const u = if (c.kind == .angle) "°" else unit;
+        const u = if (skIsAngle(c)) "°" else unit;
         // A reference dimension in parentheses; an expression before what
         // it comes to.
         const open: []const u8 = if (c.driving) "" else "(";
@@ -38025,7 +38154,7 @@ fn skDimPlaceable(s: *const skl.Sketch, c: skl.Constraint) bool {
 /// reference's in parentheses, an expression before what it comes to.
 fn skDimLabel(tb: []u8, c: skl.Constraint) []const u8 {
     const v = skShownValue(c) orelse return "";
-    const u: []const u8 = if (c.kind == .angle) "°" else "";
+    const u: []const u8 = if (skIsAngle(c)) "°" else "";
     const pre: []const u8 = switch (c.kind) {
         .radius => "R",
         .diameter => "⌀",
@@ -38033,6 +38162,7 @@ fn skDimLabel(tb: []u8, c: skl.Constraint) []const u8 {
         .distance_y => "↕",
         // Along a path: its whole length, or a part's times its parts.
         .path_length => |pl| if (pl.per_part) "part " else "L ",
+        .joint_angle => "∠",
         else => "",
     };
     if (!c.driving) return std.fmt.bufPrint(tb, "({s}{d:.2}{s})", .{ pre, @abs(v), u }) catch "";
@@ -38176,6 +38306,12 @@ fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
         .symmetric => |sy| skMid(s.point(sy.p) catch return null, s.point(sy.q) catch return null),
         .normal => |nm| s.point(nm.to) catch null,
         .direction => |d| s.point(d.b) catch null,
+        // Beside its joint.
+        .joint_angle => |j| blk: {
+            const q = s.point(j.a) catch break :blk null;
+            const off = 7 * dvui.windowNaturalScale() / @max(state.view.ppm, 1e-6);
+            break :blk .{ .x = q.x + off, .y = q.y + off };
+        },
         // Halfway along its path.
         .path_length => |pl| skWireMiddle(s, pl.wire),
         .equal_distance => |e| switch (e.b) {
@@ -39501,7 +39637,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
             .normal => "\u{E000}",
             .direction => "dir",
             .equal_distance => "=",
-            .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length => blk: {
+            .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => blk: {
                 // A reference dimension in parentheses, fainter.
                 if (!c.driving) colour = colour.opacity(0.55);
                 break :blk skDimLabel(&tb, c);
@@ -39694,7 +39830,7 @@ fn skDimEntry(area: dvui.Rect.Physical) void {
     if (d.fresh) {
         var buf: [32]u8 = undefined;
         const v = skShownValue(c) orelse 0;
-        const shown = if (c.expr.len > 0) c.expr else std.fmt.bufPrint(&buf, "{d:.3}", .{if (c.kind == .angle) v else @abs(v)}) catch "";
+        const shown = if (c.expr.len > 0) c.expr else std.fmt.bufPrint(&buf, "{d:.3}", .{if (skIsAngle(c)) v else @abs(v)}) catch "";
         te.textSet(shown, true);
         d.fresh = false;
     }
@@ -39726,7 +39862,7 @@ fn skDimEntry(area: dvui.Rect.Physical) void {
         } else if (std.fmt.parseFloat(f64, text)) |v| {
             // No distance is negative (the owner, 2026-11-24); its side is
             // the constraint's own.
-            if (v < 0 and c.kind != .angle) {
+            if (v < 0 and !skIsAngle(c)) {
                 tell("A distance is never negative: the side is kept as drawn. ");
             } else {
                 if (c.expr.len > 0) _ = skEdit(.{ .expr = .{ .c = d.c, .text = "" } });
@@ -40597,7 +40733,7 @@ fn skConstraintList(it: SkPlace) void {
         // A dimension's value (in parentheses: reference only).
         if (skShownValue(c)) |v| {
             var vb: [48]u8 = undefined;
-            const u = if (c.kind == .angle) "°" else docUnits().symbol();
+            const u = if (skIsAngle(c)) "°" else docUnits().symbol();
             const vt = if (c.driving) std.fmt.bufPrint(&vb, "{d:.3}{s}", .{ @abs(v), u }) catch "" else std.fmt.bufPrint(&vb, "({d:.3}{s})", .{ @abs(v), u }) catch "";
             dvui.labelNoFmt(@src(), vt, .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 }, .color_text = if (flagged) |f| .{ .color = f } else null });
         }
@@ -40668,6 +40804,7 @@ fn skConstraintIcon(c: skl.Constraint) icons.GIcon {
         .normal => .con_tangent,
         .direction => .con_angle,
         .path_length => .con_distance,
+        .joint_angle => |j| if (j.value == 0) .con_tangent else .con_angle,
     };
 }
 

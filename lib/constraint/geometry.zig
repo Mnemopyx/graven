@@ -478,6 +478,14 @@ pub const Constraint = struct {
         /// (`Store.wires`), `value` mm; or (`per_part`) `value` its part
         /// length, so the whole is that times its count of parts.
         path_length: struct { wire: u32, value: f64, per_part: bool = false },
+        /// Where two curves' ends meet (`a`, `b`: each a start or end), the
+        /// angle the path turns through there, counter-clockwise from going
+        /// on straight (radians): 0 a smooth join, the two leaving the
+        /// joint along one tangent (the owner, 2026-12-01). Each end's
+        /// direction is its curve's tangent there: along a segment, an
+        /// arc's tangent, towards a Bézier's handle. Held within a half
+        /// turn either way, so it has one root.
+        joint_angle: struct { a: PointRef, b: PointRef, value: f64 = 0 },
     },
     name: []const u8 = "",
     /// Driving: it sets the geometry. Reference (a dimension only): it
@@ -497,7 +505,7 @@ pub const Constraint = struct {
     /// Whether it has a value (a dimension).
     pub fn isDimension(c: Constraint) bool {
         return switch (c.kind) {
-            .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length => true,
+            .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => true,
             else => false,
         };
     }
@@ -785,6 +793,12 @@ pub fn refs(c: Constraint, buf: *[4]Ref) []const Ref {
             add(buf, &n, .{ .point = d.a });
             add(buf, &n, .{ .point = d.b });
         },
+        .joint_angle => |j| {
+            add(buf, &n, .{ .point = j.a });
+            add(buf, &n, .{ .point = j.b });
+            add(buf, &n, .{ .geom = j.a.geom });
+            add(buf, &n, .{ .geom = j.b.geom });
+        },
         .normal => |nm| {
             add(buf, &n, .{ .point = nm.from });
             add(buf, &n, .{ .point = nm.to });
@@ -839,6 +853,7 @@ pub fn mapGeoms(c: *Constraint, ctx: anytype, comptime map: fn (@TypeOf(ctx), Ge
         .equal_angle => |*e| M.g(&e.a, ctx) and M.g(&e.b, ctx) and M.g(&e.c, ctx) and M.g(&e.d, ctx),
         .equal_distance => |*e| M.span(&e.a, ctx) and M.span(&e.b, ctx),
         .direction => |*d| M.p(&d.a, ctx) and M.p(&d.b, ctx),
+        .joint_angle => |*j| M.p(&j.a, ctx) and M.p(&j.b, ctx),
         .normal => |*nm| M.p(&nm.from, ctx) and M.p(&nm.to, ctx) and M.g(&nm.line, ctx),
         .symmetric => |*sy| M.p(&sy.p, ctx) and M.p(&sy.q, ctx) and
             (if (sy.line) |*l| M.g(l, ctx) else true) and
@@ -900,6 +915,10 @@ pub fn pointRefs(c: *Constraint, buf: *[8]*PointRef) []*PointRef {
             P.add(buf, &n, &d.a);
             P.add(buf, &n, &d.b);
         },
+        .joint_angle => |*j| {
+            P.add(buf, &n, &j.a);
+            P.add(buf, &n, &j.b);
+        },
         .normal => |*nm| {
             P.add(buf, &n, &nm.from);
             P.add(buf, &n, &nm.to);
@@ -957,6 +976,7 @@ pub fn refersTo(c: Constraint, g: GeomId) bool {
         .equal_angle => |e| e.a == g or e.b == g or e.c == g or e.d == g,
         .equal_distance => |e| spanRefers(e.a, g) or spanRefers(e.b, g),
         .direction => |d| d.a.geom == g or d.b.geom == g,
+        .joint_angle => |j| j.a.geom == g or j.b.geom == g,
         .normal => |nm| nm.from.geom == g or nm.to.geom == g or nm.line == g,
         .symmetric => |sy| sy.p.geom == g or sy.q.geom == g or (sy.line != null and sy.line.? == g) or (sy.point != null and sy.point.?.geom == g),
         .path_length => false,
@@ -1259,6 +1279,29 @@ pub const Local = struct {
     }
 
     /// The unit direction of a straight geometry.
+    /// The way a curve leaves its end `r` (a start or end), into the
+    /// curve: along a segment, along an arc's tangent, towards a Bézier's
+    /// handle. Not unit length.
+    pub fn endDirection(l: *Local, r: PointRef) Error!V {
+        const start = switch (r.role) {
+            .start => true,
+            .end => false,
+            else => return error.WrongKind,
+        };
+        return switch ((try l.geo(r.geom)).kind) {
+            .segment => |sg| if (start) l.p(sg.b).sub(l.p(sg.a)) else l.p(sg.a).sub(l.p(sg.b)),
+            .bezier => |bz| if (start) l.p(bz.c1).sub(l.p(bz.a)) else l.p(bz.c2).sub(l.p(bz.b)),
+            // Anticlockwise from a to b: a quarter turn on from the radius
+            // at the start, back from it at the end.
+            .arc => |ar| blk: {
+                const c = l.p(ar.c);
+                const q = (if (start) l.p(ar.a) else l.p(ar.b)).sub(c);
+                break :blk if (start) V{ .x = q.y.scale(-1), .y = q.x } else V{ .x = q.y, .y = q.x.scale(-1) };
+            },
+            else => error.WrongKind,
+        };
+    }
+
     pub fn direction(l: *Local, g: GeomId) Error!V {
         return switch ((try l.geo(g)).kind) {
             .segment => |sg| l.p(sg.b).sub(l.p(sg.a)).unit(),
@@ -1459,6 +1502,17 @@ pub const Local = struct {
                 const phi = D.atan2(v.y, v.x);
                 // Its difference from the value, within a half turn.
                 var k = d.value;
+                while (phi.v - k > std.math.pi) k += 2 * std.math.pi;
+                while (k - phi.v > std.math.pi) k -= 2 * std.math.pi;
+                out[0] = phi.sub(D.c(k));
+            },
+            .joint_angle => |j| {
+                // Coming in along a's end, going out along b's.
+                const da = try l.endDirection(j.a);
+                const u: V = .{ .x = da.x.scale(-1), .y = da.y.scale(-1) };
+                const db = try l.endDirection(j.b);
+                const phi = D.atan2(u.cross(db), u.dot(db));
+                var k = j.value;
                 while (phi.v - k > std.math.pi) k += 2 * std.math.pi;
                 while (k - phi.v > std.math.pi) k -= 2 * std.math.pi;
                 out[0] = phi.sub(D.c(k));

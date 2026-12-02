@@ -607,9 +607,9 @@ pub const Sketch = struct {
     /// Sets a dimension's value: a distance or radius is never negative.
     pub fn setValue(s: *Sketch, id: ConstraintId, value: f64) Error!void {
         if (id >= s.constraints.items.len) return error.NoSuchConstraint;
-        if (value < 0 and s.constraints.items[id].kind != .angle) return error.Negative;
+        if (value < 0 and s.constraints.items[id].kind != .angle and s.constraints.items[id].kind != .joint_angle) return error.Negative;
         switch (s.constraints.items[id].kind) {
-            inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length => |*d| d.value = value,
+            inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => |*d| d.value = value,
             else => return error.WrongKind,
         }
     }
@@ -683,7 +683,7 @@ pub const Sketch = struct {
         const v = s.evalExpr(c.expr) catch |e| return e;
         // A distance or radius that comes out negative is out of its
         // domain: no distance is negative.
-        if (v < 0 and c.kind != .angle) return error.Domain;
+        if (v < 0 and c.kind != .angle and c.kind != .joint_angle) return error.Domain;
         return null;
     }
 
@@ -717,9 +717,9 @@ pub const Sketch = struct {
         for (s.constraints.items) |*c| {
             if (c.expr.len == 0 or !c.driving) continue;
             const v = s.evalExpr(c.expr) catch continue;
-            if (v < 0 and c.kind != .angle) continue;
+            if (v < 0 and c.kind != .angle and c.kind != .joint_angle) continue;
             switch (c.kind) {
-                .angle => |*an| an.value = v * std.math.pi / 180,
+                inline .angle, .joint_angle => |*an| an.value = v * std.math.pi / 180,
                 inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter => |*d| d.value = v,
                 else => {},
             }
@@ -738,6 +738,8 @@ pub const Sketch = struct {
                 return std.math.atan2(da.cross(db).v, da.dot(db).v);
             },
             inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter => |*d| d.value = 0,
+            // The turn at the joint, within a half turn of going on straight.
+            .joint_angle => |*j| j.value = 0,
             // Its whole length, or (per part) a part's.
             .path_length => |pl| {
                 const w = l.s.wire(pl.wire) orelse return null;
@@ -767,6 +769,7 @@ pub const Sketch = struct {
                     d.value = x;
                 },
                 inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .path_length => |*d| d.value = @abs(v),
+                .joint_angle => |*j| j.value = v,
                 else => {},
             }
         }
