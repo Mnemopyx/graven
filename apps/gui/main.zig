@@ -18255,15 +18255,15 @@ fn toolBar() void {
     switch (state.context) {
         .prototypes => {
             var pwd: dvui.WidgetData = undefined;
-            keyIcon(@src(), "add-prototype", dvui.entypo.squared_plus, 0, .{ .data_out = &pwd });
+            keyIcon(@src(), "add-prototype", icons.graven(.add_prototype) orelse dvui.entypo.squared_plus, 0, .{ .data_out = &pwd });
             elementTip(@src(), pwd.borderRectScale().r, "tool.add-prototype", false, 0);
         },
         .prototype => {
             var dwd: dvui.WidgetData = undefined;
-            keyIcon(@src(), "duplicate-prototype", dvui.entypo.copy, 0, .{ .data_out = &dwd });
+            keyIcon(@src(), "duplicate-prototype", icons.graven(.duplicate_prototype) orelse dvui.entypo.copy, 0, .{ .data_out = &dwd });
             elementTip(@src(), dwd.borderRectScale().r, "tool.duplicate-prototype", false, 0);
             var rwd: dvui.WidgetData = undefined;
-            keyIcon(@src(), "delete-prototype", dvui.entypo.trash, 0, .{ .data_out = &rwd });
+            keyIcon(@src(), "delete-prototype", icons.graven(.delete_prototype) orelse dvui.entypo.trash, 0, .{ .data_out = &rwd });
             elementTip(@src(), rwd.borderRectScale().r, "tool.delete-prototype", false, 0);
         },
         else => {},
@@ -18386,7 +18386,7 @@ fn toolBar() void {
         defer dvui.alphaSet(prev_a);
         const on = state.tool == .transform;
         var twd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "transform", dvui.entypo.cycle, 0, .{
+        keyIcon(@src(), "transform", icons.graven(.transform) orelse dvui.entypo.cycle, 0, .{
             .data_out = &twd,
             .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
@@ -18413,7 +18413,7 @@ fn toolBar() void {
             defer dvui.alphaSet(prev_a);
             const on = state.tool == .insert_figure;
             var fwd: dvui.WidgetData = undefined;
-            keyIcon(@src(), "insert-figure", dvui.entypo.flower, 0, .{
+            keyIcon(@src(), "insert-figure", icons.graven(.insert_figure) orelse dvui.entypo.flower, 0, .{
                 .data_out = &fwd,
                 .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
             });
@@ -39677,7 +39677,7 @@ fn sketchPalette() void {
             const prev_a = faintUnless(pending);
             defer dvui.alphaSet(prev_a);
             var uwd: dvui.WidgetData = undefined;
-            keyIcon(@src(), "update", dvui.entypo.cycle, 0, .{ .data_out = &uwd, .color_fill = if (pending) .{ .color = colors.overflow.opacity(0.25) } else null });
+            keyIcon(@src(), "update", icons.graven(.sketch_update) orelse dvui.entypo.cycle, 0, .{ .data_out = &uwd, .color_fill = if (pending) .{ .color = colors.overflow.opacity(0.25) } else null });
             elementTip(@src(), uwd.borderRectScale().r, "sketch.end.update", !(pending), 0);
         }
         {
@@ -39685,7 +39685,7 @@ fn sketchPalette() void {
             const prev_a = faintUnless(pending);
             defer dvui.alphaSet(prev_a);
             var dwd: dvui.WidgetData = undefined;
-            keyIcon(@src(), "discard", dvui.entypo.back_in_time, 0, .{ .data_out = &dwd });
+            keyIcon(@src(), "discard", icons.graven(.sketch_discard) orelse dvui.entypo.back_in_time, 0, .{ .data_out = &dwd });
             elementTip(@src(), dwd.borderRectScale().r, "sketch.end.discard", !(pending), 0);
         }
         // Its key as a ribbon key's fade shows it: Enter as ↵, to fit.
@@ -39693,7 +39693,7 @@ fn sketchPalette() void {
         const fk = keymap.shortcutPreferring(&fkb, kmode("sketch"), kact("sketch.finish"), 0, false);
         ribbon_next_badge = if (fk != null and std.mem.eql(u8, fk.?, "Enter")) "\u{21B5}" else fk;
         var fwd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "finish", dvui.entypo.check, 0, .{ .data_out = &fwd });
+        keyIcon(@src(), "finish", icons.graven(.sketch_finish) orelse dvui.entypo.check, 0, .{ .data_out = &fwd });
         elementTip(@src(), fwd.borderRectScale().r, "sketch.end.finish", false, 0);
     }
     _ = on_fill;
@@ -39863,7 +39863,7 @@ fn sketchInkKeys() void {
         const prev_a = faintUnless(gs.len > 0);
         defer dvui.alphaSet(prev_a);
         var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "ink-selection", dvui.entypo.brush, 0, .{ .data_out = &wd });
+        keyIcon(@src(), "ink-selection", icons.graven(.ink_selection) orelse dvui.entypo.brush, 0, .{ .data_out = &wd });
         elementTip(@src(), wd.borderRectScale().r, "ink.ink-selection", false, 0);
     }
     {
@@ -39872,7 +39872,7 @@ fn sketchInkKeys() void {
         defer popGroup(saved_group);
         const on = sk_ink_tool == .stroke and sk_tool == .none;
         var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "stroke-tool", dvui.entypo.pencil, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
+        keyIcon(@src(), "stroke-tool", icons.graven(.stroke_tool) orelse dvui.entypo.pencil, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
         elementTip(@src(), wd.borderRectScale().r, "ink.stroke-tool", on, 0);
     }
     {
@@ -39881,7 +39881,7 @@ fn sketchInkKeys() void {
         const prev_a = faintUnless(gs.len > 0);
         defer dvui.alphaSet(prev_a);
         var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "fill-selection", dvui.entypo.drop, 0, .{ .data_out = &wd });
+        keyIcon(@src(), "fill-selection", icons.graven(.fill_selection) orelse dvui.entypo.drop, 0, .{ .data_out = &wd });
         elementTip(@src(), wd.borderRectScale().r, "fill.fill-selection", false, 0);
     }
     {
@@ -39890,7 +39890,7 @@ fn sketchInkKeys() void {
         defer popGroup(saved_group);
         const on = sk_ink_tool == .fill and sk_tool == .none;
         var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "fill-tool", dvui.entypo.palette, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
+        keyIcon(@src(), "fill-tool", icons.graven(.fill_tool) orelse dvui.entypo.palette, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
         elementTip(@src(), wd.borderRectScale().r, "fill.fill-tool", on, 0);
     }
     {
@@ -39899,11 +39899,11 @@ fn sketchInkKeys() void {
         const prev_a = faintUnless(skCaptionFrom() != null);
         defer dvui.alphaSet(prev_a);
         var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "add-caption", dvui.entypo.message, 0, .{ .data_out = &wd });
+        keyIcon(@src(), "add-caption", icons.graven(.add_caption) orelse dvui.entypo.message, 0, .{ .data_out = &wd });
         elementTip(@src(), wd.borderRectScale().r, "caption.add-caption", false, 0);
         dvui.alphaSet(prev_a);
         var wj: dvui.WidgetData = undefined;
-        keyIcon(@src(), "connect", dvui.entypo.flow_line, 0, .{ .data_out = &wj });
+        keyIcon(@src(), "connect", icons.graven(.connect) orelse dvui.entypo.flow_line, 0, .{ .data_out = &wj });
         elementTip(@src(), wj.borderRectScale().r, "caption.connect", false, 0);
     }
     {
@@ -39913,7 +39913,7 @@ fn sketchInkKeys() void {
         const prev_a = faintUnless(skFound(&fbuf).len > 0);
         defer dvui.alphaSet(prev_a);
         var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "divide-path", dvui.entypo.dots_three_horizontal, 0, .{ .data_out = &wd });
+        keyIcon(@src(), "divide-path", icons.graven(.divide_path) orelse dvui.entypo.dots_three_horizontal, 0, .{ .data_out = &wd });
         elementTip(@src(), wd.borderRectScale().r, "wire.divide-path", false, 0);
     }
     {
@@ -39923,7 +39923,7 @@ fn sketchInkKeys() void {
         defer popGroup(saved_group);
         const on = if (skItem()) |it| it.hidden.eql(layout.tags.Preset.ink_only.hidden()) else false;
         var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "ink-only", dvui.entypo.eye, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
+        keyIcon(@src(), "ink-only", icons.graven(.ink_only) orelse dvui.entypo.eye, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
         elementTip(@src(), wd.borderRectScale().r, "sketch.show.ink-only", on, 0);
     }
 }
@@ -39963,7 +39963,7 @@ fn skDrawingChoice() void {
         }
     }
     var wd: dvui.WidgetData = undefined;
-    keyIcon(@src(), "new-drawing", dvui.entypo.add_to_list, 0, .{ .data_out = &wd });
+    keyIcon(@src(), "new-drawing", icons.graven(.new_drawing) orelse dvui.entypo.add_to_list, 0, .{ .data_out = &wd });
     elementTip(@src(), wd.borderRectScale().r, "ink.new-drawing", false, 0);
 }
 

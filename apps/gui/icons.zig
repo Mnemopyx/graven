@@ -133,6 +133,23 @@ pub const GIcon = enum {
     tool_polar_array,
     tool_dial,
     tool_tessellate,
+    ink_selection,
+    stroke_tool,
+    fill_selection,
+    fill_tool,
+    add_caption,
+    connect,
+    divide_path,
+    ink_only,
+    new_drawing,
+    sketch_update,
+    sketch_discard,
+    sketch_finish,
+    transform,
+    insert_figure,
+    add_prototype,
+    duplicate_prototype,
+    delete_prototype,
 
     fn svg(comptime g: GIcon) []const u8 {
         const name = comptime blk: {
@@ -166,6 +183,7 @@ pub fn gravenAny(g: GIcon) ?[]const u8 {
 /// Graven icon `g`'s name in the icon files ("add-panel").
 pub fn gravenFileName(g: GIcon) []const u8 {
     const names = comptime blk: {
+        @setEvalBranchQuota(10000);
         const fields = @typeInfo(GIcon).@"enum".field_names;
         var out: [fields.len][]const u8 = undefined;
         for (fields, 0..) |f, i| {
