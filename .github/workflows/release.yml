@@ -1,0 +1,91 @@
+# Builds Graven for 64-bit Linux and Windows (editor, CLI tools, graven-fab,
+# fonts and examples) and publishes both packages as one GitHub release.
+#
+# Run it by hand (Actions > Release > Run workflow) or from a cloud session,
+# whose git proxy drops tag pushes:
+#   gh api -X POST repos/Mnemopyx/graven/actions/workflows/release.yml/dispatches -f ref=main
+# Run it on main, after fast-forwarding main from ui-dev (on a branch whose
+# workflow files differ from main's it cannot create the release's tag).
+# The release is tagged v<version>-<commit> and marked a pre-release.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Mark as a pre-release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          python3 -m pip install --user ziglang==0.17.0
+          echo "ZIG=$(python3 -c 'import ziglang, os; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y zip
+
+      - name: Fonts
+        run: python3 scripts/fetch-fonts.py
+
+      - name: Build and package
+        run: |
+          scripts/package-${{ matrix.os }}.sh "$RUNNER_TEMP/out"
+          ls -l "$RUNNER_TEMP/out"
+
+      - name: Smoke test (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          d=$(mktemp -d); mkdir -p /tmp/smoke
+          tar -C "$d" -xzf "$RUNNER_TEMP"/out/*.tar.gz
+          cd "$d"/Graven-*
+          ./graven export examples/hp15c.graven /tmp/smoke/hp15c.svg
+          ls /tmp/smoke/*.svg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: graven-${{ matrix.os }}
+          path: ${{ runner.temp }}/out/
+          compression-level: 0
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          ver=$(sed -n 's/^ *\.version *= *"\([^"]*\)".*/\1/p' build.zig.zon | head -1)
+          rev=$(git rev-parse --short HEAD)
+          tag="v$ver-$rev"
+          {
+            echo "Graven $ver, test build from commit ${GITHUB_SHA}."
+            echo
+            echo "- Linux x86_64 (glibc 2.39 or later): \`Graven-$ver-linux-x86_64-$rev.tar.gz\`"
+            echo "- Windows 10/11 64-bit: \`Graven-$ver-win64-$rev.zip\` (symbols for crash traces in \`-symbols.zip\`)"
+            echo
+            echo "Each package holds the editor (graven-gui), the CLI (graven, graven-fonts), graven-fab (STEP), fonts and examples. Unpack anywhere and run."
+          } > notes.md
+          flag=; [ "$PRERELEASE" = false ] || flag=--prerelease
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Graven $ver ($rev)" $flag \
+            --notes-file notes.md out/*

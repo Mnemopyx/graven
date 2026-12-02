@@ -17,7 +17,7 @@ trap 'rm -rf "$pre"' EXIT
 ls fonts/*.otf fonts/*.ttf >/dev/null 2>&1 || { echo "no fonts in fonts/: run scripts/fetch-fonts.py" >&2; exit 1; }
 d="$pre/$name"
 mkdir -p "$d/examples"
-cp "$pre"/inst/bin/*.exe "$d/"
+for f in "$pre"/inst/bin/*.exe; do case $f in *-test.exe) ;; *) cp "$f" "$d/" ;; esac; done
 cp -r fonts "$d/fonts"
 cp examples/*.graven "$d/examples/"
 cp -r examples/fonts examples/figures "$d/examples/"
