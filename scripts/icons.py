@@ -658,12 +658,13 @@ def stroke_tool():
             + band([(5.5, y), (18.5, y)]) + hot(10, y) + pointer(10, y))
 
 
-FILL_AREA = [(4, 6.5), (11.5, 2.5), (20.5, 5.5), (19, 15.5), (6.5, 16)]
+FILL_AREA = [(3, 6), (11.5, 1.5), (21, 4.5), (20, 16.5), (5, 17)]
 
 
 def fill_selection():
-    """Fill the selection: the chosen closed path, haloed, its area filled."""
-    return [("fill", grown(FILL_AREA, 2.6), "focus")] + polygon(FILL_AREA, "subject")
+    """Fill the selection: the chosen closed path, haloed, its area filled
+    (area fill: the paint can in it)."""
+    return [("fill", grown(FILL_AREA, 1.8), "focus")] + polygon(FILL_AREA, "subject") + paint_can(12.0, 9.8)
 
 
 def paint_can(cx, cy):
@@ -685,12 +686,11 @@ def paint_can(cx, cy):
 
 def fill_tool():
     """The fill tool: a click inside an area (the smallest closed path round
-    it) fills it; the paint can there."""
-    x0, y0, x1, y1 = 2.0, 1.5, 22.0, 17.5
-    xs = 14.5  # where the line across the rectangle leaves its top
-    return (polygon([(x0, y0), (xs, y0), (x1, y1), (x0, y1)], "subject")
-            + existing(drawn([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]) + line(xs, y0, x1, y1))
-            + paint_can(10.8, 9.2))
+    it) fills it."""
+    x0, y0, x1, y1 = 2.5, 2.5, 21.5, 16.5
+    return (polygon([(x0, y0), (x1, y0), (x0, y1)], "subject")
+            + existing(drawn([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]) + line(x0, y1, x1, y0))
+            + hot(7.5, 6.5) + pointer(7.5, 6.5))
 
 
 def add_caption():

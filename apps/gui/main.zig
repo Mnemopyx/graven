@@ -7119,8 +7119,8 @@ fn menu() ?dvui.App.Result {
                 m.close();
             }
         }
-        if (menuAction("menu.view.snap-grid", snap_grid, "view", kact("view.snap-grid"), 0, false, 9)) m.close();
-        if (menuAction("menu.view.snap-objects", snap_objects, "view", kact("view.snap-objects"), 0, false, 10)) m.close();
+        if (menuAction("menu.view.snap-grid", snap_grid, "view", kact("view.snap-grid"), 0, false, 11)) m.close();
+        if (menuAction("menu.view.snap-objects", snap_objects, "view", kact("view.snap-objects"), 0, false, 12)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 94 });
         inline for (canvas_theme.all, 0..) |t, ti| {
             if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @intFromEnum(t), false, 40 + ti)) m.close();
