@@ -3173,12 +3173,7 @@ fn deinit(_: *dvui.Window) void {
     clearChecks();
     clearPlanChecks();
     op_hidden.clearAndFree(state.gpa);
-    meshJobWait();
-    if (mesh_arena) |*ar| ar.deinit();
-    mesh_arena = null;
-    mesh = .{};
-    mesh_plan = .none;
-    mesh_rev = std.math.maxInt(u64);
+    clearMeshes();
     cams = @splat(.{});
     tags_given.deinit(state.gpa);
     tags_given = .empty;
@@ -3766,6 +3761,17 @@ fn frame() !dvui.App.Result {
             cams[vl.active].on = true;
             cams[vl.active].set = false;
         }
+    }
+    // GRAVEN_DEPTH=1: the canvas shown in depth (a few frames in, its
+    // panels laid out).
+    if (!env_depth_done) {
+        if (platform.env("GRAVEN_DEPTH") == null) env_depth_done = true;
+        if (!env_depth_done and env_sheet_frames >= 20 and activeKind() == .canvas and !state.model.isEmptyPart() and state.placed_rev == state.model.revision) {
+            env_depth_done = true;
+            cams[vl.active].on = true;
+            cams[vl.active].set = false;
+        }
+        if (!env_depth_done) dvui.refresh(null, @src(), null);
     }
     // GRAVEN_PLAN_CHECK=1: the last plan opened in a manufacturing view
     // (from above) and checked, once its panels are laid out.
@@ -5509,7 +5515,17 @@ fn runAction(inv: keymap.Invocation) bool {
             } else runChecks(checkTarget());
             return true;
         },
-        kact("view.canvas-theme") => setCanvasTheme(if (inv.arg < 0 or inv.arg >= canvas_theme.all.len) canvas_theme.current.next() else @enumFromInt(inv.arg)),
+        kact("view.depth") => {
+            // The active view in depth, or flat again: a canvas, or a
+            // plan's view (its 3D).
+            if (activeKind() != .canvas and activeKind() != .manufacture) return false;
+            const cam = &cams[vl.active];
+            cam.on = !cam.on;
+            cam.set = false;
+            dvui.refresh(null, @src(), null);
+            return true;
+        },
+        kact("view.canvas-theme") => setCanvasTheme(if (inv.arg < 0 or inv.arg >= canvas_theme.all.len) canvas_theme.current.next() else @fromBackingInt(@intCast(inv.arg))),
         kact("view.snap-objects") => {
             snap_objects = !snap_objects;
             tell(if (snap_objects) "Drags snap to other objects' edges and centers and to construction lines (hold Alt for free). " else "Drags no longer snap to other objects (hold Alt to snap). ");
@@ -7287,6 +7303,7 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.view.snap-grid", snap_grid, "view", kact("view.snap-grid"), 0, false, 11)) m.close();
             if (menuAction("menu.view.snap-objects", snap_objects, "view", kact("view.snap-objects"), 0, false, 12)) m.close();
         }
+        if (menuAction("menu.view.depth", cams[vl.active].on, "view", kact("view.depth"), 0, false, 13)) m.close();
         if (tmenuE(@src(), "menu.view.canvas-theme", false, .{ .submenu = true }, .{ .expand = .horizontal })) |tr| {
             var tm = menus.floatingMenu(@src(), .{ .from = tr }, .{});
             defer tm.deinit();
@@ -9732,6 +9749,12 @@ fn canvasView(v: u8) void {
     if (!enterViewPart(v)) return;
     defer switchPart(was);
     if (state.model.isEmptyPart()) return partStartChooser(v == vl.active);
+    // In depth (3): the canvas's panels as solids on its plane.
+    if (cams[v].on) {
+        if (v != canvas_owner) swapView(v);
+        defer if (v != canvas_owner) swapView(v);
+        return canvasDepth(v);
+    }
     if (v == canvas_owner) return canvas(v == vl.active, v);
     swapView(v);
     if (shown_space >= @max(1, state.model.spaces.items.len)) shown_space = 0;
@@ -14665,16 +14688,60 @@ const Cam3d = struct {
     target: [3]f64 = .{ 0, 0, 0 },
 };
 var cams: [docviews.max_views]Cam3d = @splat(.{});
+var env_depth_done = false;
 var env_view3d_done = false;
 var env_plan_check_done = false;
 
-var mesh_arena: ?std.heap.ArenaAllocator = null;
-var mesh: occt3d.Mesh = .{};
-var mesh_plan: ObjectId = .none;
-var mesh_rev: u64 = std.math.maxInt(u64);
-var mesh_gen: u64 = 0;
-var mesh_ms: f64 = 0;
-var mesh_failed: ?[]const u8 = null;
+/// What a 3D mesh shows: a manufacturing plan's parts as it makes them,
+/// or a canvas's panels in depth (their own design: `fab.depth`), the
+/// space's ID (`.none`: a worksheet's panels).
+const MeshSource = union(enum) {
+    plan: ObjectId,
+    space: ObjectId,
+
+    fn eql(x: MeshSource, y: MeshSource) bool {
+        return std.meta.eql(x, y);
+    }
+};
+
+/// A built mesh, kept for its source: a few at once, so a canvas in depth
+/// and a plan's 3D view side by side do not rebuild each other's.
+const MeshSlot = struct {
+    arena: ?std.heap.ArenaAllocator = null,
+    src: ?MeshSource = null,
+    mesh: occt3d.Mesh = .{},
+    rev: u64 = std.math.maxInt(u64),
+    gen: u64 = 0,
+    ms: f64 = 0,
+    failed: ?[]const u8 = null,
+    /// When it was last asked for (`mesh_tick`): the oldest goes first.
+    used: u64 = 0,
+
+    fn clear(sl: *MeshSlot) void {
+        if (sl.arena) |*ar| ar.deinit();
+        sl.* = .{};
+    }
+};
+var mesh_slots: [4]MeshSlot = @splat(.{});
+var mesh_tick: u64 = 0;
+
+/// The slot holding source `src`'s mesh, if one does.
+fn meshSlotOf(src: MeshSource) ?*MeshSlot {
+    for (&mesh_slots) |*sl| if (sl.src) |have| if (have.eql(src)) return sl;
+    return null;
+}
+
+/// Whether source `src`'s mesh is being built now.
+fn meshBuilding(src: MeshSource) bool {
+    const job = mesh_job orelse return false;
+    return job.src.eql(src);
+}
+
+/// Every kept mesh dropped (another document, or shutdown).
+fn clearMeshes() void {
+    meshJobWait();
+    for (&mesh_slots) |*sl| sl.clear();
+}
 
 /// Part `pi`'s fabrication steps as plan `plan` makes them (`fab.madeBy`).
 fn planSteps(a: std.mem.Allocator, plan: manufacture.Plan, pi: usize) ![]const layout.fab.Step {
@@ -14685,13 +14752,16 @@ fn planSteps(a: std.mem.Allocator, plan: manufacture.Plan, pi: usize) ![]const l
 /// meshing in a worker (they take seconds), the result taken up when done.
 const MeshJob = struct {
     arena: std.heap.ArenaAllocator,
-    plan: ObjectId,
+    src: MeshSource,
     rev: u64,
     gen: u64,
     /// The plan's tolerance: OCCT's mesh deflection.
     tolerance: f64,
     parts: []const struct { slabs: []const layout.fab.Slab, offset: [2]f64 },
     /// 3D references shown with the parts (tiles' keycaps).
+    /// The plane they stand on (a canvas in depth), corners in mm: drawn
+    /// under them, no OCCT needed.
+    plane: ?[2][2]f64 = null,
     instances: []const RefInstance = &.{},
     result: occt3d.Mesh = .{},
     failed: ?[]const u8 = null,
@@ -14709,6 +14779,9 @@ const MeshJob = struct {
             };
         }
         if (job.failed == null) placeInstances(a, job.instances, job.tolerance, &job.result) catch {
+            job.failed = "out of memory";
+        };
+        if (job.failed == null) if (job.plane) |pl| addPlane(a, pl, &job.result) catch {
             job.failed = "out of memory";
         };
         job.ms = clock.lap();
@@ -14881,14 +14954,17 @@ fn meshJobCollect() void {
     const job = mesh_job orelse return;
     if (!job.done.load(.acquire)) return;
     if (job.thread) |t| t.join();
-    if (mesh_arena) |*ar| ar.deinit();
-    mesh_arena = job.arena;
-    mesh = job.result;
-    mesh_failed = job.failed;
-    mesh_ms = job.ms;
-    mesh_plan = job.plan;
-    mesh_rev = job.rev;
-    mesh_gen = job.gen;
+    // Into its source's slot, else the one asked for longest ago.
+    const sl = meshSlotOf(job.src) orelse blk: {
+        var old = &mesh_slots[0];
+        for (&mesh_slots) |*x| if (x.src == null or (old.src != null and x.used < old.used)) {
+            old = x;
+        };
+        break :blk old;
+    };
+    const used = if (sl.src != null and sl.src.?.eql(job.src)) sl.used else mesh_tick;
+    sl.clear();
+    sl.* = .{ .arena = job.arena, .src = job.src, .mesh = job.result, .rev = job.rev, .gen = job.gen, .ms = job.ms, .failed = job.failed, .used = used };
     state.gpa.destroy(job);
     mesh_job = null;
 }
@@ -14902,59 +14978,109 @@ fn meshJobWait() void {
     mesh_job = null;
 }
 
-/// Plan `plan`'s parts meshed through OCCT, when built: built again, in
-/// the background, when the document changes. Null while building (see
-/// `mesh_job`) or when it failed (`mesh_failed`).
-fn planMesh(plan: manufacture.Plan) ?occt3d.Mesh {
+/// Source `src`'s mesh as last built for this document (failed or not),
+/// built again, in the background, when the document has changed since:
+/// the last one stands meanwhile, so the view does not blink as the
+/// document is edited. Null before the first is built (see
+/// `meshBuilding`). `tolerance`: OCCT's mesh deflection, mm.
+fn sourceMesh(src: MeshSource, tolerance: f64) ?*const MeshSlot {
     const m = &state.model;
     meshJobCollect();
-    const current = mesh_plan == plan.id and mesh_rev == m.revision and mesh_gen == doc_generation;
-    if (current) return if (mesh_failed == null) mesh else null;
-    // One build at a time: a newer one starts when it is done.
-    if (mesh_job != null) {
-        dvui.refresh(null, @src(), null);
-        return null;
+    mesh_tick += 1;
+    const slot = meshSlotOf(src);
+    if (slot) |sl| {
+        sl.used = mesh_tick;
+        if (sl.gen == doc_generation and sl.rev == m.revision) return sl;
     }
-    if (state.placed_rev != m.revision) return null;
-    const job = state.gpa.create(MeshJob) catch return null;
-    job.* = .{ .arena = .init(std.heap.c_allocator), .plan = plan.id, .rev = m.revision, .gen = doc_generation, .tolerance = plan.tolerance, .parts = &.{} };
+    // One build at a time: a newer one starts when it is done.
+    if (mesh_job == null and state.placed_rev == m.revision) startMeshJob(src, tolerance);
+    if (mesh_job != null) dvui.refresh(null, @src(), null);
+    meshJobCollect();
+    const got = meshSlotOf(src) orelse return null;
+    return if (got.gen == doc_generation) got else null;
+}
+
+/// Panel `pi`'s steps simplified for viewing and added to `parts`, with
+/// the 3D references its tiles carry to `instances`.
+fn meshPart(a: std.mem.Allocator, pi: usize, exact: []const layout.fab.Slab, tolerance: f64, parts: anytype, instances: *std.ArrayList(RefInstance)) void {
+    // For viewing: each region simplified to the tolerance, shared edges
+    // alike (geom.simplify); OCCT then sweeps and meshes far fewer edges.
+    const slabs = a.alloc(layout.fab.Slab, exact.len) catch return;
+    for (exact, slabs) |sl, *d| {
+        const regs = a.alloc(layout.fab.Region, sl.regions.len) catch return;
+        for (sl.regions, regs) |r, *dr| dr.* = .{ .colour = r.colour, .outline = geom.simplify.outline(a, r.outline, tolerance) catch r.outline };
+        d.* = .{ .z0 = sl.z0, .z1 = sl.z1, .regions = regs };
+    }
+    const o = panelOrigin(pi);
+    parts.append(a, .{ .slabs = slabs, .offset = .{ o.x, o.y } }) catch return;
+    var top: f64 = 0;
+    for (exact) |sl| top = @max(top, sl.z1);
+    tileInstances(a, pi, top, instances) catch {};
+}
+
+/// Starts building source `src`'s mesh in the background.
+fn startMeshJob(src: MeshSource, tolerance: f64) void {
+    const m = &state.model;
+    const job = state.gpa.create(MeshJob) catch return;
+    job.* = .{ .arena = .init(std.heap.c_allocator), .src = src, .rev = m.revision, .gen = doc_generation, .tolerance = tolerance, .parts = &.{} };
     const a = job.arena.allocator();
-    var clock = Clock.start();
     var parts: std.ArrayList(@typeInfo(@TypeOf(job.parts)).pointer.child) = .empty;
     var instances: std.ArrayList(RefInstance) = .empty;
-    for (plan.parts) |pt| {
-        const pi = m.panelIndex(pt.panel) orelse continue;
-        if (placedOf(.{ .panel = pi }) == null) continue;
-        const steps = planSteps(a, plan, pi) catch continue;
-        const exact = layout.fab.slabs(a, steps) catch continue;
-        // For viewing: each region simplified to the plan's tolerance,
-        // shared edges alike (geom.simplify); OCCT then sweeps and meshes
-        // far fewer edges.
-        const slabs = a.alloc(layout.fab.Slab, exact.len) catch continue;
-        for (exact, slabs) |sl, *d| {
-            const regs = a.alloc(layout.fab.Region, sl.regions.len) catch continue;
-            for (sl.regions, regs) |r, *dr| dr.* = .{ .colour = r.colour, .outline = geom.simplify.outline(a, r.outline, plan.tolerance) catch r.outline };
-            d.* = .{ .z0 = sl.z0, .z1 = sl.z1, .regions = regs };
-        }
-        const o = panelOrigin(pi);
-        parts.append(a, .{ .slabs = slabs, .offset = .{ o.x, o.y } }) catch continue;
-        var top: f64 = 0;
-        for (exact) |sl| top = @max(top, sl.z1);
-        tileInstances(a, pi, top, &instances) catch {};
+    switch (src) {
+        .plan => |id| if (m.planIndex(id)) |pk| {
+            const plan = m.plans.items[pk];
+            for (plan.parts) |pt| {
+                const pi = m.panelIndex(pt.panel) orelse continue;
+                if (placedOf(.{ .panel = pi }) == null) continue;
+                const steps = planSteps(a, plan, pi) catch continue;
+                const exact = layout.fab.slabs(a, steps) catch continue;
+                meshPart(a, pi, exact, tolerance, &parts, &instances);
+            }
+        },
+        .space => |sid| {
+            // Every panel in the space (a shape not promoted is a
+            // container only: it has no depth), and the plane under them.
+            var b = geom.Box.empty;
+            for (m.panels.items, 0..) |pn, pi| {
+                if (pn.space != sid) continue;
+                b = b.join(panelBox(pi));
+                if (!pn.promoted) continue;
+                const placed = placedOf(.{ .panel = pi }) orelse continue;
+                const steps = layout.fab.depth(a, m, pi, placed, faceTable()) catch continue;
+                const exact = layout.fab.slabs(a, steps) catch continue;
+                meshPart(a, pi, exact, tolerance, &parts, &instances);
+            }
+            if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
+            const pad = 0.15 * @max(b.width(), b.height()) + 5;
+            job.plane = .{ .{ b.x0 - pad, b.y0 - pad }, .{ b.x1 + pad, b.y1 + pad } };
+        },
     }
     job.parts = parts.items;
     job.instances = instances.items;
-    _ = clock.lap();
     job.thread = std.Thread.spawn(.{}, MeshJob.run, .{job}) catch {
         job.run();
         mesh_job = job;
         meshJobCollect();
-        return if (mesh_failed == null) mesh else null;
+        return;
     };
     mesh_job = job;
-    dvui.refresh(null, @src(), null);
-    return null;
 }
+/// The canvas's plane, the corners `pl`, just under the parts' feet,
+/// appended to `into` (two triangles, no edges).
+fn addPlane(a: std.mem.Allocator, pl: [2][2]f64, into: *occt3d.Mesh) !void {
+    const z: f32 = -0.02;
+    const x0: f32 = @floatCast(pl[0][0]);
+    const y0: f32 = @floatCast(pl[0][1]);
+    const x1: f32 = @floatCast(pl[1][0]);
+    const y1: f32 = @floatCast(pl[1][1]);
+    const base: u32 = @intCast(into.pos.len);
+    const pos = try std.mem.concat(a, [3]f32, &.{ into.pos, &.{ .{ x0, y0, z }, .{ x1, y0, z }, .{ x1, y1, z }, .{ x0, y1, z } } });
+    const tris = try std.mem.concat(a, [3]u32, &.{ into.tris, &.{ .{ base, base + 1, base + 2 }, .{ base, base + 2, base + 3 } } });
+    const colour = try std.mem.concat(a, layout.model.FabColour, &.{ into.colour, &.{ canvas_plane, canvas_plane } });
+    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = into.edges, .skipped = into.skipped };
+}
+const canvas_plane: layout.model.FabColour = .{ .name = "Canvas", .color = .{ .r = 0xc9, .g = 0xcc, .b = 0xcf } };
+
 
 fn vsub(p: [3]f64, q: [3]f64) [3]f64 {
     return .{ p[0] - q[0], p[1] - q[1], p[2] - q[2] };
@@ -14991,7 +15117,7 @@ var gpu_mesh_box: [2][3]f64 = .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
 /// its corrected colour. Its bounds; null where the GPU does not draw 3D.
 fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
     if (!gpu.meshesOnGpu()) return null;
-    var h = std.hash.Wyhash.init(mesh_gen);
+    var h = std.hash.Wyhash.init(doc_generation);
     h.update(std.mem.asBytes(&display.get()));
     if (display.profileInUse()) |p| h.update(p.name);
     h.update(std.mem.asBytes(&ms.pos.ptr));
@@ -15201,45 +15327,7 @@ fn manufactureView(v: u8) void {
         if (e.evt != .mouse) continue;
         const me = e.evt.mouse;
         if (cam.on) {
-            // 3D: a drag orbits, with Shift pans; the wheel zooms.
-            switch (me.action) {
-                .press => if (dvui.eventMatchSimple(e, box.data())) {
-                    e.handle(@src(), box.data());
-                    if (!active) view_to_activate = v;
-                    dvui.captureMouse(box.data(), e.num);
-                    mfg_drag = me.p;
-                },
-                .release => if (dvui.captured(box.data().id)) {
-                    e.handle(@src(), box.data());
-                    dvui.captureMouse(null, e.num);
-                },
-                .motion => if (dvui.captured(box.data().id)) {
-                    e.handle(@src(), box.data());
-                    const dx: f64 = me.p.x - mfg_drag.x;
-                    const dy: f64 = me.p.y - mfg_drag.y;
-                    if (me.mod.shift()) {
-                        const ax = camAxes(cam.*);
-                        for (0..3) |k| cam.target[k] += (-dx * ax[0][k] + dy * ax[1][k]) / cam.ppm;
-                    } else {
-                        cam.yaw -= dx * 0.008;
-                        cam.pitch = std.math.clamp(cam.pitch - dy * 0.008, 0, 1.55);
-                    }
-                    mfg_drag = me.p;
-                    dvui.refresh(null, @src(), null);
-                },
-                .wheel_y => |dy| if (dvui.eventMatchSimple(e, box.data())) {
-                    e.handle(@src(), box.data());
-                    // About the pointer: what is under it stays there.
-                    const z = @exp(@log(1.003) * @as(f64, dy));
-                    const ox: f64 = me.p.x - (area.x + area.w / 2);
-                    const oy: f64 = me.p.y - (area.y + area.h / 2);
-                    const k = (1 - 1 / z) / cam.ppm;
-                    const ax = camAxes(cam.*);
-                    for (0..3) |q| cam.target[q] += ox * k * ax[0][q] - oy * k * ax[1][q];
-                    cam.ppm *= z;
-                },
-                else => {},
-            }
+            orbitEvent(e, box.data(), area, cam, v, active);
             continue;
         }
         switch (me.action) {
@@ -15284,7 +15372,9 @@ fn manufactureView(v: u8) void {
     if (cam.on) {
         // The parts first: a widget made before them would clip them to
         // itself.
-        const got = planMesh(plan);
+        const src: MeshSource = .{ .plan = plan.id };
+        const slot = sourceMesh(src, plan.tolerance);
+        const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
         if (got) |ms| {
             if (!cam.set) fitCam(cam, area, ms);
             drawMesh(v, area, cam.*, ms);
@@ -15292,10 +15382,10 @@ fn manufactureView(v: u8) void {
         var cap3 = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
         var cb3: [200]u8 = undefined;
         if (got) |ms| {
-            cap3.addText(std.fmt.bufPrint(&cb3, "{s}, 3D (OCCT, {d} mm): {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms.", .{ plan.name, plan.tolerance, ms.tris.len, mesh_ms, if (ms.skipped > 0) "; faces too thin for it left out" else "" }) catch "", .{ .color_text = .{ .color = colors.guide } });
-        } else if (mesh_job != null) {
+            cap3.addText(std.fmt.bufPrint(&cb3, "{s}, 3D (OCCT, {d} mm): {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms.", .{ plan.name, plan.tolerance, ms.tris.len, slot.?.ms, if (ms.skipped > 0) "; faces too thin for it left out" else "" }) catch "", .{ .color_text = .{ .color = colors.guide } });
+        } else if (meshBuilding(src) or mesh_job != null) {
             cap3.addText(std.fmt.bufPrint(&cb3, "{s}: building it through OCCT…", .{plan.name}) catch "", .{ .color_text = .{ .color = colors.guide } });
-        } else cap3.addText(std.fmt.bufPrint(&cb3, "{s}: no 3D view: {s}.", .{ plan.name, mesh_failed orelse "the panels are still being laid out" }) catch "", .{ .color_text = .{ .color = colors.overflow } });
+        } else cap3.addText(std.fmt.bufPrint(&cb3, "{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }) catch "", .{ .color_text = .{ .color = colors.overflow } });
         cap3.deinit();
         return;
     }
@@ -15338,6 +15428,127 @@ fn manufactureView(v: u8) void {
     cap.deinit();
 }
 var mfg_drag: dvui.Point.Physical = .{};
+/// The OCCT mesh's deflection for a canvas in depth, mm.
+const depth_tolerance = 0.05;
+
+/// Canvas view `v` in depth (the owner, 2026-12-03: "a canvas starts as
+/// a plane, but obtains depth as panels are extruded, cuts are made,
+/// textures are applied"): its space's panels as solids, each from its
+/// own design (`fab.depth`: its stack of layers, else its stock, holes
+/// and print), standing on the canvas's plane. No manufacturing plan
+/// enters it. It opens looking where the flat canvas looked, tilted; a
+/// drag turns it, Shift-drag moves, the wheel zooms; 3 goes back.
+fn canvasDepth(v: u8) void {
+    const active = v == vl.active;
+    var box = dvui.box(@src(), .{}, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.desk }, .id_extra = v });
+    defer box.deinit();
+    const area = box.data().contentRectScale().r;
+    const cam = &cams[v];
+    var refit = false;
+    for (dvui.events()) |*e| {
+        if (e.handled) continue;
+        // Keys while nothing else has the keyboard; the pointer's events
+        // over it, or a drag it holds.
+        if (e.evt == .mouse and !dvui.eventMatchSimple(e, box.data()) and !dvui.captured(box.data().id)) continue;
+        switch (e.evt) {
+            .mouse => |me| {
+                // A press gives it the keyboard.
+                if (me.action == .press and active) dvui.focusWidget(box.data().id, null, e.num);
+                orbitEvent(e, box.data(), area, cam, v, active);
+            },
+            // The view's keys while it has the keyboard: 3 flat again, 0
+            // the whole canvas in view.
+            .key => if (active) if (keymap.match1(e, kmode("view"))) |inv| {
+                if (dvui.focusedWidgetId()) |f| if (f != box.data().id) continue;
+                if (inv.action == kact("view.depth")) {
+                    e.handle(@src(), box.data());
+                    _ = runAction(inv);
+                } else if (inv.action == kact("view.zoom-fit") or inv.action == kact("view.zoom-all")) {
+                    e.handle(@src(), box.data());
+                    refit = true;
+                }
+            },
+            else => {},
+        }
+    }
+    const prev_clip = dvui.clip(area);
+    defer dvui.clipSet(prev_clip);
+    const sid: ObjectId = if (openCanvas() and shown_space < state.model.spaces.items.len) spaceId(shown_space) else .none;
+    const src: MeshSource = .{ .space = sid };
+    const slot = sourceMesh(src, depth_tolerance);
+    const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
+    if (got) |ms| {
+        if (refit) fitCam(cam, area, ms);
+        if (!cam.set) {
+            // From where the flat canvas looked, at its zoom, turned and
+            // tilted a little: depth shows at once.
+            fitCam(cam, area, ms);
+            if (state.view.ppm > 0 and platform.env("GRAVEN_CAM3D") == null) {
+                cam.target = .{ state.view.cx, state.view.cy, 0 };
+                cam.ppm = state.view.ppm;
+                cam.yaw = -0.35;
+                cam.pitch = 0.9;
+            }
+        }
+        drawMesh(v, area, cam.*, ms);
+    }
+    var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = colors.desk.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
+    defer cap.deinit();
+    var cb: [200]u8 = undefined;
+    if (got) |ms| {
+        cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: flat.", .{ ms.tris.len, slot.?.ms, if (meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = colors.guide } });
+    } else if (mesh_job != null) {
+        cap.addText("Giving the canvas depth…", .{ .color_text = .{ .color = colors.guide } });
+    } else cap.addText(std.fmt.bufPrint(&cb, "No depth: {s}.", .{(if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out"}) catch "", .{ .color_text = .{ .color = colors.overflow } });
+}
+
+/// A mouse event `e` in a 3D view (`v`, its box `wd` over `area`), seen
+/// by camera `cam`: a drag orbits, with Shift pans; the wheel zooms about
+/// the pointer. A press in an inactive view makes it the active one.
+fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, cam: *Cam3d, v: u8, active: bool) void {
+    const me = e.evt.mouse;
+    switch (me.action) {
+        .press => if (dvui.eventMatchSimple(e, wd)) {
+            e.handle(@src(), wd);
+            if (!active) view_to_activate = v;
+            dvui.captureMouse(wd, e.num);
+            mfg_drag = me.p;
+        },
+        .release => if (dvui.captured(wd.id)) {
+            e.handle(@src(), wd);
+            dvui.captureMouse(null, e.num);
+        },
+        .motion => if (dvui.captured(wd.id)) {
+            e.handle(@src(), wd);
+            const dx: f64 = me.p.x - mfg_drag.x;
+            const dy: f64 = me.p.y - mfg_drag.y;
+            // Turning by the drag's length on screen, whatever the scale.
+            const turn = 0.008 / @as(f64, dvui.windowNaturalScale());
+            if (me.mod.shift()) {
+                const ax = camAxes(cam.*);
+                for (0..3) |k| cam.target[k] += (-dx * ax[0][k] + dy * ax[1][k]) / cam.ppm;
+            } else {
+                cam.yaw -= dx * turn;
+                cam.pitch = std.math.clamp(cam.pitch - dy * turn, 0, 1.55);
+            }
+            mfg_drag = me.p;
+            dvui.refresh(null, @src(), null);
+        },
+        .wheel_y => |dy| if (dvui.eventMatchSimple(e, wd)) {
+            e.handle(@src(), wd);
+            // About the pointer: what is under it stays there.
+            const z = @exp(@log(1.003) * @as(f64, dy));
+            const ox: f64 = me.p.x - (area.x + area.w / 2);
+            const oy: f64 = me.p.y - (area.y + area.h / 2);
+            const k = (1 - 1 / z) / cam.ppm;
+            const ax = camAxes(cam.*);
+            for (0..3) |q| cam.target[q] += ox * k * ax[0][q] - oy * k * ax[1][q];
+            cam.ppm *= z;
+        },
+        else => {},
+    }
+}
+
 
 // Fabrication checks (DRC) and the process's simulation --------------------------
 //

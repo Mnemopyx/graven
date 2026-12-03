@@ -189,6 +189,8 @@ pub const action_defs = [_]A{
     // Drags snap to other objects' edges and centres and to construction
     // lines (smart guides), or not.
     .{ .name = "view.snap-objects" },
+    // The active canvas in depth, or flat again (a plan's view: its 3D).
+    .{ .name = "view.depth" },
     // The canvas theme (canvas_theme.zig): arg its index, -1 the next one.
     .{ .name = "view.canvas-theme", .param = .int },
     // The fabrication checks (DRC) and the process's simulation, run on
@@ -496,6 +498,7 @@ pub const binds = [_]B{
     .{ .mode = "view", .chord = "char:%", .action = "view.snap-grid" },
     // U for ultraviolet: the next canvas theme (Light Table, Black Light Table).
     .{ .mode = "view", .chord = "u", .action = "view.canvas-theme", .arg = -1 },
+    .{ .mode = "view", .chord = "three", .action = "view.depth" },
     .{ .mode = "view", .chord = "c", .action = "fab.check" },
     // The views, a key each where nothing takes typed text: \ splits side
     // by side (Shift: stacked), Q closes, ` fills the window, ] and [ go

@@ -1293,3 +1293,16 @@ The owner, 2026-12-02: the interface's source strings are US English, and en-US,
   - Warping now converts by SDL's own window-to-pixel ratio (`warpPointerToPx`), which was off by the scale under X11's scaling factor (also the engagement lock's warp).
   - Checked under Xvfb (bezier and eurorack samples): tap, hold, release; 90 px of hand moved the pointer 2.5 mm (30 px of view); a click through the loupe picked a segment's end; on close the pointer went to it.
   - Open: a round lens; the loupe's size from the keys; settings (scale, size, gain) in Preferences.
+
+## The canvas in depth (2026-12-03)
+
+The owner, 2026-12-03: "a canvas starts as a plane, but obtains depth as panels are extruded, cuts are made, textures are applied": impasto on the canvas, without a manufacturing plan. The canvas is design, what is wanted; a plan puts real-world limits and checks (DRC) on it, and may turn an extruded panel into a process ("cut a plate out of a sheet of aluminium to the panel's outline and cutouts").
+
+Built (first slice):
+- **3** (view mode), or View › In depth (3D): the active canvas view shown in depth, or flat again (in a plan's view, its 3D). Per view: a split can show the canvas flat beside it in depth, the depth following edits (rebuilt in the background, the last build shown meanwhile).
+- Depth comes only from each panel's own design (`layout.fab.depth`): its stack of layers (`Fab.layers`, in their own colours) where it has one; else what every promoted panel has from the start: stock `Fab.thickness` deep (default 2 mm) to its outline, its cutouts and hole tiles cut through, its text, ink and fills printed 0.06 mm proud. No plan, material, media or process enters it. Shapes not promoted have no depth. The panels stand on a plane (the canvas) a margin larger than them.
+- It opens looking where the flat view looked, at its zoom, turned 20° and tilted 52°; a drag turns it (now by natural pixels, as in a plan's 3D view), Shift-drag moves, the wheel zooms, 0 fits the whole canvas.
+- Meshes are kept per source (a plan or a space; four at once), so a plan's 3D view and a canvas in depth side by side do not rebuild each other's. On the GPU only one mesh is held at a time: two 3D views side by side upload in turn.
+- `GRAVEN_DEPTH=1`: the canvas opens in depth (with `GRAVEN_SAMPLE=…`).
+
+Not yet: per-panel depth inputs in Properties beyond the existing thickness and layer stack (an extrusion height, engrave or emboss depth for text and ink, textures); canvas text and art outside any panel (tracks on the canvas, shapes not promoted) printed on the plane; picking and editing in depth; holder shapes' cuts in their holder; speed (HP-15C: 47k triangles, about 2–3 s through OCCT in the cloud, debug build); textures (image fills) as surface images.

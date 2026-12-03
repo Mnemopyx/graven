@@ -361,6 +361,7 @@ pub const all = [_]Element{
     .{ .id = "menu.views.maximize", .kind = .item, .label = "Fill the window with this view" },
     .{ .id = "menu.view.snap-grid", .kind = .item, .label = "Snap to grid" },
     .{ .id = "menu.view.snap-objects", .kind = .item, .label = "Snap to objects" },
+    .{ .id = "menu.view.depth", .kind = .item, .label = "In depth (3D)" },
     .{ .id = "menu.view.scrolling-auto", .kind = .item, .label = "Trackpad pans, wheel zooms" },
     .{ .id = "menu.view.scrolling-zoom", .kind = .item, .label = "Zooms" },
     .{ .id = "menu.view.scrolling-pan", .kind = .item, .label = "Pans" },

@@ -64,7 +64,43 @@ pub fn madeBy(a: Allocator, m: *const model.Model, mp: manufacture.Plan, ops: ?[
 /// As `plan`, colours from plan `colours` where it gives them (null: the
 /// layers' own).
 fn planWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face, colours: ?manufacture.Plan) !Plan {
-    const fab = m.panels.items[panel].fab;
+    return planOf(a, m, panel, placed, faces, m.panels.items[panel].fab, colours);
+}
+
+/// The stock a panel's depth shows in before anything says what it is
+/// made of, and the ink printed on it.
+pub const stock_colour: model.FabColour = .{ .name = "Stock", .color = .{ .r = 0xe6, .g = 0xe1, .b = 0xd6 } };
+pub const print_colour: model.FabColour = .{ .name = "Print", .color = .{ .r = 0x26, .g = 0x26, .b = 0x2a } };
+/// How far printed ink stands off the stock in a depth view, mm: enough
+/// to be seen edge on, too little to read as relief.
+pub const print_skin = 0.06;
+
+/// A panel's depth as the canvas shows it (the owner, 2026-12-03: the
+/// canvas starts as a plane and gains depth as panels are given it, cut
+/// and finished). The canvas is design, what is wanted (the owner,
+/// 2026-12-03): no manufacturing plan, media or process enters it (a plan
+/// puts real-world limits and checks on it). Its own stack of layers, in
+/// their own colours, where it has one; else what any panel has from the
+/// start: stock its thickness (`Fab.thickness`) deep, its holes cut
+/// through, and its text, ink and fills printed on its top.
+pub fn depth(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face) ![]const Step {
+    const own = m.panels.items[panel].fab;
+    if (own.layers.len > 0) return (try planOf(a, m, panel, placed, faces, own, null)).steps;
+    const base = stock_colour;
+    const layers = [_]model.FabLayer{
+        .{ .name = "Stock", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = own.thickness, .op = .{ .add = base } },
+        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
+        .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = print_skin, .op = .{ .add = print_colour } },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = print_skin, .op = .{ .add = print_colour } },
+        .{ .name = "Fills", .source = .{ .fills = "" }, .dir = .up, .depth = print_skin, .op = .{ .add = print_colour } },
+    };
+    var fab = own;
+    fab.layers = &layers;
+    return (try planOf(a, m, panel, placed, faces, fab, null)).steps;
+}
+
+/// As `planWith`, for stack `fab` (the panel's own, or one made for it).
+fn planOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face, fab: model.Fab, colours: ?manufacture.Plan) !Plan {
     // The extent of everything but the through layers, for those to cut
     // clean through.
     var lo: f64 = 0;
