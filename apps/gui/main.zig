@@ -37813,6 +37813,28 @@ fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) vo
         sk_hits[sk_nhits] = .{ .pick = .{ .constraint = @intCast(ci) }, .at = text_at };
         sk_nhits += 1;
     }
+    // Constraint marks (H, V, ||, a coincidence's ring, an angle's value
+    // beside its corner, an equal set's "=" on each member), as drawn:
+    // one under the pointer before the curves; one only near it after
+    // them (a mark sits beside its curve, which a click there means).
+    var near_marks: [8]SkHit = undefined;
+    var nnear: usize = 0;
+    for (0..s.constraints.items.len) |ci| {
+        const spot = skMarkSpot(s, @intCast(ci), hidden) orelse continue;
+        skMarkHit(spot, .{ .constraint = @intCast(ci) }, q, radius, &near_marks, &nnear);
+    }
+    if (hidden.showsTag(.constraints)) {
+        var eq_sets: EqualSets = .{};
+        eq_sets.build(dvui.currentWindow().arena(), s);
+        for (eq_sets.members.items) |m| {
+            const ci = skEqualMemberConstraint(s, m) orelse continue;
+            const at = skMemberAt(s, m) orelse continue;
+            const mark: []const u8 = if (m.kind == .angle) "≅" else "=";
+            const hw = strokefont.width(mark) * dim_cap * px / 2 / state.view.ppm;
+            const hh = dim_cap * px / 2 / state.view.ppm;
+            skMarkHit(.{ .at = at, .hw = hw, .hh = hh }, .{ .constraint = ci }, q, radius, &near_marks, &nnear);
+        }
+    }
     // A divided path's marks (after points and dimensions, before
     // curves): a click on one chooses the path's marks; Tab locks on.
     if (hidden.showsTag(.constraints)) {
@@ -37832,6 +37854,96 @@ fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) vo
         sk_hits[sk_nhits] = c;
         sk_nhits += 1;
     }
+    for (near_marks[0..nnear]) |c| {
+        if (sk_nhits >= sk_hits.len) break;
+        sk_hits[sk_nhits] = c;
+        sk_nhits += 1;
+    }
+}
+
+/// A constraint's mark where it is drawn: its middle in the sketch's
+/// frame and its half width and height (mm). Null for one drawn as a
+/// dimension line (picked by its line and value), an equal one (its
+/// set's marks stand for it), or one not shown.
+const SkMarkSpot = struct { at: geom.Point, hw: f64, hh: f64 };
+
+fn skMarkSpot(s: *const skl.Sketch, ci: skl.ConstraintId, hidden: Tags) ?SkMarkSpot {
+    const c = s.constraints.items[ci];
+    if (!hidden.showsTag(skConstraintTag(c))) return null;
+    if (skConstraintTucked(s, ci)) return null;
+    switch (c.kind) {
+        .equal, .equal_angle => return null,
+        .distance, .distance_x, .distance_y => if (skDimMeasure(s, c) != null) return null,
+        .radius, .diameter => if (skRound(s, c) != null) return null,
+        else => {},
+    }
+    const anchor = skAnchor(s, c) orelse return null;
+    const px = dvui.windowNaturalScale();
+    const ppm = @max(state.view.ppm, 1e-6);
+    if (c.kind == .coincident) return .{ .at = anchor, .hw = 5 * px / ppm, .hh = 5 * px / ppm };
+    var tb: [64]u8 = undefined;
+    const text = skMarkText(&tb, c);
+    // Drawn from 6 px right of its anchor, hanging from it.
+    const hw = strokefont.width(text) * dim_cap * px / 2 / ppm;
+    const hh = dim_cap * px / 2 / ppm;
+    return .{ .at = .{ .x = anchor.x + 6 * px / ppm + hw, .y = anchor.y - hh }, .hw = hw, .hh = hh };
+}
+
+/// A mark's hit: before the curves when the pointer is on it (within
+/// 3 px), kept in `near` (after them) when it is only within `radius`.
+fn skMarkHit(spot: SkMarkSpot, what: SkPick, q: geom.Point, radius: f64, near: []SkHit, nnear: *usize) void {
+    const dx = @max(@abs(q.x - spot.at.x) - spot.hw, 0);
+    const dy = @max(@abs(q.y - spot.at.y) - spot.hh, 0);
+    const d = @sqrt(dx * dx + dy * dy);
+    if (d > radius) return;
+    if (d * state.view.ppm <= 3 * dvui.windowNaturalScale()) {
+        if (sk_nhits >= sk_hits.len) return;
+        sk_hits[sk_nhits] = .{ .pick = what, .at = spot.at };
+        sk_nhits += 1;
+    } else if (nnear.* < near.len) {
+        near[nnear.*] = .{ .pick = what, .at = spot.at };
+        nnear.* += 1;
+    }
+}
+
+/// The equal constraint a set's member mark stands for: the latest
+/// naming it as its second (where its "=" is drawn when chosen), else
+/// as its first.
+fn skEqualMemberConstraint(s: *const skl.Sketch, m: EqualSets.Member) ?skl.ConstraintId {
+    var first: ?skl.ConstraintId = null;
+    var i = s.constraints.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (skConstraintTucked(s, @intCast(i))) continue;
+        const pr = EqualSets.pair(s.constraints.items[i], s) orelse continue;
+        if (std.meta.eql(pr[1], m)) return @intCast(i);
+        if (first == null and std.meta.eql(pr[0], m)) first = @intCast(i);
+    }
+    return first;
+}
+
+/// A constraint's mark as text (a coincidence's is a ring, drawn apart):
+/// what `drawSketchMode` writes beside its anchor, and what is picked.
+fn skMarkText(buf: *[64]u8, c: skl.Constraint) []const u8 {
+    return switch (c.kind) {
+        .coincident => "",
+        .horizontal => "H",
+        .vertical => "V",
+        // Marks drawn in the stroke font's private glyphs: a point on
+        // an arc, a line touching an arc (the owner's, 2026-11-24).
+        .point_on => "\u{E001}",
+        .fixed => "lock",
+        .parallel => "||",
+        .perpendicular => "perp",
+        .tangent => "\u{E000}",
+        .equal_angle => "≅",
+        .equal => "=",
+        .symmetric => "sym",
+        .normal => "\u{E000}",
+        .direction => "dir",
+        .equal_distance => "=",
+        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => skDimLabel(buf, c),
+    };
 }
 
 /// How far point `q` is from the segment `a`–`b`.
@@ -40981,37 +41093,29 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         }
         // Implied (not solved: it follows from the rest), fainter.
         if (!c.driving and !c.isDimension()) colour = colour.opacity(0.55);
+        // Under the pointer (what a click picks): lit; chosen: the
+        // selection's colour.
+        const hover = if (sk_lock == null) if (skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
+        if (hover) colour = colors.select.opacity(0.7);
         if (skSelected(.{ .constraint = @intCast(ci) })) colour = colors.select;
         var tb: [64]u8 = undefined;
         const text: []const u8 = switch (c.kind) {
             .coincident => {
-                skRing(q, 5 * px, colour, 1.5 * px);
+                skRing(q, 5 * px, colour, if (hover) 2.5 * px else 1.5 * px);
                 continue;
             },
-            .horizontal => "H",
-            .vertical => "V",
-            // Marks drawn in the stroke font's private glyphs: a point on
-            // an arc, a line touching an arc (the owner's, 2026-11-24).
-            .point_on => "\u{E001}",
-            .fixed => "lock",
-            .parallel => "||",
-            .perpendicular => "perp",
-            .tangent => "\u{E000}",
             // Equal sizes and angles: their sets are named and noted once
-            // (`skDrawEqualSets`); a selected one shows its set's name.
+            // (`skDrawEqualSets`); a chosen or pointed one shows its mark.
             .equal, .equal_angle => blk: {
-                if (!skSelected(.{ .constraint = @intCast(ci) })) continue;
-                break :blk if (c.kind == .equal_angle) "≅" else "=";
+                if (!skSelected(.{ .constraint = @intCast(ci) }) and !hover) continue;
+                break :blk skMarkText(&tb, c);
             },
-            .symmetric => "sym",
-            .normal => "\u{E000}",
-            .direction => "dir",
-            .equal_distance => "=",
             .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => blk: {
                 // A reference dimension in parentheses, fainter.
-                if (!c.driving) colour = colour.opacity(0.55);
-                break :blk skDimLabel(&tb, c);
+                if (!c.driving and !hover) colour = colour.opacity(0.55);
+                break :blk skMarkText(&tb, c);
             },
+            else => skMarkText(&tb, c),
         };
         // A distance draws its line, its value along it; a radius a leader
         // from the centre through the curve, its value turned along it;
@@ -41046,7 +41150,8 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
             // ringed as well, a point gets a dot.
             const ring = drawnPointerWanted();
             if (t.pick == .curve and t.pick.curve < s.geometry.items.len) skDrawGeometry(area, it, s.geometry.items[t.pick.curve], colors.select.opacity(0.55), 4 * px, false);
-            if (!ring) skRing(q, 4 * px, colors.select, 1.5 * px) else if (t.pick != .curve) skDot(q, 3.5 * px, colors.select);
+            // A constraint is lit where it is drawn.
+            if (!ring) skRing(q, 4 * px, colors.select, 1.5 * px) else if (t.pick != .curve and t.pick != .constraint) skDot(q, 3.5 * px, colors.select);
         }
     }
     // What is being drawn or dragged is drawn where a click (or letting
