@@ -11765,9 +11765,9 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         const past_soft = for (placed.issues) |i| {
             if (i.kind == .past_soft_area and i.region == t.region and i.row == t.track) break true;
         } else false;
-        const colour = if (outside) colors.overflow else if (past_soft) colors.overflow.opacity(0.5) else colors.guide.opacity(0.35);
+        const colour = if (outside) colors.overflow else if (past_soft) colors.overflow.opacity(0.5) else colors.construction.opacity(0.45);
         const seg_px = mappedBoxPx(area, sheetMap(pi, t), onSheet(pi, t.unmapped()));
-        dvui.Path.stroke(.{ .points = &seg_px }, .{ .thickness = if (outside) 1.5 * px else px, .color = .{ .color = colour } });
+        construction_style.line(&seg_px, colour, if (outside) 1.5 * px else px);
     }
     // Every track's full extent, which its rows or columns expand into,
     // as a thin outline (a segment's length centred on its path, as far
@@ -11785,7 +11785,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
             contentBand(area, pi, ri, on);
             continue;
         }
-        guideOutline(area, trackOutline(pi, ri), colors.guide.opacity(if (on) 0.6 else 0.3), px);
+        guideOutline(area, trackOutline(pi, ri), colors.construction.opacity(if (on) 0.8 else 0.45), px);
     }
     // Flow marks are a view layer of their own; a document without spaces
     // (no layer stack) draws them with its panels.
@@ -11806,7 +11806,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
                     for (pieces) |piece| for (piece.lines) |line| strokeLoop(area, line, o, 1.5 * px, if (in_context) colors.select else colors.panel_edge);
                 }
             } else {
-                guideBox(area, onSheet(pi, t.pitch_box), if (in_context) colors.select else colors.guide.opacity(0.35), px);
+                guideBox(area, onSheet(pi, t.pitch_box), if (in_context) colors.select else colors.construction.opacity(0.45), px);
             }
             if (sel) marchingBox(area, onSheet(pi, t.pitch_box), colors.select, 1.5 * px);
             continue;
@@ -11814,9 +11814,8 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         // A blank (a spacer tile): a faint outline while editing, nothing in
         // output.
         if (t.spacer) {
-            const box = state.view.rect(area, onSheet(pi, t.pitch_box));
             const sel = in_context and state.context == .tile;
-            box.stroke(.square, .{ .thickness = (if (sel) @as(f32, 2) else 1) * px, .color = .{ .color = if (sel) colors.select else colors.guide.opacity(0.3) } });
+            guideBox(area, onSheet(pi, t.pitch_box), if (sel) colors.select else colors.construction.opacity(0.4), (if (sel) @as(f32, 2) else 1) * px);
             continue;
         }
         const flagged = tileFlag(placed, t.id);
@@ -16081,7 +16080,7 @@ fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: layout.
         if (sel) {
             marchingBox(area, hb, colors.select, 2 * px);
         } else {
-            guideBox(area, hb, colors.guide.opacity(0.8), px);
+            guideBox(area, hb, colors.construction.opacity(0.8), px);
         }
         if (depth > 0) continue;
         // Its name above its corner, with the scale.
@@ -31990,20 +31989,24 @@ fn drawTileTracks(area: dvui.Rect.Physical, pi: Parent, t: layout.place.PlacedTi
         const b = tt.place.inset.inset(t.face);
         if (!(b.width() > 0 and b.height() > 0)) continue;
         const strong = edited != null and edited.? == tt.id;
-        guideBox(area, onSheet(pi, b), if (strong) colors.select.opacity(0.8) else colors.guide.opacity(0.6), px);
+        guideBox(area, onSheet(pi, b), if (strong) colors.select.opacity(0.8) else colors.construction.opacity(0.7), px);
     }
 }
 
-/// A closed outline through `pts` (sheet mm): one solid line, thin
-/// (decided 2026-11-21: layout regions' outlines solid, not dashed).
+/// A closed outline through `pts` (sheet mm), thin, as construction
+/// geometry: a layout aid (a content layout's extent, a text slot, a
+/// view's frame) is never output, so it is drawn in the construction
+/// style (the owner, 2026-12-03; it was solid guide green from
+/// 2026-11-21).
 fn guideOutline(area: dvui.Rect.Physical, pts: []const geom.Point, colour: dvui.Color, px: f32) void {
     if (pts.len < 2) return;
     const lifo = dvui.currentWindow().lifo();
-    const q = lifo.alloc(dvui.Point.Physical, pts.len) catch return;
+    const q = lifo.alloc(dvui.Point.Physical, pts.len + 1) catch return;
     defer lifo.free(q);
-    for (pts, q) |p, *o| o.* = state.view.toPx(area, p);
-    glowUnder(q, true, px, colour);
-    dvui.Path.stroke(.{ .points = q }, .{ .thickness = px, .color = .{ .color = colour }, .closed = true });
+    for (pts, q[0..pts.len]) |p, *o| o.* = state.view.toPx(area, p);
+    q[pts.len] = q[0];
+    glowUnder(q[0..pts.len], true, px, colour);
+    construction_style.line(q, colour, px);
 }
 
 /// Whether text is being typed (the flow cursor is in a track, not in an
@@ -32030,7 +32033,7 @@ fn contentBand(area: dvui.Rect.Physical, pi: Parent, ri: usize, on: bool) void {
     }
     const r = state.model.regionsIn(pi)[ri];
     const w = std.math.clamp(0.5 * r.pitch, 1, 4);
-    const tint: dvui.Color = colors.guide.opacity(if (on) 0.16 else 0.09);
+    const tint: dvui.Color = colors.construction.opacity(if (on) 0.16 else 0.09);
     const sides = [_]geom.Box{
         .{ .x0 = b.x0 - w, .x1 = b.x1 + w, .y0 = b.y1, .y1 = b.y1 + w },
         .{ .x0 = b.x0 - w, .x1 = b.x1 + w, .y0 = b.y0 - w, .y1 = b.y0 },
@@ -37814,6 +37817,28 @@ fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) vo
         sk_hits[sk_nhits] = .{ .pick = .{ .constraint = @intCast(ci) }, .at = text_at };
         sk_nhits += 1;
     }
+    // Constraint marks (H, V, ||, a coincidence's ring, an angle's value
+    // beside its corner, an equal set's "=" on each member), as drawn:
+    // one under the pointer before the curves; one only near it after
+    // them (a mark sits beside its curve, which a click there means).
+    var near_marks: [8]SkHit = undefined;
+    var nnear: usize = 0;
+    for (0..s.constraints.items.len) |ci| {
+        const spot = skMarkSpot(s, @intCast(ci), hidden) orelse continue;
+        skMarkHit(spot, .{ .constraint = @intCast(ci) }, q, radius, &near_marks, &nnear);
+    }
+    if (hidden.showsTag(.constraints)) {
+        var eq_sets: EqualSets = .{};
+        eq_sets.build(dvui.currentWindow().arena(), s);
+        for (eq_sets.members.items) |m| {
+            const ci = skEqualMemberConstraint(s, m) orelse continue;
+            const at = skMemberAt(s, m) orelse continue;
+            const mark: []const u8 = if (m.kind == .angle) "≅" else "=";
+            const hw = strokefont.width(mark) * dim_cap * px / 2 / state.view.ppm;
+            const hh = dim_cap * px / 2 / state.view.ppm;
+            skMarkHit(.{ .at = at, .hw = hw, .hh = hh }, .{ .constraint = ci }, q, radius, &near_marks, &nnear);
+        }
+    }
     // A divided path's marks (after points and dimensions, before
     // curves): a click on one chooses the path's marks; Tab locks on.
     if (hidden.showsTag(.constraints)) {
@@ -37833,6 +37858,96 @@ fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) vo
         sk_hits[sk_nhits] = c;
         sk_nhits += 1;
     }
+    for (near_marks[0..nnear]) |c| {
+        if (sk_nhits >= sk_hits.len) break;
+        sk_hits[sk_nhits] = c;
+        sk_nhits += 1;
+    }
+}
+
+/// A constraint's mark where it is drawn: its middle in the sketch's
+/// frame and its half width and height (mm). Null for one drawn as a
+/// dimension line (picked by its line and value), an equal one (its
+/// set's marks stand for it), or one not shown.
+const SkMarkSpot = struct { at: geom.Point, hw: f64, hh: f64 };
+
+fn skMarkSpot(s: *const skl.Sketch, ci: skl.ConstraintId, hidden: Tags) ?SkMarkSpot {
+    const c = s.constraints.items[ci];
+    if (!hidden.showsTag(skConstraintTag(c))) return null;
+    if (skConstraintTucked(s, ci)) return null;
+    switch (c.kind) {
+        .equal, .equal_angle => return null,
+        .distance, .distance_x, .distance_y => if (skDimMeasure(s, c) != null) return null,
+        .radius, .diameter => if (skRound(s, c) != null) return null,
+        else => {},
+    }
+    const anchor = skAnchor(s, c) orelse return null;
+    const px = dvui.windowNaturalScale();
+    const ppm = @max(state.view.ppm, 1e-6);
+    if (c.kind == .coincident) return .{ .at = anchor, .hw = 5 * px / ppm, .hh = 5 * px / ppm };
+    var tb: [64]u8 = undefined;
+    const text = skMarkText(&tb, c);
+    // Drawn from 6 px right of its anchor, hanging from it.
+    const hw = strokefont.width(text) * dim_cap * px / 2 / ppm;
+    const hh = dim_cap * px / 2 / ppm;
+    return .{ .at = .{ .x = anchor.x + 6 * px / ppm + hw, .y = anchor.y - hh }, .hw = hw, .hh = hh };
+}
+
+/// A mark's hit: before the curves when the pointer is on it (within
+/// 3 px), kept in `near` (after them) when it is only within `radius`.
+fn skMarkHit(spot: SkMarkSpot, what: SkPick, q: geom.Point, radius: f64, near: []SkHit, nnear: *usize) void {
+    const dx = @max(@abs(q.x - spot.at.x) - spot.hw, 0);
+    const dy = @max(@abs(q.y - spot.at.y) - spot.hh, 0);
+    const d = @sqrt(dx * dx + dy * dy);
+    if (d > radius) return;
+    if (d * state.view.ppm <= 3 * dvui.windowNaturalScale()) {
+        if (sk_nhits >= sk_hits.len) return;
+        sk_hits[sk_nhits] = .{ .pick = what, .at = spot.at };
+        sk_nhits += 1;
+    } else if (nnear.* < near.len) {
+        near[nnear.*] = .{ .pick = what, .at = spot.at };
+        nnear.* += 1;
+    }
+}
+
+/// The equal constraint a set's member mark stands for: the latest
+/// naming it as its second (where its "=" is drawn when chosen), else
+/// as its first.
+fn skEqualMemberConstraint(s: *const skl.Sketch, m: EqualSets.Member) ?skl.ConstraintId {
+    var first: ?skl.ConstraintId = null;
+    var i = s.constraints.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (skConstraintTucked(s, @intCast(i))) continue;
+        const pr = EqualSets.pair(s.constraints.items[i], s) orelse continue;
+        if (std.meta.eql(pr[1], m)) return @intCast(i);
+        if (first == null and std.meta.eql(pr[0], m)) first = @intCast(i);
+    }
+    return first;
+}
+
+/// A constraint's mark as text (a coincidence's is a ring, drawn apart):
+/// what `drawSketchMode` writes beside its anchor, and what is picked.
+fn skMarkText(buf: *[64]u8, c: skl.Constraint) []const u8 {
+    return switch (c.kind) {
+        .coincident => "",
+        .horizontal => "H",
+        .vertical => "V",
+        // Marks drawn in the stroke font's private glyphs: a point on
+        // an arc, a line touching an arc (the owner's, 2026-11-24).
+        .point_on => "\u{E001}",
+        .fixed => "lock",
+        .parallel => "||",
+        .perpendicular => "perp",
+        .tangent => "\u{E000}",
+        .equal_angle => "≅",
+        .equal => "=",
+        .symmetric => "sym",
+        .normal => "\u{E000}",
+        .direction => "dir",
+        .equal_distance => "=",
+        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => skDimLabel(buf, c),
+    };
 }
 
 /// How far point `q` is from the segment `a`–`b`.
@@ -40971,11 +41086,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         if (!it.shows(.points)) continue;
         // A Bézier curve's handles: construction lines from its ends to
         // their control points (dragged to shape it), never output.
-        if (g.kind == .bezier) {
-            const q = s.bezierPoints(g.kind.bezier);
-            skDashed(&.{ skPx(area, it, q[0]), skPx(area, it, q[1]) }, colors.construction, px);
-            skDashed(&.{ skPx(area, it, q[3]), skPx(area, it, q[2]) }, colors.construction, px);
-        }
+        if (g.kind == .bezier) skBezierHandles(area, it, s, g.kind.bezier, px);
         var buf: [sk_points_max]skl.PointRef = undefined;
         const ext = skExternalObject(s, id);
         for (skPointsOf(s, g, &buf, id)) |r| {
@@ -41020,37 +41131,29 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         }
         // Implied (not solved: it follows from the rest), fainter.
         if (!c.driving and !c.isDimension()) colour = colour.opacity(0.55);
+        // Under the pointer (what a click picks): lit; chosen: the
+        // selection's colour.
+        const hover = if (sk_lock == null) if (skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
+        if (hover) colour = colors.select.opacity(0.7);
         if (skSelected(.{ .constraint = @intCast(ci) })) colour = colors.select;
         var tb: [64]u8 = undefined;
         const text: []const u8 = switch (c.kind) {
             .coincident => {
-                skRing(q, 5 * px, colour, 1.5 * px);
+                skRing(q, 5 * px, colour, if (hover) 2.5 * px else 1.5 * px);
                 continue;
             },
-            .horizontal => "H",
-            .vertical => "V",
-            // Marks drawn in the stroke font's private glyphs: a point on
-            // an arc, a line touching an arc (the owner's, 2026-11-24).
-            .point_on => "\u{E001}",
-            .fixed => "lock",
-            .parallel => "||",
-            .perpendicular => "perp",
-            .tangent => "\u{E000}",
             // Equal sizes and angles: their sets are named and noted once
-            // (`skDrawEqualSets`); a selected one shows its set's name.
+            // (`skDrawEqualSets`); a chosen or pointed one shows its mark.
             .equal, .equal_angle => blk: {
-                if (!skSelected(.{ .constraint = @intCast(ci) })) continue;
-                break :blk if (c.kind == .equal_angle) "≅" else "=";
+                if (!skSelected(.{ .constraint = @intCast(ci) }) and !hover) continue;
+                break :blk skMarkText(&tb, c);
             },
-            .symmetric => "sym",
-            .normal => "\u{E000}",
-            .direction => "dir",
-            .equal_distance => "=",
             .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => blk: {
                 // A reference dimension in parentheses, fainter.
-                if (!c.driving) colour = colour.opacity(0.55);
-                break :blk skDimLabel(&tb, c);
+                if (!c.driving and !hover) colour = colour.opacity(0.55);
+                break :blk skMarkText(&tb, c);
             },
+            else => skMarkText(&tb, c),
         };
         // A distance draws its line, its value along it; a radius a leader
         // from the centre through the curve, its value turned along it;
@@ -41085,7 +41188,8 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
             // ringed as well, a point gets a dot.
             const ring = drawnPointerWanted();
             if (t.pick == .curve and t.pick.curve < s.geometry.items.len) skDrawGeometry(area, it, s.geometry.items[t.pick.curve], colors.select.opacity(0.55), 4 * px, false);
-            if (!ring) skRing(q, 4 * px, colors.select, 1.5 * px) else if (t.pick != .curve) skDot(q, 3.5 * px, colors.select);
+            // A constraint is lit where it is drawn.
+            if (!ring) skRing(q, 4 * px, colors.select, 1.5 * px) else if (t.pick != .curve and t.pick != .constraint) skDot(q, 3.5 * px, colors.select);
         }
     }
     // What is being drawn or dragged is drawn where a click (or letting
@@ -41131,8 +41235,13 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
 /// where a click puts the next.
 fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) void {
     const ar = dvui.currentWindow().arena();
-    const last = sk_clicks[sk_nclicks - 1];
-    skDashed(&.{ skPx(area, it, last), skPx(area, it, p) }, colors.construction, px);
+    // A Bézier curve's handles are guides of their own (drawn with the
+    // curve below, each from the end it belongs to): no guide from the
+    // last click, which is the other end or the other handle.
+    if (!(sk_tool == .bezier and sk_nclicks >= 2)) {
+        const last = sk_clicks[sk_nclicks - 1];
+        skDashed(&.{ skPx(area, it, last), skPx(area, it, p) }, colors.construction, px);
+    }
     // Tessellating finds the area round each click: not done each frame.
     if (sk_tool == .tessellate) return;
     var sb = it.sketch.clone(ar) catch return;
@@ -41147,6 +41256,7 @@ fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) 
             skDrawGeometry(area, it, g, colors.construction, px, true);
             continue;
         }
+        if (g.kind == .bezier) skBezierHandles(area, it, &sb, g.kind.bezier, px);
         var segs: std.ArrayList(geom.Segment) = .empty;
         switch (g.kind) {
             .point => |q| skDot(skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, colors.select),
@@ -41154,6 +41264,14 @@ fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) 
         }
         for (segs.items) |sg| skPreview(area, it, &.{sg});
     }
+}
+
+/// A Bézier curve's handles: construction lines from its ends to their
+/// control points, never output.
+fn skBezierHandles(area: dvui.Rect.Physical, it: SkPlace, s: anytype, bz: anytype, px: f32) void {
+    const q = s.bezierPoints(bz);
+    skDashed(&.{ skPx(area, it, q[0]), skPx(area, it, q[1]) }, colors.construction, px);
+    skDashed(&.{ skPx(area, it, q[3]), skPx(area, it, q[2]) }, colors.construction, px);
 }
 
 /// The clicks a tool's preview is made from: those made, the pointer `p`
