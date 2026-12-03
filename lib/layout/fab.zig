@@ -106,7 +106,7 @@ fn planOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
     var lo: f64 = 0;
     var hi: f64 = fab.thickness;
     for (fab.layers) |l| if (l.depth != null) {
-        const z = extent(fab, l, 0, 0);
+        const z = extent(fab, l, 0, fab.thickness);
         lo = @min(lo, z[0]);
         hi = @max(hi, z[1]);
     };
@@ -226,8 +226,28 @@ const Owner = struct {
 
 /// The heights layer `l` spans; a through layer spans `lo` to `hi`.
 fn extent(fab: model.Fab, l: model.FabLayer, lo: f64, hi: f64) [2]f64 {
+    return extentIn(fab, l, lo, hi, 0);
+}
+
+/// Where face `f` lies: the height of the base's top or bottom, or of
+/// the end of the layer it names (a through layer's ends are the base's).
+pub fn faceZ(fab: model.Fab, f: model.FabFace) f64 {
+    return faceZIn(fab, f, 0);
+}
+
+fn faceZIn(fab: model.Fab, f: model.FabFace, nest: u32) f64 {
+    const base: f64 = if (f.top) fab.thickness else 0;
+    const li = f.layer orelse return base;
+    // A face of a layer that is not there, or a chain of faces too long
+    // (a layer on its own face): the base's.
+    if (li >= fab.layers.len or nest > 16) return base;
+    const z = extentIn(fab, fab.layers[li], 0, fab.thickness, nest + 1);
+    return if (f.top) z[1] else z[0];
+}
+
+fn extentIn(fab: model.Fab, l: model.FabLayer, lo: f64, hi: f64, nest: u32) [2]f64 {
     const d = l.depth orelse return .{ lo, hi };
-    const plane = l.offset + switch (l.surface) {
+    const plane = l.offset + if (l.on) |f| faceZIn(fab, f, nest) else switch (l.surface) {
         .base_bottom => @as(f64, 0),
         .base_top => fab.thickness,
     };
@@ -252,7 +272,7 @@ pub fn edgeOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const 
 /// itself and the cutouts (holes cut from it) are left as they are.
 fn within(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, src: model.FabSource, pieces: []const geom.Outline) ![]const geom.Outline {
     switch (src) {
-        .edge, .cutouts => return pieces,
+        .edge, .cutouts, .sketch => return pieces,
         .text, .ink, .fills, .parts => {},
     }
     if (pieces.len == 0) return pieces;
@@ -264,6 +284,10 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
     var out: std.ArrayList(geom.Outline) = .empty;
     switch (src) {
         .edge => try out.append(a, try edgeOf(a, m, panel, placed)),
+        .sketch => |id| if (m.sketchIndex(id)) |ski| {
+            const prof = try m.sketches.items[ski].usedConst().profiles(a);
+            if (prof.contours.len > 0) try out.append(a, .{ .contours = prof.contours });
+        },
         .cutouts => {
             for (placed.art) |pa| if (pa.cutout) for (pa.shapes) |sh| try out.append(a, sh.outline);
             for (placed.tiles) |t| if (t.grid == .hole) for (t.shapes) |sh| try out.append(a, sh.outline);

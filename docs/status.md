@@ -1306,3 +1306,15 @@ Built (first slice):
 - `GRAVEN_DEPTH=1`: the canvas opens in depth (with `GRAVEN_SAMPLE=…`).
 
 Not yet: per-panel depth inputs in Properties beyond the existing thickness and layer stack (an extrusion height, engrave or emboss depth for text and ink, textures); canvas text and art outside any panel (tracks on the canvas, shapes not promoted) printed on the plane; picking and editing in depth; holder shapes' cuts in their holder; speed (HP-15C: 47k triangles, about 2–3 s through OCCT in the cloud, debug build); textures (image fills) as surface images.
+
+### Part Design on the canvas (2026-12-03)
+
+The owner, 2026-12-03: "Basic workflow similar to FreeCAD part design workbench. Bottom outline. Extrude. Apply sketch at extruded face. Pocket to apply recesses/holes." This goes past the earlier "no 3D design" line: a small set of features, on the sketch editor and the panel's fab stack (no new solid model).
+
+- **Pad (E, canvas):** a promoted panel's outline extruded to its thickness: the panel gets a fab stack (Pad from its edge, its cutouts through, text, ink and fills printed on top), and the canvas goes in depth. With a sketch on a face chosen (or the newest unused one), E pads that sketch's closed profiles up 2 mm from its face.
+- **Sketch on a face (N, a padded panel chosen):** a new sketch in its own space, `support` = the panel and face (`SketchSupport`, `FabFace`: a layer's top or bottom, null = the base), its origin the panel's, the face's edges (outline, cutouts, holes) in it as construction. It opens framed on the face.
+- **Pocket (D; Shift+D through all):** the sketch's closed profiles (construction left out) cut 1 mm down from its face, or through everything. The draft is accepted first.
+- Model: `FabLayer.on` (the face a layer starts from), `FabSource.sketch` (a sketch's profiles, not clipped); `fab.faceZ` gives a face's height. Depths are edited in the panel's Properties (its fab layers), as any layer.
+- `GRAVEN_PART=1` (with `GRAVEN_SAMPLE=shapes`): the shown canvas's first promoted panel padded, a 1 mm recess, two through holes and a boss padded from the recess floor.
+
+Not yet: picking faces in depth (N always takes the top face; the scripted demo shows a floor face); sketch geometry snapped to the face's edges as constraints rather than loose construction; a features list (a body's history like FreeCAD's tree) beyond the fab layers; chamfers, fillets, revolves.

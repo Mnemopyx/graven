@@ -1729,6 +1729,9 @@ pub const SketchItem = struct {
     captions: std.ArrayList(SketchCaption) = .empty,
     /// Its dials' labels (`SketchDial`).
     dials: std.ArrayList(SketchDial) = .empty,
+    /// The face it is drawn on, where it is on one (`.panel` `.none`:
+    /// none): a pad or pocket made from it starts there.
+    support: SketchSupport = .{},
 
     /// What its uses read: the accepted sketch while a draft is pending,
     /// else the sketch itself.
@@ -2365,6 +2368,10 @@ pub const FabLayer = struct {
     /// The plane it starts from: a surface of the base, plus `offset` mm.
     surface: enum { base_bottom, base_top } = .base_top,
     offset: f64 = 0,
+    /// The face it starts from instead, where it is set (a pad or pocket
+    /// from a sketch on a face: Part Design's workflow, the owner,
+    /// 2026-12-03), plus `offset` mm.
+    on: ?FabFace = null,
     dir: enum { up, down } = .down,
     /// How far it reaches from its plane, mm; null: through the whole part.
     depth: ?f64 = null,
@@ -2390,6 +2397,28 @@ pub const FabSource = union(enum) {
     /// Its line art's fills (solid or hatched, not cutouts): the regions
     /// they fill, of the art of this name, or all of it when empty.
     fills: []const u8,
+    /// A sketch's closed profiles (its output geometry chained, filled
+    /// even-odd), the sketch's origin at the part's: a sketch on one of
+    /// its faces (`SketchItem.support`), padded or pocketed.
+    sketch: ObjectId,
+};
+
+/// A face of a part's solid as its design makes it: the top or bottom
+/// of its base (the pad of its outline, `Fab.thickness` deep), or of one
+/// of its layers (the plane where that layer ends). Every face is flat
+/// and level: a part is made of prisms.
+pub const FabFace = struct {
+    /// The layer whose end it is (its index in the stack); null: the base.
+    layer: ?u32 = null,
+    top: bool = true,
+};
+
+/// What a sketch is drawn on (Part Design's "sketch on a face", the
+/// owner, 2026-12-03): a face of a panel's solid. Its origin is the
+/// panel's (the panel's own frame), its plane the face's.
+pub const SketchSupport = struct {
+    panel: ObjectId = .none,
+    face: FabFace = .{},
 };
 
 pub const FabOp = union(enum) {
@@ -4813,6 +4842,14 @@ pub const Model = struct {
         const sk = try m.sketchAt(index);
         sk.name = try m.a().dupe(u8, name);
         sk.default_name = false;
+        m.revision += 1;
+    }
+
+    /// Puts sketch `index` on a face of a panel (or on none).
+    pub fn setSketchSupport(m: *Model, index: usize, support: SketchSupport) Error!void {
+        const sk = try m.sketchAt(index);
+        if (support.panel != .none and m.panelIndex(support.panel) == null) return error.NoSuchObject;
+        sk.support = support;
         m.revision += 1;
     }
 

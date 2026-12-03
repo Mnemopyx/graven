@@ -3773,6 +3773,15 @@ fn frame() !dvui.App.Result {
         }
         if (!env_depth_done) dvui.refresh(null, @src(), null);
     }
+    // GRAVEN_PART=1: Part Design's steps on the canvas's first panel.
+    if (!env_part_done) {
+        if (platform.env("GRAVEN_PART") == null) env_part_done = true;
+        if (!env_part_done and env_sheet_frames >= 20 and activeKind() == .canvas and !state.model.isEmptyPart() and state.placed_rev == state.model.revision) {
+            env_part_done = true;
+            partDemo();
+        }
+        if (!env_part_done) dvui.refresh(null, @src(), null);
+    }
     // GRAVEN_PLAN_CHECK=1: the last plan opened in a manufacturing view
     // (from above) and checked, once its panels are laid out.
     if (!env_plan_check_done and env_sheet_frames >= 5) {
@@ -3926,7 +3935,8 @@ fn frame() !dvui.App.Result {
     // was taken back).
     if (new_sketch_pending) {
         new_sketch_pending = false;
-        newSketchInOwnSpace();
+        if (new_sketch_on) |pi| newSketchOnFace(pi) else newSketchInOwnSpace();
+        new_sketch_on = null;
     }
     if (open_sketch_pending) |ski| {
         open_sketch_pending = null;
@@ -5513,6 +5523,16 @@ fn runAction(inv: keymap.Invocation) bool {
             if (activeKind() == .manufacture) {
                 runPlanChecks(@enumFromInt(vl.views[vl.active].target));
             } else runChecks(checkTarget());
+            return true;
+        },
+        kact("tool.pad") => {
+            if (canvas_prompt) return false;
+            partPad();
+            return true;
+        },
+        kact("tool.pocket") => {
+            if (canvas_prompt) return false;
+            partPocket(inv.arg == 1);
             return true;
         },
         kact("view.depth") => {
@@ -10672,6 +10692,9 @@ var sample_ellipses = false;
 var sample_bezier = false;
 /// New sketch asked for from the canvas: made at the next frame's start.
 var new_sketch_pending = false;
+/// The panel whose top face the new sketch is drawn on (N with a panel
+/// that has depth as the context), if it is on one.
+var new_sketch_on: ?usize = null;
 /// A sketch to edit, asked for from a view of it: its own space opened
 /// at the next frame's start.
 var open_sketch_pending: ?usize = null;
@@ -12617,9 +12640,10 @@ fn panelFab(pi: usize) !void {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 2 });
             defer row.deinit();
             propName("From");
-            const kinds = [_][]const u8{ "the outline", "holes and cutouts", "grid parts", "text", "line art's ink", "line art's fills" };
+            const kinds = [_][]const u8{ "the outline", "holes and cutouts", "grid parts", "text", "line art's ink", "line art's fills", "a sketch on a face" };
             var choice: usize = @intFromEnum(std.meta.activeTag(l.source));
-            if (tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @intFromEnum(std.meta.activeTag(l.source))) {
+            // A sketch is chosen by drawing it on the face (N), not here.
+            if (tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @intFromEnum(std.meta.activeTag(l.source)) and choice < 6) {
                 l.source = switch (choice) {
                     0 => .edge,
                     1 => .cutouts,
@@ -14689,6 +14713,7 @@ const Cam3d = struct {
 };
 var cams: [docviews.max_views]Cam3d = @splat(.{});
 var env_depth_done = false;
+var env_part_done = false;
 var env_view3d_done = false;
 var env_plan_check_done = false;
 
@@ -15459,13 +15484,21 @@ fn canvasDepth(v: u8) void {
             // The view's keys while it has the keyboard: 3 flat again, 0
             // the whole canvas in view.
             .key => if (active) if (keymap.match1(e, kmode("view"))) |inv| {
-                if (dvui.focusedWidgetId()) |f| if (f != box.data().id) continue;
+                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (canvas_id == null or f != canvas_id.?)) continue;
                 if (inv.action == kact("view.depth")) {
                     e.handle(@src(), box.data());
                     _ = runAction(inv);
                 } else if (inv.action == kact("view.zoom-fit") or inv.action == kact("view.zoom-all")) {
                     e.handle(@src(), box.data());
                     refit = true;
+                }
+            } else if (keymap.match1(e, kmode("canvas"))) |inv| {
+                // Part Design's keys work in depth too: E pads, N sketches
+                // on the chosen panel's top face, D pockets.
+                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (canvas_id == null or f != canvas_id.?)) continue;
+                if (inv.action == kact("tool.pad") or inv.action == kact("tool.pocket") or inv.action == kact("tool.new-sketch")) {
+                    e.handle(@src(), box.data());
+                    _ = runAction(inv);
                 }
             },
             else => {},
@@ -21814,6 +21847,9 @@ const button_handlers = [_]ButtonHandler{
         fn f(_: i32) void {
             state.drag = null;
             new_sketch_pending = true;
+            // A panel given depth as the context: the sketch on its top
+            // face, as Part Design's (the owner, 2026-12-03).
+            new_sketch_on = if (contextPanel()) |pi| (if (state.model.panels.items[pi].fab.layers.len > 0) pi else null) else null;
             dvui.refresh(null, @src(), null);
         }
     }.f),
@@ -36730,6 +36766,7 @@ fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
     sk_tool = .none;
     sk_xf = false;
     sk_nclicks = 0;
+    sk_nhits = 0;
     sk_sel.clearRetainingCapacity();
     sk_clicked.clearRetainingCapacity();
     sk_lock = null;
@@ -37585,6 +37622,276 @@ fn newSketchInOwnSpace() void {
     openHome(home);
 }
 
+// Part Design on the canvas (the owner, 2026-12-03: "Bottom outline.
+// Extrude. Apply sketch at extruded face. Pocket to apply recesses/holes",
+// as FreeCAD's Part Design workbench) ----------------------------------------
+//
+// All of it is the panel's stack of layers (`model.Fab`), read by the
+// canvas in depth and by every plan alike: E pads the panel's outline
+// (its holes through), N with it chosen starts a sketch on its top face
+// (its edges there as construction to draw against), and D pockets that
+// sketch's closed profiles down from the face (Shift+D: through all); E
+// with such a sketch pads it up from the face instead.
+
+/// The stock a pad is made of until a plan says otherwise.
+const pad_colour = layout.fab.stock_colour;
+
+/// The sketch a pad or pocket is made from: the one chosen or being
+/// edited, if it is on a face; else the newest sketch on a face of the
+/// chosen panel (or of any) that no layer takes yet.
+fn faceSketch() ?usize {
+    const m = &state.model;
+    const own: ?usize = if (sketch_edit) |r| r.sketch else switch (state.context) {
+        .sketch_def => |si| si,
+        else => null,
+    };
+    if (own) |si| if (si < m.sketches.items.len and m.sketches.items[si].support.panel != .none) return si;
+    const want: ObjectId = if (contextPanel()) |pi| m.panels.items[pi].id else .none;
+    var k = m.sketches.items.len;
+    while (k > 0) {
+        k -= 1;
+        const sk = m.sketches.items[k];
+        if (sk.support.panel == .none) continue;
+        if (want != .none and sk.support.panel != want) continue;
+        const pi = m.panelIndex(sk.support.panel) orelse continue;
+        const used = for (m.panels.items[pi].fab.layers) |l| {
+            if (l.source == .sketch and l.source.sketch == sk.id) break true;
+        } else false;
+        if (!used) return k;
+    }
+    return null;
+}
+
+/// The topmost face of panel `pi`'s solid: the top of the layer adding
+/// highest, else of its base.
+fn topFace(pi: usize) layout.model.FabFace {
+    const fab = state.model.panels.items[pi].fab;
+    var best: layout.model.FabFace = .{};
+    var z = fab.thickness;
+    for (fab.layers, 0..) |l, li| {
+        if (l.op == .subtract or l.depth == null) continue;
+        const f: layout.model.FabFace = .{ .layer = @intCast(li) };
+        const t = layout.fab.faceZ(fab, f);
+        if (t > z + 1e-9) {
+            z = t;
+            best = f;
+        }
+    }
+    return best;
+}
+
+/// The layers given to `pi` as they are, `add` appended.
+fn addFabLayer(pi: usize, add: layout.model.FabLayer, key: []const u8) bool {
+    const ar = dvui.currentWindow().arena();
+    const fab = state.model.panels.items[pi].fab;
+    var n = fab;
+    const layers = ar.alloc(layout.model.FabLayer, fab.layers.len + 1) catch return false;
+    @memcpy(layers[0..fab.layers.len], fab.layers);
+    layers[fab.layers.len] = add;
+    n.layers = layers;
+    _ = key;
+    act(.setPanelFab, .{ pi, n }) catch {
+        tell("The panel's layers were not changed. ");
+        return false;
+    };
+    return true;
+}
+
+/// The active canvas view shown in depth (after a pad or pocket: what it
+/// made is seen at once).
+fn showDepth() void {
+    if (activeKind() != .canvas) return;
+    if (!cams[vl.active].on) {
+        cams[vl.active].on = true;
+        cams[vl.active].set = false;
+    }
+    dvui.refresh(null, @src(), null);
+}
+
+/// E: the chosen panel's outline padded (its holes cut through), or a
+/// sketch on a face padded up from it.
+fn partPad() void {
+    const m = &state.model;
+    if (contextPanel() == null or sketch_edit != null) if (faceSketch()) |si| return padSketch(si, false);
+    const pi = contextPanel() orelse {
+        tell("Pad: choose a panel (its outline is padded) or a sketch on a face. ");
+        return;
+    };
+    const pn = m.panels.items[pi];
+    if (!pn.promoted) {
+        tell("Pad: only a panel has depth: promote the shape first (P). ");
+        return;
+    }
+    if (pn.fab.layers.len > 0) {
+        if (faceSketch()) |si| return padSketch(si, false);
+        tell("The panel has depth already: N draws a sketch on its top face, D pockets it. ");
+        return;
+    }
+    const ar = dvui.currentWindow().arena();
+    var n = pn.fab;
+    n.layers = ar.dupe(layout.model.FabLayer, &.{
+        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = pn.fab.thickness, .op = .{ .add = pad_colour } },
+        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
+        // What is printed on it stays printed on its top.
+        .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = layout.fab.print_skin, .op = .{ .add = layout.fab.print_colour } },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = layout.fab.print_skin, .op = .{ .add = layout.fab.print_colour } },
+        .{ .name = "Fills", .source = .{ .fills = "" }, .dir = .up, .depth = layout.fab.print_skin, .op = .{ .add = layout.fab.print_colour } },
+    }) catch return;
+    act(.setPanelFab, .{ pi, n }) catch {
+        tell("The panel was not padded. ");
+        return;
+    };
+    sayFmt(.info, "Padded {d} mm (its Pad layer's depth, in Properties). N: a sketch on its top face. ", .{pn.fab.thickness});
+    showDepth();
+}
+
+/// Sketch `si`, on a face, padded up from it (`pocket`: cut down into
+/// it; `through`: through all).
+fn padSketch(si: usize, pocket: bool) void {
+    padOrPocket(si, pocket, false);
+}
+
+fn padOrPocket(si: usize, pocket: bool, through: bool) void {
+    const m = &state.model;
+    const pi = m.panelIndex(m.sketches.items[si].support.panel) orelse {
+        tell("The sketch's panel is gone. ");
+        return;
+    };
+    // The sketch's draft accepted (whether or not its editor is open): a
+    // feature reads the sketch as accepted.
+    if (m.sketches.items[si].accepted != null) _ = act(.acceptSketch, .{si}) catch {};
+    const sk = m.sketches.items[si];
+    const prof = sk.usedConst().profiles(dvui.currentWindow().arena()) catch return;
+    if (prof.contours.len == 0) {
+        tell(if (pocket) "Pocket: the sketch has no closed profile (construction is left out). " else "Pad: the sketch has no closed profile (construction is left out). ");
+        return;
+    }
+    var nb: [32]u8 = undefined;
+    const ar = dvui.currentWindow().arena();
+    const name = ar.dupe(u8, m.freshName(&nb, .{ .fab = pi }, if (pocket) "Pocket" else "Pad")) catch return;
+    const depth: ?f64 = if (through) null else if (pocket) 1 else 2;
+    const layer: layout.model.FabLayer = .{
+        .name = name,
+        .source = .{ .sketch = sk.id },
+        .on = sk.support.face,
+        .dir = if (pocket) .down else .up,
+        .depth = depth,
+        .op = if (pocket) .subtract else .{ .add = pad_colour },
+    };
+    if (!addFabLayer(pi, layer, name)) return;
+    if (through) {
+        sayFmt(.info, "{s}: {s}'s profiles cut through all. ", .{ name, sk.name });
+    } else sayFmt(.info, "{s}: {s}'s profiles, {d} mm {s} (its depth, in the panel's Properties). ", .{ name, sk.name, depth.?, if (pocket) "deep" else "high" });
+    // Back on the canvas, the panel chosen, in depth.
+    if (sketch_edit != null) leaveSketch();
+    if (m.spaceIndex(m.panels.items[pi].space)) |sp| for (0..docviews.max_views) |k| {
+        const j: u8 = @intCast(k);
+        if (partView(j) and vl.views[j].kind == .canvas and viewSpace(j) == sp) {
+            activateView(j);
+            break;
+        }
+    };
+    state.context = .{ .panel = pi };
+    showDepth();
+}
+
+/// D: the sketch on a face pocketed down into it (`through`: through all).
+fn partPocket(through: bool) void {
+    const si = faceSketch() orelse {
+        tell("Pocket: draw a sketch on a face first (choose a padded panel, then N). ");
+        return;
+    };
+    padOrPocket(si, true, through);
+}
+
+/// N with panel `pi` (one with depth) chosen: a new sketch in its own
+/// space on the panel's top face, its origin the panel's, the face's
+/// edges (its outline and holes) in it as construction to draw against.
+fn newSketchOnFace(pi: usize) void {
+    const m = &state.model;
+    const idx = faceSketchMade(pi, topFace(pi)) orelse {
+        tell("The sketch was not started. ");
+        return;
+    };
+    const home = m.homeOf(m.sketches.items[idx].id) orelse return;
+    openHome(home);
+    // Framed on the face: its edges as the sketch has them.
+    const b = panelBox(pi);
+    state.view.fit = .{ .x0 = 0, .y0 = 0, .x1 = b.width(), .y1 = b.height() };
+    sayFmt(.info, "{s} on {s}'s top face, its edges as construction: draw closed shapes, then D pockets them (Shift+D through all), E pads them. ", .{ m.sketches.items[idx].name, m.panels.items[pi].name });
+}
+
+/// A new sketch on panel `pi`'s face `face` (see `newSketchOnFace`), not
+/// opened: its index.
+fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
+    const m = &state.model;
+    // The face's edges, read before the new space shifts the solved parts.
+    const ar = dvui.currentWindow().arena();
+    var curves: std.ArrayList([]const geom.Point) = .empty;
+    if (placedOf(.{ .panel = pi })) |placed| {
+        var outlines: std.ArrayList(geom.Outline) = .empty;
+        if (layout.fab.edgeOf(ar, m, pi, placed)) |e| outlines.append(ar, e) catch {} else |_| {}
+        for (placed.art) |pa| if (pa.cutout) for (pa.shapes) |sh| outlines.append(ar, sh.outline) catch {};
+        for (placed.tiles) |t| if (t.grid == .hole) for (t.shapes) |sh| outlines.append(ar, sh.outline) catch {};
+        for (outlines.items) |o| for (o.contours) |c| {
+            const pts = geom.grow.flatten(ar, c, 0.02) catch continue;
+            if (pts.len < 2) continue;
+            const closed = ar.alloc(geom.Point, pts.len + 1) catch continue;
+            @memcpy(closed[0..pts.len], pts);
+            closed[pts.len] = pts[0];
+            curves.append(ar, closed) catch {};
+        };
+    }
+    var buf: [32]u8 = undefined;
+    const name = m.freshName(&buf, .sketches, "Sketch");
+    const idx = act(.addSketchSpace, .{name}) catch return null;
+    m.sketches.items[idx].default_name = true;
+    _ = act(.setSketchSupport, .{ idx, layout.model.SketchSupport{ .panel = m.panels.items[pi].id, .face = face } }) catch {};
+    if (curves.items.len > 0) _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .external = .{ .curves = curves.items, .construction = true } } }) catch {};
+    return idx;
+}
+
+/// GRAVEN_PART=1: the shown canvas's first panel made as Part Design
+/// would: padded, a sketch on its top face pocketed 1 mm (a recess), a
+/// second through all (holes), a third padded up (a boss), in depth.
+fn partDemo() void {
+    const m = &state.model;
+    const sid = if (shown_space < m.spaces.items.len) m.spaces.items[shown_space].id else ObjectId.none;
+    const pi = for (m.panels.items, 0..) |pn, k| {
+        if (pn.space == sid and pn.promoted) break k;
+    } else return;
+    state.context = .{ .panel = pi };
+    if (m.panels.items[pi].fab.layers.len == 0) partPad();
+    const b = panelBox(pi);
+    const w = b.width();
+    const h = b.height();
+    const Sk = layout.model.SketchEdit;
+    // A recess: a rectangle in the middle.
+    var recess: ?u32 = null;
+    if (faceSketchMade(pi, topFace(pi))) |k| {
+        const x0 = 0.3 * w;
+        const x1 = 0.7 * w;
+        const y0 = 0.3 * h;
+        const y1 = 0.7 * h;
+        const pts = [_]geom.Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
+        for (0..4) |i| _ = act(.editSketch, .{ k, Sk{ .segment = .{ .a = pts[i], .b = pts[(i + 1) % 4] } } }) catch {};
+        padOrPocket(k, true, false);
+        recess = @intCast(m.panels.items[pi].fab.layers.len - 1);
+    }
+    // Holes through all: one near each end.
+    if (faceSketchMade(pi, topFace(pi))) |k| {
+        const r = 0.06 * @min(w, h);
+        _ = act(.editSketch, .{ k, Sk{ .circle = .{ .c = .{ .x = 0.15 * w, .y = 0.5 * h }, .r = r } } }) catch {};
+        _ = act(.editSketch, .{ k, Sk{ .circle = .{ .c = .{ .x = 0.85 * w, .y = 0.5 * h }, .r = r } } }) catch {};
+        padOrPocket(k, true, true);
+    }
+    // A boss: a round pad up from the recess's floor, in its middle.
+    if (faceSketchMade(pi, .{ .layer = recess, .top = false })) |k| {
+        _ = act(.editSketch, .{ k, Sk{ .circle = .{ .c = .{ .x = 0.5 * w, .y = 0.5 * h }, .r = 0.12 * @min(w, h) } } }) catch {};
+        padOrPocket(k, false, false);
+    }
+}
+
 /// Shows sketch space `home` in the active window (its tab, or a new
 /// one); showing it starts editing its sketch (`followHome`).
 fn openHome(home: usize) void {
@@ -38269,7 +38576,7 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
         const reach = 6 * dvui.windowNaturalScale() / state.view.ppm;
         for (sk_hits[0..sk_nhits]) |h| switch (h.pick) {
             .curve => |cv| {
-                if (cv < 3 or !skAutoTarget(s, cv)) continue;
+                if (cv < 3 or cv >= s.geometry.items.len or !skAutoTarget(s, cv)) continue;
                 const g = s.geometry.items[cv];
                 if (g.removed) continue;
                 var on = skNearestOn(s, g, cv, q) orelse continue;
