@@ -11765,9 +11765,9 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         const past_soft = for (placed.issues) |i| {
             if (i.kind == .past_soft_area and i.region == t.region and i.row == t.track) break true;
         } else false;
-        const colour = if (outside) colors.overflow else if (past_soft) colors.overflow.opacity(0.5) else colors.guide.opacity(0.35);
+        const colour = if (outside) colors.overflow else if (past_soft) colors.overflow.opacity(0.5) else colors.construction.opacity(0.45);
         const seg_px = mappedBoxPx(area, sheetMap(pi, t), onSheet(pi, t.unmapped()));
-        dvui.Path.stroke(.{ .points = &seg_px }, .{ .thickness = if (outside) 1.5 * px else px, .color = .{ .color = colour } });
+        construction_style.line(&seg_px, colour, if (outside) 1.5 * px else px);
     }
     // Every track's full extent, which its rows or columns expand into,
     // as a thin outline (a segment's length centred on its path, as far
@@ -11785,7 +11785,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
             contentBand(area, pi, ri, on);
             continue;
         }
-        guideOutline(area, trackOutline(pi, ri), colors.guide.opacity(if (on) 0.6 else 0.3), px);
+        guideOutline(area, trackOutline(pi, ri), colors.construction.opacity(if (on) 0.8 else 0.45), px);
     }
     // Flow marks are a view layer of their own; a document without spaces
     // (no layer stack) draws them with its panels.
@@ -11806,7 +11806,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
                     for (pieces) |piece| for (piece.lines) |line| strokeLoop(area, line, o, 1.5 * px, if (in_context) colors.select else colors.panel_edge);
                 }
             } else {
-                guideBox(area, onSheet(pi, t.pitch_box), if (in_context) colors.select else colors.guide.opacity(0.35), px);
+                guideBox(area, onSheet(pi, t.pitch_box), if (in_context) colors.select else colors.construction.opacity(0.45), px);
             }
             if (sel) marchingBox(area, onSheet(pi, t.pitch_box), colors.select, 1.5 * px);
             continue;
@@ -11814,9 +11814,8 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         // A blank (a spacer tile): a faint outline while editing, nothing in
         // output.
         if (t.spacer) {
-            const box = state.view.rect(area, onSheet(pi, t.pitch_box));
             const sel = in_context and state.context == .tile;
-            box.stroke(.square, .{ .thickness = (if (sel) @as(f32, 2) else 1) * px, .color = .{ .color = if (sel) colors.select else colors.guide.opacity(0.3) } });
+            guideBox(area, onSheet(pi, t.pitch_box), if (sel) colors.select else colors.construction.opacity(0.4), (if (sel) @as(f32, 2) else 1) * px);
             continue;
         }
         const flagged = tileFlag(placed, t.id);
@@ -16081,7 +16080,7 @@ fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: layout.
         if (sel) {
             marchingBox(area, hb, colors.select, 2 * px);
         } else {
-            guideBox(area, hb, colors.guide.opacity(0.8), px);
+            guideBox(area, hb, colors.construction.opacity(0.8), px);
         }
         if (depth > 0) continue;
         // Its name above its corner, with the scale.
@@ -31986,20 +31985,24 @@ fn drawTileTracks(area: dvui.Rect.Physical, pi: Parent, t: layout.place.PlacedTi
         const b = tt.place.inset.inset(t.face);
         if (!(b.width() > 0 and b.height() > 0)) continue;
         const strong = edited != null and edited.? == tt.id;
-        guideBox(area, onSheet(pi, b), if (strong) colors.select.opacity(0.8) else colors.guide.opacity(0.6), px);
+        guideBox(area, onSheet(pi, b), if (strong) colors.select.opacity(0.8) else colors.construction.opacity(0.7), px);
     }
 }
 
-/// A closed outline through `pts` (sheet mm): one solid line, thin
-/// (decided 2026-11-21: layout regions' outlines solid, not dashed).
+/// A closed outline through `pts` (sheet mm), thin, as construction
+/// geometry: a layout aid (a content layout's extent, a text slot, a
+/// view's frame) is never output, so it is drawn in the construction
+/// style (the owner, 2026-12-03; it was solid guide green from
+/// 2026-11-21).
 fn guideOutline(area: dvui.Rect.Physical, pts: []const geom.Point, colour: dvui.Color, px: f32) void {
     if (pts.len < 2) return;
     const lifo = dvui.currentWindow().lifo();
-    const q = lifo.alloc(dvui.Point.Physical, pts.len) catch return;
+    const q = lifo.alloc(dvui.Point.Physical, pts.len + 1) catch return;
     defer lifo.free(q);
-    for (pts, q) |p, *o| o.* = state.view.toPx(area, p);
-    glowUnder(q, true, px, colour);
-    dvui.Path.stroke(.{ .points = q }, .{ .thickness = px, .color = .{ .color = colour }, .closed = true });
+    for (pts, q[0..pts.len]) |p, *o| o.* = state.view.toPx(area, p);
+    q[pts.len] = q[0];
+    glowUnder(q[0..pts.len], true, px, colour);
+    construction_style.line(q, colour, px);
 }
 
 /// Whether text is being typed (the flow cursor is in a track, not in an
@@ -32026,7 +32029,7 @@ fn contentBand(area: dvui.Rect.Physical, pi: Parent, ri: usize, on: bool) void {
     }
     const r = state.model.regionsIn(pi)[ri];
     const w = std.math.clamp(0.5 * r.pitch, 1, 4);
-    const tint: dvui.Color = colors.guide.opacity(if (on) 0.16 else 0.09);
+    const tint: dvui.Color = colors.construction.opacity(if (on) 0.16 else 0.09);
     const sides = [_]geom.Box{
         .{ .x0 = b.x0 - w, .x1 = b.x1 + w, .y0 = b.y1, .y1 = b.y1 + w },
         .{ .x0 = b.x0 - w, .x1 = b.x1 + w, .y0 = b.y0 - w, .y1 = b.y0 },
