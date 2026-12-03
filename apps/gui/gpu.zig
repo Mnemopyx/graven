@@ -219,6 +219,12 @@ fn setup(dev: *c3.SDL_GPUDevice) ?State {
     pi.depth_stencil_state.enable_depth_test = true;
     pi.depth_stencil_state.enable_depth_write = true;
     pi.depth_stencil_state.compare_op = c3.SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+    // Faces pushed back in depth by their slope (a polygon offset), so an
+    // edge line lying on them is never cut up by a neighbouring face that
+    // slopes towards the viewer (a keycap's rounded rim beside its dish).
+    pi.rasterizer_state.enable_depth_bias = true;
+    pi.rasterizer_state.depth_bias_constant_factor = 1;
+    pi.rasterizer_state.depth_bias_slope_factor = 2;
     pi.target_info = .{ .color_target_descriptions = &ct, .num_color_targets = 1, .depth_stencil_format = depth_format, .has_depth_stencil_target = true };
     const pipeline = c3.SDL_CreateGPUGraphicsPipeline(dev, &pi) orelse return null;
 
@@ -234,6 +240,7 @@ fn setup(dev: *c3.SDL_GPUDevice) ?State {
     pe.vertex_shader = es;
     pe.vertex_input_state = .{ .vertex_buffer_descriptions = &eb, .num_vertex_buffers = 1, .vertex_attributes = &eattrs, .num_vertex_attributes = eattrs.len };
     pe.depth_stencil_state.enable_depth_write = false;
+    pe.rasterizer_state.enable_depth_bias = false;
     const edge_pipeline = c3.SDL_CreateGPUGraphicsPipeline(dev, &pe) orelse {
         c3.SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
         return null;
