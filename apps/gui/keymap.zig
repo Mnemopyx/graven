@@ -317,6 +317,13 @@ pub const action_defs = [_]A{
     .{ .name = "sketch.constraint.radius", .repeat = true },
     .{ .name = "sketch.constraint.angle", .repeat = true },
     .{ .name = "sketch.constraint.lock", .repeat = true },
+    .{ .name = "sketch.constraint.parallel", .repeat = true },
+    .{ .name = "sketch.constraint.symmetric", .repeat = true },
+    .{ .name = "sketch.constraint.horizontal-vertical", .repeat = true },
+    .{ .name = "sketch.constraint.distance-x", .repeat = true },
+    .{ .name = "sketch.constraint.distance-y", .repeat = true },
+    .{ .name = "sketch.constraint.diameter", .repeat = true },
+    .{ .name = "sketch.constraint.radius-diameter", .repeat = true },
     .{ .name = "sketch.tool.next", .repeat = true },
     .{ .name = "sketch.transform" },
     .{ .name = "sketch.ink", .repeat = true },
@@ -721,10 +728,8 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "shift+tab", .action = "sketch.tab", .arg = 1 },
     .{ .mode = "sketch", .chord = "escape", .action = "sketch.cancel" },
 } ++ enters("sketch", "sketch.finish") ++ [_]B{
-    // The palette (2026-11-27): S select, G construction (as on the
-    // canvas), 1 to 7 its geometry buttons in order.
-    .{ .mode = "sketch", .chord = "s", .action = "sketch.palette.select" },
-    // G: geometry by sequence (`geometry_sequences`), G N construction.
+    // The palette (2026-11-27): 1 to 0 its buttons in order; Select is
+    // Escape (as in FreeCAD), G the geometry sequences, G N construction.
     .{ .mode = "sketch", .chord = "one", .action = "sketch.palette.*", .arg = 0 },
     .{ .mode = "sketch", .chord = "two", .action = "sketch.palette.*", .arg = 1 },
     .{ .mode = "sketch", .chord = "three", .action = "sketch.palette.*", .arg = 2 },
@@ -737,17 +742,6 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "zero", .action = "sketch.palette.*", .arg = 9 },
     .{ .mode = "sketch", .chord = "delete", .action = "sketch.delete" },
     .{ .mode = "sketch", .chord = "backspace", .action = "sketch.delete" },
-    .{ .mode = "sketch", .chord = "c", .action = "sketch.constraint.coincident" },
-    .{ .mode = "sketch", .chord = "h", .action = "sketch.constraint.horizontal" },
-    .{ .mode = "sketch", .chord = "v", .action = "sketch.constraint.vertical" },
-    .{ .mode = "sketch", .chord = "o", .action = "sketch.constraint.point-on" },
-    .{ .mode = "sketch", .chord = "t", .action = "sketch.constraint.tangent" },
-    .{ .mode = "sketch", .chord = "p", .action = "sketch.constraint.perpendicular" },
-    .{ .mode = "sketch", .chord = "e", .action = "sketch.constraint.equal" },
-    .{ .mode = "sketch", .chord = "d", .action = "sketch.constraint.distance" },
-    .{ .mode = "sketch", .chord = "r", .action = "sketch.constraint.radius" },
-    .{ .mode = "sketch", .chord = "a", .action = "sketch.constraint.angle" },
-    .{ .mode = "sketch", .chord = "l", .action = "sketch.constraint.lock" },
     .{ .mode = "sketch", .chord = "m", .action = "sketch.tool.next" },
     // The Transform tool in a sketch (O is point-on here): Q; M then
     // switches rotate, skew and scale.
@@ -755,14 +749,43 @@ pub const binds = [_]B{
     .{ .mode = "sketch", .chord = "u", .action = "sketch.end.update" },
     .{ .mode = "sketch", .chord = "x", .action = "sketch.end.discard" },
     .{ .mode = "sketch", .chord = "w", .action = "sketch.show.ink-only" },
-    .{ .mode = "sketch", .chord = "k", .action = "sketch.stroke-tool" },
     .{ .mode = "sketch", .chord = "f", .action = "sketch.fill" },
-    .{ .mode = "sketch", .chord = "n", .action = "sketch.caption" },
+    // Add caption: B (N is FreeCAD's perpendicular).
+    .{ .mode = "sketch", .chord = "b", .action = "sketch.caption" },
     .{ .mode = "sketch", .chord = "j", .action = "sketch.connect" },
     // Divide path (the owner, 2026-11-30): equal parts marked along it.
     .{ .mode = "sketch", .chord = "y", .action = "sketch.divide" },
-} ++ geometry_sequences ++ enters("sketch.summary", "sketch.summary.leave") ++ [_]B{
+} ++ constraint_keys ++ geometry_sequences ++ enters("sketch.summary", "sketch.summary.leave") ++ [_]B{
     .{ .mode = "sketch.summary", .chord = "escape", .action = "sketch.summary.back" },
+};
+
+/// The sketch's constraint keys, FreeCAD's Sketcher defaults (the owner,
+/// 2026-12-03): single keys for the common ones, K then a key for the
+/// rest (FreeCAD's K D, K R, K L …). The stroke tool, K before, has no
+/// key until keys for the drawing modes are chosen (the owner, 2026-12-03).
+const constraint_keys = [_]B{
+    .{ .mode = "sketch", .chord = "c", .action = "sketch.constraint.coincident" },
+    .{ .mode = "sketch", .chord = "o", .action = "sketch.constraint.point-on" },
+    .{ .mode = "sketch", .chord = "h", .action = "sketch.constraint.horizontal" },
+    .{ .mode = "sketch", .chord = "v", .action = "sketch.constraint.vertical" },
+    .{ .mode = "sketch", .chord = "a", .action = "sketch.constraint.horizontal-vertical" },
+    .{ .mode = "sketch", .chord = "p", .action = "sketch.constraint.parallel" },
+    .{ .mode = "sketch", .chord = "n", .action = "sketch.constraint.perpendicular" },
+    .{ .mode = "sketch", .chord = "t", .action = "sketch.constraint.tangent" },
+    .{ .mode = "sketch", .chord = "e", .action = "sketch.constraint.equal" },
+    .{ .mode = "sketch", .chord = "s", .action = "sketch.constraint.symmetric" },
+    // D: FreeCAD's Dimension, the one the selection suits (a distance,
+    // across a circle its diameter).
+    .{ .mode = "sketch", .chord = "d", .action = "sketch.constraint.distance" },
+    .{ .mode = "sketch", .chord = "l", .action = "sketch.constraint.distance-x" },
+    .{ .mode = "sketch", .chord = "i", .action = "sketch.constraint.distance-y" },
+    .{ .mode = "sketch", .chord = "r", .action = "sketch.constraint.radius-diameter" },
+    .{ .mode = "sketch", .chord = "k d", .action = "sketch.constraint.distance" },
+    .{ .mode = "sketch", .chord = "k r", .action = "sketch.constraint.radius" },
+    .{ .mode = "sketch", .chord = "k o", .action = "sketch.constraint.diameter" },
+    .{ .mode = "sketch", .chord = "k s", .action = "sketch.constraint.radius-diameter" },
+    .{ .mode = "sketch", .chord = "k a", .action = "sketch.constraint.angle" },
+    .{ .mode = "sketch", .chord = "k l", .action = "sketch.constraint.lock" },
 };
 
 /// The sketch's geometry sequences, as FreeCAD's (the owner, 2026-12-02):

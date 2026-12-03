@@ -1326,6 +1326,10 @@ pub const all = [_]Element{
     .{ .id = "sketch.constrain.diameter", .kind = .button, .action = "sketch.constrain.*", .label = "Diameter" },
     .{ .id = "sketch.constrain.angle", .kind = .button, .action = "sketch.constrain.*", .label = "Angle" },
     .{ .id = "sketch.constrain.lock", .kind = .button, .action = "sketch.constrain.*", .label = "Lock" },
+    // Keys with no button of their own (FreeCAD's A and R): the choice's
+    // hint names them by these.
+    .{ .id = "sketch.constrain.horizontal-vertical", .kind = .item, .label = "Horizontal or vertical" },
+    .{ .id = "sketch.constrain.radius-diameter", .kind = .item, .label = "Radius or diameter" },
     .{ .id = "sketch.constrain.tip", .kind = .item, .label = "{}: constrain the selection" },
     .{ .id = "sketch.constrain.*", .kind = .button, .label = "A constraint" },
     .{ .id = "sketch-mode.drive", .kind = .button, .action = "sketch-mode.*", .label = "drive" },

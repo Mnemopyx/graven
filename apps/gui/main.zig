@@ -17030,6 +17030,10 @@ fn offerLabel(b: keymap.R.Binding) []const u8 {
         if (std.enums.fromInt(SkTool, n)) |tl| return skToolName(tl);
     }
     const name = keymap.R.actionName(b.action);
+    // A constraint's key: its kind's label, as on the ribbon.
+    inline for (sk_constrain_kinds) |k| if (k.key_action) |ka| if (b.action == kact(ka)) return ui_labels.of(k.id) orelse k.id;
+    if (b.action == kact("sketch.constraint.horizontal-vertical")) return ui_labels.get("sketch.constrain.horizontal-vertical");
+    if (b.action == kact("sketch.constraint.radius-diameter")) return ui_labels.get("sketch.constrain.radius-diameter");
     return ui_labels.of(name) orelse name;
 }
 
@@ -36768,7 +36772,7 @@ fn skStroke() void {
 }
 
 /// The ink tools (the owner, 2026-11-28: inking by tool modes), one at a
-/// time. The stroke tool (K): the piece of a curve under the pointer is
+/// time. The stroke tool (no key yet): the piece of a curve under the pointer is
 /// shown, and Ctrl+click strokes it in the current stroke style or takes
 /// that stroke off. The fill tool (B): the area under the pointer (the
 /// smallest closed path round it) is shown, and Ctrl+click fills it in
@@ -38943,6 +38947,37 @@ fn skIsRound(s: *const skl.Sketch, g: skl.GeomId) bool {
     };
 }
 
+/// FreeCAD's Horizontal/Vertical (A): horizontal or vertical, whichever
+/// the selection (two points, or its first straight curve) is nearer now.
+fn skHorizontalOrVertical() SkKind {
+    const it = skItem() orelse return .horizontal;
+    const s = it.sketch;
+    const p = skParts();
+    var d: ?struct { x: f64, y: f64 } = null;
+    if (p.np == 2 and p.nc == 0) {
+        if (skPartPoint(s, p.points[0])) |a| if (skPartPoint(s, p.points[1])) |b| {
+            d = .{ .x = b.x - a.x, .y = b.y - a.y };
+        };
+    } else if (p.np == 0 and p.nc > 0 and skIsStraight(s, p.curves[0])) {
+        if (skLineOf(s, s.geometry.items[p.curves[0]])) |l| d = .{ .x = l.d.x, .y = l.d.y };
+    }
+    const v = d orelse return .horizontal;
+    return if (@abs(v.y) > @abs(v.x)) .vertical else .horizontal;
+}
+
+/// FreeCAD's Radius/Diameter (R): a whole circle's diameter, an arc's
+/// radius (by the first chosen).
+fn skRadiusOrDiameter() SkKind {
+    const it = skItem() orelse return .radius;
+    const s = it.sketch;
+    const p = skParts();
+    if (p.nc == 0) return .radius;
+    return switch (s.geometry.items[p.curves[0]].kind) {
+        .circle => .diameter,
+        else => .radius,
+    };
+}
+
 /// The constraints `kind` makes from the selection: how many (0 when it
 /// does not fit), into `out`.
 fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
@@ -39773,6 +39808,13 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             kact("sketch.constraint.radius") => skConstrain(.radius, area),
             kact("sketch.constraint.angle") => skConstrain(.angle, area),
             kact("sketch.constraint.lock") => skConstrain(.fixed, area),
+            kact("sketch.constraint.parallel") => skConstrain(.parallel, area),
+            kact("sketch.constraint.symmetric") => skConstrain(.symmetric, area),
+            kact("sketch.constraint.horizontal-vertical") => skConstrain(skHorizontalOrVertical(), area),
+            kact("sketch.constraint.distance-x") => skConstrain(.distance_x, area),
+            kact("sketch.constraint.distance-y") => skConstrain(.distance_y, area),
+            kact("sketch.constraint.diameter") => skConstrain(.diameter, area),
+            kact("sketch.constraint.radius-diameter") => skConstrain(skRadiusOrDiameter(), area),
             kact("sketch.tool.next") => if (sk_xf) {
                 xf_mode = switch (xf_mode) {
                     .rotate => .skew,
@@ -41471,29 +41513,33 @@ fn skPaletteKeyV(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: 
     return r;
 }
 
+/// The sketch's constraint kinds as the ribbon shows them: each its
+/// button and the action its keys are bound to.
+const sk_constrain_kinds = [_]struct { k: SkKind, id: []const u8, key_action: ?[]const u8 = null, icon: icons.GIcon }{
+    .{ .k = .coincident, .id = "sketch.constrain.coincident", .key_action = "sketch.constraint.coincident", .icon = .con_coincident },
+    .{ .k = .horizontal, .id = "sketch.constrain.horizontal", .key_action = "sketch.constraint.horizontal", .icon = .con_horizontal },
+    .{ .k = .vertical, .id = "sketch.constrain.vertical", .key_action = "sketch.constraint.vertical", .icon = .con_vertical },
+    .{ .k = .point_on, .id = "sketch.constrain.on-object", .key_action = "sketch.constraint.point-on", .icon = .con_on_object },
+    .{ .k = .tangent, .id = "sketch.constrain.tangent", .key_action = "sketch.constraint.tangent", .icon = .con_tangent },
+    .{ .k = .perpendicular, .id = "sketch.constrain.perpendicular", .key_action = "sketch.constraint.perpendicular", .icon = .con_perpendicular },
+    .{ .k = .parallel, .id = "sketch.constrain.parallel", .key_action = "sketch.constraint.parallel", .icon = .con_parallel },
+    .{ .k = .equal, .id = "sketch.constrain.equal", .key_action = "sketch.constraint.equal", .icon = .con_equal },
+    .{ .k = .symmetric, .id = "sketch.constrain.symmetric", .key_action = "sketch.constraint.symmetric", .icon = .con_symmetric },
+    .{ .k = .distance, .id = "sketch.constrain.distance", .key_action = "sketch.constraint.distance", .icon = .con_distance },
+    .{ .k = .distance_x, .id = "sketch.constrain.horizontal-distance", .key_action = "sketch.constraint.distance-x", .icon = .con_distance_x },
+    .{ .k = .distance_y, .id = "sketch.constrain.vertical-distance", .key_action = "sketch.constraint.distance-y", .icon = .con_distance_y },
+    .{ .k = .radius, .id = "sketch.constrain.radius", .key_action = "sketch.constraint.radius", .icon = .con_radius },
+    .{ .k = .diameter, .id = "sketch.constrain.diameter", .key_action = "sketch.constraint.diameter", .icon = .con_diameter },
+    .{ .k = .angle, .id = "sketch.constrain.angle", .key_action = "sketch.constraint.angle", .icon = .con_angle },
+    .{ .k = .fixed, .id = "sketch.constrain.lock", .key_action = "sketch.constraint.lock", .icon = .con_locked },
+};
+
 /// The sketch ribbon's Constrain group: a key for each kind, its single
 /// key in its fade, faint where the selection does not suit it.
 fn sketchConstrainKeys() void {
     const saved_group = pushGroup("sketch.constrain");
     defer popGroup(saved_group);
-    const kinds = [_]struct { k: SkKind, id: []const u8, key_action: ?[]const u8 = null, icon: icons.GIcon }{
-        .{ .k = .coincident, .id = "sketch.constrain.coincident", .key_action = "sketch.constraint.coincident", .icon = .con_coincident },
-        .{ .k = .horizontal, .id = "sketch.constrain.horizontal", .key_action = "sketch.constraint.horizontal", .icon = .con_horizontal },
-        .{ .k = .vertical, .id = "sketch.constrain.vertical", .key_action = "sketch.constraint.vertical", .icon = .con_vertical },
-        .{ .k = .point_on, .id = "sketch.constrain.on-object", .key_action = "sketch.constraint.point-on", .icon = .con_on_object },
-        .{ .k = .tangent, .id = "sketch.constrain.tangent", .key_action = "sketch.constraint.tangent", .icon = .con_tangent },
-        .{ .k = .perpendicular, .id = "sketch.constrain.perpendicular", .key_action = "sketch.constraint.perpendicular", .icon = .con_perpendicular },
-        .{ .k = .parallel, .id = "sketch.constrain.parallel", .icon = .con_parallel },
-        .{ .k = .equal, .id = "sketch.constrain.equal", .key_action = "sketch.constraint.equal", .icon = .con_equal },
-        .{ .k = .symmetric, .id = "sketch.constrain.symmetric", .icon = .con_symmetric },
-        .{ .k = .distance, .id = "sketch.constrain.distance", .key_action = "sketch.constraint.distance", .icon = .con_distance },
-        .{ .k = .distance_x, .id = "sketch.constrain.horizontal-distance", .icon = .con_distance_x },
-        .{ .k = .distance_y, .id = "sketch.constrain.vertical-distance", .icon = .con_distance_y },
-        .{ .k = .radius, .id = "sketch.constrain.radius", .key_action = "sketch.constraint.radius", .icon = .con_radius },
-        .{ .k = .diameter, .id = "sketch.constrain.diameter", .icon = .con_diameter },
-        .{ .k = .angle, .id = "sketch.constrain.angle", .key_action = "sketch.constraint.angle", .icon = .con_angle },
-        .{ .k = .fixed, .id = "sketch.constrain.lock", .key_action = "sketch.constraint.lock", .icon = .con_locked },
-    };
+    const kinds = sk_constrain_kinds;
     var row = keyRow(@src(), .{ .gravity_y = 0.5 });
     defer row.deinit();
     inline for (kinds, 0..) |k, i| {
