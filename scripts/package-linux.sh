@@ -22,8 +22,9 @@ d="$pre/$name"
 mkdir -p "$d/examples"
 for f in "$pre"/inst/bin/*; do case $f in *-test) ;; *) cp "$f" "$d/" ;; esac; done
 cp -r fonts "$d/fonts"
-cp examples/*.graven "$d/examples/"
-cp -r examples/fonts examples/figures "$d/examples/"
+# Each example is a project folder: its project file, part and files.
+for x in hp15c pc-keyboard eurorack hex-tiles; do cp -r "examples/$x" "$d/examples/"; done
+cp -r examples/figures "$d/examples/"
 cp packaging/linux/README.md "$d/"
 mkdir -p "$out"
 rm -f "$out/$name.tar.gz"

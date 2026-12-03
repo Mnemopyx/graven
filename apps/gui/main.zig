@@ -723,7 +723,7 @@ pub const std_options: std.Options = .{ .logFn = dvui.App.logFn };
 /// with an installed Inter Medium if fontconfig finds one (system or user
 /// fonts), else this file when run from the repository root, else the first
 /// font found.
-const example_font = "examples/fonts/Inter-Medium.otf";
+const example_font = "examples/pc-keyboard/fonts/Inter-Medium.otf";
 
 const Font = struct {
     name: []const u8,
@@ -4032,7 +4032,7 @@ fn frame() !dvui.App.Result {
             if (canvas_prompt) createCanvas(.mm);
             // The two keyboards are example files (examples/, from the
             // repository's root), opened as untitled copies.
-            if (std.mem.eql(u8, which, "hp15c")) openExample("examples/hp15c.graven") else if (std.mem.eql(u8, which, "keyboard")) openExample("examples/pc-keyboard.graven") else if (std.mem.eql(u8, which, "text")) _ = loadText() catch {} else if (std.mem.eql(u8, which, "sketch")) loadSketchSample() else if (std.mem.eql(u8, which, "diameters")) loadDiametersSample() else if (std.mem.eql(u8, which, "sketch-panel")) loadSketchPanelSample() else if (std.mem.eql(u8, which, "sketch-texts")) {
+            if (std.mem.eql(u8, which, "hp15c")) openExample("examples/hp15c/hp15c.graven") else if (std.mem.eql(u8, which, "keyboard")) openExample("examples/pc-keyboard/pc-keyboard.graven") else if (std.mem.eql(u8, which, "text")) _ = loadText() catch {} else if (std.mem.eql(u8, which, "sketch")) loadSketchSample() else if (std.mem.eql(u8, which, "diameters")) loadDiametersSample() else if (std.mem.eql(u8, which, "sketch-panel")) loadSketchPanelSample() else if (std.mem.eql(u8, which, "sketch-texts")) {
                 sample_texts = true;
                 loadSketchPanelSample();
             } else if (std.mem.eql(u8, which, "interface")) {
@@ -4046,7 +4046,7 @@ fn frame() !dvui.App.Result {
             } else if (std.mem.eql(u8, which, "drawing-panel")) loadDrawingPanelSample() else if (std.mem.eql(u8, which, "transforms")) loadTransformsSample() else if (std.mem.eql(u8, which, "faults")) loadFaultsSample() else if (std.mem.eql(u8, which, "array")) loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
                 sample_sketch_space = true;
             } else if (std.mem.eql(u8, which, "keycap-sketch") or std.mem.eql(u8, which, "keycap-tile")) {
-                openExample("examples/pc-keyboard.graven");
+                openExample("examples/pc-keyboard/pc-keyboard.graven");
                 sample_keycap_sketch = true;
                 sample_keycap_tile = std.mem.eql(u8, which, "keycap-tile");
             } else if (std.mem.eql(u8, which, "objects")) {
@@ -7224,7 +7224,7 @@ fn menu() ?dvui.App.Result {
         }
         // The example documents (examples/, from where Graven was started),
         // each opened as an untitled copy.
-        inline for (.{ .{ "menu.file.example-pc-keyboard", "examples/pc-keyboard.graven" }, .{ "menu.file.example-hp15c", "examples/hp15c.graven" } }, 0..) |ex, k| {
+        inline for (.{ .{ "menu.file.example-pc-keyboard", "examples/pc-keyboard/pc-keyboard.graven" }, .{ "menu.file.example-hp15c", "examples/hp15c/hp15c.graven" } }, 0..) |ex, k| {
             if (tmenuE(@src(), ex[0], null, .{}, .{ .expand = .horizontal, .id_extra = k }) != null) {
                 leave(.{ .example = ex[1] });
                 m.close();
@@ -17040,7 +17040,7 @@ fn makeInterfaceSheet() void {
 /// sheet, some of its German column filled in and shown: the interface's
 /// labels from a sheet.
 fn loadInterfaceSample() void {
-    openExample("examples/pc-keyboard.graven");
+    openExample("examples/pc-keyboard/pc-keyboard.graven");
     makeInterfaceSheet();
     const id = state.model.sheets.items[state.model.sheets.items.len - 1].id;
     const de = [_][2][]const u8{
@@ -36315,13 +36315,13 @@ fn loadHexTilesSample() void {
     var made: usize = 0;
     for (names) |n| {
         var pb: [96]u8 = undefined;
-        const path = std.fmt.bufPrint(&pb, "examples/hex-tiles/{s}.png", .{n}) catch continue;
+        const path = std.fmt.bufPrint(&pb, "examples/hex-tiles/images/{s}.png", .{n}) catch continue;
         const ii = importImageFile(path) orelse continue;
         const im = m.image_files.items[ii];
         styles[made] = act(.addFillStyle, .{layout.model.FillStyle{ .name = n, .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = 1.5 } } }}) catch continue;
         made += 1;
     }
-    if (made == 0) return tell("The sample's images (examples/hex-tiles/) were not found: run it from the repository's root. ");
+    if (made == 0) return tell("The sample's images (examples/hex-tiles/images/) were not found: run it from the repository's root. ");
     // Each whole hexagon filled, the terrains dealt in a fixed shuffle.
     var scratch: std.heap.ArenaAllocator = .init(state.gpa);
     defer scratch.deinit();
@@ -36377,7 +36377,7 @@ fn loadHexTilesSample() void {
         if (std.mem.eql(u8, c, "plan") and m.plans.items.len > 0) state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
     }
     // GRAVEN_SAVE=file.graven: the sample written there (as examples/
-    // hex-tiles.graven was made).
+    // hex-tiles/hex-tiles.graven was made).
     if (platform.env("GRAVEN_SAVE")) |path| _ = writeDocument(path);
     if (platform.env("GRAVEN_SKETCH_EDIT") != null) sample_edit_home = act(.homeSpace, .{index}) catch null;
 }
@@ -36513,9 +36513,11 @@ fn loadEurorackSample() void {
     const Label = struct {
         fn put(p: layout.model.Parent, name: []const u8, style: layout.model.StyleId, cap: f64, cx: f64, base: f64, w: f64, text: []const u8) void {
             const pitch = cap * 1.9;
-            const r = state.model.addTracks(p, .{ .name = name, .origin = .{ .x = cx - w / 2, .y = base + cap * 1.35 }, .style = style, .count = 1, .length = w / pitch, .pitch = pitch }) catch return;
+            // Through history, as every step a sample takes, so the part
+            // it saves opens again (GRAVEN_SAVE).
+            const r = act(.addTracks, .{ p, .{ .name = name, .origin = .{ .x = cx - w / 2, .y = base + cap * 1.35 }, .style = style, .count = 1, .length = w / pitch, .pitch = pitch } }) catch return;
             _ = act(.setTrackFlow, .{ p, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
-            state.model.insertRun(p, r, 0, .{ .style = style, .content = text }) catch {};
+            _ = act(.insertRun, .{ p, r, @as(usize, 0), layout.model.Run{ .style = style, .content = text } }) catch {};
         }
     };
     const cx = W / 2;
@@ -36573,6 +36575,9 @@ fn loadEurorackSample() void {
         state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
     };
     state.view.fit = .{ .x0 = -10, .y0 = -5, .x1 = W + 10, .y1 = H + 5 };
+    // GRAVEN_SAVE=file.graven: the sample written there (as examples/
+    // eurorack/eddy.graven was made).
+    if (platform.env("GRAVEN_SAVE")) |path| _ = writeDocument(path);
 }
 
 /// `periods` periods of a sine wave `len` mm long, `amp` mm high either

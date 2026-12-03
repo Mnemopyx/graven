@@ -66,7 +66,7 @@ jobs:
           d=$(mktemp -d); mkdir -p /tmp/smoke
           tar -C "$d" -xzf "$RUNNER_TEMP"/out/*.tar.gz
           cd "$d"/Graven-*
-          ./graven export examples/hp15c.graven /tmp/smoke/hp15c.svg
+          ./graven export examples/hp15c/hp15c.graven /tmp/smoke/hp15c.svg
           ls /tmp/smoke/*.svg
 
       - uses: actions/upload-artifact@v4

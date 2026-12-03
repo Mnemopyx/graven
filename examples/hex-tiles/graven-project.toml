@@ -1,0 +1,40 @@
+[project]
+name = "Hex terrain tiles"
+description = "A sheet of hexagonal game tiles, each a tessellation cell filled with a placeholder terrain image (1.5 mm bleed into a 3 mm web), with a plan that prints the sheet and laser cuts the pieces with tabs."
+authors = ["Graven contributors"]
+licence = "AGPL-3.0-or-later"
+version = "1.0"
+
+[parts.hex-tiles]
+file = "hex-tiles.graven"
+description = "Tile sheet"
+
+[files.desert]
+path = "images/Desert.png"
+role = "image"
+sha256 = "deaa76262e7e08c5259068e8902656c5743127ae94a992a41f213b458c99aacd"
+
+[files.field]
+path = "images/Field.png"
+role = "image"
+sha256 = "6cc7e7b5f0967d38fd4cbd68f4abe15a8f0723f0bddc6f8e9b814b588aca4807"
+
+[files.forest]
+path = "images/Forest.png"
+role = "image"
+sha256 = "1f94819474167601cd9e1be550e15edfbe41516c70d4e3f6d4fb62f0687c987e"
+
+[files.hills]
+path = "images/Hills.png"
+role = "image"
+sha256 = "4ac15cf71ebd332d5965cd390460502bf089e365f491eb2c743a2a7092e0b409"
+
+[files.mountains]
+path = "images/Mountains.png"
+role = "image"
+sha256 = "04beb646689313ae8455d8e5642e4a4d34d652f98a34ea2b11729ab108e68db0"
+
+[files.pasture]
+path = "images/Pasture.png"
+role = "image"
+sha256 = "a9b3b63b089639d42ef52bb957dd3fd9fdb592ff92705e50cb03ede83dad6e49"

@@ -38,7 +38,7 @@ const usage =
     \\         style in that one font file instead. For 3MF, --parts colours (the default)
     \\         gives one part per colour, bands one per colour and height band; --bed
     \\         bottom (the default) stands each part on its lowest face, top on its top.
-    \\         The examples: graven export examples/hp15c.graven hp15c.3mf
+    \\         The examples: graven export examples/hp15c/hp15c.graven hp15c.3mf
     \\       graven export --plan <name> [--font <file>] <document> [<folder>]
     \\         Writes a manufacturing plan's files into the folder (else "<document> <plan>"
     \\         beside the document): each part's print as 3MF (what its FDM operations

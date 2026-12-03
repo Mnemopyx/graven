@@ -691,7 +691,7 @@ test "the PC keyboard, made in the GUI" {
     try std.testing.expectEqual(1, m.plans.items.len);
     // Saved as made: the example document's source.
     try saveAs(&r, scratch ++ "/pc-keyboard.graven");
-    try sameAsExample(m, "examples/pc-keyboard.graven", &.{"PC keyboard (ANSI 104)"});
+    try sameAsExample(m, "examples/pc-keyboard/pc-keyboard.graven", &.{"PC keyboard (ANSI 104)"});
 }
 
 /// Whether the GUI's history so far saves and reopens whole (a step of
@@ -774,7 +774,7 @@ fn sameAsExample(m: *layout.Model, path: []const u8, names: []const []const u8) 
         opened.model.deinit();
         opened.history.deinit();
     }
-    const font = try std.Io.Dir.cwd().readFileAlloc(io, "examples/fonts/Inter-Medium.otf", a, .limited(64 << 20));
+    const font = try std.Io.Dir.cwd().readFileAlloc(io, "examples/pc-keyboard/fonts/Inter-Medium.otf", a, .limited(64 << 20));
     defer a.free(font);
     const face = try layout.Face.init(a, font, 0);
     defer face.deinit();
@@ -1105,7 +1105,7 @@ test "the HP-15C, made in the GUI" {
     const m = api.model();
     // Saved first: a document to make the example from when it changes.
     try saveAs(&r, scratch ++ "/hp15c.graven");
-    try sameAsExample(m, "examples/hp15c.graven", &.{ "HP-15C plate", "HP-15C keys" });
+    try sameAsExample(m, "examples/hp15c/hp15c.graven", &.{ "HP-15C plate", "HP-15C keys" });
     // Both panels made with the one 0.2 mm profile, kept in the document.
     try std.testing.expectEqual(@as(usize, 1), m.processes.items.len);
     for ([_][]const u8{ "HP-15C plate", "HP-15C keys" }) |name| {
@@ -1383,7 +1383,7 @@ test "a region's rows made into tracks, one a row: the panel the same; a track r
     try chooseCase(&r, "Text");
     try r.frames(3);
     const a = std.heap.c_allocator;
-    const font = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "examples/fonts/Inter-Medium.otf", a, .limited(64 << 20));
+    const font = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "examples/pc-keyboard/fonts/Inter-Medium.otf", a, .limited(64 << 20));
     defer a.free(font);
     const face = try layout.Face.init(a, font, 0);
     defer face.deinit();
@@ -3077,7 +3077,7 @@ test "fab ink: a sketch panel's ink and solid fills are layers' sources, made in
     // the hole inlaid red.
     const a = std.heap.c_allocator;
     const io = std.testing.io;
-    const font = try std.Io.Dir.cwd().readFileAlloc(io, "examples/fonts/Inter-Medium.otf", a, .limited(64 << 20));
+    const font = try std.Io.Dir.cwd().readFileAlloc(io, "examples/pc-keyboard/fonts/Inter-Medium.otf", a, .limited(64 << 20));
     defer a.free(font);
     const face = try layout.Face.init(a, font, 0);
     defer face.deinit();

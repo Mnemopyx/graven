@@ -11,7 +11,7 @@ Thank you for testing. This is the first Windows build of Graven. It was cross-b
 | `graven.exe` | the command line tool (export to SVG and 3MF) |
 | `graven-fonts.exe` | the font search tool |
 | `fonts\` | the fonts Graven uses for text and math (keep it beside the .exe files) |
-| `examples\` | two example documents, with their own fonts |
+| `examples\` | four example projects, each a folder with its project file, parts and files |
 
 Nothing is installed: unzip anywhere (not inside `Program Files`) and run. Windows 10 or 11, 64-bit. SmartScreen may warn that the program is unrecognised (it is not signed yet): choose "More info", then "Run anyway".
 
@@ -19,14 +19,14 @@ Nothing is installed: unzip anywhere (not inside `Program Files`) and run. Windo
 
 Double-click `graven-gui-log.bat` (best for testing), or `graven-gui.exe`. A console window opens beside the editor; please leave it open. Started from the .bat, Graven's messages go to `graven-log.txt`; started from the .exe, they show in the console.
 
-To open an example: File, Open, then `examples\hp15c.graven` or `examples\pc-keyboard.graven`. Or drag a `.graven` file onto the .bat or the .exe.
+To open an example: File, Open, then `examples\hp15c\hp15c.graven` or `examples\pc-keyboard\pc-keyboard.graven`. Or drag a `.graven` file onto the .bat or the .exe.
 
 From a command prompt in the folder:
 
 ```
-graven-gui.exe examples\hp15c.graven
-graven.exe export examples\hp15c.graven hp15c.svg
-graven.exe export examples\pc-keyboard.graven keyboard.3mf
+graven-gui.exe examples\hp15c\hp15c.graven
+graven.exe export examples\hp15c\hp15c.graven hp15c.svg
+graven.exe export examples\pc-keyboard\pc-keyboard.graven keyboard.3mf
 ```
 
 ## What to try

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Placeholder terrain art for the hex-tiles sample (original, procedural):
-six square PNGs in examples/hex-tiles/, made from a fixed seed so they come
+six square PNGs in examples/hex-tiles/images/, made from a fixed seed so they come
 out the same every time. Generic names: Forest, Field, Hills, Pasture,
 Mountains, Desert.
 
@@ -10,7 +10,7 @@ import math, os, random, sys
 from PIL import Image, ImageDraw, ImageFilter
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 512
-OUT = os.path.join(os.path.dirname(__file__), "..", "examples", "hex-tiles")
+OUT = os.path.join(os.path.dirname(__file__), "..", "examples", "hex-tiles", "images")
 
 
 def ground(rgb, jitter, seed):
