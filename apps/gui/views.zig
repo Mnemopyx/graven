@@ -37,6 +37,10 @@ pub const View = struct {
     /// `parts`): split tabs may show different parts side by side (the
     /// owner, 2026-11-28). Set again when a part's file is opened.
     part: u32 = 0,
+    /// A 3D viewport (the owner, 2026-12-03): a canvas's panels as solids,
+    /// a plan's parts as made. Set when the view is opened and never
+    /// changed: a 2D view never turns 3D; the other viewport opens beside.
+    solid: bool = false,
     /// For a context with ordered pages (a document of frames as pages,
     /// to come): the page this view shows, from 0. Each view its own, so
     /// two windows can show two pages of one document.

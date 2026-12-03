@@ -559,6 +559,10 @@ pub const TilePrototype = struct {
     sketch: ?PrototypeSketch = null,
     /// The 3D references its tiles carry, by tile size (see `TileSolid`).
     solids: []const TileSolid = &.{},
+    /// Its tiles' height in 3D views where they carry no 3D reference, mm:
+    /// each tile's outline extruded that far up from its panel, its text on
+    /// top (the owner, 2026-12-03). Null: drawn flat on the panel.
+    depth: ?f64 = null,
     /// What happens to one of its tiles that lands at the start of a
     /// segment after a soft break: kept (blanks, like a keyboard's gaps), or
     /// dropped (a space between words).

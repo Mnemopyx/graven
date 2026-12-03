@@ -144,7 +144,7 @@ pub const testing_api = struct {
     }
     /// Whether the active view shows its plan in 3D, through OCCT.
     pub fn view3dOn() bool {
-        return cams[vl.active].on;
+        return vl.views[vl.active].solid;
     }
     /// How many windows (splits) the view area has.
     pub fn windowCount() usize {
@@ -3758,7 +3758,7 @@ fn frame() !dvui.App.Result {
         if (!env_view3d_done and state.model.plans.items.len > 0) {
             env_view3d_done = true;
             showManufactureView(state.model.plans.items[0].id);
-            cams[vl.active].on = true;
+            vl.views[vl.active].solid = true;
             cams[vl.active].set = false;
         }
     }
@@ -3768,7 +3768,17 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_DEPTH") == null) env_depth_done = true;
         if (!env_depth_done and env_sheet_frames >= 20 and activeKind() == .canvas and !state.model.isEmptyPart() and state.placed_rev == state.model.revision) {
             env_depth_done = true;
-            cams[vl.active].on = true;
+            // GRAVEN_TILE_DEPTH=mm: every tile prototype that height in 3D
+            // (`mm!`: its 3D references dropped, so the height shows).
+            if (platform.env("GRAVEN_TILE_DEPTH")) |t| if (std.fmt.parseFloat(f64, std.mem.trimEnd(u8, t, "!")) catch null) |h| {
+                for (state.model.prototypes.items) |pr| {
+                    var np = pr;
+                    np.depth = h;
+                    if (std.mem.endsWith(u8, t, "!")) np.solids = &.{};
+                    _ = act(.setPrototype, .{ pr.id, np }) catch {};
+                }
+            };
+            vl.views[vl.active].solid = true;
             cams[vl.active].set = false;
         }
         if (!env_depth_done) dvui.refresh(null, @src(), null);
@@ -5536,14 +5546,8 @@ fn runAction(inv: keymap.Invocation) bool {
             return true;
         },
         kact("view.depth") => {
-            // The active view in depth, or flat again: a canvas, or a
-            // plan's view (its 3D).
-            if (activeKind() != .canvas and activeKind() != .manufacture) return false;
-            const cam = &cams[vl.active];
-            cam.on = !cam.on;
-            cam.set = false;
-            dvui.refresh(null, @src(), null);
-            return true;
+            // The active view's other viewport: 3D from 2D, 2D from 3D.
+            return otherViewport(true);
         },
         kact("view.canvas-theme") => setCanvasTheme(if (inv.arg < 0 or inv.arg >= canvas_theme.all.len) canvas_theme.current.next() else @fromBackingInt(@intCast(inv.arg))),
         kact("view.snap-objects") => {
@@ -7323,7 +7327,7 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.view.snap-grid", snap_grid, "view", kact("view.snap-grid"), 0, false, 11)) m.close();
             if (menuAction("menu.view.snap-objects", snap_objects, "view", kact("view.snap-objects"), 0, false, 12)) m.close();
         }
-        if (menuAction("menu.view.depth", cams[vl.active].on, "view", kact("view.depth"), 0, false, 13)) m.close();
+        if (menuAction("menu.view.depth", false, "view", kact("view.depth"), 0, false, 13)) m.close();
         if (tmenuE(@src(), "menu.view.canvas-theme", false, .{ .submenu = true }, .{ .expand = .horizontal })) |tr| {
             var tm = menus.floatingMenu(@src(), .{ .from = tr }, .{});
             defer tm.deinit();
@@ -9001,7 +9005,9 @@ fn takeCanvas(to: u8) void {
 fn activateView(to: u8) void {
     // Its part the current one.
     _ = enterViewPart(to);
-    if (vl.views[to].kind == .canvas) takeCanvas(to);
+    // A 3D view draws no flat canvas: the canvas's state stays with the
+    // 2D view that has it (a 3D view looks at its space through its slot).
+    if (vl.views[to].kind == .canvas and !vl.views[to].solid) takeCanvas(to);
     vl.select(to);
     // Keys go to the view now active.
     if (vl.views[to].kind == .canvas) {
@@ -9050,7 +9056,7 @@ fn keepWorkedPreview() void {
 /// otherwise permanent (and a tab already there becomes permanent too).
 fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 {
     for (vl.nodes[leaf].tabList()) |t| {
-        if (vl.views[t].kind != view.kind or !partView(t)) continue;
+        if (vl.views[t].kind != view.kind or vl.views[t].solid != view.solid or !partView(t)) continue;
         if (if (view.kind == .canvas) viewSpace(t) == space else vl.views[t].target == view.target) {
             if (!preview) view_preview[t] = false;
             activateView(t);
@@ -9211,7 +9217,7 @@ fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     if (state.model.isEmptyPart()) return "Start";
     if (vl.views[i].kind == .manufacture) {
         const pi = state.model.planIndex(@enumFromInt(vl.views[i].target)) orelse return "Plan";
-        return std.fmt.bufPrint(buf, "Making: {s}", .{state.model.plans.items[pi].name}) catch "Plan";
+        return std.fmt.bufPrint(buf, "Making: {s}{s}", .{ state.model.plans.items[pi].name, if (vl.views[i].solid) " · 3D" else "" }) catch "Plan";
     }
     if (vl.views[i].kind == .sheet) {
         const si = state.model.sheetIndex(@enumFromInt(vl.views[i].target)) orelse return "Sheet";
@@ -9230,13 +9236,14 @@ fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     var alike: usize = 0;
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (!partView(j) or vl.views[j].kind != .canvas) continue;
+        if (!partView(j) or vl.views[j].kind != .canvas or vl.views[j].solid != vl.views[i].solid) continue;
         if (viewSpace(j) != space) continue;
         alike += 1;
         if (j == i) nth = alike;
     }
-    if (alike <= 1) return name;
-    return std.fmt.bufPrint(buf, "{s} ({d})", .{ name, nth }) catch name;
+    const d3 = if (vl.views[i].solid) " · 3D" else "";
+    if (alike <= 1) return std.fmt.bufPrint(buf, "{s}{s}", .{ name, d3 }) catch name;
+    return std.fmt.bufPrint(buf, "{s} ({d}){s}", .{ name, nth, d3 }) catch name;
 }
 
 /// The panes the active view's kind wants: a sheet view no tools.
@@ -9770,7 +9777,7 @@ fn canvasView(v: u8) void {
     defer switchPart(was);
     if (state.model.isEmptyPart()) return partStartChooser(v == vl.active);
     // In depth (3): the canvas's panels as solids on its plane.
-    if (cams[v].on) {
+    if (vl.views[v].solid) {
         if (v != canvas_owner) swapView(v);
         defer if (v != canvas_owner) swapView(v);
         return canvasDepth(v);
@@ -14187,15 +14194,6 @@ fn planEditor(id: ObjectId) void {
         propText("Active", "{s}", .{"this plan"}, 102);
     } else keyButton(@src(), "make-this-plan-active", 0, .{ .expand = .horizontal, .id_extra = 102 });
 
-    // How the plan's view shows it, when one is active.
-    if (activeKind() == .manufacture and vl.views[vl.active].target == @intFromEnum(id)) {
-        const cam = &cams[vl.active];
-        const names = [_][]const u8{ "From above", "3D, through OCCT" };
-        if (choiceRow("Shown as", &names, if (cam.on) 1 else 0, 103)) |k| {
-            cam.on = k == 1;
-            cam.set = false;
-        }
-    }
     if (numberProp("Max error, mm", p.tolerance, 0.001, 1, 104)) |v| {
         var n = planCopy(p);
         n.tolerance = v;
@@ -14704,7 +14702,6 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
 const occt3d = @import("graven_occt3d");
 
 const Cam3d = struct {
-    on: bool = false,
     set: bool = false,
     yaw: f64 = -0.5,
     pitch: f64 = 0.85,
@@ -15346,12 +15343,12 @@ fn manufactureView(v: u8) void {
     const cam = &cams[v];
     if (mfg_reveal) |rv| if (rv.view == v) {
         mfg_reveal = null;
-        if (!cam.on) _ = revealIn(&look, rv.box, area, area, @min(area.w, area.h));
+        if (!vl.views[v].solid) _ = revealIn(&look, rv.box, area, area, @min(area.w, area.h));
     };
     for (dvui.events()) |*e| {
         if (e.evt != .mouse) continue;
         const me = e.evt.mouse;
-        if (cam.on) {
+        if (vl.views[v].solid) {
             orbitEvent(e, box.data(), area, cam, v, active);
             continue;
         }
@@ -15394,7 +15391,7 @@ fn manufactureView(v: u8) void {
     // the view.
     const prev_clip = dvui.clip(area);
     defer dvui.clipSet(prev_clip);
-    if (cam.on) {
+    if (vl.views[v].solid) {
         // The parts first: a widget made before them would clip them to
         // itself.
         const src: MeshSource = .{ .plan = plan.id };
@@ -15511,16 +15508,22 @@ fn canvasDepth(v: u8) void {
     const slot = sourceMesh(src, depth_tolerance);
     const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
     if (got) |ms| {
-        if (refit) fitCam(cam, area, ms);
+        if (refit) cam.set = false;
         if (!cam.set) {
-            // From where the flat canvas looked, at its zoom, turned and
-            // tilted a little: depth shows at once.
-            fitCam(cam, area, ms);
-            if (state.view.ppm > 0 and platform.env("GRAVEN_CAM3D") == null) {
-                cam.target = .{ state.view.cx, state.view.cy, 0 };
-                cam.ppm = state.view.ppm;
+            // Fitted to the space's panels (not the plane round them),
+            // turned and tilted a little: depth shows at once.
+            if (platform.env("GRAVEN_CAM3D") == null) {
                 cam.yaw = -0.35;
                 cam.pitch = 0.9;
+            }
+            fitCam(cam, area, ms);
+            var b = geom.Box.empty;
+            for (state.model.panels.items, 0..) |pn, pi| if (pn.space == sid) {
+                b = b.join(panelBox(pi));
+            };
+            if (!b.isEmpty() and platform.env("GRAVEN_CAM3D") == null) {
+                cam.target = .{ (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, 0 };
+                cam.ppm = 0.8 * @min(area.w / @max(b.width(), 1), area.h / @max(b.height(), 1));
             }
         }
         drawMesh(v, area, cam.*, ms);
@@ -15529,7 +15532,7 @@ fn canvasDepth(v: u8) void {
     defer cap.deinit();
     var cb: [200]u8 = undefined;
     if (got) |ms| {
-        cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: flat.", .{ ms.tris.len, slot.?.ms, if (meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = colors.guide } });
+        cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = colors.guide } });
     } else if (mesh_job != null) {
         cap.addText("Giving the canvas depth…", .{ .color_text = .{ .color = colors.guide } });
     } else cap.addText(std.fmt.bufPrint(&cb, "No depth: {s}.", .{(if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out"}) catch "", .{ .color_text = .{ .color = colors.overflow } });
@@ -37700,12 +37703,49 @@ fn addFabLayer(pi: usize, add: layout.model.FabLayer, key: []const u8) bool {
 /// The active canvas view shown in depth (after a pad or pocket: what it
 /// made is seen at once).
 fn showDepth() void {
-    if (activeKind() != .canvas) return;
-    if (!cams[vl.active].on) {
-        cams[vl.active].on = true;
-        cams[vl.active].set = false;
-    }
+    if (activeKind() != .canvas or vl.views[vl.active].solid) return;
+    _ = otherViewport(false);
     dvui.refresh(null, @src(), null);
+}
+
+/// 3: the active view's other viewport onto what it shows (a canvas's
+/// space, a plan): a 3D view from a 2D one, a 2D view from a 3D one. One
+/// already open is brought forward; else a new one opens beside, side by
+/// side. `focus`: it becomes the active view (else the active view stays,
+/// the other shown beside it).
+fn otherViewport(focus: bool) bool {
+    const from = vl.active;
+    const fv = vl.views[from];
+    if (fv.kind != .canvas and fv.kind != .manufacture) return false;
+    const want = !fv.solid;
+    const space = viewSpace(from);
+    for (0..docviews.max_views) |k| {
+        const j: u8 = @intCast(k);
+        if (!partView(j) or vl.views[j].kind != fv.kind or vl.views[j].solid != want) continue;
+        if (if (fv.kind == .canvas) viewSpace(j) != space else vl.views[j].target != fv.target) continue;
+        // Its window shows it (another tab there gives way).
+        if (vl.leafOf(j)) |leaf| {
+            const n = &vl.nodes[leaf];
+            n.current = @intCast(std.mem.indexOfScalar(u8, n.tabList(), j) orelse n.current);
+        }
+        if (focus) activateView(j);
+        return true;
+    }
+    var view: docviews.View = .{ .kind = fv.kind, .target = if (fv.kind == .canvas) spaceTarget(space) else fv.target, .part = curPartId(), .solid = want };
+    view.page = fv.page;
+    const look = state.view;
+    const nv = vl.split(from, .across, view) orelse {
+        tell("No more views fit. ");
+        return false;
+    };
+    vl.active = from;
+    if (fv.kind == .canvas) {
+        view_slots[nv] = .{ .view = look, .space = space };
+        view_slots[nv].view.fit = null;
+    }
+    cams[nv] = .{};
+    if (focus) activateView(nv) else if (fv.kind == .canvas) takeCanvas(from);
+    return true;
 }
 
 /// E: the chosen panel's outline padded (its holes cut through), or a
@@ -37786,7 +37826,7 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
     if (sketch_edit != null) leaveSketch();
     if (m.spaceIndex(m.panels.items[pi].space)) |sp| for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (partView(j) and vl.views[j].kind == .canvas and viewSpace(j) == sp) {
+        if (partView(j) and vl.views[j].kind == .canvas and !vl.views[j].solid and viewSpace(j) == sp) {
             activateView(j);
             break;
         }
@@ -43154,6 +43194,14 @@ fn reference3dProperties(index: usize) void {
 /// carry and how far it is turned.
 fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototype) void {
     const m = &state.model;
+    // In 3D, a tile with no 3D reference stands this high (0: flat).
+    heading("In 3D", .{}, 1498);
+    if (numberProp("Height in 3D, mm", p.depth orelse 0, 0, 1000, 1499)) |v| {
+        var np = p;
+        np.depth = if (v > 0) v else null;
+        actM(mergeKey(.{ "proto depth", id }), .setPrototype, .{ id, np }) catch {};
+    }
+    endSection();
     if (m.references3d.items.len == 0 and p.solids.len == 0) return;
     const ar = dvui.currentWindow().arena();
     var sizes: std.ArrayList([2]f64) = .empty;

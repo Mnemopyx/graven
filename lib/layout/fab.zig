@@ -85,7 +85,7 @@ pub const print_skin = 0.06;
 /// through, and its text, ink and fills printed on its top.
 pub fn depth(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face) ![]const Step {
     const own = m.panels.items[panel].fab;
-    if (own.layers.len > 0) return (try planOf(a, m, panel, placed, faces, own, null)).steps;
+    if (own.layers.len > 0) return tileSteps(a, m, placed, faces, (try planOf(a, m, panel, placed, faces, own, null)).steps);
     const base = stock_colour;
     const layers = [_]model.FabLayer{
         .{ .name = "Stock", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = own.thickness, .op = .{ .add = base } },
@@ -96,7 +96,50 @@ pub fn depth(a: Allocator, m: *const model.Model, panel: usize, placed: *const p
     };
     var fab = own;
     fab.layers = &layers;
-    return (try planOf(a, m, panel, placed, faces, fab, null)).steps;
+    const steps = (try planOf(a, m, panel, placed, faces, fab, null)).steps;
+    return tileSteps(a, m, placed, faces, steps);
+}
+
+/// `steps` with the panel's raised tiles added: each tile carrying no 3D
+/// reference whose prototype gives a height (`TilePrototype.depth`), its
+/// outline extruded that far up from the top of `steps`, its text printed
+/// on it. (Tiles carrying a 3D reference show that instead: the views
+/// place it.)
+pub fn tileSteps(a: Allocator, m: *const model.Model, placed: *const place.Placed, faces: []const *font.Face, steps: []const Step) ![]const Step {
+    var top: f64 = 0;
+    for (steps) |st| if (st.op == .add) {
+        top = @max(top, st.z1);
+    };
+    var out: std.ArrayList(Step) = .empty;
+    try out.appendSlice(a, steps);
+    for (placed.tiles) |pt| {
+        if (pt.spacer or pt.grid != null) continue;
+        const ti = m.tileIndex(pt.id) orelse continue;
+        const tile = m.tiles.items[ti];
+        if (tile.removed) continue;
+        const pk = m.protoIndex(tile.prototype) orelse continue;
+        const proto = m.prototypes.items[pk];
+        const h = proto.depth orelse continue;
+        if (!(h > 0) or proto.solidFor(tile.w, tile.h) != null) continue;
+        const b = pt.body;
+        // Its drawing's outline; with no drawing, its body.
+        const outline: geom.Outline = if (largest(pt.shapes)) |sh| sh.outline else blk: {
+            const r = try art.primitive(a, "body", .{ .rect = .{ .w = b.width(), .h = b.height() } }, .{});
+            break :blk try r[0].outline.transformed(a, .{ .e = b.x0, .f = b.y0 });
+        };
+        try out.append(a, .{ .layer = 0, .pieces = try a.dupe(geom.Outline, &.{outline}), .z0 = top, .z1 = top + h, .op = .{ .add = stock_colour } });
+        var glyphs: std.ArrayList(geom.Outline) = .empty;
+        for (placed.labels) |l| {
+            const lt = l.tile orelse continue;
+            if (lt != pt.id) continue;
+            for (try l.render.outlines(a, faces)) |g| {
+                if (g.contours.len == 0) continue;
+                try glyphs.append(a, try g.transformed(a, l.frame()));
+            }
+        }
+        if (glyphs.items.len > 0) try out.append(a, .{ .layer = 0, .pieces = glyphs.items, .z0 = top + h, .z1 = top + h + print_skin, .op = .{ .add = print_colour } });
+    }
+    return out.items;
 }
 
 /// As `planWith`, for stack `fab` (the panel's own, or one made for it).

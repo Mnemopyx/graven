@@ -1307,6 +1307,19 @@ Built (first slice):
 
 Not yet: per-panel depth inputs in Properties beyond the existing thickness and layer stack (an extrusion height, engrave or emboss depth for text and ink, textures); canvas text and art outside any panel (tracks on the canvas, shapes not promoted) printed on the plane; picking and editing in depth; holder shapes' cuts in their holder; speed (HP-15C: 47k triangles, about 2–3 s through OCCT in the cloud, debug build); textures (image fills) as surface images.
 
+### 2D and 3D viewports (2026-12-03)
+
+The owner, 2026-12-03: 2D and 3D are two kinds of viewport onto one scene; a 2D view never turns 3D, a 3D view is always clearly 3D, and both can be open at once (tabs, splits). Blueprint "2D and 3D viewports onto one scene".
+
+- `docviews.View.solid`: a view is a 2D or a 3D viewport, set when it opens, saved with the layout. A 3D tab reads "Canvas · 3D" ("Making: … · 3D" for a plan).
+- 3 (View › 2D / 3D view (beside)): the other viewport of the same canvas or plan: an open one brought forward, else a new one split beside. From a 3D view, back to its 2D view. The plan view's "Shown as" choice is gone.
+- A 3D view does not take the canvas's state: the 2D view keeps its look, selection and keys. It opens fitted to its space's panels.
+- Part Design's E and D open the 3D view beside the 2D one instead of turning it.
+- Tiles: a 3D reference for the tile's size stands in the 3D view (as before); with none, `TilePrototype.depth` (Properties › In 3D › Height in 3D, mm) raises the tile's outline that far, its text printed on top (`fab.tileSteps`, in the canvas's depth; not yet in plans).
+- `GRAVEN_DEPTH=1` opens the first view as a 3D view; `GRAVEN_TILE_DEPTH=mm` gives every prototype that height (`mm!` also drops their 3D references).
+
+Not yet: silhouettes (a tile with no drawing but a 3D object drawn in 2D as the object seen from above: `refFaces` gives the faces, z up, centred as tiles carry them; union of their outlines); tile heights in a plan's 3D view.
+
 ### Part Design on the canvas (2026-12-03)
 
 The owner, 2026-12-03: "Basic workflow similar to FreeCAD part design workbench. Bottom outline. Extrude. Apply sketch at extruded face. Pocket to apply recesses/holes." This goes past the earlier "no 3D design" line: a small set of features, on the sketch editor and the panel's fab stack (no new solid model).
