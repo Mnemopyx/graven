@@ -40932,11 +40932,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         if (!it.shows(.points)) continue;
         // A Bézier curve's handles: construction lines from its ends to
         // their control points (dragged to shape it), never output.
-        if (g.kind == .bezier) {
-            const q = s.bezierPoints(g.kind.bezier);
-            skDashed(&.{ skPx(area, it, q[0]), skPx(area, it, q[1]) }, colors.construction, px);
-            skDashed(&.{ skPx(area, it, q[3]), skPx(area, it, q[2]) }, colors.construction, px);
-        }
+        if (g.kind == .bezier) skBezierHandles(area, it, s, g.kind.bezier, px);
         var buf: [sk_points_max]skl.PointRef = undefined;
         const ext = skExternalObject(s, id);
         for (skPointsOf(s, g, &buf, id)) |r| {
@@ -41092,8 +41088,13 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
 /// where a click puts the next.
 fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) void {
     const ar = dvui.currentWindow().arena();
-    const last = sk_clicks[sk_nclicks - 1];
-    skDashed(&.{ skPx(area, it, last), skPx(area, it, p) }, colors.construction, px);
+    // A Bézier curve's handles are guides of their own (drawn with the
+    // curve below, each from the end it belongs to): no guide from the
+    // last click, which is the other end or the other handle.
+    if (!(sk_tool == .bezier and sk_nclicks >= 2)) {
+        const last = sk_clicks[sk_nclicks - 1];
+        skDashed(&.{ skPx(area, it, last), skPx(area, it, p) }, colors.construction, px);
+    }
     // Tessellating finds the area round each click: not done each frame.
     if (sk_tool == .tessellate) return;
     var sb = it.sketch.clone(ar) catch return;
@@ -41108,6 +41109,7 @@ fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) 
             skDrawGeometry(area, it, g, colors.construction, px, true);
             continue;
         }
+        if (g.kind == .bezier) skBezierHandles(area, it, &sb, g.kind.bezier, px);
         var segs: std.ArrayList(geom.Segment) = .empty;
         switch (g.kind) {
             .point => |q| skDot(skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, colors.select),
@@ -41115,6 +41117,14 @@ fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) 
         }
         for (segs.items) |sg| skPreview(area, it, &.{sg});
     }
+}
+
+/// A Bézier curve's handles: construction lines from its ends to their
+/// control points, never output.
+fn skBezierHandles(area: dvui.Rect.Physical, it: SkPlace, s: anytype, bz: anytype, px: f32) void {
+    const q = s.bezierPoints(bz);
+    skDashed(&.{ skPx(area, it, q[0]), skPx(area, it, q[1]) }, colors.construction, px);
+    skDashed(&.{ skPx(area, it, q[3]), skPx(area, it, q[2]) }, colors.construction, px);
 }
 
 /// The clicks a tool's preview is made from: those made, the pointer `p`
