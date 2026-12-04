@@ -1477,8 +1477,9 @@ pub const Space = struct {
     /// which has none. Content past it is flagged, not refused.
     bound: ?geom.Box = null,
     groups: std.ArrayList(Group) = .empty,
-    /// Views of other spaces placed in this one.
-    views: std.ArrayList(SpaceView) = .empty,
+    /// Insets: views of other spaces placed in this one. (Saved as
+    /// `views`, the name the file and the op log know.)
+    views: std.ArrayList(Inset) = .empty,
     /// Its layers, bottom first. There is always one at least.
     layers: std.ArrayList(Layer) = .empty,
     /// The layer an object with no layer of its own (`.none`) is on; the
@@ -1488,9 +1489,9 @@ pub const Space = struct {
     images: std.ArrayList(Image) = .empty,
     /// Figures placed in it, each with its own boundary.
     figure_places: std.ArrayList(FigurePlace) = .empty,
-    /// Views of the document's sketches placed in it: what is drawn in it
-    /// with a sketch.
-    sketch_views: std.ArrayList(SketchView) = .empty,
+    /// Insets of the document's sketches placed in it: what is drawn in it
+    /// with a sketch. (Saved as `sketch_views`.)
+    sketch_views: std.ArrayList(SketchInset) = .empty,
     /// Construction lines: infinite lines, guides for alignment and
     /// attachment, never drawn as output (a canvas or a frame holds no
     /// drawing of its own).
@@ -1776,10 +1777,11 @@ pub const SketchItem = struct {
 /// corners `h` (regular when `h` is `w` · 2/√3).
 pub const ShapeSketch = enum { circle, rectangle, rounded_rectangle, slot, hexagon };
 
-/// A view of a sketch placed in a space: what shows there of the sketch,
-/// its origin at `at`. A sketch is the document's; drawing one on a canvas
-/// or in a frame places a view of it there.
-pub const SketchView = struct {
+/// An inset of a sketch placed in a space: what shows there of the
+/// sketch, its origin at `at`. A sketch is the document's; drawing one on a
+/// canvas or in a frame places an inset of it there. (The op log's actions
+/// on it keep their old names: `addSketchView` and the rest.)
+pub const SketchInset = struct {
     id: ObjectId = .none,
     /// The sketch (its `SketchItem.id`).
     sketch: ObjectId,
@@ -2132,11 +2134,13 @@ pub const LayerIssue = struct {
 /// The least resolution an image is printed at without a flag.
 pub const min_print_dpi = 150.0;
 
-/// A view: a live, read-only window onto another space (its source),
-/// placed in this one at a scale. What changes in the source shows in the
+/// An inset (formerly a placed view): a live, read-only window onto
+/// another space (its source), placed in this one at a scale, like a
+/// detail inset in an atlas. The op log's actions on it keep their old
+/// names (`addView`, `moveView`, `setViewScale`, `removeView`). What changes in the source shows in the
 /// view at once; nothing in it can be picked or edited through the view.
 /// A frame used this way many times is a symbol.
-pub const SpaceView = struct {
+pub const Inset = struct {
     id: ObjectId = .none,
     name: []const u8,
     /// The space it shows (see `Model.spaceIndex`).
@@ -2154,7 +2158,7 @@ pub const SpaceView = struct {
 
     /// Where source point `q` lands in the host, given the window's corner
     /// `corner`.
-    pub fn toHost(v: SpaceView, corner: geom.Point, q: geom.Point) geom.Point {
+    pub fn toHost(v: Inset, corner: geom.Point, q: geom.Point) geom.Point {
         return .{ .x = v.at.x + (q.x - corner.x) * v.scale, .y = v.at.y + (q.y - corner.y) * v.scale };
     }
 };
@@ -4993,7 +4997,7 @@ pub const Model = struct {
         return null;
     }
 
-    pub fn sketchView(m: *Model, space: usize, view: usize) Error!*SketchView {
+    pub fn sketchView(m: *Model, space: usize, view: usize) Error!*SketchInset {
         if (space >= m.spaces.items.len or view >= m.spaces.items[space].sketch_views.items.len) return error.NoSuchItem;
         return &m.spaces.items[space].sketch_views.items[view];
     }
@@ -5507,7 +5511,7 @@ pub const Model = struct {
     pub fn addCaption(m: *Model, view: ObjectId, from: sketch_.caption.From, style: StyleId, pitch: f64, length: f64) Error!Caption {
         if (!(pitch > 0) or !(length > 0)) return error.BadSize;
         var space: ?usize = null;
-        var v: SketchView = undefined;
+        var v: SketchInset = undefined;
         for (m.spaces.items, 0..) |sp, si| for (sp.sketch_views.items) |x| {
             if (x.id == view) {
                 space = si;

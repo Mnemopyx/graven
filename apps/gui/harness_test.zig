@@ -395,11 +395,11 @@ fn makeKeyPrototype(r: *Run) !void {
     try r.press("tool.add-prototype");
     try r.field("prototype.name", "key");
     try r.field("prototype.unit", "19.05");
-    inline for (.{ "left", "right", "top", "bottom" }) |side| try r.field("prototype.body-inset-" ++ side, "0.475");
-    try r.field("prototype.face-inset-left", "2.7");
-    try r.field("prototype.face-inset-right", "2.7");
-    try r.field("prototype.face-inset-top", "1.6");
-    try r.field("prototype.face-inset-bottom", "3.6");
+    inline for (.{ "left", "right", "top", "bottom" }) |side| try r.field("prototype.body-margin-" ++ side, "0.475");
+    try r.field("prototype.face-margin-left", "2.7");
+    try r.field("prototype.face-margin-right", "2.7");
+    try r.field("prototype.face-margin-top", "1.6");
+    try r.field("prototype.face-margin-bottom", "3.6");
     try r.field("prototype.widths", "1, 1.25, 1.5, 1.75, 2, 2.25, 2.75, 6.25");
     try r.field("prototype.heights", "1, 2");
     // Slots, one legend each, overlapping: top (the whole face), bottom
@@ -409,7 +409,7 @@ fn makeKeyPrototype(r: *Run) !void {
     try r.field("prototype.slot.track1.name", "bottom");
     try r.choose("prototype.slot.bottom.style", "legend");
     try r.choose("prototype.slot.bottom.set-from", "start");
-    try r.field("prototype.slot.bottom.inset-top", "6.45");
+    try r.field("prototype.slot.bottom.margin-top", "6.45");
     try r.press("prototype.add-track");
     try r.field("prototype.slot.track1.name", "words");
     try r.choose("prototype.slot.words.style", "legend words");
@@ -847,8 +847,8 @@ fn makePlainPrototype(r: *Run, name: []const u8, face: []const u8) !void {
     try r.field("prototype.name", name);
     try r.field("prototype.unit", "");
     inline for (.{ "left", "right", "top", "bottom" }) |side| {
-        try r.field("prototype.body-inset-" ++ side, "0");
-        try r.field("prototype.face-inset-" ++ side, face);
+        try r.field("prototype.body-margin-" ++ side, "0");
+        try r.field("prototype.face-margin-" ++ side, face);
     }
     try r.press("prototype.remove-art");
 }
@@ -859,7 +859,7 @@ fn setTrack(r: *Run, track: []const u8, style: []const u8, from: []const u8, ins
     try r.choose(try std.fmt.bufPrint(&b, "prototype.slot.{s}.style", .{track}), style);
     try r.choose(try std.fmt.bufPrint(&b, "prototype.slot.{s}.set-from", .{track}), from);
     for (insets, [_][]const u8{ "left", "right", "top", "bottom" }) |v, side| {
-        try r.field(try std.fmt.bufPrint(&b, "prototype.slot.{s}.inset-{s}", .{ track, side }), v);
+        try r.field(try std.fmt.bufPrint(&b, "prototype.slot.{s}.margin-{s}", .{ track, side }), v);
     }
 }
 

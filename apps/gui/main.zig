@@ -951,11 +951,11 @@ const Context = union(enum) {
             .figure_place => "Placed figure",
             .group => "Group",
             .selection => "Selection",
-            .view => "View",
+            .view => "Inset",
             .layer => "Layer",
             .image => "Reference image",
             .guide => "Construction line",
-            .sketch => "Sketch view",
+            .sketch => "Sketch inset",
             .sketches => "Sketches",
             .sketch_def => "Sketch",
             .figures => "Figures",
@@ -1505,7 +1505,7 @@ fn showPartView(only: bool) void {
     }
     const leaf = vl.leafOf(vl.active) orelse return;
     const nv = vl.addTab(vl.currentOf(leaf), .{ .part = curPartId() }) orelse {
-        tell("No more views fit. ");
+        tell("No more viewports fit. ");
         return;
     };
     view_slots[nv] = .{ .view = look, .space = shown_space };
@@ -1894,7 +1894,7 @@ fn showHome() void {
     }
     const leaf = vl.leafOf(vl.active) orelse return;
     const nv = vl.addTab(vl.currentOf(leaf), .{ .kind = .home, .part = curPartId() }) orelse {
-        tell("No more views fit. ");
+        tell("No more viewports fit. ");
         return;
     };
     vl.select(nv);
@@ -3964,7 +3964,7 @@ fn frame() !dvui.App.Result {
     }
     if (close_home) |h| {
         close_home = null;
-        closeSpaceViews(h);
+        closeSpaceViewports(h);
     }
     if (delete_sketch != .none) {
         const id = delete_sketch;
@@ -5662,7 +5662,8 @@ fn actV(comptime tag: history.Tag, args: history.Args(@tagName(tag))) void {
 fn contextGroup(c: Context) []const u8 {
     return switch (c) {
         .region => "track",
-        .sketch => "sketch-view",
+        .sketch => "sketch-inset",
+        .view => "inset",
         .sketch_def => "sketch",
         .figure_def => "figure",
         else => @tagName(c),
@@ -8264,7 +8265,7 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
         const now = std.Io.Clock.awake.now(dvui.io).toMilliseconds();
         if (tree_click.key == key and now - tree_click.ms < 400) {
             tree_click = .{};
-            if (ctx == .space) showSpaceView(ctx.space);
+            if (ctx == .space) showSpaceViewport(ctx.space);
             if (ctx == .sheet) showSheetView(ctx.sheet);
         } else tree_click = .{ .key = key, .ms = now };
         chooseInBrowser(ctx);
@@ -8629,8 +8630,8 @@ fn contextExtents() geom.Box {
         .space => return contentExtents(),
         .panel => |pi| return state.model.panels.items[pi].box(),
         .art => |l| return onSheet(.{ .panel = l.panel }, state.model.panels.items[l.panel].art.items[l.index].box()),
-        .view => |v| if (viewAt(v.space, v.index)) |sv| {
-            const b = viewBox(sv);
+        .view => |v| if (insetAt(v.space, v.index)) |sv| {
+            const b = insetBox(sv);
             if (!b.isEmpty()) return withNameRoom(b);
         },
         .image => |im| if (imageAt(im.space, im.index)) |image| return image.box(),
@@ -9551,7 +9552,7 @@ fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 
     const old = if (preview) previewIn(leaf) else null;
     const from = vl.active;
     const nv = vl.addTab(vl.currentOf(leaf), view) orelse {
-        tell("No more views fit. ");
+        tell("No more viewports fit. ");
         return null;
     };
     vl.views[nv].part = curPartId();
@@ -10436,8 +10437,8 @@ fn tabAddPopup(leaf: u8) void {
     var buf: [128]ViewContext = undefined;
     const all = viewContexts(&buf);
     const filter_tag = uniqueTag("views.filter");
-    checkElement(filter_tag, .field, "Find a context");
-    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = &tab_add_filter }, .placeholder = "Find a context" }, .{ .expand = .horizontal, .tag = filter_tag });
+    checkElement(filter_tag, .field, "Find a space");
+    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = &tab_add_filter }, .placeholder = "Find a space" }, .{ .expand = .horizontal, .tag = filter_tag });
     if (tab_add_new) {
         dvui.focusSubwindow(fm.data().id, null);
         dvui.focusWidget(te.data().id, fm.data().id, null);
@@ -10457,7 +10458,7 @@ fn tabAddPopup(leaf: u8) void {
             const name = viewLabel(&lb, t);
             if (!filterMatches(name, filter)) continue;
             if (!any) {
-                dvui.labelNoFmt(@src(), "This window", .{}, .{ .id_extra = 2000, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+                dvui.labelNoFmt(@src(), "This view", .{}, .{ .id_extra = 2000, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
                 any = true;
             }
             if (first_tab == null and t != cur) first_tab = t;
@@ -10551,7 +10552,7 @@ fn splitView(dir: docviews.Dir) void {
     const target = vl.views[from].target;
     // A sheet's: another view of the sheet; a canvas's: of its space.
     const nv = vl.split(from, dir, if (kind == .sheet) .{ .kind = .sheet, .target = target, .part = curPartId() } else .{ .target = spaceTarget(space), .part = curPartId() }) orelse {
-        tell("No more views fit. ");
+        tell("No more viewports fit. ");
         return;
     };
     vl.active = from;
@@ -10583,7 +10584,7 @@ fn openBeside(view: docviews.View) void {
     }
     const from = vl.active;
     const nv = vl.split(from, .across, view) orelse {
-        tell("No more views fit. ");
+        tell("No more viewports fit. ");
         return;
     };
     vl.views[nv].part = curPartId();
@@ -10641,7 +10642,7 @@ fn closeView(v: u8) void {
 
 /// Shows space `space` in a view filling the region: one already showing
 /// it, else a new tab beside the active view. Again: the splits back.
-fn showSpaceView(space: usize) void {
+fn showSpaceViewport(space: usize) void {
     const target = spaceTarget(space);
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
@@ -10657,7 +10658,7 @@ fn showSpaceView(space: usize) void {
     vl.toggleMaximize(nv);
 }
 
-/// As `showSpaceView`, for sheet `id`.
+/// As `showSpaceViewport`, for sheet `id`.
 fn showSheetView(id: layout.model.ObjectId) void {
     var buf: [docviews.max_views]u8 = undefined;
     const have = vl.viewsOf(curPartId(), .sheet, @intFromEnum(id), &buf);
@@ -11633,7 +11634,7 @@ fn frameProperties(space: usize) !void {
     propText("Panels", "{d}", .{panels}, 4);
     keyButton(@src(), "fit-frame-to-its-contents", 0, .{ .margin = .{ .y = 8 } });
     layersList(space);
-    placeViewButtons(space);
+    placeInsetButtons(space);
 }
 
 /// A group's properties: what it holds, and how to move or dissolve it.
@@ -11908,7 +11909,7 @@ fn canvasProperties() !void {
     }
     try propFont("Legend font", 7);
     layersList(0);
-    placeViewButtons(0);
+    placeInsetButtons(0);
 }
 
 /// Makes a shape from a finished drag (the owner, 2026-12-02): the kind
@@ -17270,7 +17271,7 @@ fn placeImage(path: []const u8) void {
 /// drawing).
 const view_depth = 6;
 
-fn viewAt(space: usize, index: usize) ?layout.model.SpaceView {
+fn insetAt(space: usize, index: usize) ?layout.model.Inset {
     if (space >= state.model.spaces.items.len) return null;
     const list = state.model.spaces.items[space].views.items;
     return if (index < list.len) list[index] else null;
@@ -17278,15 +17279,15 @@ fn viewAt(space: usize, index: usize) ?layout.model.SpaceView {
 
 /// What a view shows, in its source's coordinates: its window, else the
 /// source frame's boundary, else all the source holds.
-fn viewWindow(sv: layout.model.SpaceView) geom.Box {
+fn insetWindow(sv: layout.model.Inset) geom.Box {
     if (sv.window) |w| return w;
     if (state.model.spaceIndex(sv.source)) |src| if (state.model.spaces.items[src].bound) |b| return b;
     return extentsOf(state.model.spaceIndex(sv.source) orelse return .empty, 1);
 }
 
 /// Where a view lies in its host, mm.
-fn viewBox(sv: layout.model.SpaceView) geom.Box {
-    const w = viewWindow(sv);
+fn insetBox(sv: layout.model.Inset) geom.Box {
+    const w = insetWindow(sv);
     if (w.isEmpty()) return .{ .x0 = sv.at.x, .y0 = sv.at.y, .x1 = sv.at.x + 20, .y1 = sv.at.y + 10 };
     const c: geom.Point = .{ .x = w.x0, .y = w.y0 };
     const lo = sv.toHost(c, c);
@@ -17324,7 +17325,7 @@ fn extentsOf(space: usize, depth: usize) geom.Box {
     if (depth < view_depth and space < state.model.spaces.items.len) for (state.model.spaces.items[space].views.items) |sv| {
         const src = state.model.spaceIndex(sv.source) orelse continue;
         if (sv.window == null and state.model.spaces.items[src].bound == null and extentsOf(src, depth + 1).isEmpty()) continue;
-        b = b.join(withNameRoom(viewBox(sv)));
+        b = b.join(withNameRoom(insetBox(sv)));
     };
     return b;
 }
@@ -17339,10 +17340,10 @@ fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: layout.
     const base = state.model.spaces.items[host].base_layer;
     for (state.model.spaces.items[host].views.items, 0..) |sv, vi| {
         if ((if (sv.layer == .none) base else sv.layer) != layer) continue;
-        const hb = viewBox(sv);
+        const hb = insetBox(sv);
         const r = state.view.rect(area, hb);
         r.fill(.square, .{ .color = .{ .color = colors.paper.opacity(0.7) } });
-        const w = viewWindow(sv);
+        const w = insetWindow(sv);
         if (!w.isEmpty()) {
             const prev = state.view;
             const prev_clip = dvui.clip(r);
@@ -17401,22 +17402,22 @@ fn viewUnder(at: geom.Point) ?Context {
     if (shown_space >= state.model.spaces.items.len) return null;
     var hit: ?Context = null;
     for (state.model.spaces.items[shown_space].views.items, 0..) |sv, vi| {
-        if (contains(viewBox(sv), at) and layerOpen(shown_space, sv.layer)) hit = .{ .view = .{ .space = shown_space, .index = vi } };
+        if (contains(insetBox(sv), at) and layerOpen(shown_space, sv.layer)) hit = .{ .view = .{ .space = shown_space, .index = vi } };
     }
     return hit;
 }
 
 /// A view's properties: what it shows and at what scale, where it lies,
 /// and the way to its source.
-fn viewProperties(host: usize, index: usize) !void {
-    const saved_group = pushGroup("view");
+fn insetProperties(host: usize, index: usize) !void {
+    const saved_group = pushGroup("inset");
     defer popGroup(saved_group);
-    const sv = viewAt(host, index) orelse return;
+    const sv = insetAt(host, index) orelse return;
     propText("Name", "{s}", .{sv.name}, 1);
     const src_i = state.model.spaceIndex(sv.source) orelse return;
     const src = state.model.spaces.items[src_i];
     propText("Shows", "{s}", .{if (src_i == 0) "the canvas" else src.name}, 2);
-    const hb = viewBox(sv);
+    const hb = insetBox(sv);
     propText("Place", "({d:.1}, {d:.1}) mm", .{ hb.x0, hb.y0 }, 3);
     propText("Size", "{d:.1} × {d:.1} mm", .{ hb.width(), hb.height() }, 4);
     var buf: [32]u8 = undefined;
@@ -17429,49 +17430,49 @@ fn viewProperties(host: usize, index: usize) !void {
     propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 7);
     propText("Edits", "{s}", .{"in its source: it shows them at once"}, 8);
     keyButton(@src(), "show-its-source", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    keyButton(@src(), "remove-view", 0, .{ .expand = .horizontal });
+    keyButton(@src(), "remove-inset", 0, .{ .expand = .horizontal });
 }
 
 /// Buttons placing a view of space `space` in each other space it may
 /// show in (one that would show itself is left out).
-fn placeViewButtons(space: usize) void {
-    const saved_group = pushGroup("view.place-in");
+fn placeInsetButtons(space: usize) void {
+    const saved_group = pushGroup("inset.place-in");
     defer popGroup(saved_group);
     var any = false;
     for (state.model.spaces.items, 0..) |sp, host| {
         if (state.model.viewWouldCycle(host, space)) continue;
         if (!any) {
-            dvui.labelNoFmt(@src(), "Views of it", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .y = 8 } });
+            dvui.labelNoFmt(@src(), "Insets of it", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .y = 8 } });
             any = true;
         }
         var buf: [96]u8 = undefined;
-        const text = if (host == 0) ui_labels.get("view.place-in.canvas") else ui_labels.fill(&buf, ui_labels.get("view.place-in.frame"), .{sp.name});
-        keyButtonText(@src(), text, @intCast(host), .{ .expand = .horizontal, .id_extra = host, .tag = uniqueTag(if (host == 0) "view.place-in.canvas" else "view.place-in.frame") });
+        const text = if (host == 0) ui_labels.get("inset.place-in.canvas") else ui_labels.fill(&buf, ui_labels.get("inset.place-in.frame"), .{sp.name});
+        keyButtonText(@src(), text, @intCast(host), .{ .expand = .horizontal, .id_extra = host, .tag = uniqueTag(if (host == 0) "inset.place-in.canvas" else "inset.place-in.frame") });
     }
 }
 
 /// Places a view of `source` in `host` at 1:1, just right of what the host
 /// holds, and shows it there.
-fn placeView(source: usize, host: usize) void {
+fn placeInset(source: usize, host: usize) void {
     const e = extentsOf(host, 0);
     const at: geom.Point = if (e.isEmpty()) .{ .x = 0, .y = 0 } else .{ .x = e.x1 + 20, .y = e.y0 };
     const vi = act(.addView, .{host, source, at, 1}) catch {
-        tell("That view would show itself. ");
+        tell("That inset would show itself. ");
         return;
     };
     shown_space = host;
     state.context = .{ .view = .{ .space = host, .index = vi } };
     state.view.fit = contentExtents();
-    tell("Placed a view: edits to its source show in it at once. ");
+    tell("Placed an inset: edits to its source show in it at once. ");
 }
 
 /// Moves the selected view 1 mm the way an arrow points.
-fn moveViewKey(code: dvui.enums.Key) bool {
+fn moveInsetKey(code: dvui.enums.Key) bool {
     const v = switch (state.context) {
         .view => |v| v,
         else => return false,
     };
-    const sv = viewAt(v.space, v.index) orelse return false;
+    const sv = insetAt(v.space, v.index) orelse return false;
     const d: geom.Point = switch (code) {
         .up => .{ .x = 0, .y = nudge_mm },
         .down => .{ .x = 0, .y = -nudge_mm },
@@ -18644,7 +18645,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         }
         // A selected view: arrow keys move it 1 mm.
         if (state.context == .view and cursorKeysReach()) {
-            if (if (canvasNudge(e)) |d| moveViewKey(arrowCode(d)) else false) {
+            if (if (canvasNudge(e)) |d| moveInsetKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
                 continue;
@@ -20674,7 +20675,7 @@ fn lowerKind() []const u8 {
         .art => "line art",
         .group => "group",
         .selection => "selection",
-        .view => "view",
+        .view => "inset",
         .layer => "layer",
         .image => "image",
         .guide => "construction line",
@@ -23266,7 +23267,7 @@ const button_handlers = [_]ButtonHandler{
             redrawPrototypeArt();
         }
     }.f),
-    handler("prototype.redraw-from-insets", struct {
+    handler("prototype.redraw-from-margins", struct {
         fn f(_: i32) void {
             redrawPrototypeArt();
         }
@@ -23659,20 +23660,20 @@ const button_handlers = [_]ButtonHandler{
         }
     }.f),
     // A view of another space.
-    handler("view.show-its-source", struct {
+    handler("inset.show-its-source", struct {
         fn f(_: i32) void {
             const v = switch (state.context) {
                 .view => |v| v,
                 else => return,
             };
-            const sv = viewAt(v.space, v.index) orelse return;
+            const sv = insetAt(v.space, v.index) orelse return;
             const src_i = state.model.spaceIndex(sv.source) orelse return;
             shown_space = src_i;
             state.context = .{ .space = src_i };
             state.view.fit = contentExtents();
         }
     }.f),
-    handler("view.remove-view", struct {
+    handler("inset.remove-inset", struct {
         fn f(_: i32) void {
             const v = switch (state.context) {
                 .view => |v| v,
@@ -23809,9 +23810,9 @@ const button_handlers = [_]ButtonHandler{
             state.context = .{ .space = im.space };
         }
     }.f),
-    handler("view.place-in.*", struct {
+    handler("inset.place-in.*", struct {
         fn f(arg: i32) void {
-            placeView(contextSpace(), @intCast(arg));
+            placeInset(contextSpace(), @intCast(arg));
         }
     }.f),
     handler("processes.builtin.*", struct {
@@ -24296,7 +24297,7 @@ const button_handlers = [_]ButtonHandler{
         }
     }.f),
     // A sketch's view, a sketch, a panel made from one.
-    handler("sketch-view.edit-sketch", struct {
+    handler("sketch-inset.edit-sketch", struct {
         fn f(_: i32) void {
             const v = switch (state.context) {
                 .sketch => |v| v,
@@ -24305,7 +24306,7 @@ const button_handlers = [_]ButtonHandler{
             editInOwnSpace(.{ .space = v.space, .index = v.index });
         }
     }.f),
-    handler("sketch-view.make-panel", struct {
+    handler("sketch-inset.make-panel", struct {
         fn f(_: i32) void {
             const v = switch (state.context) {
                 .sketch => |v| v,
@@ -24360,7 +24361,7 @@ const button_handlers = [_]ButtonHandler{
             openHome(home);
         }
     }.f),
-    handler("sketch.place-a-view-here", struct {
+    handler("sketch.place-an-inset-here", struct {
         fn f(_: i32) void {
             const index = switch (state.context) {
                 .sketch_def => |i| i,
@@ -24369,7 +24370,7 @@ const button_handlers = [_]ButtonHandler{
             const at: geom.Point = .{ .x = @round(state.view.cx), .y = @round(state.view.cy) };
             if (act(.addSketchView, .{ shown_space, index, at })) |vi| {
                 state.context = .{ .sketch = .{ .space = shown_space, .index = vi } };
-            } else |_| tell("The view was not placed. ");
+            } else |_| tell("The inset was not placed. ");
         }
     }.f),
     handler("figures.import-svg", struct {
@@ -24653,7 +24654,7 @@ const button_handlers = [_]ButtonHandler{
                         else => "The panel was not made. ",
                     };
                 },
-                else => tell("Choose a shape, or a view of an enclosed sketch, to promote. "),
+                else => tell("Choose a shape, or an inset of an enclosed sketch, to promote. "),
             }
         }
     }.f),
@@ -25492,7 +25493,7 @@ fn properties() !void {
         .art => |l| try artProperties(l.panel, l.index),
         .group => |g| try groupProperties(g),
         .selection => try selectionProperties(),
-        .view => |v| try viewProperties(v.space, v.index),
+        .view => |v| try insetProperties(v.space, v.index),
         .layer => |l| try layerProperties(l.space, l.index),
         .image => |im| try imageProperties(im.space, im.index),
         .figure_place => |c| figurePlaceProperties(c.space, c.index),
@@ -25691,11 +25692,11 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
         proto_changed = true;
     };
     var insets_changed = false;
-    if (sidesEditor("Body inset", p.body_inset, 10)) |s| {
+    if (sidesEditor("Body margin", p.body_inset, 10)) |s| {
         next_proto.body_inset = s;
         insets_changed = true;
     }
-    if (sidesEditor("Face inset", p.face_inset, 20)) |s| {
+    if (sidesEditor("Face margin", p.face_inset, 20)) |s| {
         next_proto.face_inset = s;
         insets_changed = true;
     }
@@ -25745,7 +25746,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
             next.style = c.?;
             changed = true;
         }
-        inline for (.{ .{ "Inset left, mm", "left" }, .{ "Inset right, mm", "right" }, .{ "Inset top, mm", "top" }, .{ "Inset bottom, mm", "bottom" } }, 0..) |side, i| {
+        inline for (.{ .{ "Margin left, mm", "left" }, .{ "Margin right, mm", "right" }, .{ "Margin top, mm", "top" }, .{ "Margin bottom, mm", "bottom" } }, 0..) |side, i| {
             if (numberProp(side[0], @field(tt.place.inset, side[1]), 0, 1000, n + 4 + i)) |v| {
                 @field(next.place.inset, side[1]) = v;
                 changed = true;
@@ -25763,7 +25764,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
 
     heading("Art", .{}, 600);
     const art = p.art orelse {
-        propText("Look", "plain, from the insets", .{}, 601);
+        propText("Look", "plain, from the margins", .{}, 601);
         keyButton(@src(), "add-keycap-art", 0, .{ .id_extra = 602, .gravity_x = 1 });
         return;
     };
@@ -25776,7 +25777,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .gravity_x = 1, .id_extra = 690, .margin = .{ .y = 8 } });
         defer row.deinit();
-        if (!isKeycap(p.art)) keyButton(@src(), "redraw-from-insets", 0, .{ .id_extra = 691 });
+        if (!isKeycap(p.art)) keyButton(@src(), "redraw-from-margins", 0, .{ .id_extra = 691 });
         keyButton(@src(), "remove-art", 0, .{ .id_extra = 692 });
     }
 }
@@ -32484,7 +32485,7 @@ fn eachBoundary(k: anytype) void {
         // Views of other spaces, by the window they show.
         for (sp.views.items, 0..) |sv, vi| {
             if (!layerOpen(shown_space, sv.layer)) continue;
-            const bd = Boundary.box(a, viewBox(sv)) catch continue;
+            const bd = Boundary.box(a, insetBox(sv)) catch continue;
             k.consider(.{ .view = .{ .space = shown_space, .index = vi } }, bd, false);
         }
         // Raster images, by their boxes (an image is its rectangle).
@@ -38633,7 +38634,7 @@ var delete_sketch: layout.model.ObjectId = .none;
 /// and its space's tabs closed first.
 fn deleteSketchNow(id: layout.model.ObjectId) void {
     if (sketch_edit) |r| if (r.sketch < state.model.sketches.items.len and state.model.sketches.items[r.sketch].id == id) leaveSketch();
-    if (state.model.homeOf(id)) |h| closeSpaceViews(h);
+    if (state.model.homeOf(id)) |h| closeSpaceViewports(h);
     const index = state.model.sketchIndex(id) orelse return;
     if (act(.removeSketch, .{index})) {
         state.context = .sketches;
@@ -38642,7 +38643,7 @@ fn deleteSketchNow(id: layout.model.ObjectId) void {
 }
 
 /// Closes every tab showing space `space`; a last tab shows the canvas.
-fn closeSpaceViews(space: usize) void {
+fn closeSpaceViewports(space: usize) void {
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
         if (!partView(j) or vl.views[j].kind != .canvas or viewSpace(j) != space) continue;
@@ -38824,7 +38825,7 @@ fn otherViewport(focus: bool) bool {
     view.page = fv.page;
     const look = state.view;
     const nv = vl.split(from, .across, view) orelse {
-        tell("No more views fit. ");
+        tell("No more viewports fit. ");
         return false;
     };
     vl.active = from;
@@ -44339,7 +44340,7 @@ var sk_param_reset = false;
 
 /// A sketch's properties, outside sketch mode.
 fn sketchProperties(space: usize, index: usize) void {
-    const saved_group = pushGroup("sketch-view");
+    const saved_group = pushGroup("sketch-inset");
     defer popGroup(saved_group);
     const it = viewPlace(space, index) orelse return;
     propText("Sketch", "{s}", .{it.name}, 1);
@@ -44383,7 +44384,7 @@ fn sketchDefProperties(index: usize) void {
     for (state.model.panels.items) |pn| {
         if (pn.sketch == sk.id) panels += 1;
     }
-    propText("Views", "{d}", .{views}, 2);
+    propText("Insets", "{d}", .{views}, 2);
     propText("Panels", "{d}", .{panels}, 3);
     var arena: std.heap.ArenaAllocator = .init(state.gpa);
     defer arena.deinit();
@@ -44393,7 +44394,7 @@ fn sketchDefProperties(index: usize) void {
     // Shown in a canvas or a frame: a view of it at the middle of what is
     // shown, or (enclosed) a panel there, its edge the sketch's outline.
     if (!state.model.isHome(shown_space)) {
-        keyButton(@src(), "place-a-view-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        keyButton(@src(), "place-an-inset-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         keyButton(@src(), "insert-as-a-panel-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
         keyButton(@src(), "edit-in-its-own-space", 0, .{ .expand = .horizontal, .margin = .{ .y = 2, .h = 8 } });
     }
