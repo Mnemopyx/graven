@@ -816,6 +816,8 @@ const geometry_sequences = blk: {
         .{ .key = "d", .palette = 8 },
         .{ .key = "r", .palette = 9, .tools = &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners } },
         .{ .key = "s", .palette = 10, .tools = &.{ .slot, .arc_slot, .arc_slot_flat } },
+        // Fillet and Chamfer (the owner, 2026-12-04): G F, then 1 or 2.
+        .{ .key = "f", .palette = 11, .tools = &.{ .fillet, .chamfer } },
     };
     var out: []const B = &.{};
     for (groups) |g| {
@@ -824,6 +826,9 @@ const geometry_sequences = blk: {
     }
     out = out ++ [_]B{
         .{ .mode = "sketch", .chord = "g b", .action = "sketch.tool.*", .arg = @intFromEnum(SkTool.bezier) },
+        // FreeCAD's letters for them too: G F F, G F C.
+        .{ .mode = "sketch", .chord = "g f f", .action = "sketch.tool.*", .arg = @intFromEnum(SkTool.fillet) },
+        .{ .mode = "sketch", .chord = "g f c", .action = "sketch.tool.*", .arg = @intFromEnum(SkTool.chamfer) },
         .{ .mode = "sketch", .chord = "g p three", .action = "polygon.triangle", .arg = 3 },
         .{ .mode = "sketch", .chord = "g p four", .action = "polygon.square", .arg = 4 },
         .{ .mode = "sketch", .chord = "g p five", .action = "polygon.pentagon", .arg = 5 },

@@ -1867,6 +1867,11 @@ pub const SketchEdit = union(enum) {
     /// `c`, along radius `r` counter-clockwise from `t0` to `t1`
     /// (radians), `w` wide, its ends round or flat.
     arc_slot: struct { ends: sketch_.library.ArcSlotEnds, c: geom.Point, r: f64, t0: f64, t1: f64, w: f64, construction: bool = false },
+    /// A corner rounded or cut (`sketch_.fillet.add`): between straight
+    /// edges `a` and `b`, each keeping the side of the corner its `keep`
+    /// point is on; the fillet's radius or the chamfer's distance `size`.
+    /// The corner is kept, its constraints moved onto it.
+    fillet: struct { kind: sketch_.fillet.Kind, a: u32, keep_a: geom.Point, b: u32, keep_b: geom.Point, size: f64, construction: bool = false },
     /// A library object's parameter applied (`sketch_.library.apply`): its
     /// geometry changed to measure `value` (mm, or radians) for one solve,
     /// nothing held after.
@@ -8292,6 +8297,12 @@ pub const Model = struct {
                 const obj = sketch_.library.addArcSlot(sk, al, e.ends, e.c, e.r, e.t0, e.t1, e.w, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
             },
+            .fillet => |e| {
+                const f = sketch_.fillet;
+                const c = f.corner(sk, .{ .g = e.a, .keep = e.keep_a }, .{ .g = e.b, .keep = e.keep_b }) catch |err| return filletError(err);
+                const made = f.add(sk, al, c, e.kind, e.size, e.construction) catch |err| return filletError(err);
+                out = (sk.groups.get(made.object) catch return error.BadSize).geometry.items[0];
+            },
             .param_apply => |e| sketch_.library.apply(sk, al, gpa, e.object, e.param, e.value) catch |err| return libraryError(err),
             .explode => |id| sketch_.library.explode(sk, al, id) catch |err| return libraryError(err),
             .object_transform => |e| sketch_.library.setTransform(sk, al, gpa, e.object, e.xf) catch |err| return libraryError(err),
@@ -13391,6 +13402,16 @@ pub fn shrinkOutline(a: std.mem.Allocator, o: geom.Outline, d: f64, tol: f64) st
 fn libraryError(err: sketch_.library.Error) Model.Error {
     return switch (err) {
         error.NoSuchGroup, error.NotAnObject => error.NoSuchItem,
+        error.NotSiblings, error.Sealed, error.NameTaken => error.BadValue,
+        else => |e| e,
+    };
+}
+
+fn filletError(err: sketch_.fillet.Error) Model.Error {
+    return switch (err) {
+        error.NotStraight, error.Parallel, error.NotACorner => error.BadJoin,
+        error.TooLarge => error.BadSize,
+        error.NoSuchGroup => error.NoSuchItem,
         error.NotSiblings, error.Sealed, error.NameTaken => error.BadValue,
         else => |e| e,
     };

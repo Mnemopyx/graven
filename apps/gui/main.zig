@@ -4075,6 +4075,10 @@ fn frame() !dvui.App.Result {
         sample_slots = false;
         loadSlotsSample();
     }
+    if (sample_fillets) {
+        sample_fillets = false;
+        loadFilletsSample();
+    }
     if (sample_ellipses) {
         sample_ellipses = false;
         loadEllipsesSample();
@@ -4208,6 +4212,8 @@ fn frame() !dvui.App.Result {
                 sample_round_rect = true;
             } else if (std.mem.eql(u8, which, "slots")) {
                 sample_slots = true;
+            } else if (std.mem.eql(u8, which, "fillets")) {
+                sample_fillets = true;
             } else if (std.mem.eql(u8, which, "ellipses")) {
                 sample_ellipses = true;
             } else if (std.mem.eql(u8, which, "bezier")) {
@@ -10961,6 +10967,13 @@ var sample_round_rect = false;
 /// GRAVEN_SAMPLE=slots: a slot, held level, and arc slots with round and
 /// flat ends in a new sketch, as their tools make them; the slot chosen.
 var sample_slots = false;
+/// GRAVEN_SAMPLE=fillets: a plate of four dimensioned edges, a corner
+/// filleted and one chamfered (the corners kept, their dimensions on
+/// them), and a rectangle (a library object) with a corner filleted; the
+/// first fillet chosen. `GRAVEN_FILLET_TOOL=fillet` or `chamfer` then
+/// leaves that tool on, its corner clicked (the plate's top left), the
+/// pointer's size previewed.
+var sample_fillets = false;
 var sample_sketch_transforms = false;
 var track_turn_done = false;
 /// GRAVEN_SAMPLE=arcs: arcs as library objects in a new sketch: one by its
@@ -25401,10 +25414,12 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
     };
     propText(asElement("object.kind"), "{s}", .{kind_name}, 9700);
     // Its transform, the same fields as every object's: over its geometry
-    // as it is, its own constraints acting before it.
-    if (transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
+    // as it is, its own constraints acting before it. Not a fillet's or a
+    // chamfer's: the edges it joins place it.
+    const placed_by_edges = g.kind == .library and (std.mem.eql(u8, g.type_name, skl.fillet.fillet_type) or std.mem.eql(u8, g.type_name, skl.fillet.chamfer_type));
+    if (!placed_by_edges) if (transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
         if (skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
-    }
+    };
     if (g.kind == .library) return libraryProperties(it, obj);
     if (g.kind == .tessellation) return tessellationProperties(it, obj);
     if (g.kind == .dial) return dialProperties(it, obj);
@@ -25698,6 +25713,55 @@ fn loadSlotsSample() void {
     const it = skItem() orelse return;
     const oa = skl.composite.objectOf(it.sketch, a) orelse return;
     skSelectObject(it.sketch, oa, false, null);
+}
+
+fn loadFilletsSample() void {
+    newSketchInOwnSpace();
+    followHome();
+    if (sketch_edit == null) return;
+    // A plate, 40 x 25, its corners joined, its sides level and upright,
+    // its bottom left on the origin, its width and height dimensioned.
+    const pts = [_]geom.Point{ .{ .x = 0, .y = 0 }, .{ .x = 40, .y = 0 }, .{ .x = 40, .y = 25 }, .{ .x = 0, .y = 25 } };
+    var e: [4]u32 = undefined;
+    for (0..4) |i| e[i] = skEdit(.{ .segment = .{ .a = pts[i], .b = pts[(i + 1) % 4] } }) orelse return;
+    for (0..4) |i| _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = e[i], .role = .end }, .{ .geom = e[(i + 1) % 4], .role = .start } } } } });
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = e[0], .role = .start }, .{ .geom = skl.origin } } } } });
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = e[0] } } } });
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = e[2] } } } });
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = e[1] } } } });
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = e[3] } } } });
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = e[0], .role = .start }, .b = .{ .geom = e[0], .role = .end }, .value = 40 } } } });
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = e[1], .role = .start }, .b = .{ .geom = e[1], .role = .end }, .value = 25 } } } });
+    // The top right rounded, 6; the bottom right cut, 4.
+    const f = skEdit(.{ .fillet = .{ .kind = .fillet, .a = e[1], .keep_a = pts[1], .b = e[2], .keep_b = pts[3], .size = 6 } }) orelse return;
+    _ = skEdit(.{ .fillet = .{ .kind = .chamfer, .a = e[0], .keep_a = pts[0], .b = e[1], .keep_b = pts[2], .size = 4 } });
+    // A rectangle (a library object), its top right corner rounded, 3.
+    const r = skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = 55, .y0 = 0, .x1 = 80, .y1 = 18 } } }) orelse return;
+    if (skItem()) |it| if (skl.composite.objectOf(it.sketch, r)) |ro| {
+        if (it.sketch.groups.get(ro)) |g| {
+            // Its two edges at (80, 18).
+            var at: [2]u32 = undefined;
+            var n: usize = 0;
+            for (g.geometry.items) |gi| {
+                const q0 = it.sketch.point(.{ .geom = gi, .role = .start }) catch continue;
+                const q1 = it.sketch.point(.{ .geom = gi, .role = .end }) catch continue;
+                const hit = (@abs(q0.x - 80) < 1e-6 and @abs(q0.y - 18) < 1e-6) or (@abs(q1.x - 80) < 1e-6 and @abs(q1.y - 18) < 1e-6);
+                if (hit and n < 2) {
+                    at[n] = gi;
+                    n += 1;
+                }
+            }
+            if (n == 2) _ = skEdit(.{ .fillet = .{ .kind = .fillet, .a = at[0], .keep_a = .{ .x = 55, .y = 0 }, .b = at[1], .keep_b = .{ .x = 55, .y = 0 }, .size = 3 } });
+        } else |_| {}
+    };
+    const it = skItem() orelse return;
+    if (skl.composite.objectOf(it.sketch, f)) |o| skSelectObject(it.sketch, o, false, null);
+    // The tool on, its corner (the plate's top left) clicked.
+    const want = platform.env("GRAVEN_FILLET_TOOL") orelse return;
+    skChooseTool(if (std.mem.eql(u8, want, "chamfer")) .chamfer else .fillet);
+    sk_clicks[0] = pts[3];
+    sk_given[0] = .{ .on = .{ .point = .{ .geom = e[2], .role = .end } } };
+    sk_nclicks = 1;
 }
 
 fn loadArcsSample() void {
@@ -36253,9 +36317,9 @@ const SkTool = @import("sketch_tools.zig").SkTool;
 
 /// The geometry buttons, in order, and each one's sub-options (its tools),
 /// the first its default. A button remembers the sub-option last used.
-const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect, slot };
-const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{ .polyline, .bezier }, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners }, &.{ .slot, .arc_slot, .arc_slot_flat } };
-var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners, .slot };
+const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect, slot, fillet };
+const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{ .polyline, .bezier }, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners }, &.{ .slot, .arc_slot, .arc_slot_flat }, &.{ .fillet, .chamfer } };
+var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners, .slot, .fillet };
 /// The tessellate tool's tile (its sides) and whether it keeps whole
 /// tiles only, for the next tessellation.
 var tess_sides: u32 = 6;
@@ -36294,6 +36358,8 @@ fn skToolIcon(t: SkTool) icons.GIcon {
         .slot => .tool_slot,
         .arc_slot => .tool_arc_slot,
         .arc_slot_flat => .tool_arc_slot_flat,
+        .fillet => .tool_fillet,
+        .chamfer => .tool_chamfer,
         else => .geo_point,
     };
 }
@@ -39303,7 +39369,82 @@ fn skToolClicks(t: SkTool) usize {
         .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners, .slot => 3,
         .ellipse_arc, .bezier, .arc_slot, .arc_slot_flat => 4,
         .tessellate => 1,
+        // A corner, then its size; or two edges, then its size.
+        .fillet, .chamfer => if (sk_nclicks > 0 and skCornerByEdges()) 3 else 2,
     };
+}
+
+/// Whether a fillet or chamfer is being placed by its two edges (its
+/// first click on an edge), not by its corner (on a point where two
+/// edges' ends meet).
+fn skCornerByEdges() bool {
+    const on = sk_given[0].on orelse return false;
+    return on == .curve;
+}
+
+/// The corner a fillet or chamfer being placed rounds or cuts, from its
+/// clicks `c` (each edge keeping the side its click is on).
+fn skCornerFrom(s: *const skl.Sketch, c: [4]geom.Point) skl.fillet.Error!skl.fillet.Corner {
+    const on0 = sk_given[0].on orelse return error.NotACorner;
+    switch (on0) {
+        .point => |r| return skl.fillet.cornerAt(s, r),
+        .curve => |g0| {
+            // Being placed, the second edge is the one under the pointer.
+            const hover: ?SkPick = if (sk_nclicks == 1 and sk_nhits > 0) sk_hits[0].pick else null;
+            const on1 = (if (sk_nclicks >= 2) sk_given[1].on else hover) orelse return error.NotACorner;
+            const g1: skl.GeomId = switch (on1) {
+                .curve => |g| g,
+                .point => |r| r.geom,
+                else => return error.NotACorner,
+            };
+            return skl.fillet.corner(s, .{ .g = g0, .keep = c[0] }, .{ .g = g1, .keep = c[1] });
+        },
+        else => return error.NotACorner,
+    }
+}
+
+/// Why there is no corner to round or cut.
+fn skCornerRefusal(err: skl.fillet.Error) []const u8 {
+    return switch (err) {
+        error.Parallel => "Those edges are parallel: they meet at no corner. ",
+        error.NotStraight => "Fillet and Chamfer work on straight edges. ",
+        error.TooLarge => "Too large for that corner: an edge would be trimmed away. ",
+        else => "Click a corner where two edges meet, or an edge and then the other. ",
+    };
+}
+
+/// The first click of a fillet or chamfer (`on`, what it picked): a
+/// corner, or an edge (a point that is the end of one edge alone is
+/// taken as that edge). Refused (told why) when neither.
+fn skCornerStart(on: *?SkPick) bool {
+    const it = skItem() orelse return false;
+    const s = it.sketch;
+    const first = on.* orelse {
+        tell("Click a corner where two edges meet, or an edge and then the other. ");
+        return false;
+    };
+    switch (first) {
+        .point => |r| {
+            _ = skl.fillet.cornerAt(s, r) catch {
+                if (r.geom < s.geometry.items.len and s.geometry.items[r.geom].kind == .segment) {
+                    on.* = .{ .curve = r.geom };
+                    return true;
+                }
+                tell("Click a corner where two edges meet, or an edge and then the other. ");
+                return false;
+            };
+            return true;
+        },
+        .curve => |g| {
+            if (g < s.geometry.items.len and s.geometry.items[g].kind == .segment) return true;
+            tell("Fillet and Chamfer work on straight edges. ");
+            return false;
+        },
+        else => {
+            tell("Click a corner where two edges meet, or an edge and then the other. ");
+            return false;
+        },
+    }
 }
 
 /// What a drawing tool's click was given beyond where it is: the values
@@ -39326,6 +39467,19 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
     // one under the pointer, locked or not.
     if ((sk_tool == .arc_tangent or sk_tool == .circle_tangent) and sk_nclicks == 0 and given.on == null and sk_nhits > 0)
         sk_given[0].on = sk_hits[0].pick;
+    // A fillet or chamfer starts on a corner or an edge, the one under
+    // the pointer; by edges, its second click on the other edge.
+    if (sk_tool == .fillet or sk_tool == .chamfer) {
+        if (given.on == null and sk_nhits > 0 and sk_nclicks < 2) sk_given[sk_nclicks].on = sk_hits[0].pick;
+        if (sk_nclicks == 0 and !skCornerStart(&sk_given[0].on)) return;
+        if (sk_nclicks == 1 and skCornerByEdges()) {
+            const it = skItem() orelse return;
+            _ = skCornerFrom(it.sketch, sk_clicks) catch |err| {
+                tell(skCornerRefusal(err));
+                return;
+            };
+        }
+    }
     // Nothing to be tangent to: the first click is refused, not taken.
     if (sk_nclicks == 0) {
         if (sk_tool == .arc_tangent and skTangentFrom(sk_given[0]) == null) {
@@ -39557,6 +39711,42 @@ fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u
                 }
             } else mk.say("An arc slot needs an angle between its ends. ");
         } else mk.say("An arc slot needs a radius. "),
+        // A fillet or chamfer (the owner, 2026-12-04; FreeCAD 1.0's, the
+        // corner kept): its corner (or its two edges), then its size, as
+        // far from the corner as the pointer (the arc's or line's middle
+        // there). The corner stays a construction point on both edges,
+        // the constraints that held it moved onto it.
+        .fillet, .chamfer => {
+            const s: *const skl.Sketch = if (mk.sandbox) |sb| sb else if (skItem()) |it| it.sketch else return .{ .made = null, .roles = roles };
+            const last = skToolClicks(sk_tool) - 1;
+            if (skCornerFrom(s, c)) |cr| {
+                const kind: skl.fillet.Kind = if (sk_tool == .fillet) .fillet else .chamfer;
+                const size = cr.sizeThrough(kind, c[last]);
+                const far = struct {
+                    fn f(k: geom.Point, sd: skl.fillet.Corner.Side) geom.Point {
+                        return .{ .x = k.x + sd.u.x * sd.reach, .y = k.y + sd.u.y * sd.reach };
+                    }
+                }.f;
+                if (!(size > 0)) {
+                    mk.say("Move away from the corner to give it a size. ");
+                } else if (mk.edit(.{ .fillet = .{ .kind = kind, .a = cr.a.g, .keep_a = far(cr.k, cr.a), .b = cr.b.g, .keep_b = far(cr.k, cr.b), .size = size, .construction = cons } })) |g| {
+                    made = g;
+                    if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                        mk.select(it.sketch, o, false, null);
+                        const an = skAnalysis();
+                        if (an != null and an.?.conflicting.len > 0) {
+                            mk.say(if (kind == .fillet)
+                                "Fillet made, but it conflicts with constraints at the corner: marked in the list; Ctrl+Z takes it back. "
+                            else
+                                "Chamfer made, but it conflicts with constraints at the corner: marked in the list; Ctrl+Z takes it back. ");
+                        } else mk.say(if (kind == .fillet)
+                            "Fillet made, the corner kept as a construction point with its constraints; its radius is in Properties. "
+                        else
+                            "Chamfer made, the corner kept as a construction point with its constraints; its distance is in Properties. ");
+                    };
+                }
+            } else |err| mk.say(skCornerRefusal(err));
+        },
         // A regular polygon: its centre, then a corner.
         .polygon => if (skDist(c[0], c[1]) > 1e-9) {
             _ = mk.edit(.{ .polygon = .{ .c = c[0], .corner = c[1], .sides = polygon_sides, .construction = cons } });
@@ -42363,12 +42553,28 @@ fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) 
     const n0 = sb.geometry.items.len;
     const mk: SkMake = .{ .sandbox = &sb };
     _ = skToolMake(&mk, skStageClicks(p), sk_construction);
+    // What it changes of what was there (a fillet's trimmed edges), as
+    // what it makes.
+    for (sb.geometry.items[0..@min(n0, sb.geometry.items.len)], 0..) |g, gi| {
+        if (g.removed or g.reference) continue;
+        var vb: [10]skl.VarId = undefined;
+        const changed = for (sb.varsOf(g, &vb)) |v| {
+            if (v < it.sketch.vars.items.len and sb.vars.items[v] != it.sketch.vars.items[v]) break true;
+        } else false;
+        if (!changed) continue;
+        var segs: std.ArrayList(geom.Segment) = .empty;
+        sb.appendSegments(ar, sb.geometry.items[gi], &segs) catch continue;
+        for (segs.items) |sg| skPreview(area, it, &.{sg});
+    }
     // What it makes as construction (a polygon's circle, construction
     // mode's lines) in the construction style; the rest as the selection.
     for (sb.geometry.items[@min(n0, sb.geometry.items.len)..]) |g| {
         if (g.removed) continue;
         if (g.construction) {
-            skDrawGeometry(area, it, g, colors.construction, px, true);
+            // Drawn from the copy (its unknowns are the copy's).
+            var in_copy = it;
+            in_copy.sketch = &sb;
+            skDrawGeometry(area, in_copy, g, colors.construction, px, true);
             continue;
         }
         if (g.kind == .bezier) skBezierHandles(area, it, &sb, g.kind.bezier, px);
@@ -42599,7 +42805,7 @@ fn sketchPalette() void {
             const kr = skPaletteKey(@src(), "sketch.palette.construction", icons.graven(.construction_line) orelse dvui.entypo.flow_line, 0, 1, shown == .construction);
             if (shown == .mixed) skMixedMark(kr);
         }
-        const names = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot" };
+        const names = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet" };
         inline for (names, 0..) |name, gi| {
             const on = if (skGeoOf(sk_tool)) |x| @intFromEnum(x) == gi else false;
             // The icon of the variant it places next.
@@ -42728,7 +42934,7 @@ fn skVariantStrip() void {
 }
 
 /// The Geometry keys' element ids, by tool.
-const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot" };
+const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet" };
 
 /// A key of the sketch ribbon's Geometry group, tinted while on.
 fn skPaletteKey(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, arg: i32, id_extra: usize, on: bool) dvui.Rect.Physical {

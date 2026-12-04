@@ -340,6 +340,30 @@ def arc_slot(flat):
             + hot(cx, cy) + hot(*m0) + hot(*m1) + hot(*pt(cx, cy, r + h, mid)))
 
 
+def corner_tool(chamfer):
+    """Fillet and Chamfer (FreeCAD's, keeping the corner): the corner
+    clicked (hot), kept as construction where the dashed edges would meet;
+    the edges trimmed back and joined round it (an arc) or across it (a
+    line), over the result's fill. The corner at the top left, clear of
+    the key's drop arrow."""
+    x0, y0, x1, y1, r = 4.0, 3.5, 21.0, 18.5, 8.0
+    if chamfer:
+        turn = [(x0, y0 + r), (x0 + r, y0)]
+    else:
+        turn = arc(x0 + r, y0 + r, r, math.pi, 1.5 * math.pi, 16)
+    edge = [(x0, y1)] + turn + [(x1, y0)]
+    return (made(edge + [(x1, y1)]) + polyline(edge) + construction([(x0, y0 + r), (x0, y0), (x0 + r, y0)])
+            + hot(x0, y0))
+
+
+def tool_fillet():
+    return corner_tool(False)
+
+
+def tool_chamfer():
+    return corner_tool(True)
+
+
 def tool_arc_slot():
     return arc_slot(False)
 
@@ -865,6 +889,8 @@ ICONS = {
     # construction thin and dashed, the result inked over a subtle cool fill.
     "tool-slot": tool_slot(),
     "tool-arc-slot": tool_arc_slot(),
+    "tool-fillet": tool_fillet(),
+    "tool-chamfer": tool_chamfer(),
     "tool-arc-slot-flat": tool_arc_slot_flat(),
     "tool-ellipse-centre": tool_ellipse_centre(),
     "tool-ellipse-axis": tool_ellipse_axis(),
