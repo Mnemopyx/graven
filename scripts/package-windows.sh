@@ -19,8 +19,9 @@ d="$pre/$name"
 mkdir -p "$d/examples"
 for f in "$pre"/inst/bin/*.exe; do case $f in *-test.exe) ;; *) cp "$f" "$d/" ;; esac; done
 cp -r fonts "$d/fonts"
-# Each example is a project folder: its project file, part and files.
-for x in hp15c pc-keyboard eurorack hex-tiles; do cp -r "examples/$x" "$d/examples/"; done
+# The example parts (read-only), their fonts and keycap models.
+cp examples/*.graven "$d/examples/"
+cp -r examples/fonts examples/keycaps "$d/examples/"
 cp -r examples/figures "$d/examples/"
 cp packaging/windows/TESTING.md packaging/windows/*.bat "$d/"
 mkdir -p "$out"

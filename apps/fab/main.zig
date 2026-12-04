@@ -19,7 +19,7 @@ const usage =
     \\         --plan <name> writes that manufacturing plan's prints instead: each part its
     \\         FDM operations make, in the plan's colours, as <folder>/<part>.step (the
     \\         folder named in place of <out.step>; graven export --plan writes the rest).
-    \\         The example: graven-fab examples/hp15c/hp15c.graven hp15c.step
+    \\         The example: graven-fab examples/hp15c.graven hp15c.step
     \\
 ;
 

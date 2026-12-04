@@ -38,7 +38,7 @@ const usage =
     \\         style in that one font file instead. For 3MF, --parts colours (the default)
     \\         gives one part per colour, bands one per colour and height band; --bed
     \\         bottom (the default) stands each part on its lowest face, top on its top.
-    \\         The examples: graven export examples/hp15c/hp15c.graven hp15c.3mf
+    \\         The examples: graven export examples/hp15c.graven hp15c.3mf
     \\       graven export --plan <name> [--font <file>] <document> [<folder>]
     \\         Writes a manufacturing plan's files into the folder (else "<document> <plan>"
     \\         in the project's exports/ folder, or beside a document in no project
@@ -576,9 +576,12 @@ fn compact(init: std.process.Init, path: []const u8) !void {
     const h = &doc.opened.history;
     if (doc.opened.unsaved) |u| std.debug.print("{s}: {d} unsaved entries (by a run on \"{s}\") are kept and folded in\n", .{ path, u.entries, u.device });
     const steps = h.stepCount();
+    // The views and the read-only flag go on with it (the views copied
+    // first: they live in the history's arena, which folding replaces).
+    const views = try gpa.dupe(u8, doc.opened.views);
+    defer gpa.free(views);
     try h.compact();
-    // The views and the read-only flag go on with it.
-    h.views = doc.opened.views;
+    h.views = views;
     var random: [16]u8 = undefined;
     io.random(&random);
     var host: [platform.host_name_max]u8 = undefined;

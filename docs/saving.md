@@ -42,7 +42,7 @@ The owner: a single file someone can use without unpacking is worth having, and 
 - **A swapped or missing file is never used silently.** On opening, each linked image whose file is missing or no longer matches its hash is left out (its fills show their flat tint; it is not made), and a notice lists them: "Hills (images/Hills.png): changed since it was linked, not used". **Use the files as they are now** takes the changed files as they stand (their hashes renewed, a step); **OK** leaves them out. The CLI prints the same as warnings.
 - An example opened as an untitled copy (File › Examples) embeds its images, being in no project.
 - `graven link-images <part>` links a part's embedded images from an `images/` folder beside it. Bytes already in its undo history stay until `graven compact`.
-- The hex-tiles example now links its six terrain images from `images/`: its part went from 460 KB to 16 KB, and its plan's print and cut SVGs are byte-identical to before.
+- The examples are standalone parts again (the owner, 2026-12-04: parts, not projects, each read-only in the file), so the hex-tiles example embeds its six terrain images (the sample's sources in `examples/terrain/`).
 - Not yet: switching one image between linked and embedded by hand; missing images as entries in Checks.
 
 ## 3D models: linked, never embedded (decided 2026-12-01)
@@ -107,7 +107,7 @@ The owner: a single file someone can use without unpacking is worth having, and 
 | Read-only files: adopt, and where the flag goes | In `.graven` files | Built; the examples are read-only |
 | Autosave into the document, or a recovery file | Into the document; no files the user is not told about | As before |
 | Parts at the root or in `parts/` | Project root | Built |
-| Images embedded or linked | Embedded in a part in no project, linked (path, SHA-256) in a project; a swapped file flagged | Built; hex-tiles links its images |
+| Images embedded or linked | Embedded in a part in no project, linked (path, SHA-256) in a project; a swapped file flagged | Built; the hex-tiles example (standalone) embeds its images |
 | Views in the part file | Keep; revisit for saved and scripted views | Blueprint item |
 | Where exports go | `exports/` in a project, beside the part otherwise | Built |
 | `eddy.graven` at 4.7 MB | Fixed in another thread: a placement's shapes are made again on reading, not stored (ui-dev 44b36f5) | Now 60 KB |

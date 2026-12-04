@@ -9,12 +9,12 @@
 | `graven-fab` | STEP output through OCCT |
 | `graven-fonts` | the font search tool |
 | `fonts/` | the fonts Graven uses for text and math (keep it beside the programs) |
-| `examples/` | example projects, each a folder with its project file (`graven-project.toml`), parts and files |
+| `examples/` | example parts (read-only), with their fonts, keycap models and images |
 
 ```sh
-./graven-gui examples/hp15c/hp15c.graven
-./graven export examples/hp15c/hp15c.graven hp15c.svg
-./graven export examples/pc-keyboard/pc-keyboard.graven keyboard.3mf
+./graven-gui examples/hp15c.graven
+./graven export examples/hp15c.graven hp15c.svg
+./graven export examples/pc-keyboard.graven keyboard.3mf
 ```
 
 Run `graven-gui` from a terminal when testing, so its messages can be copied into a report.

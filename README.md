@@ -56,7 +56,7 @@ Early, with a working editor. For the full inventory, what is agreed but not bui
 **Manufacture.**
 - **Colour 3D printing:** each part has a stack of layer operations (add, subtract, inlay), built into one closed mesh per colour and height range and written as 3MF (`graven export [--parts colours|bands] [--bed bottom|top] <document> <out.3mf>`, or File › Export panel as 3MF); `graven-fab <document> <out.step>` (built with OCCT, `zig build fab`) writes the same parts as STEP solids.
 
-**Examples.** Two documents made in the GUI, in `examples/`: a PC keyboard (its output is the regression check) and the HP-15C keypad, from EverCalc's measurements (`graven export examples/hp15c/hp15c.graven hp15c.svg`, or `.3mf`). `zig build gui-test` makes both again in the GUI, driven headless, and checks them against these files.
+**Examples.** Two documents made in the GUI, in `examples/`: a PC keyboard (its output is the regression check) and the HP-15C keypad, from EverCalc's measurements (`graven export examples/hp15c.graven hp15c.svg`, or `.3mf`). `zig build gui-test` makes both again in the GUI, driven headless, and checks them against these files.
 
 **Not yet built.**
 - **Design-rule checks and per-process output:** not started beyond a layer-height flag.
@@ -75,7 +75,7 @@ Early, with a working editor. For the full inventory, what is agreed but not bui
 | `lib/glyphic` | The legend engine: legends as objects with typed parameters resolved through style contexts; LaTeX and Typst entry; layout, ground and setting |
 | `apps/gui` | GUI editor on DVUI over SDL3 |
 | `docs` | Project notes: [status.md](docs/status.md), what exists today and what is still to come |
-| `examples` | Example projects (HP-15C keypad, PC keyboard, Eurorack panel, hex tiles), each a folder with its project file, part and files, with their tests (see `examples/README.md`) |
+| `examples` | Example parts (HP-15C keypad, PC keyboard, Eurorack panel, hex tiles), read-only, with their fonts, keycap models and tests (see `examples/README.md`) |
 | `lib/testdata` | Test fonts with known glyph areas, made by `tools/make-test-fonts.py` |
 | `apps/cli` | `graven` command-line tool |
 | `bridge/occt` | The OCCT bridge: a C shim over OCCT that writes STEP with XDE names and colours |
@@ -93,7 +93,7 @@ zig build test       # library tests
 zig build run -- svg <font file> "<text>" <cap mm> out.svg   # one run of text as SVG
 zig build run -- parse 'Area $\pi r^2$'                          # a legend's objects
 zig build run -- label <upright> <italic|-> <cap mm> '$x_i^2$' out.svg [fallback ...]   # a legend set
-zig build run -- keyboard examples/pc-keyboard/fonts/Inter-Medium.otf out.svg                 # the sample PC keyboard
+zig build run -- keyboard examples/fonts/Inter-Medium.otf out.svg                 # the sample PC keyboard
 zig build gui        # builds and runs the GUI editor (fetches DVUI and SDL3 on first use)
 zig build run -- label --width 12 --centre <upright> - 3 'CAPS LOCK' out.svg         # wrapped in a 12 mm box
 ```
@@ -108,7 +108,7 @@ Equations need a math font. Graven's math font packages (`lib/layout/fonts.zig`)
 
 ```sh
 scripts/fetch-fonts.py          # into fonts/ (git ignores it), or $GRAVEN_FONTS
-zig build run -- export examples/hp15c/hp15c.graven hp15c.svg   # the HP-15C, set in STIX Two
+zig build run -- export examples/hp15c.graven hp15c.svg   # the HP-15C, set in STIX Two
 ```
 
 A missing glyph is reported, never taken silently from a system font.
