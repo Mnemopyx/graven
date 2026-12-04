@@ -124,6 +124,22 @@ const Writer = struct {
             },
             .@"struct" => |s| {
                 if (comptime isList(T)) return w.value(@TypeOf(v.items), v.items);
+                // A type whose values carry what is made again on reading
+                // (a cache, derived geometry) says what of it is written:
+                // `forSaving` (the owner, 2026-12-04: no cache in files).
+                if (comptime @hasDecl(T, "forSaving")) {
+                    const kept: T = v.forSaving();
+                    return w.valueFields(T, s, kept);
+                }
+                return w.valueFields(T, s, v);
+            },
+            else => @compileError("cannot write " ++ @typeName(T)),
+        }
+    }
+
+    fn valueFields(w: *Writer, comptime T: type, comptime s: std.builtin.Type.Struct, v: T) Allocator.Error!void {
+        {
+            {
                 var n: u32 = 0;
                 inline for (s.field_names) |fname| {
                     if (comptime !skipped(T, fname) and !readOnly(T, fname)) n += 1;
@@ -136,8 +152,7 @@ const Writer = struct {
                     try w.value(ftype, @field(v, fname));
                     w.endLength(at);
                 }
-            },
-            else => @compileError("cannot write " ++ @typeName(T)),
+            }
         }
     }
 };
@@ -460,6 +475,11 @@ pub fn decodeModelBlockKeepingRoots(gpa: Allocator, b: Block) Error!model.Model 
         else => {},
     };
     m.upgradePlans() catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {},
+    };
+    // What is not written (`forSaving`) made again: its sketch panels' ink.
+    m.restoreDerived() catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {},
     };

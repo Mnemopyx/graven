@@ -1384,6 +1384,13 @@ pub const PanelArt = struct {
     shift: geom.Point = .{ .x = 0, .y = 0 },
 
     /// The point it turns about, in its own frame.
+    /// As written to a file: a sketch's ink keeps no shapes there, being
+    /// made again from the sketch on reading (`Model.restoreDerived`).
+    pub fn forSaving(pa: PanelArt) PanelArt {
+        var v = pa;
+        if (v.sketch_ink) v.shapes = &.{};
+        return v;
+    }
     pub fn pivotLocal(p: PanelArt) geom.Point {
         if (p.pivot) |q| return q;
         const lb = p.localBox();
@@ -7799,6 +7806,51 @@ pub const Model = struct {
             else => return false,
         };
         return true;
+    }
+
+    /// Makes again what a file does not hold (`forSaving`): each sketch
+    /// panel's ink, from its sketch. The art read keeps its IDs and every
+    /// setting (wrap, clearance, transform…); only its shapes are made, and
+    /// no ID is taken, so an op log replays after it with the IDs it had.
+    pub fn restoreDerived(m: *Model) Error!void {
+        // Figures drawn over sketches: their paths (and a pending draft's),
+        // placements left as they were read.
+        for (m.figures.items) |*f| {
+            if (f.sketch == .none) continue;
+            const ski = m.sketchIndex(f.sketch) orelse continue;
+            const item = &m.sketches.items[ski];
+            f.paths = try m.figurePathsFrom(item.used(), f.*);
+            if (item.accepted != null or f.pending != null) {
+                var d = f.*;
+                if (f.pending) |pm| {
+                    d.inks = pm.inks;
+                    d.fills = pm.fills;
+                }
+                f.draft = try m.figurePathsFrom(&item.sketch, d);
+            }
+        }
+        for (m.panels.items, 0..) |pn, pi| {
+            if (pn.sketch == .none) continue;
+            var read: std.ArrayList(PanelArt) = .empty;
+            for (pn.art.items) |art| if (art.sketch_ink) try read.append(m.a(), art);
+            if (read.items.len == 0) continue;
+            const next = m.next_id;
+            try m.syncSketchPanelInk(pi);
+            m.next_id = next;
+            const p = &m.panels.items[pi];
+            var k: usize = 0;
+            for (p.art.items) |*art| {
+                if (!art.sketch_ink) continue;
+                if (k < read.items.len) {
+                    var old = read.items[k];
+                    if (old.figure == art.figure and old.cutout == art.cutout) {
+                        old.shapes = art.shapes;
+                        art.* = old;
+                    } else art.id = old.id;
+                } else art.id = m.newId();
+                k += 1;
+            }
+        }
     }
 
     /// Makes a sketch panel's art from its sketch's drawings again: each

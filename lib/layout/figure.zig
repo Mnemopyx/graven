@@ -161,6 +161,16 @@ pub const Figure = struct {
     /// (dropped when it is discarded). Null when none are pending.
     pending: ?Marks = null,
 
+    /// As written to a file: a figure drawn over a sketch keeps no paths
+    /// there, being made again from its sketch on reading
+    /// (`Model.restoreDerived`); a draft's paths are never kept.
+    pub fn forSaving(f: Figure) Figure {
+        var v = f;
+        if (v.sketch != .none) v.paths = &.{};
+        v.draft = &.{};
+        return v;
+    }
+
     /// Its paths' bounds, strokes' widths included (a pen's reach, not
     /// its caps' or miters' exact extent).
     pub fn bounds(f: Figure) Box {

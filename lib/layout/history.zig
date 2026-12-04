@@ -498,7 +498,9 @@ pub const History = struct {
     /// Folds the whole log into the checkpoint and drops the redo: the
     /// document as it is, with no history.
     pub fn compact(h: *History) Error!void {
-        if (h.log.items.len > 0) try h.fold(h.log.items.len);
+        // Always written again, even with no steps to fold: the checkpoint
+        // then sheds what the format no longer keeps (`forSaving`).
+        try h.fold(h.log.items.len);
         h.redo.clearRetainingCapacity();
         h.merge_key = null;
     }
