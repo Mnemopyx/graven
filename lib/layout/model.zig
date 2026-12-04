@@ -1373,6 +1373,10 @@ pub const PanelArt = struct {
     /// a cutout from one of its cutout fills. Made again whenever the
     /// sketch is accepted or its drawing changes; never edited by hand.
     sketch_ink: bool = false,
+    /// A figure placement's ink width as written in a file, in place of
+    /// its shapes (made again from the figure on reading at this width;
+    /// `forSaving`). Not kept up to date in memory.
+    ink_w: f64 = 0,
     /// Its transform (rotate, skew, scale) about its pivot, over its
     /// shapes as made (the owner, 2026-11-29).
     xf: geom.Transform = .{},
@@ -1386,9 +1390,16 @@ pub const PanelArt = struct {
     /// The point it turns about, in its own frame.
     /// As written to a file: a sketch's ink keeps no shapes there, being
     /// made again from the sketch on reading (`Model.restoreDerived`).
+    /// A figure's placement keeps only its ink's width, its shapes made
+    /// again from the figure at that width.
     pub fn forSaving(pa: PanelArt) PanelArt {
         var v = pa;
-        if (v.sketch_ink) v.shapes = &.{};
+        if (v.sketch_ink) {
+            v.shapes = &.{};
+        } else if (v.figure != .none and v.shapes.len > 0) {
+            v.ink_w = figure_.inkBounds(v.shapes).width();
+            v.shapes = &.{};
+        }
         return v;
     }
     pub fn pivotLocal(p: PanelArt) geom.Point {
@@ -7829,6 +7840,12 @@ pub const Model = struct {
                 f.draft = try m.figurePathsFrom(&item.sketch, d);
             }
         }
+        // Figures' placements on panels: their ink at the width written.
+        for (m.panels.items) |*pn| for (pn.art.items) |*art| {
+            if (art.sketch_ink or art.figure == .none or art.shapes.len > 0 or !(art.ink_w > 0)) continue;
+            const fi = m.figureIndex(art.figure) orelse continue;
+            art.shapes = try m.figureShapes(fi, art.ink_w);
+        };
         for (m.panels.items, 0..) |pn, pi| {
             if (pn.sketch == .none) continue;
             var read: std.ArrayList(PanelArt) = .empty;
@@ -13290,6 +13307,31 @@ test "a sketch's drawing placed on a panel follows the sketch when accepted, at 
     const x = m.panels.items[p].art.items[ai];
     try std.testing.expectApproxEqAbs(80.6, x.box().width(), 0.05);
     try std.testing.expectApproxEqAbs(10, x.box().x0, 0.05);
+}
+
+test "a figure's placement is written without its ink, made again on reading at its width" {
+    const native = @import("native.zig");
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const si = try m.addSketchSpace("Badge");
+    const c = try m.editSketch(si, .{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } });
+    try m.setInk(si, c, true);
+    const fi = m.sketchFigure(m.sketches.items[si].id).?;
+    const p = try m.addPanel("plate", 100, 60);
+    const ai = try m.placeFigureOnPanel(p, fi, .{ .x = 30, .y = 20 }, 40.6);
+    const before = m.panels.items[p].art.items[ai];
+    const bytes = try native.encode(std.testing.allocator, &m);
+    defer std.testing.allocator.free(bytes);
+    var r = try native.decode(std.testing.allocator, bytes);
+    defer r.deinit();
+    const after = r.panels.items[p].art.items[ai];
+    try std.testing.expectEqual(before.id, after.id);
+    try std.testing.expectEqual(before.shapes.len, after.shapes.len);
+    try std.testing.expectApproxEqAbs(before.box().width(), after.box().width(), 1e-9);
+    try std.testing.expectApproxEqAbs(before.box().x0, after.box().x0, 1e-9);
+    // The figure's own paths, drawn over the sketch, are made again too.
+    try std.testing.expectEqual(m.figures.items[fi].paths.len, r.figures.items[fi].paths.len);
 }
 
 test "removing a sketch removes its own space and its drawings, with their placements" {
