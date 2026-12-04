@@ -25,6 +25,7 @@ const geom = @import("graven_geom");
 const keyboard = @import("graven_keys");
 const art_ = @import("art.zig");
 const figure_ = @import("figure.zig");
+const linked_ = @import("linked.zig");
 pub const process = @import("process.zig");
 pub const manufacture = @import("manufacture.zig");
 pub const sketch_ = @import("graven_sketch");
@@ -1936,6 +1937,20 @@ pub const ImageFile = struct {
     source: []const u8 = "",
     /// Its mean colour, standing for it where one colour must.
     tint: art_.Color = .{ .r = 160, .g = 160, .b = 150 },
+    /// Linked (a part in a project, the owner, 2026-12-04): its file,
+    /// relative to the part's folder, and that file's SHA-256 (hex). Its
+    /// bytes are then not written into the part, but read from the file
+    /// on opening and used only while it matches (`linked.zig`). Empty:
+    /// embedded, its bytes in the part.
+    path: []const u8 = "",
+    sha256: []const u8 = "",
+
+    /// As written to a file: a linked image without its bytes.
+    pub fn forSaving(f: ImageFile) ImageFile {
+        var v = f;
+        if (v.path.len > 0) v.data = &.{};
+        return v;
+    }
 };
 
 /// A 3D part read for reference (a STEP file): shown in 3D views and,
@@ -1987,6 +2002,17 @@ pub const Image = struct {
     px_h: u32,
     /// The image file's bytes.
     data: []const u8,
+    /// Linked: its file (relative to the part's folder) and SHA-256 (hex),
+    /// its bytes not written into the part (as `ImageFile`'s).
+    path: []const u8 = "",
+    sha256: []const u8 = "",
+
+    /// As written to a file: a linked image without its bytes.
+    pub fn forSaving(i: Image) Image {
+        var v = i;
+        if (v.path.len > 0) v.data = &.{};
+        return v;
+    }
 
     pub fn box(i: Image) geom.Box {
         return .{ .x0 = i.at.x, .y0 = i.at.y, .x1 = i.at.x + i.w, .y1 = i.at.y + i.h };
@@ -4627,6 +4653,75 @@ pub const Model = struct {
         try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = try al.dupe(u8, data), .source = try al.dupe(u8, source), .tint = tint });
         m.revision += 1;
         return m.image_files.items.len - 1;
+    }
+
+    /// Keeps an image file linked, not embedded: its file `path` (relative
+    /// to the part's folder) and SHA-256 `sha256` (hex), its bytes those
+    /// this run keeps by that hash (`linked.put` first), else none until
+    /// the file is read. `name` made unique among its images; its index.
+    pub fn addLinkedImageFile(m: *Model, name: []const u8, path: []const u8, sha256: []const u8, px_w: u32, px_h: u32, tint: art_.Color, source: []const u8) Error!usize {
+        if (px_w == 0 or px_h == 0 or path.len == 0 or sha256.len != 64) return error.BadSize;
+        const al = m.a();
+        var buf: [96]u8 = undefined;
+        var n = name;
+        var k: usize = 2;
+        while (m.imageFileByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
+        try m.image_files.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .px_w = px_w, .px_h = px_h, .data = linked_.get(sha256) orelse &.{}, .source = try al.dupe(u8, source), .tint = tint, .path = try al.dupe(u8, path), .sha256 = try al.dupe(u8, sha256) });
+        m.revision += 1;
+        return m.image_files.items.len - 1;
+    }
+
+    /// Links image file `id` to file `path` with SHA-256 `sha256` (hex),
+    /// or embeds it again (`path` empty: its bytes as they are now). Its
+    /// bytes become those kept by that hash, when this run has them.
+    pub fn linkImageFile(m: *Model, id: ObjectId, path: []const u8, sha256: []const u8) Error!void {
+        const i = m.imageFileIndex(id) orelse return error.NoSuchItem;
+        const f = &m.image_files.items[i];
+        if (path.len == 0) {
+            if (f.data.len == 0) return error.BadValue;
+            f.path = "";
+            f.sha256 = "";
+        } else {
+            if (sha256.len != 64) return error.BadValue;
+            f.path = try m.a().dupe(u8, path);
+            f.sha256 = try m.a().dupe(u8, sha256);
+            f.data = linked_.get(sha256) orelse &.{};
+        }
+        m.revision += 1;
+    }
+
+    /// Places an image linked, not embedded (see `addLinkedImageFile`), in
+    /// space `space` as `addImage` does; its index.
+    pub fn addLinkedImage(m: *Model, space: usize, name: []const u8, path: []const u8, sha256: []const u8, px_w: u32, px_h: u32, at: geom.Point, w: f64, layer: ObjectId) Error!usize {
+        if (path.len == 0 or sha256.len != 64) return error.BadValue;
+        const k = try m.addImage(space, name, "", px_w, px_h, at, w, layer);
+        const im = &m.spaces.items[space].images.items[k];
+        im.path = try m.a().dupe(u8, path);
+        im.sha256 = try m.a().dupe(u8, sha256);
+        im.data = linked_.get(sha256) orelse &.{};
+        return k;
+    }
+
+    /// Links placed image `id` in space `space` to file `path` with SHA-256
+    /// `sha256`, or embeds it again (`path` empty), as `linkImageFile`.
+    pub fn linkImage(m: *Model, space: usize, id: ObjectId, path: []const u8, sha256: []const u8) Error!void {
+        if (space >= m.spaces.items.len) return error.NoSuchItem;
+        for (m.spaces.items[space].images.items) |*im| {
+            if (im.id != id) continue;
+            if (path.len == 0) {
+                if (im.data.len == 0) return error.BadValue;
+                im.path = "";
+                im.sha256 = "";
+            } else {
+                if (sha256.len != 64) return error.BadValue;
+                im.path = try m.a().dupe(u8, path);
+                im.sha256 = try m.a().dupe(u8, sha256);
+                im.data = linked_.get(sha256) orelse &.{};
+            }
+            m.revision += 1;
+            return;
+        }
+        return error.NoSuchItem;
     }
 
     /// Adds 3D reference file `path` as `name` (made unique among them);
@@ -7824,6 +7919,13 @@ pub const Model = struct {
     /// setting (wrap, clearance, transform…); only its shapes are made, and
     /// no ID is taken, so an op log replays after it with the IDs it had.
     pub fn restoreDerived(m: *Model) Error!void {
+        // Linked images: their bytes as this run read them (`linked.zig`).
+        for (m.image_files.items) |*f| if (f.path.len > 0 and f.data.len == 0) {
+            f.data = linked_.get(f.sha256) orelse &.{};
+        };
+        for (m.spaces.items) |*sp| for (sp.images.items) |*im| if (im.path.len > 0 and im.data.len == 0) {
+            im.data = linked_.get(im.sha256) orelse &.{};
+        };
         // Figures drawn over sketches: their paths (and a pending draft's),
         // placements left as they were read.
         for (m.figures.items) |*f| {
@@ -13307,6 +13409,24 @@ test "a sketch's drawing placed on a panel follows the sketch when accepted, at 
     const x = m.panels.items[p].art.items[ai];
     try std.testing.expectApproxEqAbs(80.6, x.box().width(), 0.05);
     try std.testing.expectApproxEqAbs(10, x.box().x0, 0.05);
+}
+
+test "a linked image is written without its bytes, which come back from the run's store" {
+    const native = @import("native.zig");
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const bytes = "LINKED-IMAGE-BYTES-0123456789";
+    const ii = try m.addImageFile("Forest", bytes, 4, 4, .{ .r = 1, .g = 2, .b = 3 }, "Forest.png");
+    const h = linked_.put(bytes);
+    try m.linkImageFile(m.image_files.items[ii].id, "images/Forest.png", &h);
+    const enc = try native.encode(std.testing.allocator, &m);
+    defer std.testing.allocator.free(enc);
+    try std.testing.expect(std.mem.indexOf(u8, enc, bytes) == null);
+    var r = try native.decode(std.testing.allocator, enc);
+    defer r.deinit();
+    try std.testing.expectEqualStrings("images/Forest.png", r.image_files.items[ii].path);
+    try std.testing.expectEqualStrings(bytes, r.image_files.items[ii].data);
 }
 
 test "a figure's placement is written without its ink, made again on reading at its width" {

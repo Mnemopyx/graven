@@ -56,7 +56,7 @@ pub const actions = [_][:0]const u8{
     "removeRegion", "setOrientation", "splitIntoTracks",
     "addGuide", "setGuide", "removeGuide",
     "nameKeysInPanel", "setOverlay", "setGridSpacing",
-    "addFigure", "addImageFile", "placeFigure", "placeFigureOnPanel", "setFigureArtWidth", "replaceFigure", "setPlaceBorder", "setArtBorder", "setFigurePlace", "removeFigurePlace", "renameFigure", "removeFigure",
+    "addFigure", "addImageFile", "addLinkedImageFile", "linkImageFile", "addLinkedImage", "linkImage", "placeFigure", "placeFigureOnPanel", "setFigureArtWidth", "replaceFigure", "setPlaceBorder", "setArtBorder", "setFigurePlace", "removeFigurePlace", "renameFigure", "removeFigure",
     "setMeasureUnit",
     "addReference3d", "setReference3d", "removeReference3d",
     "addColour", "addColourSheet", "colourByName", "setColourValue", "detachColour", "setStrokeColour", "setFillColour", "setStrokeColourByName", "setFillColourByName",

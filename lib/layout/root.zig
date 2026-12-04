@@ -19,6 +19,7 @@ pub const geometry = @import("geometry.zig");
 pub const drc = @import("drc.zig");
 pub const output = @import("output.zig");
 pub const native = @import("native.zig");
+pub const linked = @import("linked.zig");
 pub const history = @import("history.zig");
 pub const fonts = @import("fonts.zig");
 pub const import = @import("import.zig");

@@ -33,11 +33,17 @@ The owner opened an example from the repository, made a new sketch that had noth
 - A font the project may ship goes in its folder as a project file (the PC keyboard's Inter Medium and its OFL text). A font that should not be shipped is a link, by URI and SHA-256 (the HP-15C's STIX Two). A link without a hash is pinned to whatever is fetched first, and the project file is rewritten.
 - Font embedding permissions are indexed by the font search, but nothing embeds a font in a `.graven` or in an export's source. SVG exports carry outlines, not fonts.
 
-## Images: embedded in the part (built 2026-11-30)
+## Images: embedded outside a project, linked inside one (decided and built 2026-12-04)
 
-- Raster images (PNG or JPEG) are kept in the `.graven` as their original bytes: reference images placed on a space (`Space.images`), and the document's image library that image fills paint with (`Model.image_files`, each with the URI it came from).
-- The hex-tiles example also keeps the same six PNGs in `images/`, listed as project files. So its images are stored twice: about 450 KB of its 460 KB part is image bytes.
-- **Open** (the owner asked what other apps do; left as it is for now). Most design tools offer both and differ in the default: Inkscape asks at import whether to embed or link; Affinity embeds by default and can link, both managed in its Resource Manager; Illustrator and InDesign link by default and gather linked files with Package; KiCad keeps reference images inside the board file; LibreOffice embeds unless Link is ticked. A fit for Graven: embed in a part that is in no project (one self-contained file), link as a project file (path and SHA-256, like 3D models) in a project, with a per-image switch.
+The owner: a single file someone can use without unpacking is worth having, and a folder of assets lets files be swapped with ordinary tools, which could be dangerous. So both, by where the part is:
+
+- **A part in no project embeds its images**: reference images placed on a space (`Space.images`) and the image library image fills paint with (`Model.image_files`) keep their original PNG or JPEG bytes in the `.graven`.
+- **A part in a project links them**, by path (relative to the part's folder) and SHA-256, as 3D models are linked. Their bytes are not written into the part (`forSaving`); they are read from the file when the part opens, kept for the run by hash (`lib/layout/linked.zig`), and taken back from there after undo. An image imported or placed in a project is linked; one from outside the project's folder is copied into `<project>/images/` first. Each is listed in the project's files (role image, SHA-256). Save project links a part's embedded images the same way: written into `images/` (a file with the same bytes is reused), then linked, one step each.
+- **A swapped or missing file is never used silently.** On opening, each linked image whose file is missing or no longer matches its hash is left out (its fills show their flat tint; it is not made), and a notice lists them: "Hills (images/Hills.png): changed since it was linked, not used". **Use the files as they are now** takes the changed files as they stand (their hashes renewed, a step); **OK** leaves them out. The CLI prints the same as warnings.
+- An example opened as an untitled copy (File › Examples) embeds its images, being in no project.
+- `graven link-images <part>` links a part's embedded images from an `images/` folder beside it. Bytes already in its undo history stay until `graven compact`.
+- The hex-tiles example now links its six terrain images from `images/`: its part went from 460 KB to 16 KB, and its plan's print and cut SVGs are byte-identical to before.
+- Not yet: switching one image between linked and embedded by hand; missing images as entries in Checks.
 
 ## 3D models: linked, never embedded (decided 2026-12-01)
 
@@ -92,8 +98,7 @@ The owner opened an example from the repository, made a new sketch that had noth
 
 ## Open issues
 
-1. **Images**: embed, link, or both (see Images above). Left as they are until the owner decides.
-2. **View state** in the part file: kept; to revisit with saved and scripted views (blueprint).
+1. **View state** in the part file: kept; to revisit with saved and scripted views (blueprint).
 
 ### Settled on 2026-12-04
 
@@ -102,7 +107,7 @@ The owner opened an example from the repository, made a new sketch that had noth
 | Read-only files: adopt, and where the flag goes | In `.graven` files | Built; the examples are read-only |
 | Autosave into the document, or a recovery file | Into the document; no files the user is not told about | As before |
 | Parts at the root or in `parts/` | Project root | Built |
-| Images embedded or linked | "What do other apps do?" | Open; survey above |
+| Images embedded or linked | Embedded in a part in no project, linked (path, SHA-256) in a project; a swapped file flagged | Built; hex-tiles links its images |
 | Views in the part file | Keep; revisit for saved and scripted views | Blueprint item |
 | Where exports go | `exports/` in a project, beside the part otherwise | Built |
 | `eddy.graven` at 4.7 MB | Fixed in another thread: a placement's shapes are made again on reading, not stored (ui-dev 44b36f5) | Now 60 KB |

@@ -59,6 +59,10 @@ const usage =
     \\       graven compact <document>
     \\         Folds a document's history into its model and drops it: a smaller file, with
     \\         no undo history, for example before a commit or before sharing it.
+    \\       graven link-images <document>
+    \\         Links a document's embedded images instead: each written into an images/
+    \\         folder beside it (a file with the same bytes there is used as it is) and
+    \\         kept by path and SHA-256, as a part in a project keeps them.
     \\       graven read-only on|off <document>
     \\         Marks a document read-only, or writable again. Graven opens a read-only
     \\         document, says so and lets it be changed in memory, but never writes over
@@ -117,6 +121,9 @@ pub fn main(init: std.process.Init) !void {
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "compact")) {
         return compact(init, args[2]);
+    }
+    if (args.len == 3 and std.mem.eql(u8, args[1], "link-images")) {
+        return linkImages(init, args[2]);
     }
     if (args.len == 4 and std.mem.eql(u8, args[1], "read-only")) {
         const on = std.mem.eql(u8, args[2], "on");
@@ -488,7 +495,7 @@ fn openDocument(init: std.process.Init, path: []const u8) !struct { bytes: []u8,
         std.debug.print("{s}: cannot be read ({s})\n", .{ path, @errorName(err) });
         std.process.exit(1);
     };
-    const opened = layout.history.openFile(gpa, bytes) catch |err| {
+    var opened = layout.history.openFile(gpa, bytes) catch |err| {
         std.debug.print("{s}: {s}\n", .{ path, switch (err) {
             error.BadFile, error.NoModel => "not a Graven document",
             error.TooNew => "from a newer Graven",
@@ -498,7 +505,22 @@ fn openDocument(init: std.process.Init, path: []const u8) !struct { bytes: []u8,
         std.process.exit(1);
     };
     if (opened.damaged) std.debug.print("{s}: the end of the file is damaged; what it held is left out\n", .{path});
+    linkedImages(init, &opened.model, path);
     return .{ .bytes = bytes, .opened = opened };
+}
+
+/// Reads model `m`'s linked images from their files beside `path`; says
+/// which could not be used (missing, or changed since they were linked).
+fn linkedImages(init: std.process.Init, m: *layout.Model, path: []const u8) void {
+    var arena: std.heap.ArenaAllocator = .init(init.gpa);
+    defer arena.deinit();
+    const dir = std.fs.path.dirname(path) orelse ".";
+    const problems = layout.linked.load(m, arena.allocator(), init.io, dir) catch return;
+    for (problems) |p| std.debug.print("{s}: linked image {s} ({s}) {s}\n", .{ path, p.name, p.path, switch (p.state) {
+        .changed => "was changed since it was linked: not used",
+        .missing => "is missing: not used",
+        .ok => "",
+    } });
 }
 
 fn printWriter(w: *std.Io.Writer, id: [16]u8) !void {
@@ -571,6 +593,48 @@ fn compact(init: std.process.Init, path: []const u8) !void {
     try cwd.writeFile(io, .{ .sub_path = tmp, .data = bytes });
     try cwd.rename(tmp, cwd, path, io);
     std.debug.print("{s}: {d} steps of history folded in; {d} bytes, was {d}\n", .{ path, steps, bytes.len, doc.bytes.len });
+}
+
+/// Links the embedded images of the document at `path` from an images/
+/// folder beside it, writing it whole (history, views and flags kept).
+fn linkImages(init: std.process.Init, path: []const u8) !void {
+    const gpa = init.gpa;
+    const io = init.io;
+    var doc = try openDocument(init, path);
+    defer gpa.free(doc.bytes);
+    defer doc.opened.model.deinit();
+    defer doc.opened.history.deinit();
+    const h = &doc.opened.history;
+    const m = &doc.opened.model;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const dir = std.fs.path.dirname(path) orelse ".";
+    const images = try std.fs.path.join(a, &.{ dir, "images" });
+    const list = try layout.linked.writeOut(m, a, io, dir, images);
+    if (list.len == 0) {
+        std.debug.print("{s}: no embedded images\n", .{path});
+        return;
+    }
+    for (list) |l| switch (l.kind) {
+        .image_file => _ = try h.do(m, .linkImageFile, .{ m.image_files.items[l.index].id, l.path, @as([]const u8, &l.sha256) }),
+        .reference => _ = try h.do(m, .linkImage, .{ l.space, m.spaces.items[l.space].images.items[l.index].id, l.path, @as([]const u8, &l.sha256) }),
+    };
+    h.views = doc.opened.views;
+    var random: [16]u8 = undefined;
+    io.random(&random);
+    var host: [platform.host_name_max]u8 = undefined;
+    const who: layout.history.Writer = .{ .id = layout.history.writerId(random), .device = platform.hostName(&host), .tool = layout.history.tool_version };
+    const now = std.Io.Clock.real.now(io).toSeconds();
+    const bytes = try layout.history.fileBytes(h, gpa, who, now);
+    defer gpa.free(bytes);
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try std.fmt.bufPrint(&tmp_buf, "{s}.writing", .{path});
+    const cwd = std.Io.Dir.cwd();
+    try cwd.writeFile(io, .{ .sub_path = tmp, .data = bytes });
+    try cwd.rename(tmp, cwd, path, io);
+    for (list) |l| std.debug.print("{s}: linked {s} ({s})\n", .{ path, l.path, l.sha256[0..12] });
+    std.debug.print("{s}: {d} bytes, was {d} (bytes already in its history stay until it is compacted)\n", .{ path, bytes.len, doc.bytes.len });
 }
 
 /// Marks the document at `path` read-only (`on`) or writable, writing it

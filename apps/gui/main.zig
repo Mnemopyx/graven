@@ -1788,11 +1788,14 @@ fn saveProjectTo(dir_in: []const u8) void {
             var kb: [64]u8 = undefined;
             const stem = graven_project.keyFrom(&kb, state.file_name);
             const target = freePartName(a, dir, stem) orelse continue;
+            // In the project now: its images linked from its images/.
+            linkPartImages(dir);
             if (!writeDocument(target)) continue;
         } else if (hist.read_only) {
             if (hist.isDirty()) skipped_read_only += 1;
-        } else if (hist.isDirty()) {
-            _ = writeDocument(file_path.?);
+        } else {
+            if (partDir()) |pd| linkPartImages(pd);
+            if (hist.isDirty()) _ = writeDocument(file_path.?);
         }
         const rel = projectRelative(a, file_path.?);
         if (project.partOf(rel) == null) _ = project.addPart(rel) catch {};
@@ -4415,7 +4418,7 @@ var recovery: ?struct { opened: history.Opened, path: []u8 } = null;
 
 /// Whether a prompt about files is up, over the new-canvas prompt.
 fn filePromptOpen() bool {
-    return file_prompt != null or leave_prompt != null or recovery != null or contention != null or read_only_notice > 0;
+    return file_prompt != null or leave_prompt != null or recovery != null or contention != null or read_only_notice > 0 or image_problems.items.len > 0;
 }
 
 /// Writes the document to `path` as a save.
@@ -5035,6 +5038,8 @@ fn openExample(path: []const u8) void {
     opened.history.read_only = false;
     install(&opened, path);
     setFilePath(null);
+    // In no project: its linked images kept in it (embedded), as read.
+    embedLinkedImages();
     // Untitled, as a new part is: "Part n".
     namePart();
     fonts_from = state.gpa.dupe(u8, path) catch null;
@@ -5046,6 +5051,17 @@ fn openExample(path: []const u8) void {
     }
     if (all) |b| state.view.fit = b;
     tell("Opened the example as a new, untitled document. ");
+}
+
+/// The open part's linked images, read already, embedded again: a copy
+/// that leaves its project (an example opened as an untitled part).
+fn embedLinkedImages() void {
+    for (state.model.image_files.items) |f| {
+        if (f.path.len > 0 and f.data.len > 0) act(.linkImageFile, .{ f.id, @as([]const u8, ""), @as([]const u8, "") }) catch {};
+    }
+    for (state.model.spaces.items, 0..) |sp, si| for (sp.images.items) |im| {
+        if (im.path.len > 0 and im.data.len > 0) act(.linkImage, .{ si, im.id, @as([]const u8, ""), @as([]const u8, "") }) catch {};
+    };
 }
 
 /// Makes `opened` the document open, from `path`.
@@ -5071,6 +5087,7 @@ fn install(opened: *history.Opened, path: []const u8) void {
     loadViews(opened.views);
     setFilePath(path);
     autosave_paused = false;
+    loadLinkedImages(path);
     if (hist.read_only) noteReadOnly(state.file_name);
     dvui.refresh(null, @src(), null);
 }
@@ -6591,7 +6608,7 @@ fn startPrompts() void {
     if (leave_prompt) |p| leavePrompt(p);
     if (recovery != null) recoveryPrompt();
     if (contention != null) contentionPrompt();
-    if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt();
+    if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt() else if (image_problems.items.len > 0 and recovery == null and contention == null) imageProblemsPrompt();
 }
 
 fn overlays() !void {
@@ -6673,7 +6690,7 @@ fn overlays() !void {
     if (leave_prompt) |p| leavePrompt(p);
     if (recovery != null) recoveryPrompt();
     if (contention != null) contentionPrompt();
-    if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt();
+    if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt() else if (image_problems.items.len > 0 and recovery == null and contention == null) imageProblemsPrompt();
     if (problem_menu != null and problem_menu_frame != dvui.frameTimeNS()) problemMenu();
 }
 
@@ -16275,6 +16292,188 @@ fn pickImageFile() ?usize {
     return importImageFile(path);
 }
 
+/// Linked images (the owner, 2026-12-04): a part in a project with a folder
+/// links its images, by path and SHA-256; a part in no project keeps them.
+/// For image file `path` (its `bytes`): where it is linked from, relative
+/// to the part's folder, and its hash; a file outside the project's folder
+/// is copied into its images/ folder first and listed in the project's
+/// files. Null: not in a project, so kept in the part.
+fn linkTarget(path: []const u8, bytes: []const u8) ?struct { path: []const u8, sha256: [64]u8 } {
+    const dir = project_dir orelse return null;
+    const a = dvui.currentWindow().arena();
+    const base_dir = partDir() orelse dir;
+    const abs = platform.absolutePath(dvui.io, a, path) orelse path;
+    const inside = std.mem.startsWith(u8, abs, dir) and abs.len > dir.len and (abs[dir.len] == '/' or abs[dir.len] == '\\');
+    var full: []const u8 = abs;
+    if (!inside) {
+        const images = std.fs.path.join(a, &.{ dir, "images" }) catch return null;
+        const w = layout.linked.writeOne(a, dvui.io, images, images, std.fs.path.basename(path), bytes) catch {
+            tell("The image could not be copied into the project's images folder. ");
+            return null;
+        };
+        full = std.fs.path.join(a, &.{ images, w.path }) catch return null;
+    }
+    const sha = layout.linked.put(bytes);
+    const rel = layout.linked.relative(a, base_dir, full) catch return null;
+    noteProjectImage(full, &sha);
+    return .{ .path = rel, .sha256 = sha };
+}
+
+/// The folder the open part's file is in (its links are relative to it).
+fn partDir() ?[]const u8 {
+    const fp = file_path orelse return null;
+    const a = dvui.currentWindow().arena();
+    const abs = platform.absolutePath(dvui.io, a, fp) orelse fp;
+    return std.fs.path.dirname(abs);
+}
+
+/// Lists image `full` in the project's files (role image, hash pinned),
+/// unless it is there already.
+fn noteProjectImage(full: []const u8, sha256: []const u8) void {
+    if (!project_open) return;
+    const a = dvui.currentWindow().arena();
+    const rel = projectRelative(a, full);
+    for (project.files.items) |*f| if (std.mem.eql(u8, f.path, rel)) {
+        f.sha256 = project.own(sha256) catch f.sha256;
+        if (project_dir != null) _ = writeProjectFile();
+        return;
+    };
+    var kb: [64]u8 = undefined;
+    const key = project.own(graven_project.keyFrom(&kb, std.fs.path.stem(full))) catch return;
+    project.files.append(project.arena.allocator(), .{ .key = key, .path = project.own(rel) catch return, .role = .image, .sha256 = project.own(sha256) catch "" }) catch return;
+    if (project_dir != null) _ = writeProjectFile();
+}
+
+/// The open part's embedded images written into `<project>/images/` and
+/// linked from there, relative to `base_dir` (the part's folder): a part
+/// saved into a project. Each a step of its own.
+fn linkPartImages(base_dir: []const u8) void {
+    const dir = project_dir orelse return;
+    const a = dvui.currentWindow().arena();
+    const images = std.fs.path.join(a, &.{ dir, "images" }) catch return;
+    const list = layout.linked.writeOut(&state.model, a, dvui.io, base_dir, images) catch {
+        tell("The part's images could not be written into the project's images folder. ");
+        return;
+    };
+    for (list) |l| {
+        switch (l.kind) {
+            .image_file => {
+                const id = state.model.image_files.items[l.index].id;
+                act(.linkImageFile, .{ id, l.path, @as([]const u8, &l.sha256) }) catch continue;
+            },
+            .reference => {
+                const id = state.model.spaces.items[l.space].images.items[l.index].id;
+                act(.linkImage, .{ l.space, id, l.path, @as([]const u8, &l.sha256) }) catch continue;
+            },
+        }
+        const full = std.fs.path.join(a, &.{ base_dir, l.path }) catch continue;
+        noteProjectImage(full, &l.sha256);
+    }
+}
+
+/// Linked images that could not be used on opening (missing, or changed
+/// since they were linked), shown until answered. Owned.
+var image_problems: std.ArrayList(ImageProblem) = .empty;
+const ImageProblem = struct { kind: @FieldType(layout.linked.Problem, "kind"), id: layout.model.ObjectId, name: []u8, path: []u8, state: layout.linked.State, now: [64]u8, part_dir: []u8 };
+
+fn clearImageProblems() void {
+    for (image_problems.items) |p| {
+        state.gpa.free(p.name);
+        state.gpa.free(p.path);
+        state.gpa.free(p.part_dir);
+    }
+    image_problems.clearRetainingCapacity();
+}
+
+/// Reads the open part's linked images from their files (beside `path`,
+/// the part's file), noting those that cannot be used.
+fn loadLinkedImages(path: []const u8) void {
+    const a = dvui.currentWindow().arena();
+    const abs = platform.absolutePath(dvui.io, a, path) orelse path;
+    const dir = std.fs.path.dirname(abs) orelse ".";
+    const found = layout.linked.load(&state.model, a, dvui.io, dir) catch return;
+    for (found) |p| {
+        image_problems.append(state.gpa, .{
+            .kind = p.kind,
+            .id = p.id,
+            .name = state.gpa.dupe(u8, p.name) catch continue,
+            .path = state.gpa.dupe(u8, p.path) catch continue,
+            .state = p.state,
+            .now = p.now,
+            .part_dir = state.gpa.dupe(u8, dir) catch continue,
+        }) catch {};
+    }
+    if (found.len > 0) {
+        tell(std.fmt.bufPrint(&status_buf, "{d} linked image{s} could not be used: missing, or changed since linked. ", .{ found.len, if (found.len == 1) "" else "s" }) catch "Linked images could not be used. ");
+        dvui.refresh(null, @src(), null);
+    }
+}
+
+/// The notice for linked images that could not be used: which, and why.
+/// Changed files are taken as they are now only when the user says so.
+fn imageProblemsPrompt() void {
+    const saved_group = pushGroup("dialog.linked-images");
+    defer popGroup(saved_group);
+    const n = image_problems.items.len;
+    const rows: f32 = @floatFromInt(@min(n, 8));
+    var fw = promptWindow(@src(), 17, 700, 170 + rows * 24) orelse return;
+    defer fw.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
+    defer body.deinit();
+    var changed: usize = 0;
+    for (image_problems.items) |p| {
+        if (p.state == .changed) changed += 1;
+    }
+    dvui.label(@src(), "{d} linked image{s} not used", .{ n, if (n == 1) "" else "s" }, .{ .font = dvui.Font.theme(.heading) });
+    dvui.labelNoFmt(@src(), if (changed > 0) "A file was changed or replaced on disk since it was linked, or is missing:" else "These files are missing:", .{}, .{ .margin = .{ .y = 6 } });
+    for (image_problems.items[0..@min(n, 8)], 0..) |p, k| {
+        dvui.label(@src(), "{s}  ({s}): {s}", .{ p.name, p.path, switch (p.state) {
+            .changed => "changed since it was linked, not used",
+            .missing => "missing, not shown or made",
+            .ok => "",
+        } }, .{ .id_extra = k, .margin = .{ .x = 12 } });
+    }
+    if (n > 8) dvui.label(@src(), "and {d} more", .{n - 8}, .{ .margin = .{ .x = 12 } });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
+    defer row.deinit();
+    if (changed > 0) keyButton(@src(), "use-the-files-as-they-are-now", 0, .{});
+    keyButton(@src(), "ok", 0, .{});
+    var done = dialogAnswered(kact("dialog.confirm")) or dialogAnswered(kact("dialog.cancel"));
+    for (dvui.events()) |*e| {
+        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
+        if (inv.action != kact("dialog.confirm") and inv.action != kact("dialog.cancel")) continue;
+        e.handle(@src(), fw.data());
+        done = true;
+    }
+    if (done) {
+        clearImageProblems();
+        dvui.refresh(null, @src(), null);
+    }
+}
+
+/// The changed linked images taken as their files are now: read again,
+/// their hashes renewed (a step), the project's files too.
+fn acceptChangedImages() void {
+    const a = dvui.currentWindow().arena();
+    for (image_problems.items) |p| {
+        if (p.state != .changed) continue;
+        const full = layout.linked.resolve(a, p.part_dir, p.path) catch continue;
+        const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, full, a, .limited(256 << 20)) catch continue;
+        const sha = layout.linked.put(bytes);
+        switch (p.kind) {
+            .image_file => act(.linkImageFile, .{ p.id, @as([]const u8, p.path), @as([]const u8, &sha) }) catch continue,
+            .reference => {
+                for (state.model.spaces.items, 0..) |sp, si| for (sp.images.items) |im| if (im.id == p.id) {
+                    act(.linkImage, .{ si, p.id, @as([]const u8, p.path), @as([]const u8, &sha) }) catch {};
+                };
+            },
+        }
+        noteProjectImage(full, &sha);
+    }
+    clearImageProblems();
+    tell("The changed images are used as their files are now (unsaved). ");
+}
+
 /// Reads image file `path` into the document's images (Browser, Images):
 /// what image fills paint with. Its index, or null (said why).
 fn importImageFile(path: []const u8) ?usize {
@@ -16305,6 +16504,15 @@ fn importImageFile(path: []const u8) ?usize {
     const tint: layout.art.Color = .{ .r = @intCast(sum[0] / seen), .g = @intCast(sum[1] / seen), .b = @intCast(sum[2] / seen) };
     const base = std.fs.path.basename(path);
     const stem = base[0 .. base.len - std.fs.path.extension(base).len];
+    // In a project, linked (the owner, 2026-12-04); else kept in the part.
+    if (linkTarget(path, bytes)) |ln| {
+        const ii = act(.addLinkedImageFile, .{ stem, ln.path, @as([]const u8, &ln.sha256), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), tint, base }) catch {
+            tell("The image could not be linked. ");
+            return null;
+        };
+        tell(std.fmt.bufPrint(&status_buf, "Image linked from the project ({s}): choose it in an image fill. ", .{ln.path}) catch "Image linked from the project. ");
+        return ii;
+    }
     const ii = act(.addImageFile, .{ stem, bytes, @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), tint, base }) catch {
         tell("The image could not be kept. ");
         return null;
@@ -16353,10 +16561,16 @@ fn placeImage(path: []const u8) void {
         tell("The References layer could not be made. ");
         return;
     };
-    const ii = act(.addImage, .{shown_space, std.fs.path.basename(path), bytes, @intCast(pw), @intCast(ph), at, w, layer}) catch {
-        tell("The image could not be placed. ");
-        return;
-    };
+    const ii = if (linkTarget(path, bytes)) |ln|
+        act(.addLinkedImage, .{ shown_space, std.fs.path.basename(path), ln.path, @as([]const u8, &ln.sha256), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), at, w, layer }) catch {
+            tell("The image could not be placed. ");
+            return;
+        }
+    else
+        act(.addImage, .{ shown_space, std.fs.path.basename(path), bytes, @intCast(pw), @intCast(ph), at, w, layer }) catch {
+            tell("The image could not be placed. ");
+            return;
+        };
     state.context = .{ .image = .{ .space = shown_space, .index = ii } };
     tell("A reference image, at 150 dpi, on the References layer (never made): set its width in its properties. ");
 }
@@ -23026,6 +23240,12 @@ const button_handlers = [_]ButtonHandler{
         }
     }.f),
     // Unsaved changes found on opening.
+    // Linked images changed on disk: taken as they are now.
+    handler("dialog.linked-images.use-the-files-as-they-are-now", struct {
+        fn f(_: i32) void {
+            acceptChangedImages();
+        }
+    }.f),
     // A read-only file opened: saved as another file now.
     handler("dialog.read-only.save-as", struct {
         fn f(_: i32) void {
