@@ -226,13 +226,15 @@ pub fn ink(a: Allocator, f: Figure, tol: f64) Allocator.Error![]const art.Shape 
             if (o.contours.len > 0) try out.append(a, .{ .name = if (p.pen) "mark" else "fill", .outline = o, .paint = .{ .fill = paint, .pen = p.pen } });
         }
         if (p.stroke) |st| {
-            var lines: std.ArrayList(geom.stroke.Polyline) = .empty;
+            // Stroked as curves (the owner, 2026-12-04): lines, arcs and
+            // cubics, never polylines.
+            var paths: std.ArrayList(geom.stroke.Path) = .empty;
             for (p.subpaths) |sp| {
                 if (sp.segments.len == 0) continue;
-                const line: geom.stroke.Polyline = .{ .pts = try flatten(a, sp.segments, tol), .closed = sp.closed };
-                if (st.dash.len == 0) try lines.append(a, line) else try geom.stroke.dashed(a, line, st.dash, st.dash_offset, &lines);
+                const path: geom.stroke.Path = .{ .segments = sp.segments, .closed = sp.closed };
+                if (st.dash.len == 0) try paths.append(a, path) else try geom.stroke.dashedPath(a, path, st.dash, st.dash_offset, &paths);
             }
-            const o = try geom.stroke.stroke(a, lines.items, .{ .width = st.width, .cap = st.cap, .join = st.join, .miter_limit = st.miter_limit }, tol);
+            const o = try geom.stroke.strokePaths(a, paths.items, .{ .width = st.width, .cap = st.cap, .join = st.join, .miter_limit = st.miter_limit }, tol);
             if (o.contours.len > 0) try out.append(a, .{ .name = "stroke", .outline = o, .paint = .{ .fill = .{ .solid = st.color }, .pen = true } });
         }
     }
