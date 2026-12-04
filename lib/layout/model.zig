@@ -9581,6 +9581,7 @@ pub const Model = struct {
             const sub = try al.alloc(figure_.Subpath, region.contours.len);
             for (region.contours, sub) |c, *sp| sp.* = .{ .segments = c.segments, .closed = true };
             var path: figure_.Path = .{ .subpaths = sub, .fill = st.color, .fill_rule = .evenodd };
+            if (st.cutout) path.cutout = if (st.pattern == .solid) region.contours else (try fillRegion(al, sk, fill, .solid)).contours;
             if (st.pattern == .image) if (m.imageFileIndex(st.pattern.image.image)) |ii| {
                 const im = m.image_files.items[ii];
                 path.fill = im.tint;

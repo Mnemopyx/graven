@@ -54,6 +54,10 @@ pub const Path = struct {
     /// Its fill is a pen's mark (a connection's arrowhead or dot): ink,
     /// made with the strokes, not a fill.
     pen: bool = false,
+    /// A cutout fill's whole area (its fill style means a cutout): what
+    /// an editor marks as cut out, in screen units, in place of the
+    /// pattern in `subpaths`, which output keeps as it is.
+    cutout: ?[]const geom.Contour = null,
 };
 
 /// What fills an area: solid, or a hatch of parallel lines.

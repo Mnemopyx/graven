@@ -12153,12 +12153,13 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         if (t.grid) |role| if (role != .part) {
             const sel = in_context and state.context == .tile;
             if (role == .hole) {
-                // Drawn as part of the panel's body; its own outline only
-                // while it is in context (or when there is no body).
-                if (in_context or placed.body == null) {
-                    const pieces = flatTile(&state.flat, t.shapes) catch &.{};
-                    for (pieces) |piece| for (piece.lines) |line| strokeLoop(area, line, o, 1.5 * px, if (in_context) colors.select else colors.panel_edge);
-                }
+                // A hole: marked as one; its outline is the panel body's
+                // unless it is in context (or there is no body).
+                const pieces = flatTile(&state.flat, t.shapes) catch &.{};
+                var style = InfoFill.cutout();
+                if (!in_context and placed.body != null) style.edge = 0;
+                if (in_context) style.colour = colors.select;
+                for (pieces) |piece| infoFill(area, piece.lines, o, style);
             } else {
                 guideBox(area, onSheet(pi, t.pitch_box), if (in_context) colors.select else colors.construction.opacity(0.45), px);
             }
@@ -12198,9 +12199,12 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
     for (placed.art) |pa| {
         const pieces = flatTile(&state.flat, pa.shapes) catch &.{};
         if (pa.cutout) {
-            // A hole: part of the panel's body, which draws it; on a
-            // canvas (no body), its outline, a little heavier than line art.
-            if (placed.body == null) for (pieces) |piece| for (piece.lines) |line| strokeLoop(area, line, o, 1.5 * px, colors.panel_edge);
+            // A hole: marked as one (an informational fill, in screen
+            // units); its edge is the panel body's, which draws it, or on a
+            // canvas (no body) the mark's own outline.
+            var style = InfoFill.cutout();
+            if (placed.body != null) style.edge = 0;
+            for (pieces) |piece| infoFill(area, piece.lines, o, style);
         } else for (pieces) |piece| {
             if (piece.shape.paint.fill != .none) fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
             const edge = piece.shape.paint.edge orelse continue;
@@ -12388,6 +12392,139 @@ fn drawRenderGlyphs(area: dvui.Rect.Physical, r: *const layout.Render, fr: PxFra
     }
     glyphs.drawQuads(ga, lifo, quads.items);
     return true;
+}
+
+/// An informational fill: a mark on the screen that says what an area
+/// means (a cutout, a hole), never part of the design or its output. It
+/// is in screen units (the owner, 2026-12-04), so it reads the same at any
+/// zoom: a translucent tint, a hatch of lines `spacing` apart and `width`
+/// wide at `angle`, and an outline, all in logical pixels. The hatch is
+/// anchored to the worksheet's origin, so it pans with the content.
+const InfoFill = struct {
+    colour: dvui.Color,
+    /// Degrees, anticlockwise from the screen's x axis.
+    angle: f32 = 45,
+    spacing: f32 = 6,
+    width: f32 = 1,
+    /// The tint's opacity under the hatch (0: none).
+    tint: f32 = 0.14,
+    /// The outline's width (0: none, when something else draws the edge).
+    edge: f32 = 1.5,
+
+    /// A cutout or a hole through what it is in.
+    fn cutout() InfoFill {
+        return .{ .colour = colors.panel_edge };
+    }
+};
+
+/// Draws informational fill `style` over the area inside closed polylines
+/// `loops` (worksheet mm, placed at `at`; even-odd).
+fn infoFill(area: dvui.Rect.Physical, loops: []const []const geom.Point, at: geom.Point, style: InfoFill) void {
+    const arena = dvui.currentWindow().arena();
+    const px_loops = arena.alloc([]const geom.Point, loops.len) catch return;
+    for (loops, px_loops) |l, *o| {
+        const pts = arena.alloc(geom.Point, l.len) catch return;
+        for (l, pts) |q, *p| {
+            const v = state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
+            p.* = .{ .x = v.x, .y = v.y };
+        }
+        o.* = pts;
+    }
+    const origin = state.view.toPx(area, .{ .x = 0, .y = 0 });
+    infoFillPx(px_loops, .{ .x = origin.x, .y = origin.y }, style);
+}
+
+/// `infoFill` over loops already in physical pixels, its hatch anchored
+/// at pixel `anchor`.
+fn infoFillPx(loops: []const []const geom.Point, anchor: geom.Point, style: InfoFill) void {
+    const ns: f64 = dvui.windowNaturalScale();
+    const arena = dvui.currentWindow().arena();
+    var box: geom.Box = .{ .x0 = std.math.inf(f64), .y0 = std.math.inf(f64), .x1 = -std.math.inf(f64), .y1 = -std.math.inf(f64) };
+    for (loops) |l| for (l) |p| {
+        box.x0 = @min(box.x0, p.x);
+        box.y0 = @min(box.y0, p.y);
+        box.x1 = @max(box.x1, p.x);
+        box.y1 = @max(box.y1, p.y);
+    };
+    if (!(box.x1 > box.x0) or !(box.y1 > box.y0)) return;
+    // The tint, under the hatch.
+    if (style.tint > 0) if (geom.fill.nonzero(arena, loops, 0.01)) |region| {
+        const pma: dvui.Color.PMA = .fromColor(style.colour.opacity(style.tint));
+        const lifo = dvui.currentWindow().lifo();
+        const Index = dvui.Vertex.Index;
+        const batch = 20000;
+        var from: usize = 0;
+        while (from < region.triangles.len) : (from += batch) {
+            const tris = region.triangles[from..@min(from + batch, region.triangles.len)];
+            var b = dvui.Triangles.Builder.init(lifo, 3 * tris.len, 3 * tris.len) catch break;
+            defer b.deinit(lifo);
+            for (tris, 0..) |t, k| {
+                var v: [3]dvui.Point.Physical = undefined;
+                for (t, &v) |q, *o| o.* = .{ .x = @floatCast(q.x), .y = @floatCast(q.y) };
+                for (v) |pos| b.appendVertex(.{ .pos = pos, .col = pma });
+                const i: Index = @intCast(3 * k);
+                b.appendTriangles(&ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+            }
+            dvui.renderTriangles(b.build_unowned(), null) catch {};
+        }
+    } else |_| {};
+    // The hatch: lines along `d`, `spacing` apart across it (along `n`),
+    // each cut to the loops by even-odd crossings. Screen y runs down, so
+    // anticlockwise on screen turns `d` upward.
+    const spacing = @max(2, style.spacing) * ns;
+    const th = @as(f64, style.angle) * std.math.pi / 180;
+    const d: geom.Point = .{ .x = @cos(th), .y = -@sin(th) };
+    const n: geom.Point = .{ .x = -d.y, .y = d.x };
+    var lo = std.math.inf(f64);
+    var hi = -std.math.inf(f64);
+    for ([_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x1, .y = box.y1 } }) |c| {
+        const s = (c.x - anchor.x) * n.x + (c.y - anchor.y) * n.y;
+        lo = @min(lo, s);
+        hi = @max(hi, s);
+    }
+    const k0 = @ceil(lo / spacing);
+    const k1 = @floor(hi / spacing);
+    if (k1 - k0 > 4000) return;
+    const thick: f32 = @floatCast(@max(0.5, style.width) * ns);
+    var ts: std.ArrayList(f64) = .empty;
+    var k = k0;
+    while (k <= k1) : (k += 1) {
+        const off = k * spacing;
+        // The line: anchor + n·off + d·t.
+        const base: geom.Point = .{ .x = anchor.x + n.x * off, .y = anchor.y + n.y * off };
+        ts.clearRetainingCapacity();
+        for (loops) |l| {
+            if (l.len < 2) continue;
+            var prev = l[l.len - 1];
+            for (l) |p| {
+                const sp = (prev.x - base.x) * n.x + (prev.y - base.y) * n.y;
+                const sp2 = (p.x - base.x) * n.x + (p.y - base.y) * n.y;
+                if ((sp < 0) != (sp2 < 0)) {
+                    const f = sp / (sp - sp2);
+                    const x: geom.Point = .{ .x = prev.x + (p.x - prev.x) * f, .y = prev.y + (p.y - prev.y) * f };
+                    ts.append(arena, (x.x - base.x) * d.x + (x.y - base.y) * d.y) catch return;
+                }
+                prev = p;
+            }
+        }
+        std.mem.sort(f64, ts.items, {}, std.sort.asc(f64));
+        var i: usize = 0;
+        while (i + 1 < ts.items.len) : (i += 2) {
+            const a = ts.items[i];
+            const b = ts.items[i + 1];
+            const pts = arena.alloc(dvui.Point.Physical, 2) catch return;
+            pts[0] = .{ .x = @floatCast(base.x + d.x * a), .y = @floatCast(base.y + d.y * a) };
+            pts[1] = .{ .x = @floatCast(base.x + d.x * b), .y = @floatCast(base.y + d.y * b) };
+            dvui.Path.stroke(.{ .points = pts }, .{ .thickness = thick, .color = .{ .color = style.colour } });
+        }
+    }
+    // Its outline.
+    if (style.edge > 0) for (loops) |l| {
+        if (l.len < 2) continue;
+        const pts = arena.alloc(dvui.Point.Physical, l.len) catch return;
+        for (l, pts) |q, *o| o.* = .{ .x = @floatCast(q.x), .y = @floatCast(q.y) };
+        dvui.Path.stroke(.{ .points = pts }, .{ .thickness = @floatCast(style.edge * ns), .color = .{ .color = style.colour }, .closed = true });
+    };
 }
 
 /// Fills a resolved region placed at worksheet point `at`: its triangles as
@@ -13858,7 +13995,15 @@ fn figurePlaceOf(id: layout.model.ObjectId) ?layout.model.FigurePlace {
 
 /// A figure's ink as triangles in its own coordinates, worked out once
 /// per figure (its paths' identity) and kept.
-const FigureTris = struct { paths: [*]const layout.figure.Path, bounds: geom.Box, fills: []layout.art.Fill, tris: [][]const [3]geom.Point };
+const FigureTris = struct {
+    paths: [*]const layout.figure.Path,
+    bounds: geom.Box,
+    fills: []layout.art.Fill,
+    tris: [][]const [3]geom.Point,
+    /// Its cutout fills' areas as closed polylines, marked with an
+    /// informational fill (screen units) instead of drawn as ink.
+    cutouts: []const []const geom.Point = &.{},
+};
 var figure_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, FigureTris) = .empty;
 var figure_tris_arena: ?std.heap.ArenaAllocator = null;
 
@@ -13884,7 +14029,25 @@ fn figureDraftTris(fi: usize) ?FigureTris {
 fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
     if (figure_tris_arena == null) figure_tris_arena = .init(state.gpa);
     const a = figure_tris_arena.?.allocator();
-    const shapes = layout.figure.ink(a, f, figure_tol) catch return null;
+    // Cutout fills are marks, not ink: their areas kept apart.
+    var inked: std.ArrayList(layout.figure.Path) = .empty;
+    var cut: std.ArrayList([]const geom.Point) = .empty;
+    for (f.paths) |p| {
+        if (p.cutout) |cs| {
+            for (cs) |ct| {
+                var pts: std.ArrayList(geom.Point) = .empty;
+                for (ct.segments) |seg| flatten(a, &pts, seg, figure_tol) catch {};
+                cut.append(a, pts.items) catch return null;
+            }
+            if (p.stroke == null) continue;
+            var q = p;
+            q.fill = null;
+            inked.append(a, q) catch return null;
+        } else inked.append(a, p) catch return null;
+    }
+    var g = f;
+    g.paths = inked.items;
+    const shapes = layout.figure.ink(a, g, figure_tol) catch return null;
     const fills = a.alloc(layout.art.Fill, shapes.len) catch return null;
     const tris = a.alloc([]const [3]geom.Point, shapes.len) catch return null;
     for (shapes, fills, tris) |sh, *c, *t| {
@@ -13904,7 +14067,9 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
         };
         t.* = region.triangles;
     }
-    return .{ .paths = f.paths.ptr, .bounds = layout.figure.inkBounds(shapes), .fills = fills, .tris = tris };
+    // Its bounds are its whole ink's, as placement measures them.
+    const bounds = if (cut.items.len == 0) layout.figure.inkBounds(shapes) else layout.figure.inkBounds(layout.figure.ink(a, f, figure_tol) catch return null);
+    return .{ .paths = f.paths.ptr, .bounds = bounds, .fills = fills, .tris = tris, .cutouts = cut.items };
 }
 
 /// Figure `fi`'s ink drawn into `ink` (mm in the shown space), at `alpha`.
@@ -13938,6 +14103,23 @@ fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, alpha
             }
             dvui.renderTriangles(tb.build_unowned(), tex) catch {};
         }
+    }
+    // Its cutouts, marked.
+    if (ft.cutouts.len > 0) {
+        const arena = dvui.currentWindow().arena();
+        const loops = arena.alloc([]const geom.Point, ft.cutouts.len) catch return;
+        for (ft.cutouts, loops) |l, *o| {
+            const pts = arena.alloc(geom.Point, l.len) catch return;
+            for (l, pts) |q, *p| {
+                const v = state.view.toPx(area, .{ .x = ink.x0 + (q.x - fb.x0) * sx, .y = ink.y0 + (q.y - fb.y0) * sy });
+                p.* = .{ .x = v.x, .y = v.y };
+            }
+            o.* = pts;
+        }
+        const origin = state.view.toPx(area, .{ .x = 0, .y = 0 });
+        var style = InfoFill.cutout();
+        style.colour = style.colour.opacity(alpha);
+        infoFillPx(loops, .{ .x = origin.x, .y = origin.y }, style);
     }
 }
 
