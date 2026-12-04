@@ -310,13 +310,42 @@ def tool_rect_corners():
 
 
 def tool_slot():
-    """A slot dragged out between two corners: the corners (hot) on the
-    dashed box, the stadium (round ends) made in it."""
-    x0, y0, x1, y1 = 2.0, 5.0, 22.0, 15.0
-    r = (y1 - y0) / 2
-    cy = (y0 + y1) / 2
-    out = arc(x1 - r, cy, r, -math.pi / 2, math.pi / 2, 12) + arc(x0 + r, cy, r, math.pi / 2, math.pi * 3 / 2, 12)
-    return construction(closed([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])) + closed_fill(out) + hot(x0, y0) + hot(x1, y1)
+    """Slot (FreeCAD's): its ends' centres (hot) on the dashed join between
+    them, then a point its side passes (hot), a dashed radius to it; the
+    stadium made round them."""
+    c0, c1, cy, r = 7.0, 17.0, 10.0, 5.5
+    out = arc(c1, cy, r, -math.pi / 2, math.pi / 2, 14) + arc(c0, cy, r, math.pi / 2, math.pi * 3 / 2, 14)
+    return (closed_fill(out) + construction([(c0, cy), (c1, cy)]) + construction([(c1, cy), (c1, cy - r)])
+            + hot(c0, cy) + hot(c1, cy) + hot(c1, cy - r))
+
+
+def arc_slot(flat):
+    """Arc slot (FreeCAD's): its centre (hot), the middle of its start
+    (hot) on the dashed arc it follows, its end's angle (hot), and a point
+    its outer side passes (hot); its ends round or flat."""
+    cx, cy, r, h = 12.0, 18.0, 9.5, 3.7
+    a0, a1 = math.pi + 0.62, 2 * math.pi - 0.62  # clockwise on screen from a0 to a1
+    m0, m1 = pt(cx, cy, r, a0), pt(cx, cy, r, a1)
+    outer = arc(cx, cy, r + h, a0, a1, 24)
+    if flat:
+        ends1 = []
+        ends0 = []
+    else:
+        ends1 = arc(m1[0], m1[1], h, a1, a1 + math.pi, 10)[1:-1]
+        ends0 = arc(m0[0], m0[1], h, a0 + math.pi, a0 + 2 * math.pi, 10)[1:-1]
+    inner = arc(cx, cy, r - h, a1, a0, 24)
+    out = outer + ends1 + inner + ends0
+    mid = (a0 + a1) / 2
+    return (closed_fill(out) + construction([(cx, cy), m0]) + construction([(cx, cy), m1])
+            + hot(cx, cy) + hot(*m0) + hot(*m1) + hot(*pt(cx, cy, r + h, mid)))
+
+
+def tool_arc_slot():
+    return arc_slot(False)
+
+
+def tool_arc_slot_flat():
+    return arc_slot(True)
 
 
 def tool_rect_centre():
@@ -835,6 +864,8 @@ ICONS = {
     # Drawing tools (the click-point rule): the points clicked hot, the
     # construction thin and dashed, the result inked over a subtle cool fill.
     "tool-slot": tool_slot(),
+    "tool-arc-slot": tool_arc_slot(),
+    "tool-arc-slot-flat": tool_arc_slot_flat(),
     "tool-ellipse-centre": tool_ellipse_centre(),
     "tool-ellipse-axis": tool_ellipse_axis(),
     "tool-ellipse-arc": tool_ellipse_arc(),

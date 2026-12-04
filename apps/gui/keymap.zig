@@ -815,6 +815,7 @@ const geometry_sequences = blk: {
         .{ .key = "t", .palette = 7 },
         .{ .key = "d", .palette = 8 },
         .{ .key = "r", .palette = 9, .tools = &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners } },
+        .{ .key = "s", .palette = 10, .tools = &.{ .slot, .arc_slot, .arc_slot_flat } },
     };
     var out: []const B = &.{};
     for (groups) |g| {

@@ -1860,6 +1860,13 @@ pub const SketchEdit = union(enum) {
     bezier_pull: struct { g: u32, t: f64, to: geom.Point },
     /// A rectangle, a library object (`sketch_.library.addRect`).
     rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, construction: bool = false },
+    /// A slot, a library object (`sketch_.library.addSlot`): its ends'
+    /// centres `c0` and `c1`, radius `r`.
+    slot: struct { c0: geom.Point, c1: geom.Point, r: f64, construction: bool = false },
+    /// An arc slot, a library object (`sketch_.library.addArcSlot`): about
+    /// `c`, along radius `r` counter-clockwise from `t0` to `t1`
+    /// (radians), `w` wide, its ends round or flat.
+    arc_slot: struct { ends: sketch_.library.ArcSlotEnds, c: geom.Point, r: f64, t0: f64, t1: f64, w: f64, construction: bool = false },
     /// A library object's parameter applied (`sketch_.library.apply`): its
     /// geometry changed to measure `value` (mm, or radians) for one solve,
     /// nothing held after.
@@ -8275,6 +8282,14 @@ pub const Model = struct {
             },
             .rect => |e| {
                 const obj = sketch_.library.addRect(sk, al, e.variant, e.b, e.construction) catch |err| return libraryError(err);
+                out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
+            },
+            .slot => |e| {
+                const obj = sketch_.library.addSlot(sk, al, e.c0, e.c1, e.r, e.construction) catch |err| return libraryError(err);
+                out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
+            },
+            .arc_slot => |e| {
+                const obj = sketch_.library.addArcSlot(sk, al, e.ends, e.c, e.r, e.t0, e.t1, e.w, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
             },
             .param_apply => |e| sketch_.library.apply(sk, al, gpa, e.object, e.param, e.value) catch |err| return libraryError(err),

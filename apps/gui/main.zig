@@ -4071,6 +4071,10 @@ fn frame() !dvui.App.Result {
         sample_round_rect = false;
         loadRoundRectSample();
     }
+    if (sample_slots) {
+        sample_slots = false;
+        loadSlotsSample();
+    }
     if (sample_ellipses) {
         sample_ellipses = false;
         loadEllipsesSample();
@@ -4202,6 +4206,8 @@ fn frame() !dvui.App.Result {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
                 sample_round_rect = true;
+            } else if (std.mem.eql(u8, which, "slots")) {
+                sample_slots = true;
             } else if (std.mem.eql(u8, which, "ellipses")) {
                 sample_ellipses = true;
             } else if (std.mem.eql(u8, which, "bezier")) {
@@ -10952,6 +10958,9 @@ var sample_dial = false;
 /// its centre, one by two corners, its corner radius
 /// applied as 6 mm; the first chosen, so Properties shows its parameters.
 var sample_round_rect = false;
+/// GRAVEN_SAMPLE=slots: a slot, held level, and arc slots with round and
+/// flat ends in a new sketch, as their tools make them; the slot chosen.
+var sample_slots = false;
 var sample_sketch_transforms = false;
 var track_turn_done = false;
 /// GRAVEN_SAMPLE=arcs: arcs as library objects in a new sketch: one by its
@@ -25677,6 +25686,20 @@ fn loadRoundRectSample() void {
     if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
 }
 
+fn loadSlotsSample() void {
+    newSketchInOwnSpace();
+    followHome();
+    if (sketch_edit == null) return;
+    const a = skEdit(.{ .slot = .{ .c0 = .{ .x = -40, .y = 12 }, .c1 = .{ .x = -10, .y = 12 }, .r = 6 } }) orelse return;
+    _ = skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = a + skl.library.Slot.side } } } });
+    _ = skEdit(.{ .slot = .{ .c0 = .{ .x = -40, .y = -22 }, .c1 = .{ .x = -18, .y = -8 }, .r = 3.5 } });
+    _ = skEdit(.{ .arc_slot = .{ .ends = .round, .c = .{ .x = 22, .y = -10 }, .r = 22, .t0 = std.math.degreesToRadians(30), .t1 = std.math.degreesToRadians(150), .w = 7 } });
+    _ = skEdit(.{ .arc_slot = .{ .ends = .flat, .c = .{ .x = 22, .y = -10 }, .r = 12, .t0 = std.math.degreesToRadians(200), .t1 = std.math.degreesToRadians(340), .w = 5 } });
+    const it = skItem() orelse return;
+    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
+    skSelectObject(it.sketch, oa, false, null);
+}
+
 fn loadArcsSample() void {
     newSketchInOwnSpace();
     followHome();
@@ -36230,9 +36253,9 @@ const SkTool = @import("sketch_tools.zig").SkTool;
 
 /// The geometry buttons, in order, and each one's sub-options (its tools),
 /// the first its default. A button remembers the sub-option last used.
-const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect };
-const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{ .polyline, .bezier }, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners } };
-var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners };
+const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect, slot };
+const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{ .polyline, .bezier }, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners }, &.{ .slot, .arc_slot, .arc_slot_flat } };
+var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners, .slot };
 /// The tessellate tool's tile (its sides) and whether it keeps whole
 /// tiles only, for the next tessellation.
 var tess_sides: u32 = 6;
@@ -36268,6 +36291,9 @@ fn skToolIcon(t: SkTool) icons.GIcon {
         .rect_centre => .tool_rect_centre,
         .round_rect_centre => .roundrect_centre,
         .round_rect_corners => .roundrect_corners,
+        .slot => .tool_slot,
+        .arc_slot => .tool_arc_slot,
+        .arc_slot_flat => .tool_arc_slot_flat,
         else => .geo_point,
     };
 }
@@ -39073,7 +39099,7 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
     }
     // A line's second end near level: made level.
     var level_from: ?geom.Point = null;
-    if (sk_auto.level and sk_nclicks > 0 and (sk_tool == .segment or sk_tool == .polyline) and
+    if (sk_auto.level and sk_nclicks > 0 and (sk_tool == .segment or sk_tool == .polyline or (sk_tool == .slot and sk_nclicks == 1)) and
         !(typed and (sk_step_typed[2] != null or sk_step_typed[3] != null)))
     {
         const b = sk_clicks[sk_nclicks - 1];
@@ -39262,13 +39288,20 @@ fn skRoundRectRadius(b: geom.Box, p: geom.Point) f64 {
     return std.math.clamp(d, short * 0.01, short * 0.499);
 }
 
+/// An arc slot's width as a click `d` from its centre gives it, its
+/// middle `r` from it: twice how far the click is off that middle, from a
+/// hundredth of the radius to just under twice it.
+fn skArcSlotWidth(r: f64, d: f64) f64 {
+    return std.math.clamp(2 * @abs(d - r), r * 0.01, r * 1.98);
+}
+
 fn skToolClicks(t: SkTool) usize {
     return switch (t) {
         .none => 0,
         .point => 1,
         .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .arc_tangent, .circle_2pt, .circle_tangent => 2,
-        .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners => 3,
-        .ellipse_arc, .bezier => 4,
+        .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners, .slot => 3,
+        .ellipse_arc, .bezier, .arc_slot, .arc_slot_flat => 4,
         .tessellate => 1,
     };
 }
@@ -39480,6 +39513,50 @@ fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u
                 };
             } else mk.say("A round-rect needs a width and a height. ");
         },
+        // A slot (the owner, 2026-12-04; FreeCAD's Slot): its ends'
+        // centres, then how far out its sides are (its radius). Made
+        // level when its second centre was (the auto level, outside the
+        // object, removable to turn it).
+        .slot => if (skDist(c[0], c[1]) > 1e-9) {
+            const r = skl.library.slotRadius(c[0], c[1], c[2]);
+            if (mk.edit(.{ .slot = .{ .c0 = c[0], .c1 = c[1], .r = r, .construction = cons } })) |g| {
+                made = g;
+                roles = .{ .{ .point = .centre }, .none, .none };
+                if (sk_given[1].typed[3]) |deg| {
+                    const side = g + skl.library.Slot.side;
+                    const m = @mod(deg, 180);
+                    if (@abs(m) < 1e-9 or @abs(m - 180) < 1e-9) {
+                        _ = mk.edit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = side } } } });
+                    } else if (@abs(m - 90) < 1e-9) _ = mk.edit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = side } } } });
+                }
+                if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                    // The second centre held where its click was locked.
+                    skClickConstraints(g + skl.library.Slot.second, .{ .none, .{ .point = .centre }, .none });
+                    mk.select(it.sketch, o, false, null);
+                    mk.say("Slot made: drag it to change it; its length, radius and angle are in Properties. ");
+                };
+            }
+        } else mk.say("A slot needs its two ends' centres apart. "),
+        // An arc slot (the owner, 2026-12-04; FreeCAD's Arc slot): its
+        // centre, the middle of its start (its radius), its end's angle,
+        // then how wide it is; its ends round or flat (the variant).
+        .arc_slot, .arc_slot_flat => if (skDist(c[0], c[1]) > 1e-9) {
+            const r = skDist(c[0], c[1]);
+            const t0 = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x);
+            const sweep = normAngle(std.math.atan2(c[2].y - c[0].y, c[2].x - c[0].x) - t0);
+            const w = skArcSlotWidth(r, skDist(c[0], c[3]));
+            if (sweep > 1e-6) {
+                const ends: skl.library.ArcSlotEnds = if (sk_tool == .arc_slot) .round else .flat;
+                if (mk.edit(.{ .arc_slot = .{ .ends = ends, .c = c[0], .r = r, .t0 = t0, .t1 = t0 + sweep, .w = w, .construction = cons } })) |g| {
+                    made = g;
+                    roles = .{ .{ .point = .centre }, .none, .none };
+                    if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                        mk.select(it.sketch, o, false, null);
+                        mk.say("Arc slot made: drag it to change it; its radius, width and ends' angles are in Properties. ");
+                    };
+                }
+            } else mk.say("An arc slot needs an angle between its ends. ");
+        } else mk.say("An arc slot needs a radius. "),
         // A regular polygon: its centre, then a corner.
         .polygon => if (skDist(c[0], c[1]) > 1e-9) {
             _ = mk.edit(.{ .polygon = .{ .c = c[0], .corner = c[1], .sides = polygon_sides, .construction = cons } });
@@ -42346,6 +42423,20 @@ fn skStageClicks(p: geom.Point) [4]geom.Point {
             const r = skl.library.startRadius(b);
             c[2] = .{ .x = b.x1 - r, .y = b.y1 - r };
         },
+        // A slot: its radius a quarter of its length to start with.
+        .slot => if (n == 1) {
+            const dx = p.x - c[0].x;
+            const dy = p.y - c[0].y;
+            c[2] = .{ .x = p.x - dy / 4, .y = p.y + dx / 4 };
+        },
+        // An arc slot: a quarter turn and a fifth of its radius wide to
+        // start with.
+        .arc_slot, .arc_slot_flat => if (n == 1) {
+            c[2] = turned(c[0], p, std.math.pi / 2.0);
+            c[3] = .{ .x = c[0].x + (p.x - c[0].x) * 1.1, .y = c[0].y + (p.y - c[0].y) * 1.1 };
+        } else if (n == 2) {
+            c[3] = .{ .x = c[0].x + (c[1].x - c[0].x) * 1.1, .y = c[0].y + (c[1].y - c[0].y) * 1.1 };
+        },
         .bezier => if (n == 1) {
             c[2] = c[0];
             c[3] = p;
@@ -42508,7 +42599,7 @@ fn sketchPalette() void {
             const kr = skPaletteKey(@src(), "sketch.palette.construction", icons.graven(.construction_line) orelse dvui.entypo.flow_line, 0, 1, shown == .construction);
             if (shown == .mixed) skMixedMark(kr);
         }
-        const names = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect" };
+        const names = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot" };
         inline for (names, 0..) |name, gi| {
             const on = if (skGeoOf(sk_tool)) |x| @intFromEnum(x) == gi else false;
             // The icon of the variant it places next.
@@ -42637,7 +42728,7 @@ fn skVariantStrip() void {
 }
 
 /// The Geometry keys' element ids, by tool.
-const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect" };
+const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot" };
 
 /// A key of the sketch ribbon's Geometry group, tinted while on.
 fn skPaletteKey(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, arg: i32, id_extra: usize, on: bool) dvui.Rect.Physical {
