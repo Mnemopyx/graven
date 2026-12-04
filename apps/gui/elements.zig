@@ -1209,7 +1209,7 @@ pub const all = [_]Element{
     .{ .id = "views.page-prev", .kind = .button, .label = "The page before" },
     .{ .id = "views.page-next", .kind = .button, .label = "The next page" },
     .{ .id = "views.new-sketch", .kind = .button, .label = "New sketch, in its own space" },
-    .{ .id = "views.close", .kind = .button, .label = "Remove from this window's tabs" },
+    .{ .id = "views.close", .kind = .button, .label = "Close this tab", .tip = "Close this tab (the part and its contents stay open)" },
     .{ .id = "views.split-across", .kind = .button, .label = "Split this window (Alt: stacked)" },
     .{ .id = "views.divider", .kind = .button, .label = "The split's options (drag to resize; double-click to even out)", .tip = "Split: click for options; drag the divider to resize; double-click it to even out" },
     .{ .id = "views.swap", .kind = .button, .label = "Swap sides" },

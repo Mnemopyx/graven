@@ -263,6 +263,9 @@ fn layers(comptime i: Icon) ?Layers {
 pub const ButtonOptions = struct {
     /// The tone's colour; null for the theme's focus colour, faded.
     tone: ?dvui.Color = null,
+    /// The line's colour when not hovered; null for the theme's text
+    /// (a faint button that comes up full under the pointer).
+    line: ?dvui.Color = null,
     /// Icon size, logical pixels.
     size: f32 = 18,
     id_extra: usize = 0,
@@ -281,7 +284,7 @@ pub fn button(src: std.builtin.SourceLocation, comptime i: Icon, tip: []const u8
     bw.processEvents();
     bw.drawBackground();
     const t = dvui.themeGet();
-    const line_color = t.color(.control, .text);
+    const line_color = if (bo.line) |c| (if (bw.hovered()) t.color(.control, .text) else c) else t.color(.control, .text);
     const tone_color = bo.tone orelse t.focus.opacity(0.35);
     const l = layers(i);
     {

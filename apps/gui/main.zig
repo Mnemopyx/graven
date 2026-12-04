@@ -9994,6 +9994,14 @@ fn viewLeaf(leaf: u8, shown: u8) void {
         defer strip.deinit();
         const n = vl.nodes[leaf];
         leaf_strip[leaf] = strip.data().borderRectScale().r;
+        // ×: only while another view stays open (the last never closes).
+        const many = blk: {
+            var c: usize = 0;
+            for (vl.open) |o| {
+                if (o) c += 1;
+            }
+            break :blk c > 1;
+        };
         leaf_drawn[leaf] = true;
         const at_left = strip.data().rect.x <= 0.5 and @abs(strip.data().borderRectScale().r.x / dvui.windowNaturalScale() - region_rect.x) < 1;
         const tab_font = dvui.Font.theme(.body).larger(-2);
@@ -10021,6 +10029,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
                 if (shown != vl.active) view_to_activate = shown else vl.select(shown);
             }
             stripIcon(@src(), .caret_down, "views.add", @as(i32, shown) + 1, leaf, &tab_add_from[leaf]);
+            if (vl.open[shown] and many) tabClose(shown, leaf, false);
         }
         // A paged context: its page, and flipping.
         if (vl.open[shown]) pageControl(shown, leaf);
@@ -10036,6 +10045,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
             if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{ .font = f, .id_extra = k, .gravity_y = 0.5, .margin = .all(0), .padding = .{ .x = 2, .w = 2, .y = 1, .h = 3 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } })) {
                 if (v != vl.active) view_to_activate = v else vl.select(v);
             }
+            if (many) tabClose(v, leaf, true);
         }
         _ = dvui.spacer(@src(), .{ .expand = .horizontal });
         stripIcon(@src(), .square_split_horizontal, "views.split-across", @as(i32, shown) + 1, leaf, null);
@@ -10095,6 +10105,29 @@ fn stripIcon(src: std.builtin.SourceLocation, comptime i: icons.Icon, comptime i
         // Alt: the other way (a split stacked).
         pushButtonEvent(tag, arg | if (alt) @as(i32, 0x100) else 0);
     }
+}
+
+/// A tab's ×: closes view `v` through the registered `views.close` action
+/// (its argument the view, plus one). Faint on a faint tab, full under the
+/// pointer; drawn beside the label, outside the tab's drag area.
+fn tabClose(v: u8, leaf: u8, faint: bool) void {
+    const id = "views.close";
+    const tag = uniqueTag(id);
+    const arg = @as(i32, v) + 1;
+    recordDrawn(tag, arg);
+    var tb: [96]u8 = undefined;
+    var kb: [48]u8 = undefined;
+    const tip = ui_labels.get(id);
+    const full = if (badgeText(&kb, id, 0)) |sc| std.fmt.bufPrint(&tb, "{s} ({s})", .{ tip, sc }) catch tip else tip;
+    const text = dvui.themeGet().color(.window, .text);
+    if (icons.button(@src(), .x, full, .{
+        .size = 11,
+        .id_extra = @as(usize, leaf) * 64 + v,
+        .line = if (faint) text.opacity(0.45) else text.opacity(0.75),
+        // No tone at this size: the line alone reads as a ×, not a box.
+        .tone = text.opacity(0),
+        .opts = .{ .gravity_y = 0.5, .padding = .all(2), .margin = .{ .x = 2, .w = 0 }, .color_fill = .{ .color = text.opacity(0) }, .color_fill_hover = .{ .color = text.opacity(0.12) }, .color_fill_press = .{ .color = text.opacity(0.22) }, .border = .all(0), .tag = tag },
+    })) pushButtonEvent(tag, arg);
 }
 
 /// How many pages view `v`'s context has: 0 or 1 for one without pages
