@@ -41,6 +41,7 @@ const usage =
     \\         The examples: graven export examples/hp15c/hp15c.graven hp15c.3mf
     \\       graven export --plan <name> [--font <file>] <document> [<folder>]
     \\         Writes a manufacturing plan's files into the folder (else "<document> <plan>"
+    \\         in the project's exports/ folder, or beside a document in no project
     \\         beside the document): each part's print as 3MF (what its FDM operations
     \\         make, in the plan's colours), and an SVG for each operation that cuts or
     \\         engraves a part (cuts as red hairlines, engravings filled), registered on the
@@ -58,6 +59,11 @@ const usage =
     \\       graven compact <document>
     \\         Folds a document's history into its model and drops it: a smaller file, with
     \\         no undo history, for example before a commit or before sharing it.
+    \\       graven read-only on|off <document>
+    \\         Marks a document read-only, or writable again. Graven opens a read-only
+    \\         document, says so and lets it be changed in memory, but never writes over
+    \\         it (no save, no autosave): it is saved under another name, as a writable
+    \\         copy. The examples are read-only.
     \\
 ;
 
@@ -111,6 +117,10 @@ pub fn main(init: std.process.Init) !void {
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "compact")) {
         return compact(init, args[2]);
+    }
+    if (args.len == 4 and std.mem.eql(u8, args[1], "read-only")) {
+        const on = std.mem.eql(u8, args[2], "on");
+        if (on or std.mem.eql(u8, args[2], "off")) return readOnly(init, args[3], on);
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "rtf")) {
         return rtfShow(init, args[2]);
@@ -505,6 +515,7 @@ fn dump(init: std.process.Init, path: []const u8, with_log: bool) !void {
     var out = std.Io.File.stdout().writerStreaming(init.io, &buf);
     const w = &out.interface;
     // The document as it opens, unsaved steps included.
+    if (doc.opened.history.read_only) try w.writeAll("read_only: true\n");
     try layout.native.dump(w, layout.Model, doc.opened.model);
     if (with_log) {
         const h = &doc.opened.history;
@@ -544,6 +555,8 @@ fn compact(init: std.process.Init, path: []const u8) !void {
     if (doc.opened.unsaved) |u| std.debug.print("{s}: {d} unsaved entries (by a run on \"{s}\") are kept and folded in\n", .{ path, u.entries, u.device });
     const steps = h.stepCount();
     try h.compact();
+    // The views and the read-only flag go on with it.
+    h.views = doc.opened.views;
     var random: [16]u8 = undefined;
     io.random(&random);
     var host: [platform.host_name_max]u8 = undefined;
@@ -558,6 +571,37 @@ fn compact(init: std.process.Init, path: []const u8) !void {
     try cwd.writeFile(io, .{ .sub_path = tmp, .data = bytes });
     try cwd.rename(tmp, cwd, path, io);
     std.debug.print("{s}: {d} steps of history folded in; {d} bytes, was {d}\n", .{ path, steps, bytes.len, doc.bytes.len });
+}
+
+/// Marks the document at `path` read-only (`on`) or writable, writing it
+/// whole: its history and views kept (unsaved steps in it become saved).
+fn readOnly(init: std.process.Init, path: []const u8, on: bool) !void {
+    const gpa = init.gpa;
+    const io = init.io;
+    var doc = try openDocument(init, path);
+    defer gpa.free(doc.bytes);
+    defer doc.opened.model.deinit();
+    defer doc.opened.history.deinit();
+    const h = &doc.opened.history;
+    if (h.read_only == on) {
+        std.debug.print("{s}: already {s}\n", .{ path, if (on) "read-only" else "writable" });
+        return;
+    }
+    h.read_only = on;
+    h.views = doc.opened.views;
+    var random: [16]u8 = undefined;
+    io.random(&random);
+    var host: [platform.host_name_max]u8 = undefined;
+    const who: layout.history.Writer = .{ .id = layout.history.writerId(random), .device = platform.hostName(&host), .tool = layout.history.tool_version };
+    const now = std.Io.Clock.real.now(io).toSeconds();
+    const bytes = try layout.history.fileBytes(h, gpa, who, now);
+    defer gpa.free(bytes);
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try std.fmt.bufPrint(&tmp_buf, "{s}.writing", .{path});
+    const cwd = std.Io.Dir.cwd();
+    try cwd.writeFile(io, .{ .sub_path = tmp, .data = bytes });
+    try cwd.rename(tmp, cwd, path, io);
+    std.debug.print("{s}: now {s}\n", .{ path, if (on) "read-only" else "writable" });
 }
 
 // Documents ------------------------------------------------------------------
@@ -734,7 +778,7 @@ fn writePlan(init: std.process.Init, m: *layout.Model, doc_path: []const u8, out
         for (m.plans.items) |p| std.debug.print("  {s}\n", .{p.name});
         std.process.exit(1);
     };
-    const dir = if (out_dir.len > 0) out_dir else try layout.produce.folder(a, doc_path, plan);
+    const dir = if (out_dir.len > 0) out_dir else try layout.produce.folder(a, doc_path, folders.projectOf(a, init.io, doc_path), plan);
     try std.Io.Dir.cwd().createDirPath(init.io, dir);
     var n: usize = 0;
     for (plan.parts) |pt| {

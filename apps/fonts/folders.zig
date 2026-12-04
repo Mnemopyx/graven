@@ -22,6 +22,12 @@ const project = @import("graven_project");
 
 const Allocator = std.mem.Allocator;
 
+/// The folder of the project document `doc_path` is in (the nearest folder
+/// above it holding a project file), or null. From `a`.
+pub fn projectOf(a: Allocator, io: std.Io, doc_path: []const u8) ?[]const u8 {
+    return project.folderOf(a, io, doc_path);
+}
+
 /// The folders for the document at `doc_path` (null: no document), in
 /// order, without repeats; allocated from `a`.
 pub fn dirsFor(a: Allocator, io: std.Io, doc_path: ?[]const u8) Allocator.Error![]const []const u8 {

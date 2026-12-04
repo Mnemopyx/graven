@@ -1,10 +1,10 @@
 # What gets saved where
 
-How Graven decides what is saved together, what is saved separately, and in which formats: what was decided, when and by whom, what is built, and what is still open. Written 2026-12-04, from `docs/status.md`, the project memory, the code on `ui-dev` (90a79b7) and the example projects. Decisions are the owner's unless marked as a proposal.
+How Graven decides what is saved together, what is saved separately, and in which formats: what was decided, when and by whom, what is built, and what is still open. Written 2026-12-04 and updated the same day with the owner's answers, from `docs/status.md`, the project memory, the code on `ui-dev` (90a79b7) and the example projects. Decisions are the owner's unless marked as a proposal.
 
 ## Why this came up
 
-The owner opened an example from the repository, made a new sketch that had nothing to do with the example, and did not save. The example's file changed on disk anyway. That is what pushed the move to several open files (2026-11-28), and it is still possible today, for the reason under "Autosave" below: autosave writes into the document's own file.
+The owner opened an example from the repository, made a new sketch that had nothing to do with the example, and did not save. The example's file changed on disk anyway. That is what pushed the move to several open files (2026-11-28), Autosave writes into the document's own file, so any opened file can change between saves. The owner kept that (a hidden recovery file is worse on remote file systems) and made the examples **read-only** instead (below).
 
 ## The layers, from outside in
 
@@ -23,7 +23,7 @@ The owner opened an example from the repository, made a new sketch that had noth
 - **The top level is the project**: a folder with `graven-project.toml` (agreed as "seems reasonable"). Named tables: `[project]` (name, description, authors, licence, version), `[parts.<key>]` (file, description), `[files.<key>]` (path, role, sha256, licence), `[links.<key>]` (uri, role, sha256, licence, note). Unknown keys are kept, so a hand-edited file survives a round trip.
 - **One project is open per window.** A `.graven` opened alone opens in the project whose folder it is in, or in an untitled project held in memory until Save project gives it a folder.
 - **Project metadata is saved with the project**, not in the parts: the home page writes it at once when the project has a folder.
-- **Save project** writes each open part that has no file of its own (or was *loaded*, that is, copied in) to `<project>/parts/<key>.graven`, saves any other part that has changes where it already is, then writes the project file listing every part by its path relative to the folder. **Refer to a part** lists a part where it is, outside the folder if need be.
+- **Parts sit at the project's root** (the owner, 2026-12-04), beside `graven-project.toml`. **Save project** writes each open part that has no file of its own (or was *loaded*, that is, copied in) to `<project>/<key>.graven` (with " 2", " 3" … when that name is taken), saves any other part that has changes where it already is, then writes the project file listing every part by its path relative to the folder. A read-only part is listed but never written; the status line counts any with changes. **Refer to a part** lists a part where it is, outside the folder if need be.
 - Not built: assemblies of parts; missing or mismatched links as Checks entries; editing a file's or link's role and licence on the home page.
 
 ## Fonts: by name, never embedded (built)
@@ -36,7 +36,8 @@ The owner opened an example from the repository, made a new sketch that had noth
 ## Images: embedded in the part (built 2026-11-30)
 
 - Raster images (PNG or JPEG) are kept in the `.graven` as their original bytes: reference images placed on a space (`Space.images`), and the document's image library that image fills paint with (`Model.image_files`, each with the URI it came from).
-- The hex-tiles example also keeps the same six PNGs in `images/`, listed as project files. So its images are stored twice: about 450 KB of its 500 KB part is image bytes. See open question 4.
+- The hex-tiles example also keeps the same six PNGs in `images/`, listed as project files. So its images are stored twice: about 450 KB of its 460 KB part is image bytes.
+- **Open** (the owner asked what other apps do; left as it is for now). Most design tools offer both and differ in the default: Inkscape asks at import whether to embed or link; Affinity embeds by default and can link, both managed in its Resource Manager; Illustrator and InDesign link by default and gather linked files with Package; KiCad keeps reference images inside the board file; LibreOffice embeds unless Link is ticked. A fit for Graven: embed in a part that is in no project (one self-contained file), link as a project file (path and SHA-256, like 3D models) in a project, with a per-image switch.
 
 ## 3D models: linked, never embedded (decided 2026-12-01)
 
@@ -54,7 +55,7 @@ The owner opened an example from the repository, made a new sketch that had noth
 - A checkpoint (the document encoded at a point) followed by an operation log. Undo history is kept in the file, so undo still works after reopening.
 - A save normally **appends a segment** (the steps since the last write, then a trailer with checksums); it writes the whole file only when it has to (Save as, or a file changed elsewhere), beside it first and renamed over it, so there is never half a file.
 - Past a history limit the oldest steps are folded into the checkpoint and can no longer be undone. `graven compact` folds them on demand; `graven dump` shows the document (`--log` adds the segments and steps).
-- **The part's views** (tabs, splits, zoom, Browser folds) are written into the file with every save and autosave. When several parts share a window, only that part's own views are meant to be written; that is noted as not yet built.
+- **The part's views** (tabs, splits, zoom, Browser folds) are written into the file with every save and autosave. The owner, 2026-12-04: kept as it is, and noted in the blueprint to revisit (saved and scripted views may become part of a future tutorial interface). When several parts share a window, only that part's own views are meant to be written; that is noted as not yet built.
 
 ## Autosave, recovery and other writers (built)
 
@@ -63,15 +64,24 @@ The owner opened an example from the repository, made a new sketch that had noth
 - Closing without saving drops the autosaved steps from the file, so they are not offered back later.
 - Before every write the file is read again. If another run (or anything else) changed it, nothing is written and the user chooses **Load theirs, Overwrite with mine, Save mine as…**. Overwriting keeps a backup copy first.
 - A part with no file yet (untitled) is not autosaved.
-- **Consequence:** an autosave changes the file's bytes even though the saved state has not changed. That is what happened to the example. In a git checkout it shows as a modified file; in an install folder it would change the shipped example. The unsaved steps are discarded if the user later closes without saving, but a crash, a kill, or a commit in between keeps them.
+- **Consequence:** an autosave changes the file's bytes even though the saved state has not changed. That is what happened to the example. The owner (2026-12-04): keep autosaving into the document, and write no file the user is not told about (no hidden recovery file: remote file systems among the reasons). Files that must not change are marked read-only.
+
+## Read-only files (decided and built 2026-12-04)
+
+- The owner's proposal, adopted: the flag lives in the `.graven` file. It is written with each segment (`Segment.read_only`) and read from the last intact one (`History.read_only`), so it needs no change to the model.
+- On opening, a notice says the file is read-only: changes are allowed in memory, nothing is written to its file, and autosave is off until it is saved under another name. **OK** (Enter, Esc) dismisses it; **Save as…** asks for the name at once. Opening a project with several read-only parts gives one notice ("… and 2 more are read-only").
+- The title shows "(read-only)". Save (Ctrl+S) goes to Save as, which offers `<name> copy.graven` beside it. Writing over the read-only file itself is refused. The copy written under another name is writable, and autosave works on it again. Save project lists a read-only part but never writes it.
+- `graven read-only on|off <file>` sets or clears the flag (the file written whole, its history and views kept). `graven dump` prints `read_only: true` first.
+- The four example parts are read-only. Opening an example from File › Examples (or `GRAVEN_SAMPLE`) still makes an untitled, writable copy.
 
 ## Exports (built, except PDF)
 
 - **SVG**: from the GUI and from `graven export <part> out.svg`. Text is outlined. `--drawing <name>` writes one drawing's ink only, strokes as centrelines (or `--outline-strokes`).
 - **3MF**: `graven export <part> out.3mf`, one part per colour (or per colour and height band); a part in several pieces gives one object per piece (2026-12-02).
-- **Manufacturing plans**: `graven export --plan <name> <part> [folder]` writes each part's print as 3MF and an SVG per cutting or engraving operation, into the folder given or `<part> <plan>` beside the part.
+- **Manufacturing plans**: `graven export --plan <name> <part> [folder]` (and the plan's "Write files" in the GUI) writes each part's print as 3MF and an SVG per cutting or engraving operation, into the folder given or a `<part> <plan>` folder where exports go (below).
 - **STEP**: through OCCT, `graven-fab <part> <out.step>` (`--plan` for a plan's parts).
 - **PDF**: decided as the print-shop format (PDF/X-4, CMYK with an output intent, 3 mm bleed, die lines as named spot colours: `docs/production-focus.md`, 2026-11-30); not built.
+- **Where exports go** (the owner, 2026-12-04; built): in a project, its `exports/` folder (made on the first export); a part in no project, beside the part file. The GUI's export prompts start there; the CLI's plan folder too (`graven export --plan` finds the project by its `graven-project.toml` above the part).
 - Exports are outputs only. Nothing reads them back as the design, and the project file does not list them.
 
 ## Several open files (decided 2026-11-28, built)
@@ -82,26 +92,17 @@ The owner opened an example from the repository, made a new sketch that had noth
 
 ## Open issues
 
-### From turning the samples into projects (ui-dev 90a79b7)
+1. **Images**: embed, link, or both (see Images above). Left as they are until the owner decides.
+2. **View state** in the part file: kept; to revisit with saved and scripted views (blueprint).
 
-1. **Parts at the root versus `parts/`.** Each example keeps its part at the project's root (`examples/hp15c/hp15c.graven`), but Save project writes a new or loaded part to `<project>/parts/`. Opening and saving the examples works, because a part that already has a file is saved where it is. But a new part added to an example lands in `parts/`, so the folder ends up mixed. Either the examples move to `parts/`, or Save project puts new parts at the root (or beside the project's existing parts).
-2. **`examples/eurorack/eddy.graven` is 4.7 MB, even compacted.** Measured with `graven dump`: almost all of it is the panel's placed copy of the ink art ("Eddy panel figure1"), whose sine stroke is stored as its outline, 55,962 straight segments (the figure itself is small). A stroke flattened into an outline is derived geometry. Storing the stroke's path and its width, caps and joins, and making the outline when the part is opened, would bring the file down to tens of kilobytes. The fix belongs wherever placed art copies a figure's shapes.
+### Settled on 2026-12-04
 
-### Proposal: read-only files (the owner, 2026-12-04; not decided, not built)
-
-> Ability to specify config in the file that makes it read-only. Upon load, the user is notified that the file is read-only and that, although in-memory changes are allowed, auto-save is disabled until the file is save-as a different, non-read-only filename.
-
-Notes for deciding it:
-- Where the flag lives: in the `.graven` (travels with the part when copied), in `graven-project.toml` (one switch for a whole example project, readable without opening the part), or both. A Save as to a new name would have to clear the flag in the copy.
-- It fits the existing pattern for read-only built-in sheets, which allow edits only through Make an editable copy.
-- Ctrl+S on a read-only part would go to Save as. Closing it with changes would ask, as now.
-- It fixes the examples, but not the general problem that autosave writes into the user's own file between saves (question 2 below).
-
-### Questions for the owner
-
-1. **Read-only files**: adopt the proposal, and where does the flag go (part, project file, or both)?
-2. **Where autosave writes**: keep appending unsaved steps to the document's own file (one file, recoverable anywhere the file goes), or write them to a recovery file beside it or in the user's cache folder, so the document's file changes only on Save? The second would have prevented the example being changed, read-only or not.
-3. **Where a project's parts go**: at the project's root, as the examples have them, or in `parts/`, as Save project writes them?
-4. **Images**: keep embedding image bytes in the part (self-contained, but duplicated when they are also project files), or link them as project files the way 3D models are?
-5. **Views in the part file**: keep writing tabs, zoom and folds into the `.graven` on every save, or keep them per user beside it, so looking around does not change a shared file?
-6. **Where exports go by default**: beside the part (as plans do now), or an `exports/` (or `out/`) folder in the project that version control can ignore?
+| Question | The owner's answer | State |
+|---|---|---|
+| Read-only files: adopt, and where the flag goes | In `.graven` files | Built; the examples are read-only |
+| Autosave into the document, or a recovery file | Into the document; no files the user is not told about | As before |
+| Parts at the root or in `parts/` | Project root | Built |
+| Images embedded or linked | "What do other apps do?" | Open; survey above |
+| Views in the part file | Keep; revisit for saved and scripted views | Blueprint item |
+| Where exports go | `exports/` in a project, beside the part otherwise | Built |
+| `eddy.graven` at 4.7 MB | Fixed in another thread: a placement's shapes are made again on reading, not stored (ui-dev 44b36f5) | Now 60 KB |

@@ -1762,8 +1762,10 @@ fn writeProjectFile() bool {
 }
 
 /// Saves the project to folder `dir`: each open part with no file of its
-/// own into the folder's parts/, then the project file, listing every
-/// part (a part opened from elsewhere by reference, where it is).
+/// own into the folder itself, beside the project file (the owner,
+/// 2026-12-04: parts sit at the project's root), then the project file,
+/// listing every part (a part opened from elsewhere by reference, where it
+/// is). A read-only part is listed but not written.
 fn saveProjectTo(dir_in: []const u8) void {
     ensureProject();
     const a = dvui.currentWindow().arena();
@@ -1772,22 +1774,23 @@ fn saveProjectTo(dir_in: []const u8) void {
         return;
     };
     const dir: []const u8 = platform.absolutePath(dvui.io, a, dir_in) orelse dir_in;
-    const parts_dir = std.fs.path.join(a, &.{ dir, "parts" }) catch return;
     const next = state.gpa.dupe(u8, dir) catch return;
     if (project_dir) |d| state.gpa.free(d);
     project_dir = next;
     if (std.mem.eql(u8, project.name, "Untitled project")) project.name = project.own(std.fs.path.basename(dir)) catch project.name;
     const was = cur_part;
     defer switchPart(was);
+    var skipped_read_only: usize = 0;
     for (0..open_parts.items.len) |j| {
         switchPart(j);
         if (file_path == null or open_parts.items[j].copy_in) {
             open_parts.items[j].copy_in = false;
-            std.Io.Dir.cwd().createDirPath(dvui.io, parts_dir) catch {};
             var kb: [64]u8 = undefined;
             const stem = graven_project.keyFrom(&kb, state.file_name);
-            const target = std.fmt.allocPrint(a, "{s}/{s}{s}", .{ parts_dir, stem, doc_ext }) catch continue;
+            const target = freePartName(a, dir, stem) orelse continue;
             if (!writeDocument(target)) continue;
+        } else if (hist.read_only) {
+            if (hist.isDirty()) skipped_read_only += 1;
         } else if (hist.isDirty()) {
             _ = writeDocument(file_path.?);
         }
@@ -1799,7 +1802,24 @@ fn saveProjectTo(dir_in: []const u8) void {
         return;
     }
     if (projectFilePath(a)) |p| noteRecent(p);
-    tell("The project is saved. ");
+    tell(if (skipped_read_only > 0)
+        (std.fmt.bufPrint(&status_buf, "The project is saved; {d} read-only part{s} with changes not written (Save as… writes a copy). ", .{ skipped_read_only, if (skipped_read_only == 1) "" else "s" }) catch "The project is saved. ")
+    else
+        "The project is saved. ");
+}
+
+/// `<dir>/<stem>.graven`, or with " 2", " 3" … after the stem when a file
+/// of that name is there already. From `a`.
+fn freePartName(a: std.mem.Allocator, dir: []const u8, stem: []const u8) ?[]const u8 {
+    var k: usize = 1;
+    while (k < 1000) : (k += 1) {
+        const name = (if (k == 1)
+            std.fmt.allocPrint(a, "{s}/{s}{s}", .{ dir, stem, doc_ext })
+        else
+            std.fmt.allocPrint(a, "{s}/{s} {d}{s}", .{ dir, stem, k, doc_ext })) catch return null;
+        std.Io.Dir.cwd().access(dvui.io, name, .{}) catch return name;
+    }
+    return null;
 }
 
 /// Opens the project in folder `path` (or whose project file `path` is):
@@ -3035,7 +3055,9 @@ fn exportPrompt() void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         defer row.deinit();
         propName("File");
-        var te = dvui.textEntry(@src(), .{ .text_initial = "graven.svg" }, .{ .expand = .horizontal });
+        const dir = exportDir();
+        const initial = if (dir.len > 0) (std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, "graven.svg" }) catch "graven.svg") else "graven.svg";
+        var te = dvui.textEntry(@src(), .{ .text_initial = initial }, .{ .expand = .horizontal });
         defer te.deinit();
         path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, te.textGet(), " ")) catch "graven.svg";
     }
@@ -3059,6 +3081,7 @@ fn exportPrompt() void {
         return;
     };
     if (placedOf(p) == null or path.len == 0) return;
+    makeFolderFor(path);
     // Never a stale layout: threads followed to the end first.
     const labels = if (state.labels) |*l| l else return;
     const entries = layout.place.handoffs(state.gpa, &state.model, labels, thread_entries) catch {
@@ -4278,7 +4301,7 @@ fn updateWindowTitle() void {
     if (dvui.backend.kind != .sdl3) return;
     var buf: [256]u8 = undefined;
     const dirty = !canvas_prompt and hist.isDirty();
-    const t = std.fmt.bufPrintSentinel(&buf, "{s}{s} — Graven", .{ if (dirty) "• " else "", state.file_name }, 0) catch return;
+    const t = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s} — Graven", .{ if (dirty) "• " else "", state.file_name, if (hist.read_only) " (read-only)" else "" }, 0) catch return;
     if (std.mem.eql(u8, t, shown_title[0..shown_title_len])) return;
     @memcpy(shown_title[0..t.len], t);
     shown_title_len = t.len;
@@ -4315,15 +4338,33 @@ fn proceed(p: Pending) void {
     }
 }
 
-/// Saves to the document's file, or asks for one.
+/// Saves to the document's file, or asks for one. A read-only file is
+/// saved as another.
 fn save() void {
+    if (hist.read_only) {
+        tell("This file is read-only: save it under another name. ");
+        saveAs();
+        return;
+    }
     if (file_path) |p| {
         _ = writeDocument(p);
     } else saveAs();
 }
 
 fn saveAs() void {
+    read_only_notice = 0;
     askForFile(.save_as);
+}
+
+var save_as_name: [std.fs.max_path_bytes]u8 = undefined;
+
+/// The name Save as offers: the file's own, or for a read-only file (only
+/// ever saved as another) "<name> copy.graven" beside it.
+fn saveAsName() []const u8 {
+    const fp = file_path orelse return "untitled" ++ doc_ext;
+    if (!hist.read_only) return fp;
+    const ext = std.fs.path.extension(fp);
+    return std.fmt.bufPrint(&save_as_name, "{s} copy{s}", .{ fp[0 .. fp.len - ext.len], if (ext.len > 0) ext else doc_ext }) catch fp;
 }
 
 // Files: writing, autosave, recovery and other writers -----------------------
@@ -4374,7 +4415,7 @@ var recovery: ?struct { opened: history.Opened, path: []u8 } = null;
 
 /// Whether a prompt about files is up, over the new-canvas prompt.
 fn filePromptOpen() bool {
-    return file_prompt != null or leave_prompt != null or recovery != null or contention != null;
+    return file_prompt != null or leave_prompt != null or recovery != null or contention != null or read_only_notice > 0;
 }
 
 /// Writes the document to `path` as a save.
@@ -4441,8 +4482,16 @@ fn fileUnchanged(path: []const u8) ?bool {
 fn writeTo(path: []const u8, kind: history.WriteKind, fresh_asked: bool) bool {
     var fresh = fresh_asked;
     const same = if (file_path) |p| std.mem.eql(u8, p, path) else false;
+    // A read-only file is never written over (the owner, 2026-12-04);
+    // written under another name, the copy is writable.
+    const was_read_only = hist.read_only;
+    if (same and was_read_only) {
+        if (kind == .save) tell("This file is read-only: save it under another name. ");
+        return false;
+    }
     if (!same) {
         fresh = true;
+        hist.read_only = false;
     } else if (!fresh) {
         const unchanged = fileUnchanged(path) orelse {
             tell("The document's file could not be read: nothing was written. ");
@@ -4459,6 +4508,7 @@ fn writeTo(path: []const u8, kind: history.WriteKind, fresh_asked: bool) bool {
     // The views as they are, written with it.
     hist.views = encodeViews();
     var w = history.prepareWrite(&hist, state.gpa, this_run, nowSeconds(), kind, fresh) catch |err| {
+        hist.read_only = was_read_only;
         if (err == error.SavedStateLost) {
             autosave_paused = true;
             tell("Autosave is waiting for a save: the history no longer holds the saved document. ");
@@ -4467,6 +4517,7 @@ fn writeTo(path: []const u8, kind: history.WriteKind, fresh_asked: bool) bool {
     };
     defer w.deinit(state.gpa);
     if (!put(path, &w)) {
+        hist.read_only = was_read_only;
         tell("The document could not be written there. ");
         return false;
     }
@@ -4474,7 +4525,7 @@ fn writeTo(path: []const u8, kind: history.WriteKind, fresh_asked: bool) bool {
     if (kind == .save) {
         setFilePath(path);
         autosave_paused = false;
-        tell("Saved. ");
+        tell(if (was_read_only and !same) "Saved as a writable copy: autosave is on again. " else "Saved. ");
     }
     dvui.refresh(null, @src(), null);
     if (kind == .save) if (after_save) |p| {
@@ -4494,6 +4545,9 @@ fn autosaveTick(id: dvui.Id) void {
 
 fn autosave() void {
     const path = file_path orelse return;
+    // A read-only file is never autosaved: changes stay in memory until
+    // it is saved under another name.
+    if (hist.read_only) return;
     if (autosave_paused or canvas_prompt or contention != null or recovery != null) return;
     if (!history.changedSinceWrite(&hist)) return;
     if (writeTo(path, .autosave, false)) {
@@ -4507,6 +4561,7 @@ var status_buf: [256]u8 = undefined;
 /// The user chose not to save: the steps autosaved since the last save
 /// are dropped from the file too, so they are not offered back later.
 fn discardAutosaved() void {
+    if (hist.read_only) return;
     const path = file_path orelse return;
     var d = (history.prepareDiscard(&hist, state.gpa, this_run, nowSeconds()) catch return) orelse return;
     defer d.deinit(state.gpa);
@@ -4643,12 +4698,28 @@ fn sheetToExport() ?layout.model.ObjectId {
 
 var sheet_export_name: [512]u8 = undefined;
 
+/// Where exports go at first (the owner, 2026-12-04): in a project with a
+/// folder, its exports/ folder; else beside the document; else "" (the
+/// working folder).
+fn exportDir() []const u8 {
+    const a = dvui.currentWindow().arena();
+    if (project_dir) |d| return std.fs.path.join(a, &.{ d, layout.produce.exports_dir }) catch d;
+    return if (file_path) |fp| (std.fs.path.dirname(fp) orelse "") else "";
+}
+
+/// Makes the folder `path` is to be written in, when it is not there yet
+/// (a project's exports/ folder, the first time).
+fn makeFolderFor(path: []const u8) void {
+    const dir = std.fs.path.dirname(path) orelse return;
+    std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {};
+}
+
 /// The file a sheet is exported to at first: its name, `.csv`, beside the
 /// document when it has a file.
 fn sheetExportName() []const u8 {
     const id = sheetToExport() orelse return "";
     const name = state.model.sheets.items[state.model.sheetIndex(id).?].name;
-    const dir: []const u8 = if (file_path) |fp| (std.fs.path.dirname(fp) orelse "") else "";
+    const dir = exportDir();
     return (if (dir.len > 0)
         std.fmt.bufPrint(&sheet_export_name, "{s}/{s}.csv", .{ dir, name })
     else
@@ -4657,11 +4728,11 @@ fn sheetExportName() []const u8 {
 
 var threemf_name: [600]u8 = undefined;
 
-/// The panel's name as a .3mf file beside the document.
+/// The panel's name as a .3mf file where exports go (`exportDir`).
 fn threeMfName() []const u8 {
     const pi = exportPart() orelse return "";
     const name = state.model.panels.items[pi].name;
-    const dir: []const u8 = if (file_path) |fp| (std.fs.path.dirname(fp) orelse "") else "";
+    const dir = exportDir();
     return (if (dir.len > 0)
         std.fmt.bufPrint(&threemf_name, "{s}/{s}.3mf", .{ dir, name })
     else
@@ -4738,7 +4809,7 @@ var drawing_svg_name: [600]u8 = undefined;
 fn drawingSvgName() []const u8 {
     const fi = drawingToExport() orelse return "";
     const name = state.model.figures.items[fi].name;
-    const dir: []const u8 = if (file_path) |fp| (std.fs.path.dirname(fp) orelse "") else "";
+    const dir = exportDir();
     return (if (dir.len > 0)
         std.fmt.bufPrint(&drawing_svg_name, "{s}/{s}.svg", .{ dir, name })
     else
@@ -4960,6 +5031,8 @@ fn openExample(path: []const u8) void {
     };
     // Not a recovery: an example has no unsaved steps worth keeping.
     opened.discardUnsaved() catch {};
+    // An untitled copy: writable, whatever the example is.
+    opened.history.read_only = false;
     install(&opened, path);
     setFilePath(null);
     // Untitled, as a new part is: "Part n".
@@ -4998,7 +5071,57 @@ fn install(opened: *history.Opened, path: []const u8) void {
     loadViews(opened.views);
     setFilePath(path);
     autosave_paused = false;
+    if (hist.read_only) noteReadOnly(state.file_name);
     dvui.refresh(null, @src(), null);
+}
+
+/// Read-only files opened and not yet acknowledged: how many, and the
+/// first's name. Shown as a notice until it is answered.
+var read_only_notice: usize = 0;
+var read_only_name_buf: [256]u8 = undefined;
+var read_only_name: []const u8 = "";
+
+fn noteReadOnly(name: []const u8) void {
+    if (read_only_notice == 0) {
+        const n = @min(name.len, read_only_name_buf.len);
+        @memcpy(read_only_name_buf[0..n], name[0..n]);
+        read_only_name = read_only_name_buf[0..n];
+    }
+    read_only_notice += 1;
+}
+
+/// The notice a read-only file gives on opening (the owner, 2026-12-04):
+/// changes are allowed in memory; nothing is written to it, autosave
+/// included, until it is saved under another name.
+fn readOnlyPrompt() void {
+    const saved_group = pushGroup("dialog.read-only");
+    defer popGroup(saved_group);
+    var fw = promptWindow(@src(), 16, 620, 175) orelse return;
+    defer fw.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
+    defer body.deinit();
+    if (read_only_notice == 1)
+        dvui.label(@src(), "{s} is read-only", .{read_only_name}, .{ .font = dvui.Font.theme(.heading) })
+    else
+        dvui.label(@src(), "{s} and {d} more are read-only", .{ read_only_name, read_only_notice - 1 }, .{ .font = dvui.Font.theme(.heading) });
+    dvui.labelNoFmt(@src(), "You can change it here, but nothing is written to its file:", .{}, .{ .margin = .{ .y = 6 } });
+    dvui.labelNoFmt(@src(), "autosave is off until you save it under another name.", .{}, .{});
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
+    defer row.deinit();
+    keyButton(@src(), "save-as", 0, .{});
+    keyButton(@src(), "ok", 0, .{});
+    // Enter or Esc, or OK: taken in.
+    var done = dialogAnswered(kact("dialog.confirm")) or dialogAnswered(kact("dialog.cancel"));
+    for (dvui.events()) |*e| {
+        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
+        if (inv.action != kact("dialog.confirm") and inv.action != kact("dialog.cancel")) continue;
+        e.handle(@src(), fw.data());
+        done = true;
+    }
+    if (done) {
+        read_only_notice = 0;
+        dvui.refresh(null, @src(), null);
+    }
 }
 
 /// A centred modal prompt over the canvas.
@@ -5128,7 +5251,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .import_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Import a figure", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .replace_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Replace the figure's drawing", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("The screen's color profile"), .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
-        .save_as => dvui.dialogNativeFileSave(a, .{ .title = "Save the document as", .path = file_path orelse "untitled" ++ doc_ext, .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
+        .save_as => dvui.dialogNativeFileSave(a, .{ .title = "Save the document as", .path = saveAsName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
         .export_sheet => dvui.dialogNativeFileSave(a, .{ .title = "Export the legend sheet", .path = sheetExportName(), .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
         .export_3mf => dvui.dialogNativeFileSave(a, .{ .title = "Export the panel as 3MF", .path = threeMfName(), .filters = &.{"*.3mf"}, .filter_description = "3MF files" }) catch null,
         .export_drawing => dvui.dialogNativeFileSave(a, .{ .title = i18n.text("Export the drawing as SVG (centerlines)"), .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
@@ -5158,10 +5281,18 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
             screen_profile.set(.file, path);
             reloadScreenProfile();
         },
-        .export_sheet => exportSheet(path),
-        .export_3mf => exportThreeMf(path),
-        .export_drawing => exportDrawingSvg(path, false),
-        .export_drawing_outlined => exportDrawingSvg(path, true),
+        .export_sheet => {
+            makeFolderFor(path);
+            exportSheet(path);
+        },
+        .export_3mf => {
+            makeFolderFor(path);
+            exportThreeMf(path);
+        },
+        .export_drawing, .export_drawing_outlined => {
+            makeFolderFor(path);
+            exportDrawingSvg(path, kind == .export_drawing_outlined);
+        },
         .save_as => {
             // A name without an extension takes Graven's.
             const full = if (std.fs.path.extension(path).len == 0) (std.mem.concat(dvui.currentWindow().arena(), u8, &.{ path, doc_ext }) catch path) else path;
@@ -5243,7 +5374,7 @@ fn filePrompt(kind: FilePromptKind) void {
         defer row.deinit();
         propName("File");
         const initial = switch (kind) {
-            .save_as => file_path orelse "untitled" ++ doc_ext,
+            .save_as => saveAsName(),
             .save_project => project_dir orelse "",
             .export_sheet => sheetExportName(),
             .export_3mf => threeMfName(),
@@ -6460,6 +6591,7 @@ fn startPrompts() void {
     if (leave_prompt) |p| leavePrompt(p);
     if (recovery != null) recoveryPrompt();
     if (contention != null) contentionPrompt();
+    if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt();
 }
 
 fn overlays() !void {
@@ -6541,6 +6673,7 @@ fn overlays() !void {
     if (leave_prompt) |p| leavePrompt(p);
     if (recovery != null) recoveryPrompt();
     if (contention != null) contentionPrompt();
+    if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt();
     if (problem_menu != null and problem_menu_frame != dvui.frameTimeNS()) problemMenu();
 }
 
@@ -7067,6 +7200,8 @@ fn titleBar() ?dvui.App.Result {
             dvui.labelNoFmt(@src(), "  —  Project", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else {
             dvui.labelNoFmt(@src(), state.file_name, .{}, .{ .font = styled(.theme(.body), !state.file_name_set), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+            // Kept in sight: nothing will be written to it.
+            if (hist.read_only) dvui.labelNoFmt(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         }
         if (activeKind() != .home) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         if (activeKind() == .home) {} else if (openCanvas()) {
@@ -14187,7 +14322,7 @@ fn planEditor(id: ObjectId) void {
     // Its own output: its parts' prints and its cutting and engraving
     // drawings, into its folder.
     keyButton(@src(), "write-files-for-this-plan", 0, .{ .expand = .horizontal, .id_extra = 105 });
-    propText("Folder", "{s}", .{layout.produce.folder(ar, file_path, p) catch ""}, 106);
+    propText("Folder", "{s}", .{layout.produce.folder(ar, file_path, project_dir, p) catch ""}, 106);
     // The active plan: the one the canvas's colours and a plain 3MF
     // export follow.
     if (m.active_plan == id) {
@@ -14585,7 +14720,7 @@ fn writePlanFiles(id: ObjectId) void {
     var arena: std.heap.ArenaAllocator = .init(state.gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const dir = layout.produce.folder(a, file_path, plan) catch return;
+    const dir = layout.produce.folder(a, file_path, project_dir, plan) catch return;
     std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {
         state.status = std.fmt.bufPrint(&plan_write_status, "The folder {s} could not be made. ", .{dir}) catch "The folder could not be made. ";
         return;
@@ -22891,6 +23026,13 @@ const button_handlers = [_]ButtonHandler{
         }
     }.f),
     // Unsaved changes found on opening.
+    // A read-only file opened: saved as another file now.
+    handler("dialog.read-only.save-as", struct {
+        fn f(_: i32) void {
+            read_only_notice = 0;
+            saveAs();
+        }
+    }.f),
     handler("dialog.recovery.cancel", struct {
         fn f(_: i32) void {
             const rec = &(recovery orelse return);

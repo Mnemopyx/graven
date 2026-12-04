@@ -260,13 +260,19 @@ pub fn safe(a: Allocator, s: []const u8) ![]const u8 {
     return if (c.len == 0) "part" else c;
 }
 
-/// The folder plan `mp` of a document at `doc_path` writes to: beside the
-/// document, named for it and the plan ("hp15c Plan1"); for an untitled
-/// document, the plan's name in the working folder.
-pub fn folder(a: Allocator, doc_path: ?[]const u8, mp: manufacture.Plan) ![]const u8 {
+/// The folder a project's exports go to, in the project's folder.
+pub const exports_dir = "exports";
+
+/// The folder plan `mp` of a document at `doc_path` writes to, named for
+/// it and the plan ("hp15c Plan1"): in `project_dir`'s exports/ folder when
+/// the document is in a project, else beside the document; for an
+/// untitled document, the plan's name there or in the working folder.
+pub fn folder(a: Allocator, doc_path: ?[]const u8, project_dir: ?[]const u8, mp: manufacture.Plan) ![]const u8 {
     const plan_name = try safe(a, mp.name);
-    const fp = doc_path orelse return plan_name;
-    const dir = std.fs.path.dirname(fp) orelse "";
+    const fp = doc_path orelse return if (project_dir) |p| try std.fs.path.join(a, &.{ p, exports_dir, plan_name }) else plan_name;
+    // In a project, its exports/ folder (the owner, 2026-12-04); else
+    // beside the document.
+    const dir = if (project_dir) |p| try std.fs.path.join(a, &.{ p, exports_dir }) else std.fs.path.dirname(fp) orelse "";
     const base = std.fs.path.basename(fp);
     const stem = base[0 .. base.len - std.fs.path.extension(base).len];
     const leaf = try std.fmt.allocPrint(a, "{s} {s}", .{ stem, plan_name });

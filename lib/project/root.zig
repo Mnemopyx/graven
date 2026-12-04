@@ -16,7 +16,7 @@
 //!     licence = "CC-BY-4.0"
 //!
 //!     [parts.keypad]
-//!     file = "parts/keypad.graven"
+//!     file = "keypad.graven"
 //!
 //!     [files.inter-medium]
 //!     path = "fonts/Inter-Medium.otf"
