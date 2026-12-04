@@ -25,8 +25,11 @@ const process = layout.model.process;
 const scratch = "/tmp/graven-gui-test";
 
 /// The panes pinned in, so clicks reach them without a hover bringing
-/// them in first.
+/// them in first; developer mode on, so unfinished features are tested
+/// too (maturity.zig).
 const config =
+    \\[tools]
+    \\developer_mode = true
     \\[panes]
     \\layout = "test"
     \\[panes.layouts.test.browser]

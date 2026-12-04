@@ -102,6 +102,7 @@ Screen points for clicks are device pixels (twice the layout's). Environment swi
 | `GRAVEN_SHEET=1` or a built-in sheet's id | the document's first sheet opened beside the canvas (e.g. with `GRAVEN_SAMPLE=hp15c`); `iso-metric-coarse` or `unified-inch`: that built-in fastener sheet added, chosen and opened |
 | `GRAVEN_FIGURE=file.svg` | that SVG drawing imported as a figure at start (File, Import figure), made the context |
 | `GRAVEN_IMAGE=file.png` | that PNG or JPEG placed as a reference image at start (File, Place reference image: on the References layer, never made), made the context |
+| `GRAVEN_DEV=1` (or `graven-gui --dev`) | developer mode for the run: unfinished features (`apps/gui/maturity.zig`'s table) shown in menus, ribbons and keys; otherwise Tools › Developer mode, a saved preference, off by default; the GUI tests run with it on |
 | `GRAVEN_LANGUAGE=tag` | the interface language for the run (`en-US`, `en-GB`, `en-AU`, `en-CA`, …: `apps/gui/i18n.zig`), over the choice in Properties and the system's |
 
 `graven-gui file.graven` opens a document. `scripts/xclick.py x,y [x,y …]` clicks at screen points (XTest), to drive it.

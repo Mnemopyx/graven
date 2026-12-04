@@ -18,6 +18,7 @@ const dvui = @import("dvui");
 const actions = @import("actions.zig");
 const kb = @import("graven_keys");
 const SkTool = @import("sketch_tools.zig").SkTool;
+const maturity = @import("maturity.zig");
 
 pub const Direction = actions.Direction;
 
@@ -26,7 +27,7 @@ const A = actions.ActionDef;
 const B = actions.BindDef;
 
 pub const modes = [_]M{
-    .{ .name = "global", .kind = .root, .allows = &.{ "file", "edit", "panes", "views" } },
+    .{ .name = "global", .kind = .root, .allows = &.{ "file", "edit", "panes", "views", "tools" } },
     // Prompts and small windows over the rest: Enter and Esc. One with a
     // text field takes typed text.
     .{ .name = "dialog", .kind = .dialog, .lifetime = .until_left, .parent = "global", .takes_text = true, .allows = &.{"dialog"} },
@@ -146,6 +147,8 @@ pub const action_defs = [_]A{
     .{ .name = "project.fetch-links" },
     .{ .name = "project.save-project" },
     .{ .name = "file.save" },
+    // Developer mode (maturity.zig): unfinished features shown, or not.
+    .{ .name = "tools.developer-mode" },
     .{ .name = "file.save-as" },
     .{ .name = "edit.undo", .repeat = true },
     .{ .name = "edit.redo", .repeat = true },
@@ -1174,6 +1177,8 @@ pub fn match(e: *const dvui.Event, in: []const ModeId) ?Invocation {
                 for (R.tables[m]) |b| {
                     if (b.prefix.len > 0) continue;
                     if (k.action == .repeat and !R.def(b.action).repeat) continue;
+                    // Unfinished, outside developer mode: no key reaches it.
+                    if (maturity.hidden(R.actionName(b.action))) continue;
                     if (hits(e, k, mods, b.chord, masked)) return logged(invocation(b), m);
                 }
             }
@@ -1188,7 +1193,7 @@ pub fn match(e: *const dvui.Event, in: []const ModeId) ?Invocation {
             };
             for (in) |m| {
                 if (maskedByText(m)) continue;
-                for (R.tables[m]) |b| switch (b.chord.what) {
+                for (R.tables[m]) |b| if (!maturity.hidden(R.actionName(b.action))) switch (b.chord.what) {
                     .char => |ch| if (std.mem.eql(u8, ch, txt)) return logged(.{ .action = b.action, .arg = b.arg, .chorded = false }, m),
                     else => {},
                 };
@@ -1230,6 +1235,7 @@ const Step = struct {
 
     fn forModes(st: Step, e: *const dvui.Event, in: []const ModeId) ?Invocation {
         if (st.inv) |inv| {
+            if (maturity.hidden(R.actionName(inv.action))) return null;
             if (std.mem.indexOfScalar(ModeId, in, st.mode) != null) return inv;
             return null;
         }

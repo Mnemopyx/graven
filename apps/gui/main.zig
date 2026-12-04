@@ -27,6 +27,7 @@ const folders = @import("graven_fonts_folders");
 const richtext = @import("graven_richtext");
 const icons = @import("icons.zig");
 const menus = @import("menus.zig");
+const maturity = @import("maturity.zig");
 const iconfile = @import("iconfile.zig");
 const motd = @import("motd.zig");
 const links = @import("links.zig");
@@ -4163,7 +4164,16 @@ fn frame() !dvui.App.Result {
         opened_arg = true;
         if (dvui.App.main_init) |mi| {
             const args = mi.minimal.args.toSlice(dvui.currentWindow().arena()) catch &.{};
-            if (args.len > 1) openDocument(args[1]);
+            // `--dev`: developer mode for this run; the first other
+            // argument, the document.
+            var doc_arg: ?[]const u8 = null;
+            for (args[@min(1, args.len)..]) |a| {
+                if (std.mem.eql(u8, a, "--dev")) {
+                    maturity.forced = true;
+                    maturity.on = true;
+                } else if (doc_arg == null) doc_arg = a;
+            }
+            if (doc_arg) |d| openDocument(d);
         }
         // GRAVEN_SAMPLE=hp15c or keyboard: a new canvas with that sample, for
         // trying the app (and its tests) without the menus.
@@ -5738,7 +5748,13 @@ fn historyKeys(wd: *dvui.WidgetData) void {
 /// (`view.*`): for keys and menus alike. Whether it was one of those and
 /// could be done now.
 fn runAction(inv: keymap.Invocation) bool {
+    // Unfinished, outside developer mode: nothing runs it.
+    if (maturity.hidden(keymap.R.actionName(inv.action))) return false;
     switch (inv.action) {
+        kact("tools.developer-mode") => {
+            setDeveloperMode(!maturity.on);
+            return true;
+        },
         kact("panes.toggle-auto") => toggleAutoPanes(),
         kact("view.scrolling") => {
             scroll_mode = switch (inv.arg) {
@@ -5977,6 +5993,7 @@ const Prefs = struct {
     snap_grid: bool,
     snap_objects: bool,
     rulers: bool,
+    developer: bool,
     sk_auto: SkAuto,
     boundary_mode: bool,
     canvas_theme: canvas_theme.Theme,
@@ -6006,7 +6023,7 @@ var saved_prefs: ?Prefs = null;
 fn currentPrefs() Prefs {
     var name: [40]u8 = @splat(0);
     @memcpy(name[0..layout_name.len], layout_name);
-    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .rulers = show_rulers, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
+    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .rulers = show_rulers, .developer = maturity.on, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
 }
 
 /// Reads the config files and applies what they set; what they leave out
@@ -6042,6 +6059,14 @@ fn loadPrefs() void {
     };
     if (ps.get("view.rulers")) |v| if (v == .boolean) {
         show_rulers = v.boolean;
+    };
+    // Developer mode (maturity.zig), unless GRAVEN_DEV forces it.
+    if (platform.env("GRAVEN_DEV")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
+        maturity.forced = true;
+        maturity.on = true;
+    };
+    if (!maturity.forced) if (ps.get("tools.developer_mode")) |v| if (v == .boolean) {
+        maturity.on = v.boolean;
     };
     if (ps.get("sketch.auto_coincide")) |v| if (v == .boolean) {
         sk_auto.coincide = v.boolean;
@@ -6264,6 +6289,7 @@ fn savePrefsIfChanged() void {
     ps.put("view.snap_grid", .{ .boolean = now.snap_grid }, .shared);
     ps.put("view.snap_objects", .{ .boolean = now.snap_objects }, .shared);
     ps.put("view.rulers", .{ .boolean = now.rulers }, .shared);
+    if (!maturity.forced) ps.put("tools.developer_mode", .{ .boolean = now.developer }, .shared);
     ps.put("sketch.auto_coincide", .{ .boolean = now.sk_auto.coincide }, .shared);
     ps.put("sketch.auto_on_curve", .{ .boolean = now.sk_auto.on_curve }, .shared);
     ps.put("sketch.auto_level", .{ .boolean = now.sk_auto.level }, .shared);
@@ -7413,6 +7439,7 @@ fn kebabName(comptime name: []const u8) []const u8 {
 /// when there is nothing for it to do. Whether it was chosen (and the
 /// action run).
 fn menuAction(comptime label_id: []const u8, mark: ?bool, comptime mode_name: []const u8, a: keymap.ActionId, arg: i32, faint: bool, id: usize) bool {
+    if (maturity.hidden(keymap.R.actionName(a)) or maturity.hidden(label_id)) return false;
     const label = menuText(ui_labels.get(label_id), mark);
     // Its id is its action's name: menu.file.save.
     const tag = uniqueTag(std.fmt.allocPrint(dvui.currentWindow().arena(), "menu.{s}", .{keymap.R.actionName(a)}) catch "menu");
@@ -7705,7 +7732,21 @@ fn menu() ?dvui.App.Result {
             }
         }
     }
+    // Tools: developer mode (unfinished features shown).
+    if (tmenuE(@src(), "menu.tools", null, .{ .submenu = true }, .{})) |r| {
+        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
+        defer fw.deinit();
+        if (menuAction("menu.tools.developer-mode", maturity.on, "global", kact("tools.developer-mode"), 0, false, 1)) m.close();
+    }
     return null;
+}
+
+/// Developer mode on or off (maturity.zig): what is unfinished shown or
+/// hidden; saved as a preference unless the run forced it.
+fn setDeveloperMode(on: bool) void {
+    maturity.on = on;
+    maturity.forced = false;
+    tell(if (on) "Developer mode on: unfinished features are shown. " else "Developer mode off: unfinished features are hidden. ");
 }
 
 /// The tree itself, in whatever holds it; scrolls by wheel, with no bars.
@@ -14775,6 +14816,7 @@ fn processChoiceRow(current: ObjectId, key: u64, n: usize) ?ObjectId {
         adds.append(ar, null) catch return null;
     }
     for (prc.builtins, 0..) |b, k| {
+        if (!processOffered(b)) continue;
         const have = for (m.processes.items) |pr| {
             if (std.mem.eql(u8, pr.profile.name, b.name)) break true;
         } else false;
@@ -21123,6 +21165,7 @@ fn keyButtonText(src: std.builtin.SourceLocation, text: []const u8, arg: i32, op
         o.tag = tagFor(text);
     }
     const tag = o.tag.?;
+    if (hiddenButton(tag)) return;
     recordDrawn(tag, arg);
     var cb: [48]u8 = undefined;
     const ch = choiceLook(&cb, tag, arg);
@@ -21136,9 +21179,18 @@ fn keyButtonText(src: std.builtin.SourceLocation, text: []const u8, arg: i32, op
     if (dvui.button(src, shown, .{}, o)) pushButtonEvent(tag, arg);
 }
 
+/// Whether button `tag` is kept out of sight: it, or the action it
+/// stands for, unfinished outside developer mode (maturity.zig).
+fn hiddenButton(tag: []const u8) bool {
+    if (maturity.hidden(tag)) return true;
+    if (elements.actionName(tag)) |a| return maturity.hidden(a);
+    return false;
+}
+
 /// Element `id`'s tooltip over `r` (`alt`: its other one, see
 /// `Element.tip_alt`), its key from the keymap after it.
 fn elementTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, comptime id: []const u8, alt: bool, id_extra: usize) void {
+    if (hiddenButton(id)) return;
     const text = ui_labels.tip(id, alt);
     var kb: [48]u8 = undefined;
     if (badgeText(&kb, id, 0)) |k| {
@@ -21156,6 +21208,8 @@ fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []const 
         o.tag = if (elem_group.len > 0) tagFor(name_part) else uniqueTag(std.fmt.allocPrint(dvui.currentWindow().arena(), "tool.{s}", .{name_part}) catch "tool");
     }
     const tag = o.tag.?;
+    // Not drawn (its tooltip, `elementTip`, is not either).
+    if (hiddenButton(tag)) return;
     const name = ui_labels.of(tag) orelse name_part;
     recordDrawn(tag, arg);
     var wd: dvui.WidgetData = undefined;
@@ -24690,6 +24744,7 @@ fn tmenuE(src: std.builtin.SourceLocation, comptime id: []const u8, mark: ?bool,
 /// A menu item that is element `id`, its text `text` (its label with
 /// something filled in, or a name).
 fn tmenuNamed(src: std.builtin.SourceLocation, comptime id: []const u8, text: []const u8, init_opts: dvui.MenuItemWidget.InitOptions, opts: dvui.Options) ?dvui.Rect.Natural {
+    if (maturity.hidden(id)) return null;
     var o = opts;
     if (o.tag == null) o.tag = uniqueTag(id);
     const r = dvui.menuItemLabel(src, text, init_opts, o);
@@ -27469,8 +27524,15 @@ fn processesProperties() void {
     propText("Profiles", "{d}", .{state.model.processes.items.len}, 1);
     heading("Add a profile", .{}, 10);
     for (process.builtins, 0..) |b, i| {
+        if (!processOffered(b)) continue;
         keyButtonText(@src(), b.name, @intCast(i), .{ .expand = .horizontal, .id_extra = 11 + i, .tag = listTag("processes.builtin", b.name) });
     }
+}
+
+/// Whether built-in profile `b` is offered: blade cutting is unfinished
+/// (maturity.zig).
+fn processOffered(b: anytype) bool {
+    return !(b.params == .blade_cut and maturity.hidden("process.blade"));
 }
 
 /// `name` with a number after it when the document has a profile so named.
@@ -27686,6 +27748,7 @@ fn panelProcessChoice(pi: usize) void {
         adds.append(ar, null) catch return;
     }
     for (process.builtins, 0..) |b, k| {
+        if (!processOffered(b)) continue;
         const have = for (state.model.processes.items) |pr| {
             if (std.mem.eql(u8, pr.profile.name, b.name)) break true;
         } else false;
