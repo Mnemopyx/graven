@@ -25,7 +25,7 @@ What the app opens on, before there is a document: none of the canvas's interfac
 
 ## Scrolling (decided 2026-11-21)
 
-- **Document space** (vector content: canvases, frames, manufacturing views' parts) pans and zooms; it has no scroll bars. Rulers show where the view is.
+- **Document space** (vector content: canvases, frames, manufacturing views' parts) pans and zooms; it has no scroll bars. Rulers (`;`, Ctrl+R) show scale and where the pointer is: two short translucent rulers beside the pointer, kept inside the view's central area.
 - **Interface content** (DVUI widgets, text set by FreeType: panes, properties, the Browser, legend sheets, pop-ups, dialogs) scrolls, with scroll bars where it overflows.
 
 ## Ribbon (2026-11-21, 2026-11-22)

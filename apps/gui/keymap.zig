@@ -186,6 +186,9 @@ pub const action_defs = [_]A{
     .{ .name = "view.zoom-out", .repeat = true },
     // Drags snap to the grid, or not.
     .{ .name = "view.snap-grid" },
+    // The rulers (a reading aid over the canvas and sketch views, near the
+    // pointer): arg 1 shown, 0 hidden, -1 toggled.
+    .{ .name = "view.rulers", .param = .int },
     // Drags snap to other objects' edges and centres and to construction
     // lines (smart guides), or not.
     .{ .name = "view.snap-objects" },
@@ -500,6 +503,10 @@ pub const binds = [_]B{
     .{ .mode = "view", .chord = "kp_subtract", .action = "view.zoom-out" },
     // Inkscape's key for snapping.
     .{ .mode = "view", .chord = "char:%", .action = "view.snap-grid" },
+    // The rulers on and off: ; (every letter is taken on the canvas or in
+    // a sketch), and Ctrl+R as illustration apps have it.
+    .{ .mode = "view", .chord = "semicolon", .action = "view.rulers", .arg = -1 },
+    .{ .mode = "view", .chord = "primary+r", .action = "view.rulers", .arg = -1 },
     // U for ultraviolet: the next canvas theme (Light Table, Black Light Table).
     .{ .mode = "view", .chord = "u", .action = "view.canvas-theme", .arg = -1 },
     .{ .mode = "view", .chord = "three", .action = "view.depth" },

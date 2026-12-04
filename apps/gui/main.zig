@@ -5826,6 +5826,10 @@ fn runAction(inv: keymap.Invocation) bool {
             toggleSnapGrid();
             return true;
         },
+        kact("view.rulers") => {
+            setRulers(inv.arg);
+            return true;
+        },
         kact("view.reveal") => {
             if (canvas_prompt) return false;
             revealContext();
@@ -5966,6 +5970,7 @@ const Prefs = struct {
     grid: bg_grid.Mode,
     snap_grid: bool,
     snap_objects: bool,
+    rulers: bool,
     sk_auto: SkAuto,
     boundary_mode: bool,
     canvas_theme: canvas_theme.Theme,
@@ -5995,7 +6000,7 @@ var saved_prefs: ?Prefs = null;
 fn currentPrefs() Prefs {
     var name: [40]u8 = @splat(0);
     @memcpy(name[0..layout_name.len], layout_name);
-    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
+    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .rulers = show_rulers, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
 }
 
 /// Reads the config files and applies what they set; what they leave out
@@ -6028,6 +6033,9 @@ fn loadPrefs() void {
     };
     if (ps.get("view.snap_objects")) |v| if (v == .boolean) {
         snap_objects = v.boolean;
+    };
+    if (ps.get("view.rulers")) |v| if (v == .boolean) {
+        show_rulers = v.boolean;
     };
     if (ps.get("sketch.auto_coincide")) |v| if (v == .boolean) {
         sk_auto.coincide = v.boolean;
@@ -6249,6 +6257,7 @@ fn savePrefsIfChanged() void {
     ps.put("view.grid", .{ .string = @tagName(now.grid) }, .shared);
     ps.put("view.snap_grid", .{ .boolean = now.snap_grid }, .shared);
     ps.put("view.snap_objects", .{ .boolean = now.snap_objects }, .shared);
+    ps.put("view.rulers", .{ .boolean = now.rulers }, .shared);
     ps.put("sketch.auto_coincide", .{ .boolean = now.sk_auto.coincide }, .shared);
     ps.put("sketch.auto_on_curve", .{ .boolean = now.sk_auto.on_curve }, .shared);
     ps.put("sketch.auto_level", .{ .boolean = now.sk_auto.level }, .shared);
@@ -6788,8 +6797,7 @@ fn overlays() !void {
         };
         const win = dvui.windowRect();
         S.rect.x = @max(c.x, @min(win.w / 2 - S.rect.w / 2, c.x + c.w - S.rect.w));
-        // Below the ruler, clear of the measures.
-        S.rect.y = c.y + g + ruler_size;
+        S.rect.y = c.y + g;
         // Lighter than the panes: the tracks being filled show through.
         var fw = dvui.floatingWindow(@src(), .{ .rect = &S.rect, .resize = .none }, overlayOptions(4).override(.{
             .color_fill = .{ .color = dvui.themeGet().color(.window, .fill).opacity(palette_alpha) },
@@ -7598,6 +7606,7 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.view.snap-grid", snap_grid, "view", kact("view.snap-grid"), 0, false, 11)) m.close();
             if (menuAction("menu.view.snap-objects", snap_objects, "view", kact("view.snap-objects"), 0, false, 12)) m.close();
         }
+        if (menuAction("menu.view.rulers", show_rulers, "view", kact("view.rulers"), -1, false, 14)) m.close();
         if (menuAction("menu.view.depth", false, "view", kact("view.depth"), 0, false, 13)) m.close();
         if (tmenuE(@src(), "menu.view.canvas-theme", false, .{ .submenu = true }, .{ .expand = .horizontal })) |tr| {
             var tm = menus.floatingMenu(@src(), .{ .from = tr }, .{});
@@ -8899,24 +8908,29 @@ fn revealContext() void {
 /// says.
 fn revealNow(b: geom.Box, area: dvui.Rect.Physical) void {
     const cf = canvas_free orelse return;
-    const free = cf.free;
-    // The clear part less the rulers (top and left).
-    const clear: dvui.Rect.Physical = .{ .x = free.x + cf.rw, .y = free.y + cf.rw, .w = free.w - cf.rw, .h = free.h - cf.rw };
-    if (revealIn(&state.view, b, area, clear, @min(free.w, free.h))) dvui.refresh(null, @src(), null);
+    if (revealIn(&state.view, b, area, centralArea(cf.free))) dvui.refresh(null, @src(), null);
 }
 
-/// Box `b` (worksheet mm) brought inside `clear` (physical pixels, within
-/// `area`) by view `look`, less the margin (`reveal_margin` of `side`):
-/// nothing when it is inside already; else the least pan, zooming out
-/// only when it cannot fit, just enough. Whether the view moved. Shared by
-/// canvas views and manufacturing views (both look at worksheet mm).
-fn revealIn(look: *View, b: geom.Box, area: dvui.Rect.Physical, clear: dvui.Rect.Physical, side: f32) bool {
+/// A view's central area: its clear part (what pinned panes leave) less a
+/// margin, `reveal_margin` of its smaller side. One definition, shared:
+/// a reveal moves the view only when the context lies outside it, and the
+/// rulers keep inside it as they follow the pointer.
+fn centralArea(clear: dvui.Rect.Physical) dvui.Rect.Physical {
+    const m = reveal_margin * @min(clear.w, clear.h);
+    return .{ .x = clear.x + m, .y = clear.y + m, .w = @max(0, clear.w - 2 * m), .h = @max(0, clear.h - 2 * m) };
+}
+
+/// Box `b` (worksheet mm) brought inside `central` (physical pixels,
+/// within `area`: `centralArea`) by view `look`: nothing when it is inside
+/// already; else the least pan, zooming out only when it cannot fit, just
+/// enough. Whether the view moved. Shared by canvas views and
+/// manufacturing views (both look at worksheet mm).
+fn revealIn(look: *View, b: geom.Box, area: dvui.Rect.Physical, central: dvui.Rect.Physical) bool {
     if (!(look.ppm > 0)) return false;
-    const m: f64 = reveal_margin * side;
-    const x0: f64 = clear.x + m;
-    const y0: f64 = clear.y + m;
-    const x1: f64 = clear.x + clear.w - m;
-    const y1: f64 = clear.y + clear.h - m;
+    const x0: f64 = central.x;
+    const y0: f64 = central.y;
+    const x1: f64 = central.x + central.w;
+    const y1: f64 = central.y + central.h;
     if (x1 <= x0 or y1 <= y0) return false;
     // Too big at this zoom: out just enough.
     const need = @min((x1 - x0) / @max(b.width(), 1e-9), (y1 - y0) / @max(b.height(), 1e-9));
@@ -11020,8 +11034,8 @@ fn canvas(active: bool, view: u8) void {
         reveal_pending = null;
         revealNow(b, area);
     };
-    // Drawn last, over everything.
-    defer drawRulers(area);
+    // Drawn last, over everything: the rulers, by the pointer.
+    defer if (active and show_rulers) if (canvas_free) |cf| drawRulers(area, centralArea(cf.free));
     const clip = dvui.clip(area);
     defer dvui.clipSet(clip);
 
@@ -12645,50 +12659,205 @@ fn ticks(buf: []Tick) []Tick {
     return buf[0..n];
 }
 
-/// The rulers, fixed to the sheet's edges and spanning only the sheet: the
-/// horizontal one on its top edge, the vertical one on the side the ruler
-/// origin is on. When an edge scrolls out of view its ruler stays pinned
-/// to the canvas edge. Numbers count from the ruler origin in the
-/// worksheet's units; the pointer is marked on both.
-fn drawRulers(area: dvui.Rect.Physical) void {
+// Rulers ---------------------------------------------------------------------
+//
+// A reading aid, not a source of guides (Graven places things by
+// constraints; the owner, 2026-12-04): two short rulers drawn over the
+// view, translucent, a fixed distance from the pointer, above it and to
+// its left. Each keeps inside the view's central area (`centralArea`, the
+// one a reveal uses): when the pointer nears an edge, a ruler goes to the
+// same distance on the pointer's other side. Ticks in the document's
+// units, finer as the view zooms in, fading toward the rulers' ends; the
+// pointer marked on each with its coordinate. View › Rulers, the ribbon's
+// key, ; or Ctrl+R (`view.rulers`: shown, hidden or toggled).
+
+/// Whether the rulers are shown (a preference, `view.rulers`).
+var show_rulers: bool = true;
+
+/// `view.rulers`: `arg` 1 shows them, 0 hides them, -1 toggles.
+fn setRulers(arg: i32) void {
+    show_rulers = if (arg < 0) !show_rulers else arg != 0;
+    tell(if (show_rulers) "Rulers shown beside the pointer (; hides them). " else "Rulers hidden (; shows them). ");
+    dvui.refresh(null, @src(), null);
+}
+
+/// From the pointer to a ruler's near edge, and a ruler's half-length,
+/// logical pixels.
+const ruler_gap = 36;
+const ruler_half = 170;
+/// The share of a ruler's length, at each end, over which it fades out.
+const ruler_fade = 0.28;
+
+/// A worksheet point as the rulers count it: on a canvas, as it is; on a
+/// worksheet, from its ruler origin (its own inverse).
+fn rulerCount(p: geom.Point) geom.Point {
+    return if (openCanvas()) p else state.model.sheet.toRuler(p);
+}
+
+/// Opacity along a ruler at `t` (0 to 1 along it): full in the middle,
+/// easing to nothing at the ends.
+fn rulerFade(t: f32) f32 {
+    const e = std.math.clamp(@min(t, 1 - t) / ruler_fade, 0, 1);
+    return e * e * (3 - 2 * e);
+}
+
+/// The rulers over canvas `area`, by the pointer, kept inside `central`.
+fn drawRulers(area: dvui.Rect.Physical, central: dvui.Rect.Physical) void {
+    const m = state.mouse orelse return;
+    if (!(state.view.ppm > 0) or central.w <= 0 or central.h <= 0) return;
     const ns = dvui.windowNaturalScale();
-    const rw: f32 = ruler_size * ns;
+    const p = state.view.toPx(area, m);
+    if (!area.contains(p)) return;
+    const depth: f32 = ruler_size * ns;
+    const gap: f32 = ruler_gap * ns;
     const prev = dvui.clip(area);
     defer dvui.clipSet(prev);
-    const sheet = state.model.sheet;
-    const open = openCanvas();
-    const right = !open and sheet.ruler_origin.fromRight();
-    // A canvas has no edges: its rulers run along the canvas's own.
-    const tl = if (open) dvui.Point.Physical{ .x = area.x + rw, .y = area.y + rw } else state.view.toPx(area, .{ .x = 0, .y = sheet.h });
-    const br = if (open) dvui.Point.Physical{ .x = area.x + area.w, .y = area.y + area.h } else state.view.toPx(area, .{ .x = sheet.w, .y = 0 });
-
-    const hy = std.math.clamp(tl.y - rw, area.y, area.y + area.h - rw);
-    const hx0 = @max(tl.x, area.x);
-    const hx1 = @min(br.x, area.x + area.w);
-    const vx = std.math.clamp(if (right) br.x else tl.x - rw, area.x, area.x + area.w - rw);
-    const vy0 = @max(tl.y, area.y);
-    const vy1 = @min(br.y, area.y + area.h);
-    const top: dvui.Rect.Physical = .{ .x = hx0, .y = hy, .w = @max(0, hx1 - hx0), .h = rw };
-    const side: dvui.Rect.Physical = .{ .x = vx, .y = vy0, .w = rw, .h = @max(0, vy1 - vy0) };
-    const corner: dvui.Rect.Physical = .{ .x = vx, .y = hy, .w = rw, .h = rw };
-
-    for ([_]dvui.Rect.Physical{ top, side, corner }) |r| r.fill(.square, .{ .color = .{ .color = colors.ruler } });
 
     var buf: [12]Tick = undefined;
     const list = ticks(&buf);
-    rulerAxis(top, area, list, true);
-    rulerAxis(side, area, list, false);
+    if (list.len == 0) return;
 
-    // Each ruler's edge against the sheet.
-    const line: dvui.ColorOrGradient = .{ .color = colors.edge };
-    for ([_]dvui.Rect.Physical{ top, side, corner }) |r| r.stroke(.square, .{ .thickness = ns, .color = line });
+    // Across: before the pointer (above, left) where that is inside the
+    // central area, else after it; along: centred on it, kept inside.
+    const across = struct {
+        fn place(at: f32, lo: f32, hi: f32, d: f32, g: f32) struct { pos: f32, before: bool } {
+            if (at - g - d >= lo) return .{ .pos = at - g - d, .before = true };
+            if (at + g + d <= hi) return .{ .pos = at + g, .before = false };
+            return .{ .pos = std.math.clamp(at - g - d, lo, @max(lo, hi - d)), .before = true };
+        }
+        fn along(at: f32, lo: f32, hi: f32, half: f32) [2]f32 {
+            const len = @min(2 * half, hi - lo);
+            const s0 = std.math.clamp(at - len / 2, lo, hi - len);
+            return .{ s0, s0 + len };
+        }
+    };
+    const half: f32 = ruler_half * ns;
+    const hy = across.place(p.y, central.y, central.y + central.h, depth, gap);
+    const hx = across.along(p.x, central.x, central.x + central.w, half);
+    const vx = across.place(p.x, central.x, central.x + central.w, depth, gap);
+    const vy = across.along(p.y, central.y, central.y + central.h, half);
+    rulerBar(area, list, true, .{ .x = hx[0], .y = hy.pos, .w = hx[1] - hx[0], .h = depth }, !hy.before, p);
+    rulerBar(area, list, false, .{ .x = vx.pos, .y = vy[0], .w = depth, .h = vy[1] - vy[0] }, !vx.before, p);
+}
 
-    if (state.mouse) |m| {
-        const p = state.view.toPx(area, m);
-        const mark: dvui.ColorOrGradient = .{ .color = colors.select };
-        dvui.Path.stroke(.{ .points = &.{ .{ .x = p.x, .y = top.y }, .{ .x = p.x, .y = top.y + top.h } } }, .{ .thickness = ns, .color = mark });
-        dvui.Path.stroke(.{ .points = &.{ .{ .x = side.x, .y = p.y }, .{ .x = side.x + side.w, .y = p.y } } }, .{ .thickness = ns, .color = mark });
+/// One ruler in `r`: its band, ticks and numbers, and the pointer `p`
+/// marked. `near_start`: the pointer's side is the band's top (horizontal)
+/// or left (vertical) edge, so its ticks grow from there.
+fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: dvui.Rect.Physical, near_start: bool, p: dvui.Point.Physical) void {
+    const len = if (horizontal) r.w else r.h;
+    if (len <= 1) return;
+    const ns = dvui.windowNaturalScale();
+    const depth = if (horizontal) r.h else r.w;
+
+    // The band: translucent, faded toward its ends.
+    {
+        const lifo = dvui.currentWindow().lifo();
+        var b = dvui.Triangles.Builder.init(lifo, 8, 18) catch return;
+        defer b.deinit(lifo);
+        const stops = [4]f32{ 0, ruler_fade, 1 - ruler_fade, 1 };
+        for (stops) |t| {
+            const col: dvui.Color.PMA = .fromColor(colors.ruler.opacity(if (t > 0 and t < 1) 0.78 else 0));
+            const a: dvui.Point.Physical = if (horizontal) .{ .x = r.x + t * r.w, .y = r.y } else .{ .x = r.x, .y = r.y + t * r.h };
+            const c: dvui.Point.Physical = if (horizontal) .{ .x = a.x, .y = r.y + r.h } else .{ .x = r.x + r.w, .y = a.y };
+            b.appendVertex(.{ .pos = a, .col = col });
+            b.appendVertex(.{ .pos = c, .col = col });
+        }
+        const I = dvui.Vertex.Index;
+        for (0..3) |k| {
+            const i: I = @intCast(2 * k);
+            b.appendTriangles(&.{ i, i + 1, i + 3, i, i + 3, i + 2 });
+        }
+        dvui.renderTriangles(b.build_unowned(), null) catch {};
     }
+
+    // Where the band starts and ends, as the rulers count.
+    const m0 = state.view.toMm(area, .{ .x = r.x, .y = r.y + r.h });
+    const m1 = state.view.toMm(area, .{ .x = r.x + r.w, .y = r.y });
+    const c0 = rulerCount(m0);
+    const c1 = rulerCount(m1);
+    const lo = if (horizontal) @min(c0.x, c1.x) else @min(c0.y, c1.y);
+    const hi = if (horizontal) @max(c0.x, c1.x) else @max(c0.y, c1.y);
+    const font = dvui.Font.theme(.body).withSize(7);
+    const rs: dvui.RectScale = .{ .r = area, .s = ns };
+    const edge = if (horizontal) (if (near_start) r.y else r.y + r.h) else (if (near_start) r.x else r.x + r.w);
+    const grow: f32 = if (near_start) 1 else -1;
+
+    for (list, 0..) |t, li| {
+        var i: f64 = @ceil(lo / t.step - 1e-9);
+        tick: while (i * t.step <= hi + 1e-9) : (i += 1) {
+            const v = i * t.step;
+            // Drawn once, by the coarsest kind it is.
+            for (list[0..li]) |coarser| {
+                const q = v / coarser.step;
+                if (@abs(q - @round(q)) < 1e-6) continue :tick;
+            }
+            const mm = rulerCount(.{ .x = v, .y = v });
+            const at = if (horizontal) state.view.toPx(area, .{ .x = mm.x, .y = 0 }).x else state.view.toPx(area, .{ .x = 0, .y = mm.y }).y;
+            const along = (at - (if (horizontal) r.x else r.y)) / len;
+            if (along < 0 or along > 1) continue;
+            const fade = rulerFade(along);
+            if (fade <= 0.02) continue;
+            const ink: dvui.ColorOrGradient = .{ .color = colors.ruler_ink.opacity(fade) };
+            const tl = depth * t.len;
+            const pts: [2]dvui.Point.Physical = if (horizontal)
+                .{ .{ .x = at, .y = edge }, .{ .x = at, .y = edge + grow * tl } }
+            else
+                .{ .{ .x = edge, .y = at }, .{ .x = edge + grow * tl, .y = at } };
+            dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = ns, .color = ink });
+            if (!t.label) continue;
+
+            var text_buf: [16]u8 = undefined;
+            // @round(-0.0) prints as "-0".
+            const rounded = @round(v * docUnits().perMm());
+            const text = std.fmt.bufPrint(&text_buf, "{d}", .{if (rounded == 0) 0 else rounded}) catch continue;
+            const size = font.textSize(text);
+            const tw: f32 = size.w * ns;
+            const th: f32 = size.h * ns;
+            const tc = colors.ruler_ink.opacity(fade);
+            if (horizontal) {
+                // On the band's far side from the pointer, after the tick.
+                const y = if (near_start) r.y + r.h - th - ns else r.y + ns;
+                dvui.renderText(.{ .font = font, .text = text, .rs = rs, .p = .{ .x = at + 2 * ns, .y = y }, .color = tc }) catch {};
+            } else {
+                // Rotated to read bottom to top, on the far side.
+                const x = if (near_start) r.x + r.w - th - ns else r.x + ns;
+                dvui.renderText(.{ .font = font, .text = text, .rs = rs, .p = .{ .x = x, .y = at - 2 * ns }, .color = tc, .rotation = -std.math.pi / 2.0 }) catch {};
+                _ = tw;
+            }
+        }
+    }
+
+    // The pointer: a line across the band and its coordinate beside it.
+    const at = if (horizontal) p.x else p.y;
+    const along = (at - (if (horizontal) r.x else r.y)) / len;
+    if (along < 0 or along > 1) return;
+    const mark: dvui.ColorOrGradient = .{ .color = colors.select };
+    const pts: [2]dvui.Point.Physical = if (horizontal)
+        .{ .{ .x = at, .y = r.y }, .{ .x = at, .y = r.y + r.h } }
+    else
+        .{ .{ .x = r.x, .y = at }, .{ .x = r.x + r.w, .y = at } };
+    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 1.5 * ns, .color = mark });
+    const here = rulerCount(state.view.toMm(area, p));
+    const v = (if (horizontal) here.x else here.y) * docUnits().perMm();
+    // One decimal finer than the finest tick shows.
+    const finest = list[list.len - 1].step * docUnits().perMm();
+    const places: usize = @intFromFloat(std.math.clamp(@ceil(-@log10(finest) + 1e-9) + 1, 0, 3));
+    var vb: [24]u8 = undefined;
+    const vr = if (@abs(v) < 0.5 * std.math.pow(f64, 10, -@as(f64, @floatFromInt(places)))) 0 else v;
+    const text = std.fmt.bufPrint(&vb, "{d:.[1]}", .{ vr, places }) catch return;
+    const size = font.textSize(text);
+    const tw: f32 = size.w * ns + 6 * ns;
+    const th: f32 = size.h * ns + 2 * ns;
+    const pill: dvui.Rect.Physical = if (horizontal)
+        .{ .x = std.math.clamp(at - tw / 2, r.x, r.x + r.w - tw), .y = if (near_start) r.y + r.h - th else r.y, .w = tw, .h = th }
+    else
+        .{ .x = if (near_start) r.x + r.w - th else r.x, .y = std.math.clamp(at + tw / 2, r.y + tw, r.y + r.h) - tw, .w = th, .h = tw };
+    pill.fill(.all(3 * ns), .{ .color = .{ .color = colors.select } });
+    const white = dvui.Color{ .r = 0xff, .g = 0xff, .b = 0xff };
+    if (horizontal)
+        dvui.renderText(.{ .font = font, .text = text, .rs = rs, .p = .{ .x = pill.x + 3 * ns, .y = pill.y + ns }, .color = white }) catch {}
+    else
+        dvui.renderText(.{ .font = font, .text = text, .rs = rs, .p = .{ .x = pill.x + ns, .y = pill.y + pill.h - 3 * ns }, .color = white, .rotation = -std.math.pi / 2.0 }) catch {};
 }
 
 /// The panels of `space` (or, when null, of the shown space), with their
@@ -15617,7 +15786,7 @@ fn manufactureView(v: u8) void {
     const cam = &cams[v];
     if (mfg_reveal) |rv| if (rv.view == v) {
         mfg_reveal = null;
-        if (!vl.views[v].solid) _ = revealIn(&look, rv.box, area, area, @min(area.w, area.h));
+        if (!vl.views[v].solid) _ = revealIn(&look, rv.box, area, centralArea(area));
     };
     for (dvui.events()) |*e| {
         if (e.evt != .mouse) continue;
@@ -17081,73 +17250,6 @@ fn drawAxes(area: dvui.Rect.Physical) void {
     const mark: dvui.ColorOrGradient = .{ .color = colors.guide.opacity(0.7) };
     dvui.Path.stroke(.{ .points = &.{ .{ .x = o.x - r, .y = o.y }, .{ .x = o.x + r, .y = o.y } } }, .{ .thickness = 1.5 * px, .color = mark });
     dvui.Path.stroke(.{ .points = &.{ .{ .x = o.x, .y = o.y - r }, .{ .x = o.x, .y = o.y + r } } }, .{ .thickness = 1.5 * px, .color = mark });
-}
-
-/// One ruler's ticks and numbers, counted from the ruler origin. Ticks grow
-/// from the ruler's edge against the sheet.
-fn rulerAxis(r: dvui.Rect.Physical, area: dvui.Rect.Physical, list: []const Tick, horizontal: bool) void {
-    if (r.w <= 0 or r.h <= 0) return;
-    const ns = dvui.windowNaturalScale();
-    const sheet = state.model.sheet;
-    const open = openCanvas();
-    const from_far = !open and (if (horizontal) sheet.ruler_origin.fromRight() else sheet.ruler_origin.fromTop());
-    const length = if (horizontal) sheet.w else sheet.h;
-    // The ruler's ends in the worksheet frame, then as the ruler counts.
-    const e0 = if (horizontal) state.view.toMm(area, .{ .x = r.x, .y = 0 }).x else state.view.toMm(area, .{ .x = 0, .y = r.y + r.h }).y;
-    const e1 = if (horizontal) state.view.toMm(area, .{ .x = r.x + r.w, .y = 0 }).x else state.view.toMm(area, .{ .x = 0, .y = r.y }).y;
-    const c0 = if (from_far) length - e0 else e0;
-    const c1 = if (from_far) length - e1 else e1;
-    // A millimetre of slack each way, so pixel rounding at a sheet edge
-    // does not drop the 0 or end tick; still clamped to the sheet.
-    const lo = if (open) @min(c0, c1) - 1 else @max(0, @min(c0, c1) - 1);
-    const hi = if (open) @max(c0, c1) + 1 else @min(length, @max(c0, c1) + 1);
-    if (lo > hi) return;
-
-    // Ticks grow from the edge against the sheet: the horizontal ruler's
-    // bottom; the vertical ruler's right side on the left, left side on
-    // the right.
-    const right_side = !horizontal and !open and sheet.ruler_origin.fromRight();
-    const ink: dvui.ColorOrGradient = .{ .color = colors.ruler_ink };
-    const font = dvui.Font.theme(.body).withSize(7);
-    const depth = if (horizontal) r.h else r.w;
-    for (list) |t| {
-        var i: f64 = @ceil(lo / t.step - 1e-9);
-        while (i * t.step <= hi + 1e-9) : (i += 1) {
-            const v = i * t.step;
-            const along = if (from_far) length - v else v;
-            const p = state.view.toPx(area, if (horizontal) .{ .x = along, .y = 0 } else .{ .x = 0, .y = along });
-            const len = depth * t.len;
-            const pts: [2]dvui.Point.Physical = if (horizontal)
-                .{ .{ .x = p.x, .y = r.y + r.h }, .{ .x = p.x, .y = r.y + r.h - len } }
-            else if (right_side)
-                .{ .{ .x = r.x, .y = p.y }, .{ .x = r.x + len, .y = p.y } }
-            else
-                .{ .{ .x = r.x + r.w, .y = p.y }, .{ .x = r.x + r.w - len, .y = p.y } };
-            dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = ns, .color = ink });
-            if (!t.label) continue;
-
-            var text_buf: [16]u8 = undefined;
-            // @round(-0.0) prints as "-0".
-            const rounded = @round(v * docUnits().perMm());
-            const text = std.fmt.bufPrint(&text_buf, "{d}", .{if (rounded == 0) 0 else rounded}) catch continue;
-            const size = font.textSize(text);
-            const tw: f32 = size.w * ns;
-            const th: f32 = size.h * ns;
-            // Bounds for culling: the canvas, since rotated text is culled by
-            // its unrotated extent.
-            const rs: dvui.RectScale = .{ .r = area, .s = ns };
-            if (horizontal) {
-                // Numbers sit on the side of the tick they count toward.
-                const x = if (from_far) p.x - 2 * ns - tw else p.x + 2 * ns;
-                dvui.renderText(.{ .font = font, .text = text, .rs = rs, .p = .{ .x = x, .y = r.y + ns }, .color = colors.ruler_ink }) catch {};
-            } else {
-                // Rotated to read bottom to top; on the far side from the sheet.
-                const x = if (right_side) r.x + r.w - th - ns else r.x + ns;
-                const y = if (from_far) p.y + 2 * ns + tw else p.y - 2 * ns;
-                dvui.renderText(.{ .font = font, .text = text, .rs = rs, .p = .{ .x = x, .y = y }, .color = colors.ruler_ink, .rotation = -std.math.pi / 2.0 }) catch {};
-            }
-        }
-    }
 }
 
 /// Snaps a worksheet point to the 1 mm grid the add panel tool uses. A
@@ -21833,6 +21935,15 @@ fn ribbon() void {
         });
         elementTip(@src(), gwd.borderRectScale().r, "tool.snap-grid", false, 0);
     }
+    // The rulers, lit while shown (a toggle, as Snap to grid).
+    {
+        var rwd: dvui.WidgetData = undefined;
+        keyIcon(@src(), "rulers", icons.graven(.rulers) orelse dvui.entypo.ruler, -1, .{
+            .data_out = &rwd,
+            .color_fill = if (show_rulers) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
+        });
+        elementTip(@src(), rwd.borderRectScale().r, "tool.rulers", false, 0);
+    }
     {
         var swd: dvui.WidgetData = undefined;
         const r = keyIconData(@src(), "styles", icons.graven(.text_style) orelse dvui.entypo.text, &swd, "ribbon.styles");
@@ -22179,6 +22290,11 @@ const button_handlers = [_]ButtonHandler{
     handler("view.snap-grid", struct {
         fn f(_: i32) void {
             toggleSnapGrid();
+        }
+    }.f),
+    handler("view.rulers", struct {
+        fn f(arg: i32) void {
+            setRulers(arg);
         }
     }.f),
     handler("view.zoom-fit", struct {

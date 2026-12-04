@@ -850,6 +850,11 @@ ICONS = {
     # Snap to grid: the grid (thin, dashed), a line's end held on one of
     # its crossings.
     "snap-grid": sum((construction([(x, 2.5), (x, 17.5)]) for x in (6, 12, 18)), []) + sum((construction([(2.5, y), (21.5, y)]) for y in (4, 10, 16)), []) + line(3.5, 16.5, 12, 10) + dot(12, 10),
+    # Rulers: two short rulers before the pointer, above it and to its
+    # left (as the view draws them), their ticks toward it.
+    "rulers": rect(7.5, 1.8, 14.5, 5, "neutral", 0.6) + note(sum((line(x, 6.8, x, 6.8 - (2.4 if k % 2 == 0 else 1.3)) for k, x in enumerate((9.5, 11.5, 13.5, 15.5, 17.5, 19.5))), []))
+    + rect(1.8, 8.5, 5, 9.5, "neutral", 0.6) + note(sum((line(6.8, y, 6.8 - (2.4 if k % 2 == 0 else 1.3), y) for k, y in enumerate((10.5, 12.5, 14.5, 16.5))), []))
+    + pointer(13.5, 11.5),
     "zoom-to-context": [("fill", [(3, 2), (21, 2), (21, 17), (3, 17)], "base")] + corners(3, 2, 21, 17, 4) + rect(8, 6.5, 8, 6, "focus", 0.8),
     # Choosing: a container's boundary (haloed), an area.
     "select-boundaries": [("fill", rounded(1.2, 1.2, 17.6, 15.6, 2.4), "focus")] + rect(3, 3, 14, 12, "base") + rect(5, 7.2, 10, 3.6, "subject", 0.6) + hot(17, 11.5) + pointer(17, 11.5),
@@ -1316,7 +1321,7 @@ def ribbon(json_path, out_path):
     meta = json.load(open(json_path))
     atlas = np.array(Image.open(os.path.join(os.path.dirname(json_path), "graven.png")).convert("RGBA"))
     keys = {"add-panel": "P", "add-rows": "R", "add-columns": "\u21e7R", "add-track": "T", "add-column-track": "\u21e7T", "fit-to-tiles": "F", "construction-line": "G", "layers": "L",
-            "zoom-to-context": "0", "snap-grid": "%", "select-boundaries": "B", "select-area": "A", "new-sketch": "N", "add-shape": "S", "constrain": "K"}
+            "zoom-to-context": "0", "snap-grid": "%", "rulers": ";", "select-boundaries": "B", "select-area": "A", "new-sketch": "N", "add-shape": "S", "constrain": "K"}
     font = ImageFont.truetype(os.path.join(HERE, "..", "apps", "gui", "uifont", "DejaVuSans-Bold.ttf"), 20)
     label = ImageFont.truetype(os.path.join(HERE, "..", "apps", "gui", "uifont", "DejaVuSans.ttf"), 22)
     B = 64
