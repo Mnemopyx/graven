@@ -1,6 +1,6 @@
 # Examples
 
-Four example parts, each a standalone `.graven` file marked read-only in the file (the owner, 2026-12-04): opened, they say so in the title, and Save as makes a writable copy. File › Examples opens one as an untitled copy.
+Four example parts, each a standalone `.graven` file marked read-only in the file (the owner, 2026-12-04): opened, they say so in the title, and Save as makes a writable copy. File › Examples opens one as an untitled copy. Each also carries a title and a description in the file (`graven describe`): the start screen lists the examples by title, the description as a tooltip.
 
 | Path | What |
 | --- | --- |

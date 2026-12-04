@@ -68,6 +68,10 @@ const usage =
     \\         document, says so and lets it be changed in memory, but never writes over
     \\         it (no save, no autosave): it is saved under another name, as a writable
     \\         copy. The examples are read-only.
+    \\       graven describe [--title t] [--description d] <document>
+    \\         Prints a document's metadata (read-only flag, title, description), read
+    \\         without opening its model; with --title or --description, sets them. The
+    \\         start screen lists the examples by title, the description as a tooltip.
     \\
 ;
 
@@ -127,7 +131,22 @@ pub fn main(init: std.process.Init) !void {
     }
     if (args.len == 4 and std.mem.eql(u8, args[1], "read-only")) {
         const on = std.mem.eql(u8, args[2], "on");
-        if (on or std.mem.eql(u8, args[2], "off")) return readOnly(init, args[3], on);
+        if (on or std.mem.eql(u8, args[2], "off")) return setMeta(init, args[3], .{ .read_only = on });
+    }
+    if (args.len >= 3 and std.mem.eql(u8, args[1], "describe")) {
+        var change: MetaChange = .{};
+        var k: usize = 2;
+        while (k + 1 < args.len and std.mem.startsWith(u8, args[k], "--")) : (k += 2) {
+            if (std.mem.eql(u8, args[k], "--title")) {
+                change.title = args[k + 1];
+            } else if (std.mem.eql(u8, args[k], "--description")) {
+                change.description = args[k + 1];
+            } else break;
+        }
+        if (args.len - k == 1) {
+            if (change.title == null and change.description == null) return printMeta(init, args[k]);
+            return setMeta(init, args[k], change);
+        }
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "rtf")) {
         return rtfShow(init, args[2]);
@@ -538,6 +557,8 @@ fn dump(init: std.process.Init, path: []const u8, with_log: bool) !void {
     const w = &out.interface;
     // The document as it opens, unsaved steps included.
     if (doc.opened.history.read_only) try w.writeAll("read_only: true\n");
+    if (doc.opened.history.title.len > 0) try w.print("title: {s}\n", .{doc.opened.history.title});
+    if (doc.opened.history.description.len > 0) try w.print("description: {s}\n", .{doc.opened.history.description});
     try layout.native.dump(w, layout.Model, doc.opened.model);
     if (with_log) {
         const h = &doc.opened.history;
@@ -640,9 +661,18 @@ fn linkImages(init: std.process.Init, path: []const u8) !void {
     std.debug.print("{s}: {d} bytes, was {d} (bytes already in its history stay until it is compacted)\n", .{ path, bytes.len, doc.bytes.len });
 }
 
-/// Marks the document at `path` read-only (`on`) or writable, writing it
-/// whole: its history and views kept (unsaved steps in it become saved).
-fn readOnly(init: std.process.Init, path: []const u8, on: bool) !void {
+/// What `setMeta` changes in a document's metadata: null leaves it.
+const MetaChange = struct {
+    read_only: ?bool = null,
+    title: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+};
+
+/// Sets the metadata of the document at `path` (the read-only flag, its
+/// title and description), writing it whole: its history and views kept
+/// (unsaved steps in it become saved). Nothing is written when nothing
+/// changes.
+fn setMeta(init: std.process.Init, path: []const u8, change: MetaChange) !void {
     const gpa = init.gpa;
     const io = init.io;
     var doc = try openDocument(init, path);
@@ -650,11 +680,15 @@ fn readOnly(init: std.process.Init, path: []const u8, on: bool) !void {
     defer doc.opened.model.deinit();
     defer doc.opened.history.deinit();
     const h = &doc.opened.history;
-    if (h.read_only == on) {
-        std.debug.print("{s}: already {s}\n", .{ path, if (on) "read-only" else "writable" });
+    const same = (change.read_only == null or change.read_only.? == h.read_only) and
+        (change.title == null or std.mem.eql(u8, change.title.?, h.title)) and
+        (change.description == null or std.mem.eql(u8, change.description.?, h.description));
+    if (same) {
+        std.debug.print("{s}: unchanged\n", .{path});
         return;
     }
-    h.read_only = on;
+    if (change.read_only) |on| h.read_only = on;
+    try h.setMeta(change.title orelse h.title, change.description orelse h.description);
     h.views = doc.opened.views;
     var random: [16]u8 = undefined;
     io.random(&random);
@@ -668,7 +702,26 @@ fn readOnly(init: std.process.Init, path: []const u8, on: bool) !void {
     const cwd = std.Io.Dir.cwd();
     try cwd.writeFile(io, .{ .sub_path = tmp, .data = bytes });
     try cwd.rename(tmp, cwd, path, io);
-    std.debug.print("{s}: now {s}\n", .{ path, if (on) "read-only" else "writable" });
+    std.debug.print("{s}: {s}; title \"{s}\"\n", .{ path, if (h.read_only) "read-only" else "writable", h.title });
+}
+
+/// Prints the metadata of the document at `path`, read without opening
+/// its model.
+fn printMeta(init: std.process.Init, path: []const u8) !void {
+    const gpa = init.gpa;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, path, gpa, .limited(1 << 30));
+    defer gpa.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const meta = layout.history.readMeta(arena.allocator(), bytes) orelse {
+        std.debug.print("{s}: not a Graven document\n", .{path});
+        return error.BadFile;
+    };
+    var buf: [4096]u8 = undefined;
+    var out = std.Io.File.stdout().writerStreaming(init.io, &buf);
+    const w = &out.interface;
+    try w.print("read_only: {}\ntitle: {s}\ndescription: {s}\n", .{ meta.read_only, meta.title, meta.description });
+    try w.flush();
 }
 
 // Documents ------------------------------------------------------------------

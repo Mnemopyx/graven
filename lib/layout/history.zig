@@ -256,6 +256,13 @@ pub const History = struct {
     /// The app writes such a file only under another name, and that copy
     /// is not read-only.
     read_only: bool = false,
+    /// The file's title and description (the owner, 2026-12-04): metadata
+    /// beside the read-only flag, written with each segment and read back
+    /// from the last intact one, readable without opening the model
+    /// (`readMeta`). The start screen shows them for the examples. Owned
+    /// (`setMeta`).
+    title: []const u8 = "",
+    description: []const u8 = "",
     log: std.ArrayList(Entry) = .empty,
     /// Undone steps, the most recently undone last.
     redo: std.ArrayList(Entry) = .empty,
@@ -315,11 +322,24 @@ pub const History = struct {
     }
 
     pub fn deinit(h: *History) void {
+        h.gpa.free(h.title);
+        h.gpa.free(h.description);
         h.gpa.free(h.checkpoint);
         h.log.deinit(h.gpa);
         h.redo.deinit(h.gpa);
         h.arena.deinit();
         h.* = undefined;
+    }
+
+    /// Sets the file's title and description (copied).
+    pub fn setMeta(h: *History, title: []const u8, description: []const u8) Allocator.Error!void {
+        const t = try h.gpa.dupe(u8, title);
+        errdefer h.gpa.free(t);
+        const d = try h.gpa.dupe(u8, description);
+        h.gpa.free(h.title);
+        h.gpa.free(h.description);
+        h.title = t;
+        h.description = d;
     }
 
     /// Starts afresh from `m` as it is now: no undo, no redo.
@@ -866,7 +886,40 @@ pub const Segment = struct {
     /// is never written over (no save, no autosave), only saved as another
     /// file. Opening takes the last intact segment's.
     read_only: bool = false,
+    /// The file's title and description, for lists of files (the start
+    /// screen's examples). Opening takes the last intact segment's.
+    title: []const u8 = "",
+    description: []const u8 = "",
 };
+
+/// A file's metadata, as its last intact segment holds it.
+pub const Meta = struct {
+    read_only: bool = false,
+    title: []const u8 = "",
+    description: []const u8 = "",
+};
+
+/// The metadata of the file `bytes` (`Meta`), read from its segments
+/// alone: the model and the log are not decoded, so it is quick enough to
+/// read for a list of files. Strings from `a`. Null when it is not a
+/// Graven file.
+pub fn readMeta(a: Allocator, bytes: []const u8) ?Meta {
+    if (bytes.len < native.magic.len or !std.mem.eql(u8, bytes[0..native.magic.len], native.magic)) return null;
+    var i: usize = native.magic.len;
+    var meta: Meta = .{};
+    var pending: ?Meta = null;
+    while (i < bytes.len) {
+        const b = native.readBlock(bytes, i) catch break;
+        if (std.mem.eql(u8, &b.kind, &segment_block)) {
+            pending = if (b.version >= segment_version) native.decodeValue(a, Meta, b.payload) catch null else null;
+        } else if (std.mem.eql(u8, &b.kind, &trailer_block)) {
+            if (pending) |p| meta = p;
+            pending = null;
+        }
+        i = b.end;
+    }
+    return meta;
+}
 
 const Trailer = struct {
     segment_at: u64,
@@ -959,9 +1012,9 @@ pub const WriteError = Error || error{
     SavedStateLost,
 };
 
-fn appendSegment(gpa: Allocator, out: *std.ArrayList(u8), base: u64, previous: u32, who: Writer, now: i64, first: usize, entries: []const Entry, log_len: usize, saved: bool, views: []const u8, read_only: bool) Allocator.Error!struct { at: u64, crc: u32 } {
+fn appendSegment(gpa: Allocator, out: *std.ArrayList(u8), base: u64, previous: u32, who: Writer, now: i64, first: usize, entries: []const Entry, log_len: usize, saved: bool, views: []const u8, h: *const History) Allocator.Error!struct { at: u64, crc: u32 } {
     const at = out.items.len;
-    const seg: Segment = .{ .writer = who.id, .device = who.device, .time = now, .tool = who.tool, .first = first, .entries = entries, .views = views, .read_only = read_only };
+    const seg: Segment = .{ .writer = who.id, .device = who.device, .time = now, .tool = who.tool, .first = first, .entries = entries, .views = views, .read_only = h.read_only, .title = h.title, .description = h.description };
     const payload = try native.encodeValue(gpa, Segment, seg);
     defer gpa.free(payload);
     try native.appendBlock(gpa, out, segment_block, segment_version, payload);
@@ -991,7 +1044,7 @@ pub fn prepareWrite(h: *const History, gpa: Allocator, who: Writer, now: i64, ki
     errdefer out.deinit(gpa);
     if (!fresh) if (h.file) |f| if (f.appendable) {
         const first = @min(h.stable, f.entries);
-        const t = try appendSegment(gpa, &out, f.len, f.trailer_crc, who, now, first, log[first..], log.len, save, h.views, h.read_only);
+        const t = try appendSegment(gpa, &out, f.len, f.trailer_crc, who, now, first, log[first..], log.len, save, h.views, h);
         const len = f.len + out.items.len;
         return .{
             .bytes = try out.toOwnedSlice(gpa),
@@ -1004,8 +1057,8 @@ pub fn prepareWrite(h: *const History, gpa: Allocator, who: Writer, now: i64, ki
     // autosave) the unsaved steps after it.
     const saved_len: usize = if (save) log.len else h.savedInLog() orelse return error.SavedStateLost;
     try out.appendSlice(gpa, h.checkpoint);
-    var t = try appendSegment(gpa, &out, 0, 0, who, now, 0, log[0..saved_len], saved_len, true, h.views, h.read_only);
-    if (saved_len < log.len) t = try appendSegment(gpa, &out, 0, t.crc, who, now, saved_len, log[saved_len..], log.len, false, h.views, h.read_only);
+    var t = try appendSegment(gpa, &out, 0, 0, who, now, 0, log[0..saved_len], saved_len, true, h.views, h);
+    if (saved_len < log.len) t = try appendSegment(gpa, &out, 0, t.crc, who, now, saved_len, log[saved_len..], log.len, false, h.views, h);
     const len = out.items.len;
     return .{
         .bytes = try out.toOwnedSlice(gpa),
@@ -1027,14 +1080,14 @@ pub fn prepareDiscard(h: *const History, gpa: Allocator, who: Writer, now: i64) 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     var at: ?u64 = null;
-    var t: @TypeOf(try appendSegment(gpa, &out, 0, 0, who, now, 0, &.{}, 0, true, h.views, h.read_only)) = undefined;
+    var t: @TypeOf(try appendSegment(gpa, &out, 0, 0, who, now, 0, &.{}, 0, true, h.views, h)) = undefined;
     if (f.appendable) {
         const first = @min(h.stable, f.entries, saved_len);
-        t = try appendSegment(gpa, &out, f.len, f.trailer_crc, who, now, first, log[first..saved_len], saved_len, true, h.views, h.read_only);
+        t = try appendSegment(gpa, &out, f.len, f.trailer_crc, who, now, first, log[first..saved_len], saved_len, true, h.views, h);
         at = f.len;
     } else {
         try out.appendSlice(gpa, h.checkpoint);
-        t = try appendSegment(gpa, &out, 0, 0, who, now, 0, log[0..saved_len], saved_len, true, h.views, h.read_only);
+        t = try appendSegment(gpa, &out, 0, 0, who, now, 0, log[0..saved_len], saved_len, true, h.views, h);
     }
     const len = (at orelse 0) + out.items.len;
     return .{
@@ -1147,7 +1200,7 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     var saved_log: []const Entry = &.{};
     var unsaved: ?Unsaved = null;
     var views: []const u8 = &.{};
-    var read_only = false;
+    var meta: Meta = .{};
     // An older log (see `LegacyOp`), replayed as it was written.
     var old_log: std.ArrayList(LegacyEntry) = .empty;
     defer old_log.deinit(gpa);
@@ -1217,7 +1270,7 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
                 try h.log.appendSlice(gpa, seg.entries);
             }
             if (seg.views.len > 0) views = seg.views;
-            read_only = seg.read_only;
+            meta = .{ .read_only = seg.read_only, .title = seg.title, .description = seg.description };
             pending = null;
             previous = native.checksum(b.payload);
             if (t.saved) {
@@ -1271,7 +1324,8 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     h.saved = .{ .len = saved_log.len, .last = if (saved_log.len > 0) saved_log[saved_log.len - 1].step else 0 };
     h.file = file;
     h.stable = h.log.items.len;
-    h.read_only = read_only;
+    h.read_only = meta.read_only;
+    try h.setMeta(meta.title, meta.description);
     return .{ .model = m, .history = h, .damaged = damaged, .unsaved = unsaved, .saved_log = saved_log, .views = views };
 }
 
@@ -1652,6 +1706,32 @@ test "a read-only file says so when opened; a file with no flag is writable" {
     defer o.model.deinit();
     defer o.history.deinit();
     try testing.expect(o.history.read_only);
+}
+
+test "a file's title and description: written with its segments, read back, and read without the model" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    var h: History = .init(gpa);
+    defer h.deinit();
+    try h.reset(&m);
+    _ = try h.do(&m, .startCanvas, .{.mm});
+    try h.setMeta("Eddy", "A 6 HP Eurorack panel");
+    h.read_only = true;
+    const w = try prepareWrite(&h, gpa, test_writer, 1, .save, true);
+    defer gpa.free(w.bytes);
+    var o = try openFile(gpa, w.bytes);
+    defer o.model.deinit();
+    defer o.history.deinit();
+    try testing.expectEqualStrings("Eddy", o.history.title);
+    try testing.expectEqualStrings("A 6 HP Eurorack panel", o.history.description);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const meta = readMeta(arena.allocator(), w.bytes).?;
+    try testing.expect(meta.read_only);
+    try testing.expectEqualStrings("Eddy", meta.title);
+    try testing.expectEqualStrings("A 6 HP Eurorack panel", meta.description);
+    try testing.expect(readMeta(arena.allocator(), "not a graven file") == null);
 }
 
 test "the actions added for making the examples in the GUI save and reopen" {

@@ -216,8 +216,6 @@ pub const action_defs = [_]A{
     .{ .name = "part-start.canvas" },
     .{ .name = "part-start.sketch" },
     .{ .name = "start.open" },
-    .{ .name = "start.open-project" },
-    .{ .name = "start.new-drawing" },
     .{ .name = "start.display-correction" },
     // Which recent file, from 0.
     .{ .name = "start.open-recent", .param = .int },
@@ -535,8 +533,6 @@ pub const binds = [_]B{
     .{ .mode = "part-start", .chord = "c", .action = "part-start.canvas" },
     .{ .mode = "part-start", .chord = "s", .action = "part-start.sketch" },
     .{ .mode = "start", .chord = "o", .action = "start.open" },
-    .{ .mode = "start", .chord = "p", .action = "start.open-project" },
-    .{ .mode = "start", .chord = "s", .action = "start.new-drawing" },
     .{ .mode = "start", .chord = "d", .action = "start.display-correction" },
 } ++ enters("start", "start.new-part-last") ++ recents() ++
     arrows("canvas", "canvas.object.nudge") ++ shiftArrows("canvas", "canvas.object.nudge-far") ++ [_]B{

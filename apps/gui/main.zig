@@ -1676,8 +1676,8 @@ fn partStartChooser(active: bool) void {
     dvui.labelNoFmt(@src(), std.fmt.bufPrint(&tb, "Start {s} with", .{state.file_name}) catch "Start the part with", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
     var ub: [64]u8 = undefined;
     const sub = std.fmt.bufPrint(&ub, "A workspace for panels and text, in {s}", .{state.model.units.symbol()}) catch "";
-    if (startRow(.file_plus, "Canvas", sub, "C", 101, false)) startPartCanvas(state.model.units);
-    if (startRow(.file_plus, "Sketch", "Construction geometry, then ink, in its own tab", "S", 102, false)) newDrawing();
+    if (startRow(.file_plus, "Canvas", sub, "C", 101, false, "")) startPartCanvas(state.model.units);
+    if (startRow(.file_plus, "Sketch", "Construction geometry, then ink, in its own tab", "S", 102, false, "")) newDrawing();
 }
 
 /// C and S while an empty part's view is active.
@@ -2398,10 +2398,15 @@ fn createCanvas(units: layout.model.Units) void {
 // Before there is a document, none of the canvas's interface shows: the
 // window's middle is a splash (Graven's mark, name, version, licence), with
 // two panes over it. On the left, the message of the day (news for this
-// version, fetched and cached: motd.zig); on the right, what to start
-// with: a new canvas in millimetres or in inches, Open file…, and the
-// files opened or saved lately. Single keys: M, I, O, and 1 to 9 for the
-// recent files. Choosing a canvas launches the main interface.
+// version, fetched and cached: motd.zig); on the right (the owner,
+// 2026-12-04), what to start with: New part (a part with its canvas: the
+// part's interface, sketches added from there), Open recent (files opened
+// or saved lately, read-only ones such as the examples left out), Open
+// file… (a part, or a project: its folder or its project file), and the
+// examples, a scrolling list by their titles, their descriptions as
+// tooltips (both metadata in the files, `history.Meta`). Single keys: M
+// (I: in inches), O, and 1 to 9 for the recent files; D display
+// correction, from a faint button under the splash.
 
 const start_pane_width = 300;
 
@@ -2419,12 +2424,16 @@ fn loadRecent(ps: *const settings_file.Store) void {
     if (v != .array) return;
     for (v.array) |x| {
         if (x != .string or recent_files.items.len >= recent_max) continue;
+        // Read-only files (the examples) are not recent files.
+        if (fileIsReadOnly(x.string)) continue;
         recent_files.append(state.gpa, state.gpa.dupe(u8, x.string) catch continue) catch {};
     }
 }
 
-/// Puts `path` first in the recent files, and writes them out.
+/// Puts `path` first in the recent files, and writes them out. A
+/// read-only file (an example) is left out.
 fn noteRecent(path: []const u8) void {
+    if (fileIsReadOnly(path)) return;
     const full = platform.absolutePath(dvui.io, state.gpa, path);
     defer if (full) |r| state.gpa.free(r);
     const abs: []const u8 = full orelse path;
@@ -2454,7 +2463,21 @@ fn openRecent(k: usize) void {
         return;
     };
     const copy = dvui.currentWindow().arena().dupe(u8, path) catch return;
-    openDocument(copy);
+    openFile(copy);
+}
+
+/// Opens what `path` names: a project (its folder, or its project file)
+/// as a project, else a part (with its project, when it is in one).
+fn openFile(path: []const u8) void {
+    const trimmed = std.mem.trimEnd(u8, path, "/\\");
+    const p = if (trimmed.len > 0) trimmed else path;
+    if (std.mem.eql(u8, std.fs.path.basename(p), graven_project.file_name)) return openProject(p);
+    if (std.Io.Dir.cwd().openDir(dvui.io, p, .{})) |d| {
+        var dir = d;
+        dir.close(dvui.io);
+        return openProject(p);
+    } else |_| {}
+    openDocument(p);
 }
 
 fn startScreen() void {
@@ -2830,18 +2853,17 @@ fn zoomPercent() f64 {
     return 100 * state.view.ppm / display.pxPerMm(dvui.windowNaturalScale());
 }
 
-/// M, I, O, D and 1 to 9, while no prompt is open over the start screen.
+/// M, I, O, D, Enter and 1 to 9, while no prompt is open over the start screen.
 fn startKeys(wd: *dvui.WidgetData) void {
     if (filePromptOpen() or recovery != null) return;
     for (dvui.events()) |*e| {
         const inv = keymap.match1(e, kmode("start")) orelse continue;
         switch (inv.action) {
-            kact("start.new-part") => newPart(if (inv.arg == 1) .inch else .mm),
+            kact("start.new-part") => createCanvas(if (inv.arg == 1) .inch else .mm),
             kact("start.open") => proceed(.open),
-            kact("start.open-project") => askForFile(.open_project),
-            kact("start.new-drawing") => newDrawing(),
             kact("start.display-correction") => display_window = true,
             kact("start.open-recent") => openRecent(@intCast(inv.arg)),
+            kact("start.new-part-last") => createCanvas(last_units),
             else => continue,
         }
         e.handle(@src(), wd);
@@ -2863,6 +2885,9 @@ fn splash() void {
     tagline();
     dvui.label(@src(), "Version {s}", .{layout.version}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1) });
     dvui.labelNoFmt(@src(), i18n.text(licence_text), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+    // Display correction, out of the way: faint until pointed at.
+    const ink = dvui.themeGet().color(.window, .text);
+    if (dvui.button(@src(), i18n.text("Display correction… (D)"), .{}, .{ .gravity_x = 0.5, .margin = .{ .y = 18 }, .padding = .{ .x = 10, .w = 10, .y = 4, .h = 4 }, .corners = .all(6), .font = dvui.Font.theme(.body).larger(-2), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.5) } })) display_window = true;
 }
 
 /// The tagline under the name (the owner, 2026-12-01), its terms each
@@ -2939,7 +2964,8 @@ fn motdPane() void {
 
 /// A choice on the start screen: an icon, its label (and below it, faint,
 /// `sub`), and its key at the right. Whether it was chosen.
-fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []const u8, id: usize, faint: bool) bool {
+/// `tip`, when not empty, shows as its tooltip.
+fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []const u8, id: usize, faint: bool, tip: []const u8) bool {
     var bw: dvui.ButtonWidget = undefined;
     bw.init(@src(), .{}, .{ .id_extra = id, .expand = .horizontal, .padding = .{ .x = 8, .w = 8, .y = 6, .h = 6 }, .margin = .{ .h = 2 }, .corners = .all(6), .label = .{ .text = label } });
     bw.processEvents();
@@ -2958,43 +2984,130 @@ fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []c
         if (key.len > 0) dvui.labelNoFmt(@src(), key, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .padding = .{ .x = 6, .w = 6, .y = 1, .h = 1 }, .background = true, .corners = .all(4), .color_fill = .{ .color = text_col.opacity(0.08) }, .color_text = .{ .color = text_col.opacity(0.7) } });
     }
     const clicked = bw.clicked();
+    if (tip.len > 0) dvui.tooltip(@src(), .{ .active_rect = bw.data().borderRectScale().r }, "{s}", .{tip}, .{ .id_extra = id, .max_size_content = .{ .w = 360, .h = dvui.max_float_safe } });
     bw.drawFocus();
     bw.deinit();
     return clicked;
 }
 
+/// A section's heading on the start screen: an icon and a name.
+fn startHeading(comptime i: icons.Icon, text: []const u8, id: usize, top: f32) void {
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = id, .expand = .horizontal, .margin = .{ .y = top, .h = 6 } });
+    defer row.deinit();
+    icons.image(@src(), i, 20, 0, null);
+    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading).larger(-2), .padding = .{ .x = 8 } });
+}
+
+/// A faint line under a section with nothing in it.
+fn startEmpty(text: []const u8) void {
+    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .padding = .{ .x = 8, .y = 2, .h = 2 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
+}
+
 fn startChoices() void {
     dvui.labelNoFmt(@src(), "Start", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
-    if (startRow(.file_plus, "New project, millimeters", "Its first part, then a canvas or a sketch in it", "M", 1, false)) newPart(.mm);
-    if (startRow(.file_plus, "New project, inches", "", "I", 2, false)) newPart(.inch);
-    if (startRow(.file_plus, "New project with a sketch", "Its first part, a sketch in its own tab", "S", 5, false)) newDrawing();
-    if (startRow(.folder_open, "Open project…", "A folder with graven-project.toml", "P", 6, false)) askForFile(.open_project);
-    if (startRow(.folder_open, "Open part…", "A .graven file (its project too, if it is in one)", "O", 3, false)) proceed(.open);
-    if (startRow(.monitor, "Display correction…", "If Graven looks too bright or washed out", "D", 4, false)) display_window = true;
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 14, .h = 6 } });
-        defer row.deinit();
-        icons.image(@src(), .clock_counter_clockwise, 20, 0, null);
-        dvui.labelNoFmt(@src(), "Recent", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading).larger(-2), .padding = .{ .x = 8 } });
-    }
+    if (startRow(.file_plus, "New part", "A canvas in millimeters (I: in inches)", "M", 1, false, "")) createCanvas(.mm);
+    if (startRow(.folder_open, "Open file…", "A part, or a project (its folder)", "O", 3, false, "")) proceed(.open);
+    // What is left of the pane: the recent files, then the examples, each
+    // scrolling when it outgrows its share.
+    startHeading(.clock_counter_clockwise, "Open recent", 0, 14);
     if (recent_files.items.len == 0) {
-        dvui.labelNoFmt(@src(), "Files you open or save show here.", .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
+        startEmpty("Parts and projects you open or save show here.");
+    } else {
+        var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .horizontal, .max_size_content = .{ .w = dvui.max_float_safe, .h = 5 * 50 } });
+        defer scroll.deinit();
+        var chosen: ?usize = null;
+        for (recent_files.items, 0..) |path, k| {
+            var kb: [4]u8 = undefined;
+            const key = std.fmt.bufPrint(&kb, "{d}", .{k + 1}) catch "";
+            const there = if (std.Io.Dir.cwd().access(dvui.io, path, .{})) true else |_| false;
+            // A project by its folder's name; a long folder shown by its
+            // end, which tells files apart.
+            const is_project = std.mem.eql(u8, std.fs.path.basename(path), graven_project.file_name);
+            const dir = std.fs.path.dirname(path) orelse "";
+            const name = if (is_project) std.fs.path.basename(dir) else std.fs.path.basename(path);
+            const where = if (is_project) (std.fs.path.dirname(dir) orelse "") else dir;
+            const keep = 34;
+            const shown = if (where.len <= keep) where else std.fmt.allocPrint(dvui.currentWindow().arena(), "…{s}", .{where[where.len - keep ..]}) catch where;
+            const picked = if (is_project) startRow(.folder_open, name, shown, key, 10 + k, !there, path) else startRow(.file, name, shown, key, 10 + k, !there, path);
+            if (picked) chosen = k;
+        }
+        if (chosen) |k| openRecent(k);
+    }
+    startHeading(.file, "Open example", 1, 14);
+    const examples = exampleList();
+    if (examples.len == 0) {
+        startEmpty("No examples found (Graven looks in examples/, where it was started).");
         return;
     }
     var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both });
     defer scroll.deinit();
     var chosen: ?usize = null;
-    for (recent_files.items, 0..) |path, k| {
-        var kb: [4]u8 = undefined;
-        const key = std.fmt.bufPrint(&kb, "{d}", .{k + 1}) catch "";
-        const there = if (std.Io.Dir.cwd().access(dvui.io, path, .{})) true else |_| false;
-        // A long folder shown by its end, which tells files apart.
-        const dir = std.fs.path.dirname(path) orelse "";
-        const keep = 34;
-        const shown = if (dir.len <= keep) dir else std.fmt.allocPrint(dvui.currentWindow().arena(), "…{s}", .{dir[dir.len - keep ..]}) catch dir;
-        if (startRow(.file, std.fs.path.basename(path), shown, key, 10 + k, !there)) chosen = k;
+    for (examples, 0..) |ex, k| {
+        if (startRow(.file, ex.title, ex.sub, "", 40 + k, false, ex.description)) chosen = k;
     }
-    if (chosen) |k| openRecent(k);
+    if (chosen) |k| leave(.{ .example = examples[k].path });
+}
+
+/// An example part, as the start screen lists it: its title and
+/// description from the file's metadata (`history.readMeta`).
+const Example = struct {
+    path: []const u8,
+    title: []const u8,
+    /// Under the title: the file's name.
+    sub: []const u8,
+    description: []const u8,
+};
+
+/// The examples (`examples/*.graven`, from where Graven was started), by
+/// title; read once, when first asked for. From the gpa, for the run.
+var examples_read = false;
+var examples_list: []Example = &.{};
+
+fn exampleList() []const Example {
+    if (examples_read) return examples_list;
+    examples_read = true;
+    const gpa = state.gpa;
+    const io = dvui.io;
+    var list: std.ArrayList(Example) = .empty;
+    var dir = std.Io.Dir.cwd().openDir(io, "examples", .{ .iterate = true }) catch return examples_list;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (!std.ascii.eqlIgnoreCase(std.fs.path.extension(entry.name), doc_ext)) continue;
+        const path = std.fs.path.join(gpa, &.{ "examples", entry.name }) catch continue;
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 30)) catch continue;
+        defer gpa.free(bytes);
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        const meta = history.readMeta(arena.allocator(), bytes) orelse continue;
+        const stem = entry.name[0 .. entry.name.len - doc_ext.len];
+        list.append(gpa, .{
+            .path = path,
+            .title = gpa.dupe(u8, if (meta.title.len > 0) meta.title else stem) catch continue,
+            .sub = gpa.dupe(u8, entry.name) catch continue,
+            .description = gpa.dupe(u8, meta.description) catch continue,
+        }) catch continue;
+    }
+    std.mem.sort(Example, list.items, {}, struct {
+        fn lt(_: void, x: Example, y: Example) bool {
+            return std.ascii.lessThanIgnoreCase(x.title, y.title);
+        }
+    }.lt);
+    examples_list = list.toOwnedSlice(gpa) catch &.{};
+    return examples_list;
+}
+
+/// Whether the file at `path` is marked read-only (`history.Meta`): such a
+/// file (an example) is never listed among the recent ones.
+fn fileIsReadOnly(path: []const u8) bool {
+    if (!std.mem.eql(u8, std.fs.path.extension(path), doc_ext)) return false;
+    const gpa = state.gpa;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, gpa, .limited(1 << 30)) catch return false;
+    defer gpa.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const meta = history.readMeta(arena.allocator(), bytes) orelse return false;
+    return meta.read_only;
 }
 
 /// File › Export SVG is asking where to write.
@@ -5261,7 +5374,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .add_file => dvui.dialogNativeFileOpen(a, .{ .title = "Add a file to the project" }) catch null,
         // A web address: typed, in Graven's prompt.
         .add_link => null,
-        .open => dvui.dialogNativeFileOpen(a, .{ .title = "Open a document", .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
+        .open => dvui.dialogNativeFileOpen(a, .{ .title = "Open a part or a project", .filters = &.{ "*" ++ doc_ext, graven_project.file_name }, .filter_description = "Graven parts and projects" }) catch null,
         .import_text => dvui.dialogNativeFileOpen(a, .{ .title = "Import text", .filters = &.{ "*.rtf", "*.txt" }, .filter_description = "RTF or plain text" }) catch null,
         .import_sheet => dvui.dialogNativeFileOpen(a, .{ .title = "Import a legend sheet", .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
         .import_colours => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("Import colors"), .filters = &.{ "*.ase", "*.gpl", "*.csv", "*.txt" }, .filter_description = "Palettes (Adobe swatch exchange, GIMP, CSV)" }) catch null,
@@ -5288,7 +5401,7 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
         },
         .add_file => addProjectFile(path),
         .add_link => addProjectLink(path),
-        .open => openDocument(path),
+        .open => openFile(path),
         .import_text => importText(path),
         .import_sheet => importSheet(path),
         .import_colours => importColours(path),
@@ -5361,7 +5474,7 @@ fn filePrompt(kind: FilePromptKind) void {
         .reference_part => "Refer to a part where it is",
         .add_file => "Add a file to the project (a font, an image …)",
         .add_link => "Link a file not shipped with the project (its web address)",
-        .open => "Open a document",
+        .open => "Open a part or a project (a .graven, a project's folder or its graven-project.toml)",
         .save_as => "Save the document as",
         .import_text => importTitle(),
         .import_sheet => sheetImportTitle(),
