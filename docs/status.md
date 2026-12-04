@@ -1095,6 +1095,7 @@ The owner (2026-11-28): one Graven window holds several parts at once (each a `.
 - **Home page** (the project row in the Browser): name, description, authors, licence and version (written at once when the project has a folder); its parts (open ones shown, others opened; New part, Load part… copies one in, Refer to a part… lists it where it is); its files and links (Add file…, Link a file…, Fetch linked files); Save project (folder, `parts/`, the project file).
 - **Fonts:** a part's fonts are looked for beside it, then in `<project>/fonts`, the folders of the project's font files, and the cache folders of its fetched font links (`apps/fonts/folders.zig`).
 - **Links:** Fetch linked files (`apps/gui/links.zig`, in the background, proxies from the environment; `file://` read where it is) keeps each in `<cache>/links/<sha256>/<name>`, checked against its SHA-256; an unpinned link is pinned to what was fetched and the project file rewritten. Each link's row says fetched and checked, not fetched, or not matching (not used).
+- **What gets saved where** (project, parts, fonts, images, 3D models, exports, autosave, open questions): [saving.md](saving.md).
 - Not yet: assemblies of parts; links missing or not matching as entries in Checks (with Locate file…); a part's own views kept in its file when several parts share the window (only that part's are written); a home page for editing a file's or link's role, licence and note (edit the file by hand).
 
 ## Areas for fills and tessellation, picked by level (2026-11-28, built)
