@@ -8601,7 +8601,12 @@ fn browserAction(inv: keymap.Invocation) bool {
 /// Whether a placed tile on panel `pi` belongs to the context, for canvas
 /// highlighting.
 fn inContext(pi: Parent, t: layout.place.PlacedTile) bool {
-    return switch (state.context) {
+    return inContextOf(state.context, pi, t);
+}
+
+/// Whether context `ctx` takes in placed tile `t` (on `pi`).
+fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
+    return switch (ctx) {
         .tile => |id| t.id == id,
         .row => |r| r.parent.eql(pi) and t.region == r.region and t.row == r.row,
         .region => |r| r.parent.eql(pi) and t.region == r.region,
@@ -8847,16 +8852,113 @@ fn revealBox() ?geom.Box {
             for (trackOutline(rg.parent, rg.region)) |q| b = b.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
             return if (b.isEmpty()) null else b;
         },
-        .row, .tile, .group => {
+        .figure_place => |f| return if (figurePlaceAt(f.space, f.index)) |fp| fp.box() else null,
+        .sketch => |sv| {
+            if (sv.space >= state.model.spaces.items.len) return null;
+            const views = state.model.spaces.items[sv.space].sketch_views.items;
+            if (sv.index >= views.len) return null;
+            const v = views[sv.index];
+            const si = state.model.sketchIndex(v.sketch) orelse return null;
+            return sketchUseBox(si, v.at);
+        },
+        .group => |g| {
+            const b = idBox(g);
+            return if (b.isEmpty()) null else b;
+        },
+        // Tiles: those in the shown space.
+        .row, .tile, .grid, .prototype => {
             var b: geom.Box = .empty;
             for (state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
                 const pi = state.model.parentAt(k);
+                if (state.model.spaces.items.len > 0 and state.model.spaceOfParent(pi) != shown_space) continue;
                 if (inContext(pi, t)) b = b.join(onSheet(pi, t.pitch_box));
             };
             return if (b.isEmpty()) null else b;
         },
+        // A definition: its uses in the shown space.
+        .sketch_def, .figure_def => {
+            var b: geom.Box = .empty;
+            for (usesOf(dvui.currentWindow().arena(), state.context)) |u| {
+                if (u.space == shown_space) b = b.join(u.box);
+            }
+            return if (b.isEmpty()) null else b;
+        },
         else => return null,
     }
+}
+
+/// What sketch `si` drawn with its origin at `at` occupies (a sketch with
+/// nothing drawn: its origin).
+fn sketchUseBox(si: usize, at: geom.Point) geom.Box {
+    const it = SkPlace.of(si, at) orelse return pointBox(at);
+    return sketchBox(it) orelse pointBox(at);
+}
+
+/// A use of a definition in a space, and what it occupies there.
+const Use = struct { space: usize, box: geom.Box };
+
+/// Where a definition shows (a sketch: its views, its own space among
+/// them, panels made from it, grid instances it draws; a figure: its placements and, made from a sketch, that sketch's
+/// views; a tile prototype: the tiles made from it), one entry a space,
+/// the boxes of its uses there joined.
+fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
+    var list: std.ArrayList(Use) = .empty;
+    const m = &state.model;
+    const add = struct {
+        fn f(al: std.mem.Allocator, l: *std.ArrayList(Use), space: usize, b: geom.Box) void {
+            for (l.items) |*u| if (u.space == space) {
+                u.box = u.box.join(b);
+                return;
+            };
+            l.append(al, .{ .space = space, .box = b }) catch {};
+        }
+    }.f;
+    var sketch: ?usize = null;
+    switch (ctx) {
+        .sketch_def => |si| sketch = si,
+        .figure_def => |fi| if (fi < m.figures.items.len) {
+            const fid = m.figures.items[fi].id;
+            for (m.spaces.items, 0..) |sp, s| for (sp.figure_places.items) |fp| {
+                if (fp.figure == fid) add(a, &list, s, fp.box());
+            };
+            sketch = m.sketchIndex(m.figures.items[fi].sketch);
+        },
+        .prototype => {
+            for (state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
+                const pi = m.parentAt(k);
+                if (!m.hasParent(pi) or !inContextOf(ctx, pi, t)) continue;
+                add(a, &list, if (m.spaces.items.len > 0) m.spaceOfParent(pi) else 0, onSheet(pi, t.pitch_box));
+            };
+        },
+        else => {},
+    }
+    if (sketch) |si| if (si < m.sketches.items.len) {
+        const id = m.sketches.items[si].id;
+        for (m.spaces.items, 0..) |sp, s| for (sp.sketch_views.items) |v| {
+            if (v.sketch == id) add(a, &list, s, sketchUseBox(si, v.at));
+        };
+        // Panels made from it.
+        for (m.panels.items, 0..) |p, pi| if (p.sketch == id) add(a, &list, m.spaceOf(pi), p.box());
+        // Grid instances drawn from it (a stamp's shape), or every
+        // instance of a grid whose points it gives.
+        for (state.solved.items, 0..) |*placed, k| {
+            const pi = m.parentAt(k);
+            if (!m.hasParent(pi)) continue;
+            for (m.gridsIn(pi)) |g| {
+                const whole = g.sketch == id;
+                for (g.instances.items) |inst| {
+                    const drawn = for (g.stamps.items) |st| {
+                        if (st.id == inst.stamp) break st.sketch == id;
+                    } else false;
+                    if (!whole and !drawn) continue;
+                    for (placed.tiles) |t| if (t.id == inst.tile) {
+                        add(a, &list, if (m.spaces.items.len > 0) m.spaceOfParent(pi) else 0, onSheet(pi, t.pitch_box));
+                    };
+                }
+            }
+        }
+    };
+    return list.items;
 }
 
 // Stepping by keys ------------------------------------------------------------
@@ -9040,6 +9142,7 @@ fn spaceOfContext(ctx: Context) ?usize {
         .image => |im| return im.space,
         .guide => |g| return g.space,
         .sketch => |sk| return sk.space,
+        .figure_place => |f| return f.space,
         else => null,
     };
     const p = pi orelse return null;
@@ -9060,6 +9163,10 @@ fn bringUpContext(ctx: Context) void {
         dvui.refresh(null, @src(), null);
         return;
     }
+    switch (ctx) {
+        .sketch_def, .figure_def, .prototype => if (bringUpUse(leaf, ctx)) return,
+        else => {},
+    }
     const want: ?struct { view: docviews.View, space: usize } = switch (ctx) {
         .sheet => |id| .{ .view = .{ .kind = .sheet, .target = @intFromEnum(id) }, .space = 0 },
         .plan => |id| .{ .view = .{ .kind = .manufacture, .target = @intFromEnum(id) }, .space = 0 },
@@ -9071,6 +9178,52 @@ fn bringUpContext(ctx: Context) void {
         if (!here) _ = openInWindow(leaf, w.view, w.space, true);
     }
     revealContext();
+}
+
+/// A definition (a sketch, a figure, a tile prototype) chosen in the
+/// Browser, brought up where it is used: in the active view if that shows
+/// a use of it; else in a tab of the active window that does; else a
+/// sketch (or the sketch a figure is drawn over) in its own space, or the
+/// first space using it, as a preview tab. What it occupies there is
+/// revealed. Whether it has a use to show.
+fn bringUpUse(leaf: u8, ctx: Context) bool {
+    const uses = usesOf(dvui.currentWindow().arena(), ctx);
+    if (uses.len == 0) return false;
+    const flat = struct {
+        fn f(v: u8) bool {
+            return vl.views[v].kind == .canvas and !vl.views[v].solid;
+        }
+    }.f;
+    const useIn = struct {
+        fn f(us: []const Use, space: usize) ?Use {
+            for (us) |u| if (u.space == space) return u;
+            return null;
+        }
+    }.f;
+    const show = struct {
+        fn f(b: geom.Box) bool {
+            reveal_pending = b;
+            dvui.refresh(null, @src(), null);
+            return true;
+        }
+    }.f;
+    if (flat(vl.active)) if (useIn(uses, viewSpace(vl.active))) |u| return show(u.box);
+    for (vl.nodes[leaf].tabList()) |t| {
+        if (!partView(t) or !flat(t)) continue;
+        const u = useIn(uses, viewSpace(t)) orelse continue;
+        activateView(t);
+        return show(u.box);
+    }
+    const m = &state.model;
+    const sketch: ?usize = switch (ctx) {
+        .sketch_def => |si| si,
+        .figure_def => |fi| if (fi < m.figures.items.len) m.sketchIndex(m.figures.items[fi].sketch) else null,
+        else => null,
+    };
+    const home: ?usize = if (sketch) |si| if (si < m.sketches.items.len) m.homeOf(m.sketches.items[si].id) else null else null;
+    const u = (if (home) |h| useIn(uses, h) else null) orelse uses[0];
+    _ = openInWindow(leaf, .{ .target = spaceTarget(u.space) }, u.space, true) orelse return false;
+    return show(u.box);
 }
 
 /// Graven's own colours. The artwork (sheet, tiles, legends) keeps light
