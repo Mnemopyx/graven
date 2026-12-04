@@ -12662,17 +12662,18 @@ fn ticks(buf: []Tick) []Tick {
 // Rulers ---------------------------------------------------------------------
 //
 // A reading aid, not a source of guides (Graven places things by
-// constraints; the owner, 2026-12-04): two short rulers drawn over the
-// view, translucent, a fixed distance from the pointer, above it and to
-// its left. Each keeps inside the view's central area (`centralArea`, the
-// one a reveal uses): when the pointer nears an edge, a ruler goes to the
-// same distance on the pointer's other side. Ticks in the document's
-// units, finer as the view zooms in, fading toward the rulers' ends; the
-// pointer marked on each with its coordinate. View › Rulers, the ribbon's
+// constraints; the owner, 2026-12-04): two rulers drawn over the view,
+// translucent, a fixed distance from the pointer, above it and to its
+// left, each across the whole view so distances can be gauged anywhere in
+// it. Across, each keeps inside the view's central area (`centralArea`,
+// the one a reveal uses): when the pointer nears an edge, a ruler goes to
+// the same distance on the pointer's other side. Ticks in the document's
+// units, finer as the view zooms in; the pointer marked on each with its
+// coordinate. Off by default. View › Rulers, the ribbon's
 // key, ; or Ctrl+R (`view.rulers`: shown, hidden or toggled).
 
 /// Whether the rulers are shown (a preference, `view.rulers`).
-var show_rulers: bool = true;
+var show_rulers: bool = false;
 
 /// `view.rulers`: `arg` 1 shows them, 0 hides them, -1 toggles.
 fn setRulers(arg: i32) void {
@@ -12681,24 +12682,13 @@ fn setRulers(arg: i32) void {
     dvui.refresh(null, @src(), null);
 }
 
-/// From the pointer to a ruler's near edge, and a ruler's half-length,
-/// logical pixels.
+/// From the pointer to a ruler's near edge, logical pixels.
 const ruler_gap = 36;
-const ruler_half = 170;
-/// The share of a ruler's length, at each end, over which it fades out.
-const ruler_fade = 0.28;
 
 /// A worksheet point as the rulers count it: on a canvas, as it is; on a
 /// worksheet, from its ruler origin (its own inverse).
 fn rulerCount(p: geom.Point) geom.Point {
     return if (openCanvas()) p else state.model.sheet.toRuler(p);
-}
-
-/// Opacity along a ruler at `t` (0 to 1 along it): full in the middle,
-/// easing to nothing at the ends.
-fn rulerFade(t: f32) f32 {
-    const e = std.math.clamp(@min(t, 1 - t) / ruler_fade, 0, 1);
-    return e * e * (3 - 2 * e);
 }
 
 /// The rulers over canvas `area`, by the pointer, kept inside `central`.
@@ -12718,26 +12708,18 @@ fn drawRulers(area: dvui.Rect.Physical, central: dvui.Rect.Physical) void {
     if (list.len == 0) return;
 
     // Across: before the pointer (above, left) where that is inside the
-    // central area, else after it; along: centred on it, kept inside.
+    // central area, else after it; along: the whole view.
     const across = struct {
         fn place(at: f32, lo: f32, hi: f32, d: f32, g: f32) struct { pos: f32, before: bool } {
             if (at - g - d >= lo) return .{ .pos = at - g - d, .before = true };
             if (at + g + d <= hi) return .{ .pos = at + g, .before = false };
             return .{ .pos = std.math.clamp(at - g - d, lo, @max(lo, hi - d)), .before = true };
         }
-        fn along(at: f32, lo: f32, hi: f32, half: f32) [2]f32 {
-            const len = @min(2 * half, hi - lo);
-            const s0 = std.math.clamp(at - len / 2, lo, hi - len);
-            return .{ s0, s0 + len };
-        }
     };
-    const half: f32 = ruler_half * ns;
     const hy = across.place(p.y, central.y, central.y + central.h, depth, gap);
-    const hx = across.along(p.x, central.x, central.x + central.w, half);
     const vx = across.place(p.x, central.x, central.x + central.w, depth, gap);
-    const vy = across.along(p.y, central.y, central.y + central.h, half);
-    rulerBar(area, list, true, .{ .x = hx[0], .y = hy.pos, .w = hx[1] - hx[0], .h = depth }, !hy.before, p);
-    rulerBar(area, list, false, .{ .x = vx.pos, .y = vy[0], .w = depth, .h = vy[1] - vy[0] }, !vx.before, p);
+    rulerBar(area, list, true, .{ .x = area.x, .y = hy.pos, .w = area.w, .h = depth }, !hy.before, p);
+    rulerBar(area, list, false, .{ .x = vx.pos, .y = area.y, .w = depth, .h = area.h }, !vx.before, p);
 }
 
 /// One ruler in `r`: its band, ticks and numbers, and the pointer `p`
@@ -12749,25 +12731,15 @@ fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: d
     const ns = dvui.windowNaturalScale();
     const depth = if (horizontal) r.h else r.w;
 
-    // The band: translucent, faded toward its ends.
+    // The band: translucent, its long edges lined.
+    r.fill(.square, .{ .color = .{ .color = colors.ruler.opacity(0.78) } });
     {
-        const lifo = dvui.currentWindow().lifo();
-        var b = dvui.Triangles.Builder.init(lifo, 8, 18) catch return;
-        defer b.deinit(lifo);
-        const stops = [4]f32{ 0, ruler_fade, 1 - ruler_fade, 1 };
-        for (stops) |t| {
-            const col: dvui.Color.PMA = .fromColor(colors.ruler.opacity(if (t > 0 and t < 1) 0.78 else 0));
-            const a: dvui.Point.Physical = if (horizontal) .{ .x = r.x + t * r.w, .y = r.y } else .{ .x = r.x, .y = r.y + t * r.h };
-            const c: dvui.Point.Physical = if (horizontal) .{ .x = a.x, .y = r.y + r.h } else .{ .x = r.x + r.w, .y = a.y };
-            b.appendVertex(.{ .pos = a, .col = col });
-            b.appendVertex(.{ .pos = c, .col = col });
-        }
-        const I = dvui.Vertex.Index;
-        for (0..3) |k| {
-            const i: I = @intCast(2 * k);
-            b.appendTriangles(&.{ i, i + 1, i + 3, i, i + 3, i + 2 });
-        }
-        dvui.renderTriangles(b.build_unowned(), null) catch {};
+        const line: dvui.ColorOrGradient = .{ .color = colors.edge.opacity(0.5) };
+        const e: [2][2]dvui.Point.Physical = if (horizontal)
+            .{ .{ .{ .x = r.x, .y = r.y }, .{ .x = r.x + r.w, .y = r.y } }, .{ .{ .x = r.x, .y = r.y + r.h }, .{ .x = r.x + r.w, .y = r.y + r.h } } }
+        else
+            .{ .{ .{ .x = r.x, .y = r.y }, .{ .x = r.x, .y = r.y + r.h } }, .{ .{ .x = r.x + r.w, .y = r.y }, .{ .x = r.x + r.w, .y = r.y + r.h } } };
+        for (e) |pts| dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = ns, .color = line });
     }
 
     // Where the band starts and ends, as the rulers count.
@@ -12795,9 +12767,7 @@ fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: d
             const at = if (horizontal) state.view.toPx(area, .{ .x = mm.x, .y = 0 }).x else state.view.toPx(area, .{ .x = 0, .y = mm.y }).y;
             const along = (at - (if (horizontal) r.x else r.y)) / len;
             if (along < 0 or along > 1) continue;
-            const fade = rulerFade(along);
-            if (fade <= 0.02) continue;
-            const ink: dvui.ColorOrGradient = .{ .color = colors.ruler_ink.opacity(fade) };
+            const ink: dvui.ColorOrGradient = .{ .color = colors.ruler_ink };
             const tl = depth * t.len;
             const pts: [2]dvui.Point.Physical = if (horizontal)
                 .{ .{ .x = at, .y = edge }, .{ .x = at, .y = edge + grow * tl } }
@@ -12813,7 +12783,7 @@ fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: d
             const size = font.textSize(text);
             const tw: f32 = size.w * ns;
             const th: f32 = size.h * ns;
-            const tc = colors.ruler_ink.opacity(fade);
+            const tc = colors.ruler_ink;
             if (horizontal) {
                 // On the band's far side from the pointer, after the tick.
                 const y = if (near_start) r.y + r.h - th - ns else r.y + ns;
