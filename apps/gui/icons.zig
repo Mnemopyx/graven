@@ -74,6 +74,7 @@ pub const GIcon = enum {
     layers,
     zoom_to_context,
     snap_grid,
+    rulers,
     select_boundaries,
     select_area,
     new_sketch,
