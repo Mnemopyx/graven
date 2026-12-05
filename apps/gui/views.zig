@@ -111,6 +111,9 @@ pub const Layout = struct {
     /// is used only if it is.
     pub fn valid(l: *const Layout) bool {
         if (l.root >= max_nodes or !l.nodes[l.root].used) return false;
+        // Every view closed (the owner, 2026-12-05: content does not live
+        // in views): the root an empty leaf.
+        if (l.isEmpty()) return !l.nodes[l.root].split and l.nodes[l.root].tab_count == 0 and l.maximized == none;
         if (l.active >= max_views or !l.open[l.active]) return false;
         if (l.maximized != none and (l.maximized >= max_views or !l.open[l.maximized])) return false;
         var seen: [max_views]u8 = @splat(0);
@@ -134,8 +137,15 @@ pub const Layout = struct {
         return true;
     }
 
-    /// The leaf holding view `v`.
+    /// Whether every view is closed: the region shows none.
+    pub fn isEmpty(l: *const Layout) bool {
+        return std.mem.indexOfScalar(bool, &l.open, true) == null;
+    }
+
+    /// The leaf holding view `v`; with every view closed, the root (the
+    /// empty leaf a new view goes into), whatever `v`.
     pub fn leafOf(l: *const Layout, v: u8) ?u8 {
+        if (l.isEmpty()) return l.root;
         for (&l.nodes, 0..) |*n, i| if (n.used and !n.split and std.mem.indexOfScalar(u8, n.tabList(), v) != null) return @intCast(i);
         return null;
     }
@@ -202,19 +212,21 @@ pub const Layout = struct {
     }
 
     /// Closes view `v`. A leaf left empty goes, its split's other part
-    /// taking the split's place. The last view stays open: false then.
+    /// taking the split's place. The last view may close too: the root is
+    /// left an empty leaf, `active` naming the closed view.
     pub fn close(l: *Layout, v: u8) bool {
-        var count: usize = 0;
-        for (l.open) |o| {
-            if (o) count += 1;
-        }
-        if (count <= 1 or v >= max_views or !l.open[v]) return false;
+        if (v >= max_views or !l.open[v]) return false;
         const leaf = l.leafOf(v) orelse return false;
         const n = &l.nodes[leaf];
         l.takeOut(leaf, v);
         l.open[v] = false;
         if (l.maximized == v) l.maximized = none;
         if (n.tab_count == 0) l.prune(leaf);
+        // The last: `active` keeps naming it (an index still in range).
+        if (l.isEmpty()) {
+            l.active = v;
+            return true;
+        }
         if (l.active == v) {
             // The view now current where it was, or any open one.
             l.active = for (0..max_views) |i| {
@@ -449,9 +461,14 @@ test "one view; split across and down; close collapses the split" {
     try testing.expect(l.valid());
     try testing.expect(l.close(b));
     try testing.expect(l.valid());
-    // Back to one leaf at the root; the last view stays.
+    // Back to one leaf at the root; the last view closes too, the root an
+    // empty leaf a new tab goes into.
     try testing.expect(!l.nodes[l.root].split);
-    try testing.expect(!l.close(0));
+    try testing.expect(l.close(0));
+    try testing.expect(l.isEmpty() and l.valid());
+    try testing.expectEqual(l.root, l.leafOf(0).?);
+    const d = l.addTab(none, .{ .target = 4 }).?;
+    try testing.expect(l.valid() and l.active == d and !l.isEmpty());
 }
 
 test "tabs: added current and active; closing one shows its neighbour" {

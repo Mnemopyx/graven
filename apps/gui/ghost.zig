@@ -83,22 +83,26 @@ pub const Pane = struct {
     /// The mode it had before the active view's kind hid it (a sheet view
     /// wants no tools); given back when a view that wants it is active.
     view_hidden: ?Mode = null,
+    /// Held in, whatever its mode, for as long as the caller says so each
+    /// frame (the Browser while no view is open, the owner 2026-12-05).
+    /// Derived, never kept: when it stops, the pane follows its mode again.
+    held: bool = false,
 
     /// Whether it takes events within its bounds.
     pub fn interactive(p: *const Pane) bool {
-        return p.mode == .auto and p.active;
+        return (p.mode == .auto and p.active) or p.held;
     }
 
     /// Whether it is drawn over the canvas this frame: an auto-hide pane
     /// at all in.
     pub fn drawn(p: *const Pane) bool {
-        return p.mode == .auto and p.reveal > 0;
+        return (p.mode == .auto or p.held) and p.reveal > 0;
     }
 
     /// Whether one of its fields (or any of its widgets) has the keyboard.
     pub fn hasFocus(p: *const Pane) bool {
         const id = p.sub_id orelse return false;
-        return p.mode == .auto and dvui.focusedSubwindowId() == id;
+        return (p.mode == .auto or p.held) and dvui.focusedSubwindowId() == id;
     }
 
     /// The mode to keep in the settings: the user's own.
@@ -109,7 +113,7 @@ pub const Pane = struct {
     /// `r`, where the pane is drawn in place, moved out past its edge by as
     /// much as it is not yet in (an auto-hide pane sliding).
     pub fn slid(p: *const Pane, r: dvui.Rect) dvui.Rect {
-        if (p.mode != .auto) return r;
+        if (p.mode != .auto and !p.held) return r;
         // Eased: quick at first, settling into place.
         const t = 1 - p.reveal;
         const out = t * t * t;
@@ -555,7 +559,7 @@ pub fn hotEdges(panes: []const *Pane, timer_id: dvui.Id) void {
     for (panes) |p| {
         // Auto-hide panes answer the pointer on their tabs; a pinned one
         // stays in.
-        if (p.mode != .auto or p.pinned) {
+        if (p.mode != .auto or p.pinned or p.held) {
             p.hot = .{};
             continue;
         }
@@ -605,12 +609,12 @@ pub fn slide(panes: []const *Pane, timer_id: dvui.Id) void {
     const now = dvui.frameTimeNS();
     var moving = false;
     for (panes) |p| {
-        if (p.mode != .auto) {
+        if (p.mode != .auto and !p.held) {
             p.reveal = 0;
             p.slide_to = 0;
             continue;
         }
-        const target: f32 = if (p.active) 1 else 0;
+        const target: f32 = if (p.active or p.held) 1 else 0;
         if (target != p.slide_to) {
             // A new slide (or a turn back mid-slide): from where it is now.
             p.slide_from = p.reveal;

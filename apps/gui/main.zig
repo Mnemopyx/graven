@@ -4721,6 +4721,9 @@ fn frame() !dvui.App.Result {
     if (quit_now) return .close;
     // Ghosts answer the pointer on their tabs when hot edges are on;
     // auto-hide panes always. Then the slides, and the hot corners.
+    // The Browser held in while no view is open (derived: once a tab opens
+    // it follows its own mode again).
+    tree_pane.held = vl.isEmpty();
     ghost_pane.hotEdges(&all_panes, root.data().id);
     ghost_pane.slide(&all_panes, root.data().id);
     hotCorners(root.data().id);
@@ -7170,7 +7173,7 @@ fn logWidth(w: f32) f32 {
 fn logRect(c: dvui.Rect) dvui.Rect {
     const g: f32 = overlay_gap;
     const right = c.x + c.w - (if (props_pane.pinned and props_pane.drawn()) props_pane.size + g else 0);
-    const left = c.x + (if (tree_pane.pinned and tree_pane.drawn()) tree_pane.size + g else 0);
+    const left = c.x + (if ((tree_pane.pinned or tree_pane.held) and tree_pane.drawn()) tree_pane.size + g else 0);
     const w = @max(120, @min(logWidth(c.w), right - left));
     return .{ .x = right - w, .y = c.y, .w = w, .h = c.h };
 }
@@ -10007,7 +10010,7 @@ fn spaceOfContext(ctx: Context) ?usize {
 fn bringUpContext(ctx: Context) void {
     const leaf = vl.leafOf(vl.active) orelse return;
     // A manufacturing view that shows it stays, and reveals it there.
-    if (planShows(vl.active, ctx)) |b| {
+    if (if (vl.open[vl.active]) planShows(vl.active, ctx) else null) |b| {
         mfg_reveal = .{ .view = vl.active, .box = b };
         dvui.refresh(null, @src(), null);
         return;
@@ -10023,7 +10026,8 @@ fn bringUpContext(ctx: Context) void {
     };
     if (want) |w| {
         const cur = vl.views[vl.active];
-        const here = cur.kind == w.view.kind and (if (w.view.kind == .canvas) viewSpace(vl.active) == w.space else cur.target == w.view.target);
+        // With every view closed, nothing is here: a new tab opens.
+        const here = vl.open[vl.active] and cur.kind == w.view.kind and (if (w.view.kind == .canvas) viewSpace(vl.active) == w.space else cur.target == w.view.target);
         if (!here) {
             _ = openInWindow(leaf, w.view, w.space, true);
             // A new tab opens framed (its content, or a sheet or galley
@@ -10062,7 +10066,7 @@ fn bringUpUse(leaf: u8, ctx: Context) bool {
             return true;
         }
     }.f;
-    if (flat(vl.active)) if (useIn(uses, viewSpace(vl.active))) |u| return show(u.box);
+    if (vl.open[vl.active] and flat(vl.active)) if (useIn(uses, viewSpace(vl.active))) |u| return show(u.box);
     for (vl.nodes[leaf].tabList()) |t| {
         if (!partView(t) or !flat(t)) continue;
         const u = useIn(uses, viewSpace(t)) orelse continue;
@@ -10696,6 +10700,7 @@ fn viewArea() void {
     }
     tab_hit_n = 0;
     leaf_drawn = @splat(false);
+    if (vl.isEmpty()) return emptyViews();
     if (vl.maximized != docviews.none) {
         if (vl.leafOf(vl.maximized)) |leaf| viewLeaf(leaf, vl.maximized);
     } else viewNode(vl.root);
@@ -10710,6 +10715,18 @@ fn viewArea() void {
         view_to_activate = null;
         if (v < docviews.max_views and vl.open[v]) activateView(v);
     }
+}
+
+/// The central region with every view closed (the owner, 2026-12-05:
+/// content lives in the document, not in views): a quiet note pointing to
+/// the Browser, held in beside it, centred in the room it leaves.
+fn emptyViews() void {
+    var room = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.titlebar }, .margin = .{ .x = if (tree_pane.drawn()) tree_pane.size + overlay_gap else 0 } });
+    defer room.deinit();
+    var note = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .gravity_y = 0.45 });
+    defer note.deinit();
+    dvui.labelNoFmt(@src(), "Nothing open", .{}, .{ .font = dvui.Font.theme(.heading).larger(2), .color_text = .{ .color = colors.chrome_ink }, .gravity_x = 0.5, .margin = .{ .h = 6 } });
+    dvui.labelNoFmt(@src(), "Content stays in the document. Choose something in the Browser to show it here.", .{}, .{ .color_text = .{ .color = colors.chrome_muted }, .gravity_x = 0.5 });
 }
 
 /// A tab as drawn this frame: its view, its window (a leaf), where.
@@ -11064,14 +11081,6 @@ fn viewLeaf(leaf: u8, shown: u8) void {
         defer strip.deinit();
         const n = vl.nodes[leaf];
         leaf_strip[leaf] = strip.data().borderRectScale().r;
-        // ×: only while another view stays open (the last never closes).
-        const many = blk: {
-            var c: usize = 0;
-            for (vl.open) |o| {
-                if (o) c += 1;
-            }
-            break :blk c > 1;
-        };
         leaf_drawn[leaf] = true;
         const at_left = strip.data().rect.x <= 0.5 and @abs(strip.data().borderRectScale().r.x / dvui.windowNaturalScale() - region_rect.x) < 1;
         const tab_font = dvui.Font.theme(.body).larger(-1);
@@ -11091,7 +11100,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
             tabHit(shown, leaf, tab.data().borderRectScale().r);
             // × at the left, small, balancing the ▾ at the right (the
             // owner, 2026-12-05).
-            if (vl.open[shown]) tabClose(shown, leaf, false, !many);
+            if (vl.open[shown]) tabClose(shown, leaf, false);
             var lb: [96]u8 = undefined;
             const label = if (vl.open[shown]) viewLabel(&lb, shown) else "";
             const shown_font = tab_font.withWeight(.bold);
@@ -11119,7 +11128,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
             var other = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = k, .gravity_y = 0.5, .margin = .{ .x = 2 }, .padding = .{ .x = 4, .w = 8 } });
             defer other.deinit();
             tabHit(v, leaf, other.data().borderRectScale().r);
-            tabClose(v, leaf, true, false);
+            tabClose(v, leaf, true);
             if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{ .font = f, .id_extra = k, .gravity_y = 0.5, .margin = .all(0), .padding = .{ .x = 2, .w = 2, .y = 1, .h = 3 }, .color_text = .{ .color = colors.chrome_muted } })) {
                 if (v != vl.active) view_to_activate = v else vl.select(v);
             }
@@ -11188,24 +11197,24 @@ fn stripIcon(src: std.builtin.SourceLocation, comptime i: icons.Icon, comptime i
 /// A tab's ×: closes view `v` through the registered `views.close` action
 /// (its argument the view, plus one). Faint on a faint tab, full under the
 /// pointer; drawn beside the label, outside the tab's drag area.
-fn tabClose(v: u8, leaf: u8, faint: bool, last: bool) void {
+fn tabClose(v: u8, leaf: u8, faint: bool) void {
     const id = "views.close";
     const tag = uniqueTag(id);
     const arg = @as(i32, v) + 1;
     recordDrawn(tag, arg);
     var tb: [96]u8 = undefined;
     var kb: [48]u8 = undefined;
-    const tip = if (last) "The last viewport stays open" else ui_labels.get(id);
-    const full = if (last) tip else if (badgeText(&kb, id, 0)) |sc| std.fmt.bufPrint(&tb, "{s} ({s})", .{ tip, sc }) catch tip else tip;
+    const tip = ui_labels.get(id);
+    const full = if (badgeText(&kb, id, 0)) |sc| std.fmt.bufPrint(&tb, "{s} ({s})", .{ tip, sc }) catch tip else tip;
     const text = colors.chrome_ink;
     if (icons.button(@src(), .x, full, .{
         .size = 11,
         .id_extra = @as(usize, leaf) * 64 + v,
-        .line = if (last) text.opacity(0.25) else if (faint) text.opacity(0.45) else text.opacity(0.75),
+        .line = if (faint) text.opacity(0.45) else text.opacity(0.75),
         // No tone at this size: the line alone reads as a ×, not a box.
         .tone = text.opacity(0),
         .opts = .{ .gravity_y = 0.5, .padding = .all(2), .margin = .{ .x = 0, .w = 2 }, .color_fill = .{ .color = text.opacity(0) }, .color_fill_hover = .{ .color = text.opacity(0.12) }, .color_fill_press = .{ .color = text.opacity(0.22) }, .border = .all(0), .tag = tag },
-    })) if (!last) pushButtonEvent(tag, arg);
+    })) pushButtonEvent(tag, arg);
 }
 
 /// How many pages view `v`'s context has: 0 or 1 for one without pages
@@ -11480,11 +11489,8 @@ fn openBeside(view: docviews.View) void {
 fn closeView(v: u8) void {
     // In its part's terms: the canvas's state its part's.
     _ = enterViewPart(v);
-    var open_n: usize = 0;
-    for (vl.open) |o| {
-        if (o) open_n += 1;
-    }
-    if (open_n <= 1) return;
+    // The last may close too (the owner, 2026-12-05: content does not live
+    // in views); the region then shows the empty state, the Browser held in.
     // The view taking its place where it was, else any other.
     var next: ?u8 = null;
     if (vl.leafOf(v)) |leaf| {
@@ -11500,12 +11506,11 @@ fn closeView(v: u8) void {
             break;
         }
     };
-    const to = next orelse return;
     if (v == canvas_owner) {
         // Its state goes to another canvas view, if there is one.
         var heir: u8 = docviews.none;
-        if (vl.views[to].kind == .canvas and partView(to)) {
-            heir = to;
+        if (next != null and vl.views[next.?].kind == .canvas and partView(next.?)) {
+            heir = next.?;
         } else for (0..docviews.max_views) |k| {
             const j: u8 = @intCast(k);
             if (partView(j) and j != v and vl.views[j].kind == .canvas) {
@@ -11520,7 +11525,7 @@ fn closeView(v: u8) void {
     view_preview[v] = false;
     const was_active = v == vl.active;
     _ = vl.close(v);
-    if (was_active) activateView(to);
+    if (was_active) if (next) |to| activateView(to);
 }
 
 /// Shows space `space` in a view filling the region: one already showing
