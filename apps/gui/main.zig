@@ -20307,6 +20307,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 }
             },
             .press => if ((me.button.pointer() or me.button == .middle) and area.contains(me.p)) {
+                press_px = me.p;
                 e.handle(@src(), box.data());
                 dvui.captureMouse(box.data(), e.num);
                 // A plain press lets go of the segment picks.
@@ -20424,6 +20425,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 }
             },
             .motion => if (dvui.captured(box.data().id)) {
+                noteDrag(me.p);
                 if (text_drag) {
                     e.handle(@src(), box.data());
                     textDragTo(state.view.toMm(area, me.p));
@@ -20499,6 +20501,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 }
             },
             .release => if (dvui.captured(box.data().id)) {
+                pointer_dragged = false;
                 e.handle(@src(), box.data());
                 if (state.tool == .construction and guide_start != null and !guide_pending) {
                     // Released where pressed (a few pixels allowed): the
@@ -34436,11 +34439,27 @@ fn haloBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color) void {
 /// The hover target as last found (for drawing), and what was found for.
 var hover_target: ?HoverTarget = null;
 
+/// A pointer action is running: a drag on the canvas or in a sketch has
+/// gone past a few pixels and is not yet let go (a pan, a move, a box), or
+/// a quick zoom is held. Nothing the pointer passes over is highlighted
+/// meanwhile (the owner, 2026-12-05); when it ends, the hover is found
+/// again where the pointer is.
+var pointer_dragged = false;
+var press_px: dvui.Point.Physical = .{};
+
+fn noteDrag(p: dvui.Point.Physical) void {
+    if (@abs(p.x - press_px.x) + @abs(p.y - press_px.y) > 3 * dvui.windowNaturalScale()) pointer_dragged = true;
+}
+
+fn actionRunning() bool {
+    return pointer_dragged or zoom_hold != null;
+}
+
 /// Draws what the pointer is over: a container's outline, a slot's text,
 /// an object's box; and sets the pointer's shape.
 fn drawHover(area: dvui.Rect.Physical) void {
     hover_target = null;
-    if (state.tool != .select) return;
+    if (state.tool != .select or actionRunning()) return;
     if (state.drag != null or panel_edit != null or sketch_edit != null or canvas_prompt or engagingPoint()) return;
     const m = state.mouse orelse return;
     const hit: ?BoundaryHit = if (boundary_mode) nearestBoundary(m) else null;
@@ -43449,6 +43468,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             if (moved) dvui.refresh(null, @src(), box.data().id);
         },
         .press => if (area.contains(me.p)) {
+            press_px = me.p;
             e.handle(@src(), box.data());
             dvui.captureMouse(box.data(), e.num);
             if (me.button == .middle) {
@@ -43503,6 +43523,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             }
         },
         .motion => if (dvui.captured(box.data().id)) {
+            noteDrag(me.p);
             e.handle(@src(), box.data());
             if (xf_drag != null) {
                 xfDragTo(at_space, me.mod.shift(), me.p);
@@ -43545,6 +43566,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             dvui.refresh(null, @src(), box.data().id);
         },
         .release => if (dvui.captured(box.data().id)) {
+            pointer_dragged = false;
             e.handle(@src(), box.data());
             if (xf_drag != null) {
                 const clicked = !xf_drag.?.moved;
@@ -44609,7 +44631,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         if (!c.driving and !c.isDimension()) colour = colour.opacity(0.55);
         // Under the pointer (what a click picks): lit; chosen: the
         // selection's colour.
-        const hover = if (sk_lock == null) if (skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
+        const hover = if (sk_lock == null and !actionRunning()) if (skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
         if (hover) colour = colors.select.opacity(0.7);
         if (skSelected(.{ .constraint = @intCast(ci) })) colour = colors.select;
         var tb: [64]u8 = undefined;
@@ -44650,7 +44672,8 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         strokeText(text, .{ .at = .{ .x = q.x + 6 * px, .y = q.y }, .size = dim_cap * px, .y_down = true, .align_y = 1 }, colour);
     }
     // The pointer's point of interest: a ring; locked, a ring and a cross.
-    if (skTarget()) |t| {
+    // None while an action runs (a drag, a pan, a box).
+    if (if (actionRunning()) null else skTarget()) |t| {
         const q = skPx(area, it, t.at);
         const locked = sk_lock != null;
         // Locked, it stands in for the pointer: it scintillates (drawn
