@@ -4578,6 +4578,8 @@ fn frame() !dvui.App.Result {
                 loadGridFillSample();
             } else if (std.mem.eql(u8, which, "hex-tiles")) {
                 loadHexTilesSample();
+            } else if (std.mem.eql(u8, which, "deck")) {
+                loadDeckSample();
             } else if (std.mem.eql(u8, which, "dial")) {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
@@ -8644,7 +8646,7 @@ fn addBuiltinSheet(builtin_id: []const u8) void {
 fn sheetKindName(id: layout.model.ObjectId) []const u8 {
     const si = state.model.sheetIndex(id) orelse return "Sheet";
     const sh = state.model.sheets.items[si];
-    return if (sh.data) "Data sheet" else if (sh.texts) "Text sheet" else "Legend sheet";
+    return if (sh.data) "Data sheet" else if (sh.texts) "Text sheet" else if (sh.build != null) "Build sheet" else "Legend sheet";
 }
 
 /// The sheets, in the Browser: always there, for the built-ins (on its
@@ -8658,6 +8660,10 @@ fn sheetsTree() void {
 fn sheetCovers(id: layout.model.ObjectId, t: layout.model.TileId) bool {
     const m = &state.model;
     const si = m.sheetIndex(id) orelse return false;
+    if (m.sheets.items[si].build != null) {
+        const made = m.tileConst(t).made orelse return false;
+        return made.sheet == id;
+    }
     const a = dvui.currentWindow().arena();
     for (0..m.sheets.items[si].rows.items.len) |r| {
         const key = sheetRowKey(si, r) orelse continue;
@@ -8717,6 +8723,10 @@ fn sheetProperties(id: layout.model.ObjectId) void {
         keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         return;
     }
+    if (sh.build) |b| {
+        buildSheetProperties(id, sh, b);
+        return;
+    }
     const a = dvui.currentWindow().arena();
     var rows: std.ArrayList(usize) = .empty;
     var cols: std.ArrayList(usize) = .empty;
@@ -8725,6 +8735,72 @@ fn sheetProperties(id: layout.model.ObjectId) void {
     if (cols.items.len > 0) propText("Unused", "{d} column{s} match no slot", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
     propText("", "Its keys' legends come from it; editing one on its key edits its cell.", .{}, 6);
     keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+}
+
+/// A build sheet's properties: what it makes and where, the column its
+/// quantities come from, and how many pieces it has made.
+fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet, b: layout.model.SheetBuild) void {
+    const m = &state.model;
+    const a = dvui.currentWindow().arena();
+    var made: usize = 0;
+    for (m.tiles.items) |t| if (!t.removed) if (t.made) |md| if (md.sheet == id) {
+        made += 1;
+    };
+    propText("Pieces", "{d} made from {d} row{s}", .{ made, sh.rows.items.len, if (sh.rows.items.len == 1) "" else "s" }, 3);
+    // What it makes: a prototype (spacers left out).
+    {
+        var protos: std.ArrayList([]const u8) = .empty;
+        var ids: std.ArrayList(layout.model.PrototypeId) = .empty;
+        var choice: usize = 0;
+        for (m.prototypes.items) |p| {
+            if (p.spacer) continue;
+            if (p.id == b.prototype) choice = protos.items.len;
+            protos.append(a, p.name) catch return;
+            ids.append(a, p.id) catch return;
+        }
+        const was = choice;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 10 });
+        defer row.deinit();
+        propName("Prototype");
+        if (tdropdown(@src(), protos.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 10 })) if (choice != was) actV(.setSheetBuild, .{ id, ids.items[choice], b.flow });
+    }
+    // Where its pieces go: a flow.
+    {
+        const names = a.alloc([]const u8, m.flows.items.len) catch return;
+        var choice: usize = 0;
+        for (m.flows.items, names, 0..) |f, *n, k| {
+            n.* = if (f.tracks.items.len == 0) (std.fmt.allocPrint(a, "{s} · unplaced", .{f.name}) catch f.name) else f.name;
+            if (f.id == b.flow) choice = k;
+        }
+        const was = choice;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 11 });
+        defer row.deinit();
+        propName("Into");
+        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 11 })) if (choice != was) actV(.setSheetBuild, .{ id, b.prototype, m.flows.items[choice].id });
+    }
+    // How many of each: a column, or one each.
+    {
+        const names = a.alloc([]const u8, sh.columns.items.len + 1) catch return;
+        names[0] = "one each";
+        var choice: usize = 0;
+        for (sh.columns.items, 0..) |c, k| {
+            names[k + 1] = c;
+            if (b.quantity.len > 0 and std.mem.eql(u8, c, b.quantity)) choice = k + 1;
+        }
+        const was = choice;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 12 });
+        defer row.deinit();
+        propName("Quantity from");
+        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 12 })) if (choice != was) actV(.setSheetQuantity, .{ id, if (choice == 0) "" else sh.columns.items[choice - 1] });
+    }
+    var rows: std.ArrayList(usize) = .empty;
+    var cols: std.ArrayList(usize) = .empty;
+    m.sheetProblems(a, id, &rows, &cols) catch {};
+    if (cols.items.len > 0) propText("Unused", "{d} column{s} match no slot", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
+    propText("", "Each row makes a piece of the prototype, as many as its quantity, in the flow chosen, in the sheet's order; its cells fill the pieces' slots, and typing on a piece edits its cell. Deleting a piece lowers its row's quantity.", .{}, 6);
+    keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    keyButton(@src(), "stop-making-pieces", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -24585,6 +24661,15 @@ const button_handlers = [_]ButtonHandler{
             act(.removePrototypeTrack, .{ id, tracks[k].id }) catch {};
         }
     }.f),
+    handler("prototype.make-pieces-from-a-sheet", struct {
+        fn f(_: i32) void {
+            const id = switch (state.context) {
+                .prototype => |id| id,
+                else => return,
+            };
+            if (startBuildSheet(id, 3) != null) tell("A build sheet: each row makes a piece in the new region; its cells fill their slots. ");
+        }
+    }.f),
     handler("prototype.add-track", struct {
         fn f(_: i32) void {
             const id = switch (state.context) {
@@ -24717,6 +24802,33 @@ const button_handlers = [_]ButtonHandler{
     handler("sheets.add-css-colours", struct {
         fn f(_: i32) void {
             addBuiltinSheet("css-named-colours");
+        }
+    }.f),
+    handler("sheet.stop-making-pieces", struct {
+        fn f(_: i32) void {
+            const id = switch (state.context) {
+                .sheet => |id| id,
+                else => return,
+            };
+            if (act(.stopBuildSheet, .{id})) {
+                tell("The sheet no longer makes pieces: those it made stay, holding what they show. ");
+            } else |_| {}
+        }
+    }.f),
+    handler("tile.show-the-row", struct {
+        fn f(_: i32) void {
+            const t = switch (state.context) {
+                .tile => |t| t,
+                else => return,
+            };
+            const md = state.model.tileConst(t).made orelse return;
+            const si = state.model.sheetIndex(md.sheet) orelse return;
+            const row = for (state.model.sheets.items[si].rows.items, 0..) |r, k| {
+                if (r.id == md.row) break k;
+            } else return;
+            state.context = .{ .sheet = md.sheet };
+            openBeside(.{ .kind = .sheet, .target = @backingInt(md.sheet) });
+            sheet_sel = .{ .sheet = md.sheet, .row = row, .col = 1 };
         }
     }.f),
     handler("sheet.remove-sheet", struct {
@@ -26890,6 +27002,16 @@ fn tileProperties(id: TileId) !void {
     defer popGroup(saved_group);
     const t = state.model.tileConst(id);
     propText("Designator", "{s}", .{t.designator}, 1);
+    if (t.made) |md| if (state.model.sheetIndex(md.sheet)) |si| {
+        // A build sheet's piece: its sheet, row and copy.
+        const sh = state.model.sheets.items[si];
+        for (sh.rows.items, 0..) |r, ri| if (r.id == md.row) {
+            const n = layout.Model.buildQuantity(&sh, &sh.rows.items[ri]);
+            propText("Made from", "{s}, row {s} (copy {d} of {d})", .{ sh.name, r.key, md.copy + 1, n }, 2);
+            keyButton(@src(), "show-the-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+            break;
+        };
+    };
     // Its u, for its measurements in u: its prototype's, in its track.
     accepted.u_mm = blk: {
         const pidx = state.model.protoIndex(t.prototype) orelse break :blk null;
@@ -27111,6 +27233,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     }
     endSection();
     keyButton(@src(), "add-track", 0, .{ .id_extra = 799, .gravity_x = 1, .margin = .{ .y = 8 } });
+    keyButton(@src(), "make-pieces-from-a-sheet", 0, .{ .id_extra = 798, .expand = .horizontal, .margin = .{ .y = 8 } });
 
     prototypeSolids(id, p);
 
@@ -27514,6 +27637,79 @@ var sk_floor_told: ?[2]f64 = null;
 /// (270° clockwise from bottom left, 10 intervals, 1 small tick between,
 /// labels 0 … 100 along its tangent). The gauge is chosen, so Properties
 /// shows it.
+/// A build sheet making pieces of prototype `proto` (Make pieces from a
+/// sheet…, and the deck sample): a region of rows on the shown canvas,
+/// right of what it holds, three pieces across and `rows` deep, its flow
+/// the sheet's; the sheet chosen and opened beside. Returns its ID.
+fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.model.ObjectId {
+    const m = &state.model;
+    const pi = shownParent() orelse {
+        tell("Pieces go on a canvas: open one first. ");
+        return null;
+    };
+    const p = m.proto(proto).*;
+    // Its rows one piece deep: a piece fills a segment, so the next row
+    // starts below it.
+    const unit = p.unit orelse 19.05;
+    const pitch = unit * p.smallest(.row, .across);
+    const w = p.smallest(.row, .along) * unit / pitch;
+    const held = spaceExtents();
+    const at: geom.Point = if (held.isEmpty()) .{ .x = 0, .y = 0 } else .{ .x = held.x1 + 20, .y = held.y1 };
+    var nb: [64]u8 = undefined;
+    var ib: [64]u8 = undefined;
+    var pb: [72]u8 = undefined;
+    const base = layout.names.identifier(&ib, p.name, "Piece");
+    const rname = m.freshName(&nb, m.containerOf(pi), std.fmt.bufPrint(&pb, "{s}s", .{base}) catch "Pieces");
+    const ri = act(.addTracks, .{ pi, layout.Model.Tracks{ .name = rname, .origin = at, .prototype = proto, .count = rows, .length = 3 * w, .pitch = pitch } }) catch return null;
+    const flow = m.trackFlow(pi, ri) orelse return null;
+    var sb: [96]u8 = undefined;
+    const id = act(.addBuildSheet, .{ std.fmt.bufPrint(&sb, "{s} sheet", .{p.name}) catch "Build sheet", proto, flow.id }) catch return null;
+    state.context = .{ .sheet = id };
+    openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+    return id;
+}
+
+/// GRAVEN_SAMPLE=deck: a deck of cards from a build sheet. A 63 × 88 mm
+/// card prototype with a title and a value, a sheet of seven rows with
+/// their quantities (ten cards), the cards in a region on the canvas and
+/// the sheet open beside.
+fn loadDeckSample() void {
+    const style = labelStyle() catch return;
+    const card = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Card",
+        .unit = 63,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{1},
+        .heights = &.{88.0 / 63.0},
+        .body_inset = .all(1.5),
+        .face_inset = .all(4),
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } } },
+            .{ .name = "value", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } } },
+        },
+    }}) catch return;
+    const id = startBuildSheet(card, 4) orelse return;
+    const deck = [_][3][]const u8{
+        .{ "Solar flare", "Pay 50", "2" },
+        .{ "Meteor shower", "Pay 100", "1" },
+        .{ "Supply drop", "Collect 150", "2" },
+        .{ "Clear skies", "Go to Launch Pad", "1" },
+        .{ "Signal lost", "Miss a turn", "2" },
+        .{ "Gravity assist", "Move ahead 3", "1" },
+        .{ "Asteroid claim", "Collect 200", "1" },
+    };
+    for (deck, 0..) |row, k| {
+        if (k > 0) _ = act(.addSheetRow, .{ id, null, row[0] }) catch return;
+        _ = act(.setSheetCell, .{ id, k, 0, row[0] }) catch {};
+        _ = act(.setSheetCell, .{ id, k, 1, row[0] }) catch {};
+        _ = act(.setSheetCell, .{ id, k, 2, row[1] }) catch {};
+        _ = act(.setSheetCell, .{ id, k, 3, row[2] }) catch {};
+    }
+    state.context = .{ .sheet = id };
+    // The cards in view: four rows of three below the region's top left.
+    state.view.fit = .{ .x0 = -10, .y0 = -4 * 88 - 10, .x1 = 3 * 63 + 10, .y1 = 10 };
+}
+
 fn loadDialSample() void {
     newSketchInOwnSpace();
     followHome();
