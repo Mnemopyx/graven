@@ -23,6 +23,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const icons = @import("icons.zig");
 const labels = @import("labels.zig");
+const treerow = @import("treerow.zig");
 
 const model = layout.model;
 const Model = layout.Model;
@@ -39,8 +40,9 @@ pub const Host = struct {
     model: *const Model,
     /// The editor's context as a path in the model, when it is one object.
     context: ?[]const u8,
-    /// The accent, for the chosen row.
+    /// The accent and its tint, for the chosen row.
     accent: dvui.Color,
+    accent_tint: dvui.Color,
 };
 
 // State -----------------------------------------------------------------------
@@ -510,38 +512,26 @@ fn bare(path: []const u8) []const u8 {
 fn row(host: Host, text: []const u8, type_name: []const u8, bytes: usize, has_children: bool, key: u64, depth: usize, path: []const u8) bool {
     const is_open = has_children and opened.contains(key);
     const selected = std.mem.eql(u8, bare(path), chosen());
-    var r = dvui.box(@src(), .{ .dir = .horizontal }, .{
-        .expand = .horizontal,
-        .id_extra = @truncate(key),
-        .margin = .{ .x = @floatFromInt(depth * 14) },
-        .background = selected,
-        .color_fill = if (selected) .{ .color = host.accent.opacity(0.18) } else null,
-    });
+    var r = dvui.box(@src(), .{ .dir = .horizontal }, treerow.rowOptions(depth, @truncate(key), if (selected) host.accent_tint else null));
     defer r.deinit();
     if (selected and scroll_due) {
         scroll_due = false;
         dvui.scrollTo(.{ .screen_rect = r.data().borderRectScale().r });
     }
     if (has_children) {
-        if (dvui.buttonIcon(@src(), if (is_open) "close" else "open", if (is_open) dvui.entypo.chevron_small_down else dvui.entypo.chevron_small_right, .{}, .{}, .{
-            .min_size_content = .{ .w = 12, .h = 12 },
-            .padding = .all(1),
-            .margin = .all(1),
-            .gravity_y = 0.5,
-            .background = false,
-            .border = .all(0),
-        })) {
+        if (dvui.buttonIcon(@src(), if (is_open) "close" else "open", if (is_open) dvui.entypo.chevron_small_down else dvui.entypo.chevron_small_right, .{}, .{}, treerow.chevron)) {
             if (is_open) _ = opened.remove(key) else opened.put(gpa, key, {}) catch {};
         }
-    } else _ = dvui.spacer(@src(), .{ .min_size_content = .{ .w = 16 } });
-    const ink = dvui.themeGet().color(.control, .text);
-    if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{ .padding = .{ .x = 4, .w = 6, .y = 1, .h = 1 }, .gravity_y = 0.5 })) {
+    } else treerow.noChevron();
+    var name_wd: dvui.WidgetData = undefined;
+    if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{ .data_out = &name_wd, .padding = treerow.name_padding, .gravity_y = 0.5 })) {
         choose(bare(path));
         if (has_children and !is_open) opened.put(gpa, key, {}) catch {};
     }
-    dvui.labelNoFmt(@src(), type_name, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.5) } });
+    if (selected) treerow.chosenBar(&name_wd, host.accent);
+    treerow.kind(type_name);
     var buf: [32]u8 = undefined;
-    dvui.labelNoFmt(@src(), fmtBytes(&buf, bytes), .{}, .{ .gravity_x = 1, .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.45) } });
+    treerow.figure(fmtBytes(&buf, bytes));
     return is_open;
 }
 

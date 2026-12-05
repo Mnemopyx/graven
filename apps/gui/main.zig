@@ -24,6 +24,7 @@ const history = layout.history;
 const locale = @import("locale.zig");
 const fontwin = @import("fontwin.zig");
 const inspector = @import("inspector.zig");
+const treerow = @import("treerow.zig");
 const folders = @import("graven_fonts_folders");
 const editor_fonts = @import("graven_editor_fonts");
 const richtext = @import("graven_richtext");
@@ -7845,7 +7846,7 @@ fn menu() ?dvui.App.Result {
 
 /// What the inspector reads: the document, the context as a path in it.
 fn inspectorHost() inspector.Host {
-    return .{ .model = &state.model, .context = contextPath(state.context), .accent = colors.accent };
+    return .{ .model = &state.model, .context = contextPath(state.context), .accent = colors.accent, .accent_tint = colors.accent_tint };
 }
 
 /// The Browser's modes, atop it in developer mode: the document's tree, or
@@ -8409,56 +8410,43 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
     const holds = has_children and !open and tree_part_current and selPathHas(fkey);
     const selected = state.context.eql(ctx);
     if (tree_part_current) tree_rows.append(state.gpa, .{ .ctx = ctx, .fkey = fkey, .depth = depth, .has_children = has_children, .open = open, .match = matches }) catch {};
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{
-        .expand = .horizontal,
-        .id_extra = id,
-        .margin = .{ .x = @floatFromInt(depth * 14) },
-        .background = holds,
-        .color_fill = if (holds) .{ .color = dvui.themeGet().focus.opacity(0.16) } else null,
-    });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, treerow.rowOptions(depth, id, if (selected) colors.accent_tint else if (holds) dvui.themeGet().focus.opacity(0.16) else null));
     defer row.deinit();
     if ((selected or holds) and tree_scroll_due) {
         tree_scroll_due = false;
         dvui.scrollTo(.{ .screen_rect = row.data().borderRectScale().r });
     }
     if (has_children) {
-        if (tbuttonIcon(@src(), if (open) ui_labels.get("tree.close") else ui_labels.get("tree.open"), if (open) dvui.entypo.chevron_small_down else dvui.entypo.chevron_small_right, .{}, if (holds) .{ .fill_color = .{ .color = dvui.themeGet().focus } } else .{}, .{
-            .min_size_content = .{ .w = 12, .h = 12 },
-            .padding = .all(1),
-            .margin = .all(1),
-            .gravity_y = 0.5,
-            .background = false,
-            .border = .all(0),
-            .tag = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}#open", .{node_tag}) catch null,
-        })) {
+        var chev = treerow.chevron;
+        chev.tag = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}#open", .{node_tag}) catch null;
+        if (tbuttonIcon(@src(), if (open) ui_labels.get("tree.close") else ui_labels.get("tree.open"), if (open) dvui.entypo.chevron_small_down else dvui.entypo.chevron_small_right, .{}, if (holds) .{ .fill_color = .{ .color = dvui.themeGet().focus } } else .{}, chev)) {
             // Alt+click: the whole branch, as in most design apps.
             setFold(fkey, !open, dvui.currentWindow().modifiers.alt());
             focusBrowser();
         }
-    } else {
-        _ = dvui.spacer(@src(), .{ .min_size_content = .{ .w = 16 } });
-    }
+    } else treerow.noChevron();
     const flagged = switch (ctx) {
         .panel => |pi| panelIssue(pi) != null,
         .constraint => |cid| if (constraintById(cid)) |c| constrain.abandoned(&state.model, c) or constraintIssue(cid) != null else false,
         else => false,
     };
     var label_wd: dvui.WidgetData = undefined;
-    defer if (selected) {
-        // The chosen row: the accent's tint, a bar of it at its left.
-        const lr = label_wd.borderRectScale().r;
-        const sc = dvui.windowNaturalScale();
-        (dvui.Rect.Physical{ .x = lr.x, .y = lr.y, .w = 3 * sc, .h = lr.h }).fill(.{}, .{ .color = .{ .color = colors.accent } });
-    };
+    defer if (selected) treerow.chosenBar(&label_wd, colors.accent);
+    // The row's kind and what it holds, after its name (drawn when the
+    // name is, below).
+    defer {
+        const k = rowKind(ctx);
+        treerow.kind(if (std.mem.eql(u8, k, text)) "" else k);
+        var cb: [24]u8 = undefined;
+        treerow.figure(if (insideCount(ctx)) |n| (std.fmt.bufPrint(&cb, "{d}", .{n}) catch "") else "");
+    }
     if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{
         .data_out = &label_wd,
         .tag = node_tag,
         // While filtering, the rows shown only for what is inside them dimmed.
         .color_text = if (flagged) .{ .color = colors.overflow } else if (filtering and !matches) .{ .color = dvui.themeGet().color(.control, .text).opacity(0.55) } else null,
-        .expand = .horizontal,
-        .background = selected,
-        .color_fill = if (selected) .{ .color = colors.accent_tint } else null,
-        .padding = .{ .x = 6, .w = 4, .y = 2, .h = 2 },
+        .padding = treerow.name_padding,
+        .gravity_y = 0.5,
         .font = styled(if (depth == 0) .theme(.heading) else .theme(.body), default),
     })) {
         // Twice on a canvas or a frame: its view fills the window (or the
@@ -8490,6 +8478,54 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
         chooseInBrowser(ctx);
     }
     return open;
+}
+
+/// What a Browser row is, for its kind column: an object's kind; nothing
+/// for a list of them (its name says it).
+fn rowKind(ctx: Context) []const u8 {
+    return switch (ctx) {
+        .sketches, .figures, .image_files, .references3d, .prototypes, .flows, .sheets, .styles, .templates, .processes, .plans, .materials, .constraints, .file => "",
+        else => ctx.kindName(),
+    };
+}
+
+/// How many objects a Browser row holds, where it is a list or a
+/// container; null where that says nothing (a style, a tile).
+fn insideCount(ctx: Context) ?usize {
+    const m = &state.model;
+    return switch (ctx) {
+        .sketches => m.sketches.items.len,
+        .figures => m.figures.items.len,
+        .image_files => m.image_files.items.len,
+        .prototypes => m.prototypes.items.len,
+        .flows => m.flows.items.len,
+        .sheets => m.sheets.items.len,
+        .styles => m.styles.items.len,
+        .templates => m.templates.items.len,
+        .processes => m.processes.items.len,
+        .plans => m.plans.items.len,
+        .materials => m.materials.items.len,
+        .constraints => m.constraints.items.len,
+        .space => |si| blk: {
+            if (si >= m.spaces.items.len) break :blk null;
+            const sp = &m.spaces.items[si];
+            var n: usize = sp.regions.items.len + sp.grids.items.len + sp.images.items.len + sp.figure_places.items.len + sp.sketch_views.items.len + sp.views.items.len;
+            for (m.panels.items) |p| {
+                if (p.space == sp.id) n += 1;
+            }
+            break :blk n;
+        },
+        .panel => |pi| if (pi < m.panels.items.len) m.panels.items[pi].regions.items.len + m.panels.items[pi].grids.items.len + m.panels.items[pi].art.items.len else null,
+        .sketch_def => |i| blk: {
+            if (i >= m.sketches.items.len) break :blk null;
+            var n: usize = 0;
+            for (m.figures.items) |f| {
+                if (f.sketch == m.sketches.items[i].id) n += 1;
+            }
+            break :blk if (n > 0) n else null;
+        },
+        else => null,
+    };
 }
 
 /// When and which Browser row was last clicked, for double-clicks.
