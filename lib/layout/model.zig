@@ -8955,6 +8955,14 @@ pub const Model = struct {
         const f = m.flows.items[fi];
         const sid = m.spaces.items.len;
         try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, f.name), .galley = id });
+        // Content alone (the owner, 2026-12-05): none of the editor's
+        // layers (grid, axes, checks, construction, flow marks).
+        for (std.enums.values(Overlay)) |w| {
+            const o = &m.spaces.items[sid].overlays;
+            var st = o.get(w);
+            st.shown = false;
+            o.set(w, st);
+        }
         try m.addBaseLayer(sid);
         const ri = try m.addTracks(.{ .space = sid }, .{ .name = "Galley", .origin = .{ .x = 0, .y = 0 }, .kind = .region, .style = style, .count = 400, .length = galley_width / pitch, .pitch = pitch });
         // Not a flow of its own: a reading of this one.

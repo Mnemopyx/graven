@@ -99,6 +99,7 @@ pub const groups = [_]Group{
     .{ .id = "track.flow", .label = "The flow it holds or continues" },
     .{ .id = "flows", .label = "The document's flows" },
     .{ .id = "flow", .label = "A flow" },
+    .{ .id = "flow-editor", .label = "The flow editor" },
     .{ .id = "panel", .label = "A panel" },
     // Generated from the properties' code (2026-11-20); each group's label
     // is its id until it is written.
@@ -456,6 +457,7 @@ pub const all = [_]Element{
     .{ .id = "flows.new", .kind = .button, .label = "New flow" },
     .{ .id = "flow.remove", .kind = .button, .label = "Remove flow" },
     .{ .id = "flow.open", .kind = .button, .label = "Open flow workspace" },
+    .{ .id = "flow-editor.text-size", .kind = .field, .label = "Editor text size (pt)" },
     .{ .id = "flow.make-independent", .kind = .button, .label = "Make independent" },
     .{ .id = "panel.edit", .kind = .button, .label = "Edit panel" },
     .{ .id = "panel.release", .kind = .button, .label = "Release panel" },

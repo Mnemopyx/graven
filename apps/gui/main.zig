@@ -945,7 +945,7 @@ const Context = union(enum) {
             .panel => |pi| if (pi < state.model.panels.items.len and !state.model.panels.items[pi].promoted) "Shape" else "Panel",
             // A track laid out in advance is a track, not a region.
             .space => |si| if (state.model.isCanvas(si)) "Canvas" else "Frame",
-            .region => |r| if (state.model.hasParent(r.parent) and r.region < state.model.regionsIn(r.parent).len and state.model.regionsIn(r.parent)[r.region].kind == .track) "Content layout: single track" else "Content layout",
+            .region => |r| if (state.model.hasParent(r.parent) and r.region < state.model.regionsIn(r.parent).len and state.model.isReading(r.parent, r.region)) "Flow" else if (state.model.hasParent(r.parent) and r.region < state.model.regionsIn(r.parent).len and state.model.regionsIn(r.parent)[r.region].kind == .track) "Content layout: single track" else "Content layout",
             .row => "Row",
             .tile => "Tile",
             .art => "Line art",
@@ -6115,8 +6115,8 @@ fn loadPrefs() void {
         @memcpy(flow_editor_face_buf[0..v.string.len], v.string);
         flow_editor_face = flow_editor_face_buf[0..v.string.len];
     };
-    if (ps.get("flow_editor.cap_height")) |v| if (tomlFloat(v)) |f| {
-        flow_editor_cap = std.math.clamp(f, 0.5, 20);
+    if (ps.get("flow_editor.size_pt")) |v| if (tomlFloat(v)) |f| {
+        flow_editor_pt = std.math.clamp(f, 6, 48);
     };
     if (ps.get("ribbon.size")) |v| if (v == .string) if (std.meta.stringToEnum(RibbonSize, v.string)) |z| {
         ribbon_size = z;
@@ -11318,12 +11318,27 @@ var new_sketch_on: ?usize = null;
 /// at the next frame's start.
 var open_sketch_pending: ?usize = null;
 /// The flow editor's face and size (the owner, 2026-12-05: the face a flow
-/// is edited in is the editor's comfort, not the flow's): preferences
-/// `flow_editor.face` (a family, its Regular) and `flow_editor.cap_height`
-/// (mm), in shared.toml.
-var flow_editor_face: []const u8 = "Geist";
+/// is edited in is the editor's comfort, not the flow's; its size real
+/// points on the screen, by its measured density): preferences
+/// `flow_editor.face` (a family, its Regular) and `flow_editor.size_pt`,
+/// in shared.toml. The editor shows its galley at actual size.
+var flow_editor_face: []const u8 = "Source Serif 4";
 var flow_editor_face_buf: [96]u8 = undefined;
-var flow_editor_cap: f32 = 2.2;
+var flow_editor_pt: f32 = 12;
+
+/// The editor's em, mm: its point size.
+fn flowEditorEm() f64 {
+    return @as(f64, flow_editor_pt) * 25.4 / 72.0;
+}
+
+/// Sets the flow editor's text size, points, and keeps it.
+fn setFlowEditorPt(pt: f32) void {
+    flow_editor_pt = std.math.clamp(pt, 6, 48);
+    _ = flowEditorStyle();
+    const ps = &(prefs_store orelse return);
+    ps.put("flow_editor.size_pt", .{ .float = roundTo(flow_editor_pt, 10) }, .shared);
+    if (ps.save(dvui.io)) |msg| tell(msg);
+}
 const flow_editor_style_name = "Flow editor";
 
 /// The style a flow's galley is set in: the document's "Flow editor"
@@ -11334,12 +11349,64 @@ fn flowEditorStyle() ?layout.model.StyleId {
     for (m.styles.items) |st| if (std.mem.eql(u8, st.name, flow_editor_style_name)) {
         const has = if (st.face("text")) |f| f.eql(face) else false;
         if (!has) _ = act(.setStyleFace, .{ st.id, "text", @as(?layout.model.FontName, face) }) catch {};
-        if (st.cap_height != flow_editor_cap) _ = act(.setCapHeight, .{ st.id, flow_editor_cap }) catch {};
+        if (st.em_size == null or @abs(st.em_size.? - flowEditorEm()) > 1e-9) _ = act(.setEmSize, .{ st.id, flowEditorEm() }) catch {};
         return st.id;
     };
-    const id = act(.addStyle, .{ flow_editor_style_name, .{ .cap_height = flow_editor_cap } }) catch return null;
+    const id = act(.addStyle, .{ flow_editor_style_name, .{ .cap_height = flowEditorEm() * 0.7, .em_size = flowEditorEm() } }) catch return null;
     _ = act(.setStyleFace, .{ id, "text", @as(?layout.model.FontName, face) }) catch {};
     return id;
+}
+
+/// Whether the shown space is a flow's workspace.
+fn galleyShown() bool {
+    return shown_space < state.model.spaces.items.len and state.model.spaces.items[shown_space].galley != .none;
+}
+
+/// The flow workspace's margin round its content, natural pixels.
+const galley_margin: f32 = 28;
+
+/// A flow's workspace as a page of content (the owner, 2026-12-05): the
+/// galley's lines as wide as the view less a slight margin, its left
+/// edge at the margin, scrolled up and down only, never past its top or
+/// its last line. The galley's width is editor state: set straight on
+/// the model, outside the history.
+fn fitGalley(area: dvui.Rect.Physical) void {
+    const m = &state.model;
+    const sp = &m.spaces.items[shown_space];
+    if (sp.regions.items.len == 0) return;
+    const ns = dvui.windowNaturalScale();
+    // At actual size: its text the editor's points on the screen.
+    if (state.view.fit != null or !(state.view.ppm > 0)) state.view.cy = std.math.floatMax(f64);
+    state.view.fit = null;
+    state.view.ppm = display.pxPerMm(ns);
+    const ppm = state.view.ppm;
+    // What the panes leave clear of the view.
+    const clear = if (canvas_free) |cf| cf.free else area;
+    const margin: f64 = galley_margin * ns / ppm;
+    const avail: f64 = @max(10, clear.w / ppm - 2 * margin);
+    const r = &sp.regions.items[0];
+    // Its line pitch: the editor style's, should its size have changed.
+    if (r.style) |st| if (styleLinePitch(st)) |p| if (@abs(r.pitch - p) > 1e-9) {
+        r.h = r.h * r.pitch / p;
+        r.pitch = p;
+        m.revision += 1;
+    };
+    const w = avail / r.pitch;
+    if (@abs(r.w - w) > 1e-6) {
+        r.w = w;
+        m.revision += 1;
+    }
+    // Its content's depth: down to its last placed line.
+    var bottom: f64 = -r.pitch;
+    if (placedOf(.{ .space = shown_space })) |pl| for (pl.tracks) |t| {
+        bottom = @min(bottom, t.box.y0);
+    };
+    const half: f64 = area.h / 2 / ppm;
+    const top_cy = margin - half;
+    const low_cy = bottom - margin + half;
+    // The galley's left edge at the clear part's, past the margin.
+    state.view.cx = -margin - (clear.x - area.x) / ppm + area.w / 2 / ppm;
+    state.view.cy = if (low_cy > top_cy) top_cy else std.math.clamp(state.view.cy, low_cy, top_cy);
 }
 
 /// A flow whose workspace opens between frames (as a sketch's does).
@@ -11469,6 +11536,7 @@ fn canvas(active: bool, view: u8) void {
             dvui.refresh(null, @src(), box.data().id);
         }
     }
+    if (galleyShown()) fitGalley(area);
     const px = dvui.windowNaturalScale();
     if (!open) {
         // Work happens on the worksheet: the view's centre stays on the sheet.
@@ -11502,6 +11570,12 @@ fn canvas(active: bool, view: u8) void {
         return;
     }
 
+    // A flow's workspace is its content alone (the owner, 2026-12-05):
+    // the cursor and the text selection, nothing of the canvas's.
+    if (galleyShown()) {
+        drawPointer(area);
+        return;
+    }
     drawPicked(area);
     drawSelection(area);
     drawSegmentPicks(area);
@@ -12498,9 +12572,12 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
     // 2026-11-23): each content layout is a soft band around where its
     // content may go, with no outlines; holding Ctrl shows them again.
     const quiet = quietText();
+    // The flow editor's galley is content only (the owner, 2026-12-05):
+    // no bands, outlines or tints.
+    const galley = galleyShown();
     // Every track's band, faintly, so empty tracks show where tiles go.
     for (placed.tracks) |t| {
-        if (quiet) break;
+        if (quiet or galley) break;
         // A dial's labels are its own, not scaffolding to fill.
         if (t.parent.eql(pi) and t.member < state.model.regionsIn(pi).len and state.model.regionsIn(pi)[t.member].dial != .none) continue;
         // Past the panel's edge: in the warning colour.
@@ -12525,6 +12602,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         else => null,
     };
     for (0..state.model.regionsIn(pi).len) |ri| {
+        if (galley) break;
         const on = soft_region != null and soft_region.? == ri;
         if (!on and state.model.regionsIn(pi)[ri].dial != .none) continue;
         if (quiet) {
@@ -19403,7 +19481,11 @@ fn viewNavEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) 
         .wheel_y => |dy| {
             if (!dvui.eventMatchSimple(e, box.data())) return false;
             e.handle(@src(), box.data());
-            if (primaryMod(me.mod) or (!scrollPans() and !me.mod.shift())) {
+            if (galleyShown()) {
+                // A flow's workspace scrolls up and down only.
+                state.view.cy += dy / ppm;
+                state.view.fit = null;
+            } else if (primaryMod(me.mod) or (!scrollPans() and !me.mod.shift())) {
                 zoomAbout(area, me.p, @exp(@log(1.003) * @as(f64, dy)));
             } else if (!scrollPans()) {
                 // A wheel with Shift: across.
@@ -19417,6 +19499,7 @@ fn viewNavEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) 
         .wheel_x => |dx| {
             if (!dvui.eventMatchSimple(e, box.data())) return false;
             e.handle(@src(), box.data());
+            if (galleyShown()) return true;
             state.view.cx -= dx / ppm;
             state.view.fit = null;
         },
@@ -25569,6 +25652,10 @@ fn properties() !void {
             actionButton(@src(), "panel.release", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         },
         .region => |r| {
+            if (state.model.isReading(r.parent, r.region)) {
+                galleyProperties(r.parent, r.region);
+                return;
+            }
             const region = state.model.regionsIn(r.parent)[r.region];
             if (textProp(asElement("track.name"), region.name, 1)) |name| actM(mergeKey(.{ "track name", r.parent, r.region }), .renameRegion, .{ r.parent, r.region, name }) catch {};
             // Typed exactly: where it starts (panel mm) and its extent in
@@ -34469,6 +34556,17 @@ fn flowProperties(id: layout.model.ObjectId) void {
     actionButton(@src(), "flow.remove", if (armed) "Remove it and all it holds: press again" else "Remove flow", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
+/// A flow's workspace's properties: the flow's, and the editor's text
+/// size (real points on the screen).
+fn galleyProperties(pi: Parent, ri: usize) void {
+    {
+        const saved = pushGroup("flow-editor");
+        defer popGroup(saved);
+        if (numberProp(asElement("flow-editor.text-size"), flow_editor_pt, 6, 48, 1)) |v| setFlowEditorPt(@floatCast(v));
+    }
+    if (state.model.trackFlow(pi, ri)) |f| flowProperties(f.id);
+}
+
 /// A track's name, with its panel's when that is not panel `here`.
 fn trackLabel(buf: []u8, t: layout.model.TrackRef, here: Parent) []const u8 {
     const name = state.model.regionsIn(t.parent)[t.region].name;
@@ -36674,6 +36772,8 @@ fn drawLayFlash(area: dvui.Rect.Physical) void {
 fn constraintProperties() void {
     const saved_group = pushGroup("constraints");
     defer popGroup(saved_group);
+    // A flow's galley is placed by its workspace, never constrained.
+    if (state.context == .region and state.model.isReading(state.context.region.parent, state.context.region.region)) return;
     const id = contextObject() orelse return;
     const m = &state.model;
     heading("Constraints", .{}, 9600);
