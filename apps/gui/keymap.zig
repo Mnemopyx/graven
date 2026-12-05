@@ -163,6 +163,10 @@ pub const action_defs = [_]A{
     .{ .name = "view.zoom-fit" },
     // Zoom to fit everything on the canvas.
     .{ .name = "view.zoom-all" },
+    // The selection (the context) fills the view; Centre: the workspace's
+    // content centred at the zoom it has.
+    .{ .name = "view.zoom-selection" },
+    .{ .name = "view.centre" },
     // Per cent of actual size.
     .{ .name = "view.zoom-to", .param = .int },
     // Held: a drag pans, whatever is under it (a while-held mode).
@@ -504,6 +508,7 @@ pub const binds = [_]B{
     .{ .mode = "view", .chord = "primary+nine", .action = "view.frame-edit" },
     .{ .mode = "view", .chord = "nine", .action = "view.frame-edit" },
     .{ .mode = "view", .chord = "zero", .action = "view.zoom-fit" },
+    .{ .mode = "view", .chord = "shift+zero", .action = "view.zoom-selection" },
     .{ .mode = "view", .chord = "one", .action = "view.zoom-to", .arg = 100 },
     .{ .mode = "view", .chord = "two", .action = "view.zoom-to", .arg = 200 },
     .{ .mode = "view", .chord = "equal", .action = "view.zoom-in" },

@@ -6382,10 +6382,12 @@ fn runAction(inv: keymap.Invocation) bool {
             if (canvas_prompt) return false;
             collapseBrowser();
         },
-        kact("view.zoom-fit"), kact("view.zoom-all"), kact("view.zoom-to"), kact("view.zoom-in"), kact("view.zoom-out"), kact("view.frame-edit") => {
+        kact("view.zoom-fit"), kact("view.zoom-all"), kact("view.zoom-selection"), kact("view.centre"), kact("view.zoom-to"), kact("view.zoom-in"), kact("view.zoom-out"), kact("view.frame-edit") => {
             if (canvas_prompt or !(state.view.ppm > 0)) return false;
             switch (inv.action) {
-                kact("view.zoom-fit") => zoomToContext(),
+                kact("view.zoom-fit") => zoomToFit(),
+                kact("view.zoom-selection") => zoomToContext(),
+                kact("view.centre") => centreContent(),
                 kact("view.zoom-all") => state.view.fit = contentExtents(),
                 kact("view.zoom-to") => zoomToPercent(@floatFromInt(inv.arg)),
                 kact("view.frame-edit") => frameEdit(),
@@ -8174,6 +8176,8 @@ fn menu() ?dvui.App.Result {
         // a submenu (the owner, 2026-12-01: a shorter View menu).
         if (menuAction("menu.view.zoom-fit", false, "view", kact("view.zoom-fit"), 0, false, 1)) m.close();
         if (menuAction("menu.view.zoom-all", false, "view", kact("view.zoom-all"), 0, false, 2)) m.close();
+        if (menuAction("menu.view.centre", false, "view", kact("view.centre"), 0, false, 13)) m.close();
+        if (menuAction("menu.view.zoom-selection", false, "view", kact("view.zoom-selection"), 0, false, 12)) m.close();
         if (tmenuE(@src(), "menu.view.zoom", false, .{ .submenu = true }, .{ .expand = .horizontal })) |zr| {
             var zm = menus.floatingMenu(@src(), .{ .from = zr }, .{});
             defer zm.deinit();
@@ -9560,6 +9564,29 @@ fn mainCap(r: *const layout.Render) f64 {
 /// Centres the context in the canvas and zooms it to fill the canvas.
 fn zoomToContext() void {
     state.view.fit = contextExtents();
+}
+
+/// View › Zoom to fit (0): the workspace's own content fills the view,
+/// whatever is selected (the owner, 2026-12-05: actions on a workspace
+/// are on the workspace). Its bound too when it has nothing else.
+fn zoomToFit() void {
+    state.view.fit = workspaceContent();
+}
+
+/// View › Centre the content: the workspace's content centred in the view,
+/// at the zoom it has.
+fn centreContent() void {
+    const b = workspaceContent();
+    if (b.isEmpty()) return;
+    state.view.fit = null;
+    centreOn(.{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 });
+}
+
+/// What the shown workspace holds: its content (panels, sketches, figures,
+/// images, insets), else its bound, else the canvas's first view.
+fn workspaceContent() geom.Box {
+    const b = spaceExtents();
+    return if (b.isEmpty()) contentExtents() else b;
 }
 
 // Reveal ----------------------------------------------------------------------
@@ -21746,8 +21773,7 @@ fn toolBar() void {
     defer bar.deinit();
     var wd: dvui.WidgetData = undefined;
     keyIcon(@src(), "zoom-to-context", icons.graven(.zoom_to_context) orelse dvui.entypo.resize_full_screen, 0, .{ .data_out = &wd });
-    var ztb: [96]u8 = undefined;
-    dvui.tooltip(@src(), .{ .active_rect = wd.borderRectScale().r }, "{s}", .{ui_labels.fill(&ztb, ui_labels.tip("tool.zoom-to-context", false), .{lowerKind()})}, .{});
+    dvui.tooltip(@src(), .{ .active_rect = wd.borderRectScale().r }, "{s}", .{ui_labels.tip("tool.zoom-to-context", false)}, .{});
     {
         const on = state.tool == .constrain;
         var cwd: dvui.WidgetData = undefined;
@@ -23982,7 +24008,7 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     handler("view.zoom-fit", struct {
         fn f(_: i32) void {
-            zoomToContext();
+            zoomToFit();
         }
     }.f),
     handler("tool.constrain", struct {
