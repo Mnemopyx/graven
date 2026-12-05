@@ -23,12 +23,15 @@ const graven_project = @import("graven_project");
 const history = layout.history;
 const locale = @import("locale.zig");
 const fontwin = @import("fontwin.zig");
+const inspector = @import("inspector.zig");
+const treerow = @import("treerow.zig");
 const folders = @import("graven_fonts_folders");
 const editor_fonts = @import("graven_editor_fonts");
 const richtext = @import("graven_richtext");
 const icons = @import("icons.zig");
 const menus = @import("menus.zig");
 const maturity = @import("maturity.zig");
+const wasm_widgets = @import("wasm_widgets.zig");
 const iconfile = @import("iconfile.zig");
 const motd = @import("motd.zig");
 const use_cases = @import("use_cases.zig");
@@ -4536,6 +4539,9 @@ fn frame() !dvui.App.Result {
         exact_text = platform.env("GRAVEN_EXACT_TEXT") != null;
         // GRAVEN_FONTS_WINDOW set: the Fonts window opens at start.
         if (platform.env("GRAVEN_FONTS_WINDOW") != null) fontwin.open = true;
+        // GRAVEN_INSPECTOR set: the object inspector opens at start (in
+        // developer mode only, as from its menu item).
+        if (platform.env("GRAVEN_INSPECTOR") != null) inspector.open = true;
         frame_log = platform.env("GRAVEN_FRAME_LOG") != null;
         keymap.log = platform.env("GRAVEN_KEY_LOG") != null;
         if (platform.env("GRAVEN_DUMP_OUTLINES")) |v| dump_path = v;
@@ -4650,6 +4656,8 @@ fn frame() !dvui.App.Result {
     autosaveTick(root.data().id);
     // The fonts window, a window of its own, while open.
     fontwin.window(fontHost(), state.gpa);
+    // The Browser inspects (a developer tool) only in developer mode.
+    if (maturity.hidden("tools.inspector")) inspector.open = false;
     displayWindow();
     sizeWindow();
 
@@ -6252,8 +6260,17 @@ fn runAction(inv: keymap.Invocation) bool {
     // Unfinished, outside developer mode: nothing runs it.
     if (maturity.hidden(keymap.R.actionName(inv.action))) return false;
     switch (inv.action) {
+        kact("tools.wasm-widgets") => {
+            wasm_widgets.open = !wasm_widgets.open;
+            dvui.refresh(null, @src(), null);
+            return true;
+        },
         kact("tools.developer-mode") => {
             setDeveloperMode(!maturity.on);
+            return true;
+        },
+        kact("tools.inspector") => {
+            inspector.open = !inspector.open;
             return true;
         },
         kact("panes.toggle-auto") => toggleAutoPanes(),
@@ -6574,6 +6591,10 @@ fn loadPrefs() void {
     if (platform.env("GRAVEN_DEV")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
         maturity.forced = true;
         maturity.on = true;
+    };
+    // GRAVEN_WASM=1: the Wasm widgets window open from the start.
+    if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
+        wasm_widgets.open = true;
     };
     if (!maturity.forced) if (ps.get("tools.developer_mode")) |v| if (v == .boolean) {
         maturity.on = v.boolean;
@@ -6963,6 +6984,32 @@ fn resetLayout() void {
     dvui.refresh(null, @src(), null);
 }
 
+/// Tools › Wasm widgets (prototype): a window whose body a Wasm module
+/// draws (wasm_widgets.zig), at the central area's top right; it can be
+/// moved.
+fn wasmWidgetsWindow() void {
+    const saved_group = pushGroup("dialog.wasm-widgets");
+    defer popGroup(saved_group);
+    const S = struct {
+        var r: dvui.Rect = .{};
+    };
+    const c = region_rect;
+    if (c.w <= 0 or c.h <= 0) return;
+    // Kept at the central area's top right as it sizes to its content.
+    S.r.x = c.x + c.w - S.r.w - 24;
+    S.r.y = c.y + 24;
+    var fw = dvui.floatingWindow(@src(), .{ .rect = &S.r, .resize = .none }, overlayOptions(17).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
+    defer fw.deinit();
+    fw.autoSize();
+    var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 12, .y = 8, .w = 8 } });
+    dvui.labelNoFmt(@src(), "Wasm widget", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
+    if (dvui.button(@src(), "×", .{}, .{ .gravity_x = 1, .padding = .{ .x = 6, .w = 6 } })) wasm_widgets.open = false;
+    hdr.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .{ .x = 12, .w = 12, .h = 12 } });
+    defer body.deinit();
+    wasm_widgets.body(tell);
+}
+
 /// View › Pane layout › Save layout as… is asking for a name.
 var layout_prompt = false;
 var layout_prompt_new = false;
@@ -7307,7 +7354,8 @@ fn overlays() !void {
     if (tree_pane.drawn()) {
         var o = ghost_pane.begin(&tree_pane, tree_pane.slid(.{ .x = c.x, .y = c.y, .w = tree_pane.size, .h = @max(60, c.h - bottom) }), 1);
         defer o.end();
-        treeContent();
+        browserModes();
+        if (inspector.open and !canvas_prompt) inspector.tree(inspectorHost(), state.gpa) else treeContent();
     }
     {
         // The right edge's pane, over the canvas's right side.
@@ -7316,7 +7364,7 @@ fn overlays() !void {
         if (props_pane.drawn()) {
             var o = ghost_pane.begin(&props_pane, props_pane.slid(.{ .x = x, .y = c.y, .w = props_pane.size, .h = h }), 4);
             defer o.end();
-            try propertiesBody();
+            if (inspector.open and !canvas_prompt) inspector.details(inspectorHost(), state.gpa) else try propertiesBody();
         }
     }
     if (bottom_pane.drawn()) {
@@ -7364,6 +7412,7 @@ fn overlays() !void {
     }
     if (export_prompt) exportPrompt();
     if (layout_prompt) layoutPrompt();
+    if (wasm_widgets.open and !maturity.hidden("tools.wasm-widgets")) wasmWidgetsWindow();
     if (image_prompt) imagePrompt();
     if (file_prompt) |kind| filePrompt(kind);
     if (constrain_prompt != null) constrainPromptWindow();
@@ -8274,8 +8323,94 @@ fn menu() ?dvui.App.Result {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
         if (menuAction("menu.tools.developer-mode", maturity.on, "global", kact("tools.developer-mode"), 0, false, 1)) m.close();
+        // Developer tools, below it: shown in developer mode only.
+        if (maturity.on) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 2 });
+        if (menuAction("menu.tools.inspector", inspector.open, "global", kact("tools.inspector"), 0, false, 3)) m.close();
+        if (menuAction("menu.tools.wasm-widgets", wasm_widgets.open, "global", kact("tools.wasm-widgets"), 0, false, 4)) m.close();
     }
     return null;
+}
+
+/// What the inspector reads: the document, the context as a path in it.
+fn inspectorHost() inspector.Host {
+    return .{ .model = &state.model, .context = contextPath(state.context), .accent = colors.accent, .accent_tint = colors.accent_tint };
+}
+
+/// The Browser's modes, atop it in developer mode: the document's tree, or
+/// the inspector (the owner, 2026-12-05: the inspector is the Browser's
+/// developer mode). Outside developer mode, nothing: the tree alone.
+fn browserModes() void {
+    if (maturity.hidden("tools.inspector") or canvas_prompt) return;
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 4, .w = 4, .y = 4, .h = 2 } });
+    defer row.deinit();
+    const ink = dvui.themeGet().color(.window, .text);
+    inline for (.{ false, true }, 0..) |insp, i| {
+        const on = inspector.open == insp;
+        const label = if (insp) ui_labels.get("tree.mode-inspector") else ui_labels.get("tree.mode-document");
+        if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{
+            .id_extra = i,
+            .tag = if (insp) "tree.mode-inspector" else "tree.mode-document",
+            .padding = .{ .x = 8, .w = 8, .y = 2, .h = 3 },
+            .color_text = .{ .color = if (on) ink else ink.opacity(0.55) },
+            .font = if (on) dvui.Font.theme(.heading) else dvui.Font.theme(.body),
+        })) inspector.open = insp;
+    }
+}
+
+/// The editor's context as a path in the model, for the inspector: the
+/// object it is, when it is one.
+fn contextPath(c: Context) ?[]const u8 {
+    const a = dvui.currentWindow().arena();
+    const P = struct {
+        fn parent(al: std.mem.Allocator, p: Parent) []const u8 {
+            return switch (p) {
+                .space => |i| std.fmt.allocPrint(al, "spaces[{d}]", .{i}) catch "",
+                .panel => |i| std.fmt.allocPrint(al, "panels[{d}]", .{i}) catch "",
+            };
+        }
+    };
+    return switch (c) {
+        .file => "",
+        .space => |i| std.fmt.allocPrint(a, "spaces[{d}]", .{i}) catch null,
+        .panel => |i| std.fmt.allocPrint(a, "panels[{d}]", .{i}) catch null,
+        .region => |r| std.fmt.allocPrint(a, "{s}.regions[{d}]", .{ P.parent(a, r.parent), r.region }) catch null,
+        .row => |r| std.fmt.allocPrint(a, "{s}.regions[{d}]", .{ P.parent(a, r.parent), r.region }) catch null,
+        .grid => |g| std.fmt.allocPrint(a, "{s}.grids[{d}]", .{ P.parent(a, g.parent), g.index }) catch null,
+        .art => |x| std.fmt.allocPrint(a, "panels[{d}].art[{d}]", .{ x.panel, x.index }) catch null,
+        .view => |x| std.fmt.allocPrint(a, "spaces[{d}].views[{d}]", .{ x.space, x.index }) catch null,
+        .layer => |x| std.fmt.allocPrint(a, "spaces[{d}].layers[{d}]", .{ x.space, x.index }) catch null,
+        .image => |x| std.fmt.allocPrint(a, "spaces[{d}].images[{d}]", .{ x.space, x.index }) catch null,
+        .figure_place => |x| std.fmt.allocPrint(a, "spaces[{d}].figure_places[{d}]", .{ x.space, x.index }) catch null,
+        .guide => |x| std.fmt.allocPrint(a, "spaces[{d}].guides[{d}]", .{ x.space, x.index }) catch null,
+        .sketch => |x| std.fmt.allocPrint(a, "spaces[{d}].sketch_views[{d}]", .{ x.space, x.index }) catch null,
+        .sketch_def => |i| std.fmt.allocPrint(a, "sketches[{d}]", .{i}) catch null,
+        .figure_def => |i| std.fmt.allocPrint(a, "figures[{d}]", .{i}) catch null,
+        .image_file => |i| std.fmt.allocPrint(a, "image_files[{d}]", .{i}) catch null,
+        .sketches => "sketches",
+        .figures => "figures",
+        .image_files => "image_files",
+        .prototypes => "prototypes",
+        .flows => "flows",
+        .sheets => "sheets",
+        .styles => "styles",
+        .templates => "templates",
+        .processes => "processes",
+        .plans => "plans",
+        .materials => "materials",
+        .constraints => "constraints",
+        .tile => |id| inspector.pathOfId(id),
+        .group => |id| inspector.pathOfId(id),
+        .prototype => |id| inspector.pathOfId(id),
+        .flow => |id| inspector.pathOfId(id),
+        .sheet => |id| inspector.pathOfId(id),
+        .style => |id| inspector.pathOfId(id),
+        .template => |id| inspector.pathOfId(id),
+        .process => |id| inspector.pathOfId(id),
+        .plan => |id| inspector.pathOfId(id),
+        .material => |id| inspector.pathOfId(id),
+        .constraint => |id| inspector.pathOfId(id),
+        else => null,
+    };
 }
 
 /// Developer mode on or off (maturity.zig): what is unfinished shown or
@@ -8762,56 +8897,43 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
     const holds = has_children and !open and tree_part_current and selPathHas(fkey);
     const selected = state.context.eql(ctx);
     if (tree_part_current) tree_rows.append(state.gpa, .{ .ctx = ctx, .fkey = fkey, .depth = depth, .has_children = has_children, .open = open, .match = matches }) catch {};
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{
-        .expand = .horizontal,
-        .id_extra = id,
-        .margin = .{ .x = @floatFromInt(depth * 14) },
-        .background = holds,
-        .color_fill = if (holds) .{ .color = dvui.themeGet().focus.opacity(0.16) } else null,
-    });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, treerow.rowOptions(depth, id, if (selected) colors.accent_tint else if (holds) dvui.themeGet().focus.opacity(0.16) else null));
     defer row.deinit();
     if ((selected or holds) and tree_scroll_due) {
         tree_scroll_due = false;
         dvui.scrollTo(.{ .screen_rect = row.data().borderRectScale().r });
     }
     if (has_children) {
-        if (tbuttonIcon(@src(), if (open) ui_labels.get("tree.close") else ui_labels.get("tree.open"), if (open) dvui.entypo.chevron_small_down else dvui.entypo.chevron_small_right, .{}, if (holds) .{ .fill_color = .{ .color = dvui.themeGet().focus } } else .{}, .{
-            .min_size_content = .{ .w = 12, .h = 12 },
-            .padding = .all(1),
-            .margin = .all(1),
-            .gravity_y = 0.5,
-            .background = false,
-            .border = .all(0),
-            .tag = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}#open", .{node_tag}) catch null,
-        })) {
+        var chev = treerow.chevron;
+        chev.tag = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}#open", .{node_tag}) catch null;
+        if (tbuttonIcon(@src(), if (open) ui_labels.get("tree.close") else ui_labels.get("tree.open"), if (open) dvui.entypo.chevron_small_down else dvui.entypo.chevron_small_right, .{}, if (holds) .{ .fill_color = .{ .color = dvui.themeGet().focus } } else .{}, chev)) {
             // Alt+click: the whole branch, as in most design apps.
             setFold(fkey, !open, dvui.currentWindow().modifiers.alt());
             focusBrowser();
         }
-    } else {
-        _ = dvui.spacer(@src(), .{ .min_size_content = .{ .w = 16 } });
-    }
+    } else treerow.noChevron();
     const flagged = switch (ctx) {
         .panel => |pi| panelIssue(pi) != null,
         .constraint => |cid| if (constraintById(cid)) |c| constrain.abandoned(&state.model, c) or constraintIssue(cid) != null else false,
         else => false,
     };
     var label_wd: dvui.WidgetData = undefined;
-    defer if (selected) {
-        // The chosen row: the accent's tint, a bar of it at its left.
-        const lr = label_wd.borderRectScale().r;
-        const sc = dvui.windowNaturalScale();
-        (dvui.Rect.Physical{ .x = lr.x, .y = lr.y, .w = 3 * sc, .h = lr.h }).fill(.{}, .{ .color = .{ .color = colors.accent } });
-    };
+    defer if (selected) treerow.chosenBar(&label_wd, colors.accent);
+    // The row's kind and what it holds, after its name (drawn when the
+    // name is, below).
+    defer {
+        const k = rowKind(ctx);
+        treerow.kind(if (std.mem.eql(u8, k, text)) "" else k);
+        var cb: [24]u8 = undefined;
+        treerow.figure(if (insideCount(ctx)) |n| (std.fmt.bufPrint(&cb, "{d}", .{n}) catch "") else "");
+    }
     if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{
         .data_out = &label_wd,
         .tag = node_tag,
         // While filtering, the rows shown only for what is inside them dimmed.
         .color_text = if (flagged) .{ .color = colors.overflow } else if (filtering and !matches) .{ .color = dvui.themeGet().color(.control, .text).opacity(0.55) } else null,
-        .expand = .horizontal,
-        .background = selected,
-        .color_fill = if (selected) .{ .color = colors.accent_tint } else null,
-        .padding = .{ .x = 6, .w = 4, .y = 2, .h = 2 },
+        .padding = treerow.name_padding,
+        .gravity_y = 0.5,
         .font = styled(if (depth == 0) .theme(.heading) else .theme(.body), default),
     })) {
         // Twice on a canvas or a frame: its view fills the window (or the
@@ -8843,6 +8965,54 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
         chooseInBrowser(ctx);
     }
     return open;
+}
+
+/// What a Browser row is, for its kind column: an object's kind; nothing
+/// for a list of them (its name says it).
+fn rowKind(ctx: Context) []const u8 {
+    return switch (ctx) {
+        .sketches, .figures, .image_files, .references3d, .prototypes, .flows, .sheets, .styles, .templates, .processes, .plans, .materials, .constraints, .file => "",
+        else => ctx.kindName(),
+    };
+}
+
+/// How many objects a Browser row holds, where it is a list or a
+/// container; null where that says nothing (a style, a tile).
+fn insideCount(ctx: Context) ?usize {
+    const m = &state.model;
+    return switch (ctx) {
+        .sketches => m.sketches.items.len,
+        .figures => m.figures.items.len,
+        .image_files => m.image_files.items.len,
+        .prototypes => m.prototypes.items.len,
+        .flows => m.flows.items.len,
+        .sheets => m.sheets.items.len,
+        .styles => m.styles.items.len,
+        .templates => m.templates.items.len,
+        .processes => m.processes.items.len,
+        .plans => m.plans.items.len,
+        .materials => m.materials.items.len,
+        .constraints => m.constraints.items.len,
+        .space => |si| blk: {
+            if (si >= m.spaces.items.len) break :blk null;
+            const sp = &m.spaces.items[si];
+            var n: usize = sp.regions.items.len + sp.grids.items.len + sp.images.items.len + sp.figure_places.items.len + sp.sketch_views.items.len + sp.views.items.len;
+            for (m.panels.items) |p| {
+                if (p.space == sp.id) n += 1;
+            }
+            break :blk n;
+        },
+        .panel => |pi| if (pi < m.panels.items.len) m.panels.items[pi].regions.items.len + m.panels.items[pi].grids.items.len + m.panels.items[pi].art.items.len else null,
+        .sketch_def => |i| blk: {
+            if (i >= m.sketches.items.len) break :blk null;
+            var n: usize = 0;
+            for (m.figures.items) |f| {
+                if (f.sketch == m.sketches.items[i].id) n += 1;
+            }
+            break :blk if (n > 0) n else null;
+        },
+        else => null,
+    };
 }
 
 /// When and which Browser row was last clicked, for double-clicks.

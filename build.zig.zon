@@ -38,6 +38,22 @@
             .hash = "N-V-__8AADe5CwIT_ck3T5y8ykD9TOKn0lTZtswCSC89LBqB",
             .lazy = true,
         },
+        // WAMR 2.4.6 (WebAssembly Micro Runtime, Bytecode Alliance; tag
+        // WAMR-2.4.6, Apache-2.0 WITH LLVM-exception): Wasm in the GUI,
+        // the way extensions will run (the owner, 2026-12-05), Fast JIT on
+        // x86-64. Built by build.zig (wamrModule), not by its CMake.
+        .wamr = .{
+            .url = "git+https://github.com/bytecodealliance/wasm-micro-runtime#0fa421193212b3fb45c7f59ec53662cc2851fcc7",
+            .hash = "N-V-__8AAL6yOAHgd4ozFjDWBFGTmgDS4J3wMZ5u7ZKVyruM",
+            .lazy = true,
+        },
+        // AsmJit, the commit WAMR 2.4.6's Fast JIT pins (Zlib licence):
+        // its x86-64 code generator.
+        .asmjit = .{
+            .url = "git+https://github.com/asmjit/asmjit#c1019f1642a588107148f64ba54584b0ae3ec8d1",
+            .hash = "N-V-__8AAHR2aQCakpo6N222H6ntR9XyQj8YwIN6t61hrkqK",
+            .lazy = true,
+        },
         // DVUI (pre-1.0, pinned to a commit) for the GUI; fetched only by `zig build gui`.
         .dvui = .{
             .url = "git+https://github.com/david-vanderson/dvui#76b90d415f2da915b1593feab601417e5519e687",
