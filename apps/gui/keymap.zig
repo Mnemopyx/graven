@@ -153,6 +153,8 @@ pub const action_defs = [_]A{
     .{ .name = "tools.developer-mode" },
     // The object inspector (a developer tool: shown in developer mode).
     .{ .name = "tools.inspector" },
+    // Wasm widgets (prototype; developer mode only): a sample module's window.
+    .{ .name = "tools.wasm-widgets" },
     .{ .name = "file.save-as" },
     .{ .name = "edit.undo", .repeat = true },
     .{ .name = "edit.redo", .repeat = true },
