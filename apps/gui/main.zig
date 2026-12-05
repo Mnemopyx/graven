@@ -21336,7 +21336,11 @@ fn keyButtonText(src: std.builtin.SourceLocation, text: []const u8, arg: i32, op
         o.tag = tagFor(text);
     }
     const tag = o.tag.?;
-    if (hiddenButton(tag)) return;
+    if (hiddenButton(tag)) {
+        // As `keyIcon`: a caller's `data_out` defined all the same.
+        if (o.data_out) |out| out.* = dvui.parentGet().data().*;
+        return;
+    }
     recordDrawn(tag, arg);
     var cb: [48]u8 = undefined;
     const ch = choiceLook(&cb, tag, arg);
@@ -21379,8 +21383,14 @@ fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []const 
         o.tag = if (elem_group.len > 0) tagFor(name_part) else uniqueTag(std.fmt.allocPrint(dvui.currentWindow().arena(), "tool.{s}", .{name_part}) catch "tool");
     }
     const tag = o.tag.?;
-    // Not drawn (its tooltip, `elementTip`, is not either).
-    if (hiddenButton(tag)) return;
+    // Not drawn (its tooltip, `elementTip`, is not either). A caller's
+    // `data_out` still gets defined data (its parent's), since callers
+    // read its rect for that tooltip: left undefined, a release build
+    // crashed there (hidden caption keys in the sketch ribbon).
+    if (hiddenButton(tag)) {
+        if (o.data_out) |out| out.* = dvui.parentGet().data().*;
+        return;
+    }
     const name = ui_labels.of(tag) orelse name_part;
     recordDrawn(tag, arg);
     var wd: dvui.WidgetData = undefined;
