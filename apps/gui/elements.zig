@@ -371,6 +371,7 @@ pub const all = [_]Element{
     .{ .id = "menu.view.snap-grid", .kind = .item, .label = "Snap to grid" },
     .{ .id = "menu.view.rulers", .kind = .item, .label = "Rulers" },
     .{ .id = "menu.tools.inspector", .kind = .item, .label = "Inspector", .tip = "The object inspector: the document's objects as a tree, every field of the chosen one, what names it, the memory each holds" },
+    .{ .id = "menu.tools.wasm-widgets", .kind = .item, .label = "Wasm widgets", .tip = "Wasm widgets (prototype): a sample WebAssembly module drawing a widget through WAMR" },
     .{ .id = "menu.tools.developer-mode", .kind = .item, .label = "Developer mode", .tip = "Developer mode: features still being designed or built shown (menu items, ribbon keys and their keys)" },
     .{ .id = "menu.view.snap-objects", .kind = .item, .label = "Snap to objects" },
     .{ .id = "menu.view.depth", .kind = .item, .label = "2D / 3D viewport (beside)" },

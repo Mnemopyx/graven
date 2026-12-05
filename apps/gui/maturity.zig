@@ -48,6 +48,8 @@ pub const unfinished = [_]Entry{
     .{ .prefix = "project.fetch-links", .what = "Linked project files" },
     // Developer tools: never for testers, whatever is finished.
     .{ .prefix = "tools.inspector", .what = "Developer tool: object inspector" },
+    // Wasm widgets (WAMR prototype, 5 Dec 2026).
+    .{ .prefix = "tools.wasm-widgets", .what = "Wasm widgets (prototype)" },
     // Blade-cutter processes (stage 3 after the first release).
     .{ .prefix = "process.blade", .what = "Blade-cutter processes" },
 };

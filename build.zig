@@ -291,6 +291,7 @@ pub fn build(b: *std.Build) void {
             // Its 3D views, STEP files and 3D references, through OCCT.
             gui.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, occt.ok, gui.root_module, layout, platform));
             gui.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
+            addWasmWidgets(b, gui.root_module, target, optimize, dep_optimize) orelse return;
             const install_gui = b.addInstallArtifact(gui, .{});
             const run_gui = b.addRunArtifact(gui);
             run_gui.step.dependOn(&install_gui.step);
@@ -330,6 +331,7 @@ pub fn build(b: *std.Build) void {
             }) });
             t.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, occt.ok, t.root_module, layout, platform));
             t.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
+            addWasmWidgets(b, t.root_module, target, optimize, optimize) orelse return;
             const run = b.addRunArtifact(t);
             // From the repository's root: the examples and their fonts.
             run.setCwd(b.path("."));
@@ -624,4 +626,173 @@ fn occtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     mod.addImport("occt_shim", shim);
     linkOcct(b, mod, occt);
     return mod;
+}
+
+/// WAMR (WebAssembly Micro Runtime) built from its sources with zig cc and
+/// zig c++, as its CMake would with WAMR_BUILD_FAST_JIT=1, the classic
+/// interpreter beside it, no WASI and no libc-builtin (the GUI's Wasm
+/// widgets are freestanding). Fast JIT exists only for x86-64; another
+/// target gets the classic interpreter alone. Returns its API
+/// (wasm_export.h) as a module linking the library, or null while the
+/// lazy packages are being fetched.
+fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, dep_optimize: std.builtin.OptimizeMode) ?*std.Build.Module {
+    const wamr_dep = b.lazyDependency("wamr", .{}) orelse return null;
+    const t = target.result;
+    const x64 = t.cpu.arch == .x86_64;
+    const windows = t.os.tag == .windows;
+    const jit = x64 and (windows or t.os.tag == .linux);
+    const asmjit_dep: ?*std.Build.Dependency = if (jit) (b.lazyDependency("asmjit", .{}) orelse return null) else null;
+    const w = wamr_dep.path("");
+    const lib = b.addLibrary(.{
+        .name = "wamr",
+        .linkage = .static,
+        .root_module = b.createModule(.{ .target = target, .optimize = dep_optimize, .link_libc = true, .link_libcpp = jit or windows }),
+    });
+    const m = lib.root_module;
+    // UBSan traps on WAMR's deliberate unaligned reads (LEB128, bytecode).
+    m.sanitize_c = .off;
+    const plat = if (windows) "windows" else if (t.os.tag == .macos) "darwin" else "linux";
+    const incs = [_][]const u8{
+        "core/iwasm/interpreter",       "core/iwasm/include",  "core/iwasm/common",
+        "core/shared/mem-alloc",        "core/shared/utils",   "core/shared/utils/uncommon",
+        "core/shared/platform/include", "core/iwasm/fast-jit",
+    };
+    for (incs) |i| m.addIncludePath(wamr_dep.path(i));
+    m.addIncludePath(wamr_dep.path(b.fmt("core/shared/platform/{s}", .{plat})));
+    const defs = [_][2][]const u8{
+        .{ "BH_MALLOC", "wasm_runtime_malloc" }, .{ "BH_FREE", "wasm_runtime_free" },
+        .{ "WASM_ENABLE_INTERP", "1" },          .{ "WASM_ENABLE_FAST_INTERP", "0" },
+        .{ "WASM_ENABLE_AOT", "0" },             .{ "WASM_ENABLE_LIBC_BUILTIN", "0" },
+        .{ "WASM_ENABLE_LIBC_WASI", "0" },       .{ "WASM_ENABLE_BULK_MEMORY", "1" },
+        .{ "WASM_ENABLE_REF_TYPES", "1" },       .{ "WASM_ENABLE_SIMD", "0" },
+        .{ "WASM_ENABLE_SHARED_MEMORY", "0" },   .{ "WASM_ENABLE_MULTI_MODULE", "0" },
+        .{ "WASM_ENABLE_MINI_LOADER", "0" },     .{ "WASM_ENABLE_SHRUNK_MEMORY", "1" },
+        .{ "WASM_GLOBAL_HEAP_SIZE", "0" },       .{ "WASM_DISABLE_HW_BOUND_CHECK", "0" },
+        .{ "WASM_DISABLE_STACK_HW_BOUND_CHECK", "0" },
+    };
+    for (defs) |d| m.addCMacro(d[0], d[1]);
+    // The Fast JIT compiles on threads of its own. WAMR's 128 KiB stack
+    // for them is too small in the GUI: glibc counts the static TLS in a
+    // thread's stack (the GUI's is large) and refuses with EINVAL.
+    m.addCMacro("APP_THREAD_STACK_SIZE_DEFAULT", "(4 * 1024 * 1024)");
+    m.addCMacro("APP_THREAD_STACK_SIZE_MIN", "(256 * 1024)");
+    if (jit) {
+        m.addCMacro("WASM_ENABLE_FAST_JIT", "1");
+        m.addCMacro("WASM_ENABLE_LAZY_JIT", "1");
+    }
+    m.addCMacro(if (x64) "BUILD_TARGET_X86_64" else if (t.cpu.arch == .aarch64) "BUILD_TARGET_AARCH64" else "BUILD_TARGET_GENERAL", "");
+    if (windows) {
+        m.addCMacro("BH_PLATFORM_WINDOWS", "");
+        m.addCMacro("HAVE_STRUCT_TIMESPEC", "");
+        m.addCMacro("_WINSOCK_DEPRECATED_NO_WARNINGS", "");
+        m.linkSystemLibrary("ws2_32", .{});
+    } else {
+        m.addCMacro(if (t.os.tag == .macos) "BH_PLATFORM_DARWIN" else "BH_PLATFORM_LINUX", "");
+        m.addCMacro("_GNU_SOURCE", "");
+        if (t.os.tag == .linux) m.addCMacro("WASM_HAVE_MREMAP", "1");
+    }
+    const cflags: []const []const u8 = &.{ "-std=gnu99", "-fno-sanitize=undefined", "-Wno-everything" };
+    m.addCSourceFiles(.{ .root = w, .flags = cflags, .files = &.{
+        "core/shared/mem-alloc/ems/ems_alloc.c",    "core/shared/mem-alloc/ems/ems_gc.c",
+        "core/shared/mem-alloc/ems/ems_hmu.c",      "core/shared/mem-alloc/ems/ems_kfc.c",
+        "core/shared/mem-alloc/mem_alloc.c",        "core/shared/utils/bh_assert.c",
+        "core/shared/utils/bh_bitmap.c",            "core/shared/utils/bh_common.c",
+        "core/shared/utils/bh_hashmap.c",           "core/shared/utils/bh_leb128.c",
+        "core/shared/utils/bh_list.c",              "core/shared/utils/bh_log.c",
+        "core/shared/utils/bh_queue.c",             "core/shared/utils/bh_vector.c",
+        "core/shared/utils/runtime_timer.c",        "core/iwasm/common/wasm_application.c",
+        "core/iwasm/common/wasm_blocking_op.c",     "core/iwasm/common/wasm_c_api.c",
+        "core/iwasm/common/wasm_exec_env.c",        "core/iwasm/common/wasm_loader_common.c",
+        "core/iwasm/common/wasm_memory.c",          "core/iwasm/common/wasm_native.c",
+        "core/iwasm/common/wasm_runtime_common.c",  "core/iwasm/common/wasm_shared_memory.c",
+        "core/iwasm/interpreter/wasm_interp_classic.c", "core/iwasm/interpreter/wasm_loader.c",
+        "core/iwasm/interpreter/wasm_runtime.c",
+    } });
+    if (windows) {
+        m.addCSourceFiles(.{ .root = w, .flags = cflags, .files = &.{
+            "core/shared/platform/windows/platform_init.c", "core/shared/platform/windows/win_clock.c",
+            "core/shared/platform/windows/win_malloc.c",    "core/shared/platform/windows/win_memmap.c",
+            "core/shared/platform/windows/win_socket.c",    "core/shared/platform/windows/win_thread.c",
+            "core/shared/platform/windows/win_time.c",      "core/shared/platform/windows/win_util.c",
+            "core/shared/platform/common/memory/mremap.c",
+        } });
+        m.addCSourceFiles(.{ .root = w, .flags = &.{"-std=c++17"}, .files = &.{"core/shared/platform/windows/win_atomic.cpp"} });
+    } else {
+        m.addCSourceFiles(.{ .root = w, .flags = cflags, .files = &.{
+            b.fmt("core/shared/platform/{s}/platform_init.c", .{plat}),
+            "core/shared/platform/common/posix/posix_blocking_op.c", "core/shared/platform/common/posix/posix_malloc.c",
+            "core/shared/platform/common/posix/posix_memmap.c",      "core/shared/platform/common/posix/posix_sleep.c",
+            "core/shared/platform/common/posix/posix_thread.c",      "core/shared/platform/common/posix/posix_time.c",
+        } });
+    }
+    // The call into a host function: per ABI, in assembly where WAMR has it.
+    if (x64) {
+        m.addAssemblyFile(wamr_dep.path(if (windows) "core/iwasm/common/arch/invokeNative_mingw_x64.s" else "core/iwasm/common/arch/invokeNative_em64.s"));
+    } else if (t.cpu.arch == .aarch64) {
+        m.addAssemblyFile(wamr_dep.path("core/iwasm/common/arch/invokeNative_aarch64.s"));
+    } else {
+        m.addCSourceFiles(.{ .root = w, .flags = cflags, .files = &.{"core/iwasm/common/arch/invokeNative_general.c"} });
+    }
+    if (asmjit_dep) |a| {
+        const aj = [_][]const u8{
+            "ASMJIT_STATIC", "ASMJIT_NO_DEPRECATED", "ASMJIT_NO_BUILDER",    "ASMJIT_NO_COMPILER",   "ASMJIT_NO_JIT",
+            "ASMJIT_NO_LOGGING", "ASMJIT_NO_TEXT",   "ASMJIT_NO_VALIDATION", "ASMJIT_NO_INTROSPECTION", "ASMJIT_NO_INTRINSICS",
+            "ASMJIT_NO_AARCH64", "ASMJIT_NO_AARCH32",
+        };
+        for (aj) |d| m.addCMacro(d, "");
+        m.addIncludePath(a.path("src"));
+        m.addCSourceFiles(.{ .root = w, .flags = cflags, .files = &.{
+            "core/iwasm/fast-jit/fe/jit_emit_compare.c",    "core/iwasm/fast-jit/fe/jit_emit_const.c",
+            "core/iwasm/fast-jit/fe/jit_emit_control.c",    "core/iwasm/fast-jit/fe/jit_emit_conversion.c",
+            "core/iwasm/fast-jit/fe/jit_emit_exception.c",  "core/iwasm/fast-jit/fe/jit_emit_function.c",
+            "core/iwasm/fast-jit/fe/jit_emit_memory.c",     "core/iwasm/fast-jit/fe/jit_emit_numberic.c",
+            "core/iwasm/fast-jit/fe/jit_emit_parametric.c", "core/iwasm/fast-jit/fe/jit_emit_table.c",
+            "core/iwasm/fast-jit/fe/jit_emit_variable.c",   "core/iwasm/fast-jit/jit_codecache.c",
+            "core/iwasm/fast-jit/jit_codegen.c",            "core/iwasm/fast-jit/jit_compiler.c",
+            "core/iwasm/fast-jit/jit_dump.c",               "core/iwasm/fast-jit/jit_frontend.c",
+            "core/iwasm/fast-jit/jit_ir.c",                 "core/iwasm/fast-jit/jit_regalloc.c",
+        } });
+        const cxx: []const []const u8 = &.{ "-std=c++17", "-fno-sanitize=undefined", "-Wno-everything" };
+        m.addCSourceFiles(.{ .root = w, .flags = cxx, .files = &.{"core/iwasm/fast-jit/cg/x86-64/jit_codegen_x86_64.cpp"} });
+        m.addCSourceFiles(.{ .root = a.path("src/asmjit"), .flags = cxx, .files = &.{
+            "core/archtraits.cpp",   "core/assembler.cpp",     "core/builder.cpp",     "core/codeholder.cpp",
+            "core/codewriter.cpp",   "core/compiler.cpp",      "core/constpool.cpp",   "core/cpuinfo.cpp",
+            "core/emithelper.cpp",   "core/emitter.cpp",       "core/emitterutils.cpp", "core/environment.cpp",
+            "core/errorhandler.cpp", "core/formatter.cpp",     "core/func.cpp",        "core/funcargscontext.cpp",
+            "core/globals.cpp",      "core/inst.cpp",          "core/jitallocator.cpp", "core/jitruntime.cpp",
+            "core/logger.cpp",       "core/operand.cpp",       "core/osutils.cpp",     "core/ralocal.cpp",
+            "core/rapass.cpp",       "core/rastack.cpp",       "core/string.cpp",      "core/support.cpp",
+            "core/target.cpp",       "core/type.cpp",          "core/virtmem.cpp",     "core/zone.cpp",
+            "core/zonehash.cpp",     "core/zonelist.cpp",      "core/zonestack.cpp",   "core/zonetree.cpp",
+            "core/zonevector.cpp",   "x86/x86assembler.cpp",   "x86/x86builder.cpp",   "x86/x86compiler.cpp",
+            "x86/x86emithelper.cpp", "x86/x86formatter.cpp",   "x86/x86func.cpp",      "x86/x86instapi.cpp",
+            "x86/x86instdb.cpp",     "x86/x86operand.cpp",     "x86/x86rapass.cpp",
+        } });
+    }
+    // Its embedding API as a Zig module (Zig 0.17 has no @cImport).
+    const api = b.addTranslateC(.{ .root_source_file = wamr_dep.path("core/iwasm/include/wasm_export.h"), .target = target, .optimize = optimize, .link_libc = true });
+    const mod = api.createModule();
+    mod.linkLibrary(lib);
+    return mod;
+}
+
+/// The GUI's Wasm widgets (apps/gui/wasm_widgets.zig): WAMR, and the
+/// sample module built for wasm32-freestanding and embedded. Null while
+/// WAMR's packages are being fetched.
+fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, dep_optimize: std.builtin.OptimizeMode) ?void {
+    gui.addImport("wamr", wamrModule(b, target, optimize, dep_optimize) orelse return null);
+    const sample = b.addExecutable(.{
+        .name = "colour-mixer",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("apps/gui/wasm/colour_mixer.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            .optimize = .ReleaseSmall,
+        }),
+    });
+    sample.entry = .disabled;
+    sample.rdynamic = true;
+    // A small module: 64 KiB of stack, memory as it needs.
+    sample.stack_size = 64 * 1024;
+    gui.addAnonymousImport("wasm_sample", .{ .root_source_file = sample.getEmittedBin() });
+    b.getInstallStep().dependOn(&b.addInstallFile(sample.getEmittedBin(), "wasm/colour-mixer.wasm").step);
 }

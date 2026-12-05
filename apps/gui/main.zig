@@ -30,6 +30,7 @@ const richtext = @import("graven_richtext");
 const icons = @import("icons.zig");
 const menus = @import("menus.zig");
 const maturity = @import("maturity.zig");
+const wasm_widgets = @import("wasm_widgets.zig");
 const iconfile = @import("iconfile.zig");
 const motd = @import("motd.zig");
 const use_cases = @import("use_cases.zig");
@@ -5818,6 +5819,11 @@ fn runAction(inv: keymap.Invocation) bool {
     // Unfinished, outside developer mode: nothing runs it.
     if (maturity.hidden(keymap.R.actionName(inv.action))) return false;
     switch (inv.action) {
+        kact("tools.wasm-widgets") => {
+            wasm_widgets.open = !wasm_widgets.open;
+            dvui.refresh(null, @src(), null);
+            return true;
+        },
         kact("tools.developer-mode") => {
             setDeveloperMode(!maturity.on);
             return true;
@@ -6141,6 +6147,10 @@ fn loadPrefs() void {
     if (platform.env("GRAVEN_DEV")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
         maturity.forced = true;
         maturity.on = true;
+    };
+    // GRAVEN_WASM=1: the Wasm widgets window open from the start.
+    if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
+        wasm_widgets.open = true;
     };
     if (!maturity.forced) if (ps.get("tools.developer_mode")) |v| if (v == .boolean) {
         maturity.on = v.boolean;
@@ -6528,6 +6538,32 @@ fn resetLayout() void {
     saved_prefs = currentPrefs();
     if (ps.save(dvui.io)) |msg| tell(msg);
     dvui.refresh(null, @src(), null);
+}
+
+/// Tools › Wasm widgets (prototype): a window whose body a Wasm module
+/// draws (wasm_widgets.zig), at the central area's top right; it can be
+/// moved.
+fn wasmWidgetsWindow() void {
+    const saved_group = pushGroup("dialog.wasm-widgets");
+    defer popGroup(saved_group);
+    const S = struct {
+        var r: dvui.Rect = .{};
+    };
+    const c = region_rect;
+    if (c.w <= 0 or c.h <= 0) return;
+    // Kept at the central area's top right as it sizes to its content.
+    S.r.x = c.x + c.w - S.r.w - 24;
+    S.r.y = c.y + 24;
+    var fw = dvui.floatingWindow(@src(), .{ .rect = &S.r, .resize = .none }, overlayOptions(17).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
+    defer fw.deinit();
+    fw.autoSize();
+    var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 12, .y = 8, .w = 8 } });
+    dvui.labelNoFmt(@src(), "Wasm widget", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
+    if (dvui.button(@src(), "×", .{}, .{ .gravity_x = 1, .padding = .{ .x = 6, .w = 6 } })) wasm_widgets.open = false;
+    hdr.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .{ .x = 12, .w = 12, .h = 12 } });
+    defer body.deinit();
+    wasm_widgets.body(tell);
 }
 
 /// View › Pane layout › Save layout as… is asking for a name.
@@ -6931,6 +6967,7 @@ fn overlays() !void {
     }
     if (export_prompt) exportPrompt();
     if (layout_prompt) layoutPrompt();
+    if (wasm_widgets.open and !maturity.hidden("tools.wasm-widgets")) wasmWidgetsWindow();
     if (image_prompt) imagePrompt();
     if (file_prompt) |kind| filePrompt(kind);
     if (constrain_prompt != null) constrainPromptWindow();
@@ -7839,6 +7876,7 @@ fn menu() ?dvui.App.Result {
         // Developer tools, below it: shown in developer mode only.
         if (maturity.on) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 2 });
         if (menuAction("menu.tools.inspector", inspector.open, "global", kact("tools.inspector"), 0, false, 3)) m.close();
+        if (menuAction("menu.tools.wasm-widgets", wasm_widgets.open, "global", kact("tools.wasm-widgets"), 0, false, 4)) m.close();
     }
     return null;
 }
