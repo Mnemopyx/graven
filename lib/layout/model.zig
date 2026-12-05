@@ -525,6 +525,95 @@ pub const TileTrack = struct {
     /// prototype's colour slot of this name, else `colour`, else the ink.
     colour_slot: []const u8 = "",
     colour: ?art_.Color = null,
+    /// A cell of one of the prototype's tables (plan 4): its box is the
+    /// table's cell, not `place`.
+    cell: ?TableCell = null,
+    /// Text every piece shows here (a table's row label): set, no build
+    /// sheet column fills it.
+    text: []const u8 = "",
+};
+
+/// Where a track lies in a table: the table's ID, its row and column.
+pub const TableCell = struct { table: ObjectId, row: u32, col: u32 };
+
+/// A table's column (plan 4, the owner 2026-12-05): `width` mm when it is
+/// above 0, else a `share` of the width the fixed columns leave.
+pub const TableColumn = struct { width: f64 = 0, share: f64 = 1 };
+
+/// Which rules a table draws, in its pen.
+pub const TableRules = struct {
+    frame: bool = false,
+    /// Under its first row.
+    header: bool = true,
+    /// Between its rows (other than under the header).
+    rows: bool = false,
+    columns: bool = false,
+};
+
+/// A table on a prototype's face (plan 4, the owner 2026-12-05: tables
+/// whose cells reflect sheet cells; they go anywhere a track goes): a
+/// grid of cells in a box, each cell one of the prototype's tracks
+/// (`TileTrack.cell`), so a build sheet's column of a cell's name fills
+/// it on each piece, and its text wraps, takes a style, alignment and
+/// colour as any track's does.
+pub const TileTable = struct {
+    id: ObjectId = .none,
+    name: []const u8,
+    /// Its box: the face less this inset.
+    place: FacePlace = .{},
+    columns: []const TableColumn = &.{},
+    /// Each row's height, mm; 0: as tall as its tallest cell needs.
+    rows: []const f64 = &.{},
+    /// Its rules' pen (a stroke style); none: no rules.
+    pen: ObjectId = .none,
+    rules: TableRules = .{},
+    /// Between a cell's edge and its text, mm.
+    padding: f64 = 0.8,
+};
+
+/// The cells of a sheet a canvas table mirrors (plan 4): visible columns
+/// (0 is the rows' names, then the sheet's columns) and rows from the
+/// first, `cols` and `rows` of them (0: all the rest, so the table grows
+/// and shrinks with the sheet).
+pub const SheetRange = struct {
+    sheet: ObjectId = .none,
+    first_row: u32 = 0,
+    first_col: u32 = 0,
+    rows: u32 = 0,
+    cols: u32 = 0,
+    /// A header row from the columns' names.
+    header: bool = true,
+};
+
+/// A table set straight on a canvas, page or panel (plan 4): a box at
+/// `origin` (its top-left corner, mm in the parent's frame) `width` wide,
+/// as tall as its rows, its cells a sheet range's.
+pub const CanvasTable = struct {
+    id: ObjectId = .none,
+    name: []const u8,
+    origin: geom.Point = .{ .x = 0, .y = 0 },
+    width: f64 = 100,
+    /// Columns (missing ones share what is left), each row's height (0 or
+    /// missing: as tall as its text), rules, pen and padding.
+    table: TileTable,
+    source: SheetRange = .{},
+    style: StyleId = .none,
+    /// The header row's style; none: the table's.
+    header_style: StyleId = .none,
+    /// Its columns' alignments in turn; missing: the first start, the
+    /// rest end.
+    alignments: []const Align = &.{},
+
+    /// The sheet columns and rows it shows, clipped to the sheet.
+    pub fn span(t: CanvasTable, sh: *const LegendSheet) struct { col0: usize, cols: usize, row0: usize, rows: usize } {
+        const all_cols = sh.columns.items.len + 1;
+        const col0 = @min(t.source.first_col, all_cols);
+        const cols = if (t.source.cols == 0) all_cols - col0 else @min(t.source.cols, all_cols - col0);
+        const all_rows = sh.rows.items.len;
+        const row0 = @min(t.source.first_row, all_rows);
+        const rows = if (t.source.rows == 0) all_rows - row0 else @min(t.source.rows, all_rows - row0);
+        return .{ .col0 = col0, .cols = cols, .row0 = row0, .rows = rows };
+    }
 };
 
 /// A tile's content in one of its prototype's tracks: runs of text and
@@ -576,6 +665,8 @@ pub const TilePrototype = struct {
     sketch: ?PrototypeSketch = null,
     /// Its colour slots (`ColourSlot`).
     colours: []const ColourSlot = &.{},
+    /// Its tables (`TileTable`).
+    tables: []const TileTable = &.{},
     /// The 3D references its tiles carry, by tile size (see `TileSolid`).
     solids: []const TileSolid = &.{},
     /// Its tiles' height in 3D views where they carry no 3D reference, mm:
@@ -1597,6 +1688,8 @@ pub const Space = struct {
     /// Content layouts (tracks and regions) set straight on it, in its
     /// coordinates.
     regions: std.ArrayList(TileRegion) = .empty,
+    /// Tables set straight on it (plan 4).
+    tables: std.ArrayList(CanvasTable) = .empty,
     /// Grids set straight on it.
     grids: std.ArrayList(Grid) = .empty,
     /// Older documents' own panel for loose objects (read, never written):
@@ -2487,6 +2580,8 @@ pub const Panel = struct {
     w: f64,
     h: f64,
     regions: std.ArrayList(TileRegion) = .empty,
+    /// Tables set straight on it (plan 4).
+    tables: std.ArrayList(CanvasTable) = .empty,
     /// Line art placed on the panel, drawn over its tracks.
     art: std.ArrayList(PanelArt) = .empty,
     /// Ink keep-out bands inside the panel's edges, mm: its ink area is the
@@ -3273,6 +3368,68 @@ pub const Model = struct {
             .space => |i| m.spaces.items[i].regions.items,
             .panel => |i| m.panels.items[i].regions.items,
         };
+    }
+
+    /// `parent`'s tables (plan 4).
+    pub fn tablesIn(m: *const Model, parent: Parent) []CanvasTable {
+        return switch (parent) {
+            .space => |i| m.spaces.items[i].tables.items,
+            .panel => |i| m.panels.items[i].tables.items,
+        };
+    }
+
+    fn tableList(m: *Model, parent: Parent) *std.ArrayList(CanvasTable) {
+        return switch (parent) {
+            .space => |i| &m.spaces.items[i].tables,
+            .panel => |i| &m.panels.items[i].tables,
+        };
+    }
+
+    /// A table on `parent` mirroring sheet `sheet` (all its rows, its
+    /// columns from the names on), its top-left corner at `origin`,
+    /// `width` wide, rules in pen `pen` (none: no rules).
+    pub fn addCanvasTable(m: *Model, parent: Parent, name: []const u8, origin: geom.Point, width: f64, sheet: ObjectId, style: StyleId, pen: ObjectId) Error!ObjectId {
+        if (m.sheetIndex(sheet) == null) return error.NoSuchObject;
+        if (!(width > 0)) return error.BadSize;
+        const id = m.newId();
+        try m.tableList(parent).append(m.a(), .{
+            .id = id,
+            .name = try m.a().dupe(u8, name),
+            .origin = origin,
+            .width = width,
+            .table = .{ .name = "", .pen = pen },
+            .source = .{ .sheet = sheet },
+            .style = style,
+        });
+        m.revision += 1;
+        return id;
+    }
+
+    /// Sets table `id` on `parent` to `to` (its ID kept).
+    pub fn setCanvasTable(m: *Model, parent: Parent, id: ObjectId, to: CanvasTable) Error!void {
+        const al = m.a();
+        for (m.tableList(parent).items) |*t| if (t.id == id) {
+            t.* = to;
+            t.id = id;
+            t.name = try al.dupe(u8, to.name);
+            t.table.columns = try al.dupe(TableColumn, to.table.columns);
+            t.table.rows = try al.dupe(f64, to.table.rows);
+            t.alignments = try al.dupe(Align, to.alignments);
+            m.revision += 1;
+            return;
+        };
+        return error.NoSuchObject;
+    }
+
+    /// Removes table `id` from `parent`.
+    pub fn removeCanvasTable(m: *Model, parent: Parent, id: ObjectId) Error!void {
+        const list = m.tableList(parent);
+        for (list.items, 0..) |t, i| if (t.id == id) {
+            _ = list.orderedRemove(i);
+            m.revision += 1;
+            return;
+        };
+        return error.NoSuchObject;
     }
 
     /// The list of `parent`'s content layouts, to add to or take from.
@@ -6462,11 +6619,126 @@ pub const Model = struct {
             tt.id = track;
             tt.name = try m.a().dupe(u8, to.name);
             tt.colour_slot = try m.a().dupe(u8, to.colour_slot);
+            tt.text = try m.a().dupe(u8, to.text);
             p.tracks = list;
             m.revision += 1;
             return;
         };
         return error.NoSuchTrack;
+    }
+
+    /// Adds a table to prototype `id` (plan 4): in the face less `inset`,
+    /// `columns` across and `rows` down (each row as tall as it needs), its
+    /// cells tracks in style `style` named `names` (row by row; missing or
+    /// empty ones "<name> <row>.<column>"), so a build sheet's columns of
+    /// those names fill them; rules in pen `pen`, under its first row.
+    /// Returns the table's ID.
+    pub fn addPrototypeTable(m: *Model, id: PrototypeId, name: []const u8, inset: Sides, columns: []const TableColumn, rows: u32, style: StyleId, cell_names: []const []const u8, pen: ObjectId) Error!ObjectId {
+        if (m.protoIndex(id) == null) return error.NoSuchPrototype;
+        if (columns.len == 0 or rows == 0) return error.BadSize;
+        const al = m.a();
+        const p = m.proto(id);
+        const tid = m.newId();
+        const heights = try al.alloc(f64, rows);
+        @memset(heights, 0);
+        const tables = try al.alloc(TileTable, p.tables.len + 1);
+        @memcpy(tables[0..p.tables.len], p.tables);
+        tables[p.tables.len] = .{ .id = tid, .name = try al.dupe(u8, name), .place = .{ .inset = inset }, .columns = try al.dupe(TableColumn, columns), .rows = heights, .pen = pen };
+        var tracks: std.ArrayList(TileTrack) = .empty;
+        try tracks.appendSlice(al, p.tracks);
+        for (0..rows) |r| for (0..columns.len) |c| {
+            const k = r * columns.len + c;
+            const given = if (k < cell_names.len) std.mem.trim(u8, cell_names[k], " ") else "";
+            const nm = if (given.len > 0) try al.dupe(u8, given) else try std.fmt.allocPrint(al, "{s} {d}.{d}", .{ name, r + 1, c + 1 });
+            try tracks.append(al, .{ .id = m.newId(), .name = nm, .style = style, .alignment = if (c == 0) .start else .end, .cell = .{ .table = tid, .row = @intCast(r), .col = @intCast(c) } });
+        };
+        p.tables = tables;
+        p.tracks = tracks.items;
+        // Its build sheets gain a column for each cell.
+        try m.addCellColumns(id);
+        try m.syncSheets();
+        m.revision += 1;
+        return tid;
+    }
+
+    /// Prototype `id`'s build sheets: a column for each of its table cells
+    /// that has none (and no text of its own).
+    fn addCellColumns(m: *Model, id: PrototypeId) Error!void {
+        for (m.sheets.items) |*sh| {
+            const b = sh.build orelse continue;
+            if (b.prototype != id) continue;
+            for (m.proto(id).tracks) |tt| {
+                if (tt.cell == null or tt.text.len > 0) continue;
+                const has = for (sh.columns.items) |c| {
+                    if (std.mem.eql(u8, c, tt.name)) break true;
+                } else false;
+                if (has) continue;
+                try m.addSheetColumn(sh.id, null, tt.name);
+            }
+        }
+    }
+
+    /// Sets prototype `id`'s table `table` (its box, columns, rows' heights,
+    /// pen, rules, padding). More columns or rows add cells (tracks named
+    /// "<table> r.c", in the style of its first cell); fewer remove the
+    /// cells past them.
+    pub fn setPrototypeTable(m: *Model, id: PrototypeId, table: ObjectId, to: TileTable) Error!void {
+        if (m.protoIndex(id) == null) return error.NoSuchPrototype;
+        if (to.columns.len == 0 or to.rows.len == 0) return error.BadSize;
+        const al = m.a();
+        const p = m.proto(id);
+        const list = try al.dupe(TileTable, p.tables);
+        for (list) |*t| if (t.id == table) {
+            const old_cols = t.columns.len;
+            const old_rows = t.rows.len;
+            t.* = to;
+            t.id = table;
+            t.name = try al.dupe(u8, to.name);
+            t.columns = try al.dupe(TableColumn, to.columns);
+            t.rows = try al.dupe(f64, to.rows);
+            p.tables = list;
+            if (old_cols != to.columns.len or old_rows != to.rows.len) {
+                var style: StyleId = .none;
+                var tracks: std.ArrayList(TileTrack) = .empty;
+                for (p.tracks) |tt| {
+                    if (tt.cell) |c| if (c.table == table) {
+                        if (style == .none) style = tt.style;
+                        if (c.row >= to.rows.len or c.col >= to.columns.len) continue;
+                    };
+                    try tracks.append(al, tt);
+                }
+                for (0..to.rows.len) |r| for (0..to.columns.len) |c| {
+                    if (r < old_rows and c < old_cols) continue;
+                    const nm = try std.fmt.allocPrint(al, "{s} {d}.{d}", .{ t.name, r + 1, c + 1 });
+                    try tracks.append(al, .{ .id = m.newId(), .name = nm, .style = style, .alignment = if (c == 0) .start else .end, .cell = .{ .table = table, .row = @intCast(r), .col = @intCast(c) } });
+                };
+                p.tracks = tracks.items;
+                try m.addCellColumns(id);
+                try m.syncSheets();
+            }
+            m.revision += 1;
+            return;
+        };
+        return error.NoSuchObject;
+    }
+
+    /// Removes prototype `id`'s table `table` and its cells.
+    pub fn removePrototypeTable(m: *Model, id: PrototypeId, table: ObjectId) Error!void {
+        if (m.protoIndex(id) == null) return error.NoSuchPrototype;
+        const al = m.a();
+        const p = m.proto(id);
+        var tables: std.ArrayList(TileTable) = .empty;
+        for (p.tables) |t| if (t.id != table) try tables.append(al, t);
+        if (tables.items.len == p.tables.len) return error.NoSuchObject;
+        var tracks: std.ArrayList(TileTrack) = .empty;
+        for (p.tracks) |tt| {
+            if (tt.cell) |c| if (c.table == table) continue;
+            try tracks.append(al, tt);
+        }
+        p.tables = tables.items;
+        p.tracks = tracks.items;
+        try m.syncSheets();
+        m.revision += 1;
     }
 
     /// Sets prototype `id`'s colour slots (plan 3): names unique and not
@@ -7912,6 +8184,7 @@ pub const Model = struct {
         if (m.flowIndex(into) == null) return error.NoSuchObject;
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = .none };
         for (m.proto(prototype).tracks) |tt| {
+            if (tt.text.len > 0) continue;
             try sh.columns.append(m.a(), try m.a().dupe(u8, tt.name));
             try sh.measures.append(m.a(), .{});
         }

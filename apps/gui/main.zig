@@ -903,6 +903,8 @@ const Context = union(enum) {
     reference3d: usize,
     /// A grid on a panel.
     grid: struct { parent: Parent, index: usize },
+    /// A table set straight on a workspace or panel (plan 4).
+    table: struct { parent: Parent, id: layout.model.ObjectId },
     /// The file's tile prototypes, and one of them.
     prototypes,
     prototype: layout.model.PrototypeId,
@@ -971,6 +973,7 @@ const Context = union(enum) {
             .references3d => "3D references",
             .reference3d => "3D reference",
             .grid => "Grid",
+            .table => "Table",
             .prototypes => "Tile prototypes",
             .prototype => "Tile prototype",
             .flows => "Flows",
@@ -6496,6 +6499,9 @@ fn contextValid(c: Context) bool {
         .references3d => true,
         .reference3d => |i| i < m.references3d.items.len,
         .grid => |g| m.hasParent(g.parent) and g.index < m.gridsIn(g.parent).len,
+        .table => |t| m.hasParent(t.parent) and for (m.tablesIn(t.parent)) |ct| {
+            if (ct.id == t.id) break true;
+        } else false,
         .prototype => |id| m.protoIndex(id) != null,
         .flows => true,
         .flow => |id| m.flowIndex(id) != null,
@@ -8699,6 +8705,7 @@ fn sheetProperties(id: layout.model.ObjectId) void {
     }
     propText("Columns", "name, {s}", .{cb[0..n]}, 2);
     propText("Rows", "{d}", .{sh.rows.items.len}, 3);
+    keyButton(@src(), "place-as-a-table", 0, .{ .id_extra = 40, .expand = .horizontal, .margin = .{ .y = 8 } });
     if (sh.data) {
         // A data sheet: its rows stand alone, named, for parameters to
         // read; a built-in's copy is read-only.
@@ -8744,6 +8751,116 @@ fn sheetProperties(id: layout.model.ObjectId) void {
     propText("", "Its keys' legends come from it; editing one on its key edits its cell.", .{}, 6);
     keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+}
+
+/// A table's columns as typed: "auto" (or empty, "*") shares what is
+/// left, "2*" takes two shares, a number is a width in mm.
+fn tableColumnsText(cols: []const layout.model.TableColumn) []const u8 {
+    const ar = dvui.currentWindow().arena();
+    var out: std.ArrayList(u8) = .empty;
+    for (cols, 0..) |c, k| {
+        if (k > 0) out.appendSlice(ar, ", ") catch {};
+        if (c.width > 0) out.print(ar, "{d}", .{c.width}) catch {} else if (c.share != 1) out.print(ar, "{d}*", .{c.share}) catch {} else out.appendSlice(ar, "auto") catch {};
+    }
+    return out.items;
+}
+
+fn parseTableColumns(text: []const u8) ?[]const layout.model.TableColumn {
+    const ar = dvui.currentWindow().arena();
+    var out: std.ArrayList(layout.model.TableColumn) = .empty;
+    var it = std.mem.splitScalar(u8, text, ',');
+    while (it.next()) |raw| {
+        const t = std.mem.trim(u8, raw, " ");
+        if (t.len == 0 or std.mem.eql(u8, t, "auto") or std.mem.eql(u8, t, "*")) {
+            out.append(ar, .{}) catch return null;
+        } else if (t[t.len - 1] == '*') {
+            const v = std.fmt.parseFloat(f64, std.mem.trim(u8, t[0 .. t.len - 1], " ")) catch return null;
+            out.append(ar, .{ .share = v }) catch return null;
+        } else {
+            const v = std.fmt.parseFloat(f64, std.mem.trimEnd(u8, std.mem.trimEnd(u8, t, "m"), " ")) catch return null;
+            if (!(v > 0)) return null;
+            out.append(ar, .{ .width = v }) catch return null;
+        }
+    }
+    return if (out.items.len > 0) out.items else null;
+}
+
+/// A table's layout properties (columns, padding, rules), from `n`; true
+/// when `t` was changed.
+fn tableLayoutProps(t: *layout.model.TileTable, n: usize) bool {
+    var changed = false;
+    if (textProp("Columns", tableColumnsText(t.columns), n)) |typed| {
+        if (parseTableColumns(typed)) |cols| {
+            t.columns = cols;
+            changed = true;
+        } else tell("Columns: widths in mm, or auto (or 2* for two shares of what is left), separated by commas. ");
+    }
+    if (numberProp("Padding, mm", t.padding, 0, 100, n + 1)) |v| {
+        t.padding = v;
+        changed = true;
+    }
+    inline for (.{ .{ "Rule under the header", "header" }, .{ "Rules between rows", "rows" }, .{ "Rules between columns", "columns" }, .{ "Frame", "frame" } }, 0..) |r, i| {
+        var on = @field(t.rules, r[1]);
+        if (tcheckbox(@src(), &on, r[0], .{ .id_extra = n + 2 + i })) {
+            @field(t.rules, r[1]) = on;
+            changed = true;
+        }
+    }
+    if (changed and t.pen == .none) t.pen = tablePen();
+    return changed;
+}
+
+/// The pen tables' rules are drawn in: the document's first stroke style,
+/// else a new hairline one.
+fn tablePen() layout.model.ObjectId {
+    if (state.model.stroke_styles.items.len > 0) return state.model.stroke_styles.items[0].id;
+    return act(.addStrokeStyle, .{ "Table rule", layout.figure.Stroke{ .color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b }, .width = 0.25 } }) catch .none;
+}
+
+/// A table on a workspace or panel (plan 4): where it sits, its sheet
+/// range and its layout.
+fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
+    const saved_group = pushGroup("table");
+    defer popGroup(saved_group);
+    const m = &state.model;
+    const t = for (m.tablesIn(parent)) |ct| {
+        if (ct.id == id) break ct;
+    } else return;
+    var next = t;
+    var changed = false;
+    if (textProp("Name", t.name, 1)) |name| {
+        next.name = name;
+        changed = true;
+    }
+    if (numberProp("Left, mm", t.origin.x, -100000, 100000, 2)) |v| {
+        next.origin.x = v;
+        changed = true;
+    }
+    if (numberProp("Top, mm", t.origin.y, -100000, 100000, 3)) |v| {
+        next.origin.y = v;
+        changed = true;
+    }
+    if (numberProp("Width, mm", t.width, 1, 100000, 4)) |v| {
+        next.width = v;
+        changed = true;
+    }
+    if (m.sheetIndex(t.source.sheet)) |si| propText("Sheet", "{s}", .{m.sheets.items[si].name}, 5) else propText("Sheet", "none (removed)", .{}, 5);
+    inline for (.{ .{ "First row", "first_row" }, .{ "First column", "first_col" }, .{ "Rows shown", "rows" }, .{ "Columns shown", "cols" } }, 0..) |f, i| {
+        const shown: f64 = @floatFromInt(@field(t.source, f[1]) + @as(u32, if (i < 2) 1 else 0));
+        if (numberProp(f[0], shown, if (i < 2) 1 else 0, 100000, 6 + i)) |v| {
+            const k: u32 = @intFromFloat(@max(0, @round(v)));
+            @field(next.source, f[1]) = if (i < 2) k -| 1 else k;
+            changed = true;
+        }
+    }
+    var header = t.source.header;
+    if (tcheckbox(@src(), &header, "Header of column names", .{ .id_extra = 10 })) {
+        next.source.header = header;
+        changed = true;
+    }
+    if (tableLayoutProps(&next.table, 11)) changed = true;
+    if (changed) actM(mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next }) catch tell("That table cannot be set so. ");
+    keyButton(@src(), "remove-table", 0, .{ .id_extra = 30, .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// A build sheet's properties: what it makes and where, the column its
@@ -8878,7 +8995,7 @@ fn groupTree(id: layout.model.ObjectId, d: usize) void {
 }
 
 fn hasChildren(panel: layout.model.Panel) bool {
-    return panel.regions.items.len > 0 or panel.art.items.len > 0 or panel.grids.items.len > 0;
+    return panel.regions.items.len > 0 or panel.art.items.len > 0 or panel.grids.items.len > 0 or panel.tables.items.len > 0;
 }
 
 /// A panel's art, or a workspace's or a panel's grids and content layouts
@@ -8890,6 +9007,7 @@ fn parentChildren(pi: Parent, d: usize) void {
             _ = treeNode(.{ .art = .{ .panel = pn, .index = ai } }, pa.name, d, false, false);
         };
         for (state.model.gridsIn(pi), 0..) |g, gi| _ = treeNode(.{ .grid = .{ .parent = pi, .index = gi } }, g.name, d, false, g.default_name);
+        for (state.model.tablesIn(pi)) |t| _ = treeNode(.{ .table = .{ .parent = pi, .id = t.id } }, t.name, d, false, false);
         for (state.model.regionsIn(pi), 0..) |region, ri| {
             // The rows lying in it; in a thread, numbered through the
             // thread's flow, and named by their place in this track.
@@ -9452,7 +9570,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .figure_place, .constraints, .constraint => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .figure_place, .constraints, .constraint, .table => false,
     };
 }
 
@@ -24733,6 +24851,76 @@ const button_handlers = [_]ButtonHandler{
             act(.removePrototypeTrack, .{ id, tracks[k].id }) catch {};
         }
     }.f),
+    handler("prototype.add-table", struct {
+        fn f(_: i32) void {
+            const id = switch (state.context) {
+                .prototype => |id| id,
+                else => return,
+            };
+            const p = state.model.proto(id).*;
+            var nb: [32]u8 = undefined;
+            var name: []const u8 = "Table";
+            var k: usize = 2;
+            while (for (p.tables) |t| {
+                if (std.mem.eql(u8, t.name, name)) break true;
+            } else false) : (k += 1) name = std.fmt.bufPrint(&nb, "Table {d}", .{k}) catch return;
+            // Over the lower half of its face, two columns (the second
+            // 15 mm), three rows, in its first track's style.
+            const b = p.body_inset;
+            const fi = p.face_inset;
+            const ph = (p.unit orelse 19.05) * p.smallest(.row, .across);
+            const top = b.top + fi.top + ph / 2;
+            const inset: layout.model.Sides = .{ .left = b.left + fi.left + 2, .right = b.right + fi.right + 2, .top = top, .bottom = b.bottom + fi.bottom + 2 };
+            const style = if (p.tracks.len > 0) p.tracks[0].style else if (state.model.styles.items.len > 0) state.model.styles.items[0].id else layout.model.StyleId.none;
+            _ = act(.addPrototypeTable, .{ id, name, inset, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 15 } }), @as(u32, 3), style, @as([]const []const u8, &.{}), tablePen() }) catch {
+                tell("A table cannot be added here. ");
+                return;
+            };
+            state.context = .{ .prototype = id };
+            tell("A table on its face: each cell a track (named in Slots), so a build sheet's column of that name fills it on each piece. ");
+        }
+    }.f),
+    handler("prototype.table.*.remove-table", struct {
+        fn f(arg: i32) void {
+            const id = switch (state.context) {
+                .prototype => |id| id,
+                else => return,
+            };
+            const p = state.model.proto(id).*;
+            const k: usize = @intCast(arg);
+            if (k >= p.tables.len) return;
+            act(.removePrototypeTable, .{ id, p.tables[k].id }) catch {};
+        }
+    }.f),
+    handler("table.remove-table", struct {
+        fn f(_: i32) void {
+            const t = switch (state.context) {
+                .table => |t| t,
+                else => return,
+            };
+            act(.removeCanvasTable, .{ t.parent, t.id }) catch return;
+            state.context = .{ .space = shown_space };
+        }
+    }.f),
+    handler("sheet.place-as-a-table", struct {
+        fn f(_: i32) void {
+            const id = switch (state.context) {
+                .sheet => |id| id,
+                else => return,
+            };
+            const si = state.model.sheetIndex(id) orelse return;
+            const parent: Parent = .{ .space = shown_space };
+            const style = if (state.model.styles.items.len > 0) state.model.styles.items[0].id else layout.model.StyleId.none;
+            const width: f64 = 120;
+            const at: geom.Point = .{ .x = state.view.cx - width / 2, .y = state.view.cy + 40 };
+            const tid = act(.addCanvasTable, .{ parent, state.model.sheets.items[si].name, at, width, id, style, tablePen() }) catch {
+                tell("This sheet cannot be placed as a table here. ");
+                return;
+            };
+            state.context = .{ .table = .{ .parent = parent, .id = tid } };
+            tell("A table mirroring the sheet: its rows grow and shrink with the sheet's. ");
+        }
+    }.f),
     handler("prototype.add-colour-slot", struct {
         fn f(_: i32) void {
             const id = switch (state.context) {
@@ -26999,6 +27187,7 @@ fn properties() !void {
         .space => |si| if (si < state.model.spaces.items.len) {
             if (state.model.isCanvas(si)) try canvasProperties() else try frameProperties(si);
         },
+        .table => |t| canvasTableProperties(t.parent, t.id),
         .panel => |pi| {
             const panel = state.model.panels.items[pi];
             if (textProp("Name", panel.name, 1)) |name| actM(mergeKey(.{ "panel name", pi }), .renamePanel, .{ pi, name }) catch {};
@@ -27383,6 +27572,10 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
             next.name = name;
             changed = true;
         }
+        if (tt.cell != null) if (textProp("Fixed text", tt.text, n * 8 + 5)) |text| {
+            next.text = text;
+            changed = true;
+        };
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 1 });
             defer row.deinit();
@@ -27479,6 +27672,25 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
         keyButton(@src(), "remove-colour-slot", @intCast(k), .{ .id_extra = n + 2, .gravity_x = 1 });
     }
     if (p.colours.len > 0) endSection();
+    // Its tables (plan 4): each cell a track, filled from the piece's row
+    // by the cell's name.
+    for (p.tables, 0..) |t, k| {
+        const n = 1800 + k * 12;
+        headingAs(scopeId("prototype.table", t.name), "Table {s}", .{t.name}, n);
+        var next = t;
+        var changed = false;
+        if (numberProp("Rows", @floatFromInt(t.rows.len), 1, 200, n + 1)) |v| {
+            const rows = dvui.currentWindow().arena().alloc(f64, @intFromFloat(@max(1, @round(v)))) catch return;
+            for (rows, 0..) |*r, i| r.* = if (i < t.rows.len) t.rows[i] else 0;
+            next.rows = rows;
+            changed = true;
+        }
+        if (tableLayoutProps(&next, n + 2)) changed = true;
+        if (changed) actM(mergeKey(.{ "proto table", id, t.id }), .setPrototypeTable, .{ id, t.id, next }) catch tell("That table cannot be set so. ");
+        keyButton(@src(), "remove-table", @intCast(k), .{ .id_extra = n + 10, .gravity_x = 1 });
+    }
+    if (p.tables.len > 0) endSection();
+    keyButton(@src(), "add-table", 0, .{ .id_extra = 794, .gravity_x = 1, .margin = .{ .y = 8 } });
     keyButton(@src(), "add-colour-slot", 0, .{ .id_extra = 796, .gravity_x = 1, .margin = .{ .y = 8 } });
     keyButton(@src(), "add-colour-area", 0, .{ .id_extra = 795, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "add-picture-slot", 0, .{ .id_extra = 797, .expand = .horizontal, .margin = .{ .y = 8 } });
@@ -28064,9 +28276,25 @@ fn loadDeedsSample() void {
         .colours = band,
         .tracks = &.{
             .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } }, .colour = white },
-            .{ .name = "rent", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 18 } }, .colour_slot = "band" },
         },
     }}) catch return;
+    // Its rents as a table (plan 4): a label on every deed, each value
+    // from the deed's row of the sheet by its cell's name.
+    const rent_names = [_][]const u8{ "", "rent", "", "1 dome", "", "2 domes", "", "3 domes", "", "4 domes", "", "tower" };
+    const rent_labels = [_][]const u8{ "Rent", "With 1 dome", "With 2 domes", "With 3 domes", "With 4 domes", "With a tower" };
+    const rents = act(.addPrototypeTable, .{ deed, "Rents", layout.model.Sides{ .left = 2, .right = 2, .top = 18, .bottom = 4 }, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 14 } }), @as(u32, 6), style, @as([]const []const u8, &rent_names), tablePen() }) catch return;
+    for (state.model.proto(deed).tracks) |tt| {
+        const cell = tt.cell orelse continue;
+        if (cell.table != rents or cell.col != 0) continue;
+        var next = tt;
+        next.text = rent_labels[cell.row];
+        _ = act(.setPrototypeTrack, .{ deed, tt.id, next }) catch {};
+    }
+    {
+        var t = state.model.proto(deed).tables[0];
+        t.rules = .{ .header = true, .rows = false, .frame = false };
+        _ = act(.setPrototypeTable, .{ deed, rents, t }) catch {};
+    }
     const station = act(.addPrototype, .{layout.model.TilePrototype{
         .name = "Station",
         .unit = 63,
@@ -28098,25 +28326,41 @@ fn loadDeedsSample() void {
             return null;
         }
     };
-    const deeds = [_][4][]const u8{
-        .{ "Crater Row", "Rent 4", "sienna", "" },
-        .{ "Dust Basin", "Rent 6", "sienna", "" },
-        .{ "Orbit Avenue", "Rent 10", "deepskyblue", "" },
-        .{ "Comet Court", "Rent 12", "deepskyblue", "" },
-        .{ "Nebula Drive", "Rent 16", "mediumorchid", "" },
-        .{ "Starlight Strip", "Rent 20", "darkorange", "" },
-        .{ "Launch Station", "Rent 25", "#1d1d1b", "Station" },
+    const deeds = [_][9][]const u8{
+        .{ "Crater Row", "4", "20", "60", "180", "320", "450", "sienna", "" },
+        .{ "Dust Basin", "6", "30", "90", "270", "400", "550", "sienna", "" },
+        .{ "Orbit Avenue", "10", "50", "150", "450", "625", "750", "deepskyblue", "" },
+        .{ "Comet Court", "12", "60", "180", "500", "700", "900", "deepskyblue", "" },
+        .{ "Nebula Drive", "16", "80", "220", "600", "800", "1000", "mediumorchid", "" },
+        .{ "Starlight Strip", "20", "100", "300", "750", "925", "1100", "darkorange", "" },
+        .{ "Launch Station", "25", "", "", "", "", "", "#1d1d1b", "Station" },
     };
+    const value_cols = [_][]const u8{ "rent", "1 dome", "2 domes", "3 domes", "4 domes", "tower" };
     for (deeds, 0..) |row, k| {
         if (k > 0) _ = act(.addSheetRow, .{ id, null, row[0] }) catch return;
         _ = act(.setSheetCell, .{ id, k, 0, row[0] }) catch {};
         if (Col.of(id, "title")) |c| _ = act(.setSheetCell, .{ id, k, c, row[0] }) catch {};
-        if (Col.of(id, "rent")) |c| _ = act(.setSheetCell, .{ id, k, c, row[1] }) catch {};
-        if (Col.of(id, "band")) |c| _ = act(.setSheetCell, .{ id, k, c, row[2] }) catch {};
-        if (row[3].len > 0) _ = act(.setSheetCell, .{ id, k, design + 1, row[3] }) catch {};
+        for (value_cols, 1..) |name, v| if (Col.of(id, name)) |c| {
+            _ = act(.setSheetCell, .{ id, k, c, row[v] }) catch {};
+        };
+        if (Col.of(id, "band")) |c| _ = act(.setSheetCell, .{ id, k, c, row[7] }) catch {};
+        if (row[8].len > 0) _ = act(.setSheetCell, .{ id, k, design + 1, row[8] }) catch {};
+    }
+    // A price list beside the deck: a canvas table mirroring the sheet,
+    // from its titles to its towers.
+    const list = act(.addCanvasTable, .{ Parent{ .space = shown_space }, "Price list", geom.Point{ .x = 205, .y = 0 }, 150.0, id, style, tablePen() }) catch return;
+    if (for (state.model.tablesIn(.{ .space = shown_space })) |ct| {
+        if (ct.id == list) break ct;
+    } else null) |ct| {
+        var t = ct;
+        t.source.first_col = 1;
+        t.source.cols = 7;
+        t.table.columns = &.{ .{ .width = 40 }, .{}, .{}, .{}, .{}, .{}, .{} };
+        t.table.rules = .{ .header = true, .rows = true, .frame = true };
+        _ = act(.setCanvasTable, .{ Parent{ .space = shown_space }, list, t }) catch {};
     }
     state.context = .{ .sheet = id };
-    state.view.fit = .{ .x0 = -10, .y0 = -3 * 88 - 10, .x1 = 3 * 63 + 10, .y1 = 10 };
+    state.view.fit = .{ .x0 = -10, .y0 = -3 * 88 - 10, .x1 = 205 + 150 + 10, .y1 = 10 };
 }
 
 fn loadDialSample() void {

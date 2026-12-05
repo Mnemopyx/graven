@@ -302,6 +302,189 @@ fn ruleInk(a: Allocator, m: *const Model, rule: model.ParagraphRule, y: f64, x0:
     return .{ .box = o.bounds(), .shapes = shapes };
 }
 
+/// A line from `p0` to `p1` in stroke style `pen`'s ink; null with no
+/// pen or no length.
+fn penLine(a: Allocator, m: *const Model, pen_id: model.ObjectId, p0: Point, p1: Point) Allocator.Error!?art.Shape {
+    const i = m.strokeStyleIndex(pen_id) orelse return null;
+    const pen = m.stroke_styles.items[i].stroke;
+    if (!(pen.width > 0) or (p0.x == p1.x and p0.y == p1.y)) return null;
+    const pts = try a.dupe(Point, &.{ p0, p1 });
+    var lines: std.ArrayList(geom.stroke.Polyline) = .empty;
+    const line: geom.stroke.Polyline = .{ .pts = pts, .closed = false };
+    if (pen.dash.len == 0) try lines.append(a, line) else try geom.stroke.dashed(a, line, pen.dash, pen.dash_offset, &lines);
+    const o = try geom.stroke.stroke(a, lines.items, .{ .width = pen.width, .cap = pen.cap, .join = pen.join, .miter_limit = pen.miter_limit }, model.figure_tolerance);
+    if (o.contours.len == 0) return null;
+    return .{ .name = "rule", .outline = o, .paint = .{ .fill = .{ .solid = pen.color }, .pen = true } };
+}
+
+/// A table's grid on a tile (plan 4): its column edges left to right and
+/// its row edges top to bottom, mm.
+pub const TableGrid = struct { xs: []const f64, ys: []const f64 };
+
+/// Tile `tile`'s content in its prototype's track `tt`: its own, else
+/// the track's fixed text (a table's row label).
+fn trackItems(a: Allocator, m: *const Model, tile: TileId, tt: model.TileTrack) Allocator.Error![]const model.Item {
+    if (m.tileFlow(tile, tt.id)) |f| if (f.items.items.len > 0) return f.items.items;
+    if (tt.text.len == 0) return &.{};
+    return textItems(a, tt.style, tt.text);
+}
+
+/// Text as a flow's items: runs in `style`, a hard break at each newline.
+fn textItems(al: Allocator, style: StyleId, text: []const u8) Allocator.Error![]const model.Item {
+    var out: std.ArrayList(model.Item) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var first = true;
+    while (lines.next()) |line| {
+        if (!first) try out.append(al, .{ .what = .hard_break });
+        first = false;
+        if (line.len > 0) try out.append(al, .{ .what = .{ .run = .{ .style = style, .content = line } } });
+    }
+    return out.items;
+}
+
+/// A table cell's content, for laying out its grid.
+const GridCell = struct { row: usize, col: usize, style: StyleId, items: []const model.Item };
+
+/// A table's grid in `box` (its top edge the table's; it may run past the
+/// bottom): `ncols` columns, fixed ones (`columns`) their widths, the rest
+/// sharing what is left; `nrows` rows, their fixed heights (`rows`), or
+/// as tall as their tallest cell's text needs, its words set greedily in
+/// lines of its style's pitch, plus padding.
+fn tableGrid(a: Allocator, labels: *Labels, columns: []const model.TableColumn, ncols: usize, rows: []const f64, nrows: usize, padding: f64, box: Box, cells: []const GridCell) Allocator.Error!TableGrid {
+    const xs = try a.alloc(f64, ncols + 1);
+    var fixed: f64 = 0;
+    var shares: f64 = 0;
+    for (0..ncols) |k| {
+        const c: model.TableColumn = if (k < columns.len) columns[k] else .{};
+        if (c.width > 0) fixed += c.width else shares += @max(0, c.share);
+    }
+    const rest = @max(0, box.width() - fixed);
+    xs[0] = box.x0;
+    for (0..ncols) |k| {
+        const c: model.TableColumn = if (k < columns.len) columns[k] else .{};
+        xs[k + 1] = xs[k] + if (c.width > 0) c.width else if (shares > 0) rest * @max(0, c.share) / shares else 0;
+    }
+    const ys = try a.alloc(f64, nrows + 1);
+    ys[0] = box.y1;
+    for (0..nrows) |r| {
+        var h = if (r < rows.len) rows[r] else 0;
+        if (!(h > 0)) {
+            h = 0;
+            for (cells) |cell| {
+                if (cell.row != r or cell.col >= ncols) continue;
+                const ctx = labels.context(cell.style);
+                const cap = if (ctx) |c| c.cap_height else 2;
+                const pitch: f64 = if (ctx) |c| c.line_pitch else 1.4 * cap;
+                const inner = @max(1e-3, xs[cell.col + 1] - xs[cell.col] - 2 * padding);
+                var lines: f64 = 1;
+                var x: f64 = 0;
+                const space = 0.3 * cap;
+                for (cell.items) |item| switch (item.what) {
+                    .run => |run| {
+                        if (run.equation) {
+                            if (try labels.get(.{ .style = run.style, .anchor = .start, .box = null, .markup = run.content, .math = true })) |rd| x += rd.design.width();
+                            continue;
+                        }
+                        var words = std.mem.tokenizeScalar(u8, run.content, ' ');
+                        while (words.next()) |word| {
+                            const rd = try labels.get(.{ .style = run.style, .anchor = .start, .box = null, .markup = word, .math = false }) orelse continue;
+                            const w = rd.design.width();
+                            if (x > 0 and x + space + w > inner) {
+                                lines += 1;
+                                x = w;
+                            } else x += (if (x > 0) space else 0) + w;
+                        }
+                    },
+                    .hard_break, .paragraph => {
+                        lines += 1;
+                        x = 0;
+                    },
+                    else => {},
+                };
+                h = @max(h, lines * pitch + 2 * padding);
+            }
+            if (!(h > 0)) h = 4;
+        }
+        ys[r + 1] = ys[r] - h;
+    }
+    return .{ .xs = xs, .ys = ys };
+}
+
+/// Table `t` of tile `tile` (prototype `proto`, face `face`) laid out.
+fn tileTableGrid(a: Allocator, m: *const Model, labels: *Labels, tile: TileId, proto: model.TilePrototype, t: model.TileTable, face: Box) Allocator.Error!TableGrid {
+    var cells: std.ArrayList(GridCell) = .empty;
+    for (proto.tracks) |tt| {
+        const cell = tt.cell orelse continue;
+        if (cell.table != t.id) continue;
+        try cells.append(a, .{ .row = cell.row, .col = cell.col, .style = tt.style, .items = try trackItems(a, m, tile, tt) });
+    }
+    return tableGrid(a, labels, t.columns, t.columns.len, t.rows, t.rows.len, t.padding, t.place.inset.inset(face), cells.items);
+}
+
+/// Table rules over grid `g`, in `t`'s pen and as its rules say.
+fn gridRules(a: Allocator, m: *const Model, t: model.TileTable, g: TableGrid, out: *std.ArrayList(art.Shape)) Allocator.Error!void {
+    if (t.pen == .none or g.xs.len < 2 or g.ys.len < 2) return;
+    const x0 = g.xs[0];
+    const x1 = g.xs[g.xs.len - 1];
+    const y0 = g.ys[g.ys.len - 1];
+    const y1 = g.ys[0];
+    const P = struct {
+        fn p(x: f64, y: f64) Point {
+            return .{ .x = x, .y = y };
+        }
+    }.p;
+    for (g.ys[1 .. g.ys.len - 1], 1..) |y, k| {
+        if ((k == 1 and t.rules.header) or (k > 1 and t.rules.rows)) if (try penLine(a, m, t.pen, P(x0, y), P(x1, y))) |sh| try out.append(a, sh);
+    }
+    if (t.rules.columns) for (g.xs[1 .. g.xs.len - 1]) |x| if (try penLine(a, m, t.pen, P(x, y0), P(x, y1))) |sh| try out.append(a, sh);
+    if (t.rules.frame) {
+        const corners = [_]Point{ P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1) };
+        for (0..4) |k| if (try penLine(a, m, t.pen, corners[k], corners[(k + 1) % 4])) |sh| try out.append(a, sh);
+    }
+}
+
+/// A canvas table's cells: their content from its sheet range (a header
+/// of the columns' names first, if it has one).
+fn canvasTableCells(a: Allocator, m: *const Model, t: model.CanvasTable) Allocator.Error!struct { cells: []const GridCell, cols: usize, rows: usize } {
+    const si = m.sheetIndex(t.source.sheet) orelse return .{ .cells = &.{}, .cols = 0, .rows = 0 };
+    const sh = &m.sheets.items[si];
+    const sp = t.span(sh);
+    const head: usize = @intFromBool(t.source.header);
+    var cells: std.ArrayList(GridCell) = .empty;
+    const run = textItems;
+    if (head == 1) for (0..sp.cols) |c| {
+        const vc = sp.col0 + c;
+        const text = if (vc == 0) "Name" else sh.columns.items[vc - 1];
+        const st = if (t.header_style != .none) t.header_style else t.style;
+        try cells.append(a, .{ .row = 0, .col = c, .style = st, .items = try run(a, st, text) });
+    };
+    for (0..sp.rows) |r| {
+        const row = sh.rows.items[sp.row0 + r];
+        for (0..sp.cols) |c| {
+            const vc = sp.col0 + c;
+            const text = if (vc == 0) row.key else if (vc - 1 < row.cells.items.len) row.cells.items[vc - 1] else "";
+            try cells.append(a, .{ .row = r + head, .col = c, .style = t.style, .items = try run(a, t.style, text) });
+        }
+    }
+    return .{ .cells = cells.items, .cols = sp.cols, .rows = sp.rows + head };
+}
+
+/// Canvas table `t`'s grid.
+fn canvasTableGrid(a: Allocator, labels: *Labels, t: model.CanvasTable, cells: []const GridCell, cols: usize, rows: usize) Allocator.Error!TableGrid {
+    const box: Box = .{ .x0 = t.origin.x, .x1 = t.origin.x + t.width, .y0 = t.origin.y - 1e6, .y1 = t.origin.y };
+    return tableGrid(a, labels, t.table.columns, cols, t.table.rows, rows, t.table.padding, box, cells);
+}
+
+/// Tile `tile`'s tables' rules, in their pens.
+fn tileTableRules(a: Allocator, m: *const Model, labels: *Labels, tile: TileId, proto: model.TilePrototype, face: Box) Allocator.Error![]const art.Shape {
+    var out: std.ArrayList(art.Shape) = .empty;
+    for (proto.tables) |t| {
+        if (t.pen == .none) continue;
+        try gridRules(a, m, t, try tileTableGrid(a, m, labels, tile, proto, t, face), &out);
+    }
+    return out.items;
+}
+
 /// What a region's flow needs: the length, u, that would set its longest
 /// paragraph (the items between hard breaks) in one segment.
 pub const PlacedFlow = struct {
@@ -1450,15 +1633,26 @@ fn columnStep(labels: *Labels, style: StyleId, c: Cut) f64 {
 /// tile's face, one line (a row) or one character (a column) thick, with
 /// the tile's content. With them, the tile each is for and its index
 /// among its prototype's tracks.
-fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const PlacedTile, out: *std.ArrayList(model.TileRegion), contents: *std.ArrayList([]const model.Item), owner: *std.ArrayList(TileId), which: *std.ArrayList(usize)) Allocator.Error!void {
+fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const PlacedTile, out: *std.ArrayList(model.TileRegion), contents: *std.ArrayList([]const model.Item), owner: *std.ArrayList(?TileId), which: *std.ArrayList(usize)) Allocator.Error!void {
     for (tiles) |pt| {
         // A hole shows nothing of its prototype's text.
         if (pt.spacer or pt.grid == .hole) continue;
         const proto = m.prototypeOf(pt.id);
+        // Its tables' grids, for their cells' boxes.
+        const grids = try a.alloc(TableGrid, proto.tables.len);
+        for (proto.tables, grids) |t, *g| g.* = try tileTableGrid(a, m, labels, pt.id, proto.*, t, pt.face);
         for (proto.tracks, 0..) |tt, k| {
-            const f = m.tileFlow(pt.id, tt.id) orelse continue;
-            if (f.items.items.len == 0) continue;
-            const box = tt.place.inset.inset(pt.face);
+            const items = try trackItems(a, m, pt.id, tt);
+            if (items.len == 0) continue;
+            const box = if (tt.cell) |cell| cb: {
+                const ti = for (proto.tables, 0..) |t, i| {
+                    if (t.id == cell.table) break i;
+                } else continue;
+                const g = grids[ti];
+                if (cell.col + 1 >= g.xs.len or cell.row + 1 >= g.ys.len) continue;
+                const pad = proto.tables[ti].padding;
+                break :cb Box{ .x0 = g.xs[cell.col] + pad, .x1 = g.xs[cell.col + 1] - pad, .y0 = g.ys[cell.row + 1] + pad, .y1 = g.ys[cell.row] - pad };
+            } else tt.place.inset.inset(pt.face);
             if (!(box.width() > 0 and box.height() > 0)) continue;
             const ctx = labels.context(tt.style);
             const cap = if (ctx) |c| c.cap_height else 2;
@@ -1466,7 +1660,7 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
             const along = (if (tt.major == .row) box.width() else box.height()) / pitch;
             const across = (if (tt.major == .row) box.height() else box.width()) / pitch;
             try out.append(a, .{
-                .id = f.id,
+                .id = if (m.tileFlow(pt.id, tt.id)) |f| f.id else tt.id,
                 .name = tt.name,
                 .origin = .{ .x = box.x0, .y = box.y1 },
                 .w = if (tt.major == .row) along else across,
@@ -1478,10 +1672,62 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
                 .style = tt.style,
                 .alignment = tt.alignment,
             });
-            try contents.append(a, f.items.items);
+            try contents.append(a, items);
             try owner.append(a, pt.id);
             try which.append(a, k);
         }
+    }
+}
+
+/// A table cell's content layout: one track (rows of text) in `box`.
+fn cellRegion(labels: *Labels, id: model.ObjectId, name: []const u8, box: Box, style: StyleId, alignment: model.Align) model.TileRegion {
+    const ctx = labels.context(style);
+    const cap = if (ctx) |c| c.cap_height else 2;
+    const pitch: f64 = if (ctx) |c| c.line_pitch else 1.4 * cap;
+    const o = model.TileRegion.oriented(.row);
+    return .{
+        .id = id,
+        .name = name,
+        .origin = .{ .x = box.x0, .y = box.y1 },
+        .w = box.width() / pitch,
+        .h = box.height() / pitch,
+        .pitch = pitch,
+        .direction = o.direction,
+        .rotation = o.rotation,
+        .stack = o.stack,
+        .style = style,
+        .alignment = alignment,
+    };
+}
+
+/// The tracks of `parent`'s tables' cells (plan 4), their content their
+/// sheet ranges' cells, and their rules.
+fn canvasTableRegions(a: Allocator, m: *const Model, labels: *Labels, parent: model.Parent, out: *std.ArrayList(model.TileRegion), contents: *std.ArrayList([]const model.Item), owner: *std.ArrayList(?TileId), which: *std.ArrayList(usize), rules: *std.ArrayList(PlacedRule)) Allocator.Error!void {
+    for (m.tablesIn(parent)) |t| {
+        const got = try canvasTableCells(a, m, t);
+        if (got.cols == 0) continue;
+        const g = try canvasTableGrid(a, labels, t, got.cells, got.cols, got.rows);
+        const pad = t.table.padding;
+        for (got.cells, 0..) |cell, k| {
+            if (cell.items.len == 0) continue;
+            const box: Box = .{ .x0 = g.xs[cell.col] + pad, .x1 = g.xs[cell.col + 1] - pad, .y0 = g.ys[cell.row + 1] + pad, .y1 = g.ys[cell.row] - pad };
+            if (!(box.width() > 0 and box.height() > 0)) continue;
+            const alignment: model.Align = if (cell.col < t.alignments.len) t.alignments[cell.col] else if (cell.col == 0) .start else .end;
+            try out.append(a, cellRegion(labels, t.id, t.name, box, cell.style, alignment));
+            try contents.append(a, cell.items);
+            try owner.append(a, null);
+            try which.append(a, k);
+        }
+        var shapes: std.ArrayList(art.Shape) = .empty;
+        try gridRules(a, m, t.table, g, &shapes);
+        if (shapes.items.len > 0) try rules.append(a, .{
+            .region = std.math.maxInt(usize),
+            .flow_parent = parent,
+            .item = 0,
+            .above = false,
+            .box = .{ .x0 = g.xs[0], .x1 = g.xs[g.xs.len - 1], .y0 = g.ys[g.ys.len - 1], .y1 = g.ys[0] },
+            .shapes = shapes.items,
+        });
     }
 }
 
@@ -1802,7 +2048,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // tile's.
     var synth: std.ArrayList(model.TileRegion) = .empty;
     var synth_items: std.ArrayList([]const model.Item) = .empty;
-    var synth_owner: std.ArrayList(TileId) = .empty;
+    var synth_owner: std.ArrayList(?TileId) = .empty;
     var synth_which: std.ArrayList(usize) = .empty;
     var junk_tracks: std.ArrayList(PlacedTrack) = .empty;
     var junk_items: std.ArrayList(PlacedItem) = .empty;
@@ -1812,7 +2058,10 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     var junk_issues: std.ArrayList(Issue) = .empty;
     for (0..2) |pass| {
         const own = pass == 0;
-        if (!own) try tileRegions(a, m, labels, tiles.items, &synth, &synth_items, &synth_owner, &synth_which);
+        if (!own) {
+            try tileRegions(a, m, labels, tiles.items, &synth, &synth_items, &synth_owner, &synth_which);
+            try canvasTableRegions(a, m, labels, parent, &synth, &synth_items, &synth_owner, &synth_which, &placed_rules);
+        }
         const regs: []const model.TileRegion = if (own) m.regionsIn(parent) else synth.items;
         for (regs, 0..) |region, ri| {
             const out_tracks = if (own) &tracks else &junk_tracks;
@@ -2281,14 +2530,22 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             },
                             else => |e| return e,
                         } else try art.plainShapes(a, proto.*, unit, pitch_box);
+                        const face = proto.face_inset.inset(body);
+                        const rules = try tileTableRules(a, m, labels, pid, proto.*, face);
+                        const all_shapes = if (rules.len == 0) shapes else ab: {
+                            const both = try a.alloc(art.Shape, shapes.len + rules.len);
+                            @memcpy(both[0..shapes.len], shapes);
+                            @memcpy(both[shapes.len..], rules);
+                            break :ab both;
+                        };
                         try tiles.append(a, .{
                             .id = pid,
                             .region = ri,
                             .row = sg,
                             .pitch_box = pitch_box,
                             .body = body,
-                            .face = proto.face_inset.inset(body),
-                            .shapes = shapes,
+                            .face = face,
+                            .shapes = all_shapes,
                         });
                         if (!proto.allows(t.w, t.h)) try out_issues.append(a, .{ .kind = .tile_size, .tile = pid, .region = ri, .row = sg });
                         bounds = bounds.join(pitch_box);
@@ -2421,12 +2678,14 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     for (junk_issues.items) |i| {
         const r = i.region orelse continue;
         if (r >= synth_owner.items.len) continue;
+        // A canvas table's cell: its problems are dropped for now.
+        const owner = synth_owner.items[r] orelse continue;
         const kind: @TypeOf(i.kind) = switch (i.kind) {
             .row_overflow, .past_soft_area, .region_outside => .label_overflow,
             .missing_glyph, .markup_error, .style_error, .variant_missing => i.kind,
             else => continue,
         };
-        try issues.append(a, .{ .kind = kind, .tile = synth_owner.items[r], .slot = synth_which.items[r], .syntax = i.syntax });
+        try issues.append(a, .{ .kind = kind, .tile = owner, .slot = synth_which.items[r], .syntax = i.syntax });
     }
 
     // Turned tracks (a track's `turn` and its transform): placed as
@@ -3586,4 +3845,137 @@ test "colour slots: each piece's text in its row's colour, by name, else the slo
         try testing.expectEqual(w.g, band.paint.fill.solid.g);
         try testing.expectApproxEqAbs(57, band.outline.bounds().width(), 1e-6);
     }
+}
+
+test "a prototype table: its cells take the piece's row by column name, rows as tall as their text" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Sheet", 210, 297);
+    const body = try m.addStyle("Body", .{ .cap_height = 2 });
+    const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 2, .pitch = 88 });
+    const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
+    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body }} });
+    const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25 });
+    const tid = try m.addPrototypeTable(card, "Rent", .{ .left = 4, .right = 4, .top = 20, .bottom = 4 }, &.{ .{}, .{ .width = 15 } }, 2, body, &.{ "", "", "label 2", "rent 2" }, pen);
+    try testing.expectEqual(1, m.proto(card).tables.len);
+    try testing.expectEqual(5, m.proto(card).tracks.len);
+    try testing.expectEqualStrings("Rent 1.1", m.proto(card).tracks[1].name);
+    const id = try m.addBuildSheet("Deeds", card, deck);
+    try m.addSheetRow(id, null, "Two");
+    const si = m.sheetIndex(id).?;
+    const colOf = struct {
+        fn f(mm: *Model, s: usize, name: []const u8) !usize {
+            for (mm.sheets.items[s].columns.items, 0..) |c, k| if (std.mem.eql(u8, c, name)) return k;
+            return error.TestUnexpectedResult;
+        }
+    }.f;
+    for (0..2) |r| {
+        try m.setSheetCell(id, r, try colOf(&m, si, "Rent 1.1") + 1, "Rent");
+        try m.setSheetCell(id, r, try colOf(&m, si, "Rent 1.2") + 1, "12");
+        try m.setSheetCell(id, r, try colOf(&m, si, "label 2") + 1, "With one dome");
+    }
+    // The second piece's last cell long: its row grows.
+    try m.setSheetCell(id, 0, try colOf(&m, si, "rent 2") + 1, "60");
+    try m.setSheetCell(id, 1, try colOf(&m, si, "rent 2") + 1, "sixty credits and then some more besides");
+    try m.syncSheets();
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    var s = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s.deinit();
+    try testing.expectEqual(2, s.tiles.len);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const proto = m.proto(card).*;
+    const g0 = try tileTableGrid(arena.allocator(), &m, &labels, s.tiles[0].id, proto, proto.tables[0], s.tiles[0].face);
+    const g1 = try tileTableGrid(arena.allocator(), &m, &labels, s.tiles[1].id, proto, proto.tables[0], s.tiles[1].face);
+    // The fixed column 15 mm, the other what is left.
+    try testing.expectApproxEqAbs(15, g0.xs[2] - g0.xs[1], 1e-9);
+    try testing.expectApproxEqAbs(s.tiles[0].face.width() - 8 - 15, g0.xs[1] - g0.xs[0], 1e-9);
+    // The second row taller on the second piece.
+    try testing.expect((g1.ys[1] - g1.ys[2]) > (g0.ys[1] - g0.ys[2]) + 1);
+    _ = tid;
+    // Each cell's text inside its cell, and a header rule drawn.
+    var cells: usize = 0;
+    for (s.labels) |l| {
+        if (l.tile == null or l.slot == 0) continue;
+        const k = for (s.tiles, 0..) |t, i| {
+            if (t.id == l.tile.?) break i;
+        } else continue;
+        const g = if (k == 0) g0 else g1;
+        try testing.expect(l.box.x0 >= g.xs[0] - 1e-6 and l.box.x1 <= g.xs[2] + 1e-6);
+        try testing.expect(l.box.y0 >= g.ys[2] - 1e-6 and l.box.y1 <= g.ys[0] + 1e-6);
+        cells += 1;
+    }
+    try testing.expect(cells >= 8);
+    var rules: usize = 0;
+    for (s.tiles[0].shapes) |sh| if (std.mem.eql(u8, sh.name, "rule")) {
+        rules += 1;
+    };
+    try testing.expectEqual(1, rules);
+}
+
+test "a canvas table mirrors a sheet range: a header of column names, rows growing with the sheet" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Sheet", 210, 297);
+    const body = try m.addStyle("Body", .{ .cap_height = 2 });
+    const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 2, .pitch = 88 });
+    const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
+    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{ .{ .name = "title", .style = body }, .{ .name = "price", .style = body } } });
+    const id = try m.addBuildSheet("Deeds", card, deck);
+    try m.addSheetRow(id, null, "Two");
+    for (0..2) |r| {
+        try m.setSheetCell(id, r, 1, "Crater Row");
+        try m.setSheetCell(id, r, 2, "60");
+    }
+    try m.syncSheets();
+    const pen = try m.addStrokeStyle("Rule", .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.25 });
+    const pi = p;
+    const t = try m.addCanvasTable(.{ .panel = pi }, "Prices", .{ .x = 20, .y = 150 }, 80, id, body, pen);
+    var to = m.tablesIn(.{ .panel = pi })[0];
+    to.source.first_col = 1;
+    to.source.cols = 2;
+    to.table.rules.frame = true;
+    try m.setCanvasTable(.{ .panel = pi }, t, to);
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    const count = struct {
+        fn f(s: *const Placed) struct { cells: usize, rules: usize, low: f64 } {
+            var n: usize = 0;
+            var low: f64 = 1e9;
+            for (s.labels) |l| if (l.tile == null and l.run == null) {
+                n += 1;
+                low = @min(low, l.box.y0);
+            };
+            var r: usize = 0;
+            for (s.rules) |rl| r += rl.shapes.len;
+            return .{ .cells = n, .rules = r, .low = low };
+        }
+    }.f;
+    var s = try solve(gpa, &m, .{ .panel = pi }, &labels);
+    const before = count(&s);
+    s.deinit();
+    // A header and two rows of two cells; a header rule and a frame.
+    try testing.expect(before.cells >= 6);
+    try testing.expectEqual(5, before.rules);
+    try testing.expect(before.low < 150 and before.low > 120);
+    // A third row: the table grows down.
+    try m.addSheetRow(id, null, "Three");
+    try m.setSheetCell(id, 2, 1, "Dust Basin");
+    try m.syncSheets();
+    s = try solve(gpa, &m, .{ .panel = pi }, &labels);
+    defer s.deinit();
+    const after = count(&s);
+    try testing.expect(after.cells > before.cells);
+    try testing.expect(after.low < before.low - 1);
 }
