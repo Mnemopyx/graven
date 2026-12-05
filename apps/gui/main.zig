@@ -8280,12 +8280,25 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
         .font = styled(if (depth == 0) .theme(.heading) else .theme(.body), default),
     })) {
         // Twice on a canvas or a frame: its view fills the window (or the
-        // splits come back).
+        // splits come back). Twice on a sketch (or an inset of one): the
+        // sketch editor, its own space in a tab of the active window.
         const now = std.Io.Clock.awake.now(dvui.io).toMilliseconds();
         if (tree_click.key == key and now - tree_click.ms < 400) {
             tree_click = .{};
-            if (ctx == .space) showSpaceViewport(ctx.space);
-            if (ctx == .sheet) showSheetView(ctx.sheet);
+            switch (ctx) {
+                .space => |sp| showSpaceViewport(sp),
+                .sheet => |sh| showSheetView(sh),
+                .sketch_def => |si| {
+                    open_sketch_pending = si;
+                    dvui.refresh(null, @src(), null);
+                    return open;
+                },
+                .sketch => |v| {
+                    editInOwnSpace(.{ .space = v.space, .index = v.index });
+                    return open;
+                },
+                else => {},
+            }
         } else tree_click = .{ .key = key, .ms = now };
         chooseInBrowser(ctx);
     }
