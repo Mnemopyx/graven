@@ -21157,6 +21157,9 @@ fn runButtonAction(inv: keymap.Invocation) bool {
             const name = state.model.freshName(&nb, .flows, "Flow");
             if (act(.addFlow, .{name})) |id| {
                 state.context = .{ .flow = id };
+                // Straight into its workspace, to be written.
+                open_flow_pending = id;
+                dvui.refresh(null, @src(), null);
             } else |_| tell("The flow was not made. ");
         },
         kact("flow.remove") => flowRemove(),
