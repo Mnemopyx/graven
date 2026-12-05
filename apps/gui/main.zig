@@ -5918,6 +5918,12 @@ fn runAction(inv: keymap.Invocation) bool {
                 dvui.refresh(null, @src(), null);
                 return true;
             };
+            // Buttons handled by name (Text › New flow is Flows' button).
+            for (switch_handled) |name| if (std.mem.eql(u8, name, keymap.R.actionName(inv.action))) {
+                const ran = runButtonAction(inv);
+                dvui.refresh(null, @src(), null);
+                return ran;
+            };
             return false;
         },
     }
@@ -7617,6 +7623,8 @@ fn menu() ?dvui.App.Result {
             fontwin.open = true;
             m.close();
         }
+        // A new first-order flow, opened in its workspace to be written.
+        if (menuAction("menu.flows.new", null, "global", kact("flows.new"), 0, canvas_prompt, 10)) m.close();
         // At the flow cursor: bold and italic, and letter case.
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
         const no_text = track_cursor == null;
