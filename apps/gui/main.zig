@@ -31,6 +31,7 @@ const menus = @import("menus.zig");
 const maturity = @import("maturity.zig");
 const iconfile = @import("iconfile.zig");
 const motd = @import("motd.zig");
+const use_cases = @import("use_cases.zig");
 const links = @import("links.zig");
 const display = @import("display.zig");
 const gpu = @import("gpu.zig");
@@ -2496,8 +2497,20 @@ fn startScreen() void {
     // else wakes an idle window.
     if (motd.busy() and dvui.timerDoneOrNone(area.data().id)) dvui.timer(area.data().id, 300_000);
     startKeys(area.data());
-    splash();
+    // No part is shown: no use case's steps either.
+    guide = null;
     const g: f32 = 16;
+    {
+        // The middle, between the panes: Graven's mark and name, then
+        // what to make.
+        const mid_w = @max(320, ar.w / ns - 2 * (start_pane_width + 2 * g));
+        var mid = dvui.box(@src(), .{ .dir = .vertical }, .{ .rect = .{ .x = start_pane_width + 2 * g, .y = g, .w = mid_w, .h = @max(120, ar.h / ns - 2 * g) } });
+        defer mid.deinit();
+        var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .background = false });
+        defer scroll.deinit();
+        splash();
+        useCaseCards(mid_w - 8);
+    }
     const h = @max(120, ar.h / ns - 2 * g);
     {
         var left = dvui.box(@src(), .{ .dir = .vertical }, startPaneOptions(1, .{ .x = g, .y = g, .w = start_pane_width, .h = h }));
@@ -2878,19 +2891,18 @@ const graven_mark_png = @embedFile("logo/graven-mark.png");
 
 /// Graven's mark, its name, version and licence, centred.
 fn splash() void {
-    var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .gravity_y = 0.42 });
+    var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .margin = .{ .y = 4, .h = 18 } });
     defer col.deinit();
     // The mark (the owner, 2026-12-01): the halftone grotesque in a
     // border, a capital G outlined over it, the image dimmed inside the G
     // (made by scripts/logo.py).
-    _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = graven_mark_png, .name = "graven-mark.png" } }, .shrink = .ratio }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = 150, .h = 150 }, .margin = .{ .h = 18 } });
-    dvui.labelNoFmt(@src(), "Graven", .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(14) });
+    _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = graven_mark_png, .name = "graven-mark.png" } }, .shrink = .ratio }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = 72, .h = 72 }, .max_size_content = .{ .w = 72, .h = 72 }, .margin = .{ .h = 8 } });
+    dvui.labelNoFmt(@src(), "Graven", .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(6) });
     tagline();
-    dvui.label(@src(), "Version {s}", .{layout.version}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1) });
-    dvui.labelNoFmt(@src(), i18n.text(licence_text), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+    dvui.label(@src(), "Version {s} \u{00b7} {s}", .{ layout.version, i18n.text(licence_text) }, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
     // Display correction, out of the way: faint until pointed at.
     const ink = dvui.themeGet().color(.window, .text);
-    if (dvui.button(@src(), i18n.text("Display correction… (D)"), .{}, .{ .gravity_x = 0.5, .margin = .{ .y = 18 }, .padding = .{ .x = 10, .w = 10, .y = 4, .h = 4 }, .corners = .all(6), .font = dvui.Font.theme(.body).larger(-2), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.5) } })) display_window = true;
+    if (dvui.button(@src(), i18n.text("Display correction… (D)"), .{}, .{ .gravity_x = 0.5, .margin = .{ .y = 4 }, .padding = .{ .x = 10, .w = 10, .y = 2, .h = 2 }, .corners = .all(6), .font = dvui.Font.theme(.body).larger(-3), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.5) } })) display_window = true;
 }
 
 /// The tagline under the name (the owner, 2026-12-01), its terms each
@@ -4098,6 +4110,10 @@ fn frame() !dvui.App.Result {
         sample_dial = false;
         loadDialSample();
     }
+    if (sample_nameplate) {
+        sample_nameplate = false;
+        loadNameplateStarter();
+    }
     if (sample_round_rect) {
         sample_round_rect = false;
         loadRoundRectSample();
@@ -4272,6 +4288,15 @@ fn frame() !dvui.App.Result {
                 sample_arcs = true;
             } else if (std.mem.eql(u8, which, "columns")) loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) loadShapesSample() catch {};
         }
+        // GRAVEN_USE_CASE=n: the start screen's nth use case chosen.
+        if (platform.env("GRAVEN_USE_CASE")) |v| {
+            const n = std.fmt.parseInt(usize, v, 10) catch 0;
+            if (canvas_prompt and n >= 1 and n <= use_cases.all.len) openUseCase(n - 1);
+            // GRAVEN_GUIDE=0: its steps not shown (for pictures of it).
+            if (platform.env("GRAVEN_GUIDE")) |g| if (std.mem.eql(u8, g, "0")) {
+                guide = null;
+            };
+        }
         // GRAVEN_FIGURE=file.svg: that drawing imported as a figure, made
         // the context.
         if (platform.env("GRAVEN_FIGURE")) |path| {
@@ -4371,6 +4396,7 @@ fn frame() !dvui.App.Result {
         }
     }
     try overlays();
+    useCaseGuide();
     logStatus();
     // The ribbon's drops, over the panes.
     if (!canvas_prompt and !state.model.isEmptyPart()) ribbonDrops();
@@ -45671,4 +45697,201 @@ fn tileSketchParams(id: TileId) void {
             actV(.setTileParam, .{ id, name, @as(?f64, if (on) 1 else 0) });
         }
     }
+}
+
+// Use cases ------------------------------------------------------------------
+//
+// The start screen's middle (the owner, 2026-12-05): "What would you like
+// to make?", a card for each use case (use_cases.zig: a picture of the
+// thing, a line on it, what makes it). Choosing one opens its starter and
+// shows its next steps in a card over the view (`useCaseGuide`), ticked
+// off by hand, closed with its ×. Back at the start screen the guide is
+// gone.
+
+/// The use case whose steps show, while a part opened from it is shown.
+var guide: ?usize = null;
+/// Its steps ticked off.
+var guide_done: [8]bool = @splat(false);
+/// The part the guide was opened with: another part shown hides it.
+var guide_part: usize = 0;
+var sample_nameplate = false;
+
+fn openUseCase(k: usize) void {
+    const uc = use_cases.all[k];
+    switch (uc.starter) {
+        .front_panel => leave(.{ .example = "examples/eurorack.graven" }),
+        .game_tiles => leave(.{ .example = "examples/hex-tiles.graven" }),
+        .keypad => leave(.{ .example = "examples/hp15c.graven" }),
+        .dial => {
+            createCanvas(.mm);
+            sample_dial = true;
+        },
+        .nameplate => {
+            createCanvas(.mm);
+            sample_nameplate = true;
+        },
+    }
+    if (canvas_prompt) return;
+    guide = k;
+    guide_done = @splat(false);
+    guide_part = cur_part;
+}
+
+/// The use-case cards, three to a row, in the start screen's middle.
+fn useCaseCards(width: f32) void {
+    dvui.labelNoFmt(@src(), i18n.text("What would you like to make?"), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(2), .margin = .{ .y = 6, .h = 4 } });
+    dvui.labelNoFmt(@src(), i18n.text("Start from one of these: it opens ready to change, with the next steps beside it."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) }, .margin = .{ .h = 14 } });
+    const gap: f32 = 14;
+    const per_row: usize = if (width >= 3 * 200 + 2 * gap) 3 else 2;
+    const card_w = @min(260, (width - gap * @as(f32, @floatFromInt(per_row - 1))) / @as(f32, @floatFromInt(per_row)));
+    var chosen: ?usize = null;
+    var k: usize = 0;
+    var row_n: usize = 0;
+    while (k < use_cases.all.len) : (row_n += 1) {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = row_n, .gravity_x = 0.5, .margin = .{ .h = gap } });
+        defer row.deinit();
+        var j: usize = 0;
+        while (j < per_row and k < use_cases.all.len) : ({
+            j += 1;
+            k += 1;
+        }) {
+            if (useCaseCard(k, card_w, if (j > 0) gap else 0)) chosen = k;
+        }
+    }
+    if (chosen) |c| openUseCase(c);
+}
+
+/// One card: the picture, the title, its line and what makes it. Whether
+/// it was chosen.
+fn useCaseCard(k: usize, w: f32, left: f32) bool {
+    const uc = use_cases.all[k];
+    const ink = dvui.themeGet().color(.window, .text);
+    var bw: dvui.ButtonWidget = undefined;
+    bw.init(@src(), .{}, .{
+        .id_extra = k,
+        .min_size_content = .{ .w = w, .h = 10 },
+        .max_size_content = .{ .w = w, .h = dvui.max_float_safe },
+        .margin = .{ .x = left },
+        .padding = .all(0),
+        .corners = .all(10),
+        .border = .all(1),
+        .background = true,
+        .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
+        .color_border = .{ .color = ink.opacity(0.14) },
+        .label = .{ .text = uc.title },
+    });
+    bw.processEvents();
+    bw.drawBackground();
+    {
+        var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
+        defer col.deinit();
+        const ph = w * 0.56;
+        _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = uc.picture, .name = uc.picture_name } }, .shrink = .ratio }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = w, .h = ph }, .max_size_content = .{ .w = w, .h = ph } });
+        var text = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = .{ .x = 12, .w = 12, .y = 8, .h = 10 } });
+        defer text.deinit();
+        dvui.labelNoFmt(@src(), i18n.text(uc.title), .{}, .{ .font = dvui.Font.theme(.heading).larger(-1), .padding = .{} });
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 3, .h = 4 } });
+        tl.addText(i18n.text(uc.line), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.8) } });
+        tl.deinit();
+        dvui.labelNoFmt(@src(), i18n.text(uc.made), .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .padding = .{}, .color_text = .{ .color = colors.accent } });
+    }
+    const clicked = bw.clicked();
+    bw.drawFocus();
+    bw.deinit();
+    return clicked;
+}
+
+/// The chosen use case's next steps, in a card at the view's lower left:
+/// each a box to tick, and a × that puts it away.
+fn useCaseGuide() void {
+    const k = guide orelse return;
+    if (canvas_prompt or cur_part != guide_part) return;
+    const uc = use_cases.all[k];
+    const w: f32 = 330;
+    const S = struct {
+        var r: dvui.Rect = .{};
+    };
+    // Kept at the view's lower left, above the expression bar, its
+    // height as last drawn.
+    S.r.x = region_rect.x + 16;
+    S.r.y = @max(region_rect.y, region_rect.y + region_rect.h - S.r.h - 72);
+    var fw = dvui.floatingWindow(@src(), .{ .rect = &S.r, .resize = .none }, overlayOptions(31).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) }, .min_size_content = .{ .w = w, .h = 10 }, .max_size_content = .{ .w = w, .h = 600 }, .padding = .all(12) }));
+    defer fw.deinit();
+    const ink = dvui.themeGet().color(.window, .text);
+    {
+        var head = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .h = 6 } });
+        defer head.deinit();
+        var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
+        dvui.labelNoFmt(@src(), i18n.text("Next steps"), .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .padding = .{}, .color_text = .{ .color = colors.accent } });
+        dvui.labelNoFmt(@src(), i18n.text(uc.title), .{}, .{ .font = dvui.Font.theme(.heading).larger(-1), .padding = .{} });
+        col.deinit();
+        if (dvui.button(@src(), "\u{00d7}", .{}, .{ .gravity_y = 0, .padding = .{ .x = 7, .w = 7, .y = 1, .h = 3 }, .corners = .all(6), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.6) } })) guide = null;
+    }
+    for (uc.steps, 0..) |s, i| {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = i, .expand = .horizontal, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        _ = dvui.checkbox(@src(), &guide_done[i], null, .{ .gravity_y = 0, .padding = .{ .x = 0, .w = 4, .y = 2 } });
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 1 } });
+        var nb: [8]u8 = undefined;
+        tl.addText(std.fmt.bufPrint(&nb, "{d}. ", .{i + 1}) catch "", .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.55) } });
+        tl.addText(i18n.text(s), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(if (guide_done[i]) 0.45 else 0.95) } });
+        tl.deinit();
+    }
+}
+
+/// The nameplate use case's starter: a 100 × 32 mm plate with two 4 mm
+/// screw holes, a border inked 4 mm in, and a name centred on it in an
+/// 8 mm capital height; made as a 3 mm plate, the border and name
+/// engraved. The cursor is left at the name's end, so typing goes on it.
+fn loadNameplateStarter() void {
+    const m = &state.model;
+    const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
+    m.sketches.items[index].shape = null;
+    m.sketches.items[index].name = "Nameplate";
+    const W: f64 = 100;
+    const H: f64 = 32;
+    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "100" } } }) catch {};
+    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "32" } } }) catch {};
+    // Screw holes, 4 mm, 6 mm in from the ends.
+    for ([_]f64{ -W / 2 + 6, W / 2 - 6 }) |x| {
+        if (act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = x, .y = 0 }, .r = 2 } } }) catch null) |g|
+            _ = act(.setFill, .{ index, @as([]const u32, &.{g}), true, true }) catch {};
+    }
+    // The border: a round-rect 3 mm in, inside the holes' line it rings.
+    if (act(.editSketch, .{ index, layout.model.SketchEdit{ .round_rect = .{ .variant = .corners, .b = .{ .x0 = -W / 2 + 11, .y0 = -H / 2 + 3, .x1 = W / 2 - 11, .y1 = H / 2 - 3 }, .r = 2.5 } } }) catch null) |first| {
+        const sk = &m.sketches.items[index].sketch;
+        if (skl.composite.objectOf(sk, first)) |obj| {
+            if (sk.groups.get(obj)) |grp| {
+                var gs: [8]u32 = undefined;
+                var n: usize = 0;
+                for (grp.geometry.items) |g| {
+                    if (n == gs.len) break;
+                    if (sk.geometry.items[g].kind == .point) continue;
+                    gs[n] = g;
+                    n += 1;
+                }
+                for (gs[0..n]) |g| _ = act(.setInk, .{ index, g, true }) catch {};
+            } else |_| {}
+        }
+    }
+    const pi_panel = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = W / 2, .y = H / 2 } }) catch return;
+    _ = act(.renamePanel, .{ pi_panel, @as([]const u8, "Nameplate") }) catch {};
+    const cap: f64 = 8;
+    const style = act(.addStyle, .{ "Name", layout.model.StyleSize{ .cap_height = cap } }) catch return;
+    const P = layout.model.Parent{ .panel = pi_panel };
+    const tw: f64 = 70;
+    const pitch = cap * 1.9;
+    const base = H / 2 - cap / 2;
+    const r = act(.addTracks, .{ P, .{ .name = "Name", .origin = .{ .x = W / 2 - tw / 2, .y = base + cap * 1.35 }, .style = style, .count = 1, .length = tw / pitch, .pitch = pitch } }) catch return;
+    _ = act(.setTrackFlow, .{ P, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
+    _ = act(.insertRun, .{ P, r, @as(usize, 0), layout.model.Run{ .style = style, .content = "YOUR NAME" } }) catch {};
+    _ = act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = 3, .layers = &.{
+        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 3, .op = .{ .add = .{ .name = "brass", .color = .hex("#c8a24a") } } },
+        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
+        .{ .name = "Border", .source = .{ .ink = "" }, .depth = 0.3, .op = .subtract },
+        .{ .name = "Name", .source = .{ .text = "" }, .depth = 0.3, .op = .subtract },
+    } } }) catch {};
+    hist.snapshot(m) catch {};
+    state.context = .{ .panel = pi_panel };
+    state.view.fit = m.panels.items[pi_panel].box();
 }
