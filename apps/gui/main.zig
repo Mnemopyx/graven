@@ -9948,7 +9948,13 @@ fn bringUpContext(ctx: Context) void {
     if (want) |w| {
         const cur = vl.views[vl.active];
         const here = cur.kind == w.view.kind and (if (w.view.kind == .canvas) viewSpace(vl.active) == w.space else cur.target == w.view.target);
-        if (!here) _ = openInWindow(leaf, w.view, w.space, true);
+        if (!here) {
+            _ = openInWindow(leaf, w.view, w.space, true);
+            // A new tab opens framed (its content, or a sheet or galley
+            // from its start); one brought forward keeps its place, the
+            // chosen thing pulled into the central area if it lies out.
+            if (opened_new) return;
+        }
     }
     revealContext();
 }
@@ -9996,6 +10002,7 @@ fn bringUpUse(leaf: u8, ctx: Context) bool {
     const home: ?usize = if (sketch) |si| if (si < m.sketches.items.len) m.homeOf(m.sketches.items[si].id) else null else null;
     const u = (if (home) |h| useIn(uses, h) else null) orelse uses[0];
     _ = openInWindow(leaf, .{ .target = spaceTarget(u.space) }, u.space, true) orelse return false;
+    if (opened_new) return true;
     return show(u.box);
 }
 
@@ -10355,6 +10362,9 @@ fn resetViews() void {
 /// while it is the active view) or double-clicked; the next context opened
 /// in its window takes its place. At most one a window.
 var view_preview: [docviews.max_views]bool = @splat(false);
+/// A tab just opened, to be fitted to what its space holds when it is
+/// first drawn.
+var fit_content: [docviews.max_views]bool = @splat(false);
 /// The history's step count when last looked at, to see work done.
 var preview_steps: usize = 0;
 
@@ -10377,7 +10387,12 @@ fn keepWorkedPreview() void {
 /// there if it has one, else a new tab, made active. `preview`: the new
 /// tab is a preview, in the place of the window's preview if it has one;
 /// otherwise permanent (and a tab already there becomes permanent too).
+/// The last `openInWindow` made a new tab (rather than bringing one
+/// forward): it opens fitted, so nothing in it needs revealing.
+var opened_new = false;
+
 fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 {
+    opened_new = false;
     for (vl.nodes[leaf].tabList()) |t| {
         if (vl.views[t].kind != view.kind or vl.views[t].solid != view.solid or !partView(t)) continue;
         if (if (view.kind == .canvas) viewSpace(t) == space else vl.views[t].target == view.target) {
@@ -10400,7 +10415,12 @@ fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 
     const gw = layout.model.Model.galley_width;
     const galley_fit: geom.Box = .{ .x0 = -8, .y0 = -gw * 0.62, .x1 = gw + 8, .y1 = 8 };
     const galley = space < state.model.spaces.items.len and state.model.spaces.items[space].galley != .none;
-    if (view.kind == .canvas) view_slots[nv] = .{ .view = .{ .fit = if (state.model.isCanvas(space)) canvas_view else if (state.model.isHome(space)) home_fit else if (galley) galley_fit else null }, .space = space };
+    // A canvas or a sketch's own space opens with what it holds fitted and
+    // centred (the owner, 2026-12-05); a galley on its first lines.
+    // Measured when it is first drawn, its space shown and solved.
+    if (view.kind == .canvas) view_slots[nv] = .{ .view = .{ .fit = if (galley) galley_fit else if (state.model.isCanvas(space)) canvas_view else if (state.model.isHome(space)) home_fit else null }, .space = space };
+    fit_content[nv] = view.kind == .canvas and !galley;
+    opened_new = true;
     view_preview[nv] = preview;
     // What was done to open it is not work in it.
     preview_steps = hist.stepCount();
@@ -12506,6 +12526,11 @@ fn canvas(active: bool, view: u8) void {
             .free = .{ .x = area.x + ins.left * ns, .y = area.y, .w = @max(1, area.w - (ins.left + ins.right) * ns), .h = @max(1, area.h - ins.bottom * ns) },
             .rw = rw,
         };
+    }
+    if (view < fit_content.len and fit_content[view]) {
+        fit_content[view] = false;
+        const b = workspaceContent();
+        if (!b.isEmpty()) state.view.fit = b;
     }
     if (state.view.fit) |b| {
         state.view.ppm = fitPpm(b);
