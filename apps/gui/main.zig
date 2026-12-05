@@ -1732,6 +1732,282 @@ fn dropProject() void {
     project_dir = null;
 }
 
+// Every part is in a project (the owner, 2026-12-05) ---------------------------
+//
+// New work always starts as a project, its folder made at once in the
+// projects folder, so autosave covers it from the first minute. A part
+// opened from elsewhere (a self-contained part someone shared, an example)
+// is brought into the open project: written into its folder, its images
+// linked from images/, its 3D references (embedded STEP too) written into
+// references/ and its fonts into fonts/. With no project open, one is made
+// or chosen for it first. One project is open per running Graven.
+
+/// Where new projects' folders go, from the config (`files.projects_folder`,
+/// "~/" the home folder); owned.
+var projects_folder_pref: ?[]u8 = null;
+
+/// The folder new projects are made in: GRAVEN_PROJECTS, else the config's
+/// choice, else Graven in the home folder's Documents (in the home folder
+/// when it has none). Under the GUI's tests, a scratch folder.
+fn projectsFolder(a: std.mem.Allocator) []const u8 {
+    if (comptime builtin.is_test) return "/tmp/graven-gui-test/projects";
+    if (platform.env("GRAVEN_PROJECTS")) |p| return p;
+    if (projects_folder_pref) |p| return platform.expandHome(a, p);
+    const h = platform.home() orelse return "Graven projects";
+    const docs = std.fs.path.join(a, &.{ h, "Documents" }) catch return h;
+    const has_docs = if (std.Io.Dir.cwd().openDir(dvui.io, docs, .{})) |d| blk: {
+        var dd = d;
+        dd.close(dvui.io);
+        break :blk true;
+    } else |_| false;
+    return std.fs.path.join(a, &.{ if (has_docs) docs else h, "Graven" }) catch h;
+}
+
+/// The projects folder as the start screen shows it: the home folder as ~.
+fn projectsFolderShown(a: std.mem.Allocator) []const u8 {
+    const f = projectsFolder(a);
+    const h = platform.home() orelse return f;
+    if (std.mem.startsWith(u8, f, h) and f.len > h.len) return std.fmt.allocPrint(a, "~{s}", .{f[h.len..]}) catch f;
+    return f;
+}
+
+/// A new project named after `name_in`, in a folder of its own in the
+/// projects folder (" 2", " 3" … when the name is taken), its project file
+/// written: the open project. Only with no part open. Whether it was made.
+fn createProject(name_in: []const u8) bool {
+    if (open_parts.items.len > 0) return false;
+    const a = dvui.currentWindow().arena();
+    const base = projectsFolder(a);
+    // A folder's name: what a file system refuses made a space.
+    const name = a.dupe(u8, std.mem.trim(u8, name_in, " .")) catch return false;
+    for (name) |*c| if (std.mem.indexOfScalar(u8, "/\\:*?\"<>|", c.*) != null or c.* < 0x20) {
+        c.* = ' ';
+    };
+    const stem = if (name.len > 0) name else "Untitled project";
+    var k: usize = 1;
+    const dir = while (k < 1000) : (k += 1) {
+        const leaf = (if (k == 1) a.dupe(u8, stem) else std.fmt.allocPrint(a, "{s} {d}", .{ stem, k })) catch return false;
+        const d = std.fs.path.join(a, &.{ base, leaf }) catch return false;
+        std.Io.Dir.cwd().access(dvui.io, d, .{}) catch break d;
+    } else return false;
+    std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {
+        tell(std.fmt.bufPrint(&status_buf, "A folder for the project could not be made in {s}. ", .{base}) catch "A folder for the project could not be made. ");
+        return false;
+    };
+    dropProject();
+    project = .init(state.gpa);
+    project_open = true;
+    project.name = project.own(std.fs.path.basename(dir)) catch "Untitled project";
+    project_dir = state.gpa.dupe(u8, platform.absolutePath(dvui.io, a, dir) orelse dir) catch null;
+    if (!writeProjectFile()) tell("The project file could not be written. ");
+    if (projectFilePath(a)) |p| noteRecent(p);
+    return true;
+}
+
+/// Whether `path` is inside folder `dir`.
+fn pathInside(dir: []const u8, path: []const u8) bool {
+    const a = dvui.currentWindow().arena();
+    const abs: []const u8 = platform.absolutePath(dvui.io, a, path) orelse path;
+    const rel = std.fs.path.relativeAlloc(a, "/", null, dir, abs) catch return false;
+    return !(std.mem.startsWith(u8, rel, "..") or std.fs.path.isAbsolute(rel));
+}
+
+/// The current part kept in the project's folder: a new part, or one
+/// brought in from elsewhere (`copy_in`), written there at once beside the
+/// project file as `<stem>.graven` (`stem` or its name), what it used
+/// brought in with it, and listed in the project file; from then on it is
+/// autosaved. A part already in the folder is only listed.
+fn keepPartInProject(stem_hint: ?[]const u8) void {
+    const dir = project_dir orelse return;
+    if (cur_part >= open_parts.items.len) return;
+    const a = dvui.currentWindow().arena();
+    const rec = open_parts.items[cur_part];
+    if (file_path == null or rec.copy_in) {
+        // Where what it uses was found: beside its old file, or the
+        // example it was copied from.
+        const from = file_path orelse fonts_from;
+        const from_dir: ?[]const u8 = if (from) |f| (a.dupe(u8, std.fs.path.dirname(f) orelse ".") catch null) else null;
+        rec.copy_in = false;
+        bringInReferences(from_dir, dir);
+        if (from_dir) |fd| bringInFonts(fd, dir);
+        // Its images as read, embedded, then linked from images/.
+        embedLinkedImages();
+        var kb: [64]u8 = undefined;
+        const stem = graven_project.keyFrom(&kb, stem_hint orelse std.fs.path.stem(state.file_name));
+        const target = freePartName(a, dir, stem) orelse return;
+        linkPartImages(dir);
+        // A copy brought in starts its own history, so nothing it carried
+        // (embedded STEP files, images) stays in the project's part.
+        if (from != null) hist.reset(&state.model) catch {};
+        if (!writeDocument(target)) return;
+    }
+    const rel = projectRelative(a, file_path.?);
+    if (project.partOf(rel) == null) {
+        _ = project.addPart(rel) catch {};
+        _ = writeProjectFile();
+    }
+}
+
+/// The part's 3D references brought into the project's `references/`: a
+/// STEP file a self-contained part carries written out, a file beside the
+/// part's old folder (`from_dir`) copied; each then linked by its path
+/// there and listed in the project's files.
+fn bringInReferences(from_dir: ?[]const u8, dir: []const u8) void {
+    const a = dvui.currentWindow().arena();
+    const m = &state.model;
+    const refs_dir = std.fs.path.join(a, &.{ dir, "references" }) catch return;
+    var k: usize = 0;
+    while (k < m.references3d.items.len) : (k += 1) {
+        const r = m.references3d.items[k];
+        var name = std.fs.path.basename(r.path);
+        if (name.len == 0) name = std.fmt.allocPrint(a, "{s}.step", .{r.name}) catch continue;
+        const target = std.fs.path.join(a, &.{ refs_dir, name }) catch continue;
+        const rel = std.fmt.allocPrint(a, "references/{s}", .{name}) catch continue;
+        if (r.data.len > 0) {
+            std.Io.Dir.cwd().createDirPath(dvui.io, refs_dir) catch continue;
+            std.Io.Dir.cwd().access(dvui.io, target, .{}) catch {
+                if (!writeWhole(target, r.data)) continue;
+            };
+        } else {
+            if (std.fs.path.isAbsolute(r.path)) continue;
+            const fd = from_dir orelse continue;
+            const src = std.fs.path.join(a, &.{ fd, r.path }) catch continue;
+            if (pathInside(dir, src)) continue;
+            std.Io.Dir.cwd().access(dvui.io, src, .{}) catch continue;
+            std.Io.Dir.cwd().createDirPath(dvui.io, refs_dir) catch continue;
+            std.Io.Dir.cwd().access(dvui.io, target, .{}) catch {
+                std.Io.Dir.cwd().copyFile(src, std.Io.Dir.cwd(), target, dvui.io, .{}) catch continue;
+            };
+        }
+        var c = r;
+        c.path = rel;
+        c.data = "";
+        c.sha256 = "";
+        act(.setReference3d, .{ r.id, c }) catch continue;
+        noteProjectFile(rel, .other);
+    }
+}
+
+/// The fonts in a `fonts/` folder beside the part's old file copied into
+/// the project's `fonts/` (those not there already), each listed in the
+/// project's files: a document names its fonts, so they are found there.
+fn bringInFonts(from_dir: []const u8, dir: []const u8) void {
+    const a = dvui.currentWindow().arena();
+    const src_dir = std.fs.path.join(a, &.{ from_dir, "fonts" }) catch return;
+    const dst_dir = std.fs.path.join(a, &.{ dir, "fonts" }) catch return;
+    if (std.mem.eql(u8, src_dir, dst_dir)) return;
+    var d = std.Io.Dir.cwd().openDir(dvui.io, src_dir, .{ .iterate = true }) catch return;
+    defer d.close(dvui.io);
+    var it = d.iterate();
+    while (it.next(dvui.io) catch null) |entry| {
+        if (entry.kind != .file) continue;
+        const src = std.fs.path.join(a, &.{ src_dir, entry.name }) catch continue;
+        const dst = std.fs.path.join(a, &.{ dst_dir, entry.name }) catch continue;
+        std.Io.Dir.cwd().createDirPath(dvui.io, dst_dir) catch return;
+        std.Io.Dir.cwd().access(dvui.io, dst, .{}) catch {
+            std.Io.Dir.cwd().copyFile(src, std.Io.Dir.cwd(), dst, dvui.io, .{}) catch continue;
+        };
+        const ext = std.fs.path.extension(entry.name);
+        const font = for ([_][]const u8{ ".otf", ".ttf", ".ttc", ".otc", ".woff", ".woff2" }) |e| {
+            if (std.ascii.eqlIgnoreCase(ext, e)) break true;
+        } else false;
+        noteProjectFile(std.fmt.allocPrint(a, "fonts/{s}", .{entry.name}) catch continue, if (font) .font else .other);
+    }
+}
+
+/// `rel` (relative to the project's folder) listed in its files, once.
+fn noteProjectFile(rel: []const u8, role: graven_project.Role) void {
+    for (project.files.items) |f| if (std.mem.eql(u8, f.path, rel)) return;
+    var kb: [64]u8 = undefined;
+    const key = project.own(graven_project.keyFrom(&kb, std.fs.path.stem(rel))) catch return;
+    project.files.append(project.arena.allocator(), .{ .key = key, .path = project.own(rel) catch return, .role = role }) catch return;
+    _ = writeProjectFile();
+}
+
+/// New work from the start screen: a new project, and in it a part with
+/// its canvas in `units`, kept in the project's folder at once.
+fn newProjectWork(units: layout.model.Units) void {
+    if (!createProject("Untitled project")) return;
+    createCanvas(units);
+    keepPartInProject(null);
+}
+
+/// A part to open with no project open: one must be made or chosen for
+/// it first (asked over the start screen). Owned.
+var no_project_part: ?[]u8 = null;
+/// The part to bring in once the project chosen for it has opened. Owned.
+var part_after_project: ?[]u8 = null;
+/// Opening a project's own listed parts, or one referred to: they stay
+/// where they are, not copied in.
+var open_in_place = false;
+/// The project to open once the open one's parts are closed. Owned.
+var switch_project_path: ?[]u8 = null;
+
+fn askProjectFor(path: []const u8) void {
+    if (no_project_part) |p| state.gpa.free(p);
+    no_project_part = state.gpa.dupe(u8, path) catch null;
+    dvui.refresh(null, @src(), null);
+}
+
+/// "This part is in no project": make one for it, or open one for it.
+fn noProjectPrompt() void {
+    const path = no_project_part orelse return;
+    const saved_group = pushGroup("dialog.no-project");
+    defer popGroup(saved_group);
+    const c = region_rect;
+    if (c.w <= 0 or c.h <= 0) return;
+    const w: f32 = 500;
+    const h: f32 = 180;
+    var r: dvui.Rect = .{ .x = c.x + (c.w - w) / 2, .y = c.y + (c.h - h) / 2, .w = w, .h = h };
+    var fw = dvui.floatingWindow(@src(), .{ .rect = &r, .resize = .none, .modal = true }, overlayOptions(14));
+    defer fw.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
+    defer body.deinit();
+    dvui.label(@src(), "{s} needs a project", .{std.fs.path.basename(path)}, .{ .font = dvui.Font.theme(.heading) });
+    var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .y = 6 } });
+    tl.addText(i18n.text("Every part is worked on in a project. Make a new project for it, or open a project to bring it into."), .{});
+    tl.deinit();
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
+    defer row.deinit();
+    keyButton(@src(), "cancel", 0, .{});
+    keyButton(@src(), "open-a-project", 0, .{});
+    keyButton(@src(), "make-a-project-for-it", 0, .{});
+    var answer: ?bool = null;
+    var answered = false;
+    if (dialogAnswered(kact("dialog.confirm"))) {
+        answer = true;
+        answered = true;
+    }
+    if (dialogAnswered(kact("dialog.cancel"))) answered = true;
+    // Enter makes a project for it; Esc leaves it.
+    for (dvui.events()) |*e| {
+        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
+        if (inv.action == kact("dialog.confirm")) {
+            answer = true;
+        } else if (inv.action != kact("dialog.cancel")) continue;
+        e.handle(@src(), fw.data());
+        answered = true;
+    }
+    if (answered) projectForPart(answer);
+}
+
+/// The answer to `noProjectPrompt`: a new project for the part (`true`),
+/// a project to open for it (`false`), or neither (null).
+fn projectForPart(make: ?bool) void {
+    const path = no_project_part orelse return;
+    no_project_part = null;
+    defer state.gpa.free(path);
+    const m = make orelse return;
+    if (m) {
+        if (!createProject(std.fs.path.stem(path))) return;
+        openDocument(path);
+    } else {
+        if (part_after_project) |p| state.gpa.free(p);
+        part_after_project = state.gpa.dupe(u8, path) catch null;
+        askForFile(.open_project);
+    }
+}
+
 /// The project's name, as the Browser and its home page show it.
 fn projectName() []const u8 {
     if (!project_open) return "Project";
@@ -1847,9 +2123,13 @@ fn openProject(path: []const u8) void {
         return;
     };
     if (open_parts.items.len > 0) {
-        tell("Close the open parts first: one project is open at a time. ");
+        // One project at a time: the open one's parts are closed first
+        // (each with unsaved changes asked about), then this opens.
         var p = parsed;
         p.deinit();
+        if (switch_project_path) |sp| state.gpa.free(sp);
+        switch_project_path = state.gpa.dupe(u8, path) catch return;
+        leave(.switch_project);
         return;
     }
     dropProject();
@@ -1858,17 +2138,25 @@ fn openProject(path: []const u8) void {
     project_dir = state.gpa.dupe(u8, platform.absolutePath(dvui.io, a, dir) orelse dir) catch null;
     noteRecent(file);
     var opened: usize = 0;
+    open_in_place = true;
     for (project.parts.items) |pt| {
         const p = std.fs.path.join(a, &.{ dir, pt.file }) catch continue;
         const before = open_parts.items.len;
         openDocument(p);
         if (open_parts.items.len > before) opened += 1;
     }
+    open_in_place = false;
     if (opened == 0) {
         // A project with no parts yet: its home page.
         showHome();
     }
     tell(std.fmt.bufPrint(&status_buf, "Opened the project {s}: {d} part{s}. ", .{ projectName(), opened, if (opened == 1) "" else "s" }) catch "Opened the project. ");
+    // A part waiting for a project: brought into this one.
+    if (part_after_project) |pp| {
+        part_after_project = null;
+        defer state.gpa.free(pp);
+        openDocument(pp);
+    }
 }
 
 /// Save project: in its folder, or a folder asked for.
@@ -2408,7 +2696,10 @@ fn createCanvas(units: layout.model.Units) void {
 // or saved lately, read-only ones such as the examples left out), Open
 // file… (a part, or a project: its folder or its project file), and the
 // examples, a scrolling list by their titles, their descriptions as
-// tooltips (both metadata in the files, `history.Meta`). Single keys: M
+// tooltips (both metadata in the files, `history.Meta`). Since 2026-12-05
+// (the owner: every part is in a project) New part is New project, its
+// folder made at once in the projects folder, and the use cases and the
+// examples each start a new project too. Single keys: M
 // (I: in inches), O, and 1 to 9 for the recent files; D display
 // correction, from a faint button under the splash.
 
@@ -2875,11 +3166,11 @@ fn startKeys(wd: *dvui.WidgetData) void {
     for (dvui.events()) |*e| {
         const inv = keymap.match1(e, kmode("start")) orelse continue;
         switch (inv.action) {
-            kact("start.new-part") => createCanvas(if (inv.arg == 1) .inch else .mm),
+            kact("start.new-part") => newProjectWork(if (inv.arg == 1) .inch else .mm),
             kact("start.open") => proceed(.open),
             kact("start.display-correction") => display_window = true,
             kact("start.open-recent") => openRecent(@intCast(inv.arg)),
-            kact("start.new-part-last") => createCanvas(last_units),
+            kact("start.new-part-last") => newProjectWork(last_units),
             else => continue,
         }
         e.handle(@src(), wd);
@@ -3020,8 +3311,14 @@ fn startEmpty(text: []const u8) void {
 
 fn startChoices() void {
     dvui.labelNoFmt(@src(), "Start", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
-    if (startRow(.file_plus, "New part", "A canvas in millimeters (I: in inches)", "M", 1, false, "")) createCanvas(.mm);
-    if (startRow(.folder_open, "Open file…", "A part, or a project (its folder)", "O", 3, false, "")) proceed(.open);
+    // New work is a project (the owner, 2026-12-05): its folder made at
+    // once in the projects folder, said here.
+    const ar = dvui.currentWindow().arena();
+    const projects_at = projectsFolderShown(ar);
+    const sub = std.fmt.allocPrint(ar, "{s} {s}", .{ i18n.text("In"), projects_at }) catch "";
+    const tip = std.fmt.allocPrint(ar, "{s} {s}. {s}", .{ i18n.text("A new project: a folder of its own in"), projects_at, i18n.text("A part in it with a canvas in millimeters (I: in inches), autosaved from the start. The folder for new projects is files.projects_folder in the settings.") }) catch "";
+    if (startRow(.file_plus, "New project", sub, "M", 1, false, tip)) newProjectWork(.mm);
+    if (startRow(.folder_open, "Open…", "A project; a part opens into a project", "O", 3, false, "A project (its folder or its graven-project.toml), or a part: a part is brought into a project, made for it or chosen")) proceed(.open);
     // What is left of the pane: the recent files, then the examples, each
     // scrolling when it outgrows its share.
     startHeading(.clock_counter_clockwise, "Open recent", 0, 14);
@@ -3049,6 +3346,11 @@ fn startChoices() void {
         if (chosen) |k| openRecent(k);
     }
     startHeading(.file, "Open example", 1, 14);
+    {
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .x = 8, .y = 0, .h = 4 } });
+        tl.addText(i18n.text("Each opens as a new project, a copy you can change."), .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
+        tl.deinit();
+    }
     const examples = exampleList();
     if (examples.len == 0) {
         startEmpty("No examples found (Graven looks in examples/, where it was started).");
@@ -4114,6 +4416,10 @@ fn frame() !dvui.App.Result {
         sample_nameplate = false;
         loadNameplateStarter();
     }
+    if (keep_part_after_samples) {
+        keep_part_after_samples = false;
+        keepPartInProject(if (guide) |g| use_cases.all[g].title else null);
+    }
     if (sample_round_rect) {
         sample_round_rect = false;
         loadRoundRectSample();
@@ -4451,7 +4757,7 @@ const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane, &bo
 /// The document's file, once saved or opened (owned).
 var file_path: ?[]u8 = null;
 
-const FilePromptKind = enum { open_project, save_project, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_drawing, export_drawing_outlined, open_profile, import_colours };
+const FilePromptKind = enum { open_project, save_project, export_part, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_drawing, export_drawing_outlined, open_profile, import_colours };
 /// A file name is being asked for.
 var file_prompt: ?FilePromptKind = null;
 var file_prompt_new = false;
@@ -4465,6 +4771,9 @@ const Pending = union(enum) {
     quit,
     /// An example document, opened as an untitled copy.
     example: []const u8,
+    /// Another project opened (`switch_project_path`): the open one's
+    /// parts closed first, each in turn.
+    switch_project,
 };
 var leave_prompt: ?Pending = null;
 var after_save: ?Pending = null;
@@ -4512,7 +4821,7 @@ fn updateWindowTitle() void {
 fn leave(p: Pending) void {
     switch (p) {
         .new_canvas, .open, .example => proceed(p),
-        .close_part, .quit => if (!canvas_prompt and hist.isDirty()) {
+        .close_part, .quit, .switch_project => if (!canvas_prompt and hist.isDirty()) {
             leave_prompt = p;
         } else proceed(p),
     }
@@ -4520,7 +4829,12 @@ fn leave(p: Pending) void {
 
 fn proceed(p: Pending) void {
     switch (p) {
-        .new_canvas => newPart(last_units),
+        // A new part: in the open project, kept in its folder; with none,
+        // a new project.
+        .new_canvas => if (!project_open) newProjectWork(last_units) else {
+            newPart(last_units);
+            keepPartInProject(null);
+        },
         .open => {
             askForFile(.open);
         },
@@ -4533,6 +4847,15 @@ fn proceed(p: Pending) void {
             leave(.quit);
         },
         .example => |path| openExample(path),
+        .switch_project => if (open_parts.items.len == 0) {
+            const sp = switch_project_path orelse return;
+            switch_project_path = null;
+            defer state.gpa.free(sp);
+            openProject(sp);
+        } else {
+            closePart(cur_part);
+            leave(.switch_project);
+        },
     }
 }
 
@@ -4613,7 +4936,7 @@ var recovery: ?struct { opened: history.Opened, path: []u8 } = null;
 
 /// Whether a prompt about files is up, over the new-canvas prompt.
 fn filePromptOpen() bool {
-    return file_prompt != null or leave_prompt != null or recovery != null or contention != null or read_only_notice > 0 or image_problems.items.len > 0;
+    return file_prompt != null or leave_prompt != null or no_project_part != null or recovery != null or contention != null or read_only_notice > 0 or image_problems.items.len > 0;
 }
 
 /// Writes the document to `path` as a save.
@@ -5187,6 +5510,13 @@ fn openDocument(path: []const u8) void {
             if (projectPartOpen(projectRelative(dvui.currentWindow().arena(), path))) return;
         }
     }
+    // Every part is in a project (the owner, 2026-12-05): with none open,
+    // one is made or chosen for it first. (The GUI's tests open parts
+    // alone, in an untitled project.)
+    if (!project_open and !builtin.is_test) {
+        askProjectFor(path);
+        return;
+    }
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(1 << 30)) catch {
         tell("That file could not be read. ");
         return;
@@ -5212,6 +5542,15 @@ fn openDocument(path: []const u8) void {
         return;
     }
     install(&opened, path);
+    // From outside the project's folder: brought into it.
+    if (project_dir) |pd| if (!open_in_place and !pathInside(pd, path)) {
+        // The copy is writable: no read-only notice for it.
+        if (hist.read_only and read_only_notice > 0) read_only_notice -= 1;
+        open_parts.items[cur_part].copy_in = true;
+        keepPartInProject(null);
+        tell("Brought into the project: a copy of it is in the project's folder, the file opened left as it was. ");
+        return;
+    };
     tell(if (opened.damaged) "Opened. The end of the file was damaged: the last changes in it are lost. " else "Opened. ");
 }
 
@@ -5227,6 +5566,16 @@ fn openExample(path: []const u8) void {
         tell("The example could not be opened. ");
         return;
     };
+    // New work is a project (the owner, 2026-12-05): with none open, one
+    // named after the example. (Not under the GUI's tests.)
+    if (!project_open and !builtin.is_test) {
+        const title = if (history.readMeta(dvui.currentWindow().arena(), bytes)) |meta| (if (meta.title.len > 0) meta.title else std.fs.path.stem(path)) else std.fs.path.stem(path);
+        if (!createProject(title)) {
+            opened.model.deinit();
+            opened.history.deinit();
+            return;
+        }
+    }
     // Not a recovery: an example has no unsaved steps worth keeping.
     opened.discardUnsaved() catch {};
     // An untitled copy: writable, whatever the example is.
@@ -5245,7 +5594,90 @@ fn openExample(path: []const u8) void {
         all = if (all) |b| b.join(pn.box()) else pn.box();
     }
     if (all) |b| state.view.fit = b;
+    // Kept in the project's folder, what it uses brought in with it.
+    if (project_dir != null) {
+        keepPartInProject(std.fs.path.stem(path));
+        tell("The example is copied into the project: change it as you like. ");
+        return;
+    }
     tell("Opened the example as a new, untitled document. ");
+}
+
+/// Where a self-contained export is offered: the project's exports/
+/// folder, the part's name.
+fn selfContainedName() []const u8 {
+    const a = dvui.currentWindow().arena();
+    const stem = std.fs.path.stem(state.file_name);
+    const name = std.fmt.allocPrint(a, "{s}{s}", .{ if (stem.len > 0) stem else "part", doc_ext }) catch return "part.graven";
+    const dir = exportDir();
+    if (dir.len == 0) return name;
+    return std.fs.path.join(a, &.{ dir, name }) catch name;
+}
+
+/// The current part written to `path` self-contained, to be shared (the
+/// owner, 2026-12-05): its images and the STEP files of its 3D references
+/// carried in it, so it needs nothing beside it; fonts stay named. A copy
+/// as it stands now, without its undo history; the part itself is not
+/// changed. Opened elsewhere, it is brought into that project.
+fn exportSelfContained(path: []const u8) void {
+    const gpa = state.gpa;
+    const a = dvui.currentWindow().arena();
+    const bytes = layout.native.encode(gpa, &state.model) catch {
+        tell("The part could not be exported. ");
+        return;
+    };
+    defer gpa.free(bytes);
+    var m = layout.native.decode(gpa, bytes) catch {
+        tell("The part could not be exported. ");
+        return;
+    };
+    defer m.deinit();
+    var missing: usize = 0;
+    // Images: their bytes in it (read when the part was opened).
+    for (m.image_files.items, state.model.image_files.items) |*f, live| if (f.path.len > 0) {
+        f.data = if (live.data.len > 0) live.data else (layout.linked.get(f.sha256) orelse "");
+        if (f.data.len == 0) missing += 1;
+        f.path = "";
+        f.sha256 = "";
+    };
+    for (m.spaces.items, state.model.spaces.items) |*sp, live_sp| for (sp.images.items, live_sp.images.items) |*im, live| if (im.path.len > 0) {
+        im.data = if (live.data.len > 0) live.data else (layout.linked.get(im.sha256) orelse "");
+        if (im.data.len == 0) missing += 1;
+        im.path = "";
+        im.sha256 = "";
+    };
+    // 3D references: their STEP files in it.
+    for (m.references3d.items) |*r| if (r.data.len == 0) {
+        const file = refPath(a, r.path);
+        const data = std.Io.Dir.cwd().readFileAlloc(dvui.io, file, a, .limited(1 << 30)) catch {
+            missing += 1;
+            continue;
+        };
+        r.data = data;
+        r.sha256 = a.dupe(u8, &layout.linked.sha256Hex(data)) catch "";
+        r.path = std.fs.path.basename(r.path);
+    };
+    var h = history.History.init(gpa);
+    defer h.deinit();
+    h.reset(&m) catch {
+        tell("The part could not be exported. ");
+        return;
+    };
+    h.setMeta(hist.title, hist.description) catch {};
+    const out = history.fileBytes(&h, gpa, this_run, nowSeconds()) catch {
+        tell("The part could not be exported. ");
+        return;
+    };
+    defer gpa.free(out);
+    makeFolderFor(path);
+    if (!writeWhole(path, out)) {
+        tell("The part could not be written there. ");
+        return;
+    }
+    tell(if (missing > 0)
+        (std.fmt.bufPrint(&status_buf, "Exported self-contained, but {d} file{s} could not be read and {s} left out. ", .{ missing, if (missing == 1) "" else "s", if (missing == 1) "is" else "are" }) catch "Exported, with files left out. ")
+    else
+        "Exported self-contained: its images and STEP files are in it. ");
 }
 
 /// The open part's linked images, read already, embedded again: a copy
@@ -5464,6 +5896,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .replace_figure => dvui.dialogNativeFileOpen(a, .{ .title = "Replace the figure's drawing", .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("The screen's color profile"), .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
         .save_as => dvui.dialogNativeFileSave(a, .{ .title = "Save the document as", .path = saveAsName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
+        .export_part => dvui.dialogNativeFileSave(a, .{ .title = "Export the part, self-contained", .path = selfContainedName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven parts" }) catch null,
         .export_sheet => dvui.dialogNativeFileSave(a, .{ .title = "Export the legend sheet", .path = sheetExportName(), .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
         .export_3mf => dvui.dialogNativeFileSave(a, .{ .title = "Export the panel as 3MF", .path = threeMfName(), .filters = &.{"*.3mf"}, .filter_description = "3MF files" }) catch null,
         .export_drawing => dvui.dialogNativeFileSave(a, .{ .title = i18n.text("Export the drawing as SVG (centerlines)"), .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
@@ -5476,10 +5909,14 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
     switch (kind) {
         .open_project => openProject(path),
         .save_project => saveProjectTo(path),
-        .load_part, .reference_part => {
-            const before = open_parts.items.len;
+        .export_part => exportSelfContained(path),
+        // Loaded: brought into the project (openDocument copies a part
+        // from outside its folder in); referred to: left where it is.
+        .load_part => openDocument(path),
+        .reference_part => {
+            open_in_place = true;
+            defer open_in_place = false;
             openDocument(path);
-            if (kind == .load_part and open_parts.items.len > before) open_parts.items[cur_part].copy_in = true;
         },
         .add_file => addProjectFile(path),
         .add_link => addProjectLink(path),
@@ -5552,6 +5989,7 @@ fn filePrompt(kind: FilePromptKind) void {
     dvui.labelNoFmt(@src(), switch (kind) {
         .open_project => "Open a project (its folder, or its graven-project.toml)",
         .save_project => "Save the project in a folder",
+        .export_part => "Export the part, self-contained (its images and STEP files in it), to share",
         .load_part => "Load a part into the project (copied in when the project is saved)",
         .reference_part => "Refer to a part where it is",
         .add_file => "Add a file to the project (a font, an image …)",
@@ -5588,6 +6026,7 @@ fn filePrompt(kind: FilePromptKind) void {
         const initial = switch (kind) {
             .save_as => saveAsName(),
             .save_project => project_dir orelse "",
+            .export_part => selfContainedName(),
             .export_sheet => sheetExportName(),
             .export_3mf => threeMfName(),
             .export_drawing, .export_drawing_outlined => drawingSvgName(),
@@ -5615,7 +6054,7 @@ fn filePrompt(kind: FilePromptKind) void {
             .save_as => "save",
             .import_text, .import_sheet, .import_figure, .replace_figure, .import_colours => "import",
             .open_profile => "use",
-            .export_sheet, .export_3mf, .export_drawing, .export_drawing_outlined => "export",
+            .export_sheet, .export_3mf, .export_drawing, .export_drawing_outlined, .export_part => "export",
         }, 0, .{});
         // Its buttons as Enter and Esc: the answer pressed.
         if (dialogAnswered(kact("dialog.confirm"))) go = true;
@@ -5653,6 +6092,7 @@ fn leavePrompt(p: Pending) void {
         .close_part => "closing it",
         .quit => "quitting",
         .example => "opening the example",
+        .switch_project => "opening another project",
     };
     dvui.label(@src(), "Save them before {s}?", .{doing}, .{ .margin = .{ .y = 6 } });
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
@@ -6107,6 +6547,9 @@ fn loadPrefs() void {
     var ps = settings_file.load(state.gpa, dvui.io);
     loadLocale(&ps);
     // How often unsaved work goes to the file, in minutes (0: never).
+    if (ps.get("files.projects_folder")) |v| if (v == .string) {
+        projects_folder_pref = state.gpa.dupe(u8, v.string) catch null;
+    };
     if (ps.get("files.autosave_minutes")) |v| if (v == .integer) {
         autosave_minutes = @intCast(std.math.clamp(v.integer, 0, 30));
     };
@@ -6843,6 +7286,7 @@ fn modeByName(name: []const u8) ?layouts.Mode {
 fn startPrompts() void {
     if (file_prompt) |kind| filePrompt(kind);
     if (leave_prompt) |p| leavePrompt(p);
+    if (no_project_part != null and file_prompt == null) noProjectPrompt();
     if (recovery != null) recoveryPrompt();
     if (contention != null) contentionPrompt();
     if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt() else if (image_problems.items.len > 0 and recovery == null and contention == null) imageProblemsPrompt();
@@ -6924,6 +7368,7 @@ fn overlays() !void {
     if (file_prompt) |kind| filePrompt(kind);
     if (constrain_prompt != null) constrainPromptWindow();
     if (leave_prompt) |p| leavePrompt(p);
+    if (no_project_part != null and file_prompt == null) noProjectPrompt();
     if (recovery != null) recoveryPrompt();
     if (contention != null) contentionPrompt();
     if (read_only_notice > 0 and recovery == null and contention == null) readOnlyPrompt() else if (image_problems.items.len > 0 and recovery == null and contention == null) imageProblemsPrompt();
@@ -7577,6 +8022,10 @@ fn menu() ?dvui.App.Result {
             } else {
                 askForFile(.export_sheet);
             }
+        };
+        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-part", null, .{}, .{ .expand = .horizontal }) != null) {
+            m.close();
+            askForFile(.export_part);
         };
         if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-3mf", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();
@@ -16350,6 +16799,28 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
 
 /// Reference file `path` as Graven finds it: relative to the document's
 /// folder (the example's, for an example), else as it is.
+/// The file 3D reference `ref` is read from: its STEP bytes, when a
+/// self-contained part carries them, written once into the cache
+/// (`<cache>/parts3d/<sha256>.step`, made again whenever it is missing);
+/// else its path, as `refPath` finds it.
+fn refFile(a: std.mem.Allocator, ref: layout.model.Reference3d) []const u8 {
+    if (ref.data.len == 0) return refPath(a, ref.path);
+    var hb: [64]u8 = undefined;
+    const sha: []const u8 = if (ref.sha256.len == 64) ref.sha256 else blk: {
+        hb = layout.linked.sha256Hex(ref.data);
+        break :blk &hb;
+    };
+    const cache = platform.appDir(a, .cache) catch return refPath(a, ref.path);
+    const dir = std.fs.path.join(a, &.{ cache, "parts3d" }) catch return refPath(a, ref.path);
+    const name = std.fmt.allocPrint(a, "{s}.step", .{sha}) catch return refPath(a, ref.path);
+    const file = std.fs.path.join(a, &.{ dir, name }) catch return refPath(a, ref.path);
+    std.Io.Dir.cwd().access(dvui.io, file, .{}) catch {
+        std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch return refPath(a, ref.path);
+        if (!writeWhole(file, ref.data)) return refPath(a, ref.path);
+    };
+    return file;
+}
+
 fn refPath(a: std.mem.Allocator, path: []const u8) []const u8 {
     if (std.fs.path.isAbsolute(path)) return path;
     const doc = fonts_from orelse file_path orelse return path;
@@ -16387,7 +16858,7 @@ fn tileInstances(a: std.mem.Allocator, pi: usize, z: f64, into: *std.ArrayList(R
         const ref = m.references3d.items[ri];
         const b = pt.body;
         try into.append(a, .{
-            .path = refPath(a, ref.path),
+            .path = refFile(a, ref),
             .name = ref.name,
             .up = ref.up,
             .colour = .{ .name = ref.name, .color = ref.colour },
@@ -24514,6 +24985,11 @@ const button_handlers = [_]ButtonHandler{
         }
     }.f),
     // A read-only file opened: saved as another file now.
+    handler("dialog.no-project.open-a-project", struct {
+        fn f(_: i32) void {
+            projectForPart(false);
+        }
+    }.f),
     handler("dialog.read-only.save-as", struct {
         fn f(_: i32) void {
             read_only_notice = 0;
@@ -39417,7 +39893,11 @@ fn skPending() bool {
 /// canvas in the last units first, when there is none). Started at the
 /// next frame's start, not in the middle of drawing a menu or the canvas.
 fn newDrawing() void {
-    if (canvas_prompt) newPart(last_units);
+    if (canvas_prompt) {
+        if (!project_open and !builtin.is_test and !createProject("Untitled project")) return;
+        newPart(last_units);
+        keepPartInProject(null);
+    }
     new_drawing = true;
     dvui.refresh(null, @src(), null);
 }
@@ -44601,7 +45081,7 @@ fn refFaces(ri: usize) ?[]const occt3d.Face {
     if (ri >= m.references3d.items.len) return null;
     const ref = m.references3d.items[ri];
     const a = ref_faces_arena.allocator();
-    const path = refPath(dvui.currentWindow().arena(), ref.path);
+    const path = refFile(dvui.currentWindow().arena(), ref);
     var kb: [1100]u8 = undefined;
     const key = std.fmt.bufPrint(&kb, "{s}|{s}", .{ @tagName(ref.up), path }) catch return null;
     if (ref_faces.get(key)) |got| return got;
@@ -45715,9 +46195,15 @@ var guide_done: [8]bool = @splat(false);
 /// The part the guide was opened with: another part shown hides it.
 var guide_part: usize = 0;
 var sample_nameplate = false;
+/// A starter made by the samples' step this frame: kept in the project's
+/// folder once it is made.
+var keep_part_after_samples = false;
 
 fn openUseCase(k: usize) void {
     const uc = use_cases.all[k];
+    // A use case is a project template (the owner, 2026-12-05): a new
+    // project named after it, its starter the first part in it.
+    if (!createProject(uc.title)) return;
     switch (uc.starter) {
         .front_panel => leave(.{ .example = "examples/eurorack.graven" }),
         .game_tiles => leave(.{ .example = "examples/hex-tiles.graven" }),
@@ -45725,10 +46211,12 @@ fn openUseCase(k: usize) void {
         .dial => {
             createCanvas(.mm);
             sample_dial = true;
+            keep_part_after_samples = true;
         },
         .nameplate => {
             createCanvas(.mm);
             sample_nameplate = true;
+            keep_part_after_samples = true;
         },
     }
     if (canvas_prompt) return;
@@ -45740,7 +46228,7 @@ fn openUseCase(k: usize) void {
 /// The use-case cards, three to a row, in the start screen's middle.
 fn useCaseCards(width: f32) void {
     dvui.labelNoFmt(@src(), i18n.text("What would you like to make?"), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(2), .margin = .{ .y = 6, .h = 4 } });
-    dvui.labelNoFmt(@src(), i18n.text("Start from one of these: it opens ready to change, with the next steps beside it."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) }, .margin = .{ .h = 14 } });
+    dvui.labelNoFmt(@src(), i18n.text("Each starts a new project, ready to change, with the next steps beside it."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) }, .margin = .{ .h = 14 } });
     const gap: f32 = 14;
     const per_row: usize = if (width >= 3 * 200 + 2 * gap) 3 else 2;
     const card_w = @min(260, (width - gap * @as(f32, @floatFromInt(per_row - 1))) / @as(f32, @floatFromInt(per_row)));

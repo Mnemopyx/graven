@@ -2007,6 +2007,13 @@ pub const Reference3d = struct {
     up: Up3d = .z,
     /// Its colour where it is shown.
     colour: art_.Color = .{ .r = 0xee, .g = 0xec, .b = 0xe6 },
+    /// The STEP file's bytes, carried in a self-contained part (the
+    /// owner, 2026-12-05: STEP may be embedded there, so the part can be
+    /// shared alone), and their SHA-256 (hex). Empty: the file at `path`.
+    /// A part in a project never keeps them: brought into one, they are
+    /// written into its `references/` folder and linked.
+    data: []const u8 = "",
+    sha256: []const u8 = "",
 };
 
 pub const Up3d = enum { z, y, x };
@@ -4787,6 +4794,8 @@ pub const Model = struct {
         c.id = id;
         c.name = try m.a().dupe(u8, r.name);
         c.path = try m.a().dupe(u8, r.path);
+        c.data = try m.a().dupe(u8, r.data);
+        c.sha256 = try m.a().dupe(u8, r.sha256);
         m.references3d.items[i] = c;
         m.revision += 1;
     }

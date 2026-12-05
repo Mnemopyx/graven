@@ -90,6 +90,17 @@ The owner: a single file someone can use without unpacking is worth having, and 
 - **Where exports go** (the owner, 2026-12-04; built): in a project, its `exports/` folder (made on the first export); a part in no project, beside the part file. The GUI's export prompts start there; the CLI's plan folder too (`graven export --plan` finds the project by its `graven-project.toml` above the part).
 - Exports are outputs only. Nothing reads them back as the design, and the project file does not list them.
 
+## Every part is in a project (decided and built 2026-12-05)
+
+The owner, 2026-12-05: new work is always a project; a part may be self-contained (one file to share) and is then brought into a project; Graven never edits other formats in place (import and export only); one project is open per running Graven.
+
+- **New work makes a project at once.** New project (M on the start screen, Ctrl+N with none open), a use-case card or an example makes a folder in the projects folder (`files.projects_folder` in the config, `~/` the home folder; else `Documents/Graven` in the home folder, or `Graven` there with no Documents; `GRAVEN_PROJECTS` for a run), named after it (" 2" … when taken), writes its `graven-project.toml`, and writes the first part into it straight away, so autosave covers it from the start. A use case's starter and an example are copied in under their own names (`eurorack.graven`, `dial-or-gauge-face.graven`).
+- **No part without a project.** Opening a part (Open, a recent file, the command line) with no project open: a part inside a project's folder opens that project, as before; any other asks "… needs a project": **Make a project for it** (Enter: a new project named after the file) or **Open a project…** (the project chosen, then the part brought into it), or Cancel.
+- **Brought in, not edited in place.** A part from outside the open project's folder is copied into it: its images linked from `images/`, its 3D references copied into `references/` (a STEP file a self-contained part carries written out there), the fonts in a `fonts/` folder beside it copied into the project's `fonts/`, all listed in the project file; the copy starts its own history (so nothing embedded stays in it) and is writable even when the file opened was read-only. The file opened is left as it was. **Refer to a part** (the home page) still lists a part where it is.
+- **Self-contained parts.** File › Export self-contained part… writes the current part as one `.graven` to share (to the project's `exports/`): its images and the STEP files of its 3D references in it (`Reference3d.data`, `sha256`), fonts still named, no undo history. A part in a project never keeps STEP bytes. Where a part carries them, Graven reads them from `<cache>/parts3d/<sha256>.step`.
+- **One project per running Graven.** Opening another project closes the open one's parts (each with unsaved changes asked about), then opens it.
+- Not built: offering to delete a project folder never saved by hand; a lock note so two runs cannot open the same project; the keycaps' licence file brought in with their STEP files; the CLI reading embedded STEP. The GUI's tests (and `GRAVEN_SAMPLE`) still open parts in an untitled project held in memory.
+
 ## Several open files (decided 2026-11-28, built)
 
 - Parts, not windows, are the unit: each open part is parked (`Parked` in `apps/gui/main.zig`) and swapped in when its view is drawn or chosen. Undo, autosave and file state are per part.
