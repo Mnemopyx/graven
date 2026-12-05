@@ -23,6 +23,7 @@ const graven_project = @import("graven_project");
 const history = layout.history;
 const locale = @import("locale.zig");
 const fontwin = @import("fontwin.zig");
+const inspector = @import("inspector.zig");
 const folders = @import("graven_fonts_folders");
 const editor_fonts = @import("graven_editor_fonts");
 const richtext = @import("graven_richtext");
@@ -4230,6 +4231,9 @@ fn frame() !dvui.App.Result {
         exact_text = platform.env("GRAVEN_EXACT_TEXT") != null;
         // GRAVEN_FONTS_WINDOW set: the Fonts window opens at start.
         if (platform.env("GRAVEN_FONTS_WINDOW") != null) fontwin.open = true;
+        // GRAVEN_INSPECTOR set: the object inspector opens at start (in
+        // developer mode only, as from its menu item).
+        if (platform.env("GRAVEN_INSPECTOR") != null) inspector.open = true;
         frame_log = platform.env("GRAVEN_FRAME_LOG") != null;
         keymap.log = platform.env("GRAVEN_KEY_LOG") != null;
         if (platform.env("GRAVEN_DUMP_OUTLINES")) |v| dump_path = v;
@@ -4344,6 +4348,9 @@ fn frame() !dvui.App.Result {
     autosaveTick(root.data().id);
     // The fonts window, a window of its own, while open.
     fontwin.window(fontHost(), state.gpa);
+    // The object inspector (a developer tool), a window of its own.
+    if (maturity.hidden("tools.inspector")) inspector.open = false;
+    if (inspector.open and !canvas_prompt) inspector.window(.{ .model = &state.model, .context = contextPath(state.context), .accent = colors.accent }, state.gpa);
     displayWindow();
     sizeWindow();
 
@@ -5814,6 +5821,10 @@ fn runAction(inv: keymap.Invocation) bool {
     switch (inv.action) {
         kact("tools.developer-mode") => {
             setDeveloperMode(!maturity.on);
+            return true;
+        },
+        kact("tools.inspector") => {
+            inspector.open = !inspector.open;
             return true;
         },
         kact("panes.toggle-auto") => toggleAutoPanes(),
@@ -7825,8 +7836,67 @@ fn menu() ?dvui.App.Result {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
         if (menuAction("menu.tools.developer-mode", maturity.on, "global", kact("tools.developer-mode"), 0, false, 1)) m.close();
+        // Developer tools, below it: shown in developer mode only.
+        if (maturity.on) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 2 });
+        if (menuAction("menu.tools.inspector", inspector.open, "global", kact("tools.inspector"), 0, false, 3)) m.close();
     }
     return null;
+}
+
+/// The editor's context as a path in the model, for the inspector: the
+/// object it is, when it is one.
+fn contextPath(c: Context) ?[]const u8 {
+    const a = dvui.currentWindow().arena();
+    const P = struct {
+        fn parent(al: std.mem.Allocator, p: Parent) []const u8 {
+            return switch (p) {
+                .space => |i| std.fmt.allocPrint(al, "spaces[{d}]", .{i}) catch "",
+                .panel => |i| std.fmt.allocPrint(al, "panels[{d}]", .{i}) catch "",
+            };
+        }
+    };
+    return switch (c) {
+        .file => "",
+        .space => |i| std.fmt.allocPrint(a, "spaces[{d}]", .{i}) catch null,
+        .panel => |i| std.fmt.allocPrint(a, "panels[{d}]", .{i}) catch null,
+        .region => |r| std.fmt.allocPrint(a, "{s}.regions[{d}]", .{ P.parent(a, r.parent), r.region }) catch null,
+        .row => |r| std.fmt.allocPrint(a, "{s}.regions[{d}]", .{ P.parent(a, r.parent), r.region }) catch null,
+        .grid => |g| std.fmt.allocPrint(a, "{s}.grids[{d}]", .{ P.parent(a, g.parent), g.index }) catch null,
+        .art => |x| std.fmt.allocPrint(a, "panels[{d}].art[{d}]", .{ x.panel, x.index }) catch null,
+        .view => |x| std.fmt.allocPrint(a, "spaces[{d}].views[{d}]", .{ x.space, x.index }) catch null,
+        .layer => |x| std.fmt.allocPrint(a, "spaces[{d}].layers[{d}]", .{ x.space, x.index }) catch null,
+        .image => |x| std.fmt.allocPrint(a, "spaces[{d}].images[{d}]", .{ x.space, x.index }) catch null,
+        .figure_place => |x| std.fmt.allocPrint(a, "spaces[{d}].figure_places[{d}]", .{ x.space, x.index }) catch null,
+        .guide => |x| std.fmt.allocPrint(a, "spaces[{d}].guides[{d}]", .{ x.space, x.index }) catch null,
+        .sketch => |x| std.fmt.allocPrint(a, "spaces[{d}].sketch_views[{d}]", .{ x.space, x.index }) catch null,
+        .sketch_def => |i| std.fmt.allocPrint(a, "sketches[{d}]", .{i}) catch null,
+        .figure_def => |i| std.fmt.allocPrint(a, "figures[{d}]", .{i}) catch null,
+        .image_file => |i| std.fmt.allocPrint(a, "image_files[{d}]", .{i}) catch null,
+        .sketches => "sketches",
+        .figures => "figures",
+        .image_files => "image_files",
+        .prototypes => "prototypes",
+        .flows => "flows",
+        .sheets => "sheets",
+        .styles => "styles",
+        .templates => "templates",
+        .processes => "processes",
+        .plans => "plans",
+        .materials => "materials",
+        .constraints => "constraints",
+        .tile => |id| inspector.pathOfId(id),
+        .group => |id| inspector.pathOfId(id),
+        .prototype => |id| inspector.pathOfId(id),
+        .flow => |id| inspector.pathOfId(id),
+        .sheet => |id| inspector.pathOfId(id),
+        .style => |id| inspector.pathOfId(id),
+        .template => |id| inspector.pathOfId(id),
+        .process => |id| inspector.pathOfId(id),
+        .plan => |id| inspector.pathOfId(id),
+        .material => |id| inspector.pathOfId(id),
+        .constraint => |id| inspector.pathOfId(id),
+        else => null,
+    };
 }
 
 /// Developer mode on or off (maturity.zig): what is unfinished shown or

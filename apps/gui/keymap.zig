@@ -151,6 +151,8 @@ pub const action_defs = [_]A{
     .{ .name = "file.save" },
     // Developer mode (maturity.zig): unfinished features shown, or not.
     .{ .name = "tools.developer-mode" },
+    // The object inspector (a developer tool: shown in developer mode).
+    .{ .name = "tools.inspector" },
     .{ .name = "file.save-as" },
     .{ .name = "edit.undo", .repeat = true },
     .{ .name = "edit.redo", .repeat = true },
@@ -475,6 +477,7 @@ pub const binds = [_]B{
     .{ .mode = "global", .chord = "primary+w", .action = "views.close" },
     .{ .mode = "global", .chord = "primary+shift+backslash", .action = "views.split-across" },
     .{ .mode = "global", .chord = "primary+s", .action = "file.save" },
+    .{ .mode = "global", .chord = "f12", .action = "tools.inspector" },
     .{ .mode = "global", .chord = "primary+shift+s", .action = "file.save-as" },
     .{ .mode = "global", .chord = "primary+z", .action = "edit.undo" },
     .{ .mode = "global", .chord = "primary+shift+z", .action = "edit.redo" },

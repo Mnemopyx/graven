@@ -46,6 +46,8 @@ pub const unfinished = [_]Entry{
     // The project page's linked files.
     .{ .prefix = "project.add-link", .what = "Linked project files" },
     .{ .prefix = "project.fetch-links", .what = "Linked project files" },
+    // Developer tools: never for testers, whatever is finished.
+    .{ .prefix = "tools.inspector", .what = "Developer tool: object inspector" },
     // Blade-cutter processes (stage 3 after the first release).
     .{ .prefix = "process.blade", .what = "Blade-cutter processes" },
 };
