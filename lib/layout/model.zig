@@ -1025,6 +1025,12 @@ pub const Flow = struct {
     leading: ?Leading = null,
     /// The template it was copied from.
     template: ObjectId = .none,
+    /// A first-order flow (the owner, 2026-12-05): an object of its own,
+    /// made in the Browser or its workspace, that tracks are assigned to;
+    /// kept when it has no tracks and holds nothing. False for a track's
+    /// own flow, made when content is first entered on the track itself
+    /// (listed with its track, not under Flows).
+    first_order: bool = false,
 };
 
 /// A style template (decided 2026-11-23, the owner): what a new flow's
@@ -1501,6 +1507,12 @@ pub const Space = struct {
     /// not a frame (never listed with them, never output, never a place to
     /// move to). Removed with the sketch.
     home: ObjectId = .none,
+    /// A flow's own space, its workspace (the owner, 2026-12-05): the
+    /// flow's ID. It holds one galley, a reading placement of the whole
+    /// flow (`Model.isReading`), and nothing else; like a sketch's own
+    /// space it is never listed with the frames nor output. Removed with
+    /// the flow.
+    galley: ObjectId = .none,
     /// The layers the editor draws besides the document's (the grid, the
     /// axes, the check results, the construction lines, the flow marks):
     /// in the space's stack, so the document's (the owner, 2026-11-22):
@@ -1513,6 +1525,12 @@ pub const Space = struct {
 
     /// The older fields' names in files (read, never written).
     pub const file_names = .{ .old_root = "root" };
+
+    /// Whether it is an object's own space (a sketch's or a flow's), not
+    /// the canvas or a frame.
+    pub fn own(sp: Space) bool {
+        return sp.home != .none or sp.galley != .none;
+    }
 
     /// The index of layer `id` (`.none` meaning the base layer).
     pub fn layerIndex(sp: Space, id: ObjectId) ?usize {
@@ -3081,7 +3099,7 @@ pub const Model = struct {
     /// The canvas's index among the spaces: the first space that is not a
     /// sketch's own (frames are made after it); null for a part with none.
     pub fn canvasIndex(m: *const Model) ?usize {
-        for (m.spaces.items, 0..) |sp, i| if (sp.home == .none) return i;
+        for (m.spaces.items, 0..) |sp, i| if (!sp.own()) return i;
         return null;
     }
 
@@ -3455,7 +3473,7 @@ pub const Model = struct {
     fn resolveFirst(m: *const Model, name: []const u8) ?Ref {
         const eq = std.mem.eql;
         // A sketch's own space goes by its sketch's name, not its own.
-        for (m.spaces.items, 0..) |sp, i| if (sp.home == .none and eq(u8, sp.name, name)) return .{ .space = i };
+        for (m.spaces.items, 0..) |sp, i| if (!sp.own() and eq(u8, sp.name, name)) return .{ .space = i };
         for (m.panels.items, 0..) |p, i| if (eq(u8, p.name, name)) return .{ .panel = i };
         for (collection_names) |c| if (eq(u8, c[0], name)) return .{ .collection = c[1] };
         for (collection_names) |c| if (m.resolveIn(.{ .collection = c[1] }, name)) |r| return r;
@@ -8870,7 +8888,7 @@ pub const Model = struct {
         var i: usize = 0;
         while (i < m.flows.items.len) {
             const f = &m.flows.items[i];
-            if (f.tracks.items.len > 0) {
+            if (f.tracks.items.len > 0 or f.first_order) {
                 i += 1;
                 continue;
             }
@@ -8900,8 +8918,52 @@ pub const Model = struct {
     /// A new flow named `name`, empty and unplaced. Returns its ID.
     pub fn addFlow(m: *Model, name: []const u8) Error!ObjectId {
         const fi = try m.newFlow(name, .none);
+        m.flows.items[fi].first_order = true;
         m.revision += 1;
         return m.flows.items[fi].id;
+    }
+
+    /// Makes flow `id` first-order (an object of its own, listed under
+    /// Flows, kept when empty), or a track's own again.
+    pub fn setFlowFirstOrder(m: *Model, id: ObjectId, first_order: bool) Error!void {
+        const f = try m.flowById(id);
+        f.first_order = first_order;
+        m.tidyFlows();
+        m.revision += 1;
+    }
+
+    /// The own space (workspace) of flow `id`, if it has one.
+    pub fn galleyOf(m: *const Model, id: ObjectId) ?usize {
+        if (id == .none) return null;
+        for (m.spaces.items, 0..) |sp, i| if (sp.galley == id) return i;
+        return null;
+    }
+
+    /// The galley's width, mm: a reading measure.
+    pub const galley_width = 120.0;
+
+    /// Flow `id`'s own space, its workspace, made if it has none: one
+    /// galley, a column of rows `galley_width` wide at its origin, set in
+    /// the flow's style, showing the whole flow (a reading placement:
+    /// `isReading`). Returns the space's index.
+    /// `style` and `pitch` (its line pitch, mm) size it.
+    pub fn galleySpace(m: *Model, id: ObjectId, style: StyleId, pitch: f64) Error!usize {
+        const fi = m.flowIndex(id) orelse return error.NoSuchObject;
+        if (m.galleyOf(id)) |si| return si;
+        if (m.styleIndex(style) == null) return error.NoSuchStyle;
+        if (!(pitch > 0)) return error.BadSize;
+        const f = m.flows.items[fi];
+        const sid = m.spaces.items.len;
+        try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, f.name), .galley = id });
+        try m.addBaseLayer(sid);
+        const ri = try m.addTracks(.{ .space = sid }, .{ .name = "Galley", .origin = .{ .x = 0, .y = 0 }, .kind = .region, .style = style, .count = 400, .length = galley_width / pitch, .pitch = pitch });
+        // Not a flow of its own: a reading of this one.
+        const r = &m.spaces.items[sid].regions.items[ri];
+        const made = r.flow;
+        r.flow = id;
+        if (m.flowIndex(made)) |mi| _ = m.flows.orderedRemove(mi);
+        m.revision += 1;
+        return sid;
     }
 
     /// Renames flow `id`.
@@ -8918,6 +8980,7 @@ pub const Model = struct {
     /// held none. A flow's tracks all run the same way.
     pub fn assignTrack(m: *Model, parent: Parent, region: usize, id: ObjectId, position: ?usize) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchRow;
+        if (m.isReading(parent, region)) return error.BadJoin;
         const to = m.flowIndex(id) orelse return error.NoSuchObject;
         const r = m.regionsIn(parent)[region];
         for (m.flows.items[to].tracks.items) |tid| if (tid != r.id) if (m.trackById(tid)) |t| {
@@ -8941,6 +9004,7 @@ pub const Model = struct {
     /// new flow of its own, empty. Not for a track alone in an empty flow.
     pub fn detachTrack(m: *Model, parent: Parent, region: usize) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchRow;
+        if (m.isReading(parent, region)) return error.BadJoin;
         const f = m.trackFlow(parent, region) orelse return error.BadJoin;
         if (f.tracks.items.len <= 1 and f.items.items.len == 0) return error.BadJoin;
         const fi = m.trackFlowIndex(parent, region).?;
@@ -8956,6 +9020,7 @@ pub const Model = struct {
     /// flow); each of its tracks gets a new flow of its own, empty.
     pub fn removeFlow(m: *Model, id: ObjectId) Error!void {
         const fi = m.flowIndex(id) orelse return error.NoSuchObject;
+        if (m.galleyOf(id)) |si| _ = m.spaces.orderedRemove(si);
         const gone = m.flows.orderedRemove(fi);
         for (gone.items.items) |item| if (item.tileOf()) |tid| {
             if (!m.tileInFlows(tid) and m.tileIndex(tid) != null) m.tile(tid).removed = true;
@@ -10780,6 +10845,15 @@ pub const Model = struct {
         return null;
     }
 
+    /// Whether track `region` of `parent` is a reading placement of its
+    /// flow (a flow workspace's galley): it shows the whole flow without
+    /// being one of the tracks the flow runs through, so it takes nothing
+    /// from them, and is never joined, threaded or reassigned.
+    pub fn isReading(m: *const Model, parent: Parent, region: usize) bool {
+        if (m.trackFlow(parent, region) == null) return false;
+        return m.flowPosition(parent, region) == null;
+    }
+
     /// Where track `region` of `panel` comes in its flow's list, if it is
     /// in it.
     fn flowPosition(m: *const Model, parent: Parent, region: usize) ?usize {
@@ -10813,6 +10887,7 @@ pub const Model = struct {
     /// The first track of track `region`'s flow (itself when it is the
     /// first, or in none).
     pub fn threadHead(m: *const Model, parent: Parent, region: usize) TrackRef {
+        if (m.isReading(parent, region)) return .{ .parent = parent, .region = region };
         const f = m.trackFlow(parent, region) orelse return .{ .parent = parent, .region = region };
         for (f.tracks.items) |id| if (m.trackById(id)) |t| return t;
         return .{ .parent = parent, .region = region };
@@ -10820,7 +10895,7 @@ pub const Model = struct {
 
     /// The tracks of the flow track `head` is in, in order, into `buf`.
     pub fn thread(m: *const Model, head: TrackRef, buf: []TrackRef) []TrackRef {
-        const f = m.trackFlow(head.parent, head.region) orelse {
+        const f = (if (m.isReading(head.parent, head.region)) null else m.trackFlow(head.parent, head.region)) orelse {
             if (buf.len == 0) return buf[0..0];
             buf[0] = head;
             return buf[0..1];
@@ -10854,6 +10929,7 @@ pub const Model = struct {
     pub fn threadTracks(m: *Model, from_parent: Parent, from: usize, to_parent: Parent, to: usize) Error!void {
         if (!m.hasParent(from_parent) or !m.hasParent(to_parent)) return error.NoSuchRow;
         if (from >= m.regionsIn(from_parent).len or to >= m.regionsIn(to_parent).len) return error.NoSuchRow;
+        if (m.isReading(from_parent, from) or m.isReading(to_parent, to)) return error.BadJoin;
         const f: TrackRef = .{ .parent = from_parent, .region = from };
         const t: TrackRef = .{ .parent = to_parent, .region = to };
         if (m.trackPtr(f).major() != m.trackPtr(t).major()) return error.BadJoin;
@@ -10884,6 +10960,7 @@ pub const Model = struct {
     /// when `region` held it); what no longer fits overflows the last.
     pub fn unjoinTrack(m: *Model, parent: Parent, region: usize) Error!void {
         if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchRow;
+        if (m.isReading(parent, region)) return error.BadJoin;
         const before = m.threadBefore(parent, region);
         const after = m.threadAfter(parent, region);
         if (before == null and after == null) return error.BadJoin;

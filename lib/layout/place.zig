@@ -1531,6 +1531,24 @@ pub fn solve(gpa: Allocator, m: *const Model, parent: model.Parent, labels: *Lab
     return solveWith(gpa, m, parent, labels, &.{});
 }
 
+/// The content track `region` of `parent` sets: its flow's. A reading
+/// placement (a flow workspace's galley, `Model.isReading`) sets it in
+/// its own style, the editor's face, not the runs' (the owner,
+/// 2026-12-05: content at the flow level is semantic markup; the face is
+/// the editor's comfort); the items keep their places, so positions in
+/// it are the flow's.
+fn readingItems(a: Allocator, m: *const model.Model, parent: model.Parent, region: usize) Allocator.Error![]const model.Item {
+    const items = m.flowItems(parent, region);
+    if (!m.isReading(parent, region)) return items;
+    const style = m.regionsIn(parent)[region].style orelse return items;
+    const out = try a.dupe(model.Item, items);
+    for (out) |*it| switch (it.what) {
+        .run => |*r| r.style = style,
+        else => {},
+    };
+    return out;
+}
+
 /// Places every tile and label in one parent (a workspace's content
 /// layouts and grids, or a panel's), given where threads from other
 /// parents enter it (`entries`; see `Handoff`). A thread entering with no
@@ -1739,7 +1757,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const flow_r = if (own) &m.regionsIn(head.parent)[head.region] else &regs[ri];
             // Its content and first paragraph's style: the flow's (a tile's
             // face track: the tile's content there).
-            const flow_items: []const model.Item = if (own) m.flowItems(head.parent, head.region) else synth_items.items[ri];
+            const flow_items: []const model.Item = if (own) try readingItems(a, m, head.parent, head.region) else synth_items.items[ri];
             // A paragraph in no style of its own takes the flow style's
             // paragraph settings (decided 2026-11-23: a flow's style).
             const flow_default: ?model.ParaId = if (own) (if (m.trackFlow(head.parent, head.region)) |fl| fl.paragraph_default else null) else null;

@@ -3892,6 +3892,31 @@ fn frame() !dvui.App.Result {
         env_sheet_opened = true;
         addBuiltinSheet(which);
     };
+    // GRAVEN_FLOW=1: the workspace of the document's longest flow opened
+    // (its galley), once; GRAVEN_FLOW=name: that flow's; =independent: the
+    // longest made first-order (under Flows in the Browser), then opened.
+    if (!env_flow_done and env_sheet_frames >= 5) {
+        env_flow_done = true;
+        if (platform.env("GRAVEN_FLOW")) |which| {
+            var best: ?layout.model.ObjectId = null;
+            var most: usize = 0;
+            for (state.model.flows.items) |f| {
+                if (std.mem.eql(u8, f.name, which)) {
+                    best = f.id;
+                    break;
+                }
+                if (f.items.items.len > most) {
+                    most = f.items.items.len;
+                    best = f.id;
+                }
+            }
+            // GRAVEN_FLOW=independent: that flow made first-order first.
+            if (best) |id| if (std.mem.eql(u8, which, "independent")) {
+                _ = act(.setFlowFirstOrder, .{ id, true }) catch {};
+            };
+            open_flow_pending = best;
+        }
+    }
     // GRAVEN_VIEW3D=1: the document's first plan opened in a manufacturing
     // view, shown in 3D (with GRAVEN_SAMPLE=hp15c, for instance).
     if (!env_view3d_done and env_sheet_frames >= 5) {
@@ -4096,6 +4121,10 @@ fn frame() !dvui.App.Result {
         new_sketch_pending = false;
         if (new_sketch_on) |pi| newSketchOnFace(pi) else newSketchInOwnSpace();
         new_sketch_on = null;
+    }
+    if (open_flow_pending) |id| {
+        open_flow_pending = null;
+        openFlowSpace(id);
     }
     if (open_sketch_pending) |ski| {
         open_sketch_pending = null;
@@ -6082,6 +6111,13 @@ fn loadPrefs() void {
     if (ps.get("sketch.auto_level_percent")) |v| if (tomlFloat(v)) |f| {
         sk_auto.level_pct = std.math.clamp(f, 0, 50);
     };
+    if (ps.get("flow_editor.face")) |v| if (v == .string) if (v.string.len > 0 and v.string.len <= flow_editor_face_buf.len) {
+        @memcpy(flow_editor_face_buf[0..v.string.len], v.string);
+        flow_editor_face = flow_editor_face_buf[0..v.string.len];
+    };
+    if (ps.get("flow_editor.cap_height")) |v| if (tomlFloat(v)) |f| {
+        flow_editor_cap = std.math.clamp(f, 0.5, 20);
+    };
     if (ps.get("ribbon.size")) |v| if (v == .string) if (std.meta.stringToEnum(RibbonSize, v.string)) |z| {
         ribbon_size = z;
     };
@@ -7940,9 +7976,17 @@ fn partTree() void {
         }
     };
     sheetsTree();
-    // The flows: each with its tracks in order; one with none is unplaced.
-    if (state.model.flows.items.len > 0) if (treeNode(.flows, "Flows", 1, true, false)) {
+    // The first-order flows (the owner, 2026-12-05): objects of their own,
+    // each with its tracks in order; one with none is unplaced. A track's
+    // own flow is its track's, not listed here (an unplaced one is: its
+    // track has gone). Always listed: where new flows are made.
+    var listed: usize = 0;
+    for (state.model.flows.items) |f| {
+        if (f.first_order or f.tracks.items.len == 0) listed += 1;
+    }
+    if (treeNode(.flows, "Flows", 1, listed > 0, false)) {
         for (state.model.flows.items) |f| {
+            if (!(f.first_order or f.tracks.items.len == 0)) continue;
             var lb: [96]u8 = undefined;
             const label = if (f.tracks.items.len == 0) std.fmt.bufPrint(&lb, "{s} · unplaced", .{f.name}) catch f.name else f.name;
             if (!treeNodeSalted(.{ .flow = f.id }, label, 2, f.tracks.items.len > 0, false, 0)) continue;
@@ -7953,7 +7997,7 @@ fn partTree() void {
                 _ = treeNodeSalted(.{ .region = .{ .parent = t.parent, .region = t.region } }, name, 3, false, false, 0x5f10);
             };
         }
-    };
+    }
 }
 
 /// Built-in sheet `builtin_id` in the document (added, read-only, if it
@@ -8068,8 +8112,9 @@ fn worksheetTree() void {
     if (state.model.spaces.items.len > 0) {
         var tb: [64]u8 = undefined;
         for (state.model.spaces.items, 0..) |sp, si| {
-            // A sketch's own space is the sketch's, under Sketches.
-            if (sp.home != .none) continue;
+            // A sketch's own space is the sketch's, under Sketches; a
+            // flow's, the flow's, under Flows.
+            if (sp.own()) continue;
             const title = if (state.model.isCanvas(si)) std.fmt.bufPrint(&tb, "Canvas, {s}", .{state.model.units.symbol()}) catch "Canvas" else sp.name;
             if (!treeNode(.{ .space = si }, title, 1, true, sp.default_name)) continue;
             for (sp.groups.items) |g| {
@@ -8295,6 +8340,11 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
                 },
                 .sketch => |v| {
                     editInOwnSpace(.{ .space = v.space, .index = v.index });
+                    return open;
+                },
+                .flow => |fid| {
+                    open_flow_pending = fid;
+                    dvui.refresh(null, @src(), null);
                     return open;
                 },
                 else => {},
@@ -9564,7 +9614,19 @@ fn activateView(to: u8) void {
     _ = enterViewPart(to);
     // A 3D view draws no flat canvas: the canvas's state stays with the
     // 2D view that has it (a 3D view looks at its space through its slot).
-    if (vl.views[to].kind == .canvas and !vl.views[to].solid) takeCanvas(to);
+    if (vl.views[to].kind == .canvas and !vl.views[to].solid) {
+        takeCanvas(to);
+        // A context in another space (a flow's galley, a caption in a
+        // sketch's space) would take the view back to it: the context is
+        // the view's space.
+        const want = shown_space;
+        followContext();
+        if (shown_space != want) {
+            shown_space = want;
+            track_cursor = null;
+            state.context = workspaceContext();
+        }
+    }
     vl.select(to);
     // Keys go to the view now active.
     if (vl.views[to].kind == .canvas) {
@@ -9630,7 +9692,11 @@ fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 
     vl.active = from;
     // A sketch's own space opens on its origin, 100 mm across.
     const home_fit: geom.Box = .{ .x0 = -50, .y0 = -35, .x1 = 50, .y1 = 35 };
-    if (view.kind == .canvas) view_slots[nv] = .{ .view = .{ .fit = if (state.model.isCanvas(space)) canvas_view else if (state.model.isHome(space)) home_fit else null }, .space = space };
+    // A flow's galley opens on its first lines, its width across.
+    const gw = layout.model.Model.galley_width;
+    const galley_fit: geom.Box = .{ .x0 = -8, .y0 = -gw * 0.62, .x1 = gw + 8, .y1 = 8 };
+    const galley = space < state.model.spaces.items.len and state.model.spaces.items[space].galley != .none;
+    if (view.kind == .canvas) view_slots[nv] = .{ .view = .{ .fit = if (state.model.isCanvas(space)) canvas_view else if (state.model.isHome(space)) home_fit else if (galley) galley_fit else null }, .space = space };
     view_preview[nv] = preview;
     // What was done to open it is not work in it.
     preview_steps = hist.stepCount();
@@ -10396,7 +10462,7 @@ fn viewContexts(out: []ViewContext) []ViewContext {
         n = 1;
     } else for (spaces, 0..) |sp, i| {
         if (n == out.len) break;
-        if (sp.home != .none) continue;
+        if (sp.own()) continue;
         out[n] = .{ .view = .{ .target = @intFromEnum(sp.id) }, .space = i, .name = if (i == 0) "Canvas" else sp.name, .group = 0 };
         n += 1;
     }
@@ -11251,6 +11317,87 @@ var new_sketch_on: ?usize = null;
 /// A sketch to edit, asked for from a view of it: its own space opened
 /// at the next frame's start.
 var open_sketch_pending: ?usize = null;
+/// The flow editor's face and size (the owner, 2026-12-05: the face a flow
+/// is edited in is the editor's comfort, not the flow's): preferences
+/// `flow_editor.face` (a family, its Regular) and `flow_editor.cap_height`
+/// (mm), in shared.toml.
+var flow_editor_face: []const u8 = "Geist";
+var flow_editor_face_buf: [96]u8 = undefined;
+var flow_editor_cap: f32 = 2.2;
+const flow_editor_style_name = "Flow editor";
+
+/// The style a flow's galley is set in: the document's "Flow editor"
+/// style, made, or brought into line with the preferences.
+fn flowEditorStyle() ?layout.model.StyleId {
+    const m = &state.model;
+    const face: layout.model.FontName = .{ .family = flow_editor_face };
+    for (m.styles.items) |st| if (std.mem.eql(u8, st.name, flow_editor_style_name)) {
+        const has = if (st.face("text")) |f| f.eql(face) else false;
+        if (!has) _ = act(.setStyleFace, .{ st.id, "text", @as(?layout.model.FontName, face) }) catch {};
+        if (st.cap_height != flow_editor_cap) _ = act(.setCapHeight, .{ st.id, flow_editor_cap }) catch {};
+        return st.id;
+    };
+    const id = act(.addStyle, .{ flow_editor_style_name, .{ .cap_height = flow_editor_cap } }) catch return null;
+    _ = act(.setStyleFace, .{ id, "text", @as(?layout.model.FontName, face) }) catch {};
+    return id;
+}
+
+/// A flow whose workspace opens between frames (as a sketch's does).
+var open_flow_pending: ?layout.model.ObjectId = null;
+var env_flow_done = false;
+var open_flow_tries: u8 = 0;
+
+/// Flow `id`'s workspace (the owner, 2026-12-05): its own space, made
+/// if it has none, holding a galley that shows the whole flow set as it
+/// prints, opened in a tab of the active window (brought forward if
+/// open), the galley made the context to type in.
+fn openFlowSpace(id: layout.model.ObjectId) void {
+    const m = &state.model;
+    const fi = m.flowIndex(id) orelse return;
+    _ = fi;
+    const style = flowEditorStyle() orelse {
+        tell("No text style to set the flow in. ");
+        return;
+    };
+    const pitch = styleLinePitch(style) orelse {
+        // A style just made is known to the setting a frame later.
+        if (open_flow_tries < 10) {
+            open_flow_tries += 1;
+            open_flow_pending = id;
+            dvui.refresh(null, @src(), null);
+            return;
+        }
+        open_flow_tries = 0;
+        tell("The flow editor's face was not found: set flow_editor.face to an installed family. ");
+        return;
+    };
+    open_flow_tries = 0;
+    const sp = act(.galleySpace, .{ id, style, pitch }) catch {
+        tell("The flow's workspace was not made. ");
+        return;
+    };
+    var shown = false;
+    for (0..docviews.max_views) |k| {
+        const j: u8 = @intCast(k);
+        if (!partView(j) or vl.views[j].kind != .canvas) continue;
+        if (viewSpace(j) == sp) {
+            activateView(j);
+            shown = true;
+            break;
+        }
+    }
+    if (!shown) {
+        const leaf = vl.leafOf(vl.active) orelse return;
+        _ = openInWindow(leaf, .{ .target = spaceTarget(sp) }, sp, false) orelse return;
+    }
+    // The galley the context, the cursor at the flow's end: ready to type.
+    if (state.model.spaces.items[sp].regions.items.len > 0) {
+        const g: Parent = .{ .space = sp };
+        state.context = .{ .region = .{ .parent = g, .region = 0 } };
+        track_cursor = .{ .parent = g, .region = 0, .index = state.model.flowItems(g, 0).len };
+    }
+    tell("The flow's workspace: its content as markup, set in the editor's face (flow_editor.face). What you type here changes every track the flow runs through. ");
+}
 var sample_wires = false;
 var sample_texts = false;
 /// GRAVEN_SAMPLE=connections: the sketch panel sample with a second
@@ -11685,7 +11832,7 @@ fn selectionProperties() !void {
     keyButton(@src(), "move-to-a-new-frame", 0, .{ .expand = .horizontal });
     keyButton(@src(), "copy-to-a-new-frame", 0, .{ .expand = .horizontal });
     for (state.model.spaces.items, 0..) |sp, si| {
-        if (si == shown_space or sp.home != .none) continue;
+        if (si == shown_space or sp.own()) continue;
         var buf: [96]u8 = undefined;
         const text = if (state.model.isCanvas(si)) ui_labels.get("selection.move-to-canvas") else ui_labels.fill(&buf, ui_labels.get("selection.move-to-frame"), .{sp.name});
         keyButtonText(@src(), text, @intCast(si), .{ .expand = .horizontal, .id_extra = si, .tag = uniqueTag(if (state.model.isCanvas(si)) "selection.move-to-canvas" else "selection.move-to-frame") });
@@ -20930,6 +21077,23 @@ fn runButtonAction(inv: keymap.Invocation) bool {
             } else |_| tell("The flow was not made. ");
         },
         kact("flow.remove") => flowRemove(),
+        kact("flow.open") => switch (state.context) {
+            .flow => |id| {
+                open_flow_pending = id;
+                dvui.refresh(null, @src(), null);
+            },
+            .region => |r| if (state.model.trackFlow(r.parent, r.region)) |f| {
+                open_flow_pending = f.id;
+                dvui.refresh(null, @src(), null);
+            },
+            else => return false,
+        },
+        kact("flow.make-independent") => switch (state.context) {
+            .flow => |id| if (act(.setFlowFirstOrder, .{ id, true })) {
+                tell("The flow is an object of its own now, under Flows in the Browser: other tracks may run it. ");
+            } else |_| tell("The flow was not changed. "),
+            else => return false,
+        },
         kact("panel.edit") => switch (state.context) {
             .panel => |pi| if (panel_edit == null) enterPanelEdit(pi),
             else => return false,
@@ -30560,7 +30724,7 @@ fn transposeChars(c: TrackCursor) void {
 fn typeIntoFlow(text: []const u8) void {
     _ = deleteFlowSelection();
     const c = track_cursor orelse return;
-    const style = state.model.regionsIn(c.parent)[c.region].style orelse (labelStyle() catch return);
+    const style = typingStyle(c.parent, c.region) orelse return;
     const pos = actM(typingKey(), .insertText, .{ c.parent, c.region, flowPos(c), text, style }) catch return;
     setFlowPos(pos);
 }
@@ -30618,9 +30782,22 @@ fn copyFlowSelection(cut: bool) void {
 fn pasteMarkup() void {
     _ = deleteFlowSelection();
     const c = track_cursor orelse return;
-    const style = state.model.regionsIn(c.parent)[c.region].style orelse (labelStyle() catch return);
+    const style = typingStyle(c.parent, c.region) orelse return;
     const pos = actM(typingKey(), .insertMarkup, .{ c.parent, c.region, flowPos(c), flow_clip.markup, style }) catch return;
     setFlowPos(pos);
+}
+
+/// The style text typed into track `region` of `parent` is set in: its
+/// own; in a flow's galley (a reading placement, set in the editor's
+/// face), the flow's, never the editor's (which is the editor's, not the
+/// content's).
+fn typingStyle(parent: Parent, region: usize) ?layout.model.StyleId {
+    const m = &state.model;
+    if (m.isReading(parent, region)) if (m.trackFlow(parent, region)) |f| {
+        if (m.styleIndex(f.style) != null) return f.style;
+        for (f.items.items) |it| if (it.what == .run) if (m.styleIndex(it.what.run.style) != null) return it.what.run.style;
+    };
+    return m.regionsIn(parent)[region].style orelse (labelStyle() catch null);
 }
 
 /// Bold or italic on the selection: on, unless all of it has it already,
@@ -30628,7 +30805,7 @@ fn pasteMarkup() void {
 fn toggleEmphasis(which: layout.edit.Emphasis) void {
     const c = track_cursor orelse return;
     const a = dvui.currentWindow().arena();
-    const style = state.model.regionsIn(c.parent)[c.region].style orelse (labelStyle() catch return);
+    const style = typingStyle(c.parent, c.region) orelse return;
     const sel = orderedSelection() orelse [2]layout.model.FlowPos{ flowPos(c), flowPos(c) };
     const all = state.model.emphasisOver(a, c.parent, c.region, sel[0], sel[1], which) catch return;
     const r = act(.setEmphasis, .{ c.parent, c.region, sel[0], sel[1], which, !all, style }) catch return;
@@ -30703,7 +30880,7 @@ fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: 
             act(.insertParagraph, .{c.parent, c.region, c.index, style}) catch return;
         },
         .run => {
-            const style = state.model.regionsIn(c.parent)[c.region].style orelse (labelStyle() catch return);
+            const style = typingStyle(c.parent, c.region) orelse return;
             act(.insertRun, .{c.parent, c.region, c.index, .{ .style = style, .content = "" }}) catch return;
             focus_expression = true;
         },
@@ -31161,7 +31338,7 @@ fn enterEquation() void {
     } else {
         _ = deleteFlowSelection();
         const cc = track_cursor orelse return;
-        const style = state.model.regionsIn(cc.parent)[cc.region].style orelse (labelStyle() catch return);
+        const style = typingStyle(cc.parent, cc.region) orelse return;
         item = act(.insertEquation, .{ cc.parent, cc.region, flowPos(cc), style }) catch return;
     }
     flow_anchor = null;
@@ -34171,6 +34348,21 @@ fn threadProperties(pi: Parent, ri: usize) void {
     const before = m.threadBefore(pi, ri);
     const after = m.threadAfter(pi, ri);
     var buf: [160]u8 = undefined;
+    // Where its text comes from (the owner, 2026-12-05): a text sheet's
+    // cell, a flow of its own, or a first-order flow.
+    {
+        const tr = m.regionsIn(pi)[ri];
+        var sb: [200]u8 = undefined;
+        const from: []const u8 = for (m.sheets.items) |sh| {
+            if (!sh.texts) continue;
+            const row = for (sh.rows.items) |rw| {
+                if (rw.target == tr.id or (tr.caption != .none and rw.target == tr.caption)) break rw;
+            } else continue;
+            const col = if (sh.columns.items.len > 0) sh.columns.items[@min(sh.shown, sh.columns.items.len - 1)] else "default";
+            break std.fmt.bufPrint(&sb, "sheet {s}, row {s}, {s}", .{ sh.name, row.key, col }) catch sh.name;
+        } else if (m.isReading(pi, ri)) "the flow, read in its workspace" else if (m.trackFlow(pi, ri)) |f| (if (f.first_order) std.fmt.bufPrint(&sb, "flow {s}", .{f.name}) catch f.name else "its own flow") else "nothing";
+        propText(asElement("track.text-from"), "{s}", .{from}, 31);
+    }
     if (m.trackFlow(pi, ri)) |cur| {
         const a = dvui.currentWindow().arena();
         const names = a.alloc([]const u8, m.flows.items.len) catch return;
@@ -34270,6 +34462,8 @@ fn flowProperties(id: layout.model.ObjectId) void {
         var tb: [24]u8 = undefined;
         propText(if (k == 0) "Source" else "", "{s}, {s}", .{ src.uri, stamp(&tb, src.imported, ':') }, 40 + k);
     }
+    actionButton(@src(), "flow.open", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    if (!f.first_order) actionButton(@src(), "flow.make-independent", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     if (flow_remove_armed != null and flow_remove_armed.? != id) flow_remove_armed = null;
     const armed = flow_remove_armed != null;
     actionButton(@src(), "flow.remove", if (armed) "Remove it and all it holds: press again" else "Remove flow", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });

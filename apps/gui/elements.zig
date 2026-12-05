@@ -446,6 +446,7 @@ pub const all = [_]Element{
     // Its flow.
     .{ .id = "track.flow.choice", .kind = .choice, .label = "Flow" },
     .{ .id = "track.flow.position", .kind = .value, .label = "In it" },
+    .{ .id = "track.text-from", .kind = .value, .label = "Text from" },
     .{ .id = "track.flow.show", .kind = .button, .label = "Show the flow" },
     .{ .id = "track.flow.before", .kind = .value, .label = "Continues" },
     .{ .id = "track.flow.after", .kind = .value, .label = "Goes on into" },
@@ -454,6 +455,8 @@ pub const all = [_]Element{
     // Flows, a flow, a panel.
     .{ .id = "flows.new", .kind = .button, .label = "New flow" },
     .{ .id = "flow.remove", .kind = .button, .label = "Remove flow" },
+    .{ .id = "flow.open", .kind = .button, .label = "Open flow workspace" },
+    .{ .id = "flow.make-independent", .kind = .button, .label = "Make independent" },
     .{ .id = "panel.edit", .kind = .button, .label = "Edit panel" },
     .{ .id = "panel.release", .kind = .button, .label = "Release panel" },
     .{ .id = "tool.promote-to-panel", .kind = .button, .label = "Promote to panel", .tip = "Promote to panel: the chosen shape, or enclosed sketch inset, becomes a panel, a part its process must make (its parameters keep driving its outline)" },

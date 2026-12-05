@@ -61,6 +61,7 @@ pub const actions = [_][:0]const u8{
     "addReference3d", "setReference3d", "removeReference3d",
     "addColour", "addColourSheet", "colourByName", "setColourValue", "detachColour", "setStrokeColour", "setFillColour", "setStrokeColourByName", "setFillColourByName",
     "makeRowsSheet",
+    "setFlowFirstOrder", "galleySpace",
 };
 
 fn Fn(comptime name: []const u8) type {

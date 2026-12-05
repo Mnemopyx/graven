@@ -96,6 +96,8 @@ pub const action_defs = [_]A{
     .{ .name = "track.flow.take-out" },
     .{ .name = "flows.new" },
     .{ .name = "flow.remove" },
+    .{ .name = "flow.open" },
+    .{ .name = "flow.make-independent" },
     .{ .name = "panel.edit" },
     .{ .name = "panel.release" },
 
