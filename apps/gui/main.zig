@@ -9438,10 +9438,24 @@ const ui_fonts: []const dvui.Font.Source = &.{
     .{ .family = dvui.Font.array("DejaVu Sans Mono"), .weight = .bold, .bytes = @embedFile("uifont/DejaVuSansMono-Bold.ttf") },
 };
 
+/// The flow editor's built-in face for DVUI (Source Serif 4), from the
+/// faces the build embeds: regular, italic, bold, bold italic.
+const editor_face_family = "Source Serif 4";
+const editor_dvui_fonts: []const dvui.Font.Source = blk: {
+    var out: []const dvui.Font.Source = &.{};
+    for (editor_fonts.files) |f| {
+        const w: dvui.Font.Weight = if (std.mem.indexOf(u8, f.name, "-Bold") != null) .bold else .normal;
+        const st: dvui.Font.Style = if (std.mem.endsWith(u8, f.name, "It.ttf")) .italic else .normal;
+        if (std.mem.indexOf(u8, f.name, "Semibold") != null) continue;
+        out = out ++ [_]dvui.Font.Source{.{ .family = dvui.Font.array(editor_face_family), .weight = w, .style = st, .bytes = f.bytes }};
+    }
+    break :blk out;
+};
+
 /// `theme` with the interface's fonts (`ui_fonts`), its sizes kept.
 fn withUiFonts(theme: dvui.Theme) dvui.Theme {
     var t = theme;
-    t.embedded_fonts = ui_fonts;
+    t.embedded_fonts = ui_fonts ++ editor_dvui_fonts;
     t.font_body = t.font_body.withFamily("Graven UI");
     t.font_heading = t.font_heading.withFamily("Graven UI");
     t.font_title = t.font_title.withFamily("Graven UI");
@@ -11421,6 +11435,179 @@ fn fitGalley(area: dvui.Rect.Physical) void {
     state.view.cy = if (low_cy > top_cy) top_cy else std.math.clamp(state.view.cy, low_cy, top_cy);
 }
 
+/// The galley's text, as DVUI lays it out: where each flow item starts in
+/// it (its gap's space before), for the flow cursor both ways.
+var galley_text: std.ArrayList(u8) = .empty;
+var galley_starts: std.ArrayList(usize) = .empty;
+var galley_sel: dvui.TextLayoutWidget.Selection = .{};
+/// Up and down presses this frame (negative: up), for the text layout.
+var galley_updown: i8 = 0;
+var galley_updown_select = false;
+/// The byte the cursor was put at, to see the layout move it.
+var galley_set_byte: usize = 0;
+
+/// Up or Down, which move by the galley's own lines: counted, consumed.
+fn galleyLineKey(e: *dvui.Event, wd: *const dvui.WidgetData) bool {
+    const ke = e.evt.key;
+    if (ke.action != .down and ke.action != .repeat) return false;
+    if (ke.mod.control() or ke.mod.alt()) return false;
+    const d: i8 = switch (ke.code) {
+        .up => -1,
+        .down => 1,
+        else => return false,
+    };
+    if (track_cursor == null) return false;
+    e.handle(@src(), wd);
+    galley_updown +|= d;
+    galley_updown_select = ke.mod.shift();
+    return true;
+}
+
+/// Source Serif 4's cap height, per em (its OS/2 sCapHeight, 670 of 1000).
+const editor_cap_per_em: f32 = 0.670;
+
+/// The editor's size for DVUI, logical pixels: its points at the screen's
+/// real density. DVUI sizes a face by its M's height (the cap height), not
+/// its em, so the em is scaled to that.
+fn galleyFontSize() f32 {
+    const ns = dvui.windowNaturalScale();
+    const mm: f32 = @floatCast(flow_editor_pt * 25.4 / 72.0);
+    return mm * @as(f32, @floatCast(display.pxPerMm(ns))) / ns * editor_cap_per_em;
+}
+
+/// A flow's workspace (the owner, 2026-12-05): its content alone, drawn by
+/// DVUI's FreeType text layout in the editor's face and size, lines as wide
+/// as the view less a slight margin, scrolled up and down only. Graven's
+/// flow cursor does the editing; clicks and the line keys move it through
+/// the layout.
+fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void {
+    // A page to write on: the paper colour, nothing of the canvas.
+    area.fill(.{}, .{ .color = .{ .color = colors.paper } });
+    const g: Parent = .{ .space = shown_space };
+    const items = state.model.flowItems(g, 0);
+    const a = state.gpa;
+    galley_text.clearRetainingCapacity();
+    galley_starts.clearRetainingCapacity();
+    // The flow as text: runs' markup, a space for a gap, breaks as lines.
+    var spans: std.ArrayList(struct { from: usize, to: usize, kind: enum { text, equation, tile } }) = .empty;
+    defer spans.deinit(a);
+    for (items, 0..) |it, i| {
+        if (it.gap > 0 and i > 0 and !items[i - 1].breaks()) galley_text.append(a, ' ') catch return;
+        galley_starts.append(a, galley_text.items.len) catch return;
+        const from = galley_text.items.len;
+        switch (it.what) {
+            .run => |r| {
+                galley_text.appendSlice(a, r.content) catch return;
+                spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = if (r.equation) .equation else .text }) catch return;
+            },
+            .tile => {
+                galley_text.appendSlice(a, "\u{25A1}") catch return;
+                spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .tile }) catch return;
+            },
+            .hard_break, .paragraph => galley_text.append(a, '\n') catch return,
+        }
+    }
+    galley_starts.append(a, galley_text.items.len) catch return;
+
+    // The flow cursor's place in it, and the selection's.
+    const in_galley = if (track_cursor) |c| c.parent.eql(g) and c.region == 0 else false;
+    if (in_galley) {
+        const c = track_cursor.?;
+        const at = byteOf(c.index, c.offset);
+        galley_set_byte = at;
+        galley_sel.cursor = at;
+        galley_sel.start = at;
+        galley_sel.end = at;
+        if (flow_anchor) |fa| {
+            const other = byteOf(fa.index, fa.offset);
+            galley_sel.start = @min(at, other);
+            galley_sel.end = @max(at, other);
+        }
+    }
+
+    const ns = dvui.windowNaturalScale();
+    const font = dvui.themeGet().font_body.withFamily(editor_face_family).withSize(galleyFontSize());
+    const ink = dvui.themeGet().color(.content, .text);
+    var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .background = false });
+    defer scroll.deinit();
+    const free = if (canvas_free) |cf| cf.free else box.data().contentRectScale().r;
+    const content = box.data().contentRectScale().r;
+    const m: f32 = galley_margin;
+    const left = m + (free.x - content.x) / ns;
+    const right = m + ((content.x + content.w) - (free.x + free.w)) / ns;
+    var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley }, .{
+        .expand = .horizontal,
+        .margin = .{ .x = left, .y = m, .w = right, .h = m },
+        .padding = .{},
+        .font = font,
+        .color_text = .{ .color = ink },
+        .background = false,
+    });
+    if (galley_updown != 0) {
+        tl.sel_move = .{ .cursor_updown = .{ .count = galley_updown, .select = galley_updown_select } };
+        galley_updown = 0;
+    }
+    var at: usize = 0;
+    for (spans.items) |sp| {
+        if (sp.from > at) tl.addText(galley_text.items[at..sp.from], .{});
+        switch (sp.kind) {
+            .text => tl.addText(galley_text.items[sp.from..sp.to], .{}),
+            .equation => tl.addText(galley_text.items[sp.from..sp.to], .{ .font = dvui.themeGet().font_mono.withSize(font.size * 0.9), .color_text = .{ .color = colors.construction } }),
+            .tile => tl.addText(galley_text.items[sp.from..sp.to], .{ .color_text = .{ .color = colors.construction } }),
+        }
+        at = sp.to;
+    }
+    if (galley_text.items.len > at) tl.addText(galley_text.items[at..], .{});
+    tl.addTextDone(.{});
+    // The cursor, as a text entry draws it.
+    if (active and in_galley and galley_sel.empty()) {
+        var cr = tl.cursor_rect.plus(.{ .x = -1 });
+        cr.w = 2;
+        tl.screenRectScale(cr).r.fill(.{}, .{ .color = .{ .color = colors.select } });
+    }
+    const tl_id = tl.data().id;
+    tl.deinit();
+    // The keyboard stays the canvas's (Graven's flow keys).
+    if (dvui.focusedWidgetId()) |f| if (f == tl_id) dvui.focusWidget(box.data().id, null, null);
+    // A click or a line key moved the layout's cursor: the flow cursor follows.
+    if (galley_sel.cursor != galley_set_byte or (in_galley and !galley_sel.empty() and flow_anchor == null)) {
+        const c = itemAt(galley_sel.cursor);
+        const was = track_cursor;
+        track_cursor = .{ .parent = g, .region = 0, .index = c.index, .offset = c.offset };
+        state.context = .{ .region = .{ .parent = g, .region = 0 } };
+        if (!galley_sel.empty()) {
+            const other = if (galley_sel.cursor == galley_sel.start) galley_sel.end else galley_sel.start;
+            const o = itemAt(other);
+            flow_anchor = .{ .index = o.index, .offset = o.offset };
+        } else flow_anchor = null;
+        if (was == null) dvui.focusWidget(box.data().id, null, null);
+        dvui.refresh(null, @src(), null);
+    }
+}
+
+/// The galley text's byte for flow position (index, offset).
+fn byteOf(index: usize, offset: u32) usize {
+    if (galley_starts.items.len == 0) return 0;
+    const i = @min(index, galley_starts.items.len - 1);
+    return @min(galley_starts.items[i] + offset, galley_text.items.len);
+}
+
+/// The flow position at the galley text's byte `b`: in the item it falls
+/// in (a run: that far into its markup), else before the next.
+fn itemAt(b: usize) struct { index: usize, offset: u32 } {
+    const st = galley_starts.items;
+    if (st.len == 0) return .{ .index = 0, .offset = 0 };
+    var i: usize = st.len - 1;
+    while (i > 0 and st[i] > b) i -= 1;
+    const g: Parent = .{ .space = shown_space };
+    const items = state.model.flowItems(g, 0);
+    if (i < items.len) switch (items[i].what) {
+        .run => |r| return .{ .index = i, .offset = @intCast(@min(b - st[i], r.content.len)) },
+        else => if (b > st[i]) return .{ .index = i + 1, .offset = 0 },
+    };
+    return .{ .index = i, .offset = 0 };
+}
+
 /// A flow whose workspace opens between frames (as a sketch's does).
 var open_flow_pending: ?layout.model.ObjectId = null;
 var env_flow_done = false;
@@ -11548,7 +11735,10 @@ fn canvas(active: bool, view: u8) void {
             dvui.refresh(null, @src(), box.data().id);
         }
     }
-    if (galleyShown()) fitGalley(area);
+    if (galleyShown()) {
+        drawGalley(box, area, active);
+        return;
+    }
     const px = dvui.windowNaturalScale();
     if (!open) {
         // Work happens on the worksheet: the view's centre stays on the sheet.
@@ -18640,7 +18830,14 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
     }
     validateCursor();
     followLeading();
+    const in_galley = galleyShown();
     for (dvui.events()) |*e| {
+        // In a flow's workspace the pointer and the line keys are the
+        // galley's text layout's (drawGalley).
+        if (in_galley and !e.handled) {
+            if (e.evt == .mouse) continue;
+            if (e.evt == .key and galleyLineKey(e, box.data())) continue;
+        }
         // The Browser's keys while it has the keyboard (it may be drawn
         // after the canvas).
         if (browserKey(e)) {
