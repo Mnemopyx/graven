@@ -46,6 +46,8 @@ pub const unfinished = [_]Entry{
     // The project page's linked files.
     .{ .prefix = "project.add-link", .what = "Linked project files" },
     .{ .prefix = "project.fetch-links", .what = "Linked project files" },
+    // Wasm widgets (WAMR prototype, 5 Dec 2026).
+    .{ .prefix = "tools.wasm-widgets", .what = "Wasm widgets (prototype)" },
     // Blade-cutter processes (stage 3 after the first release).
     .{ .prefix = "process.blade", .what = "Blade-cutter processes" },
 };

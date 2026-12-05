@@ -151,6 +151,8 @@ pub const action_defs = [_]A{
     .{ .name = "file.save" },
     // Developer mode (maturity.zig): unfinished features shown, or not.
     .{ .name = "tools.developer-mode" },
+    // Wasm widgets (prototype; developer mode only): a sample module's window.
+    .{ .name = "tools.wasm-widgets" },
     .{ .name = "file.save-as" },
     .{ .name = "edit.undo", .repeat = true },
     .{ .name = "edit.redo", .repeat = true },
