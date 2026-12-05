@@ -164,7 +164,7 @@ pub fn plainText(a: Allocator, src: []const u8, from: u32, to: u32, math: bool, 
 
 /// The emphasis commands a legend's text opens groups with (see
 /// glyphic's legend parser), and the bare brace.
-const openers = [_][]const u8{ "\\textbf{", "\\textit{", "\\emph{", "\\textrm{", "\\textup{", "\\textnormal{", "{" };
+const openers = [_][]const u8{ "\\textbf{", "\\textit{", "\\emph{", "\\strong{", "\\textrm{", "\\textup{", "\\textnormal{", "{" };
 
 /// Legend `src` split at byte `offset` into two runs that read as it did:
 /// the groups (\textbf{…}, braces) open there are closed in the first and
@@ -278,8 +278,8 @@ pub fn escape(a: Allocator, text: []const u8) Allocator.Error![]u8 {
 
 // Emphasis: bold and italic over a range ------------------------------------
 //
-// A run's text may be tagged bold or italic: \textbf{…} and \textit{…} (or
-// \emph{…}) in its source. To tag a range, or take a tag off it, the
+// A run's text may be tagged bold or italic: \strong{…} and \emph{…} (or
+// \textbf{…} and \textit{…}) in its source. To tag a range, or take a tag off it, the
 // source is read as a list of atoms, each a character (or a piece kept
 // whole: math between dollars, an escape, a command and what it holds)
 // with the groups open around it; the atoms in the range have the group
@@ -292,17 +292,19 @@ pub const Emphasis = enum {
     bold,
     italic,
 
+    /// The tag written: semantic, its look the placing style's (the
+    /// owner, 2026-12-05): \strong for bold, \emph for italic.
     fn opener(e: Emphasis) []const u8 {
         return switch (e) {
-            .bold => "\\textbf{",
-            .italic => "\\textit{",
+            .bold => "\\strong{",
+            .italic => "\\emph{",
         };
     }
 
     /// Whether group opener `o` gives this emphasis.
     fn given(e: Emphasis, o: []const u8) bool {
         return switch (e) {
-            .bold => std.mem.eql(u8, o, "\\textbf{"),
+            .bold => std.mem.eql(u8, o, "\\textbf{") or std.mem.eql(u8, o, "\\strong{"),
             .italic => std.mem.eql(u8, o, "\\textit{") or std.mem.eql(u8, o, "\\emph{"),
         };
     }
@@ -721,19 +723,19 @@ test "bold set over a range and taken off again" {
     const a = arena.allocator();
     // "brown" in "the brown fox" made bold.
     const r = try setEmphasis(a, "the brown fox", 4, 9, .bold, true);
-    try testing.expectEqualStrings("the \\textbf{brown} fox", r.src);
+    try testing.expectEqualStrings("the \\strong{brown} fox", r.src);
     try testing.expectEqualStrings("brown", r.src[r.from..r.to]);
     try testing.expect(try emphasisAll(a, r.src, r.from, r.to, .bold));
     try testing.expect(!try emphasisAll(a, r.src, 0, r.to, .bold));
     // Then off its middle: two groups.
     const r2 = try setEmphasis(a, r.src, r.from + 1, r.from + 4, .bold, false);
-    try testing.expectEqualStrings("the \\textbf{b}row\\textbf{n} fox", r2.src);
+    try testing.expectEqualStrings("the \\strong{b}row\\strong{n} fox", r2.src);
     // And on over the whole: one group again.
     const r3 = try setEmphasis(a, r2.src, 4, @intCast(r2.src.len), .bold, true);
-    try testing.expectEqualStrings("the \\textbf{brown fox}", r3.src);
+    try testing.expectEqualStrings("the \\strong{brown fox}", r3.src);
     // Italic inside bold nests; math is kept whole.
     const r4 = try setEmphasis(a, "a \\textbf{bc} $x^2$ d", 11, 21, .italic, true);
-    try testing.expectEqualStrings("a \\textbf{b\\textit{c}}\\textit{ $x^2$ d}", r4.src);
+    try testing.expectEqualStrings("a \\textbf{b\\emph{c}}\\emph{ $x^2$ d}", r4.src);
     try testing.expect(try emphasisAll(a, r4.src, r4.from, r4.to, .italic));
     // \emph counts as italic, and comes off.
     const r5 = try setEmphasis(a, "\\emph{word}", 0, 11, .italic, false);
@@ -745,7 +747,7 @@ test "emphasis at a caret: an empty group to type into" {
     defer arena.deinit();
     const a = arena.allocator();
     const r = try setEmphasis(a, "ab", 1, 1, .bold, true);
-    try testing.expectEqualStrings("a\\textbf{}b", r.src);
+    try testing.expectEqualStrings("a\\strong{}b", r.src);
     try testing.expectEqual(@as(u32, 9), r.from);
     // Inside bold, off: the group closed there and opened again.
     const r2 = try setEmphasis(a, "\\textbf{ab}", 9, 9, .bold, false);

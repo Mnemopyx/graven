@@ -214,6 +214,7 @@ const structural = [_]Completion{
     .{ .name = "textbf", .args = "{}", .note = "bold text" },
     .{ .name = "textit", .args = "{}", .note = "italic text" },
     .{ .name = "emph", .args = "{}", .note = "emphasis" },
+    .{ .name = "strong", .args = "{}", .note = "strong importance (bold)" },
     .{ .name = "textbackslash", .note = "a backslash in text" },
     .{ .name = "allowbreak", .note = "a break allowed here" },
 };

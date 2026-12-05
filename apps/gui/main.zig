@@ -11438,7 +11438,89 @@ fn fitGalley(area: dvui.Rect.Physical) void {
 /// The galley's text, as DVUI lays it out: where each flow item starts in
 /// it (its gap's space before), for the flow cursor both ways.
 var galley_text: std.ArrayList(u8) = .empty;
-var galley_starts: std.ArrayList(usize) = .empty;
+/// Where in the flow each byte shown is (item, offset into its markup).
+var galley_pos: std.ArrayList(layout.model.FlowPos) = .empty;
+const GalleySpan = struct { from: usize, to: usize, kind: enum { text, equation, tile }, italic: bool = false, bold: bool = false };
+
+/// Text `t` shown at flow position `pos` (every byte of it), as a span.
+fn galleyPut(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), t: []const u8, pos: layout.model.FlowPos, kind: @FieldType(GalleySpan, "kind")) !void {
+    const from = galley_text.items.len;
+    try galley_text.appendSlice(a, t);
+    for (t) |_| try galley_pos.append(a, pos);
+    try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = kind });
+}
+
+/// Run `r` (item `index`) as shown: its emphasis tags read (\emph,
+/// \textit: italic; \strong, \textbf: bold; other groups and braces
+/// kept as they were) and left out, an escaped character as itself, the
+/// rest of its markup as written; an equation as its source.
+fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, r: layout.model.Run) !void {
+    const src = r.content;
+    if (r.equation) {
+        const from = galley_text.items.len;
+        try galley_text.appendSlice(a, src);
+        for (0..src.len) |k| try galley_pos.append(a, .{ .index = index, .offset = @intCast(k) });
+        try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .equation });
+        return;
+    }
+    const Open = enum { italic, bold, plain };
+    var stack: [32]Open = undefined;
+    var depth: usize = 0;
+    var span_from = galley_text.items.len;
+    var it_on = false;
+    var bf_on = false;
+    var i: usize = 0;
+    var math = false;
+    while (i < src.len) {
+        const tags = [_]struct { []const u8, Open }{
+            .{ "\\emph{", .italic },   .{ "\\textit{", .italic },  .{ "\\strong{", .bold },
+            .{ "\\textbf{", .bold },   .{ "\\textrm{", .plain },   .{ "\\textup{", .plain },
+            .{ "\\textnormal{", .plain }, .{ "{", .plain },
+        };
+        const opens: ?struct { usize, Open } = if (math) null else for (tags) |t| {
+            if (std.mem.startsWith(u8, src[i..], t[0])) break .{ t[0].len, t[1] };
+        } else null;
+        const closes = !math and src[i] == '}' and depth > 0;
+        if (opens != null or closes) {
+            if (opens) |o| {
+                if (depth < stack.len) {
+                    stack[depth] = o[1];
+                    depth += 1;
+                }
+                i += o[0];
+            } else {
+                depth -= 1;
+                i += 1;
+            }
+            var ni = false;
+            var nb = false;
+            for (stack[0..depth]) |o| switch (o) {
+                .italic => ni = !ni,
+                .bold => nb = true,
+                .plain => {},
+            };
+            if (ni != it_on or nb != bf_on) {
+                if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = it_on, .bold = bf_on });
+                span_from = galley_text.items.len;
+                it_on = ni;
+                bf_on = nb;
+            }
+            continue;
+        }
+        if (src[i] == '$') math = !math;
+        // An escaped character (\%, \{): the character.
+        if (!math and src[i] == '\\' and i + 1 < src.len and !std.ascii.isAlphabetic(src[i + 1])) {
+            try galley_text.append(a, src[i + 1]);
+            try galley_pos.append(a, .{ .index = index, .offset = @intCast(i) });
+            i += 2;
+            continue;
+        }
+        try galley_text.append(a, src[i]);
+        try galley_pos.append(a, .{ .index = index, .offset = @intCast(i) });
+        i += 1;
+    }
+    if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = it_on, .bold = bf_on });
+}
 var galley_sel: dvui.TextLayoutWidget.Selection = .{};
 /// Up and down presses this frame (negative: up), for the text layout.
 var galley_updown: i8 = 0;
@@ -11487,27 +11569,24 @@ fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void
     const items = state.model.flowItems(g, 0);
     const a = state.gpa;
     galley_text.clearRetainingCapacity();
-    galley_starts.clearRetainingCapacity();
-    // The flow as text: runs' markup, a space for a gap, breaks as lines.
-    var spans: std.ArrayList(struct { from: usize, to: usize, kind: enum { text, equation, tile } }) = .empty;
+    galley_pos.clearRetainingCapacity();
+    // The flow as text, its markup read: tags' content in the face's
+    // italic and bold, the tags themselves not shown; a space for a gap,
+    // breaks as lines. Each byte shown keeps where it is in the flow.
+    var spans: std.ArrayList(GalleySpan) = .empty;
     defer spans.deinit(a);
     for (items, 0..) |it, i| {
-        if (it.gap > 0 and i > 0 and !items[i - 1].breaks()) galley_text.append(a, ' ') catch return;
-        galley_starts.append(a, galley_text.items.len) catch return;
-        const from = galley_text.items.len;
+        if (it.gap > 0 and i > 0 and !items[i - 1].breaks()) {
+            // The gap's space: at the end of what is before it.
+            const before: u32 = if (items[i - 1].what == .run) @intCast(items[i - 1].what.run.content.len) else 0;
+            galleyPut(a, &spans, " ", .{ .index = i - 1, .offset = before }, .text) catch return;
+        }
         switch (it.what) {
-            .run => |r| {
-                galley_text.appendSlice(a, r.content) catch return;
-                spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = if (r.equation) .equation else .text }) catch return;
-            },
-            .tile => {
-                galley_text.appendSlice(a, "\u{25A1}") catch return;
-                spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .tile }) catch return;
-            },
-            .hard_break, .paragraph => galley_text.append(a, '\n') catch return,
+            .run => |r| galleyRun(a, &spans, i, r) catch return,
+            .tile => galleyPut(a, &spans, "\u{25A1}", .{ .index = i }, .tile) catch return,
+            .hard_break, .paragraph => galleyPut(a, &spans, "\n", .{ .index = i }, .text) catch return,
         }
     }
-    galley_starts.append(a, galley_text.items.len) catch return;
 
     // The flow cursor's place in it, and the selection's.
     const in_galley = if (track_cursor) |c| c.parent.eql(g) and c.region == 0 else false;
@@ -11536,7 +11615,7 @@ fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void
     const left = m + (free.x - content.x) / ns;
     const right = m + ((content.x + content.w) - (free.x + free.w)) / ns;
     var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley }, .{
-        .expand = .horizontal,
+        .expand = .both,
         .margin = .{ .x = left, .y = m, .w = right, .h = m },
         .padding = .{},
         .font = font,
@@ -11547,17 +11626,19 @@ fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void
         tl.sel_move = .{ .cursor_updown = .{ .count = galley_updown, .select = galley_updown_select } };
         galley_updown = 0;
     }
-    var at: usize = 0;
     for (spans.items) |sp| {
-        if (sp.from > at) tl.addText(galley_text.items[at..sp.from], .{});
+        const t = galley_text.items[sp.from..sp.to];
         switch (sp.kind) {
-            .text => tl.addText(galley_text.items[sp.from..sp.to], .{}),
-            .equation => tl.addText(galley_text.items[sp.from..sp.to], .{ .font = dvui.themeGet().font_mono.withSize(font.size * 0.9), .color_text = .{ .color = colors.construction } }),
-            .tile => tl.addText(galley_text.items[sp.from..sp.to], .{ .color_text = .{ .color = colors.construction } }),
+            .text => {
+                var f = font;
+                if (sp.italic) f = f.withStyle(.italic);
+                if (sp.bold) f = f.withWeight(.bold);
+                tl.addText(t, .{ .font = f });
+            },
+            .equation => tl.addText(t, .{ .font = dvui.themeGet().font_mono.withSize(font.size * 1.2), .color_text = .{ .color = colors.construction } }),
+            .tile => tl.addText(t, .{ .color_text = .{ .color = colors.construction } }),
         }
-        at = sp.to;
     }
-    if (galley_text.items.len > at) tl.addText(galley_text.items[at..], .{});
     tl.addTextDone(.{});
     // The cursor, as a text entry draws it.
     if (active and in_galley and galley_sel.empty()) {
@@ -11565,10 +11646,17 @@ fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void
         cr.w = 2;
         tl.screenRectScale(cr).r.fill(.{}, .{ .color = .{ .color = colors.select } });
     }
-    const tl_id = tl.data().id;
     tl.deinit();
-    // The keyboard stays the canvas's (Graven's flow keys).
-    if (dvui.focusedWidgetId()) |f| if (f == tl_id) dvui.focusWidget(box.data().id, null, null);
+    // The keyboard stays the canvas's (Graven's flow keys), whatever in
+    // the galley a press gave it to.
+    for (dvui.events()) |e| if (e.evt == .mouse and e.evt.mouse.action == .press and area.contains(e.evt.mouse.p)) {
+        if (dvui.focusedWidgetId() != box.data().id) dvui.focusWidget(box.data().id, null, null);
+        if (!in_galley) {
+            track_cursor = .{ .parent = g, .region = 0, .index = items.len };
+            state.context = .{ .region = .{ .parent = g, .region = 0 } };
+        }
+        break;
+    };
     // A click or a line key moved the layout's cursor: the flow cursor follows.
     if (galley_sel.cursor != galley_set_byte or (in_galley and !galley_sel.empty() and flow_anchor == null)) {
         const c = itemAt(galley_sel.cursor);
@@ -11585,27 +11673,20 @@ fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void
     }
 }
 
-/// The galley text's byte for flow position (index, offset).
+/// The galley text's byte for flow position (index, offset): the first
+/// shown at or past it.
 fn byteOf(index: usize, offset: u32) usize {
-    if (galley_starts.items.len == 0) return 0;
-    const i = @min(index, galley_starts.items.len - 1);
-    return @min(galley_starts.items[i] + offset, galley_text.items.len);
+    for (galley_pos.items, 0..) |p, b| {
+        if (p.index > index or (p.index == index and p.offset >= offset)) return b;
+    }
+    return galley_text.items.len;
 }
 
-/// The flow position at the galley text's byte `b`: in the item it falls
-/// in (a run: that far into its markup), else before the next.
-fn itemAt(b: usize) struct { index: usize, offset: u32 } {
-    const st = galley_starts.items;
-    if (st.len == 0) return .{ .index = 0, .offset = 0 };
-    var i: usize = st.len - 1;
-    while (i > 0 and st[i] > b) i -= 1;
-    const g: Parent = .{ .space = shown_space };
-    const items = state.model.flowItems(g, 0);
-    if (i < items.len) switch (items[i].what) {
-        .run => |r| return .{ .index = i, .offset = @intCast(@min(b - st[i], r.content.len)) },
-        else => if (b > st[i]) return .{ .index = i + 1, .offset = 0 },
-    };
-    return .{ .index = i, .offset = 0 };
+/// The flow position at the galley text's byte `b` (past the end: the
+/// flow's end).
+fn itemAt(b: usize) layout.model.FlowPos {
+    if (b < galley_pos.items.len) return galley_pos.items[b];
+    return .{ .index = state.model.flowItems(.{ .space = shown_space }, 0).len };
 }
 
 /// A flow whose workspace opens between frames (as a sketch's does).

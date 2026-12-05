@@ -92,10 +92,12 @@ const Parser = struct {
         var depth: usize = 0;
         while (!p.eof()) {
             const c = p.src[p.i];
-            // Emphasis: \textbf{…}, \textit{…}, \emph{…}; a bare group
-            // keeps what it is in.
+            // Emphasis: \textbf{…}, \textit{…}, \emph{…}, \strong{…} (the
+            // tags a flow is written with: emphasis and strong importance);
+            // a bare group keeps what it is in.
             const opens: ?ex.Variant = for ([_]struct { []const u8, ex.Variant }{
                 .{ "\\textbf{", .bold },
+                .{ "\\strong{", .bold },
                 .{ "\\textit{", .italic },
                 .{ "\\emph{", .italic },
                 .{ "\\textrm{", .normal },
