@@ -144,6 +144,11 @@ pub fn line(pts: []const dvui.Point.Physical, c: dvui.Color, thick: f32) void {
     const k = ns * @max(1, thick / ns);
     var period: f32 = 0;
     for (d) |x| period += x * k;
+    // Every dash in one batch of triangles, drawn once (a dash a draw
+    // call was most of a frame on a busy canvas); dashes off the clip
+    // skipped.
+    var batch: Dashes = .{ .c = c, .thick = thick };
+    defer batch.flush();
     var walked: f32 = 0;
     for (1..pts.len) |i| {
         const a = pts[i - 1];
@@ -162,13 +167,50 @@ pub fn line(pts: []const dvui.Point.Physical, c: dvui.Color, thick: f32) void {
             if (j % 2 == 0) {
                 const p0: dvui.Point.Physical = .{ .x = a.x + (b.x - a.x) * t / len, .y = a.y + (b.y - a.y) * t / len };
                 const p1: dvui.Point.Physical = .{ .x = a.x + (b.x - a.x) * (t + step) / len, .y = a.y + (b.y - a.y) * (t + step) / len };
-                dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = thick, .color = .{ .color = c } });
+                batch.add(p0, p1);
             }
             t += step;
         }
         walked += len;
     }
 }
+
+/// Dashes gathered into one set of triangles (`line`), drawn when full
+/// and at the end.
+const Dashes = struct {
+    c: dvui.Color,
+    thick: f32,
+    vtx: std.ArrayList(dvui.Vertex) = .empty,
+    idx: std.ArrayList(dvui.Vertex.Index) = .empty,
+    bounds: dvui.Rect.Physical = .{},
+
+    fn add(self: *Dashes, p0: dvui.Point.Physical, p1: dvui.Point.Physical) void {
+        const cw = dvui.currentWindow();
+        const opts: dvui.Path.StrokeOptions = .{ .thickness = self.thick, .color = .{ .color = self.c } };
+        // Outside a frame's drawing, the stroke is deferred as before.
+        if (!cw.render_target.rendering) return dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, opts);
+        const clip = dvui.clipGet();
+        const m = self.thick + 2;
+        if (@max(p0.x, p1.x) < clip.x - m or @min(p0.x, p1.x) > clip.x + clip.w + m or
+            @max(p0.y, p1.y) < clip.y - m or @min(p0.y, p1.y) > clip.y + clip.h + m) return;
+        const arena = cw.arena();
+        const tris = dvui.Path.strokeTriangles(.{ .points = &.{ p0, p1 } }, arena, opts) catch return;
+        if (tris.vertexes.len == 0) return;
+        if (self.vtx.items.len + tris.vertexes.len > std.math.maxInt(dvui.Vertex.Index)) self.flush();
+        const base: dvui.Vertex.Index = @intCast(self.vtx.items.len);
+        self.vtx.appendSlice(arena, tris.vertexes) catch return;
+        self.idx.ensureUnusedCapacity(arena, tris.indices.len) catch return;
+        for (tris.indices) |k| self.idx.appendAssumeCapacity(base + k);
+        self.bounds = if (self.bounds.w == 0 and self.bounds.h == 0) tris.bounds else self.bounds.unionWith(tris.bounds);
+    }
+
+    fn flush(self: *Dashes) void {
+        if (self.idx.items.len > 0) dvui.renderTriangles(.{ .vertexes = self.vtx.items, .indices = self.idx.items, .bounds = self.bounds }, null) catch {};
+        self.vtx = .empty;
+        self.idx = .empty;
+        self.bounds = .{};
+    }
+};
 
 /// A construction point at `at`, `size` natural pixels across its arms.
 pub fn point(at: dvui.Point.Physical, c: dvui.Color, size: f32) void {

@@ -73,7 +73,7 @@ DISPLAY=:91 SDL_VIDEO_X11_SCALING_FACTOR=2 ./zig-out/bin/graven-gui &   # 200 %:
 W=$(DISPLAY=:91 xdotool search --name Graven | head -1); DISPLAY=:91 xdotool windowmove $W 0 0 windowsize $W 2880 1920
 ```
 
-Screen points for clicks are device pixels (twice the layout's). Environment switches:
+Screen points for clicks are device pixels (twice the layout's). Under Xvfb there is no Vulkan, so the window draws through OpenGL on llvmpipe; a Debug build takes about 0.5 s a frame (DVUI, SDL and the C libraries are built ReleaseFast by default: `-Dfast-deps`), too slow for a real double-click from `xdotool`: drive those through `gui-test`. `SDL_RENDER_DRIVER=software` is slower, not faster. Environment switches:
 
 | Switch | Effect |
 |---|---|

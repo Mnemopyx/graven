@@ -3,6 +3,12 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    // DVUI, SDL and the C libraries (HarfBuzz, Brotli, FreeType) are built
+    // ReleaseFast whatever -Doptimize is, so a Debug build draws at a
+    // usable speed (under Xvfb a Debug SDL made a frame take seconds);
+    // -Dfast-deps=false builds them with -Doptimize, to debug them.
+    const fast_deps = b.option(bool, "fast-deps", "Build DVUI, SDL and the C libraries ReleaseFast whatever -Doptimize is (default true)") orelse true;
+    const dep_optimize: std.builtin.OptimizeMode = if (fast_deps) .ReleaseFast else optimize;
 
     // HarfBuzz, from its single-file amalgamation, built with zig c++ so it
     // shares Zig's C++ runtime (libc++).
@@ -10,7 +16,7 @@ pub fn build(b: *std.Build) void {
     const harfbuzz = b.addLibrary(.{
         .name = "harfbuzz",
         .linkage = .static,
-        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libcpp = true }),
+        .root_module = b.createModule(.{ .target = target, .optimize = dep_optimize, .link_libcpp = true }),
     });
     harfbuzz.root_module.addCSourceFile(.{
         .file = hb_src.path(b, "harfbuzz.cc"),
@@ -28,7 +34,7 @@ pub fn build(b: *std.Build) void {
     const brotli_dec = b.addLibrary(.{
         .name = "brotlidec",
         .linkage = .static,
-        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+        .root_module = b.createModule(.{ .target = target, .optimize = dep_optimize, .link_libc = true }),
     });
     brotli_dec.root_module.addIncludePath(brotli_src.path(b, "include"));
     brotli_dec.root_module.addCSourceFiles(.{
@@ -252,13 +258,13 @@ pub fn build(b: *std.Build) void {
         gui_step.dependOn(occt.missing);
         gui_build_step.dependOn(occt.missing);
     } else if (occt == .ok) {
-        if (b.lazyDependency("dvui", .{ .target = target, .optimize = optimize, .backend = .sdl3 })) |dvui_dep| {
+        if (b.lazyDependency("dvui", .{ .target = target, .optimize = dep_optimize, .backend = .sdl3 })) |dvui_dep| {
             // FreeType 2.14.1's autohinter subtracts from an empty contour's
             // sentinel (LONG_MIN) when it adjusts accents (aflatin.c, vertical
             // separation): harmless as compiled for release, but a trap in a
             // Debug build's C sanitizer, on ā, ē and the like. The same
             // dependency DVUI links, so its sanitizer is off for FreeType alone.
-            if (dvui_dep.builder.lazyDependency("freetype", .{ .target = target, .optimize = optimize })) |ft| {
+            if (dvui_dep.builder.lazyDependency("freetype", .{ .target = target, .optimize = dep_optimize })) |ft| {
                 ft.artifact("freetype").root_module.sanitize_c = .off;
             }
             const gui = b.addExecutable(.{
