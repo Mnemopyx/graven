@@ -4327,6 +4327,12 @@ fn frame() !dvui.App.Result {
         sample_edit_home = null;
         openHome(home);
         followHome();
+        // The deck's card face: its picture chosen.
+        if (sample_pick_picture) if (skItem()) |it| {
+            sample_pick_picture = false;
+            const pics = skl.library.pictures(it.sketch, dvui.currentWindow().arena()) catch &.{};
+            if (pics.len > 0) skSelectObject(it.sketch, pics[0], false, null);
+        };
     }
     if (sample_keycap_sketch) {
         // GRAVEN_SAMPLE=keycap-sketch: the PC keyboard; a new sketch in
@@ -24725,6 +24731,35 @@ const button_handlers = [_]ButtonHandler{
             act(.removePrototypeTrack, .{ id, tracks[k].id }) catch {};
         }
     }.f),
+    handler("prototype.add-picture-slot", struct {
+        fn f(_: i32) void {
+            const id = switch (state.context) {
+                .prototype => |id| id,
+                else => return,
+            };
+            const p = state.model.proto(id).*;
+            // Its window the face; the first image the document keeps.
+            const b = p.body_inset;
+            const fi = p.face_inset;
+            const inset: layout.model.Sides = .{ .left = b.left + fi.left, .right = b.right + fi.right, .top = b.top + fi.top, .bottom = b.bottom + fi.bottom };
+            const image: layout.model.ObjectId = if (state.model.image_files.items.len > 0) state.model.image_files.items[0].id else .none;
+            var nb: [32]u8 = undefined;
+            var name: []const u8 = "art";
+            var k: usize = 2;
+            while (pictureNamed(p, name)) : (k += 1) name = std.fmt.bufPrint(&nb, "art {d}", .{k}) catch return;
+            const before = state.model.spaces.items.len;
+            act(.addPictureSlot, .{ id, name, image, inset, skl.library.Fit.cover }) catch |err| {
+                tell(switch (err) {
+                    error.NoSuchItem => "Its sketch has no rectangle to hold a picture to: draw its outline as a rectangle first. ",
+                    error.NoRoom => "Its sketch is being edited: finish it first. ",
+                    else => "A picture slot cannot be added here. ",
+                });
+                return;
+            };
+            state.context = .{ .prototype = id };
+            if (state.model.spaces.items.len > before) tell("A picture slot: its face sketch made (in a space of its own); a build sheet's column of that name gives each piece its image. ") else tell("A picture slot in its sketch; a build sheet's column of that name gives each piece its image. ");
+        }
+    }.f),
     handler("prototype.make-pieces-from-a-sheet", struct {
         fn f(_: i32) void {
             const id = switch (state.context) {
@@ -27322,6 +27357,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     }
     endSection();
     keyButton(@src(), "add-track", 0, .{ .id_extra = 799, .gravity_x = 1, .margin = .{ .y = 8 } });
+    keyButton(@src(), "add-picture-slot", 0, .{ .id_extra = 797, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "make-pieces-from-a-sheet", 0, .{ .id_extra = 798, .expand = .horizontal, .margin = .{ .y = 8 } });
 
     prototypeSolids(id, p);
@@ -27561,6 +27597,7 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
 fn libraryProperties(it: SkPlace, obj: skl.GroupId) void {
     const g = it.sketch.groups.get(obj) catch return;
     propText(asElement("object.type"), "{s}", .{g.type_name}, 9760);
+    if (std.mem.eql(u8, g.type_name, skl.library.picture_type)) pictureProperties(it, obj, g);
     const ar = dvui.currentWindow().arena();
     for (g.params.items, 0..) |p, k| {
         const v = skl.library.measure(it.sketch, p.measure) orelse continue;
@@ -27583,6 +27620,59 @@ fn libraryProperties(it: SkPlace, obj: skl.GroupId) void {
     }
     paramLinks(it, obj, g);
     keyButton(@src(), "explode", 0, .{ .id_extra = 9790, .margin = .{ .y = 6 } });
+}
+
+/// Whether prototype `p`'s sketch has a picture named `name`.
+fn pictureNamed(p: layout.model.TilePrototype, name: []const u8) bool {
+    const ps = p.sketch orelse return false;
+    for (ps.sketch.picture_links.items) |l| if (std.mem.eql(u8, l.name, name)) return true;
+    return false;
+}
+
+/// A picture's own properties: its name (a build sheet's column of images
+/// of that name gives each piece its own), the image it shows otherwise,
+/// and how its frame is held to its window (the quick starts, each only
+/// constraints added).
+fn pictureProperties(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
+    const m = &state.model;
+    const a = dvui.currentWindow().arena();
+    const link = it.sketch.pictureLink(obj);
+    const name = if (link) |l| l.name else "";
+    const image: layout.model.ObjectId = if (link) |l| @enumFromInt(@as(u32, @intCast(l.image))) else .none;
+    next_element = "object.picture-name";
+    if (textProp("Name", name, 9750)) |typed| {
+        _ = skEdit(.{ .picture_link = .{ .object = obj, .name = a.dupe(u8, typed) catch return, .image = image } });
+    }
+    // Its image: one the document keeps, or none.
+    const names = a.alloc([]const u8, m.image_files.items.len + 1) catch return;
+    names[0] = "none";
+    var choice: usize = 0;
+    for (m.image_files.items, 0..) |f, k| {
+        names[k + 1] = f.name;
+        if (f.id == image) choice = k + 1;
+    }
+    {
+        const was = choice;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9751 });
+        defer row.deinit();
+        propName("Image");
+        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9751 })) if (choice != was) {
+            const f: ?layout.model.ImageFile = if (choice == 0) null else m.image_files.items[choice - 1];
+            const aspect: f64 = if (f) |x| @as(f64, @floatFromInt(@max(x.px_w, 1))) / @as(f64, @floatFromInt(@max(x.px_h, 1))) else 1;
+            _ = skEdit(.{ .picture_link = .{ .object = obj, .name = name, .image = if (f) |x| x.id else .none, .aspect = aspect } });
+        };
+    }
+    const fits = [_][]const u8{ "free (my constraints)", "cover the window", "fit inside the window", "stretch to the window" };
+    var fit: usize = @intFromFloat(@min(3, @max(0, g.prop("fit") orelse 0)));
+    {
+        const was = fit;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9752 });
+        defer row.deinit();
+        propName("Fit");
+        if (tdropdown(@src(), &fits, .{ .choice = &fit }, .{}, .{ .expand = .horizontal, .id_extra = 9752 })) if (fit != was) {
+            if (skEdit(.{ .picture_fit = .{ .object = obj, .fit = @enumFromInt(@as(u8, @intCast(fit))) } }) != null) refreshProblems();
+        };
+    }
 }
 
 /// The object a parameter link is being made for (set as its properties
@@ -27777,43 +27867,57 @@ fn loadDeckSample() void {
             .{ .name = "value", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } } },
         },
     }}) catch return;
+    // Their art (the placeholder terrains): a picture slot named "art" on
+    // the card, between its title and its value, covering its window; the
+    // build sheet then has a column of images by that name.
+    var first_image: layout.model.ObjectId = .none;
+    for ([_][]const u8{ "Desert", "Mountains", "Field", "Pasture", "Hills", "Forest" }) |n| {
+        var pb: [96]u8 = undefined;
+        _ = importImageFile(std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue);
+        if (first_image == .none) if (state.model.imageFileByName(n)) |ii| {
+            first_image = state.model.image_files.items[ii].id;
+        };
+    }
+    const space_before = state.model.spaces.items.len;
+    if (first_image != .none) _ = act(.addPictureSlot, .{ card, "art", first_image, layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 17.5, .bottom = 17.5 }, skl.library.Fit.cover }) catch {};
+    // The card's face sketch has a space of its own: the canvas stays shown.
+    if (state.model.spaces.items.len > space_before) state.context = .{ .space = 0 };
     const id = startBuildSheet(card, 4) orelse return;
-    const deck = [_][3][]const u8{
-        .{ "Solar flare", "Pay 50", "2" },
-        .{ "Meteor shower", "Pay 100", "1" },
-        .{ "Supply drop", "Collect 150", "2" },
-        .{ "Clear skies", "Go to Launch Pad", "1" },
-        .{ "Signal lost", "Miss a turn", "2" },
-        .{ "Gravity assist", "Move ahead 3", "1" },
-        .{ "Asteroid claim", "Collect 200", "1" },
+    const si = state.model.sheetIndex(id) orelse return;
+    const cols = state.model.sheets.items[si].columns.items;
+    const Col = struct {
+        fn of(names: []const []const u8, name: []const u8) ?usize {
+            for (names, 0..) |c, k| if (std.mem.eql(u8, c, name)) return k + 1; // cell 0 is the row's name
+            return null;
+        }
+    };
+    const deck = [_][4][]const u8{
+        .{ "Solar flare", "Pay 50", "2", "Desert" },
+        .{ "Meteor shower", "Pay 100", "1", "Mountains" },
+        .{ "Supply drop", "Collect 150", "2", "Field" },
+        .{ "Clear skies", "Go to Launch Pad", "1", "Pasture" },
+        .{ "Signal lost", "Miss a turn", "2", "Hills" },
+        .{ "Gravity assist", "Move ahead 3", "1", "Forest" },
+        // One that names nothing yet, flagged.
+        .{ "Asteroid claim", "Collect 200", "1", "Nebula" },
     };
     for (deck, 0..) |row, k| {
         if (k > 0) _ = act(.addSheetRow, .{ id, null, row[0] }) catch return;
         _ = act(.setSheetCell, .{ id, k, 0, row[0] }) catch {};
-        _ = act(.setSheetCell, .{ id, k, 1, row[0] }) catch {};
-        _ = act(.setSheetCell, .{ id, k, 2, row[1] }) catch {};
-        _ = act(.setSheetCell, .{ id, k, 3, row[2] }) catch {};
-    }
-    // Their art: a reference column naming images (the placeholder
-    // terrains), as a picture slot will show them.
-    const art = [_][]const u8{ "Desert", "Mountains", "Field", "Pasture", "Hills", "Forest", "Desert" };
-    var have_art = true;
-    for ([_][]const u8{ "Desert", "Mountains", "Field", "Pasture", "Hills", "Forest" }) |n| {
-        var pb: [96]u8 = undefined;
-        if (importImageFile(std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue) == null) have_art = false;
-    }
-    if (have_art) {
-        _ = act(.addSheetColumn, .{ id, null, "art" }) catch {};
-        const si = state.model.sheetIndex(id) orelse return;
-        const col = state.model.sheets.items[si].columns.items.len - 1;
-        _ = act(.setSheetColumnMeasure, .{ id, col, layout.model.ColumnMeasure{ .kind = .reference, .of = .image } }) catch {};
-        for (art, 0..) |n, k| _ = act(.setSheetCell, .{ id, k, col + 1, n }) catch {};
-        // One that names nothing yet, flagged.
-        _ = act(.setSheetCell, .{ id, art.len - 1, col + 1, "Nebula" }) catch {};
+        if (Col.of(cols, "title")) |c| _ = act(.setSheetCell, .{ id, k, c, row[0] }) catch {};
+        if (Col.of(cols, "value")) |c| _ = act(.setSheetCell, .{ id, k, c, row[1] }) catch {};
+        if (Col.of(cols, "Quantity")) |c| _ = act(.setSheetCell, .{ id, k, c, row[2] }) catch {};
+        if (Col.of(cols, "art")) |c| _ = act(.setSheetCell, .{ id, k, c, row[3] }) catch {};
     }
     state.context = .{ .sheet = id };
     // The cards in view: four rows of three below the region's top left.
     state.view.fit = .{ .x0 = -10, .y0 = -4 * 88 - 10, .x1 = 3 * 63 + 10, .y1 = 10 };
+    // GRAVEN_SKETCH_EDIT=1: the card's face sketch being edited, its
+    // picture chosen.
+    if (platform.env("GRAVEN_SKETCH_EDIT") != null) if (state.model.proto(card).sketch) |ps| {
+        sample_edit_home = state.model.homeOf(ps.from);
+        sample_pick_picture = true;
+    };
 }
 
 fn loadDialSample() void {
@@ -39534,6 +39638,7 @@ fn loadSketchPanelSample() void {
 
 /// A sample's sketch space to open and edit at the next frame.
 var sample_edit_home: ?usize = null;
+var sample_pick_picture = false;
 
 /// GRAVEN_SAMPLE=drawing-panel: a sketch in its own space with a drawing
 /// (a ring and a cross inked), and a plain panel on the canvas with text;
@@ -44125,6 +44230,7 @@ fn drawSketches(area: dvui.Rect.Physical) void {
         // The one being edited draws in sketch mode.
         if (sketch_edit) |e| if (e.space == shown_space and state.model.sketchIndex(v.sketch) == e.sketch and e.at.x == v.at.x and e.at.y == v.at.y) continue;
         const b = sketchBox(it) orelse continue;
+        drawSketchPictures(area, it, 1);
         // Construction, clipped to the box (display only).
         {
             const r = state.view.rect(area, b);
@@ -44146,6 +44252,54 @@ fn drawSketches(area: dvui.Rect.Physical) void {
         };
         // Chosen: its curves haloed (a sketch has no box round it).
         if (picked) if (sketchBoundary(dvui.currentWindow().arena(), it)) |bd| haloPath(area, bd, colors.select);
+    }
+}
+
+/// A sketch's pictures: each its image through its frame, clipped to its
+/// window and frame (the image it shows when no sheet row names another).
+fn drawSketchPictures(area: dvui.Rect.Physical, it: SkPlace, alpha: f32) void {
+    const s = it.sketch;
+    if (s.picture_links.items.len == 0) return;
+    const a = dvui.currentWindow().arena();
+    const lib = skl.library;
+    const pics = lib.pictures(s, a) catch return;
+    for (pics) |g| {
+        const link = s.pictureLink(g) orelse continue;
+        if (link.image == 0) continue;
+        const tex = imageFileTexture(@enumFromInt(@as(u32, @intCast(link.image)))) orelse continue;
+        const shp = lib.pictureShape(s, g) orelse continue;
+        const uv = shp.uv() orelse continue;
+        const quad = [4]geom.Point{ shp.bl, shp.br, .{ .x = shp.br.x + shp.tl.x - shp.bl.x, .y = shp.br.y + shp.tl.y - shp.bl.y }, shp.tl };
+        const Loop = struct {
+            fn of(al: std.mem.Allocator, p: []const geom.Point) ?geom.Outline {
+                const segs = al.alloc(geom.Segment, p.len) catch return null;
+                for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ p[i], p[(i + 1) % p.len] } };
+                const cs = al.alloc(geom.Contour, 1) catch return null;
+                cs[0] = .{ .segments = segs };
+                return .{ .contours = cs };
+            }
+        };
+        const clipped = geom.boolean.clip(a, &.{Loop.of(a, &shp.window) orelse continue}, Loop.of(a, &quad) orelse continue) catch continue;
+        if (clipped.len == 0) continue;
+        for (clipped[0].contours) |c| {
+            // Convex (two convex quadrilaterals' overlap): a fan.
+            if (c.segments.len < 3) continue;
+            const lifo = dvui.currentWindow().lifo();
+            const n = c.segments.len;
+            var tb = dvui.Triangles.Builder.init(lifo, n, 3 * (n - 2)) catch continue;
+            defer tb.deinit(lifo);
+            const pma: dvui.Color.PMA = .fromColor(dvui.Color.white.opacity(alpha * dvui.currentWindow().alpha));
+            var v: std.ArrayList(dvui.Point.Physical) = .empty;
+            for (c.segments) |sg| {
+                const q = sg.start();
+                const pos = skPx(area, it, q);
+                v.append(a, pos) catch break;
+                tb.appendVertex(.{ .pos = pos, .col = pma, .uv = uvOf(uv, q) });
+            }
+            if (v.items.len != n) continue;
+            for (1..n - 1) |k| tb.appendTriangles(&ccw(v.items[0], v.items[k], v.items[k + 1], 0, @intCast(k), @intCast(k + 1)));
+            dvui.renderTriangles(tb.build_unowned(), tex) catch {};
+        }
     }
 }
 
@@ -44648,6 +44802,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     area.fill(.square, .{ .color = .{ .color = colors.paper.opacity(0.72) } });
     // The ink alone (Ink only), at full strength: as it will be output.
     const ink_alone = it.hidden.eql(layout.tags.Preset.ink_only.hidden());
+    drawSketchPictures(area, it, if (ink_alone) 1 else 0.85);
     if (it.shows(.ink)) drawSketchFigure(area, it, if (ink_alone) 1 else 0.85);
     const an = skAnalysis();
     // Geometry the conflicting constraints touch.
@@ -46702,7 +46857,7 @@ fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch)
     if (state.labels == null) return;
     const labels = &state.labels.?;
     const pitch: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h };
-    const shapes = (labels.sketchShapes(dvui.currentWindow().arena(), ps, &.{}, pitch) catch null) orelse {
+    const shapes = (labels.sketchShapes(dvui.currentWindow().arena(), ps, &.{}, pitch, &.{}) catch null) orelse {
         dvui.labelNoFmt(@src(), "It does not solve at this size.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = colors.overflow } });
         return;
     };

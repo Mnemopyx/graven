@@ -901,6 +901,16 @@ pub const SheetRow = struct {
 
 /// A tile prototype's own copy of a sketch (see `Model.applySketch`): how its
 /// tiles are drawn, solved again for each tile's size.
+/// The image a tile's picture shows, by the picture's name (`Sketch.picture_links`):
+/// from the tile's sheet row, else the picture's own.
+pub const PictureImage = struct {
+    name: []const u8,
+    image: ObjectId,
+    /// Its width over its height.
+    aspect: f64,
+    tint: art_.Color = .{ .r = 160, .g = 160, .b = 150 },
+};
+
 pub const PrototypeSketch = struct {
     /// The copy's own ID.
     id: ObjectId,
@@ -1971,6 +1981,15 @@ pub const SketchEdit = union(enum) {
     /// Bézier curve `g` pulled so its point at `t` goes to `to`
     /// (`sketch_.Sketch.pullBezier`): its handles move, its ends stay.
     bezier_pull: struct { g: u32, t: f64, to: geom.Point },
+    /// A picture, a library object (`sketch_.library.addPicture`): its
+    /// window `window`, showing image `image` (by ID) fitted as `fit`
+    /// says; named `name` (a piece's sheet row gives it its image by that
+    /// name).
+    picture: struct { window: geom.Box, image: ObjectId = .none, aspect: f64 = 1, name: []const u8 = "", fit: sketch_.library.Fit = .cover },
+    /// A picture's name and image set.
+    picture_link: struct { object: sketch_.GroupId, name: []const u8, image: ObjectId = .none, aspect: f64 = 1 },
+    /// A picture held to its window another way (`sketch_.library.setFit`).
+    picture_fit: struct { object: sketch_.GroupId, fit: sketch_.library.Fit },
     /// A rectangle, a library object (`sketch_.library.addRect`).
     rect: struct { variant: sketch_.library.RoundRectVariant, b: geom.Box, construction: bool = false },
     /// A slot, a library object (`sketch_.library.addSlot`): its ends'
@@ -7528,6 +7547,36 @@ pub const Model = struct {
     /// 0, after the name column) names, while it names one object of its
     /// column's kind; null for an empty cell, an unresolved one, or a
     /// column that holds no references.
+    /// The images tile `tile`'s pictures show (`Sketch.picture_links` in
+    /// sketch `sk`), by name: a picture named as a reference column of
+    /// images in the sheet the tile is made from shows its row's image
+    /// there; any other its own (left to the solve).
+    pub fn pictureImages(m: *const Model, al: Allocator, sk: sketch_.Sketch, tid: ObjectId) Allocator.Error![]const PictureImage {
+        if (sk.picture_links.items.len == 0) return &.{};
+        const t = m.tiles.items[m.tileIndex(tid) orelse return &.{}];
+        const made = t.made orelse return &.{};
+        const si = m.sheetIndex(made.sheet) orelse return &.{};
+        const sh = &m.sheets.items[si];
+        const ri = for (sh.rows.items, 0..) |r, i| {
+            if (r.id == made.row) break i;
+        } else return &.{};
+        var out: std.ArrayList(PictureImage) = .empty;
+        for (sk.picture_links.items) |l| {
+            if (l.name.len == 0) continue;
+            for (sh.columns.items, 0..) |c, ci| {
+                if (!std.mem.eql(u8, c, l.name)) continue;
+                const cm = sh.measure(ci);
+                if (cm.kind != .reference or cm.of != .image) continue;
+                const id = m.cellRef(si, ri, ci) orelse break;
+                const ii = m.imageFileIndex(id) orelse break;
+                const f = m.image_files.items[ii];
+                try out.append(al, .{ .name = l.name, .image = id, .aspect = @as(f64, @floatFromInt(@max(f.px_w, 1))) / @as(f64, @floatFromInt(@max(f.px_h, 1))), .tint = f.tint });
+                break;
+            }
+        }
+        return out.items;
+    }
+
     pub fn cellRef(m: *const Model, si: usize, ri: usize, ci: usize) ?ObjectId {
         const sh = &m.sheets.items[si];
         const cm = sh.measure(ci);
@@ -7749,13 +7798,21 @@ pub const Model = struct {
         }
         try sh.columns.append(m.a(), "Quantity");
         try sh.measures.append(m.a(), .{ .kind = .number });
+        // A column of images for each picture its sketch names.
+        if (m.proto(prototype).sketch) |ps| for (ps.sketch.picture_links.items) |l| {
+            if (l.name.len == 0) continue;
+            try sh.columns.append(m.a(), try m.a().dupe(u8, l.name));
+            try sh.measures.append(m.a(), .{ .kind = .reference, .of = .image });
+        };
         sh.build = .{ .prototype = prototype, .flow = into, .quantity = "Quantity" };
         var ib: [96]u8 = undefined;
         var nb: [100]u8 = undefined;
         const base = names.identifier(&ib, m.proto(prototype).name, "Piece");
         var row: SheetRow = .{ .id = m.newId(), .key = try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{s}1", .{base}) catch "Piece1") };
         for (sh.columns.items) |_| try row.cells.append(m.a(), "");
-        row.cells.items[row.cells.items.len - 1] = "1";
+        for (sh.columns.items, 0..) |c, ci| if (std.mem.eql(u8, c, "Quantity")) {
+            row.cells.items[ci] = "1";
+        };
         try sh.rows.append(m.a(), row);
         try m.sheets.append(m.a(), sh);
         try m.syncSheets();
@@ -8260,6 +8317,13 @@ pub const Model = struct {
             const p = if (m.protoIndex(b.prototype) != null) m.proto(b.prototype).* else return;
             for (sh.columns.items, 0..) |c, ci| {
                 if (std.mem.eql(u8, c, b.quantity)) continue;
+                // A picture's name: its images.
+                if (p.sketch) |ps| if (ps.sketch.picture_links.items.len > 0) {
+                    const pic = for (ps.sketch.picture_links.items) |l| {
+                        if (std.mem.eql(u8, l.name, c)) break true;
+                    } else false;
+                    if (pic) continue;
+                };
                 for (p.tracks) |tt| {
                     if (std.mem.eql(u8, tt.name, c)) break;
                 } else try cols.append(al, ci);
@@ -8840,6 +8904,29 @@ pub const Model = struct {
                 const obj = sketch_.library.addRect(sk, al, e.variant, e.b, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
             },
+            .picture => |e| {
+                const obj = sketch_.library.addPicture(sk, al, e.window, e.aspect, e.fit) catch |err| return libraryError(err);
+                try sk.picture_links.append(al, .{ .group = obj, .name = try al.dupe(u8, e.name), .image = @intFromEnum(e.image) });
+                out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
+            },
+            .picture_link => |e| {
+                const l = sk.pictureLink(e.object) orelse blk: {
+                    try sk.picture_links.append(al, .{ .group = e.object });
+                    break :blk &sk.picture_links.items[sk.picture_links.items.len - 1];
+                };
+                l.name = try al.dupe(u8, e.name);
+                l.image = @intFromEnum(e.image);
+                const g = sk.groups.get(e.object) catch return error.NoSuchItem;
+                if (e.image != .none and e.aspect > 0) _ = sketch_.library.refitPicture(sk, e.object, e.aspect, g.prop("aspect") orelse 1);
+                _ = try sk.solve(gpa);
+                // Cover and contain met the right way, the window now known.
+                if (sketch_.library.pictureShape(sk, e.object)) |shp| {
+                    const ww = std.math.hypot(shp.window[1].x - shp.window[0].x, shp.window[1].y - shp.window[0].y);
+                    const wh = std.math.hypot(shp.window[3].x - shp.window[0].x, shp.window[3].y - shp.window[0].y);
+                    if (wh > 0 and e.aspect > 0) _ = sketch_.library.refitPicture(sk, e.object, e.aspect, ww / wh);
+                }
+            },
+            .picture_fit => |e| sketch_.library.setFit(sk, al, e.object, e.fit) catch |err| return libraryError(err),
             .slot => |e| {
                 const obj = sketch_.library.addSlot(sk, al, e.c0, e.c1, e.r, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
@@ -12213,6 +12300,73 @@ pub const Model = struct {
             .centred = if (m.proto(id).sketch) |old| old.centred else false,
             .version = src.version,
         };
+        m.revision += 1;
+    }
+
+    /// A picture slot on prototype `id` (plan 2, the owner 2026-12-05:
+    /// pictures placed by frames in the prototype's sketch): a picture
+    /// named `name`, its window the piece less `inset` (mm), held to the
+    /// piece's outline so it follows each piece's size, showing `image`
+    /// fitted as `fit` says. A prototype with no sketch is given one
+    /// first ("<name> face", in a space of its own): its outline the piece
+    /// less its body inset, from parameters `w` and `h`. In a sketch of its
+    /// own, the picture is held to its first rectangle.
+    pub fn addPictureSlot(m: *Model, id: PrototypeId, name: []const u8, image: ObjectId, inset: Sides, fit: sketch_.library.Fit) Error!void {
+        if (m.protoIndex(id) == null) return error.NoSuchPrototype;
+        const lib = sketch_.library;
+        const gpa = m.arena.child_allocator;
+        const al = m.a();
+        const pr = m.proto(id);
+        const pw = (pr.unit orelse 19.05) * pr.smallest(.row, .along);
+        const ph = (pr.unit orelse 19.05) * pr.smallest(.row, .across);
+        var nb: [128]u8 = undefined;
+        const si = if (pr.sketch) |ps| m.sketchIndex(ps.from) orelse return error.NoSuchItem else blk: {
+            const b = pr.body_inset;
+            const si = try m.addSketchSpace(std.fmt.bufPrint(&nb, "{s} face", .{pr.name}) catch "Face");
+            const sk = &m.sketches.items[si].sketch;
+            var vb: [32]u8 = undefined;
+            try sk.setParam(al, "w", std.fmt.bufPrint(&vb, "{d}", .{pw}) catch "1");
+            try sk.setParam(al, "h", std.fmt.bufPrint(&vb, "{d}", .{ph}) catch "1");
+            const obj = lib.addRect(sk, al, .corners, .{ .x0 = b.left, .y0 = b.bottom, .x1 = pw - b.right, .y1 = ph - b.top }, false) catch |err| return libraryError(err);
+            const r0 = (sk.groups.get(obj) catch return error.NoSuchItem).geometry.items[0];
+            _ = try sk.addConstraint(al, .{ .kind = .{ .fixed = .{ .p = .{ .geom = r0, .role = .start }, .at = .{ .x = b.left, .y = b.bottom } } } });
+            const dw = try sk.addConstraint(al, .{ .kind = .{ .distance_x = .{ .a = .{ .geom = r0, .role = .start }, .b = .{ .geom = r0, .role = .end }, .value = pw - b.left - b.right } } });
+            const dh = try sk.addConstraint(al, .{ .kind = .{ .distance_y = .{ .a = .{ .geom = r0 + 1, .role = .start }, .b = .{ .geom = r0 + 1, .role = .end }, .value = ph - b.top - b.bottom } } });
+            var eb: [64]u8 = undefined;
+            try sk.setExpr(al, dw, std.fmt.bufPrint(&eb, "w - {d}", .{b.left + b.right}) catch "w");
+            try sk.setExpr(al, dh, std.fmt.bufPrint(&eb, "h - {d}", .{b.top + b.bottom}) catch "h");
+            break :blk si;
+        };
+        const it = &m.sketches.items[si];
+        if (it.accepted != null) return error.NoRoom; // a draft pending: finish it first
+        const sk = &it.sketch;
+        // Its outline: the sketch's first rectangle.
+        const outline = for (sk.groups.list.items, 0..) |g, gi| {
+            if (!g.removed and g.kind == .library and std.mem.eql(u8, g.type_name, lib.rect_type)) break @as(sketch_.GroupId, @intCast(gi));
+        } else return error.NoSuchItem;
+        _ = try sk.solve(gpa);
+        const o0 = (sk.groups.get(outline) catch return error.NoSuchItem).geometry.items[0];
+        const obl = try sk.point(.{ .geom = o0, .role = .start });
+        const otr = try sk.point(.{ .geom = o0 + 2, .role = .start });
+        const ii = m.imageFileIndex(image);
+        const aspect: f64 = if (ii) |k| @as(f64, @floatFromInt(@max(m.image_files.items[k].px_w, 1))) / @as(f64, @floatFromInt(@max(m.image_files.items[k].px_h, 1))) else 1;
+        // The window as the piece less `inset`, held to the outline's corners.
+        const win: geom.Box = .{ .x0 = inset.left, .y0 = inset.bottom, .x1 = pw - inset.right, .y1 = ph - inset.top };
+        const obj = lib.addPicture(sk, al, win, aspect, fit) catch |err| return libraryError(err);
+        try sk.picture_links.append(al, .{ .group = obj, .name = try al.dupe(u8, name), .image = @intFromEnum(image) });
+        const p0 = lib.pictureFirst(sk, obj).?;
+        const wb = p0 + lib.Picture.window_bottom;
+        const wt = p0 + lib.Picture.window_top;
+        _ = try sk.addConstraint(al, .{ .kind = .{ .parallel = .{ .a = wb, .b = o0 } } });
+        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_x = .{ .a = .{ .geom = o0, .role = .start }, .b = .{ .geom = wb, .role = .start }, .value = win.x0 - obl.x } } });
+        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_y = .{ .a = .{ .geom = o0, .role = .start }, .b = .{ .geom = wb, .role = .start }, .value = win.y0 - obl.y } } });
+        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_x = .{ .a = .{ .geom = wt, .role = .start }, .b = .{ .geom = o0 + 2, .role = .start }, .value = otr.x - win.x1 } } });
+        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_y = .{ .a = .{ .geom = wt, .role = .start }, .b = .{ .geom = o0 + 2, .role = .start }, .value = otr.y - win.y1 } } });
+        _ = try sk.solve(gpa);
+        it.version += 1;
+        if (pr.sketch == null) {
+            try m.applySketch(id, si, "w", "h", .{ .x = 0, .y = 0 });
+        } else try m.syncPrototypeSketches();
         m.revision += 1;
     }
 

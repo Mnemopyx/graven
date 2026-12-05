@@ -140,7 +140,19 @@ pub const SketchFault = union(enum) {
 pub const SketchSolved = struct {
     contours: ?[]const geom.Contour = null,
     fault: ?SketchFault = null,
+    /// Its pictures, solved: each image through its frame's map, clipped
+    /// to its window and frame (sketch coordinates).
+    pictures: []const SolvedPicture = &.{},
 };
+
+pub const SolvedPicture = struct {
+    image: model.ObjectId,
+    uv: geom.Affine,
+    outline: geom.Outline,
+    tint: art.Color,
+};
+
+pub const PictureImage = model.PictureImage;
 
 pub const Issue = struct {
     kind: enum {
@@ -474,13 +486,18 @@ pub const Labels = struct {
 
     /// Why prototype sketch `ps` gave no shapes for `box` and `params`
     /// (null: it did, or it was never asked for there).
-    pub fn sketchFault(l: *const Labels, ps: model.PrototypeSketch, params: []const model.TileParam, box: Box) ?SketchFault {
-        const got = l.sketches.get(sketchKey(ps, params, box)) orelse return null;
+    pub fn sketchFault(l: *const Labels, ps: model.PrototypeSketch, params: []const model.TileParam, box: Box, images: []const PictureImage) ?SketchFault {
+        const got = l.sketches.get(sketchKey(ps, params, box, images)) orelse return null;
         return got.fault;
     }
 
-    fn sketchKey(ps: model.PrototypeSketch, params: []const model.TileParam, box: Box) u64 {
+    fn sketchKey(ps: model.PrototypeSketch, params: []const model.TileParam, box: Box, images: []const PictureImage) u64 {
         var h: std.hash.Wyhash = .init(1);
+        for (images) |im| {
+            h.update(im.name);
+            h.update(std.mem.asBytes(&im.image));
+            h.update(std.mem.asBytes(&im.aspect));
+        }
         h.update(std.mem.asBytes(&ps.id));
         h.update(std.mem.asBytes(&ps.version));
         h.update(std.mem.asBytes(&box.width()));
@@ -498,11 +515,11 @@ pub const Labels = struct {
     /// (or centre, `centred`) plus the offset, each drawn as an outline. Null when it does not
     /// solve to full constraint, or solves inside out (`sketchFault` says
     /// why). Solutions are cached.
-    pub fn sketchShapes(l: *Labels, a: Allocator, ps: model.PrototypeSketch, params: []const model.TileParam, box: Box) Allocator.Error!?[]const art.Shape {
-        const key = sketchKey(ps, params, box);
+    pub fn sketchShapes(l: *Labels, a: Allocator, ps: model.PrototypeSketch, params: []const model.TileParam, box: Box, images: []const PictureImage) Allocator.Error!?[]const art.Shape {
+        const key = sketchKey(ps, params, box, images);
         const got = if (l.sketches.get(key)) |hit| hit else blk: {
             if (l.sketch_arena == null) l.sketch_arena = .init(l.gpa);
-            const got = solveTileSketch(l.gpa, l.sketch_arena.?.allocator(), ps, params, box) catch |err| switch (err) {
+            const got = solveTileSketch(l.gpa, l.sketch_arena.?.allocator(), ps, params, box, images) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 // Anything else: it does not solve here.
                 else => SketchSolved{ .fault = .not_solved },
@@ -513,8 +530,17 @@ pub const Labels = struct {
         const cs = got.contours orelse return null;
         const at: geom.Point = if (ps.centred) .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 } else .{ .x = box.x0, .y = box.y0 };
         const move = geom.Affine.translate(at.x + ps.offset.x, at.y + ps.offset.y);
-        const shapes = try a.alloc(art.Shape, cs.len);
-        for (cs, shapes) |c, *sh| {
+        const shapes = try a.alloc(art.Shape, got.pictures.len + cs.len);
+        // Pictures under the outlines.
+        for (got.pictures, shapes[0..got.pictures.len]) |pic, *sh| {
+            const ip: art.ImagePaint = .{ .image = pic.image, .uv = pic.uv, .tint = pic.tint };
+            sh.* = .{
+                .name = "picture",
+                .outline = try pic.outline.transformed(a, move),
+                .paint = .{ .fill = .{ .image = ip.transformed(move) } },
+            };
+        }
+        for (cs, shapes[got.pictures.len..]) |c, *sh| {
             const one = try a.alloc(geom.Contour, 1);
             one[0] = c;
             sh.* = .{
@@ -526,7 +552,7 @@ pub const Labels = struct {
         return shapes;
     }
 
-    fn solveTileSketch(gpa: Allocator, keep: Allocator, ps: model.PrototypeSketch, params: []const model.TileParam, box: Box) !SketchSolved {
+    fn solveTileSketch(gpa: Allocator, keep: Allocator, ps: model.PrototypeSketch, params: []const model.TileParam, box: Box, images: []const PictureImage) !SketchSolved {
         var scratch: std.heap.ArenaAllocator = .init(gpa);
         defer scratch.deinit();
         const sa = scratch.allocator();
@@ -543,7 +569,31 @@ pub const Labels = struct {
         for (sk.constraints.items, 0..) |c, ci| {
             if (c.driving and sk.exprError(@intCast(ci)) != null) return .{ .fault = .{ .expression = @intCast(ci) } };
         }
-        const res = try sk.solve(gpa);
+        // Each picture's proportions its image's; then, once its window is
+        // known, cover or contain set to meet it the right way.
+        const lib = model.sketch_.library;
+        const pics = try lib.pictures(&sk, sa);
+        const pic_images = try sa.alloc(?PictureImage, pics.len);
+        for (pics, pic_images) |g, *pi| {
+            pi.* = null;
+            const link = sk.pictureLink(g) orelse continue;
+            for (images) |im| if (std.mem.eql(u8, im.name, link.name)) {
+                pi.* = im;
+                break;
+            };
+            if (pi.* == null and link.image != 0) pi.* = .{ .name = link.name, .image = @enumFromInt(@as(u32, @intCast(link.image))), .aspect = (sk.groups.get(g) catch unreachable).prop("aspect") orelse 1 };
+            if (pi.*) |im| _ = lib.refitPicture(&sk, g, im.aspect, (sk.groups.get(g) catch unreachable).prop("aspect") orelse 1);
+        }
+        var res = try sk.solve(gpa);
+        var again = false;
+        for (pics, pic_images) |g, pi| {
+            const im = pi orelse continue;
+            const shp = lib.pictureShape(&sk, g) orelse continue;
+            const ww = std.math.hypot(shp.window[1].x - shp.window[0].x, shp.window[1].y - shp.window[0].y);
+            const wh = std.math.hypot(shp.window[3].x - shp.window[0].x, shp.window[3].y - shp.window[0].y);
+            if (wh > 0 and lib.refitPicture(&sk, g, im.aspect, ww / wh)) again = true;
+        }
+        if (again) res = try sk.solve(gpa);
         const an = try sk.analyse(gpa, sa);
         if (!res.solved or an.conflicting.len > 0) return .{ .fault = if (an.conflicting.len > 0) .{ .conflicting = an.conflicting[0] } else .not_solved };
         if (!an.fully_constrained) return .{ .fault = .{ .free = an.dof } };
@@ -553,7 +603,27 @@ pub const Labels = struct {
         if (prof.contours.len == 0) return .{ .fault = .no_profile };
         const out = try keep.alloc(geom.Contour, prof.contours.len);
         for (prof.contours, out) |c, *o| o.* = .{ .segments = try keep.dupe(geom.Segment, c.segments) };
-        return .{ .contours = out };
+        var solved: std.ArrayList(SolvedPicture) = .empty;
+        for (pics, pic_images) |g, pi| {
+            const im = pi orelse continue;
+            const shp = lib.pictureShape(&sk, g) orelse continue;
+            const uv = shp.uv() orelse continue;
+            // Clipped to its window, and to its frame.
+            const quad = [4]Point{ shp.bl, shp.br, Point{ .x = shp.br.x + shp.tl.x - shp.bl.x, .y = shp.br.y + shp.tl.y - shp.bl.y }, shp.tl };
+            const R = struct {
+                fn loop(al: Allocator, p: []const Point) !geom.Outline {
+                    const segs = try al.alloc(geom.Segment, p.len);
+                    for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ p[i], p[(i + 1) % p.len] } };
+                    const cs = try al.alloc(geom.Contour, 1);
+                    cs[0] = .{ .segments = segs };
+                    return .{ .contours = cs };
+                }
+            };
+            const clipped = try geom.boolean.clip(keep, &.{try R.loop(keep, &shp.window)}, try R.loop(keep, &quad));
+            if (clipped.len == 0) continue;
+            try solved.append(keep, .{ .image = im.image, .uv = uv, .outline = clipped[0], .tint = im.tint });
+        }
+        return .{ .contours = out, .pictures = solved.items };
     }
 
     pub fn deinit(l: *Labels) void {
@@ -1654,8 +1724,9 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     break :p both;
                 } else t.params.items;
                 const from_sketch: ?[]const art.Shape = if (stamp_sketch orelse proto.sketch) |ps| s: {
-                    const got = try labels.sketchShapes(a, ps, params, box);
-                    if (got == null) try issues.append(a, .{ .kind = .tile_sketch, .tile = inst.tile, .sketch_fault = labels.sketchFault(ps, params, box) });
+                    const images = try m.pictureImages(a, ps.sketch, inst.tile);
+                    const got = try labels.sketchShapes(a, ps, params, box, images);
+                    if (got == null) try issues.append(a, .{ .kind = .tile_sketch, .tile = inst.tile, .sketch_fault = labels.sketchFault(ps, params, box, images) });
                     break :s got;
                 } else null;
                 const all = if (from_sketch) |fs| fs else if (proto.art) |pa| art.stretch(a, pa, unit, box) catch |err| switch (err) {
@@ -2165,8 +2236,9 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             continue;
                         }
                         const from_sketch: ?[]const art.Shape = if (proto.sketch) |ps| blk: {
-                            const got = try labels.sketchShapes(a, ps, m.tileConst(pid).params.items, pitch_box);
-                            if (got == null) try out_issues.append(a, .{ .kind = .tile_sketch, .tile = pid, .region = ri, .row = sg, .sketch_fault = labels.sketchFault(ps, m.tileConst(pid).params.items, pitch_box) });
+                            const images = try m.pictureImages(a, ps.sketch, pid);
+                            const got = try labels.sketchShapes(a, ps, m.tileConst(pid).params.items, pitch_box, images);
+                            if (got == null) try out_issues.append(a, .{ .kind = .tile_sketch, .tile = pid, .region = ri, .row = sg, .sketch_fault = labels.sketchFault(ps, m.tileConst(pid).params.items, pitch_box, images) });
                             break :blk got;
                         } else null;
                         const shapes = if (from_sketch) |fs| fs else if (proto.art) |pa| art.stretch(a, pa, unit, pitch_box) catch |err| switch (err) {
@@ -3372,5 +3444,49 @@ test "a flow from a turned track into an unturned one: each track maps only its 
     try testing.expectEqual(1, in_b);
     for (s.tracks) |t| {
         if (t.member == a) try testing.expect(t.map != null) else try testing.expect(t.map == null);
+    }
+}
+
+test "a picture slot: each piece shows its row's image, covering its window, held to the piece's outline" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Sheet", 210, 297);
+    const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
+    const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 3, .pitch = 88 });
+    const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
+    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .body_inset = .all(1.5) });
+    const wide = try m.addImageFile("Wide", "x", 400, 100, .{ .r = 1, .g = 2, .b = 3 }, "");
+    const tall = try m.addImageFile("Tall", "x", 100, 400, .{ .r = 1, .g = 2, .b = 3 }, "");
+    try m.addPictureSlot(card, "art", m.image_files.items[wide].id, .{ .left = 5, .right = 5, .top = 22, .bottom = 22 }, .cover);
+    try testing.expect(m.proto(card).sketch != null);
+    const id = try m.addBuildSheet("Deck", card, deck);
+    try m.addSheetRow(id, null, "Two");
+    try m.addSheetColumn(id, null, "art");
+    const si = m.sheetIndex(id).?;
+    const col = m.sheets.items[si].columns.items.len - 1;
+    try m.setSheetColumnMeasure(id, col, .{ .kind = .reference, .of = .image });
+    try m.setSheetCell(id, 0, col + 1, "Wide");
+    try m.setSheetCell(id, 1, col + 1, "Tall");
+    try m.syncSheets();
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    var s = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s.deinit();
+    try testing.expectEqual(2, s.tiles.len);
+    for (s.tiles, [_]usize{ wide, tall }) |t, want| {
+        const pic = for (t.shapes) |sh| {
+            if (sh.paint.fill == .image) break sh;
+        } else return error.TestUnexpectedResult;
+        try testing.expectEqual(m.image_files.items[want].id, pic.paint.fill.image.image);
+        // Clipped to its window: the card less 5 mm each side, 22 top and bottom.
+        const b = pic.outline.bounds();
+        try testing.expectApproxEqAbs(53, b.width(), 1e-6);
+        try testing.expectApproxEqAbs(44, b.height(), 1e-6);
+        try testing.expectApproxEqAbs(t.pitch_box.x0 + 5, b.x0, 1e-6);
     }
 }
