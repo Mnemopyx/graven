@@ -11848,8 +11848,12 @@ fn sheetView(v: u8) void {
                 // A measurement: as written, in the interface's figures,
                 // flagged when it does not read as one.
                 const ms = sh.measure(c - 1);
-                const ok = ms.accepts(text);
-                if (ms.kind == .colour) {
+                const ok = if (ms.kind == .reference) !state.model.cellBroken(si, r, c - 1) else ms.accepts(text);
+                if (ms.kind == .reference) {
+                    // A reference: the name it holds, flagged when it
+                    // names nothing of its column's kind.
+                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else colors.overflow } });
+                } else if (ms.kind == .colour) {
                     // A colour: its swatch (shown as the screen shows it,
                     // not lit by the canvas), then its text.
                     var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
@@ -11962,6 +11966,65 @@ fn sheetReadOnly() bool {
     return state.model.sheets.items[si].readOnly();
 }
 
+/// What the chosen cell's column holds (text, a measurement, a colour,
+/// or references to one kind of object), and for a reference what the
+/// cell names; a cell naming a file that is not in the document yet
+/// offers to bring it in, linked.
+fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
+    const m = &state.model;
+    const sh = m.sheets.items[si];
+    const id = sh.id;
+    const cm = sh.measure(ci);
+    const kinds = std.enums.values(layout.model.RefKind);
+    const plain = [_][]const u8{ "text", "length, mm", "angle, °", "number", "colour" };
+    const a = dvui.currentWindow().arena();
+    const names = a.alloc([]const u8, plain.len + kinds.len) catch return;
+    for (plain, 0..) |p, k| names[k] = p;
+    for (kinds, 0..) |k, j| names[plain.len + j] = std.fmt.allocPrint(a, "references: {s}", .{k.symbol()}) catch k.symbol();
+    var choice: usize = switch (cm.kind) {
+        .markup => 0,
+        .length => 1,
+        .angle => 2,
+        .number => 3,
+        .colour => 4,
+        .reference => plain.len + @intFromEnum(cm.of),
+    };
+    if (!sh.readOnly()) {
+        const was = choice;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9710 });
+        defer row.deinit();
+        propName("Column holds");
+        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9710 })) if (choice != was) {
+            const next: layout.model.ColumnMeasure = switch (choice) {
+                0 => .{},
+                1 => .{ .kind = .length, .unit = .mm },
+                2 => .{ .kind = .angle, .unit = .deg },
+                3 => .{ .kind = .number },
+                4 => .{ .kind = .colour },
+                else => .{ .kind = .reference, .of = kinds[choice - plain.len] },
+            };
+            actV(.setSheetColumnMeasure, .{ id, ci, next });
+        };
+    }
+    if (cm.kind != .reference) return;
+    const text = if (ci < sh.rows.items[ri].cells.items.len) std.mem.trim(u8, sh.rows.items[ri].cells.items[ci], " ") else "";
+    if (m.cellRef(si, ri, ci)) |rid| {
+        propText("Names", "{s} {s}", .{ cm.of.symbol(), m.refName(cm.of, rid) orelse text }, 9711);
+    } else if (text.len > 0) {
+        var amb = false;
+        _ = m.refNamed(cm.of, text, &amb);
+        propText("Names", "{s}", .{if (amb) "more than one of that name" else "nothing of that name"}, 9711);
+        if ((cm.of == .image or cm.of == .figure) and cellNamesFile(text)) keyButton(@src(), "bring-in-the-file", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    }
+}
+
+/// Whether `text` is the path of a file there is (from the working
+/// folder or the document's).
+fn cellNamesFile(text: []const u8) bool {
+    std.Io.Dir.cwd().access(dvui.io, text, .{}) catch return false;
+    return true;
+}
+
 /// Typing on a shown cell: it is edited anew, with what was typed.
 fn sheetEditWith(typed: []const u8) void {
     if (sheetReadOnly()) return sheetEdit(true);
@@ -12019,7 +12082,8 @@ fn sheetViewProperties() void {
             propText("Slot", "{s}{s}", .{ slot, if (sheetCellTarget() == null) " (not on this key)" else "" }, 9703);
         }
     }
-    if (!sh.texts and !sh.data) {
+    if (sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len and sheet_sel.row < sh.rows.items.len) cellColumnProperties(si, sheet_sel.row, sheet_sel.col - 1);
+    if (!sh.texts and !sh.data and sh.build == null) {
         keyButton(@src(), "name-tiles-by-grid-position-r1c1", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         keyButton(@src(), "name-tiles-by-their-first-legend", 0, .{ .expand = .horizontal });
     }
@@ -24826,6 +24890,31 @@ const button_handlers = [_]ButtonHandler{
             sheet_sel = .{ .sheet = md.sheet, .row = row, .col = 1 };
         }
     }.f),
+    handler("sheet.cell.bring-in-the-file", struct {
+        fn f(_: i32) void {
+            const m = &state.model;
+            const si = m.sheetIndex(sheet_sel.sheet) orelse return;
+            const sh = m.sheets.items[si];
+            if (sheet_sel.col == 0 or sheet_sel.col > sh.columns.items.len or sheet_sel.row >= sh.rows.items.len) return;
+            const ci = sheet_sel.col - 1;
+            const cm = sh.measure(ci);
+            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.rows.items[sheet_sel.row].cells.items[ci], " ")) catch return;
+            const name: []const u8 = switch (cm.of) {
+                .image => blk: {
+                    const ii = importImageFile(path) orelse return;
+                    break :blk m.image_files.items[ii].name;
+                },
+                .figure => blk: {
+                    const before = m.figures.items.len;
+                    importFigure(path);
+                    if (m.figures.items.len == before) return;
+                    break :blk m.figures.items[m.figures.items.len - 1].name;
+                },
+                else => return,
+            };
+            _ = act(.setSheetCell, .{ sheet_sel.sheet, sheet_sel.row, sheet_sel.col, name }) catch {};
+        }
+    }.f),
     handler("sheet.remove-sheet", struct {
         fn f(_: i32) void {
             const id = switch (state.context) {
@@ -27699,6 +27788,23 @@ fn loadDeckSample() void {
         _ = act(.setSheetCell, .{ id, k, 1, row[0] }) catch {};
         _ = act(.setSheetCell, .{ id, k, 2, row[1] }) catch {};
         _ = act(.setSheetCell, .{ id, k, 3, row[2] }) catch {};
+    }
+    // Their art: a reference column naming images (the placeholder
+    // terrains), as a picture slot will show them.
+    const art = [_][]const u8{ "Desert", "Mountains", "Field", "Pasture", "Hills", "Forest", "Desert" };
+    var have_art = true;
+    for ([_][]const u8{ "Desert", "Mountains", "Field", "Pasture", "Hills", "Forest" }) |n| {
+        var pb: [96]u8 = undefined;
+        if (importImageFile(std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue) == null) have_art = false;
+    }
+    if (have_art) {
+        _ = act(.addSheetColumn, .{ id, null, "art" }) catch {};
+        const si = state.model.sheetIndex(id) orelse return;
+        const col = state.model.sheets.items[si].columns.items.len - 1;
+        _ = act(.setSheetColumnMeasure, .{ id, col, layout.model.ColumnMeasure{ .kind = .reference, .of = .image } }) catch {};
+        for (art, 0..) |n, k| _ = act(.setSheetCell, .{ id, k, col + 1, n }) catch {};
+        // One that names nothing yet, flagged.
+        _ = act(.setSheetCell, .{ id, art.len - 1, col + 1, "Nebula" }) catch {};
     }
     state.context = .{ .sheet = id };
     // The cards in view: four rows of three below the region's top left.

@@ -374,7 +374,16 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
     for (header, 0..) |hname, k| {
         cols[k] = null;
         if (k == 0) continue;
-        const name = std.mem.trim(u8, hname, " ");
+        const whole = std.mem.trim(u8, hname, " ");
+        // A bracketed kind or unit after the name: `art [image]`, `w [mm]`.
+        var name = whole;
+        var measure: ?model.ColumnMeasure = null;
+        if (whole.len > 2 and whole[whole.len - 1] == ']') if (std.mem.lastIndexOfScalar(u8, whole, '[')) |open| {
+            if (model.ColumnMeasure.ofSymbol(std.mem.trim(u8, whole[open + 1 .. whole.len - 1], " "))) |cm| {
+                measure = cm;
+                name = std.mem.trim(u8, whole[0..open], " ");
+            }
+        };
         if (name.len == 0) continue;
         const sh = &m.sheets.items[m.sheetIndex(id).?];
         cols[k] = for (sh.columns.items, 0..) |c, ci| {
@@ -384,6 +393,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
             rep.columns_added += 1;
             break :blk m.sheets.items[m.sheetIndex(id).?].columns.items.len;
         };
+        if (measure) |cm| _ = try h.doMerged(m, key, .setSheetColumnMeasure, .{ id, cols[k].? - 1, cm });
     }
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     defer seen.deinit(gpa);

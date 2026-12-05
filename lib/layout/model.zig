@@ -771,11 +771,62 @@ pub const ColumnKind = enum {
     /// A colour in CSS Color 4 notation (`colour.zig`): a colour
     /// catalogue's values (the owner, 2026-11-29).
     colour,
+    /// A reference: each cell names an object of one kind
+    /// (`ColumnMeasure.of`), found by its name once and then held by its
+    /// ID (the owner, 2026-12-05: sheet cells reference objects and
+    /// assets; one kind a column).
+    reference,
+};
+
+/// What a reference column's cells name.
+pub const RefKind = enum {
+    image,
+    figure,
+    sketch,
+    prototype,
+    text_style,
+    fill_style,
+    stroke_style,
+    reference3d,
+    flow,
+
+    /// As written in a column's header: `art [image]`.
+    pub fn symbol(k: RefKind) []const u8 {
+        return switch (k) {
+            .image => "image",
+            .figure => "figure",
+            .sketch => "sketch",
+            .prototype => "prototype",
+            .text_style => "text style",
+            .fill_style => "fill style",
+            .stroke_style => "stroke style",
+            .reference3d => "3D reference",
+            .flow => "flow",
+        };
+    }
+
+    pub fn ofSymbol(sym: []const u8) ?RefKind {
+        for (std.enums.values(RefKind)) |k| {
+            if (std.ascii.eqlIgnoreCase(sym, k.symbol())) return k;
+        }
+        return null;
+    }
+};
+
+/// A reference cell's link: the object it names, held by ID, and its
+/// name when the link was made or last followed, so a rename of the
+/// object (the cell follows it) is told from an edit of the cell (it is
+/// looked up again).
+pub const CellLink = struct {
+    id: ObjectId = .none,
+    name: []const u8 = "",
 };
 
 pub const ColumnMeasure = struct {
     kind: ColumnKind = .markup,
     unit: units_.Unit = .mm,
+    /// A reference column's: what its cells name.
+    of: RefKind = .image,
 
     /// How the column's unit is written in a header: "mm", "in", "deg";
     /// "#" for a plain number; "" for markup.
@@ -784,6 +835,7 @@ pub const ColumnMeasure = struct {
             .markup => "",
             .number => "#",
             .colour => "colour",
+            .reference => cm.of.symbol(),
             .length, .angle => cm.unit.symbol(),
         };
     }
@@ -793,6 +845,7 @@ pub const ColumnMeasure = struct {
     pub fn ofSymbol(sym: []const u8) ?ColumnMeasure {
         if (std.mem.eql(u8, sym, "#")) return .{ .kind = .number };
         if (std.mem.eql(u8, sym, "colour") or std.mem.eql(u8, sym, "color")) return .{ .kind = .colour };
+        if (RefKind.ofSymbol(sym)) |k| return .{ .kind = .reference, .of = k };
         const u = units_.bySymbol(sym) orelse return null;
         const d = u.def().dimension orelse return null;
         return .{ .kind = if (d == .angle) .angle else .length, .unit = u };
@@ -804,7 +857,7 @@ pub const ColumnMeasure = struct {
         const t = std.mem.trim(u8, text, " ");
         if (t.len == 0) return null;
         switch (cm.kind) {
-            .markup, .colour => return null,
+            .markup, .colour, .reference => return null,
             .number => return std.fmt.parseFloat(f64, t) catch null,
             .length, .angle => {
                 const q = units_.Quantity.parse(t, cm.unit) orelse return null;
@@ -819,7 +872,7 @@ pub const ColumnMeasure = struct {
     pub fn accepts(cm: ColumnMeasure, text: []const u8) bool {
         const t = std.mem.trim(u8, text, " ");
         return switch (cm.kind) {
-            .markup => true,
+            .markup, .reference => true,
             .colour => t.len == 0 or colour_.parse(t) != null,
             else => t.len == 0 or cm.value(t) != null,
         };
@@ -841,6 +894,9 @@ pub const SheetRow = struct {
     /// by its ID (the owner, 2026-11-26). `.none` until it names one.
     target: ObjectId = .none,
     cells: std.ArrayList([]const u8) = .empty,
+    /// Its reference cells' links, by column (beside `cells`; see
+    /// `CellLink`); a column that is not a reference's has none.
+    links: std.ArrayList(CellLink) = .empty,
 };
 
 /// A tile prototype's own copy of a sketch (see `Model.applySketch`): how its
@@ -7358,6 +7414,7 @@ pub const Model = struct {
         // among them), then a sketch's captions in its uses: content
         // driven from elsewhere, as a sheet's cells drive slots.
         try m.linkSheetRows();
+        try m.syncSheetRefs();
         try m.syncBuildSheets();
         try m.syncParamLinks();
         try m.syncTextSheets();
@@ -7407,6 +7464,121 @@ pub const Model = struct {
                         const now = try m.tileTrackText(al, t, track);
                         defer al.free(now);
                         if (!std.mem.eql(u8, now, text)) try m.writeSlot(t, track, text);
+                    }
+                }
+            }
+        }
+    }
+
+    // Reference cells ---------------------------------------------------
+
+    /// The object of kind `kind` named `name`: its ID, or null where none
+    /// or more than one has that name (`ambiguous` set then).
+    pub fn refNamed(m: *const Model, kind: RefKind, name: []const u8, ambiguous: ?*bool) ?ObjectId {
+        const t = std.mem.trim(u8, name, " ");
+        if (t.len == 0) return null;
+        var found: ?ObjectId = null;
+        var n: usize = 0;
+        const S = struct {
+            fn look(list: anytype, want: []const u8, f: *?ObjectId, count: *usize) void {
+                for (list) |x| if (std.mem.eql(u8, x.name, want)) {
+                    f.* = x.id;
+                    count.* += 1;
+                };
+            }
+        };
+        switch (kind) {
+            .image => S.look(m.image_files.items, t, &found, &n),
+            .figure => S.look(m.figures.items, t, &found, &n),
+            .sketch => S.look(m.sketches.items, t, &found, &n),
+            .prototype => S.look(m.prototypes.items, t, &found, &n),
+            .text_style => S.look(m.styles.items, t, &found, &n),
+            .fill_style => S.look(m.fill_styles.items, t, &found, &n),
+            .stroke_style => S.look(m.stroke_styles.items, t, &found, &n),
+            .reference3d => S.look(m.references3d.items, t, &found, &n),
+            .flow => S.look(m.flows.items, t, &found, &n),
+        }
+        if (ambiguous) |amb| amb.* = n > 1;
+        return if (n == 1) found else null;
+    }
+
+    /// The name of object `id` of kind `kind`, while it is there.
+    pub fn refName(m: *const Model, kind: RefKind, id: ObjectId) ?[]const u8 {
+        if (id == .none) return null;
+        const S = struct {
+            fn look(list: anytype, want: ObjectId) ?[]const u8 {
+                for (list) |x| if (x.id == want) return x.name;
+                return null;
+            }
+        };
+        return switch (kind) {
+            .image => S.look(m.image_files.items, id),
+            .figure => S.look(m.figures.items, id),
+            .sketch => S.look(m.sketches.items, id),
+            .prototype => S.look(m.prototypes.items, id),
+            .text_style => S.look(m.styles.items, id),
+            .fill_style => S.look(m.fill_styles.items, id),
+            .stroke_style => S.look(m.stroke_styles.items, id),
+            .reference3d => S.look(m.references3d.items, id),
+            .flow => S.look(m.flows.items, id),
+        };
+    }
+
+    /// What the reference cell of sheet `si`, row `ri`, column `ci` (from
+    /// 0, after the name column) names, while it names one object of its
+    /// column's kind; null for an empty cell, an unresolved one, or a
+    /// column that holds no references.
+    pub fn cellRef(m: *const Model, si: usize, ri: usize, ci: usize) ?ObjectId {
+        const sh = &m.sheets.items[si];
+        const cm = sh.measure(ci);
+        if (cm.kind != .reference or ri >= sh.rows.items.len) return null;
+        const row = &sh.rows.items[ri];
+        if (ci < row.links.items.len) if (m.refName(cm.of, row.links.items[ci].id) != null) return row.links.items[ci].id;
+        return null;
+    }
+
+    /// Whether that cell holds text that names nothing (or more than one
+    /// thing) of its column's kind.
+    pub fn cellBroken(m: *const Model, si: usize, ri: usize, ci: usize) bool {
+        const sh = &m.sheets.items[si];
+        if (sh.measure(ci).kind != .reference or ri >= sh.rows.items.len) return false;
+        const row = &sh.rows.items[ri];
+        const text = if (ci < row.cells.items.len) std.mem.trim(u8, row.cells.items[ci], " ") else "";
+        return text.len > 0 and m.cellRef(si, ri, ci) == null;
+    }
+
+    /// Keeps every reference cell's link (see `CellLink`): a cell edited
+    /// since its link was made is looked up again by its text; a linked
+    /// object renamed since renames the cell; a cell not linked yet, or
+    /// whose object is gone, is linked by its name when one object of its
+    /// column's kind has it. Run in `syncSheets`, after every action.
+    fn syncSheetRefs(m: *Model) Error!void {
+        for (m.sheets.items) |*sh| {
+            for (sh.columns.items, 0..) |_, ci| {
+                const cm = sh.measure(ci);
+                if (cm.kind != .reference) continue;
+                for (sh.rows.items) |*row| {
+                    while (row.links.items.len <= ci) try row.links.append(m.a(), .{});
+                    while (row.cells.items.len <= ci) try row.cells.append(m.a(), "");
+                    const link = &row.links.items[ci];
+                    const text = row.cells.items[ci];
+                    if (m.refName(cm.of, link.id)) |now| {
+                        if (std.mem.eql(u8, text, link.name)) {
+                            // The object renamed: the cell follows it.
+                            if (!std.mem.eql(u8, now, link.name)) {
+                                const name = try m.a().dupe(u8, now);
+                                row.cells.items[ci] = name;
+                                link.name = name;
+                                m.revision += 1;
+                            }
+                            continue;
+                        }
+                    }
+                    // Unlinked, gone, or the cell edited: by its text.
+                    const id = m.refNamed(cm.of, text, null) orelse .none;
+                    if (id != link.id or !std.mem.eql(u8, link.name, text)) {
+                        link.* = .{ .id = id, .name = if (id == .none) "" else text };
+                        m.revision += 1;
                     }
                 }
             }
@@ -7801,6 +7973,7 @@ pub const Model = struct {
                 };
             }
             try row.cells.insert(m.a(), k, text);
+            if (k < row.links.items.len) try row.links.insert(m.a(), k, .{});
         }
         try m.syncSheets();
         m.revision += 1;
@@ -7814,9 +7987,10 @@ pub const Model = struct {
         if (col >= sh.columns.items.len) return error.NoSuchItem;
         _ = sh.columns.orderedRemove(col);
         if (col < sh.measures.items.len) _ = sh.measures.orderedRemove(col);
-        for (sh.rows.items) |*row| if (col < row.cells.items.len) {
-            _ = row.cells.orderedRemove(col);
-        };
+        for (sh.rows.items) |*row| {
+            if (col < row.cells.items.len) _ = row.cells.orderedRemove(col);
+            if (col < row.links.items.len) _ = row.links.orderedRemove(col);
+        }
         try m.syncSheets();
         m.revision += 1;
     }
@@ -8072,6 +8246,14 @@ pub const Model = struct {
     pub fn sheetProblems(m: *const Model, al: Allocator, id: ObjectId, rows: *std.ArrayList(usize), cols: *std.ArrayList(usize)) Allocator.Error!void {
         const si = m.sheetIndex(id) orelse return;
         const sh = m.sheets.items[si];
+        // Reference columns: a cell naming nothing of its kind.
+        for (sh.columns.items, 0..) |_, ci| {
+            if (sh.measure(ci).kind != .reference) continue;
+            for (0..sh.rows.items.len) |ri| if (m.cellBroken(si, ri, ci)) {
+                try cols.append(al, ci);
+                break;
+            };
+        }
         if (sh.build) |b| {
             // A build sheet: columns that are neither its quantity nor a
             // slot of its prototype; its rows name their own pieces.
@@ -14209,4 +14391,46 @@ test "a build sheet makes a piece per row and copy, in its order, and follows it
     try m.addSheetRow(id, null, "Eclipse");
     try std.testing.expectEqualStrings("Comet", flowNames(&m, deck, &buf));
     try std.testing.expect(m.tileConst(m.findTile("Comet").?).made == null);
+}
+
+test "a reference column: cells name objects of its kind, held by ID, following renames" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Sheet", 210, 297);
+    const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
+    const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 3, .length = 3, .pitch = 88 });
+    const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
+    const card = try m.addPrototype(.{ .name = "Card", .unit = 88, .tracks = &.{.{ .name = "title" }} });
+    const rocket = try m.addPrototype(.{ .name = "Rocket" });
+    const id = try m.addBuildSheet("Cards", card, deck);
+    try m.addSheetColumn(id, null, "template");
+    const si = m.sheetIndex(id).?;
+    const col = m.sheets.items[si].columns.items.len - 1;
+    try m.setSheetColumnMeasure(id, col, ColumnMeasure.ofSymbol("prototype").?);
+    try std.testing.expectEqualStrings("prototype", m.sheets.items[si].measure(col).symbol());
+    // A name: linked.
+    try m.setSheetCell(id, 0, col + 1, "Rocket");
+    try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
+    try std.testing.expect(!m.cellBroken(si, 0, col));
+    // The object renamed: the cell follows it, still linked.
+    m.proto(rocket).name = "Saucer";
+    try m.syncSheets();
+    try std.testing.expectEqualStrings("Saucer", m.sheets.items[si].rows.items[0].cells.items[col]);
+    try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
+    // The cell edited: looked up again; a name nothing has is broken.
+    try m.setSheetCell(id, 0, col + 1, "Card");
+    try std.testing.expectEqual(card, m.cellRef(si, 0, col).?);
+    try m.setSheetCell(id, 0, col + 1, "Comet");
+    try std.testing.expect(m.cellBroken(si, 0, col));
+    var bad_rows: std.ArrayList(usize) = .empty;
+    defer bad_rows.deinit(std.testing.allocator);
+    var bad_cols: std.ArrayList(usize) = .empty;
+    defer bad_cols.deinit(std.testing.allocator);
+    try m.sheetProblems(std.testing.allocator, id, &bad_rows, &bad_cols);
+    try std.testing.expect(std.mem.indexOfScalar(usize, bad_cols.items, col) != null);
+    // Named later: linked then.
+    m.proto(rocket).name = "Comet";
+    try m.syncSheets();
+    try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
 }
