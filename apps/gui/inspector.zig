@@ -1,8 +1,9 @@
 //! The object inspector: a developer tool (Tools › Inspector, F12; shown
-//! in developer mode only), a window of its own onto Graven's objects as a
-//! web browser's element inspector is onto a page's.
+//! in developer mode only), the Browser's inspector mode, onto Graven's
+//! objects as a web browser's element inspector is onto a page's (the
+//! owner, 2026-12-05: it belongs in the Browser).
 //!
-//! On the left, the document as a tree of what holds what: the model's
+//! In the Browser, the document as a tree of what holds what: the model's
 //! lists and every object in them, each object's own lists and parts
 //! under it, and the objects that point at their holder by ID shown under
 //! it too (a canvas's panels, a sketch's drawings). Each row says its type
@@ -27,7 +28,8 @@ const model = layout.model;
 const Model = layout.Model;
 const ObjectId = model.ObjectId;
 
-/// Whether the window is open; closing it clears this.
+/// The Browser shows the inspector (and Properties the chosen object's
+/// fields), not the document's tree.
 pub var open = false;
 /// The tree follows the editor's context.
 pub var follow = true;
@@ -190,7 +192,7 @@ fn shortNameOf(comptime T: type) []const u8 {
     @setEvalBranchQuota(100_000);
     const full = @typeName(T);
     // A list: "list of Item".
-    if (listItem(T)) |I| return "list of " ++ shortName(I);
+    if (listItem(T)) |I| return "[]" ++ shortName(I);
     if (sliceItem(T)) |I| return "[]" ++ shortName(I);
     if (isString(T)) return "string";
     if (@typeInfo(T) == .optional) return "?" ++ shortName(@typeInfo(T).optional.child);
@@ -390,14 +392,14 @@ const rels = .{
     Rel{ .holder = model.SketchItem, .holder_list = "sketches", .list = "figures", .field = "sketch", .label = "its drawings" },
 };
 
-// The window -------------------------------------------------------------------
+// The Browser's inspector mode ------------------------------------------------------
 
-pub fn window(host: Host, allocator: std.mem.Allocator) void {
-    if (!open) return;
+/// Notes the editor's context, following it when it changes; indexes the
+/// document again when it has changed. Called by both halves each frame.
+fn prepare(host: Host, allocator: std.mem.Allocator) void {
     gpa = allocator;
     const m = host.model;
     reindex(m);
-    // Follow the editor's context when it changes.
     if (host.context) |c| {
         if (follow and (seen_len != c.len or !std.mem.eql(u8, seen_buf[0..seen_len], c))) {
             reveal(m, c);
@@ -406,39 +408,37 @@ pub fn window(host: Host, allocator: std.mem.Allocator) void {
         @memcpy(seen_buf[0..n], c[0..n]);
         seen_len = n;
     }
+}
 
-    var ow = dvui.osWindow(@src(), .{ .title = "Inspector — Graven", .size = .{ .w = 1280, .h = 860 }, .min_size = .{ .w = 700, .h = 400 } }, .{ .open_flag = &open });
-    defer ow.deinit();
-    var root = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .style = .window });
-    defer root.deinit();
+/// The tree, in the Browser pane: the document as what holds what.
+pub fn tree(host: Host, allocator: std.mem.Allocator) void {
+    prepare(host, allocator);
+    const m = host.model;
     {
-        var top = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .all(6) });
+        var top = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 6, .w = 4, .y = 2, .h = 4 } });
         defer top.deinit();
         var total: [32]u8 = undefined;
-        dvui.label(@src(), "Document: {d} objects with IDs, {s} on the heap (lists and strings)", .{ ids.count(), fmtBytes(&total, sizeCached(Model, m, 0)) }, .{ .gravity_y = 0.5 });
-        if (icons.button(@src(), .x, labels.get("inspector.close"), .{ .opts = .{ .gravity_x = 1 } })) open = false;
+        const ink = dvui.themeGet().color(.window, .text);
+        dvui.label(@src(), "{d} objects, {s}", .{ ids.count(), fmtBytes(&total, sizeCached(Model, m, 0)) }, .{ .gravity_y = 0.5, .color_text = .{ .color = ink.opacity(0.6) } });
         _ = dvui.checkbox(@src(), &follow, labels.get("inspector.follow"), .{ .gravity_x = 1, .gravity_y = 0.5, .tag = "inspector.follow" });
     }
-    var cols = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
-    defer cols.deinit();
-    const total_w = cols.data().contentRect().w;
-    const tree_w = @max(360, total_w * 0.45);
-    {
-        var left = dvui.scrollArea(@src(), .{}, .{ .min_size_content = .{ .w = tree_w }, .max_size_content = .width(tree_w), .expand = .vertical, .background = true, .style = .control });
-        defer left.deinit();
-        var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
-        defer body.deinit();
-        var p: Path = .{};
-        if (row(host, "Document", "Model", sizeCached(Model, m, 0), true, 0, 0, "")) children(host, Model, m, &p, 0, 1);
-    }
-    {
-        var right = dvui.scrollArea(@src(), .{}, .{ .expand = .both });
-        defer right.deinit();
-        var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = .all(8) });
-        defer body.deinit();
-        var p: Path = .{};
-        showAt(host, Model, m, chosen(), &p);
-    }
+    var scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .hide, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
+    defer scroll.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
+    defer body.deinit();
+    var p: Path = .{};
+    if (row(host, "Document", "Model", sizeCached(Model, m, 0), true, 0, 0, "")) children(host, Model, m, &p, 0, 1);
+}
+
+/// The chosen object, in the Properties pane: its fields, what names it.
+pub fn details(host: Host, allocator: std.mem.Allocator) void {
+    prepare(host, allocator);
+    var scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .hide, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
+    defer scroll.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = .all(8) });
+    defer body.deinit();
+    var p: Path = .{};
+    showAt(host, Model, host.model, chosen(), &p);
 }
 
 /// Chooses `path` and opens every row down to it.
@@ -826,13 +826,17 @@ fn props(host: Host, comptime T: type, ptr: *const T, p: *Path) void {
     const ink = dvui.themeGet().color(.window, .text);
     breadcrumbs(p.get());
     {
-        var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4, .h = 8 } });
-        defer hb.deinit();
-        const title = nameOf(T, ptr) orelse (if (p.len == 0) "Document" else shortName(T));
-        dvui.labelNoFmt(@src(), title, .{}, .{ .font = dvui.Font.theme(.heading) });
+        // Its name, else the step it is reached by (its field or index).
+        const path = p.get();
+        var k = path.len;
+        while (k > 0 and path[k - 1] != '.' and path[k - 1] != '[') k -= 1;
+        const last = if (k > 0 and path[k - 1] == '[') path[k - 1 ..] else path[k..];
+        const title = nameOf(T, ptr) orelse (if (p.len == 0) "Document" else last);
+        dvui.labelNoFmt(@src(), title, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .y = 4 } });
         var b: [32]u8 = undefined;
         var b2: [32]u8 = undefined;
-        dvui.label(@src(), "{s}   {s} inline, {s} on the heap", .{ @typeName(T), fmtBytes(&b, @sizeOf(T)), fmtBytes(&b2, heapBytes(T, ptr)) }, .{ .gravity_y = 0.5, .margin = .{ .x = 12 }, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.55) } });
+        dvui.labelNoFmt(@src(), shortName(T), .{}, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.55) } });
+        dvui.label(@src(), "{s} inline, {s} on the heap", .{ fmtBytes(&b, @sizeOf(T)), fmtBytes(&b2, heapBytes(T, ptr)) }, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.55) }, .margin = .{ .h = 6 } });
     }
     if (comptime listItem(T)) |I| return listProps(host, I, ptr.items, p);
     if (comptime sliceItem(T)) |I| return listProps(host, I, ptr.*, p);
@@ -880,7 +884,7 @@ fn fieldRow(host: Host, comptime F: type, ptr: *const F, name: []const u8, p: *P
     const ink = dvui.themeGet().color(.window, .text);
     var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = i });
     defer r.deinit();
-    dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = 170 }, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.7) }, .gravity_y = 0.5 });
+    dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = 120 }, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.7) }, .gravity_y = 0.5 });
     var vb: [400]u8 = undefined;
     var w: std.Io.Writer = .fixed(&vb);
     const leads = (comptime isNode(F)) and present(F, ptr);
@@ -906,7 +910,6 @@ fn fieldRow(host: Host, comptime F: type, ptr: *const F, name: []const u8, p: *P
             reveal(path, t);
         }
     } else dvui.labelNoFmt(@src(), w.buffered(), .{}, .{ .font = dvui.Font.theme(.mono), .gravity_y = 0.5, .expand = .horizontal });
-    dvui.labelNoFmt(@src(), shortName(F), .{}, .{ .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.45) }, .gravity_y = 0.5, .gravity_x = 1 });
 }
 
 /// Where an ID (or an optional one) leads.

@@ -4348,9 +4348,8 @@ fn frame() !dvui.App.Result {
     autosaveTick(root.data().id);
     // The fonts window, a window of its own, while open.
     fontwin.window(fontHost(), state.gpa);
-    // The object inspector (a developer tool), a window of its own.
+    // The Browser inspects (a developer tool) only in developer mode.
     if (maturity.hidden("tools.inspector")) inspector.open = false;
-    if (inspector.open and !canvas_prompt) inspector.window(.{ .model = &state.model, .context = contextPath(state.context), .accent = colors.accent }, state.gpa);
     displayWindow();
     sizeWindow();
 
@@ -6874,7 +6873,8 @@ fn overlays() !void {
     if (tree_pane.drawn()) {
         var o = ghost_pane.begin(&tree_pane, tree_pane.slid(.{ .x = c.x, .y = c.y, .w = tree_pane.size, .h = @max(60, c.h - bottom) }), 1);
         defer o.end();
-        treeContent();
+        browserModes();
+        if (inspector.open and !canvas_prompt) inspector.tree(inspectorHost(), state.gpa) else treeContent();
     }
     {
         // The right edge's pane, over the canvas's right side.
@@ -6883,7 +6883,7 @@ fn overlays() !void {
         if (props_pane.drawn()) {
             var o = ghost_pane.begin(&props_pane, props_pane.slid(.{ .x = x, .y = c.y, .w = props_pane.size, .h = h }), 4);
             defer o.end();
-            try propertiesBody();
+            if (inspector.open and !canvas_prompt) inspector.details(inspectorHost(), state.gpa) else try propertiesBody();
         }
     }
     if (bottom_pane.drawn()) {
@@ -7841,6 +7841,32 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.tools.inspector", inspector.open, "global", kact("tools.inspector"), 0, false, 3)) m.close();
     }
     return null;
+}
+
+/// What the inspector reads: the document, the context as a path in it.
+fn inspectorHost() inspector.Host {
+    return .{ .model = &state.model, .context = contextPath(state.context), .accent = colors.accent };
+}
+
+/// The Browser's modes, atop it in developer mode: the document's tree, or
+/// the inspector (the owner, 2026-12-05: the inspector is the Browser's
+/// developer mode). Outside developer mode, nothing: the tree alone.
+fn browserModes() void {
+    if (maturity.hidden("tools.inspector") or canvas_prompt) return;
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 4, .w = 4, .y = 4, .h = 2 } });
+    defer row.deinit();
+    const ink = dvui.themeGet().color(.window, .text);
+    inline for (.{ false, true }, 0..) |insp, i| {
+        const on = inspector.open == insp;
+        const label = if (insp) ui_labels.get("tree.mode-inspector") else ui_labels.get("tree.mode-document");
+        if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{
+            .id_extra = i,
+            .tag = if (insp) "tree.mode-inspector" else "tree.mode-document",
+            .padding = .{ .x = 8, .w = 8, .y = 2, .h = 3 },
+            .color_text = .{ .color = if (on) ink else ink.opacity(0.55) },
+            .font = if (on) dvui.Font.theme(.heading) else dvui.Font.theme(.body),
+        })) inspector.open = insp;
+    }
 }
 
 /// The editor's context as a path in the model, for the inspector: the
