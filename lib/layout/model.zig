@@ -647,6 +647,31 @@ pub const Tile = struct {
     params: std.ArrayList(TileParam) = .empty,
     /// Its content in its prototype's tracks.
     flows: std.ArrayList(TileFlow) = .empty,
+    /// The build sheet row it was made from, if a build sheet made it
+    /// (see `SheetBuild`): kept in step with that row by `syncBuildSheets`.
+    made: ?TileMade = null,
+};
+
+/// Where a tile a build sheet made comes from: the sheet, its row (by the
+/// row's ID) and which of that row's copies it is, from 0.
+pub const TileMade = struct {
+    sheet: ObjectId,
+    row: ObjectId,
+    copy: u32 = 0,
+};
+
+/// What a build sheet makes (the owner, 2026-12-05: the board-game
+/// tutorial's decks, notes and deeds): a tile of `prototype` for each row,
+/// or as many as its cell in column `quantity` says (empty: 1), in the
+/// sheet's order, placed in flow `flow`. The sheet drives their slots by
+/// column name, as a legend sheet drives its keys'. The tiles follow the
+/// rows: made, dropped and renamed after every action.
+pub const SheetBuild = struct {
+    prototype: PrototypeId,
+    flow: ObjectId,
+    /// The column giving each row's quantity, by name; "" for none (one
+    /// each).
+    quantity: []const u8 = "",
 };
 
 pub const TileParam = struct { name: []const u8, value: f64 };
@@ -690,6 +715,9 @@ pub const LegendSheet = struct {
     /// (its cells are a standard's); `copySheet` makes an editable one.
     builtin: []const u8 = "",
     builtin_version: u32 = 0,
+    /// A build sheet: it makes pieces from its rows (see `SheetBuild`).
+    /// Its scope is `.none`; its rows name the pieces they make.
+    build: ?SheetBuild = null,
 
     /// What column `col` (from 0, after the name column) holds.
     pub fn measure(sh: *const LegendSheet, col: usize) ColumnMeasure {
@@ -801,6 +829,9 @@ pub const ColumnMeasure = struct {
 /// A key's row: its name, and a cell for each column (markup; missing
 /// ones are empty).
 pub const SheetRow = struct {
+    /// Its own ID (a build sheet's rows: the pieces it makes hold it);
+    /// `.none` until it needs one.
+    id: ObjectId = .none,
     /// The name of what it is linked to, as last seen: kept equal to the
     /// object's own name (`linkSheetRows`), so a rename in either place
     /// is seen in both.
@@ -6828,6 +6859,16 @@ pub const Model = struct {
             const col = for (sh.columns.items, 0..) |c, k| {
                 if (std.mem.eql(u8, c, slot)) break k;
             } else continue;
+            if (sh.build != null) {
+                // A piece it made: its row's cell.
+                const made = m.tileConst(t).made orelse continue;
+                if (made.sheet != sh.id) continue;
+                for (sh.rows.items, 0..) |row, ri| if (row.id == made.row) {
+                    if (col >= row.cells.items.len) return null;
+                    return .{ .sheet = si, .row = ri, .col = col };
+                };
+                continue;
+            }
             for (sh.rows.items, 0..) |*row, ri| {
                 const key = (m.sheetRowLink(al, &sh, row) catch return null) orelse continue;
                 if (m.tileIndex(key) == null) continue;
@@ -6909,7 +6950,7 @@ pub const Model = struct {
     /// The object a sheet's row names, looked up by `name`: a key in its
     /// scope; for a text sheet, a caption, else a track, of that name.
     fn sheetLookup(m: *const Model, al: Allocator, sh: *const LegendSheet, name: []const u8) Allocator.Error!?ObjectId {
-        if (sh.data) return null;
+        if (sh.data or sh.build != null) return null;
         if (!sh.texts) return m.keyInScope(al, sh.scope, name);
         for (m.sketches.items) |it| for (it.captions.items) |sc| if (std.mem.eql(u8, sc.name, name)) return sc.id;
         for (0..m.parentCount()) |k| for (m.regionsIn(m.parentAt(k))) |r| {
@@ -6921,6 +6962,11 @@ pub const Model = struct {
     /// What row `row` of sheet `sh` is linked to: its held ID while that
     /// object is there, else what its name finds (the link being made).
     pub fn sheetRowLink(m: *const Model, al: Allocator, sh: *const LegendSheet, row: *const SheetRow) Allocator.Error!?ObjectId {
+        if (sh.build != null) {
+            // A build sheet's row: the first piece it made.
+            for (m.tiles.items) |t| if (!t.removed) if (t.made) |made| if (made.sheet == sh.id and made.row == row.id and made.copy == 0) return t.id;
+            return null;
+        }
         if (m.linkedName(row.target) != null) return row.target;
         return m.sheetLookup(al, sh, row.key);
     }
@@ -6931,6 +6977,7 @@ pub const Model = struct {
     fn linkSheetRows(m: *Model) Error!void {
         const al = m.arena.child_allocator;
         for (m.sheets.items) |*sh| for (sh.rows.items) |*row| {
+            if (sh.build != null) continue;
             if (m.linkedName(row.target)) |name| {
                 if (!std.mem.eql(u8, name, row.key)) {
                     row.key = try m.a().dupe(u8, name);
@@ -7311,6 +7358,7 @@ pub const Model = struct {
         // among them), then a sketch's captions in its uses: content
         // driven from elsewhere, as a sheet's cells drive slots.
         try m.linkSheetRows();
+        try m.syncBuildSheets();
         try m.syncParamLinks();
         try m.syncTextSheets();
         try m.syncCaptions();
@@ -7325,6 +7373,25 @@ pub const Model = struct {
         defer done.deinit(al);
         for (m.sheets.items) |sh| {
             if (sh.texts or sh.data) continue;
+            if (sh.build != null) {
+                // A build sheet: each row's cells in the pieces it made.
+                for (m.tiles.items) |t| {
+                    if (t.removed) continue;
+                    const made = t.made orelse continue;
+                    if (made.sheet != sh.id) continue;
+                    const row = for (sh.rows.items) |r| {
+                        if (r.id == made.row) break r;
+                    } else continue;
+                    for (sh.columns.items, 0..) |col, ci| {
+                        const text = if (ci < row.cells.items.len) row.cells.items[ci] else "";
+                        const track = m.tileTrackNamed(t.id, col) orelse continue;
+                        const now = try m.tileTrackText(al, t.id, track);
+                        defer al.free(now);
+                        if (!std.mem.eql(u8, now, text)) try m.writeSlot(t.id, track, text);
+                    }
+                }
+                continue;
+            }
             for (sh.rows.items) |row| {
                 // Its key, by the ID it is linked to.
                 const key = row.target;
@@ -7344,6 +7411,258 @@ pub const Model = struct {
                 }
             }
         }
+    }
+
+    // Build sheets ------------------------------------------------------
+
+    /// How many pieces row `row` of build sheet `sh` makes: its quantity
+    /// cell as a whole number (empty, missing or not a number: 1).
+    pub fn buildQuantity(sh: *const LegendSheet, row: *const SheetRow) u32 {
+        const b = sh.build orelse return 0;
+        if (b.quantity.len == 0) return 1;
+        const col = for (sh.columns.items, 0..) |c, k| {
+            if (std.mem.eql(u8, c, b.quantity)) break k;
+        } else return 1;
+        const text = std.mem.trim(u8, if (col < row.cells.items.len) row.cells.items[col] else "", " ");
+        if (text.len == 0) return 1;
+        const n = std.fmt.parseInt(u32, text, 10) catch return 1;
+        return @min(n, 10_000);
+    }
+
+    /// The name a build sheet's piece takes: its row's name as an
+    /// identifier, its copies after the first with Copy2, Copy3 ….
+    fn pieceName(buf: []u8, row_name: []const u8, copy: u32) []const u8 {
+        var ib: [96]u8 = undefined;
+        const base = names.identifier(&ib, row_name, "Piece");
+        if (copy == 0) return std.fmt.bufPrint(buf, "{s}", .{base}) catch base;
+        return std.fmt.bufPrint(buf, "{s}Copy{d}", .{ base, copy + 1 }) catch base;
+    }
+
+    /// Keeps every build sheet's pieces in step with its rows: a tile of
+    /// its prototype for each row's copy, in the sheet's order, together
+    /// in its flow (where the first of them was, else at the end); tiles
+    /// of rows gone or copies past a row's quantity removed; each named
+    /// after its row. Tiles already made are kept, so what was done to
+    /// one stays with it. Run after every action, in `syncSheets`.
+    pub fn syncBuildSheets(m: *Model) Error!void {
+        const al = m.arena.child_allocator;
+        for (m.sheets.items) |*sh| {
+            const b = sh.build orelse continue;
+            for (sh.rows.items) |*row| if (row.id == .none) {
+                row.id = m.newId();
+                m.revision += 1;
+            };
+            const fi = m.flowIndex(b.flow) orelse continue;
+            if (m.protoIndex(b.prototype) == null) continue;
+            const Key = struct { row: ObjectId, copy: u32, ri: usize };
+            var wanted: std.ArrayList(Key) = .empty;
+            defer wanted.deinit(al);
+            for (sh.rows.items, 0..) |*row, ri| {
+                const q = buildQuantity(sh, row);
+                for (0..q) |c| try wanted.append(al, .{ .row = row.id, .copy = @intCast(c), .ri = ri });
+            }
+            // What the flow holds of it now, in order.
+            var have: std.ArrayList(TileId) = .empty;
+            defer have.deinit(al);
+            var first: ?usize = null;
+            for (m.flows.items[fi].items.items, 0..) |item, k| {
+                const t = item.tileOf() orelse continue;
+                const made = m.tileConst(t).made orelse continue;
+                if (made.sheet != sh.id) continue;
+                if (first == null) first = k;
+                try have.append(al, t);
+            }
+            // Its pieces elsewhere (taken out of the flow by hand) are
+            // dropped; they are made again here.
+            var same = have.items.len == wanted.items.len;
+            if (same) for (have.items, wanted.items) |t, w| {
+                const tl = m.tileConst(t);
+                if (tl.made.?.row != w.row or tl.made.?.copy != w.copy or tl.prototype != b.prototype) {
+                    same = false;
+                    break;
+                }
+            };
+            if (!same) {
+                var old: std.AutoHashMapUnmanaged([2]u32, TileId) = .empty;
+                defer old.deinit(al);
+                for (m.tiles.items) |t| {
+                    if (t.removed) continue;
+                    const made = t.made orelse continue;
+                    if (made.sheet != sh.id) continue;
+                    try old.put(al, .{ @backingInt(made.row), made.copy }, t.id);
+                }
+                // Out of the flow, then back in the sheet's order.
+                const f = &m.flows.items[fi];
+                var k: usize = 0;
+                while (k < f.items.items.len) {
+                    const t = f.items.items[k].tileOf();
+                    if (t != null and m.tileConst(t.?).made != null and m.tileConst(t.?).made.?.sheet == sh.id) {
+                        _ = f.items.orderedRemove(k);
+                    } else k += 1;
+                }
+                var at = @min(first orelse f.items.items.len, f.items.items.len);
+                const size = m.pieceSize(b.prototype, b.flow);
+                for (wanted.items) |w| {
+                    const id = if (old.fetchRemove(.{ @backingInt(w.row), w.copy })) |kv| kv.value else blk: {
+                        var nb: [128]u8 = undefined;
+                        var fb: [128]u8 = undefined;
+                        const want = pieceName(&nb, sh.rows.items[w.ri].key, w.copy);
+                        const name = m.freshOrSame(&fb, .keys, want, "Piece");
+                        const id = try m.addTile(.{ .designator = name, .prototype = b.prototype, .w = size.x, .h = size.y });
+                        m.tile(id).made = .{ .sheet = sh.id, .row = w.row, .copy = w.copy };
+                        break :blk id;
+                    };
+                    if (m.tile(id).prototype != b.prototype) m.tile(id).prototype = b.prototype;
+                    try m.flows.items[fi].items.insert(m.a(), at, .{ .what = .{ .tile = id } });
+                    at += 1;
+                }
+                var it = old.valueIterator();
+                while (it.next()) |t| {
+                    m.unplace(t.*);
+                    m.tile(t.*).removed = true;
+                }
+                m.revision += 1;
+            }
+            // Names follow the rows' (a rename of the row renames them).
+            for (m.flows.items[fi].items.items) |item| {
+                const t = item.tileOf() orelse continue;
+                const made = m.tileConst(t).made orelse continue;
+                if (made.sheet != sh.id) continue;
+                const row = for (sh.rows.items) |r| {
+                    if (r.id == made.row) break r;
+                } else continue;
+                var nb: [128]u8 = undefined;
+                const want = pieceName(&nb, row.key, made.copy);
+                if (std.mem.eql(u8, m.tileConst(t).designator, want)) continue;
+                var ib: [96]u8 = undefined;
+                const base = names.identifier(&ib, row.key, "Piece");
+                // A name another tile holds is left; the piece keeps its own
+                // unless it no longer starts from its row's.
+                if (m.findTile(want) != null) {
+                    if (std.mem.startsWith(u8, m.tileConst(t).designator, base)) continue;
+                    var fb: [128]u8 = undefined;
+                    m.tile(t).designator = try m.a().dupe(u8, m.freshOrSame(&fb, .keys, want, "Piece"));
+                } else m.tile(t).designator = try m.a().dupe(u8, want);
+                m.revision += 1;
+            }
+        }
+    }
+
+    /// The size, u, of a piece of `prototype` made into flow `flow`: its
+    /// smallest along and across the flow's first track, as `insertTile`
+    /// makes one. (x, y): width and height.
+    fn pieceSize(m: *Model, prototype: PrototypeId, into: ObjectId) geom.Point {
+        var major: Major = .row;
+        if (m.flowIndex(into)) |fi| for (m.flows.items[fi].tracks.items) |tid| if (m.trackById(tid)) |t| {
+            major = m.trackPtr(t).major();
+            break;
+        };
+        const p = m.proto(prototype).*;
+        const along = p.smallest(major, .along);
+        const across = p.smallest(major, .across);
+        return if (major == .row) .{ .x = along, .y = across } else .{ .x = across, .y = along };
+    }
+
+    /// A new build sheet named `name` (made fresh among sheets) making
+    /// pieces of `prototype` in flow `flow`: a column for each of the
+    /// prototype's slots and a Quantity column, and one row, so one piece
+    /// is made at once. Returns its ID.
+    pub fn addBuildSheet(m: *Model, name: []const u8, prototype: PrototypeId, into: ObjectId) Error!ObjectId {
+        if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
+        if (m.flowIndex(into) == null) return error.NoSuchObject;
+        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = .none };
+        for (m.proto(prototype).tracks) |tt| {
+            try sh.columns.append(m.a(), try m.a().dupe(u8, tt.name));
+            try sh.measures.append(m.a(), .{});
+        }
+        try sh.columns.append(m.a(), "Quantity");
+        try sh.measures.append(m.a(), .{ .kind = .number });
+        sh.build = .{ .prototype = prototype, .flow = into, .quantity = "Quantity" };
+        var ib: [96]u8 = undefined;
+        var nb: [100]u8 = undefined;
+        const base = names.identifier(&ib, m.proto(prototype).name, "Piece");
+        var row: SheetRow = .{ .id = m.newId(), .key = try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{s}1", .{base}) catch "Piece1") };
+        for (sh.columns.items) |_| try row.cells.append(m.a(), "");
+        row.cells.items[row.cells.items.len - 1] = "1";
+        try sh.rows.append(m.a(), row);
+        try m.sheets.append(m.a(), sh);
+        try m.syncSheets();
+        m.revision += 1;
+        return sh.id;
+    }
+
+    /// Makes sheet `id` a build sheet making pieces of `prototype` in flow
+    /// `flow` (both `.none`: it stops, see `stopBuildSheet`).
+    pub fn setSheetBuild(m: *Model, id: ObjectId, prototype: PrototypeId, into: ObjectId) Error!void {
+        const sh = try m.sheetById(id);
+        if (sh.readOnly() or sh.texts or sh.data) return error.Sealed;
+        if (prototype == .none and into == .none) return m.stopBuildSheet(id);
+        if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
+        if (m.flowIndex(into) == null) return error.NoSuchObject;
+        const quantity = if (sh.build) |b| b.quantity else "";
+        sh.build = .{ .prototype = prototype, .flow = into, .quantity = quantity };
+        sh.scope = .none;
+        try m.syncSheets();
+        m.revision += 1;
+    }
+
+    /// Sets the column build sheet `id` reads its rows' quantities from,
+    /// by name ("" for none: one piece a row).
+    pub fn setSheetQuantity(m: *Model, id: ObjectId, column: []const u8) Error!void {
+        const sh = try m.sheetById(id);
+        if (sh.build == null) return error.NoSuchObject;
+        sh.build.?.quantity = try m.a().dupe(u8, column);
+        try m.syncSheets();
+        m.revision += 1;
+    }
+
+    /// Stops build sheet `id` making pieces: those it made stay, as
+    /// ordinary tiles holding what they show.
+    pub fn stopBuildSheet(m: *Model, id: ObjectId) Error!void {
+        const sh = try m.sheetById(id);
+        if (sh.build == null) return;
+        sh.build = null;
+        for (m.tiles.items) |*t| if (t.made) |made| if (made.sheet == id) {
+            t.made = null;
+        };
+        m.revision += 1;
+    }
+
+    /// A piece build sheet `made.sheet` made was removed: its row makes one
+    /// fewer (a Quantity column is added, holding 1 for the other rows,
+    /// when the sheet had none), and its later copies move down one, so
+    /// each keeps what was done to it.
+    fn lowerQuantity(m: *Model, made: TileMade) Error!void {
+        const si = m.sheetIndex(made.sheet) orelse return;
+        const sh = &m.sheets.items[si];
+        if (sh.build == null) return;
+        const ri = for (sh.rows.items, 0..) |r, k| {
+            if (r.id == made.row) break k;
+        } else return;
+        const n = buildQuantity(sh, &sh.rows.items[ri]);
+        var col = for (sh.columns.items, 0..) |c, k| {
+            if (sh.build.?.quantity.len > 0 and std.mem.eql(u8, c, sh.build.?.quantity)) break k;
+        } else null;
+        if (col == null) {
+            const k = sh.columns.items.len;
+            while (sh.measures.items.len < k) try sh.measures.append(m.a(), .{});
+            try sh.columns.append(m.a(), "Quantity");
+            try sh.measures.append(m.a(), .{ .kind = .number });
+            for (sh.rows.items) |*r| {
+                while (r.cells.items.len < k) try r.cells.append(m.a(), "");
+                try r.cells.append(m.a(), "1");
+            }
+            sh.build.?.quantity = "Quantity";
+            col = k;
+        }
+        const r = &sh.rows.items[ri];
+        while (r.cells.items.len <= col.?) try r.cells.append(m.a(), "");
+        var nb: [16]u8 = undefined;
+        r.cells.items[col.?] = try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{d}", .{if (n > 0) n - 1 else 0}) catch "0");
+        for (m.tiles.items) |*t| if (t.made) |*tm| if (!t.removed and tm.sheet == made.sheet and tm.row == made.row and tm.copy > made.copy) {
+            tm.copy -= 1;
+        };
+        m.revision += 1;
     }
 
     /// A new legend sheet named `name` over scope `scope` (a grid's, a
@@ -7418,7 +7737,8 @@ pub const Model = struct {
             // (a row not yet linked looks its new name up).
             if (std.mem.eql(u8, r.key, text)) return;
             const al = m.arena.child_allocator;
-            if (try m.sheetRowLink(al, sh, r)) |t| try m.renameLinked(t, text);
+            // A build sheet's pieces take the new name as they sync.
+            if (sh.build == null) if (try m.sheetRowLink(al, sh, r)) |t| try m.renameLinked(t, text);
             for (m.param_links.items) |*l| if (l.sheet == id and std.mem.eql(u8, l.row, r.key)) {
                 l.row = try m.a().dupe(u8, text);
             };
@@ -7752,6 +8072,18 @@ pub const Model = struct {
     pub fn sheetProblems(m: *const Model, al: Allocator, id: ObjectId, rows: *std.ArrayList(usize), cols: *std.ArrayList(usize)) Allocator.Error!void {
         const si = m.sheetIndex(id) orelse return;
         const sh = m.sheets.items[si];
+        if (sh.build) |b| {
+            // A build sheet: columns that are neither its quantity nor a
+            // slot of its prototype; its rows name their own pieces.
+            const p = if (m.protoIndex(b.prototype) != null) m.proto(b.prototype).* else return;
+            for (sh.columns.items, 0..) |c, ci| {
+                if (std.mem.eql(u8, c, b.quantity)) continue;
+                for (p.tracks) |tt| {
+                    if (std.mem.eql(u8, tt.name, c)) break;
+                } else try cols.append(al, ci);
+            }
+            return;
+        }
         if (sh.data) {
             // A data sheet: columns of measurements whose cells do not
             // read as one; its rows stand on their own.
@@ -11581,6 +11913,9 @@ pub const Model = struct {
 
     /// Removes tile `id`: it leaves every track it is in, which reflows.
     pub fn removeTile(m: *Model, id: TileId) void {
+        // A build sheet's piece: its row makes one fewer.
+        if (m.tileConst(id).made) |made| if (!m.tileConst(id).removed) m.lowerQuantity(made) catch {};
+        m.tile(id).made = null;
         m.unplace(id);
         for (m.panels.items) |*p| for (p.grids.items) |*g| {
             var ii: usize = 0;
@@ -13808,4 +14143,70 @@ test "line art turns about its centre, or a point chosen, its drawing kept when 
     const now = m.panels.items[p].art.items[i].matrix().apply(.{ .x = 4, .y = 1 });
     try std.testing.expectApproxEqAbs(at.x, now.x, 1e-12);
     try std.testing.expectApproxEqAbs(at.y, now.y, 1e-12);
+}
+
+fn flowNames(m: *const Model, flow_id: ObjectId, buf: []u8) []const u8 {
+    var n: usize = 0;
+    const f = m.flows.items[m.flowIndex(flow_id).?];
+    for (f.items.items) |item| {
+        const t = item.tileOf() orelse continue;
+        const piece = std.fmt.bufPrint(buf[n..], "{s}{s}", .{ if (n > 0) " " else "", m.tileConst(t).designator }) catch break;
+        n += piece.len;
+    }
+    return buf[0..n];
+}
+
+test "a build sheet makes a piece per row and copy, in its order, and follows its rows" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Sheet", 210, 297);
+    const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
+    const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 3, .length = 3, .pitch = 88 });
+    const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
+    const card = try m.addPrototype(.{ .name = "Card", .unit = 88, .tracks = &.{ .{ .name = "title" }, .{ .name = "value" } } });
+    const id = try m.addBuildSheet("Transmissions", card, deck);
+    var buf: [256]u8 = undefined;
+    // One row, one piece, at once.
+    try std.testing.expectEqualStrings("Card1", flowNames(&m, deck, &buf));
+    // Rows and quantities: pieces in the sheet's order, copies together.
+    try m.setSheetCell(id, 0, 0, "Solar flare");
+    try m.setSheetCell(id, 0, 1, "Solar flare");
+    try m.addSheetRow(id, null, "Meteor shower");
+    try m.setSheetCell(id, 1, 3, "3");
+    try std.testing.expectEqualStrings("SolarFlare MeteorShower MeteorShowerCopy2 MeteorShowerCopy3", flowNames(&m, deck, &buf));
+    // The cells drive the pieces' slots, and typing on a piece edits its row.
+    const first = m.flows.items[m.flowIndex(deck).?].items.items[0].tileOf().?;
+    const t1 = try slotText(&m, first, "title");
+    defer std.testing.allocator.free(t1);
+    try std.testing.expectEqualStrings("Solar flare", t1);
+    const copy3 = m.findTile("MeteorShowerCopy3").?;
+    try m.setTileTrackText(copy3, m.tileTrackNamed(copy3, "value").?, "50");
+    const si = m.sheetIndex(id).?;
+    try std.testing.expectEqualStrings("50", m.sheets.items[si].rows.items[1].cells.items[1]);
+    const t2 = try slotText(&m, m.findTile("MeteorShower").?, "value");
+    defer std.testing.allocator.free(t2);
+    try std.testing.expectEqualStrings("50", t2);
+    // A piece removed: its row makes one fewer; the copies after it move down.
+    const copy2 = m.findTile("MeteorShowerCopy2").?;
+    m.removeTile(copy2);
+    try m.syncSheets();
+    try std.testing.expectEqualStrings("2", m.sheets.items[si].rows.items[1].cells.items[2]);
+    try std.testing.expectEqualStrings("SolarFlare MeteorShower MeteorShowerCopy2", flowNames(&m, deck, &buf));
+    // The same tile, renamed, not a new one.
+    try std.testing.expectEqual(copy3, m.findTile("MeteorShowerCopy2").?);
+    // Reordered by the sheet, renamed by the row's name, dropped with its row.
+    try m.addSheetRow(id, 0, "Comet");
+    try m.setSheetCell(id, 2, 0, "Meteor storm");
+    try std.testing.expectEqualStrings("Comet SolarFlare MeteorStorm MeteorStormCopy2", flowNames(&m, deck, &buf));
+    try m.removeSheetRow(id, 1);
+    try std.testing.expectEqualStrings("Comet MeteorStorm MeteorStormCopy2", flowNames(&m, deck, &buf));
+    // A quantity of 0 makes none.
+    try m.setSheetCell(id, 1, 3, "0");
+    try std.testing.expectEqualStrings("Comet", flowNames(&m, deck, &buf));
+    // Stopped: the pieces stay, as ordinary tiles.
+    try m.stopBuildSheet(id);
+    try m.addSheetRow(id, null, "Eclipse");
+    try std.testing.expectEqualStrings("Comet", flowNames(&m, deck, &buf));
+    try std.testing.expect(m.tileConst(m.findTile("Comet").?).made == null);
 }
