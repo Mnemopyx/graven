@@ -667,10 +667,14 @@ fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .{ "WASM_ENABLE_REF_TYPES", "1" },       .{ "WASM_ENABLE_SIMD", "0" },
         .{ "WASM_ENABLE_SHARED_MEMORY", "0" },   .{ "WASM_ENABLE_MULTI_MODULE", "0" },
         .{ "WASM_ENABLE_MINI_LOADER", "0" },     .{ "WASM_ENABLE_SHRUNK_MEMORY", "1" },
-        .{ "WASM_GLOBAL_HEAP_SIZE", "0" },       .{ "WASM_DISABLE_HW_BOUND_CHECK", "0" },
-        .{ "WASM_DISABLE_STACK_HW_BOUND_CHECK", "0" },
+        .{ "WASM_GLOBAL_HEAP_SIZE", "0" },
     };
     for (defs) |d| m.addCMacro(d[0], d[1]);
+    // Bounds checked by guard pages and signals; on Windows that is MSVC's
+    // __try, which MinGW lacks, so there the checks are in code.
+    const hw = if (windows) "1" else "0";
+    m.addCMacro("WASM_DISABLE_HW_BOUND_CHECK", hw);
+    m.addCMacro("WASM_DISABLE_STACK_HW_BOUND_CHECK", hw);
     // The Fast JIT compiles on threads of its own. WAMR's 128 KiB stack
     // for them is too small in the GUI: glibc counts the static TLS in a
     // thread's stack (the GUI's is large) and refuses with EINVAL.
