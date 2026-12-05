@@ -271,6 +271,18 @@ pub const FillStyle = struct {
     /// The document colour its colour is (`DocColour`), kept in `color`;
     /// `.none`: `color`'s own value.
     colour: ObjectId = .none,
+    /// On a piece: its colour from the prototype's colour slot of this
+    /// name (plan 3, the owner 2026-12-05), each piece's from its sheet
+    /// row; empty, or anywhere else: its own.
+    slot: []const u8 = "",
+};
+
+/// A prototype's colour slot (plan 3, the owner 2026-12-05): a name
+/// fills and tracks take their colour from, its default colour; a build
+/// sheet's colour column of that name sets each piece's.
+pub const ColourSlot = struct {
+    name: []const u8,
+    color: art_.Color = .{ .r = 0, .g = 0, .b = 0 },
 };
 
 /// A paragraph style's ID: its own object ID.
@@ -509,6 +521,10 @@ pub const TileTrack = struct {
     /// How each line (row) or column is set along: from its start, about
     /// its centre, or back from its end.
     alignment: Align = .start,
+    /// Its text's colour (plan 3, the owner 2026-12-05): from the
+    /// prototype's colour slot of this name, else `colour`, else the ink.
+    colour_slot: []const u8 = "",
+    colour: ?art_.Color = null,
 };
 
 /// A tile's content in one of its prototype's tracks: runs of text and
@@ -558,6 +574,8 @@ pub const TilePrototype = struct {
     spacer: bool = false,
     /// A sketch its tiles are drawn from, in place of `art`.
     sketch: ?PrototypeSketch = null,
+    /// Its colour slots (`ColourSlot`).
+    colours: []const ColourSlot = &.{},
     /// The 3D references its tiles carry, by tile size (see `TileSolid`).
     solids: []const TileSolid = &.{},
     /// Its tiles' height in 3D views where they carry no 3D reference, mm:
@@ -873,7 +891,7 @@ pub const ColumnMeasure = struct {
         const t = std.mem.trim(u8, text, " ");
         return switch (cm.kind) {
             .markup, .reference => true,
-            .colour => t.len == 0 or colour_.parse(t) != null,
+            .colour => t.len == 0 or colour_.parseNamed(t) != null,
             else => t.len == 0 or cm.value(t) != null,
         };
     }
@@ -910,6 +928,9 @@ pub const PictureImage = struct {
     aspect: f64,
     tint: art_.Color = .{ .r = 160, .g = 160, .b = 150 },
 };
+
+/// A colour slot's colour on one piece (`Model.tileColours`).
+pub const SlotColour = struct { name: []const u8, color: art_.Color };
 
 pub const PrototypeSketch = struct {
     /// The copy's own ID.
@@ -6440,11 +6461,27 @@ pub const Model = struct {
             tt.* = to;
             tt.id = track;
             tt.name = try m.a().dupe(u8, to.name);
+            tt.colour_slot = try m.a().dupe(u8, to.colour_slot);
             p.tracks = list;
             m.revision += 1;
             return;
         };
         return error.NoSuchTrack;
+    }
+
+    /// Sets prototype `id`'s colour slots (plan 3): names unique and not
+    /// empty, else `BadName`.
+    pub fn setPrototypeColours(m: *Model, id: PrototypeId, slots: []const ColourSlot) Error!void {
+        if (m.protoIndex(id) == null) return error.NoSuchPrototype;
+        const list = try m.a().alloc(ColourSlot, slots.len);
+        for (slots, list, 0..) |sl, *o, i| {
+            if (std.mem.trim(u8, sl.name, " ").len == 0) return error.BadName;
+            for (slots[0..i]) |prev| if (std.mem.eql(u8, prev.name, sl.name)) return error.BadName;
+            o.* = .{ .name = try m.a().dupe(u8, sl.name), .color = sl.color };
+        }
+        m.proto(id).colours = list;
+        try m.syncSheets();
+        m.revision += 1;
     }
 
     /// Removes track `track` from prototype `id`. Tiles keep what they had
@@ -7547,6 +7584,59 @@ pub const Model = struct {
     /// 0, after the name column) names, while it names one object of its
     /// column's kind; null for an empty cell, an unresolved one, or a
     /// column that holds no references.
+    /// The colour `text` names (plan 3): CSS Color notation (`#hex`,
+    /// `rgb()`, `lab()`), a document colour's name, or a CSS colour name.
+    pub fn colourOf(m: *const Model, text: []const u8) ?art_.Color {
+        const t = std.mem.trim(u8, text, " \t");
+        if (t.len == 0) return null;
+        if (colour_.parse(t)) |v| return v.toSrgb();
+        for (m.colours.items) |c| if (colour_.sameName(c.name, t)) return c.value.toSrgb();
+        if (colour_.parseNamed(t)) |v| return v.toSrgb();
+        return null;
+    }
+
+    /// Tile `tid`'s colour slots' colours (plan 3): each slot's default,
+    /// or its sheet row's where the build sheet it is made from has a
+    /// colour column of that name and the cell reads as a colour.
+    pub fn tileColours(m: *const Model, al: Allocator, tid: ObjectId) Allocator.Error![]const SlotColour {
+        const ti = m.tileIndex(tid) orelse return &.{};
+        const t = m.tiles.items[ti];
+        const pi = m.protoIndex(t.prototype) orelse return &.{};
+        const slots = m.prototypes.items[pi].colours;
+        if (slots.len == 0) return &.{};
+        const out = try al.alloc(SlotColour, slots.len);
+        for (slots, out) |sl, *o| o.* = .{ .name = sl.name, .color = sl.color };
+        const made = t.made orelse return out;
+        const si = m.sheetIndex(made.sheet) orelse return out;
+        const sh = &m.sheets.items[si];
+        const ri = for (sh.rows.items, 0..) |r, i| {
+            if (r.id == made.row) break i;
+        } else return out;
+        const row = sh.rows.items[ri];
+        for (out) |*o| for (sh.columns.items, 0..) |c, ci| {
+            if (!std.mem.eql(u8, c, o.name) or sh.measure(ci).kind != .colour) continue;
+            if (ci < row.cells.items.len) if (m.colourOf(row.cells.items[ci])) |col| {
+                o.color = col;
+            };
+            break;
+        };
+        return out;
+    }
+
+    /// The colour of tile `tid`'s text in its prototype's track `k`
+    /// (plan 3): its colour slot's, else the track's own; null: the ink.
+    pub fn tileTextColour(m: *const Model, al: Allocator, tid: ObjectId, k: usize) Allocator.Error!?art_.Color {
+        const ti = m.tileIndex(tid) orelse return null;
+        const pi = m.protoIndex(m.tiles.items[ti].prototype) orelse return null;
+        const p = m.prototypes.items[pi];
+        if (k >= p.tracks.len) return null;
+        const tt = p.tracks[k];
+        if (tt.colour_slot.len > 0) {
+            for (try m.tileColours(al, tid)) |sc| if (std.mem.eql(u8, sc.name, tt.colour_slot)) return sc.color;
+        }
+        return tt.colour;
+    }
+
     /// The images tile `tile`'s pictures show (`Sketch.picture_links` in
     /// sketch `sk`), by name: a picture named as a reference column of
     /// images in the sheet the tile is made from shows its row's image
@@ -7665,9 +7755,32 @@ pub const Model = struct {
     /// of rows gone or copies past a row's quantity removed; each named
     /// after its row. Tiles already made are kept, so what was done to
     /// one stays with it. Run after every action, in `syncSheets`.
+    /// Whether prototype `p` has a slot named `name` a build sheet's
+    /// column fills: a track, a colour slot or a picture.
+    fn protoUses(p: TilePrototype, name: []const u8) bool {
+        for (p.colours) |sl| if (std.mem.eql(u8, sl.name, name)) return true;
+        if (p.sketch) |ps| for (ps.sketch.picture_links.items) |l| if (std.mem.eql(u8, l.name, name)) return true;
+        for (p.tracks) |tt| if (std.mem.eql(u8, tt.name, name)) return true;
+        return false;
+    }
+
+    /// The prototype row `ri` of build sheet `si` makes (plan 3): the one
+    /// its first prototype reference column names, else the sheet's.
+    pub fn rowPrototype(m: *const Model, si: usize, ri: usize) PrototypeId {
+        const sh = &m.sheets.items[si];
+        const b = sh.build orelse return .none;
+        for (sh.columns.items, 0..) |_, ci| {
+            const cm = sh.measure(ci);
+            if (cm.kind != .reference or cm.of != .prototype) continue;
+            if (m.cellRef(si, ri, ci)) |id| if (m.protoIndex(id) != null) return id;
+            break;
+        }
+        return b.prototype;
+    }
+
     pub fn syncBuildSheets(m: *Model) Error!void {
         const al = m.arena.child_allocator;
-        for (m.sheets.items) |*sh| {
+        for (m.sheets.items, 0..) |*sh, si| {
             const b = sh.build orelse continue;
             for (sh.rows.items) |*row| if (row.id == .none) {
                 row.id = m.newId();
@@ -7675,12 +7788,13 @@ pub const Model = struct {
             };
             const fi = m.flowIndex(b.flow) orelse continue;
             if (m.protoIndex(b.prototype) == null) continue;
-            const Key = struct { row: ObjectId, copy: u32, ri: usize };
+            const Key = struct { row: ObjectId, copy: u32, ri: usize, proto: PrototypeId };
             var wanted: std.ArrayList(Key) = .empty;
             defer wanted.deinit(al);
             for (sh.rows.items, 0..) |*row, ri| {
                 const q = buildQuantity(sh, row);
-                for (0..q) |c| try wanted.append(al, .{ .row = row.id, .copy = @intCast(c), .ri = ri });
+                const pr = m.rowPrototype(si, ri);
+                for (0..q) |c| try wanted.append(al, .{ .row = row.id, .copy = @intCast(c), .ri = ri, .proto = pr });
             }
             // What the flow holds of it now, in order.
             var have: std.ArrayList(TileId) = .empty;
@@ -7698,7 +7812,7 @@ pub const Model = struct {
             var same = have.items.len == wanted.items.len;
             if (same) for (have.items, wanted.items) |t, w| {
                 const tl = m.tileConst(t);
-                if (tl.made.?.row != w.row or tl.made.?.copy != w.copy or tl.prototype != b.prototype) {
+                if (tl.made.?.row != w.row or tl.made.?.copy != w.copy or tl.prototype != w.proto) {
                     same = false;
                     break;
                 }
@@ -7722,18 +7836,23 @@ pub const Model = struct {
                     } else k += 1;
                 }
                 var at = @min(first orelse f.items.items.len, f.items.items.len);
-                const size = m.pieceSize(b.prototype, b.flow);
                 for (wanted.items) |w| {
+                    const size = m.pieceSize(w.proto, b.flow);
                     const id = if (old.fetchRemove(.{ @backingInt(w.row), w.copy })) |kv| kv.value else blk: {
                         var nb: [128]u8 = undefined;
                         var fb: [128]u8 = undefined;
                         const want = pieceName(&nb, sh.rows.items[w.ri].key, w.copy);
                         const name = m.freshOrSame(&fb, .keys, want, "Piece");
-                        const id = try m.addTile(.{ .designator = name, .prototype = b.prototype, .w = size.x, .h = size.y });
+                        const id = try m.addTile(.{ .designator = name, .prototype = w.proto, .w = size.x, .h = size.y });
                         m.tile(id).made = .{ .sheet = sh.id, .row = w.row, .copy = w.copy };
                         break :blk id;
                     };
-                    if (m.tile(id).prototype != b.prototype) m.tile(id).prototype = b.prototype;
+                    // Its row names another prototype: made again in place.
+                    if (m.tile(id).prototype != w.proto) {
+                        m.tile(id).prototype = w.proto;
+                        m.tile(id).w = size.x;
+                        m.tile(id).h = size.y;
+                    }
                     try m.flows.items[fi].items.insert(m.a(), at, .{ .what = .{ .tile = id } });
                     at += 1;
                 }
@@ -7798,6 +7917,11 @@ pub const Model = struct {
         }
         try sh.columns.append(m.a(), "Quantity");
         try sh.measures.append(m.a(), .{ .kind = .number });
+        // A column of colours for each colour slot.
+        for (m.proto(prototype).colours) |sl| {
+            try sh.columns.append(m.a(), try m.a().dupe(u8, sl.name));
+            try sh.measures.append(m.a(), .{ .kind = .colour });
+        }
         // A column of images for each picture its sketch names.
         if (m.proto(prototype).sketch) |ps| for (ps.sketch.picture_links.items) |l| {
             if (l.name.len == 0) continue;
@@ -8312,21 +8436,25 @@ pub const Model = struct {
             };
         }
         if (sh.build) |b| {
-            // A build sheet: columns that are neither its quantity nor a
-            // slot of its prototype; its rows name their own pieces.
-            const p = if (m.protoIndex(b.prototype) != null) m.proto(b.prototype).* else return;
+            // A build sheet: columns that are neither its quantity, its
+            // prototype column, nor a slot (track, colour slot, picture) of
+            // any prototype its rows make; its rows name their own pieces.
+            if (m.protoIndex(b.prototype) == null) return;
+            var protos: std.ArrayList(PrototypeId) = .empty;
+            defer protos.deinit(al);
+            try protos.append(al, b.prototype);
+            for (sh.rows.items, 0..) |_, ri| {
+                const pr = m.rowPrototype(si, ri);
+                if (std.mem.indexOfScalar(PrototypeId, protos.items, pr) == null) try protos.append(al, pr);
+            }
             for (sh.columns.items, 0..) |c, ci| {
                 if (std.mem.eql(u8, c, b.quantity)) continue;
-                // A picture's name: its images.
-                if (p.sketch) |ps| if (ps.sketch.picture_links.items.len > 0) {
-                    const pic = for (ps.sketch.picture_links.items) |l| {
-                        if (std.mem.eql(u8, l.name, c)) break true;
-                    } else false;
-                    if (pic) continue;
-                };
-                for (p.tracks) |tt| {
-                    if (std.mem.eql(u8, tt.name, c)) break;
-                } else try cols.append(al, ci);
+                const cm = sh.measure(ci);
+                if (cm.kind == .reference and cm.of == .prototype) continue;
+                const used = for (protos.items) |pid| {
+                    if (protoUses(m.proto(pid).*, c)) break true;
+                } else false;
+                if (!used) try cols.append(al, ci);
             }
             return;
         }
@@ -10276,7 +10404,12 @@ pub const Model = struct {
     /// The paths of figure `f`, drawn over sketch `sk`: its fills, then each
     /// inked geometry one path, stroked in its style.
     fn figurePathsFrom(m: *Model, sk: *const sketch_.Sketch, f: figure_.Figure) Error![]const figure_.Path {
-        const al = m.a();
+        return m.figurePathsIn(m.a(), sk, f, &.{});
+    }
+
+    /// Figure `f`'s paths over sketch `sk`, allocated from `al`; a fill
+    /// style naming a colour slot takes that slot's colour from `slots`.
+    fn figurePathsIn(m: *const Model, al: Allocator, sk: *const sketch_.Sketch, f: figure_.Figure, slots: []const SlotColour) Error![]const figure_.Path {
         var paths: std.ArrayList(figure_.Path) = .empty;
         for (f.fills) |fill| {
             const si = m.fillStyleIndex(fill.style) orelse continue;
@@ -10285,7 +10418,10 @@ pub const Model = struct {
             if (region.contours.len == 0) continue;
             const sub = try al.alloc(figure_.Subpath, region.contours.len);
             for (region.contours, sub) |c, *sp| sp.* = .{ .segments = c.segments, .closed = true };
-            var path: figure_.Path = .{ .subpaths = sub, .fill = st.color, .fill_rule = .evenodd };
+            const fill_colour = if (st.slot.len > 0) for (slots) |sc| {
+                if (std.mem.eql(u8, sc.name, st.slot)) break sc.color;
+            } else st.color else st.color;
+            var path: figure_.Path = .{ .subpaths = sub, .fill = fill_colour, .fill_rule = .evenodd };
             if (st.cutout) path.cutout = if (st.pattern == .solid) region.contours else (try fillRegion(al, sk, fill, .solid)).contours;
             if (st.pattern == .image) if (m.imageFileIndex(st.pattern.image.image)) |ii| {
                 const im = m.image_files.items[ii];
@@ -10315,14 +10451,24 @@ pub const Model = struct {
             for (runs, sub) |r, *sp| sp.* = .{ .segments = r.segments, .closed = r.closed };
             try paths.append(al, .{ .subpaths = sub, .stroke = m.stroke_styles.items[si].stroke });
         }
-        try m.connectorPaths(sk, &paths);
+        try m.connectorPaths(al, sk, &paths);
         return paths.items;
+    }
+
+    /// The shapes a piece's sketch drawing makes (its fills and ink), over
+    /// `sk` (the sketch solved for the piece), each fill naming a colour
+    /// slot in that slot's colour from `slots`. Null when sketch `sketch`
+    /// has no drawing.
+    pub fn tileFigureShapes(m: *const Model, al: Allocator, sk: *const sketch_.Sketch, sketch: ObjectId, slots: []const SlotColour) Error!?[]const art_.Shape {
+        const fi = m.sketchFigure(sketch) orelse return null;
+        var f = m.figures.items[fi];
+        f.paths = try m.figurePathsIn(al, sk, f, slots);
+        return try figure_.ink(al, f, 0.01);
     }
 
     /// Sketch `sk`'s connections, drawn in their styles: each path
     /// stroked, and its ends marked.
-    fn connectorPaths(m: *Model, sk: *const sketch_.Sketch, paths: *std.ArrayList(figure_.Path)) Error!void {
-        const al = m.a();
+    fn connectorPaths(m: *const Model, al: Allocator, sk: *const sketch_.Sketch, paths: *std.ArrayList(figure_.Path)) Error!void {
         for (sk.connectors.items, 0..) |c, ci| {
             var segs: std.ArrayList(geom.Segment) = .empty;
             if (m.strokeStyleIndex(m.connectorStyleOf(@enumFromInt(c.style)).stroke) == null) continue;
@@ -10676,6 +10822,7 @@ pub const Model = struct {
         var st = style;
         st.id = id;
         st.name = try m.a().dupe(u8, style.name);
+        st.slot = try m.a().dupe(u8, style.slot);
         // A colour given as a value lets go of the named colour.
         if (!std.meta.eql(m.fill_styles.items[i].color, style.color)) st.colour = .none;
         m.fill_styles.items[i] = st;
@@ -12312,6 +12459,80 @@ pub const Model = struct {
     /// less its body inset, from parameters `w` and `h`. In a sketch of its
     /// own, the picture is held to its first rectangle.
     pub fn addPictureSlot(m: *Model, id: PrototypeId, name: []const u8, image: ObjectId, inset: Sides, fit: sketch_.library.Fit) Error!void {
+        const lib = sketch_.library;
+        const face = try m.prototypeFace(id);
+        const al = m.a();
+        const it = &m.sketches.items[face.si];
+        const sk = &it.sketch;
+        const ii = m.imageFileIndex(image);
+        const aspect: f64 = if (ii) |k| @as(f64, @floatFromInt(@max(m.image_files.items[k].px_w, 1))) / @as(f64, @floatFromInt(@max(m.image_files.items[k].px_h, 1))) else 1;
+        // The window as the piece less `inset`, held to the outline's corners.
+        const win: geom.Box = .{ .x0 = inset.left, .y0 = inset.bottom, .x1 = face.size.x - inset.right, .y1 = face.size.y - inset.top };
+        const obj = lib.addPicture(sk, al, win, aspect, fit) catch |err| return libraryError(err);
+        try sk.picture_links.append(al, .{ .group = obj, .name = try al.dupe(u8, name), .image = @intFromEnum(image) });
+        const p0 = lib.pictureFirst(sk, obj).?;
+        _ = try sk.addConstraint(al, .{ .kind = .{ .parallel = .{ .a = p0 + lib.Picture.window_bottom, .b = face.outline } } });
+        try m.holdToOutline(sk, face.outline, p0 + lib.Picture.window_bottom, win);
+        try m.prototypeFaceDone(id, face);
+    }
+
+    /// An area of colour on prototype `id`'s face (plan 3, the owner
+    /// 2026-12-05): a rectangle, the piece less `inset` (mm), held to the
+    /// face's outline, filled in a fill style taking colour slot `slot`'s
+    /// colour on each piece (the slot added, black, if the prototype has
+    /// none of that name).
+    pub fn addColourArea(m: *Model, id: PrototypeId, slot: []const u8, inset: Sides) Error!void {
+        if (m.protoIndex(id) == null) return error.NoSuchPrototype;
+        if (std.mem.trim(u8, slot, " ").len == 0) return error.BadName;
+        const lib = sketch_.library;
+        var default: art_.Color = .{ .r = 0, .g = 0, .b = 0 };
+        const has = for (m.proto(id).colours) |sl| {
+            if (std.mem.eql(u8, sl.name, slot)) {
+                default = sl.color;
+                break true;
+            }
+        } else false;
+        if (!has) {
+            const list = try m.a().alloc(ColourSlot, m.proto(id).colours.len + 1);
+            @memcpy(list[0 .. list.len - 1], m.proto(id).colours);
+            list[list.len - 1] = .{ .name = try m.a().dupe(u8, slot), .color = default };
+            m.proto(id).colours = list;
+        }
+        const face = try m.prototypeFace(id);
+        const al = m.a();
+        const sk = &m.sketches.items[face.si].sketch;
+        const box: geom.Box = .{ .x0 = inset.left, .y0 = inset.bottom, .x1 = face.size.x - inset.right, .y1 = face.size.y - inset.top };
+        const obj = lib.addRect(sk, al, .corners, box, false) catch |err| return libraryError(err);
+        const r0 = (sk.groups.get(obj) catch return error.NoSuchItem).geometry.items[0];
+        try m.holdToOutline(sk, face.outline, r0, box);
+        // Its fill: a style of the slot's colour.
+        var nb: [96]u8 = undefined;
+        const style_name = std.fmt.bufPrint(&nb, "{s} (colour slot)", .{slot}) catch slot;
+        const style = for (m.fill_styles.items) |st| {
+            if (std.mem.eql(u8, st.slot, slot)) break st.id;
+        } else blk: {
+            const sid = try m.addFillStyle(.{ .name = style_name, .color = default, .pattern = .solid });
+            const k = m.fillStyleIndex(sid).?;
+            m.fill_styles.items[k].slot = try al.dupe(u8, slot);
+            break :blk sid;
+        };
+        if (m.sketchFigure(m.sketches.items[face.si].id) == null) _ = try m.addDrawing(face.si, "Face");
+        const was = m.current_fill;
+        m.current_fill = style;
+        defer m.current_fill = was;
+        const sides = [4]u32{ r0, r0 + 1, r0 + 2, r0 + 3 };
+        try m.setFill(face.si, &sides, false, true);
+        try m.prototypeFaceDone(id, face);
+        try m.syncSheets();
+    }
+
+    const Face = struct { si: usize, outline: sketch_.GeomId, size: geom.Point, made: bool };
+
+    /// Prototype `id`'s face sketch, made if it has none ("<name> face",
+    /// in a space of its own: its outline the piece less its body inset,
+    /// from parameters `w` and `h`), solved; its outline is its first
+    /// rectangle.
+    fn prototypeFace(m: *Model, id: PrototypeId) Error!Face {
         if (m.protoIndex(id) == null) return error.NoSuchPrototype;
         const lib = sketch_.library;
         const gpa = m.arena.child_allocator;
@@ -12320,6 +12541,7 @@ pub const Model = struct {
         const pw = (pr.unit orelse 19.05) * pr.smallest(.row, .along);
         const ph = (pr.unit orelse 19.05) * pr.smallest(.row, .across);
         var nb: [128]u8 = undefined;
+        const made = pr.sketch == null;
         const si = if (pr.sketch) |ps| m.sketchIndex(ps.from) orelse return error.NoSuchItem else blk: {
             const b = pr.body_inset;
             const si = try m.addSketchSpace(std.fmt.bufPrint(&nb, "{s} face", .{pr.name}) catch "Face");
@@ -12340,33 +12562,36 @@ pub const Model = struct {
         const it = &m.sketches.items[si];
         if (it.accepted != null) return error.NoRoom; // a draft pending: finish it first
         const sk = &it.sketch;
-        // Its outline: the sketch's first rectangle.
         const outline = for (sk.groups.list.items, 0..) |g, gi| {
             if (!g.removed and g.kind == .library and std.mem.eql(u8, g.type_name, lib.rect_type)) break @as(sketch_.GroupId, @intCast(gi));
         } else return error.NoSuchItem;
         _ = try sk.solve(gpa);
         const o0 = (sk.groups.get(outline) catch return error.NoSuchItem).geometry.items[0];
+        return .{ .si = si, .outline = o0, .size = .{ .x = pw, .y = ph }, .made = made };
+    }
+
+    /// A rectangle's (sides from `r0`, as `library.Rect`) corners held to
+    /// the outline's (sides from `o0`) where `box` puts them now.
+    fn holdToOutline(m: *Model, sk: *sketch_.Sketch, o0: sketch_.GeomId, r0: sketch_.GeomId, box: geom.Box) Error!void {
+        const al = m.a();
         const obl = try sk.point(.{ .geom = o0, .role = .start });
         const otr = try sk.point(.{ .geom = o0 + 2, .role = .start });
-        const ii = m.imageFileIndex(image);
-        const aspect: f64 = if (ii) |k| @as(f64, @floatFromInt(@max(m.image_files.items[k].px_w, 1))) / @as(f64, @floatFromInt(@max(m.image_files.items[k].px_h, 1))) else 1;
-        // The window as the piece less `inset`, held to the outline's corners.
-        const win: geom.Box = .{ .x0 = inset.left, .y0 = inset.bottom, .x1 = pw - inset.right, .y1 = ph - inset.top };
-        const obj = lib.addPicture(sk, al, win, aspect, fit) catch |err| return libraryError(err);
-        try sk.picture_links.append(al, .{ .group = obj, .name = try al.dupe(u8, name), .image = @intFromEnum(image) });
-        const p0 = lib.pictureFirst(sk, obj).?;
-        const wb = p0 + lib.Picture.window_bottom;
-        const wt = p0 + lib.Picture.window_top;
-        _ = try sk.addConstraint(al, .{ .kind = .{ .parallel = .{ .a = wb, .b = o0 } } });
-        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_x = .{ .a = .{ .geom = o0, .role = .start }, .b = .{ .geom = wb, .role = .start }, .value = win.x0 - obl.x } } });
-        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_y = .{ .a = .{ .geom = o0, .role = .start }, .b = .{ .geom = wb, .role = .start }, .value = win.y0 - obl.y } } });
-        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_x = .{ .a = .{ .geom = wt, .role = .start }, .b = .{ .geom = o0 + 2, .role = .start }, .value = otr.x - win.x1 } } });
-        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_y = .{ .a = .{ .geom = wt, .role = .start }, .b = .{ .geom = o0 + 2, .role = .start }, .value = otr.y - win.y1 } } });
-        _ = try sk.solve(gpa);
+        const rt = r0 + 2;
+        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_x = .{ .a = .{ .geom = o0, .role = .start }, .b = .{ .geom = r0, .role = .start }, .value = box.x0 - obl.x } } });
+        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_y = .{ .a = .{ .geom = o0, .role = .start }, .b = .{ .geom = r0, .role = .start }, .value = box.y0 - obl.y } } });
+        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_x = .{ .a = .{ .geom = rt, .role = .start }, .b = .{ .geom = o0 + 2, .role = .start }, .value = otr.x - box.x1 } } });
+        _ = try sk.addConstraint(al, .{ .kind = .{ .distance_y = .{ .a = .{ .geom = rt, .role = .start }, .b = .{ .geom = o0 + 2, .role = .start }, .value = otr.y - box.y1 } } });
+    }
+
+    /// A face sketch edited: solved, and its prototype's copy taken again.
+    fn prototypeFaceDone(m: *Model, id: PrototypeId, face: Face) Error!void {
+        const it = &m.sketches.items[face.si];
+        _ = try it.sketch.solve(m.arena.child_allocator);
         it.version += 1;
-        if (pr.sketch == null) {
-            try m.applySketch(id, si, "w", "h", .{ .x = 0, .y = 0 });
+        if (face.made) {
+            try m.applySketch(id, face.si, "w", "h", .{ .x = 0, .y = 0 });
         } else try m.syncPrototypeSketches();
+        try m.syncSketchFigures(it.id);
         m.revision += 1;
     }
 
@@ -14587,4 +14812,41 @@ test "a reference column: cells name objects of its kind, held by ID, following 
     m.proto(rocket).name = "Comet";
     try m.syncSheets();
     try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
+}
+
+test "a build sheet's prototype column: a row makes its piece of the prototype it names, remade in place" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Sheet", 210, 297);
+    const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
+    const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 3, .length = 3, .pitch = 88 });
+    const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
+    const deed = try m.addPrototype(.{ .name = "Deed", .unit = 88, .tracks = &.{.{ .name = "title" }} });
+    const station = try m.addPrototype(.{ .name = "Station", .unit = 88, .tracks = &.{.{ .name = "title" }} });
+    const id = try m.addBuildSheet("Deeds", deed, deck);
+    try m.addSheetRow(id, null, "Two");
+    try m.addSheetColumn(id, null, "design");
+    const si = m.sheetIndex(id).?;
+    const col = m.sheets.items[si].columns.items.len - 1;
+    try m.setSheetColumnMeasure(id, col, .{ .kind = .reference, .of = .prototype });
+    try m.setSheetCell(id, 1, col + 1, "Station");
+    try m.syncSheets();
+    const f = m.flows.items[m.flowIndex(deck).?].items.items;
+    const first = f[0].tileOf().?;
+    const second = f[1].tileOf().?;
+    try std.testing.expectEqual(deed, m.tileConst(first).prototype);
+    try std.testing.expectEqual(station, m.tileConst(second).prototype);
+    // Its column is the sheet's own, not unused.
+    var bad_rows: std.ArrayList(usize) = .empty;
+    defer bad_rows.deinit(std.testing.allocator);
+    var bad_cols: std.ArrayList(usize) = .empty;
+    defer bad_cols.deinit(std.testing.allocator);
+    try m.sheetProblems(std.testing.allocator, id, &bad_rows, &bad_cols);
+    try std.testing.expectEqual(0, bad_cols.items.len);
+    // Named back: the same tile, its prototype changed.
+    try m.setSheetCell(id, 1, col + 1, "Deed");
+    try m.syncSheets();
+    try std.testing.expectEqual(second, m.flows.items[m.flowIndex(deck).?].items.items[1].tileOf().?);
+    try std.testing.expectEqual(deed, m.tileConst(second).prototype);
 }

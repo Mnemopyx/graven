@@ -87,6 +87,9 @@ pub const PlacedLabel = struct {
     member: ?usize = null,
     /// Its origin as placed before its track was mapped (null: `origin`):
     /// where carets along its track are measured.
+    /// Its text's colour, where its track gives one (a tile's: plan 3);
+    /// null: the ink.
+    color: ?art.Color = null,
     unmapped: ?Point = null,
 
     /// Its origin in its track's own frame (before the track's transform).
@@ -143,6 +146,8 @@ pub const SketchSolved = struct {
     /// Its pictures, solved: each image through its frame's map, clipped
     /// to its window and frame (sketch coordinates).
     pictures: []const SolvedPicture = &.{},
+    /// The sketch as solved for the piece (its drawing is made over it).
+    sketch: ?model.sketch_.Sketch = null,
 };
 
 pub const SolvedPicture = struct {
@@ -486,6 +491,18 @@ pub const Labels = struct {
 
     /// Why prototype sketch `ps` gave no shapes for `box` and `params`
     /// (null: it did, or it was never asked for there).
+    /// The cached solve `sketchShapes` made for these arguments.
+    pub fn sketchSolved(l: *const Labels, ps: model.PrototypeSketch, params: []const model.TileParam, box: Box, images: []const PictureImage) ?*const SketchSolved {
+        return l.sketches.getPtr(sketchKey(ps, params, box, images));
+    }
+
+    /// Where a tile's sketch is placed: at its pitch box's corner (or
+    /// centre), plus its offset.
+    pub fn sketchMove(ps: model.PrototypeSketch, box: Box) geom.Affine {
+        const at: geom.Point = if (ps.centred) .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 } else .{ .x = box.x0, .y = box.y0 };
+        return geom.Affine.translate(at.x + ps.offset.x, at.y + ps.offset.y);
+    }
+
     pub fn sketchFault(l: *const Labels, ps: model.PrototypeSketch, params: []const model.TileParam, box: Box, images: []const PictureImage) ?SketchFault {
         const got = l.sketches.get(sketchKey(ps, params, box, images)) orelse return null;
         return got.fault;
@@ -623,7 +640,7 @@ pub const Labels = struct {
             if (clipped.len == 0) continue;
             try solved.append(keep, .{ .image = im.image, .uv = uv, .outline = clipped[0], .tint = im.tint });
         }
-        return .{ .contours = out, .pictures = solved.items };
+        return .{ .contours = out, .pictures = solved.items, .sketch = try sk.clone(keep) };
     }
 
     pub fn deinit(l: *Labels) void {
@@ -2239,6 +2256,22 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             const images = try m.pictureImages(a, ps.sketch, pid);
                             const got = try labels.sketchShapes(a, ps, m.tileConst(pid).params.items, pitch_box, images);
                             if (got == null) try out_issues.append(a, .{ .kind = .tile_sketch, .tile = pid, .region = ri, .row = sg, .sketch_fault = labels.sketchFault(ps, m.tileConst(pid).params.items, pitch_box, images) });
+                            // Its drawing (fills and ink) under its pictures
+                            // and outlines, fills in its colour slots'
+                            // colours for this piece.
+                            if (got) |shapes| if (labels.sketchSolved(ps, m.tileConst(pid).params.items, pitch_box, images)) |sv| if (sv.sketch) |*solved_sk| {
+                                const drawn = m.tileFigureShapes(a, solved_sk, ps.from, try m.tileColours(a, pid)) catch |err| switch (err) {
+                                    error.OutOfMemory => return error.OutOfMemory,
+                                    else => null,
+                                };
+                                if (drawn) |fs| {
+                                    const moved = try art.transformShapes(a, fs, Labels.sketchMove(ps, pitch_box));
+                                    const both = try a.alloc(art.Shape, moved.len + shapes.len);
+                                    @memcpy(both[0..moved.len], moved);
+                                    @memcpy(both[moved.len..], shapes);
+                                    break :blk both;
+                                }
+                            };
                             break :blk got;
                         } else null;
                         const shapes = if (from_sketch) |fs| fs else if (proto.art) |pa| art.stretch(a, pa, unit, pitch_box) catch |err| switch (err) {
@@ -2444,6 +2477,11 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             }
         }
     }
+
+    // A tile's text in its track's colour (its colour slot's, per piece).
+    for (placed_labels.items) |*l| if (l.tile) |tid| {
+        l.color = try m.tileTextColour(a, tid, l.slot);
+    };
 
     // Runs of text in tracks reach past the tiles' boxes: the bounds hold
     // their ink too, so a canvas with only text still has extents.
@@ -3466,10 +3504,12 @@ test "a picture slot: each piece shows its row's image, covering its window, hel
     try testing.expect(m.proto(card).sketch != null);
     const id = try m.addBuildSheet("Deck", card, deck);
     try m.addSheetRow(id, null, "Two");
-    try m.addSheetColumn(id, null, "art");
+    // The sheet has a column of images for the picture, by its name.
     const si = m.sheetIndex(id).?;
-    const col = m.sheets.items[si].columns.items.len - 1;
-    try m.setSheetColumnMeasure(id, col, .{ .kind = .reference, .of = .image });
+    const col = for (m.sheets.items[si].columns.items, 0..) |c, k| {
+        if (std.mem.eql(u8, c, "art")) break k;
+    } else return error.TestUnexpectedResult;
+    try testing.expectEqual(model.ColumnKind.reference, m.sheets.items[si].measure(col).kind);
     try m.setSheetCell(id, 0, col + 1, "Wide");
     try m.setSheetCell(id, 1, col + 1, "Tall");
     try m.syncSheets();
@@ -3488,5 +3528,62 @@ test "a picture slot: each piece shows its row's image, covering its window, hel
         try testing.expectApproxEqAbs(53, b.width(), 1e-6);
         try testing.expectApproxEqAbs(44, b.height(), 1e-6);
         try testing.expectApproxEqAbs(t.pitch_box.x0 + 5, b.x0, 1e-6);
+    }
+}
+
+test "colour slots: each piece's text in its row's colour, by name, else the slot's default" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Sheet", 210, 297);
+    const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
+    const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 280 }, .style = body, .count = 1, .length = 3, .pitch = 88 });
+    const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
+    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body, .colour_slot = "band" }} });
+    try m.setPrototypeColours(card, &.{.{ .name = "band", .color = .{ .r = 1, .g = 2, .b = 3 } }});
+    // A band across its top in the slot's colour.
+    try m.addColourArea(card, "band", .{ .left = 3, .right = 3, .top = 3, .bottom = 70 });
+    try testing.expectEqual(1, m.proto(card).colours.len);
+    const id = try m.addBuildSheet("Deeds", card, deck);
+    try m.addSheetRow(id, null, "Two");
+    try m.addSheetRow(id, null, "Three");
+    const si = m.sheetIndex(id).?;
+    const col = for (m.sheets.items[si].columns.items, 0..) |c, k| {
+        if (std.mem.eql(u8, c, "band")) break k;
+    } else return error.TestUnexpectedResult;
+    try testing.expectEqual(model.ColumnKind.colour, m.sheets.items[si].measure(col).kind);
+    for (0..3) |r| try m.setSheetCell(id, r, 1, "Lot");
+    try m.setSheetCell(id, 0, col + 1, "red");
+    try m.setSheetCell(id, 1, col + 1, "#00ff00");
+    // The third: no colour, the slot's default.
+    try m.syncSheets();
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    var s = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s.deinit();
+    const want = [_]art.Color{ .{ .r = 255, .g = 0, .b = 0 }, .{ .r = 0, .g = 255, .b = 0 }, .{ .r = 1, .g = 2, .b = 3 } };
+    var seen: usize = 0;
+    for (s.labels) |l| {
+        const tid = l.tile orelse continue;
+        const k = for (s.tiles, 0..) |t, i| {
+            if (t.id == tid) break i;
+        } else continue;
+        try testing.expectEqual(want[k].r, l.color.?.r);
+        try testing.expectEqual(want[k].g, l.color.?.g);
+        seen += 1;
+    }
+    try testing.expectEqual(3, seen);
+    // Each band filled in its row's colour.
+    for (s.tiles, want) |t, w| {
+        const band = for (t.shapes) |sh| {
+            if (sh.paint.fill == .solid) break sh;
+        } else return error.TestUnexpectedResult;
+        try testing.expectEqual(w.r, band.paint.fill.solid.r);
+        try testing.expectEqual(w.g, band.paint.fill.solid.g);
+        try testing.expectApproxEqAbs(57, band.outline.bounds().width(), 1e-6);
     }
 }

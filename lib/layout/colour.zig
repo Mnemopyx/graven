@@ -49,6 +49,20 @@ fn round2(x: f64) f64 {
     return if (r == 0) 0 else r; // no "-0"
 }
 
+/// The colour `text` writes (`parse`), or a CSS colour name's (from the
+/// built-in catalogue's list), or null.
+pub fn parseNamed(text: []const u8) ?Value {
+    if (parse(text)) |v| return v;
+    const t = std.mem.trim(u8, text, " \t");
+    if (t.len == 0) return null;
+    var lines = std.mem.tokenizeAny(u8, @embedFile("sheets/css-named-colours.csv"), "\r\n");
+    while (lines.next()) |line| {
+        const comma = std.mem.indexOfScalar(u8, line, ',') orelse continue;
+        if (sameName(line[0..comma], t)) return parse(line[comma + 1 ..]);
+    }
+    return null;
+}
+
 /// The colour `text` writes, or null when it is not one.
 pub fn parse(text: []const u8) ?Value {
     const t = std.mem.trim(u8, text, " \t");

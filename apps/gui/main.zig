@@ -4586,6 +4586,8 @@ fn frame() !dvui.App.Result {
                 loadHexTilesSample();
             } else if (std.mem.eql(u8, which, "deck")) {
                 loadDeckSample();
+            } else if (std.mem.eql(u8, which, "deeds")) {
+                loadDeedsSample();
             } else if (std.mem.eql(u8, which, "dial")) {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
@@ -11870,7 +11872,7 @@ fn sheetView(v: u8) void {
                     var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
                     defer hb.deinit();
                     const sw = cell_font.lineHeight();
-                    if (layout.colour.parse(text)) |cv| {
+                    if (layout.colour.parseNamed(text)) |cv| {
                         _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = screenColour(cv) }, .border = .all(1), .color_border = .{ .color = colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
                     }
                     dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else colors.overflow } });
@@ -13887,7 +13889,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
     const lifo = dvui.currentWindow().lifo();
     for (placed.labels) |l| {
         // Ink in the sheet's margins is drawn in the warning colour.
-        const ink = if (inMargin(pi, l.tile, l.slot, if (l.run) |r| r.region else null)) colors.overflow else colors.ink;
+        const ink = if (inMargin(pi, l.tile, l.slot, if (l.run) |r| r.region else null)) colors.overflow else if (l.color) |c| docColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else colors.ink;
         const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
         // Glyphs from the atlas, rules and marks from their outlines;
         // exact outlines throughout when construction is shown or a glyph
@@ -24731,6 +24733,69 @@ const button_handlers = [_]ButtonHandler{
             act(.removePrototypeTrack, .{ id, tracks[k].id }) catch {};
         }
     }.f),
+    handler("prototype.add-colour-slot", struct {
+        fn f(_: i32) void {
+            const id = switch (state.context) {
+                .prototype => |id| id,
+                else => return,
+            };
+            const p = state.model.proto(id).*;
+            const ar = dvui.currentWindow().arena();
+            var nb: [32]u8 = undefined;
+            var name: []const u8 = "band";
+            var k: usize = 2;
+            while (for (p.colours) |sl| {
+                if (std.mem.eql(u8, sl.name, name)) break true;
+            } else false) : (k += 1) name = std.fmt.bufPrint(&nb, "colour {d}", .{k}) catch return;
+            const list = ar.alloc(layout.model.ColourSlot, p.colours.len + 1) catch return;
+            @memcpy(list[0..p.colours.len], p.colours);
+            list[p.colours.len] = .{ .name = ar.dupe(u8, name) catch return, .color = .{ .r = 0x2a, .g = 0x6f, .b = 0xb5 } };
+            act(.setPrototypeColours, .{ id, list }) catch return;
+            tell("A colour slot: fills and tracks can take its colour; a build sheet's colour column of its name sets each piece's. ");
+        }
+    }.f),
+    handler("prototype.colour.*.remove-colour-slot", struct {
+        fn f(arg: i32) void {
+            const id = switch (state.context) {
+                .prototype => |id| id,
+                else => return,
+            };
+            const p = state.model.proto(id).*;
+            const k: usize = @intCast(arg);
+            if (k >= p.colours.len) return;
+            const ar = dvui.currentWindow().arena();
+            var list: std.ArrayList(layout.model.ColourSlot) = .empty;
+            for (p.colours, 0..) |sl, i| if (i != k) list.append(ar, sl) catch return;
+            act(.setPrototypeColours, .{ id, list.items }) catch {};
+        }
+    }.f),
+    handler("prototype.add-colour-area", struct {
+        fn f(_: i32) void {
+            const id = switch (state.context) {
+                .prototype => |id| id,
+                else => return,
+            };
+            const p = state.model.proto(id).*;
+            // A band across the top of its face, a fifth of its height, in
+            // its first colour slot (or a new one, "band").
+            const b = p.body_inset;
+            const fi = p.face_inset;
+            const ph = (p.unit orelse 19.05) * p.smallest(.row, .across);
+            const slot = if (p.colours.len > 0) p.colours[0].name else "band";
+            const top = b.top + fi.top;
+            const inset: layout.model.Sides = .{ .left = b.left + fi.left, .right = b.right + fi.right, .top = top, .bottom = ph - top - ph / 5 };
+            act(.addColourArea, .{ id, slot, inset }) catch |err| {
+                tell(switch (err) {
+                    error.NoSuchItem => "Its sketch has no rectangle to hold the area to: draw its outline as a rectangle first. ",
+                    error.NoRoom => "Its sketch is being edited: finish it first. ",
+                    else => "A colour area cannot be added here. ",
+                });
+                return;
+            };
+            state.context = .{ .prototype = id };
+            tell("A colour area across its face, filled in a colour slot's colour: move or resize it in its face sketch. ");
+        }
+    }.f),
     handler("prototype.add-picture-slot", struct {
         fn f(_: i32) void {
             const id = switch (state.context) {
@@ -27344,6 +27409,40 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
             next.style = c.?;
             changed = true;
         }
+        // Its text's colour: the ink, a colour slot's (each piece's), or its own.
+        {
+            const ar = dvui.currentWindow().arena();
+            var names: std.ArrayList([]const u8) = .empty;
+            names.append(ar, "the ink") catch return;
+            names.append(ar, "its own") catch return;
+            for (p.colours) |sl| names.append(ar, std.fmt.allocPrint(ar, "slot: {s}", .{sl.name}) catch sl.name) catch return;
+            var choice: usize = if (tt.colour != null) 1 else 0;
+            for (p.colours, 0..) |sl, i| if (std.mem.eql(u8, sl.name, tt.colour_slot)) {
+                choice = i + 2;
+            };
+            const was = choice;
+            {
+                var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 10 });
+                defer row.deinit();
+                propName(asElement("prototype.slot.*.text-colour"));
+                if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n + 10 })) if (choice != was) {
+                    next.colour_slot = if (choice >= 2) p.colours[choice - 2].name else "";
+                    next.colour = if (choice == 1) tt.colour orelse .{ .r = 0, .g = 0, .b = 0 } else null;
+                    changed = true;
+                };
+            }
+            if (choice == 1) {
+                var hb: [16]u8 = undefined;
+                const c = tt.colour orelse layout.art.Color{ .r = 0, .g = 0, .b = 0 };
+                const shown = std.fmt.bufPrint(&hb, "#{x:0>2}{x:0>2}{x:0>2}", .{ c.r, c.g, c.b }) catch "";
+                if (textProp("Colour", shown, n * 8 + 6)) |typed| {
+                    if (state.model.colourOf(typed)) |col| {
+                        next.colour = col;
+                        changed = true;
+                    } else tell("Not a colour: a CSS name (crimson), #rrggbb, or a document colour's name. ");
+                }
+            }
+        }
         inline for (.{ .{ "Margin left, mm", "left" }, .{ "Margin right, mm", "right" }, .{ "Margin top, mm", "top" }, .{ "Margin bottom, mm", "bottom" } }, 0..) |side, i| {
             if (numberProp(side[0], @field(tt.place.inset, side[1]), 0, 1000, n + 4 + i)) |v| {
                 @field(next.place.inset, side[1]) = v;
@@ -27357,6 +27456,31 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     }
     endSection();
     keyButton(@src(), "add-track", 0, .{ .id_extra = 799, .gravity_x = 1, .margin = .{ .y = 8 } });
+    // Its colour slots (plan 3): a build sheet's colour column of each
+    // name sets each piece's.
+    for (p.colours, 0..) |sl, k| {
+        const n = 1700 + k * 4;
+        headingAs(scopeId("prototype.colour", sl.name), "Colour slot {s}", .{sl.name}, n);
+        const ar = dvui.currentWindow().arena();
+        if (textProp("Name", sl.name, n)) |name| {
+            const list = ar.dupe(layout.model.ColourSlot, p.colours) catch return;
+            list[k].name = name;
+            act(.setPrototypeColours, .{ id, list }) catch tell("Colour slots need names of their own. ");
+        }
+        var hb: [16]u8 = undefined;
+        const shown = std.fmt.bufPrint(&hb, "#{x:0>2}{x:0>2}{x:0>2}", .{ sl.color.r, sl.color.g, sl.color.b }) catch "";
+        if (textProp("Default colour", shown, n + 1)) |typed| {
+            if (state.model.colourOf(typed)) |col| {
+                const list = ar.dupe(layout.model.ColourSlot, p.colours) catch return;
+                list[k].color = col;
+                act(.setPrototypeColours, .{ id, list }) catch {};
+            } else tell("Not a colour: a CSS name (crimson), #rrggbb, or a document colour's name. ");
+        }
+        keyButton(@src(), "remove-colour-slot", @intCast(k), .{ .id_extra = n + 2, .gravity_x = 1 });
+    }
+    if (p.colours.len > 0) endSection();
+    keyButton(@src(), "add-colour-slot", 0, .{ .id_extra = 796, .gravity_x = 1, .margin = .{ .y = 8 } });
+    keyButton(@src(), "add-colour-area", 0, .{ .id_extra = 795, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "add-picture-slot", 0, .{ .id_extra = 797, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "make-pieces-from-a-sheet", 0, .{ .id_extra = 798, .expand = .horizontal, .margin = .{ .y = 8 } });
 
@@ -27918,6 +28042,81 @@ fn loadDeckSample() void {
         sample_edit_home = state.model.homeOf(ps.from);
         sample_pick_picture = true;
     };
+}
+
+/// GRAVEN_SAMPLE=deeds: a deck of title deeds (plan 3, original names):
+/// a band across each deed's top in its colour group's colour (a colour
+/// slot, "band", set by the build sheet's band column), its title white
+/// on it, its rent in the group's colour; the station row a prototype
+/// of its own (its band at the foot), named by the sheet's design column.
+fn loadDeedsSample() void {
+    const style = labelStyle() catch return;
+    const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
+    const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } }};
+    const deed = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Deed",
+        .unit = 63,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{1},
+        .heights = &.{88.0 / 63.0},
+        .body_inset = .all(1.5),
+        .face_inset = .all(4),
+        .colours = band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } }, .colour = white },
+            .{ .name = "rent", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 18 } }, .colour_slot = "band" },
+        },
+    }}) catch return;
+    const station = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Station",
+        .unit = 63,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{1},
+        .heights = &.{88.0 / 63.0},
+        .body_inset = .all(1.5),
+        .face_inset = .all(4),
+        .colours = band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } }, .colour = white },
+            .{ .name = "rent", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 18 } }, .colour_slot = "band" },
+        },
+    }}) catch return;
+    const spaces = state.model.spaces.items.len;
+    _ = act(.addColourArea, .{ deed, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 68.5 } }) catch {};
+    _ = act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 68.5, .bottom = 5.5 } }) catch {};
+    // The faces' sketches have spaces of their own: the canvas stays shown.
+    if (state.model.spaces.items.len > spaces) state.context = .{ .space = 0 };
+    const id = startBuildSheet(deed, 3) orelse return;
+    _ = act(.addSheetColumn, .{ id, null, "design" }) catch {};
+    const si = state.model.sheetIndex(id) orelse return;
+    const design = state.model.sheets.items[si].columns.items.len - 1;
+    _ = act(.setSheetColumnMeasure, .{ id, design, layout.model.ColumnMeasure{ .kind = .reference, .of = .prototype } }) catch {};
+    const Col = struct {
+        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
+            const k = state.model.sheetIndex(sid) orelse return null;
+            for (state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1; // cell 0 is the row's name
+            return null;
+        }
+    };
+    const deeds = [_][4][]const u8{
+        .{ "Crater Row", "Rent 4", "sienna", "" },
+        .{ "Dust Basin", "Rent 6", "sienna", "" },
+        .{ "Orbit Avenue", "Rent 10", "deepskyblue", "" },
+        .{ "Comet Court", "Rent 12", "deepskyblue", "" },
+        .{ "Nebula Drive", "Rent 16", "mediumorchid", "" },
+        .{ "Starlight Strip", "Rent 20", "darkorange", "" },
+        .{ "Launch Station", "Rent 25", "#1d1d1b", "Station" },
+    };
+    for (deeds, 0..) |row, k| {
+        if (k > 0) _ = act(.addSheetRow, .{ id, null, row[0] }) catch return;
+        _ = act(.setSheetCell, .{ id, k, 0, row[0] }) catch {};
+        if (Col.of(id, "title")) |c| _ = act(.setSheetCell, .{ id, k, c, row[0] }) catch {};
+        if (Col.of(id, "rent")) |c| _ = act(.setSheetCell, .{ id, k, c, row[1] }) catch {};
+        if (Col.of(id, "band")) |c| _ = act(.setSheetCell, .{ id, k, c, row[2] }) catch {};
+        if (row[3].len > 0) _ = act(.setSheetCell, .{ id, k, design + 1, row[3] }) catch {};
+    }
+    state.context = .{ .sheet = id };
+    state.view.fit = .{ .x0 = -10, .y0 = -3 * 88 - 10, .x1 = 3 * 63 + 10, .y1 = 10 };
 }
 
 fn loadDialSample() void {
@@ -40457,6 +40656,37 @@ fn sketchFillProperties() void {
                 if (changed and std.meta.activeTag(next.pattern) == .image) next.pattern = .{ .image = ni };
                 keyButton(@src(), "import-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
             },
+        }
+        // On a piece, its colour from a prototype's colour slot.
+        {
+            var slots: std.ArrayList([]const u8) = .empty;
+            slots.append(ar, "its own") catch return;
+            for (m.prototypes.items) |pr| for (pr.colours) |sl| {
+                const dup = for (slots.items) |x| {
+                    if (std.mem.eql(u8, x, sl.name)) break true;
+                } else false;
+                if (!dup) slots.append(ar, sl.name) catch return;
+            };
+            if (st.slot.len > 0) {
+                const there = for (slots.items) |x| {
+                    if (std.mem.eql(u8, x, st.slot)) break true;
+                } else false;
+                if (!there) slots.append(ar, st.slot) catch return;
+            }
+            var from_slot: usize = 0;
+            for (slots.items, 0..) |x, i| if (i > 0 and std.mem.eql(u8, x, st.slot)) {
+                from_slot = i;
+            };
+            if (slots.items.len > 1) {
+                const was = from_slot;
+                var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8194 });
+                defer row.deinit();
+                propName(asElement("fill.colour-from"));
+                if (tdropdown(@src(), slots.items, .{ .choice = &from_slot }, .{}, .{ .expand = .horizontal, .id_extra = 8194 })) if (from_slot != was) {
+                    next.slot = if (from_slot == 0) "" else slots.items[from_slot];
+                    changed = true;
+                };
+            }
         }
         var cut = st.cutout;
         if (tcheckbox(@src(), &cut, "Means a cutout", .{ .id_extra = 8187 })) {

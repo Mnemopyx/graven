@@ -184,12 +184,15 @@ pub fn panelSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
     for (opts.extra) |o| try path(w, o);
     if (opts.labels) for (placed.labels) |l| {
         const outlines = try l.render.outlines(a, faces);
+        // Text in a colour of its own (a tile track's): a group of that fill.
+        if (l.color) |c| try w.print("<g fill=\"#{x:0>2}{x:0>2}{x:0>2}\">\n", .{ c.r, c.g, c.b });
         for (outlines) |o| {
             const moved = try o.transformed(a, l.frame());
             if (placed.edge) |e| {
                 for (try geom.boolean.clip(a, &.{moved}, e)) |k| try path(w, k);
             } else try path(w, moved);
         }
+        if (l.color != null) try w.writeAll("</g>\n");
     };
     try w.writeAll("</g>\n</g>\n</svg>\n");
     return out.toOwnedSlice();
@@ -412,7 +415,9 @@ pub fn printSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
     try w.print("<g fill=\"{s}\" fill-rule=\"nonzero\">\n", .{ink});
     for (placed.labels) |l| {
         const outlines = try l.render.outlines(a, faces);
+        if (l.color) |c| try w.print("<g fill=\"#{x:0>2}{x:0>2}{x:0>2}\">\n", .{ c.r, c.g, c.b });
         for (outlines) |o| try path(w, try o.transformed(a, l.frame()));
+        if (l.color != null) try w.writeAll("</g>\n");
     }
     try w.writeAll("</g>\n");
     try writeMarks(w, marks, true, "", 0);
