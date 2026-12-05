@@ -9377,6 +9377,9 @@ fn contextExtents() geom.Box {
             if (!b.isEmpty()) return withNameRoom(b);
         },
         .image => |im| if (imageAt(im.space, im.index)) |image| return image.box(),
+        // A sketch placed in a space, a figure placed, a group, a track,
+        // a definition (its uses in the shown space): what Reveal shows.
+        .sketch, .figure_place, .group, .region, .sketch_def, .figure_def => if (revealBox()) |b| return b,
         // A flow: its tracks in the shown space.
         .flow => |id| if (state.model.flowIndex(id)) |fi| {
             var fb: geom.Box = .empty;
@@ -18568,6 +18571,12 @@ fn extentsOf(space: usize, depth: usize) geom.Box {
     };
     if (space < state.model.spaces.items.len) for (state.model.spaces.items[space].figure_places.items) |fp| {
         b = b.join(fp.box());
+    };
+    // Sketches drawn in the space (a sketch's own space holds its sketch
+    // this way): what they draw.
+    if (space < state.model.spaces.items.len) for (state.model.spaces.items[space].sketch_views.items) |v| {
+        const si = state.model.sketchIndex(v.sketch) orelse continue;
+        b = b.join(sketchUseBox(si, v.at));
     };
     if (depth < view_depth and space < state.model.spaces.items.len) for (state.model.spaces.items[space].views.items) |sv| {
         const src = state.model.spaceIndex(sv.source) orelse continue;
