@@ -30,6 +30,14 @@
             .hash = "N-V-__8AAAjKfQ1PBQ2WHJeU9I6SfWAOB7AFi3hkL3UWNbsE",
             .lazy = true,
         },
+        // Source Serif 4 4.005 (Adobe, SIL OFL), the flow editor's default
+        // face, built into the GUI (the owner, 2026-12-05): fetched by the
+        // GUI's build, never needed in a fonts folder.
+        .source_serif_4 = .{
+            .url = "https://github.com/adobe-fonts/source-serif/releases/download/4.005R/source-serif-4.005_Desktop.zip",
+            .hash = "N-V-__8AADe5CwIT_ck3T5y8ykD9TOKn0lTZtswCSC89LBqB",
+            .lazy = true,
+        },
         // DVUI (pre-1.0, pinned to a commit) for the GUI; fetched only by `zig build gui`.
         .dvui = .{
             .url = "git+https://github.com/david-vanderson/dvui#76b90d415f2da915b1593feab601417e5519e687",

@@ -24,6 +24,7 @@ const history = layout.history;
 const locale = @import("locale.zig");
 const fontwin = @import("fontwin.zig");
 const folders = @import("graven_fonts_folders");
+const editor_fonts = @import("graven_editor_fonts");
 const richtext = @import("graven_richtext");
 const icons = @import("icons.zig");
 const menus = @import("menus.zig");
@@ -3664,6 +3665,9 @@ fn syncDocFonts() bool {
     defer arena.deinit();
     const dirs = folders.dirsFor(arena.allocator(), dvui.io, want) catch return true;
     for (dirs) |d| doc_fonts.addDir(state.gpa, dvui.io, d) catch {};
+    // The faces built into Graven (Source Serif 4, the flow editor's), when
+    // no folder has them.
+    for (editor_fonts.files) |f| doc_fonts.addBytes(state.gpa, f.bytes, f.name) catch {};
     return true;
 }
 
@@ -12651,7 +12655,8 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
             guideBox(area, onSheet(pi, t.pitch_box), if (sel) colors.select else colors.construction.opacity(0.4), (if (sel) @as(f32, 2) else 1) * px);
             continue;
         }
-        const flagged = tileFlag(placed, t.id);
+        // The galley shows content, not problems (they show where the flow is placed).
+        const flagged: Flags = if (galley) .{} else tileFlag(placed, t.id);
         const body = state.view.rect(area, onSheet(pi, t.body));
         const face = state.view.rect(area, onSheet(pi, t.face));
         // The tile's art, as placement stretched it: fills, then edges.

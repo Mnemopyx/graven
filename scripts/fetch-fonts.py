@@ -19,10 +19,6 @@ contents are left alone.
     Libertinus Math 7.051             CTAN (.otf; SIL OFL): operators, arrows,
                                       bold Greek, italic variables, the
                                       math constants
-  Editor faces (not a math package):
-    Source Serif 4 4.005              Adobe's release on GitHub (.ttf, the
-                                      text optical size; SIL OFL): the flow
-                                      editor's default face
   with each family's licence.
 
 The STIX Two sources, versions and hashes are those pinned by EverCalc's
@@ -38,7 +34,6 @@ import io
 import os
 import sys
 import tarfile
-import zipfile
 import urllib.request
 from pathlib import Path
 
@@ -104,14 +99,6 @@ PINNED = [
         "sha256": "9aeecc8107c489ec1ec0068b0313e531a760edf3493705b32ab8ab8215a8794e",
         "file": "Libertinus-OFL.txt",
     },
-    {
-        "name": "Source Serif 4 4.005 (Adobe, GitHub release 4.005R)",
-        "url": "https://github.com/adobe-fonts/source-serif/releases/download/4.005R/source-serif-4.005_Desktop.zip",
-        "sha256": "549fdb8f9a682bd06944298621404969f6de77c2e422ff3b8244a1dcd6a0c425",
-        "folder": "source-serif-4.005_Desktop/TTF/SourceSerif4-",
-        "suffixes": (".ttf",),
-        "license": ("source-serif-4.005_Desktop/LICENSE.md", "SourceSerif4-LICENSE.md"),
-    },
 ]
 
 
@@ -143,23 +130,17 @@ def fetch(entry: dict, dest: Path) -> int:
         written = write(dest, entry["file"], data)
         print(f"  {entry['file']}, {int(written)} written")
         return int(entry["file"].endswith((".otf", ".ttf")))
-    if entry["url"].endswith(".zip"):
-        z = zipfile.ZipFile(io.BytesIO(data))
-        files = {n: n for n in z.namelist() if not n.endswith("/")}
-        read = z.read
-    else:
-        t = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
-        files = {m.name: m for m in t.getmembers() if m.isfile()}
-        read = lambda m: t.extractfile(m).read()
+    t = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+    files = {m.name: m for m in t.getmembers() if m.isfile()}
     fonts = [n for n in files
              if n.startswith(entry["folder"]) and n.endswith(entry["suffixes"])
              and not any(s in Path(n).name for s in entry.get("skip", ()))]
     if not fonts:
         raise SystemExit(f"  no fonts found under {entry['folder']}")
-    written = sum(write(dest, Path(n).name, read(files[n])) for n in fonts)
+    written = sum(write(dest, Path(n).name, t.extractfile(files[n]).read()) for n in fonts)
     if "license" in entry:
         src, name = entry["license"]
-        written += write(dest, name, read(files[src]))
+        written += write(dest, name, t.extractfile(files[src]).read())
     print(f"  {len(fonts)} fonts, {written} files written")
     return len(fonts)
 

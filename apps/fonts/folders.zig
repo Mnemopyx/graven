@@ -107,6 +107,25 @@ pub const Folders = struct {
         try d.add(gpa, bytes, std.fs.path.basename(path));
     }
 
+    /// Adds a font held in memory (a face built into the program), copied,
+    /// unless a face of its family and style is already here.
+    pub fn addBytes(d: *Folders, gpa: Allocator, bytes: []const u8, file: []const u8) !void {
+        const own = try gpa.dupe(u8, bytes);
+        const before = d.names.items.len;
+        try d.add(gpa, own, file);
+        const new = d.names.items[before];
+        for (d.names.items[0..before]) |n| if (n.eql(new)) {
+            // Already here (a fonts folder holds it): the copy dropped.
+            d.names.items.len = before;
+            d.described.items.len = before;
+            d.faces.items[before].deinit();
+            d.faces.items.len = before;
+            gpa.free(d.bytes.items[before]);
+            d.bytes.items.len = before;
+            return;
+        };
+    }
+
     fn add(d: *Folders, gpa: Allocator, bytes: []u8, file: []const u8) !void {
         const a = d.arena.allocator();
         const face = layout.Face.init(gpa, bytes, 0) catch |err| {
