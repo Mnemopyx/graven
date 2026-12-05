@@ -20332,10 +20332,14 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     e.handle(@src(), box.data());
                     // A drag from a panel moves it; from line art, an
                     // image or a group, selects and moves it; from empty
-                    // canvas, draws out an area. Space held (or the middle
-                    // button) pans.
+                    // canvas, pans the plane (the owner, 2026-12-05), and
+                    // with Ctrl draws out an area to select (or A, Select
+                    // area, then a drag). Space held (or the middle
+                    // button) pans too.
                     const from = state.press_at;
-                    if (from == null or space_pan or state.tool != .select) {
+                    const empty = from != null and !band_drag and grabbedPanel() == null and dragTakes(from.?) == null;
+                    const plane = empty and !(primaryMod(me.mod) and track_cursor == null);
+                    if (from == null or space_pan or state.tool != .select or plane) {
                         state.view.fit = null;
                         // Shift: along the axis the drag first went.
                         var dx = d.x;
@@ -38464,7 +38468,11 @@ var sk_seg_drag: ?struct { g: skl.GeomId, start: geom.Point, normal: ?geom.Point
 var sk_dim_drag: ?struct { c: skl.ConstraintId, moved: bool, start: geom.Point, seq: u64 } = null;
 var sk_drag_seq: u64 = 0;
 /// A selection box being dragged out on empty space.
-var sk_box: ?struct { start: geom.Point, at: geom.Point } = null;
+var sk_box: ?struct { start: geom.Point, at: geom.Point, pan: bool = false } = null;
+/// A plain drag on nothing in the sketch pans: the pointer where it was
+/// last, and where it was pressed (device pixels).
+var sk_pan_px: dvui.Point.Physical = .{};
+var sk_pan_from: dvui.Point.Physical = .{};
 var sk_press_ctrl = false;
 /// Shift held at the press: a piece of a curve, or the path round an
 /// area, is chosen (`skPieceSelect`).
@@ -43236,7 +43244,16 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             } else if (target != null and target.?.pick == .constraint and !sk_press_ctrl and target.?.pick.constraint < it.sketch.constraints.items.len and skDimPlaceable(it.sketch, it.sketch.constraints.items[target.?.pick.constraint])) {
                 sk_drag_seq += 1;
                 sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sk_drag_seq };
-            } else sk_box = .{ .start = q, .at = q };
+            } else if (sk_press_ctrl) {
+                // Ctrl+drag: an area to select.
+                sk_box = .{ .start = q, .at = q };
+            } else {
+                // A plain press on nothing to drag: a click picks, a drag
+                // pans the plane (the owner, 2026-12-05).
+                sk_box = .{ .start = q, .at = q, .pan = true };
+                sk_pan_px = me.p;
+                sk_pan_from = me.p;
+            }
         },
         .motion => if (dvui.captured(box.data().id)) {
             e.handle(@src(), box.data());
@@ -43264,7 +43281,15 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                     }
                 }
             } else if (sk_box) |*b| {
-                b.at = q;
+                if (b.pan) {
+                    // Panned by the pointer's travel; `at` stays in the
+                    // sketch's frame as it moves under the pointer.
+                    state.view.fit = null;
+                    state.view.cx -= (me.p.x - sk_pan_px.x) / state.view.ppm;
+                    state.view.cy += (me.p.y - sk_pan_px.y) / state.view.ppm;
+                    sk_pan_px = me.p;
+                    b.at = skLocal(it, state.view.toMm(area, me.p));
+                } else b.at = q;
             } else if (dvui.dragging(me, null)) |d| {
                 state.view.fit = null;
                 state.view.cx -= d.x / state.view.ppm;
@@ -43293,7 +43318,9 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 sk_dim_drag = null;
             } else if (sk_box) |b| {
                 sk_box = null;
-                if (skDist(b.start, b.at) * state.view.ppm < 4) {
+                if (b.pan and @abs(sk_pan_px.x - sk_pan_from.x) + @abs(sk_pan_px.y - sk_pan_from.y) > 4 * dvui.windowNaturalScale()) {
+                    // Panned: nothing picked.
+                } else if (b.pan or skDist(b.start, b.at) * state.view.ppm < 4) {
                     if (sk_ink_tool == .fill and sk_tool == .none and !sk_press_shift) {
                         skFillAt(it.sketch, b.start, sk_press_ctrl);
                     } else if (sk_ink_tool == .stroke and sk_tool == .none and !sk_press_shift) {
@@ -44405,11 +44432,11 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     };
     if (to) |p| if (sk_pointer) |raw| if (sk_lock == null and skDist(raw, p) * state.view.ppm > 0.5)
         construction_style.point(skPx(area, it, p), colors.construction, 5);
-    if (sk_box) |b| {
+    if (sk_box) |b| if (!b.pan) {
         const r = state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
         r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.1) } });
         r.stroke(.square, .{ .thickness = px, .color = .{ .color = colors.select } });
-    }
+    };
     // The readout.
     if (an) |x| {
         state.status = if (!x.solved)
