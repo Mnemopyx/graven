@@ -21,7 +21,7 @@ What the app opens on, before there is a document: none of the canvas's interfac
   - **Edit:** Undo (Ctrl+Z), Redo (Ctrl+Shift+Z).
   - **Text:** Fonts…
   - **View:** Zoom to context; Show text construction; each pane pinned or not.
-- **Theme:** follows the desktop's.
+- **Theme:** Graven's own look (since 2026-12-05, `apps/gui/chrome.zig`): light grey chrome (window #EFF1F3, bars #E3E6EA, raised surfaces #FAFBFC), 1 px hairlines (#C8CED6), ink #25303C and #616D7A, one copper accent (#B16430, tint #EAD9CB) for "this one": the active view's tab, the chosen Browser row (with a 3 px bar), a ribbon tool that is on, a pane that is in. A graphite scheme of the same follows a dark desktop. Interface text in Graven UI (Manrope 500/700 with DejaVu Sans's characters it lacks, `apps/gui/uifont`); fields stay DejaVu Sans. Workspaces keep their own colours.
 
 ## Scrolling (decided 2026-11-21)
 
@@ -36,7 +36,7 @@ What the app opens on, before there is a document: none of the canvas's interfac
 ## Tab bar (2026-11-21)
 
 - The tab bar runs the window's full width: the edges' strips (and their hot edges) and docked panes start below it. The first tab stays where it was, at the views' left edge.
-- A window's shown tab is joined to its view in three sections: the top, holding the name; a wider middle band, a longer contact with the view; then the view. Each meets the next with fillets (the top's corners, each step's inner and outer corners, into the view), all filled with the colour the view's top has (the ruler's, for a canvas) and outlined thinly; no highlight colour, the shape ties it to its view. Other tabs are plain labels.
+- Flat tabs (since 2026-12-05, replacing the folder tab): each view's strip (28 px, the bar colour) shows its shown tab as a raised surface, its name bold, ▾ and ×; the **active view's** shown tab is tinted with the accent and underlined in it (3 px), another view's shown tab has a grey 2 px underline. Its other tabs are muted labels, each with a faint ×. The × is on every tab; on the last view open it is shown faint and does nothing ("The last viewport stays open").
 
 - A legend sheet view's ribbon (2026-11-22): Add a row, Remove this row | Name keys by grid position, Name keys by their first legend | Open it beside the canvas (no single keys: letters type into the cells). A manufacturing view's: Add an operation | Check this plan, Clear results | Write files for this plan; they act on the view's plan.
 
@@ -51,7 +51,7 @@ What the app opens on, before there is a document: none of the canvas's interfac
 
 ## Panes (`ghost.zig`)
 
-Five panes on the window's edges, each with a tab. Panes lie over the canvas and never move the views (since 2026-11-21: no docking, no ghosts). Each is **auto-hide** (holding the pointer on its tab slides it in, ready to use and slightly translucent; it slides out when left) or **pinned** in (a click on its tab pins or unpins it; View lists the same). The expression bar is pinned by default. Panes are dark: grey text on deep purple, apart from the canvas, a light table whose layers are overlays. Fitting a view keeps clear of pinned panes. **Hidden** is left only for a view that has no use for a pane (a sheet's has no tools).
+Five panes on the window's edges, each with a tab. Panes lie over the canvas and never move the views (since 2026-11-21: no docking, no ghosts). Each is **auto-hide** (holding the pointer on its tab slides it in, ready to use and slightly translucent; it slides out when left) or **pinned** in (a click on its tab pins or unpins it; View lists the same). The expression bar is pinned by default. Panes are the chrome's raised surface (light grey; graphite on a dark desktop; until 2026-12-05 deep purple), each heading on the bar colour; an edge's tab is the bar colour, tinted with an accent line while its pane is in. Fitting a view keeps clear of pinned panes. **Hidden** is left only for a view that has no use for a pane (a sheet's has no tools).
 
 - **Headings** (since 2026-11-27; `ghost.zig`, drawn once for every pane in its frame): each pane opens with its icon and name, to know it at a glance wherever it is docked: across the top of a side pane, a line below; at the left of a bottom or top pane, its content beside it. The icon is `pane-<official name>` in the icon files (`pane-browser`, `pane-properties`, `pane-expression-bar`, `pane-log`), drawn on the dark pane with light ink and dark override colours (`iconfile.Scheme.dark`); it also sits at the start of the pane's tab, in the file's own colours. A pane with no icon in the files shows its name alone.
 

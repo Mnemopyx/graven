@@ -35,6 +35,7 @@ const display = @import("display.zig");
 const gpu = @import("gpu.zig");
 const screen_profile = @import("screen_profile.zig");
 const canvas_theme = @import("canvas_theme.zig");
+const chrome = @import("chrome.zig");
 const construction_style = @import("construction.zig");
 const spark = @import("cursor.zig");
 const layouts = @import("layouts.zig");
@@ -7342,7 +7343,7 @@ fn windowButton(kind: WindowButton) bool {
 /// window controls at the right. Everything that is not a control drags
 /// the window.
 fn titleBar() ?dvui.App.Result {
-    var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = colors.titlebar }, .min_size_content = .{ .h = title_height }, .border = .{ .h = 1 } });
+    var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = colors.titlebar }, .min_size_content = .{ .h = title_height }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.hairline } });
     defer bar.deinit();
     frame_bar = bar.data().borderRectScale().r;
     frame_hole_count = 0;
@@ -7354,6 +7355,15 @@ fn titleBar() ?dvui.App.Result {
     const native_frame = dvui.backend.kind != .sdl3 or platform.env("GRAVEN_NATIVE_FRAME") != null;
     // Window buttons on the left, when the desktop puts them there.
     if (!native_frame) if (windowButtons(desk.layout.leftSide())) |r| return r;
+
+    // The wordmark (the owner, 2026-12-05): a copper bar, GRAVEN spaced.
+    {
+        var wm = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_y = 0.5, .margin = .{ .x = 10, .w = 14 } });
+        defer wm.deinit();
+        var mark = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 3, .h = 15 }, .max_size_content = .size(.{ .w = 3, .h = 15 }), .gravity_y = 0.5, .background = true, .color_fill = .{ .color = colors.accent }, .corners = .all(0), .margin = .{ .w = 7 } });
+        mark.deinit();
+        dvui.labelNoFmt(@src(), "G\u{2009}R\u{2009}A\u{2009}V\u{2009}E\u{2009}N", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading), .color_text = .{ .color = colors.chrome_ink }, .padding = .{ .y = 4, .h = 4 } });
+    }
 
     if (menu()) |r| return r;
 
@@ -8251,13 +8261,22 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
         .constraint => |cid| if (constraintById(cid)) |c| constrain.abandoned(&state.model, c) or constraintIssue(cid) != null else false,
         else => false,
     };
+    var label_wd: dvui.WidgetData = undefined;
+    defer if (selected) {
+        // The chosen row: the accent's tint, a bar of it at its left.
+        const lr = label_wd.borderRectScale().r;
+        const sc = dvui.windowNaturalScale();
+        (dvui.Rect.Physical{ .x = lr.x, .y = lr.y, .w = 3 * sc, .h = lr.h }).fill(.{}, .{ .color = .{ .color = colors.accent } });
+    };
     if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{
+        .data_out = &label_wd,
         .tag = node_tag,
         // While filtering, the rows shown only for what is inside them dimmed.
         .color_text = if (flagged) .{ .color = colors.overflow } else if (filtering and !matches) .{ .color = dvui.themeGet().color(.control, .text).opacity(0.55) } else null,
         .expand = .horizontal,
         .background = selected,
-        .color_fill = if (selected) .{ .color = dvui.themeGet().focus.opacity(0.25) } else null,
+        .color_fill = if (selected) .{ .color = colors.accent_tint } else null,
+        .padding = .{ .x = 6, .w = 4, .y = 2, .h = 2 },
         .font = styled(if (depth == 0) .theme(.heading) else .theme(.body), default),
     })) {
         // Twice on a canvas or a frame: its view fills the window (or the
@@ -9278,12 +9297,25 @@ const Palette = struct {
     /// 2026-12-02: darker ground, light arrow).
     drop_tab: dvui.Color = .{ .r = 0x2a, .g = 0x25, .b = 0x30 },
     drop_mark: dvui.Color = .{ .r = 0xec, .g = 0xe6, .b = 0xf2 },
+    /// The chrome's one accent, copper (the owner, 2026-12-05): what is
+    /// "this one" in the interface (the active view's tab, a chosen row, a
+    /// tool that is on, the primary button), never used on the canvas.
+    accent: dvui.Color = .{ .r = 0xb1, .g = 0x64, .b = 0x30 },
+    /// The accent's tint, the ground under what it marks.
+    accent_tint: dvui.Color = .{ .r = 0xea, .g = 0xd9, .b = 0xcb },
+    /// Raised surfaces in the chrome: a shown tab, fields, panes.
+    surface: dvui.Color = .{ .r = 0xfa, .g = 0xfb, .b = 0xfc },
+    /// The chrome's hairlines, between bars, tabs, fields and sections.
+    hairline: dvui.Color = .{ .r = 0xc8, .g = 0xce, .b = 0xd6 },
+    /// The chrome's ink, and its quieter ink (labels, faint tabs).
+    chrome_ink: dvui.Color = .{ .r = 0x25, .g = 0x30, .b = 0x3c },
+    chrome_muted: dvui.Color = .{ .r = 0x61, .g = 0x6d, .b = 0x7a },
 };
 
 const light_palette: Palette = .{
     .desk = .{ .r = 0xd9, .g = 0xd7, .b = 0xd2 },
     .ruler = .{ .r = 0xe9, .g = 0xe7, .b = 0xe2 },
-    .titlebar = .{ .r = 0xeb, .g = 0xea, .b = 0xe7 },
+    .titlebar = .{ .r = 0xe3, .g = 0xe6, .b = 0xea },
     .ruler_ink = .{ .r = 0x4a, .g = 0x48, .b = 0x44 },
 };
 
@@ -9297,6 +9329,12 @@ const dark_palette: Palette = .{
     .grid_major = 0.16,
     // Darker than the dark keys, still the icons' ink hue.
     .drop_tab = .{ .r = 0x14, .g = 0x11, .b = 0x18 },
+    .accent = .{ .r = 0xd0, .g = 0x7a, .b = 0x42 },
+    .accent_tint = .{ .r = 0x4a, .g = 0x36, .b = 0x2a },
+    .surface = .{ .r = 0x26, .g = 0x2a, .b = 0x30 },
+    .hairline = .{ .r = 0x3c, .g = 0x43, .b = 0x4c },
+    .chrome_ink = .{ .r = 0xe4, .g = 0xe7, .b = 0xeb },
+    .chrome_muted = .{ .r = 0x9a, .g = 0xa4, .b = 0xaf },
 };
 
 var colors: Palette = light_palette;
@@ -9310,6 +9348,13 @@ var desk: desktop.Settings = .{};
 /// arrows, mathematical operators), so a key's name or a legend shows
 /// wherever the interface writes it.
 const ui_fonts: []const dvui.Font.Source = &.{
+    // Graven UI: Manrope with DejaVu's characters where it has none
+    // (scripts/uifont-merge.py; the owner, 2026-12-05); its italics
+    // DejaVu's, Manrope having none.
+    .{ .family = dvui.Font.array("Graven UI"), .bytes = @embedFile("uifont/GravenUI-Regular.ttf") },
+    .{ .family = dvui.Font.array("Graven UI"), .weight = .bold, .bytes = @embedFile("uifont/GravenUI-Bold.ttf") },
+    .{ .family = dvui.Font.array("Graven UI"), .style = .italic, .bytes = @embedFile("uifont/DejaVuSans-Oblique.ttf") },
+    .{ .family = dvui.Font.array("Graven UI"), .weight = .bold, .style = .italic, .bytes = @embedFile("uifont/DejaVuSans-BoldOblique.ttf") },
     .{ .family = dvui.Font.array("DejaVu Sans"), .bytes = @embedFile("uifont/DejaVuSans.ttf") },
     .{ .family = dvui.Font.array("DejaVu Sans"), .weight = .bold, .bytes = @embedFile("uifont/DejaVuSans-Bold.ttf") },
     .{ .family = dvui.Font.array("DejaVu Sans"), .style = .italic, .bytes = @embedFile("uifont/DejaVuSans-Oblique.ttf") },
@@ -9322,9 +9367,9 @@ const ui_fonts: []const dvui.Font.Source = &.{
 fn withUiFonts(theme: dvui.Theme) dvui.Theme {
     var t = theme;
     t.embedded_fonts = ui_fonts;
-    t.font_body = t.font_body.withFamily("DejaVu Sans");
-    t.font_heading = t.font_heading.withFamily("DejaVu Sans");
-    t.font_title = t.font_title.withFamily("DejaVu Sans");
+    t.font_body = t.font_body.withFamily("Graven UI");
+    t.font_heading = t.font_heading.withFamily("Graven UI");
+    t.font_title = t.font_title.withFamily("Graven UI");
     t.font_mono = t.font_mono.withFamily("DejaVu Sans Mono");
     return t;
 }
@@ -9335,8 +9380,9 @@ fn withUiFonts(theme: dvui.Theme) dvui.Theme {
 fn applyDesktop(win: *dvui.Window, s: desktop.Settings) void {
     desk = s;
     const dark = s.scheme == .dark;
-    var theme = withUiFonts(if (dark) dvui.Theme.builtin.adwaita_dark else dvui.Theme.builtin.adwaita_light);
-    if (s.accent) |a| theme.focus = .{ .r = @intFromFloat(a[0] * 255), .g = @intFromFloat(a[1] * 255), .b = @intFromFloat(a[2] * 255) };
+    // Graven's own look (chrome.zig), in the desktop's scheme; its copper
+    // accent rather than the desktop's (the owner, 2026-12-05).
+    var theme = chrome.theme(withUiFonts(if (dark) dvui.Theme.builtin.adwaita_dark else dvui.Theme.builtin.adwaita_light), .window);
     // Every colour through the display correction (display.zig).
     display.fixAll(dvui.Color, &theme);
     win.themeSet(theme);
@@ -9348,6 +9394,18 @@ fn applyDesktop(win: *dvui.Window, s: desktop.Settings) void {
 /// correction.
 fn setPalette() void {
     colors = if (desk.scheme == .dark) dark_palette else light_palette;
+    {
+        const sc = chrome.scheme(desk.scheme == .dark);
+        colors.titlebar = sc.bar;
+        colors.accent = sc.accent;
+        colors.accent_tint = sc.accent_tint;
+        colors.surface = sc.surface;
+        colors.hairline = sc.hairline;
+        colors.chrome_ink = sc.ink;
+        colors.chrome_muted = sc.muted;
+        colors.drop_tab = sc.muted;
+        colors.drop_mark = sc.surface;
+    }
     if (canvas_theme.current == .black_light_table) {
         const ct = canvas_theme;
         colors.desk = .{ .r = ct.uv_dark.r, .g = ct.uv_dark.g, .b = ct.uv_dark.b };
@@ -10102,80 +10160,18 @@ fn argSplit(arg: i32) ?u8 {
 
 /// A tab strip's height, logical: fixed, so what lies over the views
 /// knows it before the strips are drawn.
-const tab_strip_h: f32 = 22;
+const tab_strip_h: f32 = 28;
 
-/// Draws a window's shown tab joined to its view, in three sections: the
-/// top, holding the tab's name; a wider middle band, a longer contact with
-/// the view; then the view itself. Each meets the next with fillets (top
-/// corners rounded, each step's inner corner and outer corner softened),
-/// all filled with the colour the view's top has (the ruler's, for a
-/// canvas) and outlined, so the tab and its view read as one piece.
-/// `tab`: the tab's box; `strip`: the tab strip (its bottom is the view's
-/// top). Drawn before the tab's label, over the strip's line.
-fn folderTab(tab: dvui.Rect.Physical, strip: dvui.Rect.Physical, kind: docviews.Kind) void {
+/// A tab's underline: under the tab's box, over the strip's hairline;
+/// the accent's, thicker, for the active view's tab, a grey for another
+/// view's shown tab (the owner, 2026-12-05).
+fn tabUnderline(tab: dvui.Rect.Physical, strip: dvui.Rect.Physical, active: bool) void {
     const s = dvui.windowNaturalScale();
+    const h = (if (active) @as(f32, 3) else 2) * s;
     const base = strip.y + strip.h;
-    const top = strip.y + 3 * s;
-    const band = base - 7 * s; // the middle band's top
-    const widen = 8 * s; // how far the band reaches past the top each side
-    const rt = 5 * s; // the top's corners
-    const rs = 3 * s; // the step's inner corners
-    const rc = 3 * s; // the band's outer corners
-    const rb = 4 * s; // into the view
-    const left = tab.x;
-    const right = tab.x + tab.w;
-    const fill = if (kind == .canvas) colors.ruler else dvui.themeGet().color(.content, .fill);
-    const line = colors.edge.opacity(0.45);
-    const n_arc = 6;
-    var pts: [8 * (n_arc + 1)]dvui.Point.Physical = undefined;
-    var n: usize = 0;
-    const arc = struct {
-        fn add(out: []dvui.Point.Physical, at: *usize, c: dvui.Point.Physical, r: f32, a0: f32, a1: f32) void {
-            for (0..n_arc + 1) |i| {
-                const t = a0 + (a1 - a0) * @as(f32, @floatFromInt(i)) / n_arc;
-                out[at.*] = .{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
-                at.* += 1;
-            }
-        }
-    }.add;
-    const pi: f32 = std.math.pi;
-    // Angles with y downward: 0 right, pi/2 down. Left side, from the
-    // view's edge up; then the right side, down to it.
-    const bl = left - widen;
-    const br = right + widen;
-    arc(&pts, &n, .{ .x = bl - rb, .y = base - rb }, rb, pi / 2, 0);
-    arc(&pts, &n, .{ .x = bl + rc, .y = band + rc }, rc, pi, 1.5 * pi);
-    arc(&pts, &n, .{ .x = left - rs, .y = band - rs }, rs, pi / 2, 0);
-    arc(&pts, &n, .{ .x = left + rt, .y = top + rt }, rt, pi, 1.5 * pi);
-    arc(&pts, &n, .{ .x = right - rt, .y = top + rt }, rt, 1.5 * pi, 2 * pi);
-    arc(&pts, &n, .{ .x = right + rs, .y = band - rs }, rs, pi, pi / 2);
-    arc(&pts, &n, .{ .x = br - rc, .y = band + rc }, rc, 1.5 * pi, 2 * pi);
-    arc(&pts, &n, .{ .x = br + rb, .y = base - rb }, rb, pi, pi / 2);
-    // Over the neighbours' room (the first tab's band reaches past the
-    // views' left edge, over the bar beside).
-    const prev_clip = dvui.clipGet();
-    dvui.clipSet(dvui.windowRectPixels());
-    defer dvui.clipSet(prev_clip);
-    // Filled as a fan from the middle of its base: every point of the
-    // outline is seen from there.
-    const lifo = dvui.currentWindow().lifo();
-    const col: dvui.Color.PMA = .fromColor(fill);
-    const Index = dvui.Vertex.Index;
-    var b = dvui.Triangles.Builder.init(lifo, n + 1, 3 * n) catch return;
-    defer b.deinit(lifo);
-    const c: dvui.Point.Physical = .{ .x = (left + right) / 2, .y = base };
-    b.appendVertex(.{ .pos = c, .col = col });
-    for (pts[0..n]) |p| b.appendVertex(.{ .pos = p, .col = col });
-    for (0..n - 1) |i| {
-        const k: Index = @intCast(i + 1);
-        b.appendTriangles(&ccw(c, pts[i], pts[i + 1], 0, k, k + 1));
-    }
-    dvui.renderTriangles(b.build_unowned(), null) catch {};
-    dvui.Path.stroke(.{ .points = pts[0..n] }, .{ .thickness = s, .color = .{ .color = line } });
+    const r: dvui.Rect.Physical = .{ .x = tab.x, .y = base - h, .w = tab.w, .h = h };
+    r.fill(.square, .{ .color = .{ .color = if (active) colors.accent else colors.chrome_muted.opacity(0.55) } });
 }
-
-/// Room each side of a tab for its band, logical (`folderTab`).
-const folder_flare: f32 = 12;
 
 /// When and which tab was last clicked, for double-clicks.
 var tab_click: struct { view: u8 = docviews.none, ms: i64 = 0 } = .{};
@@ -10185,7 +10181,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
     var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .id_extra = leaf });
     defer col.deinit();
     {
-        var strip = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = tab_strip_h - 1 }, .max_size_content = .{ .w = dvui.max_float_safe, .h = tab_strip_h - 1 }, .background = true, .color_fill = .{ .color = colors.titlebar }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.edge.opacity(0.4) } });
+        var strip = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = tab_strip_h - 1 }, .max_size_content = .{ .w = dvui.max_float_safe, .h = tab_strip_h - 1 }, .background = true, .color_fill = .{ .color = colors.titlebar }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.hairline } });
         defer strip.deinit();
         const n = vl.nodes[leaf];
         leaf_strip[leaf] = strip.data().borderRectScale().r;
@@ -10199,22 +10195,29 @@ fn viewLeaf(leaf: u8, shown: u8) void {
         };
         leaf_drawn[leaf] = true;
         const at_left = strip.data().rect.x <= 0.5 and @abs(strip.data().borderRectScale().r.x / dvui.windowNaturalScale() - region_rect.x) < 1;
-        const tab_font = dvui.Font.theme(.body).larger(-2);
-        // The window's tab shown, a folder's tab joined to its view: its
-        // name, then ▾ for the window's other tabs and the document's
-        // contexts (Ctrl+E).
+        const tab_font = dvui.Font.theme(.body).larger(-1);
+        // The window's tab shown: a surface, the active view's tinted and
+        // underlined in the accent; its name, then ▾ for the window's
+        // other tabs and the document's contexts (Ctrl+E), then ×.
         {
+            const is_active = vl.open[shown] and shown == vl.active;
             var tab = dvui.box(@src(), .{ .dir = .horizontal }, .{
-                .margin = .{ .x = if (at_left) 0 else folder_flare, .w = folder_flare },
-                .padding = .{ .x = 6, .w = 0, .y = 0, .h = 0 },
+                .expand = .vertical,
+                .margin = .{ .x = if (at_left) 0 else 4 },
+                .padding = .{ .x = 4, .w = 4, .y = 0, .h = 0 },
+                .background = vl.open[shown],
+                .color_fill = .{ .color = if (is_active) colors.accent_tint else colors.surface },
             });
             defer tab.deinit();
-            if (vl.open[shown]) folderTab(tab.data().borderRectScale().r, strip.data().borderRectScale().r, vl.views[shown].kind);
             tabHit(shown, leaf, tab.data().borderRectScale().r);
+            // × at the left, small, balancing the ▾ at the right (the
+            // owner, 2026-12-05).
+            if (vl.open[shown]) tabClose(shown, leaf, false, !many);
             var lb: [96]u8 = undefined;
             const label = if (vl.open[shown]) viewLabel(&lb, shown) else "";
+            const shown_font = tab_font.withWeight(.bold);
             // Room for descenders: no margin, a little padding below.
-            if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{ .font = if (view_preview[shown]) tab_font.withStyle(.italic) else tab_font, .gravity_y = 0.5, .margin = .all(0), .padding = .{ .x = 2, .w = 2, .y = 1, .h = 3 } })) {
+            if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{ .font = if (view_preview[shown]) shown_font.withStyle(.italic) else shown_font, .gravity_y = 0.5, .margin = .all(0), .padding = .{ .x = 2, .w = 2, .y = 1, .h = 3 }, .color_text = .{ .color = colors.chrome_ink } })) {
                 const now = std.Io.Clock.awake.now(dvui.io).toMilliseconds();
                 if (tab_click.view == shown and now - tab_click.ms < 400) {
                     // A preview's: kept; a kept tab's: the region filled.
@@ -10224,7 +10227,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
                 if (shown != vl.active) view_to_activate = shown else vl.select(shown);
             }
             stripIcon(@src(), .caret_down, "views.add", @as(i32, shown) + 1, leaf, &tab_add_from[leaf]);
-            if (vl.open[shown] and many) tabClose(shown, leaf, false);
+            if (vl.open[shown]) tabUnderline(tab.data().borderRectScale().r, strip.data().borderRectScale().r, is_active);
         }
         // A paged context: its page, and flipping.
         if (vl.open[shown]) pageControl(shown, leaf);
@@ -10234,13 +10237,13 @@ fn viewLeaf(leaf: u8, shown: u8) void {
             var lb: [96]u8 = undefined;
             const label = viewLabel(&lb, v);
             const f = if (view_preview[v]) tab_font.withStyle(.italic) else tab_font;
-            var other = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = k, .gravity_y = 0.5, .margin = .{ .x = 6 } });
+            var other = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = k, .gravity_y = 0.5, .margin = .{ .x = 2 }, .padding = .{ .x = 4, .w = 8 } });
             defer other.deinit();
             tabHit(v, leaf, other.data().borderRectScale().r);
-            if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{ .font = f, .id_extra = k, .gravity_y = 0.5, .margin = .all(0), .padding = .{ .x = 2, .w = 2, .y = 1, .h = 3 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } })) {
+            tabClose(v, leaf, true, false);
+            if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{ .font = f, .id_extra = k, .gravity_y = 0.5, .margin = .all(0), .padding = .{ .x = 2, .w = 2, .y = 1, .h = 3 }, .color_text = .{ .color = colors.chrome_muted } })) {
                 if (v != vl.active) view_to_activate = v else vl.select(v);
             }
-            if (many) tabClose(v, leaf, true);
         }
         _ = dvui.spacer(@src(), .{ .expand = .horizontal });
         stripIcon(@src(), .square_split_horizontal, "views.split-across", @as(i32, shown) + 1, leaf, null);
@@ -10295,7 +10298,8 @@ fn stripIcon(src: std.builtin.SourceLocation, comptime i: icons.Icon, comptime i
     var kb: [48]u8 = undefined;
     const full = if (badgeText(&kb, id, 0)) |sc| std.fmt.bufPrint(&tb, "{s} ({s})", .{ tip, sc }) catch tip else tip;
     var alt = false;
-    if (icons.button(src, i, full, .{ .size = 15, .id_extra = leaf, .rect_out = rect_out, .opts = .{ .gravity_y = 0.5, .padding = .all(3), .margin = .{ .x = 2, .w = 2 }, .tag = tag } })) {
+    const ink = colors.chrome_ink;
+    if (icons.button(src, i, full, .{ .size = 15, .id_extra = leaf, .rect_out = rect_out, .opts = .{ .gravity_y = 0.5, .padding = .all(3), .margin = .{ .x = 2, .w = 2 }, .tag = tag, .color_fill = .{ .color = ink.opacity(0) }, .color_fill_hover = .{ .color = ink.opacity(0.1) }, .color_fill_press = .{ .color = ink.opacity(0.18) }, .border = .all(0) } })) {
         alt = dvui.currentWindow().modifiers.alt();
         // Alt: the other way (a split stacked).
         pushButtonEvent(tag, arg | if (alt) @as(i32, 0x100) else 0);
@@ -10305,24 +10309,24 @@ fn stripIcon(src: std.builtin.SourceLocation, comptime i: icons.Icon, comptime i
 /// A tab's ×: closes view `v` through the registered `views.close` action
 /// (its argument the view, plus one). Faint on a faint tab, full under the
 /// pointer; drawn beside the label, outside the tab's drag area.
-fn tabClose(v: u8, leaf: u8, faint: bool) void {
+fn tabClose(v: u8, leaf: u8, faint: bool, last: bool) void {
     const id = "views.close";
     const tag = uniqueTag(id);
     const arg = @as(i32, v) + 1;
     recordDrawn(tag, arg);
     var tb: [96]u8 = undefined;
     var kb: [48]u8 = undefined;
-    const tip = ui_labels.get(id);
-    const full = if (badgeText(&kb, id, 0)) |sc| std.fmt.bufPrint(&tb, "{s} ({s})", .{ tip, sc }) catch tip else tip;
-    const text = dvui.themeGet().color(.window, .text);
+    const tip = if (last) "The last viewport stays open" else ui_labels.get(id);
+    const full = if (last) tip else if (badgeText(&kb, id, 0)) |sc| std.fmt.bufPrint(&tb, "{s} ({s})", .{ tip, sc }) catch tip else tip;
+    const text = colors.chrome_ink;
     if (icons.button(@src(), .x, full, .{
         .size = 11,
         .id_extra = @as(usize, leaf) * 64 + v,
-        .line = if (faint) text.opacity(0.45) else text.opacity(0.75),
+        .line = if (last) text.opacity(0.25) else if (faint) text.opacity(0.45) else text.opacity(0.75),
         // No tone at this size: the line alone reads as a ×, not a box.
         .tone = text.opacity(0),
-        .opts = .{ .gravity_y = 0.5, .padding = .all(2), .margin = .{ .x = 2, .w = 0 }, .color_fill = .{ .color = text.opacity(0) }, .color_fill_hover = .{ .color = text.opacity(0.12) }, .color_fill_press = .{ .color = text.opacity(0.22) }, .border = .all(0), .tag = tag },
-    })) pushButtonEvent(tag, arg);
+        .opts = .{ .gravity_y = 0.5, .padding = .all(2), .margin = .{ .x = 0, .w = 2 }, .color_fill = .{ .color = text.opacity(0) }, .color_fill_hover = .{ .color = text.opacity(0.12) }, .color_fill_press = .{ .color = text.opacity(0.22) }, .border = .all(0), .tag = tag },
+    })) if (!last) pushButtonEvent(tag, arg);
 }
 
 /// How many pages view `v`'s context has: 0 or 1 for one without pages
@@ -21636,34 +21640,18 @@ fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8,
     }
     const r = bw.data().borderRectScale().r;
     const s = dvui.windowNaturalScale();
-    // The key: a shade from top to bottom.
-    {
-        const top_c: dvui.Color = .{ .r = 0xfb, .g = 0xfa, .b = 0xf8 };
-        const bot_c: dvui.Color = .{ .r = 0xe6, .g = 0xe4, .b = 0xdf };
-        const lifo = dvui.currentWindow().lifo();
-        var b = dvui.Triangles.Builder.init(lifo, 4, 6) catch return false;
-        defer b.deinit(lifo);
-        const p = [4]dvui.Point.Physical{ .{ .x = r.x, .y = r.y }, .{ .x = r.x + r.w, .y = r.y }, .{ .x = r.x + r.w, .y = r.y + r.h }, .{ .x = r.x, .y = r.y + r.h } };
-        const ct: dvui.Color.PMA = .fromColor(display.fix(top_c));
-        const cb: dvui.Color.PMA = .fromColor(display.fix(bot_c));
-        b.appendVertex(.{ .pos = p[0], .col = ct });
-        b.appendVertex(.{ .pos = p[1], .col = ct });
-        b.appendVertex(.{ .pos = p[2], .col = cb });
-        b.appendVertex(.{ .pos = p[3], .col = cb });
-        b.appendTriangles(&ccw(p[0], p[1], p[2], 0, 1, 2));
-        b.appendTriangles(&ccw(p[0], p[2], p[3], 0, 2, 3));
-        dvui.renderTriangles(b.build_unowned(), null) catch {};
+    // Flat (the owner, 2026-12-05): no shade or lines between keys; a
+    // soft fill under the pointer, the accent's tint and underline while
+    // on, darker pressed.
+    const on = o.color_fill != null;
+    if (on) {
+        r.fill(.all(3 * s), .{ .color = .{ .color = colors.accent_tint } });
+        (dvui.Rect.Physical{ .x = r.x + 4 * s, .y = r.y + r.h - 2 * s, .w = r.w - 8 * s, .h = 2 * s }).fill(.{}, .{ .color = .{ .color = colors.accent } });
     }
-    // On, hovered, pressed: tints over the shade; its drop open, the
-    // panel's tint.
-    if (o.color_fill) |cf| r.fill(.all(2 * s), .{ .color = cf });
-    if (drop != null and drop_open == drop and (drop.? != .sketch_tool or std.meta.eql(drop_anchor.get(.sketch_tool), r.toNatural()))) r.fill(.all(2 * s), .{ .color = .{ .color = openKeyTint() } });
+    if (drop != null and drop_open == drop and (drop.? != .sketch_tool or std.meta.eql(drop_anchor.get(.sketch_tool), r.toNatural()))) r.fill(.all(3 * s), .{ .color = .{ .color = openKeyTint() } });
     if (bw.pressed()) {
-        r.fill(.all(2 * s), .{ .color = .{ .color = dvui.Color.black.opacity(0.10) } });
-    } else if (bw.hovered()) r.fill(.all(2 * s), .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.12) } });
-    // Between neighbours: a light line at the left, a dark one at the right.
-    (dvui.Rect.Physical{ .x = r.x, .y = r.y, .w = s, .h = r.h }).fill(.{}, .{ .color = .{ .color = dvui.Color.white } });
-    (dvui.Rect.Physical{ .x = r.x + r.w - s, .y = r.y, .w = s, .h = r.h }).fill(.{}, .{ .color = .{ .color = dvui.Color.black.opacity(0.22) } });
+        r.fill(.all(3 * s), .{ .color = .{ .color = colors.chrome_ink.opacity(0.14) } });
+    } else if (bw.hovered()) r.fill(.all(3 * s), .{ .color = .{ .color = colors.chrome_ink.opacity(0.07) } });
     const ink = dvui.themeGet().color(.control, .text);
     // Graven's own icons from the icon files (the user's first), the
     // whole key; failing that, as vectors: Graven's in their own colours,
@@ -21671,6 +21659,8 @@ fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8,
     const file_name = icons.gravenNameOf(tvg);
     const drawn = if (file_name) |fname| blk: {
         const cell = iconfile.get(fname) orelse break :blk false;
+        // On a dark scheme's flat ribbon: the files' dark-pane colours.
+        if (dvui.themeGet().dark) break :blk iconfile.drawIn(fname, r, display.fix(iconfile.schemeInk(cell, .dark) orelse colors.chrome_ink), display.fix(dvui.Color.white), .dark);
         break :blk iconfile.draw(fname, r, iconfile.inkOf(cell), display.fix(dvui.Color.white));
     } else false;
     if (!drawn) {
@@ -21690,34 +21680,21 @@ fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8,
 /// button's lower edge darkening into a band the key sits in (the owner's
 /// choice, 2026-11-22, over badges); stronger while Alt is held.
 fn keyFade(r: dvui.Rect.Physical, text: []const u8) void {
+    // Since 2026-12-05 (the flat ribbon): the key small in the button's
+    // bottom right corner, in the chrome's quiet ink; while Alt is held,
+    // on the accent's tint in its ink.
     const s = dvui.windowNaturalScale();
     const held = dvui.currentWindow().modifiers.alt();
-    const band = 16 * ribbonScale() * s;
-    const inset = 1 * s;
-    const top = r.y + r.h - band - inset;
-    const x0 = r.x + inset;
-    const x1 = r.x + r.w - inset;
-    const y1 = r.y + r.h - inset;
-    const ink = ghost_pane.oklch(0.26, 0.07, ghost_pane.pane_hue, 1);
-    const lifo = dvui.currentWindow().lifo();
-    var b = dvui.Triangles.Builder.init(lifo, 4, 6) catch return;
-    defer b.deinit(lifo);
-    const clear: dvui.Color.PMA = .fromColor(ink.opacity(0));
-    const deep: dvui.Color.PMA = .fromColor(ink.opacity(if (held) 0.92 else 0.55));
-    const p = [4]dvui.Point.Physical{ .{ .x = x0, .y = top }, .{ .x = x1, .y = top }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
-    b.appendVertex(.{ .pos = p[0], .col = clear });
-    b.appendVertex(.{ .pos = p[1], .col = clear });
-    b.appendVertex(.{ .pos = p[2], .col = deep });
-    b.appendVertex(.{ .pos = p[3], .col = deep });
-    b.appendTriangles(&ccw(p[0], p[1], p[2], 0, 1, 2));
-    b.appendTriangles(&ccw(p[0], p[2], p[3], 0, 2, 3));
-    dvui.renderTriangles(b.build_unowned(), null) catch {};
-    const font = dvui.Font.theme(.body).withSize(10 * ribbonScale()).withWeight(.bold);
+    const font = dvui.Font.theme(.body).withSize(9 * ribbonScale()).withWeight(.bold);
     var ascent: f32 = 0;
     const size = font.textSizeEx(text, .{ .ascent_out = &ascent });
-    // The letters' foot (the baseline: keys have no descenders) a little
-    // above the key's bottom.
-    dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = r, .s = s }, .p = .{ .x = r.x + (r.w - size.w * s) / 2, .y = r.y + r.h - (ribbonKeyMargin() + ascent) * s }, .color = dvui.Color.white }) catch {};
+    const pad = 2 * ribbonScale() * s;
+    const x = r.x + r.w - size.w * s - pad;
+    const y = r.y + r.h - (ribbonKeyMargin() + ascent) * s;
+    // A chip under it, so it reads over the icon's corner.
+    const chip: dvui.Rect.Physical = .{ .x = x - pad / 2, .y = y - pad / 2, .w = size.w * s + pad, .h = ascent * s + pad };
+    chip.fill(.all(2 * s), .{ .color = .{ .color = if (held) colors.accent_tint else dvui.themeGet().color(.window, .fill).opacity(0.85) } });
+    dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = r, .s = s }, .p = .{ .x = x, .y = y }, .color = if (held) colors.accent else colors.chrome_muted }) catch {};
 }
 
 // The ribbon's drops ------------------------------------------------------------
@@ -22294,7 +22271,7 @@ fn ribbon() void {
     // Its keys flow into more rows when one is full (the owner, 2026-11-27):
     // the rows of keys are the ribbon's own, not boxes of their own
     // (`keyRow`), so they wrap key by key.
-    var bar = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .expand = .horizontal, .min_size_content = .{ .h = ribbonH() }, .background = true, .color_fill = .{ .color = colors.titlebar }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.edge.opacity(0.4) }, .padding = .{ .x = 6, .w = 6 } });
+    var bar = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .expand = .horizontal, .min_size_content = .{ .h = ribbonH() }, .background = true, .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.hairline }, .padding = .{ .x = 6, .w = 6 } });
     defer bar.deinit();
     {
         const br = bar.data().borderRectScale();
@@ -24924,7 +24901,14 @@ fn tmenu(src: std.builtin.SourceLocation, label: []const u8, init_opts: dvui.Men
 /// (see `headingAs` where the text varies).
 fn heading(comptime fmt: []const u8, args: anytype, n: usize) void {
     var tb: [256]u8 = undefined;
-    dvui.labelNoFmt(@src(), i18n.format(&tb, fmt, args), .{}, .{ .font = .theme(.heading), .id_extra = n, .padding = .{ .y = 8, .h = 4 } });
+    // Small capitals in the quiet ink over a hairline (the owner,
+    // 2026-12-05): a section's name, not a title.
+    const text = i18n.format(&tb, fmt, args);
+    var ub: [256]u8 = undefined;
+    const upper = std.ascii.upperString(ub[0..text.len], text);
+    var hb = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = n, .expand = .horizontal, .margin = .{ .y = 10, .h = 4 }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.hairline } });
+    dvui.labelNoFmt(@src(), upper, .{}, .{ .font = dvui.Font.theme(.heading).larger(-2), .color_text = .{ .color = colors.chrome_muted }, .padding = .{ .x = 0, .y = 2, .h = 4 } });
+    hb.deinit();
     var buf: [160]u8 = undefined;
     setTagScopeText(std.fmt.bufPrint(&buf, fmt, args) catch "");
     // A heading names nothing: its elements are the function's group's.
@@ -24951,7 +24935,7 @@ fn endSection() void {
 /// its text says (`plan.operation.2`, `tile.slot.top`).
 fn headingAs(id: []const u8, comptime fmt: []const u8, args: anytype, n: usize) void {
     var tb: [256]u8 = undefined;
-    dvui.labelNoFmt(@src(), i18n.format(&tb, fmt, args), .{}, .{ .font = .theme(.heading), .id_extra = n, .padding = .{ .y = 8, .h = 4 } });
+    dvui.labelNoFmt(@src(), i18n.format(&tb, fmt, args), .{}, .{ .font = dvui.Font.theme(.heading).larger(2), .color_text = .{ .color = colors.chrome_ink }, .id_extra = n, .padding = .{ .y = 8, .h = 4 } });
     tag_scope = std.fmt.bufPrint(&tag_scope_buf, "{s}", .{id}) catch "";
     setGroup("{s}", .{id});
 }
@@ -24992,7 +24976,7 @@ fn propName(name: []const u8) void {
     // A measurement's unit is its pop-up's, not its label's.
     const label = i18n.text(if (accepted.measure_id != null) std.mem.trim(u8, name[0 .. std.mem.lastIndexOfScalar(u8, name, ',') orelse name.len], " ") else name);
     const shown = if (marked) std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} *", .{label}) catch label else label;
-    const col = if (marked) dvui.Color{ .r = 0xff, .g = 0xc0, .b = 0x60 } else dvui.themeGet().color(.control, .text).opacity(0.65);
+    const col = if (marked) colors.accent else colors.chrome_ink.opacity(0.85);
     dvui.labelNoFmt(@src(), shown, .{}, .{ .min_size_content = .{ .w = label_width }, .gravity_y = 0.5, .color_text = .{ .color = col } });
 }
 
@@ -28451,6 +28435,22 @@ fn sizeProperty(id: TileId, axis: enum { horizontal, vertical }) !void {
     }
 }
 
+const status_green: dvui.Color = .{ .r = 0x55, .g = 0xa2, .b = 0x7f };
+const status_amber: dvui.Color = .{ .r = 0xc9, .g = 0x82, .b = 0x2b };
+const status_idle: dvui.Color = .{ .r = 0x92, .g = 0x99, .b = 0xa0 };
+
+/// A segment of the status line: a square dot in `dot` (none: no dot),
+/// its text, a hairline after it.
+fn statusSegment(text: []const u8, dot: ?dvui.Color, id: usize) void {
+    var seg = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = id, .gravity_y = 0.5, .expand = .vertical, .border = .{ .w = 1 }, .color_border = .{ .color = colors.hairline }, .padding = .{ .x = 10, .w = 10 } });
+    defer seg.deinit();
+    if (dot) |c| {
+        var d = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 6, .h = 6 }, .max_size_content = .size(.{ .w = 6, .h = 6 }), .gravity_y = 0.5, .margin = .{ .w = 7 }, .background = true, .color_fill = .{ .color = display.fix(c) }, .corners = .all(0) });
+        d.deinit();
+    }
+    dvui.labelNoFmt(@src(), text, .{}, .{ .gravity_y = 0.5, .padding = .{ .y = 2, .h = 2 } });
+}
+
 /// The status line's fields, each always in the same place so nothing
 /// jumps as values come and go: the pointer position (a dash off the
 /// sheet), the counts, any tool hint or message, then the font and zoom.
@@ -28498,17 +28498,27 @@ fn statusContent() void {
         dvui.tooltip(@src(), .{ .active_rect = zwd.borderRectScale().r }, "{s}", .{ui_labels.tip("status.zoom", display.measuredPxPerMm() == null)}, .{});
     }
 
-    var counts_buf: [260]u8 = undefined;
-    var flags_buf: [40]u8 = undefined;
-    const layer_flags = if (state.layer_issues.len > 0) std.fmt.bufPrint(&flags_buf, " · {d} layer flag{s}", .{ state.layer_issues.len, if (state.layer_issues.len == 1) "" else "s" }) catch "" else "";
-    // Only when there are any: bold or italic the font lacks.
-    var lack_buf: [48]u8 = undefined;
-    const lack = if (lacking > 0) std.fmt.bufPrint(&lack_buf, " · {d} lacking bold/italic", .{lacking}) catch "" else "";
-    const counts = std.fmt.bufPrint(&counts_buf, "{d} panels ({d} out of compliance) · {d} tiles · {d} text pieces · {d} missing glyphs{s} · {d} overflows · {d} in margins{s}{s}", .{
-        promotedPanels(), state.panel_issues.len, tiles, labels, missing, lack, overflow, state.intrusions.len, layer_flags,
-        if (catching_up) " · reflowing flows…" else "",
-    }) catch "";
-    dvui.labelNoFmt(@src(), counts, .{}, field);
+    // The counts as segments, each with a square dot for its state (the
+    // owner, 2026-12-05): green all clear, amber to look at, the flags'
+    // hue for faults.
+    {
+        var b1: [80]u8 = undefined;
+        const out = state.panel_issues.len;
+        statusSegment(std.fmt.bufPrint(&b1, "{d} panels{s}", .{ promotedPanels(), if (out > 0) std.fmt.bufPrint(b1[40..], " · {d} out of compliance", .{out}) catch "" else "" }) catch "", if (out > 0) status_amber else status_green, 1);
+        var b2: [64]u8 = undefined;
+        statusSegment(std.fmt.bufPrint(&b2, "{d} tiles · {d} text pieces", .{ tiles, labels }) catch "", null, 2);
+        var b3: [200]u8 = undefined;
+        var flags_buf: [40]u8 = undefined;
+        const layer_flags = if (state.layer_issues.len > 0) std.fmt.bufPrint(&flags_buf, " · {d} layer flag{s}", .{ state.layer_issues.len, if (state.layer_issues.len == 1) "" else "s" }) catch "" else "";
+        // Only when there are any: bold or italic the font lacks.
+        var lack_buf: [48]u8 = undefined;
+        const lack = if (lacking > 0) std.fmt.bufPrint(&lack_buf, " · {d} lacking bold/italic", .{lacking}) catch "" else "";
+        const faults = missing + overflow + state.intrusions.len + state.layer_issues.len + lacking;
+        statusSegment(std.fmt.bufPrint(&b3, "{d} missing glyphs{s} · {d} overflows · {d} in margins{s}{s}", .{
+            missing, lack, overflow, state.intrusions.len, layer_flags,
+            if (catching_up) " · reflowing flows…" else "",
+        }) catch "", if (catching_up) status_idle else if (faults > 0) colors.overflow else status_green, 3);
+    }
 
     const hint = switch (if (sk_xf and sketch_edit != null) .transform else state.tool) {
         .select => state.status,

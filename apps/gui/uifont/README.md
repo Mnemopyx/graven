@@ -21,3 +21,15 @@ software, its notices kept with it.
 Chosen 2026-11-18 (for fields and cells) over Inter (49 of 173 tested
 symbols missing), Source Sans 3 (51), IBM Plex Sans (70) and Noto Sans Math
 alone (35 missing, ² among them).
+
+## Graven UI (since 2026-12-05)
+
+The interface's labels, headings, tabs and menus are in **Graven UI**:
+Manrope (SIL OFL 1.1, `Manrope-OFL.txt`; Google Fonts' variable
+`Manrope[wght].ttf`), instanced at weight 500 (`GravenUI-Regular.ttf`) and 700
+(`GravenUI-Bold.ttf`), with every character Manrope lacks taken from DejaVu
+Sans, scaled to Manrope's units and unhinted, so symbols in names still show
+(DVUI does not fall back between fonts). Built by `scripts/uifont-merge.py`
+(needs fontTools). Its italics are DejaVu Sans Oblique. Fields and table
+cells stay in DejaVu Sans; numbers in mono in DejaVu Sans Mono. Renamed
+("Graven UI") as the OFL asks of a modified version.

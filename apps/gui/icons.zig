@@ -288,7 +288,7 @@ pub fn button(src: std.builtin.SourceLocation, comptime i: Icon, tip: []const u8
     const tone_color = bo.tone orelse t.focus.opacity(0.35);
     const l = layers(i);
     {
-        var ov = dvui.overlay(@src(), .{ .gravity_x = 0.5, .gravity_y = 0.5, .min_size_content = .{ .w = bo.size, .h = bo.size } });
+        var ov = dvui.overlay(@src(), .{ .gravity_x = 0.5, .gravity_y = 0.5, .min_size_content = .{ .w = bo.size, .h = bo.size }, .max_size_content = .size(.{ .w = bo.size, .h = bo.size }) });
         defer ov.deinit();
         if (l) |ly| {
             const icon_opts: dvui.Options = .{ .expand = .both, .role = .none };

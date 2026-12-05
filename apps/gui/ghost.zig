@@ -14,8 +14,8 @@
 //! * hidden: only the tab shows (a view that has no use for the pane: a
 //!   sheet's has no tools; not chosen on the tab).
 //!
-//! Panes are dark (grey text on deep purple), apart from the canvas, a
-//! light table whose layers are overlays. Clicks on the canvas never change
+//! Panes are the interface's raised surface (chrome.zig: light grey on a
+//! light desktop, graphite on a dark one). Clicks on the canvas never change
 //! a pane's activation. Several panes may be in at once while their bounds
 //! do not overlap.
 //!
@@ -27,6 +27,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const display = @import("display.zig");
+const chrome = @import("chrome.zig");
 const iconfile = @import("iconfile.zig");
 pub const dwell = @import("dwell.zig");
 
@@ -39,7 +40,7 @@ pub const Look = struct {
     /// OKLCH hue, degrees.
     hue: f32 = pane_hue,
     /// The background's opacity: slightly translucent.
-    fill_alpha: f32 = 0.93,
+    fill_alpha: f32 = 0.97,
 };
 
 /// The panes' hue: deep purple.
@@ -205,7 +206,9 @@ const dark: Levels = .{ .text = 0.90, .muted = 0.75, .fill = 0.24, .control = 0.
 /// `base` with its colours drawn from the pane's hue, through the display
 /// correction.
 pub fn theme(look: Look, base: dvui.Theme) dvui.Theme {
-    var t = rawTheme(look, base);
+    _ = look;
+    // The interface's own look (chrome.zig): panes are its raised surface.
+    var t = chrome.theme(base, .pane);
     fixDerived(&t);
     return t;
 }
@@ -259,11 +262,9 @@ fn rawTheme(look: Look, base: dvui.Theme) dvui.Theme {
     return t;
 }
 
-/// The theme a pane's colours derive from: dark, whatever the app's.
+/// The theme a pane's colours derive from: the app's scheme.
 fn paneBase(base: dvui.Theme) dvui.Theme {
-    var b = base;
-    b.dark = true;
-    return b;
+    return base;
 }
 
 /// The pane's background colour: its theme's, slightly translucent.
@@ -414,14 +415,16 @@ fn heading(p: *const Pane, beside: bool) void {
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{
             .expand = if (beside) .vertical else .horizontal,
-            .padding = .{ .x = 6, .y = 3, .w = 8, .h = 3 },
+            .padding = .{ .x = 8, .y = 5, .w = 8, .h = 5 },
+            .background = true,
+            .color_fill = .{ .color = display.fix(chrome.scheme(t.dark).bar) },
             // Beside the content, centred across the pane; above it, at
             // the top (a centred child of a column takes its middle).
             .gravity_y = if (beside) 0.5 else 0,
         });
         defer row.deinit();
         var ic = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = side, .h = side }, .max_size_content = .size(.{ .w = side, .h = side }), .gravity_y = 0.5 });
-        drawIcon(p, ic.data().contentRectScale().r, true);
+        drawIcon(p, ic.data().contentRectScale().r, t.dark);
         ic.deinit();
         var f = dvui.Font.theme(.heading);
         f.size = dvui.Font.theme(.body).size;
@@ -442,14 +445,21 @@ pub const TabResult = union(enum) { none, toggle, mode: Mode };
 /// over the canvas, staying when the pointer leaves) or unpins it. Tabs
 /// always take events.
 pub fn tab(p: *Pane, r: dvui.Rect, id_extra: usize) TabResult {
-    const lv = if (dvui.themeGet().dark) dark else light;
-    const body_l: f32 = if (p.interactive()) lv.focus else lv.border;
+    // A bar along the edge; the accent's tint while the pane is in.
+    const c = chrome.scheme(dvui.themeGet().dark);
     const vertical = p.edge == .left or p.edge == .right;
     var tb = dvui.box(@src(), .{ .dir = if (vertical) .vertical else .horizontal }, .{
         .rect = r,
         .id_extra = id_extra,
         .background = true,
-        .color_fill = .{ .color = display.fix(oklch(body_l, chroma(body_l, p.look.hue, 0.09, 0.9), p.look.hue, 1)) },
+        .color_fill = .{ .color = display.fix(if (p.interactive()) c.accent_tint else c.bar) },
+        .border = switch (p.edge) {
+            .left => .{ .w = 1 },
+            .right => .{ .x = 1 },
+            .top => .{ .h = 1 },
+            .bottom => .{ .y = 1 },
+        },
+        .color_border = .{ .color = display.fix(if (p.interactive()) c.accent else c.hairline) },
         .padding = .all(1),
     });
     defer tb.deinit();

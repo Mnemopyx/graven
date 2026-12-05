@@ -8,6 +8,7 @@
 //! X11 session still works.
 
 const std = @import("std");
+const platform = @import("graven_platform");
 
 pub const Scheme = enum { none, dark, light };
 
@@ -82,6 +83,10 @@ pub fn read(gpa: std.mem.Allocator, io: std.Io) Settings {
                 else => .none,
             };
         }
+    }
+    // For a run: GRAVEN_SCHEME=dark or light, over the desktop's.
+    if (platform.env("GRAVEN_SCHEME")) |v| {
+        if (std.mem.eql(u8, v, "dark")) s.scheme = .dark else if (std.mem.eql(u8, v, "light")) s.scheme = .light;
     }
     if (portal(gpa, io, "org.freedesktop.appearance", "accent-color")) |out| {
         defer gpa.free(out);
