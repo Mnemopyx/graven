@@ -837,6 +837,9 @@ pub const PrototypeSketch = struct {
 /// A run of label markup in a track's flow: words, an equation, or both
 /// (equations are markup too). For now a run is one unbreakable item, set
 /// as a single line in its style; breaking between its words comes later.
+/// A flow's markup language (LaTeX, Markdown, Typst).
+pub const Markup = edit_.Markup;
+
 pub const Run = struct {
     style: StyleId = .none,
     content: []const u8,
@@ -1031,6 +1034,9 @@ pub const Flow = struct {
     /// own flow, made when content is first entered on the track itself
     /// (listed with its track, not under Flows).
     first_order: bool = false,
+    /// The markup its runs are written in (the owner, 2026-12-05): LaTeX,
+    /// Markdown (no HTML) or Typst; never converted between, kept with it.
+    markup: Markup = .latex,
 };
 
 /// A style template (decided 2026-11-23, the owner): what a new flow's
@@ -8925,6 +8931,18 @@ pub const Model = struct {
 
     /// Makes flow `id` first-order (an object of its own, listed under
     /// Flows, kept when empty), or a track's own again.
+    /// The markup language of track `region`'s flow (LaTeX without one).
+    pub fn markupOf(m: *const Model, parent: Parent, region: usize) Markup {
+        return if (m.trackFlow(parent, region)) |f| f.markup else .latex;
+    }
+
+    /// Flow `id`'s markup language (its runs are not converted).
+    pub fn setFlowMarkup(m: *Model, id: ObjectId, markup: Markup) Error!void {
+        const f = try m.flowById(id);
+        f.markup = markup;
+        m.revision += 1;
+    }
+
     pub fn setFlowFirstOrder(m: *Model, id: ObjectId, first_order: bool) Error!void {
         const f = try m.flowById(id);
         f.first_order = first_order;
@@ -11146,6 +11164,7 @@ pub const Model = struct {
     /// else a new run in `style`). Returns the range as it now is (the
     /// caret, twice).
     pub fn setEmphasis(m: *Model, parent: Parent, region: usize, from: FlowPos, to: FlowPos, which: edit_.Emphasis, on: bool, style: StyleId) Error![2]FlowPos {
+        const syn = m.markupOf(parent, region);
         var f = from;
         var t = to;
         if (t.index < f.index or (t.index == f.index and t.offset < f.offset)) std.mem.swap(FlowPos, &f, &t);
@@ -11168,7 +11187,7 @@ pub const Model = struct {
                 }
             }
             const r = m.runAt(parent, region, at.index).?;
-            const e = try edit_.setEmphasis(sa, r.content, at.offset, at.offset, which, on);
+            const e = try edit_.setEmphasisIn(sa, r.content, at.offset, at.offset, which, on, syn);
             r.content = try m.a().dupe(u8, e.src);
             m.revision += 1;
             const p: FlowPos = .{ .index = at.index, .offset = e.from };
@@ -11183,7 +11202,7 @@ pub const Model = struct {
             const lo: u32 = if (k == f.index) f.offset else 0;
             const hi: u32 = if (k == t.index) t.offset else @intCast(r.content.len);
             if (hi <= lo) continue;
-            const e = try edit_.setEmphasis(sa, r.content, lo, hi, which, on);
+            const e = try edit_.setEmphasisIn(sa, r.content, lo, hi, which, on, syn);
             r.content = try m.a().dupe(u8, e.src);
             if (k == f.index and f.offset > 0) rf.offset = e.from;
             if (k == t.index) rt.offset = e.to;
@@ -11195,6 +11214,7 @@ pub const Model = struct {
     /// Whether all the text between `from` and `to` has emphasis `which`
     /// (with an empty range: whether text typed there would).
     pub fn emphasisOver(m: *const Model, al: Allocator, parent: Parent, region: usize, from: FlowPos, to: FlowPos, which: edit_.Emphasis) Allocator.Error!bool {
+        const syn = m.markupOf(parent, region);
         var f = from;
         var t = to;
         if (t.index < f.index or (t.index == f.index and t.offset < f.offset)) std.mem.swap(FlowPos, &f, &t);
@@ -11206,8 +11226,8 @@ pub const Model = struct {
             }
         }.g;
         if (f.index == t.index and f.offset == t.offset) {
-            if (runOf(items, f.index)) |r| return edit_.emphasisAt(al, r.content, f.offset, which);
-            if (f.offset == 0 and f.index > 0) if (runOf(items, f.index - 1)) |r| return edit_.emphasisAt(al, r.content, @intCast(r.content.len), which);
+            if (runOf(items, f.index)) |r| return edit_.emphasisAtIn(al, r.content, f.offset, which, syn);
+            if (f.offset == 0 and f.index > 0) if (runOf(items, f.index - 1)) |r| return edit_.emphasisAtIn(al, r.content, @intCast(r.content.len), which, syn);
             return false;
         }
         var any = false;
@@ -11217,7 +11237,7 @@ pub const Model = struct {
             const lo: u32 = if (k == f.index) f.offset else 0;
             const hi: u32 = if (k == t.index) t.offset else @intCast(r.content.len);
             if (hi <= lo) continue;
-            if (!try edit_.emphasisAll(al, r.content, lo, hi, which)) return false;
+            if (!try edit_.emphasisAllIn(al, r.content, lo, hi, which, syn)) return false;
             any = true;
         }
         return any;
@@ -11263,7 +11283,7 @@ pub const Model = struct {
             if (at.offset < r.content.len and !r.equation) {
                 var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
                 defer scratch.deinit();
-                if (try edit_.splitAt(scratch.allocator(), r.content, at.offset)) |parts| {
+                if (try edit_.splitAtIn(scratch.allocator(), r.content, at.offset, m.markupOf(parent, region))) |parts| {
                     const rs = r.style;
                     r.content = try m.a().dupe(u8, parts[0]);
                     try m.place(parent, region, index, .{ .what = .{ .run = .{ .style = rs, .content = try m.a().dupe(u8, parts[1]) } } });
@@ -11334,7 +11354,7 @@ pub const Model = struct {
         if (at.offset < r.content.len) {
             var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
             defer scratch.deinit();
-            if (try edit_.splitAt(scratch.allocator(), r.content, at.offset)) |parts| {
+            if (try edit_.splitAtIn(scratch.allocator(), r.content, at.offset, m.markupOf(parent, region))) |parts| {
                 const style = r.style;
                 r.content = try m.a().dupe(u8, parts[0]);
                 try m.place(parent, region, at.index + 1, .{ .what = .{ .run = .{ .style = style, .content = try m.a().dupe(u8, parts[1]) } } });
@@ -11350,7 +11370,7 @@ pub const Model = struct {
             if (at.offset < r.content.len) {
                 var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
                 defer scratch.deinit();
-                if (try edit_.splitAt(scratch.allocator(), r.content, at.offset)) |parts| {
+                if (try edit_.splitAtIn(scratch.allocator(), r.content, at.offset, m.markupOf(parent, region))) |parts| {
                     const style = r.style;
                     r.content = try m.a().dupe(u8, parts[0]);
                     try m.place(parent, region, index, .{ .what = .{ .run = .{ .style = style, .content = try m.a().dupe(u8, parts[1]) } } });

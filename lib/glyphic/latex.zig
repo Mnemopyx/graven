@@ -31,6 +31,10 @@ pub const Mode = enum {
     math,
     /// Text with math between dollars.
     legend,
+    /// Markdown text (no HTML): *emphasis* or _emphasis_ italic, **strong**
+    /// or __strong__ bold, a backslash escaping punctuation, LaTeX math
+    /// between dollars.
+    markdown,
 };
 
 /// Parses `src` into `e`'s (empty) top row, recording spans.
@@ -39,7 +43,13 @@ pub fn parse(e: *Expr, spans: *Spans, src: []const u8, mode: Mode) ex.Error!void
     switch (mode) {
         .math => try p.row(e.root, .{}),
         .legend => try p.legend(),
+        .markdown => try p.markdown(),
     }
+}
+
+/// The variant for emphasis flags: `italic`, `bold`.
+fn variantOf(italic: bool, bold: bool) ex.Variant {
+    return if (bold and italic) .bold_italic else if (bold) .bold else if (italic) .italic else .normal;
 }
 
 const Stop = struct {
@@ -82,6 +92,47 @@ const Parser = struct {
     }
 
     // Legends --------------------------------------------------------------------
+
+    /// Markdown text (no HTML): `**` or `__` toggles bold, `*` or `_`
+    /// italic (an underscore inside a word is itself), `\\` escapes
+    /// punctuation, math (LaTeX) between dollars. Hard and soft breaks are
+    /// the flow's, not the text's.
+    fn markdown(p: *Parser) ex.Error!void {
+        const root = p.e.root;
+        var text: entry.Text = .{};
+        defer text.deinit(p.gpa());
+        var italic = false;
+        var bold = false;
+        while (!p.eof()) {
+            const c = p.src[p.i];
+            if (c == '\\' and p.i + 1 < p.src.len and (std.ascii.isPrint(p.src[p.i + 1]) and !std.ascii.isAlphanumeric(p.src[p.i + 1]) and p.src[p.i + 1] != ' ')) {
+                try text.add(p.gpa(), p.src[p.i + 1 .. p.i + 2], p.i);
+                p.i += 2;
+                continue;
+            }
+            if (c == '*' or c == '_') {
+                const double = p.i + 1 < p.src.len and p.src[p.i + 1] == c;
+                const inside_word = c == '_' and p.i > 0 and std.ascii.isAlphanumeric(p.src[p.i - 1]) and p.i + 1 < p.src.len and std.ascii.isAlphanumeric(p.src[p.i + 1]);
+                if (!inside_word) {
+                    try text.flush(p.e, p.spans, root, p.i);
+                    if (double) bold = !bold else italic = !italic;
+                    text.variant = variantOf(italic, bold);
+                    p.i += if (double) 2 else 1;
+                    continue;
+                }
+            }
+            if (c == '$') {
+                try text.flush(p.e, p.spans, root, p.i);
+                p.i += 1;
+                try p.row(root, .{ .dollar = true });
+                if (!p.eof() and p.src[p.i] == '$') p.i += 1;
+                continue;
+            }
+            try text.add(p.gpa(), p.src[p.i .. p.i + 1], p.i);
+            p.i += 1;
+        }
+        try text.flush(p.e, p.spans, root, p.i);
+    }
 
     fn legend(p: *Parser) ex.Error!void {
         const root = p.e.root;

@@ -81,6 +81,8 @@ const Parser = struct {
     fn legend(p: *Parser) ex.Error!void {
         var text: entry.Text = .{};
         defer text.deinit(p.gpa());
+        var bold = false;
+        var italic = false;
         while (!p.eof()) {
             const c = p.src[p.i];
             if (c == '$') {
@@ -98,6 +100,14 @@ const Parser = struct {
             if (c == '\\' and p.i + 1 < p.src.len) {
                 try text.add(p.gpa(), p.src[p.i + 1 .. p.i + 2], p.i);
                 p.i += 2;
+                continue;
+            }
+            // Typst's markup: *strong* (bold), _emph_ (italic).
+            if (c == '*' or c == '_') {
+                try text.flush(p.e, p.spans, p.e.root, p.i);
+                if (c == '*') bold = !bold else italic = !italic;
+                text.variant = if (bold and italic) .bold_italic else if (bold) .bold else if (italic) .italic else .normal;
+                p.i += 1;
                 continue;
             }
             try text.add(p.gpa(), p.src[p.i .. p.i + 1], p.i);

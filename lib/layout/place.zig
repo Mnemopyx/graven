@@ -432,6 +432,8 @@ pub const Labels = struct {
         /// All math (an equation run), rather than a legend (text with
         /// math between dollars).
         math: bool = false,
+        /// The markup language (a flow's).
+        syntax: model.Markup = .latex,
         /// Each line's open span, where art over the label closes the rest
         /// (each line's open stretch); empty for none.
         spans: []const ?[2]f64 = &.{},
@@ -450,6 +452,7 @@ pub const Labels = struct {
             h.update(&.{@intFromBool(k.box != null)});
             h.update(k.markup);
             h.update(&.{@intFromBool(k.math)});
+            h.update(&.{@intFromEnum(k.syntax)});
             for (k.spans) |sp| h.update(std.mem.asBytes(&(sp orelse [2]f64{ -1, -1 })));
             return h.final();
         }
@@ -460,7 +463,7 @@ pub const Labels = struct {
                 if ((p == null) != (q == null)) return false;
                 if (p != null and !std.mem.eql(f64, &p.?, &q.?)) return false;
             }
-            return x.style == y.style and x.anchor == y.anchor and x.math == y.math and boxes and std.mem.eql(u8, x.markup, y.markup);
+            return x.style == y.style and x.anchor == y.anchor and x.math == y.math and x.syntax == y.syntax and boxes and std.mem.eql(u8, x.markup, y.markup);
         }
     };
 
@@ -735,7 +738,7 @@ pub const Labels = struct {
         if (l.cache.get(k)) |e| return e.render;
         const st = l.context(k.style) orelse return null;
         const render: ?*rendering.Render = blk: {
-            const r = legend.render(l.gpa, &l.g.?, l.faces, st.*, k.markup, if (k.math) .math else .legend) catch |err| switch (err) {
+            const r = legend.renderIn(l.gpa, &l.g.?, l.faces, st.*, k.markup, if (k.math) .math else .legend, k.syntax) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => break :blk null,
             };
@@ -1760,6 +1763,8 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const flow_items: []const model.Item = if (own) try readingItems(a, m, head.parent, head.region) else synth_items.items[ri];
             // A paragraph in no style of its own takes the flow style's
             // paragraph settings (decided 2026-11-23: a flow's style).
+            // The markup its runs are in (the flow's).
+            const flow_syntax: model.Markup = if (own) (if (m.trackFlow(head.parent, head.region)) |fl| fl.markup else .latex) else .latex;
             const flow_default: ?model.ParaId = if (own) (if (m.trackFlow(head.parent, head.region)) |fl| fl.paragraph_default else null) else null;
             const flow_para: ?model.ParaId = if (own) (if (m.trackFlow(head.parent, head.region)) |fl| fl.paragraph orelse fl.paragraph_default else null) else null;
             const fri = head.region;
@@ -1802,7 +1807,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     try whole(a, &pieces, &cuts, &item_of, &src_off, &src_len, item, mi);
                     continue;
                 }
-                const full = (try labels.get(.{ .style = run.?.style, .anchor = .start, .box = null, .markup = run.?.content, .math = run.?.equation })) orelse {
+                const full = (try labels.get(.{ .style = run.?.style, .anchor = .start, .box = null, .markup = run.?.content, .math = run.?.equation, .syntax = flow_syntax })) orelse {
                     try whole(a, &pieces, &cuts, &item_of, &src_off, &src_len, item, mi);
                     continue;
                 };
@@ -1872,7 +1877,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             try out_issues.append(a, .{ .kind = .style_error, .region = ri, .item = item_of.items[index] });
                             break :blk 0.5 * region.pitch;
                         };
-                        const render = (try labels.get(.{ .style = run.style, .anchor = .start, .box = null, .markup = run.content, .math = run.equation })) orelse break :blk 0.5 * region.pitch;
+                        const render = (try labels.get(.{ .style = run.style, .anchor = .start, .box = null, .markup = run.content, .math = run.equation, .syntax = flow_syntax })) orelse break :blk 0.5 * region.pitch;
                         rr.* = render;
                         const d = render.design;
                         break :blk if (d.isEmpty()) 0 else if (rows) d.x1 - d.x0 else d.y1 - d.y0;

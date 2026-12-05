@@ -460,6 +460,8 @@ pub const all = [_]Element{
     .{ .id = "flow.remove", .kind = .button, .label = "Remove flow" },
     .{ .id = "flow.open", .kind = .button, .label = "Open flow workspace" },
     .{ .id = "flow-editor.text-size", .kind = .field, .label = "Editor text size (pt)" },
+    .{ .id = "flow-editor.markup", .kind = .choice, .label = "Entry style for new flows" },
+    .{ .id = "flow.markup", .kind = .choice, .label = "Entry style" },
     .{ .id = "flow.make-independent", .kind = .button, .label = "Make independent" },
     .{ .id = "panel.edit", .kind = .button, .label = "Edit panel" },
     .{ .id = "panel.release", .kind = .button, .label = "Release panel" },

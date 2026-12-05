@@ -768,3 +768,209 @@ test "letter case of a range" {
     try testing.expectEqualStrings("\\textbf{ÉTÉ} \\% $x$", (try changeCase(a, "\\textbf{été} \\% $x$", 0, 20, .upper)).src);
     try testing.expectEqualStrings("αβγ", (try changeCase(a, "ΑΒΓ", 0, 6, .lower)).src);
 }
+
+// Markdown and Typst (the owner, 2026-12-05: a flow's markup may be LaTeX,
+// Markdown without HTML, or Typst, never converted between). Their emphasis
+// is by delimiters that toggle: Markdown `*` or `_` italic, `**` or `__`
+// bold; Typst `_` italic, `*` bold. A run is read on its own, so what a run
+// opens it closes. Here the run's text is read as atoms (a character, an
+// escape, math between dollars) each with the emphasis on at it, the
+// delimiters dropped; a change writes the atoms again with delimiters
+// where what is on changes, bold outside italic.
+
+/// A flow's entry style: LaTeX-style, Markdown (a CommonMark subset, no
+/// HTML) or Typst-style. Styles of entry Graven reads itself, not the
+/// languages' own software (the owner, 2026-12-05).
+pub const Markup = enum {
+    latex,
+    markdown,
+    typst,
+
+    pub fn label(k: Markup) []const u8 {
+        return switch (k) {
+            .latex => "LaTeX-style",
+            .markdown => "Markdown",
+            .typst => "Typst-style",
+        };
+    }
+
+    fn italicMark(k: Markup) []const u8 {
+        return if (k == .typst) "_" else "*";
+    }
+    fn boldMark(k: Markup) []const u8 {
+        return if (k == .typst) "*" else "**";
+    }
+};
+
+const DAtom = struct { start: u32, end: u32, italic: bool, bold: bool };
+
+/// What a delimiter at `i` in `src` is: its length and the emphasis it
+/// toggles; null for none.
+fn delimiterAt(src: []const u8, i: usize, k: Markup) ?struct { len: u32, which: Emphasis } {
+    const c = src[i];
+    if (c != '*' and c != '_') return null;
+    if (k == .typst) return .{ .len = 1, .which = if (c == '*') .bold else .italic };
+    const double = i + 1 < src.len and src[i + 1] == c;
+    const inside_word = c == '_' and i > 0 and std.ascii.isAlphanumeric(src[i - 1]) and i + 1 < src.len and std.ascii.isAlphanumeric(src[i + 1]);
+    if (inside_word) return null;
+    return .{ .len = if (double) 2 else 1, .which = if (double) .bold else .italic };
+}
+
+/// `src`'s atoms (Markdown or Typst), and the emphasis on at each byte
+/// boundary is found by `stateAt`.
+fn delimitedAtoms(a: Allocator, src: []const u8, k: Markup) Allocator.Error![]DAtom {
+    var out: std.ArrayList(DAtom) = .empty;
+    var italic = false;
+    var bold = false;
+    var i: usize = 0;
+    while (i < src.len) {
+        if (delimiterAt(src, i, k)) |d| {
+            if (d.which == .bold) bold = !bold else italic = !italic;
+            i += d.len;
+            continue;
+        }
+        var end = i + 1;
+        if (src[i] == '\\' and i + 1 < src.len) {
+            end = i + 2;
+        } else if (src[i] == '$') {
+            end = if (std.mem.indexOfScalarPos(u8, src, i + 1, '$')) |e| e + 1 else src.len;
+        } else {
+            end = i + (std.unicode.utf8ByteSequenceLength(src[i]) catch 1);
+            end = @min(end, src.len);
+        }
+        try out.append(a, .{ .start = @intCast(i), .end = @intCast(end), .italic = italic, .bold = bold });
+        i = end;
+    }
+    return out.items;
+}
+
+/// The emphasis on at byte `at` (after the delimiters before it).
+fn delimitedStateAt(src: []const u8, at: u32, k: Markup) [2]bool {
+    var italic = false;
+    var bold = false;
+    var i: usize = 0;
+    while (i < src.len and i < at) {
+        if (delimiterAt(src, i, k)) |d| {
+            if (d.which == .bold) bold = !bold else italic = !italic;
+            i += d.len;
+            continue;
+        }
+        i += 1;
+    }
+    return .{ italic, bold };
+}
+
+/// Writes the delimiters that take emphasis from `from` to `to`.
+fn transition(a: Allocator, out: *std.ArrayList(u8), from: [2]bool, to: [2]bool, k: Markup) Allocator.Error!void {
+    var it = from[0];
+    if (it and (!to[0] or from[1] != to[1])) {
+        try out.appendSlice(a, k.italicMark());
+        it = false;
+    }
+    if (from[1] != to[1]) try out.appendSlice(a, k.boldMark());
+    if (to[0] and !it) try out.appendSlice(a, k.italicMark());
+}
+
+fn flagOf(e: Emphasis) usize {
+    return if (e == .italic) 0 else 1;
+}
+
+/// `setEmphasis` in a delimited markup (Markdown, Typst).
+pub fn setEmphasisIn(a: Allocator, src: []const u8, from: u32, to: u32, e: Emphasis, on: bool, k: Markup) Allocator.Error!Emphasized {
+    if (k == .latex) return setEmphasis(a, src, from, to, e, on);
+    const atoms = try delimitedAtoms(a, src, k);
+    var out: std.ArrayList(u8) = .empty;
+    var state: [2]bool = .{ false, false };
+    var new_from: ?u32 = null;
+    var new_to: u32 = 0;
+    const caret = from == to;
+    for (atoms) |at| {
+        var want: [2]bool = .{ at.italic, at.bold };
+        if (caret and new_from == null and at.start >= from) {
+            // The caret: the emphasis set (or taken off) there, empty, to
+            // type into.
+            var set = state;
+            set[flagOf(e)] = on;
+            try transition(a, &out, state, set, k);
+            new_from = @intCast(out.items.len);
+            new_to = new_from.?;
+            try transition(a, &out, set, state, k);
+        }
+        const inside = !caret and at.start >= from and at.start < to;
+        if (inside) want[flagOf(e)] = on;
+        try transition(a, &out, state, want, k);
+        state = want;
+        if (inside and new_from == null) new_from = @intCast(out.items.len);
+        try out.appendSlice(a, src[at.start..at.end]);
+        if (inside) new_to = @intCast(out.items.len);
+    }
+    if (caret and new_from == null) {
+        // At the end: what is set stays open to the end, closed there.
+        var set = state;
+        set[flagOf(e)] = on;
+        try transition(a, &out, state, set, k);
+        new_from = @intCast(out.items.len);
+        new_to = new_from.?;
+        state = set;
+    }
+    try transition(a, &out, state, .{ false, false }, k);
+    return .{ .src = out.items, .from = new_from orelse @intCast(out.items.len), .to = new_to };
+}
+
+/// `emphasisAt` in any markup.
+pub fn emphasisAtIn(a: Allocator, src: []const u8, at: u32, e: Emphasis, k: Markup) Allocator.Error!bool {
+    if (k == .latex) return emphasisAt(a, src, at, e);
+    return delimitedStateAt(src, at, k)[flagOf(e)];
+}
+
+/// `emphasisAll` in any markup.
+pub fn emphasisAllIn(a: Allocator, src: []const u8, from: u32, to: u32, e: Emphasis, k: Markup) Allocator.Error!bool {
+    if (k == .latex) return emphasisAll(a, src, from, to, e);
+    var any = false;
+    for (try delimitedAtoms(a, src, k)) |at| {
+        if (at.start < from or at.start >= to) continue;
+        if (!(if (e == .italic) at.italic else at.bold)) return false;
+        any = true;
+    }
+    return any;
+}
+
+/// `splitAt` in any markup: in a delimited one, the emphasis open at the
+/// split closed in the first part and opened again in the second.
+pub fn splitAtIn(a: Allocator, src: []const u8, offset: u32, k: Markup) Allocator.Error!?[2][]u8 {
+    if (k == .latex) return splitAt(a, src, offset);
+    // Not inside an escape or math.
+    for (try delimitedAtoms(a, src, k)) |at| if (offset > at.start and offset < at.end) return null;
+    const s = delimitedStateAt(src, offset, k);
+    var first: std.ArrayList(u8) = .empty;
+    try first.appendSlice(a, src[0..offset]);
+    try transition(a, &first, s, .{ false, false }, k);
+    var second: std.ArrayList(u8) = .empty;
+    try transition(a, &second, .{ false, false }, s, k);
+    try second.appendSlice(a, src[offset..]);
+    return .{ first.items, second.items };
+}
+
+test "Markdown and Typst emphasis set, read and split" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const r = try setEmphasisIn(a, "the brown fox", 4, 9, .italic, true, .markdown);
+    try testing.expectEqualStrings("the *brown* fox", r.src);
+    try testing.expectEqualStrings("brown", r.src[r.from..r.to]);
+    try testing.expect(try emphasisAllIn(a, r.src, r.from, r.to, .italic, .markdown));
+    const r2 = try setEmphasisIn(a, r.src, 4, 15, .bold, true, .markdown);
+    try testing.expectEqualStrings("the ***brown* fox**", r2.src);
+    const t = try setEmphasisIn(a, "the brown fox", 4, 9, .bold, true, .typst);
+    try testing.expectEqualStrings("the *brown* fox", t.src);
+    const off = try setEmphasisIn(a, "*word*", 1, 5, .bold, false, .typst);
+    try testing.expectEqualStrings("word", off.src);
+    const parts = (try splitAtIn(a, "x _ab_ y", 4, .typst)).?;
+    try testing.expectEqualStrings("x _a_", parts[0]);
+    try testing.expectEqualStrings("_b_ y", parts[1]);
+    const end = try setEmphasisIn(a, "**ab**", 4, 4, .bold, false, .markdown);
+    try testing.expectEqualStrings("**ab**", end.src);
+    const c = try setEmphasisIn(a, "ab", 1, 1, .italic, true, .typst);
+    try testing.expectEqualStrings("a__b", c.src);
+    try testing.expectEqual(@as(u32, 2), c.from);
+}

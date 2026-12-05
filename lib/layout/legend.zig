@@ -97,12 +97,21 @@ fn faceId(faces: []const *Face, f: *Face) ?R.FaceId {
 /// `markup` (a legend, or all math: `mode`) set on one line in style `st` of `g`, its glyphs' faces given
 /// by their place in `faces`. The render owns its memory (`deinit`).
 pub fn render(gpa: Allocator, g: *const glyphic.Engine, faces: []const *Face, st: Style, markup: []const u8, mode: glyphic.latex.Mode) !Render {
+    return renderIn(gpa, g, faces, st, markup, mode, .latex);
+}
+
+/// `render`, the markup in `syntax` (a flow's markup language).
+pub fn renderIn(gpa: Allocator, g: *const glyphic.Engine, faces: []const *Face, st: Style, markup: []const u8, mode: glyphic.latex.Mode, language: model.Markup) !Render {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
     var e = try glyphic.Expr.init(a);
     var spans: glyphic.entry.Spans = .{};
-    try glyphic.latex.parse(&e, &spans, markup, mode);
+    switch (language) {
+        .latex => try glyphic.latex.parse(&e, &spans, markup, mode),
+        .markdown => try glyphic.latex.parse(&e, &spans, markup, if (mode == .math) .math else .markdown),
+        .typst => try glyphic.typst.parse(&e, &spans, markup, if (mode == .math) .math else .legend),
+    }
     const outer = try a.dupe(glyphic.StyleId, &.{st.id});
     const r = glyphic.Resolver.init(g, &e, outer);
     // Empty fields are drawn as holes (not ink), so markup being typed

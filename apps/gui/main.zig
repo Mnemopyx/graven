@@ -6128,6 +6128,9 @@ fn loadPrefs() void {
     if (ps.get("flow_editor.size_pt")) |v| if (tomlFloat(v)) |f| {
         flow_editor_pt = std.math.clamp(f, 6, 48);
     };
+    if (ps.get("flow_editor.markup")) |v| if (v == .string) if (std.meta.stringToEnum(layout.model.Markup, v.string)) |k| {
+        flow_editor_markup = k;
+    };
     if (ps.get("ribbon.size")) |v| if (v == .string) if (std.meta.stringToEnum(RibbonSize, v.string)) |z| {
         ribbon_size = z;
     };
@@ -11365,6 +11368,19 @@ fn setFlowEditorPt(pt: f32) void {
     ps.put("flow_editor.size_pt", .{ .float = roundTo(flow_editor_pt, 10) }, .shared);
     if (ps.save(dvui.io)) |msg| tell(msg);
 }
+/// The entry style new flows are written in (editor configuration,
+/// `flow_editor.markup`: latex, markdown or typst); each flow keeps its own.
+/// Entry styles, not the languages: Graven reads them itself, using none of
+/// their official software (the owner, 2026-12-05).
+var flow_editor_markup: layout.model.Markup = .latex;
+
+fn setFlowEditorMarkup(k: layout.model.Markup) void {
+    flow_editor_markup = k;
+    const ps = &(prefs_store orelse return);
+    ps.put("flow_editor.markup", .{ .string = @tagName(k) }, .shared);
+    if (ps.save(dvui.io)) |msg| tell(msg);
+}
+
 const flow_editor_style_name = "Flow editor";
 
 /// The style a flow's galley is set in: the document's "Flow editor"
@@ -11450,11 +11466,48 @@ fn galleyPut(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), t: []const
     try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = kind });
 }
 
+/// A Markdown or Typst run (item `index`) as shown: its emphasis
+/// delimiters read (Markdown `*`/`_` italic, `**`/`__` bold; Typst `_`
+/// italic, `*` bold) and left out, an escaped character as itself.
+fn galleyDelimited(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, src: []const u8, markup: layout.model.Markup) !void {
+    var italic = false;
+    var bold = false;
+    var span_from = galley_text.items.len;
+    var i: usize = 0;
+    var math = false;
+    while (i < src.len) {
+        const c = src[i];
+        if (!math and (c == '*' or c == '_')) {
+            const double = markup == .markdown and i + 1 < src.len and src[i + 1] == c;
+            const in_word = markup == .markdown and c == '_' and i > 0 and std.ascii.isAlphanumeric(src[i - 1]) and i + 1 < src.len and std.ascii.isAlphanumeric(src[i + 1]);
+            if (!in_word) {
+                if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = italic, .bold = bold });
+                span_from = galley_text.items.len;
+                const is_bold = if (markup == .typst) c == '*' else double;
+                if (is_bold) bold = !bold else italic = !italic;
+                i += if (double) 2 else 1;
+                continue;
+            }
+        }
+        if (c == '$') math = !math;
+        if (!math and c == '\\' and i + 1 < src.len) {
+            try galley_text.append(a, src[i + 1]);
+            try galley_pos.append(a, .{ .index = index, .offset = @intCast(i) });
+            i += 2;
+            continue;
+        }
+        try galley_text.append(a, c);
+        try galley_pos.append(a, .{ .index = index, .offset = @intCast(i) });
+        i += 1;
+    }
+    if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = italic, .bold = bold });
+}
+
 /// Run `r` (item `index`) as shown: its emphasis tags read (\emph,
 /// \textit: italic; \strong, \textbf: bold; other groups and braces
 /// kept as they were) and left out, an escaped character as itself, the
 /// rest of its markup as written; an equation as its source.
-fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, r: layout.model.Run) !void {
+fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, r: layout.model.Run, markup: layout.model.Markup) !void {
     const src = r.content;
     if (r.equation) {
         const from = galley_text.items.len;
@@ -11463,6 +11516,7 @@ fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usi
         try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .equation });
         return;
     }
+    if (markup != .latex) return galleyDelimited(a, spans, index, src, markup);
     const Open = enum { italic, bold, plain };
     var stack: [32]Open = undefined;
     var depth: usize = 0;
@@ -11582,7 +11636,7 @@ fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void
             galleyPut(a, &spans, " ", .{ .index = i - 1, .offset = before }, .text) catch return;
         }
         switch (it.what) {
-            .run => |r| galleyRun(a, &spans, i, r) catch return,
+            .run => |r| galleyRun(a, &spans, i, r, state.model.markupOf(g, 0)) catch return,
             .tile => galleyPut(a, &spans, "\u{25A1}", .{ .index = i }, .tile) catch return,
             .hard_break, .paragraph => galleyPut(a, &spans, "\n", .{ .index = i }, .text) catch return,
         }
@@ -21448,6 +21502,8 @@ fn runButtonAction(inv: keymap.Invocation) bool {
             const name = state.model.freshName(&nb, .flows, "Flow");
             if (act(.addFlow, .{name})) |id| {
                 state.context = .{ .flow = id };
+                // In the editor's markup language.
+                if (flow_editor_markup != .latex) hist.join(&state.model, .setFlowMarkup, .{ id, flow_editor_markup }) catch {};
                 // Straight into its workspace, to be written.
                 open_flow_pending = id;
                 dvui.refresh(null, @src(), null);
@@ -34810,6 +34866,15 @@ fn flowProperties(id: layout.model.ObjectId) void {
         propName("Name");
         if (accepted.textField(@src(), f.name, .{ .expand = .horizontal, .id_extra = @intFromEnum(id) }, .{}, accepted.nonEmpty)) |name| act(.renameFlow, .{ id, name }) catch {};
     }
+    {
+        // Its entry style: changed, its text is not converted.
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = 5 });
+        defer row.deinit();
+        propName(asElement("flow.markup"));
+        const names = [_][]const u8{ "LaTeX-style", "Markdown (no HTML)", "Typst-style" };
+        var choice: usize = @intFromEnum(f.markup);
+        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 5 })) actV(.setFlowMarkup, .{ id, @as(layout.model.Markup, @enumFromInt(choice)) });
+    }
     if (f.tracks.items.len == 0) {
         propText("Tracks", "{s}", .{"none: unplaced"}, 2);
     } else for (f.tracks.items, 0..) |tid, k| {
@@ -34857,6 +34922,14 @@ fn galleyProperties(pi: Parent, ri: usize) void {
         const saved = pushGroup("flow-editor");
         defer popGroup(saved);
         if (numberProp(asElement("flow-editor.text-size"), flow_editor_pt, 6, 48, 1)) |v| setFlowEditorPt(@floatCast(v));
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
+            defer row.deinit();
+            propName(asElement("flow-editor.markup"));
+            const names = [_][]const u8{ "LaTeX-style", "Markdown (no HTML)", "Typst-style" };
+            var choice: usize = @intFromEnum(flow_editor_markup);
+            if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3 })) setFlowEditorMarkup(@enumFromInt(choice));
+        }
     }
     if (state.model.trackFlow(pi, ri)) |f| flowProperties(f.id);
 }
