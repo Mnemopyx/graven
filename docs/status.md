@@ -1279,6 +1279,15 @@ The owner (2026-12-05, cards): both colour slots and a prototype column; a colou
 - **Checked:** tests "colour slots…" (place), "a build sheet's prototype column…" (model); keyboard SVG unchanged; the deeds sample under Xvfb.
 - **Not yet:** a colour picker for slots (typed names or hex for now); colour slots on stroke styles; `\color{}` in markup.
 
+## The in-app guide: make a board game (2026-12-06, plan 11 built)
+
+- `apps/gui/guide.zig`: guides as data (chapters, steps, checks). One guide, "Make a board game" (Starward Estates), six chapters: board, money, cards, deeds, pieces, rulebook. A step has text (`{action:name}` shown as the action's key), an optional check, an element for Show me and a "where" hint.
+- Checks are named predicates on the document (`guideCheck` in main.zig): folds, a plan tiling a panel, a back face, a plan laying out a build sheet, sheet rows, a bed layout, a booklet, article pages. Progress is derived; only hand ticks (steps with no check) are saved, in the project file's `[guide]` table (`key`, `ticked`; lib/project).
+- The Guide pane is docked at the views' right (the views narrowed, never covered); Help › Guide (F1). Chapters list with progress; the open chapter shows its steps, Start this chapter / Open its part, Next chapter when done. Show me brings Properties in and pulses the element (a no-events subwindow over everything, 3 s), or says where to find it.
+- One project carried through: each chapter makes a part `<chapter>.graven` from a starter, the samples with the chapter's lesson left out (`starter_unfinished`: board without folds and plan; deeds, pieces, rulebook without their plans). New `GRAVEN_SAMPLE=money` (credit notes, seven values from a Note sheet). Prototypes gain Add a back face.
+- Start screen: a sixth card, "Make a board game", starts the guide. `GRAVEN_GUIDE_CHAPTER=n` starts chapter n.
+- Not yet: the pane in the pane layouts (it is a fixed 330 px column), Show me selecting the object a step needs, steps for the starters' first lessons that are hand-ticked today, guide text translated.
+
 ## Pages, articles and booklets: the rulebook (2026-12-06, plan 10 built)
 
 The owner (2026-12-06, cards): saddle-stitch and cut-and-stack bindings first, signatures later; page numbers and running heads as fields in ordinary tracks; creep compensation now, as a setting. Builds the pages model approved on 2026-12-04.

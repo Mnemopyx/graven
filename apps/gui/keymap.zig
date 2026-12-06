@@ -27,7 +27,7 @@ const A = actions.ActionDef;
 const B = actions.BindDef;
 
 pub const modes = [_]M{
-    .{ .name = "global", .kind = .root, .allows = &.{ "file", "edit", "panes", "views", "tools" } },
+    .{ .name = "global", .kind = .root, .allows = &.{ "file", "edit", "panes", "views", "tools", "help" } },
     // Prompts and small windows over the rest: Enter and Esc. One with a
     // text field takes typed text.
     .{ .name = "dialog", .kind = .dialog, .lifetime = .until_left, .parent = "global", .takes_text = true, .allows = &.{"dialog"} },
@@ -155,6 +155,8 @@ pub const action_defs = [_]A{
     .{ .name = "tools.inspector" },
     // Wasm widgets (prototype; developer mode only): a sample module's window.
     .{ .name = "tools.wasm-widgets" },
+    // The Guide pane (plan 11): open or put away.
+    .{ .name = "help.guide" },
     .{ .name = "file.save-as" },
     .{ .name = "edit.undo", .repeat = true },
     .{ .name = "edit.redo", .repeat = true },
@@ -484,6 +486,7 @@ pub const binds = [_]B{
     .{ .mode = "global", .chord = "primary+shift+backslash", .action = "views.split-across" },
     .{ .mode = "global", .chord = "primary+s", .action = "file.save" },
     .{ .mode = "global", .chord = "f12", .action = "tools.inspector" },
+    .{ .mode = "global", .chord = "f1", .action = "help.guide" },
     .{ .mode = "global", .chord = "primary+shift+s", .action = "file.save-as" },
     .{ .mode = "global", .chord = "primary+z", .action = "edit.undo" },
     .{ .mode = "global", .chord = "primary+shift+z", .action = "edit.redo" },

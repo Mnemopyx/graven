@@ -92,6 +92,11 @@ pub const Project = struct {
     parts: std.ArrayList(Part) = .empty,
     files: std.ArrayList(File) = .empty,
     links: std.ArrayList(Link) = .empty,
+    /// The guide followed in this project (plan 11), by key; "" none.
+    guide: []const u8 = "",
+    /// Its steps ticked by hand ("<chapter>.<step>"): only those no check
+    /// in the document can see.
+    guide_ticked: std.ArrayList([]const u8) = .empty,
     /// Keys Graven does not know, kept to be written back.
     unknown: std.ArrayList(toml.Entry) = .empty,
 
@@ -127,6 +132,21 @@ pub const Project = struct {
     pub fn partOf(p: *const Project, file: []const u8) ?usize {
         for (p.parts.items, 0..) |pt, i| if (std.mem.eql(u8, pt.file, file)) return i;
         return null;
+    }
+
+    /// Whether a guide step's tick (`key`) is saved.
+    pub fn ticked(p: *const Project, key: []const u8) bool {
+        for (p.guide_ticked.items) |t| if (std.mem.eql(u8, t, key)) return true;
+        return false;
+    }
+
+    /// Ticks or unticks a guide step by hand.
+    pub fn setTicked(p: *Project, key: []const u8, on: bool) Allocator.Error!void {
+        for (p.guide_ticked.items, 0..) |t, i| if (std.mem.eql(u8, t, key)) {
+            if (!on) _ = p.guide_ticked.orderedRemove(i);
+            return;
+        };
+        if (on) try p.guide_ticked.append(p.a(), try p.own(key));
     }
 
     const Kind = enum { parts, files, links };
@@ -179,6 +199,12 @@ pub const Project = struct {
             try putStr(&d, path(&kb, "links", l.key, "sha256"), l.sha256);
             try putStr(&d, path(&kb, "links", l.key, "licence"), l.licence);
             try putStr(&d, path(&kb, "links", l.key, "note"), l.note);
+        }
+        try putStr(&d, "guide.key", p.guide);
+        if (p.guide_ticked.items.len > 0) {
+            const vs = try d.arena.allocator().alloc(toml.Value, p.guide_ticked.items.len);
+            for (p.guide_ticked.items, vs) |s, *v| v.* = .{ .string = s };
+            try d.set("guide.ticked", .{ .array = vs });
         }
         for (p.unknown.items) |e| try d.set(e.key, e.value);
         return d.toText(gpa);
@@ -249,6 +275,16 @@ pub fn parse(gpa: Allocator, text: []const u8, diag: ?*toml.Diagnostic) ParseErr
                     p.version = s;
                     continue;
                 }
+            }
+        } else if (std.mem.eql(u8, table, "guide")) {
+            const field = it.rest();
+            if (std.mem.eql(u8, field, "key")) if (str) |s| {
+                p.guide = s;
+                continue;
+            };
+            if (std.mem.eql(u8, field, "ticked") and e.value == .array) {
+                for (e.value.array) |v| if (v == .string) try p.guide_ticked.append(a, try a.dupe(u8, v.string));
+                continue;
             }
         } else if (std.mem.eql(u8, table, "parts") or std.mem.eql(u8, table, "files") or std.mem.eql(u8, table, "links")) {
             const key = it.next() orelse continue;
@@ -514,4 +550,21 @@ test "a linked file is kept by its hash, checked when read back, and a changed o
     defer testing.allocator.free(file);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = "tampered" });
     try testing.expectEqual(LinkState.mismatch, linkState(testing.allocator, io, root, link));
+}
+
+test "a guide's key and its hand ticks are kept in the project file" {
+    const gpa = std.testing.allocator;
+    var p: Project = .init(gpa);
+    defer p.deinit();
+    p.guide = "board-game";
+    try p.setTicked("board.1", true);
+    try p.setTicked("money.2", true);
+    try p.setTicked("board.1", false);
+    const text = try p.toText(gpa);
+    defer gpa.free(text);
+    var q = try parse(gpa, text, null);
+    defer q.deinit();
+    try std.testing.expectEqualStrings("board-game", q.guide);
+    try std.testing.expect(q.ticked("money.2") and !q.ticked("board.1"));
+    try std.testing.expectEqual(@as(usize, 0), q.unknown.items.len);
 }
