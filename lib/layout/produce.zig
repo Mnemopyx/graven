@@ -352,11 +352,15 @@ pub const Imposed = struct {
     /// panel's index; those too big for any sheet (`imp.panels` indices).
     panel_placed: []const ?*const place.Placed = &.{},
     skipped_panels: []const usize = &.{},
+    /// A booklet's pages' solves (plan 10), by page; whether its pages
+    /// fit no sheet.
+    page_placed: []const ?*const place.Placed = &.{},
+    pages_too_big: bool = false,
 };
 
 /// The pieces `imp` lays out, found in `placeds` (every workspace's and
 /// panel's solve), and its sheets.
-pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition, placeds: []const *const place.Placed, panel_placeds: []const ?*const place.Placed) Allocator.Error!Imposed {
+pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition, placeds: []const *const place.Placed, panel_placeds: []const ?*const place.Placed, page_placeds: []const ?*const place.Placed) Allocator.Error!Imposed {
     const From = @typeInfo(@FieldType(Imposed, "from")).pointer.child;
     const Found = struct { sheet: usize, row: usize, copy: u32, piece: impose.Piece, from: From };
     var found: std.ArrayList(Found) = .empty;
@@ -403,10 +407,21 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
         try whole.append(a, .{ .w = p.w, .h = p.h, .leaves = try model.leavesOf(a, p.folds, p.w, p.h), .name = p.name });
     }
     const tiled = try impose.tilePanels(a, imp, whole.items);
-    const all = try a.alloc(impose.Sheet, got.sheets.len + tiled.sheets.len);
+    // An article as a booklet (plan 10): its pages' size from its first.
+    var book: []const impose.Sheet = &.{};
+    var too_big = false;
+    if (imp.article != .none and page_placeds.len > 0) {
+        const ai = m.articleIndex(imp.article);
+        const li = if (ai) |k| m.spaceIndex(m.articles.items[k].layout) else null;
+        if (li) |l| if (m.spaces.items[l].bound) |b| {
+            if (try impose.booklet(a, imp, b.width(), b.height(), page_placeds.len)) |sheets| book = sheets else too_big = true;
+        };
+    }
+    const all = try a.alloc(impose.Sheet, got.sheets.len + tiled.sheets.len + book.len);
     @memcpy(all[0..got.sheets.len], got.sheets);
-    @memcpy(all[got.sheets.len..], tiled.sheets);
-    return .{ .imp = imp, .pieces = pieces, .from = from, .sheets = all, .skipped = got.skipped, .panel_placed = pp, .skipped_panels = tiled.skipped };
+    @memcpy(all[got.sheets.len..][0..tiled.sheets.len], tiled.sheets);
+    @memcpy(all[got.sheets.len + tiled.sheets.len ..], book);
+    return .{ .imp = imp, .pieces = pieces, .from = from, .sheets = all, .skipped = got.skipped, .panel_placed = pp, .skipped_panels = tiled.skipped, .page_placed = page_placeds, .pages_too_big = too_big };
 }
 
 /// Tile `t` of a panel as printed on its sheet: the panel's pieces, art
@@ -465,6 +480,23 @@ pub fn sheetSide(a: Allocator, im: Imposed, k: usize, back: bool) Allocator.Erro
     if (sh.tile) |t| if (!back) if (t.panel < im.panel_placed.len) if (im.panel_placed[t.panel]) |pl| {
         try tileSide(a, pl, t, &arts, &labels);
     };
+    // A booklet's pages (plan 10): each page's whole content moved from
+    // its trim onto its slot.
+    for (if (back) sh.back_pages else sh.pages) |slot| {
+        const pg = slot.page orelse continue;
+        if (pg >= im.page_placed.len) continue;
+        const pl = im.page_placed[pg] orelse continue;
+        const map: geom.Affine = .{ .e = slot.at.x0, .f = slot.at.y0 };
+        var shapes: std.ArrayList(art_.Shape) = .empty;
+        for (pl.tiles) |pt| {
+            if (pt.spacer or pt.grid == .hole) continue;
+            try shapes.appendSlice(a, pt.shapes);
+        }
+        for (pl.art) |pa| if (!pa.cutout) try shapes.appendSlice(a, pa.shapes);
+        for (pl.rules) |r| try shapes.appendSlice(a, r.shapes);
+        try arts.append(a, .{ .index = pg, .box = slot.at, .shapes = try art_.transformShapes(a, shapes.items, map) });
+        for (pl.labels) |l| try labels.append(a, mapLabel(l, map));
+    }
     const cells = if (back) sh.backs else sh.cells;
     for (cells) |c| {
         const fr = im.from[c.piece];
@@ -512,7 +544,7 @@ pub fn imposedFiles(a: Allocator, m: *const model.Model, im: Imposed, op_name: [
         for (sh.marks) |p| try marks.append(a, .{ .at = p, .size = impose.mark_size });
         const front = try sheetSide(a, im, k, false);
         try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{d} {s} sheet {d} front.svg", .{ k_op + 1, name, k + 1 }), .data = try output.printSvg(a, &front, faces, page, marks.items, m.image_files.items, "#1d1d1b"), .op = k_op });
-        if (sh.backs.len > 0) {
+        if (sh.hasBack()) {
             const back = try sheetSide(a, im, k, true);
             if (back.art.len > 0 or back.labels.len > 0)
                 try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{d} {s} sheet {d} back.svg", .{ k_op + 1, name, k + 1 }), .data = try output.printSvg(a, &back, faces, page, &.{}, m.image_files.items, "#1d1d1b"), .op = k_op });
@@ -567,7 +599,7 @@ test "an imposed deck: each piece's text moved onto its cell, backs behind front
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const im = try imposed(a, &m, .{ .sheets = &.{id} }, &.{&s}, &.{});
+    const im = try imposed(a, &m, .{ .sheets = &.{id} }, &.{&s}, &.{}, &.{});
     try std.testing.expectEqual(2, im.pieces.len);
     try std.testing.expectEqual(1, im.sheets.len);
     const front = try sheetSide(a, im, 0, false);

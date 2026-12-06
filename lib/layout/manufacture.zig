@@ -257,6 +257,24 @@ pub const BedLayout = struct {
     spacing: f64 = 5,
 };
 
+/// How a booklet's sheets are bound (plan 10, the owner 2026-12-06:
+/// saddle-stitch and cut-and-stack first).
+pub const Binding = enum {
+    /// Sheets nested, folded down the middle and stapled on the fold.
+    saddle_stitch,
+    /// Pages two up in reading order: the sheets cut down the middle,
+    /// the left stack laid on the right one, then bound (stapled at the
+    /// edge, ring or comb).
+    cut_and_stack,
+
+    pub fn label(b: Binding) []const u8 {
+        return switch (b) {
+            .saddle_stitch => "Saddle-stitch (fold and staple)",
+            .cut_and_stack => "Cut and stack",
+        };
+    }
+};
+
 /// How a tiled panel's tiles meet (plan 8, the owner 2026-12-06: both,
 /// a setting): overlapping, each glued under the next; or butted, each
 /// trimmed at its edge and laid edge to edge on a backing.
@@ -355,6 +373,13 @@ pub const Imposition = struct {
     /// How far a tile reaches under its neighbour to the right and below,
     /// mm (`join` overlap).
     overlap: f64 = 10,
+    /// An article printed as a booklet (plan 10): its pages two to a
+    /// side, bound as `binding` says; `paper` its paper's thickness, mm,
+    /// for a saddle-stitched booklet's creep (inner sheets' pages moved
+    /// toward the fold so the fore edges trim even).
+    article: ObjectId = .none,
+    binding: Binding = .saddle_stitch,
+    paper: f64 = 0.1,
 
     /// The gutter used: its own, else none for a guillotine (cuts shared),
     /// twice the bleed for a cutter, twice the bleed and a lane for crop

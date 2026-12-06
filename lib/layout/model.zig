@@ -1258,6 +1258,44 @@ pub const Flow = struct {
     markup: Markup = .latex,
 };
 
+/// A page layout (plan 10, the pages model the owner approved
+/// 2026-12-04): a space whose boundary is a page's trim, its tracks a
+/// page's body (`TileRegion.body`: the article's text runs through
+/// them) and furniture (running heads, folios: tracks with their own
+/// text, whose fields {page}, {pages} and {article} each page fills).
+pub const PageLayout = struct {
+    w: f64 = 148,
+    h: f64 = 210,
+};
+
+/// A page an article made (plan 10): which article, and its number
+/// from 1.
+pub const PageOf = struct {
+    article: ObjectId,
+    number: u32,
+};
+
+/// An article (plan 10): a flow set on pages made from a page layout, as
+/// many as its text takes (the app counts them as it lays the text out:
+/// `pages`, joined to the edit that changed it). Pages are made by
+/// `syncArticles` from the layout and the count, never edited as such;
+/// their tracks hold the flow in page order. With `facing`, even pages
+/// take `layout_left` where it is set (a left-hand page). Its overview,
+/// a space of insets of its pages side by side (spreads when facing),
+/// is made with them.
+pub const Article = struct {
+    id: ObjectId = .none,
+    name: []const u8,
+    layout: ObjectId,
+    layout_left: ObjectId = .none,
+    flow: ObjectId,
+    facing: bool = true,
+    pages: u32 = 1,
+    /// What the pages were last made from (`layoutSignature`): made
+    /// again when it changes.
+    made_from: u64 = 0,
+};
+
 /// A style template (decided 2026-11-23, the owner): what a new flow's
 /// style comes from. A document has a Default one. Its styles are shared
 /// by the flows made from it: changing them changes every such flow that
@@ -1401,6 +1439,9 @@ pub const TileRegion = struct {
     alignment: Align = .start,
     /// The flow it is assigned to (see `Flow`): the content it holds.
     flow: ObjectId = .none,
+    /// On a page layout (plan 10): a body track, the article's text runs
+    /// through its copy on each page; else furniture, its own text copied.
+    body: bool = false,
     /// A use's track for a sketch's caption (`SketchCaption.id`): made
     /// and kept at its leader's end, its text the caption's base text,
     /// by `syncCaptions`. `.none` for every other track.
@@ -1770,6 +1811,13 @@ pub const Space = struct {
     /// space it is never listed with the frames nor output. Removed with
     /// the flow.
     galley: ObjectId = .none,
+    /// A page layout (plan 10): its trim is its boundary.
+    page_layout: ?PageLayout = null,
+    /// A page an article made (plan 10).
+    page: ?PageOf = null,
+    /// An article's overview (plan 10): the article's ID. Insets of its
+    /// pages, made with them.
+    pages_of: ObjectId = .none,
     /// The layers the editor draws besides the document's (the grid, the
     /// axes, the check results, the construction lines, the flow marks):
     /// in the space's stack, so the document's (the owner, 2026-11-22):
@@ -3251,6 +3299,8 @@ pub const Model = struct {
     cases: std.ArrayList(Case) = .empty,
     /// The flows: content and the tracks it runs through (see `Flow`).
     flows: std.ArrayList(Flow) = .empty,
+    /// Articles: flows set on pages (plan 10).
+    articles: std.ArrayList(Article) = .empty,
     /// Legend sheets: keypads' slot content as tables (see `LegendSheet`).
     sheets: std.ArrayList(LegendSheet) = .empty,
     /// Library objects' parameters taking their values from sheets' cells.
@@ -7917,6 +7967,7 @@ pub const Model = struct {
         try m.syncDials();
         try m.syncGridFills();
         try m.syncPrototypeSketches();
+        try m.syncArticles();
         if (m.sheets.items.len == 0) return;
         const al = m.arena.child_allocator;
         var near: std.ArrayList(TileId) = .empty;
@@ -10212,6 +10263,326 @@ pub const Model = struct {
     }
 
     /// A new flow named `name`, empty and unplaced. Returns its ID.
+    // Pages, page layouts and articles (plan 10) ---------------------
+
+    /// Adds a page layout `w` × `h` mm named `name`; its index.
+    pub fn addPageLayout(m: *Model, name: []const u8, w: f64, h: f64) Error!usize {
+        if (!(w > 0 and h > 0)) return error.BadSize;
+        if (m.canvasIndex() == null) return error.NoRoom;
+        const sid = m.spaces.items.len;
+        try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .bound = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, .page_layout = .{ .w = w, .h = h } });
+        try m.addBaseLayer(sid);
+        m.revision += 1;
+        return sid;
+    }
+
+    /// Makes track `region` of `parent` a page layout's body track (the
+    /// article's text runs through it) or furniture.
+    pub fn setRegionBody(m: *Model, parent: Parent, region: usize, body: bool) Error!void {
+        if (!m.hasParent(parent) or region >= m.regionsIn(parent).len) return error.NoSuchRow;
+        m.regionsIn(parent)[region].body = body;
+        m.revision += 1;
+    }
+
+    /// Adds an article: flow `flow` set on pages from page layout
+    /// `layout` (a space's ID). Its index.
+    pub fn addArticle(m: *Model, name: []const u8, layout: ObjectId, flow_id: ObjectId) Error!usize {
+        const li = m.spaceIndex(layout) orelse return error.NoSuchItem;
+        if (m.spaces.items[li].page_layout == null) return error.NoSuchItem;
+        const fi = m.flowIndex(flow_id) orelse return error.NoSuchObject;
+        m.flows.items[fi].first_order = true;
+        try m.articles.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .layout = layout, .flow = flow_id });
+        m.revision += 1;
+        try m.syncArticles();
+        return m.articles.items.len - 1;
+    }
+
+    pub fn articleIndex(m: *const Model, id: ObjectId) ?usize {
+        if (id == .none) return null;
+        for (m.articles.items, 0..) |x, i| if (x.id == id) return i;
+        return null;
+    }
+
+    /// Sets article `id`'s settings (its layouts, facing), its pages and
+    /// made state kept.
+    pub fn setArticle(m: *Model, id: ObjectId, next: Article) Error!void {
+        const k = m.articleIndex(id) orelse return error.NoSuchObject;
+        var n = next;
+        n.id = id;
+        n.name = try m.a().dupe(u8, next.name);
+        n.made_from = m.articles.items[k].made_from;
+        m.articles.items[k] = n;
+        m.revision += 1;
+    }
+
+    /// How many pages article `id` takes (the app's count, as its text
+    /// lays out), at least one.
+    pub fn setArticlePages(m: *Model, id: ObjectId, pages: u32) Error!void {
+        const k = m.articleIndex(id) orelse return error.NoSuchObject;
+        m.articles.items[k].pages = @max(1, @min(pages, 999));
+        m.revision += 1;
+    }
+
+    /// Article `id`'s pages' spaces, by number (index 0: page 1); null
+    /// where a page is not made.
+    pub fn articlePages(m: *const Model, al: Allocator, id: ObjectId) Allocator.Error![]?usize {
+        const k = m.articleIndex(id) orelse return &.{};
+        const out = try al.alloc(?usize, m.articles.items[k].pages);
+        @memset(out, null);
+        for (m.spaces.items, 0..) |sp, si| if (sp.page) |pg| {
+            if (pg.article == id and pg.number >= 1 and pg.number <= out.len) out[pg.number - 1] = si;
+        };
+        return out;
+    }
+
+    /// The layout article `a` sets page `number` on.
+    fn layoutFor(m: *const Model, ar: Article, number: u32) ?usize {
+        if (ar.facing and number % 2 == 0) if (m.spaceIndex(ar.layout_left)) |l| return l;
+        return m.spaceIndex(ar.layout);
+    }
+
+    /// What an article's pages are made from: its layouts' trims, tracks
+    /// and furniture text, its flow, its name and facing.
+    fn layoutSignature(m: *const Model, ar: Article) u64 {
+        var h: std.hash.Wyhash = .init(0);
+        h.update(ar.name);
+        h.update(std.mem.asBytes(&ar.facing));
+        h.update(std.mem.asBytes(&ar.flow));
+        for ([_]ObjectId{ ar.layout, ar.layout_left }) |lid| {
+            const li = m.spaceIndex(lid) orelse continue;
+            const sp = m.spaces.items[li];
+            if (sp.bound) |b| h.update(std.mem.asBytes(&b));
+            for (sp.regions.items) |r| {
+                h.update(r.name);
+                h.update(std.mem.asBytes(&r.origin));
+                h.update(std.mem.asBytes(&r.w));
+                h.update(std.mem.asBytes(&r.h));
+                h.update(std.mem.asBytes(&r.pitch));
+                h.update(std.mem.asBytes(&r.body));
+                h.update(std.mem.asBytes(&r.alignment));
+                if (r.style) |st| h.update(std.mem.asBytes(&st));
+                if (r.body) continue;
+                const fi = m.flowIndex(r.flow) orelse continue;
+                const f = m.flows.items[fi];
+                h.update(std.mem.asBytes(&f.style));
+                for (f.items.items) |it| switch (it.what) {
+                    .run => |run| {
+                        h.update(run.content);
+                        h.update(std.mem.asBytes(&run.style));
+                    },
+                    .hard_break => h.update("\n"),
+                    .paragraph => |pp| h.update(std.mem.asBytes(&pp)),
+                    .tile => {},
+                };
+            }
+        }
+        return h.final();
+    }
+
+    /// `text` with the page fields filled: {page}, {pages}, {article}.
+    pub fn fillPageFields(al: Allocator, text: []const u8, page: u32, pages: u32, article: []const u8) Allocator.Error![]const u8 {
+        // Typed as text into LaTeX-style markup, the braces are escaped.
+        const Field = struct { plain: []const u8, escaped: []const u8, which: u2 };
+        const fields = [_]Field{
+            .{ .plain = "{pages}", .escaped = "\\{pages\\}", .which = 1 },
+            .{ .plain = "{page}", .escaped = "\\{page\\}", .which = 0 },
+            .{ .plain = "{article}", .escaped = "\\{article\\}", .which = 2 },
+        };
+        var out: std.ArrayList(u8) = .empty;
+        var i: usize = 0;
+        outer: while (i < text.len) {
+            const rest = text[i..];
+            for (fields) |f| for ([_][]const u8{ f.plain, f.escaped }) |form| {
+                if (!std.mem.startsWith(u8, rest, form)) continue;
+                switch (f.which) {
+                    0 => try out.print(al, "{d}", .{page}),
+                    1 => try out.print(al, "{d}", .{pages}),
+                    else => try out.appendSlice(al, article),
+                }
+                i += form.len;
+                continue :outer;
+            };
+            try out.append(al, text[i]);
+            i += 1;
+        }
+        return out.toOwnedSlice(al);
+    }
+
+    /// Makes each article's pages as its count and layouts say: missing
+    /// pages made from their layout (body tracks joined to the article's
+    /// flow in page order, furniture copied with its fields filled),
+    /// pages past the count removed, every page made again when what
+    /// they are made from changed; and its overview's insets. Run after
+    /// every action.
+    pub fn syncArticles(m: *Model) Error!void {
+        for (0..m.articles.items.len) |ai| {
+            const ar = m.articles.items[ai];
+            if (m.spaceIndex(ar.layout) == null or m.flowIndex(ar.flow) == null) continue;
+            const sig = m.layoutSignature(ar);
+            var changed = false;
+            // Pages past the count, or all when what they are made from
+            // changed (pages' furniture shows the page count too).
+            var k = m.spaces.items.len;
+            while (k > 0) {
+                k -= 1;
+                const pg = m.spaces.items[k].page orelse continue;
+                if (pg.article != ar.id) continue;
+                if (sig != ar.made_from or pg.number > ar.pages) {
+                    // Its furniture's own flows go with it.
+                    var own: [64]ObjectId = undefined;
+                    var n: usize = 0;
+                    for (m.spaces.items[k].regions.items) |r| if (r.flow != ar.flow and n < own.len) {
+                        own[n] = r.flow;
+                        n += 1;
+                    };
+                    try m.removeSpace(k);
+                    for (own[0..n]) |fid| if (m.flowIndex(fid)) |fi| {
+                        if (m.flows.items[fi].tracks.items.len == 0) _ = m.flows.orderedRemove(fi);
+                    };
+                    changed = true;
+                }
+            }
+            if (m.overviewOf(ar.id) == null) try m.makeOverview(ar);
+            const al = m.arena.child_allocator;
+            const have = try m.articlePages(al, ar.id);
+            defer al.free(have);
+            for (have, 1..) |got, number| {
+                if (got) |pi| {
+                    // Its folios, the count having changed.
+                    const li = m.layoutFor(ar, @intCast(number)) orelse continue;
+                    const lregs = m.spaces.items[li].regions.items;
+                    const pregs = m.spaces.items[pi].regions.items;
+                    for (lregs, 0..) |lr, j| if (!lr.body and j < pregs.len) try m.fillFurniture(ar, @intCast(number), lr.flow, pregs[j].flow);
+                    continue;
+                }
+                try m.makePage(ar, @intCast(number));
+                changed = true;
+            }
+            m.articles.items[ai].made_from = sig;
+            if (changed) try m.makeOverview(m.articles.items[ai]);
+        }
+    }
+
+    /// The space of article `id`'s overview.
+    pub fn overviewOf(m: *const Model, id: ObjectId) ?usize {
+        for (m.spaces.items, 0..) |sp, i| if (sp.pages_of == id) return i;
+        return null;
+    }
+
+    /// Furniture flow `dst_id` on page `number` of article `ar` set from
+    /// its layout track's flow `src_id`: its text, the page fields
+    /// filled. Left as it is when that is what it holds already.
+    fn fillFurniture(m: *Model, ar: Article, number: u32, src_id: ObjectId, dst_id: ObjectId) Error!void {
+        const src = m.flowIndex(src_id) orelse return;
+        const dst = m.flowIndex(dst_id) orelse return;
+        const al = m.arena.child_allocator;
+        var want: std.ArrayList(Item) = .empty;
+        defer {
+            for (want.items) |it| if (it.what == .run) al.free(it.what.run.content);
+            want.deinit(al);
+        }
+        for (m.flows.items[src].items.items) |it| {
+            var n = it;
+            switch (it.what) {
+                .run => |run| n.what = .{ .run = .{ .style = run.style, .content = try fillPageFields(al, run.content, number, ar.pages, ar.name), .equation = run.equation } },
+                .tile => continue,
+                else => {},
+            }
+            try want.append(al, n);
+        }
+        const have = m.flows.items[dst].items.items;
+        const same = have.len == want.items.len and for (have, want.items) |h, w| {
+            if (std.meta.activeTag(h.what) != std.meta.activeTag(w.what)) break false;
+            if (h.what == .run and !std.mem.eql(u8, h.what.run.content, w.what.run.content)) break false;
+        } else true;
+        if (same) return;
+        const sf = m.flows.items[src];
+        const d = &m.flows.items[dst];
+        d.style = sf.style;
+        d.paragraph = sf.paragraph;
+        d.paragraph_default = sf.paragraph_default;
+        d.leading = sf.leading;
+        d.markup = sf.markup;
+        d.items.clearRetainingCapacity();
+        for (want.items) |w| {
+            var n = w;
+            if (w.what == .run) n.what.run.content = try m.a().dupe(u8, w.what.run.content);
+            try d.items.append(m.a(), n);
+        }
+        m.revision += 1;
+    }
+
+    /// Page `number` of article `ar` made from its layout.
+    fn makePage(m: *Model, ar: Article, number: u32) Error!void {
+        const li = m.layoutFor(ar, number) orelse return;
+        const lay = m.spaces.items[li];
+        const pl = lay.page_layout orelse PageLayout{};
+        const sid = m.spaces.items.len;
+        var nb: [160]u8 = undefined;
+        const name = std.fmt.bufPrint(&nb, "{s}, page {d}", .{ ar.name, number }) catch "Page";
+        try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .bound = lay.bound orelse .{ .x0 = 0, .y0 = 0, .x1 = pl.w, .y1 = pl.h }, .page = .{ .article = ar.id, .number = number } });
+        try m.addBaseLayer(sid);
+        const parent: Parent = .{ .space = sid };
+        // The flow's tracks before this page's: its body tracks go after
+        // the last body track of an earlier page.
+        const fi = m.flowIndex(ar.flow).?;
+        var at: usize = 0;
+        for (m.flows.items[fi].tracks.items, 0..) |tid, n| if (m.trackById(tid)) |t| switch (t.parent) {
+            .space => |ps| if (m.spaces.items[ps].page) |pg| {
+                if (pg.article == ar.id and pg.number < number) at = n + 1;
+            },
+            else => {},
+        };
+        const al = m.arena.child_allocator;
+        const regions = try al.dupe(TileRegion, m.spaces.items[li].regions.items);
+        defer al.free(regions);
+        for (regions) |r| {
+            const nr = r;
+            const ri = try m.addRegion(parent, nr);
+            if (r.body) {
+                try m.assignTrack(parent, ri, ar.flow, at);
+                at += 1;
+                continue;
+            }
+            // Furniture: the layout track's text, its fields filled.
+            try m.fillFurniture(ar, number, r.flow, m.regionsIn(parent)[ri].flow);
+        }
+        m.revision += 1;
+    }
+
+    /// Article `ar`'s overview made again: an inset of each page, side by
+    /// side, pages after the first in spreads when it is facing.
+    fn makeOverview(m: *Model, ar: Article) Error!void {
+        const si = m.overviewOf(ar.id) orelse blk: {
+            const sid = m.spaces.items.len;
+            var nb: [160]u8 = undefined;
+            const name = std.fmt.bufPrint(&nb, "{s}: pages", .{ar.name}) catch "Pages";
+            try m.spaces.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .pages_of = ar.id });
+            try m.addBaseLayer(sid);
+            break :blk sid;
+        };
+        m.spaces.items[si].views.clearRetainingCapacity();
+        const al = m.arena.child_allocator;
+        const pages = try m.articlePages(al, ar.id);
+        defer al.free(pages);
+        const gap = 12.0;
+        for (pages, 1..) |got, number| {
+            const pi = got orelse continue;
+            const b = m.spaces.items[pi].bound orelse continue;
+            const w = b.width();
+            const n: f64 = @floatFromInt(number);
+            // Facing: page 1 alone on the right; then 2-3, 4-5 as spreads.
+            const x = if (ar.facing) blk: {
+                const spread = @floor(n / 2);
+                const left = @as(u32, @intCast(number)) % 2 == 0;
+                break :blk spread * (2 * w + gap) + (if (left) 0 else w);
+            } else (n - 1) * (w + gap);
+            var nb: [64]u8 = undefined;
+            try m.spaces.items[si].views.append(m.a(), .{ .id = m.newId(), .name = try m.a().dupe(u8, std.fmt.bufPrint(&nb, "Page {d}", .{number}) catch "Page"), .source = m.spaces.items[pi].id, .at = .{ .x = x, .y = 0 }, .window = b });
+        }
+        m.revision += 1;
+    }
+
     pub fn addFlow(m: *Model, name: []const u8) Error!ObjectId {
         const fi = try m.newFlow(name, .none);
         m.flows.items[fi].first_order = true;
@@ -15401,4 +15772,46 @@ test "a build sheet's prototype column: a row makes its piece of the prototype i
     try m.syncSheets();
     try std.testing.expectEqual(second, m.flows.items[m.flowIndex(deck).?].items.items[1].tileOf().?);
     try std.testing.expectEqual(deed, m.tileConst(second).prototype);
+}
+
+test "an article: pages made from its layout as many as it takes, its text through their body tracks, folios filled" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const body = try m.addStyle("Body", .{ .cap_height = 2.5 });
+    const li = try m.addPageLayout("A5", 148, 210);
+    const lp: Parent = .{ .space = li };
+    const text = try m.addTracks(lp, .{ .name = "Text", .origin = .{ .x = 15, .y = 190 }, .style = body, .count = 30, .length = 23.6, .pitch = 5 });
+    try m.setRegionBody(lp, text, true);
+    const folio = try m.addTracks(lp, .{ .name = "Folio", .origin = .{ .x = 15, .y = 12 }, .kind = .track, .style = body, .count = 1, .length = 23.6, .pitch = 5 });
+    _ = try m.insertText(lp, folio, .{ .index = 0 }, "{page} of {pages}", body);
+    const flow = try m.addFlow("Rules");
+    const ai = try m.addArticle("Rules", m.spaces.items[li].id, flow);
+    const id = m.articles.items[ai].id;
+    try m.setArticlePages(id, 3);
+    try m.syncArticles();
+    const pages = try m.articlePages(std.testing.allocator, id);
+    defer std.testing.allocator.free(pages);
+    try std.testing.expectEqual(3, pages.len);
+    for (pages) |p| try std.testing.expect(p != null);
+    // The flow runs through the pages' body tracks in page order.
+    const f = m.flows.items[m.flowIndex(flow).?];
+    try std.testing.expectEqual(3, f.tracks.items.len);
+    for (f.tracks.items, pages) |tid, p| try std.testing.expectEqual(Parent{ .space = p.? }, m.trackById(tid).?.parent);
+    // Page 2's folio.
+    const p2: Parent = .{ .space = pages[1].? };
+    const items = m.flowItems(p2, 1);
+    try std.testing.expectEqualStrings("2 of 3", items[0].what.run.content);
+    // Fewer pages: the last goes, the folios say so.
+    const flows_before = m.flows.items.len;
+    try m.setArticlePages(id, 2);
+    try m.syncArticles();
+    const after = try m.articlePages(std.testing.allocator, id);
+    defer std.testing.allocator.free(after);
+    try std.testing.expectEqual(2, after.len);
+    try std.testing.expectEqualStrings("1 of 2", m.flowItems(.{ .space = after[0].? }, 1)[0].what.run.content);
+    try std.testing.expectEqual(2, m.flows.items[m.flowIndex(flow).?].tracks.items.len);
+    try std.testing.expect(m.flows.items.len < flows_before);
+    // The overview: an inset a page.
+    try std.testing.expectEqual(2, m.spaces.items[m.overviewOf(id).?].views.items.len);
 }

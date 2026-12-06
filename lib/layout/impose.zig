@@ -47,7 +47,94 @@ pub const Sheet = struct {
     grid: Box,
     /// A tile of a panel printed whole (plan 8), when it is one.
     tile: ?PanelTile = null,
+    /// A booklet's pages (plan 10): front, and back as seen from the back.
+    pages: []const PageSlot = &.{},
+    back_pages: []const PageSlot = &.{},
+
+    /// Whether it prints a back.
+    pub fn hasBack(s: Sheet) bool {
+        return s.backs.len > 0 or s.back_pages.len > 0;
+    }
 };
+
+/// A booklet page's place on a sheet (plan 10): which page (from 0;
+/// null: a blank padding the booklet to a multiple of four), and its
+/// trim box on the sheet.
+pub const PageSlot = struct { page: ?usize, at: Box };
+
+/// An article's `count` pages, each `w` × `h` mm, imposed as a booklet
+/// (plan 10): two pages side by side, centred on each side of a sheet,
+/// padded with blanks to a multiple of four. Saddle-stitched: sheets
+/// nest (the first sheet outermost), front = last and first, back (seen
+/// from the back, the sheet turned over on its short edge) = second and
+/// second to last; each sheet `paper` mm further in than the one outside
+/// it moves its pages that much toward the fold (creep). Cut and stack:
+/// the left halves hold the first half of the pages in order, the right
+/// halves the rest. Null when two pages don't fit the usable area.
+pub fn booklet(a: Allocator, imp: Imposition, w: f64, h: f64, count: usize) Allocator.Error!?[]const Sheet {
+    if (count == 0 or !(w > 0 and h > 0)) return &.{};
+    const size = imp.size();
+    // Pages print to their trim (no bleed): inside the printer's margin.
+    const mg = imp.media.margin;
+    if (2 * w > size.x - 2 * mg + 1e-9 or h > size.y - 2 * mg + 1e-9) return null;
+    const n = (count + 3) / 4 * 4;
+    const sheets_n = n / 4;
+    const x0 = (size.x - 2 * w) / 2;
+    const y0 = (size.y - h) / 2;
+    const fold = size.x / 2;
+    const out = try a.alloc(Sheet, sheets_n);
+    for (out, 0..) |*sh, s| {
+        // Pages numbered from 1 here; slots hold them from 0.
+        var fl: usize = 0;
+        var fr: usize = 0;
+        var bl: usize = 0;
+        var br: usize = 0;
+        var shift: f64 = 0;
+        switch (imp.binding) {
+            .saddle_stitch => {
+                fl = n - 2 * s;
+                fr = 2 * s + 1;
+                bl = 2 * s + 2;
+                br = n - 2 * s - 1;
+                shift = @as(f64, @floatFromInt(s)) * imp.paper;
+            },
+            .cut_and_stack => {
+                const half = 2 * sheets_n;
+                fl = 2 * s + 1;
+                fr = half + 2 * s + 1;
+                bl = half + 2 * s + 2;
+                br = 2 * s + 2;
+            },
+        }
+        const left: Box = .{ .x0 = x0 + shift, .y0 = y0, .x1 = x0 + w + shift, .y1 = y0 + h };
+        const right: Box = .{ .x0 = x0 + w - shift, .y0 = y0, .x1 = x0 + 2 * w - shift, .y1 = y0 + h };
+        const slot = struct {
+            fn of(p: usize, c: usize, b: Box) PageSlot {
+                return .{ .page = if (p >= 1 and p <= c) p - 1 else null, .at = b };
+            }
+        };
+        const front = try a.dupe(PageSlot, &.{ slot.of(fl, count, left), slot.of(fr, count, right) });
+        const back = try a.dupe(PageSlot, &.{ slot.of(bl, count, left), slot.of(br, count, right) });
+        // Marks: the fold (or the cut) above and below the pages, and
+        // trim marks at the spread's outer corners.
+        var marks: std.ArrayList(Line) = .empty;
+        const t = 4.0;
+        const c = 2.0;
+        try marks.append(a, .{ .p0 = .{ .x = fold, .y = y0 + h + c }, .p1 = .{ .x = fold, .y = y0 + h + c + t } });
+        try marks.append(a, .{ .p0 = .{ .x = fold, .y = y0 - c }, .p1 = .{ .x = fold, .y = y0 - c - t } });
+        const sx0 = @min(left.x0, x0);
+        const sx1 = @max(right.x1, x0 + 2 * w);
+        for ([_]f64{ sx0, sx1 }) |x| for ([_]f64{ y0, y0 + h }) |y| {
+            const dx: f64 = if (x == sx0) -1 else 1;
+            const dy: f64 = if (y == y0) -1 else 1;
+            try marks.append(a, .{ .p0 = .{ .x = x + dx * c, .y = y }, .p1 = .{ .x = x + dx * (c + t), .y = y } });
+            try marks.append(a, .{ .p0 = .{ .x = x, .y = y + dy * c }, .p1 = .{ .x = x, .y = y + dy * (c + t) } });
+        };
+        sh.* = .{ .cells = &.{}, .lines = marks.items, .grid = .{ .x0 = sx0, .y0 = y0, .x1 = sx1, .y1 = y0 + h }, .pages = front, .back_pages = back };
+    }
+    return out;
+}
+
 
 /// A piece of a panel printed over several sheets (plan 8): what of the
 /// panel it shows and where that lands on its sheet.
@@ -521,4 +608,35 @@ test "imposition: a 500 mm board tiled on Letter, split at its folds first" {
     const butt = try tilePanels(a, .{ .bleed = 0, .join = .butt, .turn = false }, &.{.{ .w = 500, .h = 500, .leaves = &.{} }});
     try testing.expectEqual(6, butt.sheets.len);
     try testing.expectApproxEqAbs(500.0 / 3.0, butt.sheets[0].tile.?.print.width(), 1e-9);
+}
+
+test "a booklet: saddle-stitched pages paired for the fold, padded, creep toward the fold; cut and stack in reading halves" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var imp: Imposition = .{ .media = .{ .name = "A4", .w = 210, .h = 297, .margin = 0 }, .landscape = true, .paper = 0.1 };
+    // Ten A5 pages: twelve with two blanks, three sheets.
+    const sheets = (try booklet(a, imp, 148, 210, 10)).?;
+    try std.testing.expectEqual(3, sheets.len);
+    // Outer sheet: 12 (a blank) and 1; back 2 and 11 (a blank).
+    try std.testing.expectEqual(null, sheets[0].pages[0].page);
+    try std.testing.expectEqual(0, sheets[0].pages[1].page.?);
+    try std.testing.expectEqual(1, sheets[0].back_pages[0].page.?);
+    try std.testing.expectEqual(null, sheets[0].back_pages[1].page);
+    // Centre sheet: 8 and 5, back 6 and 7; moved 0.2 toward the fold.
+    try std.testing.expectEqual(7, sheets[2].pages[0].page.?);
+    try std.testing.expectEqual(4, sheets[2].pages[1].page.?);
+    try std.testing.expectEqual(5, sheets[2].back_pages[0].page.?);
+    try std.testing.expectApproxEqAbs(sheets[0].pages[0].at.x0 + 0.2, sheets[2].pages[0].at.x0, 1e-9);
+    try std.testing.expectApproxEqAbs(sheets[0].pages[1].at.x0 - 0.2, sheets[2].pages[1].at.x0, 1e-9);
+    // Cut and stack, eight pages: fronts 1|5, 3|7; backs 6|2, 8|4.
+    imp.binding = .cut_and_stack;
+    const cs = (try booklet(a, imp, 148, 210, 8)).?;
+    try std.testing.expectEqual(2, cs.len);
+    try std.testing.expectEqual(0, cs[0].pages[0].page.?);
+    try std.testing.expectEqual(4, cs[0].pages[1].page.?);
+    try std.testing.expectEqual(5, cs[0].back_pages[0].page.?);
+    try std.testing.expectEqual(3, cs[1].back_pages[1].page.?);
+    // Too big for the sheet.
+    try std.testing.expect((try booklet(a, imp, 210, 297, 4)) == null);
 }

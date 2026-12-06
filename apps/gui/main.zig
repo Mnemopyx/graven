@@ -3766,6 +3766,51 @@ fn forgetThreads() void {
 }
 var doc_generation: u64 = 0;
 
+/// Articles' page counts (plan 10) kept up with their text: a page more
+/// while the last page's body overflows, one fewer while it holds none
+/// of the text; each change joined to the edit that caused it, one a
+/// layout, so the count settles over a few frames.
+fn syncArticlePages() void {
+    const m = &state.model;
+    const ar = std.heap.page_allocator;
+    for (m.articles.items) |a| {
+        const pages = m.articlePages(ar, a.id) catch continue;
+        defer ar.free(pages);
+        if (pages.len == 0) continue;
+        const last = pages[pages.len - 1] orelse continue;
+        const pl = placedOf(.{ .space = last }) orelse continue;
+        const regions = m.spaces.items[last].regions.items;
+        var over = false;
+        for (pl.issues) |is| if ((is.kind == .row_overflow or is.kind == .past_soft_area) and is.region != null and is.region.? < regions.len and regions[is.region.?].body) {
+            over = true;
+        };
+        var used = false;
+        for (pl.tracks) |t| if (t.parent.eql(.{ .space = last }) and t.member < regions.len and regions[t.member].body) {
+            // A segment the flow reached: past the first, or with text.
+            if (t.local > 0) used = true;
+        };
+        for (pl.labels) |l| if (l.run) |r| {
+            if (l.tile == null and r.parent.eql(.{ .space = last }) and r.region < regions.len and regions[r.region].body) used = true;
+        };
+        if (!used) for (pl.labels) |l| {
+            // Text placed inside a body track's area.
+            for (regions) |rg| if (rg.body) {
+                const top = rg.origin.y;
+                const bottom = rg.origin.y - rg.h * rg.pitch;
+                if (l.box.y1 <= top + 0.01 and l.box.y0 >= bottom - 0.01 and l.box.x0 >= rg.origin.x - 0.01 and l.box.x1 <= rg.origin.x + rg.w * rg.pitch + 0.01) used = true;
+            };
+        };
+        if (over) {
+            _ = hist.join(m, .setArticlePages, .{ a.id, a.pages + 1 }) catch {};
+            return;
+        }
+        if (!used and a.pages > 1) {
+            _ = hist.join(m, .setArticlePages, .{ a.id, a.pages - 1 }) catch {};
+            return;
+        }
+    }
+}
+
 /// After the panels are laid out: where an edit moved where a thread goes
 /// on into another panel, those downstream are behind; a batch for the
 /// worker brings them up to date. With composed fonts (whose faces the
@@ -3812,6 +3857,9 @@ fn followThreads(labels: *layout.Labels) !void {
 /// font changed.
 fn update() !void {
     followContext();
+    // Articles' page counts from the last layout, while it is current
+    // (a change re-solves below).
+    if (!catching_up and state.placed_rev == state.model.revision) syncArticlePages();
     if (state.font_loaded != state.font_choice and state.fonts.len > 0) {
         const f = state.fonts[state.font_choice];
         const bytes = try std.Io.Dir.cwd().readFileAlloc(dvui.io, f.path, state.gpa, .limited(64 << 20));
@@ -4601,6 +4649,8 @@ fn frame() !dvui.App.Result {
                 loadBoardSample();
             } else if (std.mem.eql(u8, which, "pieces")) {
                 loadPiecesSample();
+            } else if (std.mem.eql(u8, which, "rulebook")) {
+                loadRulebookSample();
             } else if (std.mem.eql(u8, which, "dial")) {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
@@ -16806,6 +16856,31 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
             changed = true;
         }
     }
+    // An article as a booklet (plan 10).
+    if (m.articles.items.len > 0) {
+        var names: std.ArrayList([]const u8) = .empty;
+        names.append(ar, "None") catch {};
+        var current: usize = 0;
+        for (m.articles.items, 1..) |article, j| {
+            names.append(ar, article.name) catch {};
+            if (article.id == imp.article) current = j;
+        }
+        if (choiceRow("Booklet", names.items, current, n0 + 80)) |c| {
+            next.article = if (c == 0) .none else m.articles.items[c - 1].id;
+            changed = true;
+        }
+        if (imp.article != .none) {
+            const binds = [_][]const u8{ manufacture.Binding.saddle_stitch.label(), manufacture.Binding.cut_and_stack.label() };
+            if (choiceRow("Binding", &binds, @intFromEnum(imp.binding), n0 + 81)) |c| {
+                next.binding = @enumFromInt(c);
+                changed = true;
+            }
+            if (imp.binding == .saddle_stitch) if (numberProp("Paper thickness, mm", imp.paper, 0, 2, n0 + 82)) |v| {
+                next.paper = v;
+                changed = true;
+            };
+        }
+    }
     if (imp.panels.len > 0) {
         const joins = [_][]const u8{ manufacture.Join.overlap.label(), manufacture.Join.butt.label() };
         if (choiceRow("Tiles meet by", &joins, @intFromEnum(imp.join), n0 + 75)) |c| {
@@ -16887,6 +16962,7 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         propText("Sheets", "{d} for {d} piece{s}", .{ im.sheets.len, im.pieces.len, if (im.pieces.len == 1) "" else "s" }, n0 + 72);
         if (im.sheets.len > 0) propText("Per sheet", "{d}", .{im.sheets[0].cells.len}, n0 + 73);
         if (im.skipped.len > 0) propText("Too big", "{d} piece{s} fit no sheet", .{ im.skipped.len, if (im.skipped.len == 1) "" else "s" }, n0 + 74);
+        if (im.pages_too_big) propText("Pages", "two pages don't fit inside the printer's margin", .{}, n0 + 83);
     }
     if (changed) {
         const n = planCopy(p);
@@ -16911,7 +16987,14 @@ fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
         by_panel[pn] = placedOf(.{ .panel = pn });
         if (by_panel[pn]) |pl| placeds.append(ar, pl) catch {};
     }
-    return layout.produce.imposed(ar, m, imp, placeds.items, by_panel) catch null;
+    // An article's pages (plan 10), by page.
+    var pages: []?*const layout.place.Placed = &.{};
+    if (imp.article != .none) {
+        const spaces = m.articlePages(ar, imp.article) catch &.{};
+        pages = ar.alloc(?*const layout.place.Placed, spaces.len) catch &.{};
+        for (spaces, pages) |sp, *pp| pp.* = if (sp) |si| placedOf(.{ .space = si }) else null;
+    }
+    return layout.produce.imposed(ar, m, imp, placeds.items, by_panel, pages) catch null;
 }
 
 /// The document's 3D references as meshes for a bed (plan 9): z up, mm,
@@ -18183,7 +18266,7 @@ fn manufactureView(v: u8) void {
                 const size = im.imp.size();
                 const gap = 0.12 * size.x;
                 const n: f64 = @floatFromInt(@max(1, im.sheets.len));
-                const backs = im.sheets.len > 0 and im.sheets[0].backs.len > 0;
+                const backs = im.sheets.len > 0 and im.sheets[0].hasBack();
                 b = b.join(.{ .x0 = at.x, .x1 = at.x + n * (size.x + gap) - gap, .y0 = if (backs) at.y - size.y - gap else at.y, .y1 = at.y + size.y + 30 });
                 at.y -= 2 * (size.y + gap) + gap;
             }
@@ -18334,7 +18417,7 @@ fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: an
         for (0..im.sheets.len) |si| {
             const x = at.x + @as(f64, @floatFromInt(si)) * (size.x + gap);
             for ([_]bool{ false, true }) |back| {
-                if (back and im.sheets[si].backs.len == 0) continue;
+                if (back and !im.sheets[si].hasBack()) continue;
                 const y = if (back) at.y - size.y - gap else at.y;
                 const page: geom.Box = .{ .x0 = x, .y0 = y, .x1 = x + size.x, .y1 = y + size.y };
                 const r = state.view.rect(area, page);
@@ -29367,6 +29450,72 @@ fn loadPiecesSample() void {
         }}) catch {};
     } else |_| {}
     state.context = .{ .sheet = ids[0] };
+}
+
+/// Starward Estates' rules (an original game, its rules in our own
+/// words): a heading and its text, section by section.
+const starward_rules = [_][2][]const u8{
+    .{ "The game", "Starward Estates is a game of trading claims on a young star system for two to six players. Each player commands a rocket that travels the ring of the board, buying lots, building domes and orbital towers, and charging rent to anyone who lands on them. The last player with credits left, or the richest when the agreed time runs out, wins." },
+    .{ "What is in the box", "The board, 22 title deeds, 16 Transmission cards, 16 Flight Log cards, six rockets, 32 domes, 12 orbital towers, two dice and a bank of credits in five values." },
+    .{ "Setting up", "Unfold the board and set the decks face down on their spaces. One player is the Banker. Each player chooses a rocket, puts it on the Launch Pad and takes 1500 credits: two of 500, four of 100, two of 50, six of 20 and five each of 10, 5 and 1. Everything else stays in the bank." },
+    .{ "Taking a turn", "Roll both dice and move your rocket that many spaces clockwise round the ring. What happens next depends on the space you land on. If you roll a double, take another turn after this one; roll three doubles in a turn and your rocket is sent to the Quarantine Bay instead." },
+    .{ "Unclaimed lots", "When you land on a lot no one owns, you may buy it for the price on its deed. Pay the bank and take the deed. If you decide not to buy it, the Banker auctions it at once to every player, starting at any price." },
+    .{ "Paying rent", "When you land on a lot another player owns, pay them the rent printed on its deed. Owning every lot of one colour doubles the rent of those lots while they have no domes. Launch stations and utilities charge more the more of them their owner holds." },
+    .{ "Domes and orbital towers", "Once you own every lot of a colour, you may build domes on them on your turn, paying the cost on the deed. Build evenly: no lot may have two domes more than another of its colour. A lot with four domes may trade them in for an orbital tower. Rent rises with every dome, and an orbital tower charges the most." },
+    .{ "Transmissions and Flight Log", "Landing on a Transmission or Flight Log space, take the top card of that deck, read it aloud and do what it says, then put it at the bottom of the deck. A card that lets you leave the Quarantine Bay may be kept until it is used, or sold to another player." },
+    .{ "The Quarantine Bay", "Your rocket goes to the Quarantine Bay when a card or a space sends it there, or after three doubles. While in quarantine you collect no rent but may still trade. Leave by rolling a double, paying 50 credits, or using a card; after three turns you must pay and move." },
+    .{ "Trading and mortgages", "Between turns, players may trade lots, cards and credits on any terms they agree. A lot with no domes may be mortgaged to the bank for half its price; it charges no rent until its owner repays the mortgage and a tenth more." },
+    .{ "Running out of credits", "If you owe more than you can pay, sell domes and towers back to the bank at half their cost and mortgage what you can. If that is still not enough, you are out of the game: what you own goes to the player you owe, or to the bank, which auctions it." },
+    .{ "Winning", "The last player left in the game wins. For a shorter game, agree on a time before you start; when it runs out, everyone adds up their credits, the prices of their lots and the costs of their buildings, and the richest player wins." },
+};
+
+/// GRAVEN_SAMPLE=rulebook: Starward Estates' rulebook (plan 10): a page
+/// layout (140 × 200 mm, a body track, a running head with the article's
+/// name and a folio, page fields filled on each page), the rules as one
+/// article whose pages are made as the text needs them, its overview of
+/// spreads opened, and a plan printing it as a saddle-stitched booklet
+/// on A4 (`GRAVEN_PLAN_VIEW=1`: its contact sheets).
+fn loadRulebookSample() void {
+    const m = &state.model;
+    const body = act(.addStyle, .{ "Rule text", .{ .cap_height = 2.0 } }) catch return;
+    const head = act(.addStyle, .{ "Rule heading", .{ .cap_height = 3.2 } }) catch return;
+    const small = act(.addStyle, .{ "Running head", .{ .cap_height = 1.6 } }) catch return;
+    const li = act(.addPageLayout, .{ "Rulebook page", 140.0, 200.0 }) catch return;
+    const lp: Parent = .{ .space = li };
+    const pitch = 5.0;
+    const text = act(.addTracks, .{ lp, layout.Model.Tracks{ .name = "Text", .origin = .{ .x = 14, .y = 184 }, .style = body, .count = 33, .length = 112.0 / pitch, .pitch = pitch } }) catch return;
+    _ = act(.setRegionBody, .{ lp, text, true }) catch {};
+    const rh = act(.addTracks, .{ lp, layout.Model.Tracks{ .name = "Running head", .origin = .{ .x = 14, .y = 194 }, .kind = .track, .style = small, .count = 1, .length = 112.0 / 4.0, .pitch = 4 } }) catch return;
+    m.regionsIn(lp)[rh].alignment = .centre;
+    _ = act(.insertText, .{ lp, rh, layout.model.FlowPos{ .index = 0 }, "STARWARD ESTATES  ·  {article}", small }) catch {};
+    const folio = act(.addTracks, .{ lp, layout.Model.Tracks{ .name = "Folio", .origin = .{ .x = 14, .y = 10 }, .kind = .track, .style = small, .count = 1, .length = 112.0 / 4.0, .pitch = 4 } }) catch return;
+    m.regionsIn(lp)[folio].alignment = .centre;
+    _ = act(.insertText, .{ lp, folio, layout.model.FlowPos{ .index = 0 }, "{page}", small }) catch {};
+    const flow = act(.addFlow, .{"Rules"}) catch return;
+    const ai = act(.addArticle, .{ "Rules of play", m.spaces.items[li].id, flow }) catch return;
+    const id = m.articles.items[ai].id;
+    const ar = dvui.currentWindow().arena();
+    const pages = m.articlePages(ar, id) catch return;
+    if (pages.len == 0) return;
+    const p1 = pages[0] orelse return;
+    const pp: Parent = .{ .space = p1 };
+    var pos: layout.model.FlowPos = .{ .index = 0 };
+    for (starward_rules, 0..) |sec, k| {
+        if (k > 0) pos = act(.breakAt, .{ pp, 0, pos, true }) catch return;
+        pos = act(.insertText, .{ pp, 0, pos, sec[0], head }) catch return;
+        pos = act(.breakAt, .{ pp, 0, pos, true }) catch return;
+        pos = act(.insertText, .{ pp, 0, pos, sec[1], body }) catch return;
+    }
+    if (act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
+        _ = act(.addPlan, .{manufacture.Plan{
+            .name = "Print the rulebook",
+            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .article = id, .media = .{ .name = "A4", .w = 210, .h = 297 }, .landscape = true, .backs = .short_edge } }},
+        }}) catch {};
+    } else |_| {}
+    if (m.overviewOf(id)) |ov| {
+        shown_space = ov;
+        state.context = .{ .space = ov };
+    }
 }
 
 fn loadDialSample() void {
