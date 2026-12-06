@@ -172,6 +172,9 @@ void os_faces2d_free(os_faces2d *r);
    general pipe, TKOffset, not built). */
 int os_solid_sweep(const os_face2d *profile, const os_contour *spine, os_solid **out);
 
+/* A copy of a solid moved by (dx, dy, dz). */
+int os_solid_translate(const os_solid *s, double dx, double dy, double dz, os_solid **out);
+
 #ifdef __cplusplus
 }
 #endif

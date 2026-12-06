@@ -556,6 +556,29 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     b.installArtifact(exe);
     test_step.dependOn(&b.addRunArtifact(exe).step);
 
+    // The example extension (a Gridfinity bin generator) run headless
+    // through Graven's geometry imports: zig build ext-test.
+    if (wamrModule(b, target, optimize, optimize)) |wamr| {
+        const geom_host = b.createModule(.{
+            .root_source_file = b.path("bridge/occt/wasm_geom.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "wamr", .module = wamr },
+                .{ .name = "occt_shim", .module = shim },
+                .{ .name = "graven_topo", .module = mods.topo },
+                .{ .name = "occt_topo", .module = occt_topo },
+            },
+        });
+        const ext_mod = occtModule(b, target, optimize, occt, b.path("bridge/occt/test/ext_main.zig"), shim);
+        ext_mod.addImport("wamr", wamr);
+        ext_mod.addImport("wasm_geom", geom_host);
+        ext_mod.addAnonymousImport("gridfinity_wasm", .{ .root_source_file = gridfinityWasm(b).getEmittedBin() });
+        const ext_exe = b.addExecutable(.{ .name = "ext-test", .root_module = ext_mod });
+        const ext_step = b.step("ext-test", "Run the Gridfinity extension headless through the geometry imports");
+        ext_step.dependOn(&b.addRunArtifact(ext_exe).step);
+    }
+
     // graven-fab: parts' fabrication plans built into solids.
     const fab = b.createModule(.{
         .root_source_file = b.path("bridge/occt/fab.zig"),
@@ -799,6 +822,23 @@ fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const mod = api.createModule();
     mod.linkLibrary(lib);
     return mod;
+}
+
+/// The example extension, a Gridfinity bin generator, built for
+/// wasm32-freestanding.
+fn gridfinityWasm(b: *std.Build) *std.Build.Step.Compile {
+    const exe = b.addExecutable(.{
+        .name = "gridfinity",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("apps/gui/wasm/gridfinity.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            .optimize = .ReleaseSmall,
+        }),
+    });
+    exe.entry = .disabled;
+    exe.rdynamic = true;
+    exe.stack_size = 64 * 1024;
+    return exe;
 }
 
 /// The GUI's Wasm widgets (apps/gui/wasm_widgets.zig): WAMR, and the

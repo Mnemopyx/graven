@@ -901,3 +901,12 @@ extern "C" int os_solid_sweep(const os_face2d *profile, const os_contour *spine,
         return OS_OK;
     });
 }
+
+extern "C" int os_solid_translate(const os_solid *s, double dx, double dy, double dz, os_solid **out) {
+    return guarded([&]() -> int {
+        gp_Trsf t;
+        t.SetTranslation(gp_Vec(dx, dy, dz));
+        *out = new os_solid{BRepBuilderAPI_Transform(s->shape, t, true).Shape()};
+        return OS_OK;
+    });
+}
