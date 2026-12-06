@@ -57,6 +57,13 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    // Topology over geom (Vertex, Edge, Wire, Face; backends: geom, later OCCT).
+    const topo = b.addModule("graven_topo", .{
+        .root_source_file = b.path("lib/topo/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "graven_geom", .module = geom }},
+    });
     const font = b.addModule("graven_font", .{
         .root_source_file = b.path("lib/font/root.zig"),
         .target = target,
@@ -349,7 +356,7 @@ pub fn build(b: *std.Build) void {
     // (`-Dtest-filter=constraint`).
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
-    for ([_]*std.Build.Module{ geom, font, layout, config, project, fontsearch, richtext, constraint, sketch, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, topo, font, layout, config, project, fontsearch, richtext, constraint, sketch, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).
