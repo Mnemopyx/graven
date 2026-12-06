@@ -149,3 +149,38 @@ pub fn writeStep(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, n
 pub fn lastError() []const u8 {
     return fab.lastError();
 }
+
+/// A solid made elsewhere (an extension's, wasm_geom.zig), owned by the
+/// caller: free with `freeSolid`.
+pub const Solid = c.os_solid;
+
+pub fn freeSolid(s: *Solid) void {
+    c.os_solid_free(s);
+}
+
+/// Solid `s` meshed within `deflection` mm, one colour (in `a`).
+pub fn meshSolid(a: Allocator, s: *const Solid, deflection: f64, colour: layout.model.FabColour) Error!Mesh {
+    var m: c.os_mesh = undefined;
+    if (c.os_solid_mesh(s, deflection, 0.5, &m) != c.OS_OK) return error.Occt;
+    defer c.os_mesh_free(&m);
+    const pos = try a.alloc([3]f32, m.n_verts);
+    for (pos, 0..) |*p, i| p.* = .{ m.xyz[3 * i], m.xyz[3 * i + 1], m.xyz[3 * i + 2] };
+    const tris = try a.alloc([3]u32, m.n_tris);
+    for (tris, 0..) |*t, i| t.* = .{ m.idx[3 * i], m.idx[3 * i + 1], m.idx[3 * i + 2] };
+    const edges = try a.alloc([2]u32, m.n_edges);
+    for (edges, 0..) |*e, i| e.* = .{ m.edges[2 * i], m.edges[2 * i + 1] };
+    const cols = try a.alloc(layout.model.FabColour, m.n_tris);
+    @memset(cols, colour);
+    return .{ .pos = pos, .tris = tris, .colour = cols, .edges = edges };
+}
+
+/// Solid `s` written to a STEP file at `path`, named `name`, in `rgb` (0..1).
+pub fn writeSolidStep(a: Allocator, s: *const Solid, name: []const u8, rgb: [3]f64, path: []const u8) Error!void {
+    var doc: ?*c.os_doc = null;
+    if (c.os_doc_new(&doc) != c.OS_OK) return error.Occt;
+    defer c.os_doc_free(doc);
+    const n = try a.dupeSentinel(u8, name, 0);
+    if (c.os_doc_add_solid(doc.?, n.ptr, &rgb, s) != c.OS_OK) return error.Occt;
+    const z = try a.dupeSentinel(u8, path, 0);
+    if (c.os_doc_write_step(doc.?, z.ptr) != c.OS_OK) return error.Occt;
+}

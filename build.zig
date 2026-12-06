@@ -57,6 +57,13 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    // Topology over geom (Vertex, Edge, Wire, Face; backends: geom, later OCCT).
+    const topo = b.addModule("graven_topo", .{
+        .root_source_file = b.path("lib/topo/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "graven_geom", .module = geom }},
+    });
     const font = b.addModule("graven_font", .{
         .root_source_file = b.path("lib/font/root.zig"),
         .target = target,
@@ -101,6 +108,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "graven_geom", .module = geom },
+            .{ .name = "graven_topo", .module = topo },
             .{ .name = "graven_constraint", .module = constraint },
         },
     });
@@ -123,6 +131,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "graven_richtext", .module = richtext },
             .{ .name = "graven_testdata", .module = testdata },
             .{ .name = "graven_sketch", .module = sketch },
+            .{ .name = "graven_topo", .module = topo },
             .{ .name = "graven_constraint", .module = constraint },
             .{ .name = "graven_glyphic", .module = glyphic },
             .{ .name = "graven_keys", .module = keys },
@@ -289,9 +298,10 @@ pub fn build(b: *std.Build) void {
                 }),
             });
             // Its 3D views, STEP files and 3D references, through OCCT.
-            gui.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, occt.ok, gui.root_module, layout, platform));
+            const gui_occt = occtView3d(b, target, optimize, occt.ok, gui.root_module, layout, platform);
+            gui.root_module.addImport("graven_occt3d", gui_occt.view3d);
             gui.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
-            addWasmWidgets(b, gui.root_module, target, optimize, dep_optimize) orelse return;
+            addWasmWidgets(b, gui.root_module, target, optimize, dep_optimize, gui_occt.shim, topo) orelse return;
             const install_gui = b.addInstallArtifact(gui, .{});
             const run_gui = b.addRunArtifact(gui);
             run_gui.step.dependOn(&install_gui.step);
@@ -329,9 +339,10 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "graven_keys", .module = keys },
                 },
             }) });
-            t.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, occt.ok, t.root_module, layout, platform));
+            const t_occt = occtView3d(b, target, optimize, occt.ok, t.root_module, layout, platform);
+            t.root_module.addImport("graven_occt3d", t_occt.view3d);
             t.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
-            addWasmWidgets(b, t.root_module, target, optimize, optimize) orelse return;
+            addWasmWidgets(b, t.root_module, target, optimize, optimize, t_occt.shim, topo) orelse return;
             const run = b.addRunArtifact(t);
             // From the repository's root: the examples and their fonts.
             run.setCwd(b.path("."));
@@ -349,7 +360,7 @@ pub fn build(b: *std.Build) void {
     // (`-Dtest-filter=constraint`).
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
-    for ([_]*std.Build.Module{ geom, font, layout, config, project, fontsearch, richtext, constraint, sketch, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, topo, font, layout, config, project, fontsearch, richtext, constraint, sketch, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).
@@ -438,7 +449,7 @@ pub fn build(b: *std.Build) void {
     }) })).step);
 
     // The OCCT bridge (OCCT resolved above): zig build occt-test, fab.
-    const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform };
+    const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform, .topo = topo };
     const occt_test_step = b.step("occt-test", "Build and run the OCCT bridge test");
     const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
     switch (occt) {
@@ -517,7 +528,7 @@ const occt_toolkits = [_][]const u8{
 };
 
 /// The Graven modules graven-fab uses.
-const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module };
+const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module, topo: *std.Build.Module };
 
 fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, mods: FabModules, test_step: *std.Build.Step, fab_step: *std.Build.Step) void {
     // Zig 0.17 has no @cImport: the shim header becomes a module here.
@@ -531,9 +542,44 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
 
     // The bridge test.
     const test_mod = occtModule(b, target, optimize, occt, b.path("bridge/occt/test/main.zig"), shim);
+    // lib/topo's OCCT backend.
+    const occt_topo = b.createModule(.{
+        .root_source_file = b.path("bridge/occt/topo.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "occt_shim", .module = shim },
+            .{ .name = "graven_topo", .module = mods.topo },
+        },
+    });
+    test_mod.addImport("occt_topo", occt_topo);
+    test_mod.addImport("graven_topo", mods.topo);
     const exe = b.addExecutable(.{ .name = "occt-bridge-test", .root_module = test_mod });
     b.installArtifact(exe);
     test_step.dependOn(&b.addRunArtifact(exe).step);
+
+    // The example extension (a Gridfinity bin generator) run headless
+    // through Graven's geometry imports: zig build ext-test.
+    if (wamrModule(b, target, optimize, optimize)) |wamr| {
+        const geom_host = b.createModule(.{
+            .root_source_file = b.path("bridge/occt/wasm_geom.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "wamr", .module = wamr },
+                .{ .name = "occt_shim", .module = shim },
+                .{ .name = "graven_topo", .module = mods.topo },
+                .{ .name = "occt_topo", .module = occt_topo },
+            },
+        });
+        const ext_mod = occtModule(b, target, optimize, occt, b.path("bridge/occt/test/ext_main.zig"), shim);
+        ext_mod.addImport("wamr", wamr);
+        ext_mod.addImport("wasm_geom", geom_host);
+        ext_mod.addAnonymousImport("gridfinity_wasm", .{ .root_source_file = gridfinityWasm(b).getEmittedBin() });
+        const ext_exe = b.addExecutable(.{ .name = "ext-test", .root_module = ext_mod });
+        const ext_step = b.step("ext-test", "Run the Gridfinity extension headless through the geometry imports");
+        ext_step.dependOn(&b.addRunArtifact(ext_exe).step);
+    }
 
     // graven-fab: parts' fabrication plans built into solids.
     const fab = b.createModule(.{
@@ -574,14 +620,14 @@ fn editorFonts(b: *std.Build) ?*std.Build.Module {
     return b.createModule(.{ .root_source_file = wf.add("editor_fonts.zig", src.items) });
 }
 
-fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, gui: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module) *std.Build.Module {
+fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, gui: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module) struct { view3d: *std.Build.Module, shim: *std.Build.Module } {
     const shim = b.addTranslateC(.{
         .root_source_file = b.path("bridge/occt/occt_shim.h"),
         .target = target,
         .optimize = optimize,
     }).createModule();
     linkOcct(b, gui, occt);
-    return b.createModule(.{
+    return .{ .shim = shim, .view3d = b.createModule(.{
         .root_source_file = b.path("bridge/occt/view3d.zig"),
         .target = target,
         .optimize = optimize,
@@ -590,7 +636,7 @@ fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             .{ .name = "graven_layout", .module = layout },
             .{ .name = "graven_platform", .module = platform },
         },
-    });
+    }) };
 }
 
 /// `mod` linking the OCCT shim and OCCT's toolkits (C++), the same on every
@@ -780,11 +826,54 @@ fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     return mod;
 }
 
+/// The example extension, a Gridfinity bin generator, built for
+/// wasm32-freestanding.
+fn gridfinityWasm(b: *std.Build) *std.Build.Step.Compile {
+    const exe = b.addExecutable(.{
+        .name = "gridfinity",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("apps/gui/wasm/gridfinity.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            .optimize = .ReleaseSmall,
+        }),
+    });
+    exe.entry = .disabled;
+    exe.rdynamic = true;
+    exe.stack_size = 64 * 1024;
+    return exe;
+}
+
 /// The GUI's Wasm widgets (apps/gui/wasm_widgets.zig): WAMR, and the
 /// sample module built for wasm32-freestanding and embedded. Null while
 /// WAMR's packages are being fetched.
-fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, dep_optimize: std.builtin.OptimizeMode) ?void {
-    gui.addImport("wamr", wamrModule(b, target, optimize, dep_optimize) orelse return null);
+fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, dep_optimize: std.builtin.OptimizeMode, shim: *std.Build.Module, topo: *std.Build.Module) ?void {
+    const wamr = wamrModule(b, target, optimize, dep_optimize) orelse return null;
+    gui.addImport("wamr", wamr);
+    // Geometry for extensions (bridge/occt/wasm_geom.zig), over the GUI's
+    // own OCCT shim, and the example extension that uses it.
+    const occt_topo = b.createModule(.{
+        .root_source_file = b.path("bridge/occt/topo.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "occt_shim", .module = shim },
+            .{ .name = "graven_topo", .module = topo },
+        },
+    });
+    gui.addImport("wasm_geom", b.createModule(.{
+        .root_source_file = b.path("bridge/occt/wasm_geom.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "wamr", .module = wamr },
+            .{ .name = "occt_shim", .module = shim },
+            .{ .name = "graven_topo", .module = topo },
+            .{ .name = "occt_topo", .module = occt_topo },
+        },
+    }));
+    const gridfinity = gridfinityWasm(b);
+    gui.addAnonymousImport("wasm_gridfinity", .{ .root_source_file = gridfinity.getEmittedBin() });
+    b.getInstallStep().dependOn(&b.addInstallFile(gridfinity.getEmittedBin(), "wasm/gridfinity.wasm").step);
     const sample = b.addExecutable(.{
         .name = "colour-mixer",
         .root_module = b.createModule(.{

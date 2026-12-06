@@ -30,28 +30,45 @@ const std = @import("std");
 const dvui = @import("dvui");
 const c = @import("wamr");
 const platform = @import("graven_platform");
+const wasm_geom = @import("wasm_geom");
 
-/// The sample module, built from apps/gui/wasm/colour_mixer.zig for
-/// wasm32-freestanding by build.zig and embedded.
-const sample_wasm = @embedFile("wasm_sample");
+pub const Solid = wasm_geom.Solid;
+
+/// A module Graven carries built in (built for wasm32-freestanding by
+/// build.zig and embedded), and how it is running.
+pub const Ext = struct {
+    name: []const u8,
+    wasm: []const u8,
+    started: bool = false,
+    failed: ?[]const u8 = null,
+    module: c.wasm_module_t = null,
+    inst: c.wasm_module_inst_t = null,
+    env: c.wasm_exec_env_t = null,
+    frame_fn: c.wasm_function_inst_t = null,
+    /// The module's bytes: WAMR keeps pointers into them while loaded.
+    bytes: []u8 = &.{},
+    /// Its shapes (import module "graven_geom": wasm_geom.zig).
+    geom: ?wasm_geom.Host = null,
+    /// A running mean of frame()'s time, in nanoseconds.
+    mean_ns: f64 = 0,
+    calls: u64 = 0,
+};
+
+/// The built-in modules: the colour mixer (widgets only) and the example
+/// extension, a Gridfinity bin generator (widgets and geometry).
+pub var exts = [_]Ext{
+    .{ .name = "Colour mixer", .wasm = @embedFile("wasm_sample") },
+    .{ .name = "Gridfinity bin", .wasm = @embedFile("wasm_gridfinity") },
+};
+/// The one the window shows.
+pub var chosen: usize = 0;
 
 pub var open = false;
 
-var started = false;
-var failed: ?[]const u8 = null;
-var module: c.wasm_module_t = null;
-var inst: c.wasm_module_inst_t = null;
-var env: c.wasm_exec_env_t = null;
-var frame_fn: c.wasm_function_inst_t = null;
+var runtime_started = false;
+var runtime_failed: ?[]const u8 = null;
 var mode: c.RunningMode = c.Mode_Interp;
 var err_buf: [256]u8 = undefined;
-/// The module's bytes: WAMR keeps pointers into them while loaded.
-var bytes: [sample_wasm.len]u8 = undefined;
-
-/// The last frame() call, and a running mean, in nanoseconds.
-var last_ns: i96 = 0;
-var mean_ns: f64 = 0;
-var calls: u64 = 0;
 
 // Per frame: the next id, and the open rows.
 var seq: usize = 0;
@@ -202,9 +219,9 @@ var natives = [_]c.NativeSymbol{
     sym("log", hLog, "(ii)"),
 };
 
-/// WAMR started, the sample loaded and instantiated: once.
-fn start() void {
-    started = true;
+/// WAMR started and the host functions registered: once.
+fn startRuntime() void {
+    runtime_started = true;
     var args = std.mem.zeroes(c.RuntimeInitArgs);
     args.mem_alloc_type = c.Alloc_With_System_Allocator;
     // Fast JIT where WAMR has it (x86-64), else its classic interpreter.
@@ -212,28 +229,42 @@ fn start() void {
     const want_interp = if (platform.env("GRAVEN_WASM_MODE")) |v| std.mem.eql(u8, v, "interp") else false;
     mode = if (!want_interp and c.wasm_runtime_is_running_mode_supported(c.Mode_Fast_JIT)) c.Mode_Fast_JIT else c.Mode_Interp;
     args.running_mode = mode;
-    if (!c.wasm_runtime_full_init(&args)) return fail("WAMR did not start");
-    if (!c.wasm_runtime_register_natives_raw("graven", &natives, natives.len)) return fail("the host functions were not registered");
-    @memcpy(&bytes, sample_wasm);
-    module = c.wasm_runtime_load(&bytes, bytes.len, &err_buf, err_buf.len);
-    if (module == null) return fail(std.mem.sliceTo(&err_buf, 0));
-    inst = c.wasm_runtime_instantiate(module, 64 * 1024, 0, &err_buf, err_buf.len);
-    if (inst == null) return fail(std.mem.sliceTo(&err_buf, 0));
-    env = c.wasm_runtime_create_exec_env(inst, 64 * 1024);
-    if (env == null) return fail("no execution environment");
-    frame_fn = c.wasm_runtime_lookup_function(inst, "frame");
-    if (frame_fn == null) return fail("the module exports no frame()");
-    if (c.wasm_runtime_lookup_function(inst, "init")) |init_fn| {
-        if (!c.wasm_runtime_call_wasm(env, init_fn, 0, null)) return fail(exception());
+    if (!c.wasm_runtime_full_init(&args)) {
+        runtime_failed = "WAMR did not start";
+        return;
+    }
+    if (!c.wasm_runtime_register_natives_raw("graven", &natives, natives.len) or !wasm_geom.register())
+        runtime_failed = "the host functions were not registered";
+}
+
+/// Module `x` loaded and instantiated, its init() run: once.
+fn start(x: *Ext) void {
+    x.started = true;
+    if (!runtime_started) startRuntime();
+    if (runtime_failed) |m| return fail(x, m);
+    x.bytes = std.heap.page_allocator.dupe(u8, x.wasm) catch return fail(x, "out of memory");
+    x.module = c.wasm_runtime_load(x.bytes.ptr, @intCast(x.bytes.len), &err_buf, err_buf.len);
+    if (x.module == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
+    x.inst = c.wasm_runtime_instantiate(x.module, 64 * 1024, 0, &err_buf, err_buf.len);
+    if (x.inst == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
+    x.env = c.wasm_runtime_create_exec_env(x.inst, 64 * 1024);
+    if (x.env == null) return fail(x, "no execution environment");
+    x.geom = .init(std.heap.page_allocator);
+    x.frame_fn = c.wasm_runtime_lookup_function(x.inst, "frame");
+    if (x.frame_fn == null) return fail(x, "the module exports no frame()");
+    if (c.wasm_runtime_lookup_function(x.inst, "init")) |init_fn| {
+        wasm_geom.current = &x.geom.?;
+        defer wasm_geom.current = null;
+        if (!c.wasm_runtime_call_wasm(x.env, init_fn, 0, null)) return fail(x, exception(x));
     }
 }
 
-fn fail(msg: []const u8) void {
-    failed = msg;
+fn fail(x: *Ext, msg: []const u8) void {
+    x.failed = msg;
 }
 
-fn exception() []const u8 {
-    const e = c.wasm_runtime_get_exception(inst) orelse return "trapped";
+fn exception(x: *Ext) []const u8 {
+    const e = c.wasm_runtime_get_exception(x.inst) orelse return "trapped";
     return std.mem.span(e);
 }
 
@@ -245,12 +276,14 @@ pub fn modeName() []const u8 {
     };
 }
 
-/// The window's body: the module's frame, then a line about how it ran.
-/// `log` writes to Graven's log.
-pub fn body(log: *const fn ([]const u8) void) void {
+/// The window's body: the chosen module's frame, then a line about how
+/// it ran. `log` writes to Graven's log; `made` takes a solid the module
+/// handed over (it is then the caller's to free).
+pub fn body(log: *const fn ([]const u8) void, made: *const fn (*Solid) void) void {
     log_fn = log;
-    if (!started) start();
-    if (failed) |msg| {
+    const x = &exts[@min(chosen, exts.len - 1)];
+    if (!x.started) start(x);
+    if (x.failed) |msg| {
         dvui.labelNoFmt(@src(), "The Wasm module could not run:", .{}, .{});
         dvui.labelNoFmt(@src(), msg, .{}, .{ .id_extra = 1 });
         return;
@@ -260,21 +293,23 @@ pub fn body(log: *const fn ([]const u8) void) void {
     {
         var inner = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
         defer inner.deinit();
+        wasm_geom.current = &x.geom.?;
+        defer wasm_geom.current = null;
         const t0: std.Io.Timestamp = .now(dvui.io, .awake);
-        const ok = c.wasm_runtime_call_wasm(env, frame_fn, 0, null);
+        const ok = c.wasm_runtime_call_wasm(x.env, x.frame_fn, 0, null);
         const t1: std.Io.Timestamp = .now(dvui.io, .awake);
         // Rows it left open, closed for it.
         while (depth > 0) hRowEnd();
         if (!ok) {
-            failed = exception();
+            x.failed = exception(x);
             return;
         }
-        last_ns = t1.nanoseconds - t0.nanoseconds;
-        calls += 1;
-        const ns: f64 = @floatFromInt(last_ns);
-        mean_ns = if (calls == 1) ns else mean_ns + (ns - mean_ns) / @min(@as(f64, @floatFromInt(calls)), 60);
+        if (x.geom.?.take()) |s| made(s);
+        x.calls += 1;
+        const ns: f64 = @floatFromInt(t1.nanoseconds - t0.nanoseconds);
+        x.mean_ns = if (x.calls == 1) ns else x.mean_ns + (ns - x.mean_ns) / @min(@as(f64, @floatFromInt(x.calls)), 60);
     }
-    var buf: [128]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, "WAMR 2.4.6 · {s} · {d} KB module · frame() with its widgets {d:.0} µs", .{ modeName(), sample_wasm.len / 1024, mean_ns / 1000 }) catch "";
+    var buf: [160]u8 = undefined;
+    const line = std.fmt.bufPrint(&buf, "WAMR 2.4.6 · {s} · {d} KB module · frame() {d:.0} µs · {d} shapes held", .{ modeName(), x.wasm.len / 1024, x.mean_ns / 1000, x.geom.?.live() }) catch "";
     dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
 }
