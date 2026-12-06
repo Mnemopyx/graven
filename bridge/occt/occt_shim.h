@@ -130,6 +130,35 @@ void os_faces_free(os_faces *f);
    solid can be freed afterwards). */
 int os_doc_add_solid(os_doc *doc, const char *name, const double rgb[3], const os_solid *s);
 
+/* 2D faces on the z = 0 plane and the set operations on them, with each
+   result edge traced to the input edge it is a piece of (lib/topo's OCCT
+   backend). A face: wires[0] its outer boundary, counter-clockwise, the
+   rest its holes, clockwise. Input edges are counted through x then y,
+   face by face, wire by wire, segment by segment. */
+typedef struct {
+    const os_contour *wires;
+    size_t n_wires;
+} os_face2d;
+
+enum { OS_FUSE = 1, OS_CUT = 2, OS_COMMON = 3 };
+
+typedef struct {
+    os_segment *segs; /* every result edge, wire by wire, as it runs */
+    long *src;        /* per edge: the input edge it came from, or -1 */
+    size_t n_segs;
+    size_t *wire_first; /* first edge of each wire */
+    size_t n_wires;
+    size_t *face_first; /* first wire of each face (its outer) */
+    size_t n_faces;
+} os_faces2d;
+
+/* x fused with y, x with y cut out of it, or what they share; coplanar
+   faces merged after (ShapeUpgrade_UnifySameDomain, edges kept), the
+   history of both steps merged to trace each edge. Free with
+   os_faces2d_free. */
+int os_faces2d_boolean(int op, const os_face2d *x, size_t nx, const os_face2d *y, size_t ny, os_faces2d *out);
+void os_faces2d_free(os_faces2d *r);
+
 #ifdef __cplusplus
 }
 #endif

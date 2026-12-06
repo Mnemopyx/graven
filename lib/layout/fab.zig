@@ -11,6 +11,7 @@ const place = @import("place.zig");
 const art = @import("art.zig");
 const manufacture = model.manufacture;
 const geom = @import("graven_geom");
+const topo = @import("graven_topo");
 const Allocator = std.mem.Allocator;
 
 pub const Step = struct {
@@ -327,9 +328,14 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
     var out: std.ArrayList(geom.Outline) = .empty;
     switch (src) {
         .edge => try out.append(a, try edgeOf(a, m, panel, placed)),
+        // Its profiles as faces (named edges, outers counter-clockwise),
+        // one outline filled even-odd.
         .sketch => |id| if (m.sketchIndex(id)) |ski| {
-            const prof = try m.sketches.items[ski].usedConst().profiles(a);
-            if (prof.contours.len > 0) try out.append(a, .{ .contours = prof.contours });
+            const fs = m.sketches.items[ski].usedConst().faces(a) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => &.{},
+            };
+            if (fs.len > 0) try out.append(a, try topo.outlineOf(a, fs));
         },
         .cutouts => {
             for (placed.art) |pa| if (pa.cutout) for (pa.shapes) |sh| try out.append(a, sh.outline);

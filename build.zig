@@ -108,6 +108,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "graven_geom", .module = geom },
+            .{ .name = "graven_topo", .module = topo },
             .{ .name = "graven_constraint", .module = constraint },
         },
     });
@@ -130,6 +131,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "graven_richtext", .module = richtext },
             .{ .name = "graven_testdata", .module = testdata },
             .{ .name = "graven_sketch", .module = sketch },
+            .{ .name = "graven_topo", .module = topo },
             .{ .name = "graven_constraint", .module = constraint },
             .{ .name = "graven_glyphic", .module = glyphic },
             .{ .name = "graven_keys", .module = keys },
@@ -445,7 +447,7 @@ pub fn build(b: *std.Build) void {
     }) })).step);
 
     // The OCCT bridge (OCCT resolved above): zig build occt-test, fab.
-    const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform };
+    const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform, .topo = topo };
     const occt_test_step = b.step("occt-test", "Build and run the OCCT bridge test");
     const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
     switch (occt) {
@@ -524,7 +526,7 @@ const occt_toolkits = [_][]const u8{
 };
 
 /// The Graven modules graven-fab uses.
-const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module };
+const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module, topo: *std.Build.Module };
 
 fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, mods: FabModules, test_step: *std.Build.Step, fab_step: *std.Build.Step) void {
     // Zig 0.17 has no @cImport: the shim header becomes a module here.
@@ -538,6 +540,18 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
 
     // The bridge test.
     const test_mod = occtModule(b, target, optimize, occt, b.path("bridge/occt/test/main.zig"), shim);
+    // lib/topo's OCCT backend.
+    const occt_topo = b.createModule(.{
+        .root_source_file = b.path("bridge/occt/topo.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "occt_shim", .module = shim },
+            .{ .name = "graven_topo", .module = mods.topo },
+        },
+    });
+    test_mod.addImport("occt_topo", occt_topo);
+    test_mod.addImport("graven_topo", mods.topo);
     const exe = b.addExecutable(.{ .name = "occt-bridge-test", .root_module = test_mod });
     b.installArtifact(exe);
     test_step.dependOn(&b.addRunArtifact(exe).step);

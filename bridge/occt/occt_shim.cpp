@@ -12,6 +12,8 @@
 #include <TopExp.hxx>
 #include <TopLoc_Location.hxx>
 #include <cstdlib>
+#include <cstring>
+#include <cmath>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -33,6 +35,15 @@
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <Geom_BezierCurve.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_Line.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <GeomConvert.hxx>
+#include <GeomConvert_BSplineCurveToBezierCurve.hxx>
+#include <BRepTools_History.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <TopTools_DataMapOfShapeInteger.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <Message.hxx>
 #include <Message_Messenger.hxx>
@@ -124,7 +135,7 @@ extern "C" void os_doc_free(os_doc *doc) {
     delete doc;
 }
 
-static bool make_wire(const os_contour &c, TopoDS_Wire &wire, std::string &why) {
+static bool make_wire(const os_contour &c, TopoDS_Wire &wire, std::string &why, std::vector<TopoDS_Edge> *edges_out = nullptr) {
     BRepBuilderAPI_MakeWire mw;
     for (size_t i = 0; i < c.count; ++i) {
         const os_segment &s = c.segs[i];
@@ -155,6 +166,7 @@ static bool make_wire(const os_contour &c, TopoDS_Wire &wire, std::string &why) 
                 why = "segment " + std::to_string(i) + ": does not connect";
                 return false;
             }
+            if (edges_out) edges_out->push_back(mw.Edge());
             continue;
         }
         Handle(Geom_BezierCurve) curve;
@@ -181,6 +193,7 @@ static bool make_wire(const os_contour &c, TopoDS_Wire &wire, std::string &why) 
             why = "segment " + std::to_string(i) + ": does not connect";
             return false;
         }
+        if (edges_out) edges_out->push_back(mw.Edge());
     }
     if (!mw.Wire().Closed()) {
         why = "contour is not closed";
@@ -617,4 +630,192 @@ extern "C" void os_faces_free(os_faces *f) {
     std::free(f->polys);
     std::free(f->pts);
     *f = os_faces{};
+}
+
+// 2D faces and their set operations, traced --------------------------------
+
+// The face of these wires on z = 0, as given (outer counter-clockwise,
+// holes clockwise: no repairs, so its edges stay those made).
+static bool make_face2d(const os_face2d &f, std::vector<TopoDS_Edge> &edges, TopoDS_Face &face, std::string &why) {
+    if (f.n_wires == 0) {
+        why = "no wires";
+        return false;
+    }
+    TopoDS_Wire outer;
+    if (!make_wire(f.wires[0], outer, why, &edges)) return false;
+    BRepBuilderAPI_MakeFace mf(gp_Pln(gp::XOY()), outer, true);
+    for (size_t i = 1; i < f.n_wires; ++i) {
+        TopoDS_Wire hole;
+        if (!make_wire(f.wires[i], hole, why, &edges)) return false;
+        mf.Add(hole);
+    }
+    if (!mf.IsDone()) {
+        why = "face construction failed";
+        return false;
+    }
+    face = mf.Face();
+    return true;
+}
+
+// An edge's curve between its ends as segments (lines, Béziers, conics),
+// in the direction it runs; false when it is a curve of another kind.
+static bool edge_segments(const TopoDS_Edge &e, std::vector<os_segment> &out) {
+    double f = 0, l = 0;
+    Handle(Geom_Curve) c = BRep_Tool::Curve(e, f, l);
+    if (c.IsNull()) return false;
+    while (c->IsKind(STANDARD_TYPE(Geom_TrimmedCurve))) c = Handle(Geom_TrimmedCurve)::DownCast(c)->BasisCurve();
+    const bool rev = e.Orientation() == TopAbs_REVERSED;
+    std::vector<os_segment> mine;
+    if (c->IsKind(STANDARD_TYPE(Geom_Line))) {
+        gp_Pnt a = c->Value(f), b = c->Value(l);
+        os_segment s{};
+        s.kind = OS_LINE;
+        s.pts[0] = a.X(); s.pts[1] = a.Y(); s.pts[2] = b.X(); s.pts[3] = b.Y();
+        mine.push_back(s);
+    } else {
+        Handle(Geom_BSplineCurve) bs;
+        if (c->IsKind(STANDARD_TYPE(Geom_BezierCurve))) {
+            Handle(Geom_BezierCurve) bz = Handle(Geom_BezierCurve)::DownCast(c->Copy());
+            bz->Segment(f, l);
+            bs = GeomConvert::CurveToBSplineCurve(bz);
+        } else if (c->IsKind(STANDARD_TYPE(Geom_BSplineCurve))) {
+            bs = Handle(Geom_BSplineCurve)::DownCast(c->Copy());
+            bs->Segment(f, l);
+        } else {
+            return false;
+        }
+        GeomConvert_BSplineCurveToBezierCurve conv(bs);
+        for (int i = 1; i <= conv.NbArcs(); ++i) {
+            Handle(Geom_BezierCurve) arc = conv.Arc(i);
+            const int n = arc->NbPoles();
+            os_segment s{};
+            if (n == 2) s.kind = OS_LINE;
+            else if (n == 3) s.kind = arc->IsRational() ? OS_CONIC : OS_QUAD;
+            else if (n == 4 && !arc->IsRational()) s.kind = OS_CUBIC;
+            else return false;
+            for (int k = 1; k <= n; ++k) {
+                s.pts[2 * (k - 1)] = arc->Pole(k).X();
+                s.pts[2 * (k - 1) + 1] = arc->Pole(k).Y();
+            }
+            if (s.kind == OS_CONIC) s.w = arc->Weight(2) / std::sqrt(arc->Weight(1) * arc->Weight(3));
+            mine.push_back(s);
+        }
+    }
+    if (rev) {
+        for (size_t i = mine.size(); i-- > 0;) {
+            os_segment s = mine[i];
+            const int n = s.kind == OS_LINE ? 2 : s.kind == OS_CUBIC ? 4 : 3;
+            os_segment r = s;
+            for (int k = 0; k < n; ++k) {
+                r.pts[2 * k] = s.pts[2 * (n - 1 - k)];
+                r.pts[2 * k + 1] = s.pts[2 * (n - 1 - k) + 1];
+            }
+            out.push_back(r);
+        }
+    } else {
+        out.insert(out.end(), mine.begin(), mine.end());
+    }
+    return true;
+}
+
+template <class T> static T *copy_out(const std::vector<T> &v) {
+    T *p = static_cast<T *>(std::malloc(sizeof(T) * (v.empty() ? 1 : v.size())));
+    if (!v.empty()) std::memcpy(p, v.data(), sizeof(T) * v.size());
+    return p;
+}
+
+extern "C" int os_faces2d_boolean(int op, const os_face2d *x, size_t nx, const os_face2d *y, size_t ny, os_faces2d *out) {
+    return guarded([&]() -> int {
+        silence_occt();
+        *out = os_faces2d{};
+        std::vector<TopoDS_Edge> inputs;
+        BRep_Builder bb;
+        TopoDS_Compound cx, cy;
+        bb.MakeCompound(cx);
+        bb.MakeCompound(cy);
+        for (int side = 0; side < 2; ++side) {
+            const os_face2d *fs = side == 0 ? x : y;
+            const size_t n = side == 0 ? nx : ny;
+            for (size_t i = 0; i < n; ++i) {
+                std::string why;
+                TopoDS_Face face;
+                if (!make_face2d(fs[i], inputs, face, why)) return fail(std::string(side == 0 ? "x" : "y") + " face " + std::to_string(i) + ": " + why);
+                bb.Add(side == 0 ? cx : cy, face);
+            }
+        }
+        Handle(BRepTools_History) hist;
+        TopoDS_Shape shape;
+        auto runOp = [&](auto &&alg) -> bool {
+            if (!alg.IsDone()) return false;
+            shape = alg.Shape();
+            hist = new BRepTools_History(*alg.History());
+            return true;
+        };
+        bool ok = false;
+        if (op == OS_FUSE) ok = runOp(BRepAlgoAPI_Fuse(cx, cy));
+        else if (op == OS_CUT) ok = runOp(BRepAlgoAPI_Cut(cx, cy));
+        else if (op == OS_COMMON) ok = runOp(BRepAlgoAPI_Common(cx, cy));
+        else return fail("unknown operation");
+        if (!ok) return fail("boolean operation failed");
+        // Faces split by the operation merged again; edges left as they are.
+        ShapeUpgrade_UnifySameDomain usd(shape, false, true, false);
+        usd.Build();
+        shape = usd.Shape();
+        hist->Merge(usd.History());
+
+        // Each result edge's source: an input edge it was modified from, or
+        // the input edge itself where it came through untouched.
+        TopTools_DataMapOfShapeInteger src;
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            const TopoDS_Edge &e = inputs[i];
+            if (hist->IsRemoved(e)) continue;
+            const TopTools_ListOfShape &mods = hist->Modified(e);
+            if (mods.IsEmpty()) {
+                src.Bind(e.Oriented(TopAbs_FORWARD), (int)i);
+                continue;
+            }
+            for (TopTools_ListOfShape::Iterator it(mods); it.More(); it.Next()) src.Bind(it.Value().Oriented(TopAbs_FORWARD), (int)i);
+        }
+
+        std::vector<os_segment> segs;
+        std::vector<long> srcs;
+        std::vector<size_t> wire_first, face_first;
+        for (TopExp_Explorer fx(shape, TopAbs_FACE); fx.More(); fx.Next()) {
+            const TopoDS_Face face = TopoDS::Face(fx.Current());
+            face_first.push_back(wire_first.size());
+            const TopoDS_Wire outer = BRepTools::OuterWire(face);
+            std::vector<TopoDS_Wire> wires{outer};
+            for (TopExp_Explorer wx(face, TopAbs_WIRE); wx.More(); wx.Next())
+                if (!wx.Current().IsSame(outer)) wires.push_back(TopoDS::Wire(wx.Current()));
+            for (const TopoDS_Wire &w : wires) {
+                wire_first.push_back(segs.size());
+                for (BRepTools_WireExplorer ex(w, face); ex.More(); ex.Next()) {
+                    TopoDS_Edge e = ex.Current();
+                    if (BRep_Tool::Degenerated(e)) continue;
+                    const size_t before = segs.size();
+                    if (!edge_segments(e, segs)) return fail("a result edge is a curve of a kind 2D faces do not hold");
+                    const TopoDS_Shape key = e.Oriented(TopAbs_FORWARD);
+                    const long s = src.IsBound(key) ? (long)src.Find(key) : -1L;
+                    for (size_t k = before; k < segs.size(); ++k) srcs.push_back(s);
+                }
+            }
+        }
+        out->segs = copy_out(segs);
+        out->src = copy_out(srcs);
+        out->n_segs = segs.size();
+        out->wire_first = copy_out(wire_first);
+        out->n_wires = wire_first.size();
+        out->face_first = copy_out(face_first);
+        out->n_faces = face_first.size();
+        return OS_OK;
+    });
+}
+
+extern "C" void os_faces2d_free(os_faces2d *r) {
+    if (!r) return;
+    std::free(r->segs);
+    std::free(r->src);
+    std::free(r->wire_first);
+    std::free(r->face_first);
+    *r = os_faces2d{};
 }
