@@ -11,8 +11,9 @@
 //! inside filled; on them a body 0.5 mm under the grid, corner radius
 //! 3.75, its cavity 1.2 mm in; round its top a stacking lip swept inward.
 //!
-//! `make(x, y, h)` builds one and hands it to Graven (`result`); `frame()`
-//! draws its controls.
+//! `make(x, y, h, lip)` builds one and hands it to Graven (`result`).
+//! The extension declares that as an operation with a parameter schema
+//! (`op_schema`, below) and draws no widgets: Graven makes its panel.
 
 const std = @import("std");
 
@@ -32,14 +33,6 @@ const geom = struct {
 };
 
 const ui = struct {
-    extern "graven" fn label(p: [*]const u8, len: usize) void;
-    extern "graven" fn heading(p: [*]const u8, len: usize) void;
-    extern "graven" fn button(p: [*]const u8, len: usize) i32;
-    extern "graven" fn checkbox(p: [*]const u8, len: usize, on: i32) i32;
-    extern "graven" fn slider(value: f32, lo: f32, hi: f32) f32;
-    extern "graven" fn row_begin() void;
-    extern "graven" fn row_end() void;
-    extern "graven" fn gap(h: f32) void;
     extern "graven" fn log(p: [*]const u8, len: usize) void;
 };
 
@@ -183,62 +176,50 @@ export fn make(x: i32, y: i32, h: i32, lip: i32) i32 {
     return 0;
 }
 
-// The controls.
+// The declared operation (blueprint, "Extension operations, generated UI
+// and MCP"; the owner, 2026-12-06): this extension draws no widgets of its
+// own. It declares its operation and the operation's parameters as a JSON
+// schema, the shape of an MCP tool's; Graven makes the panel from it, and
+// the same declaration can be offered as a tool to an AI client.
+//
+//   op_schema() -> ptr      the declaration, NUL-terminated JSON
+//   op_input(len) -> ptr    room for `len` bytes of arguments (JSON), or 0
+//   op_run(len) -> status   runs it on the `len` bytes written there:
+//                           0 made (the solid handed over with `result`),
+//                           1 bad arguments, 3 the geometry failed
 
-var units_x: f32 = 1;
-var units_y: f32 = 1;
-var units_h: f32 = 3;
-var with_lip = true;
-var made: u32 = 0;
-var last_status: i32 = -1;
+const schema =
+    \\{"operations":[{"name":"gridfinity.bin","title":"Gridfinity bin",
+    \\"description":"A storage bin for the Gridfinity grid: 42 mm cells, 7 mm height units, with an optional stacking lip.",
+    \\"inputSchema":{"type":"object","properties":{
+    \\"x":{"type":"integer","title":"Width","description":"Cells across (42 mm each)","minimum":1,"maximum":8,"default":2},
+    \\"y":{"type":"integer","title":"Depth","description":"Cells deep (42 mm each)","minimum":1,"maximum":8,"default":1},
+    \\"h":{"type":"integer","title":"Height","description":"Height units (7 mm each), lip not counted","minimum":1,"maximum":20,"default":3},
+    \\"lip":{"type":"boolean","title":"Stacking lip","description":"A lip round the top that the bin above sits in","default":true}},
+    \\"required":["x","y","h"]}}]}
+++ "\x00";
 
-fn text(s: []const u8) void {
-    ui.label(s.ptr, s.len);
+export fn op_schema() [*]const u8 {
+    return schema.ptr;
 }
 
-fn printed(comptime fmt: []const u8, args: anytype) void {
-    var buf: [96]u8 = undefined;
-    text(std.fmt.bufPrint(&buf, fmt, args) catch "…");
+var input: [4096]u8 = undefined;
+
+export fn op_input(len: usize) ?[*]u8 {
+    return if (len <= input.len) &input else null;
 }
 
-fn whole(v: f32) i32 {
-    return @intFromFloat(@round(v));
+const Args = struct { x: i32 = 2, y: i32 = 1, h: i32 = 3, lip: bool = true };
+
+export fn op_run(len: usize) i32 {
+    if (len > input.len) return 1;
+    var buf: [16 * 1024]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    const args = std.json.parseFromSliceLeaky(Args, fba.allocator(), input[0..len], .{ .ignore_unknown_fields = true }) catch return 1;
+    return make(args.x, args.y, args.h, @intFromBool(args.lip));
 }
 
 export fn init() void {
     const hello = "Gridfinity bin generator: loaded";
     ui.log(hello.ptr, hello.len);
-}
-
-export fn frame() void {
-    const h = "Gridfinity bin";
-    ui.heading(h.ptr, h.len);
-    text("An extension making geometry through Graven's OCCT bridge.");
-    ui.gap(6);
-    const rows = [_]struct { name: []const u8, v: *f32, hi: f32 }{
-        .{ .name = "Width", .v = &units_x, .hi = 6 },
-        .{ .name = "Depth", .v = &units_y, .hi = 6 },
-        .{ .name = "Height", .v = &units_h, .hi = 12 },
-    };
-    for (rows) |r| {
-        ui.row_begin();
-        printed("{s} {d}", .{ r.name, whole(r.v.*) });
-        r.v.* = ui.slider(r.v.*, 1, r.hi);
-        ui.row_end();
-    }
-    const ck = "Stacking lip";
-    with_lip = ui.checkbox(ck.ptr, ck.len, @intFromBool(with_lip)) != 0;
-    printed("{d} x {d} cells, {d} units: {d:.1} x {d:.1} x {d:.2} mm", .{
-        whole(units_x),                                     whole(units_y), whole(units_h),
-        pitch * @as(f64, @floatFromInt(whole(units_x))) - clearance, pitch * @as(f64, @floatFromInt(whole(units_y))) - clearance,
-        unit_height * @as(f64, @floatFromInt(whole(units_h))) + @as(f64, if (with_lip) 4.4 else 0),
-    });
-    ui.gap(6);
-    const b = "Make bin";
-    if (ui.button(b.ptr, b.len) != 0) {
-        last_status = make(whole(units_x), whole(units_y), whole(units_h), @intFromBool(with_lip));
-        if (last_status == 0) made += 1;
-    }
-    if (last_status == 0) printed("Made {d}: {d:.0} mm³ of plastic", .{ made, made_volume });
-    if (last_status > 0) text("It could not be made: see the log.");
 }

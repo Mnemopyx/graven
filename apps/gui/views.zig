@@ -21,6 +21,11 @@ pub const Kind = enum {
     /// The project's home page (the owner, 2026-11-28): its name and
     /// information, its parts and files.
     home,
+    /// An extension space (the owner, 2026-12-06): the user
+    /// parameterisation and query space for driving an extension, its
+    /// target the built-in extension's index. A `solid` one is its result's
+    /// viewport, in 3D.
+    extension,
 };
 
 /// A view: what it shows, and where it looks (a canvas's centre, mm, and
