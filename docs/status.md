@@ -1275,6 +1275,18 @@ The owner (2026-12-05, cards): both colour slots and a prototype column; a colou
 - **Checked:** tests "colour slots…" (place), "a build sheet's prototype column…" (model); keyboard SVG unchanged; the deeds sample under Xvfb.
 - **Not yet:** a colour picker for slots (typed names or hex for now); colour slots on stroke styles; `\color{}` in markup.
 
+## Folds, tiled printing and folding boards (2026-12-06, plan 8 built)
+
+The owner (2026-12-06, cards): folds are design, set on the panel; tiles meet by overlap and glue or by a butt join with crop marks, a setting (overlap by default); a folding board's leaves and wrap are made as manufacturing parts.
+
+- **Model:** `Panel.folds` (`Fold`: upright at `at` mm from the left or level from the bottom, its hinge `gap`; `Fold.preset` none, bifold upright or level, quad-fold; `band`), `setPanelFolds`, `leavesOf` (the areas between folds less half each gap, top row first). `Imposition.panels` (panels printed whole), `join` (`Join`: overlap, butt), `overlap` (10 mm). `Part.leaves` (make it a folding board) and `wrap` (18 mm round the edge).
+- **Placement:** text whose ink lies in a hinge gap is an issue `fold_gap` (its stretch in the gap in `Issue.box`), shown as a problem with a fix choosing the panel.
+- **Imposition (`impose.tilePanels`):** each leaf split evenly into as few tiles as fit the usable area (upright, or turned a quarter when fewer), a tile a sheet, centred; for an overlap each tile but the last in its row and column reaches `overlap` under the next; crop marks at each tile's corners, ticks where the next tile's edge is laid, and the tile's name ("Board: leaf 1, A1 of 1 x 2") in the stroke font. `produce.imposed` takes each panel's solve; a tile's sheet shows the panel's pieces, art and rules clipped exactly to the tile, its text clipped as printed (`Placed.clip`, a clip path in `printSvg`, a clip rect on the contact sheet).
+- **Folding board files (`produce.boardParts`):** "<panel> leaves.svg" (each leaf to cut from board stock), "<panel> wrap cut.svg" (the panel grown by the wrap, corners mitred for 2 mm board), "<panel> wrap print.svg".
+- **Interface:** panel Properties: Folds (None, Bifold upright, Bifold level, Quad-fold; Custom shown), Hinge gap. Folds drawn on the canvas as construction lines over a faint band. A print operation: Whole: <panel> for each panel, Tiles meet by, Overlap. A plan's part that folds: Folding board: leaves and a wrap, Wrap round the edge. `GRAVEN_SAMPLE=board`: the board quad-folded with 4 mm hinges and a plan "Make the board" printing it on Letter (eight tiles, two a leaf); `GRAVEN_PLAN_VIEW=2` opens that plan.
+- **Checked:** tests "imposition: a 500 mm board tiled…" (impose), "a folding board's parts…" (produce), "text in a fold's hinge gap…" (place); keyboard SVG unchanged; the sample and its contact sheets under Xvfb.
+- **Not yet:** folds at any angle or custom positions in the interface (the model takes any upright or level fold); alignment crosses inside the overlap; bleed past a tiled panel's outer edge; the leaves and wrap shown in the manufacturing view (files only); a wrap's print reaching into the wrap margin (only the panel prints); zoom to fit in the manufacturing view ignores the contact sheets.
+
 ## Closed tracks: a board's spaces round a ring (2026-12-06, plan 7 built)
 
 The owner (2026-12-06, cards): closed tracks follow any closed path; the board has a build sheet of its own, a lot row naming its deed's row to share its name and colour; which way pieces face is a setting on the track, outer edge by default.

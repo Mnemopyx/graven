@@ -216,6 +216,10 @@ pub const Issue = struct {
         /// A closed track holds fewer pieces than it has corners, or its
         /// sides are too short for their pieces.
         ring_short,
+        /// Text lies in a fold's hinge gap (plan 8): on a folding board it
+        /// falls on the crease between two leaves. `amount` is the fold's
+        /// index in its panel's folds.
+        fold_gap,
     },
     tile: ?TileId = null,
     slot: ?usize = null,
@@ -231,6 +235,9 @@ pub const Issue = struct {
     sketch_fault: ?SketchFault = null,
     /// For holes that overlap, the other tile.
     other: ?TileId = null,
+    /// Where it is, when that is only part of what it names (text in a
+    /// hinge gap: the stretch of its ink in the gap), mm in the frame.
+    box: ?Box = null,
 };
 
 /// A segment as placed: where its band lies.
@@ -608,6 +615,9 @@ pub const Placed = struct {
     /// cut their union). Null when it has no edge. Should the cut not join
     /// up, the edge and the cutters together, filled even-odd.
     body: ?geom.Outline = null,
+    /// What a print of it shows, when it shows only part (a panel's tile
+    /// on a sheet, plan 8): text and art outside it are left out.
+    clip: ?Box = null,
 
     pub fn deinit(p: *Placed) void {
         p.arena.deinit();
@@ -2047,7 +2057,7 @@ pub fn ringSlots(a: Allocator, r: model.TileRegion, count: usize) Allocator.Erro
     return .{ .slots = out.items, .left = left, .short = too_short };
 }
 
-fn clipShapes(a: Allocator, shapes: []const art.Shape, area: geom.Outline) Allocator.Error![]const art.Shape {
+pub fn clipShapes(a: Allocator, shapes: []const art.Shape, area: geom.Outline) Allocator.Error![]const art.Shape {
     var out: std.ArrayList(art.Shape) = .empty;
     for (shapes) |sh| {
         const b = sh.outline.bounds();
@@ -3035,6 +3045,21 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     for (back_labels.items) |*l| if (l.tile) |tid| {
         l.color = try m.faceTextColour(a, tid, true, l.slot);
     };
+
+    // Text in a fold's hinge gap (plan 8): on the crease of a folding
+    // board. Each label once, for the first fold it meets.
+    if (parent.panelIndex()) |pi| {
+        const pn = m.panels.items[pi];
+        for (placed_labels.items) |l| for (pn.folds, 0..) |f, fi| {
+            if (!(f.gap > 0)) continue;
+            const band = f.band(pn.w, pn.h);
+            const ink = l.placedBox(l.render.ink);
+            if (ink.isEmpty() or !model.overlaps(ink, band)) continue;
+            const at: Box = .{ .x0 = @max(ink.x0, band.x0), .y0 = @max(ink.y0, band.y0), .x1 = @min(ink.x1, band.x1), .y1 = @min(ink.y1, band.y1) };
+            try issues.append(a, .{ .kind = .fold_gap, .tile = l.tile, .slot = l.slot, .region = if (l.run) |r| r.region else null, .amount = @floatFromInt(fi), .box = at });
+            break;
+        };
+    }
 
     // Runs of text in tracks reach past the tiles' boxes: the bounds hold
     // their ink too, so a canvas with only text still has extents.
@@ -4394,4 +4419,34 @@ test "a closed track round an ellipse: pieces evenly spaced, each turned to foll
     try testing.expectApproxEqAbs(0, got.slots[0].turn, 1e-6);
     try testing.expectApproxEqAbs(10, got.slots[3].c.x, 1e-6);
     try testing.expectApproxEqAbs(-90, got.slots[3].turn, 1e-6);
+}
+
+test "text in a fold's hinge gap is flagged; text clear of it is not" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Board", 200, 200);
+    const body = try m.addStyle("Body", .{ .cap_height = 8 });
+    const r = try m.addTracks(.{ .panel = p }, .{ .name = "Title", .origin = .{ .x = 20, .y = 110 }, .style = body, .count = 1, .length = 160.0 / 12.0, .pitch = 12 });
+    try m.insertRun(.{ .panel = p }, r, 0, .{ .style = body, .content = "STARWARD ESTATES" });
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    // A level fold well below the text: nothing.
+    try m.setPanelFolds(p, &.{.{ .at = 40, .upright = false, .gap = 4 }});
+    var s = try solve(gpa, &m, .{ .panel = p }, &labels);
+    for (s.issues) |i| try testing.expect(i.kind != .fold_gap);
+    s.deinit();
+    // An upright fold across the ink of the line's second word: flagged.
+    try m.setPanelFolds(p, &.{.{ .at = 93, .upright = true, .gap = 4 }});
+    var s2 = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s2.deinit();
+    var n: usize = 0;
+    for (s2.issues) |i| if (i.kind == .fold_gap) {
+        n += 1;
+    };
+    try testing.expect(n >= 1);
 }

@@ -108,8 +108,62 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
             try output.svg(a, pieces.items, box, if (kind.cuts()) .{ .stroke = cut_stroke, .stroke_width = cut_width } else .{});
         try files.append(a, .{ .name = file_name, .data = data, .op = k });
     }
+    // A folding board (plan 8): its leaves to cut from board stock, and
+    // its wrap, printed and cut.
+    if (mp.part(pn.id).?.leaves and pn.folds.len > 0) {
+        const bf = try boardParts(a, pn, mp.part(pn.id).?.wrap);
+        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} leaves.svg", .{name}), .data = try output.cutSvg(a, bf.leaves, bf.leaves_closed, bf.page, &.{}, cut_stroke, cut_width) });
+        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} wrap cut.svg", .{name}), .data = try output.cutSvg(a, &.{bf.wrap}, &.{true}, bf.page, &.{}, cut_stroke, cut_width) });
+        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{s} wrap print.svg", .{name}), .data = try output.printSvg(a, placed, faces, bf.page, &.{}, m.image_files.items, "#1d1d1b") });
+    }
     out.files = files.items;
     return out;
+}
+
+/// The board stock's thickness its wrap's corners are mitred for, mm.
+pub const board_thickness = 2.0;
+
+/// A folding board's parts (plan 8): its leaves (rectangles between its
+/// folds, where they are on the panel), and its wrap's outline (the panel
+/// grown by `wrap` mm, the corners mitred so the paper folds over the
+/// board's corners), on a page round the wrap, panel frame.
+pub fn boardParts(a: Allocator, pn: model.Panel, wrap: f64) Allocator.Error!struct { leaves: []const []const geom.Point, leaves_closed: []const bool, wrap: []const geom.Point, page: geom.Box } {
+    const leaves = try model.leavesOf(a, pn.folds, pn.w, pn.h);
+    const runs = try a.alloc([]const geom.Point, leaves.len);
+    const closed = try a.alloc(bool, leaves.len);
+    for (leaves, runs, closed) |b, *r, *c| {
+        r.* = try a.dupe(geom.Point, &.{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } });
+        c.* = true;
+    }
+    const w = @max(wrap, 2 * board_thickness + 1);
+    const k = w - 2 * board_thickness;
+    const x0 = -w;
+    const y0 = -w;
+    const x1 = pn.w + w;
+    const y1 = pn.h + w;
+    const outline = try a.dupe(geom.Point, &.{
+        .{ .x = x0 + k, .y = y0 },         .{ .x = x1 - k, .y = y0 },
+        .{ .x = x1, .y = y0 + k },         .{ .x = x1, .y = y1 - k },
+        .{ .x = x1 - k, .y = y1 },         .{ .x = x0 + k, .y = y1 },
+        .{ .x = x0, .y = y1 - k },         .{ .x = x0, .y = y0 + k },
+    });
+    return .{ .leaves = runs, .leaves_closed = closed, .wrap = outline, .page = .{ .x0 = x0 - 2, .y0 = y0 - 2, .x1 = x1 + 2, .y1 = y1 + 2 } };
+}
+
+test "a folding board's parts: four leaves less the hinges, the wrap round them mitred" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const folds = try model.Fold.preset(a, .quad, 500, 500, 4);
+    const bp = try boardParts(a, .{ .name = "Board", .w = 500, .h = 500, .folds = folds }, 18);
+    try std.testing.expectEqual(4, bp.leaves.len);
+    // The top-left leaf: 248 square, at the top left.
+    try std.testing.expectApproxEqAbs(0, bp.leaves[0][0].x, 1e-9);
+    try std.testing.expectApproxEqAbs(252, bp.leaves[0][0].y, 1e-9);
+    try std.testing.expectApproxEqAbs(248, bp.leaves[0][1].x, 1e-9);
+    try std.testing.expectEqual(8, bp.wrap.len);
+    try std.testing.expectApproxEqAbs(-18, bp.wrap[0].y, 1e-9);
+    try std.testing.expectApproxEqAbs(-18 + 14, bp.wrap[0].x, 1e-9);
 }
 
 /// The marks plan `mp` registers part `panel`'s print to its cutter by:
@@ -294,11 +348,15 @@ pub const Imposed = struct {
     from: []const struct { placed: *const place.Placed, tile: usize, back: ?usize },
     sheets: []const impose.Sheet,
     skipped: []const usize,
+    /// Each of `imp.panels`'s solve (plan 8), when it has one, and its
+    /// panel's index; those too big for any sheet (`imp.panels` indices).
+    panel_placed: []const ?*const place.Placed = &.{},
+    skipped_panels: []const usize = &.{},
 };
 
 /// The pieces `imp` lays out, found in `placeds` (every workspace's and
 /// panel's solve), and its sheets.
-pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition, placeds: []const *const place.Placed) Allocator.Error!Imposed {
+pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition, placeds: []const *const place.Placed, panel_placeds: []const ?*const place.Placed) Allocator.Error!Imposed {
     const From = @typeInfo(@FieldType(Imposed, "from")).pointer.child;
     const Found = struct { sheet: usize, row: usize, copy: u32, piece: impose.Piece, from: From };
     var found: std.ArrayList(Found) = .empty;
@@ -331,7 +389,59 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
         fr.* = f.from;
     }
     const got = try impose.layout(a, imp, pieces);
-    return .{ .imp = imp, .pieces = pieces, .from = from, .sheets = got.sheets, .skipped = got.skipped };
+    // Panels printed whole (plan 8): tiled, split at their folds first.
+    const pp = try a.alloc(?*const place.Placed, imp.panels.len);
+    var whole: std.ArrayList(impose.PanelPiece) = .empty;
+    for (imp.panels, pp) |id, *slot| {
+        slot.* = null;
+        const pi = m.panelIndex(id) orelse {
+            try whole.append(a, .{ .w = 0, .h = 0, .leaves = &.{} });
+            continue;
+        };
+        if (pi < panel_placeds.len) slot.* = panel_placeds[pi];
+        const p = m.panels.items[pi];
+        try whole.append(a, .{ .w = p.w, .h = p.h, .leaves = try model.leavesOf(a, p.folds, p.w, p.h), .name = p.name });
+    }
+    const tiled = try impose.tilePanels(a, imp, whole.items);
+    const all = try a.alloc(impose.Sheet, got.sheets.len + tiled.sheets.len);
+    @memcpy(all[0..got.sheets.len], got.sheets);
+    @memcpy(all[got.sheets.len..], tiled.sheets);
+    return .{ .imp = imp, .pieces = pieces, .from = from, .sheets = all, .skipped = got.skipped, .panel_placed = pp, .skipped_panels = tiled.skipped };
+}
+
+/// Tile `t` of a panel as printed on its sheet: the panel's pieces, art
+/// and rules clipped exactly to what the tile prints, and its text, moved
+/// onto the sheet; the text is clipped as it is printed (`Placed.clip`).
+fn tileSide(a: Allocator, pl: *const place.Placed, t: impose.PanelTile, arts: *std.ArrayList(place.PlacedArt), labels: *std.ArrayList(place.PlacedLabel)) Allocator.Error!void {
+    const art_ = @import("art.zig");
+    const map = impose.tileMap(t);
+    const area = try @import("workarea.zig").boxOutline(a, t.print);
+    var shapes: std.ArrayList(art_.Shape) = .empty;
+    for (pl.tiles) |pt| {
+        if (pt.spacer or pt.grid == .hole) continue;
+        try shapes.appendSlice(a, pt.shapes);
+    }
+    for (pl.art) |pa| if (!pa.cutout) try shapes.appendSlice(a, pa.shapes);
+    for (pl.rules) |r| try shapes.appendSlice(a, r.shapes);
+    const kept = try place.clipShapes(a, shapes.items, area);
+    try arts.append(a, .{ .index = 0, .box = t.at, .shapes = try art_.transformShapes(a, kept, map) });
+    for (pl.labels) |l| {
+        if (l.box.x1 < t.print.x0 or l.box.x0 > t.print.x1 or l.box.y1 < t.print.y0 or l.box.y0 > t.print.y1) continue;
+        try labels.append(a, mapLabel(l, map));
+    }
+}
+
+/// Label `l` moved by `map`.
+fn mapLabel(l: place.PlacedLabel, map: geom.Affine) place.PlacedLabel {
+    var n = l;
+    const lin = l.lin;
+    n.lin = .{ .a = map.a * lin.a + map.c * lin.b, .b = map.b * lin.a + map.d * lin.b, .c = map.a * lin.c + map.c * lin.d, .d = map.b * lin.c + map.d * lin.d, .e = 0, .f = 0 };
+    n.origin = map.apply(l.origin);
+    n.unmapped = null;
+    var bx: geom.Box = .empty;
+    for ([_]geom.Point{ .{ .x = l.box.x0, .y = l.box.y0 }, .{ .x = l.box.x1, .y = l.box.y0 }, .{ .x = l.box.x0, .y = l.box.y1 }, .{ .x = l.box.x1, .y = l.box.y1 } }) |q| bx = bx.addPoint(map.apply(q));
+    n.box = bx;
+    return n;
 }
 
 /// The map taking box `from` (a piece in its design) onto `to` (its cell
@@ -353,6 +463,9 @@ pub fn sheetSide(a: Allocator, im: Imposed, k: usize, back: bool) Allocator.Erro
     const sh = im.sheets[k];
     var arts: std.ArrayList(place.PlacedArt) = .empty;
     var labels: std.ArrayList(place.PlacedLabel) = .empty;
+    if (sh.tile) |t| if (!back) if (t.panel < im.panel_placed.len) if (im.panel_placed[t.panel]) |pl| {
+        try tileSide(a, pl, t, &arts, &labels);
+    };
     const cells = if (back) sh.backs else sh.cells;
     for (cells) |c| {
         const fr = im.from[c.piece];
@@ -363,15 +476,7 @@ pub fn sheetSide(a: Allocator, im: Imposed, k: usize, back: bool) Allocator.Erro
         const src = if (back) fr.placed.back_labels else fr.placed.labels;
         for (src) |l| {
             if (l.tile != pt.id) continue;
-            var n = l;
-            const lin = l.lin;
-            n.lin = .{ .a = map.a * lin.a + map.c * lin.b, .b = map.b * lin.a + map.d * lin.b, .c = map.a * lin.c + map.c * lin.d, .d = map.b * lin.c + map.d * lin.d, .e = 0, .f = 0 };
-            n.origin = map.apply(l.origin);
-            n.unmapped = null;
-            var bx: geom.Box = .empty;
-            for ([_]geom.Point{ .{ .x = l.box.x0, .y = l.box.y0 }, .{ .x = l.box.x1, .y = l.box.y0 }, .{ .x = l.box.x0, .y = l.box.y1 }, .{ .x = l.box.x1, .y = l.box.y1 } }) |q| bx = bx.addPoint(map.apply(q));
-            n.box = bx;
-            try labels.append(a, n);
+            try labels.append(a, mapLabel(l, map));
         }
     }
     // Cut lines and crop marks on the front only.
@@ -391,6 +496,7 @@ pub fn sheetSide(a: Allocator, im: Imposed, k: usize, back: bool) Allocator.Erro
         .labels = labels.items,
         .issues = &.{},
         .bounds = .{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y },
+        .clip = if (sh.tile != null and !back) sh.tile.?.at else null,
     };
 }
 
@@ -462,7 +568,7 @@ test "an imposed deck: each piece's text moved onto its cell, backs behind front
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const im = try imposed(a, &m, .{ .sheets = &.{id} }, &.{&s});
+    const im = try imposed(a, &m, .{ .sheets = &.{id} }, &.{&s}, &.{});
     try std.testing.expectEqual(2, im.pieces.len);
     try std.testing.expectEqual(1, im.sheets.len);
     const front = try sheetSide(a, im, 0, false);

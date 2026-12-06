@@ -45,7 +45,169 @@ pub const Sheet = struct {
     marks: []const Point = &.{},
     /// The box round its cells.
     grid: Box,
+    /// A tile of a panel printed whole (plan 8), when it is one.
+    tile: ?PanelTile = null,
 };
+
+/// A piece of a panel printed over several sheets (plan 8): what of the
+/// panel it shows and where that lands on its sheet.
+pub const PanelTile = struct {
+    /// Which of the imposition's panels.
+    panel: usize,
+    /// Its share of the panel, panel frame: the tiles of a leaf meet
+    /// edge to edge.
+    src: Box,
+    /// What it prints, panel frame: its share, and for an overlap join
+    /// the strip reaching under its neighbour to the right and below.
+    print: Box,
+    /// Where `print` lands on the sheet, and how it is turned (0 or 90)
+    /// about its centre.
+    at: Box,
+    turn: f64 = 0,
+    /// Its place among its leaf's tiles (row 0 the top), and its leaf.
+    row: usize,
+    col: usize,
+    rows: usize,
+    cols: usize,
+    leaf: usize,
+    leaves: usize,
+
+    /// Its name on the sheet: its leaf's row letter and column number
+    /// ("B2"), with the leaf when there are several.
+    pub fn name(t: PanelTile, buf: []u8) []const u8 {
+        const letter: u8 = 'A' + @as(u8, @intCast(@min(t.row, 25)));
+        if (t.leaves > 1) return std.fmt.bufPrint(buf, "leaf {d}, {c}{d} of {d} x {d}", .{ t.leaf + 1, letter, t.col + 1, t.rows, t.cols }) catch "";
+        return std.fmt.bufPrint(buf, "{c}{d} of {d} x {d}", .{ letter, t.col + 1, t.rows, t.cols }) catch "";
+    }
+};
+
+/// A panel to tile: its size and its leaves (panel frame; one leaf for
+/// a panel that does not fold), and the name printed on its tiles.
+pub const PanelPiece = struct { w: f64, h: f64, leaves: []const Box, name: []const u8 = "" };
+
+/// How many tiles a side of `len` takes on media `room` long: one when it
+/// fits; for an overlap, each but the last reaches `ov` on.
+fn tileCount(len: f64, room: f64, ov: f64, join: manufacture.Join) usize {
+    if (len <= room + 1e-9) return 1;
+    const step = if (join == .overlap) room - ov else room;
+    if (step <= 1e-6) return 0;
+    return @intFromFloat(@ceil(len / step - 1e-9));
+}
+
+/// Panels printed whole (plan 8), a tile to a sheet: each leaf split
+/// evenly into as few tiles as fit the usable area (upright, or turned a
+/// quarter when that takes fewer), centred on its sheet, with crop marks
+/// at its corners, for an overlap ticks where the next tile's edge goes,
+/// and its name (in the stroke font) above it.
+pub fn tilePanels(a: Allocator, imp: Imposition, panels: []const PanelPiece) Allocator.Error!struct { sheets: []const Sheet, skipped: []const usize } {
+    var sheets: std.ArrayList(Sheet) = .empty;
+    var skipped: std.ArrayList(usize) = .empty;
+    const area = usable(imp);
+    const aw = area.width();
+    const ah = area.height();
+    const ov = imp.overlap;
+    for (panels, 0..) |pp, pk| {
+        const leaves = if (pp.leaves.len > 0) pp.leaves else &[_]Box{.{ .x0 = 0, .y0 = 0, .x1 = pp.w, .y1 = pp.h }};
+        for (leaves, 0..) |lf, li| {
+            const up_c = tileCount(lf.width(), aw, ov, imp.join);
+            const up_r = tileCount(lf.height(), ah, ov, imp.join);
+            const tn_c = tileCount(lf.width(), ah, ov, imp.join);
+            const tn_r = tileCount(lf.height(), aw, ov, imp.join);
+            const up_n = up_c * up_r;
+            const tn_n = tn_c * tn_r;
+            if (up_n == 0 and tn_n == 0) {
+                try skipped.append(a, pk);
+                continue;
+            }
+            const turn = imp.turn and tn_n > 0 and (up_n == 0 or tn_n < up_n);
+            const cols = if (turn) tn_c else up_c;
+            const rows = if (turn) tn_r else up_r;
+            const sw = lf.width() / @as(f64, @floatFromInt(cols));
+            const sh = lf.height() / @as(f64, @floatFromInt(rows));
+            for (0..rows) |r| for (0..cols) |c| {
+                const src: Box = .{
+                    .x0 = lf.x0 + @as(f64, @floatFromInt(c)) * sw,
+                    .x1 = lf.x0 + @as(f64, @floatFromInt(c + 1)) * sw,
+                    .y1 = lf.y1 - @as(f64, @floatFromInt(r)) * sh,
+                    .y0 = lf.y1 - @as(f64, @floatFromInt(r + 1)) * sh,
+                };
+                var pr = src;
+                const right = imp.join == .overlap and c + 1 < cols;
+                const below = imp.join == .overlap and r + 1 < rows;
+                if (right) pr.x1 += ov;
+                if (below) pr.y0 -= ov;
+                const w = if (turn) pr.height() else pr.width();
+                const h = if (turn) pr.width() else pr.height();
+                const cx = (area.x0 + area.x1) / 2;
+                const cy = (area.y0 + area.y1) / 2;
+                const at: Box = .{ .x0 = cx - w / 2, .x1 = cx + w / 2, .y0 = cy - h / 2, .y1 = cy + h / 2 };
+                const t: PanelTile = .{ .panel = pk, .src = src, .print = pr, .at = at, .turn = if (turn) 90 else 0, .row = r, .col = c, .rows = rows, .cols = cols, .leaf = li, .leaves = leaves.len };
+                try sheets.append(a, .{ .cells = &.{}, .grid = at, .tile = t, .lines = try tileLines(a, imp, t, pp.name, right, below) });
+            };
+        }
+    }
+    return .{ .sheets = sheets.items, .skipped = skipped.items };
+}
+
+/// The point of the panel at `p` on tile `t`'s sheet.
+pub fn tileMap(t: PanelTile) geom.Affine {
+    const r = std.math.degreesToRadians(t.turn);
+    const c = @cos(r);
+    const s = @sin(r);
+    const fc: Point = .{ .x = (t.print.x0 + t.print.x1) / 2, .y = (t.print.y0 + t.print.y1) / 2 };
+    const tc: Point = .{ .x = (t.at.x0 + t.at.x1) / 2, .y = (t.at.y0 + t.at.y1) / 2 };
+    return .{ .a = c, .b = s, .c = -s, .d = c, .e = tc.x - (c * fc.x - s * fc.y), .f = tc.y - (s * fc.x + c * fc.y) };
+}
+
+/// A tile's marks on its sheet: crop marks at its print's corners, 5 mm
+/// long from 1 mm out; for an overlap, the same at each end of the line
+/// its neighbour's edge is laid on; its name above it.
+fn tileLines(a: Allocator, imp: Imposition, t: PanelTile, name: []const u8, right: bool, below: bool) Allocator.Error![]const Line {
+    var out: std.ArrayList(Line) = .empty;
+    const mx = tileMap(t);
+    const pr = t.print;
+    const d0 = 1.0;
+    const d1 = 6.0;
+    const Add = struct {
+        fn tick(o: *std.ArrayList(Line), al: Allocator, m: geom.Affine, p: Point, dx: f64, dy: f64) Allocator.Error!void {
+            try o.append(al, .{ .p0 = m.apply(.{ .x = p.x + dx * d0, .y = p.y + dy * d0 }), .p1 = m.apply(.{ .x = p.x + dx * d1, .y = p.y + dy * d1 }) });
+        }
+    };
+    // Each corner: one tick along each of its edges' lines, outward.
+    for ([_]f64{ pr.x0, pr.x1 }) |x| for ([_]f64{ pr.y0, pr.y1 }) |y| {
+        const sx: f64 = if (x == pr.x0) -1 else 1;
+        const sy: f64 = if (y == pr.y0) -1 else 1;
+        try Add.tick(&out, a, mx, .{ .x = x, .y = y }, 0, sy);
+        try Add.tick(&out, a, mx, .{ .x = x, .y = y }, sx, 0);
+    };
+    if (right) {
+        try Add.tick(&out, a, mx, .{ .x = t.src.x1, .y = pr.y1 }, 0, 1);
+        try Add.tick(&out, a, mx, .{ .x = t.src.x1, .y = pr.y0 }, 0, -1);
+    }
+    if (below) {
+        try Add.tick(&out, a, mx, .{ .x = pr.x0, .y = t.src.y0 }, -1, 0);
+        try Add.tick(&out, a, mx, .{ .x = pr.x1, .y = t.src.y0 }, 1, 0);
+    }
+    // Its name, above it in the margin (below, turned, when it was
+    // turned), clear of the ticks.
+    var nb: [96]u8 = undefined;
+    var lb: [160]u8 = undefined;
+    const label = std.fmt.bufPrint(&lb, "{s}{s}{s}", .{ name, if (name.len > 0) ": " else "", t.name(&nb) }) catch "";
+    const size = 2.5;
+    const y = @min(t.at.y1 + d1 + 1.5, imp.size().y - imp.media.margin - size);
+    const Ctx = struct { o: *std.ArrayList(Line), al: Allocator, failed: bool = false };
+    var ctx: Ctx = .{ .o = &out, .al = a };
+    geom.strokefont.strokes(label, .{ .at = .{ .x = t.at.x0, .y = y }, .size = size }, &ctx, struct {
+        fn emit(c: *Ctx, pts: []const Point) void {
+            for (pts[0 .. pts.len - 1], pts[1..]) |p, q| c.o.append(c.al, .{ .p0 = p, .p1 = q }) catch {
+                c.failed = true;
+            };
+        }
+    }.emit);
+    if (ctx.failed) return error.OutOfMemory;
+    return out.items;
+}
+
 
 /// How many pieces of `w` × `h` (gutter `g`) fit in `area_w` × `area_h`.
 fn fits(area_w: f64, area_h: f64, w: f64, h: f64, g: f64) struct { cols: usize, rows: usize } {
@@ -328,4 +490,35 @@ test "imposition: each back lies behind its front, long edge and short edge, wit
     const c = try layout(a, .{ .method = .cutter }, deck);
     try testing.expectEqual(3, c.sheets[0].marks.len);
     try testing.expectEqual(0, c.sheets[0].lines.len);
+}
+
+test "imposition: a 500 mm board tiled on Letter, split at its folds first" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Whole: 3 across, 2 down (205.9 less 10 overlap: 195.9 a step
+    // across; 269.4 less 10 down).
+    const whole = try tilePanels(a, .{ .bleed = 0, .turn = false }, &.{.{ .w = 500, .h = 500, .leaves = &.{} }});
+    try testing.expectEqual(6, whole.sheets.len);
+    const t0 = whole.sheets[0].tile.?;
+    try testing.expectEqual(3, t0.cols);
+    try testing.expectApproxEqAbs(500.0 / 3.0 + 10, t0.print.width(), 1e-9);
+    // The last column reaches nothing on; the bottom row nothing down.
+    const t8 = whole.sheets[5].tile.?;
+    try testing.expectApproxEqAbs(500.0 / 3.0, t8.print.width(), 1e-9);
+    try testing.expectApproxEqAbs(0, t8.print.y0, 1e-9);
+    // Every tile inside the usable area.
+    const area = usable(.{ .bleed = 0 });
+    for (whole.sheets) |sh| try testing.expect(sh.tile.?.at.x0 >= area.x0 - 1e-9 and sh.tile.?.at.x1 <= area.x1 + 1e-9 and sh.tile.?.at.y0 >= area.y0 - 1e-9 and sh.tile.?.at.y1 <= area.y1 + 1e-9);
+    // Quad-folded with a 4 mm gap: four leaves of 248, each 2 x 1 or
+    // 1 x 2: two tiles a leaf, eight in all.
+    const leaves = try model.leavesOf(a, try model.Fold.preset(a, .quad, 500, 500, 4), 500, 500);
+    try testing.expectEqual(4, leaves.len);
+    try testing.expectApproxEqAbs(248, leaves[0].width(), 1e-9);
+    const quad = try tilePanels(a, .{ .bleed = 0 }, &.{.{ .w = 500, .h = 500, .leaves = leaves }});
+    try testing.expectEqual(8, quad.sheets.len);
+    // A butt join: no overlap, the same count or fewer.
+    const butt = try tilePanels(a, .{ .bleed = 0, .join = .butt, .turn = false }, &.{.{ .w = 500, .h = 500, .leaves = &.{} }});
+    try testing.expectEqual(6, butt.sheets.len);
+    try testing.expectApproxEqAbs(500.0 / 3.0, butt.sheets[0].tile.?.print.width(), 1e-9);
 }

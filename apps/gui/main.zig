@@ -4249,7 +4249,9 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_VIEW3D") == null and !flat) env_view3d_done = true;
         if (!env_view3d_done and state.model.plans.items.len > 0) {
             env_view3d_done = true;
-            showManufactureView(state.model.plans.items[0].id);
+            // GRAVEN_PLAN_VIEW=n: the nth plan (from 1).
+            const nth: usize = if (platform.env("GRAVEN_PLAN_VIEW")) |v| (std.fmt.parseInt(usize, v, 10) catch 1) else 1;
+            showManufactureView(state.model.plans.items[@min(@max(nth, 1), state.model.plans.items.len) - 1].id);
             if (!flat) {
                 vl.views[vl.active].solid = true;
                 cams[vl.active].set = false;
@@ -13150,6 +13152,52 @@ fn drawPanelMargins(area: dvui.Rect.Physical, pi: usize) void {
     if (ink.width() > 0 and ink.height() > 0) state.view.rect(area, ink).stroke(.square, .{ .thickness = px, .color = .{ .color = colors.guide.opacity(0.45) } });
 }
 
+/// Panel `pi`'s folds in its Properties (plan 8): none, a bifold either
+/// way or a quad-fold, and the hinges' gap.
+fn panelFoldProps(pi: usize) void {
+    const p = state.model.panels.items[pi];
+    const F = layout.model.Fold;
+    const presets = [_]F.Preset{ .none, .bifold_upright, .bifold_level, .quad };
+    const names = [_][]const u8{ "None", "Bifold, upright", "Bifold, level", "Quad-fold", "Custom" };
+    const gap: f64 = if (p.folds.len > 0) p.folds[0].gap else 4;
+    const ar = dvui.currentWindow().arena();
+    var current: usize = 4;
+    for (presets, 0..) |pr, j| {
+        const want = F.preset(ar, pr, p.w, p.h, gap) catch continue;
+        if (want.len == p.folds.len and for (want, p.folds) |x, y| {
+            if (x.upright != y.upright or @abs(x.at - y.at) > 1e-6 or @abs(x.gap - y.gap) > 1e-6) break false;
+        } else true) current = j;
+    }
+    const shown = if (current == 4) names[0..5] else names[0..4];
+    if (choiceRow(asElement("panel.folds"), shown, current, 33)) |c| if (c < 4) {
+        const f = F.preset(ar, presets[c], p.w, p.h, gap) catch return;
+        act(.setPanelFolds, .{ pi, f }) catch tell("Those folds do not fit the panel. ");
+    };
+    if (p.folds.len > 0) if (numberProp(asElement("panel.hinge-gap"), gap, 0, 50, 34)) |v| {
+        const f = ar.dupe(F, p.folds) catch return;
+        for (f) |*x| x.gap = v;
+        actM(mergeKey(.{ "hinge gap", pi }), .setPanelFolds, .{ pi, f }) catch tell("That gap does not fit. ");
+    };
+}
+
+/// Panel `pi`'s folds (plan 8): each hinge's gap a faint band, its line
+/// in the construction style; never printed.
+fn drawPanelFolds(area: dvui.Rect.Physical, pi: usize) void {
+    const p = state.model.panels.items[pi];
+    if (p.folds.len == 0) return;
+    const px = dvui.windowNaturalScale();
+    const o = panelOrigin(pi);
+    for (p.folds) |f| {
+        const b = f.band(p.w, p.h);
+        const shown: geom.Box = .{ .x0 = b.x0 + o.x, .y0 = b.y0 + o.y, .x1 = b.x1 + o.x, .y1 = b.y1 + o.y };
+        if (f.gap > 0) state.view.rect(area, shown).fill(.square, .{ .color = .{ .color = colors.construction.opacity(0.12) } });
+        const p0: geom.Point = if (f.upright) .{ .x = o.x + f.at, .y = o.y } else .{ .x = o.x, .y = o.y + f.at };
+        const p1: geom.Point = if (f.upright) .{ .x = o.x + f.at, .y = o.y + p.h } else .{ .x = o.x + p.w, .y = o.y + f.at };
+        const pts = [_]dvui.Point.Physical{ state.view.toPx(area, p0), state.view.toPx(area, p1) };
+        construction_style.line(&pts, colors.construction, 1.5 * px);
+    }
+}
+
 fn inMargin(pi: Parent, tile: ?TileId, slot: usize, run_region: ?usize) bool {
     for (state.intrusions) |i| if (i.parent.eql(pi) and i.tile == tile and i.slot == slot and i.run_region == run_region) return true;
     return false;
@@ -14812,6 +14860,7 @@ fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.model
         }
         // A sketch's panel's drawing is its art (`sketch_ink`), drawn with it.
         if (pl) |q| drawPanel(area, .{ .panel = pi }, q);
+        drawPanelFolds(area, pi);
     }
 }
 
@@ -16650,6 +16699,21 @@ fn planEditor(id: ObjectId) void {
             @constCast(n.parts)[k].material = mid;
             actM(key, .setPlan, .{ id, n }) catch {};
         }
+        // A panel that folds: made as a folding board (plan 8).
+        const folds = if (m.panelIndex(pt.panel)) |pn| m.panels.items[pn].folds.len > 0 else false;
+        if (folds) {
+            var on = pt.leaves;
+            if (tcheckbox(@src(), &on, "Folding board: leaves and a wrap", .{ .id_extra = 2111 + k })) {
+                const n = planCopy(p);
+                @constCast(n.parts)[k].leaves = on;
+                act(.setPlan, .{ id, n }) catch {};
+            }
+            if (pt.leaves) if (numberProp("Wrap round the edge, mm", pt.wrap, 5, 100, 2211 + k)) |v| {
+                const n = planCopy(p);
+                @constCast(n.parts)[k].wrap = v;
+                actM(mergeKey(.{ "part wrap", id, k }), .setPlan, .{ id, n }) catch {};
+            };
+        }
     }
     {
         var names: std.ArrayList([]const u8) = .empty;
@@ -16724,6 +16788,32 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
             next.sheets = ids.items;
             changed = true;
         }
+    }
+    // Panels printed whole (plan 8), tiled when bigger than the media.
+    for (m.panels.items, 0..) |pn, j| {
+        if (!pn.promoted) continue;
+        var in = for (imp.panels) |pid| {
+            if (pid == pn.id) break true;
+        } else false;
+        const label = std.fmt.allocPrint(ar, "Whole: {s}", .{pn.name}) catch continue;
+        if (tcheckbox(@src(), &in, label, .{ .id_extra = n0 + 3000 + j })) {
+            var ids: std.ArrayList(ObjectId) = .empty;
+            for (imp.panels) |pid| if (pid != pn.id) ids.append(ar, pid) catch {};
+            if (in) ids.append(ar, pn.id) catch {};
+            next.panels = ids.items;
+            changed = true;
+        }
+    }
+    if (imp.panels.len > 0) {
+        const joins = [_][]const u8{ manufacture.Join.overlap.label(), manufacture.Join.butt.label() };
+        if (choiceRow("Tiles meet by", &joins, @intFromEnum(imp.join), n0 + 75)) |c| {
+            next.join = @enumFromInt(c);
+            changed = true;
+        }
+        if (imp.join == .overlap) if (numberProp("Overlap, mm", imp.overlap, 1, 50, n0 + 76)) |v| {
+            next.overlap = v;
+            changed = true;
+        };
     }
     var media_names: [manufacture.media_sizes.len + 1][]const u8 = undefined;
     var current: usize = manufacture.media_sizes.len;
@@ -16814,8 +16904,12 @@ fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
     const ar = dvui.currentWindow().arena();
     var placeds: std.ArrayList(*const layout.place.Placed) = .empty;
     for (0..m.spaces.items.len) |si| if (placedOf(.{ .space = si })) |pl| placeds.append(ar, pl) catch {};
-    for (0..m.panels.items.len) |pn| if (placedOf(.{ .panel = pn })) |pl| placeds.append(ar, pl) catch {};
-    return layout.produce.imposed(ar, m, imp, placeds.items) catch null;
+    const by_panel = ar.alloc(?*const layout.place.Placed, m.panels.items.len) catch return null;
+    for (0..m.panels.items.len) |pn| {
+        by_panel[pn] = placedOf(.{ .panel = pn });
+        if (by_panel[pn]) |pl| placeds.append(ar, pl) catch {};
+    }
+    return layout.produce.imposed(ar, m, imp, placeds.items, by_panel) catch null;
 }
 
 /// Operation `k` of plan `p`: shown in the view, moved, removed; its name,
@@ -18132,6 +18226,9 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
             for (piece.lines) |line| strokeLoop(area, line, o, width, docColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
         }
     }
+    // A panel's tile (plan 8): its text clipped to what it prints.
+    const prev_clip = if (placed.clip) |c| dvui.clip(state.view.rect(area, .{ .x0 = c.x0 + o.x, .y0 = c.y0 + o.y, .x1 = c.x1 + o.x, .y1 = c.y1 + o.y })) else null;
+    defer if (prev_clip) |pc| dvui.clipSet(pc);
     for (placed.labels) |l| {
         const ink = if (l.color) |c| docColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else colors.ink;
         const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
@@ -27521,6 +27618,7 @@ fn properties() !void {
                 actionButton(@src(), "panel.name-tiles", std.fmt.bufPrint(&lb, "Name tiles in order: {s}1, {s}2 …", .{ prefix, prefix }) catch "Name tiles in order", 0, .{ .expand = .horizontal, .id_extra = 31 });
             }
             actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
+            panelFoldProps(pi);
             if (panel.sketch != .none) sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
             if (state.model.spaces.items.len > 0) if (layerChoice(state.model.spaceOf(pi), panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{pi, l});
             var cutouts: usize = 0;
@@ -28866,6 +28964,21 @@ fn loadBoardSample() void {
     const r = state.model.addTracks(panel, .{ .name = "Title", .origin = .{ .x = 80, .y = 270 }, .style = big, .count = 1, .length = 340.0 / pitch, .pitch = pitch }) catch return;
     state.model.regionsIn(panel)[r].alignment = .centre;
     state.model.insertRun(panel, r, 0, .{ .style = big, .content = "STARWARD ESTATES" }) catch {};
+    // Folded in four (plan 8), 4 mm hinges; a plan printing it whole on
+    // Letter, tiled, and making it a folding board.
+    if (layout.model.Fold.preset(dvui.currentWindow().arena(), .quad, 500, 500, 4)) |f| {
+        _ = act(.setPanelFolds, .{ pi, f }) catch {};
+    } else |_| {}
+    const board_id = state.model.panels.items[pi].id;
+    if (for (state.model.processes.items) |pr| {
+        if (std.mem.eql(u8, pr.profile.name, "Generic office inkjet printer")) break pr.id;
+    } else null) |printer| {
+        _ = act(.addPlan, .{manufacture.Plan{
+            .name = "Make the board",
+            .parts = &.{.{ .panel = board_id, .leaves = true }},
+            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .panels = &.{board_id}, .join = .overlap } }},
+        }}) catch {};
+    }
     openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
     state.context = .{ .region = .{ .parent = panel, .region = ri } };
     state.view.fit = .{ .x0 = 410, .y0 = -510, .x1 = 930, .y1 = 10 };
@@ -31496,6 +31609,8 @@ const ProblemKind = enum {
     /// A closed track's pieces do not share its sides evenly, or do not
     /// fit (fewer than its corners, sides too short).
     ring_fit,
+    /// Text on a folding board's crease: in a fold's hinge gap.
+    fold_gap,
     /// A constraint on a macro object's bind point that its counts no
     /// longer give (fewer columns or rings): kept, holding nothing until
     /// the count is back or it is removed.
@@ -31572,6 +31687,9 @@ fn fixes(kind: ProblemKind) []const Fix {
             .{ .label = "Choose the instance: its size and parameters…", .run = fixChooseTile },
             .{ .label = "Choose its array: the stamp's parameters…", .run = fixChooseGrid },
             .{ .label = "Edit the sketch…", .run = fixEditSketch },
+        },
+        .fold_gap => &.{
+            .{ .label = "Choose the panel: its folds…", .run = fixChoosePanel },
         },
         .ring_fit => &.{
             .{ .label = "Choose the closed track: its shape and depth…", .run = fixChooseRegion },
@@ -31971,6 +32089,22 @@ fn refreshProblems() void {
             .panel => |pi| pi + (1 << 32),
         };
         for (w.placed.issues) |iss| {
+            if (iss.kind == .fold_gap) {
+                const pn = switch (w.parent) {
+                    .panel => |q| q,
+                    .space => continue,
+                };
+                const panel = state.model.panels.items[pn];
+                const fi: usize = @intFromFloat(iss.amount);
+                if (fi >= panel.folds.len) continue;
+                var areas: std.ArrayList(ProblemArea) = .empty;
+                areas.append(a, .{ .parent = w.parent, .box = onSheet(w.parent, iss.box orelse panel.folds[fi].band(panel.w, panel.h)) }) catch {};
+                const what = if (iss.tile) |t| state.model.tileConst(t).designator else "a text";
+                const text = std.fmt.allocPrint(a, "Text of {s} on panel “{s}” lies in a fold's hinge gap: on a folding board it falls on the crease.", .{ what, panel.name }) catch continue;
+                const subject: u64 = if (iss.tile) |t| @backingInt(t) else (iss.region orelse 0) + (1 << 40);
+                list.append(a, .{ .kind = .fold_gap, .key = problemKey(.fold_gap, &.{ pk, subject, iss.slot orelse 0, fi }, ""), .level = .warning, .text = text, .parent = w.parent, .tile = iss.tile, .areas = areas.items }) catch {};
+                continue;
+            }
             if (iss.kind != .ring_uneven and iss.kind != .ring_short) continue;
             const ri = iss.region orelse continue;
             const regs = state.model.regionsIn(w.parent);

@@ -733,6 +733,8 @@ pub const all = [_]Element{
     .{ .id = "panel.name", .kind = .field, .label = "Name" },
     .{ .id = "panel.key-prefix", .kind = .field, .label = "Key name prefix" },
     .{ .id = "panel.name-tiles", .kind = .button, .label = "Name tiles in order" },
+    .{ .id = "panel.folds", .kind = .choice, .label = "Folds" },
+    .{ .id = "panel.hinge-gap", .kind = .field, .label = "Hinge gap, mm" },
     .{ .id = "panel.add-closed-track", .kind = .button, .label = "Add closed track", .tip = "A track round the panel whose path closes on itself: its flow's pieces go round it, a corner piece on each turn (a board's spaces)" },
     .{ .id = "panel.origin-across", .kind = .field, .label = "Origin across, mm" },
     .{ .id = "panel.origin-up", .kind = .field, .label = "Origin up, mm" },

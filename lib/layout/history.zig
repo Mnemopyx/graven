@@ -33,7 +33,7 @@ const Allocator = std.mem.Allocator;
 pub const actions = [_][:0]const u8{
     "startCanvas",       "setCanvasUnits",     "addFrame",            "setFrameBound",      "markFrameNameDefault",
     "setSheet",          "setMargins",         "setRulerOrigin",      "setUnits",           "nameWorksheet",
-    "placePanel",        "movePanel",          "removePanel",         "setPanelMargins",    "setPanelLayer",
+    "placePanel",        "movePanel",          "removePanel",         "setPanelMargins",    "setPanelFolds",    "setPanelLayer",
     "releasePanel",       "addArt",              "moveArt",            "removeArt",
     "setArtWrap",        "setArtTransform", "setArtPivot", "setRegionTransform", "setRegionPivot", "addClosedTrack", "setRing",    "setArtWrapsTracks",  "setArtCutout",        "setArtCorner",       "addTracks",
     "insertTile",        "insertBlank",        "insertRun",           "insertBreak",        "removeAt",

@@ -211,6 +211,11 @@ pub fn results(a: Allocator, kind: process.Kind, m: Material) Allocator.Error![]
 pub const Part = struct {
     panel: ObjectId,
     material: ObjectId = .none,
+    /// A folding board (plan 8): made as its leaves (the panel's areas
+    /// between its folds, cut from board stock) and a printed wrap, the
+    /// whole panel and `wrap` mm round it to fold over the edges.
+    leaves: bool = false,
+    wrap: f64 = 18,
 };
 
 /// What an operation works on: a panel's stackup layer (by name), and the
@@ -234,6 +239,21 @@ pub const Operation = struct {
     /// A print's imposition (plan 5): the pieces build sheets make, laid
     /// out on sheets of media; null: it prints its targets as they are.
     impose: ?Imposition = null,
+};
+
+/// How a tiled panel's tiles meet (plan 8, the owner 2026-12-06: both,
+/// a setting): overlapping, each glued under the next; or butted, each
+/// trimmed at its edge and laid edge to edge on a backing.
+pub const Join = enum {
+    overlap,
+    butt,
+
+    pub fn label(j: Join) []const u8 {
+        return switch (j) {
+            .overlap => "Overlap and glue",
+            .butt => "Butt join, crop marks",
+        };
+    }
 };
 
 /// A sheet a printer takes: its size (portrait, mm), and how far in from
@@ -311,6 +331,14 @@ pub const Imposition = struct {
     /// Where the printer puts a back against where it should, mm: the
     /// backs are moved back by it.
     back_offset: geom.Point = .{ .x = 0, .y = 0 },
+    /// Panels printed whole (plan 8: a board), tiled over as many sheets
+    /// as they take where bigger than the media: split at their folds
+    /// first, then evenly; tiles joined as `join` says.
+    panels: []const ObjectId = &.{},
+    join: Join = .overlap,
+    /// How far a tile reaches under its neighbour to the right and below,
+    /// mm (`join` overlap).
+    overlap: f64 = 10,
 
     /// The gutter used: its own, else none for a guillotine (cuts shared),
     /// twice the bleed for a cutter, twice the bleed and a lane for crop

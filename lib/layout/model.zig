@@ -2604,6 +2604,66 @@ pub const Grid = struct {
     instances: std.ArrayList(GridInstance) = .empty,
 };
 
+/// A fold across a panel (plan 8): a straight line, upright at `at` mm
+/// from its left edge or level at `at` mm from its bottom, and the hinge's
+/// gap there, mm (0: a paper fold; 3 to 5 mm between a board's leaves).
+pub const Fold = struct {
+    at: f64,
+    upright: bool = true,
+    gap: f64 = 0,
+
+    /// The hinge's band on a `w` × `h` panel, panel frame (empty at no
+    /// gap: the line itself).
+    pub fn band(f: Fold, w: f64, h: f64) geom.Box {
+        const g = f.gap / 2;
+        return if (f.upright) .{ .x0 = f.at - g, .x1 = f.at + g, .y0 = 0, .y1 = h } else .{ .x0 = 0, .x1 = w, .y0 = f.at - g, .y1 = f.at + g };
+    }
+
+    /// Folds for the usual boards: one across the middle (upright or
+    /// level), or a quad-fold's cross.
+    pub const Preset = enum { none, bifold_upright, bifold_level, quad };
+    pub fn preset(a: Allocator, p: Preset, w: f64, h: f64, gap: f64) Allocator.Error![]const Fold {
+        return switch (p) {
+            .none => &.{},
+            .bifold_upright => a.dupe(Fold, &.{.{ .at = w / 2, .upright = true, .gap = gap }}),
+            .bifold_level => a.dupe(Fold, &.{.{ .at = h / 2, .upright = false, .gap = gap }}),
+            .quad => a.dupe(Fold, &.{ .{ .at = w / 2, .upright = true, .gap = gap }, .{ .at = h / 2, .upright = false, .gap = gap } }),
+        };
+    }
+};
+
+/// A `w` × `h` panel's leaves between `folds` (panel frame), left to
+/// right then top to bottom; one leaf, the whole panel, without folds.
+pub fn leavesOf(a: Allocator, folds: []const Fold, w: f64, h: f64) Allocator.Error![]const geom.Box {
+    var xs: std.ArrayList(Fold) = .empty;
+    var ys: std.ArrayList(Fold) = .empty;
+    for (folds) |f| {
+        if (f.at <= 0 or f.at >= (if (f.upright) w else h)) continue;
+        try (if (f.upright) &xs else &ys).append(a, f);
+    }
+    const lt = struct {
+        fn f(_: void, x: Fold, y: Fold) bool {
+            return x.at < y.at;
+        }
+    }.f;
+    std.mem.sort(Fold, xs.items, {}, lt);
+    std.mem.sort(Fold, ys.items, {}, lt);
+    var out: std.ArrayList(geom.Box) = .empty;
+    // Rows from the top.
+    var r: usize = ys.items.len + 1;
+    while (r > 0) {
+        r -= 1;
+        const y0 = if (r == 0) 0 else ys.items[r - 1].at + ys.items[r - 1].gap / 2;
+        const y1 = if (r == ys.items.len) h else ys.items[r].at - ys.items[r].gap / 2;
+        for (0..xs.items.len + 1) |c| {
+            const x0 = if (c == 0) 0 else xs.items[c - 1].at + xs.items[c - 1].gap / 2;
+            const x1 = if (c == xs.items.len) w else xs.items[c].at - xs.items[c].gap / 2;
+            if (x1 > x0 and y1 > y0) try out.append(a, .{ .x0 = x0, .x1 = x1, .y0 = y0, .y1 = y1 });
+        }
+    }
+    return out.items;
+}
+
 pub const Panel = struct {
     id: ObjectId = .none,
     name: []const u8,
@@ -2649,6 +2709,10 @@ pub const Panel = struct {
     /// the even one inside it is cut, so inside a hole is an island, and so
     /// on. Without islands only the holes in the outermost outline are cut.
     islands: bool = true,
+    /// Where it folds (plan 8, the owner 2026-12-06: folds are design):
+    /// straight lines across it, each a hinge. A folding board is its
+    /// leaves, the areas between folds less half of each hinge's gap.
+    folds: []const Fold = &.{},
     /// Its grids, whose instances are tiles bound to their points.
     grids: std.ArrayList(Grid) = .empty,
     /// How it is made: its stack of layer operations (see `Fab`).
@@ -7084,6 +7148,7 @@ pub const Model = struct {
             if (op.impose) |imp| {
                 var di = imp;
                 di.sheets = try m.a().dupe(ObjectId, imp.sheets);
+                di.panels = try m.a().dupe(ObjectId, imp.panels);
                 di.media.name = try m.a().dupe(u8, imp.media.name);
                 d.impose = di;
             }
@@ -9707,6 +9772,19 @@ pub const Model = struct {
     }
 
     /// Sets a panel's margins, mm.
+    /// Sets panel `panel`'s folds (plan 8): each inside it, its gap not
+    /// negative.
+    pub fn setPanelFolds(m: *Model, panel: usize, folds: []const Fold) Error!void {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        const p = &m.panels.items[panel];
+        for (folds) |f| {
+            const len = if (f.upright) p.w else p.h;
+            if (!(f.gap >= 0) or !(f.at > 0 and f.at < len)) return error.BadSize;
+        }
+        p.folds = try m.a().dupe(Fold, folds);
+        m.revision += 1;
+    }
+
     pub fn setPanelMargins(m: *Model, panel: usize, margins: Sides) Error!void {
         const p = &m.panels.items[panel];
         const ok = margins.left >= 0 and margins.right >= 0 and margins.top >= 0 and margins.bottom >= 0;

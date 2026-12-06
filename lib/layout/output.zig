@@ -412,6 +412,11 @@ pub fn printSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
             try w.writeAll("\"/>\n");
         }
     }
+    // Only part of it shown (a panel's tile, plan 8): its text clipped
+    // to that (its art comes clipped exactly).
+    if (placed.clip) |c| {
+        try w.print("<clipPath id=\"shown\"><rect x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"{d}\"/></clipPath>\n<g clip-path=\"url(#shown)\">\n", .{ c.x0, c.y0, c.width(), c.height() });
+    }
     try w.print("<g fill=\"{s}\" fill-rule=\"nonzero\">\n", .{ink});
     for (placed.labels) |l| {
         const outlines = try l.render.outlines(a, faces);
@@ -420,6 +425,7 @@ pub fn printSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
         if (l.color != null) try w.writeAll("</g>\n");
     }
     try w.writeAll("</g>\n");
+    if (placed.clip != null) try w.writeAll("</g>\n");
     try writeMarks(w, marks, true, "", 0);
     try w.writeAll("</g>\n</svg>\n");
     return out.toOwnedSlice();
