@@ -7196,6 +7196,59 @@ fn genBox(g: layout.model.Generated, gc: *const GenCache) geom.Box {
     return .{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 };
 }
 
+/// The generated object in the shown space whose box (seen from above)
+/// holds worksheet point `p`: the last drawn, on top, first.
+fn generatedAt(p: geom.Point) ?ObjectId {
+    if (shown_space >= state.model.spaces.items.len) return null;
+    const list = state.model.spaces.items[shown_space].generated.items;
+    var k = list.len;
+    while (k > 0) {
+        k -= 1;
+        const gc = genCache(list[k]) orelse continue;
+        if (contains(genBox(list[k], gc), p)) return list[k].id;
+    }
+    return null;
+}
+
+/// A generated object being dragged: where the drag began and where the
+/// object stood then; one undo step for the whole drag.
+var gen_drag: ?struct { id: ObjectId, start: geom.Point, at0: geom.Point, key: u64 } = null;
+
+/// The dragged generated object moved with the pointer, its box snapped
+/// onto other objects' edges and centres, lines and the grid.
+fn genDragTo(p: geom.Point) void {
+    const d = gen_drag orelse return;
+    const g = state.model.generatedPtr(d.id) orelse return;
+    const gc = genCache(g.*) orelse return;
+    var dx = p.x - d.start.x;
+    var dy = p.y - d.start.y;
+    snap_guide = .{};
+    const b0: geom.Box = .{ .x0 = d.at0.x + gc.box.x0, .y0 = d.at0.y + gc.box.y0, .x1 = d.at0.x + gc.box.x1, .y1 = d.at0.y + gc.box.y1 };
+    const sh = snapMove(b0, dx, dy, 0, 2, &.{});
+    dx = sh.x;
+    dy = sh.y;
+    _ = actM(d.key, .moveGenerated, .{ d.id, geom.Point{ .x = d.at0.x + dx, .y = d.at0.y + dy } }) catch {};
+}
+
+/// Moves the chosen generated object the way an arrow points, by the
+/// nudge step.
+fn moveGeneratedKey(code: dvui.enums.Key) bool {
+    const id = switch (state.context) {
+        .generated => |id| id,
+        else => return false,
+    };
+    const g = state.model.generatedPtr(id) orelse return false;
+    const d: geom.Point = switch (code) {
+        .up => .{ .x = 0, .y = nudge_mm },
+        .down => .{ .x = 0, .y = -nudge_mm },
+        .left => .{ .x = -nudge_mm, .y = 0 },
+        .right => .{ .x = nudge_mm, .y = 0 },
+        else => return false,
+    };
+    _ = actM(mergeKey(.{ "moveGeneratedKey", @intFromEnum(id) }), .moveGenerated, .{ id, geom.Point{ .x = g.at.x + d.x, .y = g.at.y + d.y } }) catch return false;
+    return true;
+}
+
 /// What Properties last loaded into the extension's parameters: the
 /// object and its arguments (hashed), so an undo shows again.
 var gen_props_loaded: u64 = 0;
@@ -21231,6 +21284,14 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 continue;
             }
         }
+        // A chosen generated object: arrow keys move it by the nudge step.
+        if (state.context == .generated and cursorKeysReach()) {
+            if (if (canvasNudge(e)) |d| moveGeneratedKey(arrowCode(d)) else false) {
+                e.handle(@src(), box.data());
+                dvui.refresh(null, @src(), box.data().id);
+                continue;
+            }
+        }
         // A selected view: arrow keys move it 1 mm.
         if (state.context == .view and cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveInsetKey(arrowCode(d)) else false) {
@@ -21639,6 +21700,10 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     e.handle(@src(), box.data());
                     xfDragTo(state.view.toMm(area, me.p), me.mod.shift(), me.p);
                     dvui.refresh(null, @src(), box.data().id);
+                } else if (gen_drag != null) {
+                    e.handle(@src(), box.data());
+                    genDragTo(state.view.toMm(area, me.p));
+                    dvui.refresh(null, @src(), box.data().id);
                 } else if (resize_drag != null or sel_press != null) {
                     e.handle(@src(), box.data());
                     selectionDrag(state.view.toMm(area, me.p));
@@ -21664,7 +21729,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     // area, then a drag). Space held (or the middle
                     // button) pans too.
                     const from = state.press_at;
-                    const empty = from != null and !band_drag and grabbedPanel() == null and dragTakes(from.?) == null;
+                    const empty = from != null and !band_drag and grabbedPanel() == null and dragTakes(from.?) == null and generatedAt(from.?) == null;
                     const plane = empty and !(primaryMod(me.mod) and track_cursor == null);
                     if (from == null or space_pan or state.tool != .select or plane) {
                         state.view.fit = null;
@@ -21683,6 +21748,15 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     } else if (grabbedPanel() != null or (dragTakes(from.?) != null and isPanelId(dragTakes(from.?).?))) {
                         if (grabbedPanel() == null) clickAt(from.?, me.p);
                         if (grabbedPanel()) |pi| state.moving = .{ .panel = pi, .start = from.?, .at = state.view.toMm(area, me.p) };
+                    } else if (gen_drag == null and generatedAt(from.?) != null) {
+                        // A generated object: chosen, and moved as a whole.
+                        const id = generatedAt(from.?).?;
+                        _ = pressTarget(.{ .generated = id });
+                        if (state.model.generatedPtr(id)) |g| {
+                            drag_count += 1;
+                            gen_drag = .{ .id = id, .start = from.?, .at0 = g.at, .key = mergeKey(.{ "genmove", drag_count }) };
+                            genDragTo(state.view.toMm(area, me.p));
+                        }
                     } else if (dragTakes(from.?)) |id| {
                         if (selectedAt(id) == null) {
                             pick(from.?);
@@ -21715,6 +21789,9 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     // A press on an engagement point that did not drag is
                     // a click.
                     if (!engageRelease()) clickAt(state.view.toMm(area, me.p), me.p);
+                } else if (gen_drag != null) {
+                    gen_drag = null;
+                    snap_guide = .{};
                 } else if (resize_drag != null or sel_press != null) {
                     // A click on a selected box that did not drag keeps
                     // its plain meaning.
