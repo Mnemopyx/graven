@@ -6626,6 +6626,8 @@ fn loadPrefs() void {
     // GRAVEN_WASM=1: the Wasm widgets window open from the start.
     if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
         wasm_widgets.open = true;
+        // GRAVEN_WASM=gridfinity: the example extension shown.
+        if (std.mem.eql(u8, v, "gridfinity")) wasm_widgets.chosen = 1;
     };
     if (!maturity.forced) if (ps.get("tools.developer_mode")) |v| if (v == .boolean) {
         maturity.on = v.boolean;
@@ -7038,7 +7040,91 @@ fn wasmWidgetsWindow() void {
     hdr.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .{ .x = 12, .w = 12, .h = 12 } });
     defer body.deinit();
-    wasm_widgets.body(tell);
+    // The built-in modules, one shown at a time.
+    {
+        var chooser = dvui.box(@src(), .{ .dir = .horizontal }, .{ .margin = .{ .h = 8 } });
+        defer chooser.deinit();
+        for (&wasm_widgets.exts, 0..) |x, i| {
+            const on = wasm_widgets.chosen == i;
+            if (dvui.button(@src(), x.name, .{}, .{ .id_extra = i, .margin = .{ .w = 4 }, .style = if (on) .highlight else .control })) wasm_widgets.chosen = i;
+        }
+    }
+    wasm_widgets.body(tell, extMade);
+    if (wasm_widgets.chosen == 1) extPreview();
+}
+
+/// What the example extension last made: the solid (Graven's now), its
+/// mesh for the preview, the camera looking at it.
+const ExtMade = struct {
+    solid: ?*occt3d.Solid = null,
+    arena: ?std.heap.ArenaAllocator = null,
+    mesh: occt3d.Mesh = .{},
+    cam: Cam3d = .{},
+    count: u32 = 0,
+};
+var ext_made: ExtMade = .{};
+const ext_colour: layout.model.FabColour = .{ .name = "PLA", .color = .{ .r = 0xd9, .g = 0x8a, .b = 0x4e } };
+
+/// A solid an extension handed over: kept, meshed for the preview.
+fn extMade(s: *wasm_widgets.Solid) void {
+    if (ext_made.solid) |old| occt3d.freeSolid(old);
+    if (ext_made.arena) |*ar| ar.deinit();
+    ext_made.solid = s;
+    ext_made.arena = .init(state.gpa);
+    ext_made.mesh = occt3d.meshSolid(ext_made.arena.?.allocator(), s, 0.05, ext_colour) catch {
+        tell("The extension's solid could not be meshed. ");
+        ext_made.mesh = .{};
+        return;
+    };
+    ext_made.cam = .{};
+    ext_made.count += 1;
+}
+
+/// The extension's solid in 3D (a drag orbits, Shift pans, the wheel
+/// zooms), and Add to project, which writes it as a STEP file in the
+/// project and adds it as a 3D reference.
+fn extPreview() void {
+    if (ext_made.solid == null or ext_made.mesh.tris.len == 0) return;
+    var box = dvui.box(@src(), .{}, .{
+        .min_size_content = .{ .w = 420, .h = 300 },
+        .expand = .horizontal,
+        .margin = .{ .y = 8 },
+        .border = .all(1),
+        .corners = .all(6),
+        .color_border = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.2) },
+        .background = true,
+        .color_fill = .{ .color = dvui.themeGet().color(.content, .fill) },
+    });
+    const area = box.data().contentRectScale().r;
+    // Fitted once the box has its size (its first frame lays it out).
+    if (!ext_made.cam.set and area.w > 50 and area.h > 50) {
+        fitCam(&ext_made.cam, area, ext_made.mesh);
+        ext_made.cam.ppm *= 0.9;
+    }
+    for (dvui.events()) |*e| if (e.evt == .mouse) orbitEvent(e, box.data(), area, &ext_made.cam, docviews.max_views - 1, true);
+    const prev_clip = dvui.clip(area);
+    drawMesh(docviews.max_views - 1, area, ext_made.cam, ext_made.mesh);
+    dvui.clipSet(prev_clip);
+    box.deinit();
+    if (dvui.button(@src(), "Add to project as a 3D reference", .{}, .{ .margin = .{ .y = 8 } })) extToProject();
+}
+
+fn extToProject() void {
+    const s = ext_made.solid orelse return;
+    const ar = dvui.currentWindow().arena();
+    const dir = project_dir orelse {
+        tell("Open or make a project first: the bin is written into its folder. ");
+        return;
+    };
+    var name_buf: [64]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "Gridfinity bin {d}", .{ext_made.count}) catch "Gridfinity bin";
+    const path = std.fmt.allocPrint(ar, "{s}{c}{s}.step", .{ dir, std.fs.path.sep, name }) catch return;
+    const rgb = [3]f64{ 0xd9.0 / 255.0, 0x8a.0 / 255.0, 0x4e.0 / 255.0 };
+    occt3d.writeSolidStep(ar, s, name, rgb, path) catch {
+        tell("The bin could not be written as STEP. ");
+        return;
+    };
+    addReference3d(path);
 }
 
 /// View › Pane layout › Save layout as… is asking for a name.

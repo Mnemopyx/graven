@@ -26,6 +26,9 @@ const occt = @import("occt_shim");
 const topo = @import("graven_topo");
 const occt_topo = @import("occt_topo");
 
+/// An OCCT solid, as `Host.take` hands one over.
+pub const Solid = occt.os_solid;
+
 const Allocator = std.mem.Allocator;
 
 pub const Status = enum(i32) {

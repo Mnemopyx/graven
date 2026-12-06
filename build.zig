@@ -298,9 +298,10 @@ pub fn build(b: *std.Build) void {
                 }),
             });
             // Its 3D views, STEP files and 3D references, through OCCT.
-            gui.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, occt.ok, gui.root_module, layout, platform));
+            const gui_occt = occtView3d(b, target, optimize, occt.ok, gui.root_module, layout, platform);
+            gui.root_module.addImport("graven_occt3d", gui_occt.view3d);
             gui.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
-            addWasmWidgets(b, gui.root_module, target, optimize, dep_optimize) orelse return;
+            addWasmWidgets(b, gui.root_module, target, optimize, dep_optimize, gui_occt.shim, topo) orelse return;
             const install_gui = b.addInstallArtifact(gui, .{});
             const run_gui = b.addRunArtifact(gui);
             run_gui.step.dependOn(&install_gui.step);
@@ -338,9 +339,10 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "graven_keys", .module = keys },
                 },
             }) });
-            t.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, occt.ok, t.root_module, layout, platform));
+            const t_occt = occtView3d(b, target, optimize, occt.ok, t.root_module, layout, platform);
+            t.root_module.addImport("graven_occt3d", t_occt.view3d);
             t.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
-            addWasmWidgets(b, t.root_module, target, optimize, optimize) orelse return;
+            addWasmWidgets(b, t.root_module, target, optimize, optimize, t_occt.shim, topo) orelse return;
             const run = b.addRunArtifact(t);
             // From the repository's root: the examples and their fonts.
             run.setCwd(b.path("."));
@@ -618,14 +620,14 @@ fn editorFonts(b: *std.Build) ?*std.Build.Module {
     return b.createModule(.{ .root_source_file = wf.add("editor_fonts.zig", src.items) });
 }
 
-fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, gui: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module) *std.Build.Module {
+fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, gui: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module) struct { view3d: *std.Build.Module, shim: *std.Build.Module } {
     const shim = b.addTranslateC(.{
         .root_source_file = b.path("bridge/occt/occt_shim.h"),
         .target = target,
         .optimize = optimize,
     }).createModule();
     linkOcct(b, gui, occt);
-    return b.createModule(.{
+    return .{ .shim = shim, .view3d = b.createModule(.{
         .root_source_file = b.path("bridge/occt/view3d.zig"),
         .target = target,
         .optimize = optimize,
@@ -634,7 +636,7 @@ fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             .{ .name = "graven_layout", .module = layout },
             .{ .name = "graven_platform", .module = platform },
         },
-    });
+    }) };
 }
 
 /// `mod` linking the OCCT shim and OCCT's toolkits (C++), the same on every
@@ -844,8 +846,34 @@ fn gridfinityWasm(b: *std.Build) *std.Build.Step.Compile {
 /// The GUI's Wasm widgets (apps/gui/wasm_widgets.zig): WAMR, and the
 /// sample module built for wasm32-freestanding and embedded. Null while
 /// WAMR's packages are being fetched.
-fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, dep_optimize: std.builtin.OptimizeMode) ?void {
-    gui.addImport("wamr", wamrModule(b, target, optimize, dep_optimize) orelse return null);
+fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, dep_optimize: std.builtin.OptimizeMode, shim: *std.Build.Module, topo: *std.Build.Module) ?void {
+    const wamr = wamrModule(b, target, optimize, dep_optimize) orelse return null;
+    gui.addImport("wamr", wamr);
+    // Geometry for extensions (bridge/occt/wasm_geom.zig), over the GUI's
+    // own OCCT shim, and the example extension that uses it.
+    const occt_topo = b.createModule(.{
+        .root_source_file = b.path("bridge/occt/topo.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "occt_shim", .module = shim },
+            .{ .name = "graven_topo", .module = topo },
+        },
+    });
+    gui.addImport("wasm_geom", b.createModule(.{
+        .root_source_file = b.path("bridge/occt/wasm_geom.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "wamr", .module = wamr },
+            .{ .name = "occt_shim", .module = shim },
+            .{ .name = "graven_topo", .module = topo },
+            .{ .name = "occt_topo", .module = occt_topo },
+        },
+    }));
+    const gridfinity = gridfinityWasm(b);
+    gui.addAnonymousImport("wasm_gridfinity", .{ .root_source_file = gridfinity.getEmittedBin() });
+    b.getInstallStep().dependOn(&b.addInstallFile(gridfinity.getEmittedBin(), "wasm/gridfinity.wasm").step);
     const sample = b.addExecutable(.{
         .name = "colour-mixer",
         .root_module = b.createModule(.{
