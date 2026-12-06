@@ -7135,6 +7135,11 @@ fn placeGenerated(index: usize) void {
         _ = hist.join(&state.model, .moveGenerated, .{ id, geom.Point{ .x = r + 10 - gc.box.x0, .y = 0 } }) catch {};
     };
     state.context = .{ .generated = id };
+    // The part's canvas brought forward, where it now stands.
+    for (0..docviews.max_views) |k| if (vl.open[k] and vl.views[k].kind == .canvas and !vl.views[k].solid and vl.views[k].part == curPartId() and viewSpace(@intCast(k)) == ci) {
+        vl.select(@intCast(k));
+        break;
+    };
     dvui.refresh(null, @src(), null);
 }
 
@@ -7147,6 +7152,20 @@ fn extensionView(v: u8) void {
     defer scroll.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .max_size_content = .{ .w = 560, .h = dvui.max_float_safe }, .padding = .{ .x = 24, .y = 18, .w = 24, .h = 18 } });
     defer body.deinit();
+    // The built-in extensions: one drawing its own widgets shows here; one
+    // making geometry places a new object on the part's canvas.
+    {
+        var chooser = dvui.box(@src(), .{ .dir = .horizontal }, .{ .margin = .{ .h = 12 } });
+        defer chooser.deinit();
+        for (&wasm_widgets.exts, 0..) |x, i| {
+            const geo = wasm_widgets.makesGeometry(i);
+            var lb: [64]u8 = undefined;
+            const label = if (geo) std.fmt.bufPrint(&lb, "Place a {s}", .{x.name}) catch x.name else x.name;
+            if (dvui.button(@src(), label, .{}, .{ .id_extra = i, .margin = .{ .w = 4 }, .style = if (index == i) .highlight else .control })) {
+                if (geo) placeGenerated(i) else vl.views[v].target = @intCast(i);
+            }
+        }
+    }
     wasm_widgets.bodyOf(index, tell, extMade, null);
 }
 
