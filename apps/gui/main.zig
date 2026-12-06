@@ -902,6 +902,9 @@ const Context = union(enum) {
     /// The document's 3D references (parts read from STEP files), and one.
     references3d,
     reference3d: usize,
+    /// A generated object on a space (an extension's result, kept as its
+    /// operation and arguments): its properties are its parameters.
+    generated: ObjectId,
     /// A grid on a panel.
     grid: struct { parent: Parent, index: usize },
     /// A table set straight on a workspace or panel (plan 4).
@@ -963,6 +966,7 @@ const Context = union(enum) {
             .view => "Inset",
             .layer => "Layer",
             .image => "Reference image",
+            .generated => "Generated object",
             .guide => "Construction line",
             .sketch => "Sketch inset",
             .sketches => "Sketches",
@@ -6580,6 +6584,7 @@ fn contextValid(c: Context) bool {
         .image_file => |i| i < m.image_files.items.len,
         .references3d => true,
         .reference3d => |i| i < m.references3d.items.len,
+        .generated => |id| m.generatedPtr(id) != null,
         .grid => |g| m.hasParent(g.parent) and g.index < m.gridsIn(g.parent).len,
         .table => |t| m.hasParent(t.parent) and for (m.tablesIn(t.parent)) |ct| {
             if (ct.id == t.id) break true;
@@ -7098,131 +7103,137 @@ fn extensionOpen() bool {
     return false;
 }
 
-/// Tools › Wasm widgets: built-in extension `index` in its own viewports
-/// (the owner, 2026-12-06): its extension space (the panel driving it) as
-/// a tab of the active window, and, for one that makes geometry, its
-/// result's viewport beside. Separate viewports, so they can be arranged
-/// like any others; an open one is brought forward.
+/// Tools › Wasm widgets: built-in extension `index`. One that makes
+/// geometry (declared operations) places a new generated object on the
+/// part's canvas and selects it: its parameters are in Properties (the
+/// owner, 2026-12-06: the parameterised interface belongs in the
+/// Properties pane of the view of the part it is made in). One that draws
+/// its own widgets opens in an extension space's tab.
 fn showExtension(index: usize) void {
     if (open_parts.items.len == 0 or vl.isEmpty()) {
-        tell("Open or make a part first: an extension's tabs open beside it. ");
+        tell("Open or make a part first. ");
         return;
     }
+    if (wasm_widgets.makesGeometry(index)) return placeGenerated(index);
     var buf: [docviews.max_views]u8 = undefined;
     const target: u32 = @intCast(index);
-    var panel: ?u8 = null;
-    var result: ?u8 = null;
     for (vl.viewsOf(curPartId(), .extension, target, &buf)) |v| {
-        if (vl.views[v].solid) result = v else panel = v;
-    }
-    if (panel == null) {
-        const leaf = vl.leafOf(vl.active) orelse return;
-        panel = vl.addTab(vl.currentOf(leaf), .{ .kind = .extension, .target = target, .part = curPartId() }) orelse {
-            tell("No more viewports fit. ");
-            return;
-        };
-    }
-    vl.select(panel.?);
-    if (result == null and wasm_widgets.makesGeometry(index)) {
-        const nv = vl.split(panel.?, .across, .{ .kind = .extension, .target = target, .part = curPartId(), .solid = true }) orelse return;
-        _ = nv;
-        vl.select(panel.?);
-    }
-}
-
-/// Extension space viewport `v`: the extension's panel (generated from
-/// its declared operations, or its own widgets), or its result in 3D.
-/// For one that makes geometry, the panel drives a generated object on
-/// the part's canvas (the owner, 2026-12-06: results are placed there as
-/// parameterised objects): the objects it has made are listed, one is
-/// driven, and the button places a new one or updates the driven one.
-fn extensionView(v: u8) void {
-    const saved_group = pushGroup("extension");
-    defer popGroup(saved_group);
-    const index = vl.views[v].target;
-    if (vl.views[v].solid) return extResultView(v);
-    var scroll = dvui.scrollArea(@src(), .{}, .{ .expand = .both, .id_extra = v, .background = true, .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
-    defer scroll.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .max_size_content = .{ .w = 560, .h = dvui.max_float_safe }, .padding = .{ .x = 24, .y = 18, .w = 24, .h = 18 } });
-    defer body.deinit();
-    // Which built-in extension this space drives.
-    {
-        var chooser = dvui.box(@src(), .{ .dir = .horizontal }, .{ .margin = .{ .h = 12 } });
-        defer chooser.deinit();
-        for (&wasm_widgets.exts, 0..) |x, i| {
-            const on = index == i;
-            if (dvui.button(@src(), x.name, .{}, .{ .id_extra = i, .margin = .{ .w = 4 }, .style = if (on) .highlight else .control })) {
-                wasm_widgets.chosen = i;
-                vl.views[v].target = @intCast(i);
-                if (wasm_widgets.makesGeometry(i)) showExtension(i);
-            }
-        }
-    }
-    if (!wasm_widgets.makesGeometry(index)) return wasm_widgets.bodyOf(index, tell, extMade, null);
-    const driven = extDriven(index);
-    // Its objects on the canvas: one is driven; New places another.
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .margin = .{ .h = 10 } });
-        defer row.deinit();
-        dvui.labelNoFmt(@src(), "On the canvas:", .{}, .{ .gravity_y = 0.5, .margin = .{ .w = 6 } });
-        var n: usize = 0;
-        if (state.model.canvasIndex()) |ci| for (state.model.spaces.items[ci].generated.items, 0..) |g, k| {
-            if (!std.mem.eql(u8, g.extension, wasm_widgets.exts[index].id)) continue;
-            n += 1;
-            const on = driven != null and driven.?.id == g.id;
-            if (dvui.button(@src(), g.name, .{}, .{ .id_extra = k, .margin = .{ .w = 4 }, .style = if (on) .highlight else .control })) {
-                ext_driving[index] = g.id;
-                wasm_widgets.loadArgs(index, 0, g.args);
-            }
-        };
-        if (n == 0) dvui.labelNoFmt(@src(), "none yet", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.5) } });
-        if (driven != null and dvui.button(@src(), "New", .{}, .{ .margin = .{ .x = 8 } })) ext_driving[index] = .none;
-    }
-    var lb: [96]u8 = undefined;
-    const label = if (driven) |g| std.fmt.bufPrint(&lb, "Update {s}", .{g.name}) catch "Update" else "Place on the canvas";
-    wasm_widgets.bodyOf(index, tell, extMade, .{ .label = label, .run = extApply });
-}
-
-/// The generated object each built-in extension's panel drives (none:
-/// its button places a new one).
-var ext_driving: [wasm_widgets.exts.len]ObjectId = @splat(.none);
-
-/// The object extension `index` drives, if it is still on the canvas.
-fn extDriven(index: usize) ?*layout.model.Generated {
-    const id = ext_driving[index];
-    if (id == .none) return null;
-    return state.model.generatedPtr(id) orelse {
-        ext_driving[index] = .none;
-        return null;
-    };
-}
-
-/// The panel's button: the driven object made again from `args`, or a
-/// new one placed on the canvas, right of the extension's others.
-fn extApply(index: usize, oi: usize, args: []const u8) void {
-    const x = &wasm_widgets.exts[index];
-    if (extDriven(index)) |g| {
-        _ = act(.setGeneratedArgs, .{ g.id, args }) catch tell("It could not be changed. ");
+        vl.select(v);
         return;
     }
+    const leaf = vl.leafOf(vl.active) orelse return;
+    const nv = vl.addTab(vl.currentOf(leaf), .{ .kind = .extension, .target = target, .part = curPartId() }) orelse {
+        tell("No more viewports fit. ");
+        return;
+    };
+    vl.select(nv);
+}
+
+/// A new generated object from extension `index`'s first operation, its
+/// parameters at their defaults, placed on the canvas right of the others
+/// (else at the view's centre) and chosen.
+fn placeGenerated(index: usize) void {
+    const op = wasm_widgets.operation(index, 0) orelse {
+        tell("The extension could not be started: see the log. ");
+        return;
+    };
     const ci = state.model.canvasIndex() orelse {
         tell("This part has no canvas to place it on. ");
         return;
     };
-    // Right of what is there: its left edge 10 mm past their right one.
+    wasm_widgets.resetParams(op);
+    var buf: [2048]u8 = undefined;
+    const args = wasm_widgets.currentArgs(&buf, index, 0) orelse return;
     var right: ?f64 = null;
     for (state.model.spaces.items[ci].generated.items) |g| if (genCache(g)) |gc| {
         right = @max(right orelse -std.math.inf(f64), g.at.x + gc.box.x1);
     };
-    const op = x.ops[oi];
-    const id = act(.addGenerated, .{ ci, op.title, x.id, op.name, args, geom.Point{ .x = 0, .y = 0 } }) catch {
+    const x = &wasm_widgets.exts[index];
+    const id = act(.addGenerated, .{ ci, op.title, x.id, op.name, args, geom.Point{ .x = state.view.cx, .y = state.view.cy } }) catch {
         tell("It could not be placed. ");
         return;
     };
-    ext_driving[index] = id;
     if (right) |r| if (state.model.generatedPtr(id)) |g| if (genCache(g.*)) |gc| {
         _ = hist.join(&state.model, .moveGenerated, .{ id, geom.Point{ .x = r + 10 - gc.box.x0, .y = 0 } }) catch {};
     };
+    state.context = .{ .generated = id };
+    dvui.refresh(null, @src(), null);
+}
+
+/// Extension space viewport `v`: an extension drawing its own widgets.
+fn extensionView(v: u8) void {
+    const saved_group = pushGroup("extension");
+    defer popGroup(saved_group);
+    const index = vl.views[v].target;
+    var scroll = dvui.scrollArea(@src(), .{}, .{ .expand = .both, .id_extra = v, .background = true, .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
+    defer scroll.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .max_size_content = .{ .w = 560, .h = dvui.max_float_safe }, .padding = .{ .x = 24, .y = 18, .w = 24, .h = 18 } });
+    defer body.deinit();
+    wasm_widgets.bodyOf(index, tell, extMade, null);
+}
+
+/// Generated object `g`'s box seen from above, where it stands.
+fn genBox(g: layout.model.Generated, gc: *const GenCache) geom.Box {
+    return .{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 };
+}
+
+/// What Properties last loaded into the extension's parameters: the
+/// object and its arguments (hashed), so an undo shows again.
+var gen_props_loaded: u64 = 0;
+
+/// A generated object's properties: its parameters, from its operation's
+/// declared schema; a change remakes it (once the pointer lets go of a
+/// slider, so a drag is one remake). Then where it stands, Export as STEP.
+fn generatedProperties(id: ObjectId) void {
+    const saved_group = pushGroup("generated");
+    defer popGroup(saved_group);
+    const g = state.model.generatedPtr(id) orelse return;
+    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
+    const index = wasm_widgets.indexOf(g.extension) orelse {
+        dvui.labelNoFmt(@src(), "Its extension is not available.", .{}, .{});
+        return;
+    };
+    const oi = for (wasm_widgets.exts[index].ops, 0..) |o, i| {
+        if (std.mem.eql(u8, o.name, g.operation)) break i;
+    } else blk: {
+        _ = wasm_widgets.ready(index);
+        break :blk for (wasm_widgets.exts[index].ops, 0..) |o, i| {
+            if (std.mem.eql(u8, o.name, g.operation)) break i;
+        } else {
+            dvui.labelNoFmt(@src(), "Its extension has no such operation.", .{}, .{});
+            return;
+        };
+    };
+    const op = wasm_widgets.operation(index, oi) orelse return;
+    const h = std.hash.Wyhash.hash(@intFromEnum(id), g.args);
+    if (gen_props_loaded != h) {
+        wasm_widgets.loadArgs(index, oi, g.args);
+        gen_props_loaded = h;
+    }
+    dvui.labelNoFmt(@src(), g.name, .{}, .{ .font = dvui.Font.theme(.heading) });
+    {
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 6 } });
+        tl.addText(op.description, .{ .color_text = .{ .color = muted } });
+        tl.deinit();
+    }
+    _ = wasm_widgets.paramRows(op);
+    var buf: [2048]u8 = undefined;
+    if (wasm_widgets.currentArgs(&buf, index, oi)) |args| {
+        if (!std.mem.eql(u8, args, g.args) and dvui.captureMouseGet(null) == null) {
+            _ = act(.setGeneratedArgs, .{ id, args }) catch tell("It could not be changed. ");
+            if (state.model.generatedPtr(id)) |ng| gen_props_loaded = std.hash.Wyhash.hash(@intFromEnum(id), ng.args);
+        }
+    }
+    const gnow = state.model.generatedPtr(id) orelse return;
+    const gc = genCache(gnow.*);
+    var lb: [160]u8 = undefined;
+    const x = wasm_widgets.exts[index];
+    const line = if (gc) |c|
+        std.fmt.bufPrint(&lb, "{d:.1} x {d:.1} mm, at ({d:.1}, {d:.1}) · made by the {s} extension (Wasm)", .{ c.box.width(), c.box.height(), gnow.at.x, gnow.at.y, x.name }) catch ""
+    else
+        std.fmt.bufPrint(&lb, "Its extension could not make it · {s}", .{x.name}) catch "";
+    dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 6 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = muted } });
+    if (gc) |c| if (dvui.button(@src(), "Export as STEP", .{}, .{ .margin = .{ .y = 4 } })) extExport(gnow.*, c);
 }
 
 /// What a generated object is made into, kept for its arguments: the
@@ -7270,55 +7281,18 @@ fn genCache(g: layout.model.Generated) ?*GenCache {
 }
 
 /// Space `space`'s generated objects, seen from above where they stand;
-/// the one an extension's panel drives outlined.
+/// the chosen one marked.
 fn drawGenerated(area: dvui.Rect.Physical, space: usize) void {
     for (state.model.spaces.items[space].generated.items) |g| {
         const gc = genCache(g) orelse continue;
         drawMeshTop(area, gc.top, g.at, 0, gen_colour.color);
-        var driven = false;
-        for (ext_driving) |id| driven = driven or id == g.id;
-        if (driven) {
-            const r = state.view.rect(area, .{ .x0 = g.at.x + gc.box.x0 - 2, .y0 = g.at.y + gc.box.y0 - 2, .x1 = g.at.x + gc.box.x1 + 2, .y1 = g.at.y + gc.box.y1 + 2 });
-            r.stroke(.all(0), .{ .thickness = 1.5 * dvui.windowNaturalScale(), .color = .{ .color = colors.accent } });
-        }
+        const sel = switch (state.context) {
+            .generated => |id| id == g.id,
+            else => false,
+        };
+        if (sel) marchingBox(area, genBox(g, gc), colors.select, 2 * dvui.windowNaturalScale());
     }
 }
-
-/// An extension's result viewport: the object its panel drives, in 3D
-/// (a drag orbits, Shift pans, the wheel zooms), and Export as STEP.
-fn extResultView(v: u8) void {
-    var box = dvui.box(@src(), .{}, .{ .expand = .both, .id_extra = v, .background = true, .color_fill = .{ .color = dvui.themeGet().color(.content, .fill) } });
-    defer box.deinit();
-    const area = box.data().contentRectScale().r;
-    const index = vl.views[v].target;
-    const g = extDriven(index) orelse {
-        dvui.labelNoFmt(@src(), "The object the extension's panel drives shows here.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.5) } });
-        return;
-    };
-    const gc = genCache(g.*) orelse return;
-    const cam = &ext_cams[v];
-    if (cam.mesh != gc.mesh.pos.ptr or !cam.cam.set) {
-        if (area.w > 50 and area.h > 50) {
-            const keep = cam.cam;
-            fitCam(&cam.cam, area, gc.mesh);
-            cam.cam.ppm *= 0.75;
-            // Made again (an argument changed): the same turn and tilt.
-            if (cam.mesh != null) {
-                cam.cam.yaw = keep.yaw;
-                cam.cam.pitch = keep.pitch;
-            }
-            cam.mesh = gc.mesh.pos.ptr;
-        }
-    }
-    for (dvui.events()) |*e| if (e.evt == .mouse) orbitEvent(e, box.data(), area, &cam.cam, v, v == vl.active);
-    drawMesh(v, area, cam.cam, gc.mesh);
-    var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .all(12) });
-    defer bar.deinit();
-    if (dvui.button(@src(), "Export as STEP", .{}, .{})) extExport(g.*, gc);
-}
-
-/// Result viewports' cameras, and the mesh each was fitted to.
-var ext_cams: [docviews.max_views]struct { cam: Cam3d = .{}, mesh: ?[*]const [3]f32 = null } = @splat(.{});
 
 /// Generated object `g` frozen to a STEP file in the project's exports.
 fn extExport(g: layout.model.Generated, gc: *GenCache) void {
@@ -9893,7 +9867,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .figure_place, .constraints, .constraint, .table => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .figure_place, .constraints, .constraint, .table => false,
     };
 }
 
@@ -28398,6 +28372,7 @@ fn properties() !void {
         .image_file => |i| imageFileProperties(i),
         .references3d => references3dProperties(),
         .reference3d => |i| reference3dProperties(i),
+        .generated => |id| generatedProperties(id),
         .grid => |g| try gridProperties(g.parent, g.index),
         .prototypes => propText("Prototypes", "{d}", .{state.model.prototypes.items.len}, 1),
         .prototype => |id| {
@@ -35667,6 +35642,9 @@ const HoverTarget = union(enum) {
     view: struct { space: usize, index: usize },
     image: struct { space: usize, index: usize },
     sketch: struct { space: usize, index: usize },
+    /// A generated object (an extension's result), by its box seen from
+    /// above.
+    generated: ObjectId,
     /// Inside a tile, a slot's text: its label, and where in its source.
     slot: struct { tile: TileId, parent: Parent, label: usize, box: geom.Box, offset: u32 },
     /// In an expression being edited: near an object's box (chosen by a
@@ -36264,6 +36242,12 @@ fn eachBoundary(k: anytype) void {
             const bd = Boundary.box(a, im.box()) catch continue;
             k.consider(.{ .image = .{ .space = shown_space, .index = ii } }, bd, false);
         }
+        // Generated objects, by their boxes seen from above.
+        for (sp.generated.items) |g| {
+            const gc = genCache(g) orelse continue;
+            const bd = Boundary.box(a, genBox(g, gc)) catch continue;
+            k.consider(.{ .generated = g.id }, bd, false);
+        }
         // Sketches' views, by their curves: a sketch has no box round it
         // (the owner, 2026-12-01: sketches are not bounded).
         for (sp.sketch_views.items, 0..) |_, i| {
@@ -36289,6 +36273,7 @@ fn targetContext(t: HoverTarget) ?Context {
         .view => |x| .{ .view = .{ .space = x.space, .index = x.index } },
         .image => |x| .{ .image = .{ .space = x.space, .index = x.index } },
         .sketch => |x| .{ .sketch = .{ .space = x.space, .index = x.index } },
+        .generated => |id| .{ .generated = id },
         .slot, .eq_object, .eq_caret => null,
     };
 }
@@ -36670,7 +36655,7 @@ fn drawHover(area: dvui.Rect.Physical) void {
         skRing(c, 3 * px, colors.select, 1.5 * px);
     };
     switch (t) {
-        .tile, .track, .row, .panel, .grid, .art, .guide, .figure_place, .frame, .view, .image, .sketch => {},
+        .tile, .track, .row, .panel, .grid, .art, .guide, .figure_place, .frame, .view, .image, .sketch, .generated => {},
         .slot => |x| {
             state.view.rect(area, x.box).fill(.square, .{ .color = .{ .color = colors.select.opacity(0.08) } });
             state.view.rect(area, x.box).stroke(.square, .{ .thickness = px, .color = .{ .color = hover } });
@@ -36696,7 +36681,7 @@ fn hoverPress(p: geom.Point) bool {
 fn outlinePress(p: geom.Point) bool {
     const h = nearestBoundaryWithin(p, edgeMm(), false, if (boundary_mode) .all else .default) orelse return false;
     switch (h.target) {
-        .art, .figure_place, .grid, .guide, .image, .view, .sketch => return pressTarget(h.target),
+        .art, .figure_place, .grid, .guide, .image, .view, .sketch, .generated => return pressTarget(h.target),
         else => return false,
     }
 }
@@ -36773,6 +36758,12 @@ fn pressTarget(t: HoverTarget) bool {
             track_cursor = null;
             selection.clearRetainingCapacity();
             pickSketch(.{ .space = x.space, .index = x.index });
+        },
+        .generated => |id| {
+            if (canvas_eq != null) leaveCanvasEquation();
+            track_cursor = null;
+            selection.clearRetainingCapacity();
+            levelSet(.{ .generated = id });
         },
         .slot => |x| return slotPress(x),
         .eq_object => |x| {

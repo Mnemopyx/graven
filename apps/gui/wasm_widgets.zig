@@ -84,6 +84,8 @@ pub const Param = struct {
     max: f64 = 100,
     choices: []const []const u8 = &.{},
     value: f64 = 0,
+    /// Its schema's default (where `value` starts).
+    default: f64 = 0,
 };
 
 /// The built-in modules: the colour mixer (widgets only) and the example
@@ -371,6 +373,7 @@ pub fn parseOps(a: std.mem.Allocator, text: []const u8) ![]Operation {
                 p.max = str.num(ps, "maximum") orelse if (p.kind == .boolean) 1 else p.min + 100;
                 p.value = str.num(ps, "default") orelse p.min;
             }
+            p.default = p.value;
             try params.append(a, p);
         }
         op.params = params.items;
@@ -577,38 +580,7 @@ fn generatedPanel(index: usize, x: *Ext, made: *const fn (*Solid) void, driver: 
             tl.addText(op.description, .{ .color_text = .{ .color = muted } });
             tl.deinit();
         }
-        for (op.params, 0..) |*p, pi| {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = pi, .expand = .horizontal, .margin = .{ .y = 3 } });
-            defer row.deinit();
-            var vb: [64]u8 = undefined;
-            const shown = switch (p.kind) {
-                .integer => std.fmt.bufPrint(&vb, "{s}  {d}", .{ p.title, @as(i64, @intFromFloat(@round(p.value))) }),
-                .number => std.fmt.bufPrint(&vb, "{s}  {d:.2}", .{ p.title, p.value }),
-                else => std.fmt.bufPrint(&vb, "{s}", .{p.title}),
-            } catch p.title;
-            if (p.kind == .boolean) {
-                var on = p.value != 0;
-                _ = dvui.checkbox(@src(), &on, shown, .{ .gravity_y = 0.5 });
-                p.value = @floatFromInt(@intFromBool(on));
-            } else {
-                dvui.labelNoFmt(@src(), shown, .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 120 } });
-                switch (p.kind) {
-                    .choice => for (p.choices, 0..) |ch, k| {
-                        const on = @as(usize, @intFromFloat(p.value)) == k;
-                        if (dvui.button(@src(), ch, .{}, .{ .id_extra = k, .style = if (on) .highlight else .control })) p.value = @floatFromInt(k);
-                    },
-                    else => {
-                        const span = p.max - p.min;
-                        var f: f32 = if (span > 0) @floatCast(std.math.clamp((p.value - p.min) / span, 0, 1)) else 0;
-                        if (dvui.slider(@src(), .{ .fraction = &f }, .{ .expand = .horizontal, .gravity_y = 0.5, .min_size_content = .{ .w = 160, .h = 18 } })) {
-                            p.value = p.min + f * span;
-                            if (p.kind == .integer) p.value = @round(p.value);
-                        }
-                    },
-                }
-            }
-            if (p.description.len > 0) dvui.tooltip(@src(), .{ .active_rect = row.data().borderRectScale().r }, "{s}", .{p.description}, .{});
-        }
+        _ = paramRows(op);
         if (dvui.button(@src(), if (driver) |d| d.label else op.title, .{}, .{ .margin = .{ .y = 8 }, .style = .highlight })) {
             if (driver) |d| {
                 var buf: [2048]u8 = undefined;
@@ -622,4 +594,59 @@ fn generatedPanel(index: usize, x: *Ext, made: *const fn (*Solid) void, driver: 
     else
         std.fmt.bufPrint(&buf, "Panel made from the extension's declared operation · WAMR 2.4.6, {s} · {d} KB module", .{ modeName(), x.wasm.len / 1024 }) catch "";
     dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 6 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = muted } });
+}
+
+/// Operation `op`'s parameters as rows of widgets (a slider for a number,
+/// whole steps for an integer, a checkbox, a choice of buttons); whether
+/// one changed this frame.
+pub fn paramRows(op: *Operation) bool {
+    var changed = false;
+    for (op.params, 0..) |*p, pi| {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = pi, .expand = .horizontal, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        var vb: [64]u8 = undefined;
+        const shown = switch (p.kind) {
+            .integer => std.fmt.bufPrint(&vb, "{s}  {d}", .{ p.title, @as(i64, @intFromFloat(@round(p.value))) }),
+            .number => std.fmt.bufPrint(&vb, "{s}  {d:.2}", .{ p.title, p.value }),
+            else => std.fmt.bufPrint(&vb, "{s}", .{p.title}),
+        } catch p.title;
+        if (p.kind == .boolean) {
+            var on = p.value != 0;
+            _ = dvui.checkbox(@src(), &on, shown, .{ .gravity_y = 0.5 });
+            if ((p.value != 0) != on) changed = true;
+            p.value = @floatFromInt(@intFromBool(on));
+        } else {
+            dvui.labelNoFmt(@src(), shown, .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 120 } });
+            switch (p.kind) {
+                .choice => for (p.choices, 0..) |ch, k| {
+                    const on = @as(usize, @intFromFloat(p.value)) == k;
+                    if (dvui.button(@src(), ch, .{}, .{ .id_extra = k, .style = if (on) .highlight else .control })) {
+                        p.value = @floatFromInt(k);
+                        changed = true;
+                    }
+                },
+                else => {
+                    const span = p.max - p.min;
+                    var f: f32 = if (span > 0) @floatCast(std.math.clamp((p.value - p.min) / span, 0, 1)) else 0;
+                    if (dvui.slider(@src(), .{ .fraction = &f }, .{ .expand = .horizontal, .gravity_y = 0.5, .min_size_content = .{ .w = 160, .h = 18 } })) {
+                        p.value = p.min + f * span;
+                        if (p.kind == .integer) p.value = @round(p.value);
+                    }
+                },
+            }
+        }
+        if (p.description.len > 0) dvui.tooltip(@src(), .{ .active_rect = row.data().borderRectScale().r }, "{s}", .{p.description}, .{});
+    }
+    return changed;
+}
+
+/// Extension `index`'s operation `oi`, started (null: none such).
+pub fn operation(index: usize, oi: usize) ?*Operation {
+    if (index >= exts.len or !ready(index) or oi >= exts[index].ops.len) return null;
+    return &exts[index].ops[oi];
+}
+
+/// Operation `op`'s parameters back at their schema's defaults.
+pub fn resetParams(op: *Operation) void {
+    for (op.params) |*p| p.value = p.default;
 }
