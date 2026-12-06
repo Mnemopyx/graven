@@ -52,6 +52,36 @@ pub const Ext = struct {
     /// A running mean of frame()'s time, in nanoseconds.
     mean_ns: f64 = 0,
     calls: u64 = 0,
+    /// The operations it declares (`op_schema`), with the values the
+    /// panel has for their parameters; none: it draws its own widgets.
+    ops: []Operation = &.{},
+    /// The last run: how long it took (ns) and what it said.
+    run_ns: i96 = 0,
+    status: ?[]const u8 = null,
+    runs: u32 = 0,
+};
+
+/// A declared operation (the high-level interface, the owner 2026-12-06):
+/// its name, title and description, and its parameters, from the JSON
+/// schema an MCP tool declares as its `inputSchema`.
+pub const Operation = struct {
+    name: []const u8,
+    title: []const u8,
+    description: []const u8,
+    params: []Param,
+};
+
+/// One of an operation's parameters, as its schema has it, and the value
+/// the panel holds for it (a boolean 0 or 1; a choice its index).
+pub const Param = struct {
+    key: []const u8,
+    title: []const u8,
+    description: []const u8 = "",
+    kind: enum { integer, number, boolean, choice },
+    min: f64 = 0,
+    max: f64 = 100,
+    choices: []const []const u8 = &.{},
+    value: f64 = 0,
 };
 
 /// The built-in modules: the colour mixer (widgets only) and the example
@@ -63,7 +93,11 @@ pub var exts = [_]Ext{
 /// The one the window shows.
 pub var chosen: usize = 0;
 
-pub var open = false;
+/// Whether built-in extension `index` makes geometry (it declares
+/// operations; the example ones all do), so its result gets a viewport.
+pub fn makesGeometry(index: usize) bool {
+    return index < exts.len and std.mem.indexOf(u8, exts[index].name, "Gridfinity") != null;
+}
 
 var runtime_started = false;
 var runtime_failed: ?[]const u8 = null;
@@ -251,12 +285,140 @@ fn start(x: *Ext) void {
     if (x.env == null) return fail(x, "no execution environment");
     x.geom = .init(std.heap.page_allocator);
     x.frame_fn = c.wasm_runtime_lookup_function(x.inst, "frame");
-    if (x.frame_fn == null) return fail(x, "the module exports no frame()");
+    if (c.wasm_runtime_lookup_function(x.inst, "op_schema")) |f| {
+        var argv: [1]u32 = .{0};
+        if (!c.wasm_runtime_call_wasm(x.env, f, 0, &argv)) return fail(x, exception(x));
+        const text = moduleString(x, argv[0]) orelse return fail(x, "op_schema() gave no text");
+        x.ops = parseOps(std.heap.page_allocator, text) catch return fail(x, "its operations' schema could not be read");
+    }
+    if (x.frame_fn == null and x.ops.len == 0) return fail(x, "the module exports neither frame() nor op_schema()");
     if (c.wasm_runtime_lookup_function(x.inst, "init")) |init_fn| {
         wasm_geom.current = &x.geom.?;
         defer wasm_geom.current = null;
         if (!c.wasm_runtime_call_wasm(x.env, init_fn, 0, null)) return fail(x, exception(x));
     }
+}
+
+/// A NUL-terminated string at `off` in the module's memory (at most 64 KiB).
+fn moduleString(x: *Ext, off: u32) ?[]const u8 {
+    var n: u32 = 0;
+    while (n < 64 * 1024) : (n += 1) {
+        if (!c.wasm_runtime_validate_app_addr(x.inst, off + n, 1)) return null;
+        const p: [*]const u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(x.inst, off + n) orelse return null);
+        if (p[0] == 0) break;
+    }
+    const p: [*]const u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(x.inst, off) orelse return null);
+    return p[0..n];
+}
+
+/// `{"operations": [{name, title, description, inputSchema}]}`: the
+/// properties of each input schema as parameters (integer, number,
+/// boolean, string enum), their defaults as starting values.
+pub fn parseOps(a: std.mem.Allocator, text: []const u8) ![]Operation {
+    const root = try std.json.parseFromSliceLeaky(std.json.Value, a, text, .{});
+    const list = (root.object.get("operations") orelse return error.Schema).array;
+    const ops = try a.alloc(Operation, list.items.len);
+    for (list.items, ops) |o, *op| {
+        const str = struct {
+            fn get(v: std.json.Value, key: []const u8, or_else: []const u8) []const u8 {
+                if (v != .object) return or_else;
+                const s = v.object.get(key) orelse return or_else;
+                return if (s == .string) s.string else or_else;
+            }
+            fn num(v: std.json.Value, key: []const u8) ?f64 {
+                const s = v.object.get(key) orelse return null;
+                return switch (s) {
+                    .integer => |i| @floatFromInt(i),
+                    .float => |f| f,
+                    .bool => |b| @floatFromInt(@intFromBool(b)),
+                    else => null,
+                };
+            }
+        };
+        const name = str.get(o, "name", "operation");
+        op.* = .{ .name = name, .title = str.get(o, "title", name), .description = str.get(o, "description", ""), .params = &.{} };
+        const schema = o.object.get("inputSchema") orelse continue;
+        const props = (schema.object.get("properties") orelse continue).object;
+        var params: std.ArrayList(Param) = .empty;
+        var it = props.iterator();
+        while (it.next()) |e| {
+            const ps = e.value_ptr.*;
+            if (ps != .object) continue;
+            const ty = str.get(ps, "type", "");
+            var p: Param = .{ .key = e.key_ptr.*, .title = str.get(ps, "title", e.key_ptr.*), .description = str.get(ps, "description", ""), .kind = .number };
+            if (ps.object.get("enum")) |en| if (en == .array) {
+                var names: std.ArrayList([]const u8) = .empty;
+                for (en.array.items) |v| if (v == .string) try names.append(a, v.string);
+                p.kind = .choice;
+                p.choices = names.items;
+                p.max = @floatFromInt(@max(names.items.len, 1) - 1);
+                const d = str.get(ps, "default", "");
+                for (names.items, 0..) |nm, k| if (std.mem.eql(u8, nm, d)) {
+                    p.value = @floatFromInt(k);
+                };
+            };
+            if (p.kind != .choice) {
+                if (std.mem.eql(u8, ty, "integer")) p.kind = .integer else if (std.mem.eql(u8, ty, "boolean")) p.kind = .boolean else if (!std.mem.eql(u8, ty, "number")) continue;
+                p.min = str.num(ps, "minimum") orelse 0;
+                p.max = str.num(ps, "maximum") orelse if (p.kind == .boolean) 1 else p.min + 100;
+                p.value = str.num(ps, "default") orelse p.min;
+            }
+            try params.append(a, p);
+        }
+        op.params = params.items;
+    }
+    return ops;
+}
+
+/// Operation `op`'s parameters as the JSON object of its arguments.
+fn argsJson(buf: []u8, op: Operation) ?[]const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    w.writeByte('{') catch return null;
+    for (op.params, 0..) |p, i| {
+        if (i > 0) w.writeByte(',') catch return null;
+        w.print("\"{s}\":", .{p.key}) catch return null;
+        switch (p.kind) {
+            .integer => w.print("{d}", .{@as(i64, @intFromFloat(@round(p.value)))}) catch return null,
+            .number => w.print("{d}", .{p.value}) catch return null,
+            .boolean => w.writeAll(if (p.value != 0) "true" else "false") catch return null,
+            .choice => w.print("\"{s}\"", .{p.choices[@intFromFloat(p.value)]}) catch return null,
+        }
+    }
+    w.writeByte('}') catch return null;
+    return w.buffered();
+}
+
+/// Runs operation `oi` of `x` with the values its parameters have: the
+/// arguments written into the module (`op_input`), `op_run` called; a
+/// solid it hands over goes to `made`.
+fn runOp(x: *Ext, oi: usize, made: *const fn (*Solid) void) void {
+    var buf: [2048]u8 = undefined;
+    const args = argsJson(&buf, x.ops[oi]) orelse return fail(x, "arguments too long");
+    const input_fn = c.wasm_runtime_lookup_function(x.inst, "op_input") orelse return fail(x, "the module exports no op_input()");
+    const run_fn = c.wasm_runtime_lookup_function(x.inst, "op_run") orelse return fail(x, "the module exports no op_run()");
+    var argv: [1]u32 = .{@intCast(args.len)};
+    if (!c.wasm_runtime_call_wasm(x.env, input_fn, 1, &argv)) return fail(x, exception(x));
+    const off = argv[0];
+    if (off == 0 or !c.wasm_runtime_validate_app_addr(x.inst, off, args.len)) {
+        x.status = "It gave no room for the arguments.";
+        return;
+    }
+    const dst: [*]u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(x.inst, off) orelse return);
+    @memcpy(dst[0..args.len], args);
+    wasm_geom.current = &x.geom.?;
+    defer wasm_geom.current = null;
+    argv = .{@intCast(args.len)};
+    const t0: std.Io.Timestamp = .now(dvui.io, .awake);
+    if (!c.wasm_runtime_call_wasm(x.env, run_fn, 1, &argv)) return fail(x, exception(x));
+    x.run_ns = (std.Io.Timestamp.now(dvui.io, .awake)).nanoseconds - t0.nanoseconds;
+    x.runs += 1;
+    const st: i32 = @bitCast(argv[0]);
+    x.status = switch (st) {
+        0 => "Made.",
+        1 => "The arguments were refused.",
+        else => "The geometry could not be made: see the log.",
+    };
+    if (x.geom.?.take()) |s| made(s);
 }
 
 fn fail(x: *Ext, msg: []const u8) void {
@@ -280,8 +442,14 @@ pub fn modeName() []const u8 {
 /// it ran. `log` writes to Graven's log; `made` takes a solid the module
 /// handed over (it is then the caller's to free).
 pub fn body(log: *const fn ([]const u8) void, made: *const fn (*Solid) void) void {
+    bodyOf(chosen, log, made);
+}
+
+/// Extension `index`'s panel (a tab of its own: an extension space's
+/// viewport): its declared operations' generated panel, else its frame().
+pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*Solid) void) void {
     log_fn = log;
-    const x = &exts[@min(chosen, exts.len - 1)];
+    const x = &exts[@min(index, exts.len - 1)];
     if (!x.started) start(x);
     if (x.failed) |msg| {
         dvui.labelNoFmt(@src(), "The Wasm module could not run:", .{}, .{});
@@ -290,6 +458,7 @@ pub fn body(log: *const fn ([]const u8) void, made: *const fn (*Solid) void) voi
     }
     seq = 1000;
     depth = 0;
+    if (x.ops.len > 0) return generatedPanel(x, made);
     {
         var inner = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
         defer inner.deinit();
@@ -312,4 +481,61 @@ pub fn body(log: *const fn ([]const u8) void, made: *const fn (*Solid) void) voi
     var buf: [160]u8 = undefined;
     const line = std.fmt.bufPrint(&buf, "WAMR 2.4.6 · {s} · {d} KB module · frame() {d:.0} µs · {d} shapes held", .{ modeName(), x.wasm.len / 1024, x.mean_ns / 1000, x.geom.?.live() }) catch "";
     dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
+}
+
+/// The panel Graven makes from an extension's declared operations: per
+/// operation its title and description, a row per parameter (a slider for
+/// a number, whole steps for an integer, a checkbox, a choice of buttons),
+/// and a button running it.
+fn generatedPanel(x: *Ext, made: *const fn (*Solid) void) void {
+    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
+    for (x.ops, 0..) |*op, oi| {
+        var sec = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = oi, .expand = .horizontal });
+        defer sec.deinit();
+        dvui.labelNoFmt(@src(), op.title, .{}, .{ .font = dvui.Font.theme(.heading) });
+        if (op.description.len > 0) {
+            var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 8 } });
+            tl.addText(op.description, .{ .color_text = .{ .color = muted } });
+            tl.deinit();
+        }
+        for (op.params, 0..) |*p, pi| {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = pi, .expand = .horizontal, .margin = .{ .y = 3 } });
+            defer row.deinit();
+            var vb: [64]u8 = undefined;
+            const shown = switch (p.kind) {
+                .integer => std.fmt.bufPrint(&vb, "{s}  {d}", .{ p.title, @as(i64, @intFromFloat(@round(p.value))) }),
+                .number => std.fmt.bufPrint(&vb, "{s}  {d:.2}", .{ p.title, p.value }),
+                else => std.fmt.bufPrint(&vb, "{s}", .{p.title}),
+            } catch p.title;
+            if (p.kind == .boolean) {
+                var on = p.value != 0;
+                _ = dvui.checkbox(@src(), &on, shown, .{ .gravity_y = 0.5 });
+                p.value = @floatFromInt(@intFromBool(on));
+            } else {
+                dvui.labelNoFmt(@src(), shown, .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 120 } });
+                switch (p.kind) {
+                    .choice => for (p.choices, 0..) |ch, k| {
+                        const on = @as(usize, @intFromFloat(p.value)) == k;
+                        if (dvui.button(@src(), ch, .{}, .{ .id_extra = k, .style = if (on) .highlight else .control })) p.value = @floatFromInt(k);
+                    },
+                    else => {
+                        const span = p.max - p.min;
+                        var f: f32 = if (span > 0) @floatCast(std.math.clamp((p.value - p.min) / span, 0, 1)) else 0;
+                        if (dvui.slider(@src(), .{ .fraction = &f }, .{ .expand = .horizontal, .gravity_y = 0.5, .min_size_content = .{ .w = 160, .h = 18 } })) {
+                            p.value = p.min + f * span;
+                            if (p.kind == .integer) p.value = @round(p.value);
+                        }
+                    },
+                }
+            }
+            if (p.description.len > 0) dvui.tooltip(@src(), .{ .active_rect = row.data().borderRectScale().r }, "{s}", .{p.description}, .{});
+        }
+        if (dvui.button(@src(), op.title, .{}, .{ .margin = .{ .y = 8 }, .style = .highlight })) runOp(x, oi, made);
+    }
+    var buf: [200]u8 = undefined;
+    const line = if (x.runs > 0)
+        std.fmt.bufPrint(&buf, "{s} Run {d} took {d:.0} ms · WAMR 2.4.6, {s} · {d} KB module", .{ x.status orelse "", x.runs, @as(f64, @floatFromInt(x.run_ns)) / 1e6, modeName(), x.wasm.len / 1024 }) catch ""
+    else
+        std.fmt.bufPrint(&buf, "Panel made from the extension's declared operation · WAMR 2.4.6, {s} · {d} KB module", .{ modeName(), x.wasm.len / 1024 }) catch "";
+    dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 6 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = muted } });
 }

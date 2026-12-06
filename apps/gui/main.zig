@@ -6337,7 +6337,7 @@ fn runAction(inv: keymap.Invocation) bool {
     if (maturity.hidden(keymap.R.actionName(inv.action))) return false;
     switch (inv.action) {
         kact("tools.wasm-widgets") => {
-            wasm_widgets.open = !wasm_widgets.open;
+            showExtension(wasm_widgets.chosen);
             dvui.refresh(null, @src(), null);
             return true;
         },
@@ -6675,7 +6675,7 @@ fn loadPrefs() void {
     };
     // GRAVEN_WASM=1: the Wasm widgets window open from the start.
     if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
-        wasm_widgets.open = true;
+        ext_open_pending = true;
         // GRAVEN_WASM=gridfinity: the example extension shown.
         if (std.mem.eql(u8, v, "gridfinity")) wasm_widgets.chosen = 1;
     };
@@ -7067,40 +7067,90 @@ fn resetLayout() void {
     dvui.refresh(null, @src(), null);
 }
 
-/// Tools › Wasm widgets (prototype): a window whose body a Wasm module
-/// draws (wasm_widgets.zig), at the central area's top right; it can be
-/// moved.
-fn wasmWidgetsWindow() void {
-    const saved_group = pushGroup("dialog.wasm-widgets");
+/// GRAVEN_WASM: an extension's tabs to open once a part is.
+var ext_open_pending = false;
+
+/// Whether an extension space's viewport is open.
+fn extensionOpen() bool {
+    for (0..docviews.max_views) |k| if (vl.open[k] and vl.views[k].kind == .extension) return true;
+    return false;
+}
+
+/// Tools › Wasm widgets: built-in extension `index` in its own viewports
+/// (the owner, 2026-12-06): its extension space (the panel driving it) as
+/// a tab of the active window, and, for one that makes geometry, its
+/// result's viewport beside. Separate viewports, so they can be arranged
+/// like any others; an open one is brought forward.
+fn showExtension(index: usize) void {
+    if (open_parts.items.len == 0 or vl.isEmpty()) {
+        tell("Open or make a part first: an extension's tabs open beside it. ");
+        return;
+    }
+    var buf: [docviews.max_views]u8 = undefined;
+    const target: u32 = @intCast(index);
+    var panel: ?u8 = null;
+    var result: ?u8 = null;
+    for (vl.viewsOf(curPartId(), .extension, target, &buf)) |v| {
+        if (vl.views[v].solid) result = v else panel = v;
+    }
+    if (panel == null) {
+        const leaf = vl.leafOf(vl.active) orelse return;
+        panel = vl.addTab(vl.currentOf(leaf), .{ .kind = .extension, .target = target, .part = curPartId() }) orelse {
+            tell("No more viewports fit. ");
+            return;
+        };
+    }
+    vl.select(panel.?);
+    if (result == null and wasm_widgets.makesGeometry(index)) {
+        const nv = vl.split(panel.?, .across, .{ .kind = .extension, .target = target, .part = curPartId(), .solid = true }) orelse return;
+        _ = nv;
+        vl.select(panel.?);
+    }
+}
+
+/// Extension space viewport `v`: the extension's panel (generated from
+/// its declared operations, or its own widgets), or its result in 3D.
+fn extensionView(v: u8) void {
+    const saved_group = pushGroup("extension");
     defer popGroup(saved_group);
-    const S = struct {
-        var r: dvui.Rect = .{};
-    };
-    const c = region_rect;
-    if (c.w <= 0 or c.h <= 0) return;
-    // Kept at the central area's top right as it sizes to its content.
-    S.r.x = c.x + c.w - S.r.w - 24;
-    S.r.y = c.y + 24;
-    var fw = dvui.floatingWindow(@src(), .{ .rect = &S.r, .resize = .none }, overlayOptions(17).override(.{ .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } }));
-    defer fw.deinit();
-    fw.autoSize();
-    var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 12, .y = 8, .w = 8 } });
-    dvui.labelNoFmt(@src(), "Wasm widget", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
-    if (dvui.button(@src(), "×", .{}, .{ .gravity_x = 1, .padding = .{ .x = 6, .w = 6 } })) wasm_widgets.open = false;
-    hdr.deinit();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .{ .x = 12, .w = 12, .h = 12 } });
+    const index = vl.views[v].target;
+    if (vl.views[v].solid) return extResultView(v);
+    var scroll = dvui.scrollArea(@src(), .{}, .{ .expand = .both, .id_extra = v, .background = true, .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
+    defer scroll.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .max_size_content = .{ .w = 560, .h = dvui.max_float_safe }, .padding = .{ .x = 24, .y = 18, .w = 24, .h = 18 } });
     defer body.deinit();
-    // The built-in modules, one shown at a time.
+    // Which built-in extension this space drives.
     {
-        var chooser = dvui.box(@src(), .{ .dir = .horizontal }, .{ .margin = .{ .h = 8 } });
+        var chooser = dvui.box(@src(), .{ .dir = .horizontal }, .{ .margin = .{ .h = 12 } });
         defer chooser.deinit();
         for (&wasm_widgets.exts, 0..) |x, i| {
-            const on = wasm_widgets.chosen == i;
-            if (dvui.button(@src(), x.name, .{}, .{ .id_extra = i, .margin = .{ .w = 4 }, .style = if (on) .highlight else .control })) wasm_widgets.chosen = i;
+            const on = index == i;
+            if (dvui.button(@src(), x.name, .{}, .{ .id_extra = i, .margin = .{ .w = 4 }, .style = if (on) .highlight else .control })) {
+                wasm_widgets.chosen = i;
+                vl.views[v].target = @intCast(i);
+                if (wasm_widgets.makesGeometry(i)) showExtension(i);
+            }
         }
     }
-    wasm_widgets.body(tell, extMade);
-    if (wasm_widgets.chosen == 1) extPreview();
+    wasm_widgets.bodyOf(index, tell, extMade);
+}
+
+/// An extension's result viewport: what it last made, in 3D (a drag
+/// orbits, Shift pans, the wheel zooms), and Add to project.
+fn extResultView(v: u8) void {
+    var box = dvui.box(@src(), .{}, .{ .expand = .both, .id_extra = v, .background = true, .color_fill = .{ .color = dvui.themeGet().color(.content, .fill) } });
+    defer box.deinit();
+    const area = box.data().contentRectScale().r;
+    if (ext_made.solid == null or ext_made.mesh.tris.len == 0) {
+        dvui.labelNoFmt(@src(), "The extension's result shows here once it has made one.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.5) } });
+        return;
+    }
+    if (!ext_made.cam.set and area.w > 50 and area.h > 50) fitCam(&ext_made.cam, area, ext_made.mesh);
+    for (dvui.events()) |*e| if (e.evt == .mouse) orbitEvent(e, box.data(), area, &ext_made.cam, v, v == vl.active);
+    drawMesh(v, area, ext_made.cam, ext_made.mesh);
+    var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .all(12) });
+    defer bar.deinit();
+    if (dvui.button(@src(), "Add to project as a 3D reference", .{}, .{})) extToProject();
 }
 
 /// What the example extension last made: the solid (Graven's now), its
@@ -7128,35 +7178,6 @@ fn extMade(s: *wasm_widgets.Solid) void {
     };
     ext_made.cam = .{};
     ext_made.count += 1;
-}
-
-/// The extension's solid in 3D (a drag orbits, Shift pans, the wheel
-/// zooms), and Add to project, which writes it as a STEP file in the
-/// project and adds it as a 3D reference.
-fn extPreview() void {
-    if (ext_made.solid == null or ext_made.mesh.tris.len == 0) return;
-    var box = dvui.box(@src(), .{}, .{
-        .min_size_content = .{ .w = 420, .h = 300 },
-        .expand = .horizontal,
-        .margin = .{ .y = 8 },
-        .border = .all(1),
-        .corners = .all(6),
-        .color_border = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.2) },
-        .background = true,
-        .color_fill = .{ .color = dvui.themeGet().color(.content, .fill) },
-    });
-    const area = box.data().contentRectScale().r;
-    // Fitted once the box has its size (its first frame lays it out).
-    if (!ext_made.cam.set and area.w > 50 and area.h > 50) {
-        fitCam(&ext_made.cam, area, ext_made.mesh);
-        ext_made.cam.ppm *= 0.9;
-    }
-    for (dvui.events()) |*e| if (e.evt == .mouse) orbitEvent(e, box.data(), area, &ext_made.cam, docviews.max_views - 1, true);
-    const prev_clip = dvui.clip(area);
-    drawMesh(docviews.max_views - 1, area, ext_made.cam, ext_made.mesh);
-    dvui.clipSet(prev_clip);
-    box.deinit();
-    if (dvui.button(@src(), "Add to project as a 3D reference", .{}, .{ .margin = .{ .y = 8 } })) extToProject();
 }
 
 fn extToProject() void {
@@ -7579,7 +7600,10 @@ fn overlays() !void {
     }
     if (export_prompt) exportPrompt();
     if (layout_prompt) layoutPrompt();
-    if (wasm_widgets.open and !maturity.hidden("tools.wasm-widgets")) wasmWidgetsWindow();
+    if (ext_open_pending and open_parts.items.len > 0 and !state.model.isEmptyPart()) {
+        ext_open_pending = false;
+        showExtension(wasm_widgets.chosen);
+    }
     if (image_prompt) imagePrompt();
     if (file_prompt) |kind| filePrompt(kind);
     if (constrain_prompt != null) constrainPromptWindow();
@@ -8495,7 +8519,7 @@ fn menu() ?dvui.App.Result {
         // Developer tools, below it: shown in developer mode only.
         if (maturity.on) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 2 });
         if (menuAction("menu.tools.inspector", inspector.open, "global", kact("tools.inspector"), 0, false, 3)) m.close();
-        if (menuAction("menu.tools.wasm-widgets", wasm_widgets.open, "global", kact("tools.wasm-widgets"), 0, false, 4)) m.close();
+        if (menuAction("menu.tools.wasm-widgets", extensionOpen(), "global", kact("tools.wasm-widgets"), 0, false, 4)) m.close();
     }
     return null;
 }
@@ -10913,6 +10937,10 @@ fn viewLabel(buf: []u8, i: u8) []const u8 {
 
 fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     if (vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "Project: {s}", .{projectName()}) catch "Project";
+    if (vl.views[i].kind == .extension) {
+        const name = wasm_widgets.exts[@min(vl.views[i].target, wasm_widgets.exts.len - 1)].name;
+        return std.fmt.bufPrint(buf, "{s}: {s}", .{ if (vl.views[i].solid) "Result" else "Extension", name }) catch name;
+    }
     if (state.model.isEmptyPart()) return "Start";
     if (vl.views[i].kind == .manufacture) {
         const pi = state.model.planIndex(@enumFromInt(vl.views[i].target)) orelse return "Plan";
@@ -11418,6 +11446,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
     switch (vl.views[shown].kind) {
         .canvas => canvasView(shown),
         .home => homeView(),
+        .extension => extensionView(shown),
         .sheet, .manufacture => {
             const was = cur_part;
             if (!enterViewPart(shown)) return;
@@ -24716,7 +24745,7 @@ fn ribbon() void {
     switch (activeKind()) {
         .sheet => return sheetRibbon(),
         .manufacture => return planRibbon(),
-        .home => return,
+        .home, .extension => return,
         .canvas => {},
     }
     toolPalette();
