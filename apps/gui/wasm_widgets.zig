@@ -37,6 +37,8 @@ pub const Solid = wasm_geom.Solid;
 /// A module Graven carries built in (built for wasm32-freestanding by
 /// build.zig and embedded), and how it is running.
 pub const Ext = struct {
+    /// Its stable name, which generated objects record.
+    id: []const u8,
     name: []const u8,
     wasm: []const u8,
     started: bool = false,
@@ -87,8 +89,8 @@ pub const Param = struct {
 /// The built-in modules: the colour mixer (widgets only) and the example
 /// extension, a Gridfinity bin generator (widgets and geometry).
 pub var exts = [_]Ext{
-    .{ .name = "Colour mixer", .wasm = @embedFile("wasm_sample") },
-    .{ .name = "Gridfinity bin", .wasm = @embedFile("wasm_gridfinity") },
+    .{ .id = "colour-mixer", .name = "Colour mixer", .wasm = @embedFile("wasm_sample") },
+    .{ .id = "gridfinity", .name = "Gridfinity bin", .wasm = @embedFile("wasm_gridfinity") },
 };
 /// The one the window shows.
 pub var chosen: usize = 0;
@@ -96,7 +98,13 @@ pub var chosen: usize = 0;
 /// Whether built-in extension `index` makes geometry (it declares
 /// operations; the example ones all do), so its result gets a viewport.
 pub fn makesGeometry(index: usize) bool {
-    return index < exts.len and std.mem.indexOf(u8, exts[index].name, "Gridfinity") != null;
+    return index < exts.len and std.mem.eql(u8, exts[index].id, "gridfinity");
+}
+
+/// The operation's arguments as the panel holds them (JSON, in `buf`).
+pub fn currentArgs(buf: []u8, index: usize, oi: usize) ?[]const u8 {
+    if (!ready(index) or oi >= exts[index].ops.len) return null;
+    return argsJson(buf, exts[index].ops[oi]);
 }
 
 var runtime_started = false;
@@ -388,12 +396,83 @@ fn argsJson(buf: []u8, op: Operation) ?[]const u8 {
     return w.buffered();
 }
 
+/// What a generated panel's button does when Graven drives it (the
+/// operation's result placed as a generated object): its label, and what
+/// it is given (the extension, the operation, the arguments as JSON).
+pub const Driver = struct {
+    label: []const u8,
+    run: *const fn (index: usize, op: usize, args: []const u8) void,
+};
+
+/// Built-in extension `id`'s index.
+pub fn indexOf(id: []const u8) ?usize {
+    for (exts, 0..) |x, i| if (std.mem.eql(u8, x.id, id)) return i;
+    return null;
+}
+
+/// Extension `index` started, its operations read (false: it could not).
+pub fn ready(index: usize) bool {
+    const x = &exts[index];
+    if (!x.started) start(x);
+    return x.failed == null;
+}
+
+/// Operation `oi` of extension `index`'s parameters set from `args` (a
+/// JSON object; what it lacks keeps its value).
+pub fn loadArgs(index: usize, oi: usize, args: []const u8) void {
+    if (!ready(index) or oi >= exts[index].ops.len) return;
+    var buf: [16 * 1024]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    const v = std.json.parseFromSliceLeaky(std.json.Value, fba.allocator(), args, .{}) catch return;
+    if (v != .object) return;
+    for (exts[index].ops[oi].params) |*p| {
+        const a = v.object.get(p.key) orelse continue;
+        switch (a) {
+            .integer => |n| p.value = @floatFromInt(n),
+            .float => |f| p.value = f,
+            .bool => |b| p.value = @floatFromInt(@intFromBool(b)),
+            .string => |t| for (p.choices, 0..) |ch, k| if (std.mem.eql(u8, ch, t)) {
+                p.value = @floatFromInt(k);
+            },
+            else => {},
+        }
+    }
+}
+
+/// The operation named `op` of extension `index` run on `args` (JSON): the
+/// solid it made (the caller's to free), or null.
+pub fn solidFor(index: usize, op: []const u8, args: []const u8) ?*Solid {
+    if (!ready(index)) return null;
+    const x = &exts[index];
+    const oi = for (x.ops, 0..) |o, i| {
+        if (std.mem.eql(u8, o.name, op)) break i;
+    } else return null;
+    _ = oi;
+    var got: ?*Solid = null;
+    const S = struct {
+        var into: *?*Solid = undefined;
+        fn take(s: *Solid) void {
+            into.* = s;
+        }
+    };
+    S.into = &got;
+    runArgs(x, args, S.take);
+    return got;
+}
+
 /// Runs operation `oi` of `x` with the values its parameters have: the
 /// arguments written into the module (`op_input`), `op_run` called; a
 /// solid it hands over goes to `made`.
 fn runOp(x: *Ext, oi: usize, made: *const fn (*Solid) void) void {
     var buf: [2048]u8 = undefined;
     const args = argsJson(&buf, x.ops[oi]) orelse return fail(x, "arguments too long");
+    runArgs(x, args, made);
+}
+
+/// `x`'s operation run on arguments `args` (JSON); a solid it hands over
+/// goes to `made`. (One operation per extension for now: `op_run` takes
+/// no name.)
+fn runArgs(x: *Ext, args: []const u8, made: *const fn (*Solid) void) void {
     const input_fn = c.wasm_runtime_lookup_function(x.inst, "op_input") orelse return fail(x, "the module exports no op_input()");
     const run_fn = c.wasm_runtime_lookup_function(x.inst, "op_run") orelse return fail(x, "the module exports no op_run()");
     var argv: [1]u32 = .{@intCast(args.len)};
@@ -442,12 +521,12 @@ pub fn modeName() []const u8 {
 /// it ran. `log` writes to Graven's log; `made` takes a solid the module
 /// handed over (it is then the caller's to free).
 pub fn body(log: *const fn ([]const u8) void, made: *const fn (*Solid) void) void {
-    bodyOf(chosen, log, made);
+    bodyOf(chosen, log, made, null);
 }
 
 /// Extension `index`'s panel (a tab of its own: an extension space's
 /// viewport): its declared operations' generated panel, else its frame().
-pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*Solid) void) void {
+pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*Solid) void, driver: ?Driver) void {
     log_fn = log;
     const x = &exts[@min(index, exts.len - 1)];
     if (!x.started) start(x);
@@ -458,7 +537,7 @@ pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*
     }
     seq = 1000;
     depth = 0;
-    if (x.ops.len > 0) return generatedPanel(x, made);
+    if (x.ops.len > 0) return generatedPanel(index, x, made, driver);
     {
         var inner = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
         defer inner.deinit();
@@ -487,7 +566,7 @@ pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*
 /// operation its title and description, a row per parameter (a slider for
 /// a number, whole steps for an integer, a checkbox, a choice of buttons),
 /// and a button running it.
-fn generatedPanel(x: *Ext, made: *const fn (*Solid) void) void {
+fn generatedPanel(index: usize, x: *Ext, made: *const fn (*Solid) void, driver: ?Driver) void {
     const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
     for (x.ops, 0..) |*op, oi| {
         var sec = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = oi, .expand = .horizontal });
@@ -530,7 +609,12 @@ fn generatedPanel(x: *Ext, made: *const fn (*Solid) void) void {
             }
             if (p.description.len > 0) dvui.tooltip(@src(), .{ .active_rect = row.data().borderRectScale().r }, "{s}", .{p.description}, .{});
         }
-        if (dvui.button(@src(), op.title, .{}, .{ .margin = .{ .y = 8 }, .style = .highlight })) runOp(x, oi, made);
+        if (dvui.button(@src(), if (driver) |d| d.label else op.title, .{}, .{ .margin = .{ .y = 8 }, .style = .highlight })) {
+            if (driver) |d| {
+                var buf: [2048]u8 = undefined;
+                if (argsJson(&buf, op.*)) |args| d.run(index, oi, args);
+            } else runOp(x, oi, made);
+        }
     }
     var buf: [200]u8 = undefined;
     const line = if (x.runs > 0)

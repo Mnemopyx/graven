@@ -62,6 +62,7 @@ pub const actions = [_][:0]const u8{
     "addColour", "addColourSheet", "colourByName", "setColourValue", "detachColour", "setStrokeColour", "setFillColour", "setStrokeColourByName", "setFillColourByName",
     "makeRowsSheet",
     "setFlowFirstOrder", "galleySpace", "setFlowMarkup",
+    "addGenerated", "setGeneratedArgs", "moveGenerated", "removeGenerated",
 };
 
 fn Fn(comptime name: []const u8) type {
