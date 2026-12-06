@@ -159,6 +159,19 @@ typedef struct {
 int os_faces2d_boolean(int op, const os_face2d *x, size_t nx, const os_face2d *y, size_t ny, os_faces2d *out);
 void os_faces2d_free(os_faces2d *r);
 
+/* A profile face swept along a spine in the z = 0 plane (a sweep, as a
+   Gridfinity bin's wall or a frame's moulding is made): the profile drawn
+   in its own plane, u across the spine (positive to the right of the way
+   the spine runs: outward round a counter-clockwise spine), v up (z);
+   placed at the spine's start, square to it, and carried along it, kept
+   upright. The spine's segments are lines and circular arcs (conics whose
+   control triangle is isosceles), joined tangentially for a clean solid;
+   each line sweeps a prism and each arc a revolution about its centre,
+   fused and their coplanar faces merged. Profile: wires[0] outer, the rest
+   holes. A Bezier or elliptical spine is refused (that needs OCCT's
+   general pipe, TKOffset, not built). */
+int os_solid_sweep(const os_face2d *profile, const os_contour *spine, os_solid **out);
+
 #ifdef __cplusplus
 }
 #endif

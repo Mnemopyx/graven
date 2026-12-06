@@ -23,6 +23,8 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepPrimAPI_MakeRevol.hxx>
+#include <gp_Ax3.hxx>
 #include <BRep_Builder.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS_Compound.hxx>
@@ -71,6 +73,9 @@
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Pnt2d.hxx>
+#include <gp_Vec2d.hxx>
+#include <gp_Ax2.hxx>
 
 #include <exception>
 #include <string>
@@ -818,4 +823,81 @@ extern "C" void os_faces2d_free(os_faces2d *r) {
     std::free(r->wire_first);
     std::free(r->face_first);
     *r = os_faces2d{};
+}
+
+// Sweeps --------------------------------------------------------------------
+
+extern "C" int os_solid_sweep(const os_face2d *profile, const os_contour *spine, os_solid **out) {
+    return guarded([&]() -> int {
+        silence_occt();
+        if (spine->count == 0) return fail("empty spine");
+        std::vector<TopoDS_Edge> unused;
+        TopoDS_Face face;
+        std::string why;
+        if (!make_face2d(*profile, unused, face, why)) return fail("profile: " + why);
+        // u to the right of travel: the profile mirrored across its v axis,
+        // then set in the plane through the start, x along the left normal.
+        gp_Trsf mirror;
+        mirror.SetMirror(gp_Ax2(gp::Origin(), gp::DX()));
+        const TopoDS_Shape mirrored = BRepBuilderAPI_Transform(face, mirror, true).Shape();
+
+        TopTools_ListOfShape pieces;
+        for (size_t i = 0; i < spine->count; ++i) {
+            const os_segment &sg = spine->segs[i];
+            const gp_Pnt p0(sg.pts[0], sg.pts[1], 0);
+            if (sg.kind != OS_LINE && sg.kind != OS_CONIC)
+                return fail("spine segment " + std::to_string(i) + ": only lines and circular arcs can be swept along (Beziers need OCCT's general pipe)");
+            // Its direction at the start: to its end, or an arc's control point.
+            const gp_Vec t(sg.pts[2] - sg.pts[0], sg.pts[3] - sg.pts[1], 0);
+            if (t.Magnitude() < Precision::Confusion()) return fail("spine segment " + std::to_string(i) + ": zero length");
+            const gp_Dir td(t);
+            const gp_Dir left(-td.Y(), td.X(), 0);
+            gp_Trsf place;
+            place.SetTransformation(gp_Ax3(p0, td, left), gp_Ax3(gp::XOY()));
+            const TopoDS_Shape prof = BRepBuilderAPI_Transform(mirrored, place, true).Shape();
+            if (sg.kind == OS_LINE) {
+                BRepPrimAPI_MakePrism prism(prof, gp_Vec(sg.pts[2] - sg.pts[0], sg.pts[3] - sg.pts[1], 0));
+                if (!prism.IsDone()) return fail("spine segment " + std::to_string(i) + ": prism failed");
+                pieces.Append(prism.Shape());
+                continue;
+            }
+            // A circular arc: its centre where the normals at its ends meet,
+            // its turn twice the angle whose cosine is its weight.
+            const gp_Pnt2d a(sg.pts[0], sg.pts[1]), k(sg.pts[2], sg.pts[3]), b(sg.pts[4], sg.pts[5]);
+            const double la = a.Distance(k), lb = b.Distance(k);
+            if (!(sg.w > 0 && sg.w < 1) || std::abs(la - lb) > 1e-9 * std::max(1.0, la)) return fail("spine segment " + std::to_string(i) + ": not a circular arc");
+            const double half = std::acos(sg.w);
+            const double r = la / std::tan(half);
+            const gp_Vec2d ta(a, k);
+            const double cross = gp_Vec2d(a, k).Crossed(gp_Vec2d(k, b));
+            const double side = cross > 0 ? 1.0 : -1.0; // left turn: centre on the left
+            const gp_Vec2d n = gp_Vec2d(-ta.Y(), ta.X()).Normalized() * (side * r);
+            const gp_Pnt centre(a.X() + n.X(), a.Y() + n.Y(), 0);
+            BRepPrimAPI_MakeRevol rev(prof, gp_Ax1(centre, gp_Dir(0, 0, side)), 2 * half);
+            if (!rev.IsDone()) return fail("spine segment " + std::to_string(i) + ": revolution failed");
+            pieces.Append(rev.Shape());
+        }
+        TopoDS_Shape shape;
+        if (pieces.Extent() == 1) {
+            shape = pieces.First();
+        } else {
+            TopTools_ListOfShape args, tools;
+            args.Append(pieces.First());
+            bool first = true;
+            for (TopTools_ListOfShape::Iterator it(pieces); it.More(); it.Next()) {
+                if (first) { first = false; continue; }
+                tools.Append(it.Value());
+            }
+            BRepAlgoAPI_Fuse fuse;
+            fuse.SetArguments(args);
+            fuse.SetTools(tools);
+            fuse.Build();
+            if (!fuse.IsDone()) return fail("joining the swept pieces failed");
+            shape = fuse.Shape();
+        }
+        ShapeUpgrade_UnifySameDomain usd(shape, true, true, false);
+        usd.Build();
+        *out = new os_solid{usd.Shape()};
+        return OS_OK;
+    });
 }
