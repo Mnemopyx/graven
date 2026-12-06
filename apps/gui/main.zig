@@ -7110,6 +7110,10 @@ fn showExtension(index: usize) void {
 
 /// Extension space viewport `v`: the extension's panel (generated from
 /// its declared operations, or its own widgets), or its result in 3D.
+/// For one that makes geometry, the panel drives a generated object on
+/// the part's canvas (the owner, 2026-12-06: results are placed there as
+/// parameterised objects): the objects it has made are listed, one is
+/// driven, and the button places a new one or updates the driven one.
 fn extensionView(v: u8) void {
     const saved_group = pushGroup("extension");
     defer popGroup(saved_group);
@@ -7132,70 +7136,191 @@ fn extensionView(v: u8) void {
             }
         }
     }
-    wasm_widgets.bodyOf(index, tell, extMade);
+    if (!wasm_widgets.makesGeometry(index)) return wasm_widgets.bodyOf(index, tell, extMade, null);
+    const driven = extDriven(index);
+    // Its objects on the canvas: one is driven; New places another.
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .margin = .{ .h = 10 } });
+        defer row.deinit();
+        dvui.labelNoFmt(@src(), "On the canvas:", .{}, .{ .gravity_y = 0.5, .margin = .{ .w = 6 } });
+        var n: usize = 0;
+        if (state.model.canvasIndex()) |ci| for (state.model.spaces.items[ci].generated.items, 0..) |g, k| {
+            if (!std.mem.eql(u8, g.extension, wasm_widgets.exts[index].id)) continue;
+            n += 1;
+            const on = driven != null and driven.?.id == g.id;
+            if (dvui.button(@src(), g.name, .{}, .{ .id_extra = k, .margin = .{ .w = 4 }, .style = if (on) .highlight else .control })) {
+                ext_driving[index] = g.id;
+                wasm_widgets.loadArgs(index, 0, g.args);
+            }
+        };
+        if (n == 0) dvui.labelNoFmt(@src(), "none yet", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.5) } });
+        if (driven != null and dvui.button(@src(), "New", .{}, .{ .margin = .{ .x = 8 } })) ext_driving[index] = .none;
+    }
+    var lb: [96]u8 = undefined;
+    const label = if (driven) |g| std.fmt.bufPrint(&lb, "Update {s}", .{g.name}) catch "Update" else "Place on the canvas";
+    wasm_widgets.bodyOf(index, tell, extMade, .{ .label = label, .run = extApply });
 }
 
-/// An extension's result viewport: what it last made, in 3D (a drag
-/// orbits, Shift pans, the wheel zooms), and Add to project.
+/// The generated object each built-in extension's panel drives (none:
+/// its button places a new one).
+var ext_driving: [wasm_widgets.exts.len]ObjectId = @splat(.none);
+
+/// The object extension `index` drives, if it is still on the canvas.
+fn extDriven(index: usize) ?*layout.model.Generated {
+    const id = ext_driving[index];
+    if (id == .none) return null;
+    return state.model.generatedPtr(id) orelse {
+        ext_driving[index] = .none;
+        return null;
+    };
+}
+
+/// The panel's button: the driven object made again from `args`, or a
+/// new one placed on the canvas, right of the extension's others.
+fn extApply(index: usize, oi: usize, args: []const u8) void {
+    const x = &wasm_widgets.exts[index];
+    if (extDriven(index)) |g| {
+        _ = act(.setGeneratedArgs, .{ g.id, args }) catch tell("It could not be changed. ");
+        return;
+    }
+    const ci = state.model.canvasIndex() orelse {
+        tell("This part has no canvas to place it on. ");
+        return;
+    };
+    // Right of what is there: its left edge 10 mm past their right one.
+    var right: ?f64 = null;
+    for (state.model.spaces.items[ci].generated.items) |g| if (genCache(g)) |gc| {
+        right = @max(right orelse -std.math.inf(f64), g.at.x + gc.box.x1);
+    };
+    const op = x.ops[oi];
+    const id = act(.addGenerated, .{ ci, op.title, x.id, op.name, args, geom.Point{ .x = 0, .y = 0 } }) catch {
+        tell("It could not be placed. ");
+        return;
+    };
+    ext_driving[index] = id;
+    if (right) |r| if (state.model.generatedPtr(id)) |g| if (genCache(g.*)) |gc| {
+        _ = hist.join(&state.model, .moveGenerated, .{ id, geom.Point{ .x = r + 10 - gc.box.x0, .y = 0 } }) catch {};
+    };
+}
+
+/// What a generated object is made into, kept for its arguments: the
+/// solid, its mesh (in its own frame), the mesh seen from above, its box.
+const GenCache = struct {
+    args_hash: u64,
+    arena: std.heap.ArenaAllocator,
+    solid: ?*occt3d.Solid,
+    mesh: occt3d.Mesh,
+    top: layout.threemf.Mesh,
+    box: geom.Box,
+};
+var gen_cache: std.AutoHashMapUnmanaged(ObjectId, GenCache) = .empty;
+const gen_colour: layout.model.FabColour = .{ .name = "PLA", .color = .{ .r = 0xd9, .g = 0x8a, .b = 0x4e } };
+
+/// Generated object `g` made (its extension run on its arguments) and
+/// meshed, or as last made while its arguments are the same; null when
+/// its extension is missing or failed.
+fn genCache(g: layout.model.Generated) ?*GenCache {
+    const h = std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation);
+    if (gen_cache.getPtr(g.id)) |gc| {
+        if (gc.args_hash == h) return if (gc.solid != null) gc else null;
+        if (gc.solid) |s| occt3d.freeSolid(s);
+        gc.arena.deinit();
+        _ = gen_cache.remove(g.id);
+    }
+    var gc: GenCache = .{ .args_hash = h, .arena = .init(state.gpa), .solid = null, .mesh = .{}, .top = .{ .vertices = &.{}, .triangles = &.{} }, .box = .empty };
+    defer gen_cache.put(state.gpa, g.id, gc) catch {};
+    const index = wasm_widgets.indexOf(g.extension) orelse return null;
+    const s = wasm_widgets.solidFor(index, g.operation, g.args) orelse return null;
+    const a = gc.arena.allocator();
+    gc.mesh = occt3d.meshSolid(a, s, 0.05, gen_colour) catch {
+        occt3d.freeSolid(s);
+        return null;
+    };
+    const verts = a.alloc([3]f64, gc.mesh.pos.len) catch return null;
+    for (verts, gc.mesh.pos) |*d, p| {
+        d.* = .{ p[0], p[1], p[2] };
+        gc.box = gc.box.join(.{ .x0 = p[0], .y0 = p[1], .x1 = p[0], .y1 = p[1] });
+    }
+    gc.top = .{ .vertices = verts, .triangles = gc.mesh.tris };
+    gc.solid = s;
+    gen_cache.put(state.gpa, g.id, gc) catch return null;
+    return gen_cache.getPtr(g.id);
+}
+
+/// Space `space`'s generated objects, seen from above where they stand;
+/// the one an extension's panel drives outlined.
+fn drawGenerated(area: dvui.Rect.Physical, space: usize) void {
+    for (state.model.spaces.items[space].generated.items) |g| {
+        const gc = genCache(g) orelse continue;
+        drawMeshTop(area, gc.top, g.at, 0, gen_colour.color);
+        var driven = false;
+        for (ext_driving) |id| driven = driven or id == g.id;
+        if (driven) {
+            const r = state.view.rect(area, .{ .x0 = g.at.x + gc.box.x0 - 2, .y0 = g.at.y + gc.box.y0 - 2, .x1 = g.at.x + gc.box.x1 + 2, .y1 = g.at.y + gc.box.y1 + 2 });
+            r.stroke(.all(0), .{ .thickness = 1.5 * dvui.windowNaturalScale(), .color = .{ .color = colors.accent } });
+        }
+    }
+}
+
+/// An extension's result viewport: the object its panel drives, in 3D
+/// (a drag orbits, Shift pans, the wheel zooms), and Export as STEP.
 fn extResultView(v: u8) void {
     var box = dvui.box(@src(), .{}, .{ .expand = .both, .id_extra = v, .background = true, .color_fill = .{ .color = dvui.themeGet().color(.content, .fill) } });
     defer box.deinit();
     const area = box.data().contentRectScale().r;
-    if (ext_made.solid == null or ext_made.mesh.tris.len == 0) {
-        dvui.labelNoFmt(@src(), "The extension's result shows here once it has made one.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.5) } });
+    const index = vl.views[v].target;
+    const g = extDriven(index) orelse {
+        dvui.labelNoFmt(@src(), "The object the extension's panel drives shows here.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.5) } });
         return;
+    };
+    const gc = genCache(g.*) orelse return;
+    const cam = &ext_cams[v];
+    if (cam.mesh != gc.mesh.pos.ptr or !cam.cam.set) {
+        if (area.w > 50 and area.h > 50) {
+            const keep = cam.cam;
+            fitCam(&cam.cam, area, gc.mesh);
+            cam.cam.ppm *= 0.75;
+            // Made again (an argument changed): the same turn and tilt.
+            if (cam.mesh != null) {
+                cam.cam.yaw = keep.yaw;
+                cam.cam.pitch = keep.pitch;
+            }
+            cam.mesh = gc.mesh.pos.ptr;
+        }
     }
-    if (!ext_made.cam.set and area.w > 50 and area.h > 50) fitCam(&ext_made.cam, area, ext_made.mesh);
-    for (dvui.events()) |*e| if (e.evt == .mouse) orbitEvent(e, box.data(), area, &ext_made.cam, v, v == vl.active);
-    drawMesh(v, area, ext_made.cam, ext_made.mesh);
+    for (dvui.events()) |*e| if (e.evt == .mouse) orbitEvent(e, box.data(), area, &cam.cam, v, v == vl.active);
+    drawMesh(v, area, cam.cam, gc.mesh);
     var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .all(12) });
     defer bar.deinit();
-    if (dvui.button(@src(), "Add to project as a 3D reference", .{}, .{})) extToProject();
+    if (dvui.button(@src(), "Export as STEP", .{}, .{})) extExport(g.*, gc);
 }
 
-/// What the example extension last made: the solid (Graven's now), its
-/// mesh for the preview, the camera looking at it.
-const ExtMade = struct {
-    solid: ?*occt3d.Solid = null,
-    arena: ?std.heap.ArenaAllocator = null,
-    mesh: occt3d.Mesh = .{},
-    cam: Cam3d = .{},
-    count: u32 = 0,
-};
-var ext_made: ExtMade = .{};
-const ext_colour: layout.model.FabColour = .{ .name = "PLA", .color = .{ .r = 0xd9, .g = 0x8a, .b = 0x4e } };
+/// Result viewports' cameras, and the mesh each was fitted to.
+var ext_cams: [docviews.max_views]struct { cam: Cam3d = .{}, mesh: ?[*]const [3]f32 = null } = @splat(.{});
 
-/// A solid an extension handed over: kept, meshed for the preview.
-fn extMade(s: *wasm_widgets.Solid) void {
-    if (ext_made.solid) |old| occt3d.freeSolid(old);
-    if (ext_made.arena) |*ar| ar.deinit();
-    ext_made.solid = s;
-    ext_made.arena = .init(state.gpa);
-    ext_made.mesh = occt3d.meshSolid(ext_made.arena.?.allocator(), s, 0.05, ext_colour) catch {
-        tell("The extension's solid could not be meshed. ");
-        ext_made.mesh = .{};
-        return;
-    };
-    ext_made.cam = .{};
-    ext_made.count += 1;
-}
-
-fn extToProject() void {
-    const s = ext_made.solid orelse return;
+/// Generated object `g` frozen to a STEP file in the project's exports.
+fn extExport(g: layout.model.Generated, gc: *GenCache) void {
+    const s = gc.solid orelse return;
     const ar = dvui.currentWindow().arena();
     const dir = project_dir orelse {
-        tell("Open or make a project first: the bin is written into its folder. ");
+        tell("Open or make a project first: STEP files are written into its exports folder. ");
         return;
     };
-    var name_buf: [64]u8 = undefined;
-    const name = std.fmt.bufPrint(&name_buf, "Gridfinity bin {d}", .{ext_made.count}) catch "Gridfinity bin";
-    const path = std.fmt.allocPrint(ar, "{s}{c}{s}.step", .{ dir, std.fs.path.sep, name }) catch return;
-    const rgb = [3]f64{ 0xd9.0 / 255.0, 0x8a.0 / 255.0, 0x4e.0 / 255.0 };
-    occt3d.writeSolidStep(ar, s, name, rgb, path) catch {
-        tell("The bin could not be written as STEP. ");
+    const folder = std.fmt.allocPrint(ar, "{s}{c}exports", .{ dir, std.fs.path.sep }) catch return;
+    std.Io.Dir.cwd().createDirPath(dvui.io, folder) catch {};
+    const path = std.fmt.allocPrint(ar, "{s}{c}{s}.step", .{ folder, std.fs.path.sep, g.name }) catch return;
+    occt3d.writeSolidStep(ar, s, g.name, .{ 0xd9.0 / 255.0, 0x8a.0 / 255.0, 0x4e.0 / 255.0 }, path) catch {
+        tell("It could not be written as STEP. ");
         return;
     };
-    addReference3d(path);
+    const msg = std.fmt.allocPrint(ar, "Written: exports/{s}.step. ", .{g.name}) catch return;
+    tell(msg);
+}
+
+/// A solid an extension handed over outside a generated object (a module
+/// running its own operation): not kept.
+fn extMade(s: *wasm_widgets.Solid) void {
+    occt3d.freeSolid(s);
 }
 
 /// View › Pane layout › Save layout as… is asking for a name.
@@ -16358,6 +16483,7 @@ fn drawSpaceLayer(area: dvui.Rect.Physical, space: usize, depth: usize, li: usiz
     const prev = dvui.alpha(@floatCast(l.opacity));
     defer dvui.alphaSet(prev);
     drawImages(area, space, l.id, l.blend);
+    if (li == 0) drawGenerated(area, space);
     drawFigurePlaces(area, space, l.id);
     drawViews(area, space, depth, l.id);
     drawSpacePanels(area, space, l.id);
@@ -17777,6 +17903,9 @@ const MeshJob = struct {
     /// under them, no OCCT needed.
     plane: ?[2][2]f64 = null,
     instances: []const RefInstance = &.{},
+    /// Generated objects' meshes (made on the GUI's thread, where their
+    /// extensions run), each moved to where it stands.
+    extras: []const struct { mesh: occt3d.Mesh, at: [2]f32 } = &.{},
     result: occt3d.Mesh = .{},
     failed: ?[]const u8 = null,
     ms: f64 = 0,
@@ -17793,6 +17922,9 @@ const MeshJob = struct {
             };
         }
         if (job.failed == null) placeInstances(a, job.instances, job.tolerance, &job.result) catch {
+            job.failed = "out of memory";
+        };
+        for (job.extras) |ex| if (job.failed == null) appendMesh(a, ex.mesh, ex.at, &job.result) catch {
             job.failed = "out of memory";
         };
         if (job.failed == null) if (job.plane) |pl| addPlane(a, pl, &job.result) catch {
@@ -18109,6 +18241,14 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
                 const exact = layout.fab.slabs(a, steps) catch continue;
                 meshPart(a, pi, exact, tolerance, &parts, &instances);
             }
+            // Its generated objects (made here, where extensions run).
+            var extras: std.ArrayList(@typeInfo(@TypeOf(job.extras)).pointer.child) = .empty;
+            if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
+                const gc = genCache(g) orelse continue;
+                extras.append(a, .{ .mesh = gc.mesh, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) } }) catch continue;
+                b = b.join(.{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 });
+            };
+            job.extras = extras.items;
             if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
             const pad = 0.15 * @max(b.width(), b.height()) + 5;
             job.plane = .{ .{ b.x0 - pad, b.y0 - pad }, .{ b.x1 + pad, b.y1 + pad } };
@@ -18124,6 +18264,24 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
     };
     mesh_job = job;
 }
+/// Mesh `ms` moved by `at` (x, y) and appended to `into`, in `a`.
+fn appendMesh(a: std.mem.Allocator, ms: occt3d.Mesh, at: [2]f32, into: *occt3d.Mesh) !void {
+    const base: u32 = @intCast(into.pos.len);
+    const pos = try a.alloc([3]f32, into.pos.len + ms.pos.len);
+    @memcpy(pos[0..into.pos.len], into.pos);
+    for (pos[into.pos.len..], ms.pos) |*d, p| d.* = .{ p[0] + at[0], p[1] + at[1], p[2] };
+    const tris = try a.alloc([3]u32, into.tris.len + ms.tris.len);
+    @memcpy(tris[0..into.tris.len], into.tris);
+    for (tris[into.tris.len..], ms.tris) |*d, t| d.* = .{ t[0] + base, t[1] + base, t[2] + base };
+    const colour = try a.alloc(layout.model.FabColour, into.colour.len + ms.colour.len);
+    @memcpy(colour[0..into.colour.len], into.colour);
+    @memcpy(colour[into.colour.len..], ms.colour);
+    const edges = try a.alloc([2]u32, into.edges.len + ms.edges.len);
+    @memcpy(edges[0..into.edges.len], into.edges);
+    for (edges[into.edges.len..], ms.edges) |*d, e| d.* = .{ e[0] + base, e[1] + base };
+    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = edges, .skipped = into.skipped };
+}
+
 /// The canvas's plane, the corners `pl`, just under the parts' feet,
 /// appended to `into` (two triangles, no edges).
 fn addPlane(a: std.mem.Allocator, pl: [2][2]f64, into: *occt3d.Mesh) !void {

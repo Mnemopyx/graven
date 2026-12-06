@@ -1781,6 +1781,8 @@ pub const Space = struct {
     /// which has none. Content past it is flagged, not refused.
     bound: ?geom.Box = null,
     groups: std.ArrayList(Group) = .empty,
+    /// Generated objects placed in it (see `Generated`).
+    generated: std.ArrayList(Generated) = .empty,
     /// Insets: views of other spaces placed in this one. (Saved as
     /// `views`, the name the file and the op log know.)
     views: std.ArrayList(Inset) = .empty,
@@ -2329,6 +2331,28 @@ pub const Reference3d = struct {
 };
 
 pub const Up3d = enum { z, y, x };
+
+/// A generated object (the owner, 2026-12-06; blueprint "Extension
+/// operations, generated UI and MCP"): what an extension's operation made,
+/// placed in a space. It stays a parameterised object, a level of its own
+/// as a polygon is, never loose elements in the space: what is kept is the
+/// extension, its operation and the arguments (JSON, the operation's
+/// input schema's shape); the geometry is made from them again (cached,
+/// never saved). Its 2D form on the canvas is its solid seen from above;
+/// the space's 3D viewport shows the solid. Explode is how its geometry
+/// is edited directly.
+pub const Generated = struct {
+    id: ObjectId = .none,
+    name: []const u8,
+    /// The extension that makes it (a built-in one's name, for now).
+    extension: []const u8,
+    /// The operation it ran, by its declared name.
+    operation: []const u8,
+    /// The operation's arguments, as JSON.
+    args: []const u8,
+    /// Where its origin (the result's own origin) sits in the space, mm.
+    at: geom.Point = .{ .x = 0, .y = 0 },
+};
 
 /// A mesh file's unit.
 pub const Units3d = enum {
@@ -5241,6 +5265,57 @@ pub const Model = struct {
         try m.references3d.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, n), .path = try al.dupe(u8, path), .up = up });
         m.revision += 1;
         return m.references3d.items.len - 1;
+    }
+
+    /// Places a generated object in space `space`: what operation
+    /// `operation` of extension `extension` makes from `args` (JSON), its
+    /// origin at `at`; its ID. Its name is `name`, numbered when taken.
+    pub fn addGenerated(m: *Model, space: usize, name: []const u8, extension: []const u8, operation: []const u8, args: []const u8, at: geom.Point) Error!ObjectId {
+        if (space >= m.spaces.items.len) return error.NoSuchItem;
+        if (extension.len == 0 or operation.len == 0) return error.BadValue;
+        const al = m.a();
+        var buf: [128]u8 = undefined;
+        var n = name;
+        var k: usize = 2;
+        while (m.generatedByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ name, k }) catch return error.BadValue;
+        const id = m.newId();
+        try m.spaces.items[space].generated.append(al, .{ .id = id, .name = try al.dupe(u8, n), .extension = try al.dupe(u8, extension), .operation = try al.dupe(u8, operation), .args = try al.dupe(u8, args), .at = at });
+        m.revision += 1;
+        return id;
+    }
+
+    /// Generated object `id`'s arguments set to `args` (JSON): it is made
+    /// again from them.
+    pub fn setGeneratedArgs(m: *Model, id: ObjectId, args: []const u8) Error!void {
+        const g = m.generatedPtr(id) orelse return error.NoSuchObject;
+        g.args = try m.a().dupe(u8, args);
+        m.revision += 1;
+    }
+
+    /// Generated object `id` moved: its origin at `at`.
+    pub fn moveGenerated(m: *Model, id: ObjectId, at: geom.Point) Error!void {
+        const g = m.generatedPtr(id) orelse return error.NoSuchObject;
+        g.at = at;
+        m.revision += 1;
+    }
+
+    pub fn removeGenerated(m: *Model, id: ObjectId) Error!void {
+        for (m.spaces.items) |*sp| for (sp.generated.items, 0..) |g, i| if (g.id == id) {
+            _ = sp.generated.orderedRemove(i);
+            m.revision += 1;
+            return;
+        };
+        return error.NoSuchObject;
+    }
+
+    pub fn generatedPtr(m: *Model, id: ObjectId) ?*Generated {
+        for (m.spaces.items) |*sp| for (sp.generated.items) |*g| if (g.id == id) return g;
+        return null;
+    }
+
+    pub fn generatedByName(m: *const Model, name: []const u8) ?ObjectId {
+        for (m.spaces.items) |sp| for (sp.generated.items) |g| if (std.mem.eql(u8, g.name, name)) return g.id;
+        return null;
     }
 
     /// Changes 3D reference `id` (its name, file, up axis or colour).
