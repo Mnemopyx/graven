@@ -239,6 +239,22 @@ pub const Operation = struct {
     /// A print's imposition (plan 5): the pieces build sheets make, laid
     /// out on sheets of media; null: it prints its targets as they are.
     impose: ?Imposition = null,
+    /// An FDM print's bed layout (plan 9): the 3D pieces build sheets
+    /// make, their copies laid out on the printer's bed; null: it prints
+    /// its targets as they are.
+    bed: ?BedLayout = null,
+};
+
+/// An FDM operation's bed layout (plan 9, the owner 2026-12-06): the
+/// pieces of `sheets` (build sheets, each row's copies) whose prototype
+/// carries a 3D reference or a height, laid out on the printer's bed
+/// (its size and filament slots from the process profile), one 3MF a
+/// plate.
+pub const BedLayout = struct {
+    sheets: []const ObjectId = &.{},
+    /// Kept clear round the bed's edge, and between copies, mm.
+    margin: f64 = 5,
+    spacing: f64 = 5,
 };
 
 /// How a tiled panel's tiles meet (plan 8, the owner 2026-12-06: both,

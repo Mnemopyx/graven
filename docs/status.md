@@ -1275,6 +1275,17 @@ The owner (2026-12-05, cards): both colour slots and a prototype column; a colou
 - **Checked:** tests "colour slots…" (place), "a build sheet's prototype column…" (model); keyboard SVG unchanged; the deeds sample under Xvfb.
 - **Not yet:** a colour picker for slots (typed names or hex for now); colour slots on stroke styles; `\color{}` in markup.
 
+## 3D playing pieces: mesh references and bed layout (2026-12-06, plan 9 built)
+
+The owner (2026-12-06, cards): STL and 3MF as well as STEP, as read-only 3D references; Graven lays the copies out on the printer's bed (not the slicer); flat extruded tokens included.
+
+- **Mesh files (`lib/layout/meshfile.zig`):** STL (binary or ASCII) and 3MF (its zip read, stored or deflated; every `<mesh>` gathered, build transforms not applied) read into a triangle mesh. `Reference3d.units` (mm, cm, m, inch) for files that don't say; Properties: File unit, shown for STL and 3MF. The GUI's `refMesh` reads them through it (STEP still through OCCT); Add a 3D reference takes .stl and .3mf. A self-contained part's embedded mesh keeps its extension in the cache.
+- **Bed layout (`lib/layout/bed.zig`):** copies set out in rows from the bed's front left, as many to a plate as fit inside the edge margin, a quarter turn only where nothing else fits; a new plate when the bed is full or the next copy would bring in a colour past the printer's filament slots; copies that fit no bed, or need more colours than the slots, skipped.
+- **Operation (`Operation.bed`, `BedLayout`):** an FDM operation's build sheets, edge margin and spacing (5 mm each); the bed size and slots come from the process profile. `produce.bedOf` gathers the copies the sheets make: a prototype carrying a 3D reference for the tile's size gives that mesh (turned as the solid says), one with a height (`TilePrototype.depth`) gives its outline (drawing, else body) extruded; colour from the prototype's first colour slot as the row sets it, else the reference's. Copies are sorted by colour so plates change filament least. `produce.bedFiles`: "<n> <op> plate <k>.3mf" per plate, each copy an object named after its prototype, row and copy (`threemf.packageNamed`), written by Write files for this plan.
+- **Interface:** an FDM operation: Lay pieces out on the bed, its build sheets, Edge margin, Between copies, Plates, Colours, Too big. The manufacturing view (from above) shows each plate under the contact sheets: the bed, its margin, each copy's upward faces lit in its colour; zoom to fit takes them in. `GRAVEN_SAMPLE=pieces`: an original rocket (made as an STL into the cache) in six player colours, 32 domes and 12 orbital towers as tokens, a plan "Print the pieces" on Generic FDM 0.4 mm (two plates: four colours, then two); `GRAVEN_PLAN_VIEW=1` opens it.
+- **Checked:** tests "an ASCII STL and a binary one…", "a 3MF Graven writes reads back…" (meshfile), "a bed: …" (two, bed), "a bed's plate as a 3MF…" (produce); the sample under Xvfb.
+- **Not yet:** text printed on a token's top (a second colour); 3MF build transforms and its own colours; copies packed tighter than rows (by outline, not box); the plates in the 3D manufacturing view; arranging copies by hand.
+
 ## Folds, tiled printing and folding boards (2026-12-06, plan 8 built)
 
 The owner (2026-12-06, cards): folds are design, set on the panel; tiles meet by overlap and glue or by a butt join with crop marks, a setting (overlap by default); a folding board's leaves and wrap are made as manufacturing parts.

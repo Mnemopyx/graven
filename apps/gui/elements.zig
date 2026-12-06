@@ -1097,6 +1097,7 @@ pub const all = [_]Element{
     .{ .id = "reference3d.name", .kind = .field, .label = "Name" },
     .{ .id = "reference3d.file", .kind = .field, .label = "File" },
     .{ .id = "reference3d.up-axis", .kind = .choice, .label = "Up axis" },
+    .{ .id = "reference3d.file-unit", .kind = .choice, .label = "File unit" },
     .{ .id = "reference3d.color", .kind = .field, .label = "Color" },
     .{ .id = "reference3d.tiles-carrying-it", .kind = .value, .label = "Tiles carrying it" },
     .{ .id = "reference3d.remove", .kind = .button, .label = "Remove", .tip = "Remove this 3D reference from the document (its file is left as it is)" },

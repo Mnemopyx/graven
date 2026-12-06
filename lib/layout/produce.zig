@@ -413,7 +413,6 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
 /// and rules clipped exactly to what the tile prints, and its text, moved
 /// onto the sheet; the text is clipped as it is printed (`Placed.clip`).
 fn tileSide(a: Allocator, pl: *const place.Placed, t: impose.PanelTile, arts: *std.ArrayList(place.PlacedArt), labels: *std.ArrayList(place.PlacedLabel)) Allocator.Error!void {
-    const art_ = @import("art.zig");
     const map = impose.tileMap(t);
     const area = try @import("workarea.zig").boxOutline(a, t.print);
     var shapes: std.ArrayList(art_.Shape) = .empty;
@@ -588,4 +587,223 @@ test "an imposed deck: each piece's text moved onto its cell, backs behind front
     }
     const files = try imposedFiles(a, &m, im, "Print", 0, &faces);
     try std.testing.expectEqual(2, files.len);
+}
+
+// Bed layout (plan 9) -------------------------------------------------
+
+const bed_ = @import("bed.zig");
+const art_ = @import("art.zig");
+
+/// A copy a bed prints (plan 9): a piece a build sheet makes whose
+/// prototype carries a 3D reference for its size, or a height (a flat
+/// token: its outline extruded).
+pub const BedPiece = struct {
+    tile: model.TileId,
+    /// Its name: its prototype's, its row's and its copy's.
+    name: []const u8,
+    /// Its meshes, each in one colour (`Part.piece` 0), its footprint's
+    /// front left corner at the origin and its foot at z 0, as it is
+    /// made (before any turn on the bed).
+    parts: []const threemf.Part,
+    w: f64,
+    h: f64,
+    /// Its colours, numbered in `Bed.colours`.
+    colours: []const u32,
+};
+
+pub const Bed = struct {
+    settings: bed_.Settings,
+    pieces: []const BedPiece,
+    plates: []const bed_.Plate,
+    /// Pieces that fit no plate.
+    skipped: []const usize,
+    /// The colours used, by name, in the order first met.
+    colours: []const []const u8,
+};
+
+/// The colour a bed piece prints in: its prototype's first colour slot
+/// as its row sets it, else its 3D reference's, else the stock's.
+fn pieceColour(a: Allocator, m: *const model.Model, tid: model.TileId, ref: ?model.Reference3d) Allocator.Error!art_.Color {
+    const slots = try m.tileColours(a, tid);
+    if (slots.len > 0) return slots[0].color;
+    if (ref) |r| return r.colour;
+    return .{ .r = 0xee, .g = 0xec, .b = 0xe6 };
+}
+
+/// Mesh `mesh` moved so its box's low corner is at the origin.
+fn toOrigin(a: Allocator, mesh: threemf.Mesh) Allocator.Error!struct { mesh: threemf.Mesh, w: f64, h: f64 } {
+    if (mesh.vertices.len == 0) return .{ .mesh = mesh, .w = 0, .h = 0 };
+    var lo = mesh.vertices[0];
+    var hi = mesh.vertices[0];
+    for (mesh.vertices) |v| for (0..3) |k| {
+        lo[k] = @min(lo[k], v[k]);
+        hi[k] = @max(hi[k], v[k]);
+    };
+    const vs = try a.alloc([3]f64, mesh.vertices.len);
+    for (vs, mesh.vertices) |*d, v| d.* = .{ v[0] - lo[0], v[1] - lo[1], v[2] - lo[2] };
+    return .{ .mesh = .{ .vertices = vs, .triangles = mesh.triangles }, .w = hi[0] - lo[0], .h = hi[1] - lo[1] };
+}
+
+/// Mesh `mesh` turned `deg` degrees about the vertical.
+fn turnedMesh(a: Allocator, mesh: threemf.Mesh, deg: f64) Allocator.Error!threemf.Mesh {
+    if (deg == 0) return mesh;
+    const r = deg * std.math.pi / 180;
+    const c = @cos(r);
+    const s = @sin(r);
+    const vs = try a.alloc([3]f64, mesh.vertices.len);
+    for (vs, mesh.vertices) |*d, v| d.* = .{ c * v[0] - s * v[1], s * v[0] + c * v[1], v[2] };
+    return .{ .vertices = vs, .triangles = mesh.triangles };
+}
+
+/// Operation `op`'s bed (its `bed` set) on FDM printer `fdm`: the pieces
+/// its build sheets make (as `placeds` lay them out), in their sheets'
+/// and rows' order, laid out on plates. `ref_meshes` holds each of the
+/// document's 3D references (by index) as a mesh, z up, mm; null where
+/// it could not be read (its pieces left out).
+pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm: @import("process.zig").Fdm, placeds: []const *const place.Placed, ref_meshes: []const ?threemf.Mesh, tol: f64) !Bed {
+    const Found = struct { sheet: usize, row: usize, copy: u32, piece: BedPiece };
+    var found: std.ArrayList(Found) = .empty;
+    var colour_names: std.ArrayList([]const u8) = .empty;
+    for (placeds) |pl| for (pl.tiles) |pt| {
+        if (pt.spacer or pt.grid != null) continue;
+        const tile = m.tileConst(pt.id);
+        if (tile.removed) continue;
+        const made = tile.made orelse continue;
+        const sk = std.mem.indexOfScalar(model.ObjectId, bl.sheets, made.sheet) orelse continue;
+        const si = m.sheetIndex(made.sheet) orelse continue;
+        const sheet = m.sheets.items[si];
+        const row = for (sheet.rows.items, 0..) |r, k| {
+            if (r.id == made.row) break k;
+        } else continue;
+        const pk = m.protoIndex(tile.prototype) orelse continue;
+        const proto = m.prototypes.items[pk];
+        var mesh: threemf.Mesh = undefined;
+        var ref: ?model.Reference3d = null;
+        if (proto.solidFor(tile.w, tile.h)) |so| {
+            const ri = m.reference3dIndex(so.reference) orelse continue;
+            ref = m.references3d.items[ri];
+            mesh = (if (ri < ref_meshes.len) ref_meshes[ri] else null) orelse continue;
+            mesh = try turnedMesh(a, mesh, so.turn);
+        } else if (proto.depth) |d| {
+            if (!(d > 0)) continue;
+            const b = pt.body;
+            var best: ?art_.Shape = null;
+            var best_area: f64 = -1;
+            for (pt.shapes) |sh| {
+                const sb = sh.outline.bounds();
+                if (sb.width() * sb.height() > best_area) {
+                    best_area = sb.width() * sb.height();
+                    best = sh;
+                }
+            }
+            const outline: geom.Outline = if (best) |sh| sh.outline else blk: {
+                const r = try art_.primitive(a, "body", .{ .rect = .{ .w = b.width(), .h = b.height() } }, .{});
+                break :blk try r[0].outline.transformed(a, .{ .e = b.x0, .f = b.y0 });
+            };
+            mesh = try threemf.prism(a, outline, 0, d, tol);
+        } else continue;
+        const at = try toOrigin(a, mesh);
+        const color = try pieceColour(a, m, pt.id, ref);
+        const cname = try std.fmt.allocPrint(a, "#{x:0>2}{x:0>2}{x:0>2}", .{ color.r, color.g, color.b });
+        const ci: u32 = @intCast(for (colour_names.items, 0..) |c, k| {
+            if (std.mem.eql(u8, c, cname)) break k;
+        } else blk: {
+            try colour_names.append(a, cname);
+            break :blk colour_names.items.len - 1;
+        });
+        const cells = sheet.rows.items[row].cells.items;
+        const title = if (cells.len > 0) cells[0] else "";
+        const name = try std.fmt.allocPrint(a, "{s} {s} {d}", .{ proto.name, title, made.copy + 1 });
+        const parts = try a.dupe(threemf.Part, &.{.{ .name = name, .colour = cname, .color = color, .mesh = at.mesh }});
+        try found.append(a, .{ .sheet = sk, .row = row, .copy = made.copy, .piece = .{ .tile = pt.id, .name = name, .parts = parts, .w = at.w, .h = at.h, .colours = try a.dupe(u32, &.{ci}) } });
+    };
+    std.mem.sort(Found, found.items, {}, struct {
+        fn lt(_: void, x: Found, y: Found) bool {
+            if (x.sheet != y.sheet) return x.sheet < y.sheet;
+            if (x.row != y.row) return x.row < y.row;
+            return x.copy < y.copy;
+        }
+    }.lt);
+    const pieces = try a.alloc(BedPiece, found.items.len);
+    const items = try a.alloc(bed_.Item, found.items.len);
+    for (found.items, pieces, items) |f, *p, *it| {
+        p.* = f.piece;
+        it.* = .{ .w = p.w, .h = p.h, .colours = p.colours };
+    }
+    // Pieces of a colour together, so plates change filament least.
+    const order = try a.alloc(usize, items.len);
+    for (order, 0..) |*o, i| o.* = i;
+    std.mem.sort(usize, order, items, struct {
+        fn lt(its: []const bed_.Item, x: usize, y: usize) bool {
+            const cx = if (its[x].colours.len > 0) its[x].colours[0] else 0;
+            const cy = if (its[y].colours.len > 0) its[y].colours[0] else 0;
+            if (cx != cy) return cx < cy;
+            return x < y;
+        }
+    }.lt);
+    const sorted_pieces = try a.alloc(BedPiece, pieces.len);
+    const sorted_items = try a.alloc(bed_.Item, items.len);
+    for (order, sorted_pieces, sorted_items) |o, *p, *it| {
+        p.* = pieces[o];
+        it.* = items[o];
+    }
+    const settings: bed_.Settings = .{ .w = fdm.build[0], .d = fdm.build[1], .margin = bl.margin, .spacing = bl.spacing, .slots = fdm.slots };
+    const got = try bed_.layout(a, settings, sorted_items);
+    return .{ .settings = settings, .pieces = sorted_pieces, .plates = got.plates, .skipped = got.skipped, .colours = colour_names.items };
+}
+
+/// Bed `b`'s files: one 3MF a plate, each copy an object of its own (its
+/// meshes its components, in their colours) where the plate puts it.
+pub fn bedFiles(a: Allocator, b: Bed, op_name: []const u8, k_op: usize) ![]const File {
+    var files: std.ArrayList(File) = .empty;
+    const name = try safe(a, op_name);
+    for (b.plates, 0..) |pl, k| {
+        var parts: std.ArrayList(threemf.Part) = .empty;
+        const names = try a.alloc([]const u8, pl.spots.len);
+        for (pl.spots, 0..) |sp, n| {
+            const pc = b.pieces[sp.item];
+            names[n] = pc.name;
+            for (pc.parts) |p| {
+                var mesh = try turnedMesh(a, p.mesh, sp.turn);
+                // Turned a quarter, its footprint runs back from -w.
+                const dx = sp.box.x0 + (if (sp.turn != 0) pc.h else 0);
+                const vs = try a.alloc([3]f64, mesh.vertices.len);
+                for (vs, mesh.vertices) |*d, v| d.* = .{ v[0] + dx, v[1] + sp.box.y0, v[2] };
+                mesh.vertices = vs;
+                var q = p;
+                q.mesh = mesh;
+                q.piece = @intCast(n);
+                try parts.append(a, q);
+            }
+        }
+        const title = try std.fmt.allocPrint(a, "{s} plate {d}", .{ op_name, k + 1 });
+        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{d} {s} plate {d}.3mf", .{ k_op + 1, name, k + 1 }), .data = try threemf.packageNamed(a, title, parts.items, names), .op = k_op });
+    }
+    return files.items;
+}
+
+test "a bed's plate as a 3MF: each copy where the plate puts it" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cube: threemf.Mesh = .{
+        .vertices = &.{ .{ 0, 0, 0 }, .{ 10, 0, 0 }, .{ 0, 20, 0 }, .{ 0, 0, 5 } },
+        .triangles = &.{ .{ 0, 2, 1 }, .{ 0, 1, 3 }, .{ 0, 3, 2 }, .{ 1, 2, 3 } },
+    };
+    const pc: BedPiece = .{ .tile = .none, .name = "Rocket", .parts = &.{.{ .name = "Rocket", .colour = "#ff0000", .color = .{ .r = 255, .g = 0, .b = 0 }, .mesh = cube }}, .w = 10, .h = 20, .colours = &.{0} };
+    const b: Bed = .{
+        .settings = .{},
+        .pieces = &.{ pc, pc },
+        .plates = &.{.{ .spots = &.{ .{ .item = 0, .box = .{ .x0 = 5, .y0 = 5, .x1 = 15, .y1 = 25 } }, .{ .item = 1, .box = .{ .x0 = 20, .y0 = 5, .x1 = 40, .y1 = 15 }, .turn = 90 } }, .colours = &.{0} }},
+        .skipped = &.{},
+        .colours = &.{"#ff0000"},
+    };
+    const files = try bedFiles(a, b, "Pieces", 0);
+    try std.testing.expectEqual(1, files.len);
+    const back = try @import("meshfile.zig").read3mf(a, files[0].data);
+    try std.testing.expectEqual(8, back.tris.len);
+    const bx = back.bounds();
+    try std.testing.expectApproxEqAbs(5, bx.lo[0], 1e-4);
+    try std.testing.expectApproxEqAbs(40, bx.hi[0], 1e-4);
+    try std.testing.expectApproxEqAbs(25, bx.hi[1], 1e-4);
 }

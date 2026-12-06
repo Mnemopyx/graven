@@ -2274,9 +2274,29 @@ pub const Reference3d = struct {
     /// written into its `references/` folder and linked.
     data: []const u8 = "",
     sha256: []const u8 = "",
+    /// The unit a mesh file's numbers are in (STL and 3MF from tools
+    /// that don't say; STEP carries its own). Read-only references like
+    /// STEP ones (the owner, 2026-12-06: STL and 3MF too).
+    units: Units3d = .mm,
 };
 
 pub const Up3d = enum { z, y, x };
+
+/// A mesh file's unit.
+pub const Units3d = enum {
+    mm,
+    cm,
+    m,
+    inch,
+    pub fn mm_per(u: Units3d) f64 {
+        return switch (u) {
+            .mm => 1,
+            .cm => 10,
+            .m => 1000,
+            .inch => 25.4,
+        };
+    }
+};
 
 /// A 3D reference a prototype's tiles of one size carry: each such tile
 /// shows it centred on the tile, standing on its panel, turned `turn`
@@ -7151,6 +7171,11 @@ pub const Model = struct {
                 di.panels = try m.a().dupe(ObjectId, imp.panels);
                 di.media.name = try m.a().dupe(u8, imp.media.name);
                 d.impose = di;
+            }
+            if (op.bed) |bl| {
+                var db = bl;
+                db.sheets = try m.a().dupe(ObjectId, bl.sheets);
+                d.bed = db;
             }
         }
         c.operations = ops;

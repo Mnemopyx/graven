@@ -4599,6 +4599,8 @@ fn frame() !dvui.App.Result {
                 loadDeedsSample();
             } else if (std.mem.eql(u8, which, "board")) {
                 loadBoardSample();
+            } else if (std.mem.eql(u8, which, "pieces")) {
+                loadPiecesSample();
             } else if (std.mem.eql(u8, which, "dial")) {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
@@ -16912,6 +16914,98 @@ fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
     return layout.produce.imposed(ar, m, imp, placeds.items, by_panel) catch null;
 }
 
+/// The document's 3D references as meshes for a bed (plan 9): z up, mm,
+/// read once (`refMesh`); null where a file could not be read.
+fn bedRefMeshes(ar: std.mem.Allocator, tol: f64) []const ?layout.threemf.Mesh {
+    const m = &state.model;
+    const out = ar.alloc(?layout.threemf.Mesh, m.references3d.items.len) catch return &.{};
+    for (m.references3d.items, out) |r, *o| {
+        o.* = null;
+        const path = refFile(ar, r);
+        while (!ref_lock.tryLock()) std.atomic.spinLoopHint();
+        const rm = refMesh(path, r.up, r.units.mm_per(), tol);
+        ref_lock.unlock();
+        const got = rm orelse continue;
+        const vs = ar.alloc([3]f64, got.pos.len) catch continue;
+        for (vs, got.pos) |*d, q| d.* = .{ q[0], q[1], q[2] };
+        o.* = .{ .vertices = vs, .triangles = got.tris };
+    }
+    return out;
+}
+
+/// Plan `id`'s operation `k`'s bed (plan 9) worked out over the
+/// document's current placements (this frame's arena); null when it has
+/// none or its process is not an FDM printer.
+fn bedOfOp(id: ObjectId, k: usize) ?layout.produce.Bed {
+    const m = &state.model;
+    const pi = m.planIndex(id) orelse return null;
+    const p = m.plans.items[pi];
+    if (k >= p.operations.len) return null;
+    const op = p.operations[k];
+    const bl = op.bed orelse return null;
+    const pr = m.profileById(op.process) orelse return null;
+    const fdm = switch (pr.params) {
+        .fdm => |f| f,
+        else => return null,
+    };
+    const ar = dvui.currentWindow().arena();
+    var placeds: std.ArrayList(*const layout.place.Placed) = .empty;
+    for (0..m.spaces.items.len) |si| if (placedOf(.{ .space = si })) |pl| placeds.append(ar, pl) catch {};
+    for (0..m.panels.items.len) |pn| if (placedOf(.{ .panel = pn })) |pl| placeds.append(ar, pl) catch {};
+    return layout.produce.bedOf(ar, m, bl, fdm, placeds.items, bedRefMeshes(ar, p.tolerance), p.tolerance) catch null;
+}
+
+/// An FDM operation's bed layout (plan 9): the build sheets whose 3D
+/// pieces it prints, laid out on the printer's bed, plate by plate.
+fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
+    const m = &state.model;
+    const ar = dvui.currentWindow().arena();
+    const op = p.operations[k];
+    var on = op.bed != null;
+    if (tcheckbox(@src(), &on, "Lay pieces out on the bed", .{ .id_extra = n0 })) {
+        const n = planCopy(p);
+        @constCast(n.operations)[k].bed = if (on) bl: {
+            var ids: std.ArrayList(ObjectId) = .empty;
+            for (m.sheets.items) |sh| if (sh.build != null) ids.append(ar, sh.id) catch {};
+            break :bl manufacture.BedLayout{ .sheets = ids.items };
+        } else null;
+        act(.setPlan, .{ id, n }) catch {};
+        return;
+    }
+    const bl = op.bed orelse return;
+    var next = bl;
+    var changed = false;
+    for (m.sheets.items, 0..) |sh, j| {
+        if (sh.build == null) continue;
+        var in = std.mem.indexOfScalar(ObjectId, bl.sheets, sh.id) != null;
+        if (tcheckbox(@src(), &in, sh.name, .{ .id_extra = n0 + 1 + j })) {
+            var ids: std.ArrayList(ObjectId) = .empty;
+            for (bl.sheets) |sid| if (sid != sh.id) ids.append(ar, sid) catch {};
+            if (in) ids.append(ar, sh.id) catch {};
+            next.sheets = ids.items;
+            changed = true;
+        }
+    }
+    if (numberProp("Edge margin, mm", bl.margin, 0, 50, n0 + 60)) |v| {
+        next.margin = v;
+        changed = true;
+    }
+    if (numberProp("Between copies, mm", bl.spacing, 0, 50, n0 + 61)) |v| {
+        next.spacing = v;
+        changed = true;
+    }
+    if (bedOfOp(id, k)) |b| {
+        propText("Plates", "{d} for {d} cop{s}", .{ b.plates.len, b.pieces.len, if (b.pieces.len == 1) "y" else "ies" }, n0 + 62);
+        propText("Colours", "{d}, at most {d} a plate", .{ b.colours.len, b.settings.slots }, n0 + 63);
+        if (b.skipped.len > 0) propText("Too big", "{d} cop{s} fit no plate", .{ b.skipped.len, if (b.skipped.len == 1) "y" else "ies" }, n0 + 64);
+    }
+    if (changed) {
+        const n = planCopy(p);
+        @constCast(n.operations)[k].bed = next;
+        actM(mergeKey(.{ "bed", id, k }), .setPlan, .{ id, n }) catch {};
+    }
+}
+
 /// Operation `k` of plan `p`: shown in the view, moved, removed; its name,
 /// process and passes; the stackup layers it makes, each with a colour.
 fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void {
@@ -16949,6 +17043,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
         actM(mergeKey(.{ "operation passes", id, k }), .setPlan, .{ id, n }) catch {};
     }
     if (m.profileById(op.process)) |pr| if (pr.kind() == .print) imposeEditor(id, p, k, n0 + 200);
+    if (m.profileById(op.process)) |pr| if (pr.kind() == .fdm) bedEditor(id, p, k, n0 + 200);
     if (opCheckCounts(id, k)) |cc| {
         propText("Checked", "{d} failing, {d} marginal · {d} paths", .{ cc.fails, cc.marginal, cc.paths }, n0 + 7);
         // Check by check, those with findings: what they found.
@@ -17300,6 +17395,24 @@ fn writePlanFiles(id: ObjectId) void {
             bytes += f.data.len;
         }
     }
+    // FDM operations laying pieces out on the bed (plan 9): a 3MF a plate.
+    for (plan.operations, 0..) |op, k| {
+        if (op.bed == null) continue;
+        const b = bedOfOp(id, k) orelse continue;
+        const files = layout.produce.bedFiles(a, b, op.name, k) catch {
+            failed = op.name;
+            continue;
+        };
+        for (files) |f| {
+            const path = std.fs.path.join(a, &.{ dir, f.name }) catch continue;
+            std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = f.data }) catch {
+                failed = f.name;
+                continue;
+            };
+            written += 1;
+            bytes += f.data.len;
+        }
+    }
     state.status = if (failed) |f|
         std.fmt.bufPrint(&plan_write_status, "Wrote {d} of {s}'s files to {s}; {s} could not be made. ", .{ written + steps, plan.name, dir, f }) catch "Some files could not be written. "
     else if (written == 0)
@@ -17500,6 +17613,8 @@ const RefInstance = struct {
     path: []const u8,
     name: []const u8,
     up: layout.model.Up3d,
+    /// Millimetres per file unit (STL and 3MF; STEP says its own).
+    scale: f64 = 1,
     colour: layout.model.FabColour,
     x: f64,
     y: f64,
@@ -17512,17 +17627,20 @@ const RefInstance = struct {
 /// (one at a time). A file that could not be read is kept as null.
 var ref_meshes: std.StringHashMapUnmanaged(?occt3d.RefMesh) = .empty;
 var ref_arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
+/// Held while `ref_meshes` is read or grown: the build in the background
+/// and a bed's layout (plan 9) both read references.
+var ref_lock: std.atomic.Mutex = .unlocked;
 /// Files that could not be read in the last build, for the view to say.
 var ref_missing: std.atomic.Value(usize) = .init(0);
 
 /// Reference file `path`'s mesh, z up (read and meshed the first time).
-fn refMesh(path: []const u8, up: layout.model.Up3d, tolerance: f64) ?occt3d.RefMesh {
+fn refMesh(path: []const u8, up: layout.model.Up3d, scale: f64, tolerance: f64) ?occt3d.RefMesh {
     const a = ref_arena.allocator();
     var kb: [1100]u8 = undefined;
-    const key = std.fmt.bufPrint(&kb, "{s}|{s}|{d}", .{ @tagName(up), path, tolerance }) catch return null;
+    const key = std.fmt.bufPrint(&kb, "{s}|{d}|{s}|{d}", .{ @tagName(up), scale, path, tolerance }) catch return null;
     if (ref_meshes.get(key)) |got| return got;
     const k = a.dupe(u8, key) catch return null;
-    var got: ?occt3d.RefMesh = occt3d.meshStep(a, path, tolerance) catch null;
+    var got: ?occt3d.RefMesh = meshFile(a, path, scale, tolerance);
     if (got) |*rm| {
         // Into Graven's axes: the file's up axis made z.
         const pos = a.dupe([3]f32, rm.pos) catch return null;
@@ -17540,6 +17658,19 @@ fn refMesh(path: []const u8, up: layout.model.Up3d, tolerance: f64) ?occt3d.RefM
     return got;
 }
 
+/// A reference file read as a mesh: STEP through OCCT, STL and 3MF by
+/// Graven's own readers (`layout.meshfile`), their numbers times `scale`.
+fn meshFile(a: std.mem.Allocator, path: []const u8, scale: f64, tolerance: f64) ?occt3d.RefMesh {
+    const kind = layout.meshfile.kindOf(path) orelse return occt3d.meshStep(a, path, tolerance) catch null;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, a, .limited(1 << 30)) catch return null;
+    const m = layout.meshfile.read(a, kind, bytes) catch return null;
+    const pos = a.alloc([3]f32, m.pos.len) catch return null;
+    const s: f32 = @floatCast(scale);
+    for (pos, m.pos) |*d, p| d.* = .{ p[0] * s, p[1] * s, p[2] * s };
+    // Edges: none drawn for a mesh (its triangles have no feature edges).
+    return .{ .pos = pos, .tris = m.tris };
+}
+
 /// `instances` meshed (each file once) and appended to `into`, in `a`.
 fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, tolerance: f64, into: *occt3d.Mesh) !void {
     if (instances.len == 0) return;
@@ -17553,7 +17684,10 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
     try edges.appendSlice(a, into.edges);
     var missing: usize = 0;
     for (instances) |in| {
-        const rm = refMesh(in.path, in.up, tolerance) orelse {
+        while (!ref_lock.tryLock()) std.atomic.spinLoopHint();
+        const rm_got = refMesh(in.path, in.up, in.scale, tolerance);
+        ref_lock.unlock();
+        const rm = rm_got orelse {
             missing += 1;
             continue;
         };
@@ -17601,7 +17735,8 @@ fn refFile(a: std.mem.Allocator, ref: layout.model.Reference3d) []const u8 {
     };
     const cache = platform.appDir(a, .cache) catch return refPath(a, ref.path);
     const dir = std.fs.path.join(a, &.{ cache, "parts3d" }) catch return refPath(a, ref.path);
-    const name = std.fmt.allocPrint(a, "{s}.step", .{sha}) catch return refPath(a, ref.path);
+    const ext = if (layout.meshfile.kindOf(ref.path) != null) std.fs.path.extension(ref.path) else ".step";
+    const name = std.fmt.allocPrint(a, "{s}{s}", .{ sha, ext }) catch return refPath(a, ref.path);
     const file = std.fs.path.join(a, &.{ dir, name }) catch return refPath(a, ref.path);
     std.Io.Dir.cwd().access(dvui.io, file, .{}) catch {
         std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch return refPath(a, ref.path);
@@ -17650,6 +17785,7 @@ fn tileInstances(a: std.mem.Allocator, pi: usize, z: f64, into: *std.ArrayList(R
             .path = refFile(a, ref),
             .name = ref.name,
             .up = ref.up,
+            .scale = ref.units.mm_per(),
             .colour = .{ .name = ref.name, .color = ref.colour },
             .x = o.x + (b.x0 + b.x1) / 2,
             .y = o.y + (b.y0 + b.y1) / 2,
@@ -18051,6 +18187,15 @@ fn manufactureView(v: u8) void {
                 b = b.join(.{ .x0 = at.x, .x1 = at.x + n * (size.x + gap) - gap, .y0 = if (backs) at.y - size.y - gap else at.y, .y1 = at.y + size.y + 30 });
                 at.y -= 2 * (size.y + gap) + gap;
             }
+            // Its beds (plan 9) under them.
+            for (plan.operations, 0..) |op, k| {
+                if (op.bed == null) continue;
+                const bd = bedOfOp(plan.id, k) orelse continue;
+                const gap = 0.12 * bd.settings.w;
+                const n: f64 = @floatFromInt(@max(1, bd.plates.len));
+                b = b.join(.{ .x0 = at.x, .x1 = at.x + n * (bd.settings.w + gap) - gap, .y0 = at.y - bd.settings.d, .y1 = at.y });
+                at.y -= bd.settings.d + gap;
+            }
         }
         if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
         look.cx = (b.x0 + b.x1) / 2;
@@ -18160,6 +18305,7 @@ fn manufactureView(v: u8) void {
         state.view.rect(area, panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = colors.panel_edge.opacity(0.6) } });
     }
     drawContactSheets(area, plan, parts);
+    drawPlates(area, plan, parts);
     drawPlanChecks(area, id);
     // What it is: the plan, and that a 3D view is to come.
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
@@ -18211,6 +18357,105 @@ fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: an
             }
         }
         at.y -= 2 * (size.y + gap) + gap;
+    }
+}
+
+/// Where a plan's beds (plan 9) are drawn: under its contact sheets.
+fn platesOrigin(plan: manufacture.Plan, parts: anytype) geom.Point {
+    var at = contactOrigin(parts);
+    for (plan.operations, 0..) |op, k| {
+        if (op.impose == null) continue;
+        const im = imposedOf(plan.id, k) orelse continue;
+        const size = im.imp.size();
+        at.y -= 2 * (size.y + 0.12 * size.x) + 0.12 * size.x;
+    }
+    return at;
+}
+
+/// Each bed-laying operation's plates (plan 9) side by side, as seen from
+/// above: the bed, its printable area, and each copy where it goes, lit
+/// from above in its colour.
+fn drawPlates(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: anytype) void {
+    const px = dvui.windowNaturalScale();
+    var at = platesOrigin(plan, parts);
+    for (plan.operations, 0..) |op, k| {
+        if (op.bed == null or !opShown(plan.id, k)) continue;
+        const b = bedOfOp(plan.id, k) orelse continue;
+        const st = b.settings;
+        const gap = 0.12 * st.w;
+        at.y -= st.d;
+        for (b.plates, 0..) |pl, n| {
+            const x = at.x + @as(f64, @floatFromInt(n)) * (st.w + gap);
+            const r = state.view.rect(area, .{ .x0 = x, .y0 = at.y, .x1 = x + st.w, .y1 = at.y + st.d });
+            var shadow = r;
+            shadow.x += 3 * px;
+            shadow.y += 3 * px;
+            shadow.fill(.all(6 * px), .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
+            r.fill(.all(6 * px), .{ .color = .{ .color = .{ .r = 0x3a, .g = 0x3d, .b = 0x42, .a = 255 } } });
+            guideBox(area, .{ .x0 = x + st.margin, .y0 = at.y + st.margin, .x1 = x + st.w - st.margin, .y1 = at.y + st.d - st.margin }, dvui.Color.white.opacity(0.25), px);
+            for (pl.spots) |sp| {
+                const pc = b.pieces[sp.item];
+                const dx = x + sp.box.x0 + (if (sp.turn != 0) pc.h else 0);
+                for (pc.parts) |part| drawMeshTop(area, part.mesh, .{ .x = dx, .y = at.y + sp.box.y0 }, sp.turn, part.color);
+            }
+        }
+        at.y -= gap;
+    }
+}
+
+/// Mesh `mesh` seen from above, turned `turn` degrees and moved to `o`:
+/// its upward faces filled in `colour`, lit by how far each faces up,
+/// lower faces first.
+fn drawMeshTop(area: dvui.Rect.Physical, mesh: layout.threemf.Mesh, o: geom.Point, turn: f64, colour: layout.art.Color) void {
+    const lifo = dvui.currentWindow().lifo();
+    const ar = dvui.currentWindow().arena();
+    const rad = turn * std.math.pi / 180;
+    const c = @cos(rad);
+    const sn = @sin(rad);
+    const Face = struct { z: f64, i: u32, lit: f32 };
+    var faces: std.ArrayList(Face) = .empty;
+    for (mesh.triangles, 0..) |t, i| {
+        const p0 = mesh.vertices[t[0]];
+        const p1 = mesh.vertices[t[1]];
+        const p2 = mesh.vertices[t[2]];
+        const u = [3]f64{ p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
+        const v = [3]f64{ p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
+        const nx = u[1] * v[2] - u[2] * v[1];
+        const ny = u[2] * v[0] - u[0] * v[2];
+        const nz = u[0] * v[1] - u[1] * v[0];
+        const len = @sqrt(nx * nx + ny * ny + nz * nz);
+        if (!(len > 0) or @abs(nz) / len < 0.02) continue;
+        // Either way round (a mesh file's winding is not to be trusted).
+        const sg: f64 = if (nz < 0) -1 else 1;
+        // Light from above and a little front left.
+        const l = sg * (0.8 * nz + 0.3 * (-nx + ny) / 1.4) / len;
+        faces.append(ar, .{ .z = @max(p0[2], @max(p1[2], p2[2])), .i = @intCast(i), .lit = @floatCast(std.math.clamp(0.45 + 0.55 * l, 0.3, 1.0)) }) catch return;
+    }
+    std.mem.sort(Face, faces.items, {}, struct {
+        fn lt(_: void, x: Face, y: Face) bool {
+            return x.z < y.z;
+        }
+    }.lt);
+    const batch = 20000;
+    var from: usize = 0;
+    while (from < faces.items.len) : (from += batch) {
+        const fs = faces.items[from..@min(from + batch, faces.items.len)];
+        var bld = dvui.Triangles.Builder.init(lifo, 3 * fs.len, 3 * fs.len) catch return;
+        defer bld.deinit(lifo);
+        for (fs, 0..) |f, k| {
+            const t = mesh.triangles[f.i];
+            var pts: [3]dvui.Point.Physical = undefined;
+            for (t, &pts) |vi, *out| {
+                const q = mesh.vertices[vi];
+                out.* = state.view.toPx(area, .{ .x = o.x + c * q[0] - sn * q[1], .y = o.y + sn * q[0] + c * q[1] });
+            }
+            const col = docColor(.{ .r = @intFromFloat(@as(f32, @floatFromInt(colour.r)) * f.lit), .g = @intFromFloat(@as(f32, @floatFromInt(colour.g)) * f.lit), .b = @intFromFloat(@as(f32, @floatFromInt(colour.b)) * f.lit), .a = 255 });
+            const pma: dvui.Color.PMA = .fromColor(col);
+            for (pts) |pp| bld.appendVertex(.{ .pos = pp, .col = pma });
+            const ii: dvui.Vertex.Index = @intCast(3 * k);
+            bld.appendTriangles(&ccw(pts[0], pts[1], pts[2], ii, ii + 1, ii + 2));
+        }
+        dvui.renderTriangles(bld.build_unowned(), null) catch {};
     }
 }
 
@@ -26421,7 +26666,7 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     handler("references3d.add-a-3d-reference", struct {
         fn f(_: i32) void {
-            const path = (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Add a 3D reference", .filters = &.{ "*.step", "*.stp" }, .filter_description = "STEP files" }) catch null) orelse return;
+            const path = (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Add a 3D reference", .filters = &.{ "*.step", "*.stp", "*.stl", "*.3mf" }, .filter_description = "STEP, STL and 3MF files" }) catch null) orelse return;
             addReference3d(path);
         }
     }.f),
@@ -28982,6 +29227,146 @@ fn loadBoardSample() void {
     openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
     state.context = .{ .region = .{ .parent = panel, .region = ri } };
     state.view.fit = .{ .x0 = 410, .y0 = -510, .x1 = 930, .y1 = 10 };
+}
+
+/// An original 1960s-style rocket (Starward Estates' player piece) as a
+/// binary STL: a turned body and nose on a flared skirt, three swept
+/// fins. Made here, so the sample owes nothing to anyone's model.
+fn rocketStl(a: std.mem.Allocator) ![]u8 {
+    var tris: std.ArrayList([3][3]f32) = .empty;
+    // The body turned from its profile (radius, height), 40 sides.
+    const profile = [_][2]f32{ .{ 0, 0 }, .{ 5.5, 0 }, .{ 6.5, 3 }, .{ 5, 6 }, .{ 5, 26 }, .{ 4.6, 31 }, .{ 3.6, 35 }, .{ 2.2, 38.5 }, .{ 0.8, 40.5 }, .{ 0, 41 } };
+    const sides = 40;
+    for (0..sides) |i| {
+        const t0 = 2 * std.math.pi * @as(f32, @floatFromInt(i)) / sides;
+        const t1 = 2 * std.math.pi * @as(f32, @floatFromInt(i + 1)) / sides;
+        for (0..profile.len - 1) |k| {
+            const p = profile[k];
+            const q = profile[k + 1];
+            const a0 = [3]f32{ p[0] * @cos(t0), p[0] * @sin(t0), p[1] };
+            const a1 = [3]f32{ p[0] * @cos(t1), p[0] * @sin(t1), p[1] };
+            const b0 = [3]f32{ q[0] * @cos(t0), q[0] * @sin(t0), q[1] };
+            const b1 = [3]f32{ q[0] * @cos(t1), q[0] * @sin(t1), q[1] };
+            if (p[0] > 0) try tris.append(a, .{ a0, a1, b1 });
+            if (q[0] > 0) try tris.append(a, .{ a0, b1, b0 });
+        }
+    }
+    // Three fins: swept back, 1.6 mm thick, from the skirt to 16 mm up.
+    const fin = [_][2]f32{ .{ 4.5, 0 }, .{ 13, 0 }, .{ 13, 4 }, .{ 4.5, 17 } };
+    for (0..3) |f| {
+        const t = 2 * std.math.pi * @as(f32, @floatFromInt(f)) / 3 + std.math.pi / 2.0;
+        const c = @cos(t);
+        const sn = @sin(t);
+        var top: [4][3]f32 = undefined;
+        var bot: [4][3]f32 = undefined;
+        for (fin, 0..) |pt, k| {
+            // Across the fin: its thickness, either side of its plane.
+            top[k] = .{ pt[0] * c - 0.8 * sn, pt[0] * sn + 0.8 * c, pt[1] };
+            bot[k] = .{ pt[0] * c + 0.8 * sn, pt[0] * sn - 0.8 * c, pt[1] };
+        }
+        try tris.append(a, .{ top[0], top[1], top[2] });
+        try tris.append(a, .{ top[0], top[2], top[3] });
+        try tris.append(a, .{ bot[0], bot[2], bot[1] });
+        try tris.append(a, .{ bot[0], bot[3], bot[2] });
+        for (0..4) |k| {
+            const n = (k + 1) % 4;
+            try tris.append(a, .{ top[k], bot[k], bot[n] });
+            try tris.append(a, .{ top[k], bot[n], top[n] });
+        }
+    }
+    const out = try a.alloc(u8, 84 + 50 * tris.items.len);
+    @memset(out, 0);
+    @memcpy(out[0..15], "Starward rocket");
+    std.mem.writeInt(u32, out[80..84], @intCast(tris.items.len), .little);
+    for (tris.items, 0..) |t, i| {
+        const o = 84 + 50 * i + 12;
+        for (t, 0..) |v, j| for (v, 0..) |x, k| {
+            std.mem.writeInt(u32, out[o + 12 * j + 4 * k ..][0..4], @bitCast(x), .little);
+        };
+    }
+    return out;
+}
+
+/// GRAVEN_SAMPLE=pieces: Starward Estates' playing pieces (plan 9): six
+/// rockets from an STL reference, one a player in their colour, and the
+/// domes and orbital towers as flat extruded tokens, each from a build
+/// sheet; a plan printing them on an FDM printer, laid out on its bed,
+/// plates kept to its four filament slots.
+fn loadPiecesSample() void {
+    const m = &state.model;
+    const ar = dvui.currentWindow().arena();
+    // The rocket's STL, made into the cache.
+    const cache = platform.appDir(ar, .cache) catch return;
+    const dir = std.fs.path.join(ar, &.{ cache, "samples" }) catch return;
+    std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {};
+    const path = std.fs.path.join(ar, &.{ dir, "starward-rocket.stl" }) catch return;
+    if (!writeWhole(path, rocketStl(ar) catch return)) return;
+    const ri = act(.addReference3d, .{ "Starward rocket", path, layout.model.Up3d.z }) catch return;
+    const rocket_ref = m.references3d.items[ri].id;
+    const body: []const layout.model.ColourSlot = &.{.{ .name = "colour", .color = .{ .r = 0xee, .g = 0xec, .b = 0xe6 } }};
+    const rocket = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Rocket",
+        .unit = 30,
+        .widths = &.{1},
+        .heights = &.{1},
+        .colours = body,
+        .solids = &.{.{ .reference = rocket_ref }},
+    }}) catch return;
+    const dome = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Dome",
+        .unit = 12,
+        .widths = &.{1},
+        .heights = &.{1},
+        .colours = body,
+        .depth = 7,
+    }}) catch return;
+    const tower = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Orbital tower",
+        .unit = 12,
+        .widths = &.{1},
+        .heights = &.{2},
+        .colours = body,
+        .depth = 10,
+    }}) catch return;
+    const Col = struct {
+        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
+            const k = state.model.sheetIndex(sid) orelse return null;
+            for (state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1;
+            return null;
+        }
+    };
+    const Row = struct { name: []const u8, qty: []const u8, colour: []const u8 };
+    const players = [_]Row{
+        .{ .name = "Red rocket", .qty = "1", .colour = "crimson" },
+        .{ .name = "Gold rocket", .qty = "1", .colour = "gold" },
+        .{ .name = "Blue rocket", .qty = "1", .colour = "deepskyblue" },
+        .{ .name = "Green rocket", .qty = "1", .colour = "seagreen" },
+        .{ .name = "Violet rocket", .qty = "1", .colour = "mediumorchid" },
+        .{ .name = "Orange rocket", .qty = "1", .colour = "darkorange" },
+    };
+    var ids: [3]layout.model.ObjectId = undefined;
+    const sets = [_]struct { proto: layout.model.PrototypeId, rows: []const Row }{
+        .{ .proto = rocket, .rows = &players },
+        .{ .proto = dome, .rows = &.{.{ .name = "Domes", .qty = "32", .colour = "seagreen" }} },
+        .{ .proto = tower, .rows = &.{.{ .name = "Towers", .qty = "12", .colour = "crimson" }} },
+    };
+    for (sets, &ids) |set, *sid| {
+        const id = startBuildSheet(set.proto, 2) orelse return;
+        sid.* = id;
+        for (set.rows, 0..) |row, k| {
+            if (k > 0) _ = act(.addSheetRow, .{ id, null, row.name }) catch return;
+            _ = act(.setSheetCell, .{ id, k, 0, row.name }) catch {};
+            if (Col.of(id, "Quantity")) |c| _ = act(.setSheetCell, .{ id, k, c, row.qty }) catch {};
+            if (Col.of(id, "colour")) |c| _ = act(.setSheetCell, .{ id, k, c, row.colour }) catch {};
+        }
+    }
+    if (act(.addProcess, .{layout.model.process.builtin("Generic FDM, 0.4 mm nozzle").?})) |printer| {
+        _ = act(.addPlan, .{manufacture.Plan{
+            .name = "Print the pieces",
+            .operations = &.{.{ .name = "Print", .process = printer, .bed = .{ .sheets = &ids } }},
+        }}) catch {};
+    } else |_| {}
+    state.context = .{ .sheet = ids[0] };
 }
 
 fn loadDialSample() void {
@@ -47513,8 +47898,8 @@ fn references3dProperties() void {
 /// relative to the document's folder where it is inside it; chosen.
 fn addReference3d(path: []const u8) void {
     const ext = std.fs.path.extension(path);
-    if (!std.ascii.eqlIgnoreCase(ext, ".step") and !std.ascii.eqlIgnoreCase(ext, ".stp")) {
-        tell("A 3D reference is a STEP file (.step or .stp). ");
+    if (!std.ascii.eqlIgnoreCase(ext, ".step") and !std.ascii.eqlIgnoreCase(ext, ".stp") and layout.meshfile.kindOf(path) == null) {
+        tell("A 3D reference is a STEP, STL or 3MF file (.step, .stp, .stl or .3mf). ");
         return;
     }
     var kept = path;
@@ -47554,6 +47939,14 @@ fn reference3dProperties(index: usize) void {
         const names = [_][]const u8{ "z", "y", "x" };
         if (choiceRow("Up axis", &names, @intFromEnum(r.up), 3)) |k| {
             next.up = @enumFromInt(k);
+            changed = true;
+        }
+    }
+    if (layout.meshfile.kindOf(r.path) != null) {
+        // A mesh file doesn't say its unit (STEP does).
+        const names = [_][]const u8{ "mm", "cm", "m", "inch" };
+        if (choiceRow("File unit", &names, @intFromEnum(r.units), 5)) |k| {
+            next.units = @enumFromInt(k);
             changed = true;
         }
     }

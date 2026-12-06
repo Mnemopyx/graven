@@ -611,7 +611,13 @@ pub fn orient(a: Allocator, ps: []const Part, bed: Bed) Allocator.Error![]const 
 /// piece; otherwise one object a piece, "`name` 1", "`name` 2" …, each
 /// its own build item (a slicer arranges them apart).
 pub fn package(a: Allocator, name: []const u8, ps: []const Part) ![]u8 {
-    const model_xml = try modelXml(a, name, ps);
+    return packageNamed(a, name, ps, &.{});
+}
+
+/// The same, each piece (`Part.piece`) named by `piece_names` where it
+/// gives one (a bed's copies: plan 9).
+pub fn packageNamed(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8) ![]u8 {
+    const model_xml = try modelXml(a, name, ps, piece_names);
     return zipStored(a, &.{
         .{ .name = "[Content_Types].xml", .data = content_types },
         .{ .name = "_rels/.rels", .data = rels },
@@ -631,7 +637,7 @@ const rels =
     \\
 ;
 
-fn modelXml(a: Allocator, name: []const u8, ps: []const Part) ![]u8 {
+fn modelXml(a: Allocator, name: []const u8, ps: []const Part, piece_names: []const []const u8) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
     try w.writeAll(
@@ -673,8 +679,12 @@ fn modelXml(a: Allocator, name: []const u8, ps: []const Part) ![]u8 {
     const first: usize = ps.len + 2;
     for (0..count) |k| {
         try w.print("<object id=\"{d}\" type=\"model\" name=\"", .{first + k});
-        try xmlText(w, name);
-        if (count > 1) try w.print(" {d}", .{k + 1});
+        if (k < piece_names.len) {
+            try xmlText(w, piece_names[k]);
+        } else {
+            try xmlText(w, name);
+            if (count > 1) try w.print(" {d}", .{k + 1});
+        }
         try w.writeAll("\"><components>\n");
         for (ps, 0..) |p, i| if (p.piece == k) try w.print("<component objectid=\"{d}\"/>\n", .{i + 2});
         try w.writeAll("</components></object>\n");
