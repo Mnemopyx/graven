@@ -4242,14 +4242,18 @@ fn frame() !dvui.App.Result {
         }
     }
     // GRAVEN_VIEW3D=1: the document's first plan opened in a manufacturing
-    // view, shown in 3D (with GRAVEN_SAMPLE=hp15c, for instance).
+    // view, shown in 3D (with GRAVEN_SAMPLE=hp15c, for instance);
+    // GRAVEN_PLAN_VIEW=1: the same from above (contact sheets, plan 5).
     if (!env_view3d_done and env_sheet_frames >= 5) {
-        if (platform.env("GRAVEN_VIEW3D") == null) env_view3d_done = true;
+        const flat = platform.env("GRAVEN_PLAN_VIEW") != null;
+        if (platform.env("GRAVEN_VIEW3D") == null and !flat) env_view3d_done = true;
         if (!env_view3d_done and state.model.plans.items.len > 0) {
             env_view3d_done = true;
             showManufactureView(state.model.plans.items[0].id);
-            vl.views[vl.active].solid = true;
-            cams[vl.active].set = false;
+            if (!flat) {
+                vl.views[vl.active].solid = true;
+                cams[vl.active].set = false;
+            }
         }
     }
     // GRAVEN_DEPTH=1: the canvas shown in depth (a few frames in, its
@@ -16639,6 +16643,134 @@ fn planEditor(id: ObjectId) void {
     keyButton(@src(), "remove-this-plan", 0, .{ .expand = .horizontal, .id_extra = 98, .margin = .{ .y = 10 } });
 }
 
+/// A print operation's imposition (plan 5): the build sheets whose pieces
+/// it lays out on media, how they are cut, and their backs.
+fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
+    const m = &state.model;
+    const ar = dvui.currentWindow().arena();
+    const op = p.operations[k];
+    var on = op.impose != null;
+    if (tcheckbox(@src(), &on, "Lay pieces out on sheets", .{ .id_extra = n0 })) {
+        const n = planCopy(p);
+        @constCast(n.operations)[k].impose = if (on) imp: {
+            // Every build sheet to start with.
+            var ids: std.ArrayList(ObjectId) = .empty;
+            for (m.sheets.items) |sh| if (sh.build != null) ids.append(ar, sh.id) catch {};
+            break :imp manufacture.Imposition{ .sheets = ids.items };
+        } else null;
+        act(.setPlan, .{ id, n }) catch {};
+        return;
+    }
+    const imp = op.impose orelse return;
+    var next = imp;
+    var changed = false;
+    // Its build sheets, each on or off.
+    for (m.sheets.items, 0..) |sh, j| {
+        if (sh.build == null) continue;
+        var in = for (imp.sheets) |sid| {
+            if (sid == sh.id) break true;
+        } else false;
+        if (tcheckbox(@src(), &in, sh.name, .{ .id_extra = n0 + 1 + j })) {
+            var ids: std.ArrayList(ObjectId) = .empty;
+            for (imp.sheets) |sid| if (sid != sh.id) ids.append(ar, sid) catch {};
+            if (in) ids.append(ar, sh.id) catch {};
+            next.sheets = ids.items;
+            changed = true;
+        }
+    }
+    var media_names: [manufacture.media_sizes.len + 1][]const u8 = undefined;
+    var current: usize = manufacture.media_sizes.len;
+    for (manufacture.media_sizes, 0..) |md, j| {
+        media_names[j] = md.name;
+        if (std.mem.eql(u8, md.name, imp.media.name)) current = j;
+    }
+    media_names[manufacture.media_sizes.len] = "Custom";
+    if (choiceRow("Media", &media_names, current, n0 + 60)) |c| if (c < manufacture.media_sizes.len) {
+        next.media = manufacture.media_sizes[c];
+        next.media.margin = imp.media.margin;
+        changed = true;
+    };
+    if (current == manufacture.media_sizes.len) {
+        if (numberProp("Media width, mm", imp.media.w, 10, 5000, n0 + 61)) |v| {
+            next.media.w = v;
+            next.media.name = "Custom";
+            changed = true;
+        }
+        if (numberProp("Media height, mm", imp.media.h, 10, 5000, n0 + 62)) |v| {
+            next.media.h = v;
+            next.media.name = "Custom";
+            changed = true;
+        }
+    }
+    var land = imp.landscape;
+    if (tcheckbox(@src(), &land, "Landscape", .{ .id_extra = n0 + 63 })) {
+        next.landscape = land;
+        changed = true;
+    }
+    if (numberProp("Printer margin, mm", imp.media.margin, 0, 100, n0 + 64)) |v| {
+        next.media.margin = v;
+        changed = true;
+    }
+    const methods = [_][]const u8{ manufacture.CutMethod.guillotine.label(), manufacture.CutMethod.scissors.label(), manufacture.CutMethod.cutter.label() };
+    if (choiceRow("Cut with", &methods, @intFromEnum(imp.method), n0 + 65)) |c| {
+        next.method = @enumFromInt(c);
+        changed = true;
+    }
+    if (numberProp("Bleed, mm", imp.bleed, 0, 20, n0 + 66)) |v| {
+        next.bleed = v;
+        changed = true;
+    }
+    if (numberProp("Gutter, mm", imp.gutterFor(), 0, 100, n0 + 67)) |v| {
+        next.gutter = v;
+        changed = true;
+    }
+    var turn = imp.turn;
+    if (tcheckbox(@src(), &turn, "Turn pieces to fit more", .{ .id_extra = n0 + 68 })) {
+        next.turn = turn;
+        changed = true;
+    }
+    const flips = [_][]const u8{ manufacture.BackFlip.none.label(), manufacture.BackFlip.long_edge.label(), manufacture.BackFlip.short_edge.label() };
+    if (choiceRow("Backs", &flips, @intFromEnum(imp.backs), n0 + 69)) |c| {
+        next.backs = @enumFromInt(c);
+        changed = true;
+    }
+    if (imp.backs != .none) {
+        if (numberProp("Back offset across, mm", imp.back_offset.x, -50, 50, n0 + 70)) |v| {
+            next.back_offset.x = v;
+            changed = true;
+        }
+        if (numberProp("Back offset up, mm", imp.back_offset.y, -50, 50, n0 + 71)) |v| {
+            next.back_offset.y = v;
+            changed = true;
+        }
+    }
+    if (imposedOf(id, k)) |im| {
+        propText("Sheets", "{d} for {d} piece{s}", .{ im.sheets.len, im.pieces.len, if (im.pieces.len == 1) "" else "s" }, n0 + 72);
+        if (im.sheets.len > 0) propText("Per sheet", "{d}", .{im.sheets[0].cells.len}, n0 + 73);
+        if (im.skipped.len > 0) propText("Too big", "{d} piece{s} fit no sheet", .{ im.skipped.len, if (im.skipped.len == 1) "" else "s" }, n0 + 74);
+    }
+    if (changed) {
+        const n = planCopy(p);
+        @constCast(n.operations)[k].impose = next;
+        actM(mergeKey(.{ "imposition", id, k }), .setPlan, .{ id, n }) catch {};
+    }
+}
+
+/// Plan `id`'s operation `k`'s imposition worked out over the document's
+/// current placements (this frame's arena); null when it imposes nothing.
+fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
+    const m = &state.model;
+    const pi = m.planIndex(id) orelse return null;
+    const p = m.plans.items[pi];
+    if (k >= p.operations.len) return null;
+    const imp = p.operations[k].impose orelse return null;
+    const ar = dvui.currentWindow().arena();
+    var placeds: std.ArrayList(*const layout.place.Placed) = .empty;
+    for (0..m.spaces.items.len) |si| if (placedOf(.{ .space = si })) |pl| placeds.append(ar, pl) catch {};
+    for (0..m.panels.items.len) |pn| if (placedOf(.{ .panel = pn })) |pl| placeds.append(ar, pl) catch {};
+    return layout.produce.imposed(ar, m, imp, placeds.items) catch null;
+}
+
 /// Operation `k` of plan `p`: shown in the view, moved, removed; its name,
 /// process and passes; the stackup layers it makes, each with a colour.
 fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void {
@@ -16675,6 +16807,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
         @constCast(n.operations)[k].passes = @intFromFloat(@round(v));
         actM(mergeKey(.{ "operation passes", id, k }), .setPlan, .{ id, n }) catch {};
     }
+    if (m.profileById(op.process)) |pr| if (pr.kind() == .print) imposeEditor(id, p, k, n0 + 200);
     if (opCheckCounts(id, k)) |cc| {
         propText("Checked", "{d} failing, {d} marginal · {d} paths", .{ cc.fails, cc.marginal, cc.paths }, n0 + 7);
         // Check by check, those with findings: what they found.
@@ -17005,6 +17138,25 @@ fn writePlanFiles(id: ObjectId) void {
                 continue;
             };
             steps += 1;
+        }
+    }
+    // Operations that lay pieces out on sheets (plan 5): each sheet's
+    // sides, and a cutter's cuts.
+    for (plan.operations, 0..) |op, k| {
+        if (op.impose == null) continue;
+        const im = imposedOf(id, k) orelse continue;
+        const files = layout.produce.imposedFiles(a, m, im, op.name, k, faceTable()) catch {
+            failed = op.name;
+            continue;
+        };
+        for (files) |f| {
+            const path = std.fs.path.join(a, &.{ dir, f.name }) catch continue;
+            std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = f.data }) catch {
+                failed = f.name;
+                continue;
+            };
+            written += 1;
+            bytes += f.data.len;
         }
     }
     state.status = if (failed) |f|
@@ -17745,6 +17897,20 @@ fn manufactureView(v: u8) void {
     if (!(look.ppm > 0)) {
         var b = geom.Box.empty;
         for (parts) |pt| b = b.join(panelBox(pt.panel));
+        // Its contact sheets (plan 5) beside them.
+        {
+            var at = contactOrigin(parts);
+            for (plan.operations, 0..) |op, k| {
+                if (op.impose == null) continue;
+                const im = imposedOf(plan.id, k) orelse continue;
+                const size = im.imp.size();
+                const gap = 0.12 * size.x;
+                const n: f64 = @floatFromInt(@max(1, im.sheets.len));
+                const backs = im.sheets.len > 0 and im.sheets[0].backs.len > 0;
+                b = b.join(.{ .x0 = at.x, .x1 = at.x + n * (size.x + gap) - gap, .y0 = if (backs) at.y - size.y - gap else at.y, .y1 = at.y + size.y + 30 });
+                at.y -= 2 * (size.y + gap) + gap;
+            }
+        }
         if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
         look.cx = (b.x0 + b.x1) / 2;
         look.cy = (b.y0 + b.y1) / 2;
@@ -17852,6 +18018,7 @@ fn manufactureView(v: u8) void {
         };
         state.view.rect(area, panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = colors.panel_edge.opacity(0.6) } });
     }
+    drawContactSheets(area, plan, parts);
     drawPlanChecks(area, id);
     // What it is: the plan, and that a 3D view is to come.
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
@@ -17859,6 +18026,75 @@ fn manufactureView(v: u8) void {
     cap.addText(std.fmt.bufPrint(&cb, "{s}: from above, operations in order (the plan's properties show or hide each)", .{plan.name}) catch "", .{ .color_text = .{ .color = colors.guide } });
     cap.deinit();
 }
+/// Where a plan's contact sheets start: to the right of its parts.
+fn contactOrigin(parts: anytype) geom.Point {
+    var b = geom.Box.empty;
+    for (parts) |pt| b = b.join(panelBox(pt.panel));
+    return if (b.isEmpty()) .{ .x = 0, .y = 0 } else .{ .x = b.x1 + 40, .y = b.y0 };
+}
+
+/// The contact sheets (plan 5): each imposing operation's sheets side by
+/// side, fronts in a row and their backs under them, as they print.
+fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: anytype) void {
+    const px = dvui.windowNaturalScale();
+    const ar = dvui.currentWindow().arena();
+    var at = contactOrigin(parts);
+    for (plan.operations, 0..) |op, k| {
+        if (op.impose == null or !opShown(plan.id, k)) continue;
+        const im = imposedOf(plan.id, k) orelse continue;
+        const size = im.imp.size();
+        const gap = 0.12 * size.x;
+        for (0..im.sheets.len) |si| {
+            const x = at.x + @as(f64, @floatFromInt(si)) * (size.x + gap);
+            for ([_]bool{ false, true }) |back| {
+                if (back and im.sheets[si].backs.len == 0) continue;
+                const y = if (back) at.y - size.y - gap else at.y;
+                const page: geom.Box = .{ .x0 = x, .y0 = y, .x1 = x + size.x, .y1 = y + size.y };
+                const r = state.view.rect(area, page);
+                var shadow = r;
+                shadow.x += 3 * px;
+                shadow.y += 3 * px;
+                shadow.fill(.{}, .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
+                r.fill(.{}, .{ .color = .{ .color = docColor(.{ .r = 255, .g = 255, .b = 255, .a = 255 }) } });
+                const side = layout.produce.sheetSide(ar, im, si, back) catch continue;
+                drawSheetSide(area, &side, .{ .x = x, .y = y });
+                // The printable area, faintly.
+                const mg = im.imp.media.margin;
+                guideBox(area, .{ .x0 = x + mg, .y0 = y + mg, .x1 = x + size.x - mg, .y1 = y + size.y - mg }, colors.construction.opacity(0.35), px);
+                for (im.sheets[si].marks) |mk| {
+                    const c = state.view.toPx(area, .{ .x = x + mk.x, .y = y + mk.y });
+                    const rad: f32 = @floatCast(layout.impose.mark_size / 2 * state.view.ppm);
+                    const mr: dvui.Rect.Physical = .{ .x = c.x - rad, .y = c.y - rad, .w = 2 * rad, .h = 2 * rad };
+                    mr.fill(.all(rad), .{ .color = .{ .color = colors.ink } });
+                }
+            }
+        }
+        at.y -= 2 * (size.y + gap) + gap;
+    }
+}
+
+/// One side of a printed sheet (`produce.sheetSide`) drawn with its
+/// bottom-left corner at worksheet point `o`.
+fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o: geom.Point) void {
+    for (placed.art) |pa| {
+        const pieces = flatTile(&state.flat, pa.shapes) catch &.{};
+        for (pieces) |piece| {
+            if (piece.shape.paint.fill != .none) fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
+            const edge = piece.shape.paint.edge orelse continue;
+            const width: f32 = @max(dvui.windowNaturalScale(), @as(f32, @floatCast(piece.shape.paint.edge_width * state.view.ppm)));
+            for (piece.lines) |line| strokeLoop(area, line, o, width, docColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
+        }
+    }
+    for (placed.labels) |l| {
+        const ink = if (l.color) |c| docColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else colors.ink;
+        const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
+        const fr = PxFrame.ofView(area, at).mapped(l.lin);
+        const from_atlas = !l.mapped() and drawLabelGlyphs(area, l.render, at, ink);
+        const pieces = state.flat.getWith(l.render, faceTable(), from_atlas) catch continue;
+        for (pieces) |piece| if (piece.kind == .ink) fillRegionIn(piece.region, fr, .{ .flat = ink });
+    }
+}
+
 var mfg_drag: dvui.Point.Physical = .{};
 /// The OCCT mesh's deflection for a canvas in depth, mm.
 const depth_tolerance = 0.05;
@@ -28310,6 +28546,15 @@ fn loadDeedsSample() void {
         },
     }}) catch return;
     const spaces = state.model.spaces.items.len;
+    // A back face for every deed (plan 5): the game's name over a field in
+    // the deed's colour group.
+    for ([_]layout.model.PrototypeId{ deed, station }, [_][]const u8{ "Title deed", "Launch station" }) |front, kind| {
+        const back = act(.addBackFace, .{front}) catch continue;
+        _ = act(.setPrototypeColours, .{ back, band }) catch {};
+        _ = act(.addColourArea, .{ back, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 5.5 } }) catch {};
+        _ = act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back name", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 30, .bottom = 30 } }, .colour = white, .text = "STARWARD ESTATES" } }) catch {};
+        _ = act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back kind", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 42, .bottom = 20 } }, .colour = white, .text = kind } }) catch {};
+    }
     _ = act(.addColourArea, .{ deed, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 68.5 } }) catch {};
     _ = act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 68.5, .bottom = 5.5 } }) catch {};
     // The faces' sketches have spaces of their own: the canvas stays shown.
@@ -28359,6 +28604,14 @@ fn loadDeedsSample() void {
         t.table.rules = .{ .header = true, .rows = true, .frame = true };
         _ = act(.setCanvasTable, .{ Parent{ .space = shown_space }, list, t }) catch {};
     }
+    // A plan printing them on Letter (plan 5): nine to a sheet, cut on a
+    // trimmer, backs on the reverse.
+    if (act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
+        _ = act(.addPlan, .{manufacture.Plan{
+            .name = "Print the deeds",
+            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .sheets = &.{id}, .method = .guillotine, .backs = .long_edge } }},
+        }}) catch {};
+    } else |_| {}
     state.context = .{ .sheet = id };
     state.view.fit = .{ .x0 = -10, .y0 = -3 * 88 - 10, .x1 = 205 + 150 + 10, .y1 = 10 };
 }

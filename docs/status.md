@@ -1275,6 +1275,18 @@ The owner (2026-12-05, cards): both colour slots and a prototype column; a colou
 - **Checked:** tests "colour slots…" (place), "a build sheet's prototype column…" (model); keyboard SVG unchanged; the deeds sample under Xvfb.
 - **Not yet:** a colour picker for slots (typed names or hex for now); colour slots on stroke styles; `\color{}` in markup.
 
+## Contact sheets and imposition: pieces on printer paper, cut marks, backs (2026-12-05, plan 5 built)
+
+The owner (2026-12-05, cards): imposition lives in the manufacturing plan; a card's back is an optional back face on its prototype; all three cutting methods.
+
+- **Model:** `manufacture.Imposition` on a print `Operation.impose`: build sheets whose pieces it lays out, `Media` (`media_sizes`: Letter, Legal, Tabloid, A5, A4, A3, SRA3, or custom; printer margin), landscape, `CutMethod` (guillotine: shared cuts; scissors: gutter 2 × bleed + 3 mm; cutter: gutter 2 × bleed), bleed, gutter, turning, `BackFlip` (none, long edge, short edge), back offset. `TilePrototype.back` / `.back_of`: a back face is a prototype of its own (`addBackFace`), its tracks filled from the piece's row as the front's (`tileTrackNamed`, `tileTrackOf`, `backOf`); its fill slots and text colour take the front's colour slots (`faceTextColour`). A track's `text` is fixed text for any track (shown when no content).
+- **Layout (`impose.zig`):** runs of same-size pieces fill sheets row by row, centred, turned a quarter when that fits more; a new size starts a sheet; too big is skipped. Guillotine cut lines in the printable margins; scissors crop marks across the lanes; cutter registration marks (three corners). Backs mirrored across the flip edge, less the offset, turned to match. `printBox` gives each cell's bleed (outside only for a guillotine).
+- **Placement:** `Placed.backs` and `back_labels`: each tile with a back face drawn as it in the same box, its text set by the same pass, kept apart from the canvas. `faceShapes` shared by fronts and backs.
+- **Output (`produce.zig`):** `imposed` collects the pieces from every solve in build-sheet row order; `sheetSide` moves each piece's shapes and text onto its cell (or back); `imposedFiles` writes each sheet's front and back as print SVGs on the media page and, for a cutter, a cut SVG with registration marks. Write plan files includes them.
+- **Interface:** a print operation's Properties: Lay pieces out on sheets, its build sheets, Media, Landscape, Printer margin, Cut with, Bleed, Gutter, Turn pieces, Backs, Back offset, and the count of sheets. The manufacturing view shows the contact sheets beside the parts: fronts in a row, backs under them, printable area dashed. `GRAVEN_SAMPLE=deeds GRAVEN_PLAN_VIEW=1`: the deeds (with back faces) on Letter by guillotine, backs flipped on the long edge. Built-in process "Generic office inkjet printer".
+- **Checked:** tests "imposition: …" (three, impose) and "an imposed deck…" (produce); keyboard SVG unchanged; the sample under Xvfb.
+- **Not yet:** clipping each piece's print to its bleed box (images rely on `printSvg`'s two passes); a cutter's cut paths are the pieces' boxes, not their sketch outlines (rounded corners); sheet labels in the contact sheet; clicking a piece to reach its row; PDF (plan 6); editing a back face's text on the canvas.
+
 ## Tables: on prototypes, filled from each piece's row; on the canvas, mirroring a sheet (2026-12-05, plan 4 built)
 
 The owner (2026-12-05): tables in place of wrapped slot text and tab stops; a table goes anywhere a track can go; its cells take the piece's own row, or the whole table mirrors a sheet range (both).

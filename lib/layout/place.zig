@@ -46,6 +46,9 @@ pub const PlacedTile = struct {
     /// `model.Grid`); then `region` and `row` mean nothing. A hole's shapes
     /// are cut through the panel; a legend has none.
     grid: ?model.GridRole = null,
+    /// The prototype it is drawn as, when not its own: its back face
+    /// (`Placed.backs`).
+    face_of: model.PrototypeId = .none,
 };
 
 pub const PlacedLabel = struct {
@@ -342,6 +345,42 @@ fn textItems(al: Allocator, style: StyleId, text: []const u8) Allocator.Error![]
     return out.items;
 }
 
+/// How tile `pid` looks drawn as prototype `proto` (its own, or its back
+/// face's) in `pitch_box`: its sketch's shapes (its drawing under its
+/// pictures and outlines), else its art stretched, else plain; problems
+/// into `out_issues` as on region `ri`, row `sg`.
+fn faceShapes(a: Allocator, m: *const Model, labels: *Labels, pid: TileId, proto: *const model.TilePrototype, unit: f64, pitch_box: Box, out_issues: *std.ArrayList(Issue), ri: usize, sg: usize) Error![]const art.Shape {
+        const from_sketch: ?[]const art.Shape = if (proto.sketch) |ps| blk: {
+            const images = try m.pictureImages(a, ps.sketch, pid);
+            const got = try labels.sketchShapes(a, ps, m.tileConst(pid).params.items, pitch_box, images);
+            if (got == null) try out_issues.append(a, .{ .kind = .tile_sketch, .tile = pid, .region = ri, .row = sg, .sketch_fault = labels.sketchFault(ps, m.tileConst(pid).params.items, pitch_box, images) });
+            // Its drawing (fills and ink) under its pictures
+            // and outlines, fills in its colour slots'
+            // colours for this piece.
+            if (got) |shapes| if (labels.sketchSolved(ps, m.tileConst(pid).params.items, pitch_box, images)) |sv| if (sv.sketch) |*solved_sk| {
+                const drawn = m.tileFigureShapes(a, solved_sk, ps.from, try m.tileColours(a, pid)) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => null,
+                };
+                if (drawn) |fs| {
+                    const moved = try art.transformShapes(a, fs, Labels.sketchMove(ps, pitch_box));
+                    const both = try a.alloc(art.Shape, moved.len + shapes.len);
+                    @memcpy(both[0..moved.len], moved);
+                    @memcpy(both[moved.len..], shapes);
+                    break :blk both;
+                }
+            };
+            break :blk got;
+        } else null;
+        return if (from_sketch) |fs| fs else if (proto.art) |pa| art.stretch(a, pa, unit, pitch_box) catch |err| switch (err) {
+            error.CurveCrossesCut => blk: {
+                try out_issues.append(a, .{ .kind = .tile_art, .tile = pid, .region = ri, .row = sg });
+                break :blk try art.plainShapes(a, proto.*, unit, pitch_box);
+            },
+            else => |e| return e,
+        } else try art.plainShapes(a, proto.*, unit, pitch_box);
+}
+
 /// A table cell's content, for laying out its grid.
 const GridCell = struct { row: usize, col: usize, style: StyleId, items: []const model.Item };
 
@@ -534,6 +573,10 @@ pub const Placed = struct {
     /// Where the panel's threads go on into other panels.
     exits: []const Handoff = &.{},
     tiles: []const PlacedTile,
+    /// Back faces (plan 5): a tile's back, drawn as its prototype's back
+    /// face in its box, and their text; shown only on a print's reverse.
+    backs: []const PlacedTile = &.{},
+    back_labels: []const PlacedLabel = &.{},
     tracks: []const PlacedTrack = &.{},
     items: []const PlacedItem = &.{},
     /// The panel's line art, in the panel frame.
@@ -1637,7 +1680,7 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
     for (tiles) |pt| {
         // A hole shows nothing of its prototype's text.
         if (pt.spacer or pt.grid == .hole) continue;
-        const proto = m.prototypeOf(pt.id);
+        const proto = if (pt.face_of != .none) m.proto(pt.face_of) else m.prototypeOf(pt.id);
         // Its tables' grids, for their cells' boxes.
         const grids = try a.alloc(TableGrid, proto.tables.len);
         for (proto.tables, grids) |t, *g| g.* = try tileTableGrid(a, m, labels, pt.id, proto.*, t, pt.face);
@@ -1904,6 +1947,11 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     var flows: std.ArrayList(PlacedFlow) = .empty;
     var exits: std.ArrayList(Handoff) = .empty;
     var placed_labels: std.ArrayList(PlacedLabel) = .empty;
+    // Back faces' text (plan 5): kept apart, drawn only on a sheet's
+    // reverse.
+    var back_labels: std.ArrayList(PlacedLabel) = .empty;
+    var back_tiles: std.ArrayList(PlacedTile) = .empty;
+    var back_start: usize = std.math.maxInt(usize);
     var wraps: std.ArrayList(PlacedWrap) = .empty;
     // A panel's outline; a workspace has none to keep to.
     const outline: ?Box = if (parent.panelIndex()) |pi| .{ .x0 = 0, .y0 = 0, .x1 = m.panels.items[pi].w, .y1 = m.panels.items[pi].h } else null;
@@ -2061,6 +2109,27 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         if (!own) {
             try tileRegions(a, m, labels, tiles.items, &synth, &synth_items, &synth_owner, &synth_which);
             try canvasTableRegions(a, m, labels, parent, &synth, &synth_items, &synth_owner, &synth_which, &placed_rules);
+            // Back faces: each tile whose prototype has one, drawn as it
+            // in the same box, its text set by the same pass.
+            for (tiles.items) |pt| {
+                if (pt.spacer or pt.grid != null) continue;
+                const front = m.prototypeOf(pt.id);
+                const b = m.backOf(pt.id) orelse continue;
+                const unit = b.unitIn(front.unitIn(pt.pitch_box.height()));
+                const body = b.body_inset.inset(pt.pitch_box);
+                try back_tiles.append(a, .{
+                    .id = pt.id,
+                    .region = pt.region,
+                    .row = pt.row,
+                    .pitch_box = pt.pitch_box,
+                    .body = body,
+                    .face = b.face_inset.inset(body),
+                    .shapes = try faceShapes(a, m, labels, pt.id, b, unit, pt.pitch_box, &junk_issues, pt.region, pt.row),
+                    .face_of = front.back,
+                });
+            }
+            back_start = synth.items.len;
+            try tileRegions(a, m, labels, back_tiles.items, &synth, &synth_items, &synth_owner, &synth_which);
         }
         const regs: []const model.TileRegion = if (own) m.regionsIn(parent) else synth.items;
         for (regs, 0..) |region, ri| {
@@ -2479,7 +2548,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 if (line_ends and endsIn(cuts.items, index, .hyphen)) if (try labels.get(.{ .style = item.what.run.style, .anchor = .start, .box = null, .markup = hyphen_markup })) |hr| {
                     const cap = labels.context(item.what.run.style).?.cap_height;
                     const hd = hr.design;
-                    try placed_labels.append(a, .{
+                    try (if (!own and ri >= back_start) &back_labels else &placed_labels).append(a, .{
                         .member = if (own) thread[path.member.items[sg]] else null,
                         .tile = if (own) null else synth_owner.items[ri],
                         .slot = if (own) item_of.items[index] else synth_which.items[ri],
@@ -2501,35 +2570,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             try tiles.append(a, .{ .id = pid, .region = ri, .row = sg, .pitch_box = pitch_box, .body = pitch_box, .face = pitch_box, .shapes = &.{}, .spacer = true });
                             continue;
                         }
-                        const from_sketch: ?[]const art.Shape = if (proto.sketch) |ps| blk: {
-                            const images = try m.pictureImages(a, ps.sketch, pid);
-                            const got = try labels.sketchShapes(a, ps, m.tileConst(pid).params.items, pitch_box, images);
-                            if (got == null) try out_issues.append(a, .{ .kind = .tile_sketch, .tile = pid, .region = ri, .row = sg, .sketch_fault = labels.sketchFault(ps, m.tileConst(pid).params.items, pitch_box, images) });
-                            // Its drawing (fills and ink) under its pictures
-                            // and outlines, fills in its colour slots'
-                            // colours for this piece.
-                            if (got) |shapes| if (labels.sketchSolved(ps, m.tileConst(pid).params.items, pitch_box, images)) |sv| if (sv.sketch) |*solved_sk| {
-                                const drawn = m.tileFigureShapes(a, solved_sk, ps.from, try m.tileColours(a, pid)) catch |err| switch (err) {
-                                    error.OutOfMemory => return error.OutOfMemory,
-                                    else => null,
-                                };
-                                if (drawn) |fs| {
-                                    const moved = try art.transformShapes(a, fs, Labels.sketchMove(ps, pitch_box));
-                                    const both = try a.alloc(art.Shape, moved.len + shapes.len);
-                                    @memcpy(both[0..moved.len], moved);
-                                    @memcpy(both[moved.len..], shapes);
-                                    break :blk both;
-                                }
-                            };
-                            break :blk got;
-                        } else null;
-                        const shapes = if (from_sketch) |fs| fs else if (proto.art) |pa| art.stretch(a, pa, unit, pitch_box) catch |err| switch (err) {
-                            error.CurveCrossesCut => blk: {
-                                try out_issues.append(a, .{ .kind = .tile_art, .tile = pid, .region = ri, .row = sg });
-                                break :blk try art.plainShapes(a, proto.*, unit, pitch_box);
-                            },
-                            else => |e| return e,
-                        } else try art.plainShapes(a, proto.*, unit, pitch_box);
+                        const shapes = try faceShapes(a, m, labels, pid, proto, unit, pitch_box, out_issues, ri, sg);
                         const face = proto.face_inset.inset(body);
                         const rules = try tileTableRules(a, m, labels, pid, proto.*, face);
                         const all_shapes = if (rules.len == 0) shapes else ab: {
@@ -2581,7 +2622,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                             .{ .x0 = band.x0 + start, .x1 = band.x0 + end, .y0 = band.y0, .y1 = band.y1 }
                         else
                             .{ .x0 = band.x0, .x1 = band.x1, .y1 = band.y1 - start, .y0 = band.y1 - end };
-                        try placed_labels.append(a, .{
+                        try (if (!own and ri >= back_start) &back_labels else &placed_labels).append(a, .{
                             .member = if (own) thread[path.member.items[sg]] else null,
                             .run = if (own) .{ .region = fri, .parent = fpi, .item = item_of.items[index], .from = src_off.items[first], .len = src_off.items[index] + src_len.items[index] - src_off.items[first] } else null,
                             .tile_run = if (own) null else .{ .item = item_of.items[index], .from = src_off.items[first], .len = src_off.items[index] + src_len.items[index] - src_off.items[first] },
@@ -2677,7 +2718,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // A tile track's problems are its tile's.
     for (junk_issues.items) |i| {
         const r = i.region orelse continue;
-        if (r >= synth_owner.items.len) continue;
+        if (r >= synth_owner.items.len or r >= back_start) continue;
         // A canvas table's cell: its problems are dropped for now.
         const owner = synth_owner.items[r] orelse continue;
         const kind: @TypeOf(i.kind) = switch (i.kind) {
@@ -2741,6 +2782,9 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     for (placed_labels.items) |*l| if (l.tile) |tid| {
         l.color = try m.tileTextColour(a, tid, l.slot);
     };
+    for (back_labels.items) |*l| if (l.tile) |tid| {
+        l.color = try m.faceTextColour(a, tid, true, l.slot);
+    };
 
     // Runs of text in tracks reach past the tiles' boxes: the bounds hold
     // their ink too, so a canvas with only text still has extents.
@@ -2778,6 +2822,8 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         .edge = edge,
         .body = body,
         .tiles = try tiles.toOwnedSlice(a),
+        .backs = try back_tiles.toOwnedSlice(a),
+        .back_labels = try back_labels.toOwnedSlice(a),
         .tracks = try tracks.toOwnedSlice(a),
         .items = try placed_items.toOwnedSlice(a),
         .art = try placed_art.toOwnedSlice(a),

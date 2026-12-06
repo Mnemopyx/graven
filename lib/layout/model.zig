@@ -667,6 +667,12 @@ pub const TilePrototype = struct {
     colours: []const ColourSlot = &.{},
     /// Its tables (`TileTable`).
     tables: []const TileTable = &.{},
+    /// Its back face (plan 5, the owner 2026-12-05): a prototype of its
+    /// own (its sketch, art and tracks) drawn on the piece's reverse, its
+    /// tracks filled from the piece's build sheet row as the front's are.
+    back: PrototypeId = .none,
+    /// For a back face: the prototype it is the back of.
+    back_of: PrototypeId = .none,
     /// The 3D references its tiles carry, by tile size (see `TileSolid`).
     solids: []const TileSolid = &.{},
     /// Its tiles' height in 3D views where they carry no 3D reference, mm:
@@ -6664,9 +6670,11 @@ pub const Model = struct {
     /// Prototype `id`'s build sheets: a column for each of its table cells
     /// that has none (and no text of its own).
     fn addCellColumns(m: *Model, id: PrototypeId) Error!void {
+        // A back face's cells go in its front's sheets.
+        const front = if (m.proto(id).back_of != .none) m.proto(id).back_of else id;
         for (m.sheets.items) |*sh| {
             const b = sh.build orelse continue;
-            if (b.prototype != id) continue;
+            if (b.prototype != front) continue;
             for (m.proto(id).tracks) |tt| {
                 if (tt.cell == null or tt.text.len > 0) continue;
                 const has = for (sh.columns.items) |c| {
@@ -6774,8 +6782,41 @@ pub const Model = struct {
     /// The track of tile `tile`'s prototype called `name`.
     pub fn tileTrackNamed(m: *const Model, tile_id: TileId, name: []const u8) ?ObjectId {
         for (m.prototypeOf(tile_id).tracks) |tt| if (std.mem.eql(u8, tt.name, name)) return tt.id;
+        if (m.backOf(tile_id)) |b| for (b.tracks) |tt| if (std.mem.eql(u8, tt.name, name)) return tt.id;
         return null;
     }
+
+    /// Tile `tile_id`'s back face's prototype, if its prototype has one.
+    pub fn backOf(m: *const Model, tile_id: TileId) ?*const TilePrototype {
+        const b = m.prototypeOf(tile_id).back;
+        if (b == .none or m.protoIndex(b) == null) return null;
+        return m.proto(b);
+    }
+
+    /// Tile `tile_id`'s track `track`, on its front or its back.
+    pub fn tileTrackOf(m: *const Model, tile_id: TileId, track: ObjectId) ?TileTrack {
+        for (m.prototypeOf(tile_id).tracks) |tt| if (tt.id == track) return tt;
+        if (m.backOf(tile_id)) |b| for (b.tracks) |tt| if (tt.id == track) return tt;
+        return null;
+    }
+
+    /// Gives prototype `id` a back face: a new prototype "<name> back" of
+    /// its sizes and insets, no tracks yet. Returns it (its existing one if
+    /// it has one).
+    pub fn addBackFace(m: *Model, id: PrototypeId) Error!PrototypeId {
+        if (m.protoIndex(id) == null) return error.NoSuchPrototype;
+        const p = m.proto(id).*;
+        if (p.back != .none and m.protoIndex(p.back) != null) return p.back;
+        if (p.back_of != .none) return error.BadValue;
+        const name = try std.fmt.allocPrint(m.a(), "{s} back", .{p.name});
+        var b: TilePrototype = .{ .name = name, .unit = p.unit, .expand = p.expand, .widths = p.widths, .heights = p.heights, .body_inset = p.body_inset, .face_inset = p.face_inset, .back_of = id };
+        b.id = .none;
+        const bid = try m.addPrototype(b);
+        m.proto(id).back = bid;
+        m.revision += 1;
+        return bid;
+    }
+
 
     /// Where track `track` is among tile `tile_id`'s prototype's tracks.
     pub fn tileTrackIndex(m: *const Model, tile_id: TileId, track: ObjectId) ?usize {
@@ -6836,9 +6877,7 @@ pub const Model = struct {
     /// Where a legend sheet drives that slot, its cell is set instead.
     pub fn setTileTrackText(m: *Model, tile_id: TileId, track: ObjectId, text: []const u8) Error!void {
         if (m.tileIndex(tile_id) == null) return error.NoSuchTile;
-        const tt = for (m.prototypeOf(tile_id).tracks) |tt| {
-            if (tt.id == track) break tt;
-        } else return error.NoSuchTrack;
+        const tt = m.tileTrackOf(tile_id, track) orelse return error.NoSuchTrack;
         if (m.sheetCellOf(tile_id, tt.name)) |c| {
             m.sheets.items[c.sheet].rows.items[c.row].cells.items[c.col] = try m.a().dupe(u8, text);
             try m.syncSheets();
@@ -6850,9 +6889,7 @@ pub const Model = struct {
 
     /// Sets a slot's content as `setTileTrackText` does, whatever drives it.
     fn writeSlot(m: *Model, tile_id: TileId, track: ObjectId, text: []const u8) Error!void {
-        const tt = for (m.prototypeOf(tile_id).tracks) |tt| {
-            if (tt.id == track) break tt;
-        } else return error.NoSuchTrack;
+        const tt = m.tileTrackOf(tile_id, track) orelse return error.NoSuchTrack;
         const f = m.tileFlow(tile_id, track) orelse blk: {
             const t = m.tile(tile_id);
             try t.flows.append(m.a(), .{ .id = m.newId(), .track = track });
@@ -7010,6 +7047,12 @@ pub const Model = struct {
                 if (t.colour) |f| dt.colour = try m.dupeFinish(f);
             }
             d.targets = ts;
+            if (op.impose) |imp| {
+                var di = imp;
+                di.sheets = try m.a().dupe(ObjectId, imp.sheets);
+                di.media.name = try m.a().dupe(u8, imp.media.name);
+                d.impose = di;
+            }
         }
         c.operations = ops;
         return c;
@@ -7898,8 +7941,15 @@ pub const Model = struct {
     /// The colour of tile `tid`'s text in its prototype's track `k`
     /// (plan 3): its colour slot's, else the track's own; null: the ink.
     pub fn tileTextColour(m: *const Model, al: Allocator, tid: ObjectId, k: usize) Allocator.Error!?art_.Color {
+        return m.faceTextColour(al, tid, false, k);
+    }
+
+    /// The same for its front, or (`back`) its back face's track `k`; a
+    /// back's colour slots are its front's (the piece's row).
+    pub fn faceTextColour(m: *const Model, al: Allocator, tid: ObjectId, back: bool, k: usize) Allocator.Error!?art_.Color {
         const ti = m.tileIndex(tid) orelse return null;
-        const pi = m.protoIndex(m.tiles.items[ti].prototype) orelse return null;
+        const front = m.protoIndex(m.tiles.items[ti].prototype) orelse return null;
+        const pi = if (back) (m.protoIndex(m.prototypes.items[front].back) orelse return null) else front;
         const p = m.prototypes.items[pi];
         if (k >= p.tracks.len) return null;
         const tt = p.tracks[k];
@@ -8183,11 +8233,12 @@ pub const Model = struct {
         if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
         if (m.flowIndex(into) == null) return error.NoSuchObject;
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = .none };
-        for (m.proto(prototype).tracks) |tt| {
+        const back_tracks: []const TileTrack = if (m.proto(prototype).back != .none and m.protoIndex(m.proto(prototype).back) != null) m.proto(m.proto(prototype).back).tracks else &.{};
+        for ([_][]const TileTrack{ m.proto(prototype).tracks, back_tracks }) |list| for (list) |tt| {
             if (tt.text.len > 0) continue;
             try sh.columns.append(m.a(), try m.a().dupe(u8, tt.name));
             try sh.measures.append(m.a(), .{});
-        }
+        };
         try sh.columns.append(m.a(), "Quantity");
         try sh.measures.append(m.a(), .{ .kind = .number });
         // A column of colours for each colour slot.

@@ -278,3 +278,208 @@ pub fn folder(a: Allocator, doc_path: ?[]const u8, project_dir: ?[]const u8, mp:
     const leaf = try std.fmt.allocPrint(a, "{s} {s}", .{ stem, plan_name });
     return if (dir.len > 0) try std.fs.path.join(a, &.{ dir, leaf }) else leaf;
 }
+
+// Imposition (plan 5) ---------------------------------------------------------
+
+const impose = @import("impose.zig");
+
+/// A print operation's imposition worked out: its pieces (the tiles its
+/// build sheets made, in their rows' order) where they are placed, and
+/// its sheets.
+pub const Imposed = struct {
+    imp: manufacture.Imposition,
+    pieces: []const impose.Piece,
+    /// Each piece's placement: the solve it is in, and its tile and back
+    /// there (indices into `tiles` and `backs`).
+    from: []const struct { placed: *const place.Placed, tile: usize, back: ?usize },
+    sheets: []const impose.Sheet,
+    skipped: []const usize,
+};
+
+/// The pieces `imp` lays out, found in `placeds` (every workspace's and
+/// panel's solve), and its sheets.
+pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition, placeds: []const *const place.Placed) Allocator.Error!Imposed {
+    const From = @typeInfo(@FieldType(Imposed, "from")).pointer.child;
+    const Found = struct { sheet: usize, row: usize, copy: u32, piece: impose.Piece, from: From };
+    var found: std.ArrayList(Found) = .empty;
+    for (placeds) |pl| for (pl.tiles, 0..) |pt, ti| {
+        if (pt.spacer or pt.grid != null) continue;
+        const made = m.tileConst(pt.id).made orelse continue;
+        const sk = for (imp.sheets, 0..) |sid, k| {
+            if (sid == made.sheet) break k;
+        } else continue;
+        const si = m.sheetIndex(made.sheet) orelse continue;
+        const row = for (m.sheets.items[si].rows.items, 0..) |r, k| {
+            if (r.id == made.row) break k;
+        } else continue;
+        const back: ?usize = for (pl.backs, 0..) |b, k| {
+            if (b.id == pt.id) break k;
+        } else null;
+        try found.append(a, .{ .sheet = sk, .row = row, .copy = made.copy, .piece = .{ .tile = pt.id, .w = pt.body.width(), .h = pt.body.height() }, .from = .{ .placed = pl, .tile = ti, .back = back } });
+    };
+    std.mem.sort(Found, found.items, {}, struct {
+        fn lt(_: void, x: Found, y: Found) bool {
+            if (x.sheet != y.sheet) return x.sheet < y.sheet;
+            if (x.row != y.row) return x.row < y.row;
+            return x.copy < y.copy;
+        }
+    }.lt);
+    const pieces = try a.alloc(impose.Piece, found.items.len);
+    const from = try a.alloc(From, found.items.len);
+    for (found.items, pieces, from) |f, *p, *fr| {
+        p.* = f.piece;
+        fr.* = f.from;
+    }
+    const got = try impose.layout(a, imp, pieces);
+    return .{ .imp = imp, .pieces = pieces, .from = from, .sheets = got.sheets, .skipped = got.skipped };
+}
+
+/// The map taking box `from` (a piece in its design) onto `to` (its cell
+/// on a sheet), turned `turn` degrees about its centre.
+pub fn cellMap(from: geom.Box, to: geom.Box, turn: f64) geom.Affine {
+    const t = std.math.degreesToRadians(turn);
+    const c = @cos(t);
+    const s = @sin(t);
+    const fc: geom.Point = .{ .x = (from.x0 + from.x1) / 2, .y = (from.y0 + from.y1) / 2 };
+    const tc: geom.Point = .{ .x = (to.x0 + to.x1) / 2, .y = (to.y0 + to.y1) / 2 };
+    // p ↦ R (p − fc) + tc.
+    return .{ .a = c, .b = s, .c = -s, .d = c, .e = tc.x - (c * fc.x - s * fc.y), .f = tc.y - (s * fc.x + c * fc.y) };
+}
+
+/// What one side of sheet `k` prints, as a placement (`printSvg` and the
+/// canvas draw it): each piece's (or back's) shapes and text moved onto
+/// its cell, and the sheet's cut lines or crop marks as hairline ink.
+pub fn sheetSide(a: Allocator, im: Imposed, k: usize, back: bool) Allocator.Error!place.Placed {
+    const sh = im.sheets[k];
+    var arts: std.ArrayList(place.PlacedArt) = .empty;
+    var labels: std.ArrayList(place.PlacedLabel) = .empty;
+    const cells = if (back) sh.backs else sh.cells;
+    for (cells) |c| {
+        const fr = im.from[c.piece];
+        const pt = if (back) (if (fr.back) |bi| fr.placed.backs[bi] else continue) else fr.placed.tiles[fr.tile];
+        const front_body = fr.placed.tiles[fr.tile].body;
+        const map = cellMap(front_body, c.box, c.turn);
+        try arts.append(a, .{ .index = c.piece, .box = c.box, .shapes = try @import("art.zig").transformShapes(a, pt.shapes, map) });
+        const src = if (back) fr.placed.back_labels else fr.placed.labels;
+        for (src) |l| {
+            if (l.tile != pt.id) continue;
+            var n = l;
+            const lin = l.lin;
+            n.lin = .{ .a = map.a * lin.a + map.c * lin.b, .b = map.b * lin.a + map.d * lin.b, .c = map.a * lin.c + map.c * lin.d, .d = map.b * lin.c + map.d * lin.d, .e = 0, .f = 0 };
+            n.origin = map.apply(l.origin);
+            n.unmapped = null;
+            var bx: geom.Box = .empty;
+            for ([_]geom.Point{ .{ .x = l.box.x0, .y = l.box.y0 }, .{ .x = l.box.x1, .y = l.box.y0 }, .{ .x = l.box.x0, .y = l.box.y1 }, .{ .x = l.box.x1, .y = l.box.y1 } }) |q| bx = bx.addPoint(map.apply(q));
+            n.box = bx;
+            try labels.append(a, n);
+        }
+    }
+    // Cut lines and crop marks on the front only.
+    if (!back and sh.lines.len > 0) {
+        var polys: std.ArrayList(geom.stroke.Polyline) = .empty;
+        for (sh.lines) |ln| try polys.append(a, .{ .pts = try a.dupe(geom.Point, &.{ ln.p0, ln.p1 }) });
+        const o = try geom.stroke.stroke(a, polys.items, .{ .width = 0.2, .cap = .butt, .join = .miter, .miter_limit = 4 }, 0.01);
+        const shapes = try a.alloc(@import("art.zig").Shape, 1);
+        shapes[0] = .{ .name = "marks", .outline = o, .paint = .{ .fill = .{ .solid = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b } } } };
+        try arts.append(a, .{ .index = std.math.maxInt(usize), .box = o.bounds(), .shapes = shapes });
+    }
+    const size = im.imp.size();
+    return .{
+        .arena = .init(std.heap.page_allocator),
+        .tiles = &.{},
+        .art = arts.items,
+        .labels = labels.items,
+        .issues = &.{},
+        .bounds = .{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y },
+    };
+}
+
+/// A print operation's files when it imposes: each sheet's front (and
+/// back, when it has backs) as a print SVG on the media's page, and for a
+/// cutter each sheet's cut, its pieces' outlines registered by marks.
+pub fn imposedFiles(a: Allocator, m: *const model.Model, im: Imposed, op_name: []const u8, k_op: usize, faces: []const *font.Face) ![]const File {
+    var files: std.ArrayList(File) = .empty;
+    const size = im.imp.size();
+    const page: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y };
+    const name = try safe(a, op_name);
+    for (im.sheets, 0..) |sh, k| {
+        var marks: std.ArrayList(output.Mark) = .empty;
+        for (sh.marks) |p| try marks.append(a, .{ .at = p, .size = impose.mark_size });
+        const front = try sheetSide(a, im, k, false);
+        try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{d} {s} sheet {d} front.svg", .{ k_op + 1, name, k + 1 }), .data = try output.printSvg(a, &front, faces, page, marks.items, m.image_files.items, "#1d1d1b"), .op = k_op });
+        if (sh.backs.len > 0) {
+            const back = try sheetSide(a, im, k, true);
+            if (back.art.len > 0 or back.labels.len > 0)
+                try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{d} {s} sheet {d} back.svg", .{ k_op + 1, name, k + 1 }), .data = try output.printSvg(a, &back, faces, page, &.{}, m.image_files.items, "#1d1d1b"), .op = k_op });
+        }
+        if (im.imp.method == .cutter) {
+            var runs: std.ArrayList([]const geom.Point) = .empty;
+            var closed: std.ArrayList(bool) = .empty;
+            for (sh.cells) |c| {
+                const b = c.box;
+                try runs.append(a, try a.dupe(geom.Point, &.{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } }));
+                try closed.append(a, true);
+            }
+            try files.append(a, .{ .name = try std.fmt.allocPrint(a, "{d} {s} sheet {d} cut.svg", .{ k_op + 1, name, k + 1 }), .data = try output.cutSvg(a, runs.items, closed.items, page, marks.items, cut_stroke, cut_width), .op = k_op });
+        }
+    }
+    return files.items;
+}
+
+test "an imposed deck: each piece's text moved onto its cell, backs behind fronts" {
+    const testdata = @import("graven_testdata");
+    const gpa = std.testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: model.Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Sheet", 400, 400);
+    const body = try m.addStyle("Body", .{ .cap_height = 3 });
+    const rows = try m.addTracks(.{ .panel = p }, .{ .name = "Deck", .origin = .{ .x = 10, .y = 380 }, .style = body, .count = 1, .length = 4, .pitch = 88 });
+    const deck = m.trackFlow(.{ .panel = p }, rows).?.id;
+    const card = try m.addPrototype(.{ .name = "Card", .unit = 63, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{88.0 / 63.0}, .tracks = &.{.{ .name = "title", .style = body }} });
+    const back = try m.addBackFace(card);
+    _ = try m.addPrototypeTrack(back, .{ .name = "back title", .style = body });
+    const id = try m.addBuildSheet("Cards", card, deck);
+    try m.addSheetRow(id, null, "Two");
+    try m.setSheetCell(id, 0, 1, "One");
+    try m.setSheetCell(id, 1, 1, "Two");
+    const si = m.sheetIndex(id).?;
+    const bc = for (m.sheets.items[si].columns.items, 0..) |c, k| {
+        if (std.mem.eql(u8, c, "back title")) break k;
+    } else return error.TestUnexpectedResult;
+    try m.setSheetCell(id, 0, bc + 1, "Starward");
+    try m.setSheetCell(id, 1, bc + 1, "Starward");
+    try m.syncSheets();
+    var labels: place.Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    var s = try place.solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s.deinit();
+    try std.testing.expectEqual(2, s.backs.len);
+    try std.testing.expect(s.back_labels.len >= 2);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const im = try imposed(a, &m, .{ .sheets = &.{id} }, &.{&s});
+    try std.testing.expectEqual(2, im.pieces.len);
+    try std.testing.expectEqual(1, im.sheets.len);
+    const front = try sheetSide(a, im, 0, false);
+    const rear = try sheetSide(a, im, 0, true);
+    // Each piece's text inside its cell, front and back.
+    for ([_]struct { pl: place.Placed, cells: []const impose.Cell }{ .{ .pl = front, .cells = im.sheets[0].cells }, .{ .pl = rear, .cells = im.sheets[0].backs } }) |side| {
+        var n: usize = 0;
+        for (side.pl.labels) |l| {
+            const c = for (side.cells) |c| {
+                if (c.tile == l.tile.?) break c;
+            } else return error.TestUnexpectedResult;
+            try std.testing.expect(l.box.x0 >= c.box.x0 - 1e-6 and l.box.x1 <= c.box.x1 + 1e-6);
+            try std.testing.expect(l.box.y0 >= c.box.y0 - 1e-6 and l.box.y1 <= c.box.y1 + 1e-6);
+            n += 1;
+        }
+        try std.testing.expect(n >= 2);
+    }
+    const files = try imposedFiles(a, &m, im, "Print", 0, &faces);
+    try std.testing.expectEqual(2, files.len);
+}

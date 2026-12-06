@@ -25,6 +25,7 @@ const std = @import("std");
 const model = @import("model.zig");
 const process = @import("process.zig");
 const art = @import("art.zig");
+const geom = @import("graven_geom");
 
 const Allocator = std.mem.Allocator;
 const ObjectId = model.ObjectId;
@@ -230,6 +231,103 @@ pub const Operation = struct {
     /// A cut's tabs: bridges left uncut, holding each piece in the sheet
     /// until broken out by hand.
     tabs: Tabs = .{},
+    /// A print's imposition (plan 5): the pieces build sheets make, laid
+    /// out on sheets of media; null: it prints its targets as they are.
+    impose: ?Imposition = null,
+};
+
+/// A sheet a printer takes: its size (portrait, mm), and how far in from
+/// each edge it can print.
+pub const Media = struct {
+    name: []const u8 = "Letter",
+    w: f64 = 215.9,
+    h: f64 = 279.4,
+    margin: f64 = 5,
+};
+
+/// Media sizes offered (ISO, North American, the press's SRA3).
+pub const media_sizes = [_]Media{
+    .{ .name = "Letter", .w = 215.9, .h = 279.4 },
+    .{ .name = "Legal", .w = 215.9, .h = 355.6 },
+    .{ .name = "Tabloid", .w = 279.4, .h = 431.8 },
+    .{ .name = "A5", .w = 148, .h = 210 },
+    .{ .name = "A4", .w = 210, .h = 297 },
+    .{ .name = "A3", .w = 297, .h = 420 },
+    .{ .name = "SRA3", .w = 320, .h = 450 },
+};
+
+/// How the pieces are cut from a printed sheet (plan 5, the owner
+/// 2026-12-05: all three).
+pub const CutMethod = enum {
+    /// A guillotine or trimmer: pieces share their cuts (no gutter, bleed
+    /// only round the outside), cut lines marked in the margins.
+    guillotine,
+    /// Scissors or a craft knife: a gutter between pieces, crop marks at
+    /// their corners.
+    scissors,
+    /// A die, laser or blade cutter: the pieces' outlines cut, the sheet
+    /// registered by marks.
+    cutter,
+
+    pub fn label(c: CutMethod) []const u8 {
+        return switch (c) {
+            .guillotine => "Guillotine or trimmer",
+            .scissors => "Scissors or craft knife",
+            .cutter => "Die, laser or blade cutter",
+        };
+    }
+};
+
+/// How a duplex sheet turns over: its backs mirrored across its long or
+/// its short edge.
+pub const BackFlip = enum {
+    none,
+    long_edge,
+    short_edge,
+
+    pub fn label(b: BackFlip) []const u8 {
+        return switch (b) {
+            .none => "None",
+            .long_edge => "Flip on long edge",
+            .short_edge => "Flip on short edge",
+        };
+    }
+};
+
+/// A print operation's imposition (plan 5): the pieces of `sheets` (build
+/// sheets, in their rows' order, each row's copies) on media.
+pub const Imposition = struct {
+    sheets: []const ObjectId = &.{},
+    media: Media = .{},
+    landscape: bool = false,
+    method: CutMethod = .scissors,
+    /// Print past each piece's edge, mm.
+    bleed: f64 = 1.5,
+    /// Between pieces, mm; below 0: the method's (`gutterFor`).
+    gutter: f64 = -1,
+    /// Pieces may turn a quarter to fit more to a sheet.
+    turn: bool = true,
+    backs: BackFlip = .long_edge,
+    /// Where the printer puts a back against where it should, mm: the
+    /// backs are moved back by it.
+    back_offset: geom.Point = .{ .x = 0, .y = 0 },
+
+    /// The gutter used: its own, else none for a guillotine (cuts shared),
+    /// twice the bleed for a cutter, twice the bleed and a lane for crop
+    /// marks for scissors.
+    pub fn gutterFor(i: Imposition) f64 {
+        if (i.gutter >= 0) return i.gutter;
+        return switch (i.method) {
+            .guillotine => 0,
+            .cutter => 2 * i.bleed,
+            .scissors => 2 * i.bleed + 3,
+        };
+    }
+
+    /// The media's size as it is used.
+    pub fn size(i: Imposition) geom.Point {
+        return if (i.landscape) .{ .x = i.media.h, .y = i.media.w } else .{ .x = i.media.w, .y = i.media.h };
+    }
 };
 
 /// Tabs on a cut (the owner, 2026-11-30): `per_piece` bridges `width` mm

@@ -465,6 +465,7 @@ pub const builtins = [_]Profile{
     .{ .name = "Generic fibre laser marker", .params = .{ .laser_engrave = .{ .spot = 0.03, .depth_per_pass = 0.01, .bed = .{ 200, 200 } } } },
     .{ .name = "Generic waterjet", .params = .{ .waterjet = .{} } },
     .{ .name = "Generic flatbed UV print, 600 dpi", .params = .{ .print = .{} } },
+    .{ .name = "Generic office inkjet printer", .params = .{ .print = .{} } },
     .{ .name = "Generic drag-knife cutter", .params = .{ .blade_cut = .{} } },
     .{ .name = "Generic steered-knife cutter", .params = .{ .blade_cut = .{ .blade = .steered, .tip_offset = 0, .corner = .lift, .corner_angle = 25, .overcut = 1.0, .depth_per_pass = 0.2, .max_passes = 20, .max_thickness = 2.4 } } },
     .{ .name = "Generic rotary-blade cutter", .params = .{ .blade_cut = .{ .blade = .rotary, .tip_offset = 0, .corner = .lift, .corner_angle = 25, .overcut = 0.5, .depth_per_pass = 2.0, .max_passes = 1, .max_thickness = 2.0 } } },

@@ -34,6 +34,7 @@ pub const workarea = @import("workarea.zig");
 pub const check = @import("check.zig");
 pub const threemf = @import("threemf.zig");
 pub const produce = @import("produce.zig");
+pub const impose = @import("impose.zig");
 pub const ground = @import("ground.zig");
 pub const legend = @import("legend.zig");
 pub const render = @import("render.zig");
