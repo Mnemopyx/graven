@@ -21,6 +21,9 @@ pub const Starter = enum {
     /// A new part with an engraved nameplate: a plate, two screw holes, a
     /// border and a name centred on it.
     nameplate,
+    /// The board-game guide (plan 11): its project made, its first
+    /// chapter started, the Guide pane open.
+    board_game,
 };
 
 pub const UseCase = struct {
@@ -109,5 +112,15 @@ pub const all = [_]UseCase{
             "T draws another line of text where you drag.",
             "File \u{203a} Export SVG writes the file to cut and engrave.",
         },
+    },
+    .{
+        .title = "Make a board game",
+        .line = "A guided project: the board, money, cards, deeds, pieces and rulebook of a game of your own",
+        .made = "Printed, cut, folded and 3D printed",
+        .picture = @embedFile("use-cases/board-game.png"),
+        .picture_name = "board-game.png",
+        .starter = .board_game,
+        // Its steps are the Guide pane's, chapter by chapter.
+        .steps = &.{},
     },
 };

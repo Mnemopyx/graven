@@ -35,6 +35,7 @@ const wasm_widgets = @import("wasm_widgets.zig");
 const iconfile = @import("iconfile.zig");
 const motd = @import("motd.zig");
 const use_cases = @import("use_cases.zig");
+const guides = @import("guide.zig");
 const links = @import("links.zig");
 const display = @import("display.zig");
 const gpu = @import("gpu.zig");
@@ -4482,6 +4483,10 @@ fn frame() !dvui.App.Result {
         sample_nameplate = false;
         loadNameplateStarter();
     }
+    if (guide_starter) |ci| {
+        guide_starter = null;
+        makeGuideStarter(ci);
+    }
     if (keep_part_after_samples) {
         keep_part_after_samples = false;
         keepPartInProject(if (guide) |g| use_cases.all[g].title else null);
@@ -4651,6 +4656,8 @@ fn frame() !dvui.App.Result {
                 loadPiecesSample();
             } else if (std.mem.eql(u8, which, "rulebook")) {
                 loadRulebookSample();
+            } else if (std.mem.eql(u8, which, "money")) {
+                loadMoneySample();
             } else if (std.mem.eql(u8, which, "dial")) {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
@@ -4672,6 +4679,12 @@ fn frame() !dvui.App.Result {
             } else if (std.mem.eql(u8, which, "arcs")) {
                 sample_arcs = true;
             } else if (std.mem.eql(u8, which, "columns")) loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) loadShapesSample() catch {};
+        }
+        // GRAVEN_GUIDE_CHAPTER=n: the board-game guide's nth chapter
+        // started (its project made), the Guide pane open.
+        if (platform.env("GRAVEN_GUIDE_CHAPTER")) |v| {
+            const n = std.fmt.parseInt(usize, v, 10) catch 0;
+            if (canvas_prompt and n >= 1 and n <= guides.board_game.chapters.len) startGuideChapter(n - 1);
         }
         // GRAVEN_USE_CASE=n: the start screen's nth use case chosen.
         if (platform.env("GRAVEN_USE_CASE")) |v| {
@@ -4765,7 +4778,10 @@ fn frame() !dvui.App.Result {
             var body = dvui.box(@src(), .{ .dir = .horizontal }, .{ .rect = .{ .x = 0, .y = 0, .w = size.w, .h = body_h } });
             defer body.deinit();
             sideStrip(&tree_pane, body_h, 1);
-            viewArea();
+            // The Guide pane, docked: the views narrowed to leave it room.
+            const guide_w: f32 = if (guide_open and !canvas_prompt) guide_width else 0;
+            viewArea(@max(100, size.w - 2 * t - guide_w));
+            guidePane(body_h);
             rightStrip(body_h);
         }
         {
@@ -4784,6 +4800,7 @@ fn frame() !dvui.App.Result {
     }
     try overlays();
     useCaseGuide();
+    guidePulseDraw();
     logStatus();
     // The ribbon's drops, over the panes.
     if (!canvas_prompt and !state.model.isEmptyPart()) ribbonDrops();
@@ -6347,6 +6364,11 @@ fn runAction(inv: keymap.Invocation) bool {
         },
         kact("tools.inspector") => {
             inspector.open = !inspector.open;
+            return true;
+        },
+        kact("help.guide") => {
+            toggleGuide();
+            dvui.refresh(null, @src(), null);
             return true;
         },
         kact("panes.toggle-auto") => toggleAutoPanes(),
@@ -8645,6 +8667,12 @@ fn menu() ?dvui.App.Result {
         if (maturity.on) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 2 });
         if (menuAction("menu.tools.inspector", inspector.open, "global", kact("tools.inspector"), 0, false, 3)) m.close();
         if (menuAction("menu.tools.wasm-widgets", extensionOpen(), "global", kact("tools.wasm-widgets"), 0, false, 4)) m.close();
+    }
+    // Help: the guides (plan 11).
+    if (tmenuE(@src(), "menu.help", null, .{ .submenu = true }, .{})) |r| {
+        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
+        defer fw.deinit();
+        if (menuAction("menu.help.guide", guide_open, "global", kact("help.guide"), 0, false, 1)) m.close();
     }
     return null;
 }
@@ -11114,9 +11142,9 @@ fn panesForView() void {
 }
 
 /// The central region: the views as laid out, or the one maximized.
-fn viewArea() void {
+fn viewArea(max_w: f32) void {
     keepWorkedPreview();
-    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both });
+    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .max_size_content = .{ .w = max_w, .h = dvui.max_float_safe } });
     defer box.deinit();
     {
         const ns = dvui.windowNaturalScale();
@@ -26015,6 +26043,19 @@ const button_handlers = [_]ButtonHandler{
             if (state.model.spaces.items.len > before) tell("A picture slot: its face sketch made (in a space of its own); a build sheet's column of that name gives each piece its image. ") else tell("A picture slot in its sketch; a build sheet's column of that name gives each piece its image. ");
         }
     }.f),
+    handler("prototype.add-a-back-face", struct {
+        fn f(_: i32) void {
+            const id = switch (state.context) {
+                .prototype => |id| id,
+                else => return,
+            };
+            if (act(.addBackFace, .{id})) |back| {
+                tell("A back face: a prototype of its own, on the reverse of every piece of this one. ");
+                // Its face sketch has a space of its own: the canvas stays.
+                state.context = .{ .prototype = back };
+            } else |_| tell("That prototype cannot have a back face. ");
+        }
+    }.f),
     handler("prototype.make-pieces-from-a-sheet", struct {
         fn f(_: i32) void {
             const id = switch (state.context) {
@@ -28703,6 +28744,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     keyButton(@src(), "add-colour-area", 0, .{ .id_extra = 795, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "add-picture-slot", 0, .{ .id_extra = 797, .expand = .horizontal, .margin = .{ .y = 8 } });
     keyButton(@src(), "make-pieces-from-a-sheet", 0, .{ .id_extra = 798, .expand = .horizontal, .margin = .{ .y = 8 } });
+    if (p.back == .none and p.back_of == .none) keyButton(@src(), "add-a-back-face", 0, .{ .id_extra = 799, .expand = .horizontal, .margin = .{ .y = 8 } });
 
     prototypeSolids(id, p);
 
@@ -29416,7 +29458,7 @@ fn loadDeedsSample() void {
     // A plan printing them on Letter (plan 5): nine to a sheet, cut on a
     // trimmer, backs on the reverse.
     if (act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
-        _ = act(.addPlan, .{manufacture.Plan{
+        if (!starter_unfinished) _ = act(.addPlan, .{manufacture.Plan{
             .name = "Print the deeds",
             .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .sheets = &.{id}, .method = .guillotine, .backs = .long_edge } }},
         }}) catch {};
@@ -29567,14 +29609,15 @@ fn loadBoardSample() void {
     state.model.insertRun(panel, r, 0, .{ .style = big, .content = "STARWARD ESTATES" }) catch {};
     // Folded in four (plan 8), 4 mm hinges; a plan printing it whole on
     // Letter, tiled, and making it a folding board.
-    if (layout.model.Fold.preset(dvui.currentWindow().arena(), .quad, 500, 500, 4)) |f| {
+    // The guide's board chapter leaves both for the user (`starter_unfinished`).
+    if (!starter_unfinished) if (layout.model.Fold.preset(dvui.currentWindow().arena(), .quad, 500, 500, 4)) |f| {
         _ = act(.setPanelFolds, .{ pi, f }) catch {};
-    } else |_| {}
+    } else |_| {};
     const board_id = state.model.panels.items[pi].id;
     if (for (state.model.processes.items) |pr| {
         if (std.mem.eql(u8, pr.profile.name, "Generic office inkjet printer")) break pr.id;
     } else null) |printer| {
-        _ = act(.addPlan, .{manufacture.Plan{
+        if (!starter_unfinished) _ = act(.addPlan, .{manufacture.Plan{
             .name = "Make the board",
             .parts = &.{.{ .panel = board_id, .leaves = true }},
             .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .panels = &.{board_id}, .join = .overlap } }},
@@ -29717,7 +29760,7 @@ fn loadPiecesSample() void {
         }
     }
     if (act(.addProcess, .{layout.model.process.builtin("Generic FDM, 0.4 mm nozzle").?})) |printer| {
-        _ = act(.addPlan, .{manufacture.Plan{
+        if (!starter_unfinished) _ = act(.addPlan, .{manufacture.Plan{
             .name = "Print the pieces",
             .operations = &.{.{ .name = "Print", .process = printer, .bed = .{ .sheets = &ids } }},
         }}) catch {};
@@ -29780,7 +29823,7 @@ fn loadRulebookSample() void {
         pos = act(.insertText, .{ pp, 0, pos, sec[1], body }) catch return;
     }
     if (act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
-        _ = act(.addPlan, .{manufacture.Plan{
+        if (!starter_unfinished) _ = act(.addPlan, .{manufacture.Plan{
             .name = "Print the rulebook",
             .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .article = id, .media = .{ .name = "A4", .w = 210, .h = 297 }, .landscape = true, .backs = .short_edge } }},
         }}) catch {};
@@ -48912,6 +48955,11 @@ var keep_part_after_samples = false;
 
 fn openUseCase(k: usize) void {
     const uc = use_cases.all[k];
+    // The board game is a guide: its own project, its chapters' parts.
+    if (uc.starter == .board_game) {
+        startGuideChapter(0);
+        return;
+    }
     // A use case is a project template (the owner, 2026-12-05): a new
     // project named after it, its starter the first part in it.
     if (!createProject(uc.title)) return;
@@ -48929,6 +48977,7 @@ fn openUseCase(k: usize) void {
             sample_nameplate = true;
             keep_part_after_samples = true;
         },
+        .board_game => {},
     }
     if (canvas_prompt) return;
     guide = k;
@@ -49093,4 +49142,455 @@ fn loadNameplateStarter() void {
     hist.snapshot(m) catch {};
     state.context = .{ .panel = pi_panel };
     state.view.fit = m.panels.items[pi_panel].box();
+}
+
+// The Guide pane (plan 11) ------------------------------------------------
+//
+// A guide (guide.zig) is followed in one project: each chapter makes a
+// part of its own from a starter, its file named by the chapter's key.
+// The pane is docked at the views' right, beside the right edge's strip,
+// so it never covers the work. Its steps are ticked from the document
+// (`guideCheck`) where Graven can see them done; the rest by hand, those
+// ticks saved in the project file. "Show me" pulses the element a step
+// names where it is drawn, or says where to find it.
+
+/// The Guide pane is shown.
+var guide_open = false;
+/// The chapter shown when the part shown is none of the guide's.
+var guide_chapter: usize = 0;
+/// A chapter whose starter the samples' step makes this frame.
+var guide_starter: ?usize = null;
+/// Set while a guide's starter is made: the loaders leave out what the
+/// chapter teaches (its plan, its folds).
+var starter_unfinished = false;
+/// The element "Show me" pulses, and since when.
+var guide_pulse: ?[]const u8 = null;
+var guide_pulse_at: i128 = 0;
+const guide_width: f32 = 330;
+
+fn activeGuide() *const guides.Guide {
+    if (project_open) if (guides.byKey(project.guide)) |g| return g;
+    return &guides.board_game;
+}
+
+/// The Guide pane opened (with no part open, the guide's project made and
+/// its first chapter started) or put away.
+fn toggleGuide() void {
+    if (guide_open) {
+        guide_open = false;
+        return;
+    }
+    guide_open = true;
+    if (open_parts.items.len == 0 and !project_open) {
+        startGuideChapter(0);
+        return;
+    }
+    adoptGuide();
+    if (guideChapterShown()) |ci| guide_chapter = ci;
+}
+
+/// The project follows the guide from now on (saved in its file).
+fn adoptGuide() void {
+    if (!project_open or project.guide.len > 0) return;
+    project.guide = project.own(activeGuide().key) catch return;
+    _ = writeProjectFile();
+}
+
+/// The file stem of open part `j`.
+fn partStem(j: usize) ?[]const u8 {
+    const f = (if (j == cur_part) file_path else open_parts.items[j].parked.file_path) orelse return null;
+    return std.fs.path.stem(f);
+}
+
+/// The open part chapter `ci` made, if any.
+fn guidePartOpen(ci: usize) ?usize {
+    const key = activeGuide().chapters[ci].key;
+    for (open_parts.items, 0..) |_, j| if (partStem(j)) |s| if (std.mem.eql(u8, s, key)) return j;
+    return null;
+}
+
+/// The project's listed part chapter `ci` made, if any.
+fn guidePartListed(ci: usize) ?usize {
+    if (!project_open) return null;
+    const key = activeGuide().chapters[ci].key;
+    for (project.parts.items, 0..) |pt, k| if (std.mem.eql(u8, std.fs.path.stem(pt.file), key)) return k;
+    return null;
+}
+
+/// The chapter whose part is shown, if it is one of the guide's.
+fn guideChapterShown() ?usize {
+    if (canvas_prompt or open_parts.items.len == 0) return null;
+    const s = partStem(cur_part) orelse return null;
+    for (activeGuide().chapters, 0..) |c, i| if (std.mem.eql(u8, c.key, s)) return i;
+    return null;
+}
+
+/// Chapter `ci` shown: its part brought forward, opened from the project,
+/// or made from its starter (the guide's project made first when there is
+/// none).
+fn startGuideChapter(ci: usize) void {
+    const g = activeGuide();
+    if (ci >= g.chapters.len) return;
+    guide_chapter = ci;
+    guide_open = true;
+    if (open_parts.items.len == 0 and !project_open) {
+        if (!createProject(g.project)) return;
+    }
+    adoptGuide();
+    if (guidePartOpen(ci)) |j| {
+        activatePart(open_parts.items[j].id);
+        return;
+    }
+    if (guidePartListed(ci)) |k| if (project_dir) |dir| {
+        const p = std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, project.parts.items[k].file }) catch return;
+        openDocument(p);
+        return;
+    };
+    createCanvas(.mm);
+    if (canvas_prompt) return;
+    guide_starter = ci;
+}
+
+/// The samples' step: chapter `ci`'s starter made in the new part, kept in
+/// the project as `<chapter key>.graven`, its making not undoable.
+fn makeGuideStarter(ci: usize) void {
+    const c = activeGuide().chapters[ci];
+    starter_unfinished = true;
+    defer starter_unfinished = false;
+    switch (c.starter) {
+        .board => loadBoardSample(),
+        .money => loadMoneySample(),
+        .cards => loadDeckSample(),
+        .deeds => loadDeedsSample(),
+        .pieces => loadPiecesSample(),
+        .rulebook => loadRulebookSample(),
+    }
+    hist.reset(&state.model) catch {};
+    keepPartInProject(c.key);
+}
+
+/// Whether the document shows step check `c` done; null: no check.
+fn guideCheck(c: guides.Check) ?bool {
+    const m = &state.model;
+    const Plans = struct {
+        fn any(mm: *const layout.Model, comptime f: fn (manufacture.Operation) bool) bool {
+            for (mm.plans.items) |p| for (p.operations) |op| if (f(op)) return true;
+            return false;
+        }
+    };
+    return switch (c) {
+        .none => null,
+        .folds => for (m.panels.items) |p| {
+            if (p.folds.len > 0) break true;
+        } else false,
+        .tiles_a_panel => Plans.any(m, struct {
+            fn f(op: manufacture.Operation) bool {
+                return if (op.impose) |imp| imp.panels.len > 0 else false;
+            }
+        }.f),
+        .lays_out_pieces => Plans.any(m, struct {
+            fn f(op: manufacture.Operation) bool {
+                return if (op.impose) |imp| imp.sheets.len > 0 else false;
+            }
+        }.f),
+        .bed => Plans.any(m, struct {
+            fn f(op: manufacture.Operation) bool {
+                return op.bed != null;
+            }
+        }.f),
+        .booklet => Plans.any(m, struct {
+            fn f(op: manufacture.Operation) bool {
+                return if (op.impose) |imp| imp.article != .none else false;
+            }
+        }.f),
+        .back_face => for (m.prototypes.items) |p| {
+            if (p.back != .none) break true;
+        } else false,
+        .sheet_rows => |s| for (m.sheets.items) |sh| {
+            if (sh.build != null and std.mem.startsWith(u8, sh.name, s.sheet) and sh.rows.items.len >= s.at_least) break true;
+        } else false,
+        .pages => |n| for (m.articles.items) |ar| {
+            if (ar.pages >= n) break true;
+        } else false,
+    };
+}
+
+/// A step's text, `{action:name}` shown as that action's key.
+fn guideText(a: std.mem.Allocator, text: []const u8) []const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var rest = text;
+    while (std.mem.indexOf(u8, rest, "{action:")) |i| {
+        out.appendSlice(a, rest[0..i]) catch return text;
+        const end = std.mem.indexOfScalarPos(u8, rest, i, '}') orelse break;
+        const name = rest[i + 8 .. end];
+        var kb: [48]u8 = undefined;
+        const key: ?[]const u8 = if (keymap.R.actionByName(name)) |act_id| blk: {
+            const st = keymap.stack();
+            var k = st.len;
+            while (k > 0) {
+                k -= 1;
+                if (keymap.shortcutPreferring(&kb, st[k], act_id, 0, false)) |x| break :blk x;
+            }
+            break :blk keymap.shortcutPreferring(&kb, kmode("canvas"), act_id, 0, false) orelse keymap.shortcutPreferring(&kb, kmode("global"), act_id, 0, false);
+        } else null;
+        out.appendSlice(a, key orelse name) catch return text;
+        rest = rest[end + 1 ..];
+    }
+    out.appendSlice(a, rest) catch return text;
+    return out.items;
+}
+
+/// The shown tag `pattern` names (`*`: any one number, 0 to 19).
+fn guideFindTag(pattern: []const u8) ?dvui.TagData {
+    const star = std.mem.indexOfScalar(u8, pattern, '*') orelse return shownTag(pattern);
+    var buf: [128]u8 = undefined;
+    for (0..20) |n| {
+        const t = std.fmt.bufPrint(&buf, "{s}{d}{s}", .{ pattern[0..star], n, pattern[star + 1 ..] }) catch return null;
+        if (shownTag(t)) |d| return d;
+    }
+    return null;
+}
+
+/// Tag `t` where it is shown: itself, or a second or later drawing of it
+/// (`uniqueTag`'s `#2` …: the ribbon and Properties may both draw one).
+fn shownTag(t: []const u8) ?dvui.TagData {
+    if (dvui.tagGet(t)) |d| if (d.visible and d.rect.w > 0) return d;
+    var buf: [136]u8 = undefined;
+    for (2..5) |n| {
+        const u = std.fmt.bufPrint(&buf, "{s}#{d}", .{ t, n }) catch return null;
+        if (dvui.tagGet(u)) |d| if (d.visible and d.rect.w > 0) return d;
+    }
+    return null;
+}
+
+/// Show me: the element pulsed where it is drawn, or where to find it said.
+fn guideShowMe(s: guides.Step) void {
+    const e = s.element orelse return;
+    // The right edge's panes hold most elements: brought in.
+    if (props_pane.mode == .auto and !props_pane.pinned) applyTab(&props_pane, .toggle);
+    guide_pulse = e;
+    guide_pulse_at = dvui.frameTimeNS();
+    if (guideFindTag(e) == null and s.where.len > 0) tell(s.where);
+    dvui.refresh(null, @src(), null);
+}
+
+/// The pulse round the element shown, over everything, taking no events;
+/// for three seconds.
+fn guidePulseDraw() void {
+    const pat = guide_pulse orelse return;
+    const t = dvui.frameTimeNS() - guide_pulse_at;
+    if (t > 3 * std.time.ns_per_s) {
+        guide_pulse = null;
+        return;
+    }
+    dvui.refresh(null, @src(), null);
+    const d = guideFindTag(pat) orelse return;
+    const id = dvui.parentGet().extendId(@src(), 0);
+    const prev = dvui.subwindowCurrentSet(id, null);
+    defer _ = dvui.subwindowCurrentSet(prev.id, prev.rect);
+    dvui.subwindowAdd(id, .cast(dvui.windowRect()), dvui.windowRectPixels(), false, null, false);
+    const clip = dvui.clipGet();
+    defer dvui.clipSet(clip);
+    dvui.clipSet(dvui.windowRectPixels());
+    const ns = dvui.windowNaturalScale();
+    const phase: f32 = @floatCast(@as(f64, @floatFromInt(t)) / @as(f64, std.time.ns_per_s));
+    const a = 0.55 + 0.45 * @sin(phase * 2 * std.math.pi * 1.4);
+    const grow = (4 + 3 * a) * ns;
+    d.rect.outsetAll(grow).stroke(.all(7 * ns), .{ .thickness = 3 * ns, .color = .{ .color = colors.accent.opacity(a) } });
+}
+
+/// The Guide pane: the guide's chapters, the one shown open with its
+/// steps.
+fn guidePane(h: f32) void {
+    if (!guide_open or canvas_prompt) return;
+    const g = activeGuide();
+    if (guideChapterShown()) |ci| guide_chapter = ci;
+    const ink = dvui.themeGet().color(.window, .text);
+    const ar = dvui.currentWindow().arena();
+    var pane = dvui.box(@src(), .{ .dir = .vertical }, .{
+        .min_size_content = .{ .w = guide_width, .h = h },
+        .max_size_content = .{ .w = guide_width, .h = h },
+        .expand = .vertical,
+        .background = true,
+        .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
+        .border = .{ .x = 1 },
+        .color_border = .{ .color = ink.opacity(0.12) },
+    });
+    defer pane.deinit();
+    {
+        var head = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 14, .w = 8, .y = 10, .h = 6 } });
+        defer head.deinit();
+        var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
+        dvui.labelNoFmt(@src(), i18n.text("Guide"), .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .padding = .{}, .color_text = .{ .color = colors.accent } });
+        dvui.labelNoFmt(@src(), i18n.text(g.title), .{}, .{ .font = dvui.Font.theme(.heading), .padding = .{} });
+        dvui.labelNoFmt(@src(), i18n.text(g.project), .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .padding = .{}, .color_text = .{ .color = ink.opacity(0.6) } });
+        col.deinit();
+        if (dvui.button(@src(), "\u{00d7}", .{}, .{ .tag = "guide.close", .gravity_y = 0, .padding = .{ .x = 7, .w = 7, .y = 1, .h = 3 }, .corners = .all(6), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.6) } }) or pressedByScript("guide.close")) guide_open = false;
+    }
+    var scroll = dvui.scrollArea(@src(), .{}, .{ .expand = .both, .background = false });
+    defer scroll.deinit();
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = .{ .x = 10, .w = 10, .h = 12 } });
+    defer body.deinit();
+    const shown = guideChapterShown();
+    for (g.chapters, 0..) |c, ci| {
+        const open = ci == guide_chapter;
+        const here = shown != null and shown.? == ci;
+        // Its progress: checks seen in the document only while its part is
+        // shown; hand ticks from the project.
+        var done: usize = 0;
+        var known = true;
+        var tb: [64]u8 = undefined;
+        for (c.steps, 0..) |s, si| {
+            if (s.check == .none) {
+                if (project_open and project.ticked(guides.tickKey(&tb, c.key, si))) done += 1;
+            } else if (here) {
+                if (guideCheck(s.check) orelse false) done += 1;
+            } else known = false;
+        }
+        var cb: [64]u8 = undefined;
+        const ctag = std.fmt.bufPrint(&cb, "guide.chapter.{d}", .{ci + 1}) catch "guide.chapter";
+        var bw: dvui.ButtonWidget = undefined;
+        bw.init(@src(), .{}, .{
+            .id_extra = ci,
+            .tag = ar.dupe(u8, ctag) catch null,
+            .expand = .horizontal,
+            .margin = .{ .y = 4 },
+            .padding = .{ .x = 8, .w = 8, .y = 6, .h = 6 },
+            .corners = .all(8),
+            .background = true,
+            .color_fill = .{ .color = if (open) colors.accent.opacity(0.10) else dvui.themeGet().color(.window, .fill) },
+            .border = .all(1),
+            .color_border = .{ .color = if (open) colors.accent.opacity(0.5) else ink.opacity(0.10) },
+        });
+        bw.processEvents();
+        bw.drawBackground();
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+            defer row.deinit();
+            var nb: [8]u8 = undefined;
+            dvui.labelNoFmt(@src(), std.fmt.bufPrint(&nb, "{d}", .{ci + 1}) catch "", .{}, .{ .font = dvui.Font.theme(.heading), .padding = .{ .w = 10 }, .color_text = .{ .color = if (done == c.steps.len) colors.accent else ink.opacity(0.45) } });
+            var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
+            dvui.labelNoFmt(@src(), i18n.text(c.title), .{}, .{ .font = dvui.Font.theme(.heading).larger(-2), .padding = .{} });
+            var pb: [48]u8 = undefined;
+            const prog = if (known) std.fmt.bufPrint(&pb, "{d} of {d} done", .{ done, c.steps.len }) catch "" else if (guidePartOpen(ci) != null or guidePartListed(ci) != null) std.fmt.bufPrint(&pb, "{d} of {d} ticked; open it to see the rest", .{ done, c.steps.len }) catch "" else "not started";
+            dvui.labelNoFmt(@src(), prog, .{}, .{ .font = dvui.Font.theme(.body).larger(-3), .padding = .{}, .color_text = .{ .color = ink.opacity(0.55) } });
+            col.deinit();
+        }
+        const clicked = bw.clicked() or pressedByScript(ctag);
+        bw.drawFocus();
+        bw.deinit();
+        if (clicked) guide_chapter = ci;
+        if (!open) continue;
+        // The chapter open: its line, then its steps or a way into it.
+        var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = ci, .expand = .horizontal, .background = false, .padding = .{ .x = 4, .y = 4, .h = 4 } });
+        tl.addText(i18n.text(c.line), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.75) } });
+        tl.deinit();
+        if (!here) {
+            const exists = guidePartOpen(ci) != null or guidePartListed(ci) != null;
+            const label = if (exists) "Open its part" else "Start this chapter";
+            const tag = if (exists) "guide.open-chapter" else "guide.start-chapter";
+            if (dvui.button(@src(), i18n.text(label), .{}, .{ .id_extra = ci, .tag = tag, .expand = .horizontal, .margin = .{ .y = 4, .h = 8 }, .style = .highlight }) or pressedByScript(tag)) startGuideChapter(ci);
+            continue;
+        }
+        var all_done = true;
+        for (c.steps, 0..) |s, si| {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = 100 * ci + si, .expand = .horizontal, .margin = .{ .y = 4 } });
+            defer row.deinit();
+            var sb: [48]u8 = undefined;
+            const stag = ar.dupe(u8, std.fmt.bufPrint(&sb, "guide.step.{d}", .{si + 1}) catch "guide.step") catch "guide.step";
+            const seen = guideCheck(s.check);
+            const key = guides.tickKey(&tb, c.key, si);
+            var on = if (seen) |v| v else project_open and project.ticked(key);
+            if (!on) all_done = false;
+            if (seen != null) {
+                // Ticked by the document: shown, not clickable.
+                dvui.labelNoFmt(@src(), if (on) "\u{2713}" else "\u{25cb}", .{}, .{ .tag = stag, .gravity_y = 0, .min_size_content = .{ .w = 18 }, .padding = .{ .x = 2, .w = 4, .y = 1 }, .color_text = .{ .color = if (on) colors.accent else ink.opacity(0.45) } });
+            } else if (dvui.checkbox(@src(), &on, null, .{ .tag = stag, .gravity_y = 0, .padding = .{ .x = 0, .w = 4, .y = 2 } }) or pressedByScript(stag)) {
+                if (project_open) {
+                    project.setTicked(key, !project.ticked(key)) catch {};
+                    _ = writeProjectFile();
+                }
+            }
+            var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
+            defer col.deinit();
+            var st = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 1 } });
+            var nb: [8]u8 = undefined;
+            st.addText(std.fmt.bufPrint(&nb, "{d}. ", .{si + 1}) catch "", .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.55) } });
+            st.addText(guideText(ar, i18n.text(s.text)), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(if (on) 0.5 else 0.95) } });
+            st.deinit();
+            if (s.element != null and !on) {
+                var mb: [48]u8 = undefined;
+                const mtag = ar.dupe(u8, std.fmt.bufPrint(&mb, "guide.show-me.{d}", .{si + 1}) catch "guide.show-me") catch "guide.show-me";
+                if (dvui.labelClick(@src(), "{s}", .{i18n.text("Show me")}, .{}, .{ .tag = mtag, .padding = .{ .y = 1 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = colors.accent } }) or pressedByScript(mtag)) guideShowMe(s);
+            }
+        }
+        if (all_done and ci + 1 < g.chapters.len) {
+            if (dvui.button(@src(), i18n.text("Next chapter"), .{}, .{ .tag = "guide.next-chapter", .expand = .horizontal, .margin = .{ .y = 10, .h = 8 }, .style = .highlight }) or pressedByScript("guide.next-chapter")) startGuideChapter(ci + 1);
+        }
+    }
+}
+
+/// GRAVEN_SAMPLE=money: Starward Estates' credit notes (the guide's money
+/// chapter): a 120 × 60 mm note with its value large in the middle over a
+/// band in its colour (a colour slot, "tint"), and a note sheet of seven
+/// values, each in its colour and quantity.
+fn loadMoneySample() void {
+    const style = labelStyle() catch return;
+    const big = act(.addStyle, .{ "Note value", layout.model.StyleSize{ .cap_height = 12 } }) catch return;
+    const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
+    const tint: []const layout.model.ColourSlot = &.{.{ .name = "tint", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } }};
+    const note = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Note",
+        .unit = 60,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{2},
+        .heights = &.{1},
+        .body_inset = .all(1.5),
+        .face_inset = .all(4),
+        .colours = tint,
+        .tracks = &.{
+            .{ .name = "bank", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .bottom = 44 } }, .colour_slot = "tint" },
+            .{ .name = "value", .style = big, .alignment = .centre, .place = .{ .inset = .{ .left = 20, .right = 20, .top = 13, .bottom = 13 } }, .colour = white },
+            .{ .name = "word", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 44 } }, .colour_slot = "tint" },
+        },
+    }}) catch return;
+    const spaces = state.model.spaces.items.len;
+    _ = act(.addColourArea, .{ note, "tint", layout.model.Sides{ .left = 16, .right = 16, .top = 15, .bottom = 15 } }) catch {};
+    if (state.model.spaces.items.len > spaces) state.context = .{ .space = 0 };
+    const id = startBuildSheet(note, 4) orelse return;
+    const Col = struct {
+        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
+            const k = state.model.sheetIndex(sid) orelse return null;
+            for (state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1; // cell 0 is the row's name
+            return null;
+        }
+    };
+    const notes = [_][4][]const u8{
+        .{ "1", "ONE CREDIT", "silver", "4" },
+        .{ "5", "FIVE CREDITS", "hotpink", "4" },
+        .{ "10", "TEN CREDITS", "deepskyblue", "4" },
+        .{ "20", "TWENTY CREDITS", "seagreen", "4" },
+        .{ "50", "FIFTY CREDITS", "mediumorchid", "3" },
+        .{ "100", "ONE HUNDRED CREDITS", "darkorange", "3" },
+        .{ "500", "FIVE HUNDRED CREDITS", "crimson", "3" },
+    };
+    for (notes, 0..) |n, k| {
+        var nb: [32]u8 = undefined;
+        const name = std.fmt.bufPrint(&nb, "{s} cr", .{n[0]}) catch n[0];
+        if (k > 0) _ = act(.addSheetRow, .{ id, null, name }) catch return;
+        _ = act(.setSheetCell, .{ id, k, 0, name }) catch {};
+        if (Col.of(id, "bank")) |c| _ = act(.setSheetCell, .{ id, k, c, "STARWARD CREDIT AUTHORITY" }) catch {};
+        if (Col.of(id, "value")) |c| _ = act(.setSheetCell, .{ id, k, c, n[0] }) catch {};
+        if (Col.of(id, "word")) |c| _ = act(.setSheetCell, .{ id, k, c, n[1] }) catch {};
+        if (Col.of(id, "tint")) |c| _ = act(.setSheetCell, .{ id, k, c, n[2] }) catch {};
+        if (Col.of(id, "Quantity")) |c| _ = act(.setSheetCell, .{ id, k, c, n[3] }) catch {};
+    }
+    if (act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
+        if (!starter_unfinished) _ = act(.addPlan, .{manufacture.Plan{
+            .name = "Print the money",
+            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .sheets = &.{id}, .method = .guillotine } }},
+        }}) catch {};
+    } else |_| {}
+    state.context = .{ .sheet = id };
+    state.view.fit = .{ .x0 = -10, .y0 = -6 * 60 - 10, .x1 = 4 * 120 + 10, .y1 = 10 };
 }
