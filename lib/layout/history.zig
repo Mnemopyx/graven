@@ -35,7 +35,7 @@ pub const actions = [_][:0]const u8{
     "setSheet",          "setMargins",         "setRulerOrigin",      "setUnits",           "nameWorksheet",
     "placePanel",        "movePanel",          "removePanel",         "setPanelMargins",    "setPanelLayer",
     "releasePanel",       "addArt",              "moveArt",            "removeArt",
-    "setArtWrap",        "setArtTransform", "setArtPivot", "setRegionTransform", "setRegionPivot",    "setArtWrapsTracks",  "setArtCutout",        "setArtCorner",       "addTracks",
+    "setArtWrap",        "setArtTransform", "setArtPivot", "setRegionTransform", "setRegionPivot", "addClosedTrack", "setRing",    "setArtWrapsTracks",  "setArtCutout",        "setArtCorner",       "addTracks",
     "insertTile",        "insertBlank",        "insertRun",           "insertBreak",        "removeAt",
     "removeTile",        "setTileSize",        "setTilePrototype",    "setRunContent",
     "setBind",             "setTrackFlow",       "setSegmentLength",

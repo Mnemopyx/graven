@@ -49,6 +49,10 @@ pub const PlacedTile = struct {
     /// The prototype it is drawn as, when not its own: its back face
     /// (`Placed.backs`).
     face_of: model.PrototypeId = .none,
+    /// Its own turn, when it is one of a closed track's pieces (plan 7):
+    /// placed upright in its boxes, then mapped by this whole (with its
+    /// text), as a turned track's content is.
+    xf: ?geom.Affine = null,
 };
 
 pub const PlacedLabel = struct {
@@ -206,6 +210,12 @@ pub const Issue = struct {
         /// axis cases placement sets yet (rows, columns): it is placed as
         /// the nearest of them.
         unsupported_direction,
+        /// A closed track's pieces do not share its sides evenly (`amount`
+        /// says how many are left over: the first sides take one more).
+        ring_uneven,
+        /// A closed track holds fewer pieces than it has corners, or its
+        /// sides are too short for their pieces.
+        ring_short,
     },
     tile: ?TileId = null,
     slot: ?usize = null,
@@ -1865,6 +1875,178 @@ pub const Path = struct {
 
 /// `shapes` clipped to `area`: each shape's outline cut to it, those
 /// left with nothing dropped.
+/// Where a closed track's pieces go (plan 7): each one's centre, size
+/// along (across, its ring's depth), turn (degrees anticlockwise) and
+/// whether it sits on a corner.
+pub const RingSlot = struct { c: Point, w: f64, turn: f64, corner: bool };
+
+/// Closed track `r`'s middle line, mm in the panel frame, in the order its
+/// flow runs (its direction applied), from its first point.
+pub fn ringPath(a: Allocator, r: model.TileRegion) Allocator.Error![]Point {
+    const g = r.ring orelse return &.{};
+    const b = r.softArea();
+    const h = g.depth / 2;
+    var pts: std.ArrayList(Point) = .empty;
+    switch (g.shape) {
+        // Clockwise as seen (y up), from the bottom right.
+        .rect => try pts.appendSlice(a, &.{
+            .{ .x = b.x1 - h, .y = b.y0 + h },
+            .{ .x = b.x0 + h, .y = b.y0 + h },
+            .{ .x = b.x0 + h, .y = b.y1 - h },
+            .{ .x = b.x1 - h, .y = b.y1 - h },
+        }),
+        // Clockwise from the bottom.
+        .ellipse => {
+            const n = 96;
+            const cx = (b.x0 + b.x1) / 2;
+            const cy = (b.y0 + b.y1) / 2;
+            const rx = b.width() / 2 - h;
+            const ry = b.height() / 2 - h;
+            for (0..n) |k| {
+                const t = -std.math.pi / 2.0 - 2 * std.math.pi * @as(f64, @floatFromInt(k)) / n;
+                try pts.append(a, .{ .x = cx + rx * @cos(t), .y = cy + ry * @sin(t) });
+            }
+        },
+        .path => for (g.points) |p| try pts.append(a, .{ .x = r.origin.x + p.x, .y = r.origin.y + p.y }),
+    }
+    // Which way round it is drawn (its signed area: negative clockwise).
+    var area: f64 = 0;
+    for (pts.items, 0..) |p, i| {
+        const q = pts.items[(i + 1) % pts.items.len];
+        area += p.x * q.y - q.x * p.y;
+    }
+    const cw = area < 0;
+    if (cw != g.clockwise and pts.items.len > 2) std.mem.reverse(Point, pts.items[1..]);
+    return pts.items;
+}
+
+/// Closed track `r`'s slots for `count` pieces (see `RingSlot`), and how
+/// many are left over after sharing its sides evenly (or short: fewer
+/// pieces than corners, or sides too short).
+pub fn ringSlots(a: Allocator, r: model.TileRegion, count: usize) Allocator.Error!struct { slots: []RingSlot, left: usize, short: bool } {
+    const g = r.ring orelse return .{ .slots = &.{}, .left = 0, .short = false };
+    const pts = try ringPath(a, r);
+    const n = pts.len;
+    if (n < 3 or count == 0) return .{ .slots = &.{}, .left = 0, .short = n < 3 };
+    // Its outer side: left of the way it runs when that is clockwise.
+    var area: f64 = 0;
+    for (pts, 0..) |p, i| {
+        const q = pts[(i + 1) % n];
+        area += p.x * q.y - q.x * p.y;
+    }
+    const left_out = area < 0;
+    const S = struct {
+        fn dir(p: Point, q: Point) Point {
+            const dx = q.x - p.x;
+            const dy = q.y - p.y;
+            const l = @sqrt(dx * dx + dy * dy);
+            return if (l > 0) .{ .x = dx / l, .y = dy / l } else .{ .x = 1, .y = 0 };
+        }
+        fn dist(p: Point, q: Point) f64 {
+            return @sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
+        }
+    };
+    const turnOf = struct {
+        fn f(d: Point, left: bool, facing: model.Ring.Facing) f64 {
+            // The outward normal; a piece's bottom faces it.
+            const nx: f64 = if (left) -d.y else d.y;
+            const ny: f64 = if (left) d.x else -d.x;
+            var t = std.math.radiansToDegrees(std.math.atan2(ny, nx)) + 90;
+            if (facing == .inner) t += 180;
+            return @mod(t + 180, 360) - 180;
+        }
+    }.f;
+    // Corners: where the path turns more than 30°.
+    var corners: std.ArrayList(usize) = .empty;
+    for (0..n) |i| {
+        const d0 = S.dir(pts[(i + n - 1) % n], pts[i]);
+        const d1 = S.dir(pts[i], pts[(i + 1) % n]);
+        const cos = d0.x * d1.x + d0.y * d1.y;
+        if (cos < @cos(std.math.degreesToRadians(30.0))) try corners.append(a, i);
+    }
+    var out: std.ArrayList(RingSlot) = .empty;
+    // A point and its direction `at` mm along the path from point `from`
+    // (going on round), at most to `to`.
+    const Walk = struct {
+        pts: []const Point,
+        fn at(w: @This(), from: usize, s: f64) struct { p: Point, d: Point } {
+            const m = w.pts.len;
+            var left = s;
+            var i = from;
+            var k: usize = 0;
+            while (k < m) : (k += 1) {
+                const p = w.pts[i];
+                const q = w.pts[(i + 1) % m];
+                const l = S.dist(p, q);
+                if (left <= l or k + 1 == m) {
+                    const t = if (l > 0) left / l else 0;
+                    return .{ .p = .{ .x = p.x + (q.x - p.x) * t, .y = p.y + (q.y - p.y) * t }, .d = S.dir(p, q) };
+                }
+                left -= l;
+                i = (i + 1) % m;
+            }
+            return .{ .p = w.pts[from], .d = S.dir(w.pts[from], w.pts[(from + 1) % m]) };
+        }
+    };
+    const walk: Walk = .{ .pts = pts };
+    if (corners.items.len == 0) {
+        // Smooth: evenly round it, the first at its start.
+        var total: f64 = 0;
+        for (pts, 0..) |p, i| total += S.dist(p, pts[(i + 1) % n]);
+        const w = total / @as(f64, @floatFromInt(count));
+        const eps = @min(0.5, total / 1000);
+        for (0..count) |k| {
+            const sk = w * @as(f64, @floatFromInt(k));
+            const at = walk.at(0, sk);
+            // Its tangent: across the point, not the chord after it.
+            const d = S.dir(walk.at(0, @mod(sk - eps + total, total)).p, walk.at(0, sk + eps).p);
+            try out.append(a, .{ .c = at.p, .w = w, .turn = turnOf(d, left_out, g.facing), .corner = false });
+        }
+        return .{ .slots = out.items, .left = 0, .short = false };
+    }
+    const k = corners.items.len;
+    const first = @as(usize, g.start) % k;
+    const short = count < k;
+    const on_sides = if (short) 0 else count - k;
+    const per = on_sides / k;
+    const left = on_sides % k;
+    var placed: usize = 0;
+    var too_short = short;
+    for (0..k) |j| {
+        if (placed >= count) break;
+        const ci = corners.items[(first + j) % k];
+        const next = corners.items[(first + j + 1) % k];
+        const d_out = S.dir(pts[ci], pts[(ci + 1) % n]);
+        // The corner piece: square, turned to the side it starts.
+        try out.append(a, .{ .c = pts[ci], .w = g.depth, .turn = turnOf(d_out, left_out, g.facing), .corner = true });
+        placed += 1;
+        // The side to the next corner: its length less the corners'
+        // halves, shared evenly.
+        var len: f64 = 0;
+        var i = ci;
+        while (true) {
+            len += S.dist(pts[i], pts[(i + 1) % n]);
+            i = (i + 1) % n;
+            if (i == next) break;
+        }
+        const m_here = per + @intFromBool(j < left);
+        if (m_here == 0) continue;
+        const room = len - g.depth;
+        if (room <= 1e-6) {
+            too_short = true;
+            continue;
+        }
+        const w = room / @as(f64, @floatFromInt(m_here));
+        for (0..m_here) |q| {
+            if (placed >= count) break;
+            const at = walk.at(ci, g.depth / 2 + w * (@as(f64, @floatFromInt(q)) + 0.5));
+            try out.append(a, .{ .c = at.p, .w = w, .turn = turnOf(at.d, left_out, g.facing), .corner = false });
+            placed += 1;
+        }
+    }
+    return .{ .slots = out.items, .left = left, .short = too_short };
+}
+
 fn clipShapes(a: Allocator, shapes: []const art.Shape, area: geom.Outline) Allocator.Error![]const art.Shape {
     var out: std.ArrayList(art.Shape) = .empty;
     for (shapes) |sh| {
@@ -2126,6 +2308,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                     .face = b.face_inset.inset(body),
                     .shapes = try faceShapes(a, m, labels, pt.id, b, unit, pt.pitch_box, &junk_issues, pt.region, pt.row),
                     .face_of = front.back,
+                    .xf = pt.xf,
                 });
             }
             back_start = synth.items.len;
@@ -2139,6 +2322,46 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             const out_exits = if (own) &exits else &junk_exits;
             const out_wraps = if (own) &wraps else &junk_wraps;
             const out_issues = if (own) &issues else &junk_issues;
+            // A closed track (plan 7): its flow's pieces round its path,
+            // each upright in its box, then turned to its side.
+            if (own and region.ring != null) {
+                const ring = region.ring.?;
+                var pieces: std.ArrayList(TileId) = .empty;
+                if (m.trackFlow(parent, ri)) |fl| for (fl.items.items) |it| if (it.tileOf()) |pid| try pieces.append(a, pid);
+                const got = try ringSlots(a, region, pieces.items.len);
+                if (got.left > 0) try issues.append(a, .{ .kind = .ring_uneven, .region = ri, .amount = @floatFromInt(got.left) });
+                if (got.short) try issues.append(a, .{ .kind = .ring_short, .region = ri });
+                var all: Box = .empty;
+                for (got.slots, pieces.items[0..got.slots.len], 0..) |sl, pid, k| {
+                    const t = m.tileConst(pid);
+                    const proto = m.proto(t.prototype);
+                    const pitch_box: Box = .{ .x0 = sl.c.x - sl.w / 2, .x1 = sl.c.x + sl.w / 2, .y0 = sl.c.y - ring.depth / 2, .y1 = sl.c.y + ring.depth / 2 };
+                    const xf: ?geom.Affine = if (sl.turn == 0) null else (geom.Transform{ .rotate = std.math.degreesToRadians(sl.turn) }).about(sl.c);
+                    const shown = if (xf) |mx| mappedBox(pitch_box, mx) else pitch_box;
+                    all = all.join(shown);
+                    if (proto.spacer) {
+                        try tiles.append(a, .{ .id = pid, .region = ri, .row = k, .pitch_box = pitch_box, .body = pitch_box, .face = pitch_box, .shapes = &.{}, .spacer = true, .xf = xf });
+                        continue;
+                    }
+                    const unit = proto.unitIn(ring.depth);
+                    const body = proto.body_inset.inset(pitch_box);
+                    const face = proto.face_inset.inset(body);
+                    const shapes = try faceShapes(a, m, labels, pid, proto, unit, pitch_box, &issues, ri, k);
+                    const rules = try tileTableRules(a, m, labels, pid, proto.*, face);
+                    const all_shapes = if (rules.len == 0) shapes else ab: {
+                        const both = try a.alloc(art.Shape, shapes.len + rules.len);
+                        @memcpy(both[0..shapes.len], shapes);
+                        @memcpy(both[shapes.len..], rules);
+                        break :ab both;
+                    };
+                    try tiles.append(a, .{ .id = pid, .region = ri, .row = k, .pitch_box = pitch_box, .body = body, .face = face, .shapes = all_shapes, .xf = xf });
+                }
+                const soft = region.softArea();
+                const band = if (all.isEmpty()) soft else all.join(soft);
+                bounds = bounds.join(band);
+                try tracks.append(a, .{ .region = ri, .track = 0, .flow_parent = parent, .parent = parent, .member = ri, .major = .row, .box = band });
+                continue;
+            }
             // A thread is laid out a leg at a time: the run of its tracks on
             // one panel. A track threaded after another here is in its leg.
             const before = if (own) m.threadBefore(parent, ri) else null;
@@ -2740,10 +2963,13 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
             mx.* = r.matrix();
             if (mx.* != null) any = true;
         }
+        for (tiles.items) |t| if (t.xf != null) {
+            any = true;
+        };
         if (any) {
             for (tiles.items) |*t| {
                 if (t.grid != null or t.region >= mats.len) continue;
-                const mx = mats[t.region] orelse continue;
+                const mx = t.xf orelse mats[t.region] orelse continue;
                 t.shapes = try art.transformShapes(a, t.shapes, mx);
                 t.pitch_box = mappedBox(t.pitch_box, mx);
                 t.body = mappedBox(t.body, mx);
@@ -2758,8 +2984,32 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                         if (t.id == tid) break t;
                     } else continue;
                     if (t.grid != null or t.region >= mats.len) continue;
-                    break :blk mats[t.region] orelse continue;
+                    break :blk t.xf orelse mats[t.region] orelse continue;
                 } else continue;
+                l.unmapped = l.origin;
+                l.origin = mx.apply(l.origin);
+                l.box = mappedBox(l.box, mx);
+                var lin = mx;
+                lin.e = 0;
+                lin.f = 0;
+                l.lin = l.lin.then(lin);
+            }
+            // Back faces turn with their fronts.
+            for (back_tiles.items) |*t| {
+                if (t.region >= mats.len) continue;
+                const mx = t.xf orelse mats[t.region] orelse continue;
+                t.shapes = try art.transformShapes(a, t.shapes, mx);
+                t.pitch_box = mappedBox(t.pitch_box, mx);
+                t.body = mappedBox(t.body, mx);
+                t.face = mappedBox(t.face, mx);
+            }
+            for (back_labels.items) |*l| {
+                const tid = l.tile orelse continue;
+                const t = for (tiles.items) |t| {
+                    if (t.id == tid) break t;
+                } else continue;
+                if (t.grid != null or t.region >= mats.len) continue;
+                const mx = t.xf orelse mats[t.region] orelse continue;
                 l.unmapped = l.origin;
                 l.origin = mx.apply(l.origin);
                 l.box = mappedBox(l.box, mx);
@@ -4024,4 +4274,124 @@ test "a canvas table mirrors a sheet range: a header of column names, rows growi
     const after = count(&s);
     try testing.expect(after.cells > before.cells);
     try testing.expect(after.low < before.low - 1);
+}
+
+test "a closed track: a corner on each turn, sides shared evenly, each piece turned to its side" {
+    const gpa = testing.allocator;
+    const face = try font.Face.init(gpa, testdata.truetype, 0);
+    defer face.deinit();
+    const faces = [_]*font.Face{face};
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const p = try m.addPanel("Board", 500, 500);
+    const body = try m.addStyle("Body", .{ .cap_height = 4 });
+    const lot = try m.addPrototype(.{ .name = "Lot", .unit = 60, .expand = .{ .horizontal = true, .vertical = true }, .widths = &.{1}, .heights = &.{1}, .tracks = &.{.{ .name = "title", .style = body }} });
+    const ri = try m.addClosedTrack(.{ .panel = p }, "Ring", .{ .x = 0, .y = 500 }, 500, 500, lot, .{ .depth = 60 });
+    const flow = m.trackFlow(.{ .panel = p }, ri).?.id;
+    const id = try m.addBuildSheet("Board", lot, flow);
+    for (1..32) |k| {
+        var buf: [16]u8 = undefined;
+        try m.addSheetRow(id, null, try std.fmt.bufPrint(&buf, "Space {d}", .{k + 1}));
+    }
+    try m.syncSheets();
+    var labels: Labels = .init(gpa, &faces);
+    defer labels.deinit();
+    var s = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s.deinit();
+    try testing.expectEqual(32, s.tiles.len);
+    for (s.issues) |i| try testing.expect(i.kind != .ring_uneven and i.kind != .ring_short);
+    const near = struct {
+        fn f(x: f64, y: f64) !void {
+            try testing.expectApproxEqAbs(x, y, 1e-6);
+        }
+    }.f;
+    // The start: the bottom right corner, 60 square, upright.
+    const t0 = s.tiles[0];
+    try near(440, t0.pitch_box.x0);
+    try near(500, t0.pitch_box.x1);
+    try near(0, t0.pitch_box.y0);
+    try near(60, t0.pitch_box.y1);
+    try testing.expect(t0.xf == null);
+    // Seven along the bottom, going left, each (440 - 60) / 7 wide.
+    const w = 380.0 / 7.0;
+    try near(440 - w, s.tiles[1].pitch_box.x0);
+    try near(60, s.tiles[7].pitch_box.x0);
+    try testing.expect(s.tiles[1].xf == null);
+    // The bottom left corner, then up the left side: turned a quarter,
+    // bottoms to the outside (the left).
+    try near(0, s.tiles[8].pitch_box.x0);
+    try near(0, s.tiles[8].pitch_box.y0);
+    const left = s.tiles[9];
+    try near(0, left.pitch_box.x0);
+    try near(60, left.pitch_box.x1);
+    try near(60, left.pitch_box.y0);
+    try near(60 + w, left.pitch_box.y1);
+    // Its upright bottom (0, -1) now points left.
+    const d = left.xf.?.apply(.{ .x = 0, .y = -1 });
+    const o = left.xf.?.apply(.{ .x = 0, .y = 0 });
+    try near(-1, d.x - o.x);
+    try near(0, d.y - o.y);
+    // The top side upside down (read from above), the right side's
+    // bottoms to the right.
+    const top = s.tiles[17];
+    try near(440, top.pitch_box.y0);
+    const dt = top.xf.?.apply(.{ .x = 0, .y = -1 });
+    const ot = top.xf.?.apply(.{ .x = 0, .y = 0 });
+    try near(1, dt.y - ot.y);
+    const right = s.tiles[25];
+    try near(440, right.pitch_box.x0);
+    const dr = right.xf.?.apply(.{ .x = 0, .y = -1 });
+    const or_ = right.xf.?.apply(.{ .x = 0, .y = 0 });
+    try near(1, dr.x - or_.x);
+
+    // Facing in: the bottom side upside down.
+    var g = m.regionsIn(.{ .panel = p })[ri].ring.?;
+    g.facing = .inner;
+    try m.setRing(.{ .panel = p }, ri, g);
+    var s2 = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s2.deinit();
+    const db = s2.tiles[1].xf.?.apply(.{ .x = 0, .y = -1 });
+    const ob = s2.tiles[1].xf.?.apply(.{ .x = 0, .y = 0 });
+    try near(1, db.y - ob.y);
+
+    // Thirty pieces: two left over, flagged; anticlockwise, the second
+    // piece goes up the right side.
+    try m.removeSheetRow(id, 0);
+    try m.removeSheetRow(id, 0);
+    try m.syncSheets();
+    g.facing = .outer;
+    g.clockwise = false;
+    try m.setRing(.{ .panel = p }, ri, g);
+    var s3 = try solve(gpa, &m, .{ .panel = p }, &labels);
+    defer s3.deinit();
+    try testing.expectEqual(30, s3.tiles.len);
+    var uneven = false;
+    for (s3.issues) |i| if (i.kind == .ring_uneven) {
+        uneven = true;
+        try near(2, i.amount);
+    };
+    try testing.expect(uneven);
+    try near(440, s3.tiles[1].pitch_box.x0);
+    try near(60, s3.tiles[1].pitch_box.y0);
+}
+
+test "a closed track round an ellipse: pieces evenly spaced, each turned to follow it" {
+    const gpa = testing.allocator;
+    var a: std.heap.ArenaAllocator = .init(gpa);
+    defer a.deinit();
+    const r: model.TileRegion = .{ .name = "Round", .origin = .{ .x = 0, .y = 200 }, .w = 200, .h = 200, .pitch = 1, .ring = .{ .shape = .ellipse, .depth = 20 } };
+    const got = try ringSlots(a.allocator(), r, 12);
+    try testing.expectEqual(12, got.slots.len);
+    for (got.slots) |sl| {
+        try testing.expect(!sl.corner);
+        const dx = sl.c.x - 100;
+        const dy = sl.c.y - 100;
+        try testing.expectApproxEqAbs(90, @sqrt(dx * dx + dy * dy), 1e-6);
+    }
+    // The first at the bottom, upright; the fourth (a quarter on,
+    // clockwise) at the left, turned a quarter.
+    try testing.expectApproxEqAbs(0, got.slots[0].turn, 1e-6);
+    try testing.expectApproxEqAbs(10, got.slots[3].c.x, 1e-6);
+    try testing.expectApproxEqAbs(-90, got.slots[3].turn, 1e-6);
 }

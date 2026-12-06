@@ -904,6 +904,9 @@ pub const RefKind = enum {
     stroke_style,
     reference3d,
     flow,
+    /// A row of a build sheet (plan 7: a board lot naming its deed),
+    /// whose cells the row reads where its own are empty.
+    row,
 
     /// As written in a column's header: `art [image]`.
     pub fn symbol(k: RefKind) []const u8 {
@@ -917,6 +920,7 @@ pub const RefKind = enum {
             .stroke_style => "stroke style",
             .reference3d => "3D reference",
             .flow => "flow",
+            .row => "row",
         };
     }
 
@@ -1302,6 +1306,34 @@ const units_ = @import("graven_constraint").units;
 const datasheets_ = @import("datasheets.zig");
 const colour_ = @import("colour.zig");
 
+/// A closed track (plan 7, the owner, 2026-12-06): a track whose path
+/// closes on itself, its flow's pieces set round it in order (a board's
+/// spaces). Where the path turns sharply it breaks into sides: a corner
+/// piece, `depth` square, sits on each turn and the side's pieces share
+/// the length between corners evenly, each stretched to fit; a smooth
+/// path (no turns) spaces them evenly round it. Each piece is turned to
+/// its side, its bottom on the outer edge (read from outside) or the
+/// inner one. Nothing board-specific: any closed path.
+pub const Ring = struct {
+    /// Its path, the track's middle line: a rectangle or an ellipse in
+    /// the track's soft area moved in by half the depth, or `points`
+    /// (mm from the track's origin, in order).
+    shape: Shape = .rect,
+    points: []const geom.Point = &.{},
+    /// Its width across, mm: the pieces' height; corner pieces are this
+    /// square.
+    depth: f64 = 40,
+    /// The corner its flow starts at (from the path's first; on a
+    /// rectangle the bottom right), and which way it runs round, as seen.
+    start: u32 = 0,
+    clockwise: bool = true,
+    /// Which edge each piece's bottom is on.
+    facing: Facing = .outer,
+
+    pub const Shape = enum { rect, ellipse, path };
+    pub const Facing = enum { outer, inner };
+};
+
 pub const TileRegion = struct {
     id: ObjectId = .none,
     name: []const u8,
@@ -1312,6 +1344,8 @@ pub const TileRegion = struct {
     h: f64,
     /// mm per u.
     pitch: f64,
+    /// A closed track's ring (see `Ring`); null for an open track.
+    ring: ?Ring = null,
     /// A region (a reserved space that makes tracks as its content needs
     /// them: a column of rows or a row of columns) or a single track (one
     /// line, placed in advance: a keyboard's row).
@@ -7810,13 +7844,21 @@ pub const Model = struct {
                     const row = for (sh.rows.items) |r| {
                         if (r.id == made.row) break r;
                     } else continue;
-                    for (sh.columns.items, 0..) |col, ci| {
-                        const text = if (ci < row.cells.items.len) row.cells.items[ci] else "";
-                        const track = m.tileTrackNamed(t.id, col) orelse continue;
-                        const now = try m.tileTrackText(al, t.id, track);
+                    const ri = for (sh.rows.items, 0..) |r, k| {
+                        if (r.id == row.id) break k;
+                    } else continue;
+                    const si = for (m.sheets.items, 0..) |*o, k| {
+                        if (o.id == sh.id) break k;
+                    } else continue;
+                    // Each of its tracks (front and back) from its column,
+                    // or from the row it names (plan 7).
+                    const back_tracks: []const TileTrack = if (m.backOf(t.id)) |bp| bp.tracks else &.{};
+                    for ([_][]const TileTrack{ m.prototypeOf(t.id).tracks, back_tracks }) |list| for (list) |tt| {
+                        const cell = m.rowCellNamed(si, ri, tt.name) orelse continue;
+                        const now = try m.tileTrackText(al, t.id, tt.id);
                         defer al.free(now);
-                        if (!std.mem.eql(u8, now, text)) try m.writeSlot(t.id, track, text);
-                    }
+                        if (!std.mem.eql(u8, now, cell.text)) try m.writeSlot(t.id, tt.id, cell.text);
+                    };
                 }
                 continue;
             }
@@ -7846,6 +7888,13 @@ pub const Model = struct {
     /// The object of kind `kind` named `name`: its ID, or null where none
     /// or more than one has that name (`ambiguous` set then).
     pub fn refNamed(m: *const Model, kind: RefKind, name: []const u8, ambiguous: ?*bool) ?ObjectId {
+        return m.refNamedFrom(kind, name, ambiguous, null);
+    }
+
+    /// As `refNamed`, from a cell of sheet `from`: a row reference names
+    /// a row of another sheet (a board's lot row its deed's row, though
+    /// both have one name).
+    pub fn refNamedFrom(m: *const Model, kind: RefKind, name: []const u8, ambiguous: ?*bool, from: ?usize) ?ObjectId {
         const t = std.mem.trim(u8, name, " ");
         if (t.len == 0) return null;
         var found: ?ObjectId = null;
@@ -7868,6 +7917,13 @@ pub const Model = struct {
             .stroke_style => S.look(m.stroke_styles.items, t, &found, &n),
             .reference3d => S.look(m.references3d.items, t, &found, &n),
             .flow => S.look(m.flows.items, t, &found, &n),
+            .row => for (m.sheets.items, 0..) |sh, sj| {
+                if (sh.build == null or from == sj) continue;
+                for (sh.rows.items) |r| if (r.id != .none and std.mem.eql(u8, r.key, t)) {
+                    found = r.id;
+                    n += 1;
+                };
+            },
         }
         if (ambiguous) |amb| amb.* = n > 1;
         return if (n == 1) found else null;
@@ -7892,13 +7948,51 @@ pub const Model = struct {
             .stroke_style => S.look(m.stroke_styles.items, id),
             .reference3d => S.look(m.references3d.items, id),
             .flow => S.look(m.flows.items, id),
+            .row => for (m.sheets.items) |sh| {
+                for (sh.rows.items) |r| if (r.id == id) return r.key;
+            } else null,
         };
     }
 
-    /// What the reference cell of sheet `si`, row `ri`, column `ci` (from
-    /// 0, after the name column) names, while it names one object of its
-    /// column's kind; null for an empty cell, an unresolved one, or a
-    /// column that holds no references.
+    /// Where build sheet row `ri` of sheet `si` reads cells it leaves
+    /// empty (plan 7): the row its first row reference column names.
+    pub fn rowReferenced(m: *const Model, si: usize, ri: usize) ?struct { si: usize, ri: usize } {
+        const sh = &m.sheets.items[si];
+        for (sh.columns.items, 0..) |_, ci| {
+            const cm = sh.measure(ci);
+            if (cm.kind != .reference or cm.of != .row) continue;
+            const id = m.cellRef(si, ri, ci) orelse return null;
+            for (m.sheets.items, 0..) |other, sj| for (other.rows.items, 0..) |r, rj| {
+                if (r.id == id and !(sj == si and rj == ri)) return .{ .si = sj, .ri = rj };
+            };
+            return null;
+        }
+        return null;
+    }
+
+    pub const RowCell = struct { text: []const u8, kind: ColumnKind };
+
+    /// Row `ri` of sheet `si`'s cell in the column named `name`: its own,
+    /// else (empty or no such column) the referenced row's (one step);
+    /// null when neither has such a column. `kind` is the column's.
+    pub fn rowCellNamed(m: *const Model, si: usize, ri: usize, name: []const u8) ?RowCell {
+        var got: ?RowCell = null;
+        const sh = &m.sheets.items[si];
+        for (sh.columns.items, 0..) |c, ci| if (std.mem.eql(u8, c, name)) {
+            const row = sh.rows.items[ri];
+            got = .{ .text = if (ci < row.cells.items.len) row.cells.items[ci] else "", .kind = sh.measure(ci).kind };
+            break;
+        };
+        if (got) |g| if (std.mem.trim(u8, g.text, " ").len > 0) return g;
+        const ref = m.rowReferenced(si, ri) orelse return got;
+        const o = &m.sheets.items[ref.si];
+        for (o.columns.items, 0..) |c, ci| if (std.mem.eql(u8, c, name)) {
+            const row = o.rows.items[ref.ri];
+            return .{ .text = if (ci < row.cells.items.len) row.cells.items[ci] else "", .kind = o.measure(ci).kind };
+        };
+        return got;
+    }
+
     /// The colour `text` names (plan 3): CSS Color notation (`#hex`,
     /// `rgb()`, `lab()`), a document colour's name, or a CSS colour name.
     pub fn colourOf(m: *const Model, text: []const u8) ?art_.Color {
@@ -7927,13 +8021,9 @@ pub const Model = struct {
         const ri = for (sh.rows.items, 0..) |r, i| {
             if (r.id == made.row) break i;
         } else return out;
-        const row = sh.rows.items[ri];
-        for (out) |*o| for (sh.columns.items, 0..) |c, ci| {
-            if (!std.mem.eql(u8, c, o.name) or sh.measure(ci).kind != .colour) continue;
-            if (ci < row.cells.items.len) if (m.colourOf(row.cells.items[ci])) |col| {
-                o.color = col;
-            };
-            break;
+        for (out) |*o| if (m.rowCellNamed(si, ri, o.name)) |cell| {
+            if (cell.kind != .colour) continue;
+            if (m.colourOf(cell.text)) |col| o.color = col;
         };
         return out;
     }
@@ -7989,6 +8079,10 @@ pub const Model = struct {
         return out.items;
     }
 
+    /// What the reference cell of sheet `si`, row `ri`, column `ci` (from
+    /// 0, after the name column) names, while it names one object of its
+    /// column's kind; null for an empty cell, an unresolved one, or a
+    /// column that holds no references.
     pub fn cellRef(m: *const Model, si: usize, ri: usize, ci: usize) ?ObjectId {
         const sh = &m.sheets.items[si];
         const cm = sh.measure(ci);
@@ -8014,7 +8108,7 @@ pub const Model = struct {
     /// whose object is gone, is linked by its name when one object of its
     /// column's kind has it. Run in `syncSheets`, after every action.
     fn syncSheetRefs(m: *Model) Error!void {
-        for (m.sheets.items) |*sh| {
+        for (m.sheets.items, 0..) |*sh, si| {
             for (sh.columns.items, 0..) |_, ci| {
                 const cm = sh.measure(ci);
                 if (cm.kind != .reference) continue;
@@ -8036,7 +8130,7 @@ pub const Model = struct {
                         }
                     }
                     // Unlinked, gone, or the cell edited: by its text.
-                    const id = m.refNamed(cm.of, text, null) orelse .none;
+                    const id = m.refNamedFrom(cm.of, text, null, si) orelse .none;
                     if (id != link.id or !std.mem.eql(u8, link.name, text)) {
                         link.* = .{ .id = id, .name = if (id == .none) "" else text };
                         m.revision += 1;
@@ -9711,6 +9805,37 @@ pub const Model = struct {
         try regions.append(m.a(), r);
         m.revision += 1;
         return regions.items.len - 1;
+    }
+
+    /// Adds a closed track (plan 7) whose soft area is `w` × `h` mm with
+    /// its top-left corner at `origin`, its pieces sized to `prototype`
+    /// (new pieces in its flow are that), going round `ring`'s path.
+    /// Returns its index.
+    pub fn addClosedTrack(m: *Model, parent: Parent, name: []const u8, origin: geom.Point, w: f64, h: f64, prototype: ?PrototypeId, ring: Ring) Error!usize {
+        if (!(ring.depth > 0) or ring.depth * 2 >= @min(w, h) and ring.shape != .path) return error.BadSize;
+        const ri = try m.addRegion(parent, .{ .name = name, .origin = origin, .w = w, .h = h, .pitch = 1, .kind = .track, .prototype = prototype });
+        const r = &m.regionsIn(parent)[ri];
+        // addRegion makes a track one line thick; a ring keeps its area.
+        r.w = w;
+        r.h = h;
+        try m.setRing(parent, ri, ring);
+        return ri;
+    }
+
+    /// Makes track `region` closed with `ring` (its points copied), or
+    /// open again (null).
+    pub fn setRing(m: *Model, parent: Parent, region: usize, ring: ?Ring) Error!void {
+        if (!m.hasParent(parent)) return error.NoSuchItem;
+        const regs = m.regionsIn(parent);
+        if (region >= regs.len) return error.NoSuchItem;
+        if (ring) |g| {
+            if (!(g.depth > 0)) return error.BadSize;
+            if (g.shape == .path and g.points.len < 3) return error.BadSize;
+            var c = g;
+            c.points = try m.a().dupe(geom.Point, g.points);
+            regs[region].ring = c;
+        } else regs[region].ring = null;
+        m.revision += 1;
     }
 
     pub const Tracks = struct {

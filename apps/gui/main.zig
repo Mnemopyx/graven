@@ -4595,6 +4595,8 @@ fn frame() !dvui.App.Result {
                 loadDeckSample();
             } else if (std.mem.eql(u8, which, "deeds")) {
                 loadDeedsSample();
+            } else if (std.mem.eql(u8, which, "board")) {
+                loadBoardSample();
             } else if (std.mem.eql(u8, which, "dial")) {
                 sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
@@ -12147,7 +12149,7 @@ fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
         propText("Names", "{s} {s}", .{ cm.of.symbol(), m.refName(cm.of, rid) orelse text }, 9711);
     } else if (text.len > 0) {
         var amb = false;
-        _ = m.refNamed(cm.of, text, &amb);
+        _ = m.refNamedFrom(cm.of, text, &amb, si);
         propText("Names", "{s}", .{if (amb) "more than one of that name" else "nothing of that name"}, 9711);
         if ((cm.of == .image or cm.of == .figure) and cellNamesFile(text)) keyButton(@src(), "bring-in-the-file", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     }
@@ -16457,6 +16459,51 @@ fn planCopy(p: manufacture.Plan) manufacture.Plan {
 
 /// A dropdown row: `label`, then `names`; the entry chosen when it
 /// changes.
+/// A closed track's Properties (plan 7): where its area is, its path,
+/// depth, where its flow starts and which way it runs, which edge its
+/// pieces' bottoms are on, and how its pieces fit.
+fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileRegion, g: layout.model.Ring) void {
+    const key = mergeKey(.{ "closed track", parent, ri });
+    propText(asElement("track.kind"), "{s}", .{"closed track: its pieces round its path"}, 130);
+    if (numberProp(asElement("track.origin.across"), region.origin.x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "track at", parent, ri }), .moveRegion, .{ parent, ri, geom.Point{ .x = v, .y = region.origin.y } }) catch {};
+    if (numberProp(asElement("track.origin.up"), region.origin.y, -100000, 100000, 21)) |v| actM(mergeKey(.{ "track at", parent, ri }), .moveRegion, .{ parent, ri, geom.Point{ .x = region.origin.x, .y = v } }) catch {};
+    if (numberProp(asElement("track.ring.width"), region.w, 1, 100000, 140)) |v| actM(key, .setRegionSize, .{ parent, ri, v, region.h }) catch tell("Too small for its depth. ");
+    if (numberProp(asElement("track.ring.height"), region.h, 1, 100000, 141)) |v| actM(key, .setRegionSize, .{ parent, ri, region.w, v }) catch tell("Too small for its depth. ");
+    var next = g;
+    var changed = false;
+    const shapes = [_][]const u8{ "Rectangle", "Ellipse", "Path (its points)" };
+    if (choiceRow(asElement("track.ring.shape"), if (g.shape == .path) &shapes else shapes[0..2], @intFromEnum(g.shape), 142)) |c| {
+        next.shape = @enumFromInt(c);
+        changed = true;
+    }
+    if (numberProp(asElement("track.ring.depth"), g.depth, 0.1, 10000, 143)) |v| {
+        next.depth = v;
+        changed = true;
+    }
+    if (numberProp(asElement("track.ring.start"), @floatFromInt(g.start), 0, 1000, 144)) |v| {
+        next.start = @intFromFloat(@round(v));
+        changed = true;
+    }
+    const ways = [_][]const u8{ "Clockwise", "Anticlockwise" };
+    if (choiceRow(asElement("track.ring.direction"), &ways, if (g.clockwise) 0 else 1, 145)) |c| {
+        next.clockwise = c == 0;
+        changed = true;
+    }
+    const faces = [_][]const u8{ "Outer edge (read from outside)", "Inner edge" };
+    if (choiceRow(asElement("track.ring.facing"), &faces, @intFromEnum(g.facing), 146)) |c| {
+        next.facing = @enumFromInt(c);
+        changed = true;
+    }
+    if (changed) actM(key, .setRing, .{ parent, ri, next }) catch tell("That ring cannot be used. ");
+    propText(asElement("track.items"), "{d}", .{state.model.flowItems(parent, ri).len}, 8);
+    if (region.prototype) |pid| if (state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{state.model.proto(pid).name}, 6);
+    if (placedOf(parent)) |pl| for (pl.issues) |i| {
+        if (i.region != ri) continue;
+        if (i.kind == .ring_uneven) propText(asElement("track.ring.issue"), "{d:.0} left over after sharing the sides evenly", .{i.amount}, 147);
+        if (i.kind == .ring_short) propText(asElement("track.ring.issue"), "{s}", .{"fewer pieces than corners, or a side too short"}, 148);
+    };
+}
+
 fn choiceRow(label: []const u8, names: []const []const u8, current: usize, n: usize) ?usize {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
@@ -25087,6 +25134,27 @@ const button_handlers = [_]ButtonHandler{
             act(.removePrototypeTrack, .{ id, tracks[k].id }) catch {};
         }
     }.f),
+    handler("panel.add-closed-track", struct {
+        fn f(_: i32) void {
+            const pi = switch (state.context) {
+                .panel => |pi| pi,
+                else => return,
+            };
+            const panel = state.model.panels.items[pi];
+            // Round the panel, 5 mm in, an eighth of its smaller side
+            // deep; its pieces the document's first prototype.
+            const inset = 5.0;
+            const w = panel.w - 2 * inset;
+            const h = panel.h - 2 * inset;
+            const proto: ?layout.model.PrototypeId = if (state.model.prototypes.items.len > 0) state.model.prototypes.items[0].id else null;
+            const ri = act(.addClosedTrack, .{ Parent{ .panel = pi }, "Ring", geom.Point{ .x = inset, .y = panel.h - inset }, w, h, proto, layout.model.Ring{ .depth = @min(w, h) / 8 } }) catch {
+                tell("The panel is too small for a closed track. ");
+                return;
+            };
+            state.context = .{ .region = .{ .parent = .{ .panel = pi }, .region = ri } };
+            showProperties();
+        }
+    }.f),
     handler("prototype.add-table", struct {
         fn f(_: i32) void {
             const id = switch (state.context) {
@@ -27452,6 +27520,7 @@ fn properties() !void {
                 var lb: [64]u8 = undefined;
                 actionButton(@src(), "panel.name-tiles", std.fmt.bufPrint(&lb, "Name tiles in order: {s}1, {s}2 …", .{ prefix, prefix }) catch "Name tiles in order", 0, .{ .expand = .horizontal, .id_extra = 31 });
             }
+            actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
             if (panel.sketch != .none) sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
             if (state.model.spaces.items.len > 0) if (layerChoice(state.model.spaceOf(pi), panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{pi, l});
             var cutouts: usize = 0;
@@ -27478,6 +27547,10 @@ fn properties() !void {
             }
             const region = state.model.regionsIn(r.parent)[r.region];
             if (textProp(asElement("track.name"), region.name, 1)) |name| actM(mergeKey(.{ "track name", r.parent, r.region }), .renameRegion, .{ r.parent, r.region, name }) catch {};
+            if (region.ring) |g| {
+                closedTrackProperties(r.parent, r.region, region, g);
+                return;
+            }
             // Typed exactly: where it starts (panel mm) and its extent in
             // its pitch (u), along its tracks and across them.
             if (numberProp(asElement("track.origin.across"), region.origin.x, -100000, 100000, 2)) |v| actM(mergeKey(.{ "track at", r.parent, r.region }), .moveRegion, .{ r.parent, r.region, geom.Point{ .x = v, .y = region.origin.y } }) catch {};
@@ -28497,6 +28570,48 @@ fn loadDeckSample() void {
 /// slot, "band", set by the build sheet's band column), its title white
 /// on it, its rent in the group's colour; the station row a prototype
 /// of its own (its band at the foot), named by the sheet's design column.
+/// Starward Estates' title deeds (an original game: its own names): 16
+/// lots in eight colour groups of two, four launch stations and two
+/// utilities (drawn as stations).
+const StarwardDeed = struct {
+    name: []const u8,
+    price: u32,
+    band: []const u8,
+    station: bool = false,
+
+    /// Its rent, then with 1 to 4 domes and a tower (0: none).
+    fn rents(d: StarwardDeed) [6]u32 {
+        if (d.station) return .{ d.price / 8, 0, 0, 0, 0, 0 };
+        const r = @max(2, d.price / 15);
+        return .{ r, 5 * r, 15 * r, 40 * r, 55 * r, 70 * r };
+    }
+};
+
+const starward_deeds = [_]StarwardDeed{
+    .{ .name = "Crater Row", .price = 60, .band = "sienna" },
+    .{ .name = "Dust Basin", .price = 80, .band = "sienna" },
+    .{ .name = "Orbit Avenue", .price = 100, .band = "deepskyblue" },
+    .{ .name = "Comet Court", .price = 120, .band = "deepskyblue" },
+    .{ .name = "Nebula Drive", .price = 140, .band = "mediumorchid" },
+    .{ .name = "Aurora Lane", .price = 160, .band = "mediumorchid" },
+    .{ .name = "Starlight Strip", .price = 180, .band = "darkorange" },
+    .{ .name = "Sunspot Square", .price = 200, .band = "darkorange" },
+    .{ .name = "Red Giant Road", .price = 220, .band = "crimson" },
+    .{ .name = "Mars Gate", .price = 240, .band = "crimson" },
+    .{ .name = "Satellite Terrace", .price = 260, .band = "gold" },
+    .{ .name = "Halo Heights", .price = 280, .band = "gold" },
+    .{ .name = "Biodome Gardens", .price = 300, .band = "seagreen" },
+    .{ .name = "Terraform Park", .price = 320, .band = "seagreen" },
+    .{ .name = "Zenith Plaza", .price = 350, .band = "royalblue" },
+    .{ .name = "Galaxy Boulevard", .price = 400, .band = "royalblue" },
+    .{ .name = "Polar Launch Station", .price = 200, .band = "#1d1d1b", .station = true },
+    .{ .name = "Equator Launch Station", .price = 200, .band = "#1d1d1b", .station = true },
+    .{ .name = "Lunar Launch Station", .price = 200, .band = "#1d1d1b", .station = true },
+    .{ .name = "Deep Space Station", .price = 200, .band = "#1d1d1b", .station = true },
+    .{ .name = "Solar Array", .price = 150, .band = "#5a6b7a", .station = true },
+    .{ .name = "Ice Mine", .price = 150, .band = "#5a6b7a", .station = true },
+};
+
 fn loadDeedsSample() void {
     const style = labelStyle() catch return;
     const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
@@ -28571,25 +28686,20 @@ fn loadDeedsSample() void {
             return null;
         }
     };
-    const deeds = [_][9][]const u8{
-        .{ "Crater Row", "4", "20", "60", "180", "320", "450", "sienna", "" },
-        .{ "Dust Basin", "6", "30", "90", "270", "400", "550", "sienna", "" },
-        .{ "Orbit Avenue", "10", "50", "150", "450", "625", "750", "deepskyblue", "" },
-        .{ "Comet Court", "12", "60", "180", "500", "700", "900", "deepskyblue", "" },
-        .{ "Nebula Drive", "16", "80", "220", "600", "800", "1000", "mediumorchid", "" },
-        .{ "Starlight Strip", "20", "100", "300", "750", "925", "1100", "darkorange", "" },
-        .{ "Launch Station", "25", "", "", "", "", "", "#1d1d1b", "Station" },
-    };
-    const value_cols = [_][]const u8{ "rent", "1 dome", "2 domes", "3 domes", "4 domes", "tower" };
-    for (deeds, 0..) |row, k| {
-        if (k > 0) _ = act(.addSheetRow, .{ id, null, row[0] }) catch return;
-        _ = act(.setSheetCell, .{ id, k, 0, row[0] }) catch {};
-        if (Col.of(id, "title")) |c| _ = act(.setSheetCell, .{ id, k, c, row[0] }) catch {};
-        for (value_cols, 1..) |name, v| if (Col.of(id, name)) |c| {
-            _ = act(.setSheetCell, .{ id, k, c, row[v] }) catch {};
+    _ = act(.addSheetColumn, .{ id, null, "price" }) catch {};
+    const ar = dvui.currentWindow().arena();
+    for (starward_deeds, 0..) |d, k| {
+        if (k > 0) _ = act(.addSheetRow, .{ id, null, d.name }) catch return;
+        _ = act(.setSheetCell, .{ id, k, 0, d.name }) catch {};
+        if (Col.of(id, "title")) |c| _ = act(.setSheetCell, .{ id, k, c, d.name }) catch {};
+        if (Col.of(id, "price")) |c| _ = act(.setSheetCell, .{ id, k, c, std.fmt.allocPrint(ar, "{d} cr", .{d.price}) catch "" }) catch {};
+        const v = d.rents();
+        const value_cols = [_][]const u8{ "rent", "1 dome", "2 domes", "3 domes", "4 domes", "tower" };
+        for (value_cols, v) |name, x| if (Col.of(id, name)) |c| {
+            _ = act(.setSheetCell, .{ id, k, c, if (x == 0) "" else std.fmt.allocPrint(ar, "{d}", .{x}) catch "" }) catch {};
         };
-        if (Col.of(id, "band")) |c| _ = act(.setSheetCell, .{ id, k, c, row[7] }) catch {};
-        if (row[8].len > 0) _ = act(.setSheetCell, .{ id, k, design + 1, row[8] }) catch {};
+        if (Col.of(id, "band")) |c| _ = act(.setSheetCell, .{ id, k, c, d.band }) catch {};
+        if (d.station) _ = act(.setSheetCell, .{ id, k, design + 1, "Station" }) catch {};
     }
     // A price list beside the deck: a canvas table mirroring the sheet,
     // from its titles to its towers.
@@ -28613,7 +28723,152 @@ fn loadDeedsSample() void {
         }}) catch {};
     } else |_| {}
     state.context = .{ .sheet = id };
-    state.view.fit = .{ .x0 = -10, .y0 = -3 * 88 - 10, .x1 = 205 + 150 + 10, .y1 = 10 };
+    state.view.fit = .{ .x0 = -10, .y0 = -8 * 88 - 10, .x1 = 205 + 150 + 10, .y1 = 10 };
+}
+
+/// A space of the Starward Estates board: its row name, the deed it
+/// names (its title, price and colour read through from the deed's row),
+/// or a title of its own, and which kind of space it is.
+const BoardSpace = struct { key: []const u8, deed: []const u8 = "", title: []const u8 = "", kind: []const u8 = "Board lot" };
+
+/// The board, clockwise from Launch (the bottom right corner): seven
+/// spaces a side between the corners.
+const starward_board = [_]BoardSpace{
+    .{ .key = "Launch", .title = "LAUNCH: collect 200 cr as you pass", .kind = "Board corner" },
+    .{ .key = "Crater Row", .deed = "Crater Row" },
+    .{ .key = "Transmission 1", .title = "Transmission", .kind = "Board event" },
+    .{ .key = "Dust Basin", .deed = "Dust Basin" },
+    .{ .key = "Fuel Levy", .title = "Fuel Levy: pay 200 cr", .kind = "Board event" },
+    .{ .key = "Polar Launch Station", .deed = "Polar Launch Station", .kind = "Board station" },
+    .{ .key = "Orbit Avenue", .deed = "Orbit Avenue" },
+    .{ .key = "Comet Court", .deed = "Comet Court" },
+    .{ .key = "Quarantine Dock", .title = "QUARANTINE DOCK (just docking)", .kind = "Board corner" },
+    .{ .key = "Nebula Drive", .deed = "Nebula Drive" },
+    .{ .key = "Solar Array", .deed = "Solar Array", .kind = "Board station" },
+    .{ .key = "Aurora Lane", .deed = "Aurora Lane" },
+    .{ .key = "Equator Launch Station", .deed = "Equator Launch Station", .kind = "Board station" },
+    .{ .key = "Starlight Strip", .deed = "Starlight Strip" },
+    .{ .key = "Flight Log 1", .title = "Flight Log", .kind = "Board event" },
+    .{ .key = "Sunspot Square", .deed = "Sunspot Square" },
+    .{ .key = "Free Orbit", .title = "FREE ORBIT", .kind = "Board corner" },
+    .{ .key = "Red Giant Road", .deed = "Red Giant Road" },
+    .{ .key = "Transmission 2", .title = "Transmission", .kind = "Board event" },
+    .{ .key = "Mars Gate", .deed = "Mars Gate" },
+    .{ .key = "Lunar Launch Station", .deed = "Lunar Launch Station", .kind = "Board station" },
+    .{ .key = "Satellite Terrace", .deed = "Satellite Terrace" },
+    .{ .key = "Ice Mine", .deed = "Ice Mine", .kind = "Board station" },
+    .{ .key = "Halo Heights", .deed = "Halo Heights" },
+    .{ .key = "To Quarantine", .title = "GO TO QUARANTINE", .kind = "Board corner" },
+    .{ .key = "Biodome Gardens", .deed = "Biodome Gardens" },
+    .{ .key = "Terraform Park", .deed = "Terraform Park" },
+    .{ .key = "Flight Log 2", .title = "Flight Log", .kind = "Board event" },
+    .{ .key = "Deep Space Station", .deed = "Deep Space Station", .kind = "Board station" },
+    .{ .key = "Zenith Plaza", .deed = "Zenith Plaza" },
+    .{ .key = "Docking Fee", .title = "Docking Fee: pay 100 cr", .kind = "Board event" },
+    .{ .key = "Galaxy Boulevard", .deed = "Galaxy Boulevard" },
+};
+
+/// GRAVEN_SAMPLE=board: the deeds (`loadDeedsSample`), then the Starward
+/// Estates board (plan 7): a 500 mm square panel, a closed track round
+/// it 64 mm deep holding the board's 32 spaces from a build sheet of its
+/// own, each lot row naming its deed's row (its title, price and colour
+/// read through), the title in the middle.
+fn loadBoardSample() void {
+    loadDeedsSample();
+    const style = labelStyle() catch return;
+    const space = state.model.spaces.items[shown_space].id;
+    const pi = act(.placePanel, .{layout.model.Panel{ .name = "Board", .space = space, .origin = .{ .x = 420, .y = -500 }, .w = 500, .h = 500 }}) catch return;
+    const depth = 64.0;
+    const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x9a, .g = 0xa5, .b = 0xb1 } }};
+    const ink: layout.art.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
+    const lot = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Board lot",
+        .unit = depth,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{52.0 / depth},
+        .heights = &.{1},
+        .body_inset = .all(0),
+        .face_inset = .all(2),
+        .colours = band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 18, .bottom = 30 } }, .colour = ink },
+            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 46, .bottom = 4 } }, .colour = ink },
+        },
+    }}) catch return;
+    _ = act(.addColourArea, .{ lot, "band", layout.model.Sides{ .left = 0.5, .right = 0.5, .top = 0.5, .bottom = 48 } }) catch {};
+    const station = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Board station",
+        .unit = depth,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{52.0 / depth},
+        .heights = &.{1},
+        .face_inset = .all(2),
+        .colours = band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 8, .bottom = 40 } }, .colour = ink },
+            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 46, .bottom = 4 } }, .colour = ink },
+        },
+    }}) catch return;
+    _ = act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 18, .right = 18, .top = 26, .bottom = 22 } }) catch {};
+    const event_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x1f, .g = 0x8a, .b = 0x8a } }};
+    const event = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Board event",
+        .unit = depth,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{52.0 / depth},
+        .heights = &.{1},
+        .face_inset = .all(2),
+        .colours = event_band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 22, .bottom = 22 } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
+        },
+    }}) catch return;
+    _ = act(.addColourArea, .{ event, "band", layout.model.Sides{ .left = 3, .right = 3, .top = 16, .bottom = 16 } }) catch {};
+    const corner_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0xe8, .g = 0x6a, .b = 0x1c } }};
+    const corner = act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Board corner",
+        .unit = depth,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{1},
+        .heights = &.{1},
+        .face_inset = .all(3),
+        .colours = corner_band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 20, .bottom = 20 } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
+        },
+    }}) catch return;
+    _ = act(.addColourArea, .{ corner, "band", layout.model.Sides{ .left = 1, .right = 1, .top = 1, .bottom = 1 } }) catch {};
+    const panel = Parent{ .panel = pi };
+    const ri = act(.addClosedTrack, .{ panel, "Spaces", geom.Point{ .x = 5, .y = 495 }, 490.0, 490.0, lot, layout.model.Ring{ .depth = depth } }) catch return;
+    const flow = state.model.trackFlow(panel, ri) orelse return;
+    const id = act(.addBuildSheet, .{ "Board sheet", lot, flow.id }) catch return;
+    _ = act(.addSheetColumn, .{ id, null, "deed" }) catch {};
+    _ = act(.addSheetColumn, .{ id, null, "design" }) catch {};
+    const Col = struct {
+        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
+            const k = state.model.sheetIndex(sid) orelse return null;
+            for (state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1;
+            return null;
+        }
+    };
+    _ = act(.setSheetColumnMeasure, .{ id, Col.of(id, "deed").? - 1, layout.model.ColumnMeasure{ .kind = .reference, .of = .row } }) catch {};
+    _ = act(.setSheetColumnMeasure, .{ id, Col.of(id, "design").? - 1, layout.model.ColumnMeasure{ .kind = .reference, .of = .prototype } }) catch {};
+    for (starward_board, 0..) |b, k| {
+        if (k > 0) _ = act(.addSheetRow, .{ id, null, b.key }) catch return;
+        _ = act(.setSheetCell, .{ id, k, 0, b.key }) catch {};
+        if (b.deed.len > 0) _ = act(.setSheetCell, .{ id, k, Col.of(id, "deed").?, b.deed }) catch {};
+        if (b.title.len > 0) _ = act(.setSheetCell, .{ id, k, Col.of(id, "title").?, b.title }) catch {};
+        if (!std.mem.eql(u8, b.kind, "Board lot")) _ = act(.setSheetCell, .{ id, k, Col.of(id, "design").?, b.kind }) catch {};
+    }
+    // The game's name in the middle.
+    const big = act(.addStyle, .{ "Board title", .{ .cap_height = 16 } }) catch return;
+    const pitch = 24.0;
+    const r = state.model.addTracks(panel, .{ .name = "Title", .origin = .{ .x = 80, .y = 270 }, .style = big, .count = 1, .length = 340.0 / pitch, .pitch = pitch }) catch return;
+    state.model.regionsIn(panel)[r].alignment = .centre;
+    state.model.insertRun(panel, r, 0, .{ .style = big, .content = "STARWARD ESTATES" }) catch {};
+    openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+    state.context = .{ .region = .{ .parent = panel, .region = ri } };
+    state.view.fit = .{ .x0 = 410, .y0 = -510, .x1 = 930, .y1 = 10 };
 }
 
 fn loadDialSample() void {
@@ -31238,6 +31493,9 @@ const ProblemKind = enum {
     sketch_fault,
     /// Two holes on a panel overlap: it is cut by their union.
     holes_overlap,
+    /// A closed track's pieces do not share its sides evenly, or do not
+    /// fit (fewer than its corners, sides too short).
+    ring_fit,
     /// A constraint on a macro object's bind point that its counts no
     /// longer give (fewer columns or rings): kept, holding nothing until
     /// the count is back or it is removed.
@@ -31276,6 +31534,8 @@ const Problem = struct {
     parent: ?Parent = null,
     /// The grid it is about (index in its parent's grids).
     grid: ?usize = null,
+    /// The track it is about (index in its parent's tracks).
+    region: ?usize = null,
     /// The document sketch it is about (index in `Model.sketches`).
     sketch: ?usize = null,
     /// The sketch constraint it is about, the object it names, and the
@@ -31312,6 +31572,9 @@ fn fixes(kind: ProblemKind) []const Fix {
             .{ .label = "Choose the instance: its size and parameters…", .run = fixChooseTile },
             .{ .label = "Choose its array: the stamp's parameters…", .run = fixChooseGrid },
             .{ .label = "Edit the sketch…", .run = fixEditSketch },
+        },
+        .ring_fit => &.{
+            .{ .label = "Choose the closed track: its shape and depth…", .run = fixChooseRegion },
         },
         .holes_overlap => &.{
             .{ .label = "Choose their array: its spacing and the holes' size…", .run = fixChooseGrid },
@@ -31496,6 +31759,14 @@ fn fixRemoveConstraint(p: *const Problem) void {
 /// Properties brought in, showing the context just chosen.
 fn showProperties() void {
     if (props_pane.mode == .auto) ghost_pane.activate(&all_panes, &props_pane);
+}
+
+fn fixChooseRegion(p: *const Problem) void {
+    const parent = p.parent orelse return;
+    const r = p.region orelse return;
+    if (sketch_edit != null) leaveSketch();
+    state.context = .{ .region = .{ .parent = parent, .region = r } };
+    showProperties();
 }
 
 fn fixChooseTile(p: *const Problem) void {
@@ -31691,6 +31962,28 @@ fn refreshProblems() void {
                 const text = std.fmt.allocPrint(a, "Holes {s} and {s} overlap ({d:.2} mm² shared): the panel is cut by their union.", .{ state.model.tileConst(t).designator, state.model.tileConst(o).designator, iss.amount }) catch continue;
                 list.append(a, .{ .kind = .holes_overlap, .key = problemKey(.holes_overlap, &.{ pk, @backingInt(t), @backingInt(o) }, ""), .level = .warning, .text = text, .tile = t, .parent = w.parent, .grid = ts.grid, .sketch = ts.sketch, .areas = areas.items }) catch {};
             }
+        }
+    }
+    // Closed tracks whose pieces do not share their sides evenly or fit.
+    for (where) |w| {
+        const pk: u64 = switch (w.parent) {
+            .space => |si| si,
+            .panel => |pi| pi + (1 << 32),
+        };
+        for (w.placed.issues) |iss| {
+            if (iss.kind != .ring_uneven and iss.kind != .ring_short) continue;
+            const ri = iss.region orelse continue;
+            const regs = state.model.regionsIn(w.parent);
+            if (ri >= regs.len) continue;
+            var areas: std.ArrayList(ProblemArea) = .empty;
+            for (w.placed.tracks) |tr| if (tr.member == ri and tr.parent.eql(w.parent)) {
+                areas.append(a, .{ .parent = w.parent, .box = onSheet(w.parent, tr.box) }) catch {};
+            };
+            const text = if (iss.kind == .ring_uneven)
+                std.fmt.allocPrint(a, "Closed track “{s}”: {d:.0} piece(s) left over after sharing its sides evenly; the first sides take one more.", .{ regs[ri].name, iss.amount }) catch continue
+            else
+                std.fmt.allocPrint(a, "Closed track “{s}”: fewer pieces than corners, or a side too short for its pieces.", .{regs[ri].name}) catch continue;
+            list.append(a, .{ .kind = .ring_fit, .key = problemKey(.ring_fit, &.{ pk, ri }, @tagName(iss.kind)), .level = .warning, .text = text, .parent = w.parent, .region = ri, .areas = areas.items }) catch {};
         }
     }
     // Grid fills' instances whose corner has left the area.

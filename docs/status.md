@@ -1275,6 +1275,16 @@ The owner (2026-12-05, cards): both colour slots and a prototype column; a colou
 - **Checked:** tests "colour slots…" (place), "a build sheet's prototype column…" (model); keyboard SVG unchanged; the deeds sample under Xvfb.
 - **Not yet:** a colour picker for slots (typed names or hex for now); colour slots on stroke styles; `\color{}` in markup.
 
+## Closed tracks: a board's spaces round a ring (2026-12-06, plan 7 built)
+
+The owner (2026-12-06, cards): closed tracks follow any closed path; the board has a build sheet of its own, a lot row naming its deed's row to share its name and colour; which way pieces face is a setting on the track, outer edge by default.
+
+- **Model:** `TileRegion.ring: ?Ring` makes a track closed: `Ring.shape` rectangle or ellipse in the track's soft area moved in by half the depth, or `points` (its middle line, mm from the track's origin); `depth`; `start` (the corner its flow starts at: on a rectangle the bottom right first); `clockwise`; `facing` (outer, inner). `addClosedTrack`, `setRing`. Row references (`RefKind.row`): a build sheet cell naming a row of another build sheet (`refNamedFrom` skips the cell's own sheet, so a board row and its deed's row can share a name); `rowReferenced`, `rowCellNamed` read a cell the row leaves empty from the referenced row (one step), used for tracks and colour slots.
+- **Placement:** `ringPath` (the middle line in flow order), `ringSlots`: corners where the path turns more than 30°, a depth-square corner piece on each, each side's pieces sharing its length less the corners' halves evenly (stretched to fit); a smooth path spaces pieces evenly, each on its tangent. Every piece is placed upright in its box, then turned whole (`PlacedTile.xf`) with its text and back face. Issues `ring_uneven` (left over after sharing; the first sides take one more) and `ring_short` (fewer pieces than corners, or a side too short): shown as a "closed track" problem.
+- **Interface:** a panel's Properties: Add closed track (round the panel, 5 mm in, an eighth of its smaller side deep). A closed track's Properties: origin, width, height, Path (rectangle, ellipse), Depth, Starts at corner, Runs (clockwise, anticlockwise), Pieces face (outer, inner), items, issue. `GRAVEN_SAMPLE=board`: the deeds (now the whole Starward Estates set: 16 lots, four launch stations, two utilities, with prices) and a 500 mm board with 32 spaces from its own build sheet, lots naming their deeds.
+- **Checked:** tests "a closed track: …" and "a closed track round an ellipse…" (place); keyboard SVG unchanged; the board sample under Xvfb.
+- **Not yet:** drawing a closed track by two corners or picking a sketch's closed path in the interface (the model takes points); picking a ring piece on the canvas by its turned outline (its box is the bounds); corner pieces of their own prototype chosen automatically (rows choose it); the ring's band drawn as a ring, not a box.
+
 ## Contact sheets and imposition: pieces on printer paper, cut marks, backs (2026-12-05, plan 5 built)
 
 The owner (2026-12-05, cards): imposition lives in the manufacturing plan; a card's back is an optional back face on its prototype; all three cutting methods.
