@@ -694,7 +694,7 @@ The owner, 2026-11-23: Graven is not a keyboard, keypad or keycap program; tiles
 
 Done:
 - Add rows, Add columns and Add track size to a text style by default (the chosen one, else Label): they no longer make a "Key" keycap prototype and size to 19.05 mm units (an 80 mm drag gave a 19 mm column). Tiles only when a prototype is chosen in the tool's options.
-- The insert palette (key sizes, blanks, runs, breaks) is off everywhere; the move palette stays.
+- The insert palette (key sizes, blanks, runs, breaks) and the move palette (arrow keys over the canvas) are gone (the owner, 2026-12-07), with what only they used: their buttons and handlers (`palette.*`, `move.*`), the palette's Tab prototype switch and its Join or part button. Arrow keys still move a selected track; its placement shows in Properties.
 - Properties: "Name keys in order" is "Name tiles in order" (`track.name-tiles`, `panel.name-tiles`, `sheet.cell.name-tiles-…`); a legend row's "Key" is "Tile"; a text track's length is in mm.
 - Start screen and news: "Text, symbols and legends, set as exact geometry".
 - A click inside a text track's used segment places the cursor (in Select boundaries too); drag selects, Shift-click extends; Edit: Cut, Copy, Paste, Select all.
