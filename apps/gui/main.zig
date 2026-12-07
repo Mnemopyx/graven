@@ -1009,6 +1009,9 @@ const View = struct {
     cy: f64 = 0,
     ppm: f64 = 0,
     fit: ?geom.Box = null,
+    /// To be put on the origin at actual size when next drawn (its first
+    /// look: `originView`), in the part of it the panes leave clear.
+    origin: bool = false,
 
     fn toPx(v: View, area: dvui.Rect.Physical, p: geom.Point) dvui.Point.Physical {
         return .{
@@ -1445,7 +1448,7 @@ fn freshPartGlobals(gpa: std.mem.Allocator, fonts: []Font, choice: usize) void {
     doc_fonts = .init(std.heap.page_allocator);
     state = .{ .gpa = gpa, .fonts = fonts, .font_choice = choice, .model = .init(gpa), .flat = .{ .arena = .init(gpa) } };
     state.model.has_sheet = false;
-    state.view.fit = canvas_view;
+    state.view = originView();
     hist = .init(gpa);
     canvas_owner = docviews.none;
     doc_generation = nextGeneration();
@@ -1509,7 +1512,7 @@ fn newPart(units: layout.model.Units) void {
 /// The current part's first view: the only one (`only`: the views start
 /// over), else a tab in the active window.
 fn showPartView(only: bool) void {
-    const look: View = .{ .fit = canvas_view };
+    const look: View = originView();
     if (only) {
         resetViews();
         vl.views[0].part = curPartId();
@@ -1535,7 +1538,7 @@ fn startPartCanvas(units: layout.model.Units) void {
         hist.reset(&state.model) catch {};
         state.context = .{ .space = ci };
         shown_space = ci;
-        state.view.fit = canvas_view;
+        state.view = originView();
         return;
     }
     const ci = act(.startCanvas, .{units}) catch {
@@ -2684,7 +2687,7 @@ fn newCanvas() void {
     state.moving = null;
     state.placed_rev = std.math.maxInt(u64);
     track_cursor = null;
-    state.view.fit = canvas_view;
+    state.view = originView();
     canvas_prompt = true;
     shown_space = 0;
     selection.clearRetainingCapacity();
@@ -3151,6 +3154,13 @@ fn sizeWindow() void {
     }
     if (cancel) size_window = false;
     if (!size_window) dvui.refresh(null, @src(), null);
+}
+
+/// A canvas's or a sketch's first look (the owner, 2026-12-07): its
+/// origin in the middle, at actual size (a millimetre on screen a
+/// millimetre: the screen's measure, View › Calibrate size).
+fn originView() View {
+    return .{ .cx = 0, .cy = 0, .ppm = display.pxPerMm(dvui.windowNaturalScale()), .fit = null, .origin = true };
 }
 
 /// View › Actual size: the zoom at which a millimetre on screen is a
@@ -5815,7 +5825,7 @@ fn install(opened: *history.Opened, path: []const u8) void {
     for (state.model.styles.items) |st| {
         if (std.mem.eql(u8, st.name, "Label")) state.label_style = st.id;
     }
-    state.view.fit = canvas_view;
+    state.view = originView();
     loadViews(opened.views);
     setFilePath(path);
     autosave_paused = false;
@@ -10972,17 +10982,17 @@ fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 
     };
     vl.views[nv].part = curPartId();
     vl.active = from;
-    // A sketch's own space opens on its origin, 100 mm across.
-    const home_fit: geom.Box = .{ .x0 = -50, .y0 = -35, .x1 = 50, .y1 = 35 };
     // A flow's galley opens on its first lines, its width across.
     const gw = layout.model.Model.galley_width;
     const galley_fit: geom.Box = .{ .x0 = -8, .y0 = -gw * 0.62, .x1 = gw + 8, .y1 = 8 };
     const galley = space < state.model.spaces.items.len and state.model.spaces.items[space].galley != .none;
-    // A canvas or a sketch's own space opens with what it holds fitted and
-    // centred (the owner, 2026-12-05); a galley on its first lines.
-    // Measured when it is first drawn, its space shown and solved.
-    if (view.kind == .canvas) view_slots[nv] = .{ .view = .{ .fit = if (galley) galley_fit else if (state.model.isCanvas(space)) canvas_view else if (state.model.isHome(space)) home_fit else null }, .space = space };
-    fit_content[nv] = view.kind == .canvas and !galley;
+    // A canvas or a sketch's own space opens on its origin at actual size
+    // (the owner, 2026-12-07; from 2026-12-05 it opened with what it held
+    // fitted); a galley on its first lines; any other space (a frame, a
+    // page) with what it holds fitted, measured when it is first drawn.
+    const at_origin = !galley and (state.model.isCanvas(space) or state.model.isHome(space));
+    if (view.kind == .canvas) view_slots[nv] = .{ .view = if (at_origin) originView() else .{ .fit = if (galley) galley_fit else null }, .space = space };
+    fit_content[nv] = view.kind == .canvas and !galley and !at_origin;
     opened_new = true;
     view_preview[nv] = preview;
     // What was done to open it is not work in it.
@@ -11100,7 +11110,7 @@ fn loadViews(bytes: []const u8) void {
         const i: u8 = @intCast(k);
         if (!vl.open[i] or vl.views[i].kind != .canvas) continue;
         const v = vl.views[i];
-        const look: View = if (v.ppm > 0) .{ .cx = v.cx, .cy = v.cy, .ppm = v.ppm } else .{ .fit = canvas_view };
+        const look: View = if (v.ppm > 0) .{ .cx = v.cx, .cy = v.cy, .ppm = v.ppm } else originView();
         if (i == owner) {
             state.view = look;
             shown_space = targetSpace(v.target);
@@ -13164,6 +13174,12 @@ fn canvas(active: bool, view: u8) void {
         fit_content[view] = false;
         const b = workspaceContent();
         if (!b.isEmpty()) state.view.fit = b;
+    }
+    if (state.view.origin) {
+        state.view.origin = false;
+        state.view.fit = null;
+        state.view.ppm = display.pxPerMm(ns);
+        centreOn(.{ .x = 0, .y = 0 });
     }
     if (state.view.fit) |b| {
         state.view.ppm = fitPpm(b);
@@ -42664,7 +42680,7 @@ fn closeSpaceViewports(space: usize) void {
             // The only view: it shows the canvas instead.
             const to = state.model.canvasIndex() orelse 0;
             if (j == canvas_owner) shown_space = to else view_slots[j].space = to;
-            if (j == canvas_owner) state.view.fit = canvas_view;
+            if (j == canvas_owner) state.view = originView();
         }
     }
     // The context follows the view now active, not the sketch left.
