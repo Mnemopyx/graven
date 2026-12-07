@@ -141,6 +141,12 @@ pub var refused: std.ArrayList(Refused) = .empty;
 /// `refused`, and logged). Once, at start.
 pub fn loadInstalled() void {
     const a = std.heap.page_allocator;
+    // The built-ins checked as installed ones are: one that fails is
+    // marked failed (never started), its reason in Properties.
+    for (exts[0..builtins.len]) |*x| if (validate(a, x.toml, x.wasm)) |why| {
+        x.started = true;
+        fail(x, why);
+    };
     const folder = if (platform.env("GRAVEN_EXTENSIONS")) |f| a.dupe(u8, f) catch return else blk: {
         const d = platform.appDir(a, .data) catch return;
         break :blk std.fs.path.join(a, &.{ d, "extensions" }) catch return;
@@ -177,6 +183,7 @@ fn installed(a: std.mem.Allocator, dir: std.Io.Dir, name: []const u8, path: []co
     const wasm = ext_package.read(a, me) catch return "its module could not be unpacked";
     const id = str.get(&doc, "extension.id") orelse return "its extension.toml names no [extension] id";
     for (exts) |x| if (std.mem.eql(u8, x.id, id)) return "another extension has its id";
+    if (validate(a, toml, wasm)) |why| return why;
     store[exts.len] = .{
         .id = id,
         .name = str.get(&doc, "extension.name") orelse id,
@@ -527,22 +534,21 @@ pub fn loaded() []const u16 {
     return load_order[0..load_count];
 }
 
-/// Extension `index` loaded (started), whether it failed or not.
+/// Extension `index` loaded and running (not failed).
 pub fn isLoaded(index: usize) bool {
-    return index < exts.len and exts[index].started;
+    return index < exts.len and exts[index].started and exts[index].failed == null;
 }
 
 /// Module `x` loaded and instantiated, its init() run: once.
 fn start(x: *Ext) void {
     x.started = true;
-    load_order[load_count] = @intCast(x - &store[0]);
-    load_count += 1;
     if (!runtime_started) startRuntime();
     if (runtime_failed) |m| return fail(x, m);
     x.bytes = std.heap.page_allocator.dupe(u8, x.wasm) catch return fail(x, "out of memory");
     x.module = c.wasm_runtime_load(x.bytes.ptr, @intCast(x.bytes.len), &err_buf, err_buf.len);
     if (x.module == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
-    if (apiProblem(x)) |why| return fail(x, why);
+    var ab: [200]u8 = undefined;
+    if (apiProblem(&ab, x.toml, x.module)) |why| return fail(x, why);
     x.inst = c.wasm_runtime_instantiate(x.module, 64 * 1024, 0, &err_buf, err_buf.len);
     if (x.inst == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
     x.env = c.wasm_runtime_create_exec_env(x.inst, 64 * 1024);
@@ -559,29 +565,30 @@ fn start(x: *Ext) void {
         defer wasm_geom.current = null;
         if (!c.wasm_runtime_call_wasm(x.env, init_fn, 0, null)) return fail(x, exception(x));
     }
+    // Loaded: in the order (the ribbon's icons); a failed one is not.
+    load_order[load_count] = @intCast(x - &store[0]);
+    load_count += 1;
 }
-
-var api_buf: [200]u8 = undefined;
 
 /// Why loaded module `x` may not run: a host interface its
 /// extension.toml asks for (`[api]`) at a version Graven does not have,
 /// or one it imports without naming it there. Null: it may.
-fn apiProblem(x: *const Ext) ?[]const u8 {
-    var doc = config.toml.parse(std.heap.page_allocator, x.toml, null) catch return "its extension.toml could not be read";
+fn apiProblem(api_buf: []u8, toml: []const u8, module_: c.wasm_module_t) ?[]const u8 {
+    var doc = config.toml.parse(std.heap.page_allocator, toml, null) catch return "its extension.toml could not be read";
     defer doc.deinit();
     for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "api.")) {
         const want = if (e.value == .string) e.value.string else "";
-        if (ext_package.apiProblem(&api_buf, e.key["api.".len..], want)) |why| return why;
+        if (ext_package.apiProblem(api_buf, e.key["api.".len..], want)) |why| return why;
     };
-    const n = c.wasm_runtime_get_import_count(x.module);
+    const n = c.wasm_runtime_get_import_count(module_);
     var k: i32 = 0;
     while (k < n) : (k += 1) {
         var imp: c.wasm_import_t = undefined;
-        c.wasm_runtime_get_import_type(x.module, k, &imp);
+        c.wasm_runtime_get_import_type(module_, k, &imp);
         const module = std.mem.span(imp.module_name);
         var kb: [128]u8 = undefined;
         const key = std.fmt.bufPrint(&kb, "api.{s}", .{module}) catch "";
-        if (!doc.has(key)) return std.fmt.bufPrint(&api_buf, "it calls {s} without naming it under [api] in its extension.toml", .{module}) catch "undeclared interface";
+        if (!doc.has(key)) return std.fmt.bufPrint(api_buf, "it calls {s} without naming it under [api] in its extension.toml", .{module}) catch "undeclared interface";
     }
     return null;
 }
@@ -775,8 +782,30 @@ fn runArgs(x: *Ext, args: []const u8, made: *const fn (*Solid) void) void {
     if (x.geom.?.take()) |s| made(s);
 }
 
+/// Extension `x` failed: why kept (its own copy: WAMR's message buffer is
+/// reused) and logged.
 fn fail(x: *Ext, msg: []const u8) void {
-    x.failed = msg;
+    x.failed = std.heap.page_allocator.dupe(u8, msg) catch "out of memory";
+    std.log.warn("extension {s} failed: {s}", .{ x.id, x.failed.? });
+}
+
+/// Why package module `wasm` (its extension.toml `toml`) may not be
+/// used, checked when the package is found: WAMR validates the module as
+/// it loads it (nothing of it runs), then its interfaces are checked;
+/// the module is unloaded again. Null: it passes. The reason is the
+/// caller's to keep.
+fn validate(a: std.mem.Allocator, toml: []const u8, wasm: []const u8) ?[]const u8 {
+    if (!runtime_started) startRuntime();
+    if (runtime_failed) |m| return m;
+    const bytes = std.heap.page_allocator.dupe(u8, wasm) catch return "out of memory";
+    defer std.heap.page_allocator.free(bytes);
+    var eb: [256]u8 = @splat(0);
+    const m = c.wasm_runtime_load(bytes.ptr, @intCast(bytes.len), &eb, eb.len);
+    if (m == null) return std.fmt.allocPrint(a, "its module is not valid Wasm: {s}", .{std.mem.sliceTo(&eb, 0)}) catch "its module is not valid Wasm";
+    defer c.wasm_runtime_unload(m);
+    var ab: [200]u8 = undefined;
+    if (apiProblem(&ab, toml, m)) |why| return a.dupe(u8, why) catch why;
+    return null;
 }
 
 fn exception(x: *Ext) []const u8 {

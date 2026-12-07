@@ -26712,7 +26712,11 @@ const button_handlers = [_]ButtonHandler{
             drop_open = null;
             wasm_widgets.chosen = @intCast(arg);
             // Chosen: loaded now (its icon joins the ribbon), then used.
-            if (!wasm_widgets.ready(wasm_widgets.chosen)) tell("The extension could not be loaded: see the log. ");
+            if (!wasm_widgets.ready(wasm_widgets.chosen)) {
+                const x = wasm_widgets.exts[wasm_widgets.chosen];
+                sayFmt(.warning, "{s} could not be loaded: {s}. ", .{ x.name, x.failed orelse "unknown" });
+                return;
+            }
             showExtension(wasm_widgets.chosen);
         }
     }.f),
