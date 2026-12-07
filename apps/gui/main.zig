@@ -1404,6 +1404,9 @@ fn partIndex(id: u32) ?usize {
 fn switchPart(j: usize) void {
     if (j == cur_part or j >= open_parts.items.len) return;
     const fonts = state.fonts;
+    // A parked part keeps no lent sheets (they are the other parts'
+    // memory); `syncLinkedSheets` lends them again once it is shown.
+    state.model.linked = &.{};
     if (cur_part < open_parts.items.len) swapGlobals(&open_parts.items[cur_part].parked);
     swapGlobals(&open_parts.items[j].parked);
     state.fonts = fonts;
@@ -3782,6 +3785,100 @@ fn forgetThreads() void {
 }
 var doc_generation: u64 = 0;
 
+/// Build sheets the project's other parts lend this part (Travis, 7 Dec
+/// 2026: the board and the deeds in parts of their own, the board's lots
+/// reading their deed's row): `Model.linked`, set again each frame from
+/// the other parts, open (their own model) or else read from their files
+/// (kept while the file is unchanged). A change in them re-solves.
+var linked_list: std.ArrayList(layout.model.LinkedSheet) = .empty;
+const LinkedFile = struct { path: []u8, mtime: i96, opened: layout.history.Opened };
+var linked_files: std.ArrayList(LinkedFile) = .empty;
+
+fn linkedFileModel(path: []const u8) ?*const layout.Model {
+    const st = std.Io.Dir.cwd().statFile(dvui.io, path, .{}) catch return null;
+    const mt: i96 = st.mtime.nanoseconds;
+    for (linked_files.items) |*lf| if (std.mem.eql(u8, lf.path, path)) {
+        if (lf.mtime == mt) return &lf.opened.model;
+        const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(1 << 30)) catch return &lf.opened.model;
+        defer state.gpa.free(bytes);
+        const fresh = layout.history.openFile(state.gpa, bytes) catch return &lf.opened.model;
+        lf.opened.model.deinit();
+        lf.opened.history.deinit();
+        lf.opened = fresh;
+        lf.mtime = mt;
+        return &lf.opened.model;
+    };
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(1 << 30)) catch return null;
+    defer state.gpa.free(bytes);
+    const opened = layout.history.openFile(state.gpa, bytes) catch return null;
+    const p = state.gpa.dupe(u8, path) catch return null;
+    linked_files.append(state.gpa, .{ .path = p, .mtime = mt, .opened = opened }) catch return null;
+    return &linked_files.items[linked_files.items.len - 1].opened.model;
+}
+
+fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) void {
+    for (m.sheets.items) |*sh| {
+        if (sh.build == null) continue;
+        linked_list.append(state.gpa, .{ .part = stem, .sheet = sh }) catch return;
+        h.update(stem);
+        h.update(sh.name);
+        for (sh.rows.items) |r| {
+            h.update(r.key);
+            std.hash.autoHash(h, r.id);
+            for (r.cells.items) |c| h.update(c);
+        }
+    }
+}
+
+fn syncLinkedSheets() void {
+    linked_list.clearRetainingCapacity();
+    var h: std.hash.Wyhash = .init(0x11d);
+    if (project_open and open_parts.items.len > 0) {
+        const me = partStem(cur_part) orelse "";
+        for (open_parts.items, 0..) |op, j| {
+            if (j == cur_part) continue;
+            const stem = partStem(j) orelse continue;
+            if (std.mem.eql(u8, stem, me)) continue;
+            lendSheets(stem, &op.parked.state.model, &h);
+        }
+        if (project_dir) |dir| for (project.parts.items) |pt| {
+            const stem = std.fs.path.stem(pt.file);
+            if (std.mem.eql(u8, stem, me)) continue;
+            const open = for (open_parts.items, 0..) |_, j| {
+                if (partStem(j)) |s2| if (std.mem.eql(u8, s2, stem)) break true;
+            } else false;
+            if (open) continue;
+            const path = std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, pt.file }) catch continue;
+            const m = linkedFileModel(path) orelse continue;
+            lendSheets(stem, m, &h);
+        };
+    }
+    state.model.linked = linked_list.items;
+    const got = h.final();
+    // A change here, or in what is lent: references linked again (a cell
+    // typed while the other part was not lent yet links once it is).
+    const lent_changed = got != state.model.linked_hash;
+    if (lent_changed or state.model.revision != state.model.linked_rev) {
+        state.model.linked_hash = got;
+        if (linked_list.items.len > 0 or lent_changed) state.model.syncSheets() catch {};
+        if (lent_changed) state.model.revision += 1;
+        state.model.linked_rev = state.model.revision;
+        if (platform.env("GRAVEN_LINK_LOG") != null) {
+            var rows: usize = 0;
+            var ided: usize = 0;
+            for (linked_list.items) |ls| for (ls.sheet.rows.items) |r| {
+                rows += 1;
+                if (r.id != .none) ided += 1;
+            };
+            std.debug.print("linked: {d} sheets, {d} rows ({d} with ids), part {s}\n", .{ linked_list.items.len, rows, ided, partStem(cur_part) orelse "?" });
+            for (state.model.sheets.items, 0..) |sh, si| for (sh.rows.items, 0..) |_, ri| for (sh.columns.items, 0..) |_, ci| if (sh.measure(ci).kind == .reference and ri < 3) {
+                std.debug.print("  {s} row {d} col {d}: {s} -> {any}\n", .{ sh.name, ri, ci, sh.rows.items[ri].cells.items[ci], state.model.cellRef(si, ri, ci) });
+            };
+        }
+        state.model.revision += 1;
+    }
+}
+
 /// Articles' page counts (plan 10) kept up with their text: a page more
 /// while the last page's body overflows, one fewer while it holds none
 /// of the text; each change joined to the edit that caused it, one a
@@ -3873,6 +3970,7 @@ fn followThreads(labels: *layout.Labels) !void {
 /// font changed.
 fn update() !void {
     followContext();
+    syncLinkedSheets();
     // Articles' page counts from the last layout, while it is current
     // (a change re-solves below).
     if (!catching_up and state.placed_rev == state.model.revision) syncArticlePages();
@@ -29745,7 +29843,10 @@ const starward_board = [_]BoardSpace{
 /// own, each lot row naming its deed's row (its title, price and colour
 /// read through), the title in the middle.
 fn loadBoardSample() void {
-    loadDeedsSample();
+    // In the guide's project the deeds are a part of their own (their
+    // chapter's), whose rows the lots name; the sample alone keeps them
+    // in its one part.
+    if (!starter_unfinished) loadDeedsSample();
     const style = labelStyle() catch return;
     starwardFace(style, "Medium");
     const space = state.model.spaces.items[shown_space].id;
@@ -49533,9 +49634,27 @@ fn startGuideChapter(ci: usize) void {
         openDocument(p);
         return;
     };
+    // The board's lots name the deeds' rows: the deeds' part made first
+    // when the project has none, then the board's.
+    if (g.chapters[ci].starter == .board) if (guideChapterOf(.deeds)) |di| if (guidePartOpen(di) == null and guidePartListed(di) == null) {
+        guide_after = ci;
+        createCanvas(.mm);
+        if (canvas_prompt) return;
+        guide_starter = di;
+        return;
+    };
     createCanvas(.mm);
     if (canvas_prompt) return;
     guide_starter = ci;
+}
+
+/// A chapter to start once the part being made is kept (the board's,
+/// after the deeds' it needs).
+var guide_after: ?usize = null;
+
+fn guideChapterOf(st: guides.Starter) ?usize {
+    for (activeGuide().chapters, 0..) |c, i| if (c.starter == st) return i;
+    return null;
 }
 
 /// The samples' step: chapter `ci`'s starter made in the new part, kept in
@@ -49554,6 +49673,10 @@ fn makeGuideStarter(ci: usize) void {
     }
     hist.reset(&state.model) catch {};
     keepPartInProject(c.key);
+    if (guide_after) |n| {
+        guide_after = null;
+        startGuideChapter(n);
+    }
 }
 
 /// Whether the document shows step check `c` done; null: no check.

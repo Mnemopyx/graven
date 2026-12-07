@@ -936,6 +936,29 @@ pub const RefKind = enum {
 /// name when the link was made or last followed, so a rename of the
 /// object (the cell follows it) is told from an edit of the cell (it is
 /// looked up again).
+/// A build sheet of another part of the project (Travis, 7 Dec 2026: a
+/// game's board and its deeds in parts of their own), lent to this part
+/// so its row references may name that sheet's rows: never saved, set
+/// again by the app from the other part (open, or read from its file).
+pub const LinkedSheet = struct {
+    /// The other part's file stem: its rows' IDs here are tagged with it.
+    part: []const u8,
+    sheet: *const LegendSheet,
+};
+
+/// The ID here of row `row` of a sheet lent by part `part`: the top bit
+/// set (this part's own IDs never reach it), the part's name hashed into
+/// the next 11 bits, the row's own ID in the low 20. The same in every
+/// session, so a cell's link to it is saved like any other.
+pub fn linkedRowId(part: []const u8, row: ObjectId) ObjectId {
+    const h: u32 = @truncate(std.hash.Wyhash.hash(0x5eed, part));
+    return @fromBackingInt(0x8000_0000 | ((h & 0x7ff) << 20) | (@backingInt(row) & 0xf_ffff));
+}
+
+pub fn isLinkedId(id: ObjectId) bool {
+    return @backingInt(id) & 0x8000_0000 != 0;
+}
+
 pub const CellLink = struct {
     id: ObjectId = .none,
     name: []const u8 = "",
@@ -3284,6 +3307,14 @@ pub const Model = struct {
     units: Units = .mm,
     /// The next object ID to give out.
     next_id: u32 = 1,
+    /// Build sheets lent by the project's other parts (`LinkedSheet`):
+    /// not part of the document, set by the app.
+    linked: []const LinkedSheet = &.{},
+    /// What `linked` held when its references were last linked (a hash the
+    /// app keeps): not part of the document.
+    linked_hash: u64 = 0,
+    /// The revision its references were last linked at, with `linked`.
+    linked_rev: u64 = std.math.maxInt(u64),
     /// The canvas (space 0) and the frames, once the document is a canvas.
     spaces: std.ArrayList(Space) = .empty,
     panels: std.ArrayList(Panel) = .empty,
@@ -8133,10 +8164,16 @@ pub const Model = struct {
             .stroke_style => S.look(m.stroke_styles.items, t, &found, &n),
             .reference3d => S.look(m.references3d.items, t, &found, &n),
             .flow => S.look(m.flows.items, t, &found, &n),
-            .row => for (m.sheets.items, 0..) |sh, sj| {
-                if (sh.build == null or from == sj) continue;
-                for (sh.rows.items) |r| if (r.id != .none and std.mem.eql(u8, r.key, t)) {
-                    found = r.id;
+            .row => {
+                for (m.sheets.items, 0..) |sh, sj| {
+                    if (sh.build == null or from == sj) continue;
+                    for (sh.rows.items) |r| if (r.id != .none and std.mem.eql(u8, r.key, t)) {
+                        found = r.id;
+                        n += 1;
+                    };
+                }
+                for (m.linked) |ls| for (ls.sheet.rows.items) |r| if (r.id != .none and std.mem.eql(u8, r.key, t)) {
+                    found = linkedRowId(ls.part, r.id);
                     n += 1;
                 };
             },
@@ -8164,22 +8201,35 @@ pub const Model = struct {
             .stroke_style => S.look(m.stroke_styles.items, id),
             .reference3d => S.look(m.references3d.items, id),
             .flow => S.look(m.flows.items, id),
-            .row => for (m.sheets.items) |sh| {
+            .row => if (m.linkedRow(id)) |lr| lr.sheet.rows.items[lr.ri].key else for (m.sheets.items) |sh| {
                 for (sh.rows.items) |r| if (r.id == id) return r.key;
             } else null,
         };
     }
 
+    /// The lent sheet's row a linked ID (`linkedRowId`) names, while it is
+    /// lent.
+    pub fn linkedRow(m: *const Model, id: ObjectId) ?SheetAt {
+        if (!isLinkedId(id)) return null;
+        for (m.linked) |ls| for (ls.sheet.rows.items, 0..) |r, rj| {
+            if (r.id != .none and linkedRowId(ls.part, r.id) == id) return .{ .sheet = ls.sheet, .ri = rj };
+        };
+        return null;
+    }
+
     /// Where build sheet row `ri` of sheet `si` reads cells it leaves
     /// empty (plan 7): the row its first row reference column names.
-    pub fn rowReferenced(m: *const Model, si: usize, ri: usize) ?struct { si: usize, ri: usize } {
+    pub const SheetAt = struct { sheet: *const LegendSheet, ri: usize };
+
+    pub fn rowReferenced(m: *const Model, si: usize, ri: usize) ?SheetAt {
         const sh = &m.sheets.items[si];
         for (sh.columns.items, 0..) |_, ci| {
             const cm = sh.measure(ci);
             if (cm.kind != .reference or cm.of != .row) continue;
             const id = m.cellRef(si, ri, ci) orelse return null;
-            for (m.sheets.items, 0..) |other, sj| for (other.rows.items, 0..) |r, rj| {
-                if (r.id == id and !(sj == si and rj == ri)) return .{ .si = sj, .ri = rj };
+            if (m.linkedRow(id)) |lr| return lr;
+            for (m.sheets.items, 0..) |*other, sj| for (other.rows.items, 0..) |r, rj| {
+                if (r.id == id and !(sj == si and rj == ri)) return .{ .sheet = other, .ri = rj };
             };
             return null;
         }
@@ -8201,7 +8251,7 @@ pub const Model = struct {
         };
         if (got) |g| if (std.mem.trim(u8, g.text, " ").len > 0) return g;
         const ref = m.rowReferenced(si, ri) orelse return got;
-        const o = &m.sheets.items[ref.si];
+        const o = ref.sheet;
         for (o.columns.items, 0..) |c, ci| if (std.mem.eql(u8, c, name)) {
             const row = o.rows.items[ref.ri];
             return .{ .text = if (ci < row.cells.items.len) row.cells.items[ci] else "", .kind = o.measure(ci).kind };
