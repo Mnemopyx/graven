@@ -928,13 +928,6 @@ ICONS = {
     "extensions": rect(3, 4.5, 6.5, 6.5, "base", 1.0) + rect(3, 13, 6.5, 6.5, "base", 1.0) + rect(11.5, 13, 6.5, 6.5, "base", 1.0)
         + dashes(closed([(11.5, 4.5), (18, 4.5), (18, 11), (11.5, 11)]), 1.5, 1.6)
         + rect(15, 0.75, 6.5, 6.5, "subject", 1.0),
-    # Built-in extensions' own icons, shown beside the Extensions key once
-    # one is chosen (the owner, 2026-12-07). Gridfinity bin: a bin seen
-    # from the side, its lip, on two grid feet.
-    "ext-gridfinity": rect(2.5, 5, 17, 11.5, "subject", 1.5) + line(2.5, 8, 19.5, 8)
-        + rect(3.5, 16.5, 6.5, 3, "base", 0.6) + rect(12, 16.5, 6.5, 3, "base", 0.6),
-    # Colour mixer: three discs overlapping.
-    "ext-colour-mixer": circle(8, 8.5, 5.2, "mark") + circle(14, 8.5, 5.2, "base") + circle(11, 13.8, 5.2, "focus"),
     "tool-dial": tool_dial(),
     "tool-tessellate": tool_tessellate(),
     # The sketch ribbon's Ink group and its other commands.

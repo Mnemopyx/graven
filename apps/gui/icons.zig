@@ -137,8 +137,6 @@ pub const GIcon = enum {
     tool_polar_grid,
     tool_polar_array,
     extensions,
-    ext_gridfinity,
-    ext_colour_mixer,
     tool_dial,
     tool_tessellate,
     ink_selection,

@@ -29,6 +29,7 @@ const folders = @import("graven_fonts_folders");
 const editor_fonts = @import("graven_editor_fonts");
 const richtext = @import("graven_richtext");
 const icons = @import("icons.zig");
+const ext_icon = @import("ext_icon.zig");
 const menus = @import("menus.zig");
 const maturity = @import("maturity.zig");
 const wasm_widgets = @import("wasm_widgets.zig");
@@ -24399,7 +24400,7 @@ fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8,
         break :blk iconfile.draw(fname, r, iconfile.inkOf(cell), display.fix(dvui.Color.white));
     } else false;
     if (!drawn) {
-        const own = file_name != null;
+        const own = file_name != null or ext_icon.owns(tvg);
         const side = (ribbonPitch() - ribbonIcon()) / 2;
         dvui.icon(@src(), name, tvg, if (own) .{ .fill_color = null, .stroke_color = null } else .{ .fill_color = .{ .color = ink }, .stroke_color = .{ .color = ink } }, .{ .expand = .both, .role = .none, .padding = .{ .x = side, .w = side, .y = 1, .h = 2 * side - 1 } });
     }
@@ -25108,7 +25109,10 @@ fn extensionKeys() void {
             .data_out = &cwd,
             .color_fill = .{ .color = dvui.themeGet().focus.opacity(0.35) },
         });
-        dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s}", .{i18n.text(wasm_widgets.exts[i].name)}, .{ .id_extra = tipExtra(0) });
+        if (ext_icon.problems[i]) |why|
+            dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s} (its own icon is not used: {s})", .{ i18n.text(wasm_widgets.exts[i].name), why }, .{ .id_extra = tipExtra(0) })
+        else
+            dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s}", .{i18n.text(wasm_widgets.exts[i].name)}, .{ .id_extra = tipExtra(1) });
     };
     var ewd: dvui.WidgetData = undefined;
     ribbon_next_drop = .extensions;
@@ -25116,11 +25120,10 @@ fn extensionKeys() void {
     elementTip(@src(), ewd.borderRectScale().r, "tool.extensions", false, 0);
 }
 
-/// A built-in extension's own icon (the Extensions icon where it has none).
+/// A built-in extension's icon: the one its .wasm carries, else one
+/// made for it (ext_icon.zig).
 fn extIcon(i: usize) []const u8 {
-    const id = wasm_widgets.exts[i].id;
-    const g: ?[]const u8 = if (std.mem.eql(u8, id, "gridfinity")) icons.graven(.ext_gridfinity) else if (std.mem.eql(u8, id, "colour-mixer")) icons.graven(.ext_colour_mixer) else null;
-    return g orelse icons.graven(.extensions) orelse dvui.entypo.squared_plus;
+    return ext_icon.icon(i) orelse icons.graven(.extensions) orelse dvui.entypo.squared_plus;
 }
 
 /// While a drop panel is open: the key that opened it carried on down

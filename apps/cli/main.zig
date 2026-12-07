@@ -11,8 +11,14 @@ const glyphic = @import("graven_glyphic");
 const folders = @import("graven_fonts_folders");
 const local_fonts = @import("graven_fonts_local");
 
+const ext_icon_rules = @import("ext_icon_rules");
+
 const usage =
-    \\usage: graven svg <font file> <text> <cap height mm> <out.svg>
+    \\usage: graven icon-check <icon.svg | extension.wasm>
+    \\         Checks an extension's icon (an SVG, or the graven.icon section of its .wasm)
+    \\         against the rules Graven draws it by: 24-unit view box, shapes only, Style B's
+    \\         ink and slot colours. Exit 0: it would be used; 1: why not.
+    \\       graven svg <font file> <text> <cap height mm> <out.svg>
     \\         Renders one run of text in one face and writes its outlines as SVG.
     \\       graven msdf <font file> <text> <texels per cap height> <out.pgm>
     \\         Makes each glyph's multi-channel signed distance field and draws it back
@@ -173,8 +179,28 @@ pub fn main(init: std.process.Init) !void {
         }
         if (args.len - k >= 5) return label(init, args[k..], flags);
     }
+    if (args.len == 3 and std.mem.eql(u8, args[1], "icon-check")) return iconCheck(init, args[2]);
     std.debug.print("{s}", .{usage});
     std.process.exit(2);
+}
+
+/// `graven icon-check`: an extension's icon checked as the GUI checks it.
+fn iconCheck(init: std.process.Init, path: []const u8) !void {
+    const io = init.io;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, init.gpa, .limited(64 << 20));
+    defer init.gpa.free(bytes);
+    const icon = if (std.mem.startsWith(u8, bytes, "\x00asm"))
+        ext_icon_rules.customSection(bytes, ext_icon_rules.section) orelse {
+            std.debug.print("{s}: no {s} section: Graven makes an icon from its initials\n", .{ path, ext_icon_rules.section });
+            std.process.exit(1);
+        }
+    else
+        bytes;
+    if (ext_icon_rules.problem(icon)) |why| {
+        std.debug.print("{s}: not used: {s}\n", .{ path, why });
+        std.process.exit(1);
+    }
+    std.debug.print("{s}: ok\n", .{path});
 }
 
 fn svg(init: std.process.Init, font_path: []const u8, text: []const u8, cap_arg: []const u8, out_path: []const u8) !void {

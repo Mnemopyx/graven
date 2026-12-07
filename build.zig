@@ -226,6 +226,7 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
+    cli.root_module.addAnonymousImport("ext_icon_rules", .{ .root_source_file = b.path("apps/gui/ext_icon_rules.zig") });
     b.installArtifact(cli);
     const run_cli = b.addRunArtifact(cli);
     run_cli.addPassthruArgs();
@@ -871,9 +872,9 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
             .{ .name = "occt_topo", .module = occt_topo },
         },
     }));
-    const gridfinity = gridfinityWasm(b);
-    gui.addAnonymousImport("wasm_gridfinity", .{ .root_source_file = gridfinity.getEmittedBin() });
-    b.getInstallStep().dependOn(&b.addInstallFile(gridfinity.getEmittedBin(), "wasm/gridfinity.wasm").step);
+    const gridfinity = withIcon(b, gridfinityWasm(b), "apps/gui/wasm/gridfinity.icon.svg");
+    gui.addAnonymousImport("wasm_gridfinity", .{ .root_source_file = gridfinity });
+    b.getInstallStep().dependOn(&b.addInstallFile(gridfinity, "wasm/gridfinity.wasm").step);
     const sample = b.addExecutable(.{
         .name = "colour-mixer",
         .root_module = b.createModule(.{
@@ -886,6 +887,26 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
     sample.rdynamic = true;
     // A small module: 64 KiB of stack, memory as it needs.
     sample.stack_size = 64 * 1024;
-    gui.addAnonymousImport("wasm_sample", .{ .root_source_file = sample.getEmittedBin() });
-    b.getInstallStep().dependOn(&b.addInstallFile(sample.getEmittedBin(), "wasm/colour-mixer.wasm").step);
+    const sample_bin = withIcon(b, sample, "apps/gui/wasm/colour_mixer.icon.svg");
+    gui.addAnonymousImport("wasm_sample", .{ .root_source_file = sample_bin });
+    b.getInstallStep().dependOn(&b.addInstallFile(sample_bin, "wasm/colour-mixer.wasm").step);
+}
+
+/// Extension module `exe` with its icon (an SVG in Graven's icon style,
+/// `icon`) appended as custom section `graven.icon` (the owner,
+/// 2026-12-07: every extension ships its icon inside its .wasm).
+fn withIcon(b: *std.Build, exe: *std.Build.Step.Compile, icon: []const u8) std.Build.LazyPath {
+    const tool = b.addExecutable(.{
+        .name = "wasm-section",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("apps/tools/wasm_section.zig"),
+            .target = b.graph.host,
+            .optimize = .Debug,
+        }),
+    });
+    const run = b.addRunArtifact(tool);
+    run.addFileArg(exe.getEmittedBin());
+    run.addArg("graven.icon");
+    run.addFileArg(b.path(icon));
+    return run.addOutputFileArg(b.fmt("{s}.wasm", .{exe.name}));
 }
