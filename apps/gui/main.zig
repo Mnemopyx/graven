@@ -23493,7 +23493,7 @@ fn actionButton(src: std.builtin.SourceLocation, comptime id: []const u8, label:
     // Its key, from the keymap, as a menu item shows its own.
     if (buttonActionId(tag)) |a| {
         var kb: [48]u8 = undefined;
-        if (keymap.shortcut(&kb, kmode("canvas"), a, arg)) |sc| dvui.tooltip(src, .{ .active_rect = bw.borderRectScale().r }, "{s}", .{sc}, .{ .id_extra = o.id_extra orelse 0 });
+        if (keymap.shortcut(&kb, kmode("canvas"), a, arg)) |sc| dvui.tooltip(src, .{ .active_rect = bw.borderRectScale().r }, "{s}", .{sc}, .{ .id_extra = tipExtra(o.id_extra orelse 0) });
     }
     recordDrawn(tag, arg);
 }
@@ -25119,7 +25119,14 @@ fn ribbonButton(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: [
     const e = comptime elements.get(id);
     var wd: dvui.WidgetData = undefined;
     keyIcon(src, e.label, tvg, 0, .{ .data_out = &wd, .tag = uniqueTag(id), .id_extra = id_extra });
-    dvui.tooltip(src, .{ .active_rect = wd.borderRectScale().r }, "{s}", .{e.label}, .{ .id_extra = id_extra });
+    dvui.tooltip(src, .{ .active_rect = wd.borderRectScale().r }, "{s}", .{e.label}, .{ .id_extra = tipExtra(id_extra) });
+}
+
+/// A tooltip's `id_extra` beside its button's, both made from the same
+/// `src`: the button's own again made the tooltip the button's id (the
+/// key grew under the pointer; "duplicate widget id").
+fn tipExtra(id_extra: usize) usize {
+    return id_extra +% 0x7100_0000;
 }
 
 /// A divider between groups of keys: a key's height (in the ribbon's
