@@ -46,6 +46,9 @@ pub const Ext = struct {
     /// "geometry" (it declares operations; their results are generated
     /// objects) or "widgets" (it draws its own).
     kind: []const u8 = "widgets",
+    /// Its own version (`[extension] version`) and what it says it does.
+    version: []const u8 = "",
+    description: []const u8 = "",
     /// The package (zip) and, within it, its extension.toml and module.
     pkg: []const u8,
     toml: []const u8,
@@ -120,6 +123,8 @@ fn builtin(comptime id: []const u8) Ext {
         .id = id,
         .name = ext_package.tomlString(toml, "extension", "name") orelse id,
         .kind = ext_package.tomlString(toml, "extension", "kind") orelse "widgets",
+        .version = ext_package.tomlString(toml, "extension", "version") orelse "",
+        .description = ext_package.tomlString(toml, "extension", "description") orelse "",
         .pkg = pkg,
         .toml = toml,
         .wasm = wasm,
@@ -176,6 +181,8 @@ fn installed(a: std.mem.Allocator, dir: std.Io.Dir, name: []const u8, path: []co
         .id = id,
         .name = str.get(&doc, "extension.name") orelse id,
         .kind = str.get(&doc, "extension.kind") orelse "widgets",
+        .version = str.get(&doc, "extension.version") orelse "",
+        .description = str.get(&doc, "extension.description") orelse "",
         .pkg = pkg,
         .toml = toml,
         .wasm = wasm,

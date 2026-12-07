@@ -938,6 +938,10 @@ const Context = union(enum) {
     /// and one of them.
     constraints,
     constraint: layout.model.ObjectId,
+    /// The extensions Graven has (built in and installed: not the
+    /// document's), and one of them by its index in `wasm_widgets.exts`.
+    extensions,
+    extension: usize,
 
     fn key(c: Context) u64 {
         var h: std.hash.Wyhash = .init(0);
@@ -998,6 +1002,8 @@ const Context = union(enum) {
             .material => "Material",
             .constraints => "Constraints",
             .constraint => "Constraint",
+            .extensions => "Extensions",
+            .extension => "Extension",
         };
     }
 };
@@ -6717,6 +6723,8 @@ fn contextValid(c: Context) bool {
         .material => |id| m.materialIndex(id) != null,
         .constraints => true,
         .constraint => |id| constraintById(id) != null,
+        .extensions => true,
+        .extension => |i| i < wasm_widgets.exts.len,
     };
 }
 
@@ -8955,6 +8963,12 @@ fn treeContent() void {
         partTree();
         if (j != was and !state.context.eql(before)) part_to_activate = open_parts.items[j].id;
     }
+    // Graven's own, not the project's: after the parts, at the top level.
+    switchPart(was);
+    tree_part_current = true;
+    @memset(&tree_chain, 0);
+    @memset(&tree_vis_chain, 0);
+    extensionsTree();
     // What holds a match, for the next frame; drawn again when it differs.
     if (tree_filter_len > 0 and !sameKeys(&tree_filter_seen, &tree_filter_next)) dvui.refresh(null, @src(), null);
     std.mem.swap(std.AutoHashMapUnmanaged(u64, void), &tree_filter_seen, &tree_filter_next);
@@ -9019,6 +9033,12 @@ fn projectRow() void {
         .font = styled(.theme(.heading), project_dir == null),
         .padding = .{ .x = 6, .y = 2, .h = 2 },
     })) showHome();
+}
+
+/// The extensions (built in, then installed), each with its version.
+fn extensionsTree() void {
+    if (!treeNode(.extensions, "Extensions", 0, wasm_widgets.exts.len > 0, false)) return;
+    for (wasm_widgets.exts, 0..) |x, i| _ = treeNode(.{ .extension = i }, x.name, 1, false, false);
 }
 
 /// Whether the part the Browser lists now is the current one (its tree
@@ -9653,7 +9673,9 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
 /// for a list of them (its name says it).
 fn rowKind(ctx: Context) []const u8 {
     return switch (ctx) {
-        .sketches, .figures, .image_files, .references3d, .prototypes, .flows, .sheets, .styles, .templates, .processes, .plans, .materials, .constraints, .file => "",
+        .sketches, .figures, .image_files, .references3d, .prototypes, .flows, .sheets, .styles, .templates, .processes, .plans, .materials, .constraints, .file, .extensions => "",
+        // Its version, where the kind would go.
+        .extension => |i| if (i < wasm_widgets.exts.len) wasm_widgets.exts[i].version else "",
         else => ctx.kindName(),
     };
 }
@@ -9675,6 +9697,7 @@ fn insideCount(ctx: Context) ?usize {
         .plans => m.plans.items.len,
         .materials => m.materials.items.len,
         .constraints => m.constraints.items.len,
+        .extensions => wasm_widgets.exts.len,
         .space => |si| blk: {
             if (si >= m.spaces.items.len) break :blk null;
             const sp = &m.spaces.items[si];
@@ -10043,7 +10066,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .figure_place, .constraints, .constraint, .table => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .figure_place, .constraints, .constraint, .table, .extensions, .extension => false,
     };
 }
 
@@ -28735,6 +28758,33 @@ fn properties() !void {
         .constraints => constraintsProperties(),
         // Shown as the picked constraint (`pickedConstraintProperties`).
         .constraint => {},
+        .extensions => extensionsProperties(),
+        .extension => |i| extensionProperties(i),
+    }
+}
+
+/// The extensions: how many, and the packages refused.
+fn extensionsProperties() void {
+    propText("Extensions", "{d}", .{wasm_widgets.exts.len}, 9700);
+    propText("Refused", "{d}", .{wasm_widgets.refused.items.len}, 9701);
+    for (wasm_widgets.refused.items, 0..) |r, i| {
+        dvui.labelNoFmt(@src(), std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}: {s}", .{ std.fs.path.basename(r.path), r.why }) catch r.why, .{}, .{ .id_extra = i, .expand = .horizontal, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = colors.overflow } });
+    }
+}
+
+/// One extension, as its extension.toml describes it.
+fn extensionProperties(i: usize) void {
+    if (i >= wasm_widgets.exts.len) return;
+    const x = &wasm_widgets.exts[i];
+    propText("Name", "{s}", .{x.name}, 9710);
+    propText("Id", "{s}", .{x.id}, 9711);
+    propText("Version", "{s}", .{if (x.version.len > 0) x.version else "not given"}, 9712);
+    propText("Kind", "{s}", .{x.kind}, 9713);
+    propText("Source", "{s}", .{if (x.path.len > 0) x.path else "built in"}, 9714);
+    if (x.description.len > 0) {
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .y = 6, .h = 6 } });
+        defer tl.deinit();
+        tl.addText(x.description, .{ .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
     }
 }
 
