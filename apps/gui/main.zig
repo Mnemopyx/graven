@@ -23282,14 +23282,6 @@ fn toolBar() void {
         });
         elementTip(@src(), awd.borderRectScale().r, "tool.add-array", false, 0);
     }
-    // Extensions (the owner, 2026-12-07): the key places the one chosen
-    // last again; its pull-down chooses another.
-    if (showTool(on_canvas)) {
-        var ewd: dvui.WidgetData = undefined;
-        ribbon_next_drop = .extensions;
-        keyIcon(@src(), "extensions", icons.graven(.extensions) orelse dvui.entypo.squared_plus, 0, .{ .data_out = &ewd });
-        elementTip(@src(), ewd.borderRectScale().r, "tool.extensions", false, 0);
-    }
     if (showTool(state.context == .region)) {
         const prev_a = faintUnless(state.context == .region);
         defer dvui.alphaSet(prev_a);
@@ -24769,7 +24761,7 @@ fn extensionsMenu() void {
         const tag = listTag("ribbon.extension", x.id);
         var lb: [64]u8 = undefined;
         const label = if (wasm_widgets.makesGeometry(i)) std.fmt.bufPrint(&lb, "Place a {s}", .{x.name}) catch x.name else x.name;
-        if (dvui.button(@src(), i18n.text(label), .{}, .{ .id_extra = i, .tag = tag, .expand = .horizontal, .margin = .{ .y = 2, .h = 2 }, .style = if (wasm_widgets.chosen == i) .highlight else .control })) pushButtonEvent(tag, @intCast(i));
+        if (dvui.button(@src(), i18n.text(label), .{}, .{ .id_extra = i, .tag = tag, .expand = .horizontal, .margin = .{ .y = 2, .h = 2 }, .style = if (ext_in_ribbon == i) .highlight else .control })) pushButtonEvent(tag, @intCast(i));
     }
 }
 
@@ -25095,6 +25087,40 @@ fn ribbon() void {
         drop_anchor.set(.styles, r.toNatural());
         elementTip(@src(), r, "ribbon.styles", false, 0);
     }
+    extensionKeys();
+}
+
+/// The extension chosen from the pull-down, once one is (its key placed
+/// left of the Extensions key, in its group, lit: the owner, 2026-12-07).
+var ext_in_ribbon: ?usize = null;
+
+/// The ribbon's Extensions group, after Text style (the owner,
+/// 2026-12-07): the extension chosen (lit: using it again places another),
+/// then the Extensions key, whose pull-down chooses one.
+fn extensionKeys() void {
+    if (!in_ribbon and state.context != .space) return;
+    const saved_group = pushGroup("tool");
+    defer popGroup(saved_group);
+    ribbonGap(91);
+    if (ext_in_ribbon) |i| if (i < wasm_widgets.exts.len) {
+        var cwd: dvui.WidgetData = undefined;
+        keyIcon(@src(), "extension-chosen", extIcon(i), 0, .{
+            .data_out = &cwd,
+            .color_fill = .{ .color = dvui.themeGet().focus.opacity(0.35) },
+        });
+        dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s}", .{i18n.text(wasm_widgets.exts[i].name)}, .{ .id_extra = tipExtra(0) });
+    };
+    var ewd: dvui.WidgetData = undefined;
+    ribbon_next_drop = .extensions;
+    keyIcon(@src(), "extensions", icons.graven(.extensions) orelse dvui.entypo.squared_plus, 0, .{ .data_out = &ewd });
+    elementTip(@src(), ewd.borderRectScale().r, "tool.extensions", false, 0);
+}
+
+/// A built-in extension's own icon (the Extensions icon where it has none).
+fn extIcon(i: usize) []const u8 {
+    const id = wasm_widgets.exts[i].id;
+    const g: ?[]const u8 = if (std.mem.eql(u8, id, "gridfinity")) icons.graven(.ext_gridfinity) else if (std.mem.eql(u8, id, "colour-mixer")) icons.graven(.ext_colour_mixer) else null;
+    return g orelse icons.graven(.extensions) orelse dvui.entypo.squared_plus;
 }
 
 /// While a drop panel is open: the key that opened it carried on down
@@ -26530,12 +26556,21 @@ const button_handlers = [_]ButtonHandler{
             if (arg < 0 or arg >= wasm_widgets.exts.len) return;
             drop_open = null;
             wasm_widgets.chosen = @intCast(arg);
+            ext_in_ribbon = wasm_widgets.chosen;
             showExtension(wasm_widgets.chosen);
         }
     }.f),
     handler("tool.extensions", struct {
         fn f(_: i32) void {
-            showExtension(wasm_widgets.chosen);
+            openDrop(.extensions);
+        }
+    }.f),
+    handler("tool.extension-chosen", struct {
+        fn f(_: i32) void {
+            if (ext_in_ribbon) |i| {
+                wasm_widgets.chosen = i;
+                showExtension(i);
+            }
         }
     }.f),
     handler("ribbon.drop.array", struct {
