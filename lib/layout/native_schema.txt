@@ -79,7 +79,7 @@ model.Space struct
   tables: []model.CanvasTable
   grids: []model.Grid
   root: id u32 (read only: old_root)
-  bound: ?root.Box
+  bound: ?curve.Box
   groups: []model.Group
   generated: []model.Generated
   views: []model.Inset
@@ -100,7 +100,7 @@ model.Space struct
 model.TileRegion struct
   id: id u32
   name: bytes
-  origin: root.Point
+  origin: curve.Point
   w: f64
   h: f64
   pitch: f64
@@ -109,9 +109,9 @@ model.TileRegion struct
   direction: f64
   rotation: f64
   turn: f64
-  xf: root.Transform
-  pivot: ?root.Point
-  shift: root.Point
+  xf: curve.Transform
+  pivot: ?curve.Point
+  shift: curve.Point
   stack: model.TileRegion.Side
   holds: model.OriginPoint
   prototype: ?id u32
@@ -130,13 +130,13 @@ model.TileRegion struct
   sheet_copy: ?bytes
   major: model.Major (read only: old_major)
 
-root.Point struct
+curve.Point struct
   x: f64
   y: f64
 
 model.Ring struct
   shape: model.Ring.Shape
-  points: []root.Point
+  points: []curve.Point
   depth: f64
   start: u32
   clockwise: bool
@@ -155,7 +155,7 @@ model.TileRegion.Kind enum
   | region
   | track
 
-root.Transform struct
+curve.Transform struct
   rotate: f64
   skew_x: f64
   skew_y: f64
@@ -222,7 +222,7 @@ model.Major enum
 model.CanvasTable struct
   id: id u32
   name: bytes
-  origin: root.Point
+  origin: curve.Point
   width: f64
   table: model.TileTable
   source: model.SheetRange
@@ -265,13 +265,13 @@ model.Grid struct
   id: id u32
   name: bytes
   default_name: bool
-  origin: root.Point
+  origin: curve.Point
   shape: model.GridShape
   link: id u32
   sketch: id u32
   array: ?arrays.Refs
   construction: ?root.Sketch
-  at: root.Point
+  at: curve.Point
   object: ?u32
   fill: bool
   stamps: []model.Stamp
@@ -412,7 +412,7 @@ geometry.Constraint struct
       part: geometry.Part
     | fixed: struct
       p: geometry.PointRef
-      at: root.Point
+      at: curve.Point
     | distance: struct
       a: geometry.PointRef
       b: geometry.PointRef
@@ -563,7 +563,7 @@ connector.From union
   | point: geometry.PointRef
   | curve: u32
   | free: struct
-    at: root.Point
+    at: curve.Point
     angle: f64
 
 group.Groups struct
@@ -579,8 +579,8 @@ group.Group struct
   params: []group.Param
   next_param: u32
   frame: group.Frame
-  xf: root.Transform
-  shift: root.Point
+  xf: curve.Transform
+  shift: curve.Point
   pivot: ?geometry.PointRef
 
 group.Kind enum
@@ -644,11 +644,11 @@ model.Stamp struct
   role: model.GridRole
   w: f64
   h: f64
-  offset: root.Point
+  offset: curve.Point
   sketch: id u32
   params: []model.TileParam
-  xf: root.Transform
-  pivot: root.Point
+  xf: curve.Transform
+  pivot: curve.Point
   turn: bool
 
 model.GridRole enum
@@ -667,9 +667,9 @@ model.GridInstance struct
   row: u32
   cols: u32
   rows: u32
-  loose: ?root.Point
+  loose: ?curve.Point
 
-root.Box struct
+curve.Box struct
   x0: f64
   y0: f64
   x1: f64
@@ -686,15 +686,15 @@ model.Generated struct
   extension: bytes
   operation: bytes
   args: bytes
-  at: root.Point
+  at: curve.Point
 
 model.Inset struct
   id: id u32
   name: bytes
   source: id u32
-  at: root.Point
+  at: curve.Point
   scale: f64
-  window: ?root.Box
+  window: ?curve.Box
   layer: id u32
 
 model.Layer struct
@@ -726,7 +726,7 @@ model.Image struct
   id: id u32
   name: bytes
   layer: id u32
-  at: root.Point
+  at: curve.Point
   w: f64
   h: f64
   holds: model.OriginPoint
@@ -741,7 +741,7 @@ model.FigurePlace struct
   name: bytes
   layer: id u32
   figure: id u32
-  at: root.Point
+  at: curve.Point
   w: f64
   h: f64
   margin: f64
@@ -751,39 +751,39 @@ model.FigurePlace struct
 model.FigureBorder struct
   kind: model.BorderKind
   radius: f64
-  path: root.Outline
+  path: curve.Outline
   made_w: f64
 
 model.BorderKind enum
   | box
   | dubins
 
-root.Outline struct
-  contours: []root.Contour
+curve.Outline struct
+  contours: []curve.Contour
 
-root.Contour struct
-  segments: []root.Segment
+curve.Contour struct
+  segments: []curve.Segment
 
-root.Segment union
-  | line: [2]root.Point
-  | quad: [3]root.Point
-  | cubic: [4]root.Point
-  | conic: root.Conic
+curve.Segment union
+  | line: [2]curve.Point
+  | quad: [3]curve.Point
+  | cubic: [4]curve.Point
+  | conic: curve.Conic
 
-root.Conic struct
-  p: [3]root.Point
+curve.Conic struct
+  p: [3]curve.Point
   w: f64
 
 model.SketchInset struct
   id: id u32
   sketch: id u32
-  at: root.Point
+  at: curve.Point
   layer: id u32
 
 model.Guide struct
   id: id u32
   name: bytes
-  at: root.Point
+  at: curve.Point
   angle: f64
   lock: model.GuideLock
 
@@ -821,7 +821,7 @@ model.Panel struct
   name: bytes
   default_name: bool
   space: id u32
-  origin: root.Point
+  origin: curve.Point
   w: f64
   h: f64
   regions: []model.TileRegion
@@ -833,7 +833,7 @@ model.Panel struct
   edge: ?model.PanelArt
   layer: id u32
   sketch: id u32
-  sketch_at: root.Point
+  sketch_at: curve.Point
   drawing: id u32
   islands: bool
   folds: []model.Fold
@@ -849,7 +849,7 @@ model.Panel struct
 model.PanelArt struct
   id: id u32
   name: bytes
-  at: root.Point
+  at: curve.Point
   shapes: []art.Shape
   wrap: model.Wrap
   wrap_tracks: bool
@@ -861,13 +861,13 @@ model.PanelArt struct
   border: model.FigureBorder
   sketch_ink: bool
   ink_w: f64
-  xf: root.Transform
-  pivot: ?root.Point
-  shift: root.Point
+  xf: curve.Transform
+  pivot: ?curve.Point
+  shift: curve.Point
 
 art.Shape struct
   name: bytes
-  outline: root.Outline
+  outline: curve.Outline
   paint: art.Paint
 
 art.Paint struct
@@ -889,18 +889,18 @@ art.Color struct
   a: u8
 
 art.Linear struct
-  from: root.Point
-  to: root.Point
+  from: curve.Point
+  to: curve.Point
   start: art.Color
   end: art.Color
 
 art.ImagePaint struct
   image: id u32
-  uv: root.Affine
+  uv: curve.Affine
   bleed: f64
   tint: art.Color
 
-root.Affine struct
+curve.Affine struct
   a: f64
   b: f64
   c: f64
@@ -923,7 +923,7 @@ art.Primitive union
   | circle: f64
   | ellipse: art.Primitive.Size
   | slot: art.Primitive.Size
-  | polygon: []root.Point
+  | polygon: []curve.Point
 
 art.Primitive.Size struct
   w: f64
@@ -1057,12 +1057,12 @@ model.Expand struct
 
 art.Art struct
   pitch: f64
-  cut: root.Point
+  cut: curve.Point
   layers: []art.Layer
 
 art.Layer struct
   name: bytes
-  outline: root.Outline
+  outline: curve.Outline
   paint: art.Paint
 
 model.PrototypeSketch struct
@@ -1071,7 +1071,7 @@ model.PrototypeSketch struct
   sketch: root.Sketch
   width_param: bytes
   height_param: bytes
-  offset: root.Point
+  offset: curve.Point
   centred: bool
   version: u32
 
@@ -1115,7 +1115,7 @@ model.SketchCaption struct
   length: f64
   base: id u32
   connector: u32
-  held: ?root.Point
+  held: ?curve.Point
 
 model.SketchDial struct
   id: id u32
@@ -1152,10 +1152,10 @@ figure.Path struct
   fill_rule: figure.FillRule
   stroke: ?figure.Stroke
   pen: bool
-  cutout: ?[]root.Contour
+  cutout: ?[]curve.Contour
 
 figure.Subpath struct
-  segments: []root.Segment
+  segments: []curve.Segment
   closed: bool
 
 figure.FillRule enum
@@ -1427,7 +1427,7 @@ figure.Pattern.Image struct
   image: id u32
   bleed: f64
   scale: f64
-  offset: root.Point
+  offset: curve.Point
   turn: f64
 
 model.DocColour struct
@@ -1742,7 +1742,7 @@ manufacture.Imposition struct
   gutter: f64
   turn: bool
   backs: manufacture.BackFlip
-  back_offset: root.Point
+  back_offset: curve.Point
   panels: []id u32
   join: manufacture.Join
   overlap: f64

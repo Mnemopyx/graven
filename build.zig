@@ -53,17 +53,19 @@ pub fn build(b: *std.Build) void {
     const brotli = brotli_c.createModule();
     brotli.linkLibrary(brotli_dec);
 
-    // Libraries, dependencies one way only: geom <- font <- glyphic <- layout.
+    // Libraries, dependencies one way only: topo <- geom <- font <- glyphic <- layout.
     const testdata = b.createModule(.{ .root_source_file = b.path("lib/testdata/root.zig") });
+    // The topology library (lib/topo: Vertex, Edge, Wire, Face, and its
+    // OCCT backend), a library of its own inside Graven (lib/topo/build.zig),
+    // and Graven's exact backend for it.
+    const topo = topo_lib.module(b, target, optimize);
+    // Graven's geometry: its operations over the library's curves.
     const geom = b.addModule("graven_geom", .{
         .root_source_file = b.path("lib/geom/root.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "graven_topo", .module = topo }},
     });
-    // The topology library (lib/topo: Vertex, Edge, Wire, Face, and its
-    // OCCT backend), a library of its own inside Graven (lib/topo/build.zig),
-    // and Graven's exact backend for it.
-    const topo = topo_lib.module(b, target, optimize, geom);
     const topo_exact = b.addModule("graven_topo_exact", .{
         .root_source_file = b.path("lib/topo_exact/root.zig"),
         .target = target,
