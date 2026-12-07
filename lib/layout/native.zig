@@ -630,6 +630,157 @@ fn dumpValue(w: *std.Io.Writer, comptime T: type, v: T, indent: usize) std.Io.Wr
     }
 }
 
+// Schema ---------------------------------------------------------------------
+
+/// The model block's format as text (`schema`), checked in beside this
+/// file and compared by a test, so a change to the saved model's types (a
+/// field renamed, retyped or moved) shows as a diff to accept on purpose,
+/// not as a side effect of a refactor. `zig build schema` writes it again.
+pub const schema_file = "native_schema.txt";
+
+pub const SchemaError = Allocator.Error || std.Io.Writer.Error;
+
+/// The format of `T` as written: every named struct, union and enum it
+/// holds, once each, in the order first met: a struct's written fields by
+/// file name and type (fields kept only to read older files marked), a
+/// union's tags and payloads, an enum's tags. A type declared in place (no
+/// name of its own) is set out under the field that holds it.
+pub fn schema(gpa: Allocator, w: *std.Io.Writer, comptime T: type) SchemaError!void {
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    defer seen.deinit(gpa);
+    var s: Schema = .{ .gpa = gpa, .w = w, .seen = &seen };
+    try w.print("model block version {d}\n\n", .{model_version});
+    try s.section(T);
+}
+
+const Schema = struct {
+    gpa: Allocator,
+    w: *std.Io.Writer,
+    seen: *std.StringHashMapUnmanaged(void),
+
+    fn section(s: *Schema, comptime T: type) SchemaError!void {
+        const name = comptime @typeName(T);
+        if (s.seen.contains(name)) return;
+        try s.seen.put(s.gpa, name, {});
+        try s.w.print("{s}{s}\n", .{ name, comptime kindWord(T) });
+        try s.body(T, 1);
+        try s.w.writeByte('\n');
+        try s.children(T);
+    }
+
+    fn line(s: *Schema, indent: usize) SchemaError!void {
+        for (0..indent) |_| try s.w.writeAll("  ");
+    }
+
+    /// The lines of composite `T` at `indent`.
+    fn body(s: *Schema, comptime T: type, indent: usize) SchemaError!void {
+        switch (@typeInfo(T)) {
+            .@"struct" => |st| {
+                inline for (st.field_names, st.field_types) |fname, ftype| {
+                    if (comptime skipped(T, fname)) continue;
+                    try s.line(indent);
+                    try s.w.print("{s}: {s}", .{ comptime fileName(T, fname), comptime desc(ftype) });
+                    if (comptime readOnly(T, fname)) try s.w.print(" (read only: {s})", .{fname});
+                    try s.w.writeByte('\n');
+                    const B = comptime base(ftype);
+                    if (comptime anonymous(B)) try s.body(B, indent + 1);
+                }
+            },
+            .@"union" => |u| {
+                inline for (u.field_names, u.field_types) |tag, ptype| {
+                    try s.line(indent);
+                    try s.w.print("| {s}: {s}\n", .{ tag, comptime desc(ptype) });
+                    const B = comptime base(ptype);
+                    if (comptime anonymous(B)) try s.body(B, indent + 1);
+                }
+            },
+            .@"enum" => |e| {
+                inline for (e.field_names) |tag| {
+                    try s.line(indent);
+                    try s.w.print("| {s}\n", .{tag});
+                }
+            },
+            else => {},
+        }
+    }
+
+    /// The named types `T` holds, each a section; through types declared
+    /// in place.
+    fn children(s: *Schema, comptime T: type) SchemaError!void {
+        switch (@typeInfo(T)) {
+            .@"struct" => |st| inline for (st.field_names, st.field_types) |fname, ftype| {
+                if (comptime skipped(T, fname)) continue;
+                try s.child(base(ftype));
+            },
+            .@"union" => |u| inline for (u.field_types) |ptype| try s.child(base(ptype)),
+            else => {},
+        }
+    }
+
+    fn child(s: *Schema, comptime B: type) SchemaError!void {
+        if (comptime !composite(B)) return;
+        if (comptime anonymous(B)) return s.children(B);
+        return s.section(B);
+    }
+};
+
+/// `T` without the optionals, arrays, slices and lists around it.
+fn base(comptime T: type) type {
+    return switch (@typeInfo(T)) {
+        .optional => |o| base(o.child),
+        .array => |a| base(a.child),
+        .pointer => |p| base(p.child),
+        .@"struct" => if (isList(T)) base(@TypeOf(@as(T, undefined).items)) else T,
+        else => T,
+    };
+}
+
+/// A struct, union or named-tag enum: set out in sections.
+fn composite(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .@"struct" => !isList(T),
+        .@"union" => true,
+        .@"enum" => |e| e.mode == .exhaustive,
+        else => false,
+    };
+}
+
+/// Declared in place: Zig names it after its container with a number that
+/// changes as code does, so it is set out where it is used.
+fn anonymous(comptime T: type) bool {
+    @setEvalBranchQuota(100_000);
+    if (!composite(T)) return false;
+    const n = @typeName(T);
+    return std.mem.indexOf(u8, n, "__struct_") != null or std.mem.indexOf(u8, n, "__union_") != null or std.mem.indexOf(u8, n, "__enum_") != null;
+}
+
+fn kindWord(comptime T: type) []const u8 {
+    return switch (@typeInfo(T)) {
+        .@"struct" => " struct",
+        .@"union" => " union",
+        .@"enum" => " enum",
+        else => "",
+    };
+}
+
+/// `T` as written, in a word or two.
+fn desc(comptime T: type) []const u8 {
+    @setEvalBranchQuota(100_000);
+    return switch (@typeInfo(T)) {
+        .void => "void",
+        .bool => "bool",
+        .int => |i| if (T == usize) "u64" else if (T == isize) "i64" else std.fmt.comptimePrint("{s}{d}", .{ if (i.signedness == .signed) "i" else "u", std.mem.alignForward(u16, i.bits, 8) }),
+        .float => |f| std.fmt.comptimePrint("f{d}", .{f.bits}),
+        .@"enum" => |e| if (e.mode == .exhaustive) (if (anonymous(T)) "enum" else @typeName(T)) else "id " ++ desc(e.tag_type),
+        .optional => |o| "?" ++ desc(o.child),
+        .array => |a| std.fmt.comptimePrint("[{d}]", .{a.len}) ++ desc(a.child),
+        .pointer => |p| if (p.child == u8) "bytes" else "[]" ++ desc(p.child),
+        .@"struct" => if (isList(T)) "[]" ++ desc(base(T)) else if (anonymous(T)) "struct" else @typeName(T),
+        .@"union" => if (anonymous(T)) "union" else @typeName(T),
+        else => @typeName(T),
+    };
+}
+
 const testing = std.testing;
 
 test "a model writes and reads back to the same bytes, with its content" {
@@ -812,3 +963,16 @@ test "a library object reads back with its type, parameters and their IDs" {
     try testing.expectApproxEqAbs(55, try lib.value(sk2, obj, w), 1e-6);
     try testing.expect(o2.sealed);
 }
+
+test "the saved model's format matches native_schema.txt (zig build schema writes it again)" {
+    const gpa = testing.allocator;
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try schema(gpa, &out.writer, model.Model);
+    const want = @embedFile("native_schema.txt");
+    if (!std.mem.eql(u8, want, out.written())) {
+        std.debug.print("\nThe saved model's format changed. If that is meant, run `zig build schema` and commit lib/layout/native_schema.txt with the change.\n", .{});
+        return error.SchemaChanged;
+    }
+}
+

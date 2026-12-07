@@ -1,0 +1,1815 @@
+model block version 2
+
+model.Model struct
+  sheet: model.Sheet
+  has_sheet: bool
+  units: model.Units
+  next_id: u32
+  spaces: []model.Space
+  panels: []model.Panel
+  tiles: []model.Tile
+  prototypes: []model.TilePrototype
+  sketches: []model.SketchItem
+  figures: []figure.Figure
+  image_files: []model.ImageFile
+  references3d: []model.Reference3d
+  blank_prototype: ?id u32
+  styles: []model.TextStyle
+  paragraph_styles: []model.ParagraphStyle
+  stroke_styles: []model.StrokeStyle
+  connector_styles: []model.ConnectorStyle
+  fill_styles: []model.FillStyle
+  current_fill: id u32
+  colours: []model.DocColour
+  current_stroke: id u32
+  templates: []model.StyleTemplate
+  cases: []model.Case
+  flows: []model.Flow
+  articles: []model.Article
+  sheets: []model.LegendSheet
+  param_links: []model.ParamLink
+  processes: []model.Process
+  materials: []manufacture.DocMaterial
+  plans: []manufacture.Plan
+  active_plan: id u32
+  constraints: []model.Constraint
+  measure_units: []model.MeasureUnit
+
+model.Sheet struct
+  name: bytes
+  default_name: bool
+  paper: ?u64
+  orientation: model.Orientation
+  w: f64
+  h: f64
+  default_size: bool
+  margins: model.Sides
+  default_margins: bool
+  units: model.Units
+  default_units: bool
+  ruler_origin: model.RulerOrigin
+  default_ruler_origin: bool
+
+model.Orientation enum
+  | landscape
+  | portrait
+
+model.Sides struct
+  left: f64
+  right: f64
+  top: f64
+  bottom: f64
+
+model.Units enum
+  | mm
+  | inch
+  | mil
+
+model.RulerOrigin enum
+  | bottom_left
+  | top_left
+  | bottom_right
+  | top_right
+
+model.Space struct
+  id: id u32
+  name: bytes
+  default_name: bool
+  regions: []model.TileRegion
+  tables: []model.CanvasTable
+  grids: []model.Grid
+  root: id u32 (read only: old_root)
+  bound: ?root.Box
+  groups: []model.Group
+  generated: []model.Generated
+  views: []model.Inset
+  layers: []model.Layer
+  base_layer: id u32
+  images: []model.Image
+  figure_places: []model.FigurePlace
+  sketch_views: []model.SketchInset
+  guides: []model.Guide
+  home: id u32
+  galley: id u32
+  page_layout: ?model.PageLayout
+  page: ?model.PageOf
+  pages_of: id u32
+  overlays: model.Overlays
+  grid_spacing: f64
+
+model.TileRegion struct
+  id: id u32
+  name: bytes
+  origin: root.Point
+  w: f64
+  h: f64
+  pitch: f64
+  ring: ?model.Ring
+  kind: model.TileRegion.Kind
+  direction: f64
+  rotation: f64
+  turn: f64
+  xf: root.Transform
+  pivot: ?root.Point
+  shift: root.Point
+  stack: model.TileRegion.Side
+  holds: model.OriginPoint
+  prototype: ?id u32
+  style: ?id u32
+  path: []model.ControlPoint
+  gap: f64
+  leading: ?units.Quantity
+  alignment: model.Align
+  flow: id u32
+  body: bool
+  caption: id u32
+  caption_copy: []model.Item
+  caption_own: bool
+  dial: id u32
+  dial_tick: u32
+  sheet_copy: ?bytes
+  major: model.Major (read only: old_major)
+
+root.Point struct
+  x: f64
+  y: f64
+
+model.Ring struct
+  shape: model.Ring.Shape
+  points: []root.Point
+  depth: f64
+  start: u32
+  clockwise: bool
+  facing: model.Ring.Facing
+
+model.Ring.Shape enum
+  | rect
+  | ellipse
+  | path
+
+model.Ring.Facing enum
+  | outer
+  | inner
+
+model.TileRegion.Kind enum
+  | region
+  | track
+
+root.Transform struct
+  rotate: f64
+  skew_x: f64
+  skew_y: f64
+  scale_x: f64
+  scale_y: f64
+
+model.TileRegion.Side enum
+  | right
+  | left
+
+model.OriginPoint struct
+  x: model.Third
+  y: model.Third
+
+model.Third enum
+  | low
+  | mid
+  | high
+
+model.ControlPoint struct
+  id: id u32
+  along: f64
+  across: f64
+
+units.Quantity struct
+  value: f64
+  unit: units.Unit
+  relative: bool
+
+units.Unit enum
+  | mm
+  | cm
+  | in
+  | pt
+  | pc
+  | mil
+  | u
+  | percent
+  | deg
+
+model.Align enum
+  | start
+  | centre
+  | end
+
+model.Item struct
+  gap: f64
+  bind: bool
+  what: union
+    | tile: id u32
+    | run: model.Run
+    | hard_break: void
+    | paragraph: ?id u32
+
+model.Run struct
+  style: id u32
+  content: bytes
+  equation: bool
+
+model.Major enum
+  | row
+  | column
+
+model.CanvasTable struct
+  id: id u32
+  name: bytes
+  origin: root.Point
+  width: f64
+  table: model.TileTable
+  source: model.SheetRange
+  style: id u32
+  header_style: id u32
+  alignments: []model.Align
+
+model.TileTable struct
+  id: id u32
+  name: bytes
+  place: model.FacePlace
+  columns: []model.TableColumn
+  rows: []f64
+  pen: id u32
+  rules: model.TableRules
+  padding: f64
+
+model.FacePlace struct
+  inset: model.Sides
+
+model.TableColumn struct
+  width: f64
+  share: f64
+
+model.TableRules struct
+  frame: bool
+  header: bool
+  rows: bool
+  columns: bool
+
+model.SheetRange struct
+  sheet: id u32
+  first_row: u32
+  first_col: u32
+  rows: u32
+  cols: u32
+  header: bool
+
+model.Grid struct
+  id: id u32
+  name: bytes
+  default_name: bool
+  origin: root.Point
+  shape: model.GridShape
+  link: id u32
+  sketch: id u32
+  array: ?arrays.Refs
+  construction: ?root.Sketch
+  at: root.Point
+  object: ?u32
+  fill: bool
+  stamps: []model.Stamp
+  instances: []model.GridInstance
+
+model.GridShape struct
+  cols: u32
+  rows: u32
+  pitch_x: f64
+  pitch_y: f64
+  stretch_x: f64
+  stretch_y: f64
+  polar: ?model.GridShape.Polar
+  fill: bool
+
+model.GridShape.Polar struct
+  radius: f64
+  start: f64
+
+arrays.Refs union
+  | polar: struct
+    centre: u32
+    first: u32
+    second: u32
+    outer: u32
+  | rect: struct
+    left: u32
+    right: u32
+    top: u32
+    bottom: u32
+
+root.Sketch struct
+  vars: []f64
+  fixed: []bool
+  geometry: []geometry.Geometry
+  constraints: []geometry.Constraint
+  params: []root.Param
+  connectors: []connector.Connector
+  groups: group.Groups
+  tilings: []tessellation.Outline
+  wires: []geometry.Wire
+  picture_links: []root.Sketch.PictureLink
+
+geometry.Geometry struct
+  kind: union
+    | point: geometry.Pt
+    | affine: struct
+      x: geometry.Affine
+      y: geometry.Affine
+    | segment: struct
+      a: geometry.Pt
+      b: geometry.Pt
+    | circle: struct
+      c: geometry.Pt
+      r: u32
+    | arc: geometry.Arc
+    | ellipse: geometry.Ellipse
+    | bezier: geometry.Bezier
+    | line: struct
+      theta: u32
+      rho: u32
+    | ray: struct
+      o: geometry.Pt
+      angle: u32
+    | polar_grid: geometry.PolarGrid
+    | tessellation: geometry.Tessellation
+  construction: bool
+  reference: bool
+  removed: bool
+  physical_when: bytes
+  group: u32
+
+geometry.Pt struct
+  x: u32
+  y: u32
+
+geometry.Affine struct
+  c: f64
+  vars: [2]u32
+  k: [2]f64
+
+geometry.Arc struct
+  c: geometry.Pt
+  a: geometry.Pt
+  b: geometry.Pt
+  by: geometry.ArcBy
+  through: ?geometry.Pt
+
+geometry.ArcBy enum
+  | centre
+  | three_points
+  | tangent
+
+geometry.Ellipse struct
+  c: geometry.Pt
+  major: geometry.Pt
+  minor: geometry.Pt
+  ends: ?[2]geometry.Pt
+
+geometry.Bezier struct
+  a: geometry.Pt
+  c1: geometry.Pt
+  c2: geometry.Pt
+  b: geometry.Pt
+
+geometry.PolarGrid struct
+  c: geometry.Pt
+  r: [2]u32
+  t: [2]u32
+  cols: u32
+  rings: u32
+  dial: ?geometry.PolarGrid.Dial
+
+geometry.PolarGrid.Dial struct
+  per: u32
+  small: u32
+  label: u32
+
+geometry.Tessellation struct
+  c: geometry.Pt
+  spacing: u32
+  angle: u32
+  margin: u32
+  sides: u32
+  whole: bool
+  outline: u32
+  grid: bool
+  gap: f64
+
+geometry.Constraint struct
+  kind: union
+    | coincident: [2]geometry.PointRef
+    | horizontal: geometry.Linear
+    | vertical: geometry.Linear
+    | point_on: struct
+      p: geometry.PointRef
+      on: u32
+      part: geometry.Part
+    | fixed: struct
+      p: geometry.PointRef
+      at: root.Point
+    | distance: struct
+      a: geometry.PointRef
+      b: geometry.PointRef
+      value: f64
+    | distance_x: struct
+      a: geometry.PointRef
+      b: geometry.PointRef
+      value: f64
+      side: f64
+    | distance_y: struct
+      a: geometry.PointRef
+      b: geometry.PointRef
+      value: f64
+      side: f64
+    | line_distance: struct
+      p: geometry.PointRef
+      line: u32
+      value: f64
+      side: f64
+    | radius: struct
+      g: u32
+      value: f64
+    | diameter: struct
+      g: u32
+      value: f64
+    | angle: struct
+      a: u32
+      b: u32
+      value: f64
+    | parallel: struct
+      a: u32
+      b: u32
+    | perpendicular: struct
+      a: u32
+      b: u32
+    | tangent: struct
+      a: u32
+      b: u32
+      side: f64
+      internal: bool
+    | equal: struct
+      a: u32
+      b: u32
+    | equal_angle: struct
+      a: u32
+      b: u32
+      c: u32
+      d: u32
+    | equal_distance: struct
+      a: geometry.Span
+      b: geometry.Span
+      value: f64
+      side: f64
+    | normal: struct
+      from: geometry.PointRef
+      to: geometry.PointRef
+      line: u32
+    | direction: struct
+      a: geometry.PointRef
+      b: geometry.PointRef
+      value: f64
+    | symmetric: struct
+      p: geometry.PointRef
+      q: geometry.PointRef
+      line: ?u32
+      point: ?geometry.PointRef
+    | path_length: struct
+      wire: u32
+      value: f64
+      per_part: bool
+    | joint_angle: struct
+      a: geometry.PointRef
+      b: geometry.PointRef
+      value: f64
+  name: bytes
+  driving: bool
+  expr: bytes
+  place: dimension.Placement
+  group: u32
+
+geometry.PointRef struct
+  geom: u32
+  role: enum
+    | point
+    | start
+    | end
+    | centre
+    | origin
+    | node
+    | major
+    | minor
+    | control1
+    | control2
+    | through
+  i: u32
+  j: u32
+
+geometry.Linear union
+  | geom: u32
+  | points: [2]geometry.PointRef
+
+geometry.Part struct
+  role: enum
+    | whole
+    | ring
+    | border
+  k: u32
+
+geometry.Span union
+  | points: [2]geometry.PointRef
+  | x: [2]geometry.PointRef
+  | y: [2]geometry.PointRef
+  | to_line: struct
+    p: geometry.PointRef
+    line: u32
+
+dimension.Placement struct
+  offset: f64
+  text: f64
+  outside: bool
+  hidden: bool
+  angle: ?f64
+
+root.Param struct
+  name: bytes
+  expr: bytes
+
+connector.Connector struct
+  kind: connector.Kind
+  from: connector.From
+  start: u32
+  end: u32
+  normal: ?u32
+  round: bool
+  path: []u32
+  right: bool
+  level: bool
+  held_end: bool
+  radius: f64
+  lead: f64
+  style: u32
+
+connector.Kind enum
+  | segments
+  | dubins
+
+connector.From union
+  | point: geometry.PointRef
+  | curve: u32
+  | free: struct
+    at: root.Point
+    angle: f64
+
+group.Groups struct
+  list: []group.Group
+
+group.Group struct
+  parent: u32
+  kind: group.Kind
+  sealed: bool
+  removed: bool
+  props: []group.Prop
+  type_name: bytes
+  params: []group.Param
+  next_param: u32
+  frame: group.Frame
+  xf: root.Transform
+  shift: root.Point
+  pivot: ?geometry.PointRef
+
+group.Kind enum
+  | plain
+  | regular_polygon
+  | rect_array
+  | polar_array
+  | polar_grid
+  | dial
+  | tessellation
+  | connection
+  | caption
+  | library
+  | external
+
+group.Prop struct
+  name: bytes
+  value: f64
+
+group.Param struct
+  id: u32
+  name: bytes
+  dimension: units.Dimension
+  unit: units.Unit
+  measure: geometry.Constraint
+
+units.Dimension enum
+  | length
+  | angle
+
+group.Frame struct
+  x: f64
+  y: f64
+  angle: f64
+
+tessellation.Outline struct
+  pieces: []geometry.Piece
+
+geometry.Piece struct
+  geom: u32
+  part: geometry.Part
+  from: ?geometry.PointRef
+  to: ?geometry.PointRef
+
+geometry.Wire struct
+  pieces: []geometry.Piece
+  count: u32
+  major: u32
+  offset: f64
+  removed: bool
+
+root.Sketch.PictureLink struct
+  group: u32
+  name: bytes
+  image: u64
+
+model.Stamp struct
+  id: id u32
+  name: bytes
+  prototype: id u32
+  role: model.GridRole
+  w: f64
+  h: f64
+  offset: root.Point
+  sketch: id u32
+  params: []model.TileParam
+  xf: root.Transform
+  pivot: root.Point
+  turn: bool
+
+model.GridRole enum
+  | part
+  | hole
+  | legend
+
+model.TileParam struct
+  name: bytes
+  value: f64
+
+model.GridInstance struct
+  tile: id u32
+  stamp: id u32
+  col: u32
+  row: u32
+  cols: u32
+  rows: u32
+  loose: ?root.Point
+
+root.Box struct
+  x0: f64
+  y0: f64
+  x1: f64
+  y1: f64
+
+model.Group struct
+  id: id u32
+  name: bytes
+  members: []id u32
+
+model.Generated struct
+  id: id u32
+  name: bytes
+  extension: bytes
+  operation: bytes
+  args: bytes
+  at: root.Point
+
+model.Inset struct
+  id: id u32
+  name: bytes
+  source: id u32
+  at: root.Point
+  scale: f64
+  window: ?root.Box
+  layer: id u32
+
+model.Layer struct
+  id: id u32
+  name: bytes
+  visible: bool
+  locked: bool
+  opacity: f64
+  blend: model.Blend
+  output: model.Output
+  hidden: tags.Tags
+
+model.Blend enum
+  | normal
+  | multiply
+  | screen
+
+model.Output enum
+  | none
+  | print
+  | engrave
+  | cut
+  | mill
+
+tags.Tags struct
+  mask: u32
+
+model.Image struct
+  id: id u32
+  name: bytes
+  layer: id u32
+  at: root.Point
+  w: f64
+  h: f64
+  holds: model.OriginPoint
+  px_w: u32
+  px_h: u32
+  data: bytes
+  path: bytes
+  sha256: bytes
+
+model.FigurePlace struct
+  id: id u32
+  name: bytes
+  layer: id u32
+  figure: id u32
+  at: root.Point
+  w: f64
+  h: f64
+  margin: f64
+  holds: model.OriginPoint
+  border: model.FigureBorder
+
+model.FigureBorder struct
+  kind: model.BorderKind
+  radius: f64
+  path: root.Outline
+  made_w: f64
+
+model.BorderKind enum
+  | box
+  | dubins
+
+root.Outline struct
+  contours: []root.Contour
+
+root.Contour struct
+  segments: []root.Segment
+
+root.Segment union
+  | line: [2]root.Point
+  | quad: [3]root.Point
+  | cubic: [4]root.Point
+  | conic: root.Conic
+
+root.Conic struct
+  p: [3]root.Point
+  w: f64
+
+model.SketchInset struct
+  id: id u32
+  sketch: id u32
+  at: root.Point
+  layer: id u32
+
+model.Guide struct
+  id: id u32
+  name: bytes
+  at: root.Point
+  angle: f64
+  lock: model.GuideLock
+
+model.GuideLock enum
+  | free
+  | angle
+  | horizontal
+  | vertical
+
+model.PageLayout struct
+  w: f64
+  h: f64
+
+model.PageOf struct
+  article: id u32
+  number: u32
+
+model.Overlays struct
+  grid: model.OverlayState
+  axes: model.OverlayState
+  check_strokes: model.OverlayState
+  check_gaps: model.OverlayState
+  check_other: model.OverlayState
+  simulation: model.OverlayState
+  guides: model.OverlayState
+  flow_marks: model.OverlayState
+  constraints: model.OverlayState
+
+model.OverlayState struct
+  shown: bool
+  below: u16
+
+model.Panel struct
+  id: id u32
+  name: bytes
+  default_name: bool
+  space: id u32
+  origin: root.Point
+  w: f64
+  h: f64
+  regions: []model.TileRegion
+  tables: []model.CanvasTable
+  art: []model.PanelArt
+  margins: model.Sides
+  holds: model.OriginPoint
+  default_margins: bool
+  edge: ?model.PanelArt
+  layer: id u32
+  sketch: id u32
+  sketch_at: root.Point
+  drawing: id u32
+  islands: bool
+  folds: []model.Fold
+  grids: []model.Grid
+  fab: model.Fab
+  construction: ?root.Sketch
+  object: ?u32
+  promoted: bool
+  holder: id u32
+  wrap: model.Wrap
+  clearance: f64
+
+model.PanelArt struct
+  id: id u32
+  name: bytes
+  at: root.Point
+  shapes: []art.Shape
+  wrap: model.Wrap
+  wrap_tracks: bool
+  clearance: f64
+  holds: model.OriginPoint
+  prim: art.Primitive
+  cutout: bool
+  figure: id u32
+  border: model.FigureBorder
+  sketch_ink: bool
+  ink_w: f64
+  xf: root.Transform
+  pivot: ?root.Point
+  shift: root.Point
+
+art.Shape struct
+  name: bytes
+  outline: root.Outline
+  paint: art.Paint
+
+art.Paint struct
+  fill: art.Fill
+  edge: ?art.Color
+  edge_width: f64
+  pen: bool
+
+art.Fill union
+  | none: void
+  | solid: art.Color
+  | linear: art.Linear
+  | image: art.ImagePaint
+
+art.Color struct
+  r: u8
+  g: u8
+  b: u8
+  a: u8
+
+art.Linear struct
+  from: root.Point
+  to: root.Point
+  start: art.Color
+  end: art.Color
+
+art.ImagePaint struct
+  image: id u32
+  uv: root.Affine
+  bleed: f64
+  tint: art.Color
+
+root.Affine struct
+  a: f64
+  b: f64
+  c: f64
+  d: f64
+  e: f64
+  f: f64
+
+model.Wrap enum
+  | none
+  | bounds
+  | ink
+
+art.Primitive union
+  | free: void
+  | rect: art.Primitive.Size
+  | rounded: struct
+    w: f64
+    h: f64
+    r: f64
+  | circle: f64
+  | ellipse: art.Primitive.Size
+  | slot: art.Primitive.Size
+  | polygon: []root.Point
+
+art.Primitive.Size struct
+  w: f64
+  h: f64
+
+model.Fold struct
+  at: f64
+  upright: bool
+  gap: f64
+
+model.Fab struct
+  thickness: f64
+  layers: []model.FabLayer
+  edges: []model.FabEdges
+  process: id u32
+  layer_height: f64 (read only: old_layer_height)
+  min_stroke: f64 (read only: old_min_stroke)
+  min_gap: f64 (read only: old_min_gap)
+  min_cap: f64 (read only: old_min_cap)
+
+model.FabLayer struct
+  name: bytes
+  source: model.FabSource
+  surface: enum
+    | base_bottom
+    | base_top
+  offset: f64
+  on: ?model.FabFace
+  dir: enum
+    | up
+    | down
+  depth: ?f64
+  op: model.FabOp
+
+model.FabSource union
+  | edge: void
+  | cutouts: void
+  | parts: void
+  | text: bytes
+  | ink: bytes
+  | fills: bytes
+  | sketch: id u32
+
+model.FabFace struct
+  layer: ?u32
+  top: bool
+
+model.FabOp union
+  | add: model.FabColour
+  | subtract: void
+  | inlay: model.FabColour
+
+model.FabColour struct
+  name: bytes
+  color: art.Color
+
+model.FabEdges struct
+  name: bytes
+  face: model.FabFace
+  kind: enum
+    | fillet
+    | chamfer
+  size: f64
+
+model.Tile struct
+  id: id u32
+  designator: bytes
+  w: f64
+  h: f64
+  prototype: id u32
+  removed: bool
+  params: []model.TileParam
+  flows: []model.TileFlow
+  made: ?model.TileMade
+
+model.TileFlow struct
+  id: id u32
+  track: id u32
+  items: []model.Item
+
+model.TileMade struct
+  sheet: id u32
+  row: id u32
+  copy: u32
+
+model.TilePrototype struct
+  id: id u32
+  name: bytes
+  body_inset: model.Sides
+  face_inset: model.Sides
+  tracks: []model.TileTrack
+  expand: model.Expand
+  widths: []f64
+  heights: []f64
+  art: ?art.Art
+  unit: ?f64
+  spacer: bool
+  sketch: ?model.PrototypeSketch
+  colours: []model.ColourSlot
+  tables: []model.TileTable
+  back: id u32
+  back_of: id u32
+  solids: []model.TileSolid
+  depth: ?f64
+  at_soft_break: enum
+    | keep
+    | drop
+  letter: bool
+  baseline: ?f64
+
+model.TileTrack struct
+  id: id u32
+  name: bytes
+  place: model.FacePlace
+  major: model.Major
+  style: id u32
+  alignment: model.Align
+  colour_slot: bytes
+  colour: ?art.Color
+  cell: ?model.TableCell
+  text: bytes
+
+model.TableCell struct
+  table: id u32
+  row: u32
+  col: u32
+
+model.Expand struct
+  horizontal: bool
+  vertical: bool
+
+art.Art struct
+  pitch: f64
+  cut: root.Point
+  layers: []art.Layer
+
+art.Layer struct
+  name: bytes
+  outline: root.Outline
+  paint: art.Paint
+
+model.PrototypeSketch struct
+  id: id u32
+  from: id u32
+  sketch: root.Sketch
+  width_param: bytes
+  height_param: bytes
+  offset: root.Point
+  centred: bool
+  version: u32
+
+model.ColourSlot struct
+  name: bytes
+  color: art.Color
+
+model.TileSolid struct
+  w: f64
+  h: f64
+  reference: id u32
+  turn: f64
+
+model.SketchItem struct
+  id: id u32
+  name: bytes
+  default_name: bool
+  sketch: root.Sketch
+  version: u32
+  shape: ?model.ShapeSketch
+  accepted: ?root.Sketch
+  drawing: id u32
+  captions: []model.SketchCaption
+  dials: []model.SketchDial
+  support: model.SketchSupport
+
+model.ShapeSketch enum
+  | circle
+  | rectangle
+  | rounded_rectangle
+  | slot
+  | hexagon
+
+model.SketchCaption struct
+  id: id u32
+  name: bytes
+  end: geometry.PointRef
+  right: bool
+  style: id u32
+  pitch: f64
+  length: f64
+  base: id u32
+  connector: u32
+  held: ?root.Point
+
+model.SketchDial struct
+  id: id u32
+  object: u32
+  sheet: id u32
+  column: bytes
+  col: u64
+  style: id u32
+  pitch: f64
+  length: f64
+  upright: bool
+  offset: f64
+
+model.SketchSupport struct
+  panel: id u32
+  face: model.FabFace
+
+figure.Figure struct
+  id: id u32
+  name: bytes
+  default_name: bool
+  paths: []figure.Path
+  source: bytes
+  sketch: id u32
+  inks: []figure.Ink
+  fills: []figure.Fill
+  draft: []figure.Path
+  pending: ?figure.Marks
+
+figure.Path struct
+  subpaths: []figure.Subpath
+  fill: ?art.Color
+  image: ?art.ImagePaint
+  fill_rule: figure.FillRule
+  stroke: ?figure.Stroke
+  pen: bool
+  cutout: ?[]root.Contour
+
+figure.Subpath struct
+  segments: []root.Segment
+  closed: bool
+
+figure.FillRule enum
+  | nonzero
+  | evenodd
+
+figure.Stroke struct
+  color: art.Color
+  width: f64
+  cap: stroke.Cap
+  join: stroke.Join
+  miter_limit: f64
+  dash: []f64
+  dash_offset: f64
+
+stroke.Cap enum
+  | butt
+  | round
+  | square
+
+stroke.Join enum
+  | miter
+  | round
+  | bevel
+
+figure.Ink struct
+  geom: u32
+  part: geometry.Part
+  from: ?geometry.PointRef
+  to: ?geometry.PointRef
+  style: id u32
+
+figure.Fill struct
+  geoms: []u32
+  pieces: []geometry.Piece
+  style: id u32
+  enclosed: bool
+  cell: ?figure.Fill.Cell
+
+figure.Fill.Cell struct
+  geom: u32
+  i: i64
+  j: i64
+  k: u8
+
+figure.Marks struct
+  inks: []figure.Ink
+  fills: []figure.Fill
+
+model.ImageFile struct
+  id: id u32
+  name: bytes
+  px_w: u32
+  px_h: u32
+  data: bytes
+  source: bytes
+  tint: art.Color
+  path: bytes
+  sha256: bytes
+
+model.Reference3d struct
+  id: id u32
+  name: bytes
+  path: bytes
+  up: model.Up3d
+  colour: art.Color
+  data: bytes
+  sha256: bytes
+  units: model.Units3d
+
+model.Up3d enum
+  | z
+  | y
+  | x
+
+model.Units3d enum
+  | mm
+  | cm
+  | m
+  | inch
+
+model.TextStyle struct
+  id: id u32
+  name: bytes
+  base: id u32
+  cap_height: f64
+  em_size: ?f64
+  line_pitch: ?f64
+  faces: []model.StyleFace
+  rules: []model.StyleRule
+
+model.StyleFace struct
+  role: bytes
+  font: model.FontName
+
+model.FontName struct
+  family: bytes
+  style: bytes
+
+model.StyleRule struct
+  kind: ?expr.Kind
+  param: param.Param
+  value: param.Value
+
+expr.Kind enum
+  | row
+  | number
+  | variable
+  | constant
+  | symbol
+  | operator
+  | relation
+  | punct
+  | word
+  | ellipsis
+  | space
+  | soft_hyphen
+  | fraction
+  | scripts
+  | large_op
+  | radical
+  | fence
+  | accent
+  | group
+
+param.Param enum
+  | scale
+  | shift_x
+  | shift_y
+  | space_before
+  | weight
+  | slant
+  | shape
+  | face
+  | ligatures
+  | features
+  | rotate
+  | rotate_pivot
+  | rotate_space
+  | thin_space
+  | medium_space
+  | thick_space
+  | column_step
+  | column_space
+  | break_before
+  | relation_break_cost
+  | binary_break_cost
+  | space_break_cost
+  | hyphen_break_cost
+  | operator_at_break
+  | continuation
+  | script_scale
+  | scriptscript_scale
+  | sup_raise
+  | sub_drop
+  | show_sub
+  | show_sup
+  | limits
+  | op_size
+  | display_op_scale
+  | limit_gap
+  | fraction_form
+  | rule_thickness
+  | rule_overhang
+  | num_gap
+  | den_gap
+  | show_index
+  | radical_gap
+  | radical_rule
+  | fence_size
+  | fence_step
+  | fence_gap
+  | accent_raise
+  | math_style
+  | fit
+  | fit_band
+  | fit_margin
+  | fit_limits
+  | fit_fractions
+  | fit_scripts
+  | fit_fences
+  | fit_floor
+
+param.Value union
+  | number: f32
+  | choice: u8
+  | flag: bool
+  | name: bytes
+
+model.ParagraphStyle struct
+  id: id u32
+  name: bytes
+  alignment: model.ParagraphAlign
+  indent_start: f64
+  indent_end: f64
+  first: f64
+  space_before: f64
+  space_after: f64
+  line_gap: f64
+  tall: model.TallContent
+  next: ?id u32
+  rule_above: model.ParagraphRule
+  rule_below: model.ParagraphRule
+
+model.ParagraphAlign enum
+  | start
+  | centre
+  | end
+  | justify
+
+model.TallContent enum
+  | around
+  | move
+  | fixed
+
+model.ParagraphRule struct
+  pen: id u32
+  weight: ?units.Quantity
+  offset: units.Quantity
+  length: model.RuleLength
+
+model.RuleLength enum
+  | column
+  | indents
+  | text
+
+model.StrokeStyle struct
+  id: id u32
+  name: bytes
+  stroke: figure.Stroke
+  colour: id u32
+
+model.ConnectorStyle struct
+  id: id u32
+  name: bytes
+  stroke: id u32
+  start: model.ConnectorEnd
+  end: model.ConnectorEnd
+  size: f64
+  radius: f64
+  lead: f64
+
+model.ConnectorEnd enum
+  | none
+  | arrow
+  | dot
+  | bar
+
+model.FillStyle struct
+  id: id u32
+  name: bytes
+  color: art.Color
+  pattern: figure.Pattern
+  cutout: bool
+  colour: id u32
+  slot: bytes
+
+figure.Pattern union
+  | solid: void
+  | hatch: figure.Pattern.Hatch
+  | image: figure.Pattern.Image
+
+figure.Pattern.Hatch struct
+  angle: f64
+  spacing: f64
+  width: f64
+
+figure.Pattern.Image struct
+  image: id u32
+  bleed: f64
+  scale: f64
+  offset: root.Point
+  turn: f64
+
+model.DocColour struct
+  id: id u32
+  name: bytes
+  value: colour.Value
+  sheet: id u32
+  row: bytes
+
+colour.Value union
+  | srgb: art.Color
+  | lab: colour.Lab
+
+colour.Lab struct
+  l: f64
+  a: f64
+  b: f64
+
+model.StyleTemplate struct
+  id: id u32
+  name: bytes
+  text: id u32
+  paragraph: ?id u32
+  leading: ?units.Quantity
+
+model.Case struct
+  id: id u32
+  name: bytes
+  keys: []model.CaseKey
+
+model.CaseKey struct
+  key: root.Key
+  lower: ?model.Sort
+  upper: ?model.Sort
+
+root.Key union
+  | pos: root.Position
+  | sym: bytes
+
+root.Position struct
+  row: root.Row
+  col: u8
+
+root.Row enum
+  | A
+  | B
+  | C
+  | D
+  | E
+
+model.Sort union
+  | text: bytes
+  | tile: struct
+    prototype: ?id u32
+    size: model.SortSize
+    id: bytes
+  | blank: struct
+    size: model.SortSize
+    id: bytes
+
+model.SortSize union
+  | units: f64
+  | step: u8
+
+model.Flow struct
+  id: id u32
+  name: bytes
+  tracks: []id u32
+  paragraph: ?id u32
+  indent: f64
+  items: []model.Item
+  sources: []model.FlowSource
+  style: id u32
+  paragraph_default: ?id u32
+  leading: ?units.Quantity
+  template: id u32
+  first_order: bool
+  markup: edit.Markup
+
+model.FlowSource struct
+  uri: bytes
+  sha256: bytes
+  imported: i64
+
+edit.Markup enum
+  | latex
+  | markdown
+  | typst
+
+model.Article struct
+  id: id u32
+  name: bytes
+  layout: id u32
+  layout_left: id u32
+  flow: id u32
+  facing: bool
+  pages: u32
+  made_from: u64
+
+model.LegendSheet struct
+  id: id u32
+  name: bytes
+  scope: id u32
+  columns: []u8
+  rows: []model.SheetRow
+  sources: []model.FlowSource
+  texts: bool
+  shown: u64
+  data: bool
+  measures: []model.ColumnMeasure
+  builtin: bytes
+  builtin_version: u32
+  build: ?model.SheetBuild
+
+model.SheetRow struct
+  id: id u32
+  key: bytes
+  target: id u32
+  cells: []u8
+  links: []model.CellLink
+
+model.CellLink struct
+  id: id u32
+  name: bytes
+
+model.ColumnMeasure struct
+  kind: model.ColumnKind
+  unit: units.Unit
+  of: model.RefKind
+
+model.ColumnKind enum
+  | markup
+  | length
+  | angle
+  | number
+  | colour
+  | reference
+
+model.RefKind enum
+  | image
+  | figure
+  | sketch
+  | prototype
+  | text_style
+  | fill_style
+  | stroke_style
+  | reference3d
+  | flow
+  | row
+
+model.SheetBuild struct
+  prototype: id u32
+  flow: id u32
+  quantity: bytes
+
+model.ParamLink struct
+  id: id u32
+  sketch: id u32
+  object: u32
+  param: u32
+  sheet: id u32
+  row: bytes
+  column: bytes
+  applied: ?f64
+
+model.Process struct
+  id: id u32
+  profile: process.Profile
+
+process.Profile struct
+  name: bytes
+  params: process.Params
+  stroke: ?process.Band
+  gap: ?process.Band
+  cap: ?process.Band
+
+process.Params union
+  | fdm: process.Fdm
+  | laser_cut: process.LaserCut
+  | laser_engrave: process.LaserEngrave
+  | waterjet: process.Waterjet
+  | print: process.Print
+  | blade_cut: process.BladeCut
+
+process.Fdm struct
+  nozzle: f64
+  line_width: f64
+  layer_height: f64
+  first_layer: f64
+  slots: u32
+  build: [3]f64
+
+process.LaserCut struct
+  kerf: f64
+  spot: f64
+  max_thickness: f64
+  bed: [2]f64
+
+process.LaserEngrave struct
+  spot: f64
+  depth_per_pass: f64
+  bed: [2]f64
+
+process.Waterjet struct
+  kerf: f64
+  max_thickness: f64
+  bed: [2]f64
+
+process.Print struct
+  dpi: f64
+  min_line: f64
+  registration: f64
+  bed: [2]f64
+
+process.BladeCut struct
+  blade: process.Blade
+  tip_offset: f64
+  corner: process.Corner
+  corner_angle: f64
+  overcut: f64
+  depth_per_pass: f64
+  max_passes: u32
+  max_thickness: f64
+  mat: [2]f64
+  printable: [2]f64
+  registration: f64
+
+process.Blade enum
+  | drag
+  | steered
+  | rotary
+  | tangential
+
+process.Corner enum
+  | swing
+  | overcut
+  | lift
+
+process.Band struct
+  pass: f64
+  fail: f64
+
+manufacture.DocMaterial struct
+  id: id u32
+  material: manufacture.Material
+
+manufacture.Material struct
+  name: bytes
+  kind: manufacture.MaterialKind
+  form: manufacture.Form
+  surface: manufacture.Surface
+  finishes: []model.FabColour
+  core: ?model.FabColour
+  thicknesses: []f64
+
+manufacture.MaterialKind enum
+  | polymer
+  | metal
+  | wood
+  | paper
+  | glass
+  | stone
+
+manufacture.Form enum
+  | filament
+  | sheet
+  | block
+
+manufacture.Surface enum
+  | bare
+  | anodised
+  | coated
+  | laminate
+
+manufacture.Plan struct
+  id: id u32
+  name: bytes
+  tolerance: f64
+  parts: []manufacture.Part
+  operations: []manufacture.Operation
+
+manufacture.Part struct
+  panel: id u32
+  material: id u32
+  leaves: bool
+  wrap: f64
+
+manufacture.Operation struct
+  name: bytes
+  process: id u32
+  targets: []manufacture.Target
+  passes: u32
+  tabs: manufacture.Tabs
+  impose: ?manufacture.Imposition
+  bed: ?manufacture.BedLayout
+
+manufacture.Target struct
+  panel: id u32
+  layer: bytes
+  colour: ?model.FabColour
+
+manufacture.Tabs struct
+  per_piece: u32
+  width: f64
+
+manufacture.Imposition struct
+  sheets: []id u32
+  media: manufacture.Media
+  landscape: bool
+  method: manufacture.CutMethod
+  bleed: f64
+  gutter: f64
+  turn: bool
+  backs: manufacture.BackFlip
+  back_offset: root.Point
+  panels: []id u32
+  join: manufacture.Join
+  overlap: f64
+  article: id u32
+  binding: manufacture.Binding
+  paper: f64
+
+manufacture.Media struct
+  name: bytes
+  w: f64
+  h: f64
+  margin: f64
+
+manufacture.CutMethod enum
+  | guillotine
+  | scissors
+  | cutter
+
+manufacture.BackFlip enum
+  | none
+  | long_edge
+  | short_edge
+
+manufacture.Join enum
+  | overlap
+  | butt
+
+manufacture.Binding enum
+  | saddle_stitch
+  | cut_and_stack
+
+manufacture.BedLayout struct
+  sheets: []id u32
+  margin: f64
+  spacing: f64
+
+model.Constraint struct
+  id: id u32
+  kind: enum
+    | offset
+    | equal_size
+  a: model.ConstraintEnd
+  b: model.ConstraintEnd
+  value: f64
+  side: f64
+  driving: bool
+  place: dimension.Placement
+  peers: []id u32
+  shared: f64
+
+model.ConstraintEnd struct
+  object: id u32
+  feature: model.Feature
+  point: ?geometry.PointRef
+
+model.Feature enum
+  | left
+  | centre_x
+  | right
+  | origin_x
+  | bottom
+  | centre_y
+  | top
+  | origin_y
+  | baseline
+
+model.MeasureUnit struct
+  key: bytes
+  unit: units.Unit
+
