@@ -12,9 +12,9 @@ rev=$(git rev-parse --short HEAD)
 name="Graven-$ver-linux-x86_64-$rev"
 pre=$(mktemp -d)
 trap 'rm -rf "$pre"' EXIT
-# An explicit target (not native) keeps the binaries to the baseline CPU. The OCCT
-# archive was built against glibc 2.39 (Ubuntu 24.04), which sets the floor.
-T=x86_64-linux-gnu.2.39
+# An explicit target (not native) keeps the binaries to the baseline CPU, and
+# glibc 2.28 (the OCCT archive's floor: RHEL/Alma 8, Debian 10, Ubuntu 18.10 on).
+T=x86_64-linux-gnu.2.28
 "$Z" build -Dtarget=$T -Doptimize=ReleaseSafe --prefix "$pre/inst"
 "$Z" build gui-build fab -Dtarget=$T -Doptimize=ReleaseSafe --prefix "$pre/inst"
 ls fonts/*.otf fonts/*.ttf >/dev/null 2>&1 || { echo "no fonts in fonts/: run scripts/fetch-fonts.py" >&2; exit 1; }

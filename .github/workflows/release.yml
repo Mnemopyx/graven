@@ -95,7 +95,7 @@ jobs:
           {
             echo "Graven $ver, test build from commit ${GITHUB_SHA}."
             echo
-            echo "- Linux x86_64 (glibc 2.39 or later): \`Graven-$ver-linux-x86_64-$rev.tar.gz\`"
+            echo "- Linux x86_64 (glibc 2.28 or later): \`Graven-$ver-linux-x86_64-$rev.tar.gz\`"
             echo "- Windows 10/11 64-bit: \`Graven-$ver-win64-$rev.zip\` (symbols for crash traces in \`-symbols.zip\`)"
             echo
             echo "Each package holds the editor (graven-gui), the CLI (graven, graven-fonts), graven-fab (STEP), fonts and examples. Unpack anywhere and run."
