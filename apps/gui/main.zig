@@ -9151,11 +9151,16 @@ fn projectRow() void {
     })) showHome();
 }
 
-/// The extensions (built in, then installed), each with its version.
+/// The loaded extensions, each with its version.
 fn extensionsTree() void {
-    if (!treeNode(.extensions, "Extensions", 0, wasm_widgets.exts.len > 0, false)) return;
-    // Those not loaded styled as defaults are (listed, not running).
-    for (wasm_widgets.exts, 0..) |x, i| _ = treeNode(.{ .extension = i }, x.name, 1, false, !wasm_widgets.isLoaded(i));
+    // Only the active (loaded) ones, in load order (the owner,
+    // 2026-12-07): those not loaded are the extension manager's.
+    const loaded = wasm_widgets.loaded();
+    if (!treeNode(.extensions, "Extensions", 0, loaded.len > 0, false)) return;
+    for (loaded) |li| {
+        const i: usize = li;
+        _ = treeNode(.{ .extension = i }, wasm_widgets.exts[i].name, 1, false, false);
+    }
 }
 
 /// Whether the part the Browser lists now is the current one (its tree
@@ -9814,7 +9819,7 @@ fn insideCount(ctx: Context) ?usize {
         .plans => m.plans.items.len,
         .materials => m.materials.items.len,
         .constraints => m.constraints.items.len,
-        .extensions => wasm_widgets.exts.len,
+        .extensions => wasm_widgets.loaded().len,
         .space => |si| blk: {
             if (si >= m.spaces.items.len) break :blk null;
             const sp = &m.spaces.items[si];
