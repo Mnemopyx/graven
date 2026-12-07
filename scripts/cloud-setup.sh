@@ -12,7 +12,7 @@ set -u
 log() { echo "graven-setup: $*"; }
 
 if [ ! -x /opt/zig17/ziglang/zig ]; then
-  pip install -q --target /opt/zig17 ziglang==0.17.0 || { log "zig install failed"; exit 1; }
+  pip install -q --target /opt/zig17 ziglang==0.17.0.post0 || { log "zig install failed"; exit 1; }
 fi
 ln -sf /opt/zig17/ziglang/zig /usr/local/bin/zig
 command -v xdotool >/dev/null || { apt-get update -q && apt-get install -y -q xdotool; } >/dev/null 2>&1 \
