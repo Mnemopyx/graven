@@ -29442,8 +29442,17 @@ fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.model.O
 /// card prototype with a title and a value, a sheet of seven rows with
 /// their quantities (ten cards), the cards in a region on the canvas and
 /// the sheet open beside.
+/// Starward Estates' face (Travis, 7 Dec 2026): Jost, a geometric sans in
+/// the 1930s-to-60s spirit, `weight` its style ("Regular", "Medium",
+/// "SemiBold"), SemiBold its bold. From fonts/ (scripts/fetch-fonts.py).
+fn starwardFace(style: layout.model.StyleId, weight: []const u8) void {
+    _ = act(.setStyleFace, .{ style, "text", @as(?layout.model.FontName, .{ .family = "Jost", .style = weight }) }) catch {};
+    _ = act(.setStyleFace, .{ style, "bold", @as(?layout.model.FontName, .{ .family = "Jost", .style = "SemiBold" }) }) catch {};
+}
+
 fn loadDeckSample() void {
     const style = labelStyle() catch return;
+    starwardFace(style, "Medium");
     const card = act(.addPrototype, .{layout.model.TilePrototype{
         .name = "Card",
         .unit = 63,
@@ -29568,6 +29577,7 @@ const starward_deeds = [_]StarwardDeed{
 
 fn loadDeedsSample() void {
     const style = labelStyle() catch return;
+    starwardFace(style, "Medium");
     const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
     const band: []const layout.model.ColourSlot = &.{
         .{ .name = "band", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } },
@@ -29734,6 +29744,7 @@ const starward_board = [_]BoardSpace{
 fn loadBoardSample() void {
     loadDeedsSample();
     const style = labelStyle() catch return;
+    starwardFace(style, "Medium");
     const space = state.model.spaces.items[shown_space].id;
     const pi = act(.placePanel, .{layout.model.Panel{ .name = "Board", .space = space, .origin = .{ .x = 420, .y = -500 }, .w = 500, .h = 500 }}) catch return;
     const depth = 64.0;
@@ -29822,6 +29833,7 @@ fn loadBoardSample() void {
     // for the user to draw and fill: plan 13).
     if (!starter_unfinished) {
         const big = act(.addStyle, .{ "Board title", .{ .cap_height = 16 } }) catch return;
+        starwardFace(big, "SemiBold");
         const pitch = 24.0;
         const r = state.model.addTracks(panel, .{ .name = "Title", .origin = .{ .x = 80, .y = 270 }, .style = big, .count = 1, .length = 340.0 / pitch, .pitch = pitch }) catch return;
         state.model.regionsIn(panel)[r].alignment = .centre;
@@ -30014,8 +30026,11 @@ const starward_rules = [_][2][]const u8{
 fn loadRulebookSample() void {
     const m = &state.model;
     const body = act(.addStyle, .{ "Rule text", .{ .cap_height = 2.0 } }) catch return;
+    starwardFace(body, "Regular");
     const head = act(.addStyle, .{ "Rule heading", .{ .cap_height = 3.2 } }) catch return;
+    starwardFace(head, "SemiBold");
     const small = act(.addStyle, .{ "Running head", .{ .cap_height = 1.6 } }) catch return;
+    starwardFace(small, "Medium");
     const li = act(.addPageLayout, .{ "Rulebook page", 140.0, 200.0 }) catch return;
     const lp: Parent = .{ .space = li };
     const pitch = 5.0;
@@ -50088,7 +50103,9 @@ fn guidePane(h: f32) void {
 /// values, each in its colour and quantity.
 fn loadMoneySample() void {
     const style = labelStyle() catch return;
+    starwardFace(style, "Medium");
     const big = act(.addStyle, .{ "Note value", layout.model.StyleSize{ .cap_height = 12 } }) catch return;
+    starwardFace(big, "SemiBold");
     const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
     const tint: []const layout.model.ColourSlot = &.{.{ .name = "tint", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } }};
     const note = act(.addPrototype, .{layout.model.TilePrototype{

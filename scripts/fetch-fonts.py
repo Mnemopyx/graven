@@ -19,6 +19,8 @@ contents are left alone.
     Libertinus Math 7.051             CTAN (.otf; SIL OFL): operators, arrows,
                                       bold Greek, italic variables, the
                                       math constants
+  Jost 3.710 (Google Fonts' static instances: Regular, Medium, SemiBold;
+  SIL OFL): the Starward Estates board-game tutorial's face
   with each family's licence.
 
 The STIX Two sources, versions and hashes are those pinned by EverCalc's
@@ -98,6 +100,30 @@ PINNED = [
         "url": f"{CTAN}/fonts/libertinus-fonts/OFL.txt",
         "sha256": "9aeecc8107c489ec1ec0068b0313e531a760edf3493705b32ab8ab8215a8794e",
         "file": "Libertinus-OFL.txt",
+    },
+    {
+        "name": "Jost Regular 3.710 (Google Fonts v20)",
+        "url": "https://fonts.gstatic.com/s/jost/v20/92zPtBhPNqw79Ij1E865zBUv7myjJQVG.ttf",
+        "sha256": "c3143e923ed1ca7bdf27f96c351fbafaebcbd3cf3f4c2d30d03e6c7f98e73d7a",
+        "file": "Jost-Regular.ttf",
+    },
+    {
+        "name": "Jost Medium 3.710 (Google Fonts v20)",
+        "url": "https://fonts.gstatic.com/s/jost/v20/92zPtBhPNqw79Ij1E865zBUv7myRJQVG.ttf",
+        "sha256": "d6ff7726ec21576cf2fdac55080b2d43832780fa981f03f0b66d2723a7c1ea09",
+        "file": "Jost-Medium.ttf",
+    },
+    {
+        "name": "Jost SemiBold 3.710 (Google Fonts v20)",
+        "url": "https://fonts.gstatic.com/s/jost/v20/92zPtBhPNqw79Ij1E865zBUv7mx9IgVG.ttf",
+        "sha256": "a63c8d75600a2d42e0e152e4c4810474a90a0b93206f47530a741dbb78a9e571",
+        "file": "Jost-SemiBold.ttf",
+    },
+    {
+        "name": "Jost licence (SIL OFL 1.1)",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/jost/OFL.txt",
+        "sha256": "1af3438a4d5f0ed2bdbc5751a5a67ebf6d537334161184b7fbb68503ef0ea0c5",
+        "file": "Jost-OFL.txt",
     },
 ]
 
