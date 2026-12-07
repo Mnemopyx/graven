@@ -14,6 +14,10 @@ fn sq(x: f64) f64 {
 fn flatten(a: std.mem.Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) !void {
     switch (s) {
         .line => |p| try pts.append(a, p[1]),
+        .arc => |ar| {
+            const n = @max(2, ar.steps(tol));
+            for (1..n + 1) |i| try pts.append(a, ar.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
+        },
         .conic => |c| {
             // Sampled by angle: enough pieces that each chord stays within
             // `tol` of the curve.

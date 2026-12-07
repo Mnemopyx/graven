@@ -219,8 +219,7 @@ fn hExtrude(fh: u32, z0: f64, z1: f64, out: OutU32) Status {
     const cs = a.alloc(occt.os_contour, 1 + f.holes.len) catch return .failed;
     for (cs, 0..) |*ct, i| {
         const w = if (i == 0) f.outer else f.holes[i - 1];
-        const segs = a.alloc(occt.os_segment, w.len()) catch return .failed;
-        for (w.segments, segs) |e, *sg| sg.* = occt_topo.toSeg(e);
+        const segs = occt_topo.toSegs(a, w) catch return .failed;
         ct.* = .{ .segs = segs.ptr, .count = segs.len };
     }
     var s: ?*occt.os_solid = null;

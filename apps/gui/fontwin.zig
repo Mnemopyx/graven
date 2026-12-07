@@ -1282,6 +1282,10 @@ fn sampleLines(a: Allocator, i: usize, tol: f64) ?struct { glyphs: []const []con
 fn flatten(a: Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) !void {
     switch (s) {
         .line => |p| try pts.append(a, p[1]),
+        .arc => |ar| {
+            const n = @max(2, ar.steps(tol));
+            for (1..n + 1) |k| try pts.append(a, ar.at(@as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n))));
+        },
         .conic => |c| {
             for (1..33) |k| try pts.append(a, c.at(@as(f64, @floatFromInt(k)) / 32));
         },

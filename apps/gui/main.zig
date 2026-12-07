@@ -1166,6 +1166,10 @@ fn strokeLoop(area: dvui.Rect.Physical, line: []const geom.Point, at: geom.Point
 fn flatten(a: std.mem.Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) !void {
     switch (s) {
         .line => |p| try pts.append(a, p[1]),
+        .arc => |ar| {
+            const n = @max(2, ar.steps(tol));
+            for (1..n + 1) |i| try pts.append(a, ar.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
+        },
         .conic => |c| {
             // Sampled by angle: enough pieces that each chord stays within
             // `tol` of the curve.
@@ -4290,6 +4294,10 @@ fn dumpGlyph(area: dvui.Rect.Physical, face: *layout.Face, g: layout.render.Glyp
             },
             .conic => |cc| {
                 const q = P.px(area, at, cc.p[2]);
+                dumpPrint("L{d:.3} {d:.3}", .{ q.x, q.y });
+            },
+            .arc => |ar| {
+                const q = P.px(area, at, ar.ends[1]);
                 dumpPrint("L{d:.3} {d:.3}", .{ q.x, q.y });
             },
         };

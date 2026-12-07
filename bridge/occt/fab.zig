@@ -176,7 +176,9 @@ fn contoursOf(a: Allocator, o: geom.Region) Allocator.Error![]c.os_contour {
     var out: std.ArrayList(c.os_contour) = .empty;
     for (o.wires) |ct| {
         var segs: std.ArrayList(c.os_segment) = .empty;
-        for (ct.segments) |sg| {
+        for (ct.segments) |*whole| {
+            var buf: [4]geom.Segment = undefined;
+            for (geom.withoutArcs(whole, &buf)) |sg| {
             if (degenerate(sg)) continue;
             var s: c.os_segment = .{ .kind = 0, .pts = @splat(0), .w = 0 };
             switch (sg) {
@@ -197,8 +199,10 @@ fn contoursOf(a: Allocator, o: geom.Region) Allocator.Error![]c.os_contour {
                     put(&s, &k.p);
                     s.w = k.w;
                 },
+                .arc => unreachable,
             }
             try segs.append(a, s);
+            }
         }
         if (segs.items.len > 0) try out.append(a, .{ .segs = segs.items.ptr, .count = segs.items.len });
     }
@@ -213,6 +217,7 @@ fn put(s: *c.os_segment, pts: []const geom.Point) void {
 }
 
 fn degenerate(sg: geom.Segment) bool {
+    if (sg == .arc) return @abs(sg.arc.sweep) * sg.arc.radius() <= 1e-9;
     const pts = sg.points();
     for (pts[1..]) |p| if (@abs(p.x - pts[0].x) > 1e-9 or @abs(p.y - pts[0].y) > 1e-9) return false;
     return true;

@@ -771,10 +771,19 @@ curve.Segment union
   | quad: [3]curve.Point
   | cubic: [4]curve.Point
   | conic: curve.Conic
+  | arc: curve.Arc
 
 curve.Conic struct
   p: [3]curve.Point
   w: f64
+
+curve.Arc struct
+  c: curve.Point
+  u: curve.Point
+  v: curve.Point
+  from: f64
+  sweep: f64
+  ends: [2]curve.Point
 
 wire.Name struct
   key: u64

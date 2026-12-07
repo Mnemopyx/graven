@@ -49,6 +49,10 @@ pub fn svg(gpa: std.mem.Allocator, outlines: []const geom.Region, box: geom.Box,
                 .quad => |p| try w.print("Q{d} {d} {d} {d}", .{ p[1].x, p[1].y, p[2].x, p[2].y }),
                 .cubic => |p| try w.print("C{d} {d} {d} {d} {d} {d}", .{ p[1].x, p[1].y, p[2].x, p[2].y, p[3].x, p[3].y }),
                 .conic => |k| try conicData(w, k),
+                .arc => |ar| {
+                    var buf: [4]geom.Segment = undefined;
+                    for (ar.conics(&buf)) |k| try conicData(w, k.conic);
+                },
             };
             try w.writeAll("Z");
         }
@@ -298,6 +302,10 @@ fn segmentsData(w: *std.Io.Writer, segs: []const geom.Segment) !void {
         .quad => |p| try w.print("Q{d} {d} {d} {d}", .{ p[1].x, p[1].y, p[2].x, p[2].y }),
         .cubic => |p| try w.print("C{d} {d} {d} {d} {d} {d}", .{ p[1].x, p[1].y, p[2].x, p[2].y, p[3].x, p[3].y }),
         .conic => |k| try conicData(w, k),
+        .arc => |ar| {
+            var buf: [4]geom.Segment = undefined;
+            for (ar.conics(&buf)) |k| try conicData(w, k.conic);
+        },
     };
 }
 

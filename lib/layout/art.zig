@@ -513,6 +513,7 @@ pub fn contains(o: geom.Region, p: Point) bool {
             .line => 1,
             .quad => 8,
             .cubic, .conic => 16,
+            .arc => |ar| @max(16, ar.steps(1e-3 * ar.radius())),
         };
         var prev = s.start();
         for (1..steps + 1) |i| {

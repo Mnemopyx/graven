@@ -767,6 +767,7 @@ fn zipStored(a: Allocator, files: []const File) ![]u8 {
 fn flatten(a: Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) !void {
     const n: usize = switch (s) {
         .line => 1,
+        .arc => |ar| @max(2, ar.steps(tol)),
         .conic => |c| blk: {
             if (!(c.w > 0 and c.w < 1)) break :blk 16;
             const e = c.ellipse();

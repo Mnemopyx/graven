@@ -254,7 +254,7 @@ pub fn flatten(a: Allocator, segs: []const Segment, tol: f64) Allocator.Error![]
         const ps = seg.points();
         var dev: f64 = 0;
         for (ps[1 .. ps.len - 1]) |q| dev = @max(dev, distToLine(q, ps[0], ps[ps.len - 1]));
-        const n: usize = if (seg == .line) 1 else @max(1, @min(512, @as(usize, @intFromFloat(@ceil(@sqrt(dev / tol) * 1.5)))));
+        const n: usize = if (seg == .line) 1 else if (seg == .arc) seg.arc.steps(tol) else @max(1, @min(512, @as(usize, @intFromFloat(@ceil(@sqrt(dev / tol) * 1.5)))));
         for (1..n + 1) |i| try pts.append(a, seg.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
     }
     return pts.items;

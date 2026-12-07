@@ -567,7 +567,7 @@ fn flatten(a: Allocator, pts: *std.ArrayList(Point), s: root.Segment, tol: f64) 
     const ps = s.points();
     var dev: f64 = 0;
     for (ps[1 .. ps.len - 1]) |q| dev = @max(dev, distToLine(q, ps[0], ps[ps.len - 1]));
-    const n: usize = @max(2, @min(512, @as(usize, @intFromFloat(@ceil(@sqrt(dev / tol) * 1.5)))));
+    const n: usize = if (s == .arc) @max(2, s.arc.steps(tol)) else @max(2, @min(512, @as(usize, @intFromFloat(@ceil(@sqrt(dev / tol) * 1.5)))));
     for (1..n + 1) |i| try pts.append(a, s.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
 }
 
