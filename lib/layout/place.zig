@@ -151,7 +151,7 @@ pub const SketchFault = union(enum) {
 /// A prototype sketch solved for one size: its closed profiles in the
 /// sketch's frame, or why there are none.
 pub const SketchSolved = struct {
-    contours: ?[]const geom.Contour = null,
+    contours: ?[]const geom.Wire = null,
     fault: ?SketchFault = null,
     /// Its pictures, solved: each image through its frame's map, clipped
     /// to its window and frame (sketch coordinates).
@@ -807,7 +807,7 @@ pub const Labels = struct {
             };
         }
         for (cs, shapes[got.pictures.len..]) |c, *sh| {
-            const one = try a.alloc(geom.Contour, 1);
+            const one = try a.alloc(geom.Wire, 1);
             one[0] = c;
             sh.* = .{
                 .name = "sketch",
@@ -867,7 +867,7 @@ pub const Labels = struct {
         if (sk.turnedOver(&ps.sketch)) |g| return .{ .fault = .{ .turned_over = g } };
         const prof = try sk.profiles(sa);
         if (prof.contours.len == 0) return .{ .fault = .no_profile };
-        const out = try keep.alloc(geom.Contour, prof.contours.len);
+        const out = try keep.alloc(geom.Wire, prof.contours.len);
         for (prof.contours, out) |c, *o| o.* = .{ .segments = try keep.dupe(geom.Segment, c.segments) };
         var solved: std.ArrayList(SolvedPicture) = .empty;
         for (pics, pic_images) |g, pi| {
@@ -880,7 +880,7 @@ pub const Labels = struct {
                 fn loop(al: Allocator, p: []const Point) !geom.Outline {
                     const segs = try al.alloc(geom.Segment, p.len);
                     for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ p[i], p[(i + 1) % p.len] } };
-                    const cs = try al.alloc(geom.Contour, 1);
+                    const cs = try al.alloc(geom.Wire, 1);
                     cs[0] = .{ .segments = segs };
                     return .{ .contours = cs };
                 }
@@ -2093,7 +2093,7 @@ fn panelBody(a: Allocator, edge: geom.Outline, arts: []const PlacedArt, tiles: [
     return geom.boolean.cut(a, edge, cutters.items) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Unjoined => {
-            var all: std.ArrayList(geom.Contour) = .empty;
+            var all: std.ArrayList(geom.Wire) = .empty;
             try all.appendSlice(a, edge.contours);
             for (cutters.items) |c| try all.appendSlice(a, c.contours);
             return .{ .contours = all.items };

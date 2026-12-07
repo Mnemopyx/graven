@@ -428,7 +428,7 @@ pub fn pieces(a: Allocator, slabs: []const fab.Slab) ![]const []const fab.Slab {
     for (slabs, 0..) |sl, si| {
         for (lists) |*l| l.* = .empty;
         for (sl.regions) |reg| {
-            const contours = try a.alloc(std.ArrayList(geom.Contour), islands.len);
+            const contours = try a.alloc(std.ArrayList(geom.Wire), islands.len);
             for (contours) |*c| c.* = .empty;
             for (try split(a, reg.outline)) |pc| {
                 const at = try interiorPoint(a, pc.outline);
@@ -485,7 +485,7 @@ fn split(a: Allocator, o: geom.Outline) ![]const Island {
             try outers.append(a, outers.items.len);
         }
     }
-    const groups = try a.alloc(std.ArrayList(geom.Contour), outers.items.len);
+    const groups = try a.alloc(std.ArrayList(geom.Wire), outers.items.len);
     for (groups) |*g| g.* = .empty;
     for (o.contours, areas, index) |c, ar, ix| if (ix) |k| try groups[k].append(a, c) else if (ar < 0) {
         const p = c.segments[0].at(0.5);
@@ -809,7 +809,7 @@ test "a region with a round hole as a closed prism: watertight, outward, its vol
     const hole_ccw = geom.arc(.{ .x = 5, .y = 5 }, 2, 0, 2 * std.math.pi, &buf);
     var hole: [4]geom.Segment = undefined;
     for (hole_ccw, 0..) |s, i| hole[hole_ccw.len - 1 - i] = s.reversed();
-    const contours = [_]geom.Contour{ .{ .segments = &square }, .{ .segments = hole[0..hole_ccw.len] } };
+    const contours = [_]geom.Wire{ .{ .segments = &square }, .{ .segments = hole[0..hole_ccw.len] } };
     const m = try prism(a, .{ .contours = &contours }, 0, 2, default_tolerance);
     try testing.expect(try closed(a, m));
     // Within the flattening of the circle (chords inside it).
@@ -832,7 +832,7 @@ test "holes along one line (glyphs on a baseline): faces split there, the mesh c
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var contours: std.ArrayList(geom.Contour) = .empty;
+    var contours: std.ArrayList(geom.Wire) = .empty;
     const Rect = struct {
         fn ring(al: Allocator, x0: f64, y0: f64, x1: f64, y1: f64, ccw: bool) ![]const geom.Segment {
             const pts = [4]geom.Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
@@ -877,8 +877,8 @@ test "one colour's bands as one closed solid, and turned over onto its top" {
     const ccw = geom.arc(.{ .x = 15, .y = 5 }, 2, 0, 2 * std.math.pi, &buf);
     var hole: [4]geom.Segment = undefined;
     for (ccw, 0..) |sg, i| hole[ccw.len - 1 - i] = sg.reversed();
-    const low = try a.dupe(geom.Contour, &.{ .{ .segments = try rect(a, 0, 0, 20, 10, true) }, .{ .segments = hole[0..ccw.len] } });
-    const high = try a.dupe(geom.Contour, &.{ .{ .segments = try rect(a, 0, 0, 20, 10, true) }, .{ .segments = hole[0..ccw.len] }, .{ .segments = try rect(a, 3, 3, 8, 6, false) } });
+    const low = try a.dupe(geom.Wire, &.{ .{ .segments = try rect(a, 0, 0, 20, 10, true) }, .{ .segments = hole[0..ccw.len] } });
+    const high = try a.dupe(geom.Wire, &.{ .{ .segments = try rect(a, 0, 0, 20, 10, true) }, .{ .segments = hole[0..ccw.len] }, .{ .segments = try rect(a, 3, 3, 8, 6, false) } });
     const bands = [_]Band{ .{ .outline = .{ .contours = low }, .z0 = 0, .z1 = 1.4 }, .{ .outline = .{ .contours = high }, .z0 = 1.4, .z1 = 2 } };
     const m = try solid(a, &bands, default_tolerance);
     try testing.expect(try closed(a, m));
@@ -904,7 +904,7 @@ test "a part in two pieces apart: one object a piece, its colours inside it" {
     defer arena.deinit();
     const a = arena.allocator();
     const rect = struct {
-        fn ring(al: Allocator, x0: f64, y0: f64, x1: f64, y1: f64, ccw: bool) !geom.Contour {
+        fn ring(al: Allocator, x0: f64, y0: f64, x1: f64, y1: f64, ccw: bool) !geom.Wire {
             const c = [4]geom.Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
             const segs = try al.alloc(geom.Segment, 4);
             for (0..4) |i| segs[i] = if (ccw) .{ .line = .{ c[i], c[(i + 1) % 4] } } else .{ .line = .{ c[(4 - i) % 4], c[(3 - i + 4) % 4] } };
@@ -915,9 +915,9 @@ test "a part in two pieces apart: one object a piece, its colours inside it" {
     // of each colour spans both tiles, as a slab's boolean gives it.
     const black: @import("model.zig").FabColour = .{ .name = "black", .color = .hex("#000000") };
     const white: @import("model.zig").FabColour = .{ .name = "white", .color = .hex("#ffffff") };
-    const base = geom.Outline{ .contours = try a.dupe(geom.Contour, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 20, 0, 30, 10, true) }) };
-    const pocketed = geom.Outline{ .contours = try a.dupe(geom.Contour, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 3, 3, 7, 7, false), try rect(a, 20, 0, 30, 10, true), try rect(a, 23, 3, 27, 7, false) }) };
-    const inlay = geom.Outline{ .contours = try a.dupe(geom.Contour, &.{ try rect(a, 3, 3, 7, 7, true), try rect(a, 23, 3, 27, 7, true) }) };
+    const base = geom.Outline{ .contours = try a.dupe(geom.Wire, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 20, 0, 30, 10, true) }) };
+    const pocketed = geom.Outline{ .contours = try a.dupe(geom.Wire, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 3, 3, 7, 7, false), try rect(a, 20, 0, 30, 10, true), try rect(a, 23, 3, 27, 7, false) }) };
+    const inlay = geom.Outline{ .contours = try a.dupe(geom.Wire, &.{ try rect(a, 3, 3, 7, 7, true), try rect(a, 23, 3, 27, 7, true) }) };
     const slabs = [_]fab.Slab{
         .{ .z0 = 0, .z1 = 1, .regions = &.{.{ .colour = white, .outline = base }} },
         .{ .z0 = 1, .z1 = 2, .regions = &.{ .{ .colour = white, .outline = pocketed }, .{ .colour = black, .outline = inlay } } },

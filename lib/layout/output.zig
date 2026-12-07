@@ -530,7 +530,7 @@ test "svg writes native quadratics and closes every contour" {
         .{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 6, .y = 0 } } },
         .{ .quad = .{ .{ .x = 6, .y = 0 }, .{ .x = 3, .y = 6 }, .{ .x = 0, .y = 0 } } },
     };
-    const contours = [_]geom.Contour{.{ .segments = &segs }};
+    const contours = [_]geom.Wire{.{ .segments = &segs }};
     const outlines = [_]geom.Outline{.{ .contours = &contours }};
     const text = try svg(std.testing.allocator, &outlines, (geom.Outline{ .contours = &contours }).bounds(), .{});
     defer std.testing.allocator.free(text);

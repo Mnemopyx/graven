@@ -315,7 +315,7 @@ pub fn outlines(a: Allocator, items: []const Item, tol: f64) ![]geom.Outline {
         .rule => |r| {
             const segs = try a.alloc(geom.Segment, 4);
             for (segs, 0..) |*s, k| s.* = .{ .line = .{ r.corners[k], r.corners[(k + 1) % 4] } };
-            const cs = try a.alloc(geom.Contour, 1);
+            const cs = try a.alloc(geom.Wire, 1);
             cs[0] = .{ .segments = segs };
             try out.append(a, .{ .contours = cs });
         },

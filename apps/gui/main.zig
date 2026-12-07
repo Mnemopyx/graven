@@ -46502,7 +46502,7 @@ fn drawSketchPictures(area: dvui.Rect.Physical, it: SkPlace, alpha: f32) void {
             fn of(al: std.mem.Allocator, p: []const geom.Point) ?geom.Outline {
                 const segs = al.alloc(geom.Segment, p.len) catch return null;
                 for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ p[i], p[(i + 1) % p.len] } };
-                const cs = al.alloc(geom.Contour, 1) catch return null;
+                const cs = al.alloc(geom.Wire, 1) catch return null;
                 cs[0] = .{ .segments = segs };
                 return .{ .contours = cs };
             }

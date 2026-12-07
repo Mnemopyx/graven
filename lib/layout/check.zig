@@ -45,7 +45,7 @@ const manufacture = @import("manufacture.zig");
 
 const Allocator = std.mem.Allocator;
 const Outline = geom.Outline;
-const Contour = geom.Contour;
+const Wire = geom.Wire;
 const Segment = geom.Segment;
 const Point = geom.Point;
 const Box = geom.Box;
@@ -529,7 +529,7 @@ fn walls(a: Allocator, ca: Allocator, fc: Face, outward: bool, most: usize, w: f
 
 /// A finding for a lost or closing area `pts`.
 fn finding(a: Allocator, kind: Kind, verdict: Verdict, pts: []const Point, z: [2]f64, colour: ?[]const u8) !Finding {
-    const cs = try a.alloc(Contour, 1);
+    const cs = try a.alloc(Wire, 1);
     cs[0] = try contourOf(a, pts);
     var b = Box.empty;
     for (pts) |p| b = b.addPoint(p);
@@ -873,14 +873,14 @@ fn overlaps(x: [2]f64, y: [2]f64) bool {
     return x[0] < y[1] - 1e-9 and y[0] < x[1] - 1e-9;
 }
 
-fn contourOf(a: Allocator, p: []const Point) !Contour {
+fn contourOf(a: Allocator, p: []const Point) !Wire {
     const s = try a.alloc(Segment, p.len);
     for (p, 0..) |q, k| s[k] = .{ .line = .{ q, p[(k + 1) % p.len] } };
     return .{ .segments = s };
 }
 
 fn outlineOf(a: Allocator, polys: []const Poly) !Outline {
-    const cs = try a.alloc(Contour, polys.len);
+    const cs = try a.alloc(Wire, polys.len);
     for (polys, cs) |p, *cn| cn.* = try contourOf(a, p);
     return .{ .contours = cs };
 }
@@ -938,7 +938,7 @@ pub fn erode(a: Allocator, region: Outline, r: f64) !Outline {
     if (region.contours.len == 0) return region;
     const b = region.bounds();
     const m = 2 * r + 1;
-    const cs = try a.alloc(Contour, region.contours.len + 1);
+    const cs = try a.alloc(Wire, region.contours.len + 1);
     cs[0] = try contourOf(a, &.{ .{ .x = b.x0 - m, .y = b.y0 - m }, .{ .x = b.x1 + m, .y = b.y0 - m }, .{ .x = b.x1 + m, .y = b.y1 + m }, .{ .x = b.x0 - m, .y = b.y1 + m } });
     for (region.contours, cs[1..]) |cn, *d| d.* = try reversed(a, cn);
     const grown = try geom.grow.grow(a, .{ .contours = cs }, r, tolerance);
@@ -953,12 +953,12 @@ pub fn erode(a: Allocator, region: Outline, r: f64) !Outline {
             outer = k;
         }
     }
-    var kept: std.ArrayList(Contour) = .empty;
+    var kept: std.ArrayList(Wire) = .empty;
     for (grown.contours, 0..) |cn, k| if (k != outer) try kept.append(a, try reversed(a, cn));
     return .{ .contours = kept.items };
 }
 
-fn reversed(a: Allocator, cn: Contour) !Contour {
+fn reversed(a: Allocator, cn: Wire) !Wire {
     const s = try a.alloc(Segment, cn.segments.len);
     for (cn.segments, 0..) |seg, k| s[cn.segments.len - 1 - k] = seg.reversed();
     return .{ .segments = s };

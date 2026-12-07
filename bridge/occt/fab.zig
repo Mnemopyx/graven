@@ -139,7 +139,7 @@ fn facesOf(a: Allocator, o: geom.Outline) Allocator.Error![]const geom.Outline {
         }
         poly.* = pts.items;
     }
-    var groups = try a.alloc(std.ArrayList(geom.Contour), n);
+    var groups = try a.alloc(std.ArrayList(geom.Wire), n);
     for (groups, o.contours, areas) |*g, ct, ar| {
         g.* = .empty;
         if (ar > 0) try g.append(a, ct);

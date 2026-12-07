@@ -220,7 +220,7 @@ pub fn stretch(a: Allocator, art: Art, pitch: f64, box: Box) Error![]const Shape
     const grow: Point = .{ .x = box.width() - pitch, .y = box.height() - pitch };
     const shapes = try a.alloc(Shape, art.layers.len);
     for (art.layers, shapes) |layer, *out| {
-        const contours = try a.alloc(geom.Contour, layer.outline.contours.len);
+        const contours = try a.alloc(geom.Wire, layer.outline.contours.len);
         for (layer.outline.contours, contours) |c, *oc| {
             oc.* = .{ .segments = try stretchContour(a, c.segments, s, cut, grow, .{ .x = box.x0, .y = box.y0 }) };
         }
@@ -330,7 +330,7 @@ pub fn roundedRect(a: Allocator, b: Box, r_in: f64) Allocator.Error!geom.Outline
     segs[5] = .{ .cubic = .{ P{ .x = b.x0 + r, .y = b.y1 }, P{ .x = b.x0 + r - k, .y = b.y1 }, P{ .x = b.x0, .y = b.y1 - r + k }, P{ .x = b.x0, .y = b.y1 - r } } };
     segs[6] = .{ .line = .{ P{ .x = b.x0, .y = b.y1 - r }, P{ .x = b.x0, .y = b.y0 + r } } };
     segs[7] = .{ .cubic = .{ P{ .x = b.x0, .y = b.y0 + r }, P{ .x = b.x0, .y = b.y0 + r - k }, P{ .x = b.x0 + r - k, .y = b.y0 }, P{ .x = b.x0 + r, .y = b.y0 } } };
-    const contours = try a.alloc(geom.Contour, 1);
+    const contours = try a.alloc(geom.Wire, 1);
     contours[0] = .{ .segments = segs };
     return .{ .contours = contours };
 }
@@ -420,7 +420,7 @@ pub fn ellipse(a: Allocator, name: []const u8, w: f64, h: f64, paint: Paint) All
     segs[1] = .{ .cubic = .{ .{ .x = c.x, .y = c.y + ry }, .{ .x = c.x - k * rx, .y = c.y + ry }, .{ .x = c.x - rx, .y = c.y + k * ry }, .{ .x = c.x - rx, .y = c.y } } };
     segs[2] = .{ .cubic = .{ .{ .x = c.x - rx, .y = c.y }, .{ .x = c.x - rx, .y = c.y - k * ry }, .{ .x = c.x - k * rx, .y = c.y - ry }, .{ .x = c.x, .y = c.y - ry } } };
     segs[3] = .{ .cubic = .{ .{ .x = c.x, .y = c.y - ry }, .{ .x = c.x + k * rx, .y = c.y - ry }, .{ .x = c.x + rx, .y = c.y - k * ry }, .{ .x = c.x + rx, .y = c.y } } };
-    const contours = try a.alloc(geom.Contour, 1);
+    const contours = try a.alloc(geom.Wire, 1);
     contours[0] = .{ .segments = segs };
     const shapes = try a.alloc(Shape, 1);
     shapes[0] = .{ .name = name, .outline = .{ .contours = contours }, .paint = paint };
@@ -491,7 +491,7 @@ fn polygonOutline(a: Allocator, pts: []const Point) Allocator.Error!geom.Outline
         const k2 = if (area >= 0) (i + 1) % pts.len else (2 * pts.len - 2 - i) % pts.len;
         sg.* = .{ .line = .{ pts[k], pts[k2] } };
     }
-    const contours = try a.alloc(geom.Contour, 1);
+    const contours = try a.alloc(geom.Wire, 1);
     contours[0] = .{ .segments = segs };
     return .{ .contours = contours };
 }
@@ -540,7 +540,7 @@ pub fn dupeShapes(a: Allocator, shapes: []const Shape, d: Point) Allocator.Error
     const out = try a.alloc(Shape, shapes.len);
     const m = geom.Affine.translate(d.x, d.y);
     for (shapes, out) |sh, *o| {
-        const contours = try a.alloc(geom.Contour, sh.outline.contours.len);
+        const contours = try a.alloc(geom.Wire, sh.outline.contours.len);
         for (sh.outline.contours, contours) |c, *oc| {
             const segs = try a.alloc(Segment, c.segments.len);
             for (c.segments, segs) |sg, *os| os.* = sg.transformed(m);
@@ -557,7 +557,7 @@ pub fn dupeShapes(a: Allocator, shapes: []const Shape, d: Point) Allocator.Error
 pub fn transformShapes(a: Allocator, shapes: []const Shape, m: geom.Affine) Allocator.Error![]const Shape {
     const out = try a.alloc(Shape, shapes.len);
     for (shapes, out) |sh, *o| {
-        const contours = try a.alloc(geom.Contour, sh.outline.contours.len);
+        const contours = try a.alloc(geom.Wire, sh.outline.contours.len);
         for (sh.outline.contours, contours) |c, *oc| {
             const segs = try a.alloc(Segment, c.segments.len);
             for (c.segments, segs) |sg, *os| os.* = sg.transformed(m);
@@ -573,7 +573,7 @@ pub fn transformShapes(a: Allocator, shapes: []const Shape, m: geom.Affine) Allo
 pub fn dupe(a: Allocator, art: Art) Allocator.Error!Art {
     const layers = try a.alloc(Layer, art.layers.len);
     for (art.layers, layers) |l, *out| {
-        const contours = try a.alloc(geom.Contour, l.outline.contours.len);
+        const contours = try a.alloc(geom.Wire, l.outline.contours.len);
         for (l.outline.contours, contours) |c, *oc| oc.* = .{ .segments = try a.dupe(Segment, c.segments) };
         out.* = .{ .name = try a.dupe(u8, l.name), .outline = .{ .contours = contours }, .paint = l.paint };
     }

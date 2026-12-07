@@ -11,7 +11,7 @@ const container = @import("container.zig");
 const Allocator = std.mem.Allocator;
 const Point = geom.Point;
 const Segment = geom.Segment;
-const Contour = geom.Contour;
+const Wire = geom.Wire;
 const Outline = geom.Outline;
 
 pub const Error = error{ InvalidFont, OutOfMemory };
@@ -333,7 +333,7 @@ pub const Face = struct {
 /// are dropped, and each contour ends exactly on its start.
 const Builder = struct {
     gpa: Allocator,
-    contours: std.ArrayList(Contour) = .empty,
+    contours: std.ArrayList(Wire) = .empty,
     segments: std.ArrayList(Segment) = .empty,
     start: Point = .{ .x = 0, .y = 0 },
     last: Point = .{ .x = 0, .y = 0 },

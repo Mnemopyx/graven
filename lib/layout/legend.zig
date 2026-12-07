@@ -173,7 +173,7 @@ pub fn renderIn(gpa: Allocator, g: *const glyphic.Engine, faces: []const *Face, 
                     const h = it.hole.corners;
                     const segs = try a.alloc(geom.Segment, 4);
                     for (segs, 0..) |*s, q| s.* = .{ .line = .{ move.apply(h[q]), move.apply(h[(q + 1) % 4]) } };
-                    const cs = try a.alloc(geom.Contour, 1);
+                    const cs = try a.alloc(geom.Wire, 1);
                     cs[0] = .{ .segments = segs };
                     break :blk geom.Outline{ .contours = cs };
                 };

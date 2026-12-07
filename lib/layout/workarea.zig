@@ -35,7 +35,7 @@ pub fn boxOutline(a: Allocator, b: geom.Box) Allocator.Error!geom.Outline {
     const p = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
     const segs = try a.alloc(geom.Segment, 4);
     for (0..4) |i| segs[i] = .{ .line = .{ p[i], p[(i + 1) % 4] } };
-    const cs = try a.alloc(geom.Contour, 1);
+    const cs = try a.alloc(geom.Wire, 1);
     cs[0] = .{ .segments = segs };
     return .{ .contours = cs };
 }

@@ -57,7 +57,7 @@ pub const Path = struct {
     /// A cutout fill's whole area (its fill style means a cutout): what
     /// an editor marks as cut out, in screen units, in place of the
     /// pattern in `subpaths`, which output keeps as it is.
-    cutout: ?[]const geom.Contour = null,
+    cutout: ?[]const geom.Wire = null,
 };
 
 /// What fills an area: solid, or a hatch of parallel lines.
@@ -202,7 +202,7 @@ pub fn ink(a: Allocator, f: Figure, tol: f64) Allocator.Error![]const art.Shape 
     var out: std.ArrayList(art.Shape) = .empty;
     for (f.paths) |p| {
         if (p.fill) |c| {
-            var contours: std.ArrayList(geom.Contour) = .empty;
+            var contours: std.ArrayList(geom.Wire) = .empty;
             for (p.subpaths) |sp| {
                 if (sp.segments.len == 0) continue;
                 const s0 = sp.segments[0].start();

@@ -626,7 +626,7 @@ pub const Atlas = struct {
 };
 
 fn copyOutline(a: Allocator, o: geom.Outline) Allocator.Error!geom.Outline {
-    const contours = try a.alloc(geom.Contour, o.contours.len);
+    const contours = try a.alloc(geom.Wire, o.contours.len);
     for (o.contours, contours) |c, *d| d.* = .{ .segments = try a.dupe(geom.Segment, c.segments) };
     return .{ .contours = contours };
 }

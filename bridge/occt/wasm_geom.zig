@@ -194,7 +194,7 @@ fn hPolygon(pts: F64s, out: OutU32) Status {
         const j = (i + 1) % n;
         e.* = .line(.{ .x = pts.s[2 * i], .y = pts.s[2 * i + 1] }, .{ .x = pts.s[2 * j], .y = pts.s[2 * j + 1] }, .{ .key = i });
     }
-    const w = topo.Wire.init(es) catch return host().fail("polygon: its points do not join", .{});
+    const w = topo.Wire.init(a, es) catch return host().fail("polygon: its points do not join", .{});
     const f = topo.Face.fromWire(a, w) catch return host().fail("polygon: not a face", .{});
     return give(.{ .face = f }, out);
 }
@@ -219,8 +219,8 @@ fn hExtrude(fh: u32, z0: f64, z1: f64, out: OutU32) Status {
     const cs = a.alloc(occt.os_contour, 1 + f.holes.len) catch return .failed;
     for (cs, 0..) |*ct, i| {
         const w = if (i == 0) f.outer else f.holes[i - 1];
-        const segs = a.alloc(occt.os_segment, w.edges.len) catch return .failed;
-        for (w.edges, segs) |e, *sg| sg.* = occt_topo.toSeg(e.curve);
+        const segs = a.alloc(occt.os_segment, w.len()) catch return .failed;
+        for (w.segments, segs) |e, *sg| sg.* = occt_topo.toSeg(e);
         ct.* = .{ .segs = segs.ptr, .count = segs.len };
     }
     var s: ?*occt.os_solid = null;

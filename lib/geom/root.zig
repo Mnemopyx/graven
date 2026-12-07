@@ -58,7 +58,9 @@ pub const cubicDeriv = curve.cubicDeriv;
 pub const cubicNearest = curve.cubicNearest;
 pub const cubicPart = curve.cubicPart;
 pub const cubicSplit = curve.cubicSplit;
-pub const Contour = curve.Contour;
+pub const Wire = curve.Wire;
+pub const Name = curve.Name;
+pub const Edge = curve.Edge;
 pub const Outline = curve.Outline;
 
 test {

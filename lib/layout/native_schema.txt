@@ -759,10 +759,11 @@ model.BorderKind enum
   | dubins
 
 curve.Outline struct
-  contours: []curve.Contour
+  contours: []wire.Wire
 
-curve.Contour struct
+wire.Wire struct
   segments: []curve.Segment
+  names: ?[]wire.Name
 
 curve.Segment union
   | line: [2]curve.Point
@@ -773,6 +774,11 @@ curve.Segment union
 curve.Conic struct
   p: [3]curve.Point
   w: f64
+
+wire.Name struct
+  key: u64
+  t0: f64
+  t1: f64
 
 model.SketchInset struct
   id: id u32
@@ -1152,7 +1158,7 @@ figure.Path struct
   fill_rule: figure.FillRule
   stroke: ?figure.Stroke
   pen: bool
-  cutout: ?[]curve.Contour
+  cutout: ?[]wire.Wire
 
 figure.Subpath struct
   segments: []curve.Segment

@@ -2471,7 +2471,7 @@ pub const FigureBorder = struct {
             const pts = [_]geom.Point{ .{ .x = ink.x0 - g, .y = ink.y0 - g }, .{ .x = ink.x1 + g, .y = ink.y0 - g }, .{ .x = ink.x1 + g, .y = ink.y1 + g }, .{ .x = ink.x0 - g, .y = ink.y1 + g } };
             const segs = try a.alloc(geom.Segment, 4);
             for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ pts[i], pts[(i + 1) % 4] } };
-            const cs = try a.alloc(geom.Contour, 1);
+            const cs = try a.alloc(geom.Wire, 1);
             cs[0] = .{ .segments = segs };
             return .{ .contours = cs };
         }
@@ -9301,12 +9301,12 @@ pub const Model = struct {
         const oi = outer orelse return null;
         const b = prof.contours[oi].bounds();
         const move = geom.Affine.translate(-b.x0, -b.y0);
-        var kept: std.ArrayList(geom.Contour) = .empty;
+        var kept: std.ArrayList(geom.Wire) = .empty;
         for (prof.contours, depth, 0..) |c, dp, i| {
             if (i != oi and (drawn or (dp != 0 and !(islands or dp == 1)))) continue;
             const segs = try m.a().alloc(geom.Segment, c.segments.len);
             for (c.segments, segs) |sg, *o| o.* = sg.transformed(move);
-            const item: geom.Contour = .{ .segments = segs };
+            const item: geom.Wire = .{ .segments = segs };
             if (i == oi) try kept.insert(m.a(), 0, item) else try kept.append(m.a(), item);
         }
         const shapes = try m.a().alloc(art_.Shape, 1);
@@ -11777,7 +11777,7 @@ pub const Model = struct {
         // geometry inside it (each circle a path of its own).
         if (!fill.enclosed) {
             var rest: std.ArrayList(geom.Segment) = .empty;
-            var circles: std.ArrayList(geom.Contour) = .empty;
+            var circles: std.ArrayList(geom.Wire) = .empty;
             for (sk.geometry.items, 0..) |g, gi| {
                 if (g.removed or g.reference) continue;
                 if (std.mem.indexOfScalar(u32, fill.geoms, @intCast(gi)) != null) continue;
@@ -11795,7 +11795,7 @@ pub const Model = struct {
             for (circles.items) |c| {
                 if (c.segments.len == 0) continue;
                 if (!insideContours(edge.contours, c.segments[0].at(0.5))) continue;
-                try inputs.append(al, .{ .contours = try al.dupe(geom.Contour, &.{c}) });
+                try inputs.append(al, .{ .contours = try al.dupe(geom.Wire, &.{c}) });
             }
         }
         const holes = inputs.items.len - 1;
@@ -11810,7 +11810,7 @@ pub const Model = struct {
                 const c: geom.Point = .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 };
                 const half = std.math.hypot(box.x1 - box.x0, box.y1 - box.y0) / 2 + h.width;
                 const count: usize = @intFromFloat(@min(4000, @ceil(half / h.spacing)));
-                var strips: std.ArrayList(geom.Contour) = .empty;
+                var strips: std.ArrayList(geom.Wire) = .empty;
                 var k: isize = -@as(isize, @intCast(count));
                 while (k <= @as(isize, @intCast(count))) : (k += 1) {
                     const o = @as(f64, @floatFromInt(k)) * h.spacing;
@@ -11844,7 +11844,7 @@ pub const Model = struct {
 
     /// Whether `p` is inside `contours` (even-odd), their segments
     /// flattened finely.
-    fn insideContours(contours: []const geom.Contour, p: geom.Point) bool {
+    fn insideContours(contours: []const geom.Wire, p: geom.Point) bool {
         var in = false;
         for (contours) |c| for (c.segments) |sg| {
             var prev = sg.start();
@@ -15016,7 +15016,7 @@ test "a sketch's area filled: a hatch inside a circle, an enclosed circle left o
         fn f(fig: figure_.Figure) f64 {
             var t: f64 = 0;
             for (fig.paths) |p| for (p.subpaths) |sp| {
-                t += (geom.Contour{ .segments = sp.segments }).signedArea();
+                t += (geom.Wire{ .segments = sp.segments }).signedArea();
             };
             return @abs(t);
         }
@@ -15441,7 +15441,7 @@ fn boxOutline(a: std.mem.Allocator, b: geom.Box) std.mem.Allocator.Error!geom.Ou
     const segs = try a.alloc(geom.Segment, 4);
     const c = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
     for (0..4) |i| segs[i] = .{ .line = .{ c[i], c[(i + 1) % 4] } };
-    const cs = try a.alloc(geom.Contour, 1);
+    const cs = try a.alloc(geom.Wire, 1);
     cs[0] = .{ .segments = segs };
     return .{ .contours = cs };
 }
@@ -15456,7 +15456,7 @@ pub fn shrinkOutline(a: std.mem.Allocator, o: geom.Outline, d: f64, tol: f64) st
     const b = o.bounds();
     const pad = d * 2 + 1;
     const big = try boxOutline(a, .{ .x0 = b.x0 - pad, .y0 = b.y0 - pad, .x1 = b.x1 + pad, .y1 = b.y1 + pad });
-    var cs: std.ArrayList(geom.Contour) = .empty;
+    var cs: std.ArrayList(geom.Wire) = .empty;
     try cs.append(a, big.contours[0]);
     // Each of its contours wound against the box's, so it is a hole in it.
     for (o.contours) |c| {
@@ -15478,7 +15478,7 @@ pub fn shrinkOutline(a: std.mem.Allocator, o: geom.Outline, d: f64, tol: f64) st
             big_i = i;
         }
     }
-    var kept: std.ArrayList(geom.Contour) = .empty;
+    var kept: std.ArrayList(geom.Wire) = .empty;
     for (grown.contours, 0..) |c, i| if (i != big_i) try kept.append(a, c);
     return .{ .contours = kept.items };
 }
