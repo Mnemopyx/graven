@@ -215,6 +215,9 @@ pub const action_defs = [_]A{
     // A sketch on a face pocketed down into it: arg 0 by a depth, 1
     // through all.
     .{ .name = "tool.pocket", .param = .int },
+    // Part Design: the chosen panel's top face's edges filleted (arg 0) or
+    // chamfered (1).
+    .{ .name = "tool.round-edges", .param = .int },
     // The canvas theme (canvas_theme.zig): arg its index, -1 the next one.
     .{ .name = "view.canvas-theme", .param = .int },
     // The fabrication checks (DRC) and the process's simulation, run on
@@ -588,6 +591,8 @@ pub const binds = [_]B{
     .{ .mode = "canvas", .chord = "e", .action = "tool.pad" },
     .{ .mode = "canvas", .chord = "d", .action = "tool.pocket", .arg = 0 },
     .{ .mode = "canvas", .chord = "shift+d", .action = "tool.pocket", .arg = 1 },
+    .{ .mode = "canvas", .chord = "shift+e", .action = "tool.round-edges", .arg = 0 },
+    .{ .mode = "canvas", .chord = "shift+c", .action = "tool.round-edges", .arg = 1 },
     .{ .mode = "canvas", .chord = "k", .action = "tool.constrain" },
     .{ .mode = "canvas", .chord = "f", .action = "tool.fit-to-tiles" },
     .{ .mode = "canvas", .chord = "x", .action = "tool.add-array" },

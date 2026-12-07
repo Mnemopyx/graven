@@ -521,12 +521,15 @@ const Occt = union(enum) {
     }
 };
 
-/// Static OCCT toolkits needed for planar faces, XDE and STEP output.
+/// Static OCCT toolkits needed for planar faces, XDE and STEP output,
+/// general pipes (TKOffset), fillets and chamfers (TKFillet, TKBool), and
+/// glTF and OBJ output (TKDEGLTF, TKDEOBJ over TKRWMesh).
 const occt_toolkits = [_][]const u8{
-    "TKDESTEP",   "TKXCAF", "TKVCAF",      "TKV3d",     "TKService",  "TKHLR",
-    "TKMesh",     "TKCAF",  "TKLCAF",      "TKCDF",     "TKXSBase",   "TKDE",
-    "TKBO",       "TKPrim", "TKShHealing", "TKTopAlgo", "TKGeomAlgo", "TKBRep",
-    "TKGeomBase", "TKG3d",  "TKG2d",       "TKMath",    "TKernel",
+    "TKDEGLTF",   "TKDEOBJ",  "TKRWMesh",    "TKDESTEP",  "TKXCAF",     "TKVCAF",
+    "TKV3d",      "TKService", "TKHLR",      "TKOffset",  "TKFillet",   "TKBool",
+    "TKMesh",     "TKCAF",    "TKLCAF",      "TKCDF",     "TKXSBase",   "TKDE",
+    "TKBO",       "TKPrim",   "TKShHealing", "TKTopAlgo", "TKGeomAlgo", "TKBRep",
+    "TKGeomBase", "TKG3d",    "TKG2d",       "TKMath",    "TKernel",
 };
 
 /// The Graven modules graven-fab uses.

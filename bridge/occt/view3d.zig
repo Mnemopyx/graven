@@ -30,7 +30,13 @@ pub const Mesh = struct {
 /// `slabs` as OCCT solids, meshed within `deflection` mm, moved by
 /// `offset` (where the part sits), appended to `into` (in `a`).
 pub fn meshSlabs(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, offset: [2]f64, deflection: f64, into: *Mesh) Error!void {
-    var built = try fab.build(gpa, a, slabs, .{});
+    return meshRounded(gpa, a, slabs, &.{}, offset, deflection, into);
+}
+
+/// `meshSlabs`, with edges rounded (`Fab.edges`) once each colour's solid
+/// is made.
+pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, rounds: []const layout.fab.Round, offset: [2]f64, deflection: f64, into: *Mesh) Error!void {
+    var built = try fab.build(gpa, a, slabs, .{ .rounds = rounds });
     defer built.deinit(gpa);
     var pos: std.ArrayList([3]f32) = .empty;
     var tris: std.ArrayList([3]u32) = .empty;
@@ -183,4 +189,66 @@ pub fn writeSolidStep(a: Allocator, s: *const Solid, name: []const u8, rgb: [3]f
     if (c.os_doc_add_solid(doc.?, n.ptr, &rgb, s) != c.OS_OK) return error.Occt;
     const z = try a.dupeSentinel(u8, path, 0);
     if (c.os_doc_write_step(doc.?, z.ptr) != c.OS_OK) return error.Occt;
+}
+
+/// What a 3D view is written as for other programs: glTF 2.0 binary (one
+/// .glb), glTF 2.0 with its buffer beside it (.gltf + .bin), or Wavefront
+/// OBJ (.obj + .mtl).
+pub const MeshFormat = enum {
+    glb,
+    gltf,
+    obj,
+
+    /// The format a file name asks for, by its extension; null: none of them.
+    pub fn of(path: []const u8) ?MeshFormat {
+        const ext = std.fs.path.extension(path);
+        if (std.ascii.eqlIgnoreCase(ext, ".glb")) return .glb;
+        if (std.ascii.eqlIgnoreCase(ext, ".gltf")) return .gltf;
+        if (std.ascii.eqlIgnoreCase(ext, ".obj")) return .obj;
+        return null;
+    }
+};
+
+/// A part's slabs, where it stands, and its name.
+pub const NamedSlabs = struct { name: []const u8, slabs: []const layout.fab.Slab, offset: [2]f64, rounds: []const layout.fab.Round = &.{} };
+
+/// A solid made elsewhere (a generated object's), where it stands, its
+/// name and colour (0..1).
+pub const PlacedSolid = struct { name: []const u8, solid: *const Solid, at: [2]f64, rgb: [3]f64 };
+
+/// `parts` (built as solids, one a colour, each named "<name> (<colour>)")
+/// and `solids`, each moved to where it stands, meshed within
+/// `deflection` mm and written at `path` as `format`, colours kept.
+pub fn writeMeshFile(gpa: Allocator, a: Allocator, parts: []const NamedSlabs, solids: []const PlacedSolid, path: []const u8, format: MeshFormat, deflection: f64) Error!void {
+    var doc: ?*c.os_doc = null;
+    if (c.os_doc_new(&doc) != c.OS_OK) return error.Occt;
+    defer c.os_doc_free(doc);
+    for (parts) |pt| {
+        var built = try fab.build(gpa, a, pt.slabs, .{ .rounds = pt.rounds });
+        defer built.deinit(gpa);
+        for (built.parts) |p| {
+            const name = try std.fmt.allocPrintSentinel(a, "{s} ({s})", .{ pt.name, p.colour.name }, 0);
+            const rgb = [3]f64{
+                @as(f64, @floatFromInt(p.colour.color.r)) / 255,
+                @as(f64, @floatFromInt(p.colour.color.g)) / 255,
+                @as(f64, @floatFromInt(p.colour.color.b)) / 255,
+            };
+            try addMoved(doc.?, name, rgb, p.solid, pt.offset);
+        }
+    }
+    for (solids) |s| try addMoved(doc.?, try a.dupeSentinel(u8, s.name, 0), s.rgb, s.solid, s.at);
+    const z = try a.dupeSentinel(u8, path, 0);
+    const rc = switch (format) {
+        .glb => c.os_doc_write_gltf(doc.?, z.ptr, deflection, 1),
+        .gltf => c.os_doc_write_gltf(doc.?, z.ptr, deflection, 0),
+        .obj => c.os_doc_write_obj(doc.?, z.ptr, deflection),
+    };
+    if (rc != c.OS_OK) return error.Occt;
+}
+
+fn addMoved(doc: *c.os_doc, name: [:0]const u8, rgb: [3]f64, s: *const c.os_solid, at: [2]f64) Error!void {
+    var moved: ?*c.os_solid = null;
+    if (c.os_solid_translate(s, at[0], at[1], 0, &moved) != c.OS_OK) return error.Occt;
+    defer c.os_solid_free(moved);
+    if (c.os_doc_add_solid(doc, name.ptr, &rgb, moved.?) != c.OS_OK) return error.Occt;
 }

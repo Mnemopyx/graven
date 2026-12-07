@@ -273,6 +273,35 @@ fn extent(fab: model.Fab, l: model.FabLayer, lo: f64, hi: f64) [2]f64 {
     return extentIn(fab, l, lo, hi, 0);
 }
 
+/// Edges to round once a part's solid is made (`Fab.edges`): every edge
+/// lying in the plane at `z`.
+pub const Round = struct { z: f64, chamfer: bool, size: f64 };
+
+/// The colour of most volume in `slabs`: the part's body, whose edges
+/// rounds round (printed skins and inlays are left square).
+pub fn bodyColour(stack: []const Slab) ?[]const u8 {
+    var best: ?[]const u8 = null;
+    var best_v: f64 = 0;
+    for (stack) |sl| for (sl.regions) |r| {
+        var v: f64 = 0;
+        for (stack) |sl2| for (sl2.regions) |r2| {
+            if (std.mem.eql(u8, r2.colour.name, r.colour.name)) v += @abs(r2.outline.signedArea()) * (sl2.z1 - sl2.z0);
+        };
+        if (best == null or v > best_v) {
+            best = r.colour.name;
+            best_v = v;
+        }
+    };
+    return best;
+}
+
+/// `fab`'s rounded edges, each at its face's height.
+pub fn rounds(a: Allocator, fab: model.Fab) Allocator.Error![]const Round {
+    const out = try a.alloc(Round, fab.edges.len);
+    for (fab.edges, out) |e, *r| r.* = .{ .z = faceZ(fab, e.face), .chamfer = e.kind == .chamfer, .size = e.size };
+    return out;
+}
+
 /// Where face `f` lies: the height of the base's top or bottom, or of
 /// the end of the layer it names (a through layer's ends are the base's).
 pub fn faceZ(fab: model.Fab, f: model.FabFace) f64 {

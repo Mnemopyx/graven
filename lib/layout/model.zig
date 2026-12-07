@@ -2877,6 +2877,11 @@ pub const Fab = struct {
     /// bottom (z = 0).
     thickness: f64 = 2,
     layers: []const FabLayer = &.{},
+    /// Edges rounded or bevelled once its layers are made (Part Design's
+    /// fillet and chamfer, 2026-12-07): every edge round a face of its
+    /// solid. OCCT makes them (the 3D views, STEP, glTF, OBJ); the 2D
+    /// slabs a plan makes (3MF, its checks) do not hold them yet.
+    edges: []const FabEdges = &.{},
     /// The process profile it is made with (one of `Model.processes`),
     /// which the manufacture stage checks the design against; none until
     /// one is chosen. Layout does not limit by it.
@@ -2947,6 +2952,16 @@ pub const FabFace = struct {
     /// The layer whose end it is (its index in the stack); null: the base.
     layer: ?u32 = null,
     top: bool = true,
+};
+
+/// Every edge round a face of a part's solid, filleted (rounded to
+/// `size` mm radius) or chamfered (bevelled `size` mm back along both
+/// faces).
+pub const FabEdges = struct {
+    name: []const u8,
+    face: FabFace = .{},
+    kind: enum { fillet, chamfer } = .fillet,
+    size: f64 = 1,
 };
 
 /// What a sketch is drawn on (Part Design's "sketch on a face", the
@@ -9236,7 +9251,13 @@ pub const Model = struct {
                 .subtract => .subtract,
             };
         }
-        m.panels.items[panel].fab = .{ .thickness = fab.thickness, .layers = layers, .process = fab.process };
+        const edges = try m.a().alloc(FabEdges, fab.edges.len);
+        for (fab.edges, edges) |e, *o| {
+            if (!(e.size > 0)) return error.BadSize;
+            o.* = e;
+            o.name = try m.a().dupe(u8, e.name);
+        }
+        m.panels.items[panel].fab = .{ .thickness = fab.thickness, .layers = layers, .edges = edges, .process = fab.process };
         m.revision += 1;
     }
 

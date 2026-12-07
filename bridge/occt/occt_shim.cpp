@@ -1,6 +1,17 @@
 #include "occt_shim.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepFilletAPI_MakeChamfer.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepOffsetAPI_MakePipeShell.hxx>
+#include <Message_ProgressRange.hxx>
+#include <RWGltf_CafWriter.hxx>
+#include <RWMesh_CoordinateSystem.hxx>
+#include <RWObj_CafWriter.hxx>
+#include <TColStd_IndexedDataMapOfStringString.hxx>
+#include <TDF_LabelSequence.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <Poly_Triangulation.hxx>
@@ -140,7 +151,7 @@ extern "C" void os_doc_free(os_doc *doc) {
     delete doc;
 }
 
-static bool make_wire(const os_contour &c, TopoDS_Wire &wire, std::string &why, std::vector<TopoDS_Edge> *edges_out = nullptr) {
+static bool make_wire(const os_contour &c, TopoDS_Wire &wire, std::string &why, std::vector<TopoDS_Edge> *edges_out = nullptr, bool open_ok = false) {
     BRepBuilderAPI_MakeWire mw;
     for (size_t i = 0; i < c.count; ++i) {
         const os_segment &s = c.segs[i];
@@ -200,7 +211,7 @@ static bool make_wire(const os_contour &c, TopoDS_Wire &wire, std::string &why, 
         }
         if (edges_out) edges_out->push_back(mw.Edge());
     }
-    if (!mw.Wire().Closed()) {
+    if (!open_ok && !mw.Wire().Closed()) {
         why = "contour is not closed";
         return false;
     }
@@ -827,6 +838,57 @@ extern "C" void os_faces2d_free(os_faces2d *r) {
 
 // Sweeps --------------------------------------------------------------------
 
+// The profile (mirrored, in the XY plane, u along x) swept along any spine
+// by OCCT's general pipe (BRepOffsetAPI_MakePipeShell, TKOffset): set square
+// to the spine at its start, and carried with a fixed binormal (z), so it
+// stays upright. Each of the face's wires is swept as a solid of its own,
+// the holes' cut from the outer's.
+static int sweep_pipe(const TopoDS_Shape &mirrored, const os_contour &spine, os_solid **out) {
+    TopoDS_Wire path;
+    std::string why;
+    if (!make_wire(spine, path, why, nullptr, true)) return fail("spine: " + why);
+    // Its start and the way it runs there: its first control point that
+    // differs from the start.
+    const os_segment &s0 = spine.segs[0];
+    const int npts = s0.kind == OS_LINE ? 2 : s0.kind == OS_CUBIC ? 4 : 3;
+    const gp_Pnt p0(s0.pts[0], s0.pts[1], 0);
+    gp_Vec t;
+    for (int k = 1; k < npts; ++k) {
+        t = gp_Vec(s0.pts[2 * k] - s0.pts[0], s0.pts[2 * k + 1] - s0.pts[1], 0);
+        if (t.Magnitude() > Precision::Confusion()) break;
+    }
+    if (t.Magnitude() < Precision::Confusion()) return fail("spine segment 0: zero length");
+    const gp_Dir td(t);
+    const gp_Dir left(-td.Y(), td.X(), 0);
+    gp_Trsf place;
+    place.SetTransformation(gp_Ax3(p0, td, left), gp_Ax3(gp::XOY()));
+    const TopoDS_Face prof = TopoDS::Face(BRepBuilderAPI_Transform(mirrored, place, true).Shape());
+    const TopoDS_Wire outer = BRepTools::OuterWire(prof);
+
+    auto pipe = [&](const TopoDS_Wire &w, TopoDS_Shape &solid) -> bool {
+        BRepOffsetAPI_MakePipeShell ps(path);
+        ps.SetMode(gp_Dir(0, 0, 1));
+        ps.Add(w, false, false);
+        ps.Build();
+        if (!ps.IsDone()) return false;
+        if (!ps.MakeSolid()) return false;
+        solid = ps.Shape();
+        return true;
+    };
+    TopoDS_Shape shape;
+    if (!pipe(outer, shape)) return fail("the general pipe failed along this spine");
+    for (TopExp_Explorer wx(prof, TopAbs_WIRE); wx.More(); wx.Next()) {
+        if (wx.Current().IsSame(outer)) continue;
+        TopoDS_Shape hole;
+        if (!pipe(TopoDS::Wire(wx.Current()), hole)) return fail("the general pipe failed for a hole");
+        BRepAlgoAPI_Cut cut(shape, hole);
+        if (!cut.IsDone()) return fail("cutting a hole's sweep failed");
+        shape = cut.Shape();
+    }
+    *out = new os_solid{shape};
+    return OS_OK;
+}
+
 extern "C" int os_solid_sweep(const os_face2d *profile, const os_contour *spine, os_solid **out) {
     return guarded([&]() -> int {
         silence_occt();
@@ -841,12 +903,23 @@ extern "C" int os_solid_sweep(const os_face2d *profile, const os_contour *spine,
         mirror.SetMirror(gp_Ax2(gp::Origin(), gp::DX()));
         const TopoDS_Shape mirrored = BRepBuilderAPI_Transform(face, mirror, true).Shape();
 
+        // Lines and circular arcs: prisms and revolutions, exact. Any other
+        // spine (Beziers, elliptical arcs): OCCT's general pipe.
+        bool exact = true;
+        for (size_t i = 0; i < spine->count && exact; ++i) {
+            const os_segment &sg = spine->segs[i];
+            if (sg.kind == OS_LINE) continue;
+            if (sg.kind != OS_CONIC || !(sg.w > 0 && sg.w < 1)) { exact = false; continue; }
+            const double la = std::hypot(sg.pts[2] - sg.pts[0], sg.pts[3] - sg.pts[1]);
+            const double lb = std::hypot(sg.pts[4] - sg.pts[2], sg.pts[5] - sg.pts[3]);
+            if (std::abs(la - lb) > 1e-9 * std::max(1.0, la)) exact = false;
+        }
+        if (!exact) return sweep_pipe(mirrored, *spine, out);
+
         TopTools_ListOfShape pieces;
         for (size_t i = 0; i < spine->count; ++i) {
             const os_segment &sg = spine->segs[i];
             const gp_Pnt p0(sg.pts[0], sg.pts[1], 0);
-            if (sg.kind != OS_LINE && sg.kind != OS_CONIC)
-                return fail("spine segment " + std::to_string(i) + ": only lines and circular arcs can be swept along (Beziers need OCCT's general pipe)");
             // Its direction at the start: to its end, or an arc's control point.
             const gp_Vec t(sg.pts[2] - sg.pts[0], sg.pts[3] - sg.pts[1], 0);
             if (t.Magnitude() < Precision::Confusion()) return fail("spine segment " + std::to_string(i) + ": zero length");
@@ -907,6 +980,212 @@ extern "C" int os_solid_translate(const os_solid *s, double dx, double dy, doubl
         gp_Trsf t;
         t.SetTranslation(gp_Vec(dx, dy, dz));
         *out = new os_solid{BRepBuilderAPI_Transform(s->shape, t, true).Shape()};
+        return OS_OK;
+    });
+}
+
+// Fillets and chamfers ------------------------------------------------------
+
+static void put3(double *d, const gp_Pnt &p) {
+    d[0] = p.X();
+    d[1] = p.Y();
+    d[2] = p.Z();
+}
+
+extern "C" int os_solid_edges(const os_solid *s, os_edge_info **out, size_t *n) {
+    return guarded([&]() -> int {
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(s->shape, TopAbs_EDGE, edges);
+        std::vector<os_edge_info> v;
+        for (int i = 1; i <= edges.Extent(); ++i) {
+            const TopoDS_Edge e = TopoDS::Edge(edges(i));
+            os_edge_info info{};
+            if (BRep_Tool::Degenerated(e)) {
+                info.degenerate = 1;
+            } else {
+                BRepAdaptor_Curve cv(e);
+                const double u0 = cv.FirstParameter(), u1 = cv.LastParameter();
+                put3(info.a, cv.Value(u0));
+                put3(info.b, cv.Value(u1));
+                put3(info.mid, cv.Value(0.5 * (u0 + u1)));
+            }
+            v.push_back(info);
+        }
+        *out = copy_out(v);
+        *n = v.size();
+        return OS_OK;
+    });
+}
+
+extern "C" void os_mem_free(void *p) { std::free(p); }
+
+template <class Maker> static int round_edges(const os_solid *s, const unsigned *ids, size_t n, Maker &&add, const char *what, os_solid **out) {
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(s->shape, TopAbs_EDGE, edges);
+    if (n == 0) return fail(std::string(what) + ": no edges");
+    for (size_t i = 0; i < n; ++i) {
+        if (ids[i] >= (unsigned)edges.Extent()) return fail(std::string(what) + ": edge " + std::to_string(ids[i]) + " is not one of the solid's");
+    }
+    return add(edges);
+}
+
+extern "C" int os_solid_fillet(const os_solid *s, const unsigned *ids, size_t n, double radius, os_solid **out) {
+    return guarded([&]() -> int {
+        if (!(radius > 0)) return fail("fillet: the radius must be positive");
+        return round_edges(s, ids, n, [&](const TopTools_IndexedMapOfShape &edges) -> int {
+            BRepFilletAPI_MakeFillet mk(s->shape);
+            for (size_t i = 0; i < n; ++i) mk.Add(radius, TopoDS::Edge(edges((int)ids[i] + 1)));
+            mk.Build();
+            if (!mk.IsDone()) return fail("fillet failed (too large a radius for its faces?)");
+            *out = new os_solid{mk.Shape()};
+            return OS_OK;
+        }, "fillet", out);
+    });
+}
+
+extern "C" int os_solid_chamfer(const os_solid *s, const unsigned *ids, size_t n, double dist, os_solid **out) {
+    return guarded([&]() -> int {
+        if (!(dist > 0)) return fail("chamfer: the distance must be positive");
+        return round_edges(s, ids, n, [&](const TopTools_IndexedMapOfShape &edges) -> int {
+            BRepFilletAPI_MakeChamfer mk(s->shape);
+            for (size_t i = 0; i < n; ++i) mk.Add(dist, TopoDS::Edge(edges((int)ids[i] + 1)));
+            mk.Build();
+            if (!mk.IsDone()) return fail("chamfer failed (too large for its faces?)");
+            *out = new os_solid{mk.Shape()};
+            return OS_OK;
+        }, "chamfer", out);
+    });
+}
+
+// Meshes for other programs -------------------------------------------------
+
+// Every shape in the document meshed within `deflection` mm, for a writer
+// that takes triangulations.
+static void mesh_doc(os_doc *doc, double deflection) {
+    Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(doc->doc->Main());
+    TDF_LabelSequence labels;
+    shapes->GetFreeShapes(labels);
+    for (int i = 1; i <= labels.Length(); ++i) {
+        const TopoDS_Shape sh = XCAFDoc_ShapeTool::GetShape(labels(i));
+        BRepMesh_IncrementalMesh mesh(sh, deflection, false, 0.5, true);
+    }
+}
+
+extern "C" int os_doc_write_gltf(os_doc *doc, const char *path, double deflection, int binary) {
+    return guarded([&]() -> int {
+        silence_occt();
+        mesh_doc(doc, deflection);
+        RWGltf_CafWriter w(TCollection_AsciiString(path), binary != 0);
+        // Graven: mm, z up; glTF: metres, y up.
+        w.ChangeCoordinateSystemConverter().SetInputLengthUnit(0.001);
+        w.ChangeCoordinateSystemConverter().SetInputCoordinateSystem(RWMesh_CoordinateSystem_Zup);
+        w.SetTransformationFormat(RWGltf_WriterTrsfFormat_Compact);
+        TColStd_IndexedDataMapOfStringString meta;
+        meta.Add("generator", "Graven");
+        if (!w.Perform(doc->doc, meta, Message_ProgressRange())) return fail("glTF write failed");
+        return OS_OK;
+    });
+}
+
+extern "C" int os_doc_write_obj(os_doc *doc, const char *path, double deflection) {
+    return guarded([&]() -> int {
+        silence_occt();
+        mesh_doc(doc, deflection);
+        RWObj_CafWriter w{TCollection_AsciiString(path)};
+        // Kept in mm, z up, as Graven and the slicers that read OBJ have it.
+        w.ChangeCoordinateSystemConverter().SetInputLengthUnit(0.001);
+        w.ChangeCoordinateSystemConverter().SetOutputLengthUnit(0.001);
+        TColStd_IndexedDataMapOfStringString meta;
+        if (!w.Perform(doc->doc, meta, Message_ProgressRange())) return fail("OBJ write failed");
+        return OS_OK;
+    });
+}
+
+extern "C" int os_solid_round_plane(const os_solid *s, double z, int chamfer, double size, os_solid **out, size_t *n_rounded) {
+    return guarded([&]() -> int {
+        if (n_rounded) *n_rounded = 0;
+        if (!(size > 0)) return fail("the size must be positive");
+        // Several solids (a part's swept faces): joined, their shared
+        // faces merged, so the face's edges run whole.
+        TopoDS_Shape shape = s->shape;
+        TopTools_ListOfShape parts;
+        for (TopExp_Explorer x(shape, TopAbs_SOLID); x.More(); x.Next()) parts.Append(x.Current());
+        if (parts.Extent() > 1) {
+            TopTools_ListOfShape args, tools;
+            bool first = true;
+            for (TopTools_ListOfShape::Iterator it(parts); it.More(); it.Next()) (first ? args : tools).Append(it.Value()), first = false;
+            BRepAlgoAPI_Fuse fuse;
+            fuse.SetArguments(args);
+            fuse.SetTools(tools);
+            fuse.Build();
+            if (!fuse.IsDone()) return fail("joining the part's pieces failed");
+            shape = fuse.Shape();
+        }
+        ShapeUpgrade_UnifySameDomain usd(shape, true, true, false);
+        usd.Build();
+        shape = usd.Shape();
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+        std::vector<TopoDS_Edge> picked;
+        const double tol = 1e-6;
+        for (int i = 1; i <= edges.Extent(); ++i) {
+            const TopoDS_Edge e = TopoDS::Edge(edges(i));
+            if (BRep_Tool::Degenerated(e)) continue;
+            BRepAdaptor_Curve cv(e);
+            const double u0 = cv.FirstParameter(), u1 = cv.LastParameter();
+            if (std::abs(cv.Value(u0).Z() - z) < tol && std::abs(cv.Value(u1).Z() - z) < tol && std::abs(cv.Value(0.5 * (u0 + u1)).Z() - z) < tol)
+                picked.push_back(e);
+        }
+        if (picked.empty()) {
+            *out = new os_solid{s->shape};
+            return OS_OK;
+        }
+        auto round = [&](const std::vector<TopoDS_Edge> &es, TopoDS_Shape &made) -> bool {
+            if (chamfer) {
+                BRepFilletAPI_MakeChamfer mk(shape);
+                for (const TopoDS_Edge &e : es) mk.Add(size, e);
+                mk.Build();
+                if (!mk.IsDone()) return false;
+                made = mk.Shape();
+            } else {
+                BRepFilletAPI_MakeFillet mk(shape);
+                for (const TopoDS_Edge &e : es) mk.Add(size, e);
+                mk.Build();
+                if (!mk.IsDone()) return false;
+                made = mk.Shape();
+            }
+            return true;
+        };
+        TopoDS_Shape made;
+        bool ok = false;
+        try {
+            ok = round(picked, made);
+        } catch (const Standard_Failure &) {
+        }
+        if (!ok) {
+            // Every edge there would not round (a recess or a hole in the
+            // face shallower than the size): only the face's outline, its
+            // outer wire's edges.
+            std::vector<TopoDS_Edge> outer;
+            for (TopExp_Explorer fx(shape, TopAbs_FACE); fx.More(); fx.Next()) {
+                const TopoDS_Face f = TopoDS::Face(fx.Current());
+                BRepAdaptor_Surface sf(f);
+                if (sf.GetType() != GeomAbs_Plane) continue;
+                const gp_Pln pl = sf.Plane();
+                if (std::abs(std::abs(pl.Axis().Direction().Z()) - 1) > 1e-9 || std::abs(pl.Location().Z() - z) > tol) continue;
+                for (TopExp_Explorer ex(BRepTools::OuterWire(f), TopAbs_EDGE); ex.More(); ex.Next()) outer.push_back(TopoDS::Edge(ex.Current()));
+            }
+            if (!outer.empty() && outer.size() < picked.size()) {
+                try {
+                    ok = round(outer, made);
+                } catch (const Standard_Failure &) {
+                }
+                if (ok) picked = outer;
+            }
+        }
+        if (!ok) return fail(chamfer ? "the chamfer failed (too large for the faces beside it?)" : "the fillet failed (too large a radius for the faces beside it?)");
+        if (n_rounded) *n_rounded = picked.size();
+        *out = new os_solid{made};
         return OS_OK;
     });
 }

@@ -4456,6 +4456,15 @@ fn frame() !dvui.App.Result {
         }
         if (!env_part_done) dvui.refresh(null, @src(), null);
     }
+    if (!env_export_mesh_done and env_part_done) {
+        if (platform.env("GRAVEN_EXPORT_MESH")) |f| {
+            if (state.placed_rev == state.model.revision) {
+                env_export_mesh_done = true;
+                exportMesh(f);
+                std.debug.print("GRAVEN_EXPORT_MESH: {s}\n", .{state.status});
+            } else dvui.refresh(null, @src(), null);
+        } else env_export_mesh_done = true;
+    }
     // GRAVEN_PLAN_CHECK=1: the last plan opened in a manufacturing view
     // (from above) and checked, once its panels are laid out.
     if (!env_plan_check_done and env_sheet_frames >= 5) {
@@ -4978,7 +4987,7 @@ const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane, &bo
 /// The document's file, once saved or opened (owned).
 var file_path: ?[]u8 = null;
 
-const FilePromptKind = enum { open_project, save_project, export_part, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_drawing, export_drawing_outlined, open_profile, import_colours };
+const FilePromptKind = enum { open_project, save_project, export_part, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_mesh, export_drawing, export_drawing_outlined, open_profile, import_colours };
 /// A file name is being asked for.
 var file_prompt: ?FilePromptKind = null;
 var file_prompt_new = false;
@@ -5515,6 +5524,91 @@ fn exportThreeMf(path: []const u8) void {
         return;
     };
     tell(std.fmt.bufPrint(&import_status_buf, "Exported {s} as 3MF ({d} KB). ", .{ std.fs.path.basename(path), zip.len / 1024 }) catch "Exported. ");
+}
+
+var mesh_export_name: [600]u8 = undefined;
+
+/// What Export 3D view writes: the active manufacturing view's plan, as
+/// it makes the parts; otherwise the shown canvas in depth (its panels as
+/// their own design makes them, its generated objects).
+fn meshExportSource() MeshSource {
+    if (activeKind() == .manufacture) return .{ .plan = @enumFromInt(vl.views[vl.active].target) };
+    return .{ .space = if (openCanvas() and shown_space < state.model.spaces.items.len) spaceId(shown_space) else .none };
+}
+
+/// Its file's name: in the exports folder, after the plan or the part, as
+/// binary glTF.
+fn meshExportName() []const u8 {
+    const m = &state.model;
+    const stem: []const u8 = switch (meshExportSource()) {
+        .plan => |id| if (m.planIndex(id)) |k| m.plans.items[k].name else "3d-view",
+        .space => if (file_path) |fp| std.fs.path.stem(fp) else "3d-view",
+    };
+    const dir = exportDir();
+    return (if (dir.len > 0)
+        std.fmt.bufPrint(&mesh_export_name, "{s}/{s}.glb", .{ dir, stem })
+    else
+        std.fmt.bufPrint(&mesh_export_name, "{s}.glb", .{stem})) catch "3d-view.glb";
+}
+
+/// The 3D view (`meshExportSource`) written at `path` for other programs,
+/// as its extension asks (.glb, .gltf or .obj; none: .glb added): each
+/// panel's solids exact (not simplified for viewing), named after the
+/// panel and colour, meshed within the export tolerance.
+fn exportMesh(path_in: []const u8) void {
+    const m = &state.model;
+    if (state.placed_rev != m.revision) {
+        tell("The panels are still being laid out: export again in a moment. ");
+        return;
+    }
+    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const format = occt3d.MeshFormat.of(path_in);
+    const path = if (format == null) (std.mem.concat(a, u8, &.{ path_in, ".glb" }) catch return) else path_in;
+    var parts: std.ArrayList(occt3d.NamedSlabs) = .empty;
+    var solids: std.ArrayList(occt3d.PlacedSolid) = .empty;
+    switch (meshExportSource()) {
+        .plan => |id| if (m.planIndex(id)) |pk| {
+            const plan = m.plans.items[pk];
+            for (plan.parts) |pt| {
+                const pi = m.panelIndex(pt.panel) orelse continue;
+                if (placedOf(.{ .panel = pi }) == null) continue;
+                const steps = planSteps(a, plan, pi) catch continue;
+                const slabs = layout.fab.slabs(a, steps) catch continue;
+                const o = panelOrigin(pi);
+                parts.append(a, .{ .name = m.panels.items[pi].name, .slabs = slabs, .offset = .{ o.x, o.y } }) catch return;
+            }
+        },
+        .space => |sid| {
+            for (m.panels.items, 0..) |pn, pi| {
+                if (pn.space != sid or !pn.promoted) continue;
+                const placed = placedOf(.{ .panel = pi }) orelse continue;
+                const steps = layout.fab.depth(a, m, pi, placed, faceTable()) catch continue;
+                const slabs = layout.fab.slabs(a, steps) catch continue;
+                const o = panelOrigin(pi);
+                parts.append(a, .{ .name = pn.name, .slabs = slabs, .offset = .{ o.x, o.y }, .rounds = layout.fab.rounds(a, pn.fab) catch &.{} }) catch return;
+            }
+            if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
+                const gc = genCache(g) orelse continue;
+                const s = gc.solid orelse continue;
+                const cl = gen_colour.color;
+                solids.append(a, .{ .name = g.name, .solid = s, .at = .{ g.at.x, g.at.y }, .rgb = .{ @as(f64, @floatFromInt(cl.r)) / 255, @as(f64, @floatFromInt(cl.g)) / 255, @as(f64, @floatFromInt(cl.b)) / 255 } }) catch return;
+            };
+        },
+    }
+    if (parts.items.len == 0 and solids.items.len == 0) {
+        tell("There is nothing in 3D to export here: promote a panel (P) and pad it (E), or open a plan's 3D view. ");
+        return;
+    }
+    var clock = Clock.start();
+    occt3d.writeMeshFile(state.gpa, a, parts.items, solids.items, path, format orelse .glb, m.exportTolerance()) catch {
+        tell(std.fmt.bufPrint(&import_status_buf, "The 3D view could not be written: {s}. ", .{occt3d.lastError()}) catch "The 3D view could not be written. ");
+        return;
+    };
+    const ms = clock.lap();
+    const size = if (std.Io.Dir.cwd().statFile(dvui.io, path, .{})) |st| st.size else |_| 0;
+    tell(std.fmt.bufPrint(&import_status_buf, "Exported {s} ({d} KB, {d} part{s}) in {d:.0} ms. ", .{ std.fs.path.basename(path), size / 1024, parts.items.len + solids.items.len, if (parts.items.len + solids.items.len == 1) "" else "s", ms }) catch "Exported. ");
 }
 
 /// The drawing exported as SVG: the one the sketch editor inks in, else
@@ -6120,6 +6214,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .export_part => dvui.dialogNativeFileSave(a, .{ .title = "Export the part, self-contained", .path = selfContainedName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven parts" }) catch null,
         .export_sheet => dvui.dialogNativeFileSave(a, .{ .title = "Export the legend sheet", .path = sheetExportName(), .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
         .export_3mf => dvui.dialogNativeFileSave(a, .{ .title = "Export the panel as 3MF", .path = threeMfName(), .filters = &.{"*.3mf"}, .filter_description = "3MF files" }) catch null,
+        .export_mesh => dvui.dialogNativeFileSave(a, .{ .title = "Export the 3D view as glTF or OBJ", .path = meshExportName(), .filters = &.{ "*.glb", "*.gltf", "*.obj" }, .filter_description = "glTF (.glb, .gltf) or OBJ" }) catch null,
         .export_drawing => dvui.dialogNativeFileSave(a, .{ .title = i18n.text("Export the drawing as SVG (centerlines)"), .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
         .export_drawing_outlined => dvui.dialogNativeFileSave(a, .{ .title = "Export the drawing as SVG (strokes outlined)", .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
     };
@@ -6158,6 +6253,10 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
         .export_3mf => {
             makeFolderFor(path);
             exportThreeMf(path);
+        },
+        .export_mesh => {
+            makeFolderFor(path);
+            exportMesh(path);
         },
         .export_drawing, .export_drawing_outlined => {
             makeFolderFor(path);
@@ -6225,6 +6324,7 @@ fn filePrompt(kind: FilePromptKind) void {
         .open_profile => i18n.text("The screen's color profile (an ICC file)"),
         .export_sheet => "Export the legend sheet as CSV",
         .export_3mf => "Export the panel as 3MF (its fabrication layers)",
+        .export_mesh => "Export the 3D view as glTF (.glb, .gltf) or OBJ, in its colors",
         .export_drawing => i18n.text("Export the drawing as SVG (centerlines)"),
         .export_drawing_outlined => "Export the drawing as SVG (strokes outlined)",
     }, .{}, .{ .font = dvui.Font.theme(.heading) });
@@ -6250,6 +6350,7 @@ fn filePrompt(kind: FilePromptKind) void {
             .export_part => selfContainedName(),
             .export_sheet => sheetExportName(),
             .export_3mf => threeMfName(),
+            .export_mesh => meshExportName(),
             .export_drawing, .export_drawing_outlined => drawingSvgName(),
             else => "",
         };
@@ -6275,7 +6376,7 @@ fn filePrompt(kind: FilePromptKind) void {
             .save_as => "save",
             .import_text, .import_sheet, .import_figure, .replace_figure, .import_colours => "import",
             .open_profile => "use",
-            .export_sheet, .export_3mf, .export_drawing, .export_drawing_outlined, .export_part => "export",
+            .export_sheet, .export_3mf, .export_mesh, .export_drawing, .export_drawing_outlined, .export_part => "export",
         }, 0, .{});
         // Its buttons as Enter and Esc: the answer pressed.
         if (dialogAnswered(kact("dialog.confirm"))) go = true;
@@ -6570,6 +6671,11 @@ fn runAction(inv: keymap.Invocation) bool {
         kact("tool.pocket") => {
             if (canvas_prompt) return false;
             partPocket(inv.arg == 1);
+            return true;
+        },
+        kact("tool.round-edges") => {
+            if (canvas_prompt) return false;
+            partRoundEdges(inv.arg == 1);
             return true;
         },
         kact("view.depth") => {
@@ -8587,6 +8693,10 @@ fn menu() ?dvui.App.Result {
                     askForFile(.export_3mf);
                 }
             } else tell("Choose a panel first: it is what is exported. ");
+        };
+        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-mesh", null, .{}, .{ .expand = .horizontal }) != null) {
+            m.close();
+            askForFile(.export_mesh);
         };
         if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-drawing-svg", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();
@@ -18120,7 +18230,7 @@ const MeshJob = struct {
     gen: u64,
     /// The plan's tolerance: OCCT's mesh deflection.
     tolerance: f64,
-    parts: []const struct { slabs: []const layout.fab.Slab, offset: [2]f64 },
+    parts: []const struct { slabs: []const layout.fab.Slab, offset: [2]f64, rounds: []const layout.fab.Round = &.{} },
     /// 3D references shown with the parts (tiles' keycaps).
     /// The plane they stand on (a canvas in depth), corners in mm: drawn
     /// under them, no OCCT needed.
@@ -18139,7 +18249,7 @@ const MeshJob = struct {
         const a = job.arena.allocator();
         var clock = Clock.start();
         for (job.parts) |pt| {
-            occt3d.meshSlabs(std.heap.c_allocator, a, pt.slabs, pt.offset, job.tolerance, &job.result) catch {
+            occt3d.meshRounded(std.heap.c_allocator, a, pt.slabs, pt.rounds, pt.offset, job.tolerance, &job.result) catch {
                 job.failed = a.dupe(u8, occt3d.lastError()) catch "OCCT failed";
                 break;
             };
@@ -18416,17 +18526,24 @@ fn sourceMesh(src: MeshSource, tolerance: f64) ?*const MeshSlot {
 
 /// Panel `pi`'s steps simplified for viewing and added to `parts`, with
 /// the 3D references its tiles carry to `instances`.
-fn meshPart(a: std.mem.Allocator, pi: usize, exact: []const layout.fab.Slab, tolerance: f64, parts: anytype, instances: *std.ArrayList(RefInstance)) void {
+fn meshPart(a: std.mem.Allocator, pi: usize, exact: []const layout.fab.Slab, tolerance: f64, rounds: []const layout.fab.Round, parts: anytype, instances: *std.ArrayList(RefInstance)) void {
     // For viewing: each region simplified to the tolerance, shared edges
     // alike (geom.simplify); OCCT then sweeps and meshes far fewer edges.
+    // Not the body where edges are rounded (the colour they round,
+    // `layout.fab.bodyColour`): a fillet runs along exact curves, and along
+    // a chain of short chords it is slow and fragile.
+    const body: ?[]const u8 = if (rounds.len > 0) layout.fab.bodyColour(exact) else null;
     const slabs = a.alloc(layout.fab.Slab, exact.len) catch return;
     for (exact, slabs) |sl, *d| {
         const regs = a.alloc(layout.fab.Region, sl.regions.len) catch return;
-        for (sl.regions, regs) |r, *dr| dr.* = .{ .colour = r.colour, .outline = geom.simplify.outline(a, r.outline, tolerance) catch r.outline };
+        for (sl.regions, regs) |r, *dr| {
+            const keep = if (body) |bn| std.mem.eql(u8, bn, r.colour.name) else false;
+            dr.* = .{ .colour = r.colour, .outline = if (keep) r.outline else geom.simplify.outline(a, r.outline, tolerance) catch r.outline };
+        }
         d.* = .{ .z0 = sl.z0, .z1 = sl.z1, .regions = regs };
     }
     const o = panelOrigin(pi);
-    parts.append(a, .{ .slabs = slabs, .offset = .{ o.x, o.y } }) catch return;
+    parts.append(a, .{ .slabs = slabs, .offset = .{ o.x, o.y }, .rounds = rounds }) catch return;
     var top: f64 = 0;
     for (exact) |sl| top = @max(top, sl.z1);
     tileInstances(a, pi, top, instances) catch {};
@@ -18448,7 +18565,7 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
                 if (placedOf(.{ .panel = pi }) == null) continue;
                 const steps = planSteps(a, plan, pi) catch continue;
                 const exact = layout.fab.slabs(a, steps) catch continue;
-                meshPart(a, pi, exact, tolerance, &parts, &instances);
+                meshPart(a, pi, exact, tolerance, &.{}, &parts, &instances);
             }
         },
         .space => |sid| {
@@ -18462,7 +18579,7 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
                 const placed = placedOf(.{ .panel = pi }) orelse continue;
                 const steps = layout.fab.depth(a, m, pi, placed, faceTable()) catch continue;
                 const exact = layout.fab.slabs(a, steps) catch continue;
-                meshPart(a, pi, exact, tolerance, &parts, &instances);
+                meshPart(a, pi, exact, tolerance, layout.fab.rounds(a, pn.fab) catch &.{}, &parts, &instances);
             }
             // Its generated objects (made here, where extensions run).
             var extras: std.ArrayList(@typeInfo(@TypeOf(job.extras)).pointer.child) = .empty;
@@ -19132,7 +19249,7 @@ fn canvasDepth(v: u8) void {
                 // Part Design's keys work in depth too: E pads, N sketches
                 // on the chosen panel's top face, D pockets.
                 if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (canvas_id == null or f != canvas_id.?)) continue;
-                if (inv.action == kact("tool.pad") or inv.action == kact("tool.pocket") or inv.action == kact("tool.new-sketch")) {
+                if (inv.action == kact("tool.pad") or inv.action == kact("tool.pocket") or inv.action == kact("tool.new-sketch") or inv.action == kact("tool.round-edges")) {
                     e.handle(@src(), box.data());
                     _ = runAction(inv);
                 }
@@ -43237,6 +43354,38 @@ fn partPad() void {
     showDepth();
 }
 
+/// The chosen panel's top face's edges filleted (`chamfer`: chamfered),
+/// 1 mm (Part Design, 2026-12-07): every edge round the face, rounded as
+/// OCCT makes the part's solid, in depth; pressed again, the same face's
+/// rounding is replaced (a fillet by a chamfer, or the other way).
+fn partRoundEdges(chamfer: bool) void {
+    const m = &state.model;
+    const pi = contextPanel() orelse {
+        tell(if (chamfer) "Chamfer: choose a panel: the edges round its top face are bevelled. " else "Fillet: choose a panel: the edges round its top face are rounded. ");
+        return;
+    };
+    const pn = m.panels.items[pi];
+    if (!pn.promoted) {
+        tell("Only a panel has depth: promote the shape first (P), then pad it (E). ");
+        return;
+    }
+    const ar = dvui.currentWindow().arena();
+    var n = pn.fab;
+    var list: std.ArrayList(layout.model.FabEdges) = .empty;
+    const face: layout.model.FabFace = .{};
+    for (pn.fab.edges) |e| if (!std.meta.eql(e.face, face)) list.append(ar, e) catch return;
+    var nb: [32]u8 = undefined;
+    const name = ar.dupe(u8, m.freshName(&nb, .{ .fab = pi }, if (chamfer) "Chamfer" else "Fillet")) catch return;
+    list.append(ar, .{ .name = name, .face = face, .kind = if (chamfer) .chamfer else .fillet, .size = 1 }) catch return;
+    n.edges = list.items;
+    act(.setPanelFab, .{ pi, n }) catch {
+        tell("The edges were not rounded. ");
+        return;
+    };
+    tell(if (chamfer) "Chamfered the edges round its top face, 1 mm (shown in depth; Shift+E rounds them instead). " else "Filleted the edges round its top face, radius 1 mm (shown in depth; Shift+C bevels them instead). ");
+    showDepth();
+}
+
 /// Sketch `si`, on a face, padded up from it (`pocket`: cut down into
 /// it; `through`: through all).
 fn padSketch(si: usize, pocket: bool) void {
@@ -43345,7 +43494,8 @@ fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
 
 /// GRAVEN_PART=1: the shown canvas's first panel made as Part Design
 /// would: padded, a sketch on its top face pocketed 1 mm (a recess), a
-/// second through all (holes), a third padded up (a boss), in depth.
+/// second through all (holes), a third padded up (a boss), in depth;
+/// GRAVEN_ROUND=fillet or chamfer: its top face's edges rounded.
 fn partDemo() void {
     const m = &state.model;
     const sid = if (shown_space < m.spaces.items.len) m.spaces.items[shown_space].id else ObjectId.none;
@@ -43382,7 +43532,16 @@ fn partDemo() void {
         _ = act(.editSketch, .{ k, Sk{ .circle = .{ .c = .{ .x = 0.5 * w, .y = 0.5 * h }, .r = 0.12 * @min(w, h) } } }) catch {};
         padOrPocket(k, false, false);
     }
+    // GRAVEN_ROUND=fillet or chamfer: then the top face's edges rounded.
+    if (platform.env("GRAVEN_ROUND")) |r| {
+        state.context = .{ .panel = pi };
+        partRoundEdges(std.mem.eql(u8, r, "chamfer"));
+    }
 }
+
+/// GRAVEN_EXPORT_MESH=file.glb (or .gltf, .obj): once the canvas is in
+/// depth, the 3D view exported there (File › Export 3D view).
+var env_export_mesh_done = false;
 
 /// Shows sketch space `home` in the active window (its tab, or a new
 /// one); showing it starts editing its sketch (`followHome`).

@@ -57,7 +57,13 @@ fn check(rc: c_int) Error!void {
 /// Builds `slabs`: one solid (a compound of swept faces) per colour. `a`
 /// holds temporary geometry and the messages; the parts are allocated from
 /// `gpa` (free with `Result.deinit`).
-pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts: struct { trace: bool = false, check: bool = false }) Error!Result {
+pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts: struct {
+    trace: bool = false,
+    check: bool = false,
+    /// Edges rounded once each colour's solid is made (`Fab.edges`); one
+    /// that fails is left square and told in `skipped`.
+    rounds: []const layout.fab.Round = &.{},
+}) Error!Result {
     const Acc = struct { colour: layout.model.FabColour, solids: std.ArrayList(*c.os_solid) = .empty, expected: f64 = 0 };
     var accs: std.ArrayList(Acc) = .empty;
     defer for (accs.items) |*acc| for (acc.solids.items) |sd| c.os_solid_free(sd);
@@ -93,6 +99,18 @@ pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts:
     for (accs.items) |*acc| {
         var out: ?*c.os_solid = null;
         try check(c.os_solid_compound(@ptrCast(acc.solids.items.ptr), acc.solids.items.len, &out));
+        const body = layout.fab.bodyColour(slabs) orelse "";
+        if (std.mem.eql(u8, acc.colour.name, body)) for (opts.rounds) |r| {
+            var made: ?*c.os_solid = null;
+            var n: usize = 0;
+            if (c.os_solid_round_plane(out.?, r.z, @intFromBool(r.chamfer), r.size, &made, &n) != c.OS_OK) {
+                try skipped.append(a, try std.fmt.allocPrint(a, "{s} at {d} {s}: {s}", .{ if (r.chamfer) "chamfer" else "fillet", r.z, acc.colour.name, lastError() }));
+                if (platform.env("GRAVEN_ROUND_LOG") != null) std.debug.print("round: {s}\n", .{skipped.items[skipped.items.len - 1]});
+                continue;
+            }
+            c.os_solid_free(out.?);
+            out = made;
+        };
         // OCCT's own measure and checker, on request (they take longer
         // than everything else); otherwise the volume is the 2D one.
         var v: f64 = acc.expected;

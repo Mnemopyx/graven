@@ -412,6 +412,7 @@ pub const all = [_]Element{
     .{ .id = "menu.file.export-legend-sheet", .kind = .item, .label = "Export legend sheet (CSV)…" },
     .{ .id = "menu.file.export-part", .kind = .item, .label = "Export self-contained part…", .tip = "The part as one file to share: its images and STEP files in it" },
     .{ .id = "menu.file.export-3mf", .kind = .item, .label = "Export panel as 3MF…" },
+    .{ .id = "menu.file.export-mesh", .kind = .item, .label = "Export 3D view as glTF or OBJ…", .tip = "The parts in 3D, in their colors, for viewers, games and renderers: .glb, .gltf or .obj" },
     .{ .id = "menu.file.export-drawing-svg", .kind = .item, .label = "Export drawing as SVG…" },
     .{ .id = "menu.file.export-drawing-svg-outlined", .kind = .item, .label = "Export drawing as SVG, strokes outlined…" },
     .{ .id = "menu.file.import-legend-sheet", .kind = .item, .label = "Import legend sheet (CSV)…" },

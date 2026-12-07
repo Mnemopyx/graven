@@ -168,12 +168,45 @@ void os_faces2d_free(os_faces2d *r);
    control triangle is isosceles), joined tangentially for a clean solid;
    each line sweeps a prism and each arc a revolution about its centre,
    fused and their coplanar faces merged. Profile: wires[0] outer, the rest
-   holes. A Bezier or elliptical spine is refused (that needs OCCT's
-   general pipe, TKOffset, not built). */
+   holes. Any other spine (Beziers, elliptical arcs) goes through OCCT's
+   general pipe (TKOffset), the profile kept upright by a fixed binormal
+   (z); the spine may be open or closed. */
 int os_solid_sweep(const os_face2d *profile, const os_contour *spine, os_solid **out);
 
 /* A copy of a solid moved by (dx, dy, dz). */
 int os_solid_translate(const os_solid *s, double dx, double dy, double dz, os_solid **out);
+
+/* A solid's edges, numbered from 0 as os_solid_fillet and os_solid_chamfer
+   take them: each its ends and middle point (along its parameter), for
+   picking. Degenerate edges (a sphere's pole) are flagged and hold no
+   points. Free *out with os_mem_free. */
+typedef struct {
+    double a[3], b[3], mid[3];
+    int degenerate;
+} os_edge_info;
+int os_solid_edges(const os_solid *s, os_edge_info **out, size_t *n);
+void os_mem_free(void *p);
+
+/* A copy of the solid with these edges (os_solid_edges' numbers) rounded
+   to `radius` mm, or bevelled `dist` mm back along both faces. */
+int os_solid_fillet(const os_solid *s, const unsigned *edges, size_t n, double radius, os_solid **out);
+int os_solid_chamfer(const os_solid *s, const unsigned *edges, size_t n, double dist, os_solid **out);
+
+/* A copy of the solid (its pieces joined into one first, if several)
+   with every edge lying in the plane at height z filleted (radius `size`
+   mm) or, `chamfer` nonzero, chamfered (`size` mm): Part Design's rounding
+   of a face's edges. Where they will not all round (a recess or hole in
+   the face shallower than the size), only the face's outline (its outer
+   wire) is. *n_rounded (may be NULL): how many edges; none lie there: the
+   solid unchanged. */
+int os_solid_round_plane(const os_solid *s, double z, int chamfer, double size, os_solid **out, size_t *n_rounded);
+
+/* The document's parts meshed within `deflection` mm and written for other
+   programs, each part named and coloured as added: glTF 2.0 (metres, y up,
+   as glTF has it; binary: one .glb, else .gltf with a .bin beside it) or
+   Wavefront OBJ (mm, z up, with a .mtl beside it for the colours). */
+int os_doc_write_gltf(os_doc *doc, const char *path, double deflection, int binary);
+int os_doc_write_obj(os_doc *doc, const char *path, double deflection);
 
 #ifdef __cplusplus
 }

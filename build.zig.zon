@@ -20,14 +20,14 @@
         // the GUI, graven-fab and the bridge test (OCCT is part of Graven),
         // fetched on first use. A package per target: occt_<arch>_<os>_<abi>.
         .occt_x86_64_linux_gnu = .{
-            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-linux-gnu-zig0.17.0-47050a1a/occt-8.0.1-x86_64-linux-gnu-zig0.17.0-47050a1a.tar.xz",
-            .hash = "N-V-__8AAORc5QueVgyEZJ-GSQCUkWN22-dpBivERYVcc0EZ",
+            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-linux-gnu-zig0.17.0-e79c3439/occt-8.0.1-x86_64-linux-gnu-zig0.17.0-e79c3439.tar.xz",
+            .hash = "N-V-__8AANJrMw6bY8Ri39FfxoghrQoamyHCW3qFcYrxBvVW",
             .lazy = true,
         },
         // The same for x86_64 Windows (MinGW ABI), cross-built with zig c++.
         .occt_x86_64_windows_gnu = .{
-            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-e8ff83f3/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-e8ff83f3.tar.xz",
-            .hash = "N-V-__8AAAjKfQ1PBQ2WHJeU9I6SfWAOB7AFi3hkL3UWNbsE",
+            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-e79c3439/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-e79c3439.tar.xz",
+            .hash = "N-V-__8AACYnGBCWyutmPxbAqcAXO-ny352qiQvufXecuibh",
             .lazy = true,
         },
         // Source Serif 4 4.005 (Adobe, SIL OFL), the flow editor's default
