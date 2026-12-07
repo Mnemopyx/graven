@@ -516,9 +516,27 @@ fn startRuntime() void {
         runtime_failed = "the host functions were not registered";
 }
 
+/// The extensions loaded, by index, in the order they were (the ribbon
+/// shows their icons in this order): one is loaded when it is chosen, when
+/// the auto-load list names it, or when a document's generated object
+/// needs it; the rest are only listed.
+var load_order: [max_exts]u16 = undefined;
+var load_count: usize = 0;
+
+pub fn loaded() []const u16 {
+    return load_order[0..load_count];
+}
+
+/// Extension `index` loaded (started), whether it failed or not.
+pub fn isLoaded(index: usize) bool {
+    return index < exts.len and exts[index].started;
+}
+
 /// Module `x` loaded and instantiated, its init() run: once.
 fn start(x: *Ext) void {
     x.started = true;
+    load_order[load_count] = @intCast(x - &store[0]);
+    load_count += 1;
     if (!runtime_started) startRuntime();
     if (runtime_failed) |m| return fail(x, m);
     x.bytes = std.heap.page_allocator.dupe(u8, x.wasm) catch return fail(x, "out of memory");

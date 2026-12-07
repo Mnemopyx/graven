@@ -6829,6 +6829,12 @@ fn loadPrefs() void {
         // GRAVEN_WASM=gridfinity: the example extension shown.
         if (wasm_widgets.indexOf(v)) |k| wasm_widgets.chosen = k;
     };
+    // The auto-load list (`extensions.autoload`, ids): loaded at start, in
+    // its order; the others wait until chosen.
+    if (ps.get("extensions.autoload")) |v| if (v == .array) for (v.array) |e| {
+        if (e != .string) continue;
+        if (wasm_widgets.indexOf(e.string)) |k| _ = wasm_widgets.ready(k) else std.log.warn("auto-load: no extension {s}", .{e.string});
+    };
     if (!maturity.forced) if (ps.get("tools.developer_mode")) |v| if (v == .boolean) {
         maturity.on = v.boolean;
     };
@@ -9038,7 +9044,8 @@ fn projectRow() void {
 /// The extensions (built in, then installed), each with its version.
 fn extensionsTree() void {
     if (!treeNode(.extensions, "Extensions", 0, wasm_widgets.exts.len > 0, false)) return;
-    for (wasm_widgets.exts, 0..) |x, i| _ = treeNode(.{ .extension = i }, x.name, 1, false, false);
+    // Those not loaded styled as defaults are (listed, not running).
+    for (wasm_widgets.exts, 0..) |x, i| _ = treeNode(.{ .extension = i }, x.name, 1, false, !wasm_widgets.isLoaded(i));
 }
 
 /// Whether the part the Browser lists now is the current one (its tree
@@ -24901,7 +24908,7 @@ fn extensionsMenu() void {
         const tag = listTag("ribbon.extension", x.id);
         var lb: [64]u8 = undefined;
         const label = if (wasm_widgets.makesGeometry(i)) std.fmt.bufPrint(&lb, "Place a {s}", .{x.name}) catch x.name else x.name;
-        if (dvui.button(@src(), i18n.text(label), .{}, .{ .id_extra = i, .tag = tag, .expand = .horizontal, .margin = .{ .y = 2, .h = 2 }, .style = if (ext_in_ribbon == i) .highlight else .control })) pushButtonEvent(tag, @intCast(i));
+        if (dvui.button(@src(), i18n.text(label), .{}, .{ .id_extra = i, .tag = tag, .expand = .horizontal, .margin = .{ .y = 2, .h = 2 }, .style = if (wasm_widgets.isLoaded(i)) .highlight else .control })) pushButtonEvent(tag, @intCast(i));
     }
     // Installed packages that did not load, and why.
     for (wasm_widgets.refused.items, 0..) |r, k| {
@@ -25236,29 +25243,29 @@ fn ribbon() void {
     extensionKeys();
 }
 
-/// The extension chosen from the pull-down, once one is (its key placed
-/// left of the Extensions key, in its group, lit: the owner, 2026-12-07).
-var ext_in_ribbon: ?usize = null;
-
 /// The ribbon's Extensions group, after Text style (the owner,
-/// 2026-12-07): the extension chosen (lit: using it again places another),
-/// then the Extensions key, whose pull-down chooses one.
+/// 2026-12-07): the loaded extensions' icons, in the order they were
+/// loaded (the one last chosen lit; using one again places another), then
+/// the Extensions key, whose pull-down loads and chooses one.
 fn extensionKeys() void {
     if (!in_ribbon and state.context != .space) return;
     const saved_group = pushGroup("tool");
     defer popGroup(saved_group);
     ribbonGap(91);
-    if (ext_in_ribbon) |i| if (i < wasm_widgets.exts.len) {
+    for (wasm_widgets.loaded(), 0..) |li, n| {
+        const i: usize = li;
+        if (i >= wasm_widgets.exts.len) continue;
         var cwd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "extension-chosen", extIcon(i), 0, .{
+        keyIcon(@src(), "extension-chosen", extIcon(i), @intCast(i), .{
+            .id_extra = i,
             .data_out = &cwd,
-            .color_fill = .{ .color = dvui.themeGet().focus.opacity(0.35) },
+            .color_fill = if (wasm_widgets.chosen == i) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         if (ext_icon.problems[i]) |why|
-            dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s} (its own icon is not used: {s})", .{ i18n.text(wasm_widgets.exts[i].name), why }, .{ .id_extra = tipExtra(0) })
+            dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s} (its own icon is not used: {s})", .{ i18n.text(wasm_widgets.exts[i].name), why }, .{ .id_extra = tipExtra(2 * n) })
         else
-            dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s}", .{i18n.text(wasm_widgets.exts[i].name)}, .{ .id_extra = tipExtra(1) });
-    };
+            dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s}", .{i18n.text(wasm_widgets.exts[i].name)}, .{ .id_extra = tipExtra(2 * n + 1) });
+    }
     var ewd: dvui.WidgetData = undefined;
     ribbon_next_drop = .extensions;
     keyIcon(@src(), "extensions", icons.graven(.extensions) orelse dvui.entypo.squared_plus, 0, .{ .data_out = &ewd });
@@ -26704,7 +26711,8 @@ const button_handlers = [_]ButtonHandler{
             if (arg < 0 or arg >= wasm_widgets.exts.len) return;
             drop_open = null;
             wasm_widgets.chosen = @intCast(arg);
-            ext_in_ribbon = wasm_widgets.chosen;
+            // Chosen: loaded now (its icon joins the ribbon), then used.
+            if (!wasm_widgets.ready(wasm_widgets.chosen)) tell("The extension could not be loaded: see the log. ");
             showExtension(wasm_widgets.chosen);
         }
     }.f),
@@ -26714,11 +26722,10 @@ const button_handlers = [_]ButtonHandler{
         }
     }.f),
     handler("tool.extension-chosen", struct {
-        fn f(_: i32) void {
-            if (ext_in_ribbon) |i| {
-                wasm_widgets.chosen = i;
-                showExtension(i);
-            }
+        fn f(arg: i32) void {
+            if (arg < 0 or arg >= wasm_widgets.exts.len) return;
+            wasm_widgets.chosen = @intCast(arg);
+            showExtension(wasm_widgets.chosen);
         }
     }.f),
     handler("ribbon.drop.array", struct {
@@ -28772,6 +28779,30 @@ fn extensionsProperties() void {
     }
 }
 
+/// Whether the auto-load list (`extensions.autoload`) names extension `id`.
+fn autoLoads(id: []const u8) bool {
+    const ps = &(prefs_store orelse return false);
+    const v = ps.get("extensions.autoload") orelse return false;
+    if (v != .array) return false;
+    for (v.array) |e| if (e == .string and std.mem.eql(u8, e.string, id)) return true;
+    return false;
+}
+
+/// Extension `id` put on (at the end) or taken off the auto-load list, the
+/// preferences written at once.
+fn setAutoLoad(id: []const u8, on: bool) void {
+    const ps = &(prefs_store orelse return);
+    const a = std.heap.page_allocator;
+    var list: std.ArrayList(settings_file.Value) = .empty;
+    if (ps.get("extensions.autoload")) |v| if (v == .array) for (v.array) |e| {
+        if (e == .string and std.mem.eql(u8, e.string, id)) continue;
+        list.append(a, e) catch return;
+    };
+    if (on) list.append(a, .{ .string = id }) catch return;
+    ps.put("extensions.autoload", .{ .array = list.items }, .shared);
+    if (ps.save(dvui.io)) |msg| tell(msg);
+}
+
 /// One extension, as its extension.toml describes it.
 fn extensionProperties(i: usize) void {
     if (i >= wasm_widgets.exts.len) return;
@@ -28781,6 +28812,13 @@ fn extensionProperties(i: usize) void {
     propText("Version", "{s}", .{if (x.version.len > 0) x.version else "not given"}, 9712);
     propText("Kind", "{s}", .{x.kind}, 9713);
     propText("Source", "{s}", .{if (x.path.len > 0) x.path else "built in"}, 9714);
+    propText("State", "{s}", .{if (!x.started) "not loaded" else if (x.failed) |_| "failed to load" else "loaded"}, 9715);
+    if (x.failed) |why| propText("Why", "{s}", .{why}, 9716);
+    var auto = autoLoads(x.id);
+    if (dvui.checkbox(@src(), &auto, i18n.text("Load at start"), .{ .tag = "extension.load-at-start", .margin = .{ .y = 4 } }) or pressedByScript("extension.load-at-start")) {
+        if (pressedByScript("extension.load-at-start")) auto = !autoLoads(x.id);
+        setAutoLoad(x.id, auto);
+    }
     if (x.description.len > 0) {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .y = 6, .h = 6 } });
         defer tl.deinit();
