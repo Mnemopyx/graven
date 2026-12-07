@@ -115,7 +115,7 @@ pub const board_game = Guide{
             .starter = .board,
             .steps = &.{
                 .{ .text = "The board's spaces come from its build sheet, open beside: each row makes one space round the track. Change a space's title there and watch its lot follow." },
-                .{ .text = "Lot rows name a deed's row: their title, price and colour are read through from the deeds. Change a deed's band colour in the Deed sheet and its lots change too." },
+                .{ .text = "Lot rows name a deed's row in the project's Deeds part: their title, price and colour are read through from it. Open the deeds part, change a deed's band colour in its Deed sheet, and the board's lots change too." },
                 .{
                     .text = "Put the game's name across the middle of the board: choose the board, choose Track ({action:tool.layout-single-track}), drag a line across it, then type the name.",
                     .check = .{ .filled_track = "Board" },
