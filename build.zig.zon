@@ -20,8 +20,8 @@
         // the GUI, graven-fab and the bridge test (OCCT is part of Graven),
         // fetched on first use. A package per target: occt_<arch>_<os>_<abi>.
         .occt_x86_64_linux_gnu = .{
-            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-linux-gnu-zig0.17.0-e79c3439/occt-8.0.1-x86_64-linux-gnu-zig0.17.0-e79c3439.tar.xz",
-            .hash = "N-V-__8AANJrMw6bY8Ri39FfxoghrQoamyHCW3qFcYrxBvVW",
+            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-linux-gnu.2.28-zig0.17.0-440d5892/occt-8.0.1-x86_64-linux-gnu.2.28-zig0.17.0-440d5892.tar.xz",
+            .hash = "N-V-__8AABmDuxCKaasbXUyWThyIbWoKdtx_0k_zilzG9Dnd",
             .lazy = true,
         },
         // The same for x86_64 Windows (MinGW ABI), cross-built with zig c++.

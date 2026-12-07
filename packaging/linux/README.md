@@ -1,6 +1,6 @@
 # Graven for Linux: test build
 
-64-bit x86 Linux with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40 and later), X11 or Wayland. Nothing is installed: unpack anywhere and run.
+64-bit x86 Linux with glibc 2.28 or later (RHEL/Alma/Rocky 8, Debian 10, Ubuntu 18.10, Fedora 29 and later), X11 or Wayland. Nothing is installed: unpack anywhere and run.
 
 | File | What it is |
 |---|---|
