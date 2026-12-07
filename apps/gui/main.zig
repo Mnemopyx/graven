@@ -35715,9 +35715,25 @@ fn boxBounds(b: layout.render.ObjectBox) geom.Box {
     return out;
 }
 
-fn strokeQuad(area: dvui.Rect.Physical, c: [4]geom.Point, at: geom.Point, colour: dvui.Color, width: f32) void {
+/// A point `q` of a label's render (its own frame, mm) on the worksheet:
+/// from `at` (its origin there), turned by `lin` with its text (a turned
+/// tile's, a turned track's).
+fn eqPt(lin: geom.Affine, at: geom.Point, q: geom.Point) geom.Point {
+    const m = lin.apply(q);
+    return .{ .x = at.x + m.x, .y = at.y + m.y };
+}
+
+/// Worksheet point `p` in label `l`'s own frame (its render's), where `o`
+/// is its parent's origin: back through the turn its text was set with.
+fn eqLocal(l: layout.place.PlacedLabel, o: geom.Point, p: geom.Point) geom.Point {
+    const d: geom.Point = .{ .x = p.x - l.origin.x - o.x, .y = p.y - l.origin.y - o.y };
+    const inv = l.lin.inverse() orelse return d;
+    return inv.apply(d);
+}
+
+fn strokeQuad(area: dvui.Rect.Physical, c: [4]geom.Point, at: geom.Point, lin: geom.Affine, colour: dvui.Color, width: f32) void {
     var pts: [4]dvui.Point.Physical = undefined;
-    for (c, &pts) |q, *o| o.* = state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
+    for (c, &pts) |q, *o| o.* = state.view.toPx(area, eqPt(lin, at, q));
     dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = width, .color = .{ .color = colour }, .closed = true });
 }
 
@@ -35742,27 +35758,27 @@ fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.PlacedLabe
             x0 = @min(x0, b.baseline[0].x);
             x1 = @max(x1, b.baseline[1].x);
         }
-        const p0 = state.view.toPx(area, .{ .x = at.x + x0, .y = at.y });
-        const p1 = state.view.toPx(area, .{ .x = at.x + x1, .y = at.y });
+        const p0 = state.view.toPx(area, eqPt(l.lin, at, .{ .x = x0, .y = 0 }));
+        const p1 = state.view.toPx(area, eqPt(l.lin, at, .{ .x = x1, .y = 0 }));
         dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = px, .color = .{ .color = construction.baseline.opacity(0.7) } });
     }
     // Every object's box: fields faintest, then leaves and structures.
     for (r.boxes) |b| {
         const alpha: f32 = if (b.kind == .field) 0.18 else 0.35;
-        strokeQuad(area, b.corners, at, colors.select.opacity(alpha), px);
+        strokeQuad(area, b.corners, at, l.lin, colors.select.opacity(alpha), px);
     }
     const choice = eqChoice(a);
     if (choice) |c| {
         const mine = eqBoxOf(r, c.object, piece.base);
         const before = eqBoxOf(r, c.prev, piece.base);
         const after = eqBoxOf(r, c.next, piece.base);
-        if (before) |b| strokeQuad(area, b.corners, at, colors.select.opacity(0.6), 1.5 * px);
-        if (after) |b| strokeQuad(area, b.corners, at, colors.select.opacity(0.6), 1.5 * px);
+        if (before) |b| strokeQuad(area, b.corners, at, l.lin, colors.select.opacity(0.6), 1.5 * px);
+        if (after) |b| strokeQuad(area, b.corners, at, l.lin, colors.select.opacity(0.6), 1.5 * px);
         if (mine) |b| {
-            strokeQuad(area, b.corners, at, colors.select, 2 * px);
+            strokeQuad(area, b.corners, at, l.lin, colors.select, 2 * px);
             // Its own baseline, where it stands.
-            const p0 = state.view.toPx(area, .{ .x = at.x + b.baseline[0].x, .y = at.y + b.baseline[0].y });
-            const p1 = state.view.toPx(area, .{ .x = at.x + b.baseline[1].x, .y = at.y + b.baseline[1].y });
+            const p0 = state.view.toPx(area, eqPt(l.lin, at, b.baseline[0]));
+            const p1 = state.view.toPx(area, eqPt(l.lin, at, b.baseline[1]));
             dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 2 * px, .color = .{ .color = construction.baseline } });
             const bb = boxBounds(b);
             const cap: f64 = if (b.element < r.elements.len) r.elements[b.element].cap_height else 1;
@@ -35781,14 +35797,14 @@ fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.PlacedLabe
             if (changed) dvui.refresh(null, @src(), null);
         }
     }
-    if (eqSelection(q)) |sel| drawEqSelection(area, r, piece, sel, at);
+    if (eqSelection(q)) |sel| drawEqSelection(area, r, piece, sel, at, l.lin);
     if (q.head != null) return;
     if (q.offset < piece.base) return;
     const local = q.offset - piece.base;
     if (piece.len > 0 and (local < piece.from or local > piece.from + piece.len)) return;
     const c = caretAt(r, local) orelse return;
-    const p0 = state.view.toPx(area, .{ .x = at.x + c.x, .y = at.y + c.y0 });
-    const p1 = state.view.toPx(area, .{ .x = at.x + c.x, .y = at.y + c.y1 });
+    const p0 = state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y0 }));
+    const p1 = state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y1 }));
     markCaret(p0, p1);
     speckleCaret(p0, p1);
 }
@@ -35797,7 +35813,7 @@ fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.PlacedLabe
 /// `piece` (render `r`, drawn at `at`) draws: each object wholly inside it
 /// (the outermost), and a leaf partly inside it (some of a word's
 /// letters) from caret to caret.
-fn drawEqSelection(area: dvui.Rect.Physical, r: *const layout.render.Render, piece: EqPiece, sel: [2]u32, at: geom.Point) void {
+fn drawEqSelection(area: dvui.Rect.Physical, r: *const layout.render.Render, piece: EqPiece, sel: [2]u32, at: geom.Point, lin: geom.Affine) void {
     if (sel[1] <= piece.base) return;
     const lo = if (sel[0] > piece.base) sel[0] - piece.base else 0;
     const hi = sel[1] - piece.base;
@@ -35820,7 +35836,7 @@ fn drawEqSelection(area: dvui.Rect.Physical, r: *const layout.render.Render, pie
         if (inside) continue;
         if (b.start >= lo and b.end <= hi and b.start < b.end) {
             whole.append(a, .{ b.start, b.end }) catch return;
-            fillQuad(area, b.corners, at, tint);
+            fillQuad(area, b.corners, at, lin, tint);
             continue;
         }
         // A leaf partly selected: between the carets at the selection's
@@ -35832,13 +35848,13 @@ fn drawEqSelection(area: dvui.Rect.Physical, r: *const layout.render.Render, pie
         const x0 = @min(c0.x, c1.x);
         const x1 = @max(c0.x, c1.x);
         if (x1 <= x0) continue;
-        fillQuad(area, .{ .{ .x = x0, .y = bb.y0 }, .{ .x = x1, .y = bb.y0 }, .{ .x = x1, .y = bb.y1 }, .{ .x = x0, .y = bb.y1 } }, at, tint);
+        fillQuad(area, .{ .{ .x = x0, .y = bb.y0 }, .{ .x = x1, .y = bb.y0 }, .{ .x = x1, .y = bb.y1 }, .{ .x = x0, .y = bb.y1 } }, at, lin, tint);
     }
 }
 
-fn fillQuad(area: dvui.Rect.Physical, c: [4]geom.Point, at: geom.Point, colour: dvui.Color) void {
+fn fillQuad(area: dvui.Rect.Physical, c: [4]geom.Point, at: geom.Point, lin: geom.Affine, colour: dvui.Color) void {
     var pts: [4]dvui.Point.Physical = undefined;
-    for (c, &pts) |q, *o| o.* = state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
+    for (c, &pts) |q, *o| o.* = state.view.toPx(area, eqPt(lin, at, q));
     dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
 }
 
@@ -35883,7 +35899,7 @@ const HoverTarget = union(enum) {
     slot: struct { tile: TileId, parent: Parent, label: usize, box: geom.Box, offset: u32 },
     /// In an expression being edited: near an object's box (chosen by a
     /// press), or inside text (the caret put there).
-    eq_object: struct { start: u32, end: u32, corners: [4]geom.Point, at: geom.Point },
+    eq_object: struct { start: u32, end: u32, corners: [4]geom.Point, at: geom.Point, lin: geom.Affine = .identity },
     eq_caret: struct { offset: u32 },
 };
 
@@ -35935,8 +35951,7 @@ fn caretAt(r: *const layout.render.Render, off: u32) ?layout.render.Caret {
 /// The source offset in label `l` of panel `pi` (counted from `base` in
 /// what it is part of) whose caret is nearest worksheet point `p`.
 fn nearestCaret(pi: Parent, l: layout.place.PlacedLabel, p: geom.Point, src_len: u32) u32 {
-    const o = parentOrigin(pi);
-    const local: geom.Point = .{ .x = p.x - l.origin.x - o.x, .y = p.y - l.origin.y - o.y };
+    const local = eqLocal(l, parentOrigin(pi), p);
     var best: u32 = 0;
     var best_d: f64 = std.math.inf(f64);
     var off: u32 = 0;
@@ -35969,7 +35984,7 @@ fn hoverTargetAt(p: geom.Point) ?HoverTarget {
             const pi = state.model.parentAt(k);
             const piece = eqPiece(pi, l) orelse continue;
             const o = parentOrigin(pi);
-            const local: geom.Point = .{ .x = p.x - l.origin.x - o.x, .y = p.y - l.origin.y - o.y };
+            const local = eqLocal(l, o, p);
             for (l.render.boxes) |b| {
                 if (b.kind == .field) continue;
                 const bb = boxBounds(b);
@@ -35980,9 +35995,9 @@ fn hoverTargetAt(p: geom.Point) ?HoverTarget {
         };
         if (best) |h| {
             const o = parentOrigin(h.pi);
-            const local: geom.Point = .{ .x = p.x - h.l.origin.x - o.x, .y = p.y - h.l.origin.y - o.y };
+            const local = eqLocal(h.l, o, p);
             if (outlineDistance(boxBounds(h.b), local) <= tol)
-                return .{ .eq_object = .{ .start = h.b.start + h.base, .end = h.b.end + h.base, .corners = h.b.corners, .at = .{ .x = h.l.origin.x + o.x, .y = h.l.origin.y + o.y } } };
+                return .{ .eq_object = .{ .start = h.b.start + h.base, .end = h.b.end + h.base, .corners = h.b.corners, .at = .{ .x = h.l.origin.x + o.x, .y = h.l.origin.y + o.y }, .lin = h.l.lin } };
             _ = q;
             return .{ .eq_caret = .{ .offset = h.base + nearestCaret(h.pi, h.l, p, renderEnd(h.l)) } };
         }
@@ -36895,7 +36910,7 @@ fn drawHover(area: dvui.Rect.Physical) void {
             state.view.rect(area, x.box).stroke(.square, .{ .thickness = px, .color = .{ .color = hover } });
             dvui.cursorSet(.ibeam);
         },
-        .eq_object => |x| strokeQuad(area, x.corners, x.at, hover, 2.5 * px),
+        .eq_object => |x| strokeQuad(area, x.corners, x.at, x.lin, hover, 2.5 * px),
         .eq_caret => dvui.cursorSet(.ibeam),
     }
 }
@@ -37092,7 +37107,7 @@ fn eqBoxPress(p: geom.Point) bool {
         const o = parentOrigin(pi);
         for (placed.labels) |l| {
             const piece = eqPiece(pi, l) orelse continue;
-            const local: geom.Point = .{ .x = p.x - l.origin.x - o.x, .y = p.y - l.origin.y - o.y };
+            const local = eqLocal(l, o, p);
             for (l.render.boxes) |b| {
                 if (b.kind == .field or !insideQuad(b.corners, local)) continue;
                 if (best == null or b.nest > best.?.b.nest) best = .{ .b = b, .base = piece.base };
