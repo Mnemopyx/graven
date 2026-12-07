@@ -1,4 +1,7 @@
 const std = @import("std");
+/// The topology library and its OCCT backend (lib/topo), built by its own
+/// file so it can move to a repository of its own.
+const topo_lib = @import("lib/topo/build.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -57,12 +60,18 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    // Topology over geom (Vertex, Edge, Wire, Face; backends: geom, later OCCT).
-    const topo = b.addModule("graven_topo", .{
-        .root_source_file = b.path("lib/topo/root.zig"),
+    // The topology library (lib/topo: Vertex, Edge, Wire, Face, and its
+    // OCCT backend), a library of its own inside Graven (lib/topo/build.zig),
+    // and Graven's exact backend for it.
+    const topo = topo_lib.module(b, target, optimize, geom);
+    const topo_exact = b.addModule("graven_topo_exact", .{
+        .root_source_file = b.path("lib/topo_exact/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "graven_geom", .module = geom }},
+        .imports = &.{
+            .{ .name = "graven_topo", .module = topo },
+            .{ .name = "graven_geom", .module = geom },
+        },
     });
     const font = b.addModule("graven_font", .{
         .root_source_file = b.path("lib/font/root.zig"),
@@ -260,7 +269,7 @@ pub fn build(b: *std.Build) void {
     //                     prebuilt yet, such as macOS).
     // The command-line tools (graven, graven-fonts) do not need it.
     const occt_prefix = b.option([]const u8, "occt", "OCCT install prefix, instead of the prebuilt archive for the target");
-    const occt = resolveOcct(b, target, occt_prefix);
+    const occt = topo_lib.resolveOcct(b, target, occt_prefix);
 
     // GUI editor: zig build gui (fetches DVUI and SDL3 on first use).
     const gui_step = b.step("gui", "Build and run the GUI editor");
@@ -362,7 +371,7 @@ pub fn build(b: *std.Build) void {
     // (`-Dtest-filter=constraint`).
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
-    for ([_]*std.Build.Module{ geom, topo, font, layout, config, project, fontsearch, richtext, constraint, sketch, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, topo, topo_exact, font, layout, config, project, fontsearch, richtext, constraint, sketch, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).
@@ -451,7 +460,7 @@ pub fn build(b: *std.Build) void {
     }) })).step);
 
     // The OCCT bridge (OCCT resolved above): zig build occt-test, fab.
-    const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform, .topo = topo };
+    const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform, .topo = topo, .topo_exact = topo_exact };
     const occt_test_step = b.step("occt-test", "Build and run the OCCT bridge test");
     const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
     switch (occt) {
@@ -464,102 +473,15 @@ pub fn build(b: *std.Build) void {
     }
 }
 
-/// OCCT for this build: linked, missing (a step that fails, saying why and
-/// what to do), or pending (its package is being fetched: Zig runs the
-/// build script again once it is).
-const OcctFound = union(enum) { ok: Occt, missing: *std.Build.Step, pending };
-
-fn resolveOcct(b: *std.Build, target: std.Build.ResolvedTarget, prefix: ?[]const u8) OcctFound {
-    const occt: Occt = if (prefix) |p| .{ .prefix = p } else blk: {
-        const t = target.result;
-        const name = b.fmt("occt_{s}_{s}_{s}", .{ @tagName(t.cpu.arch), @tagName(t.os.tag), @tagName(t.abi) });
-        for (b.available_deps) |d| if (std.mem.eql(u8, d[0], name)) {
-            break :blk .{ .dep = b.lazyDependency(name, .{}) orelse return .pending };
-        };
-        return .{ .missing = &b.addFail(b.fmt(
-            "OCCT: there is no prebuilt OCCT for this target yet (no {s} in build.zig.zon). " ++
-                "Build one with scripts/build-occt.sh and pass -Docct=<its prefix>.",
-            .{name},
-        )).step };
-    };
-    // A build is tied to the zig that made it: its C++ is Zig's libc++.
-    if (occt.manifest(b)) |text| {
-        var lines = std.mem.tokenizeScalar(u8, text, '\n');
-        while (lines.next()) |line| if (std.mem.startsWith(u8, line, "zig=")) {
-            const built = std.mem.trim(u8, line["zig=".len..], " \r");
-            const running = @import("builtin").zig_version_string;
-            if (!std.mem.eql(u8, built, running))
-                return .{ .missing = &b.addFail(b.fmt("OCCT was built with zig {s}, but this is zig {s}: rebuild it with scripts/build-occt.sh", .{ built, running })).step };
-        };
-    }
-    return .{ .ok = occt };
-}
-
-/// The OCCT build to link: an install prefix, or the fetched release archive.
-const Occt = union(enum) {
-    prefix: []const u8,
-    dep: *std.Build.Dependency,
-
-    fn path(o: Occt, b: *std.Build, sub: []const u8) std.Build.LazyPath {
-        return switch (o) {
-            .prefix => |p| .{ .cwd_relative = b.fmt("{s}/{s}", .{ p, sub }) },
-            .dep => |d| d.path(sub),
-        };
-    }
-
-    /// Its MANIFEST (written by scripts/build-occt.sh), or null.
-    fn manifest(o: Occt, b: *std.Build) ?[]const u8 {
-        const io = b.graph.io;
-        return switch (o) {
-            .prefix => |p| std.Io.Dir.cwd().readFileAlloc(io, b.fmt("{s}/MANIFEST", .{p}), b.allocator, .limited(4096)) catch null,
-            .dep => |d| blk: {
-                const root = d.builder.root;
-                const sub = if (root.sub_path.len == 0) "MANIFEST" else b.fmt("{s}/MANIFEST", .{root.sub_path});
-                break :blk root.root_dir.handle.readFileAlloc(io, sub, b.allocator, .limited(4096)) catch null;
-            },
-        };
-    }
-};
-
-/// Static OCCT toolkits needed for planar faces, XDE and STEP output,
-/// general pipes (TKOffset), fillets and chamfers (TKFillet, TKBool), and
-/// glTF and OBJ output (TKDEGLTF, TKDEOBJ over TKRWMesh).
-const occt_toolkits = [_][]const u8{
-    "TKDEGLTF",   "TKDEOBJ",  "TKRWMesh",    "TKDESTEP",  "TKXCAF",     "TKVCAF",
-    "TKV3d",      "TKService", "TKHLR",      "TKOffset",  "TKFillet",   "TKBool",
-    "TKMesh",     "TKCAF",    "TKLCAF",      "TKCDF",     "TKXSBase",   "TKDE",
-    "TKBO",       "TKPrim",   "TKShHealing", "TKTopAlgo", "TKGeomAlgo", "TKBRep",
-    "TKGeomBase", "TKG3d",    "TKG2d",       "TKMath",    "TKernel",
-};
-
 /// The Graven modules graven-fab uses.
-const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module, topo: *std.Build.Module };
+const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module, topo: *std.Build.Module, topo_exact: *std.Build.Module };
 
-fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, mods: FabModules, test_step: *std.Build.Step, fab_step: *std.Build.Step) void {
-    // Zig 0.17 has no @cImport: the shim header becomes a module here.
-    const shim_h = b.addTranslateC(.{
-        .root_source_file = b.path("bridge/occt/occt_shim.h"),
-        .target = target,
-        .optimize = optimize,
-    });
-
-    const shim = shim_h.createModule();
-
-    // The bridge test.
-    const test_mod = occtModule(b, target, optimize, occt, b.path("bridge/occt/test/main.zig"), shim);
-    // lib/topo's OCCT backend.
-    const occt_topo = b.createModule(.{
-        .root_source_file = b.path("bridge/occt/topo.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "occt_shim", .module = shim },
-            .{ .name = "graven_topo", .module = mods.topo },
-        },
-    });
-    test_mod.addImport("occt_topo", occt_topo);
-    test_mod.addImport("graven_topo", mods.topo);
-    const exe = b.addExecutable(.{ .name = "occt-bridge-test", .root_module = test_mod });
+fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: topo_lib.Occt, mods: FabModules, test_step: *std.Build.Step, fab_step: *std.Build.Step) void {
+    const shim = topo_lib.shim(b, target, optimize);
+    // The library's OCCT test, its booleans checked against Graven's exact
+    // backend.
+    const occt_topo = topo_lib.occtBackend(b, target, optimize, shim, mods.topo);
+    const exe = topo_lib.occtTest(b, target, optimize, occt, shim, mods.topo, occt_topo, mods.topo_exact);
     b.installArtifact(exe);
     test_step.dependOn(&b.addRunArtifact(exe).step);
 
@@ -577,7 +499,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
                 .{ .name = "occt_topo", .module = occt_topo },
             },
         });
-        const ext_mod = occtModule(b, target, optimize, occt, b.path("bridge/occt/test/ext_main.zig"), shim);
+        const ext_mod = topo_lib.occtModule(b, target, optimize, occt, b.path("bridge/occt/test/ext_main.zig"), shim);
         ext_mod.addImport("wamr", wamr);
         ext_mod.addImport("wasm_geom", geom_host);
         ext_mod.addAnonymousImport("gridfinity_wasm", .{ .root_source_file = gridfinityWasm(b).getEmittedBin() });
@@ -597,7 +519,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
             .{ .name = "graven_platform", .module = mods.platform },
         },
     });
-    const fab_mod = occtModule(b, target, optimize, occt, b.path("apps/fab/main.zig"), shim);
+    const fab_mod = topo_lib.occtModule(b, target, optimize, occt, b.path("apps/fab/main.zig"), shim);
     fab_mod.addImport("occt_fab", fab);
     fab_mod.addImport("graven_layout", mods.layout);
     fab_mod.addImport("graven_fonts_folders", mods.folders);
@@ -625,13 +547,9 @@ fn editorFonts(b: *std.Build) ?*std.Build.Module {
     return b.createModule(.{ .root_source_file = wf.add("editor_fonts.zig", src.items) });
 }
 
-fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, gui: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module) struct { view3d: *std.Build.Module, shim: *std.Build.Module } {
-    const shim = b.addTranslateC(.{
-        .root_source_file = b.path("bridge/occt/occt_shim.h"),
-        .target = target,
-        .optimize = optimize,
-    }).createModule();
-    linkOcct(b, gui, occt);
+fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: topo_lib.Occt, gui: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module) struct { view3d: *std.Build.Module, shim: *std.Build.Module } {
+    const shim = topo_lib.shim(b, target, optimize);
+    topo_lib.linkOcct(b, gui, occt);
     return .{ .shim = shim, .view3d = b.createModule(.{
         .root_source_file = b.path("bridge/occt/view3d.zig"),
         .target = target,
@@ -642,41 +560,6 @@ fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             .{ .name = "graven_platform", .module = platform },
         },
     }) };
-}
-
-/// `mod` linking the OCCT shim and OCCT's toolkits (C++), the same on every
-/// target: static libraries in lib/, headers in include/opencascade
-/// (scripts/build-occt.sh lays a Windows build out so too). The shim is
-/// compiled with OCCT's own definitions: OCC_CONVERT_SIGNALS, which OCCT
-/// sets for every non-MSVC build (without it the headers define
-/// Standard_ErrorHandler::Callback inline, clashing with TKernel's at a
-/// Windows link); OCCT_STATIC_BUILD, so its headers do not declare
-/// dllimport on Windows; _USE_MATH_DEFINES for MinGW's M_PI; NOMINMAX.
-/// OCCT's Windows code calls a few system libraries Linux has in libc.
-fn linkOcct(b: *std.Build, mod: *std.Build.Module, occt: Occt) void {
-    mod.link_libc = true;
-    mod.link_libcpp = true;
-    mod.addIncludePath(b.path("bridge/occt"));
-    mod.addIncludePath(occt.path(b, "include/opencascade"));
-    mod.addCSourceFile(.{ .file = b.path("bridge/occt/occt_shim.cpp"), .flags = &.{ "-std=c++17", "-DOCCT_STATIC_BUILD", "-DOCC_CONVERT_SIGNALS", "-D_USE_MATH_DEFINES", "-DNOMINMAX" } });
-    for (occt_toolkits) |tk| mod.addObjectFile(occt.path(b, b.fmt("lib/lib{s}.a", .{tk})));
-    if (mod.resolved_target.?.result.os.tag == .windows)
-        for (occt_windows_libs) |lib| mod.linkSystemLibrary(lib, .{});
-}
-
-/// The Windows system libraries OCCT's toolkits call (adm/cmake/occt_csf.cmake).
-const occt_windows_libs = [_][]const u8{ "advapi32", "user32", "gdi32", "shell32", "ws2_32", "psapi", "winmm", "ole32" };
-
-/// A module rooted at `root` that links the OCCT shim and OCCT itself.
-fn occtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, root: std.Build.LazyPath, shim: *std.Build.Module) *std.Build.Module {
-    const mod = b.createModule(.{
-        .root_source_file = root,
-        .target = target,
-        .optimize = optimize,
-    });
-    mod.addImport("occt_shim", shim);
-    linkOcct(b, mod, occt);
-    return mod;
 }
 
 /// WAMR (WebAssembly Micro Runtime) built from its sources with zig cc and
@@ -748,18 +631,18 @@ fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     }
     const cflags: []const []const u8 = &.{ "-std=gnu99", "-fno-sanitize=undefined", "-Wno-everything" };
     m.addCSourceFiles(.{ .root = w, .flags = cflags, .files = &.{
-        "core/shared/mem-alloc/ems/ems_alloc.c",    "core/shared/mem-alloc/ems/ems_gc.c",
-        "core/shared/mem-alloc/ems/ems_hmu.c",      "core/shared/mem-alloc/ems/ems_kfc.c",
-        "core/shared/mem-alloc/mem_alloc.c",        "core/shared/utils/bh_assert.c",
-        "core/shared/utils/bh_bitmap.c",            "core/shared/utils/bh_common.c",
-        "core/shared/utils/bh_hashmap.c",           "core/shared/utils/bh_leb128.c",
-        "core/shared/utils/bh_list.c",              "core/shared/utils/bh_log.c",
-        "core/shared/utils/bh_queue.c",             "core/shared/utils/bh_vector.c",
-        "core/shared/utils/runtime_timer.c",        "core/iwasm/common/wasm_application.c",
-        "core/iwasm/common/wasm_blocking_op.c",     "core/iwasm/common/wasm_c_api.c",
-        "core/iwasm/common/wasm_exec_env.c",        "core/iwasm/common/wasm_loader_common.c",
-        "core/iwasm/common/wasm_memory.c",          "core/iwasm/common/wasm_native.c",
-        "core/iwasm/common/wasm_runtime_common.c",  "core/iwasm/common/wasm_shared_memory.c",
+        "core/shared/mem-alloc/ems/ems_alloc.c",        "core/shared/mem-alloc/ems/ems_gc.c",
+        "core/shared/mem-alloc/ems/ems_hmu.c",          "core/shared/mem-alloc/ems/ems_kfc.c",
+        "core/shared/mem-alloc/mem_alloc.c",            "core/shared/utils/bh_assert.c",
+        "core/shared/utils/bh_bitmap.c",                "core/shared/utils/bh_common.c",
+        "core/shared/utils/bh_hashmap.c",               "core/shared/utils/bh_leb128.c",
+        "core/shared/utils/bh_list.c",                  "core/shared/utils/bh_log.c",
+        "core/shared/utils/bh_queue.c",                 "core/shared/utils/bh_vector.c",
+        "core/shared/utils/runtime_timer.c",            "core/iwasm/common/wasm_application.c",
+        "core/iwasm/common/wasm_blocking_op.c",         "core/iwasm/common/wasm_c_api.c",
+        "core/iwasm/common/wasm_exec_env.c",            "core/iwasm/common/wasm_loader_common.c",
+        "core/iwasm/common/wasm_memory.c",              "core/iwasm/common/wasm_native.c",
+        "core/iwasm/common/wasm_runtime_common.c",      "core/iwasm/common/wasm_shared_memory.c",
         "core/iwasm/interpreter/wasm_interp_classic.c", "core/iwasm/interpreter/wasm_loader.c",
         "core/iwasm/interpreter/wasm_runtime.c",
     } });
@@ -775,9 +658,12 @@ fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     } else {
         m.addCSourceFiles(.{ .root = w, .flags = cflags, .files = &.{
             b.fmt("core/shared/platform/{s}/platform_init.c", .{plat}),
-            "core/shared/platform/common/posix/posix_blocking_op.c", "core/shared/platform/common/posix/posix_malloc.c",
-            "core/shared/platform/common/posix/posix_memmap.c",      "core/shared/platform/common/posix/posix_sleep.c",
-            "core/shared/platform/common/posix/posix_thread.c",      "core/shared/platform/common/posix/posix_time.c",
+            "core/shared/platform/common/posix/posix_blocking_op.c",
+            "core/shared/platform/common/posix/posix_malloc.c",
+            "core/shared/platform/common/posix/posix_memmap.c",
+            "core/shared/platform/common/posix/posix_sleep.c",
+            "core/shared/platform/common/posix/posix_thread.c",
+            "core/shared/platform/common/posix/posix_time.c",
         } });
     }
     // The call into a host function: per ABI, in assembly where WAMR has it.
@@ -790,8 +676,8 @@ fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     }
     if (asmjit_dep) |a| {
         const aj = [_][]const u8{
-            "ASMJIT_STATIC", "ASMJIT_NO_DEPRECATED", "ASMJIT_NO_BUILDER",    "ASMJIT_NO_COMPILER",   "ASMJIT_NO_JIT",
-            "ASMJIT_NO_LOGGING", "ASMJIT_NO_TEXT",   "ASMJIT_NO_VALIDATION", "ASMJIT_NO_INTROSPECTION", "ASMJIT_NO_INTRINSICS",
+            "ASMJIT_STATIC",     "ASMJIT_NO_DEPRECATED", "ASMJIT_NO_BUILDER",    "ASMJIT_NO_COMPILER",      "ASMJIT_NO_JIT",
+            "ASMJIT_NO_LOGGING", "ASMJIT_NO_TEXT",       "ASMJIT_NO_VALIDATION", "ASMJIT_NO_INTROSPECTION", "ASMJIT_NO_INTRINSICS",
             "ASMJIT_NO_AARCH64", "ASMJIT_NO_AARCH32",
         };
         for (aj) |d| m.addCMacro(d, "");
@@ -810,18 +696,18 @@ fn wamrModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         const cxx: []const []const u8 = &.{ "-std=c++17", "-fno-sanitize=undefined", "-Wno-everything" };
         m.addCSourceFiles(.{ .root = w, .flags = cxx, .files = &.{"core/iwasm/fast-jit/cg/x86-64/jit_codegen_x86_64.cpp"} });
         m.addCSourceFiles(.{ .root = a.path("src/asmjit"), .flags = cxx, .files = &.{
-            "core/archtraits.cpp",   "core/assembler.cpp",     "core/builder.cpp",     "core/codeholder.cpp",
-            "core/codewriter.cpp",   "core/compiler.cpp",      "core/constpool.cpp",   "core/cpuinfo.cpp",
-            "core/emithelper.cpp",   "core/emitter.cpp",       "core/emitterutils.cpp", "core/environment.cpp",
-            "core/errorhandler.cpp", "core/formatter.cpp",     "core/func.cpp",        "core/funcargscontext.cpp",
-            "core/globals.cpp",      "core/inst.cpp",          "core/jitallocator.cpp", "core/jitruntime.cpp",
-            "core/logger.cpp",       "core/operand.cpp",       "core/osutils.cpp",     "core/ralocal.cpp",
-            "core/rapass.cpp",       "core/rastack.cpp",       "core/string.cpp",      "core/support.cpp",
-            "core/target.cpp",       "core/type.cpp",          "core/virtmem.cpp",     "core/zone.cpp",
-            "core/zonehash.cpp",     "core/zonelist.cpp",      "core/zonestack.cpp",   "core/zonetree.cpp",
-            "core/zonevector.cpp",   "x86/x86assembler.cpp",   "x86/x86builder.cpp",   "x86/x86compiler.cpp",
-            "x86/x86emithelper.cpp", "x86/x86formatter.cpp",   "x86/x86func.cpp",      "x86/x86instapi.cpp",
-            "x86/x86instdb.cpp",     "x86/x86operand.cpp",     "x86/x86rapass.cpp",
+            "core/archtraits.cpp",   "core/assembler.cpp",   "core/builder.cpp",      "core/codeholder.cpp",
+            "core/codewriter.cpp",   "core/compiler.cpp",    "core/constpool.cpp",    "core/cpuinfo.cpp",
+            "core/emithelper.cpp",   "core/emitter.cpp",     "core/emitterutils.cpp", "core/environment.cpp",
+            "core/errorhandler.cpp", "core/formatter.cpp",   "core/func.cpp",         "core/funcargscontext.cpp",
+            "core/globals.cpp",      "core/inst.cpp",        "core/jitallocator.cpp", "core/jitruntime.cpp",
+            "core/logger.cpp",       "core/operand.cpp",     "core/osutils.cpp",      "core/ralocal.cpp",
+            "core/rapass.cpp",       "core/rastack.cpp",     "core/string.cpp",       "core/support.cpp",
+            "core/target.cpp",       "core/type.cpp",        "core/virtmem.cpp",      "core/zone.cpp",
+            "core/zonehash.cpp",     "core/zonelist.cpp",    "core/zonestack.cpp",    "core/zonetree.cpp",
+            "core/zonevector.cpp",   "x86/x86assembler.cpp", "x86/x86builder.cpp",    "x86/x86compiler.cpp",
+            "x86/x86emithelper.cpp", "x86/x86formatter.cpp", "x86/x86func.cpp",       "x86/x86instapi.cpp",
+            "x86/x86instdb.cpp",     "x86/x86operand.cpp",   "x86/x86rapass.cpp",
         } });
     }
     // Its embedding API as a Zig module (Zig 0.17 has no @cImport).
@@ -856,15 +742,7 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
     gui.addImport("wamr", wamr);
     // Geometry for extensions (bridge/occt/wasm_geom.zig), over the GUI's
     // own OCCT shim, and the example extension that uses it.
-    const occt_topo = b.createModule(.{
-        .root_source_file = b.path("bridge/occt/topo.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "occt_shim", .module = shim },
-            .{ .name = "graven_topo", .module = topo },
-        },
-    });
+    const occt_topo = topo_lib.occtBackend(b, target, optimize, shim, topo);
     gui.addImport("wasm_geom", b.createModule(.{
         .root_source_file = b.path("bridge/occt/wasm_geom.zig"),
         .target = target,
@@ -948,4 +826,3 @@ fn packageExtension(b: *std.Build, id: []const u8) std.Build.LazyPath {
     };
     return out;
 }
-

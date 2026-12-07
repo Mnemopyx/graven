@@ -78,7 +78,9 @@ Early, with a working editor. For the full inventory, what is agreed but not bui
 | `examples` | Example parts (HP-15C keypad, PC keyboard, Eurorack panel, hex tiles), read-only, with their fonts, keycap models and tests (see `examples/README.md`) |
 | `lib/testdata` | Test fonts with known glyph areas, made by `tools/make-test-fonts.py` |
 | `apps/cli` | `graven` command-line tool |
-| `bridge/occt` | The OCCT bridge: a C shim over OCCT that writes STEP with XDE names and colours |
+| `lib/topo` | The topology library, a library of its own inside Graven (to move to its own repository later): Vertex, Edge, Wire, Face with stable names through operations; backends per operation; its OCCT backend and the C shim over OCCT (`lib/topo/occt`: solids, STEP with XDE names and colours, meshes, glTF, OBJ); its own build file. [lib/topo/README.md](lib/topo/README.md) lists its dependencies |
+| `lib/topo_exact` | Graven's backend for `lib/topo`: its booleans on Graven's exact 2D geometry |
+| `bridge/occt` | Graven's uses of OCCT through the shim: parts as solids (`fab.zig`, graven-fab), the 3D views (`view3d.zig`), geometry for Wasm extensions (`wasm_geom.zig`) |
 | `scripts/build-occt.sh` | Builds a minimal static OCCT 8.0.1 with `zig c++` |
 
 Planned application not yet started: the proof sheet. Libraries never touch the file system or console; applications do.
