@@ -143,11 +143,16 @@ const State = if (dvui.backend.kind != .sdl3) struct {} else struct {
     dev: *c3.SDL_GPUDevice,
     pipeline: *c3.SDL_GPUGraphicsPipeline,
     edge_pipeline: *c3.SDL_GPUGraphicsPipeline,
+    /// Translucent faces (the canvas's plane): blended over what is
+    /// drawn, writing no depth.
+    clear_pipeline: *c3.SDL_GPUGraphicsPipeline,
     depth_format: c3.SDL_GPUTextureFormat,
     samples: c3.SDL_GPUSampleCount,
     vbuf: ?*c3.SDL_GPUBuffer = null,
     vcap: u32 = 0,
     vcount: u32 = 0,
+    /// The vertices from here on are translucent, drawn after the rest.
+    vclear: u32 = 0,
     ebuf: ?*c3.SDL_GPUBuffer = null,
     ecap: u32 = 0,
     ecount: u32 = 0,
@@ -245,7 +250,25 @@ fn setup(dev: *c3.SDL_GPUDevice) ?State {
         c3.SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
         return null;
     };
-    return .{ .dev = dev, .pipeline = pipeline, .edge_pipeline = edge_pipeline, .depth_format = depth_format, .samples = samples };
+    var pc = pi;
+    var cct = ct;
+    cct.blend_state = .{
+        .enable_blend = true,
+        .src_color_blendfactor = c3.SDL_GPU_BLENDFACTOR_ONE,
+        .dst_color_blendfactor = c3.SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        .color_blend_op = c3.SDL_GPU_BLENDOP_ADD,
+        .src_alpha_blendfactor = c3.SDL_GPU_BLENDFACTOR_ONE,
+        .dst_alpha_blendfactor = c3.SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        .alpha_blend_op = c3.SDL_GPU_BLENDOP_ADD,
+    };
+    pc.target_info.color_target_descriptions = &cct;
+    pc.depth_stencil_state.enable_depth_write = false;
+    const clear_pipeline = c3.SDL_CreateGPUGraphicsPipeline(dev, &pc) orelse {
+        c3.SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        c3.SDL_ReleaseGPUGraphicsPipeline(dev, edge_pipeline);
+        return null;
+    };
+    return .{ .dev = dev, .pipeline = pipeline, .edge_pipeline = edge_pipeline, .clear_pipeline = clear_pipeline, .depth_format = depth_format, .samples = samples };
 }
 
 /// The GPU's state for 3D, made the first time it is asked for.
@@ -277,14 +300,16 @@ pub fn meshUploaded(key: u64) bool {
 }
 
 /// Uploads `verts` (three per triangle) and `edges` (six per segment) as
-/// the mesh to draw, unless the one held already has this `key`.
-pub fn uploadMesh(key: u64, verts: []const MeshVertex, edges: []const EdgeVertex) bool {
+/// the mesh to draw, unless the one held already has this `key`. The
+/// vertices from `clear_from` on are translucent: drawn last, blended.
+pub fn uploadMesh(key: u64, verts: []const MeshVertex, edges: []const EdgeVertex, clear_from: usize) bool {
     if (dvui.backend.kind != .sdl3) return false;
     const s = get() orelse return false;
     if (s.key == key) return true;
     s.key = std.math.maxInt(u64);
     if (!upload(s, &s.vbuf, &s.vcap, std.mem.sliceAsBytes(verts))) return false;
     s.vcount = @intCast(verts.len);
+    s.vclear = @intCast(@min(clear_from, verts.len));
     if (!upload(s, &s.ebuf, &s.ecap, std.mem.sliceAsBytes(edges))) return false;
     s.ecount = @intCast(edges.len);
     s.key = key;
@@ -429,7 +454,7 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
     c3.SDL_BindGPUGraphicsPipeline(pass, s.pipeline);
     c3.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = s.vbuf, .offset = 0 }, 1);
     c3.SDL_PushGPUVertexUniformData(cmd, 0, &u, @sizeOf(Uniforms));
-    c3.SDL_DrawGPUPrimitives(pass, s.vcount, 1, 0, 0);
+    if (s.vclear > 0) c3.SDL_DrawGPUPrimitives(pass, s.vclear, 1, 0, 0);
     if (cam.edge_half_px > 0 and s.ecount > 0 and s.ebuf != null) {
         // Pulled forward by about a pixel's worth of depth, at least a
         // hundredth of a millimetre.
@@ -439,6 +464,12 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
         c3.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = s.ebuf, .offset = 0 }, 1);
         c3.SDL_PushGPUVertexUniformData(cmd, 0, &eu, @sizeOf(EdgeUniforms));
         c3.SDL_DrawGPUPrimitives(pass, s.ecount, 1, 0, 0);
+    }
+    if (s.vcount > s.vclear) {
+        c3.SDL_BindGPUGraphicsPipeline(pass, s.clear_pipeline);
+        c3.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = s.vbuf, .offset = 0 }, 1);
+        c3.SDL_PushGPUVertexUniformData(cmd, 0, &u, @sizeOf(Uniforms));
+        c3.SDL_DrawGPUPrimitives(pass, s.vcount - s.vclear, 1, s.vclear, 0);
     }
     c3.SDL_EndGPURenderPass(pass);
     if (!c3.SDL_SubmitGPUCommandBuffer(cmd)) return false;

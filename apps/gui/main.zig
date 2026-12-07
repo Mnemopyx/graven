@@ -18375,6 +18375,14 @@ fn addPlane(a: std.mem.Allocator, pl: [2][2]f64, into: *occt3d.Mesh) !void {
     into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = into.edges, .skipped = into.skipped };
 }
 const canvas_plane: layout.model.FabColour = .{ .name = "Canvas", .color = .{ .r = 0xc9, .g = 0xcc, .b = 0xcf } };
+/// The plane's opacity in 3D: translucent, so an object's underside
+/// shows through it from below (the owner, 2026-12-07).
+const plane_alpha: u8 = 110;
+
+/// Whether a face's colour is the canvas's plane's (`addPlane`).
+fn isPlane(c: layout.model.FabColour) bool {
+    return c.name.ptr == canvas_plane.name.ptr;
+}
 
 
 fn vsub(p: [3]f64, q: [3]f64) [3]f64 {
@@ -18423,18 +18431,29 @@ fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
         const verts = ar.alloc(gpu.MeshVertex, 3 * ms.tris.len) catch return null;
         var lo: [3]f64 = @splat(std.math.inf(f64));
         var hi: [3]f64 = @splat(-std.math.inf(f64));
-        for (ms.tris, 0..) |t, k| {
-            const p0 = v64(ms.pos[t[0]]);
-            const n = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
-            const col = ms.colour[k].color;
-            const fixed = display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b });
-            for (t, 0..) |vi, j| {
-                const p = ms.pos[vi];
-                for (0..3) |a| {
-                    lo[a] = @min(lo[a], p[a]);
-                    hi[a] = @max(hi[a], p[a]);
+        // Opaque faces first, then the translucent plane's, which the GPU
+        // draws last, blended (`clear_from`).
+        var at: usize = 0;
+        var clear_from: usize = 0;
+        for (0..2) |pass| {
+            if (pass == 1) clear_from = 3 * at;
+            for (ms.tris, 0..) |t, k| {
+                const clear = isPlane(ms.colour[k]);
+                if (clear != (pass == 1)) continue;
+                const p0 = v64(ms.pos[t[0]]);
+                const n = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
+                const col = ms.colour[k].color;
+                const fixed = display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b });
+                const alpha: u8 = if (clear) plane_alpha else 255;
+                for (t, 0..) |vi, j| {
+                    const p = ms.pos[vi];
+                    for (0..3) |a| {
+                        lo[a] = @min(lo[a], p[a]);
+                        hi[a] = @max(hi[a], p[a]);
+                    }
+                    verts[3 * at + j] = .{ .pos = p, .normal = .{ @floatCast(n[0]), @floatCast(n[1]), @floatCast(n[2]) }, .colour = .{ fixed.r, fixed.g, fixed.b, alpha } };
                 }
-                verts[3 * k + j] = .{ .pos = p, .normal = .{ @floatCast(n[0]), @floatCast(n[1]), @floatCast(n[2]) }, .colour = .{ fixed.r, fixed.g, fixed.b, 255 } };
+                at += 1;
             }
         }
         // Feature edges, each in a colour that stands off its part's: a
@@ -18445,7 +18464,9 @@ fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
         const Spot = struct { colour: [4]u8, mixed: bool };
         var spots: std.AutoHashMapUnmanaged([3]i32, Spot) = .empty;
         for (ms.tris, 0..) |t, k| for (t) |vi| {
-            const col = verts[3 * k].colour;
+            const c0 = ms.colour[k].color;
+            const fc = display.fix(dvui.Color{ .r = c0.r, .g = c0.g, .b = c0.b });
+            const col: [4]u8 = .{ fc.r, fc.g, fc.b, 255 };
             vcol[vi] = col;
             const g = spots.getOrPut(ar, spotKey(ms.pos[vi])) catch return null;
             if (!g.found_existing) {
@@ -18470,7 +18491,7 @@ fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
             }
             for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[e[0]], .p1 = ms.pos[e[1]], .corner = cn, .colour = ec };
         }
-        if (!gpu.uploadMesh(key, verts, everts[0 .. 6 * kept])) return null;
+        if (!gpu.uploadMesh(key, verts, everts[0 .. 6 * kept], clear_from)) return null;
         gpu_mesh_box = if (ms.tris.len > 0) .{ lo, hi } else .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
     }
     return gpu_mesh_box;
@@ -18509,6 +18530,7 @@ fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) vo
     // an exact order: up through the heights, at each one the walls
     // reaching up to it (farthest first), then the tops at it. A top hides
     // what is below it in its footprint and nothing below covers it.
+    const below = c.pitch > std.math.pi / 2.0;
     const Item = struct { t: u32, level: f32, top: bool, depth: f32 };
     var items: std.ArrayList(Item) = .empty;
     for (ms.tris, 0..) |t, k| {
@@ -18516,11 +18538,14 @@ fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) vo
         const p1 = v64(ms.pos[t[1]]);
         const p2 = v64(ms.pos[t[2]]);
         const n = vcross(vsub(p1, p0), vsub(p2, p0));
-        if (vdot(n, ax[2]) >= 0) continue;
+        // The plane shows from both sides (seen through from below).
+        if (vdot(n, ax[2]) >= 0 and !isPlane(ms.colour[k])) continue;
         const mid: [3]f64 = .{ (p0[0] + p1[0] + p2[0]) / 3, (p0[1] + p1[1] + p2[1]) / 3, (p0[2] + p1[2] + p2[2]) / 3 };
         const nz = @abs(vunit(n)[2]);
         const top = nz > 0.99;
-        const level = if (top) mid[2] else @max(p0[2], @max(p1[2], p2[2]));
+        // From below, the same order mirrored: down through the heights,
+        // the flat faces (bottoms) hiding what is above them.
+        const level = if (top) (if (below) -mid[2] else mid[2]) else if (below) -@min(p0[2], @min(p1[2], p2[2])) else @max(p0[2], @max(p1[2], p2[2]));
         items.append(ar, .{ .t = @intCast(k), .level = @floatCast(@round(level * 1e4) / 1e4), .top = top, .depth = @floatCast(vdot(vsub(mid, c.target), ax[2])) }) catch return;
     }
     std.mem.sort(Item, items.items, {}, struct {
@@ -18545,7 +18570,7 @@ fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) vo
             const shade: f32 = @floatCast(0.45 + 0.55 * @max(0, vdot(n, light)));
             const col = ms.colour[it.t].color;
             const base = display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b });
-            const lit: dvui.Color = .{ .r = @intFromFloat(@as(f32, @floatFromInt(base.r)) * shade), .g = @intFromFloat(@as(f32, @floatFromInt(base.g)) * shade), .b = @intFromFloat(@as(f32, @floatFromInt(base.b)) * shade) };
+            const lit: dvui.Color = .{ .r = @intFromFloat(@as(f32, @floatFromInt(base.r)) * shade), .g = @intFromFloat(@as(f32, @floatFromInt(base.g)) * shade), .b = @intFromFloat(@as(f32, @floatFromInt(base.b)) * shade), .a = if (isPlane(ms.colour[it.t])) plane_alpha else 255 };
             var v: [3]dvui.Point.Physical = undefined;
             for (t, &v) |vi, *o| {
                 const q = vsub(v64(ms.pos[vi]), c.target);
@@ -19034,7 +19059,9 @@ fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, ca
                 for (0..3) |k| cam.target[k] += (-dx * ax[0][k] + dy * ax[1][k]) / cam.ppm;
             } else {
                 cam.yaw -= dx * turn;
-                cam.pitch = std.math.clamp(cam.pitch - dy * turn, 0, 1.55);
+                // Over the top and round to straight underneath (the owner,
+                // 2026-12-07): from above (0) to below (pi).
+                cam.pitch = std.math.clamp(cam.pitch - dy * turn, 0, std.math.pi);
             }
             mfg_drag = me.p;
             dvui.refresh(null, @src(), null);
