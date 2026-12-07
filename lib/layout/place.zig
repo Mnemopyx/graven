@@ -53,6 +53,9 @@ pub const PlacedTile = struct {
     /// placed upright in its boxes, then mapped by this whole (with its
     /// text), as a turned track's content is.
     xf: ?geom.Affine = null,
+    /// Its face before `xf` (or its track's transform) mapped it: where its
+    /// slots' boxes are laid out, then mapped by the same.
+    face_upright: ?Box = null,
 };
 
 pub const PlacedLabel = struct {
@@ -2983,6 +2986,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
                 t.shapes = try art.transformShapes(a, t.shapes, mx);
                 t.pitch_box = mappedBox(t.pitch_box, mx);
                 t.body = mappedBox(t.body, mx);
+                t.face_upright = t.face;
                 t.face = mappedBox(t.face, mx);
             }
             for (placed_labels.items) |*l| {

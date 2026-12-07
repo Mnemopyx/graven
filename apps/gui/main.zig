@@ -37195,12 +37195,28 @@ fn trackOutline(pi: Parent, ri: usize) []const geom.Point {
 fn drawTileTracks(area: dvui.Rect.Physical, pi: Parent, t: layout.place.PlacedTile) void {
     const px = dvui.windowNaturalScale();
     const edited = exprTrackOf(t.id);
+    // A turned tile (a closed track's piece, a turned track's): its slots
+    // laid out on its upright face, then turned with it, as its text is.
+    const mx: ?geom.Affine = if (t.face_upright != null) t.xf orelse regionMatrix(pi, t.region) else null;
+    const face = if (mx != null) t.face_upright.? else t.face;
     for (state.model.prototypeOf(t.id).tracks) |tt| {
-        const b = tt.place.inset.inset(t.face);
+        const b = tt.place.inset.inset(face);
         if (!(b.width() > 0 and b.height() > 0)) continue;
         const strong = edited != null and edited.? == tt.id;
-        guideBox(area, onSheet(pi, b), if (strong) colors.select.opacity(0.8) else colors.construction.opacity(0.7), px);
+        const colour = if (strong) colors.select.opacity(0.8) else colors.construction.opacity(0.7);
+        if (mx) |m| {
+            var pts = [_]geom.Point{ .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x0, .y = b.y0 } };
+            for (&pts) |*q| q.* = onSheetPoint(pi, m.apply(q.*));
+            guideOutline(area, &pts, colour, px);
+        } else guideBox(area, onSheet(pi, b), colour, px);
     }
+}
+
+/// Track `ri`'s transform in `pi` (its turn and its transform), if any.
+fn regionMatrix(pi: Parent, ri: usize) ?geom.Affine {
+    const regs = state.model.regionsIn(pi);
+    if (ri >= regs.len) return null;
+    return regs[ri].matrix();
 }
 
 /// A closed outline through `pts` (sheet mm), thin, as construction
