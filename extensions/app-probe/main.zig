@@ -23,6 +23,7 @@ const app = struct {
     extern "graven_app" fn action(n: [*]const u8, nl: usize, arg: i32) i32;
     extern "graven_app" fn events() i32;
     extern "graven_app" fn reply(b: [*]u8, bl: usize) i32;
+    extern "graven_app" fn resource(n: [*]const u8, nl: usize, b: [*]u8, bl: usize) i32;
 };
 
 fn text(s: []const u8) void {
@@ -69,6 +70,9 @@ var heard: [6][48]u8 = undefined;
 var heard_len: [6]usize = @splat(0);
 var heard_n: usize = 0;
 var started = false;
+var version: [96]u8 = undefined;
+var version_len: usize = 0;
+var manifest_len: i32 = -1;
 
 fn keep(dst: []u8, src: []const u8) usize {
     const n = @min(dst.len, src.len);
@@ -107,11 +111,21 @@ export fn frame() void {
         started = true;
         if (app.ops() == 0) op_count = count(reply());
         if (app.actions("", 0) == 0) action_count = count(reply());
+        // One of its own resources, packed in its zip (extension.toml,
+        // [resources] readme): its first line.
+        var mb: [1024]u8 = undefined;
+        manifest_len = app.resource("readme", 6, &mb, mb.len);
+        if (manifest_len > 0) {
+            const n: usize = @min(@as(usize, @intCast(manifest_len)), mb.len);
+            const line = std.mem.sliceTo(mb[0..n], '\n');
+            version_len = keep(&version, std.mem.trimStart(u8, line, "# "));
+        }
     }
     listen();
     graven.heading("Extension API probe", 19);
     printed("{d} op-log actions and {d} interface actions reachable by name.", .{ op_count, action_count });
     printed("Document revision {d}; context: {s}", .{ revision, context[0..context_len] });
+    printed("Its resource readme (README.md, in its zip): {d} bytes, \"{s}\"", .{ manifest_len, version[0..version_len] });
     graven.gap(6);
 
     if (button("Make a panel (op placePanel)")) {

@@ -1,0 +1,17 @@
+# Graven extension: what it is, the host interfaces it was written for,
+# and the files packaged with it (apps/gui/ext_package.zig).
+
+[extension]
+id = "colour-mixer"
+name = "Colour mixer"
+version = "0.1.0"
+kind = "widgets"
+# The module in the zip: its file name (the build compiles main.zig to it).
+module = "colour-mixer.wasm"
+description = "A sample extension drawing its own widgets."
+
+[api]
+graven = "1.0"
+
+[resources]
+icon = "icon.svg"

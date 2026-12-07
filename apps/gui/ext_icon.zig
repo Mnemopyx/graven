@@ -1,5 +1,5 @@
 //! Each extension's icon in the ribbon (the owner, 2026-12-07): the SVG
-//! its .wasm carries in section `graven.icon` (rules: ext_icon_rules.zig),
+//! its zip carries as its `icon` resource (rules: ext_icon_rules.zig),
 //! else one made for it: a block in a role slot's colour (chosen by its
 //! id, so always the same) carrying its initials.
 
@@ -11,7 +11,7 @@ const rules = @import("ext_icon_rules.zig");
 const wasm_widgets = @import("wasm_widgets.zig");
 const platform = @import("graven_platform");
 
-const n_exts = wasm_widgets.exts.len;
+const n_exts = wasm_widgets.max_exts;
 var cache: [n_exts]?[]const u8 = @splat(null);
 /// Whether the cache was made for a dark scheme.
 var cache_dark = false;
@@ -22,7 +22,7 @@ pub var generated: [n_exts]bool = @splat(false);
 
 /// Extension `i`'s icon (TinyVG), made the first time it is asked for.
 pub fn icon(i: usize) ?[]const u8 {
-    if (i >= n_exts) return null;
+    if (i >= wasm_widgets.exts.len) return null;
     const gpa = dvui.currentWindow().gpa;
     const dark = dvui.themeGet().dark;
     if (dark != cache_dark) {
@@ -39,7 +39,7 @@ pub fn icon(i: usize) ?[]const u8 {
     // GRAVEN_EXT_ICON=made: every extension's icon made by Graven, to see
     // the fallback.
     const own = if (platform.env("GRAVEN_EXT_ICON")) |v| !std.mem.eql(u8, v, "made") else true;
-    if (if (own) rules.customSection(x.wasm, rules.section) else null) |svg| {
+    if (if (own) wasm_widgets.resourceOf(x, "icon") else null) |svg| {
         if (rules.problem(svg)) |why| {
             problems[i] = why;
         } else if (dvui.svgToTvg(gpa, if (dark) rules.darkened(arena.allocator(), svg) catch svg else svg)) |t| {

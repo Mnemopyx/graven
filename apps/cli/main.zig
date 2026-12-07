@@ -12,10 +12,11 @@ const folders = @import("graven_fonts_folders");
 const local_fonts = @import("graven_fonts_local");
 
 const ext_icon_rules = @import("ext_icon_rules");
+const ext_package = @import("ext_package");
 
 const usage =
-    \\usage: graven icon-check <icon.svg | extension.wasm>
-    \\         Checks an extension's icon (an SVG, or the graven.icon section of its .wasm)
+    \\usage: graven icon-check <icon.svg | extension.zip>
+    \\         Checks an extension's icon (an SVG, or the icon its zip's extension.toml names)
     \\         against the rules Graven draws it by: 24-unit view box, shapes only, Style B's
     \\         ink and slot colours. Exit 0: it would be used; 1: why not.
     \\       graven svg <font file> <text> <cap height mm> <out.svg>
@@ -189,13 +190,23 @@ fn iconCheck(init: std.process.Init, path: []const u8) !void {
     const io = init.io;
     const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, init.gpa, .limited(64 << 20));
     defer init.gpa.free(bytes);
-    const icon = if (std.mem.startsWith(u8, bytes, "\x00asm"))
-        ext_icon_rules.customSection(bytes, ext_icon_rules.section) orelse {
-            std.debug.print("{s}: no {s} section: Graven makes an icon from its initials\n", .{ path, ext_icon_rules.section });
+    // An extension's zip: the file its extension.toml names as its icon.
+    const icon = if (std.mem.startsWith(u8, bytes, "PK")) blk: {
+        const toml = (ext_package.entry(bytes, ext_package.toml_name) orelse {
+            std.debug.print("{s}: no extension.toml in it\n", .{path});
             std.process.exit(1);
-        }
-    else
-        bytes;
+        });
+        const toml_text = ext_package.read(init.arena.allocator(), toml) catch "";
+        const file = ext_package.tomlString(toml_text, "resources", "icon") orelse {
+            std.debug.print("{s}: names no icon under [resources]: Graven makes an icon from its initials\n", .{path});
+            std.process.exit(1);
+        };
+        const e = ext_package.entry(bytes, file) orelse {
+            std.debug.print("{s}: its icon {s} is not in it\n", .{ path, file });
+            std.process.exit(1);
+        };
+        break :blk ext_package.read(init.arena.allocator(), e) catch "";
+    } else bytes;
     if (ext_icon_rules.problem(icon)) |why| {
         std.debug.print("{s}: not used: {s}\n", .{ path, why });
         std.process.exit(1);

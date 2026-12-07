@@ -31,16 +31,30 @@ const dvui = @import("dvui");
 const c = @import("wamr");
 const platform = @import("graven_platform");
 const wasm_geom = @import("wasm_geom");
+const ext_package = @import("ext_package.zig");
+const config = @import("graven_config");
 
 pub const Solid = wasm_geom.Solid;
 
-/// A module Graven carries built in (built for wasm32-freestanding by
-/// build.zig and embedded), and how it is running.
+/// An extension (a .zip: ext_package.zig): built in (packed by build.zig
+/// and embedded) or installed (a zip in the extensions folder), and how
+/// it is running.
 pub const Ext = struct {
-    /// Its stable name, which generated objects record.
+    /// Its stable name, which generated objects record (extension.toml).
     id: []const u8,
     name: []const u8,
+    /// "geometry" (it declares operations; their results are generated
+    /// objects) or "widgets" (it draws its own).
+    kind: []const u8 = "widgets",
+    /// Its own version (`[extension] version`) and what it says it does.
+    version: []const u8 = "",
+    description: []const u8 = "",
+    /// The package (zip) and, within it, its extension.toml and module.
+    pkg: []const u8,
+    toml: []const u8,
     wasm: []const u8,
+    /// Where it was installed from (empty: built in).
+    path: []const u8 = "",
     started: bool = false,
     failed: ?[]const u8 = null,
     module: c.wasm_module_t = null,
@@ -88,20 +102,125 @@ pub const Param = struct {
     default: f64 = 0,
 };
 
-/// The built-in modules: the colour mixer (widgets only) and the example
-/// extension, a Gridfinity bin generator (widgets and geometry).
-pub var exts = [_]Ext{
-    .{ .id = "colour-mixer", .name = "Colour mixer", .wasm = @embedFile("wasm_sample") },
-    .{ .id = "gridfinity", .name = "Gridfinity bin", .wasm = @embedFile("wasm_gridfinity") },
-    .{ .id = "app-probe", .name = "Extension API probe", .wasm = @embedFile("wasm_probe") },
-};
+/// The built-in extensions (extensions/<id>/, packed by build.zig), then
+/// those installed (`loadInstalled`).
+const builtins = [_]Ext{ builtin("colour-mixer"), builtin("gridfinity"), builtin("app-probe") };
+pub const max_exts = 64;
+var store: [max_exts]Ext = builtins ++ @as([max_exts - builtins.len]Ext, undefined);
+pub var exts: []Ext = store[0..builtins.len];
+
+/// Built-in extension `id`: its zip, embedded, its id, name and kind read
+/// from its extension.toml when Graven is built (stored entries: slices
+/// of the zip).
+fn builtin(comptime id: []const u8) Ext {
+    const pkg = @embedFile("ext_" ++ id);
+    const toml = (ext_package.entry(pkg, ext_package.toml_name) orelse @compileError("extension " ++ id ++ " has no extension.toml")).data;
+    const module = ext_package.tomlString(toml, "extension", "module") orelse @compileError("extension " ++ id ++ ": no [extension] module");
+    const wasm = (ext_package.entry(pkg, module) orelse @compileError("extension " ++ id ++ " has no " ++ module)).data;
+    const tid = ext_package.tomlString(toml, "extension", "id") orelse @compileError("extension " ++ id ++ ": no [extension] id");
+    if (!std.mem.eql(u8, tid, id)) @compileError("extension directory " ++ id ++ " holds id " ++ tid);
+    return .{
+        .id = id,
+        .name = ext_package.tomlString(toml, "extension", "name") orelse id,
+        .kind = ext_package.tomlString(toml, "extension", "kind") orelse "widgets",
+        .version = ext_package.tomlString(toml, "extension", "version") orelse "",
+        .description = ext_package.tomlString(toml, "extension", "description") orelse "",
+        .pkg = pkg,
+        .toml = toml,
+        .wasm = wasm,
+    };
+}
+
+/// An installed package not loaded, and why.
+pub const Refused = struct { path: []const u8, why: []const u8 };
+pub var refused: std.ArrayList(Refused) = .empty;
+
+/// The installed extensions: every .zip in the extensions folder
+/// (`GRAVEN_EXTENSIONS`, else `<data>/extensions`), after the built-ins.
+/// One whose id is taken, or that cannot be read, is refused (listed in
+/// `refused`, and logged). Once, at start.
+pub fn loadInstalled() void {
+    const a = std.heap.page_allocator;
+    // The built-ins checked as installed ones are: one that fails is
+    // marked failed (never started), its reason in Properties.
+    for (exts[0..builtins.len]) |*x| if (validate(a, x.toml, x.wasm)) |why| {
+        x.started = true;
+        fail(x, why);
+    };
+    const folder = if (platform.env("GRAVEN_EXTENSIONS")) |f| a.dupe(u8, f) catch return else blk: {
+        const d = platform.appDir(a, .data) catch return;
+        break :blk std.fs.path.join(a, &.{ d, "extensions" }) catch return;
+    };
+    const io = dvui.io;
+    var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (it.next(io) catch null) |e| {
+        if (e.kind != .file or !std.mem.endsWith(u8, e.name, ".zip")) continue;
+        const path = std.fs.path.join(a, &.{ folder, e.name }) catch continue;
+        if (installed(a, dir, e.name, path)) |why| {
+            refused.append(a, .{ .path = path, .why = why }) catch {};
+            std.log.warn("extension {s} not loaded: {s}", .{ path, why });
+        }
+    }
+}
+
+/// Zip `name` in `dir` added to the extensions; why not, if not.
+fn installed(a: std.mem.Allocator, dir: std.Io.Dir, name: []const u8, path: []const u8) ?[]const u8 {
+    if (exts.len == max_exts) return "too many extensions";
+    const pkg = dir.readFileAlloc(dvui.io, name, a, .limited(256 << 20)) catch return "it could not be read";
+    const te = ext_package.entry(pkg, ext_package.toml_name) orelse return "it holds no extension.toml";
+    const toml = ext_package.read(a, te) catch return "its extension.toml could not be unpacked";
+    var doc = config.toml.parse(a, toml, null) catch return "its extension.toml could not be read";
+    const str = struct {
+        fn get(d: *const config.toml.Doc, key: []const u8) ?[]const u8 {
+            const v = d.get(key) orelse return null;
+            return if (v == .string) v.string else null;
+        }
+    };
+    const module = str.get(&doc, "extension.module") orelse return "its extension.toml names no [extension] module";
+    const me = ext_package.entry(pkg, module) orelse return "it holds no module of the name its extension.toml gives";
+    const wasm = ext_package.read(a, me) catch return "its module could not be unpacked";
+    const id = str.get(&doc, "extension.id") orelse return "its extension.toml names no [extension] id";
+    for (exts) |x| if (std.mem.eql(u8, x.id, id)) return "another extension has its id";
+    if (validate(a, toml, wasm)) |why| return why;
+    store[exts.len] = .{
+        .id = id,
+        .name = str.get(&doc, "extension.name") orelse id,
+        .kind = str.get(&doc, "extension.kind") orelse "widgets",
+        .version = str.get(&doc, "extension.version") orelse "",
+        .description = str.get(&doc, "extension.description") orelse "",
+        .pkg = pkg,
+        .toml = toml,
+        .wasm = wasm,
+        .path = path,
+    };
+    exts = store[0 .. exts.len + 1];
+    return null;
+}
+
+/// Resource `name` of extension `x` (the file its extension.toml names
+/// under `[resources]`), unpacked if it must be (kept for the run); null
+/// when it has none.
+pub fn resourceOf(x: *const Ext, name: []const u8) ?[]const u8 {
+    const a = std.heap.page_allocator;
+    var doc = config.toml.parse(a, x.toml, null) catch return null;
+    defer doc.deinit();
+    var kb: [128]u8 = undefined;
+    const key = std.fmt.bufPrint(&kb, "resources.{s}", .{name}) catch return null;
+    const v = doc.get(key) orelse return null;
+    if (v != .string) return null;
+    const e = ext_package.entry(x.pkg, v.string) orelse return null;
+    return ext_package.read(a, e) catch null;
+}
+
 /// The one the window shows.
 pub var chosen: usize = 0;
 
 /// Whether built-in extension `index` makes geometry (it declares
 /// operations; the example ones all do), so its result gets a viewport.
 pub fn makesGeometry(index: usize) bool {
-    return index < exts.len and std.mem.eql(u8, exts[index].id, "gridfinity");
+    return index < exts.len and std.mem.eql(u8, exts[index].kind, "geometry");
 }
 
 /// The operation's arguments as the panel holds them (JSON, in `buf`).
@@ -284,6 +403,9 @@ var natives = [_]c.NativeSymbol{
 //                                 actions heard (by any route), context
 //   reply(buf) -> len             the last call's JSON reply copied into
 //                                 buf (as much as fits); its whole length
+//   resource(name, buf) -> len    one of its own resources (a file its
+//                                 extension.toml names under [resources],
+//                                 packed in its zip); -1: none
 //
 // Statuses are extapi.Status's (0 ok, 1 unknown, 2 bad arguments, 3
 // refused, 4 not reachable). Ops made during one call into the module
@@ -349,6 +471,20 @@ fn aEvents() i32 {
     return 0;
 }
 
+/// The extension being called (its resources are read from its module).
+var calling_ext: ?*const Ext = null;
+
+/// Its resource `name` (a file of its directory: its section, see
+/// ext_package.zig) copied into `buf` (as much as fits); its whole
+/// length, or -1 when it has none.
+fn aResource(name: []const u8, buf: []u8) i32 {
+    const x = calling_ext orelse return -1;
+    const data = resourceOf(x, name) orelse return -1;
+    const n = @min(data.len, buf.len);
+    @memcpy(buf[0..n], data[0..n]);
+    return @intCast(data.len);
+}
+
 fn aReply(buf: []u8) i32 {
     const r = reply_buf.written();
     const n = @min(r.len, buf.len);
@@ -364,6 +500,7 @@ var app_natives = [_]c.NativeSymbol{
     sym("action", aAction, "(iii)i"),
     sym("events", aEvents, "()i"),
     sym("reply", aReply, "(ii)i"),
+    sym("resource", aResource, "(iiii)i"),
 };
 
 /// WAMR started and the host functions registered: once.
@@ -386,6 +523,22 @@ fn startRuntime() void {
         runtime_failed = "the host functions were not registered";
 }
 
+/// The extensions loaded, by index, in the order they were (the ribbon
+/// shows their icons in this order): one is loaded when it is chosen, when
+/// the auto-load list names it, or when a document's generated object
+/// needs it; the rest are only listed.
+var load_order: [max_exts]u16 = undefined;
+var load_count: usize = 0;
+
+pub fn loaded() []const u16 {
+    return load_order[0..load_count];
+}
+
+/// Extension `index` loaded and running (not failed).
+pub fn isLoaded(index: usize) bool {
+    return index < exts.len and exts[index].started and exts[index].failed == null;
+}
+
 /// Module `x` loaded and instantiated, its init() run: once.
 fn start(x: *Ext) void {
     x.started = true;
@@ -394,36 +547,56 @@ fn start(x: *Ext) void {
     x.bytes = std.heap.page_allocator.dupe(u8, x.wasm) catch return fail(x, "out of memory");
     x.module = c.wasm_runtime_load(x.bytes.ptr, @intCast(x.bytes.len), &err_buf, err_buf.len);
     if (x.module == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
+    var ab: [200]u8 = undefined;
+    if (apiProblem(&ab, x.toml, x.module)) |why| return fail(x, why);
     x.inst = c.wasm_runtime_instantiate(x.module, 64 * 1024, 0, &err_buf, err_buf.len);
     if (x.inst == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
     x.env = c.wasm_runtime_create_exec_env(x.inst, 64 * 1024);
     if (x.env == null) return fail(x, "no execution environment");
     x.geom = .init(std.heap.page_allocator);
     x.frame_fn = c.wasm_runtime_lookup_function(x.inst, "frame");
-    if (c.wasm_runtime_lookup_function(x.inst, "op_schema")) |f| {
-        var argv: [1]u32 = .{0};
-        if (!c.wasm_runtime_call_wasm(x.env, f, 0, &argv)) return fail(x, exception(x));
-        const text = moduleString(x, argv[0]) orelse return fail(x, "op_schema() gave no text");
-        x.ops = parseOps(std.heap.page_allocator, text) catch return fail(x, "its operations' schema could not be read");
+    if (schemaOf(x)) |text| {
+        x.ops = parseOps(std.heap.page_allocator, text) catch return fail(x, "its operations' schema (schema.json) could not be read");
     }
-    if (x.frame_fn == null and x.ops.len == 0) return fail(x, "the module exports neither frame() nor op_schema()");
+    if (x.frame_fn == null and x.ops.len == 0) return fail(x, "it has neither a frame() to draw its widgets nor operations in a schema.json");
+    calling_ext = x;
     if (c.wasm_runtime_lookup_function(x.inst, "init")) |init_fn| {
         wasm_geom.current = &x.geom.?;
         defer wasm_geom.current = null;
         if (!c.wasm_runtime_call_wasm(x.env, init_fn, 0, null)) return fail(x, exception(x));
     }
+    // Loaded: in the order (the ribbon's icons); a failed one is not.
+    load_order[load_count] = @intCast(x - &store[0]);
+    load_count += 1;
 }
 
-/// A NUL-terminated string at `off` in the module's memory (at most 64 KiB).
-fn moduleString(x: *Ext, off: u32) ?[]const u8 {
-    var n: u32 = 0;
-    while (n < 64 * 1024) : (n += 1) {
-        if (!c.wasm_runtime_validate_app_addr(x.inst, off + n, 1)) return null;
-        const p: [*]const u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(x.inst, off + n) orelse return null);
-        if (p[0] == 0) break;
+/// Why loaded module `x` may not run: a host interface its
+/// extension.toml asks for (`[api]`) at a version Graven does not have,
+/// or one it imports without naming it there. Null: it may.
+fn apiProblem(api_buf: []u8, toml: []const u8, module_: c.wasm_module_t) ?[]const u8 {
+    var doc = config.toml.parse(std.heap.page_allocator, toml, null) catch return "its extension.toml could not be read";
+    defer doc.deinit();
+    for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "api.")) {
+        const want = if (e.value == .string) e.value.string else "";
+        if (ext_package.apiProblem(api_buf, e.key["api.".len..], want)) |why| return why;
+    };
+    const n = c.wasm_runtime_get_import_count(module_);
+    var k: i32 = 0;
+    while (k < n) : (k += 1) {
+        var imp: c.wasm_import_t = undefined;
+        c.wasm_runtime_get_import_type(module_, k, &imp);
+        const module = std.mem.span(imp.module_name);
+        var kb: [128]u8 = undefined;
+        const key = std.fmt.bufPrint(&kb, "api.{s}", .{module}) catch "";
+        if (!doc.has(key)) return std.fmt.bufPrint(api_buf, "it calls {s} without naming it under [api] in its extension.toml", .{module}) catch "undeclared interface";
     }
-    const p: [*]const u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(x.inst, off) orelse return null);
-    return p[0..n];
+    return null;
+}
+
+/// Extension `x`'s declared operations (its `schema` resource), read by
+/// the runtime: the module need not run to say what it offers.
+pub fn schemaOf(x: *const Ext) ?[]const u8 {
+    return resourceOf(x, "schema");
 }
 
 /// `{"operations": [{name, title, description, inputSchema}]}`: the
@@ -594,6 +767,7 @@ fn runArgs(x: *Ext, args: []const u8, made: *const fn (*Solid) void) void {
     @memcpy(dst[0..args.len], args);
     wasm_geom.current = &x.geom.?;
     defer wasm_geom.current = null;
+    calling_ext = x;
     argv = .{@intCast(args.len)};
     const t0: std.Io.Timestamp = .now(dvui.io, .awake);
     if (!c.wasm_runtime_call_wasm(x.env, run_fn, 1, &argv)) return fail(x, exception(x));
@@ -608,8 +782,30 @@ fn runArgs(x: *Ext, args: []const u8, made: *const fn (*Solid) void) void {
     if (x.geom.?.take()) |s| made(s);
 }
 
+/// Extension `x` failed: why kept (its own copy: WAMR's message buffer is
+/// reused) and logged.
 fn fail(x: *Ext, msg: []const u8) void {
-    x.failed = msg;
+    x.failed = std.heap.page_allocator.dupe(u8, msg) catch "out of memory";
+    std.log.warn("extension {s} failed: {s}", .{ x.id, x.failed.? });
+}
+
+/// Why package module `wasm` (its extension.toml `toml`) may not be
+/// used, checked when the package is found: WAMR validates the module as
+/// it loads it (nothing of it runs), then its interfaces are checked;
+/// the module is unloaded again. Null: it passes. The reason is the
+/// caller's to keep.
+fn validate(a: std.mem.Allocator, toml: []const u8, wasm: []const u8) ?[]const u8 {
+    if (!runtime_started) startRuntime();
+    if (runtime_failed) |m| return m;
+    const bytes = std.heap.page_allocator.dupe(u8, wasm) catch return "out of memory";
+    defer std.heap.page_allocator.free(bytes);
+    var eb: [256]u8 = @splat(0);
+    const m = c.wasm_runtime_load(bytes.ptr, @intCast(bytes.len), &eb, eb.len);
+    if (m == null) return std.fmt.allocPrint(a, "its module is not valid Wasm: {s}", .{std.mem.sliceTo(&eb, 0)}) catch "its module is not valid Wasm";
+    defer c.wasm_runtime_unload(m);
+    var ab: [200]u8 = undefined;
+    if (apiProblem(&ab, toml, m)) |why| return a.dupe(u8, why) catch why;
+    return null;
 }
 
 fn exception(x: *Ext) []const u8 {
@@ -654,6 +850,7 @@ pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*
         const t0: std.Io.Timestamp = .now(dvui.io, .awake);
         call_seq +%= 1;
         calling = x.id;
+        calling_ext = x;
         const ok = c.wasm_runtime_call_wasm(x.env, x.frame_fn, 0, null);
         const t1: std.Io.Timestamp = .now(dvui.io, .awake);
         // Rows it left open, closed for it.

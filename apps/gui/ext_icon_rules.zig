@@ -1,6 +1,6 @@
 //! An extension's icon (the owner, 2026-12-07): an SVG in Graven's icon
-//! style (Style B), shipped inside the extension's .wasm as custom section
-//! `graven.icon`. What it may hold, checked before it is drawn, since it
+//! style (Style B), shipped in the extension's zip as its `icon` resource
+//! (ext_package.zig). What it may hold, checked before it is drawn, since it
 //! comes from a third party: a 24-unit view box; only paths, lines,
 //! rectangles, circles, ellipses, polylines, polygons and groups; fills
 //! and strokes only from Style B's ink and role slots (so it follows the
@@ -9,7 +9,6 @@
 
 const std = @import("std");
 
-pub const section = "graven.icon";
 pub const max_bytes = 32 * 1024;
 
 /// Style B's ink and slot colours (scripts/icons.py: INK, SLOT).
@@ -40,40 +39,6 @@ pub const ink = "#2a2530";
 
 const elements = [_][]const u8{ "svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon" };
 const banned = [_][]const u8{ "href", "style", "<!", "<script", "<text", "<image", "<foreignObject", "url(", "@import", " on" };
-
-/// Custom section `name` of WebAssembly module `wasm`, if it has one.
-pub fn customSection(wasm: []const u8, name: []const u8) ?[]const u8 {
-    if (wasm.len < 8 or !std.mem.eql(u8, wasm[0..4], "\x00asm")) return null;
-    var i: usize = 8;
-    while (i < wasm.len) {
-        const id = wasm[i];
-        i += 1;
-        const size = leb(wasm, &i) orelse return null;
-        if (size > wasm.len - i) return null;
-        const body = wasm[i .. i + size];
-        i += size;
-        if (id != 0) continue;
-        var j: usize = 0;
-        const n = leb(body, &j) orelse continue;
-        if (n > body.len - j) continue;
-        if (std.mem.eql(u8, body[j .. j + n], name)) return body[j + n ..];
-    }
-    return null;
-}
-
-fn leb(s: []const u8, i: *usize) ?usize {
-    var v: usize = 0;
-    var shift: u6 = 0;
-    while (i.* < s.len) {
-        const b = s[i.*];
-        i.* += 1;
-        v |= @as(usize, b & 0x7f) << shift;
-        if (b & 0x80 == 0) return v;
-        if (shift >= 28) return null;
-        shift += 7;
-    }
-    return null;
-}
 
 /// Why `svg` is not an icon Graven draws; null: it is.
 pub fn problem(svg: []const u8) ?[]const u8 {
@@ -137,13 +102,11 @@ pub fn slotFor(id: []const u8) usize {
     return @intCast(std.hash.Wyhash.hash(0, id) % slot_colours.len);
 }
 
-test "an icon section is found, and shapes in Style B's colours pass" {
+test "shapes in Style B's colours pass" {
     const good = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M2 2 L20 2\" fill=\"none\" stroke=\"#2a2530\" stroke-width=\"1.35\"/></svg>";
     try std.testing.expectEqual(@as(?[]const u8, null), problem(good));
     try std.testing.expect(problem("<svg viewBox=\"0 0 24 24\"><text>x</text></svg>") != null);
     try std.testing.expect(problem("<svg viewBox=\"0 0 24 24\"><path fill=\"#ff0000\"/></svg>") != null);
-    const wasm = "\x00asm\x01\x00\x00\x00" ++ "\x00\x0e\x0bgraven.iconAB";
-    try std.testing.expectEqualStrings("AB", customSection(wasm, section).?);
     var b: [2]u8 = undefined;
     try std.testing.expectEqualStrings("GB", initials("Gridfinity bin", &b));
 }

@@ -227,6 +227,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     cli.root_module.addAnonymousImport("ext_icon_rules", .{ .root_source_file = b.path("apps/gui/ext_icon_rules.zig") });
+    cli.root_module.addAnonymousImport("ext_package", .{ .root_source_file = b.path("apps/gui/ext_package.zig") });
     b.installArtifact(cli);
     const run_cli = b.addRunArtifact(cli);
     run_cli.addPassthruArgs();
@@ -833,7 +834,7 @@ fn gridfinityWasm(b: *std.Build) *std.Build.Step.Compile {
     const exe = b.addExecutable(.{
         .name = "gridfinity",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("apps/gui/wasm/gridfinity.zig"),
+            .root_source_file = b.path("extensions/gridfinity/main.zig"),
             .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
             .optimize = .ReleaseSmall,
         }),
@@ -872,53 +873,76 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
             .{ .name = "occt_topo", .module = occt_topo },
         },
     }));
-    const gridfinity = withIcon(b, gridfinityWasm(b), "apps/gui/wasm/gridfinity.icon.svg");
-    gui.addAnonymousImport("wasm_gridfinity", .{ .root_source_file = gridfinity });
-    b.getInstallStep().dependOn(&b.addInstallFile(gridfinity, "wasm/gridfinity.wasm").step);
-    const sample = b.addExecutable(.{
-        .name = "colour-mixer",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("apps/gui/wasm/colour_mixer.zig"),
-            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
-            .optimize = .ReleaseSmall,
-        }),
-    });
-    sample.entry = .disabled;
-    sample.rdynamic = true;
-    // A small module: 64 KiB of stack, memory as it needs.
-    sample.stack_size = 64 * 1024;
-    const probe = b.addExecutable(.{
-        .name = "app-probe",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("apps/gui/wasm/app_probe.zig"),
-            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
-            .optimize = .ReleaseSmall,
-        }),
-    });
-    probe.entry = .disabled;
-    probe.rdynamic = true;
-    probe.stack_size = 64 * 1024;
-    gui.addAnonymousImport("wasm_probe", .{ .root_source_file = probe.getEmittedBin() });
-    const sample_bin = withIcon(b, sample, "apps/gui/wasm/colour_mixer.icon.svg");
-    gui.addAnonymousImport("wasm_sample", .{ .root_source_file = sample_bin });
-    b.getInstallStep().dependOn(&b.addInstallFile(sample_bin, "wasm/colour-mixer.wasm").step);
+    // The built-in extensions, each a directory under extensions/ (its
+    // source and its resources, packaged into one .wasm).
+    for (builtin_extensions) |id| {
+        const packed_wasm = packageExtension(b, id);
+        gui.addAnonymousImport(b.fmt("ext_{s}", .{id}), .{ .root_source_file = packed_wasm });
+        b.getInstallStep().dependOn(&b.addInstallFile(packed_wasm, b.fmt("extensions/{s}.zip", .{id})).step);
+    }
 }
 
-/// Extension module `exe` with its icon (an SVG in Graven's icon style,
-/// `icon`) appended as custom section `graven.icon` (the owner,
-/// 2026-12-07: every extension ships its icon inside its .wasm).
-fn withIcon(b: *std.Build, exe: *std.Build.Step.Compile, icon: []const u8) std.Build.LazyPath {
-    const tool = b.addExecutable(.{
-        .name = "wasm-section",
+/// The extensions Graven carries built in (directories under extensions/;
+/// wasm_widgets.zig lists the same).
+const builtin_extensions = [_][]const u8{ "colour-mixer", "gridfinity", "app-probe" };
+
+const toml = @import("lib/config/toml.zig");
+
+/// Extension `id` built and packed (the owner, 2026-12-07: extensions
+/// are .zip files): its directory's `main.zig` compiled for
+/// wasm32-freestanding, and `<id>.zip` made of its `extension.toml`, the
+/// module under the file name its `[extension] module` gives, and each
+/// resource the toml names under `[resources]` (apps/gui/ext_package.zig).
+fn packageExtension(b: *std.Build, id: []const u8) std.Build.LazyPath {
+    const dir_path = b.fmt("extensions/{s}", .{id});
+    const exe = b.addExecutable(.{
+        .name = id,
         .root_module = b.createModule(.{
-            .root_source_file = b.path("apps/tools/wasm_section.zig"),
+            .root_source_file = b.path(b.fmt("{s}/main.zig", .{dir_path})),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            .optimize = .ReleaseSmall,
+        }),
+    });
+    exe.entry = .disabled;
+    exe.rdynamic = true;
+    // A small module: 64 KiB of stack, memory as it needs.
+    exe.stack_size = 64 * 1024;
+
+    const io = b.graph.io;
+    const toml_path = b.fmt("{s}/extension.toml", .{dir_path});
+    const sub = if (b.root.sub_path.len == 0) toml_path else b.fmt("{s}/{s}", .{ b.root.sub_path, toml_path });
+    const text = b.root.root_dir.handle.readFileAlloc(io, sub, b.allocator, .limited(1 << 20)) catch
+        std.debug.panic("{s}: cannot be read; every extension has one", .{toml_path});
+    var diag: toml.Diagnostic = .{};
+    const doc = toml.parse(b.allocator, text, &diag) catch
+        std.debug.panic("{s}:{d}: {s}", .{ toml_path, diag.line, diag.message });
+    if (doc.get("extension.id")) |v| {
+        if (v != .string or !std.mem.eql(u8, v.string, id))
+            std.debug.panic("{s}: extension.id must be \"{s}\", its directory's name", .{ toml_path, id });
+    } else std.debug.panic("{s}: no extension.id", .{toml_path});
+
+    const tool = b.addExecutable(.{
+        .name = "ext-pack",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("apps/tools/ext_pack.zig"),
             .target = b.graph.host,
             .optimize = .Debug,
         }),
     });
+    tool.root_module.addAnonymousImport("ext_package", .{ .root_source_file = b.path("apps/gui/ext_package.zig") });
     const run = b.addRunArtifact(tool);
+    const out = run.addOutputFileArg(b.fmt("{s}.zip", .{id}));
+    run.addFileArg(b.path(toml_path));
+    const module = doc.get("extension.module") orelse std.debug.panic("{s}: no extension.module (the module's file name in the zip)", .{toml_path});
+    if (module != .string or !std.mem.endsWith(u8, module.string, ".wasm"))
+        std.debug.panic("{s}: extension.module must name a .wasm file", .{toml_path});
+    run.addArg(module.string);
     run.addFileArg(exe.getEmittedBin());
-    run.addArg("graven.icon");
-    run.addFileArg(b.path(icon));
-    return run.addOutputFileArg(b.fmt("{s}.wasm", .{exe.name}));
+    for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "resources.")) {
+        if (e.value != .string) std.debug.panic("{s}: {s} must name a file", .{ toml_path, e.key });
+        run.addArg(e.value.string);
+        run.addFileArg(b.path(b.fmt("{s}/{s}", .{ dir_path, e.value.string })));
+    };
+    return out;
 }
+
