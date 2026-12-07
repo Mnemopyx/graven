@@ -1,5 +1,6 @@
 //! The interface's own look (the owner, 2026-12-05): light grey chrome,
-//! hairlines rather than shading, one copper accent for "this one" (the
+//! hairlines rather than shading, one accent for "this one",
+//! MediumSlateBlue since 2026-12-07 (was copper), (the
 //! active view's tab, a chosen row, a tool that is on, the primary button),
 //! flat surfaces with small corners. A dark scheme of the same, for a dark
 //! desktop. Only the interface: what is drawn in a workspace keeps its own
@@ -42,8 +43,8 @@ pub const light: Scheme = .{
     .hairline = .{ .r = 0xc8, .g = 0xce, .b = 0xd6 },
     .ink = .{ .r = 0x25, .g = 0x30, .b = 0x3c },
     .muted = .{ .r = 0x61, .g = 0x6d, .b = 0x7a },
-    .accent = .{ .r = 0xb1, .g = 0x64, .b = 0x30 },
-    .accent_tint = .{ .r = 0xea, .g = 0xd9, .b = 0xcb },
+    .accent = .{ .r = 0x7b, .g = 0x68, .b = 0xee },
+    .accent_tint = .{ .r = 0xe4, .g = 0xe0, .b = 0xfb },
     .control = .{ .r = 0xec, .g = 0xef, .b = 0xf2 },
     .hover = .{ .r = 0xe2, .g = 0xe6, .b = 0xea },
     .press = .{ .r = 0xd6, .g = 0xdb, .b = 0xe1 },
@@ -57,8 +58,8 @@ pub const dark: Scheme = .{
     .hairline = .{ .r = 0x3c, .g = 0x43, .b = 0x4c },
     .ink = .{ .r = 0xe4, .g = 0xe7, .b = 0xeb },
     .muted = .{ .r = 0x9a, .g = 0xa4, .b = 0xaf },
-    .accent = .{ .r = 0xd0, .g = 0x7a, .b = 0x42 },
-    .accent_tint = .{ .r = 0x4a, .g = 0x36, .b = 0x2a },
+    .accent = .{ .r = 0x95, .g = 0x87, .b = 0xf2 },
+    .accent_tint = .{ .r = 0x33, .g = 0x2d, .b = 0x52 },
     .control = .{ .r = 0x2d, .g = 0x33, .b = 0x3a },
     .hover = .{ .r = 0x35, .g = 0x3c, .b = 0x45 },
     .press = .{ .r = 0x3e, .g = 0x46, .b = 0x50 },

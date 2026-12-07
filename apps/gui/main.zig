@@ -8308,7 +8308,7 @@ fn titleBar() ?dvui.App.Result {
     // Window buttons on the left, when the desktop puts them there.
     if (!native_frame) if (windowButtons(desk.layout.leftSide())) |r| return r;
 
-    // The wordmark (the owner, 2026-12-05): a copper bar, GRAVEN spaced.
+    // The wordmark (the owner, 2026-12-05): an accent bar, GRAVEN spaced.
     {
         var wm = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_y = 0.5, .margin = .{ .x = 10, .w = 14 } });
         defer wm.deinit();
@@ -10634,9 +10634,9 @@ const Palette = struct {
     /// The chrome's one accent, copper (the owner, 2026-12-05): what is
     /// "this one" in the interface (the active view's tab, a chosen row, a
     /// tool that is on, the primary button), never used on the canvas.
-    accent: dvui.Color = .{ .r = 0xb1, .g = 0x64, .b = 0x30 },
+    accent: dvui.Color = .{ .r = 0x7b, .g = 0x68, .b = 0xee },
     /// The accent's tint, the ground under what it marks.
-    accent_tint: dvui.Color = .{ .r = 0xea, .g = 0xd9, .b = 0xcb },
+    accent_tint: dvui.Color = .{ .r = 0xe4, .g = 0xe0, .b = 0xfb },
     /// Raised surfaces in the chrome: a shown tab, fields, panes.
     surface: dvui.Color = .{ .r = 0xfa, .g = 0xfb, .b = 0xfc },
     /// The chrome's hairlines, between bars, tabs, fields and sections.
@@ -10663,8 +10663,8 @@ const dark_palette: Palette = .{
     .grid_major = 0.16,
     // Darker than the dark keys, still the icons' ink hue.
     .drop_tab = .{ .r = 0x14, .g = 0x11, .b = 0x18 },
-    .accent = .{ .r = 0xd0, .g = 0x7a, .b = 0x42 },
-    .accent_tint = .{ .r = 0x4a, .g = 0x36, .b = 0x2a },
+    .accent = .{ .r = 0x95, .g = 0x87, .b = 0xf2 },
+    .accent_tint = .{ .r = 0x33, .g = 0x2d, .b = 0x52 },
     .surface = .{ .r = 0x26, .g = 0x2a, .b = 0x30 },
     .hairline = .{ .r = 0x3c, .g = 0x43, .b = 0x4c },
     .chrome_ink = .{ .r = 0xe4, .g = 0xe7, .b = 0xeb },
