@@ -29524,6 +29524,15 @@ const StarwardDeed = struct {
     band: []const u8,
     station: bool = false,
 
+    /// Its title's colour on its band: dark ink on the light 1960s colours
+    /// (pink, yellow, gold, orange, turquoise), white on the deep ones,
+    /// whichever reads with more contrast.
+    fn ink(d: StarwardDeed) []const u8 {
+        const dark = [_][]const u8{ "#F4B8C5", "#F2D65A", "#DA9A21", "#E25A1C", "#4FA3A5" };
+        for (dark) |c| if (std.mem.eql(u8, c, d.band)) return "#1d1d1b";
+        return "#ffffff";
+    }
+
     /// Its rent, then with 1 to 4 domes and a tower (0: none).
     fn rents(d: StarwardDeed) [6]u32 {
         if (d.station) return .{ d.price / 8, 0, 0, 0, 0, 0 };
@@ -29533,22 +29542,22 @@ const StarwardDeed = struct {
 };
 
 const starward_deeds = [_]StarwardDeed{
-    .{ .name = "Crater Row", .price = 60, .band = "sienna" },
-    .{ .name = "Dust Basin", .price = 80, .band = "sienna" },
-    .{ .name = "Orbit Avenue", .price = 100, .band = "deepskyblue" },
-    .{ .name = "Comet Court", .price = 120, .band = "deepskyblue" },
-    .{ .name = "Nebula Drive", .price = 140, .band = "mediumorchid" },
-    .{ .name = "Aurora Lane", .price = 160, .band = "mediumorchid" },
-    .{ .name = "Starlight Strip", .price = 180, .band = "darkorange" },
-    .{ .name = "Sunspot Square", .price = 200, .band = "darkorange" },
-    .{ .name = "Red Giant Road", .price = 220, .band = "crimson" },
-    .{ .name = "Mars Gate", .price = 240, .band = "crimson" },
-    .{ .name = "Satellite Terrace", .price = 260, .band = "gold" },
-    .{ .name = "Halo Heights", .price = 280, .band = "gold" },
-    .{ .name = "Biodome Gardens", .price = 300, .band = "seagreen" },
-    .{ .name = "Terraform Park", .price = 320, .band = "seagreen" },
-    .{ .name = "Zenith Plaza", .price = 350, .band = "royalblue" },
-    .{ .name = "Galaxy Boulevard", .price = 400, .band = "royalblue" },
+    .{ .name = "Crater Row", .price = 60, .band = "#F4B8C5" },
+    .{ .name = "Dust Basin", .price = 80, .band = "#F4B8C5" },
+    .{ .name = "Orbit Avenue", .price = 100, .band = "#F2D65A" },
+    .{ .name = "Comet Court", .price = 120, .band = "#F2D65A" },
+    .{ .name = "Nebula Drive", .price = 140, .band = "#DA9A21" },
+    .{ .name = "Aurora Lane", .price = 160, .band = "#DA9A21" },
+    .{ .name = "Starlight Strip", .price = 180, .band = "#E25A1C" },
+    .{ .name = "Sunspot Square", .price = 200, .band = "#E25A1C" },
+    .{ .name = "Red Giant Road", .price = 220, .band = "#B11E2B" },
+    .{ .name = "Mars Gate", .price = 240, .band = "#B11E2B" },
+    .{ .name = "Satellite Terrace", .price = 260, .band = "#6B7B2B" },
+    .{ .name = "Halo Heights", .price = 280, .band = "#6B7B2B" },
+    .{ .name = "Biodome Gardens", .price = 300, .band = "#4FA3A5" },
+    .{ .name = "Terraform Park", .price = 320, .band = "#4FA3A5" },
+    .{ .name = "Zenith Plaza", .price = 350, .band = "#3D6FA8" },
+    .{ .name = "Galaxy Boulevard", .price = 400, .band = "#3D6FA8" },
     .{ .name = "Polar Launch Station", .price = 200, .band = "#1d1d1b", .station = true },
     .{ .name = "Equator Launch Station", .price = 200, .band = "#1d1d1b", .station = true },
     .{ .name = "Lunar Launch Station", .price = 200, .band = "#1d1d1b", .station = true },
@@ -29560,7 +29569,10 @@ const starward_deeds = [_]StarwardDeed{
 fn loadDeedsSample() void {
     const style = labelStyle() catch return;
     const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
-    const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } }};
+    const band: []const layout.model.ColourSlot = &.{
+        .{ .name = "band", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } },
+        .{ .name = "ink", .color = white },
+    };
     const deed = act(.addPrototype, .{layout.model.TilePrototype{
         .name = "Deed",
         .unit = 63,
@@ -29571,7 +29583,7 @@ fn loadDeedsSample() void {
         .face_inset = .all(4),
         .colours = band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } }, .colour = white },
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } }, .colour_slot = "ink" },
         },
     }}) catch return;
     // Its rents as a table (plan 4): a label on every deed, each value
@@ -29601,7 +29613,7 @@ fn loadDeedsSample() void {
         .face_inset = .all(4),
         .colours = band,
         .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } }, .colour = white },
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } }, .colour_slot = "ink" },
             .{ .name = "rent", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 18 } }, .colour_slot = "band" },
         },
     }}) catch return;
@@ -29612,8 +29624,8 @@ fn loadDeedsSample() void {
         const back = act(.addBackFace, .{front}) catch continue;
         _ = act(.setPrototypeColours, .{ back, band }) catch {};
         _ = act(.addColourArea, .{ back, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 5.5 } }) catch {};
-        _ = act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back name", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 30, .bottom = 30 } }, .colour = white, .text = "STARWARD ESTATES" } }) catch {};
-        _ = act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back kind", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 42, .bottom = 20 } }, .colour = white, .text = kind } }) catch {};
+        _ = act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back name", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 30, .bottom = 30 } }, .colour_slot = "ink", .text = "STARWARD ESTATES" } }) catch {};
+        _ = act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back kind", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 42, .bottom = 20 } }, .colour_slot = "ink", .text = kind } }) catch {};
     }
     _ = act(.addColourArea, .{ deed, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 68.5 } }) catch {};
     _ = act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 68.5, .bottom = 5.5 } }) catch {};
@@ -29644,6 +29656,7 @@ fn loadDeedsSample() void {
             _ = act(.setSheetCell, .{ id, k, c, if (x == 0) "" else std.fmt.allocPrint(ar, "{d}", .{x}) catch "" }) catch {};
         };
         if (Col.of(id, "band")) |c| _ = act(.setSheetCell, .{ id, k, c, d.band }) catch {};
+        if (Col.of(id, "ink")) |c| _ = act(.setSheetCell, .{ id, k, c, d.ink() }) catch {};
         if (d.station) _ = act(.setSheetCell, .{ id, k, design + 1, "Station" }) catch {};
     }
     // A price list beside the deck: a canvas table mirroring the sheet,
