@@ -7174,20 +7174,8 @@ fn extensionView(v: u8) void {
     defer scroll.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .max_size_content = .{ .w = 560, .h = dvui.max_float_safe }, .padding = .{ .x = 24, .y = 18, .w = 24, .h = 18 } });
     defer body.deinit();
-    // The built-in extensions: one drawing its own widgets shows here; one
-    // making geometry places a new object on the part's canvas.
-    {
-        var chooser = dvui.box(@src(), .{ .dir = .horizontal }, .{ .margin = .{ .h = 12 } });
-        defer chooser.deinit();
-        for (&wasm_widgets.exts, 0..) |x, i| {
-            const geo = wasm_widgets.makesGeometry(i);
-            var lb: [64]u8 = undefined;
-            const label = if (geo) std.fmt.bufPrint(&lb, "Place a {s}", .{x.name}) catch x.name else x.name;
-            if (dvui.button(@src(), label, .{}, .{ .id_extra = i, .margin = .{ .w = 4 }, .style = if (index == i) .highlight else .control })) {
-                if (geo) placeGenerated(i) else vl.views[v].target = @intCast(i);
-            }
-        }
-    }
+    // Which extension it shows is chosen from the ribbon's Extensions
+    // key (its pull-down), not here (the owner, 2026-12-07).
     wasm_widgets.bodyOf(index, tell, extMade, null);
 }
 
@@ -23251,6 +23239,14 @@ fn toolBar() void {
         });
         elementTip(@src(), awd.borderRectScale().r, "tool.add-array", false, 0);
     }
+    // Extensions (the owner, 2026-12-07): the key places the one chosen
+    // last again; its pull-down chooses another.
+    if (showTool(on_canvas)) {
+        var ewd: dvui.WidgetData = undefined;
+        ribbon_next_drop = .extensions;
+        keyIcon(@src(), "extensions", icons.graven(.extensions) orelse dvui.entypo.squared_plus, 0, .{ .data_out = &ewd });
+        elementTip(@src(), ewd.borderRectScale().r, "tool.extensions", false, 0);
+    }
     if (showTool(state.context == .region)) {
         const prev_a = faintUnless(state.context == .region);
         defer dvui.alphaSet(prev_a);
@@ -24424,6 +24420,9 @@ const Drop = enum {
     /// A sketch tool's variants (`drop_sk_group` says which tool): a
     /// strip of their icons (the owner, 2026-11-29).
     sketch_tool,
+    /// The extensions, by name (the owner, 2026-12-07: chosen from the
+    /// ribbon key's pull-down).
+    extensions,
 
     fn panel(d: Drop) bool {
         return d == .layers or d == .styles;
@@ -24437,6 +24436,7 @@ const Drop = enum {
             .styles => "ribbon.styles",
             .array => "ribbon.drop.array",
             .sketch_tool => "ribbon.drop.sketch-tool",
+            .extensions => "ribbon.drop.extensions",
         };
     }
 
@@ -24579,6 +24579,7 @@ fn ribbonDrops() void {
         .tracks => tracksMenu(),
         .array => arrayMenu(),
         .sketch_tool => skVariantStrip(),
+        .extensions => extensionsMenu(),
     }
 }
 
@@ -24713,6 +24714,20 @@ fn shapeMenu() void {
     var items: [shape_names.len]StripItem = undefined;
     for (shape_names, 0..) |n, i| items[i] = .{ .tag = listTag("ribbon.shape", n), .icon = shapeIcon(i), .tip = n, .arg = @intCast(i), .on = state.tool == .add_art and @intFromEnum(shape_kind) == i };
     variantStrip(&items);
+}
+
+/// The Extensions key's pull-down: every extension by name, what it does
+/// beside it; choosing one places it (or opens its widgets) and makes it
+/// the key's.
+fn extensionsMenu() void {
+    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 220 }, .padding = .all(6) });
+    defer box.deinit();
+    for (&wasm_widgets.exts, 0..) |x, i| {
+        const tag = listTag("ribbon.extension", x.id);
+        var lb: [64]u8 = undefined;
+        const label = if (wasm_widgets.makesGeometry(i)) std.fmt.bufPrint(&lb, "Place a {s}", .{x.name}) catch x.name else x.name;
+        if (dvui.button(@src(), i18n.text(label), .{}, .{ .id_extra = i, .tag = tag, .expand = .horizontal, .margin = .{ .y = 2, .h = 2 }, .style = if (wasm_widgets.chosen == i) .highlight else .control })) pushButtonEvent(tag, @intCast(i));
+    }
 }
 
 /// Add shape's kinds' icons (the sketch tools' that draw the same).
@@ -26460,6 +26475,24 @@ const button_handlers = [_]ButtonHandler{
     handler("ribbon.drop.shape", struct {
         fn f(_: i32) void {
             openDrop(.shape);
+        }
+    }.f),
+    handler("ribbon.drop.extensions", struct {
+        fn f(_: i32) void {
+            openDrop(.extensions);
+        }
+    }.f),
+    handler("ribbon.extension.*", struct {
+        fn f(arg: i32) void {
+            if (arg < 0 or arg >= wasm_widgets.exts.len) return;
+            drop_open = null;
+            wasm_widgets.chosen = @intCast(arg);
+            showExtension(wasm_widgets.chosen);
+        }
+    }.f),
+    handler("tool.extensions", struct {
+        fn f(_: i32) void {
+            showExtension(wasm_widgets.chosen);
         }
     }.f),
     handler("ribbon.drop.array", struct {

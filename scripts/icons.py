@@ -922,6 +922,12 @@ ICONS = {
     "tool-rect-array": tool_rect_array(),
     "tool-polar-grid": tool_polar_grid(),
     "tool-polar-array": tool_polar_array(),
+    # Extensions (the owner, 2026-12-07: the missing-block metaphor): a
+    # 2 x 2 set of blocks, one missing (its place dashed), that block
+    # coming in from above right, in the subject slot.
+    "extensions": rect(3, 4.5, 6.5, 6.5, "base", 1.0) + rect(3, 13, 6.5, 6.5, "base", 1.0) + rect(11.5, 13, 6.5, 6.5, "base", 1.0)
+        + dashes(closed([(11.5, 4.5), (18, 4.5), (18, 11), (11.5, 11)]), 1.5, 1.6)
+        + rect(15, 0.75, 6.5, 6.5, "subject", 1.0),
     "tool-dial": tool_dial(),
     "tool-tessellate": tool_tessellate(),
     # The sketch ribbon's Ink group and its other commands.
