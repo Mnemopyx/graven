@@ -93,6 +93,7 @@ pub const Param = struct {
 pub var exts = [_]Ext{
     .{ .id = "colour-mixer", .name = "Colour mixer", .wasm = @embedFile("wasm_sample") },
     .{ .id = "gridfinity", .name = "Gridfinity bin", .wasm = @embedFile("wasm_gridfinity") },
+    .{ .id = "app-probe", .name = "Extension API probe", .wasm = @embedFile("wasm_probe") },
 };
 /// The one the window shows.
 pub var chosen: usize = 0;
@@ -211,6 +212,14 @@ fn rawThunk(comptime f: anytype) *const anyopaque {
             comptime var slot = 0;
             inline for (P, 0..) |pt, i| {
                 switch (pt.?) {
+                    []u8 => {
+                        const off: u32 = @truncate(args[slot]);
+                        const len: u32 = @truncate(args[slot + 1]);
+                        slot += 2;
+                        if (!c.wasm_runtime_validate_app_addr(mi, off, len)) return;
+                        const ptr: [*]u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(mi, off) orelse return);
+                        vals[i] = ptr[0..len];
+                    },
                     []const u8 => {
                         const off: u32 = @truncate(args[slot]);
                         const len: u32 = @truncate(args[slot + 1]);
@@ -263,6 +272,100 @@ var natives = [_]c.NativeSymbol{
     sym("log", hLog, "(ii)"),
 };
 
+// The application (import module "graven_app"; plan "Tutorials as
+// extensions", stage 1). Generic calls by name, never one per feature:
+//
+//   op(name, args) -> status      an op-log action, args a JSON array
+//   read(path) -> status          the object at a name path, as JSON
+//   ops() -> status               the op-log actions (name, args, reachable)
+//   actions(prefix) -> status     the interface's actions (name, key)
+//   action(name, arg) -> i32      runs one, as its key would; 1 if it ran
+//   events() -> status            since the last call: revision, the
+//                                 actions heard (by any route), context
+//   reply(buf) -> len             the last call's JSON reply copied into
+//                                 buf (as much as fits); its whole length
+//
+// Statuses are extapi.Status's (0 ok, 1 unknown, 2 bad arguments, 3
+// refused, 4 not reachable). Ops made during one call into the module
+// (a frame) are one undo step.
+
+/// What the editor provides for "graven_app" (main.zig sets it).
+pub const App = struct {
+    op: *const fn (name: []const u8, json: []const u8, key: u64, out: *std.Io.Writer) i32,
+    read: *const fn (path: []const u8, out: *std.Io.Writer) i32,
+    ops: *const fn (out: *std.Io.Writer) void,
+    actions: *const fn (prefix: []const u8, out: *std.Io.Writer) void,
+    action: *const fn (name: []const u8, arg: i32) bool,
+    events: *const fn (out: *std.Io.Writer) void,
+};
+pub var app: ?App = null;
+
+/// The last "graven_app" call's reply.
+var reply_buf: std.Io.Writer.Allocating = .init(std.heap.page_allocator);
+/// Which call into the module this is: the undo merge key's part.
+var call_seq: u64 = 0;
+/// The module being called (its id keys the merge).
+var calling: []const u8 = "";
+
+fn appKey() u64 {
+    return std.hash.Wyhash.hash(call_seq, calling);
+}
+
+fn aOp(name: []const u8, json: []const u8) i32 {
+    reply_buf.clearRetainingCapacity();
+    const ap = app orelse return 1;
+    return ap.op(name, json, appKey(), &reply_buf.writer);
+}
+
+fn aRead(path: []const u8) i32 {
+    reply_buf.clearRetainingCapacity();
+    const ap = app orelse return 1;
+    return ap.read(path, &reply_buf.writer);
+}
+
+fn aOps() i32 {
+    reply_buf.clearRetainingCapacity();
+    const ap = app orelse return 1;
+    ap.ops(&reply_buf.writer);
+    return 0;
+}
+
+fn aActions(prefix: []const u8) i32 {
+    reply_buf.clearRetainingCapacity();
+    const ap = app orelse return 1;
+    ap.actions(prefix, &reply_buf.writer);
+    return 0;
+}
+
+fn aAction(name: []const u8, arg: i32) i32 {
+    const ap = app orelse return 0;
+    return @intFromBool(ap.action(name, arg));
+}
+
+fn aEvents() i32 {
+    reply_buf.clearRetainingCapacity();
+    const ap = app orelse return 1;
+    ap.events(&reply_buf.writer);
+    return 0;
+}
+
+fn aReply(buf: []u8) i32 {
+    const r = reply_buf.written();
+    const n = @min(r.len, buf.len);
+    @memcpy(buf[0..n], r[0..n]);
+    return @intCast(r.len);
+}
+
+var app_natives = [_]c.NativeSymbol{
+    sym("op", aOp, "(iiii)i"),
+    sym("read", aRead, "(ii)i"),
+    sym("ops", aOps, "()i"),
+    sym("actions", aActions, "(ii)i"),
+    sym("action", aAction, "(iii)i"),
+    sym("events", aEvents, "()i"),
+    sym("reply", aReply, "(ii)i"),
+};
+
 /// WAMR started and the host functions registered: once.
 fn startRuntime() void {
     runtime_started = true;
@@ -277,7 +380,9 @@ fn startRuntime() void {
         runtime_failed = "WAMR did not start";
         return;
     }
-    if (!c.wasm_runtime_register_natives_raw("graven", &natives, natives.len) or !wasm_geom.register())
+    if (!c.wasm_runtime_register_natives_raw("graven", &natives, natives.len) or
+        !c.wasm_runtime_register_natives_raw("graven_app", &app_natives, app_natives.len) or
+        !wasm_geom.register())
         runtime_failed = "the host functions were not registered";
 }
 
@@ -547,6 +652,8 @@ pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*
         wasm_geom.current = &x.geom.?;
         defer wasm_geom.current = null;
         const t0: std.Io.Timestamp = .now(dvui.io, .awake);
+        call_seq +%= 1;
+        calling = x.id;
         const ok = c.wasm_runtime_call_wasm(x.env, x.frame_fn, 0, null);
         const t1: std.Io.Timestamp = .now(dvui.io, .awake);
         // Rows it left open, closed for it.

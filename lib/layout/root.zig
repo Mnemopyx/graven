@@ -21,6 +21,7 @@ pub const output = @import("output.zig");
 pub const native = @import("native.zig");
 pub const linked = @import("linked.zig");
 pub const history = @import("history.zig");
+pub const extapi = @import("extapi.zig");
 pub const fonts = @import("fonts.zig");
 pub const import = @import("import.zig");
 pub const datasheets = @import("datasheets.zig");

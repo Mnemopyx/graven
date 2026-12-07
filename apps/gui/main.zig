@@ -6369,6 +6369,7 @@ fn runAction(inv: keymap.Invocation) bool {
     // Unfinished, outside developer mode: nothing runs it.
     if (maturity.hidden(keymap.R.actionName(inv.action))) return false;
     guideHeard(keymap.R.actionName(inv.action));
+    extHeard(keymap.R.actionName(inv.action));
     switch (inv.action) {
         kact("tools.wasm-widgets") => {
             showExtension(wasm_widgets.chosen);
@@ -6717,7 +6718,7 @@ fn loadPrefs() void {
     if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
         ext_open_pending = true;
         // GRAVEN_WASM=gridfinity: the example extension shown.
-        if (std.mem.eql(u8, v, "gridfinity")) wasm_widgets.chosen = 1;
+        if (wasm_widgets.indexOf(v)) |k| wasm_widgets.chosen = k;
     };
     if (!maturity.forced) if (ps.get("tools.developer_mode")) |v| if (v == .boolean) {
         maturity.on = v.boolean;
@@ -7189,6 +7190,7 @@ fn extensionView(v: u8) void {
     defer body.deinit();
     // Which extension it shows is chosen from the ribbon's Extensions
     // key (its pull-down), not here (the owner, 2026-12-07).
+    wasm_widgets.app = app_host;
     wasm_widgets.bodyOf(index, tell, extMade, null);
 }
 
@@ -23603,6 +23605,7 @@ fn buttonHandled(name: []const u8) bool {
 /// The actions buttons stand for, on the context. Whether it was one.
 fn runButtonAction(inv: keymap.Invocation) bool {
     guideHeard(keymap.R.actionName(inv.action));
+    extHeard(keymap.R.actionName(inv.action));
     switch (inv.action) {
         kact("track.make-tracks") => regionMakeTracks(),
         kact("track.remove") => switch (state.context) {
@@ -49875,20 +49878,120 @@ fn guideText(a: std.mem.Allocator, text: []const u8) []const u8 {
         const end = std.mem.indexOfScalarPos(u8, rest, i, '}') orelse break;
         const name = rest[i + 8 .. end];
         var kb: [48]u8 = undefined;
-        const key: ?[]const u8 = if (keymap.R.actionByName(name)) |act_id| blk: {
-            const st = keymap.stack();
-            var k = st.len;
-            while (k > 0) {
-                k -= 1;
-                if (keymap.shortcutPreferring(&kb, st[k], act_id, 0, false)) |x| break :blk x;
-            }
-            break :blk keymap.shortcutPreferring(&kb, kmode("canvas"), act_id, 0, false) orelse keymap.shortcutPreferring(&kb, kmode("global"), act_id, 0, false);
-        } else null;
+        const key: ?[]const u8 = if (keymap.R.actionByName(name)) |act_id| actionKeyText(&kb, act_id) else null;
         out.appendSlice(a, key orelse name) catch return text;
         rest = rest[end + 1 ..];
     }
     out.appendSlice(a, rest) catch return text;
     return out.items;
+}
+
+/// Action `act_id`'s key as shown: in the innermost active mode that
+/// binds it, else the canvas's or the app's.
+fn actionKeyText(kb: []u8, act_id: keymap.ActionId) ?[]const u8 {
+    const st = keymap.stack();
+    var k = st.len;
+    while (k > 0) {
+        k -= 1;
+        if (keymap.shortcutPreferring(kb, st[k], act_id, 0, false)) |x| return x;
+    }
+    return keymap.shortcutPreferring(kb, kmode("canvas"), act_id, 0, false) orelse keymap.shortcutPreferring(kb, kmode("global"), act_id, 0, false);
+}
+
+// Extensions' reach into the editor (import module "graven_app",
+// wasm_widgets.zig; plan "Tutorials as extensions", stage 1). Generic:
+// ops and reads by name through layout.extapi, interface actions by name
+// through the keymap's registry.
+
+const app_host: wasm_widgets.App = .{
+    .op = appOp,
+    .read = appRead,
+    .ops = appOps,
+    .actions = appActions,
+    .action = appAction,
+    .events = appEvents,
+};
+
+fn appOp(name: []const u8, json: []const u8, key: u64, out: *std.Io.Writer) i32 {
+    var arena = std.heap.ArenaAllocator.init(state.gpa);
+    defer arena.deinit();
+    const before = Abandoned.now();
+    const st = layout.extapi.op(&hist, &state.model, key, name, json, arena.allocator(), out);
+    if (st == .ok) {
+        before.dropNew();
+        refreshProblems();
+        dvui.refresh(null, @src(), null);
+    }
+    return @intFromEnum(st);
+}
+
+fn appRead(path: []const u8, out: *std.Io.Writer) i32 {
+    return @intFromEnum(layout.extapi.read(&state.model, path, out));
+}
+
+fn appOps(out: *std.Io.Writer) void {
+    layout.extapi.listActions(out) catch {};
+}
+
+fn appActions(prefix: []const u8, out: *std.Io.Writer) void {
+    var s: std.json.Stringify = .{ .writer = out };
+    s.beginArray() catch return;
+    for (0..keymap.R.action_count) |k| {
+        const a: keymap.ActionId = @intCast(k);
+        const name = keymap.R.actionName(a);
+        if (!std.mem.startsWith(u8, name, prefix) or maturity.hidden(name)) continue;
+        var kb: [48]u8 = undefined;
+        s.beginObject() catch return;
+        s.objectField("name") catch return;
+        s.write(name) catch return;
+        s.objectField("key") catch return;
+        s.write(actionKeyText(&kb, a)) catch return;
+        s.endObject() catch return;
+    }
+    s.endArray() catch {};
+}
+
+fn appAction(name: []const u8, arg: i32) bool {
+    const a = keymap.R.actionByName(name) orelse return false;
+    if (maturity.hidden(name)) return false;
+    const inv: keymap.Invocation = .{ .action = a, .arg = arg };
+    const n0 = ext_heard_n;
+    var ran = runAction(inv);
+    if (!ran) {
+        // Heard once, from the route that runs it.
+        if (ext_heard_n > n0) ext_heard_n -= 1;
+        ran = runButtonAction(inv);
+    }
+    dvui.refresh(null, @src(), null);
+    return ran;
+}
+
+/// The actions heard since extensions last asked (`appEvents`), by any
+/// route: a key, a menu item, a button, a script. Names are the
+/// registry's own (static).
+var ext_heard: [64][]const u8 = undefined;
+var ext_heard_n: usize = 0;
+
+fn extHeard(name: []const u8) void {
+    if (ext_heard_n == ext_heard.len) {
+        std.mem.copyForwards([]const u8, ext_heard[0 .. ext_heard.len - 1], ext_heard[1..]);
+        ext_heard_n -= 1;
+    }
+    ext_heard[ext_heard_n] = name;
+    ext_heard_n += 1;
+}
+
+fn appEvents(out: *std.Io.Writer) void {
+    var s: std.json.Stringify = .{ .writer = out };
+    s.beginObject() catch return;
+    s.objectField("revision") catch return;
+    s.write(state.model.revision) catch return;
+    s.objectField("context") catch return;
+    s.write(@tagName(state.context)) catch return;
+    s.objectField("heard") catch return;
+    s.write(ext_heard[0..ext_heard_n]) catch return;
+    s.endObject() catch {};
+    ext_heard_n = 0;
 }
 
 /// The shown tag `pattern` names (`*`: any one number, 0 to 19).
