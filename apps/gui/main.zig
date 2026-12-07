@@ -4816,6 +4816,7 @@ fn frame() !dvui.App.Result {
     try overlays();
     useCaseGuide();
     guidePulseDraw();
+    guideBeatDraw();
     logStatus();
     // The ribbon's drops, over the panes.
     if (!canvas_prompt and !state.model.isEmptyPart()) ribbonDrops();
@@ -6367,6 +6368,7 @@ fn historyKeys(wd: *dvui.WidgetData) void {
 fn runAction(inv: keymap.Invocation) bool {
     // Unfinished, outside developer mode: nothing runs it.
     if (maturity.hidden(keymap.R.actionName(inv.action))) return false;
+    guideHeard(keymap.R.actionName(inv.action));
     switch (inv.action) {
         kact("tools.wasm-widgets") => {
             showExtension(wasm_widgets.chosen);
@@ -10141,8 +10143,15 @@ fn zoomToContext() void {
 
 /// View › Zoom to fit (0): the workspace's own content fills the view,
 /// whatever is selected (the owner, 2026-12-05: actions on a workspace
-/// are on the workspace). Its bound too when it has nothing else.
+/// are on the workspace). With nothing in it, as entering it anew: the
+/// axis origin centred at actual size (the owner, 2026-12-07).
 fn zoomToFit() void {
+    if (spaceExtents().isEmpty()) {
+        state.view.fit = null;
+        state.view.ppm = display.pxPerMm(dvui.windowNaturalScale());
+        centreOn(.{ .x = 0, .y = 0 });
+        return;
+    }
     state.view.fit = workspaceContent();
 }
 
@@ -16678,6 +16687,8 @@ fn drawStack(area: dvui.Rect.Physical, space: usize, active: bool) void {
         inline for (comptime std.enums.values(ViewLayer)) |v| if (@min(overlayOf(space, v).below, n) == i) drawViewLayer(area, space, v, active);
         if (i < n) drawSpaceLayer(area, space, 0, i);
     }
+    // The guide's current beat over it all (plan 13).
+    guideSpaceDraw(area, space);
 }
 
 fn drawViewLayer(area: dvui.Rect.Physical, space: usize, v: ViewLayer, active: bool) void {
@@ -23591,6 +23602,7 @@ fn buttonHandled(name: []const u8) bool {
 
 /// The actions buttons stand for, on the context. Whether it was one.
 fn runButtonAction(inv: keymap.Invocation) bool {
+    guideHeard(keymap.R.actionName(inv.action));
     switch (inv.action) {
         kact("track.make-tracks") => regionMakeTracks(),
         kact("track.remove") => switch (state.context) {
@@ -29793,12 +29805,15 @@ fn loadBoardSample() void {
         if (b.title.len > 0) _ = act(.setSheetCell, .{ id, k, Col.of(id, "title").?, b.title }) catch {};
         if (!std.mem.eql(u8, b.kind, "Board lot")) _ = act(.setSheetCell, .{ id, k, Col.of(id, "design").?, b.kind }) catch {};
     }
-    // The game's name in the middle.
-    const big = act(.addStyle, .{ "Board title", .{ .cap_height = 16 } }) catch return;
-    const pitch = 24.0;
-    const r = state.model.addTracks(panel, .{ .name = "Title", .origin = .{ .x = 80, .y = 270 }, .style = big, .count = 1, .length = 340.0 / pitch, .pitch = pitch }) catch return;
-    state.model.regionsIn(panel)[r].alignment = .centre;
-    state.model.insertRun(panel, r, 0, .{ .style = big, .content = "STARWARD ESTATES" }) catch {};
+    // The game's name in the middle (the guide's board chapter leaves it
+    // for the user to draw and fill: plan 13).
+    if (!starter_unfinished) {
+        const big = act(.addStyle, .{ "Board title", .{ .cap_height = 16 } }) catch return;
+        const pitch = 24.0;
+        const r = state.model.addTracks(panel, .{ .name = "Title", .origin = .{ .x = 80, .y = 270 }, .style = big, .count = 1, .length = 340.0 / pitch, .pitch = pitch }) catch return;
+        state.model.regionsIn(panel)[r].alignment = .centre;
+        state.model.insertRun(panel, r, 0, .{ .style = big, .content = "STARWARD ESTATES" }) catch {};
+    }
     // Folded in four (plan 8), 4 mm hinges; a plan printing it whole on
     // Letter, tiled, and making it a folding board.
     // The guide's board chapter leaves both for the user (`starter_unfinished`).
@@ -33986,6 +34001,8 @@ fn flowAction(inv: keymap.Invocation) bool {
         // Equation mode, typing going to the expression line.
         kact("canvas.flow.edit-equation") => enterEquation(),
         kact("canvas.flow.tab") => {
+            // In an empty track the guide ghosts: the ghost taken (plan 13).
+            if (inv.arg != 1 and guideAcceptGhost(c)) return true;
             // At or in an equation, Tab goes round its anchor points
             // (Shift+Tab back).
             if (equationAtCursor(c) == null) return false;
@@ -49536,7 +49553,274 @@ fn guideCheck(c: guides.Check) ?bool {
         .pages => |n| for (m.articles.items) |ar| {
             if (ar.pages >= n) break true;
         } else false,
+        .filled_track => |name| filledTrack(name),
     };
+}
+
+/// The panel named `name`, by index.
+fn panelByName(name: []const u8) ?usize {
+    for (state.model.panels.items, 0..) |p, k| if (std.mem.eql(u8, p.name, name)) return k;
+    return null;
+}
+
+/// The newest open track (not a closed track's ring) on panel `pi`.
+fn newestOpenTrack(pi: usize) ?usize {
+    const rs = state.model.regionsIn(.{ .panel = pi });
+    var k = rs.len;
+    while (k > 0) {
+        k -= 1;
+        if (rs[k].ring == null) return k;
+    }
+    return null;
+}
+
+/// Whether the panel so named has an open track holding content that
+/// fits (nothing runs over).
+fn filledTrack(name: []const u8) bool {
+    const pi = panelByName(name) orelse return false;
+    const p: Parent = .{ .panel = pi };
+    const rs = state.model.regionsIn(p);
+    const placed = placedOf(p);
+    for (rs, 0..) |r, k| {
+        if (r.ring != null or state.model.flowItems(p, k).len == 0) continue;
+        const over = if (placed) |pl| for (pl.issues) |i| {
+            if (i.region == k and (i.kind == .row_overflow or i.kind == .label_overflow)) break true;
+        } else false else false;
+        if (!over) return true;
+    }
+    return false;
+}
+
+// Guided motions (plan 13) ---------------------------------------------------
+
+/// Beats run (the Guide pane's switch).
+var guide_motions = true;
+/// The step whose beats are latched (chapter, step), and which are.
+var guide_latch_for: [2]usize = .{ std.math.maxInt(usize), 0 };
+var guide_latched: u32 = 0;
+/// The current beat's callout anchor this frame (window pixels), and its
+/// words, for the overlay drawn last.
+var guide_anchor: ?dvui.Rect.Physical = null;
+var guide_say: []const u8 = "";
+
+/// The step whose beats run now: the shown chapter's first step with
+/// beats not done.
+fn guideCurrent() ?struct { ci: usize, si: usize, step: guides.Step } {
+    if (!guide_open or !guide_motions) return null;
+    const ci = guideChapterShown() orelse return null;
+    const c = activeGuide().chapters[ci];
+    var tb: [64]u8 = undefined;
+    for (c.steps, 0..) |s, si| {
+        const done = guideCheck(s.check) orelse (project_open and project.ticked(guides.tickKey(&tb, c.key, si)));
+        // Steps that are only read (no beats) do not hold the motions up.
+        if (done or s.beats.len == 0) continue;
+        if (guide_latch_for[0] != ci or guide_latch_for[1] != si) {
+            guide_latch_for = .{ ci, si };
+            guide_latched = 0;
+        }
+        return .{ .ci = ci, .si = si, .step = s };
+    }
+    return null;
+}
+
+/// Whether beat `b` is seen done in the document or the selection now.
+fn beatSeen(b: guides.Beat) bool {
+    return switch (b.what) {
+        .press => false,
+        .pick => |name| switch (state.context) {
+            .panel => |pi| pi < state.model.panels.items.len and std.mem.eql(u8, state.model.panels.items[pi].name, name),
+            else => false,
+        },
+        .draw => |d| if (panelByName(d.panel)) |pi| newestOpenTrack(pi) != null else false,
+        .fill => |f| filledTrack(f.panel),
+    };
+}
+
+/// The current step's beat to do now (latching what is seen done; one done
+/// ahead latches those before it), or null when all are done.
+fn currentBeat(s: guides.Step) ?usize {
+    var last: ?usize = null;
+    for (s.beats, 0..) |b, k| {
+        if (guide_latched & (@as(u32, 1) << @intCast(k)) != 0 or beatSeen(b)) last = k;
+    }
+    if (last) |l| guide_latched |= (@as(u32, 2) << @intCast(l)) - 1;
+    const next = if (last) |l| l + 1 else 0;
+    return if (next < s.beats.len) next else null;
+}
+
+/// An action ran (by key, click or menu): the current press beat naming
+/// it is done.
+fn guideHeard(name: []const u8) void {
+    const cur = guideCurrent() orelse return;
+    const bi = currentBeat(cur.step) orelse return;
+    switch (cur.step.beats[bi].what) {
+        .press => |p| {
+            var hit = std.mem.eql(u8, p.element, name);
+            for (p.alts) |a| hit = hit or std.mem.eql(u8, a, name);
+            if (hit) guide_latched |= @as(u32, 1) << @intCast(bi);
+        },
+        else => {},
+    }
+}
+
+/// The current fill beat's ghost, when its track is `p`, `region` and is
+/// empty.
+fn ghostFor(p: Parent, region: usize) ?[]const u8 {
+    const cur = guideCurrent() orelse return null;
+    const bi = currentBeat(cur.step) orelse return null;
+    const f = switch (cur.step.beats[bi].what) {
+        .fill => |f| f,
+        else => return null,
+    };
+    const pi = panelByName(f.panel) orelse return null;
+    if (p != .panel or p.panel != pi or newestOpenTrack(pi) != region) return null;
+    if (state.model.flowItems(p, region).len != 0) return null;
+    return f.ghost;
+}
+
+/// Tab in an empty ghosted track: the ghost becomes its content (one undo
+/// step; the owner, 2026-12-07).
+fn guideAcceptGhost(c: TrackCursor) bool {
+    const text = ghostFor(c.parent, c.region) orelse return false;
+    const r = state.model.regionsIn(c.parent)[c.region];
+    const style = r.style orelse (labelStyle() catch return false);
+    _ = act(.insertRun, .{ c.parent, c.region, @as(usize, 0), layout.model.Run{ .style = style, .content = text } }) catch return false;
+    track_cursor.?.index = 0;
+    track_cursor.?.offset = @intCast(text.len);
+    return true;
+}
+
+/// The current beat drawn in the canvas of space `space` (a pick's panel
+/// outlined, a draw's zones, a fill's ghost), its callout's anchor kept for
+/// the overlay.
+fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
+    const cur = guideCurrent() orelse return;
+    const bi = currentBeat(cur.step) orelse return;
+    const b = cur.step.beats[bi];
+    const ns = dvui.windowNaturalScale();
+    const ar = dvui.currentWindow().arena();
+    const panel_name = switch (b.what) {
+        .pick => |n| n,
+        .draw => |d| d.panel,
+        .fill => |f| f.panel,
+        .press => return,
+    };
+    const pi = panelByName(panel_name) orelse return;
+    const pn = state.model.panels.items[pi];
+    if (state.model.spaceIndex(pn.space) != space) return;
+    const o = pn.origin;
+    const phase: f32 = @floatCast(@as(f64, @floatFromInt(@mod(dvui.frameTimeNS(), 2 * std.time.ns_per_s))) / @as(f64, std.time.ns_per_s));
+    const beat_pulse = 0.65 + 0.35 * @sin(phase * std.math.pi);
+    dvui.refresh(null, @src(), null);
+    switch (b.what) {
+        .press => {},
+        .pick => {
+            const lo = state.view.toPx(area, .{ .x = o.x, .y = o.y });
+            const hi = state.view.toPx(area, .{ .x = o.x + pn.w, .y = o.y + pn.h });
+            const r: dvui.Rect.Physical = .{ .x = @min(lo.x, hi.x), .y = @min(lo.y, hi.y), .w = @abs(hi.x - lo.x), .h = @abs(hi.y - lo.y) };
+            r.outsetAll(6 * ns).stroke(.all(8 * ns), .{ .thickness = 3 * ns, .color = .{ .color = colors.accent.opacity(beat_pulse) } });
+            guide_anchor = .{ .x = r.x, .y = r.y, .w = r.w, .h = 0 };
+        },
+        .draw => |d| {
+            const p0 = state.view.toPx(area, .{ .x = o.x + d.from[0], .y = o.y + d.from[1] });
+            const p1 = state.view.toPx(area, .{ .x = o.x + d.to[0], .y = o.y + d.to[1] });
+            construction_style.line(&.{ p0, p1 }, colors.accent.opacity(0.8), 1.5 * ns);
+            const rad = 16 * ns;
+            for ([_]dvui.Point.Physical{ p0, p1 }, 0..) |p, k| {
+                const zone: dvui.Rect.Physical = .{ .x = p.x - rad, .y = p.y - rad, .w = 2 * rad, .h = 2 * rad };
+                zone.fill(.all(rad), .{ .color = .{ .color = colors.accent.opacity(0.16 * beat_pulse) } });
+                zone.stroke(.all(rad), .{ .thickness = 2 * ns, .color = .{ .color = colors.accent.opacity(beat_pulse) } });
+                const num = if (k == 0) "1" else "2";
+                const f = dvui.Font.theme(.heading);
+                const sz = f.textSize(num);
+                const tr: dvui.Rect.Physical = .{ .x = p.x - sz.w * ns / 2, .y = p.y - sz.h * ns / 2, .w = sz.w * ns, .h = sz.h * ns };
+                dvui.renderText(.{ .font = f, .text = num, .rs = .{ .r = tr, .s = ns }, .color = colors.accent }) catch {};
+            }
+            guide_anchor = .{ .x = p0.x - rad, .y = p0.y - rad - 4 * ns, .w = 2 * rad, .h = 0 };
+        },
+        .fill => |f| {
+            const ri = newestOpenTrack(pi) orelse return;
+            const pts = trackOutline(.{ .panel = pi }, ri);
+            if (pts.len == 0) return;
+            var bx = geom.Box.empty;
+            for (pts) |q| bx = bx.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
+            const lo = state.view.toPx(area, .{ .x = bx.x0, .y = bx.y0 });
+            const hi = state.view.toPx(area, .{ .x = bx.x1, .y = bx.y1 });
+            const r: dvui.Rect.Physical = .{ .x = @min(lo.x, hi.x), .y = @min(lo.y, hi.y), .w = @abs(hi.x - lo.x), .h = @abs(hi.y - lo.y) };
+            guide_anchor = .{ .x = r.x, .y = r.y, .w = r.w, .h = 0 };
+            if (ghostFor(.{ .panel = pi }, ri) == null) return;
+            // The ghost: the expected words, faint, about the track's cap
+            // height, placed as its alignment places text.
+            const base = dvui.Font.theme(.body);
+            const want_h = r.h * 0.62;
+            const unit = base.textSize(f.ghost);
+            const scale = want_h / @max(unit.h, 1);
+            const tw = unit.w * scale;
+            const al = state.model.regionsIn(.{ .panel = pi })[ri].alignment;
+            const x = switch (al) {
+                .centre => r.x + (r.w - tw) / 2,
+                .end => r.x + r.w - tw,
+                else => r.x,
+            };
+            const tr: dvui.Rect.Physical = .{ .x = x, .y = r.y + (r.h - want_h) / 2, .w = tw, .h = want_h };
+            dvui.renderText(.{ .font = base, .text = f.ghost, .rs = .{ .r = tr, .s = scale }, .color = dvui.themeGet().color(.window, .text).opacity(0.28) }) catch {};
+        },
+    }
+    _ = ar;
+}
+
+/// The current beat's interface target lit (a press: its key or element,
+/// steady with a slow pulse) and its callout, over everything, taking no
+/// events. Drawn last in the frame.
+fn guideBeatDraw() void {
+    defer guide_anchor = null;
+    const cur = guideCurrent() orelse return;
+    const bi = currentBeat(cur.step) orelse return;
+    const b = cur.step.beats[bi];
+    const ns = dvui.windowNaturalScale();
+    var anchor = guide_anchor;
+    const id = dvui.parentGet().extendId(@src(), 0);
+    const prev = dvui.subwindowCurrentSet(id, null);
+    defer _ = dvui.subwindowCurrentSet(prev.id, prev.rect);
+    dvui.subwindowAdd(id, .cast(dvui.windowRect()), dvui.windowRectPixels(), false, null, false);
+    const clip = dvui.clipGet();
+    defer dvui.clipSet(clip);
+    dvui.clipSet(dvui.windowRectPixels());
+    const phase: f32 = @floatCast(@as(f64, @floatFromInt(@mod(dvui.frameTimeNS(), 2 * std.time.ns_per_s))) / @as(f64, std.time.ns_per_s));
+    const beat_pulse = 0.65 + 0.35 * @sin(phase * std.math.pi);
+    switch (b.what) {
+        .press => |p| {
+            var d = guideFindTag(p.element);
+            for (p.alts) |a| {
+                if (d != null) break;
+                d = guideFindTag(a);
+            }
+            if (d) |t| {
+                t.rect.outsetAll(3 * ns).stroke(.all(7 * ns), .{ .thickness = 3 * ns, .color = .{ .color = colors.accent.opacity(beat_pulse) } });
+                anchor = .{ .x = t.rect.x, .y = t.rect.y + t.rect.h + 6 * ns, .w = t.rect.w, .h = 0 };
+            }
+        },
+        else => {},
+    }
+    dvui.refresh(null, @src(), null);
+    const at = anchor orelse return;
+    // The callout: a small card in the accent's tint under (or over) the
+    // anchor, the beat's words with keys filled in.
+    const text = guideText(dvui.currentWindow().arena(), i18n.text(b.say));
+    const f = dvui.Font.theme(.body);
+    const sz = f.textSize(text);
+    const pad = 8 * ns;
+    const w = sz.w * ns + 2 * pad;
+    const h = sz.h * ns + 2 * pad;
+    const win = dvui.windowRectPixels();
+    var x = at.x + at.w / 2 - w / 2;
+    x = std.math.clamp(x, win.x + 4 * ns, win.x + win.w - w - 4 * ns);
+    // Over the anchor when it is a workspace's (its top edge), under a key.
+    const over = b.what != .press;
+    const y = if (over) at.y - h - 6 * ns else at.y;
+    const r: dvui.Rect.Physical = .{ .x = x, .y = y, .w = w, .h = h };
+    r.fill(.all(7 * ns), .{ .color = .{ .color = colors.accent } });
+    dvui.renderText(.{ .font = f, .text = text, .rs = .{ .r = .{ .x = x + pad, .y = y + pad, .w = sz.w * ns, .h = sz.h * ns }, .s = ns }, .color = dvui.Color.white }) catch {};
 }
 
 /// A step's text, `{action:name}` shown as that action's key.
@@ -49651,11 +49935,16 @@ fn guidePane(h: f32) void {
         col.deinit();
         if (dvui.button(@src(), "\u{00d7}", .{}, .{ .tag = "guide.close", .gravity_y = 0, .padding = .{ .x = 7, .w = 7, .y = 1, .h = 3 }, .corners = .all(6), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.6) } }) or pressedByScript("guide.close")) guide_open = false;
     }
+    // Guided motions on or off (plan 13).
+    if (dvui.checkbox(@src(), &guide_motions, i18n.text("Guided motions"), .{ .tag = "guide.motions", .margin = .{ .x = 14, .h = 4 }, .font = dvui.Font.theme(.body).larger(-2) }) or pressedByScript("guide.motions")) {
+        if (pressedByScript("guide.motions")) guide_motions = !guide_motions;
+    }
     var scroll = dvui.scrollArea(@src(), .{}, .{ .expand = .both, .background = false });
     defer scroll.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = .{ .x = 10, .w = 10, .h = 12 } });
     defer body.deinit();
     const shown = guideChapterShown();
+    const beat_now = guideCurrent();
     for (g.chapters, 0..) |c, ci| {
         const open = ci == guide_chapter;
         const here = shown != null and shown.? == ci;
@@ -49742,6 +50031,17 @@ fn guidePane(h: f32) void {
             st.addText(std.fmt.bufPrint(&nb, "{d}. ", .{si + 1}) catch "", .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.55) } });
             st.addText(guideText(ar, i18n.text(s.text)), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(if (on) 0.5 else 0.95) } });
             st.deinit();
+            // The motion to make now, underlined in the accent.
+            if (beat_now) |bn| if (bn.ci == ci and bn.si == si) if (currentBeat(s)) |bi| {
+                var nb2: [16]u8 = undefined;
+                var bl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 1 } });
+                bl.addText(std.fmt.bufPrint(&nb2, "{d} of {d}  ", .{ bi + 1, s.beats.len }) catch "", .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = ink.opacity(0.55) } });
+                bl.addText(guideText(ar, i18n.text(s.beats[bi].say)), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = colors.accent } });
+                bl.deinit();
+                const lr = bl.data().contentRectScale().r;
+                const ns2 = dvui.windowNaturalScale();
+                (dvui.Rect.Physical{ .x = lr.x, .y = lr.y + lr.h - 2 * ns2, .w = lr.w, .h = 2 * ns2 }).fill(.{}, .{ .color = .{ .color = colors.accent.opacity(0.6) } });
+            };
             if (s.element != null and !on) {
                 var mb: [48]u8 = undefined;
                 const mtag = ar.dupe(u8, std.fmt.bufPrint(&mb, "guide.show-me.{d}", .{si + 1}) catch "guide.show-me") catch "guide.show-me";

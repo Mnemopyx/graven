@@ -393,6 +393,7 @@ pub const all = [_]Element{
     .{ .id = "guide.start-chapter", .kind = .item, .label = "Start this chapter" },
     .{ .id = "guide.open-chapter", .kind = .item, .label = "Open its part" },
     .{ .id = "guide.next-chapter", .kind = .item, .label = "Next chapter" },
+    .{ .id = "guide.motions", .kind = .item, .label = "Guided motions: light what to press, mark where to draw, ghost what to type" },
     .{ .id = "guide.step.*", .kind = .toggle, .label = "A step: done" },
     .{ .id = "guide.show-me.*", .kind = .item, .label = "Show me" },
     .{ .id = "prototype.add-a-back-face", .kind = .button, .label = "Add a back face", .tip = "A back face: a prototype of its own, printed on the reverse of every piece of this one (backs in a plan's layout)" },

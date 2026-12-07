@@ -11,6 +11,14 @@
 //! chapter's piece part-made, the steps its chapter teaches left to do. A
 //! chapter may be started on its own (jump in), whatever came before.
 //!
+//! Guided motions (plan 13, the owner, 2026-12-07): a step may hold
+//! beats, each one motion of it: a key to press (lit, with a callout), an
+//! object to pick (outlined), a gesture to draw on the canvas (start and
+//! end zones, hints only: any drag that makes the thing counts), a track
+//! to fill (its content ghosted; Tab accepts the ghost; any content that
+//! fits counts). Beats tick from what the user does, in order; one done
+//! ahead ticks those before it.
+//!
 //! Only data here; what each check reads and how a starter is made is in
 //! main.zig (`guideCheck`, `startGuideChapter`).
 
@@ -34,6 +42,33 @@ pub const Check = union(enum) {
     booklet,
     /// An article runs to at least this many pages.
     pages: usize,
+    /// The panel so named has an open track (not its ring) holding content
+    /// that fits: nothing runs over.
+    filled_track: []const u8,
+};
+
+/// A point on a panel: mm from its frame's origin (bottom-left, y up).
+pub const At = [2]f64;
+
+/// One motion of a step.
+pub const Beat = struct {
+    /// The callout's words beside its target; `{action:name}` is that
+    /// action's key.
+    say: []const u8,
+    what: union(enum) {
+        /// An element to press (its registry id; when an action, done when
+        /// it runs, by any way in). `alts`: lit instead when it is not
+        /// shown (another variant of the same key), and count too.
+        press: struct { element: []const u8, alts: []const []const u8 = &.{} },
+        /// The panel so named to choose.
+        pick: []const u8,
+        /// A gesture on the panel so named, from one point to another (hints:
+        /// done when the panel has an open track, wherever it was drawn).
+        draw: struct { panel: []const u8, from: At, to: At },
+        /// The panel's newest open track to fill: `ghost` shown faint while
+        /// it is empty (Tab accepts it). Done as `filled_track`.
+        fill: struct { panel: []const u8, ghost: []const u8 },
+    },
 };
 
 pub const Step = struct {
@@ -43,6 +78,8 @@ pub const Step = struct {
     element: ?[]const u8 = null,
     /// Said when it is not on screen: where to find it.
     where: []const u8 = "",
+    /// Its motions, in order (plan 13).
+    beats: []const Beat = &.{},
 };
 
 /// What a chapter's part starts as (main.zig makes it).
@@ -79,7 +116,26 @@ pub const board_game = Guide{
             .steps = &.{
                 .{ .text = "The board's spaces come from its build sheet, open beside: each row makes one space round the track. Change a space's title there and watch its lot follow." },
                 .{ .text = "Lot rows name a deed's row: their title, price and colour are read through from the deeds. Change a deed's band colour in the Deed sheet and its lots change too." },
-                .{ .text = "Fold the board in four: choose the board panel, then pick a fold layout under Folds in Properties.", .check = .folds, .element = "panel.folds", .where = "Click the board's edge to choose its panel; Folds is in Properties." },
+                .{
+                    .text = "Put the game's name across the middle of the board: choose the board, choose Track ({action:tool.layout-single-track}), drag a line across it, then type the name.",
+                    .check = .{ .filled_track = "Board" },
+                    .beats = &.{
+                        .{ .say = "Click inside the board to choose it", .what = .{ .pick = "Board" } },
+                        .{ .say = "Choose Track: {action:tool.layout-single-track}", .what = .{ .press = .{ .element = "tool.layout-single-track", .alts = &.{ "tool.layout-column-of-rows", "tool.layout-row-of-columns", "tool.layout-single-column" } } } },
+                        .{ .say = "Drag from 1 to 2 across the board", .what = .{ .draw = .{ .panel = "Board", .from = .{ 80, 250 }, .to = .{ 420, 250 } } } },
+                        .{ .say = "Type the game's name (Tab: this one)", .what = .{ .fill = .{ .panel = "Board", .ghost = "STARWARD ESTATES" } } },
+                    },
+                },
+                .{
+                    .text = "Fold the board in four: choose the board panel, then pick a fold layout under Folds in Properties.",
+                    .check = .folds,
+                    .element = "panel.folds",
+                    .where = "Click inside the board to choose its panel; Folds is in Properties.",
+                    .beats = &.{
+                        .{ .say = "Click inside the board to choose it", .what = .{ .pick = "Board" } },
+                        .{ .say = "Pick a fold layout", .what = .{ .press = .{ .element = "panel.folds" } } },
+                    },
+                },
                 .{ .text = "Add a plan that prints the board: Add a plan, add a print operation, then tick the board under its panels. It is tiled across sheets, with overlaps to glue.", .check = .tiles_a_panel, .element = "plans.add-a-plan", .where = "Plans are in the Browser, under Manufacturing: choose Plans to add one." },
                 .{ .text = "Open the plan in a manufacturing view to see the tiles, their labels and the leaves of the folded board.", .element = "plan.open-in-a-manufacturing-view", .where = "Choose the plan in the Browser; the button is in Properties." },
             },
