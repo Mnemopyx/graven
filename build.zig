@@ -887,6 +887,18 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
     sample.rdynamic = true;
     // A small module: 64 KiB of stack, memory as it needs.
     sample.stack_size = 64 * 1024;
+    const probe = b.addExecutable(.{
+        .name = "app-probe",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("apps/gui/wasm/app_probe.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            .optimize = .ReleaseSmall,
+        }),
+    });
+    probe.entry = .disabled;
+    probe.rdynamic = true;
+    probe.stack_size = 64 * 1024;
+    gui.addAnonymousImport("wasm_probe", .{ .root_source_file = probe.getEmittedBin() });
     const sample_bin = withIcon(b, sample, "apps/gui/wasm/colour_mixer.icon.svg");
     gui.addAnonymousImport("wasm_sample", .{ .root_source_file = sample_bin });
     b.getInstallStep().dependOn(&b.addInstallFile(sample_bin, "wasm/colour-mixer.wasm").step);
