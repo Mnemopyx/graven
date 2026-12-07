@@ -30,8 +30,6 @@ pub const unfinished = [_]Entry{
     // Part Design on the canvas: pad (E), pocket (D, Shift+D).
     .{ .prefix = "tool.pad", .what = "Part Design: pad" },
     .{ .prefix = "tool.pocket", .what = "Part Design: pocket" },
-    // The canvas in depth, the 3D viewport beside a 2D one (3).
-    .{ .prefix = "view.depth", .what = "Canvas in depth (3D viewport)" },
     // Choosing cases in a flow (Ctrl+Space).
     .{ .prefix = "canvas.flow.choose-case", .what = "Case picker" },
     .{ .prefix = "canvas.flow.case-picker", .what = "Case picker" },
@@ -80,7 +78,8 @@ pub fn hidden(name: []const u8) bool {
 
 test "unfinished names" {
     try std.testing.expect(unfinishedName("tool.pad"));
-    try std.testing.expect(unfinishedName("menu.view.depth"));
+    // The canvas in depth (3) is finished enough (the owner, 2026-12-07).
+    try std.testing.expect(!unfinishedName("menu.view.depth"));
     try std.testing.expect(unfinishedName("canvas.flow.case-picker.pick"));
     try std.testing.expect(unfinishedName("caption.connect#2"));
     try std.testing.expect(!unfinishedName("tool.padding"));
