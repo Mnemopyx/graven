@@ -7986,35 +7986,6 @@ fn overlays() !void {
         defer o.end();
         logContent();
     }
-    // The content palette, at the top centre of the window, as wide as
-    // what it offers: the insert palette while there is a flow cursor
-    // (keys for a track of tiles; the flow's breaks and runs), the move
-    // palette for a selected track.
-    const moving_track = track_cursor == null and state.context == .row;
-    // The insert palette is off for now (the owner, 2026-11-23: it
-    // covered the work, and Graven is not a keycap program); the move
-    // palette stays.
-    if (moving_track) {
-        // Sized to its content again when what it offers changes.
-        const what: u64 = if (moving_track) 1 else if (paletteFor(track_cursor.?.parent, track_cursor.?.region)) |pal| (@as(u64, @backingInt(pal.prototype)) << 8) | (@as(u64, pal.tile_count) << 2) | @as(u64, @intFromBool(inTextTrack())) << 1 else 2;
-        const S = struct {
-            var rect: dvui.Rect = .{ .w = 400, .h = 64 };
-            var shown: u64 = 0;
-        };
-        const win = dvui.windowRect();
-        S.rect.x = @max(c.x, @min(win.w / 2 - S.rect.w / 2, c.x + c.w - S.rect.w));
-        S.rect.y = c.y + g;
-        // Lighter than the panes: the tracks being filled show through.
-        var fw = dvui.floatingWindow(@src(), .{ .rect = &S.rect, .resize = .none }, overlayOptions(4).override(.{
-            .color_fill = .{ .color = dvui.themeGet().color(.window, .fill).opacity(palette_alpha) },
-        }));
-        defer fw.deinit();
-        if (what != S.shown) {
-            fw.autoSize();
-            S.shown = what;
-        }
-        if (moving_track) movePalette() else trackPalette();
-    }
     if (export_prompt) exportPrompt();
     if (layout_prompt) layoutPrompt();
     if (ext_open_pending and open_parts.items.len > 0 and !state.model.isEmptyPart()) {
@@ -27895,51 +27866,6 @@ const button_handlers = [_]ButtonHandler{
             } else |err| tell(applyError(err));
         }
     }.f),
-    // The content palette at the flow cursor, and the move palette.
-    handler("palette.key.*", struct {
-        fn f(arg: i32) void {
-            paletteInsert(true, arg);
-        }
-    }.f),
-    handler("palette.blank.*", struct {
-        fn f(arg: i32) void {
-            paletteInsert(false, arg);
-        }
-    }.f),
-    handler("palette.run", struct {
-        fn f(_: i32) void {
-            insertAtCursor(.run, 0);
-        }
-    }.f),
-    handler("palette.join", struct {
-        fn f(_: i32) void {
-            toggleBindAtCursor();
-            focusCanvas();
-        }
-    }.f),
-    handler("palette.next-prototype", struct {
-        fn f(_: i32) void {
-            cyclePalettePrototype(false);
-            focusCanvas();
-        }
-    }.f),
-    handler("palette.hard-break", struct {
-        fn f(_: i32) void {
-            insertAtCursor(.hard_break, 0);
-            focusCanvas();
-        }
-    }.f),
-    handler("palette.paragraph", struct {
-        fn f(_: i32) void {
-            insertAtCursor(.paragraph, 0);
-            focusCanvas();
-        }
-    }.f),
-    handler("move.*", struct {
-        fn f(arg: i32) void {
-            moveTrackArrow(@enumFromInt(@as(u2, @intCast(arg))));
-        }
-    }.f),
     handler("tool.insert-figure", struct {
         fn f(_: i32) void {
             state.drag = null;
@@ -28178,17 +28104,6 @@ fn contextPrototype() ?layout.model.PrototypeId {
 /// The keyboard back to the canvas (after a palette button).
 fn focusCanvas() void {
     if (canvas_id) |id| dvui.focusWidget(id, null, null);
-}
-
-/// The palette's tile (or blank) `arg` inserted at the flow cursor.
-fn paletteInsert(tile: bool, arg: i32) void {
-    const c = track_cursor orelse return;
-    const pal = paletteFor(c.parent, c.region) orelse return;
-    const i: usize = @intCast(arg);
-    const sizes: []const f64 = if (tile) pal.tiles[0..pal.tile_count] else &pal.blanks;
-    if (i >= sizes.len) return;
-    insertAtCursor(if (tile) .tile else .blank, sizes[i]);
-    focusCanvas();
 }
 
 /// The Add rows, Add columns or Add track tool, on or off.
@@ -33740,33 +33655,12 @@ var track_cursor: ?TrackCursor = null;
 /// Where a selection in the flow started (Shift with a movement key): it
 /// runs from here to the cursor.
 var flow_anchor: ?struct { index: usize, offset: u32 } = null;
-/// The canvas, and the palette's buttons, from the last frame: the
-/// cursor's keys work while one of them has the keyboard.
+/// The canvas, from the last frame: the cursor's keys work while it has
+/// the keyboard.
 var canvas_id: ?dvui.Id = null;
-var palette_ids: [24]dvui.Id = undefined;
-var palette_id_count: usize = 0;
-/// How opaque the palette and its buttons are over the canvas.
+/// How opaque the case overlay is over the canvas.
 const palette_alpha = 0.6;
-const palette_button_alpha = 0.45;
 
-
-/// The prototype the insert palette's tile row inserts, once switched with
-/// Tab; null for the track's own.
-var palette_prototype: ?layout.model.PrototypeId = null;
-
-/// Switches the palette's tile row to the next (or previous) prototype that
-/// is not a spacer.
-fn cyclePalettePrototype(back: bool) void {
-    const c = track_cursor orelse return;
-    const pal = paletteFor(c.parent, c.region) orelse return;
-    const protos = state.model.prototypes.items;
-    var at = protoPos(pal.prototype);
-    for (0..protos.len) |_| {
-        at = if (back) (if (at == 0) protos.len - 1 else at - 1) else (at + 1) % protos.len;
-        if (!protos[at].spacer) break;
-    }
-    palette_prototype = protos[at].id;
-}
 
 /// The palette's choices for a region: tile lengths along its tracks (the
 /// prototype's allowed sizes, or its steps from the smallest) and blank
@@ -33781,10 +33675,8 @@ const InsertPalette = struct {
 fn paletteFor(panel: Parent, region: usize) ?InsertPalette {
     if (state.model.prototypes.items.len == 0) return null;
     const r = state.model.regionsIn(panel)[region];
-    // The prototype the tile row inserts: the one chosen with Tab, else the
-    // track's own.
-    const own = if (r.prototype) |rp| (if (state.model.protoIndex(rp) != null) rp else state.model.prototypes.items[0].id) else state.model.prototypes.items[0].id;
-    const id = if (palette_prototype) |pp| (if (state.model.protoIndex(pp) != null and !state.model.proto(pp).spacer) pp else own) else own;
+    // The track's own prototype.
+    const id = if (r.prototype) |rp| (if (state.model.protoIndex(rp) != null) rp else state.model.prototypes.items[0].id) else state.model.prototypes.items[0].id;
     const p = state.model.proto(id).*;
     var out: InsertPalette = .{ .prototype = id };
     const sizes = if (r.major() == .row) p.widths else p.heights;
@@ -34253,11 +34145,7 @@ fn fitRegion(pi: Parent, region: usize) bool {
 /// Drops the cursor when its region stops being the context, and keeps it
 /// within the flow as items come and go.
 fn validateCursor() void {
-    // Out of the flow, the palette goes back to each track's own prototype.
-    const c = track_cursor orelse {
-        palette_prototype = null;
-        return;
-    };
+    const c = track_cursor orelse return;
     const cr = contextRegion() orelse {
         track_cursor = null;
         return;
@@ -34286,7 +34174,6 @@ fn cursorKeysReach() bool {
     if (drop_win) |w| if (dvui.focusedSubwindowId() == w) return false;
     const focused = dvui.focusedWidgetId() orelse return true;
     if (canvas_id != null and focused == canvas_id.?) return true;
-    for (palette_ids[0..palette_id_count]) |id| if (id == focused) return true;
     // A button (a ribbon key, a tool's option) keeps the keyboard after
     // a click, but types nothing: the keys still reach the canvas. Only a
     // field that takes text keeps them.
@@ -34303,14 +34190,6 @@ fn noteTextFocus() void {
 }
 
 /// Acts on a key for the flow cursor; whether it was one.
-/// The content palette's rows of tiles and blanks, in a track of tiles
-/// (not one of text, where letters type): shown since 2026-11-18, by
-/// buttons only (digits and letters type text in a flow, so the keys they
-/// had are gone; Tab still switches the prototype).
-fn tileRowsShown() bool {
-    return !inTextTrack();
-}
-
 /// An action of mode `canvas.flow`, at the flow cursor; whether it was
 /// done.
 fn flowAction(inv: keymap.Invocation) bool {
@@ -35010,24 +34889,6 @@ fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: 
         },
     }
     track_cursor.?.index += 1;
-}
-
-/// Joins the items either side of the cursor into one group, or parts them:
-/// a group breaks as one.
-fn toggleBindAtCursor() void {
-    const c = track_cursor orelse return;
-    const items = state.model.flowItems(c.parent, c.region);
-    if (c.index == 0 or c.index >= items.len) {
-        tell("Put the cursor between two items to join or part them. ");
-        return;
-    }
-    const before = items[c.index - 1];
-    if (before.breaks() or items[c.index].breaks()) {
-        tell("A hard break cannot be part of a group. ");
-        return;
-    }
-    act(.setBind, .{c.parent, c.region, c.index - 1, !before.bind}) catch return;
-    tell(if (before.bind) "Parted: a break may fall here. " else "Joined: no break falls here. ");
 }
 
 /// Set when a new run wants the expression line to take the keyboard.
@@ -37912,224 +37773,9 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     }
 }
 
-/// The insert palette: a row of tile buttons and a row of blank buttons,
-/// each drawn to scale, with its key and its size. A click inserts at the
-/// cursor, as the key does.
-fn trackPalette() void {
-    palette_id_count = 0;
-    if (track_cursor == null) return;
-    const palette = if (tileRowsShown()) paletteFor(track_cursor.?.parent, track_cursor.?.region) else null;
-    if (palette) |pal| {
-        const name = state.model.proto(pal.prototype).name;
-        dvui.label(@src(), "Insert {s} tiles, blanks, text or equations, and breaks at the cursor · Backspace and Delete remove · arrows move · Esc ends", .{name}, .{ .font = dvui.Font.theme(.body).larger(-2), .padding = .{ .x = 6, .y = 2, .h = 2 } });
-    } else dvui.labelNoFmt(@src(), "Insert text or equations, and breaks, at the cursor · Backspace and Delete remove · arrows move · Esc ends", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .padding = .{ .x = 6, .y = 2, .h = 2 } });
-    if (palette) |pal| inline for (.{ .tile, .blank }) |kind| {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = @backingInt(@as(enum { tile, blank }, kind)) });
-        defer row.deinit();
-        const n = if (kind == .tile) pal.tile_count else pal.blanks.len;
-        for (0..n) |i| {
-            const size = if (kind == .tile) pal.tiles[i] else pal.blanks[i];
-            _ = paletteButton(kind == .tile, size, i);
-        }
-    };
-    // The flow's other items: a run of text or an equation, and a hard break.
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{});
-    defer row.deinit();
-    _ = flowButton(.run, 0);
-    _ = flowButton(.join, 3);
-    if (palette != null) _ = flowButton(.next_prototype, 2);
-    _ = flowButton(.hard_break, 1);
-    // A new paragraph anywhere: in a track of keys, a paragraph style's
-    // space before is a row gap.
-    _ = flowButton(.paragraph, 4);
-}
-
-/// Whether the flow cursor is in a track of text (sized to a style):
-/// there Enter ends the paragraph, and Shift+Enter the line.
-fn inTextTrack() bool {
-    const c = track_cursor orelse return false;
-    return state.model.regionsIn(c.parent)[c.region].style != null;
-}
-
-/// A palette button for an item that is not a tile: its key, a picture and
-/// what it puts in.
-fn flowButton(kind: enum { run, hard_break, paragraph, next_prototype, join }, i: usize) bool {
-    palette_arg = 0;
-    const tag: ?[]const u8 = std.fmt.allocPrint(dvui.currentWindow().arena(), "palette.{s}", .{switch (kind) {
-        .run => "run",
-        .hard_break => "hard-break",
-        .paragraph => "paragraph",
-        .next_prototype => "next-prototype",
-        .join => "join",
-    }}) catch null;
-    var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{
-        .tag = tag,
-        .id_extra = i,
-        .margin = .all(2),
-        .padding = .{ .x = 8, .w = 8, .y = 3, .h = 3 },
-        .corners = .all(4),
-        .color_fill = .{ .color = dvui.themeGet().color(.control, .fill).opacity(palette_button_alpha) },
-    });
-    bw.processEvents();
-    bw.drawBackground();
-    // A virtual key: a press is an event for its action (run next frame).
-    if (tag) |t| {
-        recordDrawn(t, palette_arg);
-        if (bw.clicked()) pushButtonEvent(t, palette_arg);
-    }
-    const clicked = false;
-    if (palette_id_count < palette_ids.len) {
-        palette_ids[palette_id_count] = bw.data().id;
-        palette_id_count += 1;
-    }
-    {
-        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{});
-        defer line.deinit();
-        dvui.labelNoFmt(@src(), switch (kind) {
-            // Letters type text now: these two have no key.
-            .run => "",
-            .hard_break => if (inTextTrack()) "⇧Enter" else "Enter",
-            .paragraph => if (inTextTrack()) "Enter" else "",
-            .next_prototype => "Tab",
-            .join => "",
-        }, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono).withWeight(.bold), .padding = .{ .w = 8 } });
-        var pic = dvui.box(@src(), .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 22, .h = 18 }, .max_size_content = .{ .w = 22, .h = 18 } });
-        const r = pic.data().contentRectScale().r;
-        pic.deinit();
-        const px = dvui.windowNaturalScale();
-        const ghost = colors.edge.opacity(0.55);
-        if (kind == .paragraph) {
-            // A pilcrow: a bowl and two stems.
-            const s1 = r.x + r.w * 0.5;
-            const s2 = r.x + r.w * 0.72;
-            const top = r.y + r.h * 0.1;
-            const bottom = r.y + r.h * 0.9;
-            const br = r.h * 0.22;
-            var bowl: [10]dvui.Point.Physical = undefined;
-            for (&bowl, 0..) |*o, k| {
-                const t = std.math.pi * (0.5 + @as(f32, @floatFromInt(k)) / 9.0);
-                o.* = .{ .x = s1 + br * @cos(t), .y = top + br - br * @sin(t) };
-            }
-            dvui.Path.stroke(.{ .points = &bowl }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = s1, .y = top }, .{ .x = s2, .y = top } } }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = s1, .y = top }, .{ .x = s1, .y = bottom } } }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = s2, .y = top }, .{ .x = s2, .y = bottom } } }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
-        } else if (kind == .hard_break) {
-            // Down, then left, with a head: a carriage return, ghosted as
-            // it is on the canvas.
-            const right = r.x + r.w * 0.8;
-            const left = r.x + r.w * 0.15;
-            const top = r.y + r.h * 0.1;
-            const low = r.y + r.h * 0.75;
-            const h = r.h * 0.25;
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = right, .y = top }, .{ .x = right, .y = low }, .{ .x = left, .y = low } } }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = left + h, .y = low - h }, .{ .x = left, .y = low }, .{ .x = left + h, .y = low + h } } }, .{ .thickness = 1.5 * px, .color = .{ .color = ghost } });
-        } else if (kind == .join) {
-            // Two tiles with a tie under them: one group.
-            const w = r.w * 0.38;
-            const a_r: dvui.Rect.Physical = .{ .x = r.x + r.w * 0.06, .y = r.y + r.h * 0.1, .w = w, .h = r.h * 0.55 };
-            const b_r: dvui.Rect.Physical = .{ .x = r.x + r.w * 0.56, .y = r.y + r.h * 0.1, .w = w, .h = r.h * 0.55 };
-            a_r.stroke(.all(2 * px), .{ .thickness = px, .color = .{ .color = colors.edge } });
-            b_r.stroke(.all(2 * px), .{ .thickness = px, .color = .{ .color = colors.edge } });
-            const y = r.y + r.h * 0.85;
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = a_r.x + w / 2, .y = y }, .{ .x = b_r.x + w / 2, .y = y } } }, .{ .thickness = 2 * px, .color = .{ .color = dvui.themeGet().focus } });
-        } else if (kind == .next_prototype) {
-            // Two tiles side by side: another kind of tile.
-            const w = r.w * 0.42;
-            const a_r: dvui.Rect.Physical = .{ .x = r.x, .y = r.y + r.h * 0.2, .w = w, .h = r.h * 0.6 };
-            const b_r: dvui.Rect.Physical = .{ .x = r.x + r.w - w, .y = r.y + r.h * 0.2, .w = w, .h = r.h * 0.6 };
-            a_r.stroke(.all(2 * px), .{ .thickness = px, .color = .{ .color = ghost } });
-            b_r.fill(.all(2 * px), .{ .color = .{ .color = colors.face } });
-            b_r.stroke(.all(2 * px), .{ .thickness = px, .color = .{ .color = colors.edge } });
-        } else {
-            // A dashed-looking slot with a caret: text to be typed.
-            r.stroke(.square, .{ .thickness = px, .color = .{ .color = ghost } });
-            const x = r.x + r.w * 0.3;
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = x, .y = r.y + 3 * px }, .{ .x = x, .y = r.y + r.h - 3 * px } } }, .{ .thickness = 1.5 * px, .color = .{ .color = dvui.themeGet().focus } });
-        }
-        const next_name = blk: {
-            if (kind != .next_prototype) break :blk "";
-            const c = track_cursor orelse break :blk "";
-            const pal = paletteFor(c.parent, c.region) orelse break :blk "";
-            break :blk std.fmt.allocPrint(dvui.currentWindow().arena(), "Tiles: {s} · next kind", .{state.model.proto(pal.prototype).name}) catch "";
-        };
-        dvui.labelNoFmt(@src(), switch (kind) {
-            .run => "Text or equation",
-            .hard_break => "Line break",
-            .paragraph => "New paragraph",
-            .next_prototype => next_name,
-            .join => "Join or part",
-        }, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .padding = .{ .x = 8 } });
-    }
-    bw.drawFocus();
-    bw.deinit();
-    return clicked;
-}
-
-/// The argument of the palette or move button being drawn (which size,
-/// which arrow).
-var palette_arg: i32 = 0;
-
-/// One palette button: the tile or blank drawn to scale, its key, its size.
-fn paletteButton(tile: bool, size: f64, i: usize) bool {
-    palette_arg = @intCast(i);
-    // palette.key.1-25u: a size's place, its "." a "-".
-    var size_buf: [32]u8 = undefined;
-    const sz: []u8 = std.fmt.bufPrint(&size_buf, "{d}u", .{size}) catch size_buf[0..0];
-    for (sz) |*c| if (c.* == '.') {
-        c.* = '-';
-    };
-    const tag: ?[]const u8 = std.fmt.allocPrint(dvui.currentWindow().arena(), "palette.{s}.{s}", .{ if (tile) "key" else "blank", sz }) catch null;
-    var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{
-        .tag = tag,
-        .id_extra = i,
-        .margin = .all(2),
-        .padding = .all(4),
-        .min_size_content = .{ .w = 44, .h = 40 },
-        .corners = .all(4),
-        .color_fill = .{ .color = dvui.themeGet().color(.control, .fill).opacity(palette_button_alpha) },
-    });
-    bw.processEvents();
-    bw.drawBackground();
-    // A virtual key: a press is an event for its action (run next frame).
-    if (tag) |t| {
-        recordDrawn(t, palette_arg);
-        if (bw.clicked()) pushButtonEvent(t, palette_arg);
-    }
-    const clicked = false;
-    if (palette_id_count < palette_ids.len) {
-        palette_ids[palette_id_count] = bw.data().id;
-        palette_id_count += 1;
-    }
-    {
-        var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5 });
-        defer col.deinit();
-        // To scale: 18 px a unit.
-        const w: f32 = @floatCast(@max(4, size * 18));
-        _ = dvui.box(@src(), .{}, .{
-            .min_size_content = .{ .w = w, .h = 16 },
-            .max_size_content = .{ .w = w, .h = 16 },
-            .gravity_x = 0.5,
-            .background = tile,
-            .border = .all(1),
-            .corners = .all(3),
-            .color_fill = if (tile) .{ .color = colors.face } else null,
-            .color_border = .{ .color = if (tile) colors.edge else colors.edge.opacity(0.5) },
-        }).deinit();
-        var sb: [16]u8 = undefined;
-        dvui.labelNoFmt(@src(), std.fmt.bufPrint(&sb, "{d} u", .{size}) catch "", .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-3), .padding = .{} });
-    }
-    bw.drawFocus();
-    bw.deinit();
-    return clicked;
-}
-
 // Moving tracks ------------------------------------------------------------
 //
-// With a track (a row or a column) as the context, the arrow keys, or the
-// move palette's inverted-T buttons, move it in its prototype's smallest
+// With a track (a row or a column) as the context, the arrow keys move it in its prototype's smallest
 // step: along its length, or across. Its origin moves and the path bends
 // through it, so rows that only continue the path follow; kept ones stay.
 
@@ -38205,41 +37851,6 @@ fn moveTrackKey(code: dvui.enums.Key) bool {
     return true;
 }
 
-/// The move palette: the arrow keys as an inverted T, each moving the
-/// selected track one step, and where it now sits.
-fn movePalette() void {
-    palette_id_count = 0;
-    const t = switch (state.context) {
-        .row => |r| r,
-        else => return,
-    };
-    const region = state.model.regionsIn(t.parent)[t.region];
-    const s = moveStep(t.parent, t.region);
-    const word = trackWord(region.major());
-    var body = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
-    defer body.deinit();
-    {
-        var keys = dvui.box(@src(), .{ .dir = .vertical }, .{ .padding = .{ .x = 6, .y = 4, .w = 12 } });
-        defer keys.deinit();
-        {
-            var top = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
-            defer top.deinit();
-            _ = arrowButton(.up, 0);
-        }
-        var bottom = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
-        defer bottom.deinit();
-        for ([_]Arrow{ .left, .down, .right }, 1..) |a, i| {
-            _ = arrowButton(a, i);
-        }
-    }
-    var info = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_y = 0.5 });
-    defer info.deinit();
-    dvui.label(@src(), "Move {s} {d} of {s} in {d} u steps", .{ word, t.row + 1, region.name, s }, .{ .font = dvui.Font.theme(.heading) });
-    dvui.label(@src(), "Arrow keys or these buttons move it, tiles and all. The path bends through it: rows that only continue the path follow; the rest stay.", .{}, .{ .font = dvui.Font.theme(.body).larger(-2) });
-    var where_buf: [96]u8 = undefined;
-    dvui.labelNoFmt(@src(), trackWhere(&where_buf, t.parent, t.region, t.row), .{}, .{ .font = dvui.Font.theme(.mono) });
-}
-
 /// Where a row or column sits from where a straight path would put it, in
 /// plain words: "0.25 u up · 1.5 u left" (a row) or "1 u right · 0.5 u
 /// down" (a column).
@@ -38256,46 +37867,6 @@ fn trackWhere(buf: []u8, pi: Parent, region: usize, t: usize) []const u8 {
     const across_word = if (rows) (if (across < 0) "up" else "down") else (if (across < 0) "left" else "right");
     const along_word = if (rows) (if (along < 0) "left" else "right") else (if (along < 0) "up" else "down");
     return std.fmt.bufPrint(buf, "{d} u {s} · {d} u {s}", .{ @abs(across), across_word, @abs(along), along_word }) catch "";
-}
-
-/// One arrow key of the move palette: its arrow, drawn as a keycap.
-fn arrowButton(arrow: Arrow, i: usize) bool {
-    palette_arg = @intFromEnum(arrow);
-    const tag: ?[]const u8 = std.fmt.allocPrint(dvui.currentWindow().arena(), "move.{s}", .{@tagName(arrow)}) catch null;
-    var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{
-        .tag = tag,
-        .id_extra = i,
-        .margin = .all(2),
-        .padding = .all(6),
-        .min_size_content = .{ .w = 34, .h = 34 },
-        .corners = .all(5),
-        .border = .all(1),
-        .color_fill = .{ .color = dvui.themeGet().color(.control, .fill).opacity(palette_button_alpha) },
-    });
-    bw.processEvents();
-    bw.drawBackground();
-    // A virtual key: a press is an event for its action (run next frame).
-    if (tag) |t| {
-        recordDrawn(t, palette_arg);
-        if (bw.clicked()) pushButtonEvent(t, palette_arg);
-    }
-    const clicked = false;
-    if (palette_id_count < palette_ids.len) {
-        palette_ids[palette_id_count] = bw.data().id;
-        palette_id_count += 1;
-    }
-    const icon = switch (arrow) {
-        .up => dvui.entypo.arrow_bold_up,
-        .left => dvui.entypo.arrow_bold_left,
-        .down => dvui.entypo.arrow_bold_down,
-        .right => dvui.entypo.arrow_bold_right,
-    };
-    dvui.icon(@src(), @tagName(arrow), icon, .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .min_size_content = .{ .w = 20, .h = 20 } });
-    bw.drawFocus();
-    bw.deinit();
-    if (clicked) if (canvas_id) |id| dvui.focusWidget(id, null, null);
-    return clicked;
 }
 
 // Constraints -------------------------------------------------------------------
