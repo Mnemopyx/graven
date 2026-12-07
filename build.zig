@@ -227,6 +227,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     cli.root_module.addAnonymousImport("ext_icon_rules", .{ .root_source_file = b.path("apps/gui/ext_icon_rules.zig") });
+    cli.root_module.addAnonymousImport("ext_package", .{ .root_source_file = b.path("apps/gui/ext_package.zig") });
     b.installArtifact(cli);
     const run_cli = b.addRunArtifact(cli);
     run_cli.addPassthruArgs();
@@ -877,7 +878,7 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
     for (builtin_extensions) |id| {
         const packed_wasm = packageExtension(b, id);
         gui.addAnonymousImport(b.fmt("ext_{s}", .{id}), .{ .root_source_file = packed_wasm });
-        b.getInstallStep().dependOn(&b.addInstallFile(packed_wasm, b.fmt("wasm/{s}.wasm", .{id})).step);
+        b.getInstallStep().dependOn(&b.addInstallFile(packed_wasm, b.fmt("extensions/{s}.zip", .{id})).step);
     }
 }
 
@@ -885,15 +886,13 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
 /// wasm_widgets.zig lists the same).
 const builtin_extensions = [_][]const u8{ "colour-mixer", "gridfinity", "app-probe" };
 
-const ext_package = @import("apps/gui/ext_package.zig");
 const toml = @import("lib/config/toml.zig");
 
-/// Extension `id` built and packaged (the owner, 2026-12-07): its
-/// directory's `main.zig` compiled for wasm32-freestanding; its
-/// `extension.toml` read (metadata, host interfaces and versions,
-/// resources) and written into the module as JSON (`graven.manifest`),
-/// then each resource it declares appended as a section of its own
-/// (ext_package.zig).
+/// Extension `id` built and packed (the owner, 2026-12-07: extensions
+/// are .zip files): its directory's `main.zig` compiled for
+/// wasm32-freestanding, and `<id>.zip` made of its `extension.toml`, the
+/// module under the file name its `[extension] module` gives, and each
+/// resource the toml names under `[resources]` (apps/gui/ext_package.zig).
 fn packageExtension(b: *std.Build, id: []const u8) std.Build.LazyPath {
     const dir_path = b.fmt("extensions/{s}", .{id});
     const exe = b.addExecutable(.{
@@ -917,60 +916,33 @@ fn packageExtension(b: *std.Build, id: []const u8) std.Build.LazyPath {
     var diag: toml.Diagnostic = .{};
     const doc = toml.parse(b.allocator, text, &diag) catch
         std.debug.panic("{s}:{d}: {s}", .{ toml_path, diag.line, diag.message });
-
-    // The metadata as JSON, for the GUI (which reads it when built and
-    // when an extension loads).
-    var json: std.Io.Writer.Allocating = .init(b.allocator);
-    var js: std.json.Stringify = .{ .writer = &json.writer, .options = .{ .whitespace = .indent_2 } };
-    var resources: std.ArrayList(toml.Entry) = .empty;
-    blk: {
-        js.beginObject() catch break :blk;
-        for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "extension.")) {
-            js.objectField(e.key["extension.".len..]) catch break :blk;
-            if (e.value == .string) js.write(e.value.string) catch break :blk else js.write(null) catch break :blk;
-        };
-        if (doc.get("extension.id")) |v| if (v != .string or !std.mem.eql(u8, v.string, id))
+    if (doc.get("extension.id")) |v| {
+        if (v != .string or !std.mem.eql(u8, v.string, id))
             std.debug.panic("{s}: extension.id must be \"{s}\", its directory's name", .{ toml_path, id });
-        js.objectField("api") catch break :blk;
-        js.beginObject() catch break :blk;
-        for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "api.")) {
-            if (e.value != .string) std.debug.panic("{s}: {s} must be a \"major.minor\" string", .{ toml_path, e.key });
-            js.objectField(e.key["api.".len..]) catch break :blk;
-            js.write(e.value.string) catch break :blk;
-        };
-        js.endObject() catch break :blk;
-        js.objectField("resources") catch break :blk;
-        js.beginArray() catch break :blk;
-        for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "resources.")) {
-            if (e.value != .string) std.debug.panic("{s}: {s} must name a file", .{ toml_path, e.key });
-            resources.append(b.allocator, e) catch @panic("OOM");
-            js.write(e.key["resources.".len..]) catch break :blk;
-        };
-        js.endArray() catch break :blk;
-        js.endObject() catch break :blk;
-    }
-    const manifest = b.addWriteFiles().add("manifest.json", json.written());
+    } else std.debug.panic("{s}: no extension.id", .{toml_path});
 
     const tool = b.addExecutable(.{
-        .name = "wasm-section",
+        .name = "ext-pack",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("apps/tools/wasm_section.zig"),
+            .root_source_file = b.path("apps/tools/ext_pack.zig"),
             .target = b.graph.host,
             .optimize = .Debug,
         }),
     });
+    tool.root_module.addAnonymousImport("ext_package", .{ .root_source_file = b.path("apps/gui/ext_package.zig") });
     const run = b.addRunArtifact(tool);
+    const out = run.addOutputFileArg(b.fmt("{s}.zip", .{id}));
+    run.addFileArg(b.path(toml_path));
+    const module = doc.get("extension.module") orelse std.debug.panic("{s}: no extension.module (the module's file name in the zip)", .{toml_path});
+    if (module != .string or !std.mem.endsWith(u8, module.string, ".wasm"))
+        std.debug.panic("{s}: extension.module must name a .wasm file", .{toml_path});
+    run.addArg(module.string);
     run.addFileArg(exe.getEmittedBin());
-    const out = run.addOutputFileArg(b.fmt("{s}.wasm", .{id}));
-    run.addArg("graven.manifest");
-    run.addFileArg(manifest);
-    for (resources.items) |e| {
-        var buf: [256]u8 = undefined;
-        run.addArg(b.dupe(ext_package.sectionFor(&buf, e.key["resources.".len..])));
+    for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "resources.")) {
+        if (e.value != .string) std.debug.panic("{s}: {s} must name a file", .{ toml_path, e.key });
+        run.addArg(e.value.string);
         run.addFileArg(b.path(b.fmt("{s}/{s}", .{ dir_path, e.value.string })));
-    }
-    // Read when the build graph is made; an input of the packing step too.
-    run.addFileInput(b.path(toml_path));
+    };
     return out;
 }
 

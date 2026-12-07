@@ -32,19 +32,26 @@ const c = @import("wamr");
 const platform = @import("graven_platform");
 const wasm_geom = @import("wasm_geom");
 const ext_package = @import("ext_package.zig");
+const config = @import("graven_config");
 
 pub const Solid = wasm_geom.Solid;
 
-/// A module Graven carries built in (built for wasm32-freestanding by
-/// build.zig and embedded), and how it is running.
+/// An extension (a .zip: ext_package.zig): built in (packed by build.zig
+/// and embedded) or installed (a zip in the extensions folder), and how
+/// it is running.
 pub const Ext = struct {
-    /// Its stable name, which generated objects record (from its manifest).
+    /// Its stable name, which generated objects record (extension.toml).
     id: []const u8,
     name: []const u8,
     /// "geometry" (it declares operations; their results are generated
     /// objects) or "widgets" (it draws its own).
     kind: []const u8 = "widgets",
+    /// The package (zip) and, within it, its extension.toml and module.
+    pkg: []const u8,
+    toml: []const u8,
     wasm: []const u8,
+    /// Where it was installed from (empty: built in).
+    path: []const u8 = "",
     started: bool = false,
     failed: ?[]const u8 = null,
     module: c.wasm_module_t = null,
@@ -92,23 +99,107 @@ pub const Param = struct {
     default: f64 = 0,
 };
 
-/// The built-in modules: the colour mixer (widgets only) and the example
-/// extension, a Gridfinity bin generator (widgets and geometry).
-pub var exts = [_]Ext{ builtin("colour-mixer"), builtin("gridfinity"), builtin("app-probe") };
+/// The built-in extensions (extensions/<id>/, packed by build.zig), then
+/// those installed (`loadInstalled`).
+const builtins = [_]Ext{ builtin("colour-mixer"), builtin("gridfinity"), builtin("app-probe") };
+pub const max_exts = 64;
+var store: [max_exts]Ext = builtins ++ @as([max_exts - builtins.len]Ext, undefined);
+pub var exts: []Ext = store[0..builtins.len];
 
-/// Built-in extension `id` (extensions/<id>/, packaged by build.zig), its
-/// id, name and kind read from its manifest when Graven is built.
+/// Built-in extension `id`: its zip, embedded, its id, name and kind read
+/// from its extension.toml when Graven is built (stored entries: slices
+/// of the zip).
 fn builtin(comptime id: []const u8) Ext {
-    const wasm = @embedFile("ext_" ++ id);
-    const mid = ext_package.manifestField(wasm, "id") orelse @compileError("extension " ++ id ++ " has no manifest.json with an id");
-    if (!std.mem.eql(u8, mid, id)) @compileError("extension directory " ++ id ++ " holds manifest id " ++ mid);
+    const pkg = @embedFile("ext_" ++ id);
+    const toml = (ext_package.entry(pkg, ext_package.toml_name) orelse @compileError("extension " ++ id ++ " has no extension.toml")).data;
+    const module = ext_package.tomlString(toml, "extension", "module") orelse @compileError("extension " ++ id ++ ": no [extension] module");
+    const wasm = (ext_package.entry(pkg, module) orelse @compileError("extension " ++ id ++ " has no " ++ module)).data;
+    const tid = ext_package.tomlString(toml, "extension", "id") orelse @compileError("extension " ++ id ++ ": no [extension] id");
+    if (!std.mem.eql(u8, tid, id)) @compileError("extension directory " ++ id ++ " holds id " ++ tid);
     return .{
         .id = id,
-        .name = ext_package.manifestField(wasm, "name") orelse id,
-        .kind = ext_package.manifestField(wasm, "kind") orelse "widgets",
+        .name = ext_package.tomlString(toml, "extension", "name") orelse id,
+        .kind = ext_package.tomlString(toml, "extension", "kind") orelse "widgets",
+        .pkg = pkg,
+        .toml = toml,
         .wasm = wasm,
     };
 }
+
+/// An installed package not loaded, and why.
+pub const Refused = struct { path: []const u8, why: []const u8 };
+pub var refused: std.ArrayList(Refused) = .empty;
+
+/// The installed extensions: every .zip in the extensions folder
+/// (`GRAVEN_EXTENSIONS`, else `<data>/extensions`), after the built-ins.
+/// One whose id is taken, or that cannot be read, is refused (listed in
+/// `refused`, and logged). Once, at start.
+pub fn loadInstalled() void {
+    const a = std.heap.page_allocator;
+    const folder = if (platform.env("GRAVEN_EXTENSIONS")) |f| a.dupe(u8, f) catch return else blk: {
+        const d = platform.appDir(a, .data) catch return;
+        break :blk std.fs.path.join(a, &.{ d, "extensions" }) catch return;
+    };
+    const io = dvui.io;
+    var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (it.next(io) catch null) |e| {
+        if (e.kind != .file or !std.mem.endsWith(u8, e.name, ".zip")) continue;
+        const path = std.fs.path.join(a, &.{ folder, e.name }) catch continue;
+        if (installed(a, dir, e.name, path)) |why| {
+            refused.append(a, .{ .path = path, .why = why }) catch {};
+            std.log.warn("extension {s} not loaded: {s}", .{ path, why });
+        }
+    }
+}
+
+/// Zip `name` in `dir` added to the extensions; why not, if not.
+fn installed(a: std.mem.Allocator, dir: std.Io.Dir, name: []const u8, path: []const u8) ?[]const u8 {
+    if (exts.len == max_exts) return "too many extensions";
+    const pkg = dir.readFileAlloc(dvui.io, name, a, .limited(256 << 20)) catch return "it could not be read";
+    const te = ext_package.entry(pkg, ext_package.toml_name) orelse return "it holds no extension.toml";
+    const toml = ext_package.read(a, te) catch return "its extension.toml could not be unpacked";
+    var doc = config.toml.parse(a, toml, null) catch return "its extension.toml could not be read";
+    const str = struct {
+        fn get(d: *const config.toml.Doc, key: []const u8) ?[]const u8 {
+            const v = d.get(key) orelse return null;
+            return if (v == .string) v.string else null;
+        }
+    };
+    const module = str.get(&doc, "extension.module") orelse return "its extension.toml names no [extension] module";
+    const me = ext_package.entry(pkg, module) orelse return "it holds no module of the name its extension.toml gives";
+    const wasm = ext_package.read(a, me) catch return "its module could not be unpacked";
+    const id = str.get(&doc, "extension.id") orelse return "its extension.toml names no [extension] id";
+    for (exts) |x| if (std.mem.eql(u8, x.id, id)) return "another extension has its id";
+    store[exts.len] = .{
+        .id = id,
+        .name = str.get(&doc, "extension.name") orelse id,
+        .kind = str.get(&doc, "extension.kind") orelse "widgets",
+        .pkg = pkg,
+        .toml = toml,
+        .wasm = wasm,
+        .path = path,
+    };
+    exts = store[0 .. exts.len + 1];
+    return null;
+}
+
+/// Resource `name` of extension `x` (the file its extension.toml names
+/// under `[resources]`), unpacked if it must be (kept for the run); null
+/// when it has none.
+pub fn resourceOf(x: *const Ext, name: []const u8) ?[]const u8 {
+    const a = std.heap.page_allocator;
+    var doc = config.toml.parse(a, x.toml, null) catch return null;
+    defer doc.deinit();
+    var kb: [128]u8 = undefined;
+    const key = std.fmt.bufPrint(&kb, "resources.{s}", .{name}) catch return null;
+    const v = doc.get(key) orelse return null;
+    if (v != .string) return null;
+    const e = ext_package.entry(x.pkg, v.string) orelse return null;
+    return ext_package.read(a, e) catch null;
+}
+
 /// The one the window shows.
 pub var chosen: usize = 0;
 
@@ -298,8 +389,9 @@ var natives = [_]c.NativeSymbol{
 //                                 actions heard (by any route), context
 //   reply(buf) -> len             the last call's JSON reply copied into
 //                                 buf (as much as fits); its whole length
-//   resource(name, buf) -> len    a file of its own directory, packaged
-//                                 with it (ext_package.zig); -1: none
+//   resource(name, buf) -> len    one of its own resources (a file its
+//                                 extension.toml names under [resources],
+//                                 packed in its zip); -1: none
 //
 // Statuses are extapi.Status's (0 ok, 1 unknown, 2 bad arguments, 3
 // refused, 4 not reachable). Ops made during one call into the module
@@ -373,8 +465,7 @@ var calling_ext: ?*const Ext = null;
 /// length, or -1 when it has none.
 fn aResource(name: []const u8, buf: []u8) i32 {
     const x = calling_ext orelse return -1;
-    var sb: [256]u8 = undefined;
-    const data = ext_package.customSection(x.wasm, ext_package.sectionFor(&sb, name)) orelse return -1;
+    const data = resourceOf(x, name) orelse return -1;
     const n = @min(data.len, buf.len);
     @memcpy(buf[0..n], data[0..n]);
     return @intCast(data.len);
@@ -447,21 +538,15 @@ fn start(x: *Ext) void {
 
 var api_buf: [200]u8 = undefined;
 
-/// Why loaded module `x` may not run: a host interface its manifest asks
-/// for at a version Graven does not have, or one it imports without
-/// declaring it (extension.toml, `[api]`). Null: it may.
+/// Why loaded module `x` may not run: a host interface its
+/// extension.toml asks for (`[api]`) at a version Graven does not have,
+/// or one it imports without naming it there. Null: it may.
 fn apiProblem(x: *const Ext) ?[]const u8 {
-    const text = ext_package.customSection(x.wasm, "graven.manifest") orelse return "it has no manifest (extension.toml)";
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const v = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), text, .{}) catch return "its manifest could not be read";
-    const api = if (v == .object) v.object.get("api") else null;
-    if (api) |ap| if (ap == .object) {
-        var it = ap.object.iterator();
-        while (it.next()) |e| {
-            const want = if (e.value_ptr.* == .string) e.value_ptr.string else "";
-            if (ext_package.apiProblem(&api_buf, e.key_ptr.*, want)) |why| return why;
-        }
+    var doc = config.toml.parse(std.heap.page_allocator, x.toml, null) catch return "its extension.toml could not be read";
+    defer doc.deinit();
+    for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "api.")) {
+        const want = if (e.value == .string) e.value.string else "";
+        if (ext_package.apiProblem(&api_buf, e.key["api.".len..], want)) |why| return why;
     };
     const n = c.wasm_runtime_get_import_count(x.module);
     var k: i32 = 0;
@@ -469,17 +554,17 @@ fn apiProblem(x: *const Ext) ?[]const u8 {
         var imp: c.wasm_import_t = undefined;
         c.wasm_runtime_get_import_type(x.module, k, &imp);
         const module = std.mem.span(imp.module_name);
-        const declared = if (api) |ap| ap == .object and ap.object.get(module) != null else false;
-        if (!declared) return std.fmt.bufPrint(&api_buf, "it calls {s} without naming it under [api] in its extension.toml", .{module}) catch "undeclared interface";
+        var kb: [128]u8 = undefined;
+        const key = std.fmt.bufPrint(&kb, "api.{s}", .{module}) catch "";
+        if (!doc.has(key)) return std.fmt.bufPrint(&api_buf, "it calls {s} without naming it under [api] in its extension.toml", .{module}) catch "undeclared interface";
     }
     return null;
 }
 
-/// Extension `x`'s declared operations (its schema.json, packaged as
-/// section `graven.schema`), read by the runtime: the module need not
-/// run to say what it offers.
+/// Extension `x`'s declared operations (its `schema` resource), read by
+/// the runtime: the module need not run to say what it offers.
 pub fn schemaOf(x: *const Ext) ?[]const u8 {
-    return ext_package.customSection(x.wasm, "graven.schema");
+    return resourceOf(x, "schema");
 }
 
 /// `{"operations": [{name, title, description, inputSchema}]}`: the

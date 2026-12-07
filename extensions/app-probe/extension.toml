@@ -6,8 +6,13 @@ id = "app-probe"
 name = "Extension API probe"
 version = "0.1.0"
 kind = "widgets"
+# The module in the zip: its file name (the build compiles main.zig to it).
+module = "app-probe.wasm"
 description = "Exercises graven_app: ops and reads by name, interface actions, events, its own resources."
 
 [api]
 graven = "1.0"
 graven_app = "1.0"
+
+[resources]
+readme = "README.md"

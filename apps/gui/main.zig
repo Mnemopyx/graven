@@ -6813,6 +6813,9 @@ fn loadPrefs() void {
         maturity.on = true;
     };
     // GRAVEN_WASM=1: the Wasm widgets window open from the start.
+    // Installed extensions (zips in the extensions folder), before
+    // anything names one.
+    wasm_widgets.loadInstalled();
     if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
         ext_open_pending = true;
         // GRAVEN_WASM=gridfinity: the example extension shown.
@@ -24871,11 +24874,17 @@ fn shapeMenu() void {
 fn extensionsMenu() void {
     var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 220 }, .padding = .all(6) });
     defer box.deinit();
-    for (&wasm_widgets.exts, 0..) |x, i| {
+    for (wasm_widgets.exts, 0..) |x, i| {
         const tag = listTag("ribbon.extension", x.id);
         var lb: [64]u8 = undefined;
         const label = if (wasm_widgets.makesGeometry(i)) std.fmt.bufPrint(&lb, "Place a {s}", .{x.name}) catch x.name else x.name;
         if (dvui.button(@src(), i18n.text(label), .{}, .{ .id_extra = i, .tag = tag, .expand = .horizontal, .margin = .{ .y = 2, .h = 2 }, .style = if (ext_in_ribbon == i) .highlight else .control })) pushButtonEvent(tag, @intCast(i));
+    }
+    // Installed packages that did not load, and why.
+    for (wasm_widgets.refused.items, 0..) |r, k| {
+        var rb: [320]u8 = undefined;
+        const line = std.fmt.bufPrint(&rb, "{s}: not loaded, {s}", .{ std.fs.path.basename(r.path), r.why }) catch r.why;
+        dvui.labelNoFmt(@src(), line, .{}, .{ .id_extra = k, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) }, .margin = .{ .y = 4 } });
     }
 }
 
