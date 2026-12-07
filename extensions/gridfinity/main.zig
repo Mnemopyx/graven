@@ -13,7 +13,7 @@
 //!
 //! `make(x, y, h, lip)` builds one and hands it to Graven (`result`).
 //! The extension declares that as an operation with a parameter schema
-//! (`op_schema`, below) and draws no widgets: Graven makes its panel.
+//! (`schema.json`, packaged as section `graven.schema`) and draws no widgets: Graven makes its panel.
 
 const std = @import("std");
 
@@ -178,30 +178,17 @@ export fn make(x: i32, y: i32, h: i32, lip: i32) i32 {
 
 // The declared operation (blueprint, "Extension operations, generated UI
 // and MCP"; the owner, 2026-12-06): this extension draws no widgets of its
-// own. It declares its operation and the operation's parameters as a JSON
-// schema, the shape of an MCP tool's; Graven makes the panel from it, and
-// the same declaration can be offered as a tool to an AI client.
+// own. Its operation and the operation's parameters are declared as a JSON
+// schema, the shape of an MCP tool's, in `schema.json` beside this file,
+// packaged into the .wasm as section `graven.schema` (the owner,
+// 2026-12-07: resources live in the extension's directory; the runtime
+// reads the schema). Graven makes the panel from it, and the same
+// declaration can be offered as a tool to an AI client.
 //
-//   op_schema() -> ptr      the declaration, NUL-terminated JSON
 //   op_input(len) -> ptr    room for `len` bytes of arguments (JSON), or 0
 //   op_run(len) -> status   runs it on the `len` bytes written there:
 //                           0 made (the solid handed over with `result`),
 //                           1 bad arguments, 3 the geometry failed
-
-const schema =
-    \\{"operations":[{"name":"gridfinity.bin","title":"Gridfinity bin",
-    \\"description":"A storage bin for the Gridfinity grid: 42 mm cells, 7 mm height units, with an optional stacking lip.",
-    \\"inputSchema":{"type":"object","properties":{
-    \\"x":{"type":"integer","title":"Width","description":"Cells across (42 mm each)","minimum":1,"maximum":8,"default":2},
-    \\"y":{"type":"integer","title":"Depth","description":"Cells deep (42 mm each)","minimum":1,"maximum":8,"default":1},
-    \\"h":{"type":"integer","title":"Height","description":"Height units (7 mm each), lip not counted","minimum":1,"maximum":20,"default":3},
-    \\"lip":{"type":"boolean","title":"Stacking lip","description":"A lip round the top that the bin above sits in","default":true}},
-    \\"required":["x","y","h"]}}]}
-++ "\x00";
-
-export fn op_schema() [*]const u8 {
-    return schema.ptr;
-}
 
 var input: [4096]u8 = undefined;
 

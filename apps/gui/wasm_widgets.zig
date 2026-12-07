@@ -31,15 +31,19 @@ const dvui = @import("dvui");
 const c = @import("wamr");
 const platform = @import("graven_platform");
 const wasm_geom = @import("wasm_geom");
+const ext_package = @import("ext_package.zig");
 
 pub const Solid = wasm_geom.Solid;
 
 /// A module Graven carries built in (built for wasm32-freestanding by
 /// build.zig and embedded), and how it is running.
 pub const Ext = struct {
-    /// Its stable name, which generated objects record.
+    /// Its stable name, which generated objects record (from its manifest).
     id: []const u8,
     name: []const u8,
+    /// "geometry" (it declares operations; their results are generated
+    /// objects) or "widgets" (it draws its own).
+    kind: []const u8 = "widgets",
     wasm: []const u8,
     started: bool = false,
     failed: ?[]const u8 = null,
@@ -90,18 +94,28 @@ pub const Param = struct {
 
 /// The built-in modules: the colour mixer (widgets only) and the example
 /// extension, a Gridfinity bin generator (widgets and geometry).
-pub var exts = [_]Ext{
-    .{ .id = "colour-mixer", .name = "Colour mixer", .wasm = @embedFile("wasm_sample") },
-    .{ .id = "gridfinity", .name = "Gridfinity bin", .wasm = @embedFile("wasm_gridfinity") },
-    .{ .id = "app-probe", .name = "Extension API probe", .wasm = @embedFile("wasm_probe") },
-};
+pub var exts = [_]Ext{ builtin("colour-mixer"), builtin("gridfinity"), builtin("app-probe") };
+
+/// Built-in extension `id` (extensions/<id>/, packaged by build.zig), its
+/// id, name and kind read from its manifest when Graven is built.
+fn builtin(comptime id: []const u8) Ext {
+    const wasm = @embedFile("ext_" ++ id);
+    const mid = ext_package.manifestField(wasm, "id") orelse @compileError("extension " ++ id ++ " has no manifest.json with an id");
+    if (!std.mem.eql(u8, mid, id)) @compileError("extension directory " ++ id ++ " holds manifest id " ++ mid);
+    return .{
+        .id = id,
+        .name = ext_package.manifestField(wasm, "name") orelse id,
+        .kind = ext_package.manifestField(wasm, "kind") orelse "widgets",
+        .wasm = wasm,
+    };
+}
 /// The one the window shows.
 pub var chosen: usize = 0;
 
 /// Whether built-in extension `index` makes geometry (it declares
 /// operations; the example ones all do), so its result gets a viewport.
 pub fn makesGeometry(index: usize) bool {
-    return index < exts.len and std.mem.eql(u8, exts[index].id, "gridfinity");
+    return index < exts.len and std.mem.eql(u8, exts[index].kind, "geometry");
 }
 
 /// The operation's arguments as the panel holds them (JSON, in `buf`).
@@ -284,6 +298,8 @@ var natives = [_]c.NativeSymbol{
 //                                 actions heard (by any route), context
 //   reply(buf) -> len             the last call's JSON reply copied into
 //                                 buf (as much as fits); its whole length
+//   resource(name, buf) -> len    a file of its own directory, packaged
+//                                 with it (ext_package.zig); -1: none
 //
 // Statuses are extapi.Status's (0 ok, 1 unknown, 2 bad arguments, 3
 // refused, 4 not reachable). Ops made during one call into the module
@@ -349,6 +365,21 @@ fn aEvents() i32 {
     return 0;
 }
 
+/// The extension being called (its resources are read from its module).
+var calling_ext: ?*const Ext = null;
+
+/// Its resource `name` (a file of its directory: its section, see
+/// ext_package.zig) copied into `buf` (as much as fits); its whole
+/// length, or -1 when it has none.
+fn aResource(name: []const u8, buf: []u8) i32 {
+    const x = calling_ext orelse return -1;
+    var sb: [256]u8 = undefined;
+    const data = ext_package.customSection(x.wasm, ext_package.sectionFor(&sb, name)) orelse return -1;
+    const n = @min(data.len, buf.len);
+    @memcpy(buf[0..n], data[0..n]);
+    return @intCast(data.len);
+}
+
 fn aReply(buf: []u8) i32 {
     const r = reply_buf.written();
     const n = @min(r.len, buf.len);
@@ -364,6 +395,7 @@ var app_natives = [_]c.NativeSymbol{
     sym("action", aAction, "(iii)i"),
     sym("events", aEvents, "()i"),
     sym("reply", aReply, "(ii)i"),
+    sym("resource", aResource, "(iiii)i"),
 };
 
 /// WAMR started and the host functions registered: once.
@@ -394,19 +426,18 @@ fn start(x: *Ext) void {
     x.bytes = std.heap.page_allocator.dupe(u8, x.wasm) catch return fail(x, "out of memory");
     x.module = c.wasm_runtime_load(x.bytes.ptr, @intCast(x.bytes.len), &err_buf, err_buf.len);
     if (x.module == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
+    if (apiProblem(x)) |why| return fail(x, why);
     x.inst = c.wasm_runtime_instantiate(x.module, 64 * 1024, 0, &err_buf, err_buf.len);
     if (x.inst == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
     x.env = c.wasm_runtime_create_exec_env(x.inst, 64 * 1024);
     if (x.env == null) return fail(x, "no execution environment");
     x.geom = .init(std.heap.page_allocator);
     x.frame_fn = c.wasm_runtime_lookup_function(x.inst, "frame");
-    if (c.wasm_runtime_lookup_function(x.inst, "op_schema")) |f| {
-        var argv: [1]u32 = .{0};
-        if (!c.wasm_runtime_call_wasm(x.env, f, 0, &argv)) return fail(x, exception(x));
-        const text = moduleString(x, argv[0]) orelse return fail(x, "op_schema() gave no text");
-        x.ops = parseOps(std.heap.page_allocator, text) catch return fail(x, "its operations' schema could not be read");
+    if (schemaOf(x)) |text| {
+        x.ops = parseOps(std.heap.page_allocator, text) catch return fail(x, "its operations' schema (schema.json) could not be read");
     }
-    if (x.frame_fn == null and x.ops.len == 0) return fail(x, "the module exports neither frame() nor op_schema()");
+    if (x.frame_fn == null and x.ops.len == 0) return fail(x, "it has neither a frame() to draw its widgets nor operations in a schema.json");
+    calling_ext = x;
     if (c.wasm_runtime_lookup_function(x.inst, "init")) |init_fn| {
         wasm_geom.current = &x.geom.?;
         defer wasm_geom.current = null;
@@ -414,16 +445,41 @@ fn start(x: *Ext) void {
     }
 }
 
-/// A NUL-terminated string at `off` in the module's memory (at most 64 KiB).
-fn moduleString(x: *Ext, off: u32) ?[]const u8 {
-    var n: u32 = 0;
-    while (n < 64 * 1024) : (n += 1) {
-        if (!c.wasm_runtime_validate_app_addr(x.inst, off + n, 1)) return null;
-        const p: [*]const u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(x.inst, off + n) orelse return null);
-        if (p[0] == 0) break;
+var api_buf: [200]u8 = undefined;
+
+/// Why loaded module `x` may not run: a host interface its manifest asks
+/// for at a version Graven does not have, or one it imports without
+/// declaring it (extension.toml, `[api]`). Null: it may.
+fn apiProblem(x: *const Ext) ?[]const u8 {
+    const text = ext_package.customSection(x.wasm, "graven.manifest") orelse return "it has no manifest (extension.toml)";
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const v = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), text, .{}) catch return "its manifest could not be read";
+    const api = if (v == .object) v.object.get("api") else null;
+    if (api) |ap| if (ap == .object) {
+        var it = ap.object.iterator();
+        while (it.next()) |e| {
+            const want = if (e.value_ptr.* == .string) e.value_ptr.string else "";
+            if (ext_package.apiProblem(&api_buf, e.key_ptr.*, want)) |why| return why;
+        }
+    };
+    const n = c.wasm_runtime_get_import_count(x.module);
+    var k: i32 = 0;
+    while (k < n) : (k += 1) {
+        var imp: c.wasm_import_t = undefined;
+        c.wasm_runtime_get_import_type(x.module, k, &imp);
+        const module = std.mem.span(imp.module_name);
+        const declared = if (api) |ap| ap == .object and ap.object.get(module) != null else false;
+        if (!declared) return std.fmt.bufPrint(&api_buf, "it calls {s} without naming it under [api] in its extension.toml", .{module}) catch "undeclared interface";
     }
-    const p: [*]const u8 = @ptrCast(c.wasm_runtime_addr_app_to_native(x.inst, off) orelse return null);
-    return p[0..n];
+    return null;
+}
+
+/// Extension `x`'s declared operations (its schema.json, packaged as
+/// section `graven.schema`), read by the runtime: the module need not
+/// run to say what it offers.
+pub fn schemaOf(x: *const Ext) ?[]const u8 {
+    return ext_package.customSection(x.wasm, "graven.schema");
 }
 
 /// `{"operations": [{name, title, description, inputSchema}]}`: the
@@ -594,6 +650,7 @@ fn runArgs(x: *Ext, args: []const u8, made: *const fn (*Solid) void) void {
     @memcpy(dst[0..args.len], args);
     wasm_geom.current = &x.geom.?;
     defer wasm_geom.current = null;
+    calling_ext = x;
     argv = .{@intCast(args.len)};
     const t0: std.Io.Timestamp = .now(dvui.io, .awake);
     if (!c.wasm_runtime_call_wasm(x.env, run_fn, 1, &argv)) return fail(x, exception(x));
@@ -654,6 +711,7 @@ pub fn bodyOf(index: usize, log: *const fn ([]const u8) void, made: *const fn (*
         const t0: std.Io.Timestamp = .now(dvui.io, .awake);
         call_seq +%= 1;
         calling = x.id;
+        calling_ext = x;
         const ok = c.wasm_runtime_call_wasm(x.env, x.frame_fn, 0, null);
         const t1: std.Io.Timestamp = .now(dvui.io, .awake);
         // Rows it left open, closed for it.

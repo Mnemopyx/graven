@@ -1,0 +1,13 @@
+# Graven extension: what it is, the host interfaces it was written for,
+# and the files packaged with it (apps/gui/ext_package.zig).
+
+[extension]
+id = "app-probe"
+name = "Extension API probe"
+version = "0.1.0"
+kind = "widgets"
+description = "Exercises graven_app: ops and reads by name, interface actions, events, its own resources."
+
+[api]
+graven = "1.0"
+graven_app = "1.0"

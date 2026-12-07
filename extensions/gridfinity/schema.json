@@ -1,0 +1,49 @@
+{
+  "operations": [
+    {
+      "name": "gridfinity.bin",
+      "title": "Gridfinity bin",
+      "description": "A storage bin for the Gridfinity grid: 42 mm cells, 7 mm height units, with an optional stacking lip.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "title": "Width",
+            "description": "Cells across (42 mm each)",
+            "minimum": 1,
+            "maximum": 8,
+            "default": 2
+          },
+          "y": {
+            "type": "integer",
+            "title": "Depth",
+            "description": "Cells deep (42 mm each)",
+            "minimum": 1,
+            "maximum": 8,
+            "default": 1
+          },
+          "h": {
+            "type": "integer",
+            "title": "Height",
+            "description": "Height units (7 mm each), lip not counted",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 3
+          },
+          "lip": {
+            "type": "boolean",
+            "title": "Stacking lip",
+            "description": "A lip round the top that the bin above sits in",
+            "default": true
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "h"
+        ]
+      }
+    }
+  ]
+}

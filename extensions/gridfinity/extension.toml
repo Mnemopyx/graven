@@ -1,0 +1,19 @@
+# Graven extension: what it is, the host interfaces it was written for,
+# and the files packaged with it (apps/gui/ext_package.zig).
+
+[extension]
+id = "gridfinity"
+name = "Gridfinity bin"
+version = "0.1.0"
+# geometry: it declares operations (schema) whose results are generated
+# objects; widgets: it draws its own interface.
+kind = "geometry"
+description = "Storage bins for the Gridfinity grid, placed on a part's canvas as generated objects."
+
+[api]
+graven = "1.0"
+graven_geom = "1.0"
+
+[resources]
+icon = "icon.svg"
+schema = "schema.json"
