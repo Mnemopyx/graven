@@ -177,6 +177,16 @@ fn fileName(comptime T: type, comptime field: []const u8) []const u8 {
     return field;
 }
 
+/// The name a field had in files before it was renamed, for types that
+/// cannot carry `file_names` (the topology library's, which know nothing of
+/// Graven's files): read under either name, written under the new one.
+fn formerName(comptime T: type, comptime field: []const u8) ?[]const u8 {
+    const geom = @import("graven_geom");
+    // Outline became Region, its contours its wires (2026-12-07).
+    if (T == geom.Region and std.mem.eql(u8, field, "wires")) return "contours";
+    return null;
+}
+
 fn readOnly(comptime T: type, comptime field: []const u8) bool {
     return @hasDecl(T, "file_names") and @hasField(@TypeOf(T.file_names), field);
 }
@@ -326,7 +336,9 @@ const Reader = struct {
                     if (end > r.in.len) return error.Truncated;
                     inline for (s.field_names, s.field_types) |fname, ftype| {
                         if (comptime skipped(T, fname)) continue;
-                        if (h == comptime nameHash(fileName(T, fname))) {
+                        const former = comptime formerName(T, fname);
+                        const old_hash: ?u32 = comptime if (former) |f| nameHash(f) else null;
+                        if (h == (comptime nameHash(fileName(T, fname))) or (old_hash != null and h == old_hash.?)) {
                             @field(out, fname) = try r.value(ftype);
                             if (r.i != end) return error.BadFile;
                         }
@@ -937,6 +949,21 @@ test "an older track's \"major\" is read as its old orientation, and not written
     const again = try encodeValue(gpa, model.TileRegion, r);
     defer gpa.free(again);
     try testing.expect(std.mem.indexOf(u8, again, "major") == null);
+}
+
+test "an outline saved before it became a region reads back: its contours as its wires" {
+    const gpa = testing.allocator;
+    const geom = @import("graven_geom");
+    const seg = [_]geom.Segment{.{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 } } }};
+    const Old = struct { contours: []const struct { segments: []const geom.Segment } };
+    const bytes = try encodeValue(gpa, Old, .{ .contours = &.{.{ .segments = &seg }} });
+    defer gpa.free(bytes);
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const r = try decodeValue(arena.allocator(), geom.Region, bytes);
+    try testing.expectEqual(1, r.wires.len);
+    try testing.expectEqual(1, r.wires[0].segments.len);
+    try testing.expectEqual(geom.FillRule.nonzero, r.fill);
 }
 
 test "a library object reads back with its type, parameters and their IDs" {

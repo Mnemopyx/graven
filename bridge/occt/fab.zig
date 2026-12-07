@@ -126,11 +126,11 @@ pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts:
 /// A region's faces: each outer contour (counter-clockwise, as
 /// geom.boolean gives them) with the holes (clockwise) that lie in it, the
 /// outer first.
-fn facesOf(a: Allocator, o: geom.Outline) Allocator.Error![]const geom.Outline {
-    const n = o.contours.len;
+fn facesOf(a: Allocator, o: geom.Region) Allocator.Error![]const geom.Region {
+    const n = o.wires.len;
     const areas = try a.alloc(f64, n);
     const polys = try a.alloc([]const geom.Point, n);
-    for (o.contours, areas, polys) |ct, *ar, *poly| {
+    for (o.wires, areas, polys) |ct, *ar, *poly| {
         ar.* = ct.signedArea();
         var pts: std.ArrayList(geom.Point) = .empty;
         for (ct.segments) |sg| {
@@ -140,11 +140,11 @@ fn facesOf(a: Allocator, o: geom.Outline) Allocator.Error![]const geom.Outline {
         poly.* = pts.items;
     }
     var groups = try a.alloc(std.ArrayList(geom.Wire), n);
-    for (groups, o.contours, areas) |*g, ct, ar| {
+    for (groups, o.wires, areas) |*g, ct, ar| {
         g.* = .empty;
         if (ar > 0) try g.append(a, ct);
     }
-    for (o.contours, areas) |ct, ar| {
+    for (o.wires, areas) |ct, ar| {
         if (ar > 0) continue;
         // The smallest outer around it.
         const p = ct.segments[0].at(0.5);
@@ -155,8 +155,8 @@ fn facesOf(a: Allocator, o: geom.Outline) Allocator.Error![]const geom.Outline {
         }
         if (best) |k| try groups[k].append(a, ct);
     }
-    var out: std.ArrayList(geom.Outline) = .empty;
-    for (groups) |g| if (g.items.len > 0) try out.append(a, .{ .contours = g.items });
+    var out: std.ArrayList(geom.Region) = .empty;
+    for (groups) |g| if (g.items.len > 0) try out.append(a, .{ .wires = g.items });
     return out.items;
 }
 
@@ -172,9 +172,9 @@ fn inPoly(poly: []const geom.Point, p: geom.Point) bool {
 }
 
 /// An outline as the shim's contours, leaving out segments of no length.
-fn contoursOf(a: Allocator, o: geom.Outline) Allocator.Error![]c.os_contour {
+fn contoursOf(a: Allocator, o: geom.Region) Allocator.Error![]c.os_contour {
     var out: std.ArrayList(c.os_contour) = .empty;
-    for (o.contours) |ct| {
+    for (o.wires) |ct| {
         var segs: std.ArrayList(c.os_segment) = .empty;
         for (ct.segments) |sg| {
             if (degenerate(sg)) continue;

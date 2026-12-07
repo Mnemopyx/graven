@@ -21,7 +21,7 @@ pub const SvgOptions = struct {
 /// Outlines (mm, y up) as one SVG path per outline, filled nonzero, with
 /// the page sized to `box` plus a margin. Quadratics are written as Q,
 /// cubics as C: nothing is flattened.
-pub fn svg(gpa: std.mem.Allocator, outlines: []const geom.Outline, box: geom.Box, opts: SvgOptions) ![]u8 {
+pub fn svg(gpa: std.mem.Allocator, outlines: []const geom.Region, box: geom.Box, opts: SvgOptions) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(gpa);
     errdefer out.deinit();
     const w = &out.writer;
@@ -39,9 +39,9 @@ pub fn svg(gpa: std.mem.Allocator, outlines: []const geom.Outline, box: geom.Box
     else
         try w.print("<g transform=\"matrix(1 0 0 -1 {d} {d})\" fill=\"{s}\" fill-rule=\"nonzero\">\n", .{ -x0, y1, opts.fill });
     for (outlines) |o| {
-        if (o.contours.len == 0) continue;
+        if (o.wires.len == 0) continue;
         try w.writeAll("<path d=\"");
-        for (o.contours) |c| {
+        for (o.wires) |c| {
             const s0 = c.segments[0].start();
             try w.print("M{d} {d}", .{ s0.x, s0.y });
             for (c.segments) |s| switch (s) {
@@ -70,7 +70,7 @@ pub const PanelSvgOptions = struct {
     labels: bool = true,
     /// Further outlines drawn in the ink, mm in the panel frame (engine
     /// v2's legends, set in place of v1's).
-    extra: []const geom.Outline = &.{},
+    extra: []const geom.Region = &.{},
     /// The document's image files, for image fills (none: drawn in their
     /// tints).
     images: []const model.ImageFile = &.{},
@@ -131,7 +131,7 @@ pub fn panelSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
             const kept = try geom.boolean.clip(a, &.{s.outline}, e);
             s.outline = if (kept.len > 0) kept[0] else continue;
         }
-        if (s.outline.contours.len == 0) continue;
+        if (s.outline.wires.len == 0) continue;
         var fill_buf: [32]u8 = undefined;
         if (s.paint.fill == .image) if (try pics.paint(w, s.outline, s.paint.fill.image)) {
             if (s.paint.edge) |e| {
@@ -246,7 +246,7 @@ pub fn figureSvg(gpa: std.mem.Allocator, f: figure.Figure, opts: FigureSvgOption
     var b0: [32]u8 = undefined;
     if (opts.outline_strokes) {
         for (shapes) |s| {
-            if (s.outline.contours.len == 0) continue;
+            if (s.outline.wires.len == 0) continue;
             const c = switch (s.paint.fill) {
                 .solid => |c| c,
                 else => continue,
@@ -390,7 +390,7 @@ pub fn printSvg(gpa: std.mem.Allocator, placed: *const place.Placed, faces: []co
         }
     };
     for (shapes.items) |s| {
-        if (s.outline.contours.len == 0) continue;
+        if (s.outline.wires.len == 0) continue;
         var b: [32]u8 = undefined;
         switch (s.paint.fill) {
             .none => {},
@@ -441,7 +441,7 @@ pub const Pictures = struct {
 
     /// Image fill `ip` painted over area `clip` (mm, the frame drawn in);
     /// false when its file is not to hand (the caller paints its tint).
-    pub fn paint(p: *Pictures, w: *std.Io.Writer, clip: geom.Outline, ip: art.ImagePaint) !bool {
+    pub fn paint(p: *Pictures, w: *std.Io.Writer, clip: geom.Region, ip: art.ImagePaint) !bool {
         const k = for (p.images, 0..) |f, i| {
             if (f.id == ip.image) break i;
         } else return false;
@@ -510,15 +510,15 @@ fn conicData(w: *std.Io.Writer, k: geom.Conic) !void {
     try w.print("A{d} {d} {d} 0 {d} {d} {d}", .{ rx, ry, phi * 180 / std.math.pi, sweep, p[2].x, p[2].y });
 }
 
-fn path(w: *std.Io.Writer, o: geom.Outline) !void {
-    if (o.contours.len == 0) return;
+fn path(w: *std.Io.Writer, o: geom.Region) !void {
+    if (o.wires.len == 0) return;
     try w.writeAll("<path d=\"");
     try pathData(w, o);
     try w.writeAll("\"/>\n");
 }
 
-fn pathData(w: *std.Io.Writer, o: geom.Outline) !void {
-    for (o.contours) |c| {
+fn pathData(w: *std.Io.Writer, o: geom.Region) !void {
+    for (o.wires) |c| {
         if (c.segments.len == 0) continue;
         try segmentsData(w, c.segments);
         try w.writeAll("Z");
@@ -531,8 +531,8 @@ test "svg writes native quadratics and closes every contour" {
         .{ .quad = .{ .{ .x = 6, .y = 0 }, .{ .x = 3, .y = 6 }, .{ .x = 0, .y = 0 } } },
     };
     const contours = [_]geom.Wire{.{ .segments = &segs }};
-    const outlines = [_]geom.Outline{.{ .contours = &contours }};
-    const text = try svg(std.testing.allocator, &outlines, (geom.Outline{ .contours = &contours }).bounds(), .{});
+    const outlines = [_]geom.Region{.{ .wires = &contours }};
+    const text = try svg(std.testing.allocator, &outlines, (geom.Region{ .wires = &contours }).bounds(), .{});
     defer std.testing.allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "M0 0L6 0Q3 6 0 0Z") != null);
 }
@@ -541,7 +541,7 @@ test "svg writes arcs exactly, as elliptical arcs" {
     const testing = std.testing;
     var buf: [4]geom.Segment = undefined;
     const circle = geom.arc(.{ .x = 0, .y = 0 }, 2, 0, 2 * std.math.pi, &buf);
-    const o: geom.Outline = .{ .contours = &.{.{ .segments = circle }} };
+    const o: geom.Region = .{ .wires = &.{.{ .segments = circle }} };
     const text = try svg(testing.allocator, &.{o}, o.bounds(), .{});
     defer testing.allocator.free(text);
     // Four quarter arcs of radius 2, turning counter-clockwise.

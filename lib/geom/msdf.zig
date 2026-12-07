@@ -35,7 +35,7 @@ const fill = @import("fill.zig");
 
 const Allocator = std.mem.Allocator;
 const Point = root.Point;
-const Outline = root.Outline;
+const Region = root.Region;
 const Box = root.Box;
 
 /// Channel bits: red, green, blue.
@@ -53,7 +53,7 @@ pub const Field = struct {
     /// Three distances per texel, row by row from the bottom, in texels,
     /// positive inside, within ±range.
     data: []f32,
-    /// Outline units to texels: texel space = (p - origin) * scale, texel
+    /// Region units to texels: texel space = (p - origin) * scale, texel
     /// (i, j)'s centre at (i + 0.5, j + 0.5).
     scale: f64,
     origin: Point,
@@ -181,7 +181,7 @@ fn boxDistance(b: Box, p: Point) f64 {
 
 /// The MSDF of `o`, its distances in texels. An empty outline gives a 1 × 1
 /// field far outside.
-pub fn generate(a: Allocator, o: Outline, opts: Options) Allocator.Error!Field {
+pub fn generate(a: Allocator, o: Region, opts: Options) Allocator.Error!Field {
     var arena: std.heap.ArenaAllocator = .init(a);
     defer arena.deinit();
     const s = arena.allocator();
@@ -195,7 +195,7 @@ pub fn generate(a: Allocator, o: Outline, opts: Options) Allocator.Error!Field {
     // Flattened to a small fraction of a texel, overlaps resolved.
     const tol = 0.02 / opts.scale;
     var polys: std.ArrayList([]const Point) = .empty;
-    for (o.contours) |c| {
+    for (o.wires) |c| {
         var pts: std.ArrayList(Point) = .empty;
         if (c.segments.len > 0) try pts.append(s, c.segments[0].start());
         for (c.segments) |seg| try flatten(s, &pts, seg, tol);
@@ -588,14 +588,14 @@ fn unit(a: Point) Point {
 
 const testing = std.testing;
 
-fn squareOutline(buf: *[4]root.Segment, x0: f64, y0: f64, x1: f64, y1: f64, ccw: bool) Outline {
+fn squareOutline(buf: *[4]root.Segment, x0: f64, y0: f64, x1: f64, y1: f64, ccw: bool) Region {
     const p = [4]Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
     for (0..4) |i| {
         const j = if (ccw) i else 3 - i;
         const k = if (ccw) (i + 1) % 4 else (6 - i) % 4;
         buf[i] = .{ .line = .{ p[j], p[k] } };
     }
-    return .{ .contours = &.{} };
+    return .{ .wires = &.{} };
 }
 
 /// The coverage area of a raster, in outline units squared.
@@ -609,7 +609,7 @@ test "a square: distances inside and out, its area drawn at any size, its corner
     const a = testing.allocator;
     var segs: [4]root.Segment = undefined;
     _ = squareOutline(&segs, 0, 0, 10, 10, false); // clockwise, as TrueType
-    const o: Outline = .{ .contours = &.{.{ .segments = &segs }} };
+    const o: Region = .{ .wires = &.{.{ .segments = &segs }} };
     const f = try generate(a, o, .{ .scale = 2 });
     defer f.deinit(a);
     // Signed distances: 5 at the centre (clamped to the range, 4 texels =
@@ -646,7 +646,7 @@ test "a counter stays a counter, whichever way the contours wind" {
     var hole: [4]root.Segment = undefined;
     _ = squareOutline(&outer, 0, 0, 10, 10, true);
     _ = squareOutline(&hole, 3, 3, 7, 7, false);
-    const o: Outline = .{ .contours = &.{ .{ .segments = &outer }, .{ .segments = &hole } } };
+    const o: Region = .{ .wires = &.{ .{ .segments = &outer }, .{ .segments = &hole } } };
     const f = try generate(a, o, .{ .scale = 2 });
     defer f.deinit(a);
     try testing.expect(f.distance(.{ .x = 5, .y = 5 }) < 0); // in the counter
@@ -663,7 +663,7 @@ test "overlapping contours (a variable font's) fill as one" {
     var s2: [4]root.Segment = undefined;
     _ = squareOutline(&s1, 0, 0, 6, 6, true);
     _ = squareOutline(&s2, 4, 0, 10, 6, true);
-    const o: Outline = .{ .contours = &.{ .{ .segments = &s1 }, .{ .segments = &s2 } } };
+    const o: Region = .{ .wires = &.{ .{ .segments = &s1 }, .{ .segments = &s2 } } };
     const f = try generate(a, o, .{ .scale = 2 });
     defer f.deinit(a);
     try testing.expect(f.distance(.{ .x = 5, .y = 3 }) > 0); // the overlap
@@ -677,7 +677,7 @@ test "curves: a circle's area, and the area of its growth" {
     const a = testing.allocator;
     var buf: [4]root.Segment = undefined;
     const circle = root.arc(.{ .x = 0, .y = 0 }, 5, 0, 2 * std.math.pi, &buf);
-    const o: Outline = .{ .contours = &.{.{ .segments = circle }} };
+    const o: Region = .{ .wires = &.{.{ .segments = circle }} };
     const f = try generate(a, o, .{ .scale = 3 });
     defer f.deinit(a);
     const px = 1.0 / 24.0;
@@ -693,7 +693,7 @@ test "curves: a circle's area, and the area of its growth" {
 /// The largest disagreement between the field's median and the true
 /// distance, texels, read halfway between neighbouring texels, away from
 /// `corners` (2.5 texels or more).
-fn worstMidpoint(a: Allocator, f: Field, o: Outline, corners: []const Point) !f64 {
+fn worstMidpoint(a: Allocator, f: Field, o: Region, corners: []const Point) !f64 {
     _ = a;
     var worst: f64 = 0;
     var j: usize = 0;
@@ -711,7 +711,7 @@ fn worstMidpoint(a: Allocator, f: Field, o: Outline, corners: []const Point) !f6
             // The true distance, by brute force over the flattened outline.
             var best = std.math.inf(f64);
             var in = false;
-            for (o.contours) |c| for (c.segments) |seg| {
+            for (o.wires) |c| for (c.segments) |seg| {
                 const n: usize = 64;
                 var prev = seg.start();
                 for (1..n + 1) |k| {
@@ -745,7 +745,7 @@ test "error correction: read between texels, the field agrees with the true dist
     const c1 = root.arc(.{ .x = 0, .y = 0 }, 3, 0, 2 * std.math.pi, &b1);
     const c2 = root.arc(.{ .x = 6.4, .y = 0.5 }, 3, 0, 2 * std.math.pi, &b2);
     _ = squareOutline(&sq, -2, 3.8, 8, 5.5, true);
-    const o: Outline = .{ .contours = &.{ .{ .segments = c1 }, .{ .segments = c2 }, .{ .segments = &sq } } };
+    const o: Region = .{ .wires = &.{ .{ .segments = c1 }, .{ .segments = c2 }, .{ .segments = &sq } } };
     const corners = [_]Point{ .{ .x = -2, .y = 3.8 }, .{ .x = 8, .y = 3.8 }, .{ .x = 8, .y = 5.5 }, .{ .x = -2, .y = 5.5 } };
     const fixed = try generate(a, o, .{ .scale = 3 });
     defer fixed.deinit(a);

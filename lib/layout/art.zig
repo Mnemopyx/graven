@@ -150,14 +150,14 @@ pub const Paint = struct {
 /// (`geom.stroke`, miter joins, as SVG draws it), curves flattened to `tol`
 /// mm. Fabrication takes these, so the ink made is the ink drawn.
 pub const Ink = struct {
-    fill: ?geom.Outline = null,
-    stroke: ?geom.Outline = null,
-    edge: ?geom.Outline = null,
+    fill: ?geom.Region = null,
+    stroke: ?geom.Region = null,
+    edge: ?geom.Region = null,
 };
 
 pub fn inkRegions(a: Allocator, s: Shape, tol: f64) Allocator.Error!Ink {
     var out: Ink = .{};
-    if (s.outline.contours.len == 0) return out;
+    if (s.outline.wires.len == 0) return out;
     if (s.paint.pen) {
         out.stroke = s.outline;
     } else if (s.paint.fill != .none) {
@@ -165,12 +165,12 @@ pub fn inkRegions(a: Allocator, s: Shape, tol: f64) Allocator.Error!Ink {
     }
     if (s.paint.edge != null and s.paint.edge_width > 0) {
         var lines: std.ArrayList(geom.stroke.Polyline) = .empty;
-        for (s.outline.contours) |c| {
+        for (s.outline.wires) |c| {
             if (c.segments.len == 0) continue;
             try lines.append(a, .{ .pts = try flattenRun(a, c.segments, tol), .closed = true });
         }
         const o = try geom.stroke.stroke(a, lines.items, .{ .width = s.paint.edge_width }, tol);
-        if (o.contours.len > 0) out.edge = o;
+        if (o.wires.len > 0) out.edge = o;
     }
     return out;
 }
@@ -187,7 +187,7 @@ pub const Layer = struct {
     name: []const u8,
     /// Closed contours in the cell's frame: mm, y up, origin at the cell's
     /// bottom-left corner.
-    outline: geom.Outline,
+    outline: geom.Region,
     paint: Paint,
 };
 
@@ -206,7 +206,7 @@ pub const Art = struct {
 /// points resolved to the panel frame too.
 pub const Shape = struct {
     name: []const u8,
-    outline: geom.Outline,
+    outline: geom.Region,
     paint: Paint,
 };
 
@@ -220,8 +220,8 @@ pub fn stretch(a: Allocator, art: Art, pitch: f64, box: Box) Error![]const Shape
     const grow: Point = .{ .x = box.width() - pitch, .y = box.height() - pitch };
     const shapes = try a.alloc(Shape, art.layers.len);
     for (art.layers, shapes) |layer, *out| {
-        const contours = try a.alloc(geom.Wire, layer.outline.contours.len);
-        for (layer.outline.contours, contours) |c, *oc| {
+        const contours = try a.alloc(geom.Wire, layer.outline.wires.len);
+        for (layer.outline.wires, contours) |c, *oc| {
             oc.* = .{ .segments = try stretchContour(a, c.segments, s, cut, grow, .{ .x = box.x0, .y = box.y0 }) };
         }
         var paint = layer.paint;
@@ -230,7 +230,7 @@ pub fn stretch(a: Allocator, art: Art, pitch: f64, box: Box) Error![]const Shape
             paint.fill.linear.from = .{ .x = box.x0 + l.from.x * box.width(), .y = box.y0 + l.from.y * box.height() };
             paint.fill.linear.to = .{ .x = box.x0 + l.to.x * box.width(), .y = box.y0 + l.to.y * box.height() };
         }
-        out.* = .{ .name = layer.name, .outline = .{ .contours = contours }, .paint = paint };
+        out.* = .{ .name = layer.name, .outline = .{ .wires = contours }, .paint = paint };
     }
     return shapes;
 }
@@ -238,7 +238,7 @@ pub fn stretch(a: Allocator, art: Art, pitch: f64, box: Box) Error![]const Shape
 /// Whether any curve in the art crosses a cut line, which `stretch` cannot
 /// do exactly.
 pub fn check(art: Art) Error!void {
-    for (art.layers) |layer| for (layer.outline.contours) |c| for (c.segments) |seg| {
+    for (art.layers) |layer| for (layer.outline.wires) |c| for (c.segments) |seg| {
         if (seg != .line and crosses(seg.bounds(), art.cut)) return error.CurveCrossesCut;
     };
 }
@@ -317,7 +317,7 @@ fn near(p: Point, q: Point) bool {
 
 /// A rectangle with rounded corners, counter-clockwise (y up); each corner
 /// a cubic quarter circle. `r` is clamped to half the shorter side.
-pub fn roundedRect(a: Allocator, b: Box, r_in: f64) Allocator.Error!geom.Outline {
+pub fn roundedRect(a: Allocator, b: Box, r_in: f64) Allocator.Error!geom.Region {
     const r = @max(0, @min(r_in, @min(b.width(), b.height()) / 2));
     const k = r * 0.5522847498;
     const segs = try a.alloc(Segment, 8);
@@ -332,7 +332,7 @@ pub fn roundedRect(a: Allocator, b: Box, r_in: f64) Allocator.Error!geom.Outline
     segs[7] = .{ .cubic = .{ P{ .x = b.x0, .y = b.y0 + r }, P{ .x = b.x0, .y = b.y0 + r - k }, P{ .x = b.x0 + r - k, .y = b.y0 }, P{ .x = b.x0 + r, .y = b.y0 } } };
     const contours = try a.alloc(geom.Wire, 1);
     contours[0] = .{ .segments = segs };
-    return .{ .contours = contours };
+    return .{ .wires = contours };
 }
 
 pub const KeycapOptions = struct {
@@ -423,7 +423,7 @@ pub fn ellipse(a: Allocator, name: []const u8, w: f64, h: f64, paint: Paint) All
     const contours = try a.alloc(geom.Wire, 1);
     contours[0] = .{ .segments = segs };
     const shapes = try a.alloc(Shape, 1);
-    shapes[0] = .{ .name = name, .outline = .{ .contours = contours }, .paint = paint };
+    shapes[0] = .{ .name = name, .outline = .{ .wires = contours }, .paint = paint };
     return shapes;
 }
 
@@ -463,7 +463,7 @@ pub const Primitive = union(enum) {
 
 /// One shape drawn as primitive `p` (not `.free`), named `name`.
 pub fn primitive(a: Allocator, name: []const u8, p: Primitive, paint: Paint) Allocator.Error![]const Shape {
-    const outline: geom.Outline = switch (p) {
+    const outline: geom.Region = switch (p) {
         .free => return &.{},
         .ellipse => |e| return ellipse(a, name, e.w, e.h, paint),
         .circle => |d| return ellipse(a, name, d, d, paint),
@@ -479,7 +479,7 @@ pub fn primitive(a: Allocator, name: []const u8, p: Primitive, paint: Paint) All
 
 /// A closed polygon through `pts`, counter-clockwise (y up) whichever way
 /// they were given.
-fn polygonOutline(a: Allocator, pts: []const Point) Allocator.Error!geom.Outline {
+fn polygonOutline(a: Allocator, pts: []const Point) Allocator.Error!geom.Region {
     var area: f64 = 0;
     for (pts, 0..) |p, i| {
         const q = pts[(i + 1) % pts.len];
@@ -493,7 +493,7 @@ fn polygonOutline(a: Allocator, pts: []const Point) Allocator.Error!geom.Outline
     }
     const contours = try a.alloc(geom.Wire, 1);
     contours[0] = .{ .segments = segs };
-    return .{ .contours = contours };
+    return .{ .wires = contours };
 }
 
 /// A copy of primitive `p` in `a` (a polygon's corners copied).
@@ -506,9 +506,9 @@ pub fn dupePrimitive(a: Allocator, p: Primitive) Allocator.Error!Primitive {
 
 /// Whether point `p` lies inside `o` (nonzero winding), curves taken
 /// within a small fraction of their size.
-pub fn contains(o: geom.Outline, p: Point) bool {
+pub fn contains(o: geom.Region, p: Point) bool {
     var winding: i32 = 0;
-    for (o.contours) |c| for (c.segments) |s| {
+    for (o.wires) |c| for (c.segments) |s| {
         const steps: usize = switch (s) {
             .line => 1,
             .quad => 8,
@@ -540,15 +540,15 @@ pub fn dupeShapes(a: Allocator, shapes: []const Shape, d: Point) Allocator.Error
     const out = try a.alloc(Shape, shapes.len);
     const m = geom.Affine.translate(d.x, d.y);
     for (shapes, out) |sh, *o| {
-        const contours = try a.alloc(geom.Wire, sh.outline.contours.len);
-        for (sh.outline.contours, contours) |c, *oc| {
+        const contours = try a.alloc(geom.Wire, sh.outline.wires.len);
+        for (sh.outline.wires, contours) |c, *oc| {
             const segs = try a.alloc(Segment, c.segments.len);
             for (c.segments, segs) |sg, *os| os.* = sg.transformed(m);
             oc.* = .{ .segments = segs };
         }
         var paint = sh.paint;
         paint.fill = paint.fill.transformed(m);
-        o.* = .{ .name = try a.dupe(u8, sh.name), .outline = .{ .contours = contours }, .paint = paint };
+        o.* = .{ .name = try a.dupe(u8, sh.name), .outline = .{ .wires = contours }, .paint = paint };
     }
     return out;
 }
@@ -557,15 +557,15 @@ pub fn dupeShapes(a: Allocator, shapes: []const Shape, d: Point) Allocator.Error
 pub fn transformShapes(a: Allocator, shapes: []const Shape, m: geom.Affine) Allocator.Error![]const Shape {
     const out = try a.alloc(Shape, shapes.len);
     for (shapes, out) |sh, *o| {
-        const contours = try a.alloc(geom.Wire, sh.outline.contours.len);
-        for (sh.outline.contours, contours) |c, *oc| {
+        const contours = try a.alloc(geom.Wire, sh.outline.wires.len);
+        for (sh.outline.wires, contours) |c, *oc| {
             const segs = try a.alloc(Segment, c.segments.len);
             for (c.segments, segs) |sg, *os| os.* = sg.transformed(m);
             oc.* = .{ .segments = segs };
         }
         var paint = sh.paint;
         paint.fill = paint.fill.transformed(m);
-        o.* = .{ .name = try a.dupe(u8, sh.name), .outline = .{ .contours = contours }, .paint = paint };
+        o.* = .{ .name = try a.dupe(u8, sh.name), .outline = .{ .wires = contours }, .paint = paint };
     }
     return out;
 }
@@ -573,9 +573,9 @@ pub fn transformShapes(a: Allocator, shapes: []const Shape, m: geom.Affine) Allo
 pub fn dupe(a: Allocator, art: Art) Allocator.Error!Art {
     const layers = try a.alloc(Layer, art.layers.len);
     for (art.layers, layers) |l, *out| {
-        const contours = try a.alloc(geom.Wire, l.outline.contours.len);
-        for (l.outline.contours, contours) |c, *oc| oc.* = .{ .segments = try a.dupe(Segment, c.segments) };
-        out.* = .{ .name = try a.dupe(u8, l.name), .outline = .{ .contours = contours }, .paint = l.paint };
+        const contours = try a.alloc(geom.Wire, l.outline.wires.len);
+        for (l.outline.wires, contours) |c, *oc| oc.* = .{ .segments = try a.dupe(Segment, c.segments) };
+        out.* = .{ .name = try a.dupe(u8, l.name), .outline = .{ .wires = contours }, .paint = l.paint };
     }
     return .{ .pitch = art.pitch, .cut = art.cut, .layers = layers };
 }
@@ -684,7 +684,7 @@ test "primitives are closed outlines that contain their middle and not their cor
         const shapes = try primitive(a, "s", p, .{});
         try testing.expectEqual(1, shapes.len);
         const o = shapes[0].outline;
-        try testing.expectEqual(1, o.contours.len);
+        try testing.expectEqual(1, o.wires.len);
         const b = o.bounds();
         try testing.expect(contains(o, .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 }));
         try testing.expect(!contains(o, .{ .x = b.x1 + 1, .y = b.y1 / 2 }));

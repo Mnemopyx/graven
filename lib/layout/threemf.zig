@@ -31,7 +31,7 @@ pub const default_tolerance = 0.05;
 /// each face (an outer contour, counter-clockwise, with the holes inside
 /// it, clockwise, as geom.boolean gives them) triangulated by earcut, and
 /// walls along the same rings, so faces and walls share every edge.
-pub fn prism(a: Allocator, outline: geom.Outline, z0: f64, z1: f64, tol: f64) Allocator.Error!Mesh {
+pub fn prism(a: Allocator, outline: geom.Region, z0: f64, z1: f64, tol: f64) Allocator.Error!Mesh {
     var b: Builder = .{ .a = a, .tol = tol };
     try b.face(outline, z1, .up);
     try b.face(outline, z0, .down);
@@ -40,7 +40,7 @@ pub fn prism(a: Allocator, outline: geom.Outline, z0: f64, z1: f64, tol: f64) Al
 }
 
 /// A region of one colour over a height range.
-pub const Band = struct { outline: geom.Outline, z0: f64, z1: f64 };
+pub const Band = struct { outline: geom.Region, z0: f64, z1: f64 };
 
 /// The union of `bands` (one colour's, in order up, not overlapping in z)
 /// as one closed mesh: each band's walls; at each height where bands meet,
@@ -50,7 +50,7 @@ pub const Band = struct { outline: geom.Outline, z0: f64, z1: f64 };
 /// the walls edge to edge.
 pub fn solid(a: Allocator, bands: []const Band, tol: f64) !Mesh {
     var b: Builder = .{ .a = a, .tol = tol };
-    const inputs = try a.alloc(geom.Outline, bands.len);
+    const inputs = try a.alloc(geom.Region, bands.len);
     for (bands, inputs) |bd, *o| o.* = bd.outline;
     const Rule = struct {
         /// Inside `in_` and (when `out` is set) outside `out`.
@@ -112,7 +112,7 @@ const Builder = struct {
     }
 
     /// A region's faces at height `z`, facing up or down.
-    fn face(b: *Builder, outline: geom.Outline, z: f64, side: Side) Allocator.Error!void {
+    fn face(b: *Builder, outline: geom.Region, z: f64, side: Side) Allocator.Error!void {
         const rs = try rings(b.a, outline, b.tol);
         for (rs.rings, rs.areas, 0..) |outer, ar, k| {
             if (ar <= 0) continue;
@@ -145,7 +145,7 @@ const Builder = struct {
     /// A region's walls from `z0` up to `z1`: every ring has the region on
     /// its left (outer rings counter-clockwise, holes clockwise), so its
     /// right is outward.
-    fn walls(b: *Builder, outline: geom.Outline, z0: f64, z1: f64) Allocator.Error!void {
+    fn walls(b: *Builder, outline: geom.Region, z0: f64, z1: f64) Allocator.Error!void {
         const rs = try rings(b.a, outline, b.tol);
         for (rs.rings, rs.areas, rs.owner) |ring, ar, o| {
             if (ar < 0 and o == null) continue; // a hole in nothing
@@ -172,10 +172,10 @@ const Rings = struct {
 /// An outline's contours flattened into rings: each segment in a fixed
 /// direction (so a piece shared by two regions gives the same points
 /// either way round), repeats dropped, holes given their outer ring.
-fn rings(a: Allocator, outline: geom.Outline, tol: f64) Allocator.Error!Rings {
+fn rings(a: Allocator, outline: geom.Region, tol: f64) Allocator.Error!Rings {
     var rs: std.ArrayList([]const geom.Point) = .empty;
     var areas: std.ArrayList(f64) = .empty;
-    for (outline.contours) |ct| {
+    for (outline.wires) |ct| {
         if (ct.segments.len == 0) continue;
         var pts: std.ArrayList(geom.Point) = .empty;
         try pts.append(a, ct.segments[0].start());
@@ -402,7 +402,7 @@ pub fn parts(a: Allocator, slabs: []const fab.Slab, tol: f64, grouping: Grouping
 /// the geometry is the same to the bit, only shared out. One piece: the
 /// slabs as they are.
 pub fn pieces(a: Allocator, slabs: []const fab.Slab) ![]const []const fab.Slab {
-    var all: std.ArrayList(geom.Outline) = .empty;
+    var all: std.ArrayList(geom.Region) = .empty;
     for (slabs) |sl| for (sl.regions) |reg| try all.append(a, reg.outline);
     const one = try a.dupe([]const fab.Slab, &.{slabs});
     if (all.items.len == 0) return one;
@@ -450,10 +450,10 @@ pub fn pieces(a: Allocator, slabs: []const fab.Slab) ![]const []const fab.Slab {
                     }
                     break :nearest best;
                 };
-                try contours[k].appendSlice(a, pc.outline.contours);
+                try contours[k].appendSlice(a, pc.outline.wires);
             }
             for (contours, lists) |c, *l| if (c.items.len > 0) {
-                try l.append(a, .{ .colour = reg.colour, .outline = .{ .contours = c.items } });
+                try l.append(a, .{ .colour = reg.colour, .outline = .{ .wires = c.items } });
             };
         }
         for (lists, out) |l, o| o[si].regions = l.items;
@@ -464,15 +464,15 @@ pub fn pieces(a: Allocator, slabs: []const fab.Slab) ![]const []const fab.Slab {
 }
 
 /// An outer contour (counter-clockwise) with the holes in it.
-const Island = struct { outline: geom.Outline };
+const Island = struct { outline: geom.Region };
 
 /// `o`'s contours grouped into islands: each outer contour with the holes
 /// whose smallest outer contour around them it is (exact areas and tests).
-fn split(a: Allocator, o: geom.Outline) ![]const Island {
-    const n = o.contours.len;
+fn split(a: Allocator, o: geom.Region) ![]const Island {
+    const n = o.wires.len;
     const areas = try a.alloc(f64, n);
     const boxes = try a.alloc(geom.Box, n);
-    for (o.contours, areas, boxes) |c, *ar, *b| {
+    for (o.wires, areas, boxes) |c, *ar, *b| {
         ar.* = if (c.segments.len == 0) 0 else c.signedArea();
         b.* = if (c.segments.len == 0) geom.Box.empty else c.bounds();
     }
@@ -487,28 +487,28 @@ fn split(a: Allocator, o: geom.Outline) ![]const Island {
     }
     const groups = try a.alloc(std.ArrayList(geom.Wire), outers.items.len);
     for (groups) |*g| g.* = .empty;
-    for (o.contours, areas, index) |c, ar, ix| if (ix) |k| try groups[k].append(a, c) else if (ar < 0) {
+    for (o.wires, areas, index) |c, ar, ix| if (ix) |k| try groups[k].append(a, c) else if (ar < 0) {
         const p = c.segments[0].at(0.5);
         var owner: ?usize = null;
         var owner_area: f64 = 0;
-        for (o.contours, areas, boxes, index) |oc, oa, b, oix| {
+        for (o.wires, areas, boxes, index) |oc, oa, b, oix| {
             const k = oix orelse continue;
             if (p.x < b.x0 or p.x > b.x1 or p.y < b.y0 or p.y > b.y1) continue;
             if (owner != null and oa >= owner_area) continue;
-            if (!geom.boolean.contains(.{ .contours = &.{oc} }, p)) continue;
+            if (!geom.boolean.contains(.{ .wires = &.{oc} }, p)) continue;
             owner = k;
             owner_area = oa;
         }
         if (owner) |k| try groups[k].append(a, c);
     };
     const out = try a.alloc(Island, groups.len);
-    for (groups, out) |g, *isl| isl.* = .{ .outline = .{ .contours = g.items } };
+    for (groups, out) |g, *isl| isl.* = .{ .outline = .{ .wires = g.items } };
     return out;
 }
 
 /// A point well inside `o` (an island): the centre of the largest triangle
 /// of its face, flattened.
-fn interiorPoint(a: Allocator, o: geom.Outline) !geom.Point {
+fn interiorPoint(a: Allocator, o: geom.Region) !geom.Point {
     const rs = try rings(a, o, default_tolerance);
     var best: ?geom.Point = null;
     var best_area: f64 = 0;
@@ -532,7 +532,7 @@ fn interiorPoint(a: Allocator, o: geom.Outline) !geom.Point {
             }
         }
     }
-    return best orelse o.contours[0].segments[0].start();
+    return best orelse o.wires[0].segments[0].start();
 }
 
 fn partsOf(a: Allocator, slabs: []const fab.Slab, tol: f64, grouping: Grouping) ![]const Part {
@@ -810,7 +810,7 @@ test "a region with a round hole as a closed prism: watertight, outward, its vol
     var hole: [4]geom.Segment = undefined;
     for (hole_ccw, 0..) |s, i| hole[hole_ccw.len - 1 - i] = s.reversed();
     const contours = [_]geom.Wire{ .{ .segments = &square }, .{ .segments = hole[0..hole_ccw.len] } };
-    const m = try prism(a, .{ .contours = &contours }, 0, 2, default_tolerance);
+    const m = try prism(a, .{ .wires = &contours }, 0, 2, default_tolerance);
     try testing.expect(try closed(a, m));
     // Within the flattening of the circle (chords inside it).
     const exact = (200 - std.math.pi * 4) * 2;
@@ -851,7 +851,7 @@ test "holes along one line (glyphs on a baseline): faces split there, the mesh c
         const x: f64 = 3 + @as(f64, @floatFromInt(i)) * 6;
         try contours.append(a, .{ .segments = try Rect.ring(a, x, 3, x + 3, 3 + @as(f64, @floatFromInt(i % 3 + 2)), false) });
     }
-    const m = try prism(a, .{ .contours = contours.items }, 1.4, 2, default_tolerance);
+    const m = try prism(a, .{ .wires = contours.items }, 1.4, 2, default_tolerance);
     try testing.expect(try closed(a, m));
     var holes: f64 = 0;
     for (0..6) |i| holes += 3 * @as(f64, @floatFromInt(i % 3 + 2));
@@ -879,7 +879,7 @@ test "one colour's bands as one closed solid, and turned over onto its top" {
     for (ccw, 0..) |sg, i| hole[ccw.len - 1 - i] = sg.reversed();
     const low = try a.dupe(geom.Wire, &.{ .{ .segments = try rect(a, 0, 0, 20, 10, true) }, .{ .segments = hole[0..ccw.len] } });
     const high = try a.dupe(geom.Wire, &.{ .{ .segments = try rect(a, 0, 0, 20, 10, true) }, .{ .segments = hole[0..ccw.len] }, .{ .segments = try rect(a, 3, 3, 8, 6, false) } });
-    const bands = [_]Band{ .{ .outline = .{ .contours = low }, .z0 = 0, .z1 = 1.4 }, .{ .outline = .{ .contours = high }, .z0 = 1.4, .z1 = 2 } };
+    const bands = [_]Band{ .{ .outline = .{ .wires = low }, .z0 = 0, .z1 = 1.4 }, .{ .outline = .{ .wires = high }, .z0 = 1.4, .z1 = 2 } };
     const m = try solid(a, &bands, default_tolerance);
     try testing.expect(try closed(a, m));
     const lo = try prism(a, bands[0].outline, 0, 1.4, default_tolerance);
@@ -915,9 +915,9 @@ test "a part in two pieces apart: one object a piece, its colours inside it" {
     // of each colour spans both tiles, as a slab's boolean gives it.
     const black: @import("model.zig").FabColour = .{ .name = "black", .color = .hex("#000000") };
     const white: @import("model.zig").FabColour = .{ .name = "white", .color = .hex("#ffffff") };
-    const base = geom.Outline{ .contours = try a.dupe(geom.Wire, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 20, 0, 30, 10, true) }) };
-    const pocketed = geom.Outline{ .contours = try a.dupe(geom.Wire, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 3, 3, 7, 7, false), try rect(a, 20, 0, 30, 10, true), try rect(a, 23, 3, 27, 7, false) }) };
-    const inlay = geom.Outline{ .contours = try a.dupe(geom.Wire, &.{ try rect(a, 3, 3, 7, 7, true), try rect(a, 23, 3, 27, 7, true) }) };
+    const base = geom.Region{ .wires = try a.dupe(geom.Wire, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 20, 0, 30, 10, true) }) };
+    const pocketed = geom.Region{ .wires = try a.dupe(geom.Wire, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 3, 3, 7, 7, false), try rect(a, 20, 0, 30, 10, true), try rect(a, 23, 3, 27, 7, false) }) };
+    const inlay = geom.Region{ .wires = try a.dupe(geom.Wire, &.{ try rect(a, 3, 3, 7, 7, true), try rect(a, 23, 3, 27, 7, true) }) };
     const slabs = [_]fab.Slab{
         .{ .z0 = 0, .z1 = 1, .regions = &.{.{ .colour = white, .outline = base }} },
         .{ .z0 = 1, .z1 = 2, .regions = &.{ .{ .colour = white, .outline = pocketed }, .{ .colour = black, .outline = inlay } } },

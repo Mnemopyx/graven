@@ -249,9 +249,9 @@ pub fn describe(a: Allocator, face: *Face, source: []const u8, location: []const
 /// Where a horizontal (`across` false: at height `at`) or vertical
 /// (`across` true: at x `at`) line crosses a glyph's outline, sorted;
 /// curves are flattened finely enough for measuring.
-fn crossings(buf: []f64, o: geom.Outline, at: f64, vertical: bool) []f64 {
+fn crossings(buf: []f64, o: geom.Region, at: f64, vertical: bool) []f64 {
     var n: usize = 0;
-    for (o.contours) |c| for (c.segments) |s| {
+    for (o.wires) |c| for (c.segments) |s| {
         const steps: usize = if (s == .line) 1 else 24;
         var prev = s.start();
         for (1..steps + 1) |k| {

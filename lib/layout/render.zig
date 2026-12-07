@@ -16,7 +16,7 @@ const font = @import("graven_font");
 const Allocator = std.mem.Allocator;
 const Affine = geom.Affine;
 const Box = geom.Box;
-const Outline = geom.Outline;
+const Region = geom.Region;
 const Face = font.Face;
 
 /// Index into the faces passed to `render` and `Render.outlines`.
@@ -40,7 +40,7 @@ pub const GlyphItem = struct {
 
 pub const PathItem = struct {
     /// Already in the label frame, mm.
-    outline: Outline,
+    outline: Region,
     element: u32,
     /// The source byte of the object it draws (a fraction's rule: the
     /// fraction's).
@@ -468,8 +468,8 @@ pub const Render = struct {
 
     /// Each item's contours in the label frame (mm), allocated from `gpa`;
     /// an arena suits, since the result is freed as a whole.
-    pub fn outlines(self: Render, gpa: Allocator, faces: []const *Face) ![]Outline {
-        const out = try gpa.alloc(Outline, self.items.len);
+    pub fn outlines(self: Render, gpa: Allocator, faces: []const *Face) ![]Region {
+        const out = try gpa.alloc(Region, self.items.len);
         for (self.items, out) |item, *o| {
             o.* = switch (item) {
                 .glyph => |g| try glyphOutline(gpa, faces[g.face], g),
@@ -482,7 +482,7 @@ pub const Render = struct {
 
 /// A placed glyph's outline in the label frame, mm, grown as it says;
 /// allocated from `gpa` (an arena suits).
-pub fn glyphOutline(gpa: Allocator, face: *Face, g: GlyphItem) !Outline {
+pub fn glyphOutline(gpa: Allocator, face: *Face, g: GlyphItem) !Region {
     const o = try (try face.outline(g.gid)).transformed(gpa, g.transform);
     // Flattened to a tenth of the growth: well under the ink's own
     // precision at any size it is grown at.

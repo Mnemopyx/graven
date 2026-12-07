@@ -61,7 +61,8 @@ pub const cubicSplit = curve.cubicSplit;
 pub const Wire = curve.Wire;
 pub const Name = curve.Name;
 pub const Edge = curve.Edge;
-pub const Outline = curve.Outline;
+pub const Region = curve.Region;
+pub const FillRule = curve.FillRule;
 
 test {
     _ = arclength;

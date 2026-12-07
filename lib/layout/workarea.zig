@@ -31,23 +31,23 @@ pub const Past = struct {
 };
 
 /// A box as a closed outline (counter-clockwise).
-pub fn boxOutline(a: Allocator, b: geom.Box) Allocator.Error!geom.Outline {
+pub fn boxOutline(a: Allocator, b: geom.Box) Allocator.Error!geom.Region {
     const p = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
     const segs = try a.alloc(geom.Segment, 4);
     for (0..4) |i| segs[i] = .{ .line = .{ p[i], p[(i + 1) % 4] } };
     const cs = try a.alloc(geom.Wire, 1);
     cs[0] = .{ .segments = segs };
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
 /// The bounds of the part of `piece` (even-odd) outside `bound`, or null
 /// when none of it is (touching the boundary is inside). A piece clear of
 /// the boundary is judged by one point; one crossing it is cut exactly.
-pub fn outsideOf(a: Allocator, piece: geom.Outline, bound: geom.Outline) boolean.Error!?geom.Box {
+pub fn outsideOf(a: Allocator, piece: geom.Region, bound: geom.Region) boolean.Error!?geom.Box {
     const pb = piece.bounds();
     if (pb.isEmpty()) return null;
     if (!boolean.touches(bound, pb)) {
-        const first = for (piece.contours) |c| {
+        const first = for (piece.wires) |c| {
             if (c.segments.len > 0) break c.segments[0].start();
         } else return null;
         return if (boolean.contains(bound, first)) null else pb;
@@ -59,7 +59,7 @@ pub fn outsideOf(a: Allocator, piece: geom.Outline, bound: geom.Outline) boolean
     };
     const r = try boolean.combine(a, &.{ piece, bound }, .{ .ctx = undefined, .inside = R.inside });
     var area: f64 = 0;
-    for (r.contours) |c| area += c.signedArea();
+    for (r.wires) |c| area += c.signedArea();
     // A sliver below a square micrometre is rounding along a shared edge.
     if (@abs(area) < 1e-6) return null;
     return r.bounds();
@@ -74,7 +74,7 @@ fn depthPast(r: geom.Box, b: geom.Box) f64 {
 /// labels set in `faces`) that reach past `bound` (an enclosed outline in
 /// the panel's frame): one entry per feature, a label's glyphs together.
 /// Allocated from `a` (an arena).
-pub fn outside(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face, bound: geom.Outline) ![]const Past {
+pub fn outside(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face, bound: geom.Region) ![]const Past {
     var out: std.ArrayList(Past) = .empty;
     const bb = bound.bounds();
     const edge = try fab.edgeOf(a, m, panel, placed);
@@ -90,7 +90,7 @@ pub fn outside(a: Allocator, m: *const model.Model, panel: usize, placed: *const
     // only where the outline is.
     if (out.items.len == 0 or out.items[0].kind != .outline) return out.items;
     for (placed.tiles) |t| if (t.grid == .part) {
-        var best: ?geom.Outline = null;
+        var best: ?geom.Region = null;
         var best_area: f64 = -1;
         for (t.shapes) |sh| {
             const b = sh.outline.bounds();
@@ -103,10 +103,10 @@ pub fn outside(a: Allocator, m: *const model.Model, panel: usize, placed: *const
         if (try pastClipped(a, &.{o}, edge, bound)) |r| try out.append(a, .{ .kind = .part, .tile = t.id, .box = r, .depth = depthPast(r, bb) });
     };
     for (placed.art) |pa| if (!pa.cutout) {
-        var pieces: std.ArrayList(geom.Outline) = .empty;
+        var pieces: std.ArrayList(geom.Region) = .empty;
         for (pa.shapes) |sh| {
             const ink = try art.inkRegions(a, sh, model.figure_tolerance);
-            for ([3]?geom.Outline{ ink.stroke, ink.edge, ink.fill }) |o| if (o) |x| try pieces.append(a, x);
+            for ([3]?geom.Region{ ink.stroke, ink.edge, ink.fill }) |o| if (o) |x| try pieces.append(a, x);
         }
         if (try pastClipped(a, pieces.items, edge, bound)) |r| try out.append(a, .{ .kind = .ink, .box = r, .depth = depthPast(r, bb) });
     };
@@ -114,12 +114,12 @@ pub fn outside(a: Allocator, m: *const model.Model, panel: usize, placed: *const
         // A label clear of the boundary and inside it needs no glyphs.
         if (!boolean.touches(bound, l.box) and boolean.contains(bound, .{ .x = l.box.x0, .y = l.box.y0 })) continue;
         const glyphs = try l.render.outlines(a, faces);
-        var pieces: std.ArrayList(geom.Outline) = .empty;
-        for (glyphs) |g| if (g.contours.len > 0) try pieces.append(a, try g.transformed(a, l.frame()));
+        var pieces: std.ArrayList(geom.Region) = .empty;
+        for (glyphs) |g| if (g.wires.len > 0) try pieces.append(a, try g.transformed(a, l.frame()));
         if (try pastClipped(a, pieces.items, edge, bound)) |r| try out.append(a, .{ .kind = .text, .tile = l.tile, .box = r, .depth = depthPast(r, bb) });
     }
     for (placed.rules) |rl| {
-        var pieces: std.ArrayList(geom.Outline) = .empty;
+        var pieces: std.ArrayList(geom.Region) = .empty;
         for (rl.shapes) |sh| try pieces.append(a, sh.outline);
         if (try pastClipped(a, pieces.items, edge, bound)) |r| try out.append(a, .{ .kind = .text, .box = r, .depth = depthPast(r, bb) });
     }
@@ -128,7 +128,7 @@ pub fn outside(a: Allocator, m: *const model.Model, panel: usize, placed: *const
 
 /// `pieces` clipped to `edge` as they are made, and the bounds of what of
 /// them lies past `bound` (null: none).
-fn pastClipped(a: Allocator, pieces: []const geom.Outline, edge: geom.Outline, bound: geom.Outline) !?geom.Box {
+fn pastClipped(a: Allocator, pieces: []const geom.Region, edge: geom.Region, bound: geom.Region) !?geom.Box {
     if (pieces.len == 0) return null;
     var b: geom.Box = .empty;
     for (try boolean.clip(a, pieces, edge)) |pc| if (try outsideOf(a, pc, bound)) |r| {

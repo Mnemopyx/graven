@@ -132,7 +132,7 @@ pub const FieldMaker = struct {
         /// Its own copy of the outline (the face's cache is the drawing
         /// thread's), freed with it.
         arena: std.heap.ArenaAllocator,
-        outline: geom.Outline,
+        outline: geom.Region,
         opts: geom.msdf.Options,
     };
     const Done = struct { key: FieldKey, generation: u32, field: ?geom.msdf.Field };
@@ -370,12 +370,12 @@ pub const Atlas = struct {
         const k: f64 = @floatFromInt(@as(u32, 1) << level);
         const opts: geom.msdf.Options = .{ .scale = field_texels * k / cap, .range = field_range * k };
         const fm = at.maker orelse {
-            const f: ?geom.msdf.Field = if (o.contours.len == 0) null else try geom.msdf.generate(at.gpa, o, opts);
+            const f: ?geom.msdf.Field = if (o.wires.len == 0) null else try geom.msdf.generate(at.gpa, o, opts);
             at.keep(key, f);
             at.trimFields();
             return .{ .field = f, .level = level };
         };
-        if (o.contours.len == 0) {
+        if (o.wires.len == 0) {
             at.keep(key, null);
             return .{ .field = null, .level = level };
         }
@@ -625,10 +625,10 @@ pub const Atlas = struct {
     }
 };
 
-fn copyOutline(a: Allocator, o: geom.Outline) Allocator.Error!geom.Outline {
-    const contours = try a.alloc(geom.Wire, o.contours.len);
-    for (o.contours, contours) |c, *d| d.* = .{ .segments = try a.dupe(geom.Segment, c.segments) };
-    return .{ .contours = contours };
+fn copyOutline(a: Allocator, o: geom.Region) Allocator.Error!geom.Region {
+    const contours = try a.alloc(geom.Wire, o.wires.len);
+    for (o.wires, contours) |c, *d| d.* = .{ .segments = try a.dupe(geom.Segment, c.segments) };
+    return .{ .wires = contours };
 }
 
 /// A quad to draw: its corners on screen (bottom-left, bottom-right,

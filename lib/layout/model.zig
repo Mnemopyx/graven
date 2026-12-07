@@ -1737,8 +1737,8 @@ pub const PanelArt = struct {
 
     /// Its outline, if it is one closed path (one shape, one contour):
     /// what Make panel can take as a panel's edge.
-    pub fn closedPath(p: PanelArt) ?geom.Outline {
-        if (p.shapes.len != 1 or p.shapes[0].outline.contours.len != 1) return null;
+    pub fn closedPath(p: PanelArt) ?geom.Region {
+        if (p.shapes.len != 1 or p.shapes[0].outline.wires.len != 1) return null;
         return p.shapes[0].outline;
     }
 
@@ -1759,7 +1759,7 @@ pub const PanelArt = struct {
 
     /// A figure placement's border (box or wrap) at its clearance, in the
     /// panel frame: made round its ink as made, then transformed with it.
-    pub fn borderOutline(p: PanelArt, a: std.mem.Allocator) std.mem.Allocator.Error!geom.Outline {
+    pub fn borderOutline(p: PanelArt, a: std.mem.Allocator) std.mem.Allocator.Error!geom.Region {
         if (p.xf.isIdentity() and p.shift.x == 0 and p.shift.y == 0) return p.border.outline(a, p.box(), p.clearance);
         const o = try p.border.outline(a, p.localBox(), p.clearance);
         return o.transformed(a, p.matrix()) catch return error.OutOfMemory;
@@ -2453,19 +2453,19 @@ pub const BorderKind = enum { box, dubins };
 pub const FigureBorder = struct {
     kind: BorderKind = .box,
     radius: f64 = 3,
-    path: geom.Outline = .{ .contours = &.{} },
+    path: geom.Region = .{ .wires = &.{} },
     made_w: f64 = 0,
 
     /// The wrap's bounds as multiples of the ink's width, about the ink's
     /// bottom left; null for a box (or a wrap not made).
     pub fn fractions(b: FigureBorder) ?geom.Box {
-        if (b.kind != .dubins or !(b.made_w > 0) or b.path.contours.len == 0) return null;
+        if (b.kind != .dubins or !(b.made_w > 0) or b.path.wires.len == 0) return null;
         const pb = b.path.bounds();
         return .{ .x0 = pb.x0 / b.made_w, .y0 = pb.y0 / b.made_w, .x1 = pb.x1 / b.made_w, .y1 = pb.y1 / b.made_w };
     }
 
     /// The border round ink box `ink` at `margin`, in `ink`'s frame.
-    pub fn outline(b: FigureBorder, a: std.mem.Allocator, ink: geom.Box, margin: f64) std.mem.Allocator.Error!geom.Outline {
+    pub fn outline(b: FigureBorder, a: std.mem.Allocator, ink: geom.Box, margin: f64) std.mem.Allocator.Error!geom.Region {
         if (b.fractions() == null) {
             const g = margin;
             const pts = [_]geom.Point{ .{ .x = ink.x0 - g, .y = ink.y0 - g }, .{ .x = ink.x1 + g, .y = ink.y0 - g }, .{ .x = ink.x1 + g, .y = ink.y1 + g }, .{ .x = ink.x0 - g, .y = ink.y1 + g } };
@@ -2473,7 +2473,7 @@ pub const FigureBorder = struct {
             for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ pts[i], pts[(i + 1) % 4] } };
             const cs = try a.alloc(geom.Wire, 1);
             cs[0] = .{ .segments = segs };
-            return .{ .contours = cs };
+            return .{ .wires = cs };
         }
         const k = ink.width() / b.made_w;
         return b.path.transformed(a, geom.Affine.scale(k).then(geom.Affine.translate(ink.x0, ink.y0))) catch |e| switch (e) {
@@ -5021,11 +5021,11 @@ pub const Model = struct {
     /// The wrap round figure `fi`'s ink placed `w` mm wide, at `margin`,
     /// bending no tighter than `radius`: mm, the ink's bottom left at the
     /// origin.
-    pub fn figureWrap(m: *Model, fi: usize, w: f64, margin: f64, radius: f64) Error!geom.Outline {
+    pub fn figureWrap(m: *Model, fi: usize, w: f64, margin: f64, radius: f64) Error!geom.Region {
         const al = m.a();
         const shapes = try m.figureShapes(fi, w);
         var pts: std.ArrayList(geom.Point) = .empty;
-        for (shapes) |sh| for (sh.outline.contours) |c| {
+        for (shapes) |sh| for (sh.outline.wires) |c| {
             try pts.appendSlice(al, try figure_.flatten(al, c.segments, figure_tolerance));
         };
         return geom.wrap.wrap(al, pts.items, margin, radius);
@@ -5660,13 +5660,13 @@ pub const Model = struct {
         p.h = edge.h;
         p.edge = edge_art;
         // What the outermost outline encloses moves onto the panel.
-        const outer: geom.Outline = .{ .contours = edge.art.shapes[0].outline.contours[0..1] };
+        const outer: geom.Region = .{ .wires = edge.art.shapes[0].outline.wires[0..1] };
         const off: geom.Point = p.origin;
         const inside = struct {
-            fn f(o: geom.Outline, d: geom.Point, q: geom.Point) bool {
+            fn f(o: geom.Region, d: geom.Point, q: geom.Point) bool {
                 return art_.contains(o, .{ .x = q.x - d.x, .y = q.y - d.y });
             }
-            fn box(o: geom.Outline, d: geom.Point, bx: geom.Box) bool {
+            fn box(o: geom.Region, d: geom.Point, bx: geom.Box) bool {
                 if (bx.isEmpty()) return false;
                 return f(o, d, .{ .x = bx.x0, .y = bx.y0 }) and f(o, d, .{ .x = bx.x1, .y = bx.y0 }) and
                     f(o, d, .{ .x = bx.x0, .y = bx.y1 }) and f(o, d, .{ .x = bx.x1, .y = bx.y1 });
@@ -5932,7 +5932,7 @@ pub const Model = struct {
 
         /// Its area less its margin, in the parent's frame: what its
         /// instances' shapes are clipped to.
-        pub fn clip(f: FillFrame, al: Allocator) Allocator.Error!?geom.Outline {
+        pub fn clip(f: FillFrame, al: Allocator) Allocator.Error!?geom.Region {
             const ar = (try sketch_.tessellation.area(f.sk, al, f.t)) orelse return null;
             const o = sketch_.tessellation.options(f.sk, f.t);
             const less = try geom.tessellate.areaLess(al, ar, o.margin, o.tol);
@@ -6375,7 +6375,7 @@ pub const Model = struct {
 
     /// Panel `pi`'s outline in its own frame (from (0, 0) to (w, h)): its
     /// edge, else its box.
-    pub fn panelOutline(m: *const Model, al: std.mem.Allocator, pi: usize) std.mem.Allocator.Error!geom.Outline {
+    pub fn panelOutline(m: *const Model, al: std.mem.Allocator, pi: usize) std.mem.Allocator.Error!geom.Region {
         const p = m.panels.items[pi];
         if (p.edge) |e| if (e.shapes.len > 0) return e.shapes[0].outline;
         return boxOutline(al, .{ .x0 = 0, .y0 = 0, .x1 = p.w, .y1 = p.h });
@@ -6386,22 +6386,22 @@ pub const Model = struct {
     /// moved in by its smallest margin, and kept within its box less its
     /// margins where they differ side to side; a rectangle's is its box
     /// less its margins, exactly. Straight pieces within `tol`.
-    pub fn inkRegion(m: *const Model, al: std.mem.Allocator, pi: usize, tol: f64) std.mem.Allocator.Error!geom.Outline {
+    pub fn inkRegion(m: *const Model, al: std.mem.Allocator, pi: usize, tol: f64) std.mem.Allocator.Error!geom.Region {
         const p = m.panels.items[pi];
         const local: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = p.w, .y1 = p.h };
         const inset = p.margins.inset(local);
         if (p.edge == null or p.edge.?.shapes.len == 0) {
-            if (!(inset.width() > 0 and inset.height() > 0)) return .{ .contours = &.{} };
+            if (!(inset.width() > 0 and inset.height() > 0)) return .{ .wires = &.{} };
             return boxOutline(al, inset);
         }
-        const outer: geom.Outline = .{ .contours = p.edge.?.shapes[0].outline.contours[0..1] };
+        const outer: geom.Region = .{ .wires = p.edge.?.shapes[0].outline.wires[0..1] };
         const d = @min(@min(p.margins.left, p.margins.right), @min(p.margins.top, p.margins.bottom));
         var shrunk = try shrinkOutline(al, outer, d, tol);
         const even = p.margins.left == d and p.margins.right == d and p.margins.top == d and p.margins.bottom == d;
-        if (!even and shrunk.contours.len > 0) {
-            if (!(inset.width() > 0 and inset.height() > 0)) return .{ .contours = &.{} };
+        if (!even and shrunk.wires.len > 0) {
+            if (!(inset.width() > 0 and inset.height() > 0)) return .{ .wires = &.{} };
             const kept = geom.boolean.clip(al, &.{shrunk}, try boxOutline(al, inset)) catch return shrunk;
-            shrunk = if (kept.len > 0) kept[0] else .{ .contours = &.{} };
+            shrunk = if (kept.len > 0) kept[0] else .{ .wires = &.{} };
         }
         return shrunk;
     }
@@ -9282,15 +9282,15 @@ pub const Model = struct {
         defer scratch.deinit();
         const sa = scratch.allocator();
         const prof = try sk.profiles(sa);
-        if (prof.contours.len == 0) return null;
+        if (prof.wires.len == 0) return null;
         // Each outline's depth: how many others contain it.
-        const depth = try sa.alloc(usize, prof.contours.len);
-        for (prof.contours, depth, 0..) |c, *dp, i| {
+        const depth = try sa.alloc(usize, prof.wires.len);
+        for (prof.wires, depth, 0..) |c, *dp, i| {
             dp.* = 0;
             const q = c.segments[0].at(0.5);
-            for (prof.contours, 0..) |o, k| {
+            for (prof.wires, 0..) |o, k| {
                 if (k == i) continue;
-                if (art_.contains(.{ .contours = &.{o} }, q)) dp.* += 1;
+                if (art_.contains(.{ .wires = &.{o} }, q)) dp.* += 1;
             }
         }
         var outer: ?usize = null;
@@ -9299,10 +9299,10 @@ pub const Model = struct {
             outer = i;
         };
         const oi = outer orelse return null;
-        const b = prof.contours[oi].bounds();
+        const b = prof.wires[oi].bounds();
         const move = geom.Affine.translate(-b.x0, -b.y0);
         var kept: std.ArrayList(geom.Wire) = .empty;
-        for (prof.contours, depth, 0..) |c, dp, i| {
+        for (prof.wires, depth, 0..) |c, dp, i| {
             if (i != oi and (drawn or (dp != 0 and !(islands or dp == 1)))) continue;
             const segs = try m.a().alloc(geom.Segment, c.segments.len);
             for (c.segments, segs) |sg, *o| o.* = sg.transformed(move);
@@ -9310,7 +9310,7 @@ pub const Model = struct {
             if (i == oi) try kept.insert(m.a(), 0, item) else try kept.append(m.a(), item);
         }
         const shapes = try m.a().alloc(art_.Shape, 1);
-        shapes[0] = .{ .name = "edge", .outline = .{ .contours = kept.items }, .paint = .{} };
+        shapes[0] = .{ .name = "edge", .outline = .{ .wires = kept.items }, .paint = .{} };
         return .{
             .art = .{ .name = "edge", .at = .{ .x = 0, .y = 0 }, .shapes = shapes },
             .min = .{ .x = b.x0, .y = b.y0 },
@@ -9366,8 +9366,8 @@ pub const Model = struct {
     fn isBoxOutline(pa: PanelArt) bool {
         if (pa.shapes.len != 1) return false;
         const o = pa.shapes[0].outline;
-        if (o.contours.len != 1 or o.contours[0].segments.len != 4) return false;
-        for (o.contours[0].segments) |sg| switch (sg) {
+        if (o.wires.len != 1 or o.wires[0].segments.len != 4) return false;
+        for (o.wires[0].segments) |sg| switch (sg) {
             .line => |l| if (@abs(l[0].x - l[1].x) > 1e-9 and @abs(l[0].y - l[1].y) > 1e-9) return false,
             else => return false,
         };
@@ -9472,7 +9472,7 @@ pub const Model = struct {
                     continue;
                 }
                 const region = try fillRegion(al, sk, fill, .solid);
-                if (region.contours.len == 0) continue;
+                if (region.wires.len == 0) continue;
                 const shapes = try al.alloc(art_.Shape, 1);
                 shapes[0] = .{ .name = "cutout", .outline = region, .paint = .{} };
                 try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, st.name), .at = at, .shapes = shapes, .cutout = true, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true });
@@ -11484,14 +11484,14 @@ pub const Model = struct {
             const si = m.fillStyleIndex(fill.style) orelse continue;
             const st = m.fill_styles.items[si];
             const region = try fillRegion(al, sk, fill, st.pattern);
-            if (region.contours.len == 0) continue;
-            const sub = try al.alloc(figure_.Subpath, region.contours.len);
-            for (region.contours, sub) |c, *sp| sp.* = .{ .segments = c.segments, .closed = true };
+            if (region.wires.len == 0) continue;
+            const sub = try al.alloc(figure_.Subpath, region.wires.len);
+            for (region.wires, sub) |c, *sp| sp.* = .{ .segments = c.segments, .closed = true };
             const fill_colour = if (st.slot.len > 0) for (slots) |sc| {
                 if (std.mem.eql(u8, sc.name, st.slot)) break sc.color;
             } else st.color else st.color;
             var path: figure_.Path = .{ .subpaths = sub, .fill = fill_colour, .fill_rule = .evenodd };
-            if (st.cutout) path.cutout = if (st.pattern == .solid) region.contours else (try fillRegion(al, sk, fill, .solid)).contours;
+            if (st.cutout) path.cutout = if (st.pattern == .solid) region.wires else (try fillRegion(al, sk, fill, .solid)).wires;
             if (st.pattern == .image) if (m.imageFileIndex(st.pattern.image.image)) |ii| {
                 const im = m.image_files.items[ii];
                 path.fill = im.tint;
@@ -11758,7 +11758,7 @@ pub const Model = struct {
                 else => return segs.items,
             };
             const o = (try sketch_.tessellation.cell(sk, al, t, c.i, c.j, c.k)) orelse return segs.items;
-            for (o.contours) |ct| try segs.appendSlice(al, ct.segments);
+            for (o.wires) |ct| try segs.appendSlice(al, ct.segments);
             return segs.items;
         }
         try segs.appendSlice(al, try sk.segmentsOf(al, fill.geoms));
@@ -11766,13 +11766,13 @@ pub const Model = struct {
         return segs.items;
     }
 
-    fn fillRegion(al: std.mem.Allocator, sk: *const sketch_.Sketch, fill: figure_.Fill, pattern: figure_.Pattern) Error!geom.Outline {
+    fn fillRegion(al: std.mem.Allocator, sk: *const sketch_.Sketch, fill: figure_.Fill, pattern: figure_.Pattern) Error!geom.Region {
         const Sk = sketch_.Sketch;
         const edge = try Sk.chain(al, try fillBoundary(al, sk, fill));
-        if (edge.contours.len == 0) return .blank;
-        var inputs: std.ArrayList(geom.Outline) = .empty;
-        try inputs.append(al, .{ .contours = edge.contours });
-        const box = (geom.Outline{ .contours = edge.contours }).bounds();
+        if (edge.wires.len == 0) return .blank;
+        var inputs: std.ArrayList(geom.Region) = .empty;
+        try inputs.append(al, .{ .wires = edge.wires });
+        const box = (geom.Region{ .wires = edge.wires }).bounds();
         // The holes: the closed paths of the rest of the sketch's bounded
         // geometry inside it (each circle a path of its own).
         if (!fill.enclosed) {
@@ -11791,11 +11791,11 @@ pub const Model = struct {
                 } else try sk.appendSegments(al, g, &rest);
             }
             const chained = try Sk.chain(al, rest.items);
-            try circles.appendSlice(al, chained.contours);
+            try circles.appendSlice(al, chained.wires);
             for (circles.items) |c| {
                 if (c.segments.len == 0) continue;
-                if (!insideContours(edge.contours, c.segments[0].at(0.5))) continue;
-                try inputs.append(al, .{ .contours = try al.dupe(geom.Wire, &.{c}) });
+                if (!insideContours(edge.wires, c.segments[0].at(0.5))) continue;
+                try inputs.append(al, .{ .wires = try al.dupe(geom.Wire, &.{c}) });
             }
         }
         const holes = inputs.items.len - 1;
@@ -11826,7 +11826,7 @@ pub const Model = struct {
                     for (0..4) |j| segs[j] = .{ .line = .{ q[j], q[(j + 1) % 4] } };
                     try strips.append(al, .{ .segments = segs });
                 }
-                try inputs.append(al, .{ .contours = strips.items });
+                try inputs.append(al, .{ .wires = strips.items });
             },
         }
         const R = struct {
@@ -11998,7 +11998,7 @@ pub const Model = struct {
             var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
             defer scratch.deinit();
             const ch = try sketch_.Sketch.chain(scratch.allocator(), try fillBoundary(scratch.allocator(), &item.sketch, .{ .geoms = sorted, .pieces = own_ps, .style = .none }));
-            if (on and (ch.contours.len == 0 or ch.open > 0)) return error.NotEnclosed;
+            if (on and (ch.wires.len == 0 or ch.open > 0)) return error.NotEnclosed;
         }
         const fi = try m.sketchFigureFor(index, on) orelse return;
         const f = &m.figures.items[fi];
@@ -12172,7 +12172,7 @@ pub const Model = struct {
             defer scratch.deinit();
             const next: figure_.Fill = .{ .geoms = geoms.items, .pieces = ps.items, .style = old.style, .enclosed = old.enclosed };
             const ch = try sketch_.Sketch.chain(scratch.allocator(), try fillBoundary(scratch.allocator(), &it.sketch, next));
-            if (ch.contours.len == 0 or ch.open > 0) return error.NotEnclosed;
+            if (ch.wires.len == 0 or ch.open > 0) return error.NotEnclosed;
             fills.items[k] = next;
         }
         f.fills = fills.items;
@@ -13938,11 +13938,11 @@ test "a layer's paint changes; its outline does not" {
         .face = .{ .solid = .hex("#eeeeee") },
     });
     const key = try m.addPrototype(.{ .name = "key", .art = look });
-    const before = m.proto(key).art.?.layers[0].outline.contours.ptr;
+    const before = m.proto(key).art.?.layers[0].outline.wires.ptr;
     try m.setLayerPaint(key, 0, .{ .fill = .{ .solid = .hex("#202020") }, .edge = .hex("#000000") });
     const layer = m.proto(key).art.?.layers[0];
     try std.testing.expectEqual(art_.Color.hex("#202020"), layer.paint.fill.solid);
-    try std.testing.expectEqual(before, layer.outline.contours.ptr);
+    try std.testing.expectEqual(before, layer.outline.wires.ptr);
     try std.testing.expectError(error.NoSuchLayer, m.setLayerPaint(key, 5, .{}));
     const plain = try m.addPrototype(.{ .name = "plain" });
     try std.testing.expectError(error.NoSuchLayer, m.setLayerPaint(plain, 0, .{}));
@@ -14436,14 +14436,14 @@ test "a panel made from an enclosed sketch: cut by nesting, following its sketch
     try std.testing.expectApproxEqAbs(@as(f64, 40), p.w, 1e-9);
     // Outline, hole, island: even-odd, the outline first.
     const edge = p.edge.?.shapes[0].outline;
-    try std.testing.expectEqual(@as(usize, 3), edge.contours.len);
-    try std.testing.expectApproxEqAbs(@as(f64, 40), edge.contours[0].bounds().width(), 1e-9);
+    try std.testing.expectEqual(@as(usize, 3), edge.wires.len);
+    try std.testing.expectApproxEqAbs(@as(f64, 40), edge.wires[0].bounds().width(), 1e-9);
     // The track inside came onto the panel, where it was.
     try std.testing.expectEqual(@as(usize, 1), p.regions.items.len);
     try std.testing.expectApproxEqAbs(@as(f64, 12), p.origin.x + p.regions.items[0].origin.x, 1e-9);
     // Without islands: the outline and the hole only.
     try m.setPanelIslands(pi, false);
-    try std.testing.expectEqual(@as(usize, 2), m.panels.items[pi].edge.?.shapes[0].outline.contours.len);
+    try std.testing.expectEqual(@as(usize, 2), m.panels.items[pi].edge.?.shapes[0].outline.wires.len);
     // The sketch grows to the left: the panel follows, its track stays put.
     try m.setPanelIslands(pi, true);
     _ = try m.editSketch(si, .{ .drag = .{ .p = .{ .geom = bottom, .role = .start }, .to = P(-5, 0) } });
@@ -14530,9 +14530,9 @@ test "ready-made shape sketches are fully constrained, sized by their parameters
         try sk.setParam(m.a(), "h", "8");
         _ = try sk.solve(std.testing.allocator);
         const profiles = try sk.profiles(scratch.allocator());
-        try std.testing.expectEqual(@as(usize, 1), profiles.contours.len);
+        try std.testing.expectEqual(@as(usize, 1), profiles.wires.len);
         try std.testing.expectEqual(@as(usize, 0), profiles.open);
-        const bx = profiles.contours[0].bounds();
+        const bx = profiles.wires[0].bounds();
         try std.testing.expectApproxEqAbs(@as(f64, 20), bx.width(), 1e-6);
         if (kind != .circle) try std.testing.expectApproxEqAbs(@as(f64, 8), bx.height(), 1e-6);
         try std.testing.expectApproxEqAbs(@as(f64, 0), (bx.x0 + bx.x1) / 2, 1e-6);
@@ -15391,7 +15391,7 @@ fn tessellateFound(sk: *sketch_.Sketch, al: std.mem.Allocator, found: []const sk
     var segs: std.ArrayList(geom.Segment) = .empty;
     for (ps.items) |p| try sketch_.pieces.appendSegments(sk, al, p, &segs);
     const ch = try sketch_.Sketch.chain(al, segs.items);
-    if (ch.contours.len == 0 or ch.open > 0) return error.NotEnclosed;
+    if (ch.wires.len == 0 or ch.open > 0) return error.NotEnclosed;
     var b: geom.Box = .empty;
     for (segs.items) |sg| b = b.join(sg.bounds());
     var spacing = spacing_in;
@@ -15437,13 +15437,13 @@ fn cleanMm(v: f64) f64 {
 }
 
 /// Box `b` as an outline, counter-clockwise.
-fn boxOutline(a: std.mem.Allocator, b: geom.Box) std.mem.Allocator.Error!geom.Outline {
+fn boxOutline(a: std.mem.Allocator, b: geom.Box) std.mem.Allocator.Error!geom.Region {
     const segs = try a.alloc(geom.Segment, 4);
     const c = [4]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
     for (0..4) |i| segs[i] = .{ .line = .{ c[i], c[(i + 1) % 4] } };
     const cs = try a.alloc(geom.Wire, 1);
     cs[0] = .{ .segments = segs };
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
 /// Outline `o` (filled even-odd) moved in by `d` mm: what is left when
@@ -15451,26 +15451,26 @@ fn boxOutline(a: std.mem.Allocator, b: geom.Box) std.mem.Allocator.Error!geom.Ou
 /// (`geom.grow` on the box round it with `o` as a hole), the holes of
 /// the result being `o` shrunk. Straight pieces within `tol`; `d` of zero
 /// or less gives `o`.
-pub fn shrinkOutline(a: std.mem.Allocator, o: geom.Outline, d: f64, tol: f64) std.mem.Allocator.Error!geom.Outline {
-    if (!(d > 0) or o.contours.len == 0) return o;
+pub fn shrinkOutline(a: std.mem.Allocator, o: geom.Region, d: f64, tol: f64) std.mem.Allocator.Error!geom.Region {
+    if (!(d > 0) or o.wires.len == 0) return o;
     const b = o.bounds();
     const pad = d * 2 + 1;
     const big = try boxOutline(a, .{ .x0 = b.x0 - pad, .y0 = b.y0 - pad, .x1 = b.x1 + pad, .y1 = b.y1 + pad });
     var cs: std.ArrayList(geom.Wire) = .empty;
-    try cs.append(a, big.contours[0]);
+    try cs.append(a, big.wires[0]);
     // Each of its contours wound against the box's, so it is a hole in it.
-    for (o.contours) |c| {
+    for (o.wires) |c| {
         const segs = try a.alloc(geom.Segment, c.segments.len);
         for (c.segments, 0..) |sg, i| segs[c.segments.len - 1 - i] = sg.reversed();
         var area: f64 = 0;
         for (c.segments) |sg| area += sg.areaTerm();
         try cs.append(a, if (area > 0) .{ .segments = segs } else c);
     }
-    const grown = try geom.grow.grow(a, .{ .contours = cs.items }, d, tol);
+    const grown = try geom.grow.grow(a, .{ .wires = cs.items }, d, tol);
     // Its holes: every loop but the outermost (the largest).
     var big_i: usize = 0;
     var big_a: f64 = -1;
-    for (grown.contours, 0..) |c, i| {
+    for (grown.wires, 0..) |c, i| {
         var area: f64 = 0;
         for (c.segments) |sg| area += sg.areaTerm();
         if (@abs(area) > big_a) {
@@ -15479,8 +15479,8 @@ pub fn shrinkOutline(a: std.mem.Allocator, o: geom.Outline, d: f64, tol: f64) st
         }
     }
     var kept: std.ArrayList(geom.Wire) = .empty;
-    for (grown.contours, 0..) |c, i| if (i != big_i) try kept.append(a, c);
-    return .{ .contours = kept.items };
+    for (grown.wires, 0..) |c, i| if (i != big_i) try kept.append(a, c);
+    return .{ .wires = kept.items };
 }
 
 fn libraryError(err: sketch_.library.Error) Model.Error {

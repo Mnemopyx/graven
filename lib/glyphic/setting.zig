@@ -303,12 +303,12 @@ fn boxOnPath(piece: ground_mod.Piece, b: layout.ObjectBox, x: f64) layout.Object
 
 /// One exact outline per item (holes left out): a glyph's outline through
 /// its transform, grown by its weight within `tol`; a rule as its polygon.
-pub fn outlines(a: Allocator, items: []const Item, tol: f64) ![]geom.Outline {
-    var out: std.ArrayList(geom.Outline) = .empty;
+pub fn outlines(a: Allocator, items: []const Item, tol: f64) ![]geom.Region {
+    var out: std.ArrayList(geom.Region) = .empty;
     for (items) |it| switch (it) {
         .glyph => |g| {
             const o = try g.face.outline(g.gid);
-            if (o.contours.len == 0) continue;
+            if (o.wires.len == 0) continue;
             const t = try o.transformed(a, g.m);
             try out.append(a, if (g.grow > 0) try geom.grow.grow(a, t, g.grow, tol) else t);
         },
@@ -317,7 +317,7 @@ pub fn outlines(a: Allocator, items: []const Item, tol: f64) ![]geom.Outline {
             for (segs, 0..) |*s, k| s.* = .{ .line = .{ r.corners[k], r.corners[(k + 1) % 4] } };
             const cs = try a.alloc(geom.Wire, 1);
             cs[0] = .{ .segments = segs };
-            try out.append(a, .{ .contours = cs });
+            try out.append(a, .{ .wires = cs });
         },
         .hole => {},
     };

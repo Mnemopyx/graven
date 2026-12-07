@@ -1105,8 +1105,8 @@ const Flat = struct {
             // Overlaps resolved here, once: glyphs from variable fonts keep
             // overlapping and self-crossing contours, which DVUI's
             // triangulator fills wrongly. The triangles are drawn as they are.
-            const polys = try a.alloc([]const geom.Point, o.contours.len);
-            for (o.contours, polys) |c, *poly| {
+            const polys = try a.alloc([]const geom.Point, o.wires.len);
+            for (o.wires, polys) |c, *poly| {
                 var pts: std.ArrayList(geom.Point) = .empty;
                 for (c.segments) |s| try flatten(a, &pts, s, f.tol);
                 poly.* = pts.items;
@@ -1127,8 +1127,8 @@ fn flatTile(f: *Flat, shapes: []const layout.art.Shape) ![]const TilePiece {
     const a = f.arena.allocator();
     const out = try a.alloc(TilePiece, shapes.len);
     for (shapes, out) |*s, *piece| {
-        const lines = try a.alloc([]const geom.Point, s.outline.contours.len);
-        for (s.outline.contours, lines) |c, *line| {
+        const lines = try a.alloc([]const geom.Point, s.outline.wires.len);
+        for (s.outline.wires, lines) |c, *line| {
             var pts: std.ArrayList(geom.Point) = .empty;
             for (c.segments) |seg| try flatten(a, &pts, seg, f.tol);
             line.* = pts.items;
@@ -1140,9 +1140,9 @@ fn flatTile(f: *Flat, shapes: []const layout.art.Shape) ![]const TilePiece {
 }
 
 /// Strokes an outline's contours placed at worksheet point `at`.
-fn strokeOutline(area: dvui.Rect.Physical, o: geom.Outline, at: geom.Point, width: f32, color: dvui.Color) void {
+fn strokeOutline(area: dvui.Rect.Physical, o: geom.Region, at: geom.Point, width: f32, color: dvui.Color) void {
     const arena = dvui.currentWindow().arena();
-    for (o.contours) |c| {
+    for (o.wires) |c| {
         var pts: std.ArrayList(geom.Point) = .empty;
         // Each segment adds the points after its start: the loop closes on
         // the last one, so the first point is not repeated.
@@ -4263,7 +4263,7 @@ fn dumpGlyph(area: dvui.Rect.Physical, face: *layout.Face, g: layout.render.Glyp
     var arena: std.heap.ArenaAllocator = .init(lifo);
     defer arena.deinit();
     const o = layout.render.glyphOutline(arena.allocator(), face, g) catch return;
-    for (o.contours) |c| {
+    for (o.wires) |c| {
         if (c.segments.len == 0) continue;
         const P = struct {
             fn px(ar: dvui.Rect.Physical, a: geom.Point, q: geom.Point) dvui.Point.Physical {
@@ -14819,7 +14819,7 @@ fn drawRenderGlyphs(area: dvui.Rect.Physical, r: *const layout.Render, fr: PxFra
         }
         // Blank, or too large: only the latter needs outlines.
         const o = face.outline(g.gid) catch return false;
-        if (o.contours.len == 0) continue;
+        if (o.wires.len == 0) continue;
         return false;
     }
     glyphs.drawQuads(ga, lifo, quads.items);
@@ -15444,7 +15444,7 @@ fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.model
         const shaped = pl != null and state.model.panels.items[pi].edge != null and pl.?.edge != null;
         // Its body: the edge with its holes and cutouts cut out (notches
         // where they cross it).
-        const body: ?geom.Outline = if (pl) |q| q.body else null;
+        const body: ?geom.Region = if (pl) |q| q.body else null;
         if (shaped) {
             strokeOutline(area, body orelse pl.?.edge.?, panelOrigin(pi), thickness, edge);
             // Its ink area: its outline moved in by its margins.
@@ -16488,8 +16488,8 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
             .solid, .image => sh.paint.fill,
             else => .{ .solid = .{ .r = 0, .g = 0, .b = 0, .a = 255 } },
         };
-        const lines = a.alloc([]const geom.Point, sh.outline.contours.len) catch return null;
-        for (sh.outline.contours, lines) |ct, *l| {
+        const lines = a.alloc([]const geom.Point, sh.outline.wires.len) catch return null;
+        for (sh.outline.wires, lines) |ct, *l| {
             var pts: std.ArrayList(geom.Point) = .empty;
             for (ct.segments) |seg| flatten(a, &pts, seg, figure_tol) catch {};
             l.* = pts.items;
@@ -17846,7 +17846,7 @@ fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
         for (fp.steps) |st| {
             const l = m.panels.items[pi].fab.layers[st.layer];
             var loops: std.ArrayList([]const geom.Point) = .empty;
-            for (st.pieces) |pc| for (pc.contours) |cn| {
+            for (st.pieces) |pc| for (pc.wires) |cn| {
                 const pts = geom.grow.flatten(a, cn, plan.tolerance) catch continue;
                 if (pts.len >= 3) loops.append(a, pts) catch continue;
             };
@@ -17941,7 +17941,7 @@ fn runPlanChecks(id: ObjectId) void {
                 }
                 const o = f.area orelse continue;
                 var loops: std.ArrayList([]const geom.Point) = .empty;
-                for (o.contours) |cn| {
+                for (o.wires) |cn| {
                     const pts = geom.grow.flatten(a, cn, report.tolerance) catch continue;
                     loops.append(a, pts) catch continue;
                 }
@@ -19431,7 +19431,7 @@ fn runChecks(only: ?usize) void {
             r.* = null;
             const o = f.area orelse continue;
             var loops: std.ArrayList([]const geom.Point) = .empty;
-            for (o.contours) |cn| {
+            for (o.wires) |cn| {
                 const pts = geom.grow.flatten(a, cn, report.tolerance) catch continue;
                 loops.append(a, pts) catch continue;
             }
@@ -28476,12 +28476,12 @@ fn shapeParamLabel(name: []const u8) ?[]const u8 {
 
 /// Shaped panels' ink areas, made once a revision of the model (offsetting
 /// an outline is not free): by panel index.
-var ink_cache: std.AutoHashMapUnmanaged(usize, geom.Outline) = .empty;
+var ink_cache: std.AutoHashMapUnmanaged(usize, geom.Region) = .empty;
 var ink_cache_rev: u64 = std.math.maxInt(u64);
 var ink_cache_gen: @TypeOf(doc_generation) = 0;
 var ink_cache_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
 
-fn inkRegionCached(pi: usize) ?geom.Outline {
+fn inkRegionCached(pi: usize) ?geom.Region {
     if (ink_cache_rev != state.model.revision or ink_cache_gen != doc_generation) {
         ink_cache.clearRetainingCapacity();
         _ = ink_cache_arena.reset(.retain_capacity);
@@ -36591,7 +36591,7 @@ fn eachBoundary(k: anytype) void {
             const b = onSheet(pi, t.body);
             // Its body: the back layer of its art (a key cap's outline),
             // else its body box.
-            const bd = (if (t.shapes.len > 0 and t.shapes[0].outline.contours.len > 0)
+            const bd = (if (t.shapes.len > 0 and t.shapes[0].outline.wires.len > 0)
                 Boundary.outline(a, t.shapes[0].outline, tol, o)
             else
                 Boundary.box(a, b)) catch continue;
@@ -36662,7 +36662,7 @@ fn eachBoundary(k: anytype) void {
         const b = panelBox(pi);
         // Its edge path when it has one (a sketch made a panel), else its
         // rectangle.
-        const edge: ?geom.Outline = if (placedOf(.{ .panel = pi })) |pl| pl.edge else null;
+        const edge: ?geom.Region = if (placedOf(.{ .panel = pi })) |pl| pl.edge else null;
         const bd = (if (edge) |e| Boundary.outline(a, e, tol, panelOrigin(pi)) else Boundary.box(a, b)) catch continue;
         k.consider(.{ .panel = .{ .panel = pi, .box = b } }, bd, false);
     }
@@ -40957,7 +40957,7 @@ fn skFoundCloses(s: *const skl.Sketch, fs: []const skl.pieces.Found) bool {
     var segs: std.ArrayList(geom.Segment) = .empty;
     for (fs) |f| skl.pieces.foundSegments(s, a, f, &segs) catch return false;
     const ch = skl.Sketch.chain(a, segs.items) catch return false;
-    return ch.contours.len > 0 and ch.open == 0;
+    return ch.wires.len > 0 and ch.open == 0;
 }
 
 /// M: the active button's next sub-option it allows.
@@ -42979,7 +42979,7 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
     if (m.sketches.items[si].accepted != null) _ = act(.acceptSketch, .{si}) catch {};
     const sk = m.sketches.items[si];
     const prof = sk.usedConst().profiles(dvui.currentWindow().arena()) catch return;
-    if (prof.contours.len == 0) {
+    if (prof.wires.len == 0) {
         tell(if (pocket) "Pocket: the sketch has no closed profile (construction is left out). " else "Pad: the sketch has no closed profile (construction is left out). ");
         return;
     }
@@ -43046,11 +43046,11 @@ fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
     const ar = dvui.currentWindow().arena();
     var curves: std.ArrayList([]const geom.Point) = .empty;
     if (placedOf(.{ .panel = pi })) |placed| {
-        var outlines: std.ArrayList(geom.Outline) = .empty;
+        var outlines: std.ArrayList(geom.Region) = .empty;
         if (layout.fab.edgeOf(ar, m, pi, placed)) |e| outlines.append(ar, e) catch {} else |_| {}
         for (placed.art) |pa| if (pa.cutout) for (pa.shapes) |sh| outlines.append(ar, sh.outline) catch {};
         for (placed.tiles) |t| if (t.grid == .hole) for (t.shapes) |sh| outlines.append(ar, sh.outline) catch {};
-        for (outlines.items) |o| for (o.contours) |c| {
+        for (outlines.items) |o| for (o.wires) |c| {
             const pts = geom.grow.flatten(ar, c, 0.02) catch continue;
             if (pts.len < 2) continue;
             const closed = ar.alloc(geom.Point, pts.len + 1) catch continue;
@@ -46499,17 +46499,17 @@ fn drawSketchPictures(area: dvui.Rect.Physical, it: SkPlace, alpha: f32) void {
         const uv = shp.uv() orelse continue;
         const quad = [4]geom.Point{ shp.bl, shp.br, .{ .x = shp.br.x + shp.tl.x - shp.bl.x, .y = shp.br.y + shp.tl.y - shp.bl.y }, shp.tl };
         const Loop = struct {
-            fn of(al: std.mem.Allocator, p: []const geom.Point) ?geom.Outline {
+            fn of(al: std.mem.Allocator, p: []const geom.Point) ?geom.Region {
                 const segs = al.alloc(geom.Segment, p.len) catch return null;
                 for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ p[i], p[(i + 1) % p.len] } };
                 const cs = al.alloc(geom.Wire, 1) catch return null;
                 cs[0] = .{ .segments = segs };
-                return .{ .contours = cs };
+                return .{ .wires = cs };
             }
         };
         const clipped = geom.boolean.clip(a, &.{Loop.of(a, &shp.window) orelse continue}, Loop.of(a, &quad) orelse continue) catch continue;
         if (clipped.len == 0) continue;
-        for (clipped[0].contours) |c| {
+        for (clipped[0].wires) |c| {
             // Convex (two convex quadrilaterals' overlap): a fan.
             if (c.segments.len < 3) continue;
             const lifo = dvui.currentWindow().lifo();
@@ -46915,7 +46915,7 @@ fn skDrawAreaPreview(area: dvui.Rect.Physical, it: SkPlace) void {
     if (sk_ink_tool == .fill and sk_area_level == 0) if (skCellAt(it.sketch, q)) |c| {
         const t = it.sketch.geometry.items[c.geom].kind.tessellation;
         const ar = dvui.currentWindow().arena();
-        if (skl.tessellation.cell(it.sketch, ar, t, c.i, c.j, c.k) catch null) |o| for (o.contours) |ct| {
+        if (skl.tessellation.cell(it.sketch, ar, t, c.i, c.j, c.k) catch null) |o| for (o.wires) |ct| {
             if (ct.segments.len == 0) continue;
             const phys = ar.alloc(dvui.Point.Physical, ct.segments.len + 1) catch return;
             for (ct.segments, 0..) |sg, i| phys[i] = skPx(area, it, sg.start());
@@ -48849,8 +48849,8 @@ fn figureInk(index: usize) ?[]const layout.art.Shape {
     fi.shapes = layout.figure.ink(a, state.model.figures.items[index], figure_tol) catch &.{};
     const regions = a.alloc(geom.fill.Region, fi.shapes.len) catch return fi.shapes;
     for (fi.shapes, regions) |sh, *r| {
-        const lines = a.alloc([]const geom.Point, sh.outline.contours.len) catch return fi.shapes;
-        for (sh.outline.contours, lines) |c, *l| {
+        const lines = a.alloc([]const geom.Point, sh.outline.wires.len) catch return fi.shapes;
+        for (sh.outline.wires, lines) |c, *l| {
             var pts: std.ArrayList(geom.Point) = .empty;
             for (c.segments) |seg| flatten(a, &pts, seg, figure_tol) catch {};
             l.* = pts.items;
@@ -49114,7 +49114,7 @@ fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch)
     for (corners, &cp) |c, *o| o.* = toPx(c, k, ox, oy);
     dvui.Path.stroke(.{ .points = &cp }, .{ .thickness = px, .color = .{ .color = colors.guide.opacity(0.5) }, .closed = true });
     const a = dvui.currentWindow().arena();
-    for (shapes) |sh| for (sh.outline.contours) |c| {
+    for (shapes) |sh| for (sh.outline.wires) |c| {
         var pts: std.ArrayList(geom.Point) = .empty;
         if (c.segments.len == 0) continue;
         pts.append(a, c.segments[0].start()) catch return;

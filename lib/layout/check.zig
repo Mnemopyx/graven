@@ -44,7 +44,7 @@ const process = @import("process.zig");
 const manufacture = @import("manufacture.zig");
 
 const Allocator = std.mem.Allocator;
-const Outline = geom.Outline;
+const Region = geom.Region;
 const Wire = geom.Wire;
 const Segment = geom.Segment;
 const Point = geom.Point;
@@ -93,7 +93,7 @@ pub const Finding = struct {
     box: Box,
     /// The area itself, for stroke and gap: what no bead covers, or what
     /// closes up.
-    area: ?Outline = null,
+    area: ?Region = null,
     /// The heights it spans.
     z: [2]f64 = .{ 0, 0 },
     /// The fabrication layer it is about, and the label (cap: its index in
@@ -515,8 +515,8 @@ fn walls(a: Allocator, ca: Allocator, fc: Face, outward: bool, most: usize, w: f
     for (0..most) |k| {
         const r = w / 2 + @as(f64, @floatFromInt(k)) * w;
         const ring = if (outward) try geom.grow.grow(a, o, r, tolerance) else try erode(a, o, r);
-        if (ring.contours.len == 0) break;
-        for (ring.contours) |cn| {
+        if (ring.wires.len == 0) break;
+        for (ring.wires) |cn| {
             const pts = try geom.grow.flatten(a, cn, tolerance);
             if (pts.len < 2) continue;
             const rel = try ca.alloc(Point, pts.len);
@@ -533,7 +533,7 @@ fn finding(a: Allocator, kind: Kind, verdict: Verdict, pts: []const Point, z: [2
     cs[0] = try contourOf(a, pts);
     var b = Box.empty;
     for (pts) |p| b = b.addPoint(p);
-    return .{ .kind = kind, .verdict = verdict, .box = b, .area = .{ .contours = cs }, .z = z, .colour = colour };
+    return .{ .kind = kind, .verdict = verdict, .box = b, .area = .{ .wires = cs }, .z = z, .colour = colour };
 }
 
 /// A face's own losses, relative to its box corner, into `list` (in `ca`):
@@ -566,9 +566,9 @@ fn faceLost(a: Allocator, ca: Allocator, list: *std.ArrayList(Lost), fc: Face, o
     }
 }
 
-fn outlineArea(o: Outline) f64 {
+fn outlineArea(o: Region) f64 {
     var s: f64 = 0;
-    for (o.contours) |cn| s += cn.signedArea();
+    for (o.wires) |cn| s += cn.signedArea();
     return s;
 }
 
@@ -597,8 +597,8 @@ fn cornerLoss(polys: []const Poly, r: f64, which: enum { convex, concave }) f64 
 
 /// The contours of `lost` big enough to be more than a corner, flattened,
 /// relative to `box`'s corner.
-fn keep(a: Allocator, ca: Allocator, list: *std.ArrayList(Lost), lost: Outline, kind: Kind, v: Verdict, w: f64, box: Box) !void {
-    for (lost.contours) |cn| {
+fn keep(a: Allocator, ca: Allocator, list: *std.ArrayList(Lost), lost: Region, kind: Kind, v: Verdict, w: f64, box: Box) !void {
+    for (lost.wires) |cn| {
         if (cn.signedArea() < 0.5 * w * w) continue;
         const pts = try geom.grow.flatten(a, cn, tolerance);
         const rel = try ca.alloc(Point, pts.len);
@@ -649,9 +649,9 @@ fn nearEdge(a: Allocator, out: *std.ArrayList(Finding), mark: Feature, body: Fea
     }
 }
 
-fn reportArea(a: Allocator, out: *std.ArrayList(Finding), area: Outline, kind: Kind, v: Verdict, z: [2]f64, colour: ?[]const u8) !void {
+fn reportArea(a: Allocator, out: *std.ArrayList(Finding), area: Region, kind: Kind, v: Verdict, z: [2]f64, colour: ?[]const u8) !void {
     // Necks are reported at any size: they are not corners.
-    for (area.contours) |cn| {
+    for (area.wires) |cn| {
         if (cn.signedArea() <= 0) continue;
         try out.append(a, try finding(a, kind, v, try geom.grow.flatten(a, cn, tolerance), z, colour));
     }
@@ -661,11 +661,11 @@ fn reportArea(a: Allocator, out: *std.ArrayList(Finding), area: Outline, kind: K
 
 /// Piece `o` resolved (see `Face`), from `c` when a piece of its shape
 /// has been; null when it has no area.
-fn pieceOf(a: Allocator, c: *Cache, o: Outline) !?Face {
+fn pieceOf(a: Allocator, c: *Cache, o: Region) !?Face {
     var raw: std.ArrayList([]Point) = .empty;
     var total: f64 = 0;
     var box = Box.empty;
-    for (o.contours) |cn| {
+    for (o.wires) |cn| {
         const p = try geom.grow.flatten(a, cn, tolerance);
         if (p.len < 3) continue;
         total += polyArea(p);
@@ -879,10 +879,10 @@ fn contourOf(a: Allocator, p: []const Point) !Wire {
     return .{ .segments = s };
 }
 
-fn outlineOf(a: Allocator, polys: []const Poly) !Outline {
+fn outlineOf(a: Allocator, polys: []const Poly) !Region {
     const cs = try a.alloc(Wire, polys.len);
     for (polys, cs) |p, *cn| cn.* = try contourOf(a, p);
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
 /// The least distance between two sets of polygons' edges, or `limit`
@@ -934,19 +934,19 @@ fn judgedKey(shape: u64, role: Role, own: process.Band, space: process.Band) u64
 
 /// `region` eroded by `r` (its polygons' offset inward): the box round it,
 /// less the region, grown by `r`; what that growth leaves of the box.
-pub fn erode(a: Allocator, region: Outline, r: f64) !Outline {
-    if (region.contours.len == 0) return region;
+pub fn erode(a: Allocator, region: Region, r: f64) !Region {
+    if (region.wires.len == 0) return region;
     const b = region.bounds();
     const m = 2 * r + 1;
-    const cs = try a.alloc(Wire, region.contours.len + 1);
+    const cs = try a.alloc(Wire, region.wires.len + 1);
     cs[0] = try contourOf(a, &.{ .{ .x = b.x0 - m, .y = b.y0 - m }, .{ .x = b.x1 + m, .y = b.y0 - m }, .{ .x = b.x1 + m, .y = b.y1 + m }, .{ .x = b.x0 - m, .y = b.y1 + m } });
-    for (region.contours, cs[1..]) |cn, *d| d.* = try reversed(a, cn);
-    const grown = try geom.grow.grow(a, .{ .contours = cs }, r, tolerance);
+    for (region.wires, cs[1..]) |cn, *d| d.* = try reversed(a, cn);
+    const grown = try geom.grow.grow(a, .{ .wires = cs }, r, tolerance);
     // Its outermost contour is the grown box; the rest, reversed, are the
     // eroded region.
     var outer: usize = 0;
     var most: f64 = -std.math.inf(f64);
-    for (grown.contours, 0..) |cn, k| {
+    for (grown.wires, 0..) |cn, k| {
         const ar = cn.signedArea();
         if (ar > most) {
             most = ar;
@@ -954,8 +954,8 @@ pub fn erode(a: Allocator, region: Outline, r: f64) !Outline {
         }
     }
     var kept: std.ArrayList(Wire) = .empty;
-    for (grown.contours, 0..) |cn, k| if (k != outer) try kept.append(a, try reversed(a, cn));
-    return .{ .contours = kept.items };
+    for (grown.wires, 0..) |cn, k| if (k != outer) try kept.append(a, try reversed(a, cn));
+    return .{ .wires = kept.items };
 }
 
 fn reversed(a: Allocator, cn: Wire) !Wire {
@@ -979,9 +979,9 @@ test "erosion: a 2 mm square eroded by 0.5 is a 1 mm square; a 0.4 mm bar vanish
     defer arena.deinit();
     const a = arena.allocator();
     const e = try erode(a, try outlineOf(a, (try squareFace(a, 0, 0, 2, 2)).polys), 0.5);
-    try testing.expectEqual(1, e.contours.len);
-    try testing.expectApproxEqAbs(1.0, e.contours[0].signedArea(), 1e-3);
-    try testing.expectEqual(0, (try erode(a, try outlineOf(a, (try squareFace(a, 0, 0, 10, 0.4)).polys), 0.25)).contours.len);
+    try testing.expectEqual(1, e.wires.len);
+    try testing.expectApproxEqAbs(1.0, e.wires[0].signedArea(), 1e-3);
+    try testing.expectEqual(0, (try erode(a, try outlineOf(a, (try squareFace(a, 0, 0, 10, 0.4)).polys), 0.25)).wires.len);
 }
 
 test "a thin bar loses its stroke, a wide one does not; a narrow slot closes" {

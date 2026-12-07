@@ -151,7 +151,7 @@ pub const SketchFault = union(enum) {
 /// A prototype sketch solved for one size: its closed profiles in the
 /// sketch's frame, or why there are none.
 pub const SketchSolved = struct {
-    contours: ?[]const geom.Wire = null,
+    wires: ?[]const geom.Wire = null,
     fault: ?SketchFault = null,
     /// Its pictures, solved: each image through its frame's map, clipped
     /// to its window and frame (sketch coordinates).
@@ -163,7 +163,7 @@ pub const SketchSolved = struct {
 pub const SolvedPicture = struct {
     image: model.ObjectId,
     uv: geom.Affine,
-    outline: geom.Outline,
+    outline: geom.Region,
     tint: art.Color,
 };
 
@@ -319,7 +319,7 @@ fn ruleInk(a: Allocator, m: *const Model, rule: model.ParagraphRule, y: f64, x0:
     const line: geom.stroke.Polyline = .{ .pts = pts, .closed = false };
     if (pen.dash.len == 0) try lines.append(a, line) else try geom.stroke.dashed(a, line, pen.dash, pen.dash_offset, &lines);
     const o = try geom.stroke.stroke(a, lines.items, .{ .width = width, .cap = pen.cap, .join = pen.join, .miter_limit = pen.miter_limit }, model.figure_tolerance);
-    if (o.contours.len == 0) return null;
+    if (o.wires.len == 0) return null;
     const shapes = try a.alloc(art.Shape, 1);
     shapes[0] = .{ .name = "rule", .outline = o, .paint = .{ .fill = .{ .solid = pen.color }, .pen = true } };
     return .{ .box = o.bounds(), .shapes = shapes };
@@ -336,7 +336,7 @@ fn penLine(a: Allocator, m: *const Model, pen_id: model.ObjectId, p0: Point, p1:
     const line: geom.stroke.Polyline = .{ .pts = pts, .closed = false };
     if (pen.dash.len == 0) try lines.append(a, line) else try geom.stroke.dashed(a, line, pen.dash, pen.dash_offset, &lines);
     const o = try geom.stroke.stroke(a, lines.items, .{ .width = pen.width, .cap = pen.cap, .join = pen.join, .miter_limit = pen.miter_limit }, model.figure_tolerance);
-    if (o.contours.len == 0) return null;
+    if (o.wires.len == 0) return null;
     return .{ .name = "rule", .outline = o, .paint = .{ .fill = .{ .solid = pen.color }, .pen = true } };
 }
 
@@ -612,12 +612,12 @@ pub const Placed = struct {
     /// The panel's outline, in the panel frame, when it is more than a
     /// plain rectangle: its edge path (Make panel), or its rectangle when
     /// it has cutouts. Null for a plain rectangle and for a workspace.
-    edge: ?geom.Outline = null,
+    edge: ?geom.Region = null,
     /// The panel's body: its edge with its cutouts and hole tiles cut out
     /// exactly (a hole across the edge leaves a notch; overlapping holes
     /// cut their union). Null when it has no edge. Should the cut not join
     /// up, the edge and the cutters together, filled even-odd.
-    body: ?geom.Outline = null,
+    body: ?geom.Region = null,
     /// What a print of it shows, when it shows only part (a panel's tile
     /// on a sheet, plan 8): text and art outside it are left out.
     clip: ?Box = null,
@@ -793,7 +793,7 @@ pub const Labels = struct {
             try l.sketches.put(l.gpa, key, got);
             break :blk got;
         };
-        const cs = got.contours orelse return null;
+        const cs = got.wires orelse return null;
         const at: geom.Point = if (ps.centred) .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 } else .{ .x = box.x0, .y = box.y0 };
         const move = geom.Affine.translate(at.x + ps.offset.x, at.y + ps.offset.y);
         const shapes = try a.alloc(art.Shape, got.pictures.len + cs.len);
@@ -811,7 +811,7 @@ pub const Labels = struct {
             one[0] = c;
             sh.* = .{
                 .name = "sketch",
-                .outline = try (geom.Outline{ .contours = one }).transformed(a, move),
+                .outline = try (geom.Region{ .wires = one }).transformed(a, move),
                 .paint = .{ .edge = .hex("#1d1d1b"), .edge_width = 0.15 },
             };
         }
@@ -866,9 +866,9 @@ pub const Labels = struct {
         // Solved, but inside out: not the shape drawn.
         if (sk.turnedOver(&ps.sketch)) |g| return .{ .fault = .{ .turned_over = g } };
         const prof = try sk.profiles(sa);
-        if (prof.contours.len == 0) return .{ .fault = .no_profile };
-        const out = try keep.alloc(geom.Wire, prof.contours.len);
-        for (prof.contours, out) |c, *o| o.* = .{ .segments = try keep.dupe(geom.Segment, c.segments) };
+        if (prof.wires.len == 0) return .{ .fault = .no_profile };
+        const out = try keep.alloc(geom.Wire, prof.wires.len);
+        for (prof.wires, out) |c, *o| o.* = .{ .segments = try keep.dupe(geom.Segment, c.segments) };
         var solved: std.ArrayList(SolvedPicture) = .empty;
         for (pics, pic_images) |g, pi| {
             const im = pi orelse continue;
@@ -877,19 +877,19 @@ pub const Labels = struct {
             // Clipped to its window, and to its frame.
             const quad = [4]Point{ shp.bl, shp.br, Point{ .x = shp.br.x + shp.tl.x - shp.bl.x, .y = shp.br.y + shp.tl.y - shp.bl.y }, shp.tl };
             const R = struct {
-                fn loop(al: Allocator, p: []const Point) !geom.Outline {
+                fn loop(al: Allocator, p: []const Point) !geom.Region {
                     const segs = try al.alloc(geom.Segment, p.len);
                     for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ p[i], p[(i + 1) % p.len] } };
                     const cs = try al.alloc(geom.Wire, 1);
                     cs[0] = .{ .segments = segs };
-                    return .{ .contours = cs };
+                    return .{ .wires = cs };
                 }
             };
             const clipped = try geom.boolean.clip(keep, &.{try R.loop(keep, &shp.window)}, try R.loop(keep, &quad));
             if (clipped.len == 0) continue;
             try solved.append(keep, .{ .image = im.image, .uv = uv, .outline = clipped[0], .tint = im.tint });
         }
-        return .{ .contours = out, .pictures = solved.items, .sketch = try sk.clone(keep) };
+        return .{ .wires = out, .pictures = solved.items, .sketch = try sk.clone(keep) };
     }
 
     pub fn deinit(l: *Labels) void {
@@ -1268,10 +1268,10 @@ pub const KeepOut = struct {
     inside: bool = false,
 
     /// Outline `o` (shifted by `d`) as a keep-out, its curves flattened.
-    pub fn ofOutline(a: Allocator, o: geom.Outline, d: Point, clearance: f64, inside: bool) Allocator.Error!KeepOut {
+    pub fn ofOutline(a: Allocator, o: geom.Region, d: Point, clearance: f64, inside: bool) Allocator.Error!KeepOut {
         var polys: std.ArrayList([]const Point) = .empty;
         var wb: Box = .empty;
-        for (o.contours) |c| {
+        for (o.wires) |c| {
             var pts: std.ArrayList(Point) = .empty;
             for (c.segments) |sg| {
                 if (pts.items.len == 0) try pts.append(a, sg.start());
@@ -1295,7 +1295,7 @@ pub const KeepOut = struct {
             const o = try pa.borderOutline(a);
             var polys: std.ArrayList([]const Point) = .empty;
             var wb: Box = .empty;
-            for (o.contours) |c| {
+            for (o.wires) |c| {
                 var pts: std.ArrayList(Point) = .empty;
                 for (c.segments) |sg| {
                     if (pts.items.len == 0) try pts.append(a, sg.start());
@@ -1309,7 +1309,7 @@ pub const KeepOut = struct {
         };
         if (pa.wrap != .ink) return .{ .box = b, .polys = &.{}, .clearance = pa.clearance };
         var polys: std.ArrayList([]const Point) = .empty;
-        for (pa.shapes) |sh| for (sh.outline.contours) |c| {
+        for (pa.shapes) |sh| for (sh.outline.wires) |c| {
             var pts: std.ArrayList(Point) = .empty;
             for (c.segments) |sg| {
                 if (pts.items.len == 0) try pts.append(a, sg.start());
@@ -2060,7 +2060,7 @@ pub fn ringSlots(a: Allocator, r: model.TileRegion, count: usize) Allocator.Erro
     return .{ .slots = out.items, .left = left, .short = too_short };
 }
 
-pub fn clipShapes(a: Allocator, shapes: []const art.Shape, area: geom.Outline) Allocator.Error![]const art.Shape {
+pub fn clipShapes(a: Allocator, shapes: []const art.Shape, area: geom.Region) Allocator.Error![]const art.Shape {
     var out: std.ArrayList(art.Shape) = .empty;
     for (shapes) |sh| {
         const b = sh.outline.bounds();
@@ -2074,7 +2074,7 @@ pub fn clipShapes(a: Allocator, shapes: []const art.Shape, area: geom.Outline) A
             },
         };
         for (parts) |o| {
-            if (o.contours.len == 0) continue;
+            if (o.wires.len == 0) continue;
             var c = sh;
             c.outline = o;
             try out.append(a, c);
@@ -2085,8 +2085,8 @@ pub fn clipShapes(a: Allocator, shapes: []const art.Shape, area: geom.Outline) A
 
 /// Places every tile and label of one panel.
 /// See `Placed.body`.
-fn panelBody(a: Allocator, edge: geom.Outline, arts: []const PlacedArt, tiles: []const PlacedTile) Allocator.Error!geom.Outline {
-    var cutters: std.ArrayList(geom.Outline) = .empty;
+fn panelBody(a: Allocator, edge: geom.Region, arts: []const PlacedArt, tiles: []const PlacedTile) Allocator.Error!geom.Region {
+    var cutters: std.ArrayList(geom.Region) = .empty;
     for (arts) |pa| if (pa.cutout) for (pa.shapes) |sh| try cutters.append(a, sh.outline);
     for (tiles) |t| if (t.grid == .hole) for (t.shapes) |sh| try cutters.append(a, sh.outline);
     if (cutters.items.len == 0) return edge;
@@ -2094,9 +2094,9 @@ fn panelBody(a: Allocator, edge: geom.Outline, arts: []const PlacedArt, tiles: [
         error.OutOfMemory => return error.OutOfMemory,
         error.Unjoined => {
             var all: std.ArrayList(geom.Wire) = .empty;
-            try all.appendSlice(a, edge.contours);
-            for (cutters.items) |c| try all.appendSlice(a, c.contours);
-            return .{ .contours = all.items };
+            try all.appendSlice(a, edge.wires);
+            for (cutters.items) |c| try all.appendSlice(a, c.wires);
+            return .{ .wires = all.items };
         },
     };
 }
@@ -2169,8 +2169,8 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // is not imposed, as it never was.
     if (parent.panelIndex()) |pi| if (m.panels.items[pi].edge != null) {
         const ink = try m.inkRegion(a, pi, 0.05);
-        if (ink.contours.len > 0) {
-            const k = try KeepOut.ofOutline(a, .{ .contours = ink.contours[0..1] }, .{ .x = 0, .y = 0 }, 0, true);
+        if (ink.wires.len > 0) {
+            const k = try KeepOut.ofOutline(a, .{ .wires = ink.wires[0..1] }, .{ .x = 0, .y = 0 }, 0, true);
             try keepouts.append(a, k);
             try label_keepouts.append(a, k);
         }
@@ -2205,7 +2205,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     // A grid fill's instances are clipped to its area less its margin
     // (the owner, 2026-11-29: a hexagon cutout on each corner, cut where
     // the area ends).
-    const fill_clip: ?geom.Outline = if (m.fillFrame(parent, gi)) |ff| try ff.clip(a) else null;
+    const fill_clip: ?geom.Region = if (m.fillFrame(parent, gi)) |ff| try ff.clip(a) else null;
     for (g.instances.items, 0..) |inst, ii| {
         const box = m.instanceBox(parent, gi, ii) orelse continue;
         const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp).?];
@@ -3075,7 +3075,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
     }
 
     // A panel's edge; a workspace has none, nor anything to cut through.
-    var edge: ?geom.Outline = null;
+    var edge: ?geom.Region = null;
     if (parent.panelIndex()) |pi| {
         const this = m.panels.items[pi];
         const has_cutout = for (this.art.items) |pa| {
@@ -3092,7 +3092,7 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         }
     }
     if (edge) |e| bounds = bounds.join(e.bounds());
-    const body: ?geom.Outline = if (edge) |e| try panelBody(a, e, placed_art.items, tiles.items) else null;
+    const body: ?geom.Region = if (edge) |e| try panelBody(a, e, placed_art.items, tiles.items) else null;
 
     return .{
         .arena = arena,
@@ -3906,7 +3906,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
             try testing.expectApproxEqAbs(t.pitch_box.height(), b.height(), 1e-6);
             try testing.expectApproxEqAbs((t.pitch_box.x0 + t.pitch_box.x1) / 2, (b.x0 + b.x1) / 2, 1e-6);
             // Rounded: no corner of the box is on the outline.
-            const segs = t.shapes[0].outline.contours[0].segments;
+            const segs = t.shapes[0].outline.wires[0].segments;
             var arcs: usize = 0;
             for (segs) |sg| if (sg != .line) {
                 arcs += 1;
@@ -3925,7 +3925,7 @@ test "a grid stamp drawn from a ready-made sketch: each hole is the sketch solve
         defer placed.deinit();
         try testing.expectEqual(@as(usize, 0), placed.issues.len);
         var longest: f64 = 0;
-        for (placed.tiles[0].shapes[0].outline.contours[0].segments) |sg| if (sg == .line) {
+        for (placed.tiles[0].shapes[0].outline.wires[0].segments) |sg| if (sg == .line) {
             longest = @max(longest, @abs(sg.line[1].x - sg.line[0].x) + @abs(sg.line[1].y - sg.line[0].y));
         };
         len.* = longest;
@@ -4013,8 +4013,8 @@ test "text on a sketch's panel flows round the sketch's ink" {
         try testing.expect(it.span[1] <= 45.6 or it.span[0] >= 60.4);
     }
     try testing.expect(n > 0);
-    try testing.expectEqual(@as(usize, 2), s.body.?.contours.len);
-    try testing.expectApproxEqAbs(@as(f64, 53.5), s.body.?.contours[1].bounds().x0, 0.01);
+    try testing.expectEqual(@as(usize, 2), s.body.?.wires.len);
+    try testing.expectApproxEqAbs(@as(f64, 53.5), s.body.?.wires[1].bounds().x0, 0.01);
 }
 
 /// Box `b` mapped by `m`: the bounds of its corners.

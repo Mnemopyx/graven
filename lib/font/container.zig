@@ -767,8 +767,8 @@ fn expectSameGlyphs(want: []const u8, got: []const u8, index: u32) !void {
     for (0..n) |g| {
         const oa = try a.outline(@intCast(g));
         const ob = try b.outline(@intCast(g));
-        try testing.expectEqual(oa.contours.len, ob.contours.len);
-        for (oa.contours, ob.contours) |ca, cb| {
+        try testing.expectEqual(oa.wires.len, ob.wires.len);
+        for (oa.wires, ob.wires) |ca, cb| {
             try testing.expectEqual(ca.segments.len, cb.segments.len);
             for (ca.segments, cb.segments) |sa, sb| try testing.expectEqualDeep(sa, sb);
         }

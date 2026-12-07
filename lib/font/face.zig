@@ -12,7 +12,7 @@ const Allocator = std.mem.Allocator;
 const Point = geom.Point;
 const Segment = geom.Segment;
 const Wire = geom.Wire;
-const Outline = geom.Outline;
+const Region = geom.Region;
 
 pub const Error = error{ InvalidFont, OutOfMemory };
 
@@ -36,7 +36,7 @@ pub const Face = struct {
     /// Its index in the font file.
     index: u32 = 0,
     /// Outlines by glyph ID, in font units, owned by `arena`.
-    outlines: std.AutoHashMapUnmanaged(u32, Outline) = .empty,
+    outlines: std.AutoHashMapUnmanaged(u32, Region) = .empty,
     arena: std.heap.ArenaAllocator,
     /// `weightOf`'s measures, by `WeightRef`, once measured.
     weights: [2]??f64 = .{ null, null },
@@ -221,14 +221,14 @@ pub const Face = struct {
 
     /// A glyph's outline in font units, cached. Blank glyphs (space) have no
     /// contours. The outline lives as long as the face.
-    pub fn outline(self: *Face, gid: u32) Error!Outline {
+    pub fn outline(self: *Face, gid: u32) Error!Region {
         if (self.outlines.get(gid)) |o| return o;
         const a = self.arena.allocator();
         var b: Builder = .{ .gpa = a };
         _ = hb.hb_font_draw_glyph_or_fail(self.font, gid, self.draw_funcs, &b);
         b.close();
         if (b.failed) return error.OutOfMemory;
-        const o: Outline = .{ .contours = try b.contours.toOwnedSlice(a) };
+        const o: Region = .{ .wires = try b.wires.toOwnedSlice(a) };
         try self.outlines.put(self.gpa, gid, o);
         return o;
     }
@@ -296,10 +296,10 @@ pub const Face = struct {
     /// The outermost crossings of `o` with the line u = `at`: a horizontal
     /// line y = at (`horizontal_line`), crossings in x; else a vertical
     /// line x = at, crossings in y.
-    fn crossing(o: Outline, at: f64, horizontal_line: bool) ?struct { lo: f64, hi: f64 } {
+    fn crossing(o: Region, at: f64, horizontal_line: bool) ?struct { lo: f64, hi: f64 } {
         var lo = std.math.inf(f64);
         var hi = -std.math.inf(f64);
-        for (o.contours) |c| for (c.segments) |seg| {
+        for (o.wires) |c| for (c.segments) |seg| {
             // Sampled finely: strokes are straight or nearly so.
             const n: usize = if (seg == .line) 1 else 64;
             var prev = seg.start();
@@ -333,7 +333,7 @@ pub const Face = struct {
 /// are dropped, and each contour ends exactly on its start.
 const Builder = struct {
     gpa: Allocator,
-    contours: std.ArrayList(Wire) = .empty,
+    wires: std.ArrayList(Wire) = .empty,
     segments: std.ArrayList(Segment) = .empty,
     start: Point = .{ .x = 0, .y = 0 },
     last: Point = .{ .x = 0, .y = 0 },
@@ -360,7 +360,7 @@ const Builder = struct {
         };
         // A lone line closed back on itself encloses nothing.
         const encloses = segs.len >= 2 or segs[0] != .line;
-        if (encloses) b.contours.append(b.gpa, .{ .segments = segs }) catch {
+        if (encloses) b.wires.append(b.gpa, .{ .segments = segs }) catch {
             b.failed = true;
         };
     }
@@ -406,7 +406,7 @@ const cff_font = @import("graven_testdata").cff;
 
 fn expectGlyphArea(face: *Face, ch: u21, expected: f64) !void {
     const o = try face.outline(face.glyph(ch).?);
-    for (o.contours) |c| try testing.expect(c.isClosed());
+    for (o.wires) |c| try testing.expect(c.isClosed());
     try testing.expectEqual(expected, @abs(o.signedArea()));
 }
 
@@ -420,7 +420,7 @@ test "glyph outlines from TrueType (quadratic) and CFF (cubic) have exact areas"
         try expectGlyphArea(face, 'D', 120000);
         // Two overlapping rectangles: the raw sum, before any union.
         try expectGlyphArea(face, 'A', 420000);
-        try testing.expectEqual(@as(usize, 0), (try face.outline(face.glyph(' ').?)).contours.len);
+        try testing.expectEqual(@as(usize, 0), (try face.outline(face.glyph(' ').?)).wires.len);
     }
 }
 
@@ -432,9 +432,9 @@ test "TrueType keeps quadratics native; CFF has cubics" {
     const d_tt = try tt.outline(tt.glyph('D').?);
     const d_cff = try cff.outline(cff.glyph('D').?);
     var quads: usize = 0;
-    for (d_tt.contours[0].segments) |s| quads += @intFromBool(s == .quad);
+    for (d_tt.wires[0].segments) |s| quads += @intFromBool(s == .quad);
     var cubics: usize = 0;
-    for (d_cff.contours[0].segments) |s| cubics += @intFromBool(s == .cubic);
+    for (d_cff.wires[0].segments) |s| cubics += @intFromBool(s == .cubic);
     try testing.expectEqual(@as(usize, 1), quads);
     try testing.expectEqual(@as(usize, 1), cubics);
 }

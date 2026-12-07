@@ -850,7 +850,7 @@ const Scanner = struct {
 
 // ---------------------------------------------------------------- tests
 
-fn area(o: geom.Outline) f64 {
+fn area(o: geom.Region) f64 {
     return @abs(o.signedArea());
 }
 

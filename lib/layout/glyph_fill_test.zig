@@ -75,13 +75,13 @@ test "glyph outlines resolve to loops that bound exactly their fill, at every zo
         while (ch < 127) : (ch += 1) {
             const gid = face.glyph(ch) orelse continue;
             const o = try face.outline(gid);
-            if (o.contours.len == 0) continue;
+            if (o.wires.len == 0) continue;
             var ppm: f64 = 1.5;
             while (ppm < 200) : (ppm *= 1.04) {
                 _ = arena.reset(.retain_capacity);
                 const tol = 0.2 / ppm;
-                const polys = try a.alloc([]const geom.Point, o.contours.len);
-                for (o.contours, polys) |c, *poly| {
+                const polys = try a.alloc([]const geom.Point, o.wires.len);
+                for (o.wires, polys) |c, *poly| {
                     var pts: std.ArrayList(geom.Point) = .empty;
                     for (c.segments) |sg| try flatten(a, &pts, sg.transformed(geom.Affine.scale(k)), tol);
                     poly.* = pts.items;

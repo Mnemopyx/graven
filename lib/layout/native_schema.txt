@@ -751,15 +751,16 @@ model.FigurePlace struct
 model.FigureBorder struct
   kind: model.BorderKind
   radius: f64
-  path: curve.Outline
+  path: curve.Region
   made_w: f64
 
 model.BorderKind enum
   | box
   | dubins
 
-curve.Outline struct
-  contours: []wire.Wire
+curve.Region struct
+  wires: []wire.Wire
+  fill: curve.FillRule
 
 wire.Wire struct
   segments: []curve.Segment
@@ -779,6 +780,10 @@ wire.Name struct
   key: u64
   t0: f64
   t1: f64
+
+curve.FillRule enum
+  | nonzero
+  | evenodd
 
 model.SketchInset struct
   id: id u32
@@ -873,7 +878,7 @@ model.PanelArt struct
 
 art.Shape struct
   name: bytes
-  outline: curve.Outline
+  outline: curve.Region
   paint: art.Paint
 
 art.Paint struct
@@ -1068,7 +1073,7 @@ art.Art struct
 
 art.Layer struct
   name: bytes
-  outline: curve.Outline
+  outline: curve.Region
   paint: art.Paint
 
 model.PrototypeSketch struct

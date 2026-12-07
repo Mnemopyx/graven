@@ -89,7 +89,7 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
         only[k] = true;
         const steps = try fab.madeBy(a, m, mp, only, panel, placed, faces);
         // Each layer's pieces once (an inlay is two steps over the same).
-        var pieces: std.ArrayList(geom.Outline) = .empty;
+        var pieces: std.ArrayList(geom.Region) = .empty;
         var last: ?usize = null;
         for (steps) |st| {
             if (last == st.layer) continue;
@@ -276,9 +276,9 @@ fn between(a: Allocator, pts: []const geom.Point, total: f64, from: f64, to: f64
 /// `tol`), with `tabs` tabs spaced evenly round each closed one, the
 /// first half its first side along (on a polygon, tabs at sides' middles
 /// rather than at corners).
-pub fn cutPaths(a: Allocator, pieces: []const geom.Outline, tabs: manufacture.Tabs, tol: f64) ![]const CutPath {
+pub fn cutPaths(a: Allocator, pieces: []const geom.Region, tabs: manufacture.Tabs, tol: f64) ![]const CutPath {
     var out: std.ArrayList(CutPath) = .empty;
-    for (pieces) |o| for (o.contours) |c| {
+    for (pieces) |o| for (o.wires) |c| {
         if (c.segments.len == 0) continue;
         const pts = try geom.grow.flatten(a, c, tol);
         if (pts.len < 2) continue;
@@ -728,7 +728,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
                     best = sh;
                 }
             }
-            const outline: geom.Outline = if (best) |sh| sh.outline else blk: {
+            const outline: geom.Region = if (best) |sh| sh.outline else blk: {
                 const r = try art_.primitive(a, "body", .{ .rect = .{ .w = b.width(), .h = b.height() } }, .{});
                 break :blk try r[0].outline.transformed(a, .{ .e = b.x0, .f = b.y0 });
             };

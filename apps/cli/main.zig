@@ -275,7 +275,7 @@ fn v2(init: std.process.Init, text_path: []const u8, math_path: []const u8, out_
     try g.apply(&e, e.root, style);
     const r = glyphic.Resolver.init(&g, &e, &.{});
 
-    var outs: std.ArrayList(layout.geom.Outline) = .empty;
+    var outs: std.ArrayList(layout.geom.Region) = .empty;
     var box: layout.geom.Box = .empty;
     // One long row; narrow rows, broken; a dial.
     var long: glyphic.ground.Rows = .{ .a = a, .origin = .{ .x = 0, .y = 0 }, .length = 160, .pitch = 14, .count = 1, .cap = 4 };
@@ -370,11 +370,11 @@ fn msdfSheet(init: std.process.Init, font_path: []const u8, text: []const u8, te
 /// Coverage of outline `o` grown by `grow`, an `n` × `n` raster whose pixel
 /// (i, j) maps by `m`, from 4 x 4 samples a pixel (even-odd on the grown
 /// outline's simple loops).
-fn exactCoverage(a: std.mem.Allocator, o: layout.geom.Outline, n: u32, m: layout.geom.Affine, grow: f64) ![]u8 {
+fn exactCoverage(a: std.mem.Allocator, o: layout.geom.Region, n: u32, m: layout.geom.Affine, grow: f64) ![]u8 {
     const geom = layout.geom;
     const g = try geom.grow.grow(a, o, grow, @max(grow, 1) / 20);
     var loops: std.ArrayList([]geom.Point) = .empty;
-    for (g.contours) |c| {
+    for (g.wires) |c| {
         const pts = try a.alloc(geom.Point, c.segments.len);
         for (c.segments, pts) |seg, *q| q.* = seg.start();
         try loops.append(a, pts);
@@ -885,7 +885,7 @@ fn printChecks(init: std.process.Init, m: *const layout.Model, pi: usize, placed
             const colour = if (f.verdict == .fail) "#e0201b" else "#e000d0";
             if (f.area) |o| {
                 try w.writer.print("<path fill=\"{s}\" fill-opacity=\"0.85\" d=\"", .{colour});
-                for (o.contours) |cn| {
+                for (o.wires) |cn| {
                     for (cn.segments, 0..) |sg, k| {
                         const p0 = sg.start();
                         if (k == 0) try w.writer.print("M{d:.4} {d:.4}", .{ p0.x, p0.y });

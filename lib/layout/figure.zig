@@ -216,7 +216,7 @@ pub fn ink(a: Allocator, f: Figure, tol: f64) Allocator.Error![]const art.Shape 
                     try contours.append(a, .{ .segments = segs });
                 }
             }
-            var o: geom.Outline = .{ .contours = contours.items };
+            var o: geom.Region = .{ .wires = contours.items };
             if (p.fill_rule == .evenodd and contours.items.len > 1) {
                 // Even-odd made explicit, so a nonzero fill draws it.
                 const R = struct {
@@ -227,7 +227,7 @@ pub fn ink(a: Allocator, f: Figure, tol: f64) Allocator.Error![]const art.Shape 
                 o = geom.boolean.combine(a, &.{o}, .{ .ctx = undefined, .inside = R.inside }) catch o;
             }
             const paint: art.Fill = if (p.image) |im| .{ .image = im } else .{ .solid = c };
-            if (o.contours.len > 0) try out.append(a, .{ .name = if (p.pen) "mark" else "fill", .outline = o, .paint = .{ .fill = paint, .pen = p.pen } });
+            if (o.wires.len > 0) try out.append(a, .{ .name = if (p.pen) "mark" else "fill", .outline = o, .paint = .{ .fill = paint, .pen = p.pen } });
         }
         if (p.stroke) |st| {
             // Stroked as curves (the owner, 2026-12-04): lines, arcs and
@@ -239,7 +239,7 @@ pub fn ink(a: Allocator, f: Figure, tol: f64) Allocator.Error![]const art.Shape 
                 if (st.dash.len == 0) try paths.append(a, path) else try geom.stroke.dashedPath(a, path, st.dash, st.dash_offset, &paths);
             }
             const o = try geom.stroke.strokePaths(a, paths.items, .{ .width = st.width, .cap = st.cap, .join = st.join, .miter_limit = st.miter_limit }, tol);
-            if (o.contours.len > 0) try out.append(a, .{ .name = "stroke", .outline = o, .paint = .{ .fill = .{ .solid = st.color }, .pen = true } });
+            if (o.wires.len > 0) try out.append(a, .{ .name = "stroke", .outline = o, .paint = .{ .fill = .{ .solid = st.color }, .pen = true } });
         }
     }
     return out.items;

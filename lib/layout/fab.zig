@@ -19,7 +19,7 @@ pub const Step = struct {
     layer: usize,
     /// Its geometry, mm in the part's frame: outlines each filled even-odd,
     /// swept separately and joined (glyphs, holes, parts).
-    pieces: []const geom.Outline,
+    pieces: []const geom.Region,
     z0: f64,
     z1: f64,
     op: union(enum) { add: model.FabColour, subtract },
@@ -124,17 +124,17 @@ pub fn tileSteps(a: Allocator, m: *const model.Model, placed: *const place.Place
         if (!(h > 0) or proto.solidFor(tile.w, tile.h) != null) continue;
         const b = pt.body;
         // Its drawing's outline; with no drawing, its body.
-        const outline: geom.Outline = if (largest(pt.shapes)) |sh| sh.outline else blk: {
+        const outline: geom.Region = if (largest(pt.shapes)) |sh| sh.outline else blk: {
             const r = try art.primitive(a, "body", .{ .rect = .{ .w = b.width(), .h = b.height() } }, .{});
             break :blk try r[0].outline.transformed(a, .{ .e = b.x0, .f = b.y0 });
         };
-        try out.append(a, .{ .layer = 0, .pieces = try a.dupe(geom.Outline, &.{outline}), .z0 = top, .z1 = top + h, .op = .{ .add = stock_colour } });
-        var glyphs: std.ArrayList(geom.Outline) = .empty;
+        try out.append(a, .{ .layer = 0, .pieces = try a.dupe(geom.Region, &.{outline}), .z0 = top, .z1 = top + h, .op = .{ .add = stock_colour } });
+        var glyphs: std.ArrayList(geom.Region) = .empty;
         for (placed.labels) |l| {
             const lt = l.tile orelse continue;
             if (lt != pt.id) continue;
             for (try l.render.outlines(a, faces)) |g| {
-                if (g.contours.len == 0) continue;
+                if (g.wires.len == 0) continue;
                 try glyphs.append(a, try g.transformed(a, l.frame()));
             }
         }
@@ -194,7 +194,7 @@ pub const Slab = struct {
 
 pub const Region = struct {
     colour: model.FabColour,
-    outline: geom.Outline,
+    outline: geom.Region,
 };
 
 /// The plan as slabs. Steps are straight sweeps along z, so between any two
@@ -213,7 +213,7 @@ pub fn slabs(a: Allocator, steps: []const Step) ![]const Slab {
         const hi = zs.items[k + 1];
         if (hi - lo < 1e-9) continue;
         // The steps covering this slab, in order, and their pieces.
-        var inputs: std.ArrayList(geom.Outline) = .empty;
+        var inputs: std.ArrayList(geom.Region) = .empty;
         var owner: std.ArrayList(usize) = .empty;
         var kinds: std.ArrayList(?usize) = .empty;
         var colours: std.ArrayList(model.FabColour) = .empty;
@@ -244,7 +244,7 @@ pub fn slabs(a: Allocator, steps: []const Step) ![]const Slab {
         const outs = try geom.boolean.combineMany(a, inputs.items, rules);
         var regions: std.ArrayList(Region) = .empty;
         for (colours.items, outs) |col, o| {
-            if (o.contours.len > 0) try regions.append(a, .{ .colour = col, .outline = o });
+            if (o.wires.len > 0) try regions.append(a, .{ .colour = col, .outline = o });
         }
         if (regions.items.len > 0) try out.append(a, .{ .z0 = lo, .z1 = hi, .regions = regions.items });
     }
@@ -331,7 +331,7 @@ fn extentIn(fab: model.Fab, l: model.FabLayer, lo: f64, hi: f64, nest: u32) [2]f
 }
 
 /// The panel's outline: its edge as placed, else its rectangle.
-pub fn edgeOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed) !geom.Outline {
+pub fn edgeOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed) !geom.Region {
     if (placed.edge) |e| return e;
     const p = m.panels.items[panel];
     const shapes = try art.primitive(a, "edge", .{ .rect = .{ .w = p.w, .h = p.h } }, .{});
@@ -343,7 +343,7 @@ pub fn edgeOf(a: Allocator, m: *const model.Model, panel: usize, placed: *const 
 /// edge, so nothing is made beyond the part (a caption hanging off a panel
 /// would print in the air). One step for every kind of content; the edge
 /// itself and the cutouts (holes cut from it) are left as they are.
-fn within(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, src: model.FabSource, pieces: []const geom.Outline) ![]const geom.Outline {
+fn within(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, src: model.FabSource, pieces: []const geom.Region) ![]const geom.Region {
     switch (src) {
         .edge, .cutouts, .sketch => return pieces,
         .text, .ink, .fills, .parts => {},
@@ -353,8 +353,8 @@ fn within(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
 }
 
 /// The outlines source `src` takes from the placed part.
-fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face, src: model.FabSource) ![]const geom.Outline {
-    var out: std.ArrayList(geom.Outline) = .empty;
+fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const place.Placed, faces: []const *font.Face, src: model.FabSource) ![]const geom.Region {
+    var out: std.ArrayList(geom.Region) = .empty;
     switch (src) {
         .edge => try out.append(a, try edgeOf(a, m, panel, placed)),
         // Its profiles as faces (named edges, outers counter-clockwise),
@@ -364,7 +364,7 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
                 error.OutOfMemory => return error.OutOfMemory,
                 else => &.{},
             };
-            if (fs.len > 0) try out.append(a, try topo.outlineOf(a, fs));
+            if (fs.len > 0) try out.append(a, try topo.regionOf(a, fs));
         },
         .cutouts => {
             for (placed.art) |pa| if (pa.cutout) for (pa.shapes) |sh| try out.append(a, sh.outline);
@@ -378,7 +378,7 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
                 if (!takes(m, track, l)) continue;
                 const glyphs = try l.render.outlines(a, faces);
                 for (glyphs) |g| {
-                    if (g.contours.len == 0) continue;
+                    if (g.wires.len == 0) continue;
                     try out.append(a, try g.transformed(a, l.frame()));
                 }
             }
@@ -392,7 +392,7 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
                 if (name.len > 0 and !std.mem.eql(u8, list[pa.index].name, name)) continue;
                 for (pa.shapes) |sh| {
                     const ink = try art.inkRegions(a, sh, model.figure_tolerance);
-                    const take = if (src == .ink) [2]?geom.Outline{ ink.stroke, ink.edge } else [2]?geom.Outline{ ink.fill, null };
+                    const take = if (src == .ink) [2]?geom.Region{ ink.stroke, ink.edge } else [2]?geom.Region{ ink.fill, null };
                     for (take) |o| if (o) |x| try out.append(a, x);
                 }
             }
@@ -540,7 +540,7 @@ test "line art's ink and fills are sources: edges stroked exactly, fills as fill
     try testing.expectEqualStrings("black", ink.op.add.name);
     try testing.expectEqual(@as(usize, 1), ink.pieces.len);
     var ink_area: f64 = 0;
-    for (ink.pieces[0].contours) |c| ink_area += (geom.Outline{ .contours = &.{c} }).signedArea();
+    for (ink.pieces[0].wires) |c| ink_area += (geom.Region{ .wires = &.{c} }).signedArea();
     try testing.expectApproxEqAbs(@as(f64, 20), @abs(ink_area), 1e-6);
     const ib = ink.pieces[0].bounds();
     try testing.expectApproxEqAbs(@as(f64, 4.75), ib.x0, 1e-9);

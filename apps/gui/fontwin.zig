@@ -1266,8 +1266,8 @@ fn sampleLines(a: Allocator, i: usize, tol: f64) ?struct { glyphs: []const []con
     const glyphs = a.alloc([]const []const geom.Point, outlines.len) catch return null;
     var width: f64 = 0;
     for (outlines, glyphs) |o, *g| {
-        const polys = a.alloc([]const geom.Point, o.contours.len) catch return null;
-        for (o.contours, polys) |c, *poly| {
+        const polys = a.alloc([]const geom.Point, o.wires.len) catch return null;
+        for (o.wires, polys) |c, *poly| {
             var pts: std.ArrayList(geom.Point) = .empty;
             for (c.segments) |s| flatten(a, &pts, s, tol) catch return null;
             poly.* = pts.items;
@@ -1445,8 +1445,8 @@ fn glyphLines(a: Allocator, i: usize, ch: []const u8, tol: f64) ?struct { lines:
     var x0: f64 = std.math.inf(f64);
     var x1: f64 = -std.math.inf(f64);
     for (outlines, glyphs) |o, *g| {
-        const polys = a.alloc([]const geom.Point, o.contours.len) catch return null;
-        for (o.contours, polys) |c, *poly| {
+        const polys = a.alloc([]const geom.Point, o.wires.len) catch return null;
+        for (o.wires, polys) |c, *poly| {
             var pts: std.ArrayList(geom.Point) = .empty;
             for (c.segments) |seg| flatten(a, &pts, seg, tol) catch return null;
             poly.* = pts.items;

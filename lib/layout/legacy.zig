@@ -59,10 +59,10 @@ pub fn makePanel(m: *Model, root: usize, index: usize) Error!usize {
     if (!(b.width() > 0 and b.height() > 0)) return error.BadSize;
     const at = edge_art.at;
     const inside = struct {
-        fn f(o: geom.Outline, off: geom.Point, q: geom.Point) bool {
+        fn f(o: geom.Region, off: geom.Point, q: geom.Point) bool {
             return art_.contains(o, .{ .x = q.x - off.x, .y = q.y - off.y });
         }
-        fn box(o: geom.Outline, off: geom.Point, bx: geom.Box) bool {
+        fn box(o: geom.Region, off: geom.Point, bx: geom.Box) bool {
             if (bx.isEmpty()) return false;
             return f(o, off, .{ .x = bx.x0, .y = bx.y0 }) and f(o, off, .{ .x = bx.x1, .y = bx.y0 }) and
                 f(o, off, .{ .x = bx.x0, .y = bx.y1 }) and f(o, off, .{ .x = bx.x1, .y = bx.y1 });

@@ -214,7 +214,7 @@ test "a 3MF Graven writes reads back: its triangles and vertices" {
     const a = arena.allocator();
     const threemf = @import("threemf.zig");
     const geom = @import("graven_geom");
-    const square: geom.Outline = .{ .contours = &.{.{ .segments = &.{
+    const square: geom.Region = .{ .wires = &.{.{ .segments = &.{
         .{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 } } },
         .{ .line = .{ .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 10 } } },
         .{ .line = .{ .{ .x = 10, .y = 10 }, .{ .x = 0, .y = 10 } } },
