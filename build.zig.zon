@@ -26,8 +26,8 @@
         },
         // The same for x86_64 Windows (MinGW ABI), cross-built with zig c++.
         .occt_x86_64_windows_gnu = .{
-            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-e79c3439/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-e79c3439.tar.xz",
-            .hash = "N-V-__8AACYnGBCWyutmPxbAqcAXO-ny352qiQvufXecuibh",
+            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-440d5892/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-440d5892.tar.xz",
+            .hash = "N-V-__8AABc12RIHrQ3uGy8y7Dp6Nc5GxzfRTSmvdCUyLDzN",
             .lazy = true,
         },
         // Source Serif 4 4.005 (Adobe, SIL OFL), the flow editor's default

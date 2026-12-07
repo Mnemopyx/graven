@@ -132,7 +132,7 @@ The script needs git, cmake and ninja. It applies one patch to OCCT: removing `s
 
 #### Prebuilt OCCT
 
-Without `-Docct`, the build uses the package named `occt_<arch>_<os>_<abi>` in `build.zig.zon`, checked by its hash like any Zig dependency (`zig build occt-test` runs the bridge test against it). For now: `occt_x86_64_linux_gnu` (OCCT 8.0.1 for x86-64 Linux against glibc 2.28, zig 0.17.0, release `occt-8.0.1-x86_64-linux-gnu.2.28-zig0.17.0-440d5892`) and `occt_x86_64_windows_gnu` (cross-built the same way, release `occt-8.0.1-x86_64-windows-gnu-zig0.17.0-e79c3439`). Without one for your target, the steps that need OCCT say so; build OCCT yourself and use `-Docct=<prefix>`.
+Without `-Docct`, the build uses the package named `occt_<arch>_<os>_<abi>` in `build.zig.zon`, checked by its hash like any Zig dependency (`zig build occt-test` runs the bridge test against it). For now: `occt_x86_64_linux_gnu` (OCCT 8.0.1 for x86-64 Linux against glibc 2.28, zig 0.17.0, release `occt-8.0.1-x86_64-linux-gnu.2.28-zig0.17.0-440d5892`) and `occt_x86_64_windows_gnu` (cross-built the same way, release `occt-8.0.1-x86_64-windows-gnu-zig0.17.0-440d5892`). Without one for your target, the steps that need OCCT say so; build OCCT yourself and use `-Docct=<prefix>`.
 
 The archives are made by the **OCCT prebuilt** GitHub workflow (`.github/workflows/occt-prebuilt.yml`). Run it from the Actions tab (the file must be on the default branch), or push a tag named `occt-build-*` from any branch. It builds OCCT for a baseline CPU, checks the bridge against it, packages it with `scripts/package-occt.sh`, and publishes a release named after the archive, with the archive and its `.sha256`. Then record it:
 
