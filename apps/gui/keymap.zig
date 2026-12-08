@@ -209,6 +209,9 @@ pub const action_defs = [_]A{
     .{ .name = "view.snap-objects" },
     // The active canvas in depth, or flat again (a plan's view: its 3D).
     .{ .name = "view.depth" },
+    // A 3D viewport of the canvas beside the 2D one (or the 2D beside the
+    // 3D), not in place.
+    .{ .name = "view.depth-beside" },
     // A 3D view's cut plane: arg -1 the next (off, across x, across y,
     // level in z), 0 off, 1..3 square to x, y or z; its section shown flat
     // in an inset.
@@ -539,6 +542,7 @@ pub const binds = [_]B{
     // U for ultraviolet: the next canvas theme (Light Table, Black Light Table).
     .{ .mode = "view", .chord = "u", .action = "view.canvas-theme", .arg = -1 },
     .{ .mode = "view", .chord = "three", .action = "view.depth" },
+    .{ .mode = "view", .chord = "shift+three", .action = "view.depth-beside" },
     .{ .mode = "view", .chord = "four", .action = "view.cut-plane", .arg = -1 },
     .{ .mode = "view", .chord = "five", .action = "view.project-plane" },
     .{ .mode = "view", .chord = "c", .action = "fab.check" },

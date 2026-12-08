@@ -414,6 +414,9 @@ pub const Camera = struct {
     lights: [3][3]f64,
     /// Half a feature edge's width, pixels (0: none drawn).
     edge_half_px: f32 = 0,
+    /// Where the camera looks, for silhouettes, when the axes are not
+    /// the camera's own (heights scaled): else `axes[2]`.
+    forward: ?[3]f64 = null,
 };
 
 /// Draws the uploaded mesh as `cam` sees it into `area` (view `slot`'s own
@@ -483,7 +486,7 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
         // Pulled forward by about a pixel's worth of depth, at least a
         // hundredth of a millimetre.
         const pull: f32 = @floatCast(sz * @max(0.01, 1.5 / cam.ppm));
-        const eu: EdgeUniforms = .{ .clip = u.clip, .view = .{ @floatFromInt(w), @floatFromInt(h), cam.edge_half_px, pull }, .forward = l4(ax[2]) };
+        const eu: EdgeUniforms = .{ .clip = u.clip, .view = .{ @floatFromInt(w), @floatFromInt(h), cam.edge_half_px, pull }, .forward = l4(cam.forward orelse ax[2]) };
         c3.SDL_BindGPUGraphicsPipeline(pass, s.edge_pipeline);
         c3.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = s.ebuf, .offset = 0 }, 1);
         c3.SDL_PushGPUVertexUniformData(cmd, 0, &eu, @sizeOf(EdgeUniforms));

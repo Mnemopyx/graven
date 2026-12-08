@@ -6696,9 +6696,16 @@ fn runAction(inv: keymap.Invocation) bool {
             return true;
         },
         kact("view.depth") => {
-            // The active view's other viewport: 3D from 2D, 2D from 3D.
+            // A canvas view: its other loop, in place (2D to 3D, animated,
+            // and back); a plan's view: its other viewport beside.
+            if (vl.views[vl.active].kind == .canvas) {
+                if (cam_moves[vl.active] != null) return true;
+                switchDepth(vl.active);
+                return true;
+            }
             return otherViewport(true);
         },
+        kact("view.depth-beside") => return otherViewport(true),
         kact("view.project-plane") => {
             if (!vl.views[vl.active].solid) return false;
             if (proj_tool != null) {
@@ -9367,6 +9374,7 @@ fn menu() ?dvui.App.Result {
         }
         if (menuAction("menu.view.rulers", show_rulers, "view", kact("view.rulers"), -1, false, 14)) m.close();
         if (menuAction("menu.view.depth", false, "view", kact("view.depth"), 0, false, 13)) m.close();
+        if (menuAction("menu.view.depth-beside", false, "view", kact("view.depth-beside"), 0, false, 13)) m.close();
         if (tmenuE(@src(), "menu.view.canvas-theme", false, .{ .submenu = true }, .{ .expand = .horizontal })) |tr| {
             var tm = menus.floatingMenu(@src(), .{ .from = tr }, .{});
             defer tm.deinit();
@@ -18710,7 +18718,114 @@ const Cam3d = struct {
     pitch: f64 = 0.85,
     ppm: f64 = 1,
     target: [3]f64 = .{ 0, 0, 0 },
+    /// Heights as shown, 0 to 1: 0 flattens everything onto the plane
+    /// (the switch from the 2D view starts there and grows to 1).
+    squash: f64 = 1,
+
+    fn unsquashed(c: Cam3d) Cam3d {
+        var u = c;
+        u.squash = 1;
+        return u;
+    }
 };
+
+/// A canvas view switching between its 2D and 3D loops (the owner,
+/// 2026-12-08: "two separate drawing and interaction loops that may be
+/// selected between for the canvas viewport"; 3D starts as the 2D view in
+/// 3D space and animates to an isometric view): the camera moved from
+/// `from` to `to` over `switch_ns`, eased; `back`: then the 2D loop again.
+const CamMove = struct {
+    from: Cam3d,
+    to: Cam3d,
+    /// When it started (0: not yet, waiting for the mesh).
+    t0: i128 = 0,
+    back: bool = false,
+};
+var cam_moves: [docviews.max_views]?CamMove = @splat(null);
+const switch_ns: f64 = 650 * std.time.ns_per_ms;
+
+/// The isometric view of the switch: from the front-right-top corner.
+fn isoCam(c: Cam3d) Cam3d {
+    var t = c;
+    t.yaw = std.math.pi / 4.0;
+    t.pitch = std.math.acos(@as(f64, 1.0 / @sqrt(3.0)));
+    t.squash = 1;
+    return t;
+}
+
+/// The camera a 2D view (`v`: centre and scale) is in 3D: straight down,
+/// flat.
+fn flatCam(v: View) Cam3d {
+    return .{ .set = true, .yaw = 0, .pitch = 0, .ppm = v.ppm, .target = .{ v.cx, v.cy, 0 }, .squash = 0 };
+}
+
+/// Canvas view `v` switched to its other loop in place, animated.
+fn switchDepth(v: u8) void {
+    const view = &vl.views[v];
+    if (!view.solid) {
+        const look = if (v == vl.active) state.view else view_slots[v].view;
+        if (!(look.ppm > 0)) {
+            view.solid = true;
+            cams[v] = .{};
+            return;
+        }
+        const from = flatCam(look);
+        cams[v] = from;
+        cam_moves[v] = .{ .from = from, .to = isoCam(from) };
+        view.solid = true;
+        tell("In 3D: the canvas rising from the plane. 3: back to 2D; Shift+3: a 3D view beside. ");
+    } else {
+        // Back down: straight down, flat, the yaw the nearest whole turn.
+        const c = cams[v];
+        var to = c;
+        to.yaw = @round(c.yaw / (2 * std.math.pi)) * 2 * std.math.pi;
+        to.pitch = 0;
+        to.squash = 0;
+        cam_moves[v] = .{ .from = c, .to = to, .t0 = 0, .back = true };
+    }
+    dvui.refresh(null, @src(), null);
+}
+
+/// The switch's camera this frame (view `v`), the move ended when it is
+/// done; false while it waits for the mesh.
+fn stepCamMove(v: u8, cam: *Cam3d) void {
+    const mv = &(cam_moves[v] orelse return);
+    const now: i128 = platform.monotonicNs();
+    if (mv.t0 == 0) mv.t0 = now;
+    const t: f64 = std.math.clamp(@as(f64, @floatFromInt(now - mv.t0)) / switch_ns, 0, 1);
+    // Smooth at both ends.
+    const e = t * t * (3 - 2 * t);
+    const a = mv.from;
+    const b = mv.to;
+    cam.* = .{ .set = true, .yaw = a.yaw + (b.yaw - a.yaw) * e, .pitch = a.pitch + (b.pitch - a.pitch) * e, .ppm = a.ppm * std.math.pow(f64, b.ppm / a.ppm, e), .squash = a.squash + (b.squash - a.squash) * e, .target = .{
+        a.target[0] + (b.target[0] - a.target[0]) * e,
+        a.target[1] + (b.target[1] - a.target[1]) * e,
+        a.target[2] + (b.target[2] - a.target[2]) * e,
+    } };
+    if (t < 1) {
+        dvui.refresh(null, @src(), null);
+        return;
+    }
+    const back = mv.back;
+    cam_moves[v] = null;
+    if (back) {
+        // The 2D loop again, looking where the camera looked.
+        const look: View = .{ .cx = cam.target[0], .cy = cam.target[1], .ppm = cam.ppm };
+        view_slots[v].view.cx = look.cx;
+        view_slots[v].view.cy = look.cy;
+        view_slots[v].view.ppm = look.ppm;
+        view_slots[v].view.fit = null;
+        if (v == vl.active) {
+            state.view.cx = look.cx;
+            state.view.cy = look.cy;
+            state.view.ppm = look.ppm;
+            state.view.fit = null;
+        }
+        vl.views[v].solid = false;
+        cams[v] = .{};
+        dvui.refresh(null, @src(), null);
+    }
+}
 var cams: [docviews.max_views]Cam3d = @splat(.{});
 /// Each view's cut plane (`section3d`), in a 3D view.
 var view_cuts: [docviews.max_views]section3d.Cut = @splat(.{});
@@ -19463,7 +19578,9 @@ fn camAxes(c: Cam3d) [3][3]f64 {
     const sy = @sin(c.yaw);
     const cp = @cos(c.pitch);
     const sp = @sin(c.pitch);
-    return .{ .{ cy, sy, 0 }, .{ -sy * cp, cy * cp, sp }, .{ -sy * sp, cy * sp, -cp } };
+    // Heights scaled by `squash` (the switch from 2D): z's share of each.
+    const z = c.squash;
+    return .{ .{ cy, sy, 0 }, .{ -sy * cp, cy * cp, sp * z }, .{ -sy * sp, cy * sp, -cp * z } };
 }
 
 /// The mesh's bounds (mm), for its depth range on the GPU.
@@ -20031,15 +20148,16 @@ const view_cube = struct {
 };
 
 fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) void {
-    defer view_cube.draw(area, c);
+    defer view_cube.draw(area, c.unsquashed());
     defer drawCut(view, area, c, ms);
     const ar = dvui.currentWindow().arena();
     const ax = camAxes(c);
-    const lights = lightsFor(ax);
+    // Lit as the camera turned, whatever the heights shown.
+    const lights = lightsFor(camAxes(c.unsquashed()));
     // On SDL GPU: drawn there, with a depth buffer (apps/gui/gpu.zig).
     if (gpuMesh(ms)) |reach_from| {
         const reach = boxReach(reach_from, c.target);
-        if (gpu.drawMesh(view, area, .{ .axes = ax, .target = c.target, .ppm = c.ppm, .reach = reach, .lights = lights, .edge_half_px = 0.4 * dvui.windowNaturalScale() })) return;
+        if (gpu.drawMesh(view, area, .{ .axes = ax, .target = c.target, .ppm = c.ppm, .reach = reach, .lights = lights, .forward = camAxes(c.unsquashed())[2], .edge_half_px = 0.4 * dvui.windowNaturalScale() })) return;
     }
     const nrm = vertexNormals(view, ms);
     const occl: ?[]const f32 = if (nrm) |nv| meshAo(ms, nv) else null;
@@ -20721,7 +20839,7 @@ fn canvasDepth(v: u8) void {
                 tell("Project plane onto surface: off. ");
             } else if (active) if (keymap.match1(e, kmode("view"))) |inv| {
                 if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (canvas_id == null or f != canvas_id.?)) continue;
-                if (inv.action == kact("view.depth") or inv.action == kact("view.cut-plane") or inv.action == kact("view.project-plane")) {
+                if (inv.action == kact("view.depth") or inv.action == kact("view.depth-beside") or inv.action == kact("view.cut-plane") or inv.action == kact("view.project-plane")) {
                     e.handle(@src(), box.data());
                     _ = runAction(inv);
                 } else if (inv.action == kact("view.zoom-fit") or inv.action == kact("view.zoom-all")) {
@@ -20748,6 +20866,8 @@ fn canvasDepth(v: u8) void {
     const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
     if (got) |ms| {
         if (refit) cam.set = false;
+        if (cam_moves[v] != null) stepCamMove(v, cam);
+        if (!vl.views[v].solid) return;
         if (!cam.set) {
             // Fitted to the space's panels (not the plane round them),
             // turned and tilted a little: depth shows at once.
@@ -20792,7 +20912,7 @@ fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, ca
         .press => if (dvui.eventMatchSimple(e, wd)) {
             e.handle(@src(), wd);
             if (!active) view_to_activate = v;
-            if (view_cube.press(area, cam, me.p)) return;
+            if (cam_moves[v] == null and view_cube.press(area, cam, me.p)) return;
             dvui.captureMouse(wd, e.num);
             mfg_drag = me.p;
         },
