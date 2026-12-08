@@ -201,6 +201,30 @@ int os_solid_section(const os_solid *s, const os_plane *plane, os_faces2d *out);
    projected along the plane's normal. */
 int os_solid_cut_faces(const os_solid *s, const os_plane *plane, const os_face2d *faces, size_t n, double d0, double d1, os_solid **out);
 
+/* Projection of 2D faces into several solids (decided 2026-12-08): each
+   face, drawn on the plane, travels against the plane's normal (as light
+   through the sketch from its front) until it meets a solid's shell; then
+   by mode:
+   OS_PROJECT_FIRST_HIT: a pocket from where it first meets a shell,
+     `depth` deep along its travel (infinite: through that first piece);
+   OS_PROJECT_THROUGH: on through every chosen solid (chosen[i] != 0),
+     cut out, until it meets one not chosen;
+   OS_PROJECT_SINGLE_WALL: through the first two shells it crosses only
+     (one wall);
+   OS_PROJECT_FOLLOW: at the first shell it turns to the surface's normal:
+     the contact patch thickened `depth` along it, pocketed (or built out,
+     `raise`).
+   Each face is cast on its own. out[i]: solid i after; kept[i] (when kept
+   is not null): what was cut out of it (or built onto it), null where
+   nothing was. Free each with os_solid_free. */
+enum { OS_PROJECT_FIRST_HIT = 0, OS_PROJECT_THROUGH = 1, OS_PROJECT_SINGLE_WALL = 2, OS_PROJECT_FOLLOW = 3 };
+typedef struct {
+    int mode;
+    double depth;
+    int raise;
+} os_project;
+int os_solids_project(os_solid *const *solids, const int *chosen, size_t n, const os_plane *plane, const os_face2d *faces, size_t nf, const os_project *how, os_solid **out, os_solid **kept);
+
 /* A solid's edges, numbered from 0 as os_solid_fillet and os_solid_chamfer
    take them: each its ends and middle point (along its parameter), for
    picking. Degenerate edges (a sphere's pole) are flagged and hold no

@@ -1,4 +1,9 @@
 #include "occt_shim.h"
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepGProp_Face.hxx>
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
 #include <GeomConvert_ApproxCurve.hxx>
@@ -982,6 +987,198 @@ extern "C" int os_solid_cut_faces(const os_solid *s, const os_plane *plane, cons
         BRepAlgoAPI_Cut op(s->shape, tools);
         if (!op.IsDone() || op.HasErrors()) return fail("cut failed");
         *out = new os_solid{op.Shape()};
+        return OS_OK;
+    });
+}
+
+namespace {
+struct Piece {
+    size_t solid;
+    TopoDS_Shape shape;
+    double dist;
+};
+
+TopoDS_Shape boolean_or(int op, const TopoDS_Shape &a, const TopoDS_Shape &b, bool &ok) {
+    ok = false;
+    if (op == 0) {
+        BRepAlgoAPI_Cut c(a, b);
+        if (!c.IsDone() || c.HasErrors()) return a;
+        ok = true;
+        return c.Shape();
+    } else if (op == 1) {
+        BRepAlgoAPI_Common c(a, b);
+        if (!c.IsDone() || c.HasErrors()) return TopoDS_Shape();
+        ok = true;
+        return c.Shape();
+    }
+    BRepAlgoAPI_Fuse c(a, b);
+    if (!c.IsDone() || c.HasErrors()) return a;
+    ok = true;
+    return c.Shape();
+}
+
+bool has_solid(const TopoDS_Shape &s) {
+    if (s.IsNull()) return false;
+    TopExp_Explorer x(s, TopAbs_SOLID);
+    return x.More();
+}
+
+void add_kept(TopoDS_Shape &into, const TopoDS_Shape &s) {
+    if (!has_solid(s)) return;
+    BRep_Builder b;
+    if (into.IsNull()) {
+        TopoDS_Compound c;
+        b.MakeCompound(c);
+        into = c;
+    }
+    for (TopExp_Explorer x(s, TopAbs_SOLID); x.More(); x.Next()) b.Add(into, x.Current());
+}
+} // namespace
+
+extern "C" int os_solids_project(os_solid *const *solids, const int *chosen, size_t n, const os_plane *plane, const os_face2d *faces, size_t nf, const os_project *how, os_solid **out, os_solid **kept) {
+    return guarded([&]() -> int {
+        silence_occt();
+        if (n == 0 || nf == 0) return fail("nothing to project");
+        const gp_Ax3 ax = plane_axes(*plane);
+        Bnd_Box bb;
+        for (size_t i = 0; i < n; ++i) BRepBndLib::Add(solids[i]->shape, bb);
+        if (bb.IsVoid()) return fail("the solids are empty");
+        const double reach = std::sqrt(bb.SquareExtent()) + std::sqrt(plane->o[0] * plane->o[0] + plane->o[1] * plane->o[1] + plane->o[2] * plane->o[2]) + 1;
+        gp_Trsf place;
+        place.SetTransformation(ax);
+        place.Invert();
+        const gp_Vec nrm(ax.Direction());
+        const gp_Vec travel = -nrm;
+        std::vector<TopoDS_Shape> cur(n), keep(n);
+        for (size_t i = 0; i < n; ++i) cur[i] = solids[i]->shape;
+        std::vector<TopoDS_Edge> edges;
+        for (size_t fi = 0; fi < nf; ++fi) {
+            std::string why;
+            TopoDS_Face f2;
+            if (!make_face2d(faces[fi], edges, f2, why)) return fail("face " + std::to_string(fi) + ": " + why);
+            const TopoDS_Shape face = BRepBuilderAPI_Transform(f2, place, true).Shape();
+            BRepPrimAPI_MakePrism mk(face, travel * reach);
+            if (!mk.IsDone()) return fail("sweeping face " + std::to_string(fi) + " failed");
+            const TopoDS_Shape prism = mk.Shape();
+            // Where it meets each solid: the common's connected pieces,
+            // each with its distance from the face.
+            std::vector<Piece> pieces;
+            for (size_t i = 0; i < n; ++i) {
+                bool ok;
+                const TopoDS_Shape c = boolean_or(1, cur[i], prism, ok);
+                if (!ok) continue;
+                for (TopExp_Explorer x(c, TopAbs_SOLID); x.More(); x.Next()) {
+                    BRepExtrema_DistShapeShape d(face, x.Current());
+                    if (!d.IsDone()) continue;
+                    pieces.push_back({i, x.Current(), d.Value()});
+                }
+            }
+            if (pieces.empty()) continue;
+            size_t first = 0;
+            for (size_t k = 1; k < pieces.size(); ++k)
+                if (pieces[k].dist < pieces[first].dist) first = k;
+            const Piece &p0 = pieces[first];
+            bool ok;
+            switch (how->mode) {
+            case OS_PROJECT_SINGLE_WALL: {
+                cur[p0.solid] = boolean_or(0, cur[p0.solid], p0.shape, ok);
+                add_kept(keep[p0.solid], p0.shape);
+                break;
+            }
+            case OS_PROJECT_FIRST_HIT: {
+                if (!std::isfinite(how->depth)) {
+                    cur[p0.solid] = boolean_or(0, cur[p0.solid], p0.shape, ok);
+                    add_kept(keep[p0.solid], p0.shape);
+                    break;
+                }
+                if (!(how->depth > 0)) return fail("a pocket needs a depth");
+                // The face moved to the contact, swept `depth` on.
+                gp_Trsf off;
+                off.SetTranslation(travel * p0.dist);
+                const TopoDS_Shape at = BRepBuilderAPI_Transform(face, off, true).Shape();
+                BRepPrimAPI_MakePrism slab(at, travel * how->depth);
+                if (!slab.IsDone()) return fail("sweeping the pocket failed");
+                for (size_t i = 0; i < n; ++i) {
+                    const TopoDS_Shape gone = boolean_or(1, cur[i], slab.Shape(), ok);
+                    if (!ok || !has_solid(gone)) continue;
+                    add_kept(keep[i], gone);
+                    cur[i] = boolean_or(0, cur[i], slab.Shape(), ok);
+                }
+                break;
+            }
+            case OS_PROJECT_THROUGH: {
+                // On until a solid not chosen stops it.
+                double stop = reach;
+                for (const Piece &p : pieces)
+                    if (chosen && !chosen[p.solid] && p.dist < stop) stop = p.dist;
+                if (!(stop > 1e-9)) break;
+                BRepPrimAPI_MakePrism tool(face, travel * stop);
+                if (!tool.IsDone()) return fail("sweeping the cut failed");
+                for (size_t i = 0; i < n; ++i) {
+                    if (chosen && !chosen[i]) continue;
+                    const TopoDS_Shape gone = boolean_or(1, cur[i], tool.Shape(), ok);
+                    if (!ok || !has_solid(gone)) continue;
+                    add_kept(keep[i], gone);
+                    cur[i] = boolean_or(0, cur[i], tool.Shape(), ok);
+                }
+                break;
+            }
+            case OS_PROJECT_FOLLOW: {
+                if (!(how->depth > 0) || !std::isfinite(how->depth)) return fail("following the surface needs a depth");
+                // The contact patch: the first piece's faces on the solid's
+                // own surface (not on the sweep's sides) that face the sketch.
+                BRepClass3d_SolidClassifier onPrism(prism);
+                BRep_Builder b;
+                TopoDS_Compound patch;
+                b.MakeCompound(patch);
+                int nfaces = 0;
+                for (TopExp_Explorer x(p0.shape, TopAbs_FACE); x.More(); x.Next()) {
+                    const TopoDS_Face pf = TopoDS::Face(x.Current());
+                    BRepGProp_Face gf(pf);
+                    double u0, u1, v0, v1;
+                    gf.Bounds(u0, u1, v0, v1);
+                    gp_Pnt pt;
+                    gp_Vec nv;
+                    gf.Normal((u0 + u1) / 2, (v0 + v1) / 2, pt, nv);
+                    // A point inside the face (the middle of its parameter
+                    // range may fall in a hole): its area's centre, onto it.
+                    GProp_GProps gp;
+                    BRepGProp::SurfaceProperties(pf, gp);
+                    onPrism.Perform(gp.CentreOfMass(), 1e-6);
+                    if (onPrism.State() == TopAbs_ON) {
+                        // On the sweep's side walls unless it faces along it.
+                        if (nv.Magnitude() > 0 && std::abs(nv.Normalized().Dot(nrm)) < 1e-6) continue;
+                    }
+                    if (nv.Magnitude() == 0 || nv.Normalized().Dot(nrm) <= 1e-6) continue;
+                    b.Add(patch, pf);
+                    ++nfaces;
+                }
+                if (nfaces == 0) break;
+                BRepBuilderAPI_Sewing sew(1e-6);
+                sew.Add(patch);
+                sew.Perform();
+                const TopoDS_Shape shell = sew.SewedShape();
+                BRepOffsetAPI_MakeThickSolid thick;
+                thick.MakeThickSolidBySimple(shell, how->raise ? how->depth : -how->depth);
+                if (!thick.IsDone()) return fail("thickening the contact patch failed");
+                TopoDS_Shape tool = thick.Shape();
+                // Thickened outward it comes inside out: turned right.
+                GProp_GProps vp;
+                BRepGProp::VolumeProperties(tool, vp);
+                if (vp.Mass() < 0) tool.Reverse();
+                add_kept(keep[p0.solid], tool);
+                cur[p0.solid] = boolean_or(how->raise ? 2 : 0, cur[p0.solid], tool, ok);
+                if (!ok) return fail("applying the patch failed");
+                break;
+            }
+            default:
+                return fail("no such projection mode");
+            }
+        }
+        for (size_t i = 0; i < n; ++i) {
+            out[i] = new os_solid{cur[i]};
+            if (kept) kept[i] = keep[i].IsNull() ? nullptr : new os_solid{keep[i]};
+        }
         return OS_OK;
     });
 }
