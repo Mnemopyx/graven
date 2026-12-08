@@ -77,6 +77,7 @@ const test_api = @import("test_api.zig");
 const gen_objects = @import("gen_objects.zig");
 const sheet_view = @import("sheet_view.zig");
 const manufacture_view = @import("manufacture_view.zig");
+const flow_view = @import("flow_view.zig");
 /// What the GUI tests drive Graven through (apps/gui/test_api.zig).
 pub const testing_api = test_api.testing_api;
 
@@ -227,7 +228,7 @@ var polygon_panel: usize = 0;
 
 /// The Add tracks tool's choices: what sizes the rows or columns (a tile
 /// prototype, or a text style), and which way the tracks run.
-var tracks_tool: struct {
+pub var tracks_tool: struct {
     size_to: SizeTo = .{ .prototype = .none },
     major: layout.model.Major = .row,
     /// A region (rows or columns added as content needs them) or one
@@ -831,7 +832,7 @@ fn backToActivePart() void {
 }
 
 /// Whether view `v` is open and shows the current part.
-fn partView(v: usize) bool {
+pub fn partView(v: usize) bool {
     return vl.open[v] and vl.views[v].part == curPartId();
 }
 
@@ -3719,8 +3720,8 @@ fn frame() !dvui.App.Result {
     // GRAVEN_FLOW=1: the workspace of the document's longest flow opened
     // (its galley), once; GRAVEN_FLOW=name: that flow's; =independent: the
     // longest made first-order (under Flows in the Browser), then opened.
-    if (!env_flow_done and env_sheet_frames >= 5) {
-        env_flow_done = true;
+    if (!flow_view.env_flow_done and env_sheet_frames >= 5) {
+        flow_view.env_flow_done = true;
         if (platform.env("GRAVEN_FLOW")) |which| {
             var best: ?layout.model.ObjectId = null;
             var most: usize = 0;
@@ -3738,7 +3739,7 @@ fn frame() !dvui.App.Result {
             if (best) |id| if (std.mem.eql(u8, which, "independent")) {
                 _ = act(.setFlowFirstOrder, .{ id, true }) catch {};
             };
-            open_flow_pending = best;
+            flow_view.open_flow_pending = best;
         }
     }
     // GRAVEN_VIEW3D=1: the document's first plan opened in a manufacturing
@@ -3983,9 +3984,9 @@ fn frame() !dvui.App.Result {
         if (new_sketch_on) |pi| newSketchOnFace(pi) else newSketchInOwnSpace();
         new_sketch_on = null;
     }
-    if (open_flow_pending) |id| {
-        open_flow_pending = null;
-        openFlowSpace(id);
+    if (flow_view.open_flow_pending) |id| {
+        flow_view.open_flow_pending = null;
+        flow_view.openFlowSpace(id);
     }
     if (open_sketch_pending) |ski| {
         open_sketch_pending = null;
@@ -6096,7 +6097,7 @@ fn contextValid(c: Context) bool {
 // text construction, hot edges. Local (this machine's layout): each pane's
 // mode, where the right edge's panes meet.
 
-var prefs_store: ?settings_file.Store = null;
+pub var prefs_store: ?settings_file.Store = null;
 
 const Prefs = struct {
     units: layout.model.Units,
@@ -6211,15 +6212,15 @@ fn loadPrefs() void {
     if (ps.get("sketch.auto_level_percent")) |v| if (tomlFloat(v)) |f| {
         sk_auto.level_pct = std.math.clamp(f, 0, 50);
     };
-    if (ps.get("flow_editor.face")) |v| if (v == .string) if (v.string.len > 0 and v.string.len <= flow_editor_face_buf.len) {
-        @memcpy(flow_editor_face_buf[0..v.string.len], v.string);
-        flow_editor_face = flow_editor_face_buf[0..v.string.len];
+    if (ps.get("flow_editor.face")) |v| if (v == .string) if (v.string.len > 0 and v.string.len <= flow_view.flow_editor_face_buf.len) {
+        @memcpy(flow_view.flow_editor_face_buf[0..v.string.len], v.string);
+        flow_view.flow_editor_face = flow_view.flow_editor_face_buf[0..v.string.len];
     };
     if (ps.get("flow_editor.size_pt")) |v| if (tomlFloat(v)) |f| {
-        flow_editor_pt = std.math.clamp(f, 6, 48);
+        flow_view.flow_editor_pt = std.math.clamp(f, 6, 48);
     };
     if (ps.get("flow_editor.markup")) |v| if (v == .string) if (std.meta.stringToEnum(layout.model.Markup, v.string)) |k| {
-        flow_editor_markup = k;
+        flow_view.flow_editor_markup = k;
     };
     if (ps.get("ribbon.size")) |v| if (v == .string) if (std.meta.stringToEnum(RibbonSize, v.string)) |z| {
         ribbon_size = z;
@@ -6413,7 +6414,7 @@ fn loadLocale(ps: *const settings_file.Store) void {
 
 /// Writes the preferences back when one has changed since they were last
 /// read or written.
-fn roundTo(v: f32, k: f64) f64 {
+pub fn roundTo(v: f32, k: f64) f64 {
     return @round(@as(f64, v) * k) / k;
 }
 
@@ -8687,7 +8688,7 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
                     return open;
                 },
                 .flow => |fid| {
-                    open_flow_pending = fid;
+                    flow_view.open_flow_pending = fid;
                     dvui.refresh(null, @src(), null);
                     return open;
                 },
@@ -9846,7 +9847,7 @@ const ui_fonts: []const dvui.Font.Source = &.{
 
 /// The flow editor's built-in face for DVUI (Source Serif 4), from the
 /// faces the build embeds: regular, italic, bold, bold italic.
-const editor_face_family = "Source Serif 4";
+pub const editor_face_family = "Source Serif 4";
 const editor_dvui_fonts: []const dvui.Font.Source = blk: {
     var out: []const dvui.Font.Source = &.{};
     for (editor_fonts.files) |f| {
@@ -10154,7 +10155,7 @@ pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) 
 }
 
 /// A space's ID as a view's target, and back.
-fn spaceTarget(space: usize) u32 {
+pub fn spaceTarget(space: usize) u32 {
     if (space >= state.model.spaces.items.len) return 0;
     return @backingInt(state.model.spaces.items[space].id);
 }
@@ -10165,7 +10166,7 @@ fn targetSpace(target: u32) usize {
 }
 
 /// The space canvas view `i` shows.
-fn viewSpace(i: u8) usize {
+pub fn viewSpace(i: u8) usize {
     return if (i == canvas_owner) shown_space else view_slots[i].space;
 }
 
@@ -11212,459 +11213,6 @@ var new_sketch_on: ?usize = null;
 /// A sketch to edit, asked for from a view of it: its own space opened
 /// at the next frame's start.
 var open_sketch_pending: ?usize = null;
-/// The flow editor's face and size (the owner, 2026-12-05: the face a flow
-/// is edited in is the editor's comfort, not the flow's; its size real
-/// points on the screen, by its measured density): preferences
-/// `flow_editor.face` (a family, its Regular) and `flow_editor.size_pt`,
-/// in shared.toml. The editor shows its galley at actual size.
-var flow_editor_face: []const u8 = "Source Serif 4";
-var flow_editor_face_buf: [96]u8 = undefined;
-var flow_editor_pt: f32 = 12;
-
-/// The editor's em, mm: its point size.
-fn flowEditorEm() f64 {
-    return @as(f64, flow_editor_pt) * 25.4 / 72.0;
-}
-
-/// Sets the flow editor's text size, points, and keeps it.
-fn setFlowEditorPt(pt: f32) void {
-    flow_editor_pt = std.math.clamp(pt, 6, 48);
-    _ = flowEditorStyle();
-    const ps = &(prefs_store orelse return);
-    ps.put("flow_editor.size_pt", .{ .float = roundTo(flow_editor_pt, 10) }, .shared);
-    if (ps.save(dvui.io)) |msg| tell(msg);
-}
-/// The entry style new flows are written in (editor configuration,
-/// `flow_editor.markup`: latex, markdown or typst); each flow keeps its own.
-/// Entry styles, not the languages: Graven reads them itself, using none of
-/// their official software (the owner, 2026-12-05).
-var flow_editor_markup: layout.model.Markup = .latex;
-
-fn setFlowEditorMarkup(k: layout.model.Markup) void {
-    flow_editor_markup = k;
-    const ps = &(prefs_store orelse return);
-    ps.put("flow_editor.markup", .{ .string = @tagName(k) }, .shared);
-    if (ps.save(dvui.io)) |msg| tell(msg);
-}
-
-const flow_editor_style_name = "Flow editor";
-
-/// The style a flow's galley is set in: the document's "Flow editor"
-/// style, made, or brought into line with the preferences.
-fn flowEditorStyle() ?layout.model.StyleId {
-    const m = &state.model;
-    const face: layout.model.FontName = .{ .family = flow_editor_face };
-    for (m.styles.items) |st| if (std.mem.eql(u8, st.name, flow_editor_style_name)) {
-        const has = if (st.face("text")) |f| f.eql(face) else false;
-        if (!has) _ = act(.setStyleFace, .{ st.id, "text", @as(?layout.model.FontName, face) }) catch {};
-        if (st.em_size == null or @abs(st.em_size.? - flowEditorEm()) > 1e-9) _ = act(.setEmSize, .{ st.id, flowEditorEm() }) catch {};
-        return st.id;
-    };
-    const id = act(.addStyle, .{ flow_editor_style_name, .{ .cap_height = flowEditorEm() * 0.7, .em_size = flowEditorEm() } }) catch return null;
-    _ = act(.setStyleFace, .{ id, "text", @as(?layout.model.FontName, face) }) catch {};
-    return id;
-}
-
-/// Whether the shown space is a flow's workspace.
-fn galleyShown() bool {
-    return shown_space < state.model.spaces.items.len and state.model.spaces.items[shown_space].galley != .none;
-}
-
-/// The flow workspace's margin round its content, natural pixels.
-const galley_margin: f32 = 28;
-
-/// A flow's workspace as a page of content (the owner, 2026-12-05): the
-/// galley's lines as wide as the view less a slight margin, its left
-/// edge at the margin, scrolled up and down only, never past its top or
-/// its last line. The galley's width is editor state: set straight on
-/// the model, outside the history.
-fn fitGalley(area: dvui.Rect.Physical) void {
-    const m = &state.model;
-    const sp = &m.spaces.items[shown_space];
-    if (sp.regions.items.len == 0) return;
-    const ns = dvui.windowNaturalScale();
-    // At actual size: its text the editor's points on the screen.
-    if (state.view.fit != null or !(state.view.ppm > 0)) state.view.cy = std.math.floatMax(f64);
-    state.view.fit = null;
-    state.view.ppm = display.pxPerMm(ns);
-    const ppm = state.view.ppm;
-    // What the panes leave clear of the view.
-    const clear = if (canvas_free) |cf| cf.free else area;
-    const margin: f64 = galley_margin * ns / ppm;
-    const avail: f64 = @max(10, clear.w / ppm - 2 * margin);
-    const r = &sp.regions.items[0];
-    // Its line pitch: the editor style's, should its size have changed.
-    if (r.style) |st| if (styleLinePitch(st)) |p| if (@abs(r.pitch - p) > 1e-9) {
-        r.h = r.h * r.pitch / p;
-        r.pitch = p;
-        m.revision += 1;
-    };
-    const w = avail / r.pitch;
-    if (@abs(r.w - w) > 1e-6) {
-        r.w = w;
-        m.revision += 1;
-    }
-    // Its content's depth: down to its last placed line.
-    var bottom: f64 = -r.pitch;
-    if (placedOf(.{ .space = shown_space })) |pl| for (pl.tracks) |t| {
-        bottom = @min(bottom, t.box.y0);
-    };
-    const half: f64 = area.h / 2 / ppm;
-    const top_cy = margin - half;
-    const low_cy = bottom - margin + half;
-    // The galley's left edge at the clear part's, past the margin.
-    state.view.cx = -margin - (clear.x - area.x) / ppm + area.w / 2 / ppm;
-    state.view.cy = if (low_cy > top_cy) top_cy else std.math.clamp(state.view.cy, low_cy, top_cy);
-}
-
-/// The galley's text, as DVUI lays it out: where each flow item starts in
-/// it (its gap's space before), for the flow cursor both ways.
-var galley_text: std.ArrayList(u8) = .empty;
-/// Where in the flow each byte shown is (item, offset into its markup).
-var galley_pos: std.ArrayList(layout.model.FlowPos) = .empty;
-const GalleySpan = struct { from: usize, to: usize, kind: enum { text, equation, tile }, italic: bool = false, bold: bool = false };
-
-/// Text `t` shown at flow position `pos` (every byte of it), as a span.
-fn galleyPut(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), t: []const u8, pos: layout.model.FlowPos, kind: @FieldType(GalleySpan, "kind")) !void {
-    const from = galley_text.items.len;
-    try galley_text.appendSlice(a, t);
-    for (t) |_| try galley_pos.append(a, pos);
-    try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = kind });
-}
-
-/// A Markdown or Typst run (item `index`) as shown: its emphasis
-/// delimiters read (Markdown `*`/`_` italic, `**`/`__` bold; Typst `_`
-/// italic, `*` bold) and left out, an escaped character as itself.
-fn galleyDelimited(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, src: []const u8, markup: layout.model.Markup) !void {
-    var italic = false;
-    var bold = false;
-    var span_from = galley_text.items.len;
-    var i: usize = 0;
-    var math = false;
-    while (i < src.len) {
-        const c = src[i];
-        if (!math and (c == '*' or c == '_')) {
-            const double = markup == .markdown and i + 1 < src.len and src[i + 1] == c;
-            const in_word = markup == .markdown and c == '_' and i > 0 and std.ascii.isAlphanumeric(src[i - 1]) and i + 1 < src.len and std.ascii.isAlphanumeric(src[i + 1]);
-            if (!in_word) {
-                if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = italic, .bold = bold });
-                span_from = galley_text.items.len;
-                const is_bold = if (markup == .typst) c == '*' else double;
-                if (is_bold) bold = !bold else italic = !italic;
-                i += if (double) 2 else 1;
-                continue;
-            }
-        }
-        if (c == '$') math = !math;
-        if (!math and c == '\\' and i + 1 < src.len) {
-            try galley_text.append(a, src[i + 1]);
-            try galley_pos.append(a, .{ .index = index, .offset = @intCast(i) });
-            i += 2;
-            continue;
-        }
-        try galley_text.append(a, c);
-        try galley_pos.append(a, .{ .index = index, .offset = @intCast(i) });
-        i += 1;
-    }
-    if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = italic, .bold = bold });
-}
-
-/// Run `r` (item `index`) as shown: its emphasis tags read (\emph,
-/// \textit: italic; \strong, \textbf: bold; other groups and braces
-/// kept as they were) and left out, an escaped character as itself, the
-/// rest of its markup as written; an equation as its source.
-fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usize, r: layout.model.Run, markup: layout.model.Markup) !void {
-    const src = r.content;
-    if (r.equation) {
-        const from = galley_text.items.len;
-        try galley_text.appendSlice(a, src);
-        for (0..src.len) |k| try galley_pos.append(a, .{ .index = index, .offset = @intCast(k) });
-        try spans.append(a, .{ .from = from, .to = galley_text.items.len, .kind = .equation });
-        return;
-    }
-    if (markup != .latex) return galleyDelimited(a, spans, index, src, markup);
-    const Open = enum { italic, bold, plain };
-    var stack: [32]Open = undefined;
-    var depth: usize = 0;
-    var span_from = galley_text.items.len;
-    var it_on = false;
-    var bf_on = false;
-    var i: usize = 0;
-    var math = false;
-    while (i < src.len) {
-        const tags = [_]struct { []const u8, Open }{
-            .{ "\\emph{", .italic },      .{ "\\textit{", .italic }, .{ "\\strong{", .bold },
-            .{ "\\textbf{", .bold },      .{ "\\textrm{", .plain },  .{ "\\textup{", .plain },
-            .{ "\\textnormal{", .plain }, .{ "{", .plain },
-        };
-        const opens: ?struct { usize, Open } = if (math) null else for (tags) |t| {
-            if (std.mem.startsWith(u8, src[i..], t[0])) break .{ t[0].len, t[1] };
-        } else null;
-        const closes = !math and src[i] == '}' and depth > 0;
-        if (opens != null or closes) {
-            if (opens) |o| {
-                if (depth < stack.len) {
-                    stack[depth] = o[1];
-                    depth += 1;
-                }
-                i += o[0];
-            } else {
-                depth -= 1;
-                i += 1;
-            }
-            var ni = false;
-            var nb = false;
-            for (stack[0..depth]) |o| switch (o) {
-                .italic => ni = !ni,
-                .bold => nb = true,
-                .plain => {},
-            };
-            if (ni != it_on or nb != bf_on) {
-                if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = it_on, .bold = bf_on });
-                span_from = galley_text.items.len;
-                it_on = ni;
-                bf_on = nb;
-            }
-            continue;
-        }
-        if (src[i] == '$') math = !math;
-        // An escaped character (\%, \{): the character.
-        if (!math and src[i] == '\\' and i + 1 < src.len and !std.ascii.isAlphabetic(src[i + 1])) {
-            try galley_text.append(a, src[i + 1]);
-            try galley_pos.append(a, .{ .index = index, .offset = @intCast(i) });
-            i += 2;
-            continue;
-        }
-        try galley_text.append(a, src[i]);
-        try galley_pos.append(a, .{ .index = index, .offset = @intCast(i) });
-        i += 1;
-    }
-    if (galley_text.items.len > span_from) try spans.append(a, .{ .from = span_from, .to = galley_text.items.len, .kind = .text, .italic = it_on, .bold = bf_on });
-}
-var galley_sel: dvui.TextLayoutWidget.Selection = .{};
-/// Up and down presses this frame (negative: up), for the text layout.
-var galley_updown: i8 = 0;
-var galley_updown_select = false;
-/// The byte the cursor was put at, to see the layout move it.
-var galley_set_byte: usize = 0;
-
-/// Up or Down, which move by the galley's own lines: counted, consumed.
-fn galleyLineKey(e: *dvui.Event, wd: *const dvui.WidgetData) bool {
-    const ke = e.evt.key;
-    if (ke.action != .down and ke.action != .repeat) return false;
-    if (ke.mod.control() or ke.mod.alt()) return false;
-    const d: i8 = switch (ke.code) {
-        .up => -1,
-        .down => 1,
-        else => return false,
-    };
-    if (track_cursor == null) return false;
-    e.handle(@src(), wd);
-    galley_updown +|= d;
-    galley_updown_select = ke.mod.shift();
-    return true;
-}
-
-/// Source Serif 4's cap height, per em (its OS/2 sCapHeight, 670 of 1000).
-const editor_cap_per_em: f32 = 0.670;
-
-/// The editor's size for DVUI, logical pixels: its points at the screen's
-/// real density. DVUI sizes a face by its M's height (the cap height), not
-/// its em, so the em is scaled to that.
-fn galleyFontSize() f32 {
-    const ns = dvui.windowNaturalScale();
-    const mm: f32 = @floatCast(flow_editor_pt * 25.4 / 72.0);
-    return mm * @as(f32, @floatCast(display.pxPerMm(ns))) / ns * editor_cap_per_em;
-}
-
-/// A flow's workspace (the owner, 2026-12-05): its content alone, drawn by
-/// DVUI's FreeType text layout in the editor's face and size, lines as wide
-/// as the view less a slight margin, scrolled up and down only. Graven's
-/// flow cursor does the editing; clicks and the line keys move it through
-/// the layout.
-fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void {
-    // A page to write on: the paper colour, nothing of the canvas.
-    area.fill(.{}, .{ .color = .{ .color = colors.paper } });
-    const g: Parent = .{ .space = shown_space };
-    const items = state.model.flowItems(g, 0);
-    const a = state.gpa;
-    galley_text.clearRetainingCapacity();
-    galley_pos.clearRetainingCapacity();
-    // The flow as text, its markup read: tags' content in the face's
-    // italic and bold, the tags themselves not shown; a space for a gap,
-    // breaks as lines. Each byte shown keeps where it is in the flow.
-    var spans: std.ArrayList(GalleySpan) = .empty;
-    defer spans.deinit(a);
-    for (items, 0..) |it, i| {
-        if (it.gap > 0 and i > 0 and !items[i - 1].breaks()) {
-            // The gap's space: at the end of what is before it.
-            const before: u32 = if (items[i - 1].what == .run) @intCast(items[i - 1].what.run.content.len) else 0;
-            galleyPut(a, &spans, " ", .{ .index = i - 1, .offset = before }, .text) catch return;
-        }
-        switch (it.what) {
-            .run => |r| galleyRun(a, &spans, i, r, state.model.markupOf(g, 0)) catch return,
-            .tile => galleyPut(a, &spans, "\u{25A1}", .{ .index = i }, .tile) catch return,
-            .hard_break, .paragraph => galleyPut(a, &spans, "\n", .{ .index = i }, .text) catch return,
-        }
-    }
-
-    // The flow cursor's place in it, and the selection's.
-    const in_galley = if (track_cursor) |c| c.parent.eql(g) and c.region == 0 else false;
-    if (in_galley) {
-        const c = track_cursor.?;
-        const at = byteOf(c.index, c.offset);
-        galley_set_byte = at;
-        galley_sel.cursor = at;
-        galley_sel.start = at;
-        galley_sel.end = at;
-        if (flow_anchor) |fa| {
-            const other = byteOf(fa.index, fa.offset);
-            galley_sel.start = @min(at, other);
-            galley_sel.end = @max(at, other);
-        }
-    }
-
-    const ns = dvui.windowNaturalScale();
-    const font = dvui.themeGet().font_body.withFamily(editor_face_family).withSize(galleyFontSize());
-    const ink = dvui.themeGet().color(.content, .text);
-    var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .background = false });
-    defer scroll.deinit();
-    const free = if (canvas_free) |cf| cf.free else box.data().contentRectScale().r;
-    const content = box.data().contentRectScale().r;
-    const m: f32 = galley_margin;
-    const left = m + (free.x - content.x) / ns;
-    const right = m + ((content.x + content.w) - (free.x + free.w)) / ns;
-    var tl = dvui.textLayout(@src(), .{ .selection = &galley_sel, .break_lines = true, .focused = active and in_galley }, .{
-        .expand = .both,
-        .margin = .{ .x = left, .y = m, .w = right, .h = m },
-        .padding = .{},
-        .font = font,
-        .color_text = .{ .color = ink },
-        .background = false,
-    });
-    if (galley_updown != 0) {
-        tl.sel_move = .{ .cursor_updown = .{ .count = galley_updown, .select = galley_updown_select } };
-        galley_updown = 0;
-    }
-    for (spans.items) |sp| {
-        const t = galley_text.items[sp.from..sp.to];
-        switch (sp.kind) {
-            .text => {
-                var f = font;
-                if (sp.italic) f = f.withStyle(.italic);
-                if (sp.bold) f = f.withWeight(.bold);
-                tl.addText(t, .{ .font = f });
-            },
-            .equation => tl.addText(t, .{ .font = dvui.themeGet().font_mono.withSize(font.size * 1.2), .color_text = .{ .color = colors.construction } }),
-            .tile => tl.addText(t, .{ .color_text = .{ .color = colors.construction } }),
-        }
-    }
-    tl.addTextDone(.{});
-    // The cursor, as a text entry draws it.
-    if (active and in_galley and galley_sel.empty()) {
-        var cr = tl.cursor_rect.plus(.{ .x = -1 });
-        cr.w = 2;
-        tl.screenRectScale(cr).r.fill(.{}, .{ .color = .{ .color = colors.select } });
-    }
-    tl.deinit();
-    // The keyboard stays the canvas's (Graven's flow keys), whatever in
-    // the galley a press gave it to.
-    for (dvui.events()) |e| if (e.evt == .mouse and e.evt.mouse.action == .press and area.contains(e.evt.mouse.p)) {
-        if (dvui.focusedWidgetId() != box.data().id) dvui.focusWidget(box.data().id, null, null);
-        if (!in_galley) {
-            track_cursor = .{ .parent = g, .region = 0, .index = items.len };
-            state.context = .{ .region = .{ .parent = g, .region = 0 } };
-        }
-        break;
-    };
-    // A click or a line key moved the layout's cursor: the flow cursor follows.
-    if (galley_sel.cursor != galley_set_byte or (in_galley and !galley_sel.empty() and flow_anchor == null)) {
-        const c = itemAt(galley_sel.cursor);
-        const was = track_cursor;
-        track_cursor = .{ .parent = g, .region = 0, .index = c.index, .offset = c.offset };
-        state.context = .{ .region = .{ .parent = g, .region = 0 } };
-        if (!galley_sel.empty()) {
-            const other = if (galley_sel.cursor == galley_sel.start) galley_sel.end else galley_sel.start;
-            const o = itemAt(other);
-            flow_anchor = .{ .index = o.index, .offset = o.offset };
-        } else flow_anchor = null;
-        if (was == null) dvui.focusWidget(box.data().id, null, null);
-        dvui.refresh(null, @src(), null);
-    }
-}
-
-/// The galley text's byte for flow position (index, offset): the first
-/// shown at or past it.
-fn byteOf(index: usize, offset: u32) usize {
-    for (galley_pos.items, 0..) |p, b| {
-        if (p.index > index or (p.index == index and p.offset >= offset)) return b;
-    }
-    return galley_text.items.len;
-}
-
-/// The flow position at the galley text's byte `b` (past the end: the
-/// flow's end).
-fn itemAt(b: usize) layout.model.FlowPos {
-    if (b < galley_pos.items.len) return galley_pos.items[b];
-    return .{ .index = state.model.flowItems(.{ .space = shown_space }, 0).len };
-}
-
-/// A flow whose workspace opens between frames (as a sketch's does).
-var open_flow_pending: ?layout.model.ObjectId = null;
-var env_flow_done = false;
-var open_flow_tries: u8 = 0;
-
-/// Flow `id`'s workspace (the owner, 2026-12-05): its own space, made
-/// if it has none, holding a galley that shows the whole flow set as it
-/// prints, opened in a tab of the active window (brought forward if
-/// open), the galley made the context to type in.
-fn openFlowSpace(id: layout.model.ObjectId) void {
-    const m = &state.model;
-    const fi = m.flowIndex(id) orelse return;
-    _ = fi;
-    const style = flowEditorStyle() orelse {
-        tell("No text style to set the flow in. ");
-        return;
-    };
-    const pitch = styleLinePitch(style) orelse {
-        // A style just made is known to the setting a frame later.
-        if (open_flow_tries < 10) {
-            open_flow_tries += 1;
-            open_flow_pending = id;
-            dvui.refresh(null, @src(), null);
-            return;
-        }
-        open_flow_tries = 0;
-        tell("The flow editor's face was not found: set flow_editor.face to an installed family. ");
-        return;
-    };
-    open_flow_tries = 0;
-    const sp = act(.galleySpace, .{ id, style, pitch }) catch {
-        tell("The flow's workspace was not made. ");
-        return;
-    };
-    var shown = false;
-    for (0..docviews.max_views) |k| {
-        const j: u8 = @intCast(k);
-        if (!partView(j) or vl.views[j].kind != .canvas) continue;
-        if (viewSpace(j) == sp) {
-            activateView(j);
-            shown = true;
-            break;
-        }
-    }
-    if (!shown) {
-        const leaf = vl.leafOf(vl.active) orelse return;
-        _ = openInWindow(leaf, .{ .target = spaceTarget(sp) }, sp, false) orelse return;
-    }
-    // The galley the context, the cursor at the flow's end: ready to type.
-    if (state.model.spaces.items[sp].regions.items.len > 0) {
-        const g: Parent = .{ .space = sp };
-        state.context = .{ .region = .{ .parent = g, .region = 0 } };
-        track_cursor = .{ .parent = g, .region = 0, .index = state.model.flowItems(g, 0).len };
-    }
-    tell("The flow's workspace: its content as markup, set in the editor's face (flow_editor.face). What you type here changes every track the flow runs through. ");
-}
 pub var open_texts_sheet: ?layout.model.ObjectId = null;
 
 fn canvas(active: bool, view: u8) void {
@@ -11740,8 +11288,8 @@ fn canvas(active: bool, view: u8) void {
             dvui.refresh(null, @src(), box.data().id);
         }
     }
-    if (galleyShown()) {
-        drawGalley(box, area, active);
+    if (flow_view.galleyShown()) {
+        flow_view.drawGalley(box, area, active);
         return;
     }
     const px = dvui.windowNaturalScale();
@@ -11779,7 +11327,7 @@ fn canvas(active: bool, view: u8) void {
 
     // A flow's workspace is its content alone (the owner, 2026-12-05):
     // the cursor and the text selection, nothing of the canvas's.
-    if (galleyShown()) {
+    if (flow_view.galleyShown()) {
         drawPointer(area);
         return;
     }
@@ -12827,7 +12375,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
     const quiet = quietText();
     // The flow editor's galley is content only (the owner, 2026-12-05):
     // no bands, outlines or tints.
-    const galley = galleyShown();
+    const galley = flow_view.galleyShown();
     // Every track's band, faintly, so empty tracks show where tiles go.
     for (placed.tracks) |t| {
         if (quiet or galley) break;
@@ -15138,7 +14686,7 @@ pub const ViewLayer = enum {
     }
 
     /// Shown in the shown space (the document's).
-    fn shown(v: ViewLayer) bool {
+    pub fn shown(v: ViewLayer) bool {
         return overlayOf(shown_space, v).shown;
     }
 
@@ -17478,13 +17026,13 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
     }
     validateCursor();
     followLeading();
-    const in_galley = galleyShown();
+    const in_galley = flow_view.galleyShown();
     for (dvui.events()) |*e| {
         // In a flow's workspace the pointer and the line keys are the
         // galley's text layout's (drawGalley).
         if (in_galley and !e.handled) {
             if (e.evt == .mouse) continue;
-            if (e.evt == .key and galleyLineKey(e, box.data())) continue;
+            if (e.evt == .key and flow_view.galleyLineKey(e, box.data())) continue;
         }
         // The Browser's keys while it has the keyboard (it may be drawn
         // after the canvas).
@@ -18369,7 +17917,7 @@ fn viewNavEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) 
         .wheel_y => |dy| {
             if (!dvui.eventMatchSimple(e, box.data())) return false;
             e.handle(@src(), box.data());
-            if (galleyShown()) {
+            if (flow_view.galleyShown()) {
                 // A flow's workspace scrolls up and down only.
                 state.view.cy += dy / ppm;
                 state.view.fit = null;
@@ -18387,7 +17935,7 @@ fn viewNavEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) 
         .wheel_x => |dx| {
             if (!dvui.eventMatchSimple(e, box.data())) return false;
             e.handle(@src(), box.data());
-            if (galleyShown()) return true;
+            if (flow_view.galleyShown()) return true;
             state.view.cx -= dx / ppm;
             state.view.fit = null;
         },
@@ -19583,7 +19131,7 @@ fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
     };
     // A text layout's new flow: the styles of the template chosen in the
     // tool's options (the Default), in the same undo step.
-    if (tracks_tool.size_to == .style) styleNewFlow(plan.parent, r) catch {};
+    if (tracks_tool.size_to == .style) flow_view.styleNewFlow(plan.parent, r) catch {};
     // Empty tracks, the user fills them: the cursor waits at the start.
     state.context = .{ .region = .{ .parent = plan.parent, .region = r } };
     track_cursor = .{ .parent = plan.parent, .region = r, .index = 0 };
@@ -19940,7 +19488,7 @@ fn pushButtonEvent(id: []const u8, arg: i32) void {
 /// action's name; `label` says more than the registry's when given ("Make
 /// tracks of its 6 rows"); `arg` is the action's argument (which of
 /// several things it stands for).
-fn actionButton(src: std.builtin.SourceLocation, comptime id: []const u8, label: ?[]const u8, arg: i32, opts: dvui.Options) void {
+pub fn actionButton(src: std.builtin.SourceLocation, comptime id: []const u8, label: ?[]const u8, arg: i32, opts: dvui.Options) void {
     const e = comptime elements.get(id);
     comptime if (e.kind != .button) @compileError(id ++ " is not a button");
     var o = opts;
@@ -20048,20 +19596,20 @@ fn runButtonAction(inv: keymap.Invocation) bool {
             if (act(.addFlow, .{name})) |id| {
                 state.context = .{ .flow = id };
                 // In the editor's markup language.
-                if (flow_editor_markup != .latex) hist.join(&state.model, .setFlowMarkup, .{ id, flow_editor_markup }) catch {};
+                if (flow_view.flow_editor_markup != .latex) hist.join(&state.model, .setFlowMarkup, .{ id, flow_view.flow_editor_markup }) catch {};
                 // Straight into its workspace, to be written.
-                open_flow_pending = id;
+                flow_view.open_flow_pending = id;
                 dvui.refresh(null, @src(), null);
             } else |_| tell("The flow was not made. ");
         },
         kact("flow.remove") => flowRemove(),
         kact("flow.open") => switch (state.context) {
             .flow => |id| {
-                open_flow_pending = id;
+                flow_view.open_flow_pending = id;
                 dvui.refresh(null, @src(), null);
             },
             .region => |r| if (state.model.trackFlow(r.parent, r.region)) |f| {
-                open_flow_pending = f.id;
+                flow_view.open_flow_pending = f.id;
                 dvui.refresh(null, @src(), null);
             },
             else => return false,
@@ -20077,9 +19625,9 @@ fn runButtonAction(inv: keymap.Invocation) bool {
             else => return false,
         },
         kact("panel.release") => panelRelease(),
-        kact("flow-style.update-style-for-all-flows") => flowStyleUpdateAll(),
-        kact("flow-style.clear-overrides") => flowStyleClear(),
-        kact("flow-style.save-as-template") => flowStyleSaveTemplate(),
+        kact("flow-style.update-style-for-all-flows") => flow_view.flowStyleUpdateAll(),
+        kact("flow-style.clear-overrides") => flow_view.flowStyleClear(),
+        kact("flow-style.save-as-template") => flow_view.flowStyleSaveTemplate(),
         kact("dialog.confirm"), kact("dialog.cancel") => dialog_answer = inv.action,
         else => {
             for (button_handlers) |h| if (h.action == inv.action) {
@@ -20351,7 +19899,7 @@ fn elementLabel(comptime id: []const u8, label: ?[]const u8) []const u8 {
 }
 
 /// The next row or button is element `id`; its label, from the registry.
-fn asElement(comptime id: []const u8) []const u8 {
+pub fn asElement(comptime id: []const u8) []const u8 {
     next_element = id;
     return comptime elements.get(id).label;
 }
@@ -24041,7 +23589,7 @@ pub fn headingAs(id: []const u8, comptime fmt: []const u8, args: anytype, n: usi
 }
 
 /// UI style rule: a value the app chose, and the user has not, is italic.
-fn styled(font: dvui.Font, default: bool) dvui.Font {
+pub fn styled(font: dvui.Font, default: bool) dvui.Font {
     return if (default) font.withStyle(.italic) else font;
 }
 
@@ -24141,7 +23689,7 @@ fn measureUnitSet(id: []const u8, unit: layout.units.Unit) void {
 var prop_plain = false;
 
 /// The next `propName` is marked as an override.
-var prop_marked = false;
+pub var prop_marked = false;
 
 /// The worksheet's editable properties: its name (a short description for
 /// reference, separate from the file name), and its sheet as a
@@ -24526,7 +24074,7 @@ fn properties() !void {
                 if (region.style != null) propText(asElement("track.size"), "{d:.1} × {d:.1} mm", .{ region.w * region.pitch, region.h * region.pitch }, 23);
             }
             if (region.style != null) {
-                if (flowStyled(r.parent, r.region) == null) leadingProps(r.parent, r.region);
+                if (flow_view.flowStyled(r.parent, r.region) == null) flow_view.leadingProps(r.parent, r.region);
             } else propText(asElement("track.pitch"), "{d:.2} mm", .{region.pitch}, 4);
             if (!is_track) propText(elementLabel("track.rows", if (region.major() == .row) null else "Columns"), "{d}", .{tracksIn(r.parent, r.region).len}, 5);
             const head = state.model.threadHead(r.parent, r.region);
@@ -24558,7 +24106,7 @@ fn properties() !void {
             actionButton(@src(), "track.remove", "Remove content layout", 0, .{ .expand = .horizontal, .id_extra = 135, .margin = .{ .y = 6 } });
             try trackFlowProperties(r.parent, r.region);
             if (region.caption != .none) captionConnectorProperties(region.caption);
-            try flowStyleProperties(head.parent, head.region);
+            try flow_view.flowStyleProperties(head.parent, head.region);
             // The flow's paragraphs are its thread's.
             try paragraphProperties(head.parent, head.region);
             threadProperties(r.parent, r.region);
@@ -24615,7 +24163,7 @@ fn properties() !void {
         .styles => try stylesProperties(),
         .style => |sid| try styleProperties(sid),
         .templates => propText("Style templates", "{d}", .{state.model.templates.items.len}, 1),
-        .template => |id| try templateProperties(id),
+        .template => |id| try flow_view.templateProperties(id),
         .processes => manufacture_view.processesProperties(),
         .process => |id| manufacture_view.processProperties(id),
         .plans => manufacture_view.plansProperties(),
@@ -25852,7 +25400,7 @@ fn trackFlowProperties(pi: Parent, ri: usize) !void {
 /// A paragraph style's settings as fields (alignment, indents, first
 /// line, space before and after, extra between lines), into `ps`; whether
 /// one changed. `n` sets them apart from another set in the same pane.
-fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const layout.model.ParagraphStyle) bool {
+pub fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const layout.model.ParagraphStyle) bool {
     var changed = false;
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 904 + n });
@@ -26204,7 +25752,7 @@ fn styleRuleProperties(sid: layout.model.StyleId) !void {
     defer popGroup(saved_group);
     const st = state.model.textStyle(sid).*;
     headingAs("expression.style", "Text style {s}", .{st.name}, 4500);
-    try styleSizeProps(sid, false);
+    try flow_view.styleSizeProps(sid, false);
     if (st.base != .none) if (state.model.styleIndex(st.base)) |bi| propText("Based on", "{s}", .{state.model.styles.items[bi].name}, 4501);
     if (st.faces.items.len == 0) propValue("Faces", true, "{s}", .{if (st.base != .none) "its base's" else "the default face"}, 4502);
     for (st.faces.items, 0..) |f, k| propText(faceItem("expression.style.face", f.role), "{s} {s}", .{ f.font.family, f.font.style }, @as(usize, 4503) + @min(k, 30));
@@ -26265,7 +25813,7 @@ fn styleRules(sid: layout.model.StyleId) !void {
 }
 
 /// A style's em (its font size), mm, as its font resolves it.
-fn styleEmMm(sid: layout.model.StyleId) f64 {
+pub fn styleEmMm(sid: layout.model.StyleId) f64 {
     const style = state.model.textStyle(sid).*;
     const ctx = if (state.labels) |*l| l.context(sid) else null;
     const cap = if (ctx) |c| c.cap_height else style.cap_height;
@@ -26314,397 +25862,11 @@ fn followLeading() void {
 /// The Default style template, made (in the step under way) when the
 /// document has none: the label style, a paragraph style of plain
 /// settings, the font's own leading.
-fn defaultTemplate() !layout.model.ObjectId {
+pub fn defaultTemplate() !layout.model.ObjectId {
     if (state.model.templates.items.len > 0) return state.model.templates.items[0].id;
     const text = try labelStyle();
     const para = try hist.join(&state.model, .addParagraphStyle, .{layout.model.ParagraphStyle{ .name = "Default paragraph" }});
     return try hist.join(&state.model, .addStyleTemplate, .{ "Default", text, @as(?layout.model.ParaId, para), @as(?layout.model.Leading, null) });
-}
-
-/// Gives the flow of text layout `ri` of panel `pi` the styles of
-/// template `tid` (null: the Default), with no overrides, joined to the
-/// step under way.
-fn styleFlowFrom(pi: Parent, ri: usize, tid: ?layout.model.ObjectId) !void {
-    const m = &state.model;
-    const fid = (m.trackFlow(pi, ri) orelse return).id;
-    const id = tid orelse try defaultTemplate();
-    const t = (m.styleTemplate(id) orelse return).*;
-    _ = try hist.join(m, .setFlowStyle, .{ fid, t.text, t.paragraph, @as(?layout.model.Leading, null), id });
-}
-
-/// A new text layout's flow: the styles of the template chosen in the
-/// Add tracks tool's options (the Default when none is, or it is gone).
-fn styleNewFlow(pi: Parent, ri: usize) !void {
-    const tid = tracks_tool.template;
-    try styleFlowFrom(pi, ri, if (state.model.styleTemplate(tid) != null) tid else null);
-}
-
-/// The flow of track `ri` of panel `pi`, when it has a flow style.
-fn flowStyled(pi: Parent, ri: usize) ?*const layout.model.Flow {
-    const head = state.model.threadHead(pi, ri);
-    const fl = state.model.trackFlow(head.parent, head.region) orelse return null;
-    if (fl.style == .none or state.model.styleIndex(fl.style) == null) return null;
-    return fl;
-}
-
-/// The template flow `fl` takes its styles from, if it has one.
-fn flowTemplate(fl: *const layout.model.Flow) ?layout.model.StyleTemplate {
-    return if (state.model.styleTemplate(fl.template)) |t| t.* else null;
-}
-
-/// What a flow overrides of its template.
-const Overrides = struct {
-    size: bool = false,
-    paragraph: bool = false,
-    leading: bool = false,
-
-    fn any(o: Overrides) bool {
-        return o.size or o.paragraph or o.leading;
-    }
-};
-
-fn flowOverrides(fl: *const layout.model.Flow) Overrides {
-    const m = &state.model;
-    const t = flowTemplate(fl) orelse return .{};
-    const para = if (fl.paragraph_default == t.paragraph) false else if (fl.paragraph_default) |own| (if (t.paragraph) |tp| (if (m.paraStyle(own)) |a| (if (m.paraStyle(tp)) |b| !paraSame(a.*, b.*) else true) else false) else true) else true;
-    return .{
-        .size = fl.style != t.text and m.styleIndex(t.text) != null and @abs(styleEmMm(fl.style) - styleEmMm(t.text)) > 1e-6,
-        .paragraph = para,
-        .leading = fl.leading != null,
-    };
-}
-
-/// Whether two paragraph styles set the same (their names aside).
-fn paraSame(a: layout.model.ParagraphStyle, b: layout.model.ParagraphStyle) bool {
-    var x = a;
-    const y = b;
-    x.name = y.name;
-    x.id = y.id;
-    return std.meta.eql(x, y);
-}
-
-/// Flow `fid`'s own text style: made (based on its template's, joined to
-/// the step under way) when it takes the template's.
-fn flowOwnText(fid: layout.model.ObjectId) !layout.model.StyleId {
-    const m = &state.model;
-    const fl = &m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
-    const t = flowTemplate(fl) orelse return fl.style;
-    if (fl.style != t.text) return fl.style;
-    var nb: [128]u8 = undefined;
-    const name = std.fmt.bufPrint(&nb, "{s} text", .{fl.name}) catch "Flow text";
-    // One made for it before and since let go, else a new one.
-    const own = blk: {
-        for (m.styles.items) |st| if (st.base == t.text and std.mem.eql(u8, st.name, name)) break :blk st.id;
-        break :blk try hist.join(m, .deriveStyle, .{ t.text, name });
-    };
-    const f2 = m.flows.items[m.flowIndex(fid).?];
-    _ = try hist.join(m, .setFlowStyle, .{ fid, own, f2.paragraph_default, f2.leading, f2.template });
-    return own;
-}
-
-/// Flow `fid`'s own paragraph style: a copy of its template's, made
-/// (joined to the step under way) when it takes the template's.
-fn flowOwnParagraph(fid: layout.model.ObjectId) !?layout.model.ParaId {
-    const m = &state.model;
-    const fl = &m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
-    const t = flowTemplate(fl) orelse return fl.paragraph_default;
-    if (fl.paragraph_default != t.paragraph) return fl.paragraph_default;
-    const src = t.paragraph orelse return null;
-    var nb: [128]u8 = undefined;
-    const name = std.fmt.bufPrint(&nb, "{s} paragraph", .{fl.name}) catch "Flow paragraph";
-    const own = blk: {
-        for (m.paragraph_styles.items) |ps| if (std.mem.eql(u8, ps.name, name)) break :blk ps.id;
-        break :blk try hist.join(m, .copyParagraphStyle, .{ src, name });
-    };
-    const f2 = m.flows.items[m.flowIndex(fid).?];
-    _ = try hist.join(m, .setFlowStyle, .{ fid, f2.style, @as(?layout.model.ParaId, own), f2.leading, f2.template });
-    return own;
-}
-
-/// A style template: its name, its text size, its leading and its
-/// paragraph settings, shared by every flow made from it (those that
-/// override one keep their own).
-fn templateProperties(id: layout.model.ObjectId) !void {
-    const m = &state.model;
-    const t = (m.styleTemplate(id) orelse return).*;
-    if (textProp("Name", t.name, 1)) |name| _ = try act(.renameStyleTemplate, .{ id, name });
-    if (m.styleIndex(t.text)) |si| propText("Text style", "{s}", .{m.styles.items[si].name}, 2);
-    if (m.styleIndex(t.text) != null) try styleSizeProps(t.text, false);
-    {
-        if (leadingProp("Leading", t.leading, styleEmMm(t.text), 4)) |edit| switch (edit) {
-            .auto => _ = try act(.setTemplateLeading, .{ id, @as(?layout.model.Leading, null) }),
-            .quantity => |l| if ((l.resolve(styleEmMm(t.text)) orelse 0) > 0.01) {
-                _ = try act(.setTemplateLeading, .{ id, @as(?layout.model.Leading, l) });
-            } else {
-                tell("That leading is too small: baselines must be apart. ");
-            },
-        };
-    }
-    if (t.paragraph) |pid| if (m.paraStyle(pid)) |p| {
-        var ps = p.*;
-        if (paragraphFields(&ps, 2000, null)) _ = try actM(mergeKey(.{ "paragraph style", pid }), .setParagraphStyle, .{ pid, ps });
-    };
-    var n: usize = 0;
-    var own: usize = 0;
-    for (m.flows.items) |*f| {
-        if (f.template != id) continue;
-        n += 1;
-        if (flowOverrides(f).any()) own += 1;
-    }
-    propText("Flows made from it", "{d}", .{n}, 5);
-    propText("Flows overriding it", "{d}", .{own}, 6);
-}
-
-/// The track the flow-style buttons act on: the context's, else the
-/// flow cursor's.
-fn flowStyleTrack() ?struct { Parent, usize } {
-    return switch (state.context) {
-        .region => |r| .{ r.parent, r.region },
-        else => if (track_cursor) |c| .{ c.parent, c.region } else null,
-    };
-}
-
-/// Drops the flow's overrides: it takes its template's styles again.
-fn flowStyleClear() void {
-    const tr = flowStyleTrack() orelse return;
-    const fl = flowStyled(tr[0], tr[1]) orelse return;
-    const t = flowTemplate(fl) orelse {
-        tell("This flow has no template: Save as template makes one. ");
-        return;
-    };
-    if (!flowOverrides(fl).any() and fl.style == t.text and fl.paragraph_default == t.paragraph) {
-        tell("This flow overrides nothing of its template. ");
-        return;
-    }
-    act(.setFlowStyle, .{ fl.id, t.text, t.paragraph, @as(?layout.model.Leading, null), t.id }) catch {
-        tell("The overrides were not cleared. ");
-        return;
-    };
-    tell("Overrides cleared: the flow takes its template's styles. ");
-}
-
-/// Puts the flow's overrides into its template (FrameMaker's Update All):
-/// every flow made from it that does not override them follows.
-fn flowStyleUpdateAll() void {
-    const tr = flowStyleTrack() orelse return;
-    const fl = flowStyled(tr[0], tr[1]) orelse return;
-    const t = flowTemplate(fl) orelse {
-        tell("This flow has no template: Save as template makes one. ");
-        return;
-    };
-    if (!flowOverrides(fl).any()) {
-        tell("This flow overrides nothing of its template. ");
-        return;
-    }
-    updateTemplate(fl.id, t) catch {
-        tell("The template was not updated. ");
-        return;
-    };
-    tell("Template updated: every flow made from it follows. ");
-}
-
-fn updateTemplate(fid: layout.model.ObjectId, t: layout.model.StyleTemplate) !void {
-    const m = &state.model;
-    const f = m.flows.items[m.flowIndex(fid) orelse return];
-    hist.beginStep();
-    if (f.style != t.text) {
-        const own = m.textStyle(f.style).*;
-        if (own.em_size) |em| try hist.join(m, .setEmSize, .{ t.text, em }) else try hist.join(m, .setCapHeight, .{ t.text, own.cap_height });
-    }
-    if (f.paragraph_default) |pid| if (t.paragraph) |tp| if (pid != tp) {
-        if (m.paraStyle(pid)) |own| if (m.paraStyle(tp)) |shared| {
-            var ps = own.*;
-            ps.name = shared.name;
-            _ = try hist.join(m, .setParagraphStyle, .{ tp, ps });
-        };
-    };
-    if (f.leading) |l| _ = try hist.join(m, .setTemplateLeading, .{ t.id, @as(?layout.model.Leading, l) });
-    _ = try hist.join(m, .setFlowStyle, .{ fid, t.text, t.paragraph, @as(?layout.model.Leading, null), t.id });
-}
-
-/// A new style template from the flow's style; the flow then takes it.
-fn flowStyleSaveTemplate() void {
-    const tr = flowStyleTrack() orelse return;
-    const fl = flowStyled(tr[0], tr[1]) orelse return;
-    saveTemplate(fl.id) catch {
-        tell("The style template was not made. ");
-        return;
-    };
-    tell("Saved as a style template: new flows can be made from it. ");
-}
-
-fn saveTemplate(fid: layout.model.ObjectId) !void {
-    const m = &state.model;
-    const f = m.flows.items[m.flowIndex(fid) orelse return];
-    const lead = m.flowLeading(&f);
-    var nb: [32]u8 = undefined;
-    const tname = m.freshName(&nb, .flows, "Template");
-    var b1: [64]u8 = undefined;
-    const text = try act(.copyStyle, .{ f.style, std.fmt.bufPrint(&b1, "{s} text", .{tname}) catch "Template text" });
-    var b2: [64]u8 = undefined;
-    const para: ?layout.model.ParaId = if (f.paragraph_default) |p| try hist.join(m, .copyParagraphStyle, .{ p, std.fmt.bufPrint(&b2, "{s} paragraph", .{tname}) catch "Template paragraph" }) else null;
-    const tid = try hist.join(m, .addStyleTemplate, .{ tname, text, para, lead });
-    _ = try hist.join(m, .setFlowStyle, .{ fid, text, para, @as(?layout.model.Leading, null), tid });
-}
-
-/// The flow style: its template (choosing another takes that one's
-/// styles), and its text size, leading and paragraph settings, each the
-/// template's unless the flow overrides it (marked *); Update style for
-/// all flows, Clear overrides, Save as template.
-fn flowStyleProperties(pi: Parent, ri: usize) !void {
-    const fl = flowStyled(pi, ri) orelse return;
-    const saved_group = pushGroup("flow-style");
-    defer popGroup(saved_group);
-    const m = &state.model;
-    heading("Flow style", .{}, 3000);
-    // Its own box: the fields it shares with Text style and Paragraph
-    // keep ids apart from theirs.
-    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = 3000 });
-    defer box.deinit();
-    const fid = fl.id;
-    const t = flowTemplate(fl);
-    const o = flowOverrides(fl);
-    if (m.templates.items.len > 0) {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3001 });
-        defer row.deinit();
-        prop_marked = o.any();
-        propName("From template");
-        const a = dvui.currentWindow().arena();
-        const names = try a.alloc([]const u8, m.templates.items.len);
-        var choice: usize = 0;
-        for (m.templates.items, names, 0..) |tt, *n, k| {
-            n.* = tt.name;
-            if (tt.id == fl.template) choice = k;
-        }
-        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3001 })) {
-            const tt = m.templates.items[choice];
-            _ = try act(.setFlowStyle, .{ fid, tt.text, tt.paragraph, @as(?layout.model.Leading, null), tt.id });
-            return;
-        }
-    }
-    if (t != null and o.any()) {
-        actionButton(@src(), "flow-style.update-style-for-all-flows", null, 0, .{ .expand = .horizontal, .id_extra = 3002 });
-        actionButton(@src(), "flow-style.clear-overrides", null, 0, .{ .expand = .horizontal, .id_extra = 3003 });
-    }
-    actionButton(@src(), "flow-style.save-as-template", null, 0, .{ .expand = .horizontal, .id_extra = 3006 });
-    // Its text size: an override makes it a text style of its own.
-    if (styleSizeFields(fl.style, false, o.size)) |e| {
-        hist.beginStep();
-        const own = try flowOwnText(fid);
-        try joinSize(own, e);
-        return;
-    }
-    // Its leading, kept as typed; "auto" takes the template's.
-    {
-        const em = styleEmMm(fl.style);
-        prop_marked = o.leading;
-        if (leadingProp(asElement("track.leading"), m.flowLeading(fl), em, 3004)) |edit| {
-            switch (edit) {
-                .auto => _ = try act(.setFlowStyle, .{ fid, fl.style, fl.paragraph_default, @as(?layout.model.Leading, null), fl.template }),
-                .quantity => |l| if ((l.resolve(em) orelse 0) > 0.01) {
-                    _ = try act(.setFlowStyle, .{ fid, fl.style, fl.paragraph_default, @as(?layout.model.Leading, l), fl.template });
-                } else {
-                    tell("That leading is too small: baselines must be apart. ");
-                },
-            }
-            return;
-        }
-        const region = m.regionsIn(pi)[ri];
-        const pt = region.pitch / layout.model.mm_per_pt;
-        const em_pt = em / layout.model.mm_per_pt;
-        const extra = pt - em_pt;
-        propText(asElement("track.baselines"), "{d:.2} mm ({d:.1} pt; size {d:.1} pt {s} {d:.1})", .{ region.pitch, pt, em_pt, if (extra >= 0) "+" else "−", @abs(extra) }, 3005);
-    }
-    // The paragraph settings its paragraphs take (each may have its own
-    // style instead: Paragraph, below); an override makes them a copy.
-    if (fl.paragraph_default) |pid| if (m.paraStyle(pid)) |p| {
-        var ps = p.*;
-        const ref: ?*const layout.model.ParagraphStyle = if (t) |tt| (if (tt.paragraph) |tp| m.paraStyle(tp) else null) else null;
-        if (paragraphFields(&ps, 2000, ref)) {
-            hist.beginStep();
-            const own = (try flowOwnParagraph(fid)) orelse return;
-            ps.name = (m.paraStyle(own) orelse return).name;
-            _ = try hist.join(m, .setParagraphStyle, .{ own, ps });
-        }
-    };
-}
-
-/// A text layout's leading: typed fixed ("12pt", "5mm") or relative to
-/// its style's font size ("+2pt", "+3mm", "+10%", "120%"); "auto" for the
-/// style's own line spacing. Below it, what it comes to.
-fn leadingProps(pi: Parent, ri: usize) void {
-    const region = state.model.regionsIn(pi)[ri];
-    const sid = region.style orelse return;
-    if (state.model.styleIndex(sid) == null) return;
-    const em = styleEmMm(sid);
-    if (leadingProp(asElement("track.leading"), region.leading, em, 4)) |edit| switch (edit) {
-        .auto => if (styleLinePitch(sid)) |p| act(.setLeading, .{ pi, ri, null, p }) catch {},
-        .quantity => |l| act(.setLeading, .{ pi, ri, l, l.resolve(em) orelse 0 }) catch {
-            tell("That leading is too small: baselines must be apart. ");
-        },
-    };
-    const pt = region.pitch / layout.model.mm_per_pt;
-    const em_pt = em / layout.model.mm_per_pt;
-    const extra = pt - em_pt;
-    propText(asElement("track.baselines"), "{d:.2} mm ({d:.1} pt; size {d:.1} pt {s} {d:.1})", .{ region.pitch, pt, em_pt, if (extra >= 0) "+" else "−", @abs(extra) }, 4000);
-}
-
-/// A style's size, two ways: as a point size (its em, as other software
-/// gives it) and as cap height (Graven's own), each shown as its font
-/// resolves it. Typing either sets the style by that one; the one that
-/// sets it is shown plain, the other muted.
-fn styleSizeProps(sid: layout.model.StyleId, default: bool) !void {
-    if (styleSizeFields(sid, default, null)) |e| applySize(sid, e);
-}
-
-/// A size typed into `styleSizeFields`.
-const SizeEdit = union(enum) { em: f64, cap: f64 };
-
-fn applySize(sid: layout.model.StyleId, e: SizeEdit) void {
-    switch (e) {
-        .em => |em| act(.setEmSize, .{ sid, em }) catch {},
-        .cap => |c| act(.setCapHeight, .{ sid, c }) catch {},
-    }
-    if (state.label_style == sid) state.label_style_set = true;
-}
-
-/// As `applySize`, joined to the step under way.
-fn joinSize(sid: layout.model.StyleId, e: SizeEdit) !void {
-    switch (e) {
-        .em => |em| try hist.join(&state.model, .setEmSize, .{ sid, em }),
-        .cap => |c| try hist.join(&state.model, .setCapHeight, .{ sid, c }),
-    }
-}
-
-/// The size fields of `styleSizeProps`; what was typed, not applied.
-/// `marked`: both shown as overrides.
-fn styleSizeFields(sid: layout.model.StyleId, default: bool, marked: ?bool) ?SizeEdit {
-    var edit: ?SizeEdit = null;
-    const style = state.model.textStyle(sid).*;
-    const ctx = if (state.labels) |*l| l.context(sid) else null;
-    const cap = if (ctx) |c| c.cap_height else style.cap_height;
-    const em_mm = style.em_size orelse if (ctx) |c| cap * @as(f64, @floatFromInt(c.text.upem)) / layout.legend.capUnits(c.text) else cap / layout.model.cap_per_em;
-    const by_em = style.em_size != null;
-    const muted: dvui.Options = .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } };
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 1 });
-        defer row.deinit();
-        prop_marked = marked orelse false;
-        propName("Size, pt");
-        const pt0 = @round(em_mm / layout.model.mm_per_pt * 100) / 100;
-        const opts: dvui.Options = .{ .expand = .horizontal, .font = styled(.theme(.body), default), .id_extra = 1 };
-        if (accepted.numberField(@src(), f64, pt0, 0.5, 2000, if (by_em) opts else opts.override(muted))) |pt| edit = .{ .em = pt * layout.model.mm_per_pt };
-    }
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 2 });
-        defer row.deinit();
-        prop_marked = marked orelse false;
-        propName("Cap height, mm");
-        const c0 = @round(cap * 1000) / 1000;
-        const opts: dvui.Options = .{ .expand = .horizontal, .font = styled(.theme(.body), default), .id_extra = 2 };
-        if (accepted.numberField(@src(), f64, c0, 0.1, 200, if (by_em) opts.override(muted) else opts)) |c| edit = .{ .cap = c };
-    }
-    return edit;
 }
 
 /// A new plain prototype with one track and keycap art, made the context.
@@ -26731,19 +25893,6 @@ fn duplicatePrototype(id: layout.model.PrototypeId) !void {
     const stem = std.fmt.bufPrint(&cb, "{s}Copy", .{layout.names.identifier(&ib, state.model.proto(id).name, "Prototype")}) catch "PrototypeCopy";
     const name = state.model.freshOrSame(&name_buf, .prototypes, stem, "PrototypeCopy");
     state.context = .{ .prototype = try act(.duplicatePrototype, .{ id, name }) };
-}
-
-/// An editable text property. Returns the new text once accepted (Enter,
-/// or leaving the field), not empty; the model copies it.
-/// A leading row: kept as typed, its unit in a pop-up beside it (see
-/// `accepted.quantityField`); "auto" for none of its own. `em` is the font
-/// size its relative values are of.
-fn leadingProp(name: []const u8, lead: ?layout.model.Leading, em: ?f64, n: usize) ?accepted.QuantityEdit {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
-    defer row.deinit();
-    propName(name);
-    accepted.measure_id = accepted.current_id;
-    return accepted.quantityField(@src(), lead, .pt, em, .{ .expand = .horizontal, .id_extra = n });
 }
 
 pub fn textProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
@@ -26906,7 +26055,7 @@ fn styleProperties(sid: layout.model.StyleId) !void {
             };
         }
     }
-    try styleSizeProps(sid, false);
+    try flow_view.styleSizeProps(sid, false);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
         defer row.deinit();
@@ -28415,7 +27564,7 @@ const TrackCursor = struct { parent: Parent, region: usize, index: usize, offset
 pub var track_cursor: ?TrackCursor = null;
 /// Where a selection in the flow started (Shift with a movement key): it
 /// runs from here to the cursor.
-var flow_anchor: ?struct { index: usize, offset: u32 } = null;
+pub var flow_anchor: ?struct { index: usize, offset: u32 } = null;
 /// The canvas, from the last frame: the cursor's keys work while it has
 /// the keyboard.
 pub var canvas_id: ?dvui.Id = null;
@@ -32994,14 +32143,14 @@ fn galleyProperties(pi: Parent, ri: usize) void {
     {
         const saved = pushGroup("flow-editor");
         defer popGroup(saved);
-        if (numberProp(asElement("flow-editor.text-size"), flow_editor_pt, 6, 48, 1)) |v| setFlowEditorPt(@floatCast(v));
+        if (numberProp(asElement("flow-editor.text-size"), flow_view.flow_editor_pt, 6, 48, 1)) |v| flow_view.setFlowEditorPt(@floatCast(v));
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
             defer row.deinit();
             propName(asElement("flow-editor.markup"));
             const names = [_][]const u8{ "LaTeX-style", "Markdown (no HTML)", "Typst-style" };
-            var choice: usize = @backingInt(flow_editor_markup);
-            if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3 })) setFlowEditorMarkup(@fromBackingInt(@intCast(choice)));
+            var choice: usize = @backingInt(flow_view.flow_editor_markup);
+            if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3 })) flow_view.setFlowEditorMarkup(@fromBackingInt(@intCast(choice)));
         }
     }
     if (state.model.trackFlow(pi, ri)) |f| flowProperties(f.id);
