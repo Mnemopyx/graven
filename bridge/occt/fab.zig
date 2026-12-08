@@ -176,11 +176,10 @@ fn contoursOf(a: Allocator, o: geom.Region) Allocator.Error![]c.os_contour {
     var out: std.ArrayList(c.os_contour) = .empty;
     for (o.wires) |ct| {
         var segs: std.ArrayList(c.os_segment) = .empty;
-        for (ct.segments) |*whole| {
-            var buf: [4]geom.Segment = undefined;
-            for (geom.withoutArcs(whole, &buf)) |sg| {
+        for (ct.segments) |sg| {
+            {
             if (degenerate(sg)) continue;
-            var s: c.os_segment = .{ .kind = 0, .pts = @splat(0), .w = 0 };
+            var s: c.os_segment = .{ .kind = 0, .pts = @splat(0), .w = 0, .arc = @splat(0) };
             switch (sg) {
                 .line => |p| {
                     s.kind = c.OS_LINE;
@@ -199,7 +198,11 @@ fn contoursOf(a: Allocator, o: geom.Region) Allocator.Error![]c.os_contour {
                     put(&s, &k.p);
                     s.w = k.w;
                 },
-                .arc => unreachable,
+                .arc => |ar| {
+                    s.kind = c.OS_ARC;
+                    put(&s, &ar.ends);
+                    s.arc = .{ ar.c.x, ar.c.y, ar.u.x, ar.u.y, ar.v.x, ar.v.y, ar.from, ar.sweep };
+                },
             }
             try segs.append(a, s);
             }

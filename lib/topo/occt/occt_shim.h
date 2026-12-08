@@ -13,16 +13,22 @@ typedef struct os_solid os_solid; /* opaque solid (or compound of solids) */
 
 enum { OS_OK = 0, OS_ERR = 1 };
 
-enum os_seg_kind { OS_LINE = 1, OS_QUAD = 2, OS_CUBIC = 3, OS_CONIC = 4 };
+enum os_seg_kind { OS_LINE = 1, OS_QUAD = 2, OS_CUBIC = 3, OS_CONIC = 4, OS_ARC = 5 };
 
 /* One segment in the z = 0 plane. Uses 2, 3 or 4 points (x, y) by kind.
    OS_CONIC is a rational quadratic: 3 points, the middle one weighted w
    (the ends weigh 1); an arc of a circle stays exact. w is ignored for the
-   other kinds. Consecutive segments share end and start points. */
+   other kinds. OS_ARC is an arc of an ellipse kept whole: its ends in
+   pts[0..3], and in arc[] the centre (0, 1), conjugate semi-diameters u
+   (2, 3) and v (4, 5), the start angle (6) and the sweep (7): the points
+   c + u cos t + v sin t for t from arc[6] through arc[7] (a circle when u
+   and v are equal and square; built as an OCCT circle or ellipse, and read
+   back so). Consecutive segments share end and start points. */
 typedef struct {
     int kind;
     double pts[8];
     double w;
+    double arc[8];
 } os_segment;
 
 typedef struct {

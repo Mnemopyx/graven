@@ -50,6 +50,10 @@
 #include <Geom_BezierCurve.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <Geom_Line.hxx>
+#include <Geom_Circle.hxx>
+#include <Geom_Conic.hxx>
+#include <Geom_Ellipse.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <GeomConvert.hxx>
 #include <GeomConvert_BSplineCurveToBezierCurve.hxx>
@@ -151,10 +155,87 @@ extern "C" void os_doc_free(os_doc *doc) {
     delete doc;
 }
 
+// An arc of an ellipse given by conjugate semi-diameters, as OCCT's circle
+// or ellipse (principal axes found) and the parameters of its ends on it.
+struct arc_curve {
+    Handle(Geom_Curve) curve;
+    double t0, t1; // t0 < t1 on the curve
+    bool reversed; // the segment runs from t1 to t0
+};
+
+static bool make_arc_curve(const os_segment &s, arc_curve &out, std::string &why) {
+    const double cx = s.arc[0], cy = s.arc[1];
+    double ux = s.arc[2], uy = s.arc[3], vx = s.arc[4], vy = s.arc[5];
+    double from = s.arc[6];
+    const double sweep = s.arc[7];
+    const double cross = ux * vy - uy * vx;
+    if (!(std::abs(sweep) > 0) || std::abs(cross) < 1e-300) {
+        why = "degenerate arc";
+        return false;
+    }
+    // Principal axes: c + a cos(t - t0) + b sin(t - t0), a and b square.
+    const double uu = ux * ux + uy * uy, vv = vx * vx + vy * vy, uv = ux * vx + uy * vy;
+    double t0 = 0.5 * std::atan2(2 * uv, uu - vv);
+    double ax = ux * std::cos(t0) + vx * std::sin(t0), ay = uy * std::cos(t0) + vy * std::sin(t0);
+    double bx = -ux * std::sin(t0) + vx * std::cos(t0), by = -uy * std::sin(t0) + vy * std::cos(t0);
+    double la = std::hypot(ax, ay), lb = std::hypot(bx, by);
+    if (lb > la) {
+        // The major axis is b: start a quarter turn on.
+        t0 += M_PI / 2;
+        const double nax = bx, nay = by;
+        bx = -ax; by = -ay;
+        ax = nax; ay = nay;
+        std::swap(la, lb);
+    }
+    const double z = cross > 0 ? 1.0 : -1.0;
+    // Z × a points along b when Z is the side v turns from u.
+    const gp_Ax2 axes(gp_Pnt(cx, cy, 0), gp_Dir(0, 0, z), gp_Dir(ax, ay, 0));
+    if (std::abs(la - lb) <= 1e-12 * std::max(1.0, la))
+        out.curve = new Geom_Circle(axes, la);
+    else
+        out.curve = new Geom_Ellipse(axes, la, lb);
+    from -= t0;
+    double a = from, b = from + sweep;
+    out.reversed = sweep < 0;
+    if (out.reversed) std::swap(a, b);
+    // Within the curve's period, a first.
+    const double tau = 2 * M_PI;
+    const double k = std::floor(a / tau);
+    a -= k * tau;
+    b -= k * tau;
+    out.t0 = a;
+    out.t1 = b;
+    return true;
+}
+
 static bool make_wire(const os_contour &c, TopoDS_Wire &wire, std::string &why, std::vector<TopoDS_Edge> *edges_out = nullptr, bool open_ok = false) {
     BRepBuilderAPI_MakeWire mw;
     for (size_t i = 0; i < c.count; ++i) {
         const os_segment &s = c.segs[i];
+        if (s.kind == OS_ARC) {
+            arc_curve ac;
+            if (!make_arc_curve(s, ac, why)) {
+                why = "segment " + std::to_string(i) + ": " + why;
+                return false;
+            }
+            const gp_Pnt p0(s.pts[0], s.pts[1], 0), p1(s.pts[2], s.pts[3], 0);
+            const TopoDS_Vertex v0 = BRepBuilderAPI_MakeVertex(p0);
+            const TopoDS_Vertex v1 = p0.Distance(p1) <= Precision::Confusion() ? v0 : TopoDS_Vertex(BRepBuilderAPI_MakeVertex(p1));
+            BRepBuilderAPI_MakeEdge me(ac.curve, ac.reversed ? v1 : v0, ac.reversed ? v0 : v1, ac.t0, ac.t1);
+            if (!me.IsDone()) {
+                why = "segment " + std::to_string(i) + ": arc edge failed";
+                return false;
+            }
+            TopoDS_Edge e = me.Edge();
+            if (ac.reversed) e.Reverse();
+            mw.Add(e);
+            if (!mw.IsDone()) {
+                why = "segment " + std::to_string(i) + ": does not connect";
+                return false;
+            }
+            if (edges_out) edges_out->push_back(mw.Edge());
+            continue;
+        }
         int npts = s.kind == OS_LINE ? 2 : (s.kind == OS_QUAD || s.kind == OS_CONIC) ? 3 : s.kind == OS_CUBIC ? 4 : 0;
         if (npts == 0) {
             why = "segment " + std::to_string(i) + ": bad kind";
@@ -682,6 +763,35 @@ static bool edge_segments(const TopoDS_Edge &e, std::vector<os_segment> &out) {
     while (c->IsKind(STANDARD_TYPE(Geom_TrimmedCurve))) c = Handle(Geom_TrimmedCurve)::DownCast(c)->BasisCurve();
     const bool rev = e.Orientation() == TopAbs_REVERSED;
     std::vector<os_segment> mine;
+    if (c->IsKind(STANDARD_TYPE(Geom_Circle)) || c->IsKind(STANDARD_TYPE(Geom_Ellipse))) {
+        const Handle(Geom_Conic) cn = Handle(Geom_Conic)::DownCast(c);
+        double ra, rb;
+        if (c->IsKind(STANDARD_TYPE(Geom_Circle))) {
+            ra = rb = Handle(Geom_Circle)::DownCast(c)->Radius();
+        } else {
+            const Handle(Geom_Ellipse) el = Handle(Geom_Ellipse)::DownCast(c);
+            ra = el->MajorRadius();
+            rb = el->MinorRadius();
+        }
+        const gp_Ax2 ax = cn->Position();
+        const gp_Dir xd = ax.XDirection(), yd = ax.YDirection();
+        os_segment s{};
+        s.kind = OS_ARC;
+        s.arc[0] = ax.Location().X();
+        s.arc[1] = ax.Location().Y();
+        s.arc[2] = xd.X() * ra; s.arc[3] = xd.Y() * ra;
+        s.arc[4] = yd.X() * rb; s.arc[5] = yd.Y() * rb;
+        const gp_Pnt a = c->Value(f), b = c->Value(l);
+        if (rev) {
+            s.arc[6] = l; s.arc[7] = f - l;
+            s.pts[0] = b.X(); s.pts[1] = b.Y(); s.pts[2] = a.X(); s.pts[3] = a.Y();
+        } else {
+            s.arc[6] = f; s.arc[7] = l - f;
+            s.pts[0] = a.X(); s.pts[1] = a.Y(); s.pts[2] = b.X(); s.pts[3] = b.Y();
+        }
+        out.push_back(s);
+        return true;
+    }
     if (c->IsKind(STANDARD_TYPE(Geom_Line))) {
         gp_Pnt a = c->Value(f), b = c->Value(l);
         os_segment s{};
@@ -843,6 +953,27 @@ extern "C" void os_faces2d_free(os_faces2d *r) {
 // to the spine at its start, and carried with a fixed binormal (z), so it
 // stays upright. Each of the face's wires is swept as a solid of its own,
 // the holes' cut from the outer's.
+// The way segment s runs at its start.
+static gp_Vec start_dir(const os_segment &s) {
+    if (s.kind == OS_ARC) {
+        const double t = s.arc[6], k = s.arc[7] > 0 ? 1.0 : -1.0;
+        return gp_Vec(k * (-s.arc[2] * std::sin(t) + s.arc[4] * std::cos(t)), k * (-s.arc[3] * std::sin(t) + s.arc[5] * std::cos(t)), 0);
+    }
+    const int npts = s.kind == OS_LINE ? 2 : s.kind == OS_CUBIC ? 4 : 3;
+    gp_Vec t;
+    for (int k = 1; k < npts; ++k) {
+        t = gp_Vec(s.pts[2 * k] - s.pts[0], s.pts[2 * k + 1] - s.pts[1], 0);
+        if (t.Magnitude() > Precision::Confusion()) break;
+    }
+    return t;
+}
+
+static bool arc_is_circle(const os_segment &s) {
+    const double lu = std::hypot(s.arc[2], s.arc[3]), lv = std::hypot(s.arc[4], s.arc[5]);
+    const double dot = s.arc[2] * s.arc[4] + s.arc[3] * s.arc[5];
+    return std::abs(lu - lv) <= 1e-12 * std::max(1.0, lu) && std::abs(dot) <= 1e-12 * std::max(1.0, lu * lv);
+}
+
 static int sweep_pipe(const TopoDS_Shape &mirrored, const os_contour &spine, os_solid **out) {
     TopoDS_Wire path;
     std::string why;
@@ -850,13 +981,8 @@ static int sweep_pipe(const TopoDS_Shape &mirrored, const os_contour &spine, os_
     // Its start and the way it runs there: its first control point that
     // differs from the start.
     const os_segment &s0 = spine.segs[0];
-    const int npts = s0.kind == OS_LINE ? 2 : s0.kind == OS_CUBIC ? 4 : 3;
     const gp_Pnt p0(s0.pts[0], s0.pts[1], 0);
-    gp_Vec t;
-    for (int k = 1; k < npts; ++k) {
-        t = gp_Vec(s0.pts[2 * k] - s0.pts[0], s0.pts[2 * k + 1] - s0.pts[1], 0);
-        if (t.Magnitude() > Precision::Confusion()) break;
-    }
+    const gp_Vec t = start_dir(s0);
     if (t.Magnitude() < Precision::Confusion()) return fail("spine segment 0: zero length");
     const gp_Dir td(t);
     const gp_Dir left(-td.Y(), td.X(), 0);
@@ -909,6 +1035,7 @@ extern "C" int os_solid_sweep(const os_face2d *profile, const os_contour *spine,
         for (size_t i = 0; i < spine->count && exact; ++i) {
             const os_segment &sg = spine->segs[i];
             if (sg.kind == OS_LINE) continue;
+            if (sg.kind == OS_ARC) { if (!arc_is_circle(sg)) exact = false; continue; }
             if (sg.kind != OS_CONIC || !(sg.w > 0 && sg.w < 1)) { exact = false; continue; }
             const double la = std::hypot(sg.pts[2] - sg.pts[0], sg.pts[3] - sg.pts[1]);
             const double lb = std::hypot(sg.pts[4] - sg.pts[2], sg.pts[5] - sg.pts[3]);
@@ -920,8 +1047,9 @@ extern "C" int os_solid_sweep(const os_face2d *profile, const os_contour *spine,
         for (size_t i = 0; i < spine->count; ++i) {
             const os_segment &sg = spine->segs[i];
             const gp_Pnt p0(sg.pts[0], sg.pts[1], 0);
-            // Its direction at the start: to its end, or an arc's control point.
-            const gp_Vec t(sg.pts[2] - sg.pts[0], sg.pts[3] - sg.pts[1], 0);
+            // Its direction at the start: to its end, or an arc's control point
+            // (a whole arc's tangent).
+            const gp_Vec t = start_dir(sg);
             if (t.Magnitude() < Precision::Confusion()) return fail("spine segment " + std::to_string(i) + ": zero length");
             const gp_Dir td(t);
             const gp_Dir left(-td.Y(), td.X(), 0);
@@ -932,6 +1060,16 @@ extern "C" int os_solid_sweep(const os_face2d *profile, const os_contour *spine,
                 BRepPrimAPI_MakePrism prism(prof, gp_Vec(sg.pts[2] - sg.pts[0], sg.pts[3] - sg.pts[1], 0));
                 if (!prism.IsDone()) return fail("spine segment " + std::to_string(i) + ": prism failed");
                 pieces.Append(prism.Shape());
+                continue;
+            }
+            if (sg.kind == OS_ARC) {
+                // A whole circular arc: about its centre, through its sweep, the
+                // way it turns (its sweep's sign, against u × v's).
+                const double cross = sg.arc[2] * sg.arc[5] - sg.arc[3] * sg.arc[4];
+                const double side = (cross > 0) == (sg.arc[7] > 0) ? 1.0 : -1.0;
+                BRepPrimAPI_MakeRevol rev(prof, gp_Ax1(gp_Pnt(sg.arc[0], sg.arc[1], 0), gp_Dir(0, 0, side)), std::abs(sg.arc[7]));
+                if (!rev.IsDone()) return fail("spine segment " + std::to_string(i) + ": revolution failed");
+                pieces.Append(rev.Shape());
                 continue;
             }
             // A circular arc: its centre where the normals at its ends meet,
