@@ -98,7 +98,12 @@ def refs(src):
             w = k - 1
             while w >= 0 and toks[w][0] == 'other' and src[toks[w][1]] in ' \t':
                 w -= 1
-            if w >= 0 and toks[w][0] == 'id' and src[toks[w][1]:toks[w][2]] in ('fn', 'const', 'var'):
+            kw = src[toks[w][1]:toks[w][2]] if w >= 0 and toks[w][0] == 'id' else ''
+            q = b
+            while q < len(src) and src[q] in ' \t':
+                q += 1
+            nxt = src[q] if q < len(src) else ''
+            if (kw == 'fn' and nxt == '(') or (kw in ('const', 'var') and nxt in '=:'):
                 continue
         # Before a colon: a field's name, a label.
         q = b

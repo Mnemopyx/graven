@@ -1,0 +1,1685 @@
+const std = @import("std");
+const platform = @import("graven_platform");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const geom = layout.geom;
+const Parent = layout.model.Parent;
+const manufacture = layout.model.manufacture;
+const ObjectId = layout.model.ObjectId;
+const skl = layout.model.sketch_;
+const app = @import("main.zig");
+
+/// A sketch (a round hole and a slanted slot) projected from the chosen
+/// generated object's front, a second like it placed behind it; the mode
+/// GRAVEN_PROJECT names: `through` (this object only, what it removes
+/// kept in its own colour; stopped by the one behind), `through-all`,
+/// `single-wall`, `first-hit` (1 deep), `follow` (1 deep), `follow-out`
+/// (built out 1).
+pub fn projectionSample(how: []const u8) void {
+    const gid = switch (app.state.context) {
+        .generated => |id| id,
+        else => return,
+    };
+    const g = (app.state.model.generatedPtr(gid) orelse return).*;
+    const si = app.spaceOfGenerated(gid) orelse return;
+    const gc = app.genCache(g) orelse return;
+    const b = app.genBox3(gc);
+    // For the tool the sketch is about its origin (where the click puts it).
+    const mid = if (std.mem.eql(u8, how, "tool")) 0 else (b.lo[2] + b.hi[2]) / 2;
+    _ = app.act(.addGenerated, .{ si, g.name, g.extension, g.operation, g.args, geom.Point{ .x = g.at.x, .y = g.at.y + (b.hi[1] - b.lo[1]) + 8 } }) catch {};
+    const idx = app.act(.addSketchSpace, .{"Front cut"}) catch return;
+    _ = app.act(.editSketch, .{ idx, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = if (mid == 0) -6 else -9, .y = mid }, .r = 4.5 } } }) catch return;
+    _ = app.act(.editSketch, .{ idx, layout.model.SketchEdit{ .slot = .{ .c0 = .{ .x = if (mid == 0) 2 else 4, .y = mid + 3 }, .c1 = .{ .x = if (mid == 0) 10 else 12, .y = mid - 3 }, .r = 2.5 } } }) catch return;
+    // `tool`: no projection; the sketch left for the tool (5 in 3D).
+    if (std.mem.eql(u8, how, "tool")) return;
+    const sk = app.state.model.sketches.items[idx].id;
+    const gc2 = app.genCache(g) orelse return;
+    var p = app.projectionOn(sk, .front, g, gc2, .through);
+    p.keep = app.kept_colour;
+    if (std.mem.eql(u8, how, "through-all")) {
+        p.targets = &.{};
+    } else if (std.mem.eql(u8, how, "single-wall")) {
+        p.mode = .single_wall;
+    } else if (std.mem.eql(u8, how, "first-hit")) {
+        p.mode = .first_hit;
+        p.depth = 1;
+    } else if (std.mem.eql(u8, how, "follow") or std.mem.eql(u8, how, "follow-out")) {
+        p.mode = .follow;
+        p.depth = 1;
+        p.raise = std.mem.eql(u8, how, "follow-out");
+    }
+    if (p.mode != .through) p.targets = &.{};
+    _ = app.act(.addProjection, .{ si, p }) catch |e| std.log.warn("projection: {s}", .{@errorName(e)});
+}
+
+/// The canvas: the worksheet at true proportions, with every panel on it.
+/// Wheel zooms about the pointer and dragging pans. With the select tool a
+/// click makes a tile, panel or the worksheet the context; with the add
+/// panel tool a drag draws out a new panel. The context is outlined.
+/// `GRAVEN_SAMPLE=sketch-space`: a new sketch in its own space, made on
+/// the first frame (once the views are set up).
+pub var sample_sketch_space = false;
+
+pub var sample_keycap_sketch = false;
+
+pub var sample_keycap_tile = false;
+
+pub var sample_objects = false;
+
+pub var sample_tessellation = false;
+
+pub var sample_dial = false;
+
+/// GRAVEN_SAMPLE=round-rect: two round-rects in a new sketch, one about
+/// its centre, one by two corners, its corner radius
+/// applied as 6 mm; the first chosen, so Properties shows its parameters.
+pub var sample_round_rect = false;
+
+/// GRAVEN_SAMPLE=slots: a slot, held level, and arc slots with round and
+/// flat ends in a new sketch, as their tools make them; the slot chosen.
+pub var sample_slots = false;
+
+pub var sample_builder = false;
+
+/// GRAVEN_SAMPLE=fillets: a plate of four dimensioned edges, a corner
+/// filleted and one chamfered (the corners kept, their dimensions on
+/// them), and a rectangle (a library object) with a corner filleted; the
+/// first fillet chosen. `GRAVEN_FILLET_TOOL=fillet` or `chamfer` then
+/// leaves that tool on, its corner clicked (the plate's top left), the
+/// pointer's size previewed.
+pub var sample_fillets = false;
+
+pub var sample_sketch_transforms = false;
+
+/// GRAVEN_SAMPLE=arcs: arcs as library objects in a new sketch: one by its
+/// centre (its end then applied as 200°), one through three points, and a
+/// line with a tangent arc leaving its end; the first arc chosen, so
+/// Properties shows its radius, start and end.
+pub var sample_arcs = false;
+
+pub var sample_circles = false;
+
+pub var sample_ellipses = false;
+
+pub var sample_bezier = false;
+
+pub var sample_wires = false;
+
+pub var sample_texts = false;
+
+/// GRAVEN_SAMPLE=connections: the sketch panel sample with a second
+/// connection, its end free, a dot at its end.
+pub var sample_connections = false;
+
+/// GRAVEN_SAMPLE=sketch-fab: the sketch panel with a solid fill and fabrication layers.
+pub var sample_fab = false;
+
+/// GRAVEN_SAMPLE=interface: the PC keyboard example with an interface
+/// sheet, some of its German column filled in and shown: the interface's
+/// labels from a sheet.
+pub fn loadInterfaceSample() void {
+    app.openExample("examples/pc-keyboard.graven");
+    app.makeInterfaceSheet();
+    const id = app.state.model.sheets.items[app.state.model.sheets.items.len - 1].id;
+    const de = [_][2][]const u8{
+        .{ "menu.file", "Datei" },                                  .{ "menu.edit", "Bearbeiten" },
+        .{ "menu.text", "Text" },                                   .{ "menu.view", "Ansicht" },
+        .{ "menu.file.new", "Neues Teil" },
+        .{ "menu.file.open", "Öffnen…" },
+        .{ "menu.file.save", "Speichern" },
+        .{ "menu.file.save-as", "Speichern unter…" },
+        .{ "menu.file.quit", "Beenden" },
+        .{ "tool.constrain", "Bemaßen" },
+        .{ "tool.new-sketch", "Neue Skizze" },
+        .{ "sheets.make-interface-sheet", "Oberflächenblatt anlegen" },
+        .{ "sheet.cell.add-a-row", "Zeile hinzufügen" },
+        .{ "sheet.cell.remove-this-row", "Diese Zeile entfernen" },
+        .{ "sheet.open-it-beside-the-canvas", "Neben der Leinwand öffnen" },
+        .{ "sheet.remove-sheet", "Blatt entfernen" },
+    };
+    const sh = app.state.model.sheets.items[app.state.model.sheets.items.len - 1];
+    for (de) |pair| for (sh.rows.items, 0..) |r, ri| if (std.mem.eql(u8, r.key, pair[0])) {
+        _ = app.act(.setSheetCell, .{ id, ri, 2, pair[1] }) catch {};
+    };
+    _ = app.act(.setSheetShown, .{ id, @as(usize, 1) }) catch {};
+}
+
+// Digraphs ----------------------------------------------------------------
+//
+// Ctrl+K, then two characters, types the character they stand for
+// (digraphs.zig): in canvas text and the toolkit's fields alike, because
+// the typed text is changed before anything reads it. Text is being typed
+// where the last frame asked for text input (`text_wanted`, its place).
+
+pub fn loadDeckSample() void {
+    const style = app.labelStyle() catch return;
+    app.starwardFace(style, "Medium");
+    const card = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Card",
+        .unit = 63,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{1},
+        .heights = &.{88.0 / 63.0},
+        .body_inset = .all(1.5),
+        .face_inset = .all(4),
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } } },
+            .{ .name = "value", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } } },
+        },
+    }}) catch return;
+    // Their art (the placeholder terrains): a picture slot named "art" on
+    // the card, between its title and its value, covering its window; the
+    // build sheet then has a column of images by that name.
+    var first_image: layout.model.ObjectId = .none;
+    for ([_][]const u8{ "Desert", "Mountains", "Field", "Pasture", "Hills", "Forest" }) |n| {
+        var pb: [96]u8 = undefined;
+        _ = app.importImageFile(std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue);
+        if (first_image == .none) if (app.state.model.imageFileByName(n)) |ii| {
+            first_image = app.state.model.image_files.items[ii].id;
+        };
+    }
+    const space_before = app.state.model.spaces.items.len;
+    if (first_image != .none) _ = app.act(.addPictureSlot, .{ card, "art", first_image, layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 17.5, .bottom = 17.5 }, skl.library.Fit.cover }) catch {};
+    // The card's face sketch has a space of its own: the canvas stays shown.
+    if (app.state.model.spaces.items.len > space_before) app.state.context = .{ .space = 0 };
+    const id = app.startBuildSheet(card, 4) orelse return;
+    const si = app.state.model.sheetIndex(id) orelse return;
+    const cols = app.state.model.sheets.items[si].columns.items;
+    const Col = struct {
+        fn of(names: []const []const u8, name: []const u8) ?usize {
+            for (names, 0..) |c, k| if (std.mem.eql(u8, c, name)) return k + 1; // cell 0 is the row's name
+            return null;
+        }
+    };
+    const deck = [_][4][]const u8{
+        .{ "Solar flare", "Pay 50", "2", "Desert" },
+        .{ "Meteor shower", "Pay 100", "1", "Mountains" },
+        .{ "Supply drop", "Collect 150", "2", "Field" },
+        .{ "Clear skies", "Go to Launch Pad", "1", "Pasture" },
+        .{ "Signal lost", "Miss a turn", "2", "Hills" },
+        .{ "Gravity assist", "Move ahead 3", "1", "Forest" },
+        // One that names nothing yet, flagged.
+        .{ "Asteroid claim", "Collect 200", "1", "Nebula" },
+    };
+    for (deck, 0..) |row, k| {
+        if (k > 0) _ = app.act(.addSheetRow, .{ id, null, row[0] }) catch return;
+        _ = app.act(.setSheetCell, .{ id, k, 0, row[0] }) catch {};
+        if (Col.of(cols, "title")) |c| _ = app.act(.setSheetCell, .{ id, k, c, row[0] }) catch {};
+        if (Col.of(cols, "value")) |c| _ = app.act(.setSheetCell, .{ id, k, c, row[1] }) catch {};
+        if (Col.of(cols, "Quantity")) |c| _ = app.act(.setSheetCell, .{ id, k, c, row[2] }) catch {};
+        if (Col.of(cols, "art")) |c| _ = app.act(.setSheetCell, .{ id, k, c, row[3] }) catch {};
+    }
+    app.state.context = .{ .sheet = id };
+    // The cards in view: four rows of three below the region's top left.
+    app.state.view.fit = .{ .x0 = -10, .y0 = -4 * 88 - 10, .x1 = 3 * 63 + 10, .y1 = 10 };
+    // GRAVEN_SKETCH_EDIT=1: the card's face sketch being edited, its
+    // picture chosen.
+    if (platform.env("GRAVEN_SKETCH_EDIT") != null) if (app.state.model.proto(card).sketch) |ps| {
+        app.sample_edit_home = app.state.model.homeOf(ps.from);
+        sample_pick_picture = true;
+    };
+}
+
+pub fn loadDeedsSample() void {
+    const style = app.labelStyle() catch return;
+    app.starwardFace(style, "Medium");
+    const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
+    const band: []const layout.model.ColourSlot = &.{
+        .{ .name = "band", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } },
+        .{ .name = "ink", .color = white },
+    };
+    const deed = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Deed",
+        .unit = 63,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{1},
+        .heights = &.{88.0 / 63.0},
+        .body_inset = .all(1.5),
+        .face_inset = .all(4),
+        .colours = band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } }, .colour_slot = "ink" },
+        },
+    }}) catch return;
+    // Its rents as a table (plan 4): a label on every deed, each value
+    // from the deed's row of the sheet by its cell's name.
+    const rent_names = [_][]const u8{ "", "rent", "", "1 dome", "", "2 domes", "", "3 domes", "", "4 domes", "", "tower" };
+    const rent_labels = [_][]const u8{ "Rent", "With 1 dome", "With 2 domes", "With 3 domes", "With 4 domes", "With a tower" };
+    const rents = app.act(.addPrototypeTable, .{ deed, "Rents", layout.model.Sides{ .left = 2, .right = 2, .top = 18, .bottom = 4 }, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 14 } }), @as(u32, 6), style, @as([]const []const u8, &rent_names), app.tablePen() }) catch return;
+    for (app.state.model.proto(deed).tracks) |tt| {
+        const cell = tt.cell orelse continue;
+        if (cell.table != rents or cell.col != 0) continue;
+        var next = tt;
+        next.text = rent_labels[cell.row];
+        _ = app.act(.setPrototypeTrack, .{ deed, tt.id, next }) catch {};
+    }
+    {
+        var t = app.state.model.proto(deed).tables[0];
+        t.rules = .{ .header = true, .rows = false, .frame = false };
+        _ = app.act(.setPrototypeTable, .{ deed, rents, t }) catch {};
+    }
+    const station = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Station",
+        .unit = 63,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{1},
+        .heights = &.{88.0 / 63.0},
+        .body_inset = .all(1.5),
+        .face_inset = .all(4),
+        .colours = band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } }, .colour_slot = "ink" },
+            .{ .name = "rent", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 18 } }, .colour_slot = "band" },
+        },
+    }}) catch return;
+    const spaces = app.state.model.spaces.items.len;
+    // A back face for every deed (plan 5): the game's name over a field in
+    // the deed's colour group.
+    for ([_]layout.model.PrototypeId{ deed, station }, [_][]const u8{ "Title deed", "Launch station" }) |front, kind| {
+        const back = app.act(.addBackFace, .{front}) catch continue;
+        _ = app.act(.setPrototypeColours, .{ back, band }) catch {};
+        _ = app.act(.addColourArea, .{ back, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 5.5 } }) catch {};
+        _ = app.act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back name", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 30, .bottom = 30 } }, .colour_slot = "ink", .text = "STARWARD ESTATES" } }) catch {};
+        _ = app.act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back kind", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 42, .bottom = 20 } }, .colour_slot = "ink", .text = kind } }) catch {};
+    }
+    _ = app.act(.addColourArea, .{ deed, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 68.5 } }) catch {};
+    _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 68.5, .bottom = 5.5 } }) catch {};
+    // The faces' sketches have spaces of their own: the canvas stays shown.
+    if (app.state.model.spaces.items.len > spaces) app.state.context = .{ .space = 0 };
+    const id = app.startBuildSheet(deed, 3) orelse return;
+    _ = app.act(.addSheetColumn, .{ id, null, "design" }) catch {};
+    const si = app.state.model.sheetIndex(id) orelse return;
+    const design = app.state.model.sheets.items[si].columns.items.len - 1;
+    _ = app.act(.setSheetColumnMeasure, .{ id, design, layout.model.ColumnMeasure{ .kind = .reference, .of = .prototype } }) catch {};
+    const Col = struct {
+        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
+            const k = app.state.model.sheetIndex(sid) orelse return null;
+            for (app.state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1; // cell 0 is the row's name
+            return null;
+        }
+    };
+    _ = app.act(.addSheetColumn, .{ id, null, "price" }) catch {};
+    const ar = dvui.currentWindow().arena();
+    for (app.starward_deeds, 0..) |d, k| {
+        if (k > 0) _ = app.act(.addSheetRow, .{ id, null, d.name }) catch return;
+        _ = app.act(.setSheetCell, .{ id, k, 0, d.name }) catch {};
+        if (Col.of(id, "title")) |c| _ = app.act(.setSheetCell, .{ id, k, c, d.name }) catch {};
+        if (Col.of(id, "price")) |c| _ = app.act(.setSheetCell, .{ id, k, c, std.fmt.allocPrint(ar, "{d} cr", .{d.price}) catch "" }) catch {};
+        const v = d.rents();
+        const value_cols = [_][]const u8{ "rent", "1 dome", "2 domes", "3 domes", "4 domes", "tower" };
+        for (value_cols, v) |name, x| if (Col.of(id, name)) |c| {
+            _ = app.act(.setSheetCell, .{ id, k, c, if (x == 0) "" else std.fmt.allocPrint(ar, "{d}", .{x}) catch "" }) catch {};
+        };
+        if (Col.of(id, "band")) |c| _ = app.act(.setSheetCell, .{ id, k, c, d.band }) catch {};
+        if (Col.of(id, "ink")) |c| _ = app.act(.setSheetCell, .{ id, k, c, d.ink() }) catch {};
+        if (d.station) _ = app.act(.setSheetCell, .{ id, k, design + 1, "Station" }) catch {};
+    }
+    // A price list beside the deck: a canvas table mirroring the sheet,
+    // from its titles to its towers.
+    const list = app.act(.addCanvasTable, .{ Parent{ .space = app.shown_space }, "Price list", geom.Point{ .x = 205, .y = 0 }, 150.0, id, style, app.tablePen() }) catch return;
+    if (for (app.state.model.tablesIn(.{ .space = app.shown_space })) |ct| {
+        if (ct.id == list) break ct;
+    } else null) |ct| {
+        var t = ct;
+        t.source.first_col = 1;
+        t.source.cols = 7;
+        t.table.columns = &.{ .{ .width = 40 }, .{}, .{}, .{}, .{}, .{}, .{} };
+        t.table.rules = .{ .header = true, .rows = true, .frame = true };
+        _ = app.act(.setCanvasTable, .{ Parent{ .space = app.shown_space }, list, t }) catch {};
+    }
+    // A plan printing them on Letter (plan 5): nine to a sheet, cut on a
+    // trimmer, backs on the reverse.
+    if (app.act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
+        if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
+            .name = "Print the deeds",
+            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .sheets = &.{id}, .method = .guillotine, .backs = .long_edge } }},
+        }}) catch {};
+    } else |_| {}
+    app.state.context = .{ .sheet = id };
+    app.state.view.fit = .{ .x0 = -10, .y0 = -8 * 88 - 10, .x1 = 205 + 150 + 10, .y1 = 10 };
+}
+
+/// GRAVEN_SAMPLE=board: the deeds (`loadDeedsSample`), then the Starward
+/// Estates board (plan 7): a 500 mm square panel, a closed track round
+/// it 64 mm deep holding the board's 32 spaces from a build sheet of its
+/// own, each lot row naming its deed's row (its title, price and colour
+/// read through), the title in the middle.
+pub fn loadBoardSample() void {
+    // In the guide's project the deeds are a part of their own (their
+    // chapter's), whose rows the lots name; the sample alone keeps them
+    // in its one part.
+    if (!app.starter_unfinished) loadDeedsSample();
+    const style = app.labelStyle() catch return;
+    app.starwardFace(style, "Medium");
+    const space = app.state.model.spaces.items[app.shown_space].id;
+    const pi = app.act(.placePanel, .{layout.model.Panel{ .name = "Board", .space = space, .origin = .{ .x = 420, .y = -500 }, .w = 500, .h = 500 }}) catch return;
+    const depth = 64.0;
+    const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x9a, .g = 0xa5, .b = 0xb1 } }};
+    const ink: layout.art.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
+    const lot = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Board lot",
+        .unit = depth,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{52.0 / depth},
+        .heights = &.{1},
+        .body_inset = .all(0),
+        .face_inset = .all(2),
+        .colours = band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 18, .bottom = 30 } }, .colour = ink },
+            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 46, .bottom = 4 } }, .colour = ink },
+        },
+    }}) catch return;
+    _ = app.act(.addColourArea, .{ lot, "band", layout.model.Sides{ .left = 0.5, .right = 0.5, .top = 0.5, .bottom = 48 } }) catch {};
+    const station = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Board station",
+        .unit = depth,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{52.0 / depth},
+        .heights = &.{1},
+        .face_inset = .all(2),
+        .colours = band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 8, .bottom = 40 } }, .colour = ink },
+            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 46, .bottom = 4 } }, .colour = ink },
+        },
+    }}) catch return;
+    _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 18, .right = 18, .top = 26, .bottom = 22 } }) catch {};
+    const event_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x1f, .g = 0x8a, .b = 0x8a } }};
+    const event = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Board event",
+        .unit = depth,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{52.0 / depth},
+        .heights = &.{1},
+        .face_inset = .all(2),
+        .colours = event_band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 22, .bottom = 22 } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
+        },
+    }}) catch return;
+    _ = app.act(.addColourArea, .{ event, "band", layout.model.Sides{ .left = 3, .right = 3, .top = 16, .bottom = 16 } }) catch {};
+    const corner_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0xe8, .g = 0x6a, .b = 0x1c } }};
+    const corner = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Board corner",
+        .unit = depth,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{1},
+        .heights = &.{1},
+        .face_inset = .all(3),
+        .colours = corner_band,
+        .tracks = &.{
+            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 20, .bottom = 20 } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
+        },
+    }}) catch return;
+    _ = app.act(.addColourArea, .{ corner, "band", layout.model.Sides{ .left = 1, .right = 1, .top = 1, .bottom = 1 } }) catch {};
+    const panel = Parent{ .panel = pi };
+    const ri = app.act(.addClosedTrack, .{ panel, "Spaces", geom.Point{ .x = 5, .y = 495 }, 490.0, 490.0, lot, layout.model.Ring{ .depth = depth } }) catch return;
+    const flow = app.state.model.trackFlow(panel, ri) orelse return;
+    const id = app.act(.addBuildSheet, .{ "Board sheet", lot, flow.id }) catch return;
+    _ = app.act(.addSheetColumn, .{ id, null, "deed" }) catch {};
+    _ = app.act(.addSheetColumn, .{ id, null, "design" }) catch {};
+    const Col = struct {
+        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
+            const k = app.state.model.sheetIndex(sid) orelse return null;
+            for (app.state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1;
+            return null;
+        }
+    };
+    _ = app.act(.setSheetColumnMeasure, .{ id, Col.of(id, "deed").? - 1, layout.model.ColumnMeasure{ .kind = .reference, .of = .row } }) catch {};
+    _ = app.act(.setSheetColumnMeasure, .{ id, Col.of(id, "design").? - 1, layout.model.ColumnMeasure{ .kind = .reference, .of = .prototype } }) catch {};
+    for (app.starward_board, 0..) |b, k| {
+        if (k > 0) _ = app.act(.addSheetRow, .{ id, null, b.key }) catch return;
+        _ = app.act(.setSheetCell, .{ id, k, 0, b.key }) catch {};
+        if (b.deed.len > 0) _ = app.act(.setSheetCell, .{ id, k, Col.of(id, "deed").?, b.deed }) catch {};
+        if (b.title.len > 0) _ = app.act(.setSheetCell, .{ id, k, Col.of(id, "title").?, b.title }) catch {};
+        if (!std.mem.eql(u8, b.kind, "Board lot")) _ = app.act(.setSheetCell, .{ id, k, Col.of(id, "design").?, b.kind }) catch {};
+    }
+    // The game's name in the middle (the guide's board chapter leaves it
+    // for the user to draw and fill: plan 13).
+    if (!app.starter_unfinished) {
+        const big = app.act(.addStyle, .{ "Board title", .{ .cap_height = 16 } }) catch return;
+        app.starwardFace(big, "SemiBold");
+        const pitch = 24.0;
+        const r = app.state.model.addTracks(panel, .{ .name = "Title", .origin = .{ .x = 80, .y = 270 }, .style = big, .count = 1, .length = 340.0 / pitch, .pitch = pitch }) catch return;
+        app.state.model.regionsIn(panel)[r].alignment = .centre;
+        app.state.model.insertRun(panel, r, 0, .{ .style = big, .content = "STARWARD ESTATES" }) catch {};
+    }
+    // Folded in four (plan 8), 4 mm hinges; a plan printing it whole on
+    // Letter, tiled, and making it a folding board.
+    // The guide's board chapter leaves both for the user (`starter_unfinished`).
+    if (!app.starter_unfinished) if (layout.model.Fold.preset(dvui.currentWindow().arena(), .quad, 500, 500, 4)) |f| {
+        _ = app.act(.setPanelFolds, .{ pi, f }) catch {};
+    } else |_| {};
+    const board_id = app.state.model.panels.items[pi].id;
+    if (for (app.state.model.processes.items) |pr| {
+        if (std.mem.eql(u8, pr.profile.name, "Generic office inkjet printer")) break pr.id;
+    } else null) |printer| {
+        if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
+            .name = "Make the board",
+            .parts = &.{.{ .panel = board_id, .leaves = true }},
+            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .panels = &.{board_id}, .join = .overlap } }},
+        }}) catch {};
+    }
+    app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+    app.state.context = .{ .region = .{ .parent = panel, .region = ri } };
+    app.state.view.fit = .{ .x0 = 410, .y0 = -510, .x1 = 930, .y1 = 10 };
+}
+
+/// GRAVEN_SAMPLE=pieces: Starward Estates' playing pieces (plan 9): six
+/// rockets from an STL reference, one a player in their colour, and the
+/// domes and orbital towers as flat extruded tokens, each from a build
+/// sheet; a plan printing them on an FDM printer, laid out on its bed,
+/// plates kept to its four filament slots.
+pub fn loadPiecesSample() void {
+    const m = &app.state.model;
+    const ar = dvui.currentWindow().arena();
+    // The rocket's STL, made into the cache.
+    const cache = platform.appDir(ar, .cache) catch return;
+    const dir = std.fs.path.join(ar, &.{ cache, "samples" }) catch return;
+    std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {};
+    const path = std.fs.path.join(ar, &.{ dir, "starward-rocket.stl" }) catch return;
+    if (!app.writeWhole(path, app.rocketStl(ar) catch return)) return;
+    const ri = app.act(.addReference3d, .{ "Starward rocket", path, layout.model.Up3d.z }) catch return;
+    const rocket_ref = m.references3d.items[ri].id;
+    const body: []const layout.model.ColourSlot = &.{.{ .name = "colour", .color = .{ .r = 0xee, .g = 0xec, .b = 0xe6 } }};
+    const rocket = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Rocket",
+        .unit = 30,
+        .widths = &.{1},
+        .heights = &.{1},
+        .colours = body,
+        .solids = &.{.{ .reference = rocket_ref }},
+    }}) catch return;
+    const dome = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Dome",
+        .unit = 12,
+        .widths = &.{1},
+        .heights = &.{1},
+        .colours = body,
+        .depth = 7,
+    }}) catch return;
+    const tower = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Orbital tower",
+        .unit = 12,
+        .widths = &.{1},
+        .heights = &.{2},
+        .colours = body,
+        .depth = 10,
+    }}) catch return;
+    const Col = struct {
+        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
+            const k = app.state.model.sheetIndex(sid) orelse return null;
+            for (app.state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1;
+            return null;
+        }
+    };
+    const Row = struct { name: []const u8, qty: []const u8, colour: []const u8 };
+    const players = [_]Row{
+        .{ .name = "Red rocket", .qty = "1", .colour = "crimson" },
+        .{ .name = "Gold rocket", .qty = "1", .colour = "gold" },
+        .{ .name = "Blue rocket", .qty = "1", .colour = "deepskyblue" },
+        .{ .name = "Green rocket", .qty = "1", .colour = "seagreen" },
+        .{ .name = "Violet rocket", .qty = "1", .colour = "mediumorchid" },
+        .{ .name = "Orange rocket", .qty = "1", .colour = "darkorange" },
+    };
+    var ids: [3]layout.model.ObjectId = undefined;
+    const sets = [_]struct { proto: layout.model.PrototypeId, rows: []const Row }{
+        .{ .proto = rocket, .rows = &players },
+        .{ .proto = dome, .rows = &.{.{ .name = "Domes", .qty = "32", .colour = "seagreen" }} },
+        .{ .proto = tower, .rows = &.{.{ .name = "Towers", .qty = "12", .colour = "crimson" }} },
+    };
+    for (sets, &ids) |set, *sid| {
+        const id = app.startBuildSheet(set.proto, 2) orelse return;
+        sid.* = id;
+        for (set.rows, 0..) |row, k| {
+            if (k > 0) _ = app.act(.addSheetRow, .{ id, null, row.name }) catch return;
+            _ = app.act(.setSheetCell, .{ id, k, 0, row.name }) catch {};
+            if (Col.of(id, "Quantity")) |c| _ = app.act(.setSheetCell, .{ id, k, c, row.qty }) catch {};
+            if (Col.of(id, "colour")) |c| _ = app.act(.setSheetCell, .{ id, k, c, row.colour }) catch {};
+        }
+    }
+    if (app.act(.addProcess, .{layout.model.process.builtin("Generic FDM, 0.4 mm nozzle").?})) |printer| {
+        if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
+            .name = "Print the pieces",
+            .operations = &.{.{ .name = "Print", .process = printer, .bed = .{ .sheets = &ids } }},
+        }}) catch {};
+    } else |_| {}
+    app.state.context = .{ .sheet = ids[0] };
+}
+
+/// GRAVEN_SAMPLE=rulebook: Starward Estates' rulebook (plan 10): a page
+/// layout (140 × 200 mm, a body track, a running head with the article's
+/// name and a folio, page fields filled on each page), the rules as one
+/// article whose pages are made as the text needs them, its overview of
+/// spreads opened, and a plan printing it as a saddle-stitched booklet
+/// on A4 (`GRAVEN_PLAN_VIEW=1`: its contact sheets).
+pub fn loadRulebookSample() void {
+    const m = &app.state.model;
+    const body = app.act(.addStyle, .{ "Rule text", .{ .cap_height = 2.0 } }) catch return;
+    app.starwardFace(body, "Regular");
+    const head = app.act(.addStyle, .{ "Rule heading", .{ .cap_height = 3.2 } }) catch return;
+    app.starwardFace(head, "SemiBold");
+    const small = app.act(.addStyle, .{ "Running head", .{ .cap_height = 1.6 } }) catch return;
+    app.starwardFace(small, "Medium");
+    const li = app.act(.addPageLayout, .{ "Rulebook page", 140.0, 200.0 }) catch return;
+    const lp: Parent = .{ .space = li };
+    const pitch = 5.0;
+    const text = app.act(.addTracks, .{ lp, layout.Model.Tracks{ .name = "Text", .origin = .{ .x = 14, .y = 184 }, .style = body, .count = 33, .length = 112.0 / pitch, .pitch = pitch } }) catch return;
+    _ = app.act(.setRegionBody, .{ lp, text, true }) catch {};
+    const rh = app.act(.addTracks, .{ lp, layout.Model.Tracks{ .name = "Running head", .origin = .{ .x = 14, .y = 194 }, .kind = .track, .style = small, .count = 1, .length = 112.0 / 4.0, .pitch = 4 } }) catch return;
+    m.regionsIn(lp)[rh].alignment = .centre;
+    _ = app.act(.insertText, .{ lp, rh, layout.model.FlowPos{ .index = 0 }, "STARWARD ESTATES  ·  {article}", small }) catch {};
+    const folio = app.act(.addTracks, .{ lp, layout.Model.Tracks{ .name = "Folio", .origin = .{ .x = 14, .y = 10 }, .kind = .track, .style = small, .count = 1, .length = 112.0 / 4.0, .pitch = 4 } }) catch return;
+    m.regionsIn(lp)[folio].alignment = .centre;
+    _ = app.act(.insertText, .{ lp, folio, layout.model.FlowPos{ .index = 0 }, "{page}", small }) catch {};
+    const flow = app.act(.addFlow, .{"Rules"}) catch return;
+    const ai = app.act(.addArticle, .{ "Rules of play", m.spaces.items[li].id, flow }) catch return;
+    const id = m.articles.items[ai].id;
+    const ar = dvui.currentWindow().arena();
+    const pages = m.articlePages(ar, id) catch return;
+    if (pages.len == 0) return;
+    const p1 = pages[0] orelse return;
+    const pp: Parent = .{ .space = p1 };
+    var pos: layout.model.FlowPos = .{ .index = 0 };
+    for (app.starward_rules, 0..) |sec, k| {
+        if (k > 0) pos = app.act(.breakAt, .{ pp, 0, pos, true }) catch return;
+        pos = app.act(.insertText, .{ pp, 0, pos, sec[0], head }) catch return;
+        pos = app.act(.breakAt, .{ pp, 0, pos, true }) catch return;
+        pos = app.act(.insertText, .{ pp, 0, pos, sec[1], body }) catch return;
+    }
+    if (app.act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
+        if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
+            .name = "Print the rulebook",
+            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .article = id, .media = .{ .name = "A4", .w = 210, .h = 297 }, .landscape = true, .backs = .short_edge } }},
+        }}) catch {};
+    } else |_| {}
+    if (m.overviewOf(id)) |ov| {
+        app.shown_space = ov;
+        app.state.context = .{ .space = ov };
+    }
+}
+
+pub fn loadDialSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    const r = app.sketch_edit orelse return;
+    const pi = std.math.pi;
+    const Made = struct {
+        fn obj(g: ?u32) ?skl.GroupId {
+            const it = app.skItem() orelse return null;
+            return skl.composite.objectOf(it.sketch, g orelse return null);
+        }
+    };
+    const clock = Made.obj(app.skEdit(.{ .dial = .{ .c = .{ .x = -35, .y = 0 }, .radii = app.dialRadii(30), .t = .{ pi / 2.0, pi / 2.0 - 2 * pi }, .large = 12, .small = 4 } })) orelse return;
+    const gauge = Made.obj(app.skEdit(.{ .dial = .{ .c = .{ .x = 40, .y = 0 }, .radii = .{ 30, 25, 27.5, 20 }, .t = .{ 1.25 * pi, 1.25 * pi - 1.5 * pi }, .large = 10, .small = 1 } })) orelse return;
+    // A text sheet of the labels, a row each: its default column the
+    // hours, a second the gauge's percentages.
+    var rows: [24][]const u8 = undefined;
+    for (0..12) |k| {
+        rows[2 * k] = std.fmt.allocPrint(dvui.currentWindow().arena(), "Hour {d}", .{k + 1}) catch return;
+        rows[2 * k + 1] = std.fmt.allocPrint(dvui.currentWindow().arena(), "{d}", .{if (k == 0) 12 else k}) catch return;
+    }
+    const langs = [_][]const u8{"Percent"};
+    const sheet = app.act(.makeRowsSheet, .{ "Dial labels", &langs, &rows }) catch return;
+    for (0..11) |k| {
+        var b: [16]u8 = undefined;
+        // Column 0 is the rows' names: the cells from 1.
+        _ = app.act(.setSheetCell, .{ sheet, k, 2, std.fmt.bufPrint(&b, "{d}", .{k * 10}) catch "" }) catch {};
+    }
+    const style = app.labelStyleIn(null) catch return;
+    const pitch = app.styleLinePitch(style) orelse app.styleLinePitch(null) orelse 4;
+    _ = app.act(.setDialLabels, .{ r.sketch, clock, sheet, 0, style, pitch, 3 * pitch }) catch {};
+    _ = app.act(.setDialLabels, .{ r.sketch, gauge, sheet, 1, style, 0.8 * pitch, 2.4 * pitch }) catch {};
+    _ = app.act(.setDialOrientation, .{ r.sketch, gauge, false, 0 }) catch {};
+    if (app.skItem()) |it| app.skSelectObject(it.sketch, gauge, false, null);
+}
+
+pub fn loadRoundRectSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    const lib = skl.library;
+    const a = app.skEdit(.{ .round_rect = .{ .variant = .centre, .b = lib.roundRectBox(.centre, .{ .x = -30, .y = 0 }, .{ .x = -5, .y = 15 }) } }) orelse return;
+    const b = app.skEdit(.{ .round_rect = .{ .variant = .corners, .b = .{ .x0 = 10, .y0 = -12, .x1 = 50, .y1 = 18 } } }) orelse return;
+    const it = app.skItem() orelse return;
+    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
+    const ob = skl.composite.objectOf(it.sketch, b) orelse return;
+    if ((it.sketch.groups.get(ob) catch return).paramNamed("r")) |p| _ = app.skEdit(.{ .param_apply = .{ .object = ob, .param = p.id, .value = 6 } });
+    if (app.skItem()) |now| app.skSelectObject(now.sketch, oa, false, null);
+}
+
+/// GRAVEN_SAMPLE=builder: a sketch drawn through the topology builder
+/// (`SketchEdit.path`): a plate outline by lines and tangent arcs (its
+/// top corners), its width the parameter `w`, which names a fastener
+/// sheet's cell (`Mine.M3.Clearance_normal * 12`), its side 30.
+pub fn loadBuilderSample() void {
+    const fid = app.act(.addBuiltinSheet, .{"iso-metric-coarse"}) catch return;
+    _ = app.act(.copySheet, .{ fid, "Mine" }) catch return;
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    _ = app.skEdit(.{ .param = .{ .name = "w", .expr = "Mine.M3.Clearance_normal * 12" } });
+    const topo = layout.model.topo_;
+    var b: topo.Builder = .init(std.heap.page_allocator, 0);
+    defer b.deinit();
+    const w: topo.builder.ExprId = @fromBackingInt(@intCast(0));
+    const h: topo.builder.ExprId = @fromBackingInt(@intCast(1));
+    _ = b.moveTo(.at(0, 0)).lineTo(.{ .x = .ref(w), .y = .of(0) });
+    const bottom = b.last();
+    _ = b.lineTo(.{ .x = .ref(w), .y = .ref(h) });
+    const right = b.last();
+    const wl: topo.builder.ExprId = @fromBackingInt(@intCast(2));
+    _ = b.tangentArcTo(.{ .x = .ref(wl), .y = .of(40) });
+    _ = b.lineTo(.at(10, 40));
+    _ = b.tangentArcTo(.at(0, 30));
+    _ = b.close();
+    _ = b.constrain(.{ .horizontal = bottom }).constrain(.{ .vertical = right });
+    _ = b.constrain(.{ .length = .{ .edge = bottom, .value = .ref(w) } });
+    _ = b.constrain(.{ .length = .{ .edge = right, .value = .ref(h) } });
+    const path = b.path() catch return;
+    _ = app.skEdit(.{ .path = .{ .path = path, .exprs = &.{ "w", "30", "w - 10" } } });
+}
+
+pub fn loadSlotsSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    const a = app.skEdit(.{ .slot = .{ .c0 = .{ .x = -40, .y = 12 }, .c1 = .{ .x = -10, .y = 12 }, .r = 6 } }) orelse return;
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = a + skl.library.Slot.side } } } });
+    _ = app.skEdit(.{ .slot = .{ .c0 = .{ .x = -40, .y = -22 }, .c1 = .{ .x = -18, .y = -8 }, .r = 3.5 } });
+    _ = app.skEdit(.{ .arc_slot = .{ .ends = .round, .c = .{ .x = 22, .y = -10 }, .r = 22, .t0 = std.math.degreesToRadians(30), .t1 = std.math.degreesToRadians(150), .w = 7 } });
+    _ = app.skEdit(.{ .arc_slot = .{ .ends = .flat, .c = .{ .x = 22, .y = -10 }, .r = 12, .t0 = std.math.degreesToRadians(200), .t1 = std.math.degreesToRadians(340), .w = 5 } });
+    const it = app.skItem() orelse return;
+    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
+    app.skSelectObject(it.sketch, oa, false, null);
+}
+
+pub fn loadFilletsSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    // A plate, 40 x 25, its corners joined, its sides level and upright,
+    // its bottom left on the origin, its width and height dimensioned.
+    const pts = [_]geom.Point{ .{ .x = 0, .y = 0 }, .{ .x = 40, .y = 0 }, .{ .x = 40, .y = 25 }, .{ .x = 0, .y = 25 } };
+    var e: [4]u32 = undefined;
+    for (0..4) |i| e[i] = app.skEdit(.{ .segment = .{ .a = pts[i], .b = pts[(i + 1) % 4] } }) orelse return;
+    for (0..4) |i| _ = app.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = e[i], .role = .end }, .{ .geom = e[(i + 1) % 4], .role = .start } } } } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = e[0], .role = .start }, .{ .geom = skl.origin } } } } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = e[0] } } } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = e[2] } } } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = e[1] } } } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = e[3] } } } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = e[0], .role = .start }, .b = .{ .geom = e[0], .role = .end }, .value = 40 } } } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = e[1], .role = .start }, .b = .{ .geom = e[1], .role = .end }, .value = 25 } } } });
+    // The top right rounded, 6; the bottom right cut, 4.
+    const f = app.skEdit(.{ .fillet = .{ .kind = .fillet, .a = e[1], .keep_a = pts[1], .b = e[2], .keep_b = pts[3], .size = 6 } }) orelse return;
+    _ = app.skEdit(.{ .fillet = .{ .kind = .chamfer, .a = e[0], .keep_a = pts[0], .b = e[1], .keep_b = pts[2], .size = 4 } });
+    // A rectangle (a library object), its top right corner rounded, 3.
+    const r = app.skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = 55, .y0 = 0, .x1 = 80, .y1 = 18 } } }) orelse return;
+    if (app.skItem()) |it| if (skl.composite.objectOf(it.sketch, r)) |ro| {
+        if (it.sketch.groups.get(ro)) |g| {
+            // Its two edges at (80, 18).
+            var at: [2]u32 = undefined;
+            var n: usize = 0;
+            for (g.geometry.items) |gi| {
+                const q0 = it.sketch.point(.{ .geom = gi, .role = .start }) catch continue;
+                const q1 = it.sketch.point(.{ .geom = gi, .role = .end }) catch continue;
+                const hit = (@abs(q0.x - 80) < 1e-6 and @abs(q0.y - 18) < 1e-6) or (@abs(q1.x - 80) < 1e-6 and @abs(q1.y - 18) < 1e-6);
+                if (hit and n < 2) {
+                    at[n] = gi;
+                    n += 1;
+                }
+            }
+            if (n == 2) _ = app.skEdit(.{ .fillet = .{ .kind = .fillet, .a = at[0], .keep_a = .{ .x = 55, .y = 0 }, .b = at[1], .keep_b = .{ .x = 55, .y = 0 }, .size = 3 } });
+        } else |_| {}
+    };
+    const it = app.skItem() orelse return;
+    if (skl.composite.objectOf(it.sketch, f)) |o| app.skSelectObject(it.sketch, o, false, null);
+    // The tool on, its corner (the plate's top left) clicked.
+    const want = platform.env("GRAVEN_FILLET_TOOL") orelse return;
+    app.skChooseTool(if (std.mem.eql(u8, want, "chamfer")) .chamfer else .fillet);
+    app.sk_clicks[0] = pts[3];
+    app.sk_given[0] = .{ .on = .{ .point = .{ .geom = e[2], .role = .end } } };
+    app.sk_nclicks = 1;
+}
+
+pub fn loadArcsSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    const lib = skl.library;
+    const a = app.skEdit(.{ .arc = .{ .c = .{ .x = -35, .y = 0 }, .a = .{ .x = -20, .y = 0 }, .b = .{ .x = -35, .y = 15 }, .object = true } }) orelse return;
+    const it = app.skItem() orelse return;
+    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
+    if ((it.sketch.groups.get(oa) catch return).paramNamed("end")) |p| _ = app.skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(200) } });
+    if (app.circleThrough(.{ .x = -5, .y = -5 }, .{ .x = 15, .y = -5 }, .{ .x = 5, .y = 8 })) |c| {
+        _ = app.skEdit(.{ .arc = .{ .c = c, .a = .{ .x = 15, .y = -5 }, .b = .{ .x = -5, .y = -5 }, .by = .three_points, .through = .{ .x = 5, .y = 8 }, .object = true } });
+    }
+    const line = app.skEdit(.{ .segment = .{ .a = .{ .x = 25, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;
+    if (lib.tangentArc(.{ .x = 45, .y = -10 }, .{ .x = 1, .y = 0 }, .{ .x = 55, .y = 5 })) |ta| if (app.skEdit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .object = true } })) |g| {
+        const at: skl.PointRef = .{ .geom = g, .role = if (ta.from_p) .start else .end };
+        _ = app.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, .{ .geom = line, .role = .end } } } } });
+        _ = app.skEdit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = line } } } });
+    };
+    if (app.skItem()) |now| app.skSelectObject(now.sketch, oa, false, null);
+}
+
+/// Circles as library objects: about a centre (its radius applied to
+/// 12, chosen), on a diameter, tangent to a line and tangent to a circle.
+pub fn loadCirclesSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    const lib = skl.library;
+    const a = app.skEdit(.{ .circle = .{ .c = .{ .x = -40, .y = 0 }, .r = 8, .object = true } }) orelse return;
+    const it = app.skItem() orelse return;
+    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
+    if ((it.sketch.groups.get(oa) catch return).paramNamed("r")) |p| _ = app.skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = 12 } });
+    _ = app.skEdit(.{ .circle = .{ .c = .{ .x = -10, .y = 0 }, .r = 8, .object = true } });
+    const line = app.skEdit(.{ .segment = .{ .a = .{ .x = 5, .y = -12 }, .b = .{ .x = 40, .y = -12 } } }) orelse return;
+    if (lib.tangentCircle(.{ .x = 20, .y = -12 }, .{ .x = 0, .y = 1 }, .{ .x = 26, .y = 2 })) |tc| if (app.skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .object = true } })) |g| {
+        _ = app.skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = line, .b = g } } } });
+    };
+    const big = app.skEdit(.{ .circle = .{ .c = .{ .x = 50, .y = 0 }, .r = 7, .object = true } }) orelse return;
+    if (lib.tangentCircle(.{ .x = 57, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 61, .y = 6 })) |tc| if (app.skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .object = true } })) |g| {
+        _ = app.skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = big, .b = g } } } });
+    };
+    if (app.skItem()) |now| app.skSelectObject(now.sketch, oa, false, null);
+}
+
+/// GRAVEN_SAMPLE=sketch-transforms: objects in a sketch with transforms
+/// over their geometry as made: a circle (r 10) skewed 30° and squashed to
+/// 70 %, an exact ellipse now, a line outside it held tangent (evaluated
+/// in the circle's own frame, where tangency is the same); a rectangle
+/// (30 × 20) turned 30°, a line's end held to its corner (after the turn).
+/// The circle is chosen: its parameter still says r 10.
+pub fn loadSketchTransformsSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    const c = app.skEdit(.{ .circle = .{ .c = .{ .x = -30, .y = 0 }, .r = 10, .object = true } }) orelse return;
+    var it = app.skItem() orelse return;
+    const oc = skl.composite.objectOf(it.sketch, c) orelse return;
+    _ = app.skEdit(.{ .object_transform = .{ .object = oc, .xf = .{ .skew_x = std.math.degreesToRadians(30), .scale_y = 0.7 } } });
+    const line = app.skEdit(.{ .segment = .{ .a = .{ .x = -55, .y = -14 }, .b = .{ .x = -5, .y = -12 } } }) orelse return;
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = line, .b = c } } } });
+    // r as made, applied again: the tangent line follows.
+    it = app.skItem() orelse return;
+    if ((it.sketch.groups.get(oc) catch return).paramNamed("r")) |p| _ = app.skEdit(.{ .param_apply = .{ .object = oc, .param = p.id, .value = 10 } });
+    const rg = app.skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = 10, .y0 = -10, .x1 = 40, .y1 = 10 } } }) orelse return;
+    it = app.skItem() orelse return;
+    const orr = skl.composite.objectOf(it.sketch, rg) orelse return;
+    // Free to turn: its side held level let go.
+    it = app.skItem() orelse return;
+    {
+        const bottom = (it.sketch.groups.get(orr) catch return).geometry.items[skl.library.Rect.bottom];
+        var k = it.sketch.constraints.items.len;
+        while (k > 0) {
+            k -= 1;
+            const ck = it.sketch.constraints.items[k].kind;
+            if (ck == .parallel and (ck.parallel.a == bottom or ck.parallel.b == bottom)) {
+                _ = app.skEdit(.{ .unconstrain = @intCast(k) });
+                break;
+            }
+        }
+    }
+    _ = app.skEdit(.{ .object_transform = .{ .object = orr, .xf = .{ .rotate = std.math.degreesToRadians(30) } } });
+    it = app.skItem() orelse return;
+    const top = (it.sketch.groups.get(orr) catch return).geometry.items[skl.library.Rect.top];
+    const lead = app.skEdit(.{ .segment = .{ .a = .{ .x = 60, .y = 25 }, .b = .{ .x = 45, .y = 15 } } }) orelse return;
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = lead, .role = .end }, .{ .geom = top, .role = .start } } } } });
+    if (app.skItem()) |now| app.skSelectObject(now.sketch, oc, false, null);
+}
+
+/// Ellipses as library objects: one turned 20° (chosen), and an
+/// elliptical arc beside it.
+pub fn loadEllipsesSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    const a = app.skEdit(.{ .ellipse = .{ .c = .{ .x = -25, .y = 0 }, .major = .{ .x = -8, .y = 0 }, .b = 9 } }) orelse return;
+    const it = app.skItem() orelse return;
+    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
+    if ((it.sketch.groups.get(oa) catch return).paramNamed("angle")) |p| _ = app.skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(20) } });
+    _ = app.skEdit(.{ .ellipse = .{ .c = .{ .x = 25, .y = 0 }, .major = .{ .x = 40, .y = 0 }, .b = 8, .ends = .{ -0.3, 3.6 } } });
+    if (app.skItem()) |now| app.skSelectObject(now.sketch, oa, false, null);
+}
+
+/// GRAVEN_SAMPLE=bezier: Bézier curves in a new sketch: an S-curve
+/// (chosen, its handles shown) with a segment across it, and an arch
+/// closed by a segment, its area filled. GRAVEN_BEZIER_PULL=x,y: the
+/// S-curve's middle then pulled to there.
+pub fn loadBezierSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    const s_curve = app.skEdit(.{ .bezier = .{ .p = .{ .{ .x = -40, .y = -10 }, .{ .x = -30, .y = 25 }, .{ .x = -10, .y = -25 }, .{ .x = 0, .y = 10 } } } }) orelse return;
+    _ = app.skEdit(.{ .segment = .{ .a = .{ .x = -45, .y = 0 }, .b = .{ .x = 5, .y = 0 } } });
+    const arch = app.skEdit(.{ .bezier = .{ .p = .{ .{ .x = 15, .y = -10 }, .{ .x = 15, .y = 20 }, .{ .x = 45, .y = 20 }, .{ .x = 45, .y = -10 } } } }) orelse return;
+    const base = app.skEdit(.{ .segment = .{ .a = .{ .x = 15, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .start }, .{ .geom = base, .role = .start } } } } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .end }, .{ .geom = base, .role = .end } } } } });
+    const r = app.sketch_edit.?;
+    for ([_]u32{ s_curve, arch, base }) |g| _ = app.act(.setInk, .{ r.sketch, g, true }) catch {};
+    if (app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Blue", .color = .hex("#3a7fc0"), .pattern = .solid }})) |id| {
+        _ = app.act(.setCurrentFill, .{id}) catch {};
+        _ = app.act(.setFill, .{ r.sketch, @as([]const u32, &.{ arch, base }), true, true }) catch {};
+    } else |_| {}
+    if (platform.env("GRAVEN_BEZIER_PULL")) |v| {
+        var parts = std.mem.splitScalar(u8, v, ',');
+        const x = std.fmt.parseFloat(f64, parts.first()) catch 0;
+        const y = std.fmt.parseFloat(f64, parts.next() orelse "0") catch 0;
+        _ = app.skEdit(.{ .bezier_pull = .{ .g = s_curve, .t = 0.5, .to = .{ .x = x, .y = y } } });
+    }
+    app.skClickSelect(.{ .curve = s_curve }, false);
+    app.state.view.cx = 2;
+    app.state.view.cy = 0;
+    app.state.view.ppm = 12;
+    app.state.view.fit = null;
+}
+
+/// Divided paths (the owner, 2026-11-30): a Bézier S-curve in 12 parts
+/// (every third mark longer), a circle in 24 (every sixth), and a path
+/// of a segment, a quarter arc and a segment in 8; the S-curve's marks
+/// chosen.
+pub fn loadWiresSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    const s_curve = app.skEdit(.{ .bezier = .{ .p = .{ .{ .x = -60, .y = -10 }, .{ .x = -50, .y = 25 }, .{ .x = -30, .y = -25 }, .{ .x = -20, .y = 10 } } } }) orelse return;
+    const circle = app.skEdit(.{ .circle = .{ .c = .{ .x = 10, .y = 0 }, .r = 15 } }) orelse return;
+    // Down, round a quarter (counter-clockwise from its left to its
+    // bottom), then across.
+    const s1 = app.skEdit(.{ .segment = .{ .a = .{ .x = 35, .y = 15 }, .b = .{ .x = 35, .y = -5 } } }) orelse return;
+    const arc = app.skEdit(.{ .arc = .{ .c = .{ .x = 45, .y = -5 }, .a = .{ .x = 35, .y = -5 }, .b = .{ .x = 45, .y = -15 } } }) orelse return;
+    const s2 = app.skEdit(.{ .segment = .{ .a = .{ .x = 45, .y = -15 }, .b = .{ .x = 65, .y = -15 } } }) orelse return;
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = s1, .role = .end }, .{ .geom = arc, .role = .start } } } } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arc, .role = .end }, .{ .geom = s2, .role = .start } } } } });
+    const w_s = app.skEdit(.{ .wire = .{ .found = &.{.{ .geom = s_curve }}, .count = 12 } }) orelse return;
+    _ = app.skEdit(.{ .wire_count = .{ .w = w_s, .count = 12, .major = 3 } });
+    const w_c = app.skEdit(.{ .wire = .{ .found = &.{.{ .geom = circle }}, .count = 24 } }) orelse return;
+    _ = app.skEdit(.{ .wire_count = .{ .w = w_c, .count = 24, .major = 6 } });
+    _ = app.skEdit(.{ .wire = .{ .found = &.{ .{ .geom = s1 }, .{ .geom = arc }, .{ .geom = s2 } }, .count = 8 } });
+    app.sk_sel.clearRetainingCapacity();
+    app.sk_sel.append(app.state.gpa, .{ .wire = w_s }) catch {};
+    app.state.view.cx = 2;
+    app.state.view.cy = 0;
+    app.state.view.ppm = 12;
+    app.state.view.fit = null;
+}
+
+pub fn loadTessellationSample() void {
+    app.newSketchInOwnSpace();
+    app.followHome();
+    if (app.sketch_edit == null) return;
+    _ = app.skEdit(.{ .segment = .{ .a = .{ .x = -62, .y = -15 }, .b = .{ .x = -42, .y = -15 } } });
+    _ = app.skEdit(.{ .arc = .{ .c = .{ .x = -42, .y = 0 }, .a = .{ .x = -42, .y = -15 }, .b = .{ .x = -42, .y = 15 } } });
+    _ = app.skEdit(.{ .segment = .{ .a = .{ .x = -42, .y = 15 }, .b = .{ .x = -62, .y = 15 } } });
+    _ = app.skEdit(.{ .segment = .{ .a = .{ .x = -62, .y = 15 }, .b = .{ .x = -62, .y = -15 } } });
+    const square = [_]geom.Point{ .{ .x = -15, .y = -15 }, .{ .x = 15, .y = -15 }, .{ .x = 15, .y = 15 }, .{ .x = -15, .y = 15 } };
+    for (square, 0..) |p, i| _ = app.skEdit(.{ .segment = .{ .a = p, .b = square[(i + 1) % 4] } });
+    _ = app.skEdit(.{ .circle = .{ .c = .{ .x = 40, .y = 0 }, .r = 15 } });
+    const Made = struct {
+        fn obj(g: ?u32) ?skl.GroupId {
+            const it = app.skItem() orelse return null;
+            return skl.composite.objectOf(it.sketch, g orelse return null);
+        }
+        fn set(o: ?skl.GroupId, name: []const u8, v: f64) void {
+            _ = app.skEdit(.{ .object_prop = .{ .object = o orelse return, .name = name, .value = v } });
+        }
+    };
+    _ = app.skEdit(.{ .tessellate = .{ .at = .{ .x = -50, .y = 0 }, .sides = 6, .spacing = 6 } });
+    const s = Made.obj(app.skEdit(.{ .tessellate = .{ .at = .{ .x = 0, .y = 0 }, .sides = 4, .spacing = 7, .whole = true } }));
+    Made.set(s, "angle", 15 * std.math.pi / 180.0);
+    Made.set(s, "margin", 2);
+    const t = Made.obj(app.skEdit(.{ .tessellate = .{ .at = .{ .x = 40, .y = 0 }, .sides = 3, .spacing = 5 } }));
+    Made.set(t, "margin", 1.5);
+    if (t) |o| if (app.skItem()) |it| app.skSelectObject(it.sketch, o, false, null);
+}
+
+/// GRAVEN_WORK_AREA: a frame "Work area" bounded by `v` (x0,y0,x1,y1 mm)
+/// holding the canvas's panels, shown.
+pub fn sampleWorkArea(v: []const u8) void {
+    var it = std.mem.splitScalar(u8, v, ',');
+    var c: [4]f64 = undefined;
+    for (&c) |*x| x.* = std.fmt.parseFloat(f64, it.next() orelse return) catch return;
+    const f = app.act(.addFrame, .{ @as([]const u8, "Work area"), @as(?geom.Box, .{ .x0 = c[0], .y0 = c[1], .x1 = c[2], .y1 = c[3] }) }) catch return;
+    var ids: std.ArrayList(ObjectId) = .empty;
+    const cv = app.state.model.canvasIndex() orelse return;
+    for (app.state.model.panels.items) |pn| if (pn.space == app.spaceId(cv)) ids.append(app.state.gpa, pn.id) catch {};
+    if (ids.items.len > 0) _ = app.act(.moveToSpace, .{ @as([]const ObjectId, ids.items), f }) catch {};
+    app.shown_space = f;
+    app.state.context = .{ .space = f };
+    app.state.view.fit = .{ .x0 = c[0] - 20, .y0 = c[1] - 20, .x1 = c[2] + 20, .y1 = c[3] + 20 };
+}
+
+/// GRAVEN_SAMPLE=sketch: the ready-made rectangle sketch edited on the
+/// canvas, its width dimension moved below it (extension lines) and its
+/// value along, its height's to the right: dimensions after drafting
+/// practice, to look at.
+/// Three text columns in a panel, kept by constraints to two construction
+/// lines on the canvas (`GRAVEN_SAMPLE=columns`): the first column's top
+/// 12 mm below the horizontal line and its left 8 mm right of the
+/// vertical one (ends in different frames), its width 55 mm, gutters of
+/// 6 mm, the others as wide as it and level with it.
+pub fn loadColumnsSample() !void {
+    return loadColumnsSampleWith(true);
+}
+
+pub fn loadColumnsSampleWith(constrained: bool) !void {
+    const m = &app.state.model;
+    const space = app.shown_space;
+    const style = try app.labelStyle();
+    const p = try m.placePanel(.{ .name = "Panel", .space = m.spaces.items[space].id, .origin = .{ .x = 30, .y = 20 }, .w = 210, .h = 150 });
+    var ids: [3]layout.model.ObjectId = undefined;
+    for ([_]f64{ 15, 80, 150 }, [_]f64{ 48, 60, 44 }, [_]f64{ 125, 118, 121 }, 0..) |x, w, top, k| {
+        var nb: [16]u8 = undefined;
+        const r = try m.addTracks(.{ .panel = p }, .{ .name = try std.fmt.bufPrint(&nb, "Column{d}", .{k + 1}), .origin = .{ .x = x, .y = top }, .style = style, .count = 16, .length = w / 6, .pitch = 6 });
+        ids[k] = m.panels.items[p].regions.items[r].id;
+    }
+    const hi = try m.addGuide(space, .{ .x = 0, .y = 175 }, 0);
+    m.spaces.items[space].guides.items[hi].lock = .horizontal;
+    const hid = m.spaces.items[space].guides.items[hi].id;
+    const vi = try m.addGuide(space, .{ .x = 40, .y = 0 }, 90);
+    m.spaces.items[space].guides.items[vi].lock = .vertical;
+    const vid = m.spaces.items[space].guides.items[vi].id;
+    try app.hist.snapshot(m);
+    app.state.view.fit = .{ .x0 = 25, .y0 = 15, .x1 = 245, .y1 = 185 };
+    if (!constrained) return;
+    const C = layout.model.Constraint;
+    const list = [_]C{
+        .{ .a = .{ .object = ids[0], .feature = .top }, .b = .{ .object = hid, .feature = .origin_y }, .value = 12, .side = -1 },
+        .{ .a = .{ .object = ids[0], .feature = .left }, .b = .{ .object = vid, .feature = .origin_x }, .value = 8 },
+        .{ .a = .{ .object = ids[0], .feature = .right }, .b = .{ .object = ids[0], .feature = .left }, .value = 55 },
+        .{ .a = .{ .object = ids[1], .feature = .left }, .b = .{ .object = ids[0], .feature = .right }, .value = 6 },
+        .{ .a = .{ .object = ids[2], .feature = .left }, .b = .{ .object = ids[1], .feature = .right }, .value = 6 },
+        .{ .kind = .equal_size, .a = .{ .object = ids[1], .feature = .left }, .b = .{ .object = ids[0], .feature = .left } },
+        // Joins the first: one set of the three (`addConstraint`).
+        .{ .kind = .equal_size, .a = .{ .object = ids[2], .feature = .left }, .b = .{ .object = ids[0], .feature = .left } },
+        .{ .a = .{ .object = ids[1], .feature = .top }, .b = .{ .object = ids[0], .feature = .top } },
+        .{ .a = .{ .object = ids[2], .feature = .top }, .b = .{ .object = ids[0], .feature = .top } },
+    };
+    for (list, 0..) |c, k| {
+        const id = try app.act(.addConstraint, .{c});
+        // The dimensions off the columns: above them, or left of them.
+        const across: f64 = switch (k) {
+            0 => 33,
+            1, 2, 3, 4 => -57,
+            else => 0,
+        };
+        if (across != 0) _ = app.act(.setConstraintPlace, .{ id, layout.model.ConstraintPlace{ .offset = across } }) catch {};
+    }
+    app.state.view.fit = .{ .x0 = 25, .y0 = 15, .x1 = 245, .y1 = 185 };
+}
+
+/// GRAVEN_SAMPLE=shapes (the owner, 2026-12-02: shaped containers): a
+/// circle on the canvas whose text fits inside it; an ellipse the canvas's
+/// own text flows round; a round-rect promoted to a panel, a hexagon drawn
+/// on it that the panel's text flows round.
+pub fn loadShapesSample() !void {
+    const m = &app.state.model;
+    const space = app.shown_space;
+    const style = try app.labelStyle();
+    const words = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump. Sphinx of black quartz, judge my vow. ";
+    var buf: [words.len * 4]u8 = undefined;
+    for (0..4) |k| @memcpy(buf[k * words.len ..][0..words.len], words);
+    // A circle, its text inside it.
+    const circle = try m.addShape(space, .none, .circle, .{ .x0 = 0, .y0 = 0, .x1 = 80, .y1 = 80 }, 0);
+    _ = try m.addTracks(.{ .panel = circle }, .{ .name = "Inside", .origin = .{ .x = 0, .y = 80 }, .style = style, .count = 16, .length = 80.0 / 5.0, .pitch = 5 });
+    try m.insertRun(.{ .panel = circle }, 0, 0, .{ .style = style, .content = buf[0 .. words.len * 2] });
+    // An ellipse the canvas's text flows round.
+    _ = try m.addShape(space, .none, .ellipse, .{ .x0 = 135, .y0 = 25, .x1 = 175, .y1 = 55 }, 0);
+    const r = try m.addTracks(.{ .space = space }, .{ .name = "Around", .origin = .{ .x = 100, .y = 80 }, .style = style, .count = 16, .length = 110.0 / 5.0, .pitch = 5 });
+    try m.insertRun(.{ .space = space }, r, 0, .{ .style = style, .content = &buf });
+    // A round-rect promoted to a panel, a hexagon on it.
+    const rr = try m.addShape(space, .none, .round_rect, .{ .x0 = 0, .y0 = -90, .x1 = 210, .y1 = -15 }, 0);
+    try m.setShapeParam(rr, "r", 12);
+    try m.setPanelPromoted(rr, true);
+    try m.setPanelMargins(rr, .all(5));
+    const pid = m.panels.items[rr].id;
+    _ = try m.addShape(space, pid, .polygon, .{ .x0 = 80, .y0 = -75, .x1 = 130, .y1 = -30 }, 6);
+    const po = m.panels.items[rr].origin;
+    _ = try m.addTracks(.{ .panel = rr }, .{ .name = "Text", .origin = .{ .x = 0, .y = -15 - po.y }, .style = style, .count = 16, .length = 210.0 / 5.0, .pitch = 5 });
+    try m.insertRun(.{ .panel = rr }, 0, 0, .{ .style = style, .content = buf[0 .. words.len * 2] });
+    try app.hist.snapshot(m);
+    app.state.view.fit = .{ .x0 = -10, .y0 = -100, .x1 = 220, .y1 = 90 };
+}
+
+pub fn loadSketchSample() void {
+    const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
+    // Placed on the canvas as New sketch places one (a view of it there),
+    // so it stays there, chosen again, once left.
+    const vi = app.act(.addSketchView, .{ app.shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
+    app.enterSketch(.{ .space = app.shown_space, .index = vi });
+    const sk = &app.state.model.sketches.items[index].sketch;
+    for (sk.constraints.items, 0..) |c, ci| {
+        if (std.mem.eql(u8, c.expr, "w")) _ = app.skEdit(.{ .place = .{ .c = @intCast(ci), .place = .{ .offset = -12, .text = 3 } } });
+        if (std.mem.eql(u8, c.expr, "h")) _ = app.skEdit(.{ .place = .{ .c = @intCast(ci), .place = .{ .offset = -10 } } });
+    }
+    app.state.view.cx = 0;
+    app.state.view.cy = -3;
+    app.state.view.ppm = 40;
+    app.state.view.fit = null;
+}
+
+/// GRAVEN_SAMPLE=diameters: the rectangle sketch with circles and an arc
+/// beside it, dimensioned across: a driving diameter turned to 30° with
+/// its value beyond the circle, a small circle's reference diameter
+/// (arrows outside), an arc's diameter, a circle's radius.
+pub fn loadDiametersSample() void {
+    loadSketchSample();
+    const big = app.skEdit(.{ .circle = .{ .c = .{ .x = -12, .y = 0 }, .r = 3 } }) orelse return;
+    const small = app.skEdit(.{ .circle = .{ .c = .{ .x = 17, .y = 5 }, .r = 0.6 } }) orelse return;
+    const arc = app.skEdit(.{ .arc = .{ .c = .{ .x = 11, .y = -4 }, .a = .{ .x = 13, .y = -4 }, .b = .{ .x = 9, .y = -4 } } }) orelse return;
+    const ring = app.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 9 }, .r = 2 } }) orelse return;
+    const d0 = app.skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = big, .value = 6 } } } }) orelse return;
+    _ = app.skEdit(.{ .place = .{ .c = d0, .place = .{ .angle = std.math.pi / 6.0, .text = 5.5 } } });
+    const d1 = app.skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = small, .value = 1.2 } } } }) orelse return;
+    _ = app.skEdit(.{ .reference = .{ .c = d1, .on = true } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = arc, .value = 4 } } } });
+    _ = app.skEdit(.{ .constrain = .{ .kind = .{ .radius = .{ .g = ring, .value = 2 } } } });
+    app.state.view.cx = 0;
+    app.state.view.cy = 1;
+    app.state.view.ppm = 28;
+}
+
+/// GRAVEN_SAMPLE=sketch-panel: the ready-made rectangle, its edges and a
+/// circle inside inked, inserted onto the canvas as a panel (the circle a
+/// hole in it).
+/// A polar array of eight on the canvas (GRAVEN_SAMPLE=array), chosen.
+pub fn loadArraySample() void {
+    const gi = app.act(.addArray, .{ Parent{ .space = app.shown_space }, geom.Point{ .x = 0, .y = 0 }, true, @as(u32, 8), @as(u32, 1), geom.Point{ .x = 20, .y = 90 }, @as(f64, 360) }) catch return;
+    app.state.context = .{ .grid = .{ .parent = .{ .space = app.shown_space }, .index = gi } };
+    app.state.view.cx = 0;
+    app.state.view.cy = 0;
+    app.state.view.ppm = 12;
+    app.state.view.fit = null;
+}
+
+/// GRAVEN_SAMPLE=grid-fill (the owner, 2026-11-29): a hexagonal mesh in a
+/// face. A rectangle's face filled with triangles as a grid fill, 2 mm
+/// kept clear inside it; made a panel; a regular hexagon cut on every
+/// corner of the triangles (1.2 mm webs between them), those at the edge
+/// clipped to the fill.
+pub fn loadGridFillSample() void {
+    const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
+    app.state.model.sketches.items[index].shape = null;
+    app.state.model.sketches.items[index].name = "Mesh";
+    _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "80" } } }) catch {};
+    _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "50" } } }) catch {};
+    {
+        const sk = &app.state.model.sketches.items[index].sketch;
+        for (sk.geometry.items, 0..) |g, gi| {
+            if (g.removed or g.reference or g.construction) continue;
+            if (g.kind == .segment) _ = app.act(.setInk, .{ index, @as(u32, @intCast(gi)), true }) catch {};
+        }
+    }
+    // Triangles with sides of 8 mm (centres 8/√3 apart), a corner at the
+    // middle.
+    const side = 8.0;
+    const g = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .tessellate = .{ .at = .{ .x = 0, .y = 0 }, .sides = 3, .spacing = side / @sqrt(3.0) } } }) catch return;
+    const obj = blk: {
+        const sk = &app.state.model.sketches.items[index].sketch;
+        break :blk skl.composite.objectOf(sk, g) orelse return;
+    };
+    const Set = struct {
+        fn f(i: usize, o: skl.GroupId, name: []const u8, v: f64) void {
+            _ = app.act(.editSketch, .{ i, layout.model.SketchEdit{ .object_prop = .{ .object = o, .name = name, .value = v } } }) catch {};
+        }
+    };
+    Set.f(index, obj, "margin", 2);
+    // A corner of the triangles on the face's middle: the tile centred
+    // there moved down by its centre's height over its base.
+    Set.f(index, obj, "y", side / @sqrt(3.0) / 2.0);
+    Set.f(index, obj, "grid", 1);
+    const pi = app.act(.insertSketchPanel, .{ app.shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
+    app.state.model.syncGridFills() catch {};
+    const grids = app.state.model.gridsIn(.{ .panel = pi });
+    const gi = for (grids, 0..) |x, k| {
+        if (x.fill) break k;
+    } else return;
+    const proto = app.act(.addPrototype, .{layout.model.TilePrototype{ .name = "Cell" }}) catch return;
+    const hex = app.act(.addShapeSketch, .{layout.model.ShapeSketch.hexagon}) catch return;
+    const w = side - 1.2;
+    _ = app.act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = proto, .role = .hole, .w = w, .h = w * 2 / @sqrt(3.0), .sketch = app.state.model.sketches.items[hex].id } }) catch return;
+    _ = app.act(.fillGrid, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0) }) catch {};
+    app.state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = gi } };
+    // GRAVEN_FILL_MARGIN=mm: the fill's margin changed after (corners
+    // left outside: their instances flagged).
+    if (platform.env("GRAVEN_FILL_MARGIN")) |v| Set.f(index, obj, "margin", std.fmt.parseFloat(f64, v) catch 2);
+    // GRAVEN_FILL_ANGLE=degrees: the pattern turned after; the cells turn
+    // with it (GRAVEN_STAMP_TURN=0: they keep upright).
+    if (platform.env("GRAVEN_FILL_ANGLE")) |v| Set.f(index, obj, "angle", std.math.degreesToRadians(std.fmt.parseFloat(f64, v) catch 0));
+    if (platform.env("GRAVEN_STAMP_TURN")) |v| if (std.mem.eql(u8, v, "0")) {
+        var st = app.state.model.gridsIn(.{ .panel = pi })[gi].stamps.items[0];
+        st.turn = false;
+        _ = app.act(.setStamp, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0), st }) catch {};
+    };
+    // GRAVEN_SKETCH_EDIT=1: its sketch being edited, in its own space (the
+    // triangles' corners shown as points).
+    if (platform.env("GRAVEN_SKETCH_EDIT") != null) app.sample_edit_home = app.act(.homeSpace, .{index}) catch null;
+}
+
+/// GRAVEN_SAMPLE=hex-tiles (the owner, 2026-11-30): a sheet of hexagonal
+/// land tiles for a board game, printed then cut. A board 330 × 300 mm
+/// filled with whole hexagons 66 mm apart, a 3 mm web of waste between
+/// them; each hexagon filled with one of six placeholder terrains
+/// (`examples/terrain/`, from `scripts/terrain-tiles.py`), each an
+/// image fill style printed 1.5 mm past the cut; made a panel.
+pub fn loadHexTilesSample() void {
+    const m = &app.state.model;
+    const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
+    m.sketches.items[index].shape = null;
+    m.sketches.items[index].name = "Tile sheet";
+    // Five rows of hexagons 66 mm apart (63 mm across their flats, 3 mm of
+    // web between), 3 mm clear of the sheet's edge.
+    _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "336" } } }) catch {};
+    _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "310" } } }) catch {};
+    const tg = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .tessellate = .{ .at = .{ .x = 0, .y = 0 }, .sides = 6, .spacing = 66, .whole = true } } }) catch return;
+    if (skl.composite.objectOf(&m.sketches.items[index].sketch, tg)) |obj| {
+        _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .object_prop = .{ .object = obj, .name = "gap", .value = 3 } } }) catch {};
+        _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .object_prop = .{ .object = obj, .name = "margin", .value = 3 } } }) catch {};
+    }
+    // The terrains, each an image fill style.
+    const names = [_][]const u8{ "Forest", "Field", "Hills", "Pasture", "Mountains", "Desert" };
+    var styles: [names.len]layout.model.ObjectId = undefined;
+    var made: usize = 0;
+    for (names) |n| {
+        var pb: [96]u8 = undefined;
+        const path = std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue;
+        const ii = app.importImageFile(path) orelse continue;
+        const im = m.image_files.items[ii];
+        styles[made] = app.act(.addFillStyle, .{layout.model.FillStyle{ .name = n, .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = 1.5 } } }}) catch continue;
+        made += 1;
+    }
+    if (made == 0) return app.tell("The sample's images (examples/terrain/) were not found: run it from the repository's root. ");
+    // Each whole hexagon filled, the terrains dealt in a fixed shuffle.
+    var scratch: std.heap.ArenaAllocator = .init(app.state.gpa);
+    defer scratch.deinit();
+    const sa = scratch.allocator();
+    const places = blk: {
+        const sk = &m.sketches.items[index].sketch;
+        const t = switch (sk.geometry.items[tg].kind) {
+            .tessellation => |x| x,
+            else => return,
+        };
+        const r = skl.tessellation.tiles(sk, sa, t, false) catch return;
+        break :blk r.places;
+    };
+    var rng = std.Random.DefaultPrng.init(0x6e7a);
+    for (places) |pl| {
+        const k = rng.random().uintLessThan(usize, made);
+        _ = app.act(.setCurrentFill, .{styles[k]}) catch continue;
+        _ = app.act(.setCellFill, .{ index, layout.figure.Fill.Cell{ .geom = tg, .i = pl.i, .j = pl.j, .k = pl.k }, true, false }) catch {};
+    }
+    const pi = app.act(.insertSketchPanel, .{ app.shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
+    // Made from 2 mm greyboard: printed (the images, their bleed into the
+    // web), then each hexagon laser cut free but for two tabs.
+    const Mf = layout.model.manufacture;
+    _ = app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 2, .layers = &.{
+        .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "greyboard", .color = .hex("#9a968e") } } },
+        .{ .name = "Print", .source = .{ .fills = "" }, .surface = .base_top, .dir = .up, .depth = 0.02, .op = .{ .add = .{ .name = "print", .color = .hex("#b0a070") } } },
+        .{ .name = "Pieces", .source = .{ .fills = "" }, .op = .subtract },
+    } } }) catch {};
+    const mat = app.act(.addMaterial, .{Mf.libraryMaterial("Greyboard, game board").?}) catch return;
+    const printer = app.act(.addProcess, .{layout.model.process.builtin("Generic flatbed UV print, 600 dpi").?}) catch return;
+    // GRAVEN_CUTTER=drag, steered or rotary: cut on that generic blade
+    // cutter instead of the laser (GRAVEN_CONTEXT=process or plan: its
+    // Properties shown).
+    const blade = platform.env("GRAVEN_CUTTER");
+    const cutter_name = if (blade) |b|
+        (if (std.mem.eql(u8, b, "drag")) "Generic drag-knife cutter" else if (std.mem.eql(u8, b, "rotary")) "Generic rotary-blade cutter" else "Generic steered-knife cutter")
+    else
+        "Generic CO2 laser cutter";
+    const cutter = app.act(.addProcess, .{layout.model.process.builtin(cutter_name).?}) catch return;
+    const pid = m.panels.items[pi].id;
+    _ = app.act(.addPlan, .{Mf.Plan{
+        .name = "Print and cut",
+        .parts = &.{.{ .panel = pid, .material = mat }},
+        .operations = &.{
+            .{ .name = "Print", .process = printer, .targets = &.{.{ .panel = pid, .layer = "Print" }} },
+            .{ .name = "Cut", .process = cutter, .targets = &.{.{ .panel = pid, .layer = "Pieces" }}, .tabs = .{ .per_piece = 2, .width = 0.6 } },
+        },
+    }}) catch {};
+    app.hist.snapshot(m) catch {};
+    app.state.context = .{ .panel = pi };
+    if (platform.env("GRAVEN_CONTEXT")) |c| {
+        if (std.mem.eql(u8, c, "process")) app.state.context = .{ .process = cutter };
+        if (std.mem.eql(u8, c, "plan") and m.plans.items.len > 0) app.state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
+    }
+    // GRAVEN_SAVE=file.graven: the sample written there (as examples/
+    // hex-tiles.graven was made).
+    if (platform.env("GRAVEN_SAVE")) |path| _ = app.writeDocument(path);
+    if (platform.env("GRAVEN_SKETCH_EDIT") != null) app.sample_edit_home = app.act(.homeSpace, .{index}) catch null;
+}
+
+/// GRAVEN_SAMPLE=eurorack (the owner, 2026-11-29): a 6 HP Eurorack front
+/// panel after the Doepfer A-100 mechanics (3U: 128.5 mm tall; 6 HP:
+/// 30.0 mm wide; mounting slots 3.2 mm wide, centred 3.0 mm in from the
+/// top and bottom edges and 7.5 mm in from the left), for an original
+/// module, "Eddy", a slow drifting modulator. A sketch made a panel: a
+/// 7 mm hole for a 9 mm pot with a dial of ticks round it, a 6.2 mm hole
+/// for a mini toggle, a 3.1 mm hole for a 3 mm LED, six 6 mm holes for
+/// 3.5 mm jacks (inputs ringed, outputs boxed), the slots as round-rects;
+/// the art inked, the labels tracks centred on their parts; made as a
+/// 2 mm plate with the holes cut and the ink printed.
+pub fn loadEurorackSample() void {
+    const m = &app.state.model;
+    const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
+    m.sketches.items[index].shape = null;
+    m.sketches.items[index].name = "Eddy panel";
+    const hp: f64 = 6.0;
+    const W = hp * 5.0; // 6 HP is 30.0 mm (Doepfer's table)
+    const H: f64 = 128.5;
+    var wb: [16]u8 = undefined;
+    _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = std.fmt.bufPrint(&wb, "{d}", .{W}) catch "30" } } }) catch {};
+    _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "128.5" } } }) catch {};
+    const E = layout.model.SketchEdit;
+    const Do = struct {
+        fn edit(i: usize, e: E) ?u32 {
+            return app.act(.editSketch, .{ i, e }) catch null;
+        }
+        fn circle(i: usize, x: f64, y: f64, r: f64) ?u32 {
+            return edit(i, .{ .circle = .{ .c = .{ .x = x, .y = y }, .r = r } });
+        }
+        pub fn ink(i: usize, g: ?u32) void {
+            if (g) |x| _ = app.act(.setInk, .{ i, x, true }) catch {};
+        }
+        fn hole(i: usize, g: ?u32) void {
+            if (g) |x| _ = app.act(.setFill, .{ i, @as([]const u32, &.{x}), true, true }) catch {};
+        }
+        /// A round-rect's curves (its centre point left out).
+        fn curves(i: usize, first: ?u32, out: *[8]u32) []const u32 {
+            const sk = &app.state.model.sketches.items[i].sketch;
+            const obj = skl.composite.objectOf(sk, first orelse return &.{}) orelse return &.{};
+            const grp = sk.groups.get(obj) catch return &.{};
+            var n: usize = 0;
+            for (grp.geometry.items) |g| {
+                if (n == out.len) break;
+                if (sk.geometry.items[g].kind == .point) continue;
+                out[n] = g;
+                n += 1;
+            }
+            return out[0..n];
+        }
+        fn roundRect(i: usize, b: geom.Box, r: f64) ?u32 {
+            return edit(i, .{ .round_rect = .{ .variant = .corners, .b = b, .r = r } });
+        }
+    };
+    // The sketch is centred on its origin: x ±15, y ±64.25.
+    const x0 = -W / 2;
+    const y1 = H / 2;
+    // Mounting slots: 3.2 mm wide, 5 mm long, their centres 7.5 mm in
+    // from the left and 3 mm in from the top and bottom.
+    for ([_]f64{ y1 - 3, -(y1 - 3) }) |sy| {
+        const sx = x0 + 7.5;
+        var cs: [8]u32 = undefined;
+        const g = Do.roundRect(index, .{ .x0 = sx - 2.5, .y0 = sy - 1.6, .x1 = sx + 2.5, .y1 = sy + 1.6 }, 1.6);
+        const c = Do.curves(index, g, &cs);
+        if (c.len > 0) _ = app.act(.setFill, .{ index, c, true, true }) catch {};
+    }
+    // The pot: a 7 mm hole for a 9 mm pot's bushing, a dial of 11 ticks
+    // over 300° round it (7 o'clock to 5 o'clock, clockwise).
+    const pot: geom.Point = .{ .x = 0, .y = 29 };
+    Do.hole(index, Do.circle(index, pot.x, pot.y, 3.5));
+    const pi = std.math.pi;
+    const dial = Do.edit(index, .{ .dial = .{ .c = pot, .radii = .{ 10, 8.4, 9.0, 11.5 }, .t = .{ 1.25 * pi + pi / 12.0, -0.25 * pi - pi / 12.0 }, .large = 10, .small = 1 } });
+    Do.ink(index, dial);
+    // The knob's skirt, drawn where the knob will sit.
+    Do.ink(index, Do.circle(index, pot.x, pot.y, 7.0));
+    // Toggle (6.2 mm, a mini toggle's 1/4" bushing) left, LED (3.1 mm)
+    // right, on one row.
+    const row_y = 6.0;
+    Do.hole(index, Do.circle(index, -7.5, row_y, 3.1));
+    Do.ink(index, Do.circle(index, -7.5, row_y, 4.6));
+    Do.hole(index, Do.circle(index, 7.5, row_y, 1.55));
+    Do.ink(index, Do.circle(index, 7.5, row_y, 2.6));
+    // A rule across, between the controls and the jacks.
+    Do.ink(index, Do.edit(index, .{ .segment = .{ .a = .{ .x = x0 + 2, .y = 0.3 }, .b = .{ .x = -x0 - 2, .y = 0.3 } } }));
+    // Jacks: 6 mm holes (Thonkiconn PJ398SM), two columns 15 mm apart,
+    // three rows 15 mm apart. Inputs on the left ringed; outputs on the
+    // right in one box.
+    const jack_ys = [_]f64{ -12, -28, -44 };
+    for (jack_ys) |jy| {
+        Do.hole(index, Do.circle(index, -7.5, jy, 3.0));
+        Do.ink(index, Do.circle(index, -7.5, jy, 4.4));
+        Do.hole(index, Do.circle(index, 7.5, jy, 3.0));
+    }
+    {
+        var cs: [8]u32 = undefined;
+        const g = Do.roundRect(index, .{ .x0 = 1.2, .y0 = -50, .x1 = 13.8, .y1 = -1.3 }, 1.5);
+        for (Do.curves(index, g, &cs)) |c| Do.ink(index, c);
+    }
+    // The logo: two periods of a sine wave under the name, eight Bézier
+    // curves in the sketch (a quarter period each, matching the sine and
+    // its slope at both ends), joined end to end and inked: editable
+    // geometry, its handles dragged or the curve pulled by a point on it.
+    {
+        const segs = app.sineCubics(dvui.currentWindow().arena(), 13.0, 1.4, 2, 4) catch return;
+        var prev: ?u32 = null;
+        for (segs) |sg| {
+            var q = sg.cubic;
+            for (&q) |*v| v.* = .{ .x = v.x - 6.5, .y = v.y + 46.5 };
+            const g = Do.edit(index, .{ .bezier = .{ .p = q } }) orelse continue;
+            Do.ink(index, g);
+            if (prev) |pg| _ = Do.edit(index, .{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = pg, .role = .end }, .{ .geom = g, .role = .start } } } } });
+            prev = g;
+        }
+    }
+    const pi_panel = app.act(.insertSketchPanel, .{ app.shown_space, index, geom.Point{ .x = W / 2, .y = H / 2 } }) catch return;
+    _ = app.act(.renamePanel, .{ pi_panel, @as([]const u8, "Eddy") }) catch {};
+    // Its ink area: 7 mm clear of the top and bottom edges (where the
+    // rails and the screw heads are), 1.5 mm of the sides.
+    _ = app.act(.setPanelMargins, .{ pi_panel, layout.model.Sides{ .left = 1.5, .right = 1.5, .top = 7, .bottom = 7 } }) catch {};
+    // Legends sit close to their parts on a panel this narrow: the ink
+    // and the holes keep text 0.4 mm off, not 1 mm.
+    for (m.panels.items[pi_panel].art.items, 0..) |a, k| {
+        if (a.sketch_ink) _ = app.act(.setArtWrap, .{ pi_panel, k, a.wrap, @as(f64, 0.4) }) catch {};
+    }
+    // Labels: tracks centred over their parts (panel frame: its lower
+    // left at 0, 0; a track's origin its top left).
+    const title = app.act(.addStyle, .{ "Module name", layout.model.StyleSize{ .cap_height = 3.6 } }) catch return;
+    const small = app.act(.addStyle, .{ "Panel label", layout.model.StyleSize{ .cap_height = 1.8 } }) catch return;
+    const P = layout.model.Parent{ .panel = pi_panel };
+    const Label = struct {
+        fn put(p: layout.model.Parent, name: []const u8, style: layout.model.StyleId, cap: f64, cx: f64, base: f64, w: f64, text: []const u8) void {
+            const pitch = cap * 1.9;
+            // Through history, as every step a sample takes, so the part
+            // it saves opens again (GRAVEN_SAVE).
+            const r = app.act(.addTracks, .{ p, .{ .name = name, .origin = .{ .x = cx - w / 2, .y = base + cap * 1.35 }, .style = style, .count = 1, .length = w / pitch, .pitch = pitch } }) catch return;
+            _ = app.act(.setTrackFlow, .{ p, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
+            _ = app.act(.insertRun, .{ p, r, @as(usize, 0), layout.model.Run{ .style = style, .content = text } }) catch {};
+        }
+    };
+    const cx = W / 2;
+    const yy = H / 2;
+    Label.put(P, "Name", title, 3.6, cx, yy + 51, 26, "EDDY");
+    Label.put(P, "Rate", small, 1.8, cx, yy + 41.5, 20, "RATE");
+    Label.put(P, "Shape", small, 1.8, cx - 7.5, yy + row_y + 4.6 + 1.6, 13, "SHAPE");
+    Label.put(P, "Phase", small, 1.8, cx + 7.5, yy + row_y + 4.6 + 1.6, 13, "PHASE");
+    const ins = [_][]const u8{ "CV", "SYNC", "HOLD" };
+    const outs = [_][]const u8{ "SINE", "SQUARE", "DRIFT" };
+    for (jack_ys, ins, outs) |jy, a, b| {
+        Label.put(P, a, small, 1.8, cx - 7.5, yy + jy + 4.4 + 1.6, 13, a);
+        Label.put(P, b, small, 1.8, cx + 7.5, yy + jy + 4.4 + 1.6, 11, b);
+    }
+    Label.put(P, "In", small, 1.8, cx - 7.5, yy - 56, 13, "IN");
+    Label.put(P, "Out", small, 1.8, cx + 7.5, yy - 56, 11, "OUT");
+    // Made as a 2 mm aluminium plate: the holes cut through, the ink and
+    // the text printed on its face.
+    _ = app.act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = 2, .layers = &.{
+        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "aluminium", .color = .hex("#c9ccd0") } } },
+        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
+        .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
+    } } }) catch {};
+    // GRAVEN_CUTTER=drag, steered or rotary: the panel cut from 1.5 mm
+    // greyboard on that blade cutter, a plan for it (GRAVEN_CONTEXT=plan:
+    // its Properties; Check this plan then shows its small holes and tight
+    // curves).
+    if (platform.env("GRAVEN_CUTTER")) |b| {
+        const Mf = layout.model.manufacture;
+        var f = m.panels.items[pi_panel].fab;
+        f.thickness = 1.5;
+        const ls = std.heap.smp_allocator.dupe(layout.model.FabLayer, f.layers) catch return;
+        for (ls) |*l| if (l.depth != null and std.mem.eql(u8, l.name, "Plate")) {
+            l.depth = 1.5;
+        };
+        f.layers = ls;
+        _ = app.act(.setPanelFab, .{ pi_panel, f }) catch {};
+        const name = if (std.mem.eql(u8, b, "drag")) "Generic drag-knife cutter" else if (std.mem.eql(u8, b, "rotary")) "Generic rotary-blade cutter" else "Generic steered-knife cutter";
+        const mat = app.act(.addMaterial, .{Mf.libraryMaterial("Greyboard, game board").?}) catch return;
+        const cutter = app.act(.addProcess, .{layout.model.process.builtin(name).?}) catch return;
+        const pid = m.panels.items[pi_panel].id;
+        const plan = app.act(.addPlan, .{Mf.Plan{
+            .name = "Cut from card",
+            .parts = &.{.{ .panel = pid, .material = mat }},
+            .operations = &.{
+                .{ .name = "Cut", .process = cutter, .targets = &.{ .{ .panel = pid, .layer = "Plate" }, .{ .panel = pid, .layer = "Holes" } } },
+            },
+        }}) catch return;
+        _ = plan;
+    }
+    app.hist.snapshot(m) catch {};
+    app.state.context = .{ .panel = pi_panel };
+    if (platform.env("GRAVEN_CONTEXT")) |c| if (std.mem.eql(u8, c, "plan") and m.plans.items.len > 0) {
+        app.state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
+    };
+    app.state.view.fit = .{ .x0 = -10, .y0 = -5, .x1 = W + 10, .y1 = H + 5 };
+    // GRAVEN_SAVE=file.graven: the sample written there (as examples/
+    // eurorack.graven was made).
+    if (platform.env("GRAVEN_SAVE")) |path| _ = app.writeDocument(path);
+}
+
+pub fn loadSketchPanelSample() void {
+    const index = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
+    _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "70" } } }) catch {};
+    _ = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "30" } } }) catch {};
+    // A ring round a switch's hole (a cutout fill), right of the text.
+    const ring = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 22, .y = 0 }, .r = 7 } } }) catch return;
+    const hole = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 22, .y = 0 }, .r = 3.5 } } }) catch return;
+    const sk = &app.state.model.sketches.items[index].sketch;
+    for (sk.geometry.items, 0..) |g, gi| {
+        if (g.removed or g.reference or g.construction) continue;
+        if (g.kind == .segment) _ = app.act(.setInk, .{ index, @as(u32, @intCast(gi)), true }) catch {};
+    }
+    // The ring in a dashed pen.
+    if (app.act(.addStrokeStyle, .{ "Dashed", layout.figure.Stroke{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.4, .cap = .round, .join = .round, .dash = &.{ 1.2, 1.2 } } })) |id| {
+        _ = app.act(.setCurrentStroke, .{id}) catch {};
+    } else |_| {}
+    _ = app.act(.setInk, .{ index, ring, true }) catch {};
+    _ = app.act(.setFill, .{ index, @as([]const u32, &.{hole}), true, true }) catch {};
+    // GRAVEN_SAMPLE=sketch-fab: the ring filled red round the hole.
+    if (sample_fab) if (app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Red", .color = .hex("#d03030"), .pattern = .solid }})) |id| {
+        _ = app.act(.setCurrentFill, .{id}) catch {};
+        _ = app.act(.setFill, .{ index, @as([]const u32, &.{ring}), false, true }) catch {};
+    } else |_| {};
+    const style = app.labelStyle() catch return;
+    // A caption on the ring, made in the sketch's own space: the panel
+    // shows it too.
+    if (app.act(.homeSpace, .{index})) |home| {
+        const view = app.state.model.spaces.items[home].sketch_views.items[0].id;
+        if (app.act(.addCaption, .{ view, layout.model.sketch_.caption.From{ .curve = ring }, style, 4.0, 20.0 })) |cap| {
+            _ = app.state.model.insertText(cap.parent, cap.region, .{ .index = 0 }, "Power", style) catch {};
+        } else |_| {}
+    } else |_| {}
+    // GRAVEN_SAMPLE=connections: a Dubins path from the ring's lower right
+    // to a point below and right of it, arriving as it runs (not level),
+    // the style's end a dot: both ends' marks with the line stopping at
+    // them.
+    if (sample_connections) connections: {
+        const al = app.state.model.arena.allocator();
+        const th = -std.math.pi / 3.0;
+        const id = app.state.model.sketches.items[index].id;
+        const to = sk.addPoint(al, .{ .x = 31, .y = -11 }, true) catch break :connections;
+        _ = sk.addConstraint(al, .{ .kind = .{ .fixed = .{ .p = .{ .geom = to, .role = .point }, .at = .{ .x = 31, .y = -11 } } } }) catch break :connections;
+        const from: layout.model.sketch_.connector.From = .{ .free = .{ .at = .{ .x = 22 + 7 * @cos(th), .y = 7 * @sin(th) }, .angle = th } };
+        _ = app.act(.addConnection, .{ id, from, @as(?layout.model.sketch_.PointRef, .{ .geom = to, .role = .point }), layout.model.sketch_.connector.Kind.dubins }) catch break :connections;
+        const sk_c = &app.state.model.sketches.items[index].sketch;
+        const k = sk_c.connectors.items[sk_c.connectors.items.len - 1];
+        var cs = app.state.model.connectorStyleOf(@fromBackingInt(@intCast(k.style)));
+        cs.end = .dot;
+        _ = app.act(.setConnectorStyle, .{cs}) catch {};
+    }
+    const pi = app.act(.insertSketchPanel, .{ app.shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
+    // Text across the panel, flowing round the ring.
+    const pitch = 6.0;
+    const r = app.state.model.addTracks(.{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 25 }, .style = style, .count = 3, .length = 62.0 / pitch, .pitch = pitch }) catch return;
+    app.state.model.insertRun(.{ .panel = pi }, r, 0, .{ .style = style, .content = "Text on a panel cut from a sketch flows round its ink." }) catch {};
+    app.state.context = .{ .panel = pi };
+    // GRAVEN_SAMPLE=sketch-fab: made as a plate, its fills and then its
+    // ink (over them, as drawn) inlaid in their colours, its hole cut
+    // through.
+    if (sample_fab) _ = app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 2, .layers = &.{
+        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "white", .color = .hex("#f2f2f2") } } },
+        .{ .name = "Hole", .source = .cutouts, .op = .subtract },
+        .{ .name = "Fills", .source = .{ .fills = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "red", .color = .hex("#d03030") } } },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
+        .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
+    } } }) catch {};
+    // GRAVEN_SAMPLE=sketch-texts: its caption's text from a text sheet,
+    // German shown, the sheet open beside the canvas.
+    if (sample_texts) if (app.act(.makeTextSheet, .{ "Texts", @as([]const []const u8, &.{ "de", "fr" }) })) |id| {
+        _ = app.act(.setSheetCell, .{ id, @as(usize, 0), @as(usize, 2), @as([]const u8, "Ein/Aus") }) catch {};
+        _ = app.act(.setSheetShown, .{ id, @as(usize, 1) }) catch {};
+        app.open_texts_sheet = id;
+    } else |_| {};
+    app.state.view.cx = 0;
+    app.state.view.cy = 0;
+    app.state.view.ppm = 14;
+    app.state.view.fit = null;
+    // GRAVEN_SKETCH_EDIT=1: its sketch being edited, in its own space.
+    if (platform.env("GRAVEN_SKETCH_EDIT") != null) app.sample_edit_home = app.state.model.homeOf(app.state.model.sketches.items[index].id);
+}
+
+pub var sample_pick_picture = false;
+
+/// GRAVEN_SAMPLE=drawing-panel: a sketch in its own space with a drawing
+/// (a ring and a cross inked), and a plain panel on the canvas with text;
+/// Insert figure ready with that drawing, to drag onto the panel.
+pub fn loadDrawingPanelSample() void {
+    const index = app.act(.addSketchSpace, .{@as([]const u8, "Badge")}) catch return;
+    const ring = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } } }) catch return;
+    const a = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = -6 }, .b = .{ .x = 6, .y = 6 } } } }) catch return;
+    const b = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = 6 }, .b = .{ .x = 6, .y = -6 } } } }) catch return;
+    for ([_]u32{ ring, a, b }) |g| _ = app.act(.setInk, .{ index, g, true }) catch {};
+    const pi = app.state.model.addPanel("Plate", 90, 50) catch return;
+    const style = app.labelStyle() catch return;
+    const pitch = 6.0;
+    const r = app.state.model.addTracks(.{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 44 }, .style = style, .count = 6, .length = 82.0 / pitch, .pitch = pitch }) catch return;
+    app.state.model.insertRun(.{ .panel = pi }, r, 0, .{ .style = style, .content = "A drawing from a sketch, placed on a plain panel as its art: the text flows round it, and it follows the sketch when the sketch's changes are accepted." }) catch {};
+    if (app.state.model.sketchFigure(app.state.model.sketches.items[index].id)) |fi| {
+        app.insert_figure = app.state.model.figures.items[fi].id;
+        app.state.tool = .insert_figure;
+    }
+    app.state.context = .{ .panel = pi };
+    app.state.view.cx = 45;
+    app.state.view.cy = 25;
+    app.state.view.ppm = 9;
+    app.state.view.fit = null;
+}
+
+/// GRAVEN_SAMPLE=transforms: a sketch's drawing placed on a panel four
+/// times, as made, turned 30°, skewed 20° along x and mirrored and
+/// stretched, each about its centre; text flows round their boxes. The
+/// turned one is chosen.
+pub fn loadTransformsSample() void {
+    const index = app.act(.addSketchSpace, .{@as([]const u8, "Badge")}) catch return;
+    const ring = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } } }) catch return;
+    const a = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = -6 }, .b = .{ .x = 6, .y = 6 } } } }) catch return;
+    const b = app.act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = 6 }, .b = .{ .x = 6, .y = -2 } } } }) catch return;
+    for ([_]u32{ ring, a, b }) |g| _ = app.act(.setInk, .{ index, g, true }) catch {};
+    const m = &app.state.model;
+    const pi = m.addPanel("Plate", 130, 50) catch return;
+    const fi = m.sketchFigure(m.sketches.items[index].id) orelse return;
+    const xfs = [_]geom.Transform{
+        .{},
+        .{ .rotate = 30.0 * std.math.pi / 180.0 },
+        .{ .skew_x = 20.0 * std.math.pi / 180.0 },
+        .{ .scale_x = -1, .scale_y = 0.6, .rotate = -15.0 * std.math.pi / 180.0 },
+    };
+    var chosen: usize = 0;
+    for (xfs, 0..) |xf, k| {
+        const ai = app.act(.placeFigureOnPanel, .{ pi, fi, geom.Point{ .x = 8 + 30 * @as(f64, @floatFromInt(k)), .y = 20 }, @as(f64, 22) }) catch return;
+        m.panels.items[pi].art.items[ai].holds = .{ .x = .mid, .y = .mid };
+        _ = app.act(.setArtTransform, .{ pi, ai, xf }) catch {};
+        if (k == 1) chosen = ai;
+    }
+    app.state.context = .{ .art = .{ .panel = pi, .index = chosen } };
+    app.state.view.fit = .{ .x0 = -5, .y0 = -5, .x1 = 135, .y1 = 55 };
+}
+
+/// GRAVEN_SAMPLE=faults: a plate with two arrays of rounded-rectangle
+/// holes, the top one's corner radius over half the holes' height (each
+/// instance solves inside out), the bottom one spaced closer than the
+/// holes are wide (neighbours overlap): problems to see and fix.
+pub fn loadFaultsSample() void {
+    const m = &app.state.model;
+    const pi = m.addPanel("Plate", 70, 40) catch return;
+    const key = m.addPrototype(.{ .name = "Hole" }) catch return;
+    const rr = app.act(.addShapeSketch, .{layout.model.ShapeSketch.rounded_rectangle}) catch return;
+    const sk = m.sketches.items[rr].id;
+    const top = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 28 }, .{ .cols = 4, .rows = 1, .pitch_x = 14, .pitch_y = 12 }) catch return;
+    _ = m.addStamp(.{ .panel = pi }, top, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = sk, .params = &.{.{ .name = "r", .value = 4.5 }} }) catch return;
+    _ = m.fillGrid(.{ .panel = pi }, top, 0) catch return;
+    const low = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 12 }, .{ .cols = 5, .rows = 1, .pitch_x = 9, .pitch_y = 12 }) catch return;
+    _ = m.addStamp(.{ .panel = pi }, low, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = sk, .params = &.{.{ .name = "r", .value = 2 }} }) catch return;
+    _ = m.fillGrid(.{ .panel = pi }, low, 0) catch return;
+    app.hist.snapshot(m) catch {};
+    app.state.context = .{ .panel = pi };
+    app.state.view.fit = .{ .x0 = -5, .y0 = -5, .x1 = 75, .y1 = 45 };
+}
+
+pub var sample_nameplate = false;
+
+/// A starter made by the samples' step this frame: kept in the project's
+/// folder once it is made.
+pub var keep_part_after_samples = false;
+
+/// GRAVEN_SAMPLE=money: Starward Estates' credit notes (the guide's money
+/// chapter): a 120 × 60 mm note with its value large in the middle over a
+/// band in its colour (a colour slot, "tint"), and a note sheet of seven
+/// values, each in its colour and quantity.
+pub fn loadMoneySample() void {
+    const style = app.labelStyle() catch return;
+    app.starwardFace(style, "Medium");
+    const big = app.act(.addStyle, .{ "Note value", layout.model.StyleSize{ .cap_height = 12 } }) catch return;
+    app.starwardFace(big, "SemiBold");
+    const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
+    const tint: []const layout.model.ColourSlot = &.{.{ .name = "tint", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } }};
+    const note = app.act(.addPrototype, .{layout.model.TilePrototype{
+        .name = "Note",
+        .unit = 60,
+        .expand = .{ .horizontal = true, .vertical = true },
+        .widths = &.{2},
+        .heights = &.{1},
+        .body_inset = .all(1.5),
+        .face_inset = .all(4),
+        .colours = tint,
+        .tracks = &.{
+            .{ .name = "bank", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .bottom = 44 } }, .colour_slot = "tint" },
+            .{ .name = "value", .style = big, .alignment = .centre, .place = .{ .inset = .{ .left = 20, .right = 20, .top = 13, .bottom = 13 } }, .colour = white },
+            .{ .name = "word", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 44 } }, .colour_slot = "tint" },
+        },
+    }}) catch return;
+    const spaces = app.state.model.spaces.items.len;
+    _ = app.act(.addColourArea, .{ note, "tint", layout.model.Sides{ .left = 16, .right = 16, .top = 15, .bottom = 15 } }) catch {};
+    if (app.state.model.spaces.items.len > spaces) app.state.context = .{ .space = 0 };
+    const id = app.startBuildSheet(note, 4) orelse return;
+    const Col = struct {
+        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
+            const k = app.state.model.sheetIndex(sid) orelse return null;
+            for (app.state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1; // cell 0 is the row's name
+            return null;
+        }
+    };
+    const notes = [_][4][]const u8{
+        .{ "1", "ONE CREDIT", "silver", "4" },
+        .{ "5", "FIVE CREDITS", "hotpink", "4" },
+        .{ "10", "TEN CREDITS", "deepskyblue", "4" },
+        .{ "20", "TWENTY CREDITS", "seagreen", "4" },
+        .{ "50", "FIFTY CREDITS", "mediumorchid", "3" },
+        .{ "100", "ONE HUNDRED CREDITS", "darkorange", "3" },
+        .{ "500", "FIVE HUNDRED CREDITS", "crimson", "3" },
+    };
+    for (notes, 0..) |n, k| {
+        var nb: [32]u8 = undefined;
+        const name = std.fmt.bufPrint(&nb, "{s} cr", .{n[0]}) catch n[0];
+        if (k > 0) _ = app.act(.addSheetRow, .{ id, null, name }) catch return;
+        _ = app.act(.setSheetCell, .{ id, k, 0, name }) catch {};
+        if (Col.of(id, "bank")) |c| _ = app.act(.setSheetCell, .{ id, k, c, "STARWARD CREDIT AUTHORITY" }) catch {};
+        if (Col.of(id, "value")) |c| _ = app.act(.setSheetCell, .{ id, k, c, n[0] }) catch {};
+        if (Col.of(id, "word")) |c| _ = app.act(.setSheetCell, .{ id, k, c, n[1] }) catch {};
+        if (Col.of(id, "tint")) |c| _ = app.act(.setSheetCell, .{ id, k, c, n[2] }) catch {};
+        if (Col.of(id, "Quantity")) |c| _ = app.act(.setSheetCell, .{ id, k, c, n[3] }) catch {};
+    }
+    if (app.act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
+        if (!app.starter_unfinished) _ = app.act(.addPlan, .{manufacture.Plan{
+            .name = "Print the money",
+            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .sheets = &.{id}, .method = .guillotine } }},
+        }}) catch {};
+    } else |_| {}
+    app.state.context = .{ .sheet = id };
+    app.state.view.fit = .{ .x0 = -10, .y0 = -6 * 60 - 10, .x1 = 4 * 120 + 10, .y1 = 10 };
+}

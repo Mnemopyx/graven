@@ -22,7 +22,8 @@ for _ in range(40):
     for name in names:
         for f in files:
             s = open(f).read()
-            t, n = re.subn(r'(\n[ \t]+)((?:inline )?(?:fn|const|var) ' + name + r'\b)', r'\1pub \2', s)
+            # Methods only: a nested `const` may be a local in a body.
+            t, n = re.subn(r'(\n[ \t]+)((?:inline )?fn ' + name + r'\b)', r'\1pub \2', s)
             if n:
                 open(f, 'w').write(t)
                 print(f'{f}: {name} pub ({n})')

@@ -72,6 +72,10 @@ const draw3d = @import("view3d/draw3d.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const project_tool = @import("view3d/project_tool.zig");
 const shade3d = @import("view3d/shade3d.zig");
+const samples = @import("samples.zig");
+const test_api = @import("test_api.zig");
+/// What the GUI tests drive Graven through (apps/gui/test_api.zig).
+pub const testing_api = test_api.testing_api;
 
 const geom = layout.geom;
 /// An object's boundary as a path (Select boundaries).
@@ -112,627 +116,6 @@ fn start() dvui.App.StartOptions {
 
 pub const main = dvui.App.main;
 
-/// For the GUI's tests (harness_test.zig), which run Graven's frames under
-/// DVUI's testing backend and drive its widgets by tag: the model and
-/// history as they stand.
-pub const testing_api = struct {
-    pub fn model() *Model {
-        return &state.model;
-    }
-    /// Whether the Browser's row for the context is shown, or else which
-    /// closed row it marks as holding it (its fold key; null: none).
-    pub fn browserMark() ?u64 {
-        for (tree_rows.items) |row| if (row.has_children and !row.open and selPathHas(row.fkey)) return row.fkey;
-        return null;
-    }
-    pub fn foldKeyOfPanel(pi: usize) u64 {
-        return foldKey(.{ .panel = pi });
-    }
-    /// The fabrication checks last run: the panels checked (none when
-    /// cleared or for another document), and whether out of date.
-    pub fn checkedPanels() []const usize {
-        if (!checksCurrent()) return &.{};
-        const out = dvui.currentWindow().arena().alloc(usize, checks.len) catch return &.{};
-        for (checks, out) |ck, *o| o.* = ck.panel;
-        return out;
-    }
-    pub fn checkReport(panel: usize) ?layout.check.Report {
-        if (!checksCurrent()) return null;
-        for (checks) |ck| if (ck.panel == panel) return ck.report;
-        return null;
-    }
-    pub fn checksOutOfDate() bool {
-        return checksStale();
-    }
-    /// A plan's last checks: per operation and part.
-    pub fn planChecks(id: layout.model.ObjectId) []const OpChecked {
-        return if (planChecksFor(id)) plan_checks else &.{};
-    }
-    /// How many parts are open, and the current one's name.
-    pub fn partCount() usize {
-        return open_parts.items.len;
-    }
-    pub fn partName_() []const u8 {
-        return state.file_name;
-    }
-    /// The active view's kind, and what it shows.
-    pub fn activeView() docviews.View {
-        return vl.views[vl.active];
-    }
-    /// Whether the active view shows its plan in 3D, through OCCT.
-    pub fn view3dOn() bool {
-        return vl.views[vl.active].solid;
-    }
-    /// How many windows (splits) the view area has.
-    pub fn windowCount() usize {
-        var n: usize = 0;
-        for (vl.nodes) |nd| {
-            if (nd.used and !nd.split) n += 1;
-        }
-        return n;
-    }
-    /// How many tabs the active view's window has.
-    pub fn activeTabs() usize {
-        const leaf = vl.leafOf(vl.active) orelse return 0;
-        return vl.nodes[leaf].tab_count;
-    }
-    /// Another legend sheet over the first one's keys, named `name`.
-    pub fn makeSheetLikeFirst(name: []const u8) bool {
-        if (state.model.sheets.items.len == 0) return false;
-        _ = act(.makeSheet, .{ name, state.model.sheets.items[0].scope }) catch return false;
-        return true;
-    }
-    /// Sheet `i` opened as from the Browser (a double-click on it).
-    pub fn openSheetFromBrowser(i: usize) void {
-        showSheetView(state.model.sheets.items[i].id);
-    }
-    /// How many views show sheet `i`.
-    pub fn sheetViews(i: usize) usize {
-        var buf: [docviews.max_views]u8 = undefined;
-        return vl.viewsOf(curPartId(), .sheet, @intFromEnum(state.model.sheets.items[i].id), &buf).len;
-    }
-    /// The split holding the active view's window: its direction (0 side
-    /// by side, 1 stacked), share, and whether the active view's window is
-    /// its first part; null when there is no split.
-    pub fn activeSplit() ?struct { dir: u1, ratio: f32, first: bool } {
-        const n = vl.splitOf(vl.active) orelse return null;
-        const nd = vl.nodes[n];
-        return .{ .dir = @intFromBool(nd.dir == .down), .ratio = nd.ratio, .first = nd.first == vl.leafOf(vl.active).? };
-    }
-    /// Whether a split's options are shown.
-    pub fn dividerMenuOpen() bool {
-        return divider_menu != null;
-    }
-    /// The shown space's layers, bottom first.
-    pub fn shownLayers() []const layout.model.Layer {
-        if (shown_space >= state.model.spaces.items.len) return &.{};
-        return state.model.spaces.items[shown_space].layers.items;
-    }
-    /// Whether the view's own layer named `name` (`grid`, `axes`,
-    /// `guides` …) is shown, and how many document layers lie below it
-    /// (`maxInt(u16)`: above them all).
-    pub fn viewLayer(name: []const u8) ?struct { shown: bool, below: u16 } {
-        const v = std.meta.stringToEnum(ViewLayer, name) orelse return null;
-        return .{ .shown = v.shown(), .below = overlayOf(shown_space, v).below };
-    }
-    /// The ribbon's drop open: "layers", "shape", "tracks", or "".
-    pub fn dropRect() dvui.Rect.Physical {
-        return drop_rect;
-    }
-    pub fn dropOpen() []const u8 {
-        return if (drop_open) |d| @tagName(d) else "";
-    }
-    /// Whether view `v`'s tab is a preview.
-    pub fn isPreview(v: u8) bool {
-        return view_preview[v];
-    }
-    /// The active view's index.
-    pub fn activeIndex() u8 {
-        return vl.active;
-    }
-    /// Whether a window's + pop-up is open.
-    pub fn addingView() bool {
-        return tab_add_leaf != null;
-    }
-    /// The dropdown in the row tagged `tag` takes entry `label` next frame.
-    /// A measurement's unit pop-up ("panel.width:unit") takes the unit
-    /// written `label` ("in").
-    pub fn choose(tag: []const u8, label: []const u8) void {
-        if (std.mem.endsWith(u8, tag, ":unit")) {
-            if (!accepted.setScriptedUnit(tag[0 .. tag.len - 5], label)) test_choice = .{ .tag = tag, .label = label };
-            return;
-        }
-        test_choice = .{ .tag = tag, .label = label };
-    }
-    /// Whether a choice asked for is still waiting (its row not drawn, or
-    /// no such entry).
-    pub fn choicePending() bool {
-        return test_choice != null or accepted.script_unit != null;
-    }
-    /// Canvas point `p` (mm) on the screen (physical pixels), while the
-    /// canvas is shown.
-    pub fn toScreen(p: geom.Point) ?dvui.Point.Physical {
-        const area = canvas_px orelse return null;
-        return state.view.toPx(area, p);
-    }
-    /// Each pane's mode and where it was drawn, for a test's report.
-    pub fn describePanes() void {
-        for (all_panes) |p| std.debug.print("pane {s}: {s}, size {d}, rect {any}\n", .{ p.id, @tagName(p.mode), p.size, p.rect_px });
-    }
-    /// The middle of the key named `designator` on the screen, as placed
-    /// now (its body's centre).
-    pub fn tileCenter(designator: []const u8) ?dvui.Point.Physical {
-        const id = state.model.findTile(designator) orelse return null;
-        const f = findTile(id) orelse return null;
-        const b = onSheet(f.parent, f.tile.body);
-        return toScreen(.{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 });
-    }
-    /// While an expression is edited on the canvas: its objects' boxes
-    /// (not fields'), in drawing order (parts before what holds them), as
-    /// screen rectangles; and the one chosen's kind.
-    pub fn eqBoxes(out: []dvui.Rect.Physical) []dvui.Rect.Physical {
-        var n: usize = 0;
-        for (state.solved.items, 0..) |placed, k| {
-            const pi = state.model.parentAt(k);
-            const o = parentOrigin(pi);
-            for (placed.labels) |l| {
-                _ = eqPiece(pi, l) orelse continue;
-                for (l.render.boxes) |b| {
-                    if (b.kind == .field or n >= out.len) continue;
-                    const bb = boxBounds(b);
-                    const p0 = toScreen(.{ .x = bb.x0 + l.origin.x + o.x, .y = bb.y1 + l.origin.y + o.y }) orelse continue;
-                    const p1 = toScreen(.{ .x = bb.x1 + l.origin.x + o.x, .y = bb.y0 + l.origin.y + o.y }) orelse continue;
-                    out[n] = .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
-                    n += 1;
-                }
-            }
-        }
-        return out[0..n];
-    }
-    pub fn eqChosenKind() ?glyphic.Kind {
-        const c = eqChoice(dvui.currentWindow().arena()) orelse return null;
-        return c.kind;
-    }
-    pub fn shownSpace() usize {
-        return shown_space;
-    }
-    pub fn contextIsCanvas() bool {
-        return switch (state.context) {
-            .space => |si| si < state.model.spaces.items.len,
-            else => false,
-        };
-    }
-    pub fn contextTile() ?[]const u8 {
-        return switch (state.context) {
-            .tile => |id| state.model.tileConst(id).designator,
-            else => null,
-        };
-    }
-    /// The last tile in the document not removed: its designator.
-    pub fn lastTile() ?[]const u8 {
-        var i = state.model.tiles.items.len;
-        while (i > 0) {
-            i -= 1;
-            if (!state.model.tiles.items[i].removed) return state.model.tiles.items[i].designator;
-        }
-        return null;
-    }
-    pub fn contextRegionName() ?[]const u8 {
-        return switch (state.context) {
-            .region => |r| state.model.regionsIn(r.parent)[r.region].name,
-            else => null,
-        };
-    }
-    pub fn flowCursor() bool {
-        return track_cursor != null;
-    }
-    pub fn eqEditing() bool {
-        return canvas_eq != null;
-    }
-    pub fn eqPicking() bool {
-        const q = canvas_eq orelse return false;
-        return q.head != null;
-    }
-    pub fn eqMeasured() bool {
-        const q = canvas_eq orelse return false;
-        const m = eq_measure orelse return false;
-        return m.of.offset == q.offset and std.meta.eql(m.of.head, q.head) and std.meta.eql(m.of.head_end, q.head_end);
-    }
-    /// A point just inside tile `designator`'s outline (its left edge's
-    /// middle): pointing there selects the tile, not its content.
-    pub fn tileEdge(designator: []const u8) ?dvui.Point.Physical {
-        const id = state.model.findTile(designator) orelse return null;
-        const f = findTile(id) orelse return null;
-        const b = onSheet(f.parent, f.tile.body);
-        return toScreen(.{ .x = b.x0 + 0.3 * edgeMm(), .y = (b.y0 + b.y1) / 2 });
-    }
-    /// The screen box of tile `designator`'s first slot text set.
-    pub fn anySlotRect(designator: []const u8) ?dvui.Rect.Physical {
-        const id = state.model.findTile(designator) orelse return null;
-        for (state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
-            if (l.tile == null or l.tile.? != id) continue;
-            const b = labelBox(state.model.parentAt(pk), l);
-            const p0 = toScreen(.{ .x = b.x0, .y = b.y1 }) orelse return null;
-            const p1 = toScreen(.{ .x = b.x1, .y = b.y0 }) orelse return null;
-            return .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
-        };
-        return null;
-    }
-    /// The screen box of tile `designator`'s slot `slot`'s text.
-    pub fn slotRect(designator: []const u8, slot: []const u8) ?dvui.Rect.Physical {
-        const id = state.model.findTile(designator) orelse return null;
-        const tracks = state.model.prototypeOf(id).tracks;
-        const k = for (tracks, 0..) |t, i| {
-            if (std.mem.eql(u8, t.name, slot)) break i;
-        } else return null;
-        for (state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
-            if (l.tile == null or l.tile.? != id or l.slot != k) continue;
-            const b = labelBox(state.model.parentAt(pk), l);
-            const p0 = toScreen(.{ .x = b.x0, .y = b.y1 }) orelse return null;
-            const p1 = toScreen(.{ .x = b.x1, .y = b.y0 }) orelse return null;
-            return .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
-        };
-        return null;
-    }
-    pub fn screenOf(x: f64, y: f64) ?dvui.Point.Physical {
-        return toScreen(.{ .x = x, .y = y });
-    }
-    pub fn guides() []const layout.model.Guide {
-        if (shown_space >= state.model.spaces.items.len) return &.{};
-        return state.model.spaces.items[shown_space].guides.items;
-    }
-    pub fn boundaryMode() bool {
-        return boundary_mode;
-    }
-    pub fn setBoundaryMode(on: bool) void {
-        boundary_mode = on;
-    }
-    /// A point just inside panel `name`'s left edge, mid-height.
-    pub fn panelEdge(name: []const u8) ?dvui.Point.Physical {
-        const pi = panelNamed(name) orelse return null;
-        const b = state.model.panels.items[pi].box();
-        return toScreen(.{ .x = b.x0 + 0.3 * edgeMm(), .y = (b.y0 + b.y1) / 2 });
-    }
-    pub fn handleCount() usize {
-        var hb: [8]Handle = undefined;
-        return resizeHandles(&hb);
-    }
-    /// The screen x of the left edges of glyphs `from` to `to` (exclusive,
-    /// counting from 0 in drawing order) of tile `designator`'s slot `slot`.
-    pub fn slotGlyphs(designator: []const u8, slot: []const u8, from: usize, to: usize) ?[3]f32 {
-        const id = state.model.findTile(designator) orelse return null;
-        const tracks = state.model.prototypeOf(id).tracks;
-        const k = for (tracks, 0..) |t, i| {
-            if (std.mem.eql(u8, t.name, slot)) break i;
-        } else return null;
-        var out: [3]f32 = undefined;
-        for (state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
-            if (l.tile == null or l.tile.? != id or l.slot != k) continue;
-            const o = parentOrigin(state.model.parentAt(pk));
-            var n: usize = 0;
-            for (l.render.items) |it| switch (it) {
-                .glyph => |gl| {
-                    if (n >= from and n < to and n - from < out.len) {
-                        const p = toScreen(.{ .x = gl.transform.e + l.origin.x + o.x, .y = l.origin.y + o.y }) orelse return null;
-                        out[n - from] = p.x;
-                    }
-                    n += 1;
-                },
-                else => {},
-            };
-            return out;
-        };
-        return null;
-    }
-    pub fn hoverKind() ?[]const u8 {
-        return if (hover_target) |t| @tagName(t) else null;
-    }
-    pub fn eqText() ?[]const u8 {
-        const q = canvas_eq orelse return null;
-        return eqContent(q);
-    }
-    pub fn promptOpen() bool {
-        return filePromptOpen() or contention != null or leave_prompt != null or recovery != null;
-    }
-    pub fn canvasHasKeyboard() bool {
-        return if (canvas_id) |id| dvui.focusedWidgetId() == id else false;
-    }
-    pub fn selectionCount() usize {
-        return selection.items.len;
-    }
-    pub fn panelEditing() bool {
-        return panel_edit != null;
-    }
-    pub fn toolName() []const u8 {
-        return @tagName(state.tool);
-    }
-    pub fn canvasRect() ?dvui.Rect.Physical {
-        return canvas_px;
-    }
-    pub fn contextName() []const u8 {
-        return @tagName(state.context);
-    }
-    /// Adds the text sample (a track of three rows, two holding content)
-    /// on the shown canvas, as GRAVEN_SAMPLE=text does; where it starts.
-    /// The paragraph rules placed in the parent shown.
-    pub fn placedRules() usize {
-        const p = shownParent() orelse return 0;
-        return if (placedOf(p)) |pl| pl.rules.len else 0;
-    }
-    /// The boxes of the labels placed in the parent shown (text in tracks
-    /// and on tiles), mm.
-    pub fn placedLabelBoxes() []const geom.Box {
-        const p = shownParent() orelse return &.{};
-        const pl = placedOf(p) orelse return &.{};
-        const out = dvui.currentWindow().arena().alloc(geom.Box, pl.labels.len) catch return &.{};
-        for (pl.labels, out) |l, *o| o.* = l.box;
-        return out;
-    }
-    pub fn loadTextSample() !geom.Point {
-        return loadText();
-    }
-    /// The columns sample (GRAVEN_SAMPLE=columns): three text columns in
-    /// a panel and two construction lines, constrained or not.
-    /// The sketch panel sample made as a plate (GRAVEN_SAMPLE=sketch-fab):
-    /// its ring's ink, a solid fill round its hole, and fabrication layers
-    /// taking them; the panel's index.
-    pub fn loadSketchFab() ?usize {
-        sample_fab = true;
-        defer sample_fab = false;
-        loadSketchPanelSample();
-        return switch (state.context) {
-            .panel => |pi| pi,
-            else => null,
-        };
-    }
-    pub fn loadColumns(constrained: bool) !void {
-        return loadColumnsSampleWith(constrained);
-    }
-    pub fn objectsMenuOpen() bool {
-        return constrain_objects_menu;
-    }
-    pub fn constraintPromptOpen() bool {
-        return constrain_prompt != null;
-    }
-    pub fn constraintAt(i: usize) layout.model.Constraint {
-        return state.model.constraints.items[i];
-    }
-    pub fn constraintCount() usize {
-        return state.model.constraints.items.len;
-    }
-    /// The box of the object at name path `path`, in its parent's frame.
-    pub fn boxAt(path: []const u8) ?geom.Box {
-        const ref = state.model.resolve(path) orelse return null;
-        return constrain.boxOf(&state.model, objectOfContext(contextOfRef(ref) orelse return null) orelse return null);
-    }
-    /// Chooses the objects at name paths `paths` together, as Ctrl-clicks
-    /// do. False when one has no such name.
-    pub fn chooseAll(paths: []const []const u8) bool {
-        selection.clearRetainingCapacity();
-        for (paths) |path| {
-            const ref = state.model.resolve(path) orelse return false;
-            const id = objectOfContext(contextOfRef(ref) orelse return false) orelse return false;
-            selection.append(state.gpa, id) catch return false;
-        }
-        track_cursor = null;
-        state.context = .selection;
-        dvui.refresh(null, @src(), null);
-        return true;
-    }
-    /// Imports the SVG file at `path` as a figure, as File, Import figure
-    /// does; its index, null when nothing was imported.
-    /// The document's figures' names, in the Browser's order.
-    pub fn figureNames(a: std.mem.Allocator) ![]const []const u8 {
-        const out = try a.alloc([]const u8, state.model.figures.items.len);
-        for (state.model.figures.items, out) |f, *n| n.* = f.name;
-        return out;
-    }
-    pub fn importFigureFile(path: []const u8) ?usize {
-        const n = state.model.figures.items.len;
-        importFigure(path);
-        return if (state.model.figures.items.len > n) n else null;
-    }
-    // Scripting by name (decided 2026-11-20): objects by name path, UI
-    // elements by id (see "Element ids"), through the paths a person's
-    // input takes. Each takes effect in the next frame.
-
-    /// Makes the object at name path `path` the context, as choosing it in
-    /// the Browser does. False when nothing has that name.
-    pub fn select(path: []const u8) bool {
-        const ref = state.model.resolve(path) orelse return false;
-        const ctx = contextOfRef(ref) orelse return false;
-        track_cursor = null;
-        state.context = ctx;
-        dvui.refresh(null, @src(), null);
-        return true;
-    }
-    /// Puts the flow cursor at item `index` of the flow of the track (or
-    /// the flow) at `path`, the track made the context. False when the
-    /// path names neither, or the flow is shorter.
-    pub fn cursor(path: []const u8, index: usize) bool {
-        const ref = state.model.resolve(path) orelse return false;
-        const t: layout.model.TrackRef = switch (ref) {
-            .region => |r| .{ .parent = r.parent, .region = r.region },
-            .flow => |id| blk: {
-                const fi = state.model.flowIndex(id) orelse return false;
-                const f = state.model.flows.items[fi];
-                if (f.tracks.items.len == 0) return false;
-                const tr = state.model.trackById(f.tracks.items[0]) orelse return false;
-                break :blk tr;
-            },
-            else => return false,
-        };
-        const head = state.model.threadHead(t.parent, t.region);
-        if (index > state.model.flowItems(head.parent, head.region).len) return false;
-        state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
-        track_cursor = .{ .parent = head.parent, .region = head.region, .index = index };
-        dvui.refresh(null, @src(), null);
-        return true;
-    }
-    /// One step down the discovery path: the groups and elements directly
-    /// in group `group` ("" for the top), each with whether it is on
-    /// screen now and where (from the last frame drawn).
-    pub const Discovered = struct { child: elements.Child, shown: bool, rect: dvui.Rect.Physical = .{} };
-    pub fn discover(group: []const u8, out: []Discovered) []Discovered {
-        var buf: [128]elements.Child = undefined;
-        const kids = elements.children(group, &buf);
-        const n = @min(kids.len, out.len);
-        for (kids[0..n], out[0..n]) |c, *f| {
-            f.* = .{ .child = c, .shown = false };
-            if (c.group) {
-                // A group is shown when any element in it is.
-                var it = dvui.currentWindow().tags.map.iterator();
-                while (it.next()) |e| {
-                    if (!std.mem.startsWith(u8, e.key_ptr.*, c.id) or e.key_ptr.len <= c.id.len or e.key_ptr.*[c.id.len] != '.') continue;
-                    if (dvui.tagGet(e.key_ptr.*)) |d| if (d.visible) {
-                        f.shown = true;
-                    };
-                }
-            } else if (dvui.tagGet(c.id)) |d| {
-                f.shown = d.visible;
-                f.rect = d.rect;
-            }
-        }
-        return out[0..n];
-    }
-    /// Gives the field with id `id` the text `text`, as if typed there and
-    /// accepted.
-    pub fn setField(id: []const u8, text: []const u8) void {
-        accepted.setScripted(id, text);
-        dvui.refresh(null, @src(), null);
-    }
-    /// Whether a field is still to take a script's text (it was not drawn).
-    pub fn fieldPending() bool {
-        return accepted.script != null;
-    }
-    /// Whether the field given a script's text last refused it.
-    pub fn fieldRefused() bool {
-        return accepted.script_refused;
-    }
-    /// Presses the button, menu item, tool or checkbox with id `id`.
-    pub fn press(id: []const u8) void {
-        const n = @min(id.len, scripted_press_buf.len);
-        @memcpy(scripted_press_buf[0..n], id[0..n]);
-        scripted_press = scripted_press_buf[0..n];
-        dvui.refresh(null, @src(), null);
-    }
-    /// The registry's button actions with no handler (none should be).
-    pub fn unhandledButtons(out: [][]const u8) [][]const u8 {
-        var n: usize = 0;
-        for (elements.button_actions) |name| if (!buttonHandled(name)) {
-            if (n < out.len) out[n] = name;
-            n += 1;
-        };
-        return out[0..@min(n, out.len)];
-    }
-    /// A press asked for and not taken, given up.
-    pub fn cancelPress() void {
-        scripted_press = null;
-    }
-    /// Whether a press asked for is still waiting (nothing with its id was
-    /// drawn).
-    pub fn pressPending() bool {
-        return scripted_press != null;
-    }
-    /// Runs the app's action named `name` (file.save, edit.undo, view.…)
-    /// with `arg`, as its menu item or key does. False when no such action
-    /// or it cannot be done now.
-    pub fn run(name: []const u8, arg: i32) bool {
-        for (0..keymap.R.action_count) |k| {
-            const a: keymap.ActionId = @intCast(k);
-            if (std.mem.eql(u8, keymap.R.actionName(a), name)) return runAction(.{ .action = a, .arg = arg });
-        }
-        return false;
-    }
-
-    /// The keyboard leaves whatever field has it, at the next frame's
-    /// start, as a click elsewhere or Tab would take it away.
-    pub fn leaveField() void {
-        leave_field = true;
-    }
-    /// The undo history's length, in steps.
-    pub fn undoSteps() usize {
-        return hist.log.items.len;
-    }
-    /// The log's messages, oldest first (messages.zig).
-    pub fn logEntries() []const messages.Entry {
-        return msg_log.entries.items;
-    }
-    /// The problems found (a check's, with their fixes): their kinds'
-    /// names, for tests.
-    pub fn problemCount() usize {
-        return problems.len;
-    }
-    /// Opens problem `i`'s fixes pop-up, as a right-click on it does.
-    pub fn openProblem(i: usize) void {
-        problem_menu = .{ .key = problems[i].key, .from = .{ .x = 100, .y = 100, .w = 1, .h = 1 } };
-        problem_menu_frame = 0;
-    }
-    pub fn fontsWindowOpen() bool {
-        return fontwin.open;
-    }
-    /// The log pane pinned in (`on`) or sent out.
-    pub fn showLog(on: bool) void {
-        if (log_pane.mode != .auto) log_pane.mode = .auto;
-        ghost_pane.setPinned(&all_panes, &log_pane, on);
-    }
-    /// Grid `gi` of panel `pi`'s point at `col`, `row` on the screen.
-    pub fn gridPoint(pi: usize, gi: usize, col: u32, row: u32) ?dvui.Point.Physical {
-        const p: Parent = .{ .panel = pi };
-        return toScreen(onSheetPoint(p, state.model.gridPoint(p, gi, @floatFromInt(col), @floatFromInt(row))));
-    }
-    pub fn panelNamed(name: []const u8) ?usize {
-        for (state.model.panels.items, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return i;
-        return null;
-    }
-    /// The view centred on tile `designator`, at `ppm` px/mm.
-    pub fn centreOnTile(designator: []const u8, ppm: f64) void {
-        const id = state.model.findTile(designator) orelse return;
-        const f = findTile(id) orelse return;
-        const b = onSheet(f.parent, f.tile.body);
-        setView((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, ppm);
-        dvui.refresh(null, @src(), null);
-    }
-    /// Where the active canvas looks: centre (mm) and zoom (px/mm).
-    pub fn viewNow() struct { cx: f64, cy: f64, ppm: f64 } {
-        return .{ .cx = state.view.cx, .cy = state.view.cy, .ppm = state.view.ppm };
-    }
-    /// The canvas's clear part (what pinned panes leave), and the context's
-    /// box on screen when it has a place of its own: for checking reveals.
-    pub fn canvasClear() ?dvui.Rect.Physical {
-        return if (canvas_free) |cf| cf.free else null;
-    }
-    pub fn contextOnScreen() ?dvui.Rect.Physical {
-        const b = revealBox() orelse return null;
-        const cf = canvas_free orelse return null;
-        return state.view.rect(cf.area, b);
-    }
-    /// The flow cursor's box on screen, if there is one.
-    pub fn cursorOnScreen() ?dvui.Rect.Physical {
-        const c = track_cursor orelse return null;
-        const b = cursorBox(c) orelse return null;
-        const cf = canvas_free orelse return null;
-        return state.view.rect(cf.area, b);
-    }
-    /// Where the active view (a manufacturing view) looks.
-    pub fn setActiveLook(cx: f64, cy: f64, ppm: f64) void {
-        vl.views[vl.active].cx = cx;
-        vl.views[vl.active].cy = cy;
-        vl.views[vl.active].ppm = ppm;
-    }
-    pub fn setView(cx: f64, cy: f64, ppm: f64) void {
-        state.view.cx = cx;
-        state.view.cy = cy;
-        state.view.ppm = ppm;
-        state.view.fit = null;
-    }
-    pub fn history() *layout.history.History {
-        return &hist;
-    }
-    pub fn statusText() []const u8 {
-        return state.status;
-    }
-};
 pub const panic = dvui.App.panic;
 pub const std_options: std.Options = .{ .logFn = dvui.App.logFn };
 
@@ -824,7 +207,7 @@ var array_tool: struct {
 } = .{};
 
 /// The figure Insert figure places (its id), chosen in the Browser.
-var insert_figure: layout.model.ObjectId = .none;
+pub var insert_figure: layout.model.ObjectId = .none;
 
 /// Join: the track a click on another track threads on into.
 var join_from: ?struct { parent: Parent, region: usize } = null;
@@ -1375,7 +758,7 @@ const Part = struct {
 
 /// The open parts, in the order they were opened or made. Empty: the
 /// start screen.
-var open_parts: std.ArrayList(*Part) = .empty;
+pub var open_parts: std.ArrayList(*Part) = .empty;
 /// The part whose state is in the globals.
 var cur_part: usize = 0;
 var next_part_id: u32 = 1;
@@ -1407,7 +790,7 @@ fn swapGlobals(p: *Parked) void {
 }
 
 /// The current part's session number; 0 when none is open.
-fn curPartId() u32 {
+pub fn curPartId() u32 {
     if (cur_part >= open_parts.items.len) return 0;
     return open_parts.items[cur_part].id;
 }
@@ -2584,10 +1967,10 @@ const canvas_view: geom.Box = .{ .x0 = -15, .y0 = -15, .x1 = 185, .y1 = 120 };
 pub var shown_space: usize = 0;
 
 /// Objects picked together with Select area, all in the shown space.
-var selection: std.ArrayList(layout.model.ObjectId) = .empty;
+pub var selection: std.ArrayList(layout.model.ObjectId) = .empty;
 
 /// The shown workspace, as a parent, if the document is a canvas.
-fn shownParent() ?Parent {
+pub fn shownParent() ?Parent {
     if (shown_space >= state.model.spaces.items.len) return null;
     return .{ .space = shown_space };
 }
@@ -3585,7 +2968,7 @@ fn exportPrompt() void {
 /// Adds the text sample (a track of text with an equation in it) to the
 /// shown space's canvas, right of what it holds, with the cursor in it;
 /// where its track starts (its first row's top left).
-fn loadText() !geom.Point {
+pub fn loadText() !geom.Point {
     const pi = shownParent() orelse return error.NoCanvas;
     const held = spaceExtents();
     const at: geom.Point = if (held.isEmpty()) .{ .x = 0, .y = 30 } else .{ .x = held.x1 + 20, .y = held.y1 };
@@ -4215,14 +3598,14 @@ fn clearPlaced() void {
 /// A placed tile and the panel it is on.
 const Found = struct { parent: Parent, tile: *const layout.place.PlacedTile };
 
-fn findTile(id: TileId) ?Found {
+pub fn findTile(id: TileId) ?Found {
     for (state.solved.items, 0..) |*p, k| if (p.findTile(id)) |t| return .{ .parent = state.model.parentAt(k), .tile = t };
     return null;
 }
 
 /// Where parent `p`'s frame origin sits in its space: a panel's (as
 /// dragged, see `panelOrigin`), or a workspace's own (0, 0).
-fn parentOrigin(p: Parent) geom.Point {
+pub fn parentOrigin(p: Parent) geom.Point {
     return switch (p) {
         .space => .{ .x = 0, .y = 0 },
         .panel => |pi| panelOrigin(pi),
@@ -4254,7 +3637,7 @@ pub fn panelBox(pi: usize) geom.Box {
 
 /// A box in parent `pi`'s frame, moved into its space (onto the
 /// worksheet).
-fn onSheet(pi: Parent, b: geom.Box) geom.Box {
+pub fn onSheet(pi: Parent, b: geom.Box) geom.Box {
     const o = parentOrigin(pi);
     return .{ .x0 = b.x0 + o.x, .y0 = b.y0 + o.y, .x1 = b.x1 + o.x, .y1 = b.y1 + o.y };
 }
@@ -4531,18 +3914,18 @@ fn frame() !dvui.App.Result {
         openHome(home);
         followHome();
         // The deck's card face: its picture chosen.
-        if (sample_pick_picture) if (skItem()) |it| {
-            sample_pick_picture = false;
+        if (samples.sample_pick_picture) if (skItem()) |it| {
+            samples.sample_pick_picture = false;
             const pics = skl.library.pictures(it.sketch, dvui.currentWindow().arena()) catch &.{};
             if (pics.len > 0) skSelectObject(it.sketch, pics[0], false, null);
         };
     }
-    if (sample_keycap_sketch) {
+    if (samples.sample_keycap_sketch) {
         // GRAVEN_SAMPLE=keycap-sketch: the PC keyboard; a new sketch in
         // its own space with the DSA 1u cap's top face and its foot as
         // external geometry, the top chosen (Properties shows the object
         // and the faces to add).
-        sample_keycap_sketch = false;
+        samples.sample_keycap_sketch = false;
         newSketchInOwnSpace();
         followHome();
         if (sketch_edit != null) if (state.model.reference3dByName("DSA 1u")) |ri| {
@@ -4568,8 +3951,8 @@ fn frame() !dvui.App.Result {
         };
         // GRAVEN_SAMPLE=keycap-tile: that sketch then applied to the key
         // prototype, one size, placed from its tiles' centres.
-        if (sample_keycap_tile) if (sketch_edit) |r| {
-            sample_keycap_tile = false;
+        if (samples.sample_keycap_tile) if (sketch_edit) |r| {
+            samples.sample_keycap_tile = false;
             const index = r.sketch;
             finishSketch();
             for (state.model.prototypes.items) |pr| if (std.mem.eql(u8, pr.name, "key")) {
@@ -4581,8 +3964,8 @@ fn frame() !dvui.App.Result {
             };
         };
     }
-    if (sample_sketch_space) {
-        sample_sketch_space = false;
+    if (samples.sample_sketch_space) {
+        samples.sample_sketch_space = false;
         newSketchInOwnSpace();
         followHome();
         if (sketch_edit != null) {
@@ -4590,12 +3973,12 @@ fn frame() !dvui.App.Result {
             _ = skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5 } });
         }
     }
-    if (sample_objects) {
+    if (samples.sample_objects) {
         // GRAVEN_SAMPLE=objects: a pentagon and a polar array as composite
         // objects in a new sketch; a side of the pentagon selected, so
         // Properties shows the object (GRAVEN_OBJECT_SIDES: its sides then
         // changed, as from Properties).
-        sample_objects = false;
+        samples.sample_objects = false;
         newSketchInOwnSpace();
         followHome();
         if (sketch_edit != null) {
@@ -4616,49 +3999,49 @@ fn frame() !dvui.App.Result {
             }
         }
     }
-    if (sample_tessellation) {
-        sample_tessellation = false;
-        loadTessellationSample();
+    if (samples.sample_tessellation) {
+        samples.sample_tessellation = false;
+        samples.loadTessellationSample();
     }
-    if (sample_dial) {
-        sample_dial = false;
-        loadDialSample();
+    if (samples.sample_dial) {
+        samples.sample_dial = false;
+        samples.loadDialSample();
     }
-    if (sample_nameplate) {
-        sample_nameplate = false;
+    if (samples.sample_nameplate) {
+        samples.sample_nameplate = false;
         loadNameplateStarter();
     }
     if (guide_starter) |ci| {
         guide_starter = null;
         makeGuideStarter(ci);
     }
-    if (keep_part_after_samples) {
-        keep_part_after_samples = false;
+    if (samples.keep_part_after_samples) {
+        samples.keep_part_after_samples = false;
         keepPartInProject(if (guide) |g| use_cases.all[g].title else null);
     }
-    if (sample_round_rect) {
-        sample_round_rect = false;
-        loadRoundRectSample();
+    if (samples.sample_round_rect) {
+        samples.sample_round_rect = false;
+        samples.loadRoundRectSample();
     }
-    if (sample_slots) {
-        sample_slots = false;
-        loadSlotsSample();
+    if (samples.sample_slots) {
+        samples.sample_slots = false;
+        samples.loadSlotsSample();
     }
-    if (sample_builder) {
-        sample_builder = false;
-        loadBuilderSample();
+    if (samples.sample_builder) {
+        samples.sample_builder = false;
+        samples.loadBuilderSample();
     }
-    if (sample_fillets) {
-        sample_fillets = false;
-        loadFilletsSample();
+    if (samples.sample_fillets) {
+        samples.sample_fillets = false;
+        samples.loadFilletsSample();
     }
-    if (sample_ellipses) {
-        sample_ellipses = false;
-        loadEllipsesSample();
+    if (samples.sample_ellipses) {
+        samples.sample_ellipses = false;
+        samples.loadEllipsesSample();
     }
-    if (sample_bezier) {
-        sample_bezier = false;
-        loadBezierSample();
+    if (samples.sample_bezier) {
+        samples.sample_bezier = false;
+        samples.loadBezierSample();
     }
     // New sketch from the canvas's key or button: made here, between
     // frames, so its tab opens (made amid the canvas's events, the tab
@@ -4676,21 +4059,21 @@ fn frame() !dvui.App.Result {
         open_sketch_pending = null;
         if (act(.homeSpace, .{ski})) |home| openHome(home) else |_| tell("The sketch's own space was not made. ");
     }
-    if (sample_wires) {
-        sample_wires = false;
-        loadWiresSample();
+    if (samples.sample_wires) {
+        samples.sample_wires = false;
+        samples.loadWiresSample();
     }
-    if (sample_circles) {
-        sample_circles = false;
-        loadCirclesSample();
+    if (samples.sample_circles) {
+        samples.sample_circles = false;
+        samples.loadCirclesSample();
     }
-    if (sample_sketch_transforms) {
-        sample_sketch_transforms = false;
-        loadSketchTransformsSample();
+    if (samples.sample_sketch_transforms) {
+        samples.sample_sketch_transforms = false;
+        samples.loadSketchTransformsSample();
     }
-    if (sample_arcs) {
-        sample_arcs = false;
-        loadArcsSample();
+    if (samples.sample_arcs) {
+        samples.sample_arcs = false;
+        samples.loadArcsSample();
     }
     // GRAVEN_TRACK_TURN=degrees: every track of the sample turned so, once
     // it has some (track rotation to look at).
@@ -4768,68 +4151,68 @@ fn frame() !dvui.App.Result {
             if (canvas_prompt) createCanvas(.mm);
             // The two keyboards are example files (examples/, from the
             // repository's root), opened as untitled copies.
-            if (std.mem.eql(u8, which, "hp15c")) openExample("examples/hp15c.graven") else if (std.mem.eql(u8, which, "keyboard")) openExample("examples/pc-keyboard.graven") else if (std.mem.eql(u8, which, "text")) _ = loadText() catch {} else if (std.mem.eql(u8, which, "sketch")) loadSketchSample() else if (std.mem.eql(u8, which, "diameters")) loadDiametersSample() else if (std.mem.eql(u8, which, "sketch-panel")) loadSketchPanelSample() else if (std.mem.eql(u8, which, "sketch-texts")) {
-                sample_texts = true;
-                loadSketchPanelSample();
+            if (std.mem.eql(u8, which, "hp15c")) openExample("examples/hp15c.graven") else if (std.mem.eql(u8, which, "keyboard")) openExample("examples/pc-keyboard.graven") else if (std.mem.eql(u8, which, "text")) _ = loadText() catch {} else if (std.mem.eql(u8, which, "sketch")) samples.loadSketchSample() else if (std.mem.eql(u8, which, "diameters")) samples.loadDiametersSample() else if (std.mem.eql(u8, which, "sketch-panel")) samples.loadSketchPanelSample() else if (std.mem.eql(u8, which, "sketch-texts")) {
+                samples.sample_texts = true;
+                samples.loadSketchPanelSample();
             } else if (std.mem.eql(u8, which, "interface")) {
-                loadInterfaceSample();
+                samples.loadInterfaceSample();
             } else if (std.mem.eql(u8, which, "connections")) {
-                sample_connections = true;
-                loadSketchPanelSample();
+                samples.sample_connections = true;
+                samples.loadSketchPanelSample();
             } else if (std.mem.eql(u8, which, "sketch-fab")) {
-                sample_fab = true;
-                loadSketchPanelSample();
-            } else if (std.mem.eql(u8, which, "drawing-panel")) loadDrawingPanelSample() else if (std.mem.eql(u8, which, "transforms")) loadTransformsSample() else if (std.mem.eql(u8, which, "faults")) loadFaultsSample() else if (std.mem.eql(u8, which, "array")) loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
-                sample_sketch_space = true;
+                samples.sample_fab = true;
+                samples.loadSketchPanelSample();
+            } else if (std.mem.eql(u8, which, "drawing-panel")) samples.loadDrawingPanelSample() else if (std.mem.eql(u8, which, "transforms")) samples.loadTransformsSample() else if (std.mem.eql(u8, which, "faults")) samples.loadFaultsSample() else if (std.mem.eql(u8, which, "array")) samples.loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
+                samples.sample_sketch_space = true;
             } else if (std.mem.eql(u8, which, "keycap-sketch") or std.mem.eql(u8, which, "keycap-tile")) {
                 openExample("examples/pc-keyboard.graven");
-                sample_keycap_sketch = true;
-                sample_keycap_tile = std.mem.eql(u8, which, "keycap-tile");
+                samples.sample_keycap_sketch = true;
+                samples.sample_keycap_tile = std.mem.eql(u8, which, "keycap-tile");
             } else if (std.mem.eql(u8, which, "objects")) {
-                sample_objects = true;
+                samples.sample_objects = true;
             } else if (std.mem.eql(u8, which, "tessellation")) {
-                sample_tessellation = true;
+                samples.sample_tessellation = true;
             } else if (std.mem.eql(u8, which, "eurorack")) {
-                loadEurorackSample();
+                samples.loadEurorackSample();
             } else if (std.mem.eql(u8, which, "grid-fill")) {
-                loadGridFillSample();
+                samples.loadGridFillSample();
             } else if (std.mem.eql(u8, which, "hex-tiles")) {
-                loadHexTilesSample();
+                samples.loadHexTilesSample();
             } else if (std.mem.eql(u8, which, "deck")) {
-                loadDeckSample();
+                samples.loadDeckSample();
             } else if (std.mem.eql(u8, which, "deeds")) {
-                loadDeedsSample();
+                samples.loadDeedsSample();
             } else if (std.mem.eql(u8, which, "board")) {
-                loadBoardSample();
+                samples.loadBoardSample();
             } else if (std.mem.eql(u8, which, "pieces")) {
-                loadPiecesSample();
+                samples.loadPiecesSample();
             } else if (std.mem.eql(u8, which, "rulebook")) {
-                loadRulebookSample();
+                samples.loadRulebookSample();
             } else if (std.mem.eql(u8, which, "money")) {
-                loadMoneySample();
+                samples.loadMoneySample();
             } else if (std.mem.eql(u8, which, "dial")) {
-                sample_dial = true;
+                samples.sample_dial = true;
             } else if (std.mem.eql(u8, which, "round-rect")) {
-                sample_round_rect = true;
+                samples.sample_round_rect = true;
             } else if (std.mem.eql(u8, which, "slots")) {
-                sample_slots = true;
+                samples.sample_slots = true;
             } else if (std.mem.eql(u8, which, "builder")) {
-                sample_builder = true;
+                samples.sample_builder = true;
             } else if (std.mem.eql(u8, which, "fillets")) {
-                sample_fillets = true;
+                samples.sample_fillets = true;
             } else if (std.mem.eql(u8, which, "ellipses")) {
-                sample_ellipses = true;
+                samples.sample_ellipses = true;
             } else if (std.mem.eql(u8, which, "bezier")) {
-                sample_bezier = true;
+                samples.sample_bezier = true;
             } else if (std.mem.eql(u8, which, "wires")) {
-                sample_wires = true;
+                samples.sample_wires = true;
             } else if (std.mem.eql(u8, which, "sketch-transforms")) {
-                sample_sketch_transforms = true;
+                samples.sample_sketch_transforms = true;
             } else if (std.mem.eql(u8, which, "circles")) {
-                sample_circles = true;
+                samples.sample_circles = true;
             } else if (std.mem.eql(u8, which, "arcs")) {
-                sample_arcs = true;
-            } else if (std.mem.eql(u8, which, "columns")) loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) loadShapesSample() catch {};
+                samples.sample_arcs = true;
+            } else if (std.mem.eql(u8, which, "columns")) samples.loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) samples.loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) samples.loadShapesSample() catch {};
         }
         // GRAVEN_GUIDE_CHAPTER=n: the board-game guide's nth chapter
         // started (its project made), the Guide pane open.
@@ -4860,7 +4243,7 @@ fn frame() !dvui.App.Result {
         }
         // GRAVEN_WORK_AREA=x0,y0,x1,y1: a frame with that boundary (mm),
         // the canvas's panels moved into it, shown (the work area check).
-        if (platform.env("GRAVEN_WORK_AREA")) |v| sampleWorkArea(v);
+        if (platform.env("GRAVEN_WORK_AREA")) |v| samples.sampleWorkArea(v);
         // GRAVEN_VIEW=cx,cy,ppm: the view's centre (mm) and zoom (px/mm).
         if (platform.env("GRAVEN_VIEW")) |v| {
             var it = std.mem.splitScalar(u8, v, ',');
@@ -4996,8 +4379,8 @@ const min_pane_height = 48;
 var bottom_pane: ghost_pane.Pane = .{ .id = "expression-bar", .name = "Expression bar", .edge = .bottom, .size = default_status_height, .pinned = true, .active = true, .reveal = 1, .look = .{} };
 /// The log: the messages said (messages.zig), at the bottom edge's right,
 /// above the bar; its size is its height.
-var log_pane: ghost_pane.Pane = .{ .id = "log", .name = "Log", .edge = .bottom, .size = default_log_height, .look = .{} };
-const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane, &bottom_pane, &log_pane };
+pub var log_pane: ghost_pane.Pane = .{ .id = "log", .name = "Log", .edge = .bottom, .size = default_log_height, .look = .{} };
+pub const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane, &bottom_pane, &log_pane };
 
 // Files ------------------------------------------------------------------------
 //
@@ -5028,7 +4411,7 @@ const Pending = union(enum) {
     /// parts closed first, each in turn.
     switch_project,
 };
-var leave_prompt: ?Pending = null;
+pub var leave_prompt: ?Pending = null;
 var after_save: ?Pending = null;
 var quit_now = false;
 
@@ -5181,19 +4564,19 @@ var autosave_paused = false;
 
 /// Another run has written to the file: the write of this kind waits for
 /// the user's choice.
-var contention: ?history.WriteKind = null;
+pub var contention: ?history.WriteKind = null;
 
 /// A file opened with unsaved steps in it, waiting for the user to keep or
 /// discard them.
-var recovery: ?struct { opened: history.Opened, path: []u8 } = null;
+pub var recovery: ?struct { opened: history.Opened, path: []u8 } = null;
 
 /// Whether a prompt about files is up, over the new-canvas prompt.
-fn filePromptOpen() bool {
+pub fn filePromptOpen() bool {
     return file_prompt != null or leave_prompt != null or no_project_part != null or recovery != null or contention != null or read_only_notice > 0 or image_problems.items.len > 0;
 }
 
 /// Writes the document to `path` as a save.
-fn writeDocument(path: []const u8) bool {
+pub fn writeDocument(path: []const u8) bool {
     return writeTo(path, .save, false);
 }
 
@@ -5894,7 +5277,7 @@ fn openDocument(path: []const u8) void {
 
 /// Opens the document at `path` as an untitled copy (Save asks where):
 /// an example stays as it is. Its fonts are still looked for beside it.
-fn openExample(path: []const u8) void {
+pub fn openExample(path: []const u8) void {
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(1 << 30)) catch {
         tell("The example is not there: Graven looks for it in examples/, from where it was started. ");
         return;
@@ -6454,7 +5837,7 @@ fn leavePrompt(p: Pending) void {
 // logged by the history: undo restores its checkpoint and replays the
 // steps before the last; redo applies undone steps again.
 
-var hist: history.History = undefined;
+pub var hist: history.History = undefined;
 
 pub fn act(comptime tag: history.Tag, args: history.Args(@tagName(tag))) history.Error!history.Result(@tagName(tag)) {
     const before = Abandoned.now();
@@ -6516,7 +5899,7 @@ fn contextGroup(c: Context) []const u8 {
 }
 
 /// The Browser's context for an object reached by name.
-fn contextOfRef(ref: layout.model.Model.Ref) ?Context {
+pub fn contextOfRef(ref: layout.model.Model.Ref) ?Context {
     return switch (ref) {
         .space => |si| .{ .space = si },
         .panel => |pi| .{ .panel = pi },
@@ -6552,7 +5935,7 @@ fn contextOfRef(ref: layout.model.Model.Ref) ?Context {
 }
 
 /// Asked for by the tests: the keyboard leaves its field this frame.
-var leave_field = false;
+pub var leave_field = false;
 
 /// A field's accepted value is a step of its own, never merged into the
 /// step before (an earlier accept in the same field included).
@@ -7628,51 +7011,8 @@ const ProjectionFace = enum {
     }
 };
 
-/// A sketch (a round hole and a slanted slot) projected from the chosen
-/// generated object's front, a second like it placed behind it; the mode
-/// GRAVEN_PROJECT names: `through` (this object only, what it removes
-/// kept in its own colour; stopped by the one behind), `through-all`,
-/// `single-wall`, `first-hit` (1 deep), `follow` (1 deep), `follow-out`
-/// (built out 1).
-fn projectionSample(how: []const u8) void {
-    const gid = switch (state.context) {
-        .generated => |id| id,
-        else => return,
-    };
-    const g = (state.model.generatedPtr(gid) orelse return).*;
-    const si = spaceOfGenerated(gid) orelse return;
-    const gc = genCache(g) orelse return;
-    const b = genBox3(gc);
-    // For the tool the sketch is about its origin (where the click puts it).
-    const mid = if (std.mem.eql(u8, how, "tool")) 0 else (b.lo[2] + b.hi[2]) / 2;
-    _ = act(.addGenerated, .{ si, g.name, g.extension, g.operation, g.args, geom.Point{ .x = g.at.x, .y = g.at.y + (b.hi[1] - b.lo[1]) + 8 } }) catch {};
-    const idx = act(.addSketchSpace, .{"Front cut"}) catch return;
-    _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = if (mid == 0) -6 else -9, .y = mid }, .r = 4.5 } } }) catch return;
-    _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .slot = .{ .c0 = .{ .x = if (mid == 0) 2 else 4, .y = mid + 3 }, .c1 = .{ .x = if (mid == 0) 10 else 12, .y = mid - 3 }, .r = 2.5 } } }) catch return;
-    // `tool`: no projection; the sketch left for the tool (5 in 3D).
-    if (std.mem.eql(u8, how, "tool")) return;
-    const sk = state.model.sketches.items[idx].id;
-    const gc2 = genCache(g) orelse return;
-    var p = projectionOn(sk, .front, g, gc2, .through);
-    p.keep = kept_colour;
-    if (std.mem.eql(u8, how, "through-all")) {
-        p.targets = &.{};
-    } else if (std.mem.eql(u8, how, "single-wall")) {
-        p.mode = .single_wall;
-    } else if (std.mem.eql(u8, how, "first-hit")) {
-        p.mode = .first_hit;
-        p.depth = 1;
-    } else if (std.mem.eql(u8, how, "follow") or std.mem.eql(u8, how, "follow-out")) {
-        p.mode = .follow;
-        p.depth = 1;
-        p.raise = std.mem.eql(u8, how, "follow-out");
-    }
-    if (p.mode != .through) p.targets = &.{};
-    _ = act(.addProjection, .{ si, p }) catch |e| std.log.warn("projection: {s}", .{@errorName(e)});
-}
-
 /// The box of generated object `gc`'s mesh, in its own frame.
-fn genBox3(gc: *const GenCache) struct { lo: [3]f64, hi: [3]f64 } {
+pub fn genBox3(gc: *const GenCache) struct { lo: [3]f64, hi: [3]f64 } {
     var lo: [3]f64 = @splat(std.math.inf(f64));
     var hi: [3]f64 = @splat(-std.math.inf(f64));
     for (gc.mesh.pos) |p| for (0..3) |k| {
@@ -7684,7 +7024,7 @@ fn genBox3(gc: *const GenCache) struct { lo: [3]f64, hi: [3]f64 } {
 
 /// A projection of `sketch` from face `f` of generated object `g` (its
 /// box as made, `gc`), in the space's frame, as `mode`.
-fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generated, gc: *const GenCache, mode: layout.model.ProjectionMode) layout.model.Projection {
+pub fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generated, gc: *const GenCache, mode: layout.model.ProjectionMode) layout.model.Projection {
     const b = genBox3(gc);
     const pl = f.plane(b.lo, b.hi);
     return .{
@@ -7708,7 +7048,7 @@ fn projectionEql(a: layout.model.Projection, b: layout.model.Projection) bool {
 }
 
 /// What projections keep, unless they say otherwise.
-const kept_colour: layout.model.FabColour = .{ .name = "Kept", .color = .{ .r = 0x3e, .g = 0x8e, .b = 0xc9 } };
+pub const kept_colour: layout.model.FabColour = .{ .name = "Kept", .color = .{ .r = 0x3e, .g = 0x8e, .b = 0xc9 } };
 
 /// The projections of generated object `id`'s space (sketches projected
 /// into its objects), each its sketch, mode, depth, the face of this
@@ -8030,7 +7370,7 @@ fn genBase(g: layout.model.Generated) ?*occt3d.Solid {
     return s;
 }
 
-fn spaceOfGenerated(id: ObjectId) ?usize {
+pub fn spaceOfGenerated(id: ObjectId) ?usize {
     for (state.model.spaces.items, 0..) |sp, i| for (sp.generated.items) |g| if (g.id == id) return i;
     return null;
 }
@@ -8558,7 +7898,7 @@ fn overlays() !void {
         ext_open_pending = false;
         showExtension(wasm_widgets.chosen);
         // GRAVEN_PROJECT=1: a sketch projected into the placed object.
-        if (platform.env("GRAVEN_PROJECT")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) projectionSample(v);
+        if (platform.env("GRAVEN_PROJECT")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) samples.projectionSample(v);
     }
     if (image_prompt) imagePrompt();
     if (file_prompt) |kind| filePrompt(kind);
@@ -9987,7 +9327,7 @@ fn tableLayoutProps(t: *layout.model.TileTable, n: usize) bool {
 
 /// The pen tables' rules are drawn in: the document's first stroke style,
 /// else a new hairline one.
-fn tablePen() layout.model.ObjectId {
+pub fn tablePen() layout.model.ObjectId {
     if (state.model.stroke_styles.items.len > 0) return state.model.stroke_styles.items[0].id;
     return act(.addStrokeStyle, .{ "Table rule", layout.figure.Stroke{ .color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b }, .width = 0.25 } }) catch .none;
 }
@@ -10443,7 +9783,7 @@ var tree_vis_chain: [16]u64 = @splat(0);
 
 /// A node's own key for its fold: by the object's id where it has one, so a
 /// fold stays with its object when others before it go.
-fn foldKey(ctx: Context) u64 {
+pub fn foldKey(ctx: Context) u64 {
     const m = &state.model;
     var h: std.hash.Wyhash = .init(0xf01d);
     switch (ctx) {
@@ -10600,7 +9940,7 @@ fn selPath(buf: []u64) []u64 {
 var tree_sel_path: [16]u64 = undefined;
 var tree_sel_len: usize = 0;
 
-fn selPathHas(fkey: u64) bool {
+pub fn selPathHas(fkey: u64) bool {
     return std.mem.indexOfScalar(u64, tree_sel_path[0..tree_sel_len], fkey) != null;
 }
 
@@ -10628,7 +9968,7 @@ fn collapseBrowser() void {
 
 /// A Browser row as drawn this frame (the current part's), for its keys.
 const TreeRow = struct { ctx: Context, fkey: u64, depth: usize, has_children: bool, open: bool, match: bool };
-var tree_rows: std.ArrayList(TreeRow) = .empty;
+pub var tree_rows: std.ArrayList(TreeRow) = .empty;
 
 /// The context last seen by the Browser: when it changes, the Browser
 /// scrolls just enough to show its row (or the closed row holding it).
@@ -10798,7 +10138,7 @@ fn contentExtents() geom.Box {
 
 /// The canvas area this frame, the part of it the overlays leave clear
 /// (device pixels) and the rulers' width.
-var canvas_free: ?struct { area: dvui.Rect.Physical, free: dvui.Rect.Physical, rw: f32 } = null;
+pub var canvas_free: ?struct { area: dvui.Rect.Physical, free: dvui.Rect.Physical, rw: f32 } = null;
 
 /// The zoom (device pixels per mm) at which box `b` fills the clear part
 /// of the canvas, room left for the rulers.
@@ -10999,7 +10339,7 @@ const reveal_margin = 0.08;
 
 /// What the context occupies on the canvas, when it is a thing of its own
 /// there (not the whole canvas or document, nor a thing without a place).
-fn revealBox() ?geom.Box {
+pub fn revealBox() ?geom.Box {
     switch (state.context) {
         .panel => |pi| {
             if (pi >= state.model.panels.items.len) return null;
@@ -11181,7 +10521,7 @@ fn revealStep(from: StepSig) void {
 
 /// The flow cursor's place on the worksheet: the bar across its segment,
 /// with a little room either side, as drawn by `drawCursor`.
-fn cursorBox(c: TrackCursor) ?geom.Box {
+pub fn cursorBox(c: TrackCursor) ?geom.Box {
     const stops = flowStops(c.parent, c.region);
     var stop_panel: ?Parent = null;
     const at: struct { segment: usize, along: f64 } = if (stopAt(stops, c.index, c.offset)) |k| blk: {
@@ -11752,7 +11092,7 @@ fn resetViews() void {
 /// (its label italic) until it is worked in (a change to the document
 /// while it is the active view) or double-clicked; the next context opened
 /// in its window takes its place. At most one a window.
-var view_preview: [docviews.max_views]bool = @splat(false);
+pub var view_preview: [docviews.max_views]bool = @splat(false);
 /// A tab just opened, to be fitted to what its space holds when it is
 /// first drawn.
 var fit_content: [docviews.max_views]bool = @splat(false);
@@ -12287,7 +11627,7 @@ var divider_press: struct { node: u8 = docviews.none, ms: i64 = 0 } = .{};
 var divider_ratio: f32 = 0;
 var divider_twice = false;
 /// The split whose options are shown (the grip's pop-up), and where.
-var divider_menu: ?u8 = null;
+pub var divider_menu: ?u8 = null;
 var divider_from: [docviews.max_nodes]dvui.Rect.Natural = @splat(.{});
 
 /// Split `n`'s grip, on its divider: within the tab strips when side by
@@ -12566,7 +11906,7 @@ fn flipPage(v: u8, forward: bool, ends: bool) void {
 
 /// The + pop-up: the window (a leaf of the split tree) it adds to, or
 /// null when it is closed; its filter, typed.
-var tab_add_leaf: ?u8 = null;
+pub var tab_add_leaf: ?u8 = null;
 var tab_add_new = false;
 var tab_add_filter: [64]u8 = @splat(0);
 /// Where each window's + was last drawn: the pop-up hangs from it.
@@ -12773,7 +12113,7 @@ fn splitView(dir: docviews.Dir) void {
 
 /// Opens `view` beside the active view, side by side, and makes it
 /// active; or, when one already shows it, makes that one active.
-fn openBeside(view: docviews.View) void {
+pub fn openBeside(view: docviews.View) void {
     var buf: [docviews.max_views]u8 = undefined;
     const have = vl.viewsOf(curPartId(), view.kind, view.target, &buf);
     if (have.len > 0) {
@@ -12863,7 +12203,7 @@ fn showSpaceViewport(space: usize) void {
 }
 
 /// As `showSpaceViewport`, for sheet `id`.
-fn showSheetView(id: layout.model.ObjectId) void {
+pub fn showSheetView(id: layout.model.ObjectId) void {
     var buf: [docviews.max_views]u8 = undefined;
     const have = vl.viewsOf(curPartId(), .sheet, @intFromEnum(id), &buf);
     if (have.len > 0) {
@@ -13458,43 +12798,7 @@ fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
 
 var status_name_buf: [64]u8 = undefined;
 
-/// The canvas: the worksheet at true proportions, with every panel on it.
-/// Wheel zooms about the pointer and dragging pans. With the select tool a
-/// click makes a tile, panel or the worksheet the context; with the add
-/// panel tool a drag draws out a new panel. The context is outlined.
-/// `GRAVEN_SAMPLE=sketch-space`: a new sketch in its own space, made on
-/// the first frame (once the views are set up).
-var sample_sketch_space = false;
-var sample_keycap_sketch = false;
-var sample_keycap_tile = false;
-var sample_objects = false;
-var sample_tessellation = false;
-var sample_dial = false;
-/// GRAVEN_SAMPLE=round-rect: two round-rects in a new sketch, one about
-/// its centre, one by two corners, its corner radius
-/// applied as 6 mm; the first chosen, so Properties shows its parameters.
-var sample_round_rect = false;
-/// GRAVEN_SAMPLE=slots: a slot, held level, and arc slots with round and
-/// flat ends in a new sketch, as their tools make them; the slot chosen.
-var sample_slots = false;
-var sample_builder = false;
-/// GRAVEN_SAMPLE=fillets: a plate of four dimensioned edges, a corner
-/// filleted and one chamfered (the corners kept, their dimensions on
-/// them), and a rectangle (a library object) with a corner filleted; the
-/// first fillet chosen. `GRAVEN_FILLET_TOOL=fillet` or `chamfer` then
-/// leaves that tool on, its corner clicked (the plate's top left), the
-/// pointer's size previewed.
-var sample_fillets = false;
-var sample_sketch_transforms = false;
 var track_turn_done = false;
-/// GRAVEN_SAMPLE=arcs: arcs as library objects in a new sketch: one by its
-/// centre (its end then applied as 200°), one through three points, and a
-/// line with a tangent arc leaving its end; the first arc chosen, so
-/// Properties shows its radius, start and end.
-var sample_arcs = false;
-var sample_circles = false;
-var sample_ellipses = false;
-var sample_bezier = false;
 /// New sketch asked for from the canvas: made at the next frame's start.
 var new_sketch_pending = false;
 /// The panel whose top face the new sketch is drawn on (N with a panel
@@ -13956,14 +13260,7 @@ fn openFlowSpace(id: layout.model.ObjectId) void {
     }
     tell("The flow's workspace: its content as markup, set in the editor's face (flow_editor.face). What you type here changes every track the flow runs through. ");
 }
-var sample_wires = false;
-var sample_texts = false;
-/// GRAVEN_SAMPLE=connections: the sketch panel sample with a second
-/// connection, its end free, a dot at its end.
-var sample_connections = false;
-/// GRAVEN_SAMPLE=sketch-fab: the sketch panel with a solid fill and fabrication layers.
-var sample_fab = false;
-var open_texts_sheet: ?layout.model.ObjectId = null;
+pub var open_texts_sheet: ?layout.model.ObjectId = null;
 
 fn canvas(active: bool, view: u8) void {
     if (active) followHome();
@@ -14394,13 +13691,13 @@ fn inMargin(pi: Parent, tile: ?TileId, slot: usize, run_region: ?usize) bool {
 
 /// The style for text put in a track that has none: "Label", 3 mm cap
 /// height in the legend font, made the first time it is needed.
-fn labelStyle() !layout.model.StyleId {
+pub fn labelStyle() !layout.model.StyleId {
     return labelStyleIn(null);
 }
 
 /// As `labelStyle`, making the style (when it has to) as part of the step
 /// merged under `key`.
-fn labelStyleIn(key: ?u64) !layout.model.StyleId {
+pub fn labelStyleIn(key: ?u64) !layout.model.StyleId {
     if (state.label_style) |s| return s;
     const s = if (key) |k| try actM(k, .addStyle, .{ "Label", .{ .cap_height = 3 } }) else try act(.addStyle, .{ "Label", .{ .cap_height = 3 } });
     state.label_style = s;
@@ -16720,7 +16017,7 @@ const PanelEdit = struct {
     stamp: usize = 0,
 };
 
-var panel_edit: ?PanelEdit = null;
+pub var panel_edit: ?PanelEdit = null;
 /// The grid point under the pointer, and where a press began.
 const GridAt = struct { col: u32, row: u32 };
 var pe_hover: ?GridAt = null;
@@ -17394,7 +16691,7 @@ fn drawSpaceLayer(area: dvui.Rect.Physical, space: usize, depth: usize, li: usiz
 // document's layers in the Layers palette. They are the view's, not the
 // document's: kept for the session, not saved with the file.
 
-const ViewLayer = enum {
+pub const ViewLayer = enum {
     grid,
     axes,
     check_strokes,
@@ -17466,7 +16763,7 @@ const ViewLayer = enum {
 const view_top: u16 = std.math.maxInt(u16);
 /// View layer `v`'s state in space `space`: the document's (defaults
 /// where there is no such space).
-fn overlayOf(space: usize, v: ViewLayer) layout.model.OverlayState {
+pub fn overlayOf(space: usize, v: ViewLayer) layout.model.OverlayState {
     if (space >= state.model.spaces.items.len) return (layout.model.Overlays{}).get(v.overlay());
     return state.model.spaces.items[space].overlays.get(v.overlay());
 }
@@ -18462,21 +17759,21 @@ fn finishColor(f: layout.model.FabColour) dvui.Color {
 /// A plan's checks, last run (by hand: C in its view, or Check this plan):
 /// each operation's, per part it works on, against its own process, with
 /// its simulation; drawn in the plan's view under the operation's layer.
-const OpChecked = struct {
+pub const OpChecked = struct {
     op: usize,
     panel: usize,
     report: layout.check.Report,
     areas: []const ?geom.fill.Region,
 };
 var plan_checks_arena: ?std.heap.ArenaAllocator = null;
-var plan_checks: []const OpChecked = &.{};
+pub var plan_checks: []const OpChecked = &.{};
 var plan_checks_plan: ObjectId = .none;
 var plan_checks_rev: u64 = 0;
 var plan_checks_gen: u64 = 0;
 var plan_findings_shown = true;
 var plan_simulation_shown = true;
 
-fn planChecksFor(id: ObjectId) bool {
+pub fn planChecksFor(id: ObjectId) bool {
     return plan_checks_plan == id and plan_checks_gen == doc_generation and plan_checks_arena != null;
 }
 
@@ -19094,7 +18391,7 @@ const Checked = struct {
 };
 
 var checks_arena: ?std.heap.ArenaAllocator = null;
-var checks: []const Checked = &.{};
+pub var checks: []const Checked = &.{};
 /// The revision and document they were run on.
 var checks_rev: u64 = 0;
 var checks_gen: u64 = 0;
@@ -19103,11 +18400,11 @@ var checks_ms: f64 = 0;
 var check_cache: ?layout.check.Cache = null;
 var check_cache_gen: u64 = 0;
 
-fn checksCurrent() bool {
+pub fn checksCurrent() bool {
     return checks.len > 0 and checks_gen == doc_generation;
 }
 
-fn checksStale() bool {
+pub fn checksStale() bool {
     return checksCurrent() and checks_rev != state.model.revision;
 }
 
@@ -19798,7 +19095,7 @@ fn acceptChangedImages() void {
 
 /// Reads image file `path` into the document's images (Browser, Images):
 /// what image fills paint with. Its index, or null (said why).
-fn importImageFile(path: []const u8) ?usize {
+pub fn importImageFile(path: []const u8) ?usize {
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(256 << 20)) catch {
         tell("That file could not be read. ");
         return null;
@@ -20316,7 +19613,7 @@ var snap_objects: bool = true;
 /// in the settings): with the select tool, the boundary nearest the
 /// pointer is highlighted and a click selects its container, never its
 /// content; the selection's drag points are haloed.
-var boundary_mode = false;
+pub var boundary_mode = false;
 
 /// What the drag in hand snapped to (canvas mm), for its guides; cleared
 /// when the drag ends.
@@ -20627,7 +19924,7 @@ fn sheetsProperties() void {
 /// item's and menu's label and each tooltip, by its id, its text the
 /// default; a column for each language, empty. Filled in, it is what the
 /// interface says (the language column the sheet shows, or the one set).
-fn makeInterfaceSheet() void {
+pub fn makeInterfaceSheet() void {
     const ar = dvui.currentWindow().arena();
     var rows: std.ArrayList([]const u8) = .empty;
     for (elements.groups) |g| if (std.mem.startsWith(u8, g.id, "menu.") and std.mem.indexOfScalar(u8, g.id["menu.".len..], '.') == null) {
@@ -20646,38 +19943,6 @@ fn makeInterfaceSheet() void {
         state.status = "Interface sheet made, open beside the canvas: a row a label, by its element's id; type a language's labels into its column and show that column. ";
     } else |_| state.status = "The sheet was not made. ";
 }
-
-/// GRAVEN_SAMPLE=interface: the PC keyboard example with an interface
-/// sheet, some of its German column filled in and shown: the interface's
-/// labels from a sheet.
-fn loadInterfaceSample() void {
-    openExample("examples/pc-keyboard.graven");
-    makeInterfaceSheet();
-    const id = state.model.sheets.items[state.model.sheets.items.len - 1].id;
-    const de = [_][2][]const u8{
-        .{ "menu.file", "Datei" },            .{ "menu.edit", "Bearbeiten" },
-        .{ "menu.text", "Text" },             .{ "menu.view", "Ansicht" },
-        .{ "menu.file.new", "Neues Teil" }, .{ "menu.file.open", "Öffnen…" },
-        .{ "menu.file.save", "Speichern" },   .{ "menu.file.save-as", "Speichern unter…" },
-        .{ "menu.file.quit", "Beenden" },
-        .{ "tool.constrain", "Bemaßen" },     .{ "tool.new-sketch", "Neue Skizze" },
-        .{ "sheets.make-interface-sheet", "Oberflächenblatt anlegen" },
-        .{ "sheet.cell.add-a-row", "Zeile hinzufügen" }, .{ "sheet.cell.remove-this-row", "Diese Zeile entfernen" },
-        .{ "sheet.open-it-beside-the-canvas", "Neben der Leinwand öffnen" }, .{ "sheet.remove-sheet", "Blatt entfernen" },
-    };
-    const sh = state.model.sheets.items[state.model.sheets.items.len - 1];
-    for (de) |pair| for (sh.rows.items, 0..) |r, ri| if (std.mem.eql(u8, r.key, pair[0])) {
-        _ = act(.setSheetCell, .{ id, ri, 2, pair[1] }) catch {};
-    };
-    _ = act(.setSheetShown, .{ id, @as(usize, 1) }) catch {};
-}
-
-// Digraphs ----------------------------------------------------------------
-//
-// Ctrl+K, then two characters, types the character they stand for
-// (digraphs.zig): in canvas text and the toolkit's fields alike, because
-// the typed text is changed before anything reads it. Text is being typed
-// where the last frame asked for text input (`text_wanted`, its place).
 
 var dg_table: digraphs.Table = .{};
 var dg_entry: digraphs.Entry = .{};
@@ -21981,7 +21246,7 @@ fn viewNavEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) 
 var band_drag = false;
 
 /// The container context `c` is, if it is one.
-fn objectOfContext(c: Context) ?layout.model.ObjectId {
+pub fn objectOfContext(c: Context) ?layout.model.ObjectId {
     const id = switch (c) {
         .panel => |pi| if (pi < state.model.panels.items.len) state.model.panels.items[pi].id else return null,
         .region => |r| state.model.idAt(.{ .region = .{ .parent = r.parent, .index = r.region } }),
@@ -22848,7 +22113,7 @@ const text_track_step = 0.5;
 
 /// A text style's baseline-to-baseline distance, mm, in the current font;
 /// for no style, what the default Label style's would be (3 mm caps).
-fn styleLinePitch(style: ?layout.model.StyleId) ?f64 {
+pub fn styleLinePitch(style: ?layout.model.StyleId) ?f64 {
     const labels = if (state.labels) |*l| l else return null;
     if (style) |sid| {
         const st = labels.context(sid) orelse return null;
@@ -23451,8 +22716,8 @@ fn elementTag(key: []const u8) []const u8 {
 }
 
 /// A button, menu item or checkbox a script presses (by id), next drawn.
-var scripted_press: ?[]const u8 = null;
-var scripted_press_buf: [128]u8 = undefined;
+pub var scripted_press: ?[]const u8 = null;
+pub var scripted_press_buf: [128]u8 = undefined;
 
 // Buttons as virtual keys (decided 2026-11-20): an action button's press is
 // an event, named by its id, which is its action's name (elements.zig);
@@ -23561,7 +22826,7 @@ const switch_handled = [_][]const u8{ "track.make-tracks", "track.remove", "trac
 
 /// Whether a button's action has a handler (every one should: a test
 /// checks).
-fn buttonHandled(name: []const u8) bool {
+pub fn buttonHandled(name: []const u8) bool {
     for (switch_handled) |n| if (std.mem.eql(u8, n, name)) return true;
     for (button_handlers) |h| if (std.mem.eql(u8, keymap.R.actionName(h.action), name)) return true;
     return false;
@@ -23941,7 +23206,7 @@ var last_row_tag: []const u8 = "";
 
 /// A choice the GUI's tests ask for: the dropdown in the row tagged `tag`
 /// takes the entry `label` as if it had been picked from its list.
-var test_choice: ?struct { tag: []const u8, label: []const u8 } = null;
+pub var test_choice: ?struct { tag: []const u8, label: []const u8 } = null;
 
 /// `dvui.dropdown`, which the tests can make choose (`test_choice`).
 fn tdropdown(src: std.builtin.SourceLocation, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, opts: dvui.Options) bool {
@@ -24476,13 +23741,13 @@ var ribbon_next_drop_arg: i32 = 0;
 var ribbon_next_badge: ?[]const u8 = null;
 /// The drop open, where it hangs from (natural), and when it was opened
 /// (its first frame is the next: the click that opened it would close it).
-var drop_open: ?Drop = null;
+pub var drop_open: ?Drop = null;
 var drop_from: dvui.Rect.Natural = .{};
 var drop_frame: i128 = 0;
 var drop_focus = false;
 /// Whether the pointer has been in it (it goes once it leaves).
 var drop_entered = false;
-var drop_rect: dvui.Rect.Physical = .{};
+pub var drop_rect: dvui.Rect.Physical = .{};
 /// Each drop's ▾ (or button), where last drawn, natural.
 var drop_anchor: std.EnumArray(Drop, dvui.Rect.Natural) = .initFill(.{});
 /// A key held that opens a drop when held long enough (else, released,
@@ -29395,7 +28660,7 @@ var sk_floor_told: ?[2]f64 = null;
 /// sheet…, and the deck sample): a region of rows on the shown canvas,
 /// right of what it holds, three pieces across and `rows` deep, its flow
 /// the sheet's; the sheet chosen and opened beside. Returns its ID.
-fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.model.ObjectId {
+pub fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.model.ObjectId {
     const m = &state.model;
     const pi = shownParent() orelse {
         tell("Pieces go on a canvas: open one first. ");
@@ -29430,78 +28695,9 @@ fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.model.O
 /// Starward Estates' face (Travis, 7 Dec 2026): Jost, a geometric sans in
 /// the 1930s-to-60s spirit, `weight` its style ("Regular", "Medium",
 /// "SemiBold"), SemiBold its bold. From fonts/ (scripts/fetch-fonts.py).
-fn starwardFace(style: layout.model.StyleId, weight: []const u8) void {
+pub fn starwardFace(style: layout.model.StyleId, weight: []const u8) void {
     _ = act(.setStyleFace, .{ style, "text", @as(?layout.model.FontName, .{ .family = "Jost", .style = weight }) }) catch {};
     _ = act(.setStyleFace, .{ style, "bold", @as(?layout.model.FontName, .{ .family = "Jost", .style = "SemiBold" }) }) catch {};
-}
-
-fn loadDeckSample() void {
-    const style = labelStyle() catch return;
-    starwardFace(style, "Medium");
-    const card = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Card",
-        .unit = 63,
-        .expand = .{ .horizontal = true, .vertical = true },
-        .widths = &.{1},
-        .heights = &.{88.0 / 63.0},
-        .body_inset = .all(1.5),
-        .face_inset = .all(4),
-        .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } } },
-            .{ .name = "value", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } } },
-        },
-    }}) catch return;
-    // Their art (the placeholder terrains): a picture slot named "art" on
-    // the card, between its title and its value, covering its window; the
-    // build sheet then has a column of images by that name.
-    var first_image: layout.model.ObjectId = .none;
-    for ([_][]const u8{ "Desert", "Mountains", "Field", "Pasture", "Hills", "Forest" }) |n| {
-        var pb: [96]u8 = undefined;
-        _ = importImageFile(std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue);
-        if (first_image == .none) if (state.model.imageFileByName(n)) |ii| {
-            first_image = state.model.image_files.items[ii].id;
-        };
-    }
-    const space_before = state.model.spaces.items.len;
-    if (first_image != .none) _ = act(.addPictureSlot, .{ card, "art", first_image, layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 17.5, .bottom = 17.5 }, skl.library.Fit.cover }) catch {};
-    // The card's face sketch has a space of its own: the canvas stays shown.
-    if (state.model.spaces.items.len > space_before) state.context = .{ .space = 0 };
-    const id = startBuildSheet(card, 4) orelse return;
-    const si = state.model.sheetIndex(id) orelse return;
-    const cols = state.model.sheets.items[si].columns.items;
-    const Col = struct {
-        fn of(names: []const []const u8, name: []const u8) ?usize {
-            for (names, 0..) |c, k| if (std.mem.eql(u8, c, name)) return k + 1; // cell 0 is the row's name
-            return null;
-        }
-    };
-    const deck = [_][4][]const u8{
-        .{ "Solar flare", "Pay 50", "2", "Desert" },
-        .{ "Meteor shower", "Pay 100", "1", "Mountains" },
-        .{ "Supply drop", "Collect 150", "2", "Field" },
-        .{ "Clear skies", "Go to Launch Pad", "1", "Pasture" },
-        .{ "Signal lost", "Miss a turn", "2", "Hills" },
-        .{ "Gravity assist", "Move ahead 3", "1", "Forest" },
-        // One that names nothing yet, flagged.
-        .{ "Asteroid claim", "Collect 200", "1", "Nebula" },
-    };
-    for (deck, 0..) |row, k| {
-        if (k > 0) _ = act(.addSheetRow, .{ id, null, row[0] }) catch return;
-        _ = act(.setSheetCell, .{ id, k, 0, row[0] }) catch {};
-        if (Col.of(cols, "title")) |c| _ = act(.setSheetCell, .{ id, k, c, row[0] }) catch {};
-        if (Col.of(cols, "value")) |c| _ = act(.setSheetCell, .{ id, k, c, row[1] }) catch {};
-        if (Col.of(cols, "Quantity")) |c| _ = act(.setSheetCell, .{ id, k, c, row[2] }) catch {};
-        if (Col.of(cols, "art")) |c| _ = act(.setSheetCell, .{ id, k, c, row[3] }) catch {};
-    }
-    state.context = .{ .sheet = id };
-    // The cards in view: four rows of three below the region's top left.
-    state.view.fit = .{ .x0 = -10, .y0 = -4 * 88 - 10, .x1 = 3 * 63 + 10, .y1 = 10 };
-    // GRAVEN_SKETCH_EDIT=1: the card's face sketch being edited, its
-    // picture chosen.
-    if (platform.env("GRAVEN_SKETCH_EDIT") != null) if (state.model.proto(card).sketch) |ps| {
-        sample_edit_home = state.model.homeOf(ps.from);
-        sample_pick_picture = true;
-    };
 }
 
 /// GRAVEN_SAMPLE=deeds: a deck of title deeds (plan 3, original names):
@@ -29521,21 +28717,21 @@ const StarwardDeed = struct {
     /// Its title's colour on its band: dark ink on the light 1960s colours
     /// (pink, yellow, gold, orange, turquoise), white on the deep ones,
     /// whichever reads with more contrast.
-    fn ink(d: StarwardDeed) []const u8 {
+    pub fn ink(d: StarwardDeed) []const u8 {
         const dark = [_][]const u8{ "#F4B8C5", "#F2D65A", "#DA9A21", "#E25A1C", "#4FA3A5" };
         for (dark) |c| if (std.mem.eql(u8, c, d.band)) return "#1d1d1b";
         return "#ffffff";
     }
 
     /// Its rent, then with 1 to 4 domes and a tower (0: none).
-    fn rents(d: StarwardDeed) [6]u32 {
+    pub fn rents(d: StarwardDeed) [6]u32 {
         if (d.station) return .{ d.price / 8, 0, 0, 0, 0, 0 };
         const r = @max(2, d.price / 15);
         return .{ r, 5 * r, 15 * r, 40 * r, 55 * r, 70 * r };
     }
 };
 
-const starward_deeds = [_]StarwardDeed{
+pub const starward_deeds = [_]StarwardDeed{
     .{ .name = "Crater Row", .price = 60, .band = "#F4B8C5" },
     .{ .name = "Dust Basin", .price = 80, .band = "#F4B8C5" },
     .{ .name = "Orbit Avenue", .price = 100, .band = "#F2D65A" },
@@ -29560,125 +28756,6 @@ const starward_deeds = [_]StarwardDeed{
     .{ .name = "Ice Mine", .price = 150, .band = "#5a6b7a", .station = true },
 };
 
-fn loadDeedsSample() void {
-    const style = labelStyle() catch return;
-    starwardFace(style, "Medium");
-    const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
-    const band: []const layout.model.ColourSlot = &.{
-        .{ .name = "band", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } },
-        .{ .name = "ink", .color = white },
-    };
-    const deed = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Deed",
-        .unit = 63,
-        .expand = .{ .horizontal = true, .vertical = true },
-        .widths = &.{1},
-        .heights = &.{88.0 / 63.0},
-        .body_inset = .all(1.5),
-        .face_inset = .all(4),
-        .colours = band,
-        .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 66 } }, .colour_slot = "ink" },
-        },
-    }}) catch return;
-    // Its rents as a table (plan 4): a label on every deed, each value
-    // from the deed's row of the sheet by its cell's name.
-    const rent_names = [_][]const u8{ "", "rent", "", "1 dome", "", "2 domes", "", "3 domes", "", "4 domes", "", "tower" };
-    const rent_labels = [_][]const u8{ "Rent", "With 1 dome", "With 2 domes", "With 3 domes", "With 4 domes", "With a tower" };
-    const rents = act(.addPrototypeTable, .{ deed, "Rents", layout.model.Sides{ .left = 2, .right = 2, .top = 18, .bottom = 4 }, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 14 } }), @as(u32, 6), style, @as([]const []const u8, &rent_names), tablePen() }) catch return;
-    for (state.model.proto(deed).tracks) |tt| {
-        const cell = tt.cell orelse continue;
-        if (cell.table != rents or cell.col != 0) continue;
-        var next = tt;
-        next.text = rent_labels[cell.row];
-        _ = act(.setPrototypeTrack, .{ deed, tt.id, next }) catch {};
-    }
-    {
-        var t = state.model.proto(deed).tables[0];
-        t.rules = .{ .header = true, .rows = false, .frame = false };
-        _ = act(.setPrototypeTable, .{ deed, rents, t }) catch {};
-    }
-    const station = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Station",
-        .unit = 63,
-        .expand = .{ .horizontal = true, .vertical = true },
-        .widths = &.{1},
-        .heights = &.{88.0 / 63.0},
-        .body_inset = .all(1.5),
-        .face_inset = .all(4),
-        .colours = band,
-        .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 66 } }, .colour_slot = "ink" },
-            .{ .name = "rent", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 18 } }, .colour_slot = "band" },
-        },
-    }}) catch return;
-    const spaces = state.model.spaces.items.len;
-    // A back face for every deed (plan 5): the game's name over a field in
-    // the deed's colour group.
-    for ([_]layout.model.PrototypeId{ deed, station }, [_][]const u8{ "Title deed", "Launch station" }) |front, kind| {
-        const back = act(.addBackFace, .{front}) catch continue;
-        _ = act(.setPrototypeColours, .{ back, band }) catch {};
-        _ = act(.addColourArea, .{ back, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 5.5 } }) catch {};
-        _ = act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back name", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 30, .bottom = 30 } }, .colour_slot = "ink", .text = "STARWARD ESTATES" } }) catch {};
-        _ = act(.addPrototypeTrack, .{ back, layout.model.TileTrack{ .name = "back kind", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 42, .bottom = 20 } }, .colour_slot = "ink", .text = kind } }) catch {};
-    }
-    _ = act(.addColourArea, .{ deed, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 5.5, .bottom = 68.5 } }) catch {};
-    _ = act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 68.5, .bottom = 5.5 } }) catch {};
-    // The faces' sketches have spaces of their own: the canvas stays shown.
-    if (state.model.spaces.items.len > spaces) state.context = .{ .space = 0 };
-    const id = startBuildSheet(deed, 3) orelse return;
-    _ = act(.addSheetColumn, .{ id, null, "design" }) catch {};
-    const si = state.model.sheetIndex(id) orelse return;
-    const design = state.model.sheets.items[si].columns.items.len - 1;
-    _ = act(.setSheetColumnMeasure, .{ id, design, layout.model.ColumnMeasure{ .kind = .reference, .of = .prototype } }) catch {};
-    const Col = struct {
-        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
-            const k = state.model.sheetIndex(sid) orelse return null;
-            for (state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1; // cell 0 is the row's name
-            return null;
-        }
-    };
-    _ = act(.addSheetColumn, .{ id, null, "price" }) catch {};
-    const ar = dvui.currentWindow().arena();
-    for (starward_deeds, 0..) |d, k| {
-        if (k > 0) _ = act(.addSheetRow, .{ id, null, d.name }) catch return;
-        _ = act(.setSheetCell, .{ id, k, 0, d.name }) catch {};
-        if (Col.of(id, "title")) |c| _ = act(.setSheetCell, .{ id, k, c, d.name }) catch {};
-        if (Col.of(id, "price")) |c| _ = act(.setSheetCell, .{ id, k, c, std.fmt.allocPrint(ar, "{d} cr", .{d.price}) catch "" }) catch {};
-        const v = d.rents();
-        const value_cols = [_][]const u8{ "rent", "1 dome", "2 domes", "3 domes", "4 domes", "tower" };
-        for (value_cols, v) |name, x| if (Col.of(id, name)) |c| {
-            _ = act(.setSheetCell, .{ id, k, c, if (x == 0) "" else std.fmt.allocPrint(ar, "{d}", .{x}) catch "" }) catch {};
-        };
-        if (Col.of(id, "band")) |c| _ = act(.setSheetCell, .{ id, k, c, d.band }) catch {};
-        if (Col.of(id, "ink")) |c| _ = act(.setSheetCell, .{ id, k, c, d.ink() }) catch {};
-        if (d.station) _ = act(.setSheetCell, .{ id, k, design + 1, "Station" }) catch {};
-    }
-    // A price list beside the deck: a canvas table mirroring the sheet,
-    // from its titles to its towers.
-    const list = act(.addCanvasTable, .{ Parent{ .space = shown_space }, "Price list", geom.Point{ .x = 205, .y = 0 }, 150.0, id, style, tablePen() }) catch return;
-    if (for (state.model.tablesIn(.{ .space = shown_space })) |ct| {
-        if (ct.id == list) break ct;
-    } else null) |ct| {
-        var t = ct;
-        t.source.first_col = 1;
-        t.source.cols = 7;
-        t.table.columns = &.{ .{ .width = 40 }, .{}, .{}, .{}, .{}, .{}, .{} };
-        t.table.rules = .{ .header = true, .rows = true, .frame = true };
-        _ = act(.setCanvasTable, .{ Parent{ .space = shown_space }, list, t }) catch {};
-    }
-    // A plan printing them on Letter (plan 5): nine to a sheet, cut on a
-    // trimmer, backs on the reverse.
-    if (act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
-        if (!starter_unfinished) _ = act(.addPlan, .{manufacture.Plan{
-            .name = "Print the deeds",
-            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .sheets = &.{id}, .method = .guillotine, .backs = .long_edge } }},
-        }}) catch {};
-    } else |_| {}
-    state.context = .{ .sheet = id };
-    state.view.fit = .{ .x0 = -10, .y0 = -8 * 88 - 10, .x1 = 205 + 150 + 10, .y1 = 10 };
-}
-
 /// A space of the Starward Estates board: its row name, the deed it
 /// names (its title, price and colour read through from the deed's row),
 /// or a title of its own, and which kind of space it is.
@@ -29686,7 +28763,7 @@ const BoardSpace = struct { key: []const u8, deed: []const u8 = "", title: []con
 
 /// The board, clockwise from Launch (the bottom right corner): seven
 /// spaces a side between the corners.
-const starward_board = [_]BoardSpace{
+pub const starward_board = [_]BoardSpace{
     .{ .key = "Launch", .title = "LAUNCH: collect 200 cr as you pass", .kind = "Board corner" },
     .{ .key = "Crater Row", .deed = "Crater Row" },
     .{ .key = "Transmission 1", .title = "Transmission", .kind = "Board event" },
@@ -29721,137 +28798,10 @@ const starward_board = [_]BoardSpace{
     .{ .key = "Galaxy Boulevard", .deed = "Galaxy Boulevard" },
 };
 
-/// GRAVEN_SAMPLE=board: the deeds (`loadDeedsSample`), then the Starward
-/// Estates board (plan 7): a 500 mm square panel, a closed track round
-/// it 64 mm deep holding the board's 32 spaces from a build sheet of its
-/// own, each lot row naming its deed's row (its title, price and colour
-/// read through), the title in the middle.
-fn loadBoardSample() void {
-    // In the guide's project the deeds are a part of their own (their
-    // chapter's), whose rows the lots name; the sample alone keeps them
-    // in its one part.
-    if (!starter_unfinished) loadDeedsSample();
-    const style = labelStyle() catch return;
-    starwardFace(style, "Medium");
-    const space = state.model.spaces.items[shown_space].id;
-    const pi = act(.placePanel, .{layout.model.Panel{ .name = "Board", .space = space, .origin = .{ .x = 420, .y = -500 }, .w = 500, .h = 500 }}) catch return;
-    const depth = 64.0;
-    const band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x9a, .g = 0xa5, .b = 0xb1 } }};
-    const ink: layout.art.Color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b };
-    const lot = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Board lot",
-        .unit = depth,
-        .expand = .{ .horizontal = true, .vertical = true },
-        .widths = &.{52.0 / depth},
-        .heights = &.{1},
-        .body_inset = .all(0),
-        .face_inset = .all(2),
-        .colours = band,
-        .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 18, .bottom = 30 } }, .colour = ink },
-            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 46, .bottom = 4 } }, .colour = ink },
-        },
-    }}) catch return;
-    _ = act(.addColourArea, .{ lot, "band", layout.model.Sides{ .left = 0.5, .right = 0.5, .top = 0.5, .bottom = 48 } }) catch {};
-    const station = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Board station",
-        .unit = depth,
-        .expand = .{ .horizontal = true, .vertical = true },
-        .widths = &.{52.0 / depth},
-        .heights = &.{1},
-        .face_inset = .all(2),
-        .colours = band,
-        .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 8, .bottom = 40 } }, .colour = ink },
-            .{ .name = "price", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 46, .bottom = 4 } }, .colour = ink },
-        },
-    }}) catch return;
-    _ = act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 18, .right = 18, .top = 26, .bottom = 22 } }) catch {};
-    const event_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0x1f, .g = 0x8a, .b = 0x8a } }};
-    const event = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Board event",
-        .unit = depth,
-        .expand = .{ .horizontal = true, .vertical = true },
-        .widths = &.{52.0 / depth},
-        .heights = &.{1},
-        .face_inset = .all(2),
-        .colours = event_band,
-        .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 22, .bottom = 22 } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
-        },
-    }}) catch return;
-    _ = act(.addColourArea, .{ event, "band", layout.model.Sides{ .left = 3, .right = 3, .top = 16, .bottom = 16 } }) catch {};
-    const corner_band: []const layout.model.ColourSlot = &.{.{ .name = "band", .color = .{ .r = 0xe8, .g = 0x6a, .b = 0x1c } }};
-    const corner = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Board corner",
-        .unit = depth,
-        .expand = .{ .horizontal = true, .vertical = true },
-        .widths = &.{1},
-        .heights = &.{1},
-        .face_inset = .all(3),
-        .colours = corner_band,
-        .tracks = &.{
-            .{ .name = "title", .style = style, .alignment = .centre, .place = .{ .inset = .{ .top = 20, .bottom = 20 } }, .colour = .{ .r = 255, .g = 255, .b = 255 } },
-        },
-    }}) catch return;
-    _ = act(.addColourArea, .{ corner, "band", layout.model.Sides{ .left = 1, .right = 1, .top = 1, .bottom = 1 } }) catch {};
-    const panel = Parent{ .panel = pi };
-    const ri = act(.addClosedTrack, .{ panel, "Spaces", geom.Point{ .x = 5, .y = 495 }, 490.0, 490.0, lot, layout.model.Ring{ .depth = depth } }) catch return;
-    const flow = state.model.trackFlow(panel, ri) orelse return;
-    const id = act(.addBuildSheet, .{ "Board sheet", lot, flow.id }) catch return;
-    _ = act(.addSheetColumn, .{ id, null, "deed" }) catch {};
-    _ = act(.addSheetColumn, .{ id, null, "design" }) catch {};
-    const Col = struct {
-        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
-            const k = state.model.sheetIndex(sid) orelse return null;
-            for (state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1;
-            return null;
-        }
-    };
-    _ = act(.setSheetColumnMeasure, .{ id, Col.of(id, "deed").? - 1, layout.model.ColumnMeasure{ .kind = .reference, .of = .row } }) catch {};
-    _ = act(.setSheetColumnMeasure, .{ id, Col.of(id, "design").? - 1, layout.model.ColumnMeasure{ .kind = .reference, .of = .prototype } }) catch {};
-    for (starward_board, 0..) |b, k| {
-        if (k > 0) _ = act(.addSheetRow, .{ id, null, b.key }) catch return;
-        _ = act(.setSheetCell, .{ id, k, 0, b.key }) catch {};
-        if (b.deed.len > 0) _ = act(.setSheetCell, .{ id, k, Col.of(id, "deed").?, b.deed }) catch {};
-        if (b.title.len > 0) _ = act(.setSheetCell, .{ id, k, Col.of(id, "title").?, b.title }) catch {};
-        if (!std.mem.eql(u8, b.kind, "Board lot")) _ = act(.setSheetCell, .{ id, k, Col.of(id, "design").?, b.kind }) catch {};
-    }
-    // The game's name in the middle (the guide's board chapter leaves it
-    // for the user to draw and fill: plan 13).
-    if (!starter_unfinished) {
-        const big = act(.addStyle, .{ "Board title", .{ .cap_height = 16 } }) catch return;
-        starwardFace(big, "SemiBold");
-        const pitch = 24.0;
-        const r = state.model.addTracks(panel, .{ .name = "Title", .origin = .{ .x = 80, .y = 270 }, .style = big, .count = 1, .length = 340.0 / pitch, .pitch = pitch }) catch return;
-        state.model.regionsIn(panel)[r].alignment = .centre;
-        state.model.insertRun(panel, r, 0, .{ .style = big, .content = "STARWARD ESTATES" }) catch {};
-    }
-    // Folded in four (plan 8), 4 mm hinges; a plan printing it whole on
-    // Letter, tiled, and making it a folding board.
-    // The guide's board chapter leaves both for the user (`starter_unfinished`).
-    if (!starter_unfinished) if (layout.model.Fold.preset(dvui.currentWindow().arena(), .quad, 500, 500, 4)) |f| {
-        _ = act(.setPanelFolds, .{ pi, f }) catch {};
-    } else |_| {};
-    const board_id = state.model.panels.items[pi].id;
-    if (for (state.model.processes.items) |pr| {
-        if (std.mem.eql(u8, pr.profile.name, "Generic office inkjet printer")) break pr.id;
-    } else null) |printer| {
-        if (!starter_unfinished) _ = act(.addPlan, .{manufacture.Plan{
-            .name = "Make the board",
-            .parts = &.{.{ .panel = board_id, .leaves = true }},
-            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .panels = &.{board_id}, .join = .overlap } }},
-        }}) catch {};
-    }
-    openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
-    state.context = .{ .region = .{ .parent = panel, .region = ri } };
-    state.view.fit = .{ .x0 = 410, .y0 = -510, .x1 = 930, .y1 = 10 };
-}
-
 /// An original 1960s-style rocket (Starward Estates' player piece) as a
 /// binary STL: a turned body and nose on a flared skirt, three swept
 /// fins. Made here, so the sample owes nothing to anyone's model.
-fn rocketStl(a: std.mem.Allocator) ![]u8 {
+pub fn rocketStl(a: std.mem.Allocator) ![]u8 {
     var tris: std.ArrayList([3][3]f32) = .empty;
     // The body turned from its profile (radius, height), 40 sides.
     const profile = [_][2]f32{ .{ 0, 0 }, .{ 5.5, 0 }, .{ 6.5, 3 }, .{ 5, 6 }, .{ 5, 26 }, .{ 4.6, 31 }, .{ 3.6, 35 }, .{ 2.2, 38.5 }, .{ 0.8, 40.5 }, .{ 0, 41 } };
@@ -29906,91 +28856,9 @@ fn rocketStl(a: std.mem.Allocator) ![]u8 {
     return out;
 }
 
-/// GRAVEN_SAMPLE=pieces: Starward Estates' playing pieces (plan 9): six
-/// rockets from an STL reference, one a player in their colour, and the
-/// domes and orbital towers as flat extruded tokens, each from a build
-/// sheet; a plan printing them on an FDM printer, laid out on its bed,
-/// plates kept to its four filament slots.
-fn loadPiecesSample() void {
-    const m = &state.model;
-    const ar = dvui.currentWindow().arena();
-    // The rocket's STL, made into the cache.
-    const cache = platform.appDir(ar, .cache) catch return;
-    const dir = std.fs.path.join(ar, &.{ cache, "samples" }) catch return;
-    std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {};
-    const path = std.fs.path.join(ar, &.{ dir, "starward-rocket.stl" }) catch return;
-    if (!writeWhole(path, rocketStl(ar) catch return)) return;
-    const ri = act(.addReference3d, .{ "Starward rocket", path, layout.model.Up3d.z }) catch return;
-    const rocket_ref = m.references3d.items[ri].id;
-    const body: []const layout.model.ColourSlot = &.{.{ .name = "colour", .color = .{ .r = 0xee, .g = 0xec, .b = 0xe6 } }};
-    const rocket = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Rocket",
-        .unit = 30,
-        .widths = &.{1},
-        .heights = &.{1},
-        .colours = body,
-        .solids = &.{.{ .reference = rocket_ref }},
-    }}) catch return;
-    const dome = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Dome",
-        .unit = 12,
-        .widths = &.{1},
-        .heights = &.{1},
-        .colours = body,
-        .depth = 7,
-    }}) catch return;
-    const tower = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Orbital tower",
-        .unit = 12,
-        .widths = &.{1},
-        .heights = &.{2},
-        .colours = body,
-        .depth = 10,
-    }}) catch return;
-    const Col = struct {
-        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
-            const k = state.model.sheetIndex(sid) orelse return null;
-            for (state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1;
-            return null;
-        }
-    };
-    const Row = struct { name: []const u8, qty: []const u8, colour: []const u8 };
-    const players = [_]Row{
-        .{ .name = "Red rocket", .qty = "1", .colour = "crimson" },
-        .{ .name = "Gold rocket", .qty = "1", .colour = "gold" },
-        .{ .name = "Blue rocket", .qty = "1", .colour = "deepskyblue" },
-        .{ .name = "Green rocket", .qty = "1", .colour = "seagreen" },
-        .{ .name = "Violet rocket", .qty = "1", .colour = "mediumorchid" },
-        .{ .name = "Orange rocket", .qty = "1", .colour = "darkorange" },
-    };
-    var ids: [3]layout.model.ObjectId = undefined;
-    const sets = [_]struct { proto: layout.model.PrototypeId, rows: []const Row }{
-        .{ .proto = rocket, .rows = &players },
-        .{ .proto = dome, .rows = &.{.{ .name = "Domes", .qty = "32", .colour = "seagreen" }} },
-        .{ .proto = tower, .rows = &.{.{ .name = "Towers", .qty = "12", .colour = "crimson" }} },
-    };
-    for (sets, &ids) |set, *sid| {
-        const id = startBuildSheet(set.proto, 2) orelse return;
-        sid.* = id;
-        for (set.rows, 0..) |row, k| {
-            if (k > 0) _ = act(.addSheetRow, .{ id, null, row.name }) catch return;
-            _ = act(.setSheetCell, .{ id, k, 0, row.name }) catch {};
-            if (Col.of(id, "Quantity")) |c| _ = act(.setSheetCell, .{ id, k, c, row.qty }) catch {};
-            if (Col.of(id, "colour")) |c| _ = act(.setSheetCell, .{ id, k, c, row.colour }) catch {};
-        }
-    }
-    if (act(.addProcess, .{layout.model.process.builtin("Generic FDM, 0.4 mm nozzle").?})) |printer| {
-        if (!starter_unfinished) _ = act(.addPlan, .{manufacture.Plan{
-            .name = "Print the pieces",
-            .operations = &.{.{ .name = "Print", .process = printer, .bed = .{ .sheets = &ids } }},
-        }}) catch {};
-    } else |_| {}
-    state.context = .{ .sheet = ids[0] };
-}
-
 /// Starward Estates' rules (an original game, its rules in our own
 /// words): a heading and its text, section by section.
-const starward_rules = [_][2][]const u8{
+pub const starward_rules = [_][2][]const u8{
     .{ "The game", "Starward Estates is a game of trading claims on a young star system for two to six players. Each player commands a rocket that travels the ring of the board, buying lots, building domes and orbital towers, and charging rent to anyone who lands on them. The last player with credits left, or the richest when the agreed time runs out, wins." },
     .{ "What is in the box", "The board, 22 title deeds, 16 Transmission cards, 16 Flight Log cards, six rockets, 32 domes, 12 orbital towers, two dice and a bank of credits in five values." },
     .{ "Setting up", "Unfold the board and set the decks face down on their spaces. One player is the Banker. Each player chooses a rocket, puts it on the Launch Pad and takes 1500 credits: two of 500, four of 100, two of 50, six of 20 and five each of 10, 5 and 1. Everything else stays in the bank." },
@@ -30004,396 +28872,6 @@ const starward_rules = [_][2][]const u8{
     .{ "Running out of credits", "If you owe more than you can pay, sell domes and towers back to the bank at half their cost and mortgage what you can. If that is still not enough, you are out of the game: what you own goes to the player you owe, or to the bank, which auctions it." },
     .{ "Winning", "The last player left in the game wins. For a shorter game, agree on a time before you start; when it runs out, everyone adds up their credits, the prices of their lots and the costs of their buildings, and the richest player wins." },
 };
-
-/// GRAVEN_SAMPLE=rulebook: Starward Estates' rulebook (plan 10): a page
-/// layout (140 × 200 mm, a body track, a running head with the article's
-/// name and a folio, page fields filled on each page), the rules as one
-/// article whose pages are made as the text needs them, its overview of
-/// spreads opened, and a plan printing it as a saddle-stitched booklet
-/// on A4 (`GRAVEN_PLAN_VIEW=1`: its contact sheets).
-fn loadRulebookSample() void {
-    const m = &state.model;
-    const body = act(.addStyle, .{ "Rule text", .{ .cap_height = 2.0 } }) catch return;
-    starwardFace(body, "Regular");
-    const head = act(.addStyle, .{ "Rule heading", .{ .cap_height = 3.2 } }) catch return;
-    starwardFace(head, "SemiBold");
-    const small = act(.addStyle, .{ "Running head", .{ .cap_height = 1.6 } }) catch return;
-    starwardFace(small, "Medium");
-    const li = act(.addPageLayout, .{ "Rulebook page", 140.0, 200.0 }) catch return;
-    const lp: Parent = .{ .space = li };
-    const pitch = 5.0;
-    const text = act(.addTracks, .{ lp, layout.Model.Tracks{ .name = "Text", .origin = .{ .x = 14, .y = 184 }, .style = body, .count = 33, .length = 112.0 / pitch, .pitch = pitch } }) catch return;
-    _ = act(.setRegionBody, .{ lp, text, true }) catch {};
-    const rh = act(.addTracks, .{ lp, layout.Model.Tracks{ .name = "Running head", .origin = .{ .x = 14, .y = 194 }, .kind = .track, .style = small, .count = 1, .length = 112.0 / 4.0, .pitch = 4 } }) catch return;
-    m.regionsIn(lp)[rh].alignment = .centre;
-    _ = act(.insertText, .{ lp, rh, layout.model.FlowPos{ .index = 0 }, "STARWARD ESTATES  ·  {article}", small }) catch {};
-    const folio = act(.addTracks, .{ lp, layout.Model.Tracks{ .name = "Folio", .origin = .{ .x = 14, .y = 10 }, .kind = .track, .style = small, .count = 1, .length = 112.0 / 4.0, .pitch = 4 } }) catch return;
-    m.regionsIn(lp)[folio].alignment = .centre;
-    _ = act(.insertText, .{ lp, folio, layout.model.FlowPos{ .index = 0 }, "{page}", small }) catch {};
-    const flow = act(.addFlow, .{"Rules"}) catch return;
-    const ai = act(.addArticle, .{ "Rules of play", m.spaces.items[li].id, flow }) catch return;
-    const id = m.articles.items[ai].id;
-    const ar = dvui.currentWindow().arena();
-    const pages = m.articlePages(ar, id) catch return;
-    if (pages.len == 0) return;
-    const p1 = pages[0] orelse return;
-    const pp: Parent = .{ .space = p1 };
-    var pos: layout.model.FlowPos = .{ .index = 0 };
-    for (starward_rules, 0..) |sec, k| {
-        if (k > 0) pos = act(.breakAt, .{ pp, 0, pos, true }) catch return;
-        pos = act(.insertText, .{ pp, 0, pos, sec[0], head }) catch return;
-        pos = act(.breakAt, .{ pp, 0, pos, true }) catch return;
-        pos = act(.insertText, .{ pp, 0, pos, sec[1], body }) catch return;
-    }
-    if (act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
-        if (!starter_unfinished) _ = act(.addPlan, .{manufacture.Plan{
-            .name = "Print the rulebook",
-            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .article = id, .media = .{ .name = "A4", .w = 210, .h = 297 }, .landscape = true, .backs = .short_edge } }},
-        }}) catch {};
-    } else |_| {}
-    if (m.overviewOf(id)) |ov| {
-        shown_space = ov;
-        state.context = .{ .space = ov };
-    }
-}
-
-fn loadDialSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    const r = sketch_edit orelse return;
-    const pi = std.math.pi;
-    const Made = struct {
-        fn obj(g: ?u32) ?skl.GroupId {
-            const it = skItem() orelse return null;
-            return skl.composite.objectOf(it.sketch, g orelse return null);
-        }
-    };
-    const clock = Made.obj(skEdit(.{ .dial = .{ .c = .{ .x = -35, .y = 0 }, .radii = dialRadii(30), .t = .{ pi / 2.0, pi / 2.0 - 2 * pi }, .large = 12, .small = 4 } })) orelse return;
-    const gauge = Made.obj(skEdit(.{ .dial = .{ .c = .{ .x = 40, .y = 0 }, .radii = .{ 30, 25, 27.5, 20 }, .t = .{ 1.25 * pi, 1.25 * pi - 1.5 * pi }, .large = 10, .small = 1 } })) orelse return;
-    // A text sheet of the labels, a row each: its default column the
-    // hours, a second the gauge's percentages.
-    var rows: [24][]const u8 = undefined;
-    for (0..12) |k| {
-        rows[2 * k] = std.fmt.allocPrint(dvui.currentWindow().arena(), "Hour {d}", .{k + 1}) catch return;
-        rows[2 * k + 1] = std.fmt.allocPrint(dvui.currentWindow().arena(), "{d}", .{if (k == 0) 12 else k}) catch return;
-    }
-    const langs = [_][]const u8{"Percent"};
-    const sheet = act(.makeRowsSheet, .{ "Dial labels", &langs, &rows }) catch return;
-    for (0..11) |k| {
-        var b: [16]u8 = undefined;
-        // Column 0 is the rows' names: the cells from 1.
-        _ = act(.setSheetCell, .{ sheet, k, 2, std.fmt.bufPrint(&b, "{d}", .{k * 10}) catch "" }) catch {};
-    }
-    const style = labelStyleIn(null) catch return;
-    const pitch = styleLinePitch(style) orelse styleLinePitch(null) orelse 4;
-    _ = act(.setDialLabels, .{ r.sketch, clock, sheet, 0, style, pitch, 3 * pitch }) catch {};
-    _ = act(.setDialLabels, .{ r.sketch, gauge, sheet, 1, style, 0.8 * pitch, 2.4 * pitch }) catch {};
-    _ = act(.setDialOrientation, .{ r.sketch, gauge, false, 0 }) catch {};
-    if (skItem()) |it| skSelectObject(it.sketch, gauge, false, null);
-}
-
-fn loadRoundRectSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    const lib = skl.library;
-    const a = skEdit(.{ .round_rect = .{ .variant = .centre, .b = lib.roundRectBox(.centre, .{ .x = -30, .y = 0 }, .{ .x = -5, .y = 15 }) } }) orelse return;
-    const b = skEdit(.{ .round_rect = .{ .variant = .corners, .b = .{ .x0 = 10, .y0 = -12, .x1 = 50, .y1 = 18 } } }) orelse return;
-    const it = skItem() orelse return;
-    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
-    const ob = skl.composite.objectOf(it.sketch, b) orelse return;
-    if ((it.sketch.groups.get(ob) catch return).paramNamed("r")) |p| _ = skEdit(.{ .param_apply = .{ .object = ob, .param = p.id, .value = 6 } });
-    if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
-}
-
-/// GRAVEN_SAMPLE=builder: a sketch drawn through the topology builder
-/// (`SketchEdit.path`): a plate outline by lines and tangent arcs (its
-/// top corners), its width the parameter `w`, which names a fastener
-/// sheet's cell (`Mine.M3.Clearance_normal * 12`), its side 30.
-fn loadBuilderSample() void {
-    const fid = act(.addBuiltinSheet, .{"iso-metric-coarse"}) catch return;
-    _ = act(.copySheet, .{ fid, "Mine" }) catch return;
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    _ = skEdit(.{ .param = .{ .name = "w", .expr = "Mine.M3.Clearance_normal * 12" } });
-    const topo = layout.model.topo_;
-    var b: topo.Builder = .init(std.heap.page_allocator, 0);
-    defer b.deinit();
-    const w: topo.builder.ExprId = @enumFromInt(0);
-    const h: topo.builder.ExprId = @enumFromInt(1);
-    _ = b.moveTo(.at(0, 0)).lineTo(.{ .x = .ref(w), .y = .of(0) });
-    const bottom = b.last();
-    _ = b.lineTo(.{ .x = .ref(w), .y = .ref(h) });
-    const right = b.last();
-    const wl: topo.builder.ExprId = @enumFromInt(2);
-    _ = b.tangentArcTo(.{ .x = .ref(wl), .y = .of(40) });
-    _ = b.lineTo(.at(10, 40));
-    _ = b.tangentArcTo(.at(0, 30));
-    _ = b.close();
-    _ = b.constrain(.{ .horizontal = bottom }).constrain(.{ .vertical = right });
-    _ = b.constrain(.{ .length = .{ .edge = bottom, .value = .ref(w) } });
-    _ = b.constrain(.{ .length = .{ .edge = right, .value = .ref(h) } });
-    const path = b.path() catch return;
-    _ = skEdit(.{ .path = .{ .path = path, .exprs = &.{ "w", "30", "w - 10" } } });
-}
-
-fn loadSlotsSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    const a = skEdit(.{ .slot = .{ .c0 = .{ .x = -40, .y = 12 }, .c1 = .{ .x = -10, .y = 12 }, .r = 6 } }) orelse return;
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = a + skl.library.Slot.side } } } });
-    _ = skEdit(.{ .slot = .{ .c0 = .{ .x = -40, .y = -22 }, .c1 = .{ .x = -18, .y = -8 }, .r = 3.5 } });
-    _ = skEdit(.{ .arc_slot = .{ .ends = .round, .c = .{ .x = 22, .y = -10 }, .r = 22, .t0 = std.math.degreesToRadians(30), .t1 = std.math.degreesToRadians(150), .w = 7 } });
-    _ = skEdit(.{ .arc_slot = .{ .ends = .flat, .c = .{ .x = 22, .y = -10 }, .r = 12, .t0 = std.math.degreesToRadians(200), .t1 = std.math.degreesToRadians(340), .w = 5 } });
-    const it = skItem() orelse return;
-    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
-    skSelectObject(it.sketch, oa, false, null);
-}
-
-fn loadFilletsSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    // A plate, 40 x 25, its corners joined, its sides level and upright,
-    // its bottom left on the origin, its width and height dimensioned.
-    const pts = [_]geom.Point{ .{ .x = 0, .y = 0 }, .{ .x = 40, .y = 0 }, .{ .x = 40, .y = 25 }, .{ .x = 0, .y = 25 } };
-    var e: [4]u32 = undefined;
-    for (0..4) |i| e[i] = skEdit(.{ .segment = .{ .a = pts[i], .b = pts[(i + 1) % 4] } }) orelse return;
-    for (0..4) |i| _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = e[i], .role = .end }, .{ .geom = e[(i + 1) % 4], .role = .start } } } } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = e[0], .role = .start }, .{ .geom = skl.origin } } } } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = e[0] } } } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = e[2] } } } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = e[1] } } } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = e[3] } } } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = e[0], .role = .start }, .b = .{ .geom = e[0], .role = .end }, .value = 40 } } } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = e[1], .role = .start }, .b = .{ .geom = e[1], .role = .end }, .value = 25 } } } });
-    // The top right rounded, 6; the bottom right cut, 4.
-    const f = skEdit(.{ .fillet = .{ .kind = .fillet, .a = e[1], .keep_a = pts[1], .b = e[2], .keep_b = pts[3], .size = 6 } }) orelse return;
-    _ = skEdit(.{ .fillet = .{ .kind = .chamfer, .a = e[0], .keep_a = pts[0], .b = e[1], .keep_b = pts[2], .size = 4 } });
-    // A rectangle (a library object), its top right corner rounded, 3.
-    const r = skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = 55, .y0 = 0, .x1 = 80, .y1 = 18 } } }) orelse return;
-    if (skItem()) |it| if (skl.composite.objectOf(it.sketch, r)) |ro| {
-        if (it.sketch.groups.get(ro)) |g| {
-            // Its two edges at (80, 18).
-            var at: [2]u32 = undefined;
-            var n: usize = 0;
-            for (g.geometry.items) |gi| {
-                const q0 = it.sketch.point(.{ .geom = gi, .role = .start }) catch continue;
-                const q1 = it.sketch.point(.{ .geom = gi, .role = .end }) catch continue;
-                const hit = (@abs(q0.x - 80) < 1e-6 and @abs(q0.y - 18) < 1e-6) or (@abs(q1.x - 80) < 1e-6 and @abs(q1.y - 18) < 1e-6);
-                if (hit and n < 2) {
-                    at[n] = gi;
-                    n += 1;
-                }
-            }
-            if (n == 2) _ = skEdit(.{ .fillet = .{ .kind = .fillet, .a = at[0], .keep_a = .{ .x = 55, .y = 0 }, .b = at[1], .keep_b = .{ .x = 55, .y = 0 }, .size = 3 } });
-        } else |_| {}
-    };
-    const it = skItem() orelse return;
-    if (skl.composite.objectOf(it.sketch, f)) |o| skSelectObject(it.sketch, o, false, null);
-    // The tool on, its corner (the plate's top left) clicked.
-    const want = platform.env("GRAVEN_FILLET_TOOL") orelse return;
-    skChooseTool(if (std.mem.eql(u8, want, "chamfer")) .chamfer else .fillet);
-    sk_clicks[0] = pts[3];
-    sk_given[0] = .{ .on = .{ .point = .{ .geom = e[2], .role = .end } } };
-    sk_nclicks = 1;
-}
-
-fn loadArcsSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    const lib = skl.library;
-    const a = skEdit(.{ .arc = .{ .c = .{ .x = -35, .y = 0 }, .a = .{ .x = -20, .y = 0 }, .b = .{ .x = -35, .y = 15 }, .object = true } }) orelse return;
-    const it = skItem() orelse return;
-    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
-    if ((it.sketch.groups.get(oa) catch return).paramNamed("end")) |p| _ = skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(200) } });
-    if (circleThrough(.{ .x = -5, .y = -5 }, .{ .x = 15, .y = -5 }, .{ .x = 5, .y = 8 })) |c| {
-        _ = skEdit(.{ .arc = .{ .c = c, .a = .{ .x = 15, .y = -5 }, .b = .{ .x = -5, .y = -5 }, .by = .three_points, .through = .{ .x = 5, .y = 8 }, .object = true } });
-    }
-    const line = skEdit(.{ .segment = .{ .a = .{ .x = 25, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;
-    if (lib.tangentArc(.{ .x = 45, .y = -10 }, .{ .x = 1, .y = 0 }, .{ .x = 55, .y = 5 })) |ta| if (skEdit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .object = true } })) |g| {
-        const at: skl.PointRef = .{ .geom = g, .role = if (ta.from_p) .start else .end };
-        _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, .{ .geom = line, .role = .end } } } } });
-        _ = skEdit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = line } } } });
-    };
-    if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
-}
-
-/// Circles as library objects: about a centre (its radius applied to
-/// 12, chosen), on a diameter, tangent to a line and tangent to a circle.
-fn loadCirclesSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    const lib = skl.library;
-    const a = skEdit(.{ .circle = .{ .c = .{ .x = -40, .y = 0 }, .r = 8, .object = true } }) orelse return;
-    const it = skItem() orelse return;
-    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
-    if ((it.sketch.groups.get(oa) catch return).paramNamed("r")) |p| _ = skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = 12 } });
-    _ = skEdit(.{ .circle = .{ .c = .{ .x = -10, .y = 0 }, .r = 8, .object = true } });
-    const line = skEdit(.{ .segment = .{ .a = .{ .x = 5, .y = -12 }, .b = .{ .x = 40, .y = -12 } } }) orelse return;
-    if (lib.tangentCircle(.{ .x = 20, .y = -12 }, .{ .x = 0, .y = 1 }, .{ .x = 26, .y = 2 })) |tc| if (skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .object = true } })) |g| {
-        _ = skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = line, .b = g } } } });
-    };
-    const big = skEdit(.{ .circle = .{ .c = .{ .x = 50, .y = 0 }, .r = 7, .object = true } }) orelse return;
-    if (lib.tangentCircle(.{ .x = 57, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 61, .y = 6 })) |tc| if (skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .object = true } })) |g| {
-        _ = skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = big, .b = g } } } });
-    };
-    if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
-}
-
-/// GRAVEN_SAMPLE=sketch-transforms: objects in a sketch with transforms
-/// over their geometry as made: a circle (r 10) skewed 30° and squashed to
-/// 70 %, an exact ellipse now, a line outside it held tangent (evaluated
-/// in the circle's own frame, where tangency is the same); a rectangle
-/// (30 × 20) turned 30°, a line's end held to its corner (after the turn).
-/// The circle is chosen: its parameter still says r 10.
-fn loadSketchTransformsSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    const c = skEdit(.{ .circle = .{ .c = .{ .x = -30, .y = 0 }, .r = 10, .object = true } }) orelse return;
-    var it = skItem() orelse return;
-    const oc = skl.composite.objectOf(it.sketch, c) orelse return;
-    _ = skEdit(.{ .object_transform = .{ .object = oc, .xf = .{ .skew_x = std.math.degreesToRadians(30), .scale_y = 0.7 } } });
-    const line = skEdit(.{ .segment = .{ .a = .{ .x = -55, .y = -14 }, .b = .{ .x = -5, .y = -12 } } }) orelse return;
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = line, .b = c } } } });
-    // r as made, applied again: the tangent line follows.
-    it = skItem() orelse return;
-    if ((it.sketch.groups.get(oc) catch return).paramNamed("r")) |p| _ = skEdit(.{ .param_apply = .{ .object = oc, .param = p.id, .value = 10 } });
-    const rg = skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = 10, .y0 = -10, .x1 = 40, .y1 = 10 } } }) orelse return;
-    it = skItem() orelse return;
-    const orr = skl.composite.objectOf(it.sketch, rg) orelse return;
-    // Free to turn: its side held level let go.
-    it = skItem() orelse return;
-    {
-        const bottom = (it.sketch.groups.get(orr) catch return).geometry.items[skl.library.Rect.bottom];
-        var k = it.sketch.constraints.items.len;
-        while (k > 0) {
-            k -= 1;
-            const ck = it.sketch.constraints.items[k].kind;
-            if (ck == .parallel and (ck.parallel.a == bottom or ck.parallel.b == bottom)) {
-                _ = skEdit(.{ .unconstrain = @intCast(k) });
-                break;
-            }
-        }
-    }
-    _ = skEdit(.{ .object_transform = .{ .object = orr, .xf = .{ .rotate = std.math.degreesToRadians(30) } } });
-    it = skItem() orelse return;
-    const top = (it.sketch.groups.get(orr) catch return).geometry.items[skl.library.Rect.top];
-    const lead = skEdit(.{ .segment = .{ .a = .{ .x = 60, .y = 25 }, .b = .{ .x = 45, .y = 15 } } }) orelse return;
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = lead, .role = .end }, .{ .geom = top, .role = .start } } } } });
-    if (skItem()) |now| skSelectObject(now.sketch, oc, false, null);
-}
-
-/// Ellipses as library objects: one turned 20° (chosen), and an
-/// elliptical arc beside it.
-fn loadEllipsesSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    const a = skEdit(.{ .ellipse = .{ .c = .{ .x = -25, .y = 0 }, .major = .{ .x = -8, .y = 0 }, .b = 9 } }) orelse return;
-    const it = skItem() orelse return;
-    const oa = skl.composite.objectOf(it.sketch, a) orelse return;
-    if ((it.sketch.groups.get(oa) catch return).paramNamed("angle")) |p| _ = skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(20) } });
-    _ = skEdit(.{ .ellipse = .{ .c = .{ .x = 25, .y = 0 }, .major = .{ .x = 40, .y = 0 }, .b = 8, .ends = .{ -0.3, 3.6 } } });
-    if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
-}
-
-/// GRAVEN_SAMPLE=bezier: Bézier curves in a new sketch: an S-curve
-/// (chosen, its handles shown) with a segment across it, and an arch
-/// closed by a segment, its area filled. GRAVEN_BEZIER_PULL=x,y: the
-/// S-curve's middle then pulled to there.
-fn loadBezierSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    const s_curve = skEdit(.{ .bezier = .{ .p = .{ .{ .x = -40, .y = -10 }, .{ .x = -30, .y = 25 }, .{ .x = -10, .y = -25 }, .{ .x = 0, .y = 10 } } } }) orelse return;
-    _ = skEdit(.{ .segment = .{ .a = .{ .x = -45, .y = 0 }, .b = .{ .x = 5, .y = 0 } } });
-    const arch = skEdit(.{ .bezier = .{ .p = .{ .{ .x = 15, .y = -10 }, .{ .x = 15, .y = 20 }, .{ .x = 45, .y = 20 }, .{ .x = 45, .y = -10 } } } }) orelse return;
-    const base = skEdit(.{ .segment = .{ .a = .{ .x = 15, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .start }, .{ .geom = base, .role = .start } } } } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .end }, .{ .geom = base, .role = .end } } } } });
-    const r = sketch_edit.?;
-    for ([_]u32{ s_curve, arch, base }) |g| _ = act(.setInk, .{ r.sketch, g, true }) catch {};
-    if (act(.addFillStyle, .{layout.model.FillStyle{ .name = "Blue", .color = .hex("#3a7fc0"), .pattern = .solid }})) |id| {
-        _ = act(.setCurrentFill, .{id}) catch {};
-        _ = act(.setFill, .{ r.sketch, @as([]const u32, &.{ arch, base }), true, true }) catch {};
-    } else |_| {}
-    if (platform.env("GRAVEN_BEZIER_PULL")) |v| {
-        var parts = std.mem.splitScalar(u8, v, ',');
-        const x = std.fmt.parseFloat(f64, parts.first()) catch 0;
-        const y = std.fmt.parseFloat(f64, parts.next() orelse "0") catch 0;
-        _ = skEdit(.{ .bezier_pull = .{ .g = s_curve, .t = 0.5, .to = .{ .x = x, .y = y } } });
-    }
-    skClickSelect(.{ .curve = s_curve }, false);
-    state.view.cx = 2;
-    state.view.cy = 0;
-    state.view.ppm = 12;
-    state.view.fit = null;
-}
-
-/// Divided paths (the owner, 2026-11-30): a Bézier S-curve in 12 parts
-/// (every third mark longer), a circle in 24 (every sixth), and a path
-/// of a segment, a quarter arc and a segment in 8; the S-curve's marks
-/// chosen.
-fn loadWiresSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    const s_curve = skEdit(.{ .bezier = .{ .p = .{ .{ .x = -60, .y = -10 }, .{ .x = -50, .y = 25 }, .{ .x = -30, .y = -25 }, .{ .x = -20, .y = 10 } } } }) orelse return;
-    const circle = skEdit(.{ .circle = .{ .c = .{ .x = 10, .y = 0 }, .r = 15 } }) orelse return;
-    // Down, round a quarter (counter-clockwise from its left to its
-    // bottom), then across.
-    const s1 = skEdit(.{ .segment = .{ .a = .{ .x = 35, .y = 15 }, .b = .{ .x = 35, .y = -5 } } }) orelse return;
-    const arc = skEdit(.{ .arc = .{ .c = .{ .x = 45, .y = -5 }, .a = .{ .x = 35, .y = -5 }, .b = .{ .x = 45, .y = -15 } } }) orelse return;
-    const s2 = skEdit(.{ .segment = .{ .a = .{ .x = 45, .y = -15 }, .b = .{ .x = 65, .y = -15 } } }) orelse return;
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = s1, .role = .end }, .{ .geom = arc, .role = .start } } } } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arc, .role = .end }, .{ .geom = s2, .role = .start } } } } });
-    const w_s = skEdit(.{ .wire = .{ .found = &.{.{ .geom = s_curve }}, .count = 12 } }) orelse return;
-    _ = skEdit(.{ .wire_count = .{ .w = w_s, .count = 12, .major = 3 } });
-    const w_c = skEdit(.{ .wire = .{ .found = &.{.{ .geom = circle }}, .count = 24 } }) orelse return;
-    _ = skEdit(.{ .wire_count = .{ .w = w_c, .count = 24, .major = 6 } });
-    _ = skEdit(.{ .wire = .{ .found = &.{ .{ .geom = s1 }, .{ .geom = arc }, .{ .geom = s2 } }, .count = 8 } });
-    sk_sel.clearRetainingCapacity();
-    sk_sel.append(state.gpa, .{ .wire = w_s }) catch {};
-    state.view.cx = 2;
-    state.view.cy = 0;
-    state.view.ppm = 12;
-    state.view.fit = null;
-}
-
-fn loadTessellationSample() void {
-    newSketchInOwnSpace();
-    followHome();
-    if (sketch_edit == null) return;
-    _ = skEdit(.{ .segment = .{ .a = .{ .x = -62, .y = -15 }, .b = .{ .x = -42, .y = -15 } } });
-    _ = skEdit(.{ .arc = .{ .c = .{ .x = -42, .y = 0 }, .a = .{ .x = -42, .y = -15 }, .b = .{ .x = -42, .y = 15 } } });
-    _ = skEdit(.{ .segment = .{ .a = .{ .x = -42, .y = 15 }, .b = .{ .x = -62, .y = 15 } } });
-    _ = skEdit(.{ .segment = .{ .a = .{ .x = -62, .y = 15 }, .b = .{ .x = -62, .y = -15 } } });
-    const square = [_]geom.Point{ .{ .x = -15, .y = -15 }, .{ .x = 15, .y = -15 }, .{ .x = 15, .y = 15 }, .{ .x = -15, .y = 15 } };
-    for (square, 0..) |p, i| _ = skEdit(.{ .segment = .{ .a = p, .b = square[(i + 1) % 4] } });
-    _ = skEdit(.{ .circle = .{ .c = .{ .x = 40, .y = 0 }, .r = 15 } });
-    const Made = struct {
-        fn obj(g: ?u32) ?skl.GroupId {
-            const it = skItem() orelse return null;
-            return skl.composite.objectOf(it.sketch, g orelse return null);
-        }
-        fn set(o: ?skl.GroupId, name: []const u8, v: f64) void {
-            _ = skEdit(.{ .object_prop = .{ .object = o orelse return, .name = name, .value = v } });
-        }
-    };
-    _ = skEdit(.{ .tessellate = .{ .at = .{ .x = -50, .y = 0 }, .sides = 6, .spacing = 6 } });
-    const s = Made.obj(skEdit(.{ .tessellate = .{ .at = .{ .x = 0, .y = 0 }, .sides = 4, .spacing = 7, .whole = true } }));
-    Made.set(s, "angle", 15 * std.math.pi / 180.0);
-    Made.set(s, "margin", 2);
-    const t = Made.obj(skEdit(.{ .tessellate = .{ .at = .{ .x = 40, .y = 0 }, .sides = 3, .spacing = 5 } }));
-    Made.set(t, "margin", 1.5);
-    if (t) |o| if (skItem()) |it| skSelectObject(it.sketch, o, false, null);
-}
 
 /// A tessellation's properties: its tile and whether only whole tiles are
 /// kept, then its driving values (spacing centre to centre, turn, margin,
@@ -32501,7 +30979,7 @@ fn statusContent() void {
 // (`checkNotices`). The Log pane, at the bottom edge's right, lists them;
 // its tab counts the warnings not yet seen.
 
-var msg_log: messages.Log = .init(std.heap.smp_allocator);
+pub var msg_log: messages.Log = .init(std.heap.smp_allocator);
 /// The status message the log last took in: its address, length and a
 /// hash of its text (buffers are reused).
 var logged_status: struct { ptr: usize = 0, len: usize = 0, hash: u64 = 0 } = .{};
@@ -32923,22 +31401,6 @@ fn workAreaProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
     }
 }
 
-/// GRAVEN_WORK_AREA: a frame "Work area" bounded by `v` (x0,y0,x1,y1 mm)
-/// holding the canvas's panels, shown.
-fn sampleWorkArea(v: []const u8) void {
-    var it = std.mem.splitScalar(u8, v, ',');
-    var c: [4]f64 = undefined;
-    for (&c) |*x| x.* = std.fmt.parseFloat(f64, it.next() orelse return) catch return;
-    const f = act(.addFrame, .{ @as([]const u8, "Work area"), @as(?geom.Box, .{ .x0 = c[0], .y0 = c[1], .x1 = c[2], .y1 = c[3] }) }) catch return;
-    var ids: std.ArrayList(ObjectId) = .empty;
-    const cv = state.model.canvasIndex() orelse return;
-    for (state.model.panels.items) |pn| if (pn.space == spaceId(cv)) ids.append(state.gpa, pn.id) catch {};
-    if (ids.items.len > 0) _ = act(.moveToSpace, .{ @as([]const ObjectId, ids.items), f }) catch {};
-    shown_space = f;
-    state.context = .{ .space = f };
-    state.view.fit = .{ .x0 = c[0] - 20, .y0 = c[1] - 20, .x1 = c[2] + 20, .y1 = c[3] + 20 };
-}
-
 /// Whether a panel in frame `si` reaches past its boundary.
 fn workAreaPast(si: usize) bool {
     for (problems) |p| if (p.kind == .outside_work_area and p.space == si) return true;
@@ -33089,7 +31551,7 @@ fn fixInstallFont(p: *const Problem) void {
 }
 
 /// The problems as last found, in `problems_arena`.
-var problems: []const Problem = &.{};
+pub var problems: []const Problem = &.{};
 var problems_arena: std.heap.ArenaAllocator = .init(std.heap.smp_allocator);
 /// The keys of the problems logged, so each is logged once while it lasts.
 var problems_logged: std.AutoHashMapUnmanaged(u64, void) = .empty;
@@ -33366,8 +31828,8 @@ fn problemAt(area: dvui.Rect.Physical, pt: dvui.Point.Physical) ?u64 {
 
 /// The fixes' pop-up: for which problem, from where (natural), and
 /// whether the problem has gone since.
-var problem_menu: ?struct { key: u64, from: dvui.Rect.Natural, gone: bool = false } = null;
-var problem_menu_frame: i128 = 0;
+pub var problem_menu: ?struct { key: u64, from: dvui.Rect.Natural, gone: bool = false } = null;
+pub var problem_menu_frame: i128 = 0;
 var problem_menu_root: bool = false;
 
 fn openProblemMenu(key: u64, p: dvui.Point.Physical) void {
@@ -33429,7 +31891,7 @@ fn problemMenu() void {
 /// The flow cursor: in the flow of track `region` of `panel` (the first of
 /// its thread), before item `index`, or `offset` bytes into the run there.
 const TrackCursor = struct { parent: Parent, region: usize, index: usize, offset: u32 = 0 };
-var track_cursor: ?TrackCursor = null;
+pub var track_cursor: ?TrackCursor = null;
 /// Where a selection in the flow started (Shift with a movement key): it
 /// runs from here to the cursor.
 var flow_anchor: ?struct { index: usize, offset: u32 } = null;
@@ -34812,12 +33274,12 @@ const CanvasEq = struct {
     anchor: ?u32 = null,
 };
 
-var canvas_eq: ?CanvasEq = null;
+pub var canvas_eq: ?CanvasEq = null;
 var canvas_eq_seq: u64 = 0;
 
 /// What is edited's source, while it is still there (and an equation is
 /// still one).
-fn eqContent(q: CanvasEq) ?[]const u8 {
+pub fn eqContent(q: CanvasEq) ?[]const u8 {
     switch (q.target) {
         .run => |r| {
             if (!state.model.hasParent(r.parent) or r.region >= state.model.regionsIn(r.parent).len) return null;
@@ -35594,7 +34056,7 @@ fn eqAction(inv: keymap.Invocation) bool {
 /// something else.
 const EqPiece = struct { from: u32, len: u32, base: u32 };
 
-fn eqPiece(pi: Parent, l: layout.place.PlacedLabel) ?EqPiece {
+pub fn eqPiece(pi: Parent, l: layout.place.PlacedLabel) ?EqPiece {
     const q = canvas_eq orelse return null;
     if (placedOf(pi) == null) return null;
     return switch (q.target) {
@@ -35635,7 +34097,7 @@ const EqChoice = struct {
     shift_y: f32,
 };
 
-fn eqChoice(a: std.mem.Allocator) ?EqChoice {
+pub fn eqChoice(a: std.mem.Allocator) ?EqChoice {
     const q = canvas_eq orelse return null;
     const src = eqContent(q) orelse return null;
     const p = eqParse(a, src, q.math) orelse return null;
@@ -35701,9 +34163,9 @@ fn eqTargetName(buf: []u8, q: CanvasEq) []const u8 {
 /// neighbours along the baseline and its baseline's height above the
 /// slot's, mm; its cap height, for the nudges in cap heights.
 const EqMeasure = struct { of: struct { offset: u32, head: ?u32, head_end: ?u32 }, gap_before: ?f64, gap_after: ?f64, raised: f64, cap: f64, width: f64, height: f64, depth: f64 };
-var eq_measure: ?EqMeasure = null;
+pub var eq_measure: ?EqMeasure = null;
 
-fn boxBounds(b: layout.render.ObjectBox) geom.Box {
+pub fn boxBounds(b: layout.render.ObjectBox) geom.Box {
     var out: geom.Box = .empty;
     for (b.corners) |c| out = out.addPoint(c);
     return out;
@@ -35898,7 +34360,7 @@ const HoverTarget = union(enum) {
 };
 
 /// The edge tolerance in mm at the view's zoom.
-fn edgeMm() f64 {
+pub fn edgeMm() f64 {
     return edge_px / @max(state.view.ppm, 1e-6);
 }
 
@@ -35912,7 +34374,7 @@ fn outlineDistance(b: geom.Box, p: geom.Point) f64 {
 }
 
 /// A label's box on the worksheet (its design box, the ink's where wider).
-fn labelBox(pi: Parent, l: layout.place.PlacedLabel) geom.Box {
+pub fn labelBox(pi: Parent, l: layout.place.PlacedLabel) geom.Box {
     const o = parentOrigin(pi);
     const d = l.render.design.join(l.render.ink);
     return .{ .x0 = d.x0 + l.origin.x + o.x, .y0 = d.y0 + l.origin.y + o.y, .x1 = d.x1 + l.origin.x + o.x, .y1 = d.y1 + l.origin.y + o.y };
@@ -36853,7 +35315,7 @@ fn haloBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color) void {
 }
 
 /// The hover target as last found (for drawing), and what was found for.
-var hover_target: ?HoverTarget = null;
+pub var hover_target: ?HoverTarget = null;
 
 /// A pointer action is running: a drag on the canvas or in a sketch has
 /// gone past a few pixels and is not yet let go (a pan, a move, a box), or
@@ -37673,7 +36135,7 @@ const FeatureHit = struct {
 
 var constrain_hover: ?FeatureHit = null;
 var constrain_first: ?FeatureHit = null;
-var constrain_prompt: ?struct {
+pub var constrain_prompt: ?struct {
     a: ConstraintEnd,
     b: ConstraintEnd,
     equal: bool = false,
@@ -38150,7 +36612,7 @@ fn drawThreads(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place
 const thread_bend = 0.3;
 const thread_lead = 0.6;
 
-fn onSheetPoint(pi: Parent, p: geom.Point) geom.Point {
+pub fn onSheetPoint(pi: Parent, p: geom.Point) geom.Point {
     const o = parentOrigin(pi);
     return .{ .x = o.x + p.x, .y = o.y + p.y };
 }
@@ -38176,7 +36638,7 @@ var sel_press: ?struct { start: geom.Point, moved: bool, key: u64, ids: []layout
 
 /// A drag on a resize handle of the lone selected container.
 const Edges = struct { left: bool = false, right: bool = false, bottom: bool = false, top: bool = false };
-const Handle = struct { at: geom.Point, edges: Edges };
+pub const Handle = struct { at: geom.Point, edges: Edges };
 var resize_drag: ?struct { id: layout.model.ObjectId, edges: Edges, start: geom.Point, box: geom.Box, key: u64 } = null;
 
 /// Which ways the lone selected container may move and resize, worked
@@ -38373,7 +36835,7 @@ fn freedomOf(id: layout.model.ObjectId) constrain.Freedom {
 
 /// The lone selected container's resize handles: where each is on the
 /// canvas, and which edges it moves. Only edges it may be resized by.
-fn resizeHandles(buf: []Handle) usize {
+pub fn resizeHandles(buf: []Handle) usize {
     if (selection.items.len != 1) return 0;
     const id = selection.items[0];
     if (state.model.group(id) != null) return 0;
@@ -38827,7 +37289,7 @@ fn warpPointerTo(p: geom.Point) void {
 }
 
 /// The canvas area last drawn, device pixels.
-var canvas_px: ?dvui.Rect.Physical = null;
+pub var canvas_px: ?dvui.Rect.Physical = null;
 
 /// A press with the select tool at canvas point `at` on an engagement
 /// point: a drag from it starts. Whether it was on one (one held by a
@@ -39456,7 +37918,7 @@ fn openObjectsMenu() bool {
 }
 
 /// The objects' pop-up is open.
-var constrain_objects_menu = false;
+pub var constrain_objects_menu = false;
 
 fn closeObjectsMenu() void {
     constrain_objects_menu = false;
@@ -40546,7 +39008,7 @@ const SketchRef = struct { space: usize, index: usize };
 /// The sketch being edited, while sketch mode is on, and where its origin
 /// sits in the space shown (its view's place, or its panel's).
 const SkEdit = struct { sketch: usize, space: usize, at: geom.Point };
-var sketch_edit: ?SkEdit = null;
+pub var sketch_edit: ?SkEdit = null;
 
 /// A sketch with the place its origin sits, as drawn.
 const SkPlace = struct {
@@ -40690,7 +39152,7 @@ fn skToolAllowed(t: SkTool) bool {
 }
 
 /// Chooses tool `t` (remembered for its button), starting it afresh.
-fn skChooseTool(t: SkTool) void {
+pub fn skChooseTool(t: SkTool) void {
     if (!skToolAllowed(t)) return;
     // An area tool starts at the face under the pointer.
     if (t == .tessellate and sk_tool != .tessellate) sk_area_level = 0;
@@ -40829,8 +39291,8 @@ fn skToggleTransform() void {
 /// New geometry is construction geometry.
 var sk_construction = false;
 /// The clicks of the drawing tool so far, in the sketch's frame.
-var sk_clicks: [4]geom.Point = undefined;
-var sk_nclicks: usize = 0;
+pub var sk_clicks: [4]geom.Point = undefined;
+pub var sk_nclicks: usize = 0;
 
 /// Something picked in a sketch: a point of a geometry, a curve, or a
 /// constraint (from the list).
@@ -40848,7 +39310,7 @@ const SkPick = union(enum) {
     /// A path divided in equal parts (`skl.wires`), by one of its marks.
     wire: u32,
 };
-var sk_sel: std.ArrayList(SkPick) = .empty;
+pub var sk_sel: std.ArrayList(SkPick) = .empty;
 
 /// Points of interest near the pointer, nearest first (points before
 /// curves), with where each is (the sketch's frame).
@@ -40908,7 +39370,7 @@ var sk_an_rev: u64 = std.math.maxInt(u64);
 /// Double-click: the last pick, when and on which sketch.
 var sk_last_pick: ?struct { ref: SketchRef, ns: i128 } = null;
 
-fn skItem() ?SkPlace {
+pub fn skItem() ?SkPlace {
     const r = sketch_edit orelse return null;
     var p = SkPlace.of(r.sketch, r.at) orelse return null;
     p.hidden = layerHidden(r.space, sketchLayer(r.space, r.sketch, r.at));
@@ -40942,108 +39404,16 @@ fn editInOwnSpace(ref: SketchRef) void {
     dvui.refresh(null, @src(), null);
 }
 
-fn enterSketch(ref: SketchRef) void {
+pub fn enterSketch(ref: SketchRef) void {
     const v = state.model.sketchView(ref.space, ref.index) catch return;
     enterSketchAt(state.model.sketchIndex(v.sketch) orelse return, ref.space, v.at);
     state.context = .{ .sketch = .{ .space = ref.space, .index = ref.index } };
 }
 
-/// GRAVEN_SAMPLE=sketch: the ready-made rectangle sketch edited on the
-/// canvas, its width dimension moved below it (extension lines) and its
-/// value along, its height's to the right: dimensions after drafting
-/// practice, to look at.
-/// Three text columns in a panel, kept by constraints to two construction
-/// lines on the canvas (`GRAVEN_SAMPLE=columns`): the first column's top
-/// 12 mm below the horizontal line and its left 8 mm right of the
-/// vertical one (ends in different frames), its width 55 mm, gutters of
-/// 6 mm, the others as wide as it and level with it.
-fn loadColumnsSample() !void {
-    return loadColumnsSampleWith(true);
-}
-
-fn loadColumnsSampleWith(constrained: bool) !void {
-    const m = &state.model;
-    const space = shown_space;
-    const style = try labelStyle();
-    const p = try m.placePanel(.{ .name = "Panel", .space = m.spaces.items[space].id, .origin = .{ .x = 30, .y = 20 }, .w = 210, .h = 150 });
-    var ids: [3]layout.model.ObjectId = undefined;
-    for ([_]f64{ 15, 80, 150 }, [_]f64{ 48, 60, 44 }, [_]f64{ 125, 118, 121 }, 0..) |x, w, top, k| {
-        var nb: [16]u8 = undefined;
-        const r = try m.addTracks(.{ .panel = p }, .{ .name = try std.fmt.bufPrint(&nb, "Column{d}", .{k + 1}), .origin = .{ .x = x, .y = top }, .style = style, .count = 16, .length = w / 6, .pitch = 6 });
-        ids[k] = m.panels.items[p].regions.items[r].id;
-    }
-    const hi = try m.addGuide(space, .{ .x = 0, .y = 175 }, 0);
-    m.spaces.items[space].guides.items[hi].lock = .horizontal;
-    const hid = m.spaces.items[space].guides.items[hi].id;
-    const vi = try m.addGuide(space, .{ .x = 40, .y = 0 }, 90);
-    m.spaces.items[space].guides.items[vi].lock = .vertical;
-    const vid = m.spaces.items[space].guides.items[vi].id;
-    try hist.snapshot(m);
-    state.view.fit = .{ .x0 = 25, .y0 = 15, .x1 = 245, .y1 = 185 };
-    if (!constrained) return;
-    const C = layout.model.Constraint;
-    const list = [_]C{
-        .{ .a = .{ .object = ids[0], .feature = .top }, .b = .{ .object = hid, .feature = .origin_y }, .value = 12, .side = -1 },
-        .{ .a = .{ .object = ids[0], .feature = .left }, .b = .{ .object = vid, .feature = .origin_x }, .value = 8 },
-        .{ .a = .{ .object = ids[0], .feature = .right }, .b = .{ .object = ids[0], .feature = .left }, .value = 55 },
-        .{ .a = .{ .object = ids[1], .feature = .left }, .b = .{ .object = ids[0], .feature = .right }, .value = 6 },
-        .{ .a = .{ .object = ids[2], .feature = .left }, .b = .{ .object = ids[1], .feature = .right }, .value = 6 },
-        .{ .kind = .equal_size, .a = .{ .object = ids[1], .feature = .left }, .b = .{ .object = ids[0], .feature = .left } },
-        // Joins the first: one set of the three (`addConstraint`).
-        .{ .kind = .equal_size, .a = .{ .object = ids[2], .feature = .left }, .b = .{ .object = ids[0], .feature = .left } },
-        .{ .a = .{ .object = ids[1], .feature = .top }, .b = .{ .object = ids[0], .feature = .top } },
-        .{ .a = .{ .object = ids[2], .feature = .top }, .b = .{ .object = ids[0], .feature = .top } },
-    };
-    for (list, 0..) |c, k| {
-        const id = try act(.addConstraint, .{c});
-        // The dimensions off the columns: above them, or left of them.
-        const across: f64 = switch (k) {
-            0 => 33,
-            1, 2, 3, 4 => -57,
-            else => 0,
-        };
-        if (across != 0) _ = act(.setConstraintPlace, .{ id, layout.model.ConstraintPlace{ .offset = across } }) catch {};
-    }
-    state.view.fit = .{ .x0 = 25, .y0 = 15, .x1 = 245, .y1 = 185 };
-}
-
-/// GRAVEN_SAMPLE=shapes (the owner, 2026-12-02: shaped containers): a
-/// circle on the canvas whose text fits inside it; an ellipse the canvas's
-/// own text flows round; a round-rect promoted to a panel, a hexagon drawn
-/// on it that the panel's text flows round.
-fn loadShapesSample() !void {
-    const m = &state.model;
-    const space = shown_space;
-    const style = try labelStyle();
-    const words = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump. Sphinx of black quartz, judge my vow. ";
-    var buf: [words.len * 4]u8 = undefined;
-    for (0..4) |k| @memcpy(buf[k * words.len ..][0..words.len], words);
-    // A circle, its text inside it.
-    const circle = try m.addShape(space, .none, .circle, .{ .x0 = 0, .y0 = 0, .x1 = 80, .y1 = 80 }, 0);
-    _ = try m.addTracks(.{ .panel = circle }, .{ .name = "Inside", .origin = .{ .x = 0, .y = 80 }, .style = style, .count = 16, .length = 80.0 / 5.0, .pitch = 5 });
-    try m.insertRun(.{ .panel = circle }, 0, 0, .{ .style = style, .content = buf[0 .. words.len * 2] });
-    // An ellipse the canvas's text flows round.
-    _ = try m.addShape(space, .none, .ellipse, .{ .x0 = 135, .y0 = 25, .x1 = 175, .y1 = 55 }, 0);
-    const r = try m.addTracks(.{ .space = space }, .{ .name = "Around", .origin = .{ .x = 100, .y = 80 }, .style = style, .count = 16, .length = 110.0 / 5.0, .pitch = 5 });
-    try m.insertRun(.{ .space = space }, r, 0, .{ .style = style, .content = &buf });
-    // A round-rect promoted to a panel, a hexagon on it.
-    const rr = try m.addShape(space, .none, .round_rect, .{ .x0 = 0, .y0 = -90, .x1 = 210, .y1 = -15 }, 0);
-    try m.setShapeParam(rr, "r", 12);
-    try m.setPanelPromoted(rr, true);
-    try m.setPanelMargins(rr, .all(5));
-    const pid = m.panels.items[rr].id;
-    _ = try m.addShape(space, pid, .polygon, .{ .x0 = 80, .y0 = -75, .x1 = 130, .y1 = -30 }, 6);
-    const po = m.panels.items[rr].origin;
-    _ = try m.addTracks(.{ .panel = rr }, .{ .name = "Text", .origin = .{ .x = 0, .y = -15 - po.y }, .style = style, .count = 16, .length = 210.0 / 5.0, .pitch = 5 });
-    try m.insertRun(.{ .panel = rr }, 0, 0, .{ .style = style, .content = buf[0 .. words.len * 2] });
-    try hist.snapshot(m);
-    state.view.fit = .{ .x0 = -10, .y0 = -100, .x1 = 220, .y1 = 90 };
-}
-
 /// GRAVEN_SAMPLE=flow-turned: the free columns joined into one flow, text
 /// running from the first, turned 15°, into the second and third.
 fn loadFlowTurned() !void {
-    try loadColumnsSampleWith(false);
+    try samples.loadColumnsSampleWith(false);
     const m = &state.model;
     const p: Parent = .{ .panel = m.panels.items.len - 1 };
     try m.joinTracks(p, 0, 1);
@@ -41056,417 +39426,11 @@ fn loadFlowTurned() !void {
     try act(.setRegionTransform, .{ p, 0, geom.Transform{ .rotate = std.math.degreesToRadians(15.0) } });
 }
 
-fn loadSketchSample() void {
-    const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
-    // Placed on the canvas as New sketch places one (a view of it there),
-    // so it stays there, chosen again, once left.
-    const vi = act(.addSketchView, .{ shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
-    enterSketch(.{ .space = shown_space, .index = vi });
-    const sk = &state.model.sketches.items[index].sketch;
-    for (sk.constraints.items, 0..) |c, ci| {
-        if (std.mem.eql(u8, c.expr, "w")) _ = skEdit(.{ .place = .{ .c = @intCast(ci), .place = .{ .offset = -12, .text = 3 } } });
-        if (std.mem.eql(u8, c.expr, "h")) _ = skEdit(.{ .place = .{ .c = @intCast(ci), .place = .{ .offset = -10 } } });
-    }
-    state.view.cx = 0;
-    state.view.cy = -3;
-    state.view.ppm = 40;
-    state.view.fit = null;
-}
-
-/// GRAVEN_SAMPLE=diameters: the rectangle sketch with circles and an arc
-/// beside it, dimensioned across: a driving diameter turned to 30° with
-/// its value beyond the circle, a small circle's reference diameter
-/// (arrows outside), an arc's diameter, a circle's radius.
-fn loadDiametersSample() void {
-    loadSketchSample();
-    const big = skEdit(.{ .circle = .{ .c = .{ .x = -12, .y = 0 }, .r = 3 } }) orelse return;
-    const small = skEdit(.{ .circle = .{ .c = .{ .x = 17, .y = 5 }, .r = 0.6 } }) orelse return;
-    const arc = skEdit(.{ .arc = .{ .c = .{ .x = 11, .y = -4 }, .a = .{ .x = 13, .y = -4 }, .b = .{ .x = 9, .y = -4 } } }) orelse return;
-    const ring = skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 9 }, .r = 2 } }) orelse return;
-    const d0 = skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = big, .value = 6 } } } }) orelse return;
-    _ = skEdit(.{ .place = .{ .c = d0, .place = .{ .angle = std.math.pi / 6.0, .text = 5.5 } } });
-    const d1 = skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = small, .value = 1.2 } } } }) orelse return;
-    _ = skEdit(.{ .reference = .{ .c = d1, .on = true } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = arc, .value = 4 } } } });
-    _ = skEdit(.{ .constrain = .{ .kind = .{ .radius = .{ .g = ring, .value = 2 } } } });
-    state.view.cx = 0;
-    state.view.cy = 1;
-    state.view.ppm = 28;
-}
-
-/// GRAVEN_SAMPLE=sketch-panel: the ready-made rectangle, its edges and a
-/// circle inside inked, inserted onto the canvas as a panel (the circle a
-/// hole in it).
-/// A polar array of eight on the canvas (GRAVEN_SAMPLE=array), chosen.
-fn loadArraySample() void {
-    const gi = act(.addArray, .{ Parent{ .space = shown_space }, geom.Point{ .x = 0, .y = 0 }, true, @as(u32, 8), @as(u32, 1), geom.Point{ .x = 20, .y = 90 }, @as(f64, 360) }) catch return;
-    state.context = .{ .grid = .{ .parent = .{ .space = shown_space }, .index = gi } };
-    state.view.cx = 0;
-    state.view.cy = 0;
-    state.view.ppm = 12;
-    state.view.fit = null;
-}
-
-/// GRAVEN_SAMPLE=grid-fill (the owner, 2026-11-29): a hexagonal mesh in a
-/// face. A rectangle's face filled with triangles as a grid fill, 2 mm
-/// kept clear inside it; made a panel; a regular hexagon cut on every
-/// corner of the triangles (1.2 mm webs between them), those at the edge
-/// clipped to the fill.
-fn loadGridFillSample() void {
-    const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
-    state.model.sketches.items[index].shape = null;
-    state.model.sketches.items[index].name = "Mesh";
-    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "80" } } }) catch {};
-    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "50" } } }) catch {};
-    {
-        const sk = &state.model.sketches.items[index].sketch;
-        for (sk.geometry.items, 0..) |g, gi| {
-            if (g.removed or g.reference or g.construction) continue;
-            if (g.kind == .segment) _ = act(.setInk, .{ index, @as(u32, @intCast(gi)), true }) catch {};
-        }
-    }
-    // Triangles with sides of 8 mm (centres 8/√3 apart), a corner at the
-    // middle.
-    const side = 8.0;
-    const g = act(.editSketch, .{ index, layout.model.SketchEdit{ .tessellate = .{ .at = .{ .x = 0, .y = 0 }, .sides = 3, .spacing = side / @sqrt(3.0) } } }) catch return;
-    const obj = blk: {
-        const sk = &state.model.sketches.items[index].sketch;
-        break :blk skl.composite.objectOf(sk, g) orelse return;
-    };
-    const Set = struct {
-        fn f(i: usize, o: skl.GroupId, name: []const u8, v: f64) void {
-            _ = act(.editSketch, .{ i, layout.model.SketchEdit{ .object_prop = .{ .object = o, .name = name, .value = v } } }) catch {};
-        }
-    };
-    Set.f(index, obj, "margin", 2);
-    // A corner of the triangles on the face's middle: the tile centred
-    // there moved down by its centre's height over its base.
-    Set.f(index, obj, "y", side / @sqrt(3.0) / 2.0);
-    Set.f(index, obj, "grid", 1);
-    const pi = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
-    state.model.syncGridFills() catch {};
-    const grids = state.model.gridsIn(.{ .panel = pi });
-    const gi = for (grids, 0..) |x, k| {
-        if (x.fill) break k;
-    } else return;
-    const proto = act(.addPrototype, .{layout.model.TilePrototype{ .name = "Cell" }}) catch return;
-    const hex = act(.addShapeSketch, .{layout.model.ShapeSketch.hexagon}) catch return;
-    const w = side - 1.2;
-    _ = act(.addStamp, .{ layout.model.Parent{ .panel = pi }, gi, layout.model.Stamp{ .name = "Cells", .prototype = proto, .role = .hole, .w = w, .h = w * 2 / @sqrt(3.0), .sketch = state.model.sketches.items[hex].id } }) catch return;
-    _ = act(.fillGrid, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0) }) catch {};
-    state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = gi } };
-    // GRAVEN_FILL_MARGIN=mm: the fill's margin changed after (corners
-    // left outside: their instances flagged).
-    if (platform.env("GRAVEN_FILL_MARGIN")) |v| Set.f(index, obj, "margin", std.fmt.parseFloat(f64, v) catch 2);
-    // GRAVEN_FILL_ANGLE=degrees: the pattern turned after; the cells turn
-    // with it (GRAVEN_STAMP_TURN=0: they keep upright).
-    if (platform.env("GRAVEN_FILL_ANGLE")) |v| Set.f(index, obj, "angle", std.math.degreesToRadians(std.fmt.parseFloat(f64, v) catch 0));
-    if (platform.env("GRAVEN_STAMP_TURN")) |v| if (std.mem.eql(u8, v, "0")) {
-        var st = state.model.gridsIn(.{ .panel = pi })[gi].stamps.items[0];
-        st.turn = false;
-        _ = act(.setStamp, .{ layout.model.Parent{ .panel = pi }, gi, @as(usize, 0), st }) catch {};
-    };
-    // GRAVEN_SKETCH_EDIT=1: its sketch being edited, in its own space (the
-    // triangles' corners shown as points).
-    if (platform.env("GRAVEN_SKETCH_EDIT") != null) sample_edit_home = act(.homeSpace, .{index}) catch null;
-}
-
-/// GRAVEN_SAMPLE=hex-tiles (the owner, 2026-11-30): a sheet of hexagonal
-/// land tiles for a board game, printed then cut. A board 330 × 300 mm
-/// filled with whole hexagons 66 mm apart, a 3 mm web of waste between
-/// them; each hexagon filled with one of six placeholder terrains
-/// (`examples/terrain/`, from `scripts/terrain-tiles.py`), each an
-/// image fill style printed 1.5 mm past the cut; made a panel.
-fn loadHexTilesSample() void {
-    const m = &state.model;
-    const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
-    m.sketches.items[index].shape = null;
-    m.sketches.items[index].name = "Tile sheet";
-    // Five rows of hexagons 66 mm apart (63 mm across their flats, 3 mm of
-    // web between), 3 mm clear of the sheet's edge.
-    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "336" } } }) catch {};
-    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "310" } } }) catch {};
-    const tg = act(.editSketch, .{ index, layout.model.SketchEdit{ .tessellate = .{ .at = .{ .x = 0, .y = 0 }, .sides = 6, .spacing = 66, .whole = true } } }) catch return;
-    if (skl.composite.objectOf(&m.sketches.items[index].sketch, tg)) |obj| {
-        _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .object_prop = .{ .object = obj, .name = "gap", .value = 3 } } }) catch {};
-        _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .object_prop = .{ .object = obj, .name = "margin", .value = 3 } } }) catch {};
-    }
-    // The terrains, each an image fill style.
-    const names = [_][]const u8{ "Forest", "Field", "Hills", "Pasture", "Mountains", "Desert" };
-    var styles: [names.len]layout.model.ObjectId = undefined;
-    var made: usize = 0;
-    for (names) |n| {
-        var pb: [96]u8 = undefined;
-        const path = std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue;
-        const ii = importImageFile(path) orelse continue;
-        const im = m.image_files.items[ii];
-        styles[made] = act(.addFillStyle, .{layout.model.FillStyle{ .name = n, .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = 1.5 } } }}) catch continue;
-        made += 1;
-    }
-    if (made == 0) return tell("The sample's images (examples/terrain/) were not found: run it from the repository's root. ");
-    // Each whole hexagon filled, the terrains dealt in a fixed shuffle.
-    var scratch: std.heap.ArenaAllocator = .init(state.gpa);
-    defer scratch.deinit();
-    const sa = scratch.allocator();
-    const places = blk: {
-        const sk = &m.sketches.items[index].sketch;
-        const t = switch (sk.geometry.items[tg].kind) {
-            .tessellation => |x| x,
-            else => return,
-        };
-        const r = skl.tessellation.tiles(sk, sa, t, false) catch return;
-        break :blk r.places;
-    };
-    var rng = std.Random.DefaultPrng.init(0x6e7a);
-    for (places) |pl| {
-        const k = rng.random().uintLessThan(usize, made);
-        _ = act(.setCurrentFill, .{styles[k]}) catch continue;
-        _ = act(.setCellFill, .{ index, layout.figure.Fill.Cell{ .geom = tg, .i = pl.i, .j = pl.j, .k = pl.k }, true, false }) catch {};
-    }
-    const pi = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
-    // Made from 2 mm greyboard: printed (the images, their bleed into the
-    // web), then each hexagon laser cut free but for two tabs.
-    const Mf = layout.model.manufacture;
-    _ = act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 2, .layers = &.{
-        .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "greyboard", .color = .hex("#9a968e") } } },
-        .{ .name = "Print", .source = .{ .fills = "" }, .surface = .base_top, .dir = .up, .depth = 0.02, .op = .{ .add = .{ .name = "print", .color = .hex("#b0a070") } } },
-        .{ .name = "Pieces", .source = .{ .fills = "" }, .op = .subtract },
-    } } }) catch {};
-    const mat = act(.addMaterial, .{Mf.libraryMaterial("Greyboard, game board").?}) catch return;
-    const printer = act(.addProcess, .{layout.model.process.builtin("Generic flatbed UV print, 600 dpi").?}) catch return;
-    // GRAVEN_CUTTER=drag, steered or rotary: cut on that generic blade
-    // cutter instead of the laser (GRAVEN_CONTEXT=process or plan: its
-    // Properties shown).
-    const blade = platform.env("GRAVEN_CUTTER");
-    const cutter_name = if (blade) |b|
-        (if (std.mem.eql(u8, b, "drag")) "Generic drag-knife cutter" else if (std.mem.eql(u8, b, "rotary")) "Generic rotary-blade cutter" else "Generic steered-knife cutter")
-    else
-        "Generic CO2 laser cutter";
-    const cutter = act(.addProcess, .{layout.model.process.builtin(cutter_name).?}) catch return;
-    const pid = m.panels.items[pi].id;
-    _ = act(.addPlan, .{Mf.Plan{
-        .name = "Print and cut",
-        .parts = &.{.{ .panel = pid, .material = mat }},
-        .operations = &.{
-            .{ .name = "Print", .process = printer, .targets = &.{.{ .panel = pid, .layer = "Print" }} },
-            .{ .name = "Cut", .process = cutter, .targets = &.{.{ .panel = pid, .layer = "Pieces" }}, .tabs = .{ .per_piece = 2, .width = 0.6 } },
-        },
-    }}) catch {};
-    hist.snapshot(m) catch {};
-    state.context = .{ .panel = pi };
-    if (platform.env("GRAVEN_CONTEXT")) |c| {
-        if (std.mem.eql(u8, c, "process")) state.context = .{ .process = cutter };
-        if (std.mem.eql(u8, c, "plan") and m.plans.items.len > 0) state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
-    }
-    // GRAVEN_SAVE=file.graven: the sample written there (as examples/
-    // hex-tiles.graven was made).
-    if (platform.env("GRAVEN_SAVE")) |path| _ = writeDocument(path);
-    if (platform.env("GRAVEN_SKETCH_EDIT") != null) sample_edit_home = act(.homeSpace, .{index}) catch null;
-}
-
-/// GRAVEN_SAMPLE=eurorack (the owner, 2026-11-29): a 6 HP Eurorack front
-/// panel after the Doepfer A-100 mechanics (3U: 128.5 mm tall; 6 HP:
-/// 30.0 mm wide; mounting slots 3.2 mm wide, centred 3.0 mm in from the
-/// top and bottom edges and 7.5 mm in from the left), for an original
-/// module, "Eddy", a slow drifting modulator. A sketch made a panel: a
-/// 7 mm hole for a 9 mm pot with a dial of ticks round it, a 6.2 mm hole
-/// for a mini toggle, a 3.1 mm hole for a 3 mm LED, six 6 mm holes for
-/// 3.5 mm jacks (inputs ringed, outputs boxed), the slots as round-rects;
-/// the art inked, the labels tracks centred on their parts; made as a
-/// 2 mm plate with the holes cut and the ink printed.
-fn loadEurorackSample() void {
-    const m = &state.model;
-    const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
-    m.sketches.items[index].shape = null;
-    m.sketches.items[index].name = "Eddy panel";
-    const hp: f64 = 6.0;
-    const W = hp * 5.0; // 6 HP is 30.0 mm (Doepfer's table)
-    const H: f64 = 128.5;
-    var wb: [16]u8 = undefined;
-    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = std.fmt.bufPrint(&wb, "{d}", .{W}) catch "30" } } }) catch {};
-    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "128.5" } } }) catch {};
-    const E = layout.model.SketchEdit;
-    const Do = struct {
-        fn edit(i: usize, e: E) ?u32 {
-            return act(.editSketch, .{ i, e }) catch null;
-        }
-        fn circle(i: usize, x: f64, y: f64, r: f64) ?u32 {
-            return edit(i, .{ .circle = .{ .c = .{ .x = x, .y = y }, .r = r } });
-        }
-        fn ink(i: usize, g: ?u32) void {
-            if (g) |x| _ = act(.setInk, .{ i, x, true }) catch {};
-        }
-        fn hole(i: usize, g: ?u32) void {
-            if (g) |x| _ = act(.setFill, .{ i, @as([]const u32, &.{x}), true, true }) catch {};
-        }
-        /// A round-rect's curves (its centre point left out).
-        fn curves(i: usize, first: ?u32, out: *[8]u32) []const u32 {
-            const sk = &state.model.sketches.items[i].sketch;
-            const obj = skl.composite.objectOf(sk, first orelse return &.{}) orelse return &.{};
-            const grp = sk.groups.get(obj) catch return &.{};
-            var n: usize = 0;
-            for (grp.geometry.items) |g| {
-                if (n == out.len) break;
-                if (sk.geometry.items[g].kind == .point) continue;
-                out[n] = g;
-                n += 1;
-            }
-            return out[0..n];
-        }
-        fn roundRect(i: usize, b: geom.Box, r: f64) ?u32 {
-            return edit(i, .{ .round_rect = .{ .variant = .corners, .b = b, .r = r } });
-        }
-    };
-    // The sketch is centred on its origin: x ±15, y ±64.25.
-    const x0 = -W / 2;
-    const y1 = H / 2;
-    // Mounting slots: 3.2 mm wide, 5 mm long, their centres 7.5 mm in
-    // from the left and 3 mm in from the top and bottom.
-    for ([_]f64{ y1 - 3, -(y1 - 3) }) |sy| {
-        const sx = x0 + 7.5;
-        var cs: [8]u32 = undefined;
-        const g = Do.roundRect(index, .{ .x0 = sx - 2.5, .y0 = sy - 1.6, .x1 = sx + 2.5, .y1 = sy + 1.6 }, 1.6);
-        const c = Do.curves(index, g, &cs);
-        if (c.len > 0) _ = act(.setFill, .{ index, c, true, true }) catch {};
-    }
-    // The pot: a 7 mm hole for a 9 mm pot's bushing, a dial of 11 ticks
-    // over 300° round it (7 o'clock to 5 o'clock, clockwise).
-    const pot: geom.Point = .{ .x = 0, .y = 29 };
-    Do.hole(index, Do.circle(index, pot.x, pot.y, 3.5));
-    const pi = std.math.pi;
-    const dial = Do.edit(index, .{ .dial = .{ .c = pot, .radii = .{ 10, 8.4, 9.0, 11.5 }, .t = .{ 1.25 * pi + pi / 12.0, -0.25 * pi - pi / 12.0 }, .large = 10, .small = 1 } });
-    Do.ink(index, dial);
-    // The knob's skirt, drawn where the knob will sit.
-    Do.ink(index, Do.circle(index, pot.x, pot.y, 7.0));
-    // Toggle (6.2 mm, a mini toggle's 1/4" bushing) left, LED (3.1 mm)
-    // right, on one row.
-    const row_y = 6.0;
-    Do.hole(index, Do.circle(index, -7.5, row_y, 3.1));
-    Do.ink(index, Do.circle(index, -7.5, row_y, 4.6));
-    Do.hole(index, Do.circle(index, 7.5, row_y, 1.55));
-    Do.ink(index, Do.circle(index, 7.5, row_y, 2.6));
-    // A rule across, between the controls and the jacks.
-    Do.ink(index, Do.edit(index, .{ .segment = .{ .a = .{ .x = x0 + 2, .y = 0.3 }, .b = .{ .x = -x0 - 2, .y = 0.3 } } }));
-    // Jacks: 6 mm holes (Thonkiconn PJ398SM), two columns 15 mm apart,
-    // three rows 15 mm apart. Inputs on the left ringed; outputs on the
-    // right in one box.
-    const jack_ys = [_]f64{ -12, -28, -44 };
-    for (jack_ys) |jy| {
-        Do.hole(index, Do.circle(index, -7.5, jy, 3.0));
-        Do.ink(index, Do.circle(index, -7.5, jy, 4.4));
-        Do.hole(index, Do.circle(index, 7.5, jy, 3.0));
-    }
-    {
-        var cs: [8]u32 = undefined;
-        const g = Do.roundRect(index, .{ .x0 = 1.2, .y0 = -50, .x1 = 13.8, .y1 = -1.3 }, 1.5);
-        for (Do.curves(index, g, &cs)) |c| Do.ink(index, c);
-    }
-    // The logo: two periods of a sine wave under the name, eight Bézier
-    // curves in the sketch (a quarter period each, matching the sine and
-    // its slope at both ends), joined end to end and inked: editable
-    // geometry, its handles dragged or the curve pulled by a point on it.
-    {
-        const segs = sineCubics(dvui.currentWindow().arena(), 13.0, 1.4, 2, 4) catch return;
-        var prev: ?u32 = null;
-        for (segs) |sg| {
-            var q = sg.cubic;
-            for (&q) |*v| v.* = .{ .x = v.x - 6.5, .y = v.y + 46.5 };
-            const g = Do.edit(index, .{ .bezier = .{ .p = q } }) orelse continue;
-            Do.ink(index, g);
-            if (prev) |pg| _ = Do.edit(index, .{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = pg, .role = .end }, .{ .geom = g, .role = .start } } } } });
-            prev = g;
-        }
-    }
-    const pi_panel = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = W / 2, .y = H / 2 } }) catch return;
-    _ = act(.renamePanel, .{ pi_panel, @as([]const u8, "Eddy") }) catch {};
-    // Its ink area: 7 mm clear of the top and bottom edges (where the
-    // rails and the screw heads are), 1.5 mm of the sides.
-    _ = act(.setPanelMargins, .{ pi_panel, layout.model.Sides{ .left = 1.5, .right = 1.5, .top = 7, .bottom = 7 } }) catch {};
-    // Legends sit close to their parts on a panel this narrow: the ink
-    // and the holes keep text 0.4 mm off, not 1 mm.
-    for (m.panels.items[pi_panel].art.items, 0..) |a, k| {
-        if (a.sketch_ink) _ = act(.setArtWrap, .{ pi_panel, k, a.wrap, @as(f64, 0.4) }) catch {};
-    }
-    // Labels: tracks centred over their parts (panel frame: its lower
-    // left at 0, 0; a track's origin its top left).
-    const title = act(.addStyle, .{ "Module name", layout.model.StyleSize{ .cap_height = 3.6 } }) catch return;
-    const small = act(.addStyle, .{ "Panel label", layout.model.StyleSize{ .cap_height = 1.8 } }) catch return;
-    const P = layout.model.Parent{ .panel = pi_panel };
-    const Label = struct {
-        fn put(p: layout.model.Parent, name: []const u8, style: layout.model.StyleId, cap: f64, cx: f64, base: f64, w: f64, text: []const u8) void {
-            const pitch = cap * 1.9;
-            // Through history, as every step a sample takes, so the part
-            // it saves opens again (GRAVEN_SAVE).
-            const r = act(.addTracks, .{ p, .{ .name = name, .origin = .{ .x = cx - w / 2, .y = base + cap * 1.35 }, .style = style, .count = 1, .length = w / pitch, .pitch = pitch } }) catch return;
-            _ = act(.setTrackFlow, .{ p, r, layout.model.Align.centre, @as(f64, 0), @as(f64, 0) }) catch {};
-            _ = act(.insertRun, .{ p, r, @as(usize, 0), layout.model.Run{ .style = style, .content = text } }) catch {};
-        }
-    };
-    const cx = W / 2;
-    const yy = H / 2;
-    Label.put(P, "Name", title, 3.6, cx, yy + 51, 26, "EDDY");
-    Label.put(P, "Rate", small, 1.8, cx, yy + 41.5, 20, "RATE");
-    Label.put(P, "Shape", small, 1.8, cx - 7.5, yy + row_y + 4.6 + 1.6, 13, "SHAPE");
-    Label.put(P, "Phase", small, 1.8, cx + 7.5, yy + row_y + 4.6 + 1.6, 13, "PHASE");
-    const ins = [_][]const u8{ "CV", "SYNC", "HOLD" };
-    const outs = [_][]const u8{ "SINE", "SQUARE", "DRIFT" };
-    for (jack_ys, ins, outs) |jy, a, b| {
-        Label.put(P, a, small, 1.8, cx - 7.5, yy + jy + 4.4 + 1.6, 13, a);
-        Label.put(P, b, small, 1.8, cx + 7.5, yy + jy + 4.4 + 1.6, 11, b);
-    }
-    Label.put(P, "In", small, 1.8, cx - 7.5, yy - 56, 13, "IN");
-    Label.put(P, "Out", small, 1.8, cx + 7.5, yy - 56, 11, "OUT");
-    // Made as a 2 mm aluminium plate: the holes cut through, the ink and
-    // the text printed on its face.
-    _ = act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = 2, .layers = &.{
-        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "aluminium", .color = .hex("#c9ccd0") } } },
-        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
-        .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
-    } } }) catch {};
-    // GRAVEN_CUTTER=drag, steered or rotary: the panel cut from 1.5 mm
-    // greyboard on that blade cutter, a plan for it (GRAVEN_CONTEXT=plan:
-    // its Properties; Check this plan then shows its small holes and tight
-    // curves).
-    if (platform.env("GRAVEN_CUTTER")) |b| {
-        const Mf = layout.model.manufacture;
-        var f = m.panels.items[pi_panel].fab;
-        f.thickness = 1.5;
-        const ls = std.heap.smp_allocator.dupe(layout.model.FabLayer, f.layers) catch return;
-        for (ls) |*l| if (l.depth != null and std.mem.eql(u8, l.name, "Plate")) {
-            l.depth = 1.5;
-        };
-        f.layers = ls;
-        _ = act(.setPanelFab, .{ pi_panel, f }) catch {};
-        const name = if (std.mem.eql(u8, b, "drag")) "Generic drag-knife cutter" else if (std.mem.eql(u8, b, "rotary")) "Generic rotary-blade cutter" else "Generic steered-knife cutter";
-        const mat = act(.addMaterial, .{Mf.libraryMaterial("Greyboard, game board").?}) catch return;
-        const cutter = act(.addProcess, .{layout.model.process.builtin(name).?}) catch return;
-        const pid = m.panels.items[pi_panel].id;
-        const plan = act(.addPlan, .{Mf.Plan{
-            .name = "Cut from card",
-            .parts = &.{.{ .panel = pid, .material = mat }},
-            .operations = &.{
-                .{ .name = "Cut", .process = cutter, .targets = &.{ .{ .panel = pid, .layer = "Plate" }, .{ .panel = pid, .layer = "Holes" } } },
-            },
-        }}) catch return;
-        _ = plan;
-    }
-    hist.snapshot(m) catch {};
-    state.context = .{ .panel = pi_panel };
-    if (platform.env("GRAVEN_CONTEXT")) |c| if (std.mem.eql(u8, c, "plan") and m.plans.items.len > 0) {
-        state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
-    };
-    state.view.fit = .{ .x0 = -10, .y0 = -5, .x1 = W + 10, .y1 = H + 5 };
-    // GRAVEN_SAVE=file.graven: the sample written there (as examples/
-    // eurorack.graven was made).
-    if (platform.env("GRAVEN_SAVE")) |path| _ = writeDocument(path);
-}
-
 /// `periods` periods of a sine wave `len` mm long, `amp` mm high either
 /// side of y = 0, from x = 0, as cubic Béziers: `per` to a period, each
 /// the Hermite cubic matching the sine and its slope at both ends (4 to a
 /// period: within about 1 % of the amplitude; 8: under 0.1 %).
-fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u32) ![]geom.Segment {
+pub fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u32) ![]geom.Segment {
     const n = periods * per;
     const out = try a.alloc(geom.Segment, n);
     const k = 2.0 * std.math.pi * @as(f64, @floatFromInt(periods)) / len;
@@ -41488,167 +39452,8 @@ fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u32) 
     return out;
 }
 
-fn loadSketchPanelSample() void {
-    const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
-    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "w", .expr = "70" } } }) catch {};
-    _ = act(.editSketch, .{ index, layout.model.SketchEdit{ .param = .{ .name = "h", .expr = "30" } } }) catch {};
-    // A ring round a switch's hole (a cutout fill), right of the text.
-    const ring = act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 22, .y = 0 }, .r = 7 } } }) catch return;
-    const hole = act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 22, .y = 0 }, .r = 3.5 } } }) catch return;
-    const sk = &state.model.sketches.items[index].sketch;
-    for (sk.geometry.items, 0..) |g, gi| {
-        if (g.removed or g.reference or g.construction) continue;
-        if (g.kind == .segment) _ = act(.setInk, .{ index, @as(u32, @intCast(gi)), true }) catch {};
-    }
-    // The ring in a dashed pen.
-    if (act(.addStrokeStyle, .{ "Dashed", layout.figure.Stroke{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.4, .cap = .round, .join = .round, .dash = &.{ 1.2, 1.2 } } })) |id| {
-        _ = act(.setCurrentStroke, .{id}) catch {};
-    } else |_| {}
-    _ = act(.setInk, .{ index, ring, true }) catch {};
-    _ = act(.setFill, .{ index, @as([]const u32, &.{hole}), true, true }) catch {};
-    // GRAVEN_SAMPLE=sketch-fab: the ring filled red round the hole.
-    if (sample_fab) if (act(.addFillStyle, .{layout.model.FillStyle{ .name = "Red", .color = .hex("#d03030"), .pattern = .solid }})) |id| {
-        _ = act(.setCurrentFill, .{id}) catch {};
-        _ = act(.setFill, .{ index, @as([]const u32, &.{ring}), false, true }) catch {};
-    } else |_| {};
-    const style = labelStyle() catch return;
-    // A caption on the ring, made in the sketch's own space: the panel
-    // shows it too.
-    if (act(.homeSpace, .{index})) |home| {
-        const view = state.model.spaces.items[home].sketch_views.items[0].id;
-        if (act(.addCaption, .{ view, layout.model.sketch_.caption.From{ .curve = ring }, style, 4.0, 20.0 })) |cap| {
-            _ = state.model.insertText(cap.parent, cap.region, .{ .index = 0 }, "Power", style) catch {};
-        } else |_| {}
-    } else |_| {}
-    // GRAVEN_SAMPLE=connections: a Dubins path from the ring's lower right
-    // to a point below and right of it, arriving as it runs (not level),
-    // the style's end a dot: both ends' marks with the line stopping at
-    // them.
-    if (sample_connections) connections: {
-        const al = state.model.arena.allocator();
-        const th = -std.math.pi / 3.0;
-        const id = state.model.sketches.items[index].id;
-        const to = sk.addPoint(al, .{ .x = 31, .y = -11 }, true) catch break :connections;
-        _ = sk.addConstraint(al, .{ .kind = .{ .fixed = .{ .p = .{ .geom = to, .role = .point }, .at = .{ .x = 31, .y = -11 } } } }) catch break :connections;
-        const from: layout.model.sketch_.connector.From = .{ .free = .{ .at = .{ .x = 22 + 7 * @cos(th), .y = 7 * @sin(th) }, .angle = th } };
-        _ = act(.addConnection, .{ id, from, @as(?layout.model.sketch_.PointRef, .{ .geom = to, .role = .point }), layout.model.sketch_.connector.Kind.dubins }) catch break :connections;
-        const sk_c = &state.model.sketches.items[index].sketch;
-        const k = sk_c.connectors.items[sk_c.connectors.items.len - 1];
-        var cs = state.model.connectorStyleOf(@enumFromInt(k.style));
-        cs.end = .dot;
-        _ = act(.setConnectorStyle, .{cs}) catch {};
-    }
-    const pi = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
-    // Text across the panel, flowing round the ring.
-    const pitch = 6.0;
-    const r = state.model.addTracks(.{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 25 }, .style = style, .count = 3, .length = 62.0 / pitch, .pitch = pitch }) catch return;
-    state.model.insertRun(.{ .panel = pi }, r, 0, .{ .style = style, .content = "Text on a panel cut from a sketch flows round its ink." }) catch {};
-    state.context = .{ .panel = pi };
-    // GRAVEN_SAMPLE=sketch-fab: made as a plate, its fills and then its
-    // ink (over them, as drawn) inlaid in their colours, its hole cut
-    // through.
-    if (sample_fab) _ = act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 2, .layers = &.{
-        .{ .name = "Plate", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 2, .op = .{ .add = .{ .name = "white", .color = .hex("#f2f2f2") } } },
-        .{ .name = "Hole", .source = .cutouts, .op = .subtract },
-        .{ .name = "Fills", .source = .{ .fills = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "red", .color = .hex("#d03030") } } },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
-        .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.4, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
-    } } }) catch {};
-    // GRAVEN_SAMPLE=sketch-texts: its caption's text from a text sheet,
-    // German shown, the sheet open beside the canvas.
-    if (sample_texts) if (act(.makeTextSheet, .{ "Texts", @as([]const []const u8, &.{ "de", "fr" }) })) |id| {
-        _ = act(.setSheetCell, .{ id, @as(usize, 0), @as(usize, 2), @as([]const u8, "Ein/Aus") }) catch {};
-        _ = act(.setSheetShown, .{ id, @as(usize, 1) }) catch {};
-        open_texts_sheet = id;
-    } else |_| {};
-    state.view.cx = 0;
-    state.view.cy = 0;
-    state.view.ppm = 14;
-    state.view.fit = null;
-    // GRAVEN_SKETCH_EDIT=1: its sketch being edited, in its own space.
-    if (platform.env("GRAVEN_SKETCH_EDIT") != null) sample_edit_home = state.model.homeOf(state.model.sketches.items[index].id);
-}
-
 /// A sample's sketch space to open and edit at the next frame.
-var sample_edit_home: ?usize = null;
-var sample_pick_picture = false;
-
-/// GRAVEN_SAMPLE=drawing-panel: a sketch in its own space with a drawing
-/// (a ring and a cross inked), and a plain panel on the canvas with text;
-/// Insert figure ready with that drawing, to drag onto the panel.
-fn loadDrawingPanelSample() void {
-    const index = act(.addSketchSpace, .{@as([]const u8, "Badge")}) catch return;
-    const ring = act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } } }) catch return;
-    const a = act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = -6 }, .b = .{ .x = 6, .y = 6 } } } }) catch return;
-    const b = act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = 6 }, .b = .{ .x = 6, .y = -6 } } } }) catch return;
-    for ([_]u32{ ring, a, b }) |g| _ = act(.setInk, .{ index, g, true }) catch {};
-    const pi = state.model.addPanel("Plate", 90, 50) catch return;
-    const style = labelStyle() catch return;
-    const pitch = 6.0;
-    const r = state.model.addTracks(.{ .panel = pi }, .{ .name = "Text", .origin = .{ .x = 4, .y = 44 }, .style = style, .count = 6, .length = 82.0 / pitch, .pitch = pitch }) catch return;
-    state.model.insertRun(.{ .panel = pi }, r, 0, .{ .style = style, .content = "A drawing from a sketch, placed on a plain panel as its art: the text flows round it, and it follows the sketch when the sketch's changes are accepted." }) catch {};
-    if (state.model.sketchFigure(state.model.sketches.items[index].id)) |fi| {
-        insert_figure = state.model.figures.items[fi].id;
-        state.tool = .insert_figure;
-    }
-    state.context = .{ .panel = pi };
-    state.view.cx = 45;
-    state.view.cy = 25;
-    state.view.ppm = 9;
-    state.view.fit = null;
-}
-
-/// GRAVEN_SAMPLE=transforms: a sketch's drawing placed on a panel four
-/// times, as made, turned 30°, skewed 20° along x and mirrored and
-/// stretched, each about its centre; text flows round their boxes. The
-/// turned one is chosen.
-fn loadTransformsSample() void {
-    const index = act(.addSketchSpace, .{@as([]const u8, "Badge")}) catch return;
-    const ring = act(.editSketch, .{ index, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 10 } } }) catch return;
-    const a = act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = -6 }, .b = .{ .x = 6, .y = 6 } } } }) catch return;
-    const b = act(.editSketch, .{ index, layout.model.SketchEdit{ .segment = .{ .a = .{ .x = -6, .y = 6 }, .b = .{ .x = 6, .y = -2 } } } }) catch return;
-    for ([_]u32{ ring, a, b }) |g| _ = act(.setInk, .{ index, g, true }) catch {};
-    const m = &state.model;
-    const pi = m.addPanel("Plate", 130, 50) catch return;
-    const fi = m.sketchFigure(m.sketches.items[index].id) orelse return;
-    const xfs = [_]geom.Transform{
-        .{},
-        .{ .rotate = 30.0 * std.math.pi / 180.0 },
-        .{ .skew_x = 20.0 * std.math.pi / 180.0 },
-        .{ .scale_x = -1, .scale_y = 0.6, .rotate = -15.0 * std.math.pi / 180.0 },
-    };
-    var chosen: usize = 0;
-    for (xfs, 0..) |xf, k| {
-        const ai = act(.placeFigureOnPanel, .{ pi, fi, geom.Point{ .x = 8 + 30 * @as(f64, @floatFromInt(k)), .y = 20 }, @as(f64, 22) }) catch return;
-        m.panels.items[pi].art.items[ai].holds = .{ .x = .mid, .y = .mid };
-        _ = act(.setArtTransform, .{ pi, ai, xf }) catch {};
-        if (k == 1) chosen = ai;
-    }
-    state.context = .{ .art = .{ .panel = pi, .index = chosen } };
-    state.view.fit = .{ .x0 = -5, .y0 = -5, .x1 = 135, .y1 = 55 };
-}
-
-/// GRAVEN_SAMPLE=faults: a plate with two arrays of rounded-rectangle
-/// holes, the top one's corner radius over half the holes' height (each
-/// instance solves inside out), the bottom one spaced closer than the
-/// holes are wide (neighbours overlap): problems to see and fix.
-fn loadFaultsSample() void {
-    const m = &state.model;
-    const pi = m.addPanel("Plate", 70, 40) catch return;
-    const key = m.addPrototype(.{ .name = "Hole" }) catch return;
-    const rr = act(.addShapeSketch, .{layout.model.ShapeSketch.rounded_rectangle}) catch return;
-    const sk = m.sketches.items[rr].id;
-    const top = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 28 }, .{ .cols = 4, .rows = 1, .pitch_x = 14, .pitch_y = 12 }) catch return;
-    _ = m.addStamp(.{ .panel = pi }, top, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = sk, .params = &.{.{ .name = "r", .value = 4.5 }} }) catch return;
-    _ = m.fillGrid(.{ .panel = pi }, top, 0) catch return;
-    const low = m.addGrid(.{ .panel = pi }, .{ .x = 14, .y = 12 }, .{ .cols = 5, .rows = 1, .pitch_x = 9, .pitch_y = 12 }) catch return;
-    _ = m.addStamp(.{ .panel = pi }, low, .{ .name = "Holes", .prototype = key, .role = .hole, .w = 9.5, .h = 8.5, .sketch = sk, .params = &.{.{ .name = "r", .value = 2 }} }) catch return;
-    _ = m.fillGrid(.{ .panel = pi }, low, 0) catch return;
-    hist.snapshot(m) catch {};
-    state.context = .{ .panel = pi };
-    state.view.fit = .{ .x0 = -5, .y0 = -5, .x1 = 75, .y1 = 45 };
-}
-
+pub var sample_edit_home: ?usize = null;
 /// Edits sketch `index` with its origin at `at` in space `space`.
 fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
     sketch_edit = .{ .sketch = index, .space = space, .at = at };
@@ -42536,7 +40341,7 @@ fn newDrawing() void {
 }
 var new_drawing = false;
 
-fn newSketchInOwnSpace() void {
+pub fn newSketchInOwnSpace() void {
     var buf: [32]u8 = undefined;
     const name = state.model.freshName(&buf, .sketches, "Sketch");
     const idx = act(.addSketchSpace, .{name}) catch {
@@ -42911,7 +40716,7 @@ fn openHome(home: usize) void {
 /// A sketch's own space is only for editing it: shown (in the active
 /// view), its sketch is being edited; another space shown, an edit
 /// begun there is accepted and left.
-fn followHome() void {
+pub fn followHome() void {
     if (state.model.isHome(shown_space)) {
         if (sketch_edit) |r| if (r.space == shown_space) return;
         if (sketch_edit != null) leaveSketch();
@@ -42956,7 +40761,7 @@ fn skDiscard() void {
 var sk_note: []const u8 = "";
 var sk_note_until: i128 = 0;
 
-fn skEdit(edit: layout.model.SketchEdit) ?u32 {
+pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
     const r = sketch_edit orelse return null;
     const done = if (sk_edit_merge) |k| actM(k, .editSketchDraft, .{ r.sketch, edit }) else act(.editSketchDraft, .{ r.sketch, edit });
     return done catch |err| {
@@ -43844,7 +41649,7 @@ fn skCornerStart(on: *?SkPick) bool {
 /// typed for it (x, y, length or radius, angle; see `skStepFields`), and
 /// what it was locked onto (a point or a curve).
 const SkClickGiven = struct { typed: [4]?f64 = .{ null, null, null, null }, on: ?SkPick = null };
-var sk_given: [4]SkClickGiven = .{ .{}, .{}, .{}, .{} };
+pub var sk_given: [4]SkClickGiven = .{ .{}, .{}, .{}, .{} };
 /// Each drawing tool's geometry and the constraints its clicks give it
 /// are one undo step.
 var sk_tool_seq: u64 = 0;
@@ -44410,7 +42215,7 @@ var dial_tool: struct { large: u32 = 12, small: u32 = 4 } = .{};
 
 /// A dial's radii from its rim's: its large ticks a tenth in, its small
 /// ones half that, its labels a quarter in.
-fn dialRadii(r: f64) [4]f64 {
+pub fn dialRadii(r: f64) [4]f64 {
     return .{ r, 0.9 * r, 0.95 * r, 0.75 * r };
 }
 
@@ -44523,7 +42328,7 @@ fn skClickConstraints(g: skl.GeomId, roles: [3]SkClickRole) void {
 
 /// The centre of the circle through three points; null when they are in
 /// line.
-fn circleThrough(a: geom.Point, b: geom.Point, c: geom.Point) ?geom.Point {
+pub fn circleThrough(a: geom.Point, b: geom.Point, c: geom.Point) ?geom.Point {
     const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
     if (@abs(d) < 1e-12) return null;
     const a2 = a.x * a.x + a.y * a.y;
@@ -45954,7 +43759,7 @@ fn skObjectPicks(s: *const skl.Sketch, o: skl.GroupId, out: *std.ArrayList(SkPic
 
 /// Object `o` chosen whole (or with `toggle`, put in or taken out whole),
 /// `piece` (when known) the piece clicked to choose it.
-fn skSelectObject(s: *const skl.Sketch, o: skl.GroupId, toggle: bool, piece: ?SkPick) void {
+pub fn skSelectObject(s: *const skl.Sketch, o: skl.GroupId, toggle: bool, piece: ?SkPick) void {
     var picks: std.ArrayList(SkPick) = .empty;
     defer picks.deinit(state.gpa);
     skObjectPicks(s, o, &picks);
@@ -45994,7 +43799,7 @@ fn skObjectChosen(s: *const skl.Sketch, o: skl.GroupId) bool {
 /// A click on `p`: it alone is selected, or with Ctrl it goes in or out.
 /// A piece of a composite object picks the object; a second click on an
 /// object already chosen goes inside it, picking the piece.
-fn skClickSelect(p: SkPick, toggle: bool) void {
+pub fn skClickSelect(p: SkPick, toggle: bool) void {
     if (skItem()) |it| {
         const s = it.sketch;
         if (skPickObject(s, p)) |o| {
@@ -48692,7 +46497,7 @@ fn drawInk(r: dvui.Rect.Physical, index: usize, shapes: []const layout.art.Shape
 
 /// File, Import figure (SVG): the file's drawing as a new figure, named
 /// after the file, made the context.
-fn importFigure(path: []const u8) void {
+pub fn importFigure(path: []const u8) void {
     var arena: std.heap.ArenaAllocator = .init(state.gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -48950,11 +46755,6 @@ var guide: ?usize = null;
 var guide_done: [8]bool = @splat(false);
 /// The part the guide was opened with: another part shown hides it.
 var guide_part: usize = 0;
-var sample_nameplate = false;
-/// A starter made by the samples' step this frame: kept in the project's
-/// folder once it is made.
-var keep_part_after_samples = false;
-
 fn openUseCase(k: usize) void {
     const uc = use_cases.all[k];
     // The board game is a guide: its own project, its chapters' parts.
@@ -48971,13 +46771,13 @@ fn openUseCase(k: usize) void {
         .keypad => leave(.{ .example = "examples/hp15c.graven" }),
         .dial => {
             createCanvas(.mm);
-            sample_dial = true;
-            keep_part_after_samples = true;
+            samples.sample_dial = true;
+            samples.keep_part_after_samples = true;
         },
         .nameplate => {
             createCanvas(.mm);
-            sample_nameplate = true;
-            keep_part_after_samples = true;
+            samples.sample_nameplate = true;
+            samples.keep_part_after_samples = true;
         },
         .board_game => {},
     }
@@ -49164,7 +46964,7 @@ var guide_chapter: usize = 0;
 var guide_starter: ?usize = null;
 /// Set while a guide's starter is made: the loaders leave out what the
 /// chapter teaches (its plan, its folds).
-var starter_unfinished = false;
+pub var starter_unfinished = false;
 /// The element "Show me" pulses, and since when.
 var guide_pulse: ?[]const u8 = null;
 var guide_pulse_at: i128 = 0;
@@ -49278,12 +47078,12 @@ fn makeGuideStarter(ci: usize) void {
     starter_unfinished = true;
     defer starter_unfinished = false;
     switch (c.starter) {
-        .board => loadBoardSample(),
-        .money => loadMoneySample(),
-        .cards => loadDeckSample(),
-        .deeds => loadDeedsSample(),
-        .pieces => loadPiecesSample(),
-        .rulebook => loadRulebookSample(),
+        .board => samples.loadBoardSample(),
+        .money => samples.loadMoneySample(),
+        .cards => samples.loadDeckSample(),
+        .deeds => samples.loadDeedsSample(),
+        .pieces => samples.loadPiecesSample(),
+        .rulebook => samples.loadRulebookSample(),
     }
     hist.reset(&state.model) catch {};
     keepPartInProject(c.key);
@@ -49935,71 +47735,4 @@ fn guidePane(h: f32) void {
             if (dvui.button(@src(), i18n.text("Next chapter"), .{}, .{ .tag = "guide.next-chapter", .expand = .horizontal, .margin = .{ .y = 10, .h = 8 }, .style = .highlight }) or pressedByScript("guide.next-chapter")) startGuideChapter(ci + 1);
         }
     }
-}
-
-/// GRAVEN_SAMPLE=money: Starward Estates' credit notes (the guide's money
-/// chapter): a 120 × 60 mm note with its value large in the middle over a
-/// band in its colour (a colour slot, "tint"), and a note sheet of seven
-/// values, each in its colour and quantity.
-fn loadMoneySample() void {
-    const style = labelStyle() catch return;
-    starwardFace(style, "Medium");
-    const big = act(.addStyle, .{ "Note value", layout.model.StyleSize{ .cap_height = 12 } }) catch return;
-    starwardFace(big, "SemiBold");
-    const white: layout.art.Color = .{ .r = 255, .g = 255, .b = 255 };
-    const tint: []const layout.model.ColourSlot = &.{.{ .name = "tint", .color = .{ .r = 0x46, .g = 0x82, .b = 0xb4 } }};
-    const note = act(.addPrototype, .{layout.model.TilePrototype{
-        .name = "Note",
-        .unit = 60,
-        .expand = .{ .horizontal = true, .vertical = true },
-        .widths = &.{2},
-        .heights = &.{1},
-        .body_inset = .all(1.5),
-        .face_inset = .all(4),
-        .colours = tint,
-        .tracks = &.{
-            .{ .name = "bank", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .bottom = 44 } }, .colour_slot = "tint" },
-            .{ .name = "value", .style = big, .alignment = .centre, .place = .{ .inset = .{ .left = 20, .right = 20, .top = 13, .bottom = 13 } }, .colour = white },
-            .{ .name = "word", .style = style, .alignment = .centre, .place = .{ .inset = .{ .left = 4, .right = 4, .top = 44 } }, .colour_slot = "tint" },
-        },
-    }}) catch return;
-    const spaces = state.model.spaces.items.len;
-    _ = act(.addColourArea, .{ note, "tint", layout.model.Sides{ .left = 16, .right = 16, .top = 15, .bottom = 15 } }) catch {};
-    if (state.model.spaces.items.len > spaces) state.context = .{ .space = 0 };
-    const id = startBuildSheet(note, 4) orelse return;
-    const Col = struct {
-        fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
-            const k = state.model.sheetIndex(sid) orelse return null;
-            for (state.model.sheets.items[k].columns.items, 0..) |c, j| if (std.mem.eql(u8, c, name)) return j + 1; // cell 0 is the row's name
-            return null;
-        }
-    };
-    const notes = [_][4][]const u8{
-        .{ "1", "ONE CREDIT", "silver", "4" },
-        .{ "5", "FIVE CREDITS", "hotpink", "4" },
-        .{ "10", "TEN CREDITS", "deepskyblue", "4" },
-        .{ "20", "TWENTY CREDITS", "seagreen", "4" },
-        .{ "50", "FIFTY CREDITS", "mediumorchid", "3" },
-        .{ "100", "ONE HUNDRED CREDITS", "darkorange", "3" },
-        .{ "500", "FIVE HUNDRED CREDITS", "crimson", "3" },
-    };
-    for (notes, 0..) |n, k| {
-        var nb: [32]u8 = undefined;
-        const name = std.fmt.bufPrint(&nb, "{s} cr", .{n[0]}) catch n[0];
-        if (k > 0) _ = act(.addSheetRow, .{ id, null, name }) catch return;
-        _ = act(.setSheetCell, .{ id, k, 0, name }) catch {};
-        if (Col.of(id, "bank")) |c| _ = act(.setSheetCell, .{ id, k, c, "STARWARD CREDIT AUTHORITY" }) catch {};
-        if (Col.of(id, "value")) |c| _ = act(.setSheetCell, .{ id, k, c, n[0] }) catch {};
-        if (Col.of(id, "word")) |c| _ = act(.setSheetCell, .{ id, k, c, n[1] }) catch {};
-        if (Col.of(id, "tint")) |c| _ = act(.setSheetCell, .{ id, k, c, n[2] }) catch {};
-        if (Col.of(id, "Quantity")) |c| _ = act(.setSheetCell, .{ id, k, c, n[3] }) catch {};
-    }
-    if (act(.addProcess, .{layout.model.process.builtin("Generic office inkjet printer").?})) |printer| {
-        if (!starter_unfinished) _ = act(.addPlan, .{manufacture.Plan{
-            .name = "Print the money",
-            .operations = &.{.{ .name = "Print", .process = printer, .impose = .{ .sheets = &.{id}, .method = .guillotine } }},
-        }}) catch {};
-    } else |_| {}
-    state.context = .{ .sheet = id };
-    state.view.fit = .{ .x0 = -10, .y0 = -6 * 60 - 10, .x1 = 4 * 120 + 10, .y1 = 10 };
 }

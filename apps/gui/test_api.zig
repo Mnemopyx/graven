@@ -1,0 +1,639 @@
+const std = @import("std");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const glyphic = @import("graven_glyphic");
+const ghost_pane = @import("ghost.zig");
+const fontwin = @import("fontwin.zig");
+const docviews = @import("views.zig");
+const keymap = @import("keymap.zig");
+const accepted = @import("fields.zig");
+const elements = @import("elements.zig");
+const messages = @import("messages.zig");
+const geom = layout.geom;
+const Model = layout.Model;
+const Parent = layout.model.Parent;
+const constrain = layout.constrain;
+const app = @import("main.zig");
+const samples = @import("samples.zig");
+
+/// For the GUI's tests (harness_test.zig), which run Graven's frames under
+/// DVUI's testing backend and drive its widgets by tag: the model and
+/// history as they stand.
+pub const testing_api = struct {
+    pub fn model() *Model {
+        return &app.state.model;
+    }
+    /// Whether the Browser's row for the context is shown, or else which
+    /// closed row it marks as holding it (its fold key; null: none).
+    pub fn browserMark() ?u64 {
+        for (app.tree_rows.items) |row| if (row.has_children and !row.open and app.selPathHas(row.fkey)) return row.fkey;
+        return null;
+    }
+    pub fn foldKeyOfPanel(pi: usize) u64 {
+        return app.foldKey(.{ .panel = pi });
+    }
+    /// The fabrication checks last run: the panels checked (none when
+    /// cleared or for another document), and whether out of date.
+    pub fn checkedPanels() []const usize {
+        if (!app.checksCurrent()) return &.{};
+        const out = dvui.currentWindow().arena().alloc(usize, app.checks.len) catch return &.{};
+        for (app.checks, out) |ck, *o| o.* = ck.panel;
+        return out;
+    }
+    pub fn checkReport(panel: usize) ?layout.check.Report {
+        if (!app.checksCurrent()) return null;
+        for (app.checks) |ck| if (ck.panel == panel) return ck.report;
+        return null;
+    }
+    pub fn checksOutOfDate() bool {
+        return app.checksStale();
+    }
+    /// A plan's last checks: per operation and part.
+    pub fn planChecks(id: layout.model.ObjectId) []const app.OpChecked {
+        return if (app.planChecksFor(id)) app.plan_checks else &.{};
+    }
+    /// How many parts are open, and the current one's name.
+    pub fn partCount() usize {
+        return app.open_parts.items.len;
+    }
+    pub fn partName_() []const u8 {
+        return app.state.file_name;
+    }
+    /// The active view's kind, and what it shows.
+    pub fn activeView() docviews.View {
+        return app.vl.views[app.vl.active];
+    }
+    /// Whether the active view shows its plan in 3D, through OCCT.
+    pub fn view3dOn() bool {
+        return app.vl.views[app.vl.active].solid;
+    }
+    /// How many windows (splits) the view area has.
+    pub fn windowCount() usize {
+        var n: usize = 0;
+        for (app.vl.nodes) |nd| {
+            if (nd.used and !nd.split) n += 1;
+        }
+        return n;
+    }
+    /// How many tabs the active view's window has.
+    pub fn activeTabs() usize {
+        const leaf = app.vl.leafOf(app.vl.active) orelse return 0;
+        return app.vl.nodes[leaf].tab_count;
+    }
+    /// Another legend sheet over the first one's keys, named `name`.
+    pub fn makeSheetLikeFirst(name: []const u8) bool {
+        if (app.state.model.sheets.items.len == 0) return false;
+        _ = app.act(.makeSheet, .{ name, app.state.model.sheets.items[0].scope }) catch return false;
+        return true;
+    }
+    /// Sheet `i` opened as from the Browser (a double-click on it).
+    pub fn openSheetFromBrowser(i: usize) void {
+        app.showSheetView(app.state.model.sheets.items[i].id);
+    }
+    /// How many views show sheet `i`.
+    pub fn sheetViews(i: usize) usize {
+        var buf: [docviews.max_views]u8 = undefined;
+        return app.vl.viewsOf(app.curPartId(), .sheet, @backingInt(app.state.model.sheets.items[i].id), &buf).len;
+    }
+    /// The split holding the active view's window: its direction (0 side
+    /// by side, 1 stacked), share, and whether the active view's window is
+    /// its first part; null when there is no split.
+    pub fn activeSplit() ?struct { dir: u1, ratio: f32, first: bool } {
+        const n = app.vl.splitOf(app.vl.active) orelse return null;
+        const nd = app.vl.nodes[n];
+        return .{ .dir = @intFromBool(nd.dir == .down), .ratio = nd.ratio, .first = nd.first == app.vl.leafOf(app.vl.active).? };
+    }
+    /// Whether a split's options are shown.
+    pub fn dividerMenuOpen() bool {
+        return app.divider_menu != null;
+    }
+    /// The shown space's layers, bottom first.
+    pub fn shownLayers() []const layout.model.Layer {
+        if (app.shown_space >= app.state.model.spaces.items.len) return &.{};
+        return app.state.model.spaces.items[app.shown_space].layers.items;
+    }
+    /// Whether the view's own layer named `name` (`grid`, `axes`,
+    /// `guides` …) is shown, and how many document layers lie below it
+    /// (`maxInt(u16)`: above them all).
+    pub fn viewLayer(name: []const u8) ?struct { shown: bool, below: u16 } {
+        const v = std.meta.stringToEnum(app.ViewLayer, name) orelse return null;
+        return .{ .shown = v.shown(), .below = app.overlayOf(app.shown_space, v).below };
+    }
+    /// The ribbon's drop open: "layers", "shape", "tracks", or "".
+    pub fn dropRect() dvui.Rect.Physical {
+        return app.drop_rect;
+    }
+    pub fn dropOpen() []const u8 {
+        return if (app.drop_open) |d| @tagName(d) else "";
+    }
+    /// Whether view `v`'s tab is a preview.
+    pub fn isPreview(v: u8) bool {
+        return app.view_preview[v];
+    }
+    /// The active view's index.
+    pub fn activeIndex() u8 {
+        return app.vl.active;
+    }
+    /// Whether a window's + pop-up is open.
+    pub fn addingView() bool {
+        return app.tab_add_leaf != null;
+    }
+    /// The dropdown in the row tagged `tag` takes entry `label` next frame.
+    /// A measurement's unit pop-up ("panel.width:unit") takes the unit
+    /// written `label` ("in").
+    pub fn choose(tag: []const u8, label: []const u8) void {
+        if (std.mem.endsWith(u8, tag, ":unit")) {
+            if (!accepted.setScriptedUnit(tag[0 .. tag.len - 5], label)) app.test_choice = .{ .tag = tag, .label = label };
+            return;
+        }
+        app.test_choice = .{ .tag = tag, .label = label };
+    }
+    /// Whether a choice asked for is still waiting (its row not drawn, or
+    /// no such entry).
+    pub fn choicePending() bool {
+        return app.test_choice != null or accepted.script_unit != null;
+    }
+    /// Canvas point `p` (mm) on the screen (physical pixels), while the
+    /// canvas is shown.
+    pub fn toScreen(p: geom.Point) ?dvui.Point.Physical {
+        const area = app.canvas_px orelse return null;
+        return app.state.view.toPx(area, p);
+    }
+    /// Each pane's mode and where it was drawn, for a test's report.
+    pub fn describePanes() void {
+        for (app.all_panes) |p| std.debug.print("pane {s}: {s}, size {d}, rect {any}\n", .{ p.id, @tagName(p.mode), p.size, p.rect_px });
+    }
+    /// The middle of the key named `designator` on the screen, as placed
+    /// now (its body's centre).
+    pub fn tileCenter(designator: []const u8) ?dvui.Point.Physical {
+        const id = app.state.model.findTile(designator) orelse return null;
+        const f = app.findTile(id) orelse return null;
+        const b = app.onSheet(f.parent, f.tile.body);
+        return toScreen(.{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 });
+    }
+    /// While an expression is edited on the canvas: its objects' boxes
+    /// (not fields'), in drawing order (parts before what holds them), as
+    /// screen rectangles; and the one chosen's kind.
+    pub fn eqBoxes(out: []dvui.Rect.Physical) []dvui.Rect.Physical {
+        var n: usize = 0;
+        for (app.state.solved.items, 0..) |placed, k| {
+            const pi = app.state.model.parentAt(k);
+            const o = app.parentOrigin(pi);
+            for (placed.labels) |l| {
+                _ = app.eqPiece(pi, l) orelse continue;
+                for (l.render.boxes) |b| {
+                    if (b.kind == .field or n >= out.len) continue;
+                    const bb = app.boxBounds(b);
+                    const p0 = toScreen(.{ .x = bb.x0 + l.origin.x + o.x, .y = bb.y1 + l.origin.y + o.y }) orelse continue;
+                    const p1 = toScreen(.{ .x = bb.x1 + l.origin.x + o.x, .y = bb.y0 + l.origin.y + o.y }) orelse continue;
+                    out[n] = .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
+                    n += 1;
+                }
+            }
+        }
+        return out[0..n];
+    }
+    pub fn eqChosenKind() ?glyphic.Kind {
+        const c = app.eqChoice(dvui.currentWindow().arena()) orelse return null;
+        return c.kind;
+    }
+    pub fn shownSpace() usize {
+        return app.shown_space;
+    }
+    pub fn contextIsCanvas() bool {
+        return switch (app.state.context) {
+            .space => |si| si < app.state.model.spaces.items.len,
+            else => false,
+        };
+    }
+    pub fn contextTile() ?[]const u8 {
+        return switch (app.state.context) {
+            .tile => |id| app.state.model.tileConst(id).designator,
+            else => null,
+        };
+    }
+    /// The last tile in the document not removed: its designator.
+    pub fn lastTile() ?[]const u8 {
+        var i = app.state.model.tiles.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (!app.state.model.tiles.items[i].removed) return app.state.model.tiles.items[i].designator;
+        }
+        return null;
+    }
+    pub fn contextRegionName() ?[]const u8 {
+        return switch (app.state.context) {
+            .region => |r| app.state.model.regionsIn(r.parent)[r.region].name,
+            else => null,
+        };
+    }
+    pub fn flowCursor() bool {
+        return app.track_cursor != null;
+    }
+    pub fn eqEditing() bool {
+        return app.canvas_eq != null;
+    }
+    pub fn eqPicking() bool {
+        const q = app.canvas_eq orelse return false;
+        return q.head != null;
+    }
+    pub fn eqMeasured() bool {
+        const q = app.canvas_eq orelse return false;
+        const m = app.eq_measure orelse return false;
+        return m.of.offset == q.offset and std.meta.eql(m.of.head, q.head) and std.meta.eql(m.of.head_end, q.head_end);
+    }
+    /// A point just inside tile `designator`'s outline (its left edge's
+    /// middle): pointing there selects the tile, not its content.
+    pub fn tileEdge(designator: []const u8) ?dvui.Point.Physical {
+        const id = app.state.model.findTile(designator) orelse return null;
+        const f = app.findTile(id) orelse return null;
+        const b = app.onSheet(f.parent, f.tile.body);
+        return toScreen(.{ .x = b.x0 + 0.3 * app.edgeMm(), .y = (b.y0 + b.y1) / 2 });
+    }
+    /// The screen box of tile `designator`'s first slot text set.
+    pub fn anySlotRect(designator: []const u8) ?dvui.Rect.Physical {
+        const id = app.state.model.findTile(designator) orelse return null;
+        for (app.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
+            if (l.tile == null or l.tile.? != id) continue;
+            const b = app.labelBox(app.state.model.parentAt(pk), l);
+            const p0 = toScreen(.{ .x = b.x0, .y = b.y1 }) orelse return null;
+            const p1 = toScreen(.{ .x = b.x1, .y = b.y0 }) orelse return null;
+            return .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
+        };
+        return null;
+    }
+    /// The screen box of tile `designator`'s slot `slot`'s text.
+    pub fn slotRect(designator: []const u8, slot: []const u8) ?dvui.Rect.Physical {
+        const id = app.state.model.findTile(designator) orelse return null;
+        const tracks = app.state.model.prototypeOf(id).tracks;
+        const k = for (tracks, 0..) |t, i| {
+            if (std.mem.eql(u8, t.name, slot)) break i;
+        } else return null;
+        for (app.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
+            if (l.tile == null or l.tile.? != id or l.slot != k) continue;
+            const b = app.labelBox(app.state.model.parentAt(pk), l);
+            const p0 = toScreen(.{ .x = b.x0, .y = b.y1 }) orelse return null;
+            const p1 = toScreen(.{ .x = b.x1, .y = b.y0 }) orelse return null;
+            return .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
+        };
+        return null;
+    }
+    pub fn screenOf(x: f64, y: f64) ?dvui.Point.Physical {
+        return toScreen(.{ .x = x, .y = y });
+    }
+    pub fn guides() []const layout.model.Guide {
+        if (app.shown_space >= app.state.model.spaces.items.len) return &.{};
+        return app.state.model.spaces.items[app.shown_space].guides.items;
+    }
+    pub fn boundaryMode() bool {
+        return app.boundary_mode;
+    }
+    pub fn setBoundaryMode(on: bool) void {
+        app.boundary_mode = on;
+    }
+    /// A point just inside panel `name`'s left edge, mid-height.
+    pub fn panelEdge(name: []const u8) ?dvui.Point.Physical {
+        const pi = panelNamed(name) orelse return null;
+        const b = app.state.model.panels.items[pi].box();
+        return toScreen(.{ .x = b.x0 + 0.3 * app.edgeMm(), .y = (b.y0 + b.y1) / 2 });
+    }
+    pub fn handleCount() usize {
+        var hb: [8]app.Handle = undefined;
+        return app.resizeHandles(&hb);
+    }
+    /// The screen x of the left edges of glyphs `from` to `to` (exclusive,
+    /// counting from 0 in drawing order) of tile `designator`'s slot `slot`.
+    pub fn slotGlyphs(designator: []const u8, slot: []const u8, from: usize, to: usize) ?[3]f32 {
+        const id = app.state.model.findTile(designator) orelse return null;
+        const tracks = app.state.model.prototypeOf(id).tracks;
+        const k = for (tracks, 0..) |t, i| {
+            if (std.mem.eql(u8, t.name, slot)) break i;
+        } else return null;
+        var out: [3]f32 = undefined;
+        for (app.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
+            if (l.tile == null or l.tile.? != id or l.slot != k) continue;
+            const o = app.parentOrigin(app.state.model.parentAt(pk));
+            var n: usize = 0;
+            for (l.render.items) |it| switch (it) {
+                .glyph => |gl| {
+                    if (n >= from and n < to and n - from < out.len) {
+                        const p = toScreen(.{ .x = gl.transform.e + l.origin.x + o.x, .y = l.origin.y + o.y }) orelse return null;
+                        out[n - from] = p.x;
+                    }
+                    n += 1;
+                },
+                else => {},
+            };
+            return out;
+        };
+        return null;
+    }
+    pub fn hoverKind() ?[]const u8 {
+        return if (app.hover_target) |t| @tagName(t) else null;
+    }
+    pub fn eqText() ?[]const u8 {
+        const q = app.canvas_eq orelse return null;
+        return app.eqContent(q);
+    }
+    pub fn promptOpen() bool {
+        return app.filePromptOpen() or app.contention != null or app.leave_prompt != null or app.recovery != null;
+    }
+    pub fn canvasHasKeyboard() bool {
+        return if (app.canvas_id) |id| dvui.focusedWidgetId() == id else false;
+    }
+    pub fn selectionCount() usize {
+        return app.selection.items.len;
+    }
+    pub fn panelEditing() bool {
+        return app.panel_edit != null;
+    }
+    pub fn toolName() []const u8 {
+        return @tagName(app.state.tool);
+    }
+    pub fn canvasRect() ?dvui.Rect.Physical {
+        return app.canvas_px;
+    }
+    pub fn contextName() []const u8 {
+        return @tagName(app.state.context);
+    }
+    /// Adds the text sample (a track of three rows, two holding content)
+    /// on the shown canvas, as GRAVEN_SAMPLE=text does; where it starts.
+    /// The paragraph rules placed in the parent shown.
+    pub fn placedRules() usize {
+        const p = app.shownParent() orelse return 0;
+        return if (app.placedOf(p)) |pl| pl.rules.len else 0;
+    }
+    /// The boxes of the labels placed in the parent shown (text in tracks
+    /// and on tiles), mm.
+    pub fn placedLabelBoxes() []const geom.Box {
+        const p = app.shownParent() orelse return &.{};
+        const pl = app.placedOf(p) orelse return &.{};
+        const out = dvui.currentWindow().arena().alloc(geom.Box, pl.labels.len) catch return &.{};
+        for (pl.labels, out) |l, *o| o.* = l.box;
+        return out;
+    }
+    pub fn loadTextSample() !geom.Point {
+        return app.loadText();
+    }
+    /// The columns sample (GRAVEN_SAMPLE=columns): three text columns in
+    /// a panel and two construction lines, constrained or not.
+    /// The sketch panel sample made as a plate (GRAVEN_SAMPLE=sketch-fab):
+    /// its ring's ink, a solid fill round its hole, and fabrication layers
+    /// taking them; the panel's index.
+    pub fn loadSketchFab() ?usize {
+        samples.sample_fab = true;
+        defer samples.sample_fab = false;
+        samples.loadSketchPanelSample();
+        return switch (app.state.context) {
+            .panel => |pi| pi,
+            else => null,
+        };
+    }
+    pub fn loadColumns(constrained: bool) !void {
+        return samples.loadColumnsSampleWith(constrained);
+    }
+    pub fn objectsMenuOpen() bool {
+        return app.constrain_objects_menu;
+    }
+    pub fn constraintPromptOpen() bool {
+        return app.constrain_prompt != null;
+    }
+    pub fn constraintAt(i: usize) layout.model.Constraint {
+        return app.state.model.constraints.items[i];
+    }
+    pub fn constraintCount() usize {
+        return app.state.model.constraints.items.len;
+    }
+    /// The box of the object at name path `path`, in its parent's frame.
+    pub fn boxAt(path: []const u8) ?geom.Box {
+        const ref = app.state.model.resolve(path) orelse return null;
+        return constrain.boxOf(&app.state.model, app.objectOfContext(app.contextOfRef(ref) orelse return null) orelse return null);
+    }
+    /// Chooses the objects at name paths `paths` together, as Ctrl-clicks
+    /// do. False when one has no such name.
+    pub fn chooseAll(paths: []const []const u8) bool {
+        app.selection.clearRetainingCapacity();
+        for (paths) |path| {
+            const ref = app.state.model.resolve(path) orelse return false;
+            const id = app.objectOfContext(app.contextOfRef(ref) orelse return false) orelse return false;
+            app.selection.append(app.state.gpa, id) catch return false;
+        }
+        app.track_cursor = null;
+        app.state.context = .selection;
+        dvui.refresh(null, @src(), null);
+        return true;
+    }
+    /// Imports the SVG file at `path` as a figure, as File, Import figure
+    /// does; its index, null when nothing was imported.
+    /// The document's figures' names, in the Browser's order.
+    pub fn figureNames(a: std.mem.Allocator) ![]const []const u8 {
+        const out = try a.alloc([]const u8, app.state.model.figures.items.len);
+        for (app.state.model.figures.items, out) |f, *n| n.* = f.name;
+        return out;
+    }
+    pub fn importFigureFile(path: []const u8) ?usize {
+        const n = app.state.model.figures.items.len;
+        app.importFigure(path);
+        return if (app.state.model.figures.items.len > n) n else null;
+    }
+    // Scripting by name (decided 2026-11-20): objects by name path, UI
+    // elements by id (see "Element ids"), through the paths a person's
+    // input takes. Each takes effect in the next frame.
+
+    /// Makes the object at name path `path` the context, as choosing it in
+    /// the Browser does. False when nothing has that name.
+    pub fn select(path: []const u8) bool {
+        const ref = app.state.model.resolve(path) orelse return false;
+        const ctx = app.contextOfRef(ref) orelse return false;
+        app.track_cursor = null;
+        app.state.context = ctx;
+        dvui.refresh(null, @src(), null);
+        return true;
+    }
+    /// Puts the flow cursor at item `index` of the flow of the track (or
+    /// the flow) at `path`, the track made the context. False when the
+    /// path names neither, or the flow is shorter.
+    pub fn cursor(path: []const u8, index: usize) bool {
+        const ref = app.state.model.resolve(path) orelse return false;
+        const t: layout.model.TrackRef = switch (ref) {
+            .region => |r| .{ .parent = r.parent, .region = r.region },
+            .flow => |id| blk: {
+                const fi = app.state.model.flowIndex(id) orelse return false;
+                const f = app.state.model.flows.items[fi];
+                if (f.tracks.items.len == 0) return false;
+                const tr = app.state.model.trackById(f.tracks.items[0]) orelse return false;
+                break :blk tr;
+            },
+            else => return false,
+        };
+        const head = app.state.model.threadHead(t.parent, t.region);
+        if (index > app.state.model.flowItems(head.parent, head.region).len) return false;
+        app.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
+        app.track_cursor = .{ .parent = head.parent, .region = head.region, .index = index };
+        dvui.refresh(null, @src(), null);
+        return true;
+    }
+    /// One step down the discovery path: the groups and elements directly
+    /// in group `group` ("" for the top), each with whether it is on
+    /// screen now and where (from the last frame drawn).
+    pub const Discovered = struct { child: elements.Child, shown: bool, rect: dvui.Rect.Physical = .{} };
+    pub fn discover(group: []const u8, out: []Discovered) []Discovered {
+        var buf: [128]elements.Child = undefined;
+        const kids = elements.children(group, &buf);
+        const n = @min(kids.len, out.len);
+        for (kids[0..n], out[0..n]) |c, *f| {
+            f.* = .{ .child = c, .shown = false };
+            if (c.group) {
+                // A group is shown when any element in it is.
+                var it = dvui.currentWindow().tags.map.iterator();
+                while (it.next()) |e| {
+                    if (!std.mem.startsWith(u8, e.key_ptr.*, c.id) or e.key_ptr.len <= c.id.len or e.key_ptr.*[c.id.len] != '.') continue;
+                    if (dvui.tagGet(e.key_ptr.*)) |d| if (d.visible) {
+                        f.shown = true;
+                    };
+                }
+            } else if (dvui.tagGet(c.id)) |d| {
+                f.shown = d.visible;
+                f.rect = d.rect;
+            }
+        }
+        return out[0..n];
+    }
+    /// Gives the field with id `id` the text `text`, as if typed there and
+    /// accepted.
+    pub fn setField(id: []const u8, text: []const u8) void {
+        accepted.setScripted(id, text);
+        dvui.refresh(null, @src(), null);
+    }
+    /// Whether a field is still to take a script's text (it was not drawn).
+    pub fn fieldPending() bool {
+        return accepted.script != null;
+    }
+    /// Whether the field given a script's text last refused it.
+    pub fn fieldRefused() bool {
+        return accepted.script_refused;
+    }
+    /// Presses the button, menu item, tool or checkbox with id `id`.
+    pub fn press(id: []const u8) void {
+        const n = @min(id.len, app.scripted_press_buf.len);
+        @memcpy(app.scripted_press_buf[0..n], id[0..n]);
+        app.scripted_press = app.scripted_press_buf[0..n];
+        dvui.refresh(null, @src(), null);
+    }
+    /// The registry's button actions with no handler (none should be).
+    pub fn unhandledButtons(out: [][]const u8) [][]const u8 {
+        var n: usize = 0;
+        for (elements.button_actions) |name| if (!app.buttonHandled(name)) {
+            if (n < out.len) out[n] = name;
+            n += 1;
+        };
+        return out[0..@min(n, out.len)];
+    }
+    /// A press asked for and not taken, given up.
+    pub fn cancelPress() void {
+        app.scripted_press = null;
+    }
+    /// Whether a press asked for is still waiting (nothing with its id was
+    /// drawn).
+    pub fn pressPending() bool {
+        return app.scripted_press != null;
+    }
+    /// Runs the app's action named `name` (file.save, edit.undo, view.…)
+    /// with `arg`, as its menu item or key does. False when no such action
+    /// or it cannot be done now.
+    pub fn run(name: []const u8, arg: i32) bool {
+        for (0..keymap.R.action_count) |k| {
+            const a: keymap.ActionId = @intCast(k);
+            if (std.mem.eql(u8, keymap.R.actionName(a), name)) return app.runAction(.{ .action = a, .arg = arg });
+        }
+        return false;
+    }
+
+    /// The keyboard leaves whatever field has it, at the next frame's
+    /// start, as a click elsewhere or Tab would take it away.
+    pub fn leaveField() void {
+        app.leave_field = true;
+    }
+    /// The undo history's length, in steps.
+    pub fn undoSteps() usize {
+        return app.hist.log.items.len;
+    }
+    /// The log's messages, oldest first (messages.zig).
+    pub fn logEntries() []const messages.Entry {
+        return app.msg_log.entries.items;
+    }
+    /// The problems found (a check's, with their fixes): their kinds'
+    /// names, for tests.
+    pub fn problemCount() usize {
+        return app.problems.len;
+    }
+    /// Opens problem `i`'s fixes pop-up, as a right-click on it does.
+    pub fn openProblem(i: usize) void {
+        app.problem_menu = .{ .key = app.problems[i].key, .from = .{ .x = 100, .y = 100, .w = 1, .h = 1 } };
+        app.problem_menu_frame = 0;
+    }
+    pub fn fontsWindowOpen() bool {
+        return fontwin.open;
+    }
+    /// The log pane pinned in (`on`) or sent out.
+    pub fn showLog(on: bool) void {
+        if (app.log_pane.mode != .auto) app.log_pane.mode = .auto;
+        ghost_pane.setPinned(&app.all_panes, &app.log_pane, on);
+    }
+    /// Grid `gi` of panel `pi`'s point at `col`, `row` on the screen.
+    pub fn gridPoint(pi: usize, gi: usize, col: u32, row: u32) ?dvui.Point.Physical {
+        const p: Parent = .{ .panel = pi };
+        return toScreen(app.onSheetPoint(p, app.state.model.gridPoint(p, gi, @floatFromInt(col), @floatFromInt(row))));
+    }
+    pub fn panelNamed(name: []const u8) ?usize {
+        for (app.state.model.panels.items, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return i;
+        return null;
+    }
+    /// The view centred on tile `designator`, at `ppm` px/mm.
+    pub fn centreOnTile(designator: []const u8, ppm: f64) void {
+        const id = app.state.model.findTile(designator) orelse return;
+        const f = app.findTile(id) orelse return;
+        const b = app.onSheet(f.parent, f.tile.body);
+        setView((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, ppm);
+        dvui.refresh(null, @src(), null);
+    }
+    /// Where the active canvas looks: centre (mm) and zoom (px/mm).
+    pub fn viewNow() struct { cx: f64, cy: f64, ppm: f64 } {
+        return .{ .cx = app.state.view.cx, .cy = app.state.view.cy, .ppm = app.state.view.ppm };
+    }
+    /// The canvas's clear part (what pinned panes leave), and the context's
+    /// box on screen when it has a place of its own: for checking reveals.
+    pub fn canvasClear() ?dvui.Rect.Physical {
+        return if (app.canvas_free) |cf| cf.free else null;
+    }
+    pub fn contextOnScreen() ?dvui.Rect.Physical {
+        const b = app.revealBox() orelse return null;
+        const cf = app.canvas_free orelse return null;
+        return app.state.view.rect(cf.area, b);
+    }
+    /// The flow cursor's box on screen, if there is one.
+    pub fn cursorOnScreen() ?dvui.Rect.Physical {
+        const c = app.track_cursor orelse return null;
+        const b = app.cursorBox(c) orelse return null;
+        const cf = app.canvas_free orelse return null;
+        return app.state.view.rect(cf.area, b);
+    }
+    /// Where the active view (a manufacturing view) looks.
+    pub fn setActiveLook(cx: f64, cy: f64, ppm: f64) void {
+        app.vl.views[app.vl.active].cx = cx;
+        app.vl.views[app.vl.active].cy = cy;
+        app.vl.views[app.vl.active].ppm = ppm;
+    }
+    pub fn setView(cx: f64, cy: f64, ppm: f64) void {
+        app.state.view.cx = cx;
+        app.state.view.cy = cy;
+        app.state.view.ppm = ppm;
+        app.state.view.fit = null;
+    }
+    pub fn history() *layout.history.History {
+        return &app.hist;
+    }
+    pub fn statusText() []const u8 {
+        return app.state.status;
+    }
+};
