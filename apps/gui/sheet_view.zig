@@ -1095,3 +1095,166 @@ pub fn sheetMap(pi: Parent, t: layout.place.PlacedTrack) ?geom.Affine {
     const po = app.parentOrigin(pi);
     return geom.Affine.translate(-po.x, -po.y).then(mx).then(geom.Affine.translate(po.x, po.y));
 }
+
+/// The sheets' buttons.
+pub const handlers_sheet = [_]app.ButtonHandler{
+    // A grid.
+    app.handler("sheets.make-interface-sheet", struct {
+        fn f(_: i32) void {
+            makeInterfaceSheet();
+        }
+    }.f),
+    app.handler("table.remove-table", struct {
+        fn f(_: i32) void {
+            const t = switch (app.state.context) {
+                .table => |t| t,
+                else => return,
+            };
+            app.act(.removeCanvasTable, .{ t.parent, t.id }) catch return;
+            app.state.context = .{ .space = app.shown_space };
+        }
+    }.f),
+    app.handler("sheet.place-as-a-table", struct {
+        fn f(_: i32) void {
+            const id = switch (app.state.context) {
+                .sheet => |id| id,
+                else => return,
+            };
+            const si = app.state.model.sheetIndex(id) orelse return;
+            const parent: Parent = .{ .space = app.shown_space };
+            const style = if (app.state.model.styles.items.len > 0) app.state.model.styles.items[0].id else layout.model.StyleId.none;
+            const width: f64 = 120;
+            const at: geom.Point = .{ .x = app.state.view.cx - width / 2, .y = app.state.view.cy + 40 };
+            const tid = app.act(.addCanvasTable, .{ parent, app.state.model.sheets.items[si].name, at, width, id, style, app.tablePen() }) catch {
+                app.tell("This sheet cannot be placed as a table here. ");
+                return;
+            };
+            app.state.context = .{ .table = .{ .parent = parent, .id = tid } };
+            app.tell("A table mirroring the sheet: its rows grow and shrink with the sheet's. ");
+        }
+    }.f),
+    // A legend sheet, and its view's cell.
+    app.handler("sheet.open-it-beside-the-canvas", struct {
+        fn f(_: i32) void {
+            const id = switch (app.state.context) {
+                .sheet => |id| id,
+                else => return,
+            };
+            app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+        }
+    }.f),
+    app.handler("sheet.make-an-editable-copy", struct {
+        fn f(_: i32) void {
+            const id = switch (app.state.context) {
+                .sheet => |id| id,
+                else => return,
+            };
+            const si = app.state.model.sheetIndex(id) orelse return;
+            var nb: [160]u8 = undefined;
+            const name = std.fmt.bufPrint(&nb, "{s} (mine)", .{app.state.model.sheets.items[si].name}) catch "Sheet (mine)";
+            if (app.act(.copySheet, .{ id, name })) |copy| {
+                app.state.context = .{ .sheet = copy };
+                app.openBeside(.{ .kind = .sheet, .target = @backingInt(copy) });
+            } else |_| {}
+        }
+    }.f),
+    app.handler("sheets.add-iso-metric-screws", struct {
+        fn f(_: i32) void {
+            addBuiltinSheet("iso-metric-coarse");
+        }
+    }.f),
+    app.handler("sheets.add-unified-inch-screws", struct {
+        fn f(_: i32) void {
+            addBuiltinSheet("unified-inch");
+        }
+    }.f),
+    app.handler("sheets.import-colours", struct {
+        fn f(_: i32) void {
+            app.askForFile(.import_colours);
+        }
+    }.f),
+    app.handler("sheets.add-my-filaments", struct {
+        fn f(_: i32) void {
+            addMyFilaments();
+        }
+    }.f),
+    app.handler("sheets.add-css-colours", struct {
+        fn f(_: i32) void {
+            addBuiltinSheet("css-named-colours");
+        }
+    }.f),
+    app.handler("sheet.stop-making-pieces", struct {
+        fn f(_: i32) void {
+            const id = switch (app.state.context) {
+                .sheet => |id| id,
+                else => return,
+            };
+            if (app.act(.stopBuildSheet, .{id})) {
+                app.tell("The sheet no longer makes pieces: those it made stay, holding what they show. ");
+            } else |_| {}
+        }
+    }.f),
+    app.handler("sheet.cell.bring-in-the-file", struct {
+        fn f(_: i32) void {
+            const m = &app.state.model;
+            const si = m.sheetIndex(app.sheet_sel.sheet) orelse return;
+            const sh = m.sheets.items[si];
+            if (app.sheet_sel.col == 0 or app.sheet_sel.col > sh.columns.items.len or app.sheet_sel.row >= sh.rows.items.len) return;
+            const ci = app.sheet_sel.col - 1;
+            const cm = sh.measure(ci);
+            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.rows.items[app.sheet_sel.row].cells.items[ci], " ")) catch return;
+            const name: []const u8 = switch (cm.of) {
+                .image => blk: {
+                    const ii = app.importImageFile(path) orelse return;
+                    break :blk m.image_files.items[ii].name;
+                },
+                .figure => blk: {
+                    const before = m.figures.items.len;
+                    app.importFigure(path);
+                    if (m.figures.items.len == before) return;
+                    break :blk m.figures.items[m.figures.items.len - 1].name;
+                },
+                else => return,
+            };
+            _ = app.act(.setSheetCell, .{ app.sheet_sel.sheet, app.sheet_sel.row, app.sheet_sel.col, name }) catch {};
+        }
+    }.f),
+    app.handler("sheet.remove-sheet", struct {
+        fn f(_: i32) void {
+            const id = switch (app.state.context) {
+                .sheet => |id| id,
+                else => return,
+            };
+            if (app.act(.removeSheet, .{id})) {
+                app.state.context = .sheets;
+                app.tell("Sheet removed: its keys keep their legends, now their own. ");
+            } else |_| {}
+        }
+    }.f),
+    app.handler("sheet.cell.name-tiles-by-grid-position-r1c1", struct {
+        fn f(_: i32) void {
+            const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return;
+            nameSheetKeys(si, .position);
+        }
+    }.f),
+    app.handler("sheet.cell.name-tiles-by-their-first-legend", struct {
+        fn f(_: i32) void {
+            const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return;
+            nameSheetKeys(si, .legend);
+        }
+    }.f),
+    app.handler("sheet.cell.add-a-row", struct {
+        fn f(_: i32) void {
+            var nb: [32]u8 = undefined;
+            const name = app.state.model.freshName(&nb, .keys, "Row");
+            app.act(.addSheetRow, .{ app.sheet_sel.sheet, app.sheet_sel.row + 1, name }) catch {};
+        }
+    }.f),
+    app.handler("sheet.cell.remove-this-row", struct {
+        fn f(_: i32) void {
+            const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return;
+            app.act(.removeSheetRow, .{ app.sheet_sel.sheet, app.sheet_sel.row }) catch {};
+            if (app.sheet_sel.row > 0 and app.sheet_sel.row >= app.state.model.sheets.items[si].rows.items.len) app.sheet_sel.row -= 1;
+        }
+    }.f),
+};

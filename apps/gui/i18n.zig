@@ -310,7 +310,7 @@ const en_001_regions = [_][]const u8{
 /// matters for the catalogues Graven has); null after the language.
 pub fn cldrParent(tag: []const u8) ?[]const u8 {
     const dash = std.mem.lastIndexOfScalar(u8, tag, '-') orelse return null;
-    const lang = tag[0 .. std.mem.indexOfScalar(u8, tag, '-').?];
+    const lang = tag[0..std.mem.indexOfScalar(u8, tag, '-').?];
     const region = tag[dash + 1 ..];
     if (std.mem.eql(u8, lang, "en") and dash == lang.len) {
         if (std.mem.eql(u8, region, "001")) return "en";

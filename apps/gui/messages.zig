@@ -71,7 +71,7 @@ pub const Log = struct {
         l.revision +%= 1;
         if (level != .info) {
             l.unseen +|= 1;
-            if (@intFromEnum(level) > @intFromEnum(l.unseen_level)) l.unseen_level = level;
+            if (@backingInt(level) > @backingInt(l.unseen_level)) l.unseen_level = level;
         }
         if (l.entries.items.len > 0) {
             const last = &l.entries.items[l.entries.items.len - 1];

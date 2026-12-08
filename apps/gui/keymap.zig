@@ -270,7 +270,6 @@ pub const action_defs = [_]A{
     .{ .name = "canvas.selection.clear" },
     .{ .name = "canvas.selection.nudge", .repeat = true, .param = .direction },
     .{ .name = "canvas.selection.nudge-far", .repeat = true, .param = .direction },
-
 } ++ textActions() ++ [_]A{
     .{ .name = "text.select.all" },
     .{ .name = "text.edit.copy" },
@@ -427,9 +426,9 @@ fn enters(comptime md: []const u8, comptime ac: []const u8) [2]B {
 /// The motions of text (`layout.caret.Motion`, by its names), each with the
 /// operators move and select; those that delete too.
 const text_motions = [_][]const u8{
-    "char-prev",      "char-next",      "word-prev",       "word-next",     "line-start", "line-end",
-    "line-up",        "line-down",      "paragraph-prev",  "paragraph-next", "paragraph-start",
-    "paragraph-end",  "flow-start",     "flow-end",        "style-prev",    "style-next",
+    "char-prev",  "char-next", "word-prev",      "word-next",      "line-start",      "line-end",
+    "line-up",    "line-down", "paragraph-prev", "paragraph-next", "paragraph-start", "paragraph-end",
+    "flow-start", "flow-end",  "style-prev",     "style-next",
 };
 const text_deletes = [_][]const u8{ "char-prev", "char-next", "word-prev", "word-next", "line-start", "line-end" };
 
@@ -449,7 +448,7 @@ fn textActions() [2 * text_motions.len + text_deletes.len]A {
 /// (so as the platform has them), with and without selecting.
 fn flowMoves() [20]B {
     const pairs = [_][2][]const u8{
-        .{ "char_left", "char-prev" },   .{ "char_right", "char-next" }, .{ "word_left", "word-prev" },
+        .{ "char_left", "char-prev" },   .{ "char_right", "char-next" },  .{ "word_left", "word-prev" },
         .{ "word_right", "word-next" },  .{ "line_start", "line-start" }, .{ "line_end", "line-end" },
         .{ "text_start", "flow-start" }, .{ "text_end", "flow-end" },     .{ "char_up", "line-up" },
         .{ "char_down", "line-down" },
@@ -866,13 +865,13 @@ const geometry_sequences = blk: {
     var out: []const B = &.{};
     for (groups) |g| {
         out = out ++ [_]B{.{ .mode = "sketch", .chord = "g " ++ g.key, .action = "sketch.palette.*", .arg = g.palette }};
-        for (g.tools, 0..) |t, i| out = out ++ [_]B{.{ .mode = "sketch", .chord = "g " ++ g.key ++ " " ++ digits[i], .action = "sketch.tool.*", .arg = @intFromEnum(t) }};
+        for (g.tools, 0..) |t, i| out = out ++ [_]B{.{ .mode = "sketch", .chord = "g " ++ g.key ++ " " ++ digits[i], .action = "sketch.tool.*", .arg = @backingInt(t) }};
     }
     out = out ++ [_]B{
-        .{ .mode = "sketch", .chord = "g b", .action = "sketch.tool.*", .arg = @intFromEnum(SkTool.bezier) },
+        .{ .mode = "sketch", .chord = "g b", .action = "sketch.tool.*", .arg = @backingInt(SkTool.bezier) },
         // FreeCAD's letters for them too: G F F, G F C.
-        .{ .mode = "sketch", .chord = "g f f", .action = "sketch.tool.*", .arg = @intFromEnum(SkTool.fillet) },
-        .{ .mode = "sketch", .chord = "g f c", .action = "sketch.tool.*", .arg = @intFromEnum(SkTool.chamfer) },
+        .{ .mode = "sketch", .chord = "g f f", .action = "sketch.tool.*", .arg = @backingInt(SkTool.fillet) },
+        .{ .mode = "sketch", .chord = "g f c", .action = "sketch.tool.*", .arg = @backingInt(SkTool.chamfer) },
         .{ .mode = "sketch", .chord = "g p three", .action = "polygon.triangle", .arg = 3 },
         .{ .mode = "sketch", .chord = "g p four", .action = "polygon.square", .arg = 4 },
         .{ .mode = "sketch", .chord = "g p five", .action = "polygon.pentagon", .arg = 5 },

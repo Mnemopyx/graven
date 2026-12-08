@@ -120,7 +120,6 @@ const Tree = struct {
         }
         return false;
     }
-
 };
 
 /// Each vertex's openness (1 open, 0 shut in) of mesh `pos`/`tris` with

@@ -1475,8 +1475,8 @@ fn details(i: usize) void {
     var w: std.Io.Writer = .fixed(&buf);
     const m = r.measures;
     w.print("{s} {s}. Weight {d:.0}, width {d:.0}%, {s}{s}{s}{s}; {d} glyphs.\n", .{
-        r.family,                                         r.style,                              r.weight,                           r.width,
-        if (r.italic) "italic" else "upright",            if (r.monospace) ", monospaced" else "", if (r.variable) ", variable" else "", if (r.math) ", has a MATH table" else "",
+        r.family,                              r.style,                                 r.weight,                             r.width,
+        if (r.italic) "italic" else "upright", if (r.monospace) ", monospaced" else "", if (r.variable) ", variable" else "", if (r.math) ", has a MATH table" else "",
         r.glyphs,
     }) catch {};
     w.writeAll("Measured from its outlines:") catch {};

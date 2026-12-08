@@ -1496,3 +1496,174 @@ pub fn panelProcessChoice(pi: usize) void {
 pub fn fixChoosePlan(p: *const app.Problem) void {
     app.state.context = .{ .plan = p.plan orelse return };
 }
+
+/// Manufacturing's buttons: plans, processes, materials, checks.
+pub const handlers_manufacture = [_]app.ButtonHandler{
+    // A plan and its operations.
+    app.handler("plan.make-this-plan-active", struct {
+        fn f(_: i32) void {
+            const c = contextPlan() orelse return;
+            app.act(.setActivePlan, .{c.id}) catch {};
+        }
+    }.f),
+    app.handler("plan.write-files-for-this-plan", struct {
+        fn f(_: i32) void {
+            const c = contextPlan() orelse return;
+            writePlanFiles(c.id);
+        }
+    }.f),
+    app.handler("plan.add-an-operation", struct {
+        fn f(_: i32) void {
+            var c = contextPlan() orelse return;
+            const ar = dvui.currentWindow().arena();
+            var ops: std.ArrayList(manufacture.Operation) = .empty;
+            ops.appendSlice(ar, c.plan.operations) catch return;
+            var ob: [32]u8 = undefined;
+            const op_name = ar.dupe(u8, app.state.model.freshName(&ob, .{ .plan = c.id }, "Operation")) catch return;
+            ops.append(ar, .{ .name = op_name, .process = .none }) catch return;
+            c.plan.operations = ops.items;
+            app.act(.setPlan, .{ c.id, c.plan }) catch {};
+        }
+    }.f),
+    app.handler("plan.remove-this-plan", struct {
+        fn f(_: i32) void {
+            const c = contextPlan() orelse return;
+            app.act(.removePlan, .{c.id}) catch {};
+            app.state.context = .plans;
+        }
+    }.f),
+    app.handler("plan.operation.*.earlier", struct {
+        fn f(arg: i32) void {
+            moveOperation(@intCast(arg), false);
+        }
+    }.f),
+    app.handler("plan.operation.*.later", struct {
+        fn f(arg: i32) void {
+            moveOperation(@intCast(arg), true);
+        }
+    }.f),
+    app.handler("plan.operation.*.remove", struct {
+        fn f(arg: i32) void {
+            var c = contextPlan() orelse return;
+            const k: usize = @intCast(arg);
+            if (k >= c.plan.operations.len) return;
+            const ar = dvui.currentWindow().arena();
+            var ops: std.ArrayList(manufacture.Operation) = .empty;
+            ops.appendSlice(ar, c.plan.operations[0..k]) catch return;
+            ops.appendSlice(ar, c.plan.operations[k + 1 ..]) catch return;
+            c.plan.operations = ops.items;
+            app.act(.setPlan, .{ c.id, c.plan }) catch {};
+        }
+    }.f),
+    // A process profile.
+    app.handler("process.use-the-limits-its-settings-give", struct {
+        fn f(_: i32) void {
+            const id = switch (app.state.context) {
+                .process => |id| id,
+                else => return,
+            };
+            const i = app.state.model.processIndex(id) orelse return;
+            var next = app.state.model.processes.items[i].profile;
+            next.stroke = null;
+            next.gap = null;
+            next.cap = null;
+            app.act(.setProcess, .{ id, next }) catch {};
+        }
+    }.f),
+    app.handler("process.panel.*", struct {
+        fn f(arg: i32) void {
+            app.state.context = .{ .panel = @intCast(arg) };
+        }
+    }.f),
+    app.handler("process.remove-this-profile", struct {
+        fn f(_: i32) void {
+            const id = switch (app.state.context) {
+                .process => |id| id,
+                else => return,
+            };
+            app.act(.removeProcess, .{id}) catch {};
+            app.state.context = .processes;
+        }
+    }.f),
+    // Materials.
+    app.handler("materials.library.*", struct {
+        fn f(arg: i32) void {
+            const i: usize = @intCast(arg);
+            if (i >= manufacture.library.len) return;
+            app.state.context = .{ .material = app.act(.addMaterial, .{manufacture.library[i]}) catch return };
+        }
+    }.f),
+    app.handler("material.plan.*", struct {
+        fn f(arg: i32) void {
+            app.state.context = .{ .plan = app.argId(arg) };
+        }
+    }.f),
+    app.handler("material.remove-this-material", struct {
+        fn f(_: i32) void {
+            const id = switch (app.state.context) {
+                .material => |id| id,
+                else => return,
+            };
+            app.act(.removeMaterial, .{id}) catch {};
+            app.state.context = .materials;
+        }
+    }.f),
+    // Checks.
+    app.handler("plan.checks.check-this-plan", struct {
+        fn f(_: i32) void {
+            const c = contextPlan() orelse return;
+            runPlanChecks(c.id);
+        }
+    }.f),
+    app.handler("plan.checks.clear-results", struct {
+        fn f(_: i32) void {
+            clearPlanChecks();
+        }
+    }.f),
+    app.handler("checks.results.check-again", struct {
+        fn f(_: i32) void {
+            const only: ?usize = if (app.checks.len == 1) app.checks[0].panel else null;
+            app.runChecks(only);
+        }
+    }.f),
+    app.handler("checks.results.clear-results", struct {
+        fn f(_: i32) void {
+            if (app.checks_arena) |*ar| ar.deinit();
+            app.checks_arena = null;
+            app.checks = &.{};
+        }
+    }.f),
+    // Plans, checks, images, views.
+    app.handler("plans.add-a-plan", struct {
+        fn f(_: i32) void {
+            const m = &app.state.model;
+            // Over every panel with fabrication layers, or tiles carrying
+            // 3D references, of no material yet.
+            const ar = dvui.currentWindow().arena();
+            var parts: std.ArrayList(manufacture.Part) = .empty;
+            for (m.panels.items, 0..) |pn, pi| if ((pn.fab.layers.len > 0 or mesh_jobs.panelCarriesSolids(pi)) and pn.id != .none and pn.promoted) {
+                parts.append(ar, .{ .panel = pn.id }) catch return;
+            };
+            var pb: [32]u8 = undefined;
+            const name = m.freshName(&pb, .plans, "Plan");
+            const id = app.act(.addPlan, .{manufacture.Plan{ .name = name, .parts = parts.items }}) catch return;
+            app.state.context = .{ .plan = id };
+        }
+    }.f),
+    app.handler("plan.open-in-a-manufacturing-view", struct {
+        fn f(_: i32) void {
+            const c = contextPlan() orelse return;
+            showManufactureView(c.id);
+        }
+    }.f),
+    app.handler("processes.builtin.*", struct {
+        fn f(arg: i32) void {
+            const i: usize = @intCast(arg);
+            if (i >= layout.model.process.builtins.len) return;
+            var nb: [160]u8 = undefined;
+            var named = layout.model.process.builtins[i];
+            named.name = uniqueProcessName(&nb, named.name);
+            app.state.context = .{ .process = app.act(.addProcess, .{named}) catch return };
+        }
+    }.f),
+};

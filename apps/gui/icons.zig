@@ -171,7 +171,7 @@ var gcache: [@typeInfo(GIcon).@"enum".field_names.len]?[]const u8 = @splat(null)
 
 /// Graven icon `g` as TinyVG (converted once), or null if it would not.
 pub fn graven(comptime g: GIcon) ?[]const u8 {
-    const k = @intFromEnum(g);
+    const k = @backingInt(g);
     if (gcache[k]) |t| return t;
     const t = dvui.svgToTvg(dvui.currentWindow().gpa, g.svg()) catch return null;
     gcache[k] = t;
@@ -199,12 +199,12 @@ pub fn gravenFileName(g: GIcon) []const u8 {
         }
         break :blk out;
     };
-    return names[@intFromEnum(g)];
+    return names[@backingInt(g)];
 }
 
 /// The icon-file name of `tvg` if it is one of Graven's own icons.
 pub fn gravenNameOf(tvg: []const u8) ?[]const u8 {
-    for (gcache, 0..) |c, i| if (c) |t| if (t.ptr == tvg.ptr) return gravenFileName(@enumFromInt(i));
+    for (gcache, 0..) |c, i| if (c) |t| if (t.ptr == tvg.ptr) return gravenFileName(@fromBackingInt(@intCast(i)));
     return null;
 }
 
@@ -246,7 +246,7 @@ fn part(a: std.mem.Allocator, svg: []const u8, tone: bool) ![]u8 {
 }
 
 fn layers(comptime i: Icon) ?Layers {
-    const k = @intFromEnum(i);
+    const k = @backingInt(i);
     if (cache[k]) |l| return l;
     const gpa = dvui.currentWindow().gpa;
     var arena: std.heap.ArenaAllocator = .init(gpa);

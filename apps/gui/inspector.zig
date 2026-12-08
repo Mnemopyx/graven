@@ -98,7 +98,7 @@ fn reindex(m: *const Model) void {
 /// The path of the object with ID `id`, if there is one.
 pub fn pathOfId(id: ObjectId) ?[]const u8 {
     if (id == .none) return null;
-    return if (ids.get(@intFromEnum(id))) |f| f.path else null;
+    return if (ids.get(@backingInt(id))) |f| f.path else null;
 }
 
 // Paths ------------------------------------------------------------------------
@@ -238,7 +238,7 @@ fn walkIndex(comptime T: type, ptr: *const T, p: *Path, field: []const u8) void 
     const a = index_arena.?.allocator();
     if (comptime skipped(T)) return;
     if (T == ObjectId) {
-        const v = @intFromEnum(ptr.*);
+        const v = @backingInt(ptr.*);
         if (v == 0 or std.mem.eql(u8, field, "id")) return;
         const e = refs.getOrPut(a, v) catch return;
         if (!e.found_existing) e.value_ptr.* = .empty;
@@ -265,7 +265,7 @@ fn walkIndex(comptime T: type, ptr: *const T, p: *Path, field: []const u8) void 
     switch (@typeInfo(T)) {
         .@"struct" => |s| {
             const id = idOf(T, ptr);
-            if (id != .none) ids.put(a, @intFromEnum(id), .{
+            if (id != .none) ids.put(a, @backingInt(id), .{
                 .path = a.dupe(u8, bare(p.get())) catch return,
                 .name = nameOf(T, ptr) orelse "",
             }) catch {};
@@ -609,8 +609,8 @@ fn items(host: Host, comptime I: type, list: []const I, p: *Path, key: u64, dept
         const id = idOf(I, it);
         const name = nameOf(I, it);
         const text = if (name) |n|
-            (if (id != .none) std.fmt.bufPrint(&lb, "{s}  {s}  #{d}", .{ step, n, @intFromEnum(id) }) else std.fmt.bufPrint(&lb, "{s}  {s}", .{ step, n })) catch step
-        else if (id != .none) std.fmt.bufPrint(&lb, "{s}  #{d}", .{ step, @intFromEnum(id) }) catch step else step;
+            (if (id != .none) std.fmt.bufPrint(&lb, "{s}  {s}  #{d}", .{ step, n, @backingInt(id) }) else std.fmt.bufPrint(&lb, "{s}  {s}", .{ step, n })) catch step
+        else if (id != .none) std.fmt.bufPrint(&lb, "{s}  #{d}", .{ step, @backingInt(id) }) catch step else step;
         if (comptime isNode(I)) {
             child(host, I, it, p, step, text, key, depth);
         } else {
@@ -659,7 +659,7 @@ fn related(host: Host, comptime r: Rel, holder: *const r.holder, key: u64, depth
         var p: Path = .{};
         _ = p.push("{s}[{d}]", .{ r.list, i });
         var tb: [200]u8 = undefined;
-        const text = std.fmt.bufPrint(&tb, "{s}  {s}  #{d}", .{ p.get(), nameOf(I, it) orelse "", @intFromEnum(it.id) }) catch p.get();
+        const text = std.fmt.bufPrint(&tb, "{s}  {s}  #{d}", .{ p.get(), nameOf(I, it) orelse "", @backingInt(it.id) }) catch p.get();
         const k = keyOf(gk, p.get());
         if (row(host, text, shortName(I), sizeCached(I, it, k), true, k, depth + 1, p.get())) children(host, I, it, &p, k, depth + 2);
     }
@@ -671,7 +671,7 @@ fn related(host: Host, comptime r: Rel, holder: *const r.holder, key: u64, depth
 fn value(comptime T: type, ptr: *const T, w: *std.Io.Writer) void {
     @setEvalBranchQuota(1_000_000);
     if (T == ObjectId) {
-        const v = @intFromEnum(ptr.*);
+        const v = @backingInt(ptr.*);
         if (v == 0) return w.writeAll("none") catch {};
         w.print("#{d}", .{v}) catch {};
         if (ids.get(v)) |fd| w.print(" {s}", .{if (fd.name.len > 0) fd.name else fd.path}) catch {} else w.writeAll(" (missing)") catch {};
@@ -703,7 +703,7 @@ fn value(comptime T: type, ptr: *const T, w: *std.Io.Writer) void {
                 w.writeAll(@tagName(ptr.*)) catch {};
             } else if (std.enums.tagName(T, ptr.*)) |n| {
                 w.writeAll(n) catch {};
-            } else w.print("{d}", .{@intFromEnum(ptr.*)}) catch {};
+            } else w.print("{d}", .{@backingInt(ptr.*)}) catch {};
         },
         .void => w.writeAll("—") catch {},
         .optional => |o| if (ptr.*) |*v| value(o.child, v, w) else w.writeAll("null") catch {},
@@ -881,7 +881,7 @@ fn fieldRow(host: Host, comptime F: type, ptr: *const F, name: []const u8, p: *P
     if (leads) {
         if (nameOf(F, ptr)) |n| w.print("{s}  ", .{n}) catch {};
         const id = idOf(F, ptr);
-        if (id != .none) w.print("#{d}  ", .{@intFromEnum(id)}) catch {};
+        if (id != .none) w.print("#{d}  ", .{@backingInt(id)}) catch {};
     }
     value(F, ptr, &w);
     // Where a click goes: inside it, or the object an ID names.
@@ -910,7 +910,7 @@ fn idTarget(comptime F: type, ptr: *const F) ?[]const u8 {
 }
 
 fn referencedBy(id: ObjectId) void {
-    const list = refs.get(@intFromEnum(id)) orelse return;
+    const list = refs.get(@backingInt(id)) orelse return;
     var hb: [48]u8 = undefined;
     heading(std.fmt.bufPrint(&hb, "Referenced by ({d})", .{list.items.len}) catch "Referenced by");
     const link = dvui.themeGet().focus;

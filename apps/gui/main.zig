@@ -2541,7 +2541,7 @@ fn sizeWindow() void {
         dvui.labelNoFmt(@src(), text, .{}, .{ .font = dvui.Font.theme(.mono) });
         var sb: [128]u8 = undefined;
         const sub = std.fmt.bufPrint(&sb, "{d:.0} % of the estimate (96 dpi × {d:.2}). {s}", .{
-            100 * ppm / est, ns,
+            100 * ppm / est,                                                                    ns,
             if (display.measuredPxPerMm() != null) "Measured before." else "Not measured yet.",
         }) catch "";
         dvui.labelNoFmt(@src(), sub, .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.7) } });
@@ -3825,7 +3825,7 @@ fn frame() !dvui.App.Result {
     }
     if (open_texts_sheet) |id| {
         open_texts_sheet = null;
-        openBeside(.{ .kind = .sheet, .target = @intFromEnum(id) });
+        openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
     }
     if (close_home) |h| {
         close_home = null;
@@ -4846,7 +4846,7 @@ var mesh_export_name: [600]u8 = undefined;
 /// it makes the parts; otherwise the shown canvas in depth (its panels as
 /// their own design makes them, its generated objects).
 fn meshExportSource() mesh_jobs.MeshSource {
-    if (activeKind() == .manufacture) return .{ .plan = @enumFromInt(vl.views[vl.active].target) };
+    if (activeKind() == .manufacture) return .{ .plan = @fromBackingInt(@intCast(vl.views[vl.active].target)) };
     return .{ .space = if (openCanvas() and shown_space < state.model.spaces.items.len) spaceId(shown_space) else .none };
 }
 
@@ -5023,9 +5023,9 @@ fn importColours(path: []const u8) void {
         const hash = layout.import.sha256Hex(bytes);
         if (uri.len > 0) _ = hist.doMerged(&state.model, key, .addSheetSource, .{ id, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
     }
-    openBeside(.{ .kind = .sheet, .target = @intFromEnum(id) });
+    openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
     const msg = i18n.format(&import_status_buf, "Imported {d} color{s}.{s} ", .{
-        p.entries.len, if (p.entries.len == 1) "" else "s",
+        p.entries.len,                                                                             if (p.entries.len == 1) "" else "s",
         if (p.skipped > 0) i18n.text(" Some swatches were left out (CMYK, or no color).") else "",
     });
     tell(msg);
@@ -5371,7 +5371,7 @@ fn contentionPrompt() void {
 
 /// Asks for a file to open, import, save or export as: the system's file
 /// dialog where there is one, else Graven's own prompt for a typed name.
-fn askForFile(kind: FilePromptKind) void {
+pub fn askForFile(kind: FilePromptKind) void {
     file_prompt = kind;
     file_prompt_new = true;
     file_prompt_system = systemFileDialog();
@@ -5572,7 +5572,7 @@ fn filePrompt(kind: FilePromptKind) void {
             .export_drawing, .export_drawing_outlined => drawingSvgName(),
             else => "",
         };
-        var te = dvui.textEntry(@src(), .{ .text_initial = initial }, .{ .expand = .horizontal, .id_extra = @intFromEnum(kind) });
+        var te = dvui.textEntry(@src(), .{ .text_initial = initial }, .{ .expand = .horizontal, .id_extra = @backingInt(kind) });
         defer te.deinit();
         if (file_prompt_new) {
             // The prompt's window takes the keys, so Enter and Esc reach it.
@@ -5877,7 +5877,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
             if (canvas_prompt) return false;
             // In a manufacturing view: its plan's operations.
             if (activeKind() == .manufacture) {
-                manufacture_view.runPlanChecks(@enumFromInt(vl.views[vl.active].target));
+                manufacture_view.runPlanChecks(@fromBackingInt(@intCast(vl.views[vl.active].target)));
             } else runChecks(checkTarget());
             return true;
         },
@@ -5924,9 +5924,9 @@ pub fn runAction(inv: keymap.Invocation) bool {
         kact("view.cut-plane") => {
             if (!vl.views[vl.active].solid) return false;
             const c = &cut_view.view_cuts[vl.active];
-            const now: i64 = if (c.axis) |ax| @as(i64, @intFromEnum(ax)) + 1 else 0;
+            const now: i64 = if (c.axis) |ax| @as(i64, @backingInt(ax)) + 1 else 0;
             const next: i64 = if (inv.arg < 0) @mod(now + 1, 4) else @min(inv.arg, 3);
-            c.axis = if (next == 0) null else @enumFromInt(next - 1);
+            c.axis = if (next == 0) null else @fromBackingInt(@intCast(next - 1));
             c.placed = false;
             if (c.axis) |ax| tell(switch (ax) {
                 .x => "Cut across x: its section in the inset. Ctrl+wheel moves the plane; 4 the next. ",
@@ -6685,7 +6685,7 @@ fn moveGeneratedKey(code: dvui.enums.Key) bool {
         .right => .{ .x = nudge_mm, .y = 0 },
         else => return false,
     };
-    _ = actM(mergeKey(.{ "moveGeneratedKey", @intFromEnum(id) }), .moveGenerated, .{ id, geom.Point{ .x = g.at.x + d.x, .y = g.at.y + d.y } }) catch return false;
+    _ = actM(mergeKey(.{ "moveGeneratedKey", @backingInt(id) }), .moveGenerated, .{ id, geom.Point{ .x = g.at.x + d.x, .y = g.at.y + d.y } }) catch return false;
     return true;
 }
 
@@ -7924,7 +7924,7 @@ fn menu() ?dvui.App.Result {
             var tm = menus.floatingMenu(@src(), .{ .from = tr }, .{});
             defer tm.deinit();
             inline for (canvas_theme.all, 0..) |t, ti| {
-                if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @intFromEnum(t), false, 40 + ti)) m.close();
+                if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @backingInt(t), false, 40 + ti)) m.close();
             }
         }
         // The construction style: everything drawn to help drawing, in
@@ -9661,8 +9661,8 @@ fn bringUpContext(ctx: Context) void {
         else => {},
     }
     const want: ?struct { view: docviews.View, space: usize } = switch (ctx) {
-        .sheet => |id| .{ .view = .{ .kind = .sheet, .target = @intFromEnum(id) }, .space = 0 },
-        .plan => |id| .{ .view = .{ .kind = .manufacture, .target = @intFromEnum(id) }, .space = 0 },
+        .sheet => |id| .{ .view = .{ .kind = .sheet, .target = @backingInt(id) }, .space = 0 },
+        .plan => |id| .{ .view = .{ .kind = .manufacture, .target = @backingInt(id) }, .space = 0 },
         else => if (spaceOfContext(ctx)) |sp| .{ .view = .{ .target = spaceTarget(sp) }, .space = sp } else if (state.model.spaces.items.len == 0 and revealBox() != null) .{ .view = .{}, .space = 0 } else null,
     };
     if (want) |w| {
@@ -10156,11 +10156,11 @@ pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) 
 /// A space's ID as a view's target, and back.
 fn spaceTarget(space: usize) u32 {
     if (space >= state.model.spaces.items.len) return 0;
-    return @intFromEnum(state.model.spaces.items[space].id);
+    return @backingInt(state.model.spaces.items[space].id);
 }
 
 fn targetSpace(target: u32) usize {
-    for (state.model.spaces.items, 0..) |sp, i| if (@intFromEnum(sp.id) == target) return i;
+    for (state.model.spaces.items, 0..) |sp, i| if (@backingInt(sp.id) == target) return i;
     return 0;
 }
 
@@ -10250,8 +10250,8 @@ fn loadViews(bytes: []const u8) void {
     for (0..docviews.max_views) |k| {
         const i: u8 = @intCast(k);
         if (!vl.open[i]) continue;
-        if (vl.views[i].kind == .sheet and state.model.sheetIndex(@enumFromInt(vl.views[i].target)) == null) vl.views[i] = .{ .part = curPartId() };
-        if (vl.views[i].kind == .manufacture and state.model.planIndex(@enumFromInt(vl.views[i].target)) == null) vl.views[i] = .{ .part = curPartId() };
+        if (vl.views[i].kind == .sheet and state.model.sheetIndex(@fromBackingInt(@intCast(vl.views[i].target))) == null) vl.views[i] = .{ .part = curPartId() };
+        if (vl.views[i].kind == .manufacture and state.model.planIndex(@fromBackingInt(@intCast(vl.views[i].target))) == null) vl.views[i] = .{ .part = curPartId() };
         if (vl.views[i].kind == .canvas and (owner == docviews.none or i == vl.active)) owner = i;
     }
     for (0..docviews.max_views) |k| {
@@ -10288,11 +10288,11 @@ fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     }
     if (state.model.isEmptyPart()) return "Start";
     if (vl.views[i].kind == .manufacture) {
-        const pi = state.model.planIndex(@enumFromInt(vl.views[i].target)) orelse return "Plan";
+        const pi = state.model.planIndex(@fromBackingInt(@intCast(vl.views[i].target))) orelse return "Plan";
         return std.fmt.bufPrint(buf, "Making: {s}{s}", .{ state.model.plans.items[pi].name, if (vl.views[i].solid) " · 3D" else "" }) catch "Plan";
     }
     if (vl.views[i].kind == .sheet) {
-        const si = state.model.sheetIndex(@enumFromInt(vl.views[i].target)) orelse return "Sheet";
+        const si = state.model.sheetIndex(@fromBackingInt(@intCast(vl.views[i].target))) orelse return "Sheet";
         return state.model.sheets.items[si].name;
     }
     const space = viewSpace(i);
@@ -10918,17 +10918,17 @@ fn viewContexts(out: []ViewContext) []ViewContext {
     } else for (spaces, 0..) |sp, i| {
         if (n == out.len) break;
         if (sp.own()) continue;
-        out[n] = .{ .view = .{ .target = @intFromEnum(sp.id) }, .space = i, .name = if (i == 0) "Canvas" else sp.name, .group = 0 };
+        out[n] = .{ .view = .{ .target = @backingInt(sp.id) }, .space = i, .name = if (i == 0) "Canvas" else sp.name, .group = 0 };
         n += 1;
     }
     for (state.model.sheets.items) |sh| {
         if (n == out.len) break;
-        out[n] = .{ .view = .{ .kind = .sheet, .target = @intFromEnum(sh.id) }, .name = sh.name, .group = 1 };
+        out[n] = .{ .view = .{ .kind = .sheet, .target = @backingInt(sh.id) }, .name = sh.name, .group = 1 };
         n += 1;
     }
     for (state.model.plans.items) |pl| {
         if (n == out.len) break;
-        out[n] = .{ .view = .{ .kind = .manufacture, .target = @intFromEnum(pl.id) }, .name = pl.name, .group = 2 };
+        out[n] = .{ .view = .{ .kind = .manufacture, .target = @backingInt(pl.id) }, .name = pl.name, .group = 2 };
         n += 1;
     }
     // Sketches' own spaces (`Space.home`).
@@ -10936,7 +10936,7 @@ fn viewContexts(out: []ViewContext) []ViewContext {
         if (n == out.len) break;
         const ski = state.model.sketchIndex(sp.home) orelse continue;
         const name = std.fmt.allocPrint(dvui.currentWindow().arena(), "Sketch: {s}", .{state.model.sketches.items[ski].name}) catch continue;
-        out[n] = .{ .view = .{ .target = @intFromEnum(sp.id) }, .space = i, .name = name, .group = 3 };
+        out[n] = .{ .view = .{ .target = @backingInt(sp.id) }, .space = i, .name = name, .group = 3 };
         n += 1;
     }
     return out[0..n];
@@ -11393,8 +11393,8 @@ fn galleyRun(a: std.mem.Allocator, spans: *std.ArrayList(GalleySpan), index: usi
     var math = false;
     while (i < src.len) {
         const tags = [_]struct { []const u8, Open }{
-            .{ "\\emph{", .italic },   .{ "\\textit{", .italic },  .{ "\\strong{", .bold },
-            .{ "\\textbf{", .bold },   .{ "\\textrm{", .plain },   .{ "\\textup{", .plain },
+            .{ "\\emph{", .italic },      .{ "\\textit{", .italic }, .{ "\\strong{", .bold },
+            .{ "\\textbf{", .bold },      .{ "\\textrm{", .plain },  .{ "\\textup{", .plain },
             .{ "\\textnormal{", .plain }, .{ "{", .plain },
         };
         const opens: ?struct { usize, Open } = if (math) null else for (tags) |t| {
@@ -12174,7 +12174,7 @@ fn groupSelection() void {
     for (state.model.spaces.items) |sp| n += sp.groups.items.len;
     _ = &n;
     const name = state.model.freshName(&nb, .{ .space = state.model.spaces.items[shown_space].id }, "Group");
-    const g = act(.makeGroup, .{selection.items, name}) catch {
+    const g = act(.makeGroup, .{ selection.items, name }) catch {
         tell("They could not be grouped. ");
         return;
     };
@@ -12195,14 +12195,14 @@ fn transferSelection(dest: ?usize, copy: bool) void {
         const e = selectionExtents();
         const margin = 10.0;
         const edge: ?geom.Box = if (e.isEmpty()) null else .{ .x0 = e.x0 - margin, .y0 = e.y0 - margin, .x1 = e.x1 + margin, .y1 = e.y1 + margin };
-        const f = act(.addFrame, .{name, edge}) catch return;
+        const f = act(.addFrame, .{ name, edge }) catch return;
         state.model.spaces.items[f].default_name = true;
         break :blk f;
     };
     const constraints_before = state.model.constraints.items.len;
     var group_size: usize = 0;
     for (items) |id| group_size += idLeafCount(id);
-    const g = (if (copy) act(.copyToSpace, .{items, target}) else act(.moveToSpace, .{items, target})) catch {
+    const g = (if (copy) act(.copyToSpace, .{ items, target }) else act(.moveToSpace, .{ items, target })) catch {
         tell("They could not be moved there. ");
         return;
     };
@@ -12327,7 +12327,7 @@ fn moveGroupKey(code: dvui.enums.Key) bool {
         .right => .{ .x = nudge_mm, .y = 0 },
         else => return false,
     };
-    actM(mergeKey(.{ "moveGroupKey", state.context }), .moveGroup, .{g, d.x, d.y}) catch return false;
+    actM(mergeKey(.{ "moveGroupKey", state.context }), .moveGroup, .{ g, d.x, d.y }) catch return false;
     return true;
 }
 
@@ -12357,8 +12357,8 @@ fn canvasProperties() !void {
         defer row.deinit();
         propName("Units");
         const names = [_][]const u8{ "Millimeters", "Inches", "Mils" };
-        var choice: usize = @intFromEnum(state.model.units);
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 1 })) actV(.setCanvasUnits, .{@enumFromInt(choice)});
+        var choice: usize = @backingInt(state.model.units);
+        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 1 })) actV(.setCanvasUnits, .{@fromBackingInt(@intCast(choice))});
     }
     propText("Tracks", "{d}", .{sp.regions.items.len}, 3);
     var on_canvas: usize = 0;
@@ -12446,7 +12446,7 @@ fn addPrimitive(pi: usize, prim: layout.art.Primitive, at: geom.Point) void {
         .edge_width = 0.25,
     }) catch return;
     // An outline lies over what is drawn inside it; a cutout keeps it away.
-    const ai = act(.addArt, .{pi, .{ .name = name, .at = .{ .x = at.x - o.x, .y = at.y - o.y }, .shapes = shapes, .prim = prim, .wrap = .none }}) catch return;
+    const ai = act(.addArt, .{ pi, .{ .name = name, .at = .{ .x = at.x - o.x, .y = at.y - o.y }, .shapes = shapes, .prim = prim, .wrap = .none } }) catch return;
     state.context = .{ .art = .{ .panel = pi, .index = ai } };
 }
 
@@ -12512,7 +12512,7 @@ fn moveArtKey(code: dvui.enums.Key) bool {
         else => return false,
     };
     const at = state.model.panels.items[l.panel].art.items[l.index].at;
-    actM(mergeKey(.{ "moveArtKey", state.context }), .moveArt, .{l.panel, l.index, .{ .x = at.x + d.x, .y = at.y + d.y }}) catch return false;
+    actM(mergeKey(.{ "moveArtKey", state.context }), .moveArt, .{ l.panel, l.index, .{ .x = at.x + d.x, .y = at.y + d.y } }) catch return false;
     return true;
 }
 
@@ -12551,9 +12551,9 @@ fn artProperties(pi: usize, index: usize) !void {
         const names = [_][]const u8{ "Run straight under", "Flow around its box", "Flow around its ink" };
         // (What flows: the tracks' tiles and runs, unless tiles stay under
         // it below.)
-        var choice: usize = @intFromEnum(wrap);
+        var choice: usize = @backingInt(wrap);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 4 })) {
-            wrap = @enumFromInt(choice);
+            wrap = @fromBackingInt(@intCast(choice));
             changed = true;
         }
     }
@@ -12562,7 +12562,7 @@ fn artProperties(pi: usize, index: usize) !void {
         clearance = if (list.len == 1) list[0] else 0;
         changed = true;
     };
-    if (changed) try act(.setArtWrap, .{pi, index, wrap, clearance});
+    if (changed) try act(.setArtWrap, .{ pi, index, wrap, clearance });
     {
         // Off, tracks lie under it (a mark printed over keys): their tiles
         // stay, and only runs on them wrap around it.
@@ -12570,7 +12570,7 @@ fn artProperties(pi: usize, index: usize) !void {
         defer row.deinit();
         propName("Tiles");
         var on = pa.wrap_tracks;
-        if (tcheckbox(@src(), &on, "Move out from under it", .{ .id_extra = 6 })) try act(.setArtWrapsTracks, .{pi, index, on});
+        if (tcheckbox(@src(), &on, "Move out from under it", .{ .id_extra = 6 })) try act(.setArtWrapsTracks, .{ pi, index, on });
     }
     try shapeProperties(pi, index);
 }
@@ -12799,7 +12799,7 @@ fn shapeProperties(pi: usize, index: usize) !void {
         .rounded => |r| {
             var buf: [32]u8 = undefined;
             if (sizesProp("Corner radius, mm", std.fmt.bufPrint(&buf, "{d}", .{r.r}) catch "", 11)) |list| if (list.len == 1) {
-                act(.setArtCorner, .{pi, index, list[0]}) catch {
+                act(.setArtCorner, .{ pi, index, list[0] }) catch {
                     tell("That radius could not be used. ");
                 };
             };
@@ -12812,7 +12812,7 @@ fn shapeProperties(pi: usize, index: usize) !void {
         defer row.deinit();
         propName("Cutout");
         var on = pa.cutout;
-        if (tcheckbox(@src(), &on, "Cut through the panel", .{ .id_extra = 12 })) try act(.setArtCutout, .{pi, index, on});
+        if (tcheckbox(@src(), &on, "Cut through the panel", .{ .id_extra = 12 })) try act(.setArtCutout, .{ pi, index, on });
     }
 }
 
@@ -13936,9 +13936,9 @@ fn panelFab(pi: usize) !void {
             defer row.deinit();
             propName("From");
             const kinds = [_][]const u8{ "the outline", "holes and cutouts", "grid parts", "text", "line art's ink", "line art's fills", "a sketch on a face" };
-            var choice: usize = @intFromEnum(std.meta.activeTag(l.source));
+            var choice: usize = @backingInt(std.meta.activeTag(l.source));
             // A sketch is chosen by drawing it on the face (N), not here.
-            if (tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @intFromEnum(std.meta.activeTag(l.source)) and choice < 6) {
+            if (tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(std.meta.activeTag(l.source)) and choice < 6) {
                 l.source = switch (choice) {
                     0 => .edge,
                     1 => .cutouts,
@@ -14004,8 +14004,8 @@ fn panelFab(pi: usize) !void {
             defer row.deinit();
             propName("Makes");
             const ops = [_][]const u8{ "solid, added", "a cut, away", "an inlay, cut and filled" };
-            var choice: usize = @intFromEnum(std.meta.activeTag(l.op));
-            if (tdropdown(@src(), &ops, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @intFromEnum(std.meta.activeTag(l.op))) {
+            var choice: usize = @backingInt(std.meta.activeTag(l.op));
+            if (tdropdown(@src(), &ops, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(std.meta.activeTag(l.op))) {
                 const colour: layout.model.FabColour = switch (l.op) {
                     .add, .inlay => |c| c,
                     .subtract => .{ .name = "white", .color = .hex("#f2f2f2") },
@@ -14043,9 +14043,9 @@ fn panelFab(pi: usize) !void {
             defer row.deinit();
             propName("Starts at");
             const surfaces = [_][]const u8{ "the base's bottom", "the base's top" };
-            var choice: usize = @intFromEnum(l.surface);
-            if (tdropdown(@src(), &surfaces, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @intFromEnum(l.surface)) {
-                l.surface = @enumFromInt(choice);
+            var choice: usize = @backingInt(l.surface);
+            if (tdropdown(@src(), &surfaces, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(l.surface)) {
+                l.surface = @fromBackingInt(@intCast(choice));
                 changed = true;
             }
         }
@@ -14059,9 +14059,9 @@ fn panelFab(pi: usize) !void {
             defer row.deinit();
             propName("Goes");
             const dirs = [_][]const u8{ "up", "down" };
-            var choice: usize = @intFromEnum(l.dir);
-            if (tdropdown(@src(), &dirs, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @intFromEnum(l.dir)) {
-                l.dir = @enumFromInt(choice);
+            var choice: usize = @backingInt(l.dir);
+            if (tdropdown(@src(), &dirs, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(l.dir)) {
+                l.dir = @fromBackingInt(@intCast(choice));
                 changed = true;
             }
         }
@@ -14126,7 +14126,7 @@ fn stampShape(pi: Parent, gi: usize, si: usize, st: layout.model.Stamp, n: usize
     var choice: usize = 0;
     const cur = if (st.sketch != .none) state.model.sketchIndex(st.sketch) else null;
     if (cur) |ci| {
-        if (sketches[ci].shape) |k| choice = 1 + @intFromEnum(k) else for (others.items, 0..) |o, k| {
+        if (sketches[ci].shape) |k| choice = 1 + @backingInt(k) else for (others.items, 0..) |o, k| {
             if (o == ci) choice = 1 + ready.len + k;
         }
     }
@@ -14251,7 +14251,6 @@ fn gridProperties(pi: Parent, gi: usize) !void {
         const go = state.model.gridOrigin(pi, gi);
         if (numberProp("First point across, mm", go.x, -10000, 10000, 18)) |v| try actM(mergeKey(.{ "gridat", pi, gi }), .moveGrid, .{ pi, gi, geom.Point{ .x = v, .y = go.y } });
         if (numberProp("First point up, mm", go.y, -10000, 10000, 19)) |v| try actM(mergeKey(.{ "gridat", pi, gi }), .moveGrid, .{ pi, gi, geom.Point{ .x = go.x, .y = v } });
-
     }
 
     // Its stamps.
@@ -14275,9 +14274,9 @@ fn gridProperties(pi: Parent, gi: usize) !void {
             defer row.deinit();
             propName("Made as");
             const roles = [_][]const u8{ "part", "hole (cut through)", "legend (labels only)" };
-            var choice: usize = @intFromEnum(st.role);
+            var choice: usize = @backingInt(st.role);
             if (tdropdown(@src(), &roles, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n + 2 })) {
-                next.role = @enumFromInt(choice);
+                next.role = @fromBackingInt(@intCast(choice));
                 st_changed = true;
             }
         }
@@ -15030,8 +15029,8 @@ fn borderProps(obj: layout.model.ObjectId, b: layout.model.FigureBorder, n: usiz
         defer row.deinit();
         propName("Border");
         const names = [_][]const u8{ "Box", "Dubins" };
-        var choice: usize = @intFromEnum(border_pending.kind);
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n })) border_pending.kind = @enumFromInt(choice);
+        var choice: usize = @backingInt(border_pending.kind);
+        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n })) border_pending.kind = @fromBackingInt(@intCast(choice));
     }
     if (border_pending.kind == .dubins) {
         var rb: [32]u8 = undefined;
@@ -15152,7 +15151,7 @@ pub const ViewLayer = enum {
 
     /// The document's name for it.
     fn overlay(v: ViewLayer) layout.model.Overlay {
-        return @enumFromInt(@intFromEnum(v));
+        return @fromBackingInt(@intCast(@backingInt(v)));
     }
 
     comptime {
@@ -15324,7 +15323,7 @@ fn layerFlags(space: usize, li: usize, n: usize) void {
             .low_resolution => std.fmt.bufPrint(&buf, "{s} prints at {d:.0} dpi, under {d:.0}.", .{ sp.images.items[iss.image.?].name, sp.images.items[iss.image.?].dpi(), layout.model.min_print_dpi }) catch "",
         };
         // Wrapped: a flag is read in full.
-        var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = n + 100 * @as(usize, @intFromEnum(iss.kind)) + (iss.image orelse 0), .expand = .horizontal, .background = false, .margin = .{ .y = 4 } });
+        var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = n + 100 * @as(usize, @backingInt(iss.kind)) + (iss.image orelse 0), .expand = .horizontal, .background = false, .margin = .{ .y = 4 } });
         tl.addText(text, .{ .color_text = .{ .color = colors.overflow } });
         tl.deinit();
     }
@@ -15371,8 +15370,8 @@ fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileReg
     var next = g;
     var changed = false;
     const shapes = [_][]const u8{ "Rectangle", "Ellipse", "Path (its points)" };
-    if (choiceRow(asElement("track.ring.shape"), if (g.shape == .path) &shapes else shapes[0..2], @intFromEnum(g.shape), 142)) |c| {
-        next.shape = @enumFromInt(c);
+    if (choiceRow(asElement("track.ring.shape"), if (g.shape == .path) &shapes else shapes[0..2], @backingInt(g.shape), 142)) |c| {
+        next.shape = @fromBackingInt(@intCast(c));
         changed = true;
     }
     if (numberProp(asElement("track.ring.depth"), g.depth, 0.1, 10000, 143)) |v| {
@@ -15389,8 +15388,8 @@ fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileReg
         changed = true;
     }
     const faces = [_][]const u8{ "Outer edge (read from outside)", "Inner edge" };
-    if (choiceRow(asElement("track.ring.facing"), &faces, @intFromEnum(g.facing), 146)) |c| {
-        next.facing = @enumFromInt(c);
+    if (choiceRow(asElement("track.ring.facing"), &faces, @backingInt(g.facing), 146)) |c| {
+        next.facing = @fromBackingInt(@intCast(c));
         changed = true;
     }
     if (changed) actM(key, .setRing, .{ parent, ri, next }) catch tell("That ring cannot be used. ");
@@ -15616,7 +15615,7 @@ const Checked = struct {
     areas: []const ?geom.fill.Region,
 };
 
-var checks_arena: ?std.heap.ArenaAllocator = null;
+pub var checks_arena: ?std.heap.ArenaAllocator = null;
 pub var checks: []const Checked = &.{};
 /// The revision and document they were run on.
 var checks_rev: u64 = 0;
@@ -15658,7 +15657,7 @@ fn checkTarget() ?usize {
 
 /// Runs the checks on panel `only`, else on every panel with a process
 /// profile and fabrication layers.
-fn runChecks(only: ?usize) void {
+pub fn runChecks(only: ?usize) void {
     if (state.placed_rev != state.model.revision) {
         tell("The panels are still being laid out: check again in a moment. ");
         return;
@@ -15881,7 +15880,7 @@ fn layersList(space: usize) void {
         if (tcheckbox(@src(), &vis, null, .{ .id_extra = li })) {
             var nl = l;
             nl.visible = vis;
-            act(.setLayer, .{space, li, nl}) catch {};
+            act(.setLayer, .{ space, li, nl }) catch {};
         }
         var flagged = false;
         for (state.layer_issues) |iss| {
@@ -15928,9 +15927,9 @@ fn layerProperties(space: usize, li: usize) !void {
         defer row.deinit();
         propName("Blend");
         const names = [_][]const u8{ "Normal", "Multiply", "Screen" };
-        var choice: usize = @intFromEnum(l.blend);
+        var choice: usize = @backingInt(l.blend);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 6 })) {
-            l.blend = @enumFromInt(choice);
+            l.blend = @fromBackingInt(@intCast(choice));
             changed = true;
         }
     }
@@ -15939,9 +15938,9 @@ fn layerProperties(space: usize, li: usize) !void {
         defer row.deinit();
         propName("Output");
         const names = [_][]const u8{ "None (guide)", "Print", "Engrave", "Cut", "Mill" };
-        var choice: usize = @intFromEnum(l.output);
+        var choice: usize = @backingInt(l.output);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) {
-            l.output = @enumFromInt(choice);
+            l.output = @fromBackingInt(@intCast(choice));
             changed = true;
         }
     }
@@ -15956,7 +15955,7 @@ fn layerProperties(space: usize, li: usize) !void {
         for (presets, 0..) |pr, k| names[k] = pr.label();
         names[presets.len] = "Some kinds (below)";
         var choice: usize = presets.len;
-        if (layout.tags.Preset.of(l.hidden)) |pr| choice = @intFromEnum(pr);
+        if (layout.tags.Preset.of(l.hidden)) |pr| choice = @backingInt(pr);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 10 })) {
             if (choice < presets.len) {
                 l.hidden = presets[choice].hidden();
@@ -15978,7 +15977,7 @@ fn layerProperties(space: usize, li: usize) !void {
             }
         }
     }
-    if (changed) try act(.setLayer, .{space, li, l});
+    if (changed) try act(.setLayer, .{ space, li, l });
     propText("New objects", "{s}", .{if (l.id == newObjectLayer()) "go on this layer" else "go elsewhere"}, 8);
     layerFlags(space, li, 9);
     {
@@ -16012,11 +16011,11 @@ fn imageProperties(space: usize, index: usize) !void {
     defer popGroup(saved_group);
     const im = imageAt(space, index) orelse return;
     propText("Name", "{s}", .{im.name}, 1);
-    if (layerChoice(space, im.layer, 2)) |l| try act(.setImage, .{space, index, im.at, im.w, l});
+    if (layerChoice(space, im.layer, 2)) |l| try act(.setImage, .{ space, index, im.at, im.w, l });
     propText("Place", "({d:.1}, {d:.1}) mm", .{ im.at.x, im.at.y }, 3);
     var buf: [32]u8 = undefined;
     if (sizesProp("Width, mm", std.fmt.bufPrint(&buf, "{d:.2}", .{im.w}) catch "", 4)) |list| if (list.len == 1) {
-        act(.setImage, .{space, index, im.at, list[0], im.layer}) catch {
+        act(.setImage, .{ space, index, im.at, list[0], im.layer }) catch {
             tell("A width must be more than 0. ");
         };
     };
@@ -16042,7 +16041,7 @@ fn moveImageKey(code: dvui.enums.Key) bool {
         .right => .{ .x = nudge_mm, .y = 0 },
         else => return false,
     };
-    actM(mergeKey(.{ "moveImageKey", state.context }), .setImage, .{c.space, c.index, .{ .x = im.at.x + d.x, .y = im.at.y + d.y }, im.w, im.layer}) catch return false;
+    actM(mergeKey(.{ "moveImageKey", state.context }), .setImage, .{ c.space, c.index, .{ .x = im.at.x + d.x, .y = im.at.y + d.y }, im.w, im.layer }) catch return false;
     return true;
 }
 
@@ -16588,7 +16587,7 @@ fn insetProperties(host: usize, index: usize) !void {
     propText("Size", "{d:.1} × {d:.1} mm", .{ hb.width(), hb.height() }, 4);
     var buf: [32]u8 = undefined;
     if (sizesProp("Scale", std.fmt.bufPrint(&buf, "{d}", .{sv.scale}) catch "", 5)) |list| if (list.len == 1) {
-        act(.setViewScale, .{host, index, list[0]}) catch {
+        act(.setViewScale, .{ host, index, list[0] }) catch {
             tell("A scale must be more than 0. ");
         };
     };
@@ -16622,7 +16621,7 @@ fn placeInsetButtons(space: usize) void {
 fn placeInset(source: usize, host: usize) void {
     const e = extentsOf(host, 0);
     const at: geom.Point = if (e.isEmpty()) .{ .x = 0, .y = 0 } else .{ .x = e.x1 + 20, .y = e.y0 };
-    const vi = act(.addView, .{host, source, at, 1}) catch {
+    const vi = act(.addView, .{ host, source, at, 1 }) catch {
         tell("That inset would show itself. ");
         return;
     };
@@ -16646,7 +16645,7 @@ fn moveInsetKey(code: dvui.enums.Key) bool {
         .right => .{ .x = nudge_mm, .y = 0 },
         else => return false,
     };
-    actM(mergeKey(.{ "moveViewKey", state.context }), .moveView, .{v.space, v.index, .{ .x = sv.at.x + d.x, .y = sv.at.y + d.y }}) catch return false;
+    actM(mergeKey(.{ "moveViewKey", state.context }), .moveView, .{ v.space, v.index, .{ .x = sv.at.x + d.x, .y = sv.at.y + d.y } }) catch return false;
     return true;
 }
 
@@ -17074,12 +17073,12 @@ pub var label_store: ui_labels.Store = .{ .gpa = std.heap.page_allocator };
 const label_sheets: ui_labels.Sheets = .{ .ctx = undefined, .find = labelSheetFind, .cell = labelSheetCell };
 
 pub fn labelSheetFind(_: *anyopaque, name: []const u8) ?u64 {
-    for (state.model.sheets.items) |sh| if (sh.texts and std.mem.eql(u8, sh.name, name)) return @intFromEnum(sh.id);
+    for (state.model.sheets.items) |sh| if (sh.texts and std.mem.eql(u8, sh.name, name)) return @backingInt(sh.id);
     return null;
 }
 
 fn labelSheetCell(_: *anyopaque, id: u64, row: []const u8, column: ?[]const u8) ?[]const u8 {
-    const si = state.model.sheetIndex(@enumFromInt(@as(u32, @intCast(id)))) orelse return null;
+    const si = state.model.sheetIndex(@fromBackingInt(@intCast(@as(u32, @intCast(id))))) orelse return null;
     const sh = &state.model.sheets.items[si];
     const col: usize = if (column) |c| blk: {
         if (c.len == 0) break :blk 0;
@@ -17351,7 +17350,7 @@ fn digraphHint() void {
     const now = std.Io.Timestamp.now(dvui.io, .awake).nanoseconds;
     const miss = if (dg_miss != null and now < dg_miss_until) dg_miss else null;
     // A new hint is laid out over two frames: ask for the second.
-    const key: [3]u32 = .{ @intFromEnum(dg_entry.state), dg_entry.first, if (miss) |p| p[0] +% p[1] *% 31 +% 1 else 0 };
+    const key: [3]u32 = .{ @backingInt(dg_entry.state), dg_entry.first, if (miss) |p| p[0] +% p[1] *% 31 +% 1 else 0 };
     if (!std.mem.eql(u32, &key, &S.shown)) dvui.refresh(null, @src(), null);
     S.shown = key;
     if (!dg_entry.active() and miss == null) return;
@@ -17909,7 +17908,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     },
                     .art => |l| {
                         e.handle(@src(), box.data());
-                        actV(.removeArt, .{l.panel, l.index});
+                        actV(.removeArt, .{ l.panel, l.index });
                         state.context = .{ .panel = l.panel };
                         dvui.refresh(null, @src(), box.data().id);
                     },
@@ -17928,13 +17927,13 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     },
                     .image => |im| {
                         e.handle(@src(), box.data());
-                        actV(.removeImage, .{im.space, im.index});
+                        actV(.removeImage, .{ im.space, im.index });
                         state.context = .{ .space = im.space };
                         dvui.refresh(null, @src(), box.data().id);
                     },
                     .view => |v| {
                         e.handle(@src(), box.data());
-                        actV(.removeView, .{v.space, v.index});
+                        actV(.removeView, .{ v.space, v.index });
                         state.context = .{ .space = v.space };
                         dvui.refresh(null, @src(), box.data().id);
                     },
@@ -18298,7 +18297,6 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         }
     }
 }
-
 
 // One selection -------------------------------------------------------------
 //
@@ -18903,7 +18901,7 @@ pub fn contains(b: geom.Box, p: geom.Point) bool {
 fn finishMove(pi: usize) void {
     const target = panelOrigin(pi);
     state.moving = null;
-    act(.movePanel, .{pi, target}) catch |err| dvui.log.err("moving a panel: {s}", .{@errorName(err)});
+    act(.movePanel, .{ pi, target }) catch |err| dvui.log.err("moving a panel: {s}", .{@errorName(err)});
 }
 
 /// Makes what is under worksheet point `at` the context: a tile, else a
@@ -19047,8 +19045,8 @@ fn layersPalette() void {
             // Shown top first: row k is entry m-1-k.
             const e = entries[m - 1 - k];
             const id_extra: usize = switch (e) {
-                .doc => |li| @intCast(@intFromEnum(sp.layers.items[li].id)),
-                .view => |v| 0x7000_0000 + @as(usize, @intFromEnum(v)),
+                .doc => |li| @intCast(@backingInt(sp.layers.items[li].id)),
+                .view => |v| 0x7000_0000 + @as(usize, @backingInt(v)),
             };
             var item = reorder.reorderable(@src(), .{}, .{ .id_extra = id_extra, .expand = .horizontal });
             defer item.deinit();
@@ -19059,7 +19057,7 @@ fn layersPalette() void {
             }
             const name, const visible, const chosen, const arg: i32 = switch (e) {
                 .doc => |li| .{ sp.layers.items[li].name, sp.layers.items[li].visible, chosen_view_layer == null and sp.layers.items[li].id == newObjectLayer(), @intCast(li) },
-                .view => |v| .{ v.label(), v.shown(), chosen_view_layer == v, -1 - @as(i32, @intFromEnum(v)) },
+                .view => |v| .{ v.label(), v.shown(), chosen_view_layer == v, -1 - @as(i32, @backingInt(v)) },
             };
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = if (chosen) dvui.themeGet().color(.highlight, .fill) else dvui.themeGet().color(.window, .fill) }, .corners = .all(3), .margin = .{ .y = 1, .h = 1 } });
             defer row.deinit();
@@ -19201,7 +19199,8 @@ fn validTracksSizeTo() void {
             _ = protos;
             tracks_tool.size_to = if (text_style != null and state.model.styleIndex(text_style.?) != null)
                 .{ .style = text_style }
-            else .{ .style = null };
+            else
+                .{ .style = null };
         },
         .style => |sid| if (sid != null and state.model.styleIndex(sid.?) == null) {
             tracks_tool.size_to = .{ .style = null };
@@ -19562,7 +19561,7 @@ fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
     // Generated names are identifiers, numbered within the panel (or the
     // workspace).
     const name = state.model.freshName(&name_buf, state.model.containerOf(plan.parent), if (tracks_tool.kind == .track) "Track" else if (plan.major == .row) "Column" else "Row");
-    const r = act(.addTracks, .{plan.parent, .{
+    const r = act(.addTracks, .{ plan.parent, .{
         .name = name,
         .origin = .{ .x = plan.box.x0 - o.x, .y = plan.box.y1 - o.y },
         .major = plan.major,
@@ -19578,7 +19577,7 @@ fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
         .count = plan.count,
         .length = plan.length,
         .pitch = plan.pitch,
-    }}) catch {
+    } }) catch {
         tell("The tracks were not added. ");
         return;
     };
@@ -19663,7 +19662,7 @@ fn toolBar() void {
         const art_on = state.tool == .add_art;
         var awd: dvui.WidgetData = undefined;
         ribbon_next_drop = .shape;
-        keyIcon(@src(), "add-shape", shapeIcon(@intFromEnum(shape_kind)), 0, .{
+        keyIcon(@src(), "add-shape", shapeIcon(@backingInt(shape_kind)), 0, .{
             .data_out = &awd,
             .color_fill = if (art_on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
@@ -20973,7 +20972,7 @@ fn dropCorner(d: Drop, cz: dvui.Rect.Physical, key: dvui.Rect.Physical, id_extra
         cz.fill(corners, .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.8) } });
     } else if (cz.contains(dvui.currentWindow().mouse_pt)) cz.fill(corners, .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.45) } });
     // Its element, for finding it by name.
-    var zb = dvui.box(@src(), .{}, .{ .rect = .{ .x = ribbonPitch() - dropCorner_(), .y = 0, .w = dropCorner_(), .h = dropCorner_() }, .tag = tag, .id_extra = 7000 + 100 * @as(usize, @intFromEnum(d)) + id_extra });
+    var zb = dvui.box(@src(), .{}, .{ .rect = .{ .x = ribbonPitch() - dropCorner_(), .y = 0, .w = dropCorner_(), .h = dropCorner_() }, .tag = tag, .id_extra = 7000 + 100 * @as(usize, @backingInt(d)) + id_extra });
     zb.deinit();
     // The ▾: a solid triangle in the light ink.
     const ink = colors.drop_mark;
@@ -21020,7 +21019,7 @@ fn ribbonDrops() void {
         dvui.refresh(null, @src(), null);
         return;
     }
-    var hp = hangBegin(@src(), drop_anchor.get(d).scale(dvui.windowNaturalScale(), dvui.Rect.Physical), @intFromEnum(d), true);
+    var hp = hangBegin(@src(), drop_anchor.get(d).scale(dvui.windowNaturalScale(), dvui.Rect.Physical), @backingInt(d), true);
     defer hp.end();
     drop_rect = hp.rect;
     drop_win = hp.fw.data().id;
@@ -21178,7 +21177,7 @@ const shape_names = [_][]const u8{ "Rectangle", "Rounded rectangle", "Circle", "
 
 fn shapeMenu() void {
     var items: [shape_names.len]StripItem = undefined;
-    for (shape_names, 0..) |n, i| items[i] = .{ .tag = listTag("ribbon.shape", n), .icon = shapeIcon(i), .tip = n, .arg = @intCast(i), .on = state.tool == .add_art and @intFromEnum(shape_kind) == i };
+    for (shape_names, 0..) |n, i| items[i] = .{ .tag = listTag("ribbon.shape", n), .icon = shapeIcon(i), .tip = n, .arg = @intCast(i), .on = state.tool == .add_art and @backingInt(shape_kind) == i };
     variantStrip(&items);
 }
 
@@ -21692,14 +21691,14 @@ var ribbon_bottom: f32 = 64;
 
 /// A button's effect, by its action (elements.zig: the button's id),
 /// working on the context it was pressed in and its argument.
-const ButtonHandler = struct { action: keymap.ActionId, run: *const fn (arg: i32) void };
+pub const ButtonHandler = struct { action: keymap.ActionId, run: *const fn (arg: i32) void };
 
-fn handler(comptime name: []const u8, f: *const fn (arg: i32) void) ButtonHandler {
+pub fn handler(comptime name: []const u8, f: *const fn (arg: i32) void) ButtonHandler {
     return .{ .action = comptime kact(name), .run = f };
 }
 
-/// The buttons' effects (an unknown action fails the build).
-const button_handlers = [_]ButtonHandler{
+/// The window shell's buttons: views and tabs, the ribbon, dialogs, the project, tools.
+const handlers_shell = [_]ButtonHandler{
     handler("problem.fix", struct {
         fn f(arg: i32) void {
             const pm = problem_menu orelse return;
@@ -21814,11 +21813,6 @@ const button_handlers = [_]ButtonHandler{
             saveProject();
         }
     }.f),
-    handler("external.face.*", struct {
-        fn f(arg: i32) void {
-            if (arg >= 0) skAddExternalFace(@intCast(arg));
-        }
-    }.f),
     handler("project.parts.*", struct {
         fn f(arg: i32) void {
             if (arg > 0) activatePart(@intCast(arg));
@@ -21894,91 +21888,6 @@ const button_handlers = [_]ButtonHandler{
             constrain_batch = null;
             constrain_measure = false;
             state.tool = if (state.tool == .constrain) .select else .constrain;
-        }
-    }.f),
-    handler("constrain-menu.horizontal", struct {
-        fn f(_: i32) void {
-            holdGuide(.horizontal);
-        }
-    }.f),
-    handler("constrain-menu.vertical", struct {
-        fn f(_: i32) void {
-            holdGuide(.vertical);
-        }
-    }.f),
-    handler("constrain-menu.distance", struct {
-        fn f(_: i32) void {
-            const cm = constrain_menu orelse return;
-            closeConstrainMenu();
-            const hit = guideFeature(cm.space, cm.index) orelse {
-                tell("A distance needs the line horizontal or vertical first (H or V). ");
-                return;
-            };
-            state.tool = .constrain;
-            constrain_first = hit;
-            tell("Distance: click what the line keeps to. ");
-        }
-    }.f),
-    handler("constrain-menu.close", struct {
-        fn f(_: i32) void {
-            closeConstrainMenu();
-        }
-    }.f),
-    handler("constrain-objects.equal-width", struct {
-        fn f(_: i32) void {
-            equalSizes(false);
-        }
-    }.f),
-    handler("constrain-objects.equal-height", struct {
-        fn f(_: i32) void {
-            equalSizes(true);
-        }
-    }.f),
-    handler("constrain-objects.gap", struct {
-        fn f(_: i32) void {
-            gapsPrompt();
-        }
-    }.f),
-    handler("constrain-objects.top", struct {
-        fn f(_: i32) void {
-            edgesPick(.top);
-        }
-    }.f),
-    handler("constrain-objects.bottom", struct {
-        fn f(_: i32) void {
-            edgesPick(.bottom);
-        }
-    }.f),
-    handler("constrain-objects.left", struct {
-        fn f(_: i32) void {
-            edgesPick(.left);
-        }
-    }.f),
-    handler("constrain-objects.right", struct {
-        fn f(_: i32) void {
-            edgesPick(.right);
-        }
-    }.f),
-    handler("constrain-objects.measure", struct {
-        fn f(_: i32) void {
-            closeObjectsMenu();
-            constrain_batch = null;
-            state.tool = .constrain;
-            constrain_first = null;
-            constrain_measure = true;
-            tell("Measure: pick a feature, then another. The dimension follows them and moves nothing. ");
-        }
-    }.f),
-    handler("constraint.driving-or-reference", struct {
-        fn f(_: i32) void {
-            const id = picked_constraint orelse return;
-            toggleDriving(id);
-        }
-    }.f),
-    handler("constrain-objects.close", struct {
-        fn f(_: i32) void {
-            closeObjectsMenu();
-            constrain_batch = null;
         }
     }.f),
     handler("tool.add-prototype", struct {
@@ -22108,6 +22017,969 @@ const button_handlers = [_]ButtonHandler{
             state.tool = if (state.tool == .select_area) .select else .select_area;
         }
     }.f),
+    // The Tools pane's tabs, and the Layers palette (the active view's
+    // space; its argument a layer's index, bottom first).
+    handler("ribbon.layers", struct {
+        fn f(_: i32) void {
+            openDrop(.layers);
+        }
+    }.f),
+    handler("ribbon-size.*", struct {
+        fn f(arg: i32) void {
+            const all = std.enums.values(RibbonSize);
+            if (arg >= 0 and arg < all.len) ribbon_size = all[@intCast(arg)];
+            ribbon_size_menu = false;
+        }
+    }.f),
+    handler("ribbon.styles", struct {
+        fn f(_: i32) void {
+            openDrop(.styles);
+        }
+    }.f),
+    handler("ribbon.drop.shape", struct {
+        fn f(_: i32) void {
+            openDrop(.shape);
+        }
+    }.f),
+    handler("ribbon.drop.extensions", struct {
+        fn f(_: i32) void {
+            openDrop(.extensions);
+        }
+    }.f),
+    handler("ribbon.extension.*", struct {
+        fn f(arg: i32) void {
+            if (arg < 0 or arg >= wasm_widgets.exts.len) return;
+            drop_open = null;
+            wasm_widgets.chosen = @intCast(arg);
+            // Chosen: loaded now (its icon joins the ribbon), then used.
+            if (!wasm_widgets.ready(wasm_widgets.chosen)) {
+                const x = wasm_widgets.exts[wasm_widgets.chosen];
+                sayFmt(.warning, "{s} could not be loaded: {s}. ", .{ x.name, x.failed orelse "unknown" });
+                return;
+            }
+            showExtension(wasm_widgets.chosen);
+        }
+    }.f),
+    handler("tool.extensions", struct {
+        fn f(_: i32) void {
+            openDrop(.extensions);
+        }
+    }.f),
+    handler("tool.extension-chosen", struct {
+        fn f(arg: i32) void {
+            if (arg < 0 or arg >= wasm_widgets.exts.len) return;
+            wasm_widgets.chosen = @intCast(arg);
+            showExtension(wasm_widgets.chosen);
+        }
+    }.f),
+    handler("ribbon.drop.array", struct {
+        fn f(_: i32) void {
+            openDrop(.array);
+        }
+    }.f),
+    handler("ribbon.drop.sketch-tool", struct {
+        fn f(arg: i32) void {
+            const g: usize = @intCast(arg);
+            if (g >= sk_geo_tools.len) return;
+            // Its ▾ again: shut.
+            const same = drop_open == .sketch_tool and drop_sk_group == g;
+            drop_sk_group = g;
+            drop_anchor.set(.sketch_tool, sk_key_rects[g]);
+            if (same) openDrop(.sketch_tool) else {
+                drop_open = null;
+                openDrop(.sketch_tool);
+            }
+        }
+    }.f),
+    handler("tool.add-array", struct {
+        fn f(_: i32) void {
+            // On: off. Off: its drop, to choose the counts and Apply.
+            if (state.tool == .add_array) {
+                state.tool = .select;
+                state.drag = null;
+                return;
+            }
+            openDrop(.array);
+        }
+    }.f),
+    handler("ribbon.array.*", struct {
+        fn f(arg: i32) void {
+            if (arg == 0 or arg == 1) array_tool.polar = arg == 1;
+        }
+    }.f),
+    handler("ribbon.drop.tracks", struct {
+        fn f(_: i32) void {
+            openDrop(.tracks);
+        }
+    }.f),
+    handler("ribbon.shape.*", struct {
+        fn f(arg: i32) void {
+            if (arg < 0 or arg >= shape_names.len) return;
+            drop_open = null;
+            if (!inDrawingContainer() and state.context != .space) {
+                tell("Shapes are drawn on the canvas, a frame or a panel: choose one first. ");
+                return;
+            }
+            shape_kind = @fromBackingInt(@intCast(arg));
+            polygon_pts.clearRetainingCapacity();
+            state.drag = null;
+            state.tool = .add_art;
+            drop_open = null;
+        }
+    }.f),
+    handler("ribbon.tracks.*", struct {
+        fn f(arg: i32) void {
+            drop_open = null;
+            switch (arg) {
+                0 => tracksMode(.row, .region),
+                1 => tracksMode(.column, .region),
+                2 => tracksMode(.row, .track),
+                3 => tracksMode(.column, .track),
+                else => {},
+            }
+        }
+    }.f),
+    handler("status.*", struct {
+        fn f(_: i32) void {
+            actualSize();
+        }
+    }.f),
+    // The display and screen-size windows.
+    handler("dialog.display.screen-size", struct {
+        fn f(_: i32) void {
+            display_window = false;
+            openSizeWindow();
+        }
+    }.f),
+    handler("dialog.display.reset", struct {
+        fn f(_: i32) void {
+            display.set(.{});
+        }
+    }.f),
+    handler("dialog.display.close", struct {
+        fn f(_: i32) void {
+            display_window = false;
+        }
+    }.f),
+    handler("dialog.size.use-estimate", struct {
+        fn f(_: i32) void {
+            display.setPxPerMm(null);
+            size_window = false;
+        }
+    }.f),
+    // Unsaved changes found on opening.
+    // Linked images changed on disk: taken as they are now.
+    handler("dialog.linked-images.use-the-files-as-they-are-now", struct {
+        fn f(_: i32) void {
+            acceptChangedImages();
+        }
+    }.f),
+    // A read-only file opened: saved as another file now.
+    handler("dialog.no-project.open-a-project", struct {
+        fn f(_: i32) void {
+            projectForPart(false);
+        }
+    }.f),
+    handler("dialog.read-only.save-as", struct {
+        fn f(_: i32) void {
+            read_only_notice = 0;
+            saveAs();
+        }
+    }.f),
+    handler("dialog.recovery.cancel", struct {
+        fn f(_: i32) void {
+            const rec = &(recovery orelse return);
+            rec.opened.model.deinit();
+            rec.opened.history.deinit();
+            state.gpa.free(rec.path);
+            recovery = null;
+        }
+    }.f),
+    handler("dialog.recovery.discard-them", struct {
+        fn f(_: i32) void {
+            const rec = &(recovery orelse return);
+            var bb: [std.fs.max_path_bytes]u8 = undefined;
+            const copy = backup(rec.path, &bb);
+            rec.opened.discardUnsaved() catch {
+                tell("The saved document could not be rebuilt. ");
+                return;
+            };
+            finishRecovery(rec, .save);
+            tell(if (copy) |c| std.fmt.bufPrint(&status_buf, "Opened as last saved. The file as it was is kept as {s}. ", .{std.fs.path.basename(c)}) catch "Opened as last saved. " else "Opened as last saved. A backup copy could not be made. ");
+        }
+    }.f),
+    handler("dialog.recovery.keep-them", struct {
+        fn f(_: i32) void {
+            const rec = &(recovery orelse return);
+            finishRecovery(rec, .autosave);
+            tell("Opened with the changes kept; they are not saved yet. ");
+        }
+    }.f),
+    // The file changed elsewhere since this session wrote it.
+    handler("dialog.contention.not-now", struct {
+        fn f(_: i32) void {
+            contention = null;
+            after_save = null;
+            autosave_paused = true;
+            tell("Not written: the file was changed elsewhere. Autosave waits until you save. ");
+        }
+    }.f),
+    handler("dialog.contention.load-theirs", struct {
+        fn f(_: i32) void {
+            const path = file_path orelse return;
+            contention = null;
+            after_save = null;
+            // Mine first, as a copy beside it.
+            var nb: [std.fs.max_path_bytes]u8 = undefined;
+            const mine = sideName(&nb, path, "mine");
+            const theirs = state.gpa.dupe(u8, path) catch return;
+            defer state.gpa.free(theirs);
+            if (!writeTo(mine, .save, true)) return;
+            var kept: [std.fs.max_path_bytes]u8 = undefined;
+            const kept_name = std.fmt.bufPrint(&kept, "{s}", .{std.fs.path.basename(mine)}) catch "";
+            openDocument(theirs);
+            if (recovery == null) tell(std.fmt.bufPrint(&status_buf, "Opened theirs. Your version is saved as {s}. ", .{kept_name}) catch "Opened theirs. ");
+        }
+    }.f),
+    handler("dialog.contention.save-mine-as", struct {
+        fn f(_: i32) void {
+            contention = null;
+            saveAs();
+        }
+    }.f),
+    handler("dialog.contention.overwrite-with-mine", struct {
+        fn f(_: i32) void {
+            const path = file_path orelse return;
+            const kind = contention orelse return;
+            contention = null;
+            var bb: [std.fs.max_path_bytes]u8 = undefined;
+            const copy = backup(path, &bb);
+            if (writeTo(path, if (kind == .save) .save else .autosave, true)) {
+                tell(if (copy) |c| std.fmt.bufPrint(&status_buf, "Written over it. Theirs is kept as {s}. ", .{std.fs.path.basename(c)}) catch "Written over it. " else "Written over it. ");
+            }
+        }
+    }.f),
+    // Leaving a document with unsaved changes.
+    handler("dialog.leave.cancel", struct {
+        fn f(_: i32) void {
+            leave_prompt = null;
+        }
+    }.f),
+    handler("dialog.leave.don-t-save", struct {
+        fn f(_: i32) void {
+            const p = leave_prompt orelse return;
+            leave_prompt = null;
+            discardAutosaved();
+            proceed(p);
+        }
+    }.f),
+    handler("dialog.leave.save", struct {
+        fn f(_: i32) void {
+            const p = leave_prompt orelse return;
+            leave_prompt = null;
+            after_save = p;
+            save();
+        }
+    }.f),
+    handler("views.new-sketch", struct {
+        fn f(_: i32) void {
+            tab_add_leaf = null;
+            newSketchInOwnSpace();
+        }
+    }.f),
+    handler("tool.insert-figure", struct {
+        fn f(_: i32) void {
+            state.drag = null;
+            if (state.tool == .insert_figure) {
+                state.tool = .select;
+                return;
+            }
+            const fi = switch (state.context) {
+                .figure_def => |i| i,
+                else => {
+                    tell("Choose a figure in the Browser first: it is what is inserted. ");
+                    return;
+                },
+            };
+            if (fi >= state.model.figures.items.len) return;
+            if (state.model.figures.items[fi].bounds().isEmpty()) {
+                tell("That figure has no ink to place. ");
+                return;
+            }
+            insert_figure = state.model.figures.items[fi].id;
+            state.tool = .insert_figure;
+        }
+    }.f),
+    // Promote to panel (the owner, 2026-12-02): a shape, or an enclosed
+    // sketch's view, becomes a panel, a part its process makes.
+    handler("tool.promote-to-panel", struct {
+        fn f(_: i32) void {
+            switch (state.context) {
+                .panel => |pi| {
+                    if (state.model.panels.items[pi].promoted) {
+                        tell("It is a panel already. ");
+                        return;
+                    }
+                    act(.setPanelPromoted, .{ pi, true }) catch return;
+                    tell("Promoted to a panel: a part its process makes; its parameters still drive its outline. ");
+                },
+                .sketch => |v| {
+                    if (act(.makeSketchPanel, .{ v.space, v.index })) |pi| {
+                        state.context = .{ .panel = pi };
+                        tell("Promoted to a panel, made from the sketch's outlines: it follows the sketch. ");
+                    } else |err| state.status = switch (err) {
+                        error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
+                        else => "The panel was not made. ",
+                    };
+                },
+                else => tell("Choose a shape, or an inset of an enclosed sketch, to promote. "),
+            }
+        }
+    }.f),
+};
+
+/// The sketch editor's buttons: constraints, wires, polygons, fills, figures.
+const handlers_sketch = [_]ButtonHandler{
+    handler("external.face.*", struct {
+        fn f(arg: i32) void {
+            if (arg >= 0) skAddExternalFace(@intCast(arg));
+        }
+    }.f),
+    handler("constrain-menu.horizontal", struct {
+        fn f(_: i32) void {
+            holdGuide(.horizontal);
+        }
+    }.f),
+    handler("constrain-menu.vertical", struct {
+        fn f(_: i32) void {
+            holdGuide(.vertical);
+        }
+    }.f),
+    handler("constrain-menu.distance", struct {
+        fn f(_: i32) void {
+            const cm = constrain_menu orelse return;
+            closeConstrainMenu();
+            const hit = guideFeature(cm.space, cm.index) orelse {
+                tell("A distance needs the line horizontal or vertical first (H or V). ");
+                return;
+            };
+            state.tool = .constrain;
+            constrain_first = hit;
+            tell("Distance: click what the line keeps to. ");
+        }
+    }.f),
+    handler("constrain-menu.close", struct {
+        fn f(_: i32) void {
+            closeConstrainMenu();
+        }
+    }.f),
+    handler("constrain-objects.equal-width", struct {
+        fn f(_: i32) void {
+            equalSizes(false);
+        }
+    }.f),
+    handler("constrain-objects.equal-height", struct {
+        fn f(_: i32) void {
+            equalSizes(true);
+        }
+    }.f),
+    handler("constrain-objects.gap", struct {
+        fn f(_: i32) void {
+            gapsPrompt();
+        }
+    }.f),
+    handler("constrain-objects.top", struct {
+        fn f(_: i32) void {
+            edgesPick(.top);
+        }
+    }.f),
+    handler("constrain-objects.bottom", struct {
+        fn f(_: i32) void {
+            edgesPick(.bottom);
+        }
+    }.f),
+    handler("constrain-objects.left", struct {
+        fn f(_: i32) void {
+            edgesPick(.left);
+        }
+    }.f),
+    handler("constrain-objects.right", struct {
+        fn f(_: i32) void {
+            edgesPick(.right);
+        }
+    }.f),
+    handler("constrain-objects.measure", struct {
+        fn f(_: i32) void {
+            closeObjectsMenu();
+            constrain_batch = null;
+            state.tool = .constrain;
+            constrain_first = null;
+            constrain_measure = true;
+            tell("Measure: pick a feature, then another. The dimension follows them and moves nothing. ");
+        }
+    }.f),
+    handler("constraint.driving-or-reference", struct {
+        fn f(_: i32) void {
+            const id = picked_constraint orelse return;
+            toggleDriving(id);
+        }
+    }.f),
+    handler("constrain-objects.close", struct {
+        fn f(_: i32) void {
+            closeObjectsMenu();
+            constrain_batch = null;
+        }
+    }.f),
+    handler("sketches.make-a-text-sheet", struct {
+        fn f(_: i32) void {
+            var nb: [96]u8 = undefined;
+            const name = state.model.freshName(&nb, .sheets, "Texts");
+            if (act(.makeTextSheet, .{ name, @as([]const []const u8, &.{ "de", "fr" }) })) |id| {
+                state.context = .{ .sheet = id };
+                openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+                tell("Text sheet made, open beside the canvas: a row a caption, its default text, then a column a language (rename them in the sheet). ");
+            } else |_| tell("The sheet was not made. ");
+        }
+    }.f),
+    handler("array.apply", struct {
+        fn f(_: i32) void {
+            drop_open = null;
+            if (!(state.context == .space or state.context == .panel)) {
+                tell("An array goes on a canvas, a frame or a panel: choose one first. ");
+                return;
+            }
+            state.drag = null;
+            state.tool = .add_array;
+            focusCanvas();
+        }
+    }.f),
+    // Constraints.
+    handler("constraint.place-it-as-at-first", struct {
+        fn f(_: i32) void {
+            const id = picked_constraint orelse return;
+            act(.setConstraintPlace, .{ id, .{} }) catch {};
+        }
+    }.f),
+    handler("constraints-list.remove-abandoned", struct {
+        fn f(_: i32) void {
+            removeAbandoned();
+        }
+    }.f),
+    handler("constraint.remove", struct {
+        fn f(_: i32) void {
+            const id = picked_constraint orelse return;
+            act(.removeConstraint, .{id}) catch {};
+            picked_constraint = null;
+        }
+    }.f),
+    handler("constraints.origin-at.*", struct {
+        fn f(arg: i32) void {
+            const id = contextObject() orelse return;
+            const thirds = [_]layout.model.Third{ .low, .mid, .high };
+            const k: usize = @intCast(arg);
+            // Rows from the top (high), columns from the left (low).
+            const y = thirds[2 - k / 3];
+            const x = thirds[k % 3];
+            act(.setObjectOrigin, .{ id, layout.model.OriginPoint{ .x = x, .y = y } }) catch {};
+        }
+    }.f),
+    // The sketch editor.
+    handler("sketch.summary.accept-and-leave", struct {
+        fn f(_: i32) void {
+            finishSketch();
+        }
+    }.f),
+    handler("sketch.summary.back-to-sketching", struct {
+        fn f(_: i32) void {
+            sk_summary = false;
+        }
+    }.f),
+    handler("wire.hold-length", struct {
+        fn f(_: i32) void {
+            const w = skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
+            skHoldWireLength(w, false);
+        }
+    }.f),
+    handler("path.hold-length", struct {
+        fn f(_: i32) void {
+            const w = skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
+            skHoldWireLength(w, false);
+        }
+    }.f),
+    handler("wire.hold-part-length", struct {
+        fn f(_: i32) void {
+            const it = skItem() orelse return;
+            const w = skSelectedWire(it.sketch) orelse return;
+            skHoldWireLength(w, true);
+        }
+    }.f),
+    handler("wire.remove-marks", struct {
+        fn f(_: i32) void {
+            const it = skItem() orelse return;
+            const w = skSelectedWire(it.sketch) orelse return;
+            sk_sel.clearRetainingCapacity();
+            if (skEdit(.{ .unwire = w }) != null) tell("The marks are off the path. ");
+        }
+    }.f),
+    handler("sketch.palette.select", struct {
+        fn f(_: i32) void {
+            sk_tool = .none;
+            sk_ink_tool = .none;
+            sk_nclicks = 0;
+        }
+    }.f),
+    handler("sketch.palette.construction", struct {
+        fn f(_: i32) void {
+            skToggleConstruction();
+        }
+    }.f),
+    handler("sketch.palette.*", struct {
+        fn f(arg: i32) void {
+            const g: usize = @intCast(arg);
+            if (g >= sk_geo_tools.len) return;
+            const want = sk_geo_last[g];
+            skChooseTool(if (skToolAllowed(want)) want else sk_geo_tools[g][0]);
+        }
+    }.f),
+    handler("tessellate.triangles", struct {
+        fn f(arg: i32) void {
+            tess_sides = @intCast(arg);
+        }
+    }.f),
+    handler("tessellate.squares", struct {
+        fn f(arg: i32) void {
+            tess_sides = @intCast(arg);
+        }
+    }.f),
+    handler("tessellate.hexagons", struct {
+        fn f(arg: i32) void {
+            tess_sides = @intCast(arg);
+        }
+    }.f),
+    handler("polygon.triangle", struct {
+        fn f(arg: i32) void {
+            if (arg >= 3) polygon_sides = @intCast(arg);
+        }
+    }.f),
+    handler("polygon.square", struct {
+        fn f(arg: i32) void {
+            if (arg >= 3) polygon_sides = @intCast(arg);
+        }
+    }.f),
+    handler("polygon.pentagon", struct {
+        fn f(arg: i32) void {
+            if (arg >= 3) polygon_sides = @intCast(arg);
+        }
+    }.f),
+    handler("polygon.hexagon", struct {
+        fn f(arg: i32) void {
+            if (arg >= 3) polygon_sides = @intCast(arg);
+        }
+    }.f),
+    handler("polygon.heptagon", struct {
+        fn f(arg: i32) void {
+            if (arg >= 3) polygon_sides = @intCast(arg);
+        }
+    }.f),
+    handler("polygon.octagon", struct {
+        fn f(arg: i32) void {
+            if (arg >= 3) polygon_sides = @intCast(arg);
+        }
+    }.f),
+    handler("sketch.transform", struct {
+        fn f(_: i32) void {
+            skToggleTransform();
+        }
+    }.f),
+    handler("sketch.tool.*", struct {
+        fn f(arg: i32) void {
+            skChooseTool(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))));
+            // Chosen from its tool's strip: the strip shuts.
+            if (drop_open == .sketch_tool) drop_open = null;
+        }
+    }.f),
+    handler("sketch.constrain.*", struct {
+        fn f(arg: i32) void {
+            skConstrain(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))), canvasArea());
+        }
+    }.f),
+    handler("sketch.show.ink-only", struct {
+        fn f(_: i32) void {
+            skToggleInkOnly();
+        }
+    }.f),
+    handler("sketch.end.update", struct {
+        fn f(_: i32) void {
+            if (sketch_edit) |r| skAccept(r.sketch);
+        }
+    }.f),
+    handler("ink.new-drawing", struct {
+        fn f(_: i32) void {
+            const r = sketch_edit orelse return;
+            const it = state.model.sketches.items[r.sketch];
+            var nb: [96]u8 = undefined;
+            const base = std.fmt.bufPrint(&nb, "{s} drawing", .{it.name}) catch "Drawing";
+            var buf: [112]u8 = undefined;
+            const name = state.model.freshName(&buf, .figures, base);
+            _ = act(.addDrawing, .{ r.sketch, name }) catch {
+                tell("The drawing was not made. ");
+                return;
+            };
+            tell("A new drawing: ink and fills go into it now. ");
+        }
+    }.f),
+    handler("sketch.end.discard", struct {
+        fn f(_: i32) void {
+            skDiscard();
+        }
+    }.f),
+    handler("sketch.end.finish", struct {
+        fn f(_: i32) void {
+            finishSketch();
+        }
+    }.f),
+    handler("sketch-mode.finish-sketch", struct {
+        fn f(_: i32) void {
+            sk_nclicks = 0;
+            sk_summary = true;
+        }
+    }.f),
+    handler("sketch-mode.*", struct {
+        fn f(arg: i32) void {
+            const it = skItem() orelse return;
+            const ci: usize = @intCast(arg);
+            if (ci >= it.sketch.constraints.items.len) return;
+            _ = skEdit(.{ .reference = .{ .c = @intCast(ci), .on = it.sketch.constraints.items[ci].driving } });
+        }
+    }.f),
+    handler("constraints.constraint", struct {
+        fn f(_: i32) void {}
+    }.f),
+    handler("constraints.constraint-object", struct {
+        fn f(arg: i32) void {
+            layFlashEnd(arg);
+        }
+    }.f),
+    handler("sketch.fill", struct {
+        fn f(_: i32) void {
+            skFill();
+        }
+    }.f),
+    handler("fill.new-fill-style", struct {
+        fn f(_: i32) void {
+            newFillStyle();
+        }
+    }.f),
+    handler("fill.import-image", struct {
+        fn f(_: i32) void {
+            // Imported, and the current fill style painted with it.
+            const ii = pickImageFile() orelse return;
+            const m = &state.model;
+            const id = m.currentFill() orelse return;
+            var st = m.fill_styles.items[m.fillStyleIndex(id) orelse return];
+            if (st.pattern == .image) {
+                st.pattern.image.image = m.image_files.items[ii].id;
+                _ = act(.setFillStyle, .{ id, st }) catch {};
+            }
+        }
+    }.f),
+    handler("sketch.ink", struct {
+        fn f(_: i32) void {
+            skInk();
+        }
+    }.f),
+    handler("sketch.stroke-tool", struct {
+        fn f(_: i32) void {
+            skStroke();
+        }
+    }.f),
+    handler("sketch.fill-tool", struct {
+        fn f(_: i32) void {
+            skToggleInkTool(.fill);
+        }
+    }.f),
+    handler("ink.new-stroke-style", struct {
+        fn f(_: i32) void {
+            newStrokeStyle();
+        }
+    }.f),
+    handler("sketch.caption", struct {
+        fn f(_: i32) void {
+            skAddCaption();
+        }
+    }.f),
+    handler("sketch.connect", struct {
+        fn f(_: i32) void {
+            skConnect();
+        }
+    }.f),
+    handler("sketch.divide", struct {
+        fn f(_: i32) void {
+            skDividePath();
+        }
+    }.f),
+    handler("sketch-mode.constraint", struct {
+        fn f(arg: i32) void {
+            skPickConstraint(@intCast(arg));
+        }
+    }.f),
+    handler("sketch-mode.constraint-object", struct {
+        fn f(arg: i32) void {
+            skFlashRef(arg);
+        }
+    }.f),
+    handler("sketch-mode.remove-constraint", struct {
+        fn f(arg: i32) void {
+            _ = skEdit(.{ .unconstrain = @intCast(arg) });
+            sk_sel.clearRetainingCapacity();
+        }
+    }.f),
+    handler("sketch.physical.set", struct {
+        fn f(_: i32) void {
+            skSetPhysicalWhen();
+        }
+    }.f),
+    handler("sketch.parameters.remove-parameter", struct {
+        fn f(arg: i32) void {
+            const it = skItem() orelse return;
+            const k: usize = @intCast(arg);
+            if (k >= it.sketch.params.items.len) return;
+            _ = skEdit(.{ .unparam = it.sketch.params.items[k].name });
+        }
+    }.f),
+    handler("sketch.parameters.set", struct {
+        fn f(_: i32) void {
+            skSetParam();
+        }
+    }.f),
+    // A sketch's view, a sketch, a panel made from one.
+    handler("sketch-inset.edit-sketch", struct {
+        fn f(_: i32) void {
+            const v = switch (state.context) {
+                .sketch => |v| v,
+                else => return,
+            };
+            editInOwnSpace(.{ .space = v.space, .index = v.index });
+        }
+    }.f),
+    handler("sketch-inset.make-panel", struct {
+        fn f(_: i32) void {
+            const v = switch (state.context) {
+                .sketch => |v| v,
+                else => return,
+            };
+            if (act(.makeSketchPanel, .{ v.space, v.index })) |pi| {
+                state.context = .{ .panel = pi };
+                tell("A panel, made from the sketch's outlines: it follows the sketch. ");
+            } else |err| state.status = switch (err) {
+                error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
+                else => "The panel was not made. ",
+            };
+        }
+    }.f),
+    handler("sketch.insert-as-a-panel-here", struct {
+        fn f(_: i32) void {
+            const index = switch (state.context) {
+                .sketch_def => |i| i,
+                else => return,
+            };
+            const at: geom.Point = .{ .x = @round(state.view.cx), .y = @round(state.view.cy) };
+            if (act(.insertSketchPanel, .{ shown_space, index, at })) |pi| {
+                state.context = .{ .panel = pi };
+                tell("The sketch inserted as a panel: its edge follows the sketch. ");
+            } else |err| state.status = switch (err) {
+                error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
+                else => "The panel was not made. ",
+            };
+        }
+    }.f),
+    handler("sketches.new-sketch", struct {
+        fn f(_: i32) void {
+            newSketchInOwnSpace();
+        }
+    }.f),
+    handler("sketch.edit-in-its-own-space", struct {
+        fn f(_: i32) void {
+            const index = switch (state.context) {
+                .sketch_def => |i| i,
+                else => return,
+            };
+            const home = act(.homeSpace, .{index}) catch {
+                tell("The sketch's own space was not made. ");
+                return;
+            };
+            openHome(home);
+        }
+    }.f),
+    handler("sketch.place-an-inset-here", struct {
+        fn f(_: i32) void {
+            const index = switch (state.context) {
+                .sketch_def => |i| i,
+                else => return,
+            };
+            const at: geom.Point = .{ .x = @round(state.view.cx), .y = @round(state.view.cy) };
+            if (act(.addSketchView, .{ shown_space, index, at })) |vi| {
+                state.context = .{ .sketch = .{ .space = shown_space, .index = vi } };
+            } else |_| tell("The inset was not placed. ");
+        }
+    }.f),
+    handler("figures.import-svg", struct {
+        fn f(_: i32) void {
+            askForFile(.import_figure);
+        }
+    }.f),
+    handler("figure.replace-from-svg", struct {
+        fn f(_: i32) void {
+            if (state.context != .figure_def) return;
+            askForFile(.replace_figure);
+        }
+    }.f),
+    handler("figure-place.show-figure", struct {
+        fn f(_: i32) void {
+            const c = switch (state.context) {
+                .figure_place => |c| c,
+                else => return,
+            };
+            const fp = figurePlaceAt(c.space, c.index) orelse return;
+            showFigure(fp.figure);
+        }
+    }.f),
+    handler("figure-place.apply-border", struct {
+        fn f(_: i32) void {
+            const c = switch (state.context) {
+                .figure_place => |c| c,
+                else => return,
+            };
+            act(.setPlaceBorder, .{ c.space, c.index, border_pending.kind, border_pending.radius }) catch {
+                tell("The border could not be made. ");
+            };
+        }
+    }.f),
+    handler("art.apply-border", struct {
+        fn f(_: i32) void {
+            const l = switch (state.context) {
+                .art => |l| l,
+                else => return,
+            };
+            act(.setArtBorder, .{ l.panel, l.index, border_pending.kind, border_pending.radius }) catch {
+                tell("The border could not be made. ");
+            };
+        }
+    }.f),
+    handler("transform.pivot-centre", struct {
+        fn f(arg: i32) void {
+            if (skItem()) |it| {
+                if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_pivot = .{ .object = obj, .point = null } });
+                return;
+            }
+            switch (state.context) {
+                .art => |l| act(.setArtPivot, .{ l.panel, l.index, @as(?geom.Point, null) }) catch {},
+                .region => |r| act(.setRegionPivot, .{ r.parent, r.region, @as(?geom.Point, null) }) catch {},
+                .grid => |g| {
+                    const stamps = state.model.gridsIn(g.parent)[g.index].stamps.items;
+                    const si: usize = @intCast(@max(0, arg));
+                    if (si >= stamps.len) return;
+                    var next = stamps[si];
+                    next.pivot = .{ .x = 0, .y = 0 };
+                    act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
+                },
+                else => {},
+            }
+        }
+    }.f),
+    handler("transform.reset", struct {
+        fn f(arg: i32) void {
+            if (skItem()) |it| {
+                if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_transform = .{ .object = obj, .xf = .identity } });
+                return;
+            }
+            switch (state.context) {
+                .art => |l| act(.setArtTransform, .{ l.panel, l.index, geom.Transform.identity }) catch {},
+                .region => |r| act(.setRegionTransform, .{ r.parent, r.region, geom.Transform.identity }) catch {},
+                // A stamp's (its index the argument).
+                .grid => |g| {
+                    const stamps = state.model.gridsIn(g.parent)[g.index].stamps.items;
+                    const si: usize = @intCast(@max(0, arg));
+                    if (si >= stamps.len) return;
+                    var next = stamps[si];
+                    next.xf = .identity;
+                    act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
+                },
+                else => {},
+            }
+        }
+    }.f),
+    handler("art.show-figure", struct {
+        fn f(_: i32) void {
+            const l = switch (state.context) {
+                .art => |l| l,
+                else => return,
+            };
+            showFigure(state.model.panels.items[l.panel].art.items[l.index].figure);
+        }
+    }.f),
+    handler("figure.remove-figure", struct {
+        fn f(_: i32) void {
+            const index = switch (state.context) {
+                .figure_def => |i| i,
+                else => return,
+            };
+            // Placed: asked first (the status says so; a second press
+            // removes it and its placements).
+            const uses = state.model.figureUses(index);
+            const id = state.model.figures.items[index].id;
+            if (uses > 0 and remove_figure_armed != id) {
+                remove_figure_armed = id;
+                tell(std.fmt.bufPrint(&import_status_buf, "Placed {d} {s}: press Remove figure again to remove it with {s}. ", .{ uses, if (uses == 1) "time" else "times", if (uses == 1) "its placement" else "its placements" }) catch "Placed: press Remove figure again to remove it with its placements. ");
+                return;
+            }
+            remove_figure_armed = .none;
+            if (act(.removeFigure, .{index})) {
+                state.context = .figures;
+            } else |_| tell("The figure was not removed. ");
+        }
+    }.f),
+    handler("sketch.delete-sketch", struct {
+        fn f(_: i32) void {
+            const index = switch (state.context) {
+                .sketch_def => |i| i,
+                else => return,
+            };
+            if (index >= state.model.sketches.items.len) return;
+            const id = state.model.sketches.items[index].id;
+            for (state.model.panels.items) |pn| if (pn.sketch == id) {
+                tell("A panel is made from this sketch: release it first. ");
+                return;
+            };
+            // At the next frame's start: its own space's tabs close first.
+            delete_sketch = id;
+            dvui.refresh(null, @src(), null);
+        }
+    }.f),
+    handler("sketch-panel.edit-its-sketch", struct {
+        fn f(_: i32) void {
+            const pi = contextPanel() orelse return;
+            const pn = state.model.panels.items[pi];
+            const si = state.model.sketchIndex(pn.sketch) orelse return;
+            enterSketchAt(si, state.model.spaceOf(pi), pn.sketch_at);
+            state.context = .{ .panel = pi };
+        }
+    }.f),
+    handler("figure-place.remove-figure", struct {
+        fn f(_: i32) void {
+            const c = switch (state.context) {
+                .figure_place => |c| c,
+                else => return,
+            };
+            actV(.removeFigurePlace, .{ c.space, c.index });
+            selection.clearRetainingCapacity();
+            state.context = .{ .space = c.space };
+        }
+    }.f),
+};
+
+/// The canvas's buttons: panels, prototypes, grids, layers, styles, insets.
+const handlers_canvas = [_]ButtonHandler{
     // A panel's fabrication: its layers moved, removed, added.
     handler("panel.fab.layer.*.later", struct {
         fn f(arg: i32) void {
@@ -22188,23 +23060,6 @@ const button_handlers = [_]ButtonHandler{
             state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = gi } };
         }
     }.f),
-    // A grid.
-    handler("sheets.make-interface-sheet", struct {
-        fn f(_: i32) void {
-            sheet_view.makeInterfaceSheet();
-        }
-    }.f),
-    handler("sketches.make-a-text-sheet", struct {
-        fn f(_: i32) void {
-            var nb: [96]u8 = undefined;
-            const name = state.model.freshName(&nb, .sheets, "Texts");
-            if (act(.makeTextSheet, .{ name, @as([]const []const u8, &.{ "de", "fr" }) })) |id| {
-                state.context = .{ .sheet = id };
-                openBeside(.{ .kind = .sheet, .target = @intFromEnum(id) });
-                tell("Text sheet made, open beside the canvas: a row a caption, its default text, then a column a language (rename them in the sheet). ");
-            } else |_| tell("The sheet was not made. ");
-        }
-    }.f),
     handler("grid.make-a-legend-sheet", struct {
         fn f(_: i32) void {
             const g = contextGrid() orelse return;
@@ -22213,7 +23068,7 @@ const button_handlers = [_]ButtonHandler{
             if (act(.makeSheet, .{ name, state.model.gridsIn(g.parent)[g.index].id })) |id| {
                 state.context = .{ .sheet = id };
                 // Beside the canvas, to see its edits.
-                openBeside(.{ .kind = .sheet, .target = @intFromEnum(id) });
+                openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
                 tell("Sheet made, open beside the canvas: the keys' legends now come from it. ");
             } else |_| tell("The sheet was not made. ");
         }
@@ -22327,62 +23182,6 @@ const button_handlers = [_]ButtonHandler{
             transferSelection(@intCast(arg), false);
         }
     }.f),
-    // A plan and its operations.
-    handler("plan.make-this-plan-active", struct {
-        fn f(_: i32) void {
-            const c = manufacture_view.contextPlan() orelse return;
-            act(.setActivePlan, .{c.id}) catch {};
-        }
-    }.f),
-    handler("plan.write-files-for-this-plan", struct {
-        fn f(_: i32) void {
-            const c = manufacture_view.contextPlan() orelse return;
-            manufacture_view.writePlanFiles(c.id);
-        }
-    }.f),
-    handler("plan.add-an-operation", struct {
-        fn f(_: i32) void {
-            var c = manufacture_view.contextPlan() orelse return;
-            const ar = dvui.currentWindow().arena();
-            var ops: std.ArrayList(manufacture.Operation) = .empty;
-            ops.appendSlice(ar, c.plan.operations) catch return;
-            var ob: [32]u8 = undefined;
-            const op_name = ar.dupe(u8, state.model.freshName(&ob, .{ .plan = c.id }, "Operation")) catch return;
-            ops.append(ar, .{ .name = op_name, .process = .none }) catch return;
-            c.plan.operations = ops.items;
-            act(.setPlan, .{ c.id, c.plan }) catch {};
-        }
-    }.f),
-    handler("plan.remove-this-plan", struct {
-        fn f(_: i32) void {
-            const c = manufacture_view.contextPlan() orelse return;
-            act(.removePlan, .{c.id}) catch {};
-            state.context = .plans;
-        }
-    }.f),
-    handler("plan.operation.*.earlier", struct {
-        fn f(arg: i32) void {
-            manufacture_view.moveOperation(@intCast(arg), false);
-        }
-    }.f),
-    handler("plan.operation.*.later", struct {
-        fn f(arg: i32) void {
-            manufacture_view.moveOperation(@intCast(arg), true);
-        }
-    }.f),
-    handler("plan.operation.*.remove", struct {
-        fn f(arg: i32) void {
-            var c = manufacture_view.contextPlan() orelse return;
-            const k: usize = @intCast(arg);
-            if (k >= c.plan.operations.len) return;
-            const ar = dvui.currentWindow().arena();
-            var ops: std.ArrayList(manufacture.Operation) = .empty;
-            ops.appendSlice(ar, c.plan.operations[0..k]) catch return;
-            ops.appendSlice(ar, c.plan.operations[k + 1 ..]) catch return;
-            c.plan.operations = ops.items;
-            act(.setPlan, .{ c.id, c.plan }) catch {};
-        }
-    }.f),
     // A layer of a space.
     handler("layer.move-up", struct {
         fn f(_: i32) void {
@@ -22480,35 +23279,6 @@ const button_handlers = [_]ButtonHandler{
             const k: usize = @intCast(arg);
             if (k >= p.tables.len) return;
             act(.removePrototypeTable, .{ id, p.tables[k].id }) catch {};
-        }
-    }.f),
-    handler("table.remove-table", struct {
-        fn f(_: i32) void {
-            const t = switch (state.context) {
-                .table => |t| t,
-                else => return,
-            };
-            act(.removeCanvasTable, .{ t.parent, t.id }) catch return;
-            state.context = .{ .space = shown_space };
-        }
-    }.f),
-    handler("sheet.place-as-a-table", struct {
-        fn f(_: i32) void {
-            const id = switch (state.context) {
-                .sheet => |id| id,
-                else => return,
-            };
-            const si = state.model.sheetIndex(id) orelse return;
-            const parent: Parent = .{ .space = shown_space };
-            const style = if (state.model.styles.items.len > 0) state.model.styles.items[0].id else layout.model.StyleId.none;
-            const width: f64 = 120;
-            const at: geom.Point = .{ .x = state.view.cx - width / 2, .y = state.view.cy + 40 };
-            const tid = act(.addCanvasTable, .{ parent, state.model.sheets.items[si].name, at, width, id, style, tablePen() }) catch {
-                tell("This sheet cannot be placed as a table here. ");
-                return;
-            };
-            state.context = .{ .table = .{ .parent = parent, .id = tid } };
-            tell("A table mirroring the sheet: its rows grow and shrink with the sheet's. ");
         }
     }.f),
     handler("prototype.add-colour-slot", struct {
@@ -22657,61 +23427,6 @@ const button_handlers = [_]ButtonHandler{
             act(.setPrototypeArt, .{ id, null }) catch {};
         }
     }.f),
-    // A process profile.
-    handler("process.use-the-limits-its-settings-give", struct {
-        fn f(_: i32) void {
-            const id = switch (state.context) {
-                .process => |id| id,
-                else => return,
-            };
-            const i = state.model.processIndex(id) orelse return;
-            var next = state.model.processes.items[i].profile;
-            next.stroke = null;
-            next.gap = null;
-            next.cap = null;
-            act(.setProcess, .{ id, next }) catch {};
-        }
-    }.f),
-    handler("process.panel.*", struct {
-        fn f(arg: i32) void {
-            state.context = .{ .panel = @intCast(arg) };
-        }
-    }.f),
-    handler("process.remove-this-profile", struct {
-        fn f(_: i32) void {
-            const id = switch (state.context) {
-                .process => |id| id,
-                else => return,
-            };
-            act(.removeProcess, .{id}) catch {};
-            state.context = .processes;
-        }
-    }.f),
-    // A legend sheet, and its view's cell.
-    handler("sheet.open-it-beside-the-canvas", struct {
-        fn f(_: i32) void {
-            const id = switch (state.context) {
-                .sheet => |id| id,
-                else => return,
-            };
-            openBeside(.{ .kind = .sheet, .target = @intFromEnum(id) });
-        }
-    }.f),
-    handler("sheet.make-an-editable-copy", struct {
-        fn f(_: i32) void {
-            const id = switch (state.context) {
-                .sheet => |id| id,
-                else => return,
-            };
-            const si = state.model.sheetIndex(id) orelse return;
-            var nb: [160]u8 = undefined;
-            const name = std.fmt.bufPrint(&nb, "{s} (mine)", .{state.model.sheets.items[si].name}) catch "Sheet (mine)";
-            if (act(.copySheet, .{ id, name })) |copy| {
-                state.context = .{ .sheet = copy };
-                openBeside(.{ .kind = .sheet, .target = @backingInt(copy) });
-            } else |_| {}
-        }
-    }.f),
     handler("object.link-to-sheet", struct {
         fn f(_: i32) void {
             const want = plink_pick orelse return;
@@ -22732,47 +23447,11 @@ const button_handlers = [_]ButtonHandler{
             act(.unlinkParam, .{ plink.sketch, plink.object, g.params.items[k].id }) catch {};
         }
     }.f),
-    handler("sheets.add-iso-metric-screws", struct {
-        fn f(_: i32) void {
-            sheet_view.addBuiltinSheet("iso-metric-coarse");
-        }
-    }.f),
-    handler("sheets.add-unified-inch-screws", struct {
-        fn f(_: i32) void {
-            sheet_view.addBuiltinSheet("unified-inch");
-        }
-    }.f),
     handler("colour.choose", struct {
         fn f(arg: i32) void {
             colour_pop_for = @intCast(arg);
             colour_pop_new = true;
             @memset(&colour_pop_filter, 0);
-        }
-    }.f),
-    handler("sheets.import-colours", struct {
-        fn f(_: i32) void {
-            askForFile(.import_colours);
-        }
-    }.f),
-    handler("sheets.add-my-filaments", struct {
-        fn f(_: i32) void {
-            sheet_view.addMyFilaments();
-        }
-    }.f),
-    handler("sheets.add-css-colours", struct {
-        fn f(_: i32) void {
-            sheet_view.addBuiltinSheet("css-named-colours");
-        }
-    }.f),
-    handler("sheet.stop-making-pieces", struct {
-        fn f(_: i32) void {
-            const id = switch (state.context) {
-                .sheet => |id| id,
-                else => return,
-            };
-            if (act(.stopBuildSheet, .{id})) {
-                tell("The sheet no longer makes pieces: those it made stay, holding what they show. ");
-            } else |_| {}
         }
     }.f),
     handler("tile.show-the-row", struct {
@@ -22789,136 +23468,6 @@ const button_handlers = [_]ButtonHandler{
             state.context = .{ .sheet = md.sheet };
             openBeside(.{ .kind = .sheet, .target = @backingInt(md.sheet) });
             sheet_sel = .{ .sheet = md.sheet, .row = row, .col = 1 };
-        }
-    }.f),
-    handler("sheet.cell.bring-in-the-file", struct {
-        fn f(_: i32) void {
-            const m = &state.model;
-            const si = m.sheetIndex(sheet_sel.sheet) orelse return;
-            const sh = m.sheets.items[si];
-            if (sheet_sel.col == 0 or sheet_sel.col > sh.columns.items.len or sheet_sel.row >= sh.rows.items.len) return;
-            const ci = sheet_sel.col - 1;
-            const cm = sh.measure(ci);
-            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.rows.items[sheet_sel.row].cells.items[ci], " ")) catch return;
-            const name: []const u8 = switch (cm.of) {
-                .image => blk: {
-                    const ii = importImageFile(path) orelse return;
-                    break :blk m.image_files.items[ii].name;
-                },
-                .figure => blk: {
-                    const before = m.figures.items.len;
-                    importFigure(path);
-                    if (m.figures.items.len == before) return;
-                    break :blk m.figures.items[m.figures.items.len - 1].name;
-                },
-                else => return,
-            };
-            _ = act(.setSheetCell, .{ sheet_sel.sheet, sheet_sel.row, sheet_sel.col, name }) catch {};
-        }
-    }.f),
-    handler("sheet.remove-sheet", struct {
-        fn f(_: i32) void {
-            const id = switch (state.context) {
-                .sheet => |id| id,
-                else => return,
-            };
-            if (act(.removeSheet, .{id})) {
-                state.context = .sheets;
-                tell("Sheet removed: its keys keep their legends, now their own. ");
-            } else |_| {}
-        }
-    }.f),
-    handler("sheet.cell.name-tiles-by-grid-position-r1c1", struct {
-        fn f(_: i32) void {
-            const si = state.model.sheetIndex(sheet_sel.sheet) orelse return;
-            sheet_view.nameSheetKeys(si, .position);
-        }
-    }.f),
-    handler("sheet.cell.name-tiles-by-their-first-legend", struct {
-        fn f(_: i32) void {
-            const si = state.model.sheetIndex(sheet_sel.sheet) orelse return;
-            sheet_view.nameSheetKeys(si, .legend);
-        }
-    }.f),
-    handler("sheet.cell.add-a-row", struct {
-        fn f(_: i32) void {
-            var nb: [32]u8 = undefined;
-            const name = state.model.freshName(&nb, .keys, "Row");
-            act(.addSheetRow, .{ sheet_sel.sheet, sheet_sel.row + 1, name }) catch {};
-        }
-    }.f),
-    handler("sheet.cell.remove-this-row", struct {
-        fn f(_: i32) void {
-            const si = state.model.sheetIndex(sheet_sel.sheet) orelse return;
-            act(.removeSheetRow, .{ sheet_sel.sheet, sheet_sel.row }) catch {};
-            if (sheet_sel.row > 0 and sheet_sel.row >= state.model.sheets.items[si].rows.items.len) sheet_sel.row -= 1;
-        }
-    }.f),
-    // Materials.
-    handler("materials.library.*", struct {
-        fn f(arg: i32) void {
-            const i: usize = @intCast(arg);
-            if (i >= manufacture.library.len) return;
-            state.context = .{ .material = act(.addMaterial, .{manufacture.library[i]}) catch return };
-        }
-    }.f),
-    handler("material.plan.*", struct {
-        fn f(arg: i32) void {
-            state.context = .{ .plan = argId(arg) };
-        }
-    }.f),
-    handler("material.remove-this-material", struct {
-        fn f(_: i32) void {
-            const id = switch (state.context) {
-                .material => |id| id,
-                else => return,
-            };
-            act(.removeMaterial, .{id}) catch {};
-            state.context = .materials;
-        }
-    }.f),
-    // Checks.
-    handler("plan.checks.check-this-plan", struct {
-        fn f(_: i32) void {
-            const c = manufacture_view.contextPlan() orelse return;
-            manufacture_view.runPlanChecks(c.id);
-        }
-    }.f),
-    handler("plan.checks.clear-results", struct {
-        fn f(_: i32) void {
-            manufacture_view.clearPlanChecks();
-        }
-    }.f),
-    handler("checks.results.check-again", struct {
-        fn f(_: i32) void {
-            const only: ?usize = if (checks.len == 1) checks[0].panel else null;
-            runChecks(only);
-        }
-    }.f),
-    handler("checks.results.clear-results", struct {
-        fn f(_: i32) void {
-            if (checks_arena) |*ar| ar.deinit();
-            checks_arena = null;
-            checks = &.{};
-        }
-    }.f),
-    // The Tools pane's tabs, and the Layers palette (the active view's
-    // space; its argument a layer's index, bottom first).
-    handler("ribbon.layers", struct {
-        fn f(_: i32) void {
-            openDrop(.layers);
-        }
-    }.f),
-    handler("ribbon-size.*", struct {
-        fn f(arg: i32) void {
-            const all = std.enums.values(RibbonSize);
-            if (arg >= 0 and arg < all.len) ribbon_size = all[@intCast(arg)];
-            ribbon_size_menu = false;
-        }
-    }.f),
-    handler("ribbon.styles", struct {
-        fn f(_: i32) void {
-            openDrop(.styles);
         }
     }.f),
     // A style chosen in the Text style panel: new text rows are set in it
@@ -22943,121 +23492,6 @@ const button_handlers = [_]ButtonHandler{
             const sid = act(.addStyle, .{ name, layout.model.StyleSize{ .cap_height = 3 } }) catch return;
             text_style = sid;
             tracks_tool.size_to = .{ .style = sid };
-        }
-    }.f),
-    handler("ribbon.drop.shape", struct {
-        fn f(_: i32) void {
-            openDrop(.shape);
-        }
-    }.f),
-    handler("ribbon.drop.extensions", struct {
-        fn f(_: i32) void {
-            openDrop(.extensions);
-        }
-    }.f),
-    handler("ribbon.extension.*", struct {
-        fn f(arg: i32) void {
-            if (arg < 0 or arg >= wasm_widgets.exts.len) return;
-            drop_open = null;
-            wasm_widgets.chosen = @intCast(arg);
-            // Chosen: loaded now (its icon joins the ribbon), then used.
-            if (!wasm_widgets.ready(wasm_widgets.chosen)) {
-                const x = wasm_widgets.exts[wasm_widgets.chosen];
-                sayFmt(.warning, "{s} could not be loaded: {s}. ", .{ x.name, x.failed orelse "unknown" });
-                return;
-            }
-            showExtension(wasm_widgets.chosen);
-        }
-    }.f),
-    handler("tool.extensions", struct {
-        fn f(_: i32) void {
-            openDrop(.extensions);
-        }
-    }.f),
-    handler("tool.extension-chosen", struct {
-        fn f(arg: i32) void {
-            if (arg < 0 or arg >= wasm_widgets.exts.len) return;
-            wasm_widgets.chosen = @intCast(arg);
-            showExtension(wasm_widgets.chosen);
-        }
-    }.f),
-    handler("ribbon.drop.array", struct {
-        fn f(_: i32) void {
-            openDrop(.array);
-        }
-    }.f),
-    handler("ribbon.drop.sketch-tool", struct {
-        fn f(arg: i32) void {
-            const g: usize = @intCast(arg);
-            if (g >= sk_geo_tools.len) return;
-            // Its ▾ again: shut.
-            const same = drop_open == .sketch_tool and drop_sk_group == g;
-            drop_sk_group = g;
-            drop_anchor.set(.sketch_tool, sk_key_rects[g]);
-            if (same) openDrop(.sketch_tool) else {
-                drop_open = null;
-                openDrop(.sketch_tool);
-            }
-        }
-    }.f),
-    handler("tool.add-array", struct {
-        fn f(_: i32) void {
-            // On: off. Off: its drop, to choose the counts and Apply.
-            if (state.tool == .add_array) {
-                state.tool = .select;
-                state.drag = null;
-                return;
-            }
-            openDrop(.array);
-        }
-    }.f),
-    handler("ribbon.array.*", struct {
-        fn f(arg: i32) void {
-            if (arg == 0 or arg == 1) array_tool.polar = arg == 1;
-        }
-    }.f),
-    handler("array.apply", struct {
-        fn f(_: i32) void {
-            drop_open = null;
-            if (!(state.context == .space or state.context == .panel)) {
-                tell("An array goes on a canvas, a frame or a panel: choose one first. ");
-                return;
-            }
-            state.drag = null;
-            state.tool = .add_array;
-            focusCanvas();
-        }
-    }.f),
-    handler("ribbon.drop.tracks", struct {
-        fn f(_: i32) void {
-            openDrop(.tracks);
-        }
-    }.f),
-    handler("ribbon.shape.*", struct {
-        fn f(arg: i32) void {
-            if (arg < 0 or arg >= shape_names.len) return;
-            drop_open = null;
-            if (!inDrawingContainer() and state.context != .space) {
-                tell("Shapes are drawn on the canvas, a frame or a panel: choose one first. ");
-                return;
-            }
-            shape_kind = @enumFromInt(arg);
-            polygon_pts.clearRetainingCapacity();
-            state.drag = null;
-            state.tool = .add_art;
-            drop_open = null;
-        }
-    }.f),
-    handler("ribbon.tracks.*", struct {
-        fn f(arg: i32) void {
-            drop_open = null;
-            switch (arg) {
-                0 => tracksMode(.row, .region),
-                1 => tracksMode(.column, .region),
-                2 => tracksMode(.row, .track),
-                3 => tracksMode(.column, .track),
-                else => {},
-            }
         }
     }.f),
     handler("layers-palette.*.shown", struct {
@@ -23236,29 +23670,6 @@ const button_handlers = [_]ButtonHandler{
             state.context = if (parent) |p| .{ .group = p } else .{ .space = space };
         }
     }.f),
-    // Plans, checks, images, views.
-    handler("plans.add-a-plan", struct {
-        fn f(_: i32) void {
-            const m = &state.model;
-            // Over every panel with fabrication layers, or tiles carrying
-            // 3D references, of no material yet.
-            const ar = dvui.currentWindow().arena();
-            var parts: std.ArrayList(manufacture.Part) = .empty;
-            for (m.panels.items, 0..) |pn, pi| if ((pn.fab.layers.len > 0 or mesh_jobs.panelCarriesSolids(pi)) and pn.id != .none and pn.promoted) {
-                parts.append(ar, .{ .panel = pn.id }) catch return;
-            };
-            var pb: [32]u8 = undefined;
-            const name = m.freshName(&pb, .plans, "Plan");
-            const id = act(.addPlan, .{manufacture.Plan{ .name = name, .parts = parts.items }}) catch return;
-            state.context = .{ .plan = id };
-        }
-    }.f),
-    handler("plan.open-in-a-manufacturing-view", struct {
-        fn f(_: i32) void {
-            const c = manufacture_view.contextPlan() orelse return;
-            manufacture_view.showManufactureView(c.id);
-        }
-    }.f),
     handler("panel.checks.check-this-panel", struct {
         fn f(_: i32) void {
             runChecks(contextPanel() orelse return);
@@ -23279,226 +23690,6 @@ const button_handlers = [_]ButtonHandler{
             placeInset(contextSpace(), @intCast(arg));
         }
     }.f),
-    handler("processes.builtin.*", struct {
-        fn f(arg: i32) void {
-            const i: usize = @intCast(arg);
-            if (i >= layout.model.process.builtins.len) return;
-            var nb: [160]u8 = undefined;
-            var named = layout.model.process.builtins[i];
-            named.name = manufacture_view.uniqueProcessName(&nb, named.name);
-            state.context = .{ .process = act(.addProcess, .{named}) catch return };
-        }
-    }.f),
-    handler("status.*", struct {
-        fn f(_: i32) void {
-            actualSize();
-        }
-    }.f),
-    // Constraints.
-    handler("constraint.place-it-as-at-first", struct {
-        fn f(_: i32) void {
-            const id = picked_constraint orelse return;
-            act(.setConstraintPlace, .{ id, .{} }) catch {};
-        }
-    }.f),
-    handler("constraints-list.remove-abandoned", struct {
-        fn f(_: i32) void {
-            removeAbandoned();
-        }
-    }.f),
-    handler("constraint.remove", struct {
-        fn f(_: i32) void {
-            const id = picked_constraint orelse return;
-            act(.removeConstraint, .{id}) catch {};
-            picked_constraint = null;
-        }
-    }.f),
-    handler("constraints.origin-at.*", struct {
-        fn f(arg: i32) void {
-            const id = contextObject() orelse return;
-            const thirds = [_]layout.model.Third{ .low, .mid, .high };
-            const k: usize = @intCast(arg);
-            // Rows from the top (high), columns from the left (low).
-            const y = thirds[2 - k / 3];
-            const x = thirds[k % 3];
-            act(.setObjectOrigin, .{ id, layout.model.OriginPoint{ .x = x, .y = y } }) catch {};
-        }
-    }.f),
-    // The display and screen-size windows.
-    handler("dialog.display.screen-size", struct {
-        fn f(_: i32) void {
-            display_window = false;
-            openSizeWindow();
-        }
-    }.f),
-    handler("dialog.display.reset", struct {
-        fn f(_: i32) void {
-            display.set(.{});
-        }
-    }.f),
-    handler("dialog.display.close", struct {
-        fn f(_: i32) void {
-            display_window = false;
-        }
-    }.f),
-    handler("dialog.size.use-estimate", struct {
-        fn f(_: i32) void {
-            display.setPxPerMm(null);
-            size_window = false;
-        }
-    }.f),
-    // Unsaved changes found on opening.
-    // Linked images changed on disk: taken as they are now.
-    handler("dialog.linked-images.use-the-files-as-they-are-now", struct {
-        fn f(_: i32) void {
-            acceptChangedImages();
-        }
-    }.f),
-    // A read-only file opened: saved as another file now.
-    handler("dialog.no-project.open-a-project", struct {
-        fn f(_: i32) void {
-            projectForPart(false);
-        }
-    }.f),
-    handler("dialog.read-only.save-as", struct {
-        fn f(_: i32) void {
-            read_only_notice = 0;
-            saveAs();
-        }
-    }.f),
-    handler("dialog.recovery.cancel", struct {
-        fn f(_: i32) void {
-            const rec = &(recovery orelse return);
-            rec.opened.model.deinit();
-            rec.opened.history.deinit();
-            state.gpa.free(rec.path);
-            recovery = null;
-        }
-    }.f),
-    handler("dialog.recovery.discard-them", struct {
-        fn f(_: i32) void {
-            const rec = &(recovery orelse return);
-            var bb: [std.fs.max_path_bytes]u8 = undefined;
-            const copy = backup(rec.path, &bb);
-            rec.opened.discardUnsaved() catch {
-                tell("The saved document could not be rebuilt. ");
-                return;
-            };
-            finishRecovery(rec, .save);
-            tell(if (copy) |c| std.fmt.bufPrint(&status_buf, "Opened as last saved. The file as it was is kept as {s}. ", .{std.fs.path.basename(c)}) catch "Opened as last saved. " else "Opened as last saved. A backup copy could not be made. ");
-        }
-    }.f),
-    handler("dialog.recovery.keep-them", struct {
-        fn f(_: i32) void {
-            const rec = &(recovery orelse return);
-            finishRecovery(rec, .autosave);
-            tell("Opened with the changes kept; they are not saved yet. ");
-        }
-    }.f),
-    // The file changed elsewhere since this session wrote it.
-    handler("dialog.contention.not-now", struct {
-        fn f(_: i32) void {
-            contention = null;
-            after_save = null;
-            autosave_paused = true;
-            tell("Not written: the file was changed elsewhere. Autosave waits until you save. ");
-        }
-    }.f),
-    handler("dialog.contention.load-theirs", struct {
-        fn f(_: i32) void {
-            const path = file_path orelse return;
-            contention = null;
-            after_save = null;
-            // Mine first, as a copy beside it.
-            var nb: [std.fs.max_path_bytes]u8 = undefined;
-            const mine = sideName(&nb, path, "mine");
-            const theirs = state.gpa.dupe(u8, path) catch return;
-            defer state.gpa.free(theirs);
-            if (!writeTo(mine, .save, true)) return;
-            var kept: [std.fs.max_path_bytes]u8 = undefined;
-            const kept_name = std.fmt.bufPrint(&kept, "{s}", .{std.fs.path.basename(mine)}) catch "";
-            openDocument(theirs);
-            if (recovery == null) tell(std.fmt.bufPrint(&status_buf, "Opened theirs. Your version is saved as {s}. ", .{kept_name}) catch "Opened theirs. ");
-        }
-    }.f),
-    handler("dialog.contention.save-mine-as", struct {
-        fn f(_: i32) void {
-            contention = null;
-            saveAs();
-        }
-    }.f),
-    handler("dialog.contention.overwrite-with-mine", struct {
-        fn f(_: i32) void {
-            const path = file_path orelse return;
-            const kind = contention orelse return;
-            contention = null;
-            var bb: [std.fs.max_path_bytes]u8 = undefined;
-            const copy = backup(path, &bb);
-            if (writeTo(path, if (kind == .save) .save else .autosave, true)) {
-                tell(if (copy) |c| std.fmt.bufPrint(&status_buf, "Written over it. Theirs is kept as {s}. ", .{std.fs.path.basename(c)}) catch "Written over it. " else "Written over it. ");
-            }
-        }
-    }.f),
-    // Leaving a document with unsaved changes.
-    handler("dialog.leave.cancel", struct {
-        fn f(_: i32) void {
-            leave_prompt = null;
-        }
-    }.f),
-    handler("dialog.leave.don-t-save", struct {
-        fn f(_: i32) void {
-            const p = leave_prompt orelse return;
-            leave_prompt = null;
-            discardAutosaved();
-            proceed(p);
-        }
-    }.f),
-    handler("dialog.leave.save", struct {
-        fn f(_: i32) void {
-            const p = leave_prompt orelse return;
-            leave_prompt = null;
-            after_save = p;
-            save();
-        }
-    }.f),
-    // The sketch editor.
-    handler("sketch.summary.accept-and-leave", struct {
-        fn f(_: i32) void {
-            finishSketch();
-        }
-    }.f),
-    handler("sketch.summary.back-to-sketching", struct {
-        fn f(_: i32) void {
-            sk_summary = false;
-        }
-    }.f),
-    handler("wire.hold-length", struct {
-        fn f(_: i32) void {
-            const w = skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
-            skHoldWireLength(w, false);
-        }
-    }.f),
-    handler("path.hold-length", struct {
-        fn f(_: i32) void {
-            const w = skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
-            skHoldWireLength(w, false);
-        }
-    }.f),
-    handler("wire.hold-part-length", struct {
-        fn f(_: i32) void {
-            const it = skItem() orelse return;
-            const w = skSelectedWire(it.sketch) orelse return;
-            skHoldWireLength(w, true);
-        }
-    }.f),
-    handler("wire.remove-marks", struct {
-        fn f(_: i32) void {
-            const it = skItem() orelse return;
-            const w = skSelectedWire(it.sketch) orelse return;
-            sk_sel.clearRetainingCapacity();
-            if (skEdit(.{ .unwire = w }) != null) tell("The marks are off the path. ");
-        }
-    }.f),
     handler("object.explode", struct {
         fn f(_: i32) void {
             const it = skItem() orelse return;
@@ -23506,155 +23697,6 @@ const button_handlers = [_]ButtonHandler{
             if (!skl.library.isObject(it.sketch, obj)) return;
             sk_sel.clearRetainingCapacity();
             if (skEdit(.{ .explode = obj }) != null) tell("Exploded: its geometry and constraints are ordinary now, as they were. ");
-        }
-    }.f),
-    handler("sketch.palette.select", struct {
-        fn f(_: i32) void {
-            sk_tool = .none;
-            sk_ink_tool = .none;
-            sk_nclicks = 0;
-        }
-    }.f),
-    handler("sketch.palette.construction", struct {
-        fn f(_: i32) void {
-            skToggleConstruction();
-        }
-    }.f),
-    handler("sketch.palette.*", struct {
-        fn f(arg: i32) void {
-            const g: usize = @intCast(arg);
-            if (g >= sk_geo_tools.len) return;
-            const want = sk_geo_last[g];
-            skChooseTool(if (skToolAllowed(want)) want else sk_geo_tools[g][0]);
-        }
-    }.f),
-    handler("tessellate.triangles", struct {
-        fn f(arg: i32) void {
-            tess_sides = @intCast(arg);
-        }
-    }.f),
-    handler("tessellate.squares", struct {
-        fn f(arg: i32) void {
-            tess_sides = @intCast(arg);
-        }
-    }.f),
-    handler("tessellate.hexagons", struct {
-        fn f(arg: i32) void {
-            tess_sides = @intCast(arg);
-        }
-    }.f),
-    handler("polygon.triangle", struct {
-        fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
-        }
-    }.f),
-    handler("polygon.square", struct {
-        fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
-        }
-    }.f),
-    handler("polygon.pentagon", struct {
-        fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
-        }
-    }.f),
-    handler("polygon.hexagon", struct {
-        fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
-        }
-    }.f),
-    handler("polygon.heptagon", struct {
-        fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
-        }
-    }.f),
-    handler("polygon.octagon", struct {
-        fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
-        }
-    }.f),
-    handler("sketch.transform", struct {
-        fn f(_: i32) void {
-            skToggleTransform();
-        }
-    }.f),
-    handler("sketch.tool.*", struct {
-        fn f(arg: i32) void {
-            skChooseTool(@enumFromInt(@as(u8, @intCast(arg))));
-            // Chosen from its tool's strip: the strip shuts.
-            if (drop_open == .sketch_tool) drop_open = null;
-        }
-    }.f),
-    handler("sketch.constrain.*", struct {
-        fn f(arg: i32) void {
-            skConstrain(@enumFromInt(@as(u8, @intCast(arg))), canvasArea());
-        }
-    }.f),
-    handler("sketch.show.ink-only", struct {
-        fn f(_: i32) void {
-            skToggleInkOnly();
-        }
-    }.f),
-    handler("sketch.end.update", struct {
-        fn f(_: i32) void {
-            if (sketch_edit) |r| skAccept(r.sketch);
-        }
-    }.f),
-    handler("ink.new-drawing", struct {
-        fn f(_: i32) void {
-            const r = sketch_edit orelse return;
-            const it = state.model.sketches.items[r.sketch];
-            var nb: [96]u8 = undefined;
-            const base = std.fmt.bufPrint(&nb, "{s} drawing", .{it.name}) catch "Drawing";
-            var buf: [112]u8 = undefined;
-            const name = state.model.freshName(&buf, .figures, base);
-            _ = act(.addDrawing, .{ r.sketch, name }) catch {
-                tell("The drawing was not made. ");
-                return;
-            };
-            tell("A new drawing: ink and fills go into it now. ");
-        }
-    }.f),
-    handler("sketch.end.discard", struct {
-        fn f(_: i32) void {
-            skDiscard();
-        }
-    }.f),
-    handler("sketch.end.finish", struct {
-        fn f(_: i32) void {
-            finishSketch();
-        }
-    }.f),
-    handler("sketch-mode.finish-sketch", struct {
-        fn f(_: i32) void {
-            sk_nclicks = 0;
-            sk_summary = true;
-        }
-    }.f),
-    handler("sketch-mode.*", struct {
-        fn f(arg: i32) void {
-            const it = skItem() orelse return;
-            const ci: usize = @intCast(arg);
-            if (ci >= it.sketch.constraints.items.len) return;
-            _ = skEdit(.{ .reference = .{ .c = @intCast(ci), .on = it.sketch.constraints.items[ci].driving } });
-        }
-    }.f),
-    handler("constraints.constraint", struct {
-        fn f(_: i32) void {}
-    }.f),
-    handler("constraints.constraint-object", struct {
-        fn f(arg: i32) void {
-            layFlashEnd(arg);
-        }
-    }.f),
-    handler("sketch.fill", struct {
-        fn f(_: i32) void {
-            skFill();
-        }
-    }.f),
-    handler("fill.new-fill-style", struct {
-        fn f(_: i32) void {
-            newFillStyle();
         }
     }.f),
     handler("references3d.add-a-3d-reference", struct {
@@ -23683,310 +23725,9 @@ const button_handlers = [_]ButtonHandler{
             if (pickImageFile()) |ii| state.context = .{ .image_file = ii };
         }
     }.f),
-    handler("fill.import-image", struct {
-        fn f(_: i32) void {
-            // Imported, and the current fill style painted with it.
-            const ii = pickImageFile() orelse return;
-            const m = &state.model;
-            const id = m.currentFill() orelse return;
-            var st = m.fill_styles.items[m.fillStyleIndex(id) orelse return];
-            if (st.pattern == .image) {
-                st.pattern.image.image = m.image_files.items[ii].id;
-                _ = act(.setFillStyle, .{ id, st }) catch {};
-            }
-        }
-    }.f),
-    handler("sketch.ink", struct {
-        fn f(_: i32) void {
-            skInk();
-        }
-    }.f),
-    handler("sketch.stroke-tool", struct {
-        fn f(_: i32) void {
-            skStroke();
-        }
-    }.f),
-    handler("sketch.fill-tool", struct {
-        fn f(_: i32) void {
-            skToggleInkTool(.fill);
-        }
-    }.f),
-    handler("ink.new-stroke-style", struct {
-        fn f(_: i32) void {
-            newStrokeStyle();
-        }
-    }.f),
-    handler("sketch.caption", struct {
-        fn f(_: i32) void {
-            skAddCaption();
-        }
-    }.f),
-    handler("sketch.connect", struct {
-        fn f(_: i32) void {
-            skConnect();
-        }
-    }.f),
-    handler("sketch.divide", struct {
-        fn f(_: i32) void {
-            skDividePath();
-        }
-    }.f),
-    handler("sketch-mode.constraint", struct {
-        fn f(arg: i32) void {
-            skPickConstraint(@intCast(arg));
-        }
-    }.f),
-    handler("sketch-mode.constraint-object", struct {
-        fn f(arg: i32) void {
-            skFlashRef(arg);
-        }
-    }.f),
-    handler("sketch-mode.remove-constraint", struct {
-        fn f(arg: i32) void {
-            _ = skEdit(.{ .unconstrain = @intCast(arg) });
-            sk_sel.clearRetainingCapacity();
-        }
-    }.f),
-    handler("sketch.physical.set", struct {
-        fn f(_: i32) void {
-            skSetPhysicalWhen();
-        }
-    }.f),
-    handler("sketch.parameters.remove-parameter", struct {
-        fn f(arg: i32) void {
-            const it = skItem() orelse return;
-            const k: usize = @intCast(arg);
-            if (k >= it.sketch.params.items.len) return;
-            _ = skEdit(.{ .unparam = it.sketch.params.items[k].name });
-        }
-    }.f),
-    handler("sketch.parameters.set", struct {
-        fn f(_: i32) void {
-            skSetParam();
-        }
-    }.f),
-    // A sketch's view, a sketch, a panel made from one.
-    handler("sketch-inset.edit-sketch", struct {
-        fn f(_: i32) void {
-            const v = switch (state.context) {
-                .sketch => |v| v,
-                else => return,
-            };
-            editInOwnSpace(.{ .space = v.space, .index = v.index });
-        }
-    }.f),
-    handler("sketch-inset.make-panel", struct {
-        fn f(_: i32) void {
-            const v = switch (state.context) {
-                .sketch => |v| v,
-                else => return,
-            };
-            if (act(.makeSketchPanel, .{ v.space, v.index })) |pi| {
-                state.context = .{ .panel = pi };
-                tell("A panel, made from the sketch's outlines: it follows the sketch. ");
-            } else |err| state.status = switch (err) {
-                error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
-                else => "The panel was not made. ",
-            };
-        }
-    }.f),
-    handler("sketch.insert-as-a-panel-here", struct {
-        fn f(_: i32) void {
-            const index = switch (state.context) {
-                .sketch_def => |i| i,
-                else => return,
-            };
-            const at: geom.Point = .{ .x = @round(state.view.cx), .y = @round(state.view.cy) };
-            if (act(.insertSketchPanel, .{ shown_space, index, at })) |pi| {
-                state.context = .{ .panel = pi };
-                tell("The sketch inserted as a panel: its edge follows the sketch. ");
-            } else |err| state.status = switch (err) {
-                error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
-                else => "The panel was not made. ",
-            };
-        }
-    }.f),
-    handler("sketches.new-sketch", struct {
-        fn f(_: i32) void {
-            newSketchInOwnSpace();
-        }
-    }.f),
-    handler("views.new-sketch", struct {
-        fn f(_: i32) void {
-            tab_add_leaf = null;
-            newSketchInOwnSpace();
-        }
-    }.f),
-    handler("sketch.edit-in-its-own-space", struct {
-        fn f(_: i32) void {
-            const index = switch (state.context) {
-                .sketch_def => |i| i,
-                else => return,
-            };
-            const home = act(.homeSpace, .{index}) catch {
-                tell("The sketch's own space was not made. ");
-                return;
-            };
-            openHome(home);
-        }
-    }.f),
-    handler("sketch.place-an-inset-here", struct {
-        fn f(_: i32) void {
-            const index = switch (state.context) {
-                .sketch_def => |i| i,
-                else => return,
-            };
-            const at: geom.Point = .{ .x = @round(state.view.cx), .y = @round(state.view.cy) };
-            if (act(.addSketchView, .{ shown_space, index, at })) |vi| {
-                state.context = .{ .sketch = .{ .space = shown_space, .index = vi } };
-            } else |_| tell("The inset was not placed. ");
-        }
-    }.f),
-    handler("figures.import-svg", struct {
-        fn f(_: i32) void {
-            askForFile(.import_figure);
-        }
-    }.f),
-    handler("figure.replace-from-svg", struct {
-        fn f(_: i32) void {
-            if (state.context != .figure_def) return;
-            askForFile(.replace_figure);
-        }
-    }.f),
-    handler("figure-place.show-figure", struct {
-        fn f(_: i32) void {
-            const c = switch (state.context) {
-                .figure_place => |c| c,
-                else => return,
-            };
-            const fp = figurePlaceAt(c.space, c.index) orelse return;
-            showFigure(fp.figure);
-        }
-    }.f),
-    handler("figure-place.apply-border", struct {
-        fn f(_: i32) void {
-            const c = switch (state.context) {
-                .figure_place => |c| c,
-                else => return,
-            };
-            act(.setPlaceBorder, .{ c.space, c.index, border_pending.kind, border_pending.radius }) catch {
-                tell("The border could not be made. ");
-            };
-        }
-    }.f),
-    handler("art.apply-border", struct {
-        fn f(_: i32) void {
-            const l = switch (state.context) {
-                .art => |l| l,
-                else => return,
-            };
-            act(.setArtBorder, .{ l.panel, l.index, border_pending.kind, border_pending.radius }) catch {
-                tell("The border could not be made. ");
-            };
-        }
-    }.f),
-    handler("transform.pivot-centre", struct {
-        fn f(arg: i32) void {
-            if (skItem()) |it| {
-                if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_pivot = .{ .object = obj, .point = null } });
-                return;
-            }
-            switch (state.context) {
-                .art => |l| act(.setArtPivot, .{ l.panel, l.index, @as(?geom.Point, null) }) catch {},
-                .region => |r| act(.setRegionPivot, .{ r.parent, r.region, @as(?geom.Point, null) }) catch {},
-                .grid => |g| {
-                    const stamps = state.model.gridsIn(g.parent)[g.index].stamps.items;
-                    const si: usize = @intCast(@max(0, arg));
-                    if (si >= stamps.len) return;
-                    var next = stamps[si];
-                    next.pivot = .{ .x = 0, .y = 0 };
-                    act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
-                },
-                else => {},
-            }
-        }
-    }.f),
-    handler("transform.reset", struct {
-        fn f(arg: i32) void {
-            if (skItem()) |it| {
-                if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_transform = .{ .object = obj, .xf = .identity } });
-                return;
-            }
-            switch (state.context) {
-                .art => |l| act(.setArtTransform, .{ l.panel, l.index, geom.Transform.identity }) catch {},
-                .region => |r| act(.setRegionTransform, .{ r.parent, r.region, geom.Transform.identity }) catch {},
-                // A stamp's (its index the argument).
-                .grid => |g| {
-                    const stamps = state.model.gridsIn(g.parent)[g.index].stamps.items;
-                    const si: usize = @intCast(@max(0, arg));
-                    if (si >= stamps.len) return;
-                    var next = stamps[si];
-                    next.xf = .identity;
-                    act(.setStamp, .{ g.parent, g.index, si, next }) catch {};
-                },
-                else => {},
-            }
-        }
-    }.f),
-    handler("art.show-figure", struct {
-        fn f(_: i32) void {
-            const l = switch (state.context) {
-                .art => |l| l,
-                else => return,
-            };
-            showFigure(state.model.panels.items[l.panel].art.items[l.index].figure);
-        }
-    }.f),
-    handler("figure.remove-figure", struct {
-        fn f(_: i32) void {
-            const index = switch (state.context) {
-                .figure_def => |i| i,
-                else => return,
-            };
-            // Placed: asked first (the status says so; a second press
-            // removes it and its placements).
-            const uses = state.model.figureUses(index);
-            const id = state.model.figures.items[index].id;
-            if (uses > 0 and remove_figure_armed != id) {
-                remove_figure_armed = id;
-                tell(std.fmt.bufPrint(&import_status_buf, "Placed {d} {s}: press Remove figure again to remove it with {s}. ", .{ uses, if (uses == 1) "time" else "times", if (uses == 1) "its placement" else "its placements" }) catch "Placed: press Remove figure again to remove it with its placements. ");
-                return;
-            }
-            remove_figure_armed = .none;
-            if (act(.removeFigure, .{index})) {
-                state.context = .figures;
-            } else |_| tell("The figure was not removed. ");
-        }
-    }.f),
-    handler("sketch.delete-sketch", struct {
-        fn f(_: i32) void {
-            const index = switch (state.context) {
-                .sketch_def => |i| i,
-                else => return,
-            };
-            if (index >= state.model.sketches.items.len) return;
-            const id = state.model.sketches.items[index].id;
-            for (state.model.panels.items) |pn| if (pn.sketch == id) {
-                tell("A panel is made from this sketch: release it first. ");
-                return;
-            };
-            // At the next frame's start: its own space's tabs close first.
-            delete_sketch = id;
-            dvui.refresh(null, @src(), null);
-        }
-    }.f),
     handler("grid.edit-its-sketch", struct {
         fn f(_: i32) void {
             _ = editGridSketch();
-        }
-    }.f),
-    handler("sketch-panel.edit-its-sketch", struct {
-        fn f(_: i32) void {
-            const pi = contextPanel() orelse return;
-            const pn = state.model.panels.items[pi];
-            const si = state.model.sketchIndex(pn.sketch) orelse return;
-            enterSketchAt(si, state.model.spaceOf(pi), pn.sketch_at);
-            state.context = .{ .panel = pi };
         }
     }.f),
     // A prototype drawn from a sketch.
@@ -24022,66 +23763,6 @@ const button_handlers = [_]ButtonHandler{
             } else |err| tell(applyError(err));
         }
     }.f),
-    handler("tool.insert-figure", struct {
-        fn f(_: i32) void {
-            state.drag = null;
-            if (state.tool == .insert_figure) {
-                state.tool = .select;
-                return;
-            }
-            const fi = switch (state.context) {
-                .figure_def => |i| i,
-                else => {
-                    tell("Choose a figure in the Browser first: it is what is inserted. ");
-                    return;
-                },
-            };
-            if (fi >= state.model.figures.items.len) return;
-            if (state.model.figures.items[fi].bounds().isEmpty()) {
-                tell("That figure has no ink to place. ");
-                return;
-            }
-            insert_figure = state.model.figures.items[fi].id;
-            state.tool = .insert_figure;
-        }
-    }.f),
-    handler("figure-place.remove-figure", struct {
-        fn f(_: i32) void {
-            const c = switch (state.context) {
-                .figure_place => |c| c,
-                else => return,
-            };
-            actV(.removeFigurePlace, .{ c.space, c.index });
-            selection.clearRetainingCapacity();
-            state.context = .{ .space = c.space };
-        }
-    }.f),
-    // Promote to panel (the owner, 2026-12-02): a shape, or an enclosed
-    // sketch's view, becomes a panel, a part its process makes.
-    handler("tool.promote-to-panel", struct {
-        fn f(_: i32) void {
-            switch (state.context) {
-                .panel => |pi| {
-                    if (state.model.panels.items[pi].promoted) {
-                        tell("It is a panel already. ");
-                        return;
-                    }
-                    act(.setPanelPromoted, .{ pi, true }) catch return;
-                    tell("Promoted to a panel: a part its process makes; its parameters still drive its outline. ");
-                },
-                .sketch => |v| {
-                    if (act(.makeSketchPanel, .{ v.space, v.index })) |pi| {
-                        state.context = .{ .panel = pi };
-                        tell("Promoted to a panel, made from the sketch's outlines: it follows the sketch. ");
-                    } else |err| state.status = switch (err) {
-                        error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
-                        else => "The panel was not made. ",
-                    };
-                },
-                else => tell("Choose a shape, or an inset of an enclosed sketch, to promote. "),
-            }
-        }
-    }.f),
     handler("panel.demote", struct {
         fn f(_: i32) void {
             const pi = switch (state.context) {
@@ -24094,6 +23775,9 @@ const button_handlers = [_]ButtonHandler{
         }
     }.f),
 };
+
+/// The buttons' effects (an unknown action fails the build), by area.
+const button_handlers = handlers_shell ++ handlers_sketch ++ handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture;
 
 /// The context panel (a grid's or an instance's too), if any.
 fn contextPanel() ?usize {
@@ -24184,11 +23868,11 @@ fn stepFont(next: bool) void {
 
 /// An object id as a button's argument, and back.
 pub fn idArg(id: ObjectId) i32 {
-    return @bitCast(@intFromEnum(id));
+    return @bitCast(@backingInt(id));
 }
 
-fn argId(arg: i32) ObjectId {
-    return @enumFromInt(@as(u32, @bitCast(arg)));
+pub fn argId(arg: i32) ObjectId {
+    return @fromBackingInt(@intCast(@as(u32, @bitCast(arg))));
 }
 
 /// The space whose layers the context shows: a frame's, else the canvas.
@@ -24438,7 +24122,7 @@ fn measureKey(buf: []u8, id: []const u8) []const u8 {
     const base = if (std.mem.indexOfScalar(u8, id, '#')) |k| id[0..k] else id;
     const owner = measureOwner();
     if (owner == .none) return base;
-    return std.fmt.bufPrint(buf, "{d}/{s}", .{ @intFromEnum(owner), base }) catch base;
+    return std.fmt.bufPrint(buf, "{d}/{s}", .{ @backingInt(owner), base }) catch base;
 }
 
 fn measureUnitGet(id: []const u8) ?layout.units.Unit {
@@ -24600,7 +24284,7 @@ fn panelMargins(pi: usize) !void {
             changed = true;
         }
     }
-    if (changed) act(.setPanelMargins, .{pi, m}) catch {};
+    if (changed) act(.setPanelMargins, .{ pi, m }) catch {};
 }
 
 /// A parameter's label, its element named (`panel.shape.<name>`); null
@@ -24677,7 +24361,7 @@ fn shapedContainerProperties(pi: usize) void {
     else
         actionButton(@src(), "tool.promote-to-panel", null, 0, .{ .expand = .horizontal, .id_extra = 51 });
     next_element = "panel.shape.wrap";
-    if (choiceRow(comptime elements.get("panel.shape.wrap").label, &wrap_names, @intFromEnum(panel.wrap), 52)) |w| act(.setPanelWrap, .{ pi, @as(layout.model.Wrap, @enumFromInt(w)), panel.clearance }) catch {};
+    if (choiceRow(comptime elements.get("panel.shape.wrap").label, &wrap_names, @backingInt(panel.wrap), 52)) |w| act(.setPanelWrap, .{ pi, @as(layout.model.Wrap, @fromBackingInt(@intCast(w))), panel.clearance }) catch {};
     if (panel.wrap != .none) if (numberProp(asElement("panel.shape.clearance"), panel.clearance, 0, 1000, 53)) |v| {
         if (v != panel.clearance) actM(mergeKey(.{ "shape clearance", pi }), .setPanelWrap, .{ pi, panel.wrap, v }) catch {};
     };
@@ -24709,7 +24393,7 @@ fn properties() !void {
     // what was chosen in the Browser.
     if (activeKind() == .manufacture) switch (state.context) {
         .plans, .plan, .materials, .material => {},
-        else => return manufacture_view.planEditor(@enumFromInt(vl.views[vl.active].target)),
+        else => return manufacture_view.planEditor(@fromBackingInt(@intCast(vl.views[vl.active].target))),
     };
     if (sketch_edit != null) return sketchModeProperties();
     // A constraint chosen in the Browser is the picked one.
@@ -24782,7 +24466,7 @@ fn properties() !void {
             actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
             panelFoldProps(pi);
             if (panel.sketch != .none) sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
-            if (state.model.spaces.items.len > 0) if (layerChoice(state.model.spaceOf(pi), panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{pi, l});
+            if (state.model.spaces.items.len > 0) if (layerChoice(state.model.spaceOf(pi), panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
             var cutouts: usize = 0;
             for (panel.art.items) |pa| {
                 if (pa.cutout) cutouts += 1;
@@ -25187,7 +24871,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
         proto_changed = true;
     }
     if (proto_changed) {
-        try act(.setPrototype, .{id, next_proto});
+        try act(.setPrototype, .{ id, next_proto });
         return;
     }
 
@@ -25220,9 +24904,9 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
             defer row.deinit();
             propName("Set from");
             const names = [_][]const u8{ "start", "center", "end" };
-            var choice: usize = @intFromEnum(tt.alignment);
+            var choice: usize = @backingInt(tt.alignment);
             if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n + 2 })) {
-                next.alignment = @enumFromInt(choice);
+                next.alignment = @fromBackingInt(@intCast(choice));
                 changed = true;
             }
         }
@@ -25336,7 +25020,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     for (art.layers, 0..) |layer, li| {
         const n = 700 + li * 20;
         headingAs(scopeId("prototype.art-layer", layer.name), "Layer {s}", .{layer.name}, n);
-        if (paintEditor(layer.paint, n + 1)) |paint| try act(.setLayerPaint, .{id, li, paint});
+        if (paintEditor(layer.paint, n + 1)) |paint| try act(.setLayerPaint, .{ id, li, paint });
     }
     endSection();
     {
@@ -25387,9 +25071,9 @@ fn connectionProperties(ski: usize, ci: u32) void {
         defer row.deinit();
         propName(asElement("connector.path"));
         const names = [_][]const u8{ "Joined segments", "Dubins path" };
-        var choice: usize = @intFromEnum(c.kind);
+        var choice: usize = @backingInt(c.kind);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 960 }))
-            actV(.setConnectorKind, .{ it.id, ci, @as(layout.model.sketch_.connector.Kind, @enumFromInt(choice)) });
+            actV(.setConnectorKind, .{ it.id, ci, @as(layout.model.sketch_.connector.Kind, @fromBackingInt(@intCast(choice))) });
     }
     // How it arrives at its end: level, or as its path runs (a caption's
     // leader is always level: its text reads along it).
@@ -25409,7 +25093,7 @@ fn connectionProperties(ski: usize, ci: u32) void {
         if (numberProp(asElement("connector.radius"), c.radius, 0.05, 1000, 965)) |v| actV(.setConnectorShape, .{ it.id, ci, v, c.lead });
         if (numberProp(asElement("connector.lead"), c.lead, 0, 1000, 966)) |v| actV(.setConnectorShape, .{ it.id, ci, c.radius, v });
     }
-    const sid: ObjectId = @enumFromInt(c.style);
+    const sid: ObjectId = @fromBackingInt(@intCast(c.style));
     if (m.connectorStyleIndex(sid) == null) return;
     var cs = m.connectorStyleOf(sid);
     propText(asElement("connector.style"), "{s}", .{cs.name}, 961);
@@ -25437,9 +25121,9 @@ fn connectionProperties(ski: usize, ci: u32) void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 962 + k });
         defer row.deinit();
         propName(asElement("connector." ++ f));
-        var choice: usize = @intFromEnum(@field(cs, f));
+        var choice: usize = @backingInt(@field(cs, f));
         if (tdropdown(@src(), &marks, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 962 + k })) {
-            @field(cs, f) = @enumFromInt(choice);
+            @field(cs, f) = @fromBackingInt(@intCast(choice));
             changed = true;
         }
     }
@@ -25603,7 +25287,7 @@ fn pictureProperties(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) v
     const a = dvui.currentWindow().arena();
     const link = it.sketch.pictureLink(obj);
     const name = if (link) |l| l.name else "";
-    const image: layout.model.ObjectId = if (link) |l| @enumFromInt(@as(u32, @intCast(l.image))) else .none;
+    const image: layout.model.ObjectId = if (link) |l| @fromBackingInt(@intCast(@as(u32, @intCast(l.image)))) else .none;
     next_element = "object.picture-name";
     if (textProp("Name", name, 9750)) |typed| {
         _ = skEdit(.{ .picture_link = .{ .object = obj, .name = a.dupe(u8, typed) catch return, .image = image } });
@@ -25635,7 +25319,7 @@ fn pictureProperties(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) v
         defer row.deinit();
         propName("Fit");
         if (tdropdown(@src(), &fits, .{ .choice = &fit }, .{}, .{ .expand = .horizontal, .id_extra = 9752 })) if (fit != was) {
-            if (skEdit(.{ .picture_fit = .{ .object = obj, .fit = @enumFromInt(@as(u8, @intCast(fit))) } }) != null) refreshProblems();
+            if (skEdit(.{ .picture_fit = .{ .object = obj, .fit = @fromBackingInt(@intCast(@as(u8, @intCast(fit)))) } }) != null) refreshProblems();
         };
     }
 }
@@ -26146,9 +25830,9 @@ fn trackFlowProperties(pi: Parent, ri: usize) !void {
         defer row.deinit();
         propName(asElement("track.content"));
         const names = [_][]const u8{ "From the start", "Centered", "Back from the end" };
-        var choice: usize = @intFromEnum(alignment);
+        var choice: usize = @backingInt(alignment);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 20 })) {
-            alignment = @enumFromInt(choice);
+            alignment = @fromBackingInt(@intCast(choice));
             changed = true;
         }
     }
@@ -26162,7 +25846,7 @@ fn trackFlowProperties(pi: Parent, ri: usize) !void {
         gap = if (list.len == 1) list[0] else 0;
         changed = true;
     };
-    if (changed) try act(.setTrackFlow, .{pi, ri, alignment, indent, gap});
+    if (changed) try act(.setTrackFlow, .{ pi, ri, alignment, indent, gap });
 }
 
 /// A paragraph style's settings as fields (alignment, indents, first
@@ -26176,9 +25860,9 @@ fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const layo
         prop_marked = if (ref) |r| r.alignment != ps.alignment else false;
         propName("Lines");
         const names = [_][]const u8{ "From the start", "Centered", "Back from the end", "Justified" };
-        var choice: usize = @intFromEnum(ps.alignment);
+        var choice: usize = @backingInt(ps.alignment);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 904 + n })) {
-            ps.alignment = @enumFromInt(choice);
+            ps.alignment = @fromBackingInt(@intCast(choice));
             changed = true;
         }
     }
@@ -26211,9 +25895,9 @@ fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const layo
         prop_marked = if (ref) |r| r.tall != ps.tall else false;
         propName("Tall content");
         const names = [_][]const u8{ "Lines flow around it", "Its line moves down", "Fixed spacing (may overlap)" };
-        var choice: usize = @intFromEnum(ps.tall);
+        var choice: usize = @backingInt(ps.tall);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 919 + n })) {
-            ps.tall = @enumFromInt(choice);
+            ps.tall = @fromBackingInt(@intCast(choice));
             changed = true;
         }
     }
@@ -26316,9 +26000,9 @@ fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: 
         prop_marked = if (ref) |r| r.length != rule.length else false;
         propName(label ++ " length");
         const names = [_][]const u8{ "The column", "Between the indents", "Under the text" };
-        var choice: usize = @intFromEnum(rule.length);
+        var choice: usize = @backingInt(rule.length);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = base + 3 + n })) {
-            rule.length = @enumFromInt(choice);
+            rule.length = @fromBackingInt(@intCast(choice));
             changed = true;
         }
     }
@@ -26545,18 +26229,18 @@ fn styleRules(sid: layout.model.StyleId) !void {
         var tb: [32]u8 = undefined;
         next_element = std.fmt.allocPrint(dvui.currentWindow().arena(), "style.rules.{d}.kind", .{k + 1}) catch null;
         tagParent(std.fmt.bufPrint(&tb, "rule {d} kind", .{k + 1}) catch "rule");
-        var kind_choice: usize = if (r.kind) |kd| @as(usize, @intFromEnum(kd)) + 1 else 0;
+        var kind_choice: usize = if (r.kind) |kd| @as(usize, @backingInt(kd)) + 1 else 0;
         if (tdropdown(@src(), &kind_names, .{ .choice = &kind_choice }, .{}, .{ .id_extra = 4700 + k, .min_size_content = .{ .w = 90 } })) {
-            const kind: ?glyphic.Kind = if (kind_choice == 0) null else @enumFromInt(kind_choice - 1);
+            const kind: ?glyphic.Kind = if (kind_choice == 0) null else @fromBackingInt(@intCast(kind_choice - 1));
             _ = actM(key, .setStyleRule, .{ sid, r.kind, r.param, null }) catch {};
             _ = actM(key, .setStyleRule, .{ sid, kind, r.param, @as(?glyphic.Value, r.value) }) catch {};
             return;
         }
         next_element = std.fmt.allocPrint(dvui.currentWindow().arena(), "style.rules.{d}.parameter", .{k + 1}) catch null;
         tagParent(std.fmt.bufPrint(&tb, "rule {d} parameter", .{k + 1}) catch "rule");
-        var param_choice: usize = @intFromEnum(r.param);
+        var param_choice: usize = @backingInt(r.param);
         if (tdropdown(@src(), param_names, .{ .choice = &param_choice }, .{}, .{ .id_extra = 4800 + k, .min_size_content = .{ .w = 110 } })) {
-            const p: glyphic.Param = @enumFromInt(param_choice);
+            const p: glyphic.Param = @fromBackingInt(@intCast(param_choice));
             _ = actM(key, .setStyleRule, .{ sid, r.kind, r.param, null }) catch {};
             _ = actM(key, .setStyleRule, .{ sid, r.kind, p, @as(?glyphic.Value, glyphic.param.def(p).default) }) catch {};
             return;
@@ -26567,7 +26251,7 @@ fn styleRules(sid: layout.model.StyleId) !void {
             var vb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = 4950 + k, .gravity_y = 0.5 });
             defer vb.deinit();
             next_element = std.fmt.allocPrint(dvui.currentWindow().arena(), "style.rules.{d}.value", .{k + 1}) catch null;
-        tagParent(std.fmt.bufPrint(&tb, "rule {d} value", .{k + 1}) catch "rule");
+            tagParent(std.fmt.bufPrint(&tb, "rule {d} value", .{k + 1}) catch "rule");
             if (valueEditor(r.param, &v, false, 4900 + k)) {
                 _ = actM(key, .setStyleRule, .{ sid, r.kind, r.param, @as(?glyphic.Value, v) }) catch {};
             }
@@ -27046,7 +26730,7 @@ fn duplicatePrototype(id: layout.model.PrototypeId) !void {
     var cb: [100]u8 = undefined;
     const stem = std.fmt.bufPrint(&cb, "{s}Copy", .{layout.names.identifier(&ib, state.model.proto(id).name, "Prototype")}) catch "PrototypeCopy";
     const name = state.model.freshOrSame(&name_buf, .prototypes, stem, "PrototypeCopy");
-    state.context = .{ .prototype = try act(.duplicatePrototype, .{id, name}) };
+    state.context = .{ .prototype = try act(.duplicatePrototype, .{ id, name }) };
 }
 
 /// An editable text property. Returns the new text once accepted (Enter,
@@ -27184,7 +26868,7 @@ fn stylesProperties() !void {
     heading("From a math package", .{}, 10);
     for (layout.fonts.packages, 0..) |pkg, i| {
         var lb: [64]u8 = undefined;
-        keyButtonText(@src(), ui_labels.fmt(&lb, "styles.package.add", .{pkg.name}), @intCast(i), .{ .expand = .horizontal, .id_extra = 11 + i , .tag = listTag("styles.package", pkg.name)});
+        keyButtonText(@src(), ui_labels.fmt(&lb, "styles.package.add", .{pkg.name}), @intCast(i), .{ .expand = .horizontal, .id_extra = 11 + i, .tag = listTag("styles.package", pkg.name) });
     }
 }
 
@@ -27314,8 +26998,8 @@ fn paintEditor(paint: layout.art.Paint, n: usize) ?layout.art.Paint {
         defer row.deinit();
         propName("Fill kind");
         const kinds = [_][]const u8{ "none", "one color", "a gradient" };
-        var choice: usize = @intFromEnum(std.meta.activeTag(p.fill));
-        if (tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @intFromEnum(std.meta.activeTag(p.fill))) {
+        var choice: usize = @backingInt(std.meta.activeTag(p.fill));
+        if (tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(std.meta.activeTag(p.fill))) {
             const first: layout.art.Color = switch (p.fill) {
                 .none => .hex("#ffffff"),
                 .solid => |c| c,
@@ -27665,7 +27349,7 @@ fn sizeProperty(id: TileId, axis: enum { horizontal, vertical }) !void {
         defer row.deinit();
         propName(if (horizontal) "Width, u" else "Height, u");
         if (accepted.numberField(@src(), f64, size, 0.25, 100, .{ .expand = .horizontal, .id_extra = n })) |v| {
-            if (horizontal) try act(.setTileSize, .{id, v, t.h}) else try act(.setTileSize, .{id, t.w, v});
+            if (horizontal) try act(.setTileSize, .{ id, v, t.h }) else try act(.setTileSize, .{ id, t.w, v });
         }
         return;
     }
@@ -27693,7 +27377,7 @@ fn sizeProperty(id: TileId, axis: enum { horizontal, vertical }) !void {
     propName(name);
     var picked = choice.?;
     if (tdropdown(@src(), names[0..listed], .{ .choice = &picked }, .{}, .{ .expand = .horizontal }) and picked < sizes.len) {
-        if (horizontal) try act(.setTileSize, .{id, sizes[picked], t.h}) else try act(.setTileSize, .{id, t.w, sizes[picked]});
+        if (horizontal) try act(.setTileSize, .{ id, sizes[picked], t.h }) else try act(.setTileSize, .{ id, t.w, sizes[picked] });
     }
 }
 
@@ -28738,7 +28422,6 @@ pub var canvas_id: ?dvui.Id = null;
 /// How opaque the case overlay is over the canvas.
 const palette_alpha = 0.6;
 
-
 /// The palette's choices for a region: tile lengths along its tracks (the
 /// prototype's allowed sizes, or its steps from the smallest) and blank
 /// lengths (multiples of its step), ten of each at most.
@@ -29213,7 +28896,7 @@ fn fitRegion(pi: Parent, region: usize) bool {
         if (f.region != region) continue;
         const r = state.model.regionsIn(pi)[region];
         if (!(f.natural > 0) or @abs(f.natural - r.segmentLength()) < 1e-9) return false;
-        act(.setSegmentLength, .{pi, region, f.natural}) catch return false;
+        act(.setSegmentLength, .{ pi, region, f.natural }) catch return false;
         return true;
     }
     return false;
@@ -29936,7 +29619,7 @@ fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: 
     switch (kind) {
         .tile => {
             const pal = paletteFor(c.parent, c.region) orelse return;
-            _ = act(.insertTile, .{c.parent, c.region, c.index, pal.prototype, size}) catch return;
+            _ = act(.insertTile, .{ c.parent, c.region, c.index, pal.prototype, size }) catch return;
         },
         .blank => {
             const pal = paletteFor(c.parent, c.region) orelse return;
@@ -29944,12 +29627,12 @@ fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: 
             // are; a blank is stored in its track's unit.
             const r = state.model.regionsIn(c.parent)[c.region];
             const unit = state.model.proto(pal.prototype).unitIn(r.pitch);
-            _ = act(.insertBlank, .{c.parent, c.region, c.index, size * unit / r.pitch}) catch return;
+            _ = act(.insertBlank, .{ c.parent, c.region, c.index, size * unit / r.pitch }) catch return;
         },
         .hard_break => {
             // With the track's indent, a blank follows: the cursor goes past
             // it, to where the new paragraph's content starts.
-            const n = act(.insertBreak, .{c.parent, c.region, c.index}) catch return;
+            const n = act(.insertBreak, .{ c.parent, c.region, c.index }) catch return;
             track_cursor.?.index += n;
             return;
         },
@@ -29957,11 +29640,11 @@ fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: 
             // The new paragraph takes the style of the one it splits; at
             // its end, that style's next (FrameMaker's Next ¶ Tag).
             const style = state.model.paragraphStyleAfter(c.parent, c.region, c.index);
-            act(.insertParagraph, .{c.parent, c.region, c.index, style}) catch return;
+            act(.insertParagraph, .{ c.parent, c.region, c.index, style }) catch return;
         },
         .run => {
             const style = typingStyle(c.parent, c.region) orelse return;
-            act(.insertRun, .{c.parent, c.region, c.index, .{ .style = style, .content = "" }}) catch return;
+            act(.insertRun, .{ c.parent, c.region, c.index, .{ .style = style, .content = "" } }) catch return;
             focus_expression = true;
         },
     }
@@ -30152,7 +29835,7 @@ fn pickAt(p: *const EqParse, q: CanvasEq) ?glyphic.Id {
     if (q.head_end) |end| {
         for (p.e.nodes.items, 0..) |n, k| {
             if (!n.live or n.kind == .row) continue;
-            const id: glyphic.Id = @enumFromInt(k);
+            const id: glyphic.Id = @fromBackingInt(@intCast(k));
             if (id == p.e.root) continue;
             const sp = p.spans.get(id);
             if (sp.start == h and sp.end == end) return id;
@@ -30170,7 +29853,7 @@ fn eqStops(a: std.mem.Allocator, p: *const EqParse) []EqStop {
     var out: std.ArrayList(EqStop) = .empty;
     for (p.e.nodes.items, 0..) |n, k| {
         if (!n.live) continue;
-        const id: glyphic.Id = @enumFromInt(k);
+        const id: glyphic.Id = @fromBackingInt(@intCast(k));
         if (id == p.e.root or n.kind == .soft_hyphen) continue;
         const sp = p.spans.get(id);
         if (sp.start == glyphic.entry.Span.none.start) continue;
@@ -30194,7 +29877,7 @@ fn eqStops(a: std.mem.Allocator, p: *const EqParse) []EqStop {
 fn headAt(p: *const EqParse, at: u32) ?glyphic.Id {
     for (p.e.nodes.items, 0..) |n, k| {
         if (!n.live or !n.kind.hasHead()) continue;
-        const id: glyphic.Id = @enumFromInt(k);
+        const id: glyphic.Id = @fromBackingInt(@intCast(k));
         if (p.spans.get(id).start == at) return id;
     }
     return null;
@@ -30344,8 +30027,8 @@ fn eqPlaces(a: std.mem.Allocator, src: []const u8, math: bool) []u32 {
         out.append(a, c.end) catch {};
     }
     if (eqParse(a, src, math)) |p| for (p.e.nodes.items, 0..) |n, k| {
-        if (!n.live or n.kind != .row or k == @intFromEnum(p.e.root)) continue;
-        const sp = p.spans.get(@enumFromInt(k));
+        if (!n.live or n.kind != .row or k == @backingInt(p.e.root)) continue;
+        const sp = p.spans.get(@fromBackingInt(@intCast(k)));
         if (sp.start == glyphic.entry.Span.none.start) continue;
         out.append(a, sp.start) catch {};
         out.append(a, sp.end) catch {};
@@ -31561,9 +31244,9 @@ fn guideProperties(space: usize, index: usize) void {
         defer row.deinit();
         propName("Held");
         const names = [_][]const u8{ "free", "its angle", "horizontal", "vertical" };
-        var c: usize = @intFromEnum(g.lock);
-        if (tdropdown(@src(), &names, .{ .choice = &c }, .{}, .{ .expand = .horizontal }) and c != @intFromEnum(g.lock)) {
-            actM(mergeKey(.{ "guide lock", g.id }), .setGuide, .{ space, index, g.at, g.angle, @as(layout.model.GuideLock, @enumFromInt(c)) }) catch {};
+        var c: usize = @backingInt(g.lock);
+        if (tdropdown(@src(), &names, .{ .choice = &c }, .{}, .{ .expand = .horizontal }) and c != @backingInt(g.lock)) {
+            actM(mergeKey(.{ "guide lock", g.id }), .setGuide, .{ space, index, g.at, g.angle, @as(layout.model.GuideLock, @fromBackingInt(@intCast(c))) }) catch {};
         }
     }
     keyButton(@src(), "remove", 0, .{ .expand = .horizontal, .id_extra = 6, .margin = .{ .y = 6 }, .tag = "guide.remove" });
@@ -33254,7 +32937,7 @@ fn flowProperties(id: layout.model.ObjectId) void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         defer row.deinit();
         propName("Name");
-        if (accepted.textField(@src(), f.name, .{ .expand = .horizontal, .id_extra = @intFromEnum(id) }, .{}, accepted.nonEmpty)) |name| act(.renameFlow, .{ id, name }) catch {};
+        if (accepted.textField(@src(), f.name, .{ .expand = .horizontal, .id_extra = @backingInt(id) }, .{}, accepted.nonEmpty)) |name| act(.renameFlow, .{ id, name }) catch {};
     }
     {
         // Its entry style: changed, its text is not converted.
@@ -33262,8 +32945,8 @@ fn flowProperties(id: layout.model.ObjectId) void {
         defer row.deinit();
         propName(asElement("flow.markup"));
         const names = [_][]const u8{ "LaTeX-style", "Markdown (no HTML)", "Typst-style" };
-        var choice: usize = @intFromEnum(f.markup);
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 5 })) actV(.setFlowMarkup, .{ id, @as(layout.model.Markup, @enumFromInt(choice)) });
+        var choice: usize = @backingInt(f.markup);
+        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 5 })) actV(.setFlowMarkup, .{ id, @as(layout.model.Markup, @fromBackingInt(@intCast(choice))) });
     }
     if (f.tracks.items.len == 0) {
         propText("Tracks", "{s}", .{"none: unplaced"}, 2);
@@ -33317,8 +33000,8 @@ fn galleyProperties(pi: Parent, ri: usize) void {
             defer row.deinit();
             propName(asElement("flow-editor.markup"));
             const names = [_][]const u8{ "LaTeX-style", "Markdown (no HTML)", "Typst-style" };
-            var choice: usize = @intFromEnum(flow_editor_markup);
-            if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3 })) setFlowEditorMarkup(@enumFromInt(choice));
+            var choice: usize = @backingInt(flow_editor_markup);
+            if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3 })) setFlowEditorMarkup(@fromBackingInt(@intCast(choice)));
         }
     }
     if (state.model.trackFlow(pi, ri)) |f| flowProperties(f.id);
@@ -33830,7 +33513,6 @@ fn selectionMovable() bool {
     return movable;
 }
 
-
 // Engagement points ---------------------------------------------------------
 //
 // As in sketches, the pointer engages what it is near: every container on
@@ -33988,7 +33670,7 @@ fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
     const by_d = struct {
         fn lt(_: void, x: EngageHit, y: EngageHit) bool {
             if (@abs(x.d - y.d) > 0.5) return x.d < y.d;
-            return @intFromEnum(x.kind) < @intFromEnum(y.kind);
+            return @backingInt(x.kind) < @backingInt(y.kind);
         }
     }.lt;
     std.mem.sort(EngageHit, points.items, {}, by_d);
@@ -34007,7 +33689,7 @@ fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
 /// whether locked, where an edge's point is).
 fn engageKey() u64 {
     const t = engageTarget() orelse return 0;
-    return mergeKey(.{ t.id, @intFromEnum(t.kind), t.edges.left, t.edges.right, t.edges.bottom, t.edges.top, @as(i64, @intFromFloat(@round(t.at.x * 100))), @as(i64, @intFromFloat(@round(t.at.y * 100))), engage_lock != null });
+    return mergeKey(.{ t.id, @backingInt(t.kind), t.edges.left, t.edges.right, t.edges.bottom, t.edges.top, @as(i64, @intFromFloat(@round(t.at.x * 100))), @as(i64, @intFromFloat(@round(t.at.y * 100))), engage_lock != null });
 }
 
 /// What a press would engage: the locked point, else the nearest.
@@ -34279,7 +33961,6 @@ fn drawEngagement(area: dvui.Rect.Physical) void {
     }
     annunciate(area, q, engageText(h));
 }
-
 
 // The spark as the cursor --------------------------------------------------
 //
@@ -35969,7 +35650,7 @@ fn skToolIcon(t: SkTool) icons.GIcon {
 /// The geometry button tool `t` belongs to.
 fn skGeoOf(t: SkTool) ?SkGeo {
     for (sk_geo_tools, 0..) |tools, g| for (tools) |x| {
-        if (x == t) return @enumFromInt(g);
+        if (x == t) return @fromBackingInt(@intCast(g));
     };
     return null;
 }
@@ -35990,7 +35671,7 @@ pub fn skChooseTool(t: SkTool) void {
     sk_nclicks = 0;
     sk_lock = null;
     sk_xf = false;
-    if (skGeoOf(t)) |g| sk_geo_last[@intFromEnum(g)] = t;
+    if (skGeoOf(t)) |g| sk_geo_last[@backingInt(g)] = t;
     // Selection first: closed paths chosen are tessellated at once.
     if (t == .tessellate) skTessellateSelection();
 }
@@ -36032,7 +35713,7 @@ fn skFoundCloses(s: *const skl.Sketch, fs: []const skl.pieces.Found) bool {
 /// M: the active button's next sub-option it allows.
 fn skCycleTool() void {
     const g = skGeoOf(sk_tool) orelse return;
-    const tools = sk_geo_tools[@intFromEnum(g)];
+    const tools = sk_geo_tools[@backingInt(g)];
     var k: usize = for (tools, 0..) |x, i| {
         if (x == sk_tool) break i;
     } else 0;
@@ -36099,7 +35780,7 @@ fn skToggleConstruction() void {
 fn skSetConstruction(on: bool) void {
     sk_construction = on;
     if (!on and (sk_tool == .ray or sk_tool == .line)) skChooseTool(.segment);
-    if (!on) sk_geo_last[@intFromEnum(SkGeo.line)] = .segment;
+    if (!on) sk_geo_last[@backingInt(SkGeo.line)] = .segment;
 }
 var sk_tool: SkTool = .none;
 /// The Transform tool in the sketch editor (Q): a drag rotates, skews or
@@ -36753,10 +36434,10 @@ fn sketchInkProperties() void {
             defer row.deinit();
             propName("Cap");
             const caps = [_][]const u8{ "Butt", "Round", "Square" };
-            var cap: usize = @intFromEnum(st.stroke.cap);
+            var cap: usize = @backingInt(st.stroke.cap);
             if (tdropdown(@src(), &caps, .{ .choice = &cap }, .{}, .{ .expand = .horizontal, .id_extra = 8201 })) {
                 var next = st.stroke;
-                next.cap = @enumFromInt(cap);
+                next.cap = @fromBackingInt(@intCast(cap));
                 // A preset's dashes stay that preset (its lengths for the
                 // new caps, which reach past a dash's ends or don't).
                 if (dashPreset(st.stroke)) |d| if (d > 0) {
@@ -36773,10 +36454,10 @@ fn sketchInkProperties() void {
             defer row.deinit();
             propName("Join");
             const joins = [_][]const u8{ "Miter", "Round", "Bevel" };
-            var join: usize = @intFromEnum(st.stroke.join);
+            var join: usize = @backingInt(st.stroke.join);
             if (tdropdown(@src(), &joins, .{ .choice = &join }, .{}, .{ .expand = .horizontal, .id_extra = 8202 })) {
                 var next = st.stroke;
-                next.join = @enumFromInt(join);
+                next.join = @fromBackingInt(@intCast(join));
                 actV(.setStrokeStyle, .{ st.id, st.name, next });
             }
         }
@@ -36951,7 +36632,7 @@ fn sketchFillProperties() void {
             defer row.deinit();
             propName("Pattern");
             const kinds = [_][]const u8{ "Solid", "Hatch", "Image" };
-            var k: usize = @intFromEnum(std.meta.activeTag(st.pattern));
+            var k: usize = @backingInt(std.meta.activeTag(st.pattern));
             if (tdropdown(@src(), &kinds, .{ .choice = &k }, .{}, .{ .expand = .horizontal, .id_extra = 8183 })) {
                 if (k == 2) {
                     // The document's first image, or one asked for.
@@ -39738,8 +39419,8 @@ const EqualSets = struct {
                     .radius => "r",
                     .angle => "θ",
                 };
-                const n = counts[@intFromEnum(m.kind)];
-                counts[@intFromEnum(m.kind)] += 1;
+                const n = counts[@backingInt(m.kind)];
+                counts[@backingInt(m.kind)] += 1;
                 const name = switch (n) {
                     0 => base,
                     1 => std.fmt.allocPrint(ar, "{s}′", .{base}) catch base,
@@ -40437,7 +40118,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 sk_seg_drag = null;
                 sk_pull = null;
                 sk_path_drag = null;
-    sk_path_drag = null;
+                sk_path_drag = null;
             } else if (sk_dim_drag) |d| {
                 if (!d.moved) skClickSelect(.{ .constraint = d.c }, false);
                 sk_dim_drag = null;
@@ -40906,7 +40587,7 @@ fn drawSketchPictures(area: dvui.Rect.Physical, it: SkPlace, alpha: f32) void {
     for (pics) |g| {
         const link = s.pictureLink(g) orelse continue;
         if (link.image == 0) continue;
-        const tex = imageFileTexture(@enumFromInt(@as(u32, @intCast(link.image)))) orelse continue;
+        const tex = imageFileTexture(@fromBackingInt(@intCast(@as(u32, @intCast(link.image))))) orelse continue;
         const shp = lib.pictureShape(s, g) orelse continue;
         const uv = shp.uv() orelse continue;
         const quad = [4]geom.Point{ shp.bl, shp.br, .{ .x = shp.br.x + shp.tl.x - shp.bl.x, .y = shp.br.y + shp.tl.y - shp.bl.y }, shp.tl };
@@ -41907,7 +41588,7 @@ fn sketchPalette() void {
         }
         const names = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet" };
         inline for (names, 0..) |name, gi| {
-            const on = if (skGeoOf(sk_tool)) |x| @intFromEnum(x) == gi else false;
+            const on = if (skGeoOf(sk_tool)) |x| @backingInt(x) == gi else false;
             // The icon of the variant it places next.
             const tvg = icons.gravenAny(skToolIcon(sk_geo_last[gi])) orelse dvui.entypo.dot_single;
             // A tool with variants: a ▾ in its corner for their strip.
@@ -41978,8 +41659,14 @@ fn variantStrip(items: []const StripItem) void {
         const k = e.evt.key;
         if (k.action != .down) continue;
         const n: ?usize = switch (k.code) {
-            .one, .kp_1 => 0, .two, .kp_2 => 1, .three, .kp_3 => 2, .four, .kp_4 => 3,
-            .five, .kp_5 => 4, .six, .kp_6 => 5, .seven, .kp_7 => 6, .eight, .kp_8 => 7,
+            .one, .kp_1 => 0,
+            .two, .kp_2 => 1,
+            .three, .kp_3 => 2,
+            .four, .kp_4 => 3,
+            .five, .kp_5 => 4,
+            .six, .kp_6 => 5,
+            .seven, .kp_7 => 6,
+            .eight, .kp_8 => 7,
             else => null,
         };
         const i = n orelse continue;
@@ -42020,12 +41707,12 @@ fn skVariantStrip() void {
     for (tools, 0..) |t, i| {
         const allowed = skToolAllowed(t);
         const id = std.fmt.allocPrint(ar, "sketch.tool.{s}", .{skToolId(t)}) catch return;
-        recordDrawn(id, @intFromEnum(t));
+        recordDrawn(id, @backingInt(t));
         items[i] = .{
             .tag = uniqueTag(id),
             .icon = icons.gravenAny(skToolIcon(t)) orelse dvui.entypo.dot_single,
             .tip = std.fmt.allocPrint(ar, "{s}: {s}{s}", .{ tool_name, skToolName(t), if (allowed) "" else " (construction only: G N first)" }) catch "",
-            .arg = @intFromEnum(t),
+            .arg = @backingInt(t),
             .on = sk_tool == t,
             .allowed = allowed,
         };
@@ -42104,7 +41791,7 @@ fn sketchConstrainKeys() void {
         var kb: [48]u8 = undefined;
         ribbon_next_badge = if (k.key_action) |ka| keymap.shortcutPreferring(&kb, kmode("sketch"), kact(ka), 0, false) else null;
         var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), k.id, icons.gravenAny(k.icon) orelse dvui.entypo.link, @intFromEnum(k.k), .{ .id_extra = 100 + i, .data_out = &wd, .tag = uniqueTag(k.id) });
+        keyIcon(@src(), k.id, icons.gravenAny(k.icon) orelse dvui.entypo.link, @backingInt(k.k), .{ .id_extra = 100 + i, .data_out = &wd, .tag = uniqueTag(k.id) });
         var tb: [96]u8 = undefined;
         dvui.tooltip(@src(), .{ .active_rect = wd.borderRectScale().r }, "{s}", .{ui_labels.fill(&tb, ui_labels.get("sketch.constrain.tip"), .{ui_labels.get(k.id)})}, .{ .id_extra = 100 + i });
     }
@@ -42411,7 +42098,6 @@ fn skGivenNow(locked: bool) SkClickGiven {
     }
     return g;
 }
-
 
 /// The canvas area in physical pixels, from the last frame.
 fn canvasArea() dvui.Rect.Physical {
@@ -43038,16 +42724,16 @@ fn reference3dProperties(index: usize) void {
     }
     {
         const names = [_][]const u8{ "z", "y", "x" };
-        if (choiceRow("Up axis", &names, @intFromEnum(r.up), 3)) |k| {
-            next.up = @enumFromInt(k);
+        if (choiceRow("Up axis", &names, @backingInt(r.up), 3)) |k| {
+            next.up = @fromBackingInt(@intCast(k));
             changed = true;
         }
     }
     if (layout.meshfile.kindOf(r.path) != null) {
         // A mesh file doesn't say its unit (STEP does).
         const names = [_][]const u8{ "mm", "cm", "m", "inch" };
-        if (choiceRow("File unit", &names, @intFromEnum(r.units), 5)) |k| {
-            next.units = @enumFromInt(k);
+        if (choiceRow("File unit", &names, @backingInt(r.units), 5)) |k| {
+            next.units = @fromBackingInt(@intCast(k));
             changed = true;
         }
     }
@@ -43409,8 +43095,6 @@ var proto_sk_off: [2]f64 = .{ 0, 0 };
 var proto_sk_centred = false;
 const placed_from_names = [_][]const u8{ "its corner", "its center" };
 var proto_preview: [2]f64 = .{ 1, 1 };
-
-
 
 fn prototypeSketch(id: layout.model.PrototypeId) void {
     const saved_group = pushGroup("prototype.sketch");
@@ -44288,11 +43972,11 @@ fn appOp(name: []const u8, json: []const u8, key: u64, out: *std.Io.Writer) i32 
         refreshProblems();
         dvui.refresh(null, @src(), null);
     }
-    return @intFromEnum(st);
+    return @backingInt(st);
 }
 
 fn appRead(path: []const u8, out: *std.Io.Writer) i32 {
-    return @intFromEnum(layout.extapi.read(&state.model, path, out));
+    return @backingInt(layout.extapi.read(&state.model, path, out));
 }
 
 fn appOps(out: *std.Io.Writer) void {

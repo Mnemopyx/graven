@@ -26,7 +26,7 @@ pub const Theme = enum {
     }
 
     pub fn next(t: Theme) Theme {
-        return all[(@as(usize, @intFromEnum(t)) + 1) % all.len];
+        return all[(@as(usize, @backingInt(t)) + 1) % all.len];
     }
 };
 

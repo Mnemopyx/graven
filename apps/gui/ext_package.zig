@@ -274,7 +274,6 @@ test "ext_package: a stored zip, read back; toml fields; api versions" {
 }
 
 test "ext_package: a deflated zip from another tool" {
-
     const a = std.testing.allocator;
     var raw: std.Io.Writer.Allocating = try .initCapacity(a, 1024);
     defer raw.deinit();

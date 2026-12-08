@@ -55,7 +55,7 @@ pub const Section = struct {
 /// triangles left out, such as a ground plane), in the plane's own
 /// coordinates (`Axis.plane`).
 pub fn slice(a: std.mem.Allocator, pos: []const [3]f32, tris: []const [3]u32, skip: ?[]const bool, axis: Axis, at: f64) std.mem.Allocator.Error!Section {
-    const k: usize = @intFromEnum(axis);
+    const k: usize = @backingInt(axis);
     const uv = axis.plane();
     var out: std.ArrayList(Seg) = .empty;
     var lo: [2]f64 = .{ std.math.inf(f64), std.math.inf(f64) };

@@ -77,7 +77,7 @@ pub const Layout = struct {
     tools_height: f32 = 260,
 
     pub fn pane(l: *const Layout, id: PaneId) PaneSet {
-        return l.panes[@intFromEnum(id)];
+        return l.panes[@backingInt(id)];
     }
 };
 
@@ -174,7 +174,7 @@ pub fn read(cfg: anytype, name: []const u8) Layout {
     var l = builtin(name) orelse builtins[0].layout;
     var kb: [160]u8 = undefined;
     for (std.enums.values(PaneId)) |pid| {
-        const set = &l.panes[@intFromEnum(pid)];
+        const set = &l.panes[@backingInt(pid)];
         if (cfg.get(key(&kb, name, pid, "mode"))) |v| if (v == .string) if (Mode.parse(v.string)) |m| {
             set.mode = m;
         };
@@ -189,7 +189,7 @@ pub fn read(cfg: anytype, name: []const u8) Layout {
         l.tools_height = std.math.clamp(f, height_min, height_max);
     };
     // The right column has one width: the properties' sets the tools'.
-    l.panes[@intFromEnum(PaneId.tools)].size = l.panes[@intFromEnum(PaneId.properties)].size;
+    l.panes[@backingInt(PaneId.tools)].size = l.panes[@backingInt(PaneId.properties)].size;
     return l;
 }
 
