@@ -7560,6 +7560,150 @@ fn generatedProperties(id: ObjectId) void {
         std.fmt.bufPrint(&lb, "Its extension could not make it · {s}", .{x.name}) catch "";
     dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 6 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = muted } });
     if (gc) |c| if (dvui.button(@src(), "Export as STEP", .{}, .{ .margin = .{ .y = 4 } })) extExport(gnow.*, c);
+    if (gc) |c| projectionRows(id, c);
+}
+
+/// A face of a 3D object's box a sketch is projected onto (its plane's
+/// normal outward, the sketch's y up the face, or away from the front
+/// on top and bottom; the origin the object's own, carried onto it).
+const ProjectionFace = enum {
+    top,
+    bottom,
+    front,
+    back,
+    left,
+    right,
+    const names = [_][]const u8{ "Top", "Bottom", "Front", "Back", "Left", "Right" };
+
+    /// Its plane on the box `lo`..`hi` (the object's own frame).
+    fn plane(f: ProjectionFace, lo: [3]f64, hi: [3]f64) struct { o: [3]f64, x: [3]f64, n: [3]f64 } {
+        return switch (f) {
+            .top => .{ .o = .{ 0, 0, hi[2] }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } },
+            .bottom => .{ .o = .{ 0, 0, lo[2] }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, -1 } },
+            .front => .{ .o = .{ 0, lo[1], 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } },
+            .back => .{ .o = .{ 0, hi[1], 0 }, .x = .{ -1, 0, 0 }, .n = .{ 0, 1, 0 } },
+            .left => .{ .o = .{ lo[0], 0, 0 }, .x = .{ 0, -1, 0 }, .n = .{ -1, 0, 0 } },
+            .right => .{ .o = .{ hi[0], 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } },
+        };
+    }
+
+    /// The face a plane's normal points out of, if it is one of these.
+    fn of(n: [3]f64) ?ProjectionFace {
+        for (0..names.len) |k| {
+            const f: ProjectionFace = @enumFromInt(k);
+            const q = f.plane(@splat(0), @splat(0)).n;
+            if (vdot(q, n) > 1 - 1e-9) return f;
+        }
+        return null;
+    }
+};
+
+/// A sketch (a round hole and a slot) projected into the chosen generated
+/// object's front, 3 mm in: through its front wall.
+fn projectionSample() void {
+    const gid = switch (state.context) {
+        .generated => |id| id,
+        else => return,
+    };
+    const g = state.model.generatedPtr(gid) orelse return;
+    const gc = genCache(g.*) orelse return;
+    const b = genBox3(gc);
+    const mid = (b.lo[2] + b.hi[2]) / 2;
+    const idx = act(.addSketchSpace, .{"Front cut"}) catch return;
+    _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = -9, .y = mid }, .r = 4.5 } } }) catch return;
+    _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .slot = .{ .c0 = .{ .x = 4, .y = mid + 3 }, .c1 = .{ .x = 12, .y = mid - 3 }, .r = 2.5 } } }) catch return;
+    _ = act(.addProjection, .{ gid, projectionOn(state.model.sketches.items[idx].id, .front, gc, 3) }) catch |e| std.log.warn("projection: {s}", .{@errorName(e)});
+}
+
+/// The box of generated object `gc`'s mesh, in its own frame.
+fn genBox3(gc: *const GenCache) struct { lo: [3]f64, hi: [3]f64 } {
+    var lo: [3]f64 = @splat(std.math.inf(f64));
+    var hi: [3]f64 = @splat(-std.math.inf(f64));
+    for (gc.mesh.pos) |p| for (0..3) |k| {
+        lo[k] = @min(lo[k], p[k]);
+        hi[k] = @max(hi[k], p[k]);
+    };
+    return .{ .lo = lo, .hi = hi };
+}
+
+/// A projection onto face `f` of generated object `gc`, `depth` mm in
+/// from it (0: through all).
+fn projectionOn(sketch: ObjectId, f: ProjectionFace, gc: *const GenCache, depth: f64) layout.model.Projection {
+    const b = genBox3(gc);
+    const pl = f.plane(b.lo, b.hi);
+    return .{ .sketch = sketch, .origin = pl.o, .x = pl.x, .normal = pl.n, .from = if (depth > 0) -depth else null, .to = null };
+}
+
+fn optEql(a: ?f64, b: ?f64) bool {
+    return if (a) |x| (if (b) |y| x == y else false) else b == null;
+}
+
+fn projectionEql(a: layout.model.Projection, b: layout.model.Projection) bool {
+    return a.sketch == b.sketch and std.mem.eql(f64, &a.origin, &b.origin) and std.mem.eql(f64, &a.x, &b.x) and std.mem.eql(f64, &a.normal, &b.normal) and
+        optEql(a.from, b.from) and optEql(a.to, b.to);
+}
+
+/// Generated object `id`'s projections (sketches cut into it), each its
+/// sketch, the face it is on and how deep it goes, and one to add.
+fn projectionRows(id: ObjectId, gc: *const GenCache) void {
+    const g = state.model.generatedPtr(id) orelse return;
+    const m = &state.model;
+    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
+    dvui.labelNoFmt(@src(), "Projections", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
+    {
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
+        tl.addText("A sketch's profiles swept in from a face and cut away.", .{ .color_text = .{ .color = muted } });
+        tl.deinit();
+    }
+    const ar = dvui.currentWindow().arena();
+    var names: std.ArrayList([]const u8) = .empty;
+    var ids: std.ArrayList(ObjectId) = .empty;
+    for (m.sketches.items) |*it| {
+        names.append(ar, it.name) catch return;
+        ids.append(ar, it.id) catch return;
+    }
+    for (g.projections, 0..) |p, i| {
+        var item = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = i, .expand = .horizontal, .margin = .{ .y = 4 } });
+        defer item.deinit();
+        var next = p;
+        var gone = false;
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+            defer row.deinit();
+            var sk: usize = std.mem.indexOfScalar(ObjectId, ids.items, p.sketch) orelse 0;
+            if (dvui.dropdown(@src(), names.items, .{ .choice = &sk }, .{}, .{ .min_size_content = .{ .w = 100 }, .gravity_y = 0.5 })) next.sketch = ids.items[sk];
+            var depth: f64 = if (p.from) |d| -d else 0;
+            const te = dvui.textEntryNumber(@src(), f64, .{ .value = &depth, .min = 0, .max = 10000 }, (dvui.Options{ .gravity_y = 0.5, .margin = .{ .x = 6 } }).min_sizeM(4, 1));
+            if (te.enter_pressed and te.value == .Valid) next.from = if (depth > 0) -depth else null;
+            dvui.labelNoFmt(@src(), if (next.from == null) "mm (through all)" else "mm deep", .{}, .{ .gravity_y = 0.5 });
+        }
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
+            defer row.deinit();
+            const face = ProjectionFace.of(p.normal);
+            for (ProjectionFace.names, 0..) |fname, k| {
+                const on = face != null and @intFromEnum(face.?) == k;
+                if (dvui.button(@src(), fname, .{}, .{ .id_extra = k, .style = if (on) .highlight else .control, .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 }, .margin = .{ .w = 2 }, .font = dvui.Font.theme(.body).larger(-2) }) and !on) {
+                    next = projectionOn(next.sketch, @enumFromInt(k), gc, if (p.from) |d| -d else 0);
+                }
+            }
+            if (dvui.button(@src(), "Remove", .{}, .{ .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 }, .margin = .{ .x = 6 }, .font = dvui.Font.theme(.body).larger(-2) })) gone = true;
+        }
+        if (gone) {
+            _ = act(.removeProjection, .{ id, i }) catch tell("It could not be removed. ");
+            return;
+        }
+        if (!projectionEql(next, p)) {
+            _ = act(.setProjection, .{ id, i, next }) catch tell("It could not be changed. ");
+            return;
+        }
+    }
+    if (ids.items.len == 0) {
+        dvui.labelNoFmt(@src(), "Draw a sketch to project one into it.", .{}, .{ .color_text = .{ .color = muted } });
+    } else if (dvui.button(@src(), "Project a sketch into it", .{}, .{ .margin = .{ .y = 4 } })) {
+        // The newest sketch, onto the front, through the wall in front.
+        _ = act(.addProjection, .{ id, projectionOn(ids.items[ids.items.len - 1], .front, gc, 3) }) catch tell("It could not be projected. ");
+    }
 }
 
 /// What a generated object is made into, kept for its arguments: the
@@ -7579,7 +7723,7 @@ const gen_colour: layout.model.FabColour = .{ .name = "PLA", .color = .{ .r = 0x
 /// meshed, or as last made while its arguments are the same; null when
 /// its extension is missing or failed.
 fn genCache(g: layout.model.Generated) ?*GenCache {
-    const h = std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation);
+    const h = std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation) ^ projectionsHash(g);
     if (gen_cache.getPtr(g.id)) |gc| {
         if (gc.args_hash == h) return if (gc.solid != null) gc else null;
         if (gc.solid) |s| occt3d.freeSolid(s);
@@ -7589,8 +7733,9 @@ fn genCache(g: layout.model.Generated) ?*GenCache {
     var gc: GenCache = .{ .args_hash = h, .arena = .init(state.gpa), .solid = null, .mesh = .{}, .top = .{ .vertices = &.{}, .triangles = &.{} }, .box = .empty };
     defer gen_cache.put(state.gpa, g.id, gc) catch {};
     const index = wasm_widgets.indexOf(g.extension) orelse return null;
-    const s = wasm_widgets.solidFor(index, g.operation, g.args) orelse return null;
+    const made = wasm_widgets.solidFor(index, g.operation, g.args) orelse return null;
     const a = gc.arena.allocator();
+    const s = projectInto(a, g, made);
     gc.mesh = occt3d.meshSolid(a, s, 0.05, gen_colour) catch {
         occt3d.freeSolid(s);
         return null;
@@ -7604,6 +7749,51 @@ fn genCache(g: layout.model.Generated) ?*GenCache {
     gc.solid = s;
     gen_cache.put(state.gpa, g.id, gc) catch return null;
     return gen_cache.getPtr(g.id);
+}
+
+/// What generated object `g`'s projections take, hashed: each one's plane
+/// and reach and its sketch's edges as they stand (0: none).
+fn projectionsHash(g: layout.model.Generated) u64 {
+    if (g.projections.len == 0) return 0;
+    var h = std.hash.Wyhash.init(2);
+    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    defer arena.deinit();
+    for (g.projections) |p| {
+        for ([_][3]f64{ p.origin, p.x, p.normal }) |v| h.update(std.mem.asBytes(&v));
+        for ([_]?f64{ p.from, p.to }) |d| {
+            const v: f64 = d orelse std.math.inf(f64);
+            h.update(std.mem.asBytes(&v));
+        }
+        const ski = state.model.sketchIndex(p.sketch) orelse continue;
+        const es = state.model.sketches.items[ski].usedConst().edges(arena.allocator()) catch continue;
+        for (es) |e| for ([_]f64{ 0, 0.25, 0.5, 1 }) |t| {
+            const q = e.curve.at(t);
+            h.update(std.mem.asBytes(&[2]f64{ q.x, q.y }));
+        };
+    }
+    return h.final();
+}
+
+/// Solid `s`, what generated object `g`'s extension made, with its
+/// projections cut out of it in order (each a sketch's faces swept along
+/// its plane's normal, OCCT); the solid it was is freed. A projection
+/// that fails is passed over.
+fn projectInto(a: std.mem.Allocator, g: layout.model.Generated, s: *occt3d.Solid) *occt3d.Solid {
+    const occt_topo = wasm_widgets.wasm_geom.occt_topo;
+    var cur = s;
+    for (g.projections) |p| {
+        const ski = state.model.sketchIndex(p.sketch) orelse continue;
+        const fs = state.model.sketches.items[ski].usedConst().faces(a) catch continue;
+        if (fs.len == 0) continue;
+        const inf = std.math.inf(f64);
+        const next = occt_topo.cutFaces(a, cur, .{ .o = p.origin, .x = p.x, .n = p.normal }, fs, p.from orelse -inf, p.to orelse inf) catch {
+            std.log.warn("projection of a sketch into {s} failed", .{g.name});
+            continue;
+        };
+        occt3d.freeSolid(cur);
+        cur = next;
+    }
+    return cur;
 }
 
 /// Space `space`'s generated objects, seen from above where they stand;
@@ -8021,6 +8211,8 @@ fn overlays() !void {
     if (ext_open_pending and open_parts.items.len > 0 and !state.model.isEmptyPart()) {
         ext_open_pending = false;
         showExtension(wasm_widgets.chosen);
+        // GRAVEN_PROJECT=1: a sketch projected into the placed object.
+        if (platform.env("GRAVEN_PROJECT")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) projectionSample();
     }
     if (image_prompt) imagePrompt();
     if (file_prompt) |kind| filePrompt(kind);

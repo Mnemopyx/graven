@@ -2384,6 +2384,25 @@ pub const Generated = struct {
     args: []const u8,
     /// Where its origin (the result's own origin) sits in the space, mm.
     at: geom.Point = .{ .x = 0, .y = 0 },
+    /// Sketches projected into it, in order: 2D faces swept along their
+    /// plane's normal and cut out of what the extension makes (the
+    /// owner, 2026-12-08: 2D geometry projected onto 3D geometry).
+    projections: []const Projection = &.{},
+};
+
+/// A sketch's profiles (its faces, as `FabSource.sketch` takes them) set
+/// on a plane in a 3D object's own frame, swept along the plane's normal
+/// from `from` to `to` mm and cut away: a projection of 2D geometry into
+/// 3D geometry. Null ends reach right through.
+pub const Projection = struct {
+    sketch: ObjectId,
+    /// The plane: its origin, its x direction and its normal (mm; unit
+    /// vectors, square to each other). The sketch's y is normal × x.
+    origin: [3]f64 = .{ 0, 0, 0 },
+    x: [3]f64 = .{ 1, 0, 0 },
+    normal: [3]f64 = .{ 0, 0, 1 },
+    from: ?f64 = null,
+    to: ?f64 = null,
 };
 
 /// A mesh file's unit.
@@ -5176,10 +5195,11 @@ pub const Model = struct {
     /// Removes sketch `index` with all that is its own: its views, its own
     /// space (`Space.home`, and the views of that space placed elsewhere)
     /// and its drawings (with their placements). Refused while a panel is
-    /// made from it.
+    /// made from it or it is projected into a generated object.
     pub fn removeSketch(m: *Model, index: usize) Error!void {
         const id = (try m.sketchAt(index)).id;
         for (m.panels.items) |pn| if (pn.sketch == id) return error.SketchInUse;
+        for (m.spaces.items) |sp| for (sp.generated.items) |g| for (g.projections) |p| if (p.sketch == id) return error.SketchInUse;
         // Its drawings, each removed as a figure is (its placements too).
         var f = m.figures.items.len;
         while (f > 0) {
@@ -5352,6 +5372,45 @@ pub const Model = struct {
         const g = m.generatedPtr(id) orelse return error.NoSuchObject;
         g.at = at;
         m.revision += 1;
+    }
+
+    /// Sketch `p.sketch` projected into generated object `id` as `p` says
+    /// (`Projection`), after its others; its index among them.
+    pub fn addProjection(m: *Model, id: ObjectId, p: Projection) Error!usize {
+        const g = m.generatedPtr(id) orelse return error.NoSuchObject;
+        if (m.sketchIndex(p.sketch) == null) return error.NoSuchObject;
+        try checkProjection(p);
+        g.projections = try std.mem.concat(m.a(), Projection, &.{ g.projections, &.{p} });
+        m.revision += 1;
+        return g.projections.len - 1;
+    }
+
+    /// Generated object `id`'s projection `i` set to `p`.
+    pub fn setProjection(m: *Model, id: ObjectId, i: usize, p: Projection) Error!void {
+        const g = m.generatedPtr(id) orelse return error.NoSuchObject;
+        if (i >= g.projections.len) return error.NoSuchItem;
+        if (m.sketchIndex(p.sketch) == null) return error.NoSuchObject;
+        try checkProjection(p);
+        const ps = try m.a().dupe(Projection, g.projections);
+        ps[i] = p;
+        g.projections = ps;
+        m.revision += 1;
+    }
+
+    pub fn removeProjection(m: *Model, id: ObjectId, i: usize) Error!void {
+        const g = m.generatedPtr(id) orelse return error.NoSuchObject;
+        if (i >= g.projections.len) return error.NoSuchItem;
+        g.projections = try std.mem.concat(m.a(), Projection, &.{ g.projections[0..i], g.projections[i + 1 ..] });
+        m.revision += 1;
+    }
+
+    fn checkProjection(p: Projection) Error!void {
+        const dot = p.x[0] * p.normal[0] + p.x[1] * p.normal[1] + p.x[2] * p.normal[2];
+        const lx = @sqrt(p.x[0] * p.x[0] + p.x[1] * p.x[1] + p.x[2] * p.x[2]);
+        const ln = @sqrt(p.normal[0] * p.normal[0] + p.normal[1] * p.normal[1] + p.normal[2] * p.normal[2]);
+        if (!(@abs(lx - 1) < 1e-6 and @abs(ln - 1) < 1e-6 and @abs(dot) < 1e-6)) return error.BadValue;
+        if (p.from != null and p.to != null and !(p.from.? < p.to.?)) return error.BadValue;
+        for (p.origin) |v| if (!std.math.isFinite(v)) return error.BadValue;
     }
 
     pub fn removeGenerated(m: *Model, id: ObjectId) Error!void {

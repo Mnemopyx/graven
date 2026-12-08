@@ -687,6 +687,15 @@ model.Generated struct
   operation: bytes
   args: bytes
   at: curve.Point
+  projections: []model.Projection
+
+model.Projection struct
+  sketch: id u32
+  origin: [3]f64
+  x: [3]f64
+  normal: [3]f64
+  from: ?f64
+  to: ?f64
 
 model.Inset struct
   id: id u32
