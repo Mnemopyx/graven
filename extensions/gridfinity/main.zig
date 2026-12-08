@@ -18,7 +18,11 @@
 const std = @import("std");
 
 const geom = struct {
-    extern "graven_geom" fn round_rect(cx: f64, cy: f64, w: f64, h: f64, r: f64, out: *u32) i32;
+    extern "graven_geom" fn path_new(out: *u32) i32;
+    extern "graven_geom" fn path_move(p: u32, x: f64, y: f64) i32;
+    extern "graven_geom" fn path_line(p: u32, x: f64, y: f64) i32;
+    extern "graven_geom" fn path_arc_centre(p: u32, cx: f64, cy: f64, x: f64, y: f64, cw: u32) i32;
+    extern "graven_geom" fn path_wire(p: u32, out: *u32) i32;
     extern "graven_geom" fn polygon(pts: [*]const f64, n: usize, out: *u32) i32;
     extern "graven_geom" fn face(wire: u32, out: *u32) i32;
     extern "graven_geom" fn sweep(face: u32, wire: u32, out: *u32) i32;
@@ -60,9 +64,27 @@ fn ok(status: i32) Fail!void {
     return error.Geometry;
 }
 
+/// A rounded rectangle about the origin, drawn edge by edge through the
+/// host's path builder: four sides, each corner an arc about its centre.
 fn roundRect(w: f64, h: f64, r: f64) Fail!u32 {
+    var p: u32 = 0;
+    try ok(geom.path_new(&p));
+    defer _ = geom.release(p);
+    const x0 = -w / 2;
+    const x1 = w / 2;
+    const y0 = -h / 2;
+    const y1 = h / 2;
+    try ok(geom.path_move(p, x0 + r, y0));
+    try ok(geom.path_line(p, x1 - r, y0));
+    try ok(geom.path_arc_centre(p, x1 - r, y0 + r, x1, y0 + r, 0));
+    try ok(geom.path_line(p, x1, y1 - r));
+    try ok(geom.path_arc_centre(p, x1 - r, y1 - r, x1 - r, y1, 0));
+    try ok(geom.path_line(p, x0 + r, y1));
+    try ok(geom.path_arc_centre(p, x0 + r, y1 - r, x0, y1 - r, 0));
+    try ok(geom.path_line(p, x0, y0 + r));
+    try ok(geom.path_arc_centre(p, x0 + r, y0 + r, x0 + r, y0, 0));
     var out: u32 = 0;
-    try ok(geom.round_rect(0, 0, w, h, r, &out));
+    try ok(geom.path_wire(p, &out));
     return out;
 }
 

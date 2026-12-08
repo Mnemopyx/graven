@@ -8,6 +8,19 @@
 //! everything the module left in its table.
 //!
 //!   round_rect(cx, cy, w, h, r, *wire)      a rounded rectangle's wire
+//!   path_new(*path)                         a path drawn step by step
+//!                                           through lib/topo's builder:
+//!   path_move(path, x, y)                     its start
+//!   path_line(path, x, y)                     a line to a point
+//!   path_arc_centre(path, cx, cy, x, y, cw)   an arc about a centre to a
+//!                                             point (cw 0: anticlockwise)
+//!   path_arc_through(path, tx, ty, x, y)      an arc through a point
+//!   path_tangent_arc(path, x, y)              an arc on from the last edge
+//!   path_cubic(path, x1, y1, x2, y2, x, y)    a cubic Bézier
+//!   path_close(path)                          a line back to the start
+//!   path_wire(path, *wire)                    the wire drawn (the path's
+//!                                             first error, if a step met
+//!                                             one); edges named by step
 //!   polygon(*pts, n, *face)                 a face of n points (x, y pairs)
 //!   face(wire, *face)                       the face an enclosed wire bounds
 //!   sweep(face, wire, *solid)               a profile swept along a wire
@@ -52,6 +65,7 @@ const Value = union(enum) {
     wire: topo.Wire,
     face: topo.Face,
     solid: *occt.os_solid,
+    path: *topo.Builder,
 };
 
 const Entry = struct { gen: u16 = 0, v: Value = .empty };
@@ -70,7 +84,11 @@ pub const Host = struct {
     }
 
     pub fn deinit(h: *Host) void {
-        for (h.entries.items) |e| if (e.v == .solid) occt.os_solid_free(e.v.solid);
+        for (h.entries.items) |e| switch (e.v) {
+            .solid => |so| occt.os_solid_free(so),
+            .path => |b| b.deinit(),
+            else => {},
+        };
         if (h.result) |r| occt.os_solid_free(r);
         h.arena.deinit();
         h.* = undefined;
@@ -185,6 +203,62 @@ fn hRoundRect(cx: f64, cy: f64, w: f64, h: f64, r: f64, out: OutU32) Status {
     return give(.{ .wire = wr }, out);
 }
 
+fn path(hd: u32) error{ Bad, Wrong }!*topo.Builder {
+    const e = host().get(hd) orelse return error.Bad;
+    return switch (e.v) {
+        .path => |b| b,
+        else => error.Wrong,
+    };
+}
+
+fn at(x: f64, y: f64) topo.builder.At {
+    return .at(x, y);
+}
+
+fn hPathNew(out: OutU32) Status {
+    const h = host();
+    const a = h.arena.allocator();
+    const b = a.create(topo.Builder) catch return .failed;
+    // Keys: the path's edges are named by step, under a key per path.
+    b.* = .init(a, (@as(u64, h.entries.items.len) + 1) << 16);
+    return give(.{ .path = b }, out);
+}
+
+fn step(ph: u32, comptime f: anytype, args: anytype) Status {
+    const b = path(ph) catch |e| return status(e);
+    _ = @call(.auto, f, .{b} ++ args);
+    return .ok;
+}
+
+fn hPathMove(ph: u32, x: f64, y: f64) Status {
+    return step(ph, topo.Builder.moveTo, .{at(x, y)});
+}
+fn hPathLine(ph: u32, x: f64, y: f64) Status {
+    return step(ph, topo.Builder.lineTo, .{at(x, y)});
+}
+fn hPathArcCentre(ph: u32, cx: f64, cy: f64, x: f64, y: f64, cw: u32) Status {
+    return step(ph, topo.Builder.arcCentre, .{ at(cx, cy), at(x, y), if (cw != 0) topo.builder.Turn.cw else .ccw });
+}
+fn hPathArcThrough(ph: u32, tx: f64, ty: f64, x: f64, y: f64) Status {
+    return step(ph, topo.Builder.arcThrough, .{ at(tx, ty), at(x, y) });
+}
+fn hPathTangentArc(ph: u32, x: f64, y: f64) Status {
+    return step(ph, topo.Builder.tangentArcTo, .{at(x, y)});
+}
+fn hPathCubic(ph: u32, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) Status {
+    return step(ph, topo.Builder.cubicTo, .{ at(x1, y1), at(x2, y2), at(x, y) });
+}
+fn hPathClose(ph: u32) Status {
+    return step(ph, topo.Builder.close, .{});
+}
+
+fn hPathWire(ph: u32, out: OutU32) Status {
+    const b = path(ph) catch |e| return status(e);
+    const p = b.path() catch |e| return host().fail("path: {s}", .{@errorName(e)});
+    const w = p.wire(host().arena.allocator(), .none) catch |e| return host().fail("path_wire: {s}", .{@errorName(e)});
+    return give(.{ .wire = w }, out);
+}
+
 fn hPolygon(pts: F64s, out: OutU32) Status {
     const a = host().arena.allocator();
     const n = pts.s.len / 2;
@@ -267,7 +341,11 @@ fn hVolume(sh: u32, out: OutF64) Status {
 
 fn hRelease(hd: u32) Status {
     const e = host().get(hd) orelse return .bad_handle;
-    if (e.v == .solid) occt.os_solid_free(e.v.solid);
+    switch (e.v) {
+        .solid => |so| occt.os_solid_free(so),
+        .path => |b| b.deinit(),
+        else => {},
+    }
     // Wires and faces live in the host's arena until it goes.
     e.v = .empty;
     return .ok;
@@ -357,6 +435,15 @@ fn sym(comptime name: [:0]const u8, comptime f: anytype, comptime sig: [:0]const
 
 var natives = [_]c.NativeSymbol{
     sym("round_rect", hRoundRect, "(FFFFFi)i"),
+    sym("path_new", hPathNew, "(i)i"),
+    sym("path_move", hPathMove, "(iFF)i"),
+    sym("path_line", hPathLine, "(iFF)i"),
+    sym("path_arc_centre", hPathArcCentre, "(iFFFFi)i"),
+    sym("path_arc_through", hPathArcThrough, "(iFFFF)i"),
+    sym("path_tangent_arc", hPathTangentArc, "(iFF)i"),
+    sym("path_cubic", hPathCubic, "(iFFFFFF)i"),
+    sym("path_close", hPathClose, "(i)i"),
+    sym("path_wire", hPathWire, "(ii)i"),
     sym("polygon", hPolygon, "(iii)i"),
     sym("face", hFace, "(ii)i"),
     sym("sweep", hSweep, "(iii)i"),

@@ -110,7 +110,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("lib/constraint/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "graven_geom", .module = geom }},
+        .imports = &.{ .{ .name = "graven_geom", .module = geom }, .{ .name = "graven_topo", .module = topo } },
     });
     // Parametric sketches: geometry held by constraints, solved together.
     const sketch = b.addModule("graven_sketch", .{
