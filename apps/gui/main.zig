@@ -19151,6 +19151,73 @@ fn vunit(p: [3]f64) [3]f64 {
     const l = @sqrt(vdot(p, p));
     return if (l > 0) .{ p[0] / l, p[1] / l, p[2] / l } else p;
 }
+/// The lights fixed to a camera of axes `ax` (right, up, into the
+/// screen), each a direction toward the light: a key from above left and
+/// in front, a fill from the right, and a headlight from the eye. Fixed to
+/// the camera, so no side of a part goes dark as it turns.
+fn lightsFor(ax: [3][3]f64) [3][3]f64 {
+    var key: [3]f64 = undefined;
+    var fill: [3]f64 = undefined;
+    var head: [3]f64 = undefined;
+    for (0..3) |k| {
+        key[k] = -ax[2][k] * 0.7 + ax[1][k] * 0.5 - ax[0][k] * 0.3;
+        fill[k] = -ax[2][k] * 0.5 - ax[1][k] * 0.3 + ax[0][k] * 0.8;
+        head[k] = -ax[2][k];
+    }
+    return .{ vunit(key), vunit(fill), head };
+}
+
+/// Colour `base` lit at a surface of normal `n` by `lights` (key, fill,
+/// headlight): ambient 0.30, diffuse 0.50, 0.15 and 0.20, and a small
+/// highlight where the key reflects toward the eye. The GPU's shader
+/// (shaders/mesh.vert) does the same.
+fn shade(base: dvui.Color, n: [3]f64, lights: [3][3]f64) dvui.Color {
+    const d = 0.30 + 0.50 * @max(0, vdot(n, lights[0])) + 0.15 * @max(0, vdot(n, lights[1])) + 0.20 * @max(0, vdot(n, lights[2]));
+    const h = vunit(.{ lights[0][0] + lights[2][0], lights[0][1] + lights[2][1], lights[0][2] + lights[2][2] });
+    const sp = 0.18 * std.math.pow(f64, @max(0, vdot(n, h)), 40);
+    const ch = struct {
+        fn f(x: u8, dd: f64, ss: f64) u8 {
+            return @intFromFloat(@round(255 * @min(1.0, @as(f64, @floatFromInt(x)) / 255 * dd + ss)));
+        }
+    }.f;
+    return .{ .r = ch(base.r, d, sp), .g = ch(base.g, d, sp), .b = ch(base.b, d, sp), .a = base.a };
+}
+
+/// The colour a hovered face is tinted toward.
+const hover_colour: dvui.Color = .{ .r = 0x2b, .g = 0x7f, .b = 0xd9 };
+
+/// Smooth normals of mesh `ms`, one a vertex: its triangles' normals
+/// summed (weighted by their area), so a face's facets blend while its
+/// edges keep their crease (OCCT gives each face nodes of its own). Kept
+/// per view while the mesh is the same; null when they cannot be made.
+fn vertexNormals(view: usize, ms: occt3d.Mesh) ?[]const [3]f32 {
+    const slot = &vertex_normals[view % vertex_normals.len];
+    if (slot.ptr == @intFromPtr(ms.pos.ptr) and slot.len == ms.pos.len and slot.tris == ms.tris.len) return slot.nrm;
+    state.gpa.free(slot.nrm);
+    slot.* = .{};
+    const out = state.gpa.alloc([3]f32, ms.pos.len) catch return null;
+    var acc = state.gpa.alloc([3]f64, ms.pos.len) catch {
+        state.gpa.free(out);
+        return null;
+    };
+    defer state.gpa.free(acc);
+    @memset(acc, .{ 0, 0, 0 });
+    for (ms.tris) |t| {
+        const p0 = v64(ms.pos[t[0]]);
+        const n = vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0));
+        for (t) |vi| for (0..3) |k| {
+            acc[vi][k] += n[k];
+        };
+    }
+    for (out, acc) |*o, a| {
+        const u = vunit(a);
+        o.* = .{ @floatCast(u[0]), @floatCast(u[1]), @floatCast(u[2]) };
+    }
+    slot.* = .{ .ptr = @intFromPtr(ms.pos.ptr), .len = ms.pos.len, .tris = ms.tris.len, .nrm = out };
+    return out;
+}
+var vertex_normals: [docviews.max_views + 1]struct { ptr: usize = 0, len: usize = 0, tris: usize = 0, nrm: [][3]f32 = &.{} } = @splat(.{});
+
 fn v64(p: [3]f32) [3]f64 {
     return .{ p[0], p[1], p[2] };
 }
@@ -19181,6 +19248,7 @@ fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
     const key = h.final();
     const ar = dvui.currentWindow().arena();
     if (!gpu.meshUploaded(key)) {
+        const smooth = vertexNormals(docviews.max_views, ms);
         const verts = ar.alloc(gpu.MeshVertex, 3 * ms.tris.len) catch return null;
         var lo: [3]f64 = @splat(std.math.inf(f64));
         var hi: [3]f64 = @splat(-std.math.inf(f64));
@@ -19204,7 +19272,8 @@ fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
                         lo[a] = @min(lo[a], p[a]);
                         hi[a] = @max(hi[a], p[a]);
                     }
-                    verts[3 * at + j] = .{ .pos = p, .normal = .{ @floatCast(n[0]), @floatCast(n[1]), @floatCast(n[2]) }, .colour = .{ fixed.r, fixed.g, fixed.b, alpha } };
+                    const vn: [3]f32 = if (smooth) |sn| sn[vi] else .{ @floatCast(n[0]), @floatCast(n[1]), @floatCast(n[2]) };
+                    verts[3 * at + j] = .{ .pos = p, .normal = vn, .colour = .{ fixed.r, fixed.g, fixed.b, alpha } };
                 }
                 at += 1;
             }
@@ -19637,12 +19706,13 @@ fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) vo
     defer drawCut(view, area, c, ms);
     const ar = dvui.currentWindow().arena();
     const ax = camAxes(c);
-    const light = vunit(.{ -ax[2][0] * 0.7 + ax[1][0] * 0.5 - ax[0][0] * 0.3, -ax[2][1] * 0.7 + ax[1][1] * 0.5 - ax[0][1] * 0.3, -ax[2][2] * 0.7 + ax[1][2] * 0.5 - ax[0][2] * 0.3 });
+    const lights = lightsFor(ax);
     // On SDL GPU: drawn there, with a depth buffer (apps/gui/gpu.zig).
     if (gpuMesh(ms)) |reach_from| {
         const reach = boxReach(reach_from, c.target);
-        if (gpu.drawMesh(view, area, .{ .axes = ax, .target = c.target, .ppm = c.ppm, .reach = reach, .light = light, .edge_half_px = 0.4 * dvui.windowNaturalScale() })) return;
+        if (gpu.drawMesh(view, area, .{ .axes = ax, .target = c.target, .ppm = c.ppm, .reach = reach, .lights = lights, .edge_half_px = 0.4 * dvui.windowNaturalScale() })) return;
     }
+    const nrm = vertexNormals(view, ms);
     const cx = area.x + area.w / 2;
     const cy = area.y + area.h / 2;
     // The parts are prisms (flat tops, upright walls) seen from above, so
@@ -19685,15 +19755,19 @@ fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) vo
         for (part, 0..) |it, k| {
             const t = ms.tris[it.t];
             const p0 = v64(ms.pos[t[0]]);
-            const n = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
-            const shade: f32 = @floatCast(0.45 + 0.55 * @max(0, vdot(n, light)));
+            const flat = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
             const col = ms.colour[it.t].color;
             const base = display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b });
-            const lit: dvui.Color = .{ .r = @intFromFloat(@as(f32, @floatFromInt(base.r)) * shade), .g = @intFromFloat(@as(f32, @floatFromInt(base.g)) * shade), .b = @intFromFloat(@as(f32, @floatFromInt(base.b)) * shade), .a = if (isPlane(ms.colour[it.t])) plane_alpha else 255 };
+            const alpha: u8 = if (isPlane(ms.colour[it.t])) plane_alpha else 255;
             var v: [3]dvui.Point.Physical = undefined;
             for (t, &v) |vi, *o| {
                 const q = vsub(v64(ms.pos[vi]), c.target);
                 o.* = .{ .x = @floatCast(cx + vdot(q, ax[0]) * c.ppm), .y = @floatCast(cy - vdot(q, ax[1]) * c.ppm) };
+                // Smooth across a face: the vertex's normal, else the
+                // facet's.
+                const n = if (nrm) |nv| v64(nv[vi]) else flat;
+                var lit = shade(base, n, lights);
+                lit.a = alpha;
                 b.appendVertex(.{ .pos = o.*, .col = .fromColor(lit) });
             }
             const i: dvui.Vertex.Index = @intCast(3 * k);
@@ -20077,7 +20151,7 @@ var proj_tool: ?u8 = null;
 var proj_hit: ?ProjHit = null;
 var proj_drag: ?dvui.Point.Physical = null;
 
-const ProjHit = struct { gen: ObjectId, p: [3]f64, n: [3]f64 };
+const ProjHit = struct { gen: ObjectId, p: [3]f64, n: [3]f64, tri: usize };
 
 /// The sketch the tool projects: the one chosen, else the newest.
 fn projSketch() ?usize {
@@ -20102,7 +20176,7 @@ fn projPick(si: usize, area: dvui.Rect.Physical, cam: Cam3d, sp: dvui.Point.Phys
     for (state.model.spaces.items[si].generated.items) |g| {
         const gc = genCache(g) orelse continue;
         const at: [3]f64 = .{ g.at.x, g.at.y, 0 };
-        for (gc.mesh.tris) |t| {
+        for (gc.mesh.tris, 0..) |t, ti| {
             var v: [3][3]f64 = undefined;
             for (0..3) |q| for (0..3) |k| {
                 v[q][k] = gc.mesh.pos[t[q]][k] + at[k];
@@ -20125,7 +20199,7 @@ fn projPick(si: usize, area: dvui.Rect.Physical, cam: Cam3d, sp: dvui.Point.Phys
             if (tt <= 0 or tt >= best_t) continue;
             best_t = tt;
             const ln = @sqrt(vdot(n, n));
-            best = .{ .gen = g.id, .p = .{ o[0] + d[0] * tt, o[1] + d[1] * tt, o[2] + d[2] * tt }, .n = .{ n[0] / ln, n[1] / ln, n[2] / ln } };
+            best = .{ .gen = g.id, .p = .{ o[0] + d[0] * tt, o[1] + d[1] * tt, o[2] + d[2] * tt }, .n = .{ n[0] / ln, n[1] / ln, n[2] / ln }, .tri = ti };
         }
     }
     return best;
@@ -20189,6 +20263,53 @@ fn projEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, cam
     return false;
 }
 
+/// The face under the pointer (`h`) tinted: its triangles, those joined to
+/// the one hit through shared vertices (OCCT gives each face its own).
+fn projFace(h: ProjHit, ax: [3][3]f64, cam: Cam3d, cx: f64, cy: f64) void {
+    const g = (state.model.generatedPtr(h.gen) orelse return).*;
+    const gc = genCache(g) orelse return;
+    const ms = gc.mesh;
+    if (h.tri >= ms.tris.len) return;
+    const ar = dvui.currentWindow().arena();
+    // Its vertices grown from the hit triangle's until no more join.
+    var in = ar.alloc(bool, ms.pos.len) catch return;
+    @memset(in, false);
+    for (ms.tris[h.tri]) |vi| in[vi] = true;
+    var taken = ar.alloc(bool, ms.tris.len) catch return;
+    @memset(taken, false);
+    var grew = true;
+    while (grew) {
+        grew = false;
+        for (ms.tris, 0..) |t, k| {
+            if (taken[k]) continue;
+            if (!(in[t[0]] or in[t[1]] or in[t[2]])) continue;
+            taken[k] = true;
+            grew = true;
+            for (t) |vi| in[vi] = true;
+        }
+    }
+    var n: usize = 0;
+    for (taken) |tk| n += @intFromBool(tk);
+    var b = dvui.Triangles.Builder.init(ar, 3 * n, 3 * n) catch return;
+    // Light and bluish over any colour (blue over the copper parts would
+    // go grey).
+    const tint: dvui.Color = (dvui.Color{ .r = 0xb8, .g = 0xdc, .b = 0xff }).opacity(0.5);
+    var k: usize = 0;
+    for (ms.tris, taken) |t, tk| {
+        if (!tk) continue;
+        var v: [3]dvui.Point.Physical = undefined;
+        for (t, &v) |vi, *o| {
+            const q = vsub(.{ @as(f64, ms.pos[vi][0]) + g.at.x, @as(f64, ms.pos[vi][1]) + g.at.y, ms.pos[vi][2] }, cam.target);
+            o.* = .{ .x = @floatCast(cx + vdot(q, ax[0]) * cam.ppm), .y = @floatCast(cy - vdot(q, ax[1]) * cam.ppm) };
+            b.appendVertex(.{ .pos = o.*, .col = .fromColor(tint) });
+        }
+        const i: dvui.Vertex.Index = @intCast(3 * k);
+        b.appendTriangles(&ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+        k += 1;
+    }
+    dvui.renderTriangles(b.build_unowned(), null) catch {};
+}
+
 /// The tool's preview: the sketch's profiles on the plane touching the
 /// face under the pointer, and the plane's normal.
 fn projPreview(si: usize, area: dvui.Rect.Physical, cam: Cam3d) void {
@@ -20209,7 +20330,8 @@ fn projPreview(si: usize, area: dvui.Rect.Physical, cam: Cam3d) void {
         }
     };
     const s = dvui.windowNaturalScale();
-    const col: dvui.Color = .{ .r = 0x2b, .g = 0x7f, .b = 0xd9 };
+    const col = hover_colour;
+    projFace(h, ax, cam, cx, cy);
     for (fs) |f| for (0..1 + f.holes.len) |wi| {
         const w = if (wi == 0) f.outer else f.holes[wi - 1];
         const pts = geom.grow.flatten(ar, w, 0.05) catch continue;

@@ -6,7 +6,9 @@ using namespace metal;
 struct View
 {
     float4x4 clip;
-    float4 light;
+    float4 key;
+    float4 fill;
+    float4 head;
     float4 shade;
 };
 
@@ -27,17 +29,18 @@ vertex main0_out main0(main0_in in [[stage_in]], constant View& _19 [[buffer(0)]
 {
     main0_out out = {};
     out.gl_Position = _19.clip * float4(in.a_pos, 1.0);
-    float _45;
     if (_19.shade.x > 0.5)
     {
-        _45 = 0.449999988079071044921875 + (0.550000011920928955078125 * fast::max(0.0, dot(fast::normalize(in.a_normal), _19.light.xyz)));
+        float3 n = fast::normalize(in.a_normal);
+        float d = ((0.300000011920928955078125 + (0.5 * fast::max(0.0, dot(n, _19.key.xyz)))) + (0.1500000059604644775390625 * fast::max(0.0, dot(n, _19.fill.xyz)))) + (0.20000000298023223876953125 * fast::max(0.0, dot(n, _19.head.xyz)));
+        float3 h = fast::normalize(_19.key.xyz + _19.head.xyz);
+        float sp = 0.180000007152557373046875 * pow(fast::max(0.0, dot(n, h)), 40.0);
+        out.v_colour = float4(fast::min((in.a_colour.xyz * d) + float3(sp), float3(1.0)), in.a_colour.w);
     }
     else
     {
-        _45 = 1.0;
+        out.v_colour = in.a_colour;
     }
-    float k = _45;
-    out.v_colour = float4(in.a_colour.xyz * k, in.a_colour.w);
     return out;
 }
 

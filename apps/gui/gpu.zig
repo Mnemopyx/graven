@@ -92,6 +92,8 @@ const c3 = if (dvui.backend.kind == .sdl3) dvui.backend.c else struct {};
 /// normal, colour (sRGB, display correction applied).
 pub const MeshVertex = extern struct {
     pos: [3]f32,
+    /// The surface's normal there (smooth across a face, OCCT's per-face
+    /// nodes kept apart at creases).
     normal: [3]f32,
     colour: [4]u8,
 };
@@ -114,7 +116,10 @@ const colour_format = if (dvui.backend.kind == .sdl3) c3.SDL_GPU_TEXTUREFORMAT_R
 
 const Uniforms = extern struct {
     clip: [16]f32,
-    light: [4]f32,
+    /// The lights fixed to the camera (`Camera.lights`), toward them.
+    key: [4]f32,
+    fill: [4]f32,
+    head: [4]f32,
     shade: [4]f32,
 };
 
@@ -392,7 +397,9 @@ pub const Camera = struct {
     target: [3]f64,
     ppm: f64,
     reach: f64,
-    light: [3]f64,
+    /// The lights, fixed to the camera, each toward it: key, fill and
+    /// headlight (`shade` in main.zig weighs them, as the shader does).
+    lights: [3][3]f64,
     /// Half a feature edge's width, pixels (0: none drawn).
     edge_half_px: f32 = 0,
 };
@@ -421,7 +428,12 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
         .{ ax[1][0] * sy, ax[1][1] * sy, ax[1][2] * sy, -dot(ax[1], cam.target) * sy },
         .{ ax[2][0] * sz, ax[2][1] * sz, ax[2][2] * sz, 0.5 - dot(ax[2], cam.target) * sz },
     };
-    var u: Uniforms = .{ .clip = undefined, .light = .{ @floatCast(cam.light[0]), @floatCast(cam.light[1]), @floatCast(cam.light[2]), 0 }, .shade = .{ 1, 0, 0, 0 } };
+    const l4 = struct {
+        fn f(v: [3]f64) [4]f32 {
+            return .{ @floatCast(v[0]), @floatCast(v[1]), @floatCast(v[2]), 0 };
+        }
+    }.f;
+    var u: Uniforms = .{ .clip = undefined, .key = l4(cam.lights[0]), .fill = l4(cam.lights[1]), .head = l4(cam.lights[2]), .shade = .{ 1, 0, 0, 0 } };
     // Column-major, as GLSL reads it.
     for (0..4) |col| {
         for (0..3) |row| u.clip[col * 4 + row] = @floatCast(rows[row][col]);
