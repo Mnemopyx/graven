@@ -1,0 +1,194 @@
+const std = @import("std");
+const platform = @import("graven_platform");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const display = @import("../display.zig");
+const gpu = @import("../gpu.zig");
+const keymap = @import("../keymap.zig");
+const kact = keymap.act;
+const kmode = keymap.mode;
+const geom = layout.geom;
+const ObjectId = layout.model.ObjectId;
+const occt3d = @import("graven_occt3d");
+const app = @import("../main.zig");
+const camera3d = @import("camera3d.zig");
+const cut_view = @import("cut_view.zig");
+const mesh_jobs = @import("mesh_jobs.zig");
+const project_tool = @import("project_tool.zig");
+const shade3d = @import("shade3d.zig");
+
+pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh) void {
+    defer camera3d.view_cube.draw(area, c.unsquashed());
+    defer cut_view.drawCut(view, area, c, ms);
+    const ar = dvui.currentWindow().arena();
+    const ax = camera3d.camAxes(c);
+    // Lit as the camera turned, whatever the heights shown.
+    const lights = shade3d.lightsFor(camera3d.camAxes(c.unsquashed()));
+    // On SDL GPU: drawn there, with a depth buffer (apps/gui/gpu.zig).
+    if (shade3d.gpuMesh(ms)) |reach_from| {
+        const reach = shade3d.boxReach(reach_from, c.target);
+        if (gpu.drawMesh(view, area, .{ .axes = ax, .target = c.target, .ppm = c.ppm, .reach = reach, .lights = lights, .forward = camera3d.camAxes(c.unsquashed())[2], .edge_half_px = 0.4 * dvui.windowNaturalScale() })) return;
+    }
+    const nrm = shade3d.vertexNormals(view, ms);
+    const occl: ?[]const f32 = if (nrm) |nv| shade3d.meshAo(ms, nv) else null;
+    const cx = area.x + area.w / 2;
+    const cy = area.y + area.h / 2;
+    // The parts are prisms (flat tops, upright walls) seen from above, so
+    // an exact order: up through the heights, at each one the walls
+    // reaching up to it (farthest first), then the tops at it. A top hides
+    // what is below it in its footprint and nothing below covers it.
+    const below = c.pitch > std.math.pi / 2.0;
+    const Item = struct { t: u32, level: f32, top: bool, depth: f32 };
+    var items: std.ArrayList(Item) = .empty;
+    for (ms.tris, 0..) |t, k| {
+        const p0 = shade3d.v64(ms.pos[t[0]]);
+        const p1 = shade3d.v64(ms.pos[t[1]]);
+        const p2 = shade3d.v64(ms.pos[t[2]]);
+        const n = shade3d.vcross(shade3d.vsub(p1, p0), shade3d.vsub(p2, p0));
+        // The plane shows from both sides (seen through from below).
+        if (shade3d.vdot(n, ax[2]) >= 0 and !mesh_jobs.isPlane(ms.colour[k])) continue;
+        const mid: [3]f64 = .{ (p0[0] + p1[0] + p2[0]) / 3, (p0[1] + p1[1] + p2[1]) / 3, (p0[2] + p1[2] + p2[2]) / 3 };
+        const nz = @abs(shade3d.vunit(n)[2]);
+        const top = nz > 0.99;
+        // From below, the same order mirrored: down through the heights,
+        // the flat faces (bottoms) hiding what is above them.
+        const level = if (top) (if (below) -mid[2] else mid[2]) else if (below) -@min(p0[2], @min(p1[2], p2[2])) else @max(p0[2], @max(p1[2], p2[2]));
+        items.append(ar, .{ .t = @intCast(k), .level = @floatCast(@round(level * 1e4) / 1e4), .top = top, .depth = @floatCast(shade3d.vdot(shade3d.vsub(mid, c.target), ax[2])) }) catch return;
+    }
+    std.mem.sort(Item, items.items, {}, struct {
+        fn far(_: void, x: Item, y: Item) bool {
+            if (x.level != y.level) return x.level < y.level;
+            if (x.top != y.top) return !x.top;
+            return x.depth > y.depth;
+        }
+    }.far);
+    const batch = 6000;
+    var from: usize = 0;
+    while (from < items.items.len) : (from += batch) {
+        const part = items.items[from..@min(from + batch, items.items.len)];
+        var b = dvui.Triangles.Builder.init(ar, 3 * part.len, 3 * part.len) catch |e| {
+            std.debug.print("3D view: no room for triangles: {s}\n", .{@errorName(e)});
+            return;
+        };
+        for (part, 0..) |it, k| {
+            const t = ms.tris[it.t];
+            const p0 = shade3d.v64(ms.pos[t[0]]);
+            const flat = shade3d.vunit(shade3d.vcross(shade3d.vsub(shade3d.v64(ms.pos[t[1]]), p0), shade3d.vsub(shade3d.v64(ms.pos[t[2]]), p0)));
+            const col = ms.colour[it.t].color;
+            const base = display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b });
+            const alpha: u8 = if (mesh_jobs.isPlane(ms.colour[it.t])) mesh_jobs.plane_alpha else 255;
+            var v: [3]dvui.Point.Physical = undefined;
+            for (t, &v) |vi, *o| {
+                const q = shade3d.vsub(shade3d.v64(ms.pos[vi]), c.target);
+                o.* = .{ .x = @floatCast(cx + shade3d.vdot(q, ax[0]) * c.ppm), .y = @floatCast(cy - shade3d.vdot(q, ax[1]) * c.ppm) };
+                // Smooth across a face: the vertex's normal, else the
+                // facet's.
+                const n = if (nrm) |nv| shade3d.v64(nv[vi]) else flat;
+                var lit = shade3d.shade(if (occl) |oc| shade3d.scaled(base, shade3d.aoFactor(oc[vi])) else base, n, lights, ms.colour[it.t].look);
+                lit.a = alpha;
+                b.appendVertex(.{ .pos = o.*, .col = .fromColor(lit) });
+            }
+            const i: dvui.Vertex.Index = @intCast(3 * k);
+            b.appendTriangles(&app.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+        }
+        dvui.renderTriangles(b.build_unowned(), null) catch |e| std.debug.print("3D view: not drawn: {s}\n", .{@errorName(e)});
+    }
+}
+
+/// Canvas view `v` in depth (the owner, 2026-12-03: "a canvas starts as
+/// a plane, but obtains depth as panels are extruded, cuts are made,
+/// textures are applied"): its space's panels as solids, each from its
+/// own design (`fab.depth`: its stack of layers, else its stock, holes
+/// and print), standing on the canvas's plane. No manufacturing plan
+/// enters it. It opens looking where the flat canvas looked, tilted; a
+/// drag turns it, Shift-drag moves, the wheel zooms; 3 goes back.
+pub fn canvasDepth(v: u8) void {
+    const active = v == app.vl.active;
+    var box = dvui.box(@src(), .{}, .{ .expand = .both, .background = true, .color_fill = .{ .color = app.colors.desk }, .id_extra = v });
+    defer box.deinit();
+    const area = box.data().contentRectScale().r;
+    const cam = &camera3d.cams[v];
+    var refit = false;
+    for (dvui.events()) |*e| {
+        if (e.handled) continue;
+        // Keys while nothing else has the keyboard; the pointer's events
+        // over it, or a drag it holds.
+        if (e.evt == .mouse and !dvui.eventMatchSimple(e, box.data()) and !dvui.captured(box.data().id)) continue;
+        switch (e.evt) {
+            .mouse => |me| {
+                // A press gives it the keyboard.
+                if (me.action == .press and active) dvui.focusWidget(box.data().id, null, e.num);
+                if (project_tool.proj_tool == v and project_tool.projEvent(e, box.data(), area, cam.*)) continue;
+                camera3d.orbitEvent(e, box.data(), area, cam, v, active);
+            },
+            // The view's keys while it has the keyboard: 3 flat again, 0
+            // the whole canvas in view.
+            .key => if (active and project_tool.proj_tool == v and e.evt.key.code == .escape and e.evt.key.action == .down) {
+                e.handle(@src(), box.data());
+                project_tool.proj_tool = null;
+                app.tell("Project plane onto surface: off. ");
+            } else if (active) if (keymap.match1(e, kmode("view"))) |inv| {
+                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (app.canvas_id == null or f != app.canvas_id.?)) continue;
+                if (inv.action == kact("view.depth") or inv.action == kact("view.depth-beside") or inv.action == kact("view.cut-plane") or inv.action == kact("view.project-plane")) {
+                    e.handle(@src(), box.data());
+                    _ = app.runAction(inv);
+                } else if (inv.action == kact("view.zoom-fit") or inv.action == kact("view.zoom-all")) {
+                    e.handle(@src(), box.data());
+                    refit = true;
+                }
+            } else if (keymap.match1(e, kmode("canvas"))) |inv| {
+                // Part Design's keys work in depth too: E pads, N sketches
+                // on the chosen panel's top face, D pockets.
+                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (app.canvas_id == null or f != app.canvas_id.?)) continue;
+                if (inv.action == kact("tool.pad") or inv.action == kact("tool.pocket") or inv.action == kact("tool.new-sketch") or inv.action == kact("tool.round-edges")) {
+                    e.handle(@src(), box.data());
+                    _ = app.runAction(inv);
+                }
+            },
+            else => {},
+        }
+    }
+    const prev_clip = dvui.clip(area);
+    defer dvui.clipSet(prev_clip);
+    const sid: ObjectId = if (app.openCanvas() and app.shown_space < app.state.model.spaces.items.len) app.spaceId(app.shown_space) else .none;
+    const src: mesh_jobs.MeshSource = .{ .space = sid };
+    const slot = mesh_jobs.sourceMesh(src, mesh_jobs.depth_tolerance);
+    const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
+    if (got) |ms| {
+        if (refit) cam.set = false;
+        if (camera3d.cam_moves[v] != null) camera3d.stepCamMove(v, cam);
+        if (!app.vl.views[v].solid) return;
+        if (!cam.set) {
+            // Fitted to the space's panels (not the plane round them),
+            // turned and tilted a little: depth shows at once.
+            if (platform.env("GRAVEN_CAM3D") == null) {
+                cam.yaw = -0.35;
+                cam.pitch = 0.9;
+            }
+            camera3d.fitCam(cam, area, ms);
+            var b = geom.Box.empty;
+            for (app.state.model.panels.items, 0..) |pn, pi| if (pn.space == sid) {
+                b = b.join(app.panelBox(pi));
+            };
+            if (!b.isEmpty() and platform.env("GRAVEN_CAM3D") == null) {
+                cam.target = .{ (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, 0 };
+                cam.ppm = 0.8 * @min(area.w / @max(b.width(), 1), area.h / @max(b.height(), 1));
+            }
+        }
+        cut_view.cut_space = if (sid != .none) app.state.model.spaceIndex(sid) else null;
+        defer cut_view.cut_space = null;
+        drawMesh(v, area, cam.*, ms);
+        if (project_tool.proj_tool == v) if (cut_view.cut_space) |si| project_tool.projPreview(si, area, cam.*);
+    }
+    var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
+    defer cap.deinit();
+    var cb: [200]u8 = undefined;
+    if (got) |ms| {
+        if (project_tool.proj_tool == v) {
+            const name = if (project_tool.projSketch()) |k| app.state.model.sketches.items[k].name else "";
+            cap.addText(std.fmt.bufPrint(&cb, "Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}) catch "", .{ .color_text = .{ .color = app.colors.guide } });
+        } else cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = app.colors.guide } });
+    } else if (mesh_jobs.mesh_job != null) {
+        cap.addText("Giving the canvas depth…", .{ .color_text = .{ .color = app.colors.guide } });
+    } else cap.addText(std.fmt.bufPrint(&cb, "No depth: {s}.", .{(if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out"}) catch "", .{ .color_text = .{ .color = app.colors.overflow } });
+}

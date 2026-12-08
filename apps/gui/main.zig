@@ -66,6 +66,12 @@ const elements = @import("elements.zig");
 const ui_labels = @import("labels.zig");
 const messages = @import("messages.zig");
 const i18n = @import("i18n.zig");
+const camera3d = @import("view3d/camera3d.zig");
+const cut_view = @import("view3d/cut_view.zig");
+const draw3d = @import("view3d/draw3d.zig");
+const mesh_jobs = @import("view3d/mesh_jobs.zig");
+const project_tool = @import("view3d/project_tool.zig");
+const shade3d = @import("view3d/shade3d.zig");
 
 const geom = layout.geom;
 /// An object's boundary as a path (Select boundaries).
@@ -1013,7 +1019,7 @@ const Context = union(enum) {
 /// The canvas view: the mm point at the canvas centre, and physical pixels
 /// per mm. While `fit` holds a box, the view keeps that box centred and
 /// filling the canvas (through window resizes) until the user zooms or pans.
-const View = struct {
+pub const View = struct {
     cx: f64 = 0,
     cy: f64 = 0,
     ppm: f64 = 0,
@@ -1214,7 +1220,7 @@ fn sq(x: f64) f64 {
     return x * x;
 }
 
-var state: State = undefined;
+pub var state: State = undefined;
 
 // Parts ------------------------------------------------------------------------
 //
@@ -2575,7 +2581,7 @@ var last_units: layout.model.Units = .mm;
 const canvas_view: geom.Box = .{ .x0 = -15, .y0 = -15, .x1 = 185, .y1 = 120 };
 
 /// The space the canvas shows: the canvas itself (0), or a frame.
-var shown_space: usize = 0;
+pub var shown_space: usize = 0;
 
 /// Objects picked together with Select area, all in the shown space.
 var selection: std.ArrayList(layout.model.ObjectId) = .empty;
@@ -2619,7 +2625,7 @@ fn shownIn(p: Parent) bool {
 }
 
 /// The placed content of parent `p` (see `State.solved`), if placed.
-fn placedOf(p: Parent) ?*const layout.place.Placed {
+pub fn placedOf(p: Parent) ?*const layout.place.Placed {
     if (!state.model.hasParent(p)) return null;
     const k = state.model.parentSlot(p);
     return if (k < state.solved.items.len) &state.solved.items[k] else null;
@@ -2668,7 +2674,7 @@ fn followContext() void {
 }
 
 /// Whether the document is an open canvas (no sheet).
-fn openCanvas() bool {
+pub fn openCanvas() bool {
     return !state.model.has_sheet;
 }
 
@@ -3609,7 +3615,7 @@ fn loadTypography() !void {
 /// it is none of them.
 /// The ID of space `si` (by position); `.none` without spaces (a
 /// worksheet), as its panels have.
-fn spaceId(si: usize) layout.model.ObjectId {
+pub fn spaceId(si: usize) layout.model.ObjectId {
     return if (si < state.model.spaces.items.len) state.model.spaces.items[si].id else .none;
 }
 
@@ -3666,8 +3672,8 @@ fn deinit(_: *dvui.Window) void {
     clearChecks();
     clearPlanChecks();
     op_hidden.clearAndFree(state.gpa);
-    clearMeshes();
-    cams = @splat(.{});
+    mesh_jobs.clearMeshes();
+    camera3d.cams = @splat(.{});
     tags_given.deinit(state.gpa);
     tags_given = .empty;
     clearPlaced();
@@ -3795,7 +3801,7 @@ fn forgetThreads() void {
     catching_up = false;
     doc_generation += 1;
 }
-var doc_generation: u64 = 0;
+pub var doc_generation: u64 = 0;
 
 /// Build sheets the project's other parts lend this part (Travis, 7 Dec
 /// 2026: the board and the deeds in parts of their own, the board's lots
@@ -4073,7 +4079,7 @@ fn facesChanged() void {
     if (atlas) |*a| a.clear(true);
 }
 
-fn faceTable() []const *layout.Face {
+pub fn faceTable() []const *layout.Face {
     if (resolved) |*r| return r.faces.items;
     return &state.faces;
 }
@@ -4135,7 +4141,7 @@ var doc_fonts: folders.Folders = .init(std.heap.page_allocator);
 var doc_fonts_for: ?[]u8 = null;
 var doc_fonts_loaded = false;
 /// Where an example opened as untitled came from: its fonts are beside it.
-var fonts_from: ?[]u8 = null;
+pub var fonts_from: ?[]u8 = null;
 
 /// Loads the document's folders' fonts when the document's place changed;
 /// whether it did.
@@ -4225,7 +4231,7 @@ fn parentOrigin(p: Parent) geom.Point {
 
 /// Where panel `pi` sits on the worksheet: its origin, or its preview
 /// position while it is being dragged (whole millimetres of travel).
-fn panelOrigin(pi: usize) geom.Point {
+pub fn panelOrigin(pi: usize) geom.Point {
     const o = state.model.panels.items[pi].origin;
     // It may be dragged past the sheet's edge, but keeps a grip on it.
     if (state.moving) |mv| if (mv.panel == pi) {
@@ -4240,7 +4246,7 @@ fn panelOrigin(pi: usize) geom.Point {
     return o;
 }
 
-fn panelBox(pi: usize) geom.Box {
+pub fn panelBox(pi: usize) geom.Box {
     const p = state.model.panels.items[pi];
     const o = panelOrigin(pi);
     return .{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.w, .y1 = o.y + p.h };
@@ -4433,7 +4439,7 @@ fn frame() !dvui.App.Result {
             showManufactureView(state.model.plans.items[@min(@max(nth, 1), state.model.plans.items.len) - 1].id);
             if (!flat) {
                 vl.views[vl.active].solid = true;
-                cams[vl.active].set = false;
+                camera3d.cams[vl.active].set = false;
             }
         }
     }
@@ -4454,7 +4460,7 @@ fn frame() !dvui.App.Result {
                 }
             };
             vl.views[vl.active].solid = true;
-            cams[vl.active].set = false;
+            camera3d.cams[vl.active].set = false;
         }
         if (!env_depth_done) dvui.refresh(null, @src(), null);
     }
@@ -5002,7 +5008,7 @@ const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane, &bo
 // with unsaved changes first ask whether to save them.
 
 /// The document's file, once saved or opened (owned).
-var file_path: ?[]u8 = null;
+pub var file_path: ?[]u8 = null;
 
 const FilePromptKind = enum { open_project, save_project, export_part, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_mesh, export_drawing, export_drawing_outlined, open_profile, import_colours };
 /// A file name is being asked for.
@@ -5209,7 +5215,7 @@ fn backup(path: []const u8, buf: []u8) ?[]const u8 {
 
 /// Writes `bytes` as the whole file at `path`: beside it first, then
 /// renamed over it, so there is never half a file.
-fn writeWhole(path: []const u8, bytes: []const u8) bool {
+pub fn writeWhole(path: []const u8, bytes: []const u8) bool {
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
     const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.saving", .{path}) catch return false;
     const dir = std.Io.Dir.cwd();
@@ -5548,7 +5554,7 @@ var mesh_export_name: [600]u8 = undefined;
 /// What Export 3D view writes: the active manufacturing view's plan, as
 /// it makes the parts; otherwise the shown canvas in depth (its panels as
 /// their own design makes them, its generated objects).
-fn meshExportSource() MeshSource {
+fn meshExportSource() mesh_jobs.MeshSource {
     if (activeKind() == .manufacture) return .{ .plan = @enumFromInt(vl.views[vl.active].target) };
     return .{ .space = if (openCanvas() and shown_space < state.model.spaces.items.len) spaceId(shown_space) else .none };
 }
@@ -5591,7 +5597,7 @@ fn exportMesh(path_in: []const u8) void {
             for (plan.parts) |pt| {
                 const pi = m.panelIndex(pt.panel) orelse continue;
                 if (placedOf(.{ .panel = pi }) == null) continue;
-                const steps = planSteps(a, plan, pi) catch continue;
+                const steps = mesh_jobs.planSteps(a, plan, pi) catch continue;
                 const slabs = layout.fab.slabs(a, steps) catch continue;
                 const o = panelOrigin(pi);
                 parts.append(a, .{ .name = m.panels.items[pi].name, .slabs = slabs, .offset = .{ o.x, o.y } }) catch return;
@@ -5618,7 +5624,7 @@ fn exportMesh(path_in: []const u8) void {
         tell("There is nothing in 3D to export here: promote a panel (P) and pad it (E), or open a plan's 3D view. ");
         return;
     }
-    var clock = Clock.start();
+    var clock = mesh_jobs.Clock.start();
     occt3d.writeMeshFile(state.gpa, a, parts.items, solids.items, path, format orelse .glb, m.exportTolerance()) catch {
         tell(std.fmt.bufPrint(&import_status_buf, "The 3D view could not be written: {s}. ", .{occt3d.lastError()}) catch "The 3D view could not be written. ");
         return;
@@ -5980,7 +5986,7 @@ fn exportSelfContained(path: []const u8) void {
     };
     // 3D references: their STEP files in it.
     for (m.references3d.items) |*r| if (r.data.len == 0) {
-        const file = refPath(a, r.path);
+        const file = mesh_jobs.refPath(a, r.path);
         const data = std.Io.Dir.cwd().readFileAlloc(dvui.io, file, a, .limited(1 << 30)) catch {
             missing += 1;
             continue;
@@ -6450,7 +6456,7 @@ fn leavePrompt(p: Pending) void {
 
 var hist: history.History = undefined;
 
-fn act(comptime tag: history.Tag, args: history.Args(@tagName(tag))) history.Error!history.Result(@tagName(tag)) {
+pub fn act(comptime tag: history.Tag, args: history.Args(@tagName(tag))) history.Error!history.Result(@tagName(tag)) {
     const before = Abandoned.now();
     const r = try hist.do(&state.model, tag, args);
     before.dropNew();
@@ -6587,7 +6593,7 @@ fn historyKeys(wd: *dvui.WidgetData) void {
 /// Runs an action of the app's own (`file.*`, `edit.*`) or of the view
 /// (`view.*`): for keys and menus alike. Whether it was one of those and
 /// could be done now.
-fn runAction(inv: keymap.Invocation) bool {
+pub fn runAction(inv: keymap.Invocation) bool {
     // Unfinished, outside developer mode: nothing runs it.
     if (maturity.hidden(keymap.R.actionName(inv.action))) return false;
     guideHeard(keymap.R.actionName(inv.action));
@@ -6699,8 +6705,8 @@ fn runAction(inv: keymap.Invocation) bool {
             // A canvas view: its other loop, in place (2D to 3D, animated,
             // and back); a plan's view: its other viewport beside.
             if (vl.views[vl.active].kind == .canvas) {
-                if (cam_moves[vl.active] != null) return true;
-                switchDepth(vl.active);
+                if (camera3d.cam_moves[vl.active] != null) return true;
+                camera3d.switchDepth(vl.active);
                 return true;
             }
             return otherViewport(true);
@@ -6708,13 +6714,13 @@ fn runAction(inv: keymap.Invocation) bool {
         kact("view.depth-beside") => return otherViewport(true),
         kact("view.project-plane") => {
             if (!vl.views[vl.active].solid) return false;
-            if (proj_tool != null) {
-                proj_tool = null;
+            if (project_tool.proj_tool != null) {
+                project_tool.proj_tool = null;
                 tell("Project plane onto surface: off. ");
-            } else if (projSketch() == null) {
+            } else if (project_tool.projSketch() == null) {
                 tell("Draw a sketch first: it is what goes onto the surface. ");
             } else {
-                proj_tool = vl.active;
+                project_tool.proj_tool = vl.active;
                 tell("Project plane onto surface: click a face of an object; the sketch goes on the plane touching it there and is cut through the object. 5 or Esc stops. ");
             }
             dvui.refresh(null, @src(), null);
@@ -6722,7 +6728,7 @@ fn runAction(inv: keymap.Invocation) bool {
         },
         kact("view.cut-plane") => {
             if (!vl.views[vl.active].solid) return false;
-            const c = &view_cuts[vl.active];
+            const c = &cut_view.view_cuts[vl.active];
             const now: i64 = if (c.axis) |ax| @as(i64, @intFromEnum(ax)) + 1 else 0;
             const next: i64 = if (inv.arg < 0) @mod(now + 1, 4) else @min(inv.arg, 3);
             c.axis = if (next == 0) null else @enumFromInt(next - 1);
@@ -7616,7 +7622,7 @@ const ProjectionFace = enum {
         for (0..names.len) |k| {
             const f: ProjectionFace = @enumFromInt(k);
             const q = f.plane(@splat(0), @splat(0)).n;
-            if (vdot(q, n) > 1 - 1e-9) return f;
+            if (shade3d.vdot(q, n) > 1 - 1e-9) return f;
         }
         return null;
     }
@@ -7949,7 +7955,7 @@ var gen_names: std.ArrayList([*]const u8) = .empty;
 /// space's projections cut into it, and meshed (what they keep in their
 /// own colour beside it), or as last made while nothing it depends on
 /// changed; null when its extension is missing or failed.
-fn genCache(g: layout.model.Generated) ?*GenCache {
+pub fn genCache(g: layout.model.Generated) ?*GenCache {
     const si = spaceOfGenerated(g.id) orelse return null;
     const projected = state.model.spaces.items[si].projections.items.len > 0;
     _ = filaments();
@@ -7990,7 +7996,7 @@ fn genFinish(gc: *GenCache, s: *occt3d.Solid, kept: []const KeptPiece, colour: l
     };
     for (kept) |k| {
         const km = occt3d.meshSolid(a, k.solid, 0.05, k.colour) catch continue;
-        appendMesh(a, km, .{ 0, 0 }, &gc.mesh) catch {};
+        mesh_jobs.appendMesh(a, km, .{ 0, 0 }, &gc.mesh) catch {};
     }
     const verts = a.alloc([3]f64, gc.mesh.pos.len) catch {
         occt3d.freeSolid(s);
@@ -8464,7 +8470,7 @@ fn applyTab(p: *ghost_pane.Pane, r: ghost_pane.TabResult) void {
 
 /// How much of each canvas edge pinned panes cover, logical pixels, so
 /// fitting a view keeps its subject clear of them.
-fn overlayInsets() struct { left: f32, right: f32, bottom: f32 } {
+pub fn overlayInsets() struct { left: f32, right: f32, bottom: f32 } {
     // Pinned panes stay over the canvas: a fitted view keeps clear of them.
     return .{
         .left = if (tree_pane.pinned and tree_pane.mode == .auto) tree_pane.size + overlay_gap else 0,
@@ -11482,7 +11488,7 @@ const dark_palette: Palette = .{
     .chrome_muted = .{ .r = 0x9a, .g = 0xa4, .b = 0xaf },
 };
 
-var colors: Palette = light_palette;
+pub var colors: Palette = light_palette;
 
 /// The desktop settings in effect, for the title bar's button layout.
 var desk: desktop.Settings = .{};
@@ -11645,7 +11651,7 @@ fn wakeGui() void {
 // while it is drawn, and takes no input but a press, which makes it the
 // active one. The layout goes with the file.
 
-var vl: docviews.Layout = docviews.Layout.init(.{});
+pub var vl: docviews.Layout = docviews.Layout.init(.{});
 
 const ViewSlot = struct {
     view: View = .{},
@@ -11657,7 +11663,7 @@ const ViewSlot = struct {
 };
 
 /// Each canvas view's state while the canvas's state is another's.
-var view_slots: [docviews.max_views]ViewSlot = @splat(.{});
+pub var view_slots: [docviews.max_views]ViewSlot = @splat(.{});
 
 /// The canvas view whose state the canvas's is: the active view when it
 /// is a canvas, else the last canvas view active (a sheet beside it shows
@@ -11665,7 +11671,7 @@ var view_slots: [docviews.max_views]ViewSlot = @splat(.{});
 var canvas_owner: u8 = 0;
 
 /// A press in an inactive view, taken at the end of the frame.
-var view_to_activate: ?u8 = null;
+pub var view_to_activate: ?u8 = null;
 
 fn activeKind() docviews.Kind {
     return vl.views[vl.active].kind;
@@ -12477,7 +12483,7 @@ fn canvasView(v: u8) void {
     if (vl.views[v].solid) {
         if (v != canvas_owner) swapView(v);
         defer if (v != canvas_owner) swapView(v);
-        return canvasDepth(v);
+        return draw3d.canvasDepth(v);
     }
     if (v == canvas_owner) return canvas(v == vl.active, v);
     swapView(v);
@@ -15670,7 +15676,7 @@ fn outward(p: dvui.Point.Physical, q: dvui.Point.Physical) dvui.Point.Physical {
 }
 
 /// A triangle's indices in the order DVUI draws (counter-clockwise, y down).
-fn ccw(p0: dvui.Point.Physical, p1: dvui.Point.Physical, p2: dvui.Point.Physical, a: dvui.Vertex.Index, b: dvui.Vertex.Index, c: dvui.Vertex.Index) [3]dvui.Vertex.Index {
+pub fn ccw(p0: dvui.Point.Physical, p1: dvui.Point.Physical, p2: dvui.Point.Physical, a: dvui.Vertex.Index, b: dvui.Vertex.Index, c: dvui.Vertex.Index) [3]dvui.Vertex.Index {
     const cross = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
     return if (cross <= 0) .{ a, b, c } else .{ a, c, b };
 }
@@ -18138,10 +18144,10 @@ fn bedRefMeshes(ar: std.mem.Allocator, tol: f64) []const ?layout.threemf.Mesh {
     const out = ar.alloc(?layout.threemf.Mesh, m.references3d.items.len) catch return &.{};
     for (m.references3d.items, out) |r, *o| {
         o.* = null;
-        const path = refFile(ar, r);
-        while (!ref_lock.tryLock()) std.atomic.spinLoopHint();
-        const rm = refMesh(path, r.up, r.units.mm_per(), tol);
-        ref_lock.unlock();
+        const path = mesh_jobs.refFile(ar, r);
+        while (!mesh_jobs.ref_lock.tryLock()) std.atomic.spinLoopHint();
+        const rm = mesh_jobs.refMesh(path, r.up, r.units.mm_per(), tol);
+        mesh_jobs.ref_lock.unlock();
         const got = rm orelse continue;
         const vs = ar.alloc([3]f64, got.pos.len) catch continue;
         for (vs, got.pos) |*d, q| d.* = .{ q[0], q[1], q[2] };
@@ -18712,195 +18718,8 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
 
 const occt3d = @import("graven_occt3d");
 
-const Cam3d = struct {
-    set: bool = false,
-    yaw: f64 = -0.5,
-    pitch: f64 = 0.85,
-    ppm: f64 = 1,
-    target: [3]f64 = .{ 0, 0, 0 },
-    /// Heights as shown, 0 to 1: 0 flattens everything onto the plane
-    /// (the switch from the 2D view starts there and grows to 1).
-    squash: f64 = 1,
-
-    fn unsquashed(c: Cam3d) Cam3d {
-        var u = c;
-        u.squash = 1;
-        return u;
-    }
-};
-
-/// A canvas view switching between its 2D and 3D loops (the owner,
-/// 2026-12-08: "two separate drawing and interaction loops that may be
-/// selected between for the canvas viewport"; 3D starts as the 2D view in
-/// 3D space and animates to an isometric view): the camera moved from
-/// `from` to `to` over `switch_ns`, eased; `back`: then the 2D loop again.
-const CamMove = struct {
-    from: Cam3d,
-    to: Cam3d,
-    /// When it started (0: not yet, waiting for the mesh).
-    t0: i128 = 0,
-    back: bool = false,
-};
-var cam_moves: [docviews.max_views]?CamMove = @splat(null);
-const switch_ns: f64 = 650 * std.time.ns_per_ms;
-
-/// The isometric view of the switch: from the front-right-top corner.
-fn isoCam(c: Cam3d) Cam3d {
-    var t = c;
-    t.yaw = std.math.pi / 4.0;
-    t.pitch = std.math.acos(@as(f64, 1.0 / @sqrt(3.0)));
-    t.squash = 1;
-    return t;
-}
-
-/// The camera a 2D view (`v`: centre and scale) is in 3D: straight down,
-/// flat.
-fn flatCam(v: View) Cam3d {
-    return .{ .set = true, .yaw = 0, .pitch = 0, .ppm = v.ppm, .target = .{ v.cx, v.cy, 0 }, .squash = 0 };
-}
-
-/// Canvas view `v` switched to its other loop in place, animated.
-fn switchDepth(v: u8) void {
-    const view = &vl.views[v];
-    if (!view.solid) {
-        const look = if (v == vl.active) state.view else view_slots[v].view;
-        if (!(look.ppm > 0)) {
-            view.solid = true;
-            cams[v] = .{};
-            return;
-        }
-        const from = flatCam(look);
-        cams[v] = from;
-        cam_moves[v] = .{ .from = from, .to = isoCam(from) };
-        view.solid = true;
-        tell("In 3D: the canvas rising from the plane. 3: back to 2D; Shift+3: a 3D view beside. ");
-    } else {
-        // Back down: straight down, flat, the yaw the nearest whole turn.
-        const c = cams[v];
-        var to = c;
-        to.yaw = @round(c.yaw / (2 * std.math.pi)) * 2 * std.math.pi;
-        to.pitch = 0;
-        to.squash = 0;
-        cam_moves[v] = .{ .from = c, .to = to, .t0 = 0, .back = true };
-    }
-    dvui.refresh(null, @src(), null);
-}
-
-/// The switch's camera this frame (view `v`), the move ended when it is
-/// done; false while it waits for the mesh.
-fn stepCamMove(v: u8, cam: *Cam3d) void {
-    const mv = &(cam_moves[v] orelse return);
-    const now: i128 = platform.monotonicNs();
-    if (mv.t0 == 0) mv.t0 = now;
-    const t: f64 = std.math.clamp(@as(f64, @floatFromInt(now - mv.t0)) / switch_ns, 0, 1);
-    // Smooth at both ends.
-    const e = t * t * (3 - 2 * t);
-    const a = mv.from;
-    const b = mv.to;
-    cam.* = .{ .set = true, .yaw = a.yaw + (b.yaw - a.yaw) * e, .pitch = a.pitch + (b.pitch - a.pitch) * e, .ppm = a.ppm * std.math.pow(f64, b.ppm / a.ppm, e), .squash = a.squash + (b.squash - a.squash) * e, .target = .{
-        a.target[0] + (b.target[0] - a.target[0]) * e,
-        a.target[1] + (b.target[1] - a.target[1]) * e,
-        a.target[2] + (b.target[2] - a.target[2]) * e,
-    } };
-    if (t < 1) {
-        dvui.refresh(null, @src(), null);
-        return;
-    }
-    const back = mv.back;
-    cam_moves[v] = null;
-    if (back) {
-        // The 2D loop again, looking where the camera looked.
-        const look: View = .{ .cx = cam.target[0], .cy = cam.target[1], .ppm = cam.ppm };
-        view_slots[v].view.cx = look.cx;
-        view_slots[v].view.cy = look.cy;
-        view_slots[v].view.ppm = look.ppm;
-        view_slots[v].view.fit = null;
-        if (v == vl.active) {
-            state.view.cx = look.cx;
-            state.view.cy = look.cy;
-            state.view.ppm = look.ppm;
-            state.view.fit = null;
-        }
-        vl.views[v].solid = false;
-        cams[v] = .{};
-        dvui.refresh(null, @src(), null);
-    }
-}
-var cams: [docviews.max_views]Cam3d = @splat(.{});
-/// Each view's cut plane (`section3d`), in a 3D view.
-var view_cuts: [docviews.max_views]section3d.Cut = @splat(.{});
-var env_cut_done = false;
-/// The space whose generated objects the 3D view being drawn shows (their
-/// solids at hand: cut exactly), while it is drawn.
-var cut_space: ?usize = null;
-/// The last exact section made per view, kept while nothing changes.
-var exact_cuts: [docviews.max_views]?struct { key: u64, arena: std.heap.ArenaAllocator, segs: []section3d.Seg, n: usize } = @splat(null);
-
-/// The exact section (OCCT) by `cut` of the solids a 3D view shows: the
-/// mesh's own (`ms.solids`, panels as made) and space `si`'s generated
-/// objects, as segments in the section's coordinates (each face's wires
-/// flattened within 0.005 mm), kept for view `view` until the cut or the
-/// solids change; with how many solids it cut.
-fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struct { segs: []const section3d.Seg, n: usize } {
-    const axis = cut.axis orelse return null;
-    const gens = if (si) |i| state.model.spaces.items[i].generated.items else &.{};
-    if (gens.len == 0 and ms.solids.len == 0) return null;
-    var h = std.hash.Wyhash.init(@intFromEnum(axis));
-    h.update(std.mem.asBytes(&cut.at));
-    h.update(std.mem.asBytes(&@intFromPtr(ms.solids.ptr)));
-    h.update(std.mem.asBytes(&ms.solids.len));
-    for (gens) |g| {
-        h.update(std.mem.asBytes(&g.id));
-        h.update(std.mem.asBytes(&g.at));
-        h.update(g.args);
-    }
-    const key = h.final();
-    if (exact_cuts[view]) |*e| {
-        if (e.key == key) return .{ .segs = e.segs, .n = e.n };
-        e.arena.deinit();
-        exact_cuts[view] = null;
-    }
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
-    const a = arena.allocator();
-    const occt_topo = wasm_widgets.wasm_geom.occt_topo;
-    var segs: std.ArrayList(section3d.Seg) = .empty;
-    var n: usize = 0;
-    const uv = axis.plane();
-    const one = struct {
-        /// Solid `s`, standing at `off`, cut; its section appended.
-        fn f(al: std.mem.Allocator, out: *std.ArrayList(section3d.Seg), s: *occt3d.Solid, off: [3]f64, ax: section3d.Axis, at: f64, plane: [2]usize) bool {
-            // The plane in the solid's own frame, its u and v as the
-            // section's (`Axis.plane`), and the shift back.
-            const pl: occt_topo.Plane = switch (ax) {
-                .x => .{ .o = .{ at - off[0], 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } },
-                .y => .{ .o = .{ 0, at - off[1], 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } },
-                .z => .{ .o = .{ 0, 0, at - off[2] }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } },
-            };
-            const fs = occt_topo.section(al, s, pl) catch return false;
-            for (fs) |fc| for (0..1 + fc.holes.len) |wi| {
-                const w = if (wi == 0) fc.outer else fc.holes[wi - 1];
-                const pts = geom.grow.flatten(al, w, 0.005) catch continue;
-                for (pts, 0..) |p, i| {
-                    const q = pts[(i + 1) % pts.len];
-                    out.append(al, .{ .{ p.x + off[plane[0]], p.y + off[plane[1]] }, .{ q.x + off[plane[0]], q.y + off[plane[1]] } }) catch break;
-                }
-            };
-            return fs.len > 0;
-        }
-    }.f;
-    for (ms.solids) |k| {
-        if (one(a, &segs, k.solid, .{ k.at[0], k.at[1], 0 }, axis, cut.at, uv)) n += 1;
-    }
-    for (gens) |g| {
-        const gc = genCache(g) orelse continue;
-        const s = gc.solid orelse continue;
-        if (one(a, &segs, s, .{ g.at.x, g.at.y, 0 }, axis, cut.at, uv)) n += 1;
-    }
-    exact_cuts[view] = .{ .key = key, .arena = arena, .segs = segs.items, .n = n };
-    return .{ .segs = segs.items, .n = n };
-}
-
-fn isGenerated(c: layout.model.FabColour) bool {
+pub var env_cut_done = false;
+pub fn isGenerated(c: layout.model.FabColour) bool {
     if (c.name.ptr == gen_colour.name.ptr) return true;
     for (gen_names.items) |p| if (p == c.name.ptr) return true;
     return false;
@@ -18909,1348 +18728,6 @@ var env_depth_done = false;
 var env_part_done = false;
 var env_view3d_done = false;
 var env_plan_check_done = false;
-
-/// What a 3D mesh shows: a manufacturing plan's parts as it makes them,
-/// or a canvas's panels in depth (their own design: `fab.depth`), the
-/// space's ID (`.none`: a worksheet's panels).
-const MeshSource = union(enum) {
-    plan: ObjectId,
-    space: ObjectId,
-
-    fn eql(x: MeshSource, y: MeshSource) bool {
-        return std.meta.eql(x, y);
-    }
-};
-
-/// A built mesh, kept for its source: a few at once, so a canvas in depth
-/// and a plan's 3D view side by side do not rebuild each other's.
-const MeshSlot = struct {
-    arena: ?std.heap.ArenaAllocator = null,
-    src: ?MeshSource = null,
-    mesh: occt3d.Mesh = .{},
-    rev: u64 = std.math.maxInt(u64),
-    gen: u64 = 0,
-    ms: f64 = 0,
-    failed: ?[]const u8 = null,
-    /// When it was last asked for (`mesh_tick`): the oldest goes first.
-    used: u64 = 0,
-
-    fn clear(sl: *MeshSlot) void {
-        sl.mesh.freeSolids();
-        if (sl.arena) |*ar| ar.deinit();
-        sl.* = .{};
-    }
-};
-var mesh_slots: [4]MeshSlot = @splat(.{});
-var mesh_tick: u64 = 0;
-
-/// The slot holding source `src`'s mesh, if one does.
-fn meshSlotOf(src: MeshSource) ?*MeshSlot {
-    for (&mesh_slots) |*sl| if (sl.src) |have| if (have.eql(src)) return sl;
-    return null;
-}
-
-/// Whether source `src`'s mesh is being built now.
-fn meshBuilding(src: MeshSource) bool {
-    const job = mesh_job orelse return false;
-    return job.src.eql(src);
-}
-
-/// Every kept mesh dropped (another document, or shutdown).
-fn clearMeshes() void {
-    meshJobWait();
-    for (&mesh_slots) |*sl| sl.clear();
-}
-
-/// Part `pi`'s fabrication steps as plan `plan` makes them (`fab.madeBy`).
-fn planSteps(a: std.mem.Allocator, plan: manufacture.Plan, pi: usize) ![]const layout.fab.Step {
-    return layout.fab.madeBy(a, &state.model, plan, null, pi, placedOf(.{ .panel = pi }) orelse return &.{}, faceTable());
-}
-
-/// A 3D build in the background: the slabs made here, OCCT's sweeping and
-/// meshing in a worker (they take seconds), the result taken up when done.
-const MeshJob = struct {
-    arena: std.heap.ArenaAllocator,
-    src: MeshSource,
-    rev: u64,
-    gen: u64,
-    /// The plan's tolerance: OCCT's mesh deflection.
-    tolerance: f64,
-    parts: []const struct { slabs: []const layout.fab.Slab, offset: [2]f64, rounds: []const layout.fab.Round = &.{} },
-    /// 3D references shown with the parts (tiles' keycaps).
-    /// The plane they stand on (a canvas in depth), corners in mm: drawn
-    /// under them, no OCCT needed.
-    plane: ?[2][2]f64 = null,
-    instances: []const RefInstance = &.{},
-    /// Generated objects' meshes (made on the GUI's thread, where their
-    /// extensions run), each moved to where it stands.
-    extras: []const struct { mesh: occt3d.Mesh, at: [2]f32 } = &.{},
-    result: occt3d.Mesh = .{},
-    failed: ?[]const u8 = null,
-    ms: f64 = 0,
-    done: std.atomic.Value(bool) = .init(false),
-    thread: ?std.Thread = null,
-
-    fn run(job: *MeshJob) void {
-        const a = job.arena.allocator();
-        var clock = Clock.start();
-        for (job.parts) |pt| {
-            occt3d.meshRounded(std.heap.c_allocator, a, pt.slabs, pt.rounds, pt.offset, job.tolerance, &job.result) catch {
-                job.failed = a.dupe(u8, occt3d.lastError()) catch "OCCT failed";
-                break;
-            };
-        }
-        if (job.failed == null) placeInstances(a, job.instances, job.tolerance, &job.result) catch {
-            job.failed = "out of memory";
-        };
-        for (job.extras) |ex| if (job.failed == null) appendMesh(a, ex.mesh, ex.at, &job.result) catch {
-            job.failed = "out of memory";
-        };
-        if (job.failed == null) if (job.plane) |pl| addPlane(a, pl, &job.result) catch {
-            job.failed = "out of memory";
-        };
-        job.ms = clock.lap();
-        job.done.store(true, .release);
-    }
-};
-var mesh_job: ?*MeshJob = null;
-
-/// A 3D reference shown in a 3D view: its file (as found), its up axis
-/// and colour, and where it stands: centred on (x, y), its foot at z,
-/// turned `turn` degrees about the vertical.
-const RefInstance = struct {
-    path: []const u8,
-    name: []const u8,
-    up: layout.model.Up3d,
-    /// Millimetres per file unit (STL and 3MF; STEP says its own).
-    scale: f64 = 1,
-    colour: layout.model.FabColour,
-    x: f64,
-    y: f64,
-    z: f64,
-    turn: f64,
-};
-
-/// 3D reference files read and meshed, by path, in Graven's axes (z up),
-/// kept while the app runs: only the build in the background touches it
-/// (one at a time). A file that could not be read is kept as null.
-var ref_meshes: std.StringHashMapUnmanaged(?occt3d.RefMesh) = .empty;
-var ref_arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
-/// Held while `ref_meshes` is read or grown: the build in the background
-/// and a bed's layout (plan 9) both read references.
-var ref_lock: std.atomic.Mutex = .unlocked;
-/// Files that could not be read in the last build, for the view to say.
-var ref_missing: std.atomic.Value(usize) = .init(0);
-
-/// Reference file `path`'s mesh, z up (read and meshed the first time).
-fn refMesh(path: []const u8, up: layout.model.Up3d, scale: f64, tolerance: f64) ?occt3d.RefMesh {
-    const a = ref_arena.allocator();
-    var kb: [1100]u8 = undefined;
-    const key = std.fmt.bufPrint(&kb, "{s}|{d}|{s}|{d}", .{ @tagName(up), scale, path, tolerance }) catch return null;
-    if (ref_meshes.get(key)) |got| return got;
-    const k = a.dupe(u8, key) catch return null;
-    var got: ?occt3d.RefMesh = meshFile(a, path, scale, tolerance);
-    if (got) |*rm| {
-        // Into Graven's axes: the file's up axis made z.
-        const pos = a.dupe([3]f32, rm.pos) catch return null;
-        for (pos) |*p| {
-            const q = p.*; // a copy: the result aliases p
-            p.* = switch (up) {
-                .z => q,
-                .y => .{ q[0], -q[2], q[1] },
-                .x => .{ q[1], q[2], q[0] },
-            };
-        }
-        rm.pos = pos;
-    }
-    ref_meshes.put(a, k, got) catch return null;
-    return got;
-}
-
-/// A reference file read as a mesh: STEP through OCCT, STL and 3MF by
-/// Graven's own readers (`layout.meshfile`), their numbers times `scale`.
-fn meshFile(a: std.mem.Allocator, path: []const u8, scale: f64, tolerance: f64) ?occt3d.RefMesh {
-    const kind = layout.meshfile.kindOf(path) orelse return occt3d.meshStep(a, path, tolerance) catch null;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, a, .limited(1 << 30)) catch return null;
-    const m = layout.meshfile.read(a, kind, bytes) catch return null;
-    const pos = a.alloc([3]f32, m.pos.len) catch return null;
-    const s: f32 = @floatCast(scale);
-    for (pos, m.pos) |*d, p| d.* = .{ p[0] * s, p[1] * s, p[2] * s };
-    // Edges: none drawn for a mesh (its triangles have no feature edges).
-    return .{ .pos = pos, .tris = m.tris };
-}
-
-/// `instances` meshed (each file once) and appended to `into`, in `a`.
-fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, tolerance: f64, into: *occt3d.Mesh) !void {
-    if (instances.len == 0) return;
-    var pos: std.ArrayList([3]f32) = .empty;
-    var tris: std.ArrayList([3]u32) = .empty;
-    var colour: std.ArrayList(layout.model.FabColour) = .empty;
-    var edges: std.ArrayList([2]u32) = .empty;
-    try pos.appendSlice(a, into.pos);
-    try tris.appendSlice(a, into.tris);
-    try colour.appendSlice(a, into.colour);
-    try edges.appendSlice(a, into.edges);
-    var missing: usize = 0;
-    for (instances) |in| {
-        while (!ref_lock.tryLock()) std.atomic.spinLoopHint();
-        const rm_got = refMesh(in.path, in.up, in.scale, tolerance);
-        ref_lock.unlock();
-        const rm = rm_got orelse {
-            missing += 1;
-            continue;
-        };
-        if (rm.pos.len == 0) continue;
-        // Its footprint's centre and its foot.
-        var lo: [3]f32 = rm.pos[0];
-        var hi: [3]f32 = rm.pos[0];
-        for (rm.pos) |p| for (0..3) |k| {
-            lo[k] = @min(lo[k], p[k]);
-            hi[k] = @max(hi[k], p[k]);
-        };
-        const cx = (lo[0] + hi[0]) / 2;
-        const cy = (lo[1] + hi[1]) / 2;
-        const t = std.math.degreesToRadians(in.turn);
-        const ct: f32 = @floatCast(@cos(t));
-        const st: f32 = @floatCast(@sin(t));
-        const base: u32 = @intCast(pos.items.len);
-        for (rm.pos) |p| {
-            const dx = p[0] - cx;
-            const dy = p[1] - cy;
-            try pos.append(a, .{ @as(f32, @floatCast(in.x)) + dx * ct - dy * st, @as(f32, @floatCast(in.y)) + dx * st + dy * ct, @as(f32, @floatCast(in.z)) + p[2] - lo[2] });
-        }
-        for (rm.tris) |tr| {
-            try tris.append(a, .{ base + tr[0], base + tr[1], base + tr[2] });
-            try colour.append(a, in.colour);
-        }
-        for (rm.edges) |e| try edges.append(a, .{ base + e[0], base + e[1] });
-    }
-    ref_missing.store(missing, .release);
-    into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped, .solids = into.solids };
-}
-
-/// Reference file `path` as Graven finds it: relative to the document's
-/// folder (the example's, for an example), else as it is.
-/// The file 3D reference `ref` is read from: its STEP bytes, when a
-/// self-contained part carries them, written once into the cache
-/// (`<cache>/parts3d/<sha256>.step`, made again whenever it is missing);
-/// else its path, as `refPath` finds it.
-fn refFile(a: std.mem.Allocator, ref: layout.model.Reference3d) []const u8 {
-    if (ref.data.len == 0) return refPath(a, ref.path);
-    var hb: [64]u8 = undefined;
-    const sha: []const u8 = if (ref.sha256.len == 64) ref.sha256 else blk: {
-        hb = layout.linked.sha256Hex(ref.data);
-        break :blk &hb;
-    };
-    const cache = platform.appDir(a, .cache) catch return refPath(a, ref.path);
-    const dir = std.fs.path.join(a, &.{ cache, "parts3d" }) catch return refPath(a, ref.path);
-    const ext = if (layout.meshfile.kindOf(ref.path) != null) std.fs.path.extension(ref.path) else ".step";
-    const name = std.fmt.allocPrint(a, "{s}{s}", .{ sha, ext }) catch return refPath(a, ref.path);
-    const file = std.fs.path.join(a, &.{ dir, name }) catch return refPath(a, ref.path);
-    std.Io.Dir.cwd().access(dvui.io, file, .{}) catch {
-        std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch return refPath(a, ref.path);
-        if (!writeWhole(file, ref.data)) return refPath(a, ref.path);
-    };
-    return file;
-}
-
-fn refPath(a: std.mem.Allocator, path: []const u8) []const u8 {
-    if (std.fs.path.isAbsolute(path)) return path;
-    const doc = fonts_from orelse file_path orelse return path;
-    const dir = std.fs.path.dirname(doc) orelse return path;
-    return std.fs.path.join(a, &.{ dir, path }) catch path;
-}
-
-/// Whether any of panel `pi`'s tiles carries a 3D reference.
-fn panelCarriesSolids(pi: usize) bool {
-    const m = &state.model;
-    const placed = placedOf(.{ .panel = pi }) orelse return false;
-    for (placed.tiles) |pt| {
-        const ti = m.tileIndex(pt.id) orelse continue;
-        const t = m.tiles.items[ti];
-        const pk = m.protoIndex(t.prototype) orelse continue;
-        if (m.prototypes.items[pk].solidFor(t.w, t.h) != null) return true;
-    }
-    return false;
-}
-
-/// The 3D references panel `pi`'s tiles carry (their prototypes' solids
-/// for their sizes), each centred on its tile's body, standing at `z`.
-fn tileInstances(a: std.mem.Allocator, pi: usize, z: f64, into: *std.ArrayList(RefInstance)) !void {
-    const m = &state.model;
-    const placed = placedOf(.{ .panel = pi }) orelse return;
-    const o = panelOrigin(pi);
-    for (placed.tiles) |pt| {
-        if (pt.spacer or pt.grid != null) continue;
-        const ti = m.tileIndex(pt.id) orelse continue;
-        const tile = m.tiles.items[ti];
-        if (tile.removed) continue;
-        const pk = m.protoIndex(tile.prototype) orelse continue;
-        const so = m.prototypes.items[pk].solidFor(tile.w, tile.h) orelse continue;
-        const ri = m.reference3dIndex(so.reference) orelse continue;
-        const ref = m.references3d.items[ri];
-        const b = pt.body;
-        try into.append(a, .{
-            .path = refFile(a, ref),
-            .name = ref.name,
-            .up = ref.up,
-            .scale = ref.units.mm_per(),
-            .colour = .{ .name = ref.name, .color = ref.colour },
-            .x = o.x + (b.x0 + b.x1) / 2,
-            .y = o.y + (b.y0 + b.y1) / 2,
-            .z = z,
-            .turn = so.turn,
-        });
-    }
-}
-
-const Clock = struct {
-    last: i128,
-    fn now() i128 {
-        return platform.monotonicNs();
-    }
-    fn start() Clock {
-        return .{ .last = now() };
-    }
-    fn lap(cl: *Clock) f64 {
-        const t = now();
-        defer cl.last = t;
-        return @as(f64, @floatFromInt(t - cl.last)) / 1e6;
-    }
-};
-
-/// Takes up a finished build, if there is one.
-fn meshJobCollect() void {
-    const job = mesh_job orelse return;
-    if (!job.done.load(.acquire)) return;
-    if (job.thread) |t| t.join();
-    // Into its source's slot, else the one asked for longest ago.
-    const sl = meshSlotOf(job.src) orelse blk: {
-        var old = &mesh_slots[0];
-        for (&mesh_slots) |*x| if (x.src == null or (old.src != null and x.used < old.used)) {
-            old = x;
-        };
-        break :blk old;
-    };
-    const used = if (sl.src != null and sl.src.?.eql(job.src)) sl.used else mesh_tick;
-    sl.clear();
-    sl.* = .{ .arena = job.arena, .src = job.src, .mesh = job.result, .rev = job.rev, .gen = job.gen, .ms = job.ms, .failed = job.failed, .used = used };
-    state.gpa.destroy(job);
-    mesh_job = null;
-}
-
-/// Waits for a build under way (at shutdown).
-fn meshJobWait() void {
-    const job = mesh_job orelse return;
-    if (job.thread) |t| t.join();
-    job.result.freeSolids();
-    job.arena.deinit();
-    state.gpa.destroy(job);
-    mesh_job = null;
-}
-
-/// Source `src`'s mesh as last built for this document (failed or not),
-/// built again, in the background, when the document has changed since:
-/// the last one stands meanwhile, so the view does not blink as the
-/// document is edited. Null before the first is built (see
-/// `meshBuilding`). `tolerance`: OCCT's mesh deflection, mm.
-fn sourceMesh(src: MeshSource, tolerance: f64) ?*const MeshSlot {
-    const m = &state.model;
-    meshJobCollect();
-    mesh_tick += 1;
-    const slot = meshSlotOf(src);
-    if (slot) |sl| {
-        sl.used = mesh_tick;
-        if (sl.gen == doc_generation and sl.rev == m.revision) return sl;
-    }
-    // One build at a time: a newer one starts when it is done.
-    if (mesh_job == null and state.placed_rev == m.revision) startMeshJob(src, tolerance);
-    if (mesh_job != null) dvui.refresh(null, @src(), null);
-    meshJobCollect();
-    const got = meshSlotOf(src) orelse return null;
-    return if (got.gen == doc_generation) got else null;
-}
-
-/// Panel `pi`'s steps simplified for viewing and added to `parts`, with
-/// the 3D references its tiles carry to `instances`.
-fn meshPart(a: std.mem.Allocator, pi: usize, exact: []const layout.fab.Slab, tolerance: f64, rounds: []const layout.fab.Round, parts: anytype, instances: *std.ArrayList(RefInstance)) void {
-    // For viewing: each region simplified to the tolerance, shared edges
-    // alike (geom.simplify); OCCT then sweeps and meshes far fewer edges.
-    // Not the body where edges are rounded (the colour they round,
-    // `layout.fab.bodyColour`): a fillet runs along exact curves, and along
-    // a chain of short chords it is slow and fragile.
-    const body: ?[]const u8 = if (rounds.len > 0) layout.fab.bodyColour(exact) else null;
-    const slabs = a.alloc(layout.fab.Slab, exact.len) catch return;
-    for (exact, slabs) |sl, *d| {
-        const regs = a.alloc(layout.fab.Region, sl.regions.len) catch return;
-        for (sl.regions, regs) |r, *dr| {
-            const keep = if (body) |bn| std.mem.eql(u8, bn, r.colour.name) else false;
-            dr.* = .{ .colour = r.colour, .outline = if (keep) r.outline else geom.simplify.outline(a, r.outline, tolerance) catch r.outline };
-        }
-        d.* = .{ .z0 = sl.z0, .z1 = sl.z1, .regions = regs };
-    }
-    const o = panelOrigin(pi);
-    parts.append(a, .{ .slabs = slabs, .offset = .{ o.x, o.y }, .rounds = rounds }) catch return;
-    var top: f64 = 0;
-    for (exact) |sl| top = @max(top, sl.z1);
-    tileInstances(a, pi, top, instances) catch {};
-}
-
-/// Starts building source `src`'s mesh in the background.
-fn startMeshJob(src: MeshSource, tolerance: f64) void {
-    const m = &state.model;
-    const job = state.gpa.create(MeshJob) catch return;
-    job.* = .{ .arena = .init(std.heap.c_allocator), .src = src, .rev = m.revision, .gen = doc_generation, .tolerance = tolerance, .parts = &.{} };
-    const a = job.arena.allocator();
-    var parts: std.ArrayList(@typeInfo(@TypeOf(job.parts)).pointer.child) = .empty;
-    var instances: std.ArrayList(RefInstance) = .empty;
-    switch (src) {
-        .plan => |id| if (m.planIndex(id)) |pk| {
-            const plan = m.plans.items[pk];
-            for (plan.parts) |pt| {
-                const pi = m.panelIndex(pt.panel) orelse continue;
-                if (placedOf(.{ .panel = pi }) == null) continue;
-                const steps = planSteps(a, plan, pi) catch continue;
-                const exact = layout.fab.slabs(a, steps) catch continue;
-                meshPart(a, pi, exact, tolerance, &.{}, &parts, &instances);
-            }
-        },
-        .space => |sid| {
-            // Every panel in the space (a shape not promoted is a
-            // container only: it has no depth), and the plane under them.
-            var b = geom.Box.empty;
-            for (m.panels.items, 0..) |pn, pi| {
-                if (pn.space != sid) continue;
-                b = b.join(panelBox(pi));
-                if (!pn.promoted) continue;
-                const placed = placedOf(.{ .panel = pi }) orelse continue;
-                const steps = layout.fab.depth(a, m, pi, placed, faceTable()) catch continue;
-                const exact = layout.fab.slabs(a, steps) catch continue;
-                meshPart(a, pi, exact, tolerance, layout.fab.rounds(a, pn.fab) catch &.{}, &parts, &instances);
-            }
-            // Its generated objects (made here, where extensions run).
-            var extras: std.ArrayList(@typeInfo(@TypeOf(job.extras)).pointer.child) = .empty;
-            if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
-                const gc = genCache(g) orelse continue;
-                extras.append(a, .{ .mesh = gc.mesh, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) } }) catch continue;
-                b = b.join(.{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 });
-            };
-            job.extras = extras.items;
-            if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
-            const pad = 0.15 * @max(b.width(), b.height()) + 5;
-            job.plane = .{ .{ b.x0 - pad, b.y0 - pad }, .{ b.x1 + pad, b.y1 + pad } };
-        },
-    }
-    job.parts = parts.items;
-    job.instances = instances.items;
-    job.thread = std.Thread.spawn(.{}, MeshJob.run, .{job}) catch {
-        job.run();
-        mesh_job = job;
-        meshJobCollect();
-        return;
-    };
-    mesh_job = job;
-}
-/// Mesh `ms` moved by `at` (x, y) and appended to `into`, in `a`.
-fn appendMesh(a: std.mem.Allocator, ms: occt3d.Mesh, at: [2]f32, into: *occt3d.Mesh) !void {
-    const base: u32 = @intCast(into.pos.len);
-    const pos = try a.alloc([3]f32, into.pos.len + ms.pos.len);
-    @memcpy(pos[0..into.pos.len], into.pos);
-    for (pos[into.pos.len..], ms.pos) |*d, p| d.* = .{ p[0] + at[0], p[1] + at[1], p[2] };
-    const tris = try a.alloc([3]u32, into.tris.len + ms.tris.len);
-    @memcpy(tris[0..into.tris.len], into.tris);
-    for (tris[into.tris.len..], ms.tris) |*d, t| d.* = .{ t[0] + base, t[1] + base, t[2] + base };
-    const colour = try a.alloc(layout.model.FabColour, into.colour.len + ms.colour.len);
-    @memcpy(colour[0..into.colour.len], into.colour);
-    @memcpy(colour[into.colour.len..], ms.colour);
-    const edges = try a.alloc([2]u32, into.edges.len + ms.edges.len);
-    @memcpy(edges[0..into.edges.len], into.edges);
-    for (edges[into.edges.len..], ms.edges) |*d, e| d.* = .{ e[0] + base, e[1] + base };
-    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = edges, .skipped = into.skipped, .solids = into.solids };
-}
-
-/// The canvas's plane, the corners `pl`, just under the parts' feet,
-/// appended to `into` (two triangles, no edges).
-fn addPlane(a: std.mem.Allocator, pl: [2][2]f64, into: *occt3d.Mesh) !void {
-    const z: f32 = -0.02;
-    const x0: f32 = @floatCast(pl[0][0]);
-    const y0: f32 = @floatCast(pl[0][1]);
-    const x1: f32 = @floatCast(pl[1][0]);
-    const y1: f32 = @floatCast(pl[1][1]);
-    const base: u32 = @intCast(into.pos.len);
-    const pos = try std.mem.concat(a, [3]f32, &.{ into.pos, &.{ .{ x0, y0, z }, .{ x1, y0, z }, .{ x1, y1, z }, .{ x0, y1, z } } });
-    const tris = try std.mem.concat(a, [3]u32, &.{ into.tris, &.{ .{ base, base + 1, base + 2 }, .{ base, base + 2, base + 3 } } });
-    const colour = try std.mem.concat(a, layout.model.FabColour, &.{ into.colour, &.{ canvas_plane, canvas_plane } });
-    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = into.edges, .skipped = into.skipped, .solids = into.solids };
-}
-const canvas_plane: layout.model.FabColour = .{ .name = "Canvas", .color = .{ .r = 0xc9, .g = 0xcc, .b = 0xcf } };
-/// The plane's opacity in 3D: translucent, so an object's underside
-/// shows through it from below (the owner, 2026-12-07).
-const plane_alpha: u8 = 110;
-
-/// Whether a face's colour is the canvas's plane's (`addPlane`).
-fn isPlane(c: layout.model.FabColour) bool {
-    return c.name.ptr == canvas_plane.name.ptr;
-}
-
-
-fn vsub(p: [3]f64, q: [3]f64) [3]f64 {
-    return .{ p[0] - q[0], p[1] - q[1], p[2] - q[2] };
-}
-fn vdot(p: [3]f64, q: [3]f64) f64 {
-    return p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-}
-fn vcross(p: [3]f64, q: [3]f64) [3]f64 {
-    return .{ p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0] };
-}
-fn vunit(p: [3]f64) [3]f64 {
-    const l = @sqrt(vdot(p, p));
-    return if (l > 0) .{ p[0] / l, p[1] / l, p[2] / l } else p;
-}
-/// The lights fixed to a camera of axes `ax` (right, up, into the
-/// screen), each a direction toward the light: a key from above left and
-/// in front, a fill from the right, and a headlight from the eye. Fixed to
-/// the camera, so no side of a part goes dark as it turns.
-fn lightsFor(ax: [3][3]f64) [3][3]f64 {
-    var key: [3]f64 = undefined;
-    var fill: [3]f64 = undefined;
-    var head: [3]f64 = undefined;
-    for (0..3) |k| {
-        key[k] = -ax[2][k] * 0.7 + ax[1][k] * 0.5 - ax[0][k] * 0.3;
-        fill[k] = -ax[2][k] * 0.5 - ax[1][k] * 0.3 + ax[0][k] * 0.8;
-        head[k] = -ax[2][k];
-    }
-    return .{ vunit(key), vunit(fill), head };
-}
-
-/// Colour `base` lit at a surface of normal `n` by `lights` (key, fill,
-/// headlight): ambient 0.30, diffuse 0.50, 0.15 and 0.20, and a small
-/// highlight where the key reflects toward the eye. The GPU's shader
-/// (shaders/mesh.vert) does the same.
-fn shade(base: dvui.Color, n: [3]f64, lights: [3][3]f64, look: layout.model.Look) dvui.Color {
-    const metal: f64 = look.metallic;
-    const gloss: f64 = look.gloss;
-    // A metal's diffuse light dimmed, its highlight in its own colour.
-    const d = (1 - 0.25 * metal) * (0.30 + 0.50 * @max(0, vdot(n, lights[0])) + 0.15 * @max(0, vdot(n, lights[1])) + 0.20 * @max(0, vdot(n, lights[2])));
-    const h = vunit(.{ lights[0][0] + lights[2][0], lights[0][1] + lights[2][1], lights[0][2] + lights[2][2] });
-    // Matte: a faint broad sheen; glossy: a strong tight one (at the
-    // default, 0.35, about what every part had before finishes).
-    const sp = (0.03 + 0.42 * gloss) * std.math.pow(f64, @max(0, vdot(n, h)), 6 + 100 * gloss);
-    const ch = struct {
-        fn f(x: u8, dd: f64, ss: f64, m: f64) u8 {
-            const c = @as(f64, @floatFromInt(x)) / 255;
-            const tint = (1 - m) + m * c * 1.6;
-            return @intFromFloat(@round(255 * std.math.clamp(c * dd + ss * tint, 0, 1)));
-        }
-    }.f;
-    return .{ .r = ch(base.r, d, sp, metal), .g = ch(base.g, d, sp, metal), .b = ch(base.b, d, sp, metal), .a = base.a };
-}
-
-/// Colour `c` darkened by `k` (0..1).
-fn scaled(c: dvui.Color, k: f64) dvui.Color {
-    return .{ .r = @intFromFloat(@round(@as(f64, @floatFromInt(c.r)) * k)), .g = @intFromFloat(@round(@as(f64, @floatFromInt(c.g)) * k)), .b = @intFromFloat(@round(@as(f64, @floatFromInt(c.b)) * k)), .a = c.a };
-}
-
-/// The colour a hovered face is tinted toward.
-const hover_colour: dvui.Color = .{ .r = 0x2b, .g = 0x7f, .b = 0xd9 };
-
-/// Smooth normals of mesh `ms`, one a vertex: its triangles' normals
-/// summed (weighted by their area), so a face's facets blend while its
-/// edges keep their crease (OCCT gives each face nodes of its own). Kept
-/// per view while the mesh is the same; null when they cannot be made.
-fn vertexNormals(view: usize, ms: occt3d.Mesh) ?[]const [3]f32 {
-    const slot = &vertex_normals[view % vertex_normals.len];
-    if (slot.ptr == @intFromPtr(ms.pos.ptr) and slot.len == ms.pos.len and slot.tris == ms.tris.len) return slot.nrm;
-    state.gpa.free(slot.nrm);
-    slot.* = .{};
-    const out = state.gpa.alloc([3]f32, ms.pos.len) catch return null;
-    var acc = state.gpa.alloc([3]f64, ms.pos.len) catch {
-        state.gpa.free(out);
-        return null;
-    };
-    defer state.gpa.free(acc);
-    @memset(acc, .{ 0, 0, 0 });
-    for (ms.tris) |t| {
-        const p0 = v64(ms.pos[t[0]]);
-        const n = vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0));
-        for (t) |vi| for (0..3) |k| {
-            acc[vi][k] += n[k];
-        };
-    }
-    for (out, acc) |*o, a| {
-        const u = vunit(a);
-        o.* = .{ @floatCast(u[0]), @floatCast(u[1]), @floatCast(u[2]) };
-    }
-    slot.* = .{ .ptr = @intFromPtr(ms.pos.ptr), .len = ms.pos.len, .tris = ms.tris.len, .nrm = out };
-    return out;
-}
-/// Ambient occlusion of the meshes shown (`ao3d`), each worked out once on
-/// a thread of its own from a copy of the mesh, keyed by the mesh's
-/// memory; the views use it once it is there.
-const AoJob = struct {
-    key: [3]usize,
-    pos: [][3]f32,
-    tris: [][3]u32,
-    nrm: [][3]f32,
-    skip: []bool,
-    result: ?[]f32 = null,
-    done: std.atomic.Value(bool) = .init(false),
-    thread: ?std.Thread = null,
-
-    fn run(j: *AoJob) void {
-        j.result = ao3d.compute(std.heap.c_allocator, j.pos, j.tris, j.nrm, j.skip, ao_radius) catch null;
-        if (j.result) |r| {
-            var lo: f32 = 1;
-            var sum: f32 = 0;
-            for (r) |x| {
-                lo = @min(lo, x);
-                sum += x;
-            }
-            if (platform.env("GRAVEN_FRAME_LOG") != null) std.log.info("ao: {d} vertices, least {d:.2}, mean {d:.2}", .{ r.len, lo, sum / @as(f32, @floatFromInt(r.len)) });
-        }
-        j.done.store(true, .release);
-        dvui.refresh(null, @src(), null);
-    }
-};
-/// How far round a point occlusion is looked for, mm.
-const ao_radius: f32 = 4;
-var ao_jobs: [4]?*AoJob = @splat(null);
-var ao_next: usize = 0;
-
-/// Mesh `ms`'s openness per vertex, once worked out (null until then;
-/// asking starts it). `nrm`: its vertex normals.
-fn meshAo(ms: occt3d.Mesh, nrm: []const [3]f32) ?[]const f32 {
-    const key: [3]usize = .{ @intFromPtr(ms.pos.ptr), ms.pos.len, ms.tris.len };
-    for (ao_jobs) |jo| if (jo) |j| if (std.mem.eql(usize, &j.key, &key)) {
-        if (!j.done.load(.acquire)) return null;
-        return j.result;
-    };
-    if (ms.tris.len == 0 or nrm.len != ms.pos.len) return null;
-    // A slot: the oldest finished one given up.
-    const slot = &ao_jobs[ao_next % ao_jobs.len];
-    if (slot.*) |old| {
-        if (!old.done.load(.acquire)) return null;
-        if (old.thread) |t| t.join();
-        const ca = std.heap.c_allocator;
-        if (old.result) |r| ca.free(r);
-        ca.free(old.pos);
-        ca.free(old.tris);
-        ca.free(old.nrm);
-        ca.free(old.skip);
-        ca.destroy(old);
-        slot.* = null;
-    }
-    ao_next += 1;
-    const ca = std.heap.c_allocator;
-    const j = ca.create(AoJob) catch return null;
-    j.* = .{
-        .key = key,
-        .pos = ca.dupe([3]f32, ms.pos) catch return null,
-        .tris = ca.dupe([3]u32, ms.tris) catch return null,
-        .nrm = ca.dupe([3]f32, nrm) catch return null,
-        .skip = ca.alloc(bool, ms.tris.len) catch return null,
-    };
-    for (j.skip, ms.colour) |*sk, col| sk.* = isPlane(col);
-    slot.* = j;
-    j.thread = std.Thread.spawn(.{}, AoJob.run, .{j}) catch blk: {
-        j.run();
-        break :blk null;
-    };
-    return if (j.done.load(.acquire)) j.result else null;
-}
-
-/// How much ambient light reaches a vertex of openness `o`: never quite
-/// none, so a cavity still shows its colour.
-fn aoFactor(o: f32) f64 {
-    return 0.45 + 0.55 * @as(f64, o);
-}
-
-var vertex_normals: [docviews.max_views + 1]struct { ptr: usize = 0, len: usize = 0, tris: usize = 0, nrm: [][3]f32 = &.{} } = @splat(.{});
-
-fn v64(p: [3]f32) [3]f64 {
-    return .{ p[0], p[1], p[2] };
-}
-
-/// The camera's axes: right, up and forward (into the scene). Pitch 0
-/// looks straight down; yaw turns about the vertical.
-fn camAxes(c: Cam3d) [3][3]f64 {
-    const cy = @cos(c.yaw);
-    const sy = @sin(c.yaw);
-    const cp = @cos(c.pitch);
-    const sp = @sin(c.pitch);
-    // Heights scaled by `squash` (the switch from 2D): z's share of each.
-    const z = c.squash;
-    return .{ .{ cy, sy, 0 }, .{ -sy * cp, cy * cp, sp * z }, .{ -sy * sp, cy * sp, -cp * z } };
-}
-
-/// The mesh's bounds (mm), for its depth range on the GPU.
-var gpu_mesh_box: [2][3]f64 = .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
-
-/// The mesh uploaded to the GPU (again when it or the display correction
-/// changed): three vertices a triangle, each with its face's normal and
-/// its corrected colour. Its bounds; null where the GPU does not draw 3D.
-fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
-    if (!gpu.meshesOnGpu()) return null;
-    var h = std.hash.Wyhash.init(doc_generation);
-    h.update(std.mem.asBytes(&display.get()));
-    if (display.profileInUse()) |p| h.update(p.name);
-    h.update(std.mem.asBytes(&ms.pos.ptr));
-    h.update(std.mem.asBytes(&ms.tris.len));
-    // Again once its occlusion is there.
-    const smooth_n = vertexNormals(docviews.max_views, ms);
-    const occl: ?[]const f32 = if (smooth_n) |nv| meshAo(ms, nv) else null;
-    h.update(&.{@intFromBool(occl != null)});
-    const key = h.final();
-    const ar = dvui.currentWindow().arena();
-    if (!gpu.meshUploaded(key)) {
-        const smooth = smooth_n;
-        const verts = ar.alloc(gpu.MeshVertex, 3 * ms.tris.len) catch return null;
-        var lo: [3]f64 = @splat(std.math.inf(f64));
-        var hi: [3]f64 = @splat(-std.math.inf(f64));
-        // Opaque faces first, then the translucent plane's, which the GPU
-        // draws last, blended (`clear_from`).
-        var at: usize = 0;
-        var clear_from: usize = 0;
-        for (0..2) |pass| {
-            if (pass == 1) clear_from = 3 * at;
-            for (ms.tris, 0..) |t, k| {
-                const clear = isPlane(ms.colour[k]);
-                if (clear != (pass == 1)) continue;
-                const p0 = v64(ms.pos[t[0]]);
-                const n = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
-                const col = ms.colour[k].color;
-                const fixed = display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b });
-                const alpha: u8 = if (clear) plane_alpha else 255;
-                for (t, 0..) |vi, j| {
-                    const p = ms.pos[vi];
-                    for (0..3) |a| {
-                        lo[a] = @min(lo[a], p[a]);
-                        hi[a] = @max(hi[a], p[a]);
-                    }
-                    const vn: [3]f32 = if (smooth) |sn| sn[vi] else .{ @floatCast(n[0]), @floatCast(n[1]), @floatCast(n[2]) };
-                    const dim = if (occl) |oc| scaled(fixed, aoFactor(oc[vi])) else fixed;
-                    const lk = ms.colour[k].look;
-                    verts[3 * at + j] = .{ .pos = p, .normal = vn, .colour = .{ dim.r, dim.g, dim.b, alpha }, .look = .{ @intFromFloat(@round(255 * std.math.clamp(lk.gloss, 0, 1))), @intFromFloat(@round(255 * std.math.clamp(lk.metallic, 0, 1))), 0, 0 } };
-                }
-                at += 1;
-            }
-        }
-        // Feature edges, each in a colour that stands off its part's: a
-        // dark part's edges lighter, a light part's darker.
-        // Where two parts' colours meet flush (an inlay's outline in the
-        // top it sits in), the colours already show the edge: no line.
-        const vcol = ar.alloc([4]u8, ms.pos.len) catch return null;
-        const Spot = struct { colour: [4]u8, mixed: bool };
-        var spots: std.AutoHashMapUnmanaged([3]i32, Spot) = .empty;
-        for (ms.tris, 0..) |t, k| for (t) |vi| {
-            const c0 = ms.colour[k].color;
-            const fc = display.fix(dvui.Color{ .r = c0.r, .g = c0.g, .b = c0.b });
-            const col: [4]u8 = .{ fc.r, fc.g, fc.b, 255 };
-            vcol[vi] = col;
-            const g = spots.getOrPut(ar, spotKey(ms.pos[vi])) catch return null;
-            if (!g.found_existing) {
-                g.value_ptr.* = .{ .colour = col, .mixed = false };
-            } else if (!std.mem.eql(u8, &g.value_ptr.colour, &col)) g.value_ptr.mixed = true;
-        };
-        // Silhouette candidates: edges between two triangles of a curved
-        // face (their normals apart by more than half a degree, less
-        // than a crease), drawn by the GPU only where the outline runs.
-        const Side = struct { n: [3]f32, a: u32, b: u32 };
-        const Cand = struct { a: u32, b: u32, n0: [3]f32, n1: [3]f32 };
-        var halves: std.AutoHashMapUnmanaged([6]i32, Side) = .empty;
-        var cands: std.ArrayList(Cand) = .empty;
-        for (ms.tris, 0..) |t, k| {
-            if (isPlane(ms.colour[k])) continue;
-            const p0 = v64(ms.pos[t[0]]);
-            const nd = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
-            const n: [3]f32 = .{ @floatCast(nd[0]), @floatCast(nd[1]), @floatCast(nd[2]) };
-            for (0..3) |j| {
-                const a = t[j];
-                const b = t[(j + 1) % 3];
-                const ka = spotKey(ms.pos[a]);
-                const kb = spotKey(ms.pos[b]);
-                const lo_first = std.mem.order(i32, &ka, &kb) == .lt;
-                const key6: [6]i32 = if (lo_first) ka ++ kb else kb ++ ka;
-                const g = halves.getOrPut(ar, key6) catch return null;
-                if (!g.found_existing) {
-                    g.value_ptr.* = .{ .n = n, .a = a, .b = b };
-                    continue;
-                }
-                const o = g.value_ptr.*;
-                const c = o.n[0] * n[0] + o.n[1] * n[1] + o.n[2] * n[2];
-                if (c < 0.9999 and c > 0.17) cands.append(ar, .{ .a = o.a, .b = o.b, .n0 = o.n, .n1 = n }) catch return null;
-                _ = halves.remove(key6);
-            }
-        }
-        var kept: usize = 0;
-        const everts = ar.alloc(gpu.EdgeVertex, 6 * (ms.edges.len + cands.items.len)) catch return null;
-        const corners = [6][2]f32{ .{ 0, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ 0, -1 }, .{ 1, 1 }, .{ 0, 1 } };
-        const Line = struct {
-            fn colour(fc: [4]u8) [4]u8 {
-                const lum = (0.3 * @as(f32, @floatFromInt(fc[0])) + 0.59 * @as(f32, @floatFromInt(fc[1])) + 0.11 * @as(f32, @floatFromInt(fc[2]))) / 255;
-                var ec: [4]u8 = .{ 0, 0, 0, 255 };
-                for (0..3) |ch| {
-                    const x: f32 = @floatFromInt(fc[ch]);
-                    ec[ch] = @intFromFloat(if (lum < 0.35) x + (255 - x) * 0.3 else x * 0.45);
-                }
-                return ec;
-            }
-        };
-        for (cands.items) |cd| {
-            const k = kept;
-            kept += 1;
-            const ec = Line.colour(vcol[cd.a]);
-            for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[cd.a], .p1 = ms.pos[cd.b], .corner = cn, .colour = ec, .n0 = cd.n0, .n1 = cd.n1 };
-        }
-        for (ms.edges) |e| {
-            const m0 = if (spots.get(spotKey(ms.pos[e[0]]))) |sp| sp.mixed else false;
-            const m1 = if (spots.get(spotKey(ms.pos[e[1]]))) |sp| sp.mixed else false;
-            if (m0 and m1) continue;
-            const k = kept;
-            kept += 1;
-            const ec = Line.colour(vcol[e[0]]);
-            for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[e[0]], .p1 = ms.pos[e[1]], .corner = cn, .colour = ec };
-        }
-        if (!gpu.uploadMesh(key, verts, everts[0 .. 6 * kept], clear_from)) return null;
-        gpu_mesh_box = if (ms.tris.len > 0) .{ lo, hi } else .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
-    }
-    return gpu_mesh_box;
-}
-
-/// A position to a ten-thousandth of a millimetre, to find where parts meet.
-fn spotKey(p: [3]f32) [3]i32 {
-    return .{ @intFromFloat(@round(p[0] * 1e4)), @intFromFloat(@round(p[1] * 1e4)), @intFromFloat(@round(p[2] * 1e4)) };
-}
-
-/// How far from `from` box `b` reaches (mm).
-fn boxReach(b: [2][3]f64, from: [3]f64) f64 {
-    var r: f64 = 0;
-    for (0..3) |a| {
-        const d = @max(@abs(b[0][a] - from[a]), @abs(b[1][a] - from[a]));
-        r += d * d;
-    }
-    return @sqrt(r) + 1;
-}
-
-/// The mesh drawn as camera `c` sees it, within `area`: triangles facing
-/// it, in an order exact for prisms seen from above (see below), each
-/// shaded by how it faces a light over the viewer's left shoulder.
-/// The cut plane of view `view` over mesh `ms`, seen by camera `c`: the
-/// section's outline in 3D where the plane crosses the parts, the plane's
-/// edge round them, and the section drawn flat in an inset in the view's
-/// bottom right corner (filled even-odd, outlined), with its extent.
-/// The part of a view that the overlays (pinned panes, the expression
-/// bar) leave clear.
-fn viewFree(area: dvui.Rect.Physical) dvui.Rect.Physical {
-    const ns = dvui.windowNaturalScale();
-    const ins = overlayInsets();
-    const x0 = @max(area.x, area.x + ins.left * ns);
-    return .{ .x = x0, .y = area.y, .w = @max(1, area.w - (ins.left + ins.right) * ns), .h = @max(1, area.h - ins.bottom * ns) };
-}
-
-fn drawCut(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) void {
-    if (!env_cut_done) {
-        env_cut_done = true;
-        // GRAVEN_CUT=x|y|z[,at]: a cut in every 3D view (for screenshots).
-        if (platform.env("GRAVEN_CUT")) |v| {
-            var it = std.mem.splitScalar(u8, v, ',');
-            const ax = std.meta.stringToEnum(section3d.Axis, it.next() orelse "") orelse null;
-            for (&view_cuts) |*cu| {
-                cu.axis = ax;
-                if (it.peek()) |at| if (std.fmt.parseFloat(f64, at)) |f| {
-                    cu.at = f;
-                    cu.placed = true;
-                } else |_| {};
-            }
-        }
-    }
-    const cut = &view_cuts[view];
-    const axis = cut.axis orelse return;
-    const ar = dvui.currentWindow().arena();
-    const s = dvui.windowNaturalScale();
-    const k: usize = @intFromEnum(axis);
-    const uv = axis.plane();
-    // What the plane may cut: the parts, not the ground plane under them.
-    const skip = ar.alloc(bool, ms.tris.len) catch return;
-    var lo: [3]f64 = @splat(std.math.inf(f64));
-    var hi: [3]f64 = @splat(-std.math.inf(f64));
-    for (ms.tris, 0..) |t, i| {
-        skip[i] = isPlane(ms.colour[i]);
-        if (skip[i]) continue;
-        for (t) |vi| for (0..3) |q| {
-            lo[q] = @min(lo[q], ms.pos[vi][q]);
-            hi[q] = @max(hi[q], ms.pos[vi][q]);
-        };
-    }
-    if (!(lo[0] <= hi[0])) return;
-    if (!cut.placed) {
-        cut.at = (lo[k] + hi[k]) / 2;
-        cut.placed = true;
-    }
-    // Generated objects' solids are at hand: cut exactly (OCCT), their
-    // mesh left out of the slice; the rest sliced from the mesh.
-    const exact = exactCut(view, cut_space, ms, cut.*);
-    if (exact != null) {
-        for (ms.colour, 0..) |col, i| if (isGenerated(col)) {
-            skip[i] = true;
-        };
-        for (ms.solids) |kp| @memset(skip[kp.tris[0]..kp.tris[1]], true);
-    }
-    var sect = section3d.slice(ar, ms.pos, ms.tris, skip, axis, cut.at) catch return;
-    if (exact) |ex| if (ex.segs.len > 0) {
-        var all = std.ArrayList(section3d.Seg).initCapacity(ar, sect.segs.len + ex.segs.len) catch return;
-        all.appendSliceAssumeCapacity(sect.segs);
-        all.appendSliceAssumeCapacity(ex.segs);
-        for (ex.segs) |sg| for (sg) |p| for (0..2) |q| {
-            sect.lo[q] = @min(sect.lo[q], p[q]);
-            sect.hi[q] = @max(sect.hi[q], p[q]);
-        };
-        sect.segs = all.items;
-    };
-    const exact_n: usize = if (exact) |ex| ex.n else 0;
-    const ax = camAxes(c);
-    const cx = area.x + area.w / 2;
-    const cy = area.y + area.h / 2;
-    const P = struct {
-        fn at3(axis_k: usize, plane: [2]usize, at: f64, p: [2]f64) [3]f64 {
-            var q: [3]f64 = undefined;
-            q[axis_k] = at;
-            q[plane[0]] = p[0];
-            q[plane[1]] = p[1];
-            return q;
-        }
-    };
-    const proj = struct {
-        fn f(a3: [3][3]f64, cam: Cam3d, ox: f32, oy: f32, q: [3]f64) dvui.Point.Physical {
-            const d = vsub(q, cam.target);
-            return .{ .x = @floatCast(ox + vdot(d, a3[0]) * cam.ppm), .y = @floatCast(oy - vdot(d, a3[1]) * cam.ppm) };
-        }
-    }.f;
-    const cut_col: dvui.Color = .{ .r = 0xd9, .g = 0x2b, .b = 0x8a };
-    // The plane: a frame a little wider than the parts, tinted.
-    const m = 0.06 * @max(hi[uv[0]] - lo[uv[0]], hi[uv[1]] - lo[uv[1]]);
-    var rim: [4]dvui.Point.Physical = undefined;
-    const fc = [4][2]f64{ .{ lo[uv[0]] - m, lo[uv[1]] - m }, .{ hi[uv[0]] + m, lo[uv[1]] - m }, .{ hi[uv[0]] + m, hi[uv[1]] + m }, .{ lo[uv[0]] - m, hi[uv[1]] + m } };
-    for (fc, &rim) |p, *o| o.* = proj(ax, c, cx, cy, P.at3(k, uv, cut.at, p));
-    const cr = (rim[1].x - rim[0].x) * (rim[2].y - rim[0].y) - (rim[1].y - rim[0].y) * (rim[2].x - rim[0].x);
-    var filled = rim;
-    if (cr < 0) std.mem.reverse(dvui.Point.Physical, &filled);
-    if (@abs(cr) > 1) dvui.Path.fillConvex(.{ .points = &filled }, .{ .color = .{ .color = cut_col.opacity(0.10) } });
-    dvui.Path.stroke(.{ .points = &rim }, .{ .thickness = 1.2 * s, .color = .{ .color = cut_col.opacity(0.8) }, .closed = true });
-    // Where it cuts the parts.
-    for (sect.segs) |sg| {
-        const a = proj(ax, c, cx, cy, P.at3(k, uv, cut.at, sg[0]));
-        const b = proj(ax, c, cx, cy, P.at3(k, uv, cut.at, sg[1]));
-        dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 2 * s, .color = .{ .color = cut_col } });
-    }
-
-    // The inset: the section flat, seen along the axis.
-    const free = viewFree(area);
-    const iw = @min(free.w * 0.42, 560 * s);
-    const ih = @min(free.h * 0.45, iw * 0.66);
-    const inset: dvui.Rect.Physical = .{ .x = free.x + free.w - iw - 14 * s, .y = free.y + free.h - ih - 14 * s, .w = iw, .h = ih };
-    inset.fill(.all(6 * s), .{ .color = .{ .color = colors.desk.opacity(0.96) } });
-    inset.stroke(.all(6 * s), .{ .thickness = 1.2 * s, .color = .{ .color = cut_col.opacity(0.8) } });
-    const font = dvui.Font.theme(.body).larger(-2);
-    const names = [3][]const u8{ "x", "y", "z" };
-    var tb: [160]u8 = undefined;
-    const title = if (sect.isEmpty())
-        std.fmt.bufPrint(&tb, "Section at {s} = {d:.2} mm: the plane misses the parts", .{ names[k], cut.at }) catch ""
-    else
-        std.fmt.bufPrint(&tb, "Section {s} = {d:.2} mm: {d:.2} × {d:.2} mm ({s}, {s}){s}", .{ names[k], cut.at, sect.hi[0] - sect.lo[0], sect.hi[1] - sect.lo[1], names[uv[0]], names[uv[1]], if (exact_n > 0) ", exact" else "" }) catch "";
-    const tc = dvui.themeGet().color(.window, .text);
-    dvui.renderText(.{ .font = font, .text = title, .rs = .{ .r = inset, .s = s }, .p = .{ .x = inset.x + 8 * s, .y = inset.y + 6 * s }, .color = tc }) catch {};
-    if (sect.isEmpty()) return;
-    const top = 8 * s + font.textSize(title).h * s + 6 * s;
-    const pad = 12 * s;
-    const box: dvui.Rect.Physical = .{ .x = inset.x + pad, .y = inset.y + top, .w = inset.w - 2 * pad, .h = inset.h - top - pad };
-    const sw = @max(sect.hi[0] - sect.lo[0], 1e-6);
-    const sh = @max(sect.hi[1] - sect.lo[1], 1e-6);
-    const sc = @min(box.w / sw, box.h / sh);
-    const ox = box.x + (box.w - sw * sc) / 2;
-    const oy = box.y + (box.h + sh * sc) / 2;
-    // Seen along the axis towards its positive end, x across is mirrored
-    // for an x cut (y runs to the left as one looks along +x): kept as
-    // the plane's own coordinates, across to the right, up up.
-    const fill_col: dvui.Color = .{ .r = 0xc2, .g = 0x78, .b = 0x46 };
-    var spans: std.ArrayList([2]f64) = .empty;
-    var row: f32 = 0;
-    const rows: f32 = @floatCast(sh * sc);
-    while (row < rows) : (row += 1) {
-        const v = sect.lo[1] + (@as(f64, row) + 0.5) / sc;
-        spans.clearRetainingCapacity();
-        section3d.spans(ar, sect, v, &spans) catch return;
-        for (spans.items) |sp| {
-            const x0: f32 = @floatCast(ox + (sp[0] - sect.lo[0]) * sc);
-            const x1: f32 = @floatCast(ox + (sp[1] - sect.lo[0]) * sc);
-            const r: dvui.Rect.Physical = .{ .x = x0, .y = @floatCast(oy - row - 1), .w = @max(x1 - x0, 0.5), .h = 1 };
-            r.fill(.{}, .{ .color = .{ .color = fill_col } });
-        }
-    }
-    for (sect.segs) |sg| {
-        const a: dvui.Point.Physical = .{ .x = @floatCast(ox + (sg[0][0] - sect.lo[0]) * sc), .y = @floatCast(oy - (sg[0][1] - sect.lo[1]) * sc) };
-        const b: dvui.Point.Physical = .{ .x = @floatCast(ox + (sg[1][0] - sect.lo[0]) * sc), .y = @floatCast(oy - (sg[1][1] - sect.lo[1]) * sc) };
-        dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 1.2 * s, .color = .{ .color = colors.edge } });
-    }
-    // A scale bar: a round length near a fifth of the width.
-    const want = sw / 5;
-    const p10 = std.math.pow(f64, 10, @floor(std.math.log10(want)));
-    const bar = for ([_]f64{ 5, 2, 1 }) |f| {
-        if (f * p10 <= want) break f * p10;
-    } else p10;
-    const bx: f32 = inset.x + inset.w - pad - @as(f32, @floatCast(bar * sc));
-    const by: f32 = inset.y + inset.h - 6 * s;
-    dvui.Path.stroke(.{ .points = &.{ .{ .x = bx, .y = by }, .{ .x = bx + @as(f32, @floatCast(bar * sc)), .y = by } } }, .{ .thickness = 2 * s, .color = .{ .color = tc } });
-    var bb: [32]u8 = undefined;
-    const bl = std.fmt.bufPrint(&bb, "{d} mm", .{bar}) catch "";
-    const bsz = font.textSize(bl);
-    dvui.renderText(.{ .font = font, .text = bl, .rs = .{ .r = inset, .s = s }, .p = .{ .x = bx - bsz.w * s - 6 * s, .y = by - bsz.h * s * 0.6 }, .color = tc }) catch {};
-}
-
-/// The view cube with the axis legend (the owner, 2026-12-08): a
-/// translucent cube in the 3D view's top right corner turned as the camera
-/// is, its edges and corners chamfered, its faces named (Top, Front, Right
-/// …), and the x, y and z axes drawn from its centre in red, green and
-/// blue. Each of its 26 facets is a view to click: a face looks straight
-/// at it, an edge's chamfer from 45° between its two faces, a corner's from
-/// along the cube's diagonal (isometric).
-const view_cube = struct {
-    /// Its box in the view, physical pixels.
-    fn rect(area: dvui.Rect.Physical) dvui.Rect.Physical {
-        const s = dvui.windowNaturalScale();
-        const size = 170 * s;
-        const free = viewFree(area);
-        return .{ .x = free.x + free.w - size - 14 * s, .y = free.y + 44 * s, .w = size, .h = size };
-    }
-
-    /// How far the chamfers cut in from each edge (the cube is 2 across).
-    const chamfer = 0.32;
-
-    const Facet = struct {
-        /// Outward normal, unit length.
-        n: [3]f64,
-        pts: [4][3]f64,
-        /// 4: a face or an edge's chamfer; 3: a corner's.
-        len: usize,
-        name: []const u8 = "",
-    };
-
-    const face_names = [6][]const u8{ "Right", "Left", "Back", "Front", "Top", "Bottom" };
-
-    /// The 26 facets: 6 faces, 12 edges' chamfers, 8 corners'.
-    const facets: [26]Facet = blk: {
-        @setEvalBranchQuota(20_000);
-        var out: [26]Facet = undefined;
-        var at: usize = 0;
-        const k = 1 - chamfer;
-        // Faces: axis a, sign sg.
-        for (0..3) |a| for ([2]f64{ 1, -1 }, 0..) |sg, si| {
-            var n: [3]f64 = .{ 0, 0, 0 };
-            n[a] = sg;
-            const b = (a + 1) % 3;
-            const c = (a + 2) % 3;
-            var f: Facet = .{ .n = n, .pts = undefined, .len = 4, .name = face_names[2 * a + si] };
-            const signs = [4][2]f64{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
-            for (signs, 0..) |q, j| {
-                var p = n;
-                p[b] = q[0] * k;
-                p[c] = q[1] * k;
-                f.pts[j] = p;
-            }
-            out[at] = f;
-            at += 1;
-        };
-        // Edges: between the faces along axes a and b (signs sa, sb),
-        // running along the third.
-        for ([3][2]usize{ .{ 0, 1 }, .{ 1, 2 }, .{ 0, 2 } }) |ab| {
-            const a = ab[0];
-            const b = ab[1];
-            const c = 3 - a - b;
-            for ([2]f64{ 1, -1 }) |sa| for ([2]f64{ 1, -1 }) |sb| {
-                var n: [3]f64 = .{ 0, 0, 0 };
-                n[a] = sa / @sqrt(2.0);
-                n[b] = sb / @sqrt(2.0);
-                var f: Facet = .{ .n = n, .pts = undefined, .len = 4 };
-                const quad = [4][3]f64{ .{ 1, k, -1 }, .{ 1, k, 1 }, .{ k, 1, 1 }, .{ k, 1, -1 } };
-                for (quad, 0..) |q, j| {
-                    var p: [3]f64 = .{ 0, 0, 0 };
-                    p[a] = sa * q[0];
-                    p[b] = sb * q[1];
-                    p[c] = q[2] * k;
-                    f.pts[j] = p;
-                }
-                out[at] = f;
-                at += 1;
-            };
-        }
-        // Corners: signs sx, sy, sz.
-        for ([2]f64{ 1, -1 }) |sx| for ([2]f64{ 1, -1 }) |sy| for ([2]f64{ 1, -1 }) |sz| {
-            const sg = [3]f64{ sx, sy, sz };
-            var f: Facet = .{ .n = .{ sx / @sqrt(3.0), sy / @sqrt(3.0), sz / @sqrt(3.0) }, .pts = undefined, .len = 3 };
-            for (0..3) |a| {
-                var p: [3]f64 = .{ sx * k, sy * k, sz * k };
-                p[a] = sg[a];
-                f.pts[a] = p;
-            }
-            f.pts[3] = f.pts[2];
-            out[at] = f;
-            at += 1;
-        };
-        break :blk out;
-    };
-
-    fn scale(r: dvui.Rect.Physical) f64 {
-        return r.w / 4.6;
-    }
-
-    fn cubePoint(r: dvui.Rect.Physical, ax: [3][3]f64, p: [3]f64) dvui.Point.Physical {
-        const k = scale(r);
-        return .{ .x = @floatCast(r.x + r.w / 2 + vdot(p, ax[0]) * k), .y = @floatCast(r.y + r.h / 2 - vdot(p, ax[1]) * k) };
-    }
-
-    /// How much facet `f` faces the viewer (above 0: seen).
-    fn facing(f: Facet, ax: [3][3]f64) f64 {
-        return -vdot(f.n, ax[2]);
-    }
-
-    /// Facet `f` on screen, wound one way (fillConvex wants that).
-    fn screen(r: dvui.Rect.Physical, ax: [3][3]f64, f: Facet, buf: *[4]dvui.Point.Physical) []dvui.Point.Physical {
-        const pts = buf[0..f.len];
-        for (f.pts[0..f.len], pts) |q, *o| o.* = cubePoint(r, ax, q);
-        const cross = (pts[1].x - pts[0].x) * (pts[2].y - pts[0].y) - (pts[1].y - pts[0].y) * (pts[2].x - pts[0].x);
-        if (cross < 0) std.mem.reverse(dvui.Point.Physical, pts);
-        return pts;
-    }
-
-    fn draw(area: dvui.Rect.Physical, c: Cam3d) void {
-        const r = rect(area);
-        const s = dvui.windowNaturalScale();
-        const ax = camAxes(c);
-        const hover = hit(area, c, dvui.currentWindow().mouse_pt);
-        const font = dvui.Font.theme(.body).larger(-2);
-        var order: [facets.len]usize = undefined;
-        for (&order, 0..) |*o, i| o.* = i;
-        std.mem.sort(usize, &order, ax, struct {
-            fn far(a: [3][3]f64, x: usize, y: usize) bool {
-                return facing(facets[x], a) < facing(facets[y], a);
-            }
-        }.far);
-        const paper: dvui.Color = .{ .r = 0xf4, .g = 0xf1, .b = 0xea };
-        // The far side first, faint through the near side; the axes from
-        // the centre inside the cube, then the near side over them.
-        for (order) |i| {
-            const f = facets[i];
-            if (facing(f, ax) > 1e-3) continue;
-            var buf: [4]dvui.Point.Physical = undefined;
-            const pts = screen(r, ax, f, &buf);
-            dvui.Path.fillConvex(.{ .points = pts }, .{ .color = .{ .color = paper.opacity(0.18) } });
-            dvui.Path.stroke(.{ .points = pts }, .{ .thickness = s, .color = .{ .color = colors.edge.opacity(0.18) }, .closed = true });
-        }
-        for (0..3) |k| axis(r, ax, k, 0, 1, false);
-        for (order) |i| {
-            const f = facets[i];
-            const fc = facing(f, ax);
-            if (fc <= 1e-3) continue;
-            var buf: [4]dvui.Point.Physical = undefined;
-            const pts = screen(r, ax, f, &buf);
-            const lit: f32 = @floatCast(0.80 + 0.20 * fc);
-            // Under the pointer: tinted towards the selection colour, and
-            // less see-through.
-            const on = hover != null and hover.? == i;
-            const base: dvui.Color = if (on) paper.lerp(colors.select, 0.5) else paper;
-            const col: dvui.Color = .{ .r = @intFromFloat(@as(f32, @floatFromInt(base.r)) * lit), .g = @intFromFloat(@as(f32, @floatFromInt(base.g)) * lit), .b = @intFromFloat(@as(f32, @floatFromInt(base.b)) * lit), .a = 255 };
-            dvui.Path.fillConvex(.{ .points = pts }, .{ .color = .{ .color = col.opacity(if (on) 0.85 else 0.6) } });
-            dvui.Path.stroke(.{ .points = pts }, .{ .thickness = s, .color = .{ .color = colors.edge.opacity(0.55) }, .closed = true });
-            if (f.name.len > 0 and fc > 0.45) {
-                const mid = cubePoint(r, ax, f.n);
-                const sz = font.textSize(f.name);
-                const tc = dvui.themeGet().color(.window, .text).opacity(@floatCast(@min(1, (fc - 0.45) * 2.5)));
-                dvui.renderText(.{ .font = font, .text = f.name, .rs = .{ .r = r, .s = s }, .p = .{ .x = mid.x - sz.w * s / 2, .y = mid.y - sz.h * s / 2 }, .color = tc }) catch {};
-            }
-        }
-        // Past the cube: the axes whole, and their names past their tips.
-        for (0..3) |k| axis(r, ax, k, 1, 2.05, true);
-    }
-
-    /// Axis `k` of the legend from the cube's centre, drawn from `from` to
-    /// `to` along it (the cube is 2 across); `named`: its name past `to`.
-    fn axis(r: dvui.Rect.Physical, ax: [3][3]f64, k: usize, from: f64, to: f64, named: bool) void {
-        const s = dvui.windowNaturalScale();
-        const axis_cols = [3]dvui.Color{ .{ .r = 0xd0, .g = 0x3a, .b = 0x32 }, .{ .r = 0x2e, .g = 0x9a, .b = 0x45 }, .{ .r = 0x2f, .g = 0x6f, .b = 0xd6 } };
-        const axis_names = [3][]const u8{ "x", "y", "z" };
-        var a0: [3]f64 = .{ 0, 0, 0 };
-        a0[k] = from;
-        var tip: [3]f64 = .{ 0, 0, 0 };
-        tip[k] = to;
-        const o = cubePoint(r, ax, a0);
-        const t = cubePoint(r, ax, tip);
-        dvui.Path.stroke(.{ .points = &.{ o, t } }, .{ .thickness = 2.2 * s, .color = .{ .color = axis_cols[k] } });
-        if (!named) return;
-        const font = dvui.Font.theme(.body);
-        const sz = font.textSize(axis_names[k]);
-        const base = cubePoint(r, ax, .{ 0, 0, 0 });
-        const dx = t.x - base.x;
-        const dy = t.y - base.y;
-        const len = @max(1, @sqrt(dx * dx + dy * dy));
-        const lx = t.x + dx / len * 9 * s;
-        const ly = t.y + dy / len * 9 * s;
-        dvui.renderText(.{ .font = font, .text = axis_names[k], .rs = .{ .r = r.outset(.all(24 * s)), .s = s }, .p = .{ .x = lx - sz.w * s / 2, .y = ly - sz.h * s / 2 }, .color = axis_cols[k] }) catch {};
-    }
-
-    /// The facet under `p`, if the cube is there (the nearest seen one).
-    fn hit(area: dvui.Rect.Physical, c: Cam3d, p: dvui.Point.Physical) ?usize {
-        const r = rect(area);
-        if (!r.contains(p)) return null;
-        const ax = camAxes(c);
-        var best: ?usize = null;
-        var best_f: f64 = 0;
-        for (facets, 0..) |f, i| {
-            const fc = facing(f, ax);
-            if (fc <= 1e-3) continue;
-            var buf: [4]dvui.Point.Physical = undefined;
-            const pts = screen(r, ax, f, &buf);
-            var inside = true;
-            for (0..pts.len) |k| {
-                const a = pts[k];
-                const b = pts[(k + 1) % pts.len];
-                const cr = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-                if (cr < 0) inside = false;
-            }
-            if (inside and fc > best_f) {
-                best = i;
-                best_f = fc;
-            }
-        }
-        return best;
-    }
-
-    /// The camera's turn and tilt that look at the cube along `-n` (`n`
-    /// toward the viewer), as `camAxes` reads them; straight down or up:
-    /// no turn.
-    fn lookAlong(n: [3]f64) [2]f64 {
-        const pitch = std.math.acos(std.math.clamp(n[2], -1, 1));
-        const yaw = if (@abs(n[0]) + @abs(n[1]) < 1e-9) 0 else std.math.atan2(n[0], -n[1]);
-        return .{ yaw, pitch };
-    }
-
-    /// A press on the cube: the camera turned to look at the facet
-    /// pressed. True when it took the press.
-    fn press(area: dvui.Rect.Physical, cam: *Cam3d, p: dvui.Point.Physical) bool {
-        if (!rect(area).contains(p)) return false;
-        if (hit(area, cam.*, p)) |i| {
-            const yp = lookAlong(facets[i].n);
-            cam.yaw = yp[0];
-            cam.pitch = yp[1];
-            dvui.refresh(null, @src(), null);
-        }
-        return true;
-    }
-};
-
-fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) void {
-    defer view_cube.draw(area, c.unsquashed());
-    defer drawCut(view, area, c, ms);
-    const ar = dvui.currentWindow().arena();
-    const ax = camAxes(c);
-    // Lit as the camera turned, whatever the heights shown.
-    const lights = lightsFor(camAxes(c.unsquashed()));
-    // On SDL GPU: drawn there, with a depth buffer (apps/gui/gpu.zig).
-    if (gpuMesh(ms)) |reach_from| {
-        const reach = boxReach(reach_from, c.target);
-        if (gpu.drawMesh(view, area, .{ .axes = ax, .target = c.target, .ppm = c.ppm, .reach = reach, .lights = lights, .forward = camAxes(c.unsquashed())[2], .edge_half_px = 0.4 * dvui.windowNaturalScale() })) return;
-    }
-    const nrm = vertexNormals(view, ms);
-    const occl: ?[]const f32 = if (nrm) |nv| meshAo(ms, nv) else null;
-    const cx = area.x + area.w / 2;
-    const cy = area.y + area.h / 2;
-    // The parts are prisms (flat tops, upright walls) seen from above, so
-    // an exact order: up through the heights, at each one the walls
-    // reaching up to it (farthest first), then the tops at it. A top hides
-    // what is below it in its footprint and nothing below covers it.
-    const below = c.pitch > std.math.pi / 2.0;
-    const Item = struct { t: u32, level: f32, top: bool, depth: f32 };
-    var items: std.ArrayList(Item) = .empty;
-    for (ms.tris, 0..) |t, k| {
-        const p0 = v64(ms.pos[t[0]]);
-        const p1 = v64(ms.pos[t[1]]);
-        const p2 = v64(ms.pos[t[2]]);
-        const n = vcross(vsub(p1, p0), vsub(p2, p0));
-        // The plane shows from both sides (seen through from below).
-        if (vdot(n, ax[2]) >= 0 and !isPlane(ms.colour[k])) continue;
-        const mid: [3]f64 = .{ (p0[0] + p1[0] + p2[0]) / 3, (p0[1] + p1[1] + p2[1]) / 3, (p0[2] + p1[2] + p2[2]) / 3 };
-        const nz = @abs(vunit(n)[2]);
-        const top = nz > 0.99;
-        // From below, the same order mirrored: down through the heights,
-        // the flat faces (bottoms) hiding what is above them.
-        const level = if (top) (if (below) -mid[2] else mid[2]) else if (below) -@min(p0[2], @min(p1[2], p2[2])) else @max(p0[2], @max(p1[2], p2[2]));
-        items.append(ar, .{ .t = @intCast(k), .level = @floatCast(@round(level * 1e4) / 1e4), .top = top, .depth = @floatCast(vdot(vsub(mid, c.target), ax[2])) }) catch return;
-    }
-    std.mem.sort(Item, items.items, {}, struct {
-        fn far(_: void, x: Item, y: Item) bool {
-            if (x.level != y.level) return x.level < y.level;
-            if (x.top != y.top) return !x.top;
-            return x.depth > y.depth;
-        }
-    }.far);
-    const batch = 6000;
-    var from: usize = 0;
-    while (from < items.items.len) : (from += batch) {
-        const part = items.items[from..@min(from + batch, items.items.len)];
-        var b = dvui.Triangles.Builder.init(ar, 3 * part.len, 3 * part.len) catch |e| {
-            std.debug.print("3D view: no room for triangles: {s}\n", .{@errorName(e)});
-            return;
-        };
-        for (part, 0..) |it, k| {
-            const t = ms.tris[it.t];
-            const p0 = v64(ms.pos[t[0]]);
-            const flat = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
-            const col = ms.colour[it.t].color;
-            const base = display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b });
-            const alpha: u8 = if (isPlane(ms.colour[it.t])) plane_alpha else 255;
-            var v: [3]dvui.Point.Physical = undefined;
-            for (t, &v) |vi, *o| {
-                const q = vsub(v64(ms.pos[vi]), c.target);
-                o.* = .{ .x = @floatCast(cx + vdot(q, ax[0]) * c.ppm), .y = @floatCast(cy - vdot(q, ax[1]) * c.ppm) };
-                // Smooth across a face: the vertex's normal, else the
-                // facet's.
-                const n = if (nrm) |nv| v64(nv[vi]) else flat;
-                var lit = shade(if (occl) |oc| scaled(base, aoFactor(oc[vi])) else base, n, lights, ms.colour[it.t].look);
-                lit.a = alpha;
-                b.appendVertex(.{ .pos = o.*, .col = .fromColor(lit) });
-            }
-            const i: dvui.Vertex.Index = @intCast(3 * k);
-            b.appendTriangles(&ccw(v[0], v[1], v[2], i, i + 1, i + 2));
-        }
-        dvui.renderTriangles(b.build_unowned(), null) catch |e| std.debug.print("3D view: not drawn: {s}\n", .{@errorName(e)});
-    }
-}
-
-/// Camera `c` fitted to the mesh within `area`.
-fn fitCam(c: *Cam3d, area: dvui.Rect.Physical, ms: occt3d.Mesh) void {
-    var lo: [3]f64 = .{ std.math.inf(f64), std.math.inf(f64), std.math.inf(f64) };
-    var hi: [3]f64 = .{ -std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
-    for (ms.pos) |p| for (0..3) |k| {
-        lo[k] = @min(lo[k], p[k]);
-        hi[k] = @max(hi[k], p[k]);
-    };
-    if (!(hi[0] >= lo[0])) return;
-    c.target = .{ (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2 };
-    const span = @max(hi[0] - lo[0], hi[1] - lo[1]);
-    c.ppm = 0.85 * @min(area.w, area.h) / @max(span, 1);
-    c.set = true;
-    // GRAVEN_CAM3D=yaw,pitch[,zoom[,x,y]]: the camera's turn and tilt
-    // (degrees), zoom over the fit, and the point looked at (mm), for
-    // screenshots.
-    if (platform.env("GRAVEN_CAM3D")) |spec| {
-        var v: [5]?f64 = @splat(null);
-        var it = std.mem.splitScalar(u8, spec, ',');
-        for (&v) |*x| x.* = if (it.next()) |t| std.fmt.parseFloat(f64, std.mem.trim(u8, t, " ")) catch null else null;
-        if (v[0]) |y| c.yaw = std.math.degreesToRadians(y);
-        if (v[1]) |pt| c.pitch = std.math.degreesToRadians(pt);
-        if (v[2]) |z| c.ppm *= z;
-        if (v[3] != null and v[4] != null) c.target = .{ v[3].?, v[4].?, c.target[2] };
-    }
-}
 
 /// Manufacturing view `v`: its plan's parts where they sit on the canvas,
 /// each operation a layer (shown or hidden in the plan's properties): what
@@ -20302,7 +18779,7 @@ fn manufactureView(v: u8) void {
         look.cy = (b.y0 + b.y1) / 2;
         look.ppm = 0.9 * @min(area.w / @max(b.width(), 1), area.h / @max(b.height(), 1));
     }
-    const cam = &cams[v];
+    const cam = &camera3d.cams[v];
     if (mfg_reveal) |rv| if (rv.view == v) {
         mfg_reveal = null;
         if (!vl.views[v].solid) _ = revealIn(&look, rv.box, area, centralArea(area));
@@ -20311,7 +18788,7 @@ fn manufactureView(v: u8) void {
         if (e.evt != .mouse) continue;
         const me = e.evt.mouse;
         if (vl.views[v].solid) {
-            orbitEvent(e, box.data(), area, cam, v, active);
+            camera3d.orbitEvent(e, box.data(), area, cam, v, active);
             continue;
         }
         switch (me.action) {
@@ -20319,7 +18796,7 @@ fn manufactureView(v: u8) void {
                 e.handle(@src(), box.data());
                 if (!active) view_to_activate = v;
                 dvui.captureMouse(box.data(), e.num);
-                mfg_drag = me.p;
+                camera3d.mfg_drag = me.p;
             },
             .release => if (dvui.captured(box.data().id)) {
                 e.handle(@src(), box.data());
@@ -20330,9 +18807,9 @@ fn manufactureView(v: u8) void {
             },
             .motion => if (dvui.captured(box.data().id)) {
                 e.handle(@src(), box.data());
-                look.cx -= (me.p.x - mfg_drag.x) / look.ppm;
-                look.cy += (me.p.y - mfg_drag.y) / look.ppm;
-                mfg_drag = me.p;
+                look.cx -= (me.p.x - camera3d.mfg_drag.x) / look.ppm;
+                look.cy += (me.p.y - camera3d.mfg_drag.y) / look.ppm;
+                camera3d.mfg_drag = me.p;
                 dvui.refresh(null, @src(), null);
             },
             .wheel_y => |dy| if (dvui.eventMatchSimple(e, box.data())) {
@@ -20356,18 +18833,18 @@ fn manufactureView(v: u8) void {
     if (vl.views[v].solid) {
         // The parts first: a widget made before them would clip them to
         // itself.
-        const src: MeshSource = .{ .plan = plan.id };
-        const slot = sourceMesh(src, plan.tolerance);
+        const src: mesh_jobs.MeshSource = .{ .plan = plan.id };
+        const slot = mesh_jobs.sourceMesh(src, plan.tolerance);
         const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
         if (got) |ms| {
-            if (!cam.set) fitCam(cam, area, ms);
-            drawMesh(v, area, cam.*, ms);
+            if (!cam.set) camera3d.fitCam(cam, area, ms);
+            draw3d.drawMesh(v, area, cam.*, ms);
         }
         var cap3 = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
         var cb3: [200]u8 = undefined;
         if (got) |ms| {
             cap3.addText(std.fmt.bufPrint(&cb3, "{s}, 3D (OCCT, {d} mm): {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms.", .{ plan.name, plan.tolerance, ms.tris.len, slot.?.ms, if (ms.skipped > 0) "; faces too thin for it left out" else "" }) catch "", .{ .color_text = .{ .color = colors.guide } });
-        } else if (meshBuilding(src) or mesh_job != null) {
+        } else if (mesh_jobs.meshBuilding(src) or mesh_jobs.mesh_job != null) {
             cap3.addText(std.fmt.bufPrint(&cb3, "{s}: building it through OCCT…", .{plan.name}) catch "", .{ .color_text = .{ .color = colors.guide } });
         } else cap3.addText(std.fmt.bufPrint(&cb3, "{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }) catch "", .{ .color_text = .{ .color = colors.overflow } });
         cap3.deinit();
@@ -20592,384 +19069,6 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
 // the point, its normal the face's, its x level; a click makes it a
 // projection through that object (`model.Projection`), the object chosen
 // so Properties shows its modes.
-
-/// The view the tool is on in, if any.
-var proj_tool: ?u8 = null;
-/// Where the pointer last touched an object, with the tool on.
-var proj_hit: ?ProjHit = null;
-var proj_drag: ?dvui.Point.Physical = null;
-
-const ProjHit = struct { gen: ObjectId, p: [3]f64, n: [3]f64, tri: usize };
-
-/// The sketch the tool projects: the one chosen, else the newest.
-fn projSketch() ?usize {
-    switch (state.context) {
-        .sketch_def => |i| if (i < state.model.sketches.items.len) return i,
-        else => {},
-    }
-    return if (state.model.sketches.items.len > 0) state.model.sketches.items.len - 1 else null;
-}
-
-/// The face of space `si`'s generated objects under screen point `sp` in
-/// a 3D view (`area`, `cam`): the nearest triangle facing the camera.
-fn projPick(si: usize, area: dvui.Rect.Physical, cam: Cam3d, sp: dvui.Point.Physical) ?ProjHit {
-    const ax = camAxes(cam);
-    const cx: f64 = area.x + area.w / 2;
-    const cy: f64 = area.y + area.h / 2;
-    var o: [3]f64 = undefined;
-    for (0..3) |k| o[k] = cam.target[k] + ax[0][k] * (sp.x - cx) / cam.ppm - ax[1][k] * (sp.y - cy) / cam.ppm - ax[2][k] * 1e5;
-    const d = ax[2];
-    var best: ?ProjHit = null;
-    var best_t = std.math.inf(f64);
-    for (state.model.spaces.items[si].generated.items) |g| {
-        const gc = genCache(g) orelse continue;
-        const at: [3]f64 = .{ g.at.x, g.at.y, 0 };
-        for (gc.mesh.tris, 0..) |t, ti| {
-            var v: [3][3]f64 = undefined;
-            for (0..3) |q| for (0..3) |k| {
-                v[q][k] = gc.mesh.pos[t[q]][k] + at[k];
-            };
-            const e1 = vsub(v[1], v[0]);
-            const e2 = vsub(v[2], v[0]);
-            const n = vcross(e1, e2);
-            if (vdot(n, d) >= 0) continue;
-            // Möller–Trumbore.
-            const pv = vcross(d, e2);
-            const det = vdot(e1, pv);
-            if (@abs(det) < 1e-12) continue;
-            const tv = vsub(o, v[0]);
-            const u = vdot(tv, pv) / det;
-            if (u < 0 or u > 1) continue;
-            const qv = vcross(tv, e1);
-            const w = vdot(d, qv) / det;
-            if (w < 0 or u + w > 1) continue;
-            const tt = vdot(e2, qv) / det;
-            if (tt <= 0 or tt >= best_t) continue;
-            best_t = tt;
-            const ln = @sqrt(vdot(n, n));
-            best = .{ .gen = g.id, .p = .{ o[0] + d[0] * tt, o[1] + d[1] * tt, o[2] + d[2] * tt }, .n = .{ n[0] / ln, n[1] / ln, n[2] / ln }, .tri = ti };
-        }
-    }
-    return best;
-}
-
-/// The tool's plane at a hit: its origin, x (level where it can be) and
-/// normal (an axis's exactly when within a hair of one).
-fn projPlane(h: ProjHit) struct { o: [3]f64, x: [3]f64, n: [3]f64 } {
-    var n = h.n;
-    for (0..3) |k| if (@abs(@abs(n[k]) - 1) < 1e-6) {
-        n = .{ 0, 0, 0 };
-        n[k] = if (h.n[k] > 0) 1 else -1;
-    };
-    var x: [3]f64 = if (@abs(n[2]) > 0.9) .{ 1, 0, 0 } else vcross(.{ 0, 0, 1 }, n);
-    if (@abs(n[2]) > 0.9) {
-        // Level x, made square to a tilted normal.
-        const k = vdot(x, n);
-        x = .{ x[0] - k * n[0], x[1] - k * n[1], x[2] - k * n[2] };
-    }
-    const lx = @sqrt(vdot(x, x));
-    return .{ .o = h.p, .x = .{ x[0] / lx, x[1] / lx, x[2] / lx }, .n = n };
-}
-
-/// The tool's pointer events in view `area`: the face under the pointer
-/// found as it moves; a click (not a drag) on one projects the sketch
-/// there. True when it took the event.
-fn projEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, cam: Cam3d) bool {
-    const me = e.evt.mouse;
-    const si = cut_space orelse (if (openCanvas() and shown_space < state.model.spaces.items.len) shown_space else return false);
-    switch (me.action) {
-        .position, .motion => if (!dvui.captured(wd.id)) {
-            proj_hit = projPick(si, area, cam, me.p);
-            dvui.refresh(null, @src(), null);
-        },
-        .press => if (me.button == .left and dvui.eventMatchSimple(e, wd)) {
-            proj_drag = me.p;
-        },
-        .release => if (me.button == .left) if (proj_drag) |pd| {
-            proj_drag = null;
-            const moved = @abs(me.p.x - pd.x) + @abs(me.p.y - pd.y);
-            if (moved > 4 * dvui.windowNaturalScale()) return false;
-            const h = projPick(si, area, cam, me.p) orelse return false;
-            const k = projSketch() orelse return false;
-            const pl = projPlane(h);
-            const targets = dvui.currentWindow().arena().dupe(ObjectId, &.{h.gen}) catch return false;
-            const p: layout.model.Projection = .{ .sketch = state.model.sketches.items[k].id, .origin = pl.o, .x = pl.x, .normal = pl.n, .mode = .through, .targets = targets };
-            if (dvui.captured(wd.id)) dvui.captureMouse(null, e.num);
-            e.handle(@src(), wd);
-            _ = act(.addProjection, .{ si, p }) catch {
-                tell("It could not be projected there. ");
-                return true;
-            };
-            state.context = .{ .generated = h.gen };
-            proj_tool = null;
-            proj_hit = null;
-            tell("Projected through the object; its modes are in Properties. ");
-            return true;
-        },
-        else => {},
-    }
-    return false;
-}
-
-/// The face under the pointer (`h`) tinted: its triangles, those joined to
-/// the one hit through shared vertices (OCCT gives each face its own).
-fn projFace(h: ProjHit, ax: [3][3]f64, cam: Cam3d, cx: f64, cy: f64) void {
-    const g = (state.model.generatedPtr(h.gen) orelse return).*;
-    const gc = genCache(g) orelse return;
-    const ms = gc.mesh;
-    if (h.tri >= ms.tris.len) return;
-    const ar = dvui.currentWindow().arena();
-    // Its vertices grown from the hit triangle's until no more join.
-    var in = ar.alloc(bool, ms.pos.len) catch return;
-    @memset(in, false);
-    for (ms.tris[h.tri]) |vi| in[vi] = true;
-    var taken = ar.alloc(bool, ms.tris.len) catch return;
-    @memset(taken, false);
-    var grew = true;
-    while (grew) {
-        grew = false;
-        for (ms.tris, 0..) |t, k| {
-            if (taken[k]) continue;
-            if (!(in[t[0]] or in[t[1]] or in[t[2]])) continue;
-            taken[k] = true;
-            grew = true;
-            for (t) |vi| in[vi] = true;
-        }
-    }
-    var n: usize = 0;
-    for (taken) |tk| n += @intFromBool(tk);
-    var b = dvui.Triangles.Builder.init(ar, 3 * n, 3 * n) catch return;
-    // Light and bluish over any colour (blue over the copper parts would
-    // go grey).
-    const tint: dvui.Color = (dvui.Color{ .r = 0xb8, .g = 0xdc, .b = 0xff }).opacity(0.5);
-    var k: usize = 0;
-    for (ms.tris, taken) |t, tk| {
-        if (!tk) continue;
-        var v: [3]dvui.Point.Physical = undefined;
-        for (t, &v) |vi, *o| {
-            const q = vsub(.{ @as(f64, ms.pos[vi][0]) + g.at.x, @as(f64, ms.pos[vi][1]) + g.at.y, ms.pos[vi][2] }, cam.target);
-            o.* = .{ .x = @floatCast(cx + vdot(q, ax[0]) * cam.ppm), .y = @floatCast(cy - vdot(q, ax[1]) * cam.ppm) };
-            b.appendVertex(.{ .pos = o.*, .col = .fromColor(tint) });
-        }
-        const i: dvui.Vertex.Index = @intCast(3 * k);
-        b.appendTriangles(&ccw(v[0], v[1], v[2], i, i + 1, i + 2));
-        k += 1;
-    }
-    dvui.renderTriangles(b.build_unowned(), null) catch {};
-}
-
-/// The tool's preview: the sketch's profiles on the plane touching the
-/// face under the pointer, and the plane's normal.
-fn projPreview(si: usize, area: dvui.Rect.Physical, cam: Cam3d) void {
-    _ = si;
-    const h = proj_hit orelse return;
-    const k = projSketch() orelse return;
-    const ar = dvui.currentWindow().arena();
-    const fs = state.model.sketches.items[k].usedConst().faces(ar) catch return;
-    const pl = projPlane(h);
-    const y = vcross(pl.n, pl.x);
-    const ax = camAxes(cam);
-    const cx: f64 = area.x + area.w / 2;
-    const cy: f64 = area.y + area.h / 2;
-    const P = struct {
-        fn f(a3: [3][3]f64, c: Cam3d, ox: f64, oy: f64, q: [3]f64) dvui.Point.Physical {
-            const d = vsub(q, c.target);
-            return .{ .x = @floatCast(ox + vdot(d, a3[0]) * c.ppm), .y = @floatCast(oy - vdot(d, a3[1]) * c.ppm) };
-        }
-    };
-    const s = dvui.windowNaturalScale();
-    const col = hover_colour;
-    projFace(h, ax, cam, cx, cy);
-    for (fs) |f| for (0..1 + f.holes.len) |wi| {
-        const w = if (wi == 0) f.outer else f.holes[wi - 1];
-        const pts = geom.grow.flatten(ar, w, 0.05) catch continue;
-        var line = ar.alloc(dvui.Point.Physical, pts.len) catch continue;
-        for (pts, 0..) |q, i| {
-            var r: [3]f64 = undefined;
-            for (0..3) |j| r[j] = pl.o[j] + pl.x[j] * q.x + y[j] * q.y;
-            line[i] = P.f(ax, cam, cx, cy, r);
-        }
-        dvui.Path.stroke(.{ .points = line }, .{ .thickness = 2 * s, .color = .{ .color = col }, .closed = true });
-    };
-    // The normal, 8 mm, from the point.
-    const tip: [3]f64 = .{ pl.o[0] + pl.n[0] * 8, pl.o[1] + pl.n[1] * 8, pl.o[2] + pl.n[2] * 8 };
-    const a = P.f(ax, cam, cx, cy, pl.o);
-    const b = P.f(ax, cam, cx, cy, tip);
-    dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 2 * s, .color = .{ .color = col } });
-    var dot = dvui.Path.Builder.init(ar);
-    dot.addRect(.{ .x = a.x - 3 * s, .y = a.y - 3 * s, .w = 6 * s, .h = 6 * s }, .all(3 * s));
-    dot.build().fillConvex(.{ .color = .{ .color = col } });
-}
-
-var mfg_drag: dvui.Point.Physical = .{};
-/// The OCCT mesh's deflection for a canvas in depth, mm.
-const depth_tolerance = 0.05;
-
-/// Canvas view `v` in depth (the owner, 2026-12-03: "a canvas starts as
-/// a plane, but obtains depth as panels are extruded, cuts are made,
-/// textures are applied"): its space's panels as solids, each from its
-/// own design (`fab.depth`: its stack of layers, else its stock, holes
-/// and print), standing on the canvas's plane. No manufacturing plan
-/// enters it. It opens looking where the flat canvas looked, tilted; a
-/// drag turns it, Shift-drag moves, the wheel zooms; 3 goes back.
-fn canvasDepth(v: u8) void {
-    const active = v == vl.active;
-    var box = dvui.box(@src(), .{}, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.desk }, .id_extra = v });
-    defer box.deinit();
-    const area = box.data().contentRectScale().r;
-    const cam = &cams[v];
-    var refit = false;
-    for (dvui.events()) |*e| {
-        if (e.handled) continue;
-        // Keys while nothing else has the keyboard; the pointer's events
-        // over it, or a drag it holds.
-        if (e.evt == .mouse and !dvui.eventMatchSimple(e, box.data()) and !dvui.captured(box.data().id)) continue;
-        switch (e.evt) {
-            .mouse => |me| {
-                // A press gives it the keyboard.
-                if (me.action == .press and active) dvui.focusWidget(box.data().id, null, e.num);
-                if (proj_tool == v and projEvent(e, box.data(), area, cam.*)) continue;
-                orbitEvent(e, box.data(), area, cam, v, active);
-            },
-            // The view's keys while it has the keyboard: 3 flat again, 0
-            // the whole canvas in view.
-            .key => if (active and proj_tool == v and e.evt.key.code == .escape and e.evt.key.action == .down) {
-                e.handle(@src(), box.data());
-                proj_tool = null;
-                tell("Project plane onto surface: off. ");
-            } else if (active) if (keymap.match1(e, kmode("view"))) |inv| {
-                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (canvas_id == null or f != canvas_id.?)) continue;
-                if (inv.action == kact("view.depth") or inv.action == kact("view.depth-beside") or inv.action == kact("view.cut-plane") or inv.action == kact("view.project-plane")) {
-                    e.handle(@src(), box.data());
-                    _ = runAction(inv);
-                } else if (inv.action == kact("view.zoom-fit") or inv.action == kact("view.zoom-all")) {
-                    e.handle(@src(), box.data());
-                    refit = true;
-                }
-            } else if (keymap.match1(e, kmode("canvas"))) |inv| {
-                // Part Design's keys work in depth too: E pads, N sketches
-                // on the chosen panel's top face, D pockets.
-                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (canvas_id == null or f != canvas_id.?)) continue;
-                if (inv.action == kact("tool.pad") or inv.action == kact("tool.pocket") or inv.action == kact("tool.new-sketch") or inv.action == kact("tool.round-edges")) {
-                    e.handle(@src(), box.data());
-                    _ = runAction(inv);
-                }
-            },
-            else => {},
-        }
-    }
-    const prev_clip = dvui.clip(area);
-    defer dvui.clipSet(prev_clip);
-    const sid: ObjectId = if (openCanvas() and shown_space < state.model.spaces.items.len) spaceId(shown_space) else .none;
-    const src: MeshSource = .{ .space = sid };
-    const slot = sourceMesh(src, depth_tolerance);
-    const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
-    if (got) |ms| {
-        if (refit) cam.set = false;
-        if (cam_moves[v] != null) stepCamMove(v, cam);
-        if (!vl.views[v].solid) return;
-        if (!cam.set) {
-            // Fitted to the space's panels (not the plane round them),
-            // turned and tilted a little: depth shows at once.
-            if (platform.env("GRAVEN_CAM3D") == null) {
-                cam.yaw = -0.35;
-                cam.pitch = 0.9;
-            }
-            fitCam(cam, area, ms);
-            var b = geom.Box.empty;
-            for (state.model.panels.items, 0..) |pn, pi| if (pn.space == sid) {
-                b = b.join(panelBox(pi));
-            };
-            if (!b.isEmpty() and platform.env("GRAVEN_CAM3D") == null) {
-                cam.target = .{ (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, 0 };
-                cam.ppm = 0.8 * @min(area.w / @max(b.width(), 1), area.h / @max(b.height(), 1));
-            }
-        }
-        cut_space = if (sid != .none) state.model.spaceIndex(sid) else null;
-        defer cut_space = null;
-        drawMesh(v, area, cam.*, ms);
-        if (proj_tool == v) if (cut_space) |si| projPreview(si, area, cam.*);
-    }
-    var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = colors.desk.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
-    defer cap.deinit();
-    var cb: [200]u8 = undefined;
-    if (got) |ms| {
-        if (proj_tool == v) {
-            const name = if (projSketch()) |k| state.model.sketches.items[k].name else "";
-            cap.addText(std.fmt.bufPrint(&cb, "Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}) catch "", .{ .color_text = .{ .color = colors.guide } });
-        } else cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = colors.guide } });
-    } else if (mesh_job != null) {
-        cap.addText("Giving the canvas depth…", .{ .color_text = .{ .color = colors.guide } });
-    } else cap.addText(std.fmt.bufPrint(&cb, "No depth: {s}.", .{(if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out"}) catch "", .{ .color_text = .{ .color = colors.overflow } });
-}
-
-/// A mouse event `e` in a 3D view (`v`, its box `wd` over `area`), seen
-/// by camera `cam`: a drag orbits, with Shift pans; the wheel zooms about
-/// the pointer. A press in an inactive view makes it the active one.
-fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, cam: *Cam3d, v: u8, active: bool) void {
-    const me = e.evt.mouse;
-    switch (me.action) {
-        .press => if (dvui.eventMatchSimple(e, wd)) {
-            e.handle(@src(), wd);
-            if (!active) view_to_activate = v;
-            if (cam_moves[v] == null and view_cube.press(area, cam, me.p)) return;
-            dvui.captureMouse(wd, e.num);
-            mfg_drag = me.p;
-        },
-        .release => if (dvui.captured(wd.id)) {
-            e.handle(@src(), wd);
-            dvui.captureMouse(null, e.num);
-        },
-        .motion => if (dvui.captured(wd.id)) {
-            e.handle(@src(), wd);
-            const dx: f64 = me.p.x - mfg_drag.x;
-            const dy: f64 = me.p.y - mfg_drag.y;
-            // Turning by the drag's length on screen, whatever the scale.
-            const turn = 0.008 / @as(f64, dvui.windowNaturalScale());
-            if (me.mod.shift()) {
-                const ax = camAxes(cam.*);
-                for (0..3) |k| cam.target[k] += (-dx * ax[0][k] + dy * ax[1][k]) / cam.ppm;
-            } else {
-                cam.yaw -= dx * turn;
-                // Over the top and round to straight underneath (the owner,
-                // 2026-12-07): from above (0) to below (pi).
-                cam.pitch = std.math.clamp(cam.pitch - dy * turn, 0, std.math.pi);
-            }
-            mfg_drag = me.p;
-            dvui.refresh(null, @src(), null);
-        },
-        .wheel_y => |dy| if (dvui.eventMatchSimple(e, wd)) {
-            e.handle(@src(), wd);
-            // Ctrl: the cut plane moved along its axis (0.25 mm a notch's
-            // worth on screen, finer zoomed in).
-            if (me.mod.control() and view_cuts[v].axis != null) {
-                view_cuts[v].at += @as(f64, dy) / 120.0 * @max(0.05, 25 / cam.ppm);
-                dvui.refresh(null, @src(), null);
-                return;
-            }
-            // About the pointer: what is under it stays there.
-            const z = @exp(@log(1.003) * @as(f64, dy));
-            const ox: f64 = me.p.x - (area.x + area.w / 2);
-            const oy: f64 = me.p.y - (area.y + area.h / 2);
-            const k = (1 - 1 / z) / cam.ppm;
-            const ax = camAxes(cam.*);
-            for (0..3) |q| cam.target[q] += ox * k * ax[0][q] - oy * k * ax[1][q];
-            cam.ppm *= z;
-        },
-        else => {},
-    }
-}
-
-
-// Fabrication checks (DRC) and the process's simulation --------------------------
-//
-// Run only when asked (C, View or File menu, or Check this panel in a
-// panel's Fabrication), never as the document changes: the results stand
-// as of their run, marked out of date once it has changed. They show as
-// result layers above the document's own, each shown or hidden: stroke
-// findings, gap findings, the rest (cap height, depths, colours, size),
-// and the process simulated (FDM: the walls a slicer would lay). Kept for
-// the session, not saved, not undone.
 
 const CheckLayer = enum {
     strokes,
@@ -28735,7 +26834,7 @@ const button_handlers = [_]ButtonHandler{
             // 3D references, of no material yet.
             const ar = dvui.currentWindow().arena();
             var parts: std.ArrayList(manufacture.Part) = .empty;
-            for (m.panels.items, 0..) |pn, pi| if ((pn.fab.layers.len > 0 or panelCarriesSolids(pi)) and pn.id != .none and pn.promoted) {
+            for (m.panels.items, 0..) |pn, pi| if ((pn.fab.layers.len > 0 or mesh_jobs.panelCarriesSolids(pi)) and pn.id != .none and pn.promoted) {
                 parts.append(ar, .{ .panel = pn.id }) catch return;
             };
             var pb: [32]u8 = undefined;
@@ -34422,7 +32521,7 @@ fn say(level: messages.Level, us_text: []const u8) void {
 
 /// Says `text` at the level its wording suggests (messages.guessLevel):
 /// what most of the app's messages go through.
-fn tell(text: []const u8) void {
+pub fn tell(text: []const u8) void {
     say(messages.guessLevel(text), text);
 }
 
@@ -35336,7 +33435,7 @@ var track_cursor: ?TrackCursor = null;
 var flow_anchor: ?struct { index: usize, offset: u32 } = null;
 /// The canvas, from the last frame: the cursor's keys work while it has
 /// the keyboard.
-var canvas_id: ?dvui.Id = null;
+pub var canvas_id: ?dvui.Id = null;
 /// How opaque the case overlay is over the canvas.
 const palette_alpha = 0.6;
 
@@ -44567,7 +42666,7 @@ fn otherViewport(focus: bool) bool {
         view_slots[nv] = .{ .view = look, .space = space };
         view_slots[nv].view.fit = null;
     }
-    cams[nv] = .{};
+    camera3d.cams[nv] = .{};
     if (focus) activateView(nv) else if (fv.kind == .canvas) takeCanvas(from);
     return true;
 }
@@ -49730,7 +47829,7 @@ fn refFaces(ri: usize) ?[]const occt3d.Face {
     if (ri >= m.references3d.items.len) return null;
     const ref = m.references3d.items[ri];
     const a = ref_faces_arena.allocator();
-    const path = refFile(dvui.currentWindow().arena(), ref);
+    const path = mesh_jobs.refFile(dvui.currentWindow().arena(), ref);
     var kb: [1100]u8 = undefined;
     const key = std.fmt.bufPrint(&kb, "{s}|{s}", .{ @tagName(ref.up), path }) catch return null;
     if (ref_faces.get(key)) |got| return got;
