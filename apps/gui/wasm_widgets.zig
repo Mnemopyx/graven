@@ -100,7 +100,50 @@ pub const Param = struct {
     value: f64 = 0,
     /// Its schema's default (where `value` starts).
     default: f64 = 0,
+    /// A choice among things the host keeps (`x-graven-pick`: "filament",
+    /// a row of a filament sheet), its choices asked of `pick_source`; the
+    /// name chosen.
+    pick: []const u8 = "",
+    picked: [96]u8 = undefined,
+    picked_len: usize = 0,
+    /// What the host makes of it (`x-graven-role`): "appearance", the
+    /// material the result is shown in.
+    role: []const u8 = "",
+
+    pub fn pickedName(p: *const Param) []const u8 {
+        return p.picked[0..p.picked_len];
+    }
+    fn setPicked(p: *Param, name: []const u8) void {
+        const n = @min(name.len, p.picked.len);
+        @memcpy(p.picked[0..n], name[0..n]);
+        p.picked_len = n;
+    }
 };
+
+/// What the host offers for a pick (`Param.pick`): the names, in order.
+pub var pick_source: ?*const fn (kind: []const u8) []const []const u8 = null;
+
+/// A pick's choices asked again, the name chosen kept.
+fn refreshPick(p: *Param) void {
+    if (p.pick.len == 0) return;
+    const src = pick_source orelse return;
+    p.choices = src(p.pick);
+    p.max = @floatFromInt(@max(p.choices.len, 1) - 1);
+    p.value = 0;
+    for (p.choices, 0..) |ch, k| if (std.mem.eql(u8, ch, p.pickedName())) {
+        p.value = @floatFromInt(k);
+    };
+}
+
+/// The key of operation `op_name`'s parameter whose role is `role`, if
+/// any (extension `index`).
+pub fn roleKey(index: usize, op_name: []const u8, role: []const u8) ?[]const u8 {
+    if (!ready(index)) return null;
+    for (exts[index].ops) |o| if (std.mem.eql(u8, o.name, op_name)) {
+        for (o.params) |p| if (std.mem.eql(u8, p.role, role)) return p.key;
+    };
+    return null;
+}
 
 /// The built-in extensions (extensions/<id>/, packed by build.zig), then
 /// those installed (`loadInstalled`).
@@ -633,7 +676,15 @@ pub fn parseOps(a: std.mem.Allocator, text: []const u8) ![]Operation {
             const ps = e.value_ptr.*;
             if (ps != .object) continue;
             const ty = str.get(ps, "type", "");
-            var p: Param = .{ .key = e.key_ptr.*, .title = str.get(ps, "title", e.key_ptr.*), .description = str.get(ps, "description", ""), .kind = .number };
+            var p: Param = .{ .key = e.key_ptr.*, .title = str.get(ps, "title", e.key_ptr.*), .description = str.get(ps, "description", ""), .kind = .number, .pick = str.get(ps, "x-graven-pick", ""), .role = str.get(ps, "x-graven-role", "") };
+            if (p.pick.len > 0) {
+                p.kind = .choice;
+                p.setPicked(str.get(ps, "default", ""));
+                refreshPick(&p);
+                p.default = p.value;
+                try params.append(a, p);
+                continue;
+            }
             if (ps.object.get("enum")) |en| if (en == .array) {
                 var names: std.ArrayList([]const u8) = .empty;
                 for (en.array.items) |v| if (v == .string) try names.append(a, v.string);
@@ -670,7 +721,7 @@ fn argsJson(buf: []u8, op: Operation) ?[]const u8 {
             .integer => w.print("{d}", .{@as(i64, @intFromFloat(@round(p.value)))}) catch return null,
             .number => w.print("{d}", .{p.value}) catch return null,
             .boolean => w.writeAll(if (p.value != 0) "true" else "false") catch return null,
-            .choice => w.print("\"{s}\"", .{p.choices[@intFromFloat(p.value)]}) catch return null,
+            .choice => w.print("\"{s}\"", .{if (p.pick.len > 0) p.pickedName() else p.choices[@intFromFloat(p.value)]}) catch return null,
         }
     }
     w.writeByte('}') catch return null;
@@ -712,7 +763,10 @@ pub fn loadArgs(index: usize, oi: usize, args: []const u8) void {
             .integer => |n| p.value = @floatFromInt(n),
             .float => |f| p.value = f,
             .bool => |b| p.value = @floatFromInt(@intFromBool(b)),
-            .string => |t| for (p.choices, 0..) |ch, k| if (std.mem.eql(u8, ch, t)) {
+            .string => |t| if (p.pick.len > 0) {
+                p.setPicked(t);
+                refreshPick(p);
+            } else for (p.choices, 0..) |ch, k| if (std.mem.eql(u8, ch, t)) {
                 p.value = @floatFromInt(k);
             },
             else => {},
@@ -921,6 +975,17 @@ pub fn paramRows(op: *Operation) bool {
             p.value = @floatFromInt(@intFromBool(on));
         } else {
             dvui.labelNoFmt(@src(), shown, .{}, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 120 } });
+            if (p.pick.len > 0) {
+                // The host's list (a sheet's rows): a pull-down.
+                refreshPick(p);
+                var k: usize = @intFromFloat(p.value);
+                if (p.choices.len > 0 and dvui.dropdown(@src(), p.choices, .{ .choice = &k }, .{}, .{ .expand = .horizontal, .gravity_y = 0.5 })) {
+                    p.value = @floatFromInt(k);
+                    p.setPicked(p.choices[k]);
+                    changed = true;
+                }
+                continue;
+            }
             switch (p.kind) {
                 .choice => for (p.choices, 0..) |ch, k| {
                     const on = @as(usize, @intFromFloat(p.value)) == k;

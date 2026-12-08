@@ -54,6 +54,17 @@ pub const builtins = [_]Builtin{
         .csv = @embedFile("sheets/css-named-colours.csv"),
         .colours = true,
     },
+    .{
+        // The owner, 2026-12-08: a sheet of 3D printing filament kept up by
+        // the user (copy it to edit), its colour a subtractive
+        // approximation of the plastic's, its finish how it shows (a 3D
+        // view's highlight: Gloss 0 to 1; Metallic 0 to 1 tints it).
+        .id = "fdm-filaments",
+        .name = "3D printing filaments",
+        .version = 1,
+        .standards = "Graven's starting list: generic filaments by material, colour and finish (colours approximate; measure your own spools and keep them in a copy)",
+        .csv = @embedFile("sheets/fdm-filaments.csv"),
+    },
 };
 
 /// The built-in with id `id`, or null.
@@ -129,7 +140,7 @@ test "every built-in reads: named rows, every measurement cell a value" {
 
 test "clearance holes grow with the fit and clear the screw" {
     for (builtins) |b| {
-        if (b.colours) continue;
+        if (b.colours or std.mem.eql(u8, b.id, "fdm-filaments")) continue;
         var p = try parse(testing.allocator, b.csv);
         defer p.deinit(testing.allocator);
         var idx: [4]usize = undefined;
@@ -170,4 +181,17 @@ test "the CSS named colours: all 148, each an sRGB colour, found by loose names"
     try testing.expectEqual(colourNamed(p, "grey").?.srgb, colourNamed(p, "Gray").?.srgb);
     try testing.expectEqual(@as(u8, 0x66), colourNamed(p, "rebecca-purple").?.srgb.r);
     try testing.expect(colourNamed(p, "steel") == null);
+}
+
+test "the filament sheet reads: a colour, a finish and numbers for each" {
+    const b = builtin("fdm-filaments").?;
+    var p = try parse(testing.allocator, b.csv);
+    defer p.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 5), p.columns.len);
+    try testing.expect(p.columns[1].measure.kind == .colour);
+    try testing.expect(p.columns[3].measure.kind == .number);
+    for (p.rows) |r| {
+        const g = p.columns[3].measure.value(r[4]).?;
+        try testing.expect(g >= 0 and g <= 1);
+    }
 }

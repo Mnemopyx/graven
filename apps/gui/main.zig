@@ -5609,7 +5609,7 @@ fn exportMesh(path_in: []const u8) void {
             if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
                 const gc = genCache(g) orelse continue;
                 const s = gc.solid orelse continue;
-                const cl = gen_colour.color;
+                const cl = gc.colour.color;
                 solids.append(a, .{ .name = g.name, .solid = s, .at = .{ g.at.x, g.at.y }, .rgb = .{ @as(f64, @floatFromInt(cl.r)) / 255, @as(f64, @floatFromInt(cl.g)) / 255, @as(f64, @floatFromInt(cl.b)) / 255 } }) catch return;
             };
         },
@@ -6975,6 +6975,7 @@ fn loadPrefs() void {
     // GRAVEN_WASM=1: the Wasm widgets window open from the start.
     // Installed extensions (zips in the extensions folder), before
     // anything names one.
+    wasm_widgets.pick_source = pickChoices;
     wasm_widgets.loadInstalled();
     if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
         ext_open_pending = true;
@@ -7814,6 +7815,8 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
 /// solid, its mesh (in its own frame), the mesh seen from above, its box.
 const GenCache = struct {
     args_hash: u64,
+    /// What it is shown in (`genColourFor`).
+    colour: layout.model.FabColour = gen_colour,
     arena: std.heap.ArenaAllocator,
     solid: ?*occt3d.Solid,
     mesh: occt3d.Mesh,
@@ -7822,6 +7825,108 @@ const GenCache = struct {
 };
 var gen_cache: std.AutoHashMapUnmanaged(ObjectId, GenCache) = .empty;
 const gen_colour: layout.model.FabColour = .{ .name = "PLA", .color = .{ .r = 0xd9, .g = 0x8a, .b = 0x4e } };
+
+// Filaments (the owner, 2026-12-08: an extension asks for the material its
+// result is shown in, "generally pulled from FDM 3D filament selections",
+// kept in a sheet of filament colours and finishes) ------------------------
+
+/// The filaments on offer: the document's own filament sheets (any with
+/// a Finish column) first, then the built-in list; worked out again when
+/// the document changes, kept in `filament_arena` until then.
+var filament_arena: ?std.heap.ArenaAllocator = null;
+var filament_rev: u64 = std.math.maxInt(u64);
+var filament_gen: u64 = std.math.maxInt(u64);
+var filament_list: []const layout.model.FabColour = &.{};
+var filament_names: []const []const u8 = &.{};
+
+fn filaments() []const layout.model.FabColour {
+    if (filament_rev == state.model.revision and filament_gen == doc_generation) return filament_list;
+    if (filament_arena) |*ar| ar.deinit();
+    filament_arena = .init(state.gpa);
+    const a = filament_arena.?.allocator();
+    filament_rev = state.model.revision;
+    filament_gen = doc_generation;
+    var list: std.ArrayList(layout.model.FabColour) = .empty;
+    var names: std.ArrayList([]const u8) = .empty;
+    const Row = struct {
+        fn add(al: std.mem.Allocator, l: *std.ArrayList(layout.model.FabColour), ns: *std.ArrayList([]const u8), name: []const u8, colour_cell: []const u8, gloss: ?f64, metal: ?f64) void {
+            for (ns.items) |n| if (std.mem.eql(u8, n, name)) return;
+            const v = layout.colour.parse(colour_cell) orelse return;
+            const nm = al.dupe(u8, name) catch return;
+            l.append(al, .{ .name = nm, .color = v.toSrgb(), .look = .{ .gloss = @floatCast(std.math.clamp(gloss orelse 0.35, 0, 1)), .metallic = @floatCast(std.math.clamp(metal orelse 0, 0, 1)) } }) catch return;
+            ns.append(al, nm) catch return;
+        }
+    };
+    // The document's sheets with a Finish column: the user's own spools.
+    for (state.model.sheets.items) |sh| {
+        var finish: ?usize = null;
+        var col: ?usize = null;
+        var gloss: ?usize = null;
+        var metal: ?usize = null;
+        for (sh.columns.items, 0..) |cn, ci| {
+            if (std.ascii.eqlIgnoreCase(cn, "Finish")) finish = ci;
+            if (std.ascii.eqlIgnoreCase(cn, "Gloss")) gloss = ci;
+            if (std.ascii.eqlIgnoreCase(cn, "Metallic")) metal = ci;
+            if (col == null and ci < sh.measures.items.len and sh.measures.items[ci].kind == .colour) col = ci;
+        }
+        if (finish == null or col == null) continue;
+        for (sh.rows.items) |r| {
+            const cell = struct {
+                fn f(row: layout.model.SheetRow, i: ?usize) ?[]const u8 {
+                    const k = i orelse return null;
+                    return if (k < row.cells.items.len) row.cells.items[k] else null;
+                }
+            }.f;
+            const num = struct {
+                fn f(t: ?[]const u8) ?f64 {
+                    return std.fmt.parseFloat(f64, std.mem.trim(u8, t orelse return null, " ")) catch null;
+                }
+            }.f;
+            Row.add(a, &list, &names, r.key, cell(r, col) orelse continue, num(cell(r, gloss)), num(cell(r, metal)));
+        }
+    }
+    // Then the built-in list.
+    if (layout.datasheets.builtin("fdm-filaments")) |b| if (layout.datasheets.parse(a, b.csv)) |t| {
+        for (t.rows) |r| if (r.len >= 6) Row.add(a, &list, &names, r[0], r[2], std.fmt.parseFloat(f64, r[4]) catch null, std.fmt.parseFloat(f64, r[5]) catch null);
+    } else |_| {};
+    filament_list = list.items;
+    filament_names = names.items;
+    return filament_list;
+}
+
+/// What an extension's pick of kind `kind` offers (`wasm_widgets.pick_source`).
+fn pickChoices(kind: []const u8) []const []const u8 {
+    if (std.mem.eql(u8, kind, "filament")) {
+        _ = filaments();
+        return filament_names;
+    }
+    return &.{};
+}
+
+/// The colour generated object `g` is shown in: the filament its
+/// appearance parameter names (`x-graven-role: appearance`), else Graven's
+/// default.
+fn genColourFor(g: layout.model.Generated) layout.model.FabColour {
+    const index = wasm_widgets.indexOf(g.extension) orelse return gen_colour;
+    const key = wasm_widgets.roleKey(index, g.operation, "appearance") orelse return gen_colour;
+    var buf: [8 * 1024]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    const v = std.json.parseFromSliceLeaky(std.json.Value, fba.allocator(), g.args, .{}) catch return gen_colour;
+    if (v != .object) return gen_colour;
+    const name = switch (v.object.get(key) orelse return gen_colour) {
+        .string => |t| t,
+        else => return gen_colour,
+    };
+    for (filaments()) |f| if (std.mem.eql(u8, f.name, name)) {
+        // Its own name, kept, marked as a generated object's colour.
+        const nm = gen_names_arena.allocator().dupe(u8, f.name) catch return gen_colour;
+        gen_names.append(state.gpa, nm.ptr) catch {};
+        return .{ .name = nm, .color = f.color, .look = f.look };
+    };
+    return gen_colour;
+}
+var gen_names_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+var gen_names: std.ArrayList([*]const u8) = .empty;
 
 /// Generated object `g` made (its extension run on its arguments), the
 /// space's projections cut into it, and meshed (what they keep in their
@@ -7842,7 +7947,7 @@ fn genCache(g: layout.model.Generated) ?*GenCache {
     defer gen_cache.put(state.gpa, g.id, gc) catch {};
     const base = genBase(g) orelse return null;
     const s = occt3d.translate(base, .{ 0, 0, 0 }) catch return null;
-    if (!genFinish(&gc, s, &.{})) return null;
+    if (!genFinish(&gc, s, &.{}, genColourFor(g))) return null;
     gen_cache.put(state.gpa, g.id, gc) catch return null;
     return gen_cache.getPtr(g.id);
 }
@@ -7858,9 +7963,10 @@ fn dropGenCache(id: ObjectId) void {
 /// `gc` given solid `s` (its own, in the object's frame) and the pieces
 /// projections kept for it (in that frame, each in its colour): meshed,
 /// seen from above, boxed. False (and `s` freed) when it fails.
-fn genFinish(gc: *GenCache, s: *occt3d.Solid, kept: []const KeptPiece) bool {
+fn genFinish(gc: *GenCache, s: *occt3d.Solid, kept: []const KeptPiece, colour: layout.model.FabColour) bool {
     const a = gc.arena.allocator();
-    gc.mesh = occt3d.meshSolid(a, s, 0.05, gen_colour) catch {
+    gc.colour = colour;
+    gc.mesh = occt3d.meshSolid(a, s, 0.05, colour) catch {
         occt3d.freeSolid(s);
         return false;
     };
@@ -8008,7 +8114,7 @@ fn projectSpace(si: usize, key: u64) void {
         }
         defer for (pieces.items) |k| occt3d.freeSolid(k.solid);
         const gc = gen_cache.getPtr(g.id) orelse continue;
-        if (own) |o| _ = genFinish(gc, o, pieces.items);
+        if (own) |o| _ = genFinish(gc, o, pieces.items, genColourFor(g));
     }
 }
 
@@ -8017,7 +8123,7 @@ fn projectSpace(si: usize, key: u64) void {
 fn drawGenerated(area: dvui.Rect.Physical, space: usize) void {
     for (state.model.spaces.items[space].generated.items) |g| {
         const gc = genCache(g) orelse continue;
-        drawMeshTop(area, gc.top, g.at, 0, gen_colour.color);
+        drawMeshTop(area, gc.top, g.at, 0, gc.colour.color);
         const sel = switch (state.context) {
             .generated => |id| id == g.id,
             else => false,
@@ -18649,7 +18755,9 @@ fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struc
 }
 
 fn isGenerated(c: layout.model.FabColour) bool {
-    return c.name.ptr == gen_colour.name.ptr;
+    if (c.name.ptr == gen_colour.name.ptr) return true;
+    for (gen_names.items) |p| if (p == c.name.ptr) return true;
+    return false;
 }
 var env_depth_done = false;
 var env_part_done = false;
@@ -19173,16 +19281,23 @@ fn lightsFor(ax: [3][3]f64) [3][3]f64 {
 /// headlight): ambient 0.30, diffuse 0.50, 0.15 and 0.20, and a small
 /// highlight where the key reflects toward the eye. The GPU's shader
 /// (shaders/mesh.vert) does the same.
-fn shade(base: dvui.Color, n: [3]f64, lights: [3][3]f64) dvui.Color {
-    const d = 0.30 + 0.50 * @max(0, vdot(n, lights[0])) + 0.15 * @max(0, vdot(n, lights[1])) + 0.20 * @max(0, vdot(n, lights[2]));
+fn shade(base: dvui.Color, n: [3]f64, lights: [3][3]f64, look: layout.model.Look) dvui.Color {
+    const metal: f64 = look.metallic;
+    const gloss: f64 = look.gloss;
+    // A metal's diffuse light dimmed, its highlight in its own colour.
+    const d = (1 - 0.45 * metal) * (0.30 + 0.50 * @max(0, vdot(n, lights[0])) + 0.15 * @max(0, vdot(n, lights[1])) + 0.20 * @max(0, vdot(n, lights[2])));
     const h = vunit(.{ lights[0][0] + lights[2][0], lights[0][1] + lights[2][1], lights[0][2] + lights[2][2] });
-    const sp = 0.18 * std.math.pow(f64, @max(0, vdot(n, h)), 40);
+    // Matte: a faint broad sheen; glossy: a strong tight one (at the
+    // default, 0.35, about what every part had before finishes).
+    const sp = (0.03 + 0.42 * gloss) * std.math.pow(f64, @max(0, vdot(n, h)), 6 + 100 * gloss);
     const ch = struct {
-        fn f(x: u8, dd: f64, ss: f64) u8 {
-            return @intFromFloat(@round(255 * @min(1.0, @as(f64, @floatFromInt(x)) / 255 * dd + ss)));
+        fn f(x: u8, dd: f64, ss: f64, m: f64) u8 {
+            const c = @as(f64, @floatFromInt(x)) / 255;
+            const tint = (1 - m) + m * c * 1.6;
+            return @intFromFloat(@round(255 * std.math.clamp(c * dd + ss * tint, 0, 1)));
         }
     }.f;
-    return .{ .r = ch(base.r, d, sp), .g = ch(base.g, d, sp), .b = ch(base.b, d, sp), .a = base.a };
+    return .{ .r = ch(base.r, d, sp, metal), .g = ch(base.g, d, sp, metal), .b = ch(base.b, d, sp, metal), .a = base.a };
 }
 
 /// Colour `c` darkened by `k` (0..1).
@@ -19860,7 +19975,7 @@ fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) vo
                 // Smooth across a face: the vertex's normal, else the
                 // facet's.
                 const n = if (nrm) |nv| v64(nv[vi]) else flat;
-                var lit = shade(if (occl) |oc| scaled(base, aoFactor(oc[vi])) else base, n, lights);
+                var lit = shade(if (occl) |oc| scaled(base, aoFactor(oc[vi])) else base, n, lights, ms.colour[it.t].look);
                 lit.a = alpha;
                 b.appendVertex(.{ .pos = o.*, .col = .fromColor(lit) });
             }

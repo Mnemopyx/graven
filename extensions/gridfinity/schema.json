@@ -50,6 +50,14 @@
             "title": "Finger notch",
             "description": "A U-shaped notch in the front wall's top, to reach in",
             "default": false
+          },
+          "material": {
+            "type": "string",
+            "title": "Shown in",
+            "description": "The filament the bin is shown in (from a filament sheet)",
+            "x-graven-pick": "filament",
+            "x-graven-role": "appearance",
+            "default": "PLA Orange"
           }
         },
         "required": [

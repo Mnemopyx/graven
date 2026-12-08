@@ -1,0 +1,19 @@
+Name,Material,Colour [colour],Finish,Gloss [#],Metallic [#]
+PLA Matte Black,PLA,lab(13.23 0 0),matte,0.1,0
+PLA Matte White,PLA,lab(94.34 -0.65 2.44),matte,0.1,0
+PLA Grey,PLA,lab(57.48 0 0.01),satin,0.4,0
+PLA Orange,PLA,lab(65.06 27.01 44.65),satin,0.4,0
+PLA Red,PLA,lab(44.54 61.02 41.97),glossy,0.7,0
+PLA Blue,PLA,lab(45.94 1.35 -49.29),glossy,0.7,0
+PLA Green,PLA,lab(52.02 -37.34 30),glossy,0.7,0
+PLA Yellow,PLA,lab(81.08 8.24 73.31),glossy,0.7,0
+PLA Silk Gold,PLA,lab(68.86 7.09 57.03),silk,0.9,0.6
+PLA Silk Silver,PLA,lab(80.38 -0.86 -2.5),silk,0.9,0.7
+PLA Silk Copper,PLA,lab(53 29.48 40.1),silk,0.9,0.6
+PLA Wood,PLA,lab(54.4 16.06 32.57),matte,0.15,0
+PLA Marble,PLA,lab(81.56 0.75 4.66),matte,0.15,0
+PETG Black,PETG,lab(10.27 0 0),glossy,0.8,0
+PETG Translucent Blue,PETG,lab(58.13 -1.71 -42.36),translucent,0.85,0
+PETG Clear,PETG,lab(91.35 -2.83 -2.06),translucent,0.9,0
+ASA Grey,ASA,lab(51.89 -0.47 -1.36),matte,0.2,0
+TPU Black,TPU,lab(15.16 0 0),satin,0.35,0

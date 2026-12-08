@@ -3034,7 +3034,16 @@ pub const FabOp = union(enum) {
     inlay: FabColour,
 };
 
-pub const FabColour = struct { name: []const u8, color: art_.Color };
+pub const FabColour = struct { name: []const u8, color: art_.Color, look: Look = .{} };
+
+/// How a colour's surface shows in a 3D view (a filament's finish, the
+/// owner, 2026-12-08): `gloss` 0 (matte) to 1 (silk, glossy) sets the
+/// highlight's strength and tightness; `metallic` 0 to 1 tints it with the
+/// colour and dims the diffuse light, as a metal's.
+pub const Look = struct {
+    gloss: f32 = 0.35,
+    metallic: f32 = 0,
+};
 
 /// A standard paper size, portrait (w <= h), mm.
 pub const Paper = struct {

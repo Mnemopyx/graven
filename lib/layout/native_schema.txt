@@ -711,12 +711,17 @@ model.ProjectionMode enum
 model.FabColour struct
   name: bytes
   color: art.Color
+  look: model.Look
 
 art.Color struct
   r: u8
   g: u8
   b: u8
   a: u8
+
+model.Look struct
+  gloss: f32
+  metallic: f32
 
 model.Inset struct
   id: id u32
