@@ -29,6 +29,7 @@ const linked_ = @import("linked.zig");
 pub const process = @import("process.zig");
 pub const manufacture = @import("manufacture.zig");
 pub const sketch_ = @import("graven_sketch");
+pub const topo_ = @import("graven_topo");
 const constrain_ = @import("constrain.zig");
 const edit_ = @import("edit.zig");
 pub const tags_ = @import("tags.zig");
@@ -1364,6 +1365,7 @@ pub const MeasureUnit = struct {
     unit: units_.Unit,
 };
 const units_ = @import("graven_constraint").units;
+const exprs_ = @import("graven_constraint").exprs;
 const datasheets_ = @import("datasheets.zig");
 const colour_ = @import("colour.zig");
 
@@ -2222,6 +2224,13 @@ pub const SketchEdit = union(enum) {
     /// A slot, a library object (`sketch_.library.addSlot`): its ends'
     /// centres `c0` and `c1`, radius `r`.
     slot: struct { c0: geom.Point, c1: geom.Point, r: f64, construction: bool = false },
+    /// A topology builder's path drawn into the sketch
+    /// (`sketch_.from_path`): one curve per step, joined, its recorded
+    /// constraints the sketch's. Expression `i` of its values is
+    /// `exprs[i]`, evaluated with the sketch's parameters (sheet cells
+    /// among them, `sheet.row.column`) and kept as its dimension's
+    /// expression. Returns the first curve.
+    path: struct { path: topo_.builder.Path, exprs: []const []const u8 = &.{} },
     /// An arc slot, a library object (`sketch_.library.addArcSlot`): about
     /// `c`, along radius `r` counter-clockwise from `t0` to `t1`
     /// (radians), `w` wide, its ends round or flat.
@@ -8083,6 +8092,7 @@ pub const Model = struct {
         try m.syncSheetRefs();
         try m.syncBuildSheets();
         try m.syncParamLinks();
+        try m.syncSketchCells();
         try m.syncTextSheets();
         try m.syncCaptions();
         try m.syncDials();
@@ -9006,6 +9016,107 @@ pub const Model = struct {
         return sh.measure(col).value(if (col < cells.len) cells[col] else "");
     }
 
+    /// Whether `part` names `display` in a dotted name: the same, each
+    /// character that cannot be in a name (a space, a bracket, a '.')
+    /// written as '_' ("Clearance normal" is `Clearance_normal`).
+    fn namePartIs(display: []const u8, part: []const u8) bool {
+        if (display.len != part.len) return false;
+        for (display, part) |d, p| {
+            const n = if (std.ascii.isAlphanumeric(d) or d == '_') d else '_';
+            if (n != p) return false;
+        }
+        return true;
+    }
+
+    /// The sheet cell a dotted name `sheet.row.column` names (row by its
+    /// name, column by its heading, see `namePartIs`), or null.
+    pub fn cellNamed(m: *const Model, name: []const u8) ?struct { sheet: ObjectId, row: usize, col: usize } {
+        var it = std.mem.splitScalar(u8, name, '.');
+        const sp = it.next() orelse return null;
+        const rp = it.next() orelse return null;
+        const cp = it.next() orelse return null;
+        if (it.next() != null) return null;
+        for (m.sheets.items) |sh| {
+            if (!namePartIs(sh.name, sp)) continue;
+            const row = for (sh.rows.items, 0..) |r, i| {
+                if (namePartIs(r.key, rp)) break i;
+            } else continue;
+            const col = for (sh.columns.items, 0..) |c, i| {
+                if (namePartIs(c, cp)) break i;
+            } else continue;
+            return .{ .sheet = sh.id, .row = row, .col = col };
+        }
+        return null;
+    }
+
+    /// The value of the cell dotted name `name` names, in base units.
+    pub fn cellValueNamed(m: *const Model, name: []const u8) ?f64 {
+        const c = m.cellNamed(name) orelse return null;
+        return m.sheetValue(c.sheet, c.row, c.col);
+    }
+
+    /// Sheet cells as values outside an expression table
+    /// (`graven_constraint.exprs.Outside`): a name found is kept by its
+    /// handle, its value read from the document when asked.
+    pub const CellOutside = struct {
+        m: *const Model,
+        a: Allocator,
+        names: std.ArrayList([]const u8) = .empty,
+
+        pub fn deinit(c: *CellOutside) void {
+            c.names.deinit(c.a);
+        }
+
+        pub fn outside(c: *CellOutside) exprs_.Outside {
+            return .{ .ctx = c, .find = find, .value = value };
+        }
+
+        fn find(ctx: ?*const anyopaque, name: []const u8) ?u32 {
+            const c: *CellOutside = @ptrCast(@alignCast(@constCast(ctx.?)));
+            _ = c.m.cellNamed(name) orelse return null;
+            for (c.names.items, 0..) |n, i| if (std.mem.eql(u8, n, name)) return @intCast(i);
+            c.names.append(c.a, name) catch return null;
+            return @intCast(c.names.items.len - 1);
+        }
+
+        fn value(ctx: ?*const anyopaque, h: u32) ?f64 {
+            const c: *const CellOutside = @ptrCast(@alignCast(ctx.?));
+            if (h >= c.names.items.len) return null;
+            return c.m.cellValueNamed(c.names.items[h]);
+        }
+    };
+
+    /// Gives each sketch the values of the sheet cells its expressions
+    /// name (`sheet.row.column`); a sketch whose values changed is solved
+    /// again, its panels and figures following. Run in `syncSheets`.
+    fn syncSketchCells(m: *Model) Error!void {
+        const gpa = m.arena.child_allocator;
+        for (m.sketches.items) |*it| {
+            const sk = &it.sketch;
+            const used = try sk.outsideNames(gpa);
+            defer gpa.free(used);
+            if (used.len == 0 and sk.outside.items.len == 0) continue;
+            var same = used.len == sk.outside.items.len;
+            if (same) for (used, sk.outside.items) |n, o| {
+                const v = m.cellValueNamed(n) orelse std.math.nan(f64);
+                if (!std.mem.eql(u8, n, o.name) or !(v == o.value or (std.math.isNan(v) and std.math.isNan(o.value)))) {
+                    same = false;
+                    break;
+                }
+            };
+            if (same) continue;
+            // Every name kept in order; one with no cell as NaN (unknown
+            // to the sketch), so an unchanged miss counts as the same.
+            sk.outside.clearRetainingCapacity();
+            for (used) |n| try sk.outside.append(m.a(), .{ .name = try m.a().dupe(u8, n), .value = m.cellValueNamed(n) orelse std.math.nan(f64) });
+            it.version +%= 1;
+            _ = sk.solve(gpa) catch {};
+            for (m.panels.items, 0..) |pn, pi| if (pn.sketch == it.id) m.syncSketchPanel(pi) catch {};
+            m.syncSketchFigures(it.id) catch {};
+            m.revision += 1;
+        }
+    }
+
     /// Links parameter `param` of library object `object` in sketch
     /// `index` to sheet `sheet`'s cell at row `row`, column `column` (by
     /// name): the cell's value is applied now (refused, nothing linked,
@@ -9617,6 +9728,8 @@ pub const Model = struct {
             m.syncSketchPanel(pi) catch {};
         };
         defer m.syncSketchFigures(sid) catch {};
+        // Expressions may name sheet cells: their values given now.
+        defer if (edit == .param or edit == .expr) m.syncSketchCells() catch {};
         const al = m.a();
         const gpa = m.arena.child_allocator;
         switch (edit) {
@@ -9760,6 +9873,33 @@ pub const Model = struct {
                 }
             },
             .picture_fit => |e| sketch_.library.setFit(sk, al, e.object, e.fit) catch |err| return libraryError(err),
+            .path => |e| {
+                const Ctx = struct {
+                    sk: *const sketch_.Sketch,
+                    exprs: []const []const u8,
+                    fn text(ctx: ?*const anyopaque, id: topo_.builder.ExprId) ?[]const u8 {
+                        const c: *const @This() = @ptrCast(@alignCast(ctx.?));
+                        const i = @intFromEnum(id);
+                        return if (i < c.exprs.len) c.exprs[i] else null;
+                    }
+                    fn lookup(ctx: ?*const anyopaque, id: topo_.builder.ExprId) ?f64 {
+                        const c: *const @This() = @ptrCast(@alignCast(ctx.?));
+                        return c.sk.evalExpr(text(ctx, id) orelse return null) catch null;
+                    }
+                };
+                const ctx: Ctx = .{ .sk = sk, .exprs = e.exprs };
+                const made = sketch_.from_path.addPath(sk, al, gpa, e.path, .{ .ctx = &ctx, .lookup = Ctx.lookup }, .{ .ctx = &ctx, .text = Ctx.text }) catch |err| return switch (err) {
+                    error.OutOfMemory => error.OutOfMemory,
+                    error.NoStart, error.Unresolved, error.Degenerate, error.WrongKind => error.BadValue,
+                    else => error.NoSuchItem,
+                };
+                defer gpa.free(made);
+                for (made) |g| if (g) |first| {
+                    out = first;
+                    break;
+                };
+                _ = try sk.solve(gpa);
+            },
             .slot => |e| {
                 const obj = sketch_.library.addSlot(sk, al, e.c0, e.c1, e.r, e.construction) catch |err| return libraryError(err);
                 out = (sk.groups.get(obj) catch return error.BadSize).geometry.items[0];
@@ -15960,4 +16100,49 @@ test "an article: pages made from its layout as many as it takes, its text throu
     try std.testing.expect(m.flows.items.len < flows_before);
     // The overview: an inset a page.
     try std.testing.expectEqual(2, m.spaces.items[m.overviewOf(id).?].views.items.len);
+}
+
+test "a sketch's expressions name sheet cells (sheet.row.column): solved again when a cell changes" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const si = try m.addSketchSpace("Plate");
+    const sheet = try m.copySheet(try m.addBuiltinSheet("iso-metric-coarse"), "Mine");
+    try std.testing.expectApproxEqAbs(3.4, m.cellValueNamed("Mine.M3.Clearance_normal").?, 1e-9);
+    try std.testing.expect(m.cellValueNamed("Mine.M99.Clearance_normal") == null);
+    _ = try m.editSketch(si, .{ .param = .{ .name = "hole", .expr = "Mine.M3.Clearance_normal * 2" } });
+    try m.syncSheets();
+    try std.testing.expectApproxEqAbs(6.8, try m.sketches.items[si].sketch.paramValue("hole"), 1e-9);
+    const row = m.sheetRowNamed(sheet, "M3").?;
+    try m.setSheetCell(sheet, row, m.sheetColumnNamed(sheet, "Clearance normal").? + 1, "3.5");
+    try std.testing.expectApproxEqAbs(7.0, try m.sketches.items[si].sketch.paramValue("hole"), 1e-9);
+    // The same cells as an expression table's outside values.
+    var cells: Model.CellOutside = .{ .m = &m, .a = std.testing.allocator };
+    defer cells.deinit();
+    var t: exprs_.Table = .{};
+    defer t.deinit(std.testing.allocator);
+    const out = cells.outside();
+    const d = try t.add(std.testing.allocator, "d", "Mine.M3.Clearance_normal + 1", out);
+    try std.testing.expectApproxEqAbs(4.5, try t.value(std.testing.allocator, d, out, m.revision), 1e-9);
+}
+
+test "a builder's path drawn into a sketch: its width an expression of a parameter that names a sheet cell" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const si = try m.addSketchSpace("Slot");
+    _ = try m.copySheet(try m.addBuiltinSheet("iso-metric-coarse"), "Mine");
+    _ = try m.editSketch(si, .{ .param = .{ .name = "w", .expr = "Mine.M3.Clearance_normal * 10" } });
+    var b: topo_.Builder = .init(std.testing.allocator, 0);
+    defer b.deinit();
+    const w: topo_.builder.ExprId = @enumFromInt(0);
+    _ = b.moveTo(.at(0, 0)).lineTo(.{ .x = .ref(w), .y = .of(0) });
+    const bottom = b.last();
+    _ = b.tangentArcTo(.{ .x = .ref(w), .y = .of(8) }).lineTo(.at(0, 8)).tangentArcTo(.at(0, 0));
+    _ = b.constrain(.{ .horizontal = bottom }).constrain(.{ .length = .{ .edge = bottom, .value = .ref(w) } });
+    const g = try m.editSketch(si, .{ .path = .{ .path = try b.path(), .exprs = &.{"w"} } });
+    const sk = &m.sketches.items[si].sketch;
+    const p0 = try sk.store().point(.{ .geom = g, .role = .start });
+    const p1 = try sk.store().point(.{ .geom = g, .role = .end });
+    try std.testing.expectApproxEqAbs(34, @abs(p1.x - p0.x), 1e-6);
 }

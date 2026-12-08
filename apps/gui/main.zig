@@ -4635,6 +4635,10 @@ fn frame() !dvui.App.Result {
         sample_slots = false;
         loadSlotsSample();
     }
+    if (sample_builder) {
+        sample_builder = false;
+        loadBuilderSample();
+    }
     if (sample_fillets) {
         sample_fillets = false;
         loadFilletsSample();
@@ -4800,6 +4804,8 @@ fn frame() !dvui.App.Result {
                 sample_round_rect = true;
             } else if (std.mem.eql(u8, which, "slots")) {
                 sample_slots = true;
+            } else if (std.mem.eql(u8, which, "builder")) {
+                sample_builder = true;
             } else if (std.mem.eql(u8, which, "fillets")) {
                 sample_fillets = true;
             } else if (std.mem.eql(u8, which, "ellipses")) {
@@ -12896,6 +12902,7 @@ var sample_round_rect = false;
 /// GRAVEN_SAMPLE=slots: a slot, held level, and arc slots with round and
 /// flat ends in a new sketch, as their tools make them; the slot chosen.
 var sample_slots = false;
+var sample_builder = false;
 /// GRAVEN_SAMPLE=fillets: a plate of four dimensioned edges, a corner
 /// filleted and one chamfered (the corners kept, their dimensions on
 /// them), and a rectangle (a library object) with a corner filleted; the
@@ -30366,6 +30373,38 @@ fn loadRoundRectSample() void {
     const ob = skl.composite.objectOf(it.sketch, b) orelse return;
     if ((it.sketch.groups.get(ob) catch return).paramNamed("r")) |p| _ = skEdit(.{ .param_apply = .{ .object = ob, .param = p.id, .value = 6 } });
     if (skItem()) |now| skSelectObject(now.sketch, oa, false, null);
+}
+
+/// GRAVEN_SAMPLE=builder: a sketch drawn through the topology builder
+/// (`SketchEdit.path`): a plate outline by lines and tangent arcs (its
+/// top corners), its width the parameter `w`, which names a fastener
+/// sheet's cell (`Mine.M3.Clearance_normal * 12`), its side 30.
+fn loadBuilderSample() void {
+    const fid = act(.addBuiltinSheet, .{"iso-metric-coarse"}) catch return;
+    _ = act(.copySheet, .{ fid, "Mine" }) catch return;
+    newSketchInOwnSpace();
+    followHome();
+    if (sketch_edit == null) return;
+    _ = skEdit(.{ .param = .{ .name = "w", .expr = "Mine.M3.Clearance_normal * 12" } });
+    const topo = layout.model.topo_;
+    var b: topo.Builder = .init(std.heap.page_allocator, 0);
+    defer b.deinit();
+    const w: topo.builder.ExprId = @enumFromInt(0);
+    const h: topo.builder.ExprId = @enumFromInt(1);
+    _ = b.moveTo(.at(0, 0)).lineTo(.{ .x = .ref(w), .y = .of(0) });
+    const bottom = b.last();
+    _ = b.lineTo(.{ .x = .ref(w), .y = .ref(h) });
+    const right = b.last();
+    const wl: topo.builder.ExprId = @enumFromInt(2);
+    _ = b.tangentArcTo(.{ .x = .ref(wl), .y = .of(40) });
+    _ = b.lineTo(.at(10, 40));
+    _ = b.tangentArcTo(.at(0, 30));
+    _ = b.close();
+    _ = b.constrain(.{ .horizontal = bottom }).constrain(.{ .vertical = right });
+    _ = b.constrain(.{ .length = .{ .edge = bottom, .value = .ref(w) } });
+    _ = b.constrain(.{ .length = .{ .edge = right, .value = .ref(h) } });
+    const path = b.path() catch return;
+    _ = skEdit(.{ .path = .{ .path = path, .exprs = &.{ "w", "30", "w - 10" } } });
 }
 
 fn loadSlotsSample() void {
