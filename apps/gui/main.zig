@@ -6697,6 +6697,20 @@ fn runAction(inv: keymap.Invocation) bool {
             // The active view's other viewport: 3D from 2D, 2D from 3D.
             return otherViewport(true);
         },
+        kact("view.project-plane") => {
+            if (!vl.views[vl.active].solid) return false;
+            if (proj_tool != null) {
+                proj_tool = null;
+                tell("Project plane onto surface: off. ");
+            } else if (projSketch() == null) {
+                tell("Draw a sketch first: it is what goes onto the surface. ");
+            } else {
+                proj_tool = vl.active;
+                tell("Project plane onto surface: click a face of an object; the sketch goes on the plane touching it there and is cut through the object. 5 or Esc stops. ");
+            }
+            dvui.refresh(null, @src(), null);
+            return true;
+        },
         kact("view.cut-plane") => {
             if (!vl.views[vl.active].solid) return false;
             const c = &view_cuts[vl.active];
@@ -7613,11 +7627,14 @@ fn projectionSample(how: []const u8) void {
     const si = spaceOfGenerated(gid) orelse return;
     const gc = genCache(g) orelse return;
     const b = genBox3(gc);
-    const mid = (b.lo[2] + b.hi[2]) / 2;
+    // For the tool the sketch is about its origin (where the click puts it).
+    const mid = if (std.mem.eql(u8, how, "tool")) 0 else (b.lo[2] + b.hi[2]) / 2;
     _ = act(.addGenerated, .{ si, g.name, g.extension, g.operation, g.args, geom.Point{ .x = g.at.x, .y = g.at.y + (b.hi[1] - b.lo[1]) + 8 } }) catch {};
     const idx = act(.addSketchSpace, .{"Front cut"}) catch return;
-    _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = -9, .y = mid }, .r = 4.5 } } }) catch return;
-    _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .slot = .{ .c0 = .{ .x = 4, .y = mid + 3 }, .c1 = .{ .x = 12, .y = mid - 3 }, .r = 2.5 } } }) catch return;
+    _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = if (mid == 0) -6 else -9, .y = mid }, .r = 4.5 } } }) catch return;
+    _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .slot = .{ .c0 = .{ .x = if (mid == 0) 2 else 4, .y = mid + 3 }, .c1 = .{ .x = if (mid == 0) 10 else 12, .y = mid - 3 }, .r = 2.5 } } }) catch return;
+    // `tool`: no projection; the sketch left for the tool (5 in 3D).
+    if (std.mem.eql(u8, how, "tool")) return;
     const sk = state.model.sketches.items[idx].id;
     const gc2 = genCache(g) orelse return;
     var p = projectionOn(sk, .front, g, gc2, .through);
@@ -20045,6 +20062,175 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
     }
 }
 
+// "Project plane onto surface" (the owner, 2026-12-08) ------------------------
+//
+// A tool of the 3D view: 5 turns it on; the pointer finds the face of a
+// generated object under it, and the sketch (the one chosen, else the
+// newest) is shown on the plane touching that face there, its origin at
+// the point, its normal the face's, its x level; a click makes it a
+// projection through that object (`model.Projection`), the object chosen
+// so Properties shows its modes.
+
+/// The view the tool is on in, if any.
+var proj_tool: ?u8 = null;
+/// Where the pointer last touched an object, with the tool on.
+var proj_hit: ?ProjHit = null;
+var proj_drag: ?dvui.Point.Physical = null;
+
+const ProjHit = struct { gen: ObjectId, p: [3]f64, n: [3]f64 };
+
+/// The sketch the tool projects: the one chosen, else the newest.
+fn projSketch() ?usize {
+    switch (state.context) {
+        .sketch_def => |i| if (i < state.model.sketches.items.len) return i,
+        else => {},
+    }
+    return if (state.model.sketches.items.len > 0) state.model.sketches.items.len - 1 else null;
+}
+
+/// The face of space `si`'s generated objects under screen point `sp` in
+/// a 3D view (`area`, `cam`): the nearest triangle facing the camera.
+fn projPick(si: usize, area: dvui.Rect.Physical, cam: Cam3d, sp: dvui.Point.Physical) ?ProjHit {
+    const ax = camAxes(cam);
+    const cx: f64 = area.x + area.w / 2;
+    const cy: f64 = area.y + area.h / 2;
+    var o: [3]f64 = undefined;
+    for (0..3) |k| o[k] = cam.target[k] + ax[0][k] * (sp.x - cx) / cam.ppm - ax[1][k] * (sp.y - cy) / cam.ppm - ax[2][k] * 1e5;
+    const d = ax[2];
+    var best: ?ProjHit = null;
+    var best_t = std.math.inf(f64);
+    for (state.model.spaces.items[si].generated.items) |g| {
+        const gc = genCache(g) orelse continue;
+        const at: [3]f64 = .{ g.at.x, g.at.y, 0 };
+        for (gc.mesh.tris) |t| {
+            var v: [3][3]f64 = undefined;
+            for (0..3) |q| for (0..3) |k| {
+                v[q][k] = gc.mesh.pos[t[q]][k] + at[k];
+            };
+            const e1 = vsub(v[1], v[0]);
+            const e2 = vsub(v[2], v[0]);
+            const n = vcross(e1, e2);
+            if (vdot(n, d) >= 0) continue;
+            // Möller–Trumbore.
+            const pv = vcross(d, e2);
+            const det = vdot(e1, pv);
+            if (@abs(det) < 1e-12) continue;
+            const tv = vsub(o, v[0]);
+            const u = vdot(tv, pv) / det;
+            if (u < 0 or u > 1) continue;
+            const qv = vcross(tv, e1);
+            const w = vdot(d, qv) / det;
+            if (w < 0 or u + w > 1) continue;
+            const tt = vdot(e2, qv) / det;
+            if (tt <= 0 or tt >= best_t) continue;
+            best_t = tt;
+            const ln = @sqrt(vdot(n, n));
+            best = .{ .gen = g.id, .p = .{ o[0] + d[0] * tt, o[1] + d[1] * tt, o[2] + d[2] * tt }, .n = .{ n[0] / ln, n[1] / ln, n[2] / ln } };
+        }
+    }
+    return best;
+}
+
+/// The tool's plane at a hit: its origin, x (level where it can be) and
+/// normal (an axis's exactly when within a hair of one).
+fn projPlane(h: ProjHit) struct { o: [3]f64, x: [3]f64, n: [3]f64 } {
+    var n = h.n;
+    for (0..3) |k| if (@abs(@abs(n[k]) - 1) < 1e-6) {
+        n = .{ 0, 0, 0 };
+        n[k] = if (h.n[k] > 0) 1 else -1;
+    };
+    var x: [3]f64 = if (@abs(n[2]) > 0.9) .{ 1, 0, 0 } else vcross(.{ 0, 0, 1 }, n);
+    if (@abs(n[2]) > 0.9) {
+        // Level x, made square to a tilted normal.
+        const k = vdot(x, n);
+        x = .{ x[0] - k * n[0], x[1] - k * n[1], x[2] - k * n[2] };
+    }
+    const lx = @sqrt(vdot(x, x));
+    return .{ .o = h.p, .x = .{ x[0] / lx, x[1] / lx, x[2] / lx }, .n = n };
+}
+
+/// The tool's pointer events in view `area`: the face under the pointer
+/// found as it moves; a click (not a drag) on one projects the sketch
+/// there. True when it took the event.
+fn projEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, cam: Cam3d) bool {
+    const me = e.evt.mouse;
+    const si = cut_space orelse (if (openCanvas() and shown_space < state.model.spaces.items.len) shown_space else return false);
+    switch (me.action) {
+        .position, .motion => if (!dvui.captured(wd.id)) {
+            proj_hit = projPick(si, area, cam, me.p);
+            dvui.refresh(null, @src(), null);
+        },
+        .press => if (me.button == .left and dvui.eventMatchSimple(e, wd)) {
+            proj_drag = me.p;
+        },
+        .release => if (me.button == .left) if (proj_drag) |pd| {
+            proj_drag = null;
+            const moved = @abs(me.p.x - pd.x) + @abs(me.p.y - pd.y);
+            if (moved > 4 * dvui.windowNaturalScale()) return false;
+            const h = projPick(si, area, cam, me.p) orelse return false;
+            const k = projSketch() orelse return false;
+            const pl = projPlane(h);
+            const targets = dvui.currentWindow().arena().dupe(ObjectId, &.{h.gen}) catch return false;
+            const p: layout.model.Projection = .{ .sketch = state.model.sketches.items[k].id, .origin = pl.o, .x = pl.x, .normal = pl.n, .mode = .through, .targets = targets };
+            if (dvui.captured(wd.id)) dvui.captureMouse(null, e.num);
+            e.handle(@src(), wd);
+            _ = act(.addProjection, .{ si, p }) catch {
+                tell("It could not be projected there. ");
+                return true;
+            };
+            state.context = .{ .generated = h.gen };
+            proj_tool = null;
+            proj_hit = null;
+            tell("Projected through the object; its modes are in Properties. ");
+            return true;
+        },
+        else => {},
+    }
+    return false;
+}
+
+/// The tool's preview: the sketch's profiles on the plane touching the
+/// face under the pointer, and the plane's normal.
+fn projPreview(si: usize, area: dvui.Rect.Physical, cam: Cam3d) void {
+    _ = si;
+    const h = proj_hit orelse return;
+    const k = projSketch() orelse return;
+    const ar = dvui.currentWindow().arena();
+    const fs = state.model.sketches.items[k].usedConst().faces(ar) catch return;
+    const pl = projPlane(h);
+    const y = vcross(pl.n, pl.x);
+    const ax = camAxes(cam);
+    const cx: f64 = area.x + area.w / 2;
+    const cy: f64 = area.y + area.h / 2;
+    const P = struct {
+        fn f(a3: [3][3]f64, c: Cam3d, ox: f64, oy: f64, q: [3]f64) dvui.Point.Physical {
+            const d = vsub(q, c.target);
+            return .{ .x = @floatCast(ox + vdot(d, a3[0]) * c.ppm), .y = @floatCast(oy - vdot(d, a3[1]) * c.ppm) };
+        }
+    };
+    const s = dvui.windowNaturalScale();
+    const col: dvui.Color = .{ .r = 0x2b, .g = 0x7f, .b = 0xd9 };
+    for (fs) |f| for (0..1 + f.holes.len) |wi| {
+        const w = if (wi == 0) f.outer else f.holes[wi - 1];
+        const pts = geom.grow.flatten(ar, w, 0.05) catch continue;
+        var line = ar.alloc(dvui.Point.Physical, pts.len) catch continue;
+        for (pts, 0..) |q, i| {
+            var r: [3]f64 = undefined;
+            for (0..3) |j| r[j] = pl.o[j] + pl.x[j] * q.x + y[j] * q.y;
+            line[i] = P.f(ax, cam, cx, cy, r);
+        }
+        dvui.Path.stroke(.{ .points = line }, .{ .thickness = 2 * s, .color = .{ .color = col }, .closed = true });
+    };
+    // The normal, 8 mm, from the point.
+    const tip: [3]f64 = .{ pl.o[0] + pl.n[0] * 8, pl.o[1] + pl.n[1] * 8, pl.o[2] + pl.n[2] * 8 };
+    const a = P.f(ax, cam, cx, cy, pl.o);
+    const b = P.f(ax, cam, cx, cy, tip);
+    dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 2 * s, .color = .{ .color = col } });
+    var dot = dvui.Path.Builder.init(ar);
+    dot.addRect(.{ .x = a.x - 3 * s, .y = a.y - 3 * s, .w = 6 * s, .h = 6 * s }, .all(3 * s));
+    dot.build().fillConvex(.{ .color = .{ .color = col } });
+}
+
 var mfg_drag: dvui.Point.Physical = .{};
 /// The OCCT mesh's deflection for a canvas in depth, mm.
 const depth_tolerance = 0.05;
@@ -20072,13 +20258,18 @@ fn canvasDepth(v: u8) void {
             .mouse => |me| {
                 // A press gives it the keyboard.
                 if (me.action == .press and active) dvui.focusWidget(box.data().id, null, e.num);
+                if (proj_tool == v and projEvent(e, box.data(), area, cam.*)) continue;
                 orbitEvent(e, box.data(), area, cam, v, active);
             },
             // The view's keys while it has the keyboard: 3 flat again, 0
             // the whole canvas in view.
-            .key => if (active) if (keymap.match1(e, kmode("view"))) |inv| {
+            .key => if (active and proj_tool == v and e.evt.key.code == .escape and e.evt.key.action == .down) {
+                e.handle(@src(), box.data());
+                proj_tool = null;
+                tell("Project plane onto surface: off. ");
+            } else if (active) if (keymap.match1(e, kmode("view"))) |inv| {
                 if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (canvas_id == null or f != canvas_id.?)) continue;
-                if (inv.action == kact("view.depth") or inv.action == kact("view.cut-plane")) {
+                if (inv.action == kact("view.depth") or inv.action == kact("view.cut-plane") or inv.action == kact("view.project-plane")) {
                     e.handle(@src(), box.data());
                     _ = runAction(inv);
                 } else if (inv.action == kact("view.zoom-fit") or inv.action == kact("view.zoom-all")) {
@@ -20125,12 +20316,16 @@ fn canvasDepth(v: u8) void {
         cut_space = if (sid != .none) state.model.spaceIndex(sid) else null;
         defer cut_space = null;
         drawMesh(v, area, cam.*, ms);
+        if (proj_tool == v) if (cut_space) |si| projPreview(si, area, cam.*);
     }
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = colors.desk.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
     defer cap.deinit();
     var cb: [200]u8 = undefined;
     if (got) |ms| {
-        cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = colors.guide } });
+        if (proj_tool == v) {
+            const name = if (projSketch()) |k| state.model.sketches.items[k].name else "";
+            cap.addText(std.fmt.bufPrint(&cb, "Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}) catch "", .{ .color_text = .{ .color = colors.guide } });
+        } else cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = colors.guide } });
     } else if (mesh_job != null) {
         cap.addText("Giving the canvas depth…", .{ .color_text = .{ .color = colors.guide } });
     } else cap.addText(std.fmt.bufPrint(&cb, "No depth: {s}.", .{(if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out"}) catch "", .{ .color_text = .{ .color = colors.overflow } });
