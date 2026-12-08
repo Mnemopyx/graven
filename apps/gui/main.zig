@@ -47,6 +47,7 @@ const construction_style = @import("construction.zig");
 const spark = @import("cursor.zig");
 const layouts = @import("layouts.zig");
 const docviews = @import("views.zig");
+const section3d = @import("section3d.zig");
 const keymap = @import("keymap.zig");
 const digraphs = @import("digraphs.zig");
 const kact = keymap.act;
@@ -6695,6 +6696,21 @@ fn runAction(inv: keymap.Invocation) bool {
         kact("view.depth") => {
             // The active view's other viewport: 3D from 2D, 2D from 3D.
             return otherViewport(true);
+        },
+        kact("view.cut-plane") => {
+            if (!vl.views[vl.active].solid) return false;
+            const c = &view_cuts[vl.active];
+            const now: i64 = if (c.axis) |ax| @as(i64, @intFromEnum(ax)) + 1 else 0;
+            const next: i64 = if (inv.arg < 0) @mod(now + 1, 4) else @min(inv.arg, 3);
+            c.axis = if (next == 0) null else @enumFromInt(next - 1);
+            c.placed = false;
+            if (c.axis) |ax| tell(switch (ax) {
+                .x => "Cut across x: its section in the inset. Ctrl+wheel moves the plane; 4 the next. ",
+                .y => "Cut across y: its section in the inset. Ctrl+wheel moves the plane; 4 the next. ",
+                .z => "Cut level in z: its section in the inset. Ctrl+wheel moves the plane; 4 off. ",
+            }) else tell("No cut plane. ");
+            dvui.refresh(null, @src(), null);
+            return true;
         },
         kact("view.canvas-theme") => setCanvasTheme(if (inv.arg < 0 or inv.arg >= canvas_theme.all.len) canvas_theme.current.next() else @fromBackingInt(@intCast(inv.arg))),
         kact("view.snap-objects") => {
@@ -18151,6 +18167,9 @@ const Cam3d = struct {
     target: [3]f64 = .{ 0, 0, 0 },
 };
 var cams: [docviews.max_views]Cam3d = @splat(.{});
+/// Each view's cut plane (`section3d`), in a 3D view.
+var view_cuts: [docviews.max_views]section3d.Cut = @splat(.{});
+var env_cut_done = false;
 var env_depth_done = false;
 var env_part_done = false;
 var env_view3d_done = false;
@@ -18768,7 +18787,353 @@ fn boxReach(b: [2][3]f64, from: [3]f64) f64 {
 /// The mesh drawn as camera `c` sees it, within `area`: triangles facing
 /// it, in an order exact for prisms seen from above (see below), each
 /// shaded by how it faces a light over the viewer's left shoulder.
+/// The cut plane of view `view` over mesh `ms`, seen by camera `c`: the
+/// section's outline in 3D where the plane crosses the parts, the plane's
+/// edge round them, and the section drawn flat in an inset in the view's
+/// bottom right corner (filled even-odd, outlined), with its extent.
+/// The part of a view that the overlays (pinned panes, the expression
+/// bar) leave clear.
+fn viewFree(area: dvui.Rect.Physical) dvui.Rect.Physical {
+    const ns = dvui.windowNaturalScale();
+    const ins = overlayInsets();
+    const x0 = @max(area.x, area.x + ins.left * ns);
+    return .{ .x = x0, .y = area.y, .w = @max(1, area.w - (ins.left + ins.right) * ns), .h = @max(1, area.h - ins.bottom * ns) };
+}
+
+fn drawCut(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) void {
+    if (!env_cut_done) {
+        env_cut_done = true;
+        // GRAVEN_CUT=x|y|z[,at]: a cut in every 3D view (for screenshots).
+        if (platform.env("GRAVEN_CUT")) |v| {
+            var it = std.mem.splitScalar(u8, v, ',');
+            const ax = std.meta.stringToEnum(section3d.Axis, it.next() orelse "") orelse null;
+            for (&view_cuts) |*cu| {
+                cu.axis = ax;
+                if (it.peek()) |at| if (std.fmt.parseFloat(f64, at)) |f| {
+                    cu.at = f;
+                    cu.placed = true;
+                } else |_| {};
+            }
+        }
+    }
+    const cut = &view_cuts[view];
+    const axis = cut.axis orelse return;
+    const ar = dvui.currentWindow().arena();
+    const s = dvui.windowNaturalScale();
+    const k: usize = @intFromEnum(axis);
+    const uv = axis.plane();
+    // What the plane may cut: the parts, not the ground plane under them.
+    const skip = ar.alloc(bool, ms.tris.len) catch return;
+    var lo: [3]f64 = @splat(std.math.inf(f64));
+    var hi: [3]f64 = @splat(-std.math.inf(f64));
+    for (ms.tris, 0..) |t, i| {
+        skip[i] = isPlane(ms.colour[i]);
+        if (skip[i]) continue;
+        for (t) |vi| for (0..3) |q| {
+            lo[q] = @min(lo[q], ms.pos[vi][q]);
+            hi[q] = @max(hi[q], ms.pos[vi][q]);
+        };
+    }
+    if (!(lo[0] <= hi[0])) return;
+    if (!cut.placed) {
+        cut.at = (lo[k] + hi[k]) / 2;
+        cut.placed = true;
+    }
+    const sect = section3d.slice(ar, ms.pos, ms.tris, skip, axis, cut.at) catch return;
+    const ax = camAxes(c);
+    const cx = area.x + area.w / 2;
+    const cy = area.y + area.h / 2;
+    const P = struct {
+        fn at3(axis_k: usize, plane: [2]usize, at: f64, p: [2]f64) [3]f64 {
+            var q: [3]f64 = undefined;
+            q[axis_k] = at;
+            q[plane[0]] = p[0];
+            q[plane[1]] = p[1];
+            return q;
+        }
+    };
+    const proj = struct {
+        fn f(a3: [3][3]f64, cam: Cam3d, ox: f32, oy: f32, q: [3]f64) dvui.Point.Physical {
+            const d = vsub(q, cam.target);
+            return .{ .x = @floatCast(ox + vdot(d, a3[0]) * cam.ppm), .y = @floatCast(oy - vdot(d, a3[1]) * cam.ppm) };
+        }
+    }.f;
+    const cut_col: dvui.Color = .{ .r = 0xd9, .g = 0x2b, .b = 0x8a };
+    // The plane: a frame a little wider than the parts, tinted.
+    const m = 0.06 * @max(hi[uv[0]] - lo[uv[0]], hi[uv[1]] - lo[uv[1]]);
+    var rim: [4]dvui.Point.Physical = undefined;
+    const fc = [4][2]f64{ .{ lo[uv[0]] - m, lo[uv[1]] - m }, .{ hi[uv[0]] + m, lo[uv[1]] - m }, .{ hi[uv[0]] + m, hi[uv[1]] + m }, .{ lo[uv[0]] - m, hi[uv[1]] + m } };
+    for (fc, &rim) |p, *o| o.* = proj(ax, c, cx, cy, P.at3(k, uv, cut.at, p));
+    const cr = (rim[1].x - rim[0].x) * (rim[2].y - rim[0].y) - (rim[1].y - rim[0].y) * (rim[2].x - rim[0].x);
+    var filled = rim;
+    if (cr < 0) std.mem.reverse(dvui.Point.Physical, &filled);
+    if (@abs(cr) > 1) dvui.Path.fillConvex(.{ .points = &filled }, .{ .color = .{ .color = cut_col.opacity(0.10) } });
+    dvui.Path.stroke(.{ .points = &rim }, .{ .thickness = 1.2 * s, .color = .{ .color = cut_col.opacity(0.8) }, .closed = true });
+    // Where it cuts the parts.
+    for (sect.segs) |sg| {
+        const a = proj(ax, c, cx, cy, P.at3(k, uv, cut.at, sg[0]));
+        const b = proj(ax, c, cx, cy, P.at3(k, uv, cut.at, sg[1]));
+        dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 2 * s, .color = .{ .color = cut_col } });
+    }
+
+    // The inset: the section flat, seen along the axis.
+    const free = viewFree(area);
+    const iw = @min(free.w * 0.42, 560 * s);
+    const ih = @min(free.h * 0.45, iw * 0.66);
+    const inset: dvui.Rect.Physical = .{ .x = free.x + free.w - iw - 14 * s, .y = free.y + free.h - ih - 14 * s, .w = iw, .h = ih };
+    inset.fill(.all(6 * s), .{ .color = .{ .color = colors.desk.opacity(0.96) } });
+    inset.stroke(.all(6 * s), .{ .thickness = 1.2 * s, .color = .{ .color = cut_col.opacity(0.8) } });
+    const font = dvui.Font.theme(.body).larger(-2);
+    const names = [3][]const u8{ "x", "y", "z" };
+    var tb: [160]u8 = undefined;
+    const title = if (sect.isEmpty())
+        std.fmt.bufPrint(&tb, "Section at {s} = {d:.2} mm: the plane misses the parts", .{ names[k], cut.at }) catch ""
+    else
+        std.fmt.bufPrint(&tb, "Section {s} = {d:.2} mm: {d:.2} × {d:.2} mm ({s}, {s})", .{ names[k], cut.at, sect.hi[0] - sect.lo[0], sect.hi[1] - sect.lo[1], names[uv[0]], names[uv[1]] }) catch "";
+    const tc = dvui.themeGet().color(.window, .text);
+    dvui.renderText(.{ .font = font, .text = title, .rs = .{ .r = inset, .s = s }, .p = .{ .x = inset.x + 8 * s, .y = inset.y + 6 * s }, .color = tc }) catch {};
+    if (sect.isEmpty()) return;
+    const top = 8 * s + font.textSize(title).h * s + 6 * s;
+    const pad = 12 * s;
+    const box: dvui.Rect.Physical = .{ .x = inset.x + pad, .y = inset.y + top, .w = inset.w - 2 * pad, .h = inset.h - top - pad };
+    const sw = @max(sect.hi[0] - sect.lo[0], 1e-6);
+    const sh = @max(sect.hi[1] - sect.lo[1], 1e-6);
+    const sc = @min(box.w / sw, box.h / sh);
+    const ox = box.x + (box.w - sw * sc) / 2;
+    const oy = box.y + (box.h + sh * sc) / 2;
+    // Seen along the axis towards its positive end, x across is mirrored
+    // for an x cut (y runs to the left as one looks along +x): kept as
+    // the plane's own coordinates, across to the right, up up.
+    const fill_col: dvui.Color = .{ .r = 0xc2, .g = 0x78, .b = 0x46 };
+    var spans: std.ArrayList([2]f64) = .empty;
+    var row: f32 = 0;
+    const rows: f32 = @floatCast(sh * sc);
+    while (row < rows) : (row += 1) {
+        const v = sect.lo[1] + (@as(f64, row) + 0.5) / sc;
+        spans.clearRetainingCapacity();
+        section3d.spans(ar, sect, v, &spans) catch return;
+        for (spans.items) |sp| {
+            const x0: f32 = @floatCast(ox + (sp[0] - sect.lo[0]) * sc);
+            const x1: f32 = @floatCast(ox + (sp[1] - sect.lo[0]) * sc);
+            const r: dvui.Rect.Physical = .{ .x = x0, .y = @floatCast(oy - row - 1), .w = @max(x1 - x0, 0.5), .h = 1 };
+            r.fill(.{}, .{ .color = .{ .color = fill_col } });
+        }
+    }
+    for (sect.segs) |sg| {
+        const a: dvui.Point.Physical = .{ .x = @floatCast(ox + (sg[0][0] - sect.lo[0]) * sc), .y = @floatCast(oy - (sg[0][1] - sect.lo[1]) * sc) };
+        const b: dvui.Point.Physical = .{ .x = @floatCast(ox + (sg[1][0] - sect.lo[0]) * sc), .y = @floatCast(oy - (sg[1][1] - sect.lo[1]) * sc) };
+        dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 1.2 * s, .color = .{ .color = colors.edge } });
+    }
+    // A scale bar: a round length near a fifth of the width.
+    const want = sw / 5;
+    const p10 = std.math.pow(f64, 10, @floor(std.math.log10(want)));
+    const bar = for ([_]f64{ 5, 2, 1 }) |f| {
+        if (f * p10 <= want) break f * p10;
+    } else p10;
+    const bx: f32 = inset.x + inset.w - pad - @as(f32, @floatCast(bar * sc));
+    const by: f32 = inset.y + inset.h - 6 * s;
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = bx, .y = by }, .{ .x = bx + @as(f32, @floatCast(bar * sc)), .y = by } } }, .{ .thickness = 2 * s, .color = .{ .color = tc } });
+    var bb: [32]u8 = undefined;
+    const bl = std.fmt.bufPrint(&bb, "{d} mm", .{bar}) catch "";
+    const bsz = font.textSize(bl);
+    dvui.renderText(.{ .font = font, .text = bl, .rs = .{ .r = inset, .s = s }, .p = .{ .x = bx - bsz.w * s - 6 * s, .y = by - bsz.h * s * 0.6 }, .color = tc }) catch {};
+}
+
+/// The view cube with the axis legend (the owner, 2026-12-08): a cube in
+/// the 3D view's top right corner turned as the camera is, its faces named
+/// (Top, Front, Right …), and the x, y and z axes drawn from its corner in
+/// red, green and blue. A click on a face looks straight at that face.
+const view_cube = struct {
+    /// Its box in the view, physical pixels.
+    fn rect(area: dvui.Rect.Physical) dvui.Rect.Physical {
+        const s = dvui.windowNaturalScale();
+        const size = 150 * s;
+        const free = viewFree(area);
+        return .{ .x = free.x + free.w - size - 14 * s, .y = free.y + 44 * s, .w = size, .h = size };
+    }
+
+    const Face = struct { n: [3]f64, name: []const u8, yaw: f64, pitch: f64 };
+    const faces = [_]Face{
+        .{ .n = .{ 0, 0, 1 }, .name = "Top", .yaw = 0, .pitch = 0 },
+        .{ .n = .{ 0, 0, -1 }, .name = "Bottom", .yaw = 0, .pitch = std.math.pi },
+        .{ .n = .{ 0, -1, 0 }, .name = "Front", .yaw = 0, .pitch = std.math.pi / 2.0 },
+        .{ .n = .{ 0, 1, 0 }, .name = "Back", .yaw = std.math.pi, .pitch = std.math.pi / 2.0 },
+        .{ .n = .{ 1, 0, 0 }, .name = "Right", .yaw = std.math.pi / 2.0, .pitch = std.math.pi / 2.0 },
+        .{ .n = .{ -1, 0, 0 }, .name = "Left", .yaw = -std.math.pi / 2.0, .pitch = std.math.pi / 2.0 },
+    };
+
+    fn scale(r: dvui.Rect.Physical) f64 {
+        return r.w / 5.2;
+    }
+
+    fn cubePoint(r: dvui.Rect.Physical, ax: [3][3]f64, p: [3]f64) dvui.Point.Physical {
+        const k = scale(r);
+        return .{ .x = @floatCast(r.x + r.w / 2 + vdot(p, ax[0]) * k), .y = @floatCast(r.y + r.h / 2 - vdot(p, ax[1]) * k) };
+    }
+
+    /// Face `f`'s corners, counter-clockwise seen from outside.
+    fn corners(f: Face) [4][3]f64 {
+        const n = f.n;
+        // Two directions across the face.
+        const u: [3]f64 = if (@abs(n[2]) > 0.5) .{ 1, 0, 0 } else .{ 0, 0, 1 };
+        const w = vcross(n, u);
+        var out: [4][3]f64 = undefined;
+        const signs = [4][2]f64{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
+        for (signs, &out) |sg, *o| o.* = .{ n[0] + sg[0] * u[0] + sg[1] * w[0], n[1] + sg[0] * u[1] + sg[1] * w[1], n[2] + sg[0] * u[2] + sg[1] * w[2] };
+        return out;
+    }
+
+    /// How much face `f` faces the viewer (above 0: seen).
+    fn facing(f: Face, ax: [3][3]f64) f64 {
+        return -vdot(f.n, ax[2]);
+    }
+
+    fn draw(area: dvui.Rect.Physical, c: Cam3d) void {
+        const r = rect(area);
+        const s = dvui.windowNaturalScale();
+        const ax = camAxes(c);
+        const hover = hit(area, c, dvui.currentWindow().mouse_pt);
+        // The axes behind the cube first, the faces, then the axes in front.
+        const font = dvui.Font.theme(.body).larger(-2);
+        // The axes along the cube's edges first: its faces hide what is
+        // behind them.
+        for (0..3) |k| axis(r, ax, k, 0, false);
+        var order: [6]usize = .{ 0, 1, 2, 3, 4, 5 };
+        std.mem.sort(usize, &order, ax, struct {
+            fn far(a: [3][3]f64, x: usize, y: usize) bool {
+                return facing(faces[x], a) < facing(faces[y], a);
+            }
+        }.far);
+        for (order) |i| {
+            const f = faces[i];
+            const fc = facing(f, ax);
+            if (fc <= 1e-3) continue;
+            var pts: [4]dvui.Point.Physical = undefined;
+            for (corners(f), &pts) |q, *o| o.* = cubePoint(r, ax, q);
+            const lit: f32 = @floatCast(0.78 + 0.22 * fc);
+            const paper: dvui.Color = .{ .r = 0xf4, .g = 0xf1, .b = 0xea };
+            // Under the pointer: tinted towards the selection colour.
+            const base: dvui.Color = if (hover != null and hover.? == i) paper.lerp(colors.select, 0.45) else paper;
+            const col: dvui.Color = .{ .r = @intFromFloat(@as(f32, @floatFromInt(base.r)) * lit), .g = @intFromFloat(@as(f32, @floatFromInt(base.g)) * lit), .b = @intFromFloat(@as(f32, @floatFromInt(base.b)) * lit), .a = 255 };
+            // Wound either way on screen: fillConvex wants one.
+            const cross = (pts[1].x - pts[0].x) * (pts[2].y - pts[0].y) - (pts[1].y - pts[0].y) * (pts[2].x - pts[0].x);
+            if (cross < 0) std.mem.reverse(dvui.Point.Physical, &pts);
+            dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = col } });
+            dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = s, .color = .{ .color = colors.edge.opacity(0.7) }, .closed = true });
+            if (fc > 0.35) {
+                const mid = cubePoint(r, ax, f.n);
+                const sz = font.textSize(f.name);
+                const tc = dvui.themeGet().color(.window, .text).opacity(@floatCast(@min(1, (fc - 0.35) * 2.5)));
+                dvui.renderText(.{ .font = font, .text = f.name, .rs = .{ .r = r, .s = s }, .p = .{ .x = mid.x - sz.w * s / 2, .y = mid.y - sz.h * s / 2 }, .color = tc }) catch {};
+            }
+        }
+        // Their names, past their tips, unless the cube hides the tip.
+        for (0..3) |k| {
+            var tip: [3]f64 = .{ -1, -1, -1 };
+            tip[k] += 2.9;
+            if (behind(r, ax, tip)) continue;
+            axis(r, ax, k, 2.9, true);
+        }
+    }
+
+    /// Whether point `p` (cube units) is behind a face the viewer sees.
+    fn behind(r: dvui.Rect.Physical, ax: [3][3]f64, p: [3]f64) bool {
+        const q = cubePoint(r, ax, p);
+        for (faces) |f| {
+            if (facing(f, ax) <= 1e-3) continue;
+            // In front of the face's plane: not hidden by it.
+            if (vdot(vsub(p, f.n), f.n) > 0) continue;
+            var pts: [4]dvui.Point.Physical = undefined;
+            for (corners(f), &pts) |c, *o| o.* = cubePoint(r, ax, c);
+            if (inQuad(pts, q)) return true;
+        }
+        return false;
+    }
+
+    fn inQuad(pts: [4]dvui.Point.Physical, p: dvui.Point.Physical) bool {
+        var sign: f32 = 0;
+        for (0..4) |k| {
+            const a = pts[k];
+            const b = pts[(k + 1) % 4];
+            const cr = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            if (sign == 0) sign = std.math.sign(cr) else if (cr * sign < 0) return false;
+        }
+        return true;
+    }
+
+    /// Axis `k` of the legend from the cube's corner nearest the origin,
+    /// from `from` along it (the cube is 2 across) to its tip; `named`:
+    /// its name past the tip.
+    fn axis(r: dvui.Rect.Physical, ax: [3][3]f64, k: usize, from: f64, named: bool) void {
+        const s = dvui.windowNaturalScale();
+        const origin: [3]f64 = .{ -1, -1, -1 };
+        const axis_cols = [3]dvui.Color{ .{ .r = 0xd0, .g = 0x3a, .b = 0x32 }, .{ .r = 0x2e, .g = 0x9a, .b = 0x45 }, .{ .r = 0x2f, .g = 0x6f, .b = 0xd6 } };
+        const axis_names = [3][]const u8{ "x", "y", "z" };
+        var a0 = origin;
+        a0[k] += from;
+        var tip = origin;
+        tip[k] += 2.9;
+        const o = cubePoint(r, ax, a0);
+        const t = cubePoint(r, ax, tip);
+        if (!named) {
+            dvui.Path.stroke(.{ .points = &.{ o, t } }, .{ .thickness = 2.2 * s, .color = .{ .color = axis_cols[k] } });
+            return;
+        }
+        const font = dvui.Font.theme(.body);
+        const sz = font.textSize(axis_names[k]);
+        const base = cubePoint(r, ax, origin);
+        const dx = t.x - base.x;
+        const dy = t.y - base.y;
+        const len = @max(1, @sqrt(dx * dx + dy * dy));
+        const lx = t.x + dx / len * 9 * s;
+        const ly = t.y + dy / len * 9 * s;
+        dvui.renderText(.{ .font = font, .text = axis_names[k], .rs = .{ .r = r.outset(.all(24 * s)), .s = s }, .p = .{ .x = lx - sz.w * s / 2, .y = ly - sz.h * s / 2 }, .color = axis_cols[k] }) catch {};
+    }
+
+    /// The face under `p`, if the cube is there.
+    fn hit(area: dvui.Rect.Physical, c: Cam3d, p: dvui.Point.Physical) ?usize {
+        const r = rect(area);
+        if (!r.contains(p)) return null;
+        const ax = camAxes(c);
+        var best: ?usize = null;
+        var best_f: f64 = 0;
+        for (faces, 0..) |f, i| {
+            const fc = facing(f, ax);
+            if (fc <= 1e-3) continue;
+            var pts: [4]dvui.Point.Physical = undefined;
+            for (corners(f), &pts) |q, *o| o.* = cubePoint(r, ax, q);
+            var inside = true;
+            var sign: f32 = 0;
+            for (0..4) |k| {
+                const a = pts[k];
+                const b = pts[(k + 1) % 4];
+                const cr = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+                if (sign == 0) sign = std.math.sign(cr) else if (cr * sign < 0) inside = false;
+            }
+            if (inside and fc > best_f) {
+                best = i;
+                best_f = fc;
+            }
+        }
+        return best;
+    }
+
+    /// A press on the cube: the camera turned to look straight at the face
+    /// pressed. True when it took the press.
+    fn press(area: dvui.Rect.Physical, cam: *Cam3d, p: dvui.Point.Physical) bool {
+        if (!rect(area).contains(p)) return false;
+        if (hit(area, cam.*, p)) |i| {
+            cam.yaw = faces[i].yaw;
+            cam.pitch = faces[i].pitch;
+            dvui.refresh(null, @src(), null);
+        }
+        return true;
+    }
+};
+
 fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) void {
+    defer view_cube.draw(area, c);
+    defer drawCut(view, area, c, ms);
     const ar = dvui.currentWindow().arena();
     const ax = camAxes(c);
     const light = vunit(.{ -ax[2][0] * 0.7 + ax[1][0] * 0.5 - ax[0][0] * 0.3, -ax[2][1] * 0.7 + ax[1][1] * 0.5 - ax[0][1] * 0.3, -ax[2][2] * 0.7 + ax[1][2] * 0.5 - ax[0][2] * 0.3 });
@@ -19229,7 +19594,7 @@ fn canvasDepth(v: u8) void {
             // the whole canvas in view.
             .key => if (active) if (keymap.match1(e, kmode("view"))) |inv| {
                 if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (canvas_id == null or f != canvas_id.?)) continue;
-                if (inv.action == kact("view.depth")) {
+                if (inv.action == kact("view.depth") or inv.action == kact("view.cut-plane")) {
                     e.handle(@src(), box.data());
                     _ = runAction(inv);
                 } else if (inv.action == kact("view.zoom-fit") or inv.action == kact("view.zoom-all")) {
@@ -19294,6 +19659,7 @@ fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, ca
         .press => if (dvui.eventMatchSimple(e, wd)) {
             e.handle(@src(), wd);
             if (!active) view_to_activate = v;
+            if (view_cube.press(area, cam, me.p)) return;
             dvui.captureMouse(wd, e.num);
             mfg_drag = me.p;
         },
@@ -19321,6 +19687,13 @@ fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, ca
         },
         .wheel_y => |dy| if (dvui.eventMatchSimple(e, wd)) {
             e.handle(@src(), wd);
+            // Ctrl: the cut plane moved along its axis (0.25 mm a notch's
+            // worth on screen, finer zoomed in).
+            if (me.mod.control() and view_cuts[v].axis != null) {
+                view_cuts[v].at += @as(f64, dy) / 120.0 * @max(0.05, 25 / cam.ppm);
+                dvui.refresh(null, @src(), null);
+                return;
+            }
             // About the pointer: what is under it stays there.
             const z = @exp(@log(1.003) * @as(f64, dy));
             const ox: f64 = me.p.x - (area.x + area.w / 2);

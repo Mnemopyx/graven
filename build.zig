@@ -395,6 +395,12 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }) })).step);
+    // Cut planes in 3D views: a mesh's section.
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = b.createModule(.{
+        .root_source_file = b.path("apps/gui/section3d.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) })).step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("apps/gui/labels.zig"),
         .target = target,

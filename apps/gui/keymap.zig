@@ -209,6 +209,10 @@ pub const action_defs = [_]A{
     .{ .name = "view.snap-objects" },
     // The active canvas in depth, or flat again (a plan's view: its 3D).
     .{ .name = "view.depth" },
+    // A 3D view's cut plane: arg -1 the next (off, across x, across y,
+    // level in z), 0 off, 1..3 square to x, y or z; its section shown flat
+    // in an inset.
+    .{ .name = "view.cut-plane", .param = .int },
     // Part Design on the canvas: the chosen panel's outline padded (its
     // holes through), or a sketch on a face padded up from it.
     .{ .name = "tool.pad" },
@@ -531,6 +535,7 @@ pub const binds = [_]B{
     // U for ultraviolet: the next canvas theme (Light Table, Black Light Table).
     .{ .mode = "view", .chord = "u", .action = "view.canvas-theme", .arg = -1 },
     .{ .mode = "view", .chord = "three", .action = "view.depth" },
+    .{ .mode = "view", .chord = "four", .action = "view.cut-plane", .arg = -1 },
     .{ .mode = "view", .chord = "c", .action = "fab.check" },
     // The views, a key each where nothing takes typed text: \ splits side
     // by side (Shift: stacked), Q closes, ` fills the window, ] and [ go
