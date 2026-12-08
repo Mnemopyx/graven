@@ -76,6 +76,7 @@ const samples = @import("samples.zig");
 const test_api = @import("test_api.zig");
 const gen_objects = @import("gen_objects.zig");
 const sheet_view = @import("sheet_view.zig");
+const manufacture_view = @import("manufacture_view.zig");
 /// What the GUI tests drive Graven through (apps/gui/test_api.zig).
 pub const testing_api = test_api.testing_api;
 
@@ -256,7 +257,7 @@ const SizeTo = union(enum) {
 };
 
 /// The current context: a node of the component tree.
-const Context = union(enum) {
+pub const Context = union(enum) {
     /// The file: everything, the worksheet included.
     file,
     worksheet,
@@ -413,21 +414,21 @@ pub const View = struct {
     /// look: `originView`), in the part of it the panes leave clear.
     origin: bool = false,
 
-    fn toPx(v: View, area: dvui.Rect.Physical, p: geom.Point) dvui.Point.Physical {
+    pub fn toPx(v: View, area: dvui.Rect.Physical, p: geom.Point) dvui.Point.Physical {
         return .{
             .x = @floatCast(area.x + area.w / 2 + (p.x - v.cx) * v.ppm),
             .y = @floatCast(area.y + area.h / 2 - (p.y - v.cy) * v.ppm),
         };
     }
 
-    fn toMm(v: View, area: dvui.Rect.Physical, p: dvui.Point.Physical) geom.Point {
+    pub fn toMm(v: View, area: dvui.Rect.Physical, p: dvui.Point.Physical) geom.Point {
         return .{
             .x = v.cx + (p.x - area.x - area.w / 2) / v.ppm,
             .y = v.cy - (p.y - area.y - area.h / 2) / v.ppm,
         };
     }
 
-    fn rect(v: View, area: dvui.Rect.Physical, b: geom.Box) dvui.Rect.Physical {
+    pub fn rect(v: View, area: dvui.Rect.Physical, b: geom.Box) dvui.Rect.Physical {
         const tl = v.toPx(area, .{ .x = b.x0, .y = b.y1 });
         const br = v.toPx(area, .{ .x = b.x1, .y = b.y0 });
         return .{ .x = tl.x, .y = tl.y, .w = br.x - tl.x, .h = br.y - tl.y };
@@ -514,7 +515,7 @@ const Flat = struct {
 
 /// A tile's art shapes flattened and resolved, made once per placement and
 /// zoom.
-fn flatTile(f: *Flat, shapes: []const layout.art.Shape) ![]const TilePiece {
+pub fn flatTile(f: *Flat, shapes: []const layout.art.Shape) ![]const TilePiece {
     if (shapes.len == 0) return &.{};
     if (f.tiles.get(shapes.ptr)) |c| return c;
     const a = f.arena.allocator();
@@ -545,7 +546,7 @@ fn strokeOutline(area: dvui.Rect.Physical, o: geom.Region, at: geom.Point, width
 }
 
 /// Strokes a closed polyline placed at worksheet point `at`.
-fn strokeLoop(area: dvui.Rect.Physical, line: []const geom.Point, at: geom.Point, width: f32, color: dvui.Color) void {
+pub fn strokeLoop(area: dvui.Rect.Physical, line: []const geom.Point, at: geom.Point, width: f32, color: dvui.Color) void {
     if (line.len < 2) return;
     const lifo = dvui.currentWindow().lifo();
     const pts = lifo.alloc(dvui.Point.Physical, line.len) catch return;
@@ -1031,7 +1032,7 @@ fn dropPartState() void {
     doc_fonts_loaded = false;
     selection.clearAndFree(state.gpa);
     clearChecks();
-    clearPlanChecks();
+    manufacture_view.clearPlanChecks();
 }
 
 /// Frees every part but the current one (Graven is closing).
@@ -3055,7 +3056,7 @@ fn deinit(_: *dvui.Window) void {
     dg_table.deinit(state.gpa);
     dg_table = .{};
     clearChecks();
-    clearPlanChecks();
+    manufacture_view.clearPlanChecks();
     op_hidden.clearAndFree(state.gpa);
     mesh_jobs.clearMeshes();
     camera3d.cams = @splat(.{});
@@ -3750,7 +3751,7 @@ fn frame() !dvui.App.Result {
             env_view3d_done = true;
             // GRAVEN_PLAN_VIEW=n: the nth plan (from 1).
             const nth: usize = if (platform.env("GRAVEN_PLAN_VIEW")) |v| (std.fmt.parseInt(usize, v, 10) catch 1) else 1;
-            showManufactureView(state.model.plans.items[@min(@max(nth, 1), state.model.plans.items.len) - 1].id);
+            manufacture_view.showManufactureView(state.model.plans.items[@min(@max(nth, 1), state.model.plans.items.len) - 1].id);
             if (!flat) {
                 vl.views[vl.active].solid = true;
                 camera3d.cams[vl.active].set = false;
@@ -3802,10 +3803,10 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_PLAN_CHECK") == null or state.model.plans.items.len == 0) env_plan_check_done = true;
         if (!env_plan_check_done) {
             const pid = state.model.plans.items[state.model.plans.items.len - 1].id;
-            if (env_sheet_frames == 5) showManufactureView(pid);
+            if (env_sheet_frames == 5) manufacture_view.showManufactureView(pid);
             if (env_sheet_frames >= 20) {
                 env_plan_check_done = true;
-                runPlanChecks(pid);
+                manufacture_view.runPlanChecks(pid);
                 state.context = .{ .plan = pid };
             }
         }
@@ -5876,7 +5877,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
             if (canvas_prompt) return false;
             // In a manufacturing view: its plan's operations.
             if (activeKind() == .manufacture) {
-                runPlanChecks(@enumFromInt(vl.views[vl.active].target));
+                manufacture_view.runPlanChecks(@enumFromInt(vl.views[vl.active].target));
             } else runChecks(checkTarget());
             return true;
         },
@@ -6710,7 +6711,7 @@ pub var space_keys: [8]struct { si: usize = std.math.maxInt(usize), rev: u64 = 0
 fn drawGenerated(area: dvui.Rect.Physical, space: usize) void {
     for (state.model.spaces.items[space].generated.items) |g| {
         const gc = gen_objects.genCache(g) orelse continue;
-        drawMeshTop(area, gc.top, g.at, 0, gc.colour.color);
+        manufacture_view.drawMeshTop(area, gc.top, g.at, 0, gc.colour.color);
         const sel = switch (state.context) {
             .generated => |id| id == g.id,
             else => false,
@@ -9574,7 +9575,7 @@ fn revealNow(b: geom.Box, area: dvui.Rect.Physical) void {
 /// margin, `reveal_margin` of its smaller side. One definition, shared:
 /// a reveal moves the view only when the context lies outside it, and the
 /// rulers keep inside it as they follow the pointer.
-fn centralArea(clear: dvui.Rect.Physical) dvui.Rect.Physical {
+pub fn centralArea(clear: dvui.Rect.Physical) dvui.Rect.Physical {
     const m = reveal_margin * @min(clear.w, clear.h);
     return .{ .x = clear.x + m, .y = clear.y + m, .w = @max(0, clear.w - 2 * m), .h = @max(0, clear.h - 2 * m) };
 }
@@ -9584,7 +9585,7 @@ fn centralArea(clear: dvui.Rect.Physical) dvui.Rect.Physical {
 /// already; else the least pan, zooming out only when it cannot fit, just
 /// enough. Whether the view moved. Shared by canvas views and
 /// manufacturing views (both look at worksheet mm).
-fn revealIn(look: *View, b: geom.Box, area: dvui.Rect.Physical, central: dvui.Rect.Physical) bool {
+pub fn revealIn(look: *View, b: geom.Box, area: dvui.Rect.Physical, central: dvui.Rect.Physical) bool {
     if (!(look.ppm > 0)) return false;
     const x0: f64 = central.x;
     const y0: f64 = central.y;
@@ -9615,28 +9616,10 @@ fn revealIn(look: *View, b: geom.Box, area: dvui.Rect.Physical, central: dvui.Re
 
 /// A reveal waiting for a manufacturing view's next frame: the view, and
 /// what (worksheet mm).
-var mfg_reveal: ?struct { view: u8, box: geom.Box } = null;
-
-/// What of context `ctx` (the context now) manufacturing view `v` shows:
-/// its box, when it lies on one of the plan's parts (a part, or what a
-/// part holds); else null.
-fn planShows(v: u8, ctx: Context) ?geom.Box {
-    const m = &state.model;
-    if (vl.views[v].kind != .manufacture) return null;
-    const pidx = m.planIndex(@enumFromInt(vl.views[v].target)) orelse return null;
-    const b = revealBox() orelse return null;
-    const sp = spaceOfContext(ctx);
-    for (m.plans.items[pidx].parts) |pt| {
-        const pi = m.panelIndex(pt.panel) orelse continue;
-        if (!std.meta.eql(spaceOfContext(.{ .panel = pi }), sp)) continue;
-        const pb = panelBox(pi);
-        if (b.x0 < pb.x1 and b.x1 > pb.x0 and b.y0 < pb.y1 and b.y1 > pb.y0) return b;
-    }
-    return null;
-}
+pub var mfg_reveal: ?struct { view: u8, box: geom.Box } = null;
 
 /// The space a context lives in, when it lives in one.
-fn spaceOfContext(ctx: Context) ?usize {
+pub fn spaceOfContext(ctx: Context) ?usize {
     if (state.model.spaces.items.len == 0) return null;
     const pi: ?Parent = switch (ctx) {
         .space => |si| .{ .space = si },
@@ -9668,7 +9651,7 @@ fn spaceOfContext(ctx: Context) ?usize {
 fn bringUpContext(ctx: Context) void {
     const leaf = vl.leafOf(vl.active) orelse return;
     // A manufacturing view that shows it stays, and reveals it there.
-    if (if (vl.open[vl.active]) planShows(vl.active, ctx) else null) |b| {
+    if (if (vl.open[vl.active]) manufacture_view.planShows(vl.active, ctx) else null) |b| {
         mfg_reveal = .{ .view = vl.active, .box = b };
         dvui.refresh(null, @src(), null);
         return;
@@ -9970,7 +9953,7 @@ fn glowRect(r: dvui.Rect.Physical, radius: f32, width: f32, c: dvui.Color) void 
 
 /// A document's own colour on the canvas: lit by the canvas theme, then
 /// through the display correction.
-fn docColor(c: dvui.Color) dvui.Color {
+pub fn docColor(c: dvui.Color) dvui.Color {
     return display.fix(canvas_theme.lit(c));
 }
 
@@ -10813,7 +10796,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
             const was = cur_part;
             if (!enterViewPart(shown)) return;
             defer switchPart(was);
-            if (vl.views[shown].kind == .sheet) sheet_view.sheetView(shown) else manufactureView(shown);
+            if (vl.views[shown].kind == .sheet) sheet_view.sheetView(shown) else manufacture_view.manufactureView(shown);
         },
     }
 }
@@ -13019,7 +13002,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
 /// Draws the glyphs of render `r`, placed at worksheet point `at`, from the
 /// glyph atlas. False (nothing drawn) when one is too large to raster, so
 /// the caller draws the label from its outlines.
-fn drawLabelGlyphs(area: dvui.Rect.Physical, r: *const layout.Render, at: geom.Point, ink: dvui.Color) bool {
+pub fn drawLabelGlyphs(area: dvui.Rect.Physical, r: *const layout.Render, at: geom.Point, ink: dvui.Color) bool {
     return drawRenderGlyphs(area, r, PxFrame.ofView(area, at), ink);
 }
 
@@ -13034,7 +13017,7 @@ pub const PxFrame = struct {
     lin: geom.Affine = .identity,
 
     /// The same, mapped first by `m`'s linear part.
-    fn mapped(f: PxFrame, m: geom.Affine) PxFrame {
+    pub fn mapped(f: PxFrame, m: geom.Affine) PxFrame {
         var o = f;
         o.lin = m;
         o.lin.e = 0;
@@ -13043,7 +13026,7 @@ pub const PxFrame = struct {
     }
 
     /// Canvas view `state.view` in `area`, offset to worksheet point `at`.
-    fn ofView(area: dvui.Rect.Physical, at: geom.Point) PxFrame {
+    pub fn ofView(area: dvui.Rect.Physical, at: geom.Point) PxFrame {
         const v = state.view;
         return .{
             .ox = area.x + area.w / 2 + (at.x - v.cx) * v.ppm,
@@ -13271,7 +13254,7 @@ fn infoFillPx(loops: []const []const geom.Point, anchor: geom.Point, style: Info
 /// Fills a resolved region placed at worksheet point `at`: its triangles as
 /// they are, then a band one pixel wide fading out past each loop, for
 /// antialiasing.
-fn fillRegion(area: dvui.Rect.Physical, region: geom.fill.Region, at: geom.Point, paint: Paint) void {
+pub fn fillRegion(area: dvui.Rect.Physical, region: geom.fill.Region, at: geom.Point, paint: Paint) void {
     fillRegionIn(region, PxFrame.ofView(area, at), paint);
 }
 
@@ -13886,7 +13869,7 @@ fn strokeLine(area: dvui.Rect.Physical, a: geom.Point, b: geom.Point, colour: dv
 }
 
 /// A number property row; returns the new value when it was changed.
-fn numberProp(name: []const u8, value: f64, min: f64, max: f64, n: usize) ?f64 {
+pub fn numberProp(name: []const u8, value: f64, min: f64, max: f64, n: usize) ?f64 {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
     propName(name);
@@ -13912,7 +13895,7 @@ fn panelFab(pi: usize) !void {
     // its own; typing in a field merges with the field's last change.
     var key: u64 = 0;
     heading("Fabrication", .{}, 400);
-    panelProcessChoice(pi);
+    manufacture_view.panelProcessChoice(pi);
     panelChecks(pi);
     inline for (.{
         .{ "Thickness, mm", "thickness", 0.01, 1000.0 },
@@ -15363,58 +15346,14 @@ const ObjectId = layout.model.ObjectId;
 
 /// Operations hidden in manufacturing views, by plan and index; for the
 /// session.
-var op_hidden: std.AutoHashMapUnmanaged(u64, void) = .empty;
+pub var op_hidden: std.AutoHashMapUnmanaged(u64, void) = .empty;
 
-fn opKey(plan: ObjectId, i: usize) u64 {
+pub fn opKey(plan: ObjectId, i: usize) u64 {
     return mergeKey(.{ "operation shown", plan, i });
 }
 
-fn opShown(plan: ObjectId, i: usize) bool {
+pub fn opShown(plan: ObjectId, i: usize) bool {
     return !op_hidden.contains(opKey(plan, i));
-}
-
-/// The plans: how many, the active one, a new one.
-fn plansProperties() void {
-    const saved_group = pushGroup("plans");
-    defer popGroup(saved_group);
-    const m = &state.model;
-    propText("Plans", "{d}", .{m.plans.items.len}, 1);
-    if (m.activePlan()) |p| propText("Active", "{s}", .{p.name}, 2);
-    keyButton(@src(), "add-a-plan", 0, .{ .expand = .horizontal, .id_extra = 3, .margin = .{ .y = 6 } });
-}
-
-/// A plan in the Browser: opened in a manufacturing view, and edited.
-fn planProperties(id: ObjectId) void {
-    const saved_group = pushGroup("plan");
-    defer popGroup(saved_group);
-    keyButton(@src(), "open-in-a-manufacturing-view", 0, .{ .expand = .horizontal, .id_extra = 90 });
-    planEditor(id);
-}
-
-/// Opens (or shows) a manufacturing view of plan `id`, as a tab.
-fn showManufactureView(id: ObjectId) void {
-    var buf: [docviews.max_views]u8 = undefined;
-    const have = vl.viewsOf(curPartId(), .manufacture, @intFromEnum(id), &buf);
-    if (have.len > 0) {
-        activateView(have[0]);
-        return;
-    }
-    const leaf = vl.leafOf(vl.active) orelse return;
-    _ = openInWindow(leaf, .{ .kind = .manufacture, .target = @intFromEnum(id) }, 0, true);
-}
-
-/// A copy of plan `p` whose lists can be changed (the frame's arena).
-fn planCopy(p: manufacture.Plan) manufacture.Plan {
-    const ar = dvui.currentWindow().arena();
-    var c = p;
-    c.parts = ar.dupe(manufacture.Part, p.parts) catch p.parts;
-    const ops = ar.alloc(manufacture.Operation, p.operations.len) catch return c;
-    for (p.operations, ops) |op, *d| {
-        d.* = op;
-        d.targets = ar.dupe(manufacture.Target, op.targets) catch op.targets;
-    }
-    c.operations = ops;
-    return c;
 }
 
 /// A dropdown row: `label`, then `names`; the entry chosen when it
@@ -15464,7 +15403,7 @@ fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileReg
     };
 }
 
-fn choiceRow(label: []const u8, names: []const []const u8, current: usize, n: usize) ?usize {
+pub fn choiceRow(label: []const u8, names: []const []const u8, current: usize, n: usize) ?usize {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
     prop_plain = true;
@@ -15474,84 +15413,13 @@ fn choiceRow(label: []const u8, names: []const []const u8, current: usize, n: us
     return choice;
 }
 
-fn panelNameOf(id: ObjectId) []const u8 {
+pub fn panelNameOf(id: ObjectId) []const u8 {
     const pi = state.model.panelIndex(id) orelse return "(a panel no longer there)";
     return state.model.panels.items[pi].name;
 }
 
-/// A material choice: none, the document's, then the library's it has not
-/// (chosen, one is added to the document). Returns the material's ID, or
-/// null when unchanged.
-fn materialChoice(label: []const u8, current: ObjectId, key: u64, n: usize) ?ObjectId {
-    const m = &state.model;
-    const ar = dvui.currentWindow().arena();
-    var names: std.ArrayList([]const u8) = .empty;
-    var ids: std.ArrayList(?ObjectId) = .empty;
-    var lib: std.ArrayList(?usize) = .empty;
-    names.append(ar, "none") catch return null;
-    ids.append(ar, .none) catch return null;
-    lib.append(ar, null) catch return null;
-    for (m.materials.items) |mt| {
-        names.append(ar, mt.material.name) catch return null;
-        ids.append(ar, mt.id) catch return null;
-        lib.append(ar, null) catch return null;
-    }
-    for (manufacture.library, 0..) |lm, k| {
-        const have = for (m.materials.items) |mt| {
-            if (std.mem.eql(u8, mt.material.name, lm.name)) break true;
-        } else false;
-        if (have) continue;
-        names.append(ar, std.fmt.allocPrint(ar, "{s} (library)", .{lm.name}) catch return null) catch return null;
-        ids.append(ar, null) catch return null;
-        lib.append(ar, k) catch return null;
-    }
-    var cur: usize = 0;
-    for (ids.items, 0..) |x, k| if (x != null and x.? == current) {
-        cur = k;
-    };
-    const chosen = choiceRow(label, names.items, cur, n) orelse return null;
-    if (lib.items[chosen]) |k| return actM(key, .addMaterial, .{manufacture.library[k]}) catch null;
-    return ids.items[chosen].?;
-}
-
-/// A process choice, as `materialChoice`, from the document's profiles and
-/// the built-ins.
-fn processChoiceRow(current: ObjectId, key: u64, n: usize) ?ObjectId {
-    const m = &state.model;
-    const prc = layout.model.process;
-    const ar = dvui.currentWindow().arena();
-    var names: std.ArrayList([]const u8) = .empty;
-    var ids: std.ArrayList(?ObjectId) = .empty;
-    var adds: std.ArrayList(?usize) = .empty;
-    names.append(ar, "none") catch return null;
-    ids.append(ar, .none) catch return null;
-    adds.append(ar, null) catch return null;
-    for (m.processes.items) |pr| {
-        names.append(ar, pr.profile.name) catch return null;
-        ids.append(ar, pr.id) catch return null;
-        adds.append(ar, null) catch return null;
-    }
-    for (prc.builtins, 0..) |b, k| {
-        if (!processOffered(b)) continue;
-        const have = for (m.processes.items) |pr| {
-            if (std.mem.eql(u8, pr.profile.name, b.name)) break true;
-        } else false;
-        if (have) continue;
-        names.append(ar, std.fmt.allocPrint(ar, "{s} (built in)", .{b.name}) catch return null) catch return null;
-        ids.append(ar, null) catch return null;
-        adds.append(ar, k) catch return null;
-    }
-    var cur: usize = 0;
-    for (ids.items, 0..) |x, k| if (x != null and x.? == current) {
-        cur = k;
-    };
-    const chosen = choiceRow("Process", names.items, cur, n) orelse return null;
-    if (adds.items[chosen]) |k| return actM(key, .addProcess, .{prc.builtins[k]}) catch null;
-    return ids.items[chosen].?;
-}
-
 /// What a warning says.
-fn warningText(buf: []u8, w: manufacture.Warning) []const u8 {
+pub fn warningText(buf: []u8, w: manufacture.Warning) []const u8 {
     const panel = panelNameOf(w.panel);
     const op = (w.operation orelse 0) + 1;
     return switch (w.kind) {
@@ -15565,295 +15433,6 @@ fn warningText(buf: []u8, w: manufacture.Warning) []const u8 {
         .few_passes => std.fmt.bufPrint(buf, "Operation {d}: {s} takes {d} passes to cut through; the operation has fewer.", .{ op, panel, w.passes }),
         .no_process => std.fmt.bufPrint(buf, "Operation {d} has no process.", .{op}),
     } catch "";
-}
-
-/// Plan `id`'s editor: its name and whether it is the one exported; its
-/// parts and their materials; its operations, each with its process,
-/// passes, the layers it makes and their colours; the warnings.
-fn planEditor(id: ObjectId) void {
-    const saved_group = pushGroup("plan");
-    defer popGroup(saved_group);
-    const m = &state.model;
-    const pi = m.planIndex(id) orelse return;
-    const p = m.plans.items[pi];
-    const ar = dvui.currentWindow().arena();
-    heading("Plan", .{}, 100);
-    if (textProp("Name", p.name, 101)) |v| {
-        var n = planCopy(p);
-        n.name = v;
-        actM(mergeKey(.{ "plan name", id }), .setPlan, .{ id, n }) catch {};
-    }
-    // Its own output: its parts' prints and its cutting and engraving
-    // drawings, into its folder.
-    keyButton(@src(), "write-files-for-this-plan", 0, .{ .expand = .horizontal, .id_extra = 105 });
-    propText("Folder", "{s}", .{layout.produce.folder(ar, file_path, project_dir, p) catch ""}, 106);
-    // The active plan: the one the canvas's colours and a plain 3MF
-    // export follow.
-    if (m.active_plan == id) {
-        propText("Active", "{s}", .{"this plan"}, 102);
-    } else keyButton(@src(), "make-this-plan-active", 0, .{ .expand = .horizontal, .id_extra = 102 });
-
-    if (numberProp("Max error, mm", p.tolerance, 0.001, 1, 104)) |v| {
-        var n = planCopy(p);
-        n.tolerance = v;
-        actM(mergeKey(.{ "plan tolerance", id }), .setPlan, .{ id, n }) catch {};
-    }
-    planChecksSection(id);
-
-    // Parts, each with its material.
-    heading("Parts", .{}, 110);
-    for (p.parts, 0..) |pt, k| {
-        const key = mergeKey(.{ "part material", id, k, m.materials.items.len });
-        listItem("plan.part", panelNameOf(pt.panel));
-        if (materialChoice(panelNameOf(pt.panel), pt.material, key, 111 + k)) |mid| {
-            const n = planCopy(p);
-            @constCast(n.parts)[k].material = mid;
-            actM(key, .setPlan, .{ id, n }) catch {};
-        }
-        // A panel that folds: made as a folding board (plan 8).
-        const folds = if (m.panelIndex(pt.panel)) |pn| m.panels.items[pn].folds.len > 0 else false;
-        if (folds) {
-            var on = pt.leaves;
-            if (tcheckbox(@src(), &on, "Folding board: leaves and a wrap", .{ .id_extra = 2111 + k })) {
-                const n = planCopy(p);
-                @constCast(n.parts)[k].leaves = on;
-                act(.setPlan, .{ id, n }) catch {};
-            }
-            if (pt.leaves) if (numberProp("Wrap round the edge, mm", pt.wrap, 5, 100, 2211 + k)) |v| {
-                const n = planCopy(p);
-                @constCast(n.parts)[k].wrap = v;
-                actM(mergeKey(.{ "part wrap", id, k }), .setPlan, .{ id, n }) catch {};
-            };
-        }
-    }
-    {
-        var names: std.ArrayList([]const u8) = .empty;
-        var pids: std.ArrayList(ObjectId) = .empty;
-        names.append(ar, "choose a panel") catch return;
-        pids.append(ar, .none) catch return;
-        for (m.panels.items) |pn| {
-            // Only panels are parts: a shape not promoted is never made.
-            if (pn.id == .none or !pn.promoted or p.part(pn.id) != null) continue;
-            names.append(ar, pn.name) catch return;
-            pids.append(ar, pn.id) catch return;
-        }
-        if (names.items.len > 1) if (choiceRow("Add a part", names.items, 0, 180)) |k| {
-            var n = planCopy(p);
-            var parts: std.ArrayList(manufacture.Part) = .empty;
-            parts.appendSlice(ar, n.parts) catch return;
-            parts.append(ar, .{ .panel = pids.items[k] }) catch return;
-            n.parts = parts.items;
-            act(.setPlan, .{ id, n }) catch {};
-        };
-    }
-
-    // Operations, in order (a new one goes last).
-    heading("Operations", .{}, 189);
-    keyButton(@src(), "add-an-operation", 0, .{ .expand = .horizontal, .id_extra = 190 });
-    for (0..p.operations.len) |k| operationEditor(id, p, k, 200 + 100 * k) catch {};
-
-    // What is worth a second look.
-    const ws = manufacture.warnings(ar, m, p) catch &.{};
-    headingAs("plan.warnings", "{s}", .{if (ws.len == 0) "No warnings" else "Warnings"}, 95);
-    for (ws, 0..) |w, k| {
-        var buf: [256]u8 = undefined;
-        var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = 96 + 1000 * k, .expand = .horizontal, .background = false, .margin = .{ .y = 2 } });
-        tl.addText(warningText(&buf, w), .{ .color_text = .{ .color = colors.overflow } });
-        tl.deinit();
-    }
-    endSection();
-    keyButton(@src(), "remove-this-plan", 0, .{ .expand = .horizontal, .id_extra = 98, .margin = .{ .y = 10 } });
-}
-
-/// A print operation's imposition (plan 5): the build sheets whose pieces
-/// it lays out on media, how they are cut, and their backs.
-fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
-    const m = &state.model;
-    const ar = dvui.currentWindow().arena();
-    const op = p.operations[k];
-    var on = op.impose != null;
-    if (tcheckbox(@src(), &on, "Lay pieces out on sheets", .{ .id_extra = n0 })) {
-        const n = planCopy(p);
-        @constCast(n.operations)[k].impose = if (on) imp: {
-            // Every build sheet to start with.
-            var ids: std.ArrayList(ObjectId) = .empty;
-            for (m.sheets.items) |sh| if (sh.build != null) ids.append(ar, sh.id) catch {};
-            break :imp manufacture.Imposition{ .sheets = ids.items };
-        } else null;
-        act(.setPlan, .{ id, n }) catch {};
-        return;
-    }
-    const imp = op.impose orelse return;
-    var next = imp;
-    var changed = false;
-    // Its build sheets, each on or off.
-    for (m.sheets.items, 0..) |sh, j| {
-        if (sh.build == null) continue;
-        var in = for (imp.sheets) |sid| {
-            if (sid == sh.id) break true;
-        } else false;
-        if (tcheckbox(@src(), &in, sh.name, .{ .id_extra = n0 + 1 + j })) {
-            var ids: std.ArrayList(ObjectId) = .empty;
-            for (imp.sheets) |sid| if (sid != sh.id) ids.append(ar, sid) catch {};
-            if (in) ids.append(ar, sh.id) catch {};
-            next.sheets = ids.items;
-            changed = true;
-        }
-    }
-    // Panels printed whole (plan 8), tiled when bigger than the media.
-    for (m.panels.items, 0..) |pn, j| {
-        if (!pn.promoted) continue;
-        var in = for (imp.panels) |pid| {
-            if (pid == pn.id) break true;
-        } else false;
-        const label = std.fmt.allocPrint(ar, "Whole: {s}", .{pn.name}) catch continue;
-        if (tcheckbox(@src(), &in, label, .{ .id_extra = n0 + 3000 + j })) {
-            var ids: std.ArrayList(ObjectId) = .empty;
-            for (imp.panels) |pid| if (pid != pn.id) ids.append(ar, pid) catch {};
-            if (in) ids.append(ar, pn.id) catch {};
-            next.panels = ids.items;
-            changed = true;
-        }
-    }
-    // An article as a booklet (plan 10).
-    if (m.articles.items.len > 0) {
-        var names: std.ArrayList([]const u8) = .empty;
-        names.append(ar, "None") catch {};
-        var current: usize = 0;
-        for (m.articles.items, 1..) |article, j| {
-            names.append(ar, article.name) catch {};
-            if (article.id == imp.article) current = j;
-        }
-        if (choiceRow("Booklet", names.items, current, n0 + 80)) |c| {
-            next.article = if (c == 0) .none else m.articles.items[c - 1].id;
-            changed = true;
-        }
-        if (imp.article != .none) {
-            const binds = [_][]const u8{ manufacture.Binding.saddle_stitch.label(), manufacture.Binding.cut_and_stack.label() };
-            if (choiceRow("Binding", &binds, @intFromEnum(imp.binding), n0 + 81)) |c| {
-                next.binding = @enumFromInt(c);
-                changed = true;
-            }
-            if (imp.binding == .saddle_stitch) if (numberProp("Paper thickness, mm", imp.paper, 0, 2, n0 + 82)) |v| {
-                next.paper = v;
-                changed = true;
-            };
-        }
-    }
-    if (imp.panels.len > 0) {
-        const joins = [_][]const u8{ manufacture.Join.overlap.label(), manufacture.Join.butt.label() };
-        if (choiceRow("Tiles meet by", &joins, @intFromEnum(imp.join), n0 + 75)) |c| {
-            next.join = @enumFromInt(c);
-            changed = true;
-        }
-        if (imp.join == .overlap) if (numberProp("Overlap, mm", imp.overlap, 1, 50, n0 + 76)) |v| {
-            next.overlap = v;
-            changed = true;
-        };
-    }
-    var media_names: [manufacture.media_sizes.len + 1][]const u8 = undefined;
-    var current: usize = manufacture.media_sizes.len;
-    for (manufacture.media_sizes, 0..) |md, j| {
-        media_names[j] = md.name;
-        if (std.mem.eql(u8, md.name, imp.media.name)) current = j;
-    }
-    media_names[manufacture.media_sizes.len] = "Custom";
-    if (choiceRow("Media", &media_names, current, n0 + 60)) |c| if (c < manufacture.media_sizes.len) {
-        next.media = manufacture.media_sizes[c];
-        next.media.margin = imp.media.margin;
-        changed = true;
-    };
-    if (current == manufacture.media_sizes.len) {
-        if (numberProp("Media width, mm", imp.media.w, 10, 5000, n0 + 61)) |v| {
-            next.media.w = v;
-            next.media.name = "Custom";
-            changed = true;
-        }
-        if (numberProp("Media height, mm", imp.media.h, 10, 5000, n0 + 62)) |v| {
-            next.media.h = v;
-            next.media.name = "Custom";
-            changed = true;
-        }
-    }
-    var land = imp.landscape;
-    if (tcheckbox(@src(), &land, "Landscape", .{ .id_extra = n0 + 63 })) {
-        next.landscape = land;
-        changed = true;
-    }
-    if (numberProp("Printer margin, mm", imp.media.margin, 0, 100, n0 + 64)) |v| {
-        next.media.margin = v;
-        changed = true;
-    }
-    const methods = [_][]const u8{ manufacture.CutMethod.guillotine.label(), manufacture.CutMethod.scissors.label(), manufacture.CutMethod.cutter.label() };
-    if (choiceRow("Cut with", &methods, @intFromEnum(imp.method), n0 + 65)) |c| {
-        next.method = @enumFromInt(c);
-        changed = true;
-    }
-    if (numberProp("Bleed, mm", imp.bleed, 0, 20, n0 + 66)) |v| {
-        next.bleed = v;
-        changed = true;
-    }
-    if (numberProp("Gutter, mm", imp.gutterFor(), 0, 100, n0 + 67)) |v| {
-        next.gutter = v;
-        changed = true;
-    }
-    var turn = imp.turn;
-    if (tcheckbox(@src(), &turn, "Turn pieces to fit more", .{ .id_extra = n0 + 68 })) {
-        next.turn = turn;
-        changed = true;
-    }
-    const flips = [_][]const u8{ manufacture.BackFlip.none.label(), manufacture.BackFlip.long_edge.label(), manufacture.BackFlip.short_edge.label() };
-    if (choiceRow("Backs", &flips, @intFromEnum(imp.backs), n0 + 69)) |c| {
-        next.backs = @enumFromInt(c);
-        changed = true;
-    }
-    if (imp.backs != .none) {
-        if (numberProp("Back offset across, mm", imp.back_offset.x, -50, 50, n0 + 70)) |v| {
-            next.back_offset.x = v;
-            changed = true;
-        }
-        if (numberProp("Back offset up, mm", imp.back_offset.y, -50, 50, n0 + 71)) |v| {
-            next.back_offset.y = v;
-            changed = true;
-        }
-    }
-    if (imposedOf(id, k)) |im| {
-        propText("Sheets", "{d} for {d} piece{s}", .{ im.sheets.len, im.pieces.len, if (im.pieces.len == 1) "" else "s" }, n0 + 72);
-        if (im.sheets.len > 0) propText("Per sheet", "{d}", .{im.sheets[0].cells.len}, n0 + 73);
-        if (im.skipped.len > 0) propText("Too big", "{d} piece{s} fit no sheet", .{ im.skipped.len, if (im.skipped.len == 1) "" else "s" }, n0 + 74);
-        if (im.pages_too_big) propText("Pages", "two pages don't fit inside the printer's margin", .{}, n0 + 83);
-    }
-    if (changed) {
-        const n = planCopy(p);
-        @constCast(n.operations)[k].impose = next;
-        actM(mergeKey(.{ "imposition", id, k }), .setPlan, .{ id, n }) catch {};
-    }
-}
-
-/// Plan `id`'s operation `k`'s imposition worked out over the document's
-/// current placements (this frame's arena); null when it imposes nothing.
-fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
-    const m = &state.model;
-    const pi = m.planIndex(id) orelse return null;
-    const p = m.plans.items[pi];
-    if (k >= p.operations.len) return null;
-    const imp = p.operations[k].impose orelse return null;
-    const ar = dvui.currentWindow().arena();
-    var placeds: std.ArrayList(*const layout.place.Placed) = .empty;
-    for (0..m.spaces.items.len) |si| if (placedOf(.{ .space = si })) |pl| placeds.append(ar, pl) catch {};
-    const by_panel = ar.alloc(?*const layout.place.Placed, m.panels.items.len) catch return null;
-    for (0..m.panels.items.len) |pn| {
-        by_panel[pn] = placedOf(.{ .panel = pn });
-        if (by_panel[pn]) |pl| placeds.append(ar, pl) catch {};
-    }
-    // An article's pages (plan 10), by page.
-    var pages: []?*const layout.place.Placed = &.{};
-    if (imp.article != .none) {
-        const spaces = m.articlePages(ar, imp.article) catch &.{};
-        pages = ar.alloc(?*const layout.place.Placed, spaces.len) catch &.{};
-        for (spaces, pages) |sp, *pp| pp.* = if (sp) |si| placedOf(.{ .space = si }) else null;
-    }
-    return layout.produce.imposed(ar, m, imp, placeds.items, by_panel, pages) catch null;
 }
 
 /// The document's 3D references as meshes for a bed (plan 9): z up, mm,
@@ -15878,7 +15457,7 @@ fn bedRefMeshes(ar: std.mem.Allocator, tol: f64) []const ?layout.threemf.Mesh {
 /// Plan `id`'s operation `k`'s bed (plan 9) worked out over the
 /// document's current placements (this frame's arena); null when it has
 /// none or its process is not an FDM printer.
-fn bedOfOp(id: ObjectId, k: usize) ?layout.produce.Bed {
+pub fn bedOfOp(id: ObjectId, k: usize) ?layout.produce.Bed {
     const m = &state.model;
     const pi = m.planIndex(id) orelse return null;
     const p = m.plans.items[pi];
@@ -15899,13 +15478,13 @@ fn bedOfOp(id: ObjectId, k: usize) ?layout.produce.Bed {
 
 /// An FDM operation's bed layout (plan 9): the build sheets whose 3D
 /// pieces it prints, laid out on the printer's bed, plate by plate.
-fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
+pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
     const m = &state.model;
     const ar = dvui.currentWindow().arena();
     const op = p.operations[k];
     var on = op.bed != null;
     if (tcheckbox(@src(), &on, "Lay pieces out on the bed", .{ .id_extra = n0 })) {
-        const n = planCopy(p);
+        const n = manufacture_view.planCopy(p);
         @constCast(n.operations)[k].bed = if (on) bl: {
             var ids: std.ArrayList(ObjectId) = .empty;
             for (m.sheets.items) |sh| if (sh.build != null) ids.append(ar, sh.id) catch {};
@@ -15942,191 +15521,9 @@ fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
         if (b.skipped.len > 0) propText("Too big", "{d} cop{s} fit no plate", .{ b.skipped.len, if (b.skipped.len == 1) "y" else "ies" }, n0 + 64);
     }
     if (changed) {
-        const n = planCopy(p);
+        const n = manufacture_view.planCopy(p);
         @constCast(n.operations)[k].bed = next;
         actM(mergeKey(.{ "bed", id, k }), .setPlan, .{ id, n }) catch {};
-    }
-}
-
-/// Operation `k` of plan `p`: shown in the view, moved, removed; its name,
-/// process and passes; the stackup layers it makes, each with a colour.
-fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void {
-    const saved_group = pushGroup("plan.operation");
-    defer popGroup(saved_group);
-    const m = &state.model;
-    const ar = dvui.currentWindow().arena();
-    const op = p.operations[k];
-    headingAs(scopeIdN("plan.operation", k + 1), "{d}. {s}", .{ k + 1, op.name }, n0);
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n0 });
-        defer row.deinit();
-        var shown = opShown(id, k);
-        if (tcheckbox(@src(), &shown, "Shown", .{ .id_extra = n0 })) {
-            if (shown) _ = op_hidden.remove(opKey(id, k)) else op_hidden.put(state.gpa, opKey(id, k), {}) catch {};
-        }
-        if (k > 0) keyButton(@src(), "earlier", @intCast(k), .{ .id_extra = n0 + 1 });
-        if (k + 1 < p.operations.len) keyButton(@src(), "later", @intCast(k), .{ .id_extra = n0 + 2 });
-        keyButton(@src(), "remove", @intCast(k), .{ .id_extra = n0 + 3 });
-    }
-    if (textProp("Name", op.name, n0 + 4)) |v| {
-        const n = planCopy(p);
-        @constCast(n.operations)[k].name = v;
-        actM(mergeKey(.{ "operation name", id, k }), .setPlan, .{ id, n }) catch {};
-    }
-    const pkey = mergeKey(.{ "operation process", id, k, m.processes.items.len });
-    if (processChoiceRow(op.process, pkey, n0 + 5)) |pid| {
-        const n = planCopy(p);
-        @constCast(n.operations)[k].process = pid;
-        actM(pkey, .setPlan, .{ id, n }) catch {};
-    }
-    if (numberProp("Passes", @floatFromInt(op.passes), 1, 100, n0 + 6)) |v| {
-        const n = planCopy(p);
-        @constCast(n.operations)[k].passes = @intFromFloat(@round(v));
-        actM(mergeKey(.{ "operation passes", id, k }), .setPlan, .{ id, n }) catch {};
-    }
-    if (m.profileById(op.process)) |pr| if (pr.kind() == .print) imposeEditor(id, p, k, n0 + 200);
-    if (m.profileById(op.process)) |pr| if (pr.kind() == .fdm) bedEditor(id, p, k, n0 + 200);
-    if (opCheckCounts(id, k)) |cc| {
-        propText("Checked", "{d} failing, {d} marginal · {d} paths", .{ cc.fails, cc.marginal, cc.paths }, n0 + 7);
-        // Check by check, those with findings: what they found.
-        for (std.enums.values(layout.check.Kind), 0..) |kind, ki| {
-            var fl: usize = 0;
-            var mg: usize = 0;
-            var worst_value: ?f64 = null;
-            for (plan_checks) |oc| if (oc.op == k) for (oc.report.findings) |f| if (f.kind == kind) {
-                if (f.verdict == .fail) fl += 1 else mg += 1;
-                if (worst_value == null or f.value < worst_value.?) worst_value = f.value;
-            };
-            if (fl + mg == 0) continue;
-            listItem("plan.operation.check", kind.label());
-            const unit: []const u8 = switch (kind) {
-                .corner => "°",
-                .radius, .hole, .cap, .depth => " mm",
-                .piece => " mm²",
-                else => "",
-            };
-            if (unit.len > 0)
-                propText(kind.label(), "{d} failing, {d} marginal · least {d:.2}{s}", .{ fl, mg, worst_value.?, unit }, n0 + 80 + ki)
-            else
-                propText(kind.label(), "{d} failing, {d} marginal", .{ fl, mg }, n0 + 80 + ki);
-        }
-    }
-    const prof = m.profileById(op.process);
-    // Each part's stackup layers: made by it or not, and in what colour.
-    var j: usize = 0;
-    for (p.parts) |pt| {
-        const pidx = m.panelIndex(pt.panel) orelse continue;
-        const pn = m.panels.items[pidx];
-        const mat: ?manufacture.Material = if (m.materialIndex(pt.material)) |mi| m.materials.items[mi].material else null;
-        const palette: []const manufacture.Finish = if (prof != null and mat != null) try manufacture.results(ar, prof.?.kind(), mat.?) else &.{};
-        for (pn.fab.layers) |l| {
-            defer j += 1;
-            const ti: ?usize = for (op.targets, 0..) |t, x| {
-                if (t.panel == pt.panel and std.mem.eql(u8, t.layer, l.name)) break x;
-            } else null;
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n0 + 10 + j });
-            defer row.deinit();
-            var on = ti != null;
-            const label = try std.fmt.allocPrint(ar, "{s} · {s}", .{ pn.name, l.name });
-            if (tcheckbox(@src(), &on, label, .{ .id_extra = n0 + 10 + j })) {
-                const n = planCopy(p);
-                var ts: std.ArrayList(manufacture.Target) = .empty;
-                for (op.targets) |t| if (!(t.panel == pt.panel and std.mem.eql(u8, t.layer, l.name))) try ts.append(ar, t);
-                if (on) {
-                    // Its own colour, where the process can give it.
-                    const own: ?manufacture.Finish = switch (l.op) {
-                        .add, .inlay => |c| c,
-                        .subtract => null,
-                    };
-                    // Its own colour where the process gives it; else the
-                    // first the process gives (a laser's mark), if any.
-                    const same = if (own) |c| for (palette) |f| {
-                        if (std.mem.eql(u8, f.name, c.name)) break f;
-                    } else null else null;
-                    const first: ?manufacture.Finish = if (palette.len > 0 and l.op != .subtract) palette[0] else null;
-                    const keep = same orelse first;
-                    try ts.append(ar, .{ .panel = pt.panel, .layer = l.name, .colour = keep });
-                }
-                @constCast(n.operations)[k].targets = ts.items;
-                act(.setPlan, .{ id, n }) catch {};
-                return;
-            }
-            const x = ti orelse continue;
-            // Its colour: none, or one the process gives on this material.
-            const cur = op.targets[x].colour;
-            var names: std.ArrayList([]const u8) = .empty;
-            try names.append(ar, i18n.text("no color of its own"));
-            for (palette) |f| try names.append(ar, f.name);
-            var at: usize = 0;
-            if (cur) |c| {
-                for (palette, 1..) |f, q| if (std.mem.eql(u8, f.name, c.name)) {
-                    at = q;
-                };
-                if (at == 0) {
-                    try names.append(ar, try std.fmt.allocPrint(ar, "{s} (not available)", .{c.name}));
-                    at = names.items.len - 1;
-                }
-            }
-            var choice = at;
-            if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n0 + 10 + j }) and choice != at and choice <= palette.len) {
-                const n = planCopy(p);
-                const ts = @constCast(@constCast(n.operations)[k].targets);
-                ts[x].colour = if (choice == 0) null else palette[choice - 1];
-                act(.setPlan, .{ id, n }) catch {};
-            }
-        }
-    }
-}
-
-/// The materials: how many, and new ones from the library.
-fn materialsProperties() void {
-    const saved_group = pushGroup("materials");
-    defer popGroup(saved_group);
-    propText("Materials", "{d}", .{state.model.materials.items.len}, 1);
-    heading("Add from the library", .{}, 10);
-    for (manufacture.library, 0..) |lm, i| {
-        keyButtonText(@src(), lm.name, @intCast(i), .{ .expand = .horizontal, .id_extra = 11 + i, .tag = listTag("materials.library", lm.name) });
-    }
-}
-
-/// A material: its name; what it is, how it comes, its surface and
-/// colours; the plans' parts made of it; its removal while unused.
-fn materialProperties(id: ObjectId) void {
-    const saved_group = pushGroup("material");
-    defer popGroup(saved_group);
-    const m = &state.model;
-    const i = m.materialIndex(id) orelse return;
-    const x = m.materials.items[i].material;
-    if (textProp("Name", x.name, 1)) |v| {
-        var n = x;
-        n.name = v;
-        actM(mergeKey(.{ "material name", id }), .setMaterial, .{ id, n }) catch {};
-    }
-    propText("Kind", "{s}", .{x.kind.label()}, 2);
-    propText("Comes as", "{s}", .{x.form.label()}, 3);
-    propText("Surface", "{s}", .{x.surface.label()}, 4);
-    var buf: [256]u8 = undefined;
-    var w: std.Io.Writer = .fixed(&buf);
-    for (x.finishes, 0..) |f, k| w.print("{s}{s}", .{ if (k > 0) ", " else "", f.name }) catch break;
-    propText("Colors", "{s}", .{w.buffered()}, 5);
-    if (x.core) |c| propText("Under it", "{s}", .{c.name}, 6);
-    if (x.thicknesses.len > 0) {
-        var tb: [128]u8 = undefined;
-        var tw: std.Io.Writer = .fixed(&tb);
-        for (x.thicknesses, 0..) |t, k| tw.print("{s}{d}", .{ if (k > 0) ", " else "", t }) catch break;
-        propText("Thicknesses, mm", "{s}", .{tw.buffered()}, 7);
-    }
-    heading("Used by", .{}, 20);
-    var used: usize = 0;
-    for (m.plans.items, 0..) |pl, k| for (pl.parts) |pt| if (pt.material == id) {
-        var lb: [160]u8 = undefined;
-        const text = std.fmt.bufPrint(&lb, "{s}: {s}", .{ pl.name, panelNameOf(pt.panel) }) catch pl.name;
-        keyButtonText(@src(), text, idArg(pl.id), .{ .expand = .horizontal, .id_extra = 21 + 50 * k + used, .tag = listTag("material.plan", text) });
-        used += 1;
-    };
-    if (used == 0) {
-        propText("Parts", "none", .{}, 19);
-        keyButton(@src(), "remove-this-material", 0, .{ .expand = .horizontal, .id_extra = 18, .margin = .{ .y = 8 } });
     }
 }
 
@@ -16140,7 +15537,7 @@ var mfg_rev: u64 = std.math.maxInt(u64);
 var mfg_gen: u64 = 0;
 var mfg_plan: ObjectId = .none;
 
-fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
+pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
     const m = &state.model;
     if (mfg_rev == m.revision and mfg_gen == doc_generation and mfg_plan == plan.id) return mfg_parts;
     if (state.placed_rev != m.revision) return mfg_parts;
@@ -16174,267 +15571,15 @@ fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
     return mfg_parts;
 }
 
-fn finishColor(f: layout.model.FabColour) dvui.Color {
+pub fn finishColor(f: layout.model.FabColour) dvui.Color {
     return display.fix(dvui.Color{ .r = f.color.r, .g = f.color.g, .b = f.color.b });
 }
 
-/// A plan's checks, last run (by hand: C in its view, or Check this plan):
-/// each operation's, per part it works on, against its own process, with
-/// its simulation; drawn in the plan's view under the operation's layer.
-pub const OpChecked = struct {
-    op: usize,
-    panel: usize,
-    report: layout.check.Report,
-    areas: []const ?geom.fill.Region,
-};
-var plan_checks_arena: ?std.heap.ArenaAllocator = null;
-pub var plan_checks: []const OpChecked = &.{};
-var plan_checks_plan: ObjectId = .none;
-var plan_checks_rev: u64 = 0;
-var plan_checks_gen: u64 = 0;
-var plan_findings_shown = true;
-var plan_simulation_shown = true;
-
-pub fn planChecksFor(id: ObjectId) bool {
-    return plan_checks_plan == id and plan_checks_gen == doc_generation and plan_checks_arena != null;
-}
-
-fn clearPlanChecks() void {
-    if (plan_checks_arena) |*ar| ar.deinit();
-    plan_checks_arena = null;
-    plan_checks = &.{};
-    plan_checks_plan = .none;
-}
-
-/// Checks plan `id`: every operation, on each part it works on.
-fn runPlanChecks(id: ObjectId) void {
-    const m = &state.model;
-    const pi = m.planIndex(id) orelse return;
-    const plan = m.plans.items[pi];
-    if (state.placed_rev != m.revision) {
-        tell("The panels are still being laid out: check again in a moment. ");
-        return;
-    }
-    if (check_cache != null and check_cache_gen != doc_generation) {
-        check_cache.?.deinit();
-        check_cache = null;
-    }
-    if (check_cache == null) {
-        check_cache = .init(state.gpa);
-        check_cache_gen = doc_generation;
-    }
-    clearPlanChecks();
-    plan_checks_arena = .init(state.gpa);
-    const a = plan_checks_arena.?.allocator();
-    var list: std.ArrayList(OpChecked) = .empty;
-    const t0 = std.Io.Clock.awake.now(dvui.io);
-    var fails: usize = 0;
-    var marginal: usize = 0;
-    for (plan.operations, 0..) |op, k| {
-        const prof = m.profileById(op.process) orelse continue;
-        for (plan.parts) |pt| {
-            const panel = m.panelIndex(pt.panel) orelse continue;
-            const placed = placedOf(.{ .panel = panel }) orelse continue;
-            const any = for (op.targets) |t| {
-                if (t.panel == pt.panel) break true;
-            } else false;
-            if (!any) continue;
-            const report = layout.check.runWith(a, m, panel, placed, faceTable(), &check_cache.?, .{ .profile = prof.*, .targets = op.targets, .tolerance = plan.tolerance }) catch continue;
-            const areas = a.alloc(?geom.fill.Region, report.findings.len) catch return;
-            for (report.findings, areas) |f, *r| {
-                r.* = null;
-                switch (f.verdict) {
-                    .fail => fails += 1,
-                    .marginal => marginal += 1,
-                    .pass => {},
-                }
-                const o = f.area orelse continue;
-                var loops: std.ArrayList([]const geom.Point) = .empty;
-                for (o.wires) |cn| {
-                    const pts = geom.grow.flatten(a, cn, report.tolerance) catch continue;
-                    loops.append(a, pts) catch continue;
-                }
-                r.* = geom.fill.nonzero(a, loops.items, report.tolerance * 1e-3) catch null;
-            }
-            list.append(a, .{ .op = k, .panel = panel, .report = report, .areas = areas }) catch return;
-        }
-    }
-    plan_checks = list.items;
-    plan_checks_plan = id;
-    plan_checks_rev = m.revision;
-    plan_checks_gen = doc_generation;
-    const ms = @as(f64, @floatFromInt(t0.durationTo(std.Io.Clock.awake.now(dvui.io)).nanoseconds)) / 1e6;
-    tell(std.fmt.bufPrint(&check_status_buf, "Checked {s}'s {d} operation{s} in {d:.0} ms: {d} failing, {d} marginal. ", .{ plan.name, plan.operations.len, if (plan.operations.len == 1) "" else "s", ms, fails, marginal }) catch "Checked. ");
-    dvui.refresh(null, @src(), null);
-}
-
-var plan_write_status: [600]u8 = undefined;
-
-/// Writes plan `id`'s files into its folder (`produce.folder`): each
-/// part's print as 3MF (and STEP, where this build has OCCT), and a
-/// drawing for each operation that cuts or engraves it.
-fn writePlanFiles(id: ObjectId) void {
-    const m = &state.model;
-    const pi = m.planIndex(id) orelse return;
-    const plan = m.plans.items[pi];
-    if (state.placed_rev != m.revision) {
-        state.status = "The panels are still being laid out: write again in a moment. ";
-        return;
-    }
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const dir = layout.produce.folder(a, file_path, project_dir, plan) catch return;
-    std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {
-        state.status = std.fmt.bufPrint(&plan_write_status, "The folder {s} could not be made. ", .{dir}) catch "The folder could not be made. ";
-        return;
-    };
-    var written: usize = 0;
-    var bytes: usize = 0;
-    var steps: usize = 0;
-    var failed: ?[]const u8 = null;
-    for (plan.parts) |pt| {
-        const panel = m.panelIndex(pt.panel) orelse continue;
-        const placed = placedOf(.{ .panel = panel }) orelse continue;
-        const out = layout.produce.part(a, m, plan, panel, placed, faceTable()) catch {
-            failed = m.panels.items[panel].name;
-            continue;
-        };
-        for (out.files) |f| {
-            const path = std.fs.path.join(a, &.{ dir, f.name }) catch continue;
-            std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = f.data }) catch {
-                failed = f.name;
-                continue;
-            };
-            written += 1;
-            bytes += f.data.len;
-        }
-        if (out.printed.len > 0) {
-            const path = std.fmt.allocPrint(a, "{s}/{s}.step", .{ dir, out.print_stem }) catch continue;
-            occt3d.writeStep(state.gpa, a, out.printed, m.panels.items[panel].name, path) catch {
-                failed = std.fs.path.basename(path);
-                continue;
-            };
-            steps += 1;
-        }
-    }
-    // Operations that lay pieces out on sheets (plan 5): each sheet's
-    // sides, and a cutter's cuts.
-    for (plan.operations, 0..) |op, k| {
-        if (op.impose == null) continue;
-        const im = imposedOf(id, k) orelse continue;
-        const files = layout.produce.imposedFiles(a, m, im, op.name, k, faceTable()) catch {
-            failed = op.name;
-            continue;
-        };
-        for (files) |f| {
-            const path = std.fs.path.join(a, &.{ dir, f.name }) catch continue;
-            std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = f.data }) catch {
-                failed = f.name;
-                continue;
-            };
-            written += 1;
-            bytes += f.data.len;
-        }
-    }
-    // FDM operations laying pieces out on the bed (plan 9): a 3MF a plate.
-    for (plan.operations, 0..) |op, k| {
-        if (op.bed == null) continue;
-        const b = bedOfOp(id, k) orelse continue;
-        const files = layout.produce.bedFiles(a, b, op.name, k) catch {
-            failed = op.name;
-            continue;
-        };
-        for (files) |f| {
-            const path = std.fs.path.join(a, &.{ dir, f.name }) catch continue;
-            std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = f.data }) catch {
-                failed = f.name;
-                continue;
-            };
-            written += 1;
-            bytes += f.data.len;
-        }
-    }
-    state.status = if (failed) |f|
-        std.fmt.bufPrint(&plan_write_status, "Wrote {d} of {s}'s files to {s}; {s} could not be made. ", .{ written + steps, plan.name, dir, f }) catch "Some files could not be written. "
-    else if (written == 0)
-        std.fmt.bufPrint(&plan_write_status, "{s} makes nothing yet: give its operations processes and layers. ", .{plan.name}) catch "Nothing to write. "
-    else
-        std.fmt.bufPrint(&plan_write_status, "Wrote {d} file{s} of {s} to {s} ({d} KB). ", .{ written + steps, if (written + steps == 1) "" else "s", plan.name, dir, bytes / 1024 }) catch "Written. ";
-}
-
-/// Operation `k`'s last results, summed over its parts.
-fn opCheckCounts(id: ObjectId, k: usize) ?struct { fails: usize, marginal: usize, paths: usize } {
-    if (!planChecksFor(id)) return null;
-    var fails: usize = 0;
-    var marginal: usize = 0;
-    var paths: usize = 0;
-    var any = false;
-    for (plan_checks) |oc| if (oc.op == k) {
-        any = true;
-        for (std.enums.values(layout.check.Kind)) |kind| {
-            fails += oc.report.count(kind, .fail);
-            marginal += oc.report.count(kind, .marginal);
-        }
-        paths += oc.report.paths.len;
-    };
-    return if (any) .{ .fails = fails, .marginal = marginal, .paths = paths } else null;
-}
-
-/// The plan's checks in its editor: run, and the two result layers shown
-/// or hidden.
-fn planChecksSection(id: ObjectId) void {
-    const saved_group = pushGroup("plan.checks");
-    defer popGroup(saved_group);
-    const stale = planChecksFor(id) and plan_checks_rev != state.model.revision;
-    headingAs("plan.checks", "{s}", .{if (stale) "Checks (out of date)" else "Checks"}, 140);
-    keyButton(@src(), "check-this-plan", 0, .{ .expand = .horizontal, .id_extra = 141 });
-    if (!planChecksFor(id)) return;
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 142 });
-        defer row.deinit();
-        _ = tcheckbox(@src(), &plan_findings_shown, "Findings", .{ .id_extra = 143 });
-        _ = tcheckbox(@src(), &plan_simulation_shown, "Simulation", .{ .id_extra = 144 });
-    }
-    keyButton(@src(), "clear-results", 0, .{ .expand = .horizontal, .id_extra = 145 });
-}
-
-/// A plan's check results over its view: per operation shown, its
-/// simulated paths, then its findings.
-fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
-    if (!planChecksFor(id)) return;
-    const px = dvui.windowNaturalScale();
-    const marginal = display.fix(dvui.Color{ .r = 0xe0, .g = 0x00, .b = 0xd0 });
-    const failing = display.fix(dvui.Color{ .r = 0xe0, .g = 0x20, .b = 0x1b });
-    const lifo = dvui.currentWindow().lifo();
-    for (plan_checks) |oc| {
-        if (!opShown(id, oc.op) or oc.panel >= state.model.panels.items.len) continue;
-        const at = panelOrigin(oc.panel);
-        if (plan_simulation_shown) for (oc.report.paths) |path| {
-            if (path.points.len < 2) continue;
-            const pts = lifo.alloc(dvui.Point.Physical, path.points.len) catch continue;
-            defer lifo.free(pts);
-            for (path.points, pts) |q, *o| o.* = state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
-            const c = path.colour.color;
-            const w: f32 = @max(px, @as(f32, @floatCast(path.width * 0.8 * state.view.ppm)) * px);
-            dvui.Path.stroke(.{ .points = pts }, .{ .thickness = w, .color = .{ .color = display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }).opacity(0.75) }, .closed = true });
-        };
-        if (plan_findings_shown) for (oc.report.findings, oc.areas) |f, region| {
-            const colour = if (f.verdict == .fail) failing else marginal;
-            if (region) |r| {
-                fillRegion(area, r, at, .{ .flat = colour.opacity(0.8) });
-            } else state.view.rect(area, sheet_view.onSheet(.{ .panel = oc.panel }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
-        };
-    }
-}
-
-// The manufacturing view in 3D, through OCCT -------------------------------------
-//
-// A plan's parts built as solids and meshed by OCCT (bridge/occt/view3d.zig),
-// drawn here:
-// triangles back to front, shaded by their facing. A drag orbits, Shift and
-// a drag pans, the wheel zooms.
-
+pub var plan_checks_arena: ?std.heap.ArenaAllocator = null;
+pub var plan_checks: []const manufacture_view.OpChecked = &.{};
+pub var plan_checks_plan: ObjectId = .none;
+pub var plan_checks_rev: u64 = 0;
+pub var plan_checks_gen: u64 = 0;
 const occt3d = @import("graven_occt3d");
 
 pub var env_cut_done = false;
@@ -16447,347 +15592,6 @@ var env_depth_done = false;
 var env_part_done = false;
 var env_view3d_done = false;
 var env_plan_check_done = false;
-
-/// Manufacturing view `v`: its plan's parts where they sit on the canvas,
-/// each operation a layer (shown or hidden in the plan's properties): what
-/// it adds in the colour the plan gives (else the part's material's), what
-/// it cuts away showing the backdrop, its edge drawn. Cutting is drawn
-/// first, as the stock it shapes; the rest in the plan's order.
-/// The wheel zooms, a drag pans; it opens fitted to the parts.
-fn manufactureView(v: u8) void {
-    const m = &state.model;
-    const id: ObjectId = @enumFromInt(vl.views[v].target);
-    const pidx = m.planIndex(id) orelse return;
-    const plan = m.plans.items[pidx];
-    const active = v == vl.active;
-    const backdrop = colors.desk;
-    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = backdrop }, .id_extra = v });
-    defer box.deinit();
-    const area = box.data().contentRectScale().r;
-    const parts = mfgGeometry(plan);
-    // Where it looks: kept in the view; fitted when not yet set.
-    var look: View = .{ .cx = vl.views[v].cx, .cy = vl.views[v].cy, .ppm = vl.views[v].ppm };
-    if (!(look.ppm > 0)) {
-        var b = geom.Box.empty;
-        for (parts) |pt| b = b.join(panelBox(pt.panel));
-        // Its contact sheets (plan 5) beside them.
-        {
-            var at = contactOrigin(parts);
-            for (plan.operations, 0..) |op, k| {
-                if (op.impose == null) continue;
-                const im = imposedOf(plan.id, k) orelse continue;
-                const size = im.imp.size();
-                const gap = 0.12 * size.x;
-                const n: f64 = @floatFromInt(@max(1, im.sheets.len));
-                const backs = im.sheets.len > 0 and im.sheets[0].hasBack();
-                b = b.join(.{ .x0 = at.x, .x1 = at.x + n * (size.x + gap) - gap, .y0 = if (backs) at.y - size.y - gap else at.y, .y1 = at.y + size.y + 30 });
-                at.y -= 2 * (size.y + gap) + gap;
-            }
-            // Its beds (plan 9) under them.
-            for (plan.operations, 0..) |op, k| {
-                if (op.bed == null) continue;
-                const bd = bedOfOp(plan.id, k) orelse continue;
-                const gap = 0.12 * bd.settings.w;
-                const n: f64 = @floatFromInt(@max(1, bd.plates.len));
-                b = b.join(.{ .x0 = at.x, .x1 = at.x + n * (bd.settings.w + gap) - gap, .y0 = at.y - bd.settings.d, .y1 = at.y });
-                at.y -= bd.settings.d + gap;
-            }
-        }
-        if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 100 };
-        look.cx = (b.x0 + b.x1) / 2;
-        look.cy = (b.y0 + b.y1) / 2;
-        look.ppm = 0.9 * @min(area.w / @max(b.width(), 1), area.h / @max(b.height(), 1));
-    }
-    const cam = &camera3d.cams[v];
-    if (mfg_reveal) |rv| if (rv.view == v) {
-        mfg_reveal = null;
-        if (!vl.views[v].solid) _ = revealIn(&look, rv.box, area, centralArea(area));
-    };
-    for (dvui.events()) |*e| {
-        if (e.evt != .mouse) continue;
-        const me = e.evt.mouse;
-        if (vl.views[v].solid) {
-            camera3d.orbitEvent(e, box.data(), area, cam, v, active);
-            continue;
-        }
-        switch (me.action) {
-            .press => if (dvui.eventMatchSimple(e, box.data())) {
-                e.handle(@src(), box.data());
-                if (!active) view_to_activate = v;
-                dvui.captureMouse(box.data(), e.num);
-                camera3d.mfg_drag = me.p;
-            },
-            .release => if (dvui.captured(box.data().id)) {
-                e.handle(@src(), box.data());
-                text_drag = false;
-                eq_drag = false;
-
-                dvui.captureMouse(null, e.num);
-            },
-            .motion => if (dvui.captured(box.data().id)) {
-                e.handle(@src(), box.data());
-                look.cx -= (me.p.x - camera3d.mfg_drag.x) / look.ppm;
-                look.cy += (me.p.y - camera3d.mfg_drag.y) / look.ppm;
-                camera3d.mfg_drag = me.p;
-                dvui.refresh(null, @src(), null);
-            },
-            .wheel_y => |dy| if (dvui.eventMatchSimple(e, box.data())) {
-                e.handle(@src(), box.data());
-                const z = @exp(@log(1.003) * @as(f64, dy));
-                const at = look.toMm(area, me.p);
-                look.ppm *= z;
-                look.cx = at.x - (at.x - look.cx) / z;
-                look.cy = at.y - (at.y - look.cy) / z;
-            },
-            else => {},
-        }
-    }
-    vl.views[v].cx = look.cx;
-    vl.views[v].cy = look.cy;
-    vl.views[v].ppm = look.ppm;
-    // Drawn with the canvas's own drawing, its look swapped in, within
-    // the view.
-    const prev_clip = dvui.clip(area);
-    defer dvui.clipSet(prev_clip);
-    if (vl.views[v].solid) {
-        // The parts first: a widget made before them would clip them to
-        // itself.
-        const src: mesh_jobs.MeshSource = .{ .plan = plan.id };
-        const slot = mesh_jobs.sourceMesh(src, plan.tolerance);
-        const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
-        if (got) |ms| {
-            if (!cam.set) camera3d.fitCam(cam, area, ms);
-            draw3d.drawMesh(v, area, cam.*, ms);
-        }
-        var cap3 = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
-        var cb3: [200]u8 = undefined;
-        if (got) |ms| {
-            cap3.addText(std.fmt.bufPrint(&cb3, "{s}, 3D (OCCT, {d} mm): {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms.", .{ plan.name, plan.tolerance, ms.tris.len, slot.?.ms, if (ms.skipped > 0) "; faces too thin for it left out" else "" }) catch "", .{ .color_text = .{ .color = colors.guide } });
-        } else if (mesh_jobs.meshBuilding(src) or mesh_jobs.mesh_job != null) {
-            cap3.addText(std.fmt.bufPrint(&cb3, "{s}: building it through OCCT…", .{plan.name}) catch "", .{ .color_text = .{ .color = colors.guide } });
-        } else cap3.addText(std.fmt.bufPrint(&cb3, "{s}: no 3D view: {s}.", .{ plan.name, (if (slot) |sl| sl.failed else null) orelse "the panels are still being laid out" }) catch "", .{ .color_text = .{ .color = colors.overflow } });
-        cap3.deinit();
-        return;
-    }
-    const saved = state.view;
-    state.view = look;
-    defer state.view = saved;
-    const px = dvui.windowNaturalScale();
-    for (parts) |pt| {
-        const at = panelOrigin(pt.panel);
-        const part = plan.part(m.panels.items[pt.panel].id) orelse continue;
-        const mat: ?manufacture.Material = if (m.materialIndex(part.material)) |mi| m.materials.items[mi].material else null;
-        const mat_colour: ?layout.model.FabColour = if (mat) |x| (if (x.finishes.len > 0) x.finishes[0] else null) else null;
-        // Cutting first, whenever it comes: it shapes the stock without
-        // changing its surface; then the rest in the plan's order.
-        for ([_]bool{ true, false }) |cutting| for (plan.operations, 0..) |op, k| {
-            if (!opShown(plan.id, k)) continue;
-            const cuts = if (m.profileById(op.process)) |pr| pr.kind().cuts() else false;
-            if (cuts != cutting) continue;
-            for (op.targets) |t| {
-                if (t.panel != m.panels.items[pt.panel].id) continue;
-                for (pt.layers) |l| {
-                    if (!std.mem.eql(u8, l.name, t.layer)) continue;
-                    if (l.cut) {
-                        fillRegion(area, l.region, at, .{ .flat = backdrop });
-                        for (l.region.loops) |loop| strokeLoop(area, loop, at, px, colors.guide);
-                    } else {
-                        const c = t.colour orelse mat_colour orelse l.own orelse continue;
-                        fillRegion(area, l.region, at, .{ .flat = finishColor(c) });
-                    }
-                }
-            }
-        };
-        state.view.rect(area, panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = colors.panel_edge.opacity(0.6) } });
-    }
-    drawContactSheets(area, plan, parts);
-    drawPlates(area, plan, parts);
-    drawPlanChecks(area, id);
-    // What it is: the plan, and that a 3D view is to come.
-    var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v });
-    var cb: [160]u8 = undefined;
-    cap.addText(std.fmt.bufPrint(&cb, "{s}: from above, operations in order (the plan's properties show or hide each)", .{plan.name}) catch "", .{ .color_text = .{ .color = colors.guide } });
-    cap.deinit();
-}
-/// Where a plan's contact sheets start: to the right of its parts.
-fn contactOrigin(parts: anytype) geom.Point {
-    var b = geom.Box.empty;
-    for (parts) |pt| b = b.join(panelBox(pt.panel));
-    return if (b.isEmpty()) .{ .x = 0, .y = 0 } else .{ .x = b.x1 + 40, .y = b.y0 };
-}
-
-/// The contact sheets (plan 5): each imposing operation's sheets side by
-/// side, fronts in a row and their backs under them, as they print.
-fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: anytype) void {
-    const px = dvui.windowNaturalScale();
-    const ar = dvui.currentWindow().arena();
-    var at = contactOrigin(parts);
-    for (plan.operations, 0..) |op, k| {
-        if (op.impose == null or !opShown(plan.id, k)) continue;
-        const im = imposedOf(plan.id, k) orelse continue;
-        const size = im.imp.size();
-        const gap = 0.12 * size.x;
-        for (0..im.sheets.len) |si| {
-            const x = at.x + @as(f64, @floatFromInt(si)) * (size.x + gap);
-            for ([_]bool{ false, true }) |back| {
-                if (back and !im.sheets[si].hasBack()) continue;
-                const y = if (back) at.y - size.y - gap else at.y;
-                const page: geom.Box = .{ .x0 = x, .y0 = y, .x1 = x + size.x, .y1 = y + size.y };
-                const r = state.view.rect(area, page);
-                var shadow = r;
-                shadow.x += 3 * px;
-                shadow.y += 3 * px;
-                shadow.fill(.{}, .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
-                r.fill(.{}, .{ .color = .{ .color = docColor(.{ .r = 255, .g = 255, .b = 255, .a = 255 }) } });
-                const side = layout.produce.sheetSide(ar, im, si, back) catch continue;
-                drawSheetSide(area, &side, .{ .x = x, .y = y });
-                // The printable area, faintly.
-                const mg = im.imp.media.margin;
-                guideBox(area, .{ .x0 = x + mg, .y0 = y + mg, .x1 = x + size.x - mg, .y1 = y + size.y - mg }, colors.construction.opacity(0.35), px);
-                for (im.sheets[si].marks) |mk| {
-                    const c = state.view.toPx(area, .{ .x = x + mk.x, .y = y + mk.y });
-                    const rad: f32 = @floatCast(layout.impose.mark_size / 2 * state.view.ppm);
-                    const mr: dvui.Rect.Physical = .{ .x = c.x - rad, .y = c.y - rad, .w = 2 * rad, .h = 2 * rad };
-                    mr.fill(.all(rad), .{ .color = .{ .color = colors.ink } });
-                }
-            }
-        }
-        at.y -= 2 * (size.y + gap) + gap;
-    }
-}
-
-/// Where a plan's beds (plan 9) are drawn: under its contact sheets.
-fn platesOrigin(plan: manufacture.Plan, parts: anytype) geom.Point {
-    var at = contactOrigin(parts);
-    for (plan.operations, 0..) |op, k| {
-        if (op.impose == null) continue;
-        const im = imposedOf(plan.id, k) orelse continue;
-        const size = im.imp.size();
-        at.y -= 2 * (size.y + 0.12 * size.x) + 0.12 * size.x;
-    }
-    return at;
-}
-
-/// Each bed-laying operation's plates (plan 9) side by side, as seen from
-/// above: the bed, its printable area, and each copy where it goes, lit
-/// from above in its colour.
-fn drawPlates(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: anytype) void {
-    const px = dvui.windowNaturalScale();
-    var at = platesOrigin(plan, parts);
-    for (plan.operations, 0..) |op, k| {
-        if (op.bed == null or !opShown(plan.id, k)) continue;
-        const b = bedOfOp(plan.id, k) orelse continue;
-        const st = b.settings;
-        const gap = 0.12 * st.w;
-        at.y -= st.d;
-        for (b.plates, 0..) |pl, n| {
-            const x = at.x + @as(f64, @floatFromInt(n)) * (st.w + gap);
-            const r = state.view.rect(area, .{ .x0 = x, .y0 = at.y, .x1 = x + st.w, .y1 = at.y + st.d });
-            var shadow = r;
-            shadow.x += 3 * px;
-            shadow.y += 3 * px;
-            shadow.fill(.all(6 * px), .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
-            r.fill(.all(6 * px), .{ .color = .{ .color = .{ .r = 0x3a, .g = 0x3d, .b = 0x42, .a = 255 } } });
-            guideBox(area, .{ .x0 = x + st.margin, .y0 = at.y + st.margin, .x1 = x + st.w - st.margin, .y1 = at.y + st.d - st.margin }, dvui.Color.white.opacity(0.25), px);
-            for (pl.spots) |sp| {
-                const pc = b.pieces[sp.item];
-                const dx = x + sp.box.x0 + (if (sp.turn != 0) pc.h else 0);
-                for (pc.parts) |part| drawMeshTop(area, part.mesh, .{ .x = dx, .y = at.y + sp.box.y0 }, sp.turn, part.color);
-            }
-        }
-        at.y -= gap;
-    }
-}
-
-/// Mesh `mesh` seen from above, turned `turn` degrees and moved to `o`:
-/// its upward faces filled in `colour`, lit by how far each faces up,
-/// lower faces first.
-fn drawMeshTop(area: dvui.Rect.Physical, mesh: layout.threemf.Mesh, o: geom.Point, turn: f64, colour: layout.art.Color) void {
-    const lifo = dvui.currentWindow().lifo();
-    const ar = dvui.currentWindow().arena();
-    const rad = turn * std.math.pi / 180;
-    const c = @cos(rad);
-    const sn = @sin(rad);
-    const Face = struct { z: f64, i: u32, lit: f32 };
-    var faces: std.ArrayList(Face) = .empty;
-    for (mesh.triangles, 0..) |t, i| {
-        const p0 = mesh.vertices[t[0]];
-        const p1 = mesh.vertices[t[1]];
-        const p2 = mesh.vertices[t[2]];
-        const u = [3]f64{ p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
-        const v = [3]f64{ p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
-        const nx = u[1] * v[2] - u[2] * v[1];
-        const ny = u[2] * v[0] - u[0] * v[2];
-        const nz = u[0] * v[1] - u[1] * v[0];
-        const len = @sqrt(nx * nx + ny * ny + nz * nz);
-        if (!(len > 0) or @abs(nz) / len < 0.02) continue;
-        // Either way round (a mesh file's winding is not to be trusted).
-        const sg: f64 = if (nz < 0) -1 else 1;
-        // Light from above and a little front left.
-        const l = sg * (0.8 * nz + 0.3 * (-nx + ny) / 1.4) / len;
-        faces.append(ar, .{ .z = @max(p0[2], @max(p1[2], p2[2])), .i = @intCast(i), .lit = @floatCast(std.math.clamp(0.45 + 0.55 * l, 0.3, 1.0)) }) catch return;
-    }
-    std.mem.sort(Face, faces.items, {}, struct {
-        fn lt(_: void, x: Face, y: Face) bool {
-            return x.z < y.z;
-        }
-    }.lt);
-    const batch = 20000;
-    var from: usize = 0;
-    while (from < faces.items.len) : (from += batch) {
-        const fs = faces.items[from..@min(from + batch, faces.items.len)];
-        var bld = dvui.Triangles.Builder.init(lifo, 3 * fs.len, 3 * fs.len) catch return;
-        defer bld.deinit(lifo);
-        for (fs, 0..) |f, k| {
-            const t = mesh.triangles[f.i];
-            var pts: [3]dvui.Point.Physical = undefined;
-            for (t, &pts) |vi, *out| {
-                const q = mesh.vertices[vi];
-                out.* = state.view.toPx(area, .{ .x = o.x + c * q[0] - sn * q[1], .y = o.y + sn * q[0] + c * q[1] });
-            }
-            const col = docColor(.{ .r = @intFromFloat(@as(f32, @floatFromInt(colour.r)) * f.lit), .g = @intFromFloat(@as(f32, @floatFromInt(colour.g)) * f.lit), .b = @intFromFloat(@as(f32, @floatFromInt(colour.b)) * f.lit), .a = 255 });
-            const pma: dvui.Color.PMA = .fromColor(col);
-            for (pts) |pp| bld.appendVertex(.{ .pos = pp, .col = pma });
-            const ii: dvui.Vertex.Index = @intCast(3 * k);
-            bld.appendTriangles(&ccw(pts[0], pts[1], pts[2], ii, ii + 1, ii + 2));
-        }
-        dvui.renderTriangles(bld.build_unowned(), null) catch {};
-    }
-}
-
-/// One side of a printed sheet (`produce.sheetSide`) drawn with its
-/// bottom-left corner at worksheet point `o`.
-fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o: geom.Point) void {
-    for (placed.art) |pa| {
-        const pieces = flatTile(&state.flat, pa.shapes) catch &.{};
-        for (pieces) |piece| {
-            if (piece.shape.paint.fill != .none) fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
-            const edge = piece.shape.paint.edge orelse continue;
-            const width: f32 = @max(dvui.windowNaturalScale(), @as(f32, @floatCast(piece.shape.paint.edge_width * state.view.ppm)));
-            for (piece.lines) |line| strokeLoop(area, line, o, width, docColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
-        }
-    }
-    // A panel's tile (plan 8): its text clipped to what it prints.
-    const prev_clip = if (placed.clip) |c| dvui.clip(state.view.rect(area, .{ .x0 = c.x0 + o.x, .y0 = c.y0 + o.y, .x1 = c.x1 + o.x, .y1 = c.y1 + o.y })) else null;
-    defer if (prev_clip) |pc| dvui.clipSet(pc);
-    for (placed.labels) |l| {
-        const ink = if (l.color) |c| docColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else colors.ink;
-        const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
-        const fr = PxFrame.ofView(area, at).mapped(l.lin);
-        const from_atlas = !l.mapped() and drawLabelGlyphs(area, l.render, at, ink);
-        const pieces = state.flat.getWith(l.render, faceTable(), from_atlas) catch continue;
-        for (pieces) |piece| if (piece.kind == .ink) fillRegionIn(piece.region, fr, .{ .flat = ink });
-    }
-}
-
-// "Project plane onto surface" (the owner, 2026-12-08) ------------------------
-//
-// A tool of the 3D view: 5 turns it on; the pointer finds the face of a
-// generated object under it, and the sketch (the one chosen, else the
-// newest) is shown on the plane touching that face there, its origin at
-// the point, its normal the face's, its x level; a click makes it a
-// projection through that object (`model.Projection`), the object chosen
-// so Properties shows its modes.
 
 const CheckLayer = enum {
     strokes,
@@ -16819,8 +15623,8 @@ var checks_rev: u64 = 0;
 var checks_gen: u64 = 0;
 var checks_ms: f64 = 0;
 /// Shapes measured, kept for the session: a check again is quick.
-var check_cache: ?layout.check.Cache = null;
-var check_cache_gen: u64 = 0;
+pub var check_cache: ?layout.check.Cache = null;
+pub var check_cache_gen: u64 = 0;
 
 pub fn checksCurrent() bool {
     return checks.len > 0 and checks_gen == doc_generation;
@@ -16919,7 +15723,7 @@ fn runChecks(only: ?usize) void {
     tell(std.fmt.bufPrint(&check_status_buf, "Checked {d} panel{s} in {d:.0} ms: {d} failing, {d} marginal. The results are layers (Layers). ", .{ checks.len, if (checks.len == 1) "" else "s", checks_ms, fails, marginal }) catch "Checked. ");
     dvui.refresh(null, @src(), null);
 }
-var check_status_buf: [160]u8 = undefined;
+pub var check_status_buf: [160]u8 = undefined;
 
 /// The result layers over the panels of `space` (null: the shown ones).
 fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) void {
@@ -21502,7 +20306,7 @@ fn nameKey(name: []const u8) []const u8 {
 
 /// The next element drawn is the item named `name` of list `list` (a
 /// group; the registry has `<list>.*`).
-fn listItem(list: []const u8, name: []const u8) void {
+pub fn listItem(list: []const u8, name: []const u8) void {
     next_element = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}.{s}", .{ list, nameKey(name) }) catch null;
 }
 
@@ -21513,7 +20317,7 @@ fn faceItem(list: []const u8, role: []const u8) []const u8 {
 }
 
 /// The id of item `name` of list `list`, for a button's `.tag`.
-fn listTag(list: []const u8, name: []const u8) []const u8 {
+pub fn listTag(list: []const u8, name: []const u8) []const u8 {
     listItem(list, name);
     const id = next_element orelse return list;
     next_element = null;
@@ -21612,7 +20416,7 @@ pub fn tdropdown(src: std.builtin.SourceLocation, entries: []const []const u8, c
 }
 
 /// `dvui.checkbox`, tagged by its label in the current scope.
-fn tcheckbox(src: std.builtin.SourceLocation, target: *bool, label: ?[]const u8, opts: dvui.Options) bool {
+pub fn tcheckbox(src: std.builtin.SourceLocation, target: *bool, label: ?[]const u8, opts: dvui.Options) bool {
     var o = opts;
     if (o.tag == null) if (label) |l| {
         next_kind = .toggle;
@@ -21668,7 +20472,7 @@ pub fn keyButton(src: std.builtin.SourceLocation, name: []const u8, arg: i32, op
 /// A button whose text is a name (a list's item: a grid, a material) or
 /// a label with something filled in (`ui_labels.fmt`); tagged by it in
 /// the current scope unless `.tag` is given.
-fn keyButtonText(src: std.builtin.SourceLocation, text: []const u8, arg: i32, opts: dvui.Options) void {
+pub fn keyButtonText(src: std.builtin.SourceLocation, text: []const u8, arg: i32, opts: dvui.Options) void {
     var o = opts;
     if (o.tag == null) {
         next_kind = .button;
@@ -22683,7 +21487,7 @@ fn ribbon() void {
     defer in_ribbon = false;
     switch (activeKind()) {
         .sheet => return sheet_view.sheetRibbon(),
-        .manufacture => return planRibbon(),
+        .manufacture => return manufacture_view.planRibbon(),
         .home, .extension => return,
         .canvas => {},
     }
@@ -22860,22 +21664,6 @@ const KeyRow = struct {
 pub fn keyRow(src: std.builtin.SourceLocation, opts: dvui.Options) KeyRow {
     if (in_ribbon) return .{ .box = null };
     return .{ .box = dvui.box(src, .{ .dir = .horizontal }, opts) };
-}
-
-/// A manufacturing view's ribbon: its plan's operations, checks and export.
-/// The buttons act on the view's plan (pressed with it as the context).
-fn planRibbon() void {
-    var bar = keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = 3, .h = 3 }, .gravity_y = 0.5 });
-    defer bar.deinit();
-    const prev = state.context;
-    defer state.context = prev;
-    state.context = .{ .plan = @enumFromInt(vl.views[vl.active].target) };
-    ribbonButton(@src(), "plan.add-an-operation", dvui.entypo.add_to_list, 1);
-    ribbonGap(2);
-    ribbonButton(@src(), "plan.checks.check-this-plan", dvui.entypo.check, 3);
-    ribbonButton(@src(), "plan.checks.clear-results", dvui.entypo.erase, 4);
-    ribbonGap(5);
-    ribbonButton(@src(), "plan.write-files-for-this-plan", dvui.entypo.save, 6);
 }
 
 /// A ribbon icon button tagged `id` (its badge after it); its rect.
@@ -23542,19 +22330,19 @@ const button_handlers = [_]ButtonHandler{
     // A plan and its operations.
     handler("plan.make-this-plan-active", struct {
         fn f(_: i32) void {
-            const c = contextPlan() orelse return;
+            const c = manufacture_view.contextPlan() orelse return;
             act(.setActivePlan, .{c.id}) catch {};
         }
     }.f),
     handler("plan.write-files-for-this-plan", struct {
         fn f(_: i32) void {
-            const c = contextPlan() orelse return;
-            writePlanFiles(c.id);
+            const c = manufacture_view.contextPlan() orelse return;
+            manufacture_view.writePlanFiles(c.id);
         }
     }.f),
     handler("plan.add-an-operation", struct {
         fn f(_: i32) void {
-            var c = contextPlan() orelse return;
+            var c = manufacture_view.contextPlan() orelse return;
             const ar = dvui.currentWindow().arena();
             var ops: std.ArrayList(manufacture.Operation) = .empty;
             ops.appendSlice(ar, c.plan.operations) catch return;
@@ -23567,24 +22355,24 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     handler("plan.remove-this-plan", struct {
         fn f(_: i32) void {
-            const c = contextPlan() orelse return;
+            const c = manufacture_view.contextPlan() orelse return;
             act(.removePlan, .{c.id}) catch {};
             state.context = .plans;
         }
     }.f),
     handler("plan.operation.*.earlier", struct {
         fn f(arg: i32) void {
-            moveOperation(@intCast(arg), false);
+            manufacture_view.moveOperation(@intCast(arg), false);
         }
     }.f),
     handler("plan.operation.*.later", struct {
         fn f(arg: i32) void {
-            moveOperation(@intCast(arg), true);
+            manufacture_view.moveOperation(@intCast(arg), true);
         }
     }.f),
     handler("plan.operation.*.remove", struct {
         fn f(arg: i32) void {
-            var c = contextPlan() orelse return;
+            var c = manufacture_view.contextPlan() orelse return;
             const k: usize = @intCast(arg);
             if (k >= c.plan.operations.len) return;
             const ar = dvui.currentWindow().arena();
@@ -24092,13 +22880,13 @@ const button_handlers = [_]ButtonHandler{
     // Checks.
     handler("plan.checks.check-this-plan", struct {
         fn f(_: i32) void {
-            const c = contextPlan() orelse return;
-            runPlanChecks(c.id);
+            const c = manufacture_view.contextPlan() orelse return;
+            manufacture_view.runPlanChecks(c.id);
         }
     }.f),
     handler("plan.checks.clear-results", struct {
         fn f(_: i32) void {
-            clearPlanChecks();
+            manufacture_view.clearPlanChecks();
         }
     }.f),
     handler("checks.results.check-again", struct {
@@ -24467,8 +23255,8 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     handler("plan.open-in-a-manufacturing-view", struct {
         fn f(_: i32) void {
-            const c = contextPlan() orelse return;
-            showManufactureView(c.id);
+            const c = manufacture_view.contextPlan() orelse return;
+            manufacture_view.showManufactureView(c.id);
         }
     }.f),
     handler("panel.checks.check-this-panel", struct {
@@ -24497,7 +23285,7 @@ const button_handlers = [_]ButtonHandler{
             if (i >= layout.model.process.builtins.len) return;
             var nb: [160]u8 = undefined;
             var named = layout.model.process.builtins[i];
-            named.name = uniqueProcessName(&nb, named.name);
+            named.name = manufacture_view.uniqueProcessName(&nb, named.name);
             state.context = .{ .process = act(.addProcess, .{named}) catch return };
         }
     }.f),
@@ -25367,26 +24155,6 @@ fn addStampKind(name: []const u8, role: layout.model.GridRole, w: f64, h: f64, d
     };
 }
 
-/// The context plan's id and a copy of it to change.
-fn contextPlan() ?struct { id: ObjectId, plan: manufacture.Plan } {
-    const id = switch (state.context) {
-        .plan => |id| id,
-        else => return null,
-    };
-    const i = state.model.planIndex(id) orelse return null;
-    return .{ .id = id, .plan = planCopy(state.model.plans.items[i]) };
-}
-
-/// An operation of the context plan moved by `by` (-1 earlier, +1 later).
-fn moveOperation(k: usize, later: bool) void {
-    const c = contextPlan() orelse return;
-    const ops = @constCast(c.plan.operations);
-    if (later and k + 1 >= ops.len) return;
-    if (!later and (k == 0 or k >= ops.len)) return;
-    std.mem.swap(manufacture.Operation, &ops[k], &ops[if (later) k + 1 else k - 1]);
-    act(.setPlan, .{ c.id, c.plan }) catch {};
-}
-
 /// The context prototype's art redrawn as a keycap from its insets.
 fn redrawPrototypeArt() void {
     const id = switch (state.context) {
@@ -25415,7 +24183,7 @@ fn stepFont(next: bool) void {
 }
 
 /// An object id as a button's argument, and back.
-fn idArg(id: ObjectId) i32 {
+pub fn idArg(id: ObjectId) i32 {
     return @bitCast(@intFromEnum(id));
 }
 
@@ -25547,7 +24315,7 @@ fn tmenu(src: std.builtin.SourceLocation, label: []const u8, init_opts: dvui.Men
 
 /// A properties section's heading: its id is its text as an identifier
 /// (see `headingAs` where the text varies).
-fn heading(comptime fmt: []const u8, args: anytype, n: usize) void {
+pub fn heading(comptime fmt: []const u8, args: anytype, n: usize) void {
     var tb: [256]u8 = undefined;
     // Small capitals in the quiet ink over a hairline (the owner,
     // 2026-12-05): a section's name, not a title.
@@ -25569,13 +24337,13 @@ fn scopeId(kind: []const u8, name: []const u8) []const u8 {
 }
 
 /// "<kind>.<n>", for a numbered section.
-fn scopeIdN(kind: []const u8, n: usize) []const u8 {
+pub fn scopeIdN(kind: []const u8, n: usize) []const u8 {
     return std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}.{d}", .{ kind, n }) catch kind;
 }
 
 /// The section about one item of a loop (a slot, a layer) ends: elements
 /// after it are the function's own again.
-fn endSection() void {
+pub fn endSection() void {
     if (elem_group.len > 0) setGroup("{s}", .{base_group});
 }
 
@@ -25598,7 +24366,7 @@ pub fn propText(name: []const u8, comptime fmt: []const u8, args: anytype, n: us
 }
 
 /// A read-only property; `default` marks a value the app chose.
-fn propValue(name: []const u8, default: bool, comptime fmt: []const u8, args: anytype, n: usize) void {
+pub fn propValue(name: []const u8, default: bool, comptime fmt: []const u8, args: anytype, n: usize) void {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
     next_kind = .value;
@@ -25941,7 +24709,7 @@ fn properties() !void {
     // what was chosen in the Browser.
     if (activeKind() == .manufacture) switch (state.context) {
         .plans, .plan, .materials, .material => {},
-        else => return planEditor(@enumFromInt(vl.views[vl.active].target)),
+        else => return manufacture_view.planEditor(@enumFromInt(vl.views[vl.active].target)),
     };
     if (sketch_edit != null) return sketchModeProperties();
     // A constraint chosen in the Browser is the picked one.
@@ -26164,12 +24932,12 @@ fn properties() !void {
         .style => |sid| try styleProperties(sid),
         .templates => propText("Style templates", "{d}", .{state.model.templates.items.len}, 1),
         .template => |id| try templateProperties(id),
-        .processes => processesProperties(),
-        .process => |id| processProperties(id),
-        .plans => plansProperties(),
-        .plan => |id| planProperties(id),
-        .materials => materialsProperties(),
-        .material => |id| materialProperties(id),
+        .processes => manufacture_view.processesProperties(),
+        .process => |id| manufacture_view.processProperties(id),
+        .plans => manufacture_view.plansProperties(),
+        .plan => |id| manufacture_view.planProperties(id),
+        .materials => manufacture_view.materialsProperties(),
+        .material => |id| manufacture_view.materialProperties(id),
         .sheet => |id| sheet_view.sheetProperties(id),
         .constraints => constraintsProperties(),
         // Shown as the picked constraint (`pickedConstraintProperties`).
@@ -28294,7 +27062,7 @@ fn leadingProp(name: []const u8, lead: ?layout.model.Leading, em: ?f64, n: usize
     return accepted.quantityField(@src(), lead, .pt, em, .{ .expand = .horizontal, .id_extra = n });
 }
 
-fn textProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
+pub fn textProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
     propName(name);
@@ -28390,36 +27158,8 @@ fn styleChoice(own: ?layout.model.StyleId, inherited: ?layout.model.StyleId, n: 
 
 const process = layout.model.process;
 
-/// The document's profiles: how many, and new ones from the built-ins.
-fn processesProperties() void {
-    const saved_group = pushGroup("processes");
-    defer popGroup(saved_group);
-    propText("Profiles", "{d}", .{state.model.processes.items.len}, 1);
-    heading("Add a profile", .{}, 10);
-    for (process.builtins, 0..) |b, i| {
-        if (!processOffered(b)) continue;
-        keyButtonText(@src(), b.name, @intCast(i), .{ .expand = .horizontal, .id_extra = 11 + i, .tag = listTag("processes.builtin", b.name) });
-    }
-}
-
-/// Whether built-in profile `b` is offered: blade cutting is unfinished
-/// (maturity.zig).
-fn processOffered(b: anytype) bool {
-    return !(b.params == .blade_cut and maturity.hidden("process.blade"));
-}
-
-/// `name` with a number after it when the document has a profile so named.
-fn uniqueProcessName(buf: []u8, name: []const u8) []const u8 {
-    var n: usize = 1;
-    var candidate = name;
-    while (for (state.model.processes.items) |pr| {
-        if (std.mem.eql(u8, pr.profile.name, candidate)) break true;
-    } else false) : (n += 1) candidate = std.fmt.bufPrint(buf, "{s} ({d})", .{ name, n + 1 }) catch return name;
-    return candidate;
-}
-
 /// A band's two ends, typed: an override once either is changed.
-fn bandProps(what: []const u8, own: ?process.Band, derived: process.Band, n: usize) ??process.Band {
+pub fn bandProps(what: []const u8, own: ?process.Band, derived: process.Band, n: usize) ??process.Band {
     var b = own orelse derived;
     var changed = false;
     var lb: [64]u8 = undefined;
@@ -28432,219 +27172,6 @@ fn bandProps(what: []const u8, own: ?process.Band, derived: process.Band, n: usi
         changed = true;
     }
     return if (changed) @as(?process.Band, b) else null;
-}
-
-/// A profile: its name, class and process, the process's parameters, its
-/// limits (each from the parameters unless overridden), the panels made
-/// with it, and its removal.
-fn processProperties(id: layout.model.ObjectId) void {
-    const saved_group = pushGroup("process");
-    defer popGroup(saved_group);
-    const i = state.model.processIndex(id) orelse return;
-    const p = state.model.processes.items[i].profile;
-    var next = p;
-    var changed = false;
-    var key: u64 = mergeKey(.{ "process", id });
-    if (textProp("Name", p.name, 1)) |v| {
-        next.name = v;
-        changed = true;
-        key = mergeKey(.{ "process name", id });
-    }
-    propText("Class", "{s}", .{p.class().label()}, 2);
-    propText("Process", "{s}", .{p.kind().label()}, 3);
-    switch (p.params) {
-        .fdm => |f| {
-            heading("FDM", .{}, 10);
-            var fdm = f;
-            inline for (.{
-                .{ "Nozzle, mm", "nozzle", 0.05, 5.0 },
-                .{ "Line width, mm", "line_width", 0.05, 5.0 },
-                .{ "Layer height, mm", "layer_height", 0.01, 2.0 },
-                .{ "First layer, mm", "first_layer", 0.01, 2.0 },
-            }, 0..) |fld, k| {
-                if (numberProp(fld[0], @field(f, fld[1]), fld[2], fld[3], 11 + k)) |v| {
-                    @field(fdm, fld[1]) = v;
-                    changed = true;
-                    key = mergeKey(.{ "process", id, fld[1] });
-                }
-            }
-            if (numberProp("Filament slots", @floatFromInt(f.slots), 1, 64, 16)) |v| {
-                fdm.slots = @intFromFloat(@round(v));
-                changed = true;
-                key = mergeKey(.{ "process", id, "slots" });
-            }
-            inline for (.{ "across", "deep", "high" }, 0..) |axis, k| {
-                if (numberProp("Build volume " ++ axis ++ ", mm", f.build[k], 1, 10000, 17 + k)) |v| {
-                    fdm.build[k] = v;
-                    changed = true;
-                    key = mergeKey(.{ "process", id, "build", k });
-                }
-            }
-            next.params = .{ .fdm = fdm };
-        },
-        inline .laser_cut, .laser_engrave, .waterjet, .print => |x, tag| {
-            heading("{s}", .{p.kind().label()}, 10);
-            var nx = x;
-            const fields = switch (tag) {
-                .laser_cut => .{ .{ "Kerf, mm", "kerf" }, .{ "Spot, mm", "spot" }, .{ "Thickest sheet, mm", "max_thickness" } },
-                .laser_engrave => .{ .{ "Spot, mm", "spot" }, .{ "Depth a pass, mm", "depth_per_pass" } },
-                .waterjet => .{ .{ "Kerf, mm", "kerf" }, .{ "Thickest plate, mm", "max_thickness" } },
-                .print => .{ .{ "Resolution, dpi", "dpi" }, .{ "Finest line, mm", "min_line" }, .{ "Registration, mm", "registration" } },
-                else => unreachable,
-            };
-            inline for (fields, 0..) |fld, k| {
-                if (numberProp(fld[0], @field(x, fld[1]), 0.001, 1000, 11 + k)) |v| {
-                    @field(nx, fld[1]) = v;
-                    changed = true;
-                    key = mergeKey(.{ "process", id, fld[1] });
-                }
-            }
-            inline for (.{ "across", "deep" }, 0..) |axis, k| {
-                if (numberProp("Bed " ++ axis ++ ", mm", x.bed[k], 1, 10000, 17 + k)) |v| {
-                    nx.bed[k] = v;
-                    changed = true;
-                    key = mergeKey(.{ "process", id, "bed", k });
-                }
-            }
-            next.params = @unionInit(layout.model.process.Params, @tagName(tag), nx);
-        },
-        .blade_cut => |b| {
-            heading("{s}", .{p.kind().label()}, 10);
-            var nb = b;
-            const blades = comptime blk: {
-                var names: [std.enums.values(process.Blade).len][]const u8 = undefined;
-                for (std.enums.values(process.Blade), 0..) |v, k| names[k] = v.label();
-                break :blk names;
-            };
-            const corners = comptime blk: {
-                var names: [std.enums.values(process.Corner).len][]const u8 = undefined;
-                for (std.enums.values(process.Corner), 0..) |v, k| names[k] = v.label();
-                break :blk names;
-            };
-            if (choiceRow("Blade", &blades, @intFromEnum(b.blade), 11)) |c| {
-                nb.blade = @enumFromInt(c);
-                changed = true;
-                key = mergeKey(.{ "process", id, "blade" });
-            }
-            if (choiceRow("Corners", &corners, @intFromEnum(b.corner), 12)) |c| {
-                nb.corner = @enumFromInt(c);
-                changed = true;
-                key = mergeKey(.{ "process", id, "corner" });
-            }
-            inline for (.{
-                .{ "Tip offset, mm", "tip_offset", 0.0, 5.0 },
-                .{ "Corner angle, °", "corner_angle", 0.0, 179.0 },
-                .{ "Overcut, mm", "overcut", 0.0, 10.0 },
-                .{ "Depth a pass, mm", "depth_per_pass", 0.01, 10.0 },
-                .{ "Thickest sheet, mm", "max_thickness", 0.01, 50.0 },
-                .{ "Registration, mm", "registration", 0.0, 10.0 },
-            }, 0..) |fld, k| {
-                if (numberProp(fld[0], @field(b, fld[1]), fld[2], fld[3], 13 + k)) |v| {
-                    @field(nb, fld[1]) = v;
-                    changed = true;
-                    key = mergeKey(.{ "process", id, fld[1] });
-                }
-            }
-            if (numberProp("Most passes", @floatFromInt(b.max_passes), 1, 100, 19)) |v| {
-                nb.max_passes = @intFromFloat(@round(v));
-                changed = true;
-                key = mergeKey(.{ "process", id, "max_passes" });
-            }
-            inline for (.{ .{ "Mat", "mat" }, .{ "Print area", "printable" } }, 0..) |area, j| {
-                inline for (.{ "across", "deep" }, 0..) |axis, k| {
-                    if (numberProp(area[0] ++ " " ++ axis ++ ", mm", @field(b, area[1])[k], 1, 10000, 20 + 2 * j + k)) |v| {
-                        @field(nb, area[1])[k] = v;
-                        changed = true;
-                        key = mergeKey(.{ "process", id, area[1], k });
-                    }
-                }
-            }
-            next.params = .{ .blade_cut = nb };
-        },
-    }
-    heading("Limits", .{}, 30);
-    const own = p.stroke != null or p.gap != null or p.cap != null;
-    propValue("Set by", !own, "{s}", .{if (own) "this profile, in part" else "the process's settings"}, 31);
-    const d = process.derived(p.params);
-    inline for (.{ .{ "Stroke", "stroke" }, .{ "Gap", "gap" }, .{ "Cap height", "cap" } }, 0..) |lim, k| {
-        if (bandProps(lim[0], @field(p, lim[1]), @field(d, lim[1]), 32 + 2 * k)) |b| {
-            @field(next, lim[1]) = b;
-            changed = true;
-            key = mergeKey(.{ "process", id, lim[1] });
-        }
-    }
-    const l = p.limits();
-    if (l.layer) |lh| propText("Depths", "whole layers of {d} mm, {d} at least", .{ lh, l.min_layers }, 40);
-    // A cutter's limits on its paths (from its settings, at its nominal
-    // thickness; a part's own thickness sets them when checked).
-    inline for (.{ .{ "Sharp points", "corner", "°" }, .{ "Tight curves", "radius", " mm" }, .{ "Small holes", "hole", " mm" }, .{ "Small pieces", "piece", " mm²" } }, 0..) |cl, k| {
-        if (@field(l, cl[1])) |b| {
-            if (b.fail > 0)
-                propText(cl[0], "pass at {d:.2}" ++ cl[2] ++ ", fail below {d:.2}" ++ cl[2], .{ b.pass, b.fail }, 50 + k)
-            else
-                propText(cl[0], "pass at {d:.2}" ++ cl[2] ++ ", marginal below", .{b.pass}, 50 + k);
-        }
-    }
-    propText("Colors", "{d} at most in a part", .{l.colours}, 41);
-    if (own) keyButton(@src(), "use-the-limits-its-settings-give", 0, .{ .expand = .horizontal, .id_extra = 42 });
-    if (changed) {
-        const done = if (key != 0) actM(key, .setProcess, .{ id, next }) else act(.setProcess, .{ id, next });
-        done catch {
-            tell("Those settings cannot be made with (a size not above 0, or a limit failing above where it passes). ");
-        };
-    }
-    heading("Used by", .{}, 50);
-    var used: usize = 0;
-    for (state.model.panels.items, 0..) |pn, pi| if (pn.fab.process == id) {
-        keyButtonText(@src(), pn.name, @intCast(pi), .{ .expand = .horizontal, .id_extra = 51 + pi, .tag = listTag("process.panel", pn.name) });
-        used += 1;
-    };
-    if (used == 0) {
-        propText("Panels", "none", .{}, 49);
-        keyButton(@src(), "remove-this-profile", 0, .{ .expand = .horizontal, .id_extra = 48, .margin = .{ .y = 8 } });
-    }
-}
-
-/// A panel's process: the document's profiles, then the built-ins it has
-/// not yet (chosen, one is added to the document and used, one step).
-fn panelProcessChoice(pi: usize) void {
-    const ar = dvui.currentWindow().arena();
-    var names: std.ArrayList([]const u8) = .empty;
-    var ids: std.ArrayList(?layout.model.ObjectId) = .empty;
-    var adds: std.ArrayList(?usize) = .empty;
-    names.append(ar, "none") catch return;
-    ids.append(ar, .none) catch return;
-    adds.append(ar, null) catch return;
-    for (state.model.processes.items) |pr| {
-        names.append(ar, pr.profile.name) catch return;
-        ids.append(ar, pr.id) catch return;
-        adds.append(ar, null) catch return;
-    }
-    for (process.builtins, 0..) |b, k| {
-        if (!processOffered(b)) continue;
-        const have = for (state.model.processes.items) |pr| {
-            if (std.mem.eql(u8, pr.profile.name, b.name)) break true;
-        } else false;
-        if (have) continue;
-        names.append(ar, std.fmt.allocPrint(ar, "{s} (built in)", .{b.name}) catch return) catch return;
-        ids.append(ar, null) catch return;
-        adds.append(ar, k) catch return;
-    }
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 398 });
-    defer row.deinit();
-    propName("Process");
-    const current = state.model.panels.items[pi].fab.process;
-    var choice: usize = 0;
-    for (ids.items, 0..) |x, k| {
-        if (x != null and x.? == current) choice = k;
-    }
-    const before = choice;
-    if (!tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) or choice == before) return;
-    if (adds.items[choice]) |k| {
-        const key = mergeKey(.{ "panel process", pi, k, state.model.processes.items.len });
-        const id = actM(key, .addProcess, .{process.builtins[k]}) catch return;
-        actM(key, .setPanelProcess, .{ pi, id }) catch {};
-    } else act(.setPanelProcess, .{ pi, ids.items[choice].? }) catch {};
 }
 
 /// The document's text styles: how many, and new ones: a plain style, or
@@ -29532,7 +28059,7 @@ const ProblemKind = enum {
 /// moved onto the sheet, and the parent (shown only with it).
 const ProblemArea = struct { parent: Parent, box: geom.Box };
 
-const Problem = struct {
+pub const Problem = struct {
     kind: ProblemKind,
     /// Its identity across checks (its kind and what it is about): a
     /// problem still there is not logged again.
@@ -29607,7 +28134,7 @@ fn fixes(kind: ProblemKind) []const Fix {
         },
         .few_passes => &.{
             .{ .label = "Set the operation's passes to what the part takes", .run = fixSetPasses },
-            .{ .label = "Choose the plan…", .run = fixChoosePlan },
+            .{ .label = "Choose the plan…", .run = manufacture_view.fixChoosePlan },
         },
         .outside_work_area => &.{
             .{ .label = "Show where it reaches past", .run = fixShowPast },
@@ -29629,7 +28156,7 @@ fn fixSetPasses(p: *const Problem) void {
     const pi = state.model.planIndex(id) orelse return;
     const plan = state.model.plans.items[pi];
     if (k >= plan.operations.len) return;
-    const n = planCopy(plan);
+    const n = manufacture_view.planCopy(plan);
     @constCast(n.operations)[k].passes = need;
     act(.setPlan, .{ id, n }) catch return;
     refreshProblems();
@@ -29719,10 +28246,6 @@ fn workAreaProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
 fn workAreaPast(si: usize) bool {
     for (problems) |p| if (p.kind == .outside_work_area and p.space == si) return true;
     return false;
-}
-
-fn fixChoosePlan(p: *const Problem) void {
-    state.context = .{ .plan = p.plan orelse return };
 }
 
 /// An edit to document sketch `index`: its draft while it is being edited.
@@ -30456,7 +28979,7 @@ fn flowPlaceAt(pi: Parent, head: layout.model.TrackRef, at_sheet: geom.Point, cl
 }
 
 /// A drag in text under way: the pointer selects from where it went down.
-var text_drag = false;
+pub var text_drag = false;
 
 /// A plain press at `at` clearly inside a text track's segment: that track
 /// the context and the flow cursor where pressed, ready for typing (and a
@@ -30515,7 +29038,7 @@ fn textPress(at: geom.Point, extend: bool) bool {
 }
 var text_drag_parent: Parent = .{ .space = 0 };
 /// The text drag is in an expression edited on the canvas.
-var eq_drag = false;
+pub var eq_drag = false;
 
 /// The pointer at `at` in a text drag: the cursor follows it, the anchor
 /// staying where the drag began.
@@ -34081,7 +32604,7 @@ fn animate() void {
     if (dvui.timerDoneOrNone(id)) dvui.timer(id, 40_000);
 }
 
-fn guideBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color, px: f32) void {
+pub fn guideBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color, px: f32) void {
     const corners = [_]geom.Point{ .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x0, .y = b.y0 } };
     guideOutline(area, &corners, colour, px);
 }

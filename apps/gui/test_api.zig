@@ -16,6 +16,7 @@ const constrain = layout.constrain;
 const app = @import("main.zig");
 const samples = @import("samples.zig");
 const sheet_view = @import("sheet_view.zig");
+const manufacture_view = @import("manufacture_view.zig");
 
 /// For the GUI's tests (harness_test.zig), which run Graven's frames under
 /// DVUI's testing backend and drive its widgets by tag: the model and
@@ -50,8 +51,8 @@ pub const testing_api = struct {
         return app.checksStale();
     }
     /// A plan's last checks: per operation and part.
-    pub fn planChecks(id: layout.model.ObjectId) []const app.OpChecked {
-        return if (app.planChecksFor(id)) app.plan_checks else &.{};
+    pub fn planChecks(id: layout.model.ObjectId) []const manufacture_view.OpChecked {
+        return if (manufacture_view.planChecksFor(id)) app.plan_checks else &.{};
     }
     /// How many parts are open, and the current one's name.
     pub fn partCount() usize {
@@ -67,6 +68,10 @@ pub const testing_api = struct {
     /// Whether the active view shows its plan in 3D, through OCCT.
     pub fn view3dOn() bool {
         return app.vl.views[app.vl.active].solid;
+    }
+    /// The open project's folder, if any.
+    pub fn projectDir() ?[]const u8 {
+        return app.project_dir;
     }
     /// How many windows (splits) the view area has.
     pub fn windowCount() usize {

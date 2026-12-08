@@ -163,7 +163,7 @@ pub fn viewFree(area: dvui.Rect.Physical) dvui.Rect.Physical {
 /// along the cube's diagonal (isometric).
 pub const view_cube = struct {
     /// Its box in the view, physical pixels.
-    fn rect(area: dvui.Rect.Physical) dvui.Rect.Physical {
+    pub fn rect(area: dvui.Rect.Physical) dvui.Rect.Physical {
         const s = dvui.windowNaturalScale();
         const size = 170 * s;
         const free = viewFree(area);

@@ -662,9 +662,9 @@ fn makeKeyboard(r: *Run) !void {
 /// The DSA keycaps' files and the tile sizes they are for (as Properties
 /// names the sizes).
 const dsa_caps = [_][2][]const u8{
-    .{ "DSA 1u", "w1-h1" },                             .{ "DSA 1.25u", "w1-25-h1" }, .{ "DSA 1.5u", "w1-5-h1" },
-    .{ "DSA 1.75u", "w1-75-h1" },                       .{ "DSA 2u", "w2-h1" },       .{ "DSA 2.25u", "w2-25-h1" },
-    .{ "DSA 2.75u", "w2-75-h1" },                       .{ "DSA Spacebar 6.25u (50mm spacing)", "w6-25-h1" },
+    .{ "DSA 1u", "w1-h1" },       .{ "DSA 1.25u", "w1-25-h1" },                         .{ "DSA 1.5u", "w1-5-h1" },
+    .{ "DSA 1.75u", "w1-75-h1" }, .{ "DSA 2u", "w2-h1" },                               .{ "DSA 2.25u", "w2-25-h1" },
+    .{ "DSA 2.75u", "w2-75-h1" }, .{ "DSA Spacebar 6.25u (50mm spacing)", "w6-25-h1" },
 };
 
 test "the PC keyboard, made in the GUI" {
@@ -1151,7 +1151,7 @@ test "a process profile added from the built-ins, edited, its limits overridden 
     try r.press("processes.builtin.generic-fdm-0-4-mm-nozzle");
     try std.testing.expectEqualStrings("Generic FDM, 0.4 mm nozzle (2)", m.processes.items[2].profile.name);
     // Unused, it can go.
-    
+
     try r.select("Processes.Fine");
     try r.press("process.remove-this-profile");
     try std.testing.expectEqual(@as(usize, 2), m.processes.items.len);
@@ -1213,12 +1213,12 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     try openExample(&r, "HP-15C keypad");
     const m = api.model();
     // The example's fabrication, upgraded: Plan 1, opened in its view.
-    
+
     try r.select("Plans.Plan1");
     try r.press("plan.open-in-a-manufacturing-view");
     try r.frames(2);
     try std.testing.expectEqual(.manufacture, api.activeView().kind);
-    try std.testing.expectEqual(@intFromEnum(m.plans.items[0].id), api.activeView().target);
+    try std.testing.expectEqual(@backingInt(m.plans.items[0].id), api.activeView().target);
     // A second plan: the plate black anodised aluminium, waterjet cut and
     // engraved.
     try r.select("Plans");
@@ -1278,31 +1278,39 @@ test "a manufacturing plan made in the GUI: parts of materials, operations in or
     try r.press("plan.open-in-a-manufacturing-view");
     try r.frames(2);
     try std.testing.expectEqual(.manufacture, api.activeView().kind);
-    // Shown in 3D, through OCCT (every build has it).
-    try r.choose("plan.shown-as", "3D, through OCCT");
+    // Its 3D viewport opened beside (3), through OCCT (every build has it).
+    try r.run("view.depth");
     try r.frames(2);
     try std.testing.expect(api.view3dOn());
     // Plan 1 stays the one exported.
     try std.testing.expectEqual(m.plans.items[0].id, m.active_plan);
     try saveAs(&r, scratch ++ "/hp15c-plans.graven");
-    // Each plan writes its own files, beside the document: Plan 2 a drawing
-    // for each operation on the plate (it prints nothing); Plan 1 a 3MF for
-    // each part.
+    // Each plan writes its own files into the project's exports/ folder
+    // (the owner, 2026-12-04): Plan 2 a drawing for each operation on the
+    // plate (it prints nothing); Plan 1 a 3MF for each part.
     const io = std.testing.io;
-    std.Io.Dir.cwd().deleteTree(io, scratch ++ "/hp15c-plans Plan2") catch {};
+    var dir_buf: [512]u8 = undefined;
+    const ex = try std.fmt.bufPrint(&dir_buf, "{s}/exports/hp15c-plans ", .{api.projectDir().?});
+    var pb: [640]u8 = undefined;
+    const P = struct {
+        fn at(b: []u8, base: []const u8, rest: []const u8) []const u8 {
+            return std.fmt.bufPrint(b, "{s}{s}", .{ base, rest }) catch unreachable;
+        }
+    };
+    std.Io.Dir.cwd().deleteTree(io, P.at(&pb, ex, "Plan2")) catch {};
     try r.select("Plans.Plan2");
     try r.press("plan.write-files-for-this-plan");
     try r.frames(2);
     var buf: [64]u8 = undefined;
-    const cut = try std.Io.Dir.cwd().readFile(io, scratch ++ "/hp15c-plans Plan2/HP-15C plate 2 Operation1.svg", &buf);
+    const cut = try std.Io.Dir.cwd().readFile(io, P.at(&pb, ex, "Plan2/HP-15C plate 2 Operation1.svg"), &buf);
     try std.testing.expect(std.mem.startsWith(u8, cut, "<svg"));
-    _ = try std.Io.Dir.cwd().statFile(io, scratch ++ "/hp15c-plans Plan2/HP-15C plate 1 Operation2.svg", .{});
-    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, scratch ++ "/hp15c-plans Plan2/HP-15C keys.3mf", .{}));
+    _ = try std.Io.Dir.cwd().statFile(io, P.at(&pb, ex, "Plan2/HP-15C plate 1 Operation2.svg"), .{});
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, P.at(&pb, ex, "Plan2/HP-15C keys.3mf"), .{}));
     try r.select("Plans.Plan1");
     try r.press("plan.write-files-for-this-plan");
     try r.frames(2);
-    _ = try std.Io.Dir.cwd().statFile(io, scratch ++ "/hp15c-plans Plan1/HP-15C keys.3mf", .{});
-    _ = try std.Io.Dir.cwd().statFile(io, scratch ++ "/hp15c-plans Plan1/HP-15C plate.3mf", .{});
+    _ = try std.Io.Dir.cwd().statFile(io, P.at(&pb, ex, "Plan1/HP-15C keys.3mf"), .{});
+    _ = try std.Io.Dir.cwd().statFile(io, P.at(&pb, ex, "Plan1/HP-15C plate.3mf"), .{});
 }
 
 // Known bugs, kept fixed --------------------------------------------------------
@@ -1557,7 +1565,7 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     const m = api.model();
     const pi = panelNamed("Panel1").?;
     var buf: [64]u8 = undefined;
-    const key = try std.fmt.bufPrint(&buf, "{d}/panel.shape.w", .{@intFromEnum(m.panels.items[pi].id)});
+    const key = try std.fmt.bufPrint(&buf, "{d}/panel.shape.w", .{@backingInt(m.panels.items[pi].id)});
     // Typed in inches: the value converted, inches its unit now.
     try r.field("panel.shape.w", "2in");
     try t.expectApproxEqAbs(50.8, m.panels.items[pi].w, 1e-9);
@@ -1575,7 +1583,7 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     try t.expectApproxEqAbs((76.2 + 12.7) / 2.0, m.panels.items[pi].w, 1e-9);
     // Its height keeps the label's unit.
     var hb: [64]u8 = undefined;
-    try t.expect(m.measureUnit(try std.fmt.bufPrint(&hb, "{d}/panel.shape.h", .{@intFromEnum(m.panels.items[pi].id)})) == null);
+    try t.expect(m.measureUnit(try std.fmt.bufPrint(&hb, "{d}/panel.shape.h", .{@backingInt(m.panels.items[pi].id)})) == null);
 }
 
 test "a field given what it cannot take, or left by Esc, goes back to how it was" {
@@ -1830,7 +1838,7 @@ test "Ctrl+< and Ctrl+> go a level out and in: a key's text, the key, its track,
     try r.key(.comma, .lcontrol);
     try std.testing.expect(!api.eqEditing());
     try std.testing.expectEqualStrings("tile", api.contextName());
-    try r.key(.comma, @enumFromInt(@intFromEnum(dvui.enums.Mod.lcontrol) | @intFromEnum(dvui.enums.Mod.lshift)));
+    try r.key(.comma, @fromBackingInt(@intCast(@backingInt(dvui.enums.Mod.lcontrol) | @backingInt(dvui.enums.Mod.lshift))));
     try std.testing.expectEqualStrings("region", api.contextName());
     // The track it lies in (the keyboard's second row), not its flow's first.
     try std.testing.expectEqualStrings("Row2", api.contextRegionName().?);

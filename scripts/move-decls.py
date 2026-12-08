@@ -103,7 +103,12 @@ def refs(src):
             while q < len(src) and src[q] in ' \t':
                 q += 1
             nxt = src[q] if q < len(src) else ''
-            if (kw == 'fn' and nxt == '(') or (kw in ('const', 'var') and nxt in '=:'):
+            # A statement's keyword, not a pointer's `[]const T`.
+            p0 = toks[w][1] - 1 if w >= 0 else -1
+            while p0 >= 0 and src[p0] in ' \t':
+                p0 -= 1
+            starts = p0 < 0 or src[p0] in '\n{;}' or src[max(0, p0 - 2):p0 + 1] == 'pub'
+            if starts and ((kw == 'fn' and nxt == '(') or (kw in ('const', 'var') and nxt in '=:')):
                 continue
         # Before a colon: a field's name, a label.
         q = b
