@@ -7838,6 +7838,9 @@ var filament_rev: u64 = std.math.maxInt(u64);
 var filament_gen: u64 = std.math.maxInt(u64);
 var filament_list: []const layout.model.FabColour = &.{};
 var filament_names: []const []const u8 = &.{};
+/// What the filament list holds, hashed: generated objects are made again
+/// (their colour and finish) when it changes, not on every edit.
+var filament_stamp: u64 = 0;
 
 fn filaments() []const layout.model.FabColour {
     if (filament_rev == state.model.revision and filament_gen == doc_generation) return filament_list;
@@ -7891,6 +7894,13 @@ fn filaments() []const layout.model.FabColour {
     } else |_| {};
     filament_list = list.items;
     filament_names = names.items;
+    var fh = std.hash.Wyhash.init(7);
+    for (list.items) |f| {
+        fh.update(f.name);
+        fh.update(std.mem.asBytes(&f.color));
+        fh.update(std.mem.asBytes(&f.look));
+    }
+    filament_stamp = fh.final();
     return filament_list;
 }
 
@@ -7935,7 +7945,8 @@ var gen_names: std.ArrayList([*]const u8) = .empty;
 fn genCache(g: layout.model.Generated) ?*GenCache {
     const si = spaceOfGenerated(g.id) orelse return null;
     const projected = state.model.spaces.items[si].projections.items.len > 0;
-    const h = if (projected) spaceKey(si) else std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation);
+    _ = filaments();
+    const h = (if (projected) spaceKey(si) else std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation)) ^ filament_stamp;
     if (gen_cache.getPtr(g.id)) |gc| if (gc.args_hash == h) return if (gc.solid != null) gc else null;
     if (projected) {
         projectSpace(si, h);
@@ -9780,6 +9791,26 @@ fn partTree() void {
 
 /// Built-in sheet `builtin_id` in the document (added, read-only, if it
 /// is not there yet), chosen and opened beside the canvas.
+/// The user's own spools: an editable copy of the built-in filament list
+/// (or the one there is), chosen and opened beside.
+fn addMyFilaments() void {
+    const name = "My filaments";
+    const id = for (state.model.sheets.items) |sh| {
+        if (std.mem.eql(u8, sh.name, name)) break sh.id;
+    } else blk: {
+        const b = act(.addBuiltinSheet, .{"fdm-filaments"}) catch |e| {
+            std.log.warn("filaments: {s}", .{@errorName(e)});
+            return;
+        };
+        break :blk act(.copySheet, .{ b, name }) catch |e| {
+            std.log.warn("filaments copied: {s}", .{@errorName(e)});
+            return;
+        };
+    };
+    state.context = .{ .sheet = id };
+    openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+}
+
 fn addBuiltinSheet(builtin_id: []const u8) void {
     const id = act(.addBuiltinSheet, .{builtin_id}) catch return;
     state.context = .{ .sheet = id };
@@ -19285,7 +19316,7 @@ fn shade(base: dvui.Color, n: [3]f64, lights: [3][3]f64, look: layout.model.Look
     const metal: f64 = look.metallic;
     const gloss: f64 = look.gloss;
     // A metal's diffuse light dimmed, its highlight in its own colour.
-    const d = (1 - 0.45 * metal) * (0.30 + 0.50 * @max(0, vdot(n, lights[0])) + 0.15 * @max(0, vdot(n, lights[1])) + 0.20 * @max(0, vdot(n, lights[2])));
+    const d = (1 - 0.25 * metal) * (0.30 + 0.50 * @max(0, vdot(n, lights[0])) + 0.15 * @max(0, vdot(n, lights[1])) + 0.20 * @max(0, vdot(n, lights[2])));
     const h = vunit(.{ lights[0][0] + lights[2][0], lights[0][1] + lights[2][1], lights[0][2] + lights[2][2] });
     // Matte: a faint broad sheen; glossy: a strong tight one (at the
     // default, 0.35, about what every part had before finishes).
@@ -19481,7 +19512,8 @@ fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
                     }
                     const vn: [3]f32 = if (smooth) |sn| sn[vi] else .{ @floatCast(n[0]), @floatCast(n[1]), @floatCast(n[2]) };
                     const dim = if (occl) |oc| scaled(fixed, aoFactor(oc[vi])) else fixed;
-                    verts[3 * at + j] = .{ .pos = p, .normal = vn, .colour = .{ dim.r, dim.g, dim.b, alpha } };
+                    const lk = ms.colour[k].look;
+                    verts[3 * at + j] = .{ .pos = p, .normal = vn, .colour = .{ dim.r, dim.g, dim.b, alpha }, .look = .{ @intFromFloat(@round(255 * std.math.clamp(lk.gloss, 0, 1))), @intFromFloat(@round(255 * std.math.clamp(lk.metallic, 0, 1))), 0, 0 } };
                 }
                 at += 1;
             }
@@ -19503,22 +19535,63 @@ fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
                 g.value_ptr.* = .{ .colour = col, .mixed = false };
             } else if (!std.mem.eql(u8, &g.value_ptr.colour, &col)) g.value_ptr.mixed = true;
         };
+        // Silhouette candidates: edges between two triangles of a curved
+        // face (their normals apart by more than half a degree, less
+        // than a crease), drawn by the GPU only where the outline runs.
+        const Side = struct { n: [3]f32, a: u32, b: u32 };
+        const Cand = struct { a: u32, b: u32, n0: [3]f32, n1: [3]f32 };
+        var halves: std.AutoHashMapUnmanaged([6]i32, Side) = .empty;
+        var cands: std.ArrayList(Cand) = .empty;
+        for (ms.tris, 0..) |t, k| {
+            if (isPlane(ms.colour[k])) continue;
+            const p0 = v64(ms.pos[t[0]]);
+            const nd = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
+            const n: [3]f32 = .{ @floatCast(nd[0]), @floatCast(nd[1]), @floatCast(nd[2]) };
+            for (0..3) |j| {
+                const a = t[j];
+                const b = t[(j + 1) % 3];
+                const ka = spotKey(ms.pos[a]);
+                const kb = spotKey(ms.pos[b]);
+                const lo_first = std.mem.order(i32, &ka, &kb) == .lt;
+                const key6: [6]i32 = if (lo_first) ka ++ kb else kb ++ ka;
+                const g = halves.getOrPut(ar, key6) catch return null;
+                if (!g.found_existing) {
+                    g.value_ptr.* = .{ .n = n, .a = a, .b = b };
+                    continue;
+                }
+                const o = g.value_ptr.*;
+                const c = o.n[0] * n[0] + o.n[1] * n[1] + o.n[2] * n[2];
+                if (c < 0.9999 and c > 0.17) cands.append(ar, .{ .a = o.a, .b = o.b, .n0 = o.n, .n1 = n }) catch return null;
+                _ = halves.remove(key6);
+            }
+        }
         var kept: usize = 0;
-        const everts = ar.alloc(gpu.EdgeVertex, 6 * ms.edges.len) catch return null;
+        const everts = ar.alloc(gpu.EdgeVertex, 6 * (ms.edges.len + cands.items.len)) catch return null;
         const corners = [6][2]f32{ .{ 0, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ 0, -1 }, .{ 1, 1 }, .{ 0, 1 } };
+        const Line = struct {
+            fn colour(fc: [4]u8) [4]u8 {
+                const lum = (0.3 * @as(f32, @floatFromInt(fc[0])) + 0.59 * @as(f32, @floatFromInt(fc[1])) + 0.11 * @as(f32, @floatFromInt(fc[2]))) / 255;
+                var ec: [4]u8 = .{ 0, 0, 0, 255 };
+                for (0..3) |ch| {
+                    const x: f32 = @floatFromInt(fc[ch]);
+                    ec[ch] = @intFromFloat(if (lum < 0.35) x + (255 - x) * 0.3 else x * 0.45);
+                }
+                return ec;
+            }
+        };
+        for (cands.items) |cd| {
+            const k = kept;
+            kept += 1;
+            const ec = Line.colour(vcol[cd.a]);
+            for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[cd.a], .p1 = ms.pos[cd.b], .corner = cn, .colour = ec, .n0 = cd.n0, .n1 = cd.n1 };
+        }
         for (ms.edges) |e| {
             const m0 = if (spots.get(spotKey(ms.pos[e[0]]))) |sp| sp.mixed else false;
             const m1 = if (spots.get(spotKey(ms.pos[e[1]]))) |sp| sp.mixed else false;
             if (m0 and m1) continue;
             const k = kept;
             kept += 1;
-            const fc = vcol[e[0]];
-            const lum = (0.3 * @as(f32, @floatFromInt(fc[0])) + 0.59 * @as(f32, @floatFromInt(fc[1])) + 0.11 * @as(f32, @floatFromInt(fc[2]))) / 255;
-            var ec: [4]u8 = .{ 0, 0, 0, 255 };
-            for (0..3) |ch| {
-                const x: f32 = @floatFromInt(fc[ch]);
-                ec[ch] = @intFromFloat(if (lum < 0.35) x + (255 - x) * 0.3 else x * 0.45);
-            }
+            const ec = Line.colour(vcol[e[0]]);
             for (corners, 0..) |cn, j| everts[6 * k + j] = .{ .p0 = ms.pos[e[0]], .p1 = ms.pos[e[1]], .corner = cn, .colour = ec };
         }
         if (!gpu.uploadMesh(key, verts, everts[0 .. 6 * kept], clear_from)) return null;
@@ -22273,10 +22346,11 @@ fn sheetsProperties() void {
     propText("Sheets", "{d}", .{state.model.sheets.items.len}, 1);
     // Graven's built-in sheets: a click adds a read-only copy (or shows
     // the one there is) and opens it beside the canvas.
-    propText("Built-in", "fastener sizes from the standards; color names", .{}, 2);
+    propText("Built-in", "fastener sizes from the standards; color names; 3D printing filaments", .{}, 2);
     keyButton(@src(), "add-iso-metric-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     keyButton(@src(), "add-unified-inch-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     keyButton(@src(), "add-css-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    keyButton(@src(), "add-my-filaments", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     keyButton(@src(), "import-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     if (labelSheetFind(undefined, label_store.sheet) == null) keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
@@ -28001,6 +28075,11 @@ const button_handlers = [_]ButtonHandler{
     handler("sheets.import-colours", struct {
         fn f(_: i32) void {
             askForFile(.import_colours);
+        }
+    }.f),
+    handler("sheets.add-my-filaments", struct {
+        fn f(_: i32) void {
+            addMyFilaments();
         }
     }.f),
     handler("sheets.add-css-colours", struct {

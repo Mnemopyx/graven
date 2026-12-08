@@ -96,15 +96,22 @@ pub const MeshVertex = extern struct {
     /// nodes kept apart at creases).
     normal: [3]f32,
     colour: [4]u8,
+    /// Its part's finish (`FabColour.look`), 0..255: gloss, metallic.
+    look: [4]u8 = .{ 89, 0, 0, 0 },
 };
 
 /// A feature edge's vertex: the segment's two ends (mm), which corner of
-/// its quad this is (end 0 or 1, side -1 or 1), and its colour.
+/// its quad this is (end 0 or 1, side -1 or 1), and its colour. A
+/// silhouette candidate (an edge inside a curved face) carries its two
+/// triangles' normals and is drawn only where one faces the viewer and
+/// the other away; a feature edge's are zero (always drawn).
 pub const EdgeVertex = extern struct {
     p0: [3]f32,
     p1: [3]f32,
     corner: [2]f32,
     colour: [4]u8,
+    n0: [3]f32 = .{ 0, 0, 0 },
+    n1: [3]f32 = .{ 0, 0, 0 },
 };
 
 const Code = struct { spv: []const u8, msl: []const u8 };
@@ -128,6 +135,8 @@ const EdgeUniforms = extern struct {
     /// Target width and height (pixels), half the line's width (pixels),
     /// its pull towards the viewer (depth).
     view: [4]f32,
+    /// The direction the camera looks (into the scene).
+    forward: [4]f32,
 };
 
 /// What a view draws into, kept while its size holds.
@@ -215,6 +224,7 @@ fn setup(dev: *c3.SDL_GPUDevice) ?State {
         .{ .location = 0, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(MeshVertex, "pos") },
         .{ .location = 1, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(MeshVertex, "normal") },
         .{ .location = 2, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, .offset = @offsetOf(MeshVertex, "colour") },
+        .{ .location = 3, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, .offset = @offsetOf(MeshVertex, "look") },
     };
     var ct = std.mem.zeroes(c3.SDL_GPUColorTargetDescription);
     ct.format = colour_format;
@@ -245,6 +255,8 @@ fn setup(dev: *c3.SDL_GPUDevice) ?State {
         .{ .location = 1, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(EdgeVertex, "p1") },
         .{ .location = 2, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = @offsetOf(EdgeVertex, "corner") },
         .{ .location = 3, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, .offset = @offsetOf(EdgeVertex, "colour") },
+        .{ .location = 4, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(EdgeVertex, "n0") },
+        .{ .location = 5, .buffer_slot = 0, .format = c3.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(EdgeVertex, "n1") },
     };
     var pe = pi;
     pe.vertex_shader = es;
@@ -471,7 +483,7 @@ pub fn drawMesh(slot: usize, area: dvui.Rect.Physical, cam: Camera) bool {
         // Pulled forward by about a pixel's worth of depth, at least a
         // hundredth of a millimetre.
         const pull: f32 = @floatCast(sz * @max(0.01, 1.5 / cam.ppm));
-        const eu: EdgeUniforms = .{ .clip = u.clip, .view = .{ @floatFromInt(w), @floatFromInt(h), cam.edge_half_px, pull } };
+        const eu: EdgeUniforms = .{ .clip = u.clip, .view = .{ @floatFromInt(w), @floatFromInt(h), cam.edge_half_px, pull }, .forward = l4(ax[2]) };
         c3.SDL_BindGPUGraphicsPipeline(pass, s.edge_pipeline);
         c3.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = s.ebuf, .offset = 0 }, 1);
         c3.SDL_PushGPUVertexUniformData(cmd, 0, &eu, @sizeOf(EdgeUniforms));

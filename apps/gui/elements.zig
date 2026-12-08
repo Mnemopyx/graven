@@ -1007,6 +1007,10 @@ pub const all = [_]Element{
     .{ .id = "sheet.cell.row", .kind = .value, .label = "Row" },
     .{ .id = "sheet.cell.slot", .kind = .value, .label = "Slot" },
     .{ .id = "sheet.cell.tile", .kind = .value, .label = "Tile" },
+    .{ .id = "sheet.cell.name", .kind = .value, .label = "Name" },
+    // The chosen cell's value under its column's name (a data sheet's own
+    // columns: Diameter, Material, Finish …); after every fixed id here.
+    .{ .id = "sheet.cell.*", .kind = .value, .label = "The cell's value, under its column's name" },
     .{ .id = "sheet.columns", .kind = .value, .label = "Columns" },
     .{ .id = "sheet.name", .kind = .value, .label = "Name" },
     .{ .id = "sheet.shown", .kind = .choice, .label = "Shown" },
@@ -1029,6 +1033,7 @@ pub const all = [_]Element{
     .{ .id = "sheets.built-in", .kind = .value, .label = "Built-in" },
     .{ .id = "sheets.add-iso-metric-screws", .kind = .button, .label = "ISO metric screws", .tip = "Add the built-in sheet of ISO metric coarse screws, M1.6 to M24 (pitch, clearance holes close, normal and loose, tap drill, nut across flats) to the document, read-only" },
     .{ .id = "sheets.add-unified-inch-screws", .kind = .button, .label = "Unified inch screws", .tip = "Add the built-in sheet of Unified inch screws, UNC and UNF #2 to 1 inch (threads per inch, clearance holes close, normal and loose with their drills, tap drill) to the document, read-only" },
+    .{ .id = "sheets.add-my-filaments", .kind = .button, .label = "My 3D printing filaments", .tip = "Your own sheet of filaments to edit, started from Graven's generic list (name, material, color, finish: matte, satin, glossy, silk, translucent; gloss and metallic 0 to 1): what extensions offer to show their results in, ahead of the built-in list" },
     .{ .id = "colour.choose", .kind = .button, .label = "Choose a color", .tip = "The document's colors and the named colors to choose from, with a search" },
     .{ .id = "colour.filter", .kind = .field, .label = "Find a color" },
     .{ .id = "colour.choices.*", .kind = .button, .label = "A color to take" },

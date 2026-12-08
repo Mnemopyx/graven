@@ -16266,3 +16266,13 @@ test "a builder's path drawn into a sketch: its width an expression of a paramet
     const p1 = try sk.store().point(.{ .geom = g, .role = .end });
     try std.testing.expectApproxEqAbs(34, @abs(p1.x - p0.x), 1e-6);
 }
+
+test "the filament list added and copied to edit" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const b = try m.addBuiltinSheet("fdm-filaments");
+    const mine = try m.copySheet(b, "My filaments");
+    const sh = m.sheets.items[m.sheetIndex(mine).?];
+    try std.testing.expect(sh.rows.items.len > 10);
+}

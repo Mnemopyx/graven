@@ -3209,3 +3209,20 @@ test "Layout: single column: one upright column, its text stacked a character at
     for (boxes[1..], boxes[0 .. boxes.len - 1]) |b, a| try std.testing.expect(b.y1 < a.y1);
     try saveAs(&r, scratch ++ "/single-column.graven");
 }
+
+test "My 3D printing filaments: an editable copy of the built-in list, opened" {
+    var r = try Run.start();
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    try r.run("sheets.add-my-filaments");
+    try r.frames(3);
+    const m = api.model();
+    const mine = for (m.sheets.items) |sh| {
+        if (std.mem.eql(u8, sh.name, "My filaments")) break sh;
+    } else return error.NoSheet;
+    try std.testing.expect(mine.rows.items.len > 10);
+    try std.testing.expect(mine.builtin.len == 0);
+    try std.testing.expectEqual(.sheet, api.activeView().kind);
+}
