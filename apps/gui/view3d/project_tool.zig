@@ -7,6 +7,7 @@ const app = @import("../main.zig");
 const camera3d = @import("camera3d.zig");
 const cut_view = @import("cut_view.zig");
 const shade3d = @import("shade3d.zig");
+const gen_objects = @import("../gen_objects.zig");
 
 /// The view the tool is on in, if any.
 pub var proj_tool: ?u8 = null;
@@ -39,7 +40,7 @@ fn projPick(si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d, sp: dvui.P
     var best: ?ProjHit = null;
     var best_t = std.math.inf(f64);
     for (app.state.model.spaces.items[si].generated.items) |g| {
-        const gc = app.genCache(g) orelse continue;
+        const gc = gen_objects.genCache(g) orelse continue;
         const at: [3]f64 = .{ g.at.x, g.at.y, 0 };
         for (gc.mesh.tris, 0..) |t, ti| {
             var v: [3][3]f64 = undefined;
@@ -132,7 +133,7 @@ pub fn projEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical,
 /// the one hit through shared vertices (OCCT gives each face its own).
 fn projFace(h: ProjHit, ax: [3][3]f64, cam: camera3d.Cam3d, cx: f64, cy: f64) void {
     const g = (app.state.model.generatedPtr(h.gen) orelse return).*;
-    const gc = app.genCache(g) orelse return;
+    const gc = gen_objects.genCache(g) orelse return;
     const ms = gc.mesh;
     if (h.tri >= ms.tris.len) return;
     const ar = dvui.currentWindow().arena();

@@ -74,6 +74,8 @@ const project_tool = @import("view3d/project_tool.zig");
 const shade3d = @import("view3d/shade3d.zig");
 const samples = @import("samples.zig");
 const test_api = @import("test_api.zig");
+const gen_objects = @import("gen_objects.zig");
+const sheet_view = @import("sheet_view.zig");
 /// What the GUI tests drive Graven through (apps/gui/test_api.zig).
 pub const testing_api = test_api.testing_api;
 
@@ -334,7 +336,7 @@ const Context = union(enum) {
     extensions,
     extension: usize,
 
-    fn key(c: Context) u64 {
+    pub fn key(c: Context) u64 {
         var h: std.hash.Wyhash = .init(0);
         std.hash.autoHash(&h, c);
         return h.final();
@@ -380,7 +382,7 @@ const Context = union(enum) {
             .flows => "Flows",
             .flow => "Flow",
             .sheets => "Sheets",
-            .sheet => |id| sheetKindName(id),
+            .sheet => |id| sheet_view.sheetKindName(id),
             .styles => "Text styles",
             .style => "Text style",
             .templates => "Style templates",
@@ -475,7 +477,7 @@ const Flat = struct {
     }
 
     /// Item for item; with `paths_only`, glyphs' pieces empty.
-    fn getWith(f: *Flat, r: *const layout.Render, faces: []const *layout.Face, paths_only: bool) ![]const Piece {
+    pub fn getWith(f: *Flat, r: *const layout.Render, faces: []const *layout.Face, paths_only: bool) ![]const Piece {
         const cache = if (paths_only) &f.paths else &f.map;
         if (cache.get(r)) |c| return c;
         const a = f.arena.allocator();
@@ -760,7 +762,7 @@ const Part = struct {
 /// start screen.
 pub var open_parts: std.ArrayList(*Part) = .empty;
 /// The part whose state is in the globals.
-var cur_part: usize = 0;
+pub var cur_part: usize = 0;
 var next_part_id: u32 = 1;
 /// The part's own globals as they start, kept from before anything ran:
 /// what a new part's are set to.
@@ -1127,10 +1129,10 @@ fn partStartKeys(wd: *dvui.WidgetData) void {
 // home page, a view of its own, shows its name and information, its parts
 // and files, and makes, loads or refers to parts and adds files and links.
 
-var project: graven_project.Project = undefined;
-var project_open = false;
+pub var project: graven_project.Project = undefined;
+pub var project_open = false;
 /// Its folder, once saved or opened (owned); null while untitled.
-var project_dir: ?[]u8 = null;
+pub var project_dir: ?[]u8 = null;
 
 /// The project, made untitled if none is open.
 fn ensureProject() void {
@@ -3191,11 +3193,11 @@ pub var doc_generation: u64 = 0;
 /// reading their deed's row): `Model.linked`, set again each frame from
 /// the other parts, open (their own model) or else read from their files
 /// (kept while the file is unchanged). A change in them re-solves.
-var linked_list: std.ArrayList(layout.model.LinkedSheet) = .empty;
+pub var linked_list: std.ArrayList(layout.model.LinkedSheet) = .empty;
 const LinkedFile = struct { path: []u8, mtime: i96, opened: layout.history.Opened };
 var linked_files: std.ArrayList(LinkedFile) = .empty;
 
-fn linkedFileModel(path: []const u8) ?*const layout.Model {
+pub fn linkedFileModel(path: []const u8) ?*const layout.Model {
     const st = std.Io.Dir.cwd().statFile(dvui.io, path, .{}) catch return null;
     const mt: i96 = st.mtime.nanoseconds;
     for (linked_files.items) |*lf| if (std.mem.eql(u8, lf.path, path)) {
@@ -3215,70 +3217,6 @@ fn linkedFileModel(path: []const u8) ?*const layout.Model {
     const p = state.gpa.dupe(u8, path) catch return null;
     linked_files.append(state.gpa, .{ .path = p, .mtime = mt, .opened = opened }) catch return null;
     return &linked_files.items[linked_files.items.len - 1].opened.model;
-}
-
-fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) void {
-    for (m.sheets.items) |*sh| {
-        if (sh.build == null) continue;
-        linked_list.append(state.gpa, .{ .part = stem, .sheet = sh }) catch return;
-        h.update(stem);
-        h.update(sh.name);
-        for (sh.rows.items) |r| {
-            h.update(r.key);
-            std.hash.autoHash(h, r.id);
-            for (r.cells.items) |c| h.update(c);
-        }
-    }
-}
-
-fn syncLinkedSheets() void {
-    linked_list.clearRetainingCapacity();
-    var h: std.hash.Wyhash = .init(0x11d);
-    if (project_open and open_parts.items.len > 0) {
-        const me = partStem(cur_part) orelse "";
-        for (open_parts.items, 0..) |op, j| {
-            if (j == cur_part) continue;
-            const stem = partStem(j) orelse continue;
-            if (std.mem.eql(u8, stem, me)) continue;
-            lendSheets(stem, &op.parked.state.model, &h);
-        }
-        if (project_dir) |dir| for (project.parts.items) |pt| {
-            const stem = std.fs.path.stem(pt.file);
-            if (std.mem.eql(u8, stem, me)) continue;
-            const open = for (open_parts.items, 0..) |_, j| {
-                if (partStem(j)) |s2| if (std.mem.eql(u8, s2, stem)) break true;
-            } else false;
-            if (open) continue;
-            const path = std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, pt.file }) catch continue;
-            const m = linkedFileModel(path) orelse continue;
-            lendSheets(stem, m, &h);
-        };
-    }
-    state.model.linked = linked_list.items;
-    const got = h.final();
-    // A change here, or in what is lent: references linked again (a cell
-    // typed while the other part was not lent yet links once it is).
-    const lent_changed = got != state.model.linked_hash;
-    if (lent_changed or state.model.revision != state.model.linked_rev) {
-        state.model.linked_hash = got;
-        if (linked_list.items.len > 0 or lent_changed) state.model.syncSheets() catch {};
-        if (lent_changed) state.model.revision += 1;
-        if (platform.env("GRAVEN_LINK_LOG") != null) {
-            var rows: usize = 0;
-            var ided: usize = 0;
-            for (linked_list.items) |ls| for (ls.sheet.rows.items) |r| {
-                rows += 1;
-                if (r.id != .none) ided += 1;
-            };
-            std.debug.print("linked: {d} sheets, {d} rows ({d} with ids), part {s}\n", .{ linked_list.items.len, rows, ided, partStem(cur_part) orelse "?" });
-            for (state.model.sheets.items, 0..) |sh, si| for (sh.rows.items, 0..) |_, ri| for (sh.columns.items, 0..) |_, ci| if (sh.measure(ci).kind == .reference and ri < 3) {
-                std.debug.print("  {s} row {d} col {d}: {s} -> {any}\n", .{ sh.name, ri, ci, sh.rows.items[ri].cells.items[ci], state.model.cellRef(si, ri, ci) });
-            };
-        }
-        // Seen as of now (a bump here made every frame a new revision:
-        // the 3D views were rebuilt without end).
-        state.model.linked_rev = state.model.revision;
-    }
 }
 
 /// Articles' page counts (plan 10) kept up with their text: a page more
@@ -3372,7 +3310,7 @@ fn followThreads(labels: *layout.Labels) !void {
 /// font changed.
 fn update() !void {
     followContext();
-    syncLinkedSheets();
+    sheet_view.syncLinkedSheets();
     // Articles' page counts from the last layout, while it is current
     // (a change re-solves below).
     if (!catching_up and state.placed_rev == state.model.revision) syncArticlePages();
@@ -3635,13 +3573,6 @@ pub fn panelBox(pi: usize) geom.Box {
     return .{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.w, .y1 = o.y + p.h };
 }
 
-/// A box in parent `pi`'s frame, moved into its space (onto the
-/// worksheet).
-pub fn onSheet(pi: Parent, b: geom.Box) geom.Box {
-    const o = parentOrigin(pi);
-    return .{ .x0 = b.x0 + o.x, .y0 = b.y0 + o.y, .x1 = b.x1 + o.x, .y1 = b.y1 + o.y };
-}
-
 /// Whether the document named on the command line has been opened.
 var opened_arg = false;
 
@@ -3782,7 +3713,7 @@ fn frame() !dvui.App.Result {
     if (env_sheet_frames < 30) env_sheet_frames += 1;
     if (!env_sheet_opened and env_sheet_frames >= 5) if (platform.env("GRAVEN_SHEET")) |which| if (layout.datasheets.builtin(which) != null) {
         env_sheet_opened = true;
-        addBuiltinSheet(which);
+        sheet_view.addBuiltinSheet(which);
     };
     // GRAVEN_FLOW=1: the workspace of the document's longest flow opened
     // (its galley), once; GRAVEN_FLOW=name: that flow's; =independent: the
@@ -4545,7 +4476,7 @@ fn initWriter() void {
     this_run = .{ .id = history.writerId(random), .device = device, .tool = history.tool_version };
 }
 
-fn nowSeconds() i64 {
+pub fn nowSeconds() i64 {
     return std.Io.Clock.real.now(dvui.io).toSeconds();
 }
 
@@ -4725,8 +4656,8 @@ fn discardAutosaved() void {
     if ((fileUnchanged(path) orelse false) and put(path, &d)) history.wroteDiscard(&hist, &d);
 }
 
-var import_count: u64 = 0;
-var import_status_buf: [320]u8 = undefined;
+pub var import_count: u64 = 0;
+pub var import_status_buf: [320]u8 = undefined;
 
 /// Where imported text goes: at the flow cursor; else at the end of the
 /// flow chosen in the Browser; else into a new flow, unplaced.
@@ -4843,22 +4774,10 @@ fn importText(path: []const u8) void {
     tell(import_status_buf[0 .. n + 1]);
 }
 
-/// The sheet to export: the one shown, else the one chosen.
-fn sheetToExport() ?layout.model.ObjectId {
-    if (activeKind() == .sheet) {
-        const id: layout.model.ObjectId = @enumFromInt(vl.views[vl.active].target);
-        if (state.model.sheetIndex(id) != null) return id;
-    }
-    if (state.context == .sheet) if (state.model.sheetIndex(state.context.sheet) != null) return state.context.sheet;
-    return null;
-}
-
-var sheet_export_name: [512]u8 = undefined;
-
 /// Where exports go at first (the owner, 2026-12-04): in a project with a
 /// folder, its exports/ folder; else beside the document; else "" (the
 /// working folder).
-fn exportDir() []const u8 {
+pub fn exportDir() []const u8 {
     const a = dvui.currentWindow().arena();
     if (project_dir) |d| return std.fs.path.join(a, &.{ d, layout.produce.exports_dir }) catch d;
     return if (file_path) |fp| (std.fs.path.dirname(fp) orelse "") else "";
@@ -4869,18 +4788,6 @@ fn exportDir() []const u8 {
 fn makeFolderFor(path: []const u8) void {
     const dir = std.fs.path.dirname(path) orelse return;
     std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {};
-}
-
-/// The file a sheet is exported to at first: its name, `.csv`, beside the
-/// document when it has a file.
-fn sheetExportName() []const u8 {
-    const id = sheetToExport() orelse return "";
-    const name = state.model.sheets.items[state.model.sheetIndex(id).?].name;
-    const dir = exportDir();
-    return (if (dir.len > 0)
-        std.fmt.bufPrint(&sheet_export_name, "{s}/{s}.csv", .{ dir, name })
-    else
-        std.fmt.bufPrint(&sheet_export_name, "{s}.csv", .{name})) catch "legends.csv";
 }
 
 var threemf_name: [600]u8 = undefined;
@@ -4996,7 +4903,7 @@ fn exportMesh(path_in: []const u8) void {
                 parts.append(a, .{ .name = pn.name, .slabs = slabs, .offset = .{ o.x, o.y }, .rounds = layout.fab.rounds(a, pn.fab) catch &.{} }) catch return;
             }
             if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
-                const gc = genCache(g) orelse continue;
+                const gc = gen_objects.genCache(g) orelse continue;
                 const s = gc.solid orelse continue;
                 const cl = gc.colour.color;
                 solids.append(a, .{ .name = g.name, .solid = s, .at = .{ g.at.x, g.at.y }, .rgb = .{ @as(f64, @floatFromInt(cl.r)) / 255, @as(f64, @floatFromInt(cl.g)) / 255, @as(f64, @floatFromInt(cl.b)) / 255 } }) catch return;
@@ -5081,102 +4988,6 @@ fn exportDrawingSvg(path: []const u8, outlined: bool) void {
         (data.len + 1023) / 1024,
         if (pending) "; changes not yet accepted (Update) are left out" else "",
     }) catch "Exported. ";
-}
-
-/// Writes the sheet to export as CSV at `path`.
-fn exportSheet(path: []const u8) void {
-    const id = sheetToExport() orelse return;
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
-    defer arena.deinit();
-    const csv = layout.import.sheetToCsv(arena.allocator(), &state.model, id) catch {
-        tell("The sheet could not be written out. ");
-        return;
-    };
-    std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = csv }) catch {
-        tell("That file could not be written. ");
-        return;
-    };
-    const sh = state.model.sheets.items[state.model.sheetIndex(id).?];
-    tell(std.fmt.bufPrint(&import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ sh.rows.items.len, if (sh.rows.items.len == 1) "" else "s", sh.columns.items.len + 1, if (sh.columns.items.len == 0) "" else "s", std.fs.path.basename(path) }) catch "Exported. ");
-}
-
-/// Where a legend table goes: into the sheet shown or chosen; else a new
-/// sheet over the grid, track or panel chosen.
-fn sheetImportTarget() ?layout.import.SheetTarget {
-    const m = &state.model;
-    if (activeKind() == .sheet) {
-        const id: layout.model.ObjectId = @enumFromInt(vl.views[vl.active].target);
-        if (m.sheetIndex(id) != null) return .{ .into = id };
-    }
-    return switch (state.context) {
-        .sheet => |id| if (m.sheetIndex(id) != null) .{ .into = id } else null,
-        .grid => |g| .{ .new = .{ .name = "Legends", .scope = m.gridsIn(g.parent)[g.index].id } },
-        .region => |r| .{ .new = .{ .name = "Legends", .scope = m.regionsIn(r.parent)[r.region].id } },
-        .panel => |pi| .{ .new = .{ .name = "Legends", .scope = m.panels.items[pi].id } },
-        else => null,
-    };
-}
-
-var sheet_import_title: [160]u8 = undefined;
-
-fn sheetImportTitle() []const u8 {
-    const t = sheetImportTarget() orelse return "Import a legend sheet (CSV)";
-    return switch (t) {
-        .into => |id| std.fmt.bufPrint(&sheet_import_title, "Import a table (CSV) into {s}", .{state.model.sheets.items[state.model.sheetIndex(id).?].name}) catch "Import a table into the sheet",
-        .new => "Import a table (CSV) as a new legend sheet",
-    };
-}
-
-/// Reads the table at `path` (CSV, or tab- or semicolon-separated) into a
-/// legend sheet (see `sheetImportTarget`), recording where it came from,
-/// as one undoable step; a new sheet opens beside the canvas.
-fn importSheet(path: []const u8) void {
-    var target = sheetImportTarget() orelse return;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(16 << 20)) catch {
-        tell("That file could not be read. ");
-        return;
-    };
-    defer state.gpa.free(bytes);
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
-    defer arena.deinit();
-    const aa = arena.allocator();
-    const table = layout.import.parseTable(aa, bytes) catch return;
-    if (table.rows.len < 2) {
-        tell("That table has no rows under its header. ");
-        return;
-    }
-    // A new sheet is named after the file, as an identifier
-    // (keyboard-legends.csv: keyboardLegends), numbered if taken.
-    var sheet_name_buf: [100]u8 = undefined;
-    if (target == .new) {
-        const stem = std.fs.path.stem(path);
-        target.new.name = state.model.freshOrSame(&sheet_name_buf, .sheets, stem, "Legends");
-    }
-    import_count += 1;
-    const key = mergeKey(.{ "sheet import", import_count });
-    const rep = layout.import.sheetFromTable(state.gpa, &hist, &state.model, key, target, table) catch {
-        tell("The table could not be imported. ");
-        return;
-    };
-    {
-        const abs = std.fs.path.resolve(aa, &.{path}) catch path;
-        const doc_dir: ?[]const u8 = if (file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
-        const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
-        const hash = layout.import.sha256Hex(bytes);
-        if (uri.len > 0) _ = hist.doMerged(&state.model, key, .addSheetSource, .{ rep.sheet, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
-    }
-    if (target == .new) openBeside(.{ .kind = .sheet, .target = @intFromEnum(rep.sheet) });
-    var probs_rows: std.ArrayList(usize) = .empty;
-    var probs_cols: std.ArrayList(usize) = .empty;
-    state.model.sheetProblems(aa, rep.sheet, &probs_rows, &probs_cols) catch {};
-    const msg = std.fmt.bufPrint(&import_status_buf, "Imported: {d} row{s} matched, {d} added, {d} column{s} added, {d} cell{s} set.{s}{s}{s} ", .{
-        rep.rows_matched,                                  if (rep.rows_matched == 1) "" else "s",
-        rep.rows_added,                                    rep.columns_added,
-        if (rep.columns_added == 1) "" else "s",           rep.cells_set,
-        if (rep.cells_set == 1) "" else "s",               if (rep.repeated > 0) " A name came twice: the later row stands." else "",
-        if (probs_rows.items.len > 0) " Some rows name no key here (marked)." else "", if (probs_cols.items.len > 0) " Some columns match no slot (marked)." else "",
-    }) catch "Imported. ";
-    tell(msg);
 }
 
 /// Reads the palette at `path` (`layout.palette`) into a colour sheet of
@@ -5618,7 +5429,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
         .open_profile => dvui.dialogNativeFileOpen(a, .{ .title = i18n.text("The screen's color profile"), .filters = &.{ "*.icc", "*.icm" }, .filter_description = "ICC profiles" }) catch null,
         .save_as => dvui.dialogNativeFileSave(a, .{ .title = "Save the document as", .path = saveAsName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven documents" }) catch null,
         .export_part => dvui.dialogNativeFileSave(a, .{ .title = "Export the part, self-contained", .path = selfContainedName(), .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven parts" }) catch null,
-        .export_sheet => dvui.dialogNativeFileSave(a, .{ .title = "Export the legend sheet", .path = sheetExportName(), .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
+        .export_sheet => dvui.dialogNativeFileSave(a, .{ .title = "Export the legend sheet", .path = sheet_view.sheetExportName(), .filters = &.{"*.csv"}, .filter_description = "CSV files" }) catch null,
         .export_3mf => dvui.dialogNativeFileSave(a, .{ .title = "Export the panel as 3MF", .path = threeMfName(), .filters = &.{"*.3mf"}, .filter_description = "3MF files" }) catch null,
         .export_mesh => dvui.dialogNativeFileSave(a, .{ .title = "Export the 3D view as glTF or OBJ", .path = meshExportName(), .filters = &.{ "*.glb", "*.gltf", "*.obj" }, .filter_description = "glTF (.glb, .gltf) or OBJ" }) catch null,
         .export_drawing => dvui.dialogNativeFileSave(a, .{ .title = i18n.text("Export the drawing as SVG (centerlines)"), .path = drawingSvgName(), .filters = &.{"*.svg"}, .filter_description = "SVG drawings" }) catch null,
@@ -5644,7 +5455,7 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
         .add_link => addProjectLink(path),
         .open => openFile(path),
         .import_text => importText(path),
-        .import_sheet => importSheet(path),
+        .import_sheet => sheet_view.importSheet(path),
         .import_colours => importColours(path),
         .import_figure => importFigure(path),
         .replace_figure => replaceFigureFrom(path),
@@ -5654,7 +5465,7 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
         },
         .export_sheet => {
             makeFolderFor(path);
-            exportSheet(path);
+            sheet_view.exportSheet(path);
         },
         .export_3mf => {
             makeFolderFor(path);
@@ -5723,7 +5534,7 @@ fn filePrompt(kind: FilePromptKind) void {
         .open => "Open a part or a project (a .graven, a project's folder or its graven-project.toml)",
         .save_as => "Save the document as",
         .import_text => importTitle(),
-        .import_sheet => sheetImportTitle(),
+        .import_sheet => sheet_view.sheetImportTitle(),
         .import_colours => i18n.text("Import colors: a palette (Adobe .ase, GIMP .gpl, or a CSV of names and colors)"),
         .import_figure => "Import a figure from an SVG file",
         .replace_figure => "Replace the figure's drawing from an SVG file",
@@ -5754,7 +5565,7 @@ fn filePrompt(kind: FilePromptKind) void {
             .save_as => saveAsName(),
             .save_project => project_dir orelse "",
             .export_part => selfContainedName(),
-            .export_sheet => sheetExportName(),
+            .export_sheet => sheet_view.sheetExportName(),
             .export_3mf => threeMfName(),
             .export_mesh => meshExportName(),
             .export_drawing, .export_drawing_outlined => drawingSvgName(),
@@ -5877,7 +5688,7 @@ const Abandoned = struct {
 };
 
 /// An action that cannot fail but for memory to log it.
-fn actV(comptime tag: history.Tag, args: history.Args(@tagName(tag))) void {
+pub fn actV(comptime tag: history.Tag, args: history.Args(@tagName(tag))) void {
     const before = Abandoned.now();
     hist.do(&state.model, tag, args) catch {
         tell("That change could not be recorded. ");
@@ -5945,14 +5756,14 @@ fn newFieldStep() void {
 
 /// An action that joins the step before when that had the same `key`: a
 /// run of nudges, or typing, undone as one.
-fn actM(key: u64, comptime tag: history.Tag, args: history.Args(@tagName(tag))) history.Error!history.Result(@tagName(tag)) {
+pub fn actM(key: u64, comptime tag: history.Tag, args: history.Args(@tagName(tag))) history.Error!history.Result(@tagName(tag)) {
     const before = Abandoned.now();
     const r = try hist.doMerged(&state.model, key, tag, args);
     before.dropNew();
     return r;
 }
 
-fn mergeKey(parts: anytype) u64 {
+pub fn mergeKey(parts: anytype) u64 {
     var h: std.hash.Wyhash = .init(0);
     std.hash.autoHashStrat(&h, parts, .Deep);
     return h.final();
@@ -5980,7 +5791,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
     // Unfinished, outside developer mode: nothing runs it.
     if (maturity.hidden(keymap.R.actionName(inv.action))) return false;
     guideHeard(keymap.R.actionName(inv.action));
-    extHeard(keymap.R.actionName(inv.action));
+    gen_objects.extHeard(keymap.R.actionName(inv.action));
     switch (inv.action) {
         kact("tools.wasm-widgets") => {
             showExtension(wasm_widgets.chosen);
@@ -6371,7 +6182,7 @@ fn loadPrefs() void {
     // GRAVEN_WASM=1: the Wasm widgets window open from the start.
     // Installed extensions (zips in the extensions folder), before
     // anything names one.
-    wasm_widgets.pick_source = pickChoices;
+    wasm_widgets.pick_source = gen_objects.pickChoices;
     wasm_widgets.loadInstalled();
     if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
         ext_open_pending = true;
@@ -6823,7 +6634,7 @@ fn placeGenerated(index: usize) void {
     var buf: [2048]u8 = undefined;
     const args = wasm_widgets.currentArgs(&buf, index, 0) orelse return;
     var right: ?f64 = null;
-    for (state.model.spaces.items[ci].generated.items) |g| if (genCache(g)) |gc| {
+    for (state.model.spaces.items[ci].generated.items) |g| if (gen_objects.genCache(g)) |gc| {
         right = @max(right orelse -std.math.inf(f64), g.at.x + gc.box.x1);
     };
     const x = &wasm_widgets.exts[index];
@@ -6831,7 +6642,7 @@ fn placeGenerated(index: usize) void {
         tell("It could not be placed. ");
         return;
     };
-    if (right) |r| if (state.model.generatedPtr(id)) |g| if (genCache(g.*)) |gc| {
+    if (right) |r| if (state.model.generatedPtr(id)) |g| if (gen_objects.genCache(g.*)) |gc| {
         _ = hist.join(&state.model, .moveGenerated, .{ id, geom.Point{ .x = r + 10 - gc.box.x0, .y = 0 } }) catch {};
     };
     state.context = .{ .generated = id };
@@ -6855,46 +6666,7 @@ fn extensionView(v: u8) void {
     // Which extension it shows is chosen from the ribbon's Extensions
     // key (its pull-down), not here (the owner, 2026-12-07).
     wasm_widgets.app = app_host;
-    wasm_widgets.bodyOf(index, tell, extMade, null);
-}
-
-/// Generated object `g`'s box seen from above, where it stands.
-fn genBox(g: layout.model.Generated, gc: *const GenCache) geom.Box {
-    return .{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 };
-}
-
-/// The generated object in the shown space whose box (seen from above)
-/// holds worksheet point `p`: the last drawn, on top, first.
-fn generatedAt(p: geom.Point) ?ObjectId {
-    if (shown_space >= state.model.spaces.items.len) return null;
-    const list = state.model.spaces.items[shown_space].generated.items;
-    var k = list.len;
-    while (k > 0) {
-        k -= 1;
-        const gc = genCache(list[k]) orelse continue;
-        if (contains(genBox(list[k], gc), p)) return list[k].id;
-    }
-    return null;
-}
-
-/// A generated object being dragged: where the drag began and where the
-/// object stood then; one undo step for the whole drag.
-var gen_drag: ?struct { id: ObjectId, start: geom.Point, at0: geom.Point, key: u64 } = null;
-
-/// The dragged generated object moved with the pointer, its box snapped
-/// onto other objects' edges and centres, lines and the grid.
-fn genDragTo(p: geom.Point) void {
-    const d = gen_drag orelse return;
-    const g = state.model.generatedPtr(d.id) orelse return;
-    const gc = genCache(g.*) orelse return;
-    var dx = p.x - d.start.x;
-    var dy = p.y - d.start.y;
-    snap_guide = .{};
-    const b0: geom.Box = .{ .x0 = d.at0.x + gc.box.x0, .y0 = d.at0.y + gc.box.y0, .x1 = d.at0.x + gc.box.x1, .y1 = d.at0.y + gc.box.y1 };
-    const sh = snapMove(b0, dx, dy, 0, 2, &.{});
-    dx = sh.x;
-    dy = sh.y;
-    _ = actM(d.key, .moveGenerated, .{ d.id, geom.Point{ .x = d.at0.x + dx, .y = d.at0.y + dy } }) catch {};
+    wasm_widgets.bodyOf(index, tell, gen_objects.extMade, null);
 }
 
 /// Moves the chosen generated object the way an arrow points, by the
@@ -6916,609 +6688,35 @@ fn moveGeneratedKey(code: dvui.enums.Key) bool {
     return true;
 }
 
-/// What Properties last loaded into the extension's parameters: the
-/// object and its arguments (hashed), so an undo shows again.
-var gen_props_loaded: u64 = 0;
-
-/// A generated object's properties: its parameters, from its operation's
-/// declared schema; a change remakes it (once the pointer lets go of a
-/// slider, so a drag is one remake). Then where it stands, Export as STEP.
-fn generatedProperties(id: ObjectId) void {
-    const saved_group = pushGroup("generated");
-    defer popGroup(saved_group);
-    const g = state.model.generatedPtr(id) orelse return;
-    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
-    const index = wasm_widgets.indexOf(g.extension) orelse {
-        dvui.labelNoFmt(@src(), "Its extension is not available.", .{}, .{});
-        return;
-    };
-    const oi = for (wasm_widgets.exts[index].ops, 0..) |o, i| {
-        if (std.mem.eql(u8, o.name, g.operation)) break i;
-    } else blk: {
-        _ = wasm_widgets.ready(index);
-        break :blk for (wasm_widgets.exts[index].ops, 0..) |o, i| {
-            if (std.mem.eql(u8, o.name, g.operation)) break i;
-        } else {
-            dvui.labelNoFmt(@src(), "Its extension has no such operation.", .{}, .{});
-            return;
-        };
-    };
-    const op = wasm_widgets.operation(index, oi) orelse return;
-    const h = std.hash.Wyhash.hash(@intFromEnum(id), g.args);
-    if (gen_props_loaded != h) {
-        wasm_widgets.loadArgs(index, oi, g.args);
-        gen_props_loaded = h;
-    }
-    dvui.labelNoFmt(@src(), g.name, .{}, .{ .font = dvui.Font.theme(.heading) });
-    {
-        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 6 } });
-        tl.addText(op.description, .{ .color_text = .{ .color = muted } });
-        tl.deinit();
-    }
-    _ = wasm_widgets.paramRows(op);
-    var buf: [2048]u8 = undefined;
-    if (wasm_widgets.currentArgs(&buf, index, oi)) |args| {
-        if (!std.mem.eql(u8, args, g.args) and dvui.captureMouseGet(null) == null) {
-            _ = act(.setGeneratedArgs, .{ id, args }) catch tell("It could not be changed. ");
-            if (state.model.generatedPtr(id)) |ng| gen_props_loaded = std.hash.Wyhash.hash(@intFromEnum(id), ng.args);
-        }
-    }
-    const gnow = state.model.generatedPtr(id) orelse return;
-    const gc = genCache(gnow.*);
-    var lb: [160]u8 = undefined;
-    const x = wasm_widgets.exts[index];
-    const line = if (gc) |c|
-        std.fmt.bufPrint(&lb, "{d:.1} x {d:.1} mm, at ({d:.1}, {d:.1}) · made by the {s} extension (Wasm)", .{ c.box.width(), c.box.height(), gnow.at.x, gnow.at.y, x.name }) catch ""
-    else
-        std.fmt.bufPrint(&lb, "Its extension could not make it · {s}", .{x.name}) catch "";
-    dvui.labelNoFmt(@src(), line, .{}, .{ .margin = .{ .y = 6 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = muted } });
-    if (gc) |c| if (dvui.button(@src(), "Export as STEP", .{}, .{ .margin = .{ .y = 4 } })) extExport(gnow.*, c);
-    if (gc) |c| projectionRows(id, c);
-}
-
-/// A face of a 3D object's box a sketch is projected onto (its plane's
-/// normal outward, the sketch's y up the face, or away from the front
-/// on top and bottom; the origin the object's own, carried onto it).
-const ProjectionFace = enum {
-    top,
-    bottom,
-    front,
-    back,
-    left,
-    right,
-    const names = [_][]const u8{ "Top", "Bottom", "Front", "Back", "Left", "Right" };
-
-    /// Its plane on the box `lo`..`hi` (the object's own frame).
-    fn plane(f: ProjectionFace, lo: [3]f64, hi: [3]f64) struct { o: [3]f64, x: [3]f64, n: [3]f64 } {
-        return switch (f) {
-            .top => .{ .o = .{ 0, 0, hi[2] }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } },
-            .bottom => .{ .o = .{ 0, 0, lo[2] }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, -1 } },
-            .front => .{ .o = .{ 0, lo[1], 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } },
-            .back => .{ .o = .{ 0, hi[1], 0 }, .x = .{ -1, 0, 0 }, .n = .{ 0, 1, 0 } },
-            .left => .{ .o = .{ lo[0], 0, 0 }, .x = .{ 0, -1, 0 }, .n = .{ -1, 0, 0 } },
-            .right => .{ .o = .{ hi[0], 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } },
-        };
-    }
-
-    /// The face a plane's normal points out of, if it is one of these.
-    fn of(n: [3]f64) ?ProjectionFace {
-        for (0..names.len) |k| {
-            const f: ProjectionFace = @enumFromInt(k);
-            const q = f.plane(@splat(0), @splat(0)).n;
-            if (shade3d.vdot(q, n) > 1 - 1e-9) return f;
-        }
-        return null;
-    }
-};
-
-/// The box of generated object `gc`'s mesh, in its own frame.
-pub fn genBox3(gc: *const GenCache) struct { lo: [3]f64, hi: [3]f64 } {
-    var lo: [3]f64 = @splat(std.math.inf(f64));
-    var hi: [3]f64 = @splat(-std.math.inf(f64));
-    for (gc.mesh.pos) |p| for (0..3) |k| {
-        lo[k] = @min(lo[k], p[k]);
-        hi[k] = @max(hi[k], p[k]);
-    };
-    return .{ .lo = lo, .hi = hi };
-}
-
-/// A projection of `sketch` from face `f` of generated object `g` (its
-/// box as made, `gc`), in the space's frame, as `mode`.
-pub fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generated, gc: *const GenCache, mode: layout.model.ProjectionMode) layout.model.Projection {
-    const b = genBox3(gc);
-    const pl = f.plane(b.lo, b.hi);
-    return .{
-        .sketch = sketch,
-        .origin = .{ pl.o[0] + g.at.x, pl.o[1] + g.at.y, pl.o[2] },
-        .x = pl.x,
-        .normal = pl.n,
-        .mode = mode,
-        .depth = if (mode == .follow or mode == .first_hit) 1 else null,
-        .targets = if (mode == .through) (dvui.currentWindow().arena().dupe(ObjectId, &.{g.id}) catch &.{}) else &.{},
-    };
-}
-
-fn optEql(a: ?f64, b: ?f64) bool {
+pub fn optEql(a: ?f64, b: ?f64) bool {
     return if (a) |x| (if (b) |y| x == y else false) else b == null;
 }
 
-fn projectionEql(a: layout.model.Projection, b: layout.model.Projection) bool {
-    return a.sketch == b.sketch and std.mem.eql(f64, &a.origin, &b.origin) and std.mem.eql(f64, &a.x, &b.x) and std.mem.eql(f64, &a.normal, &b.normal) and
-        a.mode == b.mode and optEql(a.depth, b.depth) and a.raise == b.raise and std.mem.eql(ObjectId, a.targets, b.targets) and (a.keep == null) == (b.keep == null);
-}
-
-/// What projections keep, unless they say otherwise.
-pub const kept_colour: layout.model.FabColour = .{ .name = "Kept", .color = .{ .r = 0x3e, .g = 0x8e, .b = 0xc9 } };
-
-/// The projections of generated object `id`'s space (sketches projected
-/// into its objects), each its sketch, mode, depth, the face of this
-/// object it starts from, whether it passes through this object, whether
-/// it keeps what it removes; and one to add.
-fn projectionRows(id: ObjectId, gc: *const GenCache) void {
-    const g = (state.model.generatedPtr(id) orelse return).*;
-    const si = spaceOfGenerated(id) orelse return;
-    const m = &state.model;
-    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
-    const small: dvui.Options = .{ .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 }, .margin = .{ .w = 2 }, .font = dvui.Font.theme(.body).larger(-2), .gravity_y = 0.5 };
-    dvui.labelNoFmt(@src(), "Projections", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
-    {
-        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
-        tl.addText("Sketches cast against their plane's normal until they meet a shell, then on as their mode says.", .{ .color_text = .{ .color = muted } });
-        tl.deinit();
-    }
-    const ar = dvui.currentWindow().arena();
-    var names: std.ArrayList([]const u8) = .empty;
-    var ids: std.ArrayList(ObjectId) = .empty;
-    for (m.sketches.items) |*it| {
-        names.append(ar, it.name) catch return;
-        ids.append(ar, it.id) catch return;
-    }
-    const modes = [_][]const u8{ "First hit", "Through", "Single wall", "Follow surface" };
-    for (m.spaces.items[si].projections.items, 0..) |p, i| {
-        var item = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = i, .expand = .horizontal, .margin = .{ .y = 6 } });
-        defer item.deinit();
-        var next = p;
-        var gone = false;
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-            defer row.deinit();
-            dvui.labelNoFmt(@src(), p.name, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-1), .min_size_content = .{ .w = 80 } });
-            var sk: usize = std.mem.indexOfScalar(ObjectId, ids.items, p.sketch) orelse 0;
-            if (dvui.dropdown(@src(), names.items, .{ .choice = &sk }, .{}, .{ .min_size_content = .{ .w = 100 }, .gravity_y = 0.5 })) next.sketch = ids.items[sk];
-            if (dvui.button(@src(), "Remove", .{}, small.override(.{ .margin = .{ .x = 6 } }))) gone = true;
-        }
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
-            defer row.deinit();
-            for (modes, 0..) |mname, k| {
-                const on = @intFromEnum(p.mode) == k;
-                if (dvui.button(@src(), mname, .{}, small.override(.{ .id_extra = k, .style = if (on) .highlight else .control })) and !on) {
-                    next.mode = @enumFromInt(k);
-                    if (next.mode == .follow and next.depth == null) next.depth = 1;
-                }
-            }
-        }
-        if (p.mode == .first_hit or p.mode == .follow) {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
-            defer row.deinit();
-            var depth: f64 = p.depth orelse 0;
-            const te = dvui.textEntryNumber(@src(), f64, .{ .value = &depth, .min = 0, .max = 10000 }, (dvui.Options{ .gravity_y = 0.5 }).min_sizeM(4, 1));
-            if (te.enter_pressed and te.value == .Valid) next.depth = if (depth > 0) depth else if (p.mode == .follow) p.depth else null;
-            dvui.labelNoFmt(@src(), switch (p.mode) {
-                .first_hit => if (p.depth == null) "mm (through the first piece)" else "mm deep from the first shell",
-                .follow => "mm along the surface",
-                else => "",
-            }, .{}, .{ .gravity_y = 0.5 });
-            if (p.mode == .follow) {
-                var raise = p.raise;
-                if (dvui.checkbox(@src(), &raise, "Build out", .{ .gravity_y = 0.5, .margin = .{ .x = 8 } })) next.raise = raise;
-            }
-        }
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
-            defer row.deinit();
-            if (p.mode == .through) {
-                const in = p.targets.len == 0 or std.mem.indexOfScalar(ObjectId, p.targets, id) != null;
-                var through = in;
-                if (dvui.checkbox(@src(), &through, "Through this object", .{ .gravity_y = 0.5 })) {
-                    var ts: std.ArrayList(ObjectId) = .empty;
-                    if (p.targets.len == 0) {
-                        for (m.spaces.items[si].generated.items) |og| if (og.id != id) ts.append(ar, og.id) catch {};
-                    } else for (p.targets) |t| if (t != id) ts.append(ar, t) catch {};
-                    if (through) ts.append(ar, id) catch {};
-                    next.targets = ts.items;
-                }
-            }
-            var keep = p.keep != null;
-            if (dvui.checkbox(@src(), &keep, if (p.mode == .follow and p.raise) "Built in its own colour" else "Keep what it removes", .{ .gravity_y = 0.5, .margin = .{ .x = 8 } })) next.keep = if (keep) kept_colour else null;
-        }
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
-            defer row.deinit();
-            dvui.labelNoFmt(@src(), "From this object's", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = muted }, .margin = .{ .w = 4 } });
-            for (ProjectionFace.names, 0..) |fname, k| {
-                const f: ProjectionFace = @enumFromInt(k);
-                const want = projectionOn(p.sketch, f, g, gc, p.mode);
-                const on = std.mem.eql(f64, &want.origin, &p.origin) and std.mem.eql(f64, &want.normal, &p.normal);
-                if (dvui.button(@src(), fname, .{}, small.override(.{ .id_extra = k, .style = if (on) .highlight else .control })) and !on) {
-                    next.origin = want.origin;
-                    next.x = want.x;
-                    next.normal = want.normal;
-                }
-            }
-        }
-        if (gone) {
-            _ = act(.removeProjection, .{p.id}) catch tell("It could not be removed. ");
-            return;
-        }
-        if (!projectionEql(next, p)) {
-            _ = act(.setProjection, .{ p.id, next }) catch tell("It could not be changed. ");
-            return;
-        }
-    }
-    if (ids.items.len == 0) {
-        dvui.labelNoFmt(@src(), "Draw a sketch to project one into it.", .{}, .{ .color_text = .{ .color = muted } });
-    } else if (dvui.button(@src(), "Project a sketch into it", .{}, .{ .margin = .{ .y = 4 } })) {
-        // The newest sketch, from the front, through this object.
-        _ = act(.addProjection, .{ si, projectionOn(ids.items[ids.items.len - 1], .front, g, gc, .through) }) catch tell("It could not be projected. ");
-    }
-}
-
-/// What a generated object is made into, kept for its arguments: the
-/// solid, its mesh (in its own frame), the mesh seen from above, its box.
-const GenCache = struct {
-    args_hash: u64,
-    /// What it is shown in (`genColourFor`).
-    colour: layout.model.FabColour = gen_colour,
-    arena: std.heap.ArenaAllocator,
-    solid: ?*occt3d.Solid,
-    mesh: occt3d.Mesh,
-    top: layout.threemf.Mesh,
-    box: geom.Box,
-};
-var gen_cache: std.AutoHashMapUnmanaged(ObjectId, GenCache) = .empty;
-const gen_colour: layout.model.FabColour = .{ .name = "PLA", .color = .{ .r = 0xd9, .g = 0x8a, .b = 0x4e } };
-
-// Filaments (the owner, 2026-12-08: an extension asks for the material its
-// result is shown in, "generally pulled from FDM 3D filament selections",
-// kept in a sheet of filament colours and finishes) ------------------------
-
-/// The filaments on offer: the document's own filament sheets (any with
-/// a Finish column) first, then the built-in list; worked out again when
-/// the document changes, kept in `filament_arena` until then.
-var filament_arena: ?std.heap.ArenaAllocator = null;
-var filament_rev: u64 = std.math.maxInt(u64);
-var filament_gen: u64 = std.math.maxInt(u64);
-var filament_list: []const layout.model.FabColour = &.{};
-var filament_names: []const []const u8 = &.{};
-/// What the filament list holds, hashed: generated objects are made again
-/// (their colour and finish) when it changes, not on every edit.
-var filament_stamp: u64 = 0;
-
-fn filaments() []const layout.model.FabColour {
-    if (filament_rev == state.model.revision and filament_gen == doc_generation) return filament_list;
-    if (filament_arena) |*ar| ar.deinit();
-    filament_arena = .init(state.gpa);
-    const a = filament_arena.?.allocator();
-    filament_rev = state.model.revision;
-    filament_gen = doc_generation;
-    var list: std.ArrayList(layout.model.FabColour) = .empty;
-    var names: std.ArrayList([]const u8) = .empty;
-    const Row = struct {
-        fn add(al: std.mem.Allocator, l: *std.ArrayList(layout.model.FabColour), ns: *std.ArrayList([]const u8), name: []const u8, colour_cell: []const u8, gloss: ?f64, metal: ?f64) void {
-            for (ns.items) |n| if (std.mem.eql(u8, n, name)) return;
-            const v = layout.colour.parse(colour_cell) orelse return;
-            const nm = al.dupe(u8, name) catch return;
-            l.append(al, .{ .name = nm, .color = v.toSrgb(), .look = .{ .gloss = @floatCast(std.math.clamp(gloss orelse 0.35, 0, 1)), .metallic = @floatCast(std.math.clamp(metal orelse 0, 0, 1)) } }) catch return;
-            ns.append(al, nm) catch return;
-        }
-    };
-    // The document's sheets with a Finish column: the user's own spools.
-    for (state.model.sheets.items) |sh| {
-        var finish: ?usize = null;
-        var col: ?usize = null;
-        var gloss: ?usize = null;
-        var metal: ?usize = null;
-        for (sh.columns.items, 0..) |cn, ci| {
-            if (std.ascii.eqlIgnoreCase(cn, "Finish")) finish = ci;
-            if (std.ascii.eqlIgnoreCase(cn, "Gloss")) gloss = ci;
-            if (std.ascii.eqlIgnoreCase(cn, "Metallic")) metal = ci;
-            if (col == null and ci < sh.measures.items.len and sh.measures.items[ci].kind == .colour) col = ci;
-        }
-        if (finish == null or col == null) continue;
-        for (sh.rows.items) |r| {
-            const cell = struct {
-                fn f(row: layout.model.SheetRow, i: ?usize) ?[]const u8 {
-                    const k = i orelse return null;
-                    return if (k < row.cells.items.len) row.cells.items[k] else null;
-                }
-            }.f;
-            const num = struct {
-                fn f(t: ?[]const u8) ?f64 {
-                    return std.fmt.parseFloat(f64, std.mem.trim(u8, t orelse return null, " ")) catch null;
-                }
-            }.f;
-            Row.add(a, &list, &names, r.key, cell(r, col) orelse continue, num(cell(r, gloss)), num(cell(r, metal)));
-        }
-    }
-    // Then the built-in list.
-    if (layout.datasheets.builtin("fdm-filaments")) |b| if (layout.datasheets.parse(a, b.csv)) |t| {
-        for (t.rows) |r| if (r.len >= 6) Row.add(a, &list, &names, r[0], r[2], std.fmt.parseFloat(f64, r[4]) catch null, std.fmt.parseFloat(f64, r[5]) catch null);
-    } else |_| {};
-    filament_list = list.items;
-    filament_names = names.items;
-    var fh = std.hash.Wyhash.init(7);
-    for (list.items) |f| {
-        fh.update(f.name);
-        fh.update(std.mem.asBytes(&f.color));
-        fh.update(std.mem.asBytes(&f.look));
-    }
-    filament_stamp = fh.final();
-    return filament_list;
-}
-
-/// What an extension's pick of kind `kind` offers (`wasm_widgets.pick_source`).
-fn pickChoices(kind: []const u8) []const []const u8 {
-    if (std.mem.eql(u8, kind, "filament")) {
-        _ = filaments();
-        return filament_names;
-    }
-    return &.{};
-}
-
-/// The colour generated object `g` is shown in: the filament its
-/// appearance parameter names (`x-graven-role: appearance`), else Graven's
-/// default.
-fn genColourFor(g: layout.model.Generated) layout.model.FabColour {
-    const index = wasm_widgets.indexOf(g.extension) orelse return gen_colour;
-    const key = wasm_widgets.roleKey(index, g.operation, "appearance") orelse return gen_colour;
-    var buf: [8 * 1024]u8 = undefined;
-    var fba = std.heap.FixedBufferAllocator.init(&buf);
-    const v = std.json.parseFromSliceLeaky(std.json.Value, fba.allocator(), g.args, .{}) catch return gen_colour;
-    if (v != .object) return gen_colour;
-    const name = switch (v.object.get(key) orelse return gen_colour) {
-        .string => |t| t,
-        else => return gen_colour,
-    };
-    for (filaments()) |f| if (std.mem.eql(u8, f.name, name)) {
-        // Its own name, kept, marked as a generated object's colour.
-        const nm = gen_names_arena.allocator().dupe(u8, f.name) catch return gen_colour;
-        gen_names.append(state.gpa, nm.ptr) catch {};
-        return .{ .name = nm, .color = f.color, .look = f.look };
-    };
-    return gen_colour;
-}
-var gen_names_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
-var gen_names: std.ArrayList([*]const u8) = .empty;
-
-/// Generated object `g` made (its extension run on its arguments), the
-/// space's projections cut into it, and meshed (what they keep in their
-/// own colour beside it), or as last made while nothing it depends on
-/// changed; null when its extension is missing or failed.
-pub fn genCache(g: layout.model.Generated) ?*GenCache {
-    const si = spaceOfGenerated(g.id) orelse return null;
-    const projected = state.model.spaces.items[si].projections.items.len > 0;
-    _ = filaments();
-    const h = (if (projected) spaceKey(si) else std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation)) ^ filament_stamp;
-    if (gen_cache.getPtr(g.id)) |gc| if (gc.args_hash == h) return if (gc.solid != null) gc else null;
-    if (projected) {
-        projectSpace(si, h);
-        const gc = gen_cache.getPtr(g.id) orelse return null;
-        return if (gc.solid != null) gc else null;
-    }
-    dropGenCache(g.id);
-    var gc: GenCache = .{ .args_hash = h, .arena = .init(state.gpa), .solid = null, .mesh = .{}, .top = .{ .vertices = &.{}, .triangles = &.{} }, .box = .empty };
-    defer gen_cache.put(state.gpa, g.id, gc) catch {};
-    const base = genBase(g) orelse return null;
-    const s = occt3d.translate(base, .{ 0, 0, 0 }) catch return null;
-    if (!genFinish(&gc, s, &.{}, genColourFor(g))) return null;
-    gen_cache.put(state.gpa, g.id, gc) catch return null;
-    return gen_cache.getPtr(g.id);
-}
-
-fn dropGenCache(id: ObjectId) void {
-    if (gen_cache.getPtr(id)) |gc| {
+pub fn dropGenCache(id: ObjectId) void {
+    if (gen_objects.gen_cache.getPtr(id)) |gc| {
         if (gc.solid) |s| occt3d.freeSolid(s);
         gc.arena.deinit();
-        _ = gen_cache.remove(id);
+        _ = gen_objects.gen_cache.remove(id);
     }
 }
 
-/// `gc` given solid `s` (its own, in the object's frame) and the pieces
-/// projections kept for it (in that frame, each in its colour): meshed,
-/// seen from above, boxed. False (and `s` freed) when it fails.
-fn genFinish(gc: *GenCache, s: *occt3d.Solid, kept: []const KeptPiece, colour: layout.model.FabColour) bool {
-    const a = gc.arena.allocator();
-    gc.colour = colour;
-    gc.mesh = occt3d.meshSolid(a, s, 0.05, colour) catch {
-        occt3d.freeSolid(s);
-        return false;
-    };
-    for (kept) |k| {
-        const km = occt3d.meshSolid(a, k.solid, 0.05, k.colour) catch continue;
-        mesh_jobs.appendMesh(a, km, .{ 0, 0 }, &gc.mesh) catch {};
-    }
-    const verts = a.alloc([3]f64, gc.mesh.pos.len) catch {
-        occt3d.freeSolid(s);
-        return false;
-    };
-    for (verts, gc.mesh.pos) |*d, p| {
-        d.* = .{ p[0], p[1], p[2] };
-        gc.box = gc.box.join(.{ .x0 = p[0], .y0 = p[1], .x1 = p[0], .y1 = p[1] });
-    }
-    gc.top = .{ .vertices = verts, .triangles = gc.mesh.tris };
-    gc.solid = s;
-    return true;
-}
-
-const KeptPiece = struct { solid: *occt3d.Solid, colour: layout.model.FabColour };
-
-/// What each generated object's extension made, kept for its arguments
-/// (in its own frame), before any projection.
-var gen_base: std.AutoHashMapUnmanaged(ObjectId, struct { hash: u64, solid: ?*occt3d.Solid }) = .empty;
-
-fn genBase(g: layout.model.Generated) ?*occt3d.Solid {
-    const h = std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation);
-    if (gen_base.getPtr(g.id)) |b| {
-        if (b.hash == h) return b.solid;
-        if (b.solid) |s| occt3d.freeSolid(s);
-        _ = gen_base.remove(g.id);
-    }
-    const index = wasm_widgets.indexOf(g.extension);
-    const s = if (index) |k| wasm_widgets.solidFor(k, g.operation, g.args) else null;
-    gen_base.put(state.gpa, g.id, .{ .hash = h, .solid = s }) catch {};
-    return s;
-}
-
-pub fn spaceOfGenerated(id: ObjectId) ?usize {
-    for (state.model.spaces.items, 0..) |sp, i| for (sp.generated.items) |g| if (g.id == id) return i;
-    return null;
-}
+pub const KeptPiece = struct { solid: *occt3d.Solid, colour: layout.model.FabColour };
 
 /// The last key worked out per space, at a revision of the model.
-var space_keys: [8]struct { si: usize = std.math.maxInt(usize), rev: u64 = 0, key: u64 = 0 } = @splat(.{});
-
-/// What space `si`'s projected objects depend on, hashed: each generated
-/// object's arguments and place, each projection, and its sketch's edges
-/// as they stand.
-fn spaceKey(si: usize) u64 {
-    const rev = state.model.revision;
-    const slot = &space_keys[si % space_keys.len];
-    if (slot.si == si and slot.rev == rev) return slot.key;
-    var h = std.hash.Wyhash.init(2);
-    const sp = state.model.spaces.items[si];
-    for (sp.generated.items) |g| {
-        h.update(std.mem.asBytes(&g.id));
-        h.update(g.args);
-        h.update(g.operation);
-        h.update(std.mem.asBytes(&[2]f64{ g.at.x, g.at.y }));
-    }
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
-    defer arena.deinit();
-    for (sp.projections.items) |p| {
-        for ([_][3]f64{ p.origin, p.x, p.normal }) |v| h.update(std.mem.asBytes(&v));
-        const d: f64 = p.depth orelse std.math.inf(f64);
-        h.update(std.mem.asBytes(&d));
-        h.update(&.{ @intFromEnum(p.mode), @intFromBool(p.raise), @intFromBool(p.keep != null) });
-        if (p.keep) |kc| h.update(std.mem.asBytes(&kc.color));
-        h.update(std.mem.sliceAsBytes(p.targets));
-        const ski = state.model.sketchIndex(p.sketch) orelse continue;
-        const es = state.model.sketches.items[ski].usedConst().edges(arena.allocator()) catch continue;
-        for (es) |e| for ([_]f64{ 0, 0.25, 0.5, 1 }) |t| {
-            const q = e.curve.at(t);
-            h.update(std.mem.asBytes(&[2]f64{ q.x, q.y }));
-        };
-    }
-    slot.* = .{ .si = si, .rev = rev, .key = h.final() };
-    return slot.key;
-}
-
-/// Space `si`'s generated objects made again together: each one's solid
-/// placed in the space, the space's projections run over them in order
-/// (OCCT: each profile until it meets a shell, then by its mode), each
-/// result back in its own frame with what the projections kept for it,
-/// cached under `key`. A projection that fails is passed over.
-fn projectSpace(si: usize, key: u64) void {
-    const occt_topo = wasm_widgets.wasm_geom.occt_topo;
-    const sp = state.model.spaces.items[si];
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const gens = sp.generated.items;
-    // Placed in the space, those that were made.
-    var idx: std.ArrayList(usize) = .empty;
-    var solids: std.ArrayList(*occt3d.Solid) = .empty;
-    for (gens, 0..) |g, i| {
-        const b = genBase(g) orelse continue;
-        const placed = occt3d.translate(b, .{ g.at.x, g.at.y, 0 }) catch continue;
-        idx.append(a, i) catch return;
-        solids.append(a, placed) catch return;
-    }
-    const kept = a.alloc(std.ArrayList(KeptPiece), solids.items.len) catch return;
-    @memset(kept, .empty);
-    for (sp.projections.items) |p| {
-        const ski = state.model.sketchIndex(p.sketch) orelse continue;
-        const fs = state.model.sketches.items[ski].usedConst().faces(a) catch continue;
-        if (fs.len == 0 or solids.items.len == 0) continue;
-        const chosen: ?[]bool = if (p.targets.len == 0) null else blk: {
-            const v = a.alloc(bool, solids.items.len) catch return;
-            for (v, idx.items) |*d, gi| d.* = std.mem.indexOfScalar(ObjectId, p.targets, gens[gi].id) != null;
-            break :blk v;
-        };
-        const mode: occt_topo.ProjectMode = switch (p.mode) {
-            .first_hit => .first_hit,
-            .through => .through,
-            .single_wall => .single_wall,
-            .follow => .follow,
-        };
-        const r = occt_topo.project(a, @ptrCast(solids.items), chosen, .{ .o = p.origin, .x = p.x, .n = p.normal }, fs, mode, p.depth orelse std.math.inf(f64), p.raise) catch {
-            std.log.warn("projection {s} failed", .{p.name});
-            continue;
-        };
-        for (solids.items, r.out, r.kept, 0..) |*sol, o, kp, i| {
-            occt3d.freeSolid(sol.*);
-            sol.* = @ptrCast(o);
-            if (kp) |piece| {
-                if (p.keep) |kc| kept[i].append(a, .{ .solid = @ptrCast(piece), .colour = kc }) catch occt3d.freeSolid(@ptrCast(piece)) else occt3d.freeSolid(@ptrCast(piece));
-            }
-        }
-    }
-    // Every object of the space under the new key (those not made too).
-    for (gens) |g| dropGenCache(g.id);
-    for (gens) |g| gen_cache.put(state.gpa, g.id, .{ .args_hash = key, .arena = .init(state.gpa), .solid = null, .mesh = .{}, .top = .{ .vertices = &.{}, .triangles = &.{} }, .box = .empty }) catch {};
-    for (solids.items, idx.items, 0..) |sol, gi, i| {
-        const g = gens[gi];
-        const back: [3]f64 = .{ -g.at.x, -g.at.y, 0 };
-        const own = occt3d.translate(sol, back) catch null;
-        occt3d.freeSolid(sol);
-        var pieces: std.ArrayList(KeptPiece) = .empty;
-        for (kept[i].items) |k| {
-            if (occt3d.translate(k.solid, back)) |t| pieces.append(a, .{ .solid = t, .colour = k.colour }) catch occt3d.freeSolid(t) else |_| {}
-            occt3d.freeSolid(k.solid);
-        }
-        defer for (pieces.items) |k| occt3d.freeSolid(k.solid);
-        const gc = gen_cache.getPtr(g.id) orelse continue;
-        if (own) |o| _ = genFinish(gc, o, pieces.items, genColourFor(g));
-    }
-}
+pub var space_keys: [8]struct { si: usize = std.math.maxInt(usize), rev: u64 = 0, key: u64 = 0 } = @splat(.{});
 
 /// Space `space`'s generated objects, seen from above where they stand;
 /// the chosen one marked.
 fn drawGenerated(area: dvui.Rect.Physical, space: usize) void {
     for (state.model.spaces.items[space].generated.items) |g| {
-        const gc = genCache(g) orelse continue;
+        const gc = gen_objects.genCache(g) orelse continue;
         drawMeshTop(area, gc.top, g.at, 0, gc.colour.color);
         const sel = switch (state.context) {
             .generated => |id| id == g.id,
             else => false,
         };
-        if (sel) marchingBox(area, genBox(g, gc), colors.select, 2 * dvui.windowNaturalScale());
+        if (sel) marchingBox(area, gen_objects.genBox(g, gc), colors.select, 2 * dvui.windowNaturalScale());
     }
-}
-
-/// Generated object `g` frozen to a STEP file in the project's exports.
-fn extExport(g: layout.model.Generated, gc: *GenCache) void {
-    const s = gc.solid orelse return;
-    const ar = dvui.currentWindow().arena();
-    const dir = project_dir orelse {
-        tell("Open or make a project first: STEP files are written into its exports folder. ");
-        return;
-    };
-    const folder = std.fmt.allocPrint(ar, "{s}{c}exports", .{ dir, std.fs.path.sep }) catch return;
-    std.Io.Dir.cwd().createDirPath(dvui.io, folder) catch {};
-    const path = std.fmt.allocPrint(ar, "{s}{c}{s}.step", .{ folder, std.fs.path.sep, g.name }) catch return;
-    occt3d.writeSolidStep(ar, s, g.name, .{ 0xd9.0 / 255.0, 0x8a.0 / 255.0, 0x4e.0 / 255.0 }, path) catch {
-        tell("It could not be written as STEP. ");
-        return;
-    };
-    const msg = std.fmt.allocPrint(ar, "Written: exports/{s}.step. ", .{g.name}) catch return;
-    tell(msg);
-}
-
-/// A solid an extension handed over outside a generated object (a module
-/// running its own operation): not kept.
-fn extMade(s: *wasm_widgets.Solid) void {
-    occt3d.freeSolid(s);
 }
 
 /// View › Pane layout › Save layout as… is asking for a name.
@@ -7933,7 +7131,7 @@ fn bottomContent() !void {
 // a code editor, so partial input stays renderable.
 
 /// What the expression line edits.
-const ExprTarget = union(enum) {
+pub const ExprTarget = union(enum) {
     /// A tile's content in one of its prototype's tracks, as text (a
     /// newline for each hard break).
     tile_track: struct { tile: TileId, track: layout.model.ObjectId },
@@ -7962,7 +7160,7 @@ const ExprTarget = union(enum) {
         };
     }
 
-    fn key(t: ExprTarget) u64 {
+    pub fn key(t: ExprTarget) u64 {
         var h: std.hash.Wyhash = .init(7);
         std.hash.autoHash(&h, t);
         return h.final();
@@ -7971,7 +7169,7 @@ const ExprTarget = union(enum) {
 
 fn exprTarget() ?ExprTarget {
     // In a sheet view: the selected cell, through its key's slot.
-    if (activeKind() == .sheet) return sheetCellTarget();
+    if (activeKind() == .sheet) return sheet_view.sheetCellTarget();
     if (canvas_eq) |q| if (eqContent(q) != null) return q.target;
     if (equationEdited()) |e| return .{ .run = .{ .parent = e.parent, .region = e.region, .item = e.item } };
     return switch (state.context) {
@@ -8553,7 +7751,7 @@ fn menu() ?dvui.App.Result {
         };
         if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-legend-sheet", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();
-            if (sheetToExport() == null) {
+            if (sheet_view.sheetToExport() == null) {
                 tell("Show or choose a legend sheet first: it is what is exported. ");
             } else {
                 askForFile(.export_sheet);
@@ -8591,7 +7789,7 @@ fn menu() ?dvui.App.Result {
         };
         if (!canvas_prompt) if (tmenuE(@src(), "menu.file.import-legend-sheet", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();
-            if (sheetImportTarget() == null) {
+            if (sheet_view.sheetImportTarget() == null) {
                 tell("Choose a sheet, or a grid, track or panel of keys, first: the table goes into it. ");
             } else {
                 askForFile(.import_sheet);
@@ -9118,7 +8316,7 @@ fn partTree() void {
             _ = treeNode(.{ .constraint = c.id }, constraintText(&b, c), 2, false, false);
         }
     };
-    sheetsTree();
+    sheet_view.sheetsTree();
     // The first-order flows (the owner, 2026-12-05): objects of their own,
     // each with its tracks in order; one with none is unplaced. A track's
     // own flow is its track's, not listed here (an unplaced one is: its
@@ -9141,131 +8339,6 @@ fn partTree() void {
             };
         }
     }
-}
-
-/// Built-in sheet `builtin_id` in the document (added, read-only, if it
-/// is not there yet), chosen and opened beside the canvas.
-/// The user's own spools: an editable copy of the built-in filament list
-/// (or the one there is), chosen and opened beside.
-fn addMyFilaments() void {
-    const name = "My filaments";
-    const id = for (state.model.sheets.items) |sh| {
-        if (std.mem.eql(u8, sh.name, name)) break sh.id;
-    } else blk: {
-        const b = act(.addBuiltinSheet, .{"fdm-filaments"}) catch |e| {
-            std.log.warn("filaments: {s}", .{@errorName(e)});
-            return;
-        };
-        break :blk act(.copySheet, .{ b, name }) catch |e| {
-            std.log.warn("filaments copied: {s}", .{@errorName(e)});
-            return;
-        };
-    };
-    state.context = .{ .sheet = id };
-    openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
-}
-
-fn addBuiltinSheet(builtin_id: []const u8) void {
-    const id = act(.addBuiltinSheet, .{builtin_id}) catch return;
-    state.context = .{ .sheet = id };
-    openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
-}
-
-/// What kind of sheet `id` is, for its properties' heading.
-fn sheetKindName(id: layout.model.ObjectId) []const u8 {
-    const si = state.model.sheetIndex(id) orelse return "Sheet";
-    const sh = state.model.sheets.items[si];
-    return if (sh.data) "Data sheet" else if (sh.texts) "Text sheet" else if (sh.build != null) "Build sheet" else "Legend sheet";
-}
-
-/// The sheets, in the Browser: always there, for the built-ins (on its
-/// properties) even before the document has one.
-fn sheetsTree() void {
-    if (!treeNode(.sheets, "Sheets", 1, state.model.sheets.items.len > 0, false)) return;
-    for (state.model.sheets.items) |sh| _ = treeNode(.{ .sheet = sh.id }, sh.name, 2, false, false);
-}
-
-/// Whether tile `t` is a key a row of sheet `id` names, or beside one.
-fn sheetCovers(id: layout.model.ObjectId, t: layout.model.TileId) bool {
-    const m = &state.model;
-    const si = m.sheetIndex(id) orelse return false;
-    if (m.sheets.items[si].build != null) {
-        const made = m.tileConst(t).made orelse return false;
-        return made.sheet == id;
-    }
-    const a = dvui.currentWindow().arena();
-    for (0..m.sheets.items[si].rows.items.len) |r| {
-        const key = sheetRowKey(si, r) orelse continue;
-        var near: std.ArrayList(layout.model.TileId) = .empty;
-        m.companions(a, key, &near) catch return false;
-        if (std.mem.indexOfScalar(layout.model.TileId, near.items, t) != null) return true;
-    }
-    return false;
-}
-
-/// A legend sheet, for now in brief (its pane comes next): its name, what
-/// it covers, its columns, its rows, what is wrong, and its removal.
-fn sheetProperties(id: layout.model.ObjectId) void {
-    const saved_group = pushGroup("sheet");
-    defer popGroup(saved_group);
-    const m = &state.model;
-    const si = m.sheetIndex(id) orelse return;
-    const sh = m.sheets.items[si];
-    propText("Name", "{s}", .{sh.name}, 1);
-    var cb: [200]u8 = undefined;
-    var n: usize = 0;
-    for (sh.columns.items, 0..) |c, k| {
-        const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", c }) catch break;
-        n += piece.len;
-    }
-    propText("Columns", "name, {s}", .{cb[0..n]}, 2);
-    propText("Rows", "{d}", .{sh.rows.items.len}, 3);
-    keyButton(@src(), "place-as-a-table", 0, .{ .id_extra = 40, .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (sh.data) {
-        // A data sheet: its rows stand alone, named, for parameters to
-        // read; a built-in's copy is read-only.
-        if (layout.datasheets.builtin(sh.builtin)) |b| {
-            propText("Standards", "{s}", .{b.standards}, 8);
-            propText("Read-only", "a copy of Graven's built-in sheet (version {d})", .{sh.builtin_version}, 9);
-        }
-        const a = dvui.currentWindow().arena();
-        var rows: std.ArrayList(usize) = .empty;
-        var cols: std.ArrayList(usize) = .empty;
-        m.sheetProblems(a, id, &rows, &cols) catch {};
-        if (cols.items.len > 0) propText("Not values", "{d} column{s} hold cells that are not measurements", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
-        propText("", "Each row is named; a measurement column's unit is in its heading. Holes and other objects read a row by its name.", .{}, 6);
-        keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        if (sh.readOnly()) keyButton(@src(), "make-an-editable-copy", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        return;
-    }
-    if (sh.texts) {
-        // A text sheet: which column its text holders show.
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 7 });
-            defer row.deinit();
-            propName("Shown");
-            var choice: usize = sh.shown;
-            if (tdropdown(@src(), sh.columns.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) actV(.setSheetShown, .{ id, choice });
-        }
-        propText("", "Each row names a text holder (a caption, or a track of that name). They show the column chosen; an empty cell shows the default. Editing the text edits its cell.", .{}, 6);
-        keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        return;
-    }
-    if (sh.build) |b| {
-        buildSheetProperties(id, sh, b);
-        return;
-    }
-    const a = dvui.currentWindow().arena();
-    var rows: std.ArrayList(usize) = .empty;
-    var cols: std.ArrayList(usize) = .empty;
-    m.sheetProblems(a, id, &rows, &cols) catch {};
-    if (rows.items.len > 0) propText("Not found", "{d} row{s} name no key", .{ rows.items.len, if (rows.items.len == 1) "" else "s" }, 4);
-    if (cols.items.len > 0) propText("Unused", "{d} column{s} match no slot", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
-    propText("", "Its keys' legends come from it; editing one on its key edits its cell.", .{}, 6);
-    keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// A table's columns as typed: "auto" (or empty, "*") shares what is
@@ -9376,72 +8449,6 @@ fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
     if (tableLayoutProps(&next.table, 11)) changed = true;
     if (changed) actM(mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next }) catch tell("That table cannot be set so. ");
     keyButton(@src(), "remove-table", 0, .{ .id_extra = 30, .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
-/// A build sheet's properties: what it makes and where, the column its
-/// quantities come from, and how many pieces it has made.
-fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet, b: layout.model.SheetBuild) void {
-    const m = &state.model;
-    const a = dvui.currentWindow().arena();
-    var made: usize = 0;
-    for (m.tiles.items) |t| if (!t.removed) if (t.made) |md| if (md.sheet == id) {
-        made += 1;
-    };
-    propText("Pieces", "{d} made from {d} row{s}", .{ made, sh.rows.items.len, if (sh.rows.items.len == 1) "" else "s" }, 3);
-    // What it makes: a prototype (spacers left out).
-    {
-        var protos: std.ArrayList([]const u8) = .empty;
-        var ids: std.ArrayList(layout.model.PrototypeId) = .empty;
-        var choice: usize = 0;
-        for (m.prototypes.items) |p| {
-            if (p.spacer) continue;
-            if (p.id == b.prototype) choice = protos.items.len;
-            protos.append(a, p.name) catch return;
-            ids.append(a, p.id) catch return;
-        }
-        const was = choice;
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 10 });
-        defer row.deinit();
-        propName("Prototype");
-        if (tdropdown(@src(), protos.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 10 })) if (choice != was) actV(.setSheetBuild, .{ id, ids.items[choice], b.flow });
-    }
-    // Where its pieces go: a flow.
-    {
-        const names = a.alloc([]const u8, m.flows.items.len) catch return;
-        var choice: usize = 0;
-        for (m.flows.items, names, 0..) |f, *n, k| {
-            n.* = if (f.tracks.items.len == 0) (std.fmt.allocPrint(a, "{s} · unplaced", .{f.name}) catch f.name) else f.name;
-            if (f.id == b.flow) choice = k;
-        }
-        const was = choice;
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 11 });
-        defer row.deinit();
-        propName("Into");
-        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 11 })) if (choice != was) actV(.setSheetBuild, .{ id, b.prototype, m.flows.items[choice].id });
-    }
-    // How many of each: a column, or one each.
-    {
-        const names = a.alloc([]const u8, sh.columns.items.len + 1) catch return;
-        names[0] = "one each";
-        var choice: usize = 0;
-        for (sh.columns.items, 0..) |c, k| {
-            names[k + 1] = c;
-            if (b.quantity.len > 0 and std.mem.eql(u8, c, b.quantity)) choice = k + 1;
-        }
-        const was = choice;
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 12 });
-        defer row.deinit();
-        propName("Quantity from");
-        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 12 })) if (choice != was) actV(.setSheetQuantity, .{ id, if (choice == 0) "" else sh.columns.items[choice - 1] });
-    }
-    var rows: std.ArrayList(usize) = .empty;
-    var cols: std.ArrayList(usize) = .empty;
-    m.sheetProblems(a, id, &rows, &cols) catch {};
-    if (cols.items.len > 0) propText("Unused", "{d} column{s} match no slot", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
-    propText("", "Each row makes a piece of the prototype, as many as its quantity, in the flow chosen, in the sheet's order; its cells fill the pieces' slots, and typing on a piece edits its cell. Deleting a piece lowers its row's quantity.", .{}, 6);
-    keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    keyButton(@src(), "stop-making-pieces", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// A track's name with where it is: its panel's name, unless it lies on
@@ -9575,7 +8582,7 @@ fn segmentFilled(pi: Parent, pt: layout.place.PlacedTrack) bool {
 /// One tree row: an open/close arrow when it has children, and its name,
 /// highlighted when it is the context and in italic when the app chose it.
 /// Returns whether it is open.
-fn treeNode(ctx: Context, text: []const u8, depth: usize, has_children: bool, default: bool) bool {
+pub fn treeNode(ctx: Context, text: []const u8, depth: usize, has_children: bool, default: bool) bool {
     return treeNodeSalted(ctx, text, depth, has_children, default, 0);
 }
 
@@ -9668,7 +8675,7 @@ fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bo
             tree_click = .{};
             switch (ctx) {
                 .space => |sp| showSpaceViewport(sp),
-                .sheet => |sh| showSheetView(sh),
+                .sheet => |sh| sheet_view.showSheetView(sh),
                 .sketch_def => |si| {
                     open_sketch_pending = si;
                     dvui.refresh(null, @src(), null);
@@ -10087,7 +9094,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         // A flow's tiles: those in its tracks.
         .flow => |id| if (state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
-        .sheet => |id| sheetCovers(id, t.id),
+        .sheet => |id| sheet_view.sheetCovers(id, t.id),
         .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .figure_place, .constraints, .constraint, .table, .extensions, .extension => false,
     };
 }
@@ -10098,7 +9105,7 @@ fn contextExtents() geom.Box {
         .file, .worksheet, .prototypes => return if (openCanvas()) contentExtents() else state.model.sheet.box(),
         .space => return contentExtents(),
         .panel => |pi| return state.model.panels.items[pi].box(),
-        .art => |l| return onSheet(.{ .panel = l.panel }, state.model.panels.items[l.panel].art.items[l.index].box()),
+        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, state.model.panels.items[l.panel].art.items[l.index].box()),
         .view => |v| if (insetAt(v.space, v.index)) |sv| {
             const b = insetBox(sv);
             if (!b.isEmpty()) return withNameRoom(b);
@@ -10121,7 +9128,7 @@ fn contextExtents() geom.Box {
     var b: geom.Box = .empty;
     for (state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
         const pi = state.model.parentAt(k);
-        if (inContext(pi, t)) b = b.join(onSheet(pi, t.pitch_box));
+        if (inContext(pi, t)) b = b.join(sheet_view.onSheet(pi, t.pitch_box));
     };
     return if (b.isEmpty()) state.model.sheet.box() else b;
 }
@@ -10195,7 +9202,7 @@ fn frameEdit() void {
     if (tile_id) |id| {
         for (state.solved.items, 0..) |*pl, k| for (pl.tiles) |t| if (t.id == id) {
             const pi = state.model.parentAt(k);
-            const b = onSheet(pi, t.pitch_box);
+            const b = sheet_view.onSheet(pi, t.pitch_box);
             add(&units, &n, b);
             focus = .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
             pi_edit = pi;
@@ -10212,7 +9219,7 @@ fn frameEdit() void {
             var track: geom.Box = .empty;
             for (pl.tracks) |t| {
                 if (!t.flow_parent.eql(c.parent) or t.region != c.region) continue;
-                const b = onSheet(a.parent, t.box);
+                const b = sheet_view.onSheet(a.parent, t.box);
                 track = track.join(b);
                 if (t.track == a.segment) {
                     add(&units, &n, b);
@@ -10374,7 +9381,7 @@ pub fn revealBox() ?geom.Box {
             for (state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
                 const pi = state.model.parentAt(k);
                 if (state.model.spaces.items.len > 0 and state.model.spaceOfParent(pi) != shown_space) continue;
-                if (inContext(pi, t)) b = b.join(onSheet(pi, t.pitch_box));
+                if (inContext(pi, t)) b = b.join(sheet_view.onSheet(pi, t.pitch_box));
             };
             return if (b.isEmpty()) null else b;
         },
@@ -10430,7 +9437,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
             for (state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
                 const pi = m.parentAt(k);
                 if (!m.hasParent(pi) or !inContextOf(ctx, pi, t)) continue;
-                add(a, &list, if (m.spaces.items.len > 0) m.spaceOfParent(pi) else 0, onSheet(pi, t.pitch_box));
+                add(a, &list, if (m.spaces.items.len > 0) m.spaceOfParent(pi) else 0, sheet_view.onSheet(pi, t.pitch_box));
             };
         },
         else => {},
@@ -10455,7 +9462,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
                     } else false;
                     if (!whole and !drawn) continue;
                     for (placed.tiles) |t| if (t.id == inst.tile) {
-                        add(a, &list, if (m.spaces.items.len > 0) m.spaceOfParent(pi) else 0, onSheet(pi, t.pitch_box));
+                        add(a, &list, if (m.spaces.items.len > 0) m.spaceOfParent(pi) else 0, sheet_view.onSheet(pi, t.pitch_box));
                     };
                 }
             }
@@ -10536,7 +9543,7 @@ pub fn cursorBox(c: TrackCursor) ?geom.Box {
         if (stop_panel) |sp| if (!sp.eql(pi)) continue;
         for (placed.tracks) |t| {
             if (!t.flow_parent.eql(c.parent) or t.region != c.region or t.track != at.segment) continue;
-            const b = onSheet(pi, t.box);
+            const b = sheet_view.onSheet(pi, t.box);
             // The bar, and a few mm of what follows it.
             const room = 3.0;
             return if (t.major == .row)
@@ -11013,7 +10020,7 @@ var canvas_owner: u8 = 0;
 /// A press in an inactive view, taken at the end of the frame.
 pub var view_to_activate: ?u8 = null;
 
-fn activeKind() docviews.Kind {
+pub fn activeKind() docviews.Kind {
     return vl.views[vl.active].kind;
 }
 
@@ -11051,7 +10058,7 @@ fn takeCanvas(to: u8) void {
 
 /// Makes view `to` the active one (a canvas view takes the canvas's
 /// state too).
-fn activateView(to: u8) void {
+pub fn activateView(to: u8) void {
     // Its part the current one.
     _ = enterViewPart(to);
     // A 3D view draws no flat canvas: the canvas's state stays with the
@@ -11122,7 +10129,7 @@ fn keepWorkedPreview() void {
 /// forward): it opens fitted, so nothing in it needs revealing.
 var opened_new = false;
 
-fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 {
+pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 {
     opened_new = false;
     for (vl.nodes[leaf].tabList()) |t| {
         if (vl.views[t].kind != view.kind or vl.views[t].solid != view.solid or !partView(t)) continue;
@@ -11806,7 +10813,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
             const was = cur_part;
             if (!enterViewPart(shown)) return;
             defer switchPart(was);
-            if (vl.views[shown].kind == .sheet) sheetView(shown) else manufactureView(shown);
+            if (vl.views[shown].kind == .sheet) sheet_view.sheetView(shown) else manufactureView(shown);
         },
     }
 }
@@ -12202,601 +11209,16 @@ fn showSpaceViewport(space: usize) void {
     vl.toggleMaximize(nv);
 }
 
-/// As `showSpaceViewport`, for sheet `id`.
-pub fn showSheetView(id: layout.model.ObjectId) void {
-    var buf: [docviews.max_views]u8 = undefined;
-    const have = vl.viewsOf(curPartId(), .sheet, @intFromEnum(id), &buf);
-    if (have.len > 0) {
-        activateView(have[0]);
-        vl.toggleMaximize(have[0]);
-        return;
-    }
-    const leaf = vl.leafOf(vl.active) orelse return;
-    const nv = openInWindow(leaf, .{ .kind = .sheet, .target = @intFromEnum(id) }, 0, true) orelse return;
-    vl.toggleMaximize(nv);
-}
-
-// The sheet view -----------------------------------------------------------
-//
-// A legend sheet as a table: the name column, then a column per slot, a
-// row per key. The selected cell is edited where it is: each change goes
-// to the sheet as it is typed (one undo step a cell), so a canvas view
-// beside it shows the keys change; the name column renames its key when
-// the edit is done (Enter or leaving it). Arrows up and down, Tab and
-// Shift+Tab, and Enter move between cells (mode `sheet`). The selected
-// row's key is the context, so canvas views show it; a key chosen on the
-// canvas selects its row. Rows naming no key and columns no key has are
-// marked.
-
 /// The cell selected, in which sheet.
-var sheet_sel: struct { sheet: layout.model.ObjectId = .none, row: usize = 0, col: usize = 1 } = .{};
-/// The context last seen, so a key chosen elsewhere selects its row once.
-var sheet_seen_ctx: u64 = 0;
-/// The cell whose editor last took the keyboard (sheet, row, column), so
-/// it takes it only once; cleared when the sheet stops being active.
-var sheet_focus_for: u64 = 0;
-/// The selected cell's editor, as last drawn: the sheet's keys act while
-/// it has the keyboard.
-var sheet_editor_id: ?dvui.Id = null;
+pub var sheet_sel: struct { sheet: layout.model.ObjectId = .none, row: usize = 0, col: usize = 1 } = .{};
 /// Whether GRAVEN_SHEET has been looked at (see `frame`).
 var env_sheet_opened = false;
 var env_palette_done = false;
 var env_sheet_frames: u8 = 0;
-/// Whether the selected cell is in edit mode (its markup in an editor)
-/// rather than display mode (the glyphics it sets).
-var sheet_editing: bool = false;
-/// `sheet_focus_for`'s value once the sheet itself has the keyboard
-/// (display mode).
-const sheet_display_focus: u64 = std.math.maxInt(u64);
 /// A name being typed, kept until done.
-var sheet_name_edit: ?struct { sheet: layout.model.ObjectId, row: usize, text: [128]u8 = undefined, len: usize = 0 } = null;
+pub var sheet_name_edit: ?struct { sheet: layout.model.ObjectId, row: usize, text: [128]u8 = undefined, len: usize = 0 } = null;
 
-const sheet_name_w: f32 = 90;
-const sheet_col_w: f32 = 150;
-
-/// The key of row `row` of sheet `si`, in its scope.
-fn sheetRowKey(si: usize, row: usize) ?TileId {
-    const id = sheetRowLink(si, row) orelse return null;
-    return if (state.model.tileIndex(id) != null) id else null;
-}
-
-/// What row `row` of sheet `si` is linked to (a key, a caption or a
-/// track), by its ID.
-fn sheetRowLink(si: usize, row: usize) ?layout.model.ObjectId {
-    const sh = &state.model.sheets.items[si];
-    if (row >= sh.rows.items.len) return null;
-    return state.model.sheetRowLink(dvui.currentWindow().arena(), sh, &sh.rows.items[row]) catch null;
-}
-
-/// The tile and slot the selected cell drives (its key, or a legend
-/// beside it with that slot), for the expression line.
-fn sheetCellTarget() ?ExprTarget {
-    if (activeKind() != .sheet) return null;
-    const si = state.model.sheetIndex(sheet_sel.sheet) orelse return null;
-    const sh = state.model.sheets.items[si];
-    if (sheet_sel.col == 0 or sheet_sel.col > sh.columns.items.len) return null;
-    const key = sheetRowKey(si, sheet_sel.row) orelse return null;
-    const slot = sh.columns.items[sheet_sel.col - 1];
-    var near: std.ArrayList(TileId) = .empty;
-    state.model.companions(dvui.currentWindow().arena(), key, &near) catch return null;
-    for (near.items) |t| if (state.model.tileTrackNamed(t, slot)) |track| return .{ .tile_track = .{ .tile = t, .track = track } };
-    return null;
-}
-
-/// Moves the selected cell: 0 up, 1 down, 2 right (on to the next row),
-/// 3 left (back to the row before).
-fn sheetMove(dir: i32) void {
-    const si = state.model.sheetIndex(sheet_sel.sheet) orelse return;
-    const sh = state.model.sheets.items[si];
-    const rows = sh.rows.items.len;
-    const cols = sh.columns.items.len + 1;
-    if (rows == 0) return;
-    if (sheet_editing) sheetEdit(false);
-    commitSheetName();
-    switch (dir) {
-        0 => if (sheet_sel.row > 0) {
-            sheet_sel.row -= 1;
-        },
-        1 => if (sheet_sel.row + 1 < rows) {
-            sheet_sel.row += 1;
-        },
-        2 => if (sheet_sel.col + 1 < cols) {
-            sheet_sel.col += 1;
-        } else if (sheet_sel.row + 1 < rows) {
-            sheet_sel.row += 1;
-            sheet_sel.col = 0;
-        },
-        else => if (sheet_sel.col > 0) {
-            sheet_sel.col -= 1;
-        } else if (sheet_sel.row > 0) {
-            sheet_sel.row -= 1;
-            sheet_sel.col = cols - 1;
-        },
-    }
-    sheetSelectKey(si);
-}
-
-/// The selected row's key as the context, so canvas views show it.
-fn sheetSelectKey(si: usize) void {
-    if (sheetRowKey(si, sheet_sel.row)) |key| {
-        state.context = .{ .tile = key };
-        sheet_seen_ctx = state.context.key();
-    }
-}
-
-/// A name typed into the name column, given to the row and its key.
-fn commitSheetName() void {
-    const ne = sheet_name_edit orelse return;
-    sheet_name_edit = null;
-    const si = state.model.sheetIndex(ne.sheet) orelse return;
-    const text = std.mem.trim(u8, ne.text[0..ne.len], " ");
-    if (ne.row >= state.model.sheets.items[si].rows.items.len or text.len == 0) return;
-    if (std.mem.eql(u8, state.model.sheets.items[si].rows.items[ne.row].key, text)) return;
-    act(.setSheetCell, .{ ne.sheet, ne.row, 0, text }) catch |err| {
-        tell(if (err == error.DuplicateDesignator) "That name is another key's: the row keeps its own. " else "The row was not renamed. ");
-    };
-}
-
-fn sheetView(v: u8) void {
-    const id: layout.model.ObjectId = @enumFromInt(vl.views[v].target);
-    const si = state.model.sheetIndex(id) orelse return;
-    const active = v == vl.active;
-    if (!active) sheet_focus_for = 0;
-    if (sheet_sel.sheet != id) {
-        sheet_sel = .{ .sheet = id };
-        sheet_editing = false;
-    }
-    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.paper }, .id_extra = v });
-    defer box.deinit();
-    // A press activates it (cells take their own clicks too).
-    if (!active) for (dvui.events()) |*e| {
-        if (!dvui.eventMatchSimple(e, box.data())) continue;
-        if (e.evt == .mouse and e.evt.mouse.action == .press) view_to_activate = v;
-    };
-    const m = &state.model;
-    const sh = m.sheets.items[si];
-    const a = dvui.currentWindow().arena();
-    // A key chosen elsewhere (on the canvas): its row.
-    if (state.context.key() != sheet_seen_ctx) {
-        sheet_seen_ctx = state.context.key();
-        if (state.context == .tile) {
-            const t = state.context.tile;
-            for (sh.rows.items, 0..) |_, r| {
-                const key = sheetRowKey(si, r) orelse continue;
-                var near: std.ArrayList(TileId) = .empty;
-                m.companions(a, key, &near) catch continue;
-                if (std.mem.indexOfScalar(TileId, near.items, t) != null) {
-                    commitSheetName();
-                    sheet_sel.row = r;
-                    break;
-                }
-            }
-        }
-    }
-    // Its keys, while it or its cell's editor has the keyboard (not a
-    // dialog's field, a menu or a pane's). Showing (mode `sheet`): the
-    // moves between cells; Enter or F2 edits the cell, and typing edits it
-    // anew with what is typed. Editing (`sheet.edit`): the moves (which
-    // end the edit) and Escape, which ends it where it is.
-    const focused = dvui.focusedWidgetId();
-    const in_editor = if (sheet_editor_id) |eid| focused == eid else false;
-    const on_sheet = focused == box.data().id;
-    if (active and !sheet_editing and sheet_focus_for != sheet_display_focus) {
-        // The keyboard, once (not every frame, which would take it from
-        // a menu or a field elsewhere).
-        sheet_focus_for = sheet_display_focus;
-        dvui.focusWidget(box.data().id, null, null);
-    }
-    if (active and on_sheet and !sheet_editing) {
-        const rs = box.data().contentRectScale();
-        dvui.wantTextInput(rs.r.toNatural());
-    }
-    if (active and (in_editor or on_sheet)) for (dvui.events()) |*e| {
-        if (e.handled) continue;
-        if (on_sheet and !sheet_editing and e.evt == .text and e.target_widgetId == box.data().id) {
-            switch (e.evt.text.action) {
-                .value => |tv| if (tv.txt.len > 0) {
-                    e.handle(@src(), box.data());
-                    sheetEditWith(tv.txt);
-                    dvui.refresh(null, @src(), box.data().id);
-                },
-                else => {},
-            }
-            continue;
-        }
-        const inv = keymap.match1(e, if (sheet_editing) kmode("sheet.edit") else kmode("sheet")) orelse continue;
-        if (inv.action == kact("sheet.move")) {
-            e.handle(@src(), box.data());
-            sheetMove(inv.arg);
-        } else if (inv.action == kact("sheet.edit")) {
-            e.handle(@src(), box.data());
-            sheetEdit(true);
-        } else if (inv.action == kact("sheet.edit.leave")) {
-            e.handle(@src(), box.data());
-            sheetEdit(false);
-        } else continue;
-        dvui.refresh(null, @src(), box.data().id);
-    };
-    var bad_rows: std.ArrayList(usize) = .empty;
-    var bad_cols: std.ArrayList(usize) = .empty;
-    m.sheetProblems(a, id, &bad_rows, &bad_cols) catch {};
-    const head_font = dvui.Font.theme(.body).larger(-1).withWeight(.bold);
-    const cell_font = ghost_pane.fieldFont();
-    // The header.
-    {
-        var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = colors.titlebar }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.edge.opacity(0.5) } });
-        defer hdr.deinit();
-        dvui.labelNoFmt(@src(), "name", .{}, .{ .min_size_content = .{ .w = sheet_name_w }, .max_size_content = .width(sheet_name_w), .font = head_font, .padding = .{ .x = 6, .y = 3, .h = 3 } });
-        for (sh.columns.items, 0..) |c, ci| {
-            const unused = std.mem.indexOfScalar(usize, bad_cols.items, ci) != null;
-            // A text sheet's column its text holders show: marked, on
-            // the focus colour.
-            const shown = sh.texts and ci == @min(sh.shown, sh.columns.items.len -| 1);
-            var hb: [80]u8 = undefined;
-            const ms = sh.measure(ci);
-            const label = if (shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{c}) catch c else if (ms.kind != .markup and ms.kind != .colour) std.fmt.bufPrint(&hb, "{s} ({s})", .{ c, ms.symbol() }) catch c else c;
-            dvui.labelNoFmt(@src(), label, .{}, .{ .min_size_content = .{ .w = sheet_col_w }, .max_size_content = .width(sheet_col_w), .font = head_font, .padding = .{ .x = 6, .y = 3, .h = 3 }, .color_text = if (unused) .{ .color = colors.overflow } else if (shown) .{ .color = colors.paper } else null, .background = shown, .color_fill = .{ .color = if (shown) dvui.themeGet().focus else colors.titlebar.opacity(0) }, .border = .{ .x = 1 }, .color_border = .{ .color = colors.edge.opacity(0.3) }, .id_extra = ci });
-        }
-    }
-    var scroll = dvui.scrollArea(@src(), .{ .horizontal = .auto }, .{ .expand = .both, .background = false });
-    defer scroll.deinit();
-    // A row as tall as a cell's editor (its line, padding, border and
-    // margin), so a cell takes the same room in either mode.
-    const row_h: f32 = cell_font.lineHeight() + 14;
-    const ink_text = dvui.themeGet().color(.content, .text);
-    for (sh.rows.items, 0..) |row, r| {
-        const sel_row = r == sheet_sel.row;
-        // A row naming an interface element is a label, not a link.
-        const missing = std.mem.indexOfScalar(usize, bad_rows.items, r) != null and !interfaceRow(row.key);
-        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = r, .background = true, .color_fill = .{ .color = if (sel_row) colors.paper.lerp(dvui.themeGet().focus, if (active) 0.08 else 0.2) else colors.paper }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.edge.opacity(0.15) } });
-        defer line.deinit();
-        for (0..sh.columns.items.len + 1) |c| {
-            const w = if (c == 0) sheet_name_w else sheet_col_w;
-            const text = if (c == 0) row.key else if (c - 1 < row.cells.items.len) row.cells.items[c - 1] else "";
-            const selected = active and sel_row and c == sheet_sel.col;
-            if (selected and sheet_editing) {
-                // Edit mode: its markup, edited where it is.
-                var te = dvui.textEntry(@src(), .{ .text_initial = if (c == 0 and sheet_name_edit != null) sheet_name_edit.?.text[0..sheet_name_edit.?.len] else text }, .{ .min_size_content = .{ .w = w - 8 }, .max_size_content = .width(w - 8), .font = cell_font, .id_extra = (r << 8) + c, .margin = .all(1) });
-                defer te.deinit();
-                sheet_editor_id = te.data().id;
-                // The keyboard, once: when the edit starts (not every
-                // frame, which would take it from a menu or a field
-                // elsewhere), the caret at the end.
-                const here = (@as(u64, r) << 16) | c | (@as(u64, @intFromEnum(id)) << 32);
-                if (sheet_focus_for != here) {
-                    sheet_focus_for = here;
-                    dvui.focusWidget(te.data().id, null, null);
-                    te.textLayout.selection.moveCursor(te.len, false);
-                }
-                const now = te.textGet();
-                if (c == 0) {
-                    if (!std.mem.eql(u8, now, row.key) or sheet_name_edit != null) {
-                        var ne = sheet_name_edit orelse @TypeOf(sheet_name_edit.?){ .sheet = id, .row = r };
-                        ne.len = @min(now.len, ne.text.len);
-                        @memcpy(ne.text[0..ne.len], now[0..ne.len]);
-                        sheet_name_edit = ne;
-                    }
-                } else if (te.text_changed) {
-                    // Typed here: the cell takes it.
-                    if (!std.mem.eql(u8, now, text)) _ = actM(mergeKey(.{ "sheet cell", @intFromEnum(id), r, c }), .setSheetCell, .{ id, r, c, now }) catch {};
-                } else if (!std.mem.eql(u8, now, text)) {
-                    // The cell changed elsewhere (an import, an undo, its
-                    // key's legend typed on the canvas): the editor shows
-                    // it, rather than writing its old text back over it.
-                    te.textSet(text, false);
-                }
-                continue;
-            }
-            // Display mode: names as text, cells as the glyphics they set
-            // (by the canvas's text path, in the style of what shows them).
-            const ink: dvui.Color = if (c == 0 and missing) colors.overflow else ink_text;
-            var cell = dvui.box(@src(), .{}, .{
-                .min_size_content = .{ .w = w, .h = row_h },
-                .max_size_content = .{ .w = w, .h = row_h },
-                .padding = .{ .x = 6 },
-                // The row's highlight shows through; the name column a
-                // shade apart; the selected cell ringed.
-                .background = true,
-                .color_fill = .{ .color = if (c == 0) colors.titlebar.opacity(0.5) else if (sh.texts and c - 1 == @min(sh.shown, sh.columns.items.len -| 1)) dvui.themeGet().focus.opacity(0.06) else colors.paper.opacity(0) },
-                .border = if (selected) .all(1) else .{ .x = if (c == 0) 0 else 1 },
-                .color_border = .{ .color = if (selected) dvui.themeGet().focus else colors.edge.opacity(0.15) },
-                .id_extra = (r << 8) + c,
-            });
-            defer cell.deinit();
-            const rs = cell.data().contentRectScale();
-            const value_cell = c > 0 and sh.measure(c - 1).kind != .markup;
-            if (value_cell) {
-                // A measurement: as written, in the interface's figures,
-                // flagged when it does not read as one.
-                const ms = sh.measure(c - 1);
-                const ok = if (ms.kind == .reference) !state.model.cellBroken(si, r, c - 1) else ms.accepts(text);
-                if (ms.kind == .reference) {
-                    // A reference: the name it holds, flagged when it
-                    // names nothing of its column's kind.
-                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else colors.overflow } });
-                } else if (ms.kind == .colour) {
-                    // A colour: its swatch (shown as the screen shows it,
-                    // not lit by the canvas), then its text.
-                    var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
-                    defer hb.deinit();
-                    const sw = cell_font.lineHeight();
-                    if (layout.colour.parseNamed(text)) |cv| {
-                        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = screenColour(cv) }, .border = .all(1), .color_border = .{ .color = colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
-                    }
-                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else colors.overflow } });
-                } else dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok) ink else colors.overflow } });
-            } else if (c == 0 or (sh.data and c > 0) or !drawCellMarkup(rs.r, 0, cell_font.lineHeight() * 0.55 * rs.s, sheetCellStyle(si, r, c), text, ink)) {
-                dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = ink } });
-            }
-            for (dvui.events()) |*e| {
-                if (!dvui.eventMatchSimple(e, cell.data())) continue;
-                if (e.evt != .mouse or e.evt.mouse.action != .press or !e.evt.mouse.button.pointer()) continue;
-                e.handle(@src(), cell.data());
-                // A click on the selected cell edits it; elsewhere, selects.
-                if (selected) {
-                    sheetEdit(true);
-                } else {
-                    commitSheetName();
-                    sheet_editing = false;
-                    sheet_sel = .{ .sheet = id, .row = r, .col = c };
-                    sheet_focus_for = 0;
-                    sheetSelectKey(si);
-                }
-                view_to_activate = v;
-                dvui.refresh(null, @src(), cell.data().id);
-            }
-        }
-    }
-}
-
-/// The text style cell `col` of row `row` of sheet `si` is shown in: that
-/// of the slot it fills on its key (a legend sheet), or of the caption or
-/// track the row holds the text of (a text sheet); `.none` (the first
-/// style) when nothing says.
-fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
-    const m = &state.model;
-    const sh = m.sheets.items[si];
-    const link = sheetRowLink(si, row) orelse return .none;
-    if (sh.texts) {
-        for (m.sketches.items) |it| for (it.captions.items) |sc| if (sc.id == link) return sc.style;
-        if (m.trackWithId(link)) |t| return m.regionsIn(t.parent)[t.region].style orelse .none;
-        return .none;
-    }
-    if (col == 0 or col > sh.columns.items.len) return .none;
-    if (m.tileIndex(link) == null) return .none;
-    const slot = sh.columns.items[col - 1];
-    var near: std.ArrayList(TileId) = .empty;
-    m.companions(dvui.currentWindow().arena(), link, &near) catch return .none;
-    for (near.items) |t| if (m.tileTrackNamed(t, slot)) |track| {
-        for (m.prototypeOf(t).tracks) |tt| if (tt.id == track) return tt.style;
-    };
-    return .none;
-}
-
-/// Draws legend markup `markup` in style `style` as the canvas does (the
-/// same renders, the same glyph atlas), on one line in `rect`: its cap
-/// height `cap_px` (that of the interface's text beside it; less, if
-/// its lines would not fit the height), `pad`
-/// in from the left, centred up and down, clipped to it. False when it
-/// cannot be set (no usable style, markup that does not parse), so the
-/// caller shows the markup as text.
-fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout.model.StyleId, markup: []const u8, ink: dvui.Color) bool {
-    if (markup.len == 0) return true;
-    if (!(rect.h > 2 and rect.w > 0)) return true;
-    const labels = if (state.labels) |*l| l else return false;
-    const st = labels.context(style) orelse return false;
-    const r = (labels.line(style, markup) catch return false) orelse return false;
-    if (!(st.cap_height > 0)) return false;
-    var s: f64 = cap_px / st.cap_height;
-    const d = r.design;
-    const dh = d.y1 - d.y0;
-    const room: f64 = rect.h - 2;
-    if (dh > 0 and dh * s > room) s = room / dh;
-    const fr: PxFrame = .{ .ox = rect.x + pad - d.x0 * s, .oy = rect.y + rect.h / 2 + (d.y0 + d.y1) / 2 * s, .s = s };
-    const prev_clip = dvui.clip(rect);
-    defer dvui.clipSet(prev_clip);
-    const from_atlas = drawRenderGlyphs(rect, r, fr, ink);
-    const pieces = state.flat.getWith(r, faceTable(), from_atlas) catch return from_atlas;
-    for (pieces) |piece| {
-        const color: dvui.Color = switch (piece.kind) {
-            .ink => ink,
-            .faint => ink.opacity(0.35),
-            .placeholder => colors.select.opacity(0.7),
-        };
-        fillRegionIn(piece.region, fr, .{ .flat = color });
-    }
-    return true;
-}
-
-/// Starts (`on`) or ends the selected cell's edit mode, where its markup
-/// is typed; ending it keeps what was typed (each change went to the
-/// sheet as it was typed) and gives the name column's name to its key.
-fn sheetEdit(on: bool) void {
-    if (on and sheetReadOnly()) {
-        tell("A built-in sheet is read-only: Make an editable copy in its properties to change it. ");
-        return;
-    }
-    if (!on) commitSheetName();
-    sheet_editing = on;
-    sheet_focus_for = 0;
-}
-
-/// Whether the selected cell's sheet is a built-in's read-only copy.
-fn sheetReadOnly() bool {
-    const si = state.model.sheetIndex(sheet_sel.sheet) orelse return false;
-    return state.model.sheets.items[si].readOnly();
-}
-
-/// What the chosen cell's column holds (text, a measurement, a colour,
-/// or references to one kind of object), and for a reference what the
-/// cell names; a cell naming a file that is not in the document yet
-/// offers to bring it in, linked.
-fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
-    const m = &state.model;
-    const sh = m.sheets.items[si];
-    const id = sh.id;
-    const cm = sh.measure(ci);
-    const kinds = std.enums.values(layout.model.RefKind);
-    const plain = [_][]const u8{ "text", "length, mm", "angle, °", "number", "colour" };
-    const a = dvui.currentWindow().arena();
-    const names = a.alloc([]const u8, plain.len + kinds.len) catch return;
-    for (plain, 0..) |p, k| names[k] = p;
-    for (kinds, 0..) |k, j| names[plain.len + j] = std.fmt.allocPrint(a, "references: {s}", .{k.symbol()}) catch k.symbol();
-    var choice: usize = switch (cm.kind) {
-        .markup => 0,
-        .length => 1,
-        .angle => 2,
-        .number => 3,
-        .colour => 4,
-        .reference => plain.len + @intFromEnum(cm.of),
-    };
-    if (!sh.readOnly()) {
-        const was = choice;
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9710 });
-        defer row.deinit();
-        propName("Column holds");
-        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9710 })) if (choice != was) {
-            const next: layout.model.ColumnMeasure = switch (choice) {
-                0 => .{},
-                1 => .{ .kind = .length, .unit = .mm },
-                2 => .{ .kind = .angle, .unit = .deg },
-                3 => .{ .kind = .number },
-                4 => .{ .kind = .colour },
-                else => .{ .kind = .reference, .of = kinds[choice - plain.len] },
-            };
-            actV(.setSheetColumnMeasure, .{ id, ci, next });
-        };
-    }
-    if (cm.kind != .reference) return;
-    const text = if (ci < sh.rows.items[ri].cells.items.len) std.mem.trim(u8, sh.rows.items[ri].cells.items[ci], " ") else "";
-    if (m.cellRef(si, ri, ci)) |rid| {
-        propText("Names", "{s} {s}", .{ cm.of.symbol(), m.refName(cm.of, rid) orelse text }, 9711);
-    } else if (text.len > 0) {
-        var amb = false;
-        _ = m.refNamedFrom(cm.of, text, &amb, si);
-        propText("Names", "{s}", .{if (amb) "more than one of that name" else "nothing of that name"}, 9711);
-        if ((cm.of == .image or cm.of == .figure) and cellNamesFile(text)) keyButton(@src(), "bring-in-the-file", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    }
-}
-
-/// Whether `text` is the path of a file there is (from the working
-/// folder or the document's).
-fn cellNamesFile(text: []const u8) bool {
-    std.Io.Dir.cwd().access(dvui.io, text, .{}) catch return false;
-    return true;
-}
-
-/// Typing on a shown cell: it is edited anew, with what was typed.
-fn sheetEditWith(typed: []const u8) void {
-    if (sheetReadOnly()) return sheetEdit(true);
-    const id = sheet_sel.sheet;
-    if (sheet_sel.col == 0) {
-        var ne: @TypeOf(sheet_name_edit.?) = .{ .sheet = id, .row = sheet_sel.row };
-        ne.len = @min(typed.len, ne.text.len);
-        @memcpy(ne.text[0..ne.len], typed[0..ne.len]);
-        sheet_name_edit = ne;
-    } else {
-        _ = actM(mergeKey(.{ "sheet cell", @intFromEnum(id), sheet_sel.row, sheet_sel.col }), .setSheetCell, .{ id, sheet_sel.row, sheet_sel.col, typed }) catch {};
-    }
-    sheetEdit(true);
-}
-
-/// The properties while a sheet view is active: the sheet, the selected
-/// cell's row and key, and the naming helpers.
-fn sheetViewProperties() void {
-    const saved_group = pushGroup("sheet.cell");
-    defer popGroup(saved_group);
-    const id = sheet_sel.sheet;
-    const m = &state.model;
-    const si = m.sheetIndex(id) orelse return;
-    const sh = m.sheets.items[si];
-    headingAs("sheet.cell", "{s}", .{sh.name}, 9700);
-    if (sheet_sel.row < sh.rows.items.len) {
-        const row = sh.rows.items[sheet_sel.row];
-        propText("Row", "{d} of {d}", .{ sheet_sel.row + 1, sh.rows.items.len }, 9701);
-        if (sh.data) {
-            // A data sheet (fastener sizes, a colour catalogue): its rows
-            // stand on their own, named, linked to nothing.
-            propText("Name", "{s}", .{row.key}, 9702);
-            if (sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len) {
-                const ci = sheet_sel.col - 1;
-                const text = if (ci < row.cells.items.len) row.cells.items[ci] else "";
-                propText(sh.columns.items[ci], "{s}", .{text}, 9703);
-            }
-        } else if (sh.texts) {
-            // A text holder: a caption or a track, held by its ID.
-            const link = sheetRowLink(si, sheet_sel.row);
-            if (link) |l| {
-                const what = if (m.trackWithId(l) != null) "track" else "caption";
-                propText("Linked to", "{s} {s}", .{ what, m.linkedName(l) orelse row.key }, 9702);
-            } else propText("Linked to", "nothing named {s}", .{row.key}, 9702);
-            if (sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len) {
-                const shown = sheet_sel.col - 1 == @min(sh.shown, sh.columns.items.len -| 1);
-                propText("Language", "{s}{s}", .{ sh.columns.items[sheet_sel.col - 1], if (shown) " (shown)" else "" }, 9703);
-            }
-        } else if (sheetRowKey(si, sheet_sel.row)) |key| {
-            const t = m.tileConst(key);
-            propText("Tile", "{s} ({s})", .{ t.designator, m.prototypeOf(key).name }, 9702);
-        } else propText("Tile", "none named {s} here", .{row.key}, 9702);
-        if (!sh.texts and !sh.data and sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len) {
-            const slot = sh.columns.items[sheet_sel.col - 1];
-            propText("Slot", "{s}{s}", .{ slot, if (sheetCellTarget() == null) " (not on this key)" else "" }, 9703);
-        }
-    }
-    if (sheet_sel.col > 0 and sheet_sel.col <= sh.columns.items.len and sheet_sel.row < sh.rows.items.len) cellColumnProperties(si, sheet_sel.row, sheet_sel.col - 1);
-    if (!sh.texts and !sh.data and sh.build == null) {
-        keyButton(@src(), "name-tiles-by-grid-position-r1c1", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        keyButton(@src(), "name-tiles-by-their-first-legend", 0, .{ .expand = .horizontal });
-    }
-    if (sh.readOnly()) return;
-    keyButton(@src(), "add-a-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (sh.rows.items.len > 0) keyButton(@src(), "remove-this-row", 0, .{ .expand = .horizontal });
-}
-
-/// Names every key of sheet `si`: by its grid place (R1C1, from row 1,
-/// column 1), or by its first legend where that is an identifier (a
-/// letter, then letters and digits); a name taken gets a number (Enter1).
-/// One undo step.
-fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
-    const m = &state.model;
-    const id = m.sheets.items[si].id;
-    import_count += 1;
-    const key = mergeKey(.{ "name keys", import_count });
-    var named: usize = 0;
-    for (0..m.sheets.items[si].rows.items.len) |r| {
-        const tile = sheetRowKey(si, r) orelse continue;
-        var nb: [64]u8 = undefined;
-        var want: []const u8 = "";
-        switch (how) {
-            .position => {
-                const at = m.gridInstanceOf(tile) orelse continue;
-                const inst = m.gridsIn(at.parent)[at.grid].instances.items[at.index];
-                want = std.fmt.bufPrint(&nb, "R{d}C{d}", .{ inst.row + 1, inst.col + 1 }) catch continue;
-            },
-            .legend => {
-                const row = m.sheets.items[si].rows.items[r];
-                for (row.cells.items) |cell| {
-                    const t = std.mem.trim(u8, cell, " ");
-                    if (t.len == 0) continue;
-                    if (layout.names.isIdentifier(t)) want = t;
-                    break;
-                }
-                if (want.len == 0) continue;
-            },
-        }
-        // Taken by another key: numbered.
-        var nb2: [72]u8 = undefined;
-        const name = if (m.findTile(want)) |other| (if (other == tile) want else m.freshName(&nb2, .keys, want)) else want;
-        if (std.mem.eql(u8, m.sheets.items[si].rows.items[r].key, name)) continue;
-        _ = actM(key, .setSheetCell, .{ id, r, 0, name }) catch continue;
-        named += 1;
-    }
-    var sb: [64]u8 = undefined;
-    tell(std.fmt.bufPrint(&status_name_buf, "{d} key{s} named. ", .{ named, if (named == 1) "" else "s" }) catch "Keys named. ");
-    _ = &sb;
-}
-
-var status_name_buf: [64]u8 = undefined;
+pub var status_name_buf: [64]u8 = undefined;
 
 var track_turn_done = false;
 /// New sketch asked for from the canvas: made at the next frame's start.
@@ -13857,11 +12279,11 @@ fn idBox(id: layout.model.ObjectId) geom.Box {
 fn memberBox(mb: layout.model.Member) geom.Box {
     switch (mb) {
         .panel => |pi| return state.model.panels.items[pi].box(),
-        .art => |l| return onSheet(.{ .panel = l.panel }, state.model.panels.items[l.panel].art.items[l.index].box()),
+        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, state.model.panels.items[l.panel].art.items[l.index].box()),
         .region => |l| {
             var b: geom.Box = .empty;
             if (placedOf(l.parent)) |pl| for (pl.tracks) |t| {
-                if (t.region == l.index) b = b.join(onSheet(l.parent, t.box));
+                if (t.region == l.index) b = b.join(sheet_view.onSheet(l.parent, t.box));
             };
             return b;
         },
@@ -14437,7 +12859,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
             if (i.kind == .past_soft_area and i.region == t.region and i.row == t.track) break true;
         } else false;
         const colour = if (outside) colors.overflow else if (past_soft) colors.overflow.opacity(0.5) else colors.construction.opacity(0.45);
-        const seg_px = mappedBoxPx(area, sheetMap(pi, t), onSheet(pi, t.unmapped()));
+        const seg_px = mappedBoxPx(area, sheet_view.sheetMap(pi, t), sheet_view.onSheet(pi, t.unmapped()));
         construction_style.line(&seg_px, colour, if (outside) 1.5 * px else px);
     }
     // Every track's full extent, which its rows or columns expand into,
@@ -14479,22 +12901,22 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
                 if (in_context) style.colour = colors.select;
                 for (pieces) |piece| infoFill(area, piece.lines, o, style);
             } else {
-                guideBox(area, onSheet(pi, t.pitch_box), if (in_context) colors.select else colors.construction.opacity(0.45), px);
+                guideBox(area, sheet_view.onSheet(pi, t.pitch_box), if (in_context) colors.select else colors.construction.opacity(0.45), px);
             }
-            if (sel) marchingBox(area, onSheet(pi, t.pitch_box), colors.select, 1.5 * px);
+            if (sel) marchingBox(area, sheet_view.onSheet(pi, t.pitch_box), colors.select, 1.5 * px);
             continue;
         };
         // A blank (a spacer tile): a faint outline while editing, nothing in
         // output.
         if (t.spacer) {
             const sel = in_context and state.context == .tile;
-            guideBox(area, onSheet(pi, t.pitch_box), if (sel) colors.select else colors.construction.opacity(0.4), (if (sel) @as(f32, 2) else 1) * px);
+            guideBox(area, sheet_view.onSheet(pi, t.pitch_box), if (sel) colors.select else colors.construction.opacity(0.4), (if (sel) @as(f32, 2) else 1) * px);
             continue;
         }
         // The galley shows content, not problems (they show where the flow is placed).
         const flagged: Flags = if (galley) .{} else tileFlag(placed, t.id);
-        const body = state.view.rect(area, onSheet(pi, t.body));
-        const face = state.view.rect(area, onSheet(pi, t.face));
+        const body = state.view.rect(area, sheet_view.onSheet(pi, t.body));
+        const face = state.view.rect(area, sheet_view.onSheet(pi, t.face));
         // The tile's art, as placement stretched it: fills, then edges.
         const pieces = flatTile(&state.flat, t.shapes) catch &.{};
         for (pieces) |piece| {
@@ -14536,7 +12958,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         };
         if (sel) {
             const ma = state.model.panels.items[pi.panelIndex().?].art.items[pa.index];
-            if (ma.xf.isIdentity()) marchingBox(area, onSheet(pi, pa.box), colors.select, 1.5 * px) else marchingMapped(area, ma.localBox(), ma.matrix().then(geom.Affine.translate(o.x, o.y)), colors.select, 1.5 * px);
+            if (ma.xf.isIdentity()) marchingBox(area, sheet_view.onSheet(pi, pa.box), colors.select, 1.5 * px) else marchingMapped(area, ma.localBox(), ma.matrix().then(geom.Affine.translate(o.x, o.y)), colors.select, 1.5 * px);
         }
     }
     // Paragraph rules, in their pens' ink.
@@ -14604,7 +13026,7 @@ fn drawLabelGlyphs(area: dvui.Rect.Physical, r: *const layout.Render, at: geom.P
 /// Where a render's mm go on screen: x right and y up from a pixel origin,
 /// `s` pixels a mm. The canvas's view is one (with a label's place folded
 /// in); a sheet's cell is another, so both draw text by the same path.
-const PxFrame = struct {
+pub const PxFrame = struct {
     ox: f64,
     oy: f64,
     s: f64,
@@ -14641,7 +13063,7 @@ const PxFrame = struct {
 /// Draws the glyphs of render `r` through frame `fr` from the glyph atlas,
 /// skipping those outside `area`. False (nothing drawn) when one is too
 /// large to raster, so the caller draws it from its outlines.
-fn drawRenderGlyphs(area: dvui.Rect.Physical, r: *const layout.Render, fr: PxFrame, ink: dvui.Color) bool {
+pub fn drawRenderGlyphs(area: dvui.Rect.Physical, r: *const layout.Render, fr: PxFrame, ink: dvui.Color) bool {
     const faces = faceTable();
     const lifo = dvui.currentWindow().lifo();
     const ga = glyphAtlas();
@@ -14854,7 +13276,7 @@ fn fillRegion(area: dvui.Rect.Physical, region: geom.fill.Region, at: geom.Point
 }
 
 /// Fills a resolved region through frame `fr` (see `fillRegion`).
-fn fillRegionIn(region: geom.fill.Region, fr: PxFrame, paint: Paint) void {
+pub fn fillRegionIn(region: geom.fill.Region, fr: PxFrame, paint: Paint) void {
     const lifo = dvui.currentWindow().lifo();
     // An image fill: its pixels through its map, else its tint.
     const tex = paint.texture();
@@ -15414,7 +13836,7 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
     const colour = if (sel) colors.select.opacity(0.85) else colors.guide.opacity(0.55);
     const toPx = struct {
         fn f(ar: dvui.Rect.Physical, p0: Parent, o: geom.Point, p: geom.Point) dvui.Point.Physical {
-            const b = onSheet(p0, pointBox(.{ .x = o.x + p.x, .y = o.y + p.y }));
+            const b = sheet_view.onSheet(p0, pointBox(.{ .x = o.x + p.x, .y = o.y + p.y }));
             return state.view.toPx(ar, .{ .x = b.x0, .y = b.y0 });
         }
     }.f;
@@ -15444,10 +13866,10 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
 /// drawn in short pieces.
 fn gridLine(area: dvui.Rect.Physical, pi: Parent, gi: usize, c0: f64, r0: f64, c1: f64, r1: f64, colour: dvui.Color, px: f32) void {
     const n: usize = if (state.model.gridShape(pi, gi).polar != null) 64 else 1;
-    var prev = onSheet(pi, pointBox(state.model.gridPoint(pi, gi, c0, r0)));
+    var prev = sheet_view.onSheet(pi, pointBox(state.model.gridPoint(pi, gi, c0, r0)));
     for (1..n + 1) |k| {
         const t = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n));
-        const q = onSheet(pi, pointBox(state.model.gridPoint(pi, gi, c0 + (c1 - c0) * t, r0 + (r1 - r0) * t)));
+        const q = sheet_view.onSheet(pi, pointBox(state.model.gridPoint(pi, gi, c0 + (c1 - c0) * t, r0 + (r1 - r0) * t)));
         strokeLine(area, .{ .x = prev.x0, .y = prev.y0 }, .{ .x = q.x0, .y = q.y0 }, colour, px);
         prev = q;
     }
@@ -16095,7 +14517,7 @@ fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const p = state.model.gridPoint(t.parent, t.grid, @as(f64, @floatFromInt(c0)) + @as(f64, @floatFromInt(cols - 1)) / 2, @as(f64, @floatFromInt(r0)) + @as(f64, @floatFromInt(rows - 1)) / 2);
     const cx = p.x + st.offset.x;
     const cy = p.y + st.offset.y;
-    guideBox(area, onSheet(t.parent, .{ .x0 = cx - w / 2, .x1 = cx + w / 2, .y0 = cy - h / 2, .y1 = cy + h / 2 }), colors.select, 1.5 * px);
+    guideBox(area, sheet_view.onSheet(t.parent, .{ .x0 = cx - w / 2, .x1 = cx + w / 2, .y0 = cy - h / 2, .y1 = cy + h / 2 }), colors.select, 1.5 * px);
 }
 
 fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
@@ -16182,7 +14604,7 @@ fn pickInPanel(pi: usize, at: geom.Point) void {
     state.context = .{ .panel = pi };
     const pl = placedOf(.{ .panel = pi }) orelse return;
     for (pl.tiles) |t| {
-        if (contains(onSheet(.{ .panel = pi }, t.pitch_box), at)) state.context = .{ .tile = t.id };
+        if (contains(sheet_view.onSheet(.{ .panel = pi }, t.pitch_box), at)) state.context = .{ .tile = t.id };
     }
 }
 
@@ -18001,7 +16423,7 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
             const colour = if (f.verdict == .fail) failing else marginal;
             if (region) |r| {
                 fillRegion(area, r, at, .{ .flat = colour.opacity(0.8) });
-            } else state.view.rect(area, onSheet(.{ .panel = oc.panel }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
+            } else state.view.rect(area, sheet_view.onSheet(.{ .panel = oc.panel }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
         };
     }
 }
@@ -18017,8 +16439,8 @@ const occt3d = @import("graven_occt3d");
 
 pub var env_cut_done = false;
 pub fn isGenerated(c: layout.model.FabColour) bool {
-    if (c.name.ptr == gen_colour.name.ptr) return true;
-    for (gen_names.items) |p| if (p == c.name.ptr) return true;
+    if (c.name.ptr == gen_objects.gen_colour.name.ptr) return true;
+    for (gen_objects.gen_names.items) |p| if (p == c.name.ptr) return true;
     return false;
 }
 var env_depth_done = false;
@@ -18537,7 +16959,7 @@ fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) void {
             if (region) |r| {
                 fillRegion(area, r, at, .{ .flat = colour.opacity(0.8) });
             } else {
-                state.view.rect(area, onSheet(.{ .panel = pi }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
+                state.view.rect(area, sheet_view.onSheet(.{ .panel = pi }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
             }
         }
     }
@@ -19243,7 +17665,7 @@ fn extentsOf(space: usize, depth: usize) geom.Box {
     for (state.model.panels.items, 0..) |p, pi| {
         if (state.model.spaces.items.len > 0 and p.space != spaceId(space)) continue;
         if (placedOf(.{ .panel = pi })) |pl| if (!pl.bounds.isEmpty()) {
-            b = b.join(onSheet(.{ .panel = pi }, pl.bounds));
+            b = b.join(sheet_view.onSheet(.{ .panel = pi }, pl.bounds));
         };
         b = b.join(p.box());
     }
@@ -19447,7 +17869,7 @@ fn drawFrameBound(area: dvui.Rect.Physical) void {
 
 /// What the shown space holds, in its coordinates: its panels' outlines
 /// and every solved bound of its panels.
-fn spaceExtents() geom.Box {
+pub fn spaceExtents() geom.Box {
     return extentsOf(shown_space, 0);
 }
 
@@ -19617,7 +18039,7 @@ pub var boundary_mode = false;
 
 /// What the drag in hand snapped to (canvas mm), for its guides; cleared
 /// when the drag ends.
-var snap_guide: geom.snap.Result = .{};
+pub var snap_guide: geom.snap.Result = .{};
 
 /// Whether drags and drawing snap to the grid now: as its button is set,
 /// the other way while Alt is held (the owner, 2026-12-01: a modifier
@@ -19711,7 +18133,7 @@ fn snapPoint(p: geom.Point, along_x: bool, along_y: bool) geom.Point {
 /// A box (canvas mm) moved by (dx, dy), snapped: the shift it takes. Where
 /// nothing is near, its corner (x0, y0 feature `gx`, `gy`) goes to the
 /// grid.
-fn snapMove(b: geom.Box, dx: f64, dy: f64, gx: usize, gy: usize, moving: []const layout.model.ObjectId) geom.Point {
+pub fn snapMove(b: geom.Box, dx: f64, dy: f64, gx: usize, gy: usize, moving: []const layout.model.ObjectId) geom.Point {
     const r = dragSnapper(moving).moveBox(b, dx, dy, gx, gy, snapTol());
     snap_guide = r;
     return .{ .x = r.dx, .y = r.dy };
@@ -19801,7 +18223,7 @@ fn updateModeStack() void {
         push(&st, &n, kmode("part-start"));
     } else if (activeKind() == .sheet) {
         push(&st, &n, kmode("sheet"));
-        if (sheet_editing) push(&st, &n, kmode("sheet.edit"));
+        if (sheet_view.sheet_editing) push(&st, &n, kmode("sheet.edit"));
     } else if (sketch_edit != null) {
         push(&st, &n, kmode("sketch"));
         push(&st, &n, kmode("view"));
@@ -19842,12 +18264,12 @@ fn updateModeStack() void {
 // Every label is its element's property (labels.zig): text, or a text
 // sheet's cell. The sheets are the open document's.
 
-var label_store: ui_labels.Store = .{ .gpa = std.heap.page_allocator };
+pub var label_store: ui_labels.Store = .{ .gpa = std.heap.page_allocator };
 
 /// The labels' sheets: the open document's text sheets.
 const label_sheets: ui_labels.Sheets = .{ .ctx = undefined, .find = labelSheetFind, .cell = labelSheetCell };
 
-fn labelSheetFind(_: *anyopaque, name: []const u8) ?u64 {
+pub fn labelSheetFind(_: *anyopaque, name: []const u8) ?u64 {
     for (state.model.sheets.items) |sh| if (sh.texts and std.mem.eql(u8, sh.name, name)) return @intFromEnum(sh.id);
     return null;
 }
@@ -19896,52 +18318,11 @@ fn loadLabels(ps: *const settings_file.Store) void {
 
 /// Whether `key` names an interface element (or a tooltip of one): an
 /// interface sheet's row.
-fn interfaceRow(key: []const u8) bool {
+pub fn interfaceRow(key: []const u8) bool {
     const base = key[0 .. std.mem.indexOfScalar(u8, key, ':') orelse key.len];
     if (elements.find(base) != null) return true;
     for (elements.groups) |g| if (std.mem.eql(u8, g.id, base)) return true;
     return false;
-}
-
-/// The document's sheets: how many, and making the interface sheet.
-fn sheetsProperties() void {
-    const saved_group = pushGroup("sheets");
-    defer popGroup(saved_group);
-    propText("Sheets", "{d}", .{state.model.sheets.items.len}, 1);
-    // Graven's built-in sheets: a click adds a read-only copy (or shows
-    // the one there is) and opens it beside the canvas.
-    propText("Built-in", "fastener sizes from the standards; color names; 3D printing filaments", .{}, 2);
-    keyButton(@src(), "add-iso-metric-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    keyButton(@src(), "add-unified-inch-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    keyButton(@src(), "add-css-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    keyButton(@src(), "add-my-filaments", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    keyButton(@src(), "import-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    if (labelSheetFind(undefined, label_store.sheet) == null) keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
-/// A text sheet of the interface's labels (named as `[interface]`'s
-/// `sheet` says, `Interface` by default): a row for each button's, menu
-/// item's and menu's label and each tooltip, by its id, its text the
-/// default; a column for each language, empty. Filled in, it is what the
-/// interface says (the language column the sheet shows, or the one set).
-pub fn makeInterfaceSheet() void {
-    const ar = dvui.currentWindow().arena();
-    var rows: std.ArrayList([]const u8) = .empty;
-    for (elements.groups) |g| if (std.mem.startsWith(u8, g.id, "menu.") and std.mem.indexOfScalar(u8, g.id["menu.".len..], '.') == null) {
-        rows.appendSlice(ar, &.{ g.id, g.label }) catch return;
-    };
-    for (elements.all) |e| {
-        if (e.kind != .button and e.kind != .item) continue;
-        if (std.mem.indexOfScalar(u8, e.id, '*') != null) continue;
-        rows.appendSlice(ar, &.{ e.id, e.label }) catch return;
-        if (e.tip.len > 0) rows.appendSlice(ar, &.{ std.fmt.allocPrint(ar, "{s}:tip", .{e.id}) catch return, e.tip }) catch return;
-        if (e.tip_alt.len > 0) rows.appendSlice(ar, &.{ std.fmt.allocPrint(ar, "{s}:tip-alt", .{e.id}) catch return, e.tip_alt }) catch return;
-    }
-    if (act(.makeRowsSheet, .{ label_store.sheet, @as([]const []const u8, &.{ "de", "fr" }), @as([]const []const u8, rows.items) })) |id| {
-        state.context = .{ .sheet = id };
-        openBeside(.{ .kind = .sheet, .target = @intFromEnum(id) });
-        state.status = "Interface sheet made, open beside the canvas: a row a label, by its element's id; type a language's labels into its column and show that column. ";
-    } else |_| state.status = "The sheet was not made. ";
 }
 
 var dg_table: digraphs.Table = .{};
@@ -20975,9 +19356,9 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     e.handle(@src(), box.data());
                     xfDragTo(state.view.toMm(area, me.p), me.mod.shift(), me.p);
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (gen_drag != null) {
+                } else if (gen_objects.gen_drag != null) {
                     e.handle(@src(), box.data());
-                    genDragTo(state.view.toMm(area, me.p));
+                    gen_objects.genDragTo(state.view.toMm(area, me.p));
                     dvui.refresh(null, @src(), box.data().id);
                 } else if (resize_drag != null or sel_press != null) {
                     e.handle(@src(), box.data());
@@ -21004,7 +19385,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     // area, then a drag). Space held (or the middle
                     // button) pans too.
                     const from = state.press_at;
-                    const empty = from != null and !band_drag and grabbedPanel() == null and dragTakes(from.?) == null and generatedAt(from.?) == null;
+                    const empty = from != null and !band_drag and grabbedPanel() == null and dragTakes(from.?) == null and gen_objects.generatedAt(from.?) == null;
                     const plane = empty and !(primaryMod(me.mod) and track_cursor == null);
                     if (from == null or space_pan or state.tool != .select or plane) {
                         state.view.fit = null;
@@ -21023,14 +19404,14 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     } else if (grabbedPanel() != null or (dragTakes(from.?) != null and isPanelId(dragTakes(from.?).?))) {
                         if (grabbedPanel() == null) clickAt(from.?, me.p);
                         if (grabbedPanel()) |pi| state.moving = .{ .panel = pi, .start = from.?, .at = state.view.toMm(area, me.p) };
-                    } else if (gen_drag == null and generatedAt(from.?) != null) {
+                    } else if (gen_objects.gen_drag == null and gen_objects.generatedAt(from.?) != null) {
                         // A generated object: chosen, and moved as a whole.
-                        const id = generatedAt(from.?).?;
+                        const id = gen_objects.generatedAt(from.?).?;
                         _ = pressTarget(.{ .generated = id });
                         if (state.model.generatedPtr(id)) |g| {
                             drag_count += 1;
-                            gen_drag = .{ .id = id, .start = from.?, .at0 = g.at, .key = mergeKey(.{ "genmove", drag_count }) };
-                            genDragTo(state.view.toMm(area, me.p));
+                            gen_objects.gen_drag = .{ .id = id, .start = from.?, .at0 = g.at, .key = mergeKey(.{ "genmove", drag_count }) };
+                            gen_objects.genDragTo(state.view.toMm(area, me.p));
                         }
                     } else if (dragTakes(from.?)) |id| {
                         if (selectedAt(id) == null) {
@@ -21064,8 +19445,8 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     // A press on an engagement point that did not drag is
                     // a click.
                     if (!engageRelease()) clickAt(state.view.toMm(area, me.p), me.p);
-                } else if (gen_drag != null) {
-                    gen_drag = null;
+                } else if (gen_objects.gen_drag != null) {
+                    gen_objects.gen_drag = null;
                     snap_guide = .{};
                 } else if (resize_drag != null or sel_press != null) {
                     // A click on a selected box that did not drag keeps
@@ -21709,7 +20090,7 @@ fn panelToMove(at: geom.Point) ?usize {
     }
 }
 
-fn contains(b: geom.Box, p: geom.Point) bool {
+pub fn contains(b: geom.Box, p: geom.Point) bool {
     return p.x >= b.x0 and p.x <= b.x1 and p.y >= b.y0 and p.y <= b.y1;
 }
 
@@ -21762,20 +20143,20 @@ fn pick(at: geom.Point) void {
         } else if (!layerOpen(shown_space, state.model.spaces.items[shown_space].base_layer)) continue;
         const pl = placedOf(pi) orelse continue;
         for (pl.tiles) |t| {
-            const body = onSheet(pi, t.body);
+            const body = sheet_view.onSheet(pi, t.body);
             if (at.x >= body.x0 and at.x <= body.x1 and at.y >= body.y0 and at.y <= body.y1) state.context = .{ .tile = t.id };
         }
         // Line art, by its box: drawn over the tracks, it is picked over
         // what is under it.
         if (pi.panelIndex()) |i| for (pl.art) |pa| {
-            if (contains(onSheet(pi, pa.box), at) and insideBoundary(.{ .art = .{ .panel = i, .index = pa.index } }, at)) state.context = .{ .art = .{ .panel = i, .index = pa.index } };
+            if (contains(sheet_view.onSheet(pi, pa.box), at) and insideBoundary(.{ .art = .{ .panel = i, .index = pa.index } }, at)) state.context = .{ .art = .{ .panel = i, .index = pa.index } };
         };
         for (pl.labels) |l| {
             if (l.tile != null) continue;
             // A run of text or an equation in a track: the track becomes
             // the context, with the cursor just after the run.
             if (l.run) |run| {
-                if (contains(onSheet(pi, l.box), at)) {
+                if (contains(sheet_view.onSheet(pi, l.box), at)) {
                     state.context = .{ .region = .{ .parent = pi, .region = run.region } };
                     track_cursor = .{ .parent = pi, .region = run.region, .index = run.item + 1 };
                 }
@@ -22835,7 +21216,7 @@ pub fn buttonHandled(name: []const u8) bool {
 /// The actions buttons stand for, on the context. Whether it was one.
 fn runButtonAction(inv: keymap.Invocation) bool {
     guideHeard(keymap.R.actionName(inv.action));
-    extHeard(keymap.R.actionName(inv.action));
+    gen_objects.extHeard(keymap.R.actionName(inv.action));
     switch (inv.action) {
         kact("track.make-tracks") => regionMakeTracks(),
         kact("track.remove") => switch (state.context) {
@@ -23058,7 +21439,7 @@ var base_group: []const u8 = "";
 const SavedGroup = struct { buf: [160]u8, len: usize, base: [160]u8, base_len: usize };
 
 /// Elements from here on are in group `name` (absolute), until `popGroup`.
-fn pushGroup(name: []const u8) SavedGroup {
+pub fn pushGroup(name: []const u8) SavedGroup {
     var saved: SavedGroup = .{ .buf = undefined, .len = elem_group.len, .base = undefined, .base_len = base_group.len };
     @memcpy(saved.buf[0..elem_group.len], elem_group);
     @memcpy(saved.base[0..base_group.len], base_group);
@@ -23067,7 +21448,7 @@ fn pushGroup(name: []const u8) SavedGroup {
     return saved;
 }
 
-fn popGroup(saved: SavedGroup) void {
+pub fn popGroup(saved: SavedGroup) void {
     @memcpy(group_buf[0..saved.len], saved.buf[0..saved.len]);
     elem_group = group_buf[0..saved.len];
     @memcpy(base_buf[0..saved.base_len], saved.base[0..saved.base_len]);
@@ -23209,7 +21590,7 @@ var last_row_tag: []const u8 = "";
 pub var test_choice: ?struct { tag: []const u8, label: []const u8 } = null;
 
 /// `dvui.dropdown`, which the tests can make choose (`test_choice`).
-fn tdropdown(src: std.builtin.SourceLocation, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, opts: dvui.Options) bool {
+pub fn tdropdown(src: std.builtin.SourceLocation, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, opts: dvui.Options) bool {
     _ = init_opts;
     // Shown in the interface's language; picked (and asked for by tests)
     // by the code's own words.
@@ -23275,7 +21656,7 @@ fn virtualKey(clicked: bool, tag: []const u8) bool {
 /// `arg` (which of several things it stands for). `name` is its id's last
 /// part in the current group (`cancel`; or its whole id, `.tag`); its
 /// label is the element's (labels.zig), never written here.
-fn keyButton(src: std.builtin.SourceLocation, name: []const u8, arg: i32, opts: dvui.Options) void {
+pub fn keyButton(src: std.builtin.SourceLocation, name: []const u8, arg: i32, opts: dvui.Options) void {
     var o = opts;
     if (o.tag == null) {
         next_kind = .button;
@@ -24301,7 +22682,7 @@ fn ribbon() void {
     in_ribbon = true;
     defer in_ribbon = false;
     switch (activeKind()) {
-        .sheet => return sheetRibbon(),
+        .sheet => return sheet_view.sheetRibbon(),
         .manufacture => return planRibbon(),
         .home, .extension => return,
         .canvas => {},
@@ -24355,7 +22736,7 @@ fn extensionKeys() void {
         const i: usize = li;
         if (i >= wasm_widgets.exts.len) continue;
         var cwd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "extension-chosen", extIcon(i), @intCast(i), .{
+        keyIcon(@src(), "extension-chosen", gen_objects.extIcon(i), @intCast(i), .{
             .id_extra = i,
             .data_out = &cwd,
             .color_fill = if (wasm_widgets.chosen == i) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
@@ -24369,12 +22750,6 @@ fn extensionKeys() void {
     ribbon_next_drop = .extensions;
     keyIcon(@src(), "extensions", icons.graven(.extensions) orelse dvui.entypo.squared_plus, 0, .{ .data_out = &ewd });
     elementTip(@src(), ewd.borderRectScale().r, "tool.extensions", false, 0);
-}
-
-/// A built-in extension's icon: the one its .wasm carries, else one
-/// made for it (ext_icon.zig).
-fn extIcon(i: usize) []const u8 {
-    return ext_icon.icon(i) orelse icons.graven(.extensions) orelse dvui.entypo.squared_plus;
 }
 
 /// While a drop panel is open: the key that opened it carried on down
@@ -24453,7 +22828,7 @@ fn mix(a: dvui.Color, b: dvui.Color, t: f32) dvui.Color {
 
 /// A ribbon button for action `id` (a registry button), its tooltip the
 /// registry's label.
-fn ribbonButton(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, id_extra: usize) void {
+pub fn ribbonButton(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, id_extra: usize) void {
     const e = comptime elements.get(id);
     var wd: dvui.WidgetData = undefined;
     keyIcon(src, e.label, tvg, 0, .{ .data_out = &wd, .tag = uniqueTag(id), .id_extra = id_extra });
@@ -24469,7 +22844,7 @@ fn tipExtra(id_extra: usize) usize {
 
 /// A divider between groups of keys: a key's height (in the ribbon's
 /// flow, nothing stretches it).
-fn ribbonGap(id_extra: usize) void {
+pub fn ribbonGap(id_extra: usize) void {
     _ = dvui.separator(@src(), .{ .expand = .vertical, .min_size_content = .{ .h = ribbonPitch() - 8 }, .margin = .{ .x = 6, .w = 6, .y = 4, .h = 4 }, .id_extra = id_extra });
 }
 
@@ -24478,31 +22853,13 @@ fn ribbonGap(id_extra: usize) void {
 /// horizontal box with options `opts`.
 const KeyRow = struct {
     box: ?*dvui.BoxWidget,
-    fn deinit(r: *KeyRow) void {
+    pub fn deinit(r: *KeyRow) void {
         if (r.box) |b| b.deinit();
     }
 };
-fn keyRow(src: std.builtin.SourceLocation, opts: dvui.Options) KeyRow {
+pub fn keyRow(src: std.builtin.SourceLocation, opts: dvui.Options) KeyRow {
     if (in_ribbon) return .{ .box = null };
     return .{ .box = dvui.box(src, .{ .dir = .horizontal }, opts) };
-}
-
-/// A legend sheet view's ribbon: its rows, its keys' names, and the canvas
-/// beside it. (No single keys: letters type into the cells.)
-fn sheetRibbon() void {
-    var bar = keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = 3, .h = 3 }, .gravity_y = 0.5 });
-    defer bar.deinit();
-    ribbonButton(@src(), "sheet.cell.add-a-row", dvui.entypo.add_to_list, 1);
-    ribbonButton(@src(), "sheet.cell.remove-this-row", dvui.entypo.circle_with_minus, 2);
-    ribbonGap(3);
-    ribbonButton(@src(), "sheet.cell.name-tiles-by-grid-position-r1c1", dvui.entypo.grid, 4);
-    ribbonButton(@src(), "sheet.cell.name-tiles-by-their-first-legend", dvui.entypo.text, 5);
-    ribbonGap(6);
-    // The canvas beside it, to see its keys change.
-    const prev = state.context;
-    defer state.context = prev;
-    state.context = .{ .sheet = sheet_sel.sheet };
-    ribbonButton(@src(), "sheet.open-it-beside-the-canvas", dvui.entypo.browser, 7);
 }
 
 /// A manufacturing view's ribbon: its plan's operations, checks and export.
@@ -25046,7 +23403,7 @@ const button_handlers = [_]ButtonHandler{
     // A grid.
     handler("sheets.make-interface-sheet", struct {
         fn f(_: i32) void {
-            makeInterfaceSheet();
+            sheet_view.makeInterfaceSheet();
         }
     }.f),
     handler("sketches.make-a-text-sheet", struct {
@@ -25477,7 +23834,7 @@ const button_handlers = [_]ButtonHandler{
                 .prototype => |id| id,
                 else => return,
             };
-            if (startBuildSheet(id, 3) != null) tell("A build sheet: each row makes a piece in the new region; its cells fill their slots. ");
+            if (sheet_view.startBuildSheet(id, 3) != null) tell("A build sheet: each row makes a piece in the new region; its cells fill their slots. ");
         }
     }.f),
     handler("prototype.add-track", struct {
@@ -25589,12 +23946,12 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     handler("sheets.add-iso-metric-screws", struct {
         fn f(_: i32) void {
-            addBuiltinSheet("iso-metric-coarse");
+            sheet_view.addBuiltinSheet("iso-metric-coarse");
         }
     }.f),
     handler("sheets.add-unified-inch-screws", struct {
         fn f(_: i32) void {
-            addBuiltinSheet("unified-inch");
+            sheet_view.addBuiltinSheet("unified-inch");
         }
     }.f),
     handler("colour.choose", struct {
@@ -25611,12 +23968,12 @@ const button_handlers = [_]ButtonHandler{
     }.f),
     handler("sheets.add-my-filaments", struct {
         fn f(_: i32) void {
-            addMyFilaments();
+            sheet_view.addMyFilaments();
         }
     }.f),
     handler("sheets.add-css-colours", struct {
         fn f(_: i32) void {
-            addBuiltinSheet("css-named-colours");
+            sheet_view.addBuiltinSheet("css-named-colours");
         }
     }.f),
     handler("sheet.stop-making-pieces", struct {
@@ -25686,13 +24043,13 @@ const button_handlers = [_]ButtonHandler{
     handler("sheet.cell.name-tiles-by-grid-position-r1c1", struct {
         fn f(_: i32) void {
             const si = state.model.sheetIndex(sheet_sel.sheet) orelse return;
-            nameSheetKeys(si, .position);
+            sheet_view.nameSheetKeys(si, .position);
         }
     }.f),
     handler("sheet.cell.name-tiles-by-their-first-legend", struct {
         fn f(_: i32) void {
             const si = state.model.sheetIndex(sheet_sel.sheet) orelse return;
-            nameSheetKeys(si, .legend);
+            sheet_view.nameSheetKeys(si, .legend);
         }
     }.f),
     handler("sheet.cell.add-a-row", struct {
@@ -27224,7 +25581,7 @@ fn endSection() void {
 
 /// A section heading whose elements are in logical group `id`, whatever
 /// its text says (`plan.operation.2`, `tile.slot.top`).
-fn headingAs(id: []const u8, comptime fmt: []const u8, args: anytype, n: usize) void {
+pub fn headingAs(id: []const u8, comptime fmt: []const u8, args: anytype, n: usize) void {
     var tb: [256]u8 = undefined;
     dvui.labelNoFmt(@src(), i18n.format(&tb, fmt, args), .{}, .{ .font = dvui.Font.theme(.heading).larger(2), .color_text = .{ .color = colors.chrome_ink }, .id_extra = n, .padding = .{ .y = 8, .h = 4 } });
     tag_scope = std.fmt.bufPrint(&tag_scope_buf, "{s}", .{id}) catch "";
@@ -27236,7 +25593,7 @@ fn styled(font: dvui.Font, default: bool) dvui.Font {
     return if (default) font.withStyle(.italic) else font;
 }
 
-fn propText(name: []const u8, comptime fmt: []const u8, args: anytype, n: usize) void {
+pub fn propText(name: []const u8, comptime fmt: []const u8, args: anytype, n: usize) void {
     propValue(name, false, fmt, args, n);
 }
 
@@ -27252,7 +25609,7 @@ fn propValue(name: []const u8, default: bool, comptime fmt: []const u8, args: an
 }
 
 /// The left-hand name of a property row.
-fn propName(name: []const u8) void {
+pub fn propName(name: []const u8) void {
     tagParent(name);
     // The unit its label names, if any: the field drawn next takes any
     // unit of that kind (see `units`, the one path for typed units), and
@@ -27579,7 +25936,7 @@ fn propFont(name: []const u8, n: usize) !void {
 }
 
 fn properties() !void {
-    if (activeKind() == .sheet) return sheetViewProperties();
+    if (activeKind() == .sheet) return sheet_view.sheetViewProperties();
     // A manufacturing view: its plan, unless the plans or materials are
     // what was chosen in the Browser.
     if (activeKind() == .manufacture) switch (state.context) {
@@ -27793,7 +26150,7 @@ fn properties() !void {
         .image_file => |i| imageFileProperties(i),
         .references3d => references3dProperties(),
         .reference3d => |i| reference3dProperties(i),
-        .generated => |id| generatedProperties(id),
+        .generated => |id| gen_objects.generatedProperties(id),
         .grid => |g| try gridProperties(g.parent, g.index),
         .prototypes => propText("Prototypes", "{d}", .{state.model.prototypes.items.len}, 1),
         .prototype => |id| {
@@ -27802,7 +26159,7 @@ fn properties() !void {
         },
         .flows => flowsProperties(),
         .flow => |id| flowProperties(id),
-        .sheets => sheetsProperties(),
+        .sheets => sheet_view.sheetsProperties(),
         .styles => try stylesProperties(),
         .style => |sid| try styleProperties(sid),
         .templates => propText("Style templates", "{d}", .{state.model.templates.items.len}, 1),
@@ -27813,7 +26170,7 @@ fn properties() !void {
         .plan => |id| planProperties(id),
         .materials => materialsProperties(),
         .material => |id| materialProperties(id),
-        .sheet => |id| sheetProperties(id),
+        .sheet => |id| sheet_view.sheetProperties(id),
         .constraints => constraintsProperties(),
         // Shown as the picked constraint (`pickedConstraintProperties`).
         .constraint => {},
@@ -28644,49 +27001,6 @@ var plink_col: [128]u8 = undefined;
 /// the sketch's note outlives the frame).
 var sk_floor_buf: [160]u8 = undefined;
 var sk_floor_told: ?[2]f64 = null;
-
-/// GRAVEN_SAMPLE=tessellation: a new sketch with three closed paths, each
-/// filled by a tessellation: hexagons cut to a D of segments and an arc,
-/// squares turned 15° in a square, whole tiles only, a 2 mm margin, and
-/// triangles in a circle, cut, a 1.5 mm margin. The last is chosen, so
-/// Properties shows it.
-/// GRAVEN_SAMPLE=dial: a new sketch with two dials: a clock face (all the
-/// way round clockwise from the top, 12 hours, 4 minute ticks between,
-/// upright labels 12, 1 … 11 from a sheet's Hours column) and a gauge
-/// (270° clockwise from bottom left, 10 intervals, 1 small tick between,
-/// labels 0 … 100 along its tangent). The gauge is chosen, so Properties
-/// shows it.
-/// A build sheet making pieces of prototype `proto` (Make pieces from a
-/// sheet…, and the deck sample): a region of rows on the shown canvas,
-/// right of what it holds, three pieces across and `rows` deep, its flow
-/// the sheet's; the sheet chosen and opened beside. Returns its ID.
-pub fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.model.ObjectId {
-    const m = &state.model;
-    const pi = shownParent() orelse {
-        tell("Pieces go on a canvas: open one first. ");
-        return null;
-    };
-    const p = m.proto(proto).*;
-    // Its rows one piece deep: a piece fills a segment, so the next row
-    // starts below it.
-    const unit = p.unit orelse 19.05;
-    const pitch = unit * p.smallest(.row, .across);
-    const w = p.smallest(.row, .along) * unit / pitch;
-    const held = spaceExtents();
-    const at: geom.Point = if (held.isEmpty()) .{ .x = 0, .y = 0 } else .{ .x = held.x1 + 20, .y = held.y1 };
-    var nb: [64]u8 = undefined;
-    var ib: [64]u8 = undefined;
-    var pb: [72]u8 = undefined;
-    const base = layout.names.identifier(&ib, p.name, "Piece");
-    const rname = m.freshName(&nb, m.containerOf(pi), std.fmt.bufPrint(&pb, "{s}s", .{base}) catch "Pieces");
-    const ri = act(.addTracks, .{ pi, layout.Model.Tracks{ .name = rname, .origin = at, .prototype = proto, .count = rows, .length = 3 * w, .pitch = pitch } }) catch return null;
-    const flow = m.trackFlow(pi, ri) orelse return null;
-    var sb: [96]u8 = undefined;
-    const id = act(.addBuildSheet, .{ std.fmt.bufPrint(&sb, "{s} sheet", .{p.name}) catch "Build sheet", proto, flow.id }) catch return null;
-    state.context = .{ .sheet = id };
-    openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
-    return id;
-}
 
 /// GRAVEN_SAMPLE=deck: a deck of cards from a build sheet. A 63 × 88 mm
 /// card prototype with a title and a value, a sheet of seven rows with
@@ -30687,7 +29001,7 @@ fn colourNameMatches(name: []const u8, filter: []const u8) bool {
 /// screen's profile; Lab (blueprint "Named colours", stage 4) from XYZ
 /// straight to the screen's primaries, so a wide-gamut screen shows what
 /// sRGB cannot. Not lit by the canvas theme: swatches in the interface.
-fn screenColour(v: layout.colour.Value) dvui.Color {
+pub fn screenColour(v: layout.colour.Value) dvui.Color {
     return switch (v) {
         .srgb => |c| display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }),
         .lab => |l| display.fixXyz(dvui.Color, layout.colour.labToXyz(l)),
@@ -31592,7 +29906,7 @@ fn refreshProblems() void {
     // Fonts not installed, each style's once.
     if (resolved) |*r| for (r.substitutions.items) |sub| {
         var areas: std.ArrayList(ProblemArea) = .empty;
-        for (where) |w| for (w.placed.labels) |l| if (l.style == sub.style) areas.append(a, .{ .parent = w.parent, .box = onSheet(w.parent, l.box) }) catch {};
+        for (where) |w| for (w.placed.labels) |l| if (l.style == sub.style) areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, l.box) }) catch {};
         const text = std.fmt.allocPrint(a, "Font {s} {s} is not installed (style “{s}”): set {s}.", .{ sub.wanted.family, sub.wanted.style, styleName(sub.style), if (sub.got) |g| std.fmt.allocPrint(a, "in {s} {s} instead", .{ g.family, g.style }) catch "in another style" else "in the default face instead" }) catch continue;
         list.append(a, .{ .kind = .missing_font, .key = problemKey(.missing_font, &.{@backingInt(sub.style)}, std.fmt.allocPrint(a, "{s}/{s}", .{ sub.wanted.family, sub.wanted.style }) catch ""), .level = .warning, .text = text, .style = sub.style, .areas = areas.items }) catch {};
     };
@@ -31606,7 +29920,7 @@ fn refreshProblems() void {
                 const same = if (iss.tile) |t| (l.tile != null and l.tile.? == t and (iss.slot == null or iss.slot.? == l.slot)) else if (l.run) |run| (iss.item != null and run.item == iss.item.? and (iss.region == null or run.region == iss.region.?)) else false;
                 if (!same) continue;
                 style = l.style;
-                areas.append(a, .{ .parent = w.parent, .box = onSheet(w.parent, l.box) }) catch {};
+                areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, l.box) }) catch {};
             }
             const pk: u64 = switch (w.parent) {
                 .space => |si| si,
@@ -31637,7 +29951,7 @@ fn refreshProblems() void {
             }
             // A failing instance: its box; holes that overlap: where they do.
             const shown: geom.Box = if (iss.kind == .holes_overlap) .{ .x0 = @max(box.x0, other.x0), .y0 = @max(box.y0, other.y0), .x1 = @min(box.x1, other.x1), .y1 = @min(box.y1, other.y1) } else box;
-            if (shown.x1 > shown.x0 and shown.y1 > shown.y0) areas.append(a, .{ .parent = w.parent, .box = onSheet(w.parent, shown) }) catch {};
+            if (shown.x1 > shown.x0 and shown.y1 > shown.y0) areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, shown) }) catch {};
             const ts = tileSketch(w.parent, t);
             if (iss.kind == .tile_sketch) {
                 const text = sketchFaultText(a, iss.sketch_fault, ts.sketch, t, pitch, ts.params);
@@ -31665,7 +29979,7 @@ fn refreshProblems() void {
                 const fi: usize = @intFromFloat(iss.amount);
                 if (fi >= panel.folds.len) continue;
                 var areas: std.ArrayList(ProblemArea) = .empty;
-                areas.append(a, .{ .parent = w.parent, .box = onSheet(w.parent, iss.box orelse panel.folds[fi].band(panel.w, panel.h)) }) catch {};
+                areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, iss.box orelse panel.folds[fi].band(panel.w, panel.h)) }) catch {};
                 const what = if (iss.tile) |t| state.model.tileConst(t).designator else "a text";
                 const text = std.fmt.allocPrint(a, "Text of {s} on panel “{s}” lies in a fold's hinge gap: on a folding board it falls on the crease.", .{ what, panel.name }) catch continue;
                 const subject: u64 = if (iss.tile) |t| @backingInt(t) else (iss.region orelse 0) + (1 << 40);
@@ -31678,7 +29992,7 @@ fn refreshProblems() void {
             if (ri >= regs.len) continue;
             var areas: std.ArrayList(ProblemArea) = .empty;
             for (w.placed.tracks) |tr| if (tr.member == ri and tr.parent.eql(w.parent)) {
-                areas.append(a, .{ .parent = w.parent, .box = onSheet(w.parent, tr.box) }) catch {};
+                areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, tr.box) }) catch {};
             };
             const text = if (iss.kind == .ring_uneven)
                 std.fmt.allocPrint(a, "Closed track “{s}”: {d:.0} piece(s) left over after sharing its sides evenly; the first sides take one more.", .{ regs[ri].name, iss.amount }) catch continue
@@ -31695,7 +30009,7 @@ fn refreshProblems() void {
             const g = state.model.gridsIn(x.parent)[x.grid];
             const inst = g.instances.items[x.index];
             var areas: std.ArrayList(ProblemArea) = .empty;
-            if (state.model.instanceBox(x.parent, x.grid, x.index)) |b| areas.append(a, .{ .parent = x.parent, .box = onSheet(x.parent, b) }) catch {};
+            if (state.model.instanceBox(x.parent, x.grid, x.index)) |b| areas.append(a, .{ .parent = x.parent, .box = sheet_view.onSheet(x.parent, b) }) catch {};
             const text = std.fmt.allocPrint(a, "{s} of {s}: its corner is outside the fill now; it stays where the pattern puts it.", .{ state.model.tileConst(inst.tile).designator, g.name }) catch continue;
             list.append(a, .{ .kind = .grid_point_gone, .key = problemKey(.grid_point_gone, &.{ @backingInt(inst.tile), inst.col, inst.row }, ""), .level = .warning, .text = text, .tile = inst.tile, .parent = x.parent, .grid = x.grid, .sketch = state.model.sketchIndex(g.sketch), .areas = areas.items }) catch {};
         }
@@ -31725,7 +30039,7 @@ fn refreshProblems() void {
             for (segs.items) |sg| gb = gb.join(sg.bounds());
             if (!gb.isEmpty()) for (state.model.spaces.items, 0..) |sp, si| for (sp.sketch_views.items) |v| {
                 if (state.model.sketchIndex(v.sketch) != k) continue;
-                areas.append(a, .{ .parent = .{ .space = si }, .box = onSheet(.{ .space = si }, .{ .x0 = gb.x0 + v.at.x, .y0 = gb.y0 + v.at.y, .x1 = gb.x1 + v.at.x, .y1 = gb.y1 + v.at.y }) }) catch {};
+                areas.append(a, .{ .parent = .{ .space = si }, .box = sheet_view.onSheet(.{ .space = si }, .{ .x0 = gb.x0 + v.at.x, .y0 = gb.y0 + v.at.y, .x1 = gb.x1 + v.at.x, .y1 = gb.y1 + v.at.y }) }) catch {};
             };
             const nc = skl.composite.countNeeded(sk, c, "columns");
             const nr = skl.composite.countNeeded(sk, c, "rings");
@@ -32028,7 +30342,7 @@ fn isBreak(pi: Parent, it: layout.place.PlacedItem) bool {
 /// transform), and its band there, both on the sheet: what the pointer is
 /// measured against along a turned track.
 fn trackLocal(pi: Parent, t: layout.place.PlacedTrack, at: geom.Point) struct { at: geom.Point, b: geom.Box } {
-    const b = onSheet(pi, t.unmapped());
+    const b = sheet_view.onSheet(pi, t.unmapped());
     const mx = t.map orelse return .{ .at = at, .b = b };
     const inv = mx.inverse() orelse return .{ .at = at, .b = b };
     const po = parentOrigin(pi);
@@ -32065,7 +30379,7 @@ fn cursorAt(at_sheet: geom.Point) ?TrackCursor {
     // tracks starts it, at its beginning.
     if (state.model.flowItems(head.parent, head.region).len == 0) {
         const r = state.model.regionsIn(cr.parent)[cr.region];
-        if (contains(onSheet(cr.parent, r.bounds()), at_sheet)) {
+        if (contains(sheet_view.onSheet(cr.parent, r.bounds()), at_sheet)) {
             flow_anchor = null;
             typing_seq += 1;
             return .{ .parent = head.parent, .region = head.region, .index = 0 };
@@ -32321,10 +30635,10 @@ fn drawFlowSelection(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
         // when it goes on beyond it.
         if (st.parent.eql(pi)) for (placed.tracks) |t| {
             if (!t.flow_parent.eql(c.parent) or t.region != c.region or t.track != st.segment) continue;
-            const b = onSheet(pi, t.unmapped());
+            const b = sheet_view.onSheet(pi, t.unmapped());
             const x1 = if (e < hi) b.x1 else b.x0 + to;
             const r: geom.Box = .{ .x0 = b.x0 + st.along, .x1 = @max(b.x0 + st.along, x1), .y0 = b.y0, .y1 = b.y1 };
-            const sel_px = mappedBoxPx(area, sheetMap(pi, t), r);
+            const sel_px = mappedBoxPx(area, sheet_view.sheetMap(pi, t), r);
             dvui.Path.fillConvex(.{ .points = sel_px[0..4] }, .{ .color = .{ .color = colors.select.opacity(0.22) } });
             break;
         };
@@ -34466,7 +32780,7 @@ fn hoverTargetAt(p: geom.Point) ?HoverTarget {
         if (!shownIn(pi)) continue;
         for (placed.tiles) |t| {
             if (t.spacer) continue;
-            const body = onSheet(pi, t.body);
+            const body = sheet_view.onSheet(pi, t.body);
             const grown: geom.Box = .{ .x0 = body.x0 - tol, .y0 = body.y0 - tol, .x1 = body.x1 + tol, .y1 = body.y1 + tol };
             if (!contains(grown, p)) continue;
             if (outlineDistance(body, p) <= tol) return .{ .tile = .{ .id = t.id, .box = body } };
@@ -34828,7 +33142,7 @@ fn eachBoundary(k: anytype) void {
         const o = parentOrigin(pi);
         for (placed.tiles) |t| {
             if (t.spacer) continue;
-            const b = onSheet(pi, t.body);
+            const b = sheet_view.onSheet(pi, t.body);
             // Its body: the back layer of its art (a key cap's outline),
             // else its body box.
             const bd = (if (t.shapes.len > 0 and t.shapes[0].outline.wires.len > 0)
@@ -34865,7 +33179,7 @@ fn eachBoundary(k: anytype) void {
         }
         // Its segments that hold content, each a boundary within it.
         for (placed.tracks) |t| {
-            const b = onSheet(pi, t.box);
+            const b = sheet_view.onSheet(pi, t.box);
             const bd = (if (t.map) |mx| blk: {
                 const u = t.band;
                 const pts = a.alloc(geom.Point, 4) catch continue;
@@ -34878,7 +33192,7 @@ fn eachBoundary(k: anytype) void {
             k.consider(.{ .row = .{ .parent = t.flow_parent, .region = t.region, .row = t.track, .box = b } }, bd, false);
         }
         if (pi.panelIndex()) |ai| for (placed.art) |pa| {
-            const b = onSheet(pi, pa.box);
+            const b = sheet_view.onSheet(pi, pa.box);
             var rings: std.ArrayList(geom.path.Ring) = .empty;
             for (pa.shapes) |sh| {
                 const one = Boundary.outline(a, sh.outline, tol, o) catch continue;
@@ -34949,8 +33263,8 @@ fn eachBoundary(k: anytype) void {
         }
         // Generated objects, by their boxes seen from above.
         for (sp.generated.items) |g| {
-            const gc = genCache(g) orelse continue;
-            const bd = Boundary.box(a, genBox(g, gc)) catch continue;
+            const gc = gen_objects.genCache(g) orelse continue;
+            const bd = Boundary.box(a, gen_objects.genBox(g, gc)) catch continue;
             k.consider(.{ .generated = g.id }, bd, false);
         }
         // Sketches' views, by their curves: a sketch has no box round it
@@ -35522,7 +33836,7 @@ fn slotTextAt(p: geom.Point) ?SlotHit {
         if (!shownIn(pi) or !parentLayerOpen(pi)) continue;
         for (placed.tiles) |t| {
             if (t.spacer) continue;
-            const body = onSheet(pi, t.body);
+            const body = sheet_view.onSheet(pi, t.body);
             if (!contains(body, p) or outlineDistance(body, p) <= tol) continue;
             for (placed.labels, 0..) |l, k| {
                 if (l.tile == null or l.tile.? != t.id) continue;
@@ -35545,7 +33859,7 @@ fn tileBodyAt(p: geom.Point) bool {
         const pi = state.model.parentAt(pk);
         if (!shownIn(pi) or !parentLayerOpen(pi)) continue;
         for (placed.tiles) |t| {
-            if (!t.spacer and contains(onSheet(pi, t.body), p)) return true;
+            if (!t.spacer and contains(sheet_view.onSheet(pi, t.body), p)) return true;
         }
     }
     return false;
@@ -35605,7 +33919,7 @@ fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.
         const pos = at.along;
         // In the track's own frame (a turned track's band as placed before
         // its turn), mapped to the sheet after.
-        const b = onSheet(pi, t.unmapped());
+        const b = sheet_view.onSheet(pi, t.unmapped());
         const po = parentOrigin(pi);
         const tm: ?geom.Affine = if (t.map) |mx| geom.Affine.translate(-po.x, -po.y).then(mx).then(geom.Affine.translate(po.x, po.y)) else null;
         // The cursor pulses: it is where typing goes.
@@ -35810,7 +34124,7 @@ fn drawTileTracks(area: dvui.Rect.Physical, pi: Parent, t: layout.place.PlacedTi
             var pts = [_]geom.Point{ .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x0, .y = b.y0 } };
             for (&pts) |*q| q.* = onSheetPoint(pi, m.apply(q.*));
             guideOutline(area, &pts, colour, px);
-        } else guideBox(area, onSheet(pi, b), colour, px);
+        } else guideBox(area, sheet_view.onSheet(pi, b), colour, px);
     }
 }
 
@@ -35871,14 +34185,6 @@ fn contentBand(area: dvui.Rect.Physical, pi: Parent, ri: usize, on: bool) void {
     for (sides) |sd| state.view.rect(area, sd).fill(.square, .{ .color = .{ .color = tint } });
 }
 
-/// Placed track `t`'s map as it acts on sheet points (its transform is
-/// about the parent's own origin), or null for an unmapped track.
-fn sheetMap(pi: Parent, t: layout.place.PlacedTrack) ?geom.Affine {
-    const mx = t.map orelse return null;
-    const po = parentOrigin(pi);
-    return geom.Affine.translate(-po.x, -po.y).then(mx).then(geom.Affine.translate(po.x, po.y));
-}
-
 /// Box `b` in a track's own frame, mapped by `tm`: its corners in pixels,
 /// closed (the first again at the end).
 fn mappedBoxPx(area: dvui.Rect.Physical, tm: ?geom.Affine, b: geom.Box) [5]dvui.Point.Physical {
@@ -35908,8 +34214,8 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
             if (t.region == w.region and t.flow_parent.eql(w.flow_parent) and t.track == w.segment) break t;
         } else continue;
         // In the track's own frame, mapped after (a turned track).
-        const band = onSheet(pi, ft.unmapped());
-        const tm = sheetMap(pi, ft);
+        const band = sheet_view.onSheet(pi, ft.unmapped());
+        const tm = sheet_view.sheetMap(pi, ft);
         const u = r.pitch * 0.32;
         const x0 = band.x0 + w.along + u * 0.25;
         const mid = (band.y0 + band.y1) / 2 + u * 0.35;
@@ -35941,8 +34247,8 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
             if (t.region == it.region and t.flow_parent.eql(it.flow_parent) and t.track == it.segment) break t;
         } else continue;
         // In the track's own frame, mapped after (a turned track).
-        const band = onSheet(pi, ft.unmapped());
-        const tm = sheetMap(pi, ft);
+        const band = sheet_view.onSheet(pi, ft.unmapped());
+        const tm = sheet_view.sheetMap(pi, ft);
         const a_mid = (it.span[0] + it.span[1]) / 2;
         const b_mid = (nx.span[0] + nx.span[1]) / 2;
         const inset = r.pitch * 0.08;
@@ -35958,8 +34264,8 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
             if (t.region == it.region and t.flow_parent.eql(it.flow_parent) and t.track == it.segment) break t;
         } else continue;
         // In the track's own frame, mapped after (a turned track).
-        const band = onSheet(pi, ft.unmapped());
-        const tm = sheetMap(pi, ft);
+        const band = sheet_view.onSheet(pi, ft.unmapped());
+        const tm = sheet_view.sheetMap(pi, ft);
         const rows = r.major() == .row;
         if (what == .run) {
             const box: geom.Box = if (rows)
@@ -36513,7 +34819,7 @@ fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
             const loc = trackLocal(pi, t, at);
             if (contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
         }
-        for (state.model.regionsIn(pi), 0..) |r, k| if (contains(onSheet(pi, r.bounds()), at)) return .{ .parent = pi, .region = k };
+        for (state.model.regionsIn(pi), 0..) |r, k| if (contains(sheet_view.onSheet(pi, r.bounds()), at)) return .{ .parent = pi, .region = k };
     }
     return null;
 }
@@ -46999,7 +45305,7 @@ fn adoptGuide() void {
 }
 
 /// The file stem of open part `j`.
-fn partStem(j: usize) ?[]const u8 {
+pub fn partStem(j: usize) ?[]const u8 {
     const f = (if (j == cur_part) file_path else open_parts.items[j].parked.file_path) orelse return null;
     return std.fs.path.stem(f);
 }
@@ -47506,17 +45812,8 @@ fn appAction(name: []const u8, arg: i32) bool {
 /// The actions heard since extensions last asked (`appEvents`), by any
 /// route: a key, a menu item, a button, a script. Names are the
 /// registry's own (static).
-var ext_heard: [64][]const u8 = undefined;
-var ext_heard_n: usize = 0;
-
-fn extHeard(name: []const u8) void {
-    if (ext_heard_n == ext_heard.len) {
-        std.mem.copyForwards([]const u8, ext_heard[0 .. ext_heard.len - 1], ext_heard[1..]);
-        ext_heard_n -= 1;
-    }
-    ext_heard[ext_heard_n] = name;
-    ext_heard_n += 1;
-}
+pub var ext_heard: [64][]const u8 = undefined;
+pub var ext_heard_n: usize = 0;
 
 fn appEvents(out: *std.Io.Writer) void {
     var s: std.json.Stringify = .{ .writer = out };

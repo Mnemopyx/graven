@@ -15,6 +15,7 @@ const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const app = @import("main.zig");
 const samples = @import("samples.zig");
+const sheet_view = @import("sheet_view.zig");
 
 /// For the GUI's tests (harness_test.zig), which run Graven's frames under
 /// DVUI's testing backend and drive its widgets by tag: the model and
@@ -88,7 +89,7 @@ pub const testing_api = struct {
     }
     /// Sheet `i` opened as from the Browser (a double-click on it).
     pub fn openSheetFromBrowser(i: usize) void {
-        app.showSheetView(app.state.model.sheets.items[i].id);
+        sheet_view.showSheetView(app.state.model.sheets.items[i].id);
     }
     /// How many views show sheet `i`.
     pub fn sheetViews(i: usize) usize {
@@ -168,7 +169,7 @@ pub const testing_api = struct {
     pub fn tileCenter(designator: []const u8) ?dvui.Point.Physical {
         const id = app.state.model.findTile(designator) orelse return null;
         const f = app.findTile(id) orelse return null;
-        const b = app.onSheet(f.parent, f.tile.body);
+        const b = sheet_view.onSheet(f.parent, f.tile.body);
         return toScreen(.{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 });
     }
     /// While an expression is edited on the canvas: its objects' boxes
@@ -247,7 +248,7 @@ pub const testing_api = struct {
     pub fn tileEdge(designator: []const u8) ?dvui.Point.Physical {
         const id = app.state.model.findTile(designator) orelse return null;
         const f = app.findTile(id) orelse return null;
-        const b = app.onSheet(f.parent, f.tile.body);
+        const b = sheet_view.onSheet(f.parent, f.tile.body);
         return toScreen(.{ .x = b.x0 + 0.3 * app.edgeMm(), .y = (b.y0 + b.y1) / 2 });
     }
     /// The screen box of tile `designator`'s first slot text set.
@@ -593,7 +594,7 @@ pub const testing_api = struct {
     pub fn centreOnTile(designator: []const u8, ppm: f64) void {
         const id = app.state.model.findTile(designator) orelse return;
         const f = app.findTile(id) orelse return;
-        const b = app.onSheet(f.parent, f.tile.body);
+        const b = sheet_view.onSheet(f.parent, f.tile.body);
         setView((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, ppm);
         dvui.refresh(null, @src(), null);
     }

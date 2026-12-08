@@ -7,6 +7,7 @@ const manufacture = layout.model.manufacture;
 const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
+const gen_objects = @import("../gen_objects.zig");
 
 /// What a 3D mesh shows: a manufacturing plan's parts as it makes them,
 /// or a canvas's panels in depth (their own design: `fab.depth`), the
@@ -435,7 +436,7 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
             // Its generated objects (made here, where extensions run).
             var extras: std.ArrayList(@typeInfo(@TypeOf(job.extras)).pointer.child) = .empty;
             if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
-                const gc = app.genCache(g) orelse continue;
+                const gc = gen_objects.genCache(g) orelse continue;
                 extras.append(a, .{ .mesh = gc.mesh, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) } }) catch continue;
                 b = b.join(.{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 });
             };

@@ -8,6 +8,8 @@ const manufacture = layout.model.manufacture;
 const ObjectId = layout.model.ObjectId;
 const skl = layout.model.sketch_;
 const app = @import("main.zig");
+const sheet_view = @import("sheet_view.zig");
+const gen_objects = @import("gen_objects.zig");
 
 /// A sketch (a round hole and a slanted slot) projected from the chosen
 /// generated object's front, a second like it placed behind it; the mode
@@ -21,9 +23,9 @@ pub fn projectionSample(how: []const u8) void {
         else => return,
     };
     const g = (app.state.model.generatedPtr(gid) orelse return).*;
-    const si = app.spaceOfGenerated(gid) orelse return;
-    const gc = app.genCache(g) orelse return;
-    const b = app.genBox3(gc);
+    const si = gen_objects.spaceOfGenerated(gid) orelse return;
+    const gc = gen_objects.genCache(g) orelse return;
+    const b = gen_objects.genBox3(gc);
     // For the tool the sketch is about its origin (where the click puts it).
     const mid = if (std.mem.eql(u8, how, "tool")) 0 else (b.lo[2] + b.hi[2]) / 2;
     _ = app.act(.addGenerated, .{ si, g.name, g.extension, g.operation, g.args, geom.Point{ .x = g.at.x, .y = g.at.y + (b.hi[1] - b.lo[1]) + 8 } }) catch {};
@@ -33,9 +35,9 @@ pub fn projectionSample(how: []const u8) void {
     // `tool`: no projection; the sketch left for the tool (5 in 3D).
     if (std.mem.eql(u8, how, "tool")) return;
     const sk = app.state.model.sketches.items[idx].id;
-    const gc2 = app.genCache(g) orelse return;
-    var p = app.projectionOn(sk, .front, g, gc2, .through);
-    p.keep = app.kept_colour;
+    const gc2 = gen_objects.genCache(g) orelse return;
+    var p = gen_objects.projectionOn(sk, .front, g, gc2, .through);
+    p.keep = gen_objects.kept_colour;
     if (std.mem.eql(u8, how, "through-all")) {
         p.targets = &.{};
     } else if (std.mem.eql(u8, how, "single-wall")) {
@@ -119,7 +121,7 @@ pub var sample_fab = false;
 /// labels from a sheet.
 pub fn loadInterfaceSample() void {
     app.openExample("examples/pc-keyboard.graven");
-    app.makeInterfaceSheet();
+    sheet_view.makeInterfaceSheet();
     const id = app.state.model.sheets.items[app.state.model.sheets.items.len - 1].id;
     const de = [_][2][]const u8{
         .{ "menu.file", "Datei" },                                  .{ "menu.edit", "Bearbeiten" },
@@ -182,7 +184,7 @@ pub fn loadDeckSample() void {
     if (first_image != .none) _ = app.act(.addPictureSlot, .{ card, "art", first_image, layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 17.5, .bottom = 17.5 }, skl.library.Fit.cover }) catch {};
     // The card's face sketch has a space of its own: the canvas stays shown.
     if (app.state.model.spaces.items.len > space_before) app.state.context = .{ .space = 0 };
-    const id = app.startBuildSheet(card, 4) orelse return;
+    const id = sheet_view.startBuildSheet(card, 4) orelse return;
     const si = app.state.model.sheetIndex(id) orelse return;
     const cols = app.state.model.sheets.items[si].columns.items;
     const Col = struct {
@@ -286,7 +288,7 @@ pub fn loadDeedsSample() void {
     _ = app.act(.addColourArea, .{ station, "band", layout.model.Sides{ .left = 5.5, .right = 5.5, .top = 68.5, .bottom = 5.5 } }) catch {};
     // The faces' sketches have spaces of their own: the canvas stays shown.
     if (app.state.model.spaces.items.len > spaces) app.state.context = .{ .space = 0 };
-    const id = app.startBuildSheet(deed, 3) orelse return;
+    const id = sheet_view.startBuildSheet(deed, 3) orelse return;
     _ = app.act(.addSheetColumn, .{ id, null, "design" }) catch {};
     const si = app.state.model.sheetIndex(id) orelse return;
     const design = app.state.model.sheets.items[si].columns.items.len - 1;
@@ -530,7 +532,7 @@ pub fn loadPiecesSample() void {
         .{ .proto = tower, .rows = &.{.{ .name = "Towers", .qty = "12", .colour = "crimson" }} },
     };
     for (sets, &ids) |set, *sid| {
-        const id = app.startBuildSheet(set.proto, 2) orelse return;
+        const id = sheet_view.startBuildSheet(set.proto, 2) orelse return;
         sid.* = id;
         for (set.rows, 0..) |row, k| {
             if (k > 0) _ = app.act(.addSheetRow, .{ id, null, row.name }) catch return;
@@ -1646,7 +1648,7 @@ pub fn loadMoneySample() void {
     const spaces = app.state.model.spaces.items.len;
     _ = app.act(.addColourArea, .{ note, "tint", layout.model.Sides{ .left = 16, .right = 16, .top = 15, .bottom = 15 } }) catch {};
     if (app.state.model.spaces.items.len > spaces) app.state.context = .{ .space = 0 };
-    const id = app.startBuildSheet(note, 4) orelse return;
+    const id = sheet_view.startBuildSheet(note, 4) orelse return;
     const Col = struct {
         fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
             const k = app.state.model.sheetIndex(sid) orelse return null;

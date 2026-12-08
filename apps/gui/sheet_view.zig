@@ -1,0 +1,1097 @@
+const std = @import("std");
+const platform = @import("graven_platform");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const ghost_pane = @import("ghost.zig");
+const docviews = @import("views.zig");
+const keymap = @import("keymap.zig");
+const kact = keymap.act;
+const kmode = keymap.mode;
+const elements = @import("elements.zig");
+const geom = layout.geom;
+const TileId = layout.TileId;
+const Parent = layout.model.Parent;
+const app = @import("main.zig");
+
+fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) void {
+    for (m.sheets.items) |*sh| {
+        if (sh.build == null) continue;
+        app.linked_list.append(app.state.gpa, .{ .part = stem, .sheet = sh }) catch return;
+        h.update(stem);
+        h.update(sh.name);
+        for (sh.rows.items) |r| {
+            h.update(r.key);
+            std.hash.autoHash(h, r.id);
+            for (r.cells.items) |c| h.update(c);
+        }
+    }
+}
+
+pub fn syncLinkedSheets() void {
+    app.linked_list.clearRetainingCapacity();
+    var h: std.hash.Wyhash = .init(0x11d);
+    if (app.project_open and app.open_parts.items.len > 0) {
+        const me = app.partStem(app.cur_part) orelse "";
+        for (app.open_parts.items, 0..) |op, j| {
+            if (j == app.cur_part) continue;
+            const stem = app.partStem(j) orelse continue;
+            if (std.mem.eql(u8, stem, me)) continue;
+            lendSheets(stem, &op.parked.state.model, &h);
+        }
+        if (app.project_dir) |dir| for (app.project.parts.items) |pt| {
+            const stem = std.fs.path.stem(pt.file);
+            if (std.mem.eql(u8, stem, me)) continue;
+            const open = for (app.open_parts.items, 0..) |_, j| {
+                if (app.partStem(j)) |s2| if (std.mem.eql(u8, s2, stem)) break true;
+            } else false;
+            if (open) continue;
+            const path = std.fs.path.join(dvui.currentWindow().arena(), &.{ dir, pt.file }) catch continue;
+            const m = app.linkedFileModel(path) orelse continue;
+            lendSheets(stem, m, &h);
+        };
+    }
+    app.state.model.linked = app.linked_list.items;
+    const got = h.final();
+    // A change here, or in what is lent: references linked again (a cell
+    // typed while the other part was not lent yet links once it is).
+    const lent_changed = got != app.state.model.linked_hash;
+    if (lent_changed or app.state.model.revision != app.state.model.linked_rev) {
+        app.state.model.linked_hash = got;
+        if (app.linked_list.items.len > 0 or lent_changed) app.state.model.syncSheets() catch {};
+        if (lent_changed) app.state.model.revision += 1;
+        if (platform.env("GRAVEN_LINK_LOG") != null) {
+            var rows: usize = 0;
+            var ided: usize = 0;
+            for (app.linked_list.items) |ls| for (ls.sheet.rows.items) |r| {
+                rows += 1;
+                if (r.id != .none) ided += 1;
+            };
+            std.debug.print("linked: {d} sheets, {d} rows ({d} with ids), part {s}\n", .{ app.linked_list.items.len, rows, ided, app.partStem(app.cur_part) orelse "?" });
+            for (app.state.model.sheets.items, 0..) |sh, si| for (sh.rows.items, 0..) |_, ri| for (sh.columns.items, 0..) |_, ci| if (sh.measure(ci).kind == .reference and ri < 3) {
+                std.debug.print("  {s} row {d} col {d}: {s} -> {any}\n", .{ sh.name, ri, ci, sh.rows.items[ri].cells.items[ci], app.state.model.cellRef(si, ri, ci) });
+            };
+        }
+        // Seen as of now (a bump here made every frame a new revision:
+        // the 3D views were rebuilt without end).
+        app.state.model.linked_rev = app.state.model.revision;
+    }
+}
+
+/// A box in parent `pi`'s frame, moved into its space (onto the
+/// worksheet).
+pub fn onSheet(pi: Parent, b: geom.Box) geom.Box {
+    const o = app.parentOrigin(pi);
+    return .{ .x0 = b.x0 + o.x, .y0 = b.y0 + o.y, .x1 = b.x1 + o.x, .y1 = b.y1 + o.y };
+}
+
+/// The sheet to export: the one shown, else the one chosen.
+pub fn sheetToExport() ?layout.model.ObjectId {
+    if (app.activeKind() == .sheet) {
+        const id: layout.model.ObjectId = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target));
+        if (app.state.model.sheetIndex(id) != null) return id;
+    }
+    if (app.state.context == .sheet) if (app.state.model.sheetIndex(app.state.context.sheet) != null) return app.state.context.sheet;
+    return null;
+}
+
+var sheet_export_name: [512]u8 = undefined;
+
+/// The file a sheet is exported to at first: its name, `.csv`, beside the
+/// document when it has a file.
+pub fn sheetExportName() []const u8 {
+    const id = sheetToExport() orelse return "";
+    const name = app.state.model.sheets.items[app.state.model.sheetIndex(id).?].name;
+    const dir = app.exportDir();
+    return (if (dir.len > 0)
+        std.fmt.bufPrint(&sheet_export_name, "{s}/{s}.csv", .{ dir, name })
+    else
+        std.fmt.bufPrint(&sheet_export_name, "{s}.csv", .{name})) catch "legends.csv";
+}
+
+/// Writes the sheet to export as CSV at `path`.
+pub fn exportSheet(path: []const u8) void {
+    const id = sheetToExport() orelse return;
+    var arena: std.heap.ArenaAllocator = .init(app.state.gpa);
+    defer arena.deinit();
+    const csv = layout.import.sheetToCsv(arena.allocator(), &app.state.model, id) catch {
+        app.tell("The sheet could not be written out. ");
+        return;
+    };
+    std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = csv }) catch {
+        app.tell("That file could not be written. ");
+        return;
+    };
+    const sh = app.state.model.sheets.items[app.state.model.sheetIndex(id).?];
+    app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ sh.rows.items.len, if (sh.rows.items.len == 1) "" else "s", sh.columns.items.len + 1, if (sh.columns.items.len == 0) "" else "s", std.fs.path.basename(path) }) catch "Exported. ");
+}
+
+/// Where a legend table goes: into the sheet shown or chosen; else a new
+/// sheet over the grid, track or panel chosen.
+pub fn sheetImportTarget() ?layout.import.SheetTarget {
+    const m = &app.state.model;
+    if (app.activeKind() == .sheet) {
+        const id: layout.model.ObjectId = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target));
+        if (m.sheetIndex(id) != null) return .{ .into = id };
+    }
+    return switch (app.state.context) {
+        .sheet => |id| if (m.sheetIndex(id) != null) .{ .into = id } else null,
+        .grid => |g| .{ .new = .{ .name = "Legends", .scope = m.gridsIn(g.parent)[g.index].id } },
+        .region => |r| .{ .new = .{ .name = "Legends", .scope = m.regionsIn(r.parent)[r.region].id } },
+        .panel => |pi| .{ .new = .{ .name = "Legends", .scope = m.panels.items[pi].id } },
+        else => null,
+    };
+}
+
+var sheet_import_title: [160]u8 = undefined;
+
+pub fn sheetImportTitle() []const u8 {
+    const t = sheetImportTarget() orelse return "Import a legend sheet (CSV)";
+    return switch (t) {
+        .into => |id| std.fmt.bufPrint(&sheet_import_title, "Import a table (CSV) into {s}", .{app.state.model.sheets.items[app.state.model.sheetIndex(id).?].name}) catch "Import a table into the sheet",
+        .new => "Import a table (CSV) as a new legend sheet",
+    };
+}
+
+/// Reads the table at `path` (CSV, or tab- or semicolon-separated) into a
+/// legend sheet (see `sheetImportTarget`), recording where it came from,
+/// as one undoable step; a new sheet opens beside the canvas.
+pub fn importSheet(path: []const u8) void {
+    var target = sheetImportTarget() orelse return;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, app.state.gpa, .limited(16 << 20)) catch {
+        app.tell("That file could not be read. ");
+        return;
+    };
+    defer app.state.gpa.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(app.state.gpa);
+    defer arena.deinit();
+    const aa = arena.allocator();
+    const table = layout.import.parseTable(aa, bytes) catch return;
+    if (table.rows.len < 2) {
+        app.tell("That table has no rows under its header. ");
+        return;
+    }
+    // A new sheet is named after the file, as an identifier
+    // (keyboard-legends.csv: keyboardLegends), numbered if taken.
+    var sheet_name_buf: [100]u8 = undefined;
+    if (target == .new) {
+        const stem = std.fs.path.stem(path);
+        target.new.name = app.state.model.freshOrSame(&sheet_name_buf, .sheets, stem, "Legends");
+    }
+    app.import_count += 1;
+    const key = app.mergeKey(.{ "sheet import", app.import_count });
+    const rep = layout.import.sheetFromTable(app.state.gpa, &app.hist, &app.state.model, key, target, table) catch {
+        app.tell("The table could not be imported. ");
+        return;
+    };
+    {
+        const abs = std.fs.path.resolve(aa, &.{path}) catch path;
+        const doc_dir: ?[]const u8 = if (app.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
+        const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
+        const hash = layout.import.sha256Hex(bytes);
+        if (uri.len > 0) _ = app.hist.doMerged(&app.state.model, key, .addSheetSource, .{ rep.sheet, .{ .uri = uri, .sha256 = &hash, .imported = app.nowSeconds() } }) catch {};
+    }
+    if (target == .new) app.openBeside(.{ .kind = .sheet, .target = @backingInt(rep.sheet) });
+    var probs_rows: std.ArrayList(usize) = .empty;
+    var probs_cols: std.ArrayList(usize) = .empty;
+    app.state.model.sheetProblems(aa, rep.sheet, &probs_rows, &probs_cols) catch {};
+    const msg = std.fmt.bufPrint(&app.import_status_buf, "Imported: {d} row{s} matched, {d} added, {d} column{s} added, {d} cell{s} set.{s}{s}{s} ", .{
+        rep.rows_matched,                                                              if (rep.rows_matched == 1) "" else "s",
+        rep.rows_added,                                                                rep.columns_added,
+        if (rep.columns_added == 1) "" else "s",                                       rep.cells_set,
+        if (rep.cells_set == 1) "" else "s",                                           if (rep.repeated > 0) " A name came twice: the later row stands." else "",
+        if (probs_rows.items.len > 0) " Some rows name no key here (marked)." else "", if (probs_cols.items.len > 0) " Some columns match no slot (marked)." else "",
+    }) catch "Imported. ";
+    app.tell(msg);
+}
+
+/// Built-in sheet `builtin_id` in the document (added, read-only, if it
+/// is not there yet), chosen and opened beside the canvas.
+/// The user's own spools: an editable copy of the built-in filament list
+/// (or the one there is), chosen and opened beside.
+pub fn addMyFilaments() void {
+    const name = "My filaments";
+    const id = for (app.state.model.sheets.items) |sh| {
+        if (std.mem.eql(u8, sh.name, name)) break sh.id;
+    } else blk: {
+        const b = app.act(.addBuiltinSheet, .{"fdm-filaments"}) catch |e| {
+            std.log.warn("filaments: {s}", .{@errorName(e)});
+            return;
+        };
+        break :blk app.act(.copySheet, .{ b, name }) catch |e| {
+            std.log.warn("filaments copied: {s}", .{@errorName(e)});
+            return;
+        };
+    };
+    app.state.context = .{ .sheet = id };
+    app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+}
+
+pub fn addBuiltinSheet(builtin_id: []const u8) void {
+    const id = app.act(.addBuiltinSheet, .{builtin_id}) catch return;
+    app.state.context = .{ .sheet = id };
+    app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+}
+
+/// What kind of sheet `id` is, for its properties' heading.
+pub fn sheetKindName(id: layout.model.ObjectId) []const u8 {
+    const si = app.state.model.sheetIndex(id) orelse return "Sheet";
+    const sh = app.state.model.sheets.items[si];
+    return if (sh.data) "Data sheet" else if (sh.texts) "Text sheet" else if (sh.build != null) "Build sheet" else "Legend sheet";
+}
+
+/// The sheets, in the Browser: always there, for the built-ins (on its
+/// properties) even before the document has one.
+pub fn sheetsTree() void {
+    if (!app.treeNode(.sheets, "Sheets", 1, app.state.model.sheets.items.len > 0, false)) return;
+    for (app.state.model.sheets.items) |sh| _ = app.treeNode(.{ .sheet = sh.id }, sh.name, 2, false, false);
+}
+
+/// Whether tile `t` is a key a row of sheet `id` names, or beside one.
+pub fn sheetCovers(id: layout.model.ObjectId, t: layout.model.TileId) bool {
+    const m = &app.state.model;
+    const si = m.sheetIndex(id) orelse return false;
+    if (m.sheets.items[si].build != null) {
+        const made = m.tileConst(t).made orelse return false;
+        return made.sheet == id;
+    }
+    const a = dvui.currentWindow().arena();
+    for (0..m.sheets.items[si].rows.items.len) |r| {
+        const key = sheetRowKey(si, r) orelse continue;
+        var near: std.ArrayList(layout.model.TileId) = .empty;
+        m.companions(a, key, &near) catch return false;
+        if (std.mem.indexOfScalar(layout.model.TileId, near.items, t) != null) return true;
+    }
+    return false;
+}
+
+/// A legend sheet, for now in brief (its pane comes next): its name, what
+/// it covers, its columns, its rows, what is wrong, and its removal.
+pub fn sheetProperties(id: layout.model.ObjectId) void {
+    const saved_group = app.pushGroup("sheet");
+    defer app.popGroup(saved_group);
+    const m = &app.state.model;
+    const si = m.sheetIndex(id) orelse return;
+    const sh = m.sheets.items[si];
+    app.propText("Name", "{s}", .{sh.name}, 1);
+    var cb: [200]u8 = undefined;
+    var n: usize = 0;
+    for (sh.columns.items, 0..) |c, k| {
+        const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", c }) catch break;
+        n += piece.len;
+    }
+    app.propText("Columns", "name, {s}", .{cb[0..n]}, 2);
+    app.propText("Rows", "{d}", .{sh.rows.items.len}, 3);
+    app.keyButton(@src(), "place-as-a-table", 0, .{ .id_extra = 40, .expand = .horizontal, .margin = .{ .y = 8 } });
+    if (sh.data) {
+        // A data sheet: its rows stand alone, named, for parameters to
+        // read; a built-in's copy is read-only.
+        if (layout.datasheets.builtin(sh.builtin)) |b| {
+            app.propText("Standards", "{s}", .{b.standards}, 8);
+            app.propText("Read-only", "a copy of Graven's built-in sheet (version {d})", .{sh.builtin_version}, 9);
+        }
+        const a = dvui.currentWindow().arena();
+        var rows: std.ArrayList(usize) = .empty;
+        var cols: std.ArrayList(usize) = .empty;
+        m.sheetProblems(a, id, &rows, &cols) catch {};
+        if (cols.items.len > 0) app.propText("Not values", "{d} column{s} hold cells that are not measurements", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
+        app.propText("", "Each row is named; a measurement column's unit is in its heading. Holes and other objects read a row by its name.", .{}, 6);
+        app.keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        if (sh.readOnly()) app.keyButton(@src(), "make-an-editable-copy", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        app.keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        return;
+    }
+    if (sh.texts) {
+        // A text sheet: which column its text holders show.
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 7 });
+            defer row.deinit();
+            app.propName("Shown");
+            var choice: usize = sh.shown;
+            if (app.tdropdown(@src(), sh.columns.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) app.actV(.setSheetShown, .{ id, choice });
+        }
+        app.propText("", "Each row names a text holder (a caption, or a track of that name). They show the column chosen; an empty cell shows the default. Editing the text edits its cell.", .{}, 6);
+        app.keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        app.keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        return;
+    }
+    if (sh.build) |b| {
+        buildSheetProperties(id, sh, b);
+        return;
+    }
+    const a = dvui.currentWindow().arena();
+    var rows: std.ArrayList(usize) = .empty;
+    var cols: std.ArrayList(usize) = .empty;
+    m.sheetProblems(a, id, &rows, &cols) catch {};
+    if (rows.items.len > 0) app.propText("Not found", "{d} row{s} name no key", .{ rows.items.len, if (rows.items.len == 1) "" else "s" }, 4);
+    if (cols.items.len > 0) app.propText("Unused", "{d} column{s} match no slot", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
+    app.propText("", "Its keys' legends come from it; editing one on its key edits its cell.", .{}, 6);
+    app.keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    app.keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+}
+
+/// A build sheet's properties: what it makes and where, the column its
+/// quantities come from, and how many pieces it has made.
+fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet, b: layout.model.SheetBuild) void {
+    const m = &app.state.model;
+    const a = dvui.currentWindow().arena();
+    var made: usize = 0;
+    for (m.tiles.items) |t| if (!t.removed) if (t.made) |md| if (md.sheet == id) {
+        made += 1;
+    };
+    app.propText("Pieces", "{d} made from {d} row{s}", .{ made, sh.rows.items.len, if (sh.rows.items.len == 1) "" else "s" }, 3);
+    // What it makes: a prototype (spacers left out).
+    {
+        var protos: std.ArrayList([]const u8) = .empty;
+        var ids: std.ArrayList(layout.model.PrototypeId) = .empty;
+        var choice: usize = 0;
+        for (m.prototypes.items) |p| {
+            if (p.spacer) continue;
+            if (p.id == b.prototype) choice = protos.items.len;
+            protos.append(a, p.name) catch return;
+            ids.append(a, p.id) catch return;
+        }
+        const was = choice;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 10 });
+        defer row.deinit();
+        app.propName("Prototype");
+        if (app.tdropdown(@src(), protos.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 10 })) if (choice != was) app.actV(.setSheetBuild, .{ id, ids.items[choice], b.flow });
+    }
+    // Where its pieces go: a flow.
+    {
+        const names = a.alloc([]const u8, m.flows.items.len) catch return;
+        var choice: usize = 0;
+        for (m.flows.items, names, 0..) |f, *n, k| {
+            n.* = if (f.tracks.items.len == 0) (std.fmt.allocPrint(a, "{s} · unplaced", .{f.name}) catch f.name) else f.name;
+            if (f.id == b.flow) choice = k;
+        }
+        const was = choice;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 11 });
+        defer row.deinit();
+        app.propName("Into");
+        if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 11 })) if (choice != was) app.actV(.setSheetBuild, .{ id, b.prototype, m.flows.items[choice].id });
+    }
+    // How many of each: a column, or one each.
+    {
+        const names = a.alloc([]const u8, sh.columns.items.len + 1) catch return;
+        names[0] = "one each";
+        var choice: usize = 0;
+        for (sh.columns.items, 0..) |c, k| {
+            names[k + 1] = c;
+            if (b.quantity.len > 0 and std.mem.eql(u8, c, b.quantity)) choice = k + 1;
+        }
+        const was = choice;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 12 });
+        defer row.deinit();
+        app.propName("Quantity from");
+        if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 12 })) if (choice != was) app.actV(.setSheetQuantity, .{ id, if (choice == 0) "" else sh.columns.items[choice - 1] });
+    }
+    var rows: std.ArrayList(usize) = .empty;
+    var cols: std.ArrayList(usize) = .empty;
+    m.sheetProblems(a, id, &rows, &cols) catch {};
+    if (cols.items.len > 0) app.propText("Unused", "{d} column{s} match no slot", .{ cols.items.len, if (cols.items.len == 1) "" else "s" }, 5);
+    app.propText("", "Each row makes a piece of the prototype, as many as its quantity, in the flow chosen, in the sheet's order; its cells fill the pieces' slots, and typing on a piece edits its cell. Deleting a piece lowers its row's quantity.", .{}, 6);
+    app.keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    app.keyButton(@src(), "stop-making-pieces", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    app.keyButton(@src(), "remove-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+}
+
+/// As `showSpaceViewport`, for sheet `id`.
+pub fn showSheetView(id: layout.model.ObjectId) void {
+    var buf: [docviews.max_views]u8 = undefined;
+    const have = app.vl.viewsOf(app.curPartId(), .sheet, @backingInt(id), &buf);
+    if (have.len > 0) {
+        app.activateView(have[0]);
+        app.vl.toggleMaximize(have[0]);
+        return;
+    }
+    const leaf = app.vl.leafOf(app.vl.active) orelse return;
+    const nv = app.openInWindow(leaf, .{ .kind = .sheet, .target = @backingInt(id) }, 0, true) orelse return;
+    app.vl.toggleMaximize(nv);
+}
+
+// The sheet view -----------------------------------------------------------
+//
+// A legend sheet as a table: the name column, then a column per slot, a
+// row per key. The selected cell is edited where it is: each change goes
+// to the sheet as it is typed (one undo step a cell), so a canvas view
+// beside it shows the keys change; the name column renames its key when
+// the edit is done (Enter or leaving it). Arrows up and down, Tab and
+// Shift+Tab, and Enter move between cells (mode `sheet`). The selected
+// row's key is the context, so canvas views show it; a key chosen on the
+// canvas selects its row. Rows naming no key and columns no key has are
+// marked.
+
+/// The context last seen, so a key chosen elsewhere selects its row once.
+var sheet_seen_ctx: u64 = 0;
+
+/// The cell whose editor last took the keyboard (sheet, row, column), so
+/// it takes it only once; cleared when the sheet stops being active.
+var sheet_focus_for: u64 = 0;
+
+/// The selected cell's editor, as last drawn: the sheet's keys act while
+/// it has the keyboard.
+var sheet_editor_id: ?dvui.Id = null;
+
+/// Whether the selected cell is in edit mode (its markup in an editor)
+/// rather than display mode (the glyphics it sets).
+pub var sheet_editing: bool = false;
+
+/// `sheet_focus_for`'s value once the sheet itself has the keyboard
+/// (display mode).
+const sheet_display_focus: u64 = std.math.maxInt(u64);
+
+const sheet_name_w: f32 = 90;
+
+const sheet_col_w: f32 = 150;
+
+/// The key of row `row` of sheet `si`, in its scope.
+fn sheetRowKey(si: usize, row: usize) ?TileId {
+    const id = sheetRowLink(si, row) orelse return null;
+    return if (app.state.model.tileIndex(id) != null) id else null;
+}
+
+/// What row `row` of sheet `si` is linked to (a key, a caption or a
+/// track), by its ID.
+fn sheetRowLink(si: usize, row: usize) ?layout.model.ObjectId {
+    const sh = &app.state.model.sheets.items[si];
+    if (row >= sh.rows.items.len) return null;
+    return app.state.model.sheetRowLink(dvui.currentWindow().arena(), sh, &sh.rows.items[row]) catch null;
+}
+
+/// The tile and slot the selected cell drives (its key, or a legend
+/// beside it with that slot), for the expression line.
+pub fn sheetCellTarget() ?app.ExprTarget {
+    if (app.activeKind() != .sheet) return null;
+    const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return null;
+    const sh = app.state.model.sheets.items[si];
+    if (app.sheet_sel.col == 0 or app.sheet_sel.col > sh.columns.items.len) return null;
+    const key = sheetRowKey(si, app.sheet_sel.row) orelse return null;
+    const slot = sh.columns.items[app.sheet_sel.col - 1];
+    var near: std.ArrayList(TileId) = .empty;
+    app.state.model.companions(dvui.currentWindow().arena(), key, &near) catch return null;
+    for (near.items) |t| if (app.state.model.tileTrackNamed(t, slot)) |track| return .{ .tile_track = .{ .tile = t, .track = track } };
+    return null;
+}
+
+/// Moves the selected cell: 0 up, 1 down, 2 right (on to the next row),
+/// 3 left (back to the row before).
+fn sheetMove(dir: i32) void {
+    const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return;
+    const sh = app.state.model.sheets.items[si];
+    const rows = sh.rows.items.len;
+    const cols = sh.columns.items.len + 1;
+    if (rows == 0) return;
+    if (sheet_editing) sheetEdit(false);
+    commitSheetName();
+    switch (dir) {
+        0 => if (app.sheet_sel.row > 0) {
+            app.sheet_sel.row -= 1;
+        },
+        1 => if (app.sheet_sel.row + 1 < rows) {
+            app.sheet_sel.row += 1;
+        },
+        2 => if (app.sheet_sel.col + 1 < cols) {
+            app.sheet_sel.col += 1;
+        } else if (app.sheet_sel.row + 1 < rows) {
+            app.sheet_sel.row += 1;
+            app.sheet_sel.col = 0;
+        },
+        else => if (app.sheet_sel.col > 0) {
+            app.sheet_sel.col -= 1;
+        } else if (app.sheet_sel.row > 0) {
+            app.sheet_sel.row -= 1;
+            app.sheet_sel.col = cols - 1;
+        },
+    }
+    sheetSelectKey(si);
+}
+
+/// The selected row's key as the context, so canvas views show it.
+fn sheetSelectKey(si: usize) void {
+    if (sheetRowKey(si, app.sheet_sel.row)) |key| {
+        app.state.context = .{ .tile = key };
+        sheet_seen_ctx = app.state.context.key();
+    }
+}
+
+/// A name typed into the name column, given to the row and its key.
+fn commitSheetName() void {
+    const ne = app.sheet_name_edit orelse return;
+    app.sheet_name_edit = null;
+    const si = app.state.model.sheetIndex(ne.sheet) orelse return;
+    const text = std.mem.trim(u8, ne.text[0..ne.len], " ");
+    if (ne.row >= app.state.model.sheets.items[si].rows.items.len or text.len == 0) return;
+    if (std.mem.eql(u8, app.state.model.sheets.items[si].rows.items[ne.row].key, text)) return;
+    app.act(.setSheetCell, .{ ne.sheet, ne.row, 0, text }) catch |err| {
+        app.tell(if (err == error.DuplicateDesignator) "That name is another key's: the row keeps its own. " else "The row was not renamed. ");
+    };
+}
+
+pub fn sheetView(v: u8) void {
+    const id: layout.model.ObjectId = @fromBackingInt(@intCast(app.vl.views[v].target));
+    const si = app.state.model.sheetIndex(id) orelse return;
+    const active = v == app.vl.active;
+    if (!active) sheet_focus_for = 0;
+    if (app.sheet_sel.sheet != id) {
+        app.sheet_sel = .{ .sheet = id };
+        sheet_editing = false;
+    }
+    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = app.colors.paper }, .id_extra = v });
+    defer box.deinit();
+    // A press activates it (cells take their own clicks too).
+    if (!active) for (dvui.events()) |*e| {
+        if (!dvui.eventMatchSimple(e, box.data())) continue;
+        if (e.evt == .mouse and e.evt.mouse.action == .press) app.view_to_activate = v;
+    };
+    const m = &app.state.model;
+    const sh = m.sheets.items[si];
+    const a = dvui.currentWindow().arena();
+    // A key chosen elsewhere (on the canvas): its row.
+    if (app.state.context.key() != sheet_seen_ctx) {
+        sheet_seen_ctx = app.state.context.key();
+        if (app.state.context == .tile) {
+            const t = app.state.context.tile;
+            for (sh.rows.items, 0..) |_, r| {
+                const key = sheetRowKey(si, r) orelse continue;
+                var near: std.ArrayList(TileId) = .empty;
+                m.companions(a, key, &near) catch continue;
+                if (std.mem.indexOfScalar(TileId, near.items, t) != null) {
+                    commitSheetName();
+                    app.sheet_sel.row = r;
+                    break;
+                }
+            }
+        }
+    }
+    // Its keys, while it or its cell's editor has the keyboard (not a
+    // dialog's field, a menu or a pane's). Showing (mode `sheet`): the
+    // moves between cells; Enter or F2 edits the cell, and typing edits it
+    // anew with what is typed. Editing (`sheet.edit`): the moves (which
+    // end the edit) and Escape, which ends it where it is.
+    const focused = dvui.focusedWidgetId();
+    const in_editor = if (sheet_editor_id) |eid| focused == eid else false;
+    const on_sheet = focused == box.data().id;
+    if (active and !sheet_editing and sheet_focus_for != sheet_display_focus) {
+        // The keyboard, once (not every frame, which would take it from
+        // a menu or a field elsewhere).
+        sheet_focus_for = sheet_display_focus;
+        dvui.focusWidget(box.data().id, null, null);
+    }
+    if (active and on_sheet and !sheet_editing) {
+        const rs = box.data().contentRectScale();
+        dvui.wantTextInput(rs.r.toNatural());
+    }
+    if (active and (in_editor or on_sheet)) for (dvui.events()) |*e| {
+        if (e.handled) continue;
+        if (on_sheet and !sheet_editing and e.evt == .text and e.target_widgetId == box.data().id) {
+            switch (e.evt.text.action) {
+                .value => |tv| if (tv.txt.len > 0) {
+                    e.handle(@src(), box.data());
+                    sheetEditWith(tv.txt);
+                    dvui.refresh(null, @src(), box.data().id);
+                },
+                else => {},
+            }
+            continue;
+        }
+        const inv = keymap.match1(e, if (sheet_editing) kmode("sheet.edit") else kmode("sheet")) orelse continue;
+        if (inv.action == kact("sheet.move")) {
+            e.handle(@src(), box.data());
+            sheetMove(inv.arg);
+        } else if (inv.action == kact("sheet.edit")) {
+            e.handle(@src(), box.data());
+            sheetEdit(true);
+        } else if (inv.action == kact("sheet.edit.leave")) {
+            e.handle(@src(), box.data());
+            sheetEdit(false);
+        } else continue;
+        dvui.refresh(null, @src(), box.data().id);
+    };
+    var bad_rows: std.ArrayList(usize) = .empty;
+    var bad_cols: std.ArrayList(usize) = .empty;
+    m.sheetProblems(a, id, &bad_rows, &bad_cols) catch {};
+    const head_font = dvui.Font.theme(.body).larger(-1).withWeight(.bold);
+    const cell_font = ghost_pane.fieldFont();
+    // The header.
+    {
+        var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = app.colors.titlebar }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.5) } });
+        defer hdr.deinit();
+        dvui.labelNoFmt(@src(), "name", .{}, .{ .min_size_content = .{ .w = sheet_name_w }, .max_size_content = .width(sheet_name_w), .font = head_font, .padding = .{ .x = 6, .y = 3, .h = 3 } });
+        for (sh.columns.items, 0..) |c, ci| {
+            const unused = std.mem.indexOfScalar(usize, bad_cols.items, ci) != null;
+            // A text sheet's column its text holders show: marked, on
+            // the focus colour.
+            const shown = sh.texts and ci == @min(sh.shown, sh.columns.items.len -| 1);
+            var hb: [80]u8 = undefined;
+            const ms = sh.measure(ci);
+            const label = if (shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{c}) catch c else if (ms.kind != .markup and ms.kind != .colour) std.fmt.bufPrint(&hb, "{s} ({s})", .{ c, ms.symbol() }) catch c else c;
+            dvui.labelNoFmt(@src(), label, .{}, .{ .min_size_content = .{ .w = sheet_col_w }, .max_size_content = .width(sheet_col_w), .font = head_font, .padding = .{ .x = 6, .y = 3, .h = 3 }, .color_text = if (unused) .{ .color = app.colors.overflow } else if (shown) .{ .color = app.colors.paper } else null, .background = shown, .color_fill = .{ .color = if (shown) dvui.themeGet().focus else app.colors.titlebar.opacity(0) }, .border = .{ .x = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.3) }, .id_extra = ci });
+        }
+    }
+    var scroll = dvui.scrollArea(@src(), .{ .horizontal = .auto }, .{ .expand = .both, .background = false });
+    defer scroll.deinit();
+    // A row as tall as a cell's editor (its line, padding, border and
+    // margin), so a cell takes the same room in either mode.
+    const row_h: f32 = cell_font.lineHeight() + 14;
+    const ink_text = dvui.themeGet().color(.content, .text);
+    for (sh.rows.items, 0..) |row, r| {
+        const sel_row = r == app.sheet_sel.row;
+        // A row naming an interface element is a label, not a link.
+        const missing = std.mem.indexOfScalar(usize, bad_rows.items, r) != null and !app.interfaceRow(row.key);
+        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = r, .background = true, .color_fill = .{ .color = if (sel_row) app.colors.paper.lerp(dvui.themeGet().focus, if (active) 0.08 else 0.2) else app.colors.paper }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.15) } });
+        defer line.deinit();
+        for (0..sh.columns.items.len + 1) |c| {
+            const w = if (c == 0) sheet_name_w else sheet_col_w;
+            const text = if (c == 0) row.key else if (c - 1 < row.cells.items.len) row.cells.items[c - 1] else "";
+            const selected = active and sel_row and c == app.sheet_sel.col;
+            if (selected and sheet_editing) {
+                // Edit mode: its markup, edited where it is.
+                var te = dvui.textEntry(@src(), .{ .text_initial = if (c == 0 and app.sheet_name_edit != null) app.sheet_name_edit.?.text[0..app.sheet_name_edit.?.len] else text }, .{ .min_size_content = .{ .w = w - 8 }, .max_size_content = .width(w - 8), .font = cell_font, .id_extra = (r << 8) + c, .margin = .all(1) });
+                defer te.deinit();
+                sheet_editor_id = te.data().id;
+                // The keyboard, once: when the edit starts (not every
+                // frame, which would take it from a menu or a field
+                // elsewhere), the caret at the end.
+                const here = (@as(u64, r) << 16) | c | (@as(u64, @backingInt(id)) << 32);
+                if (sheet_focus_for != here) {
+                    sheet_focus_for = here;
+                    dvui.focusWidget(te.data().id, null, null);
+                    te.textLayout.selection.moveCursor(te.len, false);
+                }
+                const now = te.textGet();
+                if (c == 0) {
+                    if (!std.mem.eql(u8, now, row.key) or app.sheet_name_edit != null) {
+                        var ne = app.sheet_name_edit orelse @TypeOf(app.sheet_name_edit.?){ .sheet = id, .row = r };
+                        ne.len = @min(now.len, ne.text.len);
+                        @memcpy(ne.text[0..ne.len], now[0..ne.len]);
+                        app.sheet_name_edit = ne;
+                    }
+                } else if (te.text_changed) {
+                    // Typed here: the cell takes it.
+                    if (!std.mem.eql(u8, now, text)) _ = app.actM(app.mergeKey(.{ "sheet cell", @backingInt(id), r, c }), .setSheetCell, .{ id, r, c, now }) catch {};
+                } else if (!std.mem.eql(u8, now, text)) {
+                    // The cell changed elsewhere (an import, an undo, its
+                    // key's legend typed on the canvas): the editor shows
+                    // it, rather than writing its old text back over it.
+                    te.textSet(text, false);
+                }
+                continue;
+            }
+            // Display mode: names as text, cells as the glyphics they set
+            // (by the canvas's text path, in the style of what shows them).
+            const ink: dvui.Color = if (c == 0 and missing) app.colors.overflow else ink_text;
+            var cell = dvui.box(@src(), .{}, .{
+                .min_size_content = .{ .w = w, .h = row_h },
+                .max_size_content = .{ .w = w, .h = row_h },
+                .padding = .{ .x = 6 },
+                // The row's highlight shows through; the name column a
+                // shade apart; the selected cell ringed.
+                .background = true,
+                .color_fill = .{ .color = if (c == 0) app.colors.titlebar.opacity(0.5) else if (sh.texts and c - 1 == @min(sh.shown, sh.columns.items.len -| 1)) dvui.themeGet().focus.opacity(0.06) else app.colors.paper.opacity(0) },
+                .border = if (selected) .all(1) else .{ .x = if (c == 0) 0 else 1 },
+                .color_border = .{ .color = if (selected) dvui.themeGet().focus else app.colors.edge.opacity(0.15) },
+                .id_extra = (r << 8) + c,
+            });
+            defer cell.deinit();
+            const rs = cell.data().contentRectScale();
+            const value_cell = c > 0 and sh.measure(c - 1).kind != .markup;
+            if (value_cell) {
+                // A measurement: as written, in the interface's figures,
+                // flagged when it does not read as one.
+                const ms = sh.measure(c - 1);
+                const ok = if (ms.kind == .reference) !app.state.model.cellBroken(si, r, c - 1) else ms.accepts(text);
+                if (ms.kind == .reference) {
+                    // A reference: the name it holds, flagged when it
+                    // names nothing of its column's kind.
+                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
+                } else if (ms.kind == .colour) {
+                    // A colour: its swatch (shown as the screen shows it,
+                    // not lit by the canvas), then its text.
+                    var hb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
+                    defer hb.deinit();
+                    const sw = cell_font.lineHeight();
+                    if (layout.colour.parseNamed(text)) |cv| {
+                        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = app.screenColour(cv) }, .border = .all(1), .color_border = .{ .color = app.colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
+                    }
+                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
+                } else dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
+            } else if (c == 0 or (sh.data and c > 0) or !drawCellMarkup(rs.r, 0, cell_font.lineHeight() * 0.55 * rs.s, sheetCellStyle(si, r, c), text, ink)) {
+                dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = ink } });
+            }
+            for (dvui.events()) |*e| {
+                if (!dvui.eventMatchSimple(e, cell.data())) continue;
+                if (e.evt != .mouse or e.evt.mouse.action != .press or !e.evt.mouse.button.pointer()) continue;
+                e.handle(@src(), cell.data());
+                // A click on the selected cell edits it; elsewhere, selects.
+                if (selected) {
+                    sheetEdit(true);
+                } else {
+                    commitSheetName();
+                    sheet_editing = false;
+                    app.sheet_sel = .{ .sheet = id, .row = r, .col = c };
+                    sheet_focus_for = 0;
+                    sheetSelectKey(si);
+                }
+                app.view_to_activate = v;
+                dvui.refresh(null, @src(), cell.data().id);
+            }
+        }
+    }
+}
+
+/// The text style cell `col` of row `row` of sheet `si` is shown in: that
+/// of the slot it fills on its key (a legend sheet), or of the caption or
+/// track the row holds the text of (a text sheet); `.none` (the first
+/// style) when nothing says.
+fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
+    const m = &app.state.model;
+    const sh = m.sheets.items[si];
+    const link = sheetRowLink(si, row) orelse return .none;
+    if (sh.texts) {
+        for (m.sketches.items) |it| for (it.captions.items) |sc| if (sc.id == link) return sc.style;
+        if (m.trackWithId(link)) |t| return m.regionsIn(t.parent)[t.region].style orelse .none;
+        return .none;
+    }
+    if (col == 0 or col > sh.columns.items.len) return .none;
+    if (m.tileIndex(link) == null) return .none;
+    const slot = sh.columns.items[col - 1];
+    var near: std.ArrayList(TileId) = .empty;
+    m.companions(dvui.currentWindow().arena(), link, &near) catch return .none;
+    for (near.items) |t| if (m.tileTrackNamed(t, slot)) |track| {
+        for (m.prototypeOf(t).tracks) |tt| if (tt.id == track) return tt.style;
+    };
+    return .none;
+}
+
+/// Draws legend markup `markup` in style `style` as the canvas does (the
+/// same renders, the same glyph atlas), on one line in `rect`: its cap
+/// height `cap_px` (that of the interface's text beside it; less, if
+/// its lines would not fit the height), `pad`
+/// in from the left, centred up and down, clipped to it. False when it
+/// cannot be set (no usable style, markup that does not parse), so the
+/// caller shows the markup as text.
+fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout.model.StyleId, markup: []const u8, ink: dvui.Color) bool {
+    if (markup.len == 0) return true;
+    if (!(rect.h > 2 and rect.w > 0)) return true;
+    const labels = if (app.state.labels) |*l| l else return false;
+    const st = labels.context(style) orelse return false;
+    const r = (labels.line(style, markup) catch return false) orelse return false;
+    if (!(st.cap_height > 0)) return false;
+    var s: f64 = cap_px / st.cap_height;
+    const d = r.design;
+    const dh = d.y1 - d.y0;
+    const room: f64 = rect.h - 2;
+    if (dh > 0 and dh * s > room) s = room / dh;
+    const fr: app.PxFrame = .{ .ox = rect.x + pad - d.x0 * s, .oy = rect.y + rect.h / 2 + (d.y0 + d.y1) / 2 * s, .s = s };
+    const prev_clip = dvui.clip(rect);
+    defer dvui.clipSet(prev_clip);
+    const from_atlas = app.drawRenderGlyphs(rect, r, fr, ink);
+    const pieces = app.state.flat.getWith(r, app.faceTable(), from_atlas) catch return from_atlas;
+    for (pieces) |piece| {
+        const color: dvui.Color = switch (piece.kind) {
+            .ink => ink,
+            .faint => ink.opacity(0.35),
+            .placeholder => app.colors.select.opacity(0.7),
+        };
+        app.fillRegionIn(piece.region, fr, .{ .flat = color });
+    }
+    return true;
+}
+
+/// Starts (`on`) or ends the selected cell's edit mode, where its markup
+/// is typed; ending it keeps what was typed (each change went to the
+/// sheet as it was typed) and gives the name column's name to its key.
+fn sheetEdit(on: bool) void {
+    if (on and sheetReadOnly()) {
+        app.tell("A built-in sheet is read-only: Make an editable copy in its properties to change it. ");
+        return;
+    }
+    if (!on) commitSheetName();
+    sheet_editing = on;
+    sheet_focus_for = 0;
+}
+
+/// Whether the selected cell's sheet is a built-in's read-only copy.
+fn sheetReadOnly() bool {
+    const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return false;
+    return app.state.model.sheets.items[si].readOnly();
+}
+
+/// What the chosen cell's column holds (text, a measurement, a colour,
+/// or references to one kind of object), and for a reference what the
+/// cell names; a cell naming a file that is not in the document yet
+/// offers to bring it in, linked.
+fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
+    const m = &app.state.model;
+    const sh = m.sheets.items[si];
+    const id = sh.id;
+    const cm = sh.measure(ci);
+    const kinds = std.enums.values(layout.model.RefKind);
+    const plain = [_][]const u8{ "text", "length, mm", "angle, °", "number", "colour" };
+    const a = dvui.currentWindow().arena();
+    const names = a.alloc([]const u8, plain.len + kinds.len) catch return;
+    for (plain, 0..) |p, k| names[k] = p;
+    for (kinds, 0..) |k, j| names[plain.len + j] = std.fmt.allocPrint(a, "references: {s}", .{k.symbol()}) catch k.symbol();
+    var choice: usize = switch (cm.kind) {
+        .markup => 0,
+        .length => 1,
+        .angle => 2,
+        .number => 3,
+        .colour => 4,
+        .reference => plain.len + @backingInt(cm.of),
+    };
+    if (!sh.readOnly()) {
+        const was = choice;
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9710 });
+        defer row.deinit();
+        app.propName("Column holds");
+        if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9710 })) if (choice != was) {
+            const next: layout.model.ColumnMeasure = switch (choice) {
+                0 => .{},
+                1 => .{ .kind = .length, .unit = .mm },
+                2 => .{ .kind = .angle, .unit = .deg },
+                3 => .{ .kind = .number },
+                4 => .{ .kind = .colour },
+                else => .{ .kind = .reference, .of = kinds[choice - plain.len] },
+            };
+            app.actV(.setSheetColumnMeasure, .{ id, ci, next });
+        };
+    }
+    if (cm.kind != .reference) return;
+    const text = if (ci < sh.rows.items[ri].cells.items.len) std.mem.trim(u8, sh.rows.items[ri].cells.items[ci], " ") else "";
+    if (m.cellRef(si, ri, ci)) |rid| {
+        app.propText("Names", "{s} {s}", .{ cm.of.symbol(), m.refName(cm.of, rid) orelse text }, 9711);
+    } else if (text.len > 0) {
+        var amb = false;
+        _ = m.refNamedFrom(cm.of, text, &amb, si);
+        app.propText("Names", "{s}", .{if (amb) "more than one of that name" else "nothing of that name"}, 9711);
+        if ((cm.of == .image or cm.of == .figure) and cellNamesFile(text)) app.keyButton(@src(), "bring-in-the-file", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    }
+}
+
+/// Whether `text` is the path of a file there is (from the working
+/// folder or the document's).
+fn cellNamesFile(text: []const u8) bool {
+    std.Io.Dir.cwd().access(dvui.io, text, .{}) catch return false;
+    return true;
+}
+
+/// Typing on a shown cell: it is edited anew, with what was typed.
+fn sheetEditWith(typed: []const u8) void {
+    if (sheetReadOnly()) return sheetEdit(true);
+    const id = app.sheet_sel.sheet;
+    if (app.sheet_sel.col == 0) {
+        var ne: @TypeOf(app.sheet_name_edit.?) = .{ .sheet = id, .row = app.sheet_sel.row };
+        ne.len = @min(typed.len, ne.text.len);
+        @memcpy(ne.text[0..ne.len], typed[0..ne.len]);
+        app.sheet_name_edit = ne;
+    } else {
+        _ = app.actM(app.mergeKey(.{ "sheet cell", @backingInt(id), app.sheet_sel.row, app.sheet_sel.col }), .setSheetCell, .{ id, app.sheet_sel.row, app.sheet_sel.col, typed }) catch {};
+    }
+    sheetEdit(true);
+}
+
+/// The properties while a sheet view is active: the sheet, the selected
+/// cell's row and key, and the naming helpers.
+pub fn sheetViewProperties() void {
+    const saved_group = app.pushGroup("sheet.cell");
+    defer app.popGroup(saved_group);
+    const id = app.sheet_sel.sheet;
+    const m = &app.state.model;
+    const si = m.sheetIndex(id) orelse return;
+    const sh = m.sheets.items[si];
+    app.headingAs("sheet.cell", "{s}", .{sh.name}, 9700);
+    if (app.sheet_sel.row < sh.rows.items.len) {
+        const row = sh.rows.items[app.sheet_sel.row];
+        app.propText("Row", "{d} of {d}", .{ app.sheet_sel.row + 1, sh.rows.items.len }, 9701);
+        if (sh.data) {
+            // A data sheet (fastener sizes, a colour catalogue): its rows
+            // stand on their own, named, linked to nothing.
+            app.propText("Name", "{s}", .{row.key}, 9702);
+            if (app.sheet_sel.col > 0 and app.sheet_sel.col <= sh.columns.items.len) {
+                const ci = app.sheet_sel.col - 1;
+                const text = if (ci < row.cells.items.len) row.cells.items[ci] else "";
+                app.propText(sh.columns.items[ci], "{s}", .{text}, 9703);
+            }
+        } else if (sh.texts) {
+            // A text holder: a caption or a track, held by its ID.
+            const link = sheetRowLink(si, app.sheet_sel.row);
+            if (link) |l| {
+                const what = if (m.trackWithId(l) != null) "track" else "caption";
+                app.propText("Linked to", "{s} {s}", .{ what, m.linkedName(l) orelse row.key }, 9702);
+            } else app.propText("Linked to", "nothing named {s}", .{row.key}, 9702);
+            if (app.sheet_sel.col > 0 and app.sheet_sel.col <= sh.columns.items.len) {
+                const shown = app.sheet_sel.col - 1 == @min(sh.shown, sh.columns.items.len -| 1);
+                app.propText("Language", "{s}{s}", .{ sh.columns.items[app.sheet_sel.col - 1], if (shown) " (shown)" else "" }, 9703);
+            }
+        } else if (sheetRowKey(si, app.sheet_sel.row)) |key| {
+            const t = m.tileConst(key);
+            app.propText("Tile", "{s} ({s})", .{ t.designator, m.prototypeOf(key).name }, 9702);
+        } else app.propText("Tile", "none named {s} here", .{row.key}, 9702);
+        if (!sh.texts and !sh.data and app.sheet_sel.col > 0 and app.sheet_sel.col <= sh.columns.items.len) {
+            const slot = sh.columns.items[app.sheet_sel.col - 1];
+            app.propText("Slot", "{s}{s}", .{ slot, if (sheetCellTarget() == null) " (not on this key)" else "" }, 9703);
+        }
+    }
+    if (app.sheet_sel.col > 0 and app.sheet_sel.col <= sh.columns.items.len and app.sheet_sel.row < sh.rows.items.len) cellColumnProperties(si, app.sheet_sel.row, app.sheet_sel.col - 1);
+    if (!sh.texts and !sh.data and sh.build == null) {
+        app.keyButton(@src(), "name-tiles-by-grid-position-r1c1", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        app.keyButton(@src(), "name-tiles-by-their-first-legend", 0, .{ .expand = .horizontal });
+    }
+    if (sh.readOnly()) return;
+    app.keyButton(@src(), "add-a-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    if (sh.rows.items.len > 0) app.keyButton(@src(), "remove-this-row", 0, .{ .expand = .horizontal });
+}
+
+/// Names every key of sheet `si`: by its grid place (R1C1, from row 1,
+/// column 1), or by its first legend where that is an identifier (a
+/// letter, then letters and digits); a name taken gets a number (Enter1).
+/// One undo step.
+pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
+    const m = &app.state.model;
+    const id = m.sheets.items[si].id;
+    app.import_count += 1;
+    const key = app.mergeKey(.{ "name keys", app.import_count });
+    var named: usize = 0;
+    for (0..m.sheets.items[si].rows.items.len) |r| {
+        const tile = sheetRowKey(si, r) orelse continue;
+        var nb: [64]u8 = undefined;
+        var want: []const u8 = "";
+        switch (how) {
+            .position => {
+                const at = m.gridInstanceOf(tile) orelse continue;
+                const inst = m.gridsIn(at.parent)[at.grid].instances.items[at.index];
+                want = std.fmt.bufPrint(&nb, "R{d}C{d}", .{ inst.row + 1, inst.col + 1 }) catch continue;
+            },
+            .legend => {
+                const row = m.sheets.items[si].rows.items[r];
+                for (row.cells.items) |cell| {
+                    const t = std.mem.trim(u8, cell, " ");
+                    if (t.len == 0) continue;
+                    if (layout.names.isIdentifier(t)) want = t;
+                    break;
+                }
+                if (want.len == 0) continue;
+            },
+        }
+        // Taken by another key: numbered.
+        var nb2: [72]u8 = undefined;
+        const name = if (m.findTile(want)) |other| (if (other == tile) want else m.freshName(&nb2, .keys, want)) else want;
+        if (std.mem.eql(u8, m.sheets.items[si].rows.items[r].key, name)) continue;
+        _ = app.actM(key, .setSheetCell, .{ id, r, 0, name }) catch continue;
+        named += 1;
+    }
+    var sb: [64]u8 = undefined;
+    app.tell(std.fmt.bufPrint(&app.status_name_buf, "{d} key{s} named. ", .{ named, if (named == 1) "" else "s" }) catch "Keys named. ");
+    _ = &sb;
+}
+
+/// The document's sheets: how many, and making the interface sheet.
+pub fn sheetsProperties() void {
+    const saved_group = app.pushGroup("sheets");
+    defer app.popGroup(saved_group);
+    app.propText("Sheets", "{d}", .{app.state.model.sheets.items.len}, 1);
+    // Graven's built-in sheets: a click adds a read-only copy (or shows
+    // the one there is) and opens it beside the canvas.
+    app.propText("Built-in", "fastener sizes from the standards; color names; 3D printing filaments", .{}, 2);
+    app.keyButton(@src(), "add-iso-metric-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    app.keyButton(@src(), "add-unified-inch-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    app.keyButton(@src(), "add-css-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    app.keyButton(@src(), "add-my-filaments", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    app.keyButton(@src(), "import-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    if (app.labelSheetFind(undefined, app.label_store.sheet) == null) app.keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+}
+
+/// A text sheet of the interface's labels (named as `[interface]`'s
+/// `sheet` says, `Interface` by default): a row for each button's, menu
+/// item's and menu's label and each tooltip, by its id, its text the
+/// default; a column for each language, empty. Filled in, it is what the
+/// interface says (the language column the sheet shows, or the one set).
+pub fn makeInterfaceSheet() void {
+    const ar = dvui.currentWindow().arena();
+    var rows: std.ArrayList([]const u8) = .empty;
+    for (elements.groups) |g| if (std.mem.startsWith(u8, g.id, "menu.") and std.mem.indexOfScalar(u8, g.id["menu.".len..], '.') == null) {
+        rows.appendSlice(ar, &.{ g.id, g.label }) catch return;
+    };
+    for (elements.all) |e| {
+        if (e.kind != .button and e.kind != .item) continue;
+        if (std.mem.indexOfScalar(u8, e.id, '*') != null) continue;
+        rows.appendSlice(ar, &.{ e.id, e.label }) catch return;
+        if (e.tip.len > 0) rows.appendSlice(ar, &.{ std.fmt.allocPrint(ar, "{s}:tip", .{e.id}) catch return, e.tip }) catch return;
+        if (e.tip_alt.len > 0) rows.appendSlice(ar, &.{ std.fmt.allocPrint(ar, "{s}:tip-alt", .{e.id}) catch return, e.tip_alt }) catch return;
+    }
+    if (app.act(.makeRowsSheet, .{ app.label_store.sheet, @as([]const []const u8, &.{ "de", "fr" }), @as([]const []const u8, rows.items) })) |id| {
+        app.state.context = .{ .sheet = id };
+        app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+        app.state.status = "Interface sheet made, open beside the canvas: a row a label, by its element's id; type a language's labels into its column and show that column. ";
+    } else |_| app.state.status = "The sheet was not made. ";
+}
+
+/// A legend sheet view's ribbon: its rows, its keys' names, and the canvas
+/// beside it. (No single keys: letters type into the cells.)
+pub fn sheetRibbon() void {
+    var bar = app.keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = 3, .h = 3 }, .gravity_y = 0.5 });
+    defer bar.deinit();
+    app.ribbonButton(@src(), "sheet.cell.add-a-row", dvui.entypo.add_to_list, 1);
+    app.ribbonButton(@src(), "sheet.cell.remove-this-row", dvui.entypo.circle_with_minus, 2);
+    app.ribbonGap(3);
+    app.ribbonButton(@src(), "sheet.cell.name-tiles-by-grid-position-r1c1", dvui.entypo.grid, 4);
+    app.ribbonButton(@src(), "sheet.cell.name-tiles-by-their-first-legend", dvui.entypo.text, 5);
+    app.ribbonGap(6);
+    // The canvas beside it, to see its keys change.
+    const prev = app.state.context;
+    defer app.state.context = prev;
+    app.state.context = .{ .sheet = app.sheet_sel.sheet };
+    app.ribbonButton(@src(), "sheet.open-it-beside-the-canvas", dvui.entypo.browser, 7);
+}
+
+/// GRAVEN_SAMPLE=tessellation: a new sketch with three closed paths, each
+/// filled by a tessellation: hexagons cut to a D of segments and an arc,
+/// squares turned 15° in a square, whole tiles only, a 2 mm margin, and
+/// triangles in a circle, cut, a 1.5 mm margin. The last is chosen, so
+/// Properties shows it.
+/// GRAVEN_SAMPLE=dial: a new sketch with two dials: a clock face (all the
+/// way round clockwise from the top, 12 hours, 4 minute ticks between,
+/// upright labels 12, 1 … 11 from a sheet's Hours column) and a gauge
+/// (270° clockwise from bottom left, 10 intervals, 1 small tick between,
+/// labels 0 … 100 along its tangent). The gauge is chosen, so Properties
+/// shows it.
+/// A build sheet making pieces of prototype `proto` (Make pieces from a
+/// sheet…, and the deck sample): a region of rows on the shown canvas,
+/// right of what it holds, three pieces across and `rows` deep, its flow
+/// the sheet's; the sheet chosen and opened beside. Returns its ID.
+pub fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.model.ObjectId {
+    const m = &app.state.model;
+    const pi = app.shownParent() orelse {
+        app.tell("Pieces go on a canvas: open one first. ");
+        return null;
+    };
+    const p = m.proto(proto).*;
+    // Its rows one piece deep: a piece fills a segment, so the next row
+    // starts below it.
+    const unit = p.unit orelse 19.05;
+    const pitch = unit * p.smallest(.row, .across);
+    const w = p.smallest(.row, .along) * unit / pitch;
+    const held = app.spaceExtents();
+    const at: geom.Point = if (held.isEmpty()) .{ .x = 0, .y = 0 } else .{ .x = held.x1 + 20, .y = held.y1 };
+    var nb: [64]u8 = undefined;
+    var ib: [64]u8 = undefined;
+    var pb: [72]u8 = undefined;
+    const base = layout.names.identifier(&ib, p.name, "Piece");
+    const rname = m.freshName(&nb, m.containerOf(pi), std.fmt.bufPrint(&pb, "{s}s", .{base}) catch "Pieces");
+    const ri = app.act(.addTracks, .{ pi, layout.Model.Tracks{ .name = rname, .origin = at, .prototype = proto, .count = rows, .length = 3 * w, .pitch = pitch } }) catch return null;
+    const flow = m.trackFlow(pi, ri) orelse return null;
+    var sb: [96]u8 = undefined;
+    const id = app.act(.addBuildSheet, .{ std.fmt.bufPrint(&sb, "{s} sheet", .{p.name}) catch "Build sheet", proto, flow.id }) catch return null;
+    app.state.context = .{ .sheet = id };
+    app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+    return id;
+}
+
+/// Placed track `t`'s map as it acts on sheet points (its transform is
+/// about the parent's own origin), or null for an unmapped track.
+pub fn sheetMap(pi: Parent, t: layout.place.PlacedTrack) ?geom.Affine {
+    const mx = t.map orelse return null;
+    const po = app.parentOrigin(pi);
+    return geom.Affine.translate(-po.x, -po.y).then(mx).then(geom.Affine.translate(po.x, po.y));
+}
