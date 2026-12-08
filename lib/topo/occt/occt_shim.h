@@ -182,6 +182,25 @@ int os_solid_sweep(const os_face2d *profile, const os_contour *spine, os_solid *
 /* A copy of a solid moved by (dx, dy, dz). */
 int os_solid_translate(const os_solid *s, double dx, double dy, double dz, os_solid **out);
 
+/* A plane in space: its origin, its x direction (u in it) and its normal;
+   v = normal x u. 2D geometry on it is drawn in (u, v), as in z = 0. */
+typedef struct {
+    double o[3], x[3], n[3];
+} os_plane;
+
+/* The exact section of a solid by a plane: the faces where the plane
+   cuts it, in the plane's own coordinates (u, v), as os_faces2d (src all
+   -1). Lines, circles and ellipses come through whole; other curves (a
+   fillet's) as Beziers within 1e-4 mm. No faces when the plane misses it.
+   Free with os_faces2d_free. */
+int os_solid_section(const os_solid *s, const os_plane *plane, os_faces2d *out);
+
+/* 2D faces drawn on a plane, swept along its normal from distance d0 to
+   d1 (d1 > d0; either may be infinite: through all, as far as the solid
+   reaches) and cut out of the solid: a pocket, a window or an engraving
+   projected along the plane's normal. */
+int os_solid_cut_faces(const os_solid *s, const os_plane *plane, const os_face2d *faces, size_t n, double d0, double d1, os_solid **out);
+
 /* A solid's edges, numbered from 0 as os_solid_fillet and os_solid_chamfer
    take them: each its ends and middle point (along its parameter), for
    picking. Degenerate edges (a sphere's pole) are flagged and hold no

@@ -30,7 +30,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const c = @import("wamr");
 const platform = @import("graven_platform");
-const wasm_geom = @import("wasm_geom");
+pub const wasm_geom = @import("wasm_geom");
 const ext_package = @import("ext_package.zig");
 const config = @import("graven_config");
 

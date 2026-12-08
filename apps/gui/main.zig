@@ -18170,6 +18170,68 @@ var cams: [docviews.max_views]Cam3d = @splat(.{});
 /// Each view's cut plane (`section3d`), in a 3D view.
 var view_cuts: [docviews.max_views]section3d.Cut = @splat(.{});
 var env_cut_done = false;
+/// The space whose generated objects the 3D view being drawn shows (their
+/// solids at hand: cut exactly), while it is drawn.
+var cut_space: ?usize = null;
+/// The last exact section made per view, kept while nothing changes.
+var exact_cuts: [docviews.max_views]?struct { key: u64, arena: std.heap.ArenaAllocator, segs: []section3d.Seg, n: usize } = @splat(null);
+
+/// The exact section (OCCT) of space `si`'s generated objects by `cut`,
+/// as segments in the section's coordinates (each face's wires flattened
+/// within 0.005 mm), kept for view `view` until the cut or the objects
+/// change; with how many objects it cut.
+fn exactCut(view: usize, si: usize, cut: section3d.Cut) ?struct { segs: []const section3d.Seg, n: usize } {
+    const axis = cut.axis orelse return null;
+    const gens = state.model.spaces.items[si].generated.items;
+    if (gens.len == 0) return null;
+    var h = std.hash.Wyhash.init(@intFromEnum(axis));
+    h.update(std.mem.asBytes(&cut.at));
+    for (gens) |g| {
+        h.update(std.mem.asBytes(&g.id));
+        h.update(std.mem.asBytes(&g.at));
+        h.update(g.args);
+    }
+    const key = h.final();
+    if (exact_cuts[view]) |*e| {
+        if (e.key == key) return .{ .segs = e.segs, .n = e.n };
+        e.arena.deinit();
+        exact_cuts[view] = null;
+    }
+    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    const a = arena.allocator();
+    const occt_topo = wasm_widgets.wasm_geom.occt_topo;
+    var segs: std.ArrayList(section3d.Seg) = .empty;
+    var n: usize = 0;
+    for (gens) |g| {
+        const gc = genCache(g) orelse continue;
+        const s = gc.solid orelse continue;
+        // The plane in the object's own frame (it stands at g.at), its
+        // u and v as the section's (`Axis.plane`), and the shift back.
+        const off: [3]f64 = .{ g.at.x, g.at.y, 0 };
+        const pl: occt_topo.Plane = switch (axis) {
+            .x => .{ .o = .{ cut.at - off[0], 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } },
+            .y => .{ .o = .{ 0, cut.at - off[1], 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } },
+            .z => .{ .o = .{ 0, 0, cut.at }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } },
+        };
+        const uv = axis.plane();
+        const fs = occt_topo.section(a, s, pl) catch continue;
+        if (fs.len > 0) n += 1;
+        for (fs) |f| for (0..1 + f.holes.len) |wi| {
+            const w = if (wi == 0) f.outer else f.holes[wi - 1];
+            const pts = geom.grow.flatten(a, w, 0.005) catch continue;
+            for (pts, 0..) |p, i| {
+                const q = pts[(i + 1) % pts.len];
+                segs.append(a, .{ .{ p.x + off[uv[0]], p.y + off[uv[1]] }, .{ q.x + off[uv[0]], q.y + off[uv[1]] } }) catch break;
+            }
+        };
+    }
+    exact_cuts[view] = .{ .key = key, .arena = arena, .segs = segs.items, .n = n };
+    return .{ .segs = segs.items, .n = n };
+}
+
+fn isGenerated(c: layout.model.FabColour) bool {
+    return c.name.ptr == gen_colour.name.ptr;
+}
 var env_depth_done = false;
 var env_part_done = false;
 var env_view3d_done = false;
@@ -18839,7 +18901,24 @@ fn drawCut(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) voi
         cut.at = (lo[k] + hi[k]) / 2;
         cut.placed = true;
     }
-    const sect = section3d.slice(ar, ms.pos, ms.tris, skip, axis, cut.at) catch return;
+    // Generated objects' solids are at hand: cut exactly (OCCT), their
+    // mesh left out of the slice; the rest sliced from the mesh.
+    const exact = if (cut_space) |si| exactCut(view, si, cut.*) else null;
+    if (exact != null) for (ms.colour, 0..) |col, i| {
+        if (isGenerated(col)) skip[i] = true;
+    };
+    var sect = section3d.slice(ar, ms.pos, ms.tris, skip, axis, cut.at) catch return;
+    if (exact) |ex| if (ex.segs.len > 0) {
+        var all = std.ArrayList(section3d.Seg).initCapacity(ar, sect.segs.len + ex.segs.len) catch return;
+        all.appendSliceAssumeCapacity(sect.segs);
+        all.appendSliceAssumeCapacity(ex.segs);
+        for (ex.segs) |sg| for (sg) |p| for (0..2) |q| {
+            sect.lo[q] = @min(sect.lo[q], p[q]);
+            sect.hi[q] = @max(sect.hi[q], p[q]);
+        };
+        sect.segs = all.items;
+    };
+    const exact_n: usize = if (exact) |ex| ex.n else 0;
     const ax = camAxes(c);
     const cx = area.x + area.w / 2;
     const cy = area.y + area.h / 2;
@@ -18889,7 +18968,7 @@ fn drawCut(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) voi
     const title = if (sect.isEmpty())
         std.fmt.bufPrint(&tb, "Section at {s} = {d:.2} mm: the plane misses the parts", .{ names[k], cut.at }) catch ""
     else
-        std.fmt.bufPrint(&tb, "Section {s} = {d:.2} mm: {d:.2} × {d:.2} mm ({s}, {s})", .{ names[k], cut.at, sect.hi[0] - sect.lo[0], sect.hi[1] - sect.lo[1], names[uv[0]], names[uv[1]] }) catch "";
+        std.fmt.bufPrint(&tb, "Section {s} = {d:.2} mm: {d:.2} × {d:.2} mm ({s}, {s}){s}", .{ names[k], cut.at, sect.hi[0] - sect.lo[0], sect.hi[1] - sect.lo[1], names[uv[0]], names[uv[1]], if (exact_n > 0) ", exact" else "" }) catch "";
     const tc = dvui.themeGet().color(.window, .text);
     dvui.renderText(.{ .font = font, .text = title, .rs = .{ .r = inset, .s = s }, .p = .{ .x = inset.x + 8 * s, .y = inset.y + 6 * s }, .color = tc }) catch {};
     if (sect.isEmpty()) return;
@@ -19638,6 +19717,8 @@ fn canvasDepth(v: u8) void {
                 cam.ppm = 0.8 * @min(area.w / @max(b.width(), 1), area.h / @max(b.height(), 1));
             }
         }
+        cut_space = if (sid != .none) state.model.spaceIndex(sid) else null;
+        defer cut_space = null;
         drawMesh(v, area, cam.*, ms);
     }
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = colors.desk.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });

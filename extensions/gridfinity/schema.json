@@ -44,6 +44,12 @@
             "minimum": 0,
             "maximum": 2.5,
             "default": 2
+          },
+          "notch": {
+            "type": "boolean",
+            "title": "Finger notch",
+            "description": "A U-shaped notch in the front wall's top, to reach in",
+            "default": false
           }
         },
         "required": [

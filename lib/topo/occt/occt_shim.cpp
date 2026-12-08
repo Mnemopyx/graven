@@ -1,4 +1,7 @@
 #include "occt_shim.h"
+#include <Bnd_Box.hxx>
+#include <BRepBndLib.hxx>
+#include <GeomConvert_ApproxCurve.hxx>
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
@@ -850,6 +853,139 @@ template <class T> static T *copy_out(const std::vector<T> &v) {
     return p;
 }
 
+// An edge as segments, any curve: those edge_segments does not take (a
+// B-spline of high degree, an offset curve) approximated by cubics first.
+static bool edge_segments_any(const TopoDS_Edge &e, std::vector<os_segment> &out) {
+    if (edge_segments(e, out)) return true;
+    double f = 0, l = 0;
+    Handle(Geom_Curve) c = BRep_Tool::Curve(e, f, l);
+    if (c.IsNull()) return false;
+    Handle(Geom_TrimmedCurve) tc = new Geom_TrimmedCurve(c, f, l);
+    GeomConvert_ApproxCurve ap(tc, 1e-4, GeomAbs_C1, 200, 3);
+    if (!ap.HasResult()) return false;
+    TopoDS_Edge ae = BRepBuilderAPI_MakeEdge(ap.Curve());
+    ae.Orientation(e.Orientation());
+    return edge_segments(ae, out);
+}
+
+// A shape's faces (in the z = 0 plane) as os_faces2d: outer wire first,
+// then holes, each edge's source from `src` (by its forward edge) or -1.
+static bool faces_out(const TopoDS_Shape &shape, const TopTools_DataMapOfShapeInteger *src, os_faces2d *out, std::string &why) {
+        std::vector<os_segment> segs;
+        std::vector<long> srcs;
+        std::vector<size_t> wire_first, face_first;
+        for (TopExp_Explorer fx(shape, TopAbs_FACE); fx.More(); fx.Next()) {
+            const TopoDS_Face face = TopoDS::Face(fx.Current());
+            face_first.push_back(wire_first.size());
+            const TopoDS_Wire outer = BRepTools::OuterWire(face);
+            std::vector<TopoDS_Wire> wires{outer};
+            for (TopExp_Explorer wx(face, TopAbs_WIRE); wx.More(); wx.Next())
+                if (!wx.Current().IsSame(outer)) wires.push_back(TopoDS::Wire(wx.Current()));
+            for (const TopoDS_Wire &w : wires) {
+                wire_first.push_back(segs.size());
+                for (BRepTools_WireExplorer ex(w, face); ex.More(); ex.Next()) {
+                    TopoDS_Edge e = ex.Current();
+                    if (BRep_Tool::Degenerated(e)) continue;
+                    const size_t before = segs.size();
+                    if (!edge_segments_any(e, segs)) { why = "a result edge is a curve of a kind 2D faces do not hold"; return false; }
+                    const TopoDS_Shape key = e.Oriented(TopAbs_FORWARD);
+                    const long s = (src && src->IsBound(key)) ? (long)src->Find(key) : -1L;
+                    for (size_t k = before; k < segs.size(); ++k) srcs.push_back(s);
+                }
+            }
+        }
+        out->segs = copy_out(segs);
+        out->src = copy_out(srcs);
+        out->n_segs = segs.size();
+        out->wire_first = copy_out(wire_first);
+        out->n_wires = wire_first.size();
+        out->face_first = copy_out(face_first);
+        out->n_faces = face_first.size();
+    return true;
+}
+
+static gp_Ax3 plane_axes(const os_plane &p) {
+    return gp_Ax3(gp_Pnt(p.o[0], p.o[1], p.o[2]), gp_Dir(p.n[0], p.n[1], p.n[2]), gp_Dir(p.x[0], p.x[1], p.x[2]));
+}
+
+extern "C" int os_solid_section(const os_solid *s, const os_plane *plane, os_faces2d *out) {
+    return guarded([&]() -> int {
+        silence_occt();
+        *out = os_faces2d{};
+        const gp_Ax3 ax = plane_axes(*plane);
+        // A face on the plane wider than the solid, its common with it.
+        Bnd_Box bb;
+        BRepBndLib::Add(s->shape, bb);
+        if (bb.IsVoid()) return fail("the solid is empty");
+        const double r = std::sqrt(bb.SquareExtent()) + 1;
+        const gp_Pln pln(ax);
+        const TopoDS_Face big = BRepBuilderAPI_MakeFace(pln, -r * 2, r * 2, -r * 2, r * 2).Face();
+        // Centred on the solid's projection: the face's own origin is the
+        // plane's, which may lie far off.
+        double x0, y0, z0, x1, y1, z1;
+        bb.Get(x0, y0, z0, x1, y1, z1);
+        gp_Pnt mid((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+        gp_Trsf toLocal;
+        toLocal.SetTransformation(ax);
+        const gp_Pnt ml = mid.Transformed(toLocal);
+        gp_Trsf shift;
+        shift.SetTranslation(gp_Vec(ax.XDirection()) * ml.X() + gp_Vec(ax.YDirection()) * ml.Y());
+        const TopoDS_Shape face = BRepBuilderAPI_Transform(big, shift, true).Shape();
+        BRepAlgoAPI_Common common(s->shape, face);
+        if (!common.IsDone() || common.HasErrors()) return fail("section failed");
+        TopoDS_Shape cut = common.Shape();
+        ShapeUpgrade_UnifySameDomain usd(cut, true, true, false);
+        usd.Build();
+        cut = usd.Shape();
+        // Into the plane's own coordinates: z = 0.
+        const TopoDS_Shape local = BRepBuilderAPI_Transform(cut, toLocal, true).Shape();
+        std::string why;
+        if (!faces_out(local, nullptr, out, why)) return fail(why);
+        return OS_OK;
+    });
+}
+
+extern "C" int os_solid_cut_faces(const os_solid *s, const os_plane *plane, const os_face2d *faces, size_t n, double d0, double d1, os_solid **out) {
+    return guarded([&]() -> int {
+        silence_occt();
+        if (n == 0) return fail("no faces");
+        if (!(d1 > d0)) return fail("d1 must be beyond d0");
+        const gp_Ax3 ax = plane_axes(*plane);
+        // Through all: as far as the solid reaches either way.
+        Bnd_Box bb;
+        BRepBndLib::Add(s->shape, bb);
+        const double reach = bb.IsVoid() ? 1 : std::sqrt(bb.SquareExtent()) + std::sqrt(plane->o[0] * plane->o[0] + plane->o[1] * plane->o[1] + plane->o[2] * plane->o[2]) + 1;
+        const double a = std::isfinite(d0) ? d0 : -reach;
+        const double b = std::isfinite(d1) ? d1 : reach;
+        // From the plane's own coordinates into space.
+        gp_Trsf place;
+        place.SetTransformation(ax);
+        place.Invert();
+        const gp_Vec nrm(ax.Direction());
+        BRep_Builder bld;
+        TopoDS_Compound tools;
+        bld.MakeCompound(tools);
+        std::vector<TopoDS_Edge> edges;
+        for (size_t i = 0; i < n; ++i) {
+            std::string why;
+            TopoDS_Face f;
+            if (!make_face2d(faces[i], edges, f, why)) return fail("face " + std::to_string(i) + ": " + why);
+            gp_Trsf t = place;
+            gp_Trsf off;
+            off.SetTranslation(nrm * a);
+            t = off * t;
+            const TopoDS_Shape fp = BRepBuilderAPI_Transform(f, t, true).Shape();
+            BRepPrimAPI_MakePrism prism(fp, nrm * (b - a));
+            if (!prism.IsDone()) return fail("sweeping face " + std::to_string(i) + " failed");
+            bld.Add(tools, prism.Shape());
+        }
+        BRepAlgoAPI_Cut op(s->shape, tools);
+        if (!op.IsDone() || op.HasErrors()) return fail("cut failed");
+        *out = new os_solid{op.Shape()};
+        return OS_OK;
+    });
+}
+
 extern "C" int os_faces2d_boolean(int op, const os_face2d *x, size_t nx, const os_face2d *y, size_t ny, os_faces2d *out) {
     return guarded([&]() -> int {
         silence_occt();
@@ -903,36 +1039,8 @@ extern "C" int os_faces2d_boolean(int op, const os_face2d *x, size_t nx, const o
             for (TopTools_ListOfShape::Iterator it(mods); it.More(); it.Next()) src.Bind(it.Value().Oriented(TopAbs_FORWARD), (int)i);
         }
 
-        std::vector<os_segment> segs;
-        std::vector<long> srcs;
-        std::vector<size_t> wire_first, face_first;
-        for (TopExp_Explorer fx(shape, TopAbs_FACE); fx.More(); fx.Next()) {
-            const TopoDS_Face face = TopoDS::Face(fx.Current());
-            face_first.push_back(wire_first.size());
-            const TopoDS_Wire outer = BRepTools::OuterWire(face);
-            std::vector<TopoDS_Wire> wires{outer};
-            for (TopExp_Explorer wx(face, TopAbs_WIRE); wx.More(); wx.Next())
-                if (!wx.Current().IsSame(outer)) wires.push_back(TopoDS::Wire(wx.Current()));
-            for (const TopoDS_Wire &w : wires) {
-                wire_first.push_back(segs.size());
-                for (BRepTools_WireExplorer ex(w, face); ex.More(); ex.Next()) {
-                    TopoDS_Edge e = ex.Current();
-                    if (BRep_Tool::Degenerated(e)) continue;
-                    const size_t before = segs.size();
-                    if (!edge_segments(e, segs)) return fail("a result edge is a curve of a kind 2D faces do not hold");
-                    const TopoDS_Shape key = e.Oriented(TopAbs_FORWARD);
-                    const long s = src.IsBound(key) ? (long)src.Find(key) : -1L;
-                    for (size_t k = before; k < segs.size(); ++k) srcs.push_back(s);
-                }
-            }
-        }
-        out->segs = copy_out(segs);
-        out->src = copy_out(srcs);
-        out->n_segs = segs.size();
-        out->wire_first = copy_out(wire_first);
-        out->n_wires = wire_first.size();
-        out->face_first = copy_out(face_first);
-        out->n_faces = face_first.size();
+        std::string why;
+        if (!faces_out(shape, &src, out, why)) return fail(why);
         return OS_OK;
     });
 }

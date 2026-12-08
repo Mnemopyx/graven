@@ -31,6 +31,8 @@ const geom = struct {
     extern "graven_geom" fn cut(a: u32, b: u32, out: *u32) i32;
     extern "graven_geom" fn translate(s: u32, dx: f64, dy: f64, dz: f64, out: *u32) i32;
     extern "graven_geom" fn fillet_in(s: u32, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, r: f64, out: *u32) i32;
+    extern "graven_geom" fn path_close(p: u32) i32;
+    extern "graven_geom" fn cut_faces(s: u32, plane: [*]const f64, n: usize, face: u32, d0: f64, d1: f64, out: *u32) i32;
     extern "graven_geom" fn volume(s: u32, out: *f64) i32;
     extern "graven_geom" fn release(h: u32) i32;
     extern "graven_geom" fn result(s: u32) i32;
@@ -152,7 +154,7 @@ fn base() Fail!u32 {
     return fuse(ring, core);
 }
 
-fn build(nx: u32, ny: u32, nh: u32, lip: bool, fillet: f64) Fail!u32 {
+fn build(nx: u32, ny: u32, nh: u32, lip: bool, fillet: f64, notch: bool) Fail!u32 {
     const w = pitch * @as(f64, @floatFromInt(nx)) - clearance;
     const d = pitch * @as(f64, @floatFromInt(ny)) - clearance;
     const top = unit_height * @as(f64, @floatFromInt(nh));
@@ -197,17 +199,47 @@ fn build(nx: u32, ny: u32, nh: u32, lip: bool, fillet: f64) Fail!u32 {
         _ = geom.release(profile);
         bin = try fuse(bin, lip_ring);
     }
+    if (notch) {
+        // A finger notch in the front wall: a U drawn on the wall's outer
+        // face (u along x, v up), swept in along its normal through the
+        // wall and the lip that leans in over it, and cut out.
+        var p: u32 = 0;
+        try ok(geom.path_new(&p));
+        defer _ = geom.release(p);
+        const half = 10.0;
+        const low = top - notch_depth;
+        try ok(geom.path_move(p, -half, top + 6));
+        try ok(geom.path_line(p, -half, low + half));
+        try ok(geom.path_arc_centre(p, 0, low + half, half, low + half, 0));
+        try ok(geom.path_line(p, half, top + 6));
+        try ok(geom.path_close(p));
+        var w_: u32 = 0;
+        try ok(geom.path_wire(p, &w_));
+        defer _ = geom.release(w_);
+        const f = try faceOf(w_);
+        defer _ = geom.release(f);
+        // The front wall's outer face: at y = -d/2, facing -y; x across and
+        // z up on it.
+        const plane = [9]f64{ 0, -d / 2, 0, 1, 0, 0, 0, -1, 0 };
+        var out: u32 = 0;
+        try ok(geom.cut_faces(bin, &plane, plane.len, f, -(wall + 2.6), 1, &out));
+        _ = geom.release(bin);
+        bin = out;
+    }
     return bin;
 }
+
+/// How far the finger notch reaches down from the bin's top edge, mm.
+const notch_depth = 12.0;
 
 var made_volume: f64 = 0;
 
 /// Builds an `x` by `y` bin `h` units high (with its stacking lip unless
 /// `lip` is 0) and hands it to Graven. 0 when made.
-export fn make(x: i32, y: i32, h: i32, lip: i32, fillet: f64) i32 {
+export fn make(x: i32, y: i32, h: i32, lip: i32, fillet: f64, notch: i32) i32 {
     if (x < 1 or y < 1 or h < 1 or x > 8 or y > 8 or h > 20) return 1;
     if (!(fillet >= 0 and fillet <= max_fillet)) return 1;
-    const bin = build(@intCast(x), @intCast(y), @intCast(h), lip != 0, fillet) catch return 3;
+    const bin = build(@intCast(x), @intCast(y), @intCast(h), lip != 0, fillet, notch != 0) catch return 3;
     _ = geom.volume(bin, &made_volume);
     ok(geom.result(bin)) catch return 3;
     return 0;
@@ -233,14 +265,14 @@ export fn op_input(len: usize) ?[*]u8 {
     return if (len <= input.len) &input else null;
 }
 
-const Args = struct { x: i32 = 2, y: i32 = 1, h: i32 = 3, lip: bool = true, fillet: f64 = 2 };
+const Args = struct { x: i32 = 2, y: i32 = 1, h: i32 = 3, lip: bool = true, fillet: f64 = 2, notch: bool = false };
 
 export fn op_run(len: usize) i32 {
     if (len > input.len) return 1;
     var buf: [16 * 1024]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&buf);
     const args = std.json.parseFromSliceLeaky(Args, fba.allocator(), input[0..len], .{ .ignore_unknown_fields = true }) catch return 1;
-    return make(args.x, args.y, args.h, @intFromBool(args.lip), args.fillet);
+    return make(args.x, args.y, args.h, @intFromBool(args.lip), args.fillet, @intFromBool(args.notch));
 }
 
 export fn init() void {

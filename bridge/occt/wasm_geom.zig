@@ -33,6 +33,17 @@
 //!                                           radius r (none there: failed)
 //!   chamfer_in(solid, x0, y0, z0, x1, y1, z1, d, *solid)
 //!                                           the same, bevelled d back
+//!   section(solid, *plane, *faces)          the exact section by a plane
+//!                                           (plane: 9 numbers, origin,
+//!                                           x direction, normal): faces in
+//!                                           the plane's (u, v)
+//!   faces_count(faces, *u32)                how many
+//!   area(face or faces, *f64)               area, mm²
+//!   cut_faces(solid, *plane, face or faces, d0, d1, *solid)
+//!                                           2D faces drawn on the plane
+//!                                           swept along its normal from d0
+//!                                           to d1 (infinite: through all)
+//!                                           and cut out of the solid
 //!   volume(solid, *f64)                     its volume, mm³
 //!   release(handle)                         done with it
 //!   result(solid)                           what the extension made, given
@@ -43,7 +54,7 @@ const std = @import("std");
 const c = @import("wamr");
 const occt = @import("occt_shim");
 const topo = @import("graven_topo");
-const occt_topo = @import("occt_topo");
+pub const occt_topo = @import("occt_topo");
 
 /// An OCCT solid, as `Host.take` hands one over.
 pub const Solid = occt.os_solid;
@@ -72,6 +83,8 @@ const Value = union(enum) {
     face: topo.Face,
     solid: *occt.os_solid,
     path: *topo.Builder,
+    /// Several faces (a section).
+    faces: []const topo.Face,
 };
 
 const Entry = struct { gen: u16 = 0, v: Value = .empty };
@@ -375,6 +388,56 @@ fn hChamferIn(sh: u32, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, d: 
     return rounding(true, sh, x0, y0, z0, x1, y1, z1, d, out);
 }
 
+fn plane(p: F64s) ?occt_topo.Plane {
+    if (p.s.len != 9) return null;
+    var out: occt_topo.Plane = undefined;
+    for (0..3) |k| {
+        out.o[k] = p.s[k];
+        out.x[k] = p.s[3 + k];
+        out.n[k] = p.s[6 + k];
+    }
+    return out;
+}
+
+fn facesOf(hd: u32) error{ Bad, Wrong }![]const topo.Face {
+    const e = host().get(hd) orelse return error.Bad;
+    return switch (e.v) {
+        .face => |*f| @as(*const [1]topo.Face, f),
+        .faces => |fs| fs,
+        else => error.Wrong,
+    };
+}
+
+fn hSection(sh: u32, p: F64s, out: OutU32) Status {
+    const s = solid(sh) catch |e| return status(e);
+    const pl = plane(p) orelse return host().fail("section: a plane is 9 numbers", .{});
+    const fs = occt_topo.section(host().arena.allocator(), s, pl) catch return occtFailed("section");
+    return give(.{ .faces = fs }, out);
+}
+
+fn hFacesCount(hd: u32, out: OutU32) Status {
+    const fs = facesOf(hd) catch |e| return status(e);
+    out.p.* = @intCast(fs.len);
+    return .ok;
+}
+
+fn hArea(hd: u32, out: OutF64) Status {
+    const fs = facesOf(hd) catch |e| return status(e);
+    var a: f64 = 0;
+    for (fs) |f| a += @abs(f.area());
+    out.p.* = a;
+    return .ok;
+}
+
+fn hCutFaces(sh: u32, p: F64s, fh: u32, d0: f64, d1: f64, out: OutU32) Status {
+    const s = solid(sh) catch |e| return status(e);
+    const pl = plane(p) orelse return host().fail("cut_faces: a plane is 9 numbers", .{});
+    const fs = facesOf(fh) catch |e| return status(e);
+    if (!(d1 > d0)) return host().fail("cut_faces: d1 must be beyond d0", .{});
+    const m = occt_topo.cutFaces(host().arena.allocator(), s, pl, fs, d0, d1) catch return occtFailed("cut_faces");
+    return give(.{ .solid = m }, out);
+}
+
 fn hVolume(sh: u32, out: OutF64) Status {
     const s = solid(sh) catch |e| return status(e);
     var v: f64 = 0;
@@ -498,6 +561,10 @@ var natives = [_]c.NativeSymbol{
     sym("translate", hTranslate, "(iFFFi)i"),
     sym("fillet_in", hFilletIn, "(iFFFFFFFi)i"),
     sym("chamfer_in", hChamferIn, "(iFFFFFFFi)i"),
+    sym("section", hSection, "(iiii)i"),
+    sym("faces_count", hFacesCount, "(ii)i"),
+    sym("area", hArea, "(ii)i"),
+    sym("cut_faces", hCutFaces, "(iiiiFFi)i"),
     sym("volume", hVolume, "(ii)i"),
     sym("release", hRelease, "(i)i"),
     sym("result", hResult, "(i)i"),
