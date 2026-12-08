@@ -48,6 +48,7 @@ const spark = @import("cursor.zig");
 const layouts = @import("layouts.zig");
 const docviews = @import("views.zig");
 const section3d = @import("section3d.zig");
+const ao3d = @import("ao.zig");
 const keymap = @import("keymap.zig");
 const digraphs = @import("digraphs.zig");
 const kact = keymap.act;
@@ -3873,7 +3874,6 @@ fn syncLinkedSheets() void {
         state.model.linked_hash = got;
         if (linked_list.items.len > 0 or lent_changed) state.model.syncSheets() catch {};
         if (lent_changed) state.model.revision += 1;
-        state.model.linked_rev = state.model.revision;
         if (platform.env("GRAVEN_LINK_LOG") != null) {
             var rows: usize = 0;
             var ided: usize = 0;
@@ -3886,7 +3886,9 @@ fn syncLinkedSheets() void {
                 std.debug.print("  {s} row {d} col {d}: {s} -> {any}\n", .{ sh.name, ri, ci, sh.rows.items[ri].cells.items[ci], state.model.cellRef(si, ri, ci) });
             };
         }
-        state.model.revision += 1;
+        // Seen as of now (a bump here made every frame a new revision:
+        // the 3D views were rebuilt without end).
+        state.model.linked_rev = state.model.revision;
     }
 }
 
@@ -19183,6 +19185,11 @@ fn shade(base: dvui.Color, n: [3]f64, lights: [3][3]f64) dvui.Color {
     return .{ .r = ch(base.r, d, sp), .g = ch(base.g, d, sp), .b = ch(base.b, d, sp), .a = base.a };
 }
 
+/// Colour `c` darkened by `k` (0..1).
+fn scaled(c: dvui.Color, k: f64) dvui.Color {
+    return .{ .r = @intFromFloat(@round(@as(f64, @floatFromInt(c.r)) * k)), .g = @intFromFloat(@round(@as(f64, @floatFromInt(c.g)) * k)), .b = @intFromFloat(@round(@as(f64, @floatFromInt(c.b)) * k)), .a = c.a };
+}
+
 /// The colour a hovered face is tinted toward.
 const hover_colour: dvui.Color = .{ .r = 0x2b, .g = 0x7f, .b = 0xd9 };
 
@@ -19216,6 +19223,87 @@ fn vertexNormals(view: usize, ms: occt3d.Mesh) ?[]const [3]f32 {
     slot.* = .{ .ptr = @intFromPtr(ms.pos.ptr), .len = ms.pos.len, .tris = ms.tris.len, .nrm = out };
     return out;
 }
+/// Ambient occlusion of the meshes shown (`ao3d`), each worked out once on
+/// a thread of its own from a copy of the mesh, keyed by the mesh's
+/// memory; the views use it once it is there.
+const AoJob = struct {
+    key: [3]usize,
+    pos: [][3]f32,
+    tris: [][3]u32,
+    nrm: [][3]f32,
+    skip: []bool,
+    result: ?[]f32 = null,
+    done: std.atomic.Value(bool) = .init(false),
+    thread: ?std.Thread = null,
+
+    fn run(j: *AoJob) void {
+        j.result = ao3d.compute(std.heap.c_allocator, j.pos, j.tris, j.nrm, j.skip, ao_radius) catch null;
+        if (j.result) |r| {
+            var lo: f32 = 1;
+            var sum: f32 = 0;
+            for (r) |x| {
+                lo = @min(lo, x);
+                sum += x;
+            }
+            if (platform.env("GRAVEN_FRAME_LOG") != null) std.log.info("ao: {d} vertices, least {d:.2}, mean {d:.2}", .{ r.len, lo, sum / @as(f32, @floatFromInt(r.len)) });
+        }
+        j.done.store(true, .release);
+        dvui.refresh(null, @src(), null);
+    }
+};
+/// How far round a point occlusion is looked for, mm.
+const ao_radius: f32 = 4;
+var ao_jobs: [4]?*AoJob = @splat(null);
+var ao_next: usize = 0;
+
+/// Mesh `ms`'s openness per vertex, once worked out (null until then;
+/// asking starts it). `nrm`: its vertex normals.
+fn meshAo(ms: occt3d.Mesh, nrm: []const [3]f32) ?[]const f32 {
+    const key: [3]usize = .{ @intFromPtr(ms.pos.ptr), ms.pos.len, ms.tris.len };
+    for (ao_jobs) |jo| if (jo) |j| if (std.mem.eql(usize, &j.key, &key)) {
+        if (!j.done.load(.acquire)) return null;
+        return j.result;
+    };
+    if (ms.tris.len == 0 or nrm.len != ms.pos.len) return null;
+    // A slot: the oldest finished one given up.
+    const slot = &ao_jobs[ao_next % ao_jobs.len];
+    if (slot.*) |old| {
+        if (!old.done.load(.acquire)) return null;
+        if (old.thread) |t| t.join();
+        const ca = std.heap.c_allocator;
+        if (old.result) |r| ca.free(r);
+        ca.free(old.pos);
+        ca.free(old.tris);
+        ca.free(old.nrm);
+        ca.free(old.skip);
+        ca.destroy(old);
+        slot.* = null;
+    }
+    ao_next += 1;
+    const ca = std.heap.c_allocator;
+    const j = ca.create(AoJob) catch return null;
+    j.* = .{
+        .key = key,
+        .pos = ca.dupe([3]f32, ms.pos) catch return null,
+        .tris = ca.dupe([3]u32, ms.tris) catch return null,
+        .nrm = ca.dupe([3]f32, nrm) catch return null,
+        .skip = ca.alloc(bool, ms.tris.len) catch return null,
+    };
+    for (j.skip, ms.colour) |*sk, col| sk.* = isPlane(col);
+    slot.* = j;
+    j.thread = std.Thread.spawn(.{}, AoJob.run, .{j}) catch blk: {
+        j.run();
+        break :blk null;
+    };
+    return if (j.done.load(.acquire)) j.result else null;
+}
+
+/// How much ambient light reaches a vertex of openness `o`: never quite
+/// none, so a cavity still shows its colour.
+fn aoFactor(o: f32) f64 {
+    return 0.45 + 0.55 * @as(f64, o);
+}
+
 var vertex_normals: [docviews.max_views + 1]struct { ptr: usize = 0, len: usize = 0, tris: usize = 0, nrm: [][3]f32 = &.{} } = @splat(.{});
 
 fn v64(p: [3]f32) [3]f64 {
@@ -19245,10 +19333,14 @@ fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
     if (display.profileInUse()) |p| h.update(p.name);
     h.update(std.mem.asBytes(&ms.pos.ptr));
     h.update(std.mem.asBytes(&ms.tris.len));
+    // Again once its occlusion is there.
+    const smooth_n = vertexNormals(docviews.max_views, ms);
+    const occl: ?[]const f32 = if (smooth_n) |nv| meshAo(ms, nv) else null;
+    h.update(&.{@intFromBool(occl != null)});
     const key = h.final();
     const ar = dvui.currentWindow().arena();
     if (!gpu.meshUploaded(key)) {
-        const smooth = vertexNormals(docviews.max_views, ms);
+        const smooth = smooth_n;
         const verts = ar.alloc(gpu.MeshVertex, 3 * ms.tris.len) catch return null;
         var lo: [3]f64 = @splat(std.math.inf(f64));
         var hi: [3]f64 = @splat(-std.math.inf(f64));
@@ -19273,7 +19365,8 @@ fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
                         hi[a] = @max(hi[a], p[a]);
                     }
                     const vn: [3]f32 = if (smooth) |sn| sn[vi] else .{ @floatCast(n[0]), @floatCast(n[1]), @floatCast(n[2]) };
-                    verts[3 * at + j] = .{ .pos = p, .normal = vn, .colour = .{ fixed.r, fixed.g, fixed.b, alpha } };
+                    const dim = if (occl) |oc| scaled(fixed, aoFactor(oc[vi])) else fixed;
+                    verts[3 * at + j] = .{ .pos = p, .normal = vn, .colour = .{ dim.r, dim.g, dim.b, alpha } };
                 }
                 at += 1;
             }
@@ -19713,6 +19806,7 @@ fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) vo
         if (gpu.drawMesh(view, area, .{ .axes = ax, .target = c.target, .ppm = c.ppm, .reach = reach, .lights = lights, .edge_half_px = 0.4 * dvui.windowNaturalScale() })) return;
     }
     const nrm = vertexNormals(view, ms);
+    const occl: ?[]const f32 = if (nrm) |nv| meshAo(ms, nv) else null;
     const cx = area.x + area.w / 2;
     const cy = area.y + area.h / 2;
     // The parts are prisms (flat tops, upright walls) seen from above, so
@@ -19766,7 +19860,7 @@ fn drawMesh(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) vo
                 // Smooth across a face: the vertex's normal, else the
                 // facet's.
                 const n = if (nrm) |nv| v64(nv[vi]) else flat;
-                var lit = shade(base, n, lights);
+                var lit = shade(if (occl) |oc| scaled(base, aoFactor(oc[vi])) else base, n, lights);
                 lit.a = alpha;
                 b.appendVertex(.{ .pos = o.*, .col = .fromColor(lit) });
             }
