@@ -18176,16 +18176,19 @@ var cut_space: ?usize = null;
 /// The last exact section made per view, kept while nothing changes.
 var exact_cuts: [docviews.max_views]?struct { key: u64, arena: std.heap.ArenaAllocator, segs: []section3d.Seg, n: usize } = @splat(null);
 
-/// The exact section (OCCT) of space `si`'s generated objects by `cut`,
-/// as segments in the section's coordinates (each face's wires flattened
-/// within 0.005 mm), kept for view `view` until the cut or the objects
-/// change; with how many objects it cut.
-fn exactCut(view: usize, si: usize, cut: section3d.Cut) ?struct { segs: []const section3d.Seg, n: usize } {
+/// The exact section (OCCT) by `cut` of the solids a 3D view shows: the
+/// mesh's own (`ms.solids`, panels as made) and space `si`'s generated
+/// objects, as segments in the section's coordinates (each face's wires
+/// flattened within 0.005 mm), kept for view `view` until the cut or the
+/// solids change; with how many solids it cut.
+fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struct { segs: []const section3d.Seg, n: usize } {
     const axis = cut.axis orelse return null;
-    const gens = state.model.spaces.items[si].generated.items;
-    if (gens.len == 0) return null;
+    const gens = if (si) |i| state.model.spaces.items[i].generated.items else &.{};
+    if (gens.len == 0 and ms.solids.len == 0) return null;
     var h = std.hash.Wyhash.init(@intFromEnum(axis));
     h.update(std.mem.asBytes(&cut.at));
+    h.update(std.mem.asBytes(&@intFromPtr(ms.solids.ptr)));
+    h.update(std.mem.asBytes(&ms.solids.len));
     for (gens) |g| {
         h.update(std.mem.asBytes(&g.id));
         h.update(std.mem.asBytes(&g.at));
@@ -18202,28 +18205,36 @@ fn exactCut(view: usize, si: usize, cut: section3d.Cut) ?struct { segs: []const 
     const occt_topo = wasm_widgets.wasm_geom.occt_topo;
     var segs: std.ArrayList(section3d.Seg) = .empty;
     var n: usize = 0;
+    const uv = axis.plane();
+    const one = struct {
+        /// Solid `s`, standing at `off`, cut; its section appended.
+        fn f(al: std.mem.Allocator, out: *std.ArrayList(section3d.Seg), s: *occt3d.Solid, off: [3]f64, ax: section3d.Axis, at: f64, plane: [2]usize) bool {
+            // The plane in the solid's own frame, its u and v as the
+            // section's (`Axis.plane`), and the shift back.
+            const pl: occt_topo.Plane = switch (ax) {
+                .x => .{ .o = .{ at - off[0], 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } },
+                .y => .{ .o = .{ 0, at - off[1], 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } },
+                .z => .{ .o = .{ 0, 0, at - off[2] }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } },
+            };
+            const fs = occt_topo.section(al, s, pl) catch return false;
+            for (fs) |fc| for (0..1 + fc.holes.len) |wi| {
+                const w = if (wi == 0) fc.outer else fc.holes[wi - 1];
+                const pts = geom.grow.flatten(al, w, 0.005) catch continue;
+                for (pts, 0..) |p, i| {
+                    const q = pts[(i + 1) % pts.len];
+                    out.append(al, .{ .{ p.x + off[plane[0]], p.y + off[plane[1]] }, .{ q.x + off[plane[0]], q.y + off[plane[1]] } }) catch break;
+                }
+            };
+            return fs.len > 0;
+        }
+    }.f;
+    for (ms.solids) |k| {
+        if (one(a, &segs, k.solid, .{ k.at[0], k.at[1], 0 }, axis, cut.at, uv)) n += 1;
+    }
     for (gens) |g| {
         const gc = genCache(g) orelse continue;
         const s = gc.solid orelse continue;
-        // The plane in the object's own frame (it stands at g.at), its
-        // u and v as the section's (`Axis.plane`), and the shift back.
-        const off: [3]f64 = .{ g.at.x, g.at.y, 0 };
-        const pl: occt_topo.Plane = switch (axis) {
-            .x => .{ .o = .{ cut.at - off[0], 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } },
-            .y => .{ .o = .{ 0, cut.at - off[1], 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } },
-            .z => .{ .o = .{ 0, 0, cut.at }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } },
-        };
-        const uv = axis.plane();
-        const fs = occt_topo.section(a, s, pl) catch continue;
-        if (fs.len > 0) n += 1;
-        for (fs) |f| for (0..1 + f.holes.len) |wi| {
-            const w = if (wi == 0) f.outer else f.holes[wi - 1];
-            const pts = geom.grow.flatten(a, w, 0.005) catch continue;
-            for (pts, 0..) |p, i| {
-                const q = pts[(i + 1) % pts.len];
-                segs.append(a, .{ .{ p.x + off[uv[0]], p.y + off[uv[1]] }, .{ q.x + off[uv[0]], q.y + off[uv[1]] } }) catch break;
-            }
-        };
+        if (one(a, &segs, s, .{ g.at.x, g.at.y, 0 }, axis, cut.at, uv)) n += 1;
     }
     exact_cuts[view] = .{ .key = key, .arena = arena, .segs = segs.items, .n = n };
     return .{ .segs = segs.items, .n = n };
@@ -18263,6 +18274,7 @@ const MeshSlot = struct {
     used: u64 = 0,
 
     fn clear(sl: *MeshSlot) void {
+        sl.mesh.freeSolids();
         if (sl.arena) |*ar| ar.deinit();
         sl.* = .{};
     }
@@ -18452,7 +18464,7 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
         for (rm.edges) |e| try edges.append(a, .{ base + e[0], base + e[1] });
     }
     ref_missing.store(missing, .release);
-    into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped };
+    into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped, .solids = into.solids };
 }
 
 /// Reference file `path` as Graven finds it: relative to the document's
@@ -18569,6 +18581,7 @@ fn meshJobCollect() void {
 fn meshJobWait() void {
     const job = mesh_job orelse return;
     if (job.thread) |t| t.join();
+    job.result.freeSolids();
     job.arena.deinit();
     state.gpa.destroy(job);
     mesh_job = null;
@@ -18691,7 +18704,7 @@ fn appendMesh(a: std.mem.Allocator, ms: occt3d.Mesh, at: [2]f32, into: *occt3d.M
     const edges = try a.alloc([2]u32, into.edges.len + ms.edges.len);
     @memcpy(edges[0..into.edges.len], into.edges);
     for (edges[into.edges.len..], ms.edges) |*d, e| d.* = .{ e[0] + base, e[1] + base };
-    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = edges, .skipped = into.skipped };
+    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = edges, .skipped = into.skipped, .solids = into.solids };
 }
 
 /// The canvas's plane, the corners `pl`, just under the parts' feet,
@@ -18706,7 +18719,7 @@ fn addPlane(a: std.mem.Allocator, pl: [2][2]f64, into: *occt3d.Mesh) !void {
     const pos = try std.mem.concat(a, [3]f32, &.{ into.pos, &.{ .{ x0, y0, z }, .{ x1, y0, z }, .{ x1, y1, z }, .{ x0, y1, z } } });
     const tris = try std.mem.concat(a, [3]u32, &.{ into.tris, &.{ .{ base, base + 1, base + 2 }, .{ base, base + 2, base + 3 } } });
     const colour = try std.mem.concat(a, layout.model.FabColour, &.{ into.colour, &.{ canvas_plane, canvas_plane } });
-    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = into.edges, .skipped = into.skipped };
+    into.* = .{ .pos = pos, .tris = tris, .colour = colour, .edges = into.edges, .skipped = into.skipped, .solids = into.solids };
 }
 const canvas_plane: layout.model.FabColour = .{ .name = "Canvas", .color = .{ .r = 0xc9, .g = 0xcc, .b = 0xcf } };
 /// The plane's opacity in 3D: translucent, so an object's underside
@@ -18903,10 +18916,13 @@ fn drawCut(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) voi
     }
     // Generated objects' solids are at hand: cut exactly (OCCT), their
     // mesh left out of the slice; the rest sliced from the mesh.
-    const exact = if (cut_space) |si| exactCut(view, si, cut.*) else null;
-    if (exact != null) for (ms.colour, 0..) |col, i| {
-        if (isGenerated(col)) skip[i] = true;
-    };
+    const exact = exactCut(view, cut_space, ms, cut.*);
+    if (exact != null) {
+        for (ms.colour, 0..) |col, i| if (isGenerated(col)) {
+            skip[i] = true;
+        };
+        for (ms.solids) |kp| @memset(skip[kp.tris[0]..kp.tris[1]], true);
+    }
     var sect = section3d.slice(ar, ms.pos, ms.tris, skip, axis, cut.at) catch return;
     if (exact) |ex| if (ex.segs.len > 0) {
         var all = std.ArrayList(section3d.Seg).initCapacity(ar, sect.segs.len + ex.segs.len) catch return;

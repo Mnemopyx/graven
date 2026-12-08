@@ -25,6 +25,17 @@ pub const Mesh = struct {
     /// Faces OCCT would not sweep (simplified too far: a stroke's sides
     /// crossing), left out.
     skipped: usize = 0,
+    /// The solids it was meshed from, each where it stands (moved by
+    /// `at`, mm, in x and y), kept for exact work on what is shown
+    /// (sections). The holder frees them (`freeSolids`).
+    solids: []const Kept = &.{},
+
+    /// `tris` are the triangles meshed from it (indices into `tris`).
+    pub const Kept = struct { solid: *Solid, at: [2]f64, colour: layout.model.FabColour, tris: [2]usize = .{ 0, 0 } };
+
+    pub fn freeSolids(m: Mesh) void {
+        for (m.solids) |k| c.os_solid_free(k.solid);
+    }
 };
 
 /// `slabs` as OCCT solids, meshed within `deflection` mm, moved by
@@ -36,8 +47,12 @@ pub fn meshSlabs(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, o
 /// `meshSlabs`, with edges rounded (`Fab.edges`) once each colour's solid
 /// is made.
 pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, rounds: []const layout.fab.Round, offset: [2]f64, deflection: f64, into: *Mesh) Error!void {
-    var built = try fab.build(gpa, a, slabs, .{ .rounds = rounds });
-    defer built.deinit(gpa);
+    const built = try fab.build(gpa, a, slabs, .{ .rounds = rounds });
+    // Its solids kept with the mesh (freed with it); only the list goes.
+    defer gpa.free(built.parts);
+    var kept: std.ArrayList(Mesh.Kept) = .empty;
+    errdefer for (built.parts) |p| c.os_solid_free(p.solid);
+    try kept.appendSlice(a, into.solids);
     var pos: std.ArrayList([3]f32) = .empty;
     var tris: std.ArrayList([3]u32) = .empty;
     var colour: std.ArrayList(layout.model.FabColour) = .empty;
@@ -51,6 +66,7 @@ pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab,
         if (c.os_solid_mesh(p.solid, deflection, 0.6, &m) != c.OS_OK) return error.Occt;
         defer c.os_mesh_free(&m);
         const base: u32 = @intCast(pos.items.len);
+        try kept.append(a, .{ .solid = p.solid, .at = offset, .colour = p.colour, .tris = .{ tris.items.len, tris.items.len + m.n_tris } });
         for (0..m.n_verts) |i| try pos.append(a, .{ m.xyz[3 * i] + @as(f32, @floatCast(offset[0])), m.xyz[3 * i + 1] + @as(f32, @floatCast(offset[1])), m.xyz[3 * i + 2] });
         for (0..m.n_tris) |i| {
             try tris.append(a, .{ base + m.idx[3 * i], base + m.idx[3 * i + 1], base + m.idx[3 * i + 2] });
@@ -58,7 +74,7 @@ pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab,
         }
         for (0..m.n_edges) |i| try edges.append(a, .{ base + m.edges[2 * i], base + m.edges[2 * i + 1] });
     }
-    into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped + built.skipped.len };
+    into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped + built.skipped.len, .solids = kept.items };
 }
 
 /// A 3D reference file's surface (STEP), meshed within `deflection` mm,
