@@ -19790,31 +19790,100 @@ fn drawCut(view: usize, area: dvui.Rect.Physical, c: Cam3d, ms: occt3d.Mesh) voi
     dvui.renderText(.{ .font = font, .text = bl, .rs = .{ .r = inset, .s = s }, .p = .{ .x = bx - bsz.w * s - 6 * s, .y = by - bsz.h * s * 0.6 }, .color = tc }) catch {};
 }
 
-/// The view cube with the axis legend (the owner, 2026-12-08): a cube in
-/// the 3D view's top right corner turned as the camera is, its faces named
-/// (Top, Front, Right …), and the x, y and z axes drawn from its corner in
-/// red, green and blue. A click on a face looks straight at that face.
+/// The view cube with the axis legend (the owner, 2026-12-08): a
+/// translucent cube in the 3D view's top right corner turned as the camera
+/// is, its edges and corners chamfered, its faces named (Top, Front, Right
+/// …), and the x, y and z axes drawn from its centre in red, green and
+/// blue. Each of its 26 facets is a view to click: a face looks straight
+/// at it, an edge's chamfer from 45° between its two faces, a corner's from
+/// along the cube's diagonal (isometric).
 const view_cube = struct {
     /// Its box in the view, physical pixels.
     fn rect(area: dvui.Rect.Physical) dvui.Rect.Physical {
         const s = dvui.windowNaturalScale();
-        const size = 150 * s;
+        const size = 170 * s;
         const free = viewFree(area);
         return .{ .x = free.x + free.w - size - 14 * s, .y = free.y + 44 * s, .w = size, .h = size };
     }
 
-    const Face = struct { n: [3]f64, name: []const u8, yaw: f64, pitch: f64 };
-    const faces = [_]Face{
-        .{ .n = .{ 0, 0, 1 }, .name = "Top", .yaw = 0, .pitch = 0 },
-        .{ .n = .{ 0, 0, -1 }, .name = "Bottom", .yaw = 0, .pitch = std.math.pi },
-        .{ .n = .{ 0, -1, 0 }, .name = "Front", .yaw = 0, .pitch = std.math.pi / 2.0 },
-        .{ .n = .{ 0, 1, 0 }, .name = "Back", .yaw = std.math.pi, .pitch = std.math.pi / 2.0 },
-        .{ .n = .{ 1, 0, 0 }, .name = "Right", .yaw = std.math.pi / 2.0, .pitch = std.math.pi / 2.0 },
-        .{ .n = .{ -1, 0, 0 }, .name = "Left", .yaw = -std.math.pi / 2.0, .pitch = std.math.pi / 2.0 },
+    /// How far the chamfers cut in from each edge (the cube is 2 across).
+    const chamfer = 0.32;
+
+    const Facet = struct {
+        /// Outward normal, unit length.
+        n: [3]f64,
+        pts: [4][3]f64,
+        /// 4: a face or an edge's chamfer; 3: a corner's.
+        len: usize,
+        name: []const u8 = "",
+    };
+
+    const face_names = [6][]const u8{ "Right", "Left", "Back", "Front", "Top", "Bottom" };
+
+    /// The 26 facets: 6 faces, 12 edges' chamfers, 8 corners'.
+    const facets: [26]Facet = blk: {
+        @setEvalBranchQuota(20_000);
+        var out: [26]Facet = undefined;
+        var at: usize = 0;
+        const k = 1 - chamfer;
+        // Faces: axis a, sign sg.
+        for (0..3) |a| for ([2]f64{ 1, -1 }, 0..) |sg, si| {
+            var n: [3]f64 = .{ 0, 0, 0 };
+            n[a] = sg;
+            const b = (a + 1) % 3;
+            const c = (a + 2) % 3;
+            var f: Facet = .{ .n = n, .pts = undefined, .len = 4, .name = face_names[2 * a + si] };
+            const signs = [4][2]f64{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
+            for (signs, 0..) |q, j| {
+                var p = n;
+                p[b] = q[0] * k;
+                p[c] = q[1] * k;
+                f.pts[j] = p;
+            }
+            out[at] = f;
+            at += 1;
+        };
+        // Edges: between the faces along axes a and b (signs sa, sb),
+        // running along the third.
+        for ([3][2]usize{ .{ 0, 1 }, .{ 1, 2 }, .{ 0, 2 } }) |ab| {
+            const a = ab[0];
+            const b = ab[1];
+            const c = 3 - a - b;
+            for ([2]f64{ 1, -1 }) |sa| for ([2]f64{ 1, -1 }) |sb| {
+                var n: [3]f64 = .{ 0, 0, 0 };
+                n[a] = sa / @sqrt(2.0);
+                n[b] = sb / @sqrt(2.0);
+                var f: Facet = .{ .n = n, .pts = undefined, .len = 4 };
+                const quad = [4][3]f64{ .{ 1, k, -1 }, .{ 1, k, 1 }, .{ k, 1, 1 }, .{ k, 1, -1 } };
+                for (quad, 0..) |q, j| {
+                    var p: [3]f64 = .{ 0, 0, 0 };
+                    p[a] = sa * q[0];
+                    p[b] = sb * q[1];
+                    p[c] = q[2] * k;
+                    f.pts[j] = p;
+                }
+                out[at] = f;
+                at += 1;
+            };
+        }
+        // Corners: signs sx, sy, sz.
+        for ([2]f64{ 1, -1 }) |sx| for ([2]f64{ 1, -1 }) |sy| for ([2]f64{ 1, -1 }) |sz| {
+            const sg = [3]f64{ sx, sy, sz };
+            var f: Facet = .{ .n = .{ sx / @sqrt(3.0), sy / @sqrt(3.0), sz / @sqrt(3.0) }, .pts = undefined, .len = 3 };
+            for (0..3) |a| {
+                var p: [3]f64 = .{ sx * k, sy * k, sz * k };
+                p[a] = sg[a];
+                f.pts[a] = p;
+            }
+            f.pts[3] = f.pts[2];
+            out[at] = f;
+            at += 1;
+        };
+        break :blk out;
     };
 
     fn scale(r: dvui.Rect.Physical) f64 {
-        return r.w / 5.2;
+        return r.w / 4.6;
     }
 
     fn cubePoint(r: dvui.Rect.Physical, ax: [3][3]f64, p: [3]f64) dvui.Point.Physical {
@@ -19822,21 +19891,18 @@ const view_cube = struct {
         return .{ .x = @floatCast(r.x + r.w / 2 + vdot(p, ax[0]) * k), .y = @floatCast(r.y + r.h / 2 - vdot(p, ax[1]) * k) };
     }
 
-    /// Face `f`'s corners, counter-clockwise seen from outside.
-    fn corners(f: Face) [4][3]f64 {
-        const n = f.n;
-        // Two directions across the face.
-        const u: [3]f64 = if (@abs(n[2]) > 0.5) .{ 1, 0, 0 } else .{ 0, 0, 1 };
-        const w = vcross(n, u);
-        var out: [4][3]f64 = undefined;
-        const signs = [4][2]f64{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
-        for (signs, &out) |sg, *o| o.* = .{ n[0] + sg[0] * u[0] + sg[1] * w[0], n[1] + sg[0] * u[1] + sg[1] * w[1], n[2] + sg[0] * u[2] + sg[1] * w[2] };
-        return out;
+    /// How much facet `f` faces the viewer (above 0: seen).
+    fn facing(f: Facet, ax: [3][3]f64) f64 {
+        return -vdot(f.n, ax[2]);
     }
 
-    /// How much face `f` faces the viewer (above 0: seen).
-    fn facing(f: Face, ax: [3][3]f64) f64 {
-        return -vdot(f.n, ax[2]);
+    /// Facet `f` on screen, wound one way (fillConvex wants that).
+    fn screen(r: dvui.Rect.Physical, ax: [3][3]f64, f: Facet, buf: *[4]dvui.Point.Physical) []dvui.Point.Physical {
+        const pts = buf[0..f.len];
+        for (f.pts[0..f.len], pts) |q, *o| o.* = cubePoint(r, ax, q);
+        const cross = (pts[1].x - pts[0].x) * (pts[2].y - pts[0].y) - (pts[1].y - pts[0].y) * (pts[2].x - pts[0].x);
+        if (cross < 0) std.mem.reverse(dvui.Point.Physical, pts);
+        return pts;
     }
 
     fn draw(area: dvui.Rect.Physical, c: Cam3d) void {
@@ -19844,95 +19910,68 @@ const view_cube = struct {
         const s = dvui.windowNaturalScale();
         const ax = camAxes(c);
         const hover = hit(area, c, dvui.currentWindow().mouse_pt);
-        // The axes behind the cube first, the faces, then the axes in front.
         const font = dvui.Font.theme(.body).larger(-2);
-        // The axes along the cube's edges first: its faces hide what is
-        // behind them.
-        for (0..3) |k| axis(r, ax, k, 0, false);
-        var order: [6]usize = .{ 0, 1, 2, 3, 4, 5 };
+        var order: [facets.len]usize = undefined;
+        for (&order, 0..) |*o, i| o.* = i;
         std.mem.sort(usize, &order, ax, struct {
             fn far(a: [3][3]f64, x: usize, y: usize) bool {
-                return facing(faces[x], a) < facing(faces[y], a);
+                return facing(facets[x], a) < facing(facets[y], a);
             }
         }.far);
+        const paper: dvui.Color = .{ .r = 0xf4, .g = 0xf1, .b = 0xea };
+        // The far side first, faint through the near side; the axes from
+        // the centre inside the cube, then the near side over them.
         for (order) |i| {
-            const f = faces[i];
+            const f = facets[i];
+            if (facing(f, ax) > 1e-3) continue;
+            var buf: [4]dvui.Point.Physical = undefined;
+            const pts = screen(r, ax, f, &buf);
+            dvui.Path.fillConvex(.{ .points = pts }, .{ .color = .{ .color = paper.opacity(0.18) } });
+            dvui.Path.stroke(.{ .points = pts }, .{ .thickness = s, .color = .{ .color = colors.edge.opacity(0.18) }, .closed = true });
+        }
+        for (0..3) |k| axis(r, ax, k, 0, 1, false);
+        for (order) |i| {
+            const f = facets[i];
             const fc = facing(f, ax);
             if (fc <= 1e-3) continue;
-            var pts: [4]dvui.Point.Physical = undefined;
-            for (corners(f), &pts) |q, *o| o.* = cubePoint(r, ax, q);
-            const lit: f32 = @floatCast(0.78 + 0.22 * fc);
-            const paper: dvui.Color = .{ .r = 0xf4, .g = 0xf1, .b = 0xea };
-            // Under the pointer: tinted towards the selection colour.
-            const base: dvui.Color = if (hover != null and hover.? == i) paper.lerp(colors.select, 0.45) else paper;
+            var buf: [4]dvui.Point.Physical = undefined;
+            const pts = screen(r, ax, f, &buf);
+            const lit: f32 = @floatCast(0.80 + 0.20 * fc);
+            // Under the pointer: tinted towards the selection colour, and
+            // less see-through.
+            const on = hover != null and hover.? == i;
+            const base: dvui.Color = if (on) paper.lerp(colors.select, 0.5) else paper;
             const col: dvui.Color = .{ .r = @intFromFloat(@as(f32, @floatFromInt(base.r)) * lit), .g = @intFromFloat(@as(f32, @floatFromInt(base.g)) * lit), .b = @intFromFloat(@as(f32, @floatFromInt(base.b)) * lit), .a = 255 };
-            // Wound either way on screen: fillConvex wants one.
-            const cross = (pts[1].x - pts[0].x) * (pts[2].y - pts[0].y) - (pts[1].y - pts[0].y) * (pts[2].x - pts[0].x);
-            if (cross < 0) std.mem.reverse(dvui.Point.Physical, &pts);
-            dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = col } });
-            dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = s, .color = .{ .color = colors.edge.opacity(0.7) }, .closed = true });
-            if (fc > 0.35) {
+            dvui.Path.fillConvex(.{ .points = pts }, .{ .color = .{ .color = col.opacity(if (on) 0.85 else 0.6) } });
+            dvui.Path.stroke(.{ .points = pts }, .{ .thickness = s, .color = .{ .color = colors.edge.opacity(0.55) }, .closed = true });
+            if (f.name.len > 0 and fc > 0.45) {
                 const mid = cubePoint(r, ax, f.n);
                 const sz = font.textSize(f.name);
-                const tc = dvui.themeGet().color(.window, .text).opacity(@floatCast(@min(1, (fc - 0.35) * 2.5)));
+                const tc = dvui.themeGet().color(.window, .text).opacity(@floatCast(@min(1, (fc - 0.45) * 2.5)));
                 dvui.renderText(.{ .font = font, .text = f.name, .rs = .{ .r = r, .s = s }, .p = .{ .x = mid.x - sz.w * s / 2, .y = mid.y - sz.h * s / 2 }, .color = tc }) catch {};
             }
         }
-        // Their names, past their tips, unless the cube hides the tip.
-        for (0..3) |k| {
-            var tip: [3]f64 = .{ -1, -1, -1 };
-            tip[k] += 2.9;
-            if (behind(r, ax, tip)) continue;
-            axis(r, ax, k, 2.9, true);
-        }
+        // Past the cube: the axes whole, and their names past their tips.
+        for (0..3) |k| axis(r, ax, k, 1, 2.05, true);
     }
 
-    /// Whether point `p` (cube units) is behind a face the viewer sees.
-    fn behind(r: dvui.Rect.Physical, ax: [3][3]f64, p: [3]f64) bool {
-        const q = cubePoint(r, ax, p);
-        for (faces) |f| {
-            if (facing(f, ax) <= 1e-3) continue;
-            // In front of the face's plane: not hidden by it.
-            if (vdot(vsub(p, f.n), f.n) > 0) continue;
-            var pts: [4]dvui.Point.Physical = undefined;
-            for (corners(f), &pts) |c, *o| o.* = cubePoint(r, ax, c);
-            if (inQuad(pts, q)) return true;
-        }
-        return false;
-    }
-
-    fn inQuad(pts: [4]dvui.Point.Physical, p: dvui.Point.Physical) bool {
-        var sign: f32 = 0;
-        for (0..4) |k| {
-            const a = pts[k];
-            const b = pts[(k + 1) % 4];
-            const cr = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-            if (sign == 0) sign = std.math.sign(cr) else if (cr * sign < 0) return false;
-        }
-        return true;
-    }
-
-    /// Axis `k` of the legend from the cube's corner nearest the origin,
-    /// from `from` along it (the cube is 2 across) to its tip; `named`:
-    /// its name past the tip.
-    fn axis(r: dvui.Rect.Physical, ax: [3][3]f64, k: usize, from: f64, named: bool) void {
+    /// Axis `k` of the legend from the cube's centre, drawn from `from` to
+    /// `to` along it (the cube is 2 across); `named`: its name past `to`.
+    fn axis(r: dvui.Rect.Physical, ax: [3][3]f64, k: usize, from: f64, to: f64, named: bool) void {
         const s = dvui.windowNaturalScale();
-        const origin: [3]f64 = .{ -1, -1, -1 };
         const axis_cols = [3]dvui.Color{ .{ .r = 0xd0, .g = 0x3a, .b = 0x32 }, .{ .r = 0x2e, .g = 0x9a, .b = 0x45 }, .{ .r = 0x2f, .g = 0x6f, .b = 0xd6 } };
         const axis_names = [3][]const u8{ "x", "y", "z" };
-        var a0 = origin;
-        a0[k] += from;
-        var tip = origin;
-        tip[k] += 2.9;
+        var a0: [3]f64 = .{ 0, 0, 0 };
+        a0[k] = from;
+        var tip: [3]f64 = .{ 0, 0, 0 };
+        tip[k] = to;
         const o = cubePoint(r, ax, a0);
         const t = cubePoint(r, ax, tip);
-        if (!named) {
-            dvui.Path.stroke(.{ .points = &.{ o, t } }, .{ .thickness = 2.2 * s, .color = .{ .color = axis_cols[k] } });
-            return;
-        }
+        dvui.Path.stroke(.{ .points = &.{ o, t } }, .{ .thickness = 2.2 * s, .color = .{ .color = axis_cols[k] } });
+        if (!named) return;
         const font = dvui.Font.theme(.body);
         const sz = font.textSize(axis_names[k]);
-        const base = cubePoint(r, ax, origin);
+        const base = cubePoint(r, ax, .{ 0, 0, 0 });
         const dx = t.x - base.x;
         const dy = t.y - base.y;
         const len = @max(1, @sqrt(dx * dx + dy * dy));
@@ -19941,25 +19980,24 @@ const view_cube = struct {
         dvui.renderText(.{ .font = font, .text = axis_names[k], .rs = .{ .r = r.outset(.all(24 * s)), .s = s }, .p = .{ .x = lx - sz.w * s / 2, .y = ly - sz.h * s / 2 }, .color = axis_cols[k] }) catch {};
     }
 
-    /// The face under `p`, if the cube is there.
+    /// The facet under `p`, if the cube is there (the nearest seen one).
     fn hit(area: dvui.Rect.Physical, c: Cam3d, p: dvui.Point.Physical) ?usize {
         const r = rect(area);
         if (!r.contains(p)) return null;
         const ax = camAxes(c);
         var best: ?usize = null;
         var best_f: f64 = 0;
-        for (faces, 0..) |f, i| {
+        for (facets, 0..) |f, i| {
             const fc = facing(f, ax);
             if (fc <= 1e-3) continue;
-            var pts: [4]dvui.Point.Physical = undefined;
-            for (corners(f), &pts) |q, *o| o.* = cubePoint(r, ax, q);
+            var buf: [4]dvui.Point.Physical = undefined;
+            const pts = screen(r, ax, f, &buf);
             var inside = true;
-            var sign: f32 = 0;
-            for (0..4) |k| {
+            for (0..pts.len) |k| {
                 const a = pts[k];
-                const b = pts[(k + 1) % 4];
+                const b = pts[(k + 1) % pts.len];
                 const cr = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-                if (sign == 0) sign = std.math.sign(cr) else if (cr * sign < 0) inside = false;
+                if (cr < 0) inside = false;
             }
             if (inside and fc > best_f) {
                 best = i;
@@ -19969,13 +20007,23 @@ const view_cube = struct {
         return best;
     }
 
-    /// A press on the cube: the camera turned to look straight at the face
+    /// The camera's turn and tilt that look at the cube along `-n` (`n`
+    /// toward the viewer), as `camAxes` reads them; straight down or up:
+    /// no turn.
+    fn lookAlong(n: [3]f64) [2]f64 {
+        const pitch = std.math.acos(std.math.clamp(n[2], -1, 1));
+        const yaw = if (@abs(n[0]) + @abs(n[1]) < 1e-9) 0 else std.math.atan2(n[0], -n[1]);
+        return .{ yaw, pitch };
+    }
+
+    /// A press on the cube: the camera turned to look at the facet
     /// pressed. True when it took the press.
     fn press(area: dvui.Rect.Physical, cam: *Cam3d, p: dvui.Point.Physical) bool {
         if (!rect(area).contains(p)) return false;
         if (hit(area, cam.*, p)) |i| {
-            cam.yaw = faces[i].yaw;
-            cam.pitch = faces[i].pitch;
+            const yp = lookAlong(facets[i].n);
+            cam.yaw = yp[0];
+            cam.pitch = yp[1];
             dvui.refresh(null, @src(), null);
         }
         return true;
