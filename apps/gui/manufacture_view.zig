@@ -15,6 +15,7 @@ const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const process = layout.model.process;
 const app = @import("main.zig");
+const flow_edit = @import("flow_edit.zig");
 
 /// What of context `ctx` (the context now) manufacturing view `v` shows:
 /// its box, when it lies on one of the plan's parts (a part, or what a
@@ -945,8 +946,8 @@ pub fn manufactureView(v: u8) void {
             },
             .release => if (dvui.captured(box.data().id)) {
                 e.handle(@src(), box.data());
-                app.text_drag = false;
-                app.eq_drag = false;
+                flow_edit.text_drag = false;
+                flow_edit.eq_drag = false;
 
                 dvui.captureMouse(null, e.num);
             },

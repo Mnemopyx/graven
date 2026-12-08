@@ -6,6 +6,7 @@ const docviews = @import("views.zig");
 const accepted = @import("fields.zig");
 const Parent = layout.model.Parent;
 const app = @import("main.zig");
+const flow_edit = @import("flow_edit.zig");
 
 /// The flow editor's face and size (the owner, 2026-12-05: the face a flow
 /// is edited in is the editor's comfort, not the flow's; its size real

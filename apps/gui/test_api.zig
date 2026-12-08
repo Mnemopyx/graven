@@ -17,6 +17,8 @@ const app = @import("main.zig");
 const samples = @import("samples.zig");
 const sheet_view = @import("sheet_view.zig");
 const manufacture_view = @import("manufacture_view.zig");
+const flow_edit = @import("flow_edit.zig");
+const eq_edit = @import("eq_edit.zig");
 
 /// For the GUI's tests (harness_test.zig), which run Graven's frames under
 /// DVUI's testing backend and drive its widgets by tag: the model and
@@ -186,10 +188,10 @@ pub const testing_api = struct {
             const pi = app.state.model.parentAt(k);
             const o = app.parentOrigin(pi);
             for (placed.labels) |l| {
-                _ = app.eqPiece(pi, l) orelse continue;
+                _ = eq_edit.eqPiece(pi, l) orelse continue;
                 for (l.render.boxes) |b| {
                     if (b.kind == .field or n >= out.len) continue;
-                    const bb = app.boxBounds(b);
+                    const bb = eq_edit.boxBounds(b);
                     const p0 = toScreen(.{ .x = bb.x0 + l.origin.x + o.x, .y = bb.y1 + l.origin.y + o.y }) orelse continue;
                     const p1 = toScreen(.{ .x = bb.x1 + l.origin.x + o.x, .y = bb.y0 + l.origin.y + o.y }) orelse continue;
                     out[n] = .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
@@ -200,7 +202,7 @@ pub const testing_api = struct {
         return out[0..n];
     }
     pub fn eqChosenKind() ?glyphic.Kind {
-        const c = app.eqChoice(dvui.currentWindow().arena()) orelse return null;
+        const c = eq_edit.eqChoice(dvui.currentWindow().arena()) orelse return null;
         return c.kind;
     }
     pub fn shownSpace() usize {
@@ -245,7 +247,7 @@ pub const testing_api = struct {
     }
     pub fn eqMeasured() bool {
         const q = app.canvas_eq orelse return false;
-        const m = app.eq_measure orelse return false;
+        const m = eq_edit.eq_measure orelse return false;
         return m.of.offset == q.offset and std.meta.eql(m.of.head, q.head) and std.meta.eql(m.of.head_end, q.head_end);
     }
     /// A point just inside tile `designator`'s outline (its left edge's
@@ -339,13 +341,13 @@ pub const testing_api = struct {
     }
     pub fn eqText() ?[]const u8 {
         const q = app.canvas_eq orelse return null;
-        return app.eqContent(q);
+        return eq_edit.eqContent(q);
     }
     pub fn promptOpen() bool {
         return app.filePromptOpen() or app.contention != null or app.leave_prompt != null or app.recovery != null;
     }
     pub fn canvasHasKeyboard() bool {
-        return if (app.canvas_id) |id| dvui.focusedWidgetId() == id else false;
+        return if (flow_edit.canvas_id) |id| dvui.focusedWidgetId() == id else false;
     }
     pub fn selectionCount() usize {
         return app.selection.items.len;

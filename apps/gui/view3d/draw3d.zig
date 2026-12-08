@@ -16,6 +16,7 @@ const cut_view = @import("cut_view.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
 const project_tool = @import("project_tool.zig");
 const shade3d = @import("shade3d.zig");
+const flow_edit = @import("../flow_edit.zig");
 
 pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh) void {
     defer camera3d.view_cube.draw(area, c.unsquashed());
@@ -128,7 +129,7 @@ pub fn canvasDepth(v: u8) void {
                 project_tool.proj_tool = null;
                 app.tell("Project plane onto surface: off. ");
             } else if (active) if (keymap.match1(e, kmode("view"))) |inv| {
-                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (app.canvas_id == null or f != app.canvas_id.?)) continue;
+                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (flow_edit.canvas_id == null or f != flow_edit.canvas_id.?)) continue;
                 if (inv.action == kact("view.depth") or inv.action == kact("view.depth-beside") or inv.action == kact("view.cut-plane") or inv.action == kact("view.project-plane")) {
                     e.handle(@src(), box.data());
                     _ = app.runAction(inv);
@@ -139,7 +140,7 @@ pub fn canvasDepth(v: u8) void {
             } else if (keymap.match1(e, kmode("canvas"))) |inv| {
                 // Part Design's keys work in depth too: E pads, N sketches
                 // on the chosen panel's top face, D pockets.
-                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (app.canvas_id == null or f != app.canvas_id.?)) continue;
+                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (flow_edit.canvas_id == null or f != flow_edit.canvas_id.?)) continue;
                 if (inv.action == kact("tool.pad") or inv.action == kact("tool.pocket") or inv.action == kact("tool.new-sketch") or inv.action == kact("tool.round-edges")) {
                     e.handle(@src(), box.data());
                     _ = app.runAction(inv);
