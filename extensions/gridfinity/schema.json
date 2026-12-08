@@ -36,6 +36,14 @@
             "title": "Stacking lip",
             "description": "A lip round the top that the bin above sits in",
             "default": true
+          },
+          "fillet": {
+            "type": "number",
+            "title": "Floor fillet",
+            "description": "Radius rounding the floor into the walls, mm (0: a sharp corner)",
+            "minimum": 0,
+            "maximum": 2.5,
+            "default": 2
           }
         },
         "required": [

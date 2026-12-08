@@ -30,6 +30,7 @@ const geom = struct {
     extern "graven_geom" fn fuse(a: u32, b: u32, out: *u32) i32;
     extern "graven_geom" fn cut(a: u32, b: u32, out: *u32) i32;
     extern "graven_geom" fn translate(s: u32, dx: f64, dy: f64, dz: f64, out: *u32) i32;
+    extern "graven_geom" fn fillet_in(s: u32, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, r: f64, out: *u32) i32;
     extern "graven_geom" fn volume(s: u32, out: *f64) i32;
     extern "graven_geom" fn release(h: u32) i32;
     extern "graven_geom" fn result(s: u32) i32;
@@ -50,6 +51,9 @@ const foot_r = 0.8;
 const outer_r = 3.75;
 const wall = 1.2;
 const floor_thickness = 1.2;
+/// The floor's fillet into the walls stays inside the cavity's rounded
+/// corners (radius outer_r - wall).
+const max_fillet = outer_r - wall - 0.05;
 
 const Fail = error{Geometry};
 
@@ -148,7 +152,7 @@ fn base() Fail!u32 {
     return fuse(ring, core);
 }
 
-fn build(nx: u32, ny: u32, nh: u32, lip: bool) Fail!u32 {
+fn build(nx: u32, ny: u32, nh: u32, lip: bool, fillet: f64) Fail!u32 {
     const w = pitch * @as(f64, @floatFromInt(nx)) - clearance;
     const d = pitch * @as(f64, @floatFromInt(ny)) - clearance;
     const top = unit_height * @as(f64, @floatFromInt(nh));
@@ -174,6 +178,16 @@ fn build(nx: u32, ny: u32, nh: u32, lip: bool) Fail!u32 {
     const cavity = try extrude(inner_f, base_height + floor_thickness, top + 1);
     for ([_]u32{ outer_f, inner, inner_f }) |h| _ = geom.release(h);
     bin = try cut(bin, cavity);
+    if (fillet > 0) {
+        // The floor rounded into the walls: every edge where the cavity's
+        // floor meets them (they all lie at the floor's height, inside
+        // the walls).
+        const z = base_height + floor_thickness;
+        var out: u32 = 0;
+        try ok(geom.fillet_in(bin, -w / 2 + wall, -d / 2 + wall, z, w / 2 - wall, d / 2 - wall, z, fillet, &out));
+        _ = geom.release(bin);
+        bin = out;
+    }
     defer _ = geom.release(outer);
     if (lip) {
         // Gridfinity's stacking lip, swept round the top edge inward
@@ -190,9 +204,10 @@ var made_volume: f64 = 0;
 
 /// Builds an `x` by `y` bin `h` units high (with its stacking lip unless
 /// `lip` is 0) and hands it to Graven. 0 when made.
-export fn make(x: i32, y: i32, h: i32, lip: i32) i32 {
+export fn make(x: i32, y: i32, h: i32, lip: i32, fillet: f64) i32 {
     if (x < 1 or y < 1 or h < 1 or x > 8 or y > 8 or h > 20) return 1;
-    const bin = build(@intCast(x), @intCast(y), @intCast(h), lip != 0) catch return 3;
+    if (!(fillet >= 0 and fillet <= max_fillet)) return 1;
+    const bin = build(@intCast(x), @intCast(y), @intCast(h), lip != 0, fillet) catch return 3;
     _ = geom.volume(bin, &made_volume);
     ok(geom.result(bin)) catch return 3;
     return 0;
@@ -218,14 +233,14 @@ export fn op_input(len: usize) ?[*]u8 {
     return if (len <= input.len) &input else null;
 }
 
-const Args = struct { x: i32 = 2, y: i32 = 1, h: i32 = 3, lip: bool = true };
+const Args = struct { x: i32 = 2, y: i32 = 1, h: i32 = 3, lip: bool = true, fillet: f64 = 2 };
 
 export fn op_run(len: usize) i32 {
     if (len > input.len) return 1;
     var buf: [16 * 1024]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&buf);
     const args = std.json.parseFromSliceLeaky(Args, fba.allocator(), input[0..len], .{ .ignore_unknown_fields = true }) catch return 1;
-    return make(args.x, args.y, args.h, @intFromBool(args.lip));
+    return make(args.x, args.y, args.h, @intFromBool(args.lip), args.fillet);
 }
 
 export fn init() void {

@@ -55,14 +55,17 @@ pub fn main() !void {
     const make = c.wasm_runtime_lookup_function(inst, "make") orelse return error.NoMake;
     std.debug.print("gridfinity extension: {d} KB, {s}\n", .{ ext.len / 1024, if (jit) "Fast JIT" else "interpreter" });
 
+    // Each: cells across, deep, height units, lip, and the floor fillet
+    // (0: none; the volumes before it was made).
     const cases = [_][4]u32{ .{ 1, 1, 3, 1 }, .{ 2, 1, 6, 1 }, .{ 2, 3, 3, 0 } };
-    for (cases) |cs| {
+    for ([_]f64{ 0, 2 }) |fillet| for (cases) |cs| {
         var host = wasm_geom.Host.init(std.heap.page_allocator);
         defer host.deinit();
         wasm_geom.current = &host;
-        var argv = [4]u32{ cs[0], cs[1], cs[2], cs[3] };
+        const fb: [2]u32 = @bitCast(fillet);
+        var argv = [6]u32{ cs[0], cs[1], cs[2], cs[3], fb[0], fb[1] };
         const t0 = clock();
-        if (!c.wasm_runtime_call_wasm(env, make, 4, &argv)) {
+        if (!c.wasm_runtime_call_wasm(env, make, 6, &argv)) {
             const ex: ?[*:0]const u8 = c.wasm_runtime_get_exception(inst);
             std.debug.print("trap: {s}\n", .{if (ex) |e| std.mem.span(e) else "?"});
             return error.Trap;
@@ -81,10 +84,10 @@ pub fn main() !void {
         const w = 42.0 * @as(f64, @floatFromInt(cs[0])) - 0.5;
         const d = 42.0 * @as(f64, @floatFromInt(cs[1])) - 0.5;
         const h = 7.0 * @as(f64, @floatFromInt(cs[2]));
-        std.debug.print("bin {d}x{d}x{d}{s}: status {d}, volume {d:.1} mm3 (box {d:.0}), valid {d}, {d} handles left, {d:.2} s\n", .{ cs[0], cs[1], cs[2], if (cs[3] != 0) " with lip" else "", status, v, w * d * h, valid, host.live(), @as(f64, @floatFromInt(t1 - t0)) / 1e6 });
+        std.debug.print("bin {d}x{d}x{d}{s}, floor fillet {d}: status {d}, volume {d:.1} mm3 (box {d:.0}), valid {d}, {d} handles left, {d:.2} s\n", .{ cs[0], cs[1], cs[2], if (cs[3] != 0) " with lip" else "", fillet, status, v, w * d * h, valid, host.live(), @as(f64, @floatFromInt(t1 - t0)) / 1e6 });
         if (status != 0 or valid != 1 or !(v > 0.1 * w * d * h and v < w * d * (h + 4.4))) return error.BadBin;
         if (std.c.getenv("GRAVEN_EXT_OBJ")) |prefix| try writeObj(bin, std.mem.span(prefix), cs);
-    }
+    };
 }
 
 fn writeObj(bin: *occt.os_solid, prefix: []const u8, cs: [4]u32) !void {

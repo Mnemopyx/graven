@@ -27,6 +27,12 @@
 //!   extrude(face, z0, z1, *solid)           a face swept straight up
 //!   fuse / cut / common(a, b, *solid)       set operations on solids
 //!   translate(solid, dx, dy, dz, *solid)    a moved copy
+//!   fillet_in(solid, x0, y0, z0, x1, y1, z1, r, *solid)
+//!                                           a copy with every edge lying
+//!                                           wholly in that box rounded to
+//!                                           radius r (none there: failed)
+//!   chamfer_in(solid, x0, y0, z0, x1, y1, z1, d, *solid)
+//!                                           the same, bevelled d back
 //!   volume(solid, *f64)                     its volume, mm³
 //!   release(handle)                         done with it
 //!   result(solid)                           what the extension made, given
@@ -331,6 +337,44 @@ fn hTranslate(sh: u32, dx: f64, dy: f64, dz: f64, out: OutU32) Status {
     return give(.{ .solid = m.? }, out);
 }
 
+fn rounding(comptime chamfer: bool, sh: u32, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, size: f64, out: OutU32) Status {
+    const what = if (chamfer) "chamfer_in" else "fillet_in";
+    const s = solid(sh) catch |e| return status(e);
+    if (!(size > 0)) return host().fail("{s}: the size must be above 0", .{what});
+    var info: [*c]occt.os_edge_info = null;
+    var n: usize = 0;
+    if (occt.os_solid_edges(s, &info, &n) != occt.OS_OK) return occtFailed(what);
+    defer occt.os_mem_free(info);
+    const a = host().arena.allocator();
+    var picked: std.ArrayList(c_uint) = .empty;
+    const lo = [3]f64{ @min(x0, x1), @min(y0, y1), @min(z0, z1) };
+    const hi = [3]f64{ @max(x0, x1), @max(y0, y1), @max(z0, z1) };
+    const tol = 1e-6;
+    for (0..n) |i| {
+        const e = info[i];
+        if (e.degenerate != 0) continue;
+        const inside = for ([_][3]f64{ e.a, e.b, e.mid }) |p| {
+            if (!(p[0] >= lo[0] - tol and p[0] <= hi[0] + tol and p[1] >= lo[1] - tol and p[1] <= hi[1] + tol and p[2] >= lo[2] - tol and p[2] <= hi[2] + tol)) break false;
+        } else true;
+        if (inside) picked.append(a, @intCast(i)) catch return .failed;
+    }
+    if (picked.items.len == 0) return host().fail("{s}: no edges lie in the box", .{what});
+    var m: ?*occt.os_solid = null;
+    const rc = if (chamfer)
+        occt.os_solid_chamfer(s, picked.items.ptr, picked.items.len, size, &m)
+    else
+        occt.os_solid_fillet(s, picked.items.ptr, picked.items.len, size, &m);
+    if (rc != occt.OS_OK) return occtFailed(what);
+    return give(.{ .solid = m.? }, out);
+}
+
+fn hFilletIn(sh: u32, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, r: f64, out: OutU32) Status {
+    return rounding(false, sh, x0, y0, z0, x1, y1, z1, r, out);
+}
+fn hChamferIn(sh: u32, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, d: f64, out: OutU32) Status {
+    return rounding(true, sh, x0, y0, z0, x1, y1, z1, d, out);
+}
+
 fn hVolume(sh: u32, out: OutF64) Status {
     const s = solid(sh) catch |e| return status(e);
     var v: f64 = 0;
@@ -452,6 +496,8 @@ var natives = [_]c.NativeSymbol{
     sym("cut", hCut, "(iii)i"),
     sym("common", hCommon, "(iii)i"),
     sym("translate", hTranslate, "(iFFFi)i"),
+    sym("fillet_in", hFilletIn, "(iFFFFFFFi)i"),
+    sym("chamfer_in", hChamferIn, "(iFFFFFFFi)i"),
     sym("volume", hVolume, "(ii)i"),
     sym("release", hRelease, "(i)i"),
     sym("result", hResult, "(i)i"),
