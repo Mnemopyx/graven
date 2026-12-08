@@ -82,6 +82,7 @@ model.Space struct
   bound: ?curve.Box
   groups: []model.Group
   generated: []model.Generated
+  projections: []model.Projection
   views: []model.Inset
   layers: []model.Layer
   base_layer: id u32
@@ -687,15 +688,35 @@ model.Generated struct
   operation: bytes
   args: bytes
   at: curve.Point
-  projections: []model.Projection
 
 model.Projection struct
+  id: id u32
+  name: bytes
   sketch: id u32
   origin: [3]f64
   x: [3]f64
   normal: [3]f64
-  from: ?f64
-  to: ?f64
+  mode: model.ProjectionMode
+  depth: ?f64
+  raise: bool
+  targets: []id u32
+  keep: ?model.FabColour
+
+model.ProjectionMode enum
+  | first_hit
+  | through
+  | single_wall
+  | follow
+
+model.FabColour struct
+  name: bytes
+  color: art.Color
+
+art.Color struct
+  r: u8
+  g: u8
+  b: u8
+  a: u8
 
 model.Inset struct
   id: id u32
@@ -911,12 +932,6 @@ art.Fill union
   | linear: art.Linear
   | image: art.ImagePaint
 
-art.Color struct
-  r: u8
-  g: u8
-  b: u8
-  a: u8
-
 art.Linear struct
   from: curve.Point
   to: curve.Point
@@ -1004,10 +1019,6 @@ model.FabOp union
   | add: model.FabColour
   | subtract: void
   | inlay: model.FabColour
-
-model.FabColour struct
-  name: bytes
-  color: art.Color
 
 model.FabEdges struct
   name: bytes

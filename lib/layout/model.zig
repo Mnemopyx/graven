@@ -1808,6 +1808,8 @@ pub const Space = struct {
     groups: std.ArrayList(Group) = .empty,
     /// Generated objects placed in it (see `Generated`).
     generated: std.ArrayList(Generated) = .empty,
+    /// Sketches projected into its 3D objects, in order (see `Projection`).
+    projections: std.ArrayList(Projection) = .empty,
     /// Insets: views of other spaces placed in this one. (Saved as
     /// `views`, the name the file and the op log know.)
     views: std.ArrayList(Inset) = .empty,
@@ -2384,25 +2386,47 @@ pub const Generated = struct {
     args: []const u8,
     /// Where its origin (the result's own origin) sits in the space, mm.
     at: geom.Point = .{ .x = 0, .y = 0 },
-    /// Sketches projected into it, in order: 2D faces swept along their
-    /// plane's normal and cut out of what the extension makes (the
-    /// owner, 2026-12-08: 2D geometry projected onto 3D geometry).
-    projections: []const Projection = &.{},
 };
 
-/// A sketch's profiles (its faces, as `FabSource.sketch` takes them) set
-/// on a plane in a 3D object's own frame, swept along the plane's normal
-/// from `from` to `to` mm and cut away: a projection of 2D geometry into
-/// 3D geometry. Null ends reach right through.
+/// A sketch's profiles (its faces, as `FabSource.sketch` takes them) on
+/// a plane in a space, projected into the space's 3D objects (the owner,
+/// 2026-12-08): each profile travels against the plane's normal (as light
+/// through the sketch from its front) until it meets an object's shell,
+/// then goes on as `mode` says.
 pub const Projection = struct {
+    id: ObjectId = .none,
+    name: []const u8 = "",
     sketch: ObjectId,
-    /// The plane: its origin, its x direction and its normal (mm; unit
-    /// vectors, square to each other). The sketch's y is normal × x.
+    /// The plane in the space: its origin, its x direction and its normal
+    /// (mm; unit vectors, square to each other). The sketch's y is
+    /// normal × x.
     origin: [3]f64 = .{ 0, 0, 0 },
     x: [3]f64 = .{ 1, 0, 0 },
     normal: [3]f64 = .{ 0, 0, 1 },
-    from: ?f64 = null,
-    to: ?f64 = null,
+    mode: ProjectionMode = .through,
+    /// first_hit: the pocket's depth from where it meets the first shell
+    /// (null: through that first piece); follow: how far from the contact
+    /// patch along the surface's normal (needed).
+    depth: ?f64 = null,
+    /// follow: built out from the surface instead of pocketed.
+    raise: bool = false,
+    /// through: the objects it passes through (empty: every one).
+    targets: []const ObjectId = &.{},
+    /// What it removes (or builds) kept as geometry of its own, in this
+    /// colour or material; null: dropped.
+    keep: ?FabColour = null,
+};
+
+pub const ProjectionMode = enum {
+    /// A pocket from the first shell it meets, `depth` deep.
+    first_hit,
+    /// On through the chosen objects, cut out, until one not chosen.
+    through,
+    /// Through the first two shells it crosses only: one wall.
+    single_wall,
+    /// Turned at the first shell to its surface's normal: the contact
+    /// patch pocketed (or built out) `depth` along it.
+    follow,
 };
 
 /// A mesh file's unit.
@@ -5195,11 +5219,11 @@ pub const Model = struct {
     /// Removes sketch `index` with all that is its own: its views, its own
     /// space (`Space.home`, and the views of that space placed elsewhere)
     /// and its drawings (with their placements). Refused while a panel is
-    /// made from it or it is projected into a generated object.
+    /// made from it or it is projected (`Projection`).
     pub fn removeSketch(m: *Model, index: usize) Error!void {
         const id = (try m.sketchAt(index)).id;
         for (m.panels.items) |pn| if (pn.sketch == id) return error.SketchInUse;
-        for (m.spaces.items) |sp| for (sp.generated.items) |g| for (g.projections) |p| if (p.sketch == id) return error.SketchInUse;
+        for (m.spaces.items) |sp| for (sp.projections.items) |p| if (p.sketch == id) return error.SketchInUse;
         // Its drawings, each removed as a figure is (its placements too).
         var f = m.figures.items.len;
         while (f > 0) {
@@ -5374,34 +5398,61 @@ pub const Model = struct {
         m.revision += 1;
     }
 
-    /// Sketch `p.sketch` projected into generated object `id` as `p` says
-    /// (`Projection`), after its others; its index among them.
-    pub fn addProjection(m: *Model, id: ObjectId, p: Projection) Error!usize {
-        const g = m.generatedPtr(id) orelse return error.NoSuchObject;
+    /// Sketch `p.sketch` projected into space `space`'s objects as `p`
+    /// says (`Projection`), after its others; its ID. Its name is `p.name`
+    /// (or "Projection"), numbered when taken.
+    pub fn addProjection(m: *Model, space: usize, p: Projection) Error!ObjectId {
+        if (space >= m.spaces.items.len) return error.NoSuchItem;
         if (m.sketchIndex(p.sketch) == null) return error.NoSuchObject;
         try checkProjection(p);
-        g.projections = try std.mem.concat(m.a(), Projection, &.{ g.projections, &.{p} });
+        const al = m.a();
+        var buf: [128]u8 = undefined;
+        const base = if (p.name.len > 0) p.name else "Projection";
+        var n = base;
+        var k: usize = 2;
+        while (m.projectionByName(n) != null) : (k += 1) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ base, k }) catch return error.BadValue;
+        var q = p;
+        q.id = m.newId();
+        q.name = try al.dupe(u8, n);
+        q.targets = try al.dupe(ObjectId, p.targets);
+        if (p.keep) |kc| q.keep = .{ .name = try al.dupe(u8, kc.name), .color = kc.color };
+        try m.spaces.items[space].projections.append(al, q);
         m.revision += 1;
-        return g.projections.len - 1;
+        return q.id;
     }
 
-    /// Generated object `id`'s projection `i` set to `p`.
-    pub fn setProjection(m: *Model, id: ObjectId, i: usize, p: Projection) Error!void {
-        const g = m.generatedPtr(id) orelse return error.NoSuchObject;
-        if (i >= g.projections.len) return error.NoSuchItem;
+    /// Projection `id` set to `p` (its ID and name kept).
+    pub fn setProjection(m: *Model, id: ObjectId, p: Projection) Error!void {
+        const at = m.projectionPtr(id) orelse return error.NoSuchObject;
         if (m.sketchIndex(p.sketch) == null) return error.NoSuchObject;
         try checkProjection(p);
-        const ps = try m.a().dupe(Projection, g.projections);
-        ps[i] = p;
-        g.projections = ps;
+        const al = m.a();
+        var q = p;
+        q.id = at.id;
+        q.name = at.name;
+        q.targets = try al.dupe(ObjectId, p.targets);
+        if (p.keep) |kc| q.keep = .{ .name = try al.dupe(u8, kc.name), .color = kc.color };
+        at.* = q;
         m.revision += 1;
     }
 
-    pub fn removeProjection(m: *Model, id: ObjectId, i: usize) Error!void {
-        const g = m.generatedPtr(id) orelse return error.NoSuchObject;
-        if (i >= g.projections.len) return error.NoSuchItem;
-        g.projections = try std.mem.concat(m.a(), Projection, &.{ g.projections[0..i], g.projections[i + 1 ..] });
-        m.revision += 1;
+    pub fn removeProjection(m: *Model, id: ObjectId) Error!void {
+        for (m.spaces.items) |*sp| for (sp.projections.items, 0..) |p, i| if (p.id == id) {
+            _ = sp.projections.orderedRemove(i);
+            m.revision += 1;
+            return;
+        };
+        return error.NoSuchObject;
+    }
+
+    pub fn projectionPtr(m: *Model, id: ObjectId) ?*Projection {
+        for (m.spaces.items) |*sp| for (sp.projections.items) |*p| if (p.id == id) return p;
+        return null;
+    }
+
+    pub fn projectionByName(m: *const Model, name: []const u8) ?ObjectId {
+        for (m.spaces.items) |sp| for (sp.projections.items) |p| if (std.mem.eql(u8, p.name, name)) return p.id;
+        return null;
     }
 
     fn checkProjection(p: Projection) Error!void {
@@ -5409,7 +5460,8 @@ pub const Model = struct {
         const lx = @sqrt(p.x[0] * p.x[0] + p.x[1] * p.x[1] + p.x[2] * p.x[2]);
         const ln = @sqrt(p.normal[0] * p.normal[0] + p.normal[1] * p.normal[1] + p.normal[2] * p.normal[2]);
         if (!(@abs(lx - 1) < 1e-6 and @abs(ln - 1) < 1e-6 and @abs(dot) < 1e-6)) return error.BadValue;
-        if (p.from != null and p.to != null and !(p.from.? < p.to.?)) return error.BadValue;
+        if (p.depth) |d| if (!(d > 0 and std.math.isFinite(d))) return error.BadValue;
+        if (p.mode == .follow and p.depth == null) return error.BadValue;
         for (p.origin) |v| if (!std.math.isFinite(v)) return error.BadValue;
     }
 

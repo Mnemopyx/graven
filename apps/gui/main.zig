@@ -7598,21 +7598,44 @@ const ProjectionFace = enum {
     }
 };
 
-/// A sketch (a round hole and a slot) projected into the chosen generated
-/// object's front, 3 mm in: through its front wall.
-fn projectionSample() void {
+/// A sketch (a round hole and a slanted slot) projected from the chosen
+/// generated object's front, a second like it placed behind it; the mode
+/// GRAVEN_PROJECT names: `through` (this object only, what it removes
+/// kept in its own colour; stopped by the one behind), `through-all`,
+/// `single-wall`, `first-hit` (1 deep), `follow` (1 deep), `follow-out`
+/// (built out 1).
+fn projectionSample(how: []const u8) void {
     const gid = switch (state.context) {
         .generated => |id| id,
         else => return,
     };
-    const g = state.model.generatedPtr(gid) orelse return;
-    const gc = genCache(g.*) orelse return;
+    const g = (state.model.generatedPtr(gid) orelse return).*;
+    const si = spaceOfGenerated(gid) orelse return;
+    const gc = genCache(g) orelse return;
     const b = genBox3(gc);
     const mid = (b.lo[2] + b.hi[2]) / 2;
+    _ = act(.addGenerated, .{ si, g.name, g.extension, g.operation, g.args, geom.Point{ .x = g.at.x, .y = g.at.y + (b.hi[1] - b.lo[1]) + 8 } }) catch {};
     const idx = act(.addSketchSpace, .{"Front cut"}) catch return;
     _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .circle = .{ .c = .{ .x = -9, .y = mid }, .r = 4.5 } } }) catch return;
     _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .slot = .{ .c0 = .{ .x = 4, .y = mid + 3 }, .c1 = .{ .x = 12, .y = mid - 3 }, .r = 2.5 } } }) catch return;
-    _ = act(.addProjection, .{ gid, projectionOn(state.model.sketches.items[idx].id, .front, gc, 3) }) catch |e| std.log.warn("projection: {s}", .{@errorName(e)});
+    const sk = state.model.sketches.items[idx].id;
+    const gc2 = genCache(g) orelse return;
+    var p = projectionOn(sk, .front, g, gc2, .through);
+    p.keep = kept_colour;
+    if (std.mem.eql(u8, how, "through-all")) {
+        p.targets = &.{};
+    } else if (std.mem.eql(u8, how, "single-wall")) {
+        p.mode = .single_wall;
+    } else if (std.mem.eql(u8, how, "first-hit")) {
+        p.mode = .first_hit;
+        p.depth = 1;
+    } else if (std.mem.eql(u8, how, "follow") or std.mem.eql(u8, how, "follow-out")) {
+        p.mode = .follow;
+        p.depth = 1;
+        p.raise = std.mem.eql(u8, how, "follow-out");
+    }
+    if (p.mode != .through) p.targets = &.{};
+    _ = act(.addProjection, .{ si, p }) catch |e| std.log.warn("projection: {s}", .{@errorName(e)});
 }
 
 /// The box of generated object `gc`'s mesh, in its own frame.
@@ -7626,12 +7649,20 @@ fn genBox3(gc: *const GenCache) struct { lo: [3]f64, hi: [3]f64 } {
     return .{ .lo = lo, .hi = hi };
 }
 
-/// A projection onto face `f` of generated object `gc`, `depth` mm in
-/// from it (0: through all).
-fn projectionOn(sketch: ObjectId, f: ProjectionFace, gc: *const GenCache, depth: f64) layout.model.Projection {
+/// A projection of `sketch` from face `f` of generated object `g` (its
+/// box as made, `gc`), in the space's frame, as `mode`.
+fn projectionOn(sketch: ObjectId, f: ProjectionFace, g: layout.model.Generated, gc: *const GenCache, mode: layout.model.ProjectionMode) layout.model.Projection {
     const b = genBox3(gc);
     const pl = f.plane(b.lo, b.hi);
-    return .{ .sketch = sketch, .origin = pl.o, .x = pl.x, .normal = pl.n, .from = if (depth > 0) -depth else null, .to = null };
+    return .{
+        .sketch = sketch,
+        .origin = .{ pl.o[0] + g.at.x, pl.o[1] + g.at.y, pl.o[2] },
+        .x = pl.x,
+        .normal = pl.n,
+        .mode = mode,
+        .depth = if (mode == .follow or mode == .first_hit) 1 else null,
+        .targets = if (mode == .through) (dvui.currentWindow().arena().dupe(ObjectId, &.{g.id}) catch &.{}) else &.{},
+    };
 }
 
 fn optEql(a: ?f64, b: ?f64) bool {
@@ -7640,19 +7671,26 @@ fn optEql(a: ?f64, b: ?f64) bool {
 
 fn projectionEql(a: layout.model.Projection, b: layout.model.Projection) bool {
     return a.sketch == b.sketch and std.mem.eql(f64, &a.origin, &b.origin) and std.mem.eql(f64, &a.x, &b.x) and std.mem.eql(f64, &a.normal, &b.normal) and
-        optEql(a.from, b.from) and optEql(a.to, b.to);
+        a.mode == b.mode and optEql(a.depth, b.depth) and a.raise == b.raise and std.mem.eql(ObjectId, a.targets, b.targets) and (a.keep == null) == (b.keep == null);
 }
 
-/// Generated object `id`'s projections (sketches cut into it), each its
-/// sketch, the face it is on and how deep it goes, and one to add.
+/// What projections keep, unless they say otherwise.
+const kept_colour: layout.model.FabColour = .{ .name = "Kept", .color = .{ .r = 0x3e, .g = 0x8e, .b = 0xc9 } };
+
+/// The projections of generated object `id`'s space (sketches projected
+/// into its objects), each its sketch, mode, depth, the face of this
+/// object it starts from, whether it passes through this object, whether
+/// it keeps what it removes; and one to add.
 fn projectionRows(id: ObjectId, gc: *const GenCache) void {
-    const g = state.model.generatedPtr(id) orelse return;
+    const g = (state.model.generatedPtr(id) orelse return).*;
+    const si = spaceOfGenerated(id) orelse return;
     const m = &state.model;
     const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
+    const small: dvui.Options = .{ .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 }, .margin = .{ .w = 2 }, .font = dvui.Font.theme(.body).larger(-2), .gravity_y = 0.5 };
     dvui.labelNoFmt(@src(), "Projections", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
-        tl.addText("A sketch's profiles swept in from a face and cut away.", .{ .color_text = .{ .color = muted } });
+        tl.addText("Sketches cast against their plane's normal until they meet a shell, then on as their mode says.", .{ .color_text = .{ .color = muted } });
         tl.deinit();
     }
     const ar = dvui.currentWindow().arena();
@@ -7662,47 +7700,94 @@ fn projectionRows(id: ObjectId, gc: *const GenCache) void {
         names.append(ar, it.name) catch return;
         ids.append(ar, it.id) catch return;
     }
-    for (g.projections, 0..) |p, i| {
-        var item = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = i, .expand = .horizontal, .margin = .{ .y = 4 } });
+    const modes = [_][]const u8{ "First hit", "Through", "Single wall", "Follow surface" };
+    for (m.spaces.items[si].projections.items, 0..) |p, i| {
+        var item = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = i, .expand = .horizontal, .margin = .{ .y = 6 } });
         defer item.deinit();
         var next = p;
         var gone = false;
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
             defer row.deinit();
+            dvui.labelNoFmt(@src(), p.name, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-1), .min_size_content = .{ .w = 80 } });
             var sk: usize = std.mem.indexOfScalar(ObjectId, ids.items, p.sketch) orelse 0;
             if (dvui.dropdown(@src(), names.items, .{ .choice = &sk }, .{}, .{ .min_size_content = .{ .w = 100 }, .gravity_y = 0.5 })) next.sketch = ids.items[sk];
-            var depth: f64 = if (p.from) |d| -d else 0;
-            const te = dvui.textEntryNumber(@src(), f64, .{ .value = &depth, .min = 0, .max = 10000 }, (dvui.Options{ .gravity_y = 0.5, .margin = .{ .x = 6 } }).min_sizeM(4, 1));
-            if (te.enter_pressed and te.value == .Valid) next.from = if (depth > 0) -depth else null;
-            dvui.labelNoFmt(@src(), if (next.from == null) "mm (through all)" else "mm deep", .{}, .{ .gravity_y = 0.5 });
+            if (dvui.button(@src(), "Remove", .{}, small.override(.{ .margin = .{ .x = 6 } }))) gone = true;
         }
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
             defer row.deinit();
-            const face = ProjectionFace.of(p.normal);
-            for (ProjectionFace.names, 0..) |fname, k| {
-                const on = face != null and @intFromEnum(face.?) == k;
-                if (dvui.button(@src(), fname, .{}, .{ .id_extra = k, .style = if (on) .highlight else .control, .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 }, .margin = .{ .w = 2 }, .font = dvui.Font.theme(.body).larger(-2) }) and !on) {
-                    next = projectionOn(next.sketch, @enumFromInt(k), gc, if (p.from) |d| -d else 0);
+            for (modes, 0..) |mname, k| {
+                const on = @intFromEnum(p.mode) == k;
+                if (dvui.button(@src(), mname, .{}, small.override(.{ .id_extra = k, .style = if (on) .highlight else .control })) and !on) {
+                    next.mode = @enumFromInt(k);
+                    if (next.mode == .follow and next.depth == null) next.depth = 1;
                 }
             }
-            if (dvui.button(@src(), "Remove", .{}, .{ .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 }, .margin = .{ .x = 6 }, .font = dvui.Font.theme(.body).larger(-2) })) gone = true;
+        }
+        if (p.mode == .first_hit or p.mode == .follow) {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
+            defer row.deinit();
+            var depth: f64 = p.depth orelse 0;
+            const te = dvui.textEntryNumber(@src(), f64, .{ .value = &depth, .min = 0, .max = 10000 }, (dvui.Options{ .gravity_y = 0.5 }).min_sizeM(4, 1));
+            if (te.enter_pressed and te.value == .Valid) next.depth = if (depth > 0) depth else if (p.mode == .follow) p.depth else null;
+            dvui.labelNoFmt(@src(), switch (p.mode) {
+                .first_hit => if (p.depth == null) "mm (through the first piece)" else "mm deep from the first shell",
+                .follow => "mm along the surface",
+                else => "",
+            }, .{}, .{ .gravity_y = 0.5 });
+            if (p.mode == .follow) {
+                var raise = p.raise;
+                if (dvui.checkbox(@src(), &raise, "Build out", .{ .gravity_y = 0.5, .margin = .{ .x = 8 } })) next.raise = raise;
+            }
+        }
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
+            defer row.deinit();
+            if (p.mode == .through) {
+                const in = p.targets.len == 0 or std.mem.indexOfScalar(ObjectId, p.targets, id) != null;
+                var through = in;
+                if (dvui.checkbox(@src(), &through, "Through this object", .{ .gravity_y = 0.5 })) {
+                    var ts: std.ArrayList(ObjectId) = .empty;
+                    if (p.targets.len == 0) {
+                        for (m.spaces.items[si].generated.items) |og| if (og.id != id) ts.append(ar, og.id) catch {};
+                    } else for (p.targets) |t| if (t != id) ts.append(ar, t) catch {};
+                    if (through) ts.append(ar, id) catch {};
+                    next.targets = ts.items;
+                }
+            }
+            var keep = p.keep != null;
+            if (dvui.checkbox(@src(), &keep, if (p.mode == .follow and p.raise) "Built in its own colour" else "Keep what it removes", .{ .gravity_y = 0.5, .margin = .{ .x = 8 } })) next.keep = if (keep) kept_colour else null;
+        }
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
+            defer row.deinit();
+            dvui.labelNoFmt(@src(), "From this object's", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = muted }, .margin = .{ .w = 4 } });
+            for (ProjectionFace.names, 0..) |fname, k| {
+                const f: ProjectionFace = @enumFromInt(k);
+                const want = projectionOn(p.sketch, f, g, gc, p.mode);
+                const on = std.mem.eql(f64, &want.origin, &p.origin) and std.mem.eql(f64, &want.normal, &p.normal);
+                if (dvui.button(@src(), fname, .{}, small.override(.{ .id_extra = k, .style = if (on) .highlight else .control })) and !on) {
+                    next.origin = want.origin;
+                    next.x = want.x;
+                    next.normal = want.normal;
+                }
+            }
         }
         if (gone) {
-            _ = act(.removeProjection, .{ id, i }) catch tell("It could not be removed. ");
+            _ = act(.removeProjection, .{p.id}) catch tell("It could not be removed. ");
             return;
         }
         if (!projectionEql(next, p)) {
-            _ = act(.setProjection, .{ id, i, next }) catch tell("It could not be changed. ");
+            _ = act(.setProjection, .{ p.id, next }) catch tell("It could not be changed. ");
             return;
         }
     }
     if (ids.items.len == 0) {
         dvui.labelNoFmt(@src(), "Draw a sketch to project one into it.", .{}, .{ .color_text = .{ .color = muted } });
     } else if (dvui.button(@src(), "Project a sketch into it", .{}, .{ .margin = .{ .y = 4 } })) {
-        // The newest sketch, onto the front, through the wall in front.
-        _ = act(.addProjection, .{ id, projectionOn(ids.items[ids.items.len - 1], .front, gc, 3) }) catch tell("It could not be projected. ");
+        // The newest sketch, from the front, through this object.
+        _ = act(.addProjection, .{ si, projectionOn(ids.items[ids.items.len - 1], .front, g, gc, .through) }) catch tell("It could not be projected. ");
     }
 }
 
@@ -7719,51 +7804,115 @@ const GenCache = struct {
 var gen_cache: std.AutoHashMapUnmanaged(ObjectId, GenCache) = .empty;
 const gen_colour: layout.model.FabColour = .{ .name = "PLA", .color = .{ .r = 0xd9, .g = 0x8a, .b = 0x4e } };
 
-/// Generated object `g` made (its extension run on its arguments) and
-/// meshed, or as last made while its arguments are the same; null when
-/// its extension is missing or failed.
+/// Generated object `g` made (its extension run on its arguments), the
+/// space's projections cut into it, and meshed (what they keep in their
+/// own colour beside it), or as last made while nothing it depends on
+/// changed; null when its extension is missing or failed.
 fn genCache(g: layout.model.Generated) ?*GenCache {
-    const h = std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation) ^ projectionsHash(g);
-    if (gen_cache.getPtr(g.id)) |gc| {
-        if (gc.args_hash == h) return if (gc.solid != null) gc else null;
-        if (gc.solid) |s| occt3d.freeSolid(s);
-        gc.arena.deinit();
-        _ = gen_cache.remove(g.id);
+    const si = spaceOfGenerated(g.id) orelse return null;
+    const projected = state.model.spaces.items[si].projections.items.len > 0;
+    const h = if (projected) spaceKey(si) else std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation);
+    if (gen_cache.getPtr(g.id)) |gc| if (gc.args_hash == h) return if (gc.solid != null) gc else null;
+    if (projected) {
+        projectSpace(si, h);
+        const gc = gen_cache.getPtr(g.id) orelse return null;
+        return if (gc.solid != null) gc else null;
     }
+    dropGenCache(g.id);
     var gc: GenCache = .{ .args_hash = h, .arena = .init(state.gpa), .solid = null, .mesh = .{}, .top = .{ .vertices = &.{}, .triangles = &.{} }, .box = .empty };
     defer gen_cache.put(state.gpa, g.id, gc) catch {};
-    const index = wasm_widgets.indexOf(g.extension) orelse return null;
-    const made = wasm_widgets.solidFor(index, g.operation, g.args) orelse return null;
+    const base = genBase(g) orelse return null;
+    const s = occt3d.translate(base, .{ 0, 0, 0 }) catch return null;
+    if (!genFinish(&gc, s, &.{})) return null;
+    gen_cache.put(state.gpa, g.id, gc) catch return null;
+    return gen_cache.getPtr(g.id);
+}
+
+fn dropGenCache(id: ObjectId) void {
+    if (gen_cache.getPtr(id)) |gc| {
+        if (gc.solid) |s| occt3d.freeSolid(s);
+        gc.arena.deinit();
+        _ = gen_cache.remove(id);
+    }
+}
+
+/// `gc` given solid `s` (its own, in the object's frame) and the pieces
+/// projections kept for it (in that frame, each in its colour): meshed,
+/// seen from above, boxed. False (and `s` freed) when it fails.
+fn genFinish(gc: *GenCache, s: *occt3d.Solid, kept: []const KeptPiece) bool {
     const a = gc.arena.allocator();
-    const s = projectInto(a, g, made);
     gc.mesh = occt3d.meshSolid(a, s, 0.05, gen_colour) catch {
         occt3d.freeSolid(s);
-        return null;
+        return false;
     };
-    const verts = a.alloc([3]f64, gc.mesh.pos.len) catch return null;
+    for (kept) |k| {
+        const km = occt3d.meshSolid(a, k.solid, 0.05, k.colour) catch continue;
+        appendMesh(a, km, .{ 0, 0 }, &gc.mesh) catch {};
+    }
+    const verts = a.alloc([3]f64, gc.mesh.pos.len) catch {
+        occt3d.freeSolid(s);
+        return false;
+    };
     for (verts, gc.mesh.pos) |*d, p| {
         d.* = .{ p[0], p[1], p[2] };
         gc.box = gc.box.join(.{ .x0 = p[0], .y0 = p[1], .x1 = p[0], .y1 = p[1] });
     }
     gc.top = .{ .vertices = verts, .triangles = gc.mesh.tris };
     gc.solid = s;
-    gen_cache.put(state.gpa, g.id, gc) catch return null;
-    return gen_cache.getPtr(g.id);
+    return true;
 }
 
-/// What generated object `g`'s projections take, hashed: each one's plane
-/// and reach and its sketch's edges as they stand (0: none).
-fn projectionsHash(g: layout.model.Generated) u64 {
-    if (g.projections.len == 0) return 0;
+const KeptPiece = struct { solid: *occt3d.Solid, colour: layout.model.FabColour };
+
+/// What each generated object's extension made, kept for its arguments
+/// (in its own frame), before any projection.
+var gen_base: std.AutoHashMapUnmanaged(ObjectId, struct { hash: u64, solid: ?*occt3d.Solid }) = .empty;
+
+fn genBase(g: layout.model.Generated) ?*occt3d.Solid {
+    const h = std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation);
+    if (gen_base.getPtr(g.id)) |b| {
+        if (b.hash == h) return b.solid;
+        if (b.solid) |s| occt3d.freeSolid(s);
+        _ = gen_base.remove(g.id);
+    }
+    const index = wasm_widgets.indexOf(g.extension);
+    const s = if (index) |k| wasm_widgets.solidFor(k, g.operation, g.args) else null;
+    gen_base.put(state.gpa, g.id, .{ .hash = h, .solid = s }) catch {};
+    return s;
+}
+
+fn spaceOfGenerated(id: ObjectId) ?usize {
+    for (state.model.spaces.items, 0..) |sp, i| for (sp.generated.items) |g| if (g.id == id) return i;
+    return null;
+}
+
+/// The last key worked out per space, at a revision of the model.
+var space_keys: [8]struct { si: usize = std.math.maxInt(usize), rev: u64 = 0, key: u64 = 0 } = @splat(.{});
+
+/// What space `si`'s projected objects depend on, hashed: each generated
+/// object's arguments and place, each projection, and its sketch's edges
+/// as they stand.
+fn spaceKey(si: usize) u64 {
+    const rev = state.model.revision;
+    const slot = &space_keys[si % space_keys.len];
+    if (slot.si == si and slot.rev == rev) return slot.key;
     var h = std.hash.Wyhash.init(2);
+    const sp = state.model.spaces.items[si];
+    for (sp.generated.items) |g| {
+        h.update(std.mem.asBytes(&g.id));
+        h.update(g.args);
+        h.update(g.operation);
+        h.update(std.mem.asBytes(&[2]f64{ g.at.x, g.at.y }));
+    }
     var arena: std.heap.ArenaAllocator = .init(state.gpa);
     defer arena.deinit();
-    for (g.projections) |p| {
+    for (sp.projections.items) |p| {
         for ([_][3]f64{ p.origin, p.x, p.normal }) |v| h.update(std.mem.asBytes(&v));
-        for ([_]?f64{ p.from, p.to }) |d| {
-            const v: f64 = d orelse std.math.inf(f64);
-            h.update(std.mem.asBytes(&v));
-        }
+        const d: f64 = p.depth orelse std.math.inf(f64);
+        h.update(std.mem.asBytes(&d));
+        h.update(&.{ @intFromEnum(p.mode), @intFromBool(p.raise), @intFromBool(p.keep != null) });
+        if (p.keep) |kc| h.update(std.mem.asBytes(&kc.color));
+        h.update(std.mem.sliceAsBytes(p.targets));
         const ski = state.model.sketchIndex(p.sketch) orelse continue;
         const es = state.model.sketches.items[ski].usedConst().edges(arena.allocator()) catch continue;
         for (es) |e| for ([_]f64{ 0, 0.25, 0.5, 1 }) |t| {
@@ -7771,29 +7920,77 @@ fn projectionsHash(g: layout.model.Generated) u64 {
             h.update(std.mem.asBytes(&[2]f64{ q.x, q.y }));
         };
     }
-    return h.final();
+    slot.* = .{ .si = si, .rev = rev, .key = h.final() };
+    return slot.key;
 }
 
-/// Solid `s`, what generated object `g`'s extension made, with its
-/// projections cut out of it in order (each a sketch's faces swept along
-/// its plane's normal, OCCT); the solid it was is freed. A projection
-/// that fails is passed over.
-fn projectInto(a: std.mem.Allocator, g: layout.model.Generated, s: *occt3d.Solid) *occt3d.Solid {
+/// Space `si`'s generated objects made again together: each one's solid
+/// placed in the space, the space's projections run over them in order
+/// (OCCT: each profile until it meets a shell, then by its mode), each
+/// result back in its own frame with what the projections kept for it,
+/// cached under `key`. A projection that fails is passed over.
+fn projectSpace(si: usize, key: u64) void {
     const occt_topo = wasm_widgets.wasm_geom.occt_topo;
-    var cur = s;
-    for (g.projections) |p| {
+    const sp = state.model.spaces.items[si];
+    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const gens = sp.generated.items;
+    // Placed in the space, those that were made.
+    var idx: std.ArrayList(usize) = .empty;
+    var solids: std.ArrayList(*occt3d.Solid) = .empty;
+    for (gens, 0..) |g, i| {
+        const b = genBase(g) orelse continue;
+        const placed = occt3d.translate(b, .{ g.at.x, g.at.y, 0 }) catch continue;
+        idx.append(a, i) catch return;
+        solids.append(a, placed) catch return;
+    }
+    const kept = a.alloc(std.ArrayList(KeptPiece), solids.items.len) catch return;
+    @memset(kept, .empty);
+    for (sp.projections.items) |p| {
         const ski = state.model.sketchIndex(p.sketch) orelse continue;
         const fs = state.model.sketches.items[ski].usedConst().faces(a) catch continue;
-        if (fs.len == 0) continue;
-        const inf = std.math.inf(f64);
-        const next = occt_topo.cutFaces(a, cur, .{ .o = p.origin, .x = p.x, .n = p.normal }, fs, p.from orelse -inf, p.to orelse inf) catch {
-            std.log.warn("projection of a sketch into {s} failed", .{g.name});
+        if (fs.len == 0 or solids.items.len == 0) continue;
+        const chosen: ?[]bool = if (p.targets.len == 0) null else blk: {
+            const v = a.alloc(bool, solids.items.len) catch return;
+            for (v, idx.items) |*d, gi| d.* = std.mem.indexOfScalar(ObjectId, p.targets, gens[gi].id) != null;
+            break :blk v;
+        };
+        const mode: occt_topo.ProjectMode = switch (p.mode) {
+            .first_hit => .first_hit,
+            .through => .through,
+            .single_wall => .single_wall,
+            .follow => .follow,
+        };
+        const r = occt_topo.project(a, @ptrCast(solids.items), chosen, .{ .o = p.origin, .x = p.x, .n = p.normal }, fs, mode, p.depth orelse std.math.inf(f64), p.raise) catch {
+            std.log.warn("projection {s} failed", .{p.name});
             continue;
         };
-        occt3d.freeSolid(cur);
-        cur = next;
+        for (solids.items, r.out, r.kept, 0..) |*sol, o, kp, i| {
+            occt3d.freeSolid(sol.*);
+            sol.* = @ptrCast(o);
+            if (kp) |piece| {
+                if (p.keep) |kc| kept[i].append(a, .{ .solid = @ptrCast(piece), .colour = kc }) catch occt3d.freeSolid(@ptrCast(piece)) else occt3d.freeSolid(@ptrCast(piece));
+            }
+        }
     }
-    return cur;
+    // Every object of the space under the new key (those not made too).
+    for (gens) |g| dropGenCache(g.id);
+    for (gens) |g| gen_cache.put(state.gpa, g.id, .{ .args_hash = key, .arena = .init(state.gpa), .solid = null, .mesh = .{}, .top = .{ .vertices = &.{}, .triangles = &.{} }, .box = .empty }) catch {};
+    for (solids.items, idx.items, 0..) |sol, gi, i| {
+        const g = gens[gi];
+        const back: [3]f64 = .{ -g.at.x, -g.at.y, 0 };
+        const own = occt3d.translate(sol, back) catch null;
+        occt3d.freeSolid(sol);
+        var pieces: std.ArrayList(KeptPiece) = .empty;
+        for (kept[i].items) |k| {
+            if (occt3d.translate(k.solid, back)) |t| pieces.append(a, .{ .solid = t, .colour = k.colour }) catch occt3d.freeSolid(t) else |_| {}
+            occt3d.freeSolid(k.solid);
+        }
+        defer for (pieces.items) |k| occt3d.freeSolid(k.solid);
+        const gc = gen_cache.getPtr(g.id) orelse continue;
+        if (own) |o| _ = genFinish(gc, o, pieces.items);
+    }
 }
 
 /// Space `space`'s generated objects, seen from above where they stand;
@@ -8212,7 +8409,7 @@ fn overlays() !void {
         ext_open_pending = false;
         showExtension(wasm_widgets.chosen);
         // GRAVEN_PROJECT=1: a sketch projected into the placed object.
-        if (platform.env("GRAVEN_PROJECT")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) projectionSample();
+        if (platform.env("GRAVEN_PROJECT")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) projectionSample(v);
     }
     if (image_prompt) imagePrompt();
     if (file_prompt) |kind| filePrompt(kind);

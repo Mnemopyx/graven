@@ -180,6 +180,13 @@ pub fn freeSolid(s: *Solid) void {
     c.os_solid_free(s);
 }
 
+/// Solid `s` moved by `d` (mm), a new solid.
+pub fn translate(s: *const Solid, d: [3]f64) Error!*Solid {
+    var out: ?*Solid = null;
+    if (c.os_solid_translate(s, d[0], d[1], d[2], &out) != c.OS_OK) return error.Occt;
+    return out.?;
+}
+
 /// Solid `s` meshed within `deflection` mm, one colour (in `a`).
 pub fn meshSolid(a: Allocator, s: *const Solid, deflection: f64, colour: layout.model.FabColour) Error!Mesh {
     var m: c.os_mesh = undefined;
