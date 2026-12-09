@@ -1463,14 +1463,19 @@ pub fn loadEurorackSample() void {
     if (pcb) {
         const Mf = layout.model.manufacture;
         _ = app.act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = 1.6, .layers = &.{
-            .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 1.6, .op = .{ .add = .{ .name = "black solder mask", .color = .hex("#1a1c1e") } } },
+            .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 1.6, .op = .{ .add = .{ .name = "solder mask", .color = .hex("#1a1c1e") } } },
             .{ .name = "Pads", .source = .{ .fills = "" }, .depth = 0.035, .op = .{ .add = .{ .name = Mf.pcb_exposed_copper, .color = .hex("#d4af37") } } },
             .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.03, .op = .{ .add = .{ .name = Mf.pcb_silkscreen, .color = .hex("#f4f4f0") } } },
             .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.03, .op = .{ .add = .{ .name = Mf.pcb_silkscreen, .color = .hex("#f4f4f0") } } },
             // Last, so the holes go through the pads and the ink too.
             .{ .name = "Holes", .source = .cutouts, .op = .subtract },
         } } }) catch {};
-        const mat_lib = Mf.libraryMaterial("FR-4 PCB, black solder mask").?;
+        // GRAVEN_PCB=green, blue, red, white or yellow: that mask colour
+        // (else black).
+        const mask_name = platform.env("GRAVEN_PCB") orelse "black";
+        var nb: [64]u8 = undefined;
+        const lib_name = std.fmt.bufPrint(&nb, "FR-4 PCB, {s} solder mask", .{mask_name}) catch "";
+        const mat_lib = Mf.libraryMaterial(lib_name) orelse Mf.libraryMaterial("FR-4 PCB, black solder mask").?;
         const mat = app.act(.addMaterial, .{mat_lib}) catch return;
         const house = app.act(.addProcess, .{layout.model.process.builtin("Generic PCB service, 2-layer FR-4").?}) catch return;
         const pid = m.panels.items[pi_panel].id;

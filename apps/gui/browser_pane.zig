@@ -586,7 +586,9 @@ fn treePathTag(depth: usize, text: []const u8, suffix: []const u8) []const u8 {
     w.writer.writeAll("tree") catch {};
     for (tree_path[0 .. d + 1]) |part| w.writer.print("/{s}", .{part}) catch {};
     w.writer.writeAll(suffix) catch {};
-    return w.written();
+    // Two rows of one name under one parent (a panel's cutouts, each
+    // named by its fill style) numbered "#2", "#3", as other repeated tags.
+    return app.uniqueTag(w.written());
 }
 
 fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children: bool, default: bool, salt: u64) bool {

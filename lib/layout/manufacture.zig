@@ -133,6 +133,9 @@ const clear: Finish = .{ .name = "clear", .color = rgb(0xe8, 0xf0, 0xf2) };
 const silver: Finish = .{ .name = "bare aluminium", .color = rgb(0xc8, 0xcc, 0xd0) };
 const fr4: Finish = .{ .name = "bare FR-4", .color = rgb(0xc9, 0xc0, 0x8a) };
 
+/// Mask colours: the common low-volume houses' six (green, blue, red,
+/// black, white, yellow), approximated (the owner, 2026-12-09: no house
+/// publishes measured values).
 /// What a board house makes on a board, by name: the finishes a PCB
 /// operation gives its layers (`results`), and what each is in the
 /// house's files (`gerber.zig`).
@@ -153,6 +156,9 @@ pub const library = [_]Material{
     .{ .name = "FR-4 PCB, black solder mask", .kind = .polymer, .form = .sheet, .surface = .solder_mask, .finishes = &.{.{ .name = "black solder mask", .color = rgb(0x1a, 0x1c, 0x1e), .look = .{ .gloss = 0.55 } }}, .core = fr4, .thicknesses = &.{ 1.0, 1.6, 2.0 } },
     .{ .name = "FR-4 PCB, green solder mask", .kind = .polymer, .form = .sheet, .surface = .solder_mask, .finishes = &.{.{ .name = "green solder mask", .color = rgb(0x1f, 0x5e, 0x2e), .look = .{ .gloss = 0.55 } }}, .core = fr4, .thicknesses = &.{ 1.0, 1.6, 2.0 } },
     .{ .name = "FR-4 PCB, white solder mask", .kind = .polymer, .form = .sheet, .surface = .solder_mask, .finishes = &.{.{ .name = "white solder mask", .color = rgb(0xf2, 0xf2, 0xee), .look = .{ .gloss = 0.55 } }}, .core = fr4, .thicknesses = &.{ 1.0, 1.6, 2.0 } },
+    .{ .name = "FR-4 PCB, blue solder mask", .kind = .polymer, .form = .sheet, .surface = .solder_mask, .finishes = &.{.{ .name = "blue solder mask", .color = rgb(0x1d, 0x4f, 0x91), .look = .{ .gloss = 0.55 } }}, .core = fr4, .thicknesses = &.{ 1.0, 1.6, 2.0 } },
+    .{ .name = "FR-4 PCB, red solder mask", .kind = .polymer, .form = .sheet, .surface = .solder_mask, .finishes = &.{.{ .name = "red solder mask", .color = rgb(0xa3, 0x20, 0x2a), .look = .{ .gloss = 0.55 } }}, .core = fr4, .thicknesses = &.{ 1.0, 1.6, 2.0 } },
+    .{ .name = "FR-4 PCB, yellow solder mask", .kind = .polymer, .form = .sheet, .surface = .solder_mask, .finishes = &.{.{ .name = "yellow solder mask", .color = rgb(0xd9, 0xb4, 0x00), .look = .{ .gloss = 0.55 } }}, .core = fr4, .thicknesses = &.{ 1.0, 1.6, 2.0 } },
     .{ .name = "Birch plywood", .kind = .wood, .form = .sheet, .finishes = &.{.{ .name = "birch", .color = rgb(0xe2, 0xc9, 0x9a) }}, .thicknesses = &.{ 3, 6 } },
 };
 
@@ -215,7 +221,8 @@ pub fn results(a: Allocator, kind: process.Kind, m: Material) Allocator.Error![]
         // or copper under the mask (a shade lighter than the mask).
         .pcb => {
             const mask = if (m.finishes.len > 0) m.finishes[0].color else rgb(0x1f, 0x5e, 0x2e);
-            const light = @as(u32, mask.r) + mask.g + mask.b > 3 * 0xb0;
+            // Black silkscreen on a light mask (white, yellow), else white.
+            const light = 0.299 * @as(f64, @floatFromInt(mask.r)) + 0.587 * @as(f64, @floatFromInt(mask.g)) + 0.114 * @as(f64, @floatFromInt(mask.b)) > 150;
             try out.append(a, .{ .name = pcb_silkscreen, .color = if (light) rgb(0x1e, 0x1e, 0x1e) else rgb(0xf4, 0xf4, 0xf0) });
             try out.append(a, .{ .name = pcb_exposed_copper, .color = rgb(0xd4, 0xaf, 0x37), .look = .{ .gloss = 0.8, .metallic = 1 } });
             try out.append(a, m.core orelse fr4);
