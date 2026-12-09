@@ -72,6 +72,7 @@ const cut_view = @import("view3d/cut_view.zig");
 const draw3d = @import("view3d/draw3d.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const project_tool = @import("view3d/project_tool.zig");
+const faces3d = @import("view3d/faces.zig");
 const shade3d = @import("view3d/shade3d.zig");
 const samples = @import("samples.zig");
 const test_api = @import("test_api.zig");
@@ -308,6 +309,9 @@ pub const Context = union(enum) {
     /// A generated object on a space (an extension's result, kept as its
     /// operation and arguments): its properties are its parameters.
     generated: ObjectId,
+    /// A face of what a 3D view shows (`view3d/faces.zig`): its object
+    /// and its number there.
+    face: faces3d.FaceRef,
     /// A grid on a panel.
     grid: struct { parent: Parent, index: usize },
     /// A table set straight on a workspace or panel (plan 4).
@@ -374,6 +378,7 @@ pub const Context = union(enum) {
             .layer => "Layer",
             .image => "Reference image",
             .generated => "Generated object",
+            .face => "Face",
             .guide => "Construction line",
             .sketch => "Sketch inset",
             .sketches => "Sketches",
@@ -5775,6 +5780,12 @@ fn contextValid(c: Context) bool {
         .references3d => true,
         .reference3d => |i| i < m.references3d.items.len,
         .generated => |id| m.generatedPtr(id) != null,
+        .face => |f| switch (f.owner) {
+            .panel => |id| m.panelIndex(id) != null,
+            .generated => |id| m.generatedPtr(id) != null,
+            .reference => |r| m.reference3dIndex(r.reference) != null and m.tileIndex(r.tile) != null,
+            .plane => true,
+        },
         .grid => |g| m.hasParent(g.parent) and g.index < m.gridsIn(g.parent).len,
         .table => |t| m.hasParent(t.parent) and for (m.tablesIn(t.parent)) |ct| {
             if (ct.id == t.id) break true;
@@ -7221,7 +7232,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (doc.state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheet_view.sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .figure_place, .constraints, .constraint, .table, .extensions, .extension => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .face, .figure_place, .constraints, .constraint, .table, .extensions, .extension => false,
     };
 }
 
@@ -19484,6 +19495,7 @@ fn properties() !void {
         .references3d => sketch_palette.references3dProperties(),
         .reference3d => |i| sketch_palette.reference3dProperties(i),
         .generated => |id| gen_objects.generatedProperties(id),
+        .face => |f| faces3d.faceProperties(f),
         .grid => |g| try canvas_grids.gridProperties(g.parent, g.index),
         .prototypes => propText("Prototypes", "{d}", .{doc.state.model.prototypes.items.len}, 1),
         .prototype => |id| {
