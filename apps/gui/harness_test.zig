@@ -579,7 +579,7 @@ fn makeKeyboard(r: *Run) !void {
     try makeStyle(r, "legend words", "1.6");
     // The front legends: PETSCII graphics, from Cascadia Mono (box drawing,
     // card suits and Symbols for Legacy Computing; SIL OFL).
-    try makeStyle(r, "front", "1.6");
+    try makeStyle(r, "front", "3");
     try r.field("style.text-face-family", "Cascadia Mono");
     try r.field("style.text-face-style", "Regular");
     try makeKeyPrototype(r);
