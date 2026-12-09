@@ -66,7 +66,7 @@ pub const Filter = struct {
 };
 
 /// A built mesh with its owners: what every function here reads.
-pub const Shown = struct { mesh: occt3d.Mesh, owners: []const Owned };
+pub const Shown = struct { mesh: occt3d.Mesh, owners: []const Owned, frames: []const mesh_jobs.Frame = &.{} };
 
 /// The faces of a shown mesh: each triangle's face number within its
 /// owner, and its owner's index. Kept for the last few meshes.
@@ -180,7 +180,7 @@ pub fn shownFor(si: usize) ?Shown {
     if (si >= doc.state.model.spaces.items.len) return null;
     const sl = mesh_jobs.sourceMesh(.{ .space = app.spaceId(si) }, mesh_jobs.depth_tolerance) orelse return null;
     if (sl.failed != null) return null;
-    return .{ .mesh = sl.mesh, .owners = sl.owners };
+    return .{ .mesh = sl.mesh, .owners = sl.owners, .frames = sl.frames };
 }
 
 /// The screen ray through point `sp` of a 3D view (`area`, `cam`): its
@@ -427,6 +427,11 @@ pub fn chooseEvent(e: *dvui.Event, wd: *dvui.WidgetData, v: u8, area: dvui.Rect.
             }
             if (h) |x| {
                 doc.state.context = .{ .face = x.face };
+                // A 3D reference's planes show on the tile last chosen.
+                switch (x.face.owner) {
+                    .reference => |r| ref_planes.plane_tile = r.tile,
+                    else => {},
+                }
             } else doc.state.context = .{ .space = si };
             dvui.refresh(null, @src(), null);
         },

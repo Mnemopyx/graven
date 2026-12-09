@@ -1138,6 +1138,11 @@ model.TileSolid struct
   h: f64
   reference: id u32
   turn: f64
+  slots: []model.PlaneSlot
+
+model.PlaneSlot struct
+  track: id u32
+  plane: id u32
 
 model.SketchItem struct
   id: id u32
@@ -1279,6 +1284,7 @@ model.Reference3d struct
   data: bytes
   sha256: bytes
   units: model.Units3d
+  planes: []model.RefPlane
 
 model.Up3d enum
   | z

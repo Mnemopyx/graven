@@ -2364,6 +2364,10 @@ pub const Reference3d = struct {
     /// that don't say; STEP carries its own). Read-only references like
     /// STEP ones (the owner, 2026-12-06: STL and 3MF too).
     units: Units3d = .mm,
+    /// Reference planes it carries (the owner, 2026-12-09), in its frame
+    /// as placed: its footprint's centre at x = y = 0, its foot at z = 0,
+    /// before a tile's turn. Every tile carrying it carries them.
+    planes: []const RefPlane = &.{},
 };
 
 pub const Up3d = enum { z, y, x };
@@ -2477,6 +2481,23 @@ pub const TileSolid = struct {
     h: f64 = 1,
     reference: ObjectId = .none,
     turn: f64 = 0,
+    /// Its tracks set on planes of the reference (the owner, 2026-12-09:
+    /// a tile's 2D track slots need 3D ones, on reference planes on the
+    /// 3D tile, their text projected onto its faces).
+    slots: []const PlaneSlot = &.{},
+};
+
+/// A prototype's track set on a reference plane of a 3D reference (one
+/// tile size's): its text laid out on the plane, then projected against
+/// the plane's normal onto the reference's surface.
+pub const PlaneSlot = struct {
+    /// The prototype's track (`TileTrack.id`).
+    track: ObjectId = .none,
+    /// A plane of the tile size's 3D reference (`Reference3d.planes`): the
+    /// tile's face centre is at its origin (the owner, 2026-12-09: the
+    /// plane's origin on the normal from the face's centre, the plane the
+    /// reference), the track keeping its place on the face.
+    plane: ObjectId = .none,
 };
 
 pub const Image = struct {
@@ -5491,6 +5512,44 @@ pub const Model = struct {
 
     /// Reference plane `id` set to `p` (its ID kept; its name too unless
     /// `p` names it).
+    /// Adds reference plane `p` to 3D reference `ref` (in its frame, see
+    /// `Reference3d.planes`); its ID.
+    pub fn addReferencePlane(m: *Model, ref: ObjectId, p: RefPlane) Error!ObjectId {
+        const ri = m.reference3dIndex(ref) orelse return error.NoSuchObject;
+        try checkRefPlane(p);
+        const al = m.a();
+        var buf: [128]u8 = undefined;
+        const r = &m.references3d.items[ri];
+        var n: []const u8 = p.name;
+        var k: usize = 1;
+        if (p.name.len == 0) n = std.fmt.bufPrint(&buf, "Plane {d}", .{k}) catch return error.BadValue;
+        while (planeNamed(r.planes, n)) {
+            k += 1;
+            n = std.fmt.bufPrint(&buf, "{s} {d}", .{ if (p.name.len > 0) p.name else "Plane", k }) catch return error.BadValue;
+        }
+        var q = p;
+        q.id = m.newId();
+        q.name = try al.dupe(u8, n);
+        const list = try al.alloc(RefPlane, r.planes.len + 1);
+        @memcpy(list[0..r.planes.len], r.planes);
+        list[r.planes.len] = q;
+        r.planes = list;
+        m.revision += 1;
+        return q.id;
+    }
+
+    fn planeNamed(planes: []const RefPlane, name: []const u8) bool {
+        for (planes) |p| if (std.mem.eql(u8, p.name, name)) return true;
+        return false;
+    }
+
+    /// The 3D reference carrying reference plane `id`, if one does (else
+    /// it is a space's).
+    pub fn refPlaneOwner(m: *const Model, id: ObjectId) ?ObjectId {
+        for (m.references3d.items) |r| for (r.planes) |p| if (p.id == id) return r.id;
+        return null;
+    }
+
     pub fn setRefPlane(m: *Model, id: ObjectId, p: RefPlane) Error!void {
         const at = m.refPlanePtr(id) orelse return error.NoSuchObject;
         try checkRefPlane(p);
@@ -5507,11 +5566,33 @@ pub const Model = struct {
             m.revision += 1;
             return;
         };
+        for (m.references3d.items) |*r| for (r.planes, 0..) |p, i| if (p.id == id) {
+            const list = try m.a().alloc(RefPlane, r.planes.len - 1);
+            @memcpy(list[0..i], r.planes[0..i]);
+            @memcpy(list[i..], r.planes[i + 1 ..]);
+            r.planes = list;
+            // Tracks set on it go back to the flat face.
+            for (m.prototypes.items) |*pr| for (pr.solids) |so| for (so.slots) |sl| if (sl.plane == id) {
+                const solids = try m.a().dupe(TileSolid, pr.solids);
+                for (solids) |*s2| {
+                    var keep: std.ArrayList(PlaneSlot) = .empty;
+                    for (s2.slots) |x| if (x.plane != id) try keep.append(m.a(), x);
+                    s2.slots = keep.items;
+                }
+                pr.solids = solids;
+                break;
+            };
+            m.revision += 1;
+            return;
+        };
         return error.NoSuchObject;
     }
 
     pub fn refPlanePtr(m: *Model, id: ObjectId) ?*RefPlane {
         for (m.spaces.items) |*sp| for (sp.ref_planes.items) |*p| if (p.id == id) return p;
+        // A reference's planes are the model's own copies (made in
+        // `addReferencePlane`, `setReference3d`).
+        for (m.references3d.items) |r| for (r.planes) |*p| if (p.id == id) return @constCast(p);
         return null;
     }
 
@@ -5588,6 +5669,7 @@ pub const Model = struct {
         c.path = try m.a().dupe(u8, r.path);
         c.data = try m.a().dupe(u8, r.data);
         c.sha256 = try m.a().dupe(u8, r.sha256);
+        c.planes = try m.a().dupe(RefPlane, r.planes);
         m.references3d.items[i] = c;
         m.revision += 1;
     }
@@ -14105,7 +14187,9 @@ pub const Model = struct {
         if (p.art) |art| copy.art = try art_.dupe(m.a(), art);
         copy.widths = try m.a().dupe(f64, p.widths);
         copy.heights = try m.a().dupe(f64, p.heights);
-        copy.solids = try m.a().dupe(TileSolid, p.solids);
+        const solids = try m.a().dupe(TileSolid, p.solids);
+        for (solids) |*so| so.slots = try m.a().dupe(PlaneSlot, so.slots);
+        copy.solids = solids;
         return copy;
     }
 

@@ -30,6 +30,7 @@ const mesh_jobs = @import("mesh_jobs.zig");
 const gen_objects = @import("../gen_objects.zig");
 const wasm_widgets = @import("../wasm_widgets.zig");
 const sketch_mode = @import("../sketch_mode.zig");
+const platform = @import("graven_platform");
 
 /// The view the tool is on in, if any.
 pub var tool: ?u8 = null;
@@ -41,6 +42,32 @@ var press_at: ?dvui.Point.Physical = null;
 
 /// What the tool may land on: any object's face, and the canvas's plane.
 const tool_filter: faces.Filter = .{ .plane = true };
+
+/// The tile whose 3D reference's planes are shown (and placed by the
+/// tool): the last one a plane was put on, or a face of it chosen.
+pub var plane_tile: ObjectId = .none;
+
+/// Where the 3D reference tile `tile` carries stands in space `si`'s view,
+/// and which reference it is.
+pub fn tileFrame(si: usize, tile: ObjectId) ?struct { frame: mesh_jobs.Frame, reference: ObjectId } {
+    const s = faces.shownFor(si) orelse return null;
+    for (s.frames) |f| switch (f.owner) {
+        .reference => |r| if (r.tile == tile) return .{ .frame = f, .reference = r.reference },
+        else => {},
+    };
+    return null;
+}
+
+/// Reference plane `id` as it stands in space `si`'s view: a space's as
+/// it is; a 3D reference's on `plane_tile` (null when that tile does not
+/// carry its reference).
+pub fn shownPlane(si: usize, id: ObjectId) ?RefPlane {
+    const p = (doc.state.model.refPlanePtr(id) orelse return null).*;
+    const ref = doc.state.model.refPlaneOwner(id) orelse return p;
+    const tf = tileFrame(si, plane_tile) orelse return null;
+    if (tf.reference != ref) return null;
+    return tf.frame.planeToView(p);
+}
 
 /// The space of reference plane `id`.
 pub fn spaceOf(id: ObjectId) ?usize {
@@ -59,7 +86,9 @@ pub fn toggle(v: u8, si: usize) void {
         return;
     }
     switch (doc.state.context) {
-        .face => |f| if (faces.shownFor(si)) |s| if (faces.measure(dvui.currentWindow().arena(), s, f)) |mz| if (mz.flat) {
+        .face => |f| if (f.owner == .reference) {
+            if (placeOnReference(si, f)) return;
+        } else if (faces.shownFor(si)) |s| if (faces.measure(dvui.currentWindow().arena(), s, f)) |mz| if (mz.flat) {
             const pl = faces.planeAt(mz.centroid, mz.normal);
             place(si, pl);
             return;
@@ -69,6 +98,40 @@ pub fn toggle(v: u8, si: usize) void {
     project_tool.proj_tool = null;
     tool = v;
     app.tell("Reference plane: click a face (or the canvas's plane); the plane goes there, its normal the face's. 6 or Esc stops. ");
+}
+
+/// A plane on face `f` of a 3D reference (on its tile): its origin on the
+/// normal from the face's centre, where the plane touches the face (the
+/// owner, 2026-12-09), in the reference's own frame; it goes on the
+/// reference, so every tile carrying it carries the plane. True if made.
+fn placeOnReference(si: usize, f: faces.FaceRef) bool {
+    const r = switch (f.owner) {
+        .reference => |r| r,
+        else => return false,
+    };
+    const s = faces.shownFor(si) orelse return false;
+    const ar = dvui.currentWindow().arena();
+    const mz = faces.measure(ar, s, f) orelse return false;
+    const n = shade3d.vunit(mz.normal);
+    // Out along the normal to the face's farthest point: tangent there.
+    var reach: f64 = 0;
+    for (faces.faceTris(ar, s, f)) |ti| for (s.mesh.tris[ti]) |vi| {
+        reach = @max(reach, shade3d.vdot(shade3d.vsub(shade3d.v64(s.mesh.pos[vi]), mz.centroid), n));
+    };
+    const o: [3]f64 = .{ mz.centroid[0] + n[0] * reach, mz.centroid[1] + n[1] * reach, mz.centroid[2] + n[2] * reach };
+    const pl = faces.planeAt(o, n);
+    plane_tile = r.tile;
+    const tf = tileFrame(si, r.tile) orelse return false;
+    const local = tf.frame.planeFromView(.{ .origin = pl.o, .x = pl.x, .y = shade3d.vunit(shade3d.vcross(pl.n, pl.x)) });
+    const id = app.act(.addReferencePlane, .{ r.reference, local }) catch {
+        app.tell("The plane could not be made. ");
+        return true;
+    };
+    doc.state.context = .{ .ref_plane = id };
+    const ri = doc.state.model.reference3dIndex(r.reference);
+    const name = if (doc.state.model.refPlanePtr(id)) |p| p.name else "";
+    app.sayFmt(.info, "{s} made on {s} (every tile carrying it): Properties sets tracks on it. ", .{ name, if (ri) |i| doc.state.model.references3d.items[i].name else "" });
+    return true;
 }
 
 /// A reference plane made in space `si` on plane `pl`, and chosen.
@@ -105,7 +168,7 @@ pub fn toolEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical,
             const h = faces.pick(s, area, cam, me.p, tool_filter) orelse return false;
             if (dvui.captured(wd.id)) dvui.captureMouse(null, e.num);
             e.handle(@src(), wd);
-            place(si, faces.planeAt(h.p, h.n));
+            if (!placeOnReference(si, h.face)) place(si, faces.planeAt(h.p, h.n));
             tool = null;
             tool_hit = null;
             return true;
@@ -144,7 +207,22 @@ pub fn pick(si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d, sp: dvui.P
     for (doc.state.model.spaces.items[si].ref_planes.items) |p| if (rayHit(p, area, cam, sp)) |t| {
         if (best == null or t < best.?.t) best = .{ .id = p.id, .t = t };
     };
+    for (tilePlanes(si)) |p| if (rayHit(p, area, cam, sp)) |t| {
+        if (best == null or t < best.?.t) best = .{ .id = p.id, .t = t };
+    };
     return best;
+}
+
+/// The planes of the 3D reference `plane_tile` carries, as they stand on
+/// it in space `si`'s view.
+fn tilePlanes(si: usize) []const RefPlane {
+    const tf = tileFrame(si, plane_tile) orelse return &.{};
+    const m = &doc.state.model;
+    const ri = m.reference3dIndex(tf.reference) orelse return &.{};
+    const ar = dvui.currentWindow().arena();
+    const out = ar.alloc(RefPlane, m.references3d.items[ri].planes.len) catch return &.{};
+    for (m.references3d.items[ri].planes, out) |p, *o| o.* = tf.frame.planeToView(p);
+    return out;
 }
 
 /// Space `si`'s reference planes drawn over a 3D view (`area`, `cam`): each
@@ -208,6 +286,7 @@ pub fn draw(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
         }
     };
     for (doc.state.model.spaces.items[si].ref_planes.items) |p| frame.one(ax, cam, cx, cy, p, chosen != null and chosen.? == p.id, false, s, ar);
+    for (tilePlanes(si)) |p| frame.one(ax, cam, cx, cy, p, chosen != null and chosen.? == p.id, false, s, ar);
     if (tool == v) if (tool_hit) |h| {
         const pl = faces.planeAt(h.p, h.n);
         frame.one(ax, cam, cx, cy, .{ .origin = pl.o, .x = pl.x, .y = shade3d.vunit(shade3d.vcross(pl.n, pl.x)) }, false, true, s, ar);
@@ -248,9 +327,16 @@ fn clean(v: f64) f64 {
 
 pub fn properties(id: ObjectId) void {
     const p = (doc.state.model.refPlanePtr(id) orelse return).*;
-    const si = spaceOf(id) orelse return;
+    const on_ref = doc.state.model.refPlaneOwner(id);
+    const si_or = spaceOf(id);
+    if (on_ref == null and si_or == null) return;
     const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
     dvui.labelNoFmt(@src(), p.name, .{}, .{ .font = dvui.Font.theme(.heading) });
+    if (on_ref) |rid| if (doc.state.model.reference3dIndex(rid)) |ri| {
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
+        tl.format("On {s}, so on every tile carrying it; its origin and turn in the reference's own frame (its footprint's centre, its foot).", .{doc.state.model.references3d.items[ri].name}, .{ .color_text = .{ .color = muted } });
+        tl.deinit();
+    };
     const n = p.normal();
     var next = p;
     // Placed by numbers (the owner, 2026-12-09): its origin, and its turn
@@ -306,7 +392,7 @@ pub fn properties(id: ObjectId) void {
         if (dvui.button(@src(), "Smaller", .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 } })) next.size = p.size / 1.5;
         if (dvui.button(@src(), "Remove", .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 } })) {
             _ = app.act(.removeRefPlane, .{id}) catch app.tell("It could not be removed. ");
-            doc.state.context = .{ .space = si };
+            doc.state.context = .{ .space = si_or orelse doc.shown_space };
             return;
         }
     }
@@ -314,6 +400,11 @@ pub fn properties(id: ObjectId) void {
         _ = app.act(.setRefPlane, .{ id, next }) catch app.tell("It could not be changed. ");
         return;
     }
+    if (on_ref) |rid| {
+        trackSlots(id, rid);
+        return;
+    }
+    const si = si_or.?;
     dvui.labelNoFmt(@src(), "Uses", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
@@ -328,6 +419,49 @@ pub fn properties(id: ObjectId) void {
             _ = app.act(.addProjection, .{ si, pr }) catch app.tell("It could not be projected from there. ");
         }
     } else dvui.labelNoFmt(@src(), "Draw a sketch to project one from it.", .{}, .{ .color_text = .{ .color = muted } });
+}
+
+/// Which tracks lie on reference plane `id` of 3D reference `rid`: for
+/// each prototype size carrying the reference, its tracks, each a toggle
+/// (`TileSolid.slots`). Their text is projected onto the reference.
+fn trackSlots(id: ObjectId, rid: ObjectId) void {
+    const m = &doc.state.model;
+    const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
+    dvui.labelNoFmt(@src(), "Tracks on it", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
+    {
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
+        tl.addText("A track set on it keeps its place on the tile's face, the face's centre at the plane's origin; its text is projected against the plane's normal onto the reference.", .{ .color_text = .{ .color = muted } });
+        tl.deinit();
+    }
+    const ar = dvui.currentWindow().arena();
+    var any = false;
+    for (m.prototypes.items, 0..) |pr, pk| for (pr.solids, 0..) |so, sk| {
+        if (so.reference != rid) continue;
+        any = true;
+        var hb: [160]u8 = undefined;
+        const head = std.fmt.bufPrint(&hb, "{s}, {d} × {d} u", .{ pr.name, so.w, so.h }) catch pr.name;
+        dvui.labelNoFmt(@src(), head, .{}, .{ .margin = .{ .y = 6 }, .id_extra = pk * 64 + sk });
+        for (pr.tracks, 0..) |t, tk| {
+            var on = false;
+            for (so.slots) |sl| if (sl.track == t.id and sl.plane == id) {
+                on = true;
+            };
+            const was = on;
+            if (!dvui.checkbox(@src(), &on, t.name, .{ .id_extra = (pk * 64 + sk) * 256 + tk })) continue;
+            if (on == was) continue;
+            var slots: std.ArrayList(layout.model.PlaneSlot) = .empty;
+            // A track lies on one plane of a size at most.
+            for (so.slots) |sl| if (sl.track != t.id) slots.append(ar, sl) catch return;
+            if (on) slots.append(ar, .{ .track = t.id, .plane = id }) catch return;
+            const solids = ar.dupe(layout.model.TileSolid, pr.solids) catch return;
+            solids[sk].slots = slots.items;
+            var np = pr;
+            np.solids = solids;
+            app.act(.setPrototype, .{ pr.id, np }) catch app.tell("It could not be changed. ");
+            return;
+        }
+    };
+    if (!any) dvui.labelNoFmt(@src(), "No prototype's tiles carry this reference.", .{}, .{ .color_text = .{ .color = muted } });
 }
 
 /// Reference plane `id` cut through what its space shows in 3D (its
@@ -373,6 +507,7 @@ pub var pending_section: ?ObjectId = null;
 var sample_sketch_made = false;
 
 pub fn samplePoll() void {
+    slotsSamplePoll();
     const id = pending_section orelse return;
     const curves = sectionCurves(dvui.currentWindow().arena(), id);
     if (curves.len == 0) return;
@@ -386,4 +521,63 @@ pub fn samplePoll() void {
     if (doc.sketch_edit == null) return;
     pending_section = null;
     _ = sketch_mode.skEdit(.{ .external = .{ .curves = curves, .reference = id, .face = 0, .construction = false } });
+}
+
+var slots_sample_done = false;
+
+/// `GRAVEN_SLOTS3D=1` (with a document whose tiles carry 3D references,
+/// e.g. `GRAVEN_SAMPLE=keyboard GRAVEN_DEPTH=1`): once its 3D view is
+/// built, a plane "Top" on each reference, square to z through its
+/// highest point over its footprint's centre, and every track of every
+/// prototype size carrying it set on it.
+fn slotsSamplePoll() void {
+    if (slots_sample_done) return;
+    if (platform.env("GRAVEN_SLOTS3D") == null) {
+        slots_sample_done = true;
+        return;
+    }
+    const m = &doc.state.model;
+    const si = doc.shown_space;
+    const s = faces.shownFor(si) orelse return;
+    if (s.frames.len == 0) return;
+    slots_sample_done = true;
+    var first: ?ObjectId = null;
+    for (0..m.references3d.items.len) |ri| {
+        const rid = m.references3d.items[ri].id;
+        // Its height, from a tile carrying it.
+        var top: ?f64 = null;
+        for (s.frames) |f| switch (f.owner) {
+            .reference => |r| if (r.reference == rid) {
+                for (s.owners) |ow| if (std.meta.eql(ow.owner, f.owner)) {
+                    var hi: f64 = -std.math.inf(f64);
+                    for (s.mesh.tris[ow.tris[0]..ow.tris[1]]) |t| for (t) |vi| {
+                        hi = @max(hi, s.mesh.pos[vi][2]);
+                    };
+                    top = hi - f.at[2];
+                };
+                if (first == null) plane_tile = r.tile;
+                break;
+            },
+            else => {},
+        };
+        const h = top orelse continue;
+        const id = app.act(.addReferencePlane, .{ rid, RefPlane{ .name = "Top", .origin = .{ 0, 0, h } } }) catch continue;
+        if (first == null) first = id;
+        for (m.prototypes.items) |pr| {
+            var changed = false;
+            const ar = dvui.currentWindow().arena();
+            const solids = ar.dupe(layout.model.TileSolid, pr.solids) catch continue;
+            for (solids) |*so| if (so.reference == rid) {
+                const slots = ar.alloc(layout.model.PlaneSlot, pr.tracks.len) catch continue;
+                for (pr.tracks, slots) |t, *sl| sl.* = .{ .track = t.id, .plane = id };
+                so.slots = slots;
+                changed = true;
+            };
+            if (!changed) continue;
+            var np = pr;
+            np.solids = solids;
+            app.act(.setPrototype, .{ pr.id, np }) catch {};
+        }
+    }
+    if (first) |id| doc.state.context = .{ .ref_plane = id };
 }

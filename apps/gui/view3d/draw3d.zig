@@ -16,6 +16,7 @@ const cut_view = @import("cut_view.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
 const project_tool = @import("project_tool.zig");
 const faces = @import("faces.zig");
+const slots3d = @import("slots3d.zig");
 const ref_planes = @import("ref_planes.zig");
 const shade3d = @import("shade3d.zig");
 const flow_edit = @import("../flow_edit.zig");
@@ -89,7 +90,7 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
             // From above, a reference's inside (a cap's hollow: walls
             // facing its own middle, its underside) never shows: left out,
             // so no order can bring it forward.
-            if (!below) {
+            if (!below and !slots3d.isDecal(ms.colour[k])) {
                 const un = shade3d.vunit(n);
                 const out: [2]f64 = .{ mid[0] - gr.mid[0], mid[1] - gr.mid[1] };
                 if (un[2] < -0.1 or (un[2] < 0.7 and un[0] * out[0] + un[1] * out[1] < 0)) continue;
@@ -98,7 +99,10 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
             // keeps long faces (a space bar's) behind those nearer them.
             var near: f64 = std.math.inf(f64);
             for ([_][3]f64{ p0, p1, p2 }) |q| near = @min(near, shade3d.vdot(shade3d.vsub(q, c.target), ax[2]));
-            items.append(ar, .{ .t = @intCast(k), .level = gr.level, .top = false, .depth = @floatCast(near), .group = g, .gdepth = gr.depth }) catch return;
+            // Text projected onto it last: it lies on what it is drawn
+            // over, and its back is never seen.
+            const key: f64 = if (slots3d.isDecal(ms.colour[k])) -std.math.floatMax(f32) else near;
+            items.append(ar, .{ .t = @intCast(k), .level = gr.level, .top = false, .depth = @floatCast(key), .group = g, .gdepth = gr.depth }) catch return;
             continue;
         }
         items.append(ar, .{ .t = @intCast(k), .level = @floatCast(@round(level * 1e4) / 1e4), .top = top, .depth = depth }) catch return;

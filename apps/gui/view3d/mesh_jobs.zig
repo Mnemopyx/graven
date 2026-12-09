@@ -10,6 +10,7 @@ const app = @import("../main.zig");
 const gen_objects = @import("../gen_objects.zig");
 const doc = @import("../doc.zig");
 const faces = @import("faces.zig");
+const slots3d = @import("slots3d.zig");
 
 /// What a 3D mesh shows: a manufacturing plan's parts as it makes them,
 /// or a canvas's panels in depth (their own design: `fab.depth`), the
@@ -35,6 +36,8 @@ const MeshSlot = struct {
     failed: ?[]const u8 = null,
     /// What made each run of its triangles (`faces`).
     owners: []const faces.Owned = &.{},
+    /// Where each 3D reference stands (`Frame`).
+    frames: []const Frame = &.{},
     /// When it was last asked for (`mesh_tick`): the oldest goes first.
     used: u64 = 0,
 
@@ -93,6 +96,7 @@ const MeshJob = struct {
     result: occt3d.Mesh = .{},
     /// What made each run of `result`'s triangles.
     owners: std.ArrayList(faces.Owned) = .empty,
+    frames: std.ArrayList(Frame) = .empty,
     failed: ?[]const u8 = null,
     ms: f64 = 0,
     done: std.atomic.Value(bool) = .init(false),
@@ -138,6 +142,56 @@ const MeshJob = struct {
 
 pub var mesh_job: ?*MeshJob = null;
 
+/// Where a 3D reference stands in a view: its own frame (its footprint's
+/// centre, its foot) at `at`, turned `turn` degrees about the vertical.
+pub const Frame = struct {
+    owner: faces.Owner,
+    at: [3]f64,
+    turn: f64,
+
+    /// Point `p` of the reference's own frame, in the view's.
+    pub fn toView(f: Frame, p: [3]f64) [3]f64 {
+        const t = std.math.degreesToRadians(f.turn);
+        return .{ f.at[0] + p[0] * @cos(t) - p[1] * @sin(t), f.at[1] + p[0] * @sin(t) + p[1] * @cos(t), f.at[2] + p[2] };
+    }
+
+    /// Direction `d` of the reference's frame, in the view's.
+    pub fn dirToView(f: Frame, d: [3]f64) [3]f64 {
+        const t = std.math.degreesToRadians(f.turn);
+        return .{ d[0] * @cos(t) - d[1] * @sin(t), d[0] * @sin(t) + d[1] * @cos(t), d[2] };
+    }
+
+    /// Point `p` of the view, in the reference's own frame.
+    pub fn fromView(f: Frame, p: [3]f64) [3]f64 {
+        const t = -std.math.degreesToRadians(f.turn);
+        const x = p[0] - f.at[0];
+        const y = p[1] - f.at[1];
+        return .{ x * @cos(t) - y * @sin(t), x * @sin(t) + y * @cos(t), p[2] - f.at[2] };
+    }
+
+    pub fn dirFromView(f: Frame, d: [3]f64) [3]f64 {
+        const t = -std.math.degreesToRadians(f.turn);
+        return .{ d[0] * @cos(t) - d[1] * @sin(t), d[0] * @sin(t) + d[1] * @cos(t), d[2] };
+    }
+
+    /// Reference plane `p` (in the reference's frame) in the view's.
+    pub fn planeToView(f: Frame, p: layout.model.RefPlane) layout.model.RefPlane {
+        var q = p;
+        q.origin = f.toView(p.origin);
+        q.x = f.dirToView(p.x);
+        q.y = f.dirToView(p.y);
+        return q;
+    }
+
+    pub fn planeFromView(f: Frame, p: layout.model.RefPlane) layout.model.RefPlane {
+        var q = p;
+        q.origin = f.fromView(p.origin);
+        q.x = f.dirFromView(p.x);
+        q.y = f.dirFromView(p.y);
+        return q;
+    }
+};
+
 /// A 3D reference shown in a 3D view: its file (as found), its up axis
 /// and colour, and where it stands: centred on (x, y), its foot at z,
 /// turned `turn` degrees about the vertical.
@@ -154,6 +208,8 @@ const RefInstance = struct {
     y: f64,
     z: f64,
     turn: f64,
+    /// Its tile's tracks set on its planes, to project onto it.
+    decals: []const slots3d.Decal = &.{},
 };
 
 /// 3D reference files read and meshed, by path, in Graven's axes (z up),
@@ -252,6 +308,27 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
             try tris.append(a, .{ base + tr[0], base + tr[1], base + tr[2] });
             try colour.append(a, in.colour);
         }
+        const frame: Frame = .{ .owner = in.owner, .at = .{ in.x, in.y, in.z }, .turn = in.turn };
+        try job.frames.append(job.arena.allocator(), frame);
+        // Its tile's tracks projected onto it (`slots3d`), in its own
+        // frame, then placed as it is.
+        if (in.decals.len > 0) {
+            const local = try a.alloc([3]f64, rm.pos.len);
+            for (rm.pos, local) |p, *l| l.* = .{ p[0] - cx, p[1] - cy, p[2] - lo[2] };
+            var dp: std.ArrayList([3]f64) = .empty;
+            var dt: std.ArrayList([3]u32) = .empty;
+            var dc: std.ArrayList(layout.model.FabColour) = .empty;
+            try slots3d.drape(a, local, rm.tris, in.decals, &dp, &dt, &dc);
+            const dbase: u32 = @intCast(pos.items.len);
+            for (dp.items) |p| {
+                const v = frame.toView(p);
+                try pos.append(a, .{ @floatCast(v[0]), @floatCast(v[1]), @floatCast(v[2]) });
+            }
+            for (dt.items, dc.items) |tr, c| {
+                try tris.append(a, .{ dbase + tr[0], dbase + tr[1], dbase + tr[2] });
+                try colour.append(a, c);
+            }
+        }
         // A mesh file's vertices are shared across its faces.
         if (tris.items.len > from) try job.owners.append(job.arena.allocator(), .{ .owner = in.owner, .tris = .{ from, tris.items.len }, .by_normal = layout.meshfile.kindOf(in.path) != null });
         for (rm.edges) |e| try edges.append(a, .{ base + e[0], base + e[1] });
@@ -332,6 +409,7 @@ fn tileInstances(a: std.mem.Allocator, pi: usize, z: f64, into: *std.ArrayList(R
             .y = o.y + (b.y0 + b.y1) / 2,
             .z = z,
             .turn = so.turn,
+            .decals = slots3d.tileDecals(a, m, placed, pt, m.prototypes.items[pk], so, app.faceTable()) catch &.{},
         });
     }
 }
@@ -366,7 +444,7 @@ fn meshJobCollect() void {
     };
     const used = if (sl.src != null and sl.src.?.eql(job.src)) sl.used else mesh_tick;
     sl.clear();
-    sl.* = .{ .arena = job.arena, .src = job.src, .mesh = job.result, .rev = job.rev, .gen = job.gen, .ms = job.ms, .failed = job.failed, .used = used, .owners = job.owners.items };
+    sl.* = .{ .arena = job.arena, .src = job.src, .mesh = job.result, .rev = job.rev, .gen = job.gen, .ms = job.ms, .failed = job.failed, .used = used, .owners = job.owners.items, .frames = job.frames.items };
     doc.state.gpa.destroy(job);
     mesh_job = null;
 }
