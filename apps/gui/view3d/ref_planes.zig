@@ -18,6 +18,7 @@ const layout = @import("graven_layout");
 const ObjectId = layout.model.ObjectId;
 const RefPlane = layout.model.RefPlane;
 const app = @import("../main.zig");
+const accepted = @import("../fields.zig");
 const camera3d = @import("camera3d.zig");
 const shade3d = @import("shade3d.zig");
 const faces = @import("faces.zig");
@@ -215,17 +216,74 @@ pub fn draw(v: u8, si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
 
 /// Properties of reference plane `id`: its origin, axes and normal; moved
 /// along its normal, flipped, a sketch projected from it, removed.
+/// A plane's turn as yaw, pitch and roll (radians): its frame (x, y,
+/// normal) = Rz(yaw) Ry(pitch) Rx(roll).
+pub fn anglesOf(p: RefPlane) [3]f64 {
+    const n = p.normal();
+    const pitch = std.math.asin(std.math.clamp(-p.x[2], -1.0, 1.0));
+    // Straight up or down: yaw and roll turn about the same axis; all of
+    // it put in yaw.
+    if (@abs(p.x[2]) > 1 - 1e-9) return .{ std.math.atan2(-p.y[0], p.y[1]), pitch, 0 };
+    return .{ std.math.atan2(p.x[1], p.x[0]), pitch, std.math.atan2(p.y[2], n[2]) };
+}
+
+/// The x and y axes for yaw, pitch and roll (radians).
+pub fn axesOf(a: [3]f64) [2][3]f64 {
+    const cy = @cos(a[0]);
+    const sy = @sin(a[0]);
+    const cp = @cos(a[1]);
+    const sp = @sin(a[1]);
+    const cr = @cos(a[2]);
+    const sr = @sin(a[2]);
+    return .{
+        .{ cy * cp, sy * cp, -sp },
+        .{ cy * sp * sr - sy * cr, sy * sp * sr + cy * cr, cp * sr },
+    };
+}
+
+/// Rounding noise (1e-12 and under) shown as 0.
+fn clean(v: f64) f64 {
+    return if (@abs(v) < 1e-9) 0 else v;
+}
+
 pub fn properties(id: ObjectId) void {
     const p = (doc.state.model.refPlanePtr(id) orelse return).*;
     const si = spaceOf(id) orelse return;
     const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
     dvui.labelNoFmt(@src(), p.name, .{}, .{ .font = dvui.Font.theme(.heading) });
     const n = p.normal();
-    app.propText("Origin", "{d:.3}, {d:.3}, {d:.3} mm", .{ p.origin[0], p.origin[1], p.origin[2] }, 1);
-    app.propText("x axis", "{d:.4}, {d:.4}, {d:.4}", .{ p.x[0], p.x[1], p.x[2] }, 2);
-    app.propText("y axis", "{d:.4}, {d:.4}, {d:.4}", .{ p.y[0], p.y[1], p.y[2] }, 3);
-    app.propText("Normal", "{d:.4}, {d:.4}, {d:.4}", .{ n[0], n[1], n[2] }, 4);
     var next = p;
+    // Placed by numbers (the owner, 2026-12-09): its origin, and its turn
+    // as yaw, pitch and roll (about z, then its own y, then its own x;
+    // all 0: the space's xy plane).
+    {
+        const saved_group = app.pushGroup("ref-plane");
+        defer app.popGroup(saved_group);
+        const names = [_][]const u8{ "Origin X, mm", "Origin Y, mm", "Origin Z, mm" };
+        for (names, 0..) |label, k| {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = k });
+            defer row.deinit();
+            app.propName(label);
+            if (accepted.unitNumberField(@src(), p.origin[k], -1e6, 1e6, .mm, .{ .expand = .horizontal, .id_extra = k })) |v| next.origin[k] = v;
+        }
+        const ang = anglesOf(p);
+        var turned = ang;
+        const deg = 180.0 / std.math.pi;
+        const angle_names = [_][]const u8{ "Yaw, °", "Pitch, °", "Roll, °" };
+        const lims = [_]f64{ 360, 90, 360 };
+        for (angle_names, 0..) |label, k| {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 + k });
+            defer row.deinit();
+            app.propName(label);
+            if (accepted.unitNumberField(@src(), clean(ang[k] * deg), -lims[k], lims[k], .deg, .{ .expand = .horizontal, .id_extra = 3 + k })) |v| turned[k] = v / deg;
+        }
+        if (!std.meta.eql(turned, ang)) {
+            const ax = axesOf(turned);
+            next.x = ax[0];
+            next.y = ax[1];
+        }
+    }
+    app.propText("Normal", "{d:.4}, {d:.4}, {d:.4}", .{ clean(n[0]), clean(n[1]), clean(n[2]) }, 4);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
         defer row.deinit();
@@ -252,7 +310,7 @@ pub fn properties(id: ObjectId) void {
             return;
         }
     }
-    if (!std.meta.eql(next.origin, p.origin) or !std.meta.eql(next.y, p.y) or next.size != p.size) {
+    if (!std.meta.eql(next.origin, p.origin) or !std.meta.eql(next.x, p.x) or !std.meta.eql(next.y, p.y) or next.size != p.size) {
         _ = app.act(.setRefPlane, .{ id, next }) catch app.tell("It could not be changed. ");
         return;
     }

@@ -43,11 +43,12 @@ pub fn projectionSample(how: []const u8) void {
     // `plane`: a reference plane stood upright across both bins, along y,
     // then (once their depth is built) a new sketch with its section as
     // external geometry.
-    if (std.mem.eql(u8, how, "plane")) {
+    // `plane-props`: the same plane chosen, its Properties shown.
+    if (std.mem.eql(u8, how, "plane") or std.mem.eql(u8, how, "plane-props")) {
         const rp: layout.model.RefPlane = .{ .origin = .{ g.at.x + (b.lo[0] + b.hi[0]) / 2, g.at.y + (b.hi[1] - b.lo[1]) / 2 + 4, (b.lo[2] + b.hi[2]) / 2 }, .x = .{ 0, 1, 0 }, .y = .{ 0, 0, 1 }, .size = 40 };
         const id = app.act(.addRefPlane, .{ si, rp }) catch return;
         doc.state.context = .{ .ref_plane = id };
-        ref_planes.pending_section = id;
+        if (std.mem.eql(u8, how, "plane")) ref_planes.pending_section = id;
         return;
     }
     const sk = doc.state.model.sketches.items[idx].id;
