@@ -24,6 +24,7 @@ const sketch_palette = @import("sketch_palette.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const project_tool = @import("view3d/project_tool.zig");
+const ref_planes = @import("view3d/ref_planes.zig");
 
 /// The key-size pop-up (a right-click on the ribbon): open, where, and
 /// the frame it was asked for in (it is drawn from the next).
@@ -850,6 +851,13 @@ pub fn ribbon() void {
             .color_fill = if (project_tool.proj_tool == app.vl.active) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         app.elementTip(@src(), pwd.borderRectScale().r, "tool.project-plane", false, 0);
+        // Reference plane (6), lit while on (the owner, 2026-12-09).
+        var rwd2: dvui.WidgetData = undefined;
+        app.keyIcon(@src(), "reference-plane", icons.graven(.reference_plane) orelse dvui.entypo.layers, 0, .{
+            .data_out = &rwd2,
+            .color_fill = if (ref_planes.tool == app.vl.active) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
+        });
+        app.elementTip(@src(), rwd2.borderRectScale().r, "tool.reference-plane", false, 0);
     }
     // Part Design (E, D, Shift+D, Shift+E, Shift+C) and a 3D view's cut
     // plane (4): keys of their own, so no tool is reached by a key alone

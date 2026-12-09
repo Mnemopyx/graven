@@ -23,6 +23,7 @@ const camera3d = @import("camera3d.zig");
 const shade3d = @import("shade3d.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
 const doc = @import("../doc.zig");
+const ref_planes = @import("ref_planes.zig");
 
 /// What a run of a mesh's triangles was made from.
 pub const Owner = union(enum) {
@@ -413,8 +414,19 @@ pub fn chooseEvent(e: *dvui.Event, wd: *dvui.WidgetData, v: u8, area: dvui.Rect.
             if (moved > 4 * dvui.windowNaturalScale()) return;
             if (camera3d.view_cube.rect(area).contains(me.p)) return;
             const s = shownFor(si) orelse return;
-            if (pick(s, area, cam, me.p, choose_filter)) |h| {
-                doc.state.context = .{ .face = h.face };
+            const h = pick(s, area, cam, me.p, choose_filter);
+            // A reference plane in front of the face (or over nothing).
+            if (ref_planes.pick(si, area, cam, me.p)) |rp| {
+                const r = ray(area, cam, me.p);
+                const face_t = if (h) |x| shade3d.vdot(shade3d.vsub(x.p, r.o), r.d) else std.math.inf(f64);
+                if (rp.t <= face_t + 1e-6) {
+                    doc.state.context = .{ .ref_plane = rp.id };
+                    dvui.refresh(null, @src(), null);
+                    return;
+                }
+            }
+            if (h) |x| {
+                doc.state.context = .{ .face = x.face };
             } else doc.state.context = .{ .space = si };
             dvui.refresh(null, @src(), null);
         },

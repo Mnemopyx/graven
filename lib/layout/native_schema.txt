@@ -83,6 +83,7 @@ model.Space struct
   groups: []model.Group
   generated: []model.Generated
   projections: []model.Projection
+  ref_planes: []model.RefPlane
   views: []model.Inset
   layers: []model.Layer
   base_layer: id u32
@@ -722,6 +723,14 @@ art.Color struct
 model.Look struct
   gloss: f32
   metallic: f32
+
+model.RefPlane struct
+  id: id u32
+  name: bytes
+  origin: [3]f64
+  x: [3]f64
+  y: [3]f64
+  size: f64
 
 model.Inset struct
   id: id u32

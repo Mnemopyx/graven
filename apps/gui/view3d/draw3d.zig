@@ -16,6 +16,7 @@ const cut_view = @import("cut_view.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
 const project_tool = @import("project_tool.zig");
 const faces = @import("faces.zig");
+const ref_planes = @import("ref_planes.zig");
 const shade3d = @import("shade3d.zig");
 const flow_edit = @import("../flow_edit.zig");
 const doc = @import("../doc.zig");
@@ -127,8 +128,10 @@ pub fn canvasDepth(v: u8) void {
                 // A press gives it the keyboard.
                 if (me.action == .press and active) dvui.focusWidget(box.data().id, null, e.num);
                 if (project_tool.proj_tool == v and project_tool.projEvent(e, box.data(), area, cam.*)) continue;
-                // Faces chosen by a click, as everywhere in 3D.
-                if (project_tool.proj_tool != v) if (shownSpace()) |si| faces.chooseEvent(e, box.data(), v, area, cam.*, si);
+                if (ref_planes.tool == v) if (shownSpace()) |si| if (ref_planes.toolEvent(e, box.data(), area, cam.*, si)) continue;
+                // Faces (and reference planes) chosen by a click, as
+                // everywhere in 3D.
+                if (project_tool.proj_tool != v and ref_planes.tool != v) if (shownSpace()) |si| faces.chooseEvent(e, box.data(), v, area, cam.*, si);
                 camera3d.orbitEvent(e, box.data(), area, cam, v, active);
             },
             // The view's keys while it has the keyboard: 3 flat again, 0
@@ -137,9 +140,13 @@ pub fn canvasDepth(v: u8) void {
                 e.handle(@src(), box.data());
                 project_tool.proj_tool = null;
                 app.tell("Project plane onto surface: off. ");
+            } else if (active and ref_planes.tool == v and e.evt.key.code == .escape and e.evt.key.action == .down) {
+                e.handle(@src(), box.data());
+                ref_planes.tool = null;
+                app.tell("Reference plane: off. ");
             } else if (active) if (keymap.match1(e, kmode("view"))) |inv| {
                 if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (flow_edit.canvas_id == null or f != flow_edit.canvas_id.?)) continue;
-                if (inv.action == kact("view.depth") or inv.action == kact("view.depth-beside") or inv.action == kact("view.cut-plane") or inv.action == kact("view.project-plane")) {
+                if (inv.action == kact("view.depth") or inv.action == kact("view.depth-beside") or inv.action == kact("view.cut-plane") or inv.action == kact("view.project-plane") or inv.action == kact("view.reference-plane")) {
                     e.handle(@src(), box.data());
                     _ = app.runAction(inv);
                 } else if (inv.action == kact("view.zoom-fit") or inv.action == kact("view.zoom-all")) {
@@ -188,16 +195,19 @@ pub fn canvasDepth(v: u8) void {
         cut_view.cut_space = if (sid != .none) doc.state.model.spaceIndex(sid) else null;
         defer cut_view.cut_space = null;
         // The chosen face and the one under the pointer, tinted as drawn.
-        faces.tintFaces(v, .{ .mesh = ms, .owners = slot.?.owners }, if (project_tool.proj_tool == v) project_tool.hoverFace() else null, camera3d.viewFree(area));
+        faces.tintFaces(v, .{ .mesh = ms, .owners = slot.?.owners }, if (project_tool.proj_tool == v) project_tool.hoverFace() else if (ref_planes.tool == v) ref_planes.hoverFace() else null, camera3d.viewFree(area));
         drawMesh(v, area, cam.*, ms);
         faces.untint();
+        if (cut_view.cut_space) |si| ref_planes.draw(v, si, area, cam.*);
         if (project_tool.proj_tool == v) if (cut_view.cut_space) |si| project_tool.projPreview(si, area, cam.*);
     }
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
     defer cap.deinit();
     var cb: [200]u8 = undefined;
     if (got) |ms| {
-        if (project_tool.proj_tool == v) {
+        if (ref_planes.tool == v) {
+            cap.addText("Reference plane: click a face, or the canvas's plane; the plane goes there, its normal the face's. Drag turns; 6 or Esc stops.", .{ .color_text = .{ .color = app.colors.guide } });
+        } else if (project_tool.proj_tool == v) {
             const name = if (project_tool.projSketch()) |k| doc.state.model.sketches.items[k].name else "";
             cap.addText(std.fmt.bufPrint(&cb, "Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}) catch "", .{ .color_text = .{ .color = app.colors.guide } });
         } else cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = app.colors.guide } });

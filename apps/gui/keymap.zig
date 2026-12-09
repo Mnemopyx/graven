@@ -220,6 +220,7 @@ pub const action_defs = [_]A{
     // a sketch put on the tangent plane of the face clicked and projected
     // into the object from there.
     .{ .name = "view.project-plane" },
+    .{ .name = "view.reference-plane" },
     // Part Design on the canvas: the chosen panel's outline padded (its
     // holes through), or a sketch on a face padded up from it.
     .{ .name = "tool.pad" },
@@ -544,6 +545,7 @@ pub const binds = [_]B{
     .{ .mode = "view", .chord = "shift+three", .action = "view.depth-beside" },
     .{ .mode = "view", .chord = "four", .action = "view.cut-plane", .arg = -1 },
     .{ .mode = "view", .chord = "five", .action = "view.project-plane" },
+    .{ .mode = "view", .chord = "six", .action = "view.reference-plane" },
     .{ .mode = "view", .chord = "c", .action = "fab.check" },
     // The views, a key each where nothing takes typed text: \ splits side
     // by side (Shift: stacked), Q closes, ` fills the window, ] and [ go

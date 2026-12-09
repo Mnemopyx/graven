@@ -1050,6 +1050,28 @@ def cut_plane():
     return out
 
 
+def reference_plane():
+    """Reference plane (key 6 in a 3D view): a plane stood on a solid's
+    face where it was clicked (the hot point, its origin), its x and y
+    axes drawn from there."""
+    P = lambda x, y, z: iso(x, y, z, o=(12, 15.6), u=3.6)
+    out = []
+    # The solid: a slab, its right and front sides, then its top.
+    out += polygon([P(1.6, -1.6, 0), P(1.6, 1.6, 0), P(1.6, 1.6, -0.7), P(1.6, -1.6, -0.7)], "neutral")
+    out += polygon([P(-1.6, 1.6, 0), P(1.6, 1.6, 0), P(1.6, 1.6, -0.7), P(-1.6, 1.6, -0.7)], "neutral")
+    out += polygon([P(-1.6, -1.6, 0), P(1.6, -1.6, 0), P(1.6, 1.6, 0), P(-1.6, 1.6, 0)], "base")
+    # The plane made: upright on the top, across it.
+    out += polygon([P(-1.3, 0, 0), P(1.3, 0, 0), P(1.3, 0, 2.7), P(-1.3, 0, 2.7)], "subject")
+    # Its axes from the origin: x along the face, y up the plane.
+    o = P(0, 0, 0.0)
+    ax = P(1.05, 0, 0)
+    ay = P(0, 0, 2.0)
+    out += note(arrow(o[0], o[1], ax[0], ax[1], 1.8))
+    out += note(arrow(o[0], o[1], ay[0], ay[1], 1.8))
+    out += hot(o[0], o[1], 1.7)
+    return out
+
+
 def space_project():
     """A project's home: a folder."""
     back = [(2, 4.5), (9, 4.5), (11, 7), (22, 7), (22, 19.5), (2, 19.5)]
@@ -1159,6 +1181,7 @@ ICONS = {
     "space-project": space_project(),
     # A 3D view's tools.
     "project-plane": project_plane(),
+    "reference-plane": reference_plane(),
     "tool-pad": tool_pad(),
     "tool-pocket": tool_pocket(False),
     "tool-pocket-through": tool_pocket(True),

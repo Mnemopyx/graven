@@ -73,6 +73,7 @@ const draw3d = @import("view3d/draw3d.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
 const project_tool = @import("view3d/project_tool.zig");
 const faces3d = @import("view3d/faces.zig");
+const ref_planes = @import("view3d/ref_planes.zig");
 const shade3d = @import("view3d/shade3d.zig");
 const samples = @import("samples.zig");
 const test_api = @import("test_api.zig");
@@ -312,6 +313,8 @@ pub const Context = union(enum) {
     /// A face of what a 3D view shows (`view3d/faces.zig`): its object
     /// and its number there.
     face: faces3d.FaceRef,
+    /// A reference plane of a space, in 3D (`view3d/ref_planes.zig`).
+    ref_plane: ObjectId,
     /// A grid on a panel.
     grid: struct { parent: Parent, index: usize },
     /// A table set straight on a workspace or panel (plan 4).
@@ -379,6 +382,7 @@ pub const Context = union(enum) {
             .image => "Reference image",
             .generated => "Generated object",
             .face => "Face",
+            .ref_plane => "Reference plane",
             .guide => "Construction line",
             .sketch => "Sketch inset",
             .sketches => "Sketches",
@@ -3628,6 +3632,7 @@ fn frame() !dvui.App.Result {
             };
         };
     }
+    ref_planes.samplePoll();
     if (samples.sample_sketch_space) {
         samples.sample_sketch_space = false;
         sketch_mode.newSketchInOwnSpace();
@@ -5631,8 +5636,16 @@ pub fn runAction(inv: keymap.Invocation) bool {
             return sketch_mode.otherViewport(true);
         },
         kact("view.depth-beside") => return sketch_mode.otherViewport(true),
+        kact("view.reference-plane") => {
+            if (!vl.views[vl.active].solid) return false;
+            if (!(openCanvas() and doc.shown_space < doc.state.model.spaces.items.len)) return false;
+            ref_planes.toggle(vl.active, doc.shown_space);
+            dvui.refresh(null, @src(), null);
+            return true;
+        },
         kact("view.project-plane") => {
             if (!vl.views[vl.active].solid) return false;
+            ref_planes.tool = null;
             if (project_tool.proj_tool != null) {
                 project_tool.proj_tool = null;
                 tell("Project plane onto surface: off. ");
@@ -5793,6 +5806,7 @@ fn contextValid(c: Context) bool {
             .reference => |r| m.reference3dIndex(r.reference) != null and m.tileIndex(r.tile) != null,
             .plane => true,
         },
+        .ref_plane => |id| m.refPlanePtr(id) != null,
         .grid => |g| m.hasParent(g.parent) and g.index < m.gridsIn(g.parent).len,
         .table => |t| m.hasParent(t.parent) and for (m.tablesIn(t.parent)) |ct| {
             if (ct.id == t.id) break true;
@@ -7239,7 +7253,7 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .flow => |id| if (doc.state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheet_view.sheetCovers(id, t.id),
-        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .face, .figure_place, .constraints, .constraint, .table, .extensions, .extension => false,
+        .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .face, .ref_plane, .figure_place, .constraints, .constraint, .table, .extensions, .extension => false,
     };
 }
 
@@ -19522,6 +19536,7 @@ fn properties() !void {
         .reference3d => |i| sketch_palette.reference3dProperties(i),
         .generated => |id| gen_objects.generatedProperties(id),
         .face => |f| faces3d.faceProperties(f),
+        .ref_plane => |id| ref_planes.properties(id),
         .grid => |g| try canvas_grids.gridProperties(g.parent, g.index),
         .prototypes => propText("Prototypes", "{d}", .{doc.state.model.prototypes.items.len}, 1),
         .prototype => |id| {
