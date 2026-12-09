@@ -151,6 +151,10 @@ pub const action_defs = [_]A{
     .{ .name = "file.save" },
     // Developer mode (maturity.zig): unfinished features shown, or not.
     .{ .name = "tools.developer-mode" },
+    // The Settings space (settings_view.zig): its tab brought forward, or
+    // a second one opened.
+    .{ .name = "settings.open" },
+    .{ .name = "settings.open-another" },
     // The object inspector (a developer tool: shown in developer mode).
     .{ .name = "tools.inspector" },
     // Wasm widgets (prototype; developer mode only): a sample module's window.

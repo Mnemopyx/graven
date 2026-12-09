@@ -55,6 +55,12 @@ pub const Ext = struct {
     wasm: []const u8,
     /// Where it was installed from (empty: built in).
     path: []const u8 = "",
+    /// Removed in the extension manager: its package deleted; a loaded one
+    /// runs on until Graven quits (no unloading yet).
+    removed: bool = false,
+    /// How long loading it took (module loaded, instantiated, init() run),
+    /// in nanoseconds; 0 until it is.
+    load_ns: u64 = 0,
     started: bool = false,
     failed: ?[]const u8 = null,
     module: c.wasm_module_t = null,
@@ -190,10 +196,7 @@ pub fn loadInstalled() void {
         x.started = true;
         fail(x, why);
     };
-    const folder = if (platform.env("GRAVEN_EXTENSIONS")) |f| a.dupe(u8, f) catch return else blk: {
-        const d = platform.appDir(a, .data) catch return;
-        break :blk std.fs.path.join(a, &.{ d, "extensions" }) catch return;
-    };
+    const folder = extensionsFolder() orelse return;
     const io = dvui.io;
     var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return;
     defer dir.close(io);
@@ -239,6 +242,76 @@ fn installed(a: std.mem.Allocator, dir: std.Io.Dir, name: []const u8, path: []co
         .path = path,
     };
     exts = store[0 .. exts.len + 1];
+    return null;
+}
+
+/// The extensions folder: `GRAVEN_EXTENSIONS`, else `<data>/extensions`
+/// (kept for the run); null when there is no data folder.
+pub fn extensionsFolder() ?[]const u8 {
+    const held = struct {
+        var path: ?[]const u8 = null;
+    };
+    if (held.path) |p| return p;
+    const a = std.heap.page_allocator;
+    held.path = if (platform.env("GRAVEN_EXTENSIONS")) |f| a.dupe(u8, f) catch return null else blk: {
+        const d = platform.appDir(a, .data) catch return null;
+        break :blk std.fs.path.join(a, &.{ d, "extensions" }) catch return null;
+    };
+    return held.path;
+}
+
+/// Installs the extension packaged in zip `src` (the owner, 2026-12-07:
+/// local zips only): copied into the extensions folder as `<id>.zip` and
+/// listed, not loaded. Why not, if it was not.
+pub fn install(src: []const u8) ?[]const u8 {
+    const a = std.heap.page_allocator;
+    const io = dvui.io;
+    const pkg = std.Io.Dir.cwd().readFileAlloc(io, src, a, .limited(256 << 20)) catch return "the file could not be read";
+    defer a.free(pkg);
+    const te = ext_package.entry(pkg, ext_package.toml_name) orelse return "it is not an extension: it holds no extension.toml";
+    const toml = ext_package.read(a, te) catch return "its extension.toml could not be unpacked";
+    var doc = config.toml.parse(a, toml, null) catch return "its extension.toml could not be read";
+    defer doc.deinit();
+    const idv = doc.get("extension.id") orelse return "its extension.toml names no [extension] id";
+    if (idv != .string or idv.string.len == 0) return "its extension.toml names no [extension] id";
+    const id = idv.string;
+    for (id) |ch| if (!(std.ascii.isAlphanumeric(ch) or ch == '-' or ch == '_' or ch == '.')) return "its id has characters a file name cannot hold";
+    for (exts) |x| if (std.mem.eql(u8, x.id, id) and !x.removed) {
+        return if (x.path.len == 0) "a built-in extension has its id" else "an extension of that id is installed: remove it first";
+    };
+    const folder = extensionsFolder() orelse return "there is no extensions folder";
+    std.Io.Dir.cwd().createDirPath(io, folder) catch return "the extensions folder could not be made";
+    var dir = std.Io.Dir.cwd().openDir(io, folder, .{}) catch return "the extensions folder could not be opened";
+    defer dir.close(io);
+    const name = std.fmt.allocPrint(a, "{s}.zip", .{id}) catch return "out of memory";
+    const path = std.fs.path.join(a, &.{ folder, name }) catch return "out of memory";
+    dir.writeFile(io, .{ .sub_path = name, .data = pkg }) catch return "it could not be written into the extensions folder";
+    if (installed(a, dir, name, path)) |why| {
+        dir.deleteFile(io, name) catch {};
+        return why;
+    }
+    return null;
+}
+
+/// Removes installed extension `index`: its package deleted from the
+/// extensions folder. A loaded one runs on until Graven quits. Built-ins
+/// cannot be removed. Why not, if it was not.
+pub fn remove(index: usize) ?[]const u8 {
+    if (index >= exts.len) return "no such extension";
+    const x = &exts[index];
+    if (x.path.len == 0) return "a built-in extension cannot be removed";
+    if (x.removed) return null;
+    std.Io.Dir.cwd().deleteFile(dvui.io, x.path) catch |e| if (e != error.FileNotFound) return "its package could not be deleted";
+    x.removed = true;
+    return null;
+}
+
+/// Deletes refused package `k` (one that could not be loaded) from the
+/// extensions folder, and forgets it.
+pub fn removeRefused(k: usize) ?[]const u8 {
+    if (k >= refused.items.len) return "no such package";
+    std.Io.Dir.cwd().deleteFile(dvui.io, refused.items[k].path) catch |e| if (e != error.FileNotFound) return "it could not be deleted";
+    _ = refused.orderedRemove(k);
     return null;
 }
 
@@ -585,6 +658,8 @@ pub fn isLoaded(index: usize) bool {
 /// Module `x` loaded and instantiated, its init() run: once.
 fn start(x: *Ext) void {
     x.started = true;
+    const t0 = std.Io.Clock.awake.now(dvui.io);
+    defer x.load_ns = @intCast(@max(0, t0.untilNow(dvui.io, .awake).toNanoseconds()));
     if (!runtime_started) startRuntime();
     if (runtime_failed) |m| return fail(x, m);
     x.bytes = std.heap.page_allocator.dupe(u8, x.wasm) catch return fail(x, "out of memory");

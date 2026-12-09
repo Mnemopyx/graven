@@ -47,6 +47,12 @@ pub const Icon = enum {
     eye,
     eye_slash,
     dots_six_vertical,
+    sliders_horizontal,
+    code,
+    palette,
+    arrow_up,
+    arrow_down,
+    play,
 
     /// The SVG, as Phosphor ships it ("push-pin-duotone.svg").
     fn svg(comptime i: Icon) []const u8 {

@@ -812,7 +812,7 @@ pub fn ribbon() void {
     switch (app.activeKind()) {
         .sheet => return sheet_view.sheetRibbon(),
         .manufacture => return manufacture_view.planRibbon(),
-        .home, .extension => return,
+        .home, .extension, .settings => return,
         .canvas => {},
     }
     app.toolPalette();

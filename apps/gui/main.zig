@@ -31,6 +31,7 @@ const editor_fonts = @import("graven_editor_fonts");
 const richtext = @import("graven_richtext");
 const icons = @import("icons.zig");
 const ext_icon = @import("ext_icon.zig");
+const settings_view = @import("settings_view.zig");
 const menus = @import("menus.zig");
 const maturity = @import("maturity.zig");
 const wasm_widgets = @import("wasm_widgets.zig");
@@ -954,7 +955,7 @@ fn projectsFolder(a: std.mem.Allocator) []const u8 {
 }
 
 /// The projects folder as the start screen shows it: the home folder as ~.
-fn projectsFolderShown(a: std.mem.Allocator) []const u8 {
+pub fn projectsFolderShown(a: std.mem.Allocator) []const u8 {
     const f = projectsFolder(a);
     const h = platform.home() orelse return f;
     if (std.mem.startsWith(u8, f, h) and f.len > h.len) return std.fmt.allocPrint(a, "~{s}", .{f[h.len..]}) catch f;
@@ -3811,6 +3812,8 @@ fn frame() !dvui.App.Result {
         // GRAVEN_INSPECTOR set: the object inspector opens at start (in
         // developer mode only, as from its menu item).
         if (platform.env("GRAVEN_INSPECTOR") != null) inspector.open = true;
+        // GRAVEN_SETTINGS=extensions (a section): Settings open at start.
+        if (platform.env("GRAVEN_SETTINGS")) |v| settings_pending = std.meta.stringToEnum(settings_view.Section, v) orelse .general;
         frame_log = platform.env("GRAVEN_FRAME_LOG") != null;
         keymap.log = platform.env("GRAVEN_KEY_LOG") != null;
         if (platform.env("GRAVEN_DUMP_OUTLINES")) |v| dump_path = v;
@@ -4059,7 +4062,7 @@ pub const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane,
 // over it, so a failed save never leaves half a file. New, Open and Quit
 // with unsaved changes first ask whether to save them.
 
-const FilePromptKind = enum { open_project, save_project, export_part, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_mesh, export_drawing, export_drawing_outlined, open_profile, import_colours };
+const FilePromptKind = enum { install_extension, open_project, save_project, export_part, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_mesh, export_drawing, export_drawing_outlined, open_profile, import_colours };
 /// A file name is being asked for.
 var file_prompt: ?FilePromptKind = null;
 var file_prompt_new = false;
@@ -4224,7 +4227,7 @@ pub fn stamp(buf: []u8, seconds: i64, sep: u8) []const u8 {
     return std.fmt.bufPrint(buf, "{d}-{d:0>2}-{d:0>2} {d:0>2}{c}{d:0>2}", .{ yd.year, md.month.numeric(), md.day_index + 1, ds.getHoursIntoDay(), sep, ds.getMinutesIntoHour() }) catch "";
 }
 
-var autosave_minutes: u32 = 2;
+pub var autosave_minutes: u32 = 2;
 /// Another run has written to the file: the write of this kind waits for
 /// the user's choice.
 pub var contention: ?history.WriteKind = null;
@@ -5146,6 +5149,7 @@ pub fn systemFileDialog() bool {
 /// it reads; to save or export, a name to write. Null when cancelled.
 fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
     return switch (kind) {
+        .install_extension => dvui.dialogNativeFileOpen(a, .{ .title = "Install an extension from its .zip", .filters = &.{"*.zip"}, .filter_description = "Graven extensions" }) catch null,
         .open_project => dvui.dialogNativeFileOpen(a, .{ .title = "Open a project", .filters = &.{graven_project.file_name}, .filter_description = "Graven projects" }) catch null,
         .save_project => if (dvui.dialogNativeFolderSelect(a, .{ .title = "Save the project in a folder" }) catch null) |d| (a.dupeSentinel(u8, d, 0) catch null) else null,
         .load_part, .reference_part => dvui.dialogNativeFileOpen(a, .{ .title = if (kind == .load_part) "Load a part into the project" else "Refer to a part where it is", .filters = &.{"*" ++ doc_ext}, .filter_description = "Graven parts" }) catch null,
@@ -5172,6 +5176,7 @@ fn systemFileChoice(a: std.mem.Allocator, kind: FilePromptKind) ?[:0]const u8 {
 /// What the file prompt does with the file chosen.
 fn fileChosen(kind: FilePromptKind, path: []const u8) void {
     switch (kind) {
+        .install_extension => settings_view.installFrom(path),
         .open_project => openProject(path),
         .save_project => saveProjectTo(path),
         .export_part => exportSelfContained(path),
@@ -5256,6 +5261,7 @@ fn filePrompt(kind: FilePromptKind) void {
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
     defer body.deinit();
     dvui.labelNoFmt(@src(), switch (kind) {
+        .install_extension => "Install an extension (its .zip)",
         .open_project => "Open a project (its folder, or its graven-project.toml)",
         .save_project => "Save the project in a folder",
         .export_part => "Export the part, self-contained (its images and STEP files in it), to share",
@@ -5321,7 +5327,7 @@ fn filePrompt(kind: FilePromptKind) void {
         keyButton(@src(), switch (kind) {
             .open, .open_project, .load_part, .reference_part => "open",
             .save_project => "save",
-            .add_file, .add_link => "use",
+            .add_file, .add_link, .install_extension => "use",
             .save_as => "save",
             .import_text, .import_sheet, .import_figure, .replace_figure, .import_colours => "import",
             .open_profile => "use",
@@ -6330,6 +6336,8 @@ fn resetLayout() void {
 
 /// GRAVEN_WASM: an extension's tabs to open once a part is.
 var ext_open_pending = false;
+/// GRAVEN_SETTINGS: the Settings section to open once the window is up.
+var settings_pending: ?settings_view.Section = null;
 
 /// Whether an extension space's viewport is open.
 pub fn extensionOpen() bool {
@@ -6840,6 +6848,10 @@ fn overlays() !void {
         // GRAVEN_PROJECT=1: a sketch projected into the placed object.
         if (platform.env("GRAVEN_PROJECT")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) samples.projectionSample(v);
     }
+    if (settings_pending) |sec| if (env_sheet_frames >= 5) {
+        settings_pending = null;
+        settings_view.show(sec, false);
+    };
     if (image_prompt) imagePrompt();
     if (file_prompt) |kind| filePrompt(kind);
     if (doc.constrain_prompt != null) canvas_pointer.constrainPromptWindow();
@@ -8106,7 +8118,7 @@ pub fn docColor(c: dvui.Color) dvui.Color {
     return display.fix(canvas_theme.lit(c));
 }
 
-fn setCanvasTheme(t: canvas_theme.Theme) void {
+pub fn setCanvasTheme(t: canvas_theme.Theme) void {
     canvas_theme.current = t;
     setPalette();
     doc.state.status = switch (t) {
@@ -8211,7 +8223,7 @@ pub fn activateView(to: u8) void {
 }
 
 /// The views back to one canvas view, as a document starts.
-fn resetViews() void {
+pub fn resetViews() void {
     for (&view_slots) |*sl| {
         if (sl.flat) |*f| f.arena.deinit();
         sl.* = .{};
@@ -8417,13 +8429,14 @@ fn viewLabel(buf: []u8, i: u8) []const u8 {
     var own: [96]u8 = undefined;
     const label = viewLabelOwn(&own, i);
     // Several parts open: whose view it is.
-    if (doc.open_parts.items.len < 2 or vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "{s}", .{label}) catch label;
+    if (doc.open_parts.items.len < 2 or vl.views[i].kind == .home or vl.views[i].kind == .settings) return std.fmt.bufPrint(buf, "{s}", .{label}) catch label;
     return std.fmt.bufPrint(buf, "{s} · {s}", .{ doc.state.file_name, label }) catch label;
 }
 
 fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     // The kind of space is the tab's icon (the owner, 2026-12-09): the name alone.
     if (vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "{s}", .{projectName()}) catch "Project";
+    if (vl.views[i].kind == .settings) return i18n.text("Settings");
     if (vl.views[i].kind == .extension) {
         const name = wasm_widgets.exts[@min(vl.views[i].target, wasm_widgets.exts.len - 1)].name;
         if (!vl.views[i].solid) return name;
@@ -8858,12 +8871,12 @@ fn tabUnderline(tab: dvui.Rect.Physical, strip: dvui.Rect.Physical, active: bool
 }
 
 /// The icon (in the icon files) of the kind of space view `v` shows:
-/// drawn on its tab before its name (the owner, 2026-12-09). A settings
-/// space gets "space-settings" once it is a view of its own.
+/// drawn on its tab before its name (the owner, 2026-12-09).
 fn spaceIconName(v: u8) []const u8 {
     return switch (vl.views[v].kind) {
         .home => "space-project",
         .extension => "extensions",
+        .settings => "space-settings",
         .sheet => "space-sheet",
         .manufacture => "space-manufacture",
         .canvas => blk: {
@@ -8972,6 +8985,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
         .canvas => canvasView(shown),
         .home => homeView(),
         .extension => extensionView(shown),
+        .settings => settings_view.view(shown),
         .sheet, .manufacture => {
             const was = doc.cur_part;
             if (!doc.enterViewPart(shown)) return;
@@ -18754,7 +18768,7 @@ const handlers_canvas = [_]ButtonHandler{
 };
 
 /// The buttons' effects (an unknown action fails the build), by area.
-const button_handlers = handlers_shell ++ handlers_sketch ++ handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture;
+const button_handlers = handlers_shell ++ handlers_sketch ++ handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture ++ settings_view.handlers;
 
 /// The context panel (a grid's or an instance's too), if any.
 pub fn contextPanel() ?usize {
@@ -19617,33 +19631,10 @@ fn properties() !void {
 fn extensionsProperties() void {
     propText("Extensions", "{d}", .{wasm_widgets.exts.len}, 9700);
     propText("Refused", "{d}", .{wasm_widgets.refused.items.len}, 9701);
+    actionButton(@src(), "extensions.manage", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
     for (wasm_widgets.refused.items, 0..) |r, i| {
         dvui.labelNoFmt(@src(), std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}: {s}", .{ std.fs.path.basename(r.path), r.why }) catch r.why, .{}, .{ .id_extra = i, .expand = .horizontal, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = colors.overflow } });
     }
-}
-
-/// Whether the auto-load list (`extensions.autoload`) names extension `id`.
-fn autoLoads(id: []const u8) bool {
-    const ps = &(prefs_store orelse return false);
-    const v = ps.get("extensions.autoload") orelse return false;
-    if (v != .array) return false;
-    for (v.array) |e| if (e == .string and std.mem.eql(u8, e.string, id)) return true;
-    return false;
-}
-
-/// Extension `id` put on (at the end) or taken off the auto-load list, the
-/// preferences written at once.
-fn setAutoLoad(id: []const u8, on: bool) void {
-    const ps = &(prefs_store orelse return);
-    const a = std.heap.page_allocator;
-    var list: std.ArrayList(settings_file.Value) = .empty;
-    if (ps.get("extensions.autoload")) |v| if (v == .array) for (v.array) |e| {
-        if (e == .string and std.mem.eql(u8, e.string, id)) continue;
-        list.append(a, e) catch return;
-    };
-    if (on) list.append(a, .{ .string = id }) catch return;
-    ps.put("extensions.autoload", .{ .array = list.items }, .shared);
-    if (ps.save(dvui.io)) |msg| tell(msg);
 }
 
 /// One extension, as its extension.toml describes it.
@@ -19657,10 +19648,10 @@ fn extensionProperties(i: usize) void {
     propText("Source", "{s}", .{if (x.path.len > 0) x.path else "built in"}, 9714);
     propText("State", "{s}", .{if (!x.started) "not loaded" else if (x.failed) |_| "failed to load" else "loaded"}, 9715);
     if (x.failed) |why| propText("Why", "{s}", .{why}, 9716);
-    var auto = autoLoads(x.id);
+    var auto = settings_view.autoLoadPos(x.id) != null;
     if (dvui.checkbox(@src(), &auto, i18n.text("Load at start"), .{ .tag = "extension.load-at-start", .margin = .{ .y = 4 } }) or pressedByScript("extension.load-at-start")) {
-        if (pressedByScript("extension.load-at-start")) auto = !autoLoads(x.id);
-        setAutoLoad(x.id, auto);
+        if (pressedByScript("extension.load-at-start")) auto = settings_view.autoLoadPos(x.id) == null;
+        settings_view.setAutoLoad(x.id, auto);
     }
     if (x.description.len > 0) {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .y = 6, .h = 6 } });

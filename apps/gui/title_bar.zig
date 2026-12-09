@@ -164,6 +164,8 @@ pub fn titleBar() ?dvui.App.Result {
         // On the start screen there is no document to name.
         if (app.canvas_prompt) {
             dvui.labelNoFmt(@src(), "Graven", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+        } else if (app.activeKind() == .settings) {
+            dvui.labelNoFmt(@src(), "Settings", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else if (app.activeKind() == .home) {
             // The project's home page: the project.
             dvui.labelNoFmt(@src(), app.projectName(), .{}, .{ .font = app.styled(.theme(.body), app.project_dir == null), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
@@ -173,8 +175,8 @@ pub fn titleBar() ?dvui.App.Result {
             // Kept in sight: nothing will be written to it.
             if (doc.hist.read_only) dvui.labelNoFmt(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         }
-        if (app.activeKind() != .home) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        if (app.activeKind() == .home) {} else if (app.openCanvas()) {
+        if (app.activeKind() != .home and app.activeKind() != .settings) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+        if (app.activeKind() == .home or app.activeKind() == .settings) {} else if (app.openCanvas()) {
             var tb: [64]u8 = undefined;
             const t = if (app.canvas_prompt or doc.state.model.isEmptyPart()) "Start" else if (!doc.state.model.isCanvas(doc.shown_space) and doc.shown_space < doc.state.model.spaces.items.len) std.fmt.bufPrint(&tb, "{s}, {s}", .{ doc.state.model.spaces.items[doc.shown_space].name, doc.state.model.units.symbol() }) catch "Frame" else std.fmt.bufPrint(&tb, "Canvas, {s}", .{doc.state.model.units.symbol()}) catch "Canvas";
             dvui.labelNoFmt(@src(), t, .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
@@ -543,6 +545,8 @@ fn menu() ?dvui.App.Result {
     if (app.tmenuE(@src(), "menu.tools", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
+        if (menuAction("menu.tools.settings", false, "global", kact("settings.open"), 0, false, 5)) m.close();
+        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 6 });
         if (menuAction("menu.tools.developer-mode", maturity.on, "global", kact("tools.developer-mode"), 0, false, 1)) m.close();
         // Developer tools, below it: shown in developer mode only.
         if (maturity.on) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 2 });

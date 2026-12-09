@@ -26,6 +26,10 @@ pub const Kind = enum {
     /// target the built-in extension's index. A `solid` one is its result's
     /// viewport, in 3D.
     extension,
+    /// The Settings space (the owner, 2026-12-07): preferences in widgets,
+    /// one tab unless opened again on purpose; its target the section
+    /// shown (settings_view.zig).
+    settings,
 };
 
 /// A view: what it shows, and where it looks (a canvas's centre, mm, and
