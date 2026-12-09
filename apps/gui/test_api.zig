@@ -147,6 +147,16 @@ pub const testing_api = struct {
         return app.view_preview[v];
     }
     /// The active view's index.
+    /// Every other tab of the active view closed (a new project's empty
+    /// part's tab, when an example opened beside it).
+    pub fn closeOtherTabs() void {
+        const leaf = app.vl.leafOf(app.vl.active) orelse return;
+        while (app.vl.nodes[leaf].tab_count > 1) {
+            const tabs = app.vl.nodes[leaf].tabList();
+            const other = if (tabs[0] != app.vl.active) tabs[0] else tabs[1];
+            app.closeView(other);
+        }
+    }
     pub fn activeIndex() u8 {
         return app.vl.active;
     }

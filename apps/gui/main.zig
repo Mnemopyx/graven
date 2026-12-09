@@ -620,8 +620,15 @@ fn namePart() void {
     while (n < 1000) : (n += 1) {
         var nb: [32]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "Part {d}", .{n}) catch return;
+        // Taken when an open part has that name, or the file it gives
+        // ("Part 1": part-1.graven) once kept in the project.
+        var kb: [64]u8 = undefined;
+        const key = graven_project.keyFrom(&kb, name);
         const taken = for (0..doc.open_parts.items.len) |i| {
-            if (i != doc.cur_part and std.mem.eql(u8, partName(i), name)) break true;
+            if (i == doc.cur_part) continue;
+            const other = partName(i);
+            var ob: [64]u8 = undefined;
+            if (std.mem.eql(u8, other, name) or std.mem.eql(u8, graven_project.keyFrom(&ob, std.fs.path.stem(other)), key)) break true;
         } else false;
         if (!taken) {
             // Kept for the session, as a file's name is (a few bytes).
@@ -14952,6 +14959,7 @@ fn moveInStack(space: usize, entries: []const canvas_grids.StackEntry, r: usize,
     std.mem.copyBackwards(canvas_grids.StackEntry, order[to + 1 .. m], order[to .. m - 1]);
     order[to] = entries[from];
     // A document layer: its new index among the document's.
+    var step_made = false;
     switch (entries[from]) {
         .doc => |li| {
             var new_li: usize = 0;
@@ -14959,10 +14967,12 @@ fn moveInStack(space: usize, entries: []const canvas_grids.StackEntry, r: usize,
                 new_li += 1;
             };
             moveLayerTo(space, li, new_li);
+            step_made = true;
         },
         .view => {},
     }
-    // Each view layer: how many document layers now lie below it.
+    // Each view layer: how many document layers now lie below it, part of
+    // the same undo step.
     var docs: u16 = 0;
     const n = doc.state.model.spaces.items[space].layers.items.len;
     for (order[0..m]) |e| switch (e) {
@@ -14972,7 +14982,10 @@ fn moveInStack(space: usize, entries: []const canvas_grids.StackEntry, r: usize,
             const below: u16 = if (docs >= n) canvas_grids.view_top else docs;
             if (st.below != below) {
                 st.below = below;
-                canvas_grids.setOverlay(space, v, st);
+                if (step_made) {
+                    _ = doc.hist.join(&doc.state.model, .setOverlay, .{ space, v.overlay(), st.shown, st.below }) catch {};
+                } else canvas_grids.setOverlay(space, v, st);
+                step_made = true;
             }
         },
     };
@@ -15827,7 +15840,7 @@ fn dispatchButtons() void {
 }
 
 /// The button actions `runButtonAction` handles in its own switch.
-const switch_handled = [_][]const u8{ "track.make-tracks", "track.remove", "track.name-tiles", "panel.name-tiles", "track.flow.show", "track.flow.join-after", "track.flow.take-out", "flows.new", "flow.remove", "panel.edit", "panel.release", "dialog.confirm", "dialog.cancel", "flow-style.update-style-for-all-flows", "flow-style.clear-overrides", "flow-style.save-as-template" };
+const switch_handled = [_][]const u8{ "track.make-tracks", "track.remove", "track.name-tiles", "panel.name-tiles", "track.flow.show", "track.flow.join-after", "track.flow.take-out", "flows.new", "flow.remove", "flow.open", "flow.make-independent", "panel.edit", "panel.release", "dialog.confirm", "dialog.cancel", "flow-style.update-style-for-all-flows", "flow-style.clear-overrides", "flow-style.save-as-template" };
 
 /// Whether a button's action has a handler (every one should: a test
 /// checks).
@@ -18893,7 +18906,10 @@ pub fn propText(name: []const u8, comptime fmt: []const u8, args: anytype, n: us
 
 /// A read-only property; `default` marks a value the app chose.
 pub fn propValue(name: []const u8, default: bool, comptime fmt: []const u8, args: anytype, n: usize) void {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    // Told apart by name too: two rows with the same `n` and different
+    // names are two rows.
+    const id_extra = n +% @as(usize, @truncate(std.hash.Wyhash.hash(0, name)));
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id_extra });
     defer row.deinit();
     next_kind = .value;
     tagParent(name);

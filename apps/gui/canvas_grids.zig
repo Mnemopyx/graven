@@ -1612,7 +1612,7 @@ pub const ViewLayer = enum {
     }
 
     /// The document's name for it.
-    fn overlay(v: ViewLayer) layout.model.Overlay {
+    pub fn overlay(v: ViewLayer) layout.model.Overlay {
         return @fromBackingInt(@intCast(@backingInt(v)));
     }
 

@@ -1037,7 +1037,7 @@ pub const all = [_]Element{
     .{ .id = "sheets.add-my-filaments", .kind = .button, .label = "My 3D printing filaments", .tip = "Your own sheet of filaments to edit, started from Graven's generic list (name, material, color, finish: matte, satin, glossy, silk, translucent; gloss and metallic 0 to 1): what extensions offer to show their results in, ahead of the built-in list" },
     .{ .id = "colour.choose", .kind = .button, .label = "Choose a color", .tip = "The document's colors and the named colors to choose from, with a search" },
     .{ .id = "colour.filter", .kind = .field, .label = "Find a color" },
-    .{ .id = "colour.choices.*", .kind = .button, .label = "A color to take" },
+    .{ .id = "colour.choices.*", .kind = .item, .label = "A color to take" },
     .{ .id = "sheets.add-css-colours", .kind = .button, .label = "CSS named colors", .tip = "Add the built-in sheet of the 148 CSS named colors (steelblue, gold, ...) with their sRGB values to the document, read-only" },
     .{ .id = "sheets.import-colours", .kind = .button, .label = "Import colors…", .tip = "Read a palette (Adobe swatch exchange .ase, GIMP .gpl, or a CSV of names and colors) into a color sheet of the document: its names are offered for pens and fills" },
     .{ .id = "sheets.make-interface-sheet", .kind = .button, .label = "Make an interface sheet", .tip = "A text sheet of the interface's labels, a row each: what a language column of it says, the interface says" },

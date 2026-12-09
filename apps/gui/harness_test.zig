@@ -332,7 +332,7 @@ test "parts: two open at once, the second started with a sketch and no canvas; c
     try r.key(.m, .none);
     try r.key(.c, .none);
     try std.testing.expectEqual(@as(usize, 1), api.partCount());
-    try std.testing.expectEqualStrings("Part 1", api.partName_());
+    try std.testing.expectEqualStrings("part-1.graven", api.partName_());
     try r.run("file.new");
     try std.testing.expectEqual(@as(usize, 2), api.partCount());
     try std.testing.expect(api.model().isEmptyPart());
@@ -343,14 +343,14 @@ test "parts: two open at once, the second started with a sketch and no canvas; c
     try std.testing.expectEqual(@as(?usize, null), api.model().canvasIndex());
     try std.testing.expectEqual(@as(u32, 2), api.activeView().part);
     // Both listed at the Browser's top.
-    _ = try r.tagStarting("tree/Part 1");
-    _ = try r.tagStarting("tree/Part 2");
+    _ = try r.tagStarting("tree/part-1.graven");
+    _ = try r.tagStarting("tree/part-2.graven");
     // Its sketch is unsaved: asked about first.
     try r.run("file.close-part");
     try std.testing.expectEqual(@as(usize, 2), api.partCount());
     try r.press("dialog.leave.don-t-save");
     try std.testing.expectEqual(@as(usize, 1), api.partCount());
-    try std.testing.expectEqualStrings("Part 1", api.partName_());
+    try std.testing.expectEqualStrings("part-1.graven", api.partName_());
     try std.testing.expectEqual(@as(usize, 1), api.model().spaces.items.len);
 }
 
@@ -517,6 +517,14 @@ fn typeTile(r: *Run, w: f64) !void {
     const digit = [1]u8{"1234567890"[i]};
     try dvui.testing.writeText(&digit);
     try r.frames(1);
+}
+
+/// A new canvas opens at 1:1 on its origin (the owner, 2026-12-07), which
+/// puts the 0–200 mm these tests draw in partly off the canvas: the view
+/// moved to show them.
+fn wideView(r: *Run) !void {
+    api.setView(100, 60, 3);
+    try r.frames(2);
 }
 
 fn screen(p: struct { f64, f64 }) !dvui.Point.Physical {
@@ -1335,21 +1343,21 @@ test "a click on a key makes the key the context, its properties shown" {
     try r.clickAt(api.tileCenter("K2").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
     // Likewise with its panel chosen in the Browser first.
-    try r.click("tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)");
+    try r.click("tree/pc-keyboard.graven/Canvas, mm/PC keyboard (ANSI 104)");
     try r.clickAt(api.tileCenter("K3").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
     _ = try r.rectOf("tile.gap-before");
     // And after the flow cursor has been in its track, then the track and
     // the panel chosen in the Browser (as when keys are filled in).
-    try r.click("tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)/Row2");
+    try r.click("tree/pc-keyboard.graven/Canvas, mm/PC keyboard (ANSI 104)/Row2");
     try r.clickAt(try screen(.{ 400, 100 }));
-    try r.click("tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)/Row2");
-    try r.click("tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)");
+    try r.click("tree/pc-keyboard.graven/Canvas, mm/PC keyboard (ANSI 104)/Row2");
+    try r.click("tree/pc-keyboard.graven/Canvas, mm/PC keyboard (ANSI 104)");
     try r.clickAt(api.tileCenter("K4").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
 }
 
-test "after Tab hunts a Ctrl-click selection, the keyboard stays with the canvas" {
+test "after a Ctrl-click selection, Tab leaves the keyboard with the canvas" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
@@ -1357,9 +1365,11 @@ test "after Tab hunts a Ctrl-click selection, the keyboard stays with the canvas
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "HP-15C keypad");
-    // Ctrl-click near a key's edge: the nearest container is selected.
+    // Ctrl-click on a key: the container there selected (as Shift-click
+    // does; the edge hunt Ctrl-click once started is gone, Tab taken
+    // with nothing to hunt to).
     const p = api.gridPoint(api.panelNamed("HP-15C keys").?, 0, 0, 0).?;
-    try r.ctrlClickAt(.{ .x = p.x + 30, .y = p.y });
+    try r.ctrlClickAt(p);
     try std.testing.expect(api.selectionCount() > 0);
     try std.testing.expect(api.canvasHasKeyboard());
     for (0..3) |_| {
@@ -1464,13 +1474,13 @@ test "the log: what is said collects, a repeat counted; the checks' counts noted
     try std.testing.expectEqual(@as(u32, 2), e[e.len - 1].count);
     // A panel with a track, then the panel made narrower than its track:
     // the track reaches past its outline, a warning in the log.
-    try r.click("tree/Part 1/Canvas, mm");
+    try r.click("tree/part-1.graven/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/Part 1/Canvas, mm/Panel1");
+    try r.click("tree/part-1.graven/Canvas, mm/Panel1");
     try r.run("tool.layout-single-track");
     try r.drag(try screen(.{ 15, 20 }), try screen(.{ 75, 21 }));
     try r.frames(3);
-    try r.click("tree/Part 1/Canvas, mm/Panel1");
+    try r.click("tree/part-1.graven/Canvas, mm/Panel1");
     try r.field("panel.shape.w", "30");
     try r.frames(4);
     e = api.logEntries();
@@ -1528,9 +1538,9 @@ test "a field changes nothing while typed; leaving it or Enter accepts, one undo
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/Part 1/Canvas, mm");
+    try r.click("tree/part-1.graven/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/Part 1/Canvas, mm/Panel1");
+    try r.click("tree/part-1.graven/Canvas, mm/Panel1");
     const steps = api.undoSteps();
     try typeInto(&r, "panel.name", "Front");
     // Typed, not yet accepted: the model is as it was.
@@ -1558,9 +1568,9 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/Part 1/Canvas, mm");
+    try r.click("tree/part-1.graven/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/Part 1/Canvas, mm/Panel1");
+    try r.click("tree/part-1.graven/Canvas, mm/Panel1");
     const t = std.testing;
     const m = api.model();
     const pi = panelNamed("Panel1").?;
@@ -1574,7 +1584,7 @@ test "a measurement keeps its own unit: typed with one, picked from its pop-up, 
     try r.field("panel.shape.w", "3");
     try t.expectApproxEqAbs(76.2, m.panels.items[pi].w, 1e-9);
     // Picked from the pop-up: shown in points, the value unchanged.
-    try r.choose("panel.width:unit", "pt");
+    try r.choose("panel.shape.w:unit", "pt");
     try t.expectEqual(layout.units.Unit.pt, m.measureUnit(key).?);
     try t.expectApproxEqAbs(76.2, m.panels.items[pi].w, 1e-9);
     try r.field("panel.shape.w", "+36");
@@ -1593,9 +1603,9 @@ test "a field given what it cannot take, or left by Esc, goes back to how it was
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/Part 1/Canvas, mm");
+    try r.click("tree/part-1.graven/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/Part 1/Canvas, mm/Panel1");
+    try r.click("tree/part-1.graven/Canvas, mm/Panel1");
     const pi = panelNamed("Panel1").?;
     const w = api.model().panels.items[pi].w;
     // Not a number: refused, the width as it was.
@@ -1626,13 +1636,13 @@ test "a click elsewhere accepts the field first, then does what it was for" {
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try r.click("tree/Part 1/Canvas, mm");
+    try r.click("tree/part-1.graven/Canvas, mm");
     try drawPanel(&r, try screen(.{ 10, 10 }), try screen(.{ 80, 50 }));
-    try r.click("tree/Part 1/Canvas, mm/Panel1");
+    try r.click("tree/part-1.graven/Canvas, mm/Panel1");
     try typeInto(&r, "panel.name", "Front");
     // A click on another node of the Browser: the name is taken, and the
     // node chosen.
-    try r.click("tree/Part 1/Text styles");
+    try r.click("tree/part-1.graven/Text styles");
     try r.frames(3);
     try std.testing.expect(panelNamed("Front") != null);
     try std.testing.expectEqualStrings("styles", api.contextName());
@@ -1976,6 +1986,7 @@ test "construction lines: made by a drag and by two clicks, chosen by a click ne
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
+    try wideView(&r);
     try r.press("tool.construction-line");
     try std.testing.expectEqualStrings("construction", api.toolName());
     // A drag from (80, 50) to (110, 80) mm, mid-canvas: a 45° line.
@@ -2036,10 +2047,11 @@ test "a window's tabs: + adds a context from its pop-up (by a click, or by typin
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
+    // The new project's empty part's tab closed: the example's canvas the
+    // window's one tab.
     try openExample(&r, "PC keyboard");
+    api.closeOtherTabs();
+    try r.frames(2);
     try std.testing.expectEqual(1, api.windowCount());
     try std.testing.expectEqual(1, api.activeTabs());
     // +: the pop-up; the legend sheet chosen in it, a tab in this window.
@@ -2104,10 +2116,11 @@ test "preview tabs: a context opened from the Browser takes the window's preview
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
+    // The new project's empty part's tab closed: the example's canvas the
+    // window's one tab.
     try openExample(&r, "PC keyboard");
+    api.closeOtherTabs();
+    try r.frames(2);
     try std.testing.expect(api.makeSheetLikeFirst("Second legends"));
     try r.frames(2);
     // The first sheet, opened: a preview tab beside the canvas.
@@ -2251,7 +2264,7 @@ test "the ribbon's Layers panel holds the view's own layers too: the grid hidden
     try std.testing.expectEqualStrings("Layer1", api.shownLayers()[0].name);
 }
 
-test "the ribbon: the canvas tools there, each with its key: P, R, Shift+R, T, S, A pick their tools" {
+test "the ribbon: the canvas tools there, each with its key: R and A pick their tools, Construction line its button" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
@@ -2261,9 +2274,8 @@ test "the ribbon: the canvas tools there, each with its key: P, R, Shift+R, T, S
     _ = try r.rectOf("tool.layout-column-of-rows");
     // The canvas takes the keys once clicked in.
     try r.clickAt(api.screenOf(150, 100).?);
-    try r.key(.p, .none);
-    try std.testing.expectEqualStrings("add_panel", api.toolName());
-    try r.key(.escape, .none);
+    // (P is Promote to panel since 2 Dec: Add panel is gone; a panel is a
+    // shape promoted.)
     try r.key(.r, .none);
     try std.testing.expectEqualStrings("add_tracks", api.toolName());
     try r.key(.escape, .none);
@@ -2322,7 +2334,7 @@ test "reveal: a choice in the Browser brings it into view, moving only as much a
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "PC keyboard");
-    const kb = "tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)";
+    const kb = "tree/pc-keyboard.graven/Canvas, mm/PC keyboard (ANSI 104)";
     const inside = struct {
         fn f(b: dvui.Rect.Physical) bool {
             const c = api.canvasClear().?;
@@ -2370,7 +2382,7 @@ test "browser: a choice on the canvas opens nothing; the closed row holding it i
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "PC keyboard");
-    const kb = "tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)";
+    const kb = "tree/pc-keyboard.graven/Canvas, mm/PC keyboard (ANSI 104)";
     // The example opens with its panel closed: no rows, no keys listed.
     try r.frames(2);
     try std.testing.expect(dvui.tagGet(kb) != null);
@@ -2399,7 +2411,7 @@ test "browser: what was opened is kept with the file" {
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "PC keyboard");
-    const kb = "tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)";
+    const kb = "tree/pc-keyboard.graven/Canvas, mm/PC keyboard (ANSI 104)";
     try r.openTreeTo(kb ++ "/Row3/K40  W");
     try std.testing.expect(dvui.tagGet(kb ++ "/Row3") != null);
     const path = scratch ++ "/folds.graven";
@@ -2439,14 +2451,14 @@ test "reveal: a manufacturing view stays when the Browser chooses what it shows,
     // in, the zoom kept, the plan's view still the one shown.
     api.setActiveLook(v0.cx + 3000, v0.cy, v0.ppm);
     try r.frames(2);
-    try r.click("tree/Part 1/Canvas, mm/HP-15C keys");
+    try r.click("tree/hp15c.graven/Canvas, mm/HP-15C keys");
     try r.frames(3);
     const v1 = api.activeView();
     try std.testing.expectEqual(.manufacture, v1.kind);
     try std.testing.expect(v1.ppm == v0.ppm);
     try std.testing.expect(@abs(v1.cx - v0.cx) < 1000);
     // Chosen again, already in view: nothing moves.
-    try r.click("tree/Part 1/Canvas, mm/HP-15C keys");
+    try r.click("tree/hp15c.graven/Canvas, mm/HP-15C keys");
     try r.frames(3);
     const v2 = api.activeView();
     try std.testing.expect(v2.cx == v1.cx and v2.cy == v1.cy and v2.ppm == v1.ppm);
@@ -2456,10 +2468,11 @@ test "reveal: a Browser choice brings up the view that shows it, forwarding the 
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
-    // A new part, started with a canvas.
-    try r.key(.c, .none);
-    try r.frames(2);
+    // The new project's empty part's tab closed: the example's canvas the
+    // window's one tab.
     try openExample(&r, "PC keyboard");
+    api.closeOtherTabs();
+    try r.frames(2);
     // A sheet view made current in the canvas's window.
     api.openSheetFromBrowser(0);
     try r.frames(2);
@@ -2467,7 +2480,7 @@ test "reveal: a Browser choice brings up the view that shows it, forwarding the 
     try std.testing.expectEqual(2, api.activeTabs());
     // A track chosen: the window's canvas tab comes forward, no new tab,
     // and the track is in view.
-    try r.click("tree/Part 1/Canvas, mm/PC keyboard (ANSI 104)/Row5");
+    try r.click("tree/pc-keyboard.graven/Canvas, mm/PC keyboard (ANSI 104)/Row5");
     try r.frames(2);
     try std.testing.expectEqual(.canvas, api.activeView().kind);
     try std.testing.expectEqual(2, api.activeTabs());
@@ -2601,6 +2614,7 @@ test "a horizontal construction line chosen with Constrain and held a distance f
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
+    try wideView(&r);
     try r.press("tool.construction-line");
     try r.clickAt(api.screenOf(70, 20).?);
     try r.clickAt(api.screenOf(130, 20).?);
@@ -2632,6 +2646,7 @@ test "the Text style panel: a style added there is the one new rows are set in" 
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
+    try wideView(&r);
     try r.clickAt(api.screenOf(150, 100).?);
     try r.press("ribbon.styles");
     try r.frames(3);
@@ -2646,12 +2661,13 @@ test "the Text style panel: a style added there is the one new rows are set in" 
     try r.key(.r, .none);
     try r.drag(api.screenOf(40, 120).?, api.screenOf(160, 60).?);
     try r.frames(2);
+    // Rows drawn straight on the canvas are its own, in no panel.
     var styled: usize = 0;
-    for (m.panels.items) |p| for (p.regions.items) |reg| {
+    for (m.spaces.items[0].regions.items) |reg| {
         if (reg.style) |s| if (s == m.styles.items[0].id) {
             styled += 1;
         };
-    };
+    }
     try std.testing.expectEqual(1, styled);
 }
 
@@ -2712,6 +2728,7 @@ test "a construction line chosen, then K: H holds it horizontal; K, D and a clic
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
+    try wideView(&r);
     try r.press("tool.construction-line");
     try r.clickAt(api.screenOf(60, 10).?);
     try r.clickAt(api.screenOf(140, 50).?);
