@@ -851,6 +851,29 @@ pub fn ribbon() void {
         });
         app.elementTip(@src(), pwd.borderRectScale().r, "tool.project-plane", false, 0);
     }
+    // Part Design (E, D, Shift+D, Shift+E, Shift+C) and a 3D view's cut
+    // plane (4): keys of their own, so no tool is reached by a key alone
+    // (the owner, 2026-12-09). Unfinished: shown in developer mode.
+    {
+        const PdKey = struct { name: []const u8, icon: icons.GIcon, arg: i32, fallback: []const u8 };
+        const keys = [_]PdKey{
+            .{ .name = "pad", .icon = .tool_pad, .arg = 0, .fallback = dvui.entypo.arrow_up },
+            .{ .name = "pocket", .icon = .tool_pocket, .arg = 0, .fallback = dvui.entypo.arrow_down },
+            .{ .name = "pocket-through", .icon = .tool_pocket_through, .arg = 1, .fallback = dvui.entypo.arrow_down },
+            .{ .name = "round-edges", .icon = .tool_fillet_edges, .arg = 0, .fallback = dvui.entypo.cycle },
+            .{ .name = "round-edges-chamfer", .icon = .tool_chamfer_edges, .arg = 1, .fallback = dvui.entypo.cycle },
+        };
+        inline for (keys, 0..) |k, n| {
+            var kwd: dvui.WidgetData = undefined;
+            app.keyIcon(@src(), k.name, icons.graven(k.icon) orelse k.fallback, k.arg, .{ .data_out = &kwd, .id_extra = n });
+            app.elementTip(@src(), kwd.borderRectScale().r, "tool." ++ k.name, false, n);
+        }
+    }
+    if (app.vl.open[app.vl.active] and app.vl.views[app.vl.active].solid) {
+        var cwd: dvui.WidgetData = undefined;
+        app.keyIcon(@src(), "cut-plane", icons.graven(.cut_plane) orelse dvui.entypo.scissors, -1, .{ .data_out = &cwd });
+        app.elementTip(@src(), cwd.borderRectScale().r, "tool.cut-plane", false, 0);
+    }
     {
         var swd: dvui.WidgetData = undefined;
         const r = keyIconData(@src(), "styles", icons.graven(.text_style) orelse dvui.entypo.text, &swd, "ribbon.styles");
