@@ -54,6 +54,52 @@
             .hash = "N-V-__8AAHR2aQCakpo6N222H6ntR9XyQj8YwIN6t61hrkqK",
             .lazy = true,
         },
+        // The toolchain for extensions written in AssemblyScript (the
+        // owner, 2026-12-09: the extensions build pulls pinned Node.js and
+        // asc versions itself; nothing from npm or the system). Node.js
+        // v26.15.0 (Lithium LTS, MIT), one archive per host, checked against
+        // nodejs.org's SHASUMS256.txt; AssemblyScript's compiler and its
+        // two dependencies as npm publishes them (each checked against the
+        // registry's sha512 integrity). Fetched only when an AssemblyScript
+        // module is built (`zig build ext-test-as`).
+        .node_x86_64_linux = .{
+            .url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz",
+            .hash = "N-V-__8AAE-Fiw38yH4OEm1-ZLy75wi8Qcmml3GdTGZKGQOW",
+            .lazy = true,
+        },
+        .node_aarch64_linux = .{
+            .url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.xz",
+            .hash = "N-V-__8AAKPajg20fpfojnibsjcm3tTlTRaj0C-8N9FVQkmj",
+            .lazy = true,
+        },
+        .node_x86_64_windows = .{
+            .url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip",
+            .hash = "N-V-__8AAOKsuQYbqibBSQ0_ZEzluQ-mx3SlxudTxmJ7WLYh",
+            .lazy = true,
+        },
+        .node_aarch64_macos = .{
+            .url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz",
+            .hash = "N-V-__8AAIWbNQ2P8V7JIjxVnke85-_KReOBpOQykArQHHsS",
+            .lazy = true,
+        },
+        // AssemblyScript 0.28.21 (Apache-2.0): asc.
+        .assemblyscript = .{
+            .url = "https://registry.npmjs.org/assemblyscript/-/assemblyscript-0.28.21.tgz",
+            .hash = "N-V-__8AAPjsdwDGYDFU48U1R6AlMbGwzd-IGOuMmfNspcCE",
+            .lazy = true,
+        },
+        // Binaryen, the version asc 0.28.21 pins (Apache-2.0): its optimiser.
+        .binaryen = .{
+            .url = "https://registry.npmjs.org/binaryen/-/binaryen-131.0.0-nightly.20260721.tgz",
+            .hash = "N-V-__8AAK1u1wUnPYgaVRcmOJKD_G2xVBnwuNo0DLnCVhCs",
+            .lazy = true,
+        },
+        // long 5.3.2 (Apache-2.0): 64-bit integers for asc.
+        .long = .{
+            .url = "https://registry.npmjs.org/long/-/long-5.3.2.tgz",
+            .hash = "N-V-__8AAMIgAgBCPAPShDzy4FIjGuftIY9VKwvxSu-76Ddv",
+            .lazy = true,
+        },
         // DVUI (pre-1.0, pinned to a commit) for the GUI; fetched only by `zig build gui`.
         .dvui = .{
             .url = "git+https://github.com/david-vanderson/dvui#76b90d415f2da915b1593feab601417e5519e687",

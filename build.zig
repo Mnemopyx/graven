@@ -533,6 +533,15 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
         const ext_exe = b.addExecutable(.{ .name = "ext-test", .root_module = ext_mod });
         const ext_step = b.step("ext-test", "Run the Gridfinity extension headless through the geometry imports");
         ext_step.dependOn(&b.addRunArtifact(ext_exe).step);
+        // The same bins from the AssemblyScript Gridfinity
+        // (sdk/assemblyscript), built with the pinned Node.js and asc.
+        const as_step = b.step("ext-test-as", "Run the AssemblyScript Gridfinity through the geometry imports (builds it with the pinned Node.js and asc)");
+        if (assemblyScriptWasm(b, "examples/gridfinity.ts", "gridfinity-as")) |as_wasm| {
+            const as_run = b.addRunArtifact(ext_exe);
+            as_run.addFileArg(as_wasm);
+            as_step.dependOn(&as_run.step);
+            as_step.dependOn(&b.addInstallFile(as_wasm, "extensions/gridfinity-as.wasm").step);
+        }
     }
 
     // graven-fab: parts' fabrication plans built into solids.
@@ -759,6 +768,49 @@ fn gridfinityWasm(b: *std.Build) *std.Build.Step.Compile {
     exe.rdynamic = true;
     exe.stack_size = 64 * 1024;
     return exe;
+}
+
+/// An AssemblyScript module compiled with the pinned toolchain (the
+/// owner, 2026-12-09): Node.js for the host and asc 0.28.21 with Binaryen
+/// and long, every one a lazy package in build.zig.zon, so nothing comes
+/// from npm or the system. The three npm packages are laid out as a
+/// node_modules folder for Node's module resolution. `entry` is a path
+/// under sdk/assemblyscript (the SDK's own imports resolve from there).
+/// Null while the packages are being fetched.
+fn assemblyScriptWasm(b: *std.Build, entry: []const u8, name: []const u8) ?std.Build.LazyPath {
+    const host = b.graph.host.result;
+    const node_dep: []const u8 = switch (host.os.tag) {
+        .linux => switch (host.cpu.arch) {
+            .x86_64 => "node_x86_64_linux",
+            .aarch64 => "node_aarch64_linux",
+            else => std.debug.panic("AssemblyScript: no pinned Node.js for this host ({t})", .{host.cpu.arch}),
+        },
+        .windows => "node_x86_64_windows",
+        .macos => "node_aarch64_macos",
+        else => std.debug.panic("AssemblyScript: no pinned Node.js for this host ({t})", .{host.os.tag}),
+    };
+    const node = b.lazyDependency(node_dep, .{}) orelse return null;
+    const asc = b.lazyDependency("assemblyscript", .{}) orelse return null;
+    const binaryen = b.lazyDependency("binaryen", .{}) orelse return null;
+    const long = b.lazyDependency("long", .{}) orelse return null;
+
+    const modules = b.addWriteFiles();
+    _ = modules.addCopyDirectory(asc.path(""), "node_modules/assemblyscript", .{});
+    _ = modules.addCopyDirectory(binaryen.path(""), "node_modules/binaryen", .{});
+    _ = modules.addCopyDirectory(long.path(""), "node_modules/long", .{});
+
+    const run = std.Build.Step.Run.create(b, b.fmt("asc {s}", .{entry}));
+    run.addFileArg(node.path(if (host.os.tag == .windows) "node.exe" else "bin/node"));
+    run.addFileArg(modules.getDirectory().path(b, "node_modules/assemblyscript/bin/asc.js"));
+    // asc names files by their paths from the working folder, and the
+    // abort hook by that name.
+    const sdk = "sdk/assemblyscript";
+    run.setCwd(b.path(sdk));
+    run.addArg(entry);
+    run.addFileInput(b.path(b.fmt("{s}/{s}", .{ sdk, entry })));
+    run.addFileInput(b.path(sdk ++ "/graven.ts"));
+    run.addArgs(&.{ "-O3", "--runtime", "incremental", "--use", "abort=graven/graven_abort", "-o" });
+    return run.addOutputFileArg(b.fmt("{s}.wasm", .{name}));
 }
 
 /// The GUI's Wasm widgets (apps/gui/wasm_widgets.zig): WAMR, and the

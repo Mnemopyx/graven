@@ -267,7 +267,7 @@ The owner asked for Linux builds against glibc 2.28 and for all of OCCT that pul
 
 ## AssemblyScript over the geometry imports (investigation, 2026-12-09)
 
-`sdk/assemblyscript/`: a prototype SDK (`graven.ts`) over `graven_geom` in build123d's algebra style (`Path` chains, `Solid` `+` `-` `&`, handles released by the collector's `__finalize`), and the Gridfinity extension written again in it (80 lines against 280, a 12 KB module against 63 KB). `GRAVEN_EXT_WASM=file zig build ext-test` runs any module exporting Gridfinity's `make`; the AssemblyScript one makes the same nine bins to the same volumes. Not an agreed API: builder mode (context managers), keyword arguments, selectors and expression-valued parameters are the open gaps.
+`sdk/assemblyscript/`: a prototype SDK (`graven.ts`) over `graven_geom` in build123d's algebra style (`Path` chains, `Solid` `+` `-` `&`, handles released by the collector's `__finalize`), and the Gridfinity extension written again in it (80 lines against 280, a 12 KB module against 63 KB). `zig build ext-test-as` compiles it with a pinned toolchain (Node.js 26.15.0 per host, asc 0.28.21, Binaryen, long: lazy packages in `build.zig.zon`, the owner 2026-12-09) and runs it through the headless host; the AssemblyScript one makes the same nine bins to the same volumes. Not an agreed API: builder mode (context managers), keyword arguments, selectors and expression-valued parameters are the open gaps.
 
 ## Agreed but not built
 

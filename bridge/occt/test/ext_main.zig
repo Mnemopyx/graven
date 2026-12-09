@@ -3,8 +3,9 @@
 //! no-ops, the module's `make` called for a few bins, each checked (a valid
 //! solid, a sensible volume, nothing left in the handle table but what it
 //! keeps). GRAVEN_EXT_OBJ=prefix writes each bin's mesh as prefix-XxYxH.obj.
-//! GRAVEN_EXT_WASM=file runs that module instead (one exporting the same
-//! `make`, e.g. sdk/assemblyscript's Gridfinity, built with asc).
+//! A module's path as the argument (or GRAVEN_EXT_WASM=file) runs that
+//! module instead: one exporting the same `make`, e.g. sdk/assemblyscript's
+//! Gridfinity (`zig build ext-test-as`).
 
 const std = @import("std");
 const c = @import("wamr");
@@ -34,7 +35,7 @@ var widgets = [_]c.NativeSymbol{
 /// CPU time, microseconds on glibc (CLOCKS_PER_SEC).
 extern "c" fn clock() c_long;
 
-pub fn main() !void {
+pub fn main(init: std.process.Init.Minimal) !void {
     var args = std.mem.zeroes(c.RuntimeInitArgs);
     args.mem_alloc_type = c.Alloc_With_System_Allocator;
     const jit = c.wasm_runtime_is_running_mode_supported(c.Mode_Fast_JIT);
@@ -44,7 +45,9 @@ pub fn main() !void {
     if (!wasm_geom.register()) return error.Wamr;
     var err: [256]u8 = undefined;
     // WAMR may write into the bytes it loads, so they are a copy.
-    const src: []const u8 = if (std.c.getenv("GRAVEN_EXT_WASM")) |path| try readFile(std.mem.span(path)) else ext;
+    const cli = try init.args.toSlice(std.heap.page_allocator);
+    const arg: ?[*:0]const u8 = if (cli.len > 1) cli[1].ptr else std.c.getenv("GRAVEN_EXT_WASM");
+    const src: []const u8 = if (arg) |path| try readFile(std.mem.span(path)) else ext;
     const bytes = try std.heap.page_allocator.dupe(u8, src);
     const module = c.wasm_runtime_load(bytes.ptr, @intCast(bytes.len), &err, err.len) orelse {
         std.debug.print("load: {s}\n", .{std.mem.sliceTo(&err, 0)});
