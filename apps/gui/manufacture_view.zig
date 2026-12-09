@@ -988,7 +988,7 @@ pub fn manufactureView(v: u8) void {
         const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
         if (got) |ms| {
             if (!cam.set) camera3d.fitCam(cam, area, ms);
-            draw3d.drawMesh(v, area, cam.*, ms);
+            draw3d.drawMesh(v, area, cam.*, ms, slot.?.owners);
         }
         var cap3 = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = backdrop.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });
         var cb3: [200]u8 = undefined;

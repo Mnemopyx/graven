@@ -21,7 +21,7 @@ const shade3d = @import("shade3d.zig");
 const flow_edit = @import("../flow_edit.zig");
 const doc = @import("../doc.zig");
 
-pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh) void {
+pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh, owners: []const faces.Owned) void {
     defer camera3d.view_cube.draw(area, c.unsquashed());
     defer cut_view.drawCut(view, area, c, ms);
     const ar = dvui.currentWindow().arena();
@@ -41,8 +41,33 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
     // an exact order: up through the heights, at each one the walls
     // reaching up to it (farthest first), then the tops at it. A top hides
     // what is below it in its footprint and nothing below covers it.
+    // 3D references (DSA caps and the like) are no prisms: hollow and
+    // curved, their own faces need a depth order. Each is drawn whole, as
+    // one item at its highest point (lowest, from below), the references
+    // at one level far to near, inside one its triangles far to near.
     const below = c.pitch > std.math.pi / 2.0;
-    const Item = struct { t: u32, level: f32, top: bool, depth: f32 };
+    const Group = struct { level: f32, depth: f32, mid: [3]f64 = .{ 0, 0, 0 } };
+    const group_of = ar.alloc(u32, ms.tris.len) catch return;
+    @memset(group_of, 0);
+    var groups: std.ArrayList(Group) = .empty;
+    groups.append(ar, .{ .level = 0, .depth = 0 }) catch return;
+    for (owners) |o| if (o.owner == .reference and o.tris[1] > o.tris[0] and o.tris[1] <= ms.tris.len) {
+        var hi: f64 = -std.math.inf(f64);
+        var lo: f64 = std.math.inf(f64);
+        var sum: [3]f64 = .{ 0, 0, 0 };
+        for (ms.tris[o.tris[0]..o.tris[1]]) |t| for (t) |vi| {
+            const p = shade3d.v64(ms.pos[vi]);
+            hi = @max(hi, p[2]);
+            lo = @min(lo, p[2]);
+            sum = .{ sum[0] + p[0], sum[1] + p[1], sum[2] + p[2] };
+        };
+        const nv: f64 = @floatFromInt(3 * (o.tris[1] - o.tris[0]));
+        const mid: [3]f64 = .{ sum[0] / nv, sum[1] / nv, sum[2] / nv };
+        const g: u32 = @intCast(groups.items.len);
+        groups.append(ar, .{ .level = @floatCast(@round((if (below) -lo else hi) * 1e4) / 1e4), .depth = @floatCast(shade3d.vdot(shade3d.vsub(mid, c.target), ax[2])), .mid = mid }) catch return;
+        @memset(group_of[o.tris[0]..o.tris[1]], g);
+    };
+    const Item = struct { t: u32, level: f32, top: bool, depth: f32, group: u32 = 0, gdepth: f32 = 0 };
     var items: std.ArrayList(Item) = .empty;
     for (ms.tris, 0..) |t, k| {
         const p0 = shade3d.v64(ms.pos[t[0]]);
@@ -57,12 +82,37 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
         // From below, the same order mirrored: down through the heights,
         // the flat faces (bottoms) hiding what is above them.
         const level = if (top) (if (below) -mid[2] else mid[2]) else if (below) -@min(p0[2], @min(p1[2], p2[2])) else @max(p0[2], @max(p1[2], p2[2]));
-        items.append(ar, .{ .t = @intCast(k), .level = @floatCast(@round(level * 1e4) / 1e4), .top = top, .depth = @floatCast(shade3d.vdot(shade3d.vsub(mid, c.target), ax[2])) }) catch return;
+        const depth: f32 = @floatCast(shade3d.vdot(shade3d.vsub(mid, c.target), ax[2]));
+        const g = group_of[k];
+        if (g != 0) {
+            const gr = groups.items[g];
+            // From above, a reference's inside (a cap's hollow: walls
+            // facing its own middle, its underside) never shows: left out,
+            // so no order can bring it forward.
+            if (!below) {
+                const un = shade3d.vunit(n);
+                const out: [2]f64 = .{ mid[0] - gr.mid[0], mid[1] - gr.mid[1] };
+                if (un[2] < -0.1 or (un[2] < 0.7 and un[0] * out[0] + un[1] * out[1] < 0)) continue;
+            }
+            // Inside a reference: by each triangle's nearest corner, which
+            // keeps long faces (a space bar's) behind those nearer them.
+            var near: f64 = std.math.inf(f64);
+            for ([_][3]f64{ p0, p1, p2 }) |q| near = @min(near, shade3d.vdot(shade3d.vsub(q, c.target), ax[2]));
+            items.append(ar, .{ .t = @intCast(k), .level = gr.level, .top = false, .depth = @floatCast(near), .group = g, .gdepth = gr.depth }) catch return;
+            continue;
+        }
+        items.append(ar, .{ .t = @intCast(k), .level = @floatCast(@round(level * 1e4) / 1e4), .top = top, .depth = depth }) catch return;
     }
     std.mem.sort(Item, items.items, {}, struct {
         fn far(_: void, x: Item, y: Item) bool {
             if (x.level != y.level) return x.level < y.level;
             if (x.top != y.top) return !x.top;
+            // A reference whole, among the others and the walls by its
+            // middle's depth.
+            const xd = if (x.group != 0) x.gdepth else x.depth;
+            const yd = if (y.group != 0) y.gdepth else y.depth;
+            if (x.group != y.group and xd != yd) return xd > yd;
+            if (x.group != y.group) return x.group < y.group;
             return x.depth > y.depth;
         }
     }.far);
@@ -196,7 +246,7 @@ pub fn canvasDepth(v: u8) void {
         defer cut_view.cut_space = null;
         // The chosen face and the one under the pointer, tinted as drawn.
         faces.tintFaces(v, .{ .mesh = ms, .owners = slot.?.owners }, if (project_tool.proj_tool == v) project_tool.hoverFace() else if (ref_planes.tool == v) ref_planes.hoverFace() else null, camera3d.viewFree(area));
-        drawMesh(v, area, cam.*, ms);
+        drawMesh(v, area, cam.*, ms, slot.?.owners);
         faces.untint();
         if (cut_view.cut_space) |si| ref_planes.draw(v, si, area, cam.*);
         if (project_tool.proj_tool == v) if (cut_view.cut_space) |si| project_tool.projPreview(si, area, cam.*);
