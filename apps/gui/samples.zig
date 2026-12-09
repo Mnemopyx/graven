@@ -1472,10 +1472,20 @@ pub fn loadEurorackSample() void {
     }
     doc.hist.snapshot(m) catch {};
     doc.state.context = .{ .panel = pi_panel };
-    // GRAVEN_PANEL_TILES=chosen: its last panel tile chosen.
-    if (platform.env("GRAVEN_PANEL_TILES")) |v| if (std.mem.eql(u8, v, "chosen")) {
+    // GRAVEN_PANEL_TILES=chosen: its last panel tile chosen; explode: that
+    // tile exploded into a group, the group chosen; again: that group
+    // made a tile again (Make tile on a group), chosen.
+    if (platform.env("GRAVEN_PANEL_TILES")) |v| if (!std.mem.eql(u8, v, "1")) {
         const ts = m.panels.items[pi_panel].tiles.items;
         if (ts.len > 0) doc.state.context = .{ .tile = ts[ts.len - 1].tile };
+        if (ts.len > 0 and !std.mem.eql(u8, v, "chosen")) {
+            const g = app.act(.explodePanelTile, .{ts[ts.len - 1].tile}) catch return;
+            doc.state.context = .{ .group = g };
+            if (std.mem.eql(u8, v, "again")) {
+                const t = app.act(.makeTileFromGroup, .{ g, @as([]const u8, "Drift jack") }) catch return;
+                doc.state.context = .{ .tile = t };
+            }
+        }
     };
     if (platform.env("GRAVEN_CONTEXT")) |c| if (std.mem.eql(u8, c, "plan") and m.plans.items.len > 0) {
         doc.state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };

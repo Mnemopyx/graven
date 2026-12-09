@@ -9872,6 +9872,27 @@ fn groupProperties(id: layout.model.ObjectId) !void {
     if (doc.state.model.parentGroup(id)) |p| if (doc.state.model.group(p)) |pg| propText("In group", "{s}", .{pg.name}, 3);
     propText("Moves", "{s}", .{"arrow keys, 1 mm, all together"}, 4);
     keyButton(@src(), "ungroup", 0, .{ .margin = .{ .y = 8 } });
+    // On a panel: Make tile promotes it (its contents the prototype, its
+    // place the first tile).
+    if (groupPanel(id) != null) keyButton(@src(), "make-tile", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+}
+
+/// The panel every member of group `id` is on, if they are all on one.
+fn groupPanel(id: layout.model.ObjectId) ?usize {
+    var objs: std.ArrayList(layout.model.ObjectId) = .empty;
+    doc.state.model.leaves(id, &objs) catch return null;
+    var panel: ?usize = null;
+    for (objs.items) |oid| {
+        const loc = doc.state.model.locate(oid) orelse return null;
+        const pi = switch (loc) {
+            .art => |l| l.panel,
+            .region => |l| l.parent.panelIndex() orelse return null,
+            .panel => return null,
+        };
+        if (panel) |q| if (q != pi) return null;
+        panel = pi;
+    }
+    return panel;
 }
 
 /// Objects picked with Select area: how many, and what can be done with
@@ -9890,6 +9911,23 @@ fn selectionProperties() !void {
         const parent = constrain.parentOf(&doc.state.model, id) orelse break false;
         if (parent != .space) break false;
     } else true;
+    // Tracks and art on one panel may be grouped too.
+    const on_one_panel = !in_space and for (doc.selection.items) |id| {
+        const loc = doc.state.model.locate(id) orelse break false;
+        const pi: ?usize = switch (loc) {
+            .art => |l| l.panel,
+            .region => |l| l.parent.panelIndex(),
+            .panel => null,
+        };
+        const first = doc.state.model.locate(doc.selection.items[0]) orelse break false;
+        const p0: ?usize = switch (first) {
+            .art => |l| l.panel,
+            .region => |l| l.parent.panelIndex(),
+            .panel => null,
+        };
+        if (pi == null or p0 == null or pi.? != p0.?) break false;
+    } else true;
+    if (on_one_panel) keyButton(@src(), "group", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
     if (!in_space) return;
     keyButton(@src(), "group", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
     keyButton(@src(), "move-to-a-new-frame", 0, .{ .expand = .horizontal });
@@ -18156,6 +18194,36 @@ const handlers_canvas = [_]ButtonHandler{
             makeTileFromArea();
         }
     }.f),
+    handler("group.make-tile", struct {
+        fn f(_: i32) void {
+            const g = switch (doc.state.context) {
+                .group => |g| g,
+                else => return,
+            };
+            var nb: [64]u8 = undefined;
+            const gname = if (doc.state.model.group(g)) |gr| gr.name else "Part";
+            const name = doc.state.model.freshOrSame(&nb, .prototypes, gname, "Part");
+            const t = act(.makeTileFromGroup, .{ g, name }) catch |e| {
+                tell(switch (e) {
+                    error.WrongKind => "Only a group of a panel's own line art and plain tracks, all on one panel, can be made a tile. ",
+                    error.BadJoin => "One of its tracks shares its flow with another: unthread it first. ",
+                    else => "A tile could not be made from that group. ",
+                });
+                return;
+            };
+            doc.state.context = .{ .tile = t };
+        }
+    }.f),
+    handler("tile.explode", struct {
+        fn f(_: i32) void {
+            const id = switch (doc.state.context) {
+                .tile => |t| t,
+                else => return,
+            };
+            const g = act(.explodePanelTile, .{id}) catch return tell("It could not be exploded. ");
+            doc.state.context = .{ .group = g };
+        }
+    }.f),
     handler("tile.place-another", struct {
         fn f(_: i32) void {
             const id = switch (doc.state.context) {
@@ -19769,6 +19837,7 @@ fn tileProperties(id: TileId) !void {
         if (canvas_grids.numberProp("X, mm", at.x, -100000, 100000, 12)) |v| actM(mergeKey(.{ "panel tile x", id }), .movePanelTile, .{ id, geom.Point{ .x = v, .y = at.y } }) catch {};
         if (canvas_grids.numberProp("Y, mm", at.y, -100000, 100000, 13)) |v| actM(mergeKey(.{ "panel tile y", id }), .movePanelTile, .{ id, geom.Point{ .x = at.x, .y = v } }) catch {};
         keyButton(@src(), "place-another", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+        keyButton(@src(), "explode", 0, .{ .expand = .horizontal });
     }
     if (on_grid == null and on_panel == null) {
         try sizeProperty(id, .horizontal);

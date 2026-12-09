@@ -2738,8 +2738,11 @@ pub const Stamp = struct {
 /// host panel with the panel's text.
 pub const OnPanel = struct {
     /// The sketch its tiles are drawn from (by ID), its origin at each
-    /// tile's place.
-    sketch: ObjectId,
+    /// tile's place; `.none` for none.
+    sketch: ObjectId = .none,
+    /// Line art of its own (a group's art made a tile: holes as cutouts,
+    /// ink), its `at` from each tile's place.
+    art: []const PanelArt = &.{},
     /// Its tiles' box from their place, mm: the face its tracks are in.
     box: geom.Box,
 };
@@ -9893,12 +9896,20 @@ pub const Model = struct {
             const at: geom.Point = .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y };
             if (m.panelDrawing(panel)) |fi| try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi], at, wrap, clearance, .none);
         };
-        // Its panel tiles' drawings, each where its tile is.
+        // Its panel tiles' drawings, each where its tile is: its
+        // prototype's sketch's, then its own art.
         for (p.tiles.items) |pt| {
             const op = m.prototypeOf(pt.tile).on_panel orelse continue;
-            const si = m.sketchIndex(op.sketch) orelse continue;
-            const fi = m.sketchFigure(op.sketch) orelse continue;
-            try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi], pt.at, wrap, clearance, pt.tile);
+            if (m.sketchIndex(op.sketch)) |si| if (m.sketchFigure(op.sketch)) |fi|
+                try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi], pt.at, wrap, clearance, pt.tile);
+            for (op.art) |pa| {
+                var c = pa;
+                c.id = m.newId();
+                c.at = .{ .x = pt.at.x + pa.at.x, .y = pt.at.y + pa.at.y };
+                c.sketch_ink = true;
+                c.tile = pt.tile;
+                try made.append(al, c);
+            }
         }
         const q = &m.panels.items[panel];
         try q.art.insertSlice(al, @min(at_index, q.art.items.len), made.items);
@@ -13962,9 +13973,8 @@ pub const Model = struct {
         // their flows.
         var takes: std.ArrayList(usize) = .empty;
         for (m.regionsIn(parent), 0..) |r, ri| {
-            if (r.ring != null or r.direction != 0 or r.rotation != 0 or r.turn != 0 or !r.xf.isIdentity()) continue;
+            const b = plainTrackBox(r) orelse continue;
             if (m.trackFlow(parent, ri)) |f| if (f.tracks.items.len > 1) continue;
-            const b: geom.Box = .{ .x0 = r.origin.x, .x1 = r.origin.x + r.w * r.pitch, .y0 = r.origin.y - r.h * r.pitch, .y1 = r.origin.y };
             if (within(b, area)) try takes.append(sa, ri);
         }
         // The curves taken: every object (or lone curve) of the panel's
@@ -14076,11 +14086,129 @@ pub const Model = struct {
 
         // The prototype: its face the area, its tracks those taken.
         const box: geom.Box = .{ .x0 = area.x0 - centre.x, .x1 = area.x1 - centre.x, .y0 = area.y0 - centre.y, .y1 = area.y1 - centre.y };
+        const got = try m.tracksOf(sa, parent, takes.items, area);
+        var pnb: [64]u8 = undefined;
+        const proto_name = try sa.dupe(u8, m.freshOrSame(&pnb, .prototypes, name, "Tile"));
+        const pid = try m.addPrototype(.{ .name = proto_name, .tracks = got.tracks, .on_panel = .{ .sketch = tsid, .box = box } });
+        var buf: [48]u8 = undefined;
+        var pb: [48]u8 = undefined;
+        var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = pid };
+        for (got.flows) |f| try made.flows.append(sa, f);
+        const id = try m.addTile(made);
+        // The tracks taken leave the panel, last first.
+        var j = takes.items.len;
+        while (j > 0) {
+            j -= 1;
+            try m.removeRegion(parent, takes.items[j]);
+        }
+        try m.panels.items[panel].tiles.append(al, .{ .tile = id, .at = centre });
+        try m.syncSketchFigures(tsid);
+        if (psi) |si| {
+            try m.syncSketchFigures(m.sketches.items[si].id);
+            try m.syncSketchPanel(panel);
+        }
+        try m.syncSketchPanelInk(panel);
+        m.revision += 1;
+        return id;
+    }
+
+    /// A plain row track's box (panel frame), when `r` is one: unturned,
+    /// not closed.
+    fn plainTrackBox(r: TileRegion) ?geom.Box {
+        if (r.ring != null or r.direction != 0 or r.rotation != 0 or r.turn != 0 or !r.xf.isIdentity()) return null;
+        return .{ .x0 = r.origin.x, .x1 = r.origin.x + r.w * r.pitch, .y0 = r.origin.y - r.h * r.pitch, .y1 = r.origin.y };
+    }
+
+    /// Make tile on a group (the owner, 2026-12-09: Make tile promotes a
+    /// group): group `group`'s line art and plain row tracks, all on one
+    /// panel, become a new prototype named `name` placed on that panel
+    /// (`OnPanel`, its art its own), and the group's place its first
+    /// tile: the art and the tracks' text the tile's, nothing moved. The
+    /// group goes with its members. Returns the tile.
+    pub fn makeTileFromGroup(m: *Model, group_id: ObjectId, name: []const u8) Error!TileId {
+        if (m.group(group_id) == null) return error.NoSuchItem;
+        if (name.len == 0) return error.BadValue;
+        const al = m.a();
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        const sa = scratch.allocator();
+        var ids: std.ArrayList(ObjectId) = .empty;
+        try m.leaves(group_id, &ids);
+        var panel: ?usize = null;
+        var arts: std.ArrayList(usize) = .empty;
+        var takes: std.ArrayList(usize) = .empty;
+        var area: geom.Box = .empty;
+        for (ids.items) |id| {
+            const loc = m.locate(id) orelse return error.NoSuchItem;
+            const pi = switch (loc) {
+                .art => |l| l.panel,
+                .region => |l| l.parent.panelIndex() orelse return error.WrongKind,
+                .panel => return error.WrongKind,
+            };
+            if (panel) |q| if (q != pi) return error.WrongKind;
+            panel = pi;
+            switch (loc) {
+                .art => |l| {
+                    const pa = m.panels.items[pi].art.items[l.index];
+                    // Made from a sketch or a tile: not the group's own.
+                    if (pa.sketch_ink) return error.WrongKind;
+                    try arts.append(sa, l.index);
+                    area = area.join(pa.box());
+                },
+                .region => |l| {
+                    const r = m.regionsIn(l.parent)[l.index];
+                    const b = plainTrackBox(r) orelse return error.WrongKind;
+                    if (m.trackFlow(l.parent, l.index)) |f| if (f.tracks.items.len > 1) return error.BadJoin;
+                    try takes.append(sa, l.index);
+                    area = area.join(b);
+                },
+                .panel => unreachable,
+            }
+        }
+        const pi = panel orelse return error.NoSuchItem;
+        if (area.isEmpty()) return error.BadSize;
+        const parent: Parent = .{ .panel = pi };
+        const centre: geom.Point = .{ .x = (area.x0 + area.x1) / 2, .y = (area.y0 + area.y1) / 2 };
+        const own = try al.alloc(PanelArt, arts.items.len);
+        for (arts.items, own) |ai, *o| {
+            const pa = m.panels.items[pi].art.items[ai];
+            o.* = pa;
+            o.id = .none;
+            o.name = try al.dupe(u8, pa.name);
+            o.shapes = try art_.dupeShapes(al, pa.shapes, .{ .x = 0, .y = 0 });
+            o.prim = try art_.dupePrimitive(al, pa.prim);
+            o.at = .{ .x = pa.at.x - centre.x, .y = pa.at.y - centre.y };
+        }
+        const got = try m.tracksOf(sa, parent, takes.items, area);
+        const box: geom.Box = .{ .x0 = area.x0 - centre.x, .x1 = area.x1 - centre.x, .y0 = area.y0 - centre.y, .y1 = area.y1 - centre.y };
+        var pnb: [64]u8 = undefined;
+        const proto_name = try sa.dupe(u8, m.freshOrSame(&pnb, .prototypes, name, "Tile"));
+        const pid = try m.addPrototype(.{ .name = proto_name, .tracks = got.tracks, .on_panel = .{ .art = own, .box = box } });
+        var buf: [48]u8 = undefined;
+        var pb: [48]u8 = undefined;
+        var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = pid };
+        for (got.flows) |f| try made.flows.append(sa, f);
+        const id = try m.addTile(made);
+        // The members leave the panel (last first); the group, left
+        // empty, goes with them.
+        std.mem.sort(usize, takes.items, {}, std.sort.desc(usize));
+        for (takes.items) |ri| try m.removeRegion(parent, ri);
+        std.mem.sort(usize, arts.items, {}, std.sort.desc(usize));
+        for (arts.items) |ai| m.removeArt(pi, ai);
+        try m.panels.items[pi].tiles.append(al, .{ .tile = id, .at = centre });
+        try m.syncSketchPanelInk(pi);
+        m.revision += 1;
+        return id;
+    }
+
+    /// Tracks `takes` of `parent` as a prototype's tracks, their face
+    /// `area` (insets from it), with their text as a tile's flows.
+    fn tracksOf(m: *Model, sa: Allocator, parent: Parent, takes: []const usize, area: geom.Box) Error!struct { tracks: []const TileTrack, flows: []const TileFlow } {
         var tracks: std.ArrayList(TileTrack) = .empty;
         var flows: std.ArrayList(TileFlow) = .empty;
-        for (takes.items) |ri| {
+        for (takes) |ri| {
             const r = m.regionsIn(parent)[ri];
-            const b: geom.Box = .{ .x0 = r.origin.x, .x1 = r.origin.x + r.w * r.pitch, .y0 = r.origin.y - r.h * r.pitch, .y1 = r.origin.y };
+            const b = plainTrackBox(r) orelse continue;
             var tb: [64]u8 = undefined;
             var tname: []const u8 = r.name;
             var k: u32 = 2;
@@ -14099,29 +14227,59 @@ pub const Model = struct {
             for (m.flowItems(parent, ri)) |it| try fl.items.append(sa, it);
             try flows.append(sa, fl);
         }
-        var pnb: [64]u8 = undefined;
-        const proto_name = try sa.dupe(u8, m.freshOrSame(&pnb, .prototypes, name, "Tile"));
-        const pid = try m.addPrototype(.{ .name = proto_name, .tracks = tracks.items, .on_panel = .{ .sketch = tsid, .box = box } });
-        var buf: [48]u8 = undefined;
-        var pb: [48]u8 = undefined;
-        var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = pid };
-        for (flows.items) |f| try made.flows.append(sa, f);
-        const id = try m.addTile(made);
-        // The tracks taken leave the panel, last first.
-        var j = takes.items.len;
-        while (j > 0) {
-            j -= 1;
-            try m.removeRegion(parent, takes.items[j]);
+        return .{ .tracks = tracks.items, .flows = flows.items };
+    }
+
+    /// Explode a panel tile (the owner, 2026-12-09: an instance unlinked
+    /// is a group again): its drawing as it is drawn now becomes line art
+    /// of the panel's own (holes as cutouts, ink), its tracks with their
+    /// text the panel's tracks, all where they were, grouped; the tile
+    /// goes. Its prototype stays. Returns the group.
+    pub fn explodePanelTile(m: *Model, id: TileId) Error!ObjectId {
+        const where = m.panelTileOf(id) orelse return error.NoSuchTile;
+        const pi = where.panel;
+        const parent: Parent = .{ .panel = pi };
+        const at = m.panels.items[pi].tiles.items[where.index].at;
+        const pt_proto = m.prototypeOf(id);
+        const op = pt_proto.on_panel orelse return error.WrongKind;
+        var scratch: std.heap.ArenaAllocator = .init(m.arena.child_allocator);
+        defer scratch.deinit();
+        const sa = scratch.allocator();
+        var members: std.ArrayList(ObjectId) = .empty;
+        // Its art as drawn, its own now.
+        var copies: std.ArrayList(PanelArt) = .empty;
+        for (m.panels.items[pi].art.items) |pa| if (pa.tile == id) {
+            var c = pa;
+            c.tile = .none;
+            c.sketch_ink = false;
+            c.figure = .none;
+            try copies.append(sa, c);
+        };
+        for (copies.items) |c| {
+            const ai = try m.addArt(pi, c);
+            try members.append(sa, m.panels.items[pi].art.items[ai].id);
         }
-        try m.panels.items[panel].tiles.append(al, .{ .tile = id, .at = centre });
-        try m.syncSketchFigures(tsid);
-        if (psi) |si| {
-            try m.syncSketchFigures(m.sketches.items[si].id);
-            try m.syncSketchPanel(panel);
+        // Its tracks, with its text in them.
+        const face: geom.Box = .{ .x0 = at.x + op.box.x0, .x1 = at.x + op.box.x1, .y0 = at.y + op.box.y0, .y1 = at.y + op.box.y1 };
+        for (pt_proto.tracks) |tt| {
+            if (tt.cell != null) continue;
+            const f = m.tileFlow(id, tt.id) orelse continue;
+            if (f.items.items.len == 0) continue;
+            const items = try sa.dupe(Item, f.items.items);
+            const b = tt.place.inset.inset(face);
+            if (!(b.width() > 0 and b.height() > 0)) continue;
+            const o = TileRegion.oriented(.row);
+            const ri = try m.addRegion(parent, .{ .name = tt.name, .origin = .{ .x = b.x0, .y = b.y1 }, .w = 1, .h = 1, .pitch = b.height(), .direction = o.direction, .rotation = o.rotation, .stack = o.stack, .style = if (tt.style == .none) null else tt.style, .alignment = tt.alignment });
+            m.regionsIn(parent)[ri].w = b.width() / b.height();
+            for (items) |it| try m.place(parent, ri, null, it);
+            try members.append(sa, m.regionsIn(parent)[ri].id);
         }
-        try m.syncSketchPanelInk(panel);
-        m.revision += 1;
-        return id;
+        m.removeTile(id);
+        if (members.items.len == 0) return error.NoSuchItem;
+        var nb: [64]u8 = undefined;
+        const space_id = m.panels.items[pi].space;
+        const gname = try sa.dupe(u8, m.freshName(&nb, .{ .space = space_id }, pt_proto.name));
+        return m.makeGroup(members.items, gname);
     }
 
     fn hasGeom(list: []const u32, g: u32) bool {

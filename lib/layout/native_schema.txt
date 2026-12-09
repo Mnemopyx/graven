@@ -1154,6 +1154,7 @@ model.PlaneSlot struct
 
 model.OnPanel struct
   sketch: id u32
+  art: []model.PanelArt
   box: curve.Box
 
 model.SketchItem struct

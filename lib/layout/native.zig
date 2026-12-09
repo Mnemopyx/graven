@@ -437,6 +437,14 @@ pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
 /// workspaces are left as they were (see `legacy.zig`): for replaying an
 /// op log written then, after which `Model.upgradeRoots` is called.
 pub fn decodeModelBlockKeepingRoots(gpa: Allocator, b: Block) Error!model.Model {
+    return decodeModelBlockAs(gpa, b, true);
+}
+
+/// As `decodeModelBlockKeepingRoots`; `upgrade`: a document without
+/// processes or plans given them (an older file's). A snapshot in an
+/// op log is not upgraded: what it holds is as the session had it, and
+/// the ops after it number new objects from where it left off.
+fn decodeModelBlockAs(gpa: Allocator, b: Block, upgrade: bool) Error!model.Model {
     if (b.version > model_version) return error.TooNew;
     if (b.version < model_version) return error.TooOld;
     var m: model.Model = .init(gpa);
@@ -483,14 +491,16 @@ pub fn decodeModelBlockKeepingRoots(gpa: Allocator, b: Block) Error!model.Model 
     // Its equal sizes held to a reference, as sets of peers, solved once
     // so each knows the size its members share (the reference's).
     if (try m.foldEqualSets()) try @import("constrain.zig").solve(&m, gpa, null);
-    m.upgradeProcesses() catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => {},
-    };
-    m.upgradePlans() catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => {},
-    };
+    if (upgrade) {
+        m.upgradeProcesses() catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {},
+        };
+        m.upgradePlans() catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {},
+        };
+    }
     // What is not written (`forSaving`) made again: its sketch panels' ink.
     m.restoreDerived() catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -521,6 +531,27 @@ pub fn decode(gpa: Allocator, bytes: []const u8) Error!model.Model {
         const b = try readBlock(bytes, i);
         i = b.end;
         if (std.mem.eql(u8, &b.kind, &model_block)) return decodeModelBlock(gpa, b);
+    }
+    return error.NoModel;
+}
+
+/// As `decode`, for a snapshot in an op log (`history`): the model as
+/// it was logged, not upgraded as an older file is (`decodeModelBlockAs`).
+pub fn decodeSnapshot(gpa: Allocator, bytes: []const u8) Error!model.Model {
+    if (bytes.len < magic.len or !std.mem.eql(u8, bytes[0..magic.len], magic)) return error.BadFile;
+    var i: usize = magic.len;
+    while (i < bytes.len) {
+        const b = try readBlock(bytes, i);
+        i = b.end;
+        if (std.mem.eql(u8, &b.kind, &model_block)) {
+            var m = try decodeModelBlockAs(gpa, b, false);
+            errdefer m.deinit();
+            m.upgradeRoots() catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => {},
+            };
+            return m;
+        }
     }
     return error.NoModel;
 }
