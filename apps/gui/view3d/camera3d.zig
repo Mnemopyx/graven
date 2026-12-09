@@ -161,7 +161,10 @@ pub fn viewFree(area: dvui.Rect.Physical) dvui.Rect.Physical {
 /// …), and the x, y and z axes drawn from its centre in red, green and
 /// blue. Each of its 26 facets is a view to click: a face looks straight
 /// at it, an edge's chamfer from 45° between its two faces, a corner's from
-/// along the cube's diagonal (isometric).
+/// along the cube's diagonal (isometric). The corners are cut deep (the
+/// owner, 2026-12-09), past the chamfers into the faces, so each corner is
+/// a hexagon (a bigger target than a triangle) and each face an octagon.
+/// A click turns the camera there animated, as the switch from 2D does.
 pub const view_cube = struct {
     /// Its box in the view, physical pixels.
     pub fn rect(area: dvui.Rect.Physical) dvui.Rect.Physical {
@@ -173,12 +176,16 @@ pub const view_cube = struct {
 
     /// How far the chamfers cut in from each edge (the cube is 2 across).
     const chamfer = 0.32;
+    /// The corner cut, as the plane |x|+|y|+|z| = 1 + 2k - corner_cut
+    /// (k = 1 - chamfer): the chamfer's own width makes each corner a
+    /// regular hexagon.
+    const corner_cut = chamfer;
 
     const Facet = struct {
         /// Outward normal, unit length.
         n: [3]f64,
-        pts: [4][3]f64,
-        /// 4: a face or an edge's chamfer; 3: a corner's.
+        pts: [8][3]f64,
+        /// 8: a face (octagon); 4: an edge's chamfer; 6: a corner's.
         len: usize,
         name: []const u8 = "",
     };
@@ -191,19 +198,27 @@ pub const view_cube = struct {
         var out: [26]Facet = undefined;
         var at: usize = 0;
         const k = 1 - chamfer;
+        // Where a corner's plane meets the faces and chamfers next to it.
+        const m = k - corner_cut;
         // Faces: axis a, sign sg.
         for (0..3) |a| for ([2]f64{ 1, -1 }, 0..) |sg, si| {
             var n: [3]f64 = .{ 0, 0, 0 };
             n[a] = sg;
             const b = (a + 1) % 3;
             const c = (a + 2) % 3;
-            var f: Facet = .{ .n = n, .pts = undefined, .len = 4, .name = face_names[2 * a + si] };
+            var f: Facet = .{ .n = n, .pts = undefined, .len = 8, .name = face_names[2 * a + si] };
+            // The square's corners in turn, each cut off: the point on
+            // the side from the last corner, then on the side to the next.
             const signs = [4][2]f64{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
             for (signs, 0..) |q, j| {
+                const prev = signs[(j + 3) % 4];
                 var p = n;
-                p[b] = q[0] * k;
-                p[c] = q[1] * k;
-                f.pts[j] = p;
+                p[b] = q[0] * (if (prev[0] != q[0]) m else k);
+                p[c] = q[1] * (if (prev[1] != q[1]) m else k);
+                f.pts[2 * j] = p;
+                p[b] = q[0] * (if (prev[0] != q[0]) k else m);
+                p[c] = q[1] * (if (prev[1] != q[1]) k else m);
+                f.pts[2 * j + 1] = p;
             }
             out[at] = f;
             at += 1;
@@ -224,7 +239,7 @@ pub const view_cube = struct {
                     var p: [3]f64 = .{ 0, 0, 0 };
                     p[a] = sa * q[0];
                     p[b] = sb * q[1];
-                    p[c] = q[2] * k;
+                    p[c] = q[2] * m;
                     f.pts[j] = p;
                 }
                 out[at] = f;
@@ -234,13 +249,13 @@ pub const view_cube = struct {
         // Corners: signs sx, sy, sz.
         for ([2]f64{ 1, -1 }) |sx| for ([2]f64{ 1, -1 }) |sy| for ([2]f64{ 1, -1 }) |sz| {
             const sg = [3]f64{ sx, sy, sz };
-            var f: Facet = .{ .n = .{ sx / @sqrt(3.0), sy / @sqrt(3.0), sz / @sqrt(3.0) }, .pts = undefined, .len = 3 };
-            for (0..3) |a| {
-                var p: [3]f64 = .{ sx * k, sy * k, sz * k };
-                p[a] = sg[a];
-                f.pts[a] = p;
+            var f: Facet = .{ .n = .{ sx / @sqrt(3.0), sy / @sqrt(3.0), sz / @sqrt(3.0) }, .pts = undefined, .len = 6 };
+            // A hexagon: by turns on a face (one coordinate 1) and on a
+            // chamfer, round the corner.
+            const hex = [6][3]f64{ .{ 1, k, m }, .{ 1, m, k }, .{ k, m, 1 }, .{ m, k, 1 }, .{ m, 1, k }, .{ k, 1, m } };
+            for (hex, 0..) |q, j| {
+                for (0..3) |a| f.pts[j][a] = sg[a] * q[a];
             }
-            f.pts[3] = f.pts[2];
             out[at] = f;
             at += 1;
         };
@@ -262,7 +277,7 @@ pub const view_cube = struct {
     }
 
     /// Facet `f` on screen, wound one way (fillConvex wants that).
-    fn screen(r: dvui.Rect.Physical, ax: [3][3]f64, f: Facet, buf: *[4]dvui.Point.Physical) []dvui.Point.Physical {
+    fn screen(r: dvui.Rect.Physical, ax: [3][3]f64, f: Facet, buf: *[8]dvui.Point.Physical) []dvui.Point.Physical {
         const pts = buf[0..f.len];
         for (f.pts[0..f.len], pts) |q, *o| o.* = cubePoint(r, ax, q);
         const cross = (pts[1].x - pts[0].x) * (pts[2].y - pts[0].y) - (pts[1].y - pts[0].y) * (pts[2].x - pts[0].x);
@@ -289,7 +304,7 @@ pub const view_cube = struct {
         for (order) |i| {
             const f = facets[i];
             if (facing(f, ax) > 1e-3) continue;
-            var buf: [4]dvui.Point.Physical = undefined;
+            var buf: [8]dvui.Point.Physical = undefined;
             const pts = screen(r, ax, f, &buf);
             dvui.Path.fillConvex(.{ .points = pts }, .{ .color = .{ .color = paper.opacity(0.18) } });
             dvui.Path.stroke(.{ .points = pts }, .{ .thickness = s, .color = .{ .color = app.colors.edge.opacity(0.18) }, .closed = true });
@@ -299,7 +314,7 @@ pub const view_cube = struct {
             const f = facets[i];
             const fc = facing(f, ax);
             if (fc <= 1e-3) continue;
-            var buf: [4]dvui.Point.Physical = undefined;
+            var buf: [8]dvui.Point.Physical = undefined;
             const pts = screen(r, ax, f, &buf);
             const lit: f32 = @floatCast(0.80 + 0.20 * fc);
             // Under the pointer: tinted towards the selection colour, and
@@ -355,7 +370,7 @@ pub const view_cube = struct {
         for (facets, 0..) |f, i| {
             const fc = facing(f, ax);
             if (fc <= 1e-3) continue;
-            var buf: [4]dvui.Point.Physical = undefined;
+            var buf: [8]dvui.Point.Physical = undefined;
             const pts = screen(r, ax, f, &buf);
             var inside = true;
             for (0..pts.len) |k| {
@@ -383,12 +398,17 @@ pub const view_cube = struct {
 
     /// A press on the cube: the camera turned to look at the facet
     /// pressed. True when it took the press.
-    fn press(area: dvui.Rect.Physical, cam: *Cam3d, p: dvui.Point.Physical) bool {
+    fn press(area: dvui.Rect.Physical, cam: *Cam3d, v: u8, p: dvui.Point.Physical) bool {
         if (!rect(area).contains(p)) return false;
         if (hit(area, cam.*, p)) |i| {
             const yp = lookAlong(facets[i].n);
-            cam.yaw = yp[0];
-            cam.pitch = yp[1];
+            var to = cam.*;
+            to.set = true;
+            // The short way round.
+            const tau = 2 * std.math.pi;
+            to.yaw = yp[0] + @round((cam.yaw - yp[0]) / tau) * tau;
+            to.pitch = yp[1];
+            cam_moves[v] = .{ .from = cam.*, .to = to };
             dvui.refresh(null, @src(), null);
         }
         return true;
@@ -433,7 +453,7 @@ pub fn orbitEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical
         .press => if (dvui.eventMatchSimple(e, wd)) {
             e.handle(@src(), wd);
             if (!active) app.view_to_activate = v;
-            if (cam_moves[v] == null and view_cube.press(area, cam, me.p)) return;
+            if (!(cam_moves[v] != null and cam_moves[v].?.back) and view_cube.press(area, cam, v, me.p)) return;
             dvui.captureMouse(wd, e.num);
             mfg_drag = me.p;
         },
