@@ -12,6 +12,7 @@ const geom = layout.geom;
 const TileId = layout.TileId;
 const Parent = layout.model.Parent;
 const app = @import("main.zig");
+const style_props = @import("style_props.zig");
 
 fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) void {
     for (m.sheets.items) |*sh| {
@@ -711,7 +712,7 @@ pub fn sheetView(v: u8) void {
                     defer hb.deinit();
                     const sw = cell_font.lineHeight();
                     if (layout.colour.parseNamed(text)) |cv| {
-                        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = app.screenColour(cv) }, .border = .all(1), .color_border = .{ .color = app.colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
+                        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = style_props.screenColour(cv) }, .border = .all(1), .color_border = .{ .color = app.colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
                     }
                     dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
                 } else dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });

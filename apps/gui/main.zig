@@ -80,6 +80,7 @@ const manufacture_view = @import("manufacture_view.zig");
 const flow_view = @import("flow_view.zig");
 const eq_edit = @import("eq_edit.zig");
 const flow_edit = @import("flow_edit.zig");
+const style_props = @import("style_props.zig");
 /// What the GUI tests drive Graven through (apps/gui/test_api.zig).
 pub const testing_api = test_api.testing_api;
 
@@ -4485,7 +4486,7 @@ pub fn nowSeconds() i64 {
 }
 
 /// "2026-11-10 23:31" (UTC), for names and messages.
-fn stamp(buf: []u8, seconds: i64, sep: u8) []const u8 {
+pub fn stamp(buf: []u8, seconds: i64, sep: u8) []const u8 {
     const es: std.time.epoch.EpochSeconds = .{ .secs = @intCast(@max(0, seconds)) };
     const yd = es.getEpochDay().calculateYearDay();
     const md = yd.calculateMonthDay();
@@ -7142,14 +7143,14 @@ pub const ExprTarget = union(enum) {
     /// A run of markup (text, an equation) in a track's flow.
     run: struct { parent: Parent, region: usize, item: usize },
 
-    fn content(t: ExprTarget) []const u8 {
+    pub fn content(t: ExprTarget) []const u8 {
         return switch (t) {
             .tile_track => |tt| state.model.tileTrackText(dvui.currentWindow().arena(), tt.tile, tt.track) catch "",
             .run => |r| state.model.flowItems(r.parent, r.region)[r.item].what.run.content,
         };
     }
 
-    fn store(t: ExprTarget, text: []const u8) !void {
+    pub fn store(t: ExprTarget, text: []const u8) !void {
         switch (t) {
             .tile_track => |tt| try actM(mergeKey(.{ "tile track", tt.tile, tt.track }), .setTileTrackText, .{ tt.tile, tt.track, text }),
             .run => |r| try actM(mergeKey(.{ "run", r.parent, r.region, r.item }), .setRunContent, .{ r.parent, r.region, r.item, text }),
@@ -7157,7 +7158,7 @@ pub const ExprTarget = union(enum) {
     }
 
     /// Whether it is all math (an equation run), rather than a legend.
-    fn isMath(t: ExprTarget) bool {
+    pub fn isMath(t: ExprTarget) bool {
         return switch (t) {
             .tile_track => false,
             .run => |r| state.model.flowItems(r.parent, r.region)[r.item].what.run.equation,
@@ -7171,7 +7172,7 @@ pub const ExprTarget = union(enum) {
     }
 };
 
-fn exprTarget() ?ExprTarget {
+pub fn exprTarget() ?ExprTarget {
     // In a sheet view: the selected cell, through its key's slot.
     if (activeKind() == .sheet) return sheet_view.sheetCellTarget();
     if (canvas_eq) |q| if (eq_edit.eqContent(q) != null) return q.target;
@@ -8457,7 +8458,7 @@ fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
 
 /// A track's name with where it is: its panel's name, unless it lies on
 /// the canvas or a frame itself.
-fn trackPlaceLabel(buf: []u8, t: layout.model.TrackRef) []const u8 {
+pub fn trackPlaceLabel(buf: []u8, t: layout.model.TrackRef) []const u8 {
     const name = state.model.regionsIn(t.parent)[t.region].name;
     const pi = t.parent.panelIndex() orelse return name;
     return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, state.model.panels.items[pi].name }) catch name;
@@ -13576,7 +13577,7 @@ fn panelFab(pi: usize) !void {
                     col.name = v;
                     col_changed = true;
                 }
-                if (colourEntry("Color", c.color, false, n + 6)) |v| {
+                if (style_props.colourEntry("Color", c.color, false, n + 6)) |v| {
                     col.color = v.?;
                     col_changed = true;
                 }
@@ -17027,7 +17028,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         dvui.focusWidget(box.data().id, null, null);
     }
     flow_edit.validateCursor();
-    followLeading();
+    style_props.followLeading();
     const in_galley = flow_view.galleyShown();
     for (dvui.events()) |*e| {
         // In a flow's workspace the pointer and the line keys are the
@@ -19475,7 +19476,7 @@ var drawn_buttons: std.ArrayList(DrawnButton) = .empty;
 var drawn_buttons_prev: std.ArrayList(DrawnButton) = .empty;
 var drawn_frame: i128 = -1;
 
-fn pushButtonEvent(id: []const u8, arg: i32) void {
+pub fn pushButtonEvent(id: []const u8, arg: i32) void {
     if (button_events_n == button_events.len) return;
     var e: ButtonEvent = .{ .arg = arg, .context = state.context };
     e.id_len = @min(id.len, e.id.len);
@@ -19509,7 +19510,7 @@ pub fn actionButton(src: std.builtin.SourceLocation, comptime id: []const u8, la
 
 /// An action button drawn this frame, with its argument: a script may
 /// press it.
-fn recordDrawn(tag: []const u8, arg: i32) void {
+pub fn recordDrawn(tag: []const u8, arg: i32) void {
     const now = dvui.frameTimeNS();
     if (now != drawn_frame) {
         for (drawn_buttons_prev.items) |b| state.gpa.free(b.id);
@@ -19758,7 +19759,7 @@ var tags_given: std.StringHashMapUnmanaged(u16) = .empty;
 var tags_frame: i128 = -1;
 
 /// `base`, or `base#n` when this frame already has it.
-fn uniqueTag(base: []const u8) []const u8 {
+pub fn uniqueTag(base: []const u8) []const u8 {
     const now = dvui.frameTimeNS();
     if (now != tags_frame) {
         tags_given.clearRetainingCapacity();
@@ -19776,7 +19777,7 @@ fn uniqueTag(base: []const u8) []const u8 {
 
 /// The element (elements.zig) the next row or button drawn is: its id is
 /// its tag, whatever section it is in.
-var next_element: ?[]const u8 = null;
+pub var next_element: ?[]const u8 = null;
 
 /// The logical group the elements drawn now belong to (elements.zig): set
 /// by what they are about (the context's kind; a function drawing one
@@ -19860,7 +19861,7 @@ pub fn listItem(list: []const u8, name: []const u8) void {
 }
 
 /// A face's row (its role), as an item of `list`; its label.
-fn faceItem(list: []const u8, role: []const u8) []const u8 {
+pub fn faceItem(list: []const u8, role: []const u8) []const u8 {
     listItem(list, role);
     return role;
 }
@@ -19882,7 +19883,7 @@ var next_kind: elements.Kind = .field;
 var elements_log: ?std.Io.File = null;
 
 /// Checks a grouped element's id against the registry; logs one it lacks.
-fn checkElement(id: []const u8, kind: elements.Kind, label: []const u8) void {
+pub fn checkElement(id: []const u8, kind: elements.Kind, label: []const u8) void {
     if (elements.find(id) != null) return;
     dvui.log.err("element {s} ({s}) is not in the registry", .{ id, @tagName(kind) });
     if (elements_log) |f| {
@@ -19895,7 +19896,7 @@ fn checkElement(id: []const u8, kind: elements.Kind, label: []const u8) void {
 
 /// The next row is element `id`, labelled `label` when it says more than
 /// the registry's ("Depth, columns").
-fn elementLabel(comptime id: []const u8, label: ?[]const u8) []const u8 {
+pub fn elementLabel(comptime id: []const u8, label: ?[]const u8) []const u8 {
     const l = asElement(id);
     return label orelse l;
 }
@@ -19908,7 +19909,7 @@ pub fn asElement(comptime id: []const u8) []const u8 {
 
 /// "<section>.<label as an identifier>", for this frame; the element's id
 /// when one was named (`asElement`).
-fn tagFor(name: []const u8) []const u8 {
+pub fn tagFor(name: []const u8) []const u8 {
     const kind = next_kind;
     next_kind = .field;
     if (next_element) |id| {
@@ -19926,7 +19927,7 @@ fn tagFor(name: []const u8) []const u8 {
 
 /// Tags the widget being laid out around this point (a property's row)
 /// as `name` in the current scope.
-fn tagParent(name: []const u8) void {
+pub fn tagParent(name: []const u8) void {
     if (std.mem.trim(u8, name, " ").len == 0) return;
     const wd = dvui.parentGet().data();
     const t = tagFor(name);
@@ -20876,7 +20877,7 @@ fn stylesPanel() void {
     };
     const si = state.model.styleIndex(sid) orelse return;
     dvui.labelNoFmt(@src(), state.model.styles.items[si].name, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
-    styleProperties(sid) catch {};
+    style_props.styleProperties(sid) catch {};
 }
 
 /// The Layers panel: the stack (as the palette), and beside it the chosen
@@ -22999,9 +23000,9 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("colour.choose", struct {
         fn f(arg: i32) void {
-            colour_pop_for = @intCast(arg);
-            colour_pop_new = true;
-            @memset(&colour_pop_filter, 0);
+            style_props.colour_pop_for = @intCast(arg);
+            style_props.colour_pop_new = true;
+            @memset(&style_props.colour_pop_filter, 0);
         }
     }.f),
     handler("tile.show-the-row", struct {
@@ -23181,7 +23182,7 @@ const handlers_canvas = [_]ButtonHandler{
             if (i >= layout.fonts.packages.len) return;
             const pkg = layout.fonts.packages[i];
             var lb: [64]u8 = undefined;
-            const name = if (styleNamed(pkg.name) == null) pkg.name else std.fmt.bufPrint(&lb, "{s} {d}", .{ pkg.name, state.model.styles.items.len + 1 }) catch pkg.name;
+            const name = if (style_props.styleNamed(pkg.name) == null) pkg.name else std.fmt.bufPrint(&lb, "{s} {d}", .{ pkg.name, state.model.styles.items.len + 1 }) catch pkg.name;
             // One step: the style and the package's faces and rules on it.
             const key = mergeKey(.{ "package style", pkg.name, state.model.styles.items.len });
             const id = actM(key, .addStyle, .{ name, layout.model.StyleSize{} }) catch return;
@@ -23688,7 +23689,7 @@ fn measureUnitSet(id: []const u8, unit: layout.units.Unit) void {
 
 /// The next `propName` is a plain label, whatever unit it names: what
 /// follows is not one measurement (a list of sizes).
-var prop_plain = false;
+pub var prop_plain = false;
 
 /// The next `propName` is marked as an override.
 pub var prop_marked = false;
@@ -23962,7 +23963,7 @@ fn properties() !void {
     // An expression edited on the canvas, a tile's slot or a run of a
     // flow: its section first, the same either way; what holds it after.
     const expr_first = canvas_eq != null and exprTarget() != null;
-    if (expr_first) try expressionProperties();
+    if (expr_first) try style_props.expressionProperties();
     // Its id is the context's kind, whatever the heading reads (a region
     // reads Track when it is one).
     headingAs(if (frame_root) "frame" else if (on_canvas) "canvas" else @tagName(state.context), "{s}", .{if (frame_root) "Frame" else if (on_canvas) "Canvas" else state.context.kindName()}, 0);
@@ -24036,7 +24037,7 @@ fn properties() !void {
         },
         .region => |r| {
             if (state.model.isReading(r.parent, r.region)) {
-                galleyProperties(r.parent, r.region);
+                flow_view.galleyProperties(r.parent, r.region);
                 return;
             }
             const region = state.model.regionsIn(r.parent)[r.region];
@@ -24106,13 +24107,13 @@ fn properties() !void {
                 if (placed_rows.len > 0) actionButton(@src(), "track.make-tracks", label, 0, .{ .expand = .horizontal, .id_extra = 134, .margin = .{ .y = 6 } });
             }
             actionButton(@src(), "track.remove", "Remove content layout", 0, .{ .expand = .horizontal, .id_extra = 135, .margin = .{ .y = 6 } });
-            try trackFlowProperties(r.parent, r.region);
+            try style_props.trackFlowProperties(r.parent, r.region);
             if (region.caption != .none) captionConnectorProperties(region.caption);
             try flow_view.flowStyleProperties(head.parent, head.region);
             // The flow's paragraphs are its thread's.
-            try paragraphProperties(head.parent, head.region);
-            threadProperties(r.parent, r.region);
-            if (!expr_first) try expressionProperties();
+            try style_props.paragraphProperties(head.parent, head.region);
+            flow_view.threadProperties(r.parent, r.region);
+            if (!expr_first) try style_props.expressionProperties();
         },
         .row => |r| {
             const pt = flow_edit.placedTrack(r.parent, r.region, r.row);
@@ -24133,7 +24134,7 @@ fn properties() !void {
         .tile => |id| {
             try tileProperties(id);
             tileSketchParams(id);
-            if (!expr_first) try expressionProperties();
+            if (!expr_first) try style_props.expressionProperties();
         },
         .art => |l| try artProperties(l.panel, l.index),
         .group => |g| try groupProperties(g),
@@ -24159,11 +24160,11 @@ fn properties() !void {
             try prototypeProperties(id);
             prototypeSketch(id);
         },
-        .flows => flowsProperties(),
-        .flow => |id| flowProperties(id),
+        .flows => flow_view.flowsProperties(),
+        .flow => |id| flow_view.flowProperties(id),
         .sheets => sheet_view.sheetsProperties(),
-        .styles => try stylesProperties(),
-        .style => |sid| try styleProperties(sid),
+        .styles => try style_props.stylesProperties(),
+        .style => |sid| try style_props.styleProperties(sid),
         .templates => propText("Style templates", "{d}", .{state.model.templates.items.len}, 1),
         .template => |id| try flow_view.templateProperties(id),
         .processes => manufacture_view.processesProperties(),
@@ -24460,7 +24461,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 changed = true;
             }
         }
-        if (styleChoice(tt.style, null, n + 3)) |c| {
+        if (style_props.styleChoice(tt.style, null, n + 3)) |c| {
             next.style = c.?;
             changed = true;
         }
@@ -24570,7 +24571,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     for (art.layers, 0..) |layer, li| {
         const n = 700 + li * 20;
         headingAs(scopeId("prototype.art-layer", layer.name), "Layer {s}", .{layer.name}, n);
-        if (paintEditor(layer.paint, n + 1)) |paint| try act(.setLayerPaint, .{ id, li, paint });
+        if (style_props.paintEditor(layer.paint, n + 1)) |paint| try act(.setLayerPaint, .{ id, li, paint });
     }
     endSection();
     {
@@ -25369,508 +25370,6 @@ fn skConnect() void {
     tell("Connection made: its kind, marks and style in Properties. ");
 }
 
-fn trackFlowProperties(pi: Parent, ri: usize) !void {
-    const region = state.model.regionsIn(pi)[ri];
-    var alignment = region.alignment;
-    var indent = state.model.trackIndent(pi, ri);
-    var gap = region.gap;
-    var changed = false;
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 20 });
-        defer row.deinit();
-        propName(asElement("track.content"));
-        const names = [_][]const u8{ "From the start", "Centered", "Back from the end" };
-        var choice: usize = @backingInt(alignment);
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 20 })) {
-            alignment = @fromBackingInt(@intCast(choice));
-            changed = true;
-        }
-    }
-    var buf: [32]u8 = undefined;
-    // Empty is none; one length each.
-    if (sizesProp(asElement("track.indent"), if (indent > 0) std.fmt.bufPrint(&buf, "{d}", .{indent}) catch "" else "any", 21)) |list| if (list.len <= 1) {
-        indent = if (list.len == 1) list[0] else 0;
-        changed = true;
-    };
-    if (region.kind != .track) if (sizesProp(elementLabel("track.gap", if (region.major() == .row) null else "Column gap, u"), if (gap > 0) std.fmt.bufPrint(&buf, "{d}", .{gap}) catch "" else "any", 22)) |list| if (list.len <= 1) {
-        gap = if (list.len == 1) list[0] else 0;
-        changed = true;
-    };
-    if (changed) try act(.setTrackFlow, .{ pi, ri, alignment, indent, gap });
-}
-
-/// A paragraph style's settings as fields (alignment, indents, first
-/// line, space before and after, extra between lines), into `ps`; whether
-/// one changed. `n` sets them apart from another set in the same pane.
-pub fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const layout.model.ParagraphStyle) bool {
-    var changed = false;
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 904 + n });
-        defer row.deinit();
-        prop_marked = if (ref) |r| r.alignment != ps.alignment else false;
-        propName("Lines");
-        const names = [_][]const u8{ "From the start", "Centered", "Back from the end", "Justified" };
-        var choice: usize = @backingInt(ps.alignment);
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 904 + n })) {
-            ps.alignment = @fromBackingInt(@intCast(choice));
-            changed = true;
-        }
-    }
-    const pt_per_mm = 72.0 / 25.4;
-    const fields = [_]struct { name: []const u8, field: []const u8, min: f64 }{
-        .{ .name = "Indent at start, pt", .field = "indent_start", .min = 0 },
-        .{ .name = "Indent at end, pt", .field = "indent_end", .min = 0 },
-        .{ .name = "First line, pt", .field = "first", .min = -1000 },
-        .{ .name = "Space before, pt", .field = "space_before", .min = 0 },
-        .{ .name = "Space after, pt", .field = "space_after", .min = 0 },
-        .{ .name = "Extra between lines, pt", .field = "line_gap", .min = 0 },
-    };
-    inline for (fields, 0..) |f, k| {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 910 + k + n });
-        defer row.deinit();
-        prop_marked = if (ref) |r| @abs(@field(r, f.field) - @field(ps, f.field)) > 1e-9 else false;
-        propName(f.name);
-        const v: f64 = @field(ps, f.field) * pt_per_mm;
-        if (accepted.numberField(@src(), f64, v, f.min, 1000, .{ .expand = .horizontal, .id_extra = 910 + k + n })) |nv| {
-            @field(ps, f.field) = nv / pt_per_mm;
-            changed = true;
-        }
-    }
-    // What a line does about something taller than its font (a
-    // display-style formula): the lines around break around it, it moves
-    // down, or the spacing is fixed.
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 919 + n });
-        defer row.deinit();
-        prop_marked = if (ref) |r| r.tall != ps.tall else false;
-        propName("Tall content");
-        const names = [_][]const u8{ "Lines flow around it", "Its line moves down", "Fixed spacing (may overlap)" };
-        var choice: usize = @backingInt(ps.tall);
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 919 + n })) {
-            ps.tall = @fromBackingInt(@intCast(choice));
-            changed = true;
-        }
-    }
-    // Rules above and below: a pen each (none for no rule), then, with
-    // one, its weight, its offset from the text and its length.
-    if (ruleFields("Rule above", &ps.rule_above, n, 940, if (ref) |r| &r.rule_above else null)) changed = true;
-    if (ruleFields("Rule below", &ps.rule_below, n, 950, if (ref) |r| &r.rule_below else null)) changed = true;
-    // The style Enter gives the paragraph after (FrameMaker's Next ¶ Tag).
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 920 + n });
-        defer row.deinit();
-        prop_marked = if (ref) |r| r.next != ps.next else false;
-        propName("Next paragraph");
-        const styles = state.model.paragraph_styles.items;
-        const a = dvui.currentWindow().arena();
-        const names = a.alloc([]const u8, styles.len + 1) catch return changed;
-        names[0] = "The same";
-        var choice: usize = 0;
-        for (styles, names[1..], 1..) |st, *nm, k| {
-            nm.* = st.name;
-            if (ps.next == st.id) choice = k;
-        }
-        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 920 + n })) {
-            ps.next = if (choice == 0) null else styles[choice - 1].id;
-            changed = true;
-        }
-    }
-    return changed;
-}
-
-/// A paragraph rule's fields (`label`: "Rule above" or "Rule below"), into
-/// `rule`: its pen, chosen from the document's stroke styles (or a new
-/// solid or dashed one), and with a pen its weight (as typed; "pen": the
-/// pen's own width), its offset from the text (as typed) and its length.
-/// Whether one changed.
-fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: usize, base: usize, ref: ?*const layout.model.ParagraphRule) bool {
-    const m = &state.model;
-    const a = dvui.currentWindow().arena();
-    var changed = false;
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = base + n });
-        defer row.deinit();
-        prop_marked = if (ref) |r| r.pen != rule.pen else false;
-        propName(label);
-        const pens = m.stroke_styles.items;
-        const names = a.alloc([]const u8, pens.len + 3) catch return false;
-        names[0] = "None";
-        var choice: usize = 0;
-        for (pens, names[1 .. pens.len + 1], 1..) |st, *nm, k| {
-            nm.* = st.name;
-            if (rule.pen == st.id) choice = k;
-        }
-        names[pens.len + 1] = "New solid pen";
-        names[pens.len + 2] = "New dashed pen";
-        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = base + n })) {
-            const black: layout.art.Color = .{ .r = 0, .g = 0, .b = 0 };
-            const pt = layout.units.mm_per_pt;
-            if (choice == 0) {
-                rule.pen = .none;
-            } else if (choice <= pens.len) {
-                rule.pen = pens[choice - 1].id;
-            } else if (choice == pens.len + 1) {
-                rule.pen = act(.addStrokeStyle, .{ "Rule", layout.figure.Stroke{ .color = black, .width = 0.5 * pt } }) catch return false;
-            } else {
-                rule.pen = act(.addStrokeStyle, .{ "Dashed rule", layout.figure.Stroke{ .color = black, .width = 0.5 * pt, .dash = &.{ 2, 1 } } }) catch return false;
-            }
-            changed = true;
-        }
-    }
-    if (!rule.on()) return changed;
-    var buf: [48]u8 = undefined;
-    {
-        prop_marked = if (ref) |r| !std.meta.eql(r.weight, rule.weight) else false;
-        const shown = if (rule.weight) |w| w.format(&buf) else "pen";
-        if (textProp(label ++ " weight", shown, base + 1 + n)) |typed| {
-            const t = std.mem.trim(u8, typed, " ");
-            if (std.ascii.eqlIgnoreCase(t, "pen") or std.ascii.eqlIgnoreCase(t, "auto")) {
-                rule.weight = null;
-                changed = true;
-            } else if (layout.units.Quantity.parse(t, .pt)) |q| {
-                if (q.needsReference() or q.value > 0) {
-                    rule.weight = q;
-                    changed = true;
-                } else tell("A rule's weight is more than nothing. ");
-            } else tell("Weight reads as 0.5pt, 0.2mm, +1pt, 200% or pen (the pen's own). ");
-        }
-    }
-    {
-        prop_marked = if (ref) |r| !std.meta.eql(r.offset, rule.offset) else false;
-        if (textProp(label ++ " offset", rule.offset.format(&buf), base + 2 + n)) |typed| {
-            if (layout.units.Quantity.parse(typed, .pt)) |q| {
-                rule.offset = q;
-                changed = true;
-            } else tell("Offset reads as 2pt, 1mm, -1pt or 50% (of the line pitch). ");
-        }
-    }
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = base + 3 + n });
-        defer row.deinit();
-        prop_marked = if (ref) |r| r.length != rule.length else false;
-        propName(label ++ " length");
-        const names = [_][]const u8{ "The column", "Between the indents", "Under the text" };
-        var choice: usize = @backingInt(rule.length);
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = base + 3 + n })) {
-            rule.length = @fromBackingInt(@intCast(choice));
-            changed = true;
-        }
-    }
-    return changed;
-}
-
-/// The paragraph at the flow cursor (else the track's first): which
-/// paragraph style it takes, and that style's settings, which every
-/// paragraph in it shares. Lengths in points, as type is measured.
-fn paragraphProperties(pi: Parent, ri: usize) !void {
-    const saved_group = pushGroup("paragraph");
-    defer popGroup(saved_group);
-    const m = &state.model;
-    const at: usize = if (track_cursor) |c| (if (c.parent.eql(pi) and c.region == ri) c.index else 0) else 0;
-    heading("Paragraph", .{}, 900);
-    const current = m.paragraphStyleAt(pi, ri, at);
-    const a = dvui.currentWindow().arena();
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 901 });
-        defer row.deinit();
-        propName("Style");
-        const names = try a.alloc([]const u8, m.paragraph_styles.items.len + 1);
-        const flow_def = if (m.trackFlow(pi, ri)) |fl| fl.paragraph_default else null;
-        names[0] = if (flow_def != null) "The flow style's" else "None (the track's alignment)";
-        for (m.paragraph_styles.items, names[1..]) |ps, *n| n.* = ps.name;
-        var choice: usize = if (current) |id| (if (m.paraIndex(id)) |x| x + 1 else 0) else 0;
-        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 901 })) {
-            try act(.setParagraphAt, .{ pi, ri, at, if (choice == 0) null else m.paragraph_styles.items[choice - 1].id });
-        }
-    }
-    // A new style from this paragraph's settings: its own button, below
-    // (beside the dropdown it was pushed out of the pane).
-    if (icons.button(@src(), .plus_circle, ui_labels.tip("paragraph.new-paragraph-style", false), .{ .id_extra = 902, .opts = .{ .gravity_x = 1, .tag = tagFor("new-paragraph-style") } })) {
-        var buf: [32]u8 = undefined;
-        var base: layout.model.ParagraphStyle = if (current) |cid| (if (m.paraStyle(cid)) |ps| ps.* else .{ .name = "" }) else .{ .name = "" };
-        base.name = m.nextParagraphStyleName(&buf);
-        const nid = try act(.addParagraphStyle, .{base});
-        _ = try hist.join(m, .setParagraphAt, .{ pi, ri, at, nid });
-    }
-    // The settings show for any paragraph (the owner, 2026-11-23: space
-    // before and after paragraphs are to be found here): one in no style
-    // that is changed gets a style of its own, made with the change.
-    const flow_default = if (m.trackFlow(pi, ri)) |fl| fl.paragraph_default else null;
-    var ps: layout.model.ParagraphStyle = if (current orelse flow_default) |cid| (if (m.paraStyle(cid)) |p| p.* else .{ .name = "" }) else .{ .name = "" };
-    if (current) |cid| if (textProp("Name", ps.name, 903)) |name| {
-        ps.name = name;
-        _ = try actM(mergeKey(.{ "paragraph style", cid }), .setParagraphStyle, .{ cid, ps });
-        return;
-    };
-    const changed = paragraphFields(&ps, 0, null);
-    if (changed) {
-        if (current) |cid| {
-            _ = try actM(mergeKey(.{ "paragraph style", cid }), .setParagraphStyle, .{ cid, ps });
-        } else {
-            var buf: [32]u8 = undefined;
-            ps.name = m.nextParagraphStyleName(&buf);
-            const nid = try act(.addParagraphStyle, .{ps});
-            _ = try hist.join(m, .setParagraphAt, .{ pi, ri, at, nid });
-        }
-    }
-}
-
-// The expression and its style ---------------------------------------------
-//
-// The object at the expression line's cursor, as glyphic parses the line:
-// the parameters an element may override, each its override or (italic)
-// what it takes from its style; a change rewrites that object's source in
-// Graven's call form, `\set(scale: 1.2){x}`. Then the text style it is
-// set in: its base and faces, and its rules, which can be edited.
-
-const element_params = blk: {
-    var n: usize = 0;
-    for (std.enums.values(glyphic.Param)) |p| {
-        if (glyphic.param.def(p).element) n += 1;
-    }
-    var out: [n]glyphic.Param = undefined;
-    var k: usize = 0;
-    for (std.enums.values(glyphic.Param)) |p| if (glyphic.param.def(p).element) {
-        out[k] = p;
-        k += 1;
-    };
-    break :blk out;
-};
-
-/// A parameter's name as the inspector shows it: "shift_x" as "Shift x".
-fn paramLabel(buf: []u8, p: glyphic.Param) []const u8 {
-    const name = @tagName(p);
-    const n = @min(name.len, buf.len);
-    for (name[0..n], buf[0..n], 0..) |c, *o, i| o.* = if (c == '_') ' ' else if (i == 0) std.ascii.toUpper(c) else c;
-    return buf[0..n];
-}
-
-/// Edits a parameter value in place; true when it changed. Numbers in an
-/// entry, choices in a dropdown, flags as a checkbox. `default` shows it
-/// in italic (a value not set here).
-fn valueEditor(p: glyphic.Param, v: *glyphic.Value, default: bool, n: usize) bool {
-    const d = glyphic.param.def(p);
-    switch (d.type) {
-        .number => {
-            if (accepted.numberField(@src(), f32, v.number, d.min, d.max, .{ .expand = .horizontal, .id_extra = n, .font = styled(.theme(.body), default) })) |x| {
-                v.* = .{ .number = x };
-                return true;
-            }
-        },
-        .choice => {
-            var c: usize = v.choice;
-            if (tdropdown(@src(), d.choices, .{ .choice = &c }, .{}, .{ .expand = .horizontal, .id_extra = n, .font = styled(.theme(.body), default) }) and c != v.choice) {
-                v.* = .{ .choice = @intCast(c) };
-                return true;
-            }
-        },
-        .flag => {
-            var f = v.flag;
-            if (tcheckbox(@src(), &f, null, .{ .id_extra = n })) {
-                v.* = .{ .flag = f };
-                return true;
-            }
-        },
-        .name => dvui.labelNoFmt(@src(), v.name, .{}, .{ .id_extra = n }),
-    }
-    return false;
-}
-
-/// The text style the expression line's target is set in.
-fn exprStyle(target: ExprTarget) ?layout.model.StyleId {
-    return switch (target) {
-        .run => |r| state.model.flowItems(r.parent, r.region)[r.item].what.run.style,
-        .tile_track => |tt| for (state.model.prototypeOf(tt.tile).tracks) |t| {
-            if (t.id == tt.track) break t.style;
-        } else null,
-    };
-}
-
-fn expressionProperties() !void {
-    const saved_group = pushGroup("expression");
-    defer popGroup(saved_group);
-    const target = exprTarget() orelse return;
-    const a = dvui.currentWindow().arena();
-    const src = target.content();
-    const at: usize = if (expr_inspect) |ei| (if (ei.key == target.key()) @min(ei.offset, src.len) else src.len) else src.len;
-    var e = try glyphic.Expr.init(a);
-    var spans: glyphic.entry.Spans = .{};
-    try glyphic.latex.parse(&e, &spans, src, if (target.isMath()) .math else .legend);
-    heading("Expression object", .{}, 4000);
-    if (canvas_eq) |q| if (q.target.key() == target.key()) {
-        // What is edited, named the same way for a tile's slot and a run.
-        var wb: [160]u8 = undefined;
-        propText("Editing", "{s}", .{eq_edit.eqTargetName(&wb, q)}, 3990);
-        // The chosen object's place among its neighbours, as drawn.
-        if (eq_edit.eq_measure) |m| if (m.of.offset == q.offset and std.meta.eql(m.of.head, q.head) and std.meta.eql(m.of.head_end, q.head_end)) {
-            const cap = if (m.cap > 0) m.cap else 1;
-            if (m.gap_before) |g| propText("Gap before", "{d:.3} mm ({d:.3} cap)", .{ g, g / cap }, 3991) else propText("Gap before", "{s}", .{"first in its row"}, 3991);
-            if (m.gap_after) |g| propText("Gap after", "{d:.3} mm ({d:.3} cap)", .{ g, g / cap }, 3992) else propText("Gap after", "{s}", .{"last in its row"}, 3992);
-            propText("Baseline", "{d:.3} mm above the slot's", .{m.raised}, 3993);
-            propText("Box", "{d:.3} wide, {d:.3} up, {d:.3} down, mm", .{ m.width, m.height, m.depth }, 3994);
-        };
-    };
-    const head_id: ?glyphic.Id = if (canvas_eq) |q| (if (q.target.key() == target.key()) eq_edit.pickAt(&.{ .e = e, .spans = spans }, q) else null) else null;
-    if (head_id orelse glyphic.entry.objectAt(&e, spans, at)) |id| {
-        const n = e.node(id);
-        propText("At the cursor", "{s} {s}", .{ @tagName(n.kind), n.text }, 4001);
-        if (n.kind == .space or n.kind == .soft_hyphen) {
-            propText("Overrides", "a space takes its style's", .{}, 4002);
-        } else for (element_params, 0..) |p, k| {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 4010 + k });
-            defer row.deinit();
-            var lb: [32]u8 = undefined;
-            listItem("expression.param", @tagName(p));
-            propName(paramLabel(&lb, p));
-            const own = e.override(id, p);
-            var v = own orelse glyphic.param.def(p).default;
-            const changed = valueEditor(p, &v, own == null, 4100 + k);
-            var cleared = false;
-            if (own != null and icons.button(@src(), .x, ui_labels.get("typography.back-to-style"), .{ .id_extra = 4200 + k, .size = 14 })) cleared = true;
-            if (!changed and !cleared) continue;
-            if (cleared) e.clear(id, p) else e.set(id, p, v) catch continue;
-            target.store(try glyphic.entry.rewriteCall(a, src, spans.get(id), &e, id)) catch {
-                tell("The override could not be set. ");
-            };
-        }
-    } else propText("At the cursor", "nothing: put the cursor in the expression line", .{}, 4001);
-    if (exprStyle(target)) |sid| if (state.model.styleIndex(sid) != null) try styleRuleProperties(sid);
-}
-const kind_names = blk: {
-    const fields = @typeInfo(glyphic.Kind).@"enum".field_names;
-    var out: [fields.len + 1][]const u8 = undefined;
-    out[0] = "every object";
-    for (fields, 1..) |f, i| out[i] = f;
-    break :blk out;
-};
-
-const param_names = @typeInfo(glyphic.Param).@"enum".field_names;
-
-/// A text style: what it is based on, its faces (set in the Fonts
-/// window), and its rules, each a parameter for every object or one kind:
-/// edited, removed, added.
-fn styleRuleProperties(sid: layout.model.StyleId) !void {
-    const saved_group = pushGroup("expression.rule");
-    defer popGroup(saved_group);
-    const st = state.model.textStyle(sid).*;
-    headingAs("expression.style", "Text style {s}", .{st.name}, 4500);
-    try flow_view.styleSizeProps(sid, false);
-    if (st.base != .none) if (state.model.styleIndex(st.base)) |bi| propText("Based on", "{s}", .{state.model.styles.items[bi].name}, 4501);
-    if (st.faces.items.len == 0) propValue("Faces", true, "{s}", .{if (st.base != .none) "its base's" else "the default face"}, 4502);
-    for (st.faces.items, 0..) |f, k| propText(faceItem("expression.style.face", f.role), "{s} {s}", .{ f.font.family, f.font.style }, @as(usize, 4503) + @min(k, 30));
-    {
-        var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = 4540 });
-        defer box.deinit();
-        styleFeatureProps(sid);
-    }
-    try styleRules(sid);
-}
-
-/// A style's rules, each editable, and Add a rule.
-fn styleRules(sid: layout.model.StyleId) !void {
-    const saved_group = pushGroup("style.rules");
-    defer popGroup(saved_group);
-    const st = state.model.textStyle(sid).*;
-    propValue("Rules", st.rules.items.len == 0, "{s}", .{if (st.rules.items.len == 0) "none: its base's and glyphic's defaults" else ""}, 4590);
-    for (st.rules.items, 0..) |r, k| {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 4600 + k });
-        defer row.deinit();
-        const key = mergeKey(.{ "style rule", sid, k });
-        var tb: [32]u8 = undefined;
-        next_element = std.fmt.allocPrint(dvui.currentWindow().arena(), "style.rules.{d}.kind", .{k + 1}) catch null;
-        tagParent(std.fmt.bufPrint(&tb, "rule {d} kind", .{k + 1}) catch "rule");
-        var kind_choice: usize = if (r.kind) |kd| @as(usize, @backingInt(kd)) + 1 else 0;
-        if (tdropdown(@src(), &kind_names, .{ .choice = &kind_choice }, .{}, .{ .id_extra = 4700 + k, .min_size_content = .{ .w = 90 } })) {
-            const kind: ?glyphic.Kind = if (kind_choice == 0) null else @fromBackingInt(@intCast(kind_choice - 1));
-            _ = actM(key, .setStyleRule, .{ sid, r.kind, r.param, null }) catch {};
-            _ = actM(key, .setStyleRule, .{ sid, kind, r.param, @as(?glyphic.Value, r.value) }) catch {};
-            return;
-        }
-        next_element = std.fmt.allocPrint(dvui.currentWindow().arena(), "style.rules.{d}.parameter", .{k + 1}) catch null;
-        tagParent(std.fmt.bufPrint(&tb, "rule {d} parameter", .{k + 1}) catch "rule");
-        var param_choice: usize = @backingInt(r.param);
-        if (tdropdown(@src(), param_names, .{ .choice = &param_choice }, .{}, .{ .id_extra = 4800 + k, .min_size_content = .{ .w = 110 } })) {
-            const p: glyphic.Param = @fromBackingInt(@intCast(param_choice));
-            _ = actM(key, .setStyleRule, .{ sid, r.kind, r.param, null }) catch {};
-            _ = actM(key, .setStyleRule, .{ sid, r.kind, p, @as(?glyphic.Value, glyphic.param.def(p).default) }) catch {};
-            return;
-        }
-        var v = r.value;
-        {
-            // Its own box, tagged, so the value is found apart from the row.
-            var vb = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = 4950 + k, .gravity_y = 0.5 });
-            defer vb.deinit();
-            next_element = std.fmt.allocPrint(dvui.currentWindow().arena(), "style.rules.{d}.value", .{k + 1}) catch null;
-            tagParent(std.fmt.bufPrint(&tb, "rule {d} value", .{k + 1}) catch "rule");
-            if (valueEditor(r.param, &v, false, 4900 + k)) {
-                _ = actM(key, .setStyleRule, .{ sid, r.kind, r.param, @as(?glyphic.Value, v) }) catch {};
-            }
-        }
-        if (icons.button(@src(), .trash, ui_labels.get("style.rules.remove-rule"), .{ .id_extra = 5000 + k, .size = 14 })) {
-            _ = act(.setStyleRule, .{ sid, r.kind, r.param, null }) catch {};
-            return;
-        }
-    }
-    keyButton(@src(), "add-a-rule", idArg(sid), .{ .id_extra = 5100, .margin = .{ .y = 4 } });
-}
-
-/// A style's em (its font size), mm, as its font resolves it.
-pub fn styleEmMm(sid: layout.model.StyleId) f64 {
-    const style = state.model.textStyle(sid).*;
-    const ctx = if (state.labels) |*l| l.context(sid) else null;
-    const cap = if (ctx) |c| c.cap_height else style.cap_height;
-    return style.em_size orelse if (ctx) |c| cap * @as(f64, @floatFromInt(c.text.upem)) / layout.legend.capUnits(c.text) else cap / layout.model.cap_per_em;
-}
-
-/// Leading is kept as typed, with its unit (the owner, 2026-11-23: values
-/// keep their units and are converted when needed, not once on entry): a
-/// layout whose style's size has changed since gets its baselines re-spaced,
-/// joined to the change that moved them, so one undo takes both back.
-fn followLeading() void {
-    // Only once the styles are resolved: until then sizes are guesses.
-    if (state.labels == null) return;
-    for (0..state.model.parentCount()) |k| for (state.model.regionsIn(state.model.parentAt(k)), 0..) |rg, ri| {
-        const pi = state.model.parentAt(k);
-        const sid = rg.style orelse continue;
-        if (state.model.styleIndex(sid) == null) continue;
-        const fl = state.model.trackFlow(pi, ri);
-        const flow_styled = if (fl) |f| f.style != .none else false;
-        const flow_lead = if (fl) |f| state.model.flowLeading(f) else null;
-        if (flow_styled and flow_lead == null) {
-            // The flow style's leading is its font's own: auto.
-            if (styleLinePitch(sid)) |lp| if (rg.leading != null or @abs(lp - rg.pitch) > 1e-6) {
-                _ = hist.join(&state.model, .setLeading, .{ pi, ri, null, lp }) catch {};
-            };
-            continue;
-        }
-        const lead = if (flow_styled) flow_lead else rg.leading;
-        const want = if (lead) |l| (l.resolve(styleEmMm(sid)) orelse continue) else continue;
-        if (!(want > 0.01) or @abs(want - rg.pitch) < 1e-9) continue;
-        _ = hist.join(&state.model, .setLeading, .{ pi, ri, lead, want }) catch {};
-    };
-}
-
-// Style templates and flow styles (decided 2026-11-23, the owner; shared
-// styles with overrides, after FrameMaker's catalogs, the same evening) --
-//
-// A document has style templates, Default first. A template holds a text
-// style, a paragraph style and a leading: the document's own, shared by
-// every flow made from it, so changing them changes all those flows. A
-// flow may override them (Properties, Flow style: fields marked *): a text
-// style of its own based on the template's, a copy of its paragraph style,
-// a leading of its own. "Update style for all flows" puts a flow's
-// overrides into its template; "Clear overrides" drops them.
-
-/// The Default style template, made (in the step under way) when the
-/// document has none: the label style, a paragraph style of plain
-/// settings, the font's own leading.
-pub fn defaultTemplate() !layout.model.ObjectId {
-    if (state.model.templates.items.len > 0) return state.model.templates.items[0].id;
-    const text = try labelStyle();
-    const para = try hist.join(&state.model, .addParagraphStyle, .{layout.model.ParagraphStyle{ .name = "Default paragraph" }});
-    return try hist.join(&state.model, .addStyleTemplate, .{ "Default", text, @as(?layout.model.ParaId, para), @as(?layout.model.Leading, null) });
-}
-
 /// A new plain prototype with one track and keycap art, made the context.
 fn addPrototype() !void {
     var name_buf: [32]u8 = undefined;
@@ -25906,7 +25405,7 @@ pub fn textProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
 
 /// A list of sizes typed as "1, 1.25, 2"; empty allows any. Returns the new
 /// list once what is typed reads as one.
-fn sizesProp(name: []const u8, shown: []const u8, n: usize) ?[]const f64 {
+pub fn sizesProp(name: []const u8, shown: []const u8, n: usize) ?[]const f64 {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
     prop_plain = true;
@@ -25959,38 +25458,6 @@ fn sizeList(buf: []u8, sizes: []const f64) []const u8 {
     return w.buffered();
 }
 
-/// A style choice. With `inherited` (a tile's slot), the first entry takes
-/// the prototype's style and `own` is the tile's, if any; without, `own` is
-/// the style itself. Returns the choice when it changes: a style, or null
-/// for the prototype's.
-fn styleChoice(own: ?layout.model.StyleId, inherited: ?layout.model.StyleId, n: usize) ??layout.model.StyleId {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
-    defer row.deinit();
-    propName("Style");
-    const styles = state.model.styles.items;
-    if (styles.len == 0 or styles.len > 31) {
-        dvui.labelNoFmt(@src(), "none", .{}, .{});
-        return null;
-    }
-    var bufs: [32][64]u8 = undefined;
-    var names: [32][]const u8 = undefined;
-    const first: usize = if (inherited != null) 1 else 0;
-    if (inherited) |s| names[0] = std.fmt.bufPrint(&bufs[0], "Prototype's: {s}", .{if (state.model.styleIndex(s)) |x| styles[x].name else "?"}) catch "Prototype's";
-    for (styles, 0..) |s, i| names[first + i] = std.fmt.bufPrint(&bufs[first + i], "{s}", .{s.name}) catch "?";
-    var choice: usize = if (own) |s| first + (state.model.styleIndex(s) orelse 0) else 0;
-    const before = choice;
-    if (!tdropdown(@src(), names[0 .. first + styles.len], .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n }) or choice == before) return null;
-    if (choice < first) return @as(?layout.model.StyleId, null);
-    return @as(?layout.model.StyleId, styles[choice - first].id);
-}
-
-// Process profiles --------------------------------------------------------------
-//
-// How panels are made (see layout's process.zig): the document's profiles in
-// the Browser, each with its class, its process's parameters and its limits
-// (from the parameters, or overridden), and a panel's choice of one in its
-// Fabrication.
-
 const process = layout.model.process;
 
 /// A band's two ends, typed: an override once either is changed.
@@ -26007,479 +25474,6 @@ pub fn bandProps(what: []const u8, own: ?process.Band, derived: process.Band, n:
         changed = true;
     }
     return if (changed) @as(?process.Band, b) else null;
-}
-
-/// The document's text styles: how many, and new ones: a plain style, or
-/// one from a math font package (its faces and rules), to base others on.
-fn stylesProperties() !void {
-    const saved_group = pushGroup("styles");
-    defer popGroup(saved_group);
-    propText("Text styles", "{d}", .{state.model.styles.items.len}, 1);
-    keyButton(@src(), "add-a-style", 0, .{ .expand = .horizontal, .id_extra = 2, .margin = .{ .y = 6 } });
-    heading("From a math package", .{}, 10);
-    for (layout.fonts.packages, 0..) |pkg, i| {
-        var lb: [64]u8 = undefined;
-        keyButtonText(@src(), ui_labels.fmt(&lb, "styles.package.add", .{pkg.name}), @intCast(i), .{ .expand = .horizontal, .id_extra = 11 + i, .tag = listTag("styles.package", pkg.name) });
-    }
-}
-
-fn styleNamed(name: []const u8) ?layout.model.StyleId {
-    for (state.model.styles.items) |st| if (std.mem.eql(u8, st.name, name)) return st.id;
-    return null;
-}
-
-/// A text style: its name, what it is based on, its size and line pitch,
-/// its text face (by family and style, as the document names it), its
-/// other faces, and its rules.
-fn styleProperties(sid: layout.model.StyleId) !void {
-    const saved_group = pushGroup("style");
-    defer popGroup(saved_group);
-    const si = state.model.styleIndex(sid) orelse return;
-    const st = state.model.styles.items[si];
-    if (textProp("Name", st.name, 1)) |name| actM(mergeKey(.{ "style name", sid }), .renameStyle, .{ sid, name }) catch {};
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 2 });
-        defer row.deinit();
-        propName("Based on");
-        const ar = dvui.currentWindow().arena();
-        var names: std.ArrayList([]const u8) = .empty;
-        var ids: std.ArrayList(layout.model.StyleId) = .empty;
-        try names.append(ar, "nothing");
-        try ids.append(ar, .none);
-        for (state.model.styles.items) |o| if (o.id != sid) {
-            try names.append(ar, o.name);
-            try ids.append(ar, o.id);
-        };
-        var choice: usize = std.mem.indexOfScalar(layout.model.StyleId, ids.items, st.base) orelse 0;
-        if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and ids.items[choice] != st.base) {
-            act(.setStyleBase, .{ sid, ids.items[choice] }) catch {
-                tell("That would base the style on itself. ");
-            };
-        }
-    }
-    try flow_view.styleSizeProps(sid, false);
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
-        defer row.deinit();
-        propName("Line pitch, cap heights");
-        // Empty: from its text face.
-        var buf: [32]u8 = undefined;
-        const shown: []const u8 = if (st.line_pitch) |lp| std.fmt.bufPrint(&buf, "{d}", .{lp}) catch "" else "";
-        var te = dvui.textEntry(@src(), .{ .text_initial = shown, .placeholder = "from its face" }, .{ .expand = .horizontal, .id_extra = 3 });
-        defer te.deinit();
-        if (accepted.accept(te, shown)) |offered| {
-            const typed = std.mem.trim(u8, offered, " ");
-            if (typed.len == 0) {
-                act(.setLinePitch, .{ sid, @as(?f64, null) }) catch {};
-            } else if (std.fmt.parseFloat(f64, typed)) |v| {
-                if (v > 0) act(.setLinePitch, .{ sid, @as(?f64, v) }) catch {} else accepted.reject(te);
-            } else |_| accepted.reject(te);
-        }
-    }
-    heading("Faces", .{}, 20);
-    const text_face = st.face("text");
-    if (textProp("Text face family", if (text_face) |f| f.family else "", 21)) |fam| {
-        actM(mergeKey(.{ "text face", sid }), .setStyleFace, .{ sid, "text", @as(?layout.model.FontName, .{ .family = fam, .style = if (text_face) |f| f.style else "Regular" }) }) catch {};
-    }
-    if (text_face) |tf| if (textProp("Text face style", tf.style, 22)) |sty| {
-        actM(mergeKey(.{ "text face", sid }), .setStyleFace, .{ sid, "text", @as(?layout.model.FontName, .{ .family = tf.family, .style = sty }) }) catch {};
-    };
-    for (st.faces.items, 0..) |f, k| {
-        if (std.mem.eql(u8, f.role, "text")) continue;
-        propText(faceItem("style.face", f.role), "{s} {s}", .{ f.font.family, f.font.style }, 30 + k);
-    }
-    keyButton(@src(), "fonts-every-face", 0, .{ .expand = .horizontal, .id_extra = 29, .margin = .{ .y = 4 } });
-    styleFeatureProps(sid);
-    try styleRules(sid);
-}
-
-/// A style's value for `p`: its own rule for every object, else its
-/// base's, else glyphic's default; and whether it is its own.
-fn styleParam(sid: layout.model.StyleId, p: glyphic.Param) struct { value: glyphic.Value, own: bool } {
-    var at = sid;
-    var depth: usize = 0;
-    while (state.model.styleIndex(at)) |i| : (depth += 1) {
-        const st = state.model.styles.items[i];
-        for (st.rules.items) |r| if (r.kind == null and r.param == p) return .{ .value = r.value, .own = at == sid };
-        if (st.base == .none or depth > 32) break;
-        at = st.base;
-    }
-    return .{ .value = glyphic.param.def(p).default, .own = false };
-}
-
-/// A text style's OpenType features: ligatures on or off (off unless set),
-/// and any others by tag. Each is a rule of the style, for every object.
-fn styleFeatureProps(sid: layout.model.StyleId) void {
-    const saved_group = pushGroup("typography");
-    defer popGroup(saved_group);
-    heading("Typography", .{}, 40);
-    {
-        const lig = styleParam(sid, .ligatures);
-        var on = lig.value.flag;
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 41 });
-        defer row.deinit();
-        if (tcheckbox(@src(), &on, "Ligatures", .{ .id_extra = 41 })) {
-            act(.setStyleRule, .{ sid, @as(?glyphic.Kind, null), glyphic.Param.ligatures, @as(?glyphic.Value, .{ .flag = on }) }) catch {};
-        }
-    }
-    {
-        const ft = styleParam(sid, .features);
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 42 });
-        defer row.deinit();
-        propName("OpenType features");
-        var te = dvui.textEntry(@src(), .{ .text_initial = ft.value.name, .placeholder = "smcp onum ss01 -kern" }, .{ .expand = .horizontal, .id_extra = 42, .font = styled(.theme(.body), !ft.own) });
-        defer te.deinit();
-        if (accepted.accept(te, ft.value.name)) |typed| {
-            const t = std.mem.trim(u8, typed, " ");
-            act(.setStyleRule, .{ sid, @as(?glyphic.Kind, null), glyphic.Param.features, @as(?glyphic.Value, if (t.len == 0) null else .{ .name = t }) }) catch {};
-        }
-    }
-}
-
-/// Edits how an art layer is painted: its fill's colours (one, or a
-/// gradient's two ends) and its edge's colour and width. Returns the new
-/// paint when it changes.
-fn paintEditor(paint: layout.art.Paint, n: usize) ?layout.art.Paint {
-    var p = paint;
-    var changed = false;
-    // The kind of fill: none, one colour, or a gradient between two; a
-    // change keeps the colours it has.
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 10 });
-        defer row.deinit();
-        propName("Fill kind");
-        const kinds = [_][]const u8{ "none", "one color", "a gradient" };
-        var choice: usize = @backingInt(std.meta.activeTag(p.fill));
-        if (tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(std.meta.activeTag(p.fill))) {
-            const first: layout.art.Color = switch (p.fill) {
-                .none => .hex("#ffffff"),
-                .solid => |c| c,
-                .linear => |l| l.start,
-                .image => |im| im.tint,
-            };
-            const last: layout.art.Color = switch (p.fill) {
-                .linear => |l| l.end,
-                else => first,
-            };
-            p.fill = switch (choice) {
-                0 => .none,
-                1 => .{ .solid = first },
-                else => .{ .linear = .{ .from = .{ .x = 0.5, .y = 1 }, .to = .{ .x = 0.5, .y = 0 }, .start = first, .end = last } },
-            };
-            changed = true;
-        }
-    }
-    if (p.fill == .linear) {
-        // Its direction across the shape's box (0 to 1 each way, y up).
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 11 });
-        defer row.deinit();
-        propName("Gradient runs");
-        const Dir = struct { name: []const u8, from: [2]f64, to: [2]f64 };
-        const dirs = [_]Dir{
-            .{ .name = "top to bottom (back to front)", .from = .{ 0.5, 1 }, .to = .{ 0.5, 0 } },
-            .{ .name = "bottom to top", .from = .{ 0.5, 0 }, .to = .{ 0.5, 1 } },
-            .{ .name = "left to right", .from = .{ 0, 0.5 }, .to = .{ 1, 0.5 } },
-            .{ .name = "right to left", .from = .{ 1, 0.5 }, .to = .{ 0, 0.5 } },
-        };
-        var names: [dirs.len + 1][]const u8 = undefined;
-        for (dirs, 0..) |d, k| names[k] = d.name;
-        names[dirs.len] = "as drawn";
-        const l = p.fill.linear;
-        var choice: usize = dirs.len;
-        for (dirs, 0..) |d, k| {
-            if (l.from.x == d.from[0] and l.from.y == d.from[1] and l.to.x == d.to[0] and l.to.y == d.to[1]) choice = k;
-        }
-        const shown = choice;
-        if (tdropdown(@src(), names[0 .. dirs.len + @intFromBool(shown == dirs.len)], .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != shown and choice < dirs.len) {
-            p.fill.linear.from = .{ .x = dirs[choice].from[0], .y = dirs[choice].from[1] };
-            p.fill.linear.to = .{ .x = dirs[choice].to[0], .y = dirs[choice].to[1] };
-            changed = true;
-        }
-    }
-    switch (p.fill) {
-        .none => propText("Fill", "none", .{}, n),
-        .image => propText("Fill", "an image", .{}, n),
-        .solid => |c| if (colourEntry("Fill", c, false, n)) |v| {
-            p.fill = .{ .solid = v.? };
-            changed = true;
-        },
-        .linear => |l| {
-            if (colourEntry("Gradient from", l.start, false, n)) |v| {
-                p.fill.linear.start = v.?;
-                changed = true;
-            }
-            if (colourEntry("Gradient to", l.end, false, n + 1)) |v| {
-                p.fill.linear.end = v.?;
-                changed = true;
-            }
-        },
-    }
-    if (colourEntry("Edge", p.edge, true, n + 2)) |v| {
-        p.edge = v;
-        changed = true;
-    }
-    if (p.edge != null) {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 3 });
-        defer row.deinit();
-        propName("Edge width, mm");
-        if (accepted.numberField(@src(), f64, p.edge_width, 0, 5, .{ .expand = .horizontal, .id_extra = n + 3 })) |v| {
-            p.edge_width = v;
-            changed = true;
-        }
-    }
-    return if (changed) p else null;
-}
-
-/// A colour as "#rrggbb", with a swatch. Returns a new colour once what is
-/// typed is one, or null (`allow_none`, emptied) for no colour.
-fn colourEntry(name: []const u8, colour: ?layout.art.Color, allow_none: bool, n: usize) ??layout.art.Color {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
-    defer row.deinit();
-    prop_plain = true;
-    propName(name);
-    var swatch = dvui.box(@src(), .{}, .{
-        .min_size_content = .{ .w = 16, .h = 16 },
-        .gravity_y = 0.5,
-        .margin = .{ .w = 6 },
-        .border = .all(1),
-        .background = colour != null,
-        .color_fill = if (colour) |c| .{ .color = .{ .r = c.r, .g = c.g, .b = c.b, .a = c.a } } else null,
-    });
-    swatch.deinit();
-    var buf: [7]u8 = undefined;
-    const text: []const u8 = if (colour) |c| c.format(&buf) else "";
-    var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = .theme(.mono), .id_extra = n });
-    defer te.deinit();
-    const offered = accepted.accept(te, text) orelse return null;
-    const typed = std.mem.trim(u8, offered, " ");
-    if (typed.len == 0) {
-        if (allow_none and colour != null) return @as(?layout.art.Color, null);
-        accepted.reject(te);
-        return null;
-    }
-    const c = layout.art.Color.parse(typed) orelse {
-        accepted.reject(te);
-        return null;
-    };
-    if (colour != null and std.meta.eql(c, colour.?)) return null;
-    return @as(?layout.art.Color, c);
-}
-
-/// What a colour field was given: a value typed (`#rrggbb`, `rgb()`), or
-/// a colour's name (the document's, or a catalogue's: the CSS names).
-const ColourPick = union(enum) { value: layout.art.Color, name: []const u8 };
-
-/// A pen's or fill style's colour: its swatch, then the name of the
-/// document colour it takes (and the catalogue that colour comes from),
-/// or its value. A name or a value may be typed; names are matched
-/// loosely ("Steel Blue"). Null until a different one is accepted.
-fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.model.ObjectId, n: usize) ?ColourPick {
-    const m = &state.model;
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
-    defer row.deinit();
-    prop_plain = true;
-    propName(name);
-    const dc_early: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i] else null;
-    const shown: dvui.Color = if (dc_early) |c| screenColour(c.value) else display.fix(dvui.Color{ .r = colour.r, .g = colour.g, .b = colour.b });
-    // The swatch: a click opens the colours to choose from.
-    {
-        const tag = uniqueTag("colour.choose");
-        recordDrawn(tag, @intCast(n));
-        var bw: dvui.ButtonWidget = undefined;
-        bw.init(@src(), .{}, .{ .id_extra = n, .tag = tag, .gravity_y = 0.5, .margin = .{ .w = 6 }, .padding = .all(2), .border = .all(1) });
-        bw.processEvents();
-        bw.drawBackground();
-        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 18, .h = 14 }, .background = true, .color_fill = .{ .color = shown }, .id_extra = n }).deinit();
-        if (colour_pop_for == n) colour_pop_from = bw.data().rectScale().r.toNatural();
-        if (bw.clicked()) pushButtonEvent(tag, @intCast(n));
-        bw.deinit();
-    }
-    if (colour_pop_for == n) colourPopup();
-    if (colour_pop_pick) |p| if (p.n == n) {
-        colour_pop_pick = null;
-        return .{ .name = colour_pop_name[0..p.len] };
-    };
-    var buf: [7]u8 = undefined;
-    const dc: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i] else null;
-    const text: []const u8 = if (dc) |c| c.name else colour.format(&buf);
-    var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = if (dc != null) null else .theme(.mono), .id_extra = n });
-    const offered = accepted.accept(te, text);
-    te.deinit();
-    if (dc) |c| if (c.linked()) {
-        const from = if (m.sheetIndex(c.sheet)) |si| m.sheets.items[si].name else "a removed sheet";
-        dvui.labelNoFmt(@src(), from, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-3), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) }, .margin = .{ .x = 6 }, .id_extra = n });
-    };
-    const typed = std.mem.trim(u8, offered orelse return null, " ");
-    if (typed.len == 0 or std.mem.eql(u8, typed, text)) return null;
-    if (layout.colour.parse(typed)) |v| {
-        const c = v.toSrgb();
-        if (dc == null and std.meta.eql(c, colour)) return null;
-        return .{ .value = c };
-    }
-    return .{ .name = typed };
-}
-
-/// The colour field whose colours are shown to choose from (its `n`),
-/// where its swatch is, and what was chosen (a name, for that field).
-var colour_pop_for: ?usize = null;
-var colour_pop_new = false;
-var colour_pop_from: dvui.Rect.Natural = .{};
-var colour_pop_filter: [64]u8 = @splat(0);
-var colour_pop_name: [128]u8 = undefined;
-var colour_pop_pick: ?struct { n: usize, len: usize } = null;
-
-fn colourPopClosed(_: *anyopaque, _: dvui.MenuWidget.CloseReason) void {
-    colour_pop_for = null;
-}
-
-/// The built-in colour catalogues, read once.
-var colour_catalogues: ?[]layout.datasheets.Parsed = null;
-var colour_catalogue_names: [8][]const u8 = undefined;
-
-fn builtinCatalogues() []layout.datasheets.Parsed {
-    if (colour_catalogues) |c| return c;
-    var list: std.ArrayList(layout.datasheets.Parsed) = .empty;
-    for (layout.datasheets.builtins) |b| {
-        if (!b.colours or list.items.len == colour_catalogue_names.len) continue;
-        const p = layout.datasheets.parse(state.gpa, b.csv) catch continue;
-        colour_catalogue_names[list.items.len] = b.name;
-        list.append(state.gpa, p) catch break;
-    }
-    colour_catalogues = list.items;
-    return list.items;
-}
-
-/// Whether colour name `name` holds `filter`, both compared as names are
-/// (case, spaces and hyphens aside).
-fn colourNameMatches(name: []const u8, filter: []const u8) bool {
-    var fb: [64]u8 = undefined;
-    const f = layout.colour.normalName(filter, &fb);
-    if (f.len == 0) return true;
-    var nb: [128]u8 = undefined;
-    return std.mem.indexOf(u8, layout.colour.normalName(name, &nb), f) != null;
-}
-
-/// A colour as the screen shows it, in its own space: sRGB through the
-/// screen's profile; Lab (blueprint "Named colours", stage 4) from XYZ
-/// straight to the screen's primaries, so a wide-gamut screen shows what
-/// sRGB cannot. Not lit by the canvas theme: swatches in the interface.
-pub fn screenColour(v: layout.colour.Value) dvui.Color {
-    return switch (v) {
-        .srgb => |c| display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }),
-        .lab => |l| display.fixXyz(dvui.Color, layout.colour.labToXyz(l)),
-    };
-}
-
-/// One choice in the colour pop-up: its swatch and name; true when
-/// clicked.
-fn colourChoice(name: []const u8, v: layout.colour.Value, k: usize) bool {
-    const tag = listTag("colour.choices", name);
-    recordDrawn(tag, @intCast(k));
-    var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = k, .tag = tag, .margin = .all(1), .padding = .{ .x = 6, .w = 6, .y = 2, .h = 2 } });
-    bw.processEvents();
-    bw.drawBackground();
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-        defer row.deinit();
-        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 22, .h = 14 }, .gravity_y = 0.5, .background = true, .border = .all(1), .color_border = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.3) }, .color_fill = .{ .color = screenColour(v) }, .margin = .{ .w = 8 } }).deinit();
-        dvui.labelNoFmt(@src(), name, .{}, .{ .gravity_y = 0.5, .padding = .all(0) });
-    }
-    const clicked = bw.clicked();
-    bw.deinit();
-    return clicked;
-}
-
-fn colourHeading(text: []const u8, k: usize) void {
-    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = k, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
-}
-
-/// The colours a colour field may take (the owner, 2026-11-29: a palette
-/// and a search): a filter, then the document's colours, then each
-/// catalogue's names (the document's colour sheets, then the built-ins it
-/// has not copied), those the filter matches; Enter takes the first.
-fn colourPopup() void {
-    const n = colour_pop_for orelse return;
-    const m = &state.model;
-    const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&colour_pop_for), .close = colourPopClosed });
-    defer _ = dvui.MenuWidget.Root.set(prev_root);
-    var fm = menus.floatingMenu(@src(), .{ .from = colour_pop_from, .style = .popup }, .{ .min_size_content = .{ .w = 260 } });
-    defer fm.deinit();
-    const filter_tag = uniqueTag("colour.filter");
-    checkElement(filter_tag, .field, "Find a color");
-    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = &colour_pop_filter }, .placeholder = i18n.text("Find a color: a name, or part of one") }, .{ .expand = .horizontal, .tag = filter_tag });
-    if (colour_pop_new) {
-        dvui.focusSubwindow(fm.data().id, null);
-        dvui.focusWidget(te.data().id, fm.data().id, null);
-        colour_pop_new = false;
-    }
-    const filter = std.mem.trim(u8, te.textGet(), " ");
-    const enter = te.enter_pressed;
-    te.deinit();
-    var scroll = dvui.scrollArea(@src(), .{}, .{ .max_size_content = .{ .w = 320, .h = 380 }, .expand = .horizontal });
-    defer scroll.deinit();
-    var chosen: ?[]const u8 = null;
-    var first: ?[]const u8 = null;
-    var k: usize = 0;
-    const most = 200;
-    // The document's colours.
-    var any = false;
-    for (m.colours.items) |c| {
-        if (!colourNameMatches(c.name, filter)) continue;
-        if (!any) colourHeading("This document", 9000);
-        any = true;
-        if (first == null) first = c.name;
-        if (colourChoice(c.name, c.value, k)) chosen = c.name;
-        k += 1;
-    }
-    // The catalogues: the document's colour sheets, then the built-ins.
-    const ar = dvui.currentWindow().arena();
-    for (m.sheets.items, 0..) |sh, si| {
-        if (!sh.data) continue;
-        const col = for (0..sh.columns.items.len) |ci| {
-            if (sh.measure(ci).kind == .colour) break ci;
-        } else continue;
-        var headed = false;
-        for (sh.rows.items) |row| {
-            if (k >= most) break;
-            if (!colourNameMatches(row.key, filter)) continue;
-            const v = layout.colour.parse(if (col < row.cells.items.len) row.cells.items[col] else "") orelse continue;
-            if (m.colourNamedHere(row.key) != null) continue;
-            if (!headed) colourHeading(sh.name, 9100 + si);
-            headed = true;
-            if (first == null) first = row.key;
-            if (colourChoice(row.key, v, k)) chosen = row.key;
-            k += 1;
-        }
-    }
-    for (builtinCatalogues(), 0..) |p, bi| {
-        const there = for (m.sheets.items) |sh| {
-            if (std.mem.eql(u8, sh.name, colour_catalogue_names[bi]) and sh.builtin.len > 0) break true;
-        } else false;
-        if (there) continue;
-        var headed = false;
-        for (p.rows) |r| {
-            if (k >= most) break;
-            if (!colourNameMatches(r[0], filter)) continue;
-            const v = layout.colour.parse(r[1]) orelse continue;
-            if (!headed) colourHeading(std.fmt.allocPrint(ar, "{s} (built in)", .{colour_catalogue_names[bi]}) catch colour_catalogue_names[bi], 9200 + bi);
-            headed = true;
-            if (first == null) first = r[0];
-            if (colourChoice(r[0], v, k)) chosen = r[0];
-            k += 1;
-        }
-    }
-    if (k == 0) colourHeading("No color has that name. Type #rrggbb in the field for a value.", 9300);
-    if (chosen == null and enter) chosen = first;
-    if (chosen) |name| {
-        const len = @min(name.len, colour_pop_name.len);
-        @memcpy(colour_pop_name[0..len], name[0..len]);
-        colour_pop_pick = .{ .n = n, .len = len };
-        colour_pop_for = null;
-        @memset(&colour_pop_filter, 0);
-        fm.close();
-        dvui.refresh(null, @src(), null);
-    }
 }
 
 /// A tile's width or height: a choice of the sizes its prototype allows
@@ -29568,165 +28562,11 @@ fn featureHit(at: geom.Point) ?FeatureHit {
     return best;
 }
 
-/// A track's flow: which it is (chosen from the document's), where the
-/// track comes in it, what it continues and goes on into, and buttons to
-/// join a track after it or take it out of its flow.
-fn threadProperties(pi: Parent, ri: usize) void {
-    const m = &state.model;
-    const before = m.threadBefore(pi, ri);
-    const after = m.threadAfter(pi, ri);
-    var buf: [160]u8 = undefined;
-    // Where its text comes from (the owner, 2026-12-05): a text sheet's
-    // cell, a flow of its own, or a first-order flow.
-    {
-        const tr = m.regionsIn(pi)[ri];
-        var sb: [200]u8 = undefined;
-        const from: []const u8 = for (m.sheets.items) |sh| {
-            if (!sh.texts) continue;
-            const row = for (sh.rows.items) |rw| {
-                if (rw.target == tr.id or (tr.caption != .none and rw.target == tr.caption)) break rw;
-            } else continue;
-            const col = if (sh.columns.items.len > 0) sh.columns.items[@min(sh.shown, sh.columns.items.len - 1)] else "default";
-            break std.fmt.bufPrint(&sb, "sheet {s}, row {s}, {s}", .{ sh.name, row.key, col }) catch sh.name;
-        } else if (m.isReading(pi, ri)) "the flow, read in its workspace" else if (m.trackFlow(pi, ri)) |f| (if (f.first_order) std.fmt.bufPrint(&sb, "flow {s}", .{f.name}) catch f.name else "its own flow") else "nothing";
-        propText(asElement("track.text-from"), "{s}", .{from}, 31);
-    }
-    if (m.trackFlow(pi, ri)) |cur| {
-        const a = dvui.currentWindow().arena();
-        const names = a.alloc([]const u8, m.flows.items.len) catch return;
-        var choice: usize = 0;
-        for (m.flows.items, names, 0..) |f, *n, k| {
-            n.* = if (f.tracks.items.len == 0) (std.fmt.allocPrint(a, "{s} · unplaced", .{f.name}) catch f.name) else f.name;
-            if (f.id == cur.id) choice = k;
-        }
-        const was = choice;
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-            defer row.deinit();
-            propName(asElement("track.flow.choice"));
-            if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 29 })) if (choice != was) {
-                const to = m.flows.items[choice].id;
-                if (act(.assignTrack, .{ pi, ri, to, null })) {
-                    tell("The track now runs the flow chosen, after its other tracks. ");
-                } else |err| tell(if (err == error.BadJoin) "That flow's tracks run the other way. " else "The track was not moved to that flow. ");
-            };
-        }
-        if (m.trackFlow(pi, ri)) |f| {
-            const k = for (f.tracks.items, 0..) |t, i| {
-                if (t == m.regionsIn(pi)[ri].id) break i;
-            } else 0;
-            propText(asElement("track.flow.position"), "track {d} of {d}", .{ k + 1, f.tracks.items.len }, 32);
-            actionButton(@src(), "track.flow.show", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-        }
-    }
-    if (before) |b| propText(asElement("track.flow.before"), "{s}", .{trackLabel(&buf, b, pi)}, 30);
-    if (after) |n| propText(asElement("track.flow.after"), "{s}", .{trackLabel(&buf, n, pi)}, 31);
-    actionButton(@src(), "track.flow.join-after", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-    const f = m.trackFlow(pi, ri);
-    const detachable = f != null and (f.?.tracks.items.len > 1 or f.?.items.items.len > 0);
-    if (detachable) actionButton(@src(), "track.flow.take-out", null, 0, .{ .expand = .horizontal });
-}
-
-/// The document's flows: how many, how many unplaced, and a new one.
-fn flowsProperties() void {
-    const saved_group = pushGroup("flows");
-    defer popGroup(saved_group);
-    var unplaced: usize = 0;
-    for (state.model.flows.items) |f| {
-        if (f.tracks.items.len == 0) unplaced += 1;
-    }
-    propText("Flows", "{d}", .{state.model.flows.items.len}, 1);
-    propText("Unplaced", "{d}", .{unplaced}, 2);
-    actionButton(@src(), "flows.new", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
 /// Removing a flow with content takes a second click: the flow armed.
-var flow_remove_armed: ?layout.model.ObjectId = null;
-
-/// A flow: its name, its tracks in order (or unplaced), what it holds,
-/// and its removal.
-fn flowProperties(id: layout.model.ObjectId) void {
-    const saved_group = pushGroup("flow");
-    defer popGroup(saved_group);
-    const m = &state.model;
-    const fi = m.flowIndex(id) orelse return;
-    const f = m.flows.items[fi];
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-        defer row.deinit();
-        propName("Name");
-        if (accepted.textField(@src(), f.name, .{ .expand = .horizontal, .id_extra = @backingInt(id) }, .{}, accepted.nonEmpty)) |name| act(.renameFlow, .{ id, name }) catch {};
-    }
-    {
-        // Its entry style: changed, its text is not converted.
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 4 }, .id_extra = 5 });
-        defer row.deinit();
-        propName(asElement("flow.markup"));
-        const names = [_][]const u8{ "LaTeX-style", "Markdown (no HTML)", "Typst-style" };
-        var choice: usize = @backingInt(f.markup);
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 5 })) actV(.setFlowMarkup, .{ id, @as(layout.model.Markup, @fromBackingInt(@intCast(choice))) });
-    }
-    if (f.tracks.items.len == 0) {
-        propText("Tracks", "{s}", .{"none: unplaced"}, 2);
-    } else for (f.tracks.items, 0..) |tid, k| {
-        var nb: [24]u8 = undefined;
-        var tb: [160]u8 = undefined;
-        const label = std.fmt.bufPrint(&nb, "Track {d}", .{k + 1}) catch "Track";
-        const where = if (m.trackById(tid)) |t| trackPlaceLabel(&tb, t) else "missing";
-        // Its tracks in order: flow.track.1, flow.track.2 …
-        var gb: [32]u8 = undefined;
-        const saved = pushGroup("flow.track");
-        next_element = std.fmt.bufPrint(&gb, "flow.track.{d}", .{k + 1}) catch null;
-        propText(label, "{s}", .{where}, 10 + k);
-        popGroup(saved);
-    }
-    // What it holds.
-    var runs: usize = 0;
-    var tiles: usize = 0;
-    var words: usize = 0;
-    for (f.items.items) |item| switch (item.what) {
-        .run => |r| {
-            runs += 1;
-            var it = std.mem.tokenizeAny(u8, r.content, " \t\n");
-            while (it.next()) |_| words += 1;
-        },
-        .tile => tiles += 1,
-        else => {},
-    };
-    if (tiles > 0) propText("Holds", "{d} words, {d} tiles", .{ words, tiles }, 3) else propText("Holds", "{d} words", .{words}, 3);
-    // Where its imported text came from.
-    for (f.sources.items, 0..) |src, k| {
-        var tb: [24]u8 = undefined;
-        propText(if (k == 0) "Source" else "", "{s}, {s}", .{ src.uri, stamp(&tb, src.imported, ':') }, 40 + k);
-    }
-    actionButton(@src(), "flow.open", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (!f.first_order) actionButton(@src(), "flow.make-independent", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    if (flow_remove_armed != null and flow_remove_armed.? != id) flow_remove_armed = null;
-    const armed = flow_remove_armed != null;
-    actionButton(@src(), "flow.remove", if (armed) "Remove it and all it holds: press again" else "Remove flow", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
-/// A flow's workspace's properties: the flow's, and the editor's text
-/// size (real points on the screen).
-fn galleyProperties(pi: Parent, ri: usize) void {
-    {
-        const saved = pushGroup("flow-editor");
-        defer popGroup(saved);
-        if (numberProp(asElement("flow-editor.text-size"), flow_view.flow_editor_pt, 6, 48, 1)) |v| flow_view.setFlowEditorPt(@floatCast(v));
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
-            defer row.deinit();
-            propName(asElement("flow-editor.markup"));
-            const names = [_][]const u8{ "LaTeX-style", "Markdown (no HTML)", "Typst-style" };
-            var choice: usize = @backingInt(flow_view.flow_editor_markup);
-            if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3 })) flow_view.setFlowEditorMarkup(@fromBackingInt(@intCast(choice)));
-        }
-    }
-    if (state.model.trackFlow(pi, ri)) |f| flowProperties(f.id);
-}
+pub var flow_remove_armed: ?layout.model.ObjectId = null;
 
 /// A track's name, with its panel's when that is not panel `here`.
-fn trackLabel(buf: []u8, t: layout.model.TrackRef, here: Parent) []const u8 {
+pub fn trackLabel(buf: []u8, t: layout.model.TrackRef, here: Parent) []const u8 {
     const name = state.model.regionsIn(t.parent)[t.region].name;
     if (t.parent.eql(here)) return name;
     return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, state.model.parentName(t.parent) }) catch name;
@@ -32882,7 +31722,7 @@ fn skAddCaption() void {
     // Its text in the caption's style, with no paragraph style, so the
     // track's alignment (toward the leader) holds.
     if (state.model.trackFlow(cap.parent, cap.region)) |fl| {
-        const tid = defaultTemplate() catch null;
+        const tid = style_props.defaultTemplate() catch null;
         if (tid) |t| _ = hist.join(&state.model, .setFlowStyle, .{ fl.id, style, @as(?layout.model.ParaId, null), @as(?layout.model.Leading, null), t }) catch {};
     }
     leaveSketch();
@@ -33139,7 +31979,7 @@ fn sketchInkProperties() void {
             next.width = w;
             _ = actM(mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, st.name, next }) catch {};
         }
-        if (namedColourEntry("Color", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
+        if (style_props.namedColourEntry("Color", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
             .value => |c| {
                 var next = st.stroke;
                 next.color = c;
@@ -33369,7 +32209,7 @@ fn sketchFillProperties() void {
                 }
             }
         }
-        if (namedColourEntry("Color", st.color, st.colour, 8188)) |cp| switch (cp) {
+        if (style_props.namedColourEntry("Color", st.color, st.colour, 8188)) |cp| switch (cp) {
             .value => |c| {
                 next.color = c;
                 changed = true;

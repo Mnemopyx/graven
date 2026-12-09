@@ -296,10 +296,31 @@ def main():
             files[f] = '\n'.join(tl)
 
     for f, text in files.items():
+        text = tidy_header(f, text)
         os.makedirs(os.path.dirname(f) or '.', exist_ok=True)
         with open(f, 'w') as fh:
             fh.write(text.rstrip('\n') + '\n')
         print(f'{f}: {text.count(chr(10))} lines')
+
+
+def tidy_header(f, text):
+    """Drops a file's import of itself (its own names are unqualified) and
+    repeated single-line top-level consts (an existing destination's
+    imports added again)."""
+    stem = os.path.splitext(os.path.basename(f))[0]
+    text = re.sub(r'(?<![\w.])' + re.escape(stem) + r'\.(?=[A-Za-z_])', '', text) if stem != 'main' else text
+    seen = set()
+    out = []
+    for l in text.split('\n'):
+        m = re.match(r'(?:pub )?const (\w+) = [^\n]*;$', l)
+        if m and ('@import(' in l or re.match(r'(?:pub )?const \w+ = [\w.]+;$', l)):
+            if m.group(1) == stem and '@import(' in l:
+                continue
+            if m.group(1) in seen:
+                continue
+            seen.add(m.group(1))
+        out.append(l)
+    return '\n'.join(out)
 
 
 if __name__ == '__main__':
