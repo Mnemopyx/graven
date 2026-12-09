@@ -18634,6 +18634,54 @@ const handlers_canvas = [_]ButtonHandler{
             sketch_palette.addReference3d(path);
         }
     }.f),
+    handler("reference3d.plane-top", struct {
+        fn f(_: i32) void {
+            switch (doc.state.context) {
+                .reference3d => |i| ref_planes.addFacing(i, .top),
+                else => {},
+            }
+        }
+    }.f),
+    handler("reference3d.plane-front", struct {
+        fn f(_: i32) void {
+            switch (doc.state.context) {
+                .reference3d => |i| ref_planes.addFacing(i, .front),
+                else => {},
+            }
+        }
+    }.f),
+    handler("reference3d.plane-back", struct {
+        fn f(_: i32) void {
+            switch (doc.state.context) {
+                .reference3d => |i| ref_planes.addFacing(i, .back),
+                else => {},
+            }
+        }
+    }.f),
+    handler("reference3d.plane-left", struct {
+        fn f(_: i32) void {
+            switch (doc.state.context) {
+                .reference3d => |i| ref_planes.addFacing(i, .left),
+                else => {},
+            }
+        }
+    }.f),
+    handler("reference3d.plane-right", struct {
+        fn f(_: i32) void {
+            switch (doc.state.context) {
+                .reference3d => |i| ref_planes.addFacing(i, .right),
+                else => {},
+            }
+        }
+    }.f),
+    handler("reference3d.plane-bottom", struct {
+        fn f(_: i32) void {
+            switch (doc.state.context) {
+                .reference3d => |i| ref_planes.addFacing(i, .bottom),
+                else => {},
+            }
+        }
+    }.f),
     handler("reference3d.remove", struct {
         fn f(_: i32) void {
             const i = switch (doc.state.context) {

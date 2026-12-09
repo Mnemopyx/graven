@@ -5,10 +5,11 @@ Four example parts, each a standalone `.graven` file marked read-only in the fil
 | Path | What |
 | --- | --- |
 | `hp15c.graven` | The HP-15C keypad, from EverCalc's measurements and legend list: a plate with key holes, gold legends and CLEAR, and the keys with white and blue legends, on a rectangular array (a Cartesian grid object: the keys centred on its points) and a grid that follows it; legends in the STIX Two math package (`python3 scripts/fetch-fonts.py`); fabrication layers for 3MF |
-| `pc-keyboard.graven` | A PC keyboard (ANSI, 104 keys) on six tracks of tiles: each key's legends one a slot (`top`, `bottom`, `words`), set in Inter Medium; DSA keycaps as 3D references (`keycaps/dsa/`, MIT) |
+| `pc-keyboard.graven` | A PC keyboard (ANSI, 104 keys) on six tracks of tiles: each key's legends one a slot (`top`, `bottom`, `words`), set in Inter Medium; a `front` slot holding, on the letter keys, the PETSCII graphic Shift and the letter types on a Commodore 64, set in Cascadia Mono; DSA keycaps as 3D references (`keycaps/dsa/`, MIT), each with Top and Front reference planes: in 3D the top legends are projected onto the cap's dish, the front one onto its front face |
 | `eurorack.graven` | "Eddy", a 6 HP Eurorack front panel (Doepfer A-100: 128.5 × 30 mm, mounting slots) for an original module: holes for a pot, toggle, LED and six jacks, ink art and centred labels, a plan that cuts it from card |
 | `hex-tiles.graven` | A sheet of hexagonal game tiles, each a tessellation cell filled with a placeholder terrain image (embedded; its sources in `terrain/`, from `scripts/terrain-tiles.py`), with a plan that prints it and laser cuts the pieces with tabs |
 | `fonts/Inter-Medium.otf` | Inter Medium, the keyboard's legend font. SIL Open Font License 1.1: see `fonts/OFL.txt` |
+| `fonts/CascadiaMono-Regular.ttf` | Cascadia Mono 2407.24 (Microsoft), the keyboard's front-legend font: box drawing, card suits and Symbols for Legacy Computing. SIL Open Font License 1.1: see `fonts/CascadiaMono-OFL.txt` |
 | `keycaps/dsa/` | The DSA keycap models (STEP, MIT) the keyboard's 3D references point to |
 | `figures/` | An SVG drawing for File › Import figure |
 | `examples_test.zig` | Checks that the HP-15C and keyboard parts open and lay out as they should (part of `zig build test`) |

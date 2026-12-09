@@ -414,6 +414,13 @@ fn makeKeyPrototype(r: *Run) !void {
     try r.field("prototype.slot.track1.name", "words");
     try r.choose("prototype.slot.words.style", "legend words");
     try r.choose("prototype.slot.words.set-from", "start");
+    // A front slot (the owner, 2026-12-09): on the face's lower right in
+    // 2D; in 3D on a plane on the keycap's front face.
+    try r.press("prototype.add-track");
+    try r.field("prototype.slot.track1.name", "front");
+    try r.choose("prototype.slot.front.style", "front");
+    try r.choose("prototype.slot.front.set-from", "end");
+    try r.field("prototype.slot.front.margin-top", "6.45");
     // Keycap art drawn from the insets now set, shaded back to front.
     try r.press("prototype.remove-art");
     try r.press("prototype.add-keycap-art");
@@ -429,9 +436,15 @@ fn makeKeyPrototype(r: *Run) !void {
 /// The keyboard's keys, row by row: width and height in u, the gap before
 /// in u, and the legends (a symbol or a pair's shifted one; a pair's base
 /// symbol; words), as typed.
-const Key = struct { w: f64 = 1, h: f64 = 1, gap: f64 = 0, top: []const u8 = "", bottom: []const u8 = "", words: []const u8 = "" };
+const Key = struct { w: f64 = 1, h: f64 = 1, gap: f64 = 0, top: []const u8 = "", bottom: []const u8 = "", words: []const u8 = "", front: []const u8 = "" };
+
+/// The PETSCII graphic Shift and each letter types on a Commodore 64
+/// (codes $C1–$DA, drawn as $61–$7A), as Unicode: the letter keys' front
+/// legends.
+const petscii_shifted = [26][]const u8{ "♠", "🭲", "🭸", "🭷", "🭶", "🭺", "🭱", "🭴", "╮", "╰", "╯", "🭼", "╲", "╱", "🭽", "🭾", "•", "🭻", "♥", "🭰", "╭", "╳", "○", "♣", "🭵", "♦" };
 
 fn one(t: []const u8) Key {
+    if (t.len == 1 and t[0] >= 'A' and t[0] <= 'Z') return .{ .top = t, .front = petscii_shifted[t[0] - 'A'] };
     return .{ .top = t };
 }
 fn pair(t: []const u8, b: []const u8) Key {
@@ -483,7 +496,7 @@ fn csvField(w: *std.Io.Writer, text: []const u8) !void {
 fn legendsCsv(a: std.mem.Allocator) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
-    try w.writeAll("name,top,bottom,words\r\n");
+    try w.writeAll("name,top,bottom,words,front\r\n");
     var n: usize = 0;
     for (rows) |row| for (row) |k| {
         n += 1;
@@ -493,6 +506,8 @@ fn legendsCsv(a: std.mem.Allocator) ![]u8 {
         try csvField(w, k.bottom);
         try w.writeByte(',');
         try csvField(w, k.words);
+        try w.writeByte(',');
+        try csvField(w, k.front);
         try w.writeAll("\r\n");
     };
     return out.toOwnedSlice();
@@ -555,9 +570,18 @@ fn makeKeyboard(r: *Run) !void {
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
+    // Made where the example lives: its fonts (examples/fonts) and its
+    // keycaps' files (examples/keycaps) found beside it.
+    api.besideFile("examples/pc-keyboard.graven");
+    try r.frames(2);
     try makeStyle(r, "legend", "2.6");
     try checkSaveable("a style");
     try makeStyle(r, "legend words", "1.6");
+    // The front legends: PETSCII graphics, from Cascadia Mono (box drawing,
+    // card suits and Symbols for Legacy Computing; SIL OFL).
+    try makeStyle(r, "front", "1.6");
+    try r.field("style.text-face-family", "Cascadia Mono");
+    try r.field("style.text-face-style", "Regular");
     try makeKeyPrototype(r);
     try checkSaveable("the prototype");
 
@@ -662,6 +686,25 @@ fn makeKeyboard(r: *Run) !void {
     }
     try r.choose("prototype.solid.w1-h2", "DSA 2u");
     try r.field("prototype.solid-turn.w1-h2", "90");
+    // Track slots in 3D (the owner, 2026-12-09): a plane on each cap's top
+    // and front faces; the legends set on the top plane as on the face, the
+    // front legend centred on the front plane, projected onto the cap.
+    for (dsa_caps) |cap| {
+        var sb: [96]u8 = undefined;
+        try r.select(try std.fmt.bufPrint(&sb, "\"3D references\".\"{s}\"", .{cap[0]}));
+        try r.press("reference3d.plane-top");
+        try r.press("reference3d.plane-front");
+    }
+    try r.select("Prototypes.key");
+    for (dsa_caps) |cap| {
+        inline for (.{ "top", "bottom", "words" }) |track| {
+            var kb: [64]u8 = undefined;
+            try r.choose(try std.fmt.bufPrint(&kb, "prototype.slot-plane.{s}-" ++ track, .{cap[1]}), "Top");
+        }
+        var kb: [64]u8 = undefined;
+        try r.choose(try std.fmt.bufPrint(&kb, "prototype.slot-plane.{s}-front", .{cap[1]}), "Front");
+        try r.choose(try std.fmt.bufPrint(&kb, "prototype.slot-centred.{s}-front", .{cap[1]}), "centred");
+    }
     // A plan, to see it in a manufacturing view.
     try r.select("Plans");
     try r.press("plans.add-a-plan");

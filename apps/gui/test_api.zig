@@ -468,6 +468,13 @@ pub const testing_api = struct {
 
     /// Makes the object at name path `path` the context, as choosing it in
     /// the Browser does. False when nothing has that name.
+    /// The part's fonts and 3D references looked for beside `path` (as an
+    /// example opened as untitled: `doc.fonts_from`).
+    pub fn besideFile(path: []const u8) void {
+        if (doc.fonts_from) |f| doc.state.gpa.free(f);
+        doc.fonts_from = doc.state.gpa.dupe(u8, path) catch null;
+        doc.doc_fonts_loaded = false;
+    }
     pub fn select(path: []const u8) bool {
         const ref = doc.state.model.resolve(path) orelse return false;
         const ctx = app.contextOfRef(ref) orelse return false;
