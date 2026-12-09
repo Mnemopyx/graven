@@ -72,7 +72,9 @@ pub fn clearMeshes() void {
 
 /// Part `pi`'s fabrication steps as plan `plan` makes them (`fab.madeBy`).
 pub fn planSteps(a: std.mem.Allocator, plan: manufacture.Plan, pi: usize) ![]const layout.fab.Step {
-    return layout.fab.madeBy(a, &doc.state.model, plan, null, pi, app.placedOf(.{ .panel = pi }) orelse return &.{}, app.faceTable());
+    const placed = app.placedOf(.{ .panel = pi }) orelse return &.{};
+    const steps = try layout.fab.madeBy(a, &doc.state.model, plan, null, pi, placed, app.faceTable());
+    return layout.produce.pcbLook(a, &doc.state.model, plan, pi, placed, steps);
 }
 
 /// A 3D build in the background: the slabs made here, OCCT's sweeping and

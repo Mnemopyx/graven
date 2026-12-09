@@ -928,3 +928,68 @@ test "a bed's plate as a 3MF: each copy where the plate puts it" {
     try std.testing.expectApproxEqAbs(40, bx.hi[0], 1e-4);
     try std.testing.expectApproxEqAbs(25, bx.hi[1], 1e-4);
 }
+
+/// How thick a board's solder mask and copper show in a 3D view, mm: real
+/// ones are 0.01 to 0.035, too thin to see edge on at a panel's scale.
+pub const board_skin = 0.035;
+
+/// Part `panel`'s `steps` (as `fab.madeBy` gives them) as a board looks
+/// in a 3D view, when its material is a board under solder mask: the
+/// board its core (FR-4, seen at the edges and in the holes) under a skin
+/// of mask on both faces, and each plated hole a copper barrel through it
+/// with a ring on both faces (`Pcb.plated_ring`). Other parts' steps are
+/// returned as they are. The files are made from the steps themselves.
+pub fn pcbLook(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: usize, placed: *const place.Placed, steps: []const fab.Step) ![]const fab.Step {
+    const pn = m.panels.items[panel];
+    const pt = mp.part(pn.id) orelse return steps;
+    const mi = m.materialIndex(pt.material) orelse return steps;
+    const mat = m.materials.items[mi].material;
+    if (mat.surface != .solder_mask or mat.finishes.len == 0) return steps;
+    const mask = mat.finishes[0];
+    const core = mat.core orelse return steps;
+    var ring: f64 = 1.0;
+    for (mp.operations) |op| if (m.profileById(op.process)) |pf| if (pf.params == .pcb) {
+        ring = pf.params.pcb.plated_ring;
+    };
+    const copper = (try manufacture.results(a, .pcb, mat))[1];
+    var out: std.ArrayList(fab.Step) = .empty;
+    var board: ?fab.Step = null;
+    for (steps) |st| {
+        const l = pn.fab.layers[st.layer];
+        if (st.op == .add and l.source == .edge and std.mem.eql(u8, st.op.add.name, mask.name)) {
+            board = st;
+            var c = st;
+            c.op = .{ .add = core };
+            try out.append(a, c);
+            var bottom = st;
+            bottom.z1 = st.z0 + board_skin;
+            try out.append(a, bottom);
+            var top = st;
+            top.z0 = st.z1 - board_skin;
+            try out.append(a, top);
+            continue;
+        }
+        try out.append(a, st);
+    }
+    const b = board orelse return out.items;
+    var holes: std.ArrayList(geom.Region) = .empty;
+    for (placed.art) |pa| {
+        if (!pa.cutout or pa.index >= pn.art.items.len) continue;
+        if (!std.mem.eql(u8, m.fillFinish(pn.art.items[pa.index].name), manufacture.pcb_plated)) continue;
+        for (pa.shapes) |sh| try holes.append(a, sh.outline);
+    }
+    if (holes.items.len == 0) return out.items;
+    const tol = 0.01;
+    var barrels: std.ArrayList(geom.Region) = .empty;
+    var rings: std.ArrayList(geom.Region) = .empty;
+    for (holes.items) |h| {
+        try barrels.append(a, try geom.grow.grow(a, h, board_skin, tol));
+        try rings.append(a, try geom.grow.grow(a, h, ring, tol));
+    }
+    const layer = b.layer;
+    try out.append(a, .{ .layer = layer, .pieces = barrels.items, .z0 = b.z0 - board_skin, .z1 = b.z1 + board_skin, .op = .{ .add = copper } });
+    try out.append(a, .{ .layer = layer, .pieces = rings.items, .z0 = b.z1, .z1 = b.z1 + board_skin, .op = .{ .add = copper } });
+    try out.append(a, .{ .layer = layer, .pieces = rings.items, .z0 = b.z0 - board_skin, .z1 = b.z0, .op = .{ .add = copper } });
+    try out.append(a, .{ .layer = layer, .pieces = holes.items, .z0 = b.z0 - 2 * board_skin, .z1 = b.z1 + 2 * board_skin, .op = .subtract });
+    return out.items;
+}

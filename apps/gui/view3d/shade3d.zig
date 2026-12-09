@@ -111,6 +111,7 @@ pub fn vertexNormals(view: usize, ms: occt3d.Mesh) ?[]const [3]f32 {
 /// a thread of its own from a copy of the mesh, keyed by the mesh's
 /// memory; the views use it once it is there.
 const AoJob = struct {
+    win: ?*dvui.Window = null,
     key: [3]usize,
     pos: [][3]f32,
     tris: [][3]u32,
@@ -132,7 +133,8 @@ const AoJob = struct {
             if (platform.env("GRAVEN_FRAME_LOG") != null) std.log.info("ao: {d} vertices, least {d:.2}, mean {d:.2}", .{ r.len, lo, sum / @as(f32, @floatFromInt(r.len)) });
         }
         j.done.store(true, .release);
-        dvui.refresh(null, @src(), null);
+        // From the worker: the window named (dvui wants it off its thread).
+        dvui.refresh(j.win, @src(), null);
     }
 };
 
@@ -175,6 +177,7 @@ pub fn meshAo(ms: occt3d.Mesh, nrm: []const [3]f32) ?[]const f32 {
         .tris = ca.dupe([3]u32, ms.tris) catch return null,
         .nrm = ca.dupe([3]f32, nrm) catch return null,
         .skip = ca.alloc(bool, ms.tris.len) catch return null,
+        .win = dvui.currentWindow(),
     };
     for (j.skip, ms.colour) |*sk, col| sk.* = mesh_jobs.isPlane(col);
     slot.* = j;
