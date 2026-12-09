@@ -9,6 +9,7 @@ const ao3d = @import("../ao.zig");
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
+const faces = @import("faces.zig");
 const doc = @import("../doc.zig");
 
 pub fn vsub(p: [3]f64, q: [3]f64) [3]f64 {
@@ -209,6 +210,8 @@ pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
     if (display.profileInUse()) |p| h.update(p.name);
     h.update(std.mem.asBytes(&ms.pos.ptr));
     h.update(std.mem.asBytes(&ms.tris.len));
+    // Again when the faces tinted change (`faces.tintFaces`).
+    h.update(std.mem.asBytes(&faces.tint_key));
     // Again once its occlusion is there.
     const smooth_n = vertexNormals(docviews.max_views, ms);
     const occl: ?[]const f32 = if (smooth_n) |nv| meshAo(ms, nv) else null;
@@ -232,7 +235,7 @@ pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
                 const p0 = v64(ms.pos[t[0]]);
                 const n = vunit(vcross(vsub(v64(ms.pos[t[1]]), p0), vsub(v64(ms.pos[t[2]]), p0)));
                 const col = ms.colour[k].color;
-                const fixed = display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b });
+                const fixed = faces.tinted(k, display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b }));
                 const alpha: u8 = if (clear) mesh_jobs.plane_alpha else 255;
                 for (t, 0..) |vi, j| {
                     const p = ms.pos[vi];

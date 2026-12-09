@@ -15,6 +15,7 @@ const camera3d = @import("camera3d.zig");
 const cut_view = @import("cut_view.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
 const project_tool = @import("project_tool.zig");
+const faces = @import("faces.zig");
 const shade3d = @import("shade3d.zig");
 const flow_edit = @import("../flow_edit.zig");
 const doc = @import("../doc.zig");
@@ -77,7 +78,7 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
             const p0 = shade3d.v64(ms.pos[t[0]]);
             const flat = shade3d.vunit(shade3d.vcross(shade3d.vsub(shade3d.v64(ms.pos[t[1]]), p0), shade3d.vsub(shade3d.v64(ms.pos[t[2]]), p0)));
             const col = ms.colour[it.t].color;
-            const base = display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b });
+            const base = faces.tinted(it.t, display.fix(dvui.Color{ .r = col.r, .g = col.g, .b = col.b }));
             const alpha: u8 = if (mesh_jobs.isPlane(ms.colour[it.t])) mesh_jobs.plane_alpha else 255;
             var v: [3]dvui.Point.Physical = undefined;
             for (t, &v) |vi, *o| {
@@ -95,6 +96,11 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
         }
         dvui.renderTriangles(b.build_unowned(), null) catch |e| std.debug.print("3D view: not drawn: {s}\n", .{@errorName(e)});
     }
+}
+
+/// The space the canvas in depth shows, if one is open.
+fn shownSpace() ?usize {
+    return if (app.openCanvas() and doc.shown_space < doc.state.model.spaces.items.len) doc.shown_space else null;
 }
 
 /// Canvas view `v` in depth (the owner, 2026-12-03: "a canvas starts as
@@ -121,6 +127,8 @@ pub fn canvasDepth(v: u8) void {
                 // A press gives it the keyboard.
                 if (me.action == .press and active) dvui.focusWidget(box.data().id, null, e.num);
                 if (project_tool.proj_tool == v and project_tool.projEvent(e, box.data(), area, cam.*)) continue;
+                // Faces chosen by a click, as everywhere in 3D.
+                if (project_tool.proj_tool != v) if (shownSpace()) |si| faces.chooseEvent(e, box.data(), v, area, cam.*, si);
                 camera3d.orbitEvent(e, box.data(), area, cam, v, active);
             },
             // The view's keys while it has the keyboard: 3 flat again, 0
@@ -179,7 +187,10 @@ pub fn canvasDepth(v: u8) void {
         }
         cut_view.cut_space = if (sid != .none) doc.state.model.spaceIndex(sid) else null;
         defer cut_view.cut_space = null;
+        // The chosen face and the one under the pointer, tinted as drawn.
+        faces.tintFaces(v, .{ .mesh = ms, .owners = slot.?.owners }, if (project_tool.proj_tool == v) project_tool.hoverFace() else null, camera3d.viewFree(area));
         drawMesh(v, area, cam.*, ms);
+        faces.untint();
         if (project_tool.proj_tool == v) if (cut_view.cut_space) |si| project_tool.projPreview(si, area, cam.*);
     }
     var cap = dvui.textLayout(@src(), .{}, .{ .background = true, .color_fill = .{ .color = app.colors.desk.opacity(0.85) }, .gravity_x = 0, .gravity_y = 0, .margin = .all(8), .padding = .all(4), .id_extra = v + 100 });

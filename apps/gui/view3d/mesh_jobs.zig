@@ -9,6 +9,7 @@ const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const gen_objects = @import("../gen_objects.zig");
 const doc = @import("../doc.zig");
+const faces = @import("faces.zig");
 
 /// What a 3D mesh shows: a manufacturing plan's parts as it makes them,
 /// or a canvas's panels in depth (their own design: `fab.depth`), the
@@ -32,6 +33,8 @@ const MeshSlot = struct {
     gen: u64 = 0,
     ms: f64 = 0,
     failed: ?[]const u8 = null,
+    /// What made each run of its triangles (`faces`).
+    owners: []const faces.Owned = &.{},
     /// When it was last asked for (`mesh_tick`): the oldest goes first.
     used: u64 = 0,
 
@@ -78,7 +81,7 @@ const MeshJob = struct {
     gen: u64,
     /// The plan's tolerance: OCCT's mesh deflection.
     tolerance: f64,
-    parts: []const struct { slabs: []const layout.fab.Slab, offset: [2]f64, rounds: []const layout.fab.Round = &.{} },
+    parts: []const struct { slabs: []const layout.fab.Slab, offset: [2]f64, rounds: []const layout.fab.Round = &.{}, owner: faces.Owner },
     /// 3D references shown with the parts (tiles' keycaps).
     /// The plane they stand on (a canvas in depth), corners in mm: drawn
     /// under them, no OCCT needed.
@@ -86,8 +89,10 @@ const MeshJob = struct {
     instances: []const RefInstance = &.{},
     /// Generated objects' meshes (made on the GUI's thread, where their
     /// extensions run), each moved to where it stands.
-    extras: []const struct { mesh: occt3d.Mesh, at: [2]f32 } = &.{},
+    extras: []const struct { mesh: occt3d.Mesh, at: [2]f32, owner: faces.Owner } = &.{},
     result: occt3d.Mesh = .{},
+    /// What made each run of `result`'s triangles.
+    owners: std.ArrayList(faces.Owned) = .empty,
     failed: ?[]const u8 = null,
     ms: f64 = 0,
     done: std.atomic.Value(bool) = .init(false),
@@ -97,22 +102,37 @@ const MeshJob = struct {
         const a = job.arena.allocator();
         var clock = Clock.start();
         for (job.parts) |pt| {
+            const from = job.result.tris.len;
             occt3d.meshRounded(std.heap.c_allocator, a, pt.slabs, pt.rounds, pt.offset, job.tolerance, &job.result) catch {
                 job.failed = a.dupe(u8, occt3d.lastError()) catch "OCCT failed";
                 break;
             };
+            job.owned(pt.owner, from, false);
         }
-        if (job.failed == null) placeInstances(a, job.instances, job.tolerance, &job.result) catch {
+        if (job.failed == null) placeInstances(a, job.instances, job.tolerance, &job.result, job) catch {
             job.failed = "out of memory";
         };
-        for (job.extras) |ex| if (job.failed == null) appendMesh(a, ex.mesh, ex.at, &job.result) catch {
-            job.failed = "out of memory";
+        for (job.extras) |ex| if (job.failed == null) {
+            const from = job.result.tris.len;
+            appendMesh(a, ex.mesh, ex.at, &job.result) catch {
+                job.failed = "out of memory";
+            };
+            job.owned(ex.owner, from, false);
         };
-        if (job.failed == null) if (job.plane) |pl| addPlane(a, pl, &job.result) catch {
-            job.failed = "out of memory";
+        if (job.failed == null) if (job.plane) |pl| {
+            const from = job.result.tris.len;
+            addPlane(a, pl, &job.result) catch {
+                job.failed = "out of memory";
+            };
+            job.owned(.plane, from, false);
         };
         job.ms = clock.lap();
         job.done.store(true, .release);
+    }
+
+    /// The triangles from `from` on, made from `owner`, recorded.
+    fn owned(job: *MeshJob, owner: faces.Owner, from: usize, by_normal: bool) void {
+        if (job.result.tris.len > from) job.owners.append(job.arena.allocator(), .{ .owner = owner, .tris = .{ from, job.result.tris.len }, .by_normal = by_normal }) catch {};
     }
 };
 
@@ -128,6 +148,8 @@ const RefInstance = struct {
     /// Millimetres per file unit (STL and 3MF; STEP says its own).
     scale: f64 = 1,
     colour: layout.model.FabColour,
+    /// What it is in the view: the reference, on its tile.
+    owner: faces.Owner,
     x: f64,
     y: f64,
     z: f64,
@@ -187,7 +209,7 @@ fn meshFile(a: std.mem.Allocator, path: []const u8, scale: f64, tolerance: f64) 
 }
 
 /// `instances` meshed (each file once) and appended to `into`, in `a`.
-fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, tolerance: f64, into: *occt3d.Mesh) !void {
+fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, tolerance: f64, into: *occt3d.Mesh, job: *MeshJob) !void {
     if (instances.len == 0) return;
     var pos: std.ArrayList([3]f32) = .empty;
     var tris: std.ArrayList([3]u32) = .empty;
@@ -225,10 +247,13 @@ fn placeInstances(a: std.mem.Allocator, instances: []const RefInstance, toleranc
             const dy = p[1] - cy;
             try pos.append(a, .{ @as(f32, @floatCast(in.x)) + dx * ct - dy * st, @as(f32, @floatCast(in.y)) + dx * st + dy * ct, @as(f32, @floatCast(in.z)) + p[2] - lo[2] });
         }
+        const from = tris.items.len;
         for (rm.tris) |tr| {
             try tris.append(a, .{ base + tr[0], base + tr[1], base + tr[2] });
             try colour.append(a, in.colour);
         }
+        // A mesh file's vertices are shared across its faces.
+        if (tris.items.len > from) try job.owners.append(job.arena.allocator(), .{ .owner = in.owner, .tris = .{ from, tris.items.len }, .by_normal = layout.meshfile.kindOf(in.path) != null });
         for (rm.edges) |e| try edges.append(a, .{ base + e[0], base + e[1] });
     }
     ref_missing.store(missing, .release);
@@ -302,6 +327,7 @@ fn tileInstances(a: std.mem.Allocator, pi: usize, z: f64, into: *std.ArrayList(R
             .up = ref.up,
             .scale = ref.units.mm_per(),
             .colour = .{ .name = ref.name, .color = ref.colour },
+            .owner = .{ .reference = .{ .reference = ref.id, .tile = tile.id } },
             .x = o.x + (b.x0 + b.x1) / 2,
             .y = o.y + (b.y0 + b.y1) / 2,
             .z = z,
@@ -340,7 +366,7 @@ fn meshJobCollect() void {
     };
     const used = if (sl.src != null and sl.src.?.eql(job.src)) sl.used else mesh_tick;
     sl.clear();
-    sl.* = .{ .arena = job.arena, .src = job.src, .mesh = job.result, .rev = job.rev, .gen = job.gen, .ms = job.ms, .failed = job.failed, .used = used };
+    sl.* = .{ .arena = job.arena, .src = job.src, .mesh = job.result, .rev = job.rev, .gen = job.gen, .ms = job.ms, .failed = job.failed, .used = used, .owners = job.owners.items };
     doc.state.gpa.destroy(job);
     mesh_job = null;
 }
@@ -396,7 +422,7 @@ fn meshPart(a: std.mem.Allocator, pi: usize, exact: []const layout.fab.Slab, tol
         d.* = .{ .z0 = sl.z0, .z1 = sl.z1, .regions = regs };
     }
     const o = app.panelOrigin(pi);
-    parts.append(a, .{ .slabs = slabs, .offset = .{ o.x, o.y }, .rounds = rounds }) catch return;
+    parts.append(a, .{ .slabs = slabs, .offset = .{ o.x, o.y }, .rounds = rounds, .owner = .{ .panel = doc.state.model.panels.items[pi].id } }) catch return;
     var top: f64 = 0;
     for (exact) |sl| top = @max(top, sl.z1);
     tileInstances(a, pi, top, instances) catch {};
@@ -438,7 +464,7 @@ fn startMeshJob(src: MeshSource, tolerance: f64) void {
             var extras: std.ArrayList(@typeInfo(@TypeOf(job.extras)).pointer.child) = .empty;
             if (m.spaceIndex(sid)) |si| for (m.spaces.items[si].generated.items) |g| {
                 const gc = gen_objects.genCache(g) orelse continue;
-                extras.append(a, .{ .mesh = gc.mesh, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) } }) catch continue;
+                extras.append(a, .{ .mesh = gc.mesh, .at = .{ @floatCast(g.at.x), @floatCast(g.at.y) }, .owner = .{ .generated = g.id } }) catch continue;
                 b = b.join(.{ .x0 = g.at.x + gc.box.x0, .y0 = g.at.y + gc.box.y0, .x1 = g.at.x + gc.box.x1, .y1 = g.at.y + gc.box.y1 });
             };
             job.extras = extras.items;
