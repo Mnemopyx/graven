@@ -8390,15 +8390,17 @@ fn viewLabel(buf: []u8, i: u8) []const u8 {
 }
 
 fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
-    if (vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "Project: {s}", .{projectName()}) catch "Project";
+    // The kind of space is the tab's icon (the owner, 2026-12-09): the name alone.
+    if (vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "{s}", .{projectName()}) catch "Project";
     if (vl.views[i].kind == .extension) {
         const name = wasm_widgets.exts[@min(vl.views[i].target, wasm_widgets.exts.len - 1)].name;
-        return std.fmt.bufPrint(buf, "{s}: {s}", .{ if (vl.views[i].solid) "Result" else "Extension", name }) catch name;
+        if (!vl.views[i].solid) return name;
+        return std.fmt.bufPrint(buf, "Result: {s}", .{name}) catch name;
     }
     if (doc.state.model.isEmptyPart()) return "Start";
     if (vl.views[i].kind == .manufacture) {
         const pi = doc.state.model.planIndex(@fromBackingInt(@intCast(vl.views[i].target))) orelse return "Plan";
-        return std.fmt.bufPrint(buf, "Making: {s}{s}", .{ doc.state.model.plans.items[pi].name, if (vl.views[i].solid) " · 3D" else "" }) catch "Plan";
+        return std.fmt.bufPrint(buf, "{s}{s}", .{ doc.state.model.plans.items[pi].name, if (vl.views[i].solid) " · 3D" else "" }) catch "Plan";
     }
     if (vl.views[i].kind == .sheet) {
         const si = doc.state.model.sheetIndex(@fromBackingInt(@intCast(vl.views[i].target))) orelse return "Sheet";
@@ -8409,7 +8411,7 @@ fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     if (space < doc.state.model.spaces.items.len) name = if (doc.state.model.isCanvas(space)) "Canvas" else doc.state.model.spaces.items[space].name;
     // A sketch's own space: the sketch's name.
     if (space < doc.state.model.spaces.items.len) if (doc.state.model.sketchIndex(doc.state.model.spaces.items[space].home)) |ski| {
-        return std.fmt.bufPrint(buf, "Sketch: {s}", .{doc.state.model.sketches.items[ski].name}) catch "Sketch";
+        return doc.state.model.sketches.items[ski].name;
     };
     if (doc.state.model.spaces.items.len == 0) name = "Worksheet";
     // Its number among the views of the same space.
