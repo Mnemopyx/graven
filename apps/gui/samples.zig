@@ -7,6 +7,7 @@ const Parent = layout.model.Parent;
 const manufacture = layout.model.manufacture;
 const ObjectId = layout.model.ObjectId;
 const skl = layout.model.sketch_;
+const manufacture_view = @import("manufacture_view.zig");
 const app = @import("main.zig");
 const sheet_view = @import("sheet_view.zig");
 const gen_objects = @import("gen_objects.zig");
@@ -1461,39 +1462,10 @@ pub fn loadEurorackSample() void {
     // (its Gerbers and drill file in one ZIP; GRAVEN_PLAN_WRITE writes
     // them).
     if (pcb) {
-        const Mf = layout.model.manufacture;
-        _ = app.act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = 1.6, .layers = &.{
-            .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 1.6, .op = .{ .add = .{ .name = "solder mask", .color = .hex("#1a1c1e") } } },
-            .{ .name = "Pads", .source = .{ .fills = "" }, .depth = 0.035, .op = .{ .add = .{ .name = Mf.pcb_exposed_copper, .color = .hex("#d4af37") } } },
-            .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.03, .op = .{ .add = .{ .name = Mf.pcb_silkscreen, .color = .hex("#f4f4f0") } } },
-            .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.03, .op = .{ .add = .{ .name = Mf.pcb_silkscreen, .color = .hex("#f4f4f0") } } },
-            // Last, so the holes go through the pads and the ink too.
-            .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-        } } }) catch {};
         // GRAVEN_PCB=green, blue, red, white or yellow: that mask colour
         // (else black).
-        const mask_name = platform.env("GRAVEN_PCB") orelse "black";
-        var nb: [64]u8 = undefined;
-        const lib_name = std.fmt.bufPrint(&nb, "FR-4 PCB, {s} solder mask", .{mask_name}) catch "";
-        const mat_lib = Mf.libraryMaterial(lib_name) orelse Mf.libraryMaterial("FR-4 PCB, black solder mask").?;
-        const mat = app.act(.addMaterial, .{mat_lib}) catch return;
-        const house = app.act(.addProcess, .{layout.model.process.builtin("Generic PCB service, 2-layer FR-4").?}) catch return;
-        const pid = m.panels.items[pi_panel].id;
-        const fin = Mf.results(std.heap.smp_allocator, .pcb, mat_lib) catch return;
-        const plan = app.act(.addPlan, .{Mf.Plan{
-            .name = "Made as a PCB",
-            .parts = &.{.{ .panel = pid, .material = mat }},
-            .operations = &.{
-                .{ .name = "Board house", .process = house, .targets = &.{
-                    .{ .panel = pid, .layer = "Board" },
-                    .{ .panel = pid, .layer = "Holes" },
-                    .{ .panel = pid, .layer = "Pads", .colour = fin[1] },
-                    .{ .panel = pid, .layer = "Ink", .colour = fin[0] },
-                    .{ .panel = pid, .layer = "Text", .colour = fin[0] },
-                } },
-            },
-        }}) catch return;
-        _ = app.act(.setActivePlan, .{plan}) catch {};
+        const mask = platform.env("GRAVEN_PCB").?;
+        _ = manufacture_view.makeAsPcb(pi_panel, if (std.mem.eql(u8, mask, "1")) "black" else mask, .exposed_copper);
     }
     // GRAVEN_CUTTER=drag, steered or rotary: the panel cut from 1.5 mm
     // greyboard on that blade cutter, a plan for it (GRAVEN_CONTEXT=plan:

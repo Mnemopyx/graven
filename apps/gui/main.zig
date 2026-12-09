@@ -3548,6 +3548,18 @@ fn frame() !dvui.App.Result {
             }
         }
     }
+    // GRAVEN_PRESS=<element id>: that button's action run once, a few
+    // frames in.
+    if (!env_press_done and env_sheet_frames >= 10) {
+        env_press_done = true;
+        // Its action run on the context, as its key would: drawn or not
+        // (a button scrolled out of Properties too).
+        if (platform.env("GRAVEN_PRESS")) |id| if (buttonActionId(id)) |aid| {
+            _ = runButtonAction(.{ .action = aid, .arg = 0 });
+        };
+    }
+    // A plan made a moment ago (Make as a PCB): checked once laid out.
+    manufacture_view.runPendingChecks();
     // GRAVEN_PLAN_WRITE=1: the last plan's files written, once its panels
     // are laid out (the status says where).
     if (!env_plan_write_done and platform.env("GRAVEN_PLAN_WRITE") != null and env_sheet_frames < 20) dvui.refresh(null, @src(), null);
@@ -11616,6 +11628,7 @@ pub fn isGenerated(c: layout.model.FabColour) bool {
 var env_depth_done = false;
 var env_part_done = false;
 var env_view3d_done = false;
+var env_press_done = false;
 var env_plan_write_done = false;
 var env_plan_check_done = false;
 
@@ -18054,6 +18067,16 @@ const handlers_canvas = [_]ButtonHandler{
                     return true;
                 }
             }.e, arg);
+        }
+    }.f),
+    handler("panel.fab.make-as-a-pcb", struct {
+        fn f(_: i32) void {
+            const pi = contextPanel() orelse return;
+            const plan = manufacture_view.makeAsPcb(pi, "green", .silkscreen) orelse {
+                tell("The panel could not be made a PCB. ");
+                return;
+            };
+            manufacture_view.showManufactureView(plan);
         }
     }.f),
     handler("panel.fab.add-layer", struct {

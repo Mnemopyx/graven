@@ -247,6 +247,163 @@ fn union_(a: Allocator, pieces: []const Region) !Region {
     return geom.boolean.combine(a, each.items, .{ .ctx = undefined, .inside = R.inside });
 }
 
+// ---------------------------------------------------------------- Checks
+
+/// What a board house's DRC would object to, found before the files go.
+pub const Problem = struct {
+    kind: Kind,
+    /// Fails the house's DRC, or is changed by it (marginal).
+    fails: bool,
+    /// Where, mm in the part's frame.
+    box: geom.Box,
+    area: ?Region = null,
+    /// What was measured (a diameter, a width), mm.
+    value: f64 = 0,
+
+    pub const Kind = enum {
+        /// A drilled hole smaller than the house drills.
+        small_drill,
+        /// A strip of mask between two openings narrower than it holds.
+        mask_web,
+        /// Silkscreen over a mask opening or a hole (the house clips it).
+        silk_on_opening,
+        /// Copper reaching nearer the edge than the house keeps it.
+        copper_at_edge,
+    };
+};
+
+/// The limits `check` measures against, mm.
+pub const Limits = struct {
+    min_drill: f64 = 0.3,
+    min_mask_web: f64 = 0.1,
+};
+
+/// Board `b`'s problems: holes below the smallest drill, mask webs
+/// narrower than `lim.min_mask_web`, silkscreen over openings and holes,
+/// copper nearer the edge than its clearance. Allocated from `a` (an
+/// arena).
+pub fn check(a: Allocator, b: Board, lim: Limits, tol: f64) ![]const Problem {
+    var out: std.ArrayList(Problem) = .empty;
+    const sp = try split(a, b);
+    for (sp.drilled) |h| if (h.d < lim.min_drill - 1e-9) {
+        const r = h.d / 2;
+        try out.append(a, .{ .kind = .small_drill, .fails = true, .box = .{ .x0 = h.at.x - r, .y0 = h.at.y - r, .x1 = h.at.x + r, .y1 = h.at.y + r }, .value = h.d });
+    };
+    for (0..2) |si| {
+        // Every opening as the mask sees it: the user's, and each hole's.
+        var openings: std.ArrayList(Region) = .empty;
+        try openings.appendSlice(a, b.mask_openings[si]);
+        for (b.cutouts) |h| try openings.append(a, try geom.grow.grow(a, h, b.mask_expansion, tol));
+        // Mask webs: two openings apart by less than the web the mask holds
+        // (touching ones join into one opening: no web).
+        const polys = try a.alloc([]const []const Point, openings.items.len);
+        for (openings.items, polys) |o, *pp| {
+            var ls: std.ArrayList([]const Point) = .empty;
+            for (o.wires) |w| if (w.segments.len > 0) try ls.append(a, try geom.grow.flatten(a, w, tol));
+            pp.* = ls.items;
+        }
+        for (openings.items, 0..) |oi, i| for (openings.items[i + 1 ..], i + 1..) |oj, j| {
+            const bi = oi.bounds();
+            const bj = oj.bounds();
+            const gap_x = @max(bi.x0 - bj.x1, bj.x0 - bi.x1);
+            const gap_y = @max(bi.y0 - bj.y1, bj.y0 - bi.y1);
+            if (gap_x > lim.min_mask_web or gap_y > lim.min_mask_web) continue;
+            const near = nearest(polys[i], polys[j]);
+            if (near.d <= tol or near.d >= lim.min_mask_web) continue;
+            // Touching or overlapping regions join; apart ones leave a web.
+            if (try overlaps(a, oi, oj)) continue;
+            const c: Point = .{ .x = (near.p.x + near.q.x) / 2, .y = (near.p.y + near.q.y) / 2 };
+            const r = @max(near.d, 0.2);
+            try out.append(a, .{ .kind = .mask_web, .fails = true, .box = .{ .x0 = c.x - r, .y0 = c.y - r, .x1 = c.x + r, .y1 = c.y + r }, .value = near.d });
+        };
+        // Silkscreen over an opening or a hole: clipped by the house.
+        if (b.silk[si].len > 0 and openings.items.len > 0) {
+            const R = struct {
+                fn inside(_: *const anyopaque, in: []const bool) bool {
+                    var silk = false;
+                    var open = false;
+                    for (in, 0..) |x, k| if (x) {
+                        if (k == 0) silk = true else open = true;
+                    };
+                    return silk and open;
+                }
+            };
+            const silk = try union_(a, b.silk[si]);
+            for (openings.items) |o| {
+                if (!boxesMeet(silk.bounds(), o.bounds())) continue;
+                const both = try geom.boolean.combine(a, &.{ silk, o }, .{ .ctx = undefined, .inside = R.inside });
+                if (both.wires.len == 0 or @abs(both.signedArea()) < 1e-4) continue;
+                try out.append(a, .{ .kind = .silk_on_opening, .fails = false, .box = both.bounds(), .area = both, .value = @abs(both.signedArea()) });
+            }
+        }
+        // Copper nearer the edge than its clearance: trimmed by the files.
+        if (b.copper[si].len > 0) {
+            const frame = (try keepOut(a, b, &.{}, b.copper_clearance, tol))[0];
+            const R = struct {
+                fn inside(_: *const anyopaque, in: []const bool) bool {
+                    return in[0] and in[1];
+                }
+            };
+            const cu = try union_(a, b.copper[si]);
+            const both = try geom.boolean.combine(a, &.{ cu, frame }, .{ .ctx = undefined, .inside = R.inside });
+            if (both.wires.len > 0 and @abs(both.signedArea()) > 1e-4)
+                try out.append(a, .{ .kind = .copper_at_edge, .fails = false, .box = both.bounds(), .area = both, .value = b.copper_clearance });
+        }
+    }
+    return out.items;
+}
+
+fn boxesMeet(p: geom.Box, q: geom.Box) bool {
+    return !(p.x1 < q.x0 or q.x1 < p.x0 or p.y1 < q.y0 or q.y1 < p.y0);
+}
+
+fn overlaps(a: Allocator, p: Region, q: Region) !bool {
+    const R = struct {
+        fn inside(_: *const anyopaque, in: []const bool) bool {
+            return in[0] and in[1];
+        }
+    };
+    const both = try geom.boolean.combine(a, &.{ p, q }, .{ .ctx = undefined, .inside = R.inside });
+    return both.wires.len > 0 and @abs(both.signedArea()) > 1e-9;
+}
+
+/// The nearest points of two sets of closed polylines, and how far apart.
+fn nearest(ps: []const []const Point, qs: []const []const Point) struct { d: f64, p: Point, q: Point } {
+    var best: f64 = std.math.inf(f64);
+    var bp: Point = .{ .x = 0, .y = 0 };
+    var bq = bp;
+    for (ps) |pl| for (qs) |ql| for (pl, 0..) |p0, i| {
+        const p1 = pl[(i + 1) % pl.len];
+        for (ql, 0..) |q0, k| {
+            const q1 = ql[(k + 1) % ql.len];
+            inline for (.{ .{ q0, p0, p1, false }, .{ q1, p0, p1, false }, .{ p0, q0, q1, true }, .{ p1, q0, q1, true } }) |c| {
+                const f = footOn(c[0], c[1], c[2]);
+                const d = std.math.hypot(f.x - c[0].x, f.y - c[0].y);
+                if (d < best) {
+                    best = d;
+                    if (c[3]) {
+                        bp = c[0];
+                        bq = f;
+                    } else {
+                        bp = f;
+                        bq = c[0];
+                    }
+                }
+            }
+        }
+    };
+    return .{ .d = best, .p = bp, .q = bq };
+}
+
+fn footOn(p: Point, a0: Point, a1: Point) Point {
+    const dx = a1.x - a0.x;
+    const dy = a1.y - a0.y;
+    const l2 = dx * dx + dy * dy;
+    if (l2 == 0) return a0;
+    const t = std.math.clamp(((p.x - a0.x) * dx + (p.y - a0.y) * dy) / l2, 0, 1);
+    return .{ .x = a0.x + t * dx, .y = a0.y + t * dy };
+}
+
 // ---------------------------------------------------------------- Gerber
 
 /// Coordinates: mm, six decimals (%FSLAX46Y46*%).
@@ -409,6 +566,34 @@ pub fn drillFile(a: Allocator, holes: []const Hole) ![]u8 {
 }
 
 const testing = std.testing;
+
+test "checks: a hole below the smallest drill fails, close openings leave a thin web" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sq = [_]Segment{
+        .{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 30, .y = 0 } } },
+        .{ .line = .{ .{ .x = 30, .y = 0 }, .{ .x = 30, .y = 30 } } },
+        .{ .line = .{ .{ .x = 30, .y = 30 }, .{ .x = 0, .y = 30 } } },
+        .{ .line = .{ .{ .x = 0, .y = 30 }, .{ .x = 0, .y = 0 } } },
+    };
+    const tiny: Region = .{ .wires = &.{.{ .segments = &.{.{ .arc = .circle(.{ .x = 5, .y = 5 }, 0.1, 0, 2 * std.math.pi) }} }} };
+    const p1: Region = .{ .wires = &.{.{ .segments = &.{.{ .arc = .circle(.{ .x = 15, .y = 15 }, 2, 0, 2 * std.math.pi) }} }} };
+    const p2: Region = .{ .wires = &.{.{ .segments = &.{.{ .arc = .circle(.{ .x = 19.05, .y = 15 }, 2, 0, 2 * std.math.pi) }} }} };
+    const b: Board = .{ .outline = .{ .wires = &.{.{ .segments = &sq }} }, .cutouts = &.{tiny}, .mask_openings = .{ &.{ p1, p2 }, &.{} } };
+    const ps = try check(a, b, .{}, 0.002);
+    var drill = false;
+    var web = false;
+    for (ps) |p| switch (p.kind) {
+        .small_drill => drill = true,
+        .mask_web => {
+            web = true;
+            try testing.expectApproxEqAbs(0.05, p.value, 0.01);
+        },
+        else => {},
+    };
+    try testing.expect(drill and web);
+}
 
 test "a round cutout is drilled, a slot milled; files name their function" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);

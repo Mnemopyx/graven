@@ -374,6 +374,8 @@ pub fn panelFab(pi: usize) !void {
     app.heading("Fabrication", .{}, 400);
     manufacture_view.panelProcessChoice(pi);
     app.panelChecks(pi);
+    // The whole stack, a material, a board house and a plan at once.
+    app.keyButton(@src(), "make-as-a-pcb", 0, .{ .expand = .horizontal, .id_extra = 399, .margin = .{ .y = 2 } });
     inline for (.{
         .{ "Thickness, mm", "thickness", 0.01, 1000.0 },
     }, 0..) |f, k| {

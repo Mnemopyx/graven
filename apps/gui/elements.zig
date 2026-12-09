@@ -1577,6 +1577,7 @@ pub const all = [_]Element{
     .{ .id = "panel.layer", .kind = .choice, .label = "Layer" },
     .{ .id = "panel.fab.process", .kind = .choice, .label = "Process" },
     .{ .id = "panel.fab.add-layer", .kind = .button, .label = "Add layer" },
+    .{ .id = "panel.fab.make-as-a-pcb", .kind = .button, .label = "Make as a PCB" },
     .{ .id = "prototype.slot.*.style", .kind = .choice, .label = "Style" },
     .{ .id = "tile.slot.*.style", .kind = .choice, .label = "Style" },
     .{ .id = "prototype.art-layer.*.fill-kind", .kind = .choice, .label = "Fill kind" },

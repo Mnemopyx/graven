@@ -68,6 +68,13 @@ pub const Kind = enum {
     hole,
     /// A piece a cut frees that is small enough to be lost (value: mm²).
     piece,
+    /// A board house's (`gerber.check`): a hole below its smallest drill
+    /// (value: diameter), a mask web it cannot hold (value: width),
+    /// silkscreen it clips off an opening, copper it trims off the edge.
+    small_drill,
+    mask_web,
+    silk_on_opening,
+    copper_at_edge,
 
     pub fn label(k: Kind) []const u8 {
         return switch (k) {
@@ -81,6 +88,10 @@ pub const Kind = enum {
             .radius => "Tight curves",
             .hole => "Small holes",
             .piece => "Small pieces",
+            .small_drill => "Holes below the smallest drill",
+            .mask_web => "Thin mask webs",
+            .silk_on_opening => "Silkscreen on openings",
+            .copper_at_edge => "Copper near the edge",
         };
     }
 };

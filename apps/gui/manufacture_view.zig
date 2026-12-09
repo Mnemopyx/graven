@@ -496,7 +496,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
             app.listItem("plan.operation.check", kind.label());
             const unit: []const u8 = switch (kind) {
                 .corner => "°",
-                .radius, .hole, .cap, .depth => " mm",
+                .radius, .hole, .cap, .depth, .small_drill, .mask_web => " mm",
                 .piece => " mm²",
                 else => "",
             };
@@ -683,7 +683,28 @@ pub fn runPlanChecks(id: ObjectId) void {
                 if (t.panel == pt.panel) break true;
             } else false;
             if (!any) continue;
-            const report = layout.check.runWith(a, m, panel, placed, app.faceTable(), &doc.check_cache.?, .{ .profile = prof.*, .targets = op.targets, .tolerance = plan.tolerance }) catch continue;
+            var report = layout.check.runWith(a, m, panel, placed, app.faceTable(), &doc.check_cache.?, .{ .profile = prof.*, .targets = op.targets, .tolerance = plan.tolerance }) catch continue;
+            // A board house's own: drills, mask webs, silkscreen on
+            // openings, copper at the edge (`gerber.check`).
+            if (prof.params == .pcb) pcb: {
+                const pr = prof.params.pcb;
+                const board = layout.produce.pcbBoard(a, m, plan, k, panel, placed, app.faceTable(), pr) catch break :pcb;
+                const probs = layout.gerber.check(a, board, .{ .min_drill = pr.min_drill, .min_mask_web = pr.min_mask_web }, @min(plan.tolerance, 0.01)) catch break :pcb;
+                var all: std.ArrayList(layout.check.Finding) = .empty;
+                all.appendSlice(a, report.findings) catch break :pcb;
+                for (probs) |pb| {
+                    const kind: layout.check.Kind = switch (pb.kind) {
+                        .small_drill => .small_drill,
+                        .mask_web => .mask_web,
+                        .silk_on_opening => .silk_on_opening,
+                        .copper_at_edge => .copper_at_edge,
+                    };
+                    const v: layout.check.Verdict = if (pb.fails) .fail else .marginal;
+                    all.append(a, .{ .kind = kind, .verdict = v, .box = pb.box, .area = pb.area, .value = pb.value }) catch break :pcb;
+                    if (v == .fail or report.worst.get(kind) == .pass) report.worst.set(kind, v);
+                }
+                report.findings = all.items;
+            }
             const areas = a.alloc(?geom.fill.Region, report.findings.len) catch return;
             for (report.findings, areas) |f, *r| {
                 r.* = null;
@@ -713,6 +734,85 @@ pub fn runPlanChecks(id: ObjectId) void {
 }
 
 var plan_write_status: [600]u8 = undefined;
+
+/// A plan whose checks run once its panels are laid out (Make as a PCB).
+pub var checks_pending: ObjectId = .none;
+
+/// Runs the pending plan's checks once the panels are laid out; each frame.
+pub fn runPendingChecks() void {
+    if (checks_pending == .none) return;
+    const m = &doc.state.model;
+    if (m.planIndex(checks_pending) == null) {
+        checks_pending = .none;
+        return;
+    }
+    if (doc.state.placed_rev != m.revision) {
+        dvui.refresh(null, @src(), null);
+        return;
+    }
+    const id = checks_pending;
+    checks_pending = .none;
+    runPlanChecks(id);
+    doc.state.context = .{ .plan = id };
+}
+
+/// What a panel's fills become on a board made by Make as a PCB.
+pub const PcbFills = enum { silkscreen, exposed_copper, bare_board };
+
+/// Panel `pi` made as a PCB (the owner, 2026-12-09): its stack a 1.6 mm
+/// board, its fills, ink and text on its face, its holes through; an
+/// FR-4 material in `mask` solder mask ("green", "blue", "red", "black",
+/// "white" or "yellow"), the generic board house, and a plan "<panel> as
+/// a PCB" making it, made active, shown and checked once laid out. Each
+/// step undoes on its own. The plan's ID, or null.
+pub fn makeAsPcb(pi: usize, mask: []const u8, fills: PcbFills) ?ObjectId {
+    const m = &doc.state.model;
+    const Mf = layout.model.manufacture;
+    var nb: [64]u8 = undefined;
+    const lib_name = std.fmt.bufPrint(&nb, "FR-4 PCB, {s} solder mask", .{mask}) catch "";
+    const mat_lib = Mf.libraryMaterial(lib_name) orelse Mf.libraryMaterial("FR-4 PCB, green solder mask").?;
+    const fin = Mf.results(std.heap.smp_allocator, .pcb, mat_lib) catch return null;
+    const fills_finish = switch (fills) {
+        .silkscreen => fin[0],
+        .exposed_copper => fin[1],
+        .bare_board => fin[2],
+    };
+    app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 1.6, .layers = &.{
+        .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 1.6, .op = .{ .add = mat_lib.finishes[0] } },
+        .{ .name = "Fills", .source = .{ .fills = "" }, .depth = 0.035, .op = .{ .add = fills_finish } },
+        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.03, .op = .{ .add = fin[0] } },
+        .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.03, .op = .{ .add = fin[0] } },
+        // Last, so the holes go through the pads and the ink too.
+        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
+    } } }) catch return null;
+    // The library's material and the house, reused when the document
+    // has them.
+    const mat = for (m.materials.items) |dm| {
+        if (std.mem.eql(u8, dm.material.name, mat_lib.name)) break dm.id;
+    } else app.act(.addMaterial, .{mat_lib}) catch return null;
+    const house_name = "Generic PCB service, 2-layer FR-4";
+    const house = for (m.processes.items) |dp| {
+        if (dp.profile.params == .pcb) break dp.id;
+    } else app.act(.addProcess, .{layout.model.process.builtin(house_name).?}) catch return null;
+    const pid = m.panels.items[pi].id;
+    const name = std.fmt.allocPrint(std.heap.smp_allocator, "{s} as a PCB", .{m.panels.items[pi].name}) catch return null;
+    const plan = app.act(.addPlan, .{Mf.Plan{
+        .name = name,
+        .parts = &.{.{ .panel = pid, .material = mat }},
+        .operations = &.{
+            .{ .name = "Board house", .process = house, .targets = &.{
+                .{ .panel = pid, .layer = "Board" },
+                .{ .panel = pid, .layer = "Holes" },
+                .{ .panel = pid, .layer = "Fills", .colour = fills_finish },
+                .{ .panel = pid, .layer = "Ink", .colour = fin[0] },
+                .{ .panel = pid, .layer = "Text", .colour = fin[0] },
+            } },
+        },
+    }}) catch return null;
+    app.act(.setActivePlan, .{plan}) catch {};
+    checks_pending = plan;
+    return plan;
+}
 
 /// Writes plan `id`'s files into its folder (`produce.folder`): each
 /// part's print as 3MF (and STEP, where this build has OCCT), and a
