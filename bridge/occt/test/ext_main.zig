@@ -3,6 +3,8 @@
 //! no-ops, the module's `make` called for a few bins, each checked (a valid
 //! solid, a sensible volume, nothing left in the handle table but what it
 //! keeps). GRAVEN_EXT_OBJ=prefix writes each bin's mesh as prefix-XxYxH.obj.
+//! GRAVEN_EXT_WASM=file runs that module instead (one exporting the same
+//! `make`, e.g. sdk/assemblyscript's Gridfinity, built with asc).
 
 const std = @import("std");
 const c = @import("wamr");
@@ -28,7 +30,6 @@ var widgets = [_]c.NativeSymbol{
     stub("log", "(ii)"),
 };
 
-var bytes: [ext.len]u8 = undefined;
 
 /// CPU time, microseconds on glibc (CLOCKS_PER_SEC).
 extern "c" fn clock() c_long;
@@ -42,8 +43,10 @@ pub fn main() !void {
     if (!c.wasm_runtime_register_natives_raw("graven", &widgets, widgets.len)) return error.Wamr;
     if (!wasm_geom.register()) return error.Wamr;
     var err: [256]u8 = undefined;
-    @memcpy(&bytes, ext);
-    const module = c.wasm_runtime_load(&bytes, bytes.len, &err, err.len) orelse {
+    // WAMR may write into the bytes it loads, so they are a copy.
+    const src: []const u8 = if (std.c.getenv("GRAVEN_EXT_WASM")) |path| try readFile(std.mem.span(path)) else ext;
+    const bytes = try std.heap.page_allocator.dupe(u8, src);
+    const module = c.wasm_runtime_load(bytes.ptr, @intCast(bytes.len), &err, err.len) orelse {
         std.debug.print("load: {s}\n", .{std.mem.sliceTo(&err, 0)});
         return error.Load;
     };
@@ -53,7 +56,7 @@ pub fn main() !void {
     };
     const env = c.wasm_runtime_create_exec_env(inst, 256 * 1024) orelse return error.Wamr;
     const make = c.wasm_runtime_lookup_function(inst, "make") orelse return error.NoMake;
-    std.debug.print("gridfinity extension: {d} KB, {s}\n", .{ ext.len / 1024, if (jit) "Fast JIT" else "interpreter" });
+    std.debug.print("gridfinity extension: {d} KB, {s}\n", .{ bytes.len / 1024, if (jit) "Fast JIT" else "interpreter" });
 
     // Each: cells across, deep, height units, lip, and the floor fillet
     // (0: none; the volumes before it was made).
@@ -106,4 +109,17 @@ fn writeObj(bin: *occt.os_solid, prefix: []const u8, cs: [4]u32) !void {
     const f = std.c.fopen(path, "wb") orelse return error.Write;
     _ = std.c.fwrite(out.items.ptr, 1, out.items.len, f);
     _ = std.c.fclose(f);
+}
+
+fn readFile(path: [:0]const u8) ![]u8 {
+    const f = std.c.fopen(path, "rb") orelse return error.Read;
+    defer _ = std.c.fclose(f);
+    var out: std.ArrayList(u8) = .empty;
+    var buf: [65536]u8 = undefined;
+    while (true) {
+        const n = std.c.fread(&buf, 1, buf.len, f);
+        if (n == 0) break;
+        try out.appendSlice(std.heap.page_allocator, buf[0..n]);
+    }
+    return out.items;
 }

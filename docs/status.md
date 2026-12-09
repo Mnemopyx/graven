@@ -265,6 +265,10 @@ The owner approved adding TKOffset, TKFillet and TKDEGLTF/TKDEOBJ to the prebuil
 
 The owner asked for Linux builds against glibc 2.28 and for all of OCCT that pulls no new dependency. `scripts/build-occt.sh` builds every module but Draw (Tcl/Tk), with Visualization but not TKOpenGl, and no FreeType, FreeImage, FFmpeg, TBB, VTK, OpenVR or Draco; RapidJSON stays. On Linux x86-64 its default target is `x86_64-linux-gnu.2.28`; the workflow builds and checks against it, and `package-linux.sh` builds the release for it. Release `occt-8.0.1-x86_64-linux-gnu.2.28-zig0.17.0-440d5892` is pinned in build.zig.zon; `graven-gui` and `graven-fab` built for 2.28 need nothing newer than GLIBC_2.28 (RHEL/Alma 8, Debian 10, Ubuntu 18.10 and later). Unused toolkits cost nothing at link time (static archives: only what is referenced is linked). libc++ is Zig's own, linked statically.
 
+## AssemblyScript over the geometry imports (investigation, 2026-12-09)
+
+`sdk/assemblyscript/`: a prototype SDK (`graven.ts`) over `graven_geom` in build123d's algebra style (`Path` chains, `Solid` `+` `-` `&`, handles released by the collector's `__finalize`), and the Gridfinity extension written again in it (80 lines against 280, a 12 KB module against 63 KB). `GRAVEN_EXT_WASM=file zig build ext-test` runs any module exporting Gridfinity's `make`; the AssemblyScript one makes the same nine bins to the same volumes. Not an agreed API: builder mode (context managers), keyword arguments, selectors and expression-valued parameters are the open gaps.
+
 ## Agreed but not built
 
 1. Paragraph styles for headings (size, weight, rules above and below). This is the likely next item.

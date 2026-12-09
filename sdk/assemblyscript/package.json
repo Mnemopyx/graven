@@ -1,0 +1,9 @@
+{
+  "name": "graven-sdk-assemblyscript",
+  "private": true,
+  "description": "Prototype: Graven geometry for AssemblyScript extensions (investigation, 2026-12-09)",
+  "scripts": {
+    "build": "asc examples/gridfinity.ts -o build/gridfinity.wasm -O3 --runtime incremental --use abort=graven/graven_abort"
+  },
+  "devDependencies": { "assemblyscript": "0.28.21" }
+}
