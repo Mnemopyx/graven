@@ -931,6 +931,30 @@ def space_manufacture():
             + polygon(head, "neutral") + line(8, 7, 16, 7) + width(line(12, 11.8, 12, 17.2), 1.6) + hot(12, 18.5, 1.8))
 
 
+def project_plane():
+    """Project plane onto surface (key 5 in a 3D view): a sketch on its
+    plane (dashed, above) carried down onto a solid's face where it was
+    clicked, and cut there."""
+    P = lambda x, y, z: iso(x, y, z, o=(12, 14.2), u=3.6)
+    ell = lambda cx, cy, z, r: [P(cx + r * math.cos(t), cy + r * math.sin(t), z) for t in [2 * math.pi * k / 32 for k in range(32)]]
+    out = []
+    # The solid: a slab, its right and front sides, then its top.
+    out += polygon([P(1.4, -1.4, 0), P(1.4, 1.4, 0), P(1.4, 1.4, -0.7), P(1.4, -1.4, -0.7)], "neutral")
+    out += polygon([P(-1.4, 1.4, 0), P(1.4, 1.4, 0), P(1.4, 1.4, -0.7), P(-1.4, 1.4, -0.7)], "neutral")
+    out += polygon([P(-1.4, -1.4, 0), P(1.4, -1.4, 0), P(1.4, 1.4, 0), P(-1.4, 1.4, 0)], "base")
+    # The cut, where the sketch lands.
+    out += polygon(ell(0, 0, 0, 0.62), "mark")
+    # The sketch's plane, above, dashed, its circle drawn on it.
+    out += construction(closed([P(-1.2, -1.2, 2.4), P(1.2, -1.2, 2.4), P(1.2, 1.2, 2.4), P(-1.2, 1.2, 2.4)]))
+    out += polygon(ell(0, 0, 2.4, 0.62), "subject")
+    # Carried down.
+    for t in (0, math.pi):
+        a = P(0.62 * math.cos(t), 0.62 * math.sin(t), 2.15)
+        b = P(0.62 * math.cos(t), 0.62 * math.sin(t), 0.3)
+        out += note(arrow(a[0], a[1], b[0], b[1], 1.8))
+    return out
+
+
 def space_project():
     """A project's home: a folder."""
     back = [(2, 4.5), (9, 4.5), (11, 7), (22, 7), (22, 19.5), (2, 19.5)]
@@ -1038,6 +1062,8 @@ ICONS = {
     "space-sheet": space_sheet(),
     "space-manufacture": space_manufacture(),
     "space-project": space_project(),
+    # A 3D view's tools.
+    "project-plane": project_plane(),
     # Panes, each named by its official name ("pane-" + its id): drawn in
     # its heading and on its tab, so a pane is known at a glance wherever
     # it is docked.

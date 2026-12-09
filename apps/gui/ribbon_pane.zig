@@ -23,6 +23,7 @@ const doc = @import("doc.zig");
 const sketch_palette = @import("sketch_palette.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
 const canvas_grids = @import("canvas_grids.zig");
+const project_tool = @import("view3d/project_tool.zig");
 
 /// The key-size pop-up (a right-click on the ribbon): open, where, and
 /// the frame it was asked for in (it is drawn from the next).
@@ -839,6 +840,16 @@ pub fn ribbon() void {
             .color_fill = if (canvas_grids.show_rulers) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         app.elementTip(@src(), rwd.borderRectScale().r, "tool.rulers", false, 0);
+    }
+    // A 3D view's: Project plane onto surface (5), lit while on (the
+    // owner, 2026-12-09: the tool needs a key to be found).
+    if (app.vl.open[app.vl.active] and app.vl.views[app.vl.active].solid) {
+        var pwd: dvui.WidgetData = undefined;
+        app.keyIcon(@src(), "project-plane", icons.graven(.project_plane) orelse dvui.entypo.download, 0, .{
+            .data_out = &pwd,
+            .color_fill = if (project_tool.proj_tool == app.vl.active) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
+        });
+        app.elementTip(@src(), pwd.borderRectScale().r, "tool.project-plane", false, 0);
     }
     {
         var swd: dvui.WidgetData = undefined;

@@ -1357,6 +1357,7 @@ pub const all = [_]Element{
     .{ .id = "views.contexts.*", .kind = .button, .label = "A space to show in this view" },
     .{ .id = "views.parts.*", .kind = .button, .label = "Another open part, shown in this view" },
     .{ .id = "tool.shape", .kind = .choice, .label = "Shape" },
+    .{ .id = "tool.project-plane", .kind = .button, .action = "view.project-plane", .label = "Project plane onto surface", .tip = "Project plane onto surface: click a face of an object; the sketch goes on the plane touching it there and is cut through the object; lit while on" },
     .{ .id = "tool.rulers", .kind = .button, .action = "view.rulers", .label = "Rulers", .tip = "Rulers: a scale beside the pointer, in the document's units; lit while shown" },
     .{ .id = "tool.snap-grid", .kind = .button, .action = "view.snap-grid", .label = "Snap to grid", .tip = "Snap to grid: drags and clicks land on the grid's crossings (hold Alt to flip it for the moment); lit while snapping" },
     .{ .id = "tool.zoom-to-context", .kind = .button, .action = "view.zoom-fit", .label = "Zoom to fit", .tip = "Zoom to fit what this workspace holds, whatever is selected" },
