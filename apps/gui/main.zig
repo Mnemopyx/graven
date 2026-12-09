@@ -18072,7 +18072,7 @@ const handlers_canvas = [_]ButtonHandler{
     handler("panel.fab.make-as-a-pcb", struct {
         fn f(_: i32) void {
             const pi = contextPanel() orelse return;
-            const plan = manufacture_view.makeAsPcb(pi, "green", .silkscreen) orelse {
+            const plan = manufacture_view.makeAsPcb(pi, "green") orelse {
                 tell("The panel could not be made a PCB. ");
                 return;
             };

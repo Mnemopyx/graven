@@ -1485,6 +1485,7 @@ model.FillStyle struct
   cutout: bool
   colour: id u32
   slot: bytes
+  finish: bytes
 
 figure.Pattern union
   | solid: void
@@ -1684,6 +1685,7 @@ process.Params union
   | waterjet: process.Waterjet
   | print: process.Print
   | blade_cut: process.BladeCut
+  | pcb: process.Pcb
 
 process.Fdm struct
   nozzle: f64
@@ -1739,6 +1741,16 @@ process.Corner enum
   | overcut
   | lift
 
+process.Pcb struct
+  min_silk_line: f64
+  min_silk_text: f64
+  min_drill: f64
+  max_drill: f64
+  copper_clearance: f64
+  mask_expansion: f64
+  min_mask_web: f64
+  max_board: [2]f64
+
 process.Band struct
   pass: f64
   fail: f64
@@ -1774,6 +1786,7 @@ manufacture.Surface enum
   | anodised
   | coated
   | laminate
+  | solder_mask
 
 manufacture.Plan struct
   id: id u32

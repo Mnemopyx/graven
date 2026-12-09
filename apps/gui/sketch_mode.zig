@@ -1257,6 +1257,24 @@ pub fn sketchFillProperties() void {
                 };
             }
         }
+        // What a board makes where it fills (a PCB's mask-free areas).
+        if (!st.cutout) {
+            const Mf = layout.model.manufacture;
+            const finishes = [_][]const u8{ "", Mf.pcb_silkscreen, Mf.pcb_exposed_copper, Mf.pcb_bare_board, Mf.pcb_copper_under_mask };
+            const shown = [_][]const u8{ "as its layer says", "silkscreen", "exposed copper (no mask)", "bare board (no mask)", "copper under mask" };
+            var fc: usize = 0;
+            for (finishes, 0..) |f, i| if (std.mem.eql(u8, f, st.finish)) {
+                fc = i;
+            };
+            const was = fc;
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8195 });
+            defer row.deinit();
+            app.propName(app.asElement("fill.on-a-board"));
+            if (app.tdropdown(@src(), &shown, .{ .choice = &fc }, .{}, .{ .expand = .horizontal, .id_extra = 8195 })) if (fc != was) {
+                next.finish = finishes[fc];
+                changed = true;
+            };
+        }
         var cut = st.cutout;
         if (app.tcheckbox(@src(), &cut, "Means a cutout", .{ .id_extra = 8187 })) {
             next.cutout = cut;

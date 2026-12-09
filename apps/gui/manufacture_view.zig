@@ -756,59 +756,69 @@ pub fn runPendingChecks() void {
     doc.state.context = .{ .plan = id };
 }
 
-/// What a panel's fills become on a board made by Make as a PCB.
-pub const PcbFills = enum { silkscreen, exposed_copper, bare_board };
-
 /// Panel `pi` made as a PCB (the owner, 2026-12-09): its stack a 1.6 mm
-/// board, its fills, ink and text on its face, its holes through; an
-/// FR-4 material in `mask` solder mask ("green", "blue", "red", "black",
-/// "white" or "yellow"), the generic board house, and a plan "<panel> as
-/// a PCB" making it, made active, shown and checked once laid out. Each
-/// step undoes on its own. The plan's ID, or null.
-pub fn makeAsPcb(pi: usize, mask: []const u8, fills: PcbFills) ?ObjectId {
+/// board, its fills, ink and text silkscreen on its face, a layer for
+/// each fill style giving a finish of its own (exposed copper, bare FR-4,
+/// copper under mask: its mask-free areas), its holes through; an FR-4
+/// material in `mask` solder mask ("green", "blue", "red", "black",
+/// "white" or "yellow"), the generic board house, and the plan "<panel>
+/// as a PCB" making it (made again in place when it is there), made
+/// active, shown and checked once laid out. Each step undoes on its own.
+/// The plan's ID, or null.
+pub fn makeAsPcb(pi: usize, mask: []const u8) ?ObjectId {
     const m = &doc.state.model;
     const Mf = layout.model.manufacture;
+    const al = std.heap.smp_allocator;
     var nb: [64]u8 = undefined;
     const lib_name = std.fmt.bufPrint(&nb, "FR-4 PCB, {s} solder mask", .{mask}) catch "";
     const mat_lib = Mf.libraryMaterial(lib_name) orelse Mf.libraryMaterial("FR-4 PCB, green solder mask").?;
-    const fin = Mf.results(std.heap.smp_allocator, .pcb, mat_lib) catch return null;
-    const fills_finish = switch (fills) {
-        .silkscreen => fin[0],
-        .exposed_copper => fin[1],
-        .bare_board => fin[2],
+    const fin = Mf.results(al, .pcb, mat_lib) catch return null;
+    const pid = m.panels.items[pi].id;
+    var layers: std.ArrayList(layout.model.FabLayer) = .empty;
+    var targets: std.ArrayList(Mf.Target) = .empty;
+    const silk = fin[0];
+    const Add = struct {
+        fn one(ls: *std.ArrayList(layout.model.FabLayer), ts: *std.ArrayList(Mf.Target), panel: ObjectId, l: layout.model.FabLayer, colour: ?Mf.Finish) !void {
+            try ls.append(std.heap.smp_allocator, l);
+            try ts.append(std.heap.smp_allocator, .{ .panel = panel, .layer = l.name, .colour = colour });
+        }
     };
-    app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 1.6, .layers = &.{
-        .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 1.6, .op = .{ .add = mat_lib.finishes[0] } },
-        .{ .name = "Fills", .source = .{ .fills = "" }, .depth = 0.035, .op = .{ .add = fills_finish } },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.03, .op = .{ .add = fin[0] } },
-        .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.03, .op = .{ .add = fin[0] } },
-        // Last, so the holes go through the pads and the ink too.
-        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-    } } }) catch return null;
+    Add.one(&layers, &targets, pid, .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 1.6, .op = .{ .add = mat_lib.finishes[0] } }, null) catch return null;
+    Add.one(&layers, &targets, pid, .{ .name = "Fills", .source = .{ .fills = "" }, .depth = 0.03, .op = .{ .add = silk } }, silk) catch return null;
+    // Each fill style giving a finish: its fills, in that finish.
+    for (m.fill_styles.items) |st| {
+        if (st.cutout or st.finish.len == 0) continue;
+        const f = for (fin) |x| {
+            if (std.mem.eql(u8, x.name, st.finish)) break x;
+        } else continue;
+        Add.one(&layers, &targets, pid, .{ .name = al.dupe(u8, st.name) catch return null, .source = .{ .fills = al.dupe(u8, st.name) catch return null }, .depth = 0.035, .op = .{ .add = f } }, f) catch return null;
+    }
+    Add.one(&layers, &targets, pid, .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.03, .op = .{ .add = silk } }, silk) catch return null;
+    Add.one(&layers, &targets, pid, .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.03, .op = .{ .add = silk } }, silk) catch return null;
+    // Last, so the holes go through the pads and the ink too.
+    Add.one(&layers, &targets, pid, .{ .name = "Holes", .source = .cutouts, .op = .subtract }, null) catch return null;
+    app.act(.setPanelFab, .{ pi, layout.model.Fab{ .thickness = 1.6, .layers = layers.items } }) catch return null;
     // The library's material and the house, reused when the document
     // has them.
     const mat = for (m.materials.items) |dm| {
         if (std.mem.eql(u8, dm.material.name, mat_lib.name)) break dm.id;
     } else app.act(.addMaterial, .{mat_lib}) catch return null;
-    const house_name = "Generic PCB service, 2-layer FR-4";
     const house = for (m.processes.items) |dp| {
         if (dp.profile.params == .pcb) break dp.id;
-    } else app.act(.addProcess, .{layout.model.process.builtin(house_name).?}) catch return null;
-    const pid = m.panels.items[pi].id;
-    const name = std.fmt.allocPrint(std.heap.smp_allocator, "{s} as a PCB", .{m.panels.items[pi].name}) catch return null;
-    const plan = app.act(.addPlan, .{Mf.Plan{
+    } else app.act(.addProcess, .{layout.model.process.builtin("Generic PCB service, 2-layer FR-4").?}) catch return null;
+    const name = std.fmt.allocPrint(al, "{s} as a PCB", .{m.panels.items[pi].name}) catch return null;
+    const p: Mf.Plan = .{
         .name = name,
-        .parts = &.{.{ .panel = pid, .material = mat }},
-        .operations = &.{
-            .{ .name = "Board house", .process = house, .targets = &.{
-                .{ .panel = pid, .layer = "Board" },
-                .{ .panel = pid, .layer = "Holes" },
-                .{ .panel = pid, .layer = "Fills", .colour = fills_finish },
-                .{ .panel = pid, .layer = "Ink", .colour = fin[0] },
-                .{ .panel = pid, .layer = "Text", .colour = fin[0] },
-            } },
-        },
-    }}) catch return null;
+        .parts = al.dupe(Mf.Part, &.{.{ .panel = pid, .material = mat }}) catch return null,
+        .operations = al.dupe(Mf.Operation, &.{.{ .name = "Board house", .process = house, .targets = targets.items }}) catch return null,
+    };
+    const existing = for (m.plans.items) |x| {
+        if (std.mem.eql(u8, x.name, name)) break x.id;
+    } else null;
+    const plan = if (existing) |id| blk: {
+        app.act(.setPlan, .{ id, p }) catch return null;
+        break :blk id;
+    } else app.act(.addPlan, .{p}) catch return null;
     app.act(.setActivePlan, .{plan}) catch {};
     checks_pending = plan;
     return plan;

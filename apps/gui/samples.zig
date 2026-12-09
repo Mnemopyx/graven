@@ -1373,7 +1373,8 @@ pub fn loadEurorackSample() void {
         // solid fill the PCB plan makes exposed copper).
         if (pcb) {
             const hatch = m.currentFill();
-            const gold = app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Pad", .color = .{ .r = 0xd4, .g = 0xaf, .b = 0x37 }, .pattern = .solid }}) catch null;
+            // The style says what the board makes there: exposed copper.
+            const gold = app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Pad", .color = .{ .r = 0xd4, .g = 0xaf, .b = 0x37 }, .pattern = .solid, .finish = layout.model.manufacture.pcb_exposed_copper }}) catch null;
             if (gold) |g| {
                 _ = app.act(.setCurrentFill, .{g}) catch {};
                 if (Do.circle(index, 7.5, jy, 4.4)) |c| _ = app.act(.setFill, .{ index, @as([]const u32, &.{c}), true, true }) catch {};
@@ -1465,7 +1466,7 @@ pub fn loadEurorackSample() void {
         // GRAVEN_PCB=green, blue, red, white or yellow: that mask colour
         // (else black).
         const mask = platform.env("GRAVEN_PCB").?;
-        _ = manufacture_view.makeAsPcb(pi_panel, if (std.mem.eql(u8, mask, "1")) "black" else mask, .exposed_copper);
+        _ = manufacture_view.makeAsPcb(pi_panel, if (std.mem.eql(u8, mask, "1")) "black" else mask);
     }
     // GRAVEN_CUTTER=drag, steered or rotary: the panel cut from 1.5 mm
     // greyboard on that blade cutter, a plan for it (GRAVEN_CONTEXT=plan:

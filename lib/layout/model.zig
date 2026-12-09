@@ -276,6 +276,12 @@ pub const FillStyle = struct {
     /// name (plan 3, the owner 2026-12-05), each piece's from its sheet
     /// row; empty, or anywhere else: its own.
     slot: []const u8 = "",
+    /// What a manufacturing plan makes where it fills, by finish name
+    /// (the owner, 2026-12-09: a board's mask-free areas): on a PCB
+    /// "exposed copper (ENIG)", "bare FR-4", "copper under mask" or
+    /// "silkscreen". Empty: as the stack layer taking it says. Its fills
+    /// on a panel are art of their own, named after the style.
+    finish: []const u8 = "",
 };
 
 /// A prototype's colour slot (plan 3, the owner 2026-12-05): a name
@@ -9923,11 +9929,18 @@ pub const Model = struct {
     fn sketchArt(m: *Model, made: *std.ArrayList(PanelArt), sk: *const sketch_.Sketch, f: figure_.Figure, at: geom.Point, wrap: Wrap, clearance: f64, for_tile: TileId) Error!void {
         const al = m.a();
         const first = made.items.len;
-        // Cutout fills cut the panel; the rest are its drawing's ink.
+        // Cutout fills cut the panel; fills in a style with a finish are
+        // art of their own, one a style, named after it; the rest are its
+        // drawing's ink.
         var kept: std.ArrayList(figure_.Fill) = .empty;
+        var finished: std.ArrayList(figure_.Fill) = .empty;
         for (f.fills) |fill| {
             const fi = m.fillStyleIndex(fill.style) orelse continue;
             const st = m.fill_styles.items[fi];
+            if (!st.cutout and st.finish.len > 0) {
+                try finished.append(al, fill);
+                continue;
+            }
             if (!st.cutout) {
                 try kept.append(al, fill);
                 continue;
@@ -9937,6 +9950,18 @@ pub const Model = struct {
             const shapes = try al.alloc(art_.Shape, 1);
             shapes[0] = .{ .name = "cutout", .outline = region, .paint = .{} };
             try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, st.name), .at = at, .shapes = shapes, .cutout = true, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
+        }
+        for (m.fill_styles.items) |st| {
+            var mine: std.ArrayList(figure_.Fill) = .empty;
+            for (finished.items) |fill| if (fill.style == st.id) try mine.append(al, fill);
+            if (mine.items.len == 0) continue;
+            var gf = f;
+            gf.inks = &.{};
+            gf.fills = mine.items;
+            gf.paths = try m.figurePathsFrom(sk, gf);
+            const fs = try figure_.ink(al, gf, figure_tolerance);
+            if (fs.len == 0) continue;
+            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, st.name), .at = at, .shapes = fs, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
         }
         var g = f;
         g.fills = kept.items;
@@ -12397,6 +12422,12 @@ pub const Model = struct {
         m.fill_styles.items[i] = st;
         try m.syncSketchFigures(.none);
         m.revision += 1;
+    }
+
+    /// The finish fill style `name` gives (empty: none, or no such style).
+    pub fn fillFinish(m: *const Model, name: []const u8) []const u8 {
+        for (m.fill_styles.items) |st| if (std.mem.eql(u8, st.name, name)) return st.finish;
+        return "";
     }
 
     /// Makes fill style `id` the one new fills take.

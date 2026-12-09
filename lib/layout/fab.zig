@@ -390,6 +390,9 @@ fn source(a: Allocator, m: *const model.Model, panel: usize, placed: *const plac
             for (placed.art) |pa| {
                 if (pa.cutout or pa.index >= list.len) continue;
                 if (name.len > 0 and !std.mem.eql(u8, list[pa.index].name, name)) continue;
+                // Every fill (no name) leaves out fills whose style gives
+                // a finish of its own: a layer of their own takes them.
+                if (name.len == 0 and src == .fills and m.fillFinish(list[pa.index].name).len > 0) continue;
                 for (pa.shapes) |sh| {
                     const ink = try art.inkRegions(a, sh, model.figure_tolerance);
                     const take = if (src == .ink) [2]?geom.Region{ ink.stroke, ink.edge } else [2]?geom.Region{ ink.fill, null };
