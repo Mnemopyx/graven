@@ -20,6 +20,10 @@ const app = @import("main.zig");
 const sketch_ops = @import("sketch_ops.zig");
 const sketch_mode = @import("sketch_mode.zig");
 const sketch_draw = @import("sketch_draw.zig");
+const tracks_edit = @import("tracks_edit.zig");
+const canvas_select = @import("canvas_select.zig");
+const canvas_grids = @import("canvas_grids.zig");
+const canvas_dims = @import("canvas_dims.zig");
 
 /// The figure Insert figure places (its id), chosen in the Browser.
 pub var insert_figure: layout.model.ObjectId = .none;
@@ -373,21 +377,21 @@ pub var sheet_name_edit: ?struct { sheet: layout.model.ObjectId, row: usize, tex
 
 pub var open_texts_sheet: ?layout.model.ObjectId = null;
 
-pub var panel_edit: ?app.PanelEdit = null;
+pub var panel_edit: ?canvas_grids.PanelEdit = null;
 
-pub var pe_hover: ?app.GridAt = null;
+pub var pe_hover: ?canvas_grids.GridAt = null;
 
-pub var pe_press: ?app.GridAt = null;
+pub var pe_press: ?canvas_grids.GridAt = null;
 
 /// The layer last chosen; new objects in its space go on it.
 pub var active_layer: layout.model.ObjectId = .none;
 
-pub var figure_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, app.FigureTris) = .empty;
+pub var figure_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, canvas_grids.FigureTris) = .empty;
 
 pub var figure_tris_arena: ?std.heap.ArenaAllocator = null;
 
 /// `figureTris` for a figure's draft paths (its sketch being edited).
-pub var figure_draft_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, app.FigureTris) = .empty;
+pub var figure_draft_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, canvas_grids.FigureTris) = .empty;
 
 /// A placed figure's properties: its figure, place, size (its
 /// proportions kept), margin, layer; Remove.
@@ -453,7 +457,7 @@ pub var text_style: ?layout.model.StyleId = null;
 
 /// The view's own layer chosen in the Layers panel, its settings shown
 /// beside the list; null: the document layer new objects go on.
-pub var chosen_view_layer: ?app.ViewLayer = null;
+pub var chosen_view_layer: ?canvas_grids.ViewLayer = null;
 
 pub var last_checks: app.CheckCounts = .{};
 
@@ -468,14 +472,14 @@ pub var problems_logged: std.AutoHashMapUnmanaged(u64, void) = .empty;
 /// The first point of a line being made, and where it was pressed.
 pub var guide_start: ?geom.Point = null;
 
-pub var segment_picks: std.ArrayList(app.SegmentPick) = .empty;
+pub var segment_picks: std.ArrayList(tracks_edit.SegmentPick) = .empty;
 
 /// The hover target as last found (for drawing), and what was found for.
-pub var hover_target: ?app.HoverTarget = null;
+pub var hover_target: ?tracks_edit.HoverTarget = null;
 
-pub var constrain_hover: ?app.FeatureHit = null;
+pub var constrain_hover: ?canvas_select.FeatureHit = null;
 
-pub var constrain_first: ?app.FeatureHit = null;
+pub var constrain_first: ?canvas_select.FeatureHit = null;
 
 pub var constrain_prompt: ?struct {
     a: ConstraintEnd,
@@ -518,7 +522,7 @@ pub var hunt: ?struct { at: geom.Point, ids: []layout.model.ObjectId, k: usize }
 /// selection from where each was (boxes in their parents' frames).
 pub var sel_press: ?struct { start: geom.Point, moved: bool, key: u64, ids: []layout.model.ObjectId, boxes: []geom.Box } = null;
 
-pub var resize_drag: ?struct { id: layout.model.ObjectId, edges: app.Edges, start: geom.Point, box: geom.Box, key: u64 } = null;
+pub var resize_drag: ?struct { id: layout.model.ObjectId, edges: canvas_select.Edges, start: geom.Point, box: geom.Box, key: u64 } = null;
 
 /// Which ways the lone selected container may move and resize, worked
 /// out once per document revision.
@@ -529,7 +533,7 @@ pub var free_cache: ?struct { id: layout.model.ObjectId, rev: u64, f: constrain.
 pub var movable_cache: ?struct { rev: u64, key: u64, movable: bool } = null;
 
 /// The hit Tab locked onto, and the pointer's place then (device pixels).
-pub var engage_lock: ?app.EngageHit = null;
+pub var engage_lock: ?canvas_select.EngageHit = null;
 
 /// Where the pointer was when the points were found (canvas mm), and the
 /// model's revision then: a change (an undo, say) finds them again.
@@ -541,7 +545,7 @@ pub var engage_rev: u64 = 0;
 /// the start (its parent's frame), the frame's offset, where the point was
 /// and where the pointer was (canvas mm).
 pub var engage_drag: ?struct {
-    hit: app.EngageHit,
+    hit: canvas_select.EngageHit,
     box: geom.Box,
     offset: geom.Point,
     pointer0: geom.Point,
@@ -561,11 +565,11 @@ pub var picked_constraint: ?layout.model.ObjectId = null;
 /// where the pointer was and the dimension's length then (canvas mm).
 pub var dim_drag: ?struct {
     id: layout.model.ObjectId,
-    kind: app.EngageKind,
+    kind: canvas_select.EngageKind,
     place: layout.model.ConstraintPlace,
     pointer0: geom.Point,
     /// What it measures (placing it moves nothing).
-    g: app.DimGeom,
+    g: canvas_dims.DimGeom,
     moved: bool = false,
     key: u64,
 } = null;

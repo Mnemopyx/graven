@@ -18,6 +18,9 @@ const constrain = layout.constrain;
 const app = @import("main.zig");
 const doc = @import("doc.zig");
 const sketch_mode = @import("sketch_mode.zig");
+const canvas_select = @import("canvas_select.zig");
+const canvas_grids = @import("canvas_grids.zig");
+const canvas_dims = @import("canvas_dims.zig");
 
 /// The Browser's modes, atop it in developer mode: the document's tree, or
 /// the inspector (the owner, 2026-12-05: the inspector is the Browser's
@@ -298,7 +301,7 @@ fn partTree() void {
     if (doc.state.model.constraints.items.len > 0) if (treeNode(.constraints, "Constraints", 1, true, false)) {
         for (doc.state.model.constraints.items) |c| {
             var b: [300]u8 = undefined;
-            _ = treeNode(.{ .constraint = c.id }, app.constraintText(&b, c), 2, false, false);
+            _ = treeNode(.{ .constraint = c.id }, canvas_dims.constraintText(&b, c), 2, false, false);
         }
     };
     sheet_view.sheetsTree();
@@ -368,7 +371,7 @@ pub fn tableLayoutProps(t: *layout.model.TileTable, n: usize) bool {
             changed = true;
         } else app.tell("Columns: widths in mm, or auto (or 2* for two shares of what is left), separated by commas. ");
     }
-    if (app.numberProp("Padding, mm", t.padding, 0, 100, n + 1)) |v| {
+    if (canvas_grids.numberProp("Padding, mm", t.padding, 0, 100, n + 1)) |v| {
         t.padding = v;
         changed = true;
     }
@@ -405,22 +408,22 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
         next.name = name;
         changed = true;
     }
-    if (app.numberProp("Left, mm", t.origin.x, -100000, 100000, 2)) |v| {
+    if (canvas_grids.numberProp("Left, mm", t.origin.x, -100000, 100000, 2)) |v| {
         next.origin.x = v;
         changed = true;
     }
-    if (app.numberProp("Top, mm", t.origin.y, -100000, 100000, 3)) |v| {
+    if (canvas_grids.numberProp("Top, mm", t.origin.y, -100000, 100000, 3)) |v| {
         next.origin.y = v;
         changed = true;
     }
-    if (app.numberProp("Width, mm", t.width, 1, 100000, 4)) |v| {
+    if (canvas_grids.numberProp("Width, mm", t.width, 1, 100000, 4)) |v| {
         next.width = v;
         changed = true;
     }
     if (m.sheetIndex(t.source.sheet)) |si| app.propText("Sheet", "{s}", .{m.sheets.items[si].name}, 5) else app.propText("Sheet", "none (removed)", .{}, 5);
     inline for (.{ .{ "First row", "first_row" }, .{ "First column", "first_col" }, .{ "Rows shown", "rows" }, .{ "Columns shown", "cols" } }, 0..) |f, i| {
         const shown: f64 = @floatFromInt(@field(t.source, f[1]) + @as(u32, if (i < 2) 1 else 0));
-        if (app.numberProp(f[0], shown, if (i < 2) 1 else 0, 100000, 6 + i)) |v| {
+        if (canvas_grids.numberProp(f[0], shown, if (i < 2) 1 else 0, 100000, 6 + i)) |v| {
             const k: u32 = @intFromFloat(@max(0, @round(v)));
             @field(next.source, f[1]) = if (i < 2) k -| 1 else k;
             changed = true;
@@ -630,7 +633,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
     } else treerow.noChevron();
     const flagged = switch (ctx) {
         .panel => |pi| app.panelIssue(pi) != null,
-        .constraint => |cid| if (app.constraintById(cid)) |c| constrain.abandoned(&doc.state.model, c) or app.constraintIssue(cid) != null else false,
+        .constraint => |cid| if (canvas_dims.constraintById(cid)) |c| constrain.abandoned(&doc.state.model, c) or canvas_select.constraintIssue(cid) != null else false,
         else => false,
     };
     var label_wd: dvui.WidgetData = undefined;

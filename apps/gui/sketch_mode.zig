@@ -21,6 +21,10 @@ const app = @import("main.zig");
 const sketch_draw = @import("sketch_draw.zig");
 const sketch_ops = @import("sketch_ops.zig");
 const sketch_palette = @import("sketch_palette.zig");
+const tracks_edit = @import("tracks_edit.zig");
+const canvas_pointer = @import("canvas_pointer.zig");
+const canvas_grids = @import("canvas_grids.zig");
+const canvas_dims = @import("canvas_dims.zig");
 
 const skl = layout.model.sketch_;
 
@@ -932,7 +936,7 @@ pub fn sketchInkProperties() void {
             if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 8196 })) app.actV(.setCurrentStroke, .{m.stroke_styles.items[choice].id});
         }
         const st = m.stroke_styles.items[choice];
-        if (app.numberProp("Width, mm", st.stroke.width, 0.01, 100, 8197)) |w| {
+        if (canvas_grids.numberProp("Width, mm", st.stroke.width, 0.01, 100, 8197)) |w| {
             var next = st.stroke;
             next.width = w;
             _ = app.actM(app.mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, st.name, next }) catch {};
@@ -1178,15 +1182,15 @@ pub fn sketchFillProperties() void {
             .solid => {},
             .hatch => |h| {
                 var nh = h;
-                if (app.numberProp("Angle, °", h.angle, -360, 360, 8184)) |v| {
+                if (canvas_grids.numberProp("Angle, °", h.angle, -360, 360, 8184)) |v| {
                     nh.angle = v;
                     changed = true;
                 }
-                if (app.numberProp("Spacing, mm", h.spacing, 0.05, 100, 8185)) |v| {
+                if (canvas_grids.numberProp("Spacing, mm", h.spacing, 0.05, 100, 8185)) |v| {
                     nh.spacing = v;
                     changed = true;
                 }
-                if (app.numberProp("Line width, mm", h.width, 0.01, 100, 8186)) |v| {
+                if (canvas_grids.numberProp("Line width, mm", h.width, 0.01, 100, 8186)) |v| {
                     nh.width = v;
                     changed = true;
                 }
@@ -1206,15 +1210,15 @@ pub fn sketchFillProperties() void {
                         changed = true;
                     }
                 }
-                if (app.numberProp("Bleed, mm", im.bleed, 0, 50, 8191)) |v| {
+                if (canvas_grids.numberProp("Bleed, mm", im.bleed, 0, 50, 8191)) |v| {
                     ni.bleed = v;
                     changed = true;
                 }
-                if (app.numberProp("Scale", im.scale, 0.05, 50, 8192)) |v| {
+                if (canvas_grids.numberProp("Scale", im.scale, 0.05, 50, 8192)) |v| {
                     ni.scale = v;
                     changed = true;
                 }
-                if (app.numberProp("Turn, °", im.turn, -360, 360, 8193)) |v| {
+                if (canvas_grids.numberProp("Turn, °", im.turn, -360, 360, 8193)) |v| {
                     ni.turn = v;
                     changed = true;
                 }
@@ -1847,7 +1851,7 @@ pub fn sketchBoundary(a: std.mem.Allocator, it: SkPlace) ?Boundary {
 /// How far a sketch's curves reach, across and up (no margin added).
 pub fn sketchExtent(it: SkPlace) ?geom.Box {
     const bd = sketchBoundary(dvui.currentWindow().arena(), it) orelse return null;
-    return app.pathBounds(bd);
+    return tracks_edit.pathBounds(bd);
 }
 
 /// The sketch under space point `at` in the shown space: one of its
@@ -1855,7 +1859,7 @@ pub fn sketchExtent(it: SkPlace) ?geom.Box {
 pub fn sketchUnder(at: geom.Point) ?SketchRef {
     if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
     const a = dvui.currentWindow().arena();
-    const reach = if (doc.state.view.ppm > 0) app.pick_radius * dvui.windowNaturalScale() / doc.state.view.ppm else 1.0;
+    const reach = if (doc.state.view.ppm > 0) canvas_pointer.pick_radius * dvui.windowNaturalScale() / doc.state.view.ppm else 1.0;
     var found: ?SketchRef = null;
     var best = reach;
     for (doc.state.model.spaces.items[doc.shown_space].sketch_views.items, 0..) |_, i| {
@@ -2158,10 +2162,10 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
             break :blk .{ d.text_at, @min(skDist(d.text_at, q), segPointDist(d.line[0], d.line[1], q)) };
         } else if (sketch_ops.skRound(s, c)) |m| blk: {
             var tb: [64]u8 = undefined;
-            const w = strokefont.width(sketch_ops.skDimLabel(&tb, c)) * app.dim_cap;
+            const w = strokefont.width(sketch_ops.skDimLabel(&tb, c)) * canvas_dims.dim_cap;
             const d = sketch_ops.cdim.radial(m, c.place, sketch_ops.cdim.Style.screen(doc.state.view.ppm / px, w));
             // The value sits above its line: its middle there picks it too.
-            const lift = app.dim_cap / 2 / doc.state.view.ppm;
+            const lift = canvas_dims.dim_cap / 2 / doc.state.view.ppm;
             const mid: geom.Point = .{ .x = d.text_at.x - d.text_dir.y * lift, .y = d.text_at.y + d.text_dir.x * lift };
             break :blk .{ d.text_at, @min(@min(skDist(d.text_at, q), skDist(mid, q)), segPointDist(d.line[0], d.line[1], q)) };
         } else continue;
@@ -2186,8 +2190,8 @@ pub fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags
             const ci = skEqualMemberConstraint(s, m) orelse continue;
             const at = sketch_ops.skMemberAt(s, m) orelse continue;
             const mark: []const u8 = if (m.kind == .angle) "≅" else "=";
-            const hw = strokefont.width(mark) * app.dim_cap * px / 2 / doc.state.view.ppm;
-            const hh = app.dim_cap * px / 2 / doc.state.view.ppm;
+            const hw = strokefont.width(mark) * canvas_dims.dim_cap * px / 2 / doc.state.view.ppm;
+            const hh = canvas_dims.dim_cap * px / 2 / doc.state.view.ppm;
             skMarkHit(.{ .at = at, .hw = hw, .hh = hh }, .{ .constraint = ci }, q, radius, &near_marks, &nnear);
         }
     }
@@ -2240,8 +2244,8 @@ fn skMarkSpot(s: *const skl.Sketch, ci: skl.ConstraintId, hidden: Tags) ?SkMarkS
     var tb: [64]u8 = undefined;
     const text = skMarkText(&tb, c);
     // Drawn from 6 px right of its anchor, hanging from it.
-    const hw = strokefont.width(text) * app.dim_cap * px / 2 / ppm;
-    const hh = app.dim_cap * px / 2 / ppm;
+    const hw = strokefont.width(text) * canvas_dims.dim_cap * px / 2 / ppm;
+    const hh = canvas_dims.dim_cap * px / 2 / ppm;
     return .{ .at = .{ .x = anchor.x + 6 * px / ppm + hw, .y = anchor.y - hh }, .hw = hw, .hh = hh };
 }
 

@@ -15,6 +15,11 @@ const app = @import("main.zig");
 const sketch_mode = @import("sketch_mode.zig");
 const sketch_ops = @import("sketch_ops.zig");
 const sketch_palette = @import("sketch_palette.zig");
+const tracks_edit = @import("tracks_edit.zig");
+const canvas_select = @import("canvas_select.zig");
+const canvas_pointer = @import("canvas_pointer.zig");
+const canvas_grids = @import("canvas_grids.zig");
+const canvas_dims = @import("canvas_dims.zig");
 
 /// A press with Select on, nothing of the sketch under the pointer, and a
 /// track there: the sketch editor lets it go to the canvas.
@@ -23,7 +28,7 @@ pub fn sketchLetsGo(e: *const dvui.Event, area: dvui.Rect.Physical) bool {
     const me = e.evt.mouse;
     if (me.action != .press or !me.button.pointer() or !area.contains(me.p)) return false;
     if (sketch_mode.sk_tool != .none or sketch_mode.sk_summary or doc.sk_dim != null or sketch_mode.skTarget() != null) return false;
-    return app.trackUnder(doc.state.view.toMm(area, me.p)) != null;
+    return canvas_select.trackUnder(doc.state.view.toMm(area, me.p)) != null;
 }
 
 /// Takes every canvas event while sketch mode is on.
@@ -151,7 +156,7 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
             }
             doc.state.mouse = at_space;
             sketch_mode.sk_pointer = q;
-            const radius = app.pick_radius * dvui.windowNaturalScale() / doc.state.view.ppm;
+            const radius = canvas_pointer.pick_radius * dvui.windowNaturalScale() / doc.state.view.ppm;
             sketch_mode.skFindHits(it.sketch, q, radius, it.hidden);
             // A lock lets go when the pointer goes well away.
             if (doc.sk_lock != null) {
@@ -163,7 +168,7 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
             if (moved) dvui.refresh(null, @src(), box.data().id);
         },
         .press => if (area.contains(me.p)) {
-            app.press_px = me.p;
+            tracks_edit.press_px = me.p;
             e.handle(@src(), box.data());
             dvui.captureMouse(box.data(), e.num);
             if (me.button == .middle) {
@@ -171,7 +176,7 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
                 return;
             }
             if (!me.button.pointer() or sketch_mode.sk_summary) return;
-            sketch_mode.sk_press_ctrl = app.primaryMod(me.mod);
+            sketch_mode.sk_press_ctrl = canvas_select.primaryMod(me.mod);
             sketch_mode.sk_press_shift = me.mod.shift();
             if (sketch_mode.sk_tool != .none) {
                 if (sketch_mode.skClickPoint()) |p| sketch_ops.skToolClick(p, sketch_palette.skGivenNow(true));
@@ -218,7 +223,7 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
             }
         },
         .motion => if (dvui.captured(box.data().id)) {
-            app.noteDrag(me.p);
+            tracks_edit.noteDrag(me.p);
             e.handle(@src(), box.data());
             if (app.xf_drag != null) {
                 app.xfDragTo(at_space, me.mod.shift(), me.p);
@@ -233,9 +238,9 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
                     d.moved = true;
                     const c = it.sketch.constraints.items[d.c];
                     const place: ?sketch_ops.cdim.Placement = if (sketch_ops.skDimMeasure(it.sketch, c)) |ms|
-                        sketch_ops.cdim.withinReach(ms, sketch_ops.cdim.textAt(ms, c.place, q), app.dimReach())
+                        sketch_ops.cdim.withinReach(ms, sketch_ops.cdim.textAt(ms, c.place, q), canvas_dims.dimReach())
                     else if (sketch_ops.skRound(it.sketch, c)) |m|
-                        sketch_ops.cdim.radialWithinReach(m, sketch_ops.cdim.radialTextAt(m, c.place, q), app.dimReach())
+                        sketch_ops.cdim.radialWithinReach(m, sketch_ops.cdim.radialTextAt(m, c.place, q), canvas_dims.dimReach())
                     else
                         null;
                     if (place) |pl| {
@@ -261,7 +266,7 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
             dvui.refresh(null, @src(), box.data().id);
         },
         .release => if (dvui.captured(box.data().id)) {
-            app.pointer_dragged = false;
+            tracks_edit.pointer_dragged = false;
             e.handle(@src(), box.data());
             if (app.xf_drag != null) {
                 const clicked = !app.xf_drag.?.moved;
@@ -730,7 +735,7 @@ pub fn drawSketches(area: dvui.Rect.Physical) void {
             else => false,
         };
         // Chosen: its curves haloed (a sketch has no box round it).
-        if (picked) if (sketch_mode.sketchBoundary(dvui.currentWindow().arena(), it)) |bd| app.haloPath(area, bd, app.colors.select);
+        if (picked) if (sketch_mode.sketchBoundary(dvui.currentWindow().arena(), it)) |bd| tracks_edit.haloPath(area, bd, app.colors.select);
     }
 }
 
@@ -788,10 +793,10 @@ fn drawSketchFigure(area: dvui.Rect.Physical, it: sketch_mode.SkPlace, alpha: f3
     const fi = doc.state.model.sketchFigure(it.item.id) orelse return;
     // The editor shows the draft's ink; views, the accepted ink.
     const draft = it.sketch == &it.item.sketch and it.item.accepted != null;
-    const ft = (if (draft) app.figureDraftTris(fi) else app.figureTris(fi)) orelse return;
+    const ft = (if (draft) canvas_grids.figureDraftTris(fi) else canvas_grids.figureTris(fi)) orelse return;
     const fb = ft.bounds;
     if (fb.isEmpty()) return;
-    app.drawFigureTris(area, ft, .{ .x0 = fb.x0 + it.at.x, .x1 = fb.x1 + it.at.x, .y0 = fb.y0 + it.at.y, .y1 = fb.y1 + it.at.y }, alpha);
+    canvas_grids.drawFigureTris(area, ft, .{ .x0 = fb.x0 + it.at.x, .x1 = fb.x1 + it.at.x, .y0 = fb.y0 + it.at.y, .y1 = fb.y1 + it.at.y }, alpha);
 }
 
 /// One geometry, stroked: infinite lines and rays across the view.
@@ -1124,21 +1129,21 @@ pub fn skPathProperties(it: sketch_mode.SkPlace) void {
         app.heading("{s}", .{"Divided path"}, 8401);
         const len = skl.wires.length(s, ar, w.pieces.items) catch 0;
         app.propText("Length", "{d:.3} {s}", .{ len * u.perMm(), u.symbol() }, 8402);
-        if (app.numberProp("Parts", @floatFromInt(w.count), 1, @floatFromInt(skl.wires.max_count), 8403)) |v| {
+        if (canvas_grids.numberProp("Parts", @floatFromInt(w.count), 1, @floatFromInt(skl.wires.max_count), 8403)) |v| {
             const n: u32 = @intFromFloat(@round(v));
             sk_wire_parts = n;
             _ = sketch_mode.skEdit(.{ .wire_count = .{ .w = wi, .count = n, .major = w.major, .offset = w.offset } });
         }
-        if (len > 0) if (app.numberProp("Part length, mm", len / @as(f64, @floatFromInt(@max(w.count, 1))), 1e-3, len, 8404)) |v| {
+        if (len > 0) if (canvas_grids.numberProp("Part length, mm", len / @as(f64, @floatFromInt(@max(w.count, 1))), 1e-3, len, 8404)) |v| {
             // As near that part length as whole parts come.
             const n: u32 = @intFromFloat(std.math.clamp(@round(len / v), 1, @as(f64, @floatFromInt(skl.wires.max_count))));
             sk_wire_parts = n;
             _ = sketch_mode.skEdit(.{ .wire_count = .{ .w = wi, .count = n, .major = w.major, .offset = w.offset } });
         };
-        if (app.numberProp("Longer every", @floatFromInt(w.major), 0, @floatFromInt(skl.wires.max_count), 8405)) |v| {
+        if (canvas_grids.numberProp("Longer every", @floatFromInt(w.major), 0, @floatFromInt(skl.wires.max_count), 8405)) |v| {
             _ = sketch_mode.skEdit(.{ .wire_count = .{ .w = wi, .count = w.count, .major = @intFromFloat(@round(v)), .offset = w.offset } });
         }
-        if (app.numberProp("Offset, mm", w.offset, -len, len, 8407)) |v| {
+        if (canvas_grids.numberProp("Offset, mm", w.offset, -len, len, 8407)) |v| {
             _ = sketch_mode.skEdit(.{ .wire_count = .{ .w = wi, .count = w.count, .major = w.major, .offset = v } });
         }
         if (skWireLength(s, wi)) |ci| {
@@ -1376,7 +1381,7 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
         if (!c.driving and !c.isDimension()) colour = colour.opacity(0.55);
         // Under the pointer (what a click picks): lit; chosen: the
         // selection's colour.
-        const hover = if (doc.sk_lock == null and !app.actionRunning()) if (sketch_mode.skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
+        const hover = if (doc.sk_lock == null and !tracks_edit.actionRunning()) if (sketch_mode.skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
         if (hover) colour = app.colors.select.opacity(0.7);
         if (skSelected(.{ .constraint = @intCast(ci) })) colour = app.colors.select;
         var tb: [64]u8 = undefined;
@@ -1414,23 +1419,23 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
             },
             else => {},
         }
-        app.strokeText(text, .{ .at = .{ .x = q.x + 6 * px, .y = q.y }, .size = app.dim_cap * px, .y_down = true, .align_y = 1 }, colour);
+        canvas_dims.strokeText(text, .{ .at = .{ .x = q.x + 6 * px, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_y = 1 }, colour);
     }
     // The pointer's point of interest: a ring; locked, a ring and a cross.
     // None while an action runs (a drag, a pan, a box).
-    if (if (app.actionRunning()) null else sketch_mode.skTarget()) |t| {
+    if (if (tracks_edit.actionRunning()) null else sketch_mode.skTarget()) |t| {
         const q = sketch_mode.skPx(area, it, t.at);
         const locked = doc.sk_lock != null;
         // Locked, it stands in for the pointer: it scintillates (drawn
         // beside the drawn pointer).
         if (locked) {
-            if (app.drawnPointerWanted() or !app.sparkCursor(q, true)) app.scintillate(q, 8 * px);
+            if (canvas_pointer.drawnPointerWanted() or !canvas_pointer.sparkCursor(q, true)) canvas_pointer.scintillate(q, 8 * px);
         } else {
             // Within the pick radius: what a click picks, highlighted (a
             // curve along its length, a point ringed).
             // The ring pointer marks the reach itself: a curve is not
             // ringed as well, a point gets a dot.
-            const ring = app.drawnPointerWanted();
+            const ring = canvas_pointer.drawnPointerWanted();
             if (t.pick == .curve and t.pick.curve < s.geometry.items.len) skDrawGeometry(area, it, s.geometry.items[t.pick.curve], app.colors.select.opacity(0.55), 4 * px, false);
             // A constraint is lit where it is drawn.
             if (!ring) skRing(q, 4 * px, app.colors.select, 1.5 * px) else if (t.pick != .curve and t.pick != .constraint) skDot(q, 3.5 * px, app.colors.select);

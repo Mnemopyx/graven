@@ -10,6 +10,8 @@ const style_props = @import("style_props.zig");
 const flow_edit = @import("flow_edit.zig");
 const browser_pane = @import("browser_pane.zig");
 const doc = @import("doc.zig");
+const canvas_select = @import("canvas_select.zig");
+const canvas_grids = @import("canvas_grids.zig");
 
 /// The flow editor's face and size (the owner, 2026-12-05: the face a flow
 /// is edited in is the editor's comfort, not the flow's; its size real
@@ -926,8 +928,8 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
             app.actionButton(@src(), "track.flow.show", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
         }
     }
-    if (before) |b| app.propText(app.asElement("track.flow.before"), "{s}", .{app.trackLabel(&buf, b, pi)}, 30);
-    if (after) |n| app.propText(app.asElement("track.flow.after"), "{s}", .{app.trackLabel(&buf, n, pi)}, 31);
+    if (before) |b| app.propText(app.asElement("track.flow.before"), "{s}", .{canvas_select.trackLabel(&buf, b, pi)}, 30);
+    if (after) |n| app.propText(app.asElement("track.flow.after"), "{s}", .{canvas_select.trackLabel(&buf, n, pi)}, 31);
     app.actionButton(@src(), "track.flow.join-after", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
     const f = m.trackFlow(pi, ri);
     const detachable = f != null and (f.?.tracks.items.len > 1 or f.?.items.items.len > 0);
@@ -1016,7 +1018,7 @@ pub fn galleyProperties(pi: Parent, ri: usize) void {
     {
         const saved = app.pushGroup("flow-editor");
         defer app.popGroup(saved);
-        if (app.numberProp(app.asElement("flow-editor.text-size"), flow_editor_pt, 6, 48, 1)) |v| setFlowEditorPt(@floatCast(v));
+        if (canvas_grids.numberProp(app.asElement("flow-editor.text-size"), flow_editor_pt, 6, 48, 1)) |v| setFlowEditorPt(@floatCast(v));
         {
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
             defer row.deinit();

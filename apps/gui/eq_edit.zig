@@ -10,6 +10,7 @@ const Parent = layout.model.Parent;
 const flow_edit = @import("flow_edit.zig");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
+const tracks_edit = @import("tracks_edit.zig");
 
 /// Set when a new run wants the expression line to take the keyboard.
 pub var focus_expression = false;
@@ -1135,11 +1136,11 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
     if (q.offset < piece.base) return;
     const local = q.offset - piece.base;
     if (piece.len > 0 and (local < piece.from or local > piece.from + piece.len)) return;
-    const c = app.caretAt(r, local) orelse return;
+    const c = tracks_edit.caretAt(r, local) orelse return;
     const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y0 }));
     const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y1 }));
     app.markCaret(p0, p1);
-    app.speckleCaret(p0, p1);
+    tracks_edit.speckleCaret(p0, p1);
 }
 
 /// The selection in an expression edited on the canvas, over what piece
@@ -1175,8 +1176,8 @@ fn drawEqSelection(area: dvui.Rect.Physical, r: *const layout.render.Render, pie
         // A leaf partly selected: between the carets at the selection's
         // ends within its characters.
         if (b.kind != .leaf or b.inner_end <= lo or b.inner_start >= hi) continue;
-        const c0 = app.caretAt(r, @max(lo, b.inner_start)) orelse continue;
-        const c1 = app.caretAt(r, @min(hi, b.inner_end)) orelse continue;
+        const c0 = tracks_edit.caretAt(r, @max(lo, b.inner_start)) orelse continue;
+        const c1 = tracks_edit.caretAt(r, @min(hi, b.inner_end)) orelse continue;
         const bb = boxBounds(b);
         const x0 = @min(c0.x, c1.x);
         const x1 = @max(c0.x, c1.x);

@@ -19,6 +19,7 @@ const flow_edit = @import("flow_edit.zig");
 const browser_pane = @import("browser_pane.zig");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
+const canvas_grids = @import("canvas_grids.zig");
 
 /// The title bar's rectangle and the controls on it, in physical pixels,
 /// from the last frame: the hit test reads them.
@@ -429,9 +430,9 @@ fn menu() ?dvui.App.Result {
         if (app.tmenuE(@src(), "menu.view.grid-snap", false, .{ .submenu = true }, .{ .expand = .horizontal })) |gr| {
             var gm_ = menus.floatingMenu(@src(), .{ .from = gr }, .{});
             defer gm_.deinit();
-            const on = app.ViewLayer.grid.shown();
+            const on = canvas_grids.ViewLayer.grid.shown();
             if (app.tmenuE(@src(), "menu.view.grid", on, .{}, .{ .expand = .horizontal, .id_extra = 3 }) != null) {
-                app.ViewLayer.grid.toggle();
+                canvas_grids.ViewLayer.grid.toggle();
                 m.close();
             }
             inline for (.{ bg_grid.Mode.lines, bg_grid.Mode.dots, bg_grid.Mode.pluses }, 0..) |gm, gi| {
@@ -444,7 +445,7 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.view.snap-grid", app.snap_grid, "view", kact("view.snap-grid"), 0, false, 11)) m.close();
             if (menuAction("menu.view.snap-objects", app.snap_objects, "view", kact("view.snap-objects"), 0, false, 12)) m.close();
         }
-        if (menuAction("menu.view.rulers", app.show_rulers, "view", kact("view.rulers"), -1, false, 14)) m.close();
+        if (menuAction("menu.view.rulers", canvas_grids.show_rulers, "view", kact("view.rulers"), -1, false, 14)) m.close();
         if (menuAction("menu.view.depth", false, "view", kact("view.depth"), 0, false, 13)) m.close();
         if (menuAction("menu.view.depth-beside", false, "view", kact("view.depth-beside"), 0, false, 13)) m.close();
         if (app.tmenuE(@src(), "menu.view.canvas-theme", false, .{ .submenu = true }, .{ .expand = .horizontal })) |tr| {

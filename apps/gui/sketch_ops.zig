@@ -9,6 +9,7 @@ const SkTool = @import("sketch_tools.zig").SkTool;
 const app = @import("main.zig");
 const sketch_draw = @import("sketch_draw.zig");
 const sketch_mode = @import("sketch_mode.zig");
+const canvas_dims = @import("canvas_dims.zig");
 
 /// The corner of box `b` nearest `p`.
 fn skNearestCorner(b: geom.Box, p: geom.Point) geom.Point {
@@ -1463,7 +1464,7 @@ pub fn skDrawEqualSets(area: dvui.Rect.Physical, it: sketch_mode.SkPlace, e: *co
         const q = sketch_mode.skPx(area, it, at);
         // The equal constraint's own symbol; the note names the set.
         const mark: []const u8 = if (m.kind == .angle) "≅" else "=";
-        app.strokeText(mark, .{ .at = .{ .x = q.x, .y = q.y }, .size = app.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
+        canvas_dims.strokeText(mark, .{ .at = .{ .x = q.x, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
     }
     var placed: std.ArrayList(dvui.Point.Physical) = .empty;
     const ar = dvui.currentWindow().arena();
@@ -1481,9 +1482,9 @@ pub fn skDrawEqualSets(area: dvui.Rect.Physical, it: sketch_mode.SkPlace, e: *co
         var q = sketch_mode.skPx(area, it, .{ .x = sum.x / n, .y = sum.y / n });
         // Below the middle (a centre point is often there), clear of any
         // note already there.
-        q.y += 2 * app.dim_cap * px;
-        for (placed.items) |o| if (@abs(o.x - q.x) < 40 * px and @abs(o.y - q.y) < 1.8 * app.dim_cap * px) {
-            q.y = o.y + 1.8 * app.dim_cap * px;
+        q.y += 2 * canvas_dims.dim_cap * px;
+        for (placed.items) |o| if (@abs(o.x - q.x) < 40 * px and @abs(o.y - q.y) < 1.8 * canvas_dims.dim_cap * px) {
+            q.y = o.y + 1.8 * canvas_dims.dim_cap * px;
         };
         placed.append(ar, q) catch {};
         const m = e.members.items[e.first.items[k]];
@@ -1493,7 +1494,7 @@ pub fn skDrawEqualSets(area: dvui.Rect.Physical, it: sketch_mode.SkPlace, e: *co
             std.fmt.bufPrint(&buf, "{s} = {d:.1}°", .{ name, v }) catch name
         else
             std.fmt.bufPrint(&buf, "{s} = {d:.2}", .{ name, v }) catch name;
-        app.strokeText(text, .{ .at = .{ .x = q.x, .y = q.y }, .size = app.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
+        canvas_dims.strokeText(text, .{ .at = .{ .x = q.x, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
     }
 }
 
@@ -1670,7 +1671,7 @@ pub fn drawRound(area: dvui.Rect.Physical, at: geom.Point, m: cdim.Round, place:
         at: geom.Point,
     }{ .at = at };
     const px = dvui.windowNaturalScale();
-    const w = strokefont.width(text) * app.dim_cap * px;
+    const w = strokefont.width(text) * canvas_dims.dim_cap * px;
     const d = cdim.radial(m, place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
     const thin: dvui.ColorOrGradient = .{ .color = colour.opacity(0.7) };
     dvui.Path.stroke(.{ .points = &.{ sketch_mode.skPx(area, it, d.line[0]), sketch_mode.skPx(area, it, d.line[1]) } }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
@@ -1682,9 +1683,9 @@ pub fn drawRound(area: dvui.Rect.Physical, at: geom.Point, m: cdim.Round, place:
     };
     const q0 = sketch_mode.skPx(area, it, d.text_at);
     const q1 = sketch_mode.skPx(area, it, .{ .x = d.text_at.x + d.text_dir.x, .y = d.text_at.y + d.text_dir.y });
-    var pl = app.alongPlace(q0, q1, 0);
+    var pl = canvas_dims.alongPlace(q0, q1, 0);
     pl.at = .{ .x = q0.x, .y = q0.y };
-    app.strokeText(text, pl, colour);
+    canvas_dims.strokeText(text, pl, colour);
 }
 
 /// What a sketch distance measures, for drawing it after drafting practice
@@ -1719,7 +1720,7 @@ pub fn drawDimension(area: dvui.Rect.Physical, at: geom.Point, ms: cdim.Measure,
         at: geom.Point,
     }{ .at = at };
     const px = dvui.windowNaturalScale();
-    const w = strokefont.width(text) * app.dim_cap * px;
+    const w = strokefont.width(text) * canvas_dims.dim_cap * px;
     const d = cdim.linear(ms, place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
     const thin: dvui.ColorOrGradient = .{ .color = colour.opacity(0.7) };
     for (d.ext) |e| if (e) |pts| {
@@ -1733,9 +1734,9 @@ pub fn drawDimension(area: dvui.Rect.Physical, at: geom.Point, ms: cdim.Measure,
     // The value on its line, upright, at its place.
     const q0 = sketch_mode.skPx(area, it, d.text_at);
     const q1 = sketch_mode.skPx(area, it, .{ .x = d.text_at.x + d.text_dir.x, .y = d.text_at.y + d.text_dir.y });
-    var pl = app.alongPlace(q0, q1, 0);
+    var pl = canvas_dims.alongPlace(q0, q1, 0);
     pl.at = .{ .x = q0.x, .y = q0.y };
-    app.strokeText(text, pl, colour);
+    canvas_dims.strokeText(text, pl, colour);
 }
 
 pub fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
@@ -1788,7 +1789,7 @@ pub fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
         .radius, .diameter => blk: {
             const m = skRound(s, c) orelse break :blk null;
             var tb: [64]u8 = undefined;
-            const w = strokefont.width(skDimLabel(&tb, c)) * app.dim_cap;
+            const w = strokefont.width(skDimLabel(&tb, c)) * canvas_dims.dim_cap;
             break :blk cdim.radial(m, c.place, cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), w)).text_at;
         },
         .angle => |a| curveMid(s, a.b),

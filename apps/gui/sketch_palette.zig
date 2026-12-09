@@ -24,6 +24,7 @@ const app = @import("main.zig");
 const sketch_draw = @import("sketch_draw.zig");
 const sketch_mode = @import("sketch_mode.zig");
 const sketch_ops = @import("sketch_ops.zig");
+const canvas_grids = @import("canvas_grids.zig");
 
 pub fn sketchPalette() void {
     // The sketch editor's ribbon, in groups (the owner, 2026-11-25: one
@@ -758,7 +759,7 @@ fn skAutoProperties() void {
     _ = app.tcheckbox(@src(), &sketch_mode.sk_auto.coincide, "Join points that land on points", .{ .id_extra = 8302 });
     _ = app.tcheckbox(@src(), &sketch_mode.sk_auto.on_curve, "Hold points placed on curves", .{ .id_extra = 8303 });
     _ = app.tcheckbox(@src(), &sketch_mode.sk_auto.level, "Level lines near horizontal or vertical", .{ .id_extra = 8304 });
-    if (sketch_mode.sk_auto.level) if (app.numberProp("Within slope, %", sketch_mode.sk_auto.level_pct, 0, 50, 8305)) |v| {
+    if (sketch_mode.sk_auto.level) if (canvas_grids.numberProp("Within slope, %", sketch_mode.sk_auto.level_pct, 0, 50, 8305)) |v| {
         sketch_mode.sk_auto.level_pct = @floatCast(v);
     };
 }
@@ -1232,7 +1233,7 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
     const m = &doc.state.model;
     // In 3D, a tile with no 3D reference stands this high (0: flat).
     app.heading("In 3D", .{}, 1498);
-    if (app.numberProp("Height in 3D, mm", p.depth orelse 0, 0, 1000, 1499)) |v| {
+    if (canvas_grids.numberProp("Height in 3D, mm", p.depth orelse 0, 0, 1000, 1499)) |v| {
         var np = p;
         np.depth = if (v > 0) v else null;
         app.actM(app.mergeKey(.{ "proto depth", id }), .setPrototype, .{ id, np }) catch {};
@@ -1276,7 +1277,7 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
         }
         if (cur) |so| {
             app.listItem("prototype.solid-turn", key);
-            if (app.numberProp("Turned, °", so.turn, -360, 360, 1502 + 2 * k)) |v| {
+            if (canvas_grids.numberProp("Turned, °", so.turn, -360, 360, 1502 + 2 * k)) |v| {
                 var n = so;
                 n.turn = v;
                 next = n;
