@@ -979,7 +979,7 @@ pub fn eqChoice(a: std.mem.Allocator) ?EqChoice {
     const p = eqParse(a, src, q.math) orelse return null;
     const id = pickAt(&p, q) orelse glyphic.entry.objectAt(&p.e, p.spans, q.offset) orelse return null;
     const span = struct {
-        fn of(pp: *const EqParse, x: glyphic.Id) ?EqChoice.Span {
+        pub fn of(pp: *const EqParse, x: glyphic.Id) ?EqChoice.Span {
             const sp = pp.spans.get(x);
             if (sp.start == glyphic.entry.Span.none.start) return null;
             return .{ .start = @intCast(sp.start), .end = @intCast(sp.end) };

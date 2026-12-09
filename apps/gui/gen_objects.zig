@@ -136,7 +136,7 @@ const ProjectionFace = enum {
     }
 
     /// The face a plane's normal points out of, if it is one of these.
-    fn of(n: [3]f64) ?ProjectionFace {
+    pub fn of(n: [3]f64) ?ProjectionFace {
         for (0..names.len) |k| {
             const f: ProjectionFace = @fromBackingInt(@intCast(k));
             const q = f.plane(@splat(0), @splat(0)).n;

@@ -17,6 +17,7 @@ const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const app = @import("main.zig");
 const doc = @import("doc.zig");
+const sketch_mode = @import("sketch_mode.zig");
 
 /// The Browser's modes, atop it in developer mode: the document's tree, or
 /// the inspector (the owner, 2026-12-05: the inspector is the Browser's
@@ -666,7 +667,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
                     return open;
                 },
                 .sketch => |v| {
-                    app.editInOwnSpace(.{ .space = v.space, .index = v.index });
+                    sketch_mode.editInOwnSpace(.{ .space = v.space, .index = v.index });
                     return open;
                 },
                 .flow => |fid| {
@@ -872,7 +873,7 @@ fn selPath(buf: []u64) []u64 {
     add(buf, &n, .file);
     const m = &doc.state.model;
     const ParentPath = struct {
-        fn of(b: []u64, len: *usize, p: Parent) void {
+        pub fn of(b: []u64, len: *usize, p: Parent) void {
             const mm = &doc.state.model;
             if (!mm.hasParent(p)) return;
             add(b, len, .worksheet);

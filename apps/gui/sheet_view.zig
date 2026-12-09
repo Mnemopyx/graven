@@ -16,6 +16,7 @@ const style_props = @import("style_props.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
 const doc = @import("doc.zig");
+const sketch_palette = @import("sketch_palette.zig");
 
 fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) void {
     for (m.sheets.items) |*sh| {
@@ -1214,7 +1215,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
                 },
                 .figure => blk: {
                     const before = m.figures.items.len;
-                    app.importFigure(path);
+                    sketch_palette.importFigure(path);
                     if (m.figures.items.len == before) return;
                     break :blk m.figures.items[m.figures.items.len - 1].name;
                 },

@@ -14,6 +14,7 @@ const builtin = @import("builtin");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
+const skl = layout.model.sketch_;
 const glyphic = @import("graven_glyphic");
 const text_sample = @import("text_sample.zig");
 const desktop = @import("desktop.zig");
@@ -85,6 +86,10 @@ const browser_pane = @import("browser_pane.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
+const sketch_draw = @import("sketch_draw.zig");
+const sketch_mode = @import("sketch_mode.zig");
+const sketch_ops = @import("sketch_ops.zig");
+const sketch_palette = @import("sketch_palette.zig");
 /// What the GUI tests drive Graven through (apps/gui/test_api.zig).
 pub const testing_api = test_api.testing_api;
 
@@ -555,7 +560,7 @@ pub fn strokeLoop(area: dvui.Rect.Physical, line: []const geom.Point, at: geom.P
 }
 
 /// Appends a segment's points after its start, within `tol` of the curve.
-fn flatten(a: std.mem.Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) !void {
+pub fn flatten(a: std.mem.Allocator, pts: *std.ArrayList(geom.Point), s: geom.Segment, tol: f64) !void {
     switch (s) {
         .line => |p| try pts.append(a, p[1]),
         .arc => |ar| {
@@ -626,7 +631,7 @@ fn namePart() void {
 /// active window's), or the first view when it is the only part. It has
 /// no canvas: what it starts with is chosen in its view (a canvas or a
 /// sketch).
-fn newPart(units: layout.model.Units) void {
+pub fn newPart(units: layout.model.Units) void {
     ensureProject();
     const rec = doc.state.gpa.create(doc.Part) catch return;
     if (doc.open_parts.items.len > 0) {
@@ -706,7 +711,7 @@ fn closePart(j: usize) void {
     if (j >= doc.open_parts.items.len) return;
     doc.switchPart(j);
     const id = doc.curPartId();
-    if (doc.sketch_edit != null) leaveSketch();
+    if (doc.sketch_edit != null) sketch_mode.leaveSketch();
     dropPartState();
     const rec = doc.open_parts.orderedRemove(j);
     doc.state.gpa.destroy(rec);
@@ -845,7 +850,7 @@ fn partStartChooser(active: bool) void {
     var ub: [64]u8 = undefined;
     const sub = std.fmt.bufPrint(&ub, "A workspace for panels and text, in {s}", .{doc.state.model.units.symbol()}) catch "";
     if (startRow(.file_plus, "Canvas", sub, "C", 101, false, "")) startPartCanvas(doc.state.model.units);
-    if (startRow(.file_plus, "Sketch", "Construction geometry, then ink, in its own tab", "S", 102, false, "")) newDrawing();
+    if (startRow(.file_plus, "Sketch", "Construction geometry, then ink, in its own tab", "S", 102, false, "")) sketch_mode.newDrawing();
 }
 
 /// C and S while an empty part's view is active.
@@ -855,7 +860,7 @@ fn partStartKeys(wd: *dvui.WidgetData) void {
         const inv = keymap.match1(e, kmode("part-start")) orelse continue;
         switch (inv.action) {
             kact("part-start.canvas") => startPartCanvas(doc.state.model.units),
-            kact("part-start.sketch") => newDrawing(),
+            kact("part-start.sketch") => sketch_mode.newDrawing(),
             else => continue,
         }
         e.handle(@src(), wd);
@@ -938,7 +943,7 @@ fn projectsFolderShown(a: std.mem.Allocator) []const u8 {
 /// A new project named after `name_in`, in a folder of its own in the
 /// projects folder (" 2", " 3" … when the name is taken), its project file
 /// written: the open project. Only with no part open. Whether it was made.
-fn createProject(name_in: []const u8) bool {
+pub fn createProject(name_in: []const u8) bool {
     if (doc.open_parts.items.len > 0) return false;
     const a = dvui.currentWindow().arena();
     const base = projectsFolder(a);
@@ -981,7 +986,7 @@ fn pathInside(dir: []const u8, path: []const u8) bool {
 /// project file as `<stem>.graven` (`stem` or its name), what it used
 /// brought in with it, and listed in the project file; from then on it is
 /// autosaved. A part already in the folder is only listed.
-fn keepPartInProject(stem_hint: ?[]const u8) void {
+pub fn keepPartInProject(stem_hint: ?[]const u8) void {
     const dir = project_dir orelse return;
     if (doc.cur_part >= doc.open_parts.items.len) return;
     const a = dvui.currentWindow().arena();
@@ -1702,7 +1707,7 @@ fn startMotd() void {
 pub var canvas_prompt = true;
 /// The units the last canvas was made in: the next one's default. (Kept
 /// for the session; shared preferences will keep it across sessions.)
-var last_units: layout.model.Units = .mm;
+pub var last_units: layout.model.Units = .mm;
 
 /// The part of the canvas a new one first shows, mm: its origin near the
 /// bottom left.
@@ -3494,18 +3499,18 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_PART") == null) env_part_done = true;
         if (!env_part_done and env_sheet_frames >= 20 and activeKind() == .canvas and !doc.state.model.isEmptyPart() and doc.state.placed_rev == doc.state.model.revision) {
             env_part_done = true;
-            partDemo();
+            sketch_mode.partDemo();
         }
         if (!env_part_done) dvui.refresh(null, @src(), null);
     }
-    if (!env_export_mesh_done and env_part_done) {
+    if (!sketch_mode.env_export_mesh_done and env_part_done) {
         if (platform.env("GRAVEN_EXPORT_MESH")) |f| {
             if (doc.state.placed_rev == doc.state.model.revision) {
-                env_export_mesh_done = true;
+                sketch_mode.env_export_mesh_done = true;
                 exportMesh(f);
                 std.debug.print("GRAVEN_EXPORT_MESH: {s}\n", .{doc.state.status});
             } else dvui.refresh(null, @src(), null);
-        } else env_export_mesh_done = true;
+        } else sketch_mode.env_export_mesh_done = true;
     }
     // GRAVEN_PLAN_CHECK=1: the last plan opened in a manufacturing view
     // (from above) and checked, once its panels are laid out.
@@ -3539,27 +3544,27 @@ fn frame() !dvui.App.Result {
     }
     if (doc.close_home) |h| {
         doc.close_home = null;
-        closeSpaceViewports(h);
+        sketch_mode.closeSpaceViewports(h);
     }
     if (doc.delete_sketch != .none) {
         const id = doc.delete_sketch;
         doc.delete_sketch = .none;
-        deleteSketchNow(id);
+        sketch_mode.deleteSketchNow(id);
     }
-    if (new_drawing) {
-        new_drawing = false;
-        newSketchInOwnSpace();
-        followHome();
+    if (sketch_mode.new_drawing) {
+        sketch_mode.new_drawing = false;
+        sketch_mode.newSketchInOwnSpace();
+        sketch_mode.followHome();
     }
     if (doc.sample_edit_home) |home| {
         doc.sample_edit_home = null;
-        openHome(home);
-        followHome();
+        sketch_mode.openHome(home);
+        sketch_mode.followHome();
         // The deck's card face: its picture chosen.
-        if (samples.sample_pick_picture) if (skItem()) |it| {
+        if (samples.sample_pick_picture) if (sketch_mode.skItem()) |it| {
             samples.sample_pick_picture = false;
             const pics = skl.library.pictures(it.sketch, dvui.currentWindow().arena()) catch &.{};
-            if (pics.len > 0) skSelectObject(it.sketch, pics[0], false, null);
+            if (pics.len > 0) sketch_draw.skSelectObject(it.sketch, pics[0], false, null);
         };
     }
     if (samples.sample_keycap_sketch) {
@@ -3568,25 +3573,25 @@ fn frame() !dvui.App.Result {
         // external geometry, the top chosen (Properties shows the object
         // and the faces to add).
         samples.sample_keycap_sketch = false;
-        newSketchInOwnSpace();
-        followHome();
+        sketch_mode.newSketchInOwnSpace();
+        sketch_mode.followHome();
         if (doc.sketch_edit != null) if (doc.state.model.reference3dByName("DSA 1u")) |ri| {
-            sk_ext_ref = ri;
-            if (refFaces(ri)) |faces| {
-                const ups = upFaces(dvui.currentWindow().arena(), faces);
+            sketch_palette.sk_ext_ref = ri;
+            if (sketch_palette.refFaces(ri)) |faces| {
+                const ups = sketch_palette.upFaces(dvui.currentWindow().arena(), faces);
                 if (ups.len > 0) {
                     // The foot as construction; the dish (one closed
                     // path) as the sketch's profile.
-                    sk_construction = true;
-                    skAddExternalFace(ups[ups.len - 1]);
-                    sk_construction = false;
+                    sketch_mode.sk_construction = true;
+                    sketch_palette.skAddExternalFace(ups[ups.len - 1]);
+                    sketch_mode.sk_construction = false;
                     const dish = for (ups) |fi| {
                         if (faces[fi].surface == .sphere) break fi;
                     } else ups[0];
-                    skAddExternalFace(dish);
-                    if (skItem()) |it| {
+                    sketch_palette.skAddExternalFace(dish);
+                    if (sketch_mode.skItem()) |it| {
                         const n = it.sketch.geometry.items.len;
-                        if (n > 0) skClickSelect(.{ .curve = @intCast(n - 1) }, false);
+                        if (n > 0) sketch_draw.skClickSelect(.{ .curve = @intCast(n - 1) }, false);
                     }
                 }
             }
@@ -3596,23 +3601,23 @@ fn frame() !dvui.App.Result {
         if (samples.sample_keycap_tile) if (doc.sketch_edit) |r| {
             samples.sample_keycap_tile = false;
             const index = r.sketch;
-            finishSketch();
+            sketch_mode.finishSketch();
             for (doc.state.model.prototypes.items) |pr| if (std.mem.eql(u8, pr.name, "key")) {
                 if (act(.applySketch, .{ pr.id, index, "", "", geom.Point{ .x = 0, .y = 0 } })) {
                     actV(.setPrototypeSketchCentred, .{ pr.id, true });
                     doc.state.context = .{ .prototype = pr.id };
-                } else |err| tell(applyError(err));
+                } else |err| tell(sketch_palette.applyError(err));
                 break;
             };
         };
     }
     if (samples.sample_sketch_space) {
         samples.sample_sketch_space = false;
-        newSketchInOwnSpace();
-        followHome();
+        sketch_mode.newSketchInOwnSpace();
+        sketch_mode.followHome();
         if (doc.sketch_edit != null) {
-            _ = skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 12 } });
-            _ = skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5 } });
+            _ = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 12 } });
+            _ = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5 } });
         }
     }
     if (samples.sample_objects) {
@@ -3621,20 +3626,20 @@ fn frame() !dvui.App.Result {
         // Properties shows the object (GRAVEN_OBJECT_SIDES: its sides then
         // changed, as from Properties).
         samples.sample_objects = false;
-        newSketchInOwnSpace();
-        followHome();
+        sketch_mode.newSketchInOwnSpace();
+        sketch_mode.followHome();
         if (doc.sketch_edit != null) {
-            if (skEdit(.{ .polygon = .{ .c = .{ .x = -18, .y = 0 }, .corner = .{ .x = -18, .y = 12 }, .sides = 5 } })) |side| skClickSelect(.{ .curve = side }, false);
-            _ = skEdit(.{ .array = .{ .polar = true, .at = .{ .x = 18, .y = 0 }, .to = .{ .x = 18, .y = 12 }, .cols = 8, .rows = 2 } });
+            if (sketch_mode.skEdit(.{ .polygon = .{ .c = .{ .x = -18, .y = 0 }, .corner = .{ .x = -18, .y = 12 }, .sides = 5 } })) |side| sketch_draw.skClickSelect(.{ .curve = side }, false);
+            _ = sketch_mode.skEdit(.{ .array = .{ .polar = true, .at = .{ .x = 18, .y = 0 }, .to = .{ .x = 18, .y = 12 }, .cols = 8, .rows = 2 } });
             if (platform.env("GRAVEN_OBJECT_SIDES")) |v| {
                 const n = std.fmt.parseFloat(f64, v) catch 5;
-                if (skItem()) |it| if (skSelectedObject(it)) |obj| {
-                    _ = skEdit(.{ .object_prop = .{ .object = obj, .name = "sides", .value = n } });
+                if (sketch_mode.skItem()) |it| if (skSelectedObject(it)) |obj| {
+                    _ = sketch_mode.skEdit(.{ .object_prop = .{ .object = obj, .name = "sides", .value = n } });
                 };
                 doc.sk_sel.clearRetainingCapacity();
-                if (skItem()) |it| for (it.sketch.geometry.items, 0..) |g, gi| {
+                if (sketch_mode.skItem()) |it| for (it.sketch.geometry.items, 0..) |g, gi| {
                     if (!g.removed and g.kind == .segment and !g.construction and skl.composite.objectOf(it.sketch, @intCast(gi)) != null) {
-                        skClickSelect(.{ .curve = @intCast(gi) }, false);
+                        sketch_draw.skClickSelect(.{ .curve = @intCast(gi) }, false);
                         break;
                     }
                 };
@@ -3690,7 +3695,7 @@ fn frame() !dvui.App.Result {
     // was taken back).
     if (new_sketch_pending) {
         new_sketch_pending = false;
-        if (new_sketch_on) |pi| newSketchOnFace(pi) else newSketchInOwnSpace();
+        if (new_sketch_on) |pi| sketch_mode.newSketchOnFace(pi) else sketch_mode.newSketchInOwnSpace();
         new_sketch_on = null;
     }
     if (flow_view.open_flow_pending) |id| {
@@ -3699,7 +3704,7 @@ fn frame() !dvui.App.Result {
     }
     if (open_sketch_pending) |ski| {
         open_sketch_pending = null;
-        if (act(.homeSpace, .{ski})) |home| openHome(home) else |_| tell("The sketch's own space was not made. ");
+        if (act(.homeSpace, .{ski})) |home| sketch_mode.openHome(home) else |_| tell("The sketch's own space was not made. ");
     }
     if (samples.sample_wires) {
         samples.sample_wires = false;
@@ -3735,7 +3740,7 @@ fn frame() !dvui.App.Result {
             }
         }
     };
-    skPruneSelection();
+    sketch_ops.skPruneSelection();
     ghost_pane.fieldsFollowTheme();
     const frame_start: std.Io.Timestamp = .now(dvui.io, .awake);
     defer {
@@ -3854,7 +3859,7 @@ fn frame() !dvui.App.Result {
                 samples.sample_circles = true;
             } else if (std.mem.eql(u8, which, "arcs")) {
                 samples.sample_arcs = true;
-            } else if (std.mem.eql(u8, which, "columns")) samples.loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) samples.loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) samples.loadShapesSample() catch {};
+            } else if (std.mem.eql(u8, which, "columns")) samples.loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) samples.loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) sketch_mode.loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) samples.loadShapesSample() catch {};
         }
         // GRAVEN_GUIDE_CHAPTER=n: the board-game guide's nth chapter
         // started (its project made), the Guide pane open.
@@ -3875,7 +3880,7 @@ fn frame() !dvui.App.Result {
         // the context.
         if (platform.env("GRAVEN_FIGURE")) |path| {
             if (canvas_prompt) createCanvas(.mm);
-            importFigure(path);
+            sketch_palette.importFigure(path);
         }
         // GRAVEN_IMAGE=file.png: that image placed as a reference image,
         // made the context.
@@ -4349,7 +4354,7 @@ fn autosave() void {
     }
 }
 
-var status_buf: [256]u8 = undefined;
+pub var status_buf: [256]u8 = undefined;
 
 /// The user chose not to save: the steps autosaved since the last save
 /// are dropped from the file too, so they are not offered back later.
@@ -5162,8 +5167,8 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
         .import_text => importText(path),
         .import_sheet => sheet_view.importSheet(path),
         .import_colours => importColours(path),
-        .import_figure => importFigure(path),
-        .replace_figure => replaceFigureFrom(path),
+        .import_figure => sketch_palette.importFigure(path),
+        .replace_figure => sketch_palette.replaceFigureFrom(path),
         .open_profile => {
             screen_profile.set(.file, path);
             reloadScreenProfile();
@@ -5561,7 +5566,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
         },
         kact("panes.layout-reset") => resetLayout(),
         kact("file.new") => leave(.new_canvas),
-        kact("file.new-drawing") => newDrawing(),
+        kact("file.new-drawing") => sketch_mode.newDrawing(),
         kact("file.open") => leave(.open),
         kact("file.close-part") => if (!canvas_prompt) leave(.close_part),
         kact("file.open-project") => askForFile(.open_project),
@@ -5585,17 +5590,17 @@ pub fn runAction(inv: keymap.Invocation) bool {
         },
         kact("tool.pad") => {
             if (canvas_prompt) return false;
-            partPad();
+            sketch_mode.partPad();
             return true;
         },
         kact("tool.pocket") => {
             if (canvas_prompt) return false;
-            partPocket(inv.arg == 1);
+            sketch_mode.partPocket(inv.arg == 1);
             return true;
         },
         kact("tool.round-edges") => {
             if (canvas_prompt) return false;
-            partRoundEdges(inv.arg == 1);
+            sketch_mode.partRoundEdges(inv.arg == 1);
             return true;
         },
         kact("view.depth") => {
@@ -5606,9 +5611,9 @@ pub fn runAction(inv: keymap.Invocation) bool {
                 camera3d.switchDepth(vl.active);
                 return true;
             }
-            return otherViewport(true);
+            return sketch_mode.otherViewport(true);
         },
-        kact("view.depth-beside") => return otherViewport(true),
+        kact("view.depth-beside") => return sketch_mode.otherViewport(true),
         kact("view.project-plane") => {
             if (!vl.views[vl.active].solid) return false;
             if (project_tool.proj_tool != null) {
@@ -5727,7 +5732,7 @@ fn redo() void {
 /// the context, the selection and the flow cursor fall back to what still
 /// exists.
 fn afterHistory() void {
-    skPruneSelection();
+    sketch_ops.skPruneSelection();
     doc.selection.clearRetainingCapacity();
     doc.track_cursor = null;
     doc.state.moving = null;
@@ -5808,7 +5813,7 @@ const Prefs = struct {
     snap_objects: bool,
     rulers: bool,
     developer: bool,
-    sk_auto: SkAuto,
+    sk_auto: sketch_mode.SkAuto,
     boundary_mode: bool,
     canvas_theme: canvas_theme.Theme,
     construction: construction_style.Style,
@@ -5837,7 +5842,7 @@ var saved_prefs: ?Prefs = null;
 fn currentPrefs() Prefs {
     var name: [40]u8 = @splat(0);
     @memcpy(name[0..layout_name.len], layout_name);
-    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .rulers = show_rulers, .developer = maturity.on, .sk_auto = sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
+    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .rulers = show_rulers, .developer = maturity.on, .sk_auto = sketch_mode.sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
 }
 
 /// Reads the config files and applies what they set; what they leave out
@@ -5902,16 +5907,16 @@ fn loadPrefs() void {
         maturity.on = v.boolean;
     };
     if (ps.get("sketch.auto_coincide")) |v| if (v == .boolean) {
-        sk_auto.coincide = v.boolean;
+        sketch_mode.sk_auto.coincide = v.boolean;
     };
     if (ps.get("sketch.auto_on_curve")) |v| if (v == .boolean) {
-        sk_auto.on_curve = v.boolean;
+        sketch_mode.sk_auto.on_curve = v.boolean;
     };
     if (ps.get("sketch.auto_level")) |v| if (v == .boolean) {
-        sk_auto.level = v.boolean;
+        sketch_mode.sk_auto.level = v.boolean;
     };
     if (ps.get("sketch.auto_level_percent")) |v| if (tomlFloat(v)) |f| {
-        sk_auto.level_pct = std.math.clamp(f, 0, 50);
+        sketch_mode.sk_auto.level_pct = std.math.clamp(f, 0, 50);
     };
     if (ps.get("flow_editor.face")) |v| if (v == .string) if (v.string.len > 0 and v.string.len <= flow_view.flow_editor_face_buf.len) {
         @memcpy(flow_view.flow_editor_face_buf[0..v.string.len], v.string);
@@ -7508,8 +7513,8 @@ pub fn revealBox() ?geom.Box {
 /// What sketch `si` drawn with its origin at `at` occupies (a sketch with
 /// nothing drawn: its origin).
 fn sketchUseBox(si: usize, at: geom.Point) geom.Box {
-    const it = SkPlace.of(si, at) orelse return pointBox(at);
-    return sketchBox(it) orelse pointBox(at);
+    const it = sketch_mode.SkPlace.of(si, at) orelse return pointBox(at);
+    return sketch_mode.sketchBox(it) orelse pointBox(at);
 }
 
 /// A use of a definition in a space, and what it occupies there.
@@ -8123,7 +8128,7 @@ fn swapView(i: u8) void {
 
 /// Makes canvas view `to` the owner of the canvas's state; the one before
 /// keeps its own in its slot.
-fn takeCanvas(to: u8) void {
+pub fn takeCanvas(to: u8) void {
     const from = doc.canvas_owner;
     if (to == from) return;
     if (from == docviews.none or !vl.open[from]) {
@@ -9231,7 +9236,7 @@ pub fn openBeside(view: docviews.View) void {
     activateView(nv);
 }
 
-fn closeView(v: u8) void {
+pub fn closeView(v: u8) void {
     // In its part's terms: the canvas's state its part's.
     _ = doc.enterViewPart(v);
     // The last may close too (the owner, 2026-12-05: content does not live
@@ -9307,7 +9312,7 @@ var new_sketch_on: ?usize = null;
 /// at the next frame's start.
 pub var open_sketch_pending: ?usize = null;
 fn canvas(active: bool, view: u8) void {
-    if (active) followHome();
+    if (active) sketch_mode.followHome();
     var box = dvui.box(@src(), .{}, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.desk }, .id_extra = view });
     defer box.deinit();
     const area = box.data().contentRectScale().r;
@@ -9405,7 +9410,7 @@ fn canvas(active: bool, view: u8) void {
         return;
     }
     if (doc.sketch_edit != null) {
-        drawSketchMode(area);
+        sketch_draw.drawSketchMode(area);
         drawSnapGuides(area);
         drawPivot(area);
         drawPointer(area);
@@ -9484,7 +9489,7 @@ fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
         drawChecks(area, null, null);
     }
     if (open) drawFrameBound(area);
-    if (open) drawSketches(area);
+    if (open) sketch_draw.drawSketches(area);
     drawProblems(area);
 }
 
@@ -9622,7 +9627,7 @@ fn drawLoupe(area: dvui.Rect.Physical) void {
         area.fill(.square, .{ .color = .{ .color = colors.desk } });
         drawDocument(area, true);
         if (doc.sketch_edit != null) {
-            drawSketchMode(area);
+            sketch_draw.drawSketchMode(area);
             drawSnapGuides(area);
         } else if (doc.panel_edit != null) {
             drawPanelEdit(area);
@@ -10216,17 +10221,17 @@ fn artProperties(pi: usize, index: usize) !void {
 
 /// What the Transform tool's drag changes (M cycles).
 const XfMode = enum { rotate, skew, scale };
-var xf_mode: XfMode = .rotate;
+pub var xf_mode: XfMode = .rotate;
 /// The Transform tool's drag: where it started, the transform then, and
 /// the object's origin on the sheet and its own frame's linear part
 /// (its rotation, for skewing and scaling along its own axes).
-var xf_drag: ?struct { start: geom.Point, xf: geom.Transform, pivot: geom.Point, local: geom.Affine, start_px: dvui.Point.Physical = .{}, moved: bool = false } = null;
+pub var xf_drag: ?struct { start: geom.Point, xf: geom.Transform, pivot: geom.Point, local: geom.Affine, start_px: dvui.Point.Physical = .{}, moved: bool = false } = null;
 
 /// While the Transform tool is on: the point the chosen object turns
 /// about, a ring with a cross (the owner, 2026-11-29: its centre unless
 /// another point is chosen; a click without a drag chooses one).
 fn drawPivot(area: dvui.Rect.Physical) void {
-    const on = if (doc.sketch_edit != null) sk_xf else doc.state.tool == .transform;
+    const on = if (doc.sketch_edit != null) sketch_mode.sk_xf else doc.state.tool == .transform;
     if (!on) return;
     const t = xfTarget() orelse return;
     const ns = dvui.windowNaturalScale();
@@ -10247,12 +10252,12 @@ fn drawPivot(area: dvui.Rect.Physical) void {
 /// chooses the point the object turns about. In a sketch, the sketch's
 /// point under the pointer (none: nothing changes); for line art, the
 /// place clicked.
-fn xfChoosePivot(at: geom.Point) void {
-    if (skItem()) |it| {
+pub fn xfChoosePivot(at: geom.Point) void {
+    if (sketch_mode.skItem()) |it| {
         const obj = skSelectedObject(it) orelse return;
-        const t = skTarget() orelse return;
+        const t = sketch_mode.skTarget() orelse return;
         switch (t.pick) {
-            .point => |r| if (skEdit(.{ .object_pivot = .{ .object = obj, .point = r } }) != null) tell("Turns about the point clicked (Pivot at center in Properties goes back). "),
+            .point => |r| if (sketch_mode.skEdit(.{ .object_pivot = .{ .object = obj, .point = r } }) != null) tell("Turns about the point clicked (Pivot at center in Properties goes back). "),
             else => {},
         }
         return;
@@ -10280,9 +10285,9 @@ fn xfChoosePivot(at: geom.Point) void {
 
 /// The chosen object's transform and its origin on the sheet, if it is
 /// one that has a transform.
-fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affine } {
+pub fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affine } {
     // In the sketch editor: the object chosen there.
-    if (skItem()) |it| {
+    if (sketch_mode.skItem()) |it| {
         const obj = skSelectedObject(it) orelse return null;
         const g = it.sketch.groups.get(obj) catch return null;
         const lp = skl.library.pivotOf(it.sketch, dvui.currentWindow().arena(), obj) catch return null;
@@ -10316,12 +10321,12 @@ fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affin
 
 /// Sets the chosen object's transform (one step per drag).
 fn setXfTarget(xf: geom.Transform) void {
-    if (skItem()) |it| {
+    if (sketch_mode.skItem()) |it| {
         const obj = skSelectedObject(it) orelse return;
-        const saved = sk_edit_merge;
-        sk_edit_merge = mergeKey(.{ "xfDrag", it.item.id, obj });
-        defer sk_edit_merge = saved;
-        _ = skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } });
+        const saved = sketch_ops.sk_edit_merge;
+        sketch_ops.sk_edit_merge = mergeKey(.{ "xfDrag", it.item.id, obj });
+        defer sketch_ops.sk_edit_merge = saved;
+        _ = sketch_mode.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } });
         return;
     }
     switch (doc.state.context) {
@@ -10338,7 +10343,7 @@ fn setXfTarget(xf: geom.Transform) void {
 /// origin (Shift: to 15°), a skew along the object's own x by how far the
 /// pointer went across, or a scale by how far out it went along each of
 /// its axes (Shift: both alike).
-fn xfDragTo(at: geom.Point, shift: bool, px: dvui.Point.Physical) void {
+pub fn xfDragTo(at: geom.Point, shift: bool, px: dvui.Point.Physical) void {
     if (xf_drag) |*dd| if (!dd.moved) {
         // A few pixels before it counts as a drag (less: a click, which
         // chooses the pivot).
@@ -10993,14 +10998,14 @@ const Paint = union(enum) {
     }
 };
 
-fn uvOf(m: geom.Affine, q: geom.Point) @Vector(2, f32) {
+pub fn uvOf(m: geom.Affine, q: geom.Point) @Vector(2, f32) {
     const t = m.apply(q);
     return .{ @floatCast(t.x), @floatCast(t.y) };
 }
 
 /// The texture of the document's image file `id` (made once from its
 /// bytes, and kept by DVUI); null when it is gone or cannot be read.
-fn imageFileTexture(id: layout.model.ObjectId) ?dvui.Texture {
+pub fn imageFileTexture(id: layout.model.ObjectId) ?dvui.Texture {
     const i = doc.state.model.imageFileIndex(id) orelse return null;
     const f = doc.state.model.image_files.items[i];
     const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = f.data, .name = f.name } };
@@ -11465,7 +11470,7 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
     for (s.geometry.items) |g| {
         if (g.removed) continue;
         switch (g.kind) {
-            .point => |p| if (sel) skDot(toPx(area, pi, at, skVal(s, p)), 2 * px, colour),
+            .point => |p| if (sel) sketch_draw.skDot(toPx(area, pi, at, sketch_mode.skVal(s, p)), 2 * px, colour),
             .segment, .circle, .arc, .ellipse, .bezier, .polar_grid, .tessellation => {
                 var segs: std.ArrayList(geom.Segment) = .empty;
                 s.appendSegments(a, g, &segs) catch return;
@@ -12360,7 +12365,7 @@ pub const FigureTris = struct {
     /// informational fill (screen units) instead of drawn as ink.
     cutouts: []const []const geom.Point = &.{},
 };
-fn figureTris(fi: usize) ?FigureTris {
+pub fn figureTris(fi: usize) ?FigureTris {
     const f = doc.state.model.figures.items[fi];
     if (doc.figure_tris.get(f.id)) |t| if (t.paths == f.paths.ptr) return t;
     const out = trisOfFigure(f) orelse return null;
@@ -12368,7 +12373,7 @@ fn figureTris(fi: usize) ?FigureTris {
     return out;
 }
 
-fn figureDraftTris(fi: usize) ?FigureTris {
+pub fn figureDraftTris(fi: usize) ?FigureTris {
     var f = doc.state.model.figures.items[fi];
     if (doc.figure_draft_tris.get(f.id)) |t| if (t.paths == f.draft.ptr) return t;
     f.paths = f.draft;
@@ -12387,7 +12392,7 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
         if (p.cutout) |cs| {
             for (cs) |ct| {
                 var pts: std.ArrayList(geom.Point) = .empty;
-                for (ct.segments) |seg| flatten(a, &pts, seg, figure_tol) catch {};
+                for (ct.segments) |seg| flatten(a, &pts, seg, sketch_palette.figure_tol) catch {};
                 cut.append(a, pts.items) catch return null;
             }
             if (p.stroke == null) continue;
@@ -12398,7 +12403,7 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
     }
     var g = f;
     g.paths = inked.items;
-    const shapes = layout.figure.ink(a, g, figure_tol) catch return null;
+    const shapes = layout.figure.ink(a, g, sketch_palette.figure_tol) catch return null;
     const fills = a.alloc(layout.art.Fill, shapes.len) catch return null;
     const tris = a.alloc([]const [3]geom.Point, shapes.len) catch return null;
     for (shapes, fills, tris) |sh, *c, *t| {
@@ -12409,17 +12414,17 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
         const lines = a.alloc([]const geom.Point, sh.outline.wires.len) catch return null;
         for (sh.outline.wires, lines) |ct, *l| {
             var pts: std.ArrayList(geom.Point) = .empty;
-            for (ct.segments) |seg| flatten(a, &pts, seg, figure_tol) catch {};
+            for (ct.segments) |seg| flatten(a, &pts, seg, sketch_palette.figure_tol) catch {};
             l.* = pts.items;
         }
-        const region = geom.fill.nonzero(a, lines, figure_tol * 0.1) catch {
+        const region = geom.fill.nonzero(a, lines, sketch_palette.figure_tol * 0.1) catch {
             t.* = &.{};
             continue;
         };
         t.* = region.triangles;
     }
     // Its bounds are its whole ink's, as placement measures them.
-    const bounds = if (cut.items.len == 0) layout.figure.inkBounds(shapes) else layout.figure.inkBounds(layout.figure.ink(a, f, figure_tol) catch return null);
+    const bounds = if (cut.items.len == 0) layout.figure.inkBounds(shapes) else layout.figure.inkBounds(layout.figure.ink(a, f, sketch_palette.figure_tol) catch return null);
     return .{ .paths = f.paths.ptr, .bounds = bounds, .fills = fills, .tris = tris, .cutouts = cut.items };
 }
 
@@ -12428,7 +12433,7 @@ fn drawFigureInk(area: dvui.Rect.Physical, fi: usize, ink: geom.Box, alpha: f32)
     drawFigureTris(area, figureTris(fi) orelse return, ink, alpha);
 }
 
-fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, alpha: f32) void {
+pub fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, alpha: f32) void {
     const fb = ft.bounds;
     if (fb.isEmpty() or !(fb.width() > 0) or !(fb.height() > 0)) return;
     const sx = ink.width() / fb.width();
@@ -13727,7 +13732,7 @@ fn imagePrompt() void {
 
 /// Asks for an image file (the system's dialog) and keeps it in the
 /// document; its index among the document's images.
-fn pickImageFile() ?usize {
+pub fn pickImageFile() ?usize {
     const path = (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Import an image", .filters = &.{ "*.png", "*.jpg", "*.jpeg" }, .filter_description = "PNG or JPEG images" }) catch null) orelse return null;
     return importImageFile(path);
 }
@@ -14448,25 +14453,25 @@ pub fn snapGridOn() bool {
 }
 
 /// The same for snapping to objects.
-fn snapObjectsOn() bool {
+pub fn snapObjectsOn() bool {
     return snap_objects != altHeld();
 }
 
-fn altHeld() bool {
+pub fn altHeld() bool {
     if (dvui.backend.kind != .sdl3) return false;
     const c = dvui.backend.c;
     return (c.SDL_GetModState() & c.SDL_KMOD_ALT) != 0;
 }
 
 /// The grid step drags snap to now (canvas mm), or null when they do not.
-fn snapStep() ?f64 {
+pub fn snapStep() ?f64 {
     if (!snapGridOn() or !ViewLayer.grid.shown() or !(doc.state.view.ppm > 0)) return null;
     const st = nudgeStep(false);
     return if (st > 0 and std.math.isFinite(st)) st else null;
 }
 
 /// How near a target pulls (canvas mm): 8 px at the zoom.
-fn snapTol() f64 {
+pub fn snapTol() f64 {
     return if (doc.state.view.ppm > 0) 8 / doc.state.view.ppm else 0;
 }
 
@@ -14556,7 +14561,7 @@ fn snap(p: geom.Point) geom.Point {
 /// construction line, along it; to a crossing or a point, a ring; to the
 /// grid, a line across the canvas.
 fn drawSnapGuides(area: dvui.Rect.Physical) void {
-    const dragging = doc.engage_drag != null or doc.resize_drag != null or (doc.sel_press != null and doc.sel_press.?.moved) or doc.state.moving != null or (doc.state.drag != null and !band_drag) or (doc.sk_drag != null and doc.sk_drag.?.moved) or (sk_pull != null and sk_pull.?.moved) or (sk_seg_drag != null and sk_seg_drag.?.moved) or (sk_path_drag != null and sk_path_drag.?.moved);
+    const dragging = doc.engage_drag != null or doc.resize_drag != null or (doc.sel_press != null and doc.sel_press.?.moved) or doc.state.moving != null or (doc.state.drag != null and !band_drag) or (doc.sk_drag != null and doc.sk_drag.?.moved) or (sketch_mode.sk_pull != null and sketch_mode.sk_pull.?.moved) or (sketch_mode.sk_seg_drag != null and sketch_mode.sk_seg_drag.?.moved) or (sketch_mode.sk_path_drag != null and sketch_mode.sk_path_drag.?.moved);
     if (!dragging) {
         snap_guide = .{};
         return;
@@ -14626,7 +14631,7 @@ fn updateModeStack() void {
     } else if (doc.sketch_edit != null) {
         push(&st, &n, kmode("sketch"));
         push(&st, &n, kmode("view"));
-        if (sk_summary) push(&st, &n, kmode("sketch.summary"));
+        if (sketch_mode.sk_summary) push(&st, &n, kmode("sketch.summary"));
     } else if (doc.panel_edit != null) {
         push(&st, &n, kmode("panel-edit"));
         push(&st, &n, kmode("view"));
@@ -14927,11 +14932,11 @@ fn offerLabel(b: keymap.R.Binding) []const u8 {
     }
     if (b.action == kact("sketch.tool.*")) {
         const n: u8 = @intCast(b.arg);
-        if (std.enums.fromInt(SkTool, n)) |tl| return skToolName(tl);
+        if (std.enums.fromInt(SkTool, n)) |tl| return sketch_palette.skToolName(tl);
     }
     const name = keymap.R.actionName(b.action);
     // A constraint's key: its kind's label, as on the ribbon.
-    inline for (sk_constrain_kinds) |k| if (k.key_action) |ka| if (b.action == kact(ka)) return ui_labels.of(k.id) orelse k.id;
+    inline for (sketch_palette.sk_constrain_kinds) |k| if (k.key_action) |ka| if (b.action == kact(ka)) return ui_labels.of(k.id) orelse k.id;
     if (b.action == kact("sketch.constraint.horizontal-vertical")) return ui_labels.get("sketch.constrain.horizontal-vertical");
     if (b.action == kact("sketch.constraint.radius-diameter")) return ui_labels.get("sketch.constrain.radius-diameter");
     return ui_labels.of(name) orelse name;
@@ -15225,11 +15230,11 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         // canvas's own (selects the track, or puts the cursor in its
         // text), as anywhere else.
         if (doc.sketch_edit != null) {
-            if (!sketchLetsGo(e, area)) {
-                sketchEvent(e, box, area);
+            if (!sketch_draw.sketchLetsGo(e, area)) {
+                sketch_draw.sketchEvent(e, box, area);
                 continue;
             }
-            leaveSketch();
+            sketch_mode.leaveSketch();
         }
         if (doc.panel_edit != null) {
             panelEditEvent(e, box, area);
@@ -16313,7 +16318,7 @@ fn editGridSketch() bool {
         .panel => |pi| doc.state.model.spaceOf(pi),
     };
     for (doc.state.model.spaces.items[space].sketch_views.items, 0..) |v, k| if (v.sketch == g.sketch) {
-        enterSketch(.{ .space = space, .index = k });
+        sketch_mode.enterSketch(.{ .space = space, .index = k });
         return true;
     };
     tell("The array's sketch is not placed in this space. ");
@@ -16516,8 +16521,8 @@ fn pick(at: geom.Point) void {
     }
     if (viewUnder(at)) |v| doc.state.context = v;
     // A sketch, by its box; a second click on it soon after enters it.
-    if (sketchUnder(at)) |sr| {
-        pickSketch(sr);
+    if (sketch_mode.sketchUnder(at)) |sr| {
+        sketch_mode.pickSketch(sr);
         if (doc.sketch_edit != null) return;
     }
     for (0..doc.state.model.parentCount()) |k| {
@@ -17181,7 +17186,7 @@ fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
 pub fn toolPalette() void {
     const saved_group = pushGroup("tool");
     defer popGroup(saved_group);
-    if (doc.sketch_edit != null) return sketchPalette();
+    if (doc.sketch_edit != null) return sketch_palette.sketchPalette();
     var col = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
     defer col.deinit();
     // (The shape to draw is chosen in Add shape's drop, not here.)
@@ -17381,7 +17386,7 @@ fn showTool(applies: bool) bool {
 }
 
 /// Faint while drawn, unless it applies; the alpha before, to restore.
-fn faintUnless(applies: bool) f32 {
+pub fn faintUnless(applies: bool) f32 {
     return dvui.alpha(if (applies) 1 else 0.4);
 }
 
@@ -17604,7 +17609,7 @@ pub fn buttonHandled(name: []const u8) bool {
 }
 
 /// The actions buttons stand for, on the context. Whether it was one.
-fn runButtonAction(inv: keymap.Invocation) bool {
+pub fn runButtonAction(inv: keymap.Invocation) bool {
     guideHeard(keymap.R.actionName(inv.action));
     gen_objects.extHeard(keymap.R.actionName(inv.action));
     switch (inv.action) {
@@ -18688,11 +18693,11 @@ const handlers_shell = [_]ButtonHandler{
     handler("ribbon.drop.sketch-tool", struct {
         fn f(arg: i32) void {
             const g: usize = @intCast(arg);
-            if (g >= sk_geo_tools.len) return;
+            if (g >= sketch_mode.sk_geo_tools.len) return;
             // Its ▾ again: shut.
-            const same = ribbon_pane.drop_open == .sketch_tool and drop_sk_group == g;
-            drop_sk_group = g;
-            ribbon_pane.drop_anchor.set(.sketch_tool, sk_key_rects[g]);
+            const same = ribbon_pane.drop_open == .sketch_tool and sketch_palette.drop_sk_group == g;
+            sketch_palette.drop_sk_group = g;
+            ribbon_pane.drop_anchor.set(.sketch_tool, sketch_palette.sk_key_rects[g]);
             if (same) ribbon_pane.openDrop(.sketch_tool) else {
                 ribbon_pane.drop_open = null;
                 ribbon_pane.openDrop(.sketch_tool);
@@ -18892,7 +18897,7 @@ const handlers_shell = [_]ButtonHandler{
     handler("views.new-sketch", struct {
         fn f(_: i32) void {
             tab_add_leaf = null;
-            newSketchInOwnSpace();
+            sketch_mode.newSketchInOwnSpace();
         }
     }.f),
     handler("tool.insert-figure", struct {
@@ -18950,7 +18955,7 @@ const handlers_shell = [_]ButtonHandler{
 const handlers_sketch = [_]ButtonHandler{
     handler("external.face.*", struct {
         fn f(arg: i32) void {
-            if (arg >= 0) skAddExternalFace(@intCast(arg));
+            if (arg >= 0) sketch_palette.skAddExternalFace(@intCast(arg));
         }
     }.f),
     handler("constrain-menu.horizontal", struct {
@@ -19094,131 +19099,131 @@ const handlers_sketch = [_]ButtonHandler{
     // The sketch editor.
     handler("sketch.summary.accept-and-leave", struct {
         fn f(_: i32) void {
-            finishSketch();
+            sketch_mode.finishSketch();
         }
     }.f),
     handler("sketch.summary.back-to-sketching", struct {
         fn f(_: i32) void {
-            sk_summary = false;
+            sketch_mode.sk_summary = false;
         }
     }.f),
     handler("wire.hold-length", struct {
         fn f(_: i32) void {
-            const w = skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
-            skHoldWireLength(w, false);
+            const w = sketch_draw.skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
+            sketch_draw.skHoldWireLength(w, false);
         }
     }.f),
     handler("path.hold-length", struct {
         fn f(_: i32) void {
-            const w = skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
-            skHoldWireLength(w, false);
+            const w = sketch_draw.skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
+            sketch_draw.skHoldWireLength(w, false);
         }
     }.f),
     handler("wire.hold-part-length", struct {
         fn f(_: i32) void {
-            const it = skItem() orelse return;
-            const w = skSelectedWire(it.sketch) orelse return;
-            skHoldWireLength(w, true);
+            const it = sketch_mode.skItem() orelse return;
+            const w = sketch_draw.skSelectedWire(it.sketch) orelse return;
+            sketch_draw.skHoldWireLength(w, true);
         }
     }.f),
     handler("wire.remove-marks", struct {
         fn f(_: i32) void {
-            const it = skItem() orelse return;
-            const w = skSelectedWire(it.sketch) orelse return;
+            const it = sketch_mode.skItem() orelse return;
+            const w = sketch_draw.skSelectedWire(it.sketch) orelse return;
             doc.sk_sel.clearRetainingCapacity();
-            if (skEdit(.{ .unwire = w }) != null) tell("The marks are off the path. ");
+            if (sketch_mode.skEdit(.{ .unwire = w }) != null) tell("The marks are off the path. ");
         }
     }.f),
     handler("sketch.palette.select", struct {
         fn f(_: i32) void {
-            sk_tool = .none;
-            sk_ink_tool = .none;
+            sketch_mode.sk_tool = .none;
+            sketch_mode.sk_ink_tool = .none;
             doc.sk_nclicks = 0;
         }
     }.f),
     handler("sketch.palette.construction", struct {
         fn f(_: i32) void {
-            skToggleConstruction();
+            sketch_mode.skToggleConstruction();
         }
     }.f),
     handler("sketch.palette.*", struct {
         fn f(arg: i32) void {
             const g: usize = @intCast(arg);
-            if (g >= sk_geo_tools.len) return;
-            const want = sk_geo_last[g];
-            skChooseTool(if (skToolAllowed(want)) want else sk_geo_tools[g][0]);
+            if (g >= sketch_mode.sk_geo_tools.len) return;
+            const want = sketch_mode.sk_geo_last[g];
+            sketch_mode.skChooseTool(if (sketch_mode.skToolAllowed(want)) want else sketch_mode.sk_geo_tools[g][0]);
         }
     }.f),
     handler("tessellate.triangles", struct {
         fn f(arg: i32) void {
-            tess_sides = @intCast(arg);
+            sketch_mode.tess_sides = @intCast(arg);
         }
     }.f),
     handler("tessellate.squares", struct {
         fn f(arg: i32) void {
-            tess_sides = @intCast(arg);
+            sketch_mode.tess_sides = @intCast(arg);
         }
     }.f),
     handler("tessellate.hexagons", struct {
         fn f(arg: i32) void {
-            tess_sides = @intCast(arg);
+            sketch_mode.tess_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.triangle", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.square", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.pentagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.hexagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.heptagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.octagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("sketch.transform", struct {
         fn f(_: i32) void {
-            skToggleTransform();
+            sketch_mode.skToggleTransform();
         }
     }.f),
     handler("sketch.tool.*", struct {
         fn f(arg: i32) void {
-            skChooseTool(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))));
+            sketch_mode.skChooseTool(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))));
             // Chosen from its tool's strip: the strip shuts.
             if (ribbon_pane.drop_open == .sketch_tool) ribbon_pane.drop_open = null;
         }
     }.f),
     handler("sketch.constrain.*", struct {
         fn f(arg: i32) void {
-            skConstrain(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))), canvasArea());
+            sketch_ops.skConstrain(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))), sketch_palette.canvasArea());
         }
     }.f),
     handler("sketch.show.ink-only", struct {
         fn f(_: i32) void {
-            skToggleInkOnly();
+            sketch_mode.skToggleInkOnly();
         }
     }.f),
     handler("sketch.end.update", struct {
         fn f(_: i32) void {
-            if (doc.sketch_edit) |r| skAccept(r.sketch);
+            if (doc.sketch_edit) |r| sketch_mode.skAccept(r.sketch);
         }
     }.f),
     handler("ink.new-drawing", struct {
@@ -19238,26 +19243,26 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.end.discard", struct {
         fn f(_: i32) void {
-            skDiscard();
+            sketch_mode.skDiscard();
         }
     }.f),
     handler("sketch.end.finish", struct {
         fn f(_: i32) void {
-            finishSketch();
+            sketch_mode.finishSketch();
         }
     }.f),
     handler("sketch-mode.finish-sketch", struct {
         fn f(_: i32) void {
             doc.sk_nclicks = 0;
-            sk_summary = true;
+            sketch_mode.sk_summary = true;
         }
     }.f),
     handler("sketch-mode.*", struct {
         fn f(arg: i32) void {
-            const it = skItem() orelse return;
+            const it = sketch_mode.skItem() orelse return;
             const ci: usize = @intCast(arg);
             if (ci >= it.sketch.constraints.items.len) return;
-            _ = skEdit(.{ .reference = .{ .c = @intCast(ci), .on = it.sketch.constraints.items[ci].driving } });
+            _ = sketch_mode.skEdit(.{ .reference = .{ .c = @intCast(ci), .on = it.sketch.constraints.items[ci].driving } });
         }
     }.f),
     handler("constraints.constraint", struct {
@@ -19270,12 +19275,12 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.fill", struct {
         fn f(_: i32) void {
-            skFill();
+            sketch_mode.skFill();
         }
     }.f),
     handler("fill.new-fill-style", struct {
         fn f(_: i32) void {
-            newFillStyle();
+            sketch_mode.newFillStyle();
         }
     }.f),
     handler("fill.import-image", struct {
@@ -19293,27 +19298,27 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.ink", struct {
         fn f(_: i32) void {
-            skInk();
+            sketch_mode.skInk();
         }
     }.f),
     handler("sketch.stroke-tool", struct {
         fn f(_: i32) void {
-            skStroke();
+            sketch_mode.skStroke();
         }
     }.f),
     handler("sketch.fill-tool", struct {
         fn f(_: i32) void {
-            skToggleInkTool(.fill);
+            sketch_mode.skToggleInkTool(.fill);
         }
     }.f),
     handler("ink.new-stroke-style", struct {
         fn f(_: i32) void {
-            newStrokeStyle();
+            sketch_mode.newStrokeStyle();
         }
     }.f),
     handler("sketch.caption", struct {
         fn f(_: i32) void {
-            skAddCaption();
+            sketch_mode.skAddCaption();
         }
     }.f),
     handler("sketch.connect", struct {
@@ -19323,22 +19328,22 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.divide", struct {
         fn f(_: i32) void {
-            skDividePath();
+            sketch_draw.skDividePath();
         }
     }.f),
     handler("sketch-mode.constraint", struct {
         fn f(arg: i32) void {
-            skPickConstraint(@intCast(arg));
+            sketch_palette.skPickConstraint(@intCast(arg));
         }
     }.f),
     handler("sketch-mode.constraint-object", struct {
         fn f(arg: i32) void {
-            skFlashRef(arg);
+            sketch_palette.skFlashRef(arg);
         }
     }.f),
     handler("sketch-mode.remove-constraint", struct {
         fn f(arg: i32) void {
-            _ = skEdit(.{ .unconstrain = @intCast(arg) });
+            _ = sketch_mode.skEdit(.{ .unconstrain = @intCast(arg) });
             doc.sk_sel.clearRetainingCapacity();
         }
     }.f),
@@ -19349,10 +19354,10 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.parameters.remove-parameter", struct {
         fn f(arg: i32) void {
-            const it = skItem() orelse return;
+            const it = sketch_mode.skItem() orelse return;
             const k: usize = @intCast(arg);
             if (k >= it.sketch.params.items.len) return;
-            _ = skEdit(.{ .unparam = it.sketch.params.items[k].name });
+            _ = sketch_mode.skEdit(.{ .unparam = it.sketch.params.items[k].name });
         }
     }.f),
     handler("sketch.parameters.set", struct {
@@ -19367,7 +19372,7 @@ const handlers_sketch = [_]ButtonHandler{
                 .sketch => |v| v,
                 else => return,
             };
-            editInOwnSpace(.{ .space = v.space, .index = v.index });
+            sketch_mode.editInOwnSpace(.{ .space = v.space, .index = v.index });
         }
     }.f),
     handler("sketch-inset.make-panel", struct {
@@ -19403,7 +19408,7 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketches.new-sketch", struct {
         fn f(_: i32) void {
-            newSketchInOwnSpace();
+            sketch_mode.newSketchInOwnSpace();
         }
     }.f),
     handler("sketch.edit-in-its-own-space", struct {
@@ -19416,7 +19421,7 @@ const handlers_sketch = [_]ButtonHandler{
                 tell("The sketch's own space was not made. ");
                 return;
             };
-            openHome(home);
+            sketch_mode.openHome(home);
         }
     }.f),
     handler("sketch.place-an-inset-here", struct {
@@ -19449,7 +19454,7 @@ const handlers_sketch = [_]ButtonHandler{
                 else => return,
             };
             const fp = figurePlaceAt(c.space, c.index) orelse return;
-            showFigure(fp.figure);
+            sketch_palette.showFigure(fp.figure);
         }
     }.f),
     handler("figure-place.apply-border", struct {
@@ -19476,8 +19481,8 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("transform.pivot-centre", struct {
         fn f(arg: i32) void {
-            if (skItem()) |it| {
-                if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_pivot = .{ .object = obj, .point = null } });
+            if (sketch_mode.skItem()) |it| {
+                if (skSelectedObject(it)) |obj| _ = sketch_mode.skEdit(.{ .object_pivot = .{ .object = obj, .point = null } });
                 return;
             }
             switch (doc.state.context) {
@@ -19497,8 +19502,8 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("transform.reset", struct {
         fn f(arg: i32) void {
-            if (skItem()) |it| {
-                if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_transform = .{ .object = obj, .xf = .identity } });
+            if (sketch_mode.skItem()) |it| {
+                if (skSelectedObject(it)) |obj| _ = sketch_mode.skEdit(.{ .object_transform = .{ .object = obj, .xf = .identity } });
                 return;
             }
             switch (doc.state.context) {
@@ -19523,7 +19528,7 @@ const handlers_sketch = [_]ButtonHandler{
                 .art => |l| l,
                 else => return,
             };
-            showFigure(doc.state.model.panels.items[l.panel].art.items[l.index].figure);
+            sketch_palette.showFigure(doc.state.model.panels.items[l.panel].art.items[l.index].figure);
         }
     }.f),
     handler("figure.remove-figure", struct {
@@ -19569,7 +19574,7 @@ const handlers_sketch = [_]ButtonHandler{
             const pi = contextPanel() orelse return;
             const pn = doc.state.model.panels.items[pi];
             const si = doc.state.model.sketchIndex(pn.sketch) orelse return;
-            enterSketchAt(si, doc.state.model.spaceOf(pi), pn.sketch_at);
+            sketch_mode.enterSketchAt(si, doc.state.model.spaceOf(pi), pn.sketch_at);
             doc.state.context = .{ .panel = pi };
         }
     }.f),
@@ -20300,17 +20305,17 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("object.explode", struct {
         fn f(_: i32) void {
-            const it = skItem() orelse return;
+            const it = sketch_mode.skItem() orelse return;
             const obj = skSelectedObject(it) orelse return;
             if (!skl.library.isObject(it.sketch, obj)) return;
             doc.sk_sel.clearRetainingCapacity();
-            if (skEdit(.{ .explode = obj }) != null) tell("Exploded: its geometry and constraints are ordinary now, as they were. ");
+            if (sketch_mode.skEdit(.{ .explode = obj }) != null) tell("Exploded: its geometry and constraints are ordinary now, as they were. ");
         }
     }.f),
     handler("references3d.add-a-3d-reference", struct {
         fn f(_: i32) void {
             const path = (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Add a 3D reference", .filters = &.{ "*.step", "*.stp", "*.stl", "*.3mf" }, .filter_description = "STEP, STL and 3MF files" }) catch null) orelse return;
-            addReference3d(path);
+            sketch_palette.addReference3d(path);
         }
     }.f),
     handler("reference3d.remove", struct {
@@ -20345,7 +20350,7 @@ const handlers_canvas = [_]ButtonHandler{
             const ps = doc.state.model.proto(id).sketch orelse return;
             const fr = doc.state.model.sketchIndex(ps.from) orelse return;
             act(.applySketch, .{ id, fr, ps.width_param, ps.height_param, ps.offset }) catch |err| {
-                tell(applyError(err));
+                tell(sketch_palette.applyError(err));
             };
         }
     }.f),
@@ -20357,18 +20362,18 @@ const handlers_canvas = [_]ButtonHandler{
     handler("prototype.sketch.apply-sketch-to-this-prototype", struct {
         fn f(_: i32) void {
             const id = contextPrototype() orelse return;
-            if (proto_sk_choice >= doc.state.model.sketches.items.len) return;
-            const params = doc.state.model.sketches.items[proto_sk_choice].sketch.params.items;
+            if (sketch_palette.proto_sk_choice >= doc.state.model.sketches.items.len) return;
+            const params = doc.state.model.sketches.items[sketch_palette.proto_sk_choice].sketch.params.items;
             // Choice 0 is no parameter: the sketch keeps its one size.
-            if (proto_sk_w > params.len or proto_sk_h > params.len) return;
-            const wn: []const u8 = if (proto_sk_w == 0) "" else params[proto_sk_w - 1].name;
-            const hn: []const u8 = if (proto_sk_h == 0) "" else params[proto_sk_h - 1].name;
-            const off: geom.Point = .{ .x = proto_sk_off[0], .y = proto_sk_off[1] };
-            if (act(.applySketch, .{ id, proto_sk_choice, wn, hn, off })) {
+            if (sketch_palette.proto_sk_w > params.len or sketch_palette.proto_sk_h > params.len) return;
+            const wn: []const u8 = if (sketch_palette.proto_sk_w == 0) "" else params[sketch_palette.proto_sk_w - 1].name;
+            const hn: []const u8 = if (sketch_palette.proto_sk_h == 0) "" else params[sketch_palette.proto_sk_h - 1].name;
+            const off: geom.Point = .{ .x = sketch_palette.proto_sk_off[0], .y = sketch_palette.proto_sk_off[1] };
+            if (act(.applySketch, .{ id, sketch_palette.proto_sk_choice, wn, hn, off })) {
                 const now = doc.state.model.proto(id).sketch.?.centred;
-                if (now != proto_sk_centred) actV(.setPrototypeSketchCentred, .{ id, proto_sk_centred });
+                if (now != sketch_palette.proto_sk_centred) actV(.setPrototypeSketchCentred, .{ id, sketch_palette.proto_sk_centred });
                 tell("Applied: the prototype has its own copy of the sketch. ");
-            } else |err| tell(applyError(err));
+            } else |err| tell(sketch_palette.applyError(err));
         }
     }.f),
     handler("panel.demote", struct {
@@ -20388,7 +20393,7 @@ const handlers_canvas = [_]ButtonHandler{
 const button_handlers = handlers_shell ++ handlers_sketch ++ handlers_canvas ++ sheet_view.handlers_sheet ++ manufacture_view.handlers_manufacture;
 
 /// The context panel (a grid's or an instance's too), if any.
-fn contextPanel() ?usize {
+pub fn contextPanel() ?usize {
     return switch (doc.state.context) {
         .panel => |pi| pi,
         .grid => |g| g.parent.panelIndex(),
@@ -20493,20 +20498,20 @@ fn contextSpace() usize {
 
 /// The parameter that turns the selected construction curve's output on
 /// set from its field (Enter there, or its Set button).
-fn skSetPhysicalWhen() void {
+pub fn skSetPhysicalWhen() void {
     const g = doc.sk_pw_for orelse return;
-    const name = std.mem.trim(u8, std.mem.sliceTo(&sk_pw_text, 0), " ");
+    const name = std.mem.trim(u8, std.mem.sliceTo(&sketch_palette.sk_pw_text, 0), " ");
     if (name.len > 0 and !skl.expr.validName(name)) {
         tell("Not a parameter name. ");
         return;
     }
-    _ = skEdit(.{ .physical_when = .{ .g = g, .param = name } });
+    _ = sketch_mode.skEdit(.{ .physical_when = .{ .g = g, .param = name } });
 }
 
 /// A sketch parameter set from its field, "name = expression" (Enter
 /// there, or its Set button).
-fn skSetParam() void {
-    const line = std.mem.sliceTo(&sk_param_text, 0);
+pub fn skSetParam() void {
+    const line = std.mem.sliceTo(&sketch_palette.sk_param_text, 0);
     const eq = std.mem.indexOfScalar(u8, line, '=') orelse {
         tell("Write a parameter as name = expression. ");
         return;
@@ -20517,8 +20522,8 @@ fn skSetParam() void {
         tell("A parameter's name is a letter or _, then letters, digits or _ (not a function's name). ");
         return;
     }
-    _ = skEdit(.{ .param = .{ .name = name, .expr = text } });
-    @memset(&sk_param_text, 0);
+    _ = sketch_mode.skEdit(.{ .param = .{ .name = name, .expr = text } });
+    @memset(&sketch_palette.sk_param_text, 0);
 }
 
 /// The context prototype.
@@ -21003,7 +21008,7 @@ fn properties() !void {
         .plans, .plan, .materials, .material => {},
         else => return manufacture_view.planEditor(@fromBackingInt(@intCast(vl.views[vl.active].target))),
     };
-    if (doc.sketch_edit != null) return sketchModeProperties();
+    if (doc.sketch_edit != null) return sketch_palette.sketchModeProperties();
     // A constraint chosen in the Browser is the picked one.
     if (doc.state.context == .constraint) doc.picked_constraint = doc.state.context.constraint;
     if (pickedConstraintProperties()) return;
@@ -21073,7 +21078,7 @@ fn properties() !void {
             }
             actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
             panelFoldProps(pi);
-            if (panel.sketch != .none) sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
+            if (panel.sketch != .none) sketch_palette.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
             if (doc.state.model.spaces.items.len > 0) if (layerChoice(doc.state.model.spaceOf(pi), panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
             var cutouts: usize = 0;
             for (panel.art.items) |pa| {
@@ -21190,7 +21195,7 @@ fn properties() !void {
         },
         .tile => |id| {
             try tileProperties(id);
-            tileSketchParams(id);
+            sketch_palette.tileSketchParams(id);
             if (!expr_first) try style_props.expressionProperties();
         },
         .art => |l| try artProperties(l.panel, l.index),
@@ -21201,21 +21206,21 @@ fn properties() !void {
         .image => |im| try imageProperties(im.space, im.index),
         .figure_place => |c| figurePlaceProperties(c.space, c.index),
         .guide => |g| guideProperties(g.space, g.index),
-        .sketch => |sc| sketchProperties(sc.space, sc.index),
-        .sketches => sketchesProperties(),
-        .sketch_def => |i| sketchDefProperties(i),
-        .figures => figuresProperties(),
-        .figure_def => |i| figureProperties(i),
-        .image_files => imageFilesProperties(),
-        .image_file => |i| imageFileProperties(i),
-        .references3d => references3dProperties(),
-        .reference3d => |i| reference3dProperties(i),
+        .sketch => |sc| sketch_palette.sketchProperties(sc.space, sc.index),
+        .sketches => sketch_palette.sketchesProperties(),
+        .sketch_def => |i| sketch_palette.sketchDefProperties(i),
+        .figures => sketch_palette.figuresProperties(),
+        .figure_def => |i| sketch_palette.figureProperties(i),
+        .image_files => sketch_palette.imageFilesProperties(),
+        .image_file => |i| sketch_palette.imageFileProperties(i),
+        .references3d => sketch_palette.references3dProperties(),
+        .reference3d => |i| sketch_palette.reference3dProperties(i),
         .generated => |id| gen_objects.generatedProperties(id),
         .grid => |g| try gridProperties(g.parent, g.index),
         .prototypes => propText("Prototypes", "{d}", .{doc.state.model.prototypes.items.len}, 1),
         .prototype => |id| {
             try prototypeProperties(id);
-            prototypeSketch(id);
+            sketch_palette.prototypeSketch(id);
         },
         .flows => flow_view.flowsProperties(),
         .flow => |id| flow_view.flowProperties(id),
@@ -21617,7 +21622,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     keyButton(@src(), "make-pieces-from-a-sheet", 0, .{ .id_extra = 798, .expand = .horizontal, .margin = .{ .y = 8 } });
     if (p.back == .none and p.back_of == .none) keyButton(@src(), "add-a-back-face", 0, .{ .id_extra = 799, .expand = .horizontal, .margin = .{ .y = 8 } });
 
-    prototypeSolids(id, p);
+    sketch_palette.prototypeSolids(id, p);
 
     heading("Art", .{}, 600);
     const art = p.art orelse {
@@ -21665,7 +21670,7 @@ fn captionConnectorProperties(caption: ObjectId) void {
 /// and its own bend radius and leads; then its connector style's stroke
 /// (none: annotation) and end marks, which every connection in that style
 /// shares.
-fn connectionProperties(ski: usize, ci: u32) void {
+pub fn connectionProperties(ski: usize, ci: u32) void {
     const m = &doc.state.model;
     const saved_group = pushGroup("connector");
     defer popGroup(saved_group);
@@ -21746,7 +21751,7 @@ fn connectionProperties(ski: usize, ci: u32) void {
 /// its two points), if any.
 /// The composite object (a polygon, an array) a selected piece of the
 /// sketch belongs to, if any.
-fn skSelectedObject(it: SkPlace) ?skl.GroupId {
+pub fn skSelectedObject(it: sketch_mode.SkPlace) ?skl.GroupId {
     for (doc.sk_sel.items) |p| {
         const g: skl.GeomId = switch (p) {
             .curve => |c| c,
@@ -21762,7 +21767,7 @@ fn skSelectedObject(it: SkPlace) ?skl.GroupId {
 
 /// A composite object's kind and construction properties: changing one
 /// makes it again where it is, one undo step.
-fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
+pub fn objectProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
     const saved_group = pushGroup("object");
     defer popGroup(saved_group);
     const g = it.sketch.groups.get(obj) catch return;
@@ -21785,7 +21790,7 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
     // chamfer's: the edges it joins place it.
     const placed_by_edges = g.kind == .library and (std.mem.eql(u8, g.type_name, skl.fillet.fillet_type) or std.mem.eql(u8, g.type_name, skl.fillet.chamfer_type));
     if (!placed_by_edges) if (transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
-        if (skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
+        if (sketch_mode.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
     };
     if (g.kind == .library) return libraryProperties(it, obj);
     if (g.kind == .tessellation) return tessellationProperties(it, obj);
@@ -21812,10 +21817,10 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
                 if (too_few and !told) {
                     sk_floor_told = .{ k, n };
                     tell(std.fmt.bufPrint(&sk_floor_buf, "Its bindings need at least {d} {s}: remove bindings first to go lower. ", .{ floor, f.prop }) catch "Too few for its bindings. ");
-                    sk_note = doc.state.status;
-                    sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
+                    sketch_mode.sk_note = doc.state.status;
+                    sketch_mode.sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
                 }
-                const set = n != v and !too_few and skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null;
+                const set = n != v and !too_few and sketch_mode.skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null;
                 // A macro's bind points may have gone (or come back).
                 if (!too_few) sk_floor_told = null;
                 if (set) refreshProblems();
@@ -21833,13 +21838,13 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
                         if (stale) _ = doc.sk_sel.orderedRemove(k2);
                     }
                     // The object stays in Properties.
-                    if (doc.sk_sel.items.len == 0) skSelectObject(it.sketch, obj, false, null);
+                    if (doc.sk_sel.items.len == 0) sketch_draw.skSelectObject(it.sketch, obj, false, null);
                 };
                 if (set and !skl.composite.isMacro(g.kind)) {
                     // Made again: its old pieces are gone, so one of its
                     // new ones is chosen, keeping it in Properties.
                     doc.sk_sel.clearRetainingCapacity();
-                    if (skItem()) |now| skSelectObject(now.sketch, obj, false, null);
+                    if (sketch_mode.skItem()) |now| sketch_draw.skSelectObject(now.sketch, obj, false, null);
                 }
             }
         }
@@ -21851,7 +21856,7 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
 /// parameter as the geometry measures it now, in a unit field (its unit
 /// in a pop-up beside it, kept per object); a value typed is applied, one
 /// step, nothing held after. Then Explode.
-fn libraryProperties(it: SkPlace, obj: skl.GroupId) void {
+fn libraryProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
     const g = it.sketch.groups.get(obj) catch return;
     propText(asElement("object.type"), "{s}", .{g.type_name}, 9760);
     if (std.mem.eql(u8, g.type_name, skl.library.picture_type)) pictureProperties(it, obj, g);
@@ -21866,10 +21871,10 @@ fn libraryProperties(it: SkPlace, obj: skl.GroupId) void {
         if (numberProp(label, shown, if (deg) -360 else 0.001, if (deg) 360 else 1e6, 9761 + k)) |nv| {
             const want = if (deg) nv * std.math.pi / 180 else nv;
             if (@abs(want - v) > 1e-12) {
-                if (skEdit(.{ .param_apply = .{ .object = obj, .param = id, .value = want } }) == null) {
+                if (sketch_mode.skEdit(.{ .param_apply = .{ .object = obj, .param = id, .value = want } }) == null) {
                     tell(std.fmt.bufPrint(&sk_floor_buf, "{s} cannot be {d}: a dimension holds it otherwise, or the shape cannot take it. ", .{ p.name, nv }) catch "That value cannot be applied. ");
-                    sk_note = doc.state.status;
-                    sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
+                    sketch_mode.sk_note = doc.state.status;
+                    sketch_mode.sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
                 }
                 return;
             }
@@ -21890,7 +21895,7 @@ fn pictureNamed(p: layout.model.TilePrototype, name: []const u8) bool {
 /// of that name gives each piece its own), the image it shows otherwise,
 /// and how its frame is held to its window (the quick starts, each only
 /// constraints added).
-fn pictureProperties(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
+fn pictureProperties(it: sketch_mode.SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
     const m = &doc.state.model;
     const a = dvui.currentWindow().arena();
     const link = it.sketch.pictureLink(obj);
@@ -21898,7 +21903,7 @@ fn pictureProperties(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) v
     const image: layout.model.ObjectId = if (link) |l| @fromBackingInt(@intCast(@as(u32, @intCast(l.image)))) else .none;
     next_element = "object.picture-name";
     if (textProp("Name", name, 9750)) |typed| {
-        _ = skEdit(.{ .picture_link = .{ .object = obj, .name = a.dupe(u8, typed) catch return, .image = image } });
+        _ = sketch_mode.skEdit(.{ .picture_link = .{ .object = obj, .name = a.dupe(u8, typed) catch return, .image = image } });
     }
     // Its image: one the document keeps, or none.
     const names = a.alloc([]const u8, m.image_files.items.len + 1) catch return;
@@ -21916,7 +21921,7 @@ fn pictureProperties(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) v
         if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9751 })) if (choice != was) {
             const f: ?layout.model.ImageFile = if (choice == 0) null else m.image_files.items[choice - 1];
             const aspect: f64 = if (f) |x| @as(f64, @floatFromInt(@max(x.px_w, 1))) / @as(f64, @floatFromInt(@max(x.px_h, 1))) else 1;
-            _ = skEdit(.{ .picture_link = .{ .object = obj, .name = name, .image = if (f) |x| x.id else .none, .aspect = aspect } });
+            _ = sketch_mode.skEdit(.{ .picture_link = .{ .object = obj, .name = name, .image = if (f) |x| x.id else .none, .aspect = aspect } });
         };
     }
     const fits = [_][]const u8{ "free (my constraints)", "cover the window", "fit inside the window", "stretch to the window" };
@@ -21927,7 +21932,7 @@ fn pictureProperties(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) v
         defer row.deinit();
         propName("Fit");
         if (tdropdown(@src(), &fits, .{ .choice = &fit }, .{}, .{ .expand = .horizontal, .id_extra = 9752 })) if (fit != was) {
-            if (skEdit(.{ .picture_fit = .{ .object = obj, .fit = @fromBackingInt(@intCast(@as(u8, @intCast(fit)))) } }) != null) refreshProblems();
+            if (sketch_mode.skEdit(.{ .picture_fit = .{ .object = obj, .fit = @fromBackingInt(@intCast(@as(u8, @intCast(fit)))) } }) != null) refreshProblems();
         };
     }
 }
@@ -21963,7 +21968,7 @@ fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *s
 /// A library object's parameters linked to sheets' cells (the owner,
 /// 2026-11-28): each link, how it stands, and Unlink; then the choices
 /// to link one (parameter, sheet, row, column) and Link.
-fn paramLinks(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
+fn paramLinks(it: sketch_mode.SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
     const m = &doc.state.model;
     const index = m.sketchIndex(it.item.id) orelse return;
     const ar = dvui.currentWindow().arena();
@@ -22251,7 +22256,7 @@ pub const starward_rules = [_][2][]const u8{
 /// kept, then its driving values (spacing centre to centre, turn, margin,
 /// the offset of the tile centred where it was clicked). Each change is a
 /// step; nothing is made again (a macro: its tiles follow these).
-fn tessellationProperties(it: SkPlace, obj: skl.GroupId) void {
+fn tessellationProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
     const m = skl.composite.macroGeometry(it.sketch, obj) orelse return;
     const t = switch (it.sketch.geometry.items[m].kind) {
         .tessellation => |x| x,
@@ -22260,15 +22265,15 @@ fn tessellationProperties(it: SkPlace, obj: skl.GroupId) void {
     const v = it.sketch.vars.items;
     const Set = struct {
         fn f(o: skl.GroupId, name: []const u8, value: f64) void {
-            _ = skEdit(.{ .object_prop = .{ .object = o, .name = name, .value = value } });
+            _ = sketch_mode.skEdit(.{ .object_prop = .{ .object = o, .name = name, .value = value } });
         }
     };
     var cur: usize = 2;
-    for (tess_tile_sides, 0..) |n, i| if (n == t.sides) {
+    for (sketch_palette.tess_tile_sides, 0..) |n, i| if (n == t.sides) {
         cur = i;
     };
     next_element = "object.tile";
-    if (choiceRow(comptime elements.get("object.tile").label, &tess_names, cur, 9720)) |k| Set.f(obj, "sides", @floatFromInt(tess_tile_sides[k]));
+    if (choiceRow(comptime elements.get("object.tile").label, &sketch_palette.tess_names, cur, 9720)) |k| Set.f(obj, "sides", @floatFromInt(sketch_palette.tess_tile_sides[k]));
     var whole = t.whole;
     if (tcheckbox(@src(), &whole, comptime elements.get("object.whole-tiles-only").label, .{ .id_extra = 9721 })) Set.f(obj, "whole", if (whole) 1 else 0);
     // A grid fill: its corners are points that take stamps.
@@ -22297,7 +22302,7 @@ fn tessellationProperties(it: SkPlace, obj: skl.GroupId) void {
 /// way it runs, and its labels: the sheet column they come from (row k at
 /// large tick k), how they stand (upright, or along its tangent turned
 /// on), and their size.
-fn dialProperties(it: SkPlace, obj: skl.GroupId) void {
+fn dialProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
     const m = skl.composite.macroGeometry(it.sketch, obj) orelse return;
     const pg = switch (it.sketch.geometry.items[m].kind) {
         .polar_grid => |x| x,
@@ -22318,19 +22323,19 @@ fn dialProperties(it: SkPlace, obj: skl.GroupId) void {
             const floor: f64 = @floatFromInt((if (doc.sketch_edit) |r| doc.state.model.objectCountFloor(ar, r.sketch, obj, f.prop) else skl.composite.countFloor(it.sketch, ar, obj, f.prop, &.{})) catch 0);
             if (n != v and n < floor) {
                 tell(std.fmt.bufPrint(&sk_floor_buf, "Its bindings need at least {d} there: remove bindings first to go lower. ", .{floor}) catch "Too few for its bindings. ");
-            } else if (n != v and skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null) {
-                if (k == 0) dial_tool.large = @intFromFloat(n) else dial_tool.small = @intFromFloat(n);
+            } else if (n != v and sketch_mode.skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null) {
+                if (k == 0) sketch_ops.dial_tool.large = @intFromFloat(n) else sketch_ops.dial_tool.small = @intFromFloat(n);
                 refreshProblems();
                 // Its chosen bind points and pieces name indices that have
                 // just moved: the object alone stays chosen.
                 doc.sk_sel.clearRetainingCapacity();
-                if (skItem()) |now| skSelectObject(now.sketch, obj, false, null);
+                if (sketch_mode.skItem()) |now| sketch_draw.skSelectObject(now.sketch, obj, false, null);
             }
         }
     }
     var cw = pg.sweep(it.sketch.vars.items) < 0;
     next_element = "object.clockwise";
-    if (tcheckbox(@src(), &cw, comptime elements.get("object.clockwise").label, .{ .id_extra = 9743 })) _ = skEdit(.{ .object_prop = .{ .object = obj, .name = "clockwise", .value = if (cw) 1 else 0 } });
+    if (tcheckbox(@src(), &cw, comptime elements.get("object.clockwise").label, .{ .id_extra = 9743 })) _ = sketch_mode.skEdit(.{ .object_prop = .{ .object = obj, .name = "clockwise", .value = if (cw) 1 else 0 } });
     // Its labels: from a sheet's column.
     const index = if (doc.sketch_edit) |r| r.sketch else return;
     const d = doc.state.model.dialOf(index, obj);
@@ -22376,7 +22381,7 @@ fn dialProperties(it: SkPlace, obj: skl.GroupId) void {
     }
 }
 
-fn skSelectedConnection(it: SkPlace) ?u32 {
+pub fn skSelectedConnection(it: sketch_mode.SkPlace) ?u32 {
     for (doc.sk_sel.items) |p| {
         const g: skl.GeomId = switch (p) {
             .curve => |c| c,
@@ -22395,13 +22400,13 @@ fn skSelectedConnection(it: SkPlace) ?u32 {
 /// Connect (J): a connection from the first selected point, side or
 /// curve (nowhere: from the sketch's origin), reaching the second
 /// selected point if there is one.
-fn skConnect() void {
-    const it = skItem() orelse return;
+pub fn skConnect() void {
+    const it = sketch_mode.skItem() orelse return;
     const ski = doc.sketch_edit.?.sketch;
     const From = layout.model.sketch_.connector.From;
     var from: From = .{ .free = .{ .at = .{ .x = 0, .y = 0 }, .angle = std.math.pi / 4.0 } };
     var to: ?skl.PointRef = null;
-    const picks = skEffective(dvui.currentWindow().arena());
+    const picks = sketch_draw.skEffective(dvui.currentWindow().arena());
     if (picks.len >= 1) {
         switch (picks[0]) {
             .point => |r| from = .{ .point = r },
@@ -22668,7 +22673,7 @@ fn statusContent() void {
         }) catch "", if (doc.catching_up) status_idle else if (faults > 0) colors.overflow else status_green, 3);
     }
 
-    const hint = switch (if (sk_xf and doc.sketch_edit != null) .transform else doc.state.tool) {
+    const hint = switch (if (sketch_mode.sk_xf and doc.sketch_edit != null) .transform else doc.state.tool) {
         .select => doc.state.status,
         .add_panel => "Add panel: drag out its outline · Esc cancels",
         .add_art => if (shape_kind == .polygon) "Add polygon: click each corner; click the first again, or Enter, to close · Esc cancels" else "Add shape: drag out its box · Esc cancels",
@@ -22709,9 +22714,9 @@ fn statusContent() void {
 pub var msg_log: messages.Log = .init(std.heap.smp_allocator);
 /// The status message the log last took in: its address, length and a
 /// hash of its text (buffers are reused).
-var logged_status: struct { ptr: usize = 0, len: usize = 0, hash: u64 = 0 } = .{};
+pub var logged_status: struct { ptr: usize = 0, len: usize = 0, hash: u64 = 0 } = .{};
 
-fn statusKey(text: []const u8) @TypeOf(logged_status) {
+pub fn statusKey(text: []const u8) @TypeOf(logged_status) {
     return .{ .ptr = @intFromPtr(text.ptr), .len = text.len, .hash = std.hash.Wyhash.hash(0, text) };
 }
 
@@ -22731,7 +22736,7 @@ pub fn tell(text: []const u8) void {
 }
 
 /// As `say`, formatted (the text kept for the status line).
-fn sayFmt(level: messages.Level, comptime fmt: []const u8, args: anytype) void {
+pub fn sayFmt(level: messages.Level, comptime fmt: []const u8, args: anytype) void {
     const S = struct {
         var buf: [512]u8 = undefined;
     };
@@ -23063,7 +23068,7 @@ fn fixChoosePanel(p: *const Problem) void {
         .panel => |pi| pi,
         .space => return,
     };
-    if (doc.sketch_edit != null) leaveSketch();
+    if (doc.sketch_edit != null) sketch_mode.leaveSketch();
     doc.state.context = .{ .panel = pi };
     showProperties();
 }
@@ -23170,14 +23175,14 @@ fn showProperties() void {
 fn fixChooseRegion(p: *const Problem) void {
     const parent = p.parent orelse return;
     const r = p.region orelse return;
-    if (doc.sketch_edit != null) leaveSketch();
+    if (doc.sketch_edit != null) sketch_mode.leaveSketch();
     doc.state.context = .{ .region = .{ .parent = parent, .region = r } };
     showProperties();
 }
 
 fn fixChooseTile(p: *const Problem) void {
     const t = p.tile orelse return;
-    if (doc.sketch_edit != null) leaveSketch();
+    if (doc.sketch_edit != null) sketch_mode.leaveSketch();
     doc.state.context = .{ .tile = t };
     showProperties();
 }
@@ -23204,7 +23209,7 @@ fn fixUnbindInstance(p: *const Problem) void {
 fn fixChooseGrid(p: *const Problem) void {
     const parent = p.parent orelse return;
     const g = p.grid orelse return fixChooseTile(p);
-    if (doc.sketch_edit != null) leaveSketch();
+    if (doc.sketch_edit != null) sketch_mode.leaveSketch();
     doc.state.context = .{ .grid = .{ .parent = parent, .index = g } };
     showProperties();
 }
@@ -23215,7 +23220,7 @@ fn fixEditSketch(p: *const Problem) void {
         doc.state.status = "The sketch's own space was not made. ";
         return;
     };
-    openHome(home);
+    sketch_mode.openHome(home);
 }
 
 /// The sketch a tile is drawn from, and the grid holding it (if it is an
@@ -23299,7 +23304,7 @@ fn placedParents(a: std.mem.Allocator) []const struct { parent: Parent, placed: 
 
 /// Finds the problems again (after placement and the checks ran); logs
 /// those that are new.
-fn refreshProblems() void {
+pub fn refreshProblems() void {
     _ = doc.problems_arena.reset(.retain_capacity);
     const a = doc.problems_arena.allocator();
     var list: std.ArrayList(Problem) = .empty;
@@ -24235,7 +24240,7 @@ fn eachBoundary(k: anytype) void {
         // Sketches' views, by their curves: a sketch has no box round it
         // (the owner, 2026-12-01: sketches are not bounded).
         for (sp.sketch_views.items, 0..) |_, i| {
-            const bd = sketchBoundary(a, viewPlace(doc.shown_space, i) orelse continue) orelse continue;
+            const bd = sketch_mode.sketchBoundary(a, sketch_mode.viewPlace(doc.shown_space, i) orelse continue) orelse continue;
             k.consider(.{ .sketch = .{ .space = doc.shown_space, .index = i } }, bd, false);
         }
     }
@@ -24331,7 +24336,7 @@ pub const SegmentPick = struct {
     rel: geom.Point,
 };
 
-fn pathBounds(bd: Boundary) geom.Box {
+pub fn pathBounds(bd: Boundary) geom.Box {
     var b = geom.Box.empty;
     for (bd.rings) |r| for (r.pts) |q| {
         b = b.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
@@ -24423,7 +24428,7 @@ fn drawSegmentPicks(area: dvui.Rect.Physical) void {
 /// path stacked from widest to narrowest, each adding the opacity that
 /// brings the glow to a(t) at its edge (so they compose to the falloff in
 /// steps), and the inward glow kept (a stroke is centred on the path).
-fn haloPath(area: dvui.Rect.Physical, bd: Boundary, colour: dvui.Color) void {
+pub fn haloPath(area: dvui.Rect.Physical, bd: Boundary, colour: dvui.Color) void {
     const ns: f64 = dvui.windowNaturalScale();
     const hw = halo_core_half * ns;
     const r0 = halo_r0 * ns;
@@ -24596,14 +24601,14 @@ fn haloBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color) void {
 /// a quick zoom is held. Nothing the pointer passes over is highlighted
 /// meanwhile (the owner, 2026-12-05); when it ends, the hover is found
 /// again where the pointer is.
-var pointer_dragged = false;
-var press_px: dvui.Point.Physical = .{};
+pub var pointer_dragged = false;
+pub var press_px: dvui.Point.Physical = .{};
 
-fn noteDrag(p: dvui.Point.Physical) void {
+pub fn noteDrag(p: dvui.Point.Physical) void {
     if (@abs(p.x - press_px.x) + @abs(p.y - press_px.y) > 3 * dvui.windowNaturalScale()) pointer_dragged = true;
 }
 
-fn actionRunning() bool {
+pub fn actionRunning() bool {
     return pointer_dragged or zoom_hold != null;
 }
 
@@ -24631,7 +24636,7 @@ fn drawHover(area: dvui.Rect.Physical) void {
     if (over_text == null) if (hit) |h| if (halo_ok) {
         haloBoundary(area, h.boundary, colors.select);
         const c = doc.state.view.toPx(area, h.at);
-        skRing(c, 3 * px, colors.select, 1.5 * px);
+        sketch_draw.skRing(c, 3 * px, colors.select, 1.5 * px);
     };
     switch (t) {
         .tile, .track, .row, .panel, .grid, .art, .guide, .figure_place, .frame, .view, .image, .sketch, .generated => {},
@@ -24736,7 +24741,7 @@ fn pressTarget(t: HoverTarget) bool {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
             doc.selection.clearRetainingCapacity();
-            pickSketch(.{ .space = x.space, .index = x.index });
+            sketch_mode.pickSketch(.{ .space = x.space, .index = x.index });
         },
         .generated => |id| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
@@ -25495,7 +25500,7 @@ fn featureHit(at: geom.Point) ?FeatureHit {
         }
     }.f;
     const rank = struct {
-        fn of(f: Feature) f64 {
+        pub fn of(f: Feature) f64 {
             return switch (f) {
                 .left, .right, .bottom, .top => 0,
                 .origin_x, .origin_y => 1,
@@ -25582,7 +25587,7 @@ pub fn trackLabel(buf: []u8, t: layout.model.TrackRef, here: Parent) []const u8 
 
 /// The track under `at` (sheet mm) in the shown space: the one a placed
 /// segment there lies in, or whose boundary holds it.
-fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
+pub fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
     for (0..doc.state.model.parentCount()) |pk| {
         const pi = doc.state.model.parentAt(pk);
         if (!shownIn(pi)) continue;
@@ -25716,7 +25721,7 @@ var drag_count: u64 = 0;
 /// event the window had, which a Ctrl pressed before the window had the
 /// keyboard (or reported only as a modifier change, as Wayland may) never
 /// was; SDL keeps the live state.
-fn primaryMod(mod: dvui.enums.Mod) bool {
+pub fn primaryMod(mod: dvui.enums.Mod) bool {
     if (mod.control() or mod.command()) return true;
     if (dvui.backend.kind != .sdl3) return false;
     const c = dvui.backend.c;
@@ -26483,7 +26488,7 @@ fn drawEngagement(area: dvui.Rect.Physical) void {
     } else {
         // The drag point, haloed.
         haloPoint(q, 4 * ns, colour);
-        skRing(q, 6 * ns, colour, 1.5 * ns);
+        sketch_draw.skRing(q, 6 * ns, colour, 1.5 * ns);
     }
     annunciate(area, q, engageText(h));
 }
@@ -26514,7 +26519,7 @@ fn sparkColor(c: dvui.Color) spark.Color {
 /// Point `q` (device pixels) standing in for the pointer, as the cursor;
 /// with `arrow`, the pointer's own arrow shows at the hotspot. Whether it
 /// could be (else the caller draws the spark).
-fn sparkCursor(q: dvui.Point.Physical, arrow: bool) bool {
+pub fn sparkCursor(q: dvui.Point.Physical, arrow: bool) bool {
     if (dvui.backend.kind != .sdl3) return false;
     if (spark_drawn_only == null) spark_drawn_only = platform.env("GRAVEN_DRAWN_SPARK") != null;
     if (spark_drawn_only.?) return false;
@@ -26650,7 +26655,7 @@ fn annunciate(area: dvui.Rect.Physical, q: dvui.Point.Physical, text: []const u8
 /// A point standing in for the pointer: a ring of short rays that turns,
 /// in two colours that trade places, brightening and dimming quickly, so
 /// the eye finds it at once (the interface's sign for it).
-fn scintillate(q: dvui.Point.Physical, r: f32) void {
+pub fn scintillate(q: dvui.Point.Physical, r: f32) void {
     animate();
     const t: f32 = @floatCast(@as(f64, @floatFromInt(@divTrunc(dvui.frameTimeNS(), std.time.ns_per_ms))) / 1000);
     const ns = dvui.windowNaturalScale();
@@ -26665,7 +26670,7 @@ fn scintillate(q: dvui.Point.Physical, r: f32) void {
         const col = if (spark.firstColour(i, t)) colors.select else colors.overflow;
         dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x + c * inner, .y = q.y + s_ * inner }, .{ .x = q.x + c * outer, .y = q.y + s_ * outer } } }, .{ .thickness = 2 * ns, .color = .{ .color = col.opacity(glow) } });
     }
-    skRing(q, r * 0.55, colors.select, 1.5 * ns);
+    sketch_draw.skRing(q, r * 0.55, colors.select, 1.5 * ns);
     // The exact point.
     const l: f32 = r * 0.4;
     dvui.Path.stroke(.{ .points = &.{ .{ .x = q.x - l, .y = q.y }, .{ .x = q.x + l, .y = q.y } } }, .{ .thickness = ns, .color = .{ .color = colors.ink } });
@@ -26698,11 +26703,11 @@ var pointer_last_px: dvui.Point.Physical = .{};
 /// How far from the pointer a click picks a point (logical pixels): the
 /// sketch's hits and the canvas's engagement points, and the ring
 /// pointer's radius.
-const pick_radius: f32 = 10;
+pub const pick_radius: f32 = 10;
 
 /// Whether the pointer over the canvas is drawn (read from what is under
 /// way, not kept).
-fn drawnPointerWanted() bool {
+pub fn drawnPointerWanted() bool {
     // Layers first (the owner, 2026-12-01): a menu, a drop-down or a
     // floating pane over the canvas is above it, so under the pointer it
     // has the system pointer.
@@ -27285,7 +27290,7 @@ fn constrainPromptWindow() void {
 const strokefont = geom.strokefont;
 
 /// The cap height of dimension text, logical pixels.
-const dim_cap: f32 = 9;
+pub const dim_cap: f32 = 9;
 
 const StrokeInk = struct {
     colour: dvui.Color,
@@ -27299,13 +27304,13 @@ const StrokeInk = struct {
 };
 
 /// Draws `text` as placed by `p` (device pixels, y down).
-fn strokeText(text: []const u8, p: strokefont.Place, colour: dvui.Color) void {
+pub fn strokeText(text: []const u8, p: strokefont.Place, colour: dvui.Color) void {
     strokefont.strokes(text, p, StrokeInk{ .colour = colour, .thick = dvui.windowNaturalScale() }, StrokeInk.emit);
 }
 
 /// Text along the screen line from `a` to `b`, upright (it never reads
 /// upside down), its middle at `t` of the way, standing clear of the line.
-fn alongPlace(a: dvui.Point.Physical, b: dvui.Point.Physical, t: f32) strokefont.Place {
+pub fn alongPlace(a: dvui.Point.Physical, b: dvui.Point.Physical, t: f32) strokefont.Place {
     var angle = std.math.atan2(b.y - a.y, b.x - a.x);
     // Upright: turned no more than a quarter either way (a vertical line
     // reads upward, as drawings do).
@@ -27333,7 +27338,7 @@ fn alongPlace(a: dvui.Point.Physical, b: dvui.Point.Physical, t: f32) strokefont
 /// A layout dimension as drawn: what it measures and its drafting
 /// geometry (workspace mm, `graven_constraint.dimension`), and whether its
 /// features coincide on screen (an alignment, drawn as a double bar).
-pub const DimGeom = struct { ms: cdim.Measure, d: cdim.Drawn, aligned: bool };
+pub const DimGeom = struct { ms: sketch_ops.cdim.Measure, d: sketch_ops.cdim.Drawn, aligned: bool };
 
 fn dimGeom(c: layout.model.Constraint) ?DimGeom {
     const m = &doc.state.model;
@@ -27343,7 +27348,7 @@ fn dimGeom(c: layout.model.Constraint) ?DimGeom {
     var tb: [32]u8 = undefined;
     const px = dvui.windowNaturalScale();
     const w = strokefont.width(dimText(&tb, c)) * dim_cap * px;
-    const d = cdim.linear(ms, c.place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
+    const d = sketch_ops.cdim.linear(ms, c.place, sketch_ops.cdim.Style.screen(doc.state.view.ppm / px, w / px));
     const span = @abs((ms.p1.x - ms.p0.x) * ms.dir.x + (ms.p1.y - ms.p0.y) * ms.dir.y);
     return .{ .ms = ms, .d = d, .aligned = span * doc.state.view.ppm < 2 };
 }
@@ -27399,13 +27404,13 @@ fn dimMotion(at: geom.Point) void {
     if (!d.moved and @sqrt(dx * dx + dy * dy) * doc.state.view.ppm < 3) return;
     d.moved = true;
     // The line through the pointer; the value, taken, at it along the line.
-    const place = cdim.withinReach(d.g.ms, if (d.kind == .dim_value) cdim.textAt(d.g.ms, d.place, at) else cdim.offsetThrough(d.g.ms, d.place, at), dimReach());
+    const place = sketch_ops.cdim.withinReach(d.g.ms, if (d.kind == .dim_value) sketch_ops.cdim.textAt(d.g.ms, d.place, at) else sketch_ops.cdim.offsetThrough(d.g.ms, d.place, at), dimReach());
     _ = actM(d.key, .setConstraintPlace, .{ d.id, place }) catch {};
 }
 
 /// How far a dimension may be dragged from what it measures, mm: 12 mm,
 /// or 90 points on screen when zoomed far out.
-fn dimReach() f64 {
+pub fn dimReach() f64 {
     return @max(12.0, 90.0 * @as(f64, dvui.windowNaturalScale()) / @as(f64, doc.state.view.ppm));
 }
 
@@ -27606,7 +27611,7 @@ fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
                     continue;
                 }
                 var buf: [32]u8 = undefined;
-                drawDimension(area, .{ .x = 0, .y = 0 }, g.ms, c.place, dimText(&buf, c), colour, hot);
+                sketch_ops.drawDimension(area, .{ .x = 0, .y = 0 }, g.ms, c.place, dimText(&buf, c), colour, hot);
             },
             .equal_size => {
                 // "=" on each object's extent (each member's, of a set).
@@ -27701,15 +27706,15 @@ fn drawLayFlash(area: dvui.Rect.Physical) void {
         const pts = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };
         var q: [5]dvui.Point.Physical = undefined;
         for (pts, &q) |p, *o| o.* = doc.state.view.toPx(area, p);
-        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = flash_colour.opacity(0.35) } });
-        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = flash_colour } });
+        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = sketch_palette.flash_colour.opacity(0.35) } });
+        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = sketch_palette.flash_colour } });
         return;
     }
     const pos = (constrain.featureAt(m, parent, end) orelse return) + if (end.feature.vertical()) off.y else off.x;
     const line = featureLine(end.feature, pos, box);
     const h: FeatureHit = .{ .end = end, .parent = parent, .p0 = line[0], .p1 = line[1] };
-    strokeFeature(area, h, flash_colour.opacity(0.35), 9);
-    strokeFeature(area, h, flash_colour, 3);
+    strokeFeature(area, h, sketch_palette.flash_colour.opacity(0.35), 9);
+    strokeFeature(area, h, sketch_palette.flash_colour, 3);
 }
 
 /// The context object's origin and constraints, below its properties.
@@ -27767,9 +27772,9 @@ fn constraintProperties() void {
                 .min_size_content = .{ .w = 22, .h = 22 },
                 .label = .{ .text = tip },
                 .background = true,
-                .color_fill = if (on) .{ .color = flash_colour.opacity(0.45) } else null,
+                .color_fill = if (on) .{ .color = sketch_palette.flash_colour.opacity(0.45) } else null,
                 .border = if (on) .all(1) else null,
-                .color_border = if (on) .{ .color = flash_colour } else null,
+                .color_border = if (on) .{ .color = sketch_palette.flash_colour } else null,
             });
         }
         _ = dvui.spacer(@src(), .{ .expand = .horizontal });
@@ -28006,7703 +28011,7 @@ fn drawTrackPath(area: dvui.Rect.Physical) void {
 // tool, the selection; it never leaves sketch mode. Enter shows the
 // sketch's summary; there, Enter accepts and leaves, and Esc goes back.
 
-const skl = layout.model.sketch_;
-
-/// A view of a sketch in a space.
-pub const SketchRef = struct { space: usize, index: usize };
-
-/// The sketch being edited, while sketch mode is on, and where its origin
-/// sits in the space shown (its view's place, or its panel's).
-pub const SkEdit = struct { sketch: usize, space: usize, at: geom.Point };
-/// A sketch with the place its origin sits, as drawn.
-const SkPlace = struct {
-    item: *layout.model.SketchItem,
-    sketch: *skl.Sketch,
-    name: []const u8,
-    at: geom.Point,
-    /// The kinds of thing its layer does not draw (`layout.tags`).
-    hidden: Tags = .{},
-
-    fn of(index: usize, at: geom.Point) ?SkPlace {
-        if (index >= doc.state.model.sketches.items.len) return null;
-        const it = &doc.state.model.sketches.items[index];
-        return .{ .item = it, .sketch = &it.sketch, .name = it.name, .at = at };
-    }
-
-    /// Whether things tagged `t` are drawn.
-    fn shows(p: SkPlace, t: layout.tags.Tag) bool {
-        return p.hidden.showsTag(t);
-    }
-};
-
-const Tags = layout.tags.Tags;
-
-/// The layer (its index in space `space`) that sketch `sketch` drawn at
-/// `at` is on: its view's, else the space's base layer.
-fn sketchLayer(space: usize, sketch: usize, at: geom.Point) ?usize {
-    if (space >= doc.state.model.spaces.items.len) return null;
-    const sp = doc.state.model.spaces.items[space];
-    for (sp.sketch_views.items) |v| {
-        if (doc.state.model.sketchIndex(v.sketch) == sketch and v.at.x == at.x and v.at.y == at.y) return sp.layerIndex(v.layer);
-    }
-    return sp.layerIndex(.none);
-}
-
-/// What layer `li` of space `space` does not draw.
-fn layerHidden(space: usize, li: ?usize) Tags {
-    const i = li orelse return .{};
-    if (space >= doc.state.model.spaces.items.len or i >= doc.state.model.spaces.items[space].layers.items.len) return .{};
-    return doc.state.model.spaces.items[space].layers.items[i].hidden;
-}
-
-/// Layer `li` of space `space` hides `hidden`: one step of the document's.
-fn setLayerHidden(space: usize, li: usize, hidden: Tags) void {
-    if (space >= doc.state.model.spaces.items.len or li >= doc.state.model.spaces.items[space].layers.items.len) return;
-    var l = doc.state.model.spaces.items[space].layers.items[li];
-    if (l.hidden.eql(hidden)) return;
-    l.hidden = hidden;
-    act(.setLayer, .{ space, li, l }) catch {};
-}
-
-/// The layer of the sketch being edited.
-fn skEditLayer() ?struct { space: usize, li: usize } {
-    const r = doc.sketch_edit orelse return null;
-    return .{ .space = r.space, .li = sketchLayer(r.space, r.sketch, r.at) orelse return null };
-}
-
-/// The sketch editor's Ink only: its layer shows the ink alone, or,
-/// showing it alone already, everything.
-fn skToggleInkOnly() void {
-    const l = skEditLayer() orelse return;
-    const ink_only = layout.tags.Preset.ink_only.hidden();
-    const now = layerHidden(l.space, l.li);
-    setLayerHidden(l.space, l.li, if (now.eql(ink_only)) Tags.none else ink_only);
-    tell(if (now.eql(ink_only)) "Everything shown again (W). " else "Ink only: the drawing as it will be output; W shows everything again. ");
-}
-
-/// A sketch view's sketch, placed.
-fn viewPlace(space: usize, view: usize) ?SkPlace {
-    const v = doc.state.model.sketchView(space, view) catch return null;
-    var p = SkPlace.of(doc.state.model.sketchIndex(v.sketch) orelse return null, v.at) orelse return null;
-    // A view is a use: it shows the sketch as last accepted.
-    p.sketch = p.item.used();
-    p.hidden = layerHidden(space, doc.state.model.spaces.items[space].layerIndex(v.layer));
-    return p;
-}
-
 const SkTool = @import("sketch_tools.zig").SkTool;
-
-/// The geometry buttons, in order, and each one's sub-options (its tools),
-/// the first its default. A button remembers the sub-option last used.
-const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect, slot, fillet };
-const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{ .polyline, .bezier }, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners }, &.{ .slot, .arc_slot, .arc_slot_flat }, &.{ .fillet, .chamfer } };
-var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners, .slot, .fillet };
-/// The tessellate tool's tile (its sides) and whether it keeps whole
-/// tiles only, for the next tessellation.
-var tess_sides: u32 = 6;
-var tess_whole = false;
-/// The polygon tool's number of sides.
-var polygon_sides: u32 = 6;
-
-/// A geometry tool's icon (the click-point rule: its clicks hot).
-fn skToolIcon(t: SkTool) icons.GIcon {
-    return switch (t) {
-        .point => .tool_point,
-        .segment => .tool_segment,
-        .ray => .tool_ray,
-        .line => .tool_line,
-        .polyline => .tool_polyline,
-        .bezier => .tool_bezier,
-        .arc_centre => .tool_arc_centre,
-        .arc_3pt => .tool_arc_3pt,
-        .circle => .tool_circle_centre,
-        .circle_3pt => .tool_circle_3pt,
-        .circle_2pt => .tool_circle_2pt,
-        .circle_tangent => .tool_circle_tangent,
-        .arc_tangent => .tool_arc_tangent,
-        .ellipse_centre => .tool_ellipse_centre,
-        .ellipse_axis => .tool_ellipse_axis,
-        .ellipse_arc => .tool_ellipse_arc,
-        .polygon => .tool_polygon,
-        .polar_grid => .tool_polar_grid,
-        .rect_array => .tool_rect_array,
-        .tessellate => .tool_tessellate,
-        .dial => .tool_dial,
-        .rect_corners => .tool_rect_corners,
-        .rect_centre => .tool_rect_centre,
-        .round_rect_centre => .roundrect_centre,
-        .round_rect_corners => .roundrect_corners,
-        .slot => .tool_slot,
-        .arc_slot => .tool_arc_slot,
-        .arc_slot_flat => .tool_arc_slot_flat,
-        .fillet => .tool_fillet,
-        .chamfer => .tool_chamfer,
-        else => .geo_point,
-    };
-}
-
-/// The geometry button tool `t` belongs to.
-fn skGeoOf(t: SkTool) ?SkGeo {
-    for (sk_geo_tools, 0..) |tools, g| for (tools) |x| {
-        if (x == t) return @fromBackingInt(@intCast(g));
-    };
-    return null;
-}
-
-/// Whether tool `t` can be chosen now: rays and lines are construction
-/// geometry only.
-fn skToolAllowed(t: SkTool) bool {
-    return (t != .ray and t != .line) or sk_construction;
-}
-
-/// Chooses tool `t` (remembered for its button), starting it afresh.
-pub fn skChooseTool(t: SkTool) void {
-    if (!skToolAllowed(t)) return;
-    // An area tool starts at the face under the pointer.
-    if (t == .tessellate and sk_tool != .tessellate) sk_area_level = 0;
-    sk_tool = t;
-    sk_ink_tool = .none;
-    doc.sk_nclicks = 0;
-    doc.sk_lock = null;
-    sk_xf = false;
-    if (skGeoOf(t)) |g| sk_geo_last[@backingInt(g)] = t;
-    // Selection first: closed paths chosen are tessellated at once.
-    if (t == .tessellate) skTessellateSelection();
-}
-
-/// Tessellate with closed paths chosen (curves, pieces, an object chosen
-/// whole): they are tessellated, combined even-odd. An object's
-/// construction (a polygon's circles) is left out when the rest closes by
-/// itself.
-fn skTessellateSelection() void {
-    const it = skItem() orelse return;
-    var buf: [256]skl.pieces.Found = undefined;
-    const all = skFound(&buf);
-    if (all.len == 0) return;
-    var drawn_buf: [256]skl.pieces.Found = undefined;
-    var n: usize = 0;
-    for (all) |f| if (f.geom < it.sketch.geometry.items.len and !it.sketch.geometry.items[f.geom].construction) {
-        drawn_buf[n] = f;
-        n += 1;
-    };
-    const fs = if (n > 0 and skFoundCloses(it.sketch, drawn_buf[0..n])) drawn_buf[0..n] else all;
-    if (!skFoundCloses(it.sketch, fs)) return tell("Tessellate: the selection is not a closed path; click inside an area instead. ");
-    if (skEdit(.{ .tessellate_pieces = .{ .found = fs, .sides = tess_sides, .whole = tess_whole } })) |g| {
-        sk_area_tess = g;
-        doc.sk_sel.clearRetainingCapacity();
-        if (skl.composite.objectOf(it.sketch, g)) |o| skSelectObject(it.sketch, o, false, null);
-        tell("The selection tessellated; Ctrl+click adds more areas to it. ");
-    }
-}
-
-/// Whether pieces `fs` make closed paths, end to end.
-fn skFoundCloses(s: *const skl.Sketch, fs: []const skl.pieces.Found) bool {
-    const a = dvui.currentWindow().arena();
-    var segs: std.ArrayList(geom.Segment) = .empty;
-    for (fs) |f| skl.pieces.foundSegments(s, a, f, &segs) catch return false;
-    const ch = skl.Sketch.chain(a, segs.items) catch return false;
-    return ch.wires.len > 0 and ch.open == 0;
-}
-
-/// M: the active button's next sub-option it allows.
-fn skCycleTool() void {
-    const g = skGeoOf(sk_tool) orelse return;
-    const tools = sk_geo_tools[@backingInt(g)];
-    var k: usize = for (tools, 0..) |x, i| {
-        if (x == sk_tool) break i;
-    } else 0;
-    for (0..tools.len) |_| {
-        k = (k + 1) % tools.len;
-        if (skToolAllowed(tools[k])) return skChooseTool(tools[k]);
-    }
-}
-
-/// The geometry selected that has a construction tag to show or change
-/// (`skl.composite.tagOf`): curves, and the curves of objects chosen.
-fn skTagged(s: *const skl.Sketch, a: std.mem.Allocator) []skl.GeomId {
-    var out: std.ArrayList(skl.GeomId) = .empty;
-    for (doc.sk_sel.items) |p| {
-        const g: skl.GeomId = switch (p) {
-            .curve => |g| g,
-            .piece => |f| f.geom,
-            .point, .constraint, .crossing, .wire => continue,
-        };
-        if (skl.composite.tagOf(s, g) == null) continue;
-        if (std.mem.indexOfScalar(skl.GeomId, out.items, g) != null) continue;
-        out.append(a, g) catch break;
-    }
-    return out.items;
-}
-
-/// What the construction key shows (the owner, 2026-12-02: as FreeCAD's
-/// toggle): with geometry selected, its tag (`.mixed` when it differs);
-/// with none, the tag new geometry gets. Read from the selection each
-/// time, never kept.
-const SkTagShown = enum { profile, construction, mixed };
-fn skConstructionShown() SkTagShown {
-    const default: SkTagShown = if (sk_construction) .construction else .profile;
-    const it = skItem() orelse return default;
-    const gs = skTagged(it.sketch, dvui.currentWindow().arena());
-    if (gs.len == 0) return default;
-    var any_on = false;
-    var any_off = false;
-    for (gs) |g| {
-        if (it.sketch.geometry.items[g].construction) any_on = true else any_off = true;
-    }
-    return if (any_on and any_off) .mixed else if (any_on) .construction else .profile;
-}
-
-/// The construction key (G): with geometry selected, its tag changed
-/// (mixed: all made construction), the default for new geometry left as
-/// it is; with none, the default for new geometry toggled.
-fn skToggleConstruction() void {
-    if (skItem()) |it| {
-        const gs = skTagged(it.sketch, dvui.currentWindow().arena());
-        if (gs.len > 0) {
-            const on = skConstructionShown() != .construction;
-            if (skEdit(.{ .construction = .{ .gs = gs, .on = on } }) != null)
-                tell(if (on) "Made construction: it guides, never output. " else "Made profile geometry: it is drawn and output. ");
-            return;
-        }
-    }
-    skSetConstruction(!sk_construction);
-    tell(if (sk_construction) "New geometry is construction (G N again: profile). " else "New geometry is profile geometry (G N again: construction). ");
-}
-
-/// Sets construction geometry on or off for new geometry; off, a ray or
-/// line tool falls back to the segment.
-fn skSetConstruction(on: bool) void {
-    sk_construction = on;
-    if (!on and (sk_tool == .ray or sk_tool == .line)) skChooseTool(.segment);
-    if (!on) sk_geo_last[@backingInt(SkGeo.line)] = .segment;
-}
-var sk_tool: SkTool = .none;
-/// The Transform tool in the sketch editor (Q): a drag rotates, skews or
-/// scales the chosen object about its origin (M switches), as on the
-/// canvas; a click with nothing chosen chooses.
-var sk_xf = false;
-
-fn skToggleTransform() void {
-    xf_drag = null;
-    sk_xf = !sk_xf;
-    if (sk_xf) {
-        sk_tool = .none;
-        sk_ink_tool = .none;
-        doc.sk_nclicks = 0;
-        if (xfTarget() == null) tell("Transform: choose an object first (a click on it). ");
-    }
-}
-/// New geometry is construction geometry.
-var sk_construction = false;
-/// Something picked in a sketch: a point of a geometry, a curve, or a
-/// constraint (from the list).
-pub const SkPick = union(enum) {
-    point: skl.PointRef,
-    curve: skl.GeomId,
-    constraint: skl.ConstraintId,
-    /// Part of a curve between its cuts (Shift+click): its ends, points
-    /// on it, crossings (`skl.pieces`).
-    piece: skl.pieces.Found,
-    /// Where two curves cross (no point there yet): a constraint tool
-    /// makes a point there, held on both, and constrains that (the owner,
-    /// 2026-11-26).
-    crossing: skl.pieces.Crossing,
-    /// A path divided in equal parts (`skl.wires`), by one of its marks.
-    wire: u32,
-};
-/// Points of interest near the pointer, nearest first (points before
-/// curves), with where each is (the sketch's frame).
-pub const SkHit = struct { pick: SkPick, at: geom.Point };
-var sk_hits: [24]SkHit = undefined;
-var sk_nhits: usize = 0;
-var sk_lock_px: dvui.Point.Physical = .{};
-/// Where the pointer was at the last position event in sketch mode.
-var sk_last_px: dvui.Point.Physical = .{};
-var sk_lock_index: usize = 0;
-/// The pointer, in the sketch's frame.
-var sk_pointer: ?geom.Point = null;
-/// A Bézier curve being pulled by a point along it (the owner,
-/// 2026-11-29): its t there, where that point was and where the press was.
-var sk_pull: ?struct { g: skl.GeomId, t: f64, at: geom.Point, start: geom.Point, moved: bool, seq: u64 } = null;
-/// A selected path dragged as a unit (the owner, 2026-12-01): a press on
-/// one of its curves moves every curve chosen.
-var sk_path_drag: ?struct { g: skl.GeomId, start: geom.Point, moved: bool, seq: u64 } = null;
-var sk_path_geoms: [256]skl.GeomId = undefined;
-var sk_path_n: usize = 0;
-/// A straight segment being dragged (the owner, 2026-11-29: a
-/// round-rect's sides dragged out or in): where the pointer was last, and
-/// (a side of an object) the normal it moves along, else anywhere.
-var sk_seg_drag: ?struct { g: skl.GeomId, start: geom.Point, normal: ?geom.Point, moved: bool, seq: u64 } = null;
-var sk_drag_seq: u64 = 0;
-/// A plain drag on nothing in the sketch pans: the pointer where it was
-/// last, and where it was pressed (device pixels).
-var sk_pan_px: dvui.Point.Physical = .{};
-var sk_pan_from: dvui.Point.Physical = .{};
-var sk_press_ctrl = false;
-/// Shift held at the press: a piece of a curve, or the path round an
-/// area, is chosen (`skPieceSelect`).
-var sk_press_shift = false;
-/// Shift held at the last pointer event: the piece under the pointer
-/// shown.
-var sk_shift = false;
-var sk_summary = false;
-var sk_status_buf: [320]u8 = undefined;
-var sk_dim_id: ?dvui.Id = null;
-
-pub fn skItem() ?SkPlace {
-    const r = doc.sketch_edit orelse return null;
-    var p = SkPlace.of(r.sketch, r.at) orelse return null;
-    p.hidden = layerHidden(r.space, sketchLayer(r.space, r.sketch, r.at));
-    return p;
-}
-
-fn skLocal(it: SkPlace, p: geom.Point) geom.Point {
-    return .{ .x = p.x - it.at.x, .y = p.y - it.at.y };
-}
-
-fn skPx(area: dvui.Rect.Physical, it: anytype, p: geom.Point) dvui.Point.Physical {
-    return doc.state.view.toPx(area, .{ .x = p.x + it.at.x, .y = p.y + it.at.y });
-}
-
-fn skAnalysis() ?skl.solver.Analysis {
-    const it = skItem() orelse return null;
-    if (doc.sk_an != null and doc.sk_an_rev == doc.state.model.revision) return doc.sk_an;
-    if (doc.sk_an_arena) |*ar| ar.deinit();
-    doc.sk_an_arena = .init(doc.state.gpa);
-    doc.sk_an = it.sketch.analyse(doc.state.gpa, doc.sk_an_arena.?.allocator()) catch null;
-    doc.sk_an_rev = doc.state.model.revision;
-    return doc.sk_an;
-}
-
-/// Edits the sketch view `ref` shows, in the sketch's own space (the
-/// owner, 2026-12-01: sketches are not made or edited on a canvas; a
-/// view there shows one).
-pub fn editInOwnSpace(ref: SketchRef) void {
-    const v = doc.state.model.sketchView(ref.space, ref.index) catch return;
-    open_sketch_pending = doc.state.model.sketchIndex(v.sketch) orelse return;
-    dvui.refresh(null, @src(), null);
-}
-
-pub fn enterSketch(ref: SketchRef) void {
-    const v = doc.state.model.sketchView(ref.space, ref.index) catch return;
-    enterSketchAt(doc.state.model.sketchIndex(v.sketch) orelse return, ref.space, v.at);
-    doc.state.context = .{ .sketch = .{ .space = ref.space, .index = ref.index } };
-}
-
-/// GRAVEN_SAMPLE=flow-turned: the free columns joined into one flow, text
-/// running from the first, turned 15°, into the second and third.
-fn loadFlowTurned() !void {
-    try samples.loadColumnsSampleWith(false);
-    const m = &doc.state.model;
-    const p: Parent = .{ .panel = m.panels.items.len - 1 };
-    try m.joinTracks(p, 0, 1);
-    try m.joinTracks(p, 1, 2);
-    const words = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump. Sphinx of black quartz, judge my vow. ";
-    var buf: [words.len * 8]u8 = undefined;
-    for (0..8) |k| @memcpy(buf[k * words.len ..][0..words.len], words);
-    try m.insertRun(p, 0, 0, .{ .style = try labelStyle(), .content = &buf });
-    try doc.hist.snapshot(m);
-    try act(.setRegionTransform, .{ p, 0, geom.Transform{ .rotate = std.math.degreesToRadians(15.0) } });
-}
-
-/// `periods` periods of a sine wave `len` mm long, `amp` mm high either
-/// side of y = 0, from x = 0, as cubic Béziers: `per` to a period, each
-/// the Hermite cubic matching the sine and its slope at both ends (4 to a
-/// period: within about 1 % of the amplitude; 8: under 0.1 %).
-pub fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u32) ![]geom.Segment {
-    const n = periods * per;
-    const out = try a.alloc(geom.Segment, n);
-    const k = 2.0 * std.math.pi * @as(f64, @floatFromInt(periods)) / len;
-    const h = len / @as(f64, @floatFromInt(n));
-    for (out, 0..) |*sg, i| {
-        const x0 = h * @as(f64, @floatFromInt(i));
-        const x1 = x0 + h;
-        const y0 = amp * @sin(k * x0);
-        const y1 = amp * @sin(k * x1);
-        const d0 = amp * k * @cos(k * x0);
-        const d1 = amp * k * @cos(k * x1);
-        sg.* = .{ .cubic = .{
-            .{ .x = x0, .y = y0 },
-            .{ .x = x0 + h / 3, .y = y0 + d0 * h / 3 },
-            .{ .x = x1 - h / 3, .y = y1 - d1 * h / 3 },
-            .{ .x = x1, .y = y1 },
-        } };
-    }
-    return out;
-}
-
-/// Edits sketch `index` with its origin at `at` in space `space`.
-fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
-    doc.sketch_edit = .{ .sketch = index, .space = space, .at = at };
-    doc.shown_space = space;
-    doc.state.tool = .select;
-    sk_tool = .none;
-    sk_xf = false;
-    doc.sk_nclicks = 0;
-    sk_nhits = 0;
-    doc.sk_sel.clearRetainingCapacity();
-    doc.sk_clicked.clearRetainingCapacity();
-    doc.sk_lock = null;
-    sk_summary = false;
-    doc.sk_dim = null;
-    doc.sk_an_rev = std.math.maxInt(u64);
-    doc.selection.clearRetainingCapacity();
-    doc.track_cursor = null;
-    if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
-    tell("Sketch mode: draw from the palette; Tab locks the pointer; Enter shows the summary. ");
-}
-
-/// A Bézier curve under the press (`target`, a curve), to pull by the
-/// point of it nearest `q`: the curve, that point's t, and the point.
-/// The drag under way (a point, a straight segment, a Bézier curve
-/// pulled): where it started, whether it has moved, what a click on it
-/// alone would have chosen.
-fn skDragMoving() ?struct { start: geom.Point, moved: *bool, pick: SkPick } {
-    if (doc.sk_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .point = d.p } };
-    if (sk_seg_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
-    if (sk_pull) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
-    if (sk_path_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
-    return null;
-}
-
-/// The drag under way as one edit, the pointer at `at` (sketch
-/// coordinates): what it makes of sketch `s` as it was at the press. The
-/// same edit makes the sandboxes it is drawn from while it goes and the
-/// document's change when let go (the owner, 2026-11-29: drawing and
-/// moving through one path).
-fn skDragEdit(s: *const skl.Sketch, at: geom.Point) ?layout.model.SketchEdit {
-    if (doc.sk_drag) |d| {
-        // A point whose drag sets its object's parameter (a round-rect's
-        // corner centre: its radius).
-        if (skl.composite.objectOf(s, d.p.geom)) |o| if (skl.library.dragParam(s, o, d.p, at)) |dp|
-            return .{ .param_apply = .{ .object = o, .param = dp.param, .value = dp.value } };
-        return .{ .drag = .{ .p = d.p, .to = at } };
-    }
-    if (sk_seg_drag) |d| {
-        var by: geom.Point = .{ .x = at.x - d.start.x, .y = at.y - d.start.y };
-        if (d.normal) |n| {
-            const k = by.x * n.x + by.y * n.y;
-            by = .{ .x = n.x * k, .y = n.y * k };
-        }
-        return .{ .drag_segment = .{ .g = d.g, .by = by } };
-    }
-    if (sk_pull) |d| return .{ .bezier_pull = .{ .g = d.g, .t = d.t, .to = .{ .x = d.at.x + at.x - d.start.x, .y = d.at.y + at.y - d.start.y } } };
-    if (sk_path_drag) |d| return .{ .drag_geoms = .{ .gs = sk_path_geoms[0..sk_path_n], .by = .{ .x = at.x - d.start.x, .y = at.y - d.start.y } } };
-    return null;
-}
-
-/// Where the drag under way is taken: the locked point, else the pointer
-/// snapped (the pointer itself when snapping is off or Alt is held).
-fn skDragTo() ?geom.Point {
-    if (skDragMoving() == null) return null;
-    if (doc.sk_lock) |l| return l.at;
-    return skSnap(sk_pointer orelse return null);
-}
-
-/// Sketch `s` with the drag under way made in a copy of it, the pointer at
-/// `at`; null when no drag has moved (or it cannot be made).
-fn skDragSandbox(s: *const skl.Sketch, at: geom.Point) ?*skl.Sketch {
-    const d = skDragMoving() orelse return null;
-    if (!d.moved.*) return null;
-    const ed = skDragEdit(s, at) orelse return null;
-    const ar = dvui.currentWindow().arena();
-    const sb = ar.create(skl.Sketch) catch return null;
-    sb.* = s.clone(ar) catch return null;
-    _ = layout.model.Model.applySketchEdit(sb, ar, ar, ed) catch return null;
-    return sb;
-}
-
-/// A straight segment pressed: dragged. A side of an object moves only
-/// across itself (sides dragged out or in, the object's shape kept); a
-/// free one anywhere.
-fn skSegDragTarget(s: *const skl.Sketch, target: anytype) ?struct { g: skl.GeomId, normal: ?geom.Point } {
-    const tg = target orelse return null;
-    if (tg.pick != .curve) return null;
-    const g = tg.pick.curve;
-    if (g >= s.geometry.items.len) return null;
-    if (s.geometry.items[g].kind != .segment or s.geometry.items[g].reference) return null;
-    if (skl.composite.objectOf(s, g) == null) return .{ .g = g, .normal = null };
-    const a = s.point(.{ .geom = g, .role = .start }) catch return null;
-    const b = s.point(.{ .geom = g, .role = .end }) catch return null;
-    const len = @sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
-    if (!(len > 0)) return null;
-    return .{ .g = g, .normal = .{ .x = -(b.y - a.y) / len, .y = (b.x - a.x) / len } };
-}
-
-/// A press on a curve of a selected path (two or more curves or pieces
-/// chosen, this one among them): the drag that moves them all. Whether
-/// it started.
-fn skPathDragStart(target: anytype, q: geom.Point) bool {
-    const tg = target orelse return false;
-    if (tg.pick != .curve) return false;
-    const g = tg.pick.curve;
-    var n: usize = 0;
-    var on = false;
-    for (doc.sk_sel.items) |p| {
-        const pg: skl.GeomId = switch (p) {
-            .curve => |c| c,
-            .piece => |f| f.geom,
-            else => continue,
-        };
-        if (pg == g) on = true;
-        if (std.mem.indexOfScalar(skl.GeomId, sk_path_geoms[0..n], pg) != null) continue;
-        if (n == sk_path_geoms.len) break;
-        sk_path_geoms[n] = pg;
-        n += 1;
-    }
-    if (!on or n < 2) return false;
-    sk_path_n = n;
-    sk_drag_seq += 1;
-    sk_path_drag = .{ .g = g, .start = q, .moved = false, .seq = sk_drag_seq };
-    return true;
-}
-
-fn skPullTarget(s: *const skl.Sketch, target: anytype, q: geom.Point) ?struct { g: skl.GeomId, t: f64, at: geom.Point } {
-    const tg = target orelse return null;
-    if (tg.pick != .curve) return null;
-    const g = tg.pick.curve;
-    if (g >= s.geometry.items.len) return null;
-    const bz = switch (s.geometry.items[g].kind) {
-        .bezier => |b| b,
-        else => return null,
-    };
-    const p = s.bezierPoints(bz);
-    const t = geom.cubicNearest(p, q);
-    return .{ .g = g, .t = t, .at = geom.cubicAt(p, t) };
-}
-
-/// What a caption may be added to: the one selected point (on a side, a
-/// circle or an arc), or the one selected side or curve (which
-/// `addCaption` checks).
-fn skCaptionFrom() ?skl.caption.From {
-    const picks = skEffective(dvui.currentWindow().arena());
-    if (picks.len != 1) return null;
-    return switch (picks[0]) {
-        .point => |r| .{ .point = r },
-        .curve => |g| blk: {
-            const it = skItem() orelse break :blk null;
-            if (g >= it.sketch.geometry.items.len) break :blk null;
-            break :blk switch (it.sketch.geometry.items[g].kind) {
-                .segment, .circle, .arc => .{ .curve = g },
-                else => null,
-            };
-        },
-        else => null,
-    };
-}
-
-/// The sketch view being edited, by ID.
-fn skViewId() ?layout.model.ObjectId {
-    const r = doc.sketch_edit orelse return null;
-    if (r.space >= doc.state.model.spaces.items.len) return null;
-    const sid = doc.state.model.sketches.items[r.sketch].id;
-    for (doc.state.model.spaces.items[r.space].sketch_views.items) |v| {
-        if (v.sketch == sid and v.at.x == r.at.x and v.at.y == r.at.y) return v.id;
-    }
-    return null;
-}
-
-/// Add caption: a leader from the selected point and a track of text held
-/// to its end; the sketch is left, the cursor waiting in the track.
-fn skAddCaption() void {
-    const p = skCaptionFrom() orelse {
-        tell("Add caption: select a point on a side or curve, or a side or curve. ");
-        return;
-    };
-    const view = skViewId() orelse {
-        tell("A caption needs the sketch placed on a canvas or panel: this one is only being defined. ");
-        return;
-    };
-    const key = mergeKey(.{ "caption", view, std.meta.activeTag(p), doc.state.model.revision });
-    const style = labelStyleIn(key) catch {
-        tell("Add caption: no text style for it. ");
-        return;
-    };
-    // A style just made is not set up until the next frame: the face's
-    // pitch at the Label style's 3 mm caps meanwhile.
-    const pitch = styleLinePitch(style) orelse styleLinePitch(null) orelse {
-        tell("Add caption: no text style for it. ");
-        return;
-    };
-    const cap = actM(key, .addCaption, .{ view, p, style, pitch, 30 }) catch |err| {
-        tell(if (err == error.NotOnACurve) "A caption goes on a side, a circle or an arc, or a point on one. " else "The caption could not be added. ");
-        return;
-    };
-    // Its text in the caption's style, with no paragraph style, so the
-    // track's alignment (toward the leader) holds.
-    if (doc.state.model.trackFlow(cap.parent, cap.region)) |fl| {
-        const tid = style_props.defaultTemplate() catch null;
-        if (tid) |t| _ = doc.hist.join(&doc.state.model, .setFlowStyle, .{ fl.id, style, @as(?layout.model.ParaId, null), @as(?layout.model.Leading, null), t }) catch {};
-    }
-    leaveSketch();
-    doc.state.context = .{ .region = .{ .parent = cap.parent, .region = cap.region } };
-    doc.track_cursor = .{ .parent = cap.parent, .region = cap.region, .index = 0 };
-}
-
-/// The selected curves and pieces of curves, as chosen pieces (a curve
-/// whole), for ink and fills.
-fn skFound(buf: []skl.pieces.Found) []skl.pieces.Found {
-    var n: usize = 0;
-    for (doc.sk_sel.items) |p| {
-        const f: skl.pieces.Found = switch (p) {
-            .curve => |g| .{ .geom = g },
-            .piece => |f| f,
-            else => continue,
-        };
-        if (n < buf.len) {
-            buf[n] = f;
-            n += 1;
-        }
-    }
-    return buf[0..n];
-}
-
-/// Ink (I): the selected curves and pieces of curves drawn in the current
-/// stroke style, the sketch's drawing; when every one is inked in it
-/// already, the ink comes off. A piece ending where curves cross gets a
-/// point there, held on both.
-fn skInk() void {
-    const r = doc.sketch_edit orelse return;
-    var buf: [256]skl.pieces.Found = undefined;
-    const fs = skFound(&buf);
-    if (fs.len == 0) {
-        tell("Ink: select lines or arcs, or pieces of them (Shift+click), first. ");
-        return;
-    }
-    var all = true;
-    for (fs) |f| if (!doc.state.model.pieceInked(r.sketch, f)) {
-        all = false;
-    };
-    const key = mergeKey(.{ "ink", r.sketch, doc.state.model.revision });
-    _ = actM(key, .inkPiecesDraft, .{ r.sketch, fs, !all }) catch {};
-    tell(if (all) "Ink taken off. " else "Inked in the current stroke style. ");
-}
-
-/// Whether every one of `fs` is stroked in the sketch's drawing.
-fn skAllStroked(fs: []const skl.pieces.Found) bool {
-    const r = doc.sketch_edit orelse return false;
-    for (fs) |f| if (!doc.state.model.pieceInked(r.sketch, f)) return false;
-    return true;
-}
-
-/// Stroke (K; the owner, 2026-12-01: one key for the selection and the
-/// tool, as Fill): curves or pieces chosen, they are stroked in the
-/// current stroke style (or, all stroked already, their stroke taken
-/// off); none, the stroke tool on (or off, pressed again).
-fn skStroke() void {
-    var buf: [256]skl.pieces.Found = undefined;
-    if (skFound(&buf).len > 0) return skInk();
-    skToggleInkTool(.stroke);
-}
-
-/// The ink tools (the owner, 2026-11-28: inking by tool modes), one at a
-/// time. The stroke tool (no key yet): the piece of a curve under the pointer is
-/// shown, and Ctrl+click strokes it in the current stroke style or takes
-/// that stroke off. The fill tool (B): the area under the pointer (the
-/// smallest closed path round it) is shown, and Ctrl+click fills it in
-/// the current fill style or takes that fill off. Plain clicks select as
-/// ever; a geometry tool, S or Escape leaves either.
-const SkInkTool = enum { none, stroke, fill };
-var sk_ink_tool: SkInkTool = .none;
-
-fn skToggleInkTool(t: SkInkTool) void {
-    const was = sk_ink_tool == t and sk_tool == .none;
-    sk_ink_tool = if (was) .none else t;
-    sk_area_level = 0;
-    if (sk_ink_tool == .none) return tell(if (t == .stroke) "Stroke tool off. " else "Fill tool off. ");
-    sk_tool = .none;
-    doc.sk_nclicks = 0;
-    tell(if (t == .stroke) "Stroke tool: click a piece of a line or arc to stroke it in the current stroke style, again to take it off. " else "Fill tool: click inside an area to fill it (again to take it off); Tab for a larger area round the pointer; Ctrl+click adds more to the last fill. ");
-}
-
-/// The areas a fill or a tessellation may take (the owner, 2026-11-28):
-/// at the pointer, the face it is in, then each closed path round it
-/// (`skl.pieces.areasAround`, smallest first). Tab and Shift+Tab step
-/// through them; the level reached stays for the clicks after, until
-/// Escape (back to the face) or the tool is left.
-var sk_area_level: u32 = 0;
-/// The fill or tessellation the last click made, which a Ctrl+click adds
-/// to (or takes from): the fill's index in the drawing, the
-/// tessellation's geometry.
-var sk_area_fill: ?usize = null;
-var sk_area_tess: ?u32 = null;
-
-/// Whether a tool that takes areas is on: the fill tool, or Tessellate.
-fn skAreaTool() bool {
-    return (sk_ink_tool == .fill and sk_tool == .none) or sk_tool == .tessellate;
-}
-
-/// The areas round `q`, from the frame's arena.
-fn skAreas(s: *const skl.Sketch, q: geom.Point) []skl.pieces.Area {
-    // The fill tool's: to the nearest path of drawn geometry, construction
-    // ignored (the owner, 2026-12-01); a tessellation's, every curve.
-    const ar = dvui.currentWindow().arena();
-    if (sk_tool != .tessellate) return skl.pieces.inkAreasAround(s, ar, q) catch &.{};
-    return skl.pieces.areasAround(s, ar, q) catch &.{};
-}
-
-/// The area round `q` at the level chosen (the largest when there are
-/// fewer).
-fn skAreaAt(s: *const skl.Sketch, q: geom.Point) ?skl.pieces.Area {
-    const all = skAreas(s, q);
-    if (all.len == 0) return null;
-    return all[@min(sk_area_level, all.len - 1)];
-}
-
-/// Tab (or Shift+Tab, `back`) with an area tool: the next area out (or
-/// in) round the pointer.
-fn skAreaStep(back: bool) void {
-    const it = skItem() orelse return;
-    const q = sk_pointer orelse return;
-    const all = skAreas(it.sketch, q);
-    if (all.len == 0) return tell("No closed path round the pointer. ");
-    const now = @min(sk_area_level, @as(u32, @intCast(all.len - 1)));
-    sk_area_level = if (back) now -| 1 else @min(now + 1, @as(u32, @intCast(all.len - 1)));
-    tell(skAreaNote(all, sk_area_level));
-}
-
-/// What area level `k` of `all` is, for the status line.
-fn skAreaNote(all: []const skl.pieces.Area, k: u32) []const u8 {
-    const a = all[@min(k, all.len - 1)];
-    return std.fmt.bufPrint(&status_buf, "{s} ({d} of {d}): Tab a larger one, Shift+Tab a smaller; click to {s}, Ctrl+click to add it to the last. ", .{
-        if (a.kind == .face) "The face here" else "The path round it",
-        @min(k, all.len - 1) + 1,
-        all.len,
-        if (sk_tool == .tessellate) "tessellate it" else "fill it",
-    }) catch "";
-}
-
-/// A click with the fill tool at `q`: the area round it (at the level
-/// chosen) filled in the current fill style, or, filled already, that
-/// fill taken off. With Ctrl (`add`), the area goes into the fill the
-/// last click made, or comes out of it where it is in it already
-/// (even-odd: a face beside it joins it, a path inside it makes a hole).
-fn skFillAt(s: *const skl.Sketch, q: geom.Point, add: bool) void {
-    const r = doc.sketch_edit orelse return;
-    // Inside a tessellation's cell (the face level): that cell filled, or
-    // its fill taken off; it stays that cell however the pattern changes.
-    if (!add and sk_area_level == 0) if (skCellAt(s, q)) |cell| {
-        const fi = doc.state.model.sketchFigure(doc.state.model.sketches.items[r.sketch].id);
-        const was = if (fi) |f| for (skMarks(f).fills) |fl| {
-            if (fl.cell) |c| if (std.meta.eql(c, cell)) break true;
-        } else false else false;
-        act(.setCellFill, .{ r.sketch, cell, !was, true }) catch {
-            tell("The cell could not be filled. ");
-            return;
-        };
-        tell(if (was) "Cell's fill taken off. " else "Cell filled in the current fill style. ");
-        return;
-    };
-    const area = skAreaAt(s, q) orelse {
-        tell("Fill: no closed path round that place. ");
-        return;
-    };
-    if (add) if (sk_area_fill) |k| {
-        act(.fillXorDraft, .{ r.sketch, k, area.found }) catch |err| {
-            tell(if (err == error.NotEnclosed) "Fill: joined so, its path would not close. " else "The fill could not be changed. ");
-            return;
-        };
-        // Taken off whole: nothing left to add to.
-        if (doc.state.model.sketchFigure(doc.state.model.sketches.items[r.sketch].id)) |fi| {
-            if (k >= skMarks(fi).fills.len) sk_area_fill = null;
-        }
-        tell("Fill changed: the area joined to it, or taken out of it. ");
-        return;
-    };
-    const was = doc.state.model.piecesFill(r.sketch, area.found);
-    const on = was == null;
-    // A path takes in what is inside it; a face leaves its islands out.
-    const enclosed = area.kind == .path or fill_enclosed;
-    act(.fillPiecesDraft, .{ r.sketch, area.found, enclosed, on }) catch |err| {
-        tell(if (err == error.NotEnclosed) "Fill: that area's path does not close. " else "The fill could not be made. ");
-        return;
-    };
-    sk_area_fill = if (on) doc.state.model.piecesFill(r.sketch, area.found) else null;
-    tell(if (on) "Filled in the current fill style; Ctrl+click adds more to it. " else "Fill taken off. ");
-}
-
-/// The tessellation cell of sketch `s` round `q`, if any (the last
-/// tessellation drawn wins).
-fn skCellAt(s: *const skl.Sketch, q: geom.Point) ?layout.figure.Fill.Cell {
-    const a = dvui.currentWindow().arena();
-    var gi = s.geometry.items.len;
-    while (gi > 0) {
-        gi -= 1;
-        const g = s.geometry.items[gi];
-        if (g.removed) continue;
-        const t = switch (g.kind) {
-            .tessellation => |x| x,
-            else => continue,
-        };
-        if (t.grid) continue;
-        const c = (skl.tessellation.cellAround(s, a, t, q) catch null) orelse continue;
-        return .{ .geom = @intCast(gi), .i = c.i, .j = c.j, .k = c.k };
-    }
-    return null;
-}
-
-/// Ctrl+click with the stroke tool: the piece under the pointer stroked
-/// in the current stroke style, or that stroke taken off.
-fn skStrokeAt(s: *const skl.Sketch) void {
-    const r = doc.sketch_edit orelse return;
-    const h = skCurveHit() orelse {
-        tell("Stroke: no line or arc there. ");
-        return;
-    };
-    const f = skl.pieces.pieceAt(s, dvui.currentWindow().arena(), h.g, h.at) catch |err| {
-        tell(if (err == error.Unbounded) "That part of the line has no end: it needs a crossing or a point on it each side. " else "Not a piece of a curve. ");
-        return;
-    };
-    const on = !doc.state.model.pieceInked(r.sketch, f);
-    _ = act(.inkPiecesDraft, .{ r.sketch, &[_]skl.pieces.Found{f}, on }) catch {
-        tell("That piece could not be stroked. ");
-        return;
-    };
-    tell(if (on) "Stroked in the current stroke style. " else "Stroke taken off. ");
-}
-
-/// Ink in sketch-mode Properties: inking the selection, and the stroke
-/// style it takes (chosen, its width, a new one).
-fn sketchInkProperties() void {
-    const saved_group = pushGroup("ink");
-    defer popGroup(saved_group);
-    heading("{s}", .{"Ink"}, 8195);
-    var buf: [256]skl.GeomId = undefined;
-    _ = &buf;
-    const m = &doc.state.model;
-    if (m.stroke_styles.items.len > 0) {
-        const ar = dvui.currentWindow().arena();
-        const names = ar.alloc([]const u8, m.stroke_styles.items.len) catch return;
-        for (m.stroke_styles.items, 0..) |st, i| names[i] = st.name;
-        const cur = m.currentStroke().?;
-        var choice: usize = m.strokeStyleIndex(cur) orelse 0;
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8196 });
-            defer row.deinit();
-            propName("Stroke style");
-            if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 8196 })) actV(.setCurrentStroke, .{m.stroke_styles.items[choice].id});
-        }
-        const st = m.stroke_styles.items[choice];
-        if (numberProp("Width, mm", st.stroke.width, 0.01, 100, 8197)) |w| {
-            var next = st.stroke;
-            next.width = w;
-            _ = actM(mergeKey(.{ "stroke-width", st.id }), .setStrokeStyle, .{ st.id, st.name, next }) catch {};
-        }
-        if (style_props.namedColourEntry("Color", st.stroke.color, st.colour, 8200)) |cp| switch (cp) {
-            .value => |c| {
-                var next = st.stroke;
-                next.color = c;
-                actV(.setStrokeStyle, .{ st.id, st.name, next });
-            },
-            .name => |nm| _ = act(.setStrokeColourByName, .{ st.id, nm }) catch tell(i18n.allocPrint(dvui.currentWindow().arena(), "No color is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No color of that name. "),
-        };
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8201 });
-            defer row.deinit();
-            propName("Cap");
-            const caps = [_][]const u8{ "Butt", "Round", "Square" };
-            var cap: usize = @backingInt(st.stroke.cap);
-            if (tdropdown(@src(), &caps, .{ .choice = &cap }, .{}, .{ .expand = .horizontal, .id_extra = 8201 })) {
-                var next = st.stroke;
-                next.cap = @fromBackingInt(@intCast(cap));
-                // A preset's dashes stay that preset (its lengths for the
-                // new caps, which reach past a dash's ends or don't).
-                if (dashPreset(st.stroke)) |d| if (d > 0) {
-                    const want = if (next.cap != .butt) dash_presets[d].capped else dash_presets[d].butt;
-                    const dash = dvui.currentWindow().arena().alloc(f64, want.len) catch return;
-                    for (want, dash) |x, *o| o.* = x * next.width;
-                    next.dash = dash;
-                };
-                actV(.setStrokeStyle, .{ st.id, st.name, next });
-            }
-        }
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8202 });
-            defer row.deinit();
-            propName("Join");
-            const joins = [_][]const u8{ "Miter", "Round", "Bevel" };
-            var join: usize = @backingInt(st.stroke.join);
-            if (tdropdown(@src(), &joins, .{ .choice = &join }, .{}, .{ .expand = .horizontal, .id_extra = 8202 })) {
-                var next = st.stroke;
-                next.join = @fromBackingInt(@intCast(join));
-                actV(.setStrokeStyle, .{ st.id, st.name, next });
-            }
-        }
-        strokeDashProps(st);
-    } else propText("Pen", "{s}", .{"0.3 mm black, made with the first ink"}, 8196);
-    keyButton(@src(), "new-stroke-style", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-}
-
-/// The dash presets, as multiples of the pen's width (on, off, …), for
-/// round or square caps (which reach half a width past each dash's ends)
-/// and for butt caps.
-const dash_presets = [_]struct { name: []const u8, capped: []const f64, butt: []const f64 }{
-    .{ .name = "Solid", .capped = &.{}, .butt = &.{} },
-    .{ .name = "Dashed", .capped = &.{ 3, 3 }, .butt = &.{ 4, 2 } },
-    .{ .name = "Dotted", .capped = &.{ 0, 2.5 }, .butt = &.{ 1, 1.5 } },
-    .{ .name = "Dash-dot", .capped = &.{ 4, 2.5, 0, 2.5 }, .butt = &.{ 5, 1.5, 1, 1.5 } },
-};
-
-/// Which of `dash_presets` a stroke's dashes are, for its width and caps.
-fn dashPreset(stroke: layout.figure.Stroke) ?usize {
-    const capped = stroke.cap != .butt;
-    for (dash_presets, 0..) |d, i| {
-        const want = if (capped) d.capped else d.butt;
-        if (want.len != stroke.dash.len) continue;
-        var same = true;
-        for (want, stroke.dash) |x, y| if (@abs(x * stroke.width - y) > 1e-6) {
-            same = false;
-        };
-        if (same) return i;
-    }
-    return null;
-}
-
-/// A stroke style's dashes: a preset (scaled to its width), or the
-/// pattern typed in mm ("2 1"; "solid" for none).
-fn strokeDashProps(st: layout.model.StrokeStyle) void {
-    const ar = dvui.currentWindow().arena();
-    const w = st.stroke.width;
-    const capped = st.stroke.cap != .butt;
-    var names: [dash_presets.len + 1][]const u8 = undefined;
-    for (dash_presets, 0..) |d, i| names[i] = d.name;
-    names[dash_presets.len] = "Custom";
-    var choice: usize = dashPreset(st.stroke) orelse dash_presets.len;
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8198 });
-        defer row.deinit();
-        propName("Dashes");
-        const shown = if (choice == dash_presets.len) names[0..] else names[0..dash_presets.len];
-        if (tdropdown(@src(), shown, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 8198 })) if (choice < dash_presets.len) {
-            const want = if (capped) dash_presets[choice].capped else dash_presets[choice].butt;
-            const dash = ar.alloc(f64, want.len) catch return;
-            for (want, dash) |x, *o| o.* = x * w;
-            var next = st.stroke;
-            next.dash = dash;
-            actV(.setStrokeStyle, .{ st.id, st.name, next });
-        };
-    }
-    var text: std.ArrayList(u8) = .empty;
-    if (st.stroke.dash.len == 0) text.appendSlice(ar, "solid") catch {};
-    for (st.stroke.dash, 0..) |d, i| text.print(ar, "{s}{d}", .{ if (i > 0) " " else "", @round(d * 1000) / 1000 }) catch {};
-    if (textProp("Dash pattern, mm", text.items, 8199)) |v| {
-        var dash: std.ArrayList(f64) = .empty;
-        var it = std.mem.tokenizeAny(u8, v, " ,");
-        while (it.next()) |tok| {
-            if (std.ascii.eqlIgnoreCase(tok, "solid")) continue;
-            const x = std.fmt.parseFloat(f64, tok) catch {
-                tell("Dashes: lengths in mm, on and off in turn (2 1), or solid. ");
-                return;
-            };
-            dash.append(ar, x) catch return;
-        }
-        var next = st.stroke;
-        next.dash = dash.items;
-        actV(.setStrokeStyle, .{ st.id, st.name, next });
-    }
-}
-
-/// A new stroke style, like the current one (or a fine black pen), made
-/// current.
-fn newStrokeStyle() void {
-    const m = &doc.state.model;
-    var stroke: layout.figure.Stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3, .cap = .round, .join = .round };
-    if (m.currentStroke()) |id| stroke = m.stroke_styles.items[m.strokeStyleIndex(id).?].stroke;
-    var buf: [32]u8 = undefined;
-    const name = std.fmt.bufPrint(&buf, "Pen {d}", .{m.stroke_styles.items.len + 1}) catch "Pen";
-    const key = mergeKey(.{ "new-stroke", m.revision });
-    const id = actM(key, .addStrokeStyle, .{ name, stroke }) catch return;
-    _ = actM(key, .setCurrentStroke, .{id}) catch {};
-}
-
-/// Whether Fill (F) fills the closed paths inside the boundary too
-/// (otherwise they are left out, holes).
-var fill_enclosed = false;
-
-/// The drawing's fill in the sketch being edited whose boundary is
-/// exactly the chosen pieces `fs` (any order), if any.
-fn skFillOf(fs: []const skl.pieces.Found) ?usize {
-    const r = doc.sketch_edit orelse return null;
-    return doc.state.model.piecesFill(r.sketch, fs);
-}
-
-/// Fill (F): the area the selected curves close filled in the current
-/// fill style (its enclosed paths filled or left out as Properties says);
-/// a boundary filled already has its fill taken off.
-fn skFill() void {
-    const r = doc.sketch_edit orelse return;
-    var buf: [256]skl.pieces.Found = undefined;
-    const fs = skFound(&buf);
-    // No closed path chosen: the choice let go, and the fill tool on (or
-    // off, pressed again), a click filling the area round it.
-    if (!skSelEncloses(fs)) {
-        doc.sk_sel.clearRetainingCapacity();
-        if (sk_ink_tool == .fill and sk_tool == .none) return skToggleInkTool(.fill);
-        if (sk_ink_tool != .fill or sk_tool != .none) skToggleInkTool(.fill);
-        return;
-    }
-    const on = skFillOf(fs) == null;
-    act(.fillPiecesDraft, .{ r.sketch, fs, fill_enclosed, on }) catch |err| {
-        tell(if (err == error.NotEnclosed) "Fill: the selection must close a path (end to end, round to its start). " else "The fill could not be made. ");
-        return;
-    };
-    tell(if (on) "Filled in the current fill style. " else "Fill taken off. ");
-}
-
-/// Whether the chosen pieces `fs` close a path, end to end (Fill toggles
-/// its fill then; otherwise Fill is the fill tool).
-fn skSelEncloses(fs: []const skl.pieces.Found) bool {
-    const it = skItem() orelse return false;
-    return skl.pieces.encloses(it.sketch, dvui.currentWindow().arena(), fs) catch false;
-}
-
-/// Fill in sketch-mode Properties: filling the selection, the fill style
-/// it takes (chosen, its pattern, angle, spacing, line width, what it
-/// means), whether enclosed paths are filled, a new style.
-fn sketchFillProperties() void {
-    const saved_group = pushGroup("fill");
-    defer popGroup(saved_group);
-    heading("{s}", .{"Fill"}, 8180);
-    var buf: [256]skl.pieces.Found = undefined;
-    const gs = skFound(&buf);
-    // The selection's own fill's setting, when it has one; else the one
-    // new fills take.
-    const own: ?usize = if (gs.len > 0) skFillOf(gs) else null;
-    if (own) |k| {
-        const r = doc.sketch_edit.?;
-        const fi = doc.state.model.sketchFigure(doc.state.model.sketches.items[r.sketch].id).?;
-        var on = skMarks(fi).fills[k].enclosed;
-        if (tcheckbox(@src(), &on, "Fill enclosed paths", .{ .id_extra = 8181 })) {
-            fill_enclosed = on;
-            actV(.fillPiecesDraft, .{ r.sketch, gs, on, true });
-        }
-    } else _ = tcheckbox(@src(), &fill_enclosed, "Fill enclosed paths", .{ .id_extra = 8181 });
-    const m = &doc.state.model;
-    if (m.fill_styles.items.len == 0) {
-        propText("Style", "{s}", .{"Hatch 45°, made with the first fill"}, 8182);
-    } else {
-        const ar = dvui.currentWindow().arena();
-        const names = ar.alloc([]const u8, m.fill_styles.items.len) catch return;
-        for (m.fill_styles.items, 0..) |st, i| names[i] = st.name;
-        var choice: usize = m.fillStyleIndex(m.currentFill().?) orelse 0;
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8182 });
-            defer row.deinit();
-            propName("Fill style");
-            if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 8182 })) actV(.setCurrentFill, .{m.fill_styles.items[choice].id});
-        }
-        const st = m.fill_styles.items[choice];
-        var next = st;
-        var changed = false;
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8183 });
-            defer row.deinit();
-            propName("Pattern");
-            const kinds = [_][]const u8{ "Solid", "Hatch", "Image" };
-            var k: usize = @backingInt(std.meta.activeTag(st.pattern));
-            if (tdropdown(@src(), &kinds, .{ .choice = &k }, .{}, .{ .expand = .horizontal, .id_extra = 8183 })) {
-                if (k == 2) {
-                    // The document's first image, or one asked for.
-                    if (m.image_files.items.len == 0) {
-                        if (pickImageFile()) |ii| {
-                            next.pattern = .{ .image = .{ .image = m.image_files.items[ii].id } };
-                            changed = true;
-                        }
-                    } else {
-                        next.pattern = .{ .image = .{ .image = m.image_files.items[0].id } };
-                        changed = true;
-                    }
-                } else {
-                    next.pattern = if (k == 0) .solid else .{ .hatch = .{} };
-                    changed = true;
-                }
-            }
-        }
-        if (style_props.namedColourEntry("Color", st.color, st.colour, 8188)) |cp| switch (cp) {
-            .value => |c| {
-                next.color = c;
-                changed = true;
-            },
-            .name => |nm| _ = act(.setFillColourByName, .{ st.id, nm }) catch tell(i18n.allocPrint(dvui.currentWindow().arena(), "No color is named \u{201c}{s}\u{201d}: try a CSS name (steelblue, gold) or #rrggbb. ", .{nm}) catch "No color of that name. "),
-        };
-        switch (st.pattern) {
-            .solid => {},
-            .hatch => |h| {
-                var nh = h;
-                if (numberProp("Angle, °", h.angle, -360, 360, 8184)) |v| {
-                    nh.angle = v;
-                    changed = true;
-                }
-                if (numberProp("Spacing, mm", h.spacing, 0.05, 100, 8185)) |v| {
-                    nh.spacing = v;
-                    changed = true;
-                }
-                if (numberProp("Line width, mm", h.width, 0.01, 100, 8186)) |v| {
-                    nh.width = v;
-                    changed = true;
-                }
-                if (changed and std.meta.activeTag(next.pattern) == .hatch) next.pattern = .{ .hatch = nh };
-            },
-            .image => |im| {
-                var ni = im;
-                const inames = ar.alloc([]const u8, m.image_files.items.len) catch return;
-                for (m.image_files.items, 0..) |f, i| inames[i] = f.name;
-                var ic: usize = m.imageFileIndex(im.image) orelse 0;
-                {
-                    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8190 });
-                    defer row.deinit();
-                    propName("Image");
-                    if (inames.len > 0 and tdropdown(@src(), inames, .{ .choice = &ic }, .{}, .{ .expand = .horizontal, .id_extra = 8190 })) {
-                        ni.image = m.image_files.items[ic].id;
-                        changed = true;
-                    }
-                }
-                if (numberProp("Bleed, mm", im.bleed, 0, 50, 8191)) |v| {
-                    ni.bleed = v;
-                    changed = true;
-                }
-                if (numberProp("Scale", im.scale, 0.05, 50, 8192)) |v| {
-                    ni.scale = v;
-                    changed = true;
-                }
-                if (numberProp("Turn, °", im.turn, -360, 360, 8193)) |v| {
-                    ni.turn = v;
-                    changed = true;
-                }
-                if (changed and std.meta.activeTag(next.pattern) == .image) next.pattern = .{ .image = ni };
-                keyButton(@src(), "import-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-            },
-        }
-        // On a piece, its colour from a prototype's colour slot.
-        {
-            var slots: std.ArrayList([]const u8) = .empty;
-            slots.append(ar, "its own") catch return;
-            for (m.prototypes.items) |pr| for (pr.colours) |sl| {
-                const dup = for (slots.items) |x| {
-                    if (std.mem.eql(u8, x, sl.name)) break true;
-                } else false;
-                if (!dup) slots.append(ar, sl.name) catch return;
-            };
-            if (st.slot.len > 0) {
-                const there = for (slots.items) |x| {
-                    if (std.mem.eql(u8, x, st.slot)) break true;
-                } else false;
-                if (!there) slots.append(ar, st.slot) catch return;
-            }
-            var from_slot: usize = 0;
-            for (slots.items, 0..) |x, i| if (i > 0 and std.mem.eql(u8, x, st.slot)) {
-                from_slot = i;
-            };
-            if (slots.items.len > 1) {
-                const was = from_slot;
-                var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8194 });
-                defer row.deinit();
-                propName(asElement("fill.colour-from"));
-                if (tdropdown(@src(), slots.items, .{ .choice = &from_slot }, .{}, .{ .expand = .horizontal, .id_extra = 8194 })) if (from_slot != was) {
-                    next.slot = if (from_slot == 0) "" else slots.items[from_slot];
-                    changed = true;
-                };
-            }
-        }
-        var cut = st.cutout;
-        if (tcheckbox(@src(), &cut, "Means a cutout", .{ .id_extra = 8187 })) {
-            next.cutout = cut;
-            changed = true;
-        }
-        if (changed) _ = actM(mergeKey(.{ "fill-style", st.id }), .setFillStyle, .{ st.id, next }) catch {
-            tell("A hatch's lines must be narrower than their spacing. ");
-        };
-    }
-    keyButton(@src(), "new-fill-style", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-}
-
-/// A new fill style, like the current one (or a 45° hatch), made current.
-fn newFillStyle() void {
-    const m = &doc.state.model;
-    var st: layout.model.FillStyle = .{ .name = "", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true };
-    if (m.currentFill()) |id| st = m.fill_styles.items[m.fillStyleIndex(id).?];
-    var buf: [32]u8 = undefined;
-    st.name = std.fmt.bufPrint(&buf, "Fill {d}", .{m.fill_styles.items.len + 1}) catch "Fill";
-    const key = mergeKey(.{ "new-fill", m.revision });
-    const id = actM(key, .addFillStyle, .{st}) catch return;
-    _ = actM(key, .setCurrentFill, .{id}) catch {};
-}
-
-/// Finish (accept and leave): the sketch's changes accepted and its
-/// editing left; edited in its own space, that space's tab closes too
-/// (at the next frame's start) and the next tab comes up.
-fn finishSketch() void {
-    const home: ?usize = if (doc.sketch_edit) |r| (if (doc.state.model.isHome(r.space)) r.space else null) else null;
-    leaveSketch();
-    if (home) |h| doc.close_home = h;
-}
-/// Removes sketch `id` with its own space and drawings: its editing left
-/// and its space's tabs closed first.
-fn deleteSketchNow(id: layout.model.ObjectId) void {
-    if (doc.sketch_edit) |r| if (r.sketch < doc.state.model.sketches.items.len and doc.state.model.sketches.items[r.sketch].id == id) leaveSketch();
-    if (doc.state.model.homeOf(id)) |h| closeSpaceViewports(h);
-    const index = doc.state.model.sketchIndex(id) orelse return;
-    if (act(.removeSketch, .{index})) {
-        doc.state.context = .sketches;
-        tell("The sketch is deleted, with its own space and its drawings. ");
-    } else |err| tell(if (err == error.SketchInUse) "A panel is made from this sketch: release it first. " else "The sketch was not deleted. ");
-}
-
-/// Closes every tab showing space `space`; a last tab shows the canvas.
-fn closeSpaceViewports(space: usize) void {
-    for (0..docviews.max_views) |k| {
-        const j: u8 = @intCast(k);
-        if (!doc.partView(j) or vl.views[j].kind != .canvas or viewSpace(j) != space) continue;
-        closeView(j);
-        if (vl.open[j] and viewSpace(j) == space) {
-            // The only view: it shows the canvas instead.
-            const to = doc.state.model.canvasIndex() orelse 0;
-            if (j == doc.canvas_owner) doc.shown_space = to else view_slots[j].space = to;
-            if (j == doc.canvas_owner) doc.state.view = originView();
-        }
-    }
-    // The context follows the view now active, not the sketch left.
-    if (vl.views[vl.active].kind == .canvas) doc.state.context = .{ .space = viewSpace(vl.active) };
-}
-
-fn leaveSketch() void {
-    if (doc.sketch_edit) |r| skAccept(r.sketch);
-    doc.sketch_edit = null;
-    sk_summary = false;
-    doc.sk_dim = null;
-    doc.sk_lock = null;
-    doc.sk_drag = null;
-    sk_pull = null;
-    sk_path_drag = null;
-    sk_seg_drag = null;
-    doc.sk_dim_drag = null;
-    doc.sk_box = null;
-    doc.sk_sel.clearRetainingCapacity();
-    doc.state.status = "";
-}
-
-/// Accepts sketch `index`'s draft, if one is pending: its uses follow it.
-fn skAccept(index: usize) void {
-    if (index >= doc.state.model.sketches.items.len or doc.state.model.sketches.items[index].accepted == null) return;
-    _ = act(.acceptSketch, .{index}) catch {
-        tell("The sketch's changes were not accepted. ");
-        return;
-    };
-    tell("The sketch's changes are accepted: what uses it follows them. ");
-}
-
-/// Whether the sketch being edited has changes not yet accepted.
-fn skPending() bool {
-    const r = doc.sketch_edit orelse return false;
-    return r.sketch < doc.state.model.sketches.items.len and doc.state.model.sketches.items[r.sketch].accepted != null;
-}
-
-/// A new sketch in a space of its own, shown in a tab of the active
-/// window and edited there.
-/// File, New drawing: a sketch in its own space, in the document open (a
-/// canvas in the last units first, when there is none). Started at the
-/// next frame's start, not in the middle of drawing a menu or the canvas.
-fn newDrawing() void {
-    if (canvas_prompt) {
-        if (!project_open and !builtin.is_test and !createProject("Untitled project")) return;
-        newPart(last_units);
-        keepPartInProject(null);
-    }
-    new_drawing = true;
-    dvui.refresh(null, @src(), null);
-}
-var new_drawing = false;
-
-pub fn newSketchInOwnSpace() void {
-    var buf: [32]u8 = undefined;
-    const name = doc.state.model.freshName(&buf, .sketches, "Sketch");
-    const idx = act(.addSketchSpace, .{name}) catch {
-        tell("The sketch was not started. ");
-        return;
-    };
-    doc.state.model.sketches.items[idx].default_name = true;
-    const home = doc.state.model.homeOf(doc.state.model.sketches.items[idx].id) orelse return;
-    openHome(home);
-}
-
-// Part Design on the canvas (the owner, 2026-12-03: "Bottom outline.
-// Extrude. Apply sketch at extruded face. Pocket to apply recesses/holes",
-// as FreeCAD's Part Design workbench) ----------------------------------------
-//
-// All of it is the panel's stack of layers (`model.Fab`), read by the
-// canvas in depth and by every plan alike: E pads the panel's outline
-// (its holes through), N with it chosen starts a sketch on its top face
-// (its edges there as construction to draw against), and D pockets that
-// sketch's closed profiles down from the face (Shift+D: through all); E
-// with such a sketch pads it up from the face instead.
-
-/// The stock a pad is made of until a plan says otherwise.
-const pad_colour = layout.fab.stock_colour;
-
-/// The sketch a pad or pocket is made from: the one chosen or being
-/// edited, if it is on a face; else the newest sketch on a face of the
-/// chosen panel (or of any) that no layer takes yet.
-fn faceSketch() ?usize {
-    const m = &doc.state.model;
-    const own: ?usize = if (doc.sketch_edit) |r| r.sketch else switch (doc.state.context) {
-        .sketch_def => |si| si,
-        else => null,
-    };
-    if (own) |si| if (si < m.sketches.items.len and m.sketches.items[si].support.panel != .none) return si;
-    const want: ObjectId = if (contextPanel()) |pi| m.panels.items[pi].id else .none;
-    var k = m.sketches.items.len;
-    while (k > 0) {
-        k -= 1;
-        const sk = m.sketches.items[k];
-        if (sk.support.panel == .none) continue;
-        if (want != .none and sk.support.panel != want) continue;
-        const pi = m.panelIndex(sk.support.panel) orelse continue;
-        const used = for (m.panels.items[pi].fab.layers) |l| {
-            if (l.source == .sketch and l.source.sketch == sk.id) break true;
-        } else false;
-        if (!used) return k;
-    }
-    return null;
-}
-
-/// The topmost face of panel `pi`'s solid: the top of the layer adding
-/// highest, else of its base.
-fn topFace(pi: usize) layout.model.FabFace {
-    const fab = doc.state.model.panels.items[pi].fab;
-    var best: layout.model.FabFace = .{};
-    var z = fab.thickness;
-    for (fab.layers, 0..) |l, li| {
-        if (l.op == .subtract or l.depth == null) continue;
-        const f: layout.model.FabFace = .{ .layer = @intCast(li) };
-        const t = layout.fab.faceZ(fab, f);
-        if (t > z + 1e-9) {
-            z = t;
-            best = f;
-        }
-    }
-    return best;
-}
-
-/// The layers given to `pi` as they are, `add` appended.
-fn addFabLayer(pi: usize, add: layout.model.FabLayer, key: []const u8) bool {
-    const ar = dvui.currentWindow().arena();
-    const fab = doc.state.model.panels.items[pi].fab;
-    var n = fab;
-    const layers = ar.alloc(layout.model.FabLayer, fab.layers.len + 1) catch return false;
-    @memcpy(layers[0..fab.layers.len], fab.layers);
-    layers[fab.layers.len] = add;
-    n.layers = layers;
-    _ = key;
-    act(.setPanelFab, .{ pi, n }) catch {
-        tell("The panel's layers were not changed. ");
-        return false;
-    };
-    return true;
-}
-
-/// The active canvas view shown in depth (after a pad or pocket: what it
-/// made is seen at once).
-fn showDepth() void {
-    if (activeKind() != .canvas or vl.views[vl.active].solid) return;
-    _ = otherViewport(false);
-    dvui.refresh(null, @src(), null);
-}
-
-/// 3: the active view's other viewport onto what it shows (a canvas's
-/// space, a plan): a 3D view from a 2D one, a 2D view from a 3D one. One
-/// already open is brought forward; else a new one opens beside, side by
-/// side. `focus`: it becomes the active view (else the active view stays,
-/// the other shown beside it).
-fn otherViewport(focus: bool) bool {
-    const from = vl.active;
-    const fv = vl.views[from];
-    if (fv.kind != .canvas and fv.kind != .manufacture) return false;
-    const want = !fv.solid;
-    const space = viewSpace(from);
-    for (0..docviews.max_views) |k| {
-        const j: u8 = @intCast(k);
-        if (!doc.partView(j) or vl.views[j].kind != fv.kind or vl.views[j].solid != want) continue;
-        if (if (fv.kind == .canvas) viewSpace(j) != space else vl.views[j].target != fv.target) continue;
-        // Its window shows it (another tab there gives way).
-        if (vl.leafOf(j)) |leaf| {
-            const n = &vl.nodes[leaf];
-            n.current = @intCast(std.mem.indexOfScalar(u8, n.tabList(), j) orelse n.current);
-        }
-        if (focus) activateView(j);
-        return true;
-    }
-    var view: docviews.View = .{ .kind = fv.kind, .target = if (fv.kind == .canvas) spaceTarget(space) else fv.target, .part = doc.curPartId(), .solid = want };
-    view.page = fv.page;
-    const look = doc.state.view;
-    const nv = vl.split(from, .across, view) orelse {
-        tell("No more viewports fit. ");
-        return false;
-    };
-    vl.active = from;
-    if (fv.kind == .canvas) {
-        view_slots[nv] = .{ .view = look, .space = space };
-        view_slots[nv].view.fit = null;
-    }
-    camera3d.cams[nv] = .{};
-    if (focus) activateView(nv) else if (fv.kind == .canvas) takeCanvas(from);
-    return true;
-}
-
-/// E: the chosen panel's outline padded (its holes cut through), or a
-/// sketch on a face padded up from it.
-fn partPad() void {
-    const m = &doc.state.model;
-    if (contextPanel() == null or doc.sketch_edit != null) if (faceSketch()) |si| return padSketch(si, false);
-    const pi = contextPanel() orelse {
-        tell("Pad: choose a panel (its outline is padded) or a sketch on a face. ");
-        return;
-    };
-    const pn = m.panels.items[pi];
-    if (!pn.promoted) {
-        tell("Pad: only a panel has depth: promote the shape first (P). ");
-        return;
-    }
-    if (pn.fab.layers.len > 0) {
-        if (faceSketch()) |si| return padSketch(si, false);
-        tell("The panel has depth already: N draws a sketch on its top face, D pockets it. ");
-        return;
-    }
-    const ar = dvui.currentWindow().arena();
-    var n = pn.fab;
-    n.layers = ar.dupe(layout.model.FabLayer, &.{
-        .{ .name = "Pad", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = pn.fab.thickness, .op = .{ .add = pad_colour } },
-        .{ .name = "Holes", .source = .cutouts, .op = .subtract },
-        // What is printed on it stays printed on its top.
-        .{ .name = "Text", .source = .{ .text = "" }, .dir = .up, .depth = layout.fab.print_skin, .op = .{ .add = layout.fab.print_colour } },
-        .{ .name = "Ink", .source = .{ .ink = "" }, .dir = .up, .depth = layout.fab.print_skin, .op = .{ .add = layout.fab.print_colour } },
-        .{ .name = "Fills", .source = .{ .fills = "" }, .dir = .up, .depth = layout.fab.print_skin, .op = .{ .add = layout.fab.print_colour } },
-    }) catch return;
-    act(.setPanelFab, .{ pi, n }) catch {
-        tell("The panel was not padded. ");
-        return;
-    };
-    sayFmt(.info, "Padded {d} mm (its Pad layer's depth, in Properties). N: a sketch on its top face. ", .{pn.fab.thickness});
-    showDepth();
-}
-
-/// The chosen panel's top face's edges filleted (`chamfer`: chamfered),
-/// 1 mm (Part Design, 2026-12-07): every edge round the face, rounded as
-/// OCCT makes the part's solid, in depth; pressed again, the same face's
-/// rounding is replaced (a fillet by a chamfer, or the other way).
-fn partRoundEdges(chamfer: bool) void {
-    const m = &doc.state.model;
-    const pi = contextPanel() orelse {
-        tell(if (chamfer) "Chamfer: choose a panel: the edges round its top face are bevelled. " else "Fillet: choose a panel: the edges round its top face are rounded. ");
-        return;
-    };
-    const pn = m.panels.items[pi];
-    if (!pn.promoted) {
-        tell("Only a panel has depth: promote the shape first (P), then pad it (E). ");
-        return;
-    }
-    const ar = dvui.currentWindow().arena();
-    var n = pn.fab;
-    var list: std.ArrayList(layout.model.FabEdges) = .empty;
-    const face: layout.model.FabFace = .{};
-    for (pn.fab.edges) |e| if (!std.meta.eql(e.face, face)) list.append(ar, e) catch return;
-    var nb: [32]u8 = undefined;
-    const name = ar.dupe(u8, m.freshName(&nb, .{ .fab = pi }, if (chamfer) "Chamfer" else "Fillet")) catch return;
-    list.append(ar, .{ .name = name, .face = face, .kind = if (chamfer) .chamfer else .fillet, .size = 1 }) catch return;
-    n.edges = list.items;
-    act(.setPanelFab, .{ pi, n }) catch {
-        tell("The edges were not rounded. ");
-        return;
-    };
-    tell(if (chamfer) "Chamfered the edges round its top face, 1 mm (shown in depth; Shift+E rounds them instead). " else "Filleted the edges round its top face, radius 1 mm (shown in depth; Shift+C bevels them instead). ");
-    showDepth();
-}
-
-/// Sketch `si`, on a face, padded up from it (`pocket`: cut down into
-/// it; `through`: through all).
-fn padSketch(si: usize, pocket: bool) void {
-    padOrPocket(si, pocket, false);
-}
-
-fn padOrPocket(si: usize, pocket: bool, through: bool) void {
-    const m = &doc.state.model;
-    const pi = m.panelIndex(m.sketches.items[si].support.panel) orelse {
-        tell("The sketch's panel is gone. ");
-        return;
-    };
-    // The sketch's draft accepted (whether or not its editor is open): a
-    // feature reads the sketch as accepted.
-    if (m.sketches.items[si].accepted != null) _ = act(.acceptSketch, .{si}) catch {};
-    const sk = m.sketches.items[si];
-    const prof = sk.usedConst().profiles(dvui.currentWindow().arena()) catch return;
-    if (prof.wires.len == 0) {
-        tell(if (pocket) "Pocket: the sketch has no closed profile (construction is left out). " else "Pad: the sketch has no closed profile (construction is left out). ");
-        return;
-    }
-    var nb: [32]u8 = undefined;
-    const ar = dvui.currentWindow().arena();
-    const name = ar.dupe(u8, m.freshName(&nb, .{ .fab = pi }, if (pocket) "Pocket" else "Pad")) catch return;
-    const depth: ?f64 = if (through) null else if (pocket) 1 else 2;
-    const layer: layout.model.FabLayer = .{
-        .name = name,
-        .source = .{ .sketch = sk.id },
-        .on = sk.support.face,
-        .dir = if (pocket) .down else .up,
-        .depth = depth,
-        .op = if (pocket) .subtract else .{ .add = pad_colour },
-    };
-    if (!addFabLayer(pi, layer, name)) return;
-    if (through) {
-        sayFmt(.info, "{s}: {s}'s profiles cut through all. ", .{ name, sk.name });
-    } else sayFmt(.info, "{s}: {s}'s profiles, {d} mm {s} (its depth, in the panel's Properties). ", .{ name, sk.name, depth.?, if (pocket) "deep" else "high" });
-    // Back on the canvas, the panel chosen, in depth.
-    if (doc.sketch_edit != null) leaveSketch();
-    if (m.spaceIndex(m.panels.items[pi].space)) |sp| for (0..docviews.max_views) |k| {
-        const j: u8 = @intCast(k);
-        if (doc.partView(j) and vl.views[j].kind == .canvas and !vl.views[j].solid and viewSpace(j) == sp) {
-            activateView(j);
-            break;
-        }
-    };
-    doc.state.context = .{ .panel = pi };
-    showDepth();
-}
-
-/// D: the sketch on a face pocketed down into it (`through`: through all).
-fn partPocket(through: bool) void {
-    const si = faceSketch() orelse {
-        tell("Pocket: draw a sketch on a face first (choose a padded panel, then N). ");
-        return;
-    };
-    padOrPocket(si, true, through);
-}
-
-/// N with panel `pi` (one with depth) chosen: a new sketch in its own
-/// space on the panel's top face, its origin the panel's, the face's
-/// edges (its outline and holes) in it as construction to draw against.
-fn newSketchOnFace(pi: usize) void {
-    const m = &doc.state.model;
-    const idx = faceSketchMade(pi, topFace(pi)) orelse {
-        tell("The sketch was not started. ");
-        return;
-    };
-    const home = m.homeOf(m.sketches.items[idx].id) orelse return;
-    openHome(home);
-    // Framed on the face: its edges as the sketch has them.
-    const b = panelBox(pi);
-    doc.state.view.fit = .{ .x0 = 0, .y0 = 0, .x1 = b.width(), .y1 = b.height() };
-    sayFmt(.info, "{s} on {s}'s top face, its edges as construction: draw closed shapes, then D pockets them (Shift+D through all), E pads them. ", .{ m.sketches.items[idx].name, m.panels.items[pi].name });
-}
-
-/// A new sketch on panel `pi`'s face `face` (see `newSketchOnFace`), not
-/// opened: its index.
-fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
-    const m = &doc.state.model;
-    // The face's edges, read before the new space shifts the solved parts.
-    const ar = dvui.currentWindow().arena();
-    var curves: std.ArrayList([]const geom.Point) = .empty;
-    if (placedOf(.{ .panel = pi })) |placed| {
-        var outlines: std.ArrayList(geom.Region) = .empty;
-        if (layout.fab.edgeOf(ar, m, pi, placed)) |e| outlines.append(ar, e) catch {} else |_| {}
-        for (placed.art) |pa| if (pa.cutout) for (pa.shapes) |sh| outlines.append(ar, sh.outline) catch {};
-        for (placed.tiles) |t| if (t.grid == .hole) for (t.shapes) |sh| outlines.append(ar, sh.outline) catch {};
-        for (outlines.items) |o| for (o.wires) |c| {
-            const pts = geom.grow.flatten(ar, c, 0.02) catch continue;
-            if (pts.len < 2) continue;
-            const closed = ar.alloc(geom.Point, pts.len + 1) catch continue;
-            @memcpy(closed[0..pts.len], pts);
-            closed[pts.len] = pts[0];
-            curves.append(ar, closed) catch {};
-        };
-    }
-    var buf: [32]u8 = undefined;
-    const name = m.freshName(&buf, .sketches, "Sketch");
-    const idx = act(.addSketchSpace, .{name}) catch return null;
-    m.sketches.items[idx].default_name = true;
-    _ = act(.setSketchSupport, .{ idx, layout.model.SketchSupport{ .panel = m.panels.items[pi].id, .face = face } }) catch {};
-    if (curves.items.len > 0) _ = act(.editSketch, .{ idx, layout.model.SketchEdit{ .external = .{ .curves = curves.items, .construction = true } } }) catch {};
-    return idx;
-}
-
-/// GRAVEN_PART=1: the shown canvas's first panel made as Part Design
-/// would: padded, a sketch on its top face pocketed 1 mm (a recess), a
-/// second through all (holes), a third padded up (a boss), in depth;
-/// GRAVEN_ROUND=fillet or chamfer: its top face's edges rounded.
-fn partDemo() void {
-    const m = &doc.state.model;
-    const sid = if (doc.shown_space < m.spaces.items.len) m.spaces.items[doc.shown_space].id else ObjectId.none;
-    const pi = for (m.panels.items, 0..) |pn, k| {
-        if (pn.space == sid and pn.promoted) break k;
-    } else return;
-    doc.state.context = .{ .panel = pi };
-    if (m.panels.items[pi].fab.layers.len == 0) partPad();
-    const b = panelBox(pi);
-    const w = b.width();
-    const h = b.height();
-    const Sk = layout.model.SketchEdit;
-    // A recess: a rectangle in the middle.
-    var recess: ?u32 = null;
-    if (faceSketchMade(pi, topFace(pi))) |k| {
-        const x0 = 0.3 * w;
-        const x1 = 0.7 * w;
-        const y0 = 0.3 * h;
-        const y1 = 0.7 * h;
-        const pts = [_]geom.Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
-        for (0..4) |i| _ = act(.editSketch, .{ k, Sk{ .segment = .{ .a = pts[i], .b = pts[(i + 1) % 4] } } }) catch {};
-        padOrPocket(k, true, false);
-        recess = @intCast(m.panels.items[pi].fab.layers.len - 1);
-    }
-    // Holes through all: one near each end.
-    if (faceSketchMade(pi, topFace(pi))) |k| {
-        const r = 0.06 * @min(w, h);
-        _ = act(.editSketch, .{ k, Sk{ .circle = .{ .c = .{ .x = 0.15 * w, .y = 0.5 * h }, .r = r } } }) catch {};
-        _ = act(.editSketch, .{ k, Sk{ .circle = .{ .c = .{ .x = 0.85 * w, .y = 0.5 * h }, .r = r } } }) catch {};
-        padOrPocket(k, true, true);
-    }
-    // A boss: a round pad up from the recess's floor, in its middle.
-    if (faceSketchMade(pi, .{ .layer = recess, .top = false })) |k| {
-        _ = act(.editSketch, .{ k, Sk{ .circle = .{ .c = .{ .x = 0.5 * w, .y = 0.5 * h }, .r = 0.12 * @min(w, h) } } }) catch {};
-        padOrPocket(k, false, false);
-    }
-    // GRAVEN_ROUND=fillet or chamfer: then the top face's edges rounded.
-    if (platform.env("GRAVEN_ROUND")) |r| {
-        doc.state.context = .{ .panel = pi };
-        partRoundEdges(std.mem.eql(u8, r, "chamfer"));
-    }
-}
-
-/// GRAVEN_EXPORT_MESH=file.glb (or .gltf, .obj): once the canvas is in
-/// depth, the 3D view exported there (File › Export 3D view).
-var env_export_mesh_done = false;
-
-/// Shows sketch space `home` in the active window (its tab, or a new
-/// one); showing it starts editing its sketch (`followHome`).
-fn openHome(home: usize) void {
-    if (doc.sketch_edit != null) leaveSketch();
-    const leaf = vl.leafOf(vl.active) orelse return;
-    _ = openInWindow(leaf, .{ .target = spaceTarget(home) }, home, false);
-    // The context the sketch: the shown space follows the context, and
-    // the canvas's would take it back.
-    if (doc.state.model.sketchIndex(doc.state.model.spaces.items[home].home)) |ski| doc.state.context = .{ .sketch_def = ski };
-}
-
-/// A sketch's own space is only for editing it: shown (in the active
-/// view), its sketch is being edited; another space shown, an edit
-/// begun there is accepted and left.
-pub fn followHome() void {
-    if (doc.state.model.isHome(doc.shown_space)) {
-        if (doc.sketch_edit) |r| if (r.space == doc.shown_space) return;
-        if (doc.sketch_edit != null) leaveSketch();
-        // Its caption's text being typed: the sketch waits.
-        if (doc.state.context == .region) return;
-        const ski = doc.state.model.sketchIndex(doc.state.model.spaces.items[doc.shown_space].home) orelse return;
-        enterSketchAt(ski, doc.shown_space, .{ .x = 0, .y = 0 });
-        tell("The sketch in its own space: draw from the ribbon; U updates its uses. ");
-    } else if (doc.sketch_edit) |r| if (doc.state.model.isHome(r.space)) leaveSketch();
-}
-
-/// Figure `fi`'s marks as the sketch editor shows them: pending, else
-/// its own.
-fn skMarks(fi: usize) layout.figure.Marks {
-    const f = doc.state.model.figures.items[fi];
-    return f.pending orelse .{ .inks = f.inks, .fills = f.fills };
-}
-
-/// Drops the sketch being edited's draft (geometry, constraints, ink and
-/// fills): back to the sketch as last accepted.
-fn skDiscard() void {
-    const r = doc.sketch_edit orelse return;
-    if (!skPending()) {
-        tell("Nothing to discard. ");
-        return;
-    }
-    _ = act(.discardSketchDraft, .{r.sketch}) catch {
-        tell("The sketch's changes were not discarded. ");
-        return;
-    };
-    doc.sk_sel.clearRetainingCapacity();
-    doc.sk_drag = null;
-    sk_pull = null;
-    sk_path_drag = null;
-    sk_seg_drag = null;
-    doc.sk_dim_drag = null;
-    tell("The sketch's changes since the last update are discarded. ");
-}
-
-/// Why the last sketch edit was refused, shown before the sketch's
-/// readout (which is written every frame) until `sk_note_until`.
-var sk_note: []const u8 = "";
-var sk_note_until: i128 = 0;
-
-pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
-    const r = doc.sketch_edit orelse return null;
-    const done = if (sk_edit_merge) |k| actM(k, .editSketchDraft, .{ r.sketch, edit }) else act(.editSketchDraft, .{ r.sketch, edit });
-    return done catch |err| {
-        defer {
-            sk_note = doc.state.status;
-            sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
-        }
-        doc.state.status = switch (err) {
-            error.NotConstruction => "Infinite lines and rays are construction only. ",
-            error.WrongKind, error.NoSuchPoint => "That constraint does not fit what is selected. ",
-            error.Sealed => "Part of an object: change it in its properties, or constrain it to geometry outside it. ",
-            else => "That change could not be made. ",
-        };
-        return null;
-    };
-}
-
-/// Whether the sketch being edited is drawn on a canvas or frame (where
-/// its box is its container), not in its own space.
-fn skOnWorkspace() bool {
-    const r = doc.sketch_edit orelse return false;
-    return !doc.state.model.isHome(r.space);
-}
-
-/// The sketch's box in the space (its own box moved by its origin).
-fn sketchBox(it: SkPlace) ?geom.Box {
-    const b = (it.sketch.box(dvui.currentWindow().arena()) catch return null) orelse return null;
-    return .{ .x0 = b.x0 + it.at.x, .y0 = b.y0 + it.at.y, .x1 = b.x1 + it.at.x, .y1 = b.y1 + it.at.y };
-}
-
-/// A sketch's curves in the space, each an open line of points (its
-/// lines and rays, unbounded, left out): what picks it and what is
-/// haloed when it is chosen. No box: a sketch is not bounded.
-fn sketchBoundary(a: std.mem.Allocator, it: SkPlace) ?Boundary {
-    var rings: std.ArrayList(geom.path.Ring) = .empty;
-    var segs: std.ArrayList(geom.Segment) = .empty;
-    for (it.sketch.geometry.items) |g| {
-        if (g.removed or g.reference) continue;
-        switch (g.kind) {
-            .point, .affine, .line, .ray => continue,
-            else => {},
-        }
-        segs.clearRetainingCapacity();
-        it.sketch.appendSegments(a, g, &segs) catch continue;
-        for (segs.items) |seg| {
-            const n: usize = if (seg == .line) 1 else 24;
-            const pts = a.alloc(geom.Point, n + 1) catch return null;
-            for (pts, 0..) |*q, k| {
-                const p = seg.at(@as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n)));
-                q.* = .{ .x = p.x + it.at.x, .y = p.y + it.at.y };
-            }
-            rings.append(a, .{ .pts = pts, .closed = false }) catch return null;
-        }
-    }
-    if (rings.items.len == 0) return null;
-    return .{ .rings = rings.items };
-}
-
-/// How far a sketch's curves reach, across and up (no margin added).
-fn sketchExtent(it: SkPlace) ?geom.Box {
-    const bd = sketchBoundary(dvui.currentWindow().arena(), it) orelse return null;
-    return pathBounds(bd);
-}
-
-/// The sketch under space point `at` in the shown space: one of its
-/// curves within reach of the pointer.
-fn sketchUnder(at: geom.Point) ?SketchRef {
-    if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
-    const a = dvui.currentWindow().arena();
-    const reach = if (doc.state.view.ppm > 0) pick_radius * dvui.windowNaturalScale() / doc.state.view.ppm else 1.0;
-    var found: ?SketchRef = null;
-    var best = reach;
-    for (doc.state.model.spaces.items[doc.shown_space].sketch_views.items, 0..) |_, i| {
-        const bd = sketchBoundary(a, viewPlace(doc.shown_space, i) orelse continue) orelse continue;
-        const n = bd.nearest(at) orelse continue;
-        if (n.d <= best) {
-            best = n.d;
-            found = .{ .space = doc.shown_space, .index = i };
-        }
-    }
-    return found;
-}
-
-/// Picks a sketch for its properties; a second pick on it soon after
-/// enters it.
-fn pickSketch(ref: SketchRef) void {
-    doc.state.context = .{ .sketch = .{ .space = ref.space, .index = ref.index } };
-    const now = dvui.frameTimeNS();
-    if (doc.sk_last_pick) |lp| if (std.meta.eql(lp.ref, ref) and now - lp.ns < 500 * std.time.ns_per_ms) {
-        doc.sk_last_pick = null;
-        editInOwnSpace(ref);
-        return;
-    };
-    doc.sk_last_pick = .{ .ref = ref, .ns = now };
-}
-
-// Geometry questions, in the sketch's frame -------------------------------------
-
-fn skVal(s: *const skl.Sketch, p: skl.Pt) geom.Point {
-    return .{ .x = s.vars.items[p.x], .y = s.vars.items[p.y] };
-}
-
-fn skDist(a: geom.Point, b: geom.Point) f64 {
-    return @sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
-}
-
-fn normAngle(t: f64) f64 {
-    var x = @mod(t, 2 * std.math.pi);
-    if (x < 0) x += 2 * std.math.pi;
-    return x;
-}
-
-/// A straight geometry's point and unit direction.
-fn skLineOf(s: *const skl.Sketch, g: skl.Geometry) ?struct { p: geom.Point, d: geom.Point } {
-    switch (g.kind) {
-        .segment => |sg| {
-            const a = skVal(s, sg.a);
-            const b = skVal(s, sg.b);
-            const l = skDist(a, b);
-            if (l == 0) return null;
-            return .{ .p = a, .d = .{ .x = (b.x - a.x) / l, .y = (b.y - a.y) / l } };
-        },
-        .line => |ln| {
-            const th = s.vars.items[ln.theta];
-            const rho = s.vars.items[ln.rho];
-            return .{ .p = .{ .x = rho * @cos(th), .y = rho * @sin(th) }, .d = .{ .x = -@sin(th), .y = @cos(th) } };
-        },
-        .ray => |ry| {
-            const an = s.vars.items[ry.angle];
-            return .{ .p = skVal(s, ry.o), .d = .{ .x = @cos(an), .y = @sin(an) } };
-        },
-        else => return null,
-    }
-}
-
-/// The nearest point of geometry `g` as drawn (its curves flattened to a
-/// tenth of a pixel, then on the chord there).
-fn skNearestDrawn(s: *const skl.Sketch, g: skl.Geometry, q: geom.Point) ?geom.Point {
-    const a = dvui.currentWindow().arena();
-    var segs: std.ArrayList(geom.Segment) = .empty;
-    s.appendSegments(a, g, &segs) catch return null;
-    if (segs.items.len == 0) return null;
-    var best: ?geom.Point = null;
-    var bd = std.math.inf(f64);
-    for (segs.items) |seg| {
-        var pts: std.ArrayList(geom.Point) = .empty;
-        pts.append(a, seg.start()) catch return null;
-        flatten(a, &pts, seg, 0.1 / doc.state.view.ppm) catch return null;
-        for (pts.items[0 .. pts.items.len - 1], pts.items[1..]) |p0, p1| {
-            const vx = p1.x - p0.x;
-            const vy = p1.y - p0.y;
-            const l2 = vx * vx + vy * vy;
-            const t = if (l2 > 0) std.math.clamp(((q.x - p0.x) * vx + (q.y - p0.y) * vy) / l2, 0, 1) else 0;
-            const at: geom.Point = .{ .x = p0.x + t * vx, .y = p0.y + t * vy };
-            const d = skDist(at, q);
-            if (d < bd) {
-                bd = d;
-                best = at;
-            }
-        }
-    }
-    return best;
-}
-
-/// The nearest place on geometry `g` to `q`, if it has one there.
-fn skNearestOn(s: *const skl.Sketch, g: skl.Geometry, gi: skl.GeomId, q: geom.Point) ?geom.Point {
-    // Geometry under its object's transform: the nearest point of it as
-    // drawn (mapped), whatever its kind.
-    const mapped = s.groups.transformed and !std.meta.eql(s.groups.matrix(g.group), geom.Affine.identity);
-    switch (g.kind) {
-        .point, .affine, .tessellation => return null,
-        .polar_grid => {},
-        else => if (mapped) return skNearestDrawn(s, g, q),
-    }
-    switch (g.kind) {
-        .point, .affine, .tessellation => return null,
-        // An ellipse: the nearest point of it drawn finely (a tenth of a
-        // pixel), then on the chord there.
-        .ellipse => return skNearestDrawn(s, g, q),
-        .bezier => |bz| return geom.cubicAt(s.bezierPoints(bz), geom.cubicNearest(s.bezierPoints(bz), q)),
-        // Its nearest ring or border (indexed curves of it).
-        .polar_grid => {
-            const n = (skl.pieces.nearestPart(s, dvui.currentWindow().arena(), gi, q) catch null) orelse return null;
-            return n.at;
-        },
-        .segment, .line, .ray => {
-            const l = skLineOf(s, g) orelse return null;
-            var t = (q.x - l.p.x) * l.d.x + (q.y - l.p.y) * l.d.y;
-            switch (g.kind) {
-                .segment => |sg| t = std.math.clamp(t, 0, skDist(skVal(s, sg.a), skVal(s, sg.b))),
-                .ray => t = @max(t, 0),
-                else => {},
-            }
-            return .{ .x = l.p.x + t * l.d.x, .y = l.p.y + t * l.d.y };
-        },
-        .circle => |ci| {
-            const c = skVal(s, ci.c);
-            const r = s.vars.items[ci.r];
-            const d = skDist(q, c);
-            if (d == 0) return null;
-            return .{ .x = c.x + (q.x - c.x) * r / d, .y = c.y + (q.y - c.y) * r / d };
-        },
-        .arc => |ar| {
-            const c = skVal(s, ar.c);
-            const a = skVal(s, ar.a);
-            const b = skVal(s, ar.b);
-            const r = skDist(a, c);
-            const d = skDist(q, c);
-            if (d == 0) return null;
-            const a0 = std.math.atan2(a.y - c.y, a.x - c.x);
-            const sweep = normAngle(std.math.atan2(b.y - c.y, b.x - c.x) - a0);
-            if (normAngle(std.math.atan2(q.y - c.y, q.x - c.x) - a0) > sweep) return null;
-            return .{ .x = c.x + (q.x - c.x) * r / d, .y = c.y + (q.y - c.y) * r / d };
-        },
-    }
-}
-
-/// At most this many points of one geometry are offered (a polar grid's
-/// bind points).
-const sk_points_max = 1024;
-
-/// The points of a geometry, with their roles: a macro's bind points too,
-/// the last of each run as `last` (it stays the last as counts change).
-fn skPointsOf(s: *const skl.Sketch, g: skl.Geometry, buf: *[sk_points_max]skl.PointRef, id: skl.GeomId) []skl.PointRef {
-    switch (g.kind) {
-        // A grid fill's: its centre and its tiles' corners inside its area.
-        .tessellation => |t| if (t.grid) {
-            buf[0] = .{ .geom = id, .role = .centre };
-            var n: usize = 1;
-            const ns = skl.tessellation.nodes(s, dvui.currentWindow().arena(), t) catch &.{};
-            for (ns) |x| {
-                if (n >= buf.len) break;
-                const r = skl.geometry.Tessellation.nodeRef(x.i, x.j, x.k);
-                buf[n] = .{ .geom = id, .role = .node, .i = r[0], .j = r[1] };
-                n += 1;
-            }
-            return buf[0..n];
-        },
-        // A dial's: each large tick's two ends and label place, each
-        // small tick's inner end (the last tick as `last`).
-        .polar_grid => |pg| if (pg.dial != null) {
-            buf[0] = .{ .geom = id, .role = .centre };
-            var n: usize = 1;
-            for (0..pg.cols + 1) |i| {
-                if (n + 3 > buf.len) break;
-                const ii: u32 = if (i == pg.cols) skl.geometry.last else @intCast(i);
-                const k: u32 = @intCast(i);
-                // A small tick's inner end only: its outer ends crowd the
-                // rim (they are still bind points, on its ring's pieces).
-                if (pg.large(k)) {
-                    buf[n] = .{ .geom = id, .role = .node, .i = ii, .j = 0 };
-                    n += 1;
-                }
-                buf[n] = .{ .geom = id, .role = .node, .i = ii, .j = pg.innerRing(k) };
-                n += 1;
-                if (pg.large(k)) {
-                    buf[n] = .{ .geom = id, .role = .node, .i = ii, .j = skl.geometry.last };
-                    n += 1;
-                }
-            }
-            return buf[0..n];
-        } else {
-            buf[0] = .{ .geom = id, .role = .centre };
-            var n: usize = 1;
-            for (0..pg.rings + 1) |j| for (0..pg.cols + 1) |i| {
-                if (n >= buf.len) break;
-                const ii: u32 = if (i == pg.cols) skl.geometry.last else @intCast(i);
-                const jj: u32 = if (j == pg.rings) skl.geometry.last else @intCast(j);
-                buf[n] = .{ .geom = id, .role = .node, .i = ii, .j = jj };
-                n += 1;
-            };
-            return buf[0..n];
-        },
-        else => {},
-    }
-    const roles: []const @FieldType(skl.PointRef, "role") = switch (g.kind) {
-        .point, .affine => &.{.point},
-        .segment => &.{ .start, .end },
-        .circle => &.{.centre},
-        // As it was drawn (the owner, 2026-12-02): a three-point arc by
-        // its three points, a tangent arc by its ends; only an arc drawn
-        // about its centre offers its centre.
-        .arc => |ar| switch (ar.by) {
-            .centre => &.{ .centre, .start, .end },
-            .three_points => if (ar.through != null) &.{ .start, .through, .end } else &.{ .start, .end },
-            .tangent => &.{ .start, .end },
-        },
-        .ellipse => |e| if (e.ends != null) &.{ .centre, .major, .minor, .start, .end } else &.{ .centre, .major, .minor },
-        .bezier => &.{ .start, .control1, .control2, .end },
-        .ray => &.{.origin},
-        .line, .polar_grid => &.{},
-        .tessellation => &.{.centre},
-    };
-    for (roles, 0..) |r, i| buf[i] = .{ .geom = id, .role = r };
-    return buf[0..roles.len];
-}
-
-/// The points of interest within `radius` of `q`: points first, nearest
-/// first, then curves.
-/// Only what is drawn is hit: nothing of a kind `hidden` hides.
-fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) void {
-    sk_nhits = 0;
-    var curves: [24]SkHit = undefined;
-    var ncurves: usize = 0;
-    var pdist: [24]f64 = undefined;
-    var cdist: [24]f64 = undefined;
-    for (s.geometry.items, 0..) |g, gi| {
-        if (g.removed) continue;
-        const tags = layout.tags.ofGeometry(g);
-        if (!hidden.shows(tags)) continue;
-        var buf: [sk_points_max]skl.PointRef = undefined;
-        for (skPointsOf(s, g, &buf, @intCast(gi))) |r| {
-            if (!hidden.showsTag(.points) and !g.reference) break;
-            const p = s.point(r) catch continue;
-            const d0 = skDist(p, q);
-            if (d0 > radius or sk_nhits >= sk_hits.len) continue;
-            // The sketch's own origin after its geometry at the same place
-            // (an array's centre sits on it).
-            const d = if (g.reference) d0 + radius else d0;
-            // Insertion by distance.
-            var k = sk_nhits;
-            while (k > 0 and pdist[k - 1] > d) : (k -= 1) {
-                sk_hits[k] = sk_hits[k - 1];
-                pdist[k] = pdist[k - 1];
-            }
-            sk_hits[k] = .{ .pick = .{ .point = r }, .at = p };
-            pdist[k] = d;
-            sk_nhits += 1;
-        }
-        if (skNearestOn(s, g, @intCast(gi), q)) |p| {
-            const d = skDist(p, q);
-            if (d > radius or ncurves >= curves.len) continue;
-            var k = ncurves;
-            while (k > 0 and cdist[k - 1] > d) : (k -= 1) {
-                curves[k] = curves[k - 1];
-                cdist[k] = cdist[k - 1];
-            }
-            curves[k] = .{ .pick = .{ .curve = @intCast(gi) }, .at = p };
-            cdist[k] = d;
-            ncurves += 1;
-        }
-    }
-    // Where curves cross (no point there yet), among the points: a
-    // constraint's target, made a point when one names it.
-    var xs: [8]skl.pieces.Crossing = undefined;
-    for (xs[0..skl.pieces.crossingsNear(s, q, radius, &xs)]) |x| {
-        if (sk_nhits >= sk_hits.len) break;
-        // One inside an object (a polygon's side touching its own
-        // inscribed circle) is its own construction: from outside, a
-        // click there picks the object by its curve, as anywhere on it.
-        if (skCrossingSealed(s, x)) continue;
-        const d = skDist(x.at, q);
-        var k = sk_nhits;
-        while (k > 0 and pdist[k - 1] > d) : (k -= 1) {
-            sk_hits[k] = sk_hits[k - 1];
-            pdist[k] = pdist[k - 1];
-        }
-        sk_hits[k] = .{ .pick = .{ .crossing = x }, .at = x.at };
-        pdist[k] = d;
-        sk_nhits += 1;
-    }
-    // Dimensions, by their value or their line (after points, before
-    // curves): pressed and dragged, they are placed.
-    const px = dvui.windowNaturalScale();
-    for (s.constraints.items, 0..) |c, ci| {
-        if (sk_nhits >= sk_hits.len) break;
-        if (c.place.hidden or !hidden.showsTag(.dimensions)) continue;
-        const text_at: geom.Point, const near = if (skDimMeasure(s, c)) |ms| blk: {
-            const d = cdim.linear(ms, c.place, cdim.Style.screen(doc.state.view.ppm / px, 0));
-            break :blk .{ d.text_at, @min(skDist(d.text_at, q), segPointDist(d.line[0], d.line[1], q)) };
-        } else if (skRound(s, c)) |m| blk: {
-            var tb: [64]u8 = undefined;
-            const w = strokefont.width(skDimLabel(&tb, c)) * dim_cap;
-            const d = cdim.radial(m, c.place, cdim.Style.screen(doc.state.view.ppm / px, w));
-            // The value sits above its line: its middle there picks it too.
-            const lift = dim_cap / 2 / doc.state.view.ppm;
-            const mid: geom.Point = .{ .x = d.text_at.x - d.text_dir.y * lift, .y = d.text_at.y + d.text_dir.x * lift };
-            break :blk .{ d.text_at, @min(@min(skDist(d.text_at, q), skDist(mid, q)), segPointDist(d.line[0], d.line[1], q)) };
-        } else continue;
-        if (near > radius) continue;
-        sk_hits[sk_nhits] = .{ .pick = .{ .constraint = @intCast(ci) }, .at = text_at };
-        sk_nhits += 1;
-    }
-    // Constraint marks (H, V, ||, a coincidence's ring, an angle's value
-    // beside its corner, an equal set's "=" on each member), as drawn:
-    // one under the pointer before the curves; one only near it after
-    // them (a mark sits beside its curve, which a click there means).
-    var near_marks: [8]SkHit = undefined;
-    var nnear: usize = 0;
-    for (0..s.constraints.items.len) |ci| {
-        const spot = skMarkSpot(s, @intCast(ci), hidden) orelse continue;
-        skMarkHit(spot, .{ .constraint = @intCast(ci) }, q, radius, &near_marks, &nnear);
-    }
-    if (hidden.showsTag(.constraints)) {
-        var eq_sets: EqualSets = .{};
-        eq_sets.build(dvui.currentWindow().arena(), s);
-        for (eq_sets.members.items) |m| {
-            const ci = skEqualMemberConstraint(s, m) orelse continue;
-            const at = skMemberAt(s, m) orelse continue;
-            const mark: []const u8 = if (m.kind == .angle) "≅" else "=";
-            const hw = strokefont.width(mark) * dim_cap * px / 2 / doc.state.view.ppm;
-            const hh = dim_cap * px / 2 / doc.state.view.ppm;
-            skMarkHit(.{ .at = at, .hw = hw, .hh = hh }, .{ .constraint = ci }, q, radius, &near_marks, &nnear);
-        }
-    }
-    // A divided path's marks (after points and dimensions, before
-    // curves): a click on one chooses the path's marks; Tab locks on.
-    if (hidden.showsTag(.constraints)) {
-        const ar = dvui.currentWindow().arena();
-        for (s.wires.items, 0..) |w, wi| {
-            if (w.removed) continue;
-            for (skl.wires.marks(s, ar, w) catch continue) |mk| {
-                if (sk_nhits >= sk_hits.len) break;
-                if (skDist(mk.at, q) > radius) continue;
-                sk_hits[sk_nhits] = .{ .pick = .{ .wire = @intCast(wi) }, .at = mk.at };
-                sk_nhits += 1;
-            }
-        }
-    }
-    for (curves[0..ncurves]) |c| {
-        if (sk_nhits >= sk_hits.len) break;
-        sk_hits[sk_nhits] = c;
-        sk_nhits += 1;
-    }
-    for (near_marks[0..nnear]) |c| {
-        if (sk_nhits >= sk_hits.len) break;
-        sk_hits[sk_nhits] = c;
-        sk_nhits += 1;
-    }
-}
-
-/// A constraint's mark where it is drawn: its middle in the sketch's
-/// frame and its half width and height (mm). Null for one drawn as a
-/// dimension line (picked by its line and value), an equal one (its
-/// set's marks stand for it), or one not shown.
-const SkMarkSpot = struct { at: geom.Point, hw: f64, hh: f64 };
-
-fn skMarkSpot(s: *const skl.Sketch, ci: skl.ConstraintId, hidden: Tags) ?SkMarkSpot {
-    const c = s.constraints.items[ci];
-    if (!hidden.showsTag(skConstraintTag(c))) return null;
-    if (skConstraintTucked(s, ci)) return null;
-    switch (c.kind) {
-        .equal, .equal_angle => return null,
-        .distance, .distance_x, .distance_y => if (skDimMeasure(s, c) != null) return null,
-        .radius, .diameter => if (skRound(s, c) != null) return null,
-        else => {},
-    }
-    const anchor = skAnchor(s, c) orelse return null;
-    const px = dvui.windowNaturalScale();
-    const ppm = @max(doc.state.view.ppm, 1e-6);
-    if (c.kind == .coincident) return .{ .at = anchor, .hw = 5 * px / ppm, .hh = 5 * px / ppm };
-    var tb: [64]u8 = undefined;
-    const text = skMarkText(&tb, c);
-    // Drawn from 6 px right of its anchor, hanging from it.
-    const hw = strokefont.width(text) * dim_cap * px / 2 / ppm;
-    const hh = dim_cap * px / 2 / ppm;
-    return .{ .at = .{ .x = anchor.x + 6 * px / ppm + hw, .y = anchor.y - hh }, .hw = hw, .hh = hh };
-}
-
-/// A mark's hit: before the curves when the pointer is on it (within
-/// 3 px), kept in `near` (after them) when it is only within `radius`.
-fn skMarkHit(spot: SkMarkSpot, what: SkPick, q: geom.Point, radius: f64, near: []SkHit, nnear: *usize) void {
-    const dx = @max(@abs(q.x - spot.at.x) - spot.hw, 0);
-    const dy = @max(@abs(q.y - spot.at.y) - spot.hh, 0);
-    const d = @sqrt(dx * dx + dy * dy);
-    if (d > radius) return;
-    if (d * doc.state.view.ppm <= 3 * dvui.windowNaturalScale()) {
-        if (sk_nhits >= sk_hits.len) return;
-        sk_hits[sk_nhits] = .{ .pick = what, .at = spot.at };
-        sk_nhits += 1;
-    } else if (nnear.* < near.len) {
-        near[nnear.*] = .{ .pick = what, .at = spot.at };
-        nnear.* += 1;
-    }
-}
-
-/// The equal constraint a set's member mark stands for: the latest
-/// naming it as its second (where its "=" is drawn when chosen), else
-/// as its first.
-fn skEqualMemberConstraint(s: *const skl.Sketch, m: EqualSets.Member) ?skl.ConstraintId {
-    var first: ?skl.ConstraintId = null;
-    var i = s.constraints.items.len;
-    while (i > 0) {
-        i -= 1;
-        if (skConstraintTucked(s, @intCast(i))) continue;
-        const pr = EqualSets.pair(s.constraints.items[i], s) orelse continue;
-        if (std.meta.eql(pr[1], m)) return @intCast(i);
-        if (first == null and std.meta.eql(pr[0], m)) first = @intCast(i);
-    }
-    return first;
-}
-
-/// A constraint's mark as text (a coincidence's is a ring, drawn apart):
-/// what `drawSketchMode` writes beside its anchor, and what is picked.
-fn skMarkText(buf: *[64]u8, c: skl.Constraint) []const u8 {
-    return switch (c.kind) {
-        .coincident => "",
-        .horizontal => "H",
-        .vertical => "V",
-        // Marks drawn in the stroke font's private glyphs: a point on
-        // an arc, a line touching an arc (the owner's, 2026-11-24).
-        .point_on => "\u{E001}",
-        .fixed => "lock",
-        .parallel => "||",
-        .perpendicular => "perp",
-        .tangent => "\u{E000}",
-        .equal_angle => "≅",
-        .equal => "=",
-        .symmetric => "sym",
-        .normal => "\u{E000}",
-        .direction => "dir",
-        .equal_distance => "=",
-        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => skDimLabel(buf, c),
-    };
-}
-
-/// How far point `q` is from the segment `a`–`b`.
-fn segPointDist(a: geom.Point, b: geom.Point, q: geom.Point) f64 {
-    const vx = b.x - a.x;
-    const vy = b.y - a.y;
-    const len2 = vx * vx + vy * vy;
-    const t = if (len2 > 0) std.math.clamp(((q.x - a.x) * vx + (q.y - a.y) * vy) / len2, 0, 1) else 0;
-    return skDist(.{ .x = a.x + t * vx, .y = a.y + t * vy }, q);
-}
-
-/// What the pointer is on: the locked hit, else the nearest.
-fn skTarget() ?SkHit {
-    if (doc.sk_lock) |l| return l;
-    if (sk_nhits > 0) return sk_hits[0];
-    return null;
-}
-
-/// Where a click lands: on the locked point of interest, else at the
-/// pointer.
-fn skClickPoint() ?geom.Point {
-    sk_auto_on = null;
-    sk_auto_level = null;
-    if (doc.sk_lock) |l| return l.at;
-    const p = sk_pointer orelse return null;
-    return skAutoPoint(skTypedTarget(skSnap(p)));
-}
-
-// Auto constraints (the owner, 2026-11-29: joined and closed paths made
-// easier) ------------------------------------------------------------------
-
-/// The auto-constraint modes: a click landing exactly on another
-/// element's point is held there (coincident); one placed on a curve is
-/// held on it (point on); a line drawn within `level_pct` (its slope, in
-/// percent) of horizontal or vertical is made so and held so. Not for
-/// composite or macro objects for now, neither made nor landed on. Alt
-/// held: none.
-const SkAuto = struct { coincide: bool = true, on_curve: bool = true, level: bool = true, level_pct: f32 = 5 };
-var sk_auto: SkAuto = .{};
-/// What the last `skClickPoint` put the click on, and the level it made
-/// the line (0: horizontal, 90: vertical): given to the click.
-var sk_auto_on: ?SkPick = null;
-var sk_auto_level: ?f64 = null;
-
-/// Whether drawing tool `t` takes auto constraints: not the tools that
-/// make composite or macro objects.
-fn skAutoTool(t: SkTool) bool {
-    return switch (t) {
-        .none, .polygon, .polar_grid, .rect_array, .dial, .tessellate => false,
-        else => true,
-    };
-}
-
-/// Whether geometry `g` may be auto-constrained to: not a member of a
-/// composite or macro object (library objects, such as circles and arcs,
-/// are basic shapes and may).
-fn skAutoTarget(s: *const skl.Sketch, g: skl.GeomId) bool {
-    if (g < 3) return true;
-    const o = skl.composite.objectOf(s, g) orelse return true;
-    const grp = s.groups.get(o) catch return false;
-    return grp.kind == .library or grp.kind == .plain;
-}
-
-/// Click point `q` (snapped) as the auto-constraint modes take it.
-fn skAutoPoint(q0: geom.Point) geom.Point {
-    var q = q0;
-    if (!skAutoTool(sk_tool) or altHeld()) return q;
-    const it = skItem() orelse return q;
-    const s = it.sketch;
-    const typed = sk_step_of.tool == sk_tool and sk_step_of.n == doc.sk_nclicks;
-    // On a point already there: held to it.
-    if (sk_auto.coincide) {
-        const eps = 1e-6;
-        for (sk_hits[0..sk_nhits]) |h| switch (h.pick) {
-            .point => |r| if (skDist(h.at, q) < eps and skAutoTarget(s, r.geom)) {
-                sk_auto_on = h.pick;
-                return q;
-            },
-            .crossing => |x| if (skDist(x.at, q) < eps and skAutoTarget(s, x.a) and skAutoTarget(s, x.b)) {
-                sk_auto_on = h.pick;
-                return q;
-            },
-            else => {},
-        };
-    }
-    // A line's second end near level: made level.
-    var level_from: ?geom.Point = null;
-    if (sk_auto.level and doc.sk_nclicks > 0 and (sk_tool == .segment or sk_tool == .polyline or (sk_tool == .slot and doc.sk_nclicks == 1)) and
-        !(typed and (sk_step_typed[2] != null or sk_step_typed[3] != null)))
-    {
-        const b = doc.sk_clicks[doc.sk_nclicks - 1];
-        const dx = q.x - b.x;
-        const dy = q.y - b.y;
-        const k = sk_auto.level_pct / 100.0;
-        if (@abs(dx) > 1e-9 and @abs(dy) <= k * @abs(dx)) {
-            q.y = b.y;
-            sk_auto_level = 0;
-            level_from = b;
-        } else if (@abs(dy) > 1e-9 and @abs(dx) <= k * @abs(dy)) {
-            q.x = b.x;
-            sk_auto_level = 90;
-            level_from = b;
-        }
-    }
-    // Near a curve: placed on it (where a level line meets it, when the
-    // line was made level), and held on it.
-    if (sk_auto.on_curve) {
-        const reach = 6 * dvui.windowNaturalScale() / doc.state.view.ppm;
-        for (sk_hits[0..sk_nhits]) |h| switch (h.pick) {
-            .curve => |cv| {
-                if (cv < 3 or cv >= s.geometry.items.len or !skAutoTarget(s, cv)) continue;
-                const g = s.geometry.items[cv];
-                if (g.removed) continue;
-                var on = skNearestOn(s, g, cv, q) orelse continue;
-                if (level_from) |b| {
-                    // Alternate between the curve and the level line
-                    // until they meet (they cross there).
-                    var t = q;
-                    for (0..40) |_| {
-                        const n = skNearestOn(s, g, cv, t) orelse break;
-                        t = if (sk_auto_level.? == 0) .{ .x = n.x, .y = b.y } else .{ .x = b.x, .y = n.y };
-                    }
-                    on = skNearestOn(s, g, cv, t) orelse continue;
-                    if (skDist(on, t) > 1e-7) continue;
-                    on = t;
-                }
-                if (skDist(on, q) > reach) continue;
-                sk_auto_on = .{ .curve = cv };
-                return on;
-            },
-            else => {},
-        };
-    }
-    return q;
-}
-
-/// Sketch point `p` (in the sketch's frame) snapped, through the shared
-/// snapper (`geom.snap`, as the canvas's drags): onto the sketch's other
-/// points (and lined up with them across either axis), segments'
-/// midpoints, its infinite lines and their crossings; else the grid of the
-/// space the sketch is placed in. Alt held flips grid and object snapping. `moving`: the point
-/// being dragged (it and what lies on it are no targets).
-fn skSnap(p: geom.Point) geom.Point {
-    const it = skItem() orelse return p;
-    const moving: ?geom.Point = if (doc.sk_drag) |d| (it.sketch.point(d.p) catch null) else null;
-    const s = skSnapper(it, moving);
-    const r = s.point(.{ .x = p.x + it.at.x, .y = p.y + it.at.y }, true, true, snapTol());
-    snap_guide = r;
-    return .{ .x = p.x + r.dx, .y = p.y + r.dy };
-}
-
-var sk_snap_cache: struct { frame: i128 = -1, s: geom.snap.Snapper = .{} } = .{};
-
-fn skSnapper(it: SkPlace, moving: ?geom.Point) *const geom.snap.Snapper {
-    const now_frame = dvui.frameTimeNS();
-    if (sk_snap_cache.frame == now_frame) return &sk_snap_cache.s;
-    const a = dvui.currentWindow().arena();
-    var s: geom.snap.Snapper = .{ .grid = snapStep() };
-    if (snapObjectsOn() and doc.state.view.ppm > 0) {
-        const sk = it.sketch;
-        const o = it.at;
-        const Add = struct {
-            fn pt(sn: *geom.snap.Snapper, al: std.mem.Allocator, q: geom.Point, off: geom.Point, mv: ?geom.Point) void {
-                if (mv) |m| if (@abs(m.x - q.x) < 1e-9 and @abs(m.y - q.y) < 1e-9) return;
-                sn.addAligned(al, .{ .x = q.x + off.x, .y = q.y + off.y }) catch {};
-            }
-        };
-        for (sk.geometry.items, 0..) |g, gi| {
-            if (g.removed) continue;
-            const id: skl.GeomId = @intCast(gi);
-            const P = struct {
-                fn at(skk: *const skl.Sketch, gid: skl.GeomId, role: @FieldType(skl.PointRef, "role")) ?geom.Point {
-                    return skk.point(.{ .geom = gid, .role = role }) catch null;
-                }
-            };
-            switch (g.kind) {
-                .point, .affine => if (P.at(sk, id, .point)) |q| Add.pt(&s, a, q, o, moving),
-                .segment => {
-                    const p0 = P.at(sk, id, .start);
-                    const p1 = P.at(sk, id, .end);
-                    if (p0) |q| Add.pt(&s, a, q, o, moving);
-                    if (p1) |q| Add.pt(&s, a, q, o, moving);
-                    if (p0 != null and p1 != null) {
-                        const mid: geom.Point = .{ .x = (p0.?.x + p1.?.x) / 2, .y = (p0.?.y + p1.?.y) / 2 };
-                        if (moving == null or (skDist(moving.?, p0.?) > 1e-9 and skDist(moving.?, p1.?) > 1e-9)) s.addPoint(a, .{ .x = mid.x + o.x, .y = mid.y + o.y }) catch {};
-                    }
-                },
-                .circle => if (P.at(sk, id, .centre)) |q| Add.pt(&s, a, q, o, moving),
-                .arc => for ([_]@FieldType(skl.PointRef, "role"){ .centre, .start, .end }) |role| {
-                    if (P.at(sk, id, role)) |q| Add.pt(&s, a, q, o, moving);
-                },
-                .ellipse => for ([_]@FieldType(skl.PointRef, "role"){ .centre, .major, .minor, .start, .end }) |role| {
-                    if (P.at(sk, id, role)) |q| Add.pt(&s, a, q, o, moving);
-                },
-                // Its ends snap; its handles do not (they are shape, not
-                // place).
-                .bezier => for ([_]@FieldType(skl.PointRef, "role"){ .start, .end }) |role| {
-                    if (P.at(sk, id, role)) |q| Add.pt(&s, a, q, o, moving);
-                },
-                .ray => |r| if (P.at(sk, id, .origin)) |q| {
-                    Add.pt(&s, a, q, o, moving);
-                    const ang = sk.vars.items[r.angle];
-                    s.addLine(a, .{ .x = q.x + o.x, .y = q.y + o.y }, .{ .x = @cos(ang), .y = @sin(ang) }) catch {};
-                },
-                .line => |l| {
-                    const th = sk.vars.items[l.theta];
-                    const rho = sk.vars.items[l.rho];
-                    s.addLine(a, .{ .x = rho * @cos(th) + o.x, .y = rho * @sin(th) + o.y }, .{ .x = -@sin(th), .y = @cos(th) }) catch {};
-                },
-                // A macro's centre and bind points.
-                .polar_grid, .tessellation => {
-                    var buf: [sk_points_max]skl.PointRef = undefined;
-                    for (skPointsOf(sk, g, &buf, id)) |r| if (sk.point(r) catch null) |q| Add.pt(&s, a, q, o, moving);
-                },
-            }
-        }
-        // Divided paths' marks: a grid along each path.
-        for (sk.wires.items) |w| {
-            if (w.removed) continue;
-            for (skl.wires.marks(sk, a, w) catch continue) |mk| s.addPoint(a, .{ .x = mk.at.x + o.x, .y = mk.at.y + o.y }) catch {};
-        }
-        s.addCrossings(a) catch {};
-    }
-    sk_snap_cache = .{ .frame = now_frame, .s = s };
-    return &sk_snap_cache.s;
-}
-
-/// What the step being placed measures from: the click before (or, for
-/// an arc's end, its centre), and which typed values it has.
-const SkStepBase = struct { base: ?geom.Point, from_prev: bool, arc_end: bool };
-
-fn skStepBase() SkStepBase {
-    const n = doc.sk_nclicks;
-    const arc_end = sk_tool == .arc_centre and n == 2;
-    const from_prev = n > 0 and switch (sk_tool) {
-        .segment, .ray, .line, .polyline, .circle => true,
-        .arc_centre => n == 1,
-        else => false,
-    };
-    const base: ?geom.Point = if (arc_end) doc.sk_clicks[0] else if (n > 0) doc.sk_clicks[n - 1] else null;
-    return .{ .base = base, .from_prev = from_prev, .arc_end = arc_end };
-}
-
-/// Point `p` as the values typed for the step being placed have it: a
-/// typed length or angle (from the click before) wins over a typed x or
-/// y; what is not typed follows `p`.
-fn skTypedTarget(p: geom.Point) geom.Point {
-    if (sk_step_of.tool != sk_tool or sk_step_of.n != doc.sk_nclicks) return p;
-    const t = sk_step_typed;
-    const sb = skStepBase();
-    if ((sb.from_prev or sb.arc_end) and (t[2] != null or t[3] != null)) if (sb.base) |b| {
-        const r = if (sb.arc_end) skDist(doc.sk_clicks[0], doc.sk_clicks[1]) else t[2] orelse skDist(b, p);
-        const a = if (t[3]) |deg| deg * std.math.pi / 180 else std.math.atan2(p.y - b.y, p.x - b.x);
-        return .{ .x = b.x + r * @cos(a), .y = b.y + r * @sin(a) };
-    };
-    return .{ .x = t[0] orelse p.x, .y = t[1] orelse p.y };
-}
-
-// Drawing tools -----------------------------------------------------------------
-
-/// The corner of box `b` nearest `p`.
-fn skNearestCorner(b: geom.Box, p: geom.Point) geom.Point {
-    return .{ .x = if (@abs(p.x - b.x0) <= @abs(p.x - b.x1)) b.x0 else b.x1, .y = if (@abs(p.y - b.y0) <= @abs(p.y - b.y1)) b.y0 else b.y1 };
-}
-
-/// A round-rect's corner radius as point `p` sets it: `p` is where the
-/// corner arc nearest it has its centre, so the radius is how far in
-/// from that corner it is (the mean of across and down), from a
-/// hundredth of the shorter side to just under half of it.
-fn skRoundRectRadius(b: geom.Box, p: geom.Point) f64 {
-    const k = skNearestCorner(b, p);
-    const d = (@abs(p.x - k.x) + @abs(p.y - k.y)) / 2;
-    const short = @min(b.width(), b.height());
-    return std.math.clamp(d, short * 0.01, short * 0.499);
-}
-
-/// An arc slot's width as a click `d` from its centre gives it, its
-/// middle `r` from it: twice how far the click is off that middle, from a
-/// hundredth of the radius to just under twice it.
-fn skArcSlotWidth(r: f64, d: f64) f64 {
-    return std.math.clamp(2 * @abs(d - r), r * 0.01, r * 1.98);
-}
-
-fn skToolClicks(t: SkTool) usize {
-    return switch (t) {
-        .none => 0,
-        .point => 1,
-        .segment, .polyline, .circle, .line, .ray, .rect_array, .polygon, .rect_corners, .rect_centre, .arc_tangent, .circle_2pt, .circle_tangent => 2,
-        .arc_centre, .arc_3pt, .circle_3pt, .polar_grid, .dial, .ellipse_centre, .ellipse_axis, .round_rect_centre, .round_rect_corners, .slot => 3,
-        .ellipse_arc, .bezier, .arc_slot, .arc_slot_flat => 4,
-        .tessellate => 1,
-        // A corner, then its size; or two edges, then its size.
-        .fillet, .chamfer => if (doc.sk_nclicks > 0 and skCornerByEdges()) 3 else 2,
-    };
-}
-
-/// Whether a fillet or chamfer is being placed by its two edges (its
-/// first click on an edge), not by its corner (on a point where two
-/// edges' ends meet).
-fn skCornerByEdges() bool {
-    const on = doc.sk_given[0].on orelse return false;
-    return on == .curve;
-}
-
-/// The corner a fillet or chamfer being placed rounds or cuts, from its
-/// clicks `c` (each edge keeping the side its click is on).
-fn skCornerFrom(s: *const skl.Sketch, c: [4]geom.Point) skl.fillet.Error!skl.fillet.Corner {
-    const on0 = doc.sk_given[0].on orelse return error.NotACorner;
-    switch (on0) {
-        .point => |r| return skl.fillet.cornerAt(s, r),
-        .curve => |g0| {
-            // Being placed, the second edge is the one under the pointer.
-            const hover: ?SkPick = if (doc.sk_nclicks == 1 and sk_nhits > 0) sk_hits[0].pick else null;
-            const on1 = (if (doc.sk_nclicks >= 2) doc.sk_given[1].on else hover) orelse return error.NotACorner;
-            const g1: skl.GeomId = switch (on1) {
-                .curve => |g| g,
-                .point => |r| r.geom,
-                else => return error.NotACorner,
-            };
-            return skl.fillet.corner(s, .{ .g = g0, .keep = c[0] }, .{ .g = g1, .keep = c[1] });
-        },
-        else => return error.NotACorner,
-    }
-}
-
-/// Why there is no corner to round or cut.
-fn skCornerRefusal(err: skl.fillet.Error) []const u8 {
-    return switch (err) {
-        error.Parallel => "Those edges are parallel: they meet at no corner. ",
-        error.NotStraight => "Fillet and Chamfer work on straight edges. ",
-        error.TooLarge => "Too large for that corner: an edge would be trimmed away. ",
-        else => "Click a corner where two edges meet, or an edge and then the other. ",
-    };
-}
-
-/// The first click of a fillet or chamfer (`on`, what it picked): a
-/// corner, or an edge (a point that is the end of one edge alone is
-/// taken as that edge). Refused (told why) when neither.
-fn skCornerStart(on: *?SkPick) bool {
-    const it = skItem() orelse return false;
-    const s = it.sketch;
-    const first = on.* orelse {
-        tell("Click a corner where two edges meet, or an edge and then the other. ");
-        return false;
-    };
-    switch (first) {
-        .point => |r| {
-            _ = skl.fillet.cornerAt(s, r) catch {
-                if (r.geom < s.geometry.items.len and s.geometry.items[r.geom].kind == .segment) {
-                    on.* = .{ .curve = r.geom };
-                    return true;
-                }
-                tell("Click a corner where two edges meet, or an edge and then the other. ");
-                return false;
-            };
-            return true;
-        },
-        .curve => |g| {
-            if (g < s.geometry.items.len and s.geometry.items[g].kind == .segment) return true;
-            tell("Fillet and Chamfer work on straight edges. ");
-            return false;
-        },
-        else => {
-            tell("Click a corner where two edges meet, or an edge and then the other. ");
-            return false;
-        },
-    }
-}
-
-/// What a drawing tool's click was given beyond where it is: the values
-/// typed for it (x, y, length or radius, angle; see `skStepFields`), and
-/// what it was locked onto (a point or a curve).
-pub const SkClickGiven = struct { typed: [4]?f64 = .{ null, null, null, null }, on: ?SkPick = null };
-/// Each drawing tool's geometry and the constraints its clicks give it
-/// are one undo step.
-var sk_tool_seq: u64 = 0;
-var sk_edit_merge: ?u64 = null;
-
-/// A click of the drawing tool at `p`: geometry once it has its clicks.
-/// What was typed for a click, or what it was locked onto, constrains the
-/// geometry made (`skClickConstraints`).
-fn skToolClick(p: geom.Point, given: SkClickGiven) void {
-    doc.sk_clicks[doc.sk_nclicks] = p;
-    doc.sk_given[doc.sk_nclicks] = given;
-    // A tangent arc starts on an end, a tangent circle on a curve: the
-    // one under the pointer, locked or not.
-    if ((sk_tool == .arc_tangent or sk_tool == .circle_tangent) and doc.sk_nclicks == 0 and given.on == null and sk_nhits > 0)
-        doc.sk_given[0].on = sk_hits[0].pick;
-    // A fillet or chamfer starts on a corner or an edge, the one under
-    // the pointer; by edges, its second click on the other edge.
-    if (sk_tool == .fillet or sk_tool == .chamfer) {
-        if (given.on == null and sk_nhits > 0 and doc.sk_nclicks < 2) doc.sk_given[doc.sk_nclicks].on = sk_hits[0].pick;
-        if (doc.sk_nclicks == 0 and !skCornerStart(&doc.sk_given[0].on)) return;
-        if (doc.sk_nclicks == 1 and skCornerByEdges()) {
-            const it = skItem() orelse return;
-            _ = skCornerFrom(it.sketch, doc.sk_clicks) catch |err| {
-                tell(skCornerRefusal(err));
-                return;
-            };
-        }
-    }
-    // Nothing to be tangent to: the first click is refused, not taken.
-    if (doc.sk_nclicks == 0) {
-        if (sk_tool == .arc_tangent and skTangentFrom(doc.sk_given[0]) == null) {
-            tell("Start a tangent arc on the end of a line or an arc. ");
-            return;
-        }
-        if (sk_tool == .circle_tangent and skTangentAt(doc.sk_given[0], p) == null) {
-            tell("Start a tangent circle on a line, an arc or a circle. ");
-            return;
-        }
-    }
-    doc.sk_nclicks += 1;
-    // A polar grid's or dial's sweep is followed afresh from its first
-    // side (not from a grid drawn before from the same place).
-    if ((sk_tool == .polar_grid or sk_tool == .dial) and doc.sk_nclicks == 2) doc.sk_grid = .{};
-    if (doc.sk_nclicks < skToolClicks(sk_tool)) return;
-    const c = doc.sk_clicks;
-    const cons = sk_construction;
-    sk_tool_seq += 1;
-    sk_edit_merge = mergeKey(.{ "sktool", sk_tool_seq });
-    defer sk_edit_merge = null;
-    // Each click's part of the geometry made: one of its points, or a
-    // point on it.
-    var mk: SkMake = .{};
-    const done = skToolMake(&mk, c, cons);
-    const made = done.made;
-    const roles = done.roles;
-    if (made) |g| skClickConstraints(g, roles);
-    // A polyline goes on from its last point (joined to it); other tools
-    // start again.
-    if (sk_tool == .polyline) {
-        doc.sk_clicks[0] = c[1];
-        doc.sk_given[0] = .{};
-        if (made) |g| doc.sk_given[0].on = .{ .point = .{ .geom = g, .role = .end } };
-        doc.sk_nclicks = 1;
-    } else doc.sk_nclicks = 0;
-}
-
-/// Where a drawing tool's edits go (the owner, 2026-11-29: what a tool
-/// makes and what its preview shows come from one path): the document
-/// (its clicks done), or `sandbox`, a copy of the sketch a preview is made
-/// in and dropped. Only the document's is told, chosen or remembered.
-const SkMake = struct {
-    sandbox: ?*skl.Sketch = null,
-
-    fn commits(mk: *const SkMake) bool {
-        return mk.sandbox == null;
-    }
-
-    fn edit(mk: *const SkMake, e: layout.model.SketchEdit) ?u32 {
-        const sb = mk.sandbox orelse return skEdit(e);
-        const ar = dvui.currentWindow().arena();
-        return layout.model.Model.applySketchEdit(sb, ar, ar, e) catch null;
-    }
-
-    fn say(mk: *const SkMake, text: []const u8) void {
-        if (mk.commits()) tell(text);
-    }
-
-    fn item(mk: *const SkMake) ?SkPlace {
-        return if (mk.commits()) skItem() else null;
-    }
-
-    fn select(mk: *const SkMake, sk: *const skl.Sketch, o: skl.GroupId, toggle: bool, piece: ?SkPick) void {
-        if (mk.commits()) skSelectObject(sk, o, toggle, piece);
-    }
-};
-
-/// What drawing tool `sk_tool` makes from clicks `c` (as many as it
-/// takes), its geometry construction when `cons`: through `mk`, into the
-/// document or a preview's sandbox. The geometry made (for the clicks'
-/// constraints) and each click's part of it.
-fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u32, roles: [3]SkClickRole } {
-    var roles = [3]SkClickRole{ .none, .none, .none };
-    var made: ?u32 = null;
-    switch (sk_tool) {
-        .none => {},
-        .point => {
-            made = mk.edit(.{ .point = .{ .at = c[0], .construction = cons } });
-            roles[0] = .{ .point = .point };
-        },
-        .segment, .polyline => if (skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .segment = .{ .a = c[0], .b = c[1], .construction = cons } });
-            roles = .{ .{ .point = .start }, .{ .point = .end }, .none };
-        },
-        // A cubic Bézier curve (the owner, 2026-11-29): where it starts,
-        // where it ends, then the start's handle (it leaves toward it),
-        // then the end's (it arrives from it).
-        .bezier => if (skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .bezier = .{ .p = .{ c[0], c[2], c[3], c[1] }, .construction = cons } });
-            roles = .{ .{ .point = .start }, .{ .point = .end }, .none };
-        },
-        .circle => if (skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .circle = .{ .c = c[0], .r = skDist(c[0], c[1]), .construction = cons, .object = true } });
-            roles = .{ .{ .point = .centre }, .on, .none };
-        },
-        // Two points: the ends of a diameter (the owner, 2026-11-28).
-        .circle_2pt => if (skDist(c[0], c[1]) > 1e-9) {
-            const mid: geom.Point = .{ .x = (c[0].x + c[1].x) / 2, .y = (c[0].y + c[1].y) / 2 };
-            made = mk.edit(.{ .circle = .{ .c = mid, .r = skDist(c[0], c[1]) / 2, .construction = cons, .object = true } });
-            roles = .{ .on, .on, .none };
-        },
-        // Tangent to a curve where the first click touches it, through
-        // the second click (the owner, 2026-11-28); kept tangent.
-        .circle_tangent => if (skTangentAt(doc.sk_given[0], c[0])) |at| {
-            if (skl.library.tangentCircle(at.p, at.n, c[1])) |tc| {
-                made = mk.edit(.{ .circle = .{ .c = tc.c, .r = tc.r, .construction = cons, .object = true } });
-                if (made) |g| _ = mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = at.curve, .b = g } } } });
-                roles = .{ .none, .on, .none };
-                if (mk.commits()) doc.sk_given[0] = .{};
-            } else mk.say("That point is on the tangent line: no circle touches there and passes through it. ");
-        } else {
-            mk.say("Start a tangent circle on a line, an arc or a circle. ");
-        },
-        .line => if (skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .line = .{ .through = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
-            roles = .{ .on, .on, .none };
-        },
-        .ray => if (skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .ray = .{ .o = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
-            roles = .{ .{ .point = .origin }, .on, .none };
-        },
-        // An array: its centre then its edge (its first border there), or
-        // two corners; its counts from the array tool's.
-        // A polar grid, placed in stages (the owner, 2026-11-27): its
-        // centre, held; its first angle and radius, held; its second
-        // angle and radius (the sweep as the pointer went round). Its
-        // counts are the last used, changed after in its properties.
-        .polar_grid => if (skPolarGridStaged(c[0], c[1], c[2])) |pg| {
-            made = mk.edit(.{ .polar_grid = .{ .c = pg.c, .r = pg.r, .t = pg.t, .cols = array_tool.around, .rings = array_tool.rings } });
-            roles = .{ .{ .point = .centre }, .{ .node = .{ 0, 0 } }, .{ .node = .{ skl.geometry.last, skl.geometry.last } } };
-        } else {
-            mk.say("A polar grid needs a radius and an angle between its two sides. ");
-        },
-        // A dial, placed in stages as a polar grid is (the owner,
-        // 2026-11-28): its centre, held; its first angle and rim radius,
-        // held; turned either way, its last angle. Its ticks' lengths and
-        // labels' radius in proportion, its counts a clock's; all changed
-        // after (dragged, constrained, in Properties).
-        .dial => if (skDialStaged(c[0], c[1], c[2])) |d| {
-            made = mk.edit(.{ .dial = .{ .c = d.c, .radii = d.radii, .t = d.t, .large = dial_tool.large, .small = dial_tool.small } });
-            roles = .{ .{ .point = .centre }, .{ .node = .{ 0, 0 } }, .none };
-            if (made) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                mk.select(it.sketch, o, false, null);
-            };
-            mk.say("Dial made: its counts, direction and labels are in Properties. ");
-        } else {
-            mk.say("A dial needs a radius and an angle between its ends. ");
-        },
-        .rect_array => if (@abs(c[0].x - c[1].x) > 1e-9 and @abs(c[0].y - c[1].y) > 1e-9) {
-            _ = mk.edit(.{ .array = .{ .polar = false, .at = c[0], .to = c[1], .cols = array_tool.cols, .rows = array_tool.rows } });
-        },
-        // A round-rect, a library object (the owner, 2026-11-28): its
-        // centre (held as a point of it, the object mirrored about it)
-        // then a corner; or two opposite corners; then its corners pulled
-        // in (below). Its size and corners its parameters.
-        // A rectangle (the owner, 2026-11-28): about its centre (held as a
-        // point of it, mirrored about it) then a corner; or two opposite
-        // corners. Its width and height its parameters.
-        .rect_corners, .rect_centre => {
-            const variant: skl.library.RoundRectVariant = if (sk_tool == .rect_centre) .centre else .corners;
-            const b = skl.library.roundRectBox(variant, c[0], c[1]);
-            if (b.width() > 1e-9 and b.height() > 1e-9) {
-                if (mk.edit(.{ .rect = .{ .variant = variant, .b = b, .construction = cons } })) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                    if (variant == .centre) skClickConstraints(g + skl.library.Rect.centre, .{ .{ .point = .point }, .none, .none });
-                    mk.select(it.sketch, o, false, null);
-                    mk.say("Rectangle made: drag it to resize; its width and height are in Properties. ");
-                };
-            } else mk.say("A rectangle needs a width and a height. ");
-        },
-        // The owner, 2026-11-29: placed as a rectangle first, then a third
-        // click pulls its corners in: it is where a corner arc's centre
-        // goes, which sets the radius.
-        .round_rect_centre, .round_rect_corners => {
-            const variant: skl.library.RoundRectVariant = if (sk_tool == .round_rect_centre) .centre else .corners;
-            const b = skl.library.roundRectBox(variant, c[0], c[1]);
-            if (b.width() > 1e-9 and b.height() > 1e-9) {
-                const r = skRoundRectRadius(b, c[2]);
-                if (mk.edit(.{ .round_rect = .{ .variant = variant, .b = b, .r = r, .construction = cons } })) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                    // A click locked onto something, or typed, holds its
-                    // centre there.
-                    if (variant == .centre) skClickConstraints(g + skl.library.RoundRect.centre, .{ .{ .point = .point }, .none, .none });
-                    mk.select(it.sketch, o, false, null);
-                    mk.say("Round-rect made: drag it to resize; its width, height and corner radius are in Properties. ");
-                };
-            } else mk.say("A round-rect needs a width and a height. ");
-        },
-        // A slot (the owner, 2026-12-04; FreeCAD's Slot): its ends'
-        // centres, then how far out its sides are (its radius). Made
-        // level when its second centre was (the auto level, outside the
-        // object, removable to turn it).
-        .slot => if (skDist(c[0], c[1]) > 1e-9) {
-            const r = skl.library.slotRadius(c[0], c[1], c[2]);
-            if (mk.edit(.{ .slot = .{ .c0 = c[0], .c1 = c[1], .r = r, .construction = cons } })) |g| {
-                made = g;
-                roles = .{ .{ .point = .centre }, .none, .none };
-                if (doc.sk_given[1].typed[3]) |deg| {
-                    const side = g + skl.library.Slot.side;
-                    const m = @mod(deg, 180);
-                    if (@abs(m) < 1e-9 or @abs(m - 180) < 1e-9) {
-                        _ = mk.edit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = side } } } });
-                    } else if (@abs(m - 90) < 1e-9) _ = mk.edit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = side } } } });
-                }
-                if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                    // The second centre held where its click was locked.
-                    skClickConstraints(g + skl.library.Slot.second, .{ .none, .{ .point = .centre }, .none });
-                    mk.select(it.sketch, o, false, null);
-                    mk.say("Slot made: drag it to change it; its length, radius and angle are in Properties. ");
-                };
-            }
-        } else mk.say("A slot needs its two ends' centres apart. "),
-        // An arc slot (the owner, 2026-12-04; FreeCAD's Arc slot): its
-        // centre, the middle of its start (its radius), its end's angle,
-        // then how wide it is; its ends round or flat (the variant).
-        .arc_slot, .arc_slot_flat => if (skDist(c[0], c[1]) > 1e-9) {
-            const r = skDist(c[0], c[1]);
-            const t0 = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x);
-            const sweep = normAngle(std.math.atan2(c[2].y - c[0].y, c[2].x - c[0].x) - t0);
-            const w = skArcSlotWidth(r, skDist(c[0], c[3]));
-            if (sweep > 1e-6) {
-                const ends: skl.library.ArcSlotEnds = if (sk_tool == .arc_slot) .round else .flat;
-                if (mk.edit(.{ .arc_slot = .{ .ends = ends, .c = c[0], .r = r, .t0 = t0, .t1 = t0 + sweep, .w = w, .construction = cons } })) |g| {
-                    made = g;
-                    roles = .{ .{ .point = .centre }, .none, .none };
-                    if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                        mk.select(it.sketch, o, false, null);
-                        mk.say("Arc slot made: drag it to change it; its radius, width and ends' angles are in Properties. ");
-                    };
-                }
-            } else mk.say("An arc slot needs an angle between its ends. ");
-        } else mk.say("An arc slot needs a radius. "),
-        // A fillet or chamfer (the owner, 2026-12-04; FreeCAD 1.0's, the
-        // corner kept): its corner (or its two edges), then its size, as
-        // far from the corner as the pointer (the arc's or line's middle
-        // there). The corner stays a construction point on both edges,
-        // the constraints that held it moved onto it.
-        .fillet, .chamfer => {
-            const s: *const skl.Sketch = if (mk.sandbox) |sb| sb else if (skItem()) |it| it.sketch else return .{ .made = null, .roles = roles };
-            const last = skToolClicks(sk_tool) - 1;
-            if (skCornerFrom(s, c)) |cr| {
-                const kind: skl.fillet.Kind = if (sk_tool == .fillet) .fillet else .chamfer;
-                const size = cr.sizeThrough(kind, c[last]);
-                const far = struct {
-                    fn f(k: geom.Point, sd: skl.fillet.Corner.Side) geom.Point {
-                        return .{ .x = k.x + sd.u.x * sd.reach, .y = k.y + sd.u.y * sd.reach };
-                    }
-                }.f;
-                if (!(size > 0)) {
-                    mk.say("Move away from the corner to give it a size. ");
-                } else if (mk.edit(.{ .fillet = .{ .kind = kind, .a = cr.a.g, .keep_a = far(cr.k, cr.a), .b = cr.b.g, .keep_b = far(cr.k, cr.b), .size = size, .construction = cons } })) |g| {
-                    made = g;
-                    if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                        mk.select(it.sketch, o, false, null);
-                        const an = skAnalysis();
-                        if (an != null and an.?.conflicting.len > 0) {
-                            mk.say(if (kind == .fillet)
-                                "Fillet made, but it conflicts with constraints at the corner: marked in the list; Ctrl+Z takes it back. "
-                            else
-                                "Chamfer made, but it conflicts with constraints at the corner: marked in the list; Ctrl+Z takes it back. ");
-                        } else mk.say(if (kind == .fillet)
-                            "Fillet made, the corner kept as a construction point with its constraints; its radius is in Properties. "
-                        else
-                            "Chamfer made, the corner kept as a construction point with its constraints; its distance is in Properties. ");
-                    };
-                }
-            } else |err| mk.say(skCornerRefusal(err));
-        },
-        // A regular polygon: its centre, then a corner.
-        .polygon => if (skDist(c[0], c[1]) > 1e-9) {
-            _ = mk.edit(.{ .polygon = .{ .c = c[0], .corner = c[1], .sides = polygon_sides, .construction = cons } });
-        },
-        // A tessellation (the owner, 2026-11-28): one click inside a
-        // closed path fills it, a tile centred there; its spacing, turn,
-        // margin and offset are its properties after.
-        .tessellate => if (sk_press_ctrl and sk_area_tess != null) {
-            // Ctrl+click: the area joins the last tessellation made (or
-            // comes out of it).
-            if (mk.edit(.{ .tessellate_area = .{ .g = sk_area_tess.?, .at = c[0], .level = sk_area_level } })) |_| {
-                mk.say("Tessellation changed: the area joined to it, or taken out of it. ");
-            } else mk.say("That area cannot be joined to the tessellation. ");
-        } else if (mk.edit(.{ .tessellate = .{ .at = c[0], .sides = tess_sides, .whole = tess_whole, .level = sk_area_level } })) |g| {
-            if (mk.commits()) sk_area_tess = g;
-            if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                mk.select(it.sketch, o, false, null);
-            };
-            mk.say("Tessellation made: Ctrl+click adds more areas to it; drag its center to move the pattern; its spacing, turn and margin are in Properties. ");
-        } else {
-            mk.say("No closed path round that place to fill. ");
-        },
-        .arc_centre => if (skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .arc = .{ .c = c[0], .a = c[1], .b = c[2], .construction = cons, .object = true } });
-            roles = .{ .{ .point = .centre }, .{ .point = .start }, .none };
-        },
-        // A tangent arc (the owner, 2026-11-28): from the end of a line or
-        // an arc, leaving it the way it runs, to the second click; joined
-        // to it and tangent there (its radius normal to a line's end; to
-        // an arc, tangent).
-        .arc_tangent => if (skTangentFrom(doc.sk_given[0])) |from| {
-            if (skl.library.tangentArc(from.p, from.t, c[1])) |ta| {
-                made = mk.edit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .construction = cons, .object = true } });
-                if (made) |g| {
-                    const at: skl.PointRef = .{ .geom = g, .role = if (ta.from_p) .start else .end };
-                    _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, from.end } } } });
-                    _ = if (from.line)
-                        mk.edit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = from.end.geom } } } })
-                    else
-                        mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = from.end.geom, .b = g } } } });
-                    roles = .{ .none, .{ .point = if (ta.from_p) .end else .start }, .none };
-                    if (mk.commits()) doc.sk_given[0] = .{};
-                }
-            } else mk.say("The end is in line with where the arc leaves: no arc turns there. ");
-        } else {
-            mk.say("Start a tangent arc on the end of a line or an arc. ");
-        },
-        // An ellipse (the owner, 2026-11-28): its centre, the end of its
-        // first axis, a point it passes through; or both ends of its first
-        // axis, then a point it passes through.
-        .ellipse_centre, .ellipse_axis => {
-            const centre = if (sk_tool == .ellipse_centre) c[0] else skMid(c[0], c[1]);
-            if (ellipseMinor(centre, c[1], c[2])) |b| {
-                made = mk.edit(.{ .ellipse = .{ .c = centre, .major = c[1], .b = b, .construction = cons } });
-                roles = if (sk_tool == .ellipse_centre) .{ .{ .point = .centre }, .{ .point = .major }, .on } else .{ .on, .{ .point = .major }, .on };
-            } else mk.say("The point is on its axis: no ellipse passes through it there. ");
-        },
-        // An elliptical arc: its centre, the end of its first axis, where
-        // it starts (it passes through), where it ends; counter-clockwise.
-        .ellipse_arc => if (ellipseMinor(c[0], c[1], c[2])) |b| {
-            const u: geom.Point = .{ .x = c[1].x - c[0].x, .y = c[1].y - c[0].y };
-            const l = std.math.hypot(u.x, u.y);
-            const v: geom.Point = .{ .x = -u.y / l * b, .y = u.x / l * b };
-            const t0 = skl.ellipseParam(c[0], u, v, c[2]);
-            const t1 = skl.ellipseParam(c[0], u, v, c[3]);
-            made = mk.edit(.{ .ellipse = .{ .c = c[0], .major = c[1], .b = b, .ends = .{ t0, t1 }, .construction = cons } });
-            roles = .{ .{ .point = .centre }, .{ .point = .major }, .{ .point = .start } };
-            // Its end, locked onto something: held there.
-            if (made) |g| if (doc.sk_given[3].on) |on| switch (on) {
-                .point => |q| _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, q } } } }),
-                .curve => |cv| _ = mk.edit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = .{ .geom = g, .role = .end }, .on = cv } } } }),
-                else => {},
-            };
-        } else mk.say("The start is on its axis: no ellipse passes through it there. "),
-        .circle_3pt => if (circleThrough(c[0], c[1], c[2])) |centre| {
-            made = mk.edit(.{ .circle = .{ .c = centre, .r = skDist(centre, c[0]), .construction = cons, .object = true } });
-            roles = .{ .on, .on, .on };
-        } else {
-            mk.say("The three points are in line: no circle passes through them. ");
-        },
-        .arc_3pt => if (circleThrough(c[0], c[2], c[1])) |centre| {
-            // From the first click to the second, through the third: the
-            // way round that passes it, counter-clockwise.
-            const a0 = std.math.atan2(c[0].y - centre.y, c[0].x - centre.x);
-            const sweep = normAngle(std.math.atan2(c[1].y - centre.y, c[1].x - centre.x) - a0);
-            const through = normAngle(std.math.atan2(c[2].y - centre.y, c[2].x - centre.x) - a0);
-            // A three-point arc it stays (the owner, 2026-12-02): the
-            // third click is its point `through`, a handle like its ends.
-            if (through < sweep) {
-                made = mk.edit(.{ .arc = .{ .c = centre, .a = c[0], .b = c[1], .by = .three_points, .through = c[2], .construction = cons, .object = true } });
-                roles = .{ .{ .point = .start }, .{ .point = .end }, .{ .point = .through } };
-            } else {
-                made = mk.edit(.{ .arc = .{ .c = centre, .a = c[1], .b = c[0], .by = .three_points, .through = c[2], .construction = cons, .object = true } });
-                roles = .{ .{ .point = .end }, .{ .point = .start }, .{ .point = .through } };
-            }
-        } else {
-            mk.say("The three points are in line: no arc passes through them. ");
-        },
-    }
-    return .{ .made = made, .roles = roles };
-}
-
-/// Where a tangent arc starts (its first click, locked onto the end of a
-/// line or an arc): that end, the way the curve leaves it there (unit),
-/// and whether it is a line's.
-fn skTangentFrom(given: SkClickGiven) ?struct { end: skl.PointRef, p: geom.Point, t: geom.Point, line: bool } {
-    const it = skItem() orelse return null;
-    const on = given.on orelse return null;
-    const r = switch (on) {
-        .point => |q| q,
-        else => return null,
-    };
-    if (r.role != .start and r.role != .end) return null;
-    if (r.geom >= it.sketch.geometry.items.len) return null;
-    const s = it.sketch;
-    const p = s.point(r) catch return null;
-    switch (s.geometry.items[r.geom].kind) {
-        .segment => |sg| {
-            const a = s.val(sg.a);
-            const b = s.val(sg.b);
-            // Out of its end: on from its end, back from its start.
-            const dx = if (r.role == .end) b.x - a.x else a.x - b.x;
-            const dy = if (r.role == .end) b.y - a.y else a.y - b.y;
-            const l = std.math.hypot(dx, dy);
-            if (!(l > 1e-12)) return null;
-            return .{ .end = r, .p = p, .t = .{ .x = dx / l, .y = dy / l }, .line = true };
-        },
-        .arc => |ar| {
-            const cc = s.val(ar.c);
-            // Counter-clockwise along it at its end; on from its start,
-            // the other way.
-            const rx = p.x - cc.x;
-            const ry = p.y - cc.y;
-            const l = std.math.hypot(rx, ry);
-            if (!(l > 1e-12)) return null;
-            const k: f64 = if (r.role == .end) 1 else -1;
-            return .{ .end = r, .p = p, .t = .{ .x = -ry / l * k, .y = rx / l * k }, .line = false };
-        },
-        else => return null,
-    }
-}
-
-/// The second semi-axis of the ellipse about `c` whose first runs to
-/// `major` and which passes through `p`; null when there is none (on the
-/// first axis, or a point at least as far along it as `major`, gives the
-/// distance off the axis, if any).
-fn ellipseMinor(c: geom.Point, major: geom.Point, p: geom.Point) ?f64 {
-    const a = skDist(c, major);
-    if (!(a > 1e-9)) return null;
-    const ux = (major.x - c.x) / a;
-    const uy = (major.y - c.y) / a;
-    const x = (p.x - c.x) * ux + (p.y - c.y) * uy;
-    const y = @abs(-(p.x - c.x) * uy + (p.y - c.y) * ux);
-    if (!(y > 1e-9)) return null;
-    const k = 1 - (x / a) * (x / a);
-    return if (k > 1e-6) y / @sqrt(k) else y;
-}
-
-/// Where a tangent circle touches (its first click, at `p`, on a curve
-/// or on a point of one): the curve, the nearest point on it, and its
-/// normal there (unit, either way).
-fn skTangentAt(given: SkClickGiven, p: geom.Point) ?struct { curve: skl.GeomId, p: geom.Point, n: geom.Point } {
-    const it = skItem() orelse return null;
-    const on = given.on orelse return null;
-    const g: skl.GeomId = switch (on) {
-        .point => |q| q.geom,
-        .curve => |cv| cv,
-        else => return null,
-    };
-    const s = it.sketch;
-    if (g >= s.geometry.items.len) return null;
-    const unit = struct {
-        fn f(x: f64, y: f64) ?geom.Point {
-            const l = std.math.hypot(x, y);
-            return if (l > 1e-12) .{ .x = x / l, .y = y / l } else null;
-        }
-    }.f;
-    // Straight: the foot of `p` on it, the normal its own.
-    const Straight = struct { o: geom.Point, d: geom.Point };
-    const straight: ?Straight = switch (s.geometry.items[g].kind) {
-        .segment => |sg| blk: {
-            const a = s.val(sg.a);
-            const b = s.val(sg.b);
-            break :blk .{ .o = a, .d = unit(b.x - a.x, b.y - a.y) orelse return null };
-        },
-        .ray => |r| blk: {
-            const t = s.vars.items[r.angle];
-            break :blk .{ .o = s.val(r.o), .d = .{ .x = @cos(t), .y = @sin(t) } };
-        },
-        .line => |l| blk: {
-            const th = s.vars.items[l.theta];
-            const rho = s.vars.items[l.rho];
-            break :blk .{ .o = .{ .x = rho * @cos(th), .y = rho * @sin(th) }, .d = .{ .x = -@sin(th), .y = @cos(th) } };
-        },
-        else => null,
-    };
-    if (straight) |st| {
-        const k = (p.x - st.o.x) * st.d.x + (p.y - st.o.y) * st.d.y;
-        return .{ .curve = g, .p = .{ .x = st.o.x + k * st.d.x, .y = st.o.y + k * st.d.y }, .n = .{ .x = -st.d.y, .y = st.d.x } };
-    }
-    // Round: the point of it towards `p`, the normal through its centre.
-    const cc: geom.Point, const r: f64 = switch (s.geometry.items[g].kind) {
-        .circle => |ci| .{ s.val(ci.c), s.vars.items[ci.r] },
-        .arc => |ar| .{ s.val(ar.c), skDist(s.val(ar.c), s.val(ar.a)) },
-        else => return null,
-    };
-    const n = unit(p.x - cc.x, p.y - cc.y) orelse return null;
-    return .{ .curve = g, .p = .{ .x = cc.x + n.x * r, .y = cc.y + n.y * r }, .n = n };
-}
-
-/// Within this of a polar grid's centre a click's radius is 0 (mm).
-fn skGridZero() f64 {
-    return snapTol();
-}
-
-/// Follows the pointer at `p` for the polar grid's sweep (its third step).
-fn skGridFollow(p: geom.Point) void {
-    if ((sk_tool != .polar_grid and sk_tool != .dial) or doc.sk_nclicks != 2) return;
-    const c = doc.sk_clicks[0];
-    const first = doc.sk_clicks[1];
-    if (doc.sk_grid.from == null or skDist(doc.sk_grid.from.?, first) > 1e-12) {
-        doc.sk_grid = .{ .from = first };
-        if (skDist(first, c) > skGridZero()) doc.sk_grid.t0 = std.math.atan2(first.y - c.y, first.x - c.x);
-        doc.sk_grid.last = doc.sk_grid.t0;
-    }
-    // At the centre the angle means nothing: the sweep stays as it was.
-    if (skDist(p, c) <= skGridZero()) return;
-    const ang = std.math.atan2(p.y - c.y, p.x - c.x);
-    if (doc.sk_grid.t0 == null) {
-        doc.sk_grid.t0 = ang;
-        doc.sk_grid.last = ang;
-        return;
-    }
-    var d = ang - doc.sk_grid.last.?;
-    while (d > std.math.pi) d -= 2 * std.math.pi;
-    while (d <= -std.math.pi) d += 2 * std.math.pi;
-    doc.sk_grid.sweep = std.math.clamp(doc.sk_grid.sweep + d, -2 * std.math.pi, 2 * std.math.pi);
-    doc.sk_grid.last = ang;
-}
-
-/// The polar grid the three clicks (or two and the pointer) give: centre
-/// `c`, first side at `a` (its angle and radius), second at `b` (its
-/// radius, and the sweep followed to it). Null when it has no area: no
-/// sweep, or both radii the same.
-fn skPolarGridStaged(c: geom.Point, a: geom.Point, b: geom.Point) ?struct { c: geom.Point, r: [2]f64, t: [2]f64 } {
-    skGridFollow(b);
-    const z = skGridZero();
-    const ra = if (skDist(a, c) <= z) 0 else skDist(a, c);
-    const rb = if (skDist(b, c) <= z) 0 else skDist(b, c);
-    const t0 = doc.sk_grid.t0 orelse return null;
-    var sweep = doc.sk_grid.sweep;
-    if (@abs(sweep) > 2 * std.math.pi - std.math.degreesToRadians(4)) sweep = std.math.copysign(@as(f64, 2 * std.math.pi), sweep);
-    if (@abs(sweep) < 1e-6 or @abs(ra - rb) < 1e-9) return null;
-    return .{ .c = c, .r = .{ ra, rb }, .t = .{ t0, t0 + sweep } };
-}
-
-/// The dial tool's counts for the next dial: a clock's, then the last
-/// set in a dial's Properties.
-var dial_tool: struct { large: u32 = 12, small: u32 = 4 } = .{};
-
-/// A dial's radii from its rim's: its large ticks a tenth in, its small
-/// ones half that, its labels a quarter in.
-pub fn dialRadii(r: f64) [4]f64 {
-    return .{ r, 0.9 * r, 0.95 * r, 0.75 * r };
-}
-
-/// The dial the three clicks (or two and the pointer) give: centre `c`,
-/// first angle and rim radius at `a`, last angle as the pointer went round
-/// to `b` (a full turn within a few degrees of one). Null with no radius
-/// or no sweep.
-fn skDialStaged(c: geom.Point, a: geom.Point, b: geom.Point) ?struct { c: geom.Point, radii: [4]f64, t: [2]f64 } {
-    skGridFollow(b);
-    const r = skDist(a, c);
-    if (r <= skGridZero()) return null;
-    const t0 = doc.sk_grid.t0 orelse return null;
-    var sweep = doc.sk_grid.sweep;
-    if (@abs(sweep) > 2 * std.math.pi - std.math.degreesToRadians(4)) sweep = std.math.copysign(@as(f64, 2 * std.math.pi), sweep);
-    if (@abs(sweep) < 1e-6) return null;
-    return .{ .c = c, .radii = dialRadii(r), .t = .{ t0, t0 + sweep } };
-}
-
-/// A drawing tool click's part of the geometry it made.
-const SkClickRole = union(enum) {
-    none,
-    /// One of its points.
-    point: @FieldType(skl.PointRef, "role"),
-    /// One of a macro's bind points (its indices).
-    node: [2]u32,
-    /// A point on it.
-    on,
-};
-
-/// The constraints the clicks that made geometry `g` give it (the owner,
-/// 2026-11-26: typed values make constraints, not only places):
-/// - a click locked onto a point: its point there coincident with it (or
-///   the point on it, where the click is a point on it); onto a curve:
-///   its point on the curve;
-/// - a typed x or y: its point that far across or up from the sketch's
-///   origin (on an axis when 0);
-/// - a typed length: a segment's length, a circle's or arc's radius;
-/// - a typed angle: a segment's, ray's or line's direction (horizontal or
-///   vertical when it is one).
-fn skClickConstraints(g: skl.GeomId, roles: [3]SkClickRole) void {
-    const it = skItem() orelse return;
-    const kind = it.sketch.geometry.items[g].kind;
-    const origin: skl.PointRef = .{ .geom = 0, .role = .point };
-    const x_axis: skl.GeomId = 1;
-    const y_axis: skl.GeomId = 2;
-    for (roles, 0..) |role, i| {
-        if (i >= skToolClicks(sk_tool)) break;
-        const gv = doc.sk_given[i];
-        const own: ?skl.PointRef = switch (role) {
-            .point => |r| .{ .geom = g, .role = r },
-            .node => |ij| .{ .geom = g, .role = .node, .i = ij[0], .j = ij[1] },
-            else => null,
-        };
-        // Locked onto something: there, whatever was typed.
-        if (gv.on) |on| {
-            switch (on) {
-                .point => |q| if (q.geom != g) {
-                    if (own) |r| {
-                        _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ r, q } } } });
-                    } else if (role == .on) {
-                        _ = skEdit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = q, .on = g } } } });
-                    }
-                },
-                .curve => |cv| if (own) |r| if (cv != g) {
-                    _ = skEdit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = r, .on = cv } } } });
-                },
-                .constraint, .piece, .wire => {},
-                .crossing => |x| if (own) |r| if (skEdit(.{ .crossing = x })) |id| {
-                    _ = skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ r, .{ .geom = id, .role = .point } } } } });
-                },
-            }
-            continue;
-        }
-        if (own) |r| {
-            if (gv.typed[0]) |x| _ = if (@abs(x) < 1e-9)
-                skEdit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = r, .on = y_axis } } } })
-            else
-                skEdit(.{ .constrain = .{ .kind = .{ .distance_x = .{ .a = origin, .b = r, .value = @abs(x) } } } });
-            if (gv.typed[1]) |y| _ = if (@abs(y) < 1e-9)
-                skEdit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = r, .on = x_axis } } } })
-            else
-                skEdit(.{ .constrain = .{ .kind = .{ .distance_y = .{ .a = origin, .b = r, .value = @abs(y) } } } });
-        }
-        if (i == 0) continue;
-        // From the click before: a length (or radius) and an angle.
-        if (gv.typed[2]) |len| if (len > 1e-9) switch (kind) {
-            .segment => _ = skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = g, .role = .start }, .b = .{ .geom = g, .role = .end }, .value = len } } } }),
-            .circle, .arc => if (sk_tool == .circle or (sk_tool == .arc_centre and i == 1)) {
-                _ = skEdit(.{ .constrain = .{ .kind = .{ .radius = .{ .g = g, .value = len } } } });
-            },
-            else => {},
-        };
-        if (gv.typed[3]) |deg| switch (kind) {
-            .segment, .ray, .line => {
-                const m = @mod(deg, 180);
-                if (@abs(m) < 1e-9 or @abs(m - 180) < 1e-9) {
-                    _ = skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = g } } } });
-                } else if (@abs(m - 90) < 1e-9) {
-                    _ = skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = g } } } });
-                } else {
-                    // From the x axis (its direction points left, at
-                    // 180°, but an angle holds a half turn either way).
-                    _ = skEdit(.{ .constrain = .{ .kind = .{ .angle = .{ .a = x_axis, .b = g, .value = deg * std.math.pi / 180 } } } });
-                }
-            },
-            else => {},
-        };
-    }
-}
-
-/// The centre of the circle through three points; null when they are in
-/// line.
-pub fn circleThrough(a: geom.Point, b: geom.Point, c: geom.Point) ?geom.Point {
-    const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
-    if (@abs(d) < 1e-12) return null;
-    const a2 = a.x * a.x + a.y * a.y;
-    const b2 = b.x * b.x + b.y * b.y;
-    const c2 = c.x * c.x + c.y * c.y;
-    return .{
-        .x = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d,
-        .y = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d,
-    };
-}
-
-// Constraints from the selection --------------------------------------------------
-
-const SkKind = enum { coincident, horizontal, vertical, point_on, distance, distance_x, distance_y, radius, diameter, angle, fixed, parallel, perpendicular, tangent, equal, symmetric };
-
-/// Where the selection names a joint: two curves (segments, arcs,
-/// Béziers) with an end of each at one place, or (one point chosen) the
-/// joint there; for an angle, not two straight ones (those take Angle).
-fn skJointFor(s: *const skl.Sketch, p: SkSelParts) ?[2]skl.PointRef {
-    const tol = 1e-6;
-    const ends = [_]@FieldType(skl.PointRef, "role"){ .start, .end };
-    const has = struct {
-        fn f(sk: *const skl.Sketch, g: skl.GeomId) bool {
-            if (g >= sk.geometry.items.len) return false;
-            return switch (sk.geometry.items[g].kind) {
-                .segment, .arc, .bezier => true,
-                else => false,
-            };
-        }
-    }.f;
-    if (p.np == 0 and p.nc == 2) {
-        const a = p.curves[0];
-        const b = p.curves[1];
-        if (a == b or !has(s, a) or !has(s, b)) return null;
-        for (ends) |ra| for (ends) |rb| {
-            const ea: skl.PointRef = .{ .geom = a, .role = ra };
-            const eb: skl.PointRef = .{ .geom = b, .role = rb };
-            const qa = s.point(ea) catch continue;
-            const qb = s.point(eb) catch continue;
-            if (@abs(qa.x - qb.x) < tol and @abs(qa.y - qb.y) < tol) return .{ ea, eb };
-        };
-        return null;
-    }
-    // One end chosen: the other curve's end at the same place.
-    if (p.np == 1 and p.nc == 0) {
-        const r = p.points[0];
-        if (r.role != .start and r.role != .end) return null;
-        if (!has(s, r.geom)) return null;
-        const q = s.point(r) catch return null;
-        for (s.geometry.items, 0..) |_, gi| {
-            const g: skl.GeomId = @intCast(gi);
-            if (g == r.geom or !has(s, g) or s.geometry.items[g].removed) continue;
-            for (ends) |rb| {
-                const eb: skl.PointRef = .{ .geom = g, .role = rb };
-                const qb = s.point(eb) catch continue;
-                if (@abs(q.x - qb.x) < tol and @abs(q.y - qb.y) < tol) return .{ r, eb };
-            }
-        }
-    }
-    return null;
-}
-
-/// The way a curve leaves its end `r` into the curve (unit), as
-/// `Local.endDirection` has it.
-fn skEndDir(s: *const skl.Sketch, r: skl.PointRef) ?geom.Point {
-    if (r.geom >= s.geometry.items.len) return null;
-    const q = s.point(r) catch return null;
-    const at_start = r.role == .start;
-    const d: geom.Point = switch (s.geometry.items[r.geom].kind) {
-        .segment, .bezier => blk: {
-            const role: @FieldType(skl.PointRef, "role") = switch (s.geometry.items[r.geom].kind) {
-                .segment => if (at_start) .end else .start,
-                else => if (at_start) .control1 else .control2,
-            };
-            const o = s.point(.{ .geom = r.geom, .role = role }) catch return null;
-            break :blk .{ .x = o.x - q.x, .y = o.y - q.y };
-        },
-        .arc => blk: {
-            const c = s.point(.{ .geom = r.geom, .role = .centre }) catch return null;
-            const v: geom.Point = .{ .x = q.x - c.x, .y = q.y - c.y };
-            break :blk if (at_start) .{ .x = -v.y, .y = v.x } else .{ .x = v.y, .y = -v.x };
-        },
-        else => return null,
-    };
-    const l = @sqrt(d.x * d.x + d.y * d.y);
-    if (l < 1e-12) return null;
-    return .{ .x = d.x / l, .y = d.y / l };
-}
-
-/// Before a joint angle is made: a Bézier's handle at the joint turned
-/// to meet it (the second curve's, else the first's), so the handle
-/// moves rather than the least change the solve would find moving the
-/// rest (the owner, 2026-12-01).
-fn skJointHandleFirst(j: anytype) void {
-    const it = skItem() orelse return;
-    const s = it.sketch;
-    const da = skEndDir(s, j.a) orelse return;
-    const db = skEndDir(s, j.b) orelse return;
-    const cv = @cos(j.value);
-    const sv = @sin(j.value);
-    // b's way out: a's way in turned by the value; a's: the reverse.
-    const want_b: geom.Point = .{ .x = -(da.x * cv - da.y * sv), .y = -(da.x * sv + da.y * cv) };
-    const want_a: geom.Point = .{ .x = -(db.x * cv + db.y * sv), .y = -(-db.x * sv + db.y * cv) };
-    for ([_]struct { r: skl.PointRef, d: geom.Point }{ .{ .r = j.b, .d = want_b }, .{ .r = j.a, .d = want_a } }) |e| {
-        if (e.r.geom >= s.geometry.items.len or s.geometry.items[e.r.geom].kind != .bezier) continue;
-        const h: skl.PointRef = .{ .geom = e.r.geom, .role = if (e.r.role == .start) .control1 else .control2 };
-        const q = s.point(e.r) catch return;
-        const hp = s.point(h) catch return;
-        const len = skDist(q, hp);
-        _ = skEdit(.{ .drag = .{ .p = h, .to = .{ .x = q.x + e.d.x * len, .y = q.y + e.d.y * len } } });
-        return;
-    }
-}
-
-/// A joint (`skJointFor`) with a curve at it.
-fn skCurvedJoint(s: *const skl.Sketch, p: SkSelParts) ?[2]skl.PointRef {
-    const j = skJointFor(s, p) orelse return null;
-    if (skIsStraight(s, j[0].geom) and skIsStraight(s, j[1].geom)) return null;
-    return j;
-}
-
-const SkSelParts = struct {
-    points: [8]skl.PointRef = undefined,
-    np: usize = 0,
-    curves: [8]skl.GeomId = undefined,
-    nc: usize = 0,
-};
-
-fn skParts() SkSelParts {
-    var out: SkSelParts = .{};
-    for (skEffective(dvui.currentWindow().arena())) |p| switch (p) {
-        .point => |r| if (out.np < 8) {
-            out.points[out.np] = r;
-            out.np += 1;
-        },
-        .curve => |g| if (out.nc < 8) {
-            out.curves[out.nc] = g;
-            out.nc += 1;
-        },
-        .constraint => {},
-        .piece => |f| if (out.nc < 8) {
-            out.curves[out.nc] = f.geom;
-            out.nc += 1;
-        },
-        // A stand-in, made a point when the constraint is (`skMakeCrossings`).
-        .crossing => |x| if (out.np < 8) {
-            out.points[out.np] = skCrossingRef(x);
-            out.np += 1;
-        },
-        .wire => {},
-    };
-    return out;
-}
-
-/// A selected crossing's stand-in point reference, until it is made a
-/// point: an ID past any geometry.
-fn skCrossingRef(x: skl.pieces.Crossing) skl.PointRef {
-    for (doc.sk_sel.items, 0..) |p, i| switch (p) {
-        .crossing => |y| if (std.meta.eql(x, y)) return .{ .geom = std.math.maxInt(u32) - @as(u32, @intCast(i)), .role = .point },
-        else => {},
-    };
-    return .{ .geom = std.math.maxInt(u32), .role = .point };
-}
-
-/// Where point `r` is: a selected crossing's stand-in, or a point of the
-/// sketch.
-fn skPartPoint(s: *const skl.Sketch, r: skl.PointRef) ?geom.Point {
-    if (r.geom >= std.math.maxInt(u32) - 64) {
-        const i = std.math.maxInt(u32) - r.geom;
-        if (i < doc.sk_sel.items.len) switch (doc.sk_sel.items[i]) {
-            .crossing => |x| return x.at,
-            else => {},
-        };
-        return null;
-    }
-    return s.point(r) catch null;
-}
-
-/// The selected crossings made points (each held on both its curves),
-/// put in the selection in their place: what a constraint tool does
-/// before it constrains.
-fn skMakeCrossings() void {
-    for (doc.sk_sel.items) |*p| switch (p.*) {
-        .crossing => |x| {
-            const id = skEdit(.{ .crossing = x }) orelse continue;
-            p.* = .{ .point = .{ .geom = id, .role = .point } };
-        },
-        else => {},
-    };
-}
-
-/// The sketch selection keeps only what the sketch still has: an undo, or
-/// an object made again, can take pieces away under it.
-fn skPruneSelection() void {
-    const it = skItem() orelse return;
-    const s = it.sketch;
-    var i: usize = doc.sk_sel.items.len;
-    while (i > 0) {
-        i -= 1;
-        const keep = switch (doc.sk_sel.items[i]) {
-            .curve => |g| g < s.geometry.items.len and !s.geometry.items[g].removed,
-            .point => |r| r.geom < s.geometry.items.len and !s.geometry.items[r.geom].removed,
-            .constraint => |c| c < s.constraints.items.len,
-            .piece => |f| f.geom < s.geometry.items.len and !s.geometry.items[f.geom].removed,
-            .crossing => |x| x.a < s.geometry.items.len and !s.geometry.items[x.a].removed and x.b < s.geometry.items.len and !s.geometry.items[x.b].removed,
-            .wire => |w| skl.wires.get(s, w) != null,
-        };
-        if (!keep) _ = doc.sk_sel.orderedRemove(i);
-    }
-    if (doc.sk_sel.items.len == 0) doc.sk_clicked.clearRetainingCapacity();
-    var k: usize = doc.sk_clicked.items.len;
-    while (k > 0) {
-        k -= 1;
-        const g = switch (doc.sk_clicked.items[k].pick) {
-            .curve => |c| c,
-            .point => |r| r.geom,
-            .constraint, .crossing, .piece, .wire => continue,
-        };
-        if (g >= s.geometry.items.len or s.geometry.items[g].removed) _ = doc.sk_clicked.orderedRemove(k);
-    }
-}
-
-fn skIsStraight(s: *const skl.Sketch, g: skl.GeomId) bool {
-    return switch (s.geometry.items[g].kind) {
-        .segment, .line, .ray => true,
-        else => false,
-    };
-}
-
-fn skIsRound(s: *const skl.Sketch, g: skl.GeomId) bool {
-    return switch (s.geometry.items[g].kind) {
-        .circle, .arc => true,
-        else => false,
-    };
-}
-
-/// FreeCAD's Horizontal/Vertical (A): horizontal or vertical, whichever
-/// the selection (two points, or its first straight curve) is nearer now.
-fn skHorizontalOrVertical() SkKind {
-    const it = skItem() orelse return .horizontal;
-    const s = it.sketch;
-    const p = skParts();
-    var d: ?struct { x: f64, y: f64 } = null;
-    if (p.np == 2 and p.nc == 0) {
-        if (skPartPoint(s, p.points[0])) |a| if (skPartPoint(s, p.points[1])) |b| {
-            d = .{ .x = b.x - a.x, .y = b.y - a.y };
-        };
-    } else if (p.np == 0 and p.nc > 0 and skIsStraight(s, p.curves[0])) {
-        if (skLineOf(s, s.geometry.items[p.curves[0]])) |l| d = .{ .x = l.d.x, .y = l.d.y };
-    }
-    const v = d orelse return .horizontal;
-    return if (@abs(v.y) > @abs(v.x)) .vertical else .horizontal;
-}
-
-/// FreeCAD's Radius/Diameter (R): a whole circle's diameter, an arc's
-/// radius (by the first chosen).
-fn skRadiusOrDiameter() SkKind {
-    const it = skItem() orelse return .radius;
-    const s = it.sketch;
-    const p = skParts();
-    if (p.nc == 0) return .radius;
-    return switch (s.geometry.items[p.curves[0]].kind) {
-        .circle => .diameter,
-        else => .radius,
-    };
-}
-
-/// The constraints `kind` makes from the selection: how many (0 when it
-/// does not fit), into `out`.
-fn skConstraintsFor(kind: SkKind, out: []skl.Constraint) usize {
-    const it = skItem() orelse return 0;
-    const s = it.sketch;
-    const p = skParts();
-    var n: usize = 0;
-    switch (kind) {
-        .coincident => if (p.np == 2 and p.nc == 0) {
-            out[0] = .{ .kind = .{ .coincident = .{ p.points[0], p.points[1] } } };
-            n = 1;
-        },
-        .horizontal, .vertical => {
-            if (p.np == 2 and p.nc == 0) {
-                const lin: skl.Linear = .{ .points = .{ p.points[0], p.points[1] } };
-                out[0] = if (kind == .horizontal) .{ .kind = .{ .horizontal = lin } } else .{ .kind = .{ .vertical = lin } };
-                n = 1;
-            } else if (p.np == 0 and p.nc > 0) {
-                for (p.curves[0..p.nc]) |g| {
-                    if (!skIsStraight(s, g)) return 0;
-                    out[n] = if (kind == .horizontal) .{ .kind = .{ .horizontal = .{ .geom = g } } } else .{ .kind = .{ .vertical = .{ .geom = g } } };
-                    n += 1;
-                }
-            }
-        },
-        .point_on => if (p.np == 1 and p.nc == 1 and s.geometry.items[p.curves[0]].kind != .point) {
-            out[0] = .{ .kind = .{ .point_on = .{ .p = p.points[0], .on = p.curves[0] } } };
-            n = 1;
-        },
-        .distance, .distance_x, .distance_y => {
-            var a: skl.PointRef = undefined;
-            var b: skl.PointRef = undefined;
-            if (p.np == 2 and p.nc == 0) {
-                a = p.points[0];
-                b = p.points[1];
-            } else if (p.np == 0 and p.nc == 1 and s.geometry.items[p.curves[0]].kind == .segment) {
-                a = .{ .geom = p.curves[0], .role = .start };
-                b = .{ .geom = p.curves[0], .role = .end };
-            } else if (kind == .distance and p.np == 0 and p.nc > 0 and skIsRound(s, p.curves[0])) {
-                // A circle or arc: its diameter (D across it).
-                return skConstraintsFor(.diameter, out);
-            } else if (kind == .distance and p.np == 1 and p.nc == 1 and skIsStraight(s, p.curves[0])) {
-                const q = skPartPoint(s, p.points[0]) orelse return 0;
-                const l = skLineOf(s, s.geometry.items[p.curves[0]]) orelse return 0;
-                const d = @abs((q.x - l.p.x) * l.d.y - (q.y - l.p.y) * l.d.x);
-                out[0] = .{ .kind = .{ .line_distance = .{ .p = p.points[0], .line = p.curves[0], .value = d } } };
-                return 1;
-            } else return 0;
-            const pa = skPartPoint(s, a) orelse return 0;
-            const pb = skPartPoint(s, b) orelse return 0;
-            out[0] = switch (kind) {
-                .distance => .{ .kind = .{ .distance = .{ .a = a, .b = b, .value = skDist(pa, pb) } } },
-                .distance_x => .{ .kind = .{ .distance_x = .{ .a = a, .b = b, .value = pb.x - pa.x } } },
-                else => .{ .kind = .{ .distance_y = .{ .a = a, .b = b, .value = pb.y - pa.y } } },
-            };
-            n = 1;
-        },
-        .radius, .diameter => if (p.np == 0 and p.nc > 0) {
-            for (p.curves[0..p.nc]) |g| {
-                if (!skIsRound(s, g)) return 0;
-                const r = switch (s.geometry.items[g].kind) {
-                    .circle => |ci| s.vars.items[ci.r],
-                    .arc => |ar| skDist(skVal(s, ar.a), skVal(s, ar.c)),
-                    else => unreachable,
-                };
-                out[n] = if (kind == .diameter) .{ .kind = .{ .diameter = .{ .g = g, .value = 2 * r } } } else .{ .kind = .{ .radius = .{ .g = g, .value = r } } };
-                n += 1;
-            }
-        },
-        // Two curves whose ends meet, not both straight: the turn at
-        // their joint, as it is now.
-        .angle => if (skCurvedJoint(s, p)) |j| {
-            var c: skl.Constraint = .{ .kind = .{ .joint_angle = .{ .a = j[0], .b = j[1] } } };
-            c.kind.joint_angle.value = s.measure(c) orelse 0;
-            out[0] = c;
-            n = 1;
-        } else if (p.np == 0 and (p.nc == 1 or p.nc == 2)) {
-            const ga = if (p.nc == 2) p.curves[0] else skl.h_axis;
-            const gb = p.curves[p.nc - 1];
-            if (!skIsStraight(s, ga) or !skIsStraight(s, gb)) return 0;
-            const la = skLineOf(s, s.geometry.items[ga]) orelse return 0;
-            const lb = skLineOf(s, s.geometry.items[gb]) orelse return 0;
-            const v = std.math.atan2(la.d.x * lb.d.y - la.d.y * lb.d.x, la.d.x * lb.d.x + la.d.y * lb.d.y);
-            out[0] = .{ .kind = .{ .angle = .{ .a = ga, .b = gb, .value = v } } };
-            n = 1;
-        },
-        .fixed => if (p.np > 0 and p.nc == 0) {
-            for (p.points[0..p.np]) |r| {
-                out[n] = .{ .kind = .{ .fixed = .{ .p = r, .at = skPartPoint(s, r) orelse return 0 } } };
-                n += 1;
-            }
-        },
-        .parallel, .perpendicular => if (p.np == 0 and p.nc == 2 and skIsStraight(s, p.curves[0]) and skIsStraight(s, p.curves[1])) {
-            out[0] = if (kind == .parallel) .{ .kind = .{ .parallel = .{ .a = p.curves[0], .b = p.curves[1] } } } else .{ .kind = .{ .perpendicular = .{ .a = p.curves[0], .b = p.curves[1] } } };
-            n = 1;
-        },
-        // Two curves whose ends meet: a smooth joint, the path going on
-        // along one tangent there (the owner, 2026-12-01).
-        .tangent => if (skJointFor(s, p)) |j| {
-            out[0] = .{ .kind = .{ .joint_angle = .{ .a = j[0], .b = j[1], .value = 0 } } };
-            n = 1;
-        } else if (p.np == 0 and p.nc == 2) {
-            const a = p.curves[0];
-            const b = p.curves[1];
-            const ok = (skIsRound(s, a) and skIsRound(s, b)) or (skIsRound(s, a) and skIsStraight(s, b)) or (skIsStraight(s, a) and skIsRound(s, b));
-            if (ok) {
-                out[0] = .{ .kind = .{ .tangent = .{ .a = a, .b = b } } };
-                n = 1;
-            }
-        },
-        // The first with each of the others: all segments, or all round.
-        .equal => if (p.np == 0 and p.nc >= 2) {
-            const round = skIsRound(s, p.curves[0]);
-            for (p.curves[0..p.nc]) |g| {
-                if (round != skIsRound(s, g)) return 0;
-                if (!round and s.geometry.items[g].kind != .segment) return 0;
-            }
-            for (p.curves[1..p.nc]) |g| {
-                out[n] = .{ .kind = .{ .equal = .{ .a = p.curves[0], .b = g } } };
-                n += 1;
-            }
-        },
-        // Two points about a straight geometry, or about a third point.
-        .symmetric => {
-            if (p.np == 2 and p.nc == 1 and skIsStraight(s, p.curves[0])) {
-                out[0] = .{ .kind = .{ .symmetric = .{ .p = p.points[0], .q = p.points[1], .line = p.curves[0] } } };
-                n = 1;
-            } else if (p.np == 3 and p.nc == 0) {
-                out[0] = .{ .kind = .{ .symmetric = .{ .p = p.points[0], .q = p.points[1], .point = p.points[2] } } };
-                n = 1;
-            }
-        },
-    }
-    return n;
-}
-
-/// Adds the constraints `kind` makes from the selection; a dimension then
-/// opens for its value.
-fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
-    var buf: [8]skl.Constraint = undefined;
-    if (skConstraintsFor(kind, &buf) == 0) {
-        tell("That constraint does not fit what is selected. ");
-        return;
-    }
-    // Crossings chosen become points first, then the constraint names them.
-    skMakeCrossings();
-    const n = skConstraintsFor(kind, &buf);
-    if (n == 0) {
-        tell("That constraint does not fit what is selected. ");
-        return;
-    }
-    var last: ?u32 = null;
-    for (buf[0..n]) |c| {
-        if (c.kind == .joint_angle) skJointHandleFirst(c.kind.joint_angle);
-        last = skEdit(.{ .constrain = c });
-    }
-    doc.sk_sel.clearRetainingCapacity();
-    if (last) |id| switch (kind) {
-        .distance, .distance_x, .distance_y, .radius, .diameter, .angle => {
-            skTurnClearOfOthers(id);
-            const at = skDimAnchor(area, id) orelse dvui.Point.Physical{ .x = area.x + area.w / 2, .y = area.y + area.h / 2 };
-            doc.sk_dim = .{ .c = id, .at = at };
-        },
-        else => {},
-    };
-}
-
-/// D: a distance or diameter as the selection takes one; else, a divided
-/// path chosen, or curves making one path (a Bézier, a run of pieces),
-/// its length held (the owner, 2026-11-30).
-fn skDistanceOrPathLength(area: dvui.Rect.Physical) void {
-    var buf: [8]skl.Constraint = undefined;
-    const it = skItem() orelse return;
-    const wire_chosen = skSelectedWire(it.sketch) != null;
-    if (!wire_chosen and skConstraintsFor(.distance, &buf) > 0) return skConstrain(.distance, area);
-    const w = skPathToHold() orelse return skConstrain(.distance, area);
-    sk_last_area = area;
-    skHoldWireLength(w, false);
-}
-
-/// A new radius or diameter on a curve that has one already: turned a
-/// quarter turn from it, so the two do not lie on one another.
-fn skTurnClearOfOthers(id: skl.ConstraintId) void {
-    const it = skItem() orelse return;
-    const s = it.sketch;
-    if (id >= s.constraints.items.len) return;
-    const c = s.constraints.items[id];
-    const m = skRound(s, c) orelse return;
-    const g = switch (c.kind) {
-        inline .radius, .diameter => |r| r.g,
-        else => return,
-    };
-    var n: f64 = 0;
-    for (s.constraints.items, 0..) |o, oi| {
-        if (oi == id) continue;
-        switch (o.kind) {
-            inline .radius, .diameter => |r| if (r.g == g) {
-                n += 1;
-            },
-            else => {},
-        }
-    }
-    if (n == 0) return;
-    var pl = c.place;
-    pl.angle = m.default_angle - n * std.math.pi / 2.0;
-    _ = skEdit(.{ .place = .{ .c = id, .place = pl } });
-}
-
-/// A constraint's value as shown: lengths in the document's units, angles
-/// in degrees.
-fn skShownValue(c: skl.Constraint) ?f64 {
-    return switch (c.kind) {
-        inline .distance, .distance_x, .distance_y => |d| d.value * docUnits().perMm(),
-        .line_distance => |d| d.value * docUnits().perMm(),
-        inline .radius, .diameter => |r| r.value * docUnits().perMm(),
-        .path_length => |pl| pl.value * docUnits().perMm(),
-        .angle => |a| a.value * 180 / std.math.pi,
-        .joint_angle => |j| j.value * 180 / std.math.pi,
-        else => null,
-    };
-}
-
-/// Where an angle between two segments is marked: inside the corner
-/// where their nearest ends meet, a little way towards their middles.
-fn skCornerAnchor(s: *const skl.Sketch, a: skl.GeomId, b: skl.GeomId) ?geom.Point {
-    if (a >= s.geometry.items.len or b >= s.geometry.items.len) return null;
-    const sa = switch (s.geometry.items[a].kind) {
-        .segment => |sg| [2]geom.Point{ skVal(s, sg.a), skVal(s, sg.b) },
-        else => return null,
-    };
-    const sb = switch (s.geometry.items[b].kind) {
-        .segment => |sg| [2]geom.Point{ skVal(s, sg.a), skVal(s, sg.b) },
-        else => return null,
-    };
-    var q = skMid(sa[0], sb[0]);
-    var bd: f64 = std.math.inf(f64);
-    for (sa) |pa| for (sb) |pb| {
-        const d = skDist(pa, pb);
-        if (d < bd) {
-            bd = d;
-            q = skMid(pa, pb);
-        }
-    };
-    const m = skMid(skMid(sa[0], sa[1]), skMid(sb[0], sb[1]));
-    return .{ .x = q.x + 0.9 * (m.x - q.x), .y = q.y + 0.9 * (m.y - q.y) };
-}
-
-/// Sets of equal sizes and angles in a sketch (the owner, 2026-11-24:
-/// where a number of values are equal, one annotation: θ = 108°, s =
-/// 10.48): the equal and equal-angle constraints joined into sets by what
-/// they share, each set named (s, s′, s″ for lengths; r … for radii; θ …
-/// for angles), each member marked with the equal symbol (= for sizes, ≅ for angles; the
-/// owner: the user will know what θ and s mean), the value noted once.
-const EqualSets = struct {
-    const Member = struct { kind: enum { len, radius, angle }, a: skl.GeomId, b: skl.GeomId = 0 };
-    members: std.ArrayList(Member) = .empty,
-    parent: std.ArrayList(usize) = .empty,
-    /// Each member's set (its root's index into `names`).
-    set_of: []usize = &.{},
-    names: std.ArrayList([]const u8) = .empty,
-    /// Per set: its kind's member, for the value.
-    first: std.ArrayList(usize) = .empty,
-
-    fn find(e: *EqualSets, i: usize) usize {
-        var x = i;
-        while (e.parent.items[x] != x) x = e.parent.items[x];
-        return x;
-    }
-
-    fn add(e: *EqualSets, ar: std.mem.Allocator, m: Member) usize {
-        for (e.members.items, 0..) |x, i| if (std.meta.eql(x, m)) return i;
-        e.members.append(ar, m) catch return 0;
-        e.parent.append(ar, e.members.items.len - 1) catch {};
-        return e.members.items.len - 1;
-    }
-
-    fn pair(c: skl.Constraint, s: *const skl.Sketch) ?[2]Member {
-        return switch (c.kind) {
-            .equal => |q| blk: {
-                const round = q.a < s.geometry.items.len and s.geometry.items[q.a].kind != .segment;
-                const k: @FieldType(Member, "kind") = if (round) .radius else .len;
-                break :blk .{ .{ .kind = k, .a = q.a }, .{ .kind = k, .a = q.b } };
-            },
-            .equal_angle => |q| .{ .{ .kind = .angle, .a = q.a, .b = q.b }, .{ .kind = .angle, .a = q.c, .b = q.d } },
-            else => null,
-        };
-    }
-
-    fn build(e: *EqualSets, ar: std.mem.Allocator, s: *const skl.Sketch) void {
-        for (s.constraints.items, 0..) |c, ci| {
-            if (skConstraintTucked(s, @intCast(ci))) continue;
-            const pr = pair(c, s) orelse continue;
-            const i = e.add(ar, pr[0]);
-            const j = e.add(ar, pr[1]);
-            if (i >= e.parent.items.len or j >= e.parent.items.len) continue;
-            const ri = e.find(i);
-            const rj = e.find(j);
-            if (ri != rj) e.parent.items[rj] = ri;
-        }
-        e.set_of = ar.alloc(usize, e.members.items.len) catch return;
-        var roots: std.ArrayList(usize) = .empty;
-        var counts = [3]usize{ 0, 0, 0 };
-        for (e.members.items, 0..) |m, i| {
-            const r = e.find(i);
-            const k = for (roots.items, 0..) |x, n| {
-                if (x == r) break n;
-            } else blk: {
-                roots.append(ar, r) catch return;
-                const base: []const u8 = switch (m.kind) {
-                    .len => "s",
-                    .radius => "r",
-                    .angle => "θ",
-                };
-                const n = counts[@backingInt(m.kind)];
-                counts[@backingInt(m.kind)] += 1;
-                const name = switch (n) {
-                    0 => base,
-                    1 => std.fmt.allocPrint(ar, "{s}′", .{base}) catch base,
-                    2 => std.fmt.allocPrint(ar, "{s}″", .{base}) catch base,
-                    else => std.fmt.allocPrint(ar, "{s}{d}", .{ base, n + 1 }) catch base,
-                };
-                e.names.append(ar, name) catch return;
-                e.first.append(ar, i) catch return;
-                break :blk roots.items.len - 1;
-            };
-            e.set_of[i] = k;
-        }
-    }
-};
-
-/// Where a set member is marked, in the sketch's frame.
-fn skMemberAt(s: *const skl.Sketch, m: EqualSets.Member) ?geom.Point {
-    if (m.a >= s.geometry.items.len) return null;
-    return switch (m.kind) {
-        .angle => skCornerAnchor(s, m.a, m.b),
-        .len => switch (s.geometry.items[m.a].kind) {
-            .segment => |sg| skMid(skVal(s, sg.a), skVal(s, sg.b)),
-            else => null,
-        },
-        .radius => switch (s.geometry.items[m.a].kind) {
-            .circle => |ci| blk: {
-                const cc = skVal(s, ci.c);
-                const r = s.vars.items[ci.r];
-                break :blk .{ .x = cc.x + r * 0.7071, .y = cc.y + r * 0.7071 };
-            },
-            .arc => |a| skArcMid(skVal(s, a.c), skVal(s, a.a), skVal(s, a.b)),
-            else => null,
-        },
-    };
-}
-
-/// A set's value now: a length or radius (document units), or an angle
-/// (degrees, 0 to 180).
-fn skMemberValue(s: *const skl.Sketch, m: EqualSets.Member) ?f64 {
-    if (m.a >= s.geometry.items.len) return null;
-    return switch (m.kind) {
-        .angle => blk: {
-            var v = s.measure(.{ .kind = .{ .angle = .{ .a = m.a, .b = m.b, .value = 0 } } }) orelse return null;
-            if (v < 0) v += std.math.pi;
-            break :blk v * 180 / std.math.pi;
-        },
-        .len => switch (s.geometry.items[m.a].kind) {
-            .segment => |sg| skDist(skVal(s, sg.a), skVal(s, sg.b)) * docUnits().perMm(),
-            else => null,
-        },
-        .radius => switch (s.geometry.items[m.a].kind) {
-            .circle => |ci| s.vars.items[ci.r] * docUnits().perMm(),
-            .arc => |a| skDist(skVal(s, a.c), skVal(s, a.a)) * docUnits().perMm(),
-            else => null,
-        },
-    };
-}
-
-/// Each equal set's members marked with its name, and its value noted
-/// once, at the middle of its members (sets meeting there stacked).
-/// An object's own constraints (its shape's contract: a round-rect's
-/// perpendicular sides, a polygon's equal sides) are not marked unless
-/// the object is being worked inside (a second click into it), or one of
-/// them is in trouble (the owner, 2026-11-29: they say nothing while the
-/// object is used whole). Its parameters are in Properties.
-fn skConstraintTucked(s: *const skl.Sketch, ci: skl.ConstraintId) bool {
-    if (!skl.composite.sealedConstraint(s, ci)) return false;
-    const o = s.groups.objectOf(s.constraints.items[ci].group);
-    if (skInside(s)) |in| if (in == o) return false;
-    if (doc.sk_an) |an| {
-        for (an.conflicting) |k| if (k == ci) return false;
-        for (an.redundant) |k| if (k == ci) return false;
-    }
-    return true;
-}
-
-fn skDrawEqualSets(area: dvui.Rect.Physical, it: SkPlace, e: *const EqualSets) void {
-    const s = it.sketch;
-    const px = dvui.windowNaturalScale();
-    const colour = colors.guide;
-    for (e.members.items) |m| {
-        const at = skMemberAt(s, m) orelse continue;
-        const q = skPx(area, it, at);
-        // The equal constraint's own symbol; the note names the set.
-        const mark: []const u8 = if (m.kind == .angle) "≅" else "=";
-        strokeText(mark, .{ .at = .{ .x = q.x, .y = q.y }, .size = dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
-    }
-    var placed: std.ArrayList(dvui.Point.Physical) = .empty;
-    const ar = dvui.currentWindow().arena();
-    for (e.names.items, 0..) |name, k| {
-        var sum: geom.Point = .{ .x = 0, .y = 0 };
-        var n: f64 = 0;
-        for (e.members.items, 0..) |m, i| {
-            if (e.set_of[i] != k) continue;
-            const at = skMemberAt(s, m) orelse continue;
-            sum.x += at.x;
-            sum.y += at.y;
-            n += 1;
-        }
-        if (n == 0) continue;
-        var q = skPx(area, it, .{ .x = sum.x / n, .y = sum.y / n });
-        // Below the middle (a centre point is often there), clear of any
-        // note already there.
-        q.y += 2 * dim_cap * px;
-        for (placed.items) |o| if (@abs(o.x - q.x) < 40 * px and @abs(o.y - q.y) < 1.8 * dim_cap * px) {
-            q.y = o.y + 1.8 * dim_cap * px;
-        };
-        placed.append(ar, q) catch {};
-        const m = e.members.items[e.first.items[k]];
-        const v = skMemberValue(s, m) orelse continue;
-        var buf: [48]u8 = undefined;
-        const text = if (m.kind == .angle)
-            std.fmt.bufPrint(&buf, "{s} = {d:.1}°", .{ name, v }) catch name
-        else
-            std.fmt.bufPrint(&buf, "{s} = {d:.2}", .{ name, v }) catch name;
-        strokeText(text, .{ .at = .{ .x = q.x, .y = q.y }, .size = dim_cap * px, .y_down = true, .align_x = 0.5, .align_y = 0.5 }, colour);
-    }
-}
-
-/// What equal angles come to now (degrees, 0 to 180): the second
-/// angle's reading, as lines (modulo a half turn).
-fn skEqualAngle(c: skl.Constraint) ?f64 {
-    const e = switch (c.kind) {
-        .equal_angle => |x| x,
-        else => return null,
-    };
-    const it = skItem() orelse return null;
-    var v = it.sketch.measure(.{ .kind = .{ .angle = .{ .a = e.c, .b = e.d, .value = 0 } } }) orelse return null;
-    if (v < 0) v += std.math.pi;
-    return v * 180 / std.math.pi;
-}
-
-/// Whether a constraint's value is an angle (shown in degrees, and may
-/// be negative).
-fn skIsAngle(c: skl.Constraint) bool {
-    return c.kind == .angle or c.kind == .joint_angle;
-}
-
-fn skFromShown(c: skl.Constraint, v: f64) f64 {
-    return switch (c.kind) {
-        .angle, .joint_angle => v * std.math.pi / 180,
-        else => v / docUnits().perMm(),
-    };
-}
-
-fn skConstraintText(buf: []u8, c: skl.Constraint) []const u8 {
-    const unit = docUnits().symbol();
-    const name: []const u8 = switch (c.kind) {
-        .coincident => "Coincident",
-        .horizontal => "Horizontal",
-        .vertical => "Vertical",
-        .point_on => "On object",
-        .fixed => "Locked",
-        .distance => "Distance",
-        .distance_x => "Horizontal distance",
-        .distance_y => "Vertical distance",
-        .line_distance => "Distance to line",
-        .radius => "Radius",
-        .diameter => "Diameter",
-        .angle => "Angle",
-        .parallel => "Parallel",
-        .perpendicular => "Perpendicular",
-        .tangent => "Tangent",
-        .equal => "Equal",
-        .symmetric => "Symmetric",
-        .normal => "Normal",
-        .direction => "Direction",
-        .equal_distance => "Equal distance",
-        .equal_angle => "Equal angles",
-        .path_length => |pl| if (pl.per_part) "Path part length" else "Path length",
-        .joint_angle => |j| if (j.value == 0) "Smooth joint" else "Joint angle",
-    };
-    // Implied: shown, not solved (it follows from the rest).
-    if (!c.driving and !c.isDimension()) {
-        if (c.kind == .equal_angle) if (skEqualAngle(c)) |v| return std.fmt.bufPrint(buf, "{s}, implied ({d:.3}°)", .{ name, v }) catch name;
-        return std.fmt.bufPrint(buf, "{s}, implied", .{name}) catch name;
-    }
-    // Equal angles: what they come to, followed (in parentheses).
-    if (c.kind == .equal_angle) if (skEqualAngle(c)) |v| return std.fmt.bufPrint(buf, "{s} ({d:.3}°)", .{ name, v }) catch name;
-    if (skShownValue(c)) |v| {
-        const u = if (skIsAngle(c)) "°" else unit;
-        // A reference dimension in parentheses; an expression before what
-        // it comes to.
-        const open: []const u8 = if (c.driving) "" else "(";
-        const close: []const u8 = if (c.driving) "" else ")";
-        if (c.expr.len > 0) return std.fmt.bufPrint(buf, "{s}{s} = {s}  ({d:.3}{s}){s}", .{ open, name, c.expr, v, u, close }) catch name;
-        return std.fmt.bufPrint(buf, "{s}{s} {d:.3}{s}{s}", .{ open, name, v, u, close }) catch name;
-    }
-    return name;
-}
-
-/// Where a constraint's glyph or value is drawn, on the screen.
-fn skDimAnchor(area: dvui.Rect.Physical, id: skl.ConstraintId) ?dvui.Point.Physical {
-    const it = skItem() orelse return null;
-    const p = skAnchor(it.sketch, it.sketch.constraints.items[id]) orelse return null;
-    return skPx(area, it, p);
-}
-
-fn skMid(a: geom.Point, b: geom.Point) geom.Point {
-    return .{ .x = (a.x + b.x) / 2, .y = (a.y + b.y) / 2 };
-}
-
-/// A constraint's anchor in the sketch's frame.
-/// A radius's leader: the centre of circle or arc `g` and the point of the
-/// curve it passes through (a circle's at 45°, an arc's middle).
-fn skRadiusLeader(s: *const skl.Sketch, g: skl.GeomId) ?struct { centre: geom.Point, on: geom.Point } {
-    if (g >= s.geometry.items.len) return null;
-    switch (s.geometry.items[g].kind) {
-        .circle => |ci| {
-            const cc = skVal(s, ci.c);
-            const r = s.vars.items[ci.r];
-            return .{ .centre = cc, .on = .{ .x = cc.x + r * 0.7071, .y = cc.y + r * 0.7071 } };
-        },
-        .arc => |ar| {
-            const cc = skVal(s, ar.c);
-            return .{ .centre = cc, .on = skArcMid(cc, skVal(s, ar.a), skVal(s, ar.b)) };
-        },
-        else => return null,
-    }
-}
-
-/// The middle of the arc about `c` from `a` to `b` (anticlockwise).
-fn skArcMid(c: geom.Point, a: geom.Point, b: geom.Point) geom.Point {
-    const r = skDist(c, a);
-    const t0 = std.math.atan2(a.y - c.y, a.x - c.x);
-    var sweep = std.math.atan2(b.y - c.y, b.x - c.x) - t0;
-    if (sweep <= 0) sweep += 2 * std.math.pi;
-    const t = t0 + sweep / 2;
-    return .{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
-}
-
-const cdim = skl.constraint.dimension;
-
-/// What a radius or diameter measures: its circle, and the way its line
-/// points by default (a circle's 45°, an arc's middle).
-fn skRound(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Round {
-    const g, const full = switch (c.kind) {
-        .radius => |r| .{ r.g, false },
-        .diameter => |r| .{ r.g, true },
-        else => return null,
-    };
-    const ld = skRadiusLeader(s, g) orelse return null;
-    const r = skDist(ld.centre, ld.on);
-    const sweep: ?[2]f64 = switch (s.geometry.items[g].kind) {
-        .arc => |ar| blk: {
-            const cc = skVal(s, ar.c);
-            const pa = skVal(s, ar.a);
-            const pb = skVal(s, ar.b);
-            const t0 = std.math.atan2(pa.y - cc.y, pa.x - cc.x);
-            var sw = std.math.atan2(pb.y - cc.y, pb.x - cc.x) - t0;
-            if (sw <= 0) sw += 2 * std.math.pi;
-            break :blk .{ t0, sw };
-        },
-        else => null,
-    };
-    return .{ .centre = ld.centre, .r = r, .diameter = full, .default_angle = std.math.atan2(ld.on.y - ld.centre.y, ld.on.x - ld.centre.x), .sweep = sweep };
-}
-
-/// Whether a dimension is drawn after drafting practice, and so is placed
-/// by dragging it (a distance, radius or diameter).
-fn skDimPlaceable(s: *const skl.Sketch, c: skl.Constraint) bool {
-    return skDimMeasure(s, c) != null or skRound(s, c) != null;
-}
-
-/// A dimension's value as drawn: R or ⌀ before a radius or diameter, a
-/// reference's in parentheses, an expression before what it comes to.
-fn skDimLabel(tb: []u8, c: skl.Constraint) []const u8 {
-    const v = skShownValue(c) orelse return "";
-    const u: []const u8 = if (skIsAngle(c)) "°" else "";
-    const pre: []const u8 = switch (c.kind) {
-        .radius => "R",
-        .diameter => "⌀",
-        .distance_x => "↔",
-        .distance_y => "↕",
-        // Along a path: its whole length, or a part's times its parts.
-        .path_length => |pl| if (pl.per_part) "part " else "L ",
-        .joint_angle => "∠",
-        else => "",
-    };
-    if (!c.driving) return std.fmt.bufPrint(tb, "({s}{d:.2}{s})", .{ pre, @abs(v), u }) catch "";
-    if (c.expr.len > 0) return std.fmt.bufPrint(tb, "{s}{s} = {d:.2}{s}", .{ pre, c.expr, @abs(v), u }) catch "";
-    return std.fmt.bufPrint(tb, "{s}{d:.2}{s}", .{ pre, @abs(v), u }) catch "";
-}
-
-/// A radius or diameter drawn after drafting practice
-/// (`graven_constraint`'s `radial`), in screen sizes: its line through or
-/// from the centre, arrowheads on the curve, the value along it.
-fn drawRound(area: dvui.Rect.Physical, at: geom.Point, m: cdim.Round, place: cdim.Placement, text: []const u8, colour: dvui.Color, hot: bool) void {
-    const it = struct {
-        at: geom.Point,
-    }{ .at = at };
-    const px = dvui.windowNaturalScale();
-    const w = strokefont.width(text) * dim_cap * px;
-    const d = cdim.radial(m, place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
-    const thin: dvui.ColorOrGradient = .{ .color = colour.opacity(0.7) };
-    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, d.line[0]), skPx(area, it, d.line[1]) } }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
-    // A diameter's centre marked where its line crosses it.
-    if (m.diameter) skRing(skPx(area, it, m.centre), 1.5 * px, colour, px);
-    for (d.arrows) |ao| if (ao) |a| {
-        const pts = [_]dvui.Point.Physical{ skPx(area, it, a.tip), skPx(area, it, a.wings[0]), skPx(area, it, a.wings[1]) };
-        dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
-    };
-    const q0 = skPx(area, it, d.text_at);
-    const q1 = skPx(area, it, .{ .x = d.text_at.x + d.text_dir.x, .y = d.text_at.y + d.text_dir.y });
-    var pl = alongPlace(q0, q1, 0);
-    pl.at = .{ .x = q0.x, .y = q0.y };
-    strokeText(text, pl, colour);
-}
-
-/// What a sketch distance measures, for drawing it after drafting practice
-/// (`graven_constraint`'s dimensions): a horizontal or vertical distance
-/// along its axis, its line placed up or left; an aligned one along the
-/// points' join, placed to its left.
-fn skDimMeasure(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Measure {
-    switch (c.kind) {
-        inline .distance, .distance_x, .distance_y => |d| {
-            const pa = s.point(d.a) catch return null;
-            const pb = s.point(d.b) catch return null;
-            return switch (c.kind) {
-                .distance_x => .{ .p0 = pa, .p1 = pb, .dir = .{ .x = 1, .y = 0 }, .normal = .{ .x = 0, .y = 1 } },
-                .distance_y => .{ .p0 = pa, .p1 = pb, .dir = .{ .x = 0, .y = 1 }, .normal = .{ .x = -1, .y = 0 } },
-                else => blk: {
-                    const len = skDist(pa, pb);
-                    const u: geom.Point = if (len > 1e-12) .{ .x = (pb.x - pa.x) / len, .y = (pb.y - pa.y) / len } else .{ .x = 1, .y = 0 };
-                    break :blk .{ .p0 = pa, .p1 = pb, .dir = u, .normal = .{ .x = -u.y, .y = u.x } };
-                },
-            };
-        },
-        else => return null,
-    }
-}
-
-/// A dimension drawn after drafting practice: extension lines, the
-/// dimension line, filled arrowheads and its value, in screen sizes.
-/// The measure's frame is the workspace's moved by `at` (a sketch's
-/// origin; 0 for a layout's).
-fn drawDimension(area: dvui.Rect.Physical, at: geom.Point, ms: cdim.Measure, place: cdim.Placement, text: []const u8, colour: dvui.Color, hot: bool) void {
-    const it = struct {
-        at: geom.Point,
-    }{ .at = at };
-    const px = dvui.windowNaturalScale();
-    const w = strokefont.width(text) * dim_cap * px;
-    const d = cdim.linear(ms, place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
-    const thin: dvui.ColorOrGradient = .{ .color = colour.opacity(0.7) };
-    for (d.ext) |e| if (e) |pts| {
-        dvui.Path.stroke(.{ .points = &.{ skPx(area, it, pts[0]), skPx(area, it, pts[1]) } }, .{ .thickness = px, .color = thin });
-    };
-    dvui.Path.stroke(.{ .points = &.{ skPx(area, it, d.line[0]), skPx(area, it, d.line[1]) } }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
-    if (d.arrows) |arrows| for (arrows) |a| {
-        const pts = [_]dvui.Point.Physical{ skPx(area, it, a.tip), skPx(area, it, a.wings[0]), skPx(area, it, a.wings[1]) };
-        dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
-    };
-    // The value on its line, upright, at its place.
-    const q0 = skPx(area, it, d.text_at);
-    const q1 = skPx(area, it, .{ .x = d.text_at.x + d.text_dir.x, .y = d.text_at.y + d.text_dir.y });
-    var pl = alongPlace(q0, q1, 0);
-    pl.at = .{ .x = q0.x, .y = q0.y };
-    strokeText(text, pl, colour);
-}
-
-fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
-    const curveMid = struct {
-        fn f(sk_: *const skl.Sketch, g: skl.GeomId) ?geom.Point {
-            if (g >= sk_.geometry.items.len) return null;
-            const geo = sk_.geometry.items[g];
-            return switch (geo.kind) {
-                .segment => |sg| skMid(skVal(sk_, sg.a), skVal(sk_, sg.b)),
-                .circle => |ci| blk: {
-                    const cc = skVal(sk_, ci.c);
-                    break :blk .{ .x = cc.x + sk_.vars.items[ci.r] * 0.7071, .y = cc.y + sk_.vars.items[ci.r] * 0.7071 };
-                },
-                .arc => |ar| skArcMid(skVal(sk_, ar.c), skVal(sk_, ar.a), skVal(sk_, ar.b)),
-                .ellipse => |e| blk: {
-                    const k = sk_.ellipseFrame(e);
-                    const t = k.t0 + k.sweep / 2;
-                    break :blk .{ .x = k.c.x + k.u.x * @cos(t) + k.v.x * @sin(t), .y = k.c.y + k.u.y * @cos(t) + k.v.y * @sin(t) };
-                },
-                .bezier => |bz| geom.cubicAt(sk_.bezierPoints(bz), 0.5),
-                .ray => |ry| skVal(sk_, ry.o),
-                .line => |ln| blk: {
-                    const th = sk_.vars.items[ln.theta];
-                    const rho = sk_.vars.items[ln.rho];
-                    break :blk .{ .x = rho * @cos(th), .y = rho * @sin(th) };
-                },
-                .point => |pp| skVal(sk_, pp),
-                .affine => .{ .x = 0, .y = 0 },
-                .polar_grid => |pg| skVal(sk_, pg.c),
-                .tessellation => |t| skVal(sk_, t.c),
-            };
-        }
-    }.f;
-    return switch (c.kind) {
-        .coincident => |ps| s.point(ps[0]) catch null,
-        .horizontal, .vertical => |l| switch (l) {
-            .geom => |g| curveMid(s, g),
-            .points => |ps| skMid(s.point(ps[0]) catch return null, s.point(ps[1]) catch return null),
-        },
-        .point_on => |po| s.point(po.p) catch null,
-        .fixed => |f| s.point(f.p) catch null,
-        .distance, .distance_x, .distance_y => blk: {
-            const ms = skDimMeasure(s, c) orelse break :blk null;
-            // Where its value sits, as placed (the drafting rules may move a
-            // value that does not fit; this is where it is picked).
-            const d = cdim.linear(ms, c.place, cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), 0));
-            break :blk d.text_at;
-        },
-        .line_distance => |d| s.point(d.p) catch null,
-        .radius, .diameter => blk: {
-            const m = skRound(s, c) orelse break :blk null;
-            var tb: [64]u8 = undefined;
-            const w = strokefont.width(skDimLabel(&tb, c)) * dim_cap;
-            break :blk cdim.radial(m, c.place, cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), w)).text_at;
-        },
-        .angle => |a| curveMid(s, a.b),
-        inline .parallel, .perpendicular, .tangent, .equal => |a| curveMid(s, a.b),
-        // Within the corner of its second angle.
-        .equal_angle => |e| skCornerAnchor(s, e.c, e.d),
-        .symmetric => |sy| skMid(s.point(sy.p) catch return null, s.point(sy.q) catch return null),
-        .normal => |nm| s.point(nm.to) catch null,
-        .direction => |d| s.point(d.b) catch null,
-        // Beside its joint.
-        .joint_angle => |j| blk: {
-            const q = s.point(j.a) catch break :blk null;
-            const off = 7 * dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
-            break :blk .{ .x = q.x + off, .y = q.y + off };
-        },
-        // Halfway along its path.
-        .path_length => |pl| skWireMiddle(s, pl.wire),
-        .equal_distance => |e| switch (e.b) {
-            .points, .x, .y => |ps| skMid(s.point(ps[0]) catch return null, s.point(ps[1]) catch return null),
-            .to_line => |t| s.point(t.p) catch null,
-        },
-    };
-}
-
-// Events ----------------------------------------------------------------------------
-
-/// A press with Select on, nothing of the sketch under the pointer, and a
-/// track there: the sketch editor lets it go to the canvas.
-fn sketchLetsGo(e: *const dvui.Event, area: dvui.Rect.Physical) bool {
-    if (e.handled or e.evt != .mouse) return false;
-    const me = e.evt.mouse;
-    if (me.action != .press or !me.button.pointer() or !area.contains(me.p)) return false;
-    if (sk_tool != .none or sk_summary or doc.sk_dim != null or skTarget() != null) return false;
-    return trackUnder(doc.state.view.toMm(area, me.p)) != null;
-}
-
-/// Takes every canvas event while sketch mode is on.
-fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
-    sk_last_area = area;
-    const it = skItem() orelse {
-        leaveSketch();
-        return;
-    };
-    if (e.handled) return;
-    if (e.evt == .key) {
-        // Keys reach the sketch only while the canvas has the keyboard (a
-        // dimension's entry takes its own).
-        if (!flow_edit.cursorKeysReach()) return;
-        if (sk_summary) {
-            const inv = keymap.match1(e, kmode("sketch.summary")) orelse return;
-            switch (inv.action) {
-                kact("sketch.summary.leave") => finishSketch(),
-                kact("sketch.summary.back") => sk_summary = false,
-                else => return,
-            }
-            e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
-            return;
-        }
-        // Ctrl or Cmd with a letter is the app's (undo, copy), not a
-        // constraint: the sketch's letters are bound unchorded.
-        const inv = keymap.match1(e, kmode("sketch")) orelse return;
-        var used = true;
-        switch (inv.action) {
-            kact("sketch.tab") => if (skAreaTool() or skRegionPicking()) skAreaStep(inv.arg == 1) else skTab(area, inv.arg == 1),
-            kact("sketch.cancel") => {
-                if ((skAreaTool() or skRegionPicking()) and sk_area_level > 0) {
-                    sk_area_level = 0;
-                    tell("Back to the face under the pointer. ");
-                } else if (doc.sk_lock != null) {
-                    doc.sk_lock = null;
-                } else if (doc.sk_nclicks > 0) {
-                    doc.sk_nclicks = 0;
-                } else if (sk_xf) {
-                    sk_xf = false;
-                    xf_drag = null;
-                } else if (sk_tool != .none) {
-                    sk_tool = .none;
-                } else if (sk_ink_tool != .none) {
-                    sk_ink_tool = .none;
-                } else if (skInside(it.sketch)) |in| {
-                    // Back out of the object worked in: it chosen whole
-                    // again, its own constraint marks tucked away.
-                    const piece: ?SkPick = if (doc.sk_sel.items.len > 0) doc.sk_sel.items[0] else null;
-                    doc.sk_sel.clearRetainingCapacity();
-                    skSelectObject(it.sketch, in, false, piece);
-                } else doc.sk_sel.clearRetainingCapacity();
-            },
-            kact("sketch.finish") => {
-                doc.sk_nclicks = 0;
-                sk_summary = true;
-            },
-            kact("sketch.delete") => skDeleteSelection(),
-            kact("sketch.constraint.coincident") => skConstrain(.coincident, area),
-            kact("sketch.constraint.horizontal") => skConstrain(.horizontal, area),
-            kact("sketch.constraint.vertical") => skConstrain(.vertical, area),
-            kact("sketch.constraint.point-on") => skConstrain(.point_on, area),
-            kact("sketch.constraint.tangent") => skConstrain(.tangent, area),
-            kact("sketch.constraint.perpendicular") => skConstrain(.perpendicular, area),
-            kact("sketch.constraint.equal") => skConstrain(.equal, area),
-            kact("sketch.constraint.distance") => skDistanceOrPathLength(area),
-            kact("sketch.constraint.radius") => skConstrain(.radius, area),
-            kact("sketch.constraint.angle") => skConstrain(.angle, area),
-            kact("sketch.constraint.lock") => skConstrain(.fixed, area),
-            kact("sketch.constraint.parallel") => skConstrain(.parallel, area),
-            kact("sketch.constraint.symmetric") => skConstrain(.symmetric, area),
-            kact("sketch.constraint.horizontal-vertical") => skConstrain(skHorizontalOrVertical(), area),
-            kact("sketch.constraint.distance-x") => skConstrain(.distance_x, area),
-            kact("sketch.constraint.distance-y") => skConstrain(.distance_y, area),
-            kact("sketch.constraint.diameter") => skConstrain(.diameter, area),
-            kact("sketch.constraint.radius-diameter") => skConstrain(skRadiusOrDiameter(), area),
-            kact("sketch.tool.next") => if (sk_xf) {
-                xf_mode = switch (xf_mode) {
-                    .rotate => .skew,
-                    .skew => .scale,
-                    .scale => .rotate,
-                };
-            } else skCycleTool(),
-            kact("sketch.transform") => skToggleTransform(),
-            kact("sketch.ink") => skInk(),
-            kact("sketch.stroke-tool") => skStroke(),
-            kact("sketch.fill-tool") => skToggleInkTool(.fill),
-            kact("sketch.fill") => skFill(),
-            kact("sketch.caption") => skAddCaption(),
-            kact("sketch.connect") => skConnect(),
-            kact("sketch.divide") => skDividePath(),
-            kact("sketch.end.update") => if (doc.sketch_edit) |r| skAccept(r.sketch),
-            kact("sketch.end.discard") => skDiscard(),
-            kact("sketch.show.ink-only") => skToggleInkOnly(),
-            // A button's action on a key of the sketch's (the palette's
-            // tools): its handler, as a click on the button runs it.
-            else => used = runButtonAction(inv),
-        }
-        if (used) {
-            e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
-        }
-        return;
-    }
-    if (e.evt != .mouse) return;
-    // Only the canvas's own: a click in a pane is the pane's.
-    if (!dvui.eventMatchSimple(e, box.data())) return;
-    const me = e.evt.mouse;
-    const at_space = doc.state.view.toMm(area, me.p);
-    const q = skLocal(it, at_space);
-    switch (me.action) {
-        .focus => {
-            e.handle(@src(), box.data());
-            dvui.focusWidget(box.data().id, null, e.num);
-        },
-        .position => {
-            // A position event comes every frame: redrawn only when the
-            // pointer has moved.
-            const moved = me.p.x != sk_last_px.x or me.p.y != sk_last_px.y;
-            sk_last_px = me.p;
-            if (me.mod.shift() != sk_shift) {
-                sk_shift = me.mod.shift();
-                dvui.refresh(null, @src(), box.data().id);
-            }
-            doc.state.mouse = at_space;
-            sk_pointer = q;
-            const radius = pick_radius * dvui.windowNaturalScale() / doc.state.view.ppm;
-            skFindHits(it.sketch, q, radius, it.hidden);
-            // A lock lets go when the pointer goes well away.
-            if (doc.sk_lock != null) {
-                const dx = me.p.x - sk_lock_px.x;
-                const dy = me.p.y - sk_lock_px.y;
-                if (dx * dx + dy * dy > 60 * 60 * dvui.windowNaturalScale() * dvui.windowNaturalScale()) doc.sk_lock = null;
-            }
-            dvui.cursorSet(.hidden);
-            if (moved) dvui.refresh(null, @src(), box.data().id);
-        },
-        .press => if (area.contains(me.p)) {
-            press_px = me.p;
-            e.handle(@src(), box.data());
-            dvui.captureMouse(box.data(), e.num);
-            if (me.button == .middle) {
-                dvui.dragPreStart(me.button, me.p, .{});
-                return;
-            }
-            if (!me.button.pointer() or sk_summary) return;
-            sk_press_ctrl = primaryMod(me.mod);
-            sk_press_shift = me.mod.shift();
-            if (sk_tool != .none) {
-                if (skClickPoint()) |p| skToolClick(p, skGivenNow(true));
-                doc.sk_lock = null;
-                return;
-            }
-            if (sk_xf and !sk_press_shift and !sk_press_ctrl) if (xfTarget()) |t| {
-                xf_drag = .{ .start = at_space, .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
-                return;
-            };
-            const target = skTarget();
-            // A second press on a curve soon after the first: its chain.
-            if (!sk_press_shift and sk_ink_tool == .none) if (target) |t| if (skChainOnSecondPress(it.sketch, t.pick, sk_press_ctrl)) return;
-            // The fill and stroke tools: a click fills or strokes (no drag
-            // of what is under it).
-            if (sk_ink_tool != .none and sk_tool == .none and !sk_press_shift) {
-                doc.sk_box = .{ .start = q, .at = q };
-            } else if (sk_press_shift) {
-                doc.sk_box = .{ .start = q, .at = q };
-            } else if (target != null and target.?.pick == .point and !sk_press_ctrl) {
-                doc.sk_drag = .{ .p = target.?.pick.point, .moved = false, .start = q };
-                sk_drag_seq += 1;
-            } else if (!sk_press_ctrl and skPathDragStart(target, q)) {
-                // A selected path: dragged whole.
-            } else if (if (sk_press_ctrl) null else skPullTarget(it.sketch, target, q)) |pl| {
-                // A Bézier curve pressed between its points: pulled there.
-                sk_drag_seq += 1;
-                sk_pull = .{ .g = pl.g, .t = pl.t, .at = pl.at, .start = q, .moved = false, .seq = sk_drag_seq };
-            } else if (if (sk_press_ctrl) null else skSegDragTarget(it.sketch, target)) |sd| {
-                sk_drag_seq += 1;
-                sk_seg_drag = .{ .g = sd.g, .start = q, .normal = sd.normal, .moved = false, .seq = sk_drag_seq };
-            } else if (target != null and target.?.pick == .constraint and !sk_press_ctrl and target.?.pick.constraint < it.sketch.constraints.items.len and skDimPlaceable(it.sketch, it.sketch.constraints.items[target.?.pick.constraint])) {
-                sk_drag_seq += 1;
-                doc.sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sk_drag_seq };
-            } else if (sk_press_ctrl) {
-                // Ctrl+drag: an area to select.
-                doc.sk_box = .{ .start = q, .at = q };
-            } else {
-                // A plain press on nothing to drag: a click picks, a drag
-                // pans the plane (the owner, 2026-12-05).
-                doc.sk_box = .{ .start = q, .at = q, .pan = true };
-                sk_pan_px = me.p;
-                sk_pan_from = me.p;
-            }
-        },
-        .motion => if (dvui.captured(box.data().id)) {
-            noteDrag(me.p);
-            e.handle(@src(), box.data());
-            if (xf_drag != null) {
-                xfDragTo(at_space, me.mod.shift(), me.p);
-            } else if (skDragMoving()) |d| {
-                // A drag is made in a sandbox while it goes (drawn at the
-                // pointer, where a snap puts it beside): the document
-                // changes once, when it is let go (`skDragEdit`).
-                if (!d.moved.* and skDist(d.start, q) * doc.state.view.ppm > 3) d.moved.* = true;
-            } else if (doc.sk_dim_drag) |*d| {
-                const moved_px = skDist(d.start, q) * doc.state.view.ppm;
-                if (d.moved or moved_px > 3) {
-                    d.moved = true;
-                    const c = it.sketch.constraints.items[d.c];
-                    const place: ?cdim.Placement = if (skDimMeasure(it.sketch, c)) |ms|
-                        cdim.withinReach(ms, cdim.textAt(ms, c.place, q), dimReach())
-                    else if (skRound(it.sketch, c)) |m|
-                        cdim.radialWithinReach(m, cdim.radialTextAt(m, c.place, q), dimReach())
-                    else
-                        null;
-                    if (place) |pl| {
-                        const r = doc.sketch_edit.?;
-                        _ = actM(mergeKey(.{ "skdim", d.seq }), .editSketchDraft, .{ r.sketch, .{ .place = .{ .c = d.c, .place = pl } } }) catch {};
-                    }
-                }
-            } else if (doc.sk_box) |*b| {
-                if (b.pan) {
-                    // Panned by the pointer's travel; `at` stays in the
-                    // sketch's frame as it moves under the pointer.
-                    doc.state.view.fit = null;
-                    doc.state.view.cx -= (me.p.x - sk_pan_px.x) / doc.state.view.ppm;
-                    doc.state.view.cy += (me.p.y - sk_pan_px.y) / doc.state.view.ppm;
-                    sk_pan_px = me.p;
-                    b.at = skLocal(it, doc.state.view.toMm(area, me.p));
-                } else b.at = q;
-            } else if (dvui.dragging(me, null)) |d| {
-                doc.state.view.fit = null;
-                doc.state.view.cx -= d.x / doc.state.view.ppm;
-                doc.state.view.cy += d.y / doc.state.view.ppm;
-            }
-            dvui.refresh(null, @src(), box.data().id);
-        },
-        .release => if (dvui.captured(box.data().id)) {
-            pointer_dragged = false;
-            e.handle(@src(), box.data());
-            if (xf_drag != null) {
-                const clicked = !xf_drag.?.moved;
-                xf_drag = null;
-                if (clicked) xfChoosePivot(at_space);
-                refreshProblems();
-            } else if (skDragMoving()) |d| {
-                if (d.moved.*) {
-                    if (skDragEdit(it.sketch, skDragTo() orelse skSnap(q))) |ed| _ = skEdit(ed);
-                } else skClickSelect(d.pick, false);
-                doc.sk_drag = null;
-                sk_seg_drag = null;
-                sk_pull = null;
-                sk_path_drag = null;
-                sk_path_drag = null;
-            } else if (doc.sk_dim_drag) |d| {
-                if (!d.moved) skClickSelect(.{ .constraint = d.c }, false);
-                doc.sk_dim_drag = null;
-            } else if (doc.sk_box) |b| {
-                doc.sk_box = null;
-                if (b.pan and @abs(sk_pan_px.x - sk_pan_from.x) + @abs(sk_pan_px.y - sk_pan_from.y) > 4 * dvui.windowNaturalScale()) {
-                    // Panned: nothing picked.
-                } else if (b.pan or skDist(b.start, b.at) * doc.state.view.ppm < 4) {
-                    if (sk_ink_tool == .fill and sk_tool == .none and !sk_press_shift) {
-                        skFillAt(it.sketch, b.start, sk_press_ctrl);
-                    } else if (sk_ink_tool == .stroke and sk_tool == .none and !sk_press_shift) {
-                        skStrokeAt(it.sketch);
-                    } else if (sk_press_shift) {
-                        skPieceSelect(it.sketch, b.start);
-                    } else if (skTarget()) |t| {
-                        skClickSelect(t.pick, sk_press_ctrl);
-                    } else if (skAreaAt(it.sketch, b.start)) |region| {
-                        skRegionSelect(region, sk_press_ctrl);
-                    } else if (!sk_press_ctrl) doc.sk_sel.clearRetainingCapacity();
-                } else skBoxSelect(it.sketch, b.start, b.at, sk_press_ctrl);
-            }
-            doc.sk_lock = null;
-            dvui.captureMouse(null, e.num);
-            dvui.dragEnd(me.button);
-            dvui.refresh(null, @src(), box.data().id);
-        },
-        else => {},
-    }
-}
-
-/// Tab: locks the pointer onto the nearest point of interest, then the
-/// next-closest (Shift+Tab back), round.
-fn skTab(area: dvui.Rect.Physical, back: bool) void {
-    const it = skItem() orelse return;
-    if (sk_nhits == 0) return;
-    if (doc.sk_lock == null) {
-        sk_lock_index = 0;
-    } else if (back) {
-        sk_lock_index = if (sk_lock_index == 0) sk_nhits - 1 else sk_lock_index - 1;
-    } else sk_lock_index = (sk_lock_index + 1) % sk_nhits;
-    doc.sk_lock = sk_hits[sk_lock_index];
-    sk_lock_px = skPx(area, it, doc.sk_lock.?.at);
-}
-
-/// The object the sketch editor is working inside (entered by a second
-/// click on one already chosen): its pieces are picked one by one, to
-/// constrain them to what is outside it. Elsewhere a click on a piece of
-/// an object picks the object whole (sealing, the owner, 2026-11-26).
-/// Read from the selection, never kept (the owner, 2026-11-29: no state
-/// to fall out of step): what is selected of objects is all one object's,
-/// but not the whole of it (plain geometry selected beside it, to be
-/// constrained to it, leaves it so). Clearing the selection steps out.
-fn skInside(s: *const skl.Sketch) ?skl.GroupId {
-    if (doc.sk_sel.items.len == 0) return null;
-    var obj: ?skl.GroupId = null;
-    for (doc.sk_sel.items) |p| {
-        const o = switch (p) {
-            .curve => |c| skl.composite.objectOf(s, c),
-            .point => |r| skl.composite.objectOf(s, r.geom),
-            .piece => |f| skl.composite.objectOf(s, f.geom),
-            .constraint => |ci| if (ci < s.constraints.items.len) blk: {
-                const g = s.groups.objectOf(s.constraints.items[ci].group);
-                break :blk if (g == skl.group.none) null else g;
-            } else null,
-            .crossing, .wire => null,
-        } orelse continue;
-        if (obj) |x| if (x != o) return null;
-        obj = o;
-    }
-    const o = obj orelse return null;
-    // Chosen whole: not inside (every piece of it selected).
-    var picks: std.ArrayList(SkPick) = .empty;
-    defer picks.deinit(doc.state.gpa);
-    skObjectPicks(s, o, &picks);
-    for (picks.items) |q| if (!skSelected(q)) return o;
-    return null;
-}
-
-/// The piece clicked to choose each object chosen whole: it stands for
-/// the object where one piece is wanted (a constraint to geometry outside
-/// it, a caption, a connection), so a vertex or centre can be held from
-/// outside without first going inside.
-pub const SkClicked = struct { obj: skl.GroupId, pick: SkPick };
-/// The selection with each object chosen whole standing as the piece
-/// clicked to choose it (at the place of its first member). An object
-/// chosen with no piece known stays whole.
-fn skEffective(a: std.mem.Allocator) []const SkPick {
-    const it = skItem() orelse return doc.sk_sel.items;
-    var out: std.ArrayList(SkPick) = .empty;
-    var done: std.ArrayList(skl.GroupId) = .empty;
-    for (doc.sk_sel.items) |p| {
-        const o = skPickObject(it.sketch, p) orelse {
-            out.append(a, p) catch return doc.sk_sel.items;
-            continue;
-        };
-        const piece = for (doc.sk_clicked.items) |x| {
-            if (x.obj == o) break x.pick;
-        } else null;
-        if (piece == null) {
-            out.append(a, p) catch return doc.sk_sel.items;
-            continue;
-        }
-        if (std.mem.indexOfScalar(skl.GroupId, done.items, o) != null) continue;
-        done.append(a, o) catch return doc.sk_sel.items;
-        out.append(a, piece.?) catch return doc.sk_sel.items;
-    }
-    return out.items;
-}
-
-/// Whether crossing `x` is between two curves of one object the editor
-/// is not inside: not offered as a pick (its curve is).
-fn skCrossingSealed(s: *const skl.Sketch, x: skl.pieces.Crossing) bool {
-    const o = skl.composite.objectOf(s, x.a) orelse return false;
-    if (skl.composite.objectOf(s, x.b) != o) return false;
-    if (skInside(s)) |in| if (in == o) return false;
-    return true;
-}
-
-/// The object a click on `p` picks whole: the object round its geometry,
-/// unless the editor is inside that object.
-fn skPickObject(s: *const skl.Sketch, p: SkPick) ?skl.GroupId {
-    const g: skl.GeomId = switch (p) {
-        .curve => |c| c,
-        .point => |r| r.geom,
-        .constraint => return null,
-        .crossing, .wire => return null,
-        // A piece is always the geometry's own (ink inside an object).
-        .piece => return null,
-    };
-    const o = skl.composite.objectOf(s, g) orelse return null;
-    if (skInside(s)) |in| if (in == o) return null;
-    return o;
-}
-
-/// Object `o`'s pieces as picks: its curves, and its lone points.
-fn skObjectPicks(s: *const skl.Sketch, o: skl.GroupId, out: *std.ArrayList(SkPick)) void {
-    var geoms: std.ArrayList(skl.GeomId) = .empty;
-    defer geoms.deinit(doc.state.gpa);
-    s.groups.internalGeometry(doc.state.gpa, o, &geoms) catch return;
-    for (geoms.items) |g| {
-        if (g >= s.geometry.items.len or s.geometry.items[g].removed) continue;
-        const q: SkPick = if (s.geometry.items[g].kind == .point) .{ .point = .{ .geom = g, .role = .point } } else .{ .curve = g };
-        out.append(doc.state.gpa, q) catch {};
-    }
-}
-
-/// Object `o` chosen whole (or with `toggle`, put in or taken out whole),
-/// `piece` (when known) the piece clicked to choose it.
-pub fn skSelectObject(s: *const skl.Sketch, o: skl.GroupId, toggle: bool, piece: ?SkPick) void {
-    var picks: std.ArrayList(SkPick) = .empty;
-    defer picks.deinit(doc.state.gpa);
-    skObjectPicks(s, o, &picks);
-    if (picks.items.len == 0) return;
-    const all_in = for (picks.items) |q| {
-        if (!skSelected(q)) break false;
-    } else true;
-    for (doc.sk_clicked.items, 0..) |x, i| if (x.obj == o) {
-        _ = doc.sk_clicked.orderedRemove(i);
-        break;
-    };
-    if (toggle and all_in) {
-        for (picks.items) |q| for (doc.sk_sel.items, 0..) |x, i| if (std.meta.eql(x, q)) {
-            _ = doc.sk_sel.orderedRemove(i);
-            break;
-        };
-        return;
-    }
-    if (!toggle) {
-        doc.sk_sel.clearRetainingCapacity();
-        doc.sk_clicked.clearRetainingCapacity();
-    }
-    for (picks.items) |q| if (!skSelected(q)) doc.sk_sel.append(doc.state.gpa, q) catch {};
-    if (piece) |pc| doc.sk_clicked.append(doc.state.gpa, .{ .obj = o, .pick = pc }) catch {};
-}
-
-/// Whether object `o` is chosen whole, and nothing else.
-fn skObjectChosen(s: *const skl.Sketch, o: skl.GroupId) bool {
-    var picks: std.ArrayList(SkPick) = .empty;
-    defer picks.deinit(doc.state.gpa);
-    skObjectPicks(s, o, &picks);
-    if (picks.items.len == 0 or picks.items.len != doc.sk_sel.items.len) return false;
-    for (picks.items) |q| if (!skSelected(q)) return false;
-    return true;
-}
-
-/// A click on `p`: it alone is selected, or with Ctrl it goes in or out.
-/// A piece of a composite object picks the object; a second click on an
-/// object already chosen goes inside it, picking the piece.
-pub fn skClickSelect(p: SkPick, toggle: bool) void {
-    if (skItem()) |it| {
-        const s = it.sketch;
-        if (skPickObject(s, p)) |o| {
-            // Chosen whole already by a click on it: in, the piece alone
-            // selected (`skInside` reads that). One chosen by its tool
-            // as it was made is not yet clicked: this click chooses it.
-            const clicked = for (doc.sk_clicked.items) |x| {
-                if (x.obj == o) break true;
-            } else false;
-            if (!toggle and clicked and skObjectChosen(s, o)) {
-                doc.sk_sel.clearRetainingCapacity();
-                doc.sk_sel.append(doc.state.gpa, p) catch {};
-            } else skSelectObject(s, o, toggle, p);
-            return;
-        }
-    }
-    for (doc.sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
-        if (toggle) _ = doc.sk_sel.orderedRemove(i);
-        return;
-    };
-    if (!toggle) doc.sk_sel.clearRetainingCapacity();
-    doc.sk_sel.append(doc.state.gpa, p) catch {};
-}
-
-/// The curve nearest the pointer, among the hits (within reach), and
-/// where on it.
-fn skCurveHit() ?struct { g: skl.GeomId, at: geom.Point } {
-    if (doc.sk_lock) |l| if (l.pick == .curve) return .{ .g = l.pick.curve, .at = l.at };
-    for (sk_hits[0..sk_nhits]) |h| switch (h.pick) {
-        .curve => |g| return .{ .g = g, .at = h.at },
-        else => {},
-    };
-    return null;
-}
-
-/// The piece under the pointer (Shift held): of the nearest curve,
-/// between its cuts either side.
-fn skHoverPiece(s: *const skl.Sketch) ?skl.pieces.Found {
-    const h = skCurveHit() orelse return null;
-    return skl.pieces.pieceAt(s, dvui.currentWindow().arena(), h.g, h.at) catch null;
-}
-
-/// Shift+click at `q`: on a curve, the piece of it between its cuts
-/// (its ends, points on it, where other curves cross it) goes in or out
-/// of the selection; off every curve, the pieces of the smallest closed
-/// path round `q` (a fill's boundary) go in, or out when all are in.
-fn skPieceSelect(s: *const skl.Sketch, q: geom.Point) void {
-    const ar = dvui.currentWindow().arena();
-    if (skCurveHit()) |h| {
-        const f = skl.pieces.pieceAt(s, ar, h.g, h.at) catch |err| {
-            tell(if (err == error.Unbounded) "That part of the line has no end: it needs a crossing or a point on it each side. " else "Not a piece of a curve. ");
-            return;
-        };
-        skTogglePick(skFoundPick(f));
-        return;
-    }
-    const loop = (skl.pieces.loopAround(s, ar, q) catch null) orelse {
-        tell("No closed path round that place. ");
-        return;
-    };
-    var all = true;
-    for (loop) |f| if (!skSelected(skFoundPick(f))) {
-        all = false;
-    };
-    for (loop) |f| {
-        const p = skFoundPick(f);
-        if (all) {
-            for (doc.sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
-                _ = doc.sk_sel.orderedRemove(i);
-                break;
-            };
-        } else if (!skSelected(p)) doc.sk_sel.append(doc.state.gpa, p) catch {};
-    }
-    tell(if (all) "Path taken out of the selection. " else "Path round the area selected: F fills it, I inks it. ");
-}
-
-/// Region picking (the owner, 2026-12-01, after Fusion's profiles): with
-/// no tool on and nothing under the pointer, the region it is in is shown
-/// (the smallest bounded by drawn geometry, construction ignored; Tab and
-/// Shift+Tab step out and in), and a click selects its boundary.
-fn skRegionPicking() bool {
-    return sk_tool == .none and (sk_ink_tool == .none or sk_ink_tool == .stroke) and !sk_shift and !sk_xf and
-        doc.sk_box == null and doc.sk_drag == null and sk_pointer != null and skTarget() == null;
-}
-
-/// A click in region `r`: its boundary selected (Ctrl, `add`: in, or out
-/// when all of it is in already).
-fn skRegionSelect(r: skl.pieces.Area, add: bool) void {
-    var all = add;
-    if (add) for (r.found) |f| if (!skSelected(skFoundPick(f))) {
-        all = false;
-    };
-    if (!add) doc.sk_sel.clearRetainingCapacity();
-    for (r.found) |f| {
-        const p = skFoundPick(f);
-        if (all) {
-            for (doc.sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
-                _ = doc.sk_sel.orderedRemove(i);
-                break;
-            };
-        } else if (!skSelected(p)) doc.sk_sel.append(doc.state.gpa, p) catch {};
-    }
-    tell(if (all) "Region's boundary taken out of the selection. " else "Region's boundary selected: F fills it, I inks it; Tab over it picks a larger one. ");
-}
-
-/// The last click on a curve, for a second click on it soon after (a
-/// double-click): its chain.
-var sk_chain_click: ?struct { ns: i128, g: skl.GeomId } = null;
-const sk_double_ns: i128 = 450 * std.time.ns_per_ms;
-
-/// A press on `p`: a second press on the same curve soon after the first
-/// (a double-click) selects its chain (`pieces.chainFrom`: joined end to
-/// end, stopping at a branch), added to the selection with Ctrl; in an
-/// object too (its first click chose the object). Whether it did.
-fn skChainOnSecondPress(s: *const skl.Sketch, p: SkPick, add: bool) bool {
-    const g = switch (p) {
-        .curve => |g| g,
-        else => {
-            sk_chain_click = null;
-            return false;
-        },
-    };
-    const now = platform.monotonicNs();
-    if (sk_chain_click) |c| if (c.g == g and now - c.ns < sk_double_ns) {
-        sk_chain_click = null;
-        const chain = skl.pieces.chainFrom(s, dvui.currentWindow().arena(), g) catch return false;
-        if (chain.len == 0) return false;
-        if (!add) doc.sk_sel.clearRetainingCapacity();
-        for (chain) |f| {
-            const q = skFoundPick(f);
-            if (!skSelected(q)) doc.sk_sel.append(doc.state.gpa, q) catch {};
-        }
-        tell(if (chain.len == 1) "Chain: that curve alone (nothing joined to its ends, or a branch there). " else "Chain selected: the curves joined end to end, up to any branch. ");
-        return true;
-    };
-    sk_chain_click = .{ .ns = now, .g = g };
-    return false;
-}
-
-/// `p` in or out of the selection as it is (never widened to an object:
-/// pieces and paths are the geometry's own).
-fn skTogglePick(p: SkPick) void {
-    for (doc.sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
-        _ = doc.sk_sel.orderedRemove(i);
-        return;
-    };
-    doc.sk_sel.append(doc.state.gpa, p) catch {};
-}
-
-/// A chosen piece as a pick: a whole curve as the curve itself.
-fn skFoundPick(f: skl.pieces.Found) SkPick {
-    // A macro's whole ring or border stays a piece: the geometry is the
-    // whole macro.
-    return if (f.whole() and f.part.isWhole()) .{ .curve = f.geom } else .{ .piece = f };
-}
-
-/// Selects every point and whole curve inside the box.
-fn skBoxSelect(s: *const skl.Sketch, a: geom.Point, b: geom.Point, add: bool) void {
-    if (!add) doc.sk_sel.clearRetainingCapacity();
-    const x0 = @min(a.x, b.x);
-    const x1 = @max(a.x, b.x);
-    const y0 = @min(a.y, b.y);
-    const y1 = @max(a.y, b.y);
-    const inside = struct {
-        fn f(p: geom.Point, bx: [4]f64) bool {
-            return p.x >= bx[0] and p.x <= bx[1] and p.y >= bx[2] and p.y <= bx[3];
-        }
-    }.f;
-    const bx = [4]f64{ x0, x1, y0, y1 };
-    for (s.geometry.items, 0..) |g, gi| {
-        if (g.removed or g.reference) continue;
-        var buf: [sk_points_max]skl.PointRef = undefined;
-        const pts = skPointsOf(s, g, &buf, @intCast(gi));
-        var all = pts.len > 0 and g.kind != .ray;
-        for (pts) |r| {
-            const p = s.point(r) catch continue;
-            if (inside(p, bx)) doc.sk_sel.append(doc.state.gpa, .{ .point = r }) catch {} else all = false;
-        }
-        if (g.kind == .circle) {
-            const c = skVal(s, g.kind.circle.c);
-            const r = s.vars.items[g.kind.circle.r];
-            all = inside(.{ .x = c.x - r, .y = c.y - r }, bx) and inside(.{ .x = c.x + r, .y = c.y + r }, bx);
-        }
-        if (all and g.kind != .point) doc.sk_sel.append(doc.state.gpa, .{ .curve = @intCast(gi) }) catch {};
-    }
-}
-
-/// Removes the selected constraints, then the selected geometry (with
-/// its constraints).
-fn skDeleteSelection() void {
-    const it = skItem() orelse return;
-    var cons: std.ArrayList(skl.ConstraintId) = .empty;
-    defer cons.deinit(doc.state.gpa);
-    var geos: std.ArrayList(skl.GeomId) = .empty;
-    defer geos.deinit(doc.state.gpa);
-    // Objects chosen (not worked inside) go whole: a caption, an array,
-    // a polygon is removed with everything of it.
-    var objs: std.ArrayList(skl.GroupId) = .empty;
-    defer objs.deinit(doc.state.gpa);
-    for (doc.sk_sel.items) |p| {
-        if (skPickObject(it.sketch, p)) |o| {
-            if (std.mem.indexOfScalar(skl.GroupId, objs.items, o) == null) objs.append(doc.state.gpa, o) catch {};
-            continue;
-        }
-        switch (p) {
-            .constraint => |c| cons.append(doc.state.gpa, c) catch {},
-            .curve => |g| geos.append(doc.state.gpa, g) catch {},
-            .point => |r| if (r.role == .point) geos.append(doc.state.gpa, r.geom) catch {},
-            .piece => {},
-            .crossing => {},
-            .wire => |w| _ = skEdit(.{ .unwire = w }),
-        }
-    }
-    // Constraints last first, so the indices hold.
-    std.mem.sort(skl.ConstraintId, cons.items, {}, std.sort.desc(skl.ConstraintId));
-    for (cons.items) |c| _ = skEdit(.{ .unconstrain = c });
-    for (geos.items) |g| {
-        if (g < it.sketch.geometry.items.len and !it.sketch.geometry.items[g].reference and !it.sketch.geometry.items[g].removed) _ = skEdit(.{ .remove = g });
-    }
-    for (objs.items) |o| _ = skEdit(.{ .remove_object = o });
-    doc.sk_sel.clearRetainingCapacity();
-}
-
-fn skSelected(p: SkPick) bool {
-    for (doc.sk_sel.items) |x| if (std.meta.eql(x, p)) return true;
-    return false;
-}
-
-// Drawing ------------------------------------------------------------------------------
-
-/// The shown space's sketches, other than the one being edited: what is
-/// output, and their construction faintly within their boxes.
-fn drawSketches(area: dvui.Rect.Physical) void {
-    if (doc.shown_space >= doc.state.model.spaces.items.len) return;
-    const px = dvui.windowNaturalScale();
-    for (doc.state.model.spaces.items[doc.shown_space].sketch_views.items, 0..) |v, i| {
-        const ref: SketchRef = .{ .space = doc.shown_space, .index = i };
-        const it = viewPlace(doc.shown_space, i) orelse continue;
-        // The one being edited draws in sketch mode.
-        if (doc.sketch_edit) |e| if (e.space == doc.shown_space and doc.state.model.sketchIndex(v.sketch) == e.sketch and e.at.x == v.at.x and e.at.y == v.at.y) continue;
-        const b = sketchBox(it) orelse continue;
-        drawSketchPictures(area, it, 1);
-        // Construction, clipped to the box (display only).
-        {
-            const r = doc.state.view.rect(area, b);
-            const clip = dvui.clip(r);
-            defer dvui.clipSet(clip);
-            for (it.sketch.geometry.items) |g| {
-                if (g.removed or g.reference or !g.construction or !it.hidden.shows(layout.tags.ofGeometry(g))) continue;
-                skDrawGeometry(area, it, g, colors.construction.opacity(0.5), px, true);
-            }
-        }
-        for (it.sketch.geometry.items) |g| {
-            if (g.removed or g.reference or g.construction or !it.hidden.shows(layout.tags.ofGeometry(g))) continue;
-            skDrawGeometry(area, it, g, colors.ink, 1.5 * px, false);
-        }
-        if (it.shows(.ink)) drawSketchFigure(area, it, 1);
-        const picked = switch (doc.state.context) {
-            .sketch => |sc| sc.space == ref.space and sc.index == ref.index,
-            else => false,
-        };
-        // Chosen: its curves haloed (a sketch has no box round it).
-        if (picked) if (sketchBoundary(dvui.currentWindow().arena(), it)) |bd| haloPath(area, bd, colors.select);
-    }
-}
-
-/// A sketch's pictures: each its image through its frame, clipped to its
-/// window and frame (the image it shows when no sheet row names another).
-fn drawSketchPictures(area: dvui.Rect.Physical, it: SkPlace, alpha: f32) void {
-    const s = it.sketch;
-    if (s.picture_links.items.len == 0) return;
-    const a = dvui.currentWindow().arena();
-    const lib = skl.library;
-    const pics = lib.pictures(s, a) catch return;
-    for (pics) |g| {
-        const link = s.pictureLink(g) orelse continue;
-        if (link.image == 0) continue;
-        const tex = imageFileTexture(@fromBackingInt(@intCast(@as(u32, @intCast(link.image))))) orelse continue;
-        const shp = lib.pictureShape(s, g) orelse continue;
-        const uv = shp.uv() orelse continue;
-        const quad = [4]geom.Point{ shp.bl, shp.br, .{ .x = shp.br.x + shp.tl.x - shp.bl.x, .y = shp.br.y + shp.tl.y - shp.bl.y }, shp.tl };
-        const Loop = struct {
-            fn of(al: std.mem.Allocator, p: []const geom.Point) ?geom.Region {
-                const segs = al.alloc(geom.Segment, p.len) catch return null;
-                for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ p[i], p[(i + 1) % p.len] } };
-                const cs = al.alloc(geom.Wire, 1) catch return null;
-                cs[0] = .{ .segments = segs };
-                return .{ .wires = cs };
-            }
-        };
-        const clipped = geom.boolean.clip(a, &.{Loop.of(a, &shp.window) orelse continue}, Loop.of(a, &quad) orelse continue) catch continue;
-        if (clipped.len == 0) continue;
-        for (clipped[0].wires) |c| {
-            // Convex (two convex quadrilaterals' overlap): a fan.
-            if (c.segments.len < 3) continue;
-            const lifo = dvui.currentWindow().lifo();
-            const n = c.segments.len;
-            var tb = dvui.Triangles.Builder.init(lifo, n, 3 * (n - 2)) catch continue;
-            defer tb.deinit(lifo);
-            const pma: dvui.Color.PMA = .fromColor(dvui.Color.white.opacity(alpha * dvui.currentWindow().alpha));
-            var v: std.ArrayList(dvui.Point.Physical) = .empty;
-            for (c.segments) |sg| {
-                const q = sg.start();
-                const pos = skPx(area, it, q);
-                v.append(a, pos) catch break;
-                tb.appendVertex(.{ .pos = pos, .col = pma, .uv = uvOf(uv, q) });
-            }
-            if (v.items.len != n) continue;
-            for (1..n - 1) |k| tb.appendTriangles(&ccw(v.items[0], v.items[k], v.items[k + 1], 0, @intCast(k), @intCast(k + 1)));
-            dvui.renderTriangles(tb.build_unowned(), tex) catch {};
-        }
-    }
-}
-
-/// The figure drawn over a sketch, if it has one: its ink where the
-/// sketch is.
-fn drawSketchFigure(area: dvui.Rect.Physical, it: SkPlace, alpha: f32) void {
-    const fi = doc.state.model.sketchFigure(it.item.id) orelse return;
-    // The editor shows the draft's ink; views, the accepted ink.
-    const draft = it.sketch == &it.item.sketch and it.item.accepted != null;
-    const ft = (if (draft) figureDraftTris(fi) else figureTris(fi)) orelse return;
-    const fb = ft.bounds;
-    if (fb.isEmpty()) return;
-    drawFigureTris(area, ft, .{ .x0 = fb.x0 + it.at.x, .x1 = fb.x1 + it.at.x, .y0 = fb.y0 + it.at.y, .y1 = fb.y1 + it.at.y }, alpha);
-}
-
-/// One geometry, stroked: infinite lines and rays across the view.
-fn skDrawGeometry(area: dvui.Rect.Physical, it: SkPlace, g: skl.Geometry, colour: dvui.Color, thick: f32, dashed: bool) void {
-    const s = it.sketch;
-    const a = dvui.currentWindow().arena();
-    switch (g.kind) {
-        .point => |p| if (dashed)
-            construction_style.point(skPx(area, it, skVal(s, p)), colour, 4)
-        else
-            skDot(skPx(area, it, skVal(s, p)), 2.5 * dvui.windowNaturalScale(), colour),
-        .affine => {},
-        // A macro's sections (a tessellation's edges), each stroked on
-        // its own.
-        .polar_grid, .tessellation => {
-            var segs: std.ArrayList(geom.Segment) = .empty;
-            s.appendSegments(a, g, &segs) catch return;
-            for (segs.items) |seg| {
-                var pts: std.ArrayList(geom.Point) = .empty;
-                pts.append(a, seg.start()) catch return;
-                flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
-                const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-                for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
-                if (dashed) {
-                    skDashed(phys, colour, thick);
-                } else dvui.Path.stroke(.{ .points = phys }, .{ .thickness = thick, .color = .{ .color = colour } });
-            }
-        },
-        .segment, .circle, .arc, .ellipse, .bezier => {
-            var segs: std.ArrayList(geom.Segment) = .empty;
-            s.appendSegments(a, g, &segs) catch return;
-            var pts: std.ArrayList(geom.Point) = .empty;
-            if (segs.items.len == 0) return;
-            pts.append(a, segs.items[0].start()) catch return;
-            for (segs.items) |seg| flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
-            const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-            for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
-            if (dashed) {
-                skDashed(phys, colour, thick);
-            } else dvui.Path.stroke(.{ .points = phys }, .{ .thickness = thick, .color = .{ .color = colour } });
-        },
-        .line, .ray => {
-            const l = skLineOf(s, g) orelse return;
-            // Far enough to cross the whole view.
-            const far = (area.w + area.h) / doc.state.view.ppm * 2 + skDist(.{ .x = doc.state.view.cx - it.at.x, .y = doc.state.view.cy - it.at.y }, l.p);
-            const t0: f64 = if (g.kind == .ray) 0 else -far;
-            const p0: geom.Point = .{ .x = l.p.x + t0 * l.d.x, .y = l.p.y + t0 * l.d.y };
-            const p1: geom.Point = .{ .x = l.p.x + far * l.d.x, .y = l.p.y + far * l.d.y };
-            if (dashed) {
-                skDashed(&.{ skPx(area, it, p0), skPx(area, it, p1) }, colour, thick);
-            } else dvui.Path.stroke(.{ .points = &.{ skPx(area, it, p0), skPx(area, it, p1) } }, .{ .thickness = thick, .color = .{ .color = colour } });
-        },
-    }
-}
-
-/// The external-geometry object geometry `g` is in, if it is in one.
-fn skExternalObject(s: *const skl.Sketch, g: skl.GeomId) ?skl.GroupId {
-    const obj = skl.composite.objectOf(s, g) orelse return null;
-    const grp = s.groups.get(obj) catch return null;
-    return if (grp.kind == .external) obj else null;
-}
-
-/// Whether constraint `c` is one of an external-geometry object's own
-/// (the joins between its pieces).
-fn skExternalOwn(s: *const skl.Sketch, c: skl.Constraint) bool {
-    if (c.driving) return false;
-    const ps = switch (c.kind) {
-        .coincident => |x| x,
-        else => return false,
-    };
-    const o = skExternalObject(s, ps[0].geom) orelse return false;
-    return skExternalObject(s, ps[1].geom) == o;
-}
-
-/// Whether point `p`, an end of segment `g` of external object `obj`, is
-/// a corner: no other segment of it goes on from there within 20°, or
-/// none goes on at all.
-fn skExternalCorner(s: *const skl.Sketch, obj: skl.GroupId, g: skl.GeomId, p: geom.Point) bool {
-    const grp = s.groups.get(obj) catch return true;
-    const sg = switch (s.geometry.items[g].kind) {
-        .segment => |x| x,
-        else => return true,
-    };
-    const a = s.vars.items;
-    const pa: geom.Point = .{ .x = a[sg.a.x], .y = a[sg.a.y] };
-    const pb: geom.Point = .{ .x = a[sg.b.x], .y = a[sg.b.y] };
-    // Its direction away from p.
-    const far = if (@abs(pa.x - p.x) + @abs(pa.y - p.y) < 1e-9) pb else pa;
-    const d0 = geom.Point{ .x = far.x - p.x, .y = far.y - p.y };
-    for (grp.geometry.items) |h| {
-        if (h == g) continue;
-        const o = switch (s.geometry.items[h].kind) {
-            .segment => |x| x,
-            else => continue,
-        };
-        const qa: geom.Point = .{ .x = a[o.a.x], .y = a[o.a.y] };
-        const qb: geom.Point = .{ .x = a[o.b.x], .y = a[o.b.y] };
-        const other = if (@abs(qa.x - p.x) + @abs(qa.y - p.y) < 1e-6) qb else if (@abs(qb.x - p.x) + @abs(qb.y - p.y) < 1e-6) qa else continue;
-        const d1 = geom.Point{ .x = other.x - p.x, .y = other.y - p.y };
-        // Going straight on: the two directions away from p opposed.
-        const l = @sqrt((d0.x * d0.x + d0.y * d0.y) * (d1.x * d1.x + d1.y * d1.y));
-        if (l == 0) continue;
-        return (d0.x * d1.x + d0.y * d1.y) / l > -0.94;
-    }
-    return true;
-}
-
-/// An open polyline in the construction style's pattern.
-fn skDashed(pts: []const dvui.Point.Physical, colour: dvui.Color, thick: f32) void {
-    construction_style.line(pts, colour, thick);
-}
-
-/// The selected pieces of curves, and with Shift held (no tool), what a
-/// click would choose: the piece under the pointer, or the path round
-/// the area it is in.
-fn skDrawPieces(area: dvui.Rect.Physical, it: SkPlace) void {
-    const s = it.sketch;
-    const px = dvui.windowNaturalScale();
-    const ar = dvui.currentWindow().arena();
-    for (doc.sk_sel.items) |p| switch (p) {
-        .piece => |f| skDrawFound(area, it, f, colors.select, 3 * px),
-        .crossing => |x| {
-            const q = skPx(area, it, x.at);
-            skRing(q, 6 * px, colors.select, 2 * px);
-            skDot(q, 3 * px, colors.select);
-        },
-        else => {},
-    };
-    // Tessellate shows the area a click takes.
-    if (sk_tool == .tessellate and doc.sk_box == null) {
-        skDrawAreaPreview(area, it);
-        return;
-    }
-    // Selecting, the pointer over no geometry: the region it is in (the
-    // smallest bounded by drawn geometry, or larger by Tab), which a click
-    // selects the boundary of.
-    if (skRegionPicking()) {
-        skDrawAreaPreview(area, it);
-        return;
-    }
-    if (!(sk_shift or sk_ink_tool != .none) or sk_tool != .none or doc.sk_box != null) return;
-    // The fill tool shows the area a click takes (at the level chosen).
-    if (sk_ink_tool == .fill and !sk_shift) {
-        skDrawAreaPreview(area, it);
-        return;
-    }
-    if (skHoverPiece(s)) |f| {
-        skDrawFound(area, it, f, colors.select.opacity(0.3), 9 * px);
-        skDrawFound(area, it, f, colors.select.opacity(0.8), 2 * px);
-        for ([_]?skl.pieces.Cut{ f.from, f.to }) |c| {
-            const cut = c orelse continue;
-            const q = skl.pieces.cutPoint(s, cut) orelse continue;
-            skRing(skPx(area, it, q), 5 * px, colors.select, 1.5 * px);
-        }
-    } else if (skCurveHit() == null) {
-        const q = sk_pointer orelse return;
-        const loop = (skl.pieces.loopAround(s, ar, q) catch null) orelse return;
-        for (loop) |f| skDrawFound(area, it, f, colors.select.opacity(0.5), 4 * px);
-    }
-}
-
-// Divided paths (the owner, 2026-11-30: a path's length, and equal parts
-// marked along it as a grid, not as points) ------------------------------
-
-/// Divide path (Y): the selected curves and pieces of curves, one path
-/// end to end, marked in equal parts (`skl.wires`); the marks are then
-/// chosen.
-fn skDividePath() void {
-    const it = skItem() orelse return;
-    var buf: [256]skl.pieces.Found = undefined;
-    const fs = skFound(&buf);
-    if (fs.len == 0) return tell("Divide path: select a curve, or pieces of curves end to end (Shift+click), first. ");
-    if (!skFoundOnePath(it.sketch, fs)) return tell("Divide path: the selection is not one path end to end. ");
-    if (skEdit(.{ .wire = .{ .found = fs, .count = sk_wire_parts } })) |w| {
-        doc.sk_sel.clearRetainingCapacity();
-        doc.sk_sel.append(doc.state.gpa, .{ .wire = w }) catch {};
-        tell("The path is marked in equal parts; set how many in Properties. ");
-    }
-}
-
-/// The sketch editor's area at its last event (where a value typed for a
-/// constraint made from Properties opens).
-var sk_last_area: dvui.Rect.Physical = .{};
-
-/// Parts a newly divided path is marked in (the last chosen).
-var sk_wire_parts: u32 = 10;
-
-/// Whether pieces `fs` make one path, end to end (open or closed).
-fn skFoundOnePath(s: *const skl.Sketch, fs: []const skl.pieces.Found) bool {
-    const a = dvui.currentWindow().arena();
-    var segs: std.ArrayList(geom.Segment) = .empty;
-    for (fs) |f| skl.pieces.foundSegments(s, a, f, &segs) catch return false;
-    const rs = skl.Sketch.runs(a, segs.items) catch return false;
-    return rs.len == 1;
-}
-
-/// The length of the selected curves and pieces, mm (null: none).
-fn skSelectionLength(s: *const skl.Sketch) ?f64 {
-    var buf: [256]skl.pieces.Found = undefined;
-    const fs = skFound(&buf);
-    if (fs.len == 0) return null;
-    const a = dvui.currentWindow().arena();
-    var segs: std.ArrayList(geom.Segment) = .empty;
-    for (fs) |f| skl.pieces.foundSegments(s, a, f, &segs) catch return null;
-    if (segs.items.len == 0) return null;
-    var m = geom.arclength.Measure.init(a, segs.items) catch return null;
-    return m.length();
-}
-
-/// The divided path chosen (its marks), if one is.
-fn skSelectedWire(s: *const skl.Sketch) ?u32 {
-    for (doc.sk_sel.items) |p| switch (p) {
-        .wire => |w| if (skl.wires.get(s, w) != null) return w,
-        else => {},
-    };
-    return null;
-}
-
-/// Whether constraint `c` names geometry `g`, a path's length its path's
-/// curves among them.
-fn skTouches(s: *const skl.Sketch, c: skl.Constraint, g: skl.GeomId) bool {
-    if (skl.refersTo(c, g)) return true;
-    const pl = switch (c.kind) {
-        .path_length => |pl| pl,
-        else => return false,
-    };
-    const w = skl.wires.get(s, pl.wire) orelse return false;
-    for (w.pieces.items) |p| if (p.geom == g) return true;
-    return false;
-}
-
-/// Halfway along wire `w`'s path, where its length is noted.
-fn skWireMiddle(s: *const skl.Sketch, w: u32) ?geom.Point {
-    const wire = skl.wires.get(s, w) orelse return null;
-    const r = skl.wires.measure(s, dvui.currentWindow().arena(), wire.pieces.items) catch return null;
-    const p = r.m.at(r.m.length() / 2) orelse return null;
-    return p.at;
-}
-
-/// The length constraint on wire `w`, if it has one.
-fn skWireLength(s: *const skl.Sketch, w: u32) ?skl.ConstraintId {
-    for (s.constraints.items, 0..) |c, ci| switch (c.kind) {
-        .path_length => |pl| if (pl.wire == w) return @intCast(ci),
-        else => {},
-    };
-    return null;
-}
-
-/// Holds wire `w`'s path to its length now: the whole (`per_part`
-/// off) or a part's times its count of parts; replaces a length held
-/// already. The value then opens for typing, as a dimension's does.
-fn skHoldWireLength(w: u32, per_part: bool) void {
-    const it = skItem() orelse return;
-    const wire = skl.wires.get(it.sketch, w) orelse return;
-    if (per_part and wire.count == 0) return tell("Hold part length: the path has no parts; set Parts first. ");
-    const ar = dvui.currentWindow().arena();
-    const len = skl.wires.length(it.sketch, ar, wire.pieces.items) catch return;
-    const v = if (per_part) len / @as(f64, @floatFromInt(wire.count)) else len;
-    if (skWireLength(it.sketch, w)) |old| _ = skEdit(.{ .unconstrain = old });
-    if (skEdit(.{ .constrain = .{ .kind = .{ .path_length = .{ .wire = w, .value = v, .per_part = per_part } } } })) |id| {
-        doc.sk_sel.clearRetainingCapacity();
-        doc.sk_sel.append(doc.state.gpa, .{ .wire = w }) catch {};
-        doc.sk_dim = .{ .c = id, .at = skDimAnchor(sk_last_area, id) orelse .{ .x = sk_last_area.x + sk_last_area.w / 2, .y = sk_last_area.y + sk_last_area.h / 2 } };
-        tell(if (per_part) "The path's part length is held; type a new one. " else "The path's length is held; type a new one. ");
-    }
-}
-
-/// The selected curves and pieces as a path to hold the length of: a
-/// divided path chosen, else the selection made a path with no marks
-/// (null when it is not one path).
-fn skPathToHold() ?u32 {
-    const it = skItem() orelse return null;
-    if (skSelectedWire(it.sketch)) |w| return w;
-    var buf: [256]skl.pieces.Found = undefined;
-    const fs = skFound(&buf);
-    if (fs.len == 0 or !skFoundOnePath(it.sketch, fs)) return null;
-    return skEdit(.{ .wire = .{ .found = fs, .count = 0 } });
-}
-
-/// Each divided path's marks: ticks across it (a major one longer), the
-/// chosen path's in the selection's colour, its path under them.
-fn skDrawWires(area: dvui.Rect.Physical, it: SkPlace) void {
-    const s = it.sketch;
-    if (!it.shows(.constraints)) return;
-    const px = dvui.windowNaturalScale();
-    const ar = dvui.currentWindow().arena();
-    const per_px = px / doc.state.view.ppm;
-    for (s.wires.items, 0..) |w, wi| {
-        if (w.removed) continue;
-        const chosen = skSelected(.{ .wire = @intCast(wi) });
-        const colour = if (chosen) colors.select else colors.guide;
-        if (chosen) for (w.pieces.items) |p| {
-            var segs: std.ArrayList(geom.Segment) = .empty;
-            skl.pieces.appendSegments(s, ar, p, &segs) catch continue;
-            for (segs.items) |sg| {
-                var pts: std.ArrayList(geom.Point) = .empty;
-                pts.append(ar, sg.start()) catch continue;
-                flatten(ar, &pts, sg, 0.5 / doc.state.view.ppm) catch continue;
-                const phys = ar.alloc(dvui.Point.Physical, pts.items.len) catch continue;
-                for (pts.items, phys) |q, *o| o.* = skPx(area, it, q);
-                dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 5 * px, .color = .{ .color = colors.select.opacity(0.25) } });
-            }
-        };
-        const ms = skl.wires.marks(s, ar, w) catch continue;
-        // Marks closer than 3 px drawn every so often only.
-        const part = (skl.wires.partLength(s, ar, w) catch 0) / per_px;
-        const step: usize = if (part >= 3) 1 else @intFromFloat(@ceil(3 / @max(part, 1e-3)));
-        for (ms) |mk| {
-            if (!mk.major and mk.index % step != 0) continue;
-            const half: f64 = @as(f64, if (mk.major) 8 else 5) * per_px;
-            const n: geom.Point = .{ .x = -mk.dir.y * half, .y = mk.dir.x * half };
-            const a = skPx(area, it, .{ .x = mk.at.x - n.x, .y = mk.at.y - n.y });
-            const b = skPx(area, it, .{ .x = mk.at.x + n.x, .y = mk.at.y + n.y });
-            dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = @as(f32, if (mk.major or chosen) 1.6 else 1.2) * px, .color = .{ .color = colour } });
-        }
-    }
-}
-
-/// Properties of what is chosen along paths: the selected curves'
-/// length, and a divided path's (its length, parts, part length, every
-/// how many a longer mark; Remove marks).
-fn skPathProperties(it: SkPlace) void {
-    const s = it.sketch;
-    const u = docUnits();
-    if (skSelectedWire(s)) |wi| {
-        const saved_group = pushGroup("wire");
-        defer popGroup(saved_group);
-        const ar = dvui.currentWindow().arena();
-        const w = s.wires.items[wi];
-        heading("{s}", .{"Divided path"}, 8401);
-        const len = skl.wires.length(s, ar, w.pieces.items) catch 0;
-        propText("Length", "{d:.3} {s}", .{ len * u.perMm(), u.symbol() }, 8402);
-        if (numberProp("Parts", @floatFromInt(w.count), 1, @floatFromInt(skl.wires.max_count), 8403)) |v| {
-            const n: u32 = @intFromFloat(@round(v));
-            sk_wire_parts = n;
-            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = n, .major = w.major, .offset = w.offset } });
-        }
-        if (len > 0) if (numberProp("Part length, mm", len / @as(f64, @floatFromInt(@max(w.count, 1))), 1e-3, len, 8404)) |v| {
-            // As near that part length as whole parts come.
-            const n: u32 = @intFromFloat(std.math.clamp(@round(len / v), 1, @as(f64, @floatFromInt(skl.wires.max_count))));
-            sk_wire_parts = n;
-            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = n, .major = w.major, .offset = w.offset } });
-        };
-        if (numberProp("Longer every", @floatFromInt(w.major), 0, @floatFromInt(skl.wires.max_count), 8405)) |v| {
-            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = w.count, .major = @intFromFloat(@round(v)), .offset = w.offset } });
-        }
-        if (numberProp("Offset, mm", w.offset, -len, len, 8407)) |v| {
-            _ = skEdit(.{ .wire_count = .{ .w = wi, .count = w.count, .major = w.major, .offset = v } });
-        }
-        if (skWireLength(s, wi)) |ci| {
-            var tb: [96]u8 = undefined;
-            propText("Held", "{s}", .{skConstraintText(&tb, s.constraints.items[ci])}, 8408);
-        }
-        keyButton(@src(), "hold-length", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-        if (w.count > 0) keyButton(@src(), "hold-part-length", 0, .{ .expand = .horizontal });
-        keyButton(@src(), "remove-marks", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-        return;
-    }
-    const len = skSelectionLength(s) orelse return;
-    const saved_group = pushGroup("path");
-    defer popGroup(saved_group);
-    propText("Path length", "{d:.3} {s}", .{ len * u.perMm(), u.symbol() }, 8406);
-    keyButton(@src(), "hold-length", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-}
-
-/// The area a click of the fill or tessellate tool takes, at the pointer:
-/// its path, and its level beside the pointer (Face, or Path n of m).
-fn skDrawAreaPreview(area: dvui.Rect.Physical, it: SkPlace) void {
-    const q = sk_pointer orelse return;
-    const px = dvui.windowNaturalScale();
-    // A tessellation's cell, at the face level (the fill tool's).
-    if (sk_ink_tool == .fill and sk_area_level == 0) if (skCellAt(it.sketch, q)) |c| {
-        const t = it.sketch.geometry.items[c.geom].kind.tessellation;
-        const ar = dvui.currentWindow().arena();
-        if (skl.tessellation.cell(it.sketch, ar, t, c.i, c.j, c.k) catch null) |o| for (o.wires) |ct| {
-            if (ct.segments.len == 0) continue;
-            const phys = ar.alloc(dvui.Point.Physical, ct.segments.len + 1) catch return;
-            for (ct.segments, 0..) |sg, i| phys[i] = skPx(area, it, sg.start());
-            phys[ct.segments.len] = phys[0];
-            dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 9 * px, .color = .{ .color = colors.select.opacity(0.3) } });
-            dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 2 * px, .color = .{ .color = colors.select.opacity(0.9) } });
-        };
-        skAreaLabel(area, it, q, "Tile cell  ·  Tab: larger");
-        return;
-    };
-    const all = skAreas(it.sketch, q);
-    if (all.len == 0) return;
-    const k = @min(sk_area_level, @as(u32, @intCast(all.len - 1)));
-    for (all[k].found) |f| {
-        skDrawFound(area, it, f, colors.select.opacity(0.3), 9 * px);
-        skDrawFound(area, it, f, colors.select.opacity(0.9), 2 * px);
-    }
-    var lb: [48]u8 = undefined;
-    const text = if (all[k].kind == .face) std.fmt.bufPrint(&lb, "Face  ·  Tab: larger", .{}) catch "" else std.fmt.bufPrint(&lb, "Path {d} of {d}  ·  Tab", .{ k + 1, all.len }) catch "";
-    skAreaLabel(area, it, q, text);
-}
-
-/// The area tools' note beside the pointer.
-fn skAreaLabel(area: dvui.Rect.Physical, it: SkPlace, q: geom.Point, text: []const u8) void {
-    const px = dvui.windowNaturalScale();
-    const at = skPx(area, it, q);
-    const font = dvui.Font.theme(.body).larger(-2);
-    const sz = font.textSize(text);
-    const r: dvui.Rect.Physical = .{ .x = at.x + 14 * px, .y = at.y + 14 * px, .w = (sz.w + 8) * px, .h = (sz.h + 4) * px };
-    r.fill(.all(3 * px), .{ .color = .{ .color = colors.titlebar.opacity(0.95) } });
-    dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = r, .s = px }, .p = .{ .x = r.x + 4 * px, .y = r.y + 2 * px }, .color = colors.select }) catch {};
-}
-
-/// A chosen piece of a curve, stroked on the screen.
-fn skDrawFound(area: dvui.Rect.Physical, it: SkPlace, f: skl.pieces.Found, colour: dvui.Color, thick: f32) void {
-    const a = dvui.currentWindow().arena();
-    var segs: std.ArrayList(geom.Segment) = .empty;
-    skl.pieces.foundSegments(it.sketch, a, f, &segs) catch return;
-    if (segs.items.len == 0) return;
-    var pts: std.ArrayList(geom.Point) = .empty;
-    pts.append(a, segs.items[0].start()) catch return;
-    for (segs.items) |seg| flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
-    const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-    for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
-    dvui.Path.stroke(.{ .points = phys }, .{ .thickness = thick, .color = .{ .color = colour } });
-}
-
-/// The primitive picked in Properties' constraint list: haloed.
-fn skDrawFlash(area: dvui.Rect.Physical, it: SkPlace) void {
-    const r = doc.sk_flash orelse return;
-    const s = it.sketch;
-    const px = dvui.windowNaturalScale();
-    const hi = flash_colour;
-    switch (r) {
-        .geom => |g| {
-            if (g >= s.geometry.items.len or s.geometry.items[g].removed) return;
-            const geo = s.geometry.items[g];
-            skDrawGeometry(area, it, geo, hi.opacity(0.35), 9 * px, false);
-            skDrawGeometry(area, it, geo, hi, 3 * px, false);
-        },
-        .point => |pr| {
-            const p = s.point(pr) catch return;
-            const q = skPx(area, it, p);
-            // A curve's end or centre: the curve too, fainter, so a point
-            // shared by several (coincident) says whose it is.
-            if (pr.role != .point and pr.geom < s.geometry.items.len and !s.geometry.items[pr.geom].removed)
-                skDrawGeometry(area, it, s.geometry.items[pr.geom], hi.opacity(0.6), 2.5 * px, false);
-            skDot(q, 9 * px, hi.opacity(0.35));
-            skRing(q, 7 * px, hi, 2 * px);
-            skDot(q, 3.5 * px, hi);
-        },
-    }
-}
-
-fn skDot(c: dvui.Point.Physical, r: f32, colour: dvui.Color) void {
-    var pts: [12]dvui.Point.Physical = undefined;
-    for (&pts, 0..) |*p, k| {
-        const t: f32 = @as(f32, @floatFromInt(k)) / 12 * 2 * std.math.pi;
-        p.* = .{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
-    }
-    dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
-}
-
-fn skRing(c: dvui.Point.Physical, r: f32, colour: dvui.Color, thick: f32) void {
-    var pts: [16]dvui.Point.Physical = undefined;
-    for (&pts, 0..) |*p, k| {
-        const t: f32 = @as(f32, @floatFromInt(k)) / 16 * 2 * std.math.pi;
-        p.* = .{ .x = c.x + r * @cos(t), .y = c.y + r * @sin(t) };
-    }
-    dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = thick, .color = .{ .color = colour }, .closed = true });
-}
-
-/// A constraint's tag: a dimension's (its value shown) or a mark's.
-fn skConstraintTag(c: skl.Constraint) layout.tags.Tag {
-    return switch (c.kind) {
-        .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length => .dimensions,
-        else => .constraints,
-    };
-}
-
-/// The sketch being edited, over the dimmed canvas.
-fn drawSketchMode(area: dvui.Rect.Physical) void {
-    const it_doc = skItem() orelse return;
-    // A drag under way is drawn from a sandbox, made where letting go
-    // would put it; the document changes when it is let go.
-    var it = it_doc;
-    if (skDragTo()) |to| if (skDragSandbox(it_doc.sketch, to)) |sb| {
-        it.sketch = sb;
-    };
-    const s = it.sketch;
-    const px = dvui.windowNaturalScale();
-    area.fill(.square, .{ .color = .{ .color = colors.paper.opacity(0.72) } });
-    // The ink alone (Ink only), at full strength: as it will be output.
-    const ink_alone = it.hidden.eql(layout.tags.Preset.ink_only.hidden());
-    drawSketchPictures(area, it, if (ink_alone) 1 else 0.85);
-    if (it.shows(.ink)) drawSketchFigure(area, it, if (ink_alone) 1 else 0.85);
-    const an = skAnalysis();
-    // Geometry the conflicting constraints touch.
-    const conflicted = struct {
-        fn f(anl: ?skl.solver.Analysis, sk_: *const skl.Sketch, g: skl.GeomId) bool {
-            const x = anl orelse return false;
-            for (x.conflicting) |ci| if (ci < sk_.constraints.items.len and skTouches(sk_, sk_.constraints.items[ci], g)) return true;
-            return false;
-        }
-    }.f;
-    const isFree = struct {
-        fn f(anl: ?skl.solver.Analysis, g: skl.GeomId) bool {
-            const x = anl orelse return true;
-            for (x.free) |fg| if (fg == g) return true;
-            return false;
-        }
-    }.f;
-    // The origin and axes, faintly; the box.
-    if (it.shows(.frame)) {
-        for (s.geometry.items[0..3]) |g| skDrawGeometry(area, it, g, colors.guide.opacity(0.4), px, true);
-        // The box only on a canvas or frame, where it is the sketch's
-        // container; in its own space a sketch needs none.
-
-    }
-    // Curves bounding an area for certain (their joins held).
-    const enclosing = skl.enclosed.curves(s, dvui.currentWindow().arena()) catch &.{};
-    for (s.geometry.items, 0..) |g, gi| {
-        if (g.removed or g.reference) continue;
-        // Each kind of thing drawn as its layer says (`layout.tags`).
-        const tags = layout.tags.ofGeometry(g);
-        if (!it.hidden.shows(tags)) continue;
-        const id: skl.GeomId = @intCast(gi);
-        // Free or held fully; on a held closed path or not.
-        const encl = gi < enclosing.len and enclosing[gi];
-        var colour = if (isFree(an, id))
-            (if (encl) colors.enclosed else colors.ink)
-        else if (encl) colors.enclosed_fixed else colors.fixed;
-        // Construction in the construction style: its colour (deeper
-        // when held fully), its pattern; a conflict or the selection
-        // still shows over it.
-        if (g.construction) colour = if (isFree(an, id)) colors.construction else ribbon_pane.mix(colors.construction, colors.ink, 0.35);
-        if (conflicted(an, s, id)) colour = colors.overflow;
-        if (skSelected(.{ .curve = id })) colour = colors.select;
-        skDrawGeometry(area, it, g, colour, if (g.construction) px else 2 * px, g.construction);
-        if (!it.shows(.points)) continue;
-        // A Bézier curve's handles: construction lines from its ends to
-        // their control points (dragged to shape it), never output.
-        if (g.kind == .bezier) skBezierHandles(area, it, s, g.kind.bezier, px);
-        var buf: [sk_points_max]skl.PointRef = undefined;
-        const ext = skExternalObject(s, id);
-        for (skPointsOf(s, g, &buf, id)) |r| {
-            const p = s.point(r) catch continue;
-            const sel = skSelected(.{ .point = r });
-            // External geometry's curves come as many short pieces: only
-            // their corners and loose ends are drawn as points.
-            if (ext) |obj| if (!sel and !skExternalCorner(s, obj, id, p)) continue;
-            // Construction geometry's points and a curve's handles are
-            // construction points.
-            if (!sel and (g.construction or r.role == .control1 or r.role == .control2)) {
-                construction_style.point(skPx(area, it, p), if (g.construction) colour else colors.construction, 4);
-                continue;
-            }
-            const rad: f32 = if (sel) 4 else 2.5;
-            skDot(skPx(area, it, p), rad * px, if (sel) colors.select else colour);
-        }
-    }
-    skDrawPieces(area, it);
-    skDrawWires(area, it);
-    skDrawFlash(area, it);
-    // Equal sizes and angles in named sets: each member marked with its
-    // set's name, the set's value noted once.
-    var eq_sets: EqualSets = .{};
-    eq_sets.build(dvui.currentWindow().arena(), s);
-    if (it.shows(.constraints)) skDrawEqualSets(area, it, &eq_sets);
-    // Constraint glyphs and values: marks and dimensions, each as the
-    // layer says.
-    for (s.constraints.items, 0..) |c, ci| {
-        if (!it.shows(skConstraintTag(c))) continue;
-        if (skConstraintTucked(s, @intCast(ci))) continue;
-        const anchor = skAnchor(s, c) orelse continue;
-        const q = skPx(area, it, anchor);
-        var colour = colors.guide;
-        if (an) |x| {
-            for (x.conflicting) |k| if (k == ci) {
-                colour = colors.overflow;
-            };
-            for (x.redundant) |k| if (k == ci) {
-                colour = colors.overflow.opacity(0.6);
-            };
-        }
-        // Implied (not solved: it follows from the rest), fainter.
-        if (!c.driving and !c.isDimension()) colour = colour.opacity(0.55);
-        // Under the pointer (what a click picks): lit; chosen: the
-        // selection's colour.
-        const hover = if (doc.sk_lock == null and !actionRunning()) if (skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
-        if (hover) colour = colors.select.opacity(0.7);
-        if (skSelected(.{ .constraint = @intCast(ci) })) colour = colors.select;
-        var tb: [64]u8 = undefined;
-        const text: []const u8 = switch (c.kind) {
-            .coincident => {
-                skRing(q, 5 * px, colour, if (hover) 2.5 * px else 1.5 * px);
-                continue;
-            },
-            // Equal sizes and angles: their sets are named and noted once
-            // (`skDrawEqualSets`); a chosen or pointed one shows its mark.
-            .equal, .equal_angle => blk: {
-                if (!skSelected(.{ .constraint = @intCast(ci) }) and !hover) continue;
-                break :blk skMarkText(&tb, c);
-            },
-            .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => blk: {
-                // A reference dimension in parentheses, fainter.
-                if (!c.driving and !hover) colour = colour.opacity(0.55);
-                break :blk skMarkText(&tb, c);
-            },
-            else => skMarkText(&tb, c),
-        };
-        // A distance draws its line, its value along it; a radius a leader
-        // from the centre through the curve, its value turned along it;
-        // the rest their mark beside their anchor.
-        switch (c.kind) {
-            .distance, .distance_x, .distance_y => if (skDimMeasure(s, c)) |ms| {
-                if (c.place.hidden) continue;
-                drawDimension(area, it.at, ms, c.place, text, colour, doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci);
-                continue;
-            },
-            .radius, .diameter => if (skRound(s, c)) |m| {
-                if (c.place.hidden) continue;
-                drawRound(area, it.at, m, c.place, text, colour, doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci);
-                continue;
-            },
-            else => {},
-        }
-        strokeText(text, .{ .at = .{ .x = q.x + 6 * px, .y = q.y }, .size = dim_cap * px, .y_down = true, .align_y = 1 }, colour);
-    }
-    // The pointer's point of interest: a ring; locked, a ring and a cross.
-    // None while an action runs (a drag, a pan, a box).
-    if (if (actionRunning()) null else skTarget()) |t| {
-        const q = skPx(area, it, t.at);
-        const locked = doc.sk_lock != null;
-        // Locked, it stands in for the pointer: it scintillates (drawn
-        // beside the drawn pointer).
-        if (locked) {
-            if (drawnPointerWanted() or !sparkCursor(q, true)) scintillate(q, 8 * px);
-        } else {
-            // Within the pick radius: what a click picks, highlighted (a
-            // curve along its length, a point ringed).
-            // The ring pointer marks the reach itself: a curve is not
-            // ringed as well, a point gets a dot.
-            const ring = drawnPointerWanted();
-            if (t.pick == .curve and t.pick.curve < s.geometry.items.len) skDrawGeometry(area, it, s.geometry.items[t.pick.curve], colors.select.opacity(0.55), 4 * px, false);
-            // A constraint is lit where it is drawn.
-            if (!ring) skRing(q, 4 * px, colors.select, 1.5 * px) else if (t.pick != .curve and t.pick != .constraint) skDot(q, 3.5 * px, colors.select);
-        }
-    }
-    // What is being drawn or dragged is drawn where a click (or letting
-    // go) puts it: snapped when snapping is on, else at the pointer (the
-    // owner, 2026-11-30). The pointer is a ring (`drawPointer`), showing
-    // how far that is against the pick radius; the snapped place gets a ring.
-    const to: ?geom.Point = if (skDragMoving() != null) skDragTo() else if (sk_tool != .none) skClickPoint() else null;
-    if (sk_tool != .none and doc.sk_nclicks > 0) if (to) |p| {
-        skToolPreview(area, it, p, px);
-        for (doc.sk_clicks[0..doc.sk_nclicks]) |c| construction_style.point(skPx(area, it, c), colors.construction, 5);
-    };
-    if (to) |p| if (sk_pointer) |raw| if (doc.sk_lock == null and skDist(raw, p) * doc.state.view.ppm > 0.5)
-        construction_style.point(skPx(area, it, p), colors.construction, 5);
-    if (doc.sk_box) |b| if (!b.pan) {
-        const r = doc.state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
-        r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.1) } });
-        r.stroke(.square, .{ .thickness = px, .color = .{ .color = colors.select } });
-    };
-    // The readout.
-    if (an) |x| {
-        doc.state.status = if (!x.solved)
-            std.fmt.bufPrint(&sk_status_buf, "{s}: {d} conflicting constraint{s} · Enter for the summary ", .{ it.name, x.conflicting.len, if (x.conflicting.len == 1) "" else "s" }) catch ""
-        else if (x.fully_constrained)
-            std.fmt.bufPrint(&sk_status_buf, "{s}: fully constrained · Enter for the summary ", .{it.name}) catch ""
-        else
-            std.fmt.bufPrint(&sk_status_buf, "{s}: {d} degree{s} of freedom left · Enter for the summary ", .{ it.name, x.dof, if (x.dof == 1) "" else "s" }) catch "";
-        if (sk_note.len > 0 and platform.monotonicNs() < sk_note_until) {
-            const readout = dvui.currentWindow().arena().dupe(u8, doc.state.status) catch "";
-            // Shown, not logged again: the note went into the log when
-            // it was said, and the readout is redrawn every frame.
-            doc.state.status = std.fmt.bufPrint(&sk_status_buf, "{s}· {s}", .{ sk_note, readout }) catch doc.state.status;
-            logged_status = statusKey(doc.state.status);
-        }
-    }
-    skDimEntry(area);
-    if (sk_summary) skSummary(area);
-}
-
-/// While a tool places: what a click at `p` would make, made by the tool
-/// itself (`skToolMake`) in a copy of the sketch and drawn, the copy then
-/// dropped (the owner, 2026-11-29: one path for what tools make and what
-/// they show, not a drawing per tool). A guide from the last click to
-/// where a click puts the next.
-fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) void {
-    const ar = dvui.currentWindow().arena();
-    // A Bézier curve's handles are guides of their own (drawn with the
-    // curve below, each from the end it belongs to): no guide from the
-    // last click, which is the other end or the other handle.
-    if (!(sk_tool == .bezier and doc.sk_nclicks >= 2)) {
-        const last = doc.sk_clicks[doc.sk_nclicks - 1];
-        skDashed(&.{ skPx(area, it, last), skPx(area, it, p) }, colors.construction, px);
-    }
-    // Tessellating finds the area round each click: not done each frame.
-    if (sk_tool == .tessellate) return;
-    var sb = it.sketch.clone(ar) catch return;
-    const n0 = sb.geometry.items.len;
-    const mk: SkMake = .{ .sandbox = &sb };
-    _ = skToolMake(&mk, skStageClicks(p), sk_construction);
-    // What it changes of what was there (a fillet's trimmed edges), as
-    // what it makes.
-    for (sb.geometry.items[0..@min(n0, sb.geometry.items.len)], 0..) |g, gi| {
-        if (g.removed or g.reference) continue;
-        var vb: [10]skl.VarId = undefined;
-        const changed = for (sb.varsOf(g, &vb)) |v| {
-            if (v < it.sketch.vars.items.len and sb.vars.items[v] != it.sketch.vars.items[v]) break true;
-        } else false;
-        if (!changed) continue;
-        var segs: std.ArrayList(geom.Segment) = .empty;
-        sb.appendSegments(ar, sb.geometry.items[gi], &segs) catch continue;
-        for (segs.items) |sg| skPreview(area, it, &.{sg});
-    }
-    // What it makes as construction (a polygon's circle, construction
-    // mode's lines) in the construction style; the rest as the selection.
-    for (sb.geometry.items[@min(n0, sb.geometry.items.len)..]) |g| {
-        if (g.removed) continue;
-        if (g.construction) {
-            // Drawn from the copy (its unknowns are the copy's).
-            var in_copy = it;
-            in_copy.sketch = &sb;
-            skDrawGeometry(area, in_copy, g, colors.construction, px, true);
-            continue;
-        }
-        if (g.kind == .bezier) skBezierHandles(area, it, &sb, g.kind.bezier, px);
-        var segs: std.ArrayList(geom.Segment) = .empty;
-        switch (g.kind) {
-            .point => |q| skDot(skPx(area, it, .{ .x = sb.vars.items[q.x], .y = sb.vars.items[q.y] }), 2.5 * px, colors.select),
-            else => sb.appendSegments(ar, g, &segs) catch {},
-        }
-        for (segs.items) |sg| skPreview(area, it, &.{sg});
-    }
-}
-
-/// A Bézier curve's handles: construction lines from its ends to their
-/// control points, never output.
-fn skBezierHandles(area: dvui.Rect.Physical, it: SkPlace, s: anytype, bz: anytype, px: f32) void {
-    const q = s.bezierPoints(bz);
-    skDashed(&.{ skPx(area, it, q[0]), skPx(area, it, q[1]) }, colors.construction, px);
-    skDashed(&.{ skPx(area, it, q[3]), skPx(area, it, q[2]) }, colors.construction, px);
-}
-
-/// The clicks a tool's preview is made from: those made, the pointer `p`
-/// as the next, and any after it standing in for stages not reached (a
-/// full turn for a sweep not yet given, a round-rect's starting radius,
-/// an ellipse half as wide as long, a Bézier curve's handles on its ends).
-fn skStageClicks(p: geom.Point) [4]geom.Point {
-    var c = doc.sk_clicks;
-    const n = doc.sk_nclicks;
-    const need = skToolClicks(sk_tool);
-    for (n..@max(need, n + 1)) |i| if (i < c.len) {
-        c[i] = p;
-    };
-    const turned = struct {
-        fn f(about: geom.Point, q: geom.Point, by: f64) geom.Point {
-            const dx = q.x - about.x;
-            const dy = q.y - about.y;
-            return .{ .x = about.x + dx * @cos(by) - dy * @sin(by), .y = about.y + dx * @sin(by) + dy * @cos(by) };
-        }
-    }.f;
-    switch (sk_tool) {
-        .arc_centre => if (n == 1) {
-            c[2] = turned(c[0], p, -1e-3);
-        },
-        .ellipse_centre, .ellipse_axis, .ellipse_arc => if (n == 1) {
-            const centre = if (sk_tool == .ellipse_axis) skMid(c[0], p) else c[0];
-            c[2] = .{ .x = centre.x - (p.y - centre.y) / 2, .y = centre.y + (p.x - centre.x) / 2 };
-            c[3] = turned(centre, c[2], -1e-3);
-        } else if (n == 2 and sk_tool == .ellipse_arc) {
-            c[3] = turned(c[0], p, -1e-3);
-        },
-        .round_rect_centre, .round_rect_corners => if (n == 1) {
-            const b = skl.library.roundRectBox(if (sk_tool == .round_rect_centre) .centre else .corners, c[0], p);
-            const r = skl.library.startRadius(b);
-            c[2] = .{ .x = b.x1 - r, .y = b.y1 - r };
-        },
-        // A slot: its radius a quarter of its length to start with.
-        .slot => if (n == 1) {
-            const dx = p.x - c[0].x;
-            const dy = p.y - c[0].y;
-            c[2] = .{ .x = p.x - dy / 4, .y = p.y + dx / 4 };
-        },
-        // An arc slot: a quarter turn and a fifth of its radius wide to
-        // start with.
-        .arc_slot, .arc_slot_flat => if (n == 1) {
-            c[2] = turned(c[0], p, std.math.pi / 2.0);
-            c[3] = .{ .x = c[0].x + (p.x - c[0].x) * 1.1, .y = c[0].y + (p.y - c[0].y) * 1.1 };
-        } else if (n == 2) {
-            c[3] = .{ .x = c[0].x + (c[1].x - c[0].x) * 1.1, .y = c[0].y + (c[1].y - c[0].y) * 1.1 };
-        },
-        .bezier => if (n == 1) {
-            c[2] = c[0];
-            c[3] = p;
-        } else if (n == 2) {
-            c[3] = c[1];
-        },
-        else => {},
-    }
-    return c;
-}
-
-/// Geometry being drawn or dragged, in the selection's colour.
-fn skPreview(area: dvui.Rect.Physical, it: SkPlace, segs: []const geom.Segment) void {
-    const a = dvui.currentWindow().arena();
-    var pts: std.ArrayList(geom.Point) = .empty;
-    pts.append(a, segs[0].start()) catch return;
-    for (segs) |seg| flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
-    const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-    for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
-    dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 1.5 * dvui.windowNaturalScale(), .color = .{ .color = colors.select } });
-}
-
-/// A dimension's value being entered, by the dimension: Enter sets it,
-/// Esc leaves it as it is.
-fn skDimEntry(area: dvui.Rect.Physical) void {
-    const d = &(doc.sk_dim orelse return);
-    const it = skItem() orelse return;
-    if (d.c >= it.sketch.constraints.items.len) {
-        doc.sk_dim = null;
-        return;
-    }
-    const c = it.sketch.constraints.items[d.c];
-    const ns = dvui.windowNaturalScale();
-    // A plain widget in the canvas, by the dimension: in the main window,
-    // so it takes the keyboard as the expression line does.
-    var holder = dvui.box(@src(), .{}, .{ .rect = .{ .x = (d.at.x - area.x) / ns + 8, .y = (d.at.y - area.y) / ns - 42, .w = 150, .h = 40 }, .background = true, .border = .all(1), .corners = .all(4), .padding = .all(2), .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
-    defer holder.deinit();
-    // Enter and Esc, taken before the entry sees them (it would keep
-    // Enter for itself).
-    var enter = false;
-    var close = false;
-    if (sk_dim_id) |id| if (id == dvui.focusedWidgetId()) for (dvui.events()) |*e| {
-        const inv = keymap.match1(e, kmode("dialog")) orelse continue;
-        switch (inv.action) {
-            kact("dialog.confirm") => enter = true,
-            kact("dialog.cancel") => close = true,
-            else => continue,
-        }
-        e.handle(@src(), holder.data());
-    };
-    var te = dvui.textEntry(@src(), .{}, .{ .expand = .horizontal, .font = .theme(.mono) });
-    sk_dim_id = te.data().id;
-    if (d.fresh) {
-        var buf: [32]u8 = undefined;
-        const v = skShownValue(c) orelse 0;
-        const shown = if (c.expr.len > 0) c.expr else std.fmt.bufPrint(&buf, "{d:.3}", .{if (skIsAngle(c)) v else @abs(v)}) catch "";
-        te.textSet(shown, true);
-        d.fresh = false;
-    }
-    // Asked for over a few frames: a new entry takes focus once it exists.
-    if (d.focus_tries > 0) {
-        if (te.data().id == dvui.focusedWidgetId()) {
-            d.focus_tries = 0;
-        } else {
-            d.focus_tries -= 1;
-            dvui.focusSubwindow(null, null);
-            dvui.focusWidget(te.data().id, null, null);
-            dvui.refresh(null, @src(), null);
-        }
-    }
-    if (enter) {
-        const text = std.mem.trim(u8, te.textGet(), " ");
-        // An expression of the parameters (mm, or degrees), kept with the
-        // dimension; a plain number, in the document's units, is a value.
-        if (!skl.expr.isNumber(text) and text.len > 0) {
-            _ = skEdit(.{ .expr = .{ .c = d.c, .text = text } });
-            if (skItem()) |it2| if (it2.sketch.exprError(d.c)) |err| {
-                doc.state.status = switch (err) {
-                    error.UnknownName => "That expression names a parameter the sketch does not have. ",
-                    error.Syntax => "That expression cannot be read. ",
-                    error.Cycle => "Those parameters refer to each other in a circle. ",
-                    error.Domain => "That expression has no value (a division by zero, say). ",
-                };
-            };
-        } else if (std.fmt.parseFloat(f64, text)) |v| {
-            // No distance is negative (the owner, 2026-11-24); its side is
-            // the constraint's own.
-            if (v < 0 and !skIsAngle(c)) {
-                tell("A distance is never negative: the side is kept as drawn. ");
-            } else {
-                if (c.expr.len > 0) _ = skEdit(.{ .expr = .{ .c = d.c, .text = "" } });
-                _ = skEdit(.{ .value = .{ .c = d.c, .value = skFromShown(c, v) } });
-            }
-        } else |_| tell("Not a number. ");
-        close = true;
-    }
-    te.deinit();
-    if (close) {
-        doc.sk_dim = null;
-        if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
-    }
-}
-
-/// The summary: what holds the sketch, before leaving it.
-fn skSummary(area: dvui.Rect.Physical) void {
-    const saved_group = pushGroup("sketch.summary");
-    defer popGroup(saved_group);
-    const it = skItem() orelse return;
-    const an = skAnalysis();
-    const ns = dvui.windowNaturalScale();
-    const w: f32 = 380;
-    var fw: dvui.FloatingWidget = undefined;
-    fw.init(@src(), .{}, .{ .rect = .{ .x = (area.x + area.w / 2) / ns - w / 2, .y = (area.y + area.h / 3) / ns, .w = w, .h = 0 }, .background = true, .border = .all(1), .corners = .all(8), .padding = .all(12), .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) } });
-    defer fw.deinit();
-    var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
-    defer col.deinit();
-    dvui.label(@src(), "{s}", .{it.name}, .{ .font = dvui.Font.theme(.heading) });
-    var n_geo: usize = 0;
-    for (it.sketch.geometry.items) |g| {
-        if (!g.removed and !g.reference) n_geo += 1;
-    }
-    if (an) |x| {
-        if (x.fully_constrained)
-            dvui.labelNoFmt(@src(), "Fully constrained.", .{}, .{})
-        else
-            dvui.label(@src(), "Not fully constrained: {d} degree{s} of freedom left.", .{ x.dof, if (x.dof == 1) "" else "s" }, .{ .color_text = .{ .color = colors.overflow } });
-        if (x.conflicting.len > 0) dvui.label(@src(), "Conflicting: {d} constraint{s}, marked in the list.", .{ x.conflicting.len, if (x.conflicting.len == 1) "" else "s" }, .{ .color_text = .{ .color = colors.overflow } });
-        if (x.redundant.len > 0) dvui.label(@src(), "Redundant: {d} constraint{s}, marked in the list.", .{ x.redundant.len, if (x.redundant.len == 1) "" else "s" }, .{ .color_text = .{ .color = colors.overflow } });
-    }
-    dvui.label(@src(), "{d} geometr{s}, {d} constraint{s}.", .{ n_geo, if (n_geo == 1) "y" else "ies", it.sketch.constraints.items.len, if (it.sketch.constraints.items.len == 1) "" else "s" }, .{});
-    if (skOnWorkspace()) if (sketchExtent(it)) |b| dvui.label(@src(), "Extent {d:.2} × {d:.2} {s}.", .{ b.width() * docUnits().perMm(), b.height() * docUnits().perMm(), docUnits().symbol() }, .{});
-    dvui.labelNoFmt(@src(), "Enter accepts and leaves · Esc goes back to sketching", .{}, .{ .margin = .{ .y = 8 }, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) } });
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-    defer row.deinit();
-    keyButton(@src(), "accept-and-leave", 0, .{});
-    keyButton(@src(), "back-to-sketching", 0, .{});
-}
-
-// Palette and properties ----------------------------------------------------------
-
-fn sketchPalette() void {
-    // The sketch editor's ribbon, in groups (the owner, 2026-11-25: one
-    // editor, its tools in the ribbon): Geometry, Constrain, Ink; Update
-    // and Finish at the far right.
-    const on_fill = dvui.themeGet().focus.opacity(0.35);
-    var bar = ribbon_pane.keyRow(@src(), .{ .expand = .horizontal, .padding = .{ .x = 2, .w = 2 }, .gravity_y = 0.5 });
-    defer bar.deinit();
-    // The key the tool's options hang from.
-    var below: dvui.Rect.Physical = .{};
-    {
-        const saved_group = pushGroup("sketch.palette");
-        defer popGroup(saved_group);
-        var geo = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
-        defer geo.deinit();
-        // No Select key: selecting is what the sketch does when no tool is
-        // on (Travis, 2026-12-01); Esc (or S) leaves a tool.
-        {
-            // Its state: the selection's tag, else new geometry's.
-            const shown = skConstructionShown();
-            const kr = skPaletteKey(@src(), "sketch.palette.construction", icons.graven(.construction_line) orelse dvui.entypo.flow_line, 0, 1, shown == .construction);
-            if (shown == .mixed) skMixedMark(kr);
-        }
-        const names = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet" };
-        inline for (names, 0..) |name, gi| {
-            const on = if (skGeoOf(sk_tool)) |x| @backingInt(x) == gi else false;
-            // The icon of the variant it places next.
-            const tvg = icons.gravenAny(skToolIcon(sk_geo_last[gi])) orelse dvui.entypo.dot_single;
-            // A tool with variants: a ▾ in its corner for their strip.
-            if (sk_geo_tools[gi].len > 1) {
-                ribbon_pane.ribbon_next_drop = .sketch_tool;
-                ribbon_pane.ribbon_next_drop_arg = gi;
-            }
-            const variant: ?[]const u8 = if (sk_geo_tools[gi].len > 1) skToolName(sk_geo_last[gi]) else null;
-            const kr = skPaletteKeyV(@src(), name, tvg, @intCast(gi), 10 + gi, on, variant);
-            sk_key_rects[gi] = kr.toNatural();
-            if (on) below = kr;
-        }
-    }
-    ribbon_pane.ribbonGap(1);
-    sketchConstrainKeys();
-    ribbon_pane.ribbonGap(2);
-    sketchInkKeys();
-    _ = dvui.spacer(@src(), .{ .expand = .horizontal });
-    {
-        const saved_group = pushGroup("sketch.end");
-        defer popGroup(saved_group);
-        {
-            const pending = skPending();
-            const prev_a = faintUnless(pending);
-            defer dvui.alphaSet(prev_a);
-            var uwd: dvui.WidgetData = undefined;
-            keyIcon(@src(), "update", icons.graven(.sketch_update) orelse dvui.entypo.cycle, 0, .{ .data_out = &uwd, .color_fill = if (pending) .{ .color = colors.overflow.opacity(0.25) } else null });
-            elementTip(@src(), uwd.borderRectScale().r, "sketch.end.update", !(pending), 0);
-        }
-        {
-            const pending = skPending();
-            const prev_a = faintUnless(pending);
-            defer dvui.alphaSet(prev_a);
-            var dwd: dvui.WidgetData = undefined;
-            keyIcon(@src(), "discard", icons.graven(.sketch_discard) orelse dvui.entypo.back_in_time, 0, .{ .data_out = &dwd });
-            elementTip(@src(), dwd.borderRectScale().r, "sketch.end.discard", !(pending), 0);
-        }
-        // Its key as a ribbon key's fade shows it: Enter as ↵, to fit.
-        var fkb: [48]u8 = undefined;
-        const fk = keymap.shortcutPreferring(&fkb, kmode("sketch"), kact("sketch.finish"), 0, false);
-        ribbon_pane.ribbon_next_badge = if (fk != null and std.mem.eql(u8, fk.?, "Enter")) "\u{21B5}" else fk;
-        var fwd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "finish", icons.graven(.sketch_finish) orelse dvui.entypo.check, 0, .{ .data_out = &fwd });
-        elementTip(@src(), fwd.borderRectScale().r, "sketch.end.finish", false, 0);
-    }
-    _ = on_fill;
-    const g = skGeoOf(sk_tool) orelse return;
-    skToolOverlay(g, below);
-}
-
-/// Where each Geometry key was last drawn (natural): a variant strip
-/// hangs from its key.
-var sk_key_rects: [sk_geo_tools.len]dvui.Rect.Natural = @splat(.{});
-/// Which sketch tool's variants the open `.sketch_tool` drop shows.
-var drop_sk_group: usize = 0;
-
-/// One key of a variant strip: its element tag, icon, tip and the
-/// argument its action takes.
-pub const StripItem = struct { tag: []const u8, icon: []const u8, tip: []const u8, arg: i32, on: bool, allowed: bool = true };
-
-/// A tool's variants as a strip of keys (the owner, 2026-11-29): each its
-/// icon, its number (1, 2, … chooses it while the strip has the keyboard)
-/// and a tip. Choosing one runs its action, which shuts the strip and
-/// starts that variant (the tool's key shows it from then on).
-pub fn variantStrip(items: []const StripItem) void {
-    for (dvui.events()) |*e| {
-        if (e.handled or e.evt != .key) continue;
-        const k = e.evt.key;
-        if (k.action != .down) continue;
-        const n: ?usize = switch (k.code) {
-            .one, .kp_1 => 0,
-            .two, .kp_2 => 1,
-            .three, .kp_3 => 2,
-            .four, .kp_4 => 3,
-            .five, .kp_5 => 4,
-            .six, .kp_6 => 5,
-            .seven, .kp_7 => 6,
-            .eight, .kp_8 => 7,
-            else => null,
-        };
-        const i = n orelse continue;
-        if (i >= items.len or !items[i].allowed) continue;
-        e.handle(@src(), dvui.currentWindow().data());
-        pushButtonEvent(items[i].tag, items[i].arg);
-        return;
-    }
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .padding = .all(4) });
-    defer row.deinit();
-    const was = ribbon_pane.in_ribbon;
-    ribbon_pane.in_ribbon = true;
-    defer ribbon_pane.in_ribbon = was;
-    for (items, 0..) |it, i| {
-        var cell = dvui.box(@src(), .{}, .{ .id_extra = i });
-        defer cell.deinit();
-        const prev_a = faintUnless(it.allowed);
-        defer dvui.alphaSet(prev_a);
-        var nb: [4]u8 = undefined;
-        ribbon_pane.ribbon_next_badge = std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch null;
-        var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), it.tag, it.icon, it.arg, .{ .tag = it.tag, .data_out = &wd, .id_extra = i, .color_fill = if (it.on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
-        dvui.tooltip(@src(), .{ .active_rect = wd.borderRectScale().r }, "{s} ({d})", .{ it.tip, i + 1 }, .{ .id_extra = i });
-    }
-}
-
-/// A sketch tool's variants (`variantStrip`).
-pub fn skVariantStrip() void {
-    const g = drop_sk_group;
-    if (g >= sk_geo_tools.len) return;
-    const tools = sk_geo_tools[g];
-    const tool_name = switch (g) {
-        inline 0...sk_palette_ids.len - 1 => |k| ui_labels.get(sk_palette_ids[k]),
-        else => "",
-    };
-    const ar = dvui.currentWindow().arena();
-    var items: [8]StripItem = undefined;
-    for (tools, 0..) |t, i| {
-        const allowed = skToolAllowed(t);
-        const id = std.fmt.allocPrint(ar, "sketch.tool.{s}", .{skToolId(t)}) catch return;
-        recordDrawn(id, @backingInt(t));
-        items[i] = .{
-            .tag = uniqueTag(id),
-            .icon = icons.gravenAny(skToolIcon(t)) orelse dvui.entypo.dot_single,
-            .tip = std.fmt.allocPrint(ar, "{s}: {s}{s}", .{ tool_name, skToolName(t), if (allowed) "" else " (construction only: G N first)" }) catch "",
-            .arg = @backingInt(t),
-            .on = sk_tool == t,
-            .allowed = allowed,
-        };
-    }
-    variantStrip(items[0..tools.len]);
-}
-
-/// The Geometry keys' element ids, by tool.
-const sk_palette_ids = [_][]const u8{ "sketch.palette.point", "sketch.palette.line", "sketch.palette.polyline", "sketch.palette.arc", "sketch.palette.circle", "sketch.palette.polygon", "sketch.palette.array", "sketch.palette.tessellate", "sketch.palette.dial", "sketch.palette.round-rect", "sketch.palette.slot", "sketch.palette.fillet" };
-
-/// A key of the sketch ribbon's Geometry group, tinted while on.
-fn skPaletteKey(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, arg: i32, id_extra: usize, on: bool) dvui.Rect.Physical {
-    return skPaletteKeyV(src, id, tvg, arg, id_extra, on, null);
-}
-
-/// A key's mixed state (a tri-state's dash): half its fill, a bar across
-/// its foot.
-fn skMixedMark(r: dvui.Rect.Physical) void {
-    const focus = dvui.themeGet().focus;
-    r.fill(.all(3 * dvui.windowNaturalScale()), .{ .color = .{ .color = focus.opacity(0.15) } });
-    const k = dvui.windowNaturalScale();
-    const y = r.y + r.h - 4 * k;
-    dvui.Path.stroke(.{ .points = &.{ .{ .x = r.x + r.w * 0.3, .y = y }, .{ .x = r.x + r.w * 0.7, .y = y } } }, .{ .thickness = 2 * k, .color = .{ .color = focus } });
-}
-
-/// The same, a tool with variants naming the one it places next.
-fn skPaletteKeyV(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, arg: i32, id_extra: usize, on: bool, variant: ?[]const u8) dvui.Rect.Physical {
-    // Its own parent, so its tooltip's ID is its own.
-    var b = dvui.box(src, .{}, .{ .id_extra = id_extra, .gravity_y = 0.5 });
-    defer b.deinit();
-    var wd: dvui.WidgetData = undefined;
-    keyIcon(@src(), id, tvg, arg, .{ .data_out = &wd, .tag = uniqueTag(id), .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
-    const r = wd.borderRectScale().r;
-    const e = comptime elements.get(id);
-    if (variant) |v|
-        dvui.tooltip(@src(), .{ .active_rect = r }, "{s}: {s}", .{ ui_labels.get(id), v }, .{})
-    else if (e.tip.len > 0) elementTip(@src(), r, id, false, 0) else dvui.tooltip(@src(), .{ .active_rect = r }, "{s}", .{ui_labels.get(id)}, .{});
-    return r;
-}
-
-/// The sketch's constraint kinds as the ribbon shows them: each its
-/// button and the action its keys are bound to.
-const sk_constrain_kinds = [_]struct { k: SkKind, id: []const u8, key_action: ?[]const u8 = null, icon: icons.GIcon }{
-    .{ .k = .coincident, .id = "sketch.constrain.coincident", .key_action = "sketch.constraint.coincident", .icon = .con_coincident },
-    .{ .k = .horizontal, .id = "sketch.constrain.horizontal", .key_action = "sketch.constraint.horizontal", .icon = .con_horizontal },
-    .{ .k = .vertical, .id = "sketch.constrain.vertical", .key_action = "sketch.constraint.vertical", .icon = .con_vertical },
-    .{ .k = .point_on, .id = "sketch.constrain.on-object", .key_action = "sketch.constraint.point-on", .icon = .con_on_object },
-    .{ .k = .tangent, .id = "sketch.constrain.tangent", .key_action = "sketch.constraint.tangent", .icon = .con_tangent },
-    .{ .k = .perpendicular, .id = "sketch.constrain.perpendicular", .key_action = "sketch.constraint.perpendicular", .icon = .con_perpendicular },
-    .{ .k = .parallel, .id = "sketch.constrain.parallel", .key_action = "sketch.constraint.parallel", .icon = .con_parallel },
-    .{ .k = .equal, .id = "sketch.constrain.equal", .key_action = "sketch.constraint.equal", .icon = .con_equal },
-    .{ .k = .symmetric, .id = "sketch.constrain.symmetric", .key_action = "sketch.constraint.symmetric", .icon = .con_symmetric },
-    .{ .k = .distance, .id = "sketch.constrain.distance", .key_action = "sketch.constraint.distance", .icon = .con_distance },
-    .{ .k = .distance_x, .id = "sketch.constrain.horizontal-distance", .key_action = "sketch.constraint.distance-x", .icon = .con_distance_x },
-    .{ .k = .distance_y, .id = "sketch.constrain.vertical-distance", .key_action = "sketch.constraint.distance-y", .icon = .con_distance_y },
-    .{ .k = .radius, .id = "sketch.constrain.radius", .key_action = "sketch.constraint.radius", .icon = .con_radius },
-    .{ .k = .diameter, .id = "sketch.constrain.diameter", .key_action = "sketch.constraint.diameter", .icon = .con_diameter },
-    .{ .k = .angle, .id = "sketch.constrain.angle", .key_action = "sketch.constraint.angle", .icon = .con_angle },
-    .{ .k = .fixed, .id = "sketch.constrain.lock", .key_action = "sketch.constraint.lock", .icon = .con_locked },
-};
-
-/// The sketch ribbon's Constrain group: a key for each kind, its single
-/// key in its fade, faint where the selection does not suit it.
-fn sketchConstrainKeys() void {
-    const saved_group = pushGroup("sketch.constrain");
-    defer popGroup(saved_group);
-    const kinds = sk_constrain_kinds;
-    var row = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
-    defer row.deinit();
-    inline for (kinds, 0..) |k, i| {
-        var buf: [8]skl.Constraint = undefined;
-        const fits = skConstraintsFor(k.k, &buf) > 0;
-        const prev_a = faintUnless(fits);
-        defer dvui.alphaSet(prev_a);
-        // Its key: the keymap's for the constraint, in the sketch's keys.
-        var kb: [48]u8 = undefined;
-        ribbon_pane.ribbon_next_badge = if (k.key_action) |ka| keymap.shortcutPreferring(&kb, kmode("sketch"), kact(ka), 0, false) else null;
-        var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), k.id, icons.gravenAny(k.icon) orelse dvui.entypo.link, @backingInt(k.k), .{ .id_extra = 100 + i, .data_out = &wd, .tag = uniqueTag(k.id) });
-        var tb: [96]u8 = undefined;
-        dvui.tooltip(@src(), .{ .active_rect = wd.borderRectScale().r }, "{s}", .{ui_labels.fill(&tb, ui_labels.get("sketch.constrain.tip"), .{ui_labels.get(k.id)})}, .{ .id_extra = 100 + i });
-    }
-}
-
-/// The sketch ribbon's Ink group: ink the selection in the current stroke
-/// style, fill the area it closes in the current fill style.
-fn sketchInkKeys() void {
-    var buf: [256]skl.pieces.Found = undefined;
-    const gs = skFound(&buf);
-    var row = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
-    defer row.deinit();
-    skDrawingChoice();
-    {
-        // Stroke (the owner, 2026-12-01): one key, as Fill. With curves
-        // chosen it strokes them (or takes their stroke off), tinted while
-        // every one is stroked; with none, the stroke tool, tinted while on.
-        const saved_group = pushGroup("ink");
-        defer popGroup(saved_group);
-        const on = (sk_ink_tool == .stroke and sk_tool == .none) or (gs.len > 0 and skAllStroked(gs));
-        var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "stroke-tool", icons.graven(.stroke_tool) orelse dvui.entypo.pencil, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
-        elementTip(@src(), wd.borderRectScale().r, "ink.stroke-tool", on, 0);
-    }
-    {
-        // Fill (the owner, 2026-12-01): one key. With a closed path chosen
-        // it is a toggle, tinted while that path is filled; with none, the
-        // fill tool, tinted while on.
-        const saved_group = pushGroup("fill");
-        defer popGroup(saved_group);
-        const on = (sk_ink_tool == .fill and sk_tool == .none) or (skSelEncloses(gs) and skFillOf(gs) != null);
-        var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "fill-selection", icons.graven(.fill_area) orelse dvui.entypo.drop, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
-        elementTip(@src(), wd.borderRectScale().r, "fill.fill-selection", on, 0);
-    }
-    {
-        const saved_group = pushGroup("caption");
-        defer popGroup(saved_group);
-        const prev_a = faintUnless(skCaptionFrom() != null);
-        defer dvui.alphaSet(prev_a);
-        var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "add-caption", icons.graven(.add_caption) orelse dvui.entypo.message, 0, .{ .data_out = &wd });
-        elementTip(@src(), wd.borderRectScale().r, "caption.add-caption", false, 0);
-        dvui.alphaSet(prev_a);
-        var wj: dvui.WidgetData = undefined;
-        keyIcon(@src(), "connect", icons.graven(.connect) orelse dvui.entypo.flow_line, 0, .{ .data_out = &wj });
-        elementTip(@src(), wj.borderRectScale().r, "caption.connect", false, 0);
-    }
-    {
-        const saved_group = pushGroup("wire");
-        defer popGroup(saved_group);
-        var fbuf: [256]skl.pieces.Found = undefined;
-        const prev_a = faintUnless(skFound(&fbuf).len > 0);
-        defer dvui.alphaSet(prev_a);
-        var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "divide-path", icons.graven(.divide_path) orelse dvui.entypo.dots_three_horizontal, 0, .{ .data_out = &wd });
-        elementTip(@src(), wd.borderRectScale().r, "wire.divide-path", false, 0);
-    }
-    {
-        // Ink only: the sketch's layer shows its ink alone (`layout.tags`),
-        // tinted while it does.
-        const saved_group = pushGroup("sketch.show");
-        defer popGroup(saved_group);
-        const on = if (skItem()) |it| it.hidden.eql(layout.tags.Preset.ink_only.hidden()) else false;
-        var wd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "ink-only", icons.graven(.ink_only) orelse dvui.entypo.eye, 0, .{ .data_out = &wd, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
-        elementTip(@src(), wd.borderRectScale().r, "sketch.show.ink-only", on, 0);
-    }
-}
-
-/// Several drawings (ink contexts) over one sketch, in the interface: off
-/// for the first release (Travis, 2026-11-26), one drawing per sketch shown.
-/// The model and library keep several (`addDrawing`, `Panel.drawing`), and
-/// documents holding several still open and draw; only the Ink group's New
-/// drawing and drawing choice, and a sketch panel's Drawing, are hidden.
-const several_drawings_ui = false;
-
-/// The Ink group's drawing: which of the sketch's drawings (ink
-/// contexts) ink and fills go into, and New drawing.
-fn skDrawingChoice() void {
-    if (!several_drawings_ui) return;
-    const r = doc.sketch_edit orelse return;
-    const saved_group = pushGroup("ink");
-    defer popGroup(saved_group);
-    const ar = dvui.currentWindow().arena();
-    const sid = doc.state.model.sketches.items[r.sketch].id;
-    var names: std.ArrayList([]const u8) = .empty;
-    var ids: std.ArrayList(layout.model.ObjectId) = .empty;
-    for (doc.state.model.figures.items) |f| if (f.sketch == sid) {
-        names.append(ar, f.name) catch return;
-        ids.append(ar, f.id) catch return;
-    };
-    if (names.items.len > 1) {
-        var col = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 130 } });
-        defer col.deinit();
-        tagParent("Drawing");
-        var choice: usize = 0;
-        if (doc.state.model.sketchFigure(sid)) |fi| for (ids.items, 0..) |id, k| {
-            if (id == doc.state.model.figures.items[fi].id) choice = k;
-        };
-        if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .gravity_y = 0.5 })) {
-            actV(.setSketchDrawing, .{ r.sketch, ids.items[choice] });
-        }
-    }
-    var wd: dvui.WidgetData = undefined;
-    keyIcon(@src(), "new-drawing", icons.graven(.new_drawing) orelse dvui.entypo.add_to_list, 0, .{ .data_out = &wd });
-    elementTip(@src(), wd.borderRectScale().r, "ink.new-drawing", false, 0);
-}
-
-/// The drop below the geometry buttons for the active tool: only for a
-/// tool with something to choose before it is placed (a polygon's sides,
-/// an array's counts, a tessellation's tile). Drawing tools otherwise hang
-/// nothing in the way of drawing (Travis, 2026-12-02): variants are in the
-/// strip its key's ▾ opens (M still steps through them), and what a
-/// step wants shows on the canvas as it is placed.
-fn skToolOverlay(g: SkGeo, key: dvui.Rect.Physical) void {
-    const has_options = (g == .array and sk_tool != .polar_grid) or g == .polygon or g == .tessellate;
-    if (!has_options) return;
-    const saved_group = pushGroup("sketch.tool");
-    defer popGroup(saved_group);
-    // Hanging from the tool's key, as every drop does; it stays while the
-    // tool is on.
-    var hp = ribbon_pane.hangBegin(@src(), key, ribbon_pane.hang_sketch_tool, false);
-    defer hp.end();
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 300 }, .padding = .all(6) });
-    defer body.deinit();
-    switch (g) {
-        .array => skArrayCounts(),
-        .polygon => skPolygonSides(),
-        .tessellate => skTessOptions(),
-        else => {},
-    }
-}
-
-/// The array macro's counts (the array tool's, shared): a polar array's
-/// columns round, rings and sweep; a rectangular one's columns and rows.
-fn skArrayCounts() void {
-    const saved = pushGroup("array");
-    defer popGroup(saved);
-    const polar = false;
-    const labels: [3][]const u8 = if (polar) .{ "Around", "Rings", "Sweep, °" } else .{ "Columns", "Rows", "" };
-    inline for (0..3) |i| if (i < 2 or polar) {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = i });
-        defer row.deinit();
-        propName(labels[i]);
-        if (i == 2) {
-            if (accepted.numberField(@src(), f64, array_tool.sweep, 1, 360, .{ .id_extra = i, .expand = .horizontal })) |v| array_tool.sweep = v;
-        } else {
-            const cur: *u32 = if (polar) (if (i == 0) &array_tool.around else &array_tool.rings) else (if (i == 0) &array_tool.cols else &array_tool.rows);
-            if (accepted.numberField(@src(), f64, @floatFromInt(cur.*), 1, 999, .{ .id_extra = i, .expand = .horizontal })) |v| cur.* = @intFromFloat(@round(v));
-        }
-    };
-}
-
-/// The tessellate tool's tile, and whether only whole tiles are kept.
-const tess_names = [_][]const u8{ "triangles", "squares", "hexagons" };
-const tess_tile_sides = [_]u32{ 3, 4, 6 };
-fn skTessOptions() void {
-    const saved = pushGroup("tessellate");
-    defer popGroup(saved);
-    const pad: dvui.Rect = .{ .x = 6, .w = 6, .y = 3, .h = 3 };
-    {
-        var flex = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .expand = .horizontal });
-        defer flex.deinit();
-        for (tess_names, tess_tile_sides, 0..) |name, n, i| {
-            const on = tess_sides == n;
-            keyButton(@src(), name, @intCast(n), .{ .id_extra = i, .margin = .all(1), .padding = pad, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
-        }
-    }
-    _ = tcheckbox(@src(), &tess_whole, "Whole tiles only", .{});
-}
-
-/// The polygon tool's sides: the common ones by name, or any number.
-const polygon_names = [_][]const u8{ "triangle", "square", "pentagon", "hexagon", "heptagon", "octagon" };
-fn skPolygonSides() void {
-    const saved = pushGroup("polygon");
-    defer popGroup(saved);
-    const pad: dvui.Rect = .{ .x = 6, .w = 6, .y = 3, .h = 3 };
-    {
-        var flex = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .expand = .horizontal });
-        defer flex.deinit();
-        for (polygon_names, 3..) |name, n| {
-            const on = polygon_sides == n;
-            keyButton(@src(), name, @intCast(n), .{ .id_extra = n, .margin = .all(1), .padding = pad, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
-        }
-    }
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-    defer row.deinit();
-    propName("Sides");
-    if (accepted.numberField(@src(), f64, @floatFromInt(polygon_sides), 3, 360, .{ .expand = .horizontal })) |v| polygon_sides = @intFromFloat(@round(v));
-}
-
-/// A sketch tool's label (its element, `sketch.tool.<name>`).
-fn skToolName(t: SkTool) []const u8 {
-    return switch (t) {
-        inline else => |x| ui_labels.get("sketch.tool." ++ comptime title_bar.kebabName(@tagName(x))),
-    };
-}
-
-/// A sketch tool's element id's last part.
-fn skToolId(t: SkTool) []const u8 {
-    return switch (t) {
-        inline else => |x| comptime title_bar.kebabName(@tagName(x)),
-    };
-}
-
-/// How many typed values the step being placed has (see `skStepFields`).
-fn skStepFieldCount() usize {
-    const n = doc.sk_nclicks;
-    const arc_end = sk_tool == .arc_centre and n == 2;
-    const from_prev = n > 0 and switch (sk_tool) {
-        .segment, .ray, .line, .polyline, .circle => true,
-        .arc_centre => n == 1,
-        else => false,
-    };
-    return 2 + @as(usize, if (from_prev) 2 else if (arc_end) 1 else 0);
-}
-
-/// The typed values of the step being placed: where it goes (x, y), and,
-/// from the point before, how far and at what angle (a circle's or an
-/// arc's radius); an arc's end, at what angle from its centre. Shown live
-/// from the pointer; Enter in one places the step there.
-var sk_step_text: [4][24]u8 = undefined;
-/// Values typed for the step being placed: kept, not followed live, until
-/// it is placed (or the tool changes).
-var sk_step_typed = [4]?f64{ null, null, null, null };
-var sk_step_of: struct { tool: SkTool, n: usize } = .{ .tool = .none, .n = 0 };
-
-fn skStepFields() void {
-    const saved_group = pushGroup("sketch.step");
-    defer popGroup(saved_group);
-    const p = skClickPoint() orelse geom.Point{ .x = 0, .y = 0 };
-    const n = doc.sk_nclicks;
-    const prev: ?geom.Point = if (n > 0) doc.sk_clicks[n - 1] else null;
-    const arc_end = sk_tool == .arc_centre and n == 2;
-    const from_prev = prev != null and switch (sk_tool) {
-        .segment, .ray, .line, .polyline, .circle => true,
-        .arc_centre => n == 1,
-        else => false,
-    };
-    const base: geom.Point = if (arc_end) doc.sk_clicks[0] else prev orelse p;
-    const live_len = skDist(base, p);
-    const live_ang = std.math.atan2(p.y - base.y, p.x - base.x) * 180 / std.math.pi;
-    const radius_word = sk_tool == .circle or sk_tool == .arc_centre;
-    // A new step (or tool) forgets what was typed for the last.
-    const new_step = sk_step_of.tool != sk_tool or sk_step_of.n != n;
-    if (new_step) {
-        sk_step_typed = .{ null, null, null, null };
-        sk_step_of = .{ .tool = sk_tool, .n = n };
-    }
-    var vals = [4]f64{ p.x, p.y, live_len, live_ang };
-    for (&vals, sk_step_typed) |*v, t| if (t) |x| {
-        v.* = x;
-    };
-    var entered: ?usize = null;
-    const labels = [4][]const u8{ "x, mm", "y, mm", if (radius_word) "Radius, mm" else "Length, mm", if (arc_end) "End angle, °" else "Angle, °" };
-    for (0..4) |k| {
-        if (k == 2 and !from_prev) continue;
-        if (k == 3 and !from_prev and !arc_end) continue;
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = k });
-        defer row.deinit();
-        prop_plain = true;
-        propName(labels[k]);
-        const live = std.fmt.bufPrint(&sk_step_text[k], "{d:.2}", .{vals[k]}) catch "";
-        // Typed values are drawn bold: they hold until the step is placed.
-        var te = dvui.textEntry(@src(), .{}, .{ .expand = .horizontal, .id_extra = 7700 + k, .font = if (sk_step_typed[k] != null) dvui.Font.theme(.body).withWeight(.bold) else null });
-        const focused = te.data().id == dvui.focusedWidgetId();
-        // A new step shows its live values, the field with the keyboard
-        // too (what was typed went to the step placed).
-        if ((new_step or !focused) and sk_step_typed[k] == null and !std.mem.eql(u8, te.textGet(), live)) te.textSet(live, new_step and focused);
-        if (te.text_changed and focused and !new_step) {
-            sk_step_typed[k] = std.fmt.parseFloat(f64, std.mem.trim(u8, te.textGet(), " ")) catch null;
-        }
-        if (std.fmt.parseFloat(f64, std.mem.trim(u8, te.textGet(), " "))) |v| vals[k] = v else |_| {}
-        if (focused and te.enter_pressed) entered = k;
-        te.deinit();
-    }
-    const k = entered orelse return;
-    const target: geom.Point = switch (k) {
-        0, 1 => .{ .x = vals[0], .y = vals[1] },
-        else => blk: {
-            const r = if (arc_end) skDist(doc.sk_clicks[0], doc.sk_clicks[1]) else vals[2];
-            const a = vals[3] * std.math.pi / 180;
-            break :blk .{ .x = base.x + r * @cos(a), .y = base.y + r * @sin(a) };
-        },
-    };
-    skToolClick(target, skGivenNow(false));
-}
-
-/// What the step being placed is given now: the values typed for it, and
-/// (`locked`: placed by a click) what the pointer is locked onto.
-fn skGivenNow(locked: bool) SkClickGiven {
-    var g: SkClickGiven = .{};
-    if (sk_step_of.tool == sk_tool and sk_step_of.n == doc.sk_nclicks) g.typed = sk_step_typed;
-    if (locked) if (doc.sk_lock) |l| {
-        g.on = l.pick;
-    };
-    // What the auto-constraint modes found (`skAutoPoint`).
-    if (locked and g.on == null) {
-        g.on = sk_auto_on;
-        if (sk_auto_level) |deg| if (g.typed[3] == null) {
-            g.typed[3] = deg;
-        };
-    }
-    return g;
-}
-
-/// The canvas area in physical pixels, from the last frame.
-fn canvasArea() dvui.Rect.Physical {
-    const ns = dvui.windowNaturalScale();
-    return .{ .x = doc.canvas_rect.x * ns, .y = doc.canvas_rect.y * ns, .w = doc.canvas_rect.w * ns, .h = doc.canvas_rect.h * ns };
-}
-
-/// The sketch being edited: its readout and its constraints.
-fn sketchModeProperties() void {
-    const saved_group = pushGroup("sketch-mode");
-    defer popGroup(saved_group);
-    const it = skItem() orelse return;
-    propText("Sketch", "{s}", .{it.name}, 1);
-    if (skAnalysis()) |x| {
-        if (x.fully_constrained) propText("State", "{s}", .{"fully constrained"}, 2) else propText("Freedom", "{d} left", .{x.dof}, 2);
-        if (x.conflicting.len > 0) propText("Conflicts", "{d}", .{x.conflicting.len}, 3);
-        if (x.redundant.len > 0) propText("Redundant", "{d}", .{x.redundant.len}, 4);
-    }
-    if (skSelectedConnection(it)) |ci| connectionProperties(doc.sketch_edit.?.sketch, ci);
-    if (skSelectedObject(it)) |obj| objectProperties(it, obj);
-    skPathProperties(it);
-    sketchInkProperties();
-    sketchFillProperties();
-    skAutoProperties();
-    skExternalProperties();
-    skConstraintList(it);
-    sketchPhysicalWhen(it);
-    sketchParameters(it);
-}
-
-/// 3D references' faces, z up (as the 3D view shows them), by file and
-/// up axis: read once, when a sketch first asks (a STEP file reads in a
-/// fraction of a second). Null: it could not be read.
-var ref_faces: std.StringHashMapUnmanaged(?[]const occt3d.Face) = .empty;
-var ref_faces_arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
-
-fn upToZ(up: layout.model.Up3d, p: [3]f64) [3]f64 {
-    return switch (up) {
-        .z => p,
-        .y => .{ p[0], -p[2], p[1] },
-        .x => .{ p[1], p[2], p[0] },
-    };
-}
-
-/// 3D reference `ri`'s faces, z up, centred as tiles carry it: the middle
-/// of its footprint at x = y = 0, its foot at z = 0.
-fn refFaces(ri: usize) ?[]const occt3d.Face {
-    const m = &doc.state.model;
-    if (ri >= m.references3d.items.len) return null;
-    const ref = m.references3d.items[ri];
-    const a = ref_faces_arena.allocator();
-    const path = mesh_jobs.refFile(dvui.currentWindow().arena(), ref);
-    var kb: [1100]u8 = undefined;
-    const key = std.fmt.bufPrint(&kb, "{s}|{s}", .{ @tagName(ref.up), path }) catch return null;
-    if (ref_faces.get(key)) |got| return got;
-    const k = a.dupe(u8, key) catch return null;
-    const read = occt3d.stepFaces(a, path, 0.02) catch null;
-    var got: ?[]const occt3d.Face = null;
-    if (read) |faces| {
-        var lo: [3]f64 = @splat(std.math.inf(f64));
-        var hi: [3]f64 = @splat(-std.math.inf(f64));
-        for (faces) |f| for (f.polys) |pl| for (pl) |q| {
-            const p = upToZ(ref.up, q);
-            for (0..3) |i| {
-                lo[i] = @min(lo[i], p[i]);
-                hi[i] = @max(hi[i], p[i]);
-            }
-        };
-        const mid: [3]f64 = .{ (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] };
-        const out = a.alloc(occt3d.Face, faces.len) catch return null;
-        for (faces, out) |f, *o| {
-            const polys = a.alloc([]const [3]f64, f.polys.len) catch return null;
-            for (f.polys, polys) |pl, *op| {
-                const pts = a.alloc([3]f64, pl.len) catch return null;
-                for (pl, pts) |q, *d| {
-                    const p = upToZ(ref.up, q);
-                    d.* = .{ p[0] - mid[0], p[1] - mid[1], p[2] - mid[2] };
-                }
-                op.* = pts;
-            }
-            const c = upToZ(ref.up, f.centroid);
-            o.* = .{ .surface = f.surface, .area = f.area, .centroid = .{ c[0] - mid[0], c[1] - mid[1], c[2] - mid[2] }, .normal = upToZ(ref.up, f.normal), .polys = polys };
-        }
-        got = out;
-    }
-    ref_faces.put(a, k, got) catch return null;
-    return got;
-}
-
-/// The 3D reference whose faces the sketch editor offers (an index).
-var sk_ext_ref: usize = 0;
-
-/// The faces of `faces` that face up or down (seen from above, they are
-/// not edge-on), highest first, as indices.
-fn upFaces(a: std.mem.Allocator, faces: []const occt3d.Face) []usize {
-    var out: std.ArrayList(usize) = .empty;
-    for (faces, 0..) |f, i| if (@abs(f.normal[2]) > 0.5 and f.area > 0.5) out.append(a, i) catch return out.items;
-    std.mem.sort(usize, out.items, faces, struct {
-        fn lt(fs: []const occt3d.Face, x: usize, y: usize) bool {
-            return fs[x].centroid[2] > fs[y].centroid[2];
-        }
-    }.lt);
-    return out.items;
-}
-
-/// External geometry for the sketch being edited (the owner, 2026-12-01):
-/// a 3D reference's faces that face up or down, each added as its edges
-/// seen from above (fixed, construction), centred as tiles carry the part.
-fn skExternalProperties() void {
-    const m = &doc.state.model;
-    if (m.references3d.items.len == 0) return;
-    const saved_group = pushGroup("external");
-    defer popGroup(saved_group);
-    heading("{s}", .{"External geometry"}, 8401);
-    const ar = dvui.currentWindow().arena();
-    if (sk_ext_ref >= m.references3d.items.len) sk_ext_ref = 0;
-    const names = ar.alloc([]const u8, m.references3d.items.len) catch return;
-    for (m.references3d.items, names) |r, *n| n.* = r.name;
-    if (choiceRow("From", names, sk_ext_ref, 8403)) |k| sk_ext_ref = k;
-    const faces = refFaces(sk_ext_ref) orelse {
-        propText("Faces", "{s}", .{"its file could not be read"}, 8404);
-        return;
-    };
-    // The part's footprint: faces much smaller across (a stem's ribs)
-    // are left out.
-    var span: f64 = 0;
-    for (faces) |f| for (f.polys) |pl| for (pl) |p| {
-        span = @max(span, @max(@abs(p[0]), @abs(p[1])));
-    };
-    var small: usize = 0;
-    var k: usize = 0;
-    for (upFaces(ar, faces)) |fi| {
-        const f = faces[fi];
-        var lo: [2]f64 = @splat(std.math.inf(f64));
-        var hi: [2]f64 = @splat(-std.math.inf(f64));
-        for (f.polys) |pl| for (pl) |p| for (0..2) |i| {
-            lo[i] = @min(lo[i], p[i]);
-            hi[i] = @max(hi[i], p[i]);
-        };
-        if (@max(hi[0] - lo[0], hi[1] - lo[1]) < 0.5 * span) {
-            small += 1;
-            continue;
-        }
-        defer k += 1;
-        const label = std.fmt.allocPrint(ar, "{s} {s} {d:.1} × {d:.1}, z {d:.1} mm", .{ surfaceName(f.surface), if (f.normal[2] > 0) "↑" else "↓", hi[0] - lo[0], hi[1] - lo[1], f.centroid[2] }) catch continue;
-        const key = std.fmt.allocPrint(ar, "{d}", .{fi + 1}) catch continue;
-        keyButtonText(@src(), label, @intCast(fi), .{ .tag = listTag("external.face", key), .expand = .horizontal, .id_extra = 8410 + k, .margin = .{ .y = 2 } });
-    }
-    if (small > 0) propText("Left out", "{d} small faces", .{small}, 8405);
-}
-
-fn surfaceName(sf: occt3d.Surface) []const u8 {
-    return switch (sf) {
-        .plane => "Plane",
-        .cylinder => "Cylinder",
-        .cone => "Cone",
-        .sphere => "Sphere",
-        .torus => "Torus",
-        .bspline => "Freeform",
-        .other => "Surface",
-    };
-}
-
-/// Face `fi` of the 3D reference chosen in the sketch editor, added to
-/// the sketch as external geometry: its edges seen from above.
-fn skAddExternalFace(fi: usize) void {
-    const m = &doc.state.model;
-    const faces = refFaces(sk_ext_ref) orelse return;
-    if (fi >= faces.len) return;
-    const a = dvui.currentWindow().arena();
-    const curves = a.alloc([]const geom.Point, faces[fi].polys.len) catch return;
-    for (faces[fi].polys, curves) |pl, *c| {
-        const pts = a.alloc(geom.Point, pl.len) catch return;
-        for (pl, pts) |p, *q| q.* = .{ .x = p[0], .y = p[1] };
-        c.* = pts;
-    }
-    // Construction or not as new geometry is (the construction key): not,
-    // its closed paths are the sketch's profiles, a tile's outline.
-    if (skEdit(.{ .external = .{ .curves = curves, .reference = m.references3d.items[sk_ext_ref].id, .face = @intCast(fi), .construction = sk_construction } }) != null) {
-        tell(if (sk_construction) "Face added as external geometry: fixed, construction; constrain to it, ink it or trace it. " else "Face added as external geometry: fixed; its closed paths are the sketch's profiles. ");
-        refreshProblems();
-    }
-}
-
-/// The auto-constraint modes (`SkAuto`), for every sketch.
-fn skAutoProperties() void {
-    const saved_group = pushGroup("auto-constraints");
-    defer popGroup(saved_group);
-    heading("{s}", .{"Auto constraints"}, 8301);
-    _ = tcheckbox(@src(), &sk_auto.coincide, "Join points that land on points", .{ .id_extra = 8302 });
-    _ = tcheckbox(@src(), &sk_auto.on_curve, "Hold points placed on curves", .{ .id_extra = 8303 });
-    _ = tcheckbox(@src(), &sk_auto.level, "Level lines near horizontal or vertical", .{ .id_extra = 8304 });
-    if (sk_auto.level) if (numberProp("Within slope, %", sk_auto.level_pct, 0, 50, 8305)) |v| {
-        sk_auto.level_pct = @floatCast(v);
-    };
-}
-
-/// What a constraint's object picked in Properties is drawn in: a pigment
-/// of its own, apart from the selection's.
-const flash_colour: dvui.Color = .{ .r = canvas_theme.fluor_construction.r, .g = canvas_theme.fluor_construction.g, .b = canvas_theme.fluor_construction.b };
-var sk_flash_sel: usize = 0;
-
-/// The constraints of the selected geometry (all of them when nothing is
-/// selected), one a line: its kind's icon (choosing the constraint), then
-/// a button for each primitive it names, its icon the primitive's kind
-/// (showing it on the canvas), a dimension's value, drive or reference,
-/// and remove.
-fn skConstraintList(it: SkPlace) void {
-    const s = it.sketch;
-    // The selected geometry.
-    var picked: [32]skl.GeomId = undefined;
-    var np: usize = 0;
-    for (doc.sk_sel.items) |p| {
-        const g: skl.GeomId = switch (p) {
-            .curve => |c| c,
-            .point => |r| r.geom,
-            .constraint => continue,
-            .piece => |f| f.geom,
-            .crossing, .wire => continue,
-        };
-        if (np < picked.len) {
-            picked[np] = g;
-            np += 1;
-        }
-    }
-    // A highlight lasts while the selection it was made for does.
-    if (doc.sk_flash != null and sk_flash_sel != selHash()) doc.sk_flash = null;
-    if (np == 0) heading("{s}", .{"Constraints"}, 8200) else heading("Constraints of the selection", .{}, 8200);
-    const an = skAnalysis();
-    var shown: usize = 0;
-    for (s.constraints.items, 0..) |c, ci| {
-        if (np > 0) {
-            var hit = false;
-            for (picked[0..np]) |g| if (skl.refersTo(c, g)) {
-                hit = true;
-            };
-            if (!hit) continue;
-        }
-        // External geometry's own joins: part of what it is, not a choice.
-        if (skExternalOwn(s, c)) continue;
-        shown += 1;
-        var flagged: ?dvui.Color = null;
-        if (an) |x| {
-            for (x.conflicting) |k| if (k == ci) {
-                flagged = colors.overflow;
-            };
-            for (x.redundant) |k| if (k == ci) {
-                flagged = colors.overflow.opacity(0.7);
-            };
-        }
-        const sel = skSelected(.{ .constraint = @intCast(ci) });
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{
-            .expand = .horizontal,
-            .id_extra = ci,
-            .margin = .{ .y = 1 },
-            .background = sel or flagged != null,
-            .color_fill = if (sel) .{ .color = dvui.themeGet().focus.opacity(0.3) } else if (flagged) |f| .{ .color = f.opacity(0.18) } else null,
-            .corners = .all(4),
-        });
-        defer row.deinit();
-        var tb: [96]u8 = undefined;
-        const text = skConstraintText(&tb, c);
-        const pad: dvui.Rect = .all(2);
-        keyIcon(@src(), "constraint", icons.gravenAny(skConstraintIcon(c)) orelse dvui.entypo.link, @intCast(ci), .{ .id_extra = 0, .gravity_y = 0.5, .padding = pad, .min_size_content = .{ .w = 22, .h = 22 }, .label = .{ .text = text } });
-        var rb: [4]skl.Ref = undefined;
-        for (skl.refs(c, &rb), 0..) |r, k| {
-            var nb: [64]u8 = undefined;
-            const on = doc.sk_flash != null and std.meta.eql(doc.sk_flash.?, r);
-            keyIcon(@src(), "constraint-object", icons.gravenAny(skRefIcon(s, r)) orelse dvui.entypo.dot_single, @intCast(ci * 4 + k), .{
-                .id_extra = 1 + k,
-                .gravity_y = 0.5,
-                .padding = pad,
-                .min_size_content = .{ .w = 22, .h = 22 },
-                .label = .{ .text = skRefName(&nb, s, r) },
-                .color_fill = if (on) .{ .color = flash_colour.opacity(0.45) } else null,
-                .background = true,
-                .border = if (on) .all(1) else null,
-                .color_border = if (on) .{ .color = flash_colour } else null,
-            });
-        }
-        // A dimension's value (in parentheses: reference only).
-        if (skShownValue(c)) |v| {
-            var vb: [48]u8 = undefined;
-            const u = if (skIsAngle(c)) "°" else docUnits().symbol();
-            const vt = if (c.driving) std.fmt.bufPrint(&vb, "{d:.3}{s}", .{ @abs(v), u }) catch "" else std.fmt.bufPrint(&vb, "({d:.3}{s})", .{ @abs(v), u }) catch "";
-            dvui.labelNoFmt(@src(), vt, .{}, .{ .gravity_y = 0.5, .margin = .{ .x = 6 }, .color_text = if (flagged) |f| .{ .color = f } else null });
-        }
-        _ = dvui.spacer(@src(), .{ .expand = .horizontal });
-        // A dimension drives, or (in parentheses) only reports.
-        if (c.isDimension()) {
-            keyButton(@src(), if (c.driving) "drive" else "ref", @intCast(ci), .{ .gravity_y = 0.5, .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 } });
-        }
-        keyIcon(@src(), "remove-constraint", dvui.entypo.cross, @intCast(ci), .{ .gravity_y = 0.5 });
-    }
-    if (shown == 0) dvui.labelNoFmt(@src(), if (np == 0) "None yet." else "None on the selection.", .{}, .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
-}
-
-/// A hash of the selection, to tell when it changed.
-fn selHash() usize {
-    return std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(doc.sk_sel.items));
-}
-
-/// Choosing a constraint from its icon: selected; a dimension opens for
-/// its value.
-fn skPickConstraint(ci: skl.ConstraintId) void {
-    const it = skItem() orelse return;
-    if (ci >= it.sketch.constraints.items.len) return;
-    const c = it.sketch.constraints.items[ci];
-    // Keep the geometry the list is for selected; the constraint joins it.
-    if (!skSelected(.{ .constraint = ci })) doc.sk_sel.append(doc.state.gpa, .{ .constraint = ci }) catch {};
-    sk_flash_sel = selHash();
-    if (skShownValue(c) != null) {
-        const at = skDimAnchor(canvasArea(), ci) orelse dvui.Point.Physical{ .x = 0, .y = 0 };
-        doc.sk_dim = .{ .c = ci, .at = at };
-    }
-}
-
-/// Showing (or no longer showing) one primitive a constraint names.
-fn skFlashRef(arg: i32) void {
-    const it = skItem() orelse return;
-    const ci: usize = @intCast(@divTrunc(arg, 4));
-    const k: usize = @intCast(@mod(arg, 4));
-    if (ci >= it.sketch.constraints.items.len) return;
-    var rb: [4]skl.Ref = undefined;
-    const rs = skl.refs(it.sketch.constraints.items[ci], &rb);
-    if (k >= rs.len) return;
-    doc.sk_flash = if (doc.sk_flash != null and std.meta.eql(doc.sk_flash.?, rs[k])) null else rs[k];
-    sk_flash_sel = selHash();
-}
-
-fn skConstraintIcon(c: skl.Constraint) icons.GIcon {
-    return switch (c.kind) {
-        .coincident => .con_coincident,
-        .horizontal => .con_horizontal,
-        .vertical => .con_vertical,
-        .point_on => .con_on_object,
-        .fixed => .con_locked,
-        .distance => .con_distance,
-        .distance_x => .con_distance_x,
-        .distance_y => .con_distance_y,
-        .line_distance => .con_line_distance,
-        .radius => .con_radius,
-        .diameter => .con_diameter,
-        .angle => .con_angle,
-        .parallel => .con_parallel,
-        .perpendicular => .con_perpendicular,
-        .tangent => .con_tangent,
-        .equal => .con_equal,
-        .equal_angle => .con_angle,
-        .equal_distance => .con_equal_distance,
-        .symmetric => .con_symmetric,
-        .normal => .con_tangent,
-        .direction => .con_angle,
-        .path_length => .con_distance,
-        .joint_angle => |j| if (j.value == 0) .con_tangent else .con_angle,
-    };
-}
-
-fn skRefIcon(s: *const skl.Sketch, r: skl.Ref) icons.GIcon {
-    const g = switch (r) {
-        .point => return .geo_point,
-        .geom => |g| g,
-    };
-    if (g >= s.geometry.items.len) return .geo_point;
-    return switch (s.geometry.items[g].kind) {
-        .point, .affine => .geo_point,
-        .polar_grid => .geo_circle,
-        .tessellation => .geo_segment,
-        .segment => .geo_segment,
-        .circle => .geo_circle,
-        .arc => .geo_arc,
-        .ellipse => |e| if (e.ends != null) .geo_arc else .geo_circle,
-        .bezier => .geo_bezier,
-        .line => .geo_line,
-        .ray => .geo_ray,
-    };
-}
-
-/// "Segment 4", "End of segment 4", "Centre of circle 2": a primitive as
-/// its button's tooltip names it (numbered from 1, as drawn).
-fn skRefName(buf: []u8, s: *const skl.Sketch, r: skl.Ref) []const u8 {
-    const g: skl.GeomId = switch (r) {
-        .point => |p| p.geom,
-        .geom => |g| g,
-    };
-    if (g >= s.geometry.items.len) return "(removed)";
-    const geo = s.geometry.items[g];
-    const kind: []const u8 = if (geo.reference) (if (g == 0) "origin" else if (g == 1) "horizontal axis" else "vertical axis") else switch (geo.kind) {
-        .point, .affine => "point",
-        .segment => if (geo.construction) "construction segment" else "segment",
-        .circle => if (geo.construction) "construction circle" else "circle",
-        .arc => if (geo.construction) "construction arc" else "arc",
-        .ellipse => |e| if (e.ends != null) (if (geo.construction) "construction elliptical arc" else "elliptical arc") else if (geo.construction) "construction ellipse" else "ellipse",
-        .bezier => if (geo.construction) "construction Bézier curve" else "Bézier curve",
-        .line => "construction line",
-        .ray => "ray",
-        .polar_grid => "polar grid",
-        .tessellation => "tessellation",
-    };
-    var nb: [48]u8 = undefined;
-    const role: []const u8 = switch (r) {
-        .geom => "",
-        .point => |p| switch (p.role) {
-            .point => "",
-            .start => "start of ",
-            .end => "end of ",
-            .centre => i18n.text("center of "),
-            .origin => "origin of ",
-            .node => skNodeName(&nb, p),
-            .major => "first axis end of ",
-            .minor => "second axis end of ",
-            .control1 => "start's handle of ",
-            .control2 => "end's handle of ",
-            .through => "third point of ",
-        },
-    };
-    const text = if (geo.reference) std.fmt.bufPrint(buf, "{s}{s}", .{ role, kind }) catch kind else std.fmt.bufPrint(buf, "{s}{s} {d}", .{ role, kind, g }) catch kind;
-    if (text.len > 0) buf[0] = std.ascii.toUpper(buf[0]);
-    return text;
-}
-
-/// A bind point named by where it is: "side 1, ring 2 of ", "last side,
-/// last ring of ".
-fn skNodeName(buf: []u8, p: skl.PointRef) []const u8 {
-    var ib: [16]u8 = undefined;
-    var jb: [16]u8 = undefined;
-    const i = if (p.i == skl.geometry.last) "last side" else std.fmt.bufPrint(&ib, "side {d}", .{p.i + 1}) catch "side";
-    const j = if (p.j == skl.geometry.last) "last ring" else std.fmt.bufPrint(&jb, "ring {d}", .{p.j + 1}) catch "ring";
-    return std.fmt.bufPrint(buf, "{s}, {s} of ", .{ i, j }) catch "bind point of ";
-}
-
-var sk_pw_text: [64]u8 = @splat(0);
-/// For one selected construction geometry: the parameter that makes it
-/// output while not 0 (a tile switches it on).
-fn sketchPhysicalWhen(it: SkPlace) void {
-    const saved_group = pushGroup("sketch.physical");
-    defer popGroup(saved_group);
-    if (doc.sk_sel.items.len != 1) return;
-    const g: skl.GeomId = switch (doc.sk_sel.items[0]) {
-        .curve => |c| c,
-        .point => |r| if (r.role == .point) r.geom else return,
-        .constraint => return,
-        .piece => return,
-        .crossing, .wire => return,
-    };
-    const geo = it.sketch.geometry.items[g];
-    if (!geo.construction or geo.kind == .line or geo.kind == .ray) return;
-    if (doc.sk_pw_for == null or doc.sk_pw_for.? != g) {
-        doc.sk_pw_for = g;
-        @memset(&sk_pw_text, 0);
-        @memcpy(sk_pw_text[0..@min(geo.physical_when.len, 63)], geo.physical_when[0..@min(geo.physical_when.len, 63)]);
-    }
-    heading("{s}", .{"Output while a parameter is on"}, 8250);
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8251 });
-    defer row.deinit();
-    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = sk_pw_text[0..63] }, .placeholder = "parameter (empty: never)" }, .{ .expand = .horizontal, .font = .theme(.mono) });
-    const enter = te.enter_pressed;
-    te.deinit();
-    keyButton(@src(), "set", 0, .{ .gravity_y = 0.5 });
-    if (enter) skSetPhysicalWhen();
-}
-
-/// What the parameter entry holds: "name = expression".
-var sk_param_text: [128]u8 = @splat(0);
-
-/// The sketch's parameters: each with its expression and value; a line to
-/// add or change one ("name = expression"), Enter or Set to apply.
-fn sketchParameters(it: SkPlace) void {
-    const saved_group = pushGroup("sketch.parameters");
-    defer popGroup(saved_group);
-    heading("{s}", .{"Parameters"}, 8300);
-    for (it.sketch.params.items, 0..) |p, pi| {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = pi });
-        defer row.deinit();
-        var tb: [160]u8 = undefined;
-        const text = if (it.sketch.paramValue(p.name)) |v|
-            (std.fmt.bufPrint(&tb, "{s} = {s}  ({d:.3})", .{ p.name, p.expr, v }) catch p.name)
-        else |_|
-            (std.fmt.bufPrint(&tb, "{s} = {s} (no value)", .{ p.name, p.expr }) catch p.name);
-        // A click puts it in the entry, to change.
-        if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{ .expand = .horizontal })) {
-            const line = std.fmt.bufPrint(sk_param_text[0 .. sk_param_text.len - 1], "{s} = {s}", .{ p.name, p.expr }) catch "";
-            sk_param_text[line.len] = 0;
-            sk_param_reset = true;
-        }
-        keyIcon(@src(), "remove-parameter", dvui.entypo.cross, @intCast(pi), .{ .gravity_y = 0.5 });
-    }
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9999 });
-    defer row.deinit();
-    var enter = false;
-    var te = dvui.textEntry(@src(), .{ .text = .{ .buffer = sk_param_text[0 .. sk_param_text.len - 1] }, .placeholder = "name = expression" }, .{ .expand = .horizontal, .font = .theme(.mono) });
-    if (sk_param_reset) {
-        sk_param_reset = false;
-        te.textLayout.selection.moveCursor(std.mem.indexOfScalar(u8, &sk_param_text, 0) orelse 0, false);
-    }
-    enter = te.enter_pressed;
-    te.deinit();
-    keyButton(@src(), "set", 0, .{ .gravity_y = 0.5 });
-    if (enter) skSetParam();
-}
-
-var sk_param_reset = false;
-
-/// A sketch's properties, outside sketch mode.
-fn sketchProperties(space: usize, index: usize) void {
-    const saved_group = pushGroup("sketch-inset");
-    defer popGroup(saved_group);
-    const it = viewPlace(space, index) orelse return;
-    propText("Sketch", "{s}", .{it.name}, 1);
-    propText("Origin", "({d:.2}, {d:.2}) {s}", .{ it.at.x * docUnits().perMm(), it.at.y * docUnits().perMm(), docUnits().symbol() }, 2);
-    if (sketchExtent(it)) |b| propText("Extent", "{d:.2} × {d:.2} {s}", .{ b.width() * docUnits().perMm(), b.height() * docUnits().perMm(), docUnits().symbol() }, 3);
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    if (it.sketch.analyse(doc.state.gpa, arena.allocator())) |x| {
-        propText("Constrained", "{s}", .{if (x.fully_constrained) "fully" else "not fully"}, 4);
-    } else |_| {}
-    keyButton(@src(), "edit-sketch", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    // An enclosed sketch may be made a panel (or part) here.
-    keyButton(@src(), "make-panel", 0, .{ .expand = .horizontal });
-}
-
-/// A sketch of the document (from the tree): its views, and where to place
-/// one.
-/// The document's sketches: how many, and New sketch (in its own space).
-fn sketchesProperties() void {
-    const saved_group = pushGroup("sketches");
-    defer popGroup(saved_group);
-    propText("Sketches", "{d}", .{doc.state.model.sketches.items.len}, 1);
-    keyButton(@src(), "new-sketch", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    // Their captions' texts as a sheet: a row a caption, by name; the
-    // default text, then a column a language.
-    var captions: usize = 0;
-    for (doc.state.model.sketches.items) |it| captions += it.captions.items.len;
-    if (captions > 0) keyButton(@src(), "make-a-text-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
-fn sketchDefProperties(index: usize) void {
-    const saved_group = pushGroup("sketch");
-    defer popGroup(saved_group);
-    const sk = doc.state.model.sketchAt(index) catch return;
-    propText("Name", "{s}", .{sk.name}, 1);
-    var views: usize = 0;
-    for (doc.state.model.spaces.items) |sp| for (sp.sketch_views.items) |v| {
-        if (v.sketch == sk.id) views += 1;
-    };
-    var panels: usize = 0;
-    for (doc.state.model.panels.items) |pn| {
-        if (pn.sketch == sk.id) panels += 1;
-    }
-    propText("Insets", "{d}", .{views}, 2);
-    propText("Panels", "{d}", .{panels}, 3);
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    if (sk.sketch.analyse(doc.state.gpa, arena.allocator())) |x| {
-        propText("Constrained", "{s}", .{if (x.fully_constrained) "fully" else "not fully"}, 4);
-    } else |_| {}
-    // Shown in a canvas or a frame: a view of it at the middle of what is
-    // shown, or (enclosed) a panel there, its edge the sketch's outline.
-    if (!doc.state.model.isHome(doc.shown_space)) {
-        keyButton(@src(), "place-an-inset-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-        keyButton(@src(), "insert-as-a-panel-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
-        keyButton(@src(), "edit-in-its-own-space", 0, .{ .expand = .horizontal, .margin = .{ .y = 2, .h = 8 } });
-    }
-    keyButton(@src(), "delete-sketch", 0, .{ .expand = .horizontal });
-}
-
-/// The document's figures: how many, and Import SVG.
-/// The document's 3D references: how many; a file to add, typed or
-/// chosen.
-fn references3dProperties() void {
-    const saved_group = pushGroup("references3d");
-    defer popGroup(saved_group);
-    propText("3D references", "{d}", .{doc.state.model.references3d.items.len}, 1);
-    // A path typed (relative to the document's folder) adds it.
-    if (textProp("Add from file", "", 3)) |path| addReference3d(path);
-    keyButton(@src(), "add-a-3d-reference", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
-/// Adds STEP file `path` as a 3D reference, named for the file, kept
-/// relative to the document's folder where it is inside it; chosen.
-fn addReference3d(path: []const u8) void {
-    const ext = std.fs.path.extension(path);
-    if (!std.ascii.eqlIgnoreCase(ext, ".step") and !std.ascii.eqlIgnoreCase(ext, ".stp") and layout.meshfile.kindOf(path) == null) {
-        tell("A 3D reference is a STEP, STL or 3MF file (.step, .stp, .stl or .3mf). ");
-        return;
-    }
-    var kept = path;
-    if (std.fs.path.isAbsolute(path)) if (doc.fonts_from orelse doc.file_path) |doc_path| if (std.fs.path.dirname(doc_path)) |dir| {
-        const abs_dir: []const u8 = platform.absolutePath(dvui.io, dvui.currentWindow().arena(), dir) orelse dir;
-        if (std.mem.startsWith(u8, path, abs_dir) and path.len > abs_dir.len + 1 and std.fs.path.isSep(path[abs_dir.len])) kept = path[abs_dir.len + 1 ..];
-    };
-    const base = std.fs.path.basename(path);
-    const stem = base[0 .. base.len - ext.len];
-    const i = act(.addReference3d, .{ stem, kept, layout.model.Up3d.z }) catch {
-        tell("That 3D reference could not be added. ");
-        return;
-    };
-    doc.state.context = .{ .reference3d = i };
-    tell("3D reference added: give tiles it in their prototype's 3D references, and see it in a manufacturing view in 3D. ");
-}
-
-/// A 3D reference's properties: its name, file, up axis and colour; how
-/// many tiles carry it; Remove.
-fn reference3dProperties(index: usize) void {
-    const saved_group = pushGroup("reference3d");
-    defer popGroup(saved_group);
-    const m = &doc.state.model;
-    if (index >= m.references3d.items.len) return;
-    const r = m.references3d.items[index];
-    var next = r;
-    var changed = false;
-    if (textProp("Name", r.name, 1)) |v| {
-        next.name = v;
-        changed = true;
-    }
-    if (textProp("File", r.path, 2)) |v| {
-        next.path = v;
-        changed = true;
-    }
-    {
-        const names = [_][]const u8{ "z", "y", "x" };
-        if (choiceRow("Up axis", &names, @backingInt(r.up), 3)) |k| {
-            next.up = @fromBackingInt(@intCast(k));
-            changed = true;
-        }
-    }
-    if (layout.meshfile.kindOf(r.path) != null) {
-        // A mesh file doesn't say its unit (STEP does).
-        const names = [_][]const u8{ "mm", "cm", "m", "inch" };
-        if (choiceRow("File unit", &names, @backingInt(r.units), 5)) |k| {
-            next.units = @fromBackingInt(@intCast(k));
-            changed = true;
-        }
-    }
-    {
-        var hb: [8]u8 = undefined;
-        const hex = std.fmt.bufPrint(&hb, "#{x:0>2}{x:0>2}{x:0>2}", .{ r.colour.r, r.colour.g, r.colour.b }) catch "";
-        if (textProp("Color", hex, 4)) |v| {
-            const t = std.mem.trimStart(u8, std.mem.trim(u8, v, " "), "#");
-            if (t.len == 6) if (std.fmt.parseInt(u24, t, 16)) |x| {
-                next.colour = .{ .r = @intCast(x >> 16), .g = @intCast((x >> 8) & 0xff), .b = @intCast(x & 0xff) };
-                changed = true;
-            } else |_| {};
-        }
-    }
-    if (changed) actM(mergeKey(.{ "reference3d", r.id }), .setReference3d, .{ r.id, next }) catch tell("That name or file cannot be used. ");
-    var uses: usize = 0;
-    for (m.tiles.items) |t| {
-        if (t.removed) continue;
-        const pk = m.protoIndex(t.prototype) orelse continue;
-        const so = m.prototypes.items[pk].solidFor(t.w, t.h) orelse continue;
-        if (so.reference == r.id) uses += 1;
-    }
-    propText("Tiles carrying it", "{d}", .{uses}, 5);
-    keyButton(@src(), "remove", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
-/// A prototype's 3D references by tile size: a row for each size its tiles
-/// take (and each size given one), the reference its tiles of that size
-/// carry and how far it is turned.
-fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototype) void {
-    const m = &doc.state.model;
-    // In 3D, a tile with no 3D reference stands this high (0: flat).
-    heading("In 3D", .{}, 1498);
-    if (numberProp("Height in 3D, mm", p.depth orelse 0, 0, 1000, 1499)) |v| {
-        var np = p;
-        np.depth = if (v > 0) v else null;
-        actM(mergeKey(.{ "proto depth", id }), .setPrototype, .{ id, np }) catch {};
-    }
-    endSection();
-    if (m.references3d.items.len == 0 and p.solids.len == 0) return;
-    const ar = dvui.currentWindow().arena();
-    var sizes: std.ArrayList([2]f64) = .empty;
-    const has = struct {
-        fn f(list: []const [2]f64, w: f64, h: f64) bool {
-            for (list) |x| if (@abs(x[0] - w) < 1e-6 and @abs(x[1] - h) < 1e-6) return true;
-            return false;
-        }
-    }.f;
-    for (m.tiles.items) |t| {
-        if (t.removed or t.prototype != id or has(sizes.items, t.w, t.h)) continue;
-        sizes.append(ar, .{ t.w, t.h }) catch return;
-    }
-    for (p.solids) |so| if (!has(sizes.items, so.w, so.h)) sizes.append(ar, .{ so.w, so.h }) catch return;
-    std.mem.sort([2]f64, sizes.items, {}, struct {
-        fn lt(_: void, a: [2]f64, b: [2]f64) bool {
-            return if (a[1] != b[1]) a[1] < b[1] else a[0] < b[0];
-        }
-    }.lt);
-    heading("3D references", .{}, 1500);
-    const names = ar.alloc([]const u8, m.references3d.items.len + 1) catch return;
-    names[0] = "none";
-    for (m.references3d.items, 1..) |r, k| names[k] = r.name;
-    for (sizes.items, 0..) |sz, k| {
-        const label = std.fmt.allocPrint(ar, "{d} × {d} u", .{ sz[0], sz[1] }) catch return;
-        const key = std.fmt.allocPrint(ar, "w{d} h{d}", .{ sz[0], sz[1] }) catch return;
-        const cur = p.solidFor(sz[0], sz[1]);
-        var choice: usize = 0;
-        if (cur) |so| if (m.reference3dIndex(so.reference)) |ri| {
-            choice = ri + 1;
-        };
-        var next: ?layout.model.TileSolid = null;
-        listItem("prototype.solid", key);
-        if (choiceRow(label, names, choice, 1501 + 2 * k)) |c| {
-            next = .{ .w = sz[0], .h = sz[1], .reference = if (c == 0) .none else m.references3d.items[c - 1].id, .turn = if (cur) |so| so.turn else 0 };
-        }
-        if (cur) |so| {
-            listItem("prototype.solid-turn", key);
-            if (numberProp("Turned, °", so.turn, -360, 360, 1502 + 2 * k)) |v| {
-                var n = so;
-                n.turn = v;
-                next = n;
-            }
-        }
-        const want = next orelse continue;
-        var list: std.ArrayList(layout.model.TileSolid) = .empty;
-        for (p.solids) |so| if (!(@abs(so.w - sz[0]) < 1e-6 and @abs(so.h - sz[1]) < 1e-6)) list.append(ar, so) catch return;
-        if (want.reference != .none) list.append(ar, want) catch return;
-        var np = p;
-        np.solids = list.items;
-        actM(mergeKey(.{ "proto solid", id, k }), .setPrototype, .{ id, np }) catch {};
-        return;
-    }
-    endSection();
-}
-
-/// The document's image files: how many, and Import image.
-fn imageFilesProperties() void {
-    const saved_group = pushGroup("images");
-    defer popGroup(saved_group);
-    propText("Images", "{d}", .{doc.state.model.image_files.items.len}, 1);
-    keyButton(@src(), "import-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
-/// An image file's properties: its name, file, pixels, and the fill
-/// styles painting with it.
-fn imageFileProperties(index: usize) void {
-    const saved_group = pushGroup("image-file");
-    defer popGroup(saved_group);
-    if (index >= doc.state.model.image_files.items.len) return;
-    const f = doc.state.model.image_files.items[index];
-    propText("Name", "{s}", .{f.name}, 1);
-    if (f.source.len > 0) propText("From", "{s}", .{f.source}, 2);
-    propText("Pixels", "{d} × {d}", .{ f.px_w, f.px_h }, 3);
-    var uses: usize = 0;
-    for (doc.state.model.fill_styles.items) |st| if (st.pattern == .image and st.pattern.image.image == f.id) {
-        uses += 1;
-    };
-    propText("Fill styles", "{d}", .{uses}, 4);
-}
-
-fn figuresProperties() void {
-    const saved_group = pushGroup("figures");
-    defer popGroup(saved_group);
-    propText("Figures", "{d}", .{doc.state.model.figures.items.len}, 1);
-    keyButton(@src(), "import-svg", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
-/// A figure's properties: its name, where it came from, its size and
-/// paths, a drawing of its ink; Remove figure.
-fn figureProperties(index: usize) void {
-    const saved_group = pushGroup("figure");
-    defer popGroup(saved_group);
-    if (index >= doc.state.model.figures.items.len) return;
-    const f = doc.state.model.figures.items[index];
-    if (textProp("Name", f.name, 1)) |v| act(.renameFigure, .{ index, v }) catch {};
-    if (f.source.len > 0) propText("From", "{s}", .{f.source}, 2);
-    // A drawing over a sketch: its ink follows the sketch, never a file.
-    const over = doc.state.model.sketchIndex(f.sketch);
-    if (over) |ski| propText("Drawing over", "{s}", .{doc.state.model.sketches.items[ski].name}, 7);
-    const ink = figureInk(index) orelse return;
-    const b = layout.figure.inkBounds(ink);
-    if (b.isEmpty()) propText("Size", "{s}", .{"no ink"}, 3) else propText("Size", "{d:.2} × {d:.2} mm", .{ b.width(), b.height() }, 3);
-    var strokes: usize = 0;
-    for (f.paths) |p| {
-        if (p.stroke != null) strokes += 1;
-    }
-    propText("Paths", "{d} ({d} stroked)", .{ f.paths.len, strokes }, 4);
-    const uses = doc.state.model.figureUses(index);
-    propText("Placed", "{d} {s}", .{ uses, if (uses == 1) "time" else "times" }, 6);
-    // The ink, fitted into a box the pane's width.
-    {
-        var box = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .{ .w = 120, .h = 220 }, .margin = .{ .y = 8 }, .background = true, .color_fill = .{ .color = colors.paper }, .border = .all(1), .id_extra = 5 });
-        defer box.deinit();
-        drawInk(box.data().contentRectScale().r, index, ink, b);
-    }
-    if (over == null) keyButton(@src(), "replace-from-svg", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    keyButton(@src(), "remove-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-}
-
-/// Replace from SVG: the file's drawing becomes the chosen figure's, and
-/// every placement of it follows.
-fn replaceFigureFrom(path: []const u8) void {
-    const index = switch (doc.state.context) {
-        .figure_def => |i| i,
-        else => return,
-    };
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, a, .limited(64 << 20)) catch {
-        tell("That file could not be read. ");
-        return;
-    };
-    const r = layout.svg.parse(a, bytes) catch {
-        tell("That file is not an SVG drawing. ");
-        return;
-    };
-    if (r.paths.len == 0) {
-        tell("That drawing has no shapes Graven reads yet. ");
-        return;
-    }
-    act(.replaceFigure, .{ index, r.paths, std.fs.path.basename(path) }) catch {
-        tell("The figure was not replaced. ");
-        return;
-    };
-    tell("Replaced: every placement follows. ");
-}
-
-/// A figure's ink, worked out once per figure and document revision.
-var figure_ink: struct {
-    arena: ?std.heap.ArenaAllocator = null,
-    index: usize = std.math.maxInt(usize),
-    revision: u64 = std.math.maxInt(u64),
-    shapes: []const layout.art.Shape = &.{},
-    regions: []const geom.fill.Region = &.{},
-} = .{};
-
-fn figureInk(index: usize) ?[]const layout.art.Shape {
-    if (index >= doc.state.model.figures.items.len) return null;
-    const fi = &figure_ink;
-    if (fi.index == index and fi.revision == doc.state.model.revision and fi.arena != null) return fi.shapes;
-    if (fi.arena) |*ar| ar.deinit();
-    fi.arena = .init(doc.state.gpa);
-    const a = fi.arena.?.allocator();
-    fi.index = index;
-    fi.revision = doc.state.model.revision;
-    fi.shapes = layout.figure.ink(a, doc.state.model.figures.items[index], figure_tol) catch &.{};
-    const regions = a.alloc(geom.fill.Region, fi.shapes.len) catch return fi.shapes;
-    for (fi.shapes, regions) |sh, *r| {
-        const lines = a.alloc([]const geom.Point, sh.outline.wires.len) catch return fi.shapes;
-        for (sh.outline.wires, lines) |c, *l| {
-            var pts: std.ArrayList(geom.Point) = .empty;
-            for (c.segments) |seg| flatten(a, &pts, seg, figure_tol) catch {};
-            l.* = pts.items;
-        }
-        r.* = geom.fill.nonzero(a, lines, figure_tol * 0.1) catch .{ .loops = &.{}, .triangles = &.{} };
-    }
-    fi.regions = regions;
-    return fi.shapes;
-}
-
-/// The tolerance figures' strokes and drawings are flattened to, mm.
-const figure_tol = layout.model.figure_tolerance;
-
-/// Figure `id` made the context: chosen in the Browser, its node shown.
-fn showFigure(id: layout.model.ObjectId) void {
-    const fi = doc.state.model.figureIndex(id) orelse {
-        tell("Its figure has been removed. ");
-        return;
-    };
-    doc.selection.clearRetainingCapacity();
-    doc.state.context = .{ .figure_def = fi };
-}
-
-/// Draws figure `index`'s ink (`shapes`, bounds `b`) fitted into `r`.
-fn drawInk(r: dvui.Rect.Physical, index: usize, shapes: []const layout.art.Shape, b: geom.Box) void {
-    _ = index;
-    if (b.isEmpty() or !(b.width() > 0 or b.height() > 0)) return;
-    const pad: f64 = 8 * dvui.windowNaturalScale();
-    const sx = (@as(f64, r.w) - 2 * pad) / @max(b.width(), 1e-9);
-    const sy = (@as(f64, r.h) - 2 * pad) / @max(b.height(), 1e-9);
-    const s = @max(0, @min(sx, sy));
-    const ox = @as(f64, r.x) + (@as(f64, r.w) - b.width() * s) / 2;
-    const oy = @as(f64, r.y) + (@as(f64, r.h) + b.height() * s) / 2;
-    const lifo = dvui.currentWindow().lifo();
-    const Index = dvui.Vertex.Index;
-    for (shapes, 0..) |sh, k| {
-        if (k >= figure_ink.regions.len) break;
-        const col = switch (sh.paint.fill) {
-            .solid => |c| c,
-            else => continue,
-        };
-        const pma: dvui.Color.PMA = .fromColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a });
-        const tris = figure_ink.regions[k].triangles;
-        const batch = 20000;
-        var from: usize = 0;
-        while (from < tris.len) : (from += batch) {
-            const part = tris[from..@min(from + batch, tris.len)];
-            var tb = dvui.Triangles.Builder.init(lifo, 3 * part.len, 3 * part.len) catch return;
-            defer tb.deinit(lifo);
-            for (part, 0..) |t, j| {
-                var v: [3]dvui.Point.Physical = undefined;
-                for (t, &v) |q, *o| o.* = .{ .x = @floatCast(ox + (q.x - b.x0) * s), .y = @floatCast(oy - (q.y - b.y0) * s) };
-                for (v) |pos| tb.appendVertex(.{ .pos = pos, .col = pma });
-                const i: Index = @intCast(3 * j);
-                tb.appendTriangles(&ccw(v[0], v[1], v[2], i, i + 1, i + 2));
-            }
-            dvui.renderTriangles(tb.build_unowned(), null) catch {};
-        }
-    }
-}
-
-/// File, Import figure (SVG): the file's drawing as a new figure, named
-/// after the file, made the context.
-pub fn importFigure(path: []const u8) void {
-    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, a, .limited(64 << 20)) catch {
-        tell("That file could not be read. ");
-        return;
-    };
-    const r = layout.svg.parse(a, bytes) catch {
-        tell("That file is not an SVG drawing. ");
-        return;
-    };
-    if (r.paths.len == 0) {
-        tell("That drawing has no shapes Graven reads yet. ");
-        return;
-    }
-    const base = std.fs.path.basename(path);
-    const stem = base[0 .. base.len - std.fs.path.extension(base).len];
-    var nb: [96]u8 = undefined;
-    const name = doc.state.model.freshOrSame(&nb, .figures, stem, "Figure");
-    const i = act(.addFigure, .{ name, r.paths, base }) catch {
-        tell("The figure was not added. ");
-        return;
-    };
-    doc.state.context = .{ .figure_def = i };
-    const rep = r.report;
-    const sb = &import_status_buf;
-    doc.state.status = if (rep.skipped() + rep.gradients + rep.dashes == 0)
-        std.fmt.bufPrint(sb, "Imported {d} shapes as figure {s}. ", .{ rep.shapes, name }) catch "Imported. "
-    else
-        std.fmt.bufPrint(sb, "Imported {d} shapes as figure {s}; not read yet: {d} text, {d} use, {d} images, {d} clipped or masked, {d} gradients (painted black), {d} dashed (drawn solid). ", .{ rep.shapes, name, rep.text, rep.uses, rep.images, rep.clips, rep.gradients, rep.dashes }) catch "Imported, with parts not read yet. ";
-}
-
-/// A sketch panel's own properties: its sketch, and how it cuts.
-fn sketchPanelProperties(pi: usize) void {
-    const saved_group = pushGroup("sketch-panel");
-    defer popGroup(saved_group);
-    const pn = doc.state.model.panels.items[pi];
-    const si = doc.state.model.sketchIndex(pn.sketch) orelse return;
-    propText("Outline from", "{s}", .{doc.state.model.sketches.items[si].name}, 70);
-    // Which of the sketch's drawings it carries.
-    if (several_drawings_ui) {
-        const ar = dvui.currentWindow().arena();
-        var names: std.ArrayList([]const u8) = .empty;
-        var ids: std.ArrayList(layout.model.ObjectId) = .empty;
-        for (doc.state.model.figures.items) |f| if (f.sketch == pn.sketch) {
-            names.append(ar, f.name) catch return;
-            ids.append(ar, f.id) catch return;
-        };
-        if (names.items.len > 0) {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 73 });
-            defer row.deinit();
-            propName("Drawing");
-            var choice: usize = 0;
-            if (doc.state.model.panelDrawing(pi)) |fi| for (ids.items, 0..) |id, k| {
-                if (id == doc.state.model.figures.items[fi].id) choice = k;
-            };
-            if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 73 })) actV(.setPanelDrawing, .{ pi, ids.items[choice] });
-        }
-    }
-    var islands = pn.islands;
-    if (tcheckbox(@src(), &islands, "Islands: a hole's holes stay solid", .{ .id_extra = 71 })) actV(.setPanelIslands, .{ pi, islands });
-    keyButton(@src(), "edit-its-sketch", 0, .{ .expand = .horizontal, .id_extra = 72 });
-}
-
-// Tiles from sketches -------------------------------------------------------------
-//
-// A tile prototype takes its own copy of a fully constrained sketch (Apply,
-// from the prototype's properties): the sketch's parameters chosen for the
-// tile's horizontal and vertical size are set to each tile's size (mm), and
-// it is solved again for that size, its closed profiles drawn on the tile at
-// the offset from the tile's origin. Later edits to the sketch reach the
-// prototype only when it is applied again. Construction geometry a parameter
-// switches on is switched per tile, in the tile's properties.
-
-var proto_sk_choice: usize = 0;
-/// Indices into the sketch's parameters after "none" (one size).
-var proto_sk_w: usize = 1;
-var proto_sk_h: usize = 2;
-var proto_sk_off: [2]f64 = .{ 0, 0 };
-var proto_sk_centred = false;
-const placed_from_names = [_][]const u8{ "its corner", "its center" };
-var proto_preview: [2]f64 = .{ 1, 1 };
-
-fn prototypeSketch(id: layout.model.PrototypeId) void {
-    const saved_group = pushGroup("prototype.sketch");
-    defer popGroup(saved_group);
-    const proto = doc.state.model.proto(id).*;
-    heading("{s}", .{"Drawn from a sketch"}, 8400);
-    if (proto.sketch) |ps| {
-        // Its copy: where it came from, and how it sits on its tiles.
-        const from_ref: ?usize = doc.state.model.sketchIndex(ps.from);
-        const from_name: []const u8 = if (from_ref) |fi| doc.state.model.sketches.items[fi].name else "a sketch since removed";
-        propText("Copy of", "{s}", .{from_name}, 8401);
-        propText("Width from", "{s}", .{if (ps.width_param.len == 0) "none: one size" else ps.width_param}, 8402);
-        propText("Height from", "{s}", .{if (ps.height_param.len == 0) "none: one size" else ps.height_param}, 8403);
-        if (choiceRow("Placed from", &placed_from_names, @intFromBool(ps.centred), 8407)) |c| {
-            actV(.setPrototypeSketchCentred, .{ id, c == 1 });
-        }
-        propText("Offset", "({d:.2}, {d:.2}) mm", .{ ps.offset.x, ps.offset.y }, 8404);
-        // The size preview: solved at another size, the tiles untouched.
-        for ([_][]const u8{ "Preview width, u", "Preview height, u" }, 0..) |label, k| {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8405 + k * 10 });
-            defer row.deinit();
-            prop_plain = true;
-            propName(label);
-            _ = dvui.textEntryNumber(@src(), f64, .{ .value = &proto_preview[k], .min = 0.25, .max = 20 }, .{ .expand = .horizontal });
-        }
-        sketchPreview(id, ps);
-        {
-            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8406 });
-            defer row.deinit();
-            if (from_ref != null) keyButton(@src(), "apply-again", 0, .{});
-            keyButton(@src(), "remove", 0, .{});
-        }
-    }
-    // Apply a sketch: which one, its size parameters, the offset.
-    const nsk = doc.state.model.sketches.items.len;
-    if (nsk == 0) {
-        propText("Sketches", "{s}", .{"none in the document yet"}, 8410);
-        return;
-    }
-    const arena = dvui.currentWindow().arena();
-    const names = arena.alloc([]const u8, nsk) catch return;
-    for (doc.state.model.sketches.items, names) |sk_, *n| n.* = sk_.name;
-    if (proto_sk_choice >= nsk) proto_sk_choice = 0;
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8411 });
-        defer row.deinit();
-        propName("Sketch");
-        _ = tdropdown(@src(), names, .{ .choice = &proto_sk_choice }, .{}, .{ .expand = .horizontal });
-    }
-    const chosen = proto_sk_choice;
-    const sk = &doc.state.model.sketches.items[chosen].sketch;
-    // "none" first: a sketch of one size (external geometry, say) takes no
-    // size parameters.
-    const pnames = arena.alloc([]const u8, sk.params.items.len + 1) catch return;
-    pnames[0] = "none: one size";
-    for (sk.params.items, pnames[1..]) |pp, *n| n.* = pp.name;
-    if (proto_sk_w >= pnames.len) proto_sk_w = @min(1, pnames.len - 1);
-    if (proto_sk_h >= pnames.len) proto_sk_h = @min(2, pnames.len - 1);
-    inline for (.{ .{ "Width from", &proto_sk_w, 8413 }, .{ "Height from", &proto_sk_h, 8414 } }) |row_def| {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = row_def[2] });
-        defer row.deinit();
-        propName(row_def[0]);
-        _ = tdropdown(@src(), pnames, .{ .choice = row_def[1] }, .{}, .{ .expand = .horizontal });
-    }
-    if (choiceRow("Placed from", &placed_from_names, @intFromBool(proto_sk_centred), 8416)) |c| proto_sk_centred = c == 1;
-    for ([_][]const u8{ "Offset across, mm", "Offset up, mm" }, 0..) |label, k| {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8415 + k * 10 });
-        defer row.deinit();
-        propName(label);
-        _ = dvui.textEntryNumber(@src(), f64, .{ .value = &proto_sk_off[k], .min = -1000, .max = 1000 }, .{ .expand = .horizontal });
-    }
-    keyButton(@src(), "apply-sketch-to-this-prototype", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-}
-
-fn applyError(err: anyerror) []const u8 {
-    return switch (err) {
-        error.NotFullyConstrained => "Only a fully constrained sketch can be applied: finish constraining it first. ",
-        error.NoSuchParameter => "The sketch has no parameter of that name. ",
-        else => "The sketch could not be applied. ",
-    };
-}
-
-/// The prototype's sketch solved at the preview size, drawn to fit a box.
-fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch) void {
-    const proto = doc.state.model.proto(id).*;
-    const unit = proto.unit orelse 19.05;
-    const w = proto_preview[0] * unit;
-    const h = proto_preview[1] * unit;
-    var box = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .{ .h = 140 }, .background = true, .color_fill = .{ .color = colors.paper }, .border = .all(1), .id_extra = 8420 });
-    defer box.deinit();
-    const r = box.data().contentRectScale().r;
-    if (doc.state.labels == null) return;
-    const labels = &doc.state.labels.?;
-    const pitch: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h };
-    const shapes = (labels.sketchShapes(dvui.currentWindow().arena(), ps, &.{}, pitch, &.{}) catch null) orelse {
-        dvui.labelNoFmt(@src(), "It does not solve at this size.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = colors.overflow } });
-        return;
-    };
-    // Fit the pitch box, with a margin.
-    const m = 8 * dvui.windowNaturalScale();
-    const k = @min((r.w - 2 * m) / @as(f32, @floatCast(w)), (r.h - 2 * m) / @as(f32, @floatCast(h)));
-    const ox = r.x + (r.w - k * @as(f32, @floatCast(w))) / 2;
-    const oy = r.y + (r.h + k * @as(f32, @floatCast(h))) / 2;
-    const toPx = struct {
-        fn f(p: geom.Point, kk: f32, x0: f32, y0: f32) dvui.Point.Physical {
-            return .{ .x = x0 + kk * @as(f32, @floatCast(p.x)), .y = y0 - kk * @as(f32, @floatCast(p.y)) };
-        }
-    }.f;
-    const px = dvui.windowNaturalScale();
-    // The pitch box, faint.
-    const corners = [_]geom.Point{ .{ .x = 0, .y = 0 }, .{ .x = w, .y = 0 }, .{ .x = w, .y = h }, .{ .x = 0, .y = h } };
-    var cp: [4]dvui.Point.Physical = undefined;
-    for (corners, &cp) |c, *o| o.* = toPx(c, k, ox, oy);
-    dvui.Path.stroke(.{ .points = &cp }, .{ .thickness = px, .color = .{ .color = colors.guide.opacity(0.5) }, .closed = true });
-    const a = dvui.currentWindow().arena();
-    for (shapes) |sh| for (sh.outline.wires) |c| {
-        var pts: std.ArrayList(geom.Point) = .empty;
-        if (c.segments.len == 0) continue;
-        pts.append(a, c.segments[0].start()) catch return;
-        for (c.segments) |seg| flatten(a, &pts, seg, 0.5 / @as(f64, k)) catch return;
-        // Closed: the last point is the first again.
-        if (pts.items.len > 1) _ = pts.pop();
-        const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
-        for (pts.items, phys) |p, *o| o.* = toPx(p, k, ox, oy);
-        dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.ink }, .closed = true });
-    };
-}
-
-/// A tile's switches: each parameter its prototype's sketch uses to switch
-/// construction geometry on.
-fn tileSketchParams(id: TileId) void {
-    const saved_group = pushGroup("tile.sketch");
-    defer popGroup(saved_group);
-    const t = doc.state.model.tileConst(id);
-    const ps = doc.state.model.proto(t.prototype).sketch orelse return;
-    var seen: [16][]const u8 = undefined;
-    var n: usize = 0;
-    for (ps.sketch.geometry.items) |g| {
-        if (g.removed or g.physical_when.len == 0) continue;
-        const dup = for (seen[0..n]) |x| {
-            if (std.mem.eql(u8, x, g.physical_when)) break true;
-        } else false;
-        if (dup or n >= seen.len) continue;
-        seen[n] = g.physical_when;
-        n += 1;
-    }
-    if (n == 0) return;
-    heading("{s}", .{"Sketch switches"}, 8500);
-    for (seen[0..n], 0..) |name, i| {
-        var on = for (t.params.items) |p| {
-            if (std.mem.eql(u8, p.name, name)) break p.value != 0;
-        } else ((ps.sketch.paramValue(name) catch 0) != 0);
-        if (tcheckbox(@src(), &on, name, .{ .id_extra = i })) {
-            actV(.setTileParam, .{ id, name, @as(?f64, if (on) 1 else 0) });
-        }
-    }
-}
-
-// Use cases ------------------------------------------------------------------
-//
-// The start screen's middle (the owner, 2026-12-05): "What would you like
-// to make?", a card for each use case (use_cases.zig: a picture of the
-// thing, a line on it, what makes it). Choosing one opens its starter and
-// shows its next steps in a card over the view (`useCaseGuide`), ticked
-// off by hand, closed with its ×. Back at the start screen the guide is
-// gone.
 
 /// The use case whose steps show, while a part opened from it is shown.
 var guide: ?usize = null;

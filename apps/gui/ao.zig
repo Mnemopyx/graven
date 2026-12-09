@@ -39,7 +39,7 @@ const Tree = struct {
     pos: []const V,
     tris: []const [3]u32,
 
-    fn build(t: *Tree, a: std.mem.Allocator, cent: []const V, from: u32, to: u32) !u32 {
+    pub fn build(t: *Tree, a: std.mem.Allocator, cent: []const V, from: u32, to: u32) !u32 {
         var lo: V = @splat(std.math.inf(f32));
         var hi: V = @splat(-std.math.inf(f32));
         for (t.order[from..to]) |ti| for (t.tris[ti]) |vi| for (0..3) |k| {
