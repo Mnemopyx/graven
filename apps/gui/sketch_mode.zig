@@ -1257,6 +1257,20 @@ pub fn sketchFillProperties() void {
                 };
             }
         }
+        // A cutout's holes on a board: plated with a copper ring, or not.
+        if (st.cutout) {
+            const Mf = layout.model.manufacture;
+            const shown = [_][]const u8{ "not plated", "plated (copper ring)" };
+            var fc: usize = if (std.mem.eql(u8, st.finish, Mf.pcb_plated)) 1 else 0;
+            const was = fc;
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8196 });
+            defer row.deinit();
+            app.propName(app.asElement("fill.holes-on-a-board"));
+            if (app.tdropdown(@src(), &shown, .{ .choice = &fc }, .{}, .{ .expand = .horizontal, .id_extra = 8196 })) if (fc != was) {
+                next.finish = if (fc == 1) Mf.pcb_plated else "";
+                changed = true;
+            };
+        }
         // What a board makes where it fills (a PCB's mask-free areas).
         if (!st.cutout) {
             const Mf = layout.model.manufacture;

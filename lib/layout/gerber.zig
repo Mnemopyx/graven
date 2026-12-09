@@ -67,8 +67,9 @@ pub const Function = enum {
     }
 };
 
-/// A hole a drill makes: its centre and diameter, mm.
-pub const Hole = struct { at: Point, d: f64 };
+/// A hole a drill makes: its centre and diameter, mm; a slot (a drill
+/// routed from `at` to `to`) where `to` is set.
+pub const Hole = struct { at: Point, d: f64, to: ?Point = null };
 
 /// A board: everything its files are made from, mm in the part's frame.
 pub const Board = struct {
@@ -92,6 +93,11 @@ pub const Board = struct {
     silk_clearance: f64 = 0.1,
     /// Board thickness, mm (written to the job's attributes).
     thickness: f64 = 1.6,
+    /// Plated holes and slots (round, or a slot's stadium): copper through
+    /// them and a ring `ring` mm wide round them on both sides, the mask
+    /// open over the ring (a panel grounded through its mounting screws).
+    plated: []const Region = &.{},
+    ring: f64 = 1.0,
 };
 
 pub const File = struct { name: []const u8, data: []const u8 };
@@ -121,6 +127,37 @@ pub fn roundHole(o: Region) ?Hole {
     return .{ .at = c, .d = 2 * r };
 }
 
+/// The slot a cutout is, if it is one: circular arcs of one radius about
+/// at most two centres (a stadium; one centre: a round hole), joined by
+/// straight sides.
+pub fn slotOrHole(o: Region) ?Hole {
+    if (roundHole(o)) |h| return h;
+    if (o.wires.len != 1) return null;
+    var cs: [2]Point = undefined;
+    var n: usize = 0;
+    var r: f64 = -1;
+    var sweep: f64 = 0;
+    for (o.wires[0].segments) |sg| switch (sg) {
+        .line => {},
+        .arc => |ar| {
+            if (!ar.isCircle()) return null;
+            if (r < 0) r = ar.radius() else if (@abs(ar.radius() - r) > 1e-6) return null;
+            sweep += @abs(ar.sweep);
+            const known = for (cs[0..n]) |c| {
+                if (@abs(c.x - ar.c.x) < 1e-6 and @abs(c.y - ar.c.y) < 1e-6) break true;
+            } else false;
+            if (!known) {
+                if (n == 2) return null;
+                cs[n] = ar.c;
+                n += 1;
+            }
+        },
+        else => return null,
+    };
+    if (n != 2 or @abs(sweep - 2 * std.math.pi) > 1e-6) return null;
+    return .{ .at = cs[0], .d = 2 * r, .to = cs[1] };
+}
+
 /// What a board's cutouts are: holes a drill makes, the rest milled.
 pub const Split = struct { drilled: []const Hole, milled: []const Region };
 
@@ -141,7 +178,33 @@ pub fn split(a: Allocator, b: Board) Allocator.Error!Split {
 /// (copper and mask on both sides, so a house reads it as two layers)
 /// and the NPTH drill file, each named `stem` plus its suffix.
 pub fn files(a: Allocator, stem: []const u8, b: Board, tol: f64) ![]const File {
-    const sp = try split(a, b);
+    const sp0 = try split(a, b);
+    // Plated holes and slots; a plated cutout of another shape is milled,
+    // unplated (`check` fails it).
+    var plated: std.ArrayList(Hole) = .empty;
+    var plated_regions: std.ArrayList(Region) = .empty;
+    var milled: std.ArrayList(Region) = .empty;
+    try milled.appendSlice(a, sp0.milled);
+    for (b.plated) |o| if (slotOrHole(o)) |h| {
+        try plated.append(a, h);
+        try plated_regions.append(a, o);
+    } else try milled.append(a, o);
+    const sp: Split = .{ .drilled = sp0.drilled, .milled = milled.items };
+    // Their rings: copper both sides, the mask open over them.
+    var copper: [2][]const Region = b.copper;
+    var mask_openings: [2][]const Region = b.mask_openings;
+    if (plated_regions.items.len > 0) for (0..2) |si| {
+        var cu: std.ArrayList(Region) = .empty;
+        try cu.appendSlice(a, b.copper[si]);
+        var mo: std.ArrayList(Region) = .empty;
+        try mo.appendSlice(a, b.mask_openings[si]);
+        for (plated_regions.items) |o| {
+            try cu.append(a, try geom.grow.grow(a, o, b.ring, tol));
+            try mo.append(a, try geom.grow.grow(a, o, b.ring + b.mask_expansion, tol));
+        }
+        copper[si] = cu.items;
+        mask_openings[si] = mo.items;
+    };
     var out: std.ArrayList(File) = .empty;
     // The outline and every milled cutout.
     {
@@ -156,7 +219,7 @@ pub fn files(a: Allocator, stem: []const u8, b: Board, tol: f64) ![]const File {
     // Copper within the board, clear of its edge and its holes.
     const keep_out = try keepOut(a, b, holes.items, b.copper_clearance, tol);
     for ([_]Side{ .top, .bottom }, 0..) |side, si| {
-        const pieces = b.copper[si];
+        const pieces = copper[si];
         const regs = if (pieces.len == 0) pieces else blk: {
             const joined = try union_(a, pieces);
             break :blk &[_]Region{try geom.boolean.cut(a, joined, keep_out)};
@@ -168,7 +231,7 @@ pub fn files(a: Allocator, stem: []const u8, b: Board, tol: f64) ![]const File {
     var openings: [2]Region = undefined;
     for (0..2) |si| {
         var pieces: std.ArrayList(Region) = .empty;
-        try pieces.appendSlice(a, b.mask_openings[si]);
+        try pieces.appendSlice(a, mask_openings[si]);
         for (holes.items) |h| try pieces.append(a, try geom.grow.grow(a, h, b.mask_expansion, tol));
         openings[si] = if (pieces.items.len == 0) .blank else try union_(a, pieces.items);
         const f: Function = if (si == 0) .mask_top else .mask_bottom;
@@ -191,7 +254,8 @@ pub fn files(a: Allocator, stem: []const u8, b: Board, tol: f64) ![]const File {
         const f: Function = if (si == 0) .silk_top else .silk_bottom;
         try out.append(a, .{ .name = try name(a, stem, f), .data = try regionsFile(a, f, regs, tol) });
     }
-    try out.append(a, .{ .name = try std.fmt.allocPrint(a, "{s}-NPTH.drl", .{stem}), .data = try drillFile(a, sp.drilled) });
+    try out.append(a, .{ .name = try std.fmt.allocPrint(a, "{s}-NPTH.drl", .{stem}), .data = try drillFile(a, sp.drilled, false) });
+    if (plated.items.len > 0) try out.append(a, .{ .name = try std.fmt.allocPrint(a, "{s}-PTH.drl", .{stem}), .data = try drillFile(a, plated.items, true) });
     return out.items;
 }
 
@@ -269,6 +333,8 @@ pub const Problem = struct {
         silk_on_opening,
         /// Copper reaching nearer the edge than the house keeps it.
         copper_at_edge,
+        /// A plated cutout neither round nor a slot (made unplated).
+        plated_shape,
     };
 };
 
@@ -285,6 +351,11 @@ pub const Limits = struct {
 pub fn check(a: Allocator, b: Board, lim: Limits, tol: f64) ![]const Problem {
     var out: std.ArrayList(Problem) = .empty;
     const sp = try split(a, b);
+    for (b.plated) |o| {
+        if (slotOrHole(o)) |h| {
+            if (h.d < lim.min_drill - 1e-9) try out.append(a, .{ .kind = .small_drill, .fails = true, .box = o.bounds(), .value = h.d });
+        } else try out.append(a, .{ .kind = .plated_shape, .fails = true, .box = o.bounds(), .area = o });
+    }
     for (sp.drilled) |h| if (h.d < lim.min_drill - 1e-9) {
         const r = h.d / 2;
         try out.append(a, .{ .kind = .small_drill, .fails = true, .box = .{ .x0 = h.at.x - r, .y0 = h.at.y - r, .x1 = h.at.x + r, .y1 = h.at.y + r }, .value = h.d });
@@ -537,13 +608,14 @@ pub fn zip(a: Allocator, fs: []const File) ![]u8 {
 
 // -------------------------------------------------------------- Excellon
 
-/// An Excellon drill file of non-plated holes, metric, decimal
-/// coordinates (KiCad's own form), one tool per diameter.
-pub fn drillFile(a: Allocator, holes: []const Hole) ![]u8 {
+/// An Excellon drill file of holes and slots, plated or not, metric,
+/// decimal coordinates (KiCad's own form), one tool per diameter; a slot
+/// routed with G85.
+pub fn drillFile(a: Allocator, holes: []const Hole, plated: bool) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     const w = &out.writer;
     try w.writeAll("M48\n; DRILL file {Graven}\n; FORMAT={-:-/ absolute / metric / decimal}\n");
-    try w.writeAll("; #@! TF.GenerationSoftware,Graven,Graven,0.1\n; #@! TF.FileFunction,NonPlated,1,2,NPTH\n");
+    try w.print("; #@! TF.GenerationSoftware,Graven,Graven,0.1\n; #@! TF.FileFunction,{s}\n", .{if (plated) "Plated,1,2,PTH" else "NonPlated,1,2,NPTH"});
     try w.writeAll("FMAT,2\nMETRIC\n");
     // Tools: each diameter once (to the micron), in order.
     var ds: std.ArrayList(f64) = .empty;
@@ -554,12 +626,17 @@ pub fn drillFile(a: Allocator, holes: []const Hole) ![]u8 {
         } else try ds.append(a, d);
     }
     std.mem.sort(f64, ds.items, {}, std.sort.asc(f64));
-    try w.writeAll("; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill\n");
+    try w.writeAll(if (plated) "; #@! TA.AperFunction,Plated,PTH,ComponentDrill\n" else "; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill\n");
     for (ds.items, 1..) |d, t| try w.print("T{d}C{d:.3}\n", .{ t, d });
     try w.writeAll("%\nG90\nG05\n");
     for (ds.items, 1..) |d, t| {
         try w.print("T{d}\n", .{t});
-        for (holes) |h| if (@round(h.d * 1000) / 1000 == d) try w.print("X{d:.3}Y{d:.3}\n", .{ h.at.x, h.at.y });
+        for (holes) |h| if (@round(h.d * 1000) / 1000 == d) {
+            if (h.to) |e|
+                try w.print("X{d:.3}Y{d:.3}G85X{d:.3}Y{d:.3}\n", .{ h.at.x, h.at.y, e.x, e.y })
+            else
+                try w.print("X{d:.3}Y{d:.3}\n", .{ h.at.x, h.at.y });
+        };
     }
     try w.writeAll("M30\n");
     return out.toOwnedSlice();
@@ -613,6 +690,19 @@ test "a round cutout is drilled, a slot milled; files name their function" {
     try testing.expectApproxEqAbs(6.0, sp.drilled[0].d, 1e-9);
     try testing.expectEqual(1, sp.milled.len);
     const fs = try files(a, "eddy", b, 0.005);
+    // A plated slot: a stadium of two half circles and two sides.
+    const slot: Region = .{ .wires = &.{.{ .segments = &.{
+        .{ .arc = .circle(.{ .x = 5, .y = 125 }, 1.6, 0.5 * std.math.pi, std.math.pi) },
+        .{ .line = .{ .{ .x = 5, .y = 123.4 }, .{ .x = 10, .y = 123.4 } } },
+        .{ .arc = .circle(.{ .x = 10, .y = 125 }, 1.6, -0.5 * std.math.pi, std.math.pi) },
+        .{ .line = .{ .{ .x = 10, .y = 126.6 }, .{ .x = 5, .y = 126.6 } } },
+    } }} };
+    var bp = b;
+    bp.plated = &.{slot};
+    const fp = try files(a, "eddy", bp, 0.005);
+    const pth = fp[fp.len - 1];
+    try testing.expectEqualStrings("eddy-PTH.drl", pth.name);
+    try testing.expect(std.mem.indexOf(u8, pth.data, "X5.000Y125.000G85X10.000Y125.000") != null);
     try testing.expectEqualStrings("eddy-Edge_Cuts.gm1", fs[0].name);
     try testing.expect(std.mem.indexOf(u8, fs[0].data, "%TF.FileFunction,Profile,NP*%") != null);
     const drl = fs[fs.len - 1];

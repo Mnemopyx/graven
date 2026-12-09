@@ -364,7 +364,26 @@ pub fn pcbBoard(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: us
             },
         }
     }
-    b.cutouts = cutouts.items;
+    // Cutouts in a style plated on a board: plated, not milled or drilled
+    // bare (a cutout art is named after its fill style).
+    var plated: std.ArrayList(geom.Region) = .empty;
+    for (placed.art) |pa| {
+        if (!pa.cutout or pa.index >= pn.art.items.len) continue;
+        if (!std.mem.eql(u8, m.fillFinish(pn.art.items[pa.index].name), manufacture.pcb_plated)) continue;
+        for (pa.shapes) |sh| try plated.append(a, sh.outline);
+    }
+    var bare: std.ArrayList(geom.Region) = .empty;
+    for (cutouts.items) |c| {
+        const cb = c.bounds();
+        const is_plated = for (plated.items) |p| {
+            const pb = p.bounds();
+            if (@abs(pb.x0 - cb.x0) < 1e-6 and @abs(pb.y0 - cb.y0) < 1e-6 and @abs(pb.x1 - cb.x1) < 1e-6 and @abs(pb.y1 - cb.y1) < 1e-6) break true;
+        } else false;
+        if (!is_plated) try bare.append(a, c);
+    }
+    b.cutouts = bare.items;
+    b.plated = plated.items;
+    b.ring = pr.plated_ring;
     for (0..2) |s| {
         b.silk[s] = silk[s].items;
         b.copper[s] = copper[s].items;

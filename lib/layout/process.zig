@@ -238,6 +238,8 @@ pub const Pcb = struct {
     mask_expansion: f64 = 0.05,
     /// The narrowest web of mask it leaves between two openings.
     min_mask_web: f64 = 0.1,
+    /// The copper ring round a plated hole, both sides, mm wide.
+    plated_ring: f64 = 1.0,
     /// The largest board it makes, mm.
     max_board: [2]f64 = .{ 500, 500 },
 };

@@ -1330,6 +1330,14 @@ pub fn loadEurorackSample() void {
     // The sketch is centred on its origin: x ±15, y ±64.25.
     const x0 = -W / 2;
     const y1 = H / 2;
+    // GRAVEN_PCB: the mounting slots plated (a cutout style of their own),
+    // grounding the panel through its screws; the other holes the usual
+    // hatch.
+    const pcb_mount = platform.env("GRAVEN_PCB") != null;
+    if (pcb_mount) {
+        const mount = app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Mounting", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true, .finish = layout.model.manufacture.pcb_plated }}) catch null;
+        if (mount) |id| _ = app.act(.setCurrentFill, .{id}) catch {};
+    }
     // Mounting slots: 3.2 mm wide, 5 mm long, their centres 7.5 mm in
     // from the left and 3 mm in from the top and bottom.
     for ([_]f64{ y1 - 3, -(y1 - 3) }) |sy| {
@@ -1339,6 +1347,9 @@ pub fn loadEurorackSample() void {
         const c = Do.curves(index, g, &cs);
         if (c.len > 0) _ = app.act(.setFill, .{ index, c, true, true }) catch {};
     }
+    if (pcb_mount) if (app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Hatch 45°", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true }}) catch null) |h| {
+        _ = app.act(.setCurrentFill, .{h}) catch {};
+    };
     // The pot: a 7 mm hole for a 9 mm pot's bushing, a dial of 11 ticks
     // over 300° round it (7 o'clock to 5 o'clock, clockwise).
     const pot: geom.Point = .{ .x = 0, .y = 29 };

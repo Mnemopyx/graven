@@ -143,6 +143,8 @@ pub const pcb_silkscreen = "silkscreen";
 pub const pcb_exposed_copper = "exposed copper (ENIG)";
 pub const pcb_bare_board = fr4.name;
 pub const pcb_copper_under_mask = "copper under mask";
+/// A cutout style's: its holes plated, a copper ring round them.
+pub const pcb_plated = "plated (copper ring)";
 
 /// The materials Graven starts from.
 pub const library = [_]Material{

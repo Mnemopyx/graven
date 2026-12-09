@@ -75,6 +75,7 @@ pub const Kind = enum {
     mask_web,
     silk_on_opening,
     copper_at_edge,
+    plated_shape,
 
     pub fn label(k: Kind) []const u8 {
         return switch (k) {
@@ -92,6 +93,7 @@ pub const Kind = enum {
             .mask_web => "Thin mask webs",
             .silk_on_opening => "Silkscreen on openings",
             .copper_at_edge => "Copper near the edge",
+            .plated_shape => "Plated cutouts not round or a slot",
         };
     }
 };

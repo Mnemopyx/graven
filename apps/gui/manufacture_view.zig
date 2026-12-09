@@ -698,6 +698,7 @@ pub fn runPlanChecks(id: ObjectId) void {
                         .mask_web => .mask_web,
                         .silk_on_opening => .silk_on_opening,
                         .copper_at_edge => .copper_at_edge,
+                        .plated_shape => .plated_shape,
                     };
                     const v: layout.check.Verdict = if (pb.fails) .fail else .marginal;
                     all.append(a, .{ .kind = kind, .verdict = v, .box = pb.box, .area = pb.area, .value = pb.value }) catch break :pcb;
@@ -1536,6 +1537,7 @@ pub fn processProperties(id: layout.model.ObjectId) void {
                 .{ "Copper clearance, mm", "copper_clearance", 0.0, 5.0 },
                 .{ "Mask expansion, mm", "mask_expansion", 0.0, 1.0 },
                 .{ "Narrowest mask web, mm", "min_mask_web", 0.0, 1.0 },
+                .{ "Plated hole ring, mm", "plated_ring", 0.0, 10.0 },
             }, 0..) |fld, k| {
                 if (canvas_grids.numberProp(fld[0], @field(c, fld[1]), fld[2], fld[3], 11 + k)) |v| {
                     @field(nc, fld[1]) = v;

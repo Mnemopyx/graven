@@ -1020,6 +1020,7 @@ pub const all = [_]Element{
     .{ .id = "prototype.slot.*.fixed-text", .kind = .field, .label = "Fixed text", .tip = "Text every piece shows in this cell; no build sheet column fills it" },
     .{ .id = "fill.colour-from", .kind = .choice, .label = "Colour from" },
     .{ .id = "fill.on-a-board", .kind = .choice, .label = "On a board" },
+    .{ .id = "fill.holes-on-a-board", .kind = .choice, .label = "Holes on a board" },
     .{ .id = "prototype.slot.*.remove-track", .kind = .button, .label = "Remove track" },
     .{ .id = "prototype.slot.*.runs", .kind = .choice, .label = "Runs" },
     .{ .id = "prototype.slot.*.set-from", .kind = .choice, .label = "Set from" },
