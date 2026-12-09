@@ -10,6 +10,7 @@ const skl = layout.model.sketch_;
 const app = @import("main.zig");
 const sheet_view = @import("sheet_view.zig");
 const gen_objects = @import("gen_objects.zig");
+const browser_pane = @import("browser_pane.zig");
 
 /// A sketch (a round hole and a slanted slot) projected from the chosen
 /// generated object's front, a second like it placed behind it; the mode
@@ -247,7 +248,7 @@ pub fn loadDeedsSample() void {
     // from the deed's row of the sheet by its cell's name.
     const rent_names = [_][]const u8{ "", "rent", "", "1 dome", "", "2 domes", "", "3 domes", "", "4 domes", "", "tower" };
     const rent_labels = [_][]const u8{ "Rent", "With 1 dome", "With 2 domes", "With 3 domes", "With 4 domes", "With a tower" };
-    const rents = app.act(.addPrototypeTable, .{ deed, "Rents", layout.model.Sides{ .left = 2, .right = 2, .top = 18, .bottom = 4 }, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 14 } }), @as(u32, 6), style, @as([]const []const u8, &rent_names), app.tablePen() }) catch return;
+    const rents = app.act(.addPrototypeTable, .{ deed, "Rents", layout.model.Sides{ .left = 2, .right = 2, .top = 18, .bottom = 4 }, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 14 } }), @as(u32, 6), style, @as([]const []const u8, &rent_names), browser_pane.tablePen() }) catch return;
     for (app.state.model.proto(deed).tracks) |tt| {
         const cell = tt.cell orelse continue;
         if (cell.table != rents or cell.col != 0) continue;
@@ -318,7 +319,7 @@ pub fn loadDeedsSample() void {
     }
     // A price list beside the deck: a canvas table mirroring the sheet,
     // from its titles to its towers.
-    const list = app.act(.addCanvasTable, .{ Parent{ .space = app.shown_space }, "Price list", geom.Point{ .x = 205, .y = 0 }, 150.0, id, style, app.tablePen() }) catch return;
+    const list = app.act(.addCanvasTable, .{ Parent{ .space = app.shown_space }, "Price list", geom.Point{ .x = 205, .y = 0 }, 150.0, id, style, browser_pane.tablePen() }) catch return;
     if (for (app.state.model.tablesIn(.{ .space = app.shown_space })) |ct| {
         if (ct.id == list) break ct;
     } else null) |ct| {

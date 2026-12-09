@@ -19,6 +19,8 @@ const sheet_view = @import("sheet_view.zig");
 const manufacture_view = @import("manufacture_view.zig");
 const flow_edit = @import("flow_edit.zig");
 const eq_edit = @import("eq_edit.zig");
+const ribbon_pane = @import("ribbon_pane.zig");
+const browser_pane = @import("browser_pane.zig");
 
 /// For the GUI's tests (harness_test.zig), which run Graven's frames under
 /// DVUI's testing backend and drive its widgets by tag: the model and
@@ -30,11 +32,11 @@ pub const testing_api = struct {
     /// Whether the Browser's row for the context is shown, or else which
     /// closed row it marks as holding it (its fold key; null: none).
     pub fn browserMark() ?u64 {
-        for (app.tree_rows.items) |row| if (row.has_children and !row.open and app.selPathHas(row.fkey)) return row.fkey;
+        for (browser_pane.tree_rows.items) |row| if (row.has_children and !row.open and browser_pane.selPathHas(row.fkey)) return row.fkey;
         return null;
     }
     pub fn foldKeyOfPanel(pi: usize) u64 {
-        return app.foldKey(.{ .panel = pi });
+        return browser_pane.foldKey(.{ .panel = pi });
     }
     /// The fabrication checks last run: the panels checked (none when
     /// cleared or for another document), and whether out of date.
@@ -129,10 +131,10 @@ pub const testing_api = struct {
     }
     /// The ribbon's drop open: "layers", "shape", "tracks", or "".
     pub fn dropRect() dvui.Rect.Physical {
-        return app.drop_rect;
+        return ribbon_pane.drop_rect;
     }
     pub fn dropOpen() []const u8 {
-        return if (app.drop_open) |d| @tagName(d) else "";
+        return if (ribbon_pane.drop_open) |d| @tagName(d) else "";
     }
     /// Whether view `v`'s tab is a preview.
     pub fn isPreview(v: u8) bool {

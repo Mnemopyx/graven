@@ -1,0 +1,1066 @@
+const std = @import("std");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const inspector = @import("inspector.zig");
+const treerow = @import("treerow.zig");
+const icons = @import("icons.zig");
+const maturity = @import("maturity.zig");
+const wasm_widgets = @import("wasm_widgets.zig");
+const keymap = @import("keymap.zig");
+const kact = keymap.act;
+const kmode = keymap.mode;
+const ui_labels = @import("labels.zig");
+const sheet_view = @import("sheet_view.zig");
+const flow_view = @import("flow_view.zig");
+const flow_edit = @import("flow_edit.zig");
+const Parent = layout.model.Parent;
+const constrain = layout.constrain;
+const app = @import("main.zig");
+
+/// The Browser's modes, atop it in developer mode: the document's tree, or
+/// the inspector (the owner, 2026-12-05: the inspector is the Browser's
+/// developer mode). Outside developer mode, nothing: the tree alone.
+pub fn browserModes() void {
+    if (maturity.hidden("tools.inspector") or app.canvas_prompt) return;
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 4, .w = 4, .y = 4, .h = 2 } });
+    defer row.deinit();
+    const ink = dvui.themeGet().color(.window, .text);
+    inline for (.{ false, true }, 0..) |insp, i| {
+        const on = inspector.open == insp;
+        const label = if (insp) ui_labels.get("tree.mode-inspector") else ui_labels.get("tree.mode-document");
+        if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{
+            .id_extra = i,
+            .tag = if (insp) "tree.mode-inspector" else "tree.mode-document",
+            .padding = .{ .x = 8, .w = 8, .y = 2, .h = 3 },
+            .color_text = .{ .color = if (on) ink else ink.opacity(0.55) },
+            .font = if (on) dvui.Font.theme(.heading) else dvui.Font.theme(.body),
+        })) inspector.open = insp;
+    }
+}
+
+/// The editor's context as a path in the model, for the inspector: the
+/// object it is, when it is one.
+pub fn contextPath(c: app.Context) ?[]const u8 {
+    const a = dvui.currentWindow().arena();
+    const P = struct {
+        fn parent(al: std.mem.Allocator, p: Parent) []const u8 {
+            return switch (p) {
+                .space => |i| std.fmt.allocPrint(al, "spaces[{d}]", .{i}) catch "",
+                .panel => |i| std.fmt.allocPrint(al, "panels[{d}]", .{i}) catch "",
+            };
+        }
+    };
+    return switch (c) {
+        .file => "",
+        .space => |i| std.fmt.allocPrint(a, "spaces[{d}]", .{i}) catch null,
+        .panel => |i| std.fmt.allocPrint(a, "panels[{d}]", .{i}) catch null,
+        .region => |r| std.fmt.allocPrint(a, "{s}.regions[{d}]", .{ P.parent(a, r.parent), r.region }) catch null,
+        .row => |r| std.fmt.allocPrint(a, "{s}.regions[{d}]", .{ P.parent(a, r.parent), r.region }) catch null,
+        .grid => |g| std.fmt.allocPrint(a, "{s}.grids[{d}]", .{ P.parent(a, g.parent), g.index }) catch null,
+        .art => |x| std.fmt.allocPrint(a, "panels[{d}].art[{d}]", .{ x.panel, x.index }) catch null,
+        .view => |x| std.fmt.allocPrint(a, "spaces[{d}].views[{d}]", .{ x.space, x.index }) catch null,
+        .layer => |x| std.fmt.allocPrint(a, "spaces[{d}].layers[{d}]", .{ x.space, x.index }) catch null,
+        .image => |x| std.fmt.allocPrint(a, "spaces[{d}].images[{d}]", .{ x.space, x.index }) catch null,
+        .figure_place => |x| std.fmt.allocPrint(a, "spaces[{d}].figure_places[{d}]", .{ x.space, x.index }) catch null,
+        .guide => |x| std.fmt.allocPrint(a, "spaces[{d}].guides[{d}]", .{ x.space, x.index }) catch null,
+        .sketch => |x| std.fmt.allocPrint(a, "spaces[{d}].sketch_views[{d}]", .{ x.space, x.index }) catch null,
+        .sketch_def => |i| std.fmt.allocPrint(a, "sketches[{d}]", .{i}) catch null,
+        .figure_def => |i| std.fmt.allocPrint(a, "figures[{d}]", .{i}) catch null,
+        .image_file => |i| std.fmt.allocPrint(a, "image_files[{d}]", .{i}) catch null,
+        .sketches => "sketches",
+        .figures => "figures",
+        .image_files => "image_files",
+        .prototypes => "prototypes",
+        .flows => "flows",
+        .sheets => "sheets",
+        .styles => "styles",
+        .templates => "templates",
+        .processes => "processes",
+        .plans => "plans",
+        .materials => "materials",
+        .constraints => "constraints",
+        .tile => |id| inspector.pathOfId(id),
+        .group => |id| inspector.pathOfId(id),
+        .prototype => |id| inspector.pathOfId(id),
+        .flow => |id| inspector.pathOfId(id),
+        .sheet => |id| inspector.pathOfId(id),
+        .style => |id| inspector.pathOfId(id),
+        .template => |id| inspector.pathOfId(id),
+        .process => |id| inspector.pathOfId(id),
+        .plan => |id| inspector.pathOfId(id),
+        .material => |id| inspector.pathOfId(id),
+        .constraint => |id| inspector.pathOfId(id),
+        else => null,
+    };
+}
+
+/// Developer mode on or off (maturity.zig): what is unfinished shown or
+/// hidden; saved as a preference unless the run forced it.
+pub fn setDeveloperMode(on: bool) void {
+    maturity.on = on;
+    maturity.forced = false;
+    app.tell(if (on) "Developer mode on: unfinished features are shown. " else "Developer mode off: unfinished features are hidden. ");
+}
+
+/// The tree itself, in whatever holds it; scrolls by wheel, with no bars.
+/// A filter above it.
+pub fn treeContent() void {
+    // Nothing to show until a part is made.
+    if (app.canvas_prompt) return;
+    treeFilterEntry();
+    var scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .hide, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
+    defer scroll.deinit();
+    // The body takes the keyboard after a choice in it (its keys: arrows,
+    // Home, End, Enter, minus).
+    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both });
+    defer body.deinit();
+    tree_box_id = body.data().id;
+    if (tree_seen == null or !tree_seen.?.eql(app.state.context)) {
+        tree_seen = app.state.context;
+        tree_scroll_due = true;
+    }
+    tree_rows.clearRetainingCapacity();
+    tree_filter_next.clearRetainingCapacity();
+    // The parts, at the top (the owner, 2026-11-28): each its own tree,
+    // listed with its state swapped in. A choice in a part not current
+    // makes it current.
+    projectRow();
+    const was = app.cur_part;
+    defer app.switchPart(was);
+    for (0..app.open_parts.items.len) |j| {
+        app.switchPart(j);
+        tree_part_current = j == was;
+        if (tree_part_current) tree_sel_len = selPath(&tree_sel_path).len;
+        @memset(&tree_chain, 0);
+        @memset(&tree_vis_chain, 0);
+        // Under the project.
+        var pb = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = app.open_parts.items[j].id, .margin = .{ .x = 14 } });
+        defer pb.deinit();
+        const before = app.state.context;
+        partTree();
+        if (j != was and !app.state.context.eql(before)) app.part_to_activate = app.open_parts.items[j].id;
+    }
+    // Graven's own, not the project's: after the parts, at the top level.
+    app.switchPart(was);
+    tree_part_current = true;
+    @memset(&tree_chain, 0);
+    @memset(&tree_vis_chain, 0);
+    extensionsTree();
+    // What holds a match, for the next frame; drawn again when it differs.
+    if (tree_filter_len > 0 and !sameKeys(&tree_filter_seen, &tree_filter_next)) dvui.refresh(null, @src(), null);
+    std.mem.swap(std.AutoHashMapUnmanaged(u64, void), &tree_filter_seen, &tree_filter_next);
+    // Nothing to scroll to (the row is not drawn): nothing owed.
+    tree_scroll_due = false;
+    for (dvui.events()) |*e| {
+        if (browserKey(e)) e.handle(@src(), body.data());
+    }
+}
+
+fn sameKeys(a: *const std.AutoHashMapUnmanaged(u64, void), b: *const std.AutoHashMapUnmanaged(u64, void)) bool {
+    if (a.count() != b.count()) return false;
+    var it = a.keyIterator();
+    while (it.next()) |k| if (!b.contains(k.*)) return false;
+    return true;
+}
+
+/// The Browser's filter field: typing shows the rows whose names hold the
+/// words, with what they lie in; Escape (or emptying it) gives the tree
+/// back as it was left.
+fn treeFilterEntry() void {
+    var te = dvui.textEntry(@src(), .{ .text_initial = treeFilter(), .placeholder = ui_labels.get("tree.filter") }, .{ .expand = .horizontal, .tag = "tree.filter", .margin = .{ .x = 4, .w = 4, .y = 2, .h = 4 } });
+    defer te.deinit();
+    const focused = dvui.focusedWidgetId() == te.data().id;
+    if (focused) for (dvui.events()) |*e| {
+        if (e.handled or e.evt != .key) continue;
+        const k = e.evt.key;
+        if (k.action != .down) continue;
+        if (k.code == .escape) {
+            e.handle(@src(), te.data());
+            te.textSet("", false);
+        } else if (k.code == .down or k.code == .enter) {
+            // Into the rows: the first match chosen.
+            e.handle(@src(), te.data());
+            const first = for (tree_rows.items) |r| {
+                if (r.match) break r;
+            } else null;
+            if (first) |r| chooseInBrowser(r.ctx) else focusBrowser();
+        }
+    };
+    const t = te.textGet();
+    const n = @min(t.len, tree_filter_buf.len);
+    if (n != tree_filter_len or !std.mem.eql(u8, t[0..n], treeFilter())) {
+        @memcpy(tree_filter_buf[0..n], t[0..n]);
+        tree_filter_len = n;
+        tree_filter_seen.clearRetainingCapacity();
+        dvui.refresh(null, @src(), null);
+    }
+}
+
+/// The project, atop the Browser: a click shows its home page.
+fn projectRow() void {
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+    defer row.deinit();
+    icons.image(@src(), .folder_open, 16, 0, null);
+    const home_shown = app.vl.views[app.vl.active].kind == .home;
+    if (dvui.labelClick(@src(), "{s}", .{app.projectName()}, .{}, .{
+        .tag = "tree/project",
+        .expand = .horizontal,
+        .background = home_shown,
+        .color_fill = if (home_shown) .{ .color = dvui.themeGet().focus.opacity(0.25) } else null,
+        .font = app.styled(.theme(.heading), app.project_dir == null),
+        .padding = .{ .x = 6, .y = 2, .h = 2 },
+    })) app.showHome();
+}
+
+/// The loaded extensions, each with its version.
+fn extensionsTree() void {
+    // Only the active (loaded) ones, in load order (the owner,
+    // 2026-12-07): those not loaded are the extension manager's.
+    const loaded = wasm_widgets.loaded();
+    if (!treeNode(.extensions, "Extensions", 0, loaded.len > 0, false)) return;
+    for (loaded) |li| {
+        const i: usize = li;
+        _ = treeNode(.{ .extension = i }, wasm_widgets.exts[i].name, 1, false, false);
+    }
+}
+
+/// Whether the part the Browser lists now is the current one (its tree
+/// starts open; another's closed).
+var tree_part_current = true;
+
+/// A part's tree: the part (its file) holds everything.
+fn partTree() void {
+    // The file holds everything: its worksheet, and the tile prototypes its
+    // tiles are made from.
+    if (!treeNode(.file, app.state.file_name, 0, true, !app.state.file_name_set)) return;
+    worksheetTree();
+    if (treeNode(.prototypes, "Tile prototypes", 1, app.state.model.prototypes.items.len > 0, false)) {
+        for (app.state.model.prototypes.items) |p| _ = treeNode(.{ .prototype = p.id }, p.name, 2, false, false);
+    }
+    // Always listed: a document's styles are made here.
+    if (treeNode(.styles, "Text styles", 1, app.state.model.styles.items.len > 0, false)) {
+        for (app.state.model.styles.items) |st| _ = treeNode(.{ .style = st.id }, st.name, 2, false, false);
+    }
+    // What new flows' styles are copied from.
+    if (app.state.model.templates.items.len > 0) if (treeNode(.templates, "Style templates", 1, true, false)) {
+        for (app.state.model.templates.items) |t| _ = treeNode(.{ .template = t.id }, t.name, 2, false, false);
+    };
+    // Always listed: how panels are made is chosen here.
+    if (treeNode(.processes, "Processes", 1, app.state.model.processes.items.len > 0, false)) {
+        for (app.state.model.processes.items) |pr| _ = treeNode(.{ .process = pr.id }, pr.profile.name, 2, false, false);
+    }
+    // Always listed: how the document's products are made.
+    if (treeNode(.plans, "Manufacturing plans", 1, app.state.model.plans.items.len > 0, false)) {
+        for (app.state.model.plans.items) |pl| _ = treeNode(.{ .plan = pl.id }, pl.name, 2, false, false);
+    }
+    if (treeNode(.materials, "Materials", 1, app.state.model.materials.items.len > 0, false)) {
+        for (app.state.model.materials.items) |mt| _ = treeNode(.{ .material = mt.id }, mt.material.name, 2, false, false);
+    }
+    if (app.state.model.sketches.items.len > 0) if (treeNode(.sketches, "Sketches", 1, true, false)) {
+        for (app.state.model.sketches.items, 0..) |sk, i| {
+            // What its own space holds (a caption's track) is listed
+            // under it: whatever is made can be chosen again.
+            const home = app.state.model.homeOf(sk.id);
+            const pi: Parent = .{ .space = home orelse 0 };
+            const in_home = home != null and (app.state.model.regionsIn(pi).len > 0 or app.state.model.gridsIn(pi).len > 0);
+            // Its drawings (figures over it) too: chosen here, they are
+            // what Insert figure places. Also listed under Figures.
+            var drawings: usize = 0;
+            for (app.state.model.figures.items) |f| {
+                if (f.sketch == sk.id) drawings += 1;
+            }
+            const holds = in_home or drawings > 0;
+            if (treeNode(.{ .sketch_def = i }, sk.name, 2, holds, sk.default_name) and holds) {
+                for (app.state.model.figures.items, 0..) |f, fi| {
+                    if (f.sketch != sk.id) continue;
+                    // Salted: the same drawing also has a row under Figures.
+                    _ = treeNodeSalted(.{ .figure_def = fi }, f.name, 3, false, f.default_name, 0x5f20);
+                }
+                if (in_home) parentChildren(pi, 3);
+            }
+        }
+    };
+    // Always listed: where figures are imported into.
+    if (treeNode(.figures, "Figures", 1, app.state.model.figures.items.len > 0, false)) {
+        for (app.state.model.figures.items, 0..) |f, i| _ = treeNode(.{ .figure_def = i }, f.name, 2, false, f.default_name);
+    }
+    if (app.state.model.image_files.items.len > 0) if (treeNode(.image_files, "Images", 1, true, false)) {
+        for (app.state.model.image_files.items, 0..) |f, i| _ = treeNode(.{ .image_file = i }, f.name, 2, false, false);
+    };
+    // Always listed: where 3D references are added.
+    if (treeNode(.references3d, "3D references", 1, app.state.model.references3d.items.len > 0, false)) {
+        for (app.state.model.references3d.items, 0..) |r, i| _ = treeNode(.{ .reference3d = i }, r.name, 2, false, false);
+    }
+    // Every constraint, wherever it is and whether what it names is still
+    // there (the owner, 2026-11-24): one place to choose any of them.
+    if (app.state.model.constraints.items.len > 0) if (treeNode(.constraints, "Constraints", 1, true, false)) {
+        for (app.state.model.constraints.items) |c| {
+            var b: [300]u8 = undefined;
+            _ = treeNode(.{ .constraint = c.id }, app.constraintText(&b, c), 2, false, false);
+        }
+    };
+    sheet_view.sheetsTree();
+    // The first-order flows (the owner, 2026-12-05): objects of their own,
+    // each with its tracks in order; one with none is unplaced. A track's
+    // own flow is its track's, not listed here (an unplaced one is: its
+    // track has gone). Always listed: where new flows are made.
+    var listed: usize = 0;
+    for (app.state.model.flows.items) |f| {
+        if (f.first_order or f.tracks.items.len == 0) listed += 1;
+    }
+    if (treeNode(.flows, "Flows", 1, listed > 0, false)) {
+        for (app.state.model.flows.items) |f| {
+            if (!(f.first_order or f.tracks.items.len == 0)) continue;
+            var lb: [96]u8 = undefined;
+            const label = if (f.tracks.items.len == 0) std.fmt.bufPrint(&lb, "{s} · unplaced", .{f.name}) catch f.name else f.name;
+            if (!treeNodeSalted(.{ .flow = f.id }, label, 2, f.tracks.items.len > 0, false, 0)) continue;
+            for (f.tracks.items) |tid| if (app.state.model.trackById(tid)) |t| {
+                var tb: [160]u8 = undefined;
+                const name = trackPlaceLabel(&tb, t);
+                // Salted: the same track also has a row on its panel.
+                _ = treeNodeSalted(.{ .region = .{ .parent = t.parent, .region = t.region } }, name, 3, false, false, 0x5f10);
+            };
+        }
+    }
+}
+
+/// A table's columns as typed: "auto" (or empty, "*") shares what is
+/// left, "2*" takes two shares, a number is a width in mm.
+fn tableColumnsText(cols: []const layout.model.TableColumn) []const u8 {
+    const ar = dvui.currentWindow().arena();
+    var out: std.ArrayList(u8) = .empty;
+    for (cols, 0..) |c, k| {
+        if (k > 0) out.appendSlice(ar, ", ") catch {};
+        if (c.width > 0) out.print(ar, "{d}", .{c.width}) catch {} else if (c.share != 1) out.print(ar, "{d}*", .{c.share}) catch {} else out.appendSlice(ar, "auto") catch {};
+    }
+    return out.items;
+}
+
+fn parseTableColumns(text: []const u8) ?[]const layout.model.TableColumn {
+    const ar = dvui.currentWindow().arena();
+    var out: std.ArrayList(layout.model.TableColumn) = .empty;
+    var it = std.mem.splitScalar(u8, text, ',');
+    while (it.next()) |raw| {
+        const t = std.mem.trim(u8, raw, " ");
+        if (t.len == 0 or std.mem.eql(u8, t, "auto") or std.mem.eql(u8, t, "*")) {
+            out.append(ar, .{}) catch return null;
+        } else if (t[t.len - 1] == '*') {
+            const v = std.fmt.parseFloat(f64, std.mem.trim(u8, t[0 .. t.len - 1], " ")) catch return null;
+            out.append(ar, .{ .share = v }) catch return null;
+        } else {
+            const v = std.fmt.parseFloat(f64, std.mem.trimEnd(u8, std.mem.trimEnd(u8, t, "m"), " ")) catch return null;
+            if (!(v > 0)) return null;
+            out.append(ar, .{ .width = v }) catch return null;
+        }
+    }
+    return if (out.items.len > 0) out.items else null;
+}
+
+/// A table's layout properties (columns, padding, rules), from `n`; true
+/// when `t` was changed.
+pub fn tableLayoutProps(t: *layout.model.TileTable, n: usize) bool {
+    var changed = false;
+    if (app.textProp("Columns", tableColumnsText(t.columns), n)) |typed| {
+        if (parseTableColumns(typed)) |cols| {
+            t.columns = cols;
+            changed = true;
+        } else app.tell("Columns: widths in mm, or auto (or 2* for two shares of what is left), separated by commas. ");
+    }
+    if (app.numberProp("Padding, mm", t.padding, 0, 100, n + 1)) |v| {
+        t.padding = v;
+        changed = true;
+    }
+    inline for (.{ .{ "Rule under the header", "header" }, .{ "Rules between rows", "rows" }, .{ "Rules between columns", "columns" }, .{ "Frame", "frame" } }, 0..) |r, i| {
+        var on = @field(t.rules, r[1]);
+        if (app.tcheckbox(@src(), &on, r[0], .{ .id_extra = n + 2 + i })) {
+            @field(t.rules, r[1]) = on;
+            changed = true;
+        }
+    }
+    if (changed and t.pen == .none) t.pen = tablePen();
+    return changed;
+}
+
+/// The pen tables' rules are drawn in: the document's first stroke style,
+/// else a new hairline one.
+pub fn tablePen() layout.model.ObjectId {
+    if (app.state.model.stroke_styles.items.len > 0) return app.state.model.stroke_styles.items[0].id;
+    return app.act(.addStrokeStyle, .{ "Table rule", layout.figure.Stroke{ .color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b }, .width = 0.25 } }) catch .none;
+}
+
+/// A table on a workspace or panel (plan 4): where it sits, its sheet
+/// range and its layout.
+pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
+    const saved_group = app.pushGroup("table");
+    defer app.popGroup(saved_group);
+    const m = &app.state.model;
+    const t = for (m.tablesIn(parent)) |ct| {
+        if (ct.id == id) break ct;
+    } else return;
+    var next = t;
+    var changed = false;
+    if (app.textProp("Name", t.name, 1)) |name| {
+        next.name = name;
+        changed = true;
+    }
+    if (app.numberProp("Left, mm", t.origin.x, -100000, 100000, 2)) |v| {
+        next.origin.x = v;
+        changed = true;
+    }
+    if (app.numberProp("Top, mm", t.origin.y, -100000, 100000, 3)) |v| {
+        next.origin.y = v;
+        changed = true;
+    }
+    if (app.numberProp("Width, mm", t.width, 1, 100000, 4)) |v| {
+        next.width = v;
+        changed = true;
+    }
+    if (m.sheetIndex(t.source.sheet)) |si| app.propText("Sheet", "{s}", .{m.sheets.items[si].name}, 5) else app.propText("Sheet", "none (removed)", .{}, 5);
+    inline for (.{ .{ "First row", "first_row" }, .{ "First column", "first_col" }, .{ "Rows shown", "rows" }, .{ "Columns shown", "cols" } }, 0..) |f, i| {
+        const shown: f64 = @floatFromInt(@field(t.source, f[1]) + @as(u32, if (i < 2) 1 else 0));
+        if (app.numberProp(f[0], shown, if (i < 2) 1 else 0, 100000, 6 + i)) |v| {
+            const k: u32 = @intFromFloat(@max(0, @round(v)));
+            @field(next.source, f[1]) = if (i < 2) k -| 1 else k;
+            changed = true;
+        }
+    }
+    var header = t.source.header;
+    if (app.tcheckbox(@src(), &header, "Header of column names", .{ .id_extra = 10 })) {
+        next.source.header = header;
+        changed = true;
+    }
+    if (tableLayoutProps(&next.table, 11)) changed = true;
+    if (changed) app.actM(app.mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next }) catch app.tell("That table cannot be set so. ");
+    app.keyButton(@src(), "remove-table", 0, .{ .id_extra = 30, .expand = .horizontal, .margin = .{ .y = 8 } });
+}
+
+/// A track's name with where it is: its panel's name, unless it lies on
+/// the canvas or a frame itself.
+pub fn trackPlaceLabel(buf: []u8, t: layout.model.TrackRef) []const u8 {
+    const name = app.state.model.regionsIn(t.parent)[t.region].name;
+    const pi = t.parent.panelIndex() orelse return name;
+    return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, app.state.model.panels.items[pi].name }) catch name;
+}
+
+/// The worksheet's branch: its panels, their labels, regions, rows and
+/// tiles.
+fn worksheetTree() void {
+    // A canvas: each space (the canvas, then its frames) with its groups,
+    // its loose objects and its panels.
+    if (app.state.model.spaces.items.len > 0) {
+        var tb: [64]u8 = undefined;
+        for (app.state.model.spaces.items, 0..) |sp, si| {
+            // A sketch's own space is the sketch's, under Sketches; a
+            // flow's, the flow's, under Flows.
+            if (sp.own()) continue;
+            const title = if (app.state.model.isCanvas(si)) std.fmt.bufPrint(&tb, "Canvas, {s}", .{app.state.model.units.symbol()}) catch "Canvas" else sp.name;
+            if (!treeNode(.{ .space = si }, title, 1, true, sp.default_name)) continue;
+            for (sp.groups.items) |g| {
+                if (app.state.model.parentGroup(g.id) == null) groupTree(g.id, 2);
+            }
+            for (sp.views.items, 0..) |sv, vi| _ = treeNode(.{ .view = .{ .space = si, .index = vi } }, sv.name, 2, false, false);
+            for (sp.images.items, 0..) |im, ii| {
+                var ib: [96]u8 = undefined;
+                _ = treeNode(.{ .image = .{ .space = si, .index = ii } }, std.fmt.bufPrint(&ib, "Image {s}", .{im.name}) catch im.name, 2, false, false);
+            }
+            for (sp.figure_places.items, 0..) |fp, k| {
+                var fb: [96]u8 = undefined;
+                _ = treeNode(.{ .figure_place = .{ .space = si, .index = k } }, std.fmt.bufPrint(&fb, "Figure {s}", .{fp.name}) catch fp.name, 2, false, false);
+            }
+            parentChildren(.{ .space = si }, 2);
+            for (app.state.model.panels.items, 0..) |panel, pi| {
+                if (panel.space != sp.id) continue;
+                if (!treeNode(.{ .panel = pi }, panel.name, 2, hasChildren(panel), panel.default_name)) continue;
+                parentChildren(.{ .panel = pi }, 3);
+            }
+        }
+        return;
+    }
+    const sheet = app.state.model.sheet;
+    if (!treeNode(.worksheet, sheet.name, 1, app.state.model.panels.items.len > 0, sheet.default_name)) return;
+    for (app.state.model.panels.items, 0..) |panel, pi| {
+        if (!treeNode(.{ .panel = pi }, panel.name, 2, hasChildren(panel), panel.default_name)) continue;
+        parentChildren(.{ .panel = pi }, 3);
+    }
+}
+
+/// A group in the tree: its name and size, and the groups nested in it.
+fn groupTree(id: layout.model.ObjectId, d: usize) void {
+    const g = app.state.model.group(id) orelse return;
+    var tb: [96]u8 = undefined;
+    var nested = false;
+    for (g.members.items) |mb| {
+        if (app.state.model.group(mb) != null) nested = true;
+    }
+    const text = std.fmt.bufPrint(&tb, "Group “{s}” ({d})", .{ g.name, g.members.items.len }) catch g.name;
+    if (!treeNode(.{ .group = id }, text, d, nested, false)) return;
+    for (g.members.items) |mb| {
+        if (app.state.model.group(mb) != null) groupTree(mb, d + 1);
+    }
+}
+
+fn hasChildren(panel: layout.model.Panel) bool {
+    return panel.regions.items.len > 0 or panel.art.items.len > 0 or panel.grids.items.len > 0 or panel.tables.items.len > 0;
+}
+
+/// A panel's art, or a workspace's or a panel's grids and content layouts
+/// (with their rows and tiles), in the tree, from depth `d`.
+fn parentChildren(pi: Parent, d: usize) void {
+    var name_buf: [64]u8 = undefined;
+    {
+        if (pi.panelIndex()) |pn| for (app.state.model.panels.items[pn].art.items, 0..) |pa, ai| {
+            _ = treeNode(.{ .art = .{ .panel = pn, .index = ai } }, pa.name, d, false, false);
+        };
+        for (app.state.model.gridsIn(pi), 0..) |g, gi| _ = treeNode(.{ .grid = .{ .parent = pi, .index = gi } }, g.name, d, false, g.default_name);
+        for (app.state.model.tablesIn(pi)) |t| _ = treeNode(.{ .table = .{ .parent = pi, .id = t.id } }, t.name, d, false, false);
+        for (app.state.model.regionsIn(pi), 0..) |region, ri| {
+            // The rows lying in it; in a thread, numbered through the
+            // thread's flow, and named by their place in this track.
+            const here = flow_edit.tracksIn(pi, ri);
+            // A track is one line: its keys straight under it, no row.
+            const one = region.kind == .track;
+            const has = if (one) for (here) |pt| {
+                if (segmentFilled(pi, pt)) break true;
+            } else false else here.len > 0;
+            if (!treeNode(.{ .region = .{ .parent = pi, .region = ri } }, region.name, d, has, false)) continue;
+            for (here) |pt| {
+                const rowi = pt.track;
+                const flow_ri = pt.region;
+                const title = std.fmt.bufPrint(&name_buf, "{s} {d}", .{ app.trackWord(region.major()), pt.local + 1 }) catch "Row";
+                // What the flow put in this segment, from the last solve.
+                const placed_items: []const layout.place.PlacedItem = if (app.placedOf(pi)) |pl| pl.items else &.{};
+                const filled = segmentFilled(pi, pt);
+                if (!one) if (!treeNode(.{ .row = .{ .parent = pt.flow_parent, .region = flow_ri, .row = rowi } }, title, d + 1, filled, false)) continue;
+                for (placed_items) |it| {
+                    if (!it.flow_parent.eql(pt.flow_parent) or it.region != flow_ri or it.segment != rowi) continue;
+                    // Blanks, runs and breaks are not things to select here.
+                    const id = (flow_edit.modelItem(pi, it) orelse continue).tileOf() orelse continue;
+                    if (app.state.model.proto(app.state.model.tileConst(id).prototype).spacer) continue;
+                    const t = app.state.model.tileConst(id);
+                    const tracks = app.state.model.prototypeOf(id).tracks;
+                    const empty: []u8 = &.{};
+                    const legend: []u8 = if (tracks.len > 0) (app.state.model.tileTrackText(dvui.currentWindow().arena(), id, tracks[0].id) catch empty) else empty;
+                    // One line in the tree.
+                    for (legend) |*ch| if (ch.* == '\n') {
+                        ch.* = ' ';
+                    };
+                    const text = std.fmt.bufPrint(&name_buf, "{s}  {s}", .{ t.designator, legend }) catch t.designator;
+                    _ = treeNode(.{ .tile = id }, text, if (one) d + 1 else d + 2, false, false);
+                }
+            }
+        }
+    }
+}
+
+/// Whether placed segment `pt` (on panel `pi`) holds anything but breaks,
+/// from the last solve.
+fn segmentFilled(pi: Parent, pt: layout.place.PlacedTrack) bool {
+    const placed_items: []const layout.place.PlacedItem = if (app.placedOf(pi)) |pl_| pl_.items else &.{};
+    for (placed_items) |it| {
+        if (it.flow_parent.eql(pt.flow_parent) and it.region == pt.region and it.segment == pt.track and !flow_edit.isBreak(pi, it)) return true;
+    }
+    return false;
+}
+
+/// One tree row: an open/close arrow when it has children, and its name,
+/// highlighted when it is the context and in italic when the app chose it.
+/// Returns whether it is open.
+pub fn treeNode(ctx: app.Context, text: []const u8, depth: usize, has_children: bool, default: bool) bool {
+    return treeNodeSalted(ctx, text, depth, has_children, default, 0);
+}
+
+/// A tree row; `salt` tells apart two rows for one context (a track under
+/// its panel and under its flow).
+/// The Browser's path to the node being drawn, by depth, for its tag.
+var tree_path: [12][]const u8 = @splat("");
+
+fn treePathTag(depth: usize, text: []const u8, suffix: []const u8) []const u8 {
+    const d = @min(depth, tree_path.len - 1);
+    tree_path[d] = text;
+    var w: std.Io.Writer.Allocating = .init(dvui.currentWindow().arena());
+    w.writer.writeAll("tree") catch {};
+    for (tree_path[0 .. d + 1]) |part| w.writer.print("/{s}", .{part}) catch {};
+    w.writer.writeAll(suffix) catch {};
+    return w.written();
+}
+
+fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children: bool, default: bool, salt: u64) bool {
+    const key = ctx.key();
+    const fkey = foldKey(ctx);
+    const d = @min(depth, tree_chain.len - 1);
+    const node_tag = treePathTag(depth, text, "");
+    const id: usize = @truncate(key ^ salt);
+    const filtering = tree_filter_len > 0;
+    // While filtering: a row shows when its name matches, or (as the last
+    // frame found) something inside it does; every branch is walked.
+    // (A row shown twice, a track under its panel and its flow, is told
+    // apart by its salt.)
+    const vkey = fkey ^ salt;
+    const matches = filtering and std.ascii.findIgnoreCase(text, treeFilter()) != null;
+    if (matches) for (tree_vis_chain[0..d]) |k| {
+        if (k != 0) tree_filter_next.put(app.state.gpa, k, {}) catch {};
+    };
+    tree_chain[d] = fkey;
+    @memset(tree_chain[d + 1 ..], 0);
+    tree_vis_chain[d] = vkey;
+    @memset(tree_vis_chain[d + 1 ..], 0);
+    if (filtering and !matches and !tree_filter_seen.contains(vkey)) return true;
+    const open = if (filtering) true else foldOpen(fkey, d, foldDefault(ctx));
+    // The row that holds the context, while it is closed: where the
+    // context is, derived from it each frame.
+    const holds = has_children and !open and tree_part_current and selPathHas(fkey);
+    const selected = app.state.context.eql(ctx);
+    if (tree_part_current) tree_rows.append(app.state.gpa, .{ .ctx = ctx, .fkey = fkey, .depth = depth, .has_children = has_children, .open = open, .match = matches }) catch {};
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, treerow.rowOptions(depth, id, if (selected) app.colors.accent_tint else if (holds) dvui.themeGet().focus.opacity(0.16) else null));
+    defer row.deinit();
+    if ((selected or holds) and tree_scroll_due) {
+        tree_scroll_due = false;
+        dvui.scrollTo(.{ .screen_rect = row.data().borderRectScale().r });
+    }
+    if (has_children) {
+        var chev = treerow.chevron;
+        chev.tag = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}#open", .{node_tag}) catch null;
+        if (app.tbuttonIcon(@src(), if (open) ui_labels.get("tree.close") else ui_labels.get("tree.open"), if (open) dvui.entypo.chevron_small_down else dvui.entypo.chevron_small_right, .{}, if (holds) .{ .fill_color = .{ .color = dvui.themeGet().focus } } else .{}, chev)) {
+            // Alt+click: the whole branch, as in most design apps.
+            setFold(fkey, !open, dvui.currentWindow().modifiers.alt());
+            focusBrowser();
+        }
+    } else treerow.noChevron();
+    const flagged = switch (ctx) {
+        .panel => |pi| app.panelIssue(pi) != null,
+        .constraint => |cid| if (app.constraintById(cid)) |c| constrain.abandoned(&app.state.model, c) or app.constraintIssue(cid) != null else false,
+        else => false,
+    };
+    var label_wd: dvui.WidgetData = undefined;
+    defer if (selected) treerow.chosenBar(&label_wd, app.colors.accent);
+    // The row's kind and what it holds, after its name (drawn when the
+    // name is, below).
+    defer {
+        const k = rowKind(ctx);
+        treerow.kind(if (std.mem.eql(u8, k, text)) "" else k);
+        var cb: [24]u8 = undefined;
+        treerow.figure(if (insideCount(ctx)) |n| (std.fmt.bufPrint(&cb, "{d}", .{n}) catch "") else "");
+    }
+    if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{
+        .data_out = &label_wd,
+        .tag = node_tag,
+        // While filtering, the rows shown only for what is inside them dimmed.
+        .color_text = if (flagged) .{ .color = app.colors.overflow } else if (filtering and !matches) .{ .color = dvui.themeGet().color(.control, .text).opacity(0.55) } else null,
+        .padding = treerow.name_padding,
+        .gravity_y = 0.5,
+        .font = app.styled(if (depth == 0) .theme(.heading) else .theme(.body), default),
+    })) {
+        // Twice on a canvas or a frame: its view fills the window (or the
+        // splits come back). Twice on a sketch (or an inset of one): the
+        // sketch editor, its own space in a tab of the active window.
+        const now = std.Io.Clock.awake.now(dvui.io).toMilliseconds();
+        if (tree_click.key == key and now - tree_click.ms < 400) {
+            tree_click = .{};
+            switch (ctx) {
+                .space => |sp| app.showSpaceViewport(sp),
+                .sheet => |sh| sheet_view.showSheetView(sh),
+                .sketch_def => |si| {
+                    app.open_sketch_pending = si;
+                    dvui.refresh(null, @src(), null);
+                    return open;
+                },
+                .sketch => |v| {
+                    app.editInOwnSpace(.{ .space = v.space, .index = v.index });
+                    return open;
+                },
+                .flow => |fid| {
+                    flow_view.open_flow_pending = fid;
+                    dvui.refresh(null, @src(), null);
+                    return open;
+                },
+                else => {},
+            }
+        } else tree_click = .{ .key = key, .ms = now };
+        chooseInBrowser(ctx);
+    }
+    return open;
+}
+
+/// What a Browser row is, for its kind column: an object's kind; nothing
+/// for a list of them (its name says it).
+fn rowKind(ctx: app.Context) []const u8 {
+    return switch (ctx) {
+        .sketches, .figures, .image_files, .references3d, .prototypes, .flows, .sheets, .styles, .templates, .processes, .plans, .materials, .constraints, .file, .extensions => "",
+        // Its version, where the kind would go.
+        .extension => |i| if (i < wasm_widgets.exts.len) wasm_widgets.exts[i].version else "",
+        else => ctx.kindName(),
+    };
+}
+
+/// How many objects a Browser row holds, where it is a list or a
+/// container; null where that says nothing (a style, a tile).
+fn insideCount(ctx: app.Context) ?usize {
+    const m = &app.state.model;
+    return switch (ctx) {
+        .sketches => m.sketches.items.len,
+        .figures => m.figures.items.len,
+        .image_files => m.image_files.items.len,
+        .prototypes => m.prototypes.items.len,
+        .flows => m.flows.items.len,
+        .sheets => m.sheets.items.len,
+        .styles => m.styles.items.len,
+        .templates => m.templates.items.len,
+        .processes => m.processes.items.len,
+        .plans => m.plans.items.len,
+        .materials => m.materials.items.len,
+        .constraints => m.constraints.items.len,
+        .extensions => wasm_widgets.loaded().len,
+        .space => |si| blk: {
+            if (si >= m.spaces.items.len) break :blk null;
+            const sp = &m.spaces.items[si];
+            var n: usize = sp.regions.items.len + sp.grids.items.len + sp.images.items.len + sp.figure_places.items.len + sp.sketch_views.items.len + sp.views.items.len;
+            for (m.panels.items) |p| {
+                if (p.space == sp.id) n += 1;
+            }
+            break :blk n;
+        },
+        .panel => |pi| if (pi < m.panels.items.len) m.panels.items[pi].regions.items.len + m.panels.items[pi].grids.items.len + m.panels.items[pi].art.items.len else null,
+        .sketch_def => |i| blk: {
+            if (i >= m.sketches.items.len) break :blk null;
+            var n: usize = 0;
+            for (m.figures.items) |f| {
+                if (f.sketch == m.sketches.items[i].id) n += 1;
+            }
+            break :blk if (n > 0) n else null;
+        },
+        else => null,
+    };
+}
+
+/// When and which Browser row was last clicked, for double-clicks.
+var tree_click: struct { key: u64 = 0, ms: i64 = 0 } = .{};
+
+/// A context chosen in the Browser, by a click or its keys: shown where it
+/// lies, the Browser keeping the keyboard (Enter hands it to the canvas;
+/// keys it does not take, Delete among them, still reach the canvas).
+fn chooseInBrowser(ctx: app.Context) void {
+    app.state.context = ctx;
+    app.bringUpContext(ctx);
+    focusBrowser();
+}
+
+// The Browser's folds --------------------------------------------------------
+//
+// A node opens or closes only when the user says: its chevron, Alt+click
+// for its whole branch, Reveal in Browser, the Browser's keys. Nothing
+// chosen on the canvas or made opens anything (the owner, 2026-12-02);
+// instead the closed row that holds the context is tinted, its chevron in
+// the accent colour, derived from the context each frame. Each word on a
+// node is stamped with when it was said, so a branch closed later outranks
+// a node inside it opened earlier, with nothing walked. They are kept in
+// the file with its views.
+
+/// What was said of a node (`foldKey`): itself, and its whole branch.
+pub const Fold = struct {
+    open: bool = false,
+    at: u64 = 0,
+    branch_open: bool = false,
+    branch_at: u64 = 0,
+};
+
+/// The stamp of the last fold said.
+pub var fold_clock: u64 = 0;
+
+/// The fold keys of the rows drawn above the one being drawn, by depth;
+/// and the same with each row's salt, for the filter.
+var tree_chain: [16]u64 = @splat(0);
+
+var tree_vis_chain: [16]u64 = @splat(0);
+
+/// A node's own key for its fold: by the object's id where it has one, so a
+/// fold stays with its object when others before it go.
+pub fn foldKey(ctx: app.Context) u64 {
+    const m = &app.state.model;
+    var h: std.hash.Wyhash = .init(0xf01d);
+    switch (ctx) {
+        .panel => |pi| if (pi < m.panels.items.len and m.panels.items[pi].id != .none) {
+            std.hash.autoHash(&h, @as(u8, 1));
+            std.hash.autoHash(&h, m.panels.items[pi].id);
+            return h.final();
+        },
+        .space => |si| if (si < m.spaces.items.len and m.spaces.items[si].id != .none) {
+            std.hash.autoHash(&h, @as(u8, 2));
+            std.hash.autoHash(&h, m.spaces.items[si].id);
+            return h.final();
+        },
+        .region => |r| if (regionId(r.parent, r.region)) |rid| {
+            std.hash.autoHash(&h, @as(u8, 3));
+            std.hash.autoHash(&h, rid);
+            return h.final();
+        },
+        .row => |r| if (regionId(r.parent, r.region)) |rid| {
+            std.hash.autoHash(&h, @as(u8, 4));
+            std.hash.autoHash(&h, rid);
+            std.hash.autoHash(&h, r.row);
+            return h.final();
+        },
+        else => {},
+    }
+    return ctx.key();
+}
+
+fn regionId(p: Parent, region: usize) ?layout.model.ObjectId {
+    if (!app.state.model.hasParent(p)) return null;
+    const rs = app.state.model.regionsIn(p);
+    if (region >= rs.len or rs[region].id == .none) return null;
+    return rs[region].id;
+}
+
+/// How a node starts before anything is said of it: the current part with
+/// its worksheet, canvas and frames open; everything in them closed.
+fn foldDefault(ctx: app.Context) bool {
+    return switch (ctx) {
+        .file => tree_part_current,
+        .worksheet, .space => true,
+        else => false,
+    };
+}
+
+/// Whether node `fkey` at `depth` is open: the latest word said of it or of
+/// a branch it lies in, else its default.
+fn foldOpen(fkey: u64, depth: usize, default: bool) bool {
+    var open = default;
+    var at: u64 = 0;
+    if (app.state.expanded.get(fkey)) |f| if (f.at > 0) {
+        open = f.open;
+        at = f.at;
+    };
+    for (tree_chain[0..@min(depth, tree_chain.len)]) |k| {
+        if (k == 0) continue;
+        const f = app.state.expanded.get(k) orelse continue;
+        if (f.branch_at > at) {
+            open = f.branch_open;
+            at = f.branch_at;
+        }
+    }
+    return open;
+}
+
+/// Node `fkey` opened or closed by the user, with its branch too when
+/// `branch`.
+fn setFold(fkey: u64, open: bool, branch: bool) void {
+    fold_clock += 1;
+    const gop = app.state.expanded.getOrPut(app.state.gpa, fkey) catch return;
+    if (!gop.found_existing) gop.value_ptr.* = .{};
+    gop.value_ptr.open = open;
+    gop.value_ptr.at = fold_clock;
+    if (branch) {
+        gop.value_ptr.branch_open = open;
+        gop.value_ptr.branch_at = fold_clock;
+    }
+    dvui.refresh(null, @src(), null);
+}
+
+/// The fold keys of the Browser nodes the context lies inside (in the
+/// current part), outermost first.
+fn selPath(buf: []u64) []u64 {
+    var n: usize = 0;
+    const add = struct {
+        fn f(b: []u64, len: *usize, c: app.Context) void {
+            if (len.* < b.len) {
+                b[len.*] = foldKey(c);
+                len.* += 1;
+            }
+        }
+    }.f;
+    add(buf, &n, .file);
+    const m = &app.state.model;
+    const ParentPath = struct {
+        fn of(b: []u64, len: *usize, p: Parent) void {
+            const mm = &app.state.model;
+            if (!mm.hasParent(p)) return;
+            add(b, len, .worksheet);
+            switch (p) {
+                .space => |si| add(b, len, .{ .space = si }),
+                .panel => |pi| {
+                    if (mm.spaceIndex(mm.panels.items[pi].space)) |si| add(b, len, .{ .space = si });
+                    add(b, len, .{ .panel = pi });
+                },
+            }
+        }
+    };
+    switch (app.state.context) {
+        .tile => |t| if (app.findTile(t)) |f| {
+            ParentPath.of(buf, &n, f.parent);
+            add(buf, &n, .{ .region = .{ .parent = f.parent, .region = f.tile.region } });
+            add(buf, &n, .{ .row = .{ .parent = f.parent, .region = f.tile.region, .row = f.tile.row } });
+        },
+        .row => |r| {
+            ParentPath.of(buf, &n, r.parent);
+            add(buf, &n, .{ .region = .{ .parent = r.parent, .region = r.region } });
+        },
+        .region => |r| ParentPath.of(buf, &n, r.parent),
+        .grid => |g| ParentPath.of(buf, &n, g.parent),
+        .panel => |pi| if (pi < m.panels.items.len) {
+            add(buf, &n, .worksheet);
+            if (m.spaceIndex(m.panels.items[pi].space)) |si| add(buf, &n, .{ .space = si });
+        },
+        .art => |a| ParentPath.of(buf, &n, .{ .panel = a.panel }),
+        .view => |s| for ([_]app.Context{ .worksheet, .{ .space = s.space } }) |c| add(buf, &n, c),
+        .image => |s| for ([_]app.Context{ .worksheet, .{ .space = s.space } }) |c| add(buf, &n, c),
+        .figure_place => |s| for ([_]app.Context{ .worksheet, .{ .space = s.space } }) |c| add(buf, &n, c),
+        .group => |g| {
+            for (m.spaces.items, 0..) |sp, si| for (sp.groups.items) |gg| if (gg.id == g) add(buf, &n, .{ .space = si });
+            var up = m.parentGroup(g);
+            while (up) |u| : (up = m.parentGroup(u)) add(buf, &n, .{ .group = u });
+        },
+        .prototype => add(buf, &n, .prototypes),
+        .style => add(buf, &n, .styles),
+        .template => add(buf, &n, .templates),
+        .process => add(buf, &n, .processes),
+        .plan => add(buf, &n, .plans),
+        .material => add(buf, &n, .materials),
+        .sketch_def => add(buf, &n, .sketches),
+        .figure_def => add(buf, &n, .figures),
+        .image_file => add(buf, &n, .image_files),
+        .reference3d => add(buf, &n, .references3d),
+        .constraint => add(buf, &n, .constraints),
+        .flow => add(buf, &n, .flows),
+        .sheet => add(buf, &n, .sheets),
+        else => {},
+    }
+    return buf[0..n];
+}
+
+/// The context's path this frame (`treeContent` works it out).
+var tree_sel_path: [16]u64 = undefined;
+
+var tree_sel_len: usize = 0;
+
+pub fn selPathHas(fkey: u64) bool {
+    return std.mem.indexOfScalar(u64, tree_sel_path[0..tree_sel_len], fkey) != null;
+}
+
+/// `browser.reveal`: the Browser opened down to the context (the user's
+/// own opening, so it stays) and scrolled to it.
+pub fn revealInBrowser() void {
+    var buf: [16]u64 = undefined;
+    for (selPath(&buf)) |k| setFold(k, true, false);
+    tree_scroll_due = true;
+    if (!app.tree_pane.drawn()) app.applyTab(&app.tree_pane, .toggle);
+    dvui.refresh(null, @src(), null);
+}
+
+/// `browser.collapse`: every branch of the current part closed, its
+/// worksheet, canvas and frames left open (the context's row is then
+/// marked where it lies).
+pub fn collapseBrowser() void {
+    const top = foldKey(.file);
+    setFold(top, false, true);
+    setFold(top, true, false);
+    setFold(foldKey(.worksheet), true, false);
+    for (0..app.state.model.spaces.items.len) |si| setFold(foldKey(.{ .space = si }), true, false);
+    tree_scroll_due = true;
+}
+
+/// A Browser row as drawn this frame (the current part's), for its keys.
+const TreeRow = struct { ctx: app.Context, fkey: u64, depth: usize, has_children: bool, open: bool, match: bool };
+
+pub var tree_rows: std.ArrayList(TreeRow) = .empty;
+
+/// The context last seen by the Browser: when it changes, the Browser
+/// scrolls just enough to show its row (or the closed row holding it).
+var tree_seen: ?app.Context = null;
+
+var tree_scroll_due = false;
+
+/// The Browser's body, which takes the keyboard after a choice in it.
+var tree_box_id: ?dvui.Id = null;
+
+pub fn browserFocused() bool {
+    const id = tree_box_id orelse return false;
+    return dvui.focusedWidgetId() == id;
+}
+
+fn focusBrowser() void {
+    if (tree_box_id) |id| dvui.focusWidget(id, null, null);
+}
+
+/// The Browser's filter: rows whose names hold it, with the rows they lie
+/// in; what showed last frame says which rows hold a match.
+var tree_filter_buf: [64]u8 = undefined;
+
+var tree_filter_len: usize = 0;
+
+var tree_filter_seen: std.AutoHashMapUnmanaged(u64, void) = .empty;
+
+var tree_filter_next: std.AutoHashMapUnmanaged(u64, void) = .empty;
+
+fn treeFilter() []const u8 {
+    return tree_filter_buf[0..tree_filter_len];
+}
+
+/// The row the Browser's keys start from: the context's, else the closed
+/// row holding it.
+fn browserCurrent() ?usize {
+    for (tree_rows.items, 0..) |r, i| if (r.ctx.eql(app.state.context)) return i;
+    for (tree_rows.items, 0..) |r, i| if (r.has_children and !r.open and selPathHas(r.fkey)) return i;
+    return null;
+}
+
+/// A Browser key: whether it was one, done.
+pub fn browserKey(e: *dvui.Event) bool {
+    if (e.handled or !browserFocused()) return false;
+    const inv = keymap.match1(e, kmode("browser")) orelse return false;
+    return browserAction(inv);
+}
+
+fn browserAction(inv: keymap.Invocation) bool {
+    const rows = tree_rows.items;
+    if (inv.action == kact("browser.leave")) {
+        app.canvas_focus_next = true;
+        dvui.refresh(null, @src(), null);
+        return true;
+    }
+    if (inv.action == kact("browser.collapse")) {
+        collapseBrowser();
+        return true;
+    }
+    if (inv.action != kact("browser.move") or rows.len == 0) return false;
+    const cur = browserCurrent();
+    const to: ?usize = switch (inv.arg) {
+        // Up, down.
+        0 => if (cur) |c| (if (c > 0) c - 1 else c) else rows.len - 1,
+        1 => if (cur) |c| @min(c + 1, rows.len - 1) else 0,
+        // Right: a closed row opens; an open one steps in.
+        2 => blk: {
+            const c = cur orelse break :blk 0;
+            const r = rows[c];
+            if (!r.has_children) break :blk null;
+            if (!r.open) {
+                setFold(r.fkey, true, false);
+                break :blk null;
+            }
+            break :blk if (c + 1 < rows.len and rows[c + 1].depth > r.depth) c + 1 else null;
+        },
+        // Left: an open row closes; a closed one steps out to its parent.
+        3 => blk: {
+            const c = cur orelse break :blk 0;
+            const r = rows[c];
+            if (r.has_children and r.open and !(tree_filter_len > 0)) {
+                setFold(r.fkey, false, false);
+                break :blk null;
+            }
+            var k = c;
+            while (k > 0) {
+                k -= 1;
+                if (rows[k].depth < r.depth) break :blk k;
+            }
+            break :blk null;
+        },
+        4 => 0,
+        5 => rows.len - 1,
+        else => null,
+    };
+    if (to) |t| {
+        chooseInBrowser(rows[t].ctx);
+        tree_scroll_due = true;
+    }
+    dvui.refresh(null, @src(), null);
+    return true;
+}

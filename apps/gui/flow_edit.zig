@@ -9,6 +9,7 @@ const geom = layout.geom;
 const Parent = layout.model.Parent;
 const eq_edit = @import("eq_edit.zig");
 const app = @import("main.zig");
+const ribbon_pane = @import("ribbon_pane.zig");
 
 /// Where things go in: before item `index` of a track's flow.
 /// The flow cursor: in the flow of track `region` of `panel` (the first of
@@ -534,7 +535,7 @@ pub fn validateCursor() void {
 pub fn cursorKeysReach() bool {
     // A drop open with the keyboard (a tool's variant strip takes its
     // numbers): its keys, not the canvas's.
-    if (app.drop_win) |w| if (dvui.focusedSubwindowId() == w) return false;
+    if (ribbon_pane.drop_win) |w| if (dvui.focusedSubwindowId() == w) return false;
     const focused = dvui.focusedWidgetId() orelse return true;
     if (canvas_id != null and focused == canvas_id.?) return true;
     // A button (a ribbon key, a tool's option) keeps the keyboard after

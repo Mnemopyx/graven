@@ -16,7 +16,7 @@ pub const MeshSource = union(enum) {
     plan: ObjectId,
     space: ObjectId,
 
-    fn eql(x: MeshSource, y: MeshSource) bool {
+    pub fn eql(x: MeshSource, y: MeshSource) bool {
         return std.meta.eql(x, y);
     }
 };

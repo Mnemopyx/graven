@@ -13,6 +13,8 @@ const TileId = layout.TileId;
 const Parent = layout.model.Parent;
 const app = @import("main.zig");
 const style_props = @import("style_props.zig");
+const ribbon_pane = @import("ribbon_pane.zig");
+const browser_pane = @import("browser_pane.zig");
 
 fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) void {
     for (m.sheets.items) |*sh| {
@@ -243,8 +245,8 @@ pub fn sheetKindName(id: layout.model.ObjectId) []const u8 {
 /// The sheets, in the Browser: always there, for the built-ins (on its
 /// properties) even before the document has one.
 pub fn sheetsTree() void {
-    if (!app.treeNode(.sheets, "Sheets", 1, app.state.model.sheets.items.len > 0, false)) return;
-    for (app.state.model.sheets.items) |sh| _ = app.treeNode(.{ .sheet = sh.id }, sh.name, 2, false, false);
+    if (!browser_pane.treeNode(.sheets, "Sheets", 1, app.state.model.sheets.items.len > 0, false)) return;
+    for (app.state.model.sheets.items) |sh| _ = browser_pane.treeNode(.{ .sheet = sh.id }, sh.name, 2, false, false);
 }
 
 /// Whether tile `t` is a key a row of sheet `id` names, or beside one.
@@ -1031,19 +1033,19 @@ pub fn makeInterfaceSheet() void {
 /// A legend sheet view's ribbon: its rows, its keys' names, and the canvas
 /// beside it. (No single keys: letters type into the cells.)
 pub fn sheetRibbon() void {
-    var bar = app.keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = 3, .h = 3 }, .gravity_y = 0.5 });
+    var bar = ribbon_pane.keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = 3, .h = 3 }, .gravity_y = 0.5 });
     defer bar.deinit();
-    app.ribbonButton(@src(), "sheet.cell.add-a-row", dvui.entypo.add_to_list, 1);
-    app.ribbonButton(@src(), "sheet.cell.remove-this-row", dvui.entypo.circle_with_minus, 2);
-    app.ribbonGap(3);
-    app.ribbonButton(@src(), "sheet.cell.name-tiles-by-grid-position-r1c1", dvui.entypo.grid, 4);
-    app.ribbonButton(@src(), "sheet.cell.name-tiles-by-their-first-legend", dvui.entypo.text, 5);
-    app.ribbonGap(6);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.add-a-row", dvui.entypo.add_to_list, 1);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.remove-this-row", dvui.entypo.circle_with_minus, 2);
+    ribbon_pane.ribbonGap(3);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-grid-position-r1c1", dvui.entypo.grid, 4);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-their-first-legend", dvui.entypo.text, 5);
+    ribbon_pane.ribbonGap(6);
     // The canvas beside it, to see its keys change.
     const prev = app.state.context;
     defer app.state.context = prev;
     app.state.context = .{ .sheet = app.sheet_sel.sheet };
-    app.ribbonButton(@src(), "sheet.open-it-beside-the-canvas", dvui.entypo.browser, 7);
+    ribbon_pane.ribbonButton(@src(), "sheet.open-it-beside-the-canvas", dvui.entypo.browser, 7);
 }
 
 /// GRAVEN_SAMPLE=tessellation: a new sketch with three closed paths, each
@@ -1126,7 +1128,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             const style = if (app.state.model.styles.items.len > 0) app.state.model.styles.items[0].id else layout.model.StyleId.none;
             const width: f64 = 120;
             const at: geom.Point = .{ .x = app.state.view.cx - width / 2, .y = app.state.view.cy + 40 };
-            const tid = app.act(.addCanvasTable, .{ parent, app.state.model.sheets.items[si].name, at, width, id, style, app.tablePen() }) catch {
+            const tid = app.act(.addCanvasTable, .{ parent, app.state.model.sheets.items[si].name, at, width, id, style, browser_pane.tablePen() }) catch {
                 app.tell("This sheet cannot be placed as a table here. ");
                 return;
             };

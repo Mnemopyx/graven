@@ -16,6 +16,7 @@ const occt3d = @import("graven_occt3d");
 const process = layout.model.process;
 const app = @import("main.zig");
 const flow_edit = @import("flow_edit.zig");
+const ribbon_pane = @import("ribbon_pane.zig");
 
 /// What of context `ctx` (the context now) manufacturing view `v` shows:
 /// its box, when it lies on one of the plan's parts (a part, or what a
@@ -1220,17 +1221,17 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
 /// A manufacturing view's ribbon: its plan's operations, checks and export.
 /// The buttons act on the view's plan (pressed with it as the context).
 pub fn planRibbon() void {
-    var bar = app.keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = 3, .h = 3 }, .gravity_y = 0.5 });
+    var bar = ribbon_pane.keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = 3, .h = 3 }, .gravity_y = 0.5 });
     defer bar.deinit();
     const prev = app.state.context;
     defer app.state.context = prev;
     app.state.context = .{ .plan = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target)) };
-    app.ribbonButton(@src(), "plan.add-an-operation", dvui.entypo.add_to_list, 1);
-    app.ribbonGap(2);
-    app.ribbonButton(@src(), "plan.checks.check-this-plan", dvui.entypo.check, 3);
-    app.ribbonButton(@src(), "plan.checks.clear-results", dvui.entypo.erase, 4);
-    app.ribbonGap(5);
-    app.ribbonButton(@src(), "plan.write-files-for-this-plan", dvui.entypo.save, 6);
+    ribbon_pane.ribbonButton(@src(), "plan.add-an-operation", dvui.entypo.add_to_list, 1);
+    ribbon_pane.ribbonGap(2);
+    ribbon_pane.ribbonButton(@src(), "plan.checks.check-this-plan", dvui.entypo.check, 3);
+    ribbon_pane.ribbonButton(@src(), "plan.checks.clear-results", dvui.entypo.erase, 4);
+    ribbon_pane.ribbonGap(5);
+    ribbon_pane.ribbonButton(@src(), "plan.write-files-for-this-plan", dvui.entypo.save, 6);
 }
 
 /// The context plan's id and a copy of it to change.

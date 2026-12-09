@@ -8,6 +8,7 @@ const Parent = layout.model.Parent;
 const app = @import("main.zig");
 const style_props = @import("style_props.zig");
 const flow_edit = @import("flow_edit.zig");
+const browser_pane = @import("browser_pane.zig");
 
 /// The flow editor's face and size (the owner, 2026-12-05: the face a flow
 /// is edited in is the editor's comfort, not the flow's; its size real
@@ -974,7 +975,7 @@ pub fn flowProperties(id: layout.model.ObjectId) void {
         var nb: [24]u8 = undefined;
         var tb: [160]u8 = undefined;
         const label = std.fmt.bufPrint(&nb, "Track {d}", .{k + 1}) catch "Track";
-        const where = if (m.trackById(tid)) |t| app.trackPlaceLabel(&tb, t) else "missing";
+        const where = if (m.trackById(tid)) |t| browser_pane.trackPlaceLabel(&tb, t) else "missing";
         // Its tracks in order: flow.track.1, flow.track.2 …
         var gb: [32]u8 = undefined;
         const saved = app.pushGroup("flow.track");

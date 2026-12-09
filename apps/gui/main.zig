@@ -81,6 +81,9 @@ const flow_view = @import("flow_view.zig");
 const eq_edit = @import("eq_edit.zig");
 const flow_edit = @import("flow_edit.zig");
 const style_props = @import("style_props.zig");
+const browser_pane = @import("browser_pane.zig");
+const ribbon_pane = @import("ribbon_pane.zig");
+const title_bar = @import("title_bar.zig");
 /// What the GUI tests drive Graven through (apps/gui/test_api.zig).
 pub const testing_api = test_api.testing_api;
 
@@ -190,7 +193,7 @@ const State = struct {
     context: Context = .worksheet,
     /// Browser nodes the user has opened or closed, by fold key
     /// (`foldKey`, `Fold`).
-    expanded: std.AutoHashMapUnmanaged(u64, Fold) = .empty,
+    expanded: std.AutoHashMapUnmanaged(u64, browser_pane.Fold) = .empty,
     status: []const u8 = "",
 };
 
@@ -201,7 +204,7 @@ const Tool = enum { select, construction, add_panel, add_tracks, add_art, select
 /// Apply arms the tool; a drag then lays the array's cells over the area
 /// dragged, as a grid (the shared primitive: its points are the cells'
 /// centres) on the canvas, a frame or a panel.
-var array_tool: struct {
+pub var array_tool: struct {
     cols: u32 = 4,
     rows: u32 = 3,
     /// A polar array: `cols` round a centre, `rows` rings; dragged out
@@ -224,7 +227,7 @@ var join_from: ?struct { parent: Parent, region: usize } = null;
 const ShapeKind = enum { rect, rounded, circle, ellipse, polygon };
 /// A polygon's sides.
 var shape_sides: u32 = 6;
-var shape_kind: ShapeKind = .rounded;
+pub var shape_kind: ShapeKind = .rounded;
 /// A polygon's corners so far, on panel `polygon_panel`, worksheet mm.
 var polygon_pts: std.ArrayList(geom.Point) = .empty;
 var polygon_panel: usize = 0;
@@ -347,11 +350,11 @@ pub const Context = union(enum) {
         return h.final();
     }
 
-    fn eql(a: Context, b: Context) bool {
+    pub fn eql(a: Context, b: Context) bool {
         return std.meta.eql(a, b);
     }
 
-    fn kindName(c: Context) []const u8 {
+    pub fn kindName(c: Context) []const u8 {
         return switch (c) {
             .file => "File",
             .worksheet => "Worksheet",
@@ -809,7 +812,7 @@ fn partIndex(id: u32) ?usize {
 
 /// Makes part `j` the current one: its state into the globals, the one
 /// before's parked. The fonts installed stay the app's.
-fn switchPart(j: usize) void {
+pub fn switchPart(j: usize) void {
     if (j == cur_part or j >= open_parts.items.len) return;
     const fonts = state.fonts;
     // A parked part keeps no lent sheets (they are the other parts'
@@ -1065,7 +1068,7 @@ fn partName(j: usize) []const u8 {
 
 /// What a click in a part not current asked for: that part made active
 /// at the frame's end (its view, or a new tab for it).
-var part_to_activate: ?u32 = null;
+pub var part_to_activate: ?u32 = null;
 
 fn activatePart(id: u32) void {
     const j = partIndex(id) orelse return;
@@ -1435,7 +1438,7 @@ fn projectForPart(make: ?bool) void {
 }
 
 /// The project's name, as the Browser and its home page show it.
-fn projectName() []const u8 {
+pub fn projectName() []const u8 {
     if (!project_open) return "Project";
     return if (project.name.len > 0) project.name else "Untitled project";
 }
@@ -1595,7 +1598,7 @@ fn saveProject() void {
 
 /// The project's home page, in the active window (its tab there if it
 /// has one).
-fn showHome() void {
+pub fn showHome() void {
     ensureProject();
     for (0..docviews.max_views) |k| {
         if (vl.open[k] and vl.views[k].kind == .home) {
@@ -1904,7 +1907,7 @@ fn init(win: *dvui.Window) !void {
     const gpa = win.gpa;
     // The part's own globals as they start: a new part's.
     takeFreshGlobals();
-    initWindowFrame(win);
+    title_bar.initWindowFrame(win);
     // Match the desktop now, then follow its changes.
     main_window = win;
     // The whole interface in DejaVu Sans (`ui_fonts`, set with the theme in
@@ -1961,7 +1964,7 @@ fn startMotd() void {
 }
 
 /// Asking for a new canvas's units, before anything is drawn.
-var canvas_prompt = true;
+pub var canvas_prompt = true;
 /// The units the last canvas was made in: the next one's default. (Kept
 /// for the session; shared preferences will keep it across sessions.)
 var last_units: layout.model.Units = .mm;
@@ -2069,7 +2072,7 @@ pub fn openCanvas() bool {
 }
 
 /// The units lengths are shown and typed in: the sheet's, or the canvas's.
-fn docUnits() layout.model.Units {
+pub fn docUnits() layout.model.Units {
     return if (state.model.has_sheet) state.model.sheet.units else state.model.units;
 }
 
@@ -2246,7 +2249,7 @@ fn startPaneOptions(id: usize, r: dvui.Rect) dvui.Options {
 }
 
 /// View › Display correction… (or D on the start screen) is open.
-var display_window = false;
+pub var display_window = false;
 var display_window_shown = false;
 
 /// The display correction window: midtones (gamma) and the brightest the
@@ -2443,7 +2446,7 @@ var card_px: f32 = 0;
 var size_rect: dvui.Rect = .{};
 
 /// Opens the screen size calibration, the card at the scale in use.
-fn openSizeWindow() void {
+pub fn openSizeWindow() void {
     size_window = true;
     const ns = dvui.windowNaturalScale();
     card_px = display.pxPerMm(ns) * display.card_w_mm;
@@ -2863,7 +2866,7 @@ fn fileIsReadOnly(path: []const u8) bool {
 /// File › Export SVG is asking where to write.
 var export_prompt = false;
 
-fn exportSvg() void {
+pub fn exportSvg() void {
     if (canvas_prompt) return;
     export_prompt = true;
 }
@@ -2884,7 +2887,7 @@ fn exportPanel() ?Parent {
 }
 
 /// The panel a 3MF is made of: the chosen one (only a panel is made).
-fn exportPart() ?usize {
+pub fn exportPart() ?usize {
     return (exportPanel() orelse return null).panelIndex();
 }
 
@@ -4217,10 +4220,10 @@ fn frame() !dvui.App.Result {
     displayWindow();
     sizeWindow();
 
-    if (titleBar()) |r| return r;
+    if (title_bar.titleBar()) |r| return r;
 
     // No document yet: the start screen, none of the canvas's interface.
-    if (!canvas_prompt and !state.model.isEmptyPart() and activeKind() != .home) ribbon();
+    if (!canvas_prompt and !state.model.isEmptyPart() and activeKind() != .home) ribbon_pane.ribbon();
     if (canvas_prompt) {
         startScreen();
         startPrompts();
@@ -4274,7 +4277,7 @@ fn frame() !dvui.App.Result {
     guideBeatDraw();
     logStatus();
     // The ribbon's drops, over the panes.
-    if (!canvas_prompt and !state.model.isEmptyPart()) ribbonDrops();
+    if (!canvas_prompt and !state.model.isEmptyPart()) ribbon_pane.ribbonDrops();
     savePrefsIfChanged();
     updateWindowTitle();
     if (quit_now) return .close;
@@ -4299,7 +4302,7 @@ fn frame() !dvui.App.Result {
 // pane's mode (ghost over the canvas, docked beside it, or hidden), and
 // whose body makes a ghost pane active or ghost again.
 
-var tree_pane: ghost_pane.Pane = .{ .id = "browser", .name = "Browser", .edge = .left, .size = default_tree_width, .look = .{} };
+pub var tree_pane: ghost_pane.Pane = .{ .id = "browser", .name = "Browser", .edge = .left, .size = default_tree_width, .look = .{} };
 /// The right edge holds two panes, one above the other: the tool palette
 /// and the properties. They meet at `tools_height` below the top, which
 /// the grip between their tabs moves.
@@ -4390,7 +4393,7 @@ fn updateWindowTitle() void {
 /// Does `p` now, or first asks about unsaved changes.
 /// A new part, Open and an example add a part: nothing is left. Closing
 /// the part, or Graven (each part in turn), asks first.
-fn leave(p: Pending) void {
+pub fn leave(p: Pending) void {
     switch (p) {
         .new_canvas, .open, .example => proceed(p),
         .close_part, .quit, .switch_project => if (!canvas_prompt and hist.isDirty()) {
@@ -4947,7 +4950,7 @@ fn drawingToExport() ?usize {
     };
 }
 
-fn askForDrawingSvg(outlined: bool) void {
+pub fn askForDrawingSvg(outlined: bool) void {
     const fi = drawingToExport() orelse {
         tell("Choose a drawing first (a sketch, its panel or a figure), or open a sketch: its drawing is what is exported. ");
         return;
@@ -5391,7 +5394,7 @@ var system_dialog_wait: u8 = 0;
 /// Whether the system has a file dialog to show: Windows' and macOS's own;
 /// on Linux, one of the programs tinyfiledialogs runs (zenity, kdialog …)
 /// on the path. Never under the GUI's tests.
-fn systemFileDialog() bool {
+pub fn systemFileDialog() bool {
     if (comptime builtin.is_test or !dvui.useTinyFileDialogs) return false;
     if (comptime builtin.os.tag != .linux) return true;
     const cached = struct {
@@ -5804,7 +5807,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
             return true;
         },
         kact("tools.developer-mode") => {
-            setDeveloperMode(!maturity.on);
+            browser_pane.setDeveloperMode(!maturity.on);
             return true;
         },
         kact("tools.inspector") => {
@@ -5960,11 +5963,11 @@ pub fn runAction(inv: keymap.Invocation) bool {
         },
         kact("browser.reveal") => {
             if (canvas_prompt) return false;
-            revealInBrowser();
+            browser_pane.revealInBrowser();
         },
         kact("browser.collapse") => {
             if (canvas_prompt) return false;
-            collapseBrowser();
+            browser_pane.collapseBrowser();
         },
         kact("view.zoom-fit"), kact("view.zoom-all"), kact("view.zoom-selection"), kact("view.centre"), kact("view.zoom-to"), kact("view.zoom-in"), kact("view.zoom-out"), kact("view.frame-edit") => {
             if (canvas_prompt or !(state.view.ppm > 0)) return false;
@@ -6125,7 +6128,7 @@ const Prefs = struct {
     layout_name_len: usize,
     layout: layouts.Layout,
 
-    fn eql(a: Prefs, b: Prefs) bool {
+    pub fn eql(a: Prefs, b: Prefs) bool {
         return std.meta.eql(a, b);
     }
 };
@@ -6470,7 +6473,7 @@ fn savePrefsIfChanged() void {
 // arrangement as a new one, or drops this machine's changes to it.
 
 var layout_name_buf: [40]u8 = undefined;
-var layout_name: []const u8 = "standard";
+pub var layout_name: []const u8 = "standard";
 
 fn setLayoutName(n: []const u8) void {
     const k = @min(n.len, layout_name_buf.len);
@@ -6526,7 +6529,7 @@ fn writeLayout(ps: *settings_file.Store, name: []const u8, l: layouts.Layout, ho
 }
 
 /// The names of the layouts there are: the built-ins, then the config's.
-fn layoutNames() []const []const u8 {
+pub fn layoutNames() []const []const u8 {
     const a = dvui.currentWindow().arena();
     const ps = &(prefs_store orelse return &.{});
     const keys = ps.keys(a) catch return &.{};
@@ -6534,7 +6537,7 @@ fn layoutNames() []const []const u8 {
 }
 
 /// Puts layout `name` in use, as the config has it.
-fn useLayout(name: []const u8) void {
+pub fn useLayout(name: []const u8) void {
     const ps = &(prefs_store orelse return);
     setLayoutName(name);
     applyLayout(layouts.read(ps, layout_name));
@@ -6592,7 +6595,7 @@ fn resetLayout() void {
 var ext_open_pending = false;
 
 /// Whether an extension space's viewport is open.
-fn extensionOpen() bool {
+pub fn extensionOpen() bool {
     for (0..docviews.max_views) |k| if (vl.open[k] and vl.views[k].kind == .extension) return true;
     return false;
 }
@@ -7003,7 +7006,7 @@ fn splitGrip(strip: *dvui.WidgetData, at: f32) void {
 
 /// What a tab asked for, done; the canvas takes the keyboard back from a
 /// pane that stops taking events.
-fn applyTab(p: *ghost_pane.Pane, r: ghost_pane.TabResult) void {
+pub fn applyTab(p: *ghost_pane.Pane, r: ghost_pane.TabResult) void {
     if (r == .none) return;
     const had = p.interactive();
     ghost_pane.apply(&all_panes, p, r);
@@ -7068,8 +7071,8 @@ fn overlays() !void {
     if (tree_pane.drawn()) {
         var o = ghost_pane.begin(&tree_pane, tree_pane.slid(.{ .x = c.x, .y = c.y, .w = tree_pane.size, .h = @max(60, c.h - bottom) }), 1);
         defer o.end();
-        browserModes();
-        if (inspector.open and !canvas_prompt) inspector.tree(inspectorHost(), state.gpa) else treeContent();
+        browser_pane.browserModes();
+        if (inspector.open and !canvas_prompt) inspector.tree(title_bar.inspectorHost(), state.gpa) else browser_pane.treeContent();
     }
     {
         // The right edge's pane, over the canvas's right side.
@@ -7078,7 +7081,7 @@ fn overlays() !void {
         if (props_pane.drawn()) {
             var o = ghost_pane.begin(&props_pane, props_pane.slid(.{ .x = x, .y = c.y, .w = props_pane.size, .h = h }), 4);
             defer o.end();
-            if (inspector.open and !canvas_prompt) inspector.details(inspectorHost(), state.gpa) else try propertiesBody();
+            if (inspector.open and !canvas_prompt) inspector.details(title_bar.inspectorHost(), state.gpa) else try propertiesBody();
         }
     }
     if (bottom_pane.drawn()) {
@@ -7500,1585 +7503,6 @@ fn nextSlot(te: *dvui.TextEntryWidget, math: bool, back: bool) void {
 // one bar holding its menus, the title, and at the right end the window
 // controls in a plain native style. SDL's hit test tells the window manager
 // which parts of the bar drag the window and which window edges resize it.
-
-/// The title bar's rectangle and the controls on it, in physical pixels,
-/// from the last frame: the hit test reads them.
-var frame_bar: dvui.Rect.Physical = .{};
-var frame_holes: [16]dvui.Rect.Physical = undefined;
-var frame_hole_count: usize = 0;
-/// Physical pixels per window coordinate (SDL's hit test gives points).
-var frame_density: f32 = 1;
-
-const title_height = 34;
-/// Width of the window edges that resize it, window coordinates.
-const resize_edge = 6;
-
-fn initWindowFrame(win: *dvui.Window) void {
-    if (dvui.backend.kind != .sdl3) return;
-    const c = dvui.backend.c;
-    const window = win.backend.impl.window;
-    _ = c.SDL_SetWindowTitle(window, "untitled — Graven");
-    if (platform.env("GRAVEN_NATIVE_FRAME") != null) return;
-    _ = c.SDL_SetWindowBordered(window, false);
-    _ = c.SDL_SetWindowHitTest(window, hitTest, null);
-}
-
-/// Where a point in the window drags or resizes it: resize along the
-/// edges (unless maximised), drag on the title bar away from its controls.
-fn hitTest(win: ?*dvui.backend.c.SDL_Window, area: [*c]const dvui.backend.c.SDL_Point, _: ?*anyopaque) callconv(.c) dvui.backend.c.SDL_HitTestResult {
-    const c = dvui.backend.c;
-    const p = area.*;
-    var w: c_int = 0;
-    var h: c_int = 0;
-    _ = c.SDL_GetWindowSize(win, &w, &h);
-    const maximized = (c.SDL_GetWindowFlags(win) & c.SDL_WINDOW_MAXIMIZED) != 0;
-    if (!maximized) {
-        const l = p.x < resize_edge;
-        const r = p.x >= w - resize_edge;
-        const t = p.y < resize_edge;
-        const b = p.y >= h - resize_edge;
-        if (t and l) return c.SDL_HITTEST_RESIZE_TOPLEFT;
-        if (t and r) return c.SDL_HITTEST_RESIZE_TOPRIGHT;
-        if (b and l) return c.SDL_HITTEST_RESIZE_BOTTOMLEFT;
-        if (b and r) return c.SDL_HITTEST_RESIZE_BOTTOMRIGHT;
-        if (t) return c.SDL_HITTEST_RESIZE_TOP;
-        if (b) return c.SDL_HITTEST_RESIZE_BOTTOM;
-        if (l) return c.SDL_HITTEST_RESIZE_LEFT;
-        if (r) return c.SDL_HITTEST_RESIZE_RIGHT;
-    }
-    const pp: dvui.Point.Physical = .{ .x = @as(f32, @floatFromInt(p.x)) * frame_density, .y = @as(f32, @floatFromInt(p.y)) * frame_density };
-    if (!frame_bar.contains(pp)) return c.SDL_HITTEST_NORMAL;
-    for (frame_holes[0..frame_hole_count]) |hole| if (hole.contains(pp)) return c.SDL_HITTEST_NORMAL;
-    return c.SDL_HITTEST_DRAGGABLE;
-}
-
-/// Marks a control on the title bar, so pressing it is not a window drag.
-fn frameHole(r: dvui.Rect.Physical) void {
-    if (frame_hole_count < frame_holes.len) {
-        frame_holes[frame_hole_count] = r;
-        frame_hole_count += 1;
-    }
-}
-
-const WindowButton = enum { minimize, maximize, close };
-
-/// A window control: a round button showing only on hover, with a thin
-/// glyph, as GTK and COSMIC draw them.
-fn windowButton(kind: WindowButton) bool {
-    var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{
-        .id_extra = @backingInt(kind),
-        .min_size_content = .{ .w = 18, .h = 18 },
-        .padding = .all(5),
-        .margin = .{ .x = 3, .w = 3 },
-        .corners = .round(14),
-        .gravity_y = 0.5,
-        .background = false,
-        .border = .all(0),
-    });
-    bw.processEvents();
-    if (bw.hovered() or bw.pressed()) bw.data().borderRectScale().r.fill(.round(14 * dvui.windowNaturalScale()), .{ .color = .{ .color = dvui.themeGet().color(.control, .text).opacity(if (bw.pressed()) 0.2 else 0.1) } });
-    const clicked = bw.clicked();
-    const r = bw.data().contentRectScale().r;
-    frameHole(bw.data().borderRectScale().r);
-    const ns = dvui.windowNaturalScale();
-    const ink: dvui.ColorOrGradient = .{ .color = dvui.themeGet().color(.control, .text) };
-    const cx = r.x + r.w / 2;
-    const cy = r.y + r.h / 2;
-    const k = 4.5 * ns;
-    switch (kind) {
-        .minimize => dvui.Path.stroke(.{ .points = &.{ .{ .x = cx - k, .y = cy + k * 0.6 }, .{ .x = cx + k, .y = cy + k * 0.6 } } }, .{ .thickness = 1.3 * ns, .color = ink }),
-        .maximize => (dvui.Rect.Physical{ .x = cx - k, .y = cy - k, .w = 2 * k, .h = 2 * k }).stroke(.square, .{ .thickness = 1.3 * ns, .color = ink }),
-        .close => {
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = cx - k, .y = cy - k }, .{ .x = cx + k, .y = cy + k } } }, .{ .thickness = 1.3 * ns, .color = ink });
-            dvui.Path.stroke(.{ .points = &.{ .{ .x = cx - k, .y = cy + k }, .{ .x = cx + k, .y = cy - k } } }, .{ .thickness = 1.3 * ns, .color = ink });
-        },
-    }
-    bw.deinit();
-    return clicked;
-}
-
-/// The title bar: menus at the left, the file and worksheet in the middle,
-/// window controls at the right. Everything that is not a control drags
-/// the window.
-fn titleBar() ?dvui.App.Result {
-    var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = colors.titlebar }, .min_size_content = .{ .h = title_height }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.hairline } });
-    defer bar.deinit();
-    frame_bar = bar.data().borderRectScale().r;
-    frame_hole_count = 0;
-    const win = dvui.currentWindow();
-    const px = win.backend.pixelSize();
-    const ws = win.backend.windowSize();
-    frame_density = if (ws.w > 0) px.w / ws.w else 1;
-
-    const native_frame = dvui.backend.kind != .sdl3 or platform.env("GRAVEN_NATIVE_FRAME") != null;
-    // Window buttons on the left, when the desktop puts them there.
-    if (!native_frame) if (windowButtons(desk.layout.leftSide())) |r| return r;
-
-    // The wordmark (the owner, 2026-12-05): an accent bar, GRAVEN spaced.
-    {
-        var wm = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_y = 0.5, .margin = .{ .x = 10, .w = 14 } });
-        defer wm.deinit();
-        var mark = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 3, .h = 15 }, .max_size_content = .size(.{ .w = 3, .h = 15 }), .gravity_y = 0.5, .background = true, .color_fill = .{ .color = colors.accent }, .corners = .all(0), .margin = .{ .w = 7 } });
-        mark.deinit();
-        dvui.labelNoFmt(@src(), "G\u{2009}R\u{2009}A\u{2009}V\u{2009}E\u{2009}N", .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading), .color_text = .{ .color = colors.chrome_ink }, .padding = .{ .y = 4, .h = 4 } });
-    }
-
-    if (menu()) |r| return r;
-
-    // The title fills the middle and is part of the draggable bar.
-    {
-        // Each name italic while it is the app's choice.
-        // Fills the bar's height too, so the title centres against the
-        // menus and window buttons rather than sitting at the top.
-        var middle = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
-        defer middle.deinit();
-        var title = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5, .gravity_y = 0.5 });
-        defer title.deinit();
-        // A bullet while there are unsaved changes.
-        if (!canvas_prompt and hist.isDirty()) dvui.labelNoFmt(@src(), "• ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        // On the start screen there is no document to name.
-        if (canvas_prompt) {
-            dvui.labelNoFmt(@src(), "Graven", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        } else if (activeKind() == .home) {
-            // The project's home page: the project.
-            dvui.labelNoFmt(@src(), projectName(), .{}, .{ .font = styled(.theme(.body), project_dir == null), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-            dvui.labelNoFmt(@src(), "  —  Project", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        } else {
-            dvui.labelNoFmt(@src(), state.file_name, .{}, .{ .font = styled(.theme(.body), !state.file_name_set), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-            // Kept in sight: nothing will be written to it.
-            if (hist.read_only) dvui.labelNoFmt(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        }
-        if (activeKind() != .home) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        if (activeKind() == .home) {} else if (openCanvas()) {
-            var tb: [64]u8 = undefined;
-            const t = if (canvas_prompt or state.model.isEmptyPart()) "Start" else if (!state.model.isCanvas(shown_space) and shown_space < state.model.spaces.items.len) std.fmt.bufPrint(&tb, "{s}, {s}", .{ state.model.spaces.items[shown_space].name, state.model.units.symbol() }) catch "Frame" else std.fmt.bufPrint(&tb, "Canvas, {s}", .{state.model.units.symbol()}) catch "Canvas";
-            dvui.labelNoFmt(@src(), t, .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        } else dvui.labelNoFmt(@src(), state.model.sheet.name, .{}, .{ .font = styled(.theme(.body), state.model.sheet.default_name), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-    }
-
-    if (!native_frame) if (windowButtons(desk.layout.rightSide())) |r| return r;
-    return null;
-}
-
-/// The window buttons in the desktop's order.
-fn windowButtons(buttons: []const desktop.Button) ?dvui.App.Result {
-    if (dvui.backend.kind != .sdl3) return null;
-    const c = dvui.backend.c;
-    const window = dvui.currentWindow().backend.impl.window;
-    for (buttons) |b| {
-        const kind: WindowButton = switch (b) {
-            .minimize => .minimize,
-            .maximize => .maximize,
-            .close => .close,
-        };
-        if (!windowButton(kind)) continue;
-        switch (kind) {
-            .minimize => _ = c.SDL_MinimizeWindow(window),
-            .maximize => {
-                const maximized = (c.SDL_GetWindowFlags(window) & c.SDL_WINDOW_MAXIMIZED) != 0;
-                _ = if (maximized) c.SDL_RestoreWindow(window) else c.SDL_MaximizeWindow(window);
-            },
-            .close => leave(.quit),
-        }
-    }
-    return null;
-}
-
-/// A menu item's text: its label after a bullet when `mark` is on (DVUI's
-/// interface font has no check mark), indented as far when it is off, as
-/// it is when there is no mark.
-fn menuText(label: []const u8, mark: ?bool) []const u8 {
-    const on = mark orelse return label;
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}{s}", .{ if (on) "•  " else "    ", label }) catch label;
-}
-
-/// A name as an id part at compile time: `light_table`: light-table.
-fn kebabName(comptime name: []const u8) []const u8 {
-    comptime {
-        var out: [name.len]u8 = undefined;
-        for (name, 0..) |c, i| out[i] = if (c == '_') '-' else c;
-        const r = out;
-        return &r;
-    }
-}
-
-/// A menu item that runs action `a` (with `arg`), labelled by element
-/// `label_id` (`mark`: see `menuText`), its shortcut in mode `mode_name`
-/// shown at its right from the keymap, so the two never disagree; `faint`
-/// when there is nothing for it to do. Whether it was chosen (and the
-/// action run).
-fn menuAction(comptime label_id: []const u8, mark: ?bool, comptime mode_name: []const u8, a: keymap.ActionId, arg: i32, faint: bool, id: usize) bool {
-    if (maturity.hidden(keymap.R.actionName(a)) or maturity.hidden(label_id)) return false;
-    const label = menuText(ui_labels.get(label_id), mark);
-    // Its id is its action's name: menu.file.save.
-    const tag = uniqueTag(std.fmt.allocPrint(dvui.currentWindow().arena(), "menu.{s}", .{keymap.R.actionName(a)}) catch "menu");
-    var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = id, .tag = tag });
-    defer mi.deinit();
-    const chosen = mi.activeRect() != null or pressedByScript(tag);
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-    defer row.deinit();
-    const ink = dvui.themeGet().color(.window, .text);
-    const base = mi.style().strip().override(.{ .label = .{ .for_id = mi.data().id } });
-    dvui.labelNoFmt(@src(), label, .{}, base.override(.{ .expand = .horizontal, .color_text = if (faint) .{ .color = ink.opacity(0.4) } else null }));
-    var kb: [48]u8 = undefined;
-    if (keymap.shortcut(&kb, kmode(mode_name), a, arg)) |sc| {
-        dvui.labelNoFmt(@src(), sc, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(0.55) } }));
-    }
-    if (chosen) _ = runAction(.{ .action = a, .arg = arg });
-    return chosen;
-}
-
-fn menu() ?dvui.App.Result {
-    var m = dvui.menu(@src(), .horizontal, .{ .gravity_y = 0.5 });
-    frameHole(m.data().borderRectScale().r);
-    defer m.deinit();
-    if (tmenuE(@src(), "menu.file", null, .{ .submenu = true }, .{})) |r| {
-        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
-        defer fw.deinit();
-        if (menuAction("menu.file.new", null, "global", kact("file.new"), 0, false, 1)) m.close();
-        if (menuAction("menu.file.new-drawing", null, "global", kact("file.new-drawing"), 0, false, 5)) m.close();
-        if (menuAction("menu.file.open", null, "global", kact("file.open"), 0, false, 2)) m.close();
-        if (!canvas_prompt) if (menuAction("menu.file.close-part", null, "global", kact("file.close-part"), 0, false, 6)) m.close();
-        if (menuAction("menu.file.open-project", null, "global", kact("file.open-project"), 0, false, 7)) m.close();
-        if (!canvas_prompt) if (menuAction("menu.file.save-project", null, "global", kact("file.save-project"), 0, false, 8)) m.close();
-        if (!canvas_prompt) {
-            if (menuAction("menu.file.save", null, "global", kact("file.save"), 0, false, 3)) m.close();
-            if (menuAction("menu.file.save-as", null, "global", kact("file.save-as"), 0, false, 4)) m.close();
-        }
-        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.import-text", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            askForFile(.import_text);
-        };
-        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.import-figure", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            askForFile(.import_figure);
-        };
-        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-legend-sheet", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            if (sheet_view.sheetToExport() == null) {
-                tell("Show or choose a legend sheet first: it is what is exported. ");
-            } else {
-                askForFile(.export_sheet);
-            }
-        };
-        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-part", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            askForFile(.export_part);
-        };
-        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-3mf", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            if (exportPart()) |pi| {
-                if (state.model.panels.items[pi].fab.layers.len == 0) {
-                    tell("This panel has no fabrication layers yet (its properties, Fabrication): there is nothing to make. ");
-                } else {
-                    askForFile(.export_3mf);
-                }
-            } else tell("Choose a panel first: it is what is exported. ");
-        };
-        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-mesh", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            askForFile(.export_mesh);
-        };
-        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-drawing-svg", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            askForDrawingSvg(false);
-        };
-        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.export-drawing-svg-outlined", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            askForDrawingSvg(true);
-        };
-        if (!canvas_prompt) if (menuAction("menu.fab.check", null, "view", kact("fab.check"), 0, false, 40)) {
-            m.close();
-            runChecks(checkTarget());
-        };
-        if (!canvas_prompt) if (tmenuE(@src(), "menu.file.import-legend-sheet", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            if (sheet_view.sheetImportTarget() == null) {
-                tell("Choose a sheet, or a grid, track or panel of keys, first: the table goes into it. ");
-            } else {
-                askForFile(.import_sheet);
-            }
-        };
-        if (tmenuE(@src(), "menu.file.place-image", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            if (!canvas_prompt and openCanvas()) {
-                image_prompt = true;
-                image_prompt_new = true;
-                image_prompt_system = systemFileDialog();
-            }
-        }
-        if (tmenuE(@src(), "menu.file.export-svg", null, .{}, .{ .expand = .horizontal }) != null) {
-            m.close();
-            exportSvg();
-        }
-        // The example documents (examples/, from where Graven was started),
-        // each opened as an untitled copy.
-        inline for (.{ .{ "menu.file.example-pc-keyboard", "examples/pc-keyboard.graven" }, .{ "menu.file.example-hp15c", "examples/hp15c.graven" } }, 0..) |ex, k| {
-            if (tmenuE(@src(), ex[0], null, .{}, .{ .expand = .horizontal, .id_extra = k }) != null) {
-                leave(.{ .example = ex[1] });
-                m.close();
-            }
-        }
-        if (tmenuE(@src(), "menu.file.quit", null, .{}, .{ .expand = .horizontal }) != null) {
-            leave(.quit);
-            m.close();
-        }
-    }
-    if (tmenuE(@src(), "menu.edit", null, .{ .submenu = true }, .{})) |r| {
-        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
-        defer fw.deinit();
-        if (menuAction("menu.edit.undo", null, "global", kact("edit.undo"), 0, !hist.canUndo(), 1)) m.close();
-        if (menuAction("menu.edit.redo", null, "global", kact("edit.redo"), 0, !hist.canRedo(), 2)) {
-            m.close();
-        }
-        // Text in a track, at the flow cursor.
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 90 });
-        const no_sel = track_cursor == null or flow_edit.flowSelection() == null;
-        if (menuAction("menu.text.edit.cut", null, "canvas.flow", kact("text.edit.cut"), 0, no_sel, 3)) m.close();
-        if (menuAction("menu.text.edit.copy", null, "canvas.flow", kact("text.edit.copy"), 0, no_sel, 4)) m.close();
-        if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, track_cursor == null, 5)) m.close();
-        if (menuAction("menu.text.edit.paste-plain", null, "canvas.flow", kact("text.edit.paste-plain"), 0, track_cursor == null, 7)) m.close();
-        if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, track_cursor == null, 6)) m.close();
-    }
-    if (tmenuE(@src(), "menu.text", null, .{ .submenu = true }, .{})) |r| {
-        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
-        defer fw.deinit();
-        if (tmenuE(@src(), "menu.text.fonts", null, .{}, .{ .expand = .horizontal }) != null) {
-            fontwin.open = true;
-            m.close();
-        }
-        // A new first-order flow, opened in its workspace to be written.
-        if (menuAction("menu.flows.new", null, "global", kact("flows.new"), 0, canvas_prompt, 10)) m.close();
-        // At the flow cursor: bold and italic, and letter case.
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
-        const no_text = track_cursor == null;
-        const no_sel = no_text or flow_edit.flowSelection() == null;
-        if (menuAction("menu.text.style.bold", null, "canvas.flow", kact("text.style.bold"), 0, no_text, 11)) m.close();
-        if (menuAction("menu.text.style.italic", null, "canvas.flow", kact("text.style.italic"), 0, no_text, 12)) m.close();
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
-        if (menuAction("menu.text.edit.case-upper", null, "canvas.flow", kact("text.edit.case-upper"), 0, no_sel, 13)) m.close();
-        if (menuAction("menu.text.edit.case-lower", null, "canvas.flow", kact("text.edit.case-lower"), 0, no_sel, 14)) m.close();
-        if (menuAction("menu.text.edit.case-title", null, "canvas.flow", kact("text.edit.case-title"), 0, no_sel, 15)) m.close();
-    }
-    if (tmenuE(@src(), "menu.view", null, .{ .submenu = true }, .{})) |r| {
-        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
-        defer fw.deinit();
-        // Related choices gathered under one item each, their choices in
-        // a submenu (the owner, 2026-12-01: a shorter View menu).
-        if (menuAction("menu.view.zoom-fit", false, "view", kact("view.zoom-fit"), 0, false, 1)) m.close();
-        if (menuAction("menu.view.zoom-all", false, "view", kact("view.zoom-all"), 0, false, 2)) m.close();
-        if (menuAction("menu.view.centre", false, "view", kact("view.centre"), 0, false, 13)) m.close();
-        if (menuAction("menu.view.zoom-selection", false, "view", kact("view.zoom-selection"), 0, false, 12)) m.close();
-        if (tmenuE(@src(), "menu.view.zoom", false, .{ .submenu = true }, .{ .expand = .horizontal })) |zr| {
-            var zm = menus.floatingMenu(@src(), .{ .from = zr }, .{});
-            defer zm.deinit();
-            if (menuAction("menu.view.actual-size", false, "view", kact("view.zoom-to"), 100, false, 3)) m.close();
-            if (menuAction("menu.view.zoom-200", false, "view", kact("view.zoom-to"), 200, false, 4)) m.close();
-            if (menuAction("menu.view.zoom-in", false, "view", kact("view.zoom-in"), 0, false, 5)) m.close();
-            if (menuAction("menu.view.zoom-out", false, "view", kact("view.zoom-out"), 0, false, 6)) m.close();
-            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
-            if (menuAction("menu.view.frame-edit", false, "view", kact("view.frame-edit"), 0, false, 7)) m.close();
-            if (menuAction("menu.view.reveal", false, "view", kact("view.reveal"), 0, false, 9)) m.close();
-            if (menuAction("menu.browser.reveal", false, "view", kact("browser.reveal"), 0, false, 10)) m.close();
-            if (menuAction("menu.browser.collapse", false, "browser", kact("browser.collapse"), 0, false, 11)) m.close();
-        }
-        if (tmenuE(@src(), "menu.view.views", false, .{ .submenu = true }, .{ .expand = .horizontal })) |vr| {
-            var vm = menus.floatingMenu(@src(), .{ .from = vr }, .{});
-            defer vm.deinit();
-            if (menuAction("menu.views.split-across", false, "global", kact("views.split-across"), 0, false, 20)) m.close();
-            if (menuAction("menu.views.split-down", false, "global", kact("views.split-down"), 0, false, 21)) m.close();
-            if (menuAction("menu.views.maximize", vl.maximized != docviews.none, "global", kact("views.maximize"), 0, false, 22)) m.close();
-            if (menuAction("menu.views.next", false, "global", kact("views.next"), 0, false, 23)) m.close();
-            if (menuAction("menu.views.close", false, "global", kact("views.close"), 0, vl.open[vl.active] and blk: {
-                var c: usize = 0;
-                for (vl.open) |o| {
-                    if (o) c += 1;
-                }
-                break :blk c <= 1;
-            }, 24)) m.close();
-        }
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
-        // DVUI's interface font has no check mark; a bullet marks what is on.
-        // The grid: whether this canvas or frame has one (the document's),
-        // and how grids are drawn (a preference): lines, dots or pluses;
-        // and snapping.
-        if (tmenuE(@src(), "menu.view.grid-snap", false, .{ .submenu = true }, .{ .expand = .horizontal })) |gr| {
-            var gm_ = menus.floatingMenu(@src(), .{ .from = gr }, .{});
-            defer gm_.deinit();
-            const on = ViewLayer.grid.shown();
-            if (tmenuE(@src(), "menu.view.grid", on, .{}, .{ .expand = .horizontal, .id_extra = 3 }) != null) {
-                ViewLayer.grid.toggle();
-                m.close();
-            }
-            inline for (.{ bg_grid.Mode.lines, bg_grid.Mode.dots, bg_grid.Mode.pluses }, 0..) |gm, gi| {
-                if (tmenuE(@src(), "menu.view.grids-as." ++ @tagName(gm), gridLook() == gm, .{}, .{ .expand = .horizontal, .id_extra = gi }) != null) {
-                    grid_mode = gm;
-                    m.close();
-                }
-            }
-            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 94 });
-            if (menuAction("menu.view.snap-grid", snap_grid, "view", kact("view.snap-grid"), 0, false, 11)) m.close();
-            if (menuAction("menu.view.snap-objects", snap_objects, "view", kact("view.snap-objects"), 0, false, 12)) m.close();
-        }
-        if (menuAction("menu.view.rulers", show_rulers, "view", kact("view.rulers"), -1, false, 14)) m.close();
-        if (menuAction("menu.view.depth", false, "view", kact("view.depth"), 0, false, 13)) m.close();
-        if (menuAction("menu.view.depth-beside", false, "view", kact("view.depth-beside"), 0, false, 13)) m.close();
-        if (tmenuE(@src(), "menu.view.canvas-theme", false, .{ .submenu = true }, .{ .expand = .horizontal })) |tr| {
-            var tm = menus.floatingMenu(@src(), .{ .from = tr }, .{});
-            defer tm.deinit();
-            inline for (canvas_theme.all, 0..) |t, ti| {
-                if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @backingInt(t), false, 40 + ti)) m.close();
-            }
-        }
-        // The construction style: everything drawn to help drawing, in
-        // one colour, line pattern and point mark.
-        if (tmenuE(@src(), "menu.view.construction-style", false, .{ .submenu = true }, .{ .expand = .horizontal })) |cr| {
-            var cm = menus.floatingMenu(@src(), .{ .from = cr }, .{});
-            defer cm.deinit();
-            const cs = &construction_style.style;
-            inline for (construction_style.hues, 0..) |h, hi| {
-                if (tmenuE(@src(), "menu.view.construction.color." ++ h.name, construction_style.hueIndex() == hi, .{}, .{ .expand = .horizontal, .id_extra = hi }) != null) {
-                    cs.rgb = h.rgb;
-                    setPalette();
-                    m.close();
-                }
-            }
-            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 95 });
-            inline for (comptime std.enums.values(construction_style.Pattern), 0..) |x, xi| {
-                if (tmenuE(@src(), "menu.view.construction.pattern." ++ comptime kebabName(@tagName(x)), cs.pattern == x, .{}, .{ .expand = .horizontal, .id_extra = 20 + xi }) != null) {
-                    cs.pattern = x;
-                    m.close();
-                }
-            }
-            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 96 });
-            inline for (comptime std.enums.values(construction_style.Mark), 0..) |x, xi| {
-                if (tmenuE(@src(), "menu.view.construction.points." ++ @tagName(x), cs.mark == x, .{}, .{ .expand = .horizontal, .id_extra = 40 + xi }) != null) {
-                    cs.mark = x;
-                    m.close();
-                }
-            }
-        }
-        if (tmenuE(@src(), "menu.view.show-text-construction", show_construction, .{}, .{ .expand = .horizontal }) != null) {
-            show_construction = !show_construction;
-            m.close();
-        }
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 93 });
-        if (tmenuE(@src(), "menu.view.scrolling", false, .{ .submenu = true }, .{ .expand = .horizontal })) |sr| {
-            var sm = menus.floatingMenu(@src(), .{ .from = sr }, .{});
-            defer sm.deinit();
-            if (menuAction("menu.view.scrolling-auto", scroll_mode == .auto, "view", kact("view.scrolling"), 0, false, 30)) m.close();
-            if (menuAction("menu.view.scrolling-zoom", scroll_mode == .zoom, "view", kact("view.scrolling"), 1, false, 31)) m.close();
-            if (menuAction("menu.view.scrolling-pan", scroll_mode == .pan, "view", kact("view.scrolling"), 2, false, 32)) m.close();
-        }
-        if (tmenuE(@src(), "menu.view.screen", false, .{ .submenu = true }, .{ .expand = .horizontal })) |dr| {
-            var dm = menus.floatingMenu(@src(), .{ .from = dr }, .{});
-            defer dm.deinit();
-            if (tmenuE(@src(), "menu.view.display-correction", false, .{}, .{ .expand = .horizontal }) != null) {
-                display_window = true;
-                m.close();
-            }
-            if (tmenuE(@src(), "menu.view.calibrate-screen-size", false, .{}, .{ .expand = .horizontal }) != null) {
-                openSizeWindow();
-                m.close();
-            }
-        }
-        _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 90 });
-        // Pane layouts: which is in use, and saving or resetting it.
-        if (tmenuE(@src(), "menu.view.pane-layout", false, .{ .submenu = true }, .{ .expand = .horizontal })) |lr| {
-            var lm = menus.floatingMenu(@src(), .{ .from = lr }, .{});
-            defer lm.deinit();
-            for (layoutNames(), 0..) |n, li| {
-                const on = std.mem.eql(u8, n, layout_name);
-                if (tmenu(@src(), menuText(n, on), .{}, .{ .expand = .horizontal, .id_extra = li }) != null) {
-                    useLayout(n);
-                    m.close();
-                }
-            }
-            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
-            if (menuAction("menu.panes.layout-next", false, "global", kact("panes.layout-next"), 0, false, 20)) m.close();
-            if (menuAction("menu.panes.layout-save-as", false, "global", kact("panes.layout-save-as"), 0, false, 21)) m.close();
-            if (menuAction("menu.panes.layout-reset", false, "global", kact("panes.layout-reset"), 0, false, 22)) m.close();
-        }
-        // Each pane pinned in or auto-hide, as a click on its tab sets it.
-        if (tmenuE(@src(), "menu.view.panes", false, .{ .submenu = true }, .{ .expand = .horizontal })) |pr| {
-            var pm = menus.floatingMenu(@src(), .{ .from = pr }, .{});
-            defer pm.deinit();
-            if (menuAction("menu.panes.toggle-auto", false, "global", kact("panes.toggle-auto"), 0, false, 8)) m.close();
-            _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 9 });
-            for (all_panes, 0..) |pane, pi| {
-                var buf: [96]u8 = undefined;
-                if (tmenuNamed(@src(), "menu.view.pane-pinned", menuText(ui_labels.fill(&buf, ui_labels.get("menu.view.pane-pinned"), .{pane.name}), pane.pinned), .{}, .{ .expand = .horizontal, .id_extra = 40 + pi }) != null) {
-                    applyTab(pane, .toggle);
-                    m.close();
-                }
-            }
-        }
-    }
-    // Tools: developer mode (unfinished features shown).
-    if (tmenuE(@src(), "menu.tools", null, .{ .submenu = true }, .{})) |r| {
-        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
-        defer fw.deinit();
-        if (menuAction("menu.tools.developer-mode", maturity.on, "global", kact("tools.developer-mode"), 0, false, 1)) m.close();
-        // Developer tools, below it: shown in developer mode only.
-        if (maturity.on) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 2 });
-        if (menuAction("menu.tools.inspector", inspector.open, "global", kact("tools.inspector"), 0, false, 3)) m.close();
-        if (menuAction("menu.tools.wasm-widgets", extensionOpen(), "global", kact("tools.wasm-widgets"), 0, false, 4)) m.close();
-    }
-    // Help: the guides (plan 11).
-    if (tmenuE(@src(), "menu.help", null, .{ .submenu = true }, .{})) |r| {
-        var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
-        defer fw.deinit();
-        if (menuAction("menu.help.guide", guide_open, "global", kact("help.guide"), 0, false, 1)) m.close();
-    }
-    return null;
-}
-
-/// What the inspector reads: the document, the context as a path in it.
-fn inspectorHost() inspector.Host {
-    return .{ .model = &state.model, .context = contextPath(state.context), .accent = colors.accent, .accent_tint = colors.accent_tint };
-}
-
-/// The Browser's modes, atop it in developer mode: the document's tree, or
-/// the inspector (the owner, 2026-12-05: the inspector is the Browser's
-/// developer mode). Outside developer mode, nothing: the tree alone.
-fn browserModes() void {
-    if (maturity.hidden("tools.inspector") or canvas_prompt) return;
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 4, .w = 4, .y = 4, .h = 2 } });
-    defer row.deinit();
-    const ink = dvui.themeGet().color(.window, .text);
-    inline for (.{ false, true }, 0..) |insp, i| {
-        const on = inspector.open == insp;
-        const label = if (insp) ui_labels.get("tree.mode-inspector") else ui_labels.get("tree.mode-document");
-        if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{
-            .id_extra = i,
-            .tag = if (insp) "tree.mode-inspector" else "tree.mode-document",
-            .padding = .{ .x = 8, .w = 8, .y = 2, .h = 3 },
-            .color_text = .{ .color = if (on) ink else ink.opacity(0.55) },
-            .font = if (on) dvui.Font.theme(.heading) else dvui.Font.theme(.body),
-        })) inspector.open = insp;
-    }
-}
-
-/// The editor's context as a path in the model, for the inspector: the
-/// object it is, when it is one.
-fn contextPath(c: Context) ?[]const u8 {
-    const a = dvui.currentWindow().arena();
-    const P = struct {
-        fn parent(al: std.mem.Allocator, p: Parent) []const u8 {
-            return switch (p) {
-                .space => |i| std.fmt.allocPrint(al, "spaces[{d}]", .{i}) catch "",
-                .panel => |i| std.fmt.allocPrint(al, "panels[{d}]", .{i}) catch "",
-            };
-        }
-    };
-    return switch (c) {
-        .file => "",
-        .space => |i| std.fmt.allocPrint(a, "spaces[{d}]", .{i}) catch null,
-        .panel => |i| std.fmt.allocPrint(a, "panels[{d}]", .{i}) catch null,
-        .region => |r| std.fmt.allocPrint(a, "{s}.regions[{d}]", .{ P.parent(a, r.parent), r.region }) catch null,
-        .row => |r| std.fmt.allocPrint(a, "{s}.regions[{d}]", .{ P.parent(a, r.parent), r.region }) catch null,
-        .grid => |g| std.fmt.allocPrint(a, "{s}.grids[{d}]", .{ P.parent(a, g.parent), g.index }) catch null,
-        .art => |x| std.fmt.allocPrint(a, "panels[{d}].art[{d}]", .{ x.panel, x.index }) catch null,
-        .view => |x| std.fmt.allocPrint(a, "spaces[{d}].views[{d}]", .{ x.space, x.index }) catch null,
-        .layer => |x| std.fmt.allocPrint(a, "spaces[{d}].layers[{d}]", .{ x.space, x.index }) catch null,
-        .image => |x| std.fmt.allocPrint(a, "spaces[{d}].images[{d}]", .{ x.space, x.index }) catch null,
-        .figure_place => |x| std.fmt.allocPrint(a, "spaces[{d}].figure_places[{d}]", .{ x.space, x.index }) catch null,
-        .guide => |x| std.fmt.allocPrint(a, "spaces[{d}].guides[{d}]", .{ x.space, x.index }) catch null,
-        .sketch => |x| std.fmt.allocPrint(a, "spaces[{d}].sketch_views[{d}]", .{ x.space, x.index }) catch null,
-        .sketch_def => |i| std.fmt.allocPrint(a, "sketches[{d}]", .{i}) catch null,
-        .figure_def => |i| std.fmt.allocPrint(a, "figures[{d}]", .{i}) catch null,
-        .image_file => |i| std.fmt.allocPrint(a, "image_files[{d}]", .{i}) catch null,
-        .sketches => "sketches",
-        .figures => "figures",
-        .image_files => "image_files",
-        .prototypes => "prototypes",
-        .flows => "flows",
-        .sheets => "sheets",
-        .styles => "styles",
-        .templates => "templates",
-        .processes => "processes",
-        .plans => "plans",
-        .materials => "materials",
-        .constraints => "constraints",
-        .tile => |id| inspector.pathOfId(id),
-        .group => |id| inspector.pathOfId(id),
-        .prototype => |id| inspector.pathOfId(id),
-        .flow => |id| inspector.pathOfId(id),
-        .sheet => |id| inspector.pathOfId(id),
-        .style => |id| inspector.pathOfId(id),
-        .template => |id| inspector.pathOfId(id),
-        .process => |id| inspector.pathOfId(id),
-        .plan => |id| inspector.pathOfId(id),
-        .material => |id| inspector.pathOfId(id),
-        .constraint => |id| inspector.pathOfId(id),
-        else => null,
-    };
-}
-
-/// Developer mode on or off (maturity.zig): what is unfinished shown or
-/// hidden; saved as a preference unless the run forced it.
-fn setDeveloperMode(on: bool) void {
-    maturity.on = on;
-    maturity.forced = false;
-    tell(if (on) "Developer mode on: unfinished features are shown. " else "Developer mode off: unfinished features are hidden. ");
-}
-
-/// The tree itself, in whatever holds it; scrolls by wheel, with no bars.
-/// A filter above it.
-fn treeContent() void {
-    // Nothing to show until a part is made.
-    if (canvas_prompt) return;
-    treeFilterEntry();
-    var scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .hide, .horizontal_bar = .hide }, .{ .expand = .both, .background = false });
-    defer scroll.deinit();
-    // The body takes the keyboard after a choice in it (its keys: arrows,
-    // Home, End, Enter, minus).
-    var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both });
-    defer body.deinit();
-    tree_box_id = body.data().id;
-    if (tree_seen == null or !tree_seen.?.eql(state.context)) {
-        tree_seen = state.context;
-        tree_scroll_due = true;
-    }
-    tree_rows.clearRetainingCapacity();
-    tree_filter_next.clearRetainingCapacity();
-    // The parts, at the top (the owner, 2026-11-28): each its own tree,
-    // listed with its state swapped in. A choice in a part not current
-    // makes it current.
-    projectRow();
-    const was = cur_part;
-    defer switchPart(was);
-    for (0..open_parts.items.len) |j| {
-        switchPart(j);
-        tree_part_current = j == was;
-        if (tree_part_current) tree_sel_len = selPath(&tree_sel_path).len;
-        @memset(&tree_chain, 0);
-        @memset(&tree_vis_chain, 0);
-        // Under the project.
-        var pb = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = open_parts.items[j].id, .margin = .{ .x = 14 } });
-        defer pb.deinit();
-        const before = state.context;
-        partTree();
-        if (j != was and !state.context.eql(before)) part_to_activate = open_parts.items[j].id;
-    }
-    // Graven's own, not the project's: after the parts, at the top level.
-    switchPart(was);
-    tree_part_current = true;
-    @memset(&tree_chain, 0);
-    @memset(&tree_vis_chain, 0);
-    extensionsTree();
-    // What holds a match, for the next frame; drawn again when it differs.
-    if (tree_filter_len > 0 and !sameKeys(&tree_filter_seen, &tree_filter_next)) dvui.refresh(null, @src(), null);
-    std.mem.swap(std.AutoHashMapUnmanaged(u64, void), &tree_filter_seen, &tree_filter_next);
-    // Nothing to scroll to (the row is not drawn): nothing owed.
-    tree_scroll_due = false;
-    for (dvui.events()) |*e| {
-        if (browserKey(e)) e.handle(@src(), body.data());
-    }
-}
-
-fn sameKeys(a: *const std.AutoHashMapUnmanaged(u64, void), b: *const std.AutoHashMapUnmanaged(u64, void)) bool {
-    if (a.count() != b.count()) return false;
-    var it = a.keyIterator();
-    while (it.next()) |k| if (!b.contains(k.*)) return false;
-    return true;
-}
-
-/// The Browser's filter field: typing shows the rows whose names hold the
-/// words, with what they lie in; Escape (or emptying it) gives the tree
-/// back as it was left.
-fn treeFilterEntry() void {
-    var te = dvui.textEntry(@src(), .{ .text_initial = treeFilter(), .placeholder = ui_labels.get("tree.filter") }, .{ .expand = .horizontal, .tag = "tree.filter", .margin = .{ .x = 4, .w = 4, .y = 2, .h = 4 } });
-    defer te.deinit();
-    const focused = dvui.focusedWidgetId() == te.data().id;
-    if (focused) for (dvui.events()) |*e| {
-        if (e.handled or e.evt != .key) continue;
-        const k = e.evt.key;
-        if (k.action != .down) continue;
-        if (k.code == .escape) {
-            e.handle(@src(), te.data());
-            te.textSet("", false);
-        } else if (k.code == .down or k.code == .enter) {
-            // Into the rows: the first match chosen.
-            e.handle(@src(), te.data());
-            const first = for (tree_rows.items) |r| {
-                if (r.match) break r;
-            } else null;
-            if (first) |r| chooseInBrowser(r.ctx) else focusBrowser();
-        }
-    };
-    const t = te.textGet();
-    const n = @min(t.len, tree_filter_buf.len);
-    if (n != tree_filter_len or !std.mem.eql(u8, t[0..n], treeFilter())) {
-        @memcpy(tree_filter_buf[0..n], t[0..n]);
-        tree_filter_len = n;
-        tree_filter_seen.clearRetainingCapacity();
-        dvui.refresh(null, @src(), null);
-    }
-}
-
-/// The project, atop the Browser: a click shows its home page.
-fn projectRow() void {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-    defer row.deinit();
-    icons.image(@src(), .folder_open, 16, 0, null);
-    const home_shown = vl.views[vl.active].kind == .home;
-    if (dvui.labelClick(@src(), "{s}", .{projectName()}, .{}, .{
-        .tag = "tree/project",
-        .expand = .horizontal,
-        .background = home_shown,
-        .color_fill = if (home_shown) .{ .color = dvui.themeGet().focus.opacity(0.25) } else null,
-        .font = styled(.theme(.heading), project_dir == null),
-        .padding = .{ .x = 6, .y = 2, .h = 2 },
-    })) showHome();
-}
-
-/// The loaded extensions, each with its version.
-fn extensionsTree() void {
-    // Only the active (loaded) ones, in load order (the owner,
-    // 2026-12-07): those not loaded are the extension manager's.
-    const loaded = wasm_widgets.loaded();
-    if (!treeNode(.extensions, "Extensions", 0, loaded.len > 0, false)) return;
-    for (loaded) |li| {
-        const i: usize = li;
-        _ = treeNode(.{ .extension = i }, wasm_widgets.exts[i].name, 1, false, false);
-    }
-}
-
-/// Whether the part the Browser lists now is the current one (its tree
-/// starts open; another's closed).
-var tree_part_current = true;
-
-/// A part's tree: the part (its file) holds everything.
-fn partTree() void {
-    // The file holds everything: its worksheet, and the tile prototypes its
-    // tiles are made from.
-    if (!treeNode(.file, state.file_name, 0, true, !state.file_name_set)) return;
-    worksheetTree();
-    if (treeNode(.prototypes, "Tile prototypes", 1, state.model.prototypes.items.len > 0, false)) {
-        for (state.model.prototypes.items) |p| _ = treeNode(.{ .prototype = p.id }, p.name, 2, false, false);
-    }
-    // Always listed: a document's styles are made here.
-    if (treeNode(.styles, "Text styles", 1, state.model.styles.items.len > 0, false)) {
-        for (state.model.styles.items) |st| _ = treeNode(.{ .style = st.id }, st.name, 2, false, false);
-    }
-    // What new flows' styles are copied from.
-    if (state.model.templates.items.len > 0) if (treeNode(.templates, "Style templates", 1, true, false)) {
-        for (state.model.templates.items) |t| _ = treeNode(.{ .template = t.id }, t.name, 2, false, false);
-    };
-    // Always listed: how panels are made is chosen here.
-    if (treeNode(.processes, "Processes", 1, state.model.processes.items.len > 0, false)) {
-        for (state.model.processes.items) |pr| _ = treeNode(.{ .process = pr.id }, pr.profile.name, 2, false, false);
-    }
-    // Always listed: how the document's products are made.
-    if (treeNode(.plans, "Manufacturing plans", 1, state.model.plans.items.len > 0, false)) {
-        for (state.model.plans.items) |pl| _ = treeNode(.{ .plan = pl.id }, pl.name, 2, false, false);
-    }
-    if (treeNode(.materials, "Materials", 1, state.model.materials.items.len > 0, false)) {
-        for (state.model.materials.items) |mt| _ = treeNode(.{ .material = mt.id }, mt.material.name, 2, false, false);
-    }
-    if (state.model.sketches.items.len > 0) if (treeNode(.sketches, "Sketches", 1, true, false)) {
-        for (state.model.sketches.items, 0..) |sk, i| {
-            // What its own space holds (a caption's track) is listed
-            // under it: whatever is made can be chosen again.
-            const home = state.model.homeOf(sk.id);
-            const pi: Parent = .{ .space = home orelse 0 };
-            const in_home = home != null and (state.model.regionsIn(pi).len > 0 or state.model.gridsIn(pi).len > 0);
-            // Its drawings (figures over it) too: chosen here, they are
-            // what Insert figure places. Also listed under Figures.
-            var drawings: usize = 0;
-            for (state.model.figures.items) |f| {
-                if (f.sketch == sk.id) drawings += 1;
-            }
-            const holds = in_home or drawings > 0;
-            if (treeNode(.{ .sketch_def = i }, sk.name, 2, holds, sk.default_name) and holds) {
-                for (state.model.figures.items, 0..) |f, fi| {
-                    if (f.sketch != sk.id) continue;
-                    // Salted: the same drawing also has a row under Figures.
-                    _ = treeNodeSalted(.{ .figure_def = fi }, f.name, 3, false, f.default_name, 0x5f20);
-                }
-                if (in_home) parentChildren(pi, 3);
-            }
-        }
-    };
-    // Always listed: where figures are imported into.
-    if (treeNode(.figures, "Figures", 1, state.model.figures.items.len > 0, false)) {
-        for (state.model.figures.items, 0..) |f, i| _ = treeNode(.{ .figure_def = i }, f.name, 2, false, f.default_name);
-    }
-    if (state.model.image_files.items.len > 0) if (treeNode(.image_files, "Images", 1, true, false)) {
-        for (state.model.image_files.items, 0..) |f, i| _ = treeNode(.{ .image_file = i }, f.name, 2, false, false);
-    };
-    // Always listed: where 3D references are added.
-    if (treeNode(.references3d, "3D references", 1, state.model.references3d.items.len > 0, false)) {
-        for (state.model.references3d.items, 0..) |r, i| _ = treeNode(.{ .reference3d = i }, r.name, 2, false, false);
-    }
-    // Every constraint, wherever it is and whether what it names is still
-    // there (the owner, 2026-11-24): one place to choose any of them.
-    if (state.model.constraints.items.len > 0) if (treeNode(.constraints, "Constraints", 1, true, false)) {
-        for (state.model.constraints.items) |c| {
-            var b: [300]u8 = undefined;
-            _ = treeNode(.{ .constraint = c.id }, constraintText(&b, c), 2, false, false);
-        }
-    };
-    sheet_view.sheetsTree();
-    // The first-order flows (the owner, 2026-12-05): objects of their own,
-    // each with its tracks in order; one with none is unplaced. A track's
-    // own flow is its track's, not listed here (an unplaced one is: its
-    // track has gone). Always listed: where new flows are made.
-    var listed: usize = 0;
-    for (state.model.flows.items) |f| {
-        if (f.first_order or f.tracks.items.len == 0) listed += 1;
-    }
-    if (treeNode(.flows, "Flows", 1, listed > 0, false)) {
-        for (state.model.flows.items) |f| {
-            if (!(f.first_order or f.tracks.items.len == 0)) continue;
-            var lb: [96]u8 = undefined;
-            const label = if (f.tracks.items.len == 0) std.fmt.bufPrint(&lb, "{s} · unplaced", .{f.name}) catch f.name else f.name;
-            if (!treeNodeSalted(.{ .flow = f.id }, label, 2, f.tracks.items.len > 0, false, 0)) continue;
-            for (f.tracks.items) |tid| if (state.model.trackById(tid)) |t| {
-                var tb: [160]u8 = undefined;
-                const name = trackPlaceLabel(&tb, t);
-                // Salted: the same track also has a row on its panel.
-                _ = treeNodeSalted(.{ .region = .{ .parent = t.parent, .region = t.region } }, name, 3, false, false, 0x5f10);
-            };
-        }
-    }
-}
-
-/// A table's columns as typed: "auto" (or empty, "*") shares what is
-/// left, "2*" takes two shares, a number is a width in mm.
-fn tableColumnsText(cols: []const layout.model.TableColumn) []const u8 {
-    const ar = dvui.currentWindow().arena();
-    var out: std.ArrayList(u8) = .empty;
-    for (cols, 0..) |c, k| {
-        if (k > 0) out.appendSlice(ar, ", ") catch {};
-        if (c.width > 0) out.print(ar, "{d}", .{c.width}) catch {} else if (c.share != 1) out.print(ar, "{d}*", .{c.share}) catch {} else out.appendSlice(ar, "auto") catch {};
-    }
-    return out.items;
-}
-
-fn parseTableColumns(text: []const u8) ?[]const layout.model.TableColumn {
-    const ar = dvui.currentWindow().arena();
-    var out: std.ArrayList(layout.model.TableColumn) = .empty;
-    var it = std.mem.splitScalar(u8, text, ',');
-    while (it.next()) |raw| {
-        const t = std.mem.trim(u8, raw, " ");
-        if (t.len == 0 or std.mem.eql(u8, t, "auto") or std.mem.eql(u8, t, "*")) {
-            out.append(ar, .{}) catch return null;
-        } else if (t[t.len - 1] == '*') {
-            const v = std.fmt.parseFloat(f64, std.mem.trim(u8, t[0 .. t.len - 1], " ")) catch return null;
-            out.append(ar, .{ .share = v }) catch return null;
-        } else {
-            const v = std.fmt.parseFloat(f64, std.mem.trimEnd(u8, std.mem.trimEnd(u8, t, "m"), " ")) catch return null;
-            if (!(v > 0)) return null;
-            out.append(ar, .{ .width = v }) catch return null;
-        }
-    }
-    return if (out.items.len > 0) out.items else null;
-}
-
-/// A table's layout properties (columns, padding, rules), from `n`; true
-/// when `t` was changed.
-fn tableLayoutProps(t: *layout.model.TileTable, n: usize) bool {
-    var changed = false;
-    if (textProp("Columns", tableColumnsText(t.columns), n)) |typed| {
-        if (parseTableColumns(typed)) |cols| {
-            t.columns = cols;
-            changed = true;
-        } else tell("Columns: widths in mm, or auto (or 2* for two shares of what is left), separated by commas. ");
-    }
-    if (numberProp("Padding, mm", t.padding, 0, 100, n + 1)) |v| {
-        t.padding = v;
-        changed = true;
-    }
-    inline for (.{ .{ "Rule under the header", "header" }, .{ "Rules between rows", "rows" }, .{ "Rules between columns", "columns" }, .{ "Frame", "frame" } }, 0..) |r, i| {
-        var on = @field(t.rules, r[1]);
-        if (tcheckbox(@src(), &on, r[0], .{ .id_extra = n + 2 + i })) {
-            @field(t.rules, r[1]) = on;
-            changed = true;
-        }
-    }
-    if (changed and t.pen == .none) t.pen = tablePen();
-    return changed;
-}
-
-/// The pen tables' rules are drawn in: the document's first stroke style,
-/// else a new hairline one.
-pub fn tablePen() layout.model.ObjectId {
-    if (state.model.stroke_styles.items.len > 0) return state.model.stroke_styles.items[0].id;
-    return act(.addStrokeStyle, .{ "Table rule", layout.figure.Stroke{ .color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b }, .width = 0.25 } }) catch .none;
-}
-
-/// A table on a workspace or panel (plan 4): where it sits, its sheet
-/// range and its layout.
-fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
-    const saved_group = pushGroup("table");
-    defer popGroup(saved_group);
-    const m = &state.model;
-    const t = for (m.tablesIn(parent)) |ct| {
-        if (ct.id == id) break ct;
-    } else return;
-    var next = t;
-    var changed = false;
-    if (textProp("Name", t.name, 1)) |name| {
-        next.name = name;
-        changed = true;
-    }
-    if (numberProp("Left, mm", t.origin.x, -100000, 100000, 2)) |v| {
-        next.origin.x = v;
-        changed = true;
-    }
-    if (numberProp("Top, mm", t.origin.y, -100000, 100000, 3)) |v| {
-        next.origin.y = v;
-        changed = true;
-    }
-    if (numberProp("Width, mm", t.width, 1, 100000, 4)) |v| {
-        next.width = v;
-        changed = true;
-    }
-    if (m.sheetIndex(t.source.sheet)) |si| propText("Sheet", "{s}", .{m.sheets.items[si].name}, 5) else propText("Sheet", "none (removed)", .{}, 5);
-    inline for (.{ .{ "First row", "first_row" }, .{ "First column", "first_col" }, .{ "Rows shown", "rows" }, .{ "Columns shown", "cols" } }, 0..) |f, i| {
-        const shown: f64 = @floatFromInt(@field(t.source, f[1]) + @as(u32, if (i < 2) 1 else 0));
-        if (numberProp(f[0], shown, if (i < 2) 1 else 0, 100000, 6 + i)) |v| {
-            const k: u32 = @intFromFloat(@max(0, @round(v)));
-            @field(next.source, f[1]) = if (i < 2) k -| 1 else k;
-            changed = true;
-        }
-    }
-    var header = t.source.header;
-    if (tcheckbox(@src(), &header, "Header of column names", .{ .id_extra = 10 })) {
-        next.source.header = header;
-        changed = true;
-    }
-    if (tableLayoutProps(&next.table, 11)) changed = true;
-    if (changed) actM(mergeKey(.{ "canvas table", id }), .setCanvasTable, .{ parent, id, next }) catch tell("That table cannot be set so. ");
-    keyButton(@src(), "remove-table", 0, .{ .id_extra = 30, .expand = .horizontal, .margin = .{ .y = 8 } });
-}
-
-/// A track's name with where it is: its panel's name, unless it lies on
-/// the canvas or a frame itself.
-pub fn trackPlaceLabel(buf: []u8, t: layout.model.TrackRef) []const u8 {
-    const name = state.model.regionsIn(t.parent)[t.region].name;
-    const pi = t.parent.panelIndex() orelse return name;
-    return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, state.model.panels.items[pi].name }) catch name;
-}
-
-/// The worksheet's branch: its panels, their labels, regions, rows and
-/// tiles.
-fn worksheetTree() void {
-    // A canvas: each space (the canvas, then its frames) with its groups,
-    // its loose objects and its panels.
-    if (state.model.spaces.items.len > 0) {
-        var tb: [64]u8 = undefined;
-        for (state.model.spaces.items, 0..) |sp, si| {
-            // A sketch's own space is the sketch's, under Sketches; a
-            // flow's, the flow's, under Flows.
-            if (sp.own()) continue;
-            const title = if (state.model.isCanvas(si)) std.fmt.bufPrint(&tb, "Canvas, {s}", .{state.model.units.symbol()}) catch "Canvas" else sp.name;
-            if (!treeNode(.{ .space = si }, title, 1, true, sp.default_name)) continue;
-            for (sp.groups.items) |g| {
-                if (state.model.parentGroup(g.id) == null) groupTree(g.id, 2);
-            }
-            for (sp.views.items, 0..) |sv, vi| _ = treeNode(.{ .view = .{ .space = si, .index = vi } }, sv.name, 2, false, false);
-            for (sp.images.items, 0..) |im, ii| {
-                var ib: [96]u8 = undefined;
-                _ = treeNode(.{ .image = .{ .space = si, .index = ii } }, std.fmt.bufPrint(&ib, "Image {s}", .{im.name}) catch im.name, 2, false, false);
-            }
-            for (sp.figure_places.items, 0..) |fp, k| {
-                var fb: [96]u8 = undefined;
-                _ = treeNode(.{ .figure_place = .{ .space = si, .index = k } }, std.fmt.bufPrint(&fb, "Figure {s}", .{fp.name}) catch fp.name, 2, false, false);
-            }
-            parentChildren(.{ .space = si }, 2);
-            for (state.model.panels.items, 0..) |panel, pi| {
-                if (panel.space != sp.id) continue;
-                if (!treeNode(.{ .panel = pi }, panel.name, 2, hasChildren(panel), panel.default_name)) continue;
-                parentChildren(.{ .panel = pi }, 3);
-            }
-        }
-        return;
-    }
-    const sheet = state.model.sheet;
-    if (!treeNode(.worksheet, sheet.name, 1, state.model.panels.items.len > 0, sheet.default_name)) return;
-    for (state.model.panels.items, 0..) |panel, pi| {
-        if (!treeNode(.{ .panel = pi }, panel.name, 2, hasChildren(panel), panel.default_name)) continue;
-        parentChildren(.{ .panel = pi }, 3);
-    }
-}
-
-/// A group in the tree: its name and size, and the groups nested in it.
-fn groupTree(id: layout.model.ObjectId, d: usize) void {
-    const g = state.model.group(id) orelse return;
-    var tb: [96]u8 = undefined;
-    var nested = false;
-    for (g.members.items) |mb| {
-        if (state.model.group(mb) != null) nested = true;
-    }
-    const text = std.fmt.bufPrint(&tb, "Group “{s}” ({d})", .{ g.name, g.members.items.len }) catch g.name;
-    if (!treeNode(.{ .group = id }, text, d, nested, false)) return;
-    for (g.members.items) |mb| {
-        if (state.model.group(mb) != null) groupTree(mb, d + 1);
-    }
-}
-
-fn hasChildren(panel: layout.model.Panel) bool {
-    return panel.regions.items.len > 0 or panel.art.items.len > 0 or panel.grids.items.len > 0 or panel.tables.items.len > 0;
-}
-
-/// A panel's art, or a workspace's or a panel's grids and content layouts
-/// (with their rows and tiles), in the tree, from depth `d`.
-fn parentChildren(pi: Parent, d: usize) void {
-    var name_buf: [64]u8 = undefined;
-    {
-        if (pi.panelIndex()) |pn| for (state.model.panels.items[pn].art.items, 0..) |pa, ai| {
-            _ = treeNode(.{ .art = .{ .panel = pn, .index = ai } }, pa.name, d, false, false);
-        };
-        for (state.model.gridsIn(pi), 0..) |g, gi| _ = treeNode(.{ .grid = .{ .parent = pi, .index = gi } }, g.name, d, false, g.default_name);
-        for (state.model.tablesIn(pi)) |t| _ = treeNode(.{ .table = .{ .parent = pi, .id = t.id } }, t.name, d, false, false);
-        for (state.model.regionsIn(pi), 0..) |region, ri| {
-            // The rows lying in it; in a thread, numbered through the
-            // thread's flow, and named by their place in this track.
-            const here = flow_edit.tracksIn(pi, ri);
-            // A track is one line: its keys straight under it, no row.
-            const one = region.kind == .track;
-            const has = if (one) for (here) |pt| {
-                if (segmentFilled(pi, pt)) break true;
-            } else false else here.len > 0;
-            if (!treeNode(.{ .region = .{ .parent = pi, .region = ri } }, region.name, d, has, false)) continue;
-            for (here) |pt| {
-                const rowi = pt.track;
-                const flow_ri = pt.region;
-                const title = std.fmt.bufPrint(&name_buf, "{s} {d}", .{ trackWord(region.major()), pt.local + 1 }) catch "Row";
-                // What the flow put in this segment, from the last solve.
-                const placed_items: []const layout.place.PlacedItem = if (placedOf(pi)) |pl| pl.items else &.{};
-                const filled = segmentFilled(pi, pt);
-                if (!one) if (!treeNode(.{ .row = .{ .parent = pt.flow_parent, .region = flow_ri, .row = rowi } }, title, d + 1, filled, false)) continue;
-                for (placed_items) |it| {
-                    if (!it.flow_parent.eql(pt.flow_parent) or it.region != flow_ri or it.segment != rowi) continue;
-                    // Blanks, runs and breaks are not things to select here.
-                    const id = (flow_edit.modelItem(pi, it) orelse continue).tileOf() orelse continue;
-                    if (state.model.proto(state.model.tileConst(id).prototype).spacer) continue;
-                    const t = state.model.tileConst(id);
-                    const tracks = state.model.prototypeOf(id).tracks;
-                    const empty: []u8 = &.{};
-                    const legend: []u8 = if (tracks.len > 0) (state.model.tileTrackText(dvui.currentWindow().arena(), id, tracks[0].id) catch empty) else empty;
-                    // One line in the tree.
-                    for (legend) |*ch| if (ch.* == '\n') {
-                        ch.* = ' ';
-                    };
-                    const text = std.fmt.bufPrint(&name_buf, "{s}  {s}", .{ t.designator, legend }) catch t.designator;
-                    _ = treeNode(.{ .tile = id }, text, if (one) d + 1 else d + 2, false, false);
-                }
-            }
-        }
-    }
-}
-
-/// Whether placed segment `pt` (on panel `pi`) holds anything but breaks,
-/// from the last solve.
-fn segmentFilled(pi: Parent, pt: layout.place.PlacedTrack) bool {
-    const placed_items: []const layout.place.PlacedItem = if (placedOf(pi)) |pl_| pl_.items else &.{};
-    for (placed_items) |it| {
-        if (it.flow_parent.eql(pt.flow_parent) and it.region == pt.region and it.segment == pt.track and !flow_edit.isBreak(pi, it)) return true;
-    }
-    return false;
-}
-
-/// One tree row: an open/close arrow when it has children, and its name,
-/// highlighted when it is the context and in italic when the app chose it.
-/// Returns whether it is open.
-pub fn treeNode(ctx: Context, text: []const u8, depth: usize, has_children: bool, default: bool) bool {
-    return treeNodeSalted(ctx, text, depth, has_children, default, 0);
-}
-
-/// A tree row; `salt` tells apart two rows for one context (a track under
-/// its panel and under its flow).
-/// The Browser's path to the node being drawn, by depth, for its tag.
-var tree_path: [12][]const u8 = @splat("");
-
-fn treePathTag(depth: usize, text: []const u8, suffix: []const u8) []const u8 {
-    const d = @min(depth, tree_path.len - 1);
-    tree_path[d] = text;
-    var w: std.Io.Writer.Allocating = .init(dvui.currentWindow().arena());
-    w.writer.writeAll("tree") catch {};
-    for (tree_path[0 .. d + 1]) |part| w.writer.print("/{s}", .{part}) catch {};
-    w.writer.writeAll(suffix) catch {};
-    return w.written();
-}
-
-fn treeNodeSalted(ctx: Context, text: []const u8, depth: usize, has_children: bool, default: bool, salt: u64) bool {
-    const key = ctx.key();
-    const fkey = foldKey(ctx);
-    const d = @min(depth, tree_chain.len - 1);
-    const node_tag = treePathTag(depth, text, "");
-    const id: usize = @truncate(key ^ salt);
-    const filtering = tree_filter_len > 0;
-    // While filtering: a row shows when its name matches, or (as the last
-    // frame found) something inside it does; every branch is walked.
-    // (A row shown twice, a track under its panel and its flow, is told
-    // apart by its salt.)
-    const vkey = fkey ^ salt;
-    const matches = filtering and std.ascii.findIgnoreCase(text, treeFilter()) != null;
-    if (matches) for (tree_vis_chain[0..d]) |k| {
-        if (k != 0) tree_filter_next.put(state.gpa, k, {}) catch {};
-    };
-    tree_chain[d] = fkey;
-    @memset(tree_chain[d + 1 ..], 0);
-    tree_vis_chain[d] = vkey;
-    @memset(tree_vis_chain[d + 1 ..], 0);
-    if (filtering and !matches and !tree_filter_seen.contains(vkey)) return true;
-    const open = if (filtering) true else foldOpen(fkey, d, foldDefault(ctx));
-    // The row that holds the context, while it is closed: where the
-    // context is, derived from it each frame.
-    const holds = has_children and !open and tree_part_current and selPathHas(fkey);
-    const selected = state.context.eql(ctx);
-    if (tree_part_current) tree_rows.append(state.gpa, .{ .ctx = ctx, .fkey = fkey, .depth = depth, .has_children = has_children, .open = open, .match = matches }) catch {};
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, treerow.rowOptions(depth, id, if (selected) colors.accent_tint else if (holds) dvui.themeGet().focus.opacity(0.16) else null));
-    defer row.deinit();
-    if ((selected or holds) and tree_scroll_due) {
-        tree_scroll_due = false;
-        dvui.scrollTo(.{ .screen_rect = row.data().borderRectScale().r });
-    }
-    if (has_children) {
-        var chev = treerow.chevron;
-        chev.tag = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}#open", .{node_tag}) catch null;
-        if (tbuttonIcon(@src(), if (open) ui_labels.get("tree.close") else ui_labels.get("tree.open"), if (open) dvui.entypo.chevron_small_down else dvui.entypo.chevron_small_right, .{}, if (holds) .{ .fill_color = .{ .color = dvui.themeGet().focus } } else .{}, chev)) {
-            // Alt+click: the whole branch, as in most design apps.
-            setFold(fkey, !open, dvui.currentWindow().modifiers.alt());
-            focusBrowser();
-        }
-    } else treerow.noChevron();
-    const flagged = switch (ctx) {
-        .panel => |pi| panelIssue(pi) != null,
-        .constraint => |cid| if (constraintById(cid)) |c| constrain.abandoned(&state.model, c) or constraintIssue(cid) != null else false,
-        else => false,
-    };
-    var label_wd: dvui.WidgetData = undefined;
-    defer if (selected) treerow.chosenBar(&label_wd, colors.accent);
-    // The row's kind and what it holds, after its name (drawn when the
-    // name is, below).
-    defer {
-        const k = rowKind(ctx);
-        treerow.kind(if (std.mem.eql(u8, k, text)) "" else k);
-        var cb: [24]u8 = undefined;
-        treerow.figure(if (insideCount(ctx)) |n| (std.fmt.bufPrint(&cb, "{d}", .{n}) catch "") else "");
-    }
-    if (dvui.labelClick(@src(), "{s}", .{text}, .{}, .{
-        .data_out = &label_wd,
-        .tag = node_tag,
-        // While filtering, the rows shown only for what is inside them dimmed.
-        .color_text = if (flagged) .{ .color = colors.overflow } else if (filtering and !matches) .{ .color = dvui.themeGet().color(.control, .text).opacity(0.55) } else null,
-        .padding = treerow.name_padding,
-        .gravity_y = 0.5,
-        .font = styled(if (depth == 0) .theme(.heading) else .theme(.body), default),
-    })) {
-        // Twice on a canvas or a frame: its view fills the window (or the
-        // splits come back). Twice on a sketch (or an inset of one): the
-        // sketch editor, its own space in a tab of the active window.
-        const now = std.Io.Clock.awake.now(dvui.io).toMilliseconds();
-        if (tree_click.key == key and now - tree_click.ms < 400) {
-            tree_click = .{};
-            switch (ctx) {
-                .space => |sp| showSpaceViewport(sp),
-                .sheet => |sh| sheet_view.showSheetView(sh),
-                .sketch_def => |si| {
-                    open_sketch_pending = si;
-                    dvui.refresh(null, @src(), null);
-                    return open;
-                },
-                .sketch => |v| {
-                    editInOwnSpace(.{ .space = v.space, .index = v.index });
-                    return open;
-                },
-                .flow => |fid| {
-                    flow_view.open_flow_pending = fid;
-                    dvui.refresh(null, @src(), null);
-                    return open;
-                },
-                else => {},
-            }
-        } else tree_click = .{ .key = key, .ms = now };
-        chooseInBrowser(ctx);
-    }
-    return open;
-}
-
-/// What a Browser row is, for its kind column: an object's kind; nothing
-/// for a list of them (its name says it).
-fn rowKind(ctx: Context) []const u8 {
-    return switch (ctx) {
-        .sketches, .figures, .image_files, .references3d, .prototypes, .flows, .sheets, .styles, .templates, .processes, .plans, .materials, .constraints, .file, .extensions => "",
-        // Its version, where the kind would go.
-        .extension => |i| if (i < wasm_widgets.exts.len) wasm_widgets.exts[i].version else "",
-        else => ctx.kindName(),
-    };
-}
-
-/// How many objects a Browser row holds, where it is a list or a
-/// container; null where that says nothing (a style, a tile).
-fn insideCount(ctx: Context) ?usize {
-    const m = &state.model;
-    return switch (ctx) {
-        .sketches => m.sketches.items.len,
-        .figures => m.figures.items.len,
-        .image_files => m.image_files.items.len,
-        .prototypes => m.prototypes.items.len,
-        .flows => m.flows.items.len,
-        .sheets => m.sheets.items.len,
-        .styles => m.styles.items.len,
-        .templates => m.templates.items.len,
-        .processes => m.processes.items.len,
-        .plans => m.plans.items.len,
-        .materials => m.materials.items.len,
-        .constraints => m.constraints.items.len,
-        .extensions => wasm_widgets.loaded().len,
-        .space => |si| blk: {
-            if (si >= m.spaces.items.len) break :blk null;
-            const sp = &m.spaces.items[si];
-            var n: usize = sp.regions.items.len + sp.grids.items.len + sp.images.items.len + sp.figure_places.items.len + sp.sketch_views.items.len + sp.views.items.len;
-            for (m.panels.items) |p| {
-                if (p.space == sp.id) n += 1;
-            }
-            break :blk n;
-        },
-        .panel => |pi| if (pi < m.panels.items.len) m.panels.items[pi].regions.items.len + m.panels.items[pi].grids.items.len + m.panels.items[pi].art.items.len else null,
-        .sketch_def => |i| blk: {
-            if (i >= m.sketches.items.len) break :blk null;
-            var n: usize = 0;
-            for (m.figures.items) |f| {
-                if (f.sketch == m.sketches.items[i].id) n += 1;
-            }
-            break :blk if (n > 0) n else null;
-        },
-        else => null,
-    };
-}
-
-/// When and which Browser row was last clicked, for double-clicks.
-var tree_click: struct { key: u64 = 0, ms: i64 = 0 } = .{};
-
-/// A context chosen in the Browser, by a click or its keys: shown where it
-/// lies, the Browser keeping the keyboard (Enter hands it to the canvas;
-/// keys it does not take, Delete among them, still reach the canvas).
-fn chooseInBrowser(ctx: Context) void {
-    state.context = ctx;
-    bringUpContext(ctx);
-    focusBrowser();
-}
-
-// The Browser's folds --------------------------------------------------------
-//
-// A node opens or closes only when the user says: its chevron, Alt+click
-// for its whole branch, Reveal in Browser, the Browser's keys. Nothing
-// chosen on the canvas or made opens anything (the owner, 2026-12-02);
-// instead the closed row that holds the context is tinted, its chevron in
-// the accent colour, derived from the context each frame. Each word on a
-// node is stamped with when it was said, so a branch closed later outranks
-// a node inside it opened earlier, with nothing walked. They are kept in
-// the file with its views.
-
-/// What was said of a node (`foldKey`): itself, and its whole branch.
-const Fold = struct {
-    open: bool = false,
-    at: u64 = 0,
-    branch_open: bool = false,
-    branch_at: u64 = 0,
-};
-
-/// The stamp of the last fold said.
-var fold_clock: u64 = 0;
-
-/// The fold keys of the rows drawn above the one being drawn, by depth;
-/// and the same with each row's salt, for the filter.
-var tree_chain: [16]u64 = @splat(0);
-var tree_vis_chain: [16]u64 = @splat(0);
-
-/// A node's own key for its fold: by the object's id where it has one, so a
-/// fold stays with its object when others before it go.
-pub fn foldKey(ctx: Context) u64 {
-    const m = &state.model;
-    var h: std.hash.Wyhash = .init(0xf01d);
-    switch (ctx) {
-        .panel => |pi| if (pi < m.panels.items.len and m.panels.items[pi].id != .none) {
-            std.hash.autoHash(&h, @as(u8, 1));
-            std.hash.autoHash(&h, m.panels.items[pi].id);
-            return h.final();
-        },
-        .space => |si| if (si < m.spaces.items.len and m.spaces.items[si].id != .none) {
-            std.hash.autoHash(&h, @as(u8, 2));
-            std.hash.autoHash(&h, m.spaces.items[si].id);
-            return h.final();
-        },
-        .region => |r| if (regionId(r.parent, r.region)) |rid| {
-            std.hash.autoHash(&h, @as(u8, 3));
-            std.hash.autoHash(&h, rid);
-            return h.final();
-        },
-        .row => |r| if (regionId(r.parent, r.region)) |rid| {
-            std.hash.autoHash(&h, @as(u8, 4));
-            std.hash.autoHash(&h, rid);
-            std.hash.autoHash(&h, r.row);
-            return h.final();
-        },
-        else => {},
-    }
-    return ctx.key();
-}
-
-fn regionId(p: Parent, region: usize) ?layout.model.ObjectId {
-    if (!state.model.hasParent(p)) return null;
-    const rs = state.model.regionsIn(p);
-    if (region >= rs.len or rs[region].id == .none) return null;
-    return rs[region].id;
-}
-
-/// How a node starts before anything is said of it: the current part with
-/// its worksheet, canvas and frames open; everything in them closed.
-fn foldDefault(ctx: Context) bool {
-    return switch (ctx) {
-        .file => tree_part_current,
-        .worksheet, .space => true,
-        else => false,
-    };
-}
-
-/// Whether node `fkey` at `depth` is open: the latest word said of it or of
-/// a branch it lies in, else its default.
-fn foldOpen(fkey: u64, depth: usize, default: bool) bool {
-    var open = default;
-    var at: u64 = 0;
-    if (state.expanded.get(fkey)) |f| if (f.at > 0) {
-        open = f.open;
-        at = f.at;
-    };
-    for (tree_chain[0..@min(depth, tree_chain.len)]) |k| {
-        if (k == 0) continue;
-        const f = state.expanded.get(k) orelse continue;
-        if (f.branch_at > at) {
-            open = f.branch_open;
-            at = f.branch_at;
-        }
-    }
-    return open;
-}
-
-/// Node `fkey` opened or closed by the user, with its branch too when
-/// `branch`.
-fn setFold(fkey: u64, open: bool, branch: bool) void {
-    fold_clock += 1;
-    const gop = state.expanded.getOrPut(state.gpa, fkey) catch return;
-    if (!gop.found_existing) gop.value_ptr.* = .{};
-    gop.value_ptr.open = open;
-    gop.value_ptr.at = fold_clock;
-    if (branch) {
-        gop.value_ptr.branch_open = open;
-        gop.value_ptr.branch_at = fold_clock;
-    }
-    dvui.refresh(null, @src(), null);
-}
-
-/// The fold keys of the Browser nodes the context lies inside (in the
-/// current part), outermost first.
-fn selPath(buf: []u64) []u64 {
-    var n: usize = 0;
-    const add = struct {
-        fn f(b: []u64, len: *usize, c: Context) void {
-            if (len.* < b.len) {
-                b[len.*] = foldKey(c);
-                len.* += 1;
-            }
-        }
-    }.f;
-    add(buf, &n, .file);
-    const m = &state.model;
-    const ParentPath = struct {
-        fn of(b: []u64, len: *usize, p: Parent) void {
-            const mm = &state.model;
-            if (!mm.hasParent(p)) return;
-            add(b, len, .worksheet);
-            switch (p) {
-                .space => |si| add(b, len, .{ .space = si }),
-                .panel => |pi| {
-                    if (mm.spaceIndex(mm.panels.items[pi].space)) |si| add(b, len, .{ .space = si });
-                    add(b, len, .{ .panel = pi });
-                },
-            }
-        }
-    };
-    switch (state.context) {
-        .tile => |t| if (findTile(t)) |f| {
-            ParentPath.of(buf, &n, f.parent);
-            add(buf, &n, .{ .region = .{ .parent = f.parent, .region = f.tile.region } });
-            add(buf, &n, .{ .row = .{ .parent = f.parent, .region = f.tile.region, .row = f.tile.row } });
-        },
-        .row => |r| {
-            ParentPath.of(buf, &n, r.parent);
-            add(buf, &n, .{ .region = .{ .parent = r.parent, .region = r.region } });
-        },
-        .region => |r| ParentPath.of(buf, &n, r.parent),
-        .grid => |g| ParentPath.of(buf, &n, g.parent),
-        .panel => |pi| if (pi < m.panels.items.len) {
-            add(buf, &n, .worksheet);
-            if (m.spaceIndex(m.panels.items[pi].space)) |si| add(buf, &n, .{ .space = si });
-        },
-        .art => |a| ParentPath.of(buf, &n, .{ .panel = a.panel }),
-        .view => |s| for ([_]Context{ .worksheet, .{ .space = s.space } }) |c| add(buf, &n, c),
-        .image => |s| for ([_]Context{ .worksheet, .{ .space = s.space } }) |c| add(buf, &n, c),
-        .figure_place => |s| for ([_]Context{ .worksheet, .{ .space = s.space } }) |c| add(buf, &n, c),
-        .group => |g| {
-            for (m.spaces.items, 0..) |sp, si| for (sp.groups.items) |gg| if (gg.id == g) add(buf, &n, .{ .space = si });
-            var up = m.parentGroup(g);
-            while (up) |u| : (up = m.parentGroup(u)) add(buf, &n, .{ .group = u });
-        },
-        .prototype => add(buf, &n, .prototypes),
-        .style => add(buf, &n, .styles),
-        .template => add(buf, &n, .templates),
-        .process => add(buf, &n, .processes),
-        .plan => add(buf, &n, .plans),
-        .material => add(buf, &n, .materials),
-        .sketch_def => add(buf, &n, .sketches),
-        .figure_def => add(buf, &n, .figures),
-        .image_file => add(buf, &n, .image_files),
-        .reference3d => add(buf, &n, .references3d),
-        .constraint => add(buf, &n, .constraints),
-        .flow => add(buf, &n, .flows),
-        .sheet => add(buf, &n, .sheets),
-        else => {},
-    }
-    return buf[0..n];
-}
-
-/// The context's path this frame (`treeContent` works it out).
-var tree_sel_path: [16]u64 = undefined;
-var tree_sel_len: usize = 0;
-
-pub fn selPathHas(fkey: u64) bool {
-    return std.mem.indexOfScalar(u64, tree_sel_path[0..tree_sel_len], fkey) != null;
-}
-
-/// `browser.reveal`: the Browser opened down to the context (the user's
-/// own opening, so it stays) and scrolled to it.
-fn revealInBrowser() void {
-    var buf: [16]u64 = undefined;
-    for (selPath(&buf)) |k| setFold(k, true, false);
-    tree_scroll_due = true;
-    if (!tree_pane.drawn()) applyTab(&tree_pane, .toggle);
-    dvui.refresh(null, @src(), null);
-}
-
-/// `browser.collapse`: every branch of the current part closed, its
-/// worksheet, canvas and frames left open (the context's row is then
-/// marked where it lies).
-fn collapseBrowser() void {
-    const top = foldKey(.file);
-    setFold(top, false, true);
-    setFold(top, true, false);
-    setFold(foldKey(.worksheet), true, false);
-    for (0..state.model.spaces.items.len) |si| setFold(foldKey(.{ .space = si }), true, false);
-    tree_scroll_due = true;
-}
-
-/// A Browser row as drawn this frame (the current part's), for its keys.
-const TreeRow = struct { ctx: Context, fkey: u64, depth: usize, has_children: bool, open: bool, match: bool };
-pub var tree_rows: std.ArrayList(TreeRow) = .empty;
-
-/// The context last seen by the Browser: when it changes, the Browser
-/// scrolls just enough to show its row (or the closed row holding it).
-var tree_seen: ?Context = null;
-var tree_scroll_due = false;
-
-/// The Browser's body, which takes the keyboard after a choice in it.
-var tree_box_id: ?dvui.Id = null;
-
-fn browserFocused() bool {
-    const id = tree_box_id orelse return false;
-    return dvui.focusedWidgetId() == id;
-}
-
-fn focusBrowser() void {
-    if (tree_box_id) |id| dvui.focusWidget(id, null, null);
-}
-
-/// The Browser's filter: rows whose names hold it, with the rows they lie
-/// in; what showed last frame says which rows hold a match.
-var tree_filter_buf: [64]u8 = undefined;
-var tree_filter_len: usize = 0;
-var tree_filter_seen: std.AutoHashMapUnmanaged(u64, void) = .empty;
-var tree_filter_next: std.AutoHashMapUnmanaged(u64, void) = .empty;
-
-fn treeFilter() []const u8 {
-    return tree_filter_buf[0..tree_filter_len];
-}
-
-/// The row the Browser's keys start from: the context's, else the closed
-/// row holding it.
-fn browserCurrent() ?usize {
-    for (tree_rows.items, 0..) |r, i| if (r.ctx.eql(state.context)) return i;
-    for (tree_rows.items, 0..) |r, i| if (r.has_children and !r.open and selPathHas(r.fkey)) return i;
-    return null;
-}
-
-/// A Browser key: whether it was one, done.
-fn browserKey(e: *dvui.Event) bool {
-    if (e.handled or !browserFocused()) return false;
-    const inv = keymap.match1(e, kmode("browser")) orelse return false;
-    return browserAction(inv);
-}
-
-fn browserAction(inv: keymap.Invocation) bool {
-    const rows = tree_rows.items;
-    if (inv.action == kact("browser.leave")) {
-        canvas_focus_next = true;
-        dvui.refresh(null, @src(), null);
-        return true;
-    }
-    if (inv.action == kact("browser.collapse")) {
-        collapseBrowser();
-        return true;
-    }
-    if (inv.action != kact("browser.move") or rows.len == 0) return false;
-    const cur = browserCurrent();
-    const to: ?usize = switch (inv.arg) {
-        // Up, down.
-        0 => if (cur) |c| (if (c > 0) c - 1 else c) else rows.len - 1,
-        1 => if (cur) |c| @min(c + 1, rows.len - 1) else 0,
-        // Right: a closed row opens; an open one steps in.
-        2 => blk: {
-            const c = cur orelse break :blk 0;
-            const r = rows[c];
-            if (!r.has_children) break :blk null;
-            if (!r.open) {
-                setFold(r.fkey, true, false);
-                break :blk null;
-            }
-            break :blk if (c + 1 < rows.len and rows[c + 1].depth > r.depth) c + 1 else null;
-        },
-        // Left: an open row closes; a closed one steps out to its parent.
-        3 => blk: {
-            const c = cur orelse break :blk 0;
-            const r = rows[c];
-            if (r.has_children and r.open and !(tree_filter_len > 0)) {
-                setFold(r.fkey, false, false);
-                break :blk null;
-            }
-            var k = c;
-            while (k > 0) {
-                k -= 1;
-                if (rows[k].depth < r.depth) break :blk k;
-            }
-            break :blk null;
-        },
-        4 => 0,
-        5 => rows.len - 1,
-        else => null,
-    };
-    if (to) |t| {
-        chooseInBrowser(rows[t].ctx);
-        tree_scroll_due = true;
-    }
-    dvui.refresh(null, @src(), null);
-    return true;
-}
 
 /// Whether a placed tile on panel `pi` belongs to the context, for canvas
 /// highlighting.
@@ -9652,7 +8076,7 @@ pub fn spaceOfContext(ctx: Context) ?usize {
 /// current there, its tab forwarded if the window has one, else opened as
 /// a preview tab; then revealed in it. A context with no view of its own
 /// (a flow, a style) is revealed in the active view if that is a canvas.
-fn bringUpContext(ctx: Context) void {
+pub fn bringUpContext(ctx: Context) void {
     const leaf = vl.leafOf(vl.active) orelse return;
     // A manufacturing view that shows it stays, and reveals it there.
     if (if (vl.open[vl.active]) manufacture_view.planShows(vl.active, ctx) else null) |b| {
@@ -9825,7 +8249,7 @@ const dark_palette: Palette = .{
 pub var colors: Palette = light_palette;
 
 /// The desktop settings in effect, for the title bar's button layout.
-var desk: desktop.Settings = .{};
+pub var desk: desktop.Settings = .{};
 
 /// The interface's fonts: DejaVu Sans and DejaVu Sans Mono 2.37, built in
 /// (uifont/README.md), in place of DVUI's Bitstream Vera. DejaVu is Vera
@@ -9891,7 +8315,7 @@ fn applyDesktop(win: *dvui.Window, s: desktop.Settings) void {
 /// Graven's palette for the desktop's scheme, its canvas colours as the
 /// canvas theme lights them (canvas_theme.zig), through the display
 /// correction.
-fn setPalette() void {
+pub fn setPalette() void {
     colors = if (desk.scheme == .dark) dark_palette else light_palette;
     {
         const sc = chrome.scheme(desk.scheme == .dark);
@@ -10236,7 +8660,7 @@ fn loadViews(bytes: []const u8) void {
     state.expanded.clearRetainingCapacity();
     if (decoded) |d| for (d.folds) |f| {
         state.expanded.put(state.gpa, f.key, .{ .open = f.open, .at = f.at, .branch_open = f.branch_open, .branch_at = f.branch_at }) catch {};
-        fold_clock = @max(fold_clock, @max(f.at, f.branch_at));
+        browser_pane.fold_clock = @max(browser_pane.fold_clock, @max(f.at, f.branch_at));
     };
     // Beside other parts: it shows in the tab it was given (`install`).
     if (otherPartsShown()) return;
@@ -10490,7 +8914,7 @@ fn movedView(v: u8) void {
 }
 
 /// The canvas takes the keys when next drawn.
-var canvas_focus_next = false;
+pub var canvas_focus_next = false;
 /// The active view's tab to go to the next window (false) or the one
 /// before (true), once the views are drawn (Shift+] and Shift+[).
 var tab_move_key: ?bool = null;
@@ -10834,7 +9258,7 @@ fn stripIcon(src: std.builtin.SourceLocation, comptime i: icons.Icon, comptime i
     recordDrawn(tag, arg);
     var tb: [96]u8 = undefined;
     var kb: [48]u8 = undefined;
-    const full = if (badgeText(&kb, id, 0)) |sc| std.fmt.bufPrint(&tb, "{s} ({s})", .{ tip, sc }) catch tip else tip;
+    const full = if (ribbon_pane.badgeText(&kb, id, 0)) |sc| std.fmt.bufPrint(&tb, "{s} ({s})", .{ tip, sc }) catch tip else tip;
     var alt = false;
     const ink = colors.chrome_ink;
     if (icons.button(src, i, full, .{ .size = 15, .id_extra = leaf, .rect_out = rect_out, .opts = .{ .gravity_y = 0.5, .padding = .all(3), .margin = .{ .x = 2, .w = 2 }, .tag = tag, .color_fill = .{ .color = ink.opacity(0) }, .color_fill_hover = .{ .color = ink.opacity(0.1) }, .color_fill_press = .{ .color = ink.opacity(0.18) }, .border = .all(0) } })) {
@@ -10855,7 +9279,7 @@ fn tabClose(v: u8, leaf: u8, faint: bool) void {
     var tb: [96]u8 = undefined;
     var kb: [48]u8 = undefined;
     const tip = ui_labels.get(id);
-    const full = if (badgeText(&kb, id, 0)) |sc| std.fmt.bufPrint(&tb, "{s} ({s})", .{ tip, sc }) catch tip else tip;
+    const full = if (ribbon_pane.badgeText(&kb, id, 0)) |sc| std.fmt.bufPrint(&tb, "{s} ({s})", .{ tip, sc }) catch tip else tip;
     const text = colors.chrome_ink;
     if (icons.button(@src(), .x, full, .{
         .size = 11,
@@ -11180,7 +9604,7 @@ fn closeView(v: u8) void {
 
 /// Shows space `space` in a view filling the region: one already showing
 /// it, else a new tab beside the active view. Again: the splits back.
-fn showSpaceViewport(space: usize) void {
+pub fn showSpaceViewport(space: usize) void {
     const target = spaceTarget(space);
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
@@ -11215,7 +9639,7 @@ var new_sketch_pending = false;
 var new_sketch_on: ?usize = null;
 /// A sketch to edit, asked for from a view of it: its own space opened
 /// at the next frame's start.
-var open_sketch_pending: ?usize = null;
+pub var open_sketch_pending: ?usize = null;
 pub var open_texts_sheet: ?layout.model.ObjectId = null;
 
 fn canvas(active: bool, view: u8) void {
@@ -11570,7 +9994,7 @@ fn drawMargins(area: dvui.Rect.Physical, sheet: layout.model.Sheet) void {
 }
 
 /// Panel `pi`'s compliance issue, if it has one.
-fn panelIssue(pi: usize) ?layout.drc.PanelIssue {
+pub fn panelIssue(pi: usize) ?layout.drc.PanelIssue {
     for (state.panel_issues) |i| if (i.panel == pi) return i;
     return null;
 }
@@ -12956,7 +11380,7 @@ fn caretIn(pi: Parent, l: layout.place.PlacedLabel) ?layout.render.Caret {
 
 /// View › Show text construction: text as outlines over a translucent fill,
 /// with every element's frame lines, the anchor and the ink box.
-var show_construction = false;
+pub var show_construction = false;
 
 pub const construction = struct {
     const ascender: dvui.Color = .{ .r = 0x7a, .g = 0x5c, .b = 0xc4 };
@@ -13098,7 +11522,7 @@ fn ticks(buf: []Tick) []Tick {
 // key, ; or Ctrl+R (`view.rulers`: shown, hidden or toggled).
 
 /// Whether the rulers are shown (a preference, `view.rulers`).
-var show_rulers: bool = false;
+pub var show_rulers: bool = false;
 
 /// `view.rulers`: `arg` 1 shows them, 0 hides them, -1 toggles.
 fn setRulers(arg: i32) void {
@@ -14244,7 +12668,7 @@ fn layerOpen(space: usize, id: layout.model.ObjectId) bool {
 }
 
 /// The layer new objects in the shown space go on.
-fn newObjectLayer() layout.model.ObjectId {
+pub fn newObjectLayer() layout.model.ObjectId {
     if (shown_space >= state.model.spaces.items.len) return .none;
     const sp = state.model.spaces.items[shown_space];
     return if (sp.layerIndex(active_layer) != null and active_layer != .none) active_layer else sp.base_layer;
@@ -14662,7 +13086,7 @@ pub const ViewLayer = enum {
     /// Layout constraints: their dimensions and equal marks.
     constraints,
 
-    fn label(v: ViewLayer) []const u8 {
+    pub fn label(v: ViewLayer) []const u8 {
         return switch (v) {
             .grid => "Grid",
             .axes => "Axes",
@@ -14694,7 +13118,7 @@ pub const ViewLayer = enum {
     }
 
     /// Shown or hidden in the shown space: a step of the document's.
-    fn toggle(v: ViewLayer) void {
+    pub fn toggle(v: ViewLayer) void {
         var st = overlayOf(shown_space, v);
         st.shown = !st.shown;
         setOverlay(shown_space, v, st);
@@ -14784,11 +13208,11 @@ fn drawFlowMarksLayer(area: dvui.Rect.Physical, space: usize) void {
 
 /// One entry of the Layers palette's stack: a document layer (its index,
 /// bottom first) or one of the view's own.
-const StackEntry = union(enum) { doc: usize, view: ViewLayer };
+pub const StackEntry = union(enum) { doc: usize, view: ViewLayer };
 
 /// Space `space`'s stack as the palette shows it, bottom first (view
 /// layers with nothing to show left out).
-fn stackEntries(space: usize, out: []StackEntry) []StackEntry {
+pub fn stackEntries(space: usize, out: []StackEntry) []StackEntry {
     const n = state.model.spaces.items[space].layers.items.len;
     var k: usize = 0;
     for (0..n + 1) |i| {
@@ -15149,7 +13573,7 @@ const CheckLayer = enum {
     other,
     simulation,
 
-    fn label(l: CheckLayer) []const u8 {
+    pub fn label(l: CheckLayer) []const u8 {
         return switch (l) {
             .strokes => "Check: strokes",
             .gaps => "Check: gaps",
@@ -15195,7 +13619,7 @@ fn clearChecks() void {
 
 /// What C checks: the context's panel when it has something to check (a
 /// process profile and fabrication layers), else every panel that has.
-fn checkTarget() ?usize {
+pub fn checkTarget() ?usize {
     const pi = switch (state.context) {
         .panel => |p| p,
         else => return null,
@@ -15447,7 +13871,7 @@ fn layersList(space: usize) void {
 
 /// A layer's properties: shown, locked, opacity, blend, output, its place
 /// in the stack, and its flags.
-fn layerProperties(space: usize, li: usize) !void {
+pub fn layerProperties(space: usize, li: usize) !void {
     const saved_group = pushGroup("layer");
     defer popGroup(saved_group);
     const sp = state.model.spaces.items[space];
@@ -15597,11 +14021,11 @@ fn moveImageKey(code: dvui.enums.Key) bool {
 }
 
 /// File › Place image is asking for the file.
-var image_prompt = false;
+pub var image_prompt = false;
 /// Whether the image prompt is the system's file dialog (see `askForFile`).
-var image_prompt_system = false;
+pub var image_prompt_system = false;
 /// The prompt has just opened: its file field takes the keyboard.
-var image_prompt_new = false;
+pub var image_prompt_new = false;
 
 /// The Place image prompt: a PNG or JPEG file, placed in the shown space
 /// at 150 dpi on the active layer.
@@ -16232,9 +14656,9 @@ pub fn spaceExtents() geom.Box {
 /// How grids are drawn (a preference, kept in the settings): lines, dots
 /// or pluses. Whether a canvas or frame has a grid, and its spacing, are
 /// the document's (`Space.overlays`, `Space.grid_spacing`).
-var grid_mode: bg_grid.Mode = .lines;
+pub var grid_mode: bg_grid.Mode = .lines;
 
-fn gridLook() bg_grid.Mode {
+pub fn gridLook() bg_grid.Mode {
     return if (grid_mode == .none) .lines else grid_mode;
 }
 
@@ -16376,7 +14800,7 @@ fn drawAxes(area: dvui.Rect.Physical) void {
 // off; no grid shown, no snapping.
 
 /// Whether drags snap to the grid.
-var snap_grid: bool = true;
+pub var snap_grid: bool = true;
 
 fn toggleSnapGrid() void {
     snap_grid = !snap_grid;
@@ -16384,7 +14808,7 @@ fn toggleSnapGrid() void {
 }
 /// Whether drags snap to other objects' edges and centres, to
 /// construction lines and their crossings (smart guides).
-var snap_objects: bool = true;
+pub var snap_objects: bool = true;
 /// Select boundaries (a persistent mode, toggled by its button or B, kept
 /// in the settings): with the select tool, the boundary nearest the
 /// pointer is highlighted and a click selects its container, never its
@@ -16398,7 +14822,7 @@ pub var snap_guide: geom.snap.Result = .{};
 /// Whether drags and drawing snap to the grid now: as its button is set,
 /// the other way while Alt is held (the owner, 2026-12-01: a modifier
 /// held flips it for the moment, during drawing and moves alike).
-fn snapGridOn() bool {
+pub fn snapGridOn() bool {
     return snap_grid != altHeld();
 }
 
@@ -16607,7 +15031,7 @@ fn updateModeStack() void {
     if (filePromptOpen() or export_prompt or layout_prompt or image_prompt or constrain_prompt != null or display_window) {
         push(&st, &n, kmode("dialog"));
     } else if (size_window) push(&st, &n, kmode("dialog.calibrate-size"));
-    if (browserFocused()) push(&st, &n, kmode("browser"));
+    if (browser_pane.browserFocused()) push(&st, &n, kmode("browser"));
     if (text_wanted != null or dg_entry.active()) push(&st, &n, kmode("text-entry"));
     if (dg_entry.active()) push(&st, &n, kmode("digraph"));
     keymap.setStack(st[0..n]);
@@ -17039,7 +15463,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         }
         // The Browser's keys while it has the keyboard (it may be drawn
         // after the canvas).
-        if (browserKey(e)) {
+        if (browser_pane.browserKey(e)) {
             e.handle(@src(), box.data());
             continue;
         }
@@ -17110,14 +15534,14 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             e.handle(@src(), box.data());
             continue;
         }
-        if (key_hold) |h| if (keymap.released(e, kmode("canvas")) == h.inv.action) {
+        if (ribbon_pane.key_hold) |h| if (keymap.released(e, kmode("canvas")) == h.inv.action) {
             // Tapped: its action; held: the drop stays while the pointer is
             // in it.
-            key_hold = null;
+            ribbon_pane.key_hold = null;
             e.handle(@src(), box.data());
             if (!h.opened) {
                 _ = runAction(h.inv);
-            } else if (!drop_entered) drop_open = null;
+            } else if (!ribbon_pane.drop_entered) ribbon_pane.drop_open = null;
             dvui.refresh(null, @src(), box.data().id);
             continue;
         };
@@ -17163,8 +15587,8 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             const an = keymap.R.actionName(inv.action);
             if (std.mem.startsWith(u8, an, "tool.") or std.mem.startsWith(u8, an, "ribbon.")) {
                 e.handle(@src(), box.data());
-                if (Drop.heldBy(inv.action) != null) {
-                    if (key_hold == null) key_hold = .{ .inv = inv, .t0 = std.Io.Clock.awake.now(dvui.io).toMilliseconds() };
+                if (ribbon_pane.Drop.heldBy(inv.action) != null) {
+                    if (ribbon_pane.key_hold == null) ribbon_pane.key_hold = .{ .inv = inv, .t0 = std.Io.Clock.awake.now(dvui.io).toMilliseconds() };
                 } else _ = runAction(inv);
                 dvui.refresh(null, @src(), box.data().id);
                 continue;
@@ -17883,7 +16307,7 @@ var space_pan = false;
 // pointer, Shift+Z out.
 
 pub const ScrollMode = enum { auto, zoom, pan };
-var scroll_mode: ScrollMode = .auto;
+pub var scroll_mode: ScrollMode = .auto;
 
 /// Z held: zooming out when tapped, and whether a drag has used it.
 var zoom_hold: ?struct { out: bool = false, used: bool = false, since: i128 = 0 } = null;
@@ -18573,7 +16997,7 @@ fn tileFlag(placed: *const layout.place.Placed, id: TileId) Flags {
 // compositing order: what is higher is drawn over what is lower). A drag
 // is one undo step.
 
-fn layersPalette() void {
+pub fn layersPalette() void {
     const saved_group = pushGroup("layers-palette");
     defer popGroup(saved_group);
     if (shown_space >= state.model.spaces.items.len) return;
@@ -18877,7 +17301,7 @@ fn removeRegionOf(pi: Parent, ri: usize) void {
 }
 
 /// "Row" or "Column".
-fn trackWord(major: layout.model.Major) []const u8 {
+pub fn trackWord(major: layout.model.Major) []const u8 {
     return if (major == .row) "Row" else "Column";
 }
 
@@ -19142,11 +17566,11 @@ fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
 
 /// Tools for the current context, as icon buttons; with Add shape on,
 /// which shape it draws.
-fn toolPalette() void {
+pub fn toolPalette() void {
     const saved_group = pushGroup("tool");
     defer popGroup(saved_group);
     if (sketch_edit != null) return sketchPalette();
-    var col = keyRow(@src(), .{ .gravity_y = 0.5 });
+    var col = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
     defer col.deinit();
     // (The shape to draw is chosen in Add shape's drop, not here.)
     toolBar();
@@ -19156,8 +17580,8 @@ fn toolBar() void {
     const saved_group = pushGroup("tool");
     defer popGroup(saved_group);
     // In the ribbon, the keys fill its height: no padding above or below.
-    const pad_y: f32 = if (in_ribbon) 0 else 3;
-    var bar = keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = pad_y, .h = pad_y }, .gravity_y = 0.5 });
+    const pad_y: f32 = if (ribbon_pane.in_ribbon) 0 else 3;
+    var bar = ribbon_pane.keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = pad_y, .h = pad_y }, .gravity_y = 0.5 });
     defer bar.deinit();
     var wd: dvui.WidgetData = undefined;
     keyIcon(@src(), "zoom-to-context", icons.graven(.zoom_to_context) orelse dvui.entypo.resize_full_screen, 0, .{ .data_out = &wd });
@@ -19212,8 +17636,8 @@ fn toolBar() void {
     if (showTool(inDrawingContainer() or on_canvas)) {
         const art_on = state.tool == .add_art;
         var awd: dvui.WidgetData = undefined;
-        ribbon_next_drop = .shape;
-        keyIcon(@src(), "add-shape", shapeIcon(@backingInt(shape_kind)), 0, .{
+        ribbon_pane.ribbon_next_drop = .shape;
+        keyIcon(@src(), "add-shape", ribbon_pane.shapeIcon(@backingInt(shape_kind)), 0, .{
             .data_out = &awd,
             .color_fill = if (art_on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
@@ -19231,13 +17655,13 @@ fn toolBar() void {
         // a tool's variants in its ▾'s strip): it shows, and starts, the
         // variant chosen last; each variant keeps its own keyboard key.
         const ids = [_][]const u8{ "tool.layout-column-of-rows", "tool.layout-row-of-columns", "tool.layout-single-track", "tool.layout-single-column" };
-        const mi = trackVariant();
+        const mi = ribbon_pane.trackVariant();
         const mode_on = state.tool == .add_tracks;
         var twd: dvui.WidgetData = undefined;
-        ribbon_next_drop = .tracks;
+        ribbon_pane.ribbon_next_drop = .tracks;
         switch (mi) {
             inline 0...3 => |k| {
-                keyIcon(@src(), ids[k], trackIcon(k), 0, .{
+                keyIcon(@src(), ids[k], ribbon_pane.trackIcon(k), 0, .{
                     .tag = uniqueTag(ids[k]),
                     .data_out = &twd,
                     .color_fill = if (mode_on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
@@ -19254,7 +17678,7 @@ fn toolBar() void {
         defer dvui.alphaSet(prev_a);
         const on = state.tool == .add_array;
         var awd: dvui.WidgetData = undefined;
-        ribbon_next_drop = .array;
+        ribbon_pane.ribbon_next_drop = .array;
         keyIcon(@src(), "add-array", (if (array_tool.polar) icons.graven(.tool_polar_array) else icons.graven(.tool_rect_array)) orelse dvui.entypo.grid, 0, .{
             .data_out = &awd,
             .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
@@ -19341,7 +17765,7 @@ fn inDrawingContainer() bool {
 
 /// Whether a tool that `applies` (or not) is shown: always in the ribbon.
 fn showTool(applies: bool) bool {
-    return applies or in_ribbon;
+    return applies or ribbon_pane.in_ribbon;
 }
 
 /// Faint while drawn, unless it applies; the alpha before, to restore.
@@ -19503,7 +17927,7 @@ pub fn actionButton(src: std.builtin.SourceLocation, comptime id: []const u8, la
     // Its key, from the keymap, as a menu item shows its own.
     if (buttonActionId(tag)) |a| {
         var kb: [48]u8 = undefined;
-        if (keymap.shortcut(&kb, kmode("canvas"), a, arg)) |sc| dvui.tooltip(src, .{ .active_rect = bw.borderRectScale().r }, "{s}", .{sc}, .{ .id_extra = tipExtra(o.id_extra orelse 0) });
+        if (keymap.shortcut(&kb, kmode("canvas"), a, arg)) |sc| dvui.tooltip(src, .{ .active_rect = bw.borderRectScale().r }, "{s}", .{sc}, .{ .id_extra = ribbon_pane.tipExtra(o.id_extra orelse 0) });
     }
     recordDrawn(tag, arg);
 }
@@ -19525,7 +17949,7 @@ pub fn recordDrawn(tag: []const u8, arg: i32) void {
 
 /// The action button `id` stands for (elements.zig; the keymap has every
 /// button's).
-fn buttonActionId(id: []const u8) ?keymap.ActionId {
+pub fn buttonActionId(id: []const u8) ?keymap.ActionId {
     const name = elements.actionName(id) orelse return null;
     for (0..keymap.R.action_count) |k| {
         const a: keymap.ActionId = @intCast(k);
@@ -19744,7 +18168,7 @@ fn panelRelease() void {
     tell("Released: its outline and contents are loose again. ");
 }
 
-fn pressedByScript(tag: ?[]const u8) bool {
+pub fn pressedByScript(tag: ?[]const u8) bool {
     const want = scripted_press orelse return false;
     const t = tag orelse return false;
     if (!std.mem.eql(u8, want, t)) return false;
@@ -20057,11 +18481,11 @@ fn hiddenButton(tag: []const u8) bool {
 
 /// Element `id`'s tooltip over `r` (`alt`: its other one, see
 /// `Element.tip_alt`), its key from the keymap after it.
-fn elementTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, comptime id: []const u8, alt: bool, id_extra: usize) void {
+pub fn elementTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, comptime id: []const u8, alt: bool, id_extra: usize) void {
     if (hiddenButton(id)) return;
     const text = ui_labels.tip(id, alt);
     var kb: [48]u8 = undefined;
-    if (badgeText(&kb, id, 0)) |k| {
+    if (ribbon_pane.badgeText(&kb, id, 0)) |k| {
         dvui.tooltip(src, .{ .active_rect = r }, "{s} ({s})", .{ text, k }, .{ .id_extra = id_extra });
     } else dvui.tooltip(src, .{ .active_rect = r }, "{s}", .{text}, .{ .id_extra = id_extra });
 }
@@ -20069,7 +18493,7 @@ fn elementTip(src: std.builtin.SourceLocation, r: dvui.Rect.Physical, comptime i
 /// An icon button as a virtual key (see `keyButton`): `name` its id's last
 /// part (or `.tag`), its label (the icon's name, a ribbon key's text) the
 /// element's.
-fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []const u8, arg: i32, opts: dvui.Options) void {
+pub fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []const u8, arg: i32, opts: dvui.Options) void {
     var o = opts;
     if (o.tag == null) {
         next_kind = .button;
@@ -20095,20 +18519,20 @@ fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []const 
     var kb: [48]u8 = undefined;
     var cb: [48]u8 = undefined;
     const ch = choiceLook(&cb, tag, arg);
-    const badge = if (ch.rest) |r| r else if (in_ribbon) (ribbon_next_badge orelse badgeText(&kb, tag, arg)) else null;
-    ribbon_next_badge = null;
-    const drop = if (in_ribbon) ribbon_next_drop else null;
-    ribbon_next_drop = null;
+    const badge = if (ch.rest) |r| r else if (ribbon_pane.in_ribbon) (ribbon_pane.ribbon_next_badge orelse ribbon_pane.badgeText(&kb, tag, arg)) else null;
+    ribbon_pane.ribbon_next_badge = null;
+    const drop = if (ribbon_pane.in_ribbon) ribbon_pane.ribbon_next_drop else null;
+    ribbon_pane.ribbon_next_drop = null;
     if (ch.own) o.color_fill = .{ .color = dvui.themeGet().focus.opacity(0.35) };
     const prev_a = if (ch.faint) dvui.alpha(0.35) else dvui.alpha(1);
-    if (in_ribbon) {
-        if (ribbonKey(src, name, tvg, o, drop, &wd)) pushButtonEvent(tag, arg);
+    if (ribbon_pane.in_ribbon) {
+        if (ribbon_pane.ribbonKey(src, name, tvg, o, drop, &wd)) pushButtonEvent(tag, arg);
     } else if (dvui.buttonIcon(src, name, tvg, .{}, .{}, o)) pushButtonEvent(tag, arg);
     dvui.alphaSet(prev_a);
     if (out) |d| d.* = wd;
     const r = wd.borderRectScale().r;
     if (ch.rest != null or ch.own) choiceRing(r);
-    if (badge) |b| if (in_ribbon) keyFade(r, b) else keyBadge(r, b);
+    if (badge) |b| if (ribbon_pane.in_ribbon) ribbon_pane.keyFade(r, b) else ribbon_pane.keyBadge(r, b);
 }
 
 /// How a button looks with a key choice open (`keymap.choice`): one it
@@ -20117,10 +18541,10 @@ fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []const 
 const ChoiceLook = struct { rest: ?[]const u8 = null, own: bool = false, faint: bool = false };
 fn choiceLook(buf: *[48]u8, tag: []const u8, arg: i32) ChoiceLook {
     if (keymap.choice == null) return .{};
-    const a = buttonActionId(tag) orelse return .{ .faint = in_ribbon };
+    const a = buttonActionId(tag) orelse return .{ .faint = ribbon_pane.in_ribbon };
     if (keymap.choiceRest(buf, a, arg)) |r| return .{ .rest = r };
     if (keymap.choiceOwn(a, arg)) return .{ .own = true };
-    return .{ .faint = in_ribbon };
+    return .{ .faint = ribbon_pane.in_ribbon };
 }
 
 /// A ring round a key a choice offers.
@@ -20136,13 +18560,13 @@ fn choiceRing(r: dvui.Rect.Physical) void {
 /// The ribbon's key size (right-click the ribbon to choose; this machine's
 /// setting, `ribbon.size`): the pitch in logical pixels. Medium is 64
 /// device pixels at 200 % (the owner, 2026-11-22).
-const RibbonSize = enum {
+pub const RibbonSize = enum {
     small,
     medium,
     large,
     extra_large,
 
-    fn pitch(z: RibbonSize) f32 {
+    pub fn pitch(z: RibbonSize) f32 {
         return switch (z) {
             .small => 24,
             .medium => 32,
@@ -20151,7 +18575,7 @@ const RibbonSize = enum {
         };
     }
 
-    fn label(z: RibbonSize) []const u8 {
+    pub fn label(z: RibbonSize) []const u8 {
         return switch (z) {
             .small => "Small keys",
             .medium => "Medium keys",
@@ -20160,7 +18584,7 @@ const RibbonSize = enum {
         };
     }
 
-    fn tag(z: RibbonSize) []const u8 {
+    pub fn tag(z: RibbonSize) []const u8 {
         return switch (z) {
             .small => "ribbon-size.small",
             .medium => "ribbon-size.medium",
@@ -20169,13 +18593,13 @@ const RibbonSize = enum {
         };
     }
 };
-var ribbon_size: RibbonSize = .medium;
+pub var ribbon_size: RibbonSize = .medium;
 
 /// The constraint pop-up for a chosen construction line (K with it
 /// chosen): which line, where it opened, the frame it was asked in.
-var constrain_menu: ?struct { space: usize, index: usize } = null;
+pub var constrain_menu: ?struct { space: usize, index: usize } = null;
 var constrain_menu_from: dvui.Rect.Natural = .{};
-var constrain_menu_frame: i128 = 0;
+pub var constrain_menu_frame: i128 = 0;
 
 fn openConstrainMenu(space: usize, index: usize) void {
     constrain_menu = .{ .space = space, .index = index };
@@ -20201,7 +18625,7 @@ fn closeConstrainMenu() void {
 
 /// The pop-up: Horizontal, Vertical, and Distance from… (a line already
 /// horizontal or vertical), each with its key.
-fn constrainMenu() void {
+pub fn constrainMenu() void {
     const cm = constrain_menu orelse return;
     const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&constrain_menu), .close = constrainMenuClosed });
     defer _ = dvui.MenuWidget.Root.set(prev_root);
@@ -20261,984 +18685,14 @@ fn guideFeature(space: usize, index: usize) ?FeatureHit {
     return .{ .end = .{ .object = g.id, .feature = if (horizontal) .origin_y else .origin_x }, .parent = .{ .space = space }, .p0 = seg[0], .p1 = seg[1] };
 }
 
-/// The key-size pop-up (a right-click on the ribbon): open, where, and
-/// the frame it was asked for in (it is drawn from the next).
-var ribbon_size_menu = false;
-var ribbon_size_from: dvui.Rect.Natural = .{};
-var ribbon_size_frame: i128 = 0;
-
-fn ribbonSizeMenuClosed(_: *anyopaque, _: dvui.MenuWidget.CloseReason) void {
-    ribbon_size_menu = false;
-}
-
-/// The ribbon's key sizes, the one in use marked; a choice is kept in this
-/// machine's settings.
-fn ribbonSizeMenu() void {
-    const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&ribbon_size_menu), .close = ribbonSizeMenuClosed });
-    defer _ = dvui.MenuWidget.Root.set(prev_root);
-    var fm = menus.floatingMenu(@src(), .{ .from = ribbon_size_from, .style = .popup }, .{});
-    defer fm.deinit();
-    inline for (comptime std.enums.values(RibbonSize), 0..) |z, i| {
-        const tag = uniqueTag(z.tag());
-        recordDrawn(tag, i);
-        var bw: dvui.ButtonWidget = undefined;
-        bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = i, .tag = tag, .margin = .all(1), .padding = .{ .x = 8, .w = 8, .y = 3, .h = 4 } });
-        bw.processEvents();
-        bw.drawBackground();
-        var lb: [48]u8 = undefined;
-        const text = std.fmt.bufPrint(&lb, "{s}{s}", .{ if (ribbon_size == z) "•  " else "    ", z.label() }) catch z.label();
-        dvui.labelNoFmt(@src(), text, .{}, .{ .padding = .all(0), .margin = .all(0) });
-        if (bw.clicked()) pushButtonEvent(tag, i);
-        bw.drawFocus();
-        bw.deinit();
-    }
-}
-
-/// The ribbon keys' pitch, logical; what was drawn for 32 scales by
-/// `ribbonScale`.
-fn ribbonPitch() f32 {
-    return ribbon_size.pitch();
-}
-fn ribbonScale() f32 {
-    return ribbonPitch() / 32;
-}
-/// A borrowed (vector) icon's size in a key.
-fn ribbonIcon() f32 {
-    return 26 * ribbonScale();
-}
-/// The key's letters: their foot this far above the key's bottom, logical
-/// (the owner, 2026-11-22).
-fn ribbonKeyMargin() f32 {
-    return 3 * ribbonScale();
-}
-
-/// A ribbon button, drawn as a key in a row of keys (the owner's choice,
-/// 2026-11-22: "A3"): neighbours touching, corners 2 px, each shaded
-/// slightly from top to bottom like a raised key, a dark line (22 %) at
-/// its right and a light one at its left between it and the next; the
-/// icon large in the upper part. `o.color_fill`, when given, tints it (a
-/// tool on). Whether it was clicked.
-fn ribbonKey(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8, o: dvui.Options, drop: ?Drop, wd: *dvui.WidgetData) bool {
-    const drop_arg = ribbon_next_drop_arg;
-    ribbon_next_drop_arg = 0;
-    var bw: dvui.ButtonWidget = undefined;
-    bw.init(src, .{}, .{ .id_extra = o.id_extra, .tag = o.tag, .margin = .all(0), .padding = .all(0), .min_size_content = .{ .w = ribbonPitch(), .h = ribbonPitch() }, .max_size_content = .{ .w = ribbonPitch(), .h = ribbonPitch() }, .gravity_y = 0.5, .background = false, .label = .{ .text = name } });
-    // A key with a drop: its top right corner is the drop's ▾, taking its
-    // presses before the key does (the owner, 2026-11-22: inside the key,
-    // keeping the pitch).
-    const corner: ?dvui.Rect.Physical = if (drop != null) blk: {
-        const r0 = bw.data().borderRectScale().r;
-        const s0 = dvui.windowNaturalScale();
-        break :blk .{ .x = r0.x + r0.w - dropCorner_() * s0, .y = r0.y, .w = dropCorner_() * s0, .h = dropCorner_() * s0 };
-    } else null;
-    if (drop) |d| for (dvui.events()) |*e| {
-        if (e.handled or e.evt != .mouse) continue;
-        const me = e.evt.mouse;
-        if (!me.button.pointer() or !corner.?.contains(me.p)) continue;
-        switch (me.action) {
-            .press => e.handle(@src(), bw.data()),
-            .release => {
-                e.handle(@src(), bw.data());
-                pushButtonEvent(uniqueTag(d.id()), drop_arg);
-            },
-            else => {},
-        }
-    };
-    // A press would take the keyboard focus to the key (and draw its focus
-    // ring there); a ribbon key gives it straight back to where it was
-    // (the owner, 2026-11-22). Its click still comes: that needs the
-    // pointer's capture, not the focus.
-    const focus_had = dvui.focusedWidgetId();
-    const focus_sub = dvui.focusedSubwindowId();
-    bw.processEvents();
-    if (dvui.focusedWidgetId() == bw.data().id and focus_had != bw.data().id) {
-        dvui.focusWidget(focus_had, focus_sub, null);
-    }
-    const r = bw.data().borderRectScale().r;
-    const s = dvui.windowNaturalScale();
-    // Flat (the owner, 2026-12-05): no shade or lines between keys; a
-    // soft fill under the pointer, the accent's tint and underline while
-    // on, darker pressed.
-    const on = o.color_fill != null;
-    if (on) {
-        r.fill(.all(3 * s), .{ .color = .{ .color = colors.accent_tint } });
-        (dvui.Rect.Physical{ .x = r.x + 4 * s, .y = r.y + r.h - 2 * s, .w = r.w - 8 * s, .h = 2 * s }).fill(.{}, .{ .color = .{ .color = colors.accent } });
-    }
-    if (drop != null and drop_open == drop and (drop.? != .sketch_tool or std.meta.eql(drop_anchor.get(.sketch_tool), r.toNatural()))) r.fill(.all(3 * s), .{ .color = .{ .color = openKeyTint() } });
-    if (bw.pressed()) {
-        r.fill(.all(3 * s), .{ .color = .{ .color = colors.chrome_ink.opacity(0.14) } });
-    } else if (bw.hovered()) r.fill(.all(3 * s), .{ .color = .{ .color = colors.chrome_ink.opacity(0.07) } });
-    const ink = dvui.themeGet().color(.control, .text);
-    // Graven's own icons from the icon files (the user's first), the
-    // whole key; failing that, as vectors: Graven's in their own colours,
-    // others in the ink.
-    const file_name = icons.gravenNameOf(tvg);
-    const drawn = if (file_name) |fname| blk: {
-        const cell = iconfile.get(fname) orelse break :blk false;
-        // On a dark scheme's flat ribbon: the files' dark-pane colours.
-        if (dvui.themeGet().dark) break :blk iconfile.drawIn(fname, r, display.fix(iconfile.schemeInk(cell, .dark) orelse colors.chrome_ink), display.fix(dvui.Color.white), .dark);
-        break :blk iconfile.draw(fname, r, iconfile.inkOf(cell), display.fix(dvui.Color.white));
-    } else false;
-    if (!drawn) {
-        const own = file_name != null or ext_icon.owns(tvg);
-        const side = (ribbonPitch() - ribbonIcon()) / 2;
-        dvui.icon(@src(), name, tvg, if (own) .{ .fill_color = null, .stroke_color = null } else .{ .fill_color = .{ .color = ink }, .stroke_color = .{ .color = ink } }, .{ .expand = .both, .role = .none, .padding = .{ .x = side, .w = side, .y = 1, .h = 2 * side - 1 } });
-    }
-    if (drop) |d| dropCorner(d, corner.?, r, o.id_extra orelse 0);
-    const clicked = bw.clicked();
-    bw.drawFocus();
-    wd.* = bw.data().*;
-    bw.deinit();
-    return clicked;
-}
-
-/// Key text `text` in a fade across the bottom of button `r`: the
-/// button's lower edge darkening into a band the key sits in (the owner's
-/// choice, 2026-11-22, over badges); stronger while Alt is held.
-fn keyFade(r: dvui.Rect.Physical, text: []const u8) void {
-    // Since 2026-12-05 (the flat ribbon): the key small in the button's
-    // bottom right corner, in the chrome's quiet ink; while Alt is held,
-    // on the accent's tint in its ink.
-    const s = dvui.windowNaturalScale();
-    const held = dvui.currentWindow().modifiers.alt();
-    const font = dvui.Font.theme(.body).withSize(9 * ribbonScale()).withWeight(.bold);
-    var ascent: f32 = 0;
-    const size = font.textSizeEx(text, .{ .ascent_out = &ascent });
-    const pad = 2 * ribbonScale() * s;
-    const x = r.x + r.w - size.w * s - pad;
-    const y = r.y + r.h - (ribbonKeyMargin() + ascent) * s;
-    // A chip under it, so it reads over the icon's corner.
-    const chip: dvui.Rect.Physical = .{ .x = x - pad / 2, .y = y - pad / 2, .w = size.w * s + pad, .h = ascent * s + pad };
-    chip.fill(.all(2 * s), .{ .color = .{ .color = if (held) colors.accent_tint else dvui.themeGet().color(.window, .fill).opacity(0.85) } });
-    dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = r, .s = s }, .p = .{ .x = x, .y = y }, .color = if (held) colors.accent else colors.chrome_muted }) catch {};
-}
-
-// The ribbon's drops ------------------------------------------------------------
-//
-// A ribbon button with more behind it has a ▾ after it: a pull-down (a
-// few choices) or a drop panel (a palette, the window's width, under the
-// ribbon, over the views). The ▾ opens it, as does holding the button's
-// key (a tap still runs the button). Nothing modal, no OK or Cancel: each
-// change applies as made (undo takes it back); it goes on Esc, a click
-// elsewhere, or once the pointer has been in it and leaves.
-
-const Drop = enum {
-    /// The Layers panel.
-    layers,
-    /// Add shape's kinds.
-    shape,
-    /// Add rows' kinds: rows, columns, one track.
-    tracks,
-    /// The Text style panel.
-    styles,
-    /// Add array's kind and cell counts.
-    array,
-    /// A sketch tool's variants (`drop_sk_group` says which tool): a
-    /// strip of their icons (the owner, 2026-11-29).
-    sketch_tool,
-    /// The extensions, by name (the owner, 2026-12-07: chosen from the
-    /// ribbon key's pull-down).
-    extensions,
-
-    fn panel(d: Drop) bool {
-        return d == .layers or d == .styles;
-    }
-
-    fn id(d: Drop) []const u8 {
-        return switch (d) {
-            .layers => "ribbon.layers",
-            .shape => "ribbon.drop.shape",
-            .tracks => "ribbon.drop.tracks",
-            .styles => "ribbon.styles",
-            .array => "ribbon.drop.array",
-            .sketch_tool => "ribbon.drop.sketch-tool",
-            .extensions => "ribbon.drop.extensions",
-        };
-    }
-
-    /// The tool action whose key, held, opens it.
-    fn heldBy(a: keymap.ActionId) ?Drop {
-        if (a == kact("tool.add-shape")) return .shape;
-        if (a == kact("tool.layout-column-of-rows") or a == kact("tool.layout-row-of-columns") or a == kact("tool.layout-single-track") or a == kact("tool.layout-single-column")) return .tracks;
-        if (a == kact("ribbon.layers")) return .layers;
-        if (a == kact("ribbon.styles")) return .styles;
-        if (a == kact("tool.add-array")) return .array;
-        return null;
-    }
-};
-
-/// The next ribbon button's drop (set just before drawing it), and what
-/// its ▾ passes to the drop's action (which sketch tool's variants).
-var ribbon_next_drop: ?Drop = null;
-var ribbon_next_drop_arg: i32 = 0;
-/// The next ribbon key's key text, when it is not found from its action
-/// (a mode's own keys, as the sketch editor's).
-var ribbon_next_badge: ?[]const u8 = null;
-/// The drop open, where it hangs from (natural), and when it was opened
-/// (its first frame is the next: the click that opened it would close it).
-pub var drop_open: ?Drop = null;
-var drop_from: dvui.Rect.Natural = .{};
-var drop_frame: i128 = 0;
-var drop_focus = false;
-/// Whether the pointer has been in it (it goes once it leaves).
-var drop_entered = false;
-pub var drop_rect: dvui.Rect.Physical = .{};
-/// Each drop's ▾ (or button), where last drawn, natural.
-var drop_anchor: std.EnumArray(Drop, dvui.Rect.Natural) = .initFill(.{});
-/// A key held that opens a drop when held long enough (else, released,
-/// it runs its action).
-var key_hold: ?struct { inv: keymap.Invocation, t0: i64, opened: bool = false } = null;
-const hold_ms = 300;
-
-fn openDrop(d: ?Drop) void {
-    if (d != null and drop_open == d) {
-        drop_open = null;
-        return;
-    }
-    // The keyboard's place, to give back when it goes (not while another
-    // drop had it).
-    if (drop_open == null) drop_focus_back = .{ .widget = dvui.focusedWidgetId(), .sub = dvui.focusedSubwindowId() };
-    drop_open = d;
-    drop_frame = dvui.frameTimeNS();
-    drop_focus = true;
-    drop_entered = false;
-    if (d) |x| drop_from = drop_anchor.get(x);
-    dvui.refresh(null, @src(), null);
-}
-
-/// The ▾ after a ribbon button: its drop's button. Returns its rect.
-/// A ribbon key's drop: a ▾ in its top right corner `cz`, on a small tab
-/// of the icons' dark ink so its light ▾ reads over the icon; tinted while hovered
-/// and while its drop is open. (The press is taken in `ribbonKey`.)
-fn dropCorner(d: Drop, cz: dvui.Rect.Physical, key: dvui.Rect.Physical, id_extra: usize) void {
-    const tag = uniqueTag(d.id());
-    recordDrawn(tag, 0);
-    const s = dvui.windowNaturalScale();
-    const corners: dvui.CornerRect.Physical = .{ .bl = .theme(3 * s) };
-    cz.fill(corners, .{ .color = .{ .color = colors.drop_tab } });
-    // One drop serves every sketch tool's ▾: open here when it hangs from
-    // this key.
-    const here = drop_open == d and (d != .sketch_tool or std.meta.eql(drop_anchor.get(d), key.toNatural()));
-    if (here) {
-        cz.fill(corners, .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.8) } });
-    } else if (cz.contains(dvui.currentWindow().mouse_pt)) cz.fill(corners, .{ .color = .{ .color = dvui.themeGet().focus.opacity(0.45) } });
-    // Its element, for finding it by name.
-    var zb = dvui.box(@src(), .{}, .{ .rect = .{ .x = ribbonPitch() - dropCorner_(), .y = 0, .w = dropCorner_(), .h = dropCorner_() }, .tag = tag, .id_extra = 7000 + 100 * @as(usize, @backingInt(d)) + id_extra });
-    zb.deinit();
-    // The ▾: a solid triangle in the light ink.
-    const ink = colors.drop_mark;
-    const cx = cz.x + cz.w / 2 + 0.5 * s;
-    const cy = cz.y + cz.h / 2 - 0.5 * s;
-    const hw = 3.2 * ribbonScale() * s;
-    const hh = 1.9 * ribbonScale() * s;
-    const lifo = dvui.currentWindow().lifo();
-    var tb = dvui.Triangles.Builder.init(lifo, 3, 3) catch return;
-    defer tb.deinit(lifo);
-    const col: dvui.Color.PMA = .fromColor(ink);
-    const p = [3]dvui.Point.Physical{ .{ .x = cx - hw, .y = cy - hh }, .{ .x = cx + hw, .y = cy - hh }, .{ .x = cx, .y = cy + hh } };
-    for (p) |q| tb.appendVertex(.{ .pos = q, .col = col });
-    tb.appendTriangles(&ccw(p[0], p[1], p[2], 0, 1, 2));
-    dvui.renderTriangles(tb.build_unowned(), null) catch {};
-    // The drop hangs from the key (a sketch tool's from the key whose ▾
-    // opened it: `skKeyRects`).
-    if (d != .sketch_tool) drop_anchor.set(d, key.toNatural());
-}
-
-/// A ribbon key's drop corner's side, logical.
-fn dropCorner_() f32 {
-    return 12 * ribbonScale();
-}
-
-/// Each frame: a key held long enough opens its drop; the drop open drawn
-/// (a hanging panel, as every drop is); a drop just closed gives the
-/// keyboard back.
-fn ribbonDrops() void {
-    if (key_hold) |*h| if (!h.opened) {
-        const now = std.Io.Clock.awake.now(dvui.io).toMilliseconds();
-        if (now - h.t0 >= hold_ms) {
-            h.opened = true;
-            if (Drop.heldBy(h.inv.action)) |d| if (drop_open != d) openDrop(d);
-        } else dvui.timer(dvui.currentWindow().data().id, @intCast((hold_ms - (now - h.t0)) * 1000));
-    };
-    if (drop_open != null and activeKind() != .canvas) drop_open = null;
-    const d = drop_open orelse {
-        dropGiveBack();
-        return;
-    };
-    // From the frame after it was asked for.
-    if (drop_frame == dvui.frameTimeNS()) {
-        dvui.refresh(null, @src(), null);
-        return;
-    }
-    var hp = hangBegin(@src(), drop_anchor.get(d).scale(dvui.windowNaturalScale(), dvui.Rect.Physical), @backingInt(d), true);
-    defer hp.end();
-    drop_rect = hp.rect;
-    drop_win = hp.fw.data().id;
-    dropFocus(hp.fw.data().id);
-    // It closes itself: Esc, a press outside it (its key's own press
-    // toggles it), the pointer leaving once it has been in.
-    for (dvui.events()) |*e| switch (e.evt) {
-        .key => |k| if (k.action == .down and k.code == .escape and !e.handled) {
-            e.handle(@src(), hp.fw.data());
-            drop_open = null;
-        },
-        .mouse => |m| if (m.action == .press and !hp.rect.contains(m.p) and !drop_from.scale(dvui.windowNaturalScale(), dvui.Rect.Physical).contains(m.p)) {
-            drop_open = null;
-        },
-        else => {},
-    };
-    dropLeave(hp.rect);
-    switch (d) {
-        .layers => layersPanel(),
-        .styles => stylesPanel(),
-        .shape => shapeMenu(),
-        .tracks => tracksMenu(),
-        .array => arrayMenu(),
-        .sketch_tool => skVariantStrip(),
-        .extensions => extensionsMenu(),
-    }
-}
-
-/// The drop's window, while it is drawn (its keyboard given back when it
-/// goes), and where the keyboard was when it opened.
-pub var drop_win: ?dvui.Id = null;
-var drop_focus_back: struct { widget: ?dvui.Id = null, sub: ?dvui.Id = null } = .{};
-
-/// A drop gone: the keyboard back where it was, unless something else has
-/// taken it since (a click into a pane).
-fn dropGiveBack() void {
-    const w = drop_win orelse return;
-    drop_win = null;
-    if (dvui.focusedSubwindowId() != w) return;
-    dvui.focusSubwindow(drop_focus_back.sub, null);
-    dvui.focusWidget(drop_focus_back.widget, drop_focus_back.sub, null);
-    dvui.refresh(null, @src(), null);
-}
-
-fn dropFocus(id: dvui.Id) void {
-    if (!drop_focus) return;
-    drop_focus = false;
-    dvui.focusSubwindow(id, null);
-}
-
-// Hanging panels ----------------------------------------------------------------
-//
-// What hangs from the ribbon is drawn one way (the owner, 2026-11-27:
-// drop panels to behave consistently): a panel as dark as the panes, its
-// top under its key, as wide as its content (the window's top edge
-// stays free beside it), its left edge under the key it hangs from (moved
-// in to stay on the window), the key carried down into it by the bridge.
-// Not moved, not resized; its height follows its content. Every drop is
-// one (Layers, Text style, Add shape, Add rows, Add array: opened by the
-// ▾, the key held or the key itself, gone on Esc, a press outside or the
-// pointer leaving), and so are the sketch tools' options, which stay
-// while their tool is on.
-
-/// Where each hanging panel was (its size, from its content).
-var hang_rects: [8]dvui.Rect = @splat(.{});
-/// The sketch tools' options' slot (the drops' are their `Drop` value).
-const hang_sketch_tool = 7;
-
-const Hanging = struct {
-    fw: *dvui.FloatingWindowWidget,
-    prev_theme: dvui.Theme,
-    /// Its border rect, physical.
-    rect: dvui.Rect.Physical,
-
-    fn end(h: *Hanging) void {
-        h.fw.deinit();
-        dvui.themeSet(h.prev_theme);
-    }
-};
-
-/// A panel hanging from ribbon key `key` (physical), slot `slot`: drawn
-/// into until `end`.
-/// A floating window takes the keyboard when it first shows: a drop keeps
-/// it (`take_focus`), the sketch tools' options give it straight back (the
-/// canvas's keys go on working); a click into it takes it, as any window.
-fn hangBegin(src: std.builtin.SourceLocation, key: dvui.Rect.Physical, slot: usize, take_focus: bool) Hanging {
-    const ns = dvui.windowNaturalScale();
-    const had_sub = dvui.focusedSubwindowId();
-    const had_widget = dvui.focusedWidgetId();
-    const prev = dvui.themeGet();
-    dvui.themeSet(ghost_pane.darkTheme(prev));
-    const fill = dvui.themeGet().color(.window, .fill).opacity(0.97);
-    // Under its own key, not the whole ribbon (whose keys may run to more
-    // rows; the owner, 2026-11-27): a hair below the key, as the ribbon's
-    // border is below a key in its last row.
-    const top = (key.y + key.h) / ns + 1;
-    // Its key joined to it (drawn first: the panel covers the bridge's foot).
-    dropBridge(key, top, fill);
-    const win = dvui.windowRect();
-    const r = &hang_rects[slot];
-    r.y = top;
-    r.x = @max(0, @min(key.x / ns, win.w - r.w));
-    const fw = dvui.floatingWindow(src, .{ .rect = r, .resize = .none }, .{
-        .id_extra = slot,
-        .min_size_content = .{ .w = key.w / ns },
-        .background = true,
-        .color_fill = .{ .color = fill },
-        .border = .{ .x = 1, .w = 1, .h = 1 },
-        .color_border = .{ .color = dvui.Color.black.opacity(0.5) },
-        .corners = .{ .bl = .theme(5), .br = .theme(5) },
-        .box_shadow = null,
-    });
-    fw.autoSize();
-    if (!take_focus and dvui.focusedSubwindowId() == fw.data().id and had_sub != fw.data().id) {
-        if (dvui.firstFrame(fw.data().id)) {
-            dvui.focusSubwindow(had_sub, null);
-            dvui.focusWidget(had_widget, had_sub, null);
-        }
-    }
-    return .{ .fw = fw, .prev_theme = prev, .rect = fw.data().borderRectScale().r };
-}
-
-/// Once the pointer has been in the drop (`r`) and is away from it and
-/// its button, the drop goes; not while a key held is still down.
-fn dropLeave(r: dvui.Rect.Physical) void {
-    const m = dvui.currentWindow().mouse_pt;
-    const s = dvui.windowNaturalScale();
-    const near = r.outset(.all(12 * s));
-    const anchor = drop_from.scale(s, dvui.Rect.Physical).outset(.all(6 * s));
-    if (near.contains(m)) {
-        drop_entered = true;
-        return;
-    }
-    if (drop_entered and !anchor.contains(m) and key_hold == null) {
-        drop_open = null;
-        dvui.refresh(null, @src(), null);
-    }
-}
-
-/// A row of a drop's list, its label from the left; pressed: its action.
-fn dropItem(comptime list: []const u8, name: []const u8, arg: i32, on: bool, id_extra: usize) void {
-    const tag = listTag(list, name);
-    recordDrawn(tag, arg);
-    var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = id_extra, .tag = tag, .margin = .all(1), .padding = .{ .x = 10, .w = 14, .y = 4, .h = 5 }, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.3) } else null, .background = on });
-    bw.processEvents();
-    bw.drawBackground();
-    dvui.labelNoFmt(@src(), name, .{}, .{ .padding = .all(0), .margin = .all(0) });
-    if (bw.clicked()) pushButtonEvent(tag, arg);
-    bw.drawFocus();
-    bw.deinit();
-}
-
-const shape_names = [_][]const u8{ "Rectangle", "Rounded rectangle", "Circle", "Ellipse", "Polygon" };
-
-fn shapeMenu() void {
-    var items: [shape_names.len]StripItem = undefined;
-    for (shape_names, 0..) |n, i| items[i] = .{ .tag = listTag("ribbon.shape", n), .icon = shapeIcon(i), .tip = n, .arg = @intCast(i), .on = state.tool == .add_art and @backingInt(shape_kind) == i };
-    variantStrip(&items);
-}
-
-/// The Extensions key's pull-down: every extension by name, what it does
-/// beside it; choosing one places it (or opens its widgets) and makes it
-/// the key's.
-fn extensionsMenu() void {
-    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 220 }, .padding = .all(6) });
-    defer box.deinit();
-    for (wasm_widgets.exts, 0..) |x, i| {
-        const tag = listTag("ribbon.extension", x.id);
-        var lb: [64]u8 = undefined;
-        const label = if (wasm_widgets.makesGeometry(i)) std.fmt.bufPrint(&lb, "Place a {s}", .{x.name}) catch x.name else x.name;
-        if (dvui.button(@src(), i18n.text(label), .{}, .{ .id_extra = i, .tag = tag, .expand = .horizontal, .margin = .{ .y = 2, .h = 2 }, .style = if (wasm_widgets.isLoaded(i)) .highlight else .control })) pushButtonEvent(tag, @intCast(i));
-    }
-    // Installed packages that did not load, and why.
-    for (wasm_widgets.refused.items, 0..) |r, k| {
-        var rb: [320]u8 = undefined;
-        const line = std.fmt.bufPrint(&rb, "{s}: not loaded, {s}", .{ std.fs.path.basename(r.path), r.why }) catch r.why;
-        dvui.labelNoFmt(@src(), line, .{}, .{ .id_extra = k, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) }, .margin = .{ .y = 4 } });
-    }
-}
-
-/// Add shape's kinds' icons (the sketch tools' that draw the same).
-fn shapeIcon(i: usize) []const u8 {
-    const g: ?[]const u8 = switch (i) {
-        0 => icons.graven(.tool_rect_corners),
-        1 => icons.graven(.roundrect_corners),
-        2 => icons.graven(.tool_circle_centre),
-        3 => icons.graven(.tool_ellipse_centre),
-        4 => icons.graven(.tool_polygon),
-        else => null,
-    };
-    return g orelse icons.graven(.add_shape) orelse dvui.entypo.circle;
-}
-
-const array_names = [_][]const u8{ "Rectangular array", "Polar array" };
-
-/// Add array's drop: its kind, its counts, and Apply (which arms the tool:
-/// the next drag lays out the cells).
-fn arrayMenu() void {
-    var items: [array_names.len]StripItem = undefined;
-    for (array_names, 0..) |n, i| items[i] = .{ .tag = listTag("ribbon.array", n), .icon = (if (i == 1) icons.graven(.tool_polar_array) else icons.graven(.tool_rect_array)) orelse dvui.entypo.grid, .tip = n, .arg = @intCast(i), .on = (i == 1) == array_tool.polar };
-    variantStrip(&items);
-    const saved = pushGroup("array");
-    defer popGroup(saved);
-    var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .min_size_content = .{ .w = 200 }, .padding = .{ .x = 10, .w = 10, .y = 4, .h = 6 } });
-    defer box.deinit();
-    const labels: [2][]const u8 = if (array_tool.polar) .{ "Around", "Rings" } else .{ "Columns", "Rows" };
-    inline for (0..2) |i| {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = i });
-        defer row.deinit();
-        propName(labels[i]);
-        const cur: *u32 = if (array_tool.polar) (if (i == 0) &array_tool.around else &array_tool.rings) else (if (i == 0) &array_tool.cols else &array_tool.rows);
-        if (accepted.numberField(@src(), f64, @floatFromInt(cur.*), 1, 999, .{ .id_extra = i, .expand = .horizontal })) |v| cur.* = @intFromFloat(@round(v));
-    }
-    if (array_tool.polar) {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
-        defer row.deinit();
-        propName("Sweep, °");
-        if (accepted.numberField(@src(), f64, array_tool.sweep, 1, 360, .{ .id_extra = 3, .expand = .horizontal })) |v| array_tool.sweep = v;
-    }
-    keyButton(@src(), "apply", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
-}
-
-const track_names = [_][]const u8{ "Layout: column of rows", "Layout: row of columns", "Layout: single track", "Layout: single column" };
-
-fn tracksMenu() void {
-    var items: [track_names.len]StripItem = undefined;
-    for (track_names, 0..) |n, i| items[i] = .{ .tag = listTag("ribbon.tracks", n), .icon = trackIcon(i), .tip = n, .arg = @intCast(i), .on = state.tool == .add_tracks and trackVariant() == i };
-    variantStrip(&items);
-}
-
-/// The content layout tool's variant now (its kind and direction), in
-/// `track_names` order.
-fn trackVariant() usize {
-    return switch (tracks_tool.kind) {
-        .region => if (tracks_tool.major == .row) 0 else 1,
-        .track => if (tracks_tool.major == .row) 2 else 3,
-    };
-}
-
-fn trackIcon(i: usize) []const u8 {
-    const g: ?[]const u8 = switch (i) {
-        0 => icons.graven(.add_rows),
-        1 => icons.graven(.add_columns),
-        2 => icons.graven(.add_track),
-        else => icons.graven(.add_column_track),
-    };
-    return g orelse dvui.entypo.menu;
-}
-
 /// The text style chosen in the Text style panel: new text rows (Add rows,
 /// columns, a track) are set in it. Null: none chosen yet (the document's
 /// first style shows as chosen, or the default Label while it has none).
-var text_style: ?layout.model.StyleId = null;
-
-/// The style the Text style panel shows as chosen.
-fn chosenTextStyle() ?layout.model.StyleId {
-    if (text_style) |s| if (state.model.styleIndex(s) != null) return s;
-    if (state.model.styles.items.len > 0) return state.model.styles.items[0].id;
-    return null;
-}
-
-/// The Text style panel: the document's text styles (the default Label
-/// offered while it has none), Add a style, and beside them the chosen
-/// style's settings. Choosing one sets new text rows in it.
-fn stylesPanel() void {
-    const saved_group = pushGroup("styles-palette");
-    defer popGroup(saved_group);
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 8, .w = 8, .y = 4, .h = 6 } });
-    defer row.deinit();
-    const chosen = chosenTextStyle();
-    {
-        var left = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 300 }, .max_size_content = .width(300), .padding = .all(6) });
-        defer left.deinit();
-        dvui.labelNoFmt(@src(), "Text styles", .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) }, .margin = .{ .x = 2, .h = 4 } });
-        const styles = state.model.styles.items;
-        const n = @max(styles.len, 1);
-        for (0..n) |k| {
-            const name = if (styles.len == 0) "Label (default)" else styles[k].name;
-            const arg: i32 = if (styles.len == 0) -1 else @intCast(k);
-            const on = if (styles.len == 0) true else chosen != null and styles[k].id == chosen.?;
-            var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = if (on) dvui.themeGet().color(.highlight, .fill) else dvui.themeGet().color(.window, .fill) }, .corners = .all(3), .margin = .{ .y = 1, .h = 1 }, .id_extra = k });
-            defer r.deinit();
-            listItem("styles-palette", name);
-            const base = next_element orelse "styles-palette";
-            next_element = null;
-            const tag = uniqueTag(std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}.choose", .{base}) catch base);
-            checkElement(tag, .button, name);
-            recordDrawn(tag, arg);
-            var bw: dvui.ButtonWidget = undefined;
-            bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = k, .tag = tag, .padding = .{ .x = 6, .w = 4, .y = 4, .h = 5 }, .margin = .all(0), .background = false });
-            bw.processEvents();
-            dvui.labelNoFmt(@src(), name, .{}, .{ .padding = .all(0), .margin = .all(0) });
-            if (bw.clicked()) pushButtonEvent(tag, arg);
-            bw.deinit();
-        }
-        keyButton(@src(), "add-a-style", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 }, .tag = uniqueTag("styles-palette.add-style") });
-    }
-    var right = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 380 }, .max_size_content = .width(380), .padding = .{ .x = 16, .y = 6 } });
-    defer right.deinit();
-    const sid = chosen orelse {
-        dvui.labelNoFmt(@src(), "Label: made when chosen, or when text is first set", .{}, .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
-        return;
-    };
-    const si = state.model.styleIndex(sid) orelse return;
-    dvui.labelNoFmt(@src(), state.model.styles.items[si].name, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
-    style_props.styleProperties(sid) catch {};
-}
-
-/// The Layers panel: the stack (as the palette), and beside it the chosen
-/// layer's settings.
-fn layersPanel() void {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .{ .x = 8, .w = 8, .y = 4, .h = 6 } });
-    defer row.deinit();
-    {
-        var left = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 300 }, .max_size_content = .width(300) });
-        defer left.deinit();
-        layersPalette();
-    }
-    if (shown_space >= state.model.spaces.items.len) return;
-    const sp = state.model.spaces.items[shown_space];
-    var right = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 340 }, .max_size_content = .width(340), .padding = .{ .x = 16, .y = 6 } });
-    defer right.deinit();
-    if (chosen_view_layer) |v| {
-        dvui.labelNoFmt(@src(), v.label(), .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
-        viewLayerProperties(shown_space, v);
-        return;
-    }
-    const li = sp.layerIndex(newObjectLayer()) orelse return;
-    dvui.labelNoFmt(@src(), sp.layers.items[li].name, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
-    layerProperties(shown_space, li) catch {};
-}
+pub var text_style: ?layout.model.StyleId = null;
 
 /// The view's own layer chosen in the Layers panel, its settings shown
 /// beside the list; null: the document layer new objects go on.
-var chosen_view_layer: ?ViewLayer = null;
-
-/// A view layer's settings: what it is, shown or not, its place in the
-/// stack, and the grid's look for the grid. The view's, kept for the
-/// session, not saved with the document.
-fn viewLayerProperties(space: usize, v: ViewLayer) void {
-    const saved_group = pushGroup("view-layer");
-    defer popGroup(saved_group);
-    propText(asElement("view-layer.kind"), "{s}", .{"Drawn by the editor, in this canvas's or frame's stack"}, 1);
-    {
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 2 });
-        defer row.deinit();
-        propName(asElement("view-layer.shown"));
-        var on = v.shown();
-        if (tcheckbox(@src(), &on, "Visible", .{ .id_extra = 2 })) v.toggle();
-    }
-    var ebuf: [64]StackEntry = undefined;
-    const entries = stackEntries(space, &ebuf);
-    const at = for (entries, 0..) |e, k| {
-        if (e == .view and e.view == v) break k;
-    } else 0;
-    propText(asElement("view-layer.place"), "{d} of {d}, from the bottom", .{ at + 1, entries.len }, 3);
-    if (v == .grid and space < state.model.spaces.items.len) {
-        // Its spacing (the document's), in the document's units; empty:
-        // adaptive.
-        const u = docUnits();
-        const spacing = state.model.spaces.items[space].grid_spacing;
-        var sb: [32]u8 = undefined;
-        const shown_text = if (spacing > 0) std.fmt.bufPrint(&sb, "{d}", .{@round(spacing * u.perMm() * 10000) / 10000}) catch "" else "";
-        var lb: [32]u8 = undefined;
-        const label = std.fmt.bufPrint(&lb, "Spacing, {s}", .{u.symbol()}) catch "Spacing";
-        if (sizesProp(elementLabel("view-layer.spacing", label), shown_text, 5)) |list| {
-            if (list.len == 0) {
-                act(.setGridSpacing, .{ space, 0 }) catch {};
-            } else if (list.len == 1 and list[0] > 0) act(.setGridSpacing, .{ space, list[0] / u.perMm() }) catch {};
-        }
-        propText(asElement("view-layer.spacing-note"), "{s}", .{if (spacing > 0) "lines at it, stronger every ten" else "empty: adaptive, following the zoom"}, 6);
-        // How grids are drawn: a preference, every document alike.
-        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 4 });
-        defer row.deinit();
-        propName(asElement("view-layer.look"));
-        const names = [_][]const u8{ "Lines", "Dots", "Pluses" };
-        var choice: usize = switch (gridLook()) {
-            .dots => 1,
-            .pluses => 2,
-            else => 0,
-        };
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 4 })) {
-            grid_mode = switch (choice) {
-                1 => .dots,
-                2 => .pluses,
-                else => .lines,
-            };
-        }
-    }
-}
-
-/// While the ribbon is drawn: its buttons carry key badges.
-var in_ribbon = false;
-
-/// The key that runs button `tag`'s action (in canvas mode, else
-/// globally), short: Shift as ⇧. Null when it has no key.
-fn badgeText(buf: *[48]u8, tag: []const u8, arg: i32) ?[]const u8 {
-    const a = buttonActionId(tag) orelse return null;
-    var kb: [48]u8 = undefined;
-    // The active modes' keys, innermost first (a sketch's), then the
-    // canvas's, then the view's (0 zooms to the context); a single key
-    // over a chorded one.
-    const st = keymap.stack();
-    var i = st.len;
-    const sc = while (i > 0) {
-        i -= 1;
-        if (keymap.shortcutPreferring(&kb, st[i], a, arg, false)) |x| break x;
-    } else keymap.shortcutPreferring(&kb, kmode("canvas"), a, arg, false) orelse keymap.shortcutPreferring(&kb, kmode("view"), a, arg, false) orelse return null;
-    // Modifiers come as symbols already (⇧R).
-    @memcpy(buf[0..sc.len], sc);
-    return buf[0..sc.len];
-}
-
-fn badgeFont(held: bool) dvui.Font {
-    return dvui.Font.theme(.body).withSize(if (held) 10 else 8.5);
-}
-
-/// Key text `text` as a small badge at the lower right of button `r`, in
-/// the room left after it: faint, full strength while Alt is held.
-fn keyBadge(r: dvui.Rect.Physical, text: []const u8) void {
-    const s = dvui.windowNaturalScale();
-    const held = dvui.currentWindow().modifiers.alt();
-    const font = badgeFont(held);
-    const size = font.textSize(text);
-    const pad = 1.5 * s;
-    const box: dvui.Rect.Physical = .{ .x = r.x + r.w - 3 * s, .y = r.y + r.h - size.h * s + 1 * s, .w = size.w * s + 2 * pad, .h = size.h * s };
-    const prev_clip = dvui.clipGet();
-    dvui.clipSet(dvui.windowRectPixels());
-    defer dvui.clipSet(prev_clip);
-    const ink = dvui.themeGet().color(.window, .text);
-    box.fill(.all(2 * s), .{ .color = .{ .color = if (held) ghost_pane.oklch(0.28, 0.08, ghost_pane.pane_hue, 1) else colors.titlebar.lighten(-6) } });
-    dvui.renderText(.{ .font = font, .text = text, .rs = .{ .r = box, .s = s }, .p = .{ .x = box.x + pad, .y = box.y }, .color = if (held) dvui.Color.white else ink.opacity(0.6) }) catch {};
-}
-
-/// The ribbon: under the menu bar, the window's width, the active view's
-/// tools (a canvas view's today), each with its key.
-fn ribbon() void {
-    // Its keys flow into more rows when one is full (the owner, 2026-11-27):
-    // the rows of keys are the ribbon's own, not boxes of their own
-    // (`keyRow`), so they wrap key by key.
-    var bar = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .expand = .horizontal, .min_size_content = .{ .h = ribbonH() }, .background = true, .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.hairline }, .padding = .{ .x = 6, .w = 6 } });
-    defer bar.deinit();
-    {
-        const br = bar.data().borderRectScale();
-        ribbon_bottom = (br.r.y + br.r.h) / dvui.windowNaturalScale();
-        // A right-click anywhere on it: the key sizes.
-        for (dvui.events()) |*e| {
-            if (e.evt != .mouse or e.handled) continue;
-            const me = e.evt.mouse;
-            if (me.action != .press or me.button != .right or !br.r.contains(me.p)) continue;
-            e.handle(@src(), bar.data());
-            const ns = dvui.windowNaturalScale();
-            ribbon_size_from = .{ .x = me.p.x / ns, .y = me.p.y / ns, .w = 1, .h = 1 };
-            ribbon_size_menu = true;
-            ribbon_size_frame = dvui.frameTimeNS();
-            dvui.refresh(null, @src(), null);
-        }
-    }
-    defer if (ribbon_size_menu and ribbon_size_frame != dvui.frameTimeNS()) ribbonSizeMenu();
-    defer if (constrain_menu != null and constrain_menu_frame != dvui.frameTimeNS()) constrainMenu();
-    defer if (constrain_objects_menu and constrain_menu_frame != dvui.frameTimeNS()) objectsMenu();
-    in_ribbon = true;
-    defer in_ribbon = false;
-    switch (activeKind()) {
-        .sheet => return sheet_view.sheetRibbon(),
-        .manufacture => return manufacture_view.planRibbon(),
-        .home, .extension => return,
-        .canvas => {},
-    }
-    toolPalette();
-    // The palettes, as drop panels.
-    if (state.model.spaces.items.len > 0) {
-        ribbonGap(90);
-        var lwd: dvui.WidgetData = undefined;
-        const r = keyIconData(@src(), "layers", icons.graven(.layers) orelse dvui.entypo.layers, &lwd, "ribbon.layers");
-        drop_anchor.set(.layers, r.toNatural());
-        elementTip(@src(), r, "ribbon.layers", false, 0);
-    }
-    // Snap to grid, lit while on (the owner, 2026-11-29: a toggle key).
-    {
-        var gwd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "snap-grid", icons.graven(.snap_grid) orelse dvui.entypo.grid, 0, .{
-            .data_out = &gwd,
-            .color_fill = if (snapGridOn()) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        elementTip(@src(), gwd.borderRectScale().r, "tool.snap-grid", false, 0);
-    }
-    // The rulers, lit while shown (a toggle, as Snap to grid).
-    {
-        var rwd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "rulers", icons.graven(.rulers) orelse dvui.entypo.ruler, -1, .{
-            .data_out = &rwd,
-            .color_fill = if (show_rulers) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        elementTip(@src(), rwd.borderRectScale().r, "tool.rulers", false, 0);
-    }
-    {
-        var swd: dvui.WidgetData = undefined;
-        const r = keyIconData(@src(), "styles", icons.graven(.text_style) orelse dvui.entypo.text, &swd, "ribbon.styles");
-        drop_anchor.set(.styles, r.toNatural());
-        elementTip(@src(), r, "ribbon.styles", false, 0);
-    }
-    extensionKeys();
-}
-
-/// The ribbon's Extensions group, after Text style (the owner,
-/// 2026-12-07): the loaded extensions' icons, in the order they were
-/// loaded (the one last chosen lit; using one again places another), then
-/// the Extensions key, whose pull-down loads and chooses one.
-fn extensionKeys() void {
-    if (!in_ribbon and state.context != .space) return;
-    const saved_group = pushGroup("tool");
-    defer popGroup(saved_group);
-    ribbonGap(91);
-    for (wasm_widgets.loaded(), 0..) |li, n| {
-        const i: usize = li;
-        if (i >= wasm_widgets.exts.len) continue;
-        var cwd: dvui.WidgetData = undefined;
-        keyIcon(@src(), "extension-chosen", gen_objects.extIcon(i), @intCast(i), .{
-            .id_extra = i,
-            .data_out = &cwd,
-            .color_fill = if (wasm_widgets.chosen == i) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
-        });
-        if (ext_icon.problems[i]) |why|
-            dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s} (its own icon is not used: {s})", .{ i18n.text(wasm_widgets.exts[i].name), why }, .{ .id_extra = tipExtra(2 * n) })
-        else
-            dvui.tooltip(@src(), .{ .active_rect = cwd.borderRectScale().r }, "{s}", .{i18n.text(wasm_widgets.exts[i].name)}, .{ .id_extra = tipExtra(2 * n + 1) });
-    }
-    var ewd: dvui.WidgetData = undefined;
-    ribbon_next_drop = .extensions;
-    keyIcon(@src(), "extensions", icons.graven(.extensions) orelse dvui.entypo.squared_plus, 0, .{ .data_out = &ewd });
-    elementTip(@src(), ewd.borderRectScale().r, "tool.extensions", false, 0);
-}
-
-/// While a drop panel is open: the key that opened it carried on down
-/// across the gap the panel is inset by, its shading (as the key's foot
-/// shows it, in the key's fade) running into the panel's `colour`, and
-/// flaring into the panel with concave fillets at the sides, so the key and
-/// its panel read as one (a folder tab's join; the owner, 2026-11-22).
-fn dropBridge(key: dvui.Rect.Physical, panel_top: f32, colour: dvui.Color) void {
-    const s = dvui.windowNaturalScale();
-    // The key's foot: its lower shade tinted as an open key is, under the
-    // fade's ink at its strength there.
-    const base = display.fix(dvui.Color{ .r = 0xe6, .g = 0xe4, .b = 0xdf });
-    const tinted = mix(base, colour, 0.3);
-    const fade_ink = ghost_pane.oklch(0.26, 0.07, ghost_pane.pane_hue, 1);
-    const held = dvui.currentWindow().modifiers.alt();
-    const foot = mix(tinted, fade_ink, if (held) 0.92 else 0.55);
-    const x0 = key.x + 1 * s;
-    const x1 = key.x + key.w - 1 * s;
-    const top = key.y + key.h - 1 * s;
-    // Down to the panel's top (`panel_top`, logical), a hair into it.
-    const bottom = panel_top * s + 1.5 * s;
-    if (bottom <= top) return;
-    const f = @max(1, @min(4 * s, bottom - top));
-    const at = struct {
-        fn c(y: f32, y0: f32, y1: f32, c0: dvui.Color, c1: dvui.Color) dvui.Color.PMA {
-            const t = std.math.clamp((y - y0) / @max(y1 - y0, 1e-3), 0, 1);
-            return .fromColor(mix(c0, c1, t));
-        }
-    }.c;
-    const lifo = dvui.currentWindow().lifo();
-    const n_arc = 8;
-    var b = dvui.Triangles.Builder.init(lifo, 4 + 2 * (n_arc + 2), 6 + 2 * 3 * n_arc) catch return;
-    defer b.deinit(lifo);
-    // The stem: the key's foot down to the panel's colour.
-    const p = [4]dvui.Point.Physical{ .{ .x = x0, .y = top }, .{ .x = x1, .y = top }, .{ .x = x1, .y = bottom }, .{ .x = x0, .y = bottom } };
-    for (p) |q| b.appendVertex(.{ .pos = q, .col = at(q.y, top, bottom, foot, colour) });
-    b.appendTriangles(&ccw(p[0], p[1], p[2], 0, 1, 2));
-    b.appendTriangles(&ccw(p[0], p[2], p[3], 0, 2, 3));
-    // Each fillet: a fan from the stem's foot corner over a quarter arc
-    // centred out and up from it, coloured as the stem is at each height.
-    var vi: dvui.Vertex.Index = 4;
-    for ([_]f32{ -1, 1 }) |side| {
-        const corner: dvui.Point.Physical = .{ .x = if (side < 0) x0 else x1, .y = bottom };
-        const c: dvui.Point.Physical = .{ .x = corner.x + side * f, .y = bottom - f };
-        const first = vi;
-        b.appendVertex(.{ .pos = corner, .col = at(corner.y, top, bottom, foot, colour) });
-        vi += 1;
-        var arc: [n_arc + 1]dvui.Point.Physical = undefined;
-        for (0..n_arc + 1) |i| {
-            const t = @as(f32, @floatFromInt(i)) / n_arc * (std.math.pi / 2.0);
-            arc[i] = .{ .x = c.x - side * f * @cos(t), .y = c.y + f * @sin(t) };
-            b.appendVertex(.{ .pos = arc[i], .col = at(arc[i].y, top, bottom, foot, colour) });
-            vi += 1;
-        }
-        for (0..n_arc) |i| {
-            const k: dvui.Vertex.Index = @intCast(i);
-            b.appendTriangles(&ccw(corner, arc[i], arc[i + 1], first, first + 1 + k, first + 2 + k));
-        }
-    }
-    // Past the ribbon's own clip, down to the panel.
-    const prev_clip = dvui.clipGet();
-    dvui.clipSet(dvui.windowRectPixels());
-    defer dvui.clipSet(prev_clip);
-    dvui.renderTriangles(b.build_unowned(), null) catch {};
-}
-
-/// Colour `a` moved `t` (0..1) of the way to `b`, alpha too.
-fn mix(a: dvui.Color, b: dvui.Color, t: f32) dvui.Color {
-    const m = struct {
-        fn f(x: u8, y: u8, tt: f32) u8 {
-            return @intFromFloat(@round(@as(f32, @floatFromInt(x)) * (1 - tt) + @as(f32, @floatFromInt(y)) * tt));
-        }
-    }.f;
-    return .{ .r = m(a.r, b.r, t), .g = m(a.g, b.g, t), .b = m(a.b, b.b, t), .a = m(a.a, b.a, t) };
-}
-
-/// A ribbon button for action `id` (a registry button), its tooltip the
-/// registry's label.
-pub fn ribbonButton(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, id_extra: usize) void {
-    const e = comptime elements.get(id);
-    var wd: dvui.WidgetData = undefined;
-    keyIcon(src, e.label, tvg, 0, .{ .data_out = &wd, .tag = uniqueTag(id), .id_extra = id_extra });
-    dvui.tooltip(src, .{ .active_rect = wd.borderRectScale().r }, "{s}", .{e.label}, .{ .id_extra = tipExtra(id_extra) });
-}
-
-/// A tooltip's `id_extra` beside its button's, both made from the same
-/// `src`: the button's own again made the tooltip the button's id (the
-/// key grew under the pointer; "duplicate widget id").
-fn tipExtra(id_extra: usize) usize {
-    return id_extra +% 0x7100_0000;
-}
-
-/// A divider between groups of keys: a key's height (in the ribbon's
-/// flow, nothing stretches it).
-pub fn ribbonGap(id_extra: usize) void {
-    _ = dvui.separator(@src(), .{ .expand = .vertical, .min_size_content = .{ .h = ribbonPitch() - 8 }, .margin = .{ .x = 6, .w = 6, .y = 4, .h = 4 }, .id_extra = id_extra });
-}
-
-/// A row of keys: in the ribbon, nothing of its own (its keys go straight
-/// into the ribbon's flow, so they wrap one by one); elsewhere a
-/// horizontal box with options `opts`.
-const KeyRow = struct {
-    box: ?*dvui.BoxWidget,
-    pub fn deinit(r: *KeyRow) void {
-        if (r.box) |b| b.deinit();
-    }
-};
-pub fn keyRow(src: std.builtin.SourceLocation, opts: dvui.Options) KeyRow {
-    if (in_ribbon) return .{ .box = null };
-    return .{ .box = dvui.box(src, .{ .dir = .horizontal }, opts) };
-}
-
-/// A ribbon icon button tagged `id` (its badge after it); its rect.
-fn keyIconData(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8, wd: *dvui.WidgetData, comptime id: []const u8) dvui.Rect.Physical {
-    _ = comptime elements.get(id);
-    // Open: tinted with its panel's colour, which the bridge carries down.
-    const open = if (drop_open) |d| std.mem.eql(u8, d.id(), id) else false;
-    keyIcon(src, name, tvg, 0, .{ .data_out = wd, .tag = uniqueTag(id), .color_fill = if (open) .{ .color = openKeyTint() } else null });
-    return wd.borderRectScale().r;
-}
-
-/// A key whose drop is open: tinted with its panel's colour, which the
-/// bridge carries down.
-fn openKeyTint() dvui.Color {
-    return ghost_pane.darkTheme(dvui.themeGet()).color(.window, .fill).opacity(0.3);
-}
-
-/// The ribbon's height, logical: its keys' and no more (the owner,
-/// 2026-11-22: no margin above and below them).
-fn ribbonH() f32 {
-    return ribbonPitch();
-}
-/// Where the ribbon ends, logical (window coordinates): drop panels hang
-/// from it.
-var ribbon_bottom: f32 = 64;
+pub var chosen_view_layer: ?ViewLayer = null;
 
 /// A button's effect, by its action (elements.zig: the button's id),
 /// working on the context it was pressed in and its argument.
@@ -21572,35 +19026,35 @@ const handlers_shell = [_]ButtonHandler{
     // space; its argument a layer's index, bottom first).
     handler("ribbon.layers", struct {
         fn f(_: i32) void {
-            openDrop(.layers);
+            ribbon_pane.openDrop(.layers);
         }
     }.f),
     handler("ribbon-size.*", struct {
         fn f(arg: i32) void {
             const all = std.enums.values(RibbonSize);
             if (arg >= 0 and arg < all.len) ribbon_size = all[@intCast(arg)];
-            ribbon_size_menu = false;
+            ribbon_pane.ribbon_size_menu = false;
         }
     }.f),
     handler("ribbon.styles", struct {
         fn f(_: i32) void {
-            openDrop(.styles);
+            ribbon_pane.openDrop(.styles);
         }
     }.f),
     handler("ribbon.drop.shape", struct {
         fn f(_: i32) void {
-            openDrop(.shape);
+            ribbon_pane.openDrop(.shape);
         }
     }.f),
     handler("ribbon.drop.extensions", struct {
         fn f(_: i32) void {
-            openDrop(.extensions);
+            ribbon_pane.openDrop(.extensions);
         }
     }.f),
     handler("ribbon.extension.*", struct {
         fn f(arg: i32) void {
             if (arg < 0 or arg >= wasm_widgets.exts.len) return;
-            drop_open = null;
+            ribbon_pane.drop_open = null;
             wasm_widgets.chosen = @intCast(arg);
             // Chosen: loaded now (its icon joins the ribbon), then used.
             if (!wasm_widgets.ready(wasm_widgets.chosen)) {
@@ -21613,7 +19067,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.extensions", struct {
         fn f(_: i32) void {
-            openDrop(.extensions);
+            ribbon_pane.openDrop(.extensions);
         }
     }.f),
     handler("tool.extension-chosen", struct {
@@ -21625,7 +19079,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("ribbon.drop.array", struct {
         fn f(_: i32) void {
-            openDrop(.array);
+            ribbon_pane.openDrop(.array);
         }
     }.f),
     handler("ribbon.drop.sketch-tool", struct {
@@ -21633,12 +19087,12 @@ const handlers_shell = [_]ButtonHandler{
             const g: usize = @intCast(arg);
             if (g >= sk_geo_tools.len) return;
             // Its ▾ again: shut.
-            const same = drop_open == .sketch_tool and drop_sk_group == g;
+            const same = ribbon_pane.drop_open == .sketch_tool and drop_sk_group == g;
             drop_sk_group = g;
-            drop_anchor.set(.sketch_tool, sk_key_rects[g]);
-            if (same) openDrop(.sketch_tool) else {
-                drop_open = null;
-                openDrop(.sketch_tool);
+            ribbon_pane.drop_anchor.set(.sketch_tool, sk_key_rects[g]);
+            if (same) ribbon_pane.openDrop(.sketch_tool) else {
+                ribbon_pane.drop_open = null;
+                ribbon_pane.openDrop(.sketch_tool);
             }
         }
     }.f),
@@ -21650,7 +19104,7 @@ const handlers_shell = [_]ButtonHandler{
                 state.drag = null;
                 return;
             }
-            openDrop(.array);
+            ribbon_pane.openDrop(.array);
         }
     }.f),
     handler("ribbon.array.*", struct {
@@ -21660,13 +19114,13 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("ribbon.drop.tracks", struct {
         fn f(_: i32) void {
-            openDrop(.tracks);
+            ribbon_pane.openDrop(.tracks);
         }
     }.f),
     handler("ribbon.shape.*", struct {
         fn f(arg: i32) void {
-            if (arg < 0 or arg >= shape_names.len) return;
-            drop_open = null;
+            if (arg < 0 or arg >= ribbon_pane.shape_names.len) return;
+            ribbon_pane.drop_open = null;
             if (!inDrawingContainer() and state.context != .space) {
                 tell("Shapes are drawn on the canvas, a frame or a panel: choose one first. ");
                 return;
@@ -21675,12 +19129,12 @@ const handlers_shell = [_]ButtonHandler{
             polygon_pts.clearRetainingCapacity();
             state.drag = null;
             state.tool = .add_art;
-            drop_open = null;
+            ribbon_pane.drop_open = null;
         }
     }.f),
     handler("ribbon.tracks.*", struct {
         fn f(arg: i32) void {
-            drop_open = null;
+            ribbon_pane.drop_open = null;
             switch (arg) {
                 0 => tracksMode(.row, .region),
                 1 => tracksMode(.column, .region),
@@ -21994,7 +19448,7 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("array.apply", struct {
         fn f(_: i32) void {
-            drop_open = null;
+            ribbon_pane.drop_open = null;
             if (!(state.context == .space or state.context == .panel)) {
                 tell("An array goes on a canvas, a frame or a panel: choose one first. ");
                 return;
@@ -22146,7 +19600,7 @@ const handlers_sketch = [_]ButtonHandler{
         fn f(arg: i32) void {
             skChooseTool(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))));
             // Chosen from its tool's strip: the strip shuts.
-            if (drop_open == .sketch_tool) drop_open = null;
+            if (ribbon_pane.drop_open == .sketch_tool) ribbon_pane.drop_open = null;
         }
     }.f),
     handler("sketch.constrain.*", struct {
@@ -22812,7 +20266,7 @@ const handlers_canvas = [_]ButtonHandler{
             const top = b.top + fi.top + ph / 2;
             const inset: layout.model.Sides = .{ .left = b.left + fi.left + 2, .right = b.right + fi.right + 2, .top = top, .bottom = b.bottom + fi.bottom + 2 };
             const style = if (p.tracks.len > 0) p.tracks[0].style else if (state.model.styles.items.len > 0) state.model.styles.items[0].id else layout.model.StyleId.none;
-            _ = act(.addPrototypeTable, .{ id, name, inset, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 15 } }), @as(u32, 3), style, @as([]const []const u8, &.{}), tablePen() }) catch {
+            _ = act(.addPrototypeTable, .{ id, name, inset, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 15 } }), @as(u32, 3), style, @as([]const []const u8, &.{}), browser_pane.tablePen() }) catch {
                 tell("A table cannot be added here. ");
                 return;
             };
@@ -23508,7 +20962,7 @@ fn dialogAnswered(a: keymap.ActionId) bool {
 }
 
 /// `dvui.buttonIcon`, tagged "icon/<name>" unless it has a tag.
-fn tbuttonIcon(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8, init_opts: dvui.ButtonWidget.InitOptions, icon_opts: dvui.IconRenderOptions, opts: dvui.Options) bool {
+pub fn tbuttonIcon(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u8, init_opts: dvui.ButtonWidget.InitOptions, icon_opts: dvui.IconRenderOptions, opts: dvui.Options) bool {
     var o = opts;
     if (o.tag == null) {
         next_kind = .button;
@@ -23519,13 +20973,13 @@ fn tbuttonIcon(src: std.builtin.SourceLocation, name: []const u8, tvg: []const u
 
 /// A menu item that is element (or menu group) `id`, labelled by it
 /// (`mark`: see `menuText`).
-fn tmenuE(src: std.builtin.SourceLocation, comptime id: []const u8, mark: ?bool, init_opts: dvui.MenuItemWidget.InitOptions, opts: dvui.Options) ?dvui.Rect.Natural {
-    return tmenuNamed(src, id, menuText(ui_labels.any(id), mark), init_opts, opts);
+pub fn tmenuE(src: std.builtin.SourceLocation, comptime id: []const u8, mark: ?bool, init_opts: dvui.MenuItemWidget.InitOptions, opts: dvui.Options) ?dvui.Rect.Natural {
+    return tmenuNamed(src, id, title_bar.menuText(ui_labels.any(id), mark), init_opts, opts);
 }
 
 /// A menu item that is element `id`, its text `text` (its label with
 /// something filled in, or a name).
-fn tmenuNamed(src: std.builtin.SourceLocation, comptime id: []const u8, text: []const u8, init_opts: dvui.MenuItemWidget.InitOptions, opts: dvui.Options) ?dvui.Rect.Natural {
+pub fn tmenuNamed(src: std.builtin.SourceLocation, comptime id: []const u8, text: []const u8, init_opts: dvui.MenuItemWidget.InitOptions, opts: dvui.Options) ?dvui.Rect.Natural {
     if (maturity.hidden(id)) return null;
     var o = opts;
     if (o.tag == null) o.tag = uniqueTag(id);
@@ -23536,7 +20990,7 @@ fn tmenuNamed(src: std.builtin.SourceLocation, comptime id: []const u8, text: []
 
 /// `dvui.menuItemLabel` for a menu item that is a name (a pane layout's),
 /// tagged "menu.<name>" (without its mark).
-fn tmenu(src: std.builtin.SourceLocation, label: []const u8, init_opts: dvui.MenuItemWidget.InitOptions, opts: dvui.Options) ?dvui.Rect.Natural {
+pub fn tmenu(src: std.builtin.SourceLocation, label: []const u8, init_opts: dvui.MenuItemWidget.InitOptions, opts: dvui.Options) ?dvui.Rect.Natural {
     var o = opts;
     if (o.tag == null) {
         var name = std.mem.trim(u8, label, " ");
@@ -23985,7 +21439,7 @@ fn properties() !void {
         .space => |si| if (si < state.model.spaces.items.len) {
             if (state.model.isCanvas(si)) try canvasProperties() else try frameProperties(si);
         },
-        .table => |t| canvasTableProperties(t.parent, t.id),
+        .table => |t| browser_pane.canvasTableProperties(t.parent, t.id),
         .panel => |pi| {
             const panel = state.model.panels.items[pi];
             if (textProp("Name", panel.name, 1)) |name| actM(mergeKey(.{ "panel name", pi }), .renamePanel, .{ pi, name }) catch {};
@@ -24548,7 +22002,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
             next.rows = rows;
             changed = true;
         }
-        if (tableLayoutProps(&next, n + 2)) changed = true;
+        if (browser_pane.tableLayoutProps(&next, n + 2)) changed = true;
         if (changed) actM(mergeKey(.{ "proto table", id, t.id }), .setPrototypeTable, .{ id, t.id, next }) catch tell("That table cannot be set so. ");
         keyButton(@src(), "remove-table", @intCast(k), .{ .id_extra = n + 10, .gravity_x = 1 });
     }
@@ -28398,7 +25852,7 @@ fn constraintIssues() []const constrain.Issue {
     return constraint_issues;
 }
 
-fn constraintIssue(id: layout.model.ObjectId) ?constrain.Issue {
+pub fn constraintIssue(id: layout.model.ObjectId) ?constrain.Issue {
     for (constraintIssues()) |i| if (i.constraint == id) return i;
     return null;
 }
@@ -30001,7 +27455,7 @@ const objects_menu_ids = .{ "constrain-objects.equal-width", "constrain-objects.
 
 /// The objects' pop-up: each choice with its key; those needing two or
 /// more objects dimmed with one.
-fn objectsMenu() void {
+pub fn objectsMenu() void {
     if (!constrain_objects_menu) return;
     const cb = constrain_batch orelse {
         constrain_objects_menu = false;
@@ -30414,7 +27868,7 @@ fn dimTextPlace(area: dvui.Rect.Physical, g: DimGeom) strokefont.Place {
     return p;
 }
 
-fn constraintById(id: layout.model.ObjectId) ?layout.model.Constraint {
+pub fn constraintById(id: layout.model.ObjectId) ?layout.model.Constraint {
     for (state.model.constraints.items) |c| if (c.id == id) return c;
     return null;
 }
@@ -30521,7 +27975,7 @@ fn pickedConstraintProperties() bool {
 
 /// "Column1's left edge from construction line 1, 20", a constraint in a
 /// line; "Abandoned: …" when an object it names is gone.
-fn constraintText(buf: []u8, c: layout.model.Constraint) []const u8 {
+pub fn constraintText(buf: []u8, c: layout.model.Constraint) []const u8 {
     var b1: [120]u8 = undefined;
     var b2: [120]u8 = undefined;
     var vb: [32]u8 = undefined;
@@ -31466,7 +28920,7 @@ fn skAnalysis() ?skl.solver.Analysis {
 /// Edits the sketch view `ref` shows, in the sketch's own space (the
 /// owner, 2026-12-01: sketches are not made or edited on a canvas; a
 /// view there shows one).
-fn editInOwnSpace(ref: SketchRef) void {
+pub fn editInOwnSpace(ref: SketchRef) void {
     const v = state.model.sketchView(ref.space, ref.index) catch return;
     open_sketch_pending = state.model.sketchIndex(v.sketch) orelse return;
     dvui.refresh(null, @src(), null);
@@ -36722,7 +34176,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         // Construction in the construction style: its colour (deeper
         // when held fully), its pattern; a conflict or the selection
         // still shows over it.
-        if (g.construction) colour = if (isFree(an, id)) colors.construction else mix(colors.construction, colors.ink, 0.35);
+        if (g.construction) colour = if (isFree(an, id)) colors.construction else ribbon_pane.mix(colors.construction, colors.ink, 0.35);
         if (conflicted(an, s, id)) colour = colors.overflow;
         if (skSelected(.{ .curve = id })) colour = colors.select;
         skDrawGeometry(area, it, g, colour, if (g.construction) px else 2 * px, g.construction);
@@ -37127,14 +34581,14 @@ fn sketchPalette() void {
     // editor, its tools in the ribbon): Geometry, Constrain, Ink; Update
     // and Finish at the far right.
     const on_fill = dvui.themeGet().focus.opacity(0.35);
-    var bar = keyRow(@src(), .{ .expand = .horizontal, .padding = .{ .x = 2, .w = 2 }, .gravity_y = 0.5 });
+    var bar = ribbon_pane.keyRow(@src(), .{ .expand = .horizontal, .padding = .{ .x = 2, .w = 2 }, .gravity_y = 0.5 });
     defer bar.deinit();
     // The key the tool's options hang from.
     var below: dvui.Rect.Physical = .{};
     {
         const saved_group = pushGroup("sketch.palette");
         defer popGroup(saved_group);
-        var geo = keyRow(@src(), .{ .gravity_y = 0.5 });
+        var geo = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
         defer geo.deinit();
         // No Select key: selecting is what the sketch does when no tool is
         // on (Travis, 2026-12-01); Esc (or S) leaves a tool.
@@ -37151,8 +34605,8 @@ fn sketchPalette() void {
             const tvg = icons.gravenAny(skToolIcon(sk_geo_last[gi])) orelse dvui.entypo.dot_single;
             // A tool with variants: a ▾ in its corner for their strip.
             if (sk_geo_tools[gi].len > 1) {
-                ribbon_next_drop = .sketch_tool;
-                ribbon_next_drop_arg = gi;
+                ribbon_pane.ribbon_next_drop = .sketch_tool;
+                ribbon_pane.ribbon_next_drop_arg = gi;
             }
             const variant: ?[]const u8 = if (sk_geo_tools[gi].len > 1) skToolName(sk_geo_last[gi]) else null;
             const kr = skPaletteKeyV(@src(), name, tvg, @intCast(gi), 10 + gi, on, variant);
@@ -37160,9 +34614,9 @@ fn sketchPalette() void {
             if (on) below = kr;
         }
     }
-    ribbonGap(1);
+    ribbon_pane.ribbonGap(1);
     sketchConstrainKeys();
-    ribbonGap(2);
+    ribbon_pane.ribbonGap(2);
     sketchInkKeys();
     _ = dvui.spacer(@src(), .{ .expand = .horizontal });
     {
@@ -37187,7 +34641,7 @@ fn sketchPalette() void {
         // Its key as a ribbon key's fade shows it: Enter as ↵, to fit.
         var fkb: [48]u8 = undefined;
         const fk = keymap.shortcutPreferring(&fkb, kmode("sketch"), kact("sketch.finish"), 0, false);
-        ribbon_next_badge = if (fk != null and std.mem.eql(u8, fk.?, "Enter")) "\u{21B5}" else fk;
+        ribbon_pane.ribbon_next_badge = if (fk != null and std.mem.eql(u8, fk.?, "Enter")) "\u{21B5}" else fk;
         var fwd: dvui.WidgetData = undefined;
         keyIcon(@src(), "finish", icons.graven(.sketch_finish) orelse dvui.entypo.check, 0, .{ .data_out = &fwd });
         elementTip(@src(), fwd.borderRectScale().r, "sketch.end.finish", false, 0);
@@ -37205,13 +34659,13 @@ var drop_sk_group: usize = 0;
 
 /// One key of a variant strip: its element tag, icon, tip and the
 /// argument its action takes.
-const StripItem = struct { tag: []const u8, icon: []const u8, tip: []const u8, arg: i32, on: bool, allowed: bool = true };
+pub const StripItem = struct { tag: []const u8, icon: []const u8, tip: []const u8, arg: i32, on: bool, allowed: bool = true };
 
 /// A tool's variants as a strip of keys (the owner, 2026-11-29): each its
 /// icon, its number (1, 2, … chooses it while the strip has the keyboard)
 /// and a tip. Choosing one runs its action, which shuts the strip and
 /// starts that variant (the tool's key shows it from then on).
-fn variantStrip(items: []const StripItem) void {
+pub fn variantStrip(items: []const StripItem) void {
     for (dvui.events()) |*e| {
         if (e.handled or e.evt != .key) continue;
         const k = e.evt.key;
@@ -37235,16 +34689,16 @@ fn variantStrip(items: []const StripItem) void {
     }
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .padding = .all(4) });
     defer row.deinit();
-    const was = in_ribbon;
-    in_ribbon = true;
-    defer in_ribbon = was;
+    const was = ribbon_pane.in_ribbon;
+    ribbon_pane.in_ribbon = true;
+    defer ribbon_pane.in_ribbon = was;
     for (items, 0..) |it, i| {
         var cell = dvui.box(@src(), .{}, .{ .id_extra = i });
         defer cell.deinit();
         const prev_a = faintUnless(it.allowed);
         defer dvui.alphaSet(prev_a);
         var nb: [4]u8 = undefined;
-        ribbon_next_badge = std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch null;
+        ribbon_pane.ribbon_next_badge = std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch null;
         var wd: dvui.WidgetData = undefined;
         keyIcon(@src(), it.tag, it.icon, it.arg, .{ .tag = it.tag, .data_out = &wd, .id_extra = i, .color_fill = if (it.on) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null });
         dvui.tooltip(@src(), .{ .active_rect = wd.borderRectScale().r }, "{s} ({d})", .{ it.tip, i + 1 }, .{ .id_extra = i });
@@ -37252,7 +34706,7 @@ fn variantStrip(items: []const StripItem) void {
 }
 
 /// A sketch tool's variants (`variantStrip`).
-fn skVariantStrip() void {
+pub fn skVariantStrip() void {
     const g = drop_sk_group;
     if (g >= sk_geo_tools.len) return;
     const tools = sk_geo_tools[g];
@@ -37338,7 +34792,7 @@ fn sketchConstrainKeys() void {
     const saved_group = pushGroup("sketch.constrain");
     defer popGroup(saved_group);
     const kinds = sk_constrain_kinds;
-    var row = keyRow(@src(), .{ .gravity_y = 0.5 });
+    var row = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
     defer row.deinit();
     inline for (kinds, 0..) |k, i| {
         var buf: [8]skl.Constraint = undefined;
@@ -37347,7 +34801,7 @@ fn sketchConstrainKeys() void {
         defer dvui.alphaSet(prev_a);
         // Its key: the keymap's for the constraint, in the sketch's keys.
         var kb: [48]u8 = undefined;
-        ribbon_next_badge = if (k.key_action) |ka| keymap.shortcutPreferring(&kb, kmode("sketch"), kact(ka), 0, false) else null;
+        ribbon_pane.ribbon_next_badge = if (k.key_action) |ka| keymap.shortcutPreferring(&kb, kmode("sketch"), kact(ka), 0, false) else null;
         var wd: dvui.WidgetData = undefined;
         keyIcon(@src(), k.id, icons.gravenAny(k.icon) orelse dvui.entypo.link, @backingInt(k.k), .{ .id_extra = 100 + i, .data_out = &wd, .tag = uniqueTag(k.id) });
         var tb: [96]u8 = undefined;
@@ -37360,7 +34814,7 @@ fn sketchConstrainKeys() void {
 fn sketchInkKeys() void {
     var buf: [256]skl.pieces.Found = undefined;
     const gs = skFound(&buf);
-    var row = keyRow(@src(), .{ .gravity_y = 0.5 });
+    var row = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
     defer row.deinit();
     skDrawingChoice();
     {
@@ -37472,7 +34926,7 @@ fn skToolOverlay(g: SkGeo, key: dvui.Rect.Physical) void {
     defer popGroup(saved_group);
     // Hanging from the tool's key, as every drop does; it stays while the
     // tool is on.
-    var hp = hangBegin(@src(), key, hang_sketch_tool, false);
+    var hp = ribbon_pane.hangBegin(@src(), key, ribbon_pane.hang_sketch_tool, false);
     defer hp.end();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 300 }, .padding = .all(6) });
     defer body.deinit();
@@ -37545,14 +34999,14 @@ fn skPolygonSides() void {
 /// A sketch tool's label (its element, `sketch.tool.<name>`).
 fn skToolName(t: SkTool) []const u8 {
     return switch (t) {
-        inline else => |x| ui_labels.get("sketch.tool." ++ comptime kebabName(@tagName(x))),
+        inline else => |x| ui_labels.get("sketch.tool." ++ comptime title_bar.kebabName(@tagName(x))),
     };
 }
 
 /// A sketch tool's element id's last part.
 fn skToolId(t: SkTool) []const u8 {
     return switch (t) {
-        inline else => |x| comptime kebabName(@tagName(x)),
+        inline else => |x| comptime title_bar.kebabName(@tagName(x)),
     };
 }
 
@@ -39028,7 +36482,7 @@ fn loadNameplateStarter() void {
 // names where it is drawn, or says where to find it.
 
 /// The Guide pane is shown.
-var guide_open = false;
+pub var guide_open = false;
 /// The chapter shown when the part shown is none of the guide's.
 var guide_chapter: usize = 0;
 /// A chapter whose starter the samples' step makes this frame.
