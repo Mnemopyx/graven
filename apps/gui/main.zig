@@ -8397,15 +8397,17 @@ fn viewLabel(buf: []u8, i: u8) []const u8 {
 }
 
 fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
-    if (vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "Project: {s}", .{projectName()}) catch "Project";
+    // The kind of space is the tab's icon (the owner, 2026-12-09): the name alone.
+    if (vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "{s}", .{projectName()}) catch "Project";
     if (vl.views[i].kind == .extension) {
         const name = wasm_widgets.exts[@min(vl.views[i].target, wasm_widgets.exts.len - 1)].name;
-        return std.fmt.bufPrint(buf, "{s}: {s}", .{ if (vl.views[i].solid) "Result" else "Extension", name }) catch name;
+        if (!vl.views[i].solid) return name;
+        return std.fmt.bufPrint(buf, "Result: {s}", .{name}) catch name;
     }
     if (doc.state.model.isEmptyPart()) return "Start";
     if (vl.views[i].kind == .manufacture) {
         const pi = doc.state.model.planIndex(@fromBackingInt(@intCast(vl.views[i].target))) orelse return "Plan";
-        return std.fmt.bufPrint(buf, "Making: {s}{s}", .{ doc.state.model.plans.items[pi].name, if (vl.views[i].solid) " · 3D" else "" }) catch "Plan";
+        return std.fmt.bufPrint(buf, "{s}{s}", .{ doc.state.model.plans.items[pi].name, if (vl.views[i].solid) " · 3D" else "" }) catch "Plan";
     }
     if (vl.views[i].kind == .sheet) {
         const si = doc.state.model.sheetIndex(@fromBackingInt(@intCast(vl.views[i].target))) orelse return "Sheet";
@@ -8416,7 +8418,7 @@ fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
     if (space < doc.state.model.spaces.items.len) name = if (doc.state.model.isCanvas(space)) "Canvas" else doc.state.model.spaces.items[space].name;
     // A sketch's own space: the sketch's name.
     if (space < doc.state.model.spaces.items.len) if (doc.state.model.sketchIndex(doc.state.model.spaces.items[space].home)) |ski| {
-        return std.fmt.bufPrint(buf, "Sketch: {s}", .{doc.state.model.sketches.items[ski].name}) catch "Sketch";
+        return doc.state.model.sketches.items[ski].name;
     };
     if (doc.state.model.spaces.items.len == 0) name = "Worksheet";
     // Its number among the views of the same space.
@@ -8830,6 +8832,41 @@ fn tabUnderline(tab: dvui.Rect.Physical, strip: dvui.Rect.Physical, active: bool
     r.fill(.square, .{ .color = .{ .color = if (active) colors.accent else colors.chrome_muted.opacity(0.55) } });
 }
 
+/// The icon (in the icon files) of the kind of space view `v` shows:
+/// drawn on its tab before its name (the owner, 2026-12-09). A settings
+/// space gets "space-settings" once it is a view of its own.
+fn spaceIconName(v: u8) []const u8 {
+    return switch (vl.views[v].kind) {
+        .home => "space-project",
+        .extension => "extensions",
+        .sheet => "space-sheet",
+        .manufacture => "space-manufacture",
+        .canvas => blk: {
+            const was = doc.cur_part;
+            _ = doc.enterViewPart(v);
+            defer doc.switchPart(was);
+            const space = viewSpace(v);
+            const spaces = doc.state.model.spaces.items;
+            if (space < spaces.len and doc.state.model.sketchIndex(spaces[space].home) != null) break :blk "space-sketch";
+            break :blk "space-canvas";
+        },
+    };
+}
+
+/// View `v`'s space icon, before its name on its tab; `faint` on a tab
+/// not shown.
+fn tabIcon(v: u8, leaf: u8, faint: bool) void {
+    const side: f32 = 16;
+    var ic = dvui.box(@src(), .{}, .{ .id_extra = @as(usize, leaf) * 64 + v, .min_size_content = .{ .w = side, .h = side }, .max_size_content = .size(.{ .w = side, .h = side }), .gravity_y = 0.5, .margin = .{ .x = 1, .w = 1 } });
+    defer ic.deinit();
+    const name = spaceIconName(v);
+    const c = iconfile.get(name) orelse return;
+    const scheme: iconfile.Scheme = if (dvui.themeGet().dark) .dark else .own;
+    const ink = iconfile.schemeInk(c, scheme) orelse colors.chrome_ink;
+    const mod = display.fix(dvui.Color.white);
+    _ = iconfile.drawIn(name, ic.data().contentRectScale().r, display.fix(ink), if (faint) mod.opacity(0.6) else mod, scheme);
+}
+
 /// When and which tab was last clicked, for double-clicks.
 var tab_click: struct { view: u8 = docviews.none, ms: i64 = 0 } = .{};
 
@@ -8862,6 +8899,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
             // × at the left, small, balancing the ▾ at the right (the
             // owner, 2026-12-05).
             if (vl.open[shown]) tabClose(shown, leaf, false);
+            if (vl.open[shown]) tabIcon(shown, leaf, false);
             var lb: [96]u8 = undefined;
             const label = if (vl.open[shown]) viewLabel(&lb, shown) else "";
             const shown_font = tab_font.withWeight(.bold);
@@ -8890,6 +8928,7 @@ fn viewLeaf(leaf: u8, shown: u8) void {
             defer other.deinit();
             tabHit(v, leaf, other.data().borderRectScale().r);
             tabClose(v, leaf, true);
+            tabIcon(v, leaf, true);
             if (dvui.labelClick(@src(), "{s}", .{label}, .{}, .{ .font = f, .id_extra = k, .gravity_y = 0.5, .margin = .all(0), .padding = .{ .x = 2, .w = 2, .y = 1, .h = 3 }, .color_text = .{ .color = colors.chrome_muted } })) {
                 if (v != vl.active) view_to_activate = v else vl.select(v);
             }

@@ -856,6 +856,207 @@ def drag_corners(x0, y0, x1, y1):
     return hot(x0, y0) + hot(x1, y1)
 
 
+# --- Space icons (the owner, 2026-12-09) -------------------------------------
+#
+# Drawn on a viewport's tab before its name: what kind of space it shows.
+
+
+def space_settings():
+    """Settings: a gear (eight teeth round a hole)."""
+    c, ro, ri, n = (12, 12), 10.0, 7.4, 8
+    pts = []
+    for k in range(n):
+        a = 2 * math.pi * k / n
+        h = math.pi / n
+        for da, r in ((-h * 0.92, ri), (-h * 0.42, ro), (h * 0.42, ro), (h * 0.92, ri)):
+            pts.append(pt(c[0], c[1], r, a + da))
+    return polygon(pts, "neutral") + circle(c[0], c[1], 3.4, "paper")
+
+
+def iso(x, y, z, o=(12, 13.6), u=4.2):
+    """A point of the isometric view: x to the right and toward the viewer,
+    y to the left and toward the viewer, z up; `u` units a cube's edge."""
+    c, s = math.cos(math.pi / 6) * u, math.sin(math.pi / 6) * u
+    return (o[0] + (x - y) * c, o[1] + (x + y) * s - z * u)
+
+
+def space_canvas():
+    """A canvas: a T of four blocks stood upright, in an isometric view
+    (the owner: a Tetris-like T, solid, so a design shown with depth)."""
+    P = lambda x, y, z: iso(x, y, z, o=(7.67, 12.75), u=5.0)
+    out = []
+    # Faces seen, back to front: the right sides (+x), the bar's top (+z),
+    # then the front (+y), the T itself.
+    out += polygon([P(2, 0, 0), P(2, 0, 1), P(2, 1, 1), P(2, 1, 0)], "base")
+    out += polygon([P(3, 0, 1), P(3, 0, 2), P(3, 1, 2), P(3, 1, 1)], "base")
+    out += polygon([P(0, 0, 2), P(3, 0, 2), P(3, 1, 2), P(0, 1, 2)], "neutral")
+    front = [(0, 2), (3, 2), (3, 1), (2, 1), (2, 0), (1, 0), (1, 1), (0, 1)]
+    out += polygon([P(x, 1, z) for x, z in front], "subject")
+    # The blocks' seams, thin.
+    for a, b in (((1, 1, 1), (1, 1, 2)), ((2, 1, 1), (2, 1, 2)), ((1, 1, 1), (2, 1, 1)), ((1, 0, 2), (1, 1, 2)), ((2, 0, 2), (2, 1, 2))):
+        out += width(line(*P(*a), *P(*b)), 0.8)
+    return out
+
+
+def space_sketch():
+    """A sketch: a shape drawn and dimensioned (its width above, its height
+    at its side)."""
+    o = [(2, 8.5), (16, 8.5), (16, 21), (2, 21)]
+    return (made(o) + drawn(o) + ring(9, 14.75, 3.2) + dot(2, 8.5, 1.3) + dot(16, 8.5, 1.3) + dot(16, 21, 1.3)
+            + dimension((2, 8.5), (16, 8.5), 4.5) + dimension((16, 8.5), (16, 21), 4.5))
+
+
+def space_sheet():
+    """A sheet: its upper left corner, the column heads along the top and
+    the row heads down the side, the first cell chosen."""
+    x0, y0, x1, y1, hw, hh, cw, ch = 1.5, 2.5, 22.5, 21.5, 5.5, 4.5, 8.5, 4.75
+    out = [("fill", [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], "paper")]
+    out += [("fill", [(x0, y0), (x1, y0), (x1, y0 + hh), (x0, y0 + hh)], "neutral")]
+    out += [("fill", [(x0, y0), (x0 + hw, y0), (x0 + hw, y1), (x0, y1)], "neutral")]
+    out += [("fill", [(x0 + hw, y0 + hh), (x0 + hw + cw, y0 + hh), (x0 + hw + cw, y0 + hh + ch), (x0 + hw, y0 + hh + ch)], "focus")]
+    # The grid runs on past the right and bottom edges (open there).
+    out += polyline([(x1, y0), (x0, y0), (x0, y1)])
+    out += line(x0, y0 + hh, x1, y0 + hh) + line(x0 + hw, y0, x0 + hw, y1)
+    out += width(line(x0 + hw + cw, y0, x0 + hw + cw, y1) + line(x0, y0 + hh + ch, x1, y0 + hh + ch)
+                 + line(x0, y0 + hh + 2 * ch, x1, y0 + hh + 2 * ch) + line(x0, y0 + hh + 3 * ch, x1, y0 + hh + 3 * ch), 0.8)
+    return out
+
+
+def space_manufacture():
+    """A manufacturing plan: a cutting head over the stock, its beam on
+    the part's outline (dashed where it is still to cut)."""
+    stock = [(1.5, 16), (22.5, 16), (22.5, 21), (1.5, 21)]
+    head = [(8, 2), (16, 2), (16, 7), (13.6, 11), (10.4, 11), (8, 7)]
+    return (polygon(stock, "base") + dashes([(4, 18.5), (12, 18.5)], 1.6, 1.2) + line(12, 18.5, 20, 18.5)
+            + polygon(head, "neutral") + line(8, 7, 16, 7) + width(line(12, 11.8, 12, 17.2), 1.6) + hot(12, 18.5, 1.8))
+
+
+def project_plane():
+    """Project plane onto surface (key 5 in a 3D view): a sketch on its
+    plane (dashed, above) carried down onto a solid's face where it was
+    clicked, and cut there."""
+    P = lambda x, y, z: iso(x, y, z, o=(12, 14.2), u=3.6)
+    ell = lambda cx, cy, z, r: [P(cx + r * math.cos(t), cy + r * math.sin(t), z) for t in [2 * math.pi * k / 32 for k in range(32)]]
+    out = []
+    # The solid: a slab, its right and front sides, then its top.
+    out += polygon([P(1.4, -1.4, 0), P(1.4, 1.4, 0), P(1.4, 1.4, -0.7), P(1.4, -1.4, -0.7)], "neutral")
+    out += polygon([P(-1.4, 1.4, 0), P(1.4, 1.4, 0), P(1.4, 1.4, -0.7), P(-1.4, 1.4, -0.7)], "neutral")
+    out += polygon([P(-1.4, -1.4, 0), P(1.4, -1.4, 0), P(1.4, 1.4, 0), P(-1.4, 1.4, 0)], "base")
+    # The cut, where the sketch lands.
+    out += polygon(ell(0, 0, 0, 0.62), "mark")
+    # The sketch's plane, above, dashed, its circle drawn on it.
+    out += construction(closed([P(-1.2, -1.2, 2.4), P(1.2, -1.2, 2.4), P(1.2, 1.2, 2.4), P(-1.2, 1.2, 2.4)]))
+    out += polygon(ell(0, 0, 2.4, 0.62), "subject")
+    # Carried down.
+    for t in (0, math.pi):
+        a = P(0.62 * math.cos(t), 0.62 * math.sin(t), 2.15)
+        b = P(0.62 * math.cos(t), 0.62 * math.sin(t), 0.3)
+        out += note(arrow(a[0], a[1], b[0], b[1], 1.8))
+    return out
+
+
+# Part Design in a 3D view (pad, pocket, edges rounded) and the cut plane:
+# solids in the isometric view `iso` draws.
+
+def prism(profile, h, P, kind_top="base", kind_side="neutral", kind_cap="neutral"):
+    """A solid: `profile` (x, z points, counter-clockwise as seen from +y)
+    drawn out along y over [-h, h]: its strips that face +x or +z, then its
+    cap at y = h."""
+    out = []
+    n = len(profile)
+    for i in range(n):
+        (x1, z1), (x2, z2) = profile[i], profile[(i + 1) % n]
+        nx, nz = z2 - z1, -(x2 - x1)  # outward, for counter-clockwise
+        if nx <= 1e-9 and nz <= 1e-9:
+            continue
+        kind = kind_top if nz > abs(nx) else kind_side
+        out += polygon([P(x1, -h, z1), P(x2, -h, z2), P(x2, h, z2), P(x1, h, z1)], kind)
+    out += polygon([P(x, h, z) for x, z in profile], kind_cap)
+    return out
+
+
+def ccw(profile):
+    """`profile` turned counter-clockwise as seen from +y (x right, z up)."""
+    a = sum(x1 * z2 - x2 * z1 for (x1, z1), (x2, z2) in zip(profile, profile[1:] + profile[:1]))
+    return profile if a > 0 else profile[::-1]
+
+
+PD = lambda x, y, z: iso(x, y, z, o=(12, 11.2), u=4.0)
+SLAB = [(-1.5, -0.35), (1.5, -0.35), (1.5, 0.35), (-1.5, 0.35)]
+
+
+def tool_pad():
+    """Pad (E): a sketch's face drawn up out of the solid's top."""
+    out = prism(ccw(SLAB), 1.5, PD)
+    out += prism(ccw([(-0.7, 0.35), (0.7, 0.35), (0.7, 1.55), (-0.7, 1.55)]), 0.7, PD, "subject", "subject", "subject")
+    return out
+
+
+def recess(P, r, z0, z1, kind="mark"):
+    """A square recess r a side's half in a top at z1, its floor at z0:
+    its floor, then the two walls seen (at -x and -y)."""
+    out = polygon([P(-r, -r, z0), P(r, -r, z0), P(r, r, z0), P(-r, r, z0)], kind)
+    out += polygon([P(-r, -r, z0), P(-r, r, z0), P(-r, r, z1), P(-r, -r, z1)], "neutral")
+    out += polygon([P(-r, -r, z0), P(r, -r, z0), P(r, -r, z1), P(-r, -r, z1)], "neutral")
+    return out
+
+
+def tool_pocket(through):
+    """Pocket (D): a sketch's face cut down into the solid; Shift+D through
+    it (the ground showing at its foot)."""
+    out = prism(ccw(SLAB), 1.5, PD)
+    out += recess(PD, 0.75, -0.35 if through else -0.05, 0.35, "paper" if through else "mark")
+    return out
+
+
+def tool_round_edges(chamfer):
+    """Edges rounded (Shift+E) or chamfered (Shift+C): a block, its top
+    right edge rounded or cut, that face in the focus slot."""
+    P = lambda x, y, z: iso(x, y, z, o=(11, 12.4), u=4.2)
+    x0, x1, z0, z1, r = -1.3, 1.3, -0.8, 0.8, 0.9
+    if chamfer:
+        prof = [(x0, z0), (x1, z0), (x1, z1 - r), (x1 - r, z1), (x0, z1)]
+    else:
+        prof = [(x0, z0), (x1, z0)] + [(x1 - r + r * math.cos(t), z1 - r + r * math.sin(t)) for t in [math.pi / 2 * k / 6 for k in range(7)]] + [(x0, z1)]
+    out = []
+    n = len(prof)
+    h = 1.3
+    for i in range(n):
+        (a1, c1), (a2, c2) = prof[i], prof[(i + 1) % n]
+        nx, nz = c2 - c1, -(a2 - a1)
+        if nx <= 1e-9 and nz <= 1e-9:
+            continue
+        rounded_part = a1 > x1 - r + 1e-6 and c1 > z1 - r - 1e-6 and a2 > x1 - r - 1e-6 and c2 > z1 - r - 1e-6 and not (abs(nx) < 1e-9 or abs(nz) < 1e-9)
+        kind = "focus" if rounded_part else ("base" if nz > abs(nx) else "neutral")
+        out.append(("fill", [P(a1, -h, c1), P(a2, -h, c2), P(a2, h, c2), P(a1, h, c1)], kind))
+    # One outline round the rounded face (not each strip), then the rest's.
+    out += [("ink", [P(a, -h, c) for a, c in prof]), ("ink", [P(a, h, c) for a, c in prof])]
+    for a, c in prof:
+        if abs(a - x0) < 1e-6 and abs(c - z0) < 1e-6:
+            continue
+        if (abs(a - x1) < 1e-6 and abs(c - (z1 - r)) < 1e-6) or (abs(a - (x1 - r)) < 1e-6 and abs(c - z1) < 1e-6) or (abs(a - x0) < 1e-6) or (abs(a - x1) < 1e-6 and abs(c - z0) < 1e-6):
+            out += line(*P(a, -h, c), *P(a, h, c))
+    out += polygon([P(a, h, c) for a, c in prof], "neutral")
+    return out
+
+
+def cut_plane():
+    """Cut plane (4): a solid with the plane through it, the section where
+    they meet."""
+    P = lambda x, y, z: iso(x, y, z, o=(12, 11.5), u=4.3)
+    out = prism(ccw([(-1.6, -0.6), (0.0, -0.6), (0.0, 0.6), (-1.6, 0.6)]), 1.2, P)
+    out += polygon([P(0, -1.2, -0.6), P(0, 1.2, -0.6), P(0, 1.2, 0.6), P(0, -1.2, 0.6)], "mark")
+    out += construction(closed([P(0, -2.1, -1.5), P(0, 2.1, -1.5), P(0, 2.1, 1.6), P(0, -2.1, 1.6)]))
+    return out
+
+
+def space_project():
+    """A project's home: a folder."""
+    back = [(2, 4.5), (9, 4.5), (11, 7), (22, 7), (22, 19.5), (2, 19.5)]
+    front = [(2, 10), (22, 10), (22, 19.5), (2, 19.5)]
+    return polygon(back, "neutral") + polygon(front, "base")
+
+
 ICONS = {
     # Containers made on the canvas.
     # Dragged out: the panel between its two corners.
@@ -949,6 +1150,21 @@ ICONS = {
     "duplicate-prototype": duplicate_prototype(),
     "delete-prototype": delete_prototype(),
     "constrain": line(4, 15, 18, 9) + dot(4, 15) + dot(18, 9) + dimension((4, 15), (18, 9), 4.2),
+    # Spaces, drawn on a viewport's tab before its name.
+    "space-settings": space_settings(),
+    "space-canvas": space_canvas(),
+    "space-sketch": space_sketch(),
+    "space-sheet": space_sheet(),
+    "space-manufacture": space_manufacture(),
+    "space-project": space_project(),
+    # A 3D view's tools.
+    "project-plane": project_plane(),
+    "tool-pad": tool_pad(),
+    "tool-pocket": tool_pocket(False),
+    "tool-pocket-through": tool_pocket(True),
+    "tool-fillet-edges": tool_round_edges(False),
+    "tool-chamfer-edges": tool_round_edges(True),
+    "cut-plane": cut_plane(),
     # Panes, each named by its official name ("pane-" + its id): drawn in
     # its heading and on its tab, so a pane is known at a glance wherever
     # it is docked.
