@@ -1364,12 +1364,11 @@ test "after a Ctrl-click selection, Tab leaves the keyboard with the canvas" {
     // A new part, started with a canvas.
     try r.key(.c, .none);
     try r.frames(2);
-    try openExample(&r, "HP-15C keypad");
+    try openExample(&r, "PC keyboard");
     // Ctrl-click on a key: the container there selected (as Shift-click
     // does; the edge hunt Ctrl-click once started is gone, Tab taken
     // with nothing to hunt to).
-    const p = api.gridPoint(api.panelNamed("HP-15C keys").?, 0, 0, 0).?;
-    try r.ctrlClickAt(p);
+    try r.ctrlClickAt(api.tileCenter("K2").?);
     try std.testing.expect(api.selectionCount() > 0);
     try std.testing.expect(api.canvasHasKeyboard());
     for (0..3) |_| {
@@ -2639,7 +2638,7 @@ test "a horizontal construction line chosen with Constrain and held a distance f
     try std.testing.expectApproxEqAbs(35, api.guides()[0].at.y, 1e-9);
 }
 
-test "the Text style panel: a style added there is the one new rows are set in" {
+test "the Text style panel: a style added there; new rows still take their flow's template's style" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
@@ -2661,14 +2660,13 @@ test "the Text style panel: a style added there is the one new rows are set in" 
     try r.key(.r, .none);
     try r.drag(api.screenOf(40, 120).?, api.screenOf(160, 60).?);
     try r.frames(2);
-    // Rows drawn straight on the canvas are its own, in no panel.
-    var styled: usize = 0;
-    for (m.spaces.items[0].regions.items) |reg| {
-        if (reg.style) |s| if (s == m.styles.items[0].id) {
-            styled += 1;
-        };
-    }
-    try std.testing.expectEqual(1, styled);
+    // Rows drawn straight on the canvas are its own, in no panel. A new
+    // text layout's flow takes the styles of the template chosen in the
+    // tool's options (the Default: Label), not the panel's style.
+    const regs = m.spaces.items[0].regions.items;
+    try std.testing.expectEqual(1, regs.len);
+    const si = m.styleIndex(regs[0].style.?).?;
+    try std.testing.expectEqualStrings("Label", m.styles.items[si].name);
 }
 
 test "Select boundaries: a track's whole outline, all its rows, is its boundary; a row holding content is one within it, an empty row none" {

@@ -1516,6 +1516,8 @@ pub const all = [_]Element{
     .{ .id = "panel.next-font", .kind = .button, .label = "The font after" },
     .{ .id = "canvas.previous-font", .kind = .button, .label = "The font before" },
     .{ .id = "canvas.next-font", .kind = .button, .label = "The font after" },
+    .{ .id = "worksheet.previous-font", .kind = .button, .label = "The font before" },
+    .{ .id = "worksheet.next-font", .kind = .button, .label = "The font after" },
     .{ .id = "panel.layer", .kind = .choice, .label = "Layer" },
     .{ .id = "panel.fab.process", .kind = .choice, .label = "Process" },
     .{ .id = "panel.fab.add-layer", .kind = .button, .label = "Add layer" },

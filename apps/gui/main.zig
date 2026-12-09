@@ -18496,6 +18496,16 @@ const handlers_canvas = [_]ButtonHandler{
             stepFont(true);
         }
     }.f),
+    handler("worksheet.previous-font", struct {
+        fn f(_: i32) void {
+            stepFont(false);
+        }
+    }.f),
+    handler("worksheet.next-font", struct {
+        fn f(_: i32) void {
+            stepFont(true);
+        }
+    }.f),
     // Styles.
     handler("style.rules.add-a-rule", struct {
         fn f(arg: i32) void {
