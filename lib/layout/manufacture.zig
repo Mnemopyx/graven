@@ -79,6 +79,10 @@ pub const Surface = enum {
     coated,
     /// A two-colour laminate: a thin cap over a core of another colour.
     laminate,
+    /// A circuit board: copper-clad laminate under a solder mask (its
+    /// finish), the board's own colour (its core) where the mask is open
+    /// and no copper lies.
+    solder_mask,
 
     pub fn label(s: Surface) []const u8 {
         return switch (s) {
@@ -86,6 +90,7 @@ pub const Surface = enum {
             .anodised => "Anodised",
             .coated => "Coated",
             .laminate => "Two-colour laminate",
+            .solder_mask => "Solder mask (circuit board)",
         };
     }
 };
@@ -126,6 +131,15 @@ const black: Finish = .{ .name = "black", .color = rgb(0x1e, 0x1e, 0x1e) };
 const white: Finish = .{ .name = "white", .color = rgb(0xf4, 0xf4, 0xf0) };
 const clear: Finish = .{ .name = "clear", .color = rgb(0xe8, 0xf0, 0xf2) };
 const silver: Finish = .{ .name = "bare aluminium", .color = rgb(0xc8, 0xcc, 0xd0) };
+const fr4: Finish = .{ .name = "bare FR-4", .color = rgb(0xc9, 0xc0, 0x8a) };
+
+/// What a board house makes on a board, by name: the finishes a PCB
+/// operation gives its layers (`results`), and what each is in the
+/// house's files (`gerber.zig`).
+pub const pcb_silkscreen = "silkscreen";
+pub const pcb_exposed_copper = "exposed copper (ENIG)";
+pub const pcb_bare_board = fr4.name;
+pub const pcb_copper_under_mask = "copper under mask";
 
 /// The materials Graven starts from.
 pub const library = [_]Material{
@@ -136,6 +150,9 @@ pub const library = [_]Material{
     .{ .name = "Aluminium 5052, black anodised", .kind = .metal, .form = .sheet, .surface = .anodised, .finishes = &.{black}, .core = silver, .thicknesses = &.{ 1.5, 2, 3 } },
     .{ .name = "Stainless steel 304", .kind = .metal, .form = .sheet, .finishes = &.{.{ .name = "brushed steel", .color = rgb(0xb4, 0xb8, 0xbc) }}, .thicknesses = &.{ 1, 1.5, 2 } },
     .{ .name = "Greyboard, game board", .kind = .paper, .form = .sheet, .finishes = &.{.{ .name = "grey", .color = rgb(0x9a, 0x96, 0x8e) }}, .thicknesses = &.{ 1.5, 2, 2.5 } },
+    .{ .name = "FR-4 PCB, black solder mask", .kind = .polymer, .form = .sheet, .surface = .solder_mask, .finishes = &.{.{ .name = "black solder mask", .color = rgb(0x1a, 0x1c, 0x1e), .look = .{ .gloss = 0.55 } }}, .core = fr4, .thicknesses = &.{ 1.0, 1.6, 2.0 } },
+    .{ .name = "FR-4 PCB, green solder mask", .kind = .polymer, .form = .sheet, .surface = .solder_mask, .finishes = &.{.{ .name = "green solder mask", .color = rgb(0x1f, 0x5e, 0x2e), .look = .{ .gloss = 0.55 } }}, .core = fr4, .thicknesses = &.{ 1.0, 1.6, 2.0 } },
+    .{ .name = "FR-4 PCB, white solder mask", .kind = .polymer, .form = .sheet, .surface = .solder_mask, .finishes = &.{.{ .name = "white solder mask", .color = rgb(0xf2, 0xf2, 0xee), .look = .{ .gloss = 0.55 } }}, .core = fr4, .thicknesses = &.{ 1.0, 1.6, 2.0 } },
     .{ .name = "Birch plywood", .kind = .wood, .form = .sheet, .finishes = &.{.{ .name = "birch", .color = rgb(0xe2, 0xc9, 0x9a) }}, .thicknesses = &.{ 3, 6 } },
 };
 
@@ -178,6 +195,7 @@ pub fn fit(kind: process.Kind, m: Material) struct { fit: Fit, why: []const u8 =
             .wood => if (m.form == .sheet) .{ .fit = .poor, .why = "a blade cuts only thin wood (balsa, veneer)" } else .{ .fit = .no, .why = "a blade cutter cuts sheet" },
             .metal, .glass, .stone => .{ .fit = .no, .why = "a blade cannot cut metal, glass or stone" },
         },
+        .pcb => if (m.surface == .solder_mask) .{ .fit = .good } else .{ .fit = .no, .why = "a board house makes boards from copper-clad laminate under a solder mask" },
         .print => switch (m.form) {
             .sheet, .block => if (m.kind == .glass or m.kind == .metal) .{ .fit = .poor, .why = "ink keys poorly to a bare, smooth surface without a primer" } else .{ .fit = .good },
             .filament => .{ .fit = .no, .why = "a printer prints on a face, not filament" },
@@ -192,11 +210,22 @@ pub fn results(a: Allocator, kind: process.Kind, m: Material) Allocator.Error![]
     switch (kind) {
         .fdm => try out.appendSlice(a, m.finishes),
         .laser_cut, .waterjet, .blade_cut => {},
+        // A board: silkscreen (white, black on a light mask), copper
+        // shown through a mask opening (gold), the board itself shown,
+        // or copper under the mask (a shade lighter than the mask).
+        .pcb => {
+            const mask = if (m.finishes.len > 0) m.finishes[0].color else rgb(0x1f, 0x5e, 0x2e);
+            const light = @as(u32, mask.r) + mask.g + mask.b > 3 * 0xb0;
+            try out.append(a, .{ .name = pcb_silkscreen, .color = if (light) rgb(0x1e, 0x1e, 0x1e) else rgb(0xf4, 0xf4, 0xf0) });
+            try out.append(a, .{ .name = pcb_exposed_copper, .color = rgb(0xd4, 0xaf, 0x37), .look = .{ .gloss = 0.8, .metallic = 1 } });
+            try out.append(a, m.core orelse fr4);
+            try out.append(a, .{ .name = pcb_copper_under_mask, .color = .{ .r = @min(255, @as(u16, mask.r) + 0x18), .g = @min(255, @as(u16, mask.g) + 0x18), .b = @min(255, @as(u16, mask.b) + 0x10) }, .look = .{ .gloss = 0.6 } });
+        },
         // Full colour: what its image fills say, not a finish to choose.
         .print => {},
         .laser_engrave => switch (m.surface) {
             // The coat taken off: what is under it.
-            .anodised, .coated, .laminate => if (m.core) |c| try out.append(a, c),
+            .anodised, .coated, .laminate, .solder_mask => if (m.core) |c| try out.append(a, c),
             .bare => switch (m.kind) {
                 .wood, .paper => try out.appendSlice(a, &.{ .{ .name = "light char", .color = rgb(0xa8, 0x7a, 0x4a) }, .{ .name = "dark char", .color = rgb(0x4a, 0x30, 0x1c) } }),
                 .polymer, .glass, .stone => try out.append(a, .{ .name = "frosted", .color = rgb(0xe6, 0xe8, 0xea) }),

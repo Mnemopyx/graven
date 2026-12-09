@@ -705,7 +705,12 @@ fn xmlText(w: *std.Io.Writer, s: []const u8) !void {
     };
 }
 
-const File = struct { name: []const u8, data: []const u8 };
+pub const File = struct { name: []const u8, data: []const u8 };
+
+/// A stored ZIP of named files (a board house's Gerbers).
+pub fn zipFiles(a: Allocator, files: []const File) ![]u8 {
+    return zipStored(a, files);
+}
 
 /// A ZIP archive of `files`, stored (no compression), dated 1980-01-01.
 fn zipStored(a: Allocator, files: []const File) ![]u8 {

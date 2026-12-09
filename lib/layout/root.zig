@@ -36,6 +36,7 @@ pub const check = @import("check.zig");
 pub const threemf = @import("threemf.zig");
 pub const meshfile = @import("meshfile.zig");
 pub const produce = @import("produce.zig");
+pub const gerber = @import("gerber.zig");
 pub const impose = @import("impose.zig");
 pub const bed = @import("bed.zig");
 pub const ground = @import("ground.zig");

@@ -453,6 +453,8 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
         .print => |p| .{ .w = p.min_line, .kind = .print },
         // A blade takes nothing out: its path drawn as a fine line.
         .blade_cut => .{ .w = 0.05, .kind = .blade_cut },
+        // A board's silkscreen printed at its finest line.
+        .pcb => |pc| .{ .w = pc.min_silk_line, .kind = .pcb },
     };
     {
         var paths: std.ArrayList(Path) = .empty;
@@ -467,7 +469,7 @@ pub fn runWith(a: Allocator, m: *const model.Model, panel: usize, placed: *const
             const outward, const most: usize = switch (sim.kind) {
                 .fdm => .{ ft.role == .void, if (ft.role == .inlay) 64 else 2 },
                 .laser_cut, .waterjet, .blade_cut => .{ ft.role == .body, 1 },
-                .laser_engrave, .print => .{ false, if (ft.role == .body) 3 else 64 },
+                .laser_engrave, .print, .pcb => .{ false, if (ft.role == .body) 3 else 64 },
             };
             var h: std.hash.Wyhash = .init(3);
             h.update(std.mem.asBytes(&ft.face.shape));

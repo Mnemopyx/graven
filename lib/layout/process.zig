@@ -57,11 +57,16 @@ pub const Kind = enum {
     /// The blade parts the material rather than taking it out, so it has
     /// no kerf to speak of; what limits it is how the blade is turned.
     blade_cut,
+    /// A printed circuit board made by a board house (the owner,
+    /// 2026-12-09: a Eurorack panel made as a PCB): the outline milled,
+    /// holes drilled, copper etched, solder mask and silkscreen printed.
+    /// Graven writes the house's files (Gerber, Excellon).
+    pcb,
 
     pub fn class(k: Kind) Class {
         return switch (k) {
             .fdm => .additive,
-            .laser_cut, .laser_engrave, .waterjet, .blade_cut => .subtractive,
+            .laser_cut, .laser_engrave, .waterjet, .blade_cut, .pcb => .subtractive,
             .print => .finishing,
         };
     }
@@ -74,6 +79,7 @@ pub const Kind = enum {
             .waterjet => "Waterjet cutting",
             .print => "Printing (flatbed UV or inkjet)",
             .blade_cut => "Blade cutting (digital craft cutter)",
+            .pcb => "PCB (board fabrication service)",
         };
     }
 
@@ -215,6 +221,27 @@ pub const BladeCut = struct {
     }
 };
 
+/// A board house's limits (generic: what the common low-cost services
+/// take on two-layer FR-4). Lengths in mm.
+pub const Pcb = struct {
+    /// The thinnest silkscreen line and the shortest silkscreen text
+    /// (cap height) it prints legibly.
+    min_silk_line: f64 = 0.15,
+    min_silk_text: f64 = 1.0,
+    /// The smallest and the largest hole it drills; larger round holes
+    /// are milled with the outline.
+    min_drill: f64 = 0.3,
+    max_drill: f64 = 6.35,
+    /// How far copper keeps from the board's edge and from holes.
+    copper_clearance: f64 = 0.3,
+    /// How far the mask opens round a hole or an exposed area.
+    mask_expansion: f64 = 0.05,
+    /// The narrowest web of mask it leaves between two openings.
+    min_mask_web: f64 = 0.1,
+    /// The largest board it makes, mm.
+    max_board: [2]f64 = .{ 500, 500 },
+};
+
 pub const Params = union(Kind) {
     fdm: Fdm,
     laser_cut: LaserCut,
@@ -222,6 +249,7 @@ pub const Params = union(Kind) {
     waterjet: Waterjet,
     print: Print,
     blade_cut: BladeCut,
+    pcb: Pcb,
 };
 
 /// A limit on a measure where less is worse (a stroke's width, a gap, a
@@ -332,6 +360,11 @@ pub const Profile = struct {
                 for (b.mat) |x| if (!(x > 0)) return false;
                 for (b.printable) |x| if (!(x > 0)) return false;
             },
+            .pcb => |c| {
+                if (!(c.min_silk_line > 0) or !(c.min_silk_text > 0) or !(c.min_drill > 0) or !(c.max_drill >= c.min_drill)) return false;
+                if (!(c.copper_clearance >= 0) or !(c.mask_expansion >= 0) or !(c.min_mask_web >= 0)) return false;
+                for (c.max_board) |x| if (!(x > 0)) return false;
+            },
         }
         for ([_]?Band{ p.stroke, p.gap, p.cap }) |b| if (b) |x| if (!x.valid()) return false;
         return true;
@@ -412,6 +445,19 @@ pub fn derivedAt(params: Params, thickness: ?f64) Limits {
             .colours = 1 << 24,
             .build = .{ p.bed[0], p.bed[1], 50 },
         },
+        // A board house: silkscreen lines and text pass at its minimums
+        // and fail below two thirds of them; holes from its smallest
+        // drill.
+        .pcb => |c| .{
+            .stroke = .{ .pass = c.min_silk_line, .fail = c.min_silk_line * 2.0 / 3.0 },
+            .gap = .{ .pass = c.min_silk_line, .fail = c.min_silk_line * 2.0 / 3.0 },
+            .cap = .{ .pass = c.min_silk_text, .fail = c.min_silk_text * 0.8 },
+            .layer = null,
+            .min_layers = 0,
+            .colours = 4,
+            .build = .{ c.max_board[0], c.max_board[1], 3.2 },
+            .hole = .{ .pass = c.min_drill, .fail = c.min_drill * 0.8 },
+        },
         .blade_cut => |b| blk: {
             const t = thickness orelse @min(b.depth_per_pass, b.max_thickness);
             break :blk .{
@@ -468,6 +514,7 @@ pub const builtins = [_]Profile{
     .{ .name = "Generic office inkjet printer", .params = .{ .print = .{} } },
     .{ .name = "Generic drag-knife cutter", .params = .{ .blade_cut = .{} } },
     .{ .name = "Generic steered-knife cutter", .params = .{ .blade_cut = .{ .blade = .steered, .tip_offset = 0, .corner = .lift, .corner_angle = 25, .overcut = 1.0, .depth_per_pass = 0.2, .max_passes = 20, .max_thickness = 2.4 } } },
+    .{ .name = "Generic PCB service, 2-layer FR-4", .params = .{ .pcb = .{} } },
     .{ .name = "Generic rotary-blade cutter", .params = .{ .blade_cut = .{ .blade = .rotary, .tip_offset = 0, .corner = .lift, .corner_angle = 25, .overcut = 0.5, .depth_per_pass = 2.0, .max_passes = 1, .max_thickness = 2.0 } } },
 };
 

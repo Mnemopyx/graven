@@ -19,6 +19,7 @@ const place = @import("place.zig");
 const fab = @import("fab.zig");
 const threemf = @import("threemf.zig");
 const output = @import("output.zig");
+const gerber = @import("gerber.zig");
 const manufacture = model.manufacture;
 const Allocator = std.mem.Allocator;
 
@@ -80,6 +81,14 @@ pub fn part(a: Allocator, m: *const model.Model, mp: manufacture.Plan, panel: us
         if (printing[k] or !mp.touches(k, pn.id)) continue;
         const kind = (m.profileById(op.process) orelse continue).kind();
         const file_name = try std.fmt.allocPrint(a, "{s} {d} {s}.svg", .{ name, k + 1, try safe(a, op.name) });
+        if (kind == .pcb) {
+            const pr = m.profileById(op.process).?.params.pcb;
+            const zip_name = try std.fmt.allocPrint(a, "{s} {d} {s} gerbers.zip", .{ name, k + 1, try safe(a, op.name) });
+            const board = try pcbBoard(a, m, mp, k, panel, placed, faces, pr);
+            const fs = try gerber.files(a, try gerberStem(a, pn.name), board, @min(mp.tolerance, 0.005));
+            try files.append(a, .{ .name = zip_name, .data = try gerber.zip(a, fs), .op = k });
+            continue;
+        }
         if (kind == .print) {
             const data = try output.printSvg(a, placed, faces, page, marks, m.image_files.items, "#1d1d1b");
             try files.append(a, .{ .name = file_name, .data = data, .op = k });
@@ -301,6 +310,67 @@ pub fn cutPaths(a: Allocator, pieces: []const geom.Region, tabs: manufacture.Tab
         try out.append(a, cp);
     };
     return out.items;
+}
+
+/// A board house's file names: letters, digits, dashes and underscores
+/// only (some houses' tools refuse spaces).
+fn gerberStem(a: Allocator, s: []const u8) ![]const u8 {
+    const c = try a.dupe(u8, if (s.len == 0) "board" else s);
+    for (c) |*ch| if (!(std.ascii.isAlphanumeric(ch.*) or ch.* == '-' or ch.* == '_')) {
+        ch.* = '_';
+    };
+    return c;
+}
+
+/// Part `panel` as PCB operation `k` of plan `mp` makes it: what each of
+/// the stackup layers it targets is on the board. The panel's outline
+/// (an added layer taking its edge) is the board; a cut-away layer its
+/// holes and cutouts; every other layer by the finish the operation gives
+/// it (silkscreen, exposed copper, bare board, copper under mask), on the
+/// side the layer starts from (the base's bottom: the back).
+pub fn pcbBoard(a: Allocator, m: *const model.Model, mp: manufacture.Plan, k: usize, panel: usize, placed: *const place.Placed, faces: []const *font.Face, pr: @import("process.zig").Pcb) !gerber.Board {
+    const pn = m.panels.items[panel];
+    var b: gerber.Board = .{
+        .outline = try fab.edgeOf(a, m, panel, placed),
+        .max_drill = pr.max_drill,
+        .copper_clearance = pr.copper_clearance,
+        .mask_expansion = pr.mask_expansion,
+        .thickness = pn.fab.thickness,
+    };
+    var cutouts: std.ArrayList(geom.Region) = .empty;
+    var silk: [2]std.ArrayList(geom.Region) = .{ .empty, .empty };
+    var copper: [2]std.ArrayList(geom.Region) = .{ .empty, .empty };
+    var mask: [2]std.ArrayList(geom.Region) = .{ .empty, .empty };
+    const only = try a.alloc(bool, mp.operations.len);
+    @memset(only, false);
+    only[k] = true;
+    const steps = try fab.madeBy(a, m, mp, only, panel, placed, faces);
+    for (steps) |st| {
+        const l = pn.fab.layers[st.layer];
+        const side: usize = if (l.surface == .base_bottom and l.source != .edge) 1 else 0;
+        switch (st.op) {
+            .subtract => try cutouts.appendSlice(a, st.pieces),
+            .add => |c| {
+                if (l.source == .edge) continue; // the board itself
+                const n = c.name;
+                if (std.mem.eql(u8, n, manufacture.pcb_exposed_copper)) {
+                    try copper[side].appendSlice(a, st.pieces);
+                    try mask[side].appendSlice(a, st.pieces);
+                } else if (std.mem.eql(u8, n, manufacture.pcb_copper_under_mask)) {
+                    try copper[side].appendSlice(a, st.pieces);
+                } else if (std.mem.eql(u8, n, manufacture.pcb_bare_board)) {
+                    try mask[side].appendSlice(a, st.pieces);
+                } else try silk[side].appendSlice(a, st.pieces);
+            },
+        }
+    }
+    b.cutouts = cutouts.items;
+    for (0..2) |s| {
+        b.silk[s] = silk[s].items;
+        b.copper[s] = copper[s].items;
+        b.mask_openings[s] = mask[s].items;
+    }
+    return b;
 }
 
 /// `s` fit for a file name: path separators and the characters Windows

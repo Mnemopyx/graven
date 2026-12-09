@@ -1362,11 +1362,23 @@ pub fn loadEurorackSample() void {
     const jack_ys = [_]f64{ -12, -28, -44 };
     // GRAVEN_PANEL_TILES: only the top row drawn; the rest are tiles.
     const tiles_on = platform.env("GRAVEN_PANEL_TILES") != null;
+    const pcb = platform.env("GRAVEN_PCB") != null;
     for (jack_ys, 0..) |jy, k| {
         if (tiles_on and k > 0) continue;
         Do.hole(index, Do.circle(index, -7.5, jy, 3.0));
         Do.ink(index, Do.circle(index, -7.5, jy, 4.4));
         Do.hole(index, Do.circle(index, 7.5, jy, 3.0));
+        // GRAVEN_PCB: the outputs ringed by bare gold pads instead (a
+        // solid fill the PCB plan makes exposed copper).
+        if (pcb) {
+            const hatch = m.currentFill();
+            const gold = app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Pad", .color = .{ .r = 0xd4, .g = 0xaf, .b = 0x37 }, .pattern = .solid }}) catch null;
+            if (gold) |g| {
+                _ = app.act(.setCurrentFill, .{g}) catch {};
+                if (Do.circle(index, 7.5, jy, 4.4)) |c| _ = app.act(.setFill, .{ index, @as([]const u32, &.{c}), true, true }) catch {};
+                if (hatch) |h| _ = app.act(.setCurrentFill, .{h}) catch {};
+            }
+        }
     }
     {
         var cs: [8]u32 = undefined;
@@ -1443,6 +1455,41 @@ pub fn loadEurorackSample() void {
         .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
         .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.05, .op = .{ .inlay = .{ .name = "black", .color = .hex("#1e1e1e") } } },
     } } }) catch {};
+    // GRAVEN_PCB=1 (the owner, 2026-12-09: a panel made as a PCB): a
+    // 1.6 mm board in black solder mask, its ink and text silkscreen,
+    // the output jacks' pads exposed copper, a plan made by a board house
+    // (its Gerbers and drill file in one ZIP; GRAVEN_PLAN_WRITE writes
+    // them).
+    if (pcb) {
+        const Mf = layout.model.manufacture;
+        _ = app.act(.setPanelFab, .{ pi_panel, layout.model.Fab{ .thickness = 1.6, .layers = &.{
+            .{ .name = "Board", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = 1.6, .op = .{ .add = .{ .name = "black solder mask", .color = .hex("#1a1c1e") } } },
+            .{ .name = "Pads", .source = .{ .fills = "" }, .depth = 0.035, .op = .{ .add = .{ .name = Mf.pcb_exposed_copper, .color = .hex("#d4af37") } } },
+            .{ .name = "Ink", .source = .{ .ink = "" }, .depth = 0.03, .op = .{ .add = .{ .name = Mf.pcb_silkscreen, .color = .hex("#f4f4f0") } } },
+            .{ .name = "Text", .source = .{ .text = "" }, .depth = 0.03, .op = .{ .add = .{ .name = Mf.pcb_silkscreen, .color = .hex("#f4f4f0") } } },
+            // Last, so the holes go through the pads and the ink too.
+            .{ .name = "Holes", .source = .cutouts, .op = .subtract },
+        } } }) catch {};
+        const mat_lib = Mf.libraryMaterial("FR-4 PCB, black solder mask").?;
+        const mat = app.act(.addMaterial, .{mat_lib}) catch return;
+        const house = app.act(.addProcess, .{layout.model.process.builtin("Generic PCB service, 2-layer FR-4").?}) catch return;
+        const pid = m.panels.items[pi_panel].id;
+        const fin = Mf.results(std.heap.smp_allocator, .pcb, mat_lib) catch return;
+        const plan = app.act(.addPlan, .{Mf.Plan{
+            .name = "Made as a PCB",
+            .parts = &.{.{ .panel = pid, .material = mat }},
+            .operations = &.{
+                .{ .name = "Board house", .process = house, .targets = &.{
+                    .{ .panel = pid, .layer = "Board" },
+                    .{ .panel = pid, .layer = "Holes" },
+                    .{ .panel = pid, .layer = "Pads", .colour = fin[1] },
+                    .{ .panel = pid, .layer = "Ink", .colour = fin[0] },
+                    .{ .panel = pid, .layer = "Text", .colour = fin[0] },
+                } },
+            },
+        }}) catch return;
+        _ = app.act(.setActivePlan, .{plan}) catch {};
+    }
     // GRAVEN_CUTTER=drag, steered or rotary: the panel cut from 1.5 mm
     // greyboard on that blade cutter, a plan for it (GRAVEN_CONTEXT=plan:
     // its Properties; Check this plan then shows its small holes and tight

@@ -3548,6 +3548,17 @@ fn frame() !dvui.App.Result {
             }
         }
     }
+    // GRAVEN_PLAN_WRITE=1: the last plan's files written, once its panels
+    // are laid out (the status says where).
+    if (!env_plan_write_done and platform.env("GRAVEN_PLAN_WRITE") != null and env_sheet_frames < 20) dvui.refresh(null, @src(), null);
+    if (!env_plan_write_done and env_sheet_frames >= 20) {
+        if (platform.env("GRAVEN_PLAN_WRITE") == null or doc.state.model.plans.items.len == 0) env_plan_write_done = true;
+        if (!env_plan_write_done and doc.state.placed_rev == doc.state.model.revision) {
+            env_plan_write_done = true;
+            manufacture_view.writePlanFiles(doc.state.model.plans.items[doc.state.model.plans.items.len - 1].id);
+            std.debug.print("GRAVEN_PLAN_WRITE: {s}\n", .{doc.state.status});
+        } else if (!env_plan_write_done) dvui.refresh(null, @src(), null);
+    }
     // GRAVEN_PALETTE=file: that palette imported as a colour sheet, once.
     if (!env_palette_done and env_sheet_frames >= 5) {
         env_palette_done = true;
@@ -11605,6 +11616,7 @@ pub fn isGenerated(c: layout.model.FabColour) bool {
 var env_depth_done = false;
 var env_part_done = false;
 var env_view3d_done = false;
+var env_plan_write_done = false;
 var env_plan_check_done = false;
 
 pub const CheckLayer = enum {

@@ -1016,10 +1016,12 @@ pub fn manufactureView(v: u8) void {
             if (!app.opShown(plan.id, k)) continue;
             const cuts = if (m.profileById(op.process)) |pr| pr.kind().cuts() else false;
             if (cuts != cutting) continue;
-            for (op.targets) |t| {
+            // Within an operation, what it cuts away last: holes go
+            // through what it adds (a board's pads and silkscreen).
+            for ([_]bool{ false, true }) |cut_pass| for (op.targets) |t| {
                 if (t.panel != m.panels.items[pt.panel].id) continue;
                 for (pt.layers) |l| {
-                    if (!std.mem.eql(u8, l.name, t.layer)) continue;
+                    if (!std.mem.eql(u8, l.name, t.layer) or l.cut != cut_pass) continue;
                     if (l.cut) {
                         app.fillRegion(area, l.region, at, .{ .flat = backdrop });
                         for (l.region.loops) |loop| app.strokeLoop(area, loop, at, px, app.colors.guide);
@@ -1028,7 +1030,7 @@ pub fn manufactureView(v: u8) void {
                         app.fillRegion(area, l.region, at, .{ .flat = app.finishColor(c) });
                     }
                 }
-            }
+            };
         };
         doc.state.view.rect(area, app.panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.panel_edge.opacity(0.6) } });
     }
@@ -1412,6 +1414,33 @@ pub fn processProperties(id: layout.model.ObjectId) void {
                 }
             }
             next.params = .{ .blade_cut = nb };
+        },
+        .pcb => |c| {
+            app.heading("{s}", .{p.kind().label()}, 10);
+            var nc = c;
+            inline for (.{
+                .{ "Finest silkscreen line, mm", "min_silk_line", 0.01, 2.0 },
+                .{ "Smallest silkscreen text, mm", "min_silk_text", 0.1, 10.0 },
+                .{ "Smallest drill, mm", "min_drill", 0.05, 10.0 },
+                .{ "Largest drill, mm", "max_drill", 0.1, 20.0 },
+                .{ "Copper clearance, mm", "copper_clearance", 0.0, 5.0 },
+                .{ "Mask expansion, mm", "mask_expansion", 0.0, 1.0 },
+                .{ "Narrowest mask web, mm", "min_mask_web", 0.0, 1.0 },
+            }, 0..) |fld, k| {
+                if (canvas_grids.numberProp(fld[0], @field(c, fld[1]), fld[2], fld[3], 11 + k)) |v| {
+                    @field(nc, fld[1]) = v;
+                    changed = true;
+                    key = app.mergeKey(.{ "process", id, fld[1] });
+                }
+            }
+            inline for (.{ "across", "deep" }, 0..) |axis, k| {
+                if (canvas_grids.numberProp("Largest board " ++ axis ++ ", mm", c.max_board[k], 1, 10000, 20 + k)) |v| {
+                    nc.max_board[k] = v;
+                    changed = true;
+                    key = app.mergeKey(.{ "process", id, "max_board", k });
+                }
+            }
+            next.params = .{ .pcb = nc };
         },
     }
     app.heading("Limits", .{}, 30);
