@@ -856,6 +856,88 @@ def drag_corners(x0, y0, x1, y1):
     return hot(x0, y0) + hot(x1, y1)
 
 
+# --- Space icons (the owner, 2026-12-09) -------------------------------------
+#
+# Drawn on a viewport's tab before its name: what kind of space it shows.
+
+
+def space_settings():
+    """Settings: a gear (eight teeth round a hole)."""
+    c, ro, ri, n = (12, 12), 10.0, 7.4, 8
+    pts = []
+    for k in range(n):
+        a = 2 * math.pi * k / n
+        h = math.pi / n
+        for da, r in ((-h * 0.92, ri), (-h * 0.42, ro), (h * 0.42, ro), (h * 0.92, ri)):
+            pts.append(pt(c[0], c[1], r, a + da))
+    return polygon(pts, "neutral") + circle(c[0], c[1], 3.4, "paper")
+
+
+def iso(x, y, z, o=(12, 13.6), u=4.2):
+    """A point of the isometric view: x to the right and toward the viewer,
+    y to the left and toward the viewer, z up; `u` units a cube's edge."""
+    c, s = math.cos(math.pi / 6) * u, math.sin(math.pi / 6) * u
+    return (o[0] + (x - y) * c, o[1] + (x + y) * s - z * u)
+
+
+def space_canvas():
+    """A canvas: a T of four blocks stood upright, in an isometric view
+    (the owner: a Tetris-like T, solid, so a design shown with depth)."""
+    P = lambda x, y, z: iso(x, y, z, o=(7.67, 12.75), u=5.0)
+    out = []
+    # Faces seen, back to front: the right sides (+x), the bar's top (+z),
+    # then the front (+y), the T itself.
+    out += polygon([P(2, 0, 0), P(2, 0, 1), P(2, 1, 1), P(2, 1, 0)], "base")
+    out += polygon([P(3, 0, 1), P(3, 0, 2), P(3, 1, 2), P(3, 1, 1)], "base")
+    out += polygon([P(0, 0, 2), P(3, 0, 2), P(3, 1, 2), P(0, 1, 2)], "neutral")
+    front = [(0, 2), (3, 2), (3, 1), (2, 1), (2, 0), (1, 0), (1, 1), (0, 1)]
+    out += polygon([P(x, 1, z) for x, z in front], "subject")
+    # The blocks' seams, thin.
+    for a, b in (((1, 1, 1), (1, 1, 2)), ((2, 1, 1), (2, 1, 2)), ((1, 1, 1), (2, 1, 1)), ((1, 0, 2), (1, 1, 2)), ((2, 0, 2), (2, 1, 2))):
+        out += width(line(*P(*a), *P(*b)), 0.8)
+    return out
+
+
+def space_sketch():
+    """A sketch: a shape drawn and dimensioned (its width above, its height
+    at its side)."""
+    o = [(2, 8.5), (16, 8.5), (16, 21), (2, 21)]
+    return (made(o) + drawn(o) + ring(9, 14.75, 3.2) + dot(2, 8.5, 1.3) + dot(16, 8.5, 1.3) + dot(16, 21, 1.3)
+            + dimension((2, 8.5), (16, 8.5), 4.5) + dimension((16, 8.5), (16, 21), 4.5))
+
+
+def space_sheet():
+    """A sheet: its upper left corner, the column heads along the top and
+    the row heads down the side, the first cell chosen."""
+    x0, y0, x1, y1, hw, hh, cw, ch = 1.5, 2.5, 22.5, 21.5, 5.5, 4.5, 8.5, 4.75
+    out = [("fill", [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], "paper")]
+    out += [("fill", [(x0, y0), (x1, y0), (x1, y0 + hh), (x0, y0 + hh)], "neutral")]
+    out += [("fill", [(x0, y0), (x0 + hw, y0), (x0 + hw, y1), (x0, y1)], "neutral")]
+    out += [("fill", [(x0 + hw, y0 + hh), (x0 + hw + cw, y0 + hh), (x0 + hw + cw, y0 + hh + ch), (x0 + hw, y0 + hh + ch)], "focus")]
+    # The grid runs on past the right and bottom edges (open there).
+    out += polyline([(x1, y0), (x0, y0), (x0, y1)])
+    out += line(x0, y0 + hh, x1, y0 + hh) + line(x0 + hw, y0, x0 + hw, y1)
+    out += width(line(x0 + hw + cw, y0, x0 + hw + cw, y1) + line(x0, y0 + hh + ch, x1, y0 + hh + ch)
+                 + line(x0, y0 + hh + 2 * ch, x1, y0 + hh + 2 * ch) + line(x0, y0 + hh + 3 * ch, x1, y0 + hh + 3 * ch), 0.8)
+    return out
+
+
+def space_manufacture():
+    """A manufacturing plan: a cutting head over the stock, its beam on
+    the part's outline (dashed where it is still to cut)."""
+    stock = [(1.5, 16), (22.5, 16), (22.5, 21), (1.5, 21)]
+    head = [(8, 2), (16, 2), (16, 7), (13.6, 11), (10.4, 11), (8, 7)]
+    return (polygon(stock, "base") + dashes([(4, 18.5), (12, 18.5)], 1.6, 1.2) + line(12, 18.5, 20, 18.5)
+            + polygon(head, "neutral") + line(8, 7, 16, 7) + width(line(12, 11.8, 12, 17.2), 1.6) + hot(12, 18.5, 1.8))
+
+
+def space_project():
+    """A project's home: a folder."""
+    back = [(2, 4.5), (9, 4.5), (11, 7), (22, 7), (22, 19.5), (2, 19.5)]
+    front = [(2, 10), (22, 10), (22, 19.5), (2, 19.5)]
+    return polygon(back, "neutral") + polygon(front, "base")
+
+
 ICONS = {
     # Containers made on the canvas.
     # Dragged out: the panel between its two corners.
@@ -949,6 +1031,13 @@ ICONS = {
     "duplicate-prototype": duplicate_prototype(),
     "delete-prototype": delete_prototype(),
     "constrain": line(4, 15, 18, 9) + dot(4, 15) + dot(18, 9) + dimension((4, 15), (18, 9), 4.2),
+    # Spaces, drawn on a viewport's tab before its name.
+    "space-settings": space_settings(),
+    "space-canvas": space_canvas(),
+    "space-sketch": space_sketch(),
+    "space-sheet": space_sheet(),
+    "space-manufacture": space_manufacture(),
+    "space-project": space_project(),
     # Panes, each named by its official name ("pane-" + its id): drawn in
     # its heading and on its tab, so a pane is known at a glance wherever
     # it is docked.
