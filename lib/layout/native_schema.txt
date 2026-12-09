@@ -1143,6 +1143,7 @@ model.TileSolid struct
 model.PlaneSlot struct
   track: id u32
   plane: id u32
+  centred: bool
 
 model.SketchItem struct
   id: id u32

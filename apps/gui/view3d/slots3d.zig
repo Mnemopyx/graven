@@ -75,7 +75,9 @@ pub fn tileDecals(a: std.mem.Allocator, m: *const model.Model, placed: *const la
             }
         }
         if (regions.items.len == 0) continue;
-        const centre: geom.Point = .{ .x = (pt.face.x0 + pt.face.x1) / 2, .y = (pt.face.y0 + pt.face.y1) / 2 };
+        var box = geom.Box.empty;
+        for (regions.items) |r| box = box.join(r.bounds());
+        const centre: geom.Point = if (sl.centred) .{ .x = (box.x0 + box.x1) / 2, .y = (box.y0 + box.y1) / 2 } else .{ .x = (pt.face.x0 + pt.face.x1) / 2, .y = (pt.face.y0 + pt.face.y1) / 2 };
         const t = -std.math.degreesToRadians(so.turn);
         const ct = @cos(t);
         const st = @sin(t);

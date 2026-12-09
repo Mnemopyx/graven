@@ -2498,6 +2498,9 @@ pub const PlaneSlot = struct {
     /// plane's origin on the normal from the face's centre, the plane the
     /// reference), the track keeping its place on the face.
     plane: ObjectId = .none,
+    /// Its text centred on the plane's origin instead (the plane the
+    /// reference: a front plane, where the face's layout does not reach).
+    centred: bool = false,
 };
 
 pub const Image = struct {

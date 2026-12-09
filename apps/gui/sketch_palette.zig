@@ -1251,6 +1251,19 @@ pub fn reference3dProperties(index: usize) void {
         if (so.reference == r.id) uses += 1;
     }
     app.propText("Tiles carrying it", "{d}", .{uses}, 5);
+    // Reference planes on its faces (the owner, 2026-12-09: tracks of the
+    // tiles carrying it set on them, projected onto it).
+    app.heading("Reference planes", .{}, 6);
+    for (r.planes) |pl| dvui.labelNoFmt(@src(), pl.name, .{}, .{ .id_extra = @intFromEnum(pl.id) });
+    {
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
+        tl.addText("Add a plane on the face facing:", .{});
+        tl.deinit();
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        inline for (.{ "plane-top", "plane-front", "plane-back", "plane-left", "plane-right", "plane-bottom" }, 0..) |name, k| app.keyButton(@src(), name, 0, .{ .id_extra = k, .margin = .{ .w = 4 } });
+    }
+    app.endSection();
     app.keyButton(@src(), "remove", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -1310,6 +1323,40 @@ pub fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototy
                 n.turn = v;
                 next = n;
             }
+            // Its tracks on the reference's planes (track slots in 3D).
+            if (m.reference3dIndex(so.reference)) |ri| if (m.references3d.items[ri].planes.len > 0) {
+                const planes = m.references3d.items[ri].planes;
+                const pnames = ar.alloc([]const u8, planes.len + 1) catch return;
+                pnames[0] = "none";
+                for (planes, 1..) |pl, j| pnames[j] = pl.name;
+                for (p.tracks, 0..) |t, tk| {
+                    var on: usize = 0;
+                    var centred = false;
+                    for (so.slots) |sl| if (sl.track == t.id) for (planes, 1..) |pl, j| if (pl.id == sl.plane) {
+                        on = j;
+                        centred = sl.centred;
+                    };
+                    const item = std.fmt.allocPrint(ar, "{s} {s}", .{ key, t.name }) catch return;
+                    const on_label = std.fmt.allocPrint(ar, "{s} on plane", .{t.name}) catch return;
+                    app.listItem("prototype.slot-plane", item);
+                    var want_plane = on;
+                    var want_centred = centred;
+                    if (app.choiceRow(on_label, pnames, on, 2000 + 64 * k + tk)) |c| want_plane = c;
+                    if (on != 0) {
+                        const where = [_][]const u8{ "as on the face", "centred" };
+                        const wl = std.fmt.allocPrint(ar, "{s} placed", .{t.name}) catch return;
+                        app.listItem("prototype.slot-centred", item);
+                        if (app.choiceRow(wl, &where, @intFromBool(centred), 3000 + 64 * k + tk)) |c| want_centred = c == 1;
+                    }
+                    if (want_plane == on and want_centred == centred) continue;
+                    var slots: std.ArrayList(layout.model.PlaneSlot) = .empty;
+                    for (so.slots) |sl| if (sl.track != t.id) slots.append(ar, sl) catch return;
+                    if (want_plane != 0) slots.append(ar, .{ .track = t.id, .plane = planes[want_plane - 1].id, .centred = want_centred }) catch return;
+                    var n = so;
+                    n.slots = slots.items;
+                    next = n;
+                }
+            };
         }
         const want = next orelse continue;
         var list: std.ArrayList(layout.model.TileSolid) = .empty;

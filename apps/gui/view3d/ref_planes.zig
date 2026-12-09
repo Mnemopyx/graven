@@ -581,3 +581,103 @@ fn slotsSamplePoll() void {
     }
     if (first) |id| doc.state.context = .{ .ref_plane = id };
 }
+
+/// Which way a face looks, in a 3D reference's own frame (z up; front is
+/// toward −y, as a canvas's near edge).
+pub const Facing = enum { top, front, back, left, right, bottom };
+
+/// A reference plane on 3D reference `index`'s face facing `f`: its
+/// triangles turned within 35° of that way, their centre and mean normal;
+/// the origin on that normal from the centre, out to where it touches the
+/// face (the owner, 2026-12-09). Named for the way it faces.
+pub fn addFacing(index: usize, f: Facing) void {
+    const m = &doc.state.model;
+    if (index >= m.references3d.items.len) return;
+    const ref = m.references3d.items[index];
+    const ar = dvui.currentWindow().arena();
+    while (!mesh_jobs.ref_lock.tryLock()) std.atomic.spinLoopHint();
+    const got = mesh_jobs.refMesh(mesh_jobs.refFile(ar, ref), ref.up, ref.units.mm_per(), mesh_jobs.depth_tolerance);
+    mesh_jobs.ref_lock.unlock();
+    const rm = got orelse {
+        app.tell("Its file could not be read. ");
+        return;
+    };
+    if (rm.pos.len == 0) return;
+    var lo: [3]f64 = shade3d.v64(rm.pos[0]);
+    var hi = lo;
+    for (rm.pos) |p| for (0..3) |k| {
+        lo[k] = @min(lo[k], p[k]);
+        hi[k] = @max(hi[k], p[k]);
+    };
+    const shift: [3]f64 = .{ (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] };
+    const dir: [3]f64 = switch (f) {
+        .top => .{ 0, 0, 1 },
+        .bottom => .{ 0, 0, -1 },
+        .front => .{ 0, -1, 0 },
+        .back => .{ 0, 1, 0 },
+        .left => .{ -1, 0, 0 },
+        .right => .{ 1, 0, 0 },
+    };
+    var area: f64 = 0;
+    var c: [3]f64 = .{ 0, 0, 0 };
+    var nsum: [3]f64 = .{ 0, 0, 0 };
+    const cos_max = @cos(std.math.degreesToRadians(35.0));
+    for (rm.tris) |t| {
+        const p0 = shade3d.vsub(shade3d.v64(rm.pos[t[0]]), shift);
+        const p1 = shade3d.vsub(shade3d.v64(rm.pos[t[1]]), shift);
+        const p2 = shade3d.vsub(shade3d.v64(rm.pos[t[2]]), shift);
+        const cr = shade3d.vcross(shade3d.vsub(p1, p0), shade3d.vsub(p2, p0));
+        const a2 = @sqrt(shade3d.vdot(cr, cr));
+        if (a2 < 1e-12) continue;
+        if (shade3d.vdot(cr, dir) / a2 < cos_max) continue;
+        area += a2;
+        for (0..3) |k| {
+            c[k] += a2 * (p0[k] + p1[k] + p2[k]) / 3;
+            nsum[k] += cr[k];
+        }
+    }
+    if (area == 0) {
+        app.tell("No face of it looks that way. ");
+        return;
+    }
+    for (&c) |*v| v.* /= area;
+    const n = shade3d.vunit(nsum);
+    // The face's centre: the middle of its extent across the plane (a
+    // face wider at its foot keeps its centre halfway up); then out along
+    // the normal to its farthest point.
+    const ax = faces.planeAt(c, n);
+    const ay = shade3d.vunit(shade3d.vcross(n, ax.x));
+    var reach: f64 = 0;
+    var ulo: f64 = std.math.inf(f64);
+    var uhi: f64 = -std.math.inf(f64);
+    var vlo: f64 = std.math.inf(f64);
+    var vhi: f64 = -std.math.inf(f64);
+    for (rm.tris) |t| {
+        const p0 = shade3d.vsub(shade3d.v64(rm.pos[t[0]]), shift);
+        const p1 = shade3d.vsub(shade3d.v64(rm.pos[t[1]]), shift);
+        const p2 = shade3d.vsub(shade3d.v64(rm.pos[t[2]]), shift);
+        const cr = shade3d.vcross(shade3d.vsub(p1, p0), shade3d.vsub(p2, p0));
+        const a2 = @sqrt(shade3d.vdot(cr, cr));
+        if (a2 < 1e-12 or shade3d.vdot(cr, dir) / a2 < cos_max) continue;
+        for ([_][3]f64{ p0, p1, p2 }) |q| {
+            const d = shade3d.vsub(q, c);
+            reach = @max(reach, shade3d.vdot(d, n));
+            ulo = @min(ulo, shade3d.vdot(d, ax.x));
+            uhi = @max(uhi, shade3d.vdot(d, ax.x));
+            vlo = @min(vlo, shade3d.vdot(d, ay));
+            vhi = @max(vhi, shade3d.vdot(d, ay));
+        }
+    }
+    const um = (ulo + uhi) / 2;
+    const vm = (vlo + vhi) / 2;
+    var o: [3]f64 = undefined;
+    for (0..3) |k| o[k] = c[k] + ax.x[k] * um + ay[k] * vm + n[k] * reach;
+    const pl = faces.planeAt(o, n);
+    const names = [_][]const u8{ "Top", "Front", "Back", "Left", "Right", "Bottom" };
+    const id = app.act(.addReferencePlane, .{ ref.id, RefPlane{ .name = names[@intFromEnum(f)], .origin = pl.o, .x = pl.x, .y = shade3d.vunit(shade3d.vcross(pl.n, pl.x)), .size = 8 } }) catch {
+        app.tell("The plane could not be made. ");
+        return;
+    };
+    _ = id;
+    app.sayFmt(.info, "{s} plane added to {s}. ", .{ names[@intFromEnum(f)], ref.name });
+}
