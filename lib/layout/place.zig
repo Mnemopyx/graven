@@ -2270,6 +2270,14 @@ pub fn solveWith(gpa: Allocator, m: *const Model, parent: model.Parent, labels: 
         if (st.role != .legend) bounds = bounds.join(if (xm) |mx| mappedBox(box, mx) else box);
     }
     }
+    // Tiles placed on a panel by themselves (`model.OnPanel`): their
+    // drawing is the panel's art (`PanelArt.tile`), so here only their
+    // faces, for their tracks, as a legend's.
+    if (parent.panelIndex()) |pi| for (m.panels.items[pi].tiles.items) |pt| {
+        const op = m.prototypeOf(pt.tile).on_panel orelse continue;
+        const box: Box = .{ .x0 = pt.at.x + op.box.x0, .x1 = pt.at.x + op.box.x1, .y0 = pt.at.y + op.box.y0, .y1 = pt.at.y + op.box.y1 };
+        try tiles.append(a, .{ .id = pt.tile, .region = 0, .row = 0, .pitch_box = box, .body = box, .face = box, .shapes = &.{}, .grid = .legend });
+    };
     // Holes that overlap: the panel is cut by their union, seldom what was
     // meant. Each pair once, the first hole's tile named first.
     for (tiles.items, 0..) |t, i| {

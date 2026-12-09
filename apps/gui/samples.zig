@@ -1360,7 +1360,10 @@ pub fn loadEurorackSample() void {
     // three rows 15 mm apart. Inputs on the left ringed; outputs on the
     // right in one box.
     const jack_ys = [_]f64{ -12, -28, -44 };
-    for (jack_ys) |jy| {
+    // GRAVEN_PANEL_TILES: only the top row drawn; the rest are tiles.
+    const tiles_on = platform.env("GRAVEN_PANEL_TILES") != null;
+    for (jack_ys, 0..) |jy, k| {
+        if (tiles_on and k > 0) continue;
         Do.hole(index, Do.circle(index, -7.5, jy, 3.0));
         Do.ink(index, Do.circle(index, -7.5, jy, 4.4));
         Do.hole(index, Do.circle(index, 7.5, jy, 3.0));
@@ -1419,10 +1422,17 @@ pub fn loadEurorackSample() void {
     Label.put(P, "Phase", small, 1.8, cx + 7.5, yy + row_y + 4.6 + 1.6, 13, "PHASE");
     const ins = [_][]const u8{ "CV", "SYNC", "HOLD" };
     const outs = [_][]const u8{ "SINE", "SQUARE", "DRIFT" };
-    for (jack_ys, ins, outs) |jy, a, b| {
-        Label.put(P, a, small, 1.8, cx - 7.5, yy + jy + 4.4 + 1.6, 13, a);
-        Label.put(P, b, small, 1.8, cx + 7.5, yy + jy + 4.4 + 1.6, 11, b);
+    for (jack_ys, ins, outs, 0..) |jy, a, b, k| {
+        if (tiles_on and k > 0) continue;
+        Label.put(P, if (tiles_on) "Label" else a, small, 1.8, cx - 7.5, yy + jy + 4.4 + 1.6, 13, a);
+        Label.put(P, if (tiles_on) "Label" else b, small, 1.8, cx + 7.5, yy + jy + 4.4 + 1.6, 11, b);
     }
+    // GRAVEN_PANEL_TILES=1 (the owner, 2026-12-09: a hole, its art and
+    // its label move together): the top input and output jacks made
+    // tiles from their areas (Make tile from an area), the other two of
+    // each those tiles' prototypes placed where theirs were, their own
+    // drawing and labels gone.
+    if (tiles_on) panelTiles(pi_panel, cx, yy, &jack_ys, &ins, &outs);
     Label.put(P, "In", small, 1.8, cx - 7.5, yy - 56, 13, "IN");
     Label.put(P, "Out", small, 1.8, cx + 7.5, yy - 56, 11, "OUT");
     // Made as a 2 mm aluminium plate: the holes cut through, the ink and
@@ -1462,6 +1472,11 @@ pub fn loadEurorackSample() void {
     }
     doc.hist.snapshot(m) catch {};
     doc.state.context = .{ .panel = pi_panel };
+    // GRAVEN_PANEL_TILES=chosen: its last panel tile chosen.
+    if (platform.env("GRAVEN_PANEL_TILES")) |v| if (std.mem.eql(u8, v, "chosen")) {
+        const ts = m.panels.items[pi_panel].tiles.items;
+        if (ts.len > 0) doc.state.context = .{ .tile = ts[ts.len - 1].tile };
+    };
     if (platform.env("GRAVEN_CONTEXT")) |c| if (std.mem.eql(u8, c, "plan") and m.plans.items.len > 0) {
         doc.state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
     };
@@ -1469,6 +1484,32 @@ pub fn loadEurorackSample() void {
     // GRAVEN_SAVE=file.graven: the sample written there (as examples/
     // eurorack.graven was made).
     if (platform.env("GRAVEN_SAVE")) |path| _ = app.writeDocument(path);
+}
+
+/// The Eddy panel's jacks as panel tiles (see `loadEurorackSample`).
+fn panelTiles(pi: usize, cx: f64, yy: f64, ys: []const f64, ins: []const []const u8, outs: []const []const u8) void {
+    const m = &doc.state.model;
+    var protos: [2]layout.model.PrototypeId = .{ .none, .none };
+    for ([_]f64{ -7.5, 7.5 }, [_][]const u8{ "Input jack", "Output jack" }, 0..) |dx, name, side| {
+        // The top jack, its ring and its label.
+        const c: geom.Point = .{ .x = cx + dx, .y = yy + ys[0] };
+        const area: geom.Box = .{ .x0 = c.x - 6.5, .x1 = c.x + 6.5, .y0 = c.y - 5, .y1 = c.y + 9.5 };
+        const t = app.act(.makePanelTile, .{ pi, area, @as([]const u8, name) }) catch |e| {
+            std.log.warn("make tile: {s}", .{@errorName(e)});
+            return;
+        };
+        protos[side] = m.tileConst(t).prototype;
+        // The others: a tile of the same prototype in each place.
+        const labels = if (side == 0) ins else outs;
+        for (ys[1..], labels[1..]) |jy, text| {
+            // Where its area's middle would be: the tile's origin, as
+            // the first's is its area's.
+            const at: geom.Point = .{ .x = cx + dx, .y = yy + jy + (area.y0 + area.y1) / 2 - c.y };
+            const n = app.act(.placePanelTile, .{ pi, protos[side], at }) catch continue;
+            const proto = m.proto(protos[side]);
+            if (proto.tracks.len > 0) _ = app.act(.setTrackText, .{ n, proto.tracks[0].name, text }) catch {};
+        }
+    }
 }
 
 pub fn loadSketchPanelSample() void {

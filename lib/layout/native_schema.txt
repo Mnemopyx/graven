@@ -901,6 +901,7 @@ model.Panel struct
   drawing: id u32
   islands: bool
   folds: []model.Fold
+  tiles: []model.PanelTile
   grids: []model.Grid
   fab: model.Fab
   construction: ?root.Sketch
@@ -924,6 +925,7 @@ model.PanelArt struct
   figure: id u32
   border: model.FigureBorder
   sketch_ink: bool
+  tile: id u32
   ink_w: f64
   xf: curve.Transform
   pivot: ?curve.Point
@@ -991,6 +993,10 @@ model.Fold struct
   at: f64
   upright: bool
   gap: f64
+
+model.PanelTile struct
+  tile: id u32
+  at: curve.Point
 
 model.Fab struct
   thickness: f64
@@ -1081,6 +1087,7 @@ model.TilePrototype struct
   back: id u32
   back_of: id u32
   solids: []model.TileSolid
+  on_panel: ?model.OnPanel
   depth: ?f64
   at_soft_break: enum
     | keep
@@ -1144,6 +1151,10 @@ model.PlaneSlot struct
   track: id u32
   plane: id u32
   centred: bool
+
+model.OnPanel struct
+  sketch: id u32
+  box: curve.Box
 
 model.SketchItem struct
   id: id u32

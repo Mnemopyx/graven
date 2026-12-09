@@ -676,6 +676,9 @@ pub const TilePrototype = struct {
     back_of: PrototypeId = .none,
     /// The 3D references its tiles carry, by tile size (see `TileSolid`).
     solids: []const TileSolid = &.{},
+    /// Its tiles are placed on a panel by themselves (panel tiles, the
+    /// owner 2026-12-09): see `OnPanel`. Null for any other prototype.
+    on_panel: ?OnPanel = null,
     /// Its tiles' height in 3D views where they carry no 3D reference, mm:
     /// each tile's outline extruded that far up from its panel, its text on
     /// top (the owner, 2026-12-03). Null: drawn flat on the panel.
@@ -1701,6 +1704,10 @@ pub const PanelArt = struct {
     /// a cutout from one of its cutout fills. Made again whenever the
     /// sketch is accepted or its drawing changes; never edited by hand.
     sketch_ink: bool = false,
+    /// Made from panel tile `tile`'s drawing (its prototype's `OnPanel`
+    /// sketch), with the panel's sketch ink (`sketch_ink` is set too):
+    /// made again whenever that is; never edited by hand.
+    tile: TileId = .none,
     /// A figure placement's ink width as written in a file, in place of
     /// its shapes (made again from the figure on reading at this width;
     /// `forSaving`). Not kept up to date in memory.
@@ -2722,6 +2729,28 @@ pub const Stamp = struct {
     turn: bool = true,
 };
 
+/// A prototype whose tiles are placed on a panel by themselves (the owner,
+/// 2026-12-09: a hole, the art round it and its label move together, the
+/// panel the tile's substrate and container). Its drawing comes from a
+/// sketch of its own, live: that sketch's cutout fills cut the host
+/// panel, and the rest of its drawing is ink printed on it, as the
+/// panel's own sketch ink is (`PanelArt.tile`). Its tracks are set on the
+/// host panel with the panel's text.
+pub const OnPanel = struct {
+    /// The sketch its tiles are drawn from (by ID), its origin at each
+    /// tile's place.
+    sketch: ObjectId,
+    /// Its tiles' box from their place, mm: the face its tracks are in.
+    box: geom.Box,
+};
+
+/// A tile placed on a panel by itself (see `OnPanel`).
+pub const PanelTile = struct {
+    tile: TileId,
+    /// Where its prototype's sketch origin sits, mm in the panel frame.
+    at: geom.Point,
+};
+
 /// A tile made from a stamp and bound to a grid point: it sits where the
 /// point is, and follows it. Spanning more than one point, it sits at
 /// their middle. Left behind when its grid lost the point, it keeps its
@@ -2925,6 +2954,9 @@ pub const Panel = struct {
     /// straight lines across it, each a hinge. A folding board is its
     /// leaves, the areas between folds less half of each hinge's gap.
     folds: []const Fold = &.{},
+    /// Tiles placed on it by themselves (panel tiles, the owner
+    /// 2026-12-09), each at a point of its own: see `PanelTile`.
+    tiles: std.ArrayList(PanelTile) = .empty,
     /// Its grids, whose instances are tiles bound to their points.
     grids: std.ArrayList(Grid) = .empty,
     /// How it is made: its stack of layer operations (see `Fab`).
@@ -9736,6 +9768,7 @@ pub const Model = struct {
         const d: geom.Point = .{ .x = p.origin.x - origin.x, .y = p.origin.y - origin.y };
         for (p.regions.items) |*rg| rg.origin = .{ .x = rg.origin.x + d.x, .y = rg.origin.y + d.y };
         for (p.art.items) |*pa| pa.at = .{ .x = pa.at.x + d.x, .y = pa.at.y + d.y };
+        for (p.tiles.items) |*pt| pt.at = .{ .x = pt.at.x + d.x, .y = pt.at.y + d.y };
         p.origin = origin;
         p.w = edge.w;
         p.h = edge.h;
@@ -9809,7 +9842,7 @@ pub const Model = struct {
             art.shapes = try m.figureShapes(fi, art.ink_w);
         };
         for (m.panels.items, 0..) |pn, pi| {
-            if (pn.sketch == .none) continue;
+            if (pn.sketch == .none and pn.tiles.items.len == 0) continue;
             var read: std.ArrayList(PanelArt) = .empty;
             for (pn.art.items) |art| if (art.sketch_ink) try read.append(m.a(), art);
             if (read.items.len == 0) continue;
@@ -9839,9 +9872,7 @@ pub const Model = struct {
     /// dropped; a clearance or wrap changed on it is kept.
     fn syncSketchPanelInk(m: *Model, panel: usize) Error!void {
         const p = &m.panels.items[panel];
-        if (p.sketch == .none) return;
-        const si = m.sketchIndex(p.sketch) orelse return;
-        const sk = m.sketches.items[si].used();
+        if (p.sketch == .none and p.tiles.items.len == 0) return;
         const al = m.a();
         var wrap: Wrap = .ink;
         var clearance: f64 = 1;
@@ -9851,40 +9882,57 @@ pub const Model = struct {
             i -= 1;
             if (!p.art.items[i].sketch_ink) continue;
             const old = p.art.orderedRemove(i);
-            if (!old.cutout) {
+            if (!old.cutout and old.tile == .none) {
                 wrap = old.wrap;
                 clearance = old.clearance;
             }
             at_index = i;
         }
-        const at: geom.Point = .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y };
         var made: std.ArrayList(PanelArt) = .empty;
-        const chosen = m.panelDrawing(panel);
-        for (m.figures.items, 0..) |f, k_fig| {
-            if (f.sketch != p.sketch or k_fig != chosen) continue;
-            // Cutout fills cut the panel; the rest are its drawing's ink.
-            var kept: std.ArrayList(figure_.Fill) = .empty;
-            for (f.fills) |fill| {
-                const fi = m.fillStyleIndex(fill.style) orelse continue;
-                const st = m.fill_styles.items[fi];
-                if (!st.cutout) {
-                    try kept.append(al, fill);
-                    continue;
-                }
-                const region = try fillRegion(al, sk, fill, .solid);
-                if (region.wires.len == 0) continue;
-                const shapes = try al.alloc(art_.Shape, 1);
-                shapes[0] = .{ .name = "cutout", .outline = region, .paint = .{} };
-                try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, st.name), .at = at, .shapes = shapes, .cutout = true, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true });
-            }
-            var g = f;
-            g.fills = kept.items;
-            g.paths = try m.figurePathsFrom(sk, g);
-            const shapes = try figure_.ink(al, g, figure_tolerance);
-            if (shapes.len == 0) continue;
-            try made.insert(al, 0, .{ .id = m.newId(), .name = try al.dupe(u8, f.name), .at = at, .shapes = shapes, .wrap = wrap, .clearance = clearance, .figure = f.id, .sketch_ink = true });
+        if (p.sketch != .none) if (m.sketchIndex(p.sketch)) |si| {
+            const at: geom.Point = .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y };
+            if (m.panelDrawing(panel)) |fi| try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi], at, wrap, clearance, .none);
+        };
+        // Its panel tiles' drawings, each where its tile is.
+        for (p.tiles.items) |pt| {
+            const op = m.prototypeOf(pt.tile).on_panel orelse continue;
+            const si = m.sketchIndex(op.sketch) orelse continue;
+            const fi = m.sketchFigure(op.sketch) orelse continue;
+            try m.sketchArt(&made, m.sketches.items[si].used(), m.figures.items[fi], pt.at, wrap, clearance, pt.tile);
         }
-        try p.art.insertSlice(al, @min(at_index, p.art.items.len), made.items);
+        const q = &m.panels.items[panel];
+        try q.art.insertSlice(al, @min(at_index, q.art.items.len), made.items);
+    }
+
+    /// A sketch drawing's art on a panel, its sketch's origin at `at`
+    /// (panel frame), into `made`: its ink as one piece of line art that
+    /// the panel's tracks flow round (at `clearance`), each fill in a
+    /// cutout style a cutout through the panel. `tile`: the panel tile it
+    /// is drawn for, if any.
+    fn sketchArt(m: *Model, made: *std.ArrayList(PanelArt), sk: *const sketch_.Sketch, f: figure_.Figure, at: geom.Point, wrap: Wrap, clearance: f64, for_tile: TileId) Error!void {
+        const al = m.a();
+        const first = made.items.len;
+        // Cutout fills cut the panel; the rest are its drawing's ink.
+        var kept: std.ArrayList(figure_.Fill) = .empty;
+        for (f.fills) |fill| {
+            const fi = m.fillStyleIndex(fill.style) orelse continue;
+            const st = m.fill_styles.items[fi];
+            if (!st.cutout) {
+                try kept.append(al, fill);
+                continue;
+            }
+            const region = try fillRegion(al, sk, fill, .solid);
+            if (region.wires.len == 0) continue;
+            const shapes = try al.alloc(art_.Shape, 1);
+            shapes[0] = .{ .name = "cutout", .outline = region, .paint = .{} };
+            try made.append(al, .{ .id = m.newId(), .name = try al.dupe(u8, st.name), .at = at, .shapes = shapes, .cutout = true, .wrap = .ink, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
+        }
+        var g = f;
+        g.fills = kept.items;
+        g.paths = try m.figurePathsFrom(sk, g);
+        const shapes = try figure_.ink(al, g, figure_tolerance);
+        if (shapes.len == 0) return;
+        try made.insert(al, first, .{ .id = m.newId(), .name = try al.dupe(u8, f.name), .at = at, .shapes = shapes, .wrap = wrap, .clearance = clearance, .figure = f.id, .sketch_ink = true, .tile = for_tile });
     }
 
     /// `editSketch` as a draft: the sketch as it stands is kept as the
@@ -10462,6 +10510,7 @@ pub const Model = struct {
         for (p.grids.items) |g| for (g.instances.items) |inst| {
             m.tile(inst.tile).removed = true;
         };
+        for (p.tiles.items) |pt| m.tile(pt.tile).removed = true;
         // Grids elsewhere following one of its own keep its shape.
         for (p.grids.items) |gone| for (m.panels.items) |*q| for (q.grids.items) |*g| if (g.link == gone.id) {
             g.shape = gone.shape;
@@ -11841,9 +11890,20 @@ pub const Model = struct {
             } else f.draft = &.{};
         }
         for (m.panels.items, 0..) |pn, pi| {
-            if (pn.sketch == .none or (sketch != .none and pn.sketch != sketch)) continue;
+            const own = pn.sketch != .none and (sketch == .none or pn.sketch == sketch);
+            if (!own and !m.panelTilesDrawFrom(pi, sketch)) continue;
             try m.syncSketchPanelInk(pi);
         }
+    }
+
+    /// Whether a panel tile on panel `panel` is drawn from sketch `sketch`
+    /// (any sketch, when `.none`).
+    fn panelTilesDrawFrom(m: *const Model, panel: usize, sketch: ObjectId) bool {
+        for (m.panels.items[panel].tiles.items) |pt| {
+            const op = m.prototypeOf(pt.tile).on_panel orelse continue;
+            if (sketch == .none or op.sketch == sketch) return true;
+        }
+        return false;
     }
 
     /// A figure's bounds and its ink's, as its placements were made from.
@@ -13825,6 +13885,269 @@ pub const Model = struct {
         return error.NoSuchObject;
     }
 
+    /// The panel and place in its `tiles` of panel tile `id`, if it is one.
+    pub fn panelTileOf(m: *const Model, id: TileId) ?struct { panel: usize, index: usize } {
+        for (m.panels.items, 0..) |p, pi| for (p.tiles.items, 0..) |pt, k| {
+            if (pt.tile == id) return .{ .panel = pi, .index = k };
+        };
+        return null;
+    }
+
+    /// Places a tile of prototype `prototype` (one with `on_panel`) on
+    /// panel `panel`, its sketch's origin at `at` (panel frame, mm), its
+    /// tracks empty. Returns the tile.
+    pub fn placePanelTile(m: *Model, panel: usize, prototype: PrototypeId, at: geom.Point) Error!TileId {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        if (m.protoIndex(prototype) == null) return error.NoSuchPrototype;
+        if (m.proto(prototype).on_panel == null) return error.WrongKind;
+        if (!std.math.isFinite(at.x) or !std.math.isFinite(at.y)) return error.BadSize;
+        var buf: [48]u8 = undefined;
+        var pb: [48]u8 = undefined;
+        const prefix = designatorPrefix(&pb, m.proto(prototype).name);
+        const id = try m.addTile(.{ .designator = m.freeDesignator(prefix, &buf), .prototype = prototype });
+        try m.panels.items[panel].tiles.append(m.a(), .{ .tile = id, .at = at });
+        try m.syncSketchPanelInk(panel);
+        m.revision += 1;
+        return id;
+    }
+
+    /// A designator prefix from a prototype's name: its letters and digits
+    /// ("Jack" for "Jack", "PotKnob" for "Pot knob"), else "T".
+    fn designatorPrefix(buf: []u8, name: []const u8) []const u8 {
+        var n: usize = 0;
+        for (name) |c| {
+            if (n == buf.len) break;
+            if (std.ascii.isAlphanumeric(c)) {
+                buf[n] = c;
+                n += 1;
+            }
+        }
+        // Its trailing digits left to the number it gets.
+        while (n > 0 and std.ascii.isDigit(buf[n - 1])) n -= 1;
+        if (n == 0) return "T";
+        return buf[0..n];
+    }
+
+    /// Moves panel tile `id` so its sketch's origin is at `at` (its
+    /// panel's frame, mm).
+    pub fn movePanelTile(m: *Model, id: TileId, at: geom.Point) Error!void {
+        const where = m.panelTileOf(id) orelse return error.NoSuchTile;
+        if (!std.math.isFinite(at.x) or !std.math.isFinite(at.y)) return error.BadSize;
+        m.panels.items[where.panel].tiles.items[where.index].at = at;
+        try m.syncSketchPanelInk(where.panel);
+        m.revision += 1;
+    }
+
+    /// Make tile from an area (the owner, 2026-12-09): what is drawn
+    /// wholly inside `area` (panel frame, mm) on sketch panel `panel` (its
+    /// sketch's curves and objects, with their ink and fills, and its
+    /// plain row tracks, each the only track of its flow) becomes a new
+    /// prototype named `name` placed on the panel (`OnPanel`), and the
+    /// place it was the prototype's first tile. Its sketch is a new one in
+    /// a space of its own, its origin at the area's middle; its tracks are
+    /// the tracks taken, their text the tile's. Nothing moves on the
+    /// panel. Returns the tile.
+    pub fn makePanelTile(m: *Model, panel: usize, area: geom.Box, name: []const u8) Error!TileId {
+        if (panel >= m.panels.items.len) return error.NoSuchItem;
+        if (!(area.x1 > area.x0 and area.y1 > area.y0)) return error.BadSize;
+        if (name.len == 0) return error.BadValue;
+        const al = m.a();
+        const gpa = m.arena.child_allocator;
+        var scratch: std.heap.ArenaAllocator = .init(gpa);
+        defer scratch.deinit();
+        const sa = scratch.allocator();
+        const parent: Parent = .{ .panel = panel };
+        const centre: geom.Point = .{ .x = (area.x0 + area.x1) / 2, .y = (area.y0 + area.y1) / 2 };
+        // The tracks taken: plain row tracks wholly inside, alone in
+        // their flows.
+        var takes: std.ArrayList(usize) = .empty;
+        for (m.regionsIn(parent), 0..) |r, ri| {
+            if (r.ring != null or r.direction != 0 or r.rotation != 0 or r.turn != 0 or !r.xf.isIdentity()) continue;
+            if (m.trackFlow(parent, ri)) |f| if (f.tracks.items.len > 1) continue;
+            const b: geom.Box = .{ .x0 = r.origin.x, .x1 = r.origin.x + r.w * r.pitch, .y0 = r.origin.y - r.h * r.pitch, .y1 = r.origin.y };
+            if (within(b, area)) try takes.append(sa, ri);
+        }
+        // The curves taken: every object (or lone curve) of the panel's
+        // sketch drawn wholly inside, in the sketch's frame.
+        const p0 = m.panels.items[panel];
+        var chosen: std.ArrayList(u32) = .empty;
+        var objects: std.ArrayList(sketch_.GroupId) = .empty;
+        const psi: ?usize = if (p0.sketch != .none) m.sketchIndex(p0.sketch) else null;
+        if (psi) |si| {
+            if (m.sketches.items[si].accepted != null) return error.Conflict;
+            const sk = &m.sketches.items[si].sketch;
+            const off: geom.Point = .{ .x = p0.sketch_at.x - p0.origin.x, .y = p0.sketch_at.y - p0.origin.y };
+            const in_sketch: geom.Box = .{ .x0 = area.x0 - off.x, .x1 = area.x1 - off.x, .y0 = area.y0 - off.y, .y1 = area.y1 - off.y };
+            const n = sk.geometry.items.len;
+            const unit_ok = try sa.alloc(?bool, n);
+            @memset(unit_ok, null);
+            // Each curve's own box, then each object's verdict over all
+            // its members.
+            const inside = try sa.alloc(bool, n);
+            for (sk.geometry.items, 0..) |g, gi| {
+                inside[gi] = false;
+                if (g.removed or g.reference) continue;
+                var segs: std.ArrayList(geom.Segment) = .empty;
+                try sk.appendSegments(sa, g, &segs);
+                var b: geom.Box = .empty;
+                for (segs.items) |sg| b = b.join(sg.bounds());
+                if (segs.items.len == 0) {
+                    const q = sk.point(.{ .geom = @intCast(gi), .role = .point }) catch continue;
+                    b = .{ .x0 = q.x, .x1 = q.x, .y0 = q.y, .y1 = q.y };
+                }
+                inside[gi] = !b.isEmpty() and within(b, in_sketch);
+            }
+            for (sk.geometry.items, 0..) |g, gi| {
+                if (g.removed or g.reference) continue;
+                const obj = sketch_.composite.objectOf(sk, @intCast(gi)) orelse {
+                    if (inside[gi]) try chosen.append(sa, @intCast(gi));
+                    continue;
+                };
+                if (std.mem.indexOfScalar(sketch_.GroupId, objects.items, obj) != null) continue;
+                var all = true;
+                for (sk.geometry.items, 0..) |h, hi| {
+                    if (h.removed or h.reference) continue;
+                    if ((sketch_.composite.objectOf(sk, @intCast(hi)) orelse continue) != obj) continue;
+                    if (!inside[hi]) all = false;
+                }
+                if (!all) continue;
+                try objects.append(sa, obj);
+                for (sk.geometry.items, 0..) |h, hi| {
+                    if (h.removed or h.reference) continue;
+                    if ((sketch_.composite.objectOf(sk, @intCast(hi)) orelse continue) == obj) try chosen.append(sa, @intCast(hi));
+                }
+            }
+        }
+        if (chosen.items.len == 0 and takes.items.len == 0) return error.NoSuchItem;
+
+        // The tile's sketch: the panel's, less what was not taken, moved
+        // so its origin is the area's middle.
+        var tsk = if (psi) |si| try m.sketches.items[si].sketch.clone(al) else try sketch_.Sketch.init(al);
+        if (psi) |si| {
+            const p = m.panels.items[panel];
+            const off: geom.Point = .{ .x = p.sketch_at.x - p.origin.x, .y = p.sketch_at.y - p.origin.y };
+            try dropUnchosen(&tsk, al, chosen.items, objects.items, false);
+            if (chosen.items.len > 0) _ = tsk.dragGeoms(al, gpa, chosen.items, .{ .x = off.x - centre.x, .y = off.y - centre.y }) catch {};
+            // And the panel's own, less what was.
+            try dropUnchosen(&m.sketches.items[si].sketch, al, chosen.items, objects.items, true);
+            m.sketches.items[si].version +%= 1;
+        }
+        const tsid = m.newId();
+        var nb: [64]u8 = undefined;
+        const sk_name = try al.dupe(u8, m.freshOrSame(&nb, .sketches, name, "Tile"));
+        try m.sketches.append(al, .{ .id = tsid, .name = sk_name, .sketch = tsk });
+        const tsi = m.sketches.items.len - 1;
+        _ = try m.homeSpace(tsi);
+        // Its drawing: the panel drawing's ink and fills on what was
+        // taken; the panel's keeps the rest.
+        if (psi != null) if (m.panelDrawing(panel)) |pfi| {
+            const pf = m.figures.items[pfi];
+            var t_inks: std.ArrayList(figure_.Ink) = .empty;
+            var p_inks: std.ArrayList(figure_.Ink) = .empty;
+            for (pf.inks) |k| try (if (hasGeom(chosen.items, k.geom)) &t_inks else &p_inks).append(al, k);
+            var t_fills: std.ArrayList(figure_.Fill) = .empty;
+            var p_fills: std.ArrayList(figure_.Fill) = .empty;
+            for (pf.fills) |fl| {
+                var any = false;
+                var every = true;
+                for (fl.geoms) |g| if (hasGeom(chosen.items, g)) {
+                    any = true;
+                } else {
+                    every = false;
+                };
+                for (fl.pieces) |pc| if (hasGeom(chosen.items, pc.geom)) {
+                    any = true;
+                } else {
+                    every = false;
+                };
+                if (fl.cell) |c| if (hasGeom(chosen.items, c.geom)) {
+                    any = true;
+                } else {
+                    every = false;
+                };
+                if (any and every) try t_fills.append(al, fl) else if (!any) try p_fills.append(al, fl);
+            }
+            m.figures.items[pfi].inks = p_inks.items;
+            m.figures.items[pfi].fills = p_fills.items;
+            const did = m.newId();
+            try m.figures.append(al, .{ .id = did, .name = try al.dupe(u8, pf.name), .paths = &.{}, .sketch = tsid, .inks = t_inks.items, .fills = t_fills.items });
+            m.sketches.items[tsi].drawing = did;
+        };
+
+        // The prototype: its face the area, its tracks those taken.
+        const box: geom.Box = .{ .x0 = area.x0 - centre.x, .x1 = area.x1 - centre.x, .y0 = area.y0 - centre.y, .y1 = area.y1 - centre.y };
+        var tracks: std.ArrayList(TileTrack) = .empty;
+        var flows: std.ArrayList(TileFlow) = .empty;
+        for (takes.items) |ri| {
+            const r = m.regionsIn(parent)[ri];
+            const b: geom.Box = .{ .x0 = r.origin.x, .x1 = r.origin.x + r.w * r.pitch, .y0 = r.origin.y - r.h * r.pitch, .y1 = r.origin.y };
+            var tb: [64]u8 = undefined;
+            var tname: []const u8 = r.name;
+            var k: u32 = 2;
+            while (for (tracks.items) |tt| {
+                if (std.mem.eql(u8, tt.name, tname)) break true;
+            } else false) : (k += 1) tname = std.fmt.bufPrint(&tb, "{s} {d}", .{ r.name, k }) catch r.name;
+            const tid = m.newId();
+            try tracks.append(sa, .{
+                .id = tid,
+                .name = try sa.dupe(u8, tname),
+                .place = .{ .inset = .{ .left = b.x0 - area.x0, .right = area.x1 - b.x1, .bottom = b.y0 - area.y0, .top = area.y1 - b.y1 } },
+                .style = r.style orelse .none,
+                .alignment = r.alignment,
+            });
+            var fl: TileFlow = .{ .track = tid };
+            for (m.flowItems(parent, ri)) |it| try fl.items.append(sa, it);
+            try flows.append(sa, fl);
+        }
+        var pnb: [64]u8 = undefined;
+        const proto_name = try sa.dupe(u8, m.freshOrSame(&pnb, .prototypes, name, "Tile"));
+        const pid = try m.addPrototype(.{ .name = proto_name, .tracks = tracks.items, .on_panel = .{ .sketch = tsid, .box = box } });
+        var buf: [48]u8 = undefined;
+        var pb: [48]u8 = undefined;
+        var made: Tile = .{ .designator = m.freeDesignator(designatorPrefix(&pb, proto_name), &buf), .prototype = pid };
+        for (flows.items) |f| try made.flows.append(sa, f);
+        const id = try m.addTile(made);
+        // The tracks taken leave the panel, last first.
+        var j = takes.items.len;
+        while (j > 0) {
+            j -= 1;
+            try m.removeRegion(parent, takes.items[j]);
+        }
+        try m.panels.items[panel].tiles.append(al, .{ .tile = id, .at = centre });
+        try m.syncSketchFigures(tsid);
+        if (psi) |si| {
+            try m.syncSketchFigures(m.sketches.items[si].id);
+            try m.syncSketchPanel(panel);
+        }
+        try m.syncSketchPanelInk(panel);
+        m.revision += 1;
+        return id;
+    }
+
+    fn hasGeom(list: []const u32, g: u32) bool {
+        return std.mem.indexOfScalar(u32, list, g) != null;
+    }
+
+    /// Removes from `sk` the objects and lone curves of `chosen` (when
+    /// `taken`), or all but them.
+    fn dropUnchosen(sk: *sketch_.Sketch, al: Allocator, chosen: []const u32, objects: []const sketch_.GroupId, taken: bool) Error!void {
+        var gone: std.ArrayList(sketch_.GroupId) = .empty;
+        for (sk.geometry.items, 0..) |g, gi| {
+            if (g.removed or g.reference) continue;
+            const in = hasGeom(chosen, @intCast(gi));
+            if (in != taken) continue;
+            if (sketch_.composite.objectOf(sk, @intCast(gi))) |obj| {
+                if (std.mem.indexOfScalar(sketch_.GroupId, gone.items, obj) != null) continue;
+                // An object goes whole: taken whole, or not at all.
+                if (taken and std.mem.indexOfScalar(sketch_.GroupId, objects, obj) == null) continue;
+                try gone.append(al, obj);
+                sketch_.composite.removeObject(sk, al, obj) catch {};
+                continue;
+            }
+            sk.removeGeometry(@intCast(gi)) catch {};
+        }
+    }
+
     /// Removes tile `id`: it leaves every track it is in, which reflows.
     pub fn removeTile(m: *Model, id: TileId) void {
         // A build sheet's piece: its row makes one fewer.
@@ -13837,6 +14160,11 @@ pub const Model = struct {
                 if (g.instances.items[ii].tile == id) _ = g.instances.orderedRemove(ii) else ii += 1;
             }
         };
+        // A panel tile: off its panel, its drawing with it.
+        if (m.panelTileOf(id)) |at| {
+            _ = m.panels.items[at.panel].tiles.orderedRemove(at.index);
+            m.syncSketchPanelInk(at.panel) catch {};
+        }
         m.tile(id).removed = true;
         m.revision += 1;
     }

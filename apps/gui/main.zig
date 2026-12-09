@@ -9880,6 +9880,8 @@ fn selectionProperties() !void {
     const saved_group = pushGroup("selection");
     defer popGroup(saved_group);
     propText("Objects", "{d}", .{doc.selection.items.len}, 1);
+    // An area drawn inside a panel: what is drawn there may become a tile.
+    if (selectedArea() != null) keyButton(@src(), "make-tile", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
     if (doc.selection.items.len == 0) return;
     if (doc.selection.items.len == 1) propText("Object", "{s}", .{canvas_pointer.objectName(doc.selection.items[0])}, 2);
     // Grouping and moving to a frame are for what is directly in a space.
@@ -10007,11 +10009,44 @@ fn memberBox(mb: layout.model.Member) geom.Box {
     }
 }
 
+/// The area last drawn with Select area when it lay inside one panel: that
+/// panel and the area in its frame (Make tile works on it).
+var select_area: ?struct { panel: usize, box: geom.Box, generation: u64 } = null;
+
+/// The area Select area last drew inside a panel, while it is still what
+/// is selected.
+pub fn selectedArea() ?struct { panel: usize, box: geom.Box } {
+    const sa = select_area orelse return null;
+    if (doc.state.context != .selection or sa.generation != doc.doc_generation) return null;
+    if (sa.panel >= doc.state.model.panels.items.len) return null;
+    return .{ .panel = sa.panel, .box = sa.box };
+}
+
+/// Make tile: what is drawn in the selected area on its panel becomes a
+/// tile (`makePanelTile`), chosen.
+fn makeTileFromArea() void {
+    const sa = selectedArea() orelse return tell("Draw an area inside a panel first (Select area). ");
+    var nb: [64]u8 = undefined;
+    const name = doc.state.model.freshName(&nb, .prototypes, "Part");
+    const t = act(.makePanelTile, .{ sa.panel, sa.box, name }) catch |e| {
+        tell(switch (e) {
+            error.NoSuchItem => "Nothing is drawn wholly inside that area. ",
+            error.Conflict => "Its sketch has changes not yet accepted: accept or discard them first. ",
+            else => "A tile could not be made from that area. ",
+        });
+        return;
+    };
+    doc.selection.clearRetainingCapacity();
+    select_area = null;
+    doc.state.context = .{ .tile = t };
+}
+
 /// Select area: what lies wholly inside box `b` in the shown space. A
 /// grouped object is picked only with its whole outermost group.
 fn selectArea(b: geom.Box) void {
     defer doc.state.tool = .select;
     doc.selection.clearRetainingCapacity();
+    select_area = null;
     var inside: std.ArrayList(layout.model.ObjectId) = .empty;
     defer inside.deinit(doc.state.gpa);
     for (doc.state.model.panels.items, 0..) |p, pi| {
@@ -10030,6 +10065,23 @@ fn selectArea(b: geom.Box) void {
         if (top != id and !layout.model.within(idBox(top), b)) continue;
         doc.selection.append(doc.state.gpa, top) catch {};
     }
+    // Inside one panel: its tracks wholly inside, and the area kept for
+    // Make tile.
+    if (doc.selection.items.len == 0) for (doc.state.model.panels.items, 0..) |p, pi| {
+        if (!shownPanel(pi) or !layout.model.within(b, p.box())) continue;
+        const o = panelOrigin(pi);
+        select_area = .{ .panel = pi, .box = .{ .x0 = b.x0 - o.x, .x1 = b.x1 - o.x, .y0 = b.y0 - o.y, .y1 = b.y1 - o.y }, .generation = doc.doc_generation };
+        const par: Parent = .{ .panel = pi };
+        for (0..doc.state.model.regionsIn(par).len) |i| {
+            const loc: layout.model.Member = .{ .region = .{ .parent = par, .index = i } };
+            const mb = memberBox(loc);
+            if (!mb.isEmpty() and layout.model.within(mb, b)) doc.selection.append(doc.state.gpa, doc.state.model.idAt(loc)) catch {};
+        }
+        doc.state.context = .selection;
+        doc.track_cursor = null;
+        if (doc.selection.items.len == 0) tell("An area on the panel: Make tile (Properties) makes what is drawn in it a tile. ");
+        return;
+    };
     doc.state.context = if (doc.selection.items.len > 0) .selection else if (shownParent() != null) .{ .space = doc.shown_space } else .worksheet;
     doc.track_cursor = null;
     if (doc.selection.items.len == 0) tell("Nothing lies wholly inside that area. ");
@@ -14857,7 +14909,11 @@ fn pick(at: geom.Point) void {
         // Line art, by its box: drawn over the tracks, it is picked over
         // what is under it.
         if (pi.panelIndex()) |i| for (pl.art) |pa| {
-            if (contains(sheet_view.onSheet(pi, pa.box), at) and tracks_edit.insideBoundary(.{ .art = .{ .panel = i, .index = pa.index } }, at)) doc.state.context = .{ .art = .{ .panel = i, .index = pa.index } };
+            if (contains(sheet_view.onSheet(pi, pa.box), at) and tracks_edit.insideBoundary(.{ .art = .{ .panel = i, .index = pa.index } }, at)) {
+                // A panel tile's drawing picks its tile.
+                const owner = if (pa.index < doc.state.model.panels.items[i].art.items.len) doc.state.model.panels.items[i].art.items[pa.index].tile else .none;
+                doc.state.context = if (owner != .none) .{ .tile = owner } else .{ .art = .{ .panel = i, .index = pa.index } };
+            }
         };
         for (pl.labels) |l| {
             if (l.tile != null) continue;
@@ -18095,6 +18151,25 @@ const handlers_canvas = [_]ButtonHandler{
         }
     }.f),
     // The selection.
+    handler("selection.make-tile", struct {
+        fn f(_: i32) void {
+            makeTileFromArea();
+        }
+    }.f),
+    handler("tile.place-another", struct {
+        fn f(_: i32) void {
+            const id = switch (doc.state.context) {
+                .tile => |t| t,
+                else => return,
+            };
+            const at = doc.state.model.panelTileOf(id) orelse return;
+            const pt = doc.state.model.panels.items[at.panel].tiles.items[at.index];
+            const proto = doc.state.model.prototypeOf(id);
+            const w = if (proto.on_panel) |op| op.box.width() else 10;
+            const n = act(.placePanelTile, .{ at.panel, proto.id, geom.Point{ .x = pt.at.x + w, .y = pt.at.y } }) catch return tell("Another could not be placed. ");
+            doc.state.context = .{ .tile = n };
+        }
+    }.f),
     handler("selection.group", struct {
         fn f(_: i32) void {
             groupSelection();
@@ -19686,11 +19761,20 @@ fn tileProperties(id: TileId) !void {
     defer accepted.u_mm = null;
     const on_grid = doc.state.model.gridInstanceOf(id);
     if (on_grid) |at| try canvas_grids.instanceProperties(at.parent, at.grid, at.index);
-    if (on_grid == null) {
+    // A tile placed on a panel by itself (`OnPanel`): where it is there.
+    const on_panel = doc.state.model.panelTileOf(id);
+    if (on_panel) |pt| {
+        const at = doc.state.model.panels.items[pt.panel].tiles.items[pt.index].at;
+        propText("On panel", "{s}", .{doc.state.model.panels.items[pt.panel].name}, 11);
+        if (canvas_grids.numberProp("X, mm", at.x, -100000, 100000, 12)) |v| actM(mergeKey(.{ "panel tile x", id }), .movePanelTile, .{ id, geom.Point{ .x = v, .y = at.y } }) catch {};
+        if (canvas_grids.numberProp("Y, mm", at.y, -100000, 100000, 13)) |v| actM(mergeKey(.{ "panel tile y", id }), .movePanelTile, .{ id, geom.Point{ .x = at.x, .y = v } }) catch {};
+        keyButton(@src(), "place-another", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    }
+    if (on_grid == null and on_panel == null) {
         try sizeProperty(id, .horizontal);
         try sizeProperty(id, .vertical);
     }
-    const found = if (on_grid == null) findTile(id) else null;
+    const found = if (on_grid == null and on_panel == null) findTile(id) else null;
     if (found) |f| {
         const pt = f.tile;
         propText("Body", "{d:.2} × {d:.2} mm", .{ pt.body.width(), pt.body.height() }, 3);
