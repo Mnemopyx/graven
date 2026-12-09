@@ -10,6 +10,7 @@ const skl = layout.model.sketch_;
 const app = @import("main.zig");
 const sheet_view = @import("sheet_view.zig");
 const gen_objects = @import("gen_objects.zig");
+const ref_planes = @import("view3d/ref_planes.zig");
 const browser_pane = @import("browser_pane.zig");
 const doc = @import("doc.zig");
 const sketch_ops = @import("sketch_ops.zig");
@@ -39,6 +40,16 @@ pub fn projectionSample(how: []const u8) void {
     _ = app.act(.editSketch, .{ idx, layout.model.SketchEdit{ .slot = .{ .c0 = .{ .x = if (mid == 0) 2 else 4, .y = mid + 3 }, .c1 = .{ .x = if (mid == 0) 10 else 12, .y = mid - 3 }, .r = 2.5 } } }) catch return;
     // `tool`: no projection; the sketch left for the tool (5 in 3D).
     if (std.mem.eql(u8, how, "tool")) return;
+    // `plane`: a reference plane stood upright across both bins, along y,
+    // then (once their depth is built) a new sketch with its section as
+    // external geometry.
+    if (std.mem.eql(u8, how, "plane")) {
+        const rp: layout.model.RefPlane = .{ .origin = .{ g.at.x + (b.lo[0] + b.hi[0]) / 2, g.at.y + (b.hi[1] - b.lo[1]) / 2 + 4, (b.lo[2] + b.hi[2]) / 2 }, .x = .{ 0, 1, 0 }, .y = .{ 0, 0, 1 }, .size = 40 };
+        const id = app.act(.addRefPlane, .{ si, rp }) catch return;
+        doc.state.context = .{ .ref_plane = id };
+        ref_planes.pending_section = id;
+        return;
+    }
     const sk = doc.state.model.sketches.items[idx].id;
     const gc2 = gen_objects.genCache(g) orelse return;
     var p = gen_objects.projectionOn(sk, .front, g, gc2, .through);

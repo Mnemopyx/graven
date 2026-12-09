@@ -1810,6 +1810,8 @@ pub const Space = struct {
     generated: std.ArrayList(Generated) = .empty,
     /// Sketches projected into its 3D objects, in order (see `Projection`).
     projections: std.ArrayList(Projection) = .empty,
+    /// Its reference planes, in 3D (see `RefPlane`).
+    ref_planes: std.ArrayList(RefPlane) = .empty,
     /// Insets: views of other spaces placed in this one. (Saved as
     /// `views`, the name the file and the op log know.)
     views: std.ArrayList(Inset) = .empty,
@@ -2415,6 +2417,25 @@ pub const Projection = struct {
     /// What it removes (or builds) kept as geometry of its own, in this
     /// colour or material; null: dropped.
     keep: ?FabColour = null,
+};
+
+/// A reference plane in a space's 3D (the owner, 2026-12-09: "These
+/// have an origin and x, y axes in 3D space. They may be used as source
+/// planes for projection, cut planes to be used as external geometry in
+/// sketches, other uses later"): its origin (mm) and its x and y
+/// directions (unit, square to each other); its normal is x × y.
+pub const RefPlane = struct {
+    id: ObjectId = .none,
+    name: []const u8 = "",
+    origin: [3]f64 = .{ 0, 0, 0 },
+    x: [3]f64 = .{ 1, 0, 0 },
+    y: [3]f64 = .{ 0, 1, 0 },
+    /// Half its side as drawn, mm: how big it shows, nothing more.
+    size: f64 = 15,
+
+    pub fn normal(p: RefPlane) [3]f64 {
+        return .{ p.x[1] * p.y[2] - p.x[2] * p.y[1], p.x[2] * p.y[0] - p.x[0] * p.y[2], p.x[0] * p.y[1] - p.x[1] * p.y[0] };
+    }
 };
 
 pub const ProjectionMode = enum {
@@ -5443,6 +5464,69 @@ pub const Model = struct {
         if (p.keep) |kc| q.keep = .{ .name = try al.dupe(u8, kc.name), .color = kc.color };
         at.* = q;
         m.revision += 1;
+    }
+
+    /// Reference plane `p` added to space `space`; its ID. Its name is
+    /// `p.name` (or "Plane"), numbered when taken.
+    pub fn addRefPlane(m: *Model, space: usize, p: RefPlane) Error!ObjectId {
+        if (space >= m.spaces.items.len) return error.NoSuchItem;
+        try checkRefPlane(p);
+        const al = m.a();
+        var buf: [128]u8 = undefined;
+        const base = if (p.name.len > 0) p.name else "Plane";
+        var n = base;
+        var k: usize = 1;
+        if (p.name.len == 0) n = std.fmt.bufPrint(&buf, "{s} {d}", .{ base, k }) catch return error.BadValue;
+        while (m.refPlaneByName(n) != null) {
+            k += 1;
+            n = std.fmt.bufPrint(&buf, "{s} {d}", .{ base, k }) catch return error.BadValue;
+        }
+        var q = p;
+        q.id = m.newId();
+        q.name = try al.dupe(u8, n);
+        try m.spaces.items[space].ref_planes.append(al, q);
+        m.revision += 1;
+        return q.id;
+    }
+
+    /// Reference plane `id` set to `p` (its ID kept; its name too unless
+    /// `p` names it).
+    pub fn setRefPlane(m: *Model, id: ObjectId, p: RefPlane) Error!void {
+        const at = m.refPlanePtr(id) orelse return error.NoSuchObject;
+        try checkRefPlane(p);
+        var q = p;
+        q.id = at.id;
+        q.name = if (p.name.len > 0 and !std.mem.eql(u8, p.name, at.name)) try m.a().dupe(u8, p.name) else at.name;
+        at.* = q;
+        m.revision += 1;
+    }
+
+    pub fn removeRefPlane(m: *Model, id: ObjectId) Error!void {
+        for (m.spaces.items) |*sp| for (sp.ref_planes.items, 0..) |p, i| if (p.id == id) {
+            _ = sp.ref_planes.orderedRemove(i);
+            m.revision += 1;
+            return;
+        };
+        return error.NoSuchObject;
+    }
+
+    pub fn refPlanePtr(m: *Model, id: ObjectId) ?*RefPlane {
+        for (m.spaces.items) |*sp| for (sp.ref_planes.items) |*p| if (p.id == id) return p;
+        return null;
+    }
+
+    pub fn refPlaneByName(m: *const Model, name: []const u8) ?ObjectId {
+        for (m.spaces.items) |sp| for (sp.ref_planes.items) |p| if (std.mem.eql(u8, p.name, name)) return p.id;
+        return null;
+    }
+
+    fn checkRefPlane(p: RefPlane) Error!void {
+        const dot = p.x[0] * p.y[0] + p.x[1] * p.y[1] + p.x[2] * p.y[2];
+        const lx = @sqrt(p.x[0] * p.x[0] + p.x[1] * p.x[1] + p.x[2] * p.x[2]);
+        const ly = @sqrt(p.y[0] * p.y[0] + p.y[1] * p.y[1] + p.y[2] * p.y[2]);
+        if (@abs(lx - 1) > 1e-6 or @abs(ly - 1) > 1e-6 or @abs(dot) > 1e-6) return error.BadValue;
+        for (p.origin) |v| if (!std.math.isFinite(v)) return error.BadValue;
+        if (!(p.size > 0)) return error.BadValue;
     }
 
     pub fn removeProjection(m: *Model, id: ObjectId) Error!void {

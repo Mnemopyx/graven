@@ -76,6 +76,7 @@ pub const GIcon = enum {
     snap_grid,
     rulers,
     project_plane,
+    reference_plane,
     tool_pad,
     tool_pocket,
     tool_pocket_through,

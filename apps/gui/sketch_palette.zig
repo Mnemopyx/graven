@@ -13,6 +13,7 @@ const elements = @import("elements.zig");
 const ui_labels = @import("labels.zig");
 const i18n = @import("i18n.zig");
 const mesh_jobs = @import("view3d/mesh_jobs.zig");
+const ref_planes = @import("view3d/ref_planes.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
@@ -677,6 +678,7 @@ pub fn upFaces(a: std.mem.Allocator, faces: []const occt3d.Face) []usize {
 /// seen from above (fixed, construction), centred as tiles carry the part.
 fn skExternalProperties() void {
     const m = &doc.state.model;
+    skPlaneSections();
     if (m.references3d.items.len == 0) return;
     const saved_group = app.pushGroup("external");
     defer app.popGroup(saved_group);
@@ -716,6 +718,32 @@ fn skExternalProperties() void {
         app.keyButtonText(@src(), label, @intCast(fi), .{ .tag = app.listTag("external.face", key), .expand = .horizontal, .id_extra = 8410 + k, .margin = .{ .y = 2 } });
     }
     if (small > 0) app.propText("Left out", "{d} small faces", .{small}, 8405);
+}
+
+/// Reference planes as cut planes (the owner, 2026-12-09): each plane's
+/// section through its space's 3D objects, added to the sketch being
+/// edited as external geometry (fixed), in the plane's own x and y.
+fn skPlaneSections() void {
+    const m = &doc.state.model;
+    var any = false;
+    for (m.spaces.items) |sp| any = any or sp.ref_planes.items.len > 0;
+    if (!any) return;
+    app.heading("{s}", .{"Sections by reference planes"}, 8420);
+    var k: usize = 0;
+    for (m.spaces.items) |sp| for (sp.ref_planes.items) |p| {
+        defer k += 1;
+        const ar = dvui.currentWindow().arena();
+        const label = std.fmt.allocPrint(ar, "Section by {s}", .{p.name}) catch continue;
+        if (dvui.button(@src(), label, .{}, .{ .expand = .horizontal, .id_extra = 8421 + k, .margin = .{ .y = 2 } })) {
+            const curves = ref_planes.sectionCurves(ar, p.id);
+            if (curves.len == 0) {
+                app.tell("That plane cuts nothing shown in 3D (give the canvas depth first: 3). ");
+            } else if (sketch_mode.skEdit(.{ .external = .{ .curves = curves, .reference = p.id, .face = 0, .construction = sketch_mode.sk_construction } }) != null) {
+                app.tell("Section added as external geometry: fixed, in the plane's x and y; constrain to it, ink it or trace it. ");
+                app.refreshProblems();
+            }
+        }
+    };
 }
 
 fn surfaceName(sf: occt3d.Surface) []const u8 {
