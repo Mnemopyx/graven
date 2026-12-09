@@ -10,6 +10,7 @@ const geom = layout.geom;
 const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const app = @import("main.zig");
+const doc = @import("doc.zig");
 
 /// Generated object `g`'s box seen from above, where it stands.
 pub fn genBox(g: layout.model.Generated, gc: *const GenCache) geom.Box {
@@ -19,8 +20,8 @@ pub fn genBox(g: layout.model.Generated, gc: *const GenCache) geom.Box {
 /// The generated object in the shown space whose box (seen from above)
 /// holds worksheet point `p`: the last drawn, on top, first.
 pub fn generatedAt(p: geom.Point) ?ObjectId {
-    if (app.shown_space >= app.state.model.spaces.items.len) return null;
-    const list = app.state.model.spaces.items[app.shown_space].generated.items;
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
+    const list = doc.state.model.spaces.items[doc.shown_space].generated.items;
     var k = list.len;
     while (k > 0) {
         k -= 1;
@@ -38,7 +39,7 @@ pub var gen_drag: ?struct { id: ObjectId, start: geom.Point, at0: geom.Point, ke
 /// onto other objects' edges and centres, lines and the grid.
 pub fn genDragTo(p: geom.Point) void {
     const d = gen_drag orelse return;
-    const g = app.state.model.generatedPtr(d.id) orelse return;
+    const g = doc.state.model.generatedPtr(d.id) orelse return;
     const gc = genCache(g.*) orelse return;
     var dx = p.x - d.start.x;
     var dy = p.y - d.start.y;
@@ -60,7 +61,7 @@ var gen_props_loaded: u64 = 0;
 pub fn generatedProperties(id: ObjectId) void {
     const saved_group = app.pushGroup("generated");
     defer app.popGroup(saved_group);
-    const g = app.state.model.generatedPtr(id) orelse return;
+    const g = doc.state.model.generatedPtr(id) orelse return;
     const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
     const index = wasm_widgets.indexOf(g.extension) orelse {
         dvui.labelNoFmt(@src(), "Its extension is not available.", .{}, .{});
@@ -94,10 +95,10 @@ pub fn generatedProperties(id: ObjectId) void {
     if (wasm_widgets.currentArgs(&buf, index, oi)) |args| {
         if (!std.mem.eql(u8, args, g.args) and dvui.captureMouseGet(null) == null) {
             _ = app.act(.setGeneratedArgs, .{ id, args }) catch app.tell("It could not be changed. ");
-            if (app.state.model.generatedPtr(id)) |ng| gen_props_loaded = std.hash.Wyhash.hash(@backingInt(id), ng.args);
+            if (doc.state.model.generatedPtr(id)) |ng| gen_props_loaded = std.hash.Wyhash.hash(@backingInt(id), ng.args);
         }
     }
-    const gnow = app.state.model.generatedPtr(id) orelse return;
+    const gnow = doc.state.model.generatedPtr(id) orelse return;
     const gc = genCache(gnow.*);
     var lb: [160]u8 = undefined;
     const x = wasm_widgets.exts[index];
@@ -185,9 +186,9 @@ pub const kept_colour: layout.model.FabColour = .{ .name = "Kept", .color = .{ .
 /// object it starts from, whether it passes through this object, whether
 /// it keeps what it removes; and one to add.
 fn projectionRows(id: ObjectId, gc: *const GenCache) void {
-    const g = (app.state.model.generatedPtr(id) orelse return).*;
+    const g = (doc.state.model.generatedPtr(id) orelse return).*;
     const si = spaceOfGenerated(id) orelse return;
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const muted = dvui.themeGet().color(.window, .text).opacity(0.6);
     const small: dvui.Options = .{ .padding = .{ .x = 5, .w = 5, .y = 2, .h = 2 }, .margin = .{ .w = 2 }, .font = dvui.Font.theme(.body).larger(-2), .gravity_y = 0.5 };
     dvui.labelNoFmt(@src(), "Projections", .{}, .{ .margin = .{ .y = 10 }, .font = dvui.Font.theme(.heading) });
@@ -333,12 +334,12 @@ var filament_names: []const []const u8 = &.{};
 var filament_stamp: u64 = 0;
 
 fn filaments() []const layout.model.FabColour {
-    if (filament_rev == app.state.model.revision and filament_gen == app.doc_generation) return filament_list;
+    if (filament_rev == doc.state.model.revision and filament_gen == doc.doc_generation) return filament_list;
     if (filament_arena) |*ar| ar.deinit();
-    filament_arena = .init(app.state.gpa);
+    filament_arena = .init(doc.state.gpa);
     const a = filament_arena.?.allocator();
-    filament_rev = app.state.model.revision;
-    filament_gen = app.doc_generation;
+    filament_rev = doc.state.model.revision;
+    filament_gen = doc.doc_generation;
     var list: std.ArrayList(layout.model.FabColour) = .empty;
     var names: std.ArrayList([]const u8) = .empty;
     const Row = struct {
@@ -351,7 +352,7 @@ fn filaments() []const layout.model.FabColour {
         }
     };
     // The document's sheets with a Finish column: the user's own spools.
-    for (app.state.model.sheets.items) |sh| {
+    for (doc.state.model.sheets.items) |sh| {
         var finish: ?usize = null;
         var col: ?usize = null;
         var gloss: ?usize = null;
@@ -420,7 +421,7 @@ fn genColourFor(g: layout.model.Generated) layout.model.FabColour {
     for (filaments()) |f| if (std.mem.eql(u8, f.name, name)) {
         // Its own name, kept, marked as a generated object's colour.
         const nm = gen_names_arena.allocator().dupe(u8, f.name) catch return gen_colour;
-        gen_names.append(app.state.gpa, nm.ptr) catch {};
+        gen_names.append(doc.state.gpa, nm.ptr) catch {};
         return .{ .name = nm, .color = f.color, .look = f.look };
     };
     return gen_colour;
@@ -436,7 +437,7 @@ pub var gen_names: std.ArrayList([*]const u8) = .empty;
 /// changed; null when its extension is missing or failed.
 pub fn genCache(g: layout.model.Generated) ?*GenCache {
     const si = spaceOfGenerated(g.id) orelse return null;
-    const projected = app.state.model.spaces.items[si].projections.items.len > 0;
+    const projected = doc.state.model.spaces.items[si].projections.items.len > 0;
     _ = filaments();
     const h = (if (projected) spaceKey(si) else std.hash.Wyhash.hash(0, g.args) ^ std.hash.Wyhash.hash(1, g.operation)) ^ filament_stamp;
     if (gen_cache.getPtr(g.id)) |gc| if (gc.args_hash == h) return if (gc.solid != null) gc else null;
@@ -446,12 +447,12 @@ pub fn genCache(g: layout.model.Generated) ?*GenCache {
         return if (gc.solid != null) gc else null;
     }
     app.dropGenCache(g.id);
-    var gc: GenCache = .{ .args_hash = h, .arena = .init(app.state.gpa), .solid = null, .mesh = .{}, .top = .{ .vertices = &.{}, .triangles = &.{} }, .box = .empty };
-    defer gen_cache.put(app.state.gpa, g.id, gc) catch {};
+    var gc: GenCache = .{ .args_hash = h, .arena = .init(doc.state.gpa), .solid = null, .mesh = .{}, .top = .{ .vertices = &.{}, .triangles = &.{} }, .box = .empty };
+    defer gen_cache.put(doc.state.gpa, g.id, gc) catch {};
     const base = genBase(g) orelse return null;
     const s = occt3d.translate(base, .{ 0, 0, 0 }) catch return null;
     if (!genFinish(&gc, s, &.{}, genColourFor(g))) return null;
-    gen_cache.put(app.state.gpa, g.id, gc) catch return null;
+    gen_cache.put(doc.state.gpa, g.id, gc) catch return null;
     return gen_cache.getPtr(g.id);
 }
 
@@ -495,12 +496,12 @@ fn genBase(g: layout.model.Generated) ?*occt3d.Solid {
     }
     const index = wasm_widgets.indexOf(g.extension);
     const s = if (index) |k| wasm_widgets.solidFor(k, g.operation, g.args) else null;
-    gen_base.put(app.state.gpa, g.id, .{ .hash = h, .solid = s }) catch {};
+    gen_base.put(doc.state.gpa, g.id, .{ .hash = h, .solid = s }) catch {};
     return s;
 }
 
 pub fn spaceOfGenerated(id: ObjectId) ?usize {
-    for (app.state.model.spaces.items, 0..) |sp, i| for (sp.generated.items) |g| if (g.id == id) return i;
+    for (doc.state.model.spaces.items, 0..) |sp, i| for (sp.generated.items) |g| if (g.id == id) return i;
     return null;
 }
 
@@ -508,18 +509,18 @@ pub fn spaceOfGenerated(id: ObjectId) ?usize {
 /// object's arguments and place, each projection, and its sketch's edges
 /// as they stand.
 fn spaceKey(si: usize) u64 {
-    const rev = app.state.model.revision;
+    const rev = doc.state.model.revision;
     const slot = &app.space_keys[si % app.space_keys.len];
     if (slot.si == si and slot.rev == rev) return slot.key;
     var h = std.hash.Wyhash.init(2);
-    const sp = app.state.model.spaces.items[si];
+    const sp = doc.state.model.spaces.items[si];
     for (sp.generated.items) |g| {
         h.update(std.mem.asBytes(&g.id));
         h.update(g.args);
         h.update(g.operation);
         h.update(std.mem.asBytes(&[2]f64{ g.at.x, g.at.y }));
     }
-    var arena: std.heap.ArenaAllocator = .init(app.state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     for (sp.projections.items) |p| {
         for ([_][3]f64{ p.origin, p.x, p.normal }) |v| h.update(std.mem.asBytes(&v));
@@ -528,8 +529,8 @@ fn spaceKey(si: usize) u64 {
         h.update(&.{ @backingInt(p.mode), @intFromBool(p.raise), @intFromBool(p.keep != null) });
         if (p.keep) |kc| h.update(std.mem.asBytes(&kc.color));
         h.update(std.mem.sliceAsBytes(p.targets));
-        const ski = app.state.model.sketchIndex(p.sketch) orelse continue;
-        const es = app.state.model.sketches.items[ski].usedConst().edges(arena.allocator()) catch continue;
+        const ski = doc.state.model.sketchIndex(p.sketch) orelse continue;
+        const es = doc.state.model.sketches.items[ski].usedConst().edges(arena.allocator()) catch continue;
         for (es) |e| for ([_]f64{ 0, 0.25, 0.5, 1 }) |t| {
             const q = e.curve.at(t);
             h.update(std.mem.asBytes(&[2]f64{ q.x, q.y }));
@@ -546,8 +547,8 @@ fn spaceKey(si: usize) u64 {
 /// cached under `key`. A projection that fails is passed over.
 fn projectSpace(si: usize, key: u64) void {
     const occt_topo = wasm_widgets.wasm_geom.occt_topo;
-    const sp = app.state.model.spaces.items[si];
-    var arena: std.heap.ArenaAllocator = .init(app.state.gpa);
+    const sp = doc.state.model.spaces.items[si];
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const a = arena.allocator();
     const gens = sp.generated.items;
@@ -563,8 +564,8 @@ fn projectSpace(si: usize, key: u64) void {
     const kept = a.alloc(std.ArrayList(app.KeptPiece), solids.items.len) catch return;
     @memset(kept, .empty);
     for (sp.projections.items) |p| {
-        const ski = app.state.model.sketchIndex(p.sketch) orelse continue;
-        const fs = app.state.model.sketches.items[ski].usedConst().faces(a) catch continue;
+        const ski = doc.state.model.sketchIndex(p.sketch) orelse continue;
+        const fs = doc.state.model.sketches.items[ski].usedConst().faces(a) catch continue;
         if (fs.len == 0 or solids.items.len == 0) continue;
         const chosen: ?[]bool = if (p.targets.len == 0) null else blk: {
             const v = a.alloc(bool, solids.items.len) catch return;
@@ -591,7 +592,7 @@ fn projectSpace(si: usize, key: u64) void {
     }
     // Every object of the space under the new key (those not made too).
     for (gens) |g| app.dropGenCache(g.id);
-    for (gens) |g| gen_cache.put(app.state.gpa, g.id, .{ .args_hash = key, .arena = .init(app.state.gpa), .solid = null, .mesh = .{}, .top = .{ .vertices = &.{}, .triangles = &.{} }, .box = .empty }) catch {};
+    for (gens) |g| gen_cache.put(doc.state.gpa, g.id, .{ .args_hash = key, .arena = .init(doc.state.gpa), .solid = null, .mesh = .{}, .top = .{ .vertices = &.{}, .triangles = &.{} }, .box = .empty }) catch {};
     for (solids.items, idx.items, 0..) |sol, gi, i| {
         const g = gens[gi];
         const back: [3]f64 = .{ -g.at.x, -g.at.y, 0 };

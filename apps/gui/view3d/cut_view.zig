@@ -12,6 +12,7 @@ const camera3d = @import("camera3d.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
 const shade3d = @import("shade3d.zig");
 const gen_objects = @import("../gen_objects.zig");
+const doc = @import("../doc.zig");
 
 /// Each view's cut plane (`section3d`), in a 3D view.
 pub var view_cuts: [docviews.max_views]section3d.Cut = @splat(.{});
@@ -30,7 +31,7 @@ var exact_cuts: [docviews.max_views]?struct { key: u64, arena: std.heap.ArenaAll
 /// solids change; with how many solids it cut.
 fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struct { segs: []const section3d.Seg, n: usize } {
     const axis = cut.axis orelse return null;
-    const gens = if (si) |i| app.state.model.spaces.items[i].generated.items else &.{};
+    const gens = if (si) |i| doc.state.model.spaces.items[i].generated.items else &.{};
     if (gens.len == 0 and ms.solids.len == 0) return null;
     var h = std.hash.Wyhash.init(@backingInt(axis));
     h.update(std.mem.asBytes(&cut.at));
@@ -47,7 +48,7 @@ fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struc
         e.arena.deinit();
         exact_cuts[view] = null;
     }
-    var arena: std.heap.ArenaAllocator = .init(app.state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     const a = arena.allocator();
     const occt_topo = wasm_widgets.wasm_geom.occt_topo;
     var segs: std.ArrayList(section3d.Seg) = .empty;

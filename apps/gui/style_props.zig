@@ -12,11 +12,12 @@ const flow_view = @import("flow_view.zig");
 const eq_edit = @import("eq_edit.zig");
 const Parent = layout.model.Parent;
 const app = @import("main.zig");
+const doc = @import("doc.zig");
 
 pub fn trackFlowProperties(pi: Parent, ri: usize) !void {
-    const region = app.state.model.regionsIn(pi)[ri];
+    const region = doc.state.model.regionsIn(pi)[ri];
     var alignment = region.alignment;
-    var indent = app.state.model.trackIndent(pi, ri);
+    var indent = doc.state.model.trackIndent(pi, ri);
     var gap = region.gap;
     var changed = false;
     {
@@ -105,7 +106,7 @@ pub fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const 
         defer row.deinit();
         app.prop_marked = if (ref) |r| r.next != ps.next else false;
         app.propName("Next paragraph");
-        const styles = app.state.model.paragraph_styles.items;
+        const styles = doc.state.model.paragraph_styles.items;
         const a = dvui.currentWindow().arena();
         const names = a.alloc([]const u8, styles.len + 1) catch return changed;
         names[0] = "The same";
@@ -128,7 +129,7 @@ pub fn paragraphFields(ps: *layout.model.ParagraphStyle, n: usize, ref: ?*const 
 /// pen's own width), its offset from the text (as typed) and its length.
 /// Whether one changed.
 fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: usize, base: usize, ref: ?*const layout.model.ParagraphRule) bool {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const a = dvui.currentWindow().arena();
     var changed = false;
     {
@@ -209,8 +210,8 @@ fn ruleFields(comptime label: []const u8, rule: *layout.model.ParagraphRule, n: 
 pub fn paragraphProperties(pi: Parent, ri: usize) !void {
     const saved_group = app.pushGroup("paragraph");
     defer app.popGroup(saved_group);
-    const m = &app.state.model;
-    const at: usize = if (app.track_cursor) |c| (if (c.parent.eql(pi) and c.region == ri) c.index else 0) else 0;
+    const m = &doc.state.model;
+    const at: usize = if (doc.track_cursor) |c| (if (c.parent.eql(pi) and c.region == ri) c.index else 0) else 0;
     app.heading("Paragraph", .{}, 900);
     const current = m.paragraphStyleAt(pi, ri, at);
     const a = dvui.currentWindow().arena();
@@ -234,7 +235,7 @@ pub fn paragraphProperties(pi: Parent, ri: usize) !void {
         var base: layout.model.ParagraphStyle = if (current) |cid| (if (m.paraStyle(cid)) |ps| ps.* else .{ .name = "" }) else .{ .name = "" };
         base.name = m.nextParagraphStyleName(&buf);
         const nid = try app.act(.addParagraphStyle, .{base});
-        _ = try app.hist.join(m, .setParagraphAt, .{ pi, ri, at, nid });
+        _ = try doc.hist.join(m, .setParagraphAt, .{ pi, ri, at, nid });
     }
     // The settings show for any paragraph (the owner, 2026-11-23: space
     // before and after paragraphs are to be found here): one in no style
@@ -254,7 +255,7 @@ pub fn paragraphProperties(pi: Parent, ri: usize) !void {
             var buf: [32]u8 = undefined;
             ps.name = m.nextParagraphStyleName(&buf);
             const nid = try app.act(.addParagraphStyle, .{ps});
-            _ = try app.hist.join(m, .setParagraphAt, .{ pi, ri, at, nid });
+            _ = try doc.hist.join(m, .setParagraphAt, .{ pi, ri, at, nid });
         }
     }
 }
@@ -323,8 +324,8 @@ fn valueEditor(p: glyphic.Param, v: *glyphic.Value, default: bool, n: usize) boo
 /// The text style the expression line's target is set in.
 fn exprStyle(target: app.ExprTarget) ?layout.model.StyleId {
     return switch (target) {
-        .run => |r| app.state.model.flowItems(r.parent, r.region)[r.item].what.run.style,
-        .tile_track => |tt| for (app.state.model.prototypeOf(tt.tile).tracks) |t| {
+        .run => |r| doc.state.model.flowItems(r.parent, r.region)[r.item].what.run.style,
+        .tile_track => |tt| for (doc.state.model.prototypeOf(tt.tile).tracks) |t| {
             if (t.id == tt.track) break t.style;
         } else null,
     };
@@ -341,7 +342,7 @@ pub fn expressionProperties() !void {
     var spans: glyphic.entry.Spans = .{};
     try glyphic.latex.parse(&e, &spans, src, if (target.isMath()) .math else .legend);
     app.heading("Expression object", .{}, 4000);
-    if (app.canvas_eq) |q| if (q.target.key() == target.key()) {
+    if (doc.canvas_eq) |q| if (q.target.key() == target.key()) {
         // What is edited, named the same way for a tile's slot and a run.
         var wb: [160]u8 = undefined;
         app.propText("Editing", "{s}", .{eq_edit.eqTargetName(&wb, q)}, 3990);
@@ -354,7 +355,7 @@ pub fn expressionProperties() !void {
             app.propText("Box", "{d:.3} wide, {d:.3} up, {d:.3} down, mm", .{ m.width, m.height, m.depth }, 3994);
         };
     };
-    const head_id: ?glyphic.Id = if (app.canvas_eq) |q| (if (q.target.key() == target.key()) eq_edit.pickAt(&.{ .e = e, .spans = spans }, q) else null) else null;
+    const head_id: ?glyphic.Id = if (doc.canvas_eq) |q| (if (q.target.key() == target.key()) eq_edit.pickAt(&.{ .e = e, .spans = spans }, q) else null) else null;
     if (head_id orelse glyphic.entry.objectAt(&e, spans, at)) |id| {
         const n = e.node(id);
         app.propText("At the cursor", "{s} {s}", .{ @tagName(n.kind), n.text }, 4001);
@@ -378,7 +379,7 @@ pub fn expressionProperties() !void {
             };
         }
     } else app.propText("At the cursor", "nothing: put the cursor in the expression line", .{}, 4001);
-    if (exprStyle(target)) |sid| if (app.state.model.styleIndex(sid) != null) try styleRuleProperties(sid);
+    if (exprStyle(target)) |sid| if (doc.state.model.styleIndex(sid) != null) try styleRuleProperties(sid);
 }
 
 const kind_names = blk: {
@@ -397,10 +398,10 @@ const param_names = @typeInfo(glyphic.Param).@"enum".field_names;
 fn styleRuleProperties(sid: layout.model.StyleId) !void {
     const saved_group = app.pushGroup("expression.rule");
     defer app.popGroup(saved_group);
-    const st = app.state.model.textStyle(sid).*;
+    const st = doc.state.model.textStyle(sid).*;
     app.headingAs("expression.style", "Text style {s}", .{st.name}, 4500);
     try flow_view.styleSizeProps(sid, false);
-    if (st.base != .none) if (app.state.model.styleIndex(st.base)) |bi| app.propText("Based on", "{s}", .{app.state.model.styles.items[bi].name}, 4501);
+    if (st.base != .none) if (doc.state.model.styleIndex(st.base)) |bi| app.propText("Based on", "{s}", .{doc.state.model.styles.items[bi].name}, 4501);
     if (st.faces.items.len == 0) app.propValue("Faces", true, "{s}", .{if (st.base != .none) "its base's" else "the default face"}, 4502);
     for (st.faces.items, 0..) |f, k| app.propText(app.faceItem("expression.style.face", f.role), "{s} {s}", .{ f.font.family, f.font.style }, @as(usize, 4503) + @min(k, 30));
     {
@@ -415,7 +416,7 @@ fn styleRuleProperties(sid: layout.model.StyleId) !void {
 fn styleRules(sid: layout.model.StyleId) !void {
     const saved_group = app.pushGroup("style.rules");
     defer app.popGroup(saved_group);
-    const st = app.state.model.textStyle(sid).*;
+    const st = doc.state.model.textStyle(sid).*;
     app.propValue("Rules", st.rules.items.len == 0, "{s}", .{if (st.rules.items.len == 0) "none: its base's and glyphic's defaults" else ""}, 4590);
     for (st.rules.items, 0..) |r, k| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 4600 + k });
@@ -461,8 +462,8 @@ fn styleRules(sid: layout.model.StyleId) !void {
 
 /// A style's em (its font size), mm, as its font resolves it.
 pub fn styleEmMm(sid: layout.model.StyleId) f64 {
-    const style = app.state.model.textStyle(sid).*;
-    const ctx = if (app.state.labels) |*l| l.context(sid) else null;
+    const style = doc.state.model.textStyle(sid).*;
+    const ctx = if (doc.state.labels) |*l| l.context(sid) else null;
     const cap = if (ctx) |c| c.cap_height else style.cap_height;
     return style.em_size orelse if (ctx) |c| cap * @as(f64, @floatFromInt(c.text.upem)) / layout.legend.capUnits(c.text) else cap / layout.model.cap_per_em;
 }
@@ -473,25 +474,25 @@ pub fn styleEmMm(sid: layout.model.StyleId) f64 {
 /// joined to the change that moved them, so one undo takes both back.
 pub fn followLeading() void {
     // Only once the styles are resolved: until then sizes are guesses.
-    if (app.state.labels == null) return;
-    for (0..app.state.model.parentCount()) |k| for (app.state.model.regionsIn(app.state.model.parentAt(k)), 0..) |rg, ri| {
-        const pi = app.state.model.parentAt(k);
+    if (doc.state.labels == null) return;
+    for (0..doc.state.model.parentCount()) |k| for (doc.state.model.regionsIn(doc.state.model.parentAt(k)), 0..) |rg, ri| {
+        const pi = doc.state.model.parentAt(k);
         const sid = rg.style orelse continue;
-        if (app.state.model.styleIndex(sid) == null) continue;
-        const fl = app.state.model.trackFlow(pi, ri);
+        if (doc.state.model.styleIndex(sid) == null) continue;
+        const fl = doc.state.model.trackFlow(pi, ri);
         const flow_styled = if (fl) |f| f.style != .none else false;
-        const flow_lead = if (fl) |f| app.state.model.flowLeading(f) else null;
+        const flow_lead = if (fl) |f| doc.state.model.flowLeading(f) else null;
         if (flow_styled and flow_lead == null) {
             // The flow style's leading is its font's own: auto.
             if (app.styleLinePitch(sid)) |lp| if (rg.leading != null or @abs(lp - rg.pitch) > 1e-6) {
-                _ = app.hist.join(&app.state.model, .setLeading, .{ pi, ri, null, lp }) catch {};
+                _ = doc.hist.join(&doc.state.model, .setLeading, .{ pi, ri, null, lp }) catch {};
             };
             continue;
         }
         const lead = if (flow_styled) flow_lead else rg.leading;
         const want = if (lead) |l| (l.resolve(styleEmMm(sid)) orelse continue) else continue;
         if (!(want > 0.01) or @abs(want - rg.pitch) < 1e-9) continue;
-        _ = app.hist.join(&app.state.model, .setLeading, .{ pi, ri, lead, want }) catch {};
+        _ = doc.hist.join(&doc.state.model, .setLeading, .{ pi, ri, lead, want }) catch {};
     };
 }
 
@@ -510,10 +511,10 @@ pub fn followLeading() void {
 /// document has none: the label style, a paragraph style of plain
 /// settings, the font's own leading.
 pub fn defaultTemplate() !layout.model.ObjectId {
-    if (app.state.model.templates.items.len > 0) return app.state.model.templates.items[0].id;
+    if (doc.state.model.templates.items.len > 0) return doc.state.model.templates.items[0].id;
     const text = try app.labelStyle();
-    const para = try app.hist.join(&app.state.model, .addParagraphStyle, .{layout.model.ParagraphStyle{ .name = "Default paragraph" }});
-    return try app.hist.join(&app.state.model, .addStyleTemplate, .{ "Default", text, @as(?layout.model.ParaId, para), @as(?layout.model.Leading, null) });
+    const para = try doc.hist.join(&doc.state.model, .addParagraphStyle, .{layout.model.ParagraphStyle{ .name = "Default paragraph" }});
+    return try doc.hist.join(&doc.state.model, .addStyleTemplate, .{ "Default", text, @as(?layout.model.ParaId, para), @as(?layout.model.Leading, null) });
 }
 
 /// A style choice. With `inherited` (a tile's slot), the first entry takes
@@ -524,7 +525,7 @@ pub fn styleChoice(own: ?layout.model.StyleId, inherited: ?layout.model.StyleId,
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
     app.propName("Style");
-    const styles = app.state.model.styles.items;
+    const styles = doc.state.model.styles.items;
     if (styles.len == 0 or styles.len > 31) {
         dvui.labelNoFmt(@src(), "none", .{}, .{});
         return null;
@@ -532,9 +533,9 @@ pub fn styleChoice(own: ?layout.model.StyleId, inherited: ?layout.model.StyleId,
     var bufs: [32][64]u8 = undefined;
     var names: [32][]const u8 = undefined;
     const first: usize = if (inherited != null) 1 else 0;
-    if (inherited) |s| names[0] = std.fmt.bufPrint(&bufs[0], "Prototype's: {s}", .{if (app.state.model.styleIndex(s)) |x| styles[x].name else "?"}) catch "Prototype's";
+    if (inherited) |s| names[0] = std.fmt.bufPrint(&bufs[0], "Prototype's: {s}", .{if (doc.state.model.styleIndex(s)) |x| styles[x].name else "?"}) catch "Prototype's";
     for (styles, 0..) |s, i| names[first + i] = std.fmt.bufPrint(&bufs[first + i], "{s}", .{s.name}) catch "?";
-    var choice: usize = if (own) |s| first + (app.state.model.styleIndex(s) orelse 0) else 0;
+    var choice: usize = if (own) |s| first + (doc.state.model.styleIndex(s) orelse 0) else 0;
     const before = choice;
     if (!app.tdropdown(@src(), names[0 .. first + styles.len], .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n }) or choice == before) return null;
     if (choice < first) return @as(?layout.model.StyleId, null);
@@ -553,7 +554,7 @@ pub fn styleChoice(own: ?layout.model.StyleId, inherited: ?layout.model.StyleId,
 pub fn stylesProperties() !void {
     const saved_group = app.pushGroup("styles");
     defer app.popGroup(saved_group);
-    app.propText("Text styles", "{d}", .{app.state.model.styles.items.len}, 1);
+    app.propText("Text styles", "{d}", .{doc.state.model.styles.items.len}, 1);
     app.keyButton(@src(), "add-a-style", 0, .{ .expand = .horizontal, .id_extra = 2, .margin = .{ .y = 6 } });
     app.heading("From a math package", .{}, 10);
     for (layout.fonts.packages, 0..) |pkg, i| {
@@ -563,7 +564,7 @@ pub fn stylesProperties() !void {
 }
 
 pub fn styleNamed(name: []const u8) ?layout.model.StyleId {
-    for (app.state.model.styles.items) |st| if (std.mem.eql(u8, st.name, name)) return st.id;
+    for (doc.state.model.styles.items) |st| if (std.mem.eql(u8, st.name, name)) return st.id;
     return null;
 }
 
@@ -573,8 +574,8 @@ pub fn styleNamed(name: []const u8) ?layout.model.StyleId {
 pub fn styleProperties(sid: layout.model.StyleId) !void {
     const saved_group = app.pushGroup("style");
     defer app.popGroup(saved_group);
-    const si = app.state.model.styleIndex(sid) orelse return;
-    const st = app.state.model.styles.items[si];
+    const si = doc.state.model.styleIndex(sid) orelse return;
+    const st = doc.state.model.styles.items[si];
     if (app.textProp("Name", st.name, 1)) |name| app.actM(app.mergeKey(.{ "style name", sid }), .renameStyle, .{ sid, name }) catch {};
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 2 });
@@ -585,7 +586,7 @@ pub fn styleProperties(sid: layout.model.StyleId) !void {
         var ids: std.ArrayList(layout.model.StyleId) = .empty;
         try names.append(ar, "nothing");
         try ids.append(ar, .none);
-        for (app.state.model.styles.items) |o| if (o.id != sid) {
+        for (doc.state.model.styles.items) |o| if (o.id != sid) {
             try names.append(ar, o.name);
             try ids.append(ar, o.id);
         };
@@ -637,8 +638,8 @@ pub fn styleProperties(sid: layout.model.StyleId) !void {
 fn styleParam(sid: layout.model.StyleId, p: glyphic.Param) struct { value: glyphic.Value, own: bool } {
     var at = sid;
     var depth: usize = 0;
-    while (app.state.model.styleIndex(at)) |i| : (depth += 1) {
-        const st = app.state.model.styles.items[i];
+    while (doc.state.model.styleIndex(at)) |i| : (depth += 1) {
+        const st = doc.state.model.styles.items[i];
         for (st.rules.items) |r| if (r.kind == null and r.param == p) return .{ .value = r.value, .own = at == sid };
         if (st.base == .none or depth > 32) break;
         at = st.base;
@@ -813,7 +814,7 @@ const ColourPick = union(enum) { value: layout.art.Color, name: []const u8 };
 /// or its value. A name or a value may be typed; names are matched
 /// loosely ("Steel Blue"). Null until a different one is accepted.
 pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.model.ObjectId, n: usize) ?ColourPick {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
     app.prop_plain = true;
@@ -886,9 +887,9 @@ fn builtinCatalogues() []layout.datasheets.Parsed {
     var list: std.ArrayList(layout.datasheets.Parsed) = .empty;
     for (layout.datasheets.builtins) |b| {
         if (!b.colours or list.items.len == colour_catalogue_names.len) continue;
-        const p = layout.datasheets.parse(app.state.gpa, b.csv) catch continue;
+        const p = layout.datasheets.parse(doc.state.gpa, b.csv) catch continue;
         colour_catalogue_names[list.items.len] = b.name;
-        list.append(app.state.gpa, p) catch break;
+        list.append(doc.state.gpa, p) catch break;
     }
     colour_catalogues = list.items;
     return list.items;
@@ -945,7 +946,7 @@ fn colourHeading(text: []const u8, k: usize) void {
 /// has not copied), those the filter matches; Enter takes the first.
 fn colourPopup() void {
     const n = colour_pop_for orelse return;
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = @ptrCast(&colour_pop_for), .close = colourPopClosed });
     defer _ = dvui.MenuWidget.Root.set(prev_root);
     var fm = menus.floatingMenu(@src(), .{ .from = colour_pop_from, .style = .popup }, .{ .min_size_content = .{ .w = 260 } });

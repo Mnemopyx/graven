@@ -84,6 +84,7 @@ const style_props = @import("style_props.zig");
 const browser_pane = @import("browser_pane.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
+const doc = @import("doc.zig");
 /// What the GUI tests drive Graven through (apps/gui/test_api.zig).
 pub const testing_api = test_api.testing_api;
 
@@ -135,7 +136,7 @@ pub const std_options: std.Options = .{ .logFn = dvui.App.logFn };
 /// font found.
 const example_font = "examples/fonts/Inter-Medium.otf";
 
-const Font = struct {
+pub const Font = struct {
     name: []const u8,
     path: []const u8,
     /// Face index within a collection (.ttc, .otc); 0 for a single font.
@@ -144,7 +145,7 @@ const Font = struct {
     style: []const u8 = "",
 };
 
-const State = struct {
+pub const State = struct {
     gpa: std.mem.Allocator,
     fonts: []Font = &.{},
     font_choice: usize = 0,
@@ -216,22 +217,12 @@ pub var array_tool: struct {
     sweep: f64 = 360,
 } = .{};
 
-/// The figure Insert figure places (its id), chosen in the Browser.
-pub var insert_figure: layout.model.ObjectId = .none;
-
-/// Join: the track a click on another track threads on into.
-var join_from: ?struct { parent: Parent, region: usize } = null;
-
 /// What Add shape draws (the owner, 2026-12-02): an enclosed library
 /// object or a regular polygon, dragged out as a box: a shaped container.
 const ShapeKind = enum { rect, rounded, circle, ellipse, polygon };
 /// A polygon's sides.
 var shape_sides: u32 = 6;
 pub var shape_kind: ShapeKind = .rounded;
-/// A polygon's corners so far, on panel `polygon_panel`, worksheet mm.
-var polygon_pts: std.ArrayList(geom.Point) = .empty;
-var polygon_panel: usize = 0;
-
 /// The Add tracks tool's choices: what sizes the rows or columns (a tile
 /// prototype, or a text style), and which way the tracks run.
 pub var tracks_tool: struct {
@@ -359,10 +350,10 @@ pub const Context = union(enum) {
             .file => "File",
             .worksheet => "Worksheet",
             // A shape not promoted is a container only.
-            .panel => |pi| if (pi < state.model.panels.items.len and !state.model.panels.items[pi].promoted) "Shape" else "Panel",
+            .panel => |pi| if (pi < doc.state.model.panels.items.len and !doc.state.model.panels.items[pi].promoted) "Shape" else "Panel",
             // A track laid out in advance is a track, not a region.
-            .space => |si| if (state.model.isCanvas(si)) "Canvas" else "Frame",
-            .region => |r| if (state.model.hasParent(r.parent) and r.region < state.model.regionsIn(r.parent).len and state.model.isReading(r.parent, r.region)) "Flow" else if (state.model.hasParent(r.parent) and r.region < state.model.regionsIn(r.parent).len and state.model.regionsIn(r.parent)[r.region].kind == .track) "Content layout: single track" else "Content layout",
+            .space => |si| if (doc.state.model.isCanvas(si)) "Canvas" else "Frame",
+            .region => |r| if (doc.state.model.hasParent(r.parent) and r.region < doc.state.model.regionsIn(r.parent).len and doc.state.model.isReading(r.parent, r.region)) "Flow" else if (doc.state.model.hasParent(r.parent) and r.region < doc.state.model.regionsIn(r.parent).len and doc.state.model.regionsIn(r.parent)[r.region].kind == .track) "Content layout: single track" else "Content layout",
             .row => "Row",
             .tile => "Tile",
             .art => "Line art",
@@ -547,7 +538,7 @@ fn strokeOutline(area: dvui.Rect.Physical, o: geom.Region, at: geom.Point, width
         var pts: std.ArrayList(geom.Point) = .empty;
         // Each segment adds the points after its start: the loop closes on
         // the last one, so the first point is not repeated.
-        for (c.segments) |seg| flatten(arena, &pts, seg, state.flat.tol) catch return;
+        for (c.segments) |seg| flatten(arena, &pts, seg, doc.state.flat.tol) catch return;
         strokeLoop(area, pts.items, at, width, color);
     }
 }
@@ -558,7 +549,7 @@ pub fn strokeLoop(area: dvui.Rect.Physical, line: []const geom.Point, at: geom.P
     const lifo = dvui.currentWindow().lifo();
     const pts = lifo.alloc(dvui.Point.Physical, line.len) catch return;
     defer lifo.free(pts);
-    for (line, pts) |q, *out| out.* = state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
+    for (line, pts) |q, *out| out.* = doc.state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
     glowUnder(pts, true, width, color);
     dvui.Path.stroke(.{ .points = pts }, .{ .thickness = width, .color = .{ .color = color }, .closed = true });
 }
@@ -613,275 +604,19 @@ fn sq(x: f64) f64 {
     return x * x;
 }
 
-pub var state: State = undefined;
-
-// Parts ------------------------------------------------------------------------
-//
-// Graven holds several parts at once (the owner, 2026-11-28): each a design
-// of its own, from its own file, with its own object tree, undo history and
-// autosave. The part open in the active view is the one the code works on:
-// its state is in the globals below, as when Graven held one document; each
-// other part's is parked in its `Part`, and a part is swapped in to be drawn
-// in a view of its own, or for the Browser to list it. A file is one part;
-// assemblies of parts are to come.
-
-/// The globals that are a part's own, by name (each field is the global
-/// of that name). Everything about one document: the model and its
-/// history, its file, what is chosen and being edited in it, and the
-/// caches worked out from it. What is the app's (the fonts installed, the
-/// panes, the views' layout, the tools' settings) stays global.
-const Parked = struct {
-    state: @TypeOf(state),
-    hist: @TypeOf(hist),
-    doc_generation: @TypeOf(doc_generation),
-    thread_entries: @TypeOf(thread_entries),
-    submitted_rev: @TypeOf(submitted_rev),
-    catching_up: @TypeOf(catching_up),
-    shown_space: @TypeOf(shown_space),
-    selection: @TypeOf(selection),
-    canvas_owner: @TypeOf(canvas_owner),
-    canvas_rect: @TypeOf(canvas_rect),
-    canvas_free: @TypeOf(canvas_free),
-    canvas_px: @TypeOf(canvas_px),
-    file_path: @TypeOf(file_path),
-    fonts_from: @TypeOf(fonts_from),
-    autosave_paused: @TypeOf(autosave_paused),
-    resolved: @TypeOf(resolved),
-    resolved_rev: @TypeOf(resolved_rev),
-    resolved_gen: @TypeOf(resolved_gen),
-    doc_fonts: @TypeOf(doc_fonts),
-    doc_fonts_for: @TypeOf(doc_fonts_for),
-    doc_fonts_loaded: @TypeOf(doc_fonts_loaded),
-    atlas: @TypeOf(atlas),
-    label_store: @TypeOf(label_store),
-    preview_steps: @TypeOf(preview_steps),
-    // What is chosen, typed into or being edited.
-    track_cursor: @TypeOf(track_cursor),
-    flow_anchor: @TypeOf(flow_anchor),
-    sketch_edit: @TypeOf(sketch_edit),
-    panel_edit: @TypeOf(panel_edit),
-    pe_hover: @TypeOf(pe_hover),
-    pe_press: @TypeOf(pe_press),
-    canvas_eq: @TypeOf(canvas_eq),
-    equation_edit: @TypeOf(equation_edit),
-    expr_track: @TypeOf(expr_track),
-    active_layer: @TypeOf(active_layer),
-    insert_figure: @TypeOf(insert_figure),
-    join_from: @TypeOf(join_from),
-    polygon_pts: @TypeOf(polygon_pts),
-    polygon_panel: @TypeOf(polygon_panel),
-    hover_target: @TypeOf(hover_target),
-    sk_sel: @TypeOf(sk_sel),
-    sk_clicked: @TypeOf(sk_clicked),
-    sk_clicks: @TypeOf(sk_clicks),
-    sk_nclicks: @TypeOf(sk_nclicks),
-    sk_given: @TypeOf(sk_given),
-    sk_grid: @TypeOf(sk_grid),
-    sk_lock: @TypeOf(sk_lock),
-    sk_drag: @TypeOf(sk_drag),
-    sk_dim_drag: @TypeOf(sk_dim_drag),
-    sk_box: @TypeOf(sk_box),
-    sk_dim: @TypeOf(sk_dim),
-    sk_last_pick: @TypeOf(sk_last_pick),
-    sk_flash: @TypeOf(sk_flash),
-    sk_pw_for: @TypeOf(sk_pw_for),
-    path_selected: @TypeOf(path_selected),
-    picked_constraint: @TypeOf(picked_constraint),
-    hunt: @TypeOf(hunt),
-    sel_press: @TypeOf(sel_press),
-    resize_drag: @TypeOf(resize_drag),
-    dim_drag: @TypeOf(dim_drag),
-    path_drag: @TypeOf(path_drag),
-    engage_lock: @TypeOf(engage_lock),
-    engage_drag: @TypeOf(engage_drag),
-    engage_at: @TypeOf(engage_at),
-    engage_rev: @TypeOf(engage_rev),
-    constrain_first: @TypeOf(constrain_first),
-    constrain_hover: @TypeOf(constrain_hover),
-    constrain_prompt: @TypeOf(constrain_prompt),
-    constrain_batch: @TypeOf(constrain_batch),
-    last_click: @TypeOf(last_click),
-    sample_edit_home: @TypeOf(sample_edit_home),
-    close_home: @TypeOf(close_home),
-    delete_sketch: @TypeOf(delete_sketch),
-    flow_remove_armed: @TypeOf(flow_remove_armed),
-    remove_figure_armed: @TypeOf(remove_figure_armed),
-    text_style: @TypeOf(text_style),
-    chosen_view_layer: @TypeOf(chosen_view_layer),
-    open_texts_sheet: @TypeOf(open_texts_sheet),
-    sheet_sel: @TypeOf(sheet_sel),
-    sheet_name_edit: @TypeOf(sheet_name_edit),
-    border_pending: @TypeOf(border_pending),
-    lay_flash: @TypeOf(lay_flash),
-    level_trail: @TypeOf(level_trail),
-    level_trail_n: @TypeOf(level_trail_n),
-    level_back: @TypeOf(level_back),
-    reveal_pending: @TypeOf(reveal_pending),
-    guide_start: @TypeOf(guide_start),
-    segment_picks: @TypeOf(segment_picks),
-    op_hidden: @TypeOf(op_hidden),
-    // Worked out from the part (many keyed by its revision or by object
-    // IDs, which parts share).
-    sk_an: @TypeOf(sk_an),
-    sk_an_arena: @TypeOf(sk_an_arena),
-    sk_an_rev: @TypeOf(sk_an_rev),
-    free_cache: @TypeOf(free_cache),
-    movable_cache: @TypeOf(movable_cache),
-    problems: @TypeOf(problems),
-    problems_arena: @TypeOf(problems_arena),
-    problems_logged: @TypeOf(problems_logged),
-    last_checks: @TypeOf(last_checks),
-    checks: @TypeOf(checks),
-    checks_arena: @TypeOf(checks_arena),
-    checks_rev: @TypeOf(checks_rev),
-    checks_gen: @TypeOf(checks_gen),
-    checks_ms: @TypeOf(checks_ms),
-    check_cache: @TypeOf(check_cache),
-    check_cache_gen: @TypeOf(check_cache_gen),
-    mfg_arena: @TypeOf(mfg_arena),
-    mfg_parts: @TypeOf(mfg_parts),
-    mfg_rev: @TypeOf(mfg_rev),
-    mfg_gen: @TypeOf(mfg_gen),
-    mfg_plan: @TypeOf(mfg_plan),
-    plan_checks_arena: @TypeOf(plan_checks_arena),
-    plan_checks: @TypeOf(plan_checks),
-    plan_checks_plan: @TypeOf(plan_checks_plan),
-    plan_checks_rev: @TypeOf(plan_checks_rev),
-    plan_checks_gen: @TypeOf(plan_checks_gen),
-    figure_tris: @TypeOf(figure_tris),
-    figure_tris_arena: @TypeOf(figure_tris_arena),
-    figure_draft_tris: @TypeOf(figure_draft_tris),
-    constraint_issues: @TypeOf(constraint_issues),
-    constraint_issues_rev: @TypeOf(constraint_issues_rev),
-};
-
-/// An open part: its number for the session (what views name it by) and,
-/// while it is not the current one, its state.
-const Part = struct {
-    id: u32,
-    parked: Parked,
-    /// Loaded into the project from elsewhere: Save project writes a copy
-    /// of it into the project's folder (a part referred to stays where it
-    /// is).
-    copy_in: bool = false,
-};
-
-/// The open parts, in the order they were opened or made. Empty: the
-/// start screen.
-pub var open_parts: std.ArrayList(*Part) = .empty;
-/// The part whose state is in the globals.
-pub var cur_part: usize = 0;
-var next_part_id: u32 = 1;
-/// The part's own globals as they start, kept from before anything ran:
-/// what a new part's are set to.
-var fresh_globals: Parked = undefined;
-var fresh_taken = false;
-/// Each document's generation is its own (caches name it): never reused.
-var generation_counter: u64 = 0;
-
-fn nextGeneration() u64 {
-    generation_counter += 1;
-    return generation_counter;
-}
-
-/// Keeps the part's globals as they start (once, before any is changed).
-fn takeFreshGlobals() void {
-    if (fresh_taken) return;
-    fresh_taken = true;
-    inline for (@typeInfo(Parked).@"struct".field_names) |name| {
-        if (comptime std.mem.eql(u8, name, "state") or std.mem.eql(u8, name, "hist")) continue;
-        @field(fresh_globals, name) = @field(@This(), name);
-    }
-}
-
-/// Exchanges the globals with `p`.
-fn swapGlobals(p: *Parked) void {
-    inline for (@typeInfo(Parked).@"struct".field_names) |name| std.mem.swap(@TypeOf(@field(p, name)), &@field(p, name), &@field(@This(), name));
-}
-
-/// The current part's session number; 0 when none is open.
-pub fn curPartId() u32 {
-    if (cur_part >= open_parts.items.len) return 0;
-    return open_parts.items[cur_part].id;
-}
-
-fn partIndex(id: u32) ?usize {
-    for (open_parts.items, 0..) |p, i| if (p.id == id) return i;
-    return null;
-}
-
-/// Makes part `j` the current one: its state into the globals, the one
-/// before's parked. The fonts installed stay the app's.
-pub fn switchPart(j: usize) void {
-    if (j == cur_part or j >= open_parts.items.len) return;
-    const fonts = state.fonts;
-    // A parked part keeps no lent sheets (they are the other parts'
-    // memory); `syncLinkedSheets` lends them again once it is shown.
-    state.model.linked = &.{};
-    if (cur_part < open_parts.items.len) swapGlobals(&open_parts.items[cur_part].parked);
-    swapGlobals(&open_parts.items[j].parked);
-    state.fonts = fonts;
-    cur_part = j;
-}
-
-/// The part view `v` shows made the current one (for drawing it), if it
-/// is open; whether it is.
-fn enterViewPart(v: u8) bool {
-    const j = partIndex(vl.views[v].part) orelse return false;
-    switchPart(j);
-    return true;
-}
-
-/// The active view's part current again, after drawing another's.
-fn backToActivePart() void {
-    if (partIndex(vl.views[vl.active].part)) |j| switchPart(j);
-}
-
-/// Whether view `v` is open and shows the current part.
-pub fn partView(v: usize) bool {
-    return vl.open[v] and vl.views[v].part == curPartId();
-}
-
-/// The globals set as a new part's: nothing in it, nothing chosen.
-fn freshPartGlobals(gpa: std.mem.Allocator, fonts: []Font, choice: usize) void {
-    inline for (@typeInfo(Parked).@"struct".field_names) |name| {
-        if (comptime std.mem.eql(u8, name, "state") or std.mem.eql(u8, name, "hist")) continue;
-        @field(@This(), name) = @field(fresh_globals, name);
-    }
-    // Lists are the part's own: none shares the start's.
-    selection = .empty;
-    polygon_pts = .empty;
-    sk_sel = .empty;
-    sk_clicked = .empty;
-    segment_picks = .empty;
-    problems_arena = .init(std.heap.smp_allocator);
-    problems_logged = .empty;
-    figure_tris = .empty;
-    figure_draft_tris = .empty;
-    op_hidden = .empty;
-    label_store = .{ .gpa = std.heap.page_allocator };
-    doc_fonts = .init(std.heap.page_allocator);
-    state = .{ .gpa = gpa, .fonts = fonts, .font_choice = choice, .model = .init(gpa), .flat = .{ .arena = .init(gpa) } };
-    state.model.has_sheet = false;
-    state.view = originView();
-    hist = .init(gpa);
-    canvas_owner = docviews.none;
-    doc_generation = nextGeneration();
-}
-
 /// Names a new part "Part n", the first n no open part is called.
 fn namePart() void {
     var n: usize = 1;
     while (n < 1000) : (n += 1) {
         var nb: [32]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "Part {d}", .{n}) catch return;
-        const taken = for (0..open_parts.items.len) |i| {
-            if (i != cur_part and std.mem.eql(u8, partName(i), name)) break true;
+        const taken = for (0..doc.open_parts.items.len) |i| {
+            if (i != doc.cur_part and std.mem.eql(u8, partName(i), name)) break true;
         } else false;
         if (!taken) {
             // Kept for the session, as a file's name is (a few bytes).
-            state.file_name = std.heap.page_allocator.dupe(u8, name) catch "Part";
-            state.file_name_set = false;
+            doc.state.file_name = std.heap.page_allocator.dupe(u8, name) catch "Part";
+            doc.state.file_name_set = false;
             return;
         }
     }
@@ -893,35 +628,35 @@ fn namePart() void {
 /// sketch).
 fn newPart(units: layout.model.Units) void {
     ensureProject();
-    const rec = state.gpa.create(Part) catch return;
-    if (open_parts.items.len > 0) {
+    const rec = doc.state.gpa.create(doc.Part) catch return;
+    if (doc.open_parts.items.len > 0) {
         // The one before parked; the globals the new one's.
-        const gpa = state.gpa;
-        const fonts = state.fonts;
-        const choice = state.font_choice;
-        swapGlobals(&open_parts.items[cur_part].parked);
-        freshPartGlobals(gpa, fonts, choice);
+        const gpa = doc.state.gpa;
+        const fonts = doc.state.fonts;
+        const choice = doc.state.font_choice;
+        doc.swapGlobals(&doc.open_parts.items[doc.cur_part].parked);
+        doc.freshPartGlobals(gpa, fonts, choice);
     } else {
         // From the start screen: what the globals hold is no part's.
         newCanvas();
-        canvas_owner = docviews.none;
-        doc_generation = nextGeneration();
+        doc.canvas_owner = docviews.none;
+        doc.doc_generation = doc.nextGeneration();
     }
-    rec.* = .{ .id = next_part_id, .parked = fresh_globals };
-    next_part_id += 1;
-    open_parts.append(state.gpa, rec) catch {
-        state.gpa.destroy(rec);
+    rec.* = .{ .id = doc.next_part_id, .parked = doc.fresh_globals };
+    doc.next_part_id += 1;
+    doc.open_parts.append(doc.state.gpa, rec) catch {
+        doc.state.gpa.destroy(rec);
         return;
     };
-    cur_part = open_parts.items.len - 1;
-    state.model.has_sheet = false;
-    state.model.units = units;
+    doc.cur_part = doc.open_parts.items.len - 1;
+    doc.state.model.has_sheet = false;
+    doc.state.model.units = units;
     last_units = units;
-    hist.reset(&state.model) catch {};
+    doc.hist.reset(&doc.state.model) catch {};
     canvas_prompt = false;
     namePart();
-    state.context = .file;
-    showPartView(open_parts.items.len == 1);
+    doc.state.context = .file;
+    showPartView(doc.open_parts.items.len == 1);
 }
 
 /// The current part's first view: the only one (`only`: the views start
@@ -930,30 +665,30 @@ fn showPartView(only: bool) void {
     const look: View = originView();
     if (only) {
         resetViews();
-        vl.views[0].part = curPartId();
-        canvas_owner = 0;
-        state.view = look;
+        vl.views[0].part = doc.curPartId();
+        doc.canvas_owner = 0;
+        doc.state.view = look;
         return;
     }
     const leaf = vl.leafOf(vl.active) orelse return;
-    const nv = vl.addTab(vl.currentOf(leaf), .{ .part = curPartId() }) orelse {
+    const nv = vl.addTab(vl.currentOf(leaf), .{ .part = doc.curPartId() }) orelse {
         tell("No more viewports fit. ");
         return;
     };
-    view_slots[nv] = .{ .view = look, .space = shown_space };
+    view_slots[nv] = .{ .view = look, .space = doc.shown_space };
     view_preview[nv] = false;
     activateView(nv);
 }
 
 /// The current part's canvas, as what it starts with or added later.
 fn startPartCanvas(units: layout.model.Units) void {
-    if (state.model.isEmptyPart()) {
+    if (doc.state.model.isEmptyPart()) {
         // Its first content: where its history starts.
-        const ci = state.model.startCanvas(units) catch return;
-        hist.reset(&state.model) catch {};
-        state.context = .{ .space = ci };
-        shown_space = ci;
-        state.view = originView();
+        const ci = doc.state.model.startCanvas(units) catch return;
+        doc.hist.reset(&doc.state.model) catch {};
+        doc.state.context = .{ .space = ci };
+        doc.shown_space = ci;
+        doc.state.view = originView();
         return;
     }
     const ci = act(.startCanvas, .{units}) catch {
@@ -961,23 +696,23 @@ fn startPartCanvas(units: layout.model.Units) void {
         return;
     };
     const leaf = vl.leafOf(vl.active) orelse return;
-    _ = openInWindow(leaf, .{ .target = spaceTarget(ci), .part = curPartId() }, ci, false);
-    state.context = .{ .space = ci };
+    _ = openInWindow(leaf, .{ .target = spaceTarget(ci), .part = doc.curPartId() }, ci, false);
+    doc.state.context = .{ .space = ci };
 }
 
 /// Closes part `j`: its views, its state. The start screen when it was the
 /// last.
 fn closePart(j: usize) void {
-    if (j >= open_parts.items.len) return;
-    switchPart(j);
-    const id = curPartId();
-    if (sketch_edit != null) leaveSketch();
+    if (j >= doc.open_parts.items.len) return;
+    doc.switchPart(j);
+    const id = doc.curPartId();
+    if (doc.sketch_edit != null) leaveSketch();
     dropPartState();
-    const rec = open_parts.orderedRemove(j);
-    state.gpa.destroy(rec);
-    if (open_parts.items.len == 0) {
+    const rec = doc.open_parts.orderedRemove(j);
+    doc.state.gpa.destroy(rec);
+    if (doc.open_parts.items.len == 0) {
         // The last part: the project closes with it.
-        cur_part = 0;
+        doc.cur_part = 0;
         newCanvas();
         dropProject();
         return;
@@ -990,10 +725,10 @@ fn closePart(j: usize) void {
             break;
         }
     }
-    const to = partIndex(vl.views[other].part) orelse 0;
+    const to = doc.partIndex(vl.views[other].part) orelse 0;
     // The globals (the closed part's, gone) take the next part's.
-    cur_part = to;
-    swapGlobals(&open_parts.items[to].parked);
+    doc.cur_part = to;
+    doc.swapGlobals(&doc.open_parts.items[to].parked);
     if (vl.views[vl.active].part == id) vl.select(other);
     for (0..docviews.max_views) |k| {
         const v: u8 = @intCast(k);
@@ -1011,59 +746,59 @@ fn closePart(j: usize) void {
 fn dropPartState() void {
     forgetThreads();
     clearPlaced();
-    if (state.labels) |*l| l.deinit();
-    state.labels = null;
-    if (resolved) |*r| r.deinit();
-    resolved = null;
-    if (atlas) |*a| a.deinit();
-    atlas = null;
-    if (state.face) |f| f.deinit();
-    state.face = null;
-    state.font_loaded = null;
-    state.flat.arena.deinit();
-    state.flat = .{ .arena = .init(state.gpa) };
-    state.expanded.deinit(state.gpa);
-    state.expanded = .empty;
-    state.model.deinit();
-    state.model = .init(state.gpa);
-    hist.deinit();
-    hist = .init(state.gpa);
-    if (file_path) |f| state.gpa.free(f);
-    file_path = null;
-    if (fonts_from) |f| state.gpa.free(f);
-    fonts_from = null;
-    doc_fonts.deinit(state.gpa);
-    doc_fonts = .init(state.gpa);
-    if (doc_fonts_for) |h| state.gpa.free(h);
-    doc_fonts_for = null;
-    doc_fonts_loaded = false;
-    selection.clearAndFree(state.gpa);
+    if (doc.state.labels) |*l| l.deinit();
+    doc.state.labels = null;
+    if (doc.resolved) |*r| r.deinit();
+    doc.resolved = null;
+    if (doc.atlas) |*a| a.deinit();
+    doc.atlas = null;
+    if (doc.state.face) |f| f.deinit();
+    doc.state.face = null;
+    doc.state.font_loaded = null;
+    doc.state.flat.arena.deinit();
+    doc.state.flat = .{ .arena = .init(doc.state.gpa) };
+    doc.state.expanded.deinit(doc.state.gpa);
+    doc.state.expanded = .empty;
+    doc.state.model.deinit();
+    doc.state.model = .init(doc.state.gpa);
+    doc.hist.deinit();
+    doc.hist = .init(doc.state.gpa);
+    if (doc.file_path) |f| doc.state.gpa.free(f);
+    doc.file_path = null;
+    if (doc.fonts_from) |f| doc.state.gpa.free(f);
+    doc.fonts_from = null;
+    doc.doc_fonts.deinit(doc.state.gpa);
+    doc.doc_fonts = .init(doc.state.gpa);
+    if (doc.doc_fonts_for) |h| doc.state.gpa.free(h);
+    doc.doc_fonts_for = null;
+    doc.doc_fonts_loaded = false;
+    doc.selection.clearAndFree(doc.state.gpa);
     clearChecks();
     manufacture_view.clearPlanChecks();
 }
 
 /// Frees every part but the current one (Graven is closing).
 fn dropOtherParts() void {
-    var j = open_parts.items.len;
+    var j = doc.open_parts.items.len;
     while (j > 0) {
         j -= 1;
-        if (j == cur_part) continue;
-        var keep = cur_part;
-        switchPart(j);
+        if (j == doc.cur_part) continue;
+        var keep = doc.cur_part;
+        doc.switchPart(j);
         dropPartState();
         // The kept part back in the globals; the dropped one's record goes.
-        swapGlobals(&open_parts.items[keep].parked);
-        state.gpa.destroy(open_parts.orderedRemove(j));
+        doc.swapGlobals(&doc.open_parts.items[keep].parked);
+        doc.state.gpa.destroy(doc.open_parts.orderedRemove(j));
         if (j < keep) keep -= 1;
-        cur_part = keep;
+        doc.cur_part = keep;
     }
 }
 
 /// A part's name, as the Browser and tabs show it: its file's, else the
 /// name it was given.
 fn partName(j: usize) []const u8 {
-    if (j == cur_part) return state.file_name;
-    return open_parts.items[j].parked.state.file_name;
+    if (j == doc.cur_part) return doc.state.file_name;
+    return doc.open_parts.items[j].parked.state.file_name;
 }
 
 /// What a click in a part not current asked for: that part made active
@@ -1071,7 +806,7 @@ fn partName(j: usize) []const u8 {
 pub var part_to_activate: ?u32 = null;
 
 fn activatePart(id: u32) void {
-    const j = partIndex(id) orelse return;
+    const j = doc.partIndex(id) orelse return;
     // The view it was last seen in, else any of its, else a new tab.
     var best: u8 = docviews.none;
     for (0..docviews.max_views) |k| {
@@ -1086,16 +821,16 @@ fn activatePart(id: u32) void {
         activateView(best);
         return;
     }
-    switchPart(j);
+    doc.switchPart(j);
     showPartView(false);
 }
 
 /// Part `id` shown in window `leaf`: its tab there if it has one, else a
 /// new tab of its canvas (or its first space; an empty part's start).
 fn showPartInWindow(leaf: u8, id: u32) void {
-    const j = partIndex(id) orelse return;
-    switchPart(j);
-    const space = state.model.canvasIndex() orelse 0;
+    const j = doc.partIndex(id) orelse return;
+    doc.switchPart(j);
+    const space = doc.state.model.canvasIndex() orelse 0;
     _ = openInWindow(leaf, .{ .target = spaceTarget(space), .part = id }, space, false);
 }
 
@@ -1106,10 +841,10 @@ fn partStartChooser(active: bool) void {
     defer col.deinit();
     if (active) partStartKeys(col.data());
     var tb: [96]u8 = undefined;
-    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&tb, "Start {s} with", .{state.file_name}) catch "Start the part with", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
+    dvui.labelNoFmt(@src(), std.fmt.bufPrint(&tb, "Start {s} with", .{doc.state.file_name}) catch "Start the part with", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 8 } });
     var ub: [64]u8 = undefined;
-    const sub = std.fmt.bufPrint(&ub, "A workspace for panels and text, in {s}", .{state.model.units.symbol()}) catch "";
-    if (startRow(.file_plus, "Canvas", sub, "C", 101, false, "")) startPartCanvas(state.model.units);
+    const sub = std.fmt.bufPrint(&ub, "A workspace for panels and text, in {s}", .{doc.state.model.units.symbol()}) catch "";
+    if (startRow(.file_plus, "Canvas", sub, "C", 101, false, "")) startPartCanvas(doc.state.model.units);
     if (startRow(.file_plus, "Sketch", "Construction geometry, then ink, in its own tab", "S", 102, false, "")) newDrawing();
 }
 
@@ -1119,7 +854,7 @@ fn partStartKeys(wd: *dvui.WidgetData) void {
     for (dvui.events()) |*e| {
         const inv = keymap.match1(e, kmode("part-start")) orelse continue;
         switch (inv.action) {
-            kact("part-start.canvas") => startPartCanvas(state.model.units),
+            kact("part-start.canvas") => startPartCanvas(doc.state.model.units),
             kact("part-start.sketch") => newDrawing(),
             else => continue,
         }
@@ -1145,10 +880,10 @@ pub var project_dir: ?[]u8 = null;
 /// The project, made untitled if none is open.
 fn ensureProject() void {
     if (project_open) return;
-    project = .init(state.gpa);
+    project = .init(doc.state.gpa);
     project.name = "Untitled project";
     project_open = true;
-    if (project_dir) |d| state.gpa.free(d);
+    if (project_dir) |d| doc.state.gpa.free(d);
     project_dir = null;
 }
 
@@ -1157,7 +892,7 @@ fn dropProject() void {
     link_states_stale = true;
     if (project_open) project.deinit();
     project_open = false;
-    if (project_dir) |d| state.gpa.free(d);
+    if (project_dir) |d| doc.state.gpa.free(d);
     project_dir = null;
 }
 
@@ -1204,7 +939,7 @@ fn projectsFolderShown(a: std.mem.Allocator) []const u8 {
 /// projects folder (" 2", " 3" … when the name is taken), its project file
 /// written: the open project. Only with no part open. Whether it was made.
 fn createProject(name_in: []const u8) bool {
-    if (open_parts.items.len > 0) return false;
+    if (doc.open_parts.items.len > 0) return false;
     const a = dvui.currentWindow().arena();
     const base = projectsFolder(a);
     // A folder's name: what a file system refuses made a space.
@@ -1224,10 +959,10 @@ fn createProject(name_in: []const u8) bool {
         return false;
     };
     dropProject();
-    project = .init(state.gpa);
+    project = .init(doc.state.gpa);
     project_open = true;
     project.name = project.own(std.fs.path.basename(dir)) catch "Untitled project";
-    project_dir = state.gpa.dupe(u8, platform.absolutePath(dvui.io, a, dir) orelse dir) catch null;
+    project_dir = doc.state.gpa.dupe(u8, platform.absolutePath(dvui.io, a, dir) orelse dir) catch null;
     if (!writeProjectFile()) tell("The project file could not be written. ");
     if (projectFilePath(a)) |p| noteRecent(p);
     return true;
@@ -1248,13 +983,13 @@ fn pathInside(dir: []const u8, path: []const u8) bool {
 /// autosaved. A part already in the folder is only listed.
 fn keepPartInProject(stem_hint: ?[]const u8) void {
     const dir = project_dir orelse return;
-    if (cur_part >= open_parts.items.len) return;
+    if (doc.cur_part >= doc.open_parts.items.len) return;
     const a = dvui.currentWindow().arena();
-    const rec = open_parts.items[cur_part];
-    if (file_path == null or rec.copy_in) {
+    const rec = doc.open_parts.items[doc.cur_part];
+    if (doc.file_path == null or rec.copy_in) {
         // Where what it uses was found: beside its old file, or the
         // example it was copied from.
-        const from = file_path orelse fonts_from;
+        const from = doc.file_path orelse doc.fonts_from;
         const from_dir: ?[]const u8 = if (from) |f| (a.dupe(u8, std.fs.path.dirname(f) orelse ".") catch null) else null;
         rec.copy_in = false;
         bringInReferences(from_dir, dir);
@@ -1262,15 +997,15 @@ fn keepPartInProject(stem_hint: ?[]const u8) void {
         // Its images as read, embedded, then linked from images/.
         embedLinkedImages();
         var kb: [64]u8 = undefined;
-        const stem = graven_project.keyFrom(&kb, stem_hint orelse std.fs.path.stem(state.file_name));
+        const stem = graven_project.keyFrom(&kb, stem_hint orelse std.fs.path.stem(doc.state.file_name));
         const target = freePartName(a, dir, stem) orelse return;
         linkPartImages(dir);
         // A copy brought in starts its own history, so nothing it carried
         // (embedded STEP files, images) stays in the project's part.
-        if (from != null) hist.reset(&state.model) catch {};
+        if (from != null) doc.hist.reset(&doc.state.model) catch {};
         if (!writeDocument(target)) return;
     }
-    const rel = projectRelative(a, file_path.?);
+    const rel = projectRelative(a, doc.file_path.?);
     if (project.partOf(rel) == null) {
         _ = project.addPart(rel) catch {};
         _ = writeProjectFile();
@@ -1283,7 +1018,7 @@ fn keepPartInProject(stem_hint: ?[]const u8) void {
 /// there and listed in the project's files.
 fn bringInReferences(from_dir: ?[]const u8, dir: []const u8) void {
     const a = dvui.currentWindow().arena();
-    const m = &state.model;
+    const m = &doc.state.model;
     const refs_dir = std.fs.path.join(a, &.{ dir, "references" }) catch return;
     var k: usize = 0;
     while (k < m.references3d.items.len) : (k += 1) {
@@ -1373,8 +1108,8 @@ var open_in_place = false;
 var switch_project_path: ?[]u8 = null;
 
 fn askProjectFor(path: []const u8) void {
-    if (no_project_part) |p| state.gpa.free(p);
-    no_project_part = state.gpa.dupe(u8, path) catch null;
+    if (no_project_part) |p| doc.state.gpa.free(p);
+    no_project_part = doc.state.gpa.dupe(u8, path) catch null;
     dvui.refresh(null, @src(), null);
 }
 
@@ -1425,14 +1160,14 @@ fn noProjectPrompt() void {
 fn projectForPart(make: ?bool) void {
     const path = no_project_part orelse return;
     no_project_part = null;
-    defer state.gpa.free(path);
+    defer doc.state.gpa.free(path);
     const m = make orelse return;
     if (m) {
         if (!createProject(std.fs.path.stem(path))) return;
         openDocument(path);
     } else {
-        if (part_after_project) |p| state.gpa.free(p);
-        part_after_project = state.gpa.dupe(u8, path) catch null;
+        if (part_after_project) |p| doc.state.gpa.free(p);
+        part_after_project = doc.state.gpa.dupe(u8, path) catch null;
         askForFile(.open_project);
     }
 }
@@ -1465,8 +1200,8 @@ fn projectFilePath(a: std.mem.Allocator) ?[]const u8 {
 fn writeProjectFile() bool {
     const a = dvui.currentWindow().arena();
     const path = projectFilePath(a) orelse return false;
-    const text = project.toText(state.gpa) catch return false;
-    defer state.gpa.free(text);
+    const text = project.toText(doc.state.gpa) catch return false;
+    defer doc.state.gpa.free(text);
     return writeWhole(path, text);
 }
 
@@ -1483,30 +1218,30 @@ fn saveProjectTo(dir_in: []const u8) void {
         return;
     };
     const dir: []const u8 = platform.absolutePath(dvui.io, a, dir_in) orelse dir_in;
-    const next = state.gpa.dupe(u8, dir) catch return;
-    if (project_dir) |d| state.gpa.free(d);
+    const next = doc.state.gpa.dupe(u8, dir) catch return;
+    if (project_dir) |d| doc.state.gpa.free(d);
     project_dir = next;
     if (std.mem.eql(u8, project.name, "Untitled project")) project.name = project.own(std.fs.path.basename(dir)) catch project.name;
-    const was = cur_part;
-    defer switchPart(was);
+    const was = doc.cur_part;
+    defer doc.switchPart(was);
     var skipped_read_only: usize = 0;
-    for (0..open_parts.items.len) |j| {
-        switchPart(j);
-        if (file_path == null or open_parts.items[j].copy_in) {
-            open_parts.items[j].copy_in = false;
+    for (0..doc.open_parts.items.len) |j| {
+        doc.switchPart(j);
+        if (doc.file_path == null or doc.open_parts.items[j].copy_in) {
+            doc.open_parts.items[j].copy_in = false;
             var kb: [64]u8 = undefined;
-            const stem = graven_project.keyFrom(&kb, state.file_name);
+            const stem = graven_project.keyFrom(&kb, doc.state.file_name);
             const target = freePartName(a, dir, stem) orelse continue;
             // In the project now: its images linked from its images/.
             linkPartImages(dir);
             if (!writeDocument(target)) continue;
-        } else if (hist.read_only) {
-            if (hist.isDirty()) skipped_read_only += 1;
+        } else if (doc.hist.read_only) {
+            if (doc.hist.isDirty()) skipped_read_only += 1;
         } else {
             if (partDir()) |pd| linkPartImages(pd);
-            if (hist.isDirty()) _ = writeDocument(file_path.?);
+            if (doc.hist.isDirty()) _ = writeDocument(doc.file_path.?);
         }
-        const rel = projectRelative(a, file_path.?);
+        const rel = projectRelative(a, doc.file_path.?);
         if (project.partOf(rel) == null) _ = project.addPart(rel) catch {};
     }
     if (!writeProjectFile()) {
@@ -1542,37 +1277,37 @@ fn openProject(path: []const u8) void {
     const is_file = std.mem.eql(u8, std.fs.path.basename(path), graven_project.file_name);
     const dir = if (is_file) (std.fs.path.dirname(path) orelse ".") else path;
     const file = std.fs.path.join(a, &.{ dir, graven_project.file_name }) catch return;
-    const text = std.Io.Dir.cwd().readFileAlloc(dvui.io, file, state.gpa, .limited(1 << 24)) catch {
+    const text = std.Io.Dir.cwd().readFileAlloc(dvui.io, file, doc.state.gpa, .limited(1 << 24)) catch {
         tell("There is no project there (no graven-project.toml). ");
         return;
     };
-    defer state.gpa.free(text);
-    const parsed = graven_project.parse(state.gpa, text, null) catch {
+    defer doc.state.gpa.free(text);
+    const parsed = graven_project.parse(doc.state.gpa, text, null) catch {
         tell("The project file could not be read. ");
         return;
     };
-    if (open_parts.items.len > 0) {
+    if (doc.open_parts.items.len > 0) {
         // One project at a time: the open one's parts are closed first
         // (each with unsaved changes asked about), then this opens.
         var p = parsed;
         p.deinit();
-        if (switch_project_path) |sp| state.gpa.free(sp);
-        switch_project_path = state.gpa.dupe(u8, path) catch return;
+        if (switch_project_path) |sp| doc.state.gpa.free(sp);
+        switch_project_path = doc.state.gpa.dupe(u8, path) catch return;
         leave(.switch_project);
         return;
     }
     dropProject();
     project = parsed;
     project_open = true;
-    project_dir = state.gpa.dupe(u8, platform.absolutePath(dvui.io, a, dir) orelse dir) catch null;
+    project_dir = doc.state.gpa.dupe(u8, platform.absolutePath(dvui.io, a, dir) orelse dir) catch null;
     noteRecent(file);
     var opened: usize = 0;
     open_in_place = true;
     for (project.parts.items) |pt| {
         const p = std.fs.path.join(a, &.{ dir, pt.file }) catch continue;
-        const before = open_parts.items.len;
+        const before = doc.open_parts.items.len;
         openDocument(p);
-        if (open_parts.items.len > before) opened += 1;
+        if (doc.open_parts.items.len > before) opened += 1;
     }
     open_in_place = false;
     if (opened == 0) {
@@ -1583,7 +1318,7 @@ fn openProject(path: []const u8) void {
     // A part waiting for a project: brought into this one.
     if (part_after_project) |pp| {
         part_after_project = null;
-        defer state.gpa.free(pp);
+        defer doc.state.gpa.free(pp);
         openDocument(pp);
     }
 }
@@ -1606,14 +1341,14 @@ pub fn showHome() void {
             return;
         }
     }
-    if (open_parts.items.len == 0) {
+    if (doc.open_parts.items.len == 0) {
         resetViews();
         vl.views[0] = .{ .kind = .home };
         canvas_prompt = false;
         return;
     }
     const leaf = vl.leafOf(vl.active) orelse return;
-    const nv = vl.addTab(vl.currentOf(leaf), .{ .kind = .home, .part = curPartId() }) orelse {
+    const nv = vl.addTab(vl.currentOf(leaf), .{ .kind = .home, .part = doc.curPartId() }) orelse {
         tell("No more viewports fit. ");
         return;
     };
@@ -1699,10 +1434,10 @@ fn homeView() void {
     homeHeading("Parts", 10);
     {
         // Every part open, and those the project lists that are not.
-        for (open_parts.items, 0..) |op, j| {
+        for (doc.open_parts.items, 0..) |op, j| {
             var lb: [160]u8 = undefined;
             const name = partName(j);
-            const file = if (j == cur_part) file_path else op.parked.file_path;
+            const file = if (j == doc.cur_part) doc.file_path else op.parked.file_path;
             const text = std.fmt.bufPrint(&lb, "{s}{s}{s}", .{ name, if (file != null) "  ·  " else "  ·  not saved", if (file) |f| projectRelative(dvui.currentWindow().arena(), f) else "" }) catch name;
             if (homeRow(.file, text, listTag("project.parts", name), @intCast(op.id), 100 + j)) {}
         }
@@ -1786,8 +1521,8 @@ fn homeRow(comptime i: icons.Icon, text: []const u8, tag: []const u8, arg: i32, 
 /// Whether the part file `rel` (relative to the project's folder) is open.
 fn projectPartOpen(rel: []const u8) bool {
     const a = dvui.currentWindow().arena();
-    for (open_parts.items, 0..) |op, j| {
-        const f = (if (j == cur_part) file_path else op.parked.file_path) orelse continue;
+    for (doc.open_parts.items, 0..) |op, j| {
+        const f = (if (j == doc.cur_part) doc.file_path else op.parked.file_path) orelse continue;
         if (std.mem.eql(u8, projectRelative(a, f), rel)) return true;
     }
     return false;
@@ -1835,11 +1570,11 @@ fn linkStates() []const graven_project.LinkState {
     if (!link_states_stale and link_states.items.len == project.links.items.len) return link_states.items;
     link_states_stale = false;
     link_states.clearRetainingCapacity();
-    const cache = platform.appDir(state.gpa, .cache) catch null;
-    defer if (cache) |c| state.gpa.free(c);
+    const cache = platform.appDir(doc.state.gpa, .cache) catch null;
+    defer if (cache) |c| doc.state.gpa.free(c);
     for (project.links.items) |l| {
-        const st: graven_project.LinkState = if (cache) |c| graven_project.linkState(state.gpa, dvui.io, c, l) else if (l.sha256.len == 0) .unpinned else .missing;
-        link_states.append(state.gpa, st) catch break;
+        const st: graven_project.LinkState = if (cache) |c| graven_project.linkState(doc.state.gpa, dvui.io, c, l) else if (l.sha256.len == 0) .unpinned else .missing;
+        link_states.append(doc.state.gpa, st) catch break;
     }
     return link_states.items;
 }
@@ -1889,12 +1624,12 @@ fn linksFetched(done: []const links.Outcome) void {
     if (pinned and project_dir != null) _ = writeProjectFile();
     // The fonts fetched are in folders the parts look in: load them again.
     if (got > 0) {
-        const was = cur_part;
-        for (0..open_parts.items.len) |j| {
-            switchPart(j);
-            doc_fonts_loaded = false;
+        const was = doc.cur_part;
+        for (0..doc.open_parts.items.len) |j| {
+            doc.switchPart(j);
+            doc.doc_fonts_loaded = false;
         }
-        switchPart(was);
+        doc.switchPart(was);
     }
     if (first_why) |why|
         tell(std.fmt.bufPrint(&status_buf, "Fetched {d} of {d} linked files; {s}: {s}. ", .{ got, done.len, first_key, why }) catch "Some linked files could not be fetched. ")
@@ -1906,7 +1641,7 @@ fn linksFetched(done: []const links.Outcome) void {
 fn init(win: *dvui.Window) !void {
     const gpa = win.gpa;
     // The part's own globals as they start: a new part's.
-    takeFreshGlobals();
+    doc.takeFreshGlobals();
     title_bar.initWindowFrame(win);
     // Match the desktop now, then follow its changes.
     main_window = win;
@@ -1916,23 +1651,23 @@ fn init(win: *dvui.Window) !void {
     const settings = desktop.read(gpa, dvui.io);
     applyDesktop(win, settings);
     desktop.watch(dvui.io, settings, wakeGui);
-    state = .{ .gpa = gpa, .model = .init(gpa), .flat = .{ .arena = .init(gpa) } };
-    hist = .init(gpa);
-    doc_generation = nextGeneration();
+    doc.state = .{ .gpa = gpa, .model = .init(gpa), .flat = .{ .arena = .init(gpa) } };
+    doc.hist = .init(gpa);
+    doc.doc_generation = doc.nextGeneration();
     initWriter();
     // Work starts on a canvas, not a worksheet: the user picks its units.
-    state.model.has_sheet = false;
+    doc.state.model.has_sheet = false;
     const installed: []Font = listFonts(gpa) catch &.{};
     if (std.Io.Dir.cwd().access(dvui.io, example_font, .{})) |_| {
         const fonts = try gpa.alloc(Font, installed.len + 1);
         fonts[0] = .{ .name = "Inter Medium (examples)", .path = example_font, .family = "Inter", .style = "Medium" };
         @memcpy(fonts[1..], installed);
         gpa.free(installed);
-        state.fonts = fonts;
+        doc.state.fonts = fonts;
     } else |_| {
-        state.fonts = installed;
+        doc.state.fonts = installed;
     }
-    state.font_choice = defaultFont(state.fonts);
+    doc.state.font_choice = defaultFont(doc.state.fonts);
     loadPrefs();
     // The screen's colour profile, then the display correction the config
     // (or GRAVEN_DISPLAY) sets.
@@ -1960,7 +1695,7 @@ fn startMotd() void {
         chain[n] = c.tag;
         n += 1;
     };
-    motd.start(state.gpa, dvui.io, layout.version, ui_lang.tag, chain[0..n]);
+    motd.start(doc.state.gpa, dvui.io, layout.version, ui_lang.tag, chain[0..n]);
 }
 
 /// Asking for a new canvas's units, before anything is drawn.
@@ -1973,31 +1708,25 @@ var last_units: layout.model.Units = .mm;
 /// bottom left.
 const canvas_view: geom.Box = .{ .x0 = -15, .y0 = -15, .x1 = 185, .y1 = 120 };
 
-/// The space the canvas shows: the canvas itself (0), or a frame.
-pub var shown_space: usize = 0;
-
-/// Objects picked together with Select area, all in the shown space.
-pub var selection: std.ArrayList(layout.model.ObjectId) = .empty;
-
 /// The shown workspace, as a parent, if the document is a canvas.
 pub fn shownParent() ?Parent {
-    if (shown_space >= state.model.spaces.items.len) return null;
-    return .{ .space = shown_space };
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
+    return .{ .space = doc.shown_space };
 }
 
 /// The context for empty space: the shown workspace on a canvas, else the
 /// worksheet.
 fn workspaceContext() Context {
-    return if (shownParent() != null) .{ .space = shown_space } else .worksheet;
+    return if (shownParent() != null) .{ .space = doc.shown_space } else .worksheet;
 }
 
 /// Whether what is directly in parent `p` can be picked: its layer (a
 /// panel's own, a workspace's base layer) shown and not locked.
 pub fn parentLayerOpen(p: Parent) bool {
-    if (state.model.spaces.items.len == 0) return true;
+    if (doc.state.model.spaces.items.len == 0) return true;
     return switch (p) {
-        .space => |si| si < state.model.spaces.items.len and layerOpen(si, state.model.spaces.items[si].base_layer),
-        .panel => |pi| layerOpen(state.model.spaceOf(pi), panelLayer(pi)),
+        .space => |si| si < doc.state.model.spaces.items.len and layerOpen(si, doc.state.model.spaces.items[si].base_layer),
+        .panel => |pi| layerOpen(doc.state.model.spaceOf(pi), panelLayer(pi)),
     };
 }
 
@@ -2012,29 +1741,29 @@ fn parentContext(p: Parent) Context {
 /// Whether parent `p` is shown: the shown workspace, or a panel in it.
 pub fn shownIn(p: Parent) bool {
     return switch (p) {
-        .space => |si| si == shown_space,
+        .space => |si| si == doc.shown_space,
         .panel => |pi| shownPanel(pi),
     };
 }
 
 /// The placed content of parent `p` (see `State.solved`), if placed.
 pub fn placedOf(p: Parent) ?*const layout.place.Placed {
-    if (!state.model.hasParent(p)) return null;
-    const k = state.model.parentSlot(p);
-    return if (k < state.solved.items.len) &state.solved.items[k] else null;
+    if (!doc.state.model.hasParent(p)) return null;
+    const k = doc.state.model.parentSlot(p);
+    return if (k < doc.state.solved.items.len) &doc.state.solved.items[k] else null;
 }
 
 /// Whether panel `pi` is shown: it lives in the shown space (a worksheet
 /// document shows every panel).
 fn shownPanel(pi: usize) bool {
-    if (state.model.spaces.items.len == 0) return true;
-    return state.model.spaceOf(pi) == shown_space;
+    if (doc.state.model.spaces.items.len == 0) return true;
+    return doc.state.model.spaceOf(pi) == doc.shown_space;
 }
 
 /// Shows the space the context belongs to.
 fn followContext() void {
-    if (state.model.spaces.items.len == 0) return;
-    const pi: ?Parent = switch (state.context) {
+    if (doc.state.model.spaces.items.len == 0) return;
+    const pi: ?Parent = switch (doc.state.context) {
         .space => |si| .{ .space = si },
         .panel => |pi| .{ .panel = pi },
         .art => |l| .{ .panel = l.panel },
@@ -2043,69 +1772,69 @@ fn followContext() void {
         .grid => |g| g.parent,
         .tile => |id| if (findTile(id)) |f| f.parent else null,
         .group => |g| {
-            if (state.model.spaceOfId(g)) |sp| shown_space = sp;
+            if (doc.state.model.spaceOfId(g)) |sp| doc.shown_space = sp;
             return;
         },
         .view => |v| {
-            shown_space = v.space;
+            doc.shown_space = v.space;
             return;
         },
         .layer => |l| {
-            shown_space = l.space;
+            doc.shown_space = l.space;
             return;
         },
         .image => |im| {
-            shown_space = im.space;
+            doc.shown_space = im.space;
             return;
         },
         else => null,
     };
-    if (pi) |p| if (state.model.hasParent(p)) {
-        shown_space = state.model.spaceOfParent(p);
+    if (pi) |p| if (doc.state.model.hasParent(p)) {
+        doc.shown_space = doc.state.model.spaceOfParent(p);
     };
-    if (shown_space >= state.model.spaces.items.len) shown_space = 0;
+    if (doc.shown_space >= doc.state.model.spaces.items.len) doc.shown_space = 0;
 }
 
 /// Whether the document is an open canvas (no sheet).
 pub fn openCanvas() bool {
-    return !state.model.has_sheet;
+    return !doc.state.model.has_sheet;
 }
 
 /// The units lengths are shown and typed in: the sheet's, or the canvas's.
 pub fn docUnits() layout.model.Units {
-    return if (state.model.has_sheet) state.model.sheet.units else state.model.units;
+    return if (doc.state.model.has_sheet) doc.state.model.sheet.units else doc.state.model.units;
 }
 
 /// Starts over with an empty document and asks for the new canvas's units.
 fn newCanvas() void {
-    label_store.forget();
+    doc.label_store.forget();
     // Nothing of the last document's clicks or editing carries over: a
     // first click in the new one picks, not "again, further out".
-    last_click = null;
+    doc.last_click = null;
     hunt_clear();
-    canvas_eq = null;
+    doc.canvas_eq = null;
     // Ids may repeat in another document: no slot is remembered.
-    expr_track = .none;
+    doc.expr_track = .none;
     resetViews();
     setFilePath(null);
     clearPlaced();
     forgetThreads();
-    state.model.deinit();
-    state.model = .init(state.gpa);
-    state.model.has_sheet = false;
-    if (state.labels) |*l| l.clear();
-    state.label_style = null;
-    state.label_style_set = false;
-    state.context = .worksheet;
-    state.tool = .select;
-    state.drag = null;
-    state.moving = null;
-    state.placed_rev = std.math.maxInt(u64);
-    track_cursor = null;
-    state.view = originView();
+    doc.state.model.deinit();
+    doc.state.model = .init(doc.state.gpa);
+    doc.state.model.has_sheet = false;
+    if (doc.state.labels) |*l| l.clear();
+    doc.state.label_style = null;
+    doc.state.label_style_set = false;
+    doc.state.context = .worksheet;
+    doc.state.tool = .select;
+    doc.state.drag = null;
+    doc.state.moving = null;
+    doc.state.placed_rev = std.math.maxInt(u64);
+    doc.track_cursor = null;
+    doc.state.view = originView();
     canvas_prompt = true;
-    shown_space = 0;
-    selection.clearRetainingCapacity();
+    doc.shown_space = 0;
+    doc.selection.clearRetainingCapacity();
 }
 
 /// A new part, started with a canvas in `units`, the canvas the context.
@@ -2150,7 +1879,7 @@ fn loadRecent(ps: *const settings_file.Store) void {
         if (x != .string or recent_files.items.len >= recent_max) continue;
         // Read-only files (the examples) are not recent files.
         if (fileIsReadOnly(x.string)) continue;
-        recent_files.append(state.gpa, state.gpa.dupe(u8, x.string) catch continue) catch {};
+        recent_files.append(doc.state.gpa, doc.state.gpa.dupe(u8, x.string) catch continue) catch {};
     }
 }
 
@@ -2158,17 +1887,17 @@ fn loadRecent(ps: *const settings_file.Store) void {
 /// read-only file (an example) is left out.
 fn noteRecent(path: []const u8) void {
     if (fileIsReadOnly(path)) return;
-    const full = platform.absolutePath(dvui.io, state.gpa, path);
-    defer if (full) |r| state.gpa.free(r);
+    const full = platform.absolutePath(dvui.io, doc.state.gpa, path);
+    defer if (full) |r| doc.state.gpa.free(r);
     const abs: []const u8 = full orelse path;
     var k: usize = 0;
     while (k < recent_files.items.len) {
         if (std.mem.eql(u8, recent_files.items[k], abs)) {
-            state.gpa.free(recent_files.orderedRemove(k));
+            doc.state.gpa.free(recent_files.orderedRemove(k));
         } else k += 1;
     }
-    recent_files.insert(state.gpa, 0, state.gpa.dupe(u8, abs) catch return) catch return;
-    while (recent_files.items.len > recent_max) state.gpa.free(recent_files.pop().?);
+    recent_files.insert(doc.state.gpa, 0, doc.state.gpa.dupe(u8, abs) catch return) catch return;
+    while (recent_files.items.len > recent_max) doc.state.gpa.free(recent_files.pop().?);
     const ps = &(prefs_store orelse return);
     const a = dvui.currentWindow().arena();
     const vals = a.alloc(settings_file.Value, recent_files.items.len) catch return;
@@ -2183,7 +1912,7 @@ fn openRecent(k: usize) void {
     const path = recent_files.items[k];
     std.Io.Dir.cwd().access(dvui.io, path, .{}) catch {
         tell("That file is no longer there: it is taken off the list. ");
-        state.gpa.free(recent_files.orderedRemove(k));
+        doc.state.gpa.free(recent_files.orderedRemove(k));
         return;
     };
     const copy = dvui.currentWindow().arena().dupe(u8, path) catch return;
@@ -2210,8 +1939,8 @@ fn startScreen() void {
     const ns = dvui.windowNaturalScale();
     const ar = area.data().contentRectScale().r;
     // Prompts (Open) centre on it.
-    canvas_rect = .{ .x = ar.x / ns, .y = ar.y / ns, .w = ar.w / ns, .h = ar.h / ns };
-    region_rect = canvas_rect;
+    doc.canvas_rect = .{ .x = ar.x / ns, .y = ar.y / ns, .w = ar.w / ns, .h = ar.h / ns };
+    region_rect = doc.canvas_rect;
     if (motd.poll()) dvui.refresh(null, @src(), null);
     // While the news is being fetched, look again now and then: nothing
     // else wakes an idle window.
@@ -2336,7 +2065,7 @@ var found_profiles_arena: ?std.heap.ArenaAllocator = null;
 
 fn findScreenProfiles() void {
     if (found_profiles_arena) |*ar| ar.deinit();
-    found_profiles_arena = std.heap.ArenaAllocator.init(state.gpa);
+    found_profiles_arena = std.heap.ArenaAllocator.init(doc.state.gpa);
     found_profiles = screen_profile.findProfiles(found_profiles_arena.?.allocator());
 }
 
@@ -2574,7 +2303,7 @@ fn sizeWindow() void {
 /// A canvas's or a sketch's first look (the owner, 2026-12-07): its
 /// origin in the middle, at actual size (a millimetre on screen a
 /// millimetre: the screen's measure, View › Calibrate size).
-fn originView() View {
+pub fn originView() View {
     return .{ .cx = 0, .cy = 0, .ppm = display.pxPerMm(dvui.windowNaturalScale()), .fit = null, .origin = true };
 }
 
@@ -2586,14 +2315,14 @@ fn actualSize() void {
 
 /// Zooms to `pct` per cent of actual size, about the view's centre.
 fn zoomToPercent(pct: f64) void {
-    state.view.fit = null;
-    state.view.ppm = display.pxPerMm(dvui.windowNaturalScale()) * pct / 100;
+    doc.state.view.fit = null;
+    doc.state.view.ppm = display.pxPerMm(dvui.windowNaturalScale()) * pct / 100;
     dvui.refresh(null, @src(), null);
 }
 
 /// The zoom, as a share of actual size.
 fn zoomPercent() f64 {
-    return 100 * state.view.ppm / display.pxPerMm(dvui.windowNaturalScale());
+    return 100 * doc.state.view.ppm / display.pxPerMm(dvui.windowNaturalScale());
 }
 
 /// M, I, O, D, Enter and 1 to 9, while no prompt is open over the start screen.
@@ -2819,7 +2548,7 @@ var examples_list: []Example = &.{};
 fn exampleList() []const Example {
     if (examples_read) return examples_list;
     examples_read = true;
-    const gpa = state.gpa;
+    const gpa = doc.state.gpa;
     const io = dvui.io;
     var list: std.ArrayList(Example) = .empty;
     var dir = std.Io.Dir.cwd().openDir(io, "examples", .{ .iterate = true }) catch return examples_list;
@@ -2854,7 +2583,7 @@ fn exampleList() []const Example {
 /// file (an example) is never listed among the recent ones.
 fn fileIsReadOnly(path: []const u8) bool {
     if (!std.mem.eql(u8, std.fs.path.extension(path), doc_ext)) return false;
-    const gpa = state.gpa;
+    const gpa = doc.state.gpa;
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, gpa, .limited(1 << 30)) catch return false;
     defer gpa.free(bytes);
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -2875,7 +2604,7 @@ pub fn exportSvg() void {
 /// content layout is set on), else the shown workspace's content layouts
 /// and grids (on a worksheet, the first panel).
 fn exportPanel() ?Parent {
-    switch (state.context) {
+    switch (doc.state.context) {
         .panel => |pi| return .{ .panel = pi },
         .art => |l| return .{ .panel = l.panel },
         .region => |r| return r.parent,
@@ -2883,7 +2612,7 @@ fn exportPanel() ?Parent {
         else => {},
     }
     if (shownParent()) |p| return p;
-    return if (state.model.panels.items.len > 0) .{ .panel = 0 } else null;
+    return if (doc.state.model.panels.items.len > 0) .{ .panel = 0 } else null;
 }
 
 /// The panel a 3MF is made of: the chosen one (only a panel is made).
@@ -2906,7 +2635,7 @@ fn exportPrompt() void {
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
     defer body.deinit();
     const pi = exportPanel();
-    const what = if (pi) |p| (if (p == .space) "the workspace's content layouts" else state.model.parentName(p)) else "nothing yet";
+    const what = if (pi) |p| (if (p == .space) "the workspace's content layouts" else doc.state.model.parentName(p)) else "nothing yet";
     dvui.label(@src(), "Export SVG: {s}", .{what}, .{ .font = dvui.Font.theme(.heading) });
     var go = false;
     var cancel = false;
@@ -2952,22 +2681,22 @@ fn exportPrompt() void {
     if (placedOf(p) == null or path.len == 0) return;
     makeFolderFor(path);
     // Never a stale layout: threads followed to the end first.
-    const labels = if (state.labels) |*l| l else return;
-    const entries = layout.place.handoffs(state.gpa, &state.model, labels, thread_entries) catch {
+    const labels = if (doc.state.labels) |*l| l else return;
+    const entries = layout.place.handoffs(doc.state.gpa, &doc.state.model, labels, doc.thread_entries) catch {
         tell("The SVG could not be made. ");
         return;
     };
-    defer state.gpa.free(entries);
-    var current = layout.place.solveWith(state.gpa, &state.model, p, labels, entries) catch {
+    defer doc.state.gpa.free(entries);
+    var current = layout.place.solveWith(doc.state.gpa, &doc.state.model, p, labels, entries) catch {
         tell("The SVG could not be made. ");
         return;
     };
     defer current.deinit();
-    const svg = layout.output.panelSvg(state.gpa, &current, faceTable(), .{}) catch {
+    const svg = layout.output.panelSvg(doc.state.gpa, &current, faceTable(), .{}) catch {
         tell("The SVG could not be made. ");
         return;
     };
-    defer state.gpa.free(svg);
+    defer doc.state.gpa.free(svg);
     std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = svg }) catch {
         tell("The SVG could not be written there. ");
         return;
@@ -2982,11 +2711,11 @@ pub fn loadText() !geom.Point {
     const pi = shownParent() orelse return error.NoCanvas;
     const held = spaceExtents();
     const at: geom.Point = if (held.isEmpty()) .{ .x = 0, .y = 30 } else .{ .x = held.x1 + 20, .y = held.y1 };
-    const r = try text_sample.build(&state.model, pi, try labelStyle(), at);
-    try hist.snapshot(&state.model);
-    state.context = .{ .region = .{ .parent = pi, .region = r } };
-    track_cursor = .{ .parent = pi, .region = r, .index = 1, .offset = 0 };
-    state.view.fit = .{ .x0 = at.x - 5, .y0 = at.y - 25, .x1 = at.x + 65, .y1 = at.y + 5 };
+    const r = try text_sample.build(&doc.state.model, pi, try labelStyle(), at);
+    try doc.hist.snapshot(&doc.state.model);
+    doc.state.context = .{ .region = .{ .parent = pi, .region = r } };
+    doc.track_cursor = .{ .parent = pi, .region = r, .index = 1, .offset = 0 };
+    doc.state.view.fit = .{ .x0 = at.x - 5, .y0 = at.y - 25, .x1 = at.x + 65, .y1 = at.y + 5 };
     return at;
 }
 
@@ -2996,12 +2725,12 @@ pub fn loadText() !geom.Point {
 fn loadTypography() !void {
     const pi = shownParent() orelse return error.NoCanvas;
     const at: geom.Point = .{ .x = 0, .y = 10 };
-    const rs = try text_sample.buildTypography(&state.model, pi, at);
-    try hist.snapshot(&state.model);
-    state.context = .{ .region = .{ .parent = pi, .region = rs[1] } };
+    const rs = try text_sample.buildTypography(&doc.state.model, pi, at);
+    try doc.hist.snapshot(&doc.state.model);
+    doc.state.context = .{ .region = .{ .parent = pi, .region = rs[1] } };
     // "office affluent fjord: cafe" then U+0301 (2 bytes).
-    track_cursor = .{ .parent = pi, .region = rs[1], .index = 0, .offset = 29 };
-    state.view.fit = .{ .x0 = at.x - 5, .y0 = at.y - 30, .x1 = at.x + 145, .y1 = at.y + 26 };
+    doc.track_cursor = .{ .parent = pi, .region = rs[1], .index = 0, .offset = 29 };
+    doc.state.view.fit = .{ .x0 = at.x - 5, .y0 = at.y - 30, .x1 = at.x + 145, .y1 = at.y + 26 };
 }
 
 /// Where prototype `id` is in the document's list, for dropdowns; 0 when
@@ -3009,20 +2738,20 @@ fn loadTypography() !void {
 /// The ID of space `si` (by position); `.none` without spaces (a
 /// worksheet), as its panels have.
 pub fn spaceId(si: usize) layout.model.ObjectId {
-    return if (si < state.model.spaces.items.len) state.model.spaces.items[si].id else .none;
+    return if (si < doc.state.model.spaces.items.len) doc.state.model.spaces.items[si].id else .none;
 }
 
 fn protoPos(id: layout.model.PrototypeId) usize {
-    return state.model.protoIndex(id) orelse 0;
+    return doc.state.model.protoIndex(id) orelse 0;
 }
 
 fn deinit(_: *dvui.Window) void {
     // The other parts' state freed; the current one's below, as ever.
     dropOtherParts();
-    for (open_parts.items) |p| state.gpa.destroy(p);
-    open_parts.clearAndFree(state.gpa);
-    cur_part = 0;
-    next_part_id = 1;
+    for (doc.open_parts.items) |p| doc.state.gpa.destroy(p);
+    doc.open_parts.clearAndFree(doc.state.gpa);
+    doc.cur_part = 0;
+    doc.next_part_id = 1;
     dropProject();
     motd.deinit();
     if (ui_lang_ready) {
@@ -3033,54 +2762,54 @@ fn deinit(_: *dvui.Window) void {
         ui_lang_ready = false;
     }
     if (found_profiles_arena) |*ar| ar.deinit();
-    for (recent_files.items) |f| state.gpa.free(f);
-    recent_files.deinit(state.gpa);
+    for (recent_files.items) |f| doc.state.gpa.free(f);
+    recent_files.deinit(doc.state.gpa);
     recent_files = .empty;
-    hist.deinit();
+    doc.hist.deinit();
     if (prefs_store) |*ps| ps.deinit();
     prefs_store = null;
-    freeFonts(state.gpa);
+    freeFonts(doc.state.gpa);
     // The resolved faces point into the font window's: dropped first.
-    if (resolved) |*r| r.deinit();
-    resolved = null;
+    if (doc.resolved) |*r| r.deinit();
+    doc.resolved = null;
     fontwin.deinit();
-    doc_fonts.deinit(state.gpa);
-    doc_fonts = .init(state.gpa);
-    doc_fonts_loaded = false;
-    if (doc_fonts_for) |h| state.gpa.free(h);
-    doc_fonts_for = null;
-    if (fonts_from) |f| state.gpa.free(f);
-    fonts_from = null;
+    doc.doc_fonts.deinit(doc.state.gpa);
+    doc.doc_fonts = .init(doc.state.gpa);
+    doc.doc_fonts_loaded = false;
+    if (doc.doc_fonts_for) |h| doc.state.gpa.free(h);
+    doc.doc_fonts_for = null;
+    if (doc.fonts_from) |f| doc.state.gpa.free(f);
+    doc.fonts_from = null;
     // Started again (the GUI's tests start Graven several times in one
     // process): a fresh start screen, one view, nothing chosen.
     canvas_prompt = true;
-    if (file_path) |f| state.gpa.free(f);
-    file_path = null;
+    if (doc.file_path) |f| doc.state.gpa.free(f);
+    doc.file_path = null;
     resetViews();
-    selection.clearRetainingCapacity();
-    track_cursor = null;
-    panel_edit = null;
-    dg_table.deinit(state.gpa);
+    doc.selection.clearRetainingCapacity();
+    doc.track_cursor = null;
+    doc.panel_edit = null;
+    dg_table.deinit(doc.state.gpa);
     dg_table = .{};
     clearChecks();
     manufacture_view.clearPlanChecks();
-    op_hidden.clearAndFree(state.gpa);
+    doc.op_hidden.clearAndFree(doc.state.gpa);
     mesh_jobs.clearMeshes();
     camera3d.cams = @splat(.{});
-    tags_given.deinit(state.gpa);
+    tags_given.deinit(doc.state.gpa);
     tags_given = .empty;
     clearPlaced();
-    state.solved.deinit(state.gpa);
-    if (state.labels) |*l| l.deinit();
-    if (state.face) |f| f.deinit();
-    state.flat.arena.deinit();
-    if (atlas) |*a| a.deinit();
-    atlas = null;
-    if (resolved) |*r| r.deinit();
-    resolved = null;
-    state.expanded.deinit(state.gpa);
+    doc.state.solved.deinit(doc.state.gpa);
+    if (doc.state.labels) |*l| l.deinit();
+    if (doc.state.face) |f| f.deinit();
+    doc.state.flat.arena.deinit();
+    if (doc.atlas) |*a| a.deinit();
+    doc.atlas = null;
+    if (doc.resolved) |*r| r.deinit();
+    doc.resolved = null;
+    doc.state.expanded.deinit(doc.state.gpa);
     forgetThreads();
-    state.model.deinit();
+    doc.state.model.deinit();
 }
 
 /// The best match for Inter Medium, preferring installed fonts (they come
@@ -3118,9 +2847,9 @@ var fonts_text: []u8 = &.{};
 
 /// Frees the font list (`state.fonts`) and what it points into.
 fn freeFonts(gpa: std.mem.Allocator) void {
-    for (state.fonts) |f| if (!std.mem.eql(u8, f.path, example_font)) gpa.free(f.name);
-    gpa.free(state.fonts);
-    state.fonts = &.{};
+    for (doc.state.fonts) |f| if (!std.mem.eql(u8, f.path, example_font)) gpa.free(f.name);
+    gpa.free(doc.state.fonts);
+    doc.state.fonts = &.{};
     gpa.free(fonts_text);
     fonts_text = &.{};
 }
@@ -3172,30 +2901,23 @@ fn listFonts(gpa: std.mem.Allocator) ![]Font {
 /// entering where they did when last worked out (`thread_entries`).
 fn solvePanels(labels: *layout.Labels) !void {
     clearPlaced();
-    for (0..state.model.parentCount()) |k| {
-        try state.solved.append(state.gpa, try layout.place.solveWith(state.gpa, &state.model, state.model.parentAt(k), labels, thread_entries));
+    for (0..doc.state.model.parentCount()) |k| {
+        try doc.state.solved.append(doc.state.gpa, try layout.place.solveWith(doc.state.gpa, &doc.state.model, doc.state.model.parentAt(k), labels, doc.thread_entries));
     }
 }
 
 /// The reflow worker (see reflow.zig), made when a thread first crosses
 /// panels, and where threads entered each panel when last worked out.
 var reflower: ?reflow.Worker = null;
-var thread_entries: []layout.place.Handoff = &.{};
-/// Panels downstream are behind an edit: a batch is pending or running.
-var catching_up = false;
-var submitted_rev: u64 = std.math.maxInt(u64);
-
 /// Another document: its threads start from nothing, and a batch still
 /// running for the last one is ignored when it completes.
 fn forgetThreads() void {
-    state.gpa.free(thread_entries);
-    thread_entries = &.{};
-    submitted_rev = std.math.maxInt(u64);
-    catching_up = false;
-    doc_generation += 1;
+    doc.state.gpa.free(doc.thread_entries);
+    doc.thread_entries = &.{};
+    doc.submitted_rev = std.math.maxInt(u64);
+    doc.catching_up = false;
+    doc.doc_generation += 1;
 }
-pub var doc_generation: u64 = 0;
-
 /// Build sheets the project's other parts lend this part (Travis, 7 Dec
 /// 2026: the board and the deeds in parts of their own, the board's lots
 /// reading their deed's row): `Model.linked`, set again each frame from
@@ -3210,20 +2932,20 @@ pub fn linkedFileModel(path: []const u8) ?*const layout.Model {
     const mt: i96 = st.mtime.nanoseconds;
     for (linked_files.items) |*lf| if (std.mem.eql(u8, lf.path, path)) {
         if (lf.mtime == mt) return &lf.opened.model;
-        const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(1 << 30)) catch return &lf.opened.model;
-        defer state.gpa.free(bytes);
-        const fresh = layout.history.openFile(state.gpa, bytes) catch return &lf.opened.model;
+        const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch return &lf.opened.model;
+        defer doc.state.gpa.free(bytes);
+        const fresh = layout.history.openFile(doc.state.gpa, bytes) catch return &lf.opened.model;
         lf.opened.model.deinit();
         lf.opened.history.deinit();
         lf.opened = fresh;
         lf.mtime = mt;
         return &lf.opened.model;
     };
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(1 << 30)) catch return null;
-    defer state.gpa.free(bytes);
-    const opened = layout.history.openFile(state.gpa, bytes) catch return null;
-    const p = state.gpa.dupe(u8, path) catch return null;
-    linked_files.append(state.gpa, .{ .path = p, .mtime = mt, .opened = opened }) catch return null;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch return null;
+    defer doc.state.gpa.free(bytes);
+    const opened = layout.history.openFile(doc.state.gpa, bytes) catch return null;
+    const p = doc.state.gpa.dupe(u8, path) catch return null;
+    linked_files.append(doc.state.gpa, .{ .path = p, .mtime = mt, .opened = opened }) catch return null;
     return &linked_files.items[linked_files.items.len - 1].opened.model;
 }
 
@@ -3232,7 +2954,7 @@ pub fn linkedFileModel(path: []const u8) ?*const layout.Model {
 /// of the text; each change joined to the edit that caused it, one a
 /// layout, so the count settles over a few frames.
 fn syncArticlePages() void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const ar = std.heap.page_allocator;
     for (m.articles.items) |a| {
         const pages = m.articlePages(ar, a.id) catch continue;
@@ -3262,11 +2984,11 @@ fn syncArticlePages() void {
             };
         };
         if (over) {
-            _ = hist.join(m, .setArticlePages, .{ a.id, a.pages + 1 }) catch {};
+            _ = doc.hist.join(m, .setArticlePages, .{ a.id, a.pages + 1 }) catch {};
             return;
         }
         if (!used and a.pages > 1) {
-            _ = hist.join(m, .setArticlePages, .{ a.id, a.pages - 1 }) catch {};
+            _ = doc.hist.join(m, .setArticlePages, .{ a.id, a.pages - 1 }) catch {};
             return;
         }
     }
@@ -3277,27 +2999,27 @@ fn syncArticlePages() void {
 /// worker brings them up to date. With composed fonts (whose faces the
 /// app keeps, not to be shared with a thread) it is worked out here.
 fn followThreads(labels: *layout.Labels) !void {
-    const gpa = state.gpa;
+    const gpa = doc.state.gpa;
     var exits: std.ArrayList(layout.place.Handoff) = .empty;
     defer exits.deinit(gpa);
-    for (state.solved.items) |pl| try exits.appendSlice(gpa, pl.exits);
-    if (layout.place.sameHandoffs(exits.items, thread_entries)) {
-        catching_up = reflower != null and reflower.?.busy();
+    for (doc.state.solved.items) |pl| try exits.appendSlice(gpa, pl.exits);
+    if (layout.place.sameHandoffs(exits.items, doc.thread_entries)) {
+        doc.catching_up = reflower != null and reflower.?.busy();
         return;
     }
-    if (resolved != null) {
-        const e = try layout.place.handoffs(gpa, &state.model, labels, exits.items);
-        gpa.free(thread_entries);
-        thread_entries = e;
+    if (doc.resolved != null) {
+        const e = try layout.place.handoffs(gpa, &doc.state.model, labels, exits.items);
+        gpa.free(doc.thread_entries);
+        doc.thread_entries = e;
         try solvePanels(labels);
-        catching_up = false;
+        doc.catching_up = false;
         return;
     }
-    catching_up = true;
-    if (submitted_rev == state.model.revision) return;
-    submitted_rev = state.model.revision;
-    const doc = try layout.native.encode(gpa, &state.model);
-    errdefer gpa.free(doc);
+    doc.catching_up = true;
+    if (doc.submitted_rev == doc.state.model.revision) return;
+    doc.submitted_rev = doc.state.model.revision;
+    const encoded = try layout.native.encode(gpa, &doc.state.model);
+    errdefer gpa.free(encoded);
     const table = faceTable();
     const faces = try gpa.alloc(*layout.Face, table.len);
     var made: usize = 0;
@@ -3311,7 +3033,7 @@ fn followThreads(labels: *layout.Labels) !void {
     }
     const first_guess = try gpa.dupe(layout.place.Handoff, exits.items);
     if (reflower == null) reflower = .{ .gpa = gpa, .io = dvui.io, .wake = wakeGui };
-    reflower.?.submit(.{ .rev = state.model.revision, .generation = doc_generation, .doc = doc, .faces = faces, .start = first_guess });
+    reflower.?.submit(.{ .rev = doc.state.model.revision, .generation = doc.doc_generation, .doc = encoded, .faces = faces, .start = first_guess });
 }
 
 /// Loads the chosen font if it changed, and re-solves when the model or the
@@ -3321,51 +3043,51 @@ fn update() !void {
     sheet_view.syncLinkedSheets();
     // Articles' page counts from the last layout, while it is current
     // (a change re-solves below).
-    if (!catching_up and state.placed_rev == state.model.revision) syncArticlePages();
-    if (state.font_loaded != state.font_choice and state.fonts.len > 0) {
-        const f = state.fonts[state.font_choice];
-        const bytes = try std.Io.Dir.cwd().readFileAlloc(dvui.io, f.path, state.gpa, .limited(64 << 20));
-        defer state.gpa.free(bytes);
-        const face = try layout.Face.init(state.gpa, bytes, f.index);
+    if (!doc.catching_up and doc.state.placed_rev == doc.state.model.revision) syncArticlePages();
+    if (doc.state.font_loaded != doc.state.font_choice and doc.state.fonts.len > 0) {
+        const f = doc.state.fonts[doc.state.font_choice];
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(dvui.io, f.path, doc.state.gpa, .limited(64 << 20));
+        defer doc.state.gpa.free(bytes);
+        const face = try layout.Face.init(doc.state.gpa, bytes, f.index);
         clearPlaced();
-        if (state.labels) |*l| l.deinit();
-        if (state.face) |old| old.deinit();
-        state.face = face;
-        state.faces = .{face};
-        state.labels = .init(state.gpa, &state.faces);
-        state.font_loaded = state.font_choice;
-        state.placed_rev = std.math.maxInt(u64);
-        if (resolved) |*r| r.deinit();
-        resolved = null;
+        if (doc.state.labels) |*l| l.deinit();
+        if (doc.state.face) |old| old.deinit();
+        doc.state.face = face;
+        doc.state.faces = .{face};
+        doc.state.labels = .init(doc.state.gpa, &doc.state.faces);
+        doc.state.font_loaded = doc.state.font_choice;
+        doc.state.placed_rev = std.math.maxInt(u64);
+        if (doc.resolved) |*r| r.deinit();
+        doc.resolved = null;
         facesChanged();
     }
-    const labels = if (state.labels) |*l| l else return;
+    const labels = if (doc.state.labels) |*l| l else return;
     resolveFonts(labels);
     // A reflow batch done: where threads now enter each panel.
     if (reflower) |*w| if (w.take()) |res| {
-        if (res.generation == doc_generation) {
-            state.gpa.free(thread_entries);
-            thread_entries = res.entries;
-            state.placed_rev = std.math.maxInt(u64);
-        } else state.gpa.free(res.entries);
+        if (res.generation == doc.doc_generation) {
+            doc.state.gpa.free(doc.thread_entries);
+            doc.thread_entries = res.entries;
+            doc.state.placed_rev = std.math.maxInt(u64);
+        } else doc.state.gpa.free(res.entries);
     };
-    if (state.placed_rev == state.model.revision and (resolved == null or resolved_rev == state.model.revision)) return;
+    if (doc.state.placed_rev == doc.state.model.revision and (doc.resolved == null or doc.resolved_rev == doc.state.model.revision)) return;
     const t0: std.Io.Timestamp = .now(dvui.io, .awake);
     try solvePanels(labels);
     try followThreads(labels);
-    state.intrusions = try layout.drc.marginIntrusions(state.gpa, &state.model, state.solved.items);
-    state.panel_issues = try layout.drc.panelIssues(state.gpa, &state.model);
-    state.layer_issues = try state.model.layerIssues(state.gpa);
+    doc.state.intrusions = try layout.drc.marginIntrusions(doc.state.gpa, &doc.state.model, doc.state.solved.items);
+    doc.state.panel_issues = try layout.drc.panelIssues(doc.state.gpa, &doc.state.model);
+    doc.state.layer_issues = try doc.state.model.layerIssues(doc.state.gpa);
     checkNotices();
-    state.solve_ms = @as(f64, @floatFromInt(t0.untilNow(dvui.io, .awake).toNanoseconds())) / 1e6;
-    state.placed_rev = state.model.revision;
-    state.flat.reset(state.flat.tol);
+    doc.state.solve_ms = @as(f64, @floatFromInt(t0.untilNow(dvui.io, .awake).toNanoseconds())) / 1e6;
+    doc.state.placed_rev = doc.state.model.revision;
+    doc.state.flat.reset(doc.state.flat.tol);
     // Every view's: they hold the placement's renders.
     for (&view_slots) |*sl| if (sl.flat) |*f| f.reset(f.tol);
     // A selected row the flow no longer reaches gives way to its track.
-    switch (state.context) {
-        .row => |r| if (flow_edit.placedTrack(r.parent, r.region, r.row) == null and state.model.hasParent(r.parent) and r.region < state.model.regionsIn(r.parent).len) {
-            state.context = .{ .region = .{ .parent = r.parent, .region = r.region } };
+    switch (doc.state.context) {
+        .row => |r| if (flow_edit.placedTrack(r.parent, r.region, r.row) == null and doc.state.model.hasParent(r.parent) and r.region < doc.state.model.regionsIn(r.parent).len) {
+            doc.state.context = .{ .region = .{ .parent = r.parent, .region = r.region } };
         },
         else => {},
     }
@@ -3377,127 +3099,108 @@ fn update() !void {
 // composed fonts are resolved against the installed fonts it indexes, and
 // the canvas renders with the faces that gives.
 
-/// The document's composed fonts resolved, while it has any.
-var resolved: ?layout.fonts.Resolved = null;
-var resolved_rev: u64 = std.math.maxInt(u64);
-/// The font index's generation they were resolved against: a scan, an
-/// install or a removal makes a new one (see fontwin.generation).
-var resolved_gen: u32 = 0;
-
 /// The face table labels render with: the resolved one, or the chosen
 /// font alone.
 /// GRAVEN_EXACT_TEXT set: text drawn from its outlines, not the atlas (to
 /// compare the two).
 var exact_text = false;
 
-/// Glyph rasters from distance fields, for drawing text (see glyphs.zig).
-/// Keyed by face: cleared whenever the faces change.
-var atlas: ?glyphs.Atlas = null;
-
 fn glyphAtlas() *glyphs.Atlas {
-    if (atlas == null) {
-        atlas = .init(state.gpa);
+    if (doc.atlas == null) {
+        doc.atlas = .init(doc.state.gpa);
         // GRAVEN_FIELDS_INLINE set: fields made on the drawing thread (to
         // compare).
-        if (platform.env("GRAVEN_FIELDS_INLINE") == null) atlas.?.startMaker(dvui.io, wakeGui);
+        if (platform.env("GRAVEN_FIELDS_INLINE") == null) doc.atlas.?.startMaker(dvui.io, wakeGui);
     }
-    return &atlas.?;
+    return &doc.atlas.?;
 }
 
 fn facesChanged() void {
-    if (atlas) |*a| a.clear(true);
+    if (doc.atlas) |*a| a.clear(true);
 }
 
 pub fn faceTable() []const *layout.Face {
-    if (resolved) |*r| return r.faces.items;
-    return &state.faces;
+    if (doc.resolved) |*r| return r.faces.items;
+    return &doc.state.faces;
 }
 
 /// Resolves the document's styles' fonts again when the document changed.
 fn resolveFonts(labels: *layout.Labels) void {
     // Any style: one that names no faces still takes its bold and italic
     // from the default face's family.
-    const uses = state.model.styles.items.len > 0;
+    const uses = doc.state.model.styles.items.len > 0;
     if (!uses) {
-        if (resolved) |*r| {
+        if (doc.resolved) |*r| {
             labels.resolved = null;
             r.deinit();
-            resolved = null;
+            doc.resolved = null;
             facesChanged();
             labels.deinit();
-            state.labels = .init(state.gpa, &state.faces);
+            doc.state.labels = .init(doc.state.gpa, &doc.state.faces);
         }
         // Nothing holds the index's faces: earlier generations' can go.
         fontwin.releaseRetired();
         return;
     }
     const doc_changed = syncDocFonts();
-    if (!doc_changed and resolved != null and resolved_rev == state.model.revision and resolved_gen == fontwin.generation) {
+    if (!doc_changed and doc.resolved != null and doc.resolved_rev == doc.state.model.revision and doc.resolved_gen == fontwin.generation) {
         fontwin.releaseRetired();
         return;
     }
-    _ = fontwin.indexRecords(state.gpa, false);
-    var names_arena: std.heap.ArenaAllocator = .init(state.gpa);
+    _ = fontwin.indexRecords(doc.state.gpa, false);
+    var names_arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer names_arena.deinit();
     // The document's font folders first, then the installed fonts: as the
     // CLI finds them (folders.zig).
     const installed = fontwin.catalog(names_arena.allocator());
-    const cat = if (doc_fonts.faces.items.len > 0)
-        (if (installed) |i| layout.fonts.join(names_arena.allocator(), doc_fonts.catalog(), i) catch return else doc_fonts.catalog())
+    const cat = if (doc.doc_fonts.faces.items.len > 0)
+        (if (installed) |i| layout.fonts.join(names_arena.allocator(), doc.doc_fonts.catalog(), i) catch return else doc.doc_fonts.catalog())
     else
         installed orelse return;
     // The default face by name: a style set in it takes its bold and
     // italic from its family.
-    const default_name: ?layout.model.FontName = if (state.fonts.len > 0) .{ .family = state.fonts[state.font_choice].family, .style = state.fonts[state.font_choice].style } else null;
-    const next = layout.fonts.resolveWith(state.gpa, &state.model, cat, state.faces[0], default_name) catch return;
-    if (doc_changed) state.placed_rev = std.math.maxInt(u64);
-    if (resolved) |*old| old.deinit();
+    const default_name: ?layout.model.FontName = if (doc.state.fonts.len > 0) .{ .family = doc.state.fonts[doc.state.font_choice].family, .style = doc.state.fonts[doc.state.font_choice].style } else null;
+    const next = layout.fonts.resolveWith(doc.state.gpa, &doc.state.model, cat, doc.state.faces[0], default_name) catch return;
+    if (doc_changed) doc.state.placed_rev = std.math.maxInt(u64);
+    if (doc.resolved) |*old| old.deinit();
     facesChanged();
-    resolved = next;
-    resolved_rev = state.model.revision;
+    doc.resolved = next;
+    doc.resolved_rev = doc.state.model.revision;
     // Fonts may have come or gone without the document changing: place
     // again, with the faces resolved now.
-    if (resolved_gen != fontwin.generation) state.placed_rev = std.math.maxInt(u64);
-    resolved_gen = fontwin.generation;
-    labels.syncResolved(&resolved.?) catch {};
+    if (doc.resolved_gen != fontwin.generation) doc.state.placed_rev = std.math.maxInt(u64);
+    doc.resolved_gen = fontwin.generation;
+    labels.syncResolved(&doc.resolved.?) catch {};
     // A font not installed is a problem (`refreshProblems`): logged,
     // highlighted, with its fixes.
 }
 
-/// The document's font folders' fonts (a fonts folder beside it, then
-/// $GRAVEN_FONTS or fonts/), loaded for the folder they are for.
-var doc_fonts: folders.Folders = .init(std.heap.page_allocator);
-var doc_fonts_for: ?[]u8 = null;
-var doc_fonts_loaded = false;
-/// Where an example opened as untitled came from: its fonts are beside it.
-pub var fonts_from: ?[]u8 = null;
-
 /// Loads the document's folders' fonts when the document's place changed;
 /// whether it did.
 fn syncDocFonts() bool {
-    const want: ?[]const u8 = fonts_from orelse file_path;
-    const same = if (want) |w| (if (doc_fonts_for) |h| std.mem.eql(u8, std.fs.path.dirname(w) orelse ".", h) else false) else doc_fonts_for == null;
-    if (doc_fonts_loaded and same) return false;
+    const want: ?[]const u8 = doc.fonts_from orelse doc.file_path;
+    const same = if (want) |w| (if (doc.doc_fonts_for) |h| std.mem.eql(u8, std.fs.path.dirname(w) orelse ".", h) else false) else doc.doc_fonts_for == null;
+    if (doc.doc_fonts_loaded and same) return false;
     // Faces resolved from the old ones are dropped with them: resolve
     // again before anything draws.
-    if (resolved) |*r| {
-        if (state.labels) |*l| l.resolved = null;
+    if (doc.resolved) |*r| {
+        if (doc.state.labels) |*l| l.resolved = null;
         r.deinit();
-        resolved = null;
+        doc.resolved = null;
         facesChanged();
     }
-    doc_fonts.deinit(state.gpa);
-    doc_fonts = .init(state.gpa);
-    if (doc_fonts_for) |h| state.gpa.free(h);
-    doc_fonts_for = if (want) |w| state.gpa.dupe(u8, std.fs.path.dirname(w) orelse ".") catch null else null;
-    doc_fonts_loaded = true;
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    doc.doc_fonts.deinit(doc.state.gpa);
+    doc.doc_fonts = .init(doc.state.gpa);
+    if (doc.doc_fonts_for) |h| doc.state.gpa.free(h);
+    doc.doc_fonts_for = if (want) |w| doc.state.gpa.dupe(u8, std.fs.path.dirname(w) orelse ".") catch null else null;
+    doc.doc_fonts_loaded = true;
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const dirs = folders.dirsFor(arena.allocator(), dvui.io, want) catch return true;
-    for (dirs) |d| doc_fonts.addDir(state.gpa, dvui.io, d) catch {};
+    for (dirs) |d| doc.doc_fonts.addDir(doc.state.gpa, dvui.io, d) catch {};
     // The faces built into Graven (Source Serif 4, the flow editor's), when
     // no folder has them.
-    for (editor_fonts.files) |f| doc_fonts.addBytes(state.gpa, f.bytes, f.name) catch {};
+    for (editor_fonts.files) |f| doc.doc_fonts.addBytes(doc.state.gpa, f.bytes, f.name) catch {};
     return true;
 }
 
@@ -3523,29 +3226,29 @@ fn setFamily(key: u64, style: layout.model.StyleId, main_font: layout.model.Font
 
 fn fontHost() fontwin.Host {
     return .{
-        .model = &state.model,
+        .model = &doc.state.model,
         .setStyleFace = hostSetStyleFace,
         .setStyleFamily = hostSetStyleFamily,
     };
 }
 
 fn clearPlaced() void {
-    state.gpa.free(state.intrusions);
-    state.intrusions = &.{};
-    state.gpa.free(state.panel_issues);
-    state.panel_issues = &.{};
-    state.gpa.free(state.layer_issues);
-    state.layer_issues = &.{};
-    for (state.solved.items) |*p| p.deinit();
-    state.solved.clearRetainingCapacity();
-    state.placed_rev = std.math.maxInt(u64);
+    doc.state.gpa.free(doc.state.intrusions);
+    doc.state.intrusions = &.{};
+    doc.state.gpa.free(doc.state.panel_issues);
+    doc.state.panel_issues = &.{};
+    doc.state.gpa.free(doc.state.layer_issues);
+    doc.state.layer_issues = &.{};
+    for (doc.state.solved.items) |*p| p.deinit();
+    doc.state.solved.clearRetainingCapacity();
+    doc.state.placed_rev = std.math.maxInt(u64);
 }
 
 /// A placed tile and the panel it is on.
 const Found = struct { parent: Parent, tile: *const layout.place.PlacedTile };
 
 pub fn findTile(id: TileId) ?Found {
-    for (state.solved.items, 0..) |*p, k| if (p.findTile(id)) |t| return .{ .parent = state.model.parentAt(k), .tile = t };
+    for (doc.state.solved.items, 0..) |*p, k| if (p.findTile(id)) |t| return .{ .parent = doc.state.model.parentAt(k), .tile = t };
     return null;
 }
 
@@ -3561,22 +3264,22 @@ pub fn parentOrigin(p: Parent) geom.Point {
 /// Where panel `pi` sits on the worksheet: its origin, or its preview
 /// position while it is being dragged (whole millimetres of travel).
 pub fn panelOrigin(pi: usize) geom.Point {
-    const o = state.model.panels.items[pi].origin;
+    const o = doc.state.model.panels.items[pi].origin;
     // It may be dragged past the sheet's edge, but keeps a grip on it.
-    if (state.moving) |mv| if (mv.panel == pi) {
+    if (doc.state.moving) |mv| if (mv.panel == pi) {
         // Its origin on the grid when snapping; else wherever it is taken.
         // Or its edges and centre on another object's or a line.
-        const p = state.model.panels.items[pi];
+        const p = doc.state.model.panels.items[pi];
         const sh = snapMove(.{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.w, .y1 = o.y + p.h }, mv.at.x - mv.start.x, mv.at.y - mv.start.y, 0, 0, &.{p.id});
         const sx = sh.x;
         const sy = sh.y;
-        return state.model.clampOnSheet(pi, .{ .x = o.x + sx, .y = o.y + sy });
+        return doc.state.model.clampOnSheet(pi, .{ .x = o.x + sx, .y = o.y + sy });
     };
     return o;
 }
 
 pub fn panelBox(pi: usize) geom.Box {
-    const p = state.model.panels.items[pi];
+    const p = doc.state.model.panels.items[pi];
     const o = panelOrigin(pi);
     return .{ .x0 = o.x, .y0 = o.y, .x1 = o.x + p.w, .y1 = o.y + p.h };
 }
@@ -3602,7 +3305,7 @@ fn dumpGlyph(area: dvui.Rect.Physical, face: *layout.Face, g: layout.render.Glyp
         if (c.segments.len == 0) continue;
         const P = struct {
             fn px(ar: dvui.Rect.Physical, a: geom.Point, q: geom.Point) dvui.Point.Physical {
-                return state.view.toPx(ar, .{ .x = q.x + a.x, .y = q.y + a.y });
+                return doc.state.view.toPx(ar, .{ .x = q.x + a.x, .y = q.y + a.y });
             }
         };
         const s0 = P.px(area, at, c.segments[0].start());
@@ -3639,7 +3342,7 @@ fn dumpGlyph(area: dvui.Rect.Physical, face: *layout.Face, g: layout.render.Glyp
 fn dumpPrint(comptime fmt: []const u8, args: anytype) void {
     var buf: [256]u8 = undefined;
     const t = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    dump_svg.appendSlice(state.gpa, t) catch {};
+    dump_svg.appendSlice(doc.state.gpa, t) catch {};
 }
 
 /// Frame times over a sliding window: each frame's time from the start of
@@ -3681,9 +3384,9 @@ fn frame() !dvui.App.Result {
     // in the Browser, was made current for that).
     if (part_to_activate) |id| {
         part_to_activate = null;
-        if (open_parts.items.len > 0 and vl.views[vl.active].part != id) activatePart(id);
+        if (doc.open_parts.items.len > 0 and vl.views[vl.active].part != id) activatePart(id);
     }
-    if (open_parts.items.len > 0) backToActivePart();
+    if (doc.open_parts.items.len > 0) doc.backToActivePart();
     if (links.poll()) |done| linksFetched(done);
     // The screen's profile changed, or the window went to another screen.
     if (dvui.backend.kind == .sdl3) if (screen_profile.takeChanged()) {
@@ -3731,7 +3434,7 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_FLOW")) |which| {
             var best: ?layout.model.ObjectId = null;
             var most: usize = 0;
-            for (state.model.flows.items) |f| {
+            for (doc.state.model.flows.items) |f| {
                 if (std.mem.eql(u8, f.name, which)) {
                     best = f.id;
                     break;
@@ -3754,11 +3457,11 @@ fn frame() !dvui.App.Result {
     if (!env_view3d_done and env_sheet_frames >= 5) {
         const flat = platform.env("GRAVEN_PLAN_VIEW") != null;
         if (platform.env("GRAVEN_VIEW3D") == null and !flat) env_view3d_done = true;
-        if (!env_view3d_done and state.model.plans.items.len > 0) {
+        if (!env_view3d_done and doc.state.model.plans.items.len > 0) {
             env_view3d_done = true;
             // GRAVEN_PLAN_VIEW=n: the nth plan (from 1).
             const nth: usize = if (platform.env("GRAVEN_PLAN_VIEW")) |v| (std.fmt.parseInt(usize, v, 10) catch 1) else 1;
-            manufacture_view.showManufactureView(state.model.plans.items[@min(@max(nth, 1), state.model.plans.items.len) - 1].id);
+            manufacture_view.showManufactureView(doc.state.model.plans.items[@min(@max(nth, 1), doc.state.model.plans.items.len) - 1].id);
             if (!flat) {
                 vl.views[vl.active].solid = true;
                 camera3d.cams[vl.active].set = false;
@@ -3769,12 +3472,12 @@ fn frame() !dvui.App.Result {
     // panels laid out).
     if (!env_depth_done) {
         if (platform.env("GRAVEN_DEPTH") == null) env_depth_done = true;
-        if (!env_depth_done and env_sheet_frames >= 20 and activeKind() == .canvas and !state.model.isEmptyPart() and state.placed_rev == state.model.revision) {
+        if (!env_depth_done and env_sheet_frames >= 20 and activeKind() == .canvas and !doc.state.model.isEmptyPart() and doc.state.placed_rev == doc.state.model.revision) {
             env_depth_done = true;
             // GRAVEN_TILE_DEPTH=mm: every tile prototype that height in 3D
             // (`mm!`: its 3D references dropped, so the height shows).
             if (platform.env("GRAVEN_TILE_DEPTH")) |t| if (std.fmt.parseFloat(f64, std.mem.trimEnd(u8, t, "!")) catch null) |h| {
-                for (state.model.prototypes.items) |pr| {
+                for (doc.state.model.prototypes.items) |pr| {
                     var np = pr;
                     np.depth = h;
                     if (std.mem.endsWith(u8, t, "!")) np.solids = &.{};
@@ -3789,7 +3492,7 @@ fn frame() !dvui.App.Result {
     // GRAVEN_PART=1: Part Design's steps on the canvas's first panel.
     if (!env_part_done) {
         if (platform.env("GRAVEN_PART") == null) env_part_done = true;
-        if (!env_part_done and env_sheet_frames >= 20 and activeKind() == .canvas and !state.model.isEmptyPart() and state.placed_rev == state.model.revision) {
+        if (!env_part_done and env_sheet_frames >= 20 and activeKind() == .canvas and !doc.state.model.isEmptyPart() and doc.state.placed_rev == doc.state.model.revision) {
             env_part_done = true;
             partDemo();
         }
@@ -3797,24 +3500,24 @@ fn frame() !dvui.App.Result {
     }
     if (!env_export_mesh_done and env_part_done) {
         if (platform.env("GRAVEN_EXPORT_MESH")) |f| {
-            if (state.placed_rev == state.model.revision) {
+            if (doc.state.placed_rev == doc.state.model.revision) {
                 env_export_mesh_done = true;
                 exportMesh(f);
-                std.debug.print("GRAVEN_EXPORT_MESH: {s}\n", .{state.status});
+                std.debug.print("GRAVEN_EXPORT_MESH: {s}\n", .{doc.state.status});
             } else dvui.refresh(null, @src(), null);
         } else env_export_mesh_done = true;
     }
     // GRAVEN_PLAN_CHECK=1: the last plan opened in a manufacturing view
     // (from above) and checked, once its panels are laid out.
     if (!env_plan_check_done and env_sheet_frames >= 5) {
-        if (platform.env("GRAVEN_PLAN_CHECK") == null or state.model.plans.items.len == 0) env_plan_check_done = true;
+        if (platform.env("GRAVEN_PLAN_CHECK") == null or doc.state.model.plans.items.len == 0) env_plan_check_done = true;
         if (!env_plan_check_done) {
-            const pid = state.model.plans.items[state.model.plans.items.len - 1].id;
+            const pid = doc.state.model.plans.items[doc.state.model.plans.items.len - 1].id;
             if (env_sheet_frames == 5) manufacture_view.showManufactureView(pid);
             if (env_sheet_frames >= 20) {
                 env_plan_check_done = true;
                 manufacture_view.runPlanChecks(pid);
-                state.context = .{ .plan = pid };
+                doc.state.context = .{ .plan = pid };
             }
         }
     }
@@ -3826,21 +3529,21 @@ fn frame() !dvui.App.Result {
             env_sheet_opened = true;
         }
     }
-    if (!env_sheet_opened and state.model.sheets.items.len > 0) {
+    if (!env_sheet_opened and doc.state.model.sheets.items.len > 0) {
         env_sheet_opened = true;
-        if (platform.env("GRAVEN_SHEET") != null) open_texts_sheet = state.model.sheets.items[0].id;
+        if (platform.env("GRAVEN_SHEET") != null) doc.open_texts_sheet = doc.state.model.sheets.items[0].id;
     }
-    if (open_texts_sheet) |id| {
-        open_texts_sheet = null;
+    if (doc.open_texts_sheet) |id| {
+        doc.open_texts_sheet = null;
         openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
     }
-    if (close_home) |h| {
-        close_home = null;
+    if (doc.close_home) |h| {
+        doc.close_home = null;
         closeSpaceViewports(h);
     }
-    if (delete_sketch != .none) {
-        const id = delete_sketch;
-        delete_sketch = .none;
+    if (doc.delete_sketch != .none) {
+        const id = doc.delete_sketch;
+        doc.delete_sketch = .none;
         deleteSketchNow(id);
     }
     if (new_drawing) {
@@ -3848,8 +3551,8 @@ fn frame() !dvui.App.Result {
         newSketchInOwnSpace();
         followHome();
     }
-    if (sample_edit_home) |home| {
-        sample_edit_home = null;
+    if (doc.sample_edit_home) |home| {
+        doc.sample_edit_home = null;
         openHome(home);
         followHome();
         // The deck's card face: its picture chosen.
@@ -3867,7 +3570,7 @@ fn frame() !dvui.App.Result {
         samples.sample_keycap_sketch = false;
         newSketchInOwnSpace();
         followHome();
-        if (sketch_edit != null) if (state.model.reference3dByName("DSA 1u")) |ri| {
+        if (doc.sketch_edit != null) if (doc.state.model.reference3dByName("DSA 1u")) |ri| {
             sk_ext_ref = ri;
             if (refFaces(ri)) |faces| {
                 const ups = upFaces(dvui.currentWindow().arena(), faces);
@@ -3890,14 +3593,14 @@ fn frame() !dvui.App.Result {
         };
         // GRAVEN_SAMPLE=keycap-tile: that sketch then applied to the key
         // prototype, one size, placed from its tiles' centres.
-        if (samples.sample_keycap_tile) if (sketch_edit) |r| {
+        if (samples.sample_keycap_tile) if (doc.sketch_edit) |r| {
             samples.sample_keycap_tile = false;
             const index = r.sketch;
             finishSketch();
-            for (state.model.prototypes.items) |pr| if (std.mem.eql(u8, pr.name, "key")) {
+            for (doc.state.model.prototypes.items) |pr| if (std.mem.eql(u8, pr.name, "key")) {
                 if (act(.applySketch, .{ pr.id, index, "", "", geom.Point{ .x = 0, .y = 0 } })) {
                     actV(.setPrototypeSketchCentred, .{ pr.id, true });
-                    state.context = .{ .prototype = pr.id };
+                    doc.state.context = .{ .prototype = pr.id };
                 } else |err| tell(applyError(err));
                 break;
             };
@@ -3907,7 +3610,7 @@ fn frame() !dvui.App.Result {
         samples.sample_sketch_space = false;
         newSketchInOwnSpace();
         followHome();
-        if (sketch_edit != null) {
+        if (doc.sketch_edit != null) {
             _ = skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 12 } });
             _ = skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5 } });
         }
@@ -3920,7 +3623,7 @@ fn frame() !dvui.App.Result {
         samples.sample_objects = false;
         newSketchInOwnSpace();
         followHome();
-        if (sketch_edit != null) {
+        if (doc.sketch_edit != null) {
             if (skEdit(.{ .polygon = .{ .c = .{ .x = -18, .y = 0 }, .corner = .{ .x = -18, .y = 12 }, .sides = 5 } })) |side| skClickSelect(.{ .curve = side }, false);
             _ = skEdit(.{ .array = .{ .polar = true, .at = .{ .x = 18, .y = 0 }, .to = .{ .x = 18, .y = 12 }, .cols = 8, .rows = 2 } });
             if (platform.env("GRAVEN_OBJECT_SIDES")) |v| {
@@ -3928,7 +3631,7 @@ fn frame() !dvui.App.Result {
                 if (skItem()) |it| if (skSelectedObject(it)) |obj| {
                     _ = skEdit(.{ .object_prop = .{ .object = obj, .name = "sides", .value = n } });
                 };
-                sk_sel.clearRetainingCapacity();
+                doc.sk_sel.clearRetainingCapacity();
                 if (skItem()) |it| for (it.sketch.geometry.items, 0..) |g, gi| {
                     if (!g.removed and g.kind == .segment and !g.construction and skl.composite.objectOf(it.sketch, @intCast(gi)) != null) {
                         skClickSelect(.{ .curve = @intCast(gi) }, false);
@@ -4022,9 +3725,9 @@ fn frame() !dvui.App.Result {
         const deg = std.fmt.parseFloat(f64, parts.first()) catch 0;
         const only: ?usize = if (parts.next()) |n| std.fmt.parseInt(usize, n, 10) catch null else null;
         var seen: usize = 0;
-        for (0..state.model.parentCount()) |k| {
-            const pi = state.model.parentAt(k);
-            for (state.model.regionsIn(pi), 0..) |_, ri| {
+        for (0..doc.state.model.parentCount()) |k| {
+            const pi = doc.state.model.parentAt(k);
+            for (doc.state.model.regionsIn(pi), 0..) |_, ri| {
                 track_turn_done = true;
                 seen += 1;
                 if (only) |o| if (o != seen - 1) continue;
@@ -4040,20 +3743,20 @@ fn frame() !dvui.App.Result {
         recordFrame(end.nanoseconds, frame_start.durationTo(end).nanoseconds);
         if (frame_log) {
             const ms = @as(f64, @floatFromInt(frame_start.durationTo(end).nanoseconds)) / 1e6;
-            if (atlas) |*ga| {
+            if (doc.atlas) |*ga| {
                 std.debug.print("frame {d:.2} ms  atlas: {d} pages ({d} emptied), {d} rasters, {d} fields ({d:.1} MB, {d} forgotten); raster {d:.1} ms, upload {d:.1} ms\n", .{ ms, ga.pages.items.len, ga.evicted_pages, ga.made_rasters, ga.fields.count(), @as(f64, @floatFromInt(ga.field_bytes)) / (1 << 20), ga.evicted_fields, @as(f64, @floatFromInt(ga.raster_ns)) / 1e6, @as(f64, @floatFromInt(ga.upload_ns)) / 1e6 });
             } else std.debug.print("frame {d:.2} ms\n", .{ms});
         }
     }
     // Glyph fields made since the last frame.
-    if (atlas) |*ga| _ = ga.beginFrame();
+    if (doc.atlas) |*ga| _ = ga.beginFrame();
     if (dump_path) |p| {
         dump_frame += 1;
         if (dump_svg.items.len > 0) {
             const head = "<svg xmlns=\"http://www.w3.org/2000/svg\"><path fill=\"none\" d=\"";
-            const doc = std.mem.concat(state.gpa, u8, &.{ head, dump_svg.items, "\"/></svg>\n" }) catch "";
-            std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = p, .data = doc }) catch {};
-            dump_svg.clearAndFree(state.gpa);
+            const svg_text = std.mem.concat(doc.state.gpa, u8, &.{ head, dump_svg.items, "\"/></svg>\n" }) catch "";
+            std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = p, .data = svg_text }) catch {};
+            dump_svg.clearAndFree(doc.state.gpa);
         }
     }
     if (desktop.take()) |s| applyDesktop(dvui.currentWindow(), s);
@@ -4186,12 +3889,12 @@ fn frame() !dvui.App.Result {
         // GRAVEN_VIEW=cx,cy,ppm: the view's centre (mm) and zoom (px/mm).
         if (platform.env("GRAVEN_VIEW")) |v| {
             var it = std.mem.splitScalar(u8, v, ',');
-            var vals: [3]f64 = .{ state.view.cx, state.view.cy, state.view.ppm };
+            var vals: [3]f64 = .{ doc.state.view.cx, doc.state.view.cy, doc.state.view.ppm };
             for (&vals) |*x| x.* = std.fmt.parseFloat(f64, it.next() orelse break) catch x.*;
-            state.view.cx = vals[0];
-            state.view.cy = vals[1];
-            state.view.ppm = vals[2];
-            state.view.fit = null;
+            doc.state.view.cx = vals[0];
+            doc.state.view.cy = vals[1];
+            doc.state.view.ppm = vals[2];
+            doc.state.view.fit = null;
         }
     }
     try update();
@@ -4214,7 +3917,7 @@ fn frame() !dvui.App.Result {
     historyKeys(root.data());
     autosaveTick(root.data().id);
     // The fonts window, a window of its own, while open.
-    fontwin.window(fontHost(), state.gpa);
+    fontwin.window(fontHost(), doc.state.gpa);
     // The Browser inspects (a developer tool) only in developer mode.
     if (maturity.hidden("tools.inspector")) inspector.open = false;
     displayWindow();
@@ -4223,7 +3926,7 @@ fn frame() !dvui.App.Result {
     if (title_bar.titleBar()) |r| return r;
 
     // No document yet: the start screen, none of the canvas's interface.
-    if (!canvas_prompt and !state.model.isEmptyPart() and activeKind() != .home) ribbon_pane.ribbon();
+    if (!canvas_prompt and !doc.state.model.isEmptyPart() and activeKind() != .home) ribbon_pane.ribbon();
     if (canvas_prompt) {
         startScreen();
         startPrompts();
@@ -4277,7 +3980,7 @@ fn frame() !dvui.App.Result {
     guideBeatDraw();
     logStatus();
     // The ribbon's drops, over the panes.
-    if (!canvas_prompt and !state.model.isEmptyPart()) ribbon_pane.ribbonDrops();
+    if (!canvas_prompt and !doc.state.model.isEmptyPart()) ribbon_pane.ribbonDrops();
     savePrefsIfChanged();
     updateWindowTitle();
     if (quit_now) return .close;
@@ -4329,9 +4032,6 @@ pub const all_panes = [_]*ghost_pane.Pane{ &tree_pane, &tools_pane, &props_pane,
 // over it, so a failed save never leaves half a file. New, Open and Quit
 // with unsaved changes first ask whether to save them.
 
-/// The document's file, once saved or opened (owned).
-pub var file_path: ?[]u8 = null;
-
 const FilePromptKind = enum { open_project, save_project, export_part, load_part, reference_part, add_file, add_link, open, save_as, import_text, import_sheet, import_figure, replace_figure, export_sheet, export_3mf, export_mesh, export_drawing, export_drawing_outlined, open_profile, import_colours };
 /// A file name is being asked for.
 var file_prompt: ?FilePromptKind = null;
@@ -4359,19 +4059,19 @@ const doc_ext = ".graven";
 
 fn setFilePath(path: ?[]const u8) void {
     // A document's fonts are found beside it from now on.
-    if (fonts_from) |f| state.gpa.free(f);
-    fonts_from = null;
+    if (doc.fonts_from) |f| doc.state.gpa.free(f);
+    doc.fonts_from = null;
     // Copied before the old one is freed: `path` may be it.
-    const next = if (path) |p| state.gpa.dupe(u8, p) catch null else null;
-    if (file_path) |old| state.gpa.free(old);
-    file_path = next;
-    if (file_path) |p| {
-        state.file_name = std.fs.path.basename(p);
-        state.file_name_set = true;
+    const next = if (path) |p| doc.state.gpa.dupe(u8, p) catch null else null;
+    if (doc.file_path) |old| doc.state.gpa.free(old);
+    doc.file_path = next;
+    if (doc.file_path) |p| {
+        doc.state.file_name = std.fs.path.basename(p);
+        doc.state.file_name_set = true;
         noteRecent(p);
     } else {
-        state.file_name = "untitled";
-        state.file_name_set = false;
+        doc.state.file_name = "untitled";
+        doc.state.file_name_set = false;
     }
 }
 
@@ -4382,8 +4082,8 @@ var shown_title_len: usize = 0;
 fn updateWindowTitle() void {
     if (dvui.backend.kind != .sdl3) return;
     var buf: [256]u8 = undefined;
-    const dirty = !canvas_prompt and hist.isDirty();
-    const t = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s} — Graven", .{ if (dirty) "• " else "", state.file_name, if (hist.read_only) " (read-only)" else "" }, 0) catch return;
+    const dirty = !canvas_prompt and doc.hist.isDirty();
+    const t = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s} — Graven", .{ if (dirty) "• " else "", doc.state.file_name, if (doc.hist.read_only) " (read-only)" else "" }, 0) catch return;
     if (std.mem.eql(u8, t, shown_title[0..shown_title_len])) return;
     @memcpy(shown_title[0..t.len], t);
     shown_title_len = t.len;
@@ -4396,7 +4096,7 @@ fn updateWindowTitle() void {
 pub fn leave(p: Pending) void {
     switch (p) {
         .new_canvas, .open, .example => proceed(p),
-        .close_part, .quit, .switch_project => if (!canvas_prompt and hist.isDirty()) {
+        .close_part, .quit, .switch_project => if (!canvas_prompt and doc.hist.isDirty()) {
             leave_prompt = p;
         } else proceed(p),
     }
@@ -4413,22 +4113,22 @@ fn proceed(p: Pending) void {
         .open => {
             askForFile(.open);
         },
-        .close_part => closePart(cur_part),
+        .close_part => closePart(doc.cur_part),
         // Each part closed in turn, each with unsaved changes asked about.
-        .quit => if (open_parts.items.len == 0) {
+        .quit => if (doc.open_parts.items.len == 0) {
             quit_now = true;
         } else {
-            closePart(cur_part);
+            closePart(doc.cur_part);
             leave(.quit);
         },
         .example => |path| openExample(path),
-        .switch_project => if (open_parts.items.len == 0) {
+        .switch_project => if (doc.open_parts.items.len == 0) {
             const sp = switch_project_path orelse return;
             switch_project_path = null;
-            defer state.gpa.free(sp);
+            defer doc.state.gpa.free(sp);
             openProject(sp);
         } else {
-            closePart(cur_part);
+            closePart(doc.cur_part);
             leave(.switch_project);
         },
     }
@@ -4437,12 +4137,12 @@ fn proceed(p: Pending) void {
 /// Saves to the document's file, or asks for one. A read-only file is
 /// saved as another.
 fn save() void {
-    if (hist.read_only) {
+    if (doc.hist.read_only) {
         tell("This file is read-only: save it under another name. ");
         saveAs();
         return;
     }
-    if (file_path) |p| {
+    if (doc.file_path) |p| {
         _ = writeDocument(p);
     } else saveAs();
 }
@@ -4457,8 +4157,8 @@ var save_as_name: [std.fs.max_path_bytes]u8 = undefined;
 /// The name Save as offers: the file's own, or for a read-only file (only
 /// ever saved as another) "<name> copy.graven" beside it.
 fn saveAsName() []const u8 {
-    const fp = file_path orelse return "untitled" ++ doc_ext;
-    if (!hist.read_only) return fp;
+    const fp = doc.file_path orelse return "untitled" ++ doc_ext;
+    if (!doc.hist.read_only) return fp;
     const ext = std.fs.path.extension(fp);
     return std.fmt.bufPrint(&save_as_name, "{s} copy{s}", .{ fp[0 .. fp.len - ext.len], if (ext.len > 0) ext else doc_ext }) catch fp;
 }
@@ -4498,9 +4198,6 @@ pub fn stamp(buf: []u8, seconds: i64, sep: u8) []const u8 {
 }
 
 var autosave_minutes: u32 = 2;
-/// Set when a write was refused or put off; cleared by the next save.
-var autosave_paused = false;
-
 /// Another run has written to the file: the write of this kind waits for
 /// the user's choice.
 pub var contention: ?history.WriteKind = null;
@@ -4564,12 +4261,12 @@ fn put(path: []const u8, w: *const history.Write) bool {
 /// Whether the file at `path` is as this run last left it; true when it
 /// is gone (nothing to overwrite). Null when it cannot be read.
 fn fileUnchanged(path: []const u8) ?bool {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(1 << 30)) catch |err| switch (err) {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch |err| switch (err) {
         error.FileNotFound => return true,
         else => return null,
     };
-    defer state.gpa.free(bytes);
-    return history.fileIsAsLeft(&hist, bytes);
+    defer doc.state.gpa.free(bytes);
+    return history.fileIsAsLeft(&doc.hist, bytes);
 }
 
 /// Writes the document to `path`: a save, or an autosave of the steps
@@ -4577,17 +4274,17 @@ fn fileUnchanged(path: []const u8) ?bool {
 /// file. Returns whether it was written.
 fn writeTo(path: []const u8, kind: history.WriteKind, fresh_asked: bool) bool {
     var fresh = fresh_asked;
-    const same = if (file_path) |p| std.mem.eql(u8, p, path) else false;
+    const same = if (doc.file_path) |p| std.mem.eql(u8, p, path) else false;
     // A read-only file is never written over (the owner, 2026-12-04);
     // written under another name, the copy is writable.
-    const was_read_only = hist.read_only;
+    const was_read_only = doc.hist.read_only;
     if (same and was_read_only) {
         if (kind == .save) tell("This file is read-only: save it under another name. ");
         return false;
     }
     if (!same) {
         fresh = true;
-        hist.read_only = false;
+        doc.hist.read_only = false;
     } else if (!fresh) {
         const unchanged = fileUnchanged(path) orelse {
             tell("The document's file could not be read: nothing was written. ");
@@ -4602,25 +4299,25 @@ fn writeTo(path: []const u8, kind: history.WriteKind, fresh_asked: bool) bool {
         if (std.Io.Dir.cwd().access(dvui.io, path, .{})) |_| {} else |_| fresh = true;
     }
     // The views as they are, written with it.
-    hist.views = encodeViews();
-    var w = history.prepareWrite(&hist, state.gpa, this_run, nowSeconds(), kind, fresh) catch |err| {
-        hist.read_only = was_read_only;
+    doc.hist.views = encodeViews();
+    var w = history.prepareWrite(&doc.hist, doc.state.gpa, this_run, nowSeconds(), kind, fresh) catch |err| {
+        doc.hist.read_only = was_read_only;
         if (err == error.SavedStateLost) {
-            autosave_paused = true;
+            doc.autosave_paused = true;
             tell("Autosave is waiting for a save: the history no longer holds the saved document. ");
         } else tell("The document could not be made ready to write. ");
         return false;
     };
-    defer w.deinit(state.gpa);
+    defer w.deinit(doc.state.gpa);
     if (!put(path, &w)) {
-        hist.read_only = was_read_only;
+        doc.hist.read_only = was_read_only;
         tell("The document could not be written there. ");
         return false;
     }
-    history.wrote(&hist, &w);
+    history.wrote(&doc.hist, &w);
     if (kind == .save) {
         setFilePath(path);
-        autosave_paused = false;
+        doc.autosave_paused = false;
         tell(if (was_read_only and !same) "Saved as a writable copy: autosave is on again. " else "Saved. ");
     }
     dvui.refresh(null, @src(), null);
@@ -4640,12 +4337,12 @@ fn autosaveTick(id: dvui.Id) void {
 }
 
 fn autosave() void {
-    const path = file_path orelse return;
+    const path = doc.file_path orelse return;
     // A read-only file is never autosaved: changes stay in memory until
     // it is saved under another name.
-    if (hist.read_only) return;
-    if (autosave_paused or canvas_prompt or contention != null or recovery != null) return;
-    if (!history.changedSinceWrite(&hist)) return;
+    if (doc.hist.read_only) return;
+    if (doc.autosave_paused or canvas_prompt or contention != null or recovery != null) return;
+    if (!history.changedSinceWrite(&doc.hist)) return;
     if (writeTo(path, .autosave, false)) {
         var tb: [32]u8 = undefined;
         tell(std.fmt.bufPrint(&status_buf, "Autosaved at {s} UTC (unsaved until you save). ", .{stamp(&tb, nowSeconds(), ':')[11..]}) catch "Autosaved. ");
@@ -4657,11 +4354,11 @@ var status_buf: [256]u8 = undefined;
 /// The user chose not to save: the steps autosaved since the last save
 /// are dropped from the file too, so they are not offered back later.
 fn discardAutosaved() void {
-    if (hist.read_only) return;
-    const path = file_path orelse return;
-    var d = (history.prepareDiscard(&hist, state.gpa, this_run, nowSeconds()) catch return) orelse return;
-    defer d.deinit(state.gpa);
-    if ((fileUnchanged(path) orelse false) and put(path, &d)) history.wroteDiscard(&hist, &d);
+    if (doc.hist.read_only) return;
+    const path = doc.file_path orelse return;
+    var d = (history.prepareDiscard(&doc.hist, doc.state.gpa, this_run, nowSeconds()) catch return) orelse return;
+    defer d.deinit(doc.state.gpa);
+    if ((fileUnchanged(path) orelse false) and put(path, &d)) history.wroteDiscard(&doc.hist, &d);
 }
 
 pub var import_count: u64 = 0;
@@ -4672,8 +4369,8 @@ pub var import_status_buf: [320]u8 = undefined;
 const ImportTarget = union(enum) { cursor, flow_end: layout.model.ObjectId, new_flow };
 
 fn importTarget() ImportTarget {
-    if (track_cursor != null) return .cursor;
-    if (state.context == .flow) if (state.model.flowIndex(state.context.flow) != null) return .{ .flow_end = state.context.flow };
+    if (doc.track_cursor != null) return .cursor;
+    if (doc.state.context == .flow) if (doc.state.model.flowIndex(doc.state.context.flow) != null) return .{ .flow_end = doc.state.context.flow };
     return .new_flow;
 }
 
@@ -4682,7 +4379,7 @@ var import_title_buf: [160]u8 = undefined;
 fn importTitle() []const u8 {
     return switch (importTarget()) {
         .cursor => "Import text (RTF or plain) at the flow cursor",
-        .flow_end => |id| std.fmt.bufPrint(&import_title_buf, "Import text (RTF or plain) at the end of {s}", .{state.model.flows.items[state.model.flowIndex(id).?].name}) catch "Import text at the end of the flow",
+        .flow_end => |id| std.fmt.bufPrint(&import_title_buf, "Import text (RTF or plain) at the end of {s}", .{doc.state.model.flows.items[doc.state.model.flowIndex(id).?].name}) catch "Import text at the end of the flow",
         .new_flow => "Import text (RTF or plain) as a new flow",
     };
 }
@@ -4691,16 +4388,16 @@ fn importTitle() []const u8 {
 /// `importTarget`), recording where it came from, as one undoable step,
 /// and says what came in and what did not.
 fn importText(path: []const u8) void {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(64 << 20)) catch {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(64 << 20)) catch {
         tell("That file could not be read. ");
         return;
     };
-    defer state.gpa.free(bytes);
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    defer doc.state.gpa.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const aa = arena.allocator();
     const is_rtf = std.mem.startsWith(u8, std.mem.trimStart(u8, bytes, " \t\r\n"), "{\\rtf");
-    const doc = if (is_rtf) richtext.rtf.read(aa, bytes) catch {
+    const rich_doc = if (is_rtf) richtext.rtf.read(aa, bytes) catch {
         tell("That RTF file could not be read. ");
         return;
     } else layout.import.plain(aa, bytes) catch return;
@@ -4713,28 +4410,28 @@ fn importText(path: []const u8) void {
     var base: layout.model.StyleId = undefined;
     switch (target) {
         .cursor => {
-            const c = track_cursor.?;
-            const region = state.model.regionsIn(c.parent)[c.region];
+            const c = doc.track_cursor.?;
+            const region = doc.state.model.regionsIn(c.parent)[c.region];
             flow = region.flow;
             at = c.index;
             base = region.style orelse (labelStyleIn(key) catch return);
         },
         .flow_end => |id| {
             flow = id;
-            at = state.model.flows.items[state.model.flowIndex(id).?].items.items.len;
+            at = doc.state.model.flows.items[doc.state.model.flowIndex(id).?].items.items.len;
             base = labelStyleIn(key) catch return;
         },
         .new_flow => {
             const stem = std.fs.path.stem(path);
-            flow = hist.doMerged(&state.model, key, .addFlow, .{if (stem.len > 0) stem else "Imported"}) catch {
+            flow = doc.hist.doMerged(&doc.state.model, key, .addFlow, .{if (stem.len > 0) stem else "Imported"}) catch {
                 tell("The text could not be imported. ");
                 return;
             };
             base = labelStyleIn(key) catch return;
         },
     }
-    const pitch = state.model.flowPitch(flow) orelse styleLinePitch(base) orelse 5;
-    var rep = layout.import.rich(state.gpa, &hist, &state.model, key, flow, at, doc, base, pitch) catch {
+    const pitch = doc.state.model.flowPitch(flow) orelse styleLinePitch(base) orelse 5;
+    var rep = layout.import.rich(doc.state.gpa, &doc.hist, &doc.state.model, key, flow, at, rich_doc, base, pitch) catch {
         tell("The text could not be imported. ");
         return;
     };
@@ -4742,18 +4439,18 @@ fn importText(path: []const u8) void {
     // hash of what was read, and when.
     {
         const abs = std.fs.path.resolve(aa, &.{path}) catch path;
-        const doc_dir: ?[]const u8 = if (file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
+        const doc_dir: ?[]const u8 = if (doc.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
         const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
         const hash = layout.import.sha256Hex(bytes);
-        if (uri.len > 0) _ = hist.doMerged(&state.model, key, .addFlowSource, .{ flow, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
+        if (uri.len > 0) _ = doc.hist.doMerged(&doc.state.model, key, .addFlowSource, .{ flow, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
     }
-    if (target == .new_flow) state.context = .{ .flow = flow };
-    defer rep.deinit(state.gpa);
+    if (target == .new_flow) doc.state.context = .{ .flow = flow };
+    defer rep.deinit(doc.state.gpa);
     // Fonts made for the text's families: their installed faces, with
     // their own italic and bolds.
     var missing: usize = 0;
     for (rep.fonts_made.items) |made| {
-        const found = fontwin.installedFamily(state.gpa, made.family) orelse {
+        const found = fontwin.installedFamily(doc.state.gpa, made.family) orelse {
             missing += 1;
             continue;
         };
@@ -4762,7 +4459,7 @@ fn importText(path: []const u8) void {
     var notes: std.Io.Writer.Allocating = .init(arena.allocator());
     const w = &notes.writer;
     w.print("Imported {d} paragraph{s}", .{ rep.paragraphs, if (rep.paragraphs == 1) "" else "s" }) catch {};
-    if (target == .new_flow) w.print(" into a new flow, {s}, unplaced (give it a track from a track's Flow)", .{state.model.flows.items[state.model.flowIndex(flow).?].name}) catch {};
+    if (target == .new_flow) w.print(" into a new flow, {s}, unplaced (give it a track from a track's Flow)", .{doc.state.model.flows.items[doc.state.model.flowIndex(flow).?].name}) catch {};
     if (rep.styles_made > 0) w.print(", {d} new style{s}", .{ rep.styles_made, if (rep.styles_made == 1) "" else "s" }) catch {};
     if (rep.paragraph_styles_made > 0) w.print(", {d} new paragraph style{s}", .{ rep.paragraph_styles_made, if (rep.paragraph_styles_made == 1) "" else "s" }) catch {};
     w.writeAll(".") catch {};
@@ -4788,7 +4485,7 @@ fn importText(path: []const u8) void {
 pub fn exportDir() []const u8 {
     const a = dvui.currentWindow().arena();
     if (project_dir) |d| return std.fs.path.join(a, &.{ d, layout.produce.exports_dir }) catch d;
-    return if (file_path) |fp| (std.fs.path.dirname(fp) orelse "") else "";
+    return if (doc.file_path) |fp| (std.fs.path.dirname(fp) orelse "") else "";
 }
 
 /// Makes the folder `path` is to be written in, when it is not there yet
@@ -4803,7 +4500,7 @@ var threemf_name: [600]u8 = undefined;
 /// The panel's name as a .3mf file where exports go (`exportDir`).
 fn threeMfName() []const u8 {
     const pi = exportPart() orelse return "";
-    const name = state.model.panels.items[pi].name;
+    const name = doc.state.model.panels.items[pi].name;
     const dir = exportDir();
     return (if (dir.len > 0)
         std.fmt.bufPrint(&threemf_name, "{s}/{s}.3mf", .{ dir, name })
@@ -4816,26 +4513,26 @@ fn threeMfName() []const u8 {
 /// `graven 3mf` does).
 fn exportThreeMf(path: []const u8) void {
     const pi = exportPart() orelse return;
-    const labels = if (state.labels) |*l| l else return;
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    const labels = if (doc.state.labels) |*l| l else return;
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const entries = layout.place.handoffs(state.gpa, &state.model, labels, thread_entries) catch {
+    const entries = layout.place.handoffs(doc.state.gpa, &doc.state.model, labels, doc.thread_entries) catch {
         tell("The 3MF could not be made. ");
         return;
     };
-    defer state.gpa.free(entries);
-    var placed = layout.place.solveWith(state.gpa, &state.model, .{ .panel = pi }, labels, entries) catch {
+    defer doc.state.gpa.free(entries);
+    var placed = layout.place.solveWith(doc.state.gpa, &doc.state.model, .{ .panel = pi }, labels, entries) catch {
         tell("The 3MF could not be made. ");
         return;
     };
     defer placed.deinit();
     const zip = blk: {
-        const plan = layout.fab.plan(a, &state.model, pi, &placed, faceTable()) catch break :blk null;
+        const plan = layout.fab.plan(a, &doc.state.model, pi, &placed, faceTable()) catch break :blk null;
         const slabs = layout.fab.slabs(a, plan.steps) catch break :blk null;
-        const parts = layout.threemf.parts(a, slabs, state.model.exportTolerance(), .colours) catch break :blk null;
+        const parts = layout.threemf.parts(a, slabs, doc.state.model.exportTolerance(), .colours) catch break :blk null;
         const ps = layout.threemf.orient(a, parts, .bottom) catch break :blk null;
-        break :blk layout.threemf.package(a, state.model.panels.items[pi].name, ps) catch null;
+        break :blk layout.threemf.package(a, doc.state.model.panels.items[pi].name, ps) catch null;
     } orelse {
         tell("The 3MF could not be made. ");
         return;
@@ -4854,16 +4551,16 @@ var mesh_export_name: [600]u8 = undefined;
 /// their own design makes them, its generated objects).
 fn meshExportSource() mesh_jobs.MeshSource {
     if (activeKind() == .manufacture) return .{ .plan = @fromBackingInt(@intCast(vl.views[vl.active].target)) };
-    return .{ .space = if (openCanvas() and shown_space < state.model.spaces.items.len) spaceId(shown_space) else .none };
+    return .{ .space = if (openCanvas() and doc.shown_space < doc.state.model.spaces.items.len) spaceId(doc.shown_space) else .none };
 }
 
 /// Its file's name: in the exports folder, after the plan or the part, as
 /// binary glTF.
 fn meshExportName() []const u8 {
-    const m = &state.model;
+    const m = &doc.state.model;
     const stem: []const u8 = switch (meshExportSource()) {
         .plan => |id| if (m.planIndex(id)) |k| m.plans.items[k].name else "3d-view",
-        .space => if (file_path) |fp| std.fs.path.stem(fp) else "3d-view",
+        .space => if (doc.file_path) |fp| std.fs.path.stem(fp) else "3d-view",
     };
     const dir = exportDir();
     return (if (dir.len > 0)
@@ -4877,12 +4574,12 @@ fn meshExportName() []const u8 {
 /// panel's solids exact (not simplified for viewing), named after the
 /// panel and colour, meshed within the export tolerance.
 fn exportMesh(path_in: []const u8) void {
-    const m = &state.model;
-    if (state.placed_rev != m.revision) {
+    const m = &doc.state.model;
+    if (doc.state.placed_rev != m.revision) {
         tell("The panels are still being laid out: export again in a moment. ");
         return;
     }
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const a = arena.allocator();
     const format = occt3d.MeshFormat.of(path_in);
@@ -4923,7 +4620,7 @@ fn exportMesh(path_in: []const u8) void {
         return;
     }
     var clock = mesh_jobs.Clock.start();
-    occt3d.writeMeshFile(state.gpa, a, parts.items, solids.items, path, format orelse .glb, m.exportTolerance()) catch {
+    occt3d.writeMeshFile(doc.state.gpa, a, parts.items, solids.items, path, format orelse .glb, m.exportTolerance()) catch {
         tell(std.fmt.bufPrint(&import_status_buf, "The 3D view could not be written: {s}. ", .{occt3d.lastError()}) catch "The 3D view could not be written. ");
         return;
     };
@@ -4935,9 +4632,9 @@ fn exportMesh(path_in: []const u8) void {
 /// The drawing exported as SVG: the one the sketch editor inks in, else
 /// the chosen sketch's, panel's, placed figure's or figure's.
 fn drawingToExport() ?usize {
-    const m = &state.model;
-    if (sketch_edit) |r| if (r.sketch < m.sketches.items.len) return m.sketchFigure(m.sketches.items[r.sketch].id);
-    return switch (state.context) {
+    const m = &doc.state.model;
+    if (doc.sketch_edit) |r| if (r.sketch < m.sketches.items.len) return m.sketchFigure(m.sketches.items[r.sketch].id);
+    return switch (doc.state.context) {
         .figure_def => |fi| if (fi < m.figures.items.len) fi else null,
         .sketch_def => |si| if (si < m.sketches.items.len) m.sketchFigure(m.sketches.items[si].id) else null,
         .sketch => |sc| if (sc.space < m.spaces.items.len and sc.index < m.spaces.items[sc.space].sketch_views.items.len)
@@ -4955,7 +4652,7 @@ pub fn askForDrawingSvg(outlined: bool) void {
         tell("Choose a drawing first (a sketch, its panel or a figure), or open a sketch: its drawing is what is exported. ");
         return;
     };
-    if (state.model.figures.items[fi].paths.len == 0) {
+    if (doc.state.model.figures.items[fi].paths.len == 0) {
         tell("This drawing has no ink yet (or none accepted): there is nothing to export. ");
         return;
     }
@@ -4965,7 +4662,7 @@ pub fn askForDrawingSvg(outlined: bool) void {
 var drawing_svg_name: [600]u8 = undefined;
 fn drawingSvgName() []const u8 {
     const fi = drawingToExport() orelse return "";
-    const name = state.model.figures.items[fi].name;
+    const name = doc.state.model.figures.items[fi].name;
     const dir = exportDir();
     return (if (dir.len > 0)
         std.fmt.bufPrint(&drawing_svg_name, "{s}/{s}.svg", .{ dir, name })
@@ -4977,20 +4674,20 @@ fn drawingSvgName() []const u8 {
 /// as centrelines with their attributes or, `outlined`, as outlines.
 fn exportDrawingSvg(path: []const u8, outlined: bool) void {
     const fi = drawingToExport() orelse return;
-    const f = state.model.figures.items[fi];
-    const data = layout.output.figureSvg(state.gpa, f, .{ .outline_strokes = outlined }) catch {
+    const f = doc.state.model.figures.items[fi];
+    const data = layout.output.figureSvg(doc.state.gpa, f, .{ .outline_strokes = outlined }) catch {
         tell("The SVG could not be made. ");
         return;
     };
-    defer state.gpa.free(data);
+    defer doc.state.gpa.free(data);
     std.Io.Dir.cwd().writeFile(dvui.io, .{ .sub_path = path, .data = data }) catch {
         tell("That file could not be written. ");
         return;
     };
     // While the sketch has changes not yet accepted, what is written is
     // what its uses see: the accepted drawing.
-    const pending = f.pending != null or (if (state.model.sketchIndex(f.sketch)) |si| state.model.sketches.items[si].accepted != null else false);
-    state.status = std.fmt.bufPrint(&import_status_buf, "Exported {s} as SVG, strokes {s} ({d} KB){s}. ", .{
+    const pending = f.pending != null or (if (doc.state.model.sketchIndex(f.sketch)) |si| doc.state.model.sketches.items[si].accepted != null else false);
+    doc.state.status = std.fmt.bufPrint(&import_status_buf, "Exported {s} as SVG, strokes {s} ({d} KB){s}. ", .{
         std.fs.path.basename(path),
         if (outlined) "outlined" else i18n.text("as centerlines"),
         (data.len + 1023) / 1024,
@@ -5003,12 +4700,12 @@ fn exportDrawingSvg(path: []const u8, outlined: bool) void {
 /// sheet opens beside the canvas, and its names are offered for pens and
 /// fills before the built-in ones.
 fn importColours(path: []const u8) void {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(16 << 20)) catch {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(16 << 20)) catch {
         tell("That file could not be read. ");
         return;
     };
-    defer state.gpa.free(bytes);
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    defer doc.state.gpa.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const aa = arena.allocator();
     const p = layout.palette.read(aa, bytes) catch {
@@ -5019,16 +4716,16 @@ fn importColours(path: []const u8) void {
     import_count += 1;
     const key = mergeKey(.{ "colour import", import_count });
     const name = if (p.name.len > 0) p.name else std.fs.path.stem(path);
-    const id = hist.doMerged(&state.model, key, .addColourSheet, .{ name, csv }) catch {
+    const id = doc.hist.doMerged(&doc.state.model, key, .addColourSheet, .{ name, csv }) catch {
         tell("Those colors could not be imported. ");
         return;
     };
     {
         const abs = std.fs.path.resolve(aa, &.{path}) catch path;
-        const doc_dir: ?[]const u8 = if (file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
+        const doc_dir: ?[]const u8 = if (doc.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
         const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
         const hash = layout.import.sha256Hex(bytes);
-        if (uri.len > 0) _ = hist.doMerged(&state.model, key, .addSheetSource, .{ id, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
+        if (uri.len > 0) _ = doc.hist.doMerged(&doc.state.model, key, .addSheetSource, .{ id, .{ .uri = uri, .sha256 = &hash, .imported = nowSeconds() } }) catch {};
     }
     openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
     const msg = i18n.format(&import_status_buf, "Imported {d} color{s}.{s} ", .{
@@ -5043,9 +4740,9 @@ fn importColours(path: []const u8) void {
 fn openDocument(path: []const u8) void {
     // A part of a project, with none open: the project, this part among
     // its parts.
-    if (!project_open and open_parts.items.len == 0) {
-        if (graven_project.folderOf(state.gpa, dvui.io, path)) |dir| {
-            defer state.gpa.free(dir);
+    if (!project_open and doc.open_parts.items.len == 0) {
+        if (graven_project.folderOf(doc.state.gpa, dvui.io, path)) |dir| {
+            defer doc.state.gpa.free(dir);
             openProject(dir);
             if (projectPartOpen(projectRelative(dvui.currentWindow().arena(), path))) return;
         }
@@ -5057,13 +4754,13 @@ fn openDocument(path: []const u8) void {
         askProjectFor(path);
         return;
     }
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(1 << 30)) catch {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch {
         tell("That file could not be read. ");
         return;
     };
-    defer state.gpa.free(bytes);
-    var opened = history.openFile(state.gpa, bytes) catch |err| {
-        state.status = switch (err) {
+    defer doc.state.gpa.free(bytes);
+    var opened = history.openFile(doc.state.gpa, bytes) catch |err| {
+        doc.state.status = switch (err) {
             error.BadFile, error.NoModel => "That is not a Graven document. ",
             error.TooNew => "That document is from a newer Graven. ",
             error.BadChecksum, error.Truncated => "That document is damaged where its model is stored: it cannot be opened. ",
@@ -5072,7 +4769,7 @@ fn openDocument(path: []const u8) void {
         return;
     };
     if (opened.unsaved != null) {
-        const p = state.gpa.dupe(u8, path) catch {
+        const p = doc.state.gpa.dupe(u8, path) catch {
             opened.model.deinit();
             opened.history.deinit();
             return;
@@ -5085,8 +4782,8 @@ fn openDocument(path: []const u8) void {
     // From outside the project's folder: brought into it.
     if (project_dir) |pd| if (!open_in_place and !pathInside(pd, path)) {
         // The copy is writable: no read-only notice for it.
-        if (hist.read_only and read_only_notice > 0) read_only_notice -= 1;
-        open_parts.items[cur_part].copy_in = true;
+        if (doc.hist.read_only and read_only_notice > 0) read_only_notice -= 1;
+        doc.open_parts.items[doc.cur_part].copy_in = true;
         keepPartInProject(null);
         tell("Brought into the project: a copy of it is in the project's folder, the file opened left as it was. ");
         return;
@@ -5097,12 +4794,12 @@ fn openDocument(path: []const u8) void {
 /// Opens the document at `path` as an untitled copy (Save asks where):
 /// an example stays as it is. Its fonts are still looked for beside it.
 pub fn openExample(path: []const u8) void {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(1 << 30)) catch {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(1 << 30)) catch {
         tell("The example is not there: Graven looks for it in examples/, from where it was started. ");
         return;
     };
-    defer state.gpa.free(bytes);
-    var opened = history.openFile(state.gpa, bytes) catch {
+    defer doc.state.gpa.free(bytes);
+    var opened = history.openFile(doc.state.gpa, bytes) catch {
         tell("The example could not be opened. ");
         return;
     };
@@ -5126,14 +4823,14 @@ pub fn openExample(path: []const u8) void {
     embedLinkedImages();
     // Untitled, as a new part is: "Part n".
     namePart();
-    fonts_from = state.gpa.dupe(u8, path) catch null;
-    hist.markSaved();
+    doc.fonts_from = doc.state.gpa.dupe(u8, path) catch null;
+    doc.hist.markSaved();
     // Shown whole: its panels fill the view.
     var all: ?geom.Box = null;
-    for (state.model.panels.items) |pn| {
+    for (doc.state.model.panels.items) |pn| {
         all = if (all) |b| b.join(pn.box()) else pn.box();
     }
-    if (all) |b| state.view.fit = b;
+    if (all) |b| doc.state.view.fit = b;
     // Kept in the project's folder, what it uses brought in with it.
     if (project_dir != null) {
         keepPartInProject(std.fs.path.stem(path));
@@ -5147,7 +4844,7 @@ pub fn openExample(path: []const u8) void {
 /// folder, the part's name.
 fn selfContainedName() []const u8 {
     const a = dvui.currentWindow().arena();
-    const stem = std.fs.path.stem(state.file_name);
+    const stem = std.fs.path.stem(doc.state.file_name);
     const name = std.fmt.allocPrint(a, "{s}{s}", .{ if (stem.len > 0) stem else "part", doc_ext }) catch return "part.graven";
     const dir = exportDir();
     if (dir.len == 0) return name;
@@ -5160,9 +4857,9 @@ fn selfContainedName() []const u8 {
 /// as it stands now, without its undo history; the part itself is not
 /// changed. Opened elsewhere, it is brought into that project.
 fn exportSelfContained(path: []const u8) void {
-    const gpa = state.gpa;
+    const gpa = doc.state.gpa;
     const a = dvui.currentWindow().arena();
-    const bytes = layout.native.encode(gpa, &state.model) catch {
+    const bytes = layout.native.encode(gpa, &doc.state.model) catch {
         tell("The part could not be exported. ");
         return;
     };
@@ -5174,13 +4871,13 @@ fn exportSelfContained(path: []const u8) void {
     defer m.deinit();
     var missing: usize = 0;
     // Images: their bytes in it (read when the part was opened).
-    for (m.image_files.items, state.model.image_files.items) |*f, live| if (f.path.len > 0) {
+    for (m.image_files.items, doc.state.model.image_files.items) |*f, live| if (f.path.len > 0) {
         f.data = if (live.data.len > 0) live.data else (layout.linked.get(f.sha256) orelse "");
         if (f.data.len == 0) missing += 1;
         f.path = "";
         f.sha256 = "";
     };
-    for (m.spaces.items, state.model.spaces.items) |*sp, live_sp| for (sp.images.items, live_sp.images.items) |*im, live| if (im.path.len > 0) {
+    for (m.spaces.items, doc.state.model.spaces.items) |*sp, live_sp| for (sp.images.items, live_sp.images.items) |*im, live| if (im.path.len > 0) {
         im.data = if (live.data.len > 0) live.data else (layout.linked.get(im.sha256) orelse "");
         if (im.data.len == 0) missing += 1;
         im.path = "";
@@ -5203,7 +4900,7 @@ fn exportSelfContained(path: []const u8) void {
         tell("The part could not be exported. ");
         return;
     };
-    h.setMeta(hist.title, hist.description) catch {};
+    h.setMeta(doc.hist.title, doc.hist.description) catch {};
     const out = history.fileBytes(&h, gpa, this_run, nowSeconds()) catch {
         tell("The part could not be exported. ");
         return;
@@ -5223,10 +4920,10 @@ fn exportSelfContained(path: []const u8) void {
 /// The open part's linked images, read already, embedded again: a copy
 /// that leaves its project (an example opened as an untitled part).
 fn embedLinkedImages() void {
-    for (state.model.image_files.items) |f| {
+    for (doc.state.model.image_files.items) |f| {
         if (f.path.len > 0 and f.data.len > 0) act(.linkImageFile, .{ f.id, @as([]const u8, ""), @as([]const u8, "") }) catch {};
     }
-    for (state.model.spaces.items, 0..) |sp, si| for (sp.images.items) |im| {
+    for (doc.state.model.spaces.items, 0..) |sp, si| for (sp.images.items) |im| {
         if (im.path.len > 0 and im.data.len > 0) act(.linkImage, .{ si, im.id, @as([]const u8, ""), @as([]const u8, "") }) catch {};
     };
 }
@@ -5235,27 +4932,27 @@ fn embedLinkedImages() void {
 fn install(opened: *history.Opened, path: []const u8) void {
     // A part of its own; a new part still empty (nothing in it, nothing
     // done) gives way to it.
-    const reuse = open_parts.items.len > 0 and file_path == null and !hist.isDirty() and hist.stepCount() == 0;
+    const reuse = doc.open_parts.items.len > 0 and doc.file_path == null and !doc.hist.isDirty() and doc.hist.stepCount() == 0;
     if (!reuse) newPart(last_units);
-    label_store.forget();
+    doc.label_store.forget();
     forgetThreads();
-    state.model.deinit();
-    state.model = opened.model;
-    hist.deinit();
-    hist = opened.history;
+    doc.state.model.deinit();
+    doc.state.model = opened.model;
+    doc.hist.deinit();
+    doc.hist = opened.history;
     canvas_prompt = false;
-    shown_space = 0;
-    shown_space = state.model.canvasIndex() orelse 0;
-    state.context = if (state.model.spaces.items.len > 0) .{ .space = shown_space } else .worksheet;
-    for (state.model.styles.items) |st| {
-        if (std.mem.eql(u8, st.name, "Label")) state.label_style = st.id;
+    doc.shown_space = 0;
+    doc.shown_space = doc.state.model.canvasIndex() orelse 0;
+    doc.state.context = if (doc.state.model.spaces.items.len > 0) .{ .space = doc.shown_space } else .worksheet;
+    for (doc.state.model.styles.items) |st| {
+        if (std.mem.eql(u8, st.name, "Label")) doc.state.label_style = st.id;
     }
-    state.view = originView();
+    doc.state.view = originView();
     loadViews(opened.views);
     setFilePath(path);
-    autosave_paused = false;
+    doc.autosave_paused = false;
     loadLinkedImages(path);
-    if (hist.read_only) noteReadOnly(state.file_name);
+    if (doc.hist.read_only) noteReadOnly(doc.state.file_name);
     dvui.refresh(null, @src(), null);
 }
 
@@ -5349,7 +5046,7 @@ fn recoveryPrompt() void {
 fn finishRecovery(rec: anytype, kind: history.WriteKind) void {
     install(&rec.opened, rec.path);
     _ = writeTo(rec.path, kind, true);
-    state.gpa.free(rec.path);
+    doc.state.gpa.free(rec.path);
     recovery = null;
 }
 
@@ -5361,12 +5058,12 @@ fn contentionPrompt() void {
     defer fw.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
     defer body.deinit();
-    dvui.label(@src(), "{s} was changed elsewhere", .{state.file_name}, .{ .font = dvui.Font.theme(.heading) });
+    dvui.label(@src(), "{s} was changed elsewhere", .{doc.state.file_name}, .{ .font = dvui.Font.theme(.heading) });
     dvui.labelNoFmt(@src(), "Another Graven session, or another program, has written to it", .{}, .{ .margin = .{ .y = 6 } });
     dvui.labelNoFmt(@src(), "since this one did, so nothing was written. Your changes are still here.", .{}, .{});
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .margin = .{ .y = 10 } });
     defer row.deinit();
-    if (file_path == null) {
+    if (doc.file_path == null) {
         contention = null;
         return;
     }
@@ -5632,7 +5329,7 @@ fn leavePrompt(p: Pending) void {
     defer fw.deinit();
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .padding = .all(12) });
     defer body.deinit();
-    dvui.label(@src(), "{s} has unsaved changes", .{state.file_name}, .{ .font = dvui.Font.theme(.heading) });
+    dvui.label(@src(), "{s} has unsaved changes", .{doc.state.file_name}, .{ .font = dvui.Font.theme(.heading) });
     const doing = switch (p) {
         .new_canvas => "starting a new part",
         .open => "opening another document",
@@ -5656,11 +5353,9 @@ fn leavePrompt(p: Pending) void {
 // logged by the history: undo restores its checkpoint and replays the
 // steps before the last; redo applies undone steps again.
 
-pub var hist: history.History = undefined;
-
 pub fn act(comptime tag: history.Tag, args: history.Args(@tagName(tag))) history.Error!history.Result(@tagName(tag)) {
     const before = Abandoned.now();
-    const r = try hist.do(&state.model, tag, args);
+    const r = try doc.hist.do(&doc.state.model, tag, args);
     before.dropNew();
     return r;
 }
@@ -5673,7 +5368,7 @@ const Abandoned = struct {
 
     fn now() Abandoned {
         var r: Abandoned = .{};
-        for (state.model.constraints.items) |c| if (r.n < r.ids.len and constrain.abandoned(&state.model, c)) {
+        for (doc.state.model.constraints.items) |c| if (r.n < r.ids.len and constrain.abandoned(&doc.state.model, c)) {
             r.ids[r.n] = c.id;
             r.n += 1;
         };
@@ -5685,12 +5380,12 @@ const Abandoned = struct {
     /// 2026-11-24). Those abandoned before it are left to be chosen and
     /// deleted (the Constraints list).
     fn dropNew(before: Abandoned) void {
-        const m = &state.model;
+        const m = &doc.state.model;
         if (m.constraints.items.len == 0) return;
         const after = now();
         for (after.ids[0..after.n]) |id| {
             if (std.mem.indexOfScalar(layout.model.ObjectId, before.ids[0..before.n], id) != null) continue;
-            _ = hist.join(m, .removeConstraint, .{id}) catch {};
+            _ = doc.hist.join(m, .removeConstraint, .{id}) catch {};
         }
     }
 };
@@ -5698,7 +5393,7 @@ const Abandoned = struct {
 /// An action that cannot fail but for memory to log it.
 pub fn actV(comptime tag: history.Tag, args: history.Args(@tagName(tag))) void {
     const before = Abandoned.now();
-    hist.do(&state.model, tag, args) catch {
+    doc.hist.do(&doc.state.model, tag, args) catch {
         tell("That change could not be recorded. ");
         return;
     };
@@ -5759,14 +5454,14 @@ pub var leave_field = false;
 /// A field's accepted value is a step of its own, never merged into the
 /// step before (an earlier accept in the same field included).
 fn newFieldStep() void {
-    hist.merge_key = null;
+    doc.hist.merge_key = null;
 }
 
 /// An action that joins the step before when that had the same `key`: a
 /// run of nudges, or typing, undone as one.
 pub fn actM(key: u64, comptime tag: history.Tag, args: history.Args(@tagName(tag))) history.Error!history.Result(@tagName(tag)) {
     const before = Abandoned.now();
-    const r = try hist.doMerged(&state.model, key, tag, args);
+    const r = try doc.hist.doMerged(&doc.state.model, key, tag, args);
     before.dropNew();
     return r;
 }
@@ -5826,7 +5521,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
                 2 => .pan,
                 else => .auto,
             };
-            state.status = switch (scroll_mode) {
+            doc.state.status = switch (scroll_mode) {
                 .auto => "Scrolling: a trackpad pans, a mouse wheel zooms; Ctrl and scrolling zooms. ",
                 .zoom => "Scrolling zooms; Shift and scrolling pans across. ",
                 .pan => "Scrolling pans; Ctrl and scrolling zooms. ",
@@ -5970,12 +5665,12 @@ pub fn runAction(inv: keymap.Invocation) bool {
             browser_pane.collapseBrowser();
         },
         kact("view.zoom-fit"), kact("view.zoom-all"), kact("view.zoom-selection"), kact("view.centre"), kact("view.zoom-to"), kact("view.zoom-in"), kact("view.zoom-out"), kact("view.frame-edit") => {
-            if (canvas_prompt or !(state.view.ppm > 0)) return false;
+            if (canvas_prompt or !(doc.state.view.ppm > 0)) return false;
             switch (inv.action) {
                 kact("view.zoom-fit") => zoomToFit(),
                 kact("view.zoom-selection") => zoomToContext(),
                 kact("view.centre") => centreContent(),
-                kact("view.zoom-all") => state.view.fit = contentExtents(),
+                kact("view.zoom-all") => doc.state.view.fit = contentExtents(),
                 kact("view.zoom-to") => zoomToPercent(@floatFromInt(inv.arg)),
                 kact("view.frame-edit") => frameEdit(),
                 kact("view.zoom-in") => zoomToPercent(display.nextZoom(zoomPercent(), true)),
@@ -5985,7 +5680,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
         // A button's action given a key: its handler, on the context.
         else => {
             // The flow cursor's actions, from a menu: at the cursor.
-            if (track_cursor != null and flow_edit.flowAction(inv)) {
+            if (doc.track_cursor != null and flow_edit.flowAction(inv)) {
                 dvui.refresh(null, @src(), null);
                 return true;
             }
@@ -6010,7 +5705,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
 fn undo() void {
     // Undo and redo do not reveal (the selection is not in the history).
     no_step_reveal = true;
-    const done = hist.undo(&state.model) catch {
+    const done = doc.hist.undo(&doc.state.model) catch {
         tell("Undo failed. ");
         return;
     };
@@ -6020,7 +5715,7 @@ fn undo() void {
 
 fn redo() void {
     no_step_reveal = true;
-    const done = hist.redoStep(&state.model) catch {
+    const done = doc.hist.redoStep(&doc.state.model) catch {
         tell("Redo failed. ");
         return;
     };
@@ -6033,18 +5728,18 @@ fn redo() void {
 /// exists.
 fn afterHistory() void {
     skPruneSelection();
-    selection.clearRetainingCapacity();
-    track_cursor = null;
-    state.moving = null;
-    if (!contextValid(state.context)) {
-        if (shown_space >= state.model.spaces.items.len) shown_space = 0;
-        state.context = workspaceContext();
+    doc.selection.clearRetainingCapacity();
+    doc.track_cursor = null;
+    doc.state.moving = null;
+    if (!contextValid(doc.state.context)) {
+        if (doc.shown_space >= doc.state.model.spaces.items.len) doc.shown_space = 0;
+        doc.state.context = workspaceContext();
     }
-    if (shown_space >= state.model.spaces.items.len) shown_space = 0;
+    if (doc.shown_space >= doc.state.model.spaces.items.len) doc.shown_space = 0;
 }
 
 fn contextValid(c: Context) bool {
-    const m = &state.model;
+    const m = &doc.state.model;
     const np = m.panels.items.len;
     return switch (c) {
         .file, .worksheet, .prototypes, .selection => true,
@@ -6156,11 +5851,11 @@ fn tomlFloat(v: settings_file.Value) ?f32 {
 }
 
 fn loadPrefs() void {
-    var ps = settings_file.load(state.gpa, dvui.io);
+    var ps = settings_file.load(doc.state.gpa, dvui.io);
     loadLocale(&ps);
     // How often unsaved work goes to the file, in minutes (0: never).
     if (ps.get("files.projects_folder")) |v| if (v == .string) {
-        projects_folder_pref = state.gpa.dupe(u8, v.string) catch null;
+        projects_folder_pref = doc.state.gpa.dupe(u8, v.string) catch null;
     };
     if (ps.get("files.autosave_minutes")) |v| if (v == .integer) {
         autosave_minutes = @intCast(std.math.clamp(v.integer, 0, 30));
@@ -6344,7 +6039,7 @@ fn uiLanguageTag(buf: []u8) []const u8 {
 /// label is looked up each frame.
 fn applyLanguage() void {
     if (!ui_lang_ready) {
-        ui_lang = i18n.Set.init(state.gpa);
+        ui_lang = i18n.Set.init(doc.state.gpa);
         ui_lang.addBuiltins();
         ui_lang_ready = true;
     }
@@ -6360,7 +6055,7 @@ fn chooseLanguage(tag: []const u8) void {
     @memcpy(ui_lang_choice[0..n], tag[0..n]);
     ui_lang_choice_len = n;
     applyLanguage();
-    label_store.setLanguage(if (n > 0) tag else null) catch {};
+    doc.label_store.setLanguage(if (n > 0) tag else null) catch {};
     if (prefs_store) |*ps| {
         ps.put("interface.language", .{ .string = tag }, .shared);
         if (ps.save(dvui.io)) |msg| tell(msg);
@@ -6396,7 +6091,7 @@ fn systemLanguages(gpa: std.mem.Allocator) []const locale.Locale {
 /// sets the languages, the measurement system and from it the default
 /// units of a new canvas.
 fn loadLocale(ps: *const settings_file.Store) void {
-    const gpa = state.gpa;
+    const gpa = doc.state.gpa;
     languages = systemLanguages(gpa);
     // `languages = ["en-GB", "de"]` (or one tag) in the config wins.
     if (ps.get("locale.languages")) |v| {
@@ -6541,7 +6236,7 @@ pub fn useLayout(name: []const u8) void {
     const ps = &(prefs_store orelse return);
     setLayoutName(name);
     applyLayout(layouts.read(ps, layout_name));
-    state.status = "";
+    doc.state.status = "";
     dvui.refresh(null, @src(), null);
 }
 
@@ -6574,7 +6269,7 @@ fn saveLayoutAs(raw_name: []const u8) void {
     writeLayout(ps, name, now, .shared, true);
     setLayoutName(name);
     applyLayout(layouts.read(ps, layout_name));
-    if (ps.save(dvui.io)) |msg| state.status = msg else {
+    if (ps.save(dvui.io)) |msg| doc.state.status = msg else {
         tell(std.fmt.bufPrint(&layout_status, "Saved the pane layout \"{s}\". ", .{layout_name}) catch "");
     }
 }
@@ -6607,19 +6302,19 @@ pub fn extensionOpen() bool {
 /// Properties pane of the view of the part it is made in). One that draws
 /// its own widgets opens in an extension space's tab.
 fn showExtension(index: usize) void {
-    if (open_parts.items.len == 0 or vl.isEmpty()) {
+    if (doc.open_parts.items.len == 0 or vl.isEmpty()) {
         tell("Open or make a part first. ");
         return;
     }
     if (wasm_widgets.makesGeometry(index)) return placeGenerated(index);
     var buf: [docviews.max_views]u8 = undefined;
     const target: u32 = @intCast(index);
-    for (vl.viewsOf(curPartId(), .extension, target, &buf)) |v| {
+    for (vl.viewsOf(doc.curPartId(), .extension, target, &buf)) |v| {
         vl.select(v);
         return;
     }
     const leaf = vl.leafOf(vl.active) orelse return;
-    const nv = vl.addTab(vl.currentOf(leaf), .{ .kind = .extension, .target = target, .part = curPartId() }) orelse {
+    const nv = vl.addTab(vl.currentOf(leaf), .{ .kind = .extension, .target = target, .part = doc.curPartId() }) orelse {
         tell("No more viewports fit. ");
         return;
     };
@@ -6634,7 +6329,7 @@ fn placeGenerated(index: usize) void {
         tell("The extension could not be started: see the log. ");
         return;
     };
-    const ci = state.model.canvasIndex() orelse {
+    const ci = doc.state.model.canvasIndex() orelse {
         tell("This part has no canvas to place it on. ");
         return;
     };
@@ -6642,20 +6337,20 @@ fn placeGenerated(index: usize) void {
     var buf: [2048]u8 = undefined;
     const args = wasm_widgets.currentArgs(&buf, index, 0) orelse return;
     var right: ?f64 = null;
-    for (state.model.spaces.items[ci].generated.items) |g| if (gen_objects.genCache(g)) |gc| {
+    for (doc.state.model.spaces.items[ci].generated.items) |g| if (gen_objects.genCache(g)) |gc| {
         right = @max(right orelse -std.math.inf(f64), g.at.x + gc.box.x1);
     };
     const x = &wasm_widgets.exts[index];
-    const id = act(.addGenerated, .{ ci, op.title, x.id, op.name, args, geom.Point{ .x = state.view.cx, .y = state.view.cy } }) catch {
+    const id = act(.addGenerated, .{ ci, op.title, x.id, op.name, args, geom.Point{ .x = doc.state.view.cx, .y = doc.state.view.cy } }) catch {
         tell("It could not be placed. ");
         return;
     };
-    if (right) |r| if (state.model.generatedPtr(id)) |g| if (gen_objects.genCache(g.*)) |gc| {
-        _ = hist.join(&state.model, .moveGenerated, .{ id, geom.Point{ .x = r + 10 - gc.box.x0, .y = 0 } }) catch {};
+    if (right) |r| if (doc.state.model.generatedPtr(id)) |g| if (gen_objects.genCache(g.*)) |gc| {
+        _ = doc.hist.join(&doc.state.model, .moveGenerated, .{ id, geom.Point{ .x = r + 10 - gc.box.x0, .y = 0 } }) catch {};
     };
-    state.context = .{ .generated = id };
+    doc.state.context = .{ .generated = id };
     // The part's canvas brought forward, where it now stands.
-    for (0..docviews.max_views) |k| if (vl.open[k] and vl.views[k].kind == .canvas and !vl.views[k].solid and vl.views[k].part == curPartId() and viewSpace(@intCast(k)) == ci) {
+    for (0..docviews.max_views) |k| if (vl.open[k] and vl.views[k].kind == .canvas and !vl.views[k].solid and vl.views[k].part == doc.curPartId() and viewSpace(@intCast(k)) == ci) {
         vl.select(@intCast(k));
         break;
     };
@@ -6680,11 +6375,11 @@ fn extensionView(v: u8) void {
 /// Moves the chosen generated object the way an arrow points, by the
 /// nudge step.
 fn moveGeneratedKey(code: dvui.enums.Key) bool {
-    const id = switch (state.context) {
+    const id = switch (doc.state.context) {
         .generated => |id| id,
         else => return false,
     };
-    const g = state.model.generatedPtr(id) orelse return false;
+    const g = doc.state.model.generatedPtr(id) orelse return false;
     const d: geom.Point = switch (code) {
         .up => .{ .x = 0, .y = nudge_mm },
         .down => .{ .x = 0, .y = -nudge_mm },
@@ -6716,10 +6411,10 @@ pub var space_keys: [8]struct { si: usize = std.math.maxInt(usize), rev: u64 = 0
 /// Space `space`'s generated objects, seen from above where they stand;
 /// the chosen one marked.
 fn drawGenerated(area: dvui.Rect.Physical, space: usize) void {
-    for (state.model.spaces.items[space].generated.items) |g| {
+    for (doc.state.model.spaces.items[space].generated.items) |g| {
         const gc = gen_objects.genCache(g) orelse continue;
         manufacture_view.drawMeshTop(area, gc.top, g.at, 0, gc.colour.color);
-        const sel = switch (state.context) {
+        const sel = switch (doc.state.context) {
             .generated => |id| id == g.id,
             else => false,
         };
@@ -6900,9 +6595,6 @@ const overlay_gap = 6;
 /// How opaque an overlay's background is.
 const overlay_alpha = 0.84;
 
-/// The canvas's rectangle in logical pixels, from the last frame: overlays
-/// anchor to it.
-pub var canvas_rect: dvui.Rect = .{};
 /// The views' whole region below the top tabs (logical): what the ghost
 /// panes lie over and prompts centre on, whatever the splits.
 var region_rect: dvui.Rect = .{};
@@ -7072,7 +6764,7 @@ fn overlays() !void {
         var o = ghost_pane.begin(&tree_pane, tree_pane.slid(.{ .x = c.x, .y = c.y, .w = tree_pane.size, .h = @max(60, c.h - bottom) }), 1);
         defer o.end();
         browser_pane.browserModes();
-        if (inspector.open and !canvas_prompt) inspector.tree(title_bar.inspectorHost(), state.gpa) else browser_pane.treeContent();
+        if (inspector.open and !canvas_prompt) inspector.tree(title_bar.inspectorHost(), doc.state.gpa) else browser_pane.treeContent();
     }
     {
         // The right edge's pane, over the canvas's right side.
@@ -7081,7 +6773,7 @@ fn overlays() !void {
         if (props_pane.drawn()) {
             var o = ghost_pane.begin(&props_pane, props_pane.slid(.{ .x = x, .y = c.y, .w = props_pane.size, .h = h }), 4);
             defer o.end();
-            if (inspector.open and !canvas_prompt) inspector.details(title_bar.inspectorHost(), state.gpa) else try propertiesBody();
+            if (inspector.open and !canvas_prompt) inspector.details(title_bar.inspectorHost(), doc.state.gpa) else try propertiesBody();
         }
     }
     if (bottom_pane.drawn()) {
@@ -7100,7 +6792,7 @@ fn overlays() !void {
     }
     if (export_prompt) exportPrompt();
     if (layout_prompt) layoutPrompt();
-    if (ext_open_pending and open_parts.items.len > 0 and !state.model.isEmptyPart()) {
+    if (ext_open_pending and doc.open_parts.items.len > 0 and !doc.state.model.isEmptyPart()) {
         ext_open_pending = false;
         showExtension(wasm_widgets.chosen);
         // GRAVEN_PROJECT=1: a sketch projected into the placed object.
@@ -7108,7 +6800,7 @@ fn overlays() !void {
     }
     if (image_prompt) imagePrompt();
     if (file_prompt) |kind| filePrompt(kind);
-    if (constrain_prompt != null) constrainPromptWindow();
+    if (doc.constrain_prompt != null) constrainPromptWindow();
     if (leave_prompt) |p| leavePrompt(p);
     if (no_project_part != null and file_prompt == null) noProjectPrompt();
     if (recovery != null) recoveryPrompt();
@@ -7148,8 +6840,8 @@ pub const ExprTarget = union(enum) {
 
     pub fn content(t: ExprTarget) []const u8 {
         return switch (t) {
-            .tile_track => |tt| state.model.tileTrackText(dvui.currentWindow().arena(), tt.tile, tt.track) catch "",
-            .run => |r| state.model.flowItems(r.parent, r.region)[r.item].what.run.content,
+            .tile_track => |tt| doc.state.model.tileTrackText(dvui.currentWindow().arena(), tt.tile, tt.track) catch "",
+            .run => |r| doc.state.model.flowItems(r.parent, r.region)[r.item].what.run.content,
         };
     }
 
@@ -7164,7 +6856,7 @@ pub const ExprTarget = union(enum) {
     pub fn isMath(t: ExprTarget) bool {
         return switch (t) {
             .tile_track => false,
-            .run => |r| state.model.flowItems(r.parent, r.region)[r.item].what.run.equation,
+            .run => |r| doc.state.model.flowItems(r.parent, r.region)[r.item].what.run.equation,
         };
     }
 
@@ -7178,25 +6870,20 @@ pub const ExprTarget = union(enum) {
 pub fn exprTarget() ?ExprTarget {
     // In a sheet view: the selected cell, through its key's slot.
     if (activeKind() == .sheet) return sheet_view.sheetCellTarget();
-    if (canvas_eq) |q| if (eq_edit.eqContent(q) != null) return q.target;
+    if (doc.canvas_eq) |q| if (eq_edit.eqContent(q) != null) return q.target;
     if (eq_edit.equationEdited()) |e| return .{ .run = .{ .parent = e.parent, .region = e.region, .item = e.item } };
-    return switch (state.context) {
+    return switch (doc.state.context) {
         .tile => |id| if (exprTrackOf(id)) |tr| .{ .tile_track = .{ .tile = id, .track = tr } } else null,
         .region => if (flow_edit.runAtCursor()) |r| .{ .run = .{ .parent = r.parent, .region = r.region, .item = r.item } } else null,
         else => null,
     };
 }
 
-/// The tile track the expression line edits, when the context is a tile
-/// whose prototype has it; else its first track with text in it; else its
-/// first track.
-var expr_track: layout.model.ObjectId = .none;
-
 pub fn exprTrackOf(id: TileId) ?layout.model.ObjectId {
-    const tracks = state.model.prototypeOf(id).tracks;
+    const tracks = doc.state.model.prototypeOf(id).tracks;
     if (tracks.len == 0) return null;
-    for (tracks) |tt| if (tt.id == expr_track) return tt.id;
-    for (tracks) |tt| if (state.model.tileFlow(id, tt.id)) |f| if (f.items.items.len > 0) return tt.id;
+    for (tracks) |tt| if (tt.id == doc.expr_track) return tt.id;
+    for (tracks) |tt| if (doc.state.model.tileFlow(id, tt.id)) |f| if (f.items.items.len > 0) return tt.id;
     return tracks[0].id;
 }
 
@@ -7258,7 +6945,7 @@ fn expressionLine() !void {
     const content = target.content();
     if (key != expr_prev_key) {
         expr_prev.clearRetainingCapacity();
-        try expr_prev.appendSlice(state.gpa, content);
+        try expr_prev.appendSlice(doc.state.gpa, content);
         expr_prev_key = key;
     }
 
@@ -7323,14 +7010,14 @@ fn expressionLine() !void {
         // starts from the new run's own.
         if (!std.mem.eql(u8, te.textGet(), content)) te.textSet(content, false);
         expr_prev.clearRetainingCapacity();
-        try expr_prev.appendSlice(state.gpa, content);
+        try expr_prev.appendSlice(doc.state.gpa, content);
         if (eq_edit.focus_expression_at) |at| setCursor(te, @min(at, te.textGet().len));
         eq_edit.focus_expression_at = null;
     }
     const focused = te.data().id == dvui.focusedWidgetId();
     // Equation mode ends when the keyboard goes elsewhere (a click on the
     // canvas, another field).
-    if (equation_edit) |*eq| {
+    if (doc.equation_edit) |*eq| {
         if (focused) eq.shown = true else if (eq.shown) {
             te.deinit();
             eq_edit.leaveEquation(false);
@@ -7353,7 +7040,7 @@ fn expressionLine() !void {
     }
     comp.clearRetainingCapacity();
     if (focused and comp_dismissed_at == null) if (partialCommand(te.textGet(), cursor)) |part| {
-        try glyphic.symbols.completions(state.gpa, part.prefix, &comp);
+        try glyphic.symbols.completions(doc.state.gpa, part.prefix, &comp);
         if (comp.items.len > comp_max) comp.shrinkRetainingCapacity(comp_max);
         // Nothing to offer once the name is complete and alone.
         if (comp.items.len == 1 and std.mem.eql(u8, comp.items[0].name, part.prefix)) comp.clearRetainingCapacity();
@@ -7369,7 +7056,7 @@ fn expressionLine() !void {
     const changed = !std.mem.eql(u8, text, content);
     if (changed) try target.store(text);
     expr_prev.clearRetainingCapacity();
-    try expr_prev.appendSlice(state.gpa, text);
+    try expr_prev.appendSlice(doc.state.gpa, text);
     te.deinit();
 
     if (comp.items.len > 0) completionList(entry_rect);
@@ -7423,11 +7110,11 @@ fn completionList(entry: dvui.Rect.Physical) void {
 }
 
 fn firstSyntaxProblem(target: ExprTarget) ?layout.render.Syntax {
-    for (state.solved.items, 0..) |*p, pk| for (p.issues) |i| {
-        const pi = state.model.parentAt(pk);
+    for (doc.state.solved.items, 0..) |*p, pk| for (p.issues) |i| {
+        const pi = doc.state.model.parentAt(pk);
         if (i.kind != .markup_error) continue;
         const hit = switch (target) {
-            .tile_track => |tt| i.tile == tt.tile and i.slot != null and if (state.model.tileTrackIndex(tt.tile, tt.track)) |k| i.slot.? == k else false,
+            .tile_track => |tt| i.tile == tt.tile and i.slot != null and if (doc.state.model.tileTrackIndex(tt.tile, tt.track)) |k| i.slot.? == k else false,
             .run => |r| r.parent.eql(pi) and i.region == r.region and i.item == r.item,
         };
         if (hit) return i.syntax;
@@ -7482,7 +7169,7 @@ fn setCursor(te: *dvui.TextEntryWidget, at: usize) void {
 /// when `back`), in its field order: a structure's head, then its fields
 /// (an empty one between its braces), as glyphic parses the line.
 fn nextSlot(te: *dvui.TextEntryWidget, math: bool, back: bool) void {
-    const gpa = state.gpa;
+    const gpa = doc.state.gpa;
     const text = te.textGet();
     const cur = te.textLayout.selection.cursor;
     var e = glyphic.Expr.init(gpa) catch return;
@@ -7507,7 +7194,7 @@ fn nextSlot(te: *dvui.TextEntryWidget, math: bool, back: bool) void {
 /// Whether a placed tile on panel `pi` belongs to the context, for canvas
 /// highlighting.
 fn inContext(pi: Parent, t: layout.place.PlacedTile) bool {
-    return inContextOf(state.context, pi, t);
+    return inContextOf(doc.state.context, pi, t);
 }
 
 /// Whether context `ctx` takes in placed tile `t` (on `pi`).
@@ -7517,11 +7204,11 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
         .row => |r| r.parent.eql(pi) and t.region == r.region and t.row == r.row,
         .region => |r| r.parent.eql(pi) and t.region == r.region,
         // Every tile made from the prototype.
-        .prototype => |p| state.model.tileConst(t.id).prototype == p,
+        .prototype => |p| doc.state.model.tileConst(t.id).prototype == p,
         // Every instance bound to the grid.
-        .grid => |g| g.parent.eql(pi) and t.grid != null and if (state.model.gridInstanceOf(t.id)) |at| at.grid == g.index else false,
+        .grid => |g| g.parent.eql(pi) and t.grid != null and if (doc.state.model.gridInstanceOf(t.id)) |at| at.grid == g.index else false,
         // A flow's tiles: those in its tracks.
-        .flow => |id| if (state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
+        .flow => |id| if (doc.state.model.trackFlow(pi, t.region)) |f| f.id == id else false,
         // A sheet's keys: those of its rows.
         .sheet => |id| sheet_view.sheetCovers(id, t.id),
         .file, .worksheet, .space, .panel, .art, .group, .selection, .view, .layer, .image, .guide, .sketch, .sketches, .sketch_def, .prototypes, .flows, .sheets, .styles, .style, .templates, .template, .processes, .process, .plans, .plan, .materials, .material, .figures, .figure_def, .image_files, .image_file, .references3d, .reference3d, .generated, .figure_place, .constraints, .constraint, .table, .extensions, .extension => false,
@@ -7530,11 +7217,11 @@ fn inContextOf(ctx: Context, pi: Parent, t: layout.place.PlacedTile) bool {
 
 /// The context's extents on the worksheet, mm.
 fn contextExtents() geom.Box {
-    switch (state.context) {
-        .file, .worksheet, .prototypes => return if (openCanvas()) contentExtents() else state.model.sheet.box(),
+    switch (doc.state.context) {
+        .file, .worksheet, .prototypes => return if (openCanvas()) contentExtents() else doc.state.model.sheet.box(),
         .space => return contentExtents(),
-        .panel => |pi| return state.model.panels.items[pi].box(),
-        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, state.model.panels.items[l.panel].art.items[l.index].box()),
+        .panel => |pi| return doc.state.model.panels.items[pi].box(),
+        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, doc.state.model.panels.items[l.panel].art.items[l.index].box()),
         .view => |v| if (insetAt(v.space, v.index)) |sv| {
             const b = insetBox(sv);
             if (!b.isEmpty()) return withNameRoom(b);
@@ -7544,10 +7231,10 @@ fn contextExtents() geom.Box {
         // a definition (its uses in the shown space): what Reveal shows.
         .sketch, .figure_place, .group, .region, .sketch_def, .figure_def => if (revealBox()) |b| return b,
         // A flow: its tracks in the shown space.
-        .flow => |id| if (state.model.flowIndex(id)) |fi| {
+        .flow => |id| if (doc.state.model.flowIndex(id)) |fi| {
             var fb: geom.Box = .empty;
-            for (state.model.flows.items[fi].tracks.items) |tid| if (state.model.trackById(tid)) |t| {
-                if (state.model.spaceOfParent(t.parent) != shown_space) continue;
+            for (doc.state.model.flows.items[fi].tracks.items) |tid| if (doc.state.model.trackById(tid)) |t| {
+                if (doc.state.model.spaceOfParent(t.parent) != doc.shown_space) continue;
                 for (trackOutline(t.parent, t.region)) |q| fb = fb.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
             };
             if (!fb.isEmpty()) return fb;
@@ -7555,46 +7242,42 @@ fn contextExtents() geom.Box {
         else => {},
     }
     var b: geom.Box = .empty;
-    for (state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
-        const pi = state.model.parentAt(k);
+    for (doc.state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
+        const pi = doc.state.model.parentAt(k);
         if (inContext(pi, t)) b = b.join(sheet_view.onSheet(pi, t.pitch_box));
     };
-    return if (b.isEmpty()) state.model.sheet.box() else b;
+    return if (b.isEmpty()) doc.state.model.sheet.box() else b;
 }
 
 /// What the canvas holds, on the worksheet frame: every panel's solved
 /// content, or the canvas's first view when it holds nothing.
 fn contentExtents() geom.Box {
     var b = spaceExtents();
-    if (state.model.spaces.items.len > shown_space) if (state.model.spaces.items[shown_space].bound) |fb| {
+    if (doc.state.model.spaces.items.len > doc.shown_space) if (doc.state.model.spaces.items[doc.shown_space].bound) |fb| {
         b = b.join(fb);
     };
     return if (b.isEmpty()) canvas_view else b;
 }
 
-/// The canvas area this frame, the part of it the overlays leave clear
-/// (device pixels) and the rulers' width.
-pub var canvas_free: ?struct { area: dvui.Rect.Physical, free: dvui.Rect.Physical, rw: f32 } = null;
-
 /// The zoom (device pixels per mm) at which box `b` fills the clear part
 /// of the canvas, room left for the rulers.
 fn fitPpm(b: geom.Box) f64 {
-    const cf = canvas_free orelse return state.view.ppm;
+    const cf = doc.canvas_free orelse return doc.state.view.ppm;
     // Where the overlays leave too little (a narrow window), into the
     // whole canvas instead.
     const w = @max(cf.free.w - 2.5 * cf.rw, 0.5 * cf.area.w);
     const h = @max(cf.free.h - 2.5 * cf.rw, 0.5 * cf.area.h);
     const z = 0.96 * @min(w / @max(b.width(), 1e-6), h / @max(b.height(), 1e-6));
-    return if (std.math.isFinite(z) and z > 0) z else state.view.ppm;
+    return if (std.math.isFinite(z) and z > 0) z else doc.state.view.ppm;
 }
 
 /// Puts worksheet point `p` at the centre of the clear part of the canvas.
 fn centreOn(p: geom.Point) void {
-    const cf = canvas_free orelse return;
+    const cf = doc.canvas_free orelse return;
     const dx = (cf.free.x + cf.free.w / 2) - (cf.area.x + cf.area.w / 2);
     const dy = (cf.free.y + cf.free.h / 2) - (cf.area.y + cf.area.h / 2);
-    state.view.cx = p.x - dx / state.view.ppm;
-    state.view.cy = p.y + dy / state.view.ppm;
+    doc.state.view.cx = p.x - dx / doc.state.view.ppm;
+    doc.state.view.cy = p.y + dy / doc.state.view.ppm;
 }
 
 /// Text is legible on screen when its x-height there is at least this,
@@ -7624,13 +7307,13 @@ fn frameEdit() void {
             len.* += 1;
         }
     }.f;
-    const tile_id: ?layout.model.TileId = if (canvas_eq) |q| switch (q.target) {
+    const tile_id: ?layout.model.TileId = if (doc.canvas_eq) |q| switch (q.target) {
         .tile_track => |tt| tt.tile,
         else => null,
-    } else if (track_cursor == null and state.context == .tile) state.context.tile else null;
+    } else if (doc.track_cursor == null and doc.state.context == .tile) doc.state.context.tile else null;
     if (tile_id) |id| {
-        for (state.solved.items, 0..) |*pl, k| for (pl.tiles) |t| if (t.id == id) {
-            const pi = state.model.parentAt(k);
+        for (doc.state.solved.items, 0..) |*pl, k| for (pl.tiles) |t| if (t.id == id) {
+            const pi = doc.state.model.parentAt(k);
             const b = sheet_view.onSheet(pi, t.pitch_box);
             add(&units, &n, b);
             focus = .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
@@ -7639,7 +7322,7 @@ fn frameEdit() void {
                 cap = @max(cap orelse 0, mainCap(l.render));
             };
         };
-    } else if (track_cursor) |c| {
+    } else if (doc.track_cursor) |c| {
         const stops = flow_edit.flowStops(c.parent, c.region);
         const at: ?struct { parent: Parent, segment: usize, along: f64 } = if (flow_edit.stopAt(stops, c.index, c.offset)) |k|
             .{ .parent = stops[k].parent, .segment = stops[k].segment, .along = stops[k].along }
@@ -7673,7 +7356,7 @@ fn frameEdit() void {
         return;
     };
     if (pi_edit) |pi| if (pi.panelIndex()) |i| add(&units, &n, panelBox(i));
-    add(&units, &n, if (openCanvas()) contentExtents() else state.model.sheet.box());
+    add(&units, &n, if (openCanvas()) contentExtents() else doc.state.model.sheet.box());
     const c = cap orelse 0;
     if (!(c > 0)) {
         zoomToContext();
@@ -7688,21 +7371,21 @@ fn frameEdit() void {
         if (z < legible) continue;
         if (k == n) {
             // The page (or all of the canvas) fits: shown whole.
-            state.view.fit = u;
+            doc.state.view.fit = u;
             tell("Framed: all of it, legible. ");
         } else {
             // A smaller unit: shown whole, but zoomed in no further than a
             // little past legible, so what is round it shows too.
-            state.view.fit = null;
-            state.view.ppm = @min(z, 1.25 * legible);
+            doc.state.view.fit = null;
+            doc.state.view.ppm = @min(z, 1.25 * legible);
             centreOn(.{ .x = (u.x0 + u.x1) / 2, .y = (u.y0 + u.y1) / 2 });
             tell("Framed: as much as shows legibly. ");
         }
         dvui.refresh(null, @src(), null);
         return;
     }
-    state.view.fit = null;
-    state.view.ppm = legible;
+    doc.state.view.fit = null;
+    doc.state.view.ppm = legible;
     centreOn(fc);
     tell("Framed: the text at a legible size (the window shows less than all of it). ");
     dvui.refresh(null, @src(), null);
@@ -7722,7 +7405,7 @@ fn mainCap(r: *const layout.Render) f64 {
 
 /// Centres the context in the canvas and zooms it to fill the canvas.
 fn zoomToContext() void {
-    state.view.fit = contextExtents();
+    doc.state.view.fit = contextExtents();
 }
 
 /// View › Zoom to fit (0): the workspace's own content fills the view,
@@ -7731,12 +7414,12 @@ fn zoomToContext() void {
 /// axis origin centred at actual size (the owner, 2026-12-07).
 fn zoomToFit() void {
     if (spaceExtents().isEmpty()) {
-        state.view.fit = null;
-        state.view.ppm = display.pxPerMm(dvui.windowNaturalScale());
+        doc.state.view.fit = null;
+        doc.state.view.ppm = display.pxPerMm(dvui.windowNaturalScale());
         centreOn(.{ .x = 0, .y = 0 });
         return;
     }
-    state.view.fit = workspaceContent();
+    doc.state.view.fit = workspaceContent();
 }
 
 /// View › Centre the content: the workspace's content centred in the view,
@@ -7744,7 +7427,7 @@ fn zoomToFit() void {
 fn centreContent() void {
     const b = workspaceContent();
     if (b.isEmpty()) return;
-    state.view.fit = null;
+    doc.state.view.fit = null;
     centreOn(.{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 });
 }
 
@@ -7765,10 +7448,6 @@ fn workspaceContent() geom.Box {
 // out, just enough. Choosing an object in the Browser does this, after
 // bringing up the context that shows it (`bringUpContext`).
 
-/// A reveal waiting for its canvas to be drawn (a tab just opened has no
-/// size yet): applied by `canvas`, to the canvas owner's view.
-var reveal_pending: ?geom.Box = null;
-
 /// The margin a revealed context keeps from the view's edges: this share
 /// of the clear part's smaller side.
 const reveal_margin = 0.08;
@@ -7776,10 +7455,10 @@ const reveal_margin = 0.08;
 /// What the context occupies on the canvas, when it is a thing of its own
 /// there (not the whole canvas or document, nor a thing without a place).
 pub fn revealBox() ?geom.Box {
-    switch (state.context) {
+    switch (doc.state.context) {
         .panel => |pi| {
-            if (pi >= state.model.panels.items.len) return null;
-            return state.model.panels.items[pi].box();
+            if (pi >= doc.state.model.panels.items.len) return null;
+            return doc.state.model.panels.items[pi].box();
         },
         .art, .view, .image, .flow => {
             const b = contextExtents();
@@ -7793,11 +7472,11 @@ pub fn revealBox() ?geom.Box {
         },
         .figure_place => |f| return if (figurePlaceAt(f.space, f.index)) |fp| fp.box() else null,
         .sketch => |sv| {
-            if (sv.space >= state.model.spaces.items.len) return null;
-            const views = state.model.spaces.items[sv.space].sketch_views.items;
+            if (sv.space >= doc.state.model.spaces.items.len) return null;
+            const views = doc.state.model.spaces.items[sv.space].sketch_views.items;
             if (sv.index >= views.len) return null;
             const v = views[sv.index];
-            const si = state.model.sketchIndex(v.sketch) orelse return null;
+            const si = doc.state.model.sketchIndex(v.sketch) orelse return null;
             return sketchUseBox(si, v.at);
         },
         .group => |g| {
@@ -7807,9 +7486,9 @@ pub fn revealBox() ?geom.Box {
         // Tiles: those in the shown space.
         .row, .tile, .grid, .prototype => {
             var b: geom.Box = .empty;
-            for (state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
-                const pi = state.model.parentAt(k);
-                if (state.model.spaces.items.len > 0 and state.model.spaceOfParent(pi) != shown_space) continue;
+            for (doc.state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
+                const pi = doc.state.model.parentAt(k);
+                if (doc.state.model.spaces.items.len > 0 and doc.state.model.spaceOfParent(pi) != doc.shown_space) continue;
                 if (inContext(pi, t)) b = b.join(sheet_view.onSheet(pi, t.pitch_box));
             };
             return if (b.isEmpty()) null else b;
@@ -7817,8 +7496,8 @@ pub fn revealBox() ?geom.Box {
         // A definition: its uses in the shown space.
         .sketch_def, .figure_def => {
             var b: geom.Box = .empty;
-            for (usesOf(dvui.currentWindow().arena(), state.context)) |u| {
-                if (u.space == shown_space) b = b.join(u.box);
+            for (usesOf(dvui.currentWindow().arena(), doc.state.context)) |u| {
+                if (u.space == doc.shown_space) b = b.join(u.box);
             }
             return if (b.isEmpty()) null else b;
         },
@@ -7842,7 +7521,7 @@ const Use = struct { space: usize, box: geom.Box };
 /// the boxes of its uses there joined.
 fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
     var list: std.ArrayList(Use) = .empty;
-    const m = &state.model;
+    const m = &doc.state.model;
     const add = struct {
         fn f(al: std.mem.Allocator, l: *std.ArrayList(Use), space: usize, b: geom.Box) void {
             for (l.items) |*u| if (u.space == space) {
@@ -7863,7 +7542,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
             sketch = m.sketchIndex(m.figures.items[fi].sketch);
         },
         .prototype => {
-            for (state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
+            for (doc.state.solved.items, 0..) |*p, k| for (p.tiles) |t| {
                 const pi = m.parentAt(k);
                 if (!m.hasParent(pi) or !inContextOf(ctx, pi, t)) continue;
                 add(a, &list, if (m.spaces.items.len > 0) m.spaceOfParent(pi) else 0, sheet_view.onSheet(pi, t.pitch_box));
@@ -7880,7 +7559,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
         for (m.panels.items, 0..) |p, pi| if (p.sketch == id) add(a, &list, m.spaceOf(pi), p.box());
         // Grid instances drawn from it (a stamp's shape), or every
         // instance of a grid whose points it gives.
-        for (state.solved.items, 0..) |*placed, k| {
+        for (doc.state.solved.items, 0..) |*placed, k| {
             const pi = m.parentAt(k);
             if (!m.hasParent(pi)) continue;
             for (m.gridsIn(pi)) |g| {
@@ -7916,7 +7595,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
 const StepSig = struct { ctx: u64, cursor: ?flow_edit.TrackCursor, steps: usize };
 
 fn stepSignature() StepSig {
-    return .{ .ctx = state.context.key(), .cursor = track_cursor, .steps = hist.stepCount() };
+    return .{ .ctx = doc.state.context.key(), .cursor = doc.track_cursor, .steps = doc.hist.stepCount() };
 }
 
 /// Set by undo and redo: this frame's moves are not steps.
@@ -7945,8 +7624,8 @@ fn revealStep(from: StepSig) void {
     const moved_cursor = if (now.cursor) |c| if (from.cursor) |f| !std.meta.eql(c, f) else true else false;
     if (now.ctx == from.ctx and !moved_cursor) return;
     if (vl.views[vl.active].kind != .canvas) return;
-    if (track_cursor) |c| {
-        reveal_pending = cursorBox(c) orelse return;
+    if (doc.track_cursor) |c| {
+        doc.reveal_pending = cursorBox(c) orelse return;
         dvui.refresh(null, @src(), null);
     } else if (now.steps == from.steps) {
         // A key that changed the document (Delete) leaves the context
@@ -7967,8 +7646,8 @@ pub fn cursorBox(c: flow_edit.TrackCursor) ?geom.Box {
         const p = flow_edit.cursorPlace(c) orelse return null;
         break :blk .{ .segment = p.segment, .along = p.along };
     };
-    for (state.solved.items, 0..) |*placed, k| {
-        const pi = state.model.parentAt(k);
+    for (doc.state.solved.items, 0..) |*placed, k| {
+        const pi = doc.state.model.parentAt(k);
         if (stop_panel) |sp| if (!sp.eql(pi)) continue;
         for (placed.tracks) |t| {
             if (!t.flow_parent.eql(c.parent) or t.region != c.region or t.track != at.segment) continue;
@@ -7988,15 +7667,15 @@ pub fn cursorBox(c: flow_edit.TrackCursor) ?geom.Box {
 /// frame.
 fn revealContext() void {
     if (vl.views[vl.active].kind != .canvas) return;
-    reveal_pending = revealBox() orelse return;
+    doc.reveal_pending = revealBox() orelse return;
     dvui.refresh(null, @src(), null);
 }
 
 /// Box `b` (worksheet mm) into the canvas `area` now shows, as `reveal`
 /// says.
 fn revealNow(b: geom.Box, area: dvui.Rect.Physical) void {
-    const cf = canvas_free orelse return;
-    if (revealIn(&state.view, b, area, centralArea(cf.free))) dvui.refresh(null, @src(), null);
+    const cf = doc.canvas_free orelse return;
+    if (revealIn(&doc.state.view, b, area, centralArea(cf.free))) dvui.refresh(null, @src(), null);
 }
 
 /// A view's central area: its clear part (what pinned panes leave) less a
@@ -8048,7 +7727,7 @@ pub var mfg_reveal: ?struct { view: u8, box: geom.Box } = null;
 
 /// The space a context lives in, when it lives in one.
 pub fn spaceOfContext(ctx: Context) ?usize {
-    if (state.model.spaces.items.len == 0) return null;
+    if (doc.state.model.spaces.items.len == 0) return null;
     const pi: ?Parent = switch (ctx) {
         .space => |si| .{ .space = si },
         .panel => |pi| .{ .panel = pi },
@@ -8057,7 +7736,7 @@ pub fn spaceOfContext(ctx: Context) ?usize {
         .row => |r| r.parent,
         .grid => |g| g.parent,
         .tile => |id| if (findTile(id)) |f| f.parent else null,
-        .group => |g| return state.model.spaceOfId(g),
+        .group => |g| return doc.state.model.spaceOfId(g),
         .view => |v| return v.space,
         .layer => |l| return l.space,
         .image => |im| return im.space,
@@ -8067,8 +7746,8 @@ pub fn spaceOfContext(ctx: Context) ?usize {
         else => null,
     };
     const p = pi orelse return null;
-    if (!state.model.hasParent(p)) return null;
-    return state.model.spaceOfParent(p);
+    if (!doc.state.model.hasParent(p)) return null;
+    return doc.state.model.spaceOfParent(p);
 }
 
 /// A context chosen in the Browser, brought up in the active window: the
@@ -8091,7 +7770,7 @@ pub fn bringUpContext(ctx: Context) void {
     const want: ?struct { view: docviews.View, space: usize } = switch (ctx) {
         .sheet => |id| .{ .view = .{ .kind = .sheet, .target = @backingInt(id) }, .space = 0 },
         .plan => |id| .{ .view = .{ .kind = .manufacture, .target = @backingInt(id) }, .space = 0 },
-        else => if (spaceOfContext(ctx)) |sp| .{ .view = .{ .target = spaceTarget(sp) }, .space = sp } else if (state.model.spaces.items.len == 0 and revealBox() != null) .{ .view = .{}, .space = 0 } else null,
+        else => if (spaceOfContext(ctx)) |sp| .{ .view = .{ .target = spaceTarget(sp) }, .space = sp } else if (doc.state.model.spaces.items.len == 0 and revealBox() != null) .{ .view = .{}, .space = 0 } else null,
     };
     if (want) |w| {
         const cur = vl.views[vl.active];
@@ -8130,19 +7809,19 @@ fn bringUpUse(leaf: u8, ctx: Context) bool {
     }.f;
     const show = struct {
         fn f(b: geom.Box) bool {
-            reveal_pending = b;
+            doc.reveal_pending = b;
             dvui.refresh(null, @src(), null);
             return true;
         }
     }.f;
     if (vl.open[vl.active] and flat(vl.active)) if (useIn(uses, viewSpace(vl.active))) |u| return show(u.box);
     for (vl.nodes[leaf].tabList()) |t| {
-        if (!partView(t) or !flat(t)) continue;
+        if (!doc.partView(t) or !flat(t)) continue;
         const u = useIn(uses, viewSpace(t)) orelse continue;
         activateView(t);
         return show(u.box);
     }
-    const m = &state.model;
+    const m = &doc.state.model;
     const sketch: ?usize = switch (ctx) {
         .sketch_def => |si| si,
         .figure_def => |fi| if (fi < m.figures.items.len) m.sketchIndex(m.figures.items[fi].sketch) else null,
@@ -8388,7 +8067,7 @@ pub fn docColor(c: dvui.Color) dvui.Color {
 fn setCanvasTheme(t: canvas_theme.Theme) void {
     canvas_theme.current = t;
     setPalette();
-    state.status = switch (t) {
+    doc.state.status = switch (t) {
         .light_table => "Canvas theme: Light Table (white light under the layers). ",
         .black_light_table => "Canvas theme: Black Light Table (near-UV light; emphasis fluoresces). ",
     };
@@ -8416,17 +8095,12 @@ const ViewSlot = struct {
     space: usize = 0,
     flat: ?Flat = null,
     rect: dvui.Rect = .{},
-    free: @TypeOf(canvas_free) = null,
+    free: @TypeOf(doc.canvas_free) = null,
     px: ?dvui.Rect.Physical = null,
 };
 
 /// Each canvas view's state while the canvas's state is another's.
 pub var view_slots: [docviews.max_views]ViewSlot = @splat(.{});
-
-/// The canvas view whose state the canvas's is: the active view when it
-/// is a canvas, else the last canvas view active (a sheet beside it shows
-/// its edits there); none when no canvas view is open.
-var canvas_owner: u8 = 0;
 
 /// A press in an inactive view, taken at the end of the frame.
 pub var view_to_activate: ?u8 = null;
@@ -8438,19 +8112,19 @@ pub fn activeKind() docviews.Kind {
 /// Exchanges the canvas's state with view `i`'s slot (twice: as it was).
 fn swapView(i: u8) void {
     const sl = &view_slots[i];
-    if (sl.flat == null) sl.flat = .{ .arena = .init(state.gpa) };
-    std.mem.swap(View, &state.view, &sl.view);
-    std.mem.swap(usize, &shown_space, &sl.space);
-    std.mem.swap(Flat, &state.flat, &sl.flat.?);
-    std.mem.swap(dvui.Rect, &canvas_rect, &sl.rect);
-    std.mem.swap(@TypeOf(canvas_free), &canvas_free, &sl.free);
-    std.mem.swap(?dvui.Rect.Physical, &canvas_px, &sl.px);
+    if (sl.flat == null) sl.flat = .{ .arena = .init(doc.state.gpa) };
+    std.mem.swap(View, &doc.state.view, &sl.view);
+    std.mem.swap(usize, &doc.shown_space, &sl.space);
+    std.mem.swap(Flat, &doc.state.flat, &sl.flat.?);
+    std.mem.swap(dvui.Rect, &doc.canvas_rect, &sl.rect);
+    std.mem.swap(@TypeOf(doc.canvas_free), &doc.canvas_free, &sl.free);
+    std.mem.swap(?dvui.Rect.Physical, &doc.canvas_px, &sl.px);
 }
 
 /// Makes canvas view `to` the owner of the canvas's state; the one before
 /// keeps its own in its slot.
 fn takeCanvas(to: u8) void {
-    const from = canvas_owner;
+    const from = doc.canvas_owner;
     if (to == from) return;
     if (from == docviews.none or !vl.open[from]) {
         // Nothing to keep: the canvas's state is the new owner's.
@@ -8463,15 +8137,15 @@ fn takeCanvas(to: u8) void {
         view_slots[from] = view_slots[to];
         view_slots[to] = .{};
     }
-    canvas_owner = to;
-    if (shown_space >= @max(1, state.model.spaces.items.len)) shown_space = 0;
+    doc.canvas_owner = to;
+    if (doc.shown_space >= @max(1, doc.state.model.spaces.items.len)) doc.shown_space = 0;
 }
 
 /// Makes view `to` the active one (a canvas view takes the canvas's
 /// state too).
 pub fn activateView(to: u8) void {
     // Its part the current one.
-    _ = enterViewPart(to);
+    _ = doc.enterViewPart(to);
     // A 3D view draws no flat canvas: the canvas's state stays with the
     // 2D view that has it (a 3D view looks at its space through its slot).
     if (vl.views[to].kind == .canvas and !vl.views[to].solid) {
@@ -8479,12 +8153,12 @@ pub fn activateView(to: u8) void {
         // A context in another space (a flow's galley, a caption in a
         // sketch's space) would take the view back to it: the context is
         // the view's space.
-        const want = shown_space;
+        const want = doc.shown_space;
         followContext();
-        if (shown_space != want) {
-            shown_space = want;
-            track_cursor = null;
-            state.context = workspaceContext();
+        if (doc.shown_space != want) {
+            doc.shown_space = want;
+            doc.track_cursor = null;
+            doc.state.context = workspaceContext();
         }
     }
     vl.select(to);
@@ -8500,8 +8174,8 @@ fn resetViews() void {
         if (sl.flat) |*f| f.arena.deinit();
         sl.* = .{};
     }
-    vl = docviews.Layout.init(.{ .part = curPartId() });
-    canvas_owner = 0;
+    vl = docviews.Layout.init(.{ .part = doc.curPartId() });
+    doc.canvas_owner = 0;
     view_to_activate = null;
     view_preview = @splat(false);
 }
@@ -8514,9 +8188,6 @@ pub var view_preview: [docviews.max_views]bool = @splat(false);
 /// A tab just opened, to be fitted to what its space holds when it is
 /// first drawn.
 var fit_content: [docviews.max_views]bool = @splat(false);
-/// The history's step count when last looked at, to see work done.
-var preview_steps: usize = 0;
-
 /// The preview tab of window `leaf`, if it has one.
 fn previewIn(leaf: u8) ?u8 {
     for (vl.nodes[leaf].tabList()) |t| if (view_preview[t]) return t;
@@ -8525,9 +8196,9 @@ fn previewIn(leaf: u8) ?u8 {
 
 /// Work in the active view makes it permanent.
 fn keepWorkedPreview() void {
-    const n = hist.stepCount();
-    if (n != preview_steps) {
-        preview_steps = n;
+    const n = doc.hist.stepCount();
+    if (n != doc.preview_steps) {
+        doc.preview_steps = n;
         if (vl.active < docviews.max_views) view_preview[vl.active] = false;
     }
 }
@@ -8543,7 +8214,7 @@ var opened_new = false;
 pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) ?u8 {
     opened_new = false;
     for (vl.nodes[leaf].tabList()) |t| {
-        if (vl.views[t].kind != view.kind or vl.views[t].solid != view.solid or !partView(t)) continue;
+        if (vl.views[t].kind != view.kind or vl.views[t].solid != view.solid or !doc.partView(t)) continue;
         if (if (view.kind == .canvas) viewSpace(t) == space else vl.views[t].target == view.target) {
             if (!preview) view_preview[t] = false;
             activateView(t);
@@ -8556,23 +8227,23 @@ pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) 
         tell("No more viewports fit. ");
         return null;
     };
-    vl.views[nv].part = curPartId();
+    vl.views[nv].part = doc.curPartId();
     vl.active = from;
     // A flow's galley opens on its first lines, its width across.
     const gw = layout.model.Model.galley_width;
     const galley_fit: geom.Box = .{ .x0 = -8, .y0 = -gw * 0.62, .x1 = gw + 8, .y1 = 8 };
-    const galley = space < state.model.spaces.items.len and state.model.spaces.items[space].galley != .none;
+    const galley = space < doc.state.model.spaces.items.len and doc.state.model.spaces.items[space].galley != .none;
     // A canvas or a sketch's own space opens on its origin at actual size
     // (the owner, 2026-12-07; from 2026-12-05 it opened with what it held
     // fitted); a galley on its first lines; any other space (a frame, a
     // page) with what it holds fitted, measured when it is first drawn.
-    const at_origin = !galley and (state.model.isCanvas(space) or state.model.isHome(space));
+    const at_origin = !galley and (doc.state.model.isCanvas(space) or doc.state.model.isHome(space));
     if (view.kind == .canvas) view_slots[nv] = .{ .view = if (at_origin) originView() else .{ .fit = if (galley) galley_fit else null }, .space = space };
     fit_content[nv] = view.kind == .canvas and !galley and !at_origin;
     opened_new = true;
     view_preview[nv] = preview;
     // What was done to open it is not work in it.
-    preview_steps = hist.stepCount();
+    doc.preview_steps = doc.hist.stepCount();
     activateView(nv);
     if (old) |o| {
         vl.placeTab(nv, o);
@@ -8583,27 +8254,27 @@ pub fn openInWindow(leaf: u8, view: docviews.View, space: usize, preview: bool) 
 
 /// A space's ID as a view's target, and back.
 pub fn spaceTarget(space: usize) u32 {
-    if (space >= state.model.spaces.items.len) return 0;
-    return @backingInt(state.model.spaces.items[space].id);
+    if (space >= doc.state.model.spaces.items.len) return 0;
+    return @backingInt(doc.state.model.spaces.items[space].id);
 }
 
 fn targetSpace(target: u32) usize {
-    for (state.model.spaces.items, 0..) |sp, i| if (@backingInt(sp.id) == target) return i;
+    for (doc.state.model.spaces.items, 0..) |sp, i| if (@backingInt(sp.id) == target) return i;
     return 0;
 }
 
 /// The space canvas view `i` shows.
 pub fn viewSpace(i: u8) usize {
-    return if (i == canvas_owner) shown_space else view_slots[i].space;
+    return if (i == doc.canvas_owner) doc.shown_space else view_slots[i].space;
 }
 
 /// The layout with where each canvas view looks now, for writing.
 fn syncViews() void {
     for (0..docviews.max_views) |k| {
         const i: u8 = @intCast(k);
-        if (!partView(i) or vl.views[i].kind != .canvas) continue;
-        const v: View = if (i == canvas_owner) state.view else view_slots[i].view;
-        vl.views[i] = .{ .kind = .canvas, .target = spaceTarget(viewSpace(i)), .cx = v.cx, .cy = v.cy, .ppm = v.ppm, .part = curPartId() };
+        if (!doc.partView(i) or vl.views[i].kind != .canvas) continue;
+        const v: View = if (i == doc.canvas_owner) doc.state.view else view_slots[i].view;
+        vl.views[i] = .{ .kind = .canvas, .target = spaceTarget(viewSpace(i)), .cx = v.cx, .cy = v.cy, .ppm = v.ppm, .part = doc.curPartId() };
     }
 }
 
@@ -8612,15 +8283,15 @@ var views_bytes: []u8 = &.{};
 /// The layout encoded, for the file (owned here until the next write).
 fn encodeViews() []const u8 {
     syncViews();
-    state.gpa.free(views_bytes);
+    doc.state.gpa.free(views_bytes);
     var l = partLayout();
     // The Browser's folds go with them.
     var folds: std.ArrayList(docviews.Fold) = .empty;
-    defer folds.deinit(state.gpa);
-    var it = state.expanded.iterator();
-    while (it.next()) |kv| folds.append(state.gpa, .{ .key = kv.key_ptr.*, .open = kv.value_ptr.open, .at = kv.value_ptr.at, .branch_open = kv.value_ptr.branch_open, .branch_at = kv.value_ptr.branch_at }) catch {};
+    defer folds.deinit(doc.state.gpa);
+    var it = doc.state.expanded.iterator();
+    while (it.next()) |kv| folds.append(doc.state.gpa, .{ .key = kv.key_ptr.*, .open = kv.value_ptr.open, .at = kv.value_ptr.at, .branch_open = kv.value_ptr.branch_open, .branch_at = kv.value_ptr.branch_at }) catch {};
     l.folds = folds.items;
-    views_bytes = layout.native.encodeValue(state.gpa, docviews.Layout, l) catch &.{};
+    views_bytes = layout.native.encodeValue(doc.state.gpa, docviews.Layout, l) catch &.{};
     return views_bytes;
 }
 
@@ -8629,23 +8300,23 @@ fn encodeViews() []const u8 {
 fn partLayout() docviews.Layout {
     var others = false;
     for (0..docviews.max_views) |k| {
-        if (vl.open[k] and !partView(k)) others = true;
+        if (vl.open[k] and !doc.partView(k)) others = true;
     }
     if (!others) return vl;
     var out: ?docviews.Layout = null;
     for (0..docviews.max_views) |k| {
-        if (!partView(k)) continue;
+        if (!doc.partView(k)) continue;
         if (out) |*l| {
             _ = l.addTab(l.active, vl.views[k]);
         } else out = .init(vl.views[k]);
     }
-    return out orelse .init(.{ .target = spaceTarget(shown_space), .part = curPartId() });
+    return out orelse .init(.{ .target = spaceTarget(doc.shown_space), .part = doc.curPartId() });
 }
 
 /// Whether a part other than the current one has a view open.
 fn otherPartsShown() bool {
     for (0..docviews.max_views) |k| {
-        if (vl.open[k] and !partView(k)) return true;
+        if (vl.open[k] and !doc.partView(k)) return true;
     }
     return false;
 }
@@ -8653,13 +8324,13 @@ fn otherPartsShown() bool {
 /// The layout a file kept, if it is sound: each view where it looked. A
 /// sheet view whose sheet is gone shows the canvas instead.
 fn loadViews(bytes: []const u8) void {
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const decoded: ?docviews.Layout = if (bytes.len == 0) null else layout.native.decodeValue(arena.allocator(), docviews.Layout, bytes) catch null;
     // The Browser as it was left.
-    state.expanded.clearRetainingCapacity();
+    doc.state.expanded.clearRetainingCapacity();
     if (decoded) |d| for (d.folds) |f| {
-        state.expanded.put(state.gpa, f.key, .{ .open = f.open, .at = f.at, .branch_open = f.branch_open, .branch_at = f.branch_at }) catch {};
+        doc.state.expanded.put(doc.state.gpa, f.key, .{ .open = f.open, .at = f.at, .branch_open = f.branch_open, .branch_at = f.branch_at }) catch {};
         browser_pane.fold_clock = @max(browser_pane.fold_clock, @max(f.at, f.branch_at));
     };
     // Beside other parts: it shows in the tab it was given (`install`).
@@ -8670,16 +8341,16 @@ fn loadViews(bytes: []const u8) void {
     if (!got.valid()) return;
     vl = got;
     // Its views are its own, whatever part they were before.
-    for (&vl.views) |*v| v.part = curPartId();
-    canvas_owner = docviews.none;
+    for (&vl.views) |*v| v.part = doc.curPartId();
+    doc.canvas_owner = docviews.none;
     // The canvas's state goes to the active view if it is a canvas, else
     // the first canvas view.
     var owner: u8 = docviews.none;
     for (0..docviews.max_views) |k| {
         const i: u8 = @intCast(k);
         if (!vl.open[i]) continue;
-        if (vl.views[i].kind == .sheet and state.model.sheetIndex(@fromBackingInt(@intCast(vl.views[i].target))) == null) vl.views[i] = .{ .part = curPartId() };
-        if (vl.views[i].kind == .manufacture and state.model.planIndex(@fromBackingInt(@intCast(vl.views[i].target))) == null) vl.views[i] = .{ .part = curPartId() };
+        if (vl.views[i].kind == .sheet and doc.state.model.sheetIndex(@fromBackingInt(@intCast(vl.views[i].target))) == null) vl.views[i] = .{ .part = doc.curPartId() };
+        if (vl.views[i].kind == .manufacture and doc.state.model.planIndex(@fromBackingInt(@intCast(vl.views[i].target))) == null) vl.views[i] = .{ .part = doc.curPartId() };
         if (vl.views[i].kind == .canvas and (owner == docviews.none or i == vl.active)) owner = i;
     }
     for (0..docviews.max_views) |k| {
@@ -8688,24 +8359,24 @@ fn loadViews(bytes: []const u8) void {
         const v = vl.views[i];
         const look: View = if (v.ppm > 0) .{ .cx = v.cx, .cy = v.cy, .ppm = v.ppm } else originView();
         if (i == owner) {
-            state.view = look;
-            shown_space = targetSpace(v.target);
+            doc.state.view = look;
+            doc.shown_space = targetSpace(v.target);
         } else view_slots[i] = .{ .view = look, .space = targetSpace(v.target) };
     }
-    canvas_owner = owner;
+    doc.canvas_owner = owner;
 }
 
 /// A view's tab label: its space's or sheet's name (numbered when two
 /// show one).
 fn viewLabel(buf: []u8, i: u8) []const u8 {
-    const was = cur_part;
-    _ = enterViewPart(i);
-    defer switchPart(was);
+    const was = doc.cur_part;
+    _ = doc.enterViewPart(i);
+    defer doc.switchPart(was);
     var own: [96]u8 = undefined;
     const label = viewLabelOwn(&own, i);
     // Several parts open: whose view it is.
-    if (open_parts.items.len < 2 or vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "{s}", .{label}) catch label;
-    return std.fmt.bufPrint(buf, "{s} · {s}", .{ state.file_name, label }) catch label;
+    if (doc.open_parts.items.len < 2 or vl.views[i].kind == .home) return std.fmt.bufPrint(buf, "{s}", .{label}) catch label;
+    return std.fmt.bufPrint(buf, "{s} · {s}", .{ doc.state.file_name, label }) catch label;
 }
 
 fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
@@ -8714,29 +8385,29 @@ fn viewLabelOwn(buf: []u8, i: u8) []const u8 {
         const name = wasm_widgets.exts[@min(vl.views[i].target, wasm_widgets.exts.len - 1)].name;
         return std.fmt.bufPrint(buf, "{s}: {s}", .{ if (vl.views[i].solid) "Result" else "Extension", name }) catch name;
     }
-    if (state.model.isEmptyPart()) return "Start";
+    if (doc.state.model.isEmptyPart()) return "Start";
     if (vl.views[i].kind == .manufacture) {
-        const pi = state.model.planIndex(@fromBackingInt(@intCast(vl.views[i].target))) orelse return "Plan";
-        return std.fmt.bufPrint(buf, "Making: {s}{s}", .{ state.model.plans.items[pi].name, if (vl.views[i].solid) " · 3D" else "" }) catch "Plan";
+        const pi = doc.state.model.planIndex(@fromBackingInt(@intCast(vl.views[i].target))) orelse return "Plan";
+        return std.fmt.bufPrint(buf, "Making: {s}{s}", .{ doc.state.model.plans.items[pi].name, if (vl.views[i].solid) " · 3D" else "" }) catch "Plan";
     }
     if (vl.views[i].kind == .sheet) {
-        const si = state.model.sheetIndex(@fromBackingInt(@intCast(vl.views[i].target))) orelse return "Sheet";
-        return state.model.sheets.items[si].name;
+        const si = doc.state.model.sheetIndex(@fromBackingInt(@intCast(vl.views[i].target))) orelse return "Sheet";
+        return doc.state.model.sheets.items[si].name;
     }
     const space = viewSpace(i);
     var name: []const u8 = "Canvas";
-    if (space < state.model.spaces.items.len) name = if (state.model.isCanvas(space)) "Canvas" else state.model.spaces.items[space].name;
+    if (space < doc.state.model.spaces.items.len) name = if (doc.state.model.isCanvas(space)) "Canvas" else doc.state.model.spaces.items[space].name;
     // A sketch's own space: the sketch's name.
-    if (space < state.model.spaces.items.len) if (state.model.sketchIndex(state.model.spaces.items[space].home)) |ski| {
-        return std.fmt.bufPrint(buf, "Sketch: {s}", .{state.model.sketches.items[ski].name}) catch "Sketch";
+    if (space < doc.state.model.spaces.items.len) if (doc.state.model.sketchIndex(doc.state.model.spaces.items[space].home)) |ski| {
+        return std.fmt.bufPrint(buf, "Sketch: {s}", .{doc.state.model.sketches.items[ski].name}) catch "Sketch";
     };
-    if (state.model.spaces.items.len == 0) name = "Worksheet";
+    if (doc.state.model.spaces.items.len == 0) name = "Worksheet";
     // Its number among the views of the same space.
     var nth: usize = 0;
     var alike: usize = 0;
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (!partView(j) or vl.views[j].kind != .canvas or vl.views[j].solid != vl.views[i].solid) continue;
+        if (!doc.partView(j) or vl.views[j].kind != .canvas or vl.views[j].solid != vl.views[i].solid) continue;
         if (viewSpace(j) != space) continue;
         alike += 1;
         if (j == i) nth = alike;
@@ -9221,9 +8892,9 @@ fn viewLeaf(leaf: u8, shown: u8) void {
         .home => homeView(),
         .extension => extensionView(shown),
         .sheet, .manufacture => {
-            const was = cur_part;
-            if (!enterViewPart(shown)) return;
-            defer switchPart(was);
+            const was = doc.cur_part;
+            if (!doc.enterViewPart(shown)) return;
+            defer doc.switchPart(was);
             if (vl.views[shown].kind == .sheet) sheet_view.sheetView(shown) else manufacture_view.manufactureView(shown);
         },
     }
@@ -9233,19 +8904,19 @@ fn viewLeaf(leaf: u8, shown: u8) void {
 /// always was (taking input when it is active); another with its own
 /// state swapped in for the drawing.
 fn canvasView(v: u8) void {
-    const was = cur_part;
-    if (!enterViewPart(v)) return;
-    defer switchPart(was);
-    if (state.model.isEmptyPart()) return partStartChooser(v == vl.active);
+    const was = doc.cur_part;
+    if (!doc.enterViewPart(v)) return;
+    defer doc.switchPart(was);
+    if (doc.state.model.isEmptyPart()) return partStartChooser(v == vl.active);
     // In depth (3): the canvas's panels as solids on its plane.
     if (vl.views[v].solid) {
-        if (v != canvas_owner) swapView(v);
-        defer if (v != canvas_owner) swapView(v);
+        if (v != doc.canvas_owner) swapView(v);
+        defer if (v != doc.canvas_owner) swapView(v);
         return draw3d.canvasDepth(v);
     }
-    if (v == canvas_owner) return canvas(v == vl.active, v);
+    if (v == doc.canvas_owner) return canvas(v == vl.active, v);
     swapView(v);
-    if (shown_space >= @max(1, state.model.spaces.items.len)) shown_space = 0;
+    if (doc.shown_space >= @max(1, doc.state.model.spaces.items.len)) doc.shown_space = 0;
     canvas(false, v);
     swapView(v);
 }
@@ -9339,7 +9010,7 @@ const context_groups = [_][]const u8{ "Canvas and frames", "Sheets", "Manufactur
 /// The document's contexts, in the pop-up's order.
 fn viewContexts(out: []ViewContext) []ViewContext {
     var n: usize = 0;
-    const spaces = state.model.spaces.items;
+    const spaces = doc.state.model.spaces.items;
     if (spaces.len == 0) {
         out[0] = .{ .view = .{}, .name = "Worksheet", .group = 0 };
         n = 1;
@@ -9349,12 +9020,12 @@ fn viewContexts(out: []ViewContext) []ViewContext {
         out[n] = .{ .view = .{ .target = @backingInt(sp.id) }, .space = i, .name = if (i == 0) "Canvas" else sp.name, .group = 0 };
         n += 1;
     }
-    for (state.model.sheets.items) |sh| {
+    for (doc.state.model.sheets.items) |sh| {
         if (n == out.len) break;
         out[n] = .{ .view = .{ .kind = .sheet, .target = @backingInt(sh.id) }, .name = sh.name, .group = 1 };
         n += 1;
     }
-    for (state.model.plans.items) |pl| {
+    for (doc.state.model.plans.items) |pl| {
         if (n == out.len) break;
         out[n] = .{ .view = .{ .kind = .manufacture, .target = @backingInt(pl.id) }, .name = pl.name, .group = 2 };
         n += 1;
@@ -9362,8 +9033,8 @@ fn viewContexts(out: []ViewContext) []ViewContext {
     // Sketches' own spaces (`Space.home`).
     for (spaces, 0..) |sp, i| {
         if (n == out.len) break;
-        const ski = state.model.sketchIndex(sp.home) orelse continue;
-        const name = std.fmt.allocPrint(dvui.currentWindow().arena(), "Sketch: {s}", .{state.model.sketches.items[ski].name}) catch continue;
+        const ski = doc.state.model.sketchIndex(sp.home) orelse continue;
+        const name = std.fmt.allocPrint(dvui.currentWindow().arena(), "Sketch: {s}", .{doc.state.model.sketches.items[ski].name}) catch continue;
         out[n] = .{ .view = .{ .target = @backingInt(sp.id) }, .space = i, .name = name, .group = 3 };
         n += 1;
     }
@@ -9473,8 +9144,8 @@ fn tabAddPopup(leaf: u8) void {
     // The other open parts: one shown here, side by side with this one's
     // views (the owner, 2026-11-28).
     var other_parts = false;
-    for (open_parts.items, 0..) |op, j| {
-        if (j == cur_part or !filterMatches(partName(j), filter)) continue;
+    for (doc.open_parts.items, 0..) |op, j| {
+        if (j == doc.cur_part or !filterMatches(partName(j), filter)) continue;
         if (!other_parts) {
             other_parts = true;
             dvui.labelNoFmt(@src(), "Other parts", .{}, .{ .id_extra = 2003, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
@@ -9491,7 +9162,7 @@ fn tabAddPopup(leaf: u8) void {
         bw.drawFocus();
         bw.deinit();
     }
-    if (state.model.spaces.items.len > 0) {
+    if (doc.state.model.spaces.items.len > 0) {
         const saved_group = pushGroup("views");
         defer popGroup(saved_group);
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .margin = .{ .y = 4, .h = 2 }, .id_extra = 2002 });
@@ -9512,12 +9183,12 @@ fn tabAddPopup(leaf: u8) void {
 /// canvas looks.
 fn splitView(dir: docviews.Dir) void {
     const from = vl.active;
-    const look = state.view;
-    const space = shown_space;
+    const look = doc.state.view;
+    const space = doc.shown_space;
     const kind = vl.views[from].kind;
     const target = vl.views[from].target;
     // A sheet's: another view of the sheet; a canvas's: of its space.
-    const nv = vl.split(from, dir, if (kind == .sheet) .{ .kind = .sheet, .target = target, .part = curPartId() } else .{ .target = spaceTarget(space), .part = curPartId() }) orelse {
+    const nv = vl.split(from, dir, if (kind == .sheet) .{ .kind = .sheet, .target = target, .part = doc.curPartId() } else .{ .target = spaceTarget(space), .part = doc.curPartId() }) orelse {
         tell("No more viewports fit. ");
         return;
     };
@@ -9533,7 +9204,7 @@ fn splitView(dir: docviews.Dir) void {
 /// active; or, when one already shows it, makes that one active.
 pub fn openBeside(view: docviews.View) void {
     var buf: [docviews.max_views]u8 = undefined;
-    const have = vl.viewsOf(curPartId(), view.kind, view.target, &buf);
+    const have = vl.viewsOf(doc.curPartId(), view.kind, view.target, &buf);
     if (have.len > 0) {
         activateView(have[0]);
         return;
@@ -9553,16 +9224,16 @@ pub fn openBeside(view: docviews.View) void {
         tell("No more viewports fit. ");
         return;
     };
-    vl.views[nv].part = curPartId();
+    vl.views[nv].part = doc.curPartId();
     vl.active = from;
     view_preview[nv] = true;
-    preview_steps = hist.stepCount();
+    doc.preview_steps = doc.hist.stepCount();
     activateView(nv);
 }
 
 fn closeView(v: u8) void {
     // In its part's terms: the canvas's state its part's.
-    _ = enterViewPart(v);
+    _ = doc.enterViewPart(v);
     // The last may close too (the owner, 2026-12-05: content does not live
     // in views); the region then shows the empty state, the Browser held in.
     // The view taking its place where it was, else any other.
@@ -9580,19 +9251,19 @@ fn closeView(v: u8) void {
             break;
         }
     };
-    if (v == canvas_owner) {
+    if (v == doc.canvas_owner) {
         // Its state goes to another canvas view, if there is one.
         var heir: u8 = docviews.none;
-        if (next != null and vl.views[next.?].kind == .canvas and partView(next.?)) {
+        if (next != null and vl.views[next.?].kind == .canvas and doc.partView(next.?)) {
             heir = next.?;
         } else for (0..docviews.max_views) |k| {
             const j: u8 = @intCast(k);
-            if (partView(j) and j != v and vl.views[j].kind == .canvas) {
+            if (doc.partView(j) and j != v and vl.views[j].kind == .canvas) {
                 heir = j;
                 break;
             }
         }
-        if (heir != docviews.none) takeCanvas(heir) else canvas_owner = docviews.none;
+        if (heir != docviews.none) takeCanvas(heir) else doc.canvas_owner = docviews.none;
     }
     if (view_slots[v].flat) |*f| f.arena.deinit();
     view_slots[v] = .{};
@@ -9608,7 +9279,7 @@ pub fn showSpaceViewport(space: usize) void {
     const target = spaceTarget(space);
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (!partView(j) or vl.views[j].kind != .canvas) continue;
+        if (!doc.partView(j) or vl.views[j].kind != .canvas) continue;
         if (viewSpace(j) == space) {
             activateView(j);
             vl.toggleMaximize(j);
@@ -9620,15 +9291,10 @@ pub fn showSpaceViewport(space: usize) void {
     vl.toggleMaximize(nv);
 }
 
-/// The cell selected, in which sheet.
-pub var sheet_sel: struct { sheet: layout.model.ObjectId = .none, row: usize = 0, col: usize = 1 } = .{};
 /// Whether GRAVEN_SHEET has been looked at (see `frame`).
 var env_sheet_opened = false;
 var env_palette_done = false;
 var env_sheet_frames: u8 = 0;
-/// A name being typed, kept until done.
-pub var sheet_name_edit: ?struct { sheet: layout.model.ObjectId, row: usize, text: [128]u8 = undefined, len: usize = 0 } = null;
-
 pub var status_name_buf: [64]u8 = undefined;
 
 var track_turn_done = false;
@@ -9640,8 +9306,6 @@ var new_sketch_on: ?usize = null;
 /// A sketch to edit, asked for from a view of it: its own space opened
 /// at the next frame's start.
 pub var open_sketch_pending: ?usize = null;
-pub var open_texts_sheet: ?layout.model.ObjectId = null;
-
 fn canvas(active: bool, view: u8) void {
     if (active) followHome();
     var box = dvui.box(@src(), .{}, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.desk }, .id_extra = view });
@@ -9649,18 +9313,18 @@ fn canvas(active: bool, view: u8) void {
     const area = box.data().contentRectScale().r;
     const rw: f32 = ruler_size * dvui.windowNaturalScale();
     if (area.w <= 3 * rw or area.h <= 3 * rw) return;
-    const sheet = state.model.sheet;
+    const sheet = doc.state.model.sheet;
     const open = openCanvas();
 
     // The first frame fits the worksheet, leaving room for its rulers; a
     // canvas shows the space around its origin.
-    if (state.view.ppm == 0 and state.view.fit == null) state.view.fit = if (open) canvas_view else sheet.box();
+    if (doc.state.view.ppm == 0 and doc.state.view.fit == null) doc.state.view.fit = if (open) canvas_view else sheet.box();
     const ns = dvui.windowNaturalScale();
-    canvas_rect = .{ .x = area.x / ns, .y = area.y / ns, .w = area.w / ns, .h = area.h / ns };
+    doc.canvas_rect = .{ .x = area.x / ns, .y = area.y / ns, .w = area.w / ns, .h = area.h / ns };
     {
         // The part of the canvas overlays leave clear, for fitting.
         const ins = overlayInsets();
-        canvas_free = .{
+        doc.canvas_free = .{
             .area = area,
             .free = .{ .x = area.x + ins.left * ns, .y = area.y, .w = @max(1, area.w - (ins.left + ins.right) * ns), .h = @max(1, area.h - ins.bottom * ns) },
             .rw = rw,
@@ -9669,24 +9333,24 @@ fn canvas(active: bool, view: u8) void {
     if (view < fit_content.len and fit_content[view]) {
         fit_content[view] = false;
         const b = workspaceContent();
-        if (!b.isEmpty()) state.view.fit = b;
+        if (!b.isEmpty()) doc.state.view.fit = b;
     }
-    if (state.view.origin) {
-        state.view.origin = false;
-        state.view.fit = null;
-        state.view.ppm = display.pxPerMm(ns);
+    if (doc.state.view.origin) {
+        doc.state.view.origin = false;
+        doc.state.view.fit = null;
+        doc.state.view.ppm = display.pxPerMm(ns);
         centreOn(.{ .x = 0, .y = 0 });
     }
-    if (state.view.fit) |b| {
-        state.view.ppm = fitPpm(b);
+    if (doc.state.view.fit) |b| {
+        doc.state.view.ppm = fitPpm(b);
         centreOn(.{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 });
     }
-    if (view == canvas_owner) if (reveal_pending) |b| {
-        reveal_pending = null;
+    if (view == doc.canvas_owner) if (doc.reveal_pending) |b| {
+        doc.reveal_pending = null;
         revealNow(b, area);
     };
     // Drawn last, over everything: the rulers, by the pointer.
-    defer if (active and show_rulers) if (canvas_free) |cf| drawRulers(area, centralArea(cf.free));
+    defer if (active and show_rulers) if (doc.canvas_free) |cf| drawRulers(area, centralArea(cf.free));
     const clip = dvui.clip(area);
     defer dvui.clipSet(clip);
 
@@ -9694,7 +9358,7 @@ fn canvas(active: bool, view: u8) void {
     // label, at the flow cursor it goes into the flow, and in an equation
     // or a tile's text edited on the canvas, into that: ask for text
     // input, which the backend sends only on request.
-    if (active and ((state.context == .panel and track_cursor == null) or track_cursor != null or canvas_eq != null) and !canvas_prompt and flow_edit.cursorKeysReach()) {
+    if (active and ((doc.state.context == .panel and doc.track_cursor == null) or doc.track_cursor != null or doc.canvas_eq != null) and !canvas_prompt and flow_edit.cursorKeysReach()) {
         const ns_ = dvui.windowNaturalScale();
         dvui.wantTextInput(.{ .x = area.x / ns_, .y = area.y / ns_, .w = area.w / ns_, .h = area.h / ns_ });
     }
@@ -9722,13 +9386,13 @@ fn canvas(active: bool, view: u8) void {
     const px = dvui.windowNaturalScale();
     if (!open) {
         // Work happens on the worksheet: the view's centre stays on the sheet.
-        state.view.cx = std.math.clamp(state.view.cx, 0, sheet.w);
-        state.view.cy = std.math.clamp(state.view.cy, 0, sheet.h);
+        doc.state.view.cx = std.math.clamp(doc.state.view.cx, 0, sheet.w);
+        doc.state.view.cy = std.math.clamp(doc.state.view.cy, 0, sheet.h);
     }
 
     // Re-flatten label outlines when the zoom has moved more than 2x.
-    const tol = 0.2 / state.view.ppm;
-    if (state.flat.tol == 0 or tol < state.flat.tol / 2 or tol > state.flat.tol * 2) state.flat.reset(tol);
+    const tol = 0.2 / doc.state.view.ppm;
+    if (doc.state.flat.tol == 0 or tol < doc.state.flat.tol / 2 or tol > doc.state.flat.tol * 2) doc.state.flat.reset(tol);
 
     // The quick zoom, over everything but the rulers (deferred after them,
     // so it runs first, while the canvas's clip still holds).
@@ -9740,14 +9404,14 @@ fn canvas(active: bool, view: u8) void {
         drawConstraintMarks(area);
         return;
     }
-    if (sketch_edit != null) {
+    if (doc.sketch_edit != null) {
         drawSketchMode(area);
         drawSnapGuides(area);
         drawPivot(area);
         drawPointer(area);
         return;
     }
-    if (panel_edit != null) {
+    if (doc.panel_edit != null) {
         drawPanelEdit(area);
         return;
     }
@@ -9774,18 +9438,18 @@ fn canvas(active: bool, view: u8) void {
 
     // Tracks being drawn out: the region they snap to, divided into them,
     // and their count and length.
-    if (state.drag) |d| if (state.tool == .add_tracks) {
+    if (doc.state.drag) |d| if (doc.state.tool == .add_tracks) {
         if (planTracks(d.start, d.at)) |plan| drawTrackPlan(area, plan);
-    } else if (state.tool == .add_array) {
+    } else if (doc.state.tool == .add_array) {
         if (array_tool.polar) drawPolarPlan(area, d.start, d.at) else drawArrayPlan(area, dragBox(d.start, d.at));
-    } else if (state.tool == .insert_figure) {
+    } else if (doc.state.tool == .insert_figure) {
         drawInsertPreview(area, d.start, d.at);
     } else {
-        const r = state.view.rect(area, dragBox(d.start, d.at));
+        const r = doc.state.view.rect(area, dragBox(d.start, d.at));
         r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.12) } });
         r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
     };
-    if (state.tool == .add_panel and state.model.panels.items.len == 0 and state.drag == null) {
+    if (doc.state.tool == .add_panel and doc.state.model.panels.items.len == 0 and doc.state.drag == null) {
         dvui.labelNoFmt(@src(), "Drag out the new panel on the sheet. Esc cancels.", .{}, .{
             .gravity_x = 0.5,
             .gravity_y = 0.05,
@@ -9798,14 +9462,14 @@ fn canvas(active: bool, view: u8) void {
 /// sheet or open canvas, the layers, frames, sketches and problems.
 fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
     const px = dvui.windowNaturalScale();
-    const sheet = state.model.sheet;
+    const sheet = doc.state.model.sheet;
     const open = openCanvas();
     if (open) {
         // An open canvas: drafting surface everywhere, and its axes
         // through the origin.
         area.fill(.square, .{ .color = .{ .color = colors.paper } });
     } else {
-        const sheet_rect = state.view.rect(area, sheet.box());
+        const sheet_rect = doc.state.view.rect(area, sheet.box());
         sheet_rect.fill(.square, .{ .color = .{ .color = colors.paper } });
         // The grid across the whole canvas, desk and sheet alike.
         drawGrid(area);
@@ -9815,7 +9479,7 @@ fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
     // An open canvas: the document's layers and the view's own (grid,
     // axes, check results, construction lines) in their stacking order;
     // then a frame's bound, over them.
-    if (open) drawStack(area, shown_space, active) else {
+    if (open) drawStack(area, doc.shown_space, active) else {
         drawSpacePanels(area, null, null);
         drawChecks(area, null, null);
     }
@@ -9949,18 +9613,18 @@ fn drawLoupe(area: dvui.Rect.Physical) void {
     const r: dvui.Rect.Physical = .{ .x = p.x - half, .y = p.y - half, .w = 2 * half, .h = 2 * half };
     // A soft shadow and a frame, drawn first, in the canvas's clip.
     r.outsetAll(3 * ns).offsetPoint(.{ .x = 2 * ns, .y = 3 * ns }).fill(.all(6 * ns), .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
-    const saved = state.view;
-    defer state.view = saved;
+    const saved = doc.state.view;
+    defer doc.state.view = saved;
     zoomAbout(area, p, loupe_scale);
     {
         const prev = dvui.clip(r);
         defer dvui.clipSet(prev);
         area.fill(.square, .{ .color = .{ .color = colors.desk } });
         drawDocument(area, true);
-        if (sketch_edit != null) {
+        if (doc.sketch_edit != null) {
             drawSketchMode(area);
             drawSnapGuides(area);
-        } else if (panel_edit != null) {
+        } else if (doc.panel_edit != null) {
             drawPanelEdit(area);
         } else {
             drawPicked(area);
@@ -9988,14 +9652,14 @@ fn drawMargins(area: dvui.Rect.Physical, sheet: layout.model.Sheet) void {
         .{ .x0 = ink.x0, .y0 = ink.y1, .x1 = ink.x1, .y1 = s.y1 },
         .{ .x0 = ink.x0, .y0 = s.y0, .x1 = ink.x1, .y1 = ink.y0 },
     }) |b| {
-        if (b.width() > 0 and b.height() > 0) state.view.rect(area, b).fill(.square, .{ .color = band });
+        if (b.width() > 0 and b.height() > 0) doc.state.view.rect(area, b).fill(.square, .{ .color = band });
     }
-    state.view.rect(area, ink).stroke(.square, .{ .thickness = px, .color = .{ .color = colors.guide.opacity(0.7) } });
+    doc.state.view.rect(area, ink).stroke(.square, .{ .thickness = px, .color = .{ .color = colors.guide.opacity(0.7) } });
 }
 
 /// Panel `pi`'s compliance issue, if it has one.
 pub fn panelIssue(pi: usize) ?layout.drc.PanelIssue {
-    for (state.panel_issues) |i| if (i.panel == pi) return i;
+    for (doc.state.panel_issues) |i| if (i.panel == pi) return i;
     return null;
 }
 
@@ -10003,7 +9667,7 @@ pub fn panelIssue(pi: usize) ?layout.drc.PanelIssue {
 /// its ink area's boundary as a thin line.
 fn drawPanelMargins(area: dvui.Rect.Physical, pi: usize) void {
     const px = dvui.windowNaturalScale();
-    const p = state.model.panels.items[pi];
+    const p = doc.state.model.panels.items[pi];
     const b = panelBox(pi);
     const ink = p.margins.inset(b);
     const band: dvui.ColorOrGradient = .{ .color = colors.guide.opacity(0.07) };
@@ -10013,15 +9677,15 @@ fn drawPanelMargins(area: dvui.Rect.Physical, pi: usize) void {
         .{ .x0 = ink.x0, .y0 = ink.y1, .x1 = ink.x1, .y1 = b.y1 },
         .{ .x0 = ink.x0, .y0 = b.y0, .x1 = ink.x1, .y1 = ink.y0 },
     }) |r| {
-        if (r.width() > 0 and r.height() > 0) state.view.rect(area, r).fill(.square, .{ .color = band });
+        if (r.width() > 0 and r.height() > 0) doc.state.view.rect(area, r).fill(.square, .{ .color = band });
     }
-    if (ink.width() > 0 and ink.height() > 0) state.view.rect(area, ink).stroke(.square, .{ .thickness = px, .color = .{ .color = colors.guide.opacity(0.45) } });
+    if (ink.width() > 0 and ink.height() > 0) doc.state.view.rect(area, ink).stroke(.square, .{ .thickness = px, .color = .{ .color = colors.guide.opacity(0.45) } });
 }
 
 /// Panel `pi`'s folds in its Properties (plan 8): none, a bifold either
 /// way or a quad-fold, and the hinges' gap.
 fn panelFoldProps(pi: usize) void {
-    const p = state.model.panels.items[pi];
+    const p = doc.state.model.panels.items[pi];
     const F = layout.model.Fold;
     const presets = [_]F.Preset{ .none, .bifold_upright, .bifold_level, .quad };
     const names = [_][]const u8{ "None", "Bifold, upright", "Bifold, level", "Quad-fold", "Custom" };
@@ -10049,23 +9713,23 @@ fn panelFoldProps(pi: usize) void {
 /// Panel `pi`'s folds (plan 8): each hinge's gap a faint band, its line
 /// in the construction style; never printed.
 fn drawPanelFolds(area: dvui.Rect.Physical, pi: usize) void {
-    const p = state.model.panels.items[pi];
+    const p = doc.state.model.panels.items[pi];
     if (p.folds.len == 0) return;
     const px = dvui.windowNaturalScale();
     const o = panelOrigin(pi);
     for (p.folds) |f| {
         const b = f.band(p.w, p.h);
         const shown: geom.Box = .{ .x0 = b.x0 + o.x, .y0 = b.y0 + o.y, .x1 = b.x1 + o.x, .y1 = b.y1 + o.y };
-        if (f.gap > 0) state.view.rect(area, shown).fill(.square, .{ .color = .{ .color = colors.construction.opacity(0.12) } });
+        if (f.gap > 0) doc.state.view.rect(area, shown).fill(.square, .{ .color = .{ .color = colors.construction.opacity(0.12) } });
         const p0: geom.Point = if (f.upright) .{ .x = o.x + f.at, .y = o.y } else .{ .x = o.x, .y = o.y + f.at };
         const p1: geom.Point = if (f.upright) .{ .x = o.x + f.at, .y = o.y + p.h } else .{ .x = o.x + p.w, .y = o.y + f.at };
-        const pts = [_]dvui.Point.Physical{ state.view.toPx(area, p0), state.view.toPx(area, p1) };
+        const pts = [_]dvui.Point.Physical{ doc.state.view.toPx(area, p0), doc.state.view.toPx(area, p1) };
         construction_style.line(&pts, colors.construction, 1.5 * px);
     }
 }
 
 fn inMargin(pi: Parent, tile: ?TileId, slot: usize, run_region: ?usize) bool {
-    for (state.intrusions) |i| if (i.parent.eql(pi) and i.tile == tile and i.slot == slot and i.run_region == run_region) return true;
+    for (doc.state.intrusions) |i| if (i.parent.eql(pi) and i.tile == tile and i.slot == slot and i.run_region == run_region) return true;
     return false;
 }
 
@@ -10078,9 +9742,9 @@ pub fn labelStyle() !layout.model.StyleId {
 /// As `labelStyle`, making the style (when it has to) as part of the step
 /// merged under `key`.
 pub fn labelStyleIn(key: ?u64) !layout.model.StyleId {
-    if (state.label_style) |s| return s;
+    if (doc.state.label_style) |s| return s;
     const s = if (key) |k| try actM(k, .addStyle, .{ "Label", .{ .cap_height = 3 } }) else try act(.addStyle, .{ "Label", .{ .cap_height = 3 } });
-    state.label_style = s;
+    doc.state.label_style = s;
     return s;
 }
 
@@ -10089,12 +9753,12 @@ pub fn labelStyleIn(key: ?u64) !layout.model.StyleId {
 fn frameProperties(space: usize) !void {
     const saved_group = pushGroup("frame");
     defer popGroup(saved_group);
-    const sp = state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space];
     propText("Name", "{s}", .{sp.name}, 1);
     if (sp.bound) |b| propText("Boundary", "{d:.1} × {d:.1} mm", .{ b.width(), b.height() }, 2) else propText("Boundary", "{s}", .{"none yet"}, 2);
     propText("Groups", "{d}", .{sp.groups.items.len}, 3);
     var panels: usize = 0;
-    for (state.model.panels.items) |p| {
+    for (doc.state.model.panels.items) |p| {
         if (p.space == spaceId(space)) panels += 1;
     }
     propText("Panels", "{d}", .{panels}, 4);
@@ -10107,10 +9771,10 @@ fn frameProperties(space: usize) !void {
 fn groupProperties(id: layout.model.ObjectId) !void {
     const saved_group = pushGroup("group");
     defer popGroup(saved_group);
-    const g = state.model.group(id) orelse return;
+    const g = doc.state.model.group(id) orelse return;
     propText("Name", "{s}", .{g.name}, 1);
     propText("Members", "{d}", .{g.members.items.len}, 2);
-    if (state.model.parentGroup(id)) |p| if (state.model.group(p)) |pg| propText("In group", "{s}", .{pg.name}, 3);
+    if (doc.state.model.parentGroup(id)) |p| if (doc.state.model.group(p)) |pg| propText("In group", "{s}", .{pg.name}, 3);
     propText("Moves", "{s}", .{"arrow keys, 1 mm, all together"}, 4);
     keyButton(@src(), "ungroup", 0, .{ .margin = .{ .y = 8 } });
 }
@@ -10120,41 +9784,41 @@ fn groupProperties(id: layout.model.ObjectId) !void {
 fn selectionProperties() !void {
     const saved_group = pushGroup("selection");
     defer popGroup(saved_group);
-    propText("Objects", "{d}", .{selection.items.len}, 1);
-    if (selection.items.len == 0) return;
-    if (selection.items.len == 1) propText("Object", "{s}", .{objectName(selection.items[0])}, 2);
+    propText("Objects", "{d}", .{doc.selection.items.len}, 1);
+    if (doc.selection.items.len == 0) return;
+    if (doc.selection.items.len == 1) propText("Object", "{s}", .{objectName(doc.selection.items[0])}, 2);
     // Grouping and moving to a frame are for what is directly in a space.
-    const in_space = for (selection.items) |id| {
-        if (state.model.group(id) != null) continue;
-        const parent = constrain.parentOf(&state.model, id) orelse break false;
+    const in_space = for (doc.selection.items) |id| {
+        if (doc.state.model.group(id) != null) continue;
+        const parent = constrain.parentOf(&doc.state.model, id) orelse break false;
         if (parent != .space) break false;
     } else true;
     if (!in_space) return;
     keyButton(@src(), "group", 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
     keyButton(@src(), "move-to-a-new-frame", 0, .{ .expand = .horizontal });
     keyButton(@src(), "copy-to-a-new-frame", 0, .{ .expand = .horizontal });
-    for (state.model.spaces.items, 0..) |sp, si| {
-        if (si == shown_space or sp.own()) continue;
+    for (doc.state.model.spaces.items, 0..) |sp, si| {
+        if (si == doc.shown_space or sp.own()) continue;
         var buf: [96]u8 = undefined;
-        const text = if (state.model.isCanvas(si)) ui_labels.get("selection.move-to-canvas") else ui_labels.fill(&buf, ui_labels.get("selection.move-to-frame"), .{sp.name});
-        keyButtonText(@src(), text, @intCast(si), .{ .expand = .horizontal, .id_extra = si, .tag = uniqueTag(if (state.model.isCanvas(si)) "selection.move-to-canvas" else "selection.move-to-frame") });
+        const text = if (doc.state.model.isCanvas(si)) ui_labels.get("selection.move-to-canvas") else ui_labels.fill(&buf, ui_labels.get("selection.move-to-frame"), .{sp.name});
+        keyButtonText(@src(), text, @intCast(si), .{ .expand = .horizontal, .id_extra = si, .tag = uniqueTag(if (doc.state.model.isCanvas(si)) "selection.move-to-canvas" else "selection.move-to-frame") });
     }
 }
 
 /// Groups the selection where it is, and makes the group the context.
 fn groupSelection() void {
-    if (selection.items.len == 0) return;
+    if (doc.selection.items.len == 0) return;
     var nb: [32]u8 = undefined;
     var n: usize = 1;
-    for (state.model.spaces.items) |sp| n += sp.groups.items.len;
+    for (doc.state.model.spaces.items) |sp| n += sp.groups.items.len;
     _ = &n;
-    const name = state.model.freshName(&nb, .{ .space = state.model.spaces.items[shown_space].id }, "Group");
-    const g = act(.makeGroup, .{ selection.items, name }) catch {
+    const name = doc.state.model.freshName(&nb, .{ .space = doc.state.model.spaces.items[doc.shown_space].id }, "Group");
+    const g = act(.makeGroup, .{ doc.selection.items, name }) catch {
         tell("They could not be grouped. ");
         return;
     };
-    selection.clearRetainingCapacity();
-    state.context = .{ .group = g };
+    doc.selection.clearRetainingCapacity();
+    doc.state.context = .{ .group = g };
     if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
 }
 
@@ -10162,19 +9826,19 @@ fn groupSelection() void {
 /// around it, when null), shows that space, and makes the group the
 /// objects arrived as the context, so the next move places them all.
 fn transferSelection(dest: ?usize, copy: bool) void {
-    const items = selection.items;
+    const items = doc.selection.items;
     if (items.len == 0) return;
     const target = dest orelse blk: {
         var nb: [32]u8 = undefined;
-        const name = state.model.nextFrameName(&nb, "Frame");
+        const name = doc.state.model.nextFrameName(&nb, "Frame");
         const e = selectionExtents();
         const margin = 10.0;
         const edge: ?geom.Box = if (e.isEmpty()) null else .{ .x0 = e.x0 - margin, .y0 = e.y0 - margin, .x1 = e.x1 + margin, .y1 = e.y1 + margin };
         const f = act(.addFrame, .{ name, edge }) catch return;
-        state.model.spaces.items[f].default_name = true;
+        doc.state.model.spaces.items[f].default_name = true;
         break :blk f;
     };
-    const constraints_before = state.model.constraints.items.len;
+    const constraints_before = doc.state.model.constraints.items.len;
     var group_size: usize = 0;
     for (items) |id| group_size += idLeafCount(id);
     const g = (if (copy) act(.copyToSpace, .{ items, target }) else act(.moveToSpace, .{ items, target })) catch {
@@ -10182,18 +9846,18 @@ fn transferSelection(dest: ?usize, copy: bool) void {
         return;
     };
     var arrived_size: usize = 0;
-    if (state.model.findGroup(g)) |at| for (state.model.spaces.items[at.space].groups.items[at.index].members.items) |id| {
+    if (doc.state.model.findGroup(g)) |at| for (doc.state.model.spaces.items[at.space].groups.items[at.index].members.items) |id| {
         arrived_size += idLeafCount(id);
     };
-    const dropped = if (copy) 0 else constraints_before -| state.model.constraints.items.len;
-    selection.clearRetainingCapacity();
-    track_cursor = null;
-    shown_space = target;
-    state.context = .{ .group = g };
+    const dropped = if (copy) 0 else constraints_before -| doc.state.model.constraints.items.len;
+    doc.selection.clearRetainingCapacity();
+    doc.track_cursor = null;
+    doc.shown_space = target;
+    doc.state.context = .{ .group = g };
     // The keyboard goes to the canvas, for the arrow keys.
     if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
     const brought = arrived_size -| group_size;
-    state.status = std.fmt.bufPrint(&transfer_status_buf, "Arrived as one group{s}{s}: arrow keys move it into place.{s} ", .{
+    doc.state.status = std.fmt.bufPrint(&transfer_status_buf, "Arrived as one group{s}{s}: arrow keys move it into place.{s} ", .{
         if (brought > 0) ", with what is constrained to it" else "",
         if (brought > 0) (std.fmt.bufPrint(&transfer_brought_buf, " ({d} more)", .{brought}) catch "") else "",
         if (dropped > 0) (std.fmt.bufPrint(&transfer_dropped_buf, " {d} constraint{s} on what stayed behind dropped (undo brings them back).", .{ dropped, if (dropped == 1) "" else "s" }) catch "") else "",
@@ -10206,9 +9870,9 @@ var transfer_dropped_buf: [96]u8 = undefined;
 
 /// How many objects `id` is: 1, or a group's, nested.
 fn idLeafCount(id: layout.model.ObjectId) usize {
-    if (state.model.findGroup(id)) |at| {
+    if (doc.state.model.findGroup(id)) |at| {
         var n: usize = 0;
-        for (state.model.spaces.items[at.space].groups.items[at.index].members.items) |mb| n += idLeafCount(mb);
+        for (doc.state.model.spaces.items[at.space].groups.items[at.index].members.items) |mb| n += idLeafCount(mb);
         return n;
     }
     return 1;
@@ -10217,18 +9881,18 @@ fn idLeafCount(id: layout.model.ObjectId) usize {
 /// The selection's extents in its space, from the last solve.
 fn selectionExtents() geom.Box {
     var b: geom.Box = .empty;
-    for (selection.items) |id| b = b.join(idBox(id));
+    for (doc.selection.items) |id| b = b.join(idBox(id));
     return b;
 }
 
 /// An object's or a group's extents in its space, from the last solve.
 fn idBox(id: layout.model.ObjectId) geom.Box {
-    if (state.model.group(id)) |g| {
+    if (doc.state.model.group(id)) |g| {
         var b: geom.Box = .empty;
         for (g.members.items) |mb| b = b.join(idBox(mb));
         return b;
     }
-    const loc = state.model.locate(id) orelse return .empty;
+    const loc = doc.state.model.locate(id) orelse return .empty;
     return memberBox(loc);
 }
 
@@ -10236,8 +9900,8 @@ fn idBox(id: layout.model.ObjectId) geom.Box {
 /// a track's segments.
 fn memberBox(mb: layout.model.Member) geom.Box {
     switch (mb) {
-        .panel => |pi| return state.model.panels.items[pi].box(),
-        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, state.model.panels.items[l.panel].art.items[l.index].box()),
+        .panel => |pi| return doc.state.model.panels.items[pi].box(),
+        .art => |l| return sheet_view.onSheet(.{ .panel = l.panel }, doc.state.model.panels.items[l.panel].art.items[l.index].box()),
         .region => |l| {
             var b: geom.Box = .empty;
             if (placedOf(l.parent)) |pl| for (pl.tracks) |t| {
@@ -10251,29 +9915,29 @@ fn memberBox(mb: layout.model.Member) geom.Box {
 /// Select area: what lies wholly inside box `b` in the shown space. A
 /// grouped object is picked only with its whole outermost group.
 fn selectArea(b: geom.Box) void {
-    defer state.tool = .select;
-    selection.clearRetainingCapacity();
+    defer doc.state.tool = .select;
+    doc.selection.clearRetainingCapacity();
     var inside: std.ArrayList(layout.model.ObjectId) = .empty;
-    defer inside.deinit(state.gpa);
-    for (state.model.panels.items, 0..) |p, pi| {
+    defer inside.deinit(doc.state.gpa);
+    for (doc.state.model.panels.items, 0..) |p, pi| {
         if (!shownPanel(pi)) continue;
-        if (layout.model.within(p.box(), b)) inside.append(state.gpa, p.id) catch {};
+        if (layout.model.within(p.box(), b)) inside.append(doc.state.gpa, p.id) catch {};
     }
     // The content layouts set straight on the shown workspace.
-    if (shownParent()) |sp| for (0..state.model.regionsIn(sp).len) |i| {
+    if (shownParent()) |sp| for (0..doc.state.model.regionsIn(sp).len) |i| {
         const loc: layout.model.Member = .{ .region = .{ .parent = sp, .index = i } };
         const mb = memberBox(loc);
-        if (!mb.isEmpty() and layout.model.within(mb, b)) inside.append(state.gpa, state.model.idAt(loc)) catch {};
+        if (!mb.isEmpty() and layout.model.within(mb, b)) inside.append(doc.state.gpa, doc.state.model.idAt(loc)) catch {};
     };
     for (inside.items) |id| {
-        const top = state.model.topLevel(id);
-        if (std.mem.indexOfScalar(layout.model.ObjectId, selection.items, top) != null) continue;
+        const top = doc.state.model.topLevel(id);
+        if (std.mem.indexOfScalar(layout.model.ObjectId, doc.selection.items, top) != null) continue;
         if (top != id and !layout.model.within(idBox(top), b)) continue;
-        selection.append(state.gpa, top) catch {};
+        doc.selection.append(doc.state.gpa, top) catch {};
     }
-    state.context = if (selection.items.len > 0) .selection else if (shownParent() != null) .{ .space = shown_space } else .worksheet;
-    track_cursor = null;
-    if (selection.items.len == 0) tell("Nothing lies wholly inside that area. ");
+    doc.state.context = if (doc.selection.items.len > 0) .selection else if (shownParent() != null) .{ .space = doc.shown_space } else .worksheet;
+    doc.track_cursor = null;
+    if (doc.selection.items.len == 0) tell("Nothing lies wholly inside that area. ");
 }
 
 /// The outermost group holding what context `c` names, if it is grouped.
@@ -10284,14 +9948,14 @@ fn groupOf(c: Context) ?layout.model.ObjectId {
         .region => |r| .{ .region = .{ .parent = r.parent, .index = r.region } },
         else => return null,
     };
-    const id = state.model.idAt(loc);
-    const top = state.model.topLevel(id);
+    const id = doc.state.model.idAt(loc);
+    const top = doc.state.model.topLevel(id);
     return if (top == id) null else top;
 }
 
 /// Moves the selected group 1 mm the way an arrow points.
 fn moveGroupKey(code: dvui.enums.Key) bool {
-    const g = switch (state.context) {
+    const g = switch (doc.state.context) {
         .group => |g| g,
         else => return false,
     };
@@ -10302,19 +9966,19 @@ fn moveGroupKey(code: dvui.enums.Key) bool {
         .right => .{ .x = nudge_mm, .y = 0 },
         else => return false,
     };
-    actM(mergeKey(.{ "moveGroupKey", state.context }), .moveGroup, .{ g, d.x, d.y }) catch return false;
+    actM(mergeKey(.{ "moveGroupKey", doc.state.context }), .moveGroup, .{ g, d.x, d.y }) catch return false;
     return true;
 }
 
 /// Outlines what the selection or the selected group holds.
 fn drawPicked(area: dvui.Rect.Physical) void {
-    switch (state.context) {
+    switch (doc.state.context) {
         // Drawn whatever the context (see drawSelection).
         .selection => {},
         // Its members, each by its own boundary: no box round the group
         // (the owner, 2026-12-01: nothing is bounded unasked).
         .group => |g| {
-            const grp = state.model.group(g) orelse return;
+            const grp = doc.state.model.group(g) orelse return;
             drawGroupMembers(area, grp.members.items, 0);
         },
         else => {},
@@ -10326,18 +9990,18 @@ fn drawPicked(area: dvui.Rect.Physical) void {
 fn canvasProperties() !void {
     const saved_group = pushGroup("canvas");
     defer popGroup(saved_group);
-    const sp = state.model.spaces.items[state.model.canvasIndex() orelse return];
+    const sp = doc.state.model.spaces.items[doc.state.model.canvasIndex() orelse return];
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 1 });
         defer row.deinit();
         propName("Units");
         const names = [_][]const u8{ "Millimeters", "Inches", "Mils" };
-        var choice: usize = @backingInt(state.model.units);
+        var choice: usize = @backingInt(doc.state.model.units);
         if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 1 })) actV(.setCanvasUnits, .{@fromBackingInt(@intCast(choice))});
     }
     propText("Tracks", "{d}", .{sp.regions.items.len}, 3);
     var on_canvas: usize = 0;
-    for (state.model.panels.items) |p| {
+    for (doc.state.model.panels.items) |p| {
         if (p.space == spaceId(0)) on_canvas += 1;
     }
     propText("Panels", "{d}", .{on_canvas}, 5);
@@ -10383,15 +10047,15 @@ fn canvasProperties() !void {
 /// container straight on the canvas or frame shown, or on the panel
 /// chosen; it is made the context.
 fn addShapeFromDrag(b: geom.Box) void {
-    defer state.tool = .select;
+    defer doc.state.tool = .select;
     if (!(b.width() >= 1 and b.height() >= 1)) return;
-    const on: layout.model.ObjectId = switch (state.context) {
-        .panel => |pi| state.model.panels.items[pi].id,
+    const on: layout.model.ObjectId = switch (doc.state.context) {
+        .panel => |pi| doc.state.model.panels.items[pi].id,
         else => .none,
     };
-    const space = switch (state.context) {
-        .panel => |pi| state.model.spaceOf(pi),
-        else => shown_space,
+    const space = switch (doc.state.context) {
+        .panel => |pi| doc.state.model.spaceOf(pi),
+        else => doc.shown_space,
     };
     const kind: layout.model.Model.ShapeKind = switch (shape_kind) {
         .rect => .rect,
@@ -10404,70 +10068,70 @@ fn addShapeFromDrag(b: geom.Box) void {
         tell("The shape was not made. ");
         return;
     };
-    if (state.model.spaces.items.len > 0) hist.join(&state.model, .setPanelLayer, .{ pi, newObjectLayer() }) catch {};
-    state.context = .{ .panel = pi };
+    if (doc.state.model.spaces.items.len > 0) doc.hist.join(&doc.state.model, .setPanelLayer, .{ pi, newObjectLayer() }) catch {};
+    doc.state.context = .{ .panel = pi };
 }
 
 /// Adds primitive `prim` as line art on panel `pi`, its box's corner at
 /// worksheet point `at`, and makes it the context. Drawn as an outline:
 /// these are paths to cut or to make panels from.
 fn addPrimitive(pi: usize, prim: layout.art.Primitive, at: geom.Point) void {
-    const o = state.model.panels.items[pi].origin;
+    const o = doc.state.model.panels.items[pi].origin;
     var name_buf: [48]u8 = undefined;
     var ib: [48]u8 = undefined;
-    const name = state.model.freshName(&name_buf, .{ .panel = pi }, layout.names.identifier(&ib, prim.label(), "Shape"));
+    const name = doc.state.model.freshName(&name_buf, .{ .panel = pi }, layout.names.identifier(&ib, prim.label(), "Shape"));
     const shapes = layout.art.primitive(dvui.currentWindow().arena(), name, prim, .{
         .edge = .{ .r = 0x2b, .g = 0x2b, .b = 0x2b },
         .edge_width = 0.25,
     }) catch return;
     // An outline lies over what is drawn inside it; a cutout keeps it away.
     const ai = act(.addArt, .{ pi, .{ .name = name, .at = .{ .x = at.x - o.x, .y = at.y - o.y }, .shapes = shapes, .prim = prim, .wrap = .none } }) catch return;
-    state.context = .{ .art = .{ .panel = pi, .index = ai } };
+    doc.state.context = .{ .art = .{ .panel = pi, .index = ai } };
 }
 
 /// A click while drawing a polygon: a new corner, or, on the first
 /// corner again, the polygon closed.
 fn polygonClick(pi: usize, at: geom.Point) void {
-    if (polygon_pts.items.len > 0 and polygon_panel != pi) polygon_pts.clearRetainingCapacity();
-    polygon_panel = pi;
-    if (polygon_pts.items.len >= 3) {
-        const first = polygon_pts.items[0];
-        const near = 6 / state.view.ppm;
+    if (doc.polygon_pts.items.len > 0 and doc.polygon_panel != pi) doc.polygon_pts.clearRetainingCapacity();
+    doc.polygon_panel = pi;
+    if (doc.polygon_pts.items.len >= 3) {
+        const first = doc.polygon_pts.items[0];
+        const near = 6 / doc.state.view.ppm;
         if (@abs(at.x - first.x) <= near and @abs(at.y - first.y) <= near) {
             finishPolygon();
             return;
         }
     }
-    polygon_pts.append(state.gpa, at) catch {};
+    doc.polygon_pts.append(doc.state.gpa, at) catch {};
 }
 
 /// Closes the polygon being drawn (three corners at least) as line art.
 fn finishPolygon() void {
-    defer polygon_pts.clearRetainingCapacity();
-    if (polygon_pts.items.len < 3) {
+    defer doc.polygon_pts.clearRetainingCapacity();
+    if (doc.polygon_pts.items.len < 3) {
         tell("A polygon needs three corners at least. ");
         return;
     }
     var box: geom.Box = .empty;
-    for (polygon_pts.items) |q| box = box.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
-    const pts = dvui.currentWindow().arena().alloc(geom.Point, polygon_pts.items.len) catch return;
-    for (polygon_pts.items, pts) |q, *r| r.* = .{ .x = q.x - box.x0, .y = q.y - box.y0 };
-    state.tool = .select;
-    addPrimitive(polygon_panel, .{ .polygon = pts }, .{ .x = box.x0, .y = box.y0 });
+    for (doc.polygon_pts.items) |q| box = box.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
+    const pts = dvui.currentWindow().arena().alloc(geom.Point, doc.polygon_pts.items.len) catch return;
+    for (doc.polygon_pts.items, pts) |q, *r| r.* = .{ .x = q.x - box.x0, .y = q.y - box.y0 };
+    doc.state.tool = .select;
+    addPrimitive(doc.polygon_panel, .{ .polygon = pts }, .{ .x = box.x0, .y = box.y0 });
 }
 
 /// The polygon being drawn: its corners joined, and on to the pointer.
 fn drawPolygonDraft(area: dvui.Rect.Physical) void {
-    if (state.tool != .add_art or shape_kind != .polygon or polygon_pts.items.len == 0) return;
+    if (doc.state.tool != .add_art or shape_kind != .polygon or doc.polygon_pts.items.len == 0) return;
     const px = dvui.windowNaturalScale();
     const focus = colors.select;
-    const n = polygon_pts.items.len + @as(usize, if (state.mouse != null) 1 else 0);
+    const n = doc.polygon_pts.items.len + @as(usize, if (doc.state.mouse != null) 1 else 0);
     const pts = dvui.currentWindow().arena().alloc(dvui.Point.Physical, n) catch return;
-    for (polygon_pts.items, 0..) |q, i| pts[i] = state.view.toPx(area, q);
-    if (state.mouse) |m| pts[n - 1] = state.view.toPx(area, m);
+    for (doc.polygon_pts.items, 0..) |q, i| pts[i] = doc.state.view.toPx(area, q);
+    if (doc.state.mouse) |m| pts[n - 1] = doc.state.view.toPx(area, m);
     if (pts.len >= 2) dvui.Path.stroke(.{ .points = pts }, .{ .thickness = 1.5 * px, .color = .{ .color = focus } });
-    for (polygon_pts.items) |q| {
-        const c = state.view.toPx(area, q);
+    for (doc.polygon_pts.items) |q| {
+        const c = doc.state.view.toPx(area, q);
         const r: dvui.Rect.Physical = .{ .x = c.x - 3 * px, .y = c.y - 3 * px, .w = 6 * px, .h = 6 * px };
         r.fill(.square, .{ .color = .{ .color = focus } });
     }
@@ -10475,7 +10139,7 @@ fn drawPolygonDraft(area: dvui.Rect.Physical) void {
 
 /// Moves the selected line art 1 mm the way an arrow points.
 fn moveArtKey(code: dvui.enums.Key) bool {
-    const l = switch (state.context) {
+    const l = switch (doc.state.context) {
         .art => |l| l,
         else => return false,
     };
@@ -10486,8 +10150,8 @@ fn moveArtKey(code: dvui.enums.Key) bool {
         .right => .{ .x = nudge_mm, .y = 0 },
         else => return false,
     };
-    const at = state.model.panels.items[l.panel].art.items[l.index].at;
-    actM(mergeKey(.{ "moveArtKey", state.context }), .moveArt, .{ l.panel, l.index, .{ .x = at.x + d.x, .y = at.y + d.y } }) catch return false;
+    const at = doc.state.model.panels.items[l.panel].art.items[l.index].at;
+    actM(mergeKey(.{ "moveArtKey", doc.state.context }), .moveArt, .{ l.panel, l.index, .{ .x = at.x + d.x, .y = at.y + d.y } }) catch return false;
     return true;
 }
 
@@ -10495,11 +10159,11 @@ fn moveArtKey(code: dvui.enums.Key) bool {
 fn artProperties(pi: usize, index: usize) !void {
     const saved_group = pushGroup("art");
     defer popGroup(saved_group);
-    const pa = state.model.panels.items[pi].art.items[index];
+    const pa = doc.state.model.panels.items[pi].art.items[index];
     propText("Name", "{s}", .{pa.name}, 1);
     // A figure's placement: its figure, and its width (its height follows).
     if (pa.figure != .none) {
-        const fname = if (state.model.figureIndex(pa.figure)) |fi| state.model.figures.items[fi].name else "(removed)";
+        const fname = if (doc.state.model.figureIndex(pa.figure)) |fi| doc.state.model.figures.items[fi].name else "(removed)";
         propText("Figure", "{s}", .{fname}, 20);
         var wb: [32]u8 = undefined;
         if (sizesProp("Width, mm", std.fmt.bufPrint(&wb, "{d:.2}", .{pa.localBox().width()}) catch "", 21)) |list| if (list.len == 1) {
@@ -10562,11 +10226,11 @@ var xf_drag: ?struct { start: geom.Point, xf: geom.Transform, pivot: geom.Point,
 /// about, a ring with a cross (the owner, 2026-11-29: its centre unless
 /// another point is chosen; a click without a drag chooses one).
 fn drawPivot(area: dvui.Rect.Physical) void {
-    const on = if (sketch_edit != null) sk_xf else state.tool == .transform;
+    const on = if (doc.sketch_edit != null) sk_xf else doc.state.tool == .transform;
     if (!on) return;
     const t = xfTarget() orelse return;
     const ns = dvui.windowNaturalScale();
-    const c = state.view.toPx(area, t.pivot);
+    const c = doc.state.view.toPx(area, t.pivot);
     const r: f32 = 6 * ns;
     var ring: [33]dvui.Point.Physical = undefined;
     for (&ring, 0..) |*q, i| {
@@ -10593,9 +10257,9 @@ fn xfChoosePivot(at: geom.Point) void {
         }
         return;
     }
-    switch (state.context) {
+    switch (doc.state.context) {
         .art => |l| {
-            const pa = state.model.panels.items[l.panel].art.items[l.index];
+            const pa = doc.state.model.panels.items[l.panel].art.items[l.index];
             const o = panelOrigin(l.panel);
             const inv = pa.matrix().inverse() orelse return;
             const q = inv.apply(.{ .x = at.x - o.x, .y = at.y - o.y });
@@ -10603,7 +10267,7 @@ fn xfChoosePivot(at: geom.Point) void {
             tell("Turns about the point clicked (Pivot at center in Properties goes back). ");
         },
         .region => |r| {
-            const reg = state.model.regionsIn(r.parent)[r.region];
+            const reg = doc.state.model.regionsIn(r.parent)[r.region];
             const po = parentOrigin(r.parent);
             var q: geom.Point = .{ .x = at.x - po.x, .y = at.y - po.y };
             if (reg.matrix()) |mx| q = (mx.inverse() orelse return).apply(q);
@@ -10625,10 +10289,10 @@ fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affin
         const p = it.sketch.groups.matrix(obj).apply(lp);
         return .{ .xf = g.xf, .pivot = .{ .x = p.x + it.at.x, .y = p.y + it.at.y }, .local = (geom.Transform{ .rotate = g.xf.rotate }).linear() };
     }
-    switch (state.context) {
+    switch (doc.state.context) {
         .art => |l| {
-            if (l.panel >= state.model.panels.items.len) return null;
-            const list = state.model.panels.items[l.panel].art.items;
+            if (l.panel >= doc.state.model.panels.items.len) return null;
+            const list = doc.state.model.panels.items[l.panel].art.items;
             if (l.index >= list.len) return null;
             const pa = list[l.index];
             const lb = pa.localBox();
@@ -10638,7 +10302,7 @@ fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affin
             return .{ .xf = pa.xf, .pivot = .{ .x = p.x + o.x, .y = p.y + o.y }, .local = (geom.Transform{ .rotate = pa.xf.rotate }).linear() };
         },
         .region => |r| {
-            const regs = state.model.regionsIn(r.parent);
+            const regs = doc.state.model.regionsIn(r.parent);
             if (r.region >= regs.len) return null;
             const reg = regs[r.region];
             const po = parentOrigin(r.parent);
@@ -10660,12 +10324,12 @@ fn setXfTarget(xf: geom.Transform) void {
         _ = skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } });
         return;
     }
-    switch (state.context) {
+    switch (doc.state.context) {
         .art => |l| {
-            const id = state.model.panels.items[l.panel].art.items[l.index].id;
+            const id = doc.state.model.panels.items[l.panel].art.items[l.index].id;
             actM(mergeKey(.{ "xfDrag", id }), .setArtTransform, .{ l.panel, l.index, xf }) catch {};
         },
-        .region => |r| actM(mergeKey(.{ "xfDrag", state.model.regionsIn(r.parent)[r.region].id }), .setRegionTransform, .{ r.parent, r.region, xf }) catch {},
+        .region => |r| actM(mergeKey(.{ "xfDrag", doc.state.model.regionsIn(r.parent)[r.region].id }), .setRegionTransform, .{ r.parent, r.region, xf }) catch {},
         else => {},
     }
 }
@@ -10768,7 +10432,7 @@ fn transformProps(xf: geom.Transform, n: usize, which: i32, pivot_chosen: bool) 
 fn shapeProperties(pi: usize, index: usize) !void {
     const saved_group = pushGroup("art.shape");
     defer popGroup(saved_group);
-    const pa = state.model.panels.items[pi].art.items[index];
+    const pa = doc.state.model.panels.items[pi].art.items[index];
     propText("Shape", "{s}", .{pa.prim.label()}, 10);
     switch (pa.prim) {
         .rounded => |r| {
@@ -10794,7 +10458,7 @@ fn shapeProperties(pi: usize, index: usize) !void {
 /// Tiles and legends of panel `pi`, moved onto the worksheet.
 fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.Placed) void {
     const px = dvui.windowNaturalScale();
-    const radius: f32 = @floatCast(1.0 * state.view.ppm);
+    const radius: f32 = @floatCast(1.0 * doc.state.view.ppm);
     const o = parentOrigin(pi);
     // While text is typed, the scaffolding steps back (the owner,
     // 2026-11-23): each content layout is a soft band around where its
@@ -10807,7 +10471,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
     for (placed.tracks) |t| {
         if (quiet or galley) break;
         // A dial's labels are its own, not scaffolding to fill.
-        if (t.parent.eql(pi) and t.member < state.model.regionsIn(pi).len and state.model.regionsIn(pi)[t.member].dial != .none) continue;
+        if (t.parent.eql(pi) and t.member < doc.state.model.regionsIn(pi).len and doc.state.model.regionsIn(pi)[t.member].dial != .none) continue;
         // Past the panel's edge: in the warning colour.
         const outside = for (placed.issues) |i| {
             if (i.kind == .region_outside and i.region == t.region) break true;
@@ -10824,15 +10488,15 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
     // as a thin outline (a segment's length centred on its path, as far
     // across as the space it was drawn out for): faint, and stronger for
     // the context's track.
-    const soft_region: ?usize = switch (state.context) {
+    const soft_region: ?usize = switch (doc.state.context) {
         .region => |r| if (r.parent.eql(pi)) r.region else null,
         .row => |r| if (flow_edit.placedTrack(r.parent, r.region, r.row)) |pt| (if (pt.parent.eql(pi)) pt.member else null) else (if (r.parent.eql(pi)) r.region else null),
         else => null,
     };
-    for (0..state.model.regionsIn(pi).len) |ri| {
+    for (0..doc.state.model.regionsIn(pi).len) |ri| {
         if (galley) break;
         const on = soft_region != null and soft_region.? == ri;
-        if (!on and state.model.regionsIn(pi)[ri].dial != .none) continue;
+        if (!on and doc.state.model.regionsIn(pi)[ri].dial != .none) continue;
         if (quiet) {
             contentBand(area, pi, ri, on);
             continue;
@@ -10841,7 +10505,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
     }
     // Flow marks are a view layer of their own; a document without spaces
     // (no layer stack) draws them with its panels.
-    if (state.model.spaces.items.len == 0) drawThreads(area, pi, placed);
+    if (doc.state.model.spaces.items.len == 0) drawThreads(area, pi, placed);
     drawGrids(area, pi);
     for (placed.tiles) |t| {
         const in_context = inContext(pi, t);
@@ -10849,11 +10513,11 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         // a legend's box shows faintly while editing (its label is drawn
         // with the others).
         if (t.grid) |role| if (role != .part) {
-            const sel = in_context and state.context == .tile;
+            const sel = in_context and doc.state.context == .tile;
             if (role == .hole) {
                 // A hole: marked as one; its outline is the panel body's
                 // unless it is in context (or there is no body).
-                const pieces = flatTile(&state.flat, t.shapes) catch &.{};
+                const pieces = flatTile(&doc.state.flat, t.shapes) catch &.{};
                 var style = InfoFill.cutout();
                 if (!in_context and placed.body != null) style.edge = 0;
                 if (in_context) style.colour = colors.select;
@@ -10867,20 +10531,20 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         // A blank (a spacer tile): a faint outline while editing, nothing in
         // output.
         if (t.spacer) {
-            const sel = in_context and state.context == .tile;
+            const sel = in_context and doc.state.context == .tile;
             guideBox(area, sheet_view.onSheet(pi, t.pitch_box), if (sel) colors.select else colors.construction.opacity(0.4), (if (sel) @as(f32, 2) else 1) * px);
             continue;
         }
         // The galley shows content, not problems (they show where the flow is placed).
         const flagged: Flags = if (galley) .{} else tileFlag(placed, t.id);
-        const body = state.view.rect(area, sheet_view.onSheet(pi, t.body));
-        const face = state.view.rect(area, sheet_view.onSheet(pi, t.face));
+        const body = doc.state.view.rect(area, sheet_view.onSheet(pi, t.body));
+        const face = doc.state.view.rect(area, sheet_view.onSheet(pi, t.face));
         // The tile's art, as placement stretched it: fills, then edges.
-        const pieces = flatTile(&state.flat, t.shapes) catch &.{};
+        const pieces = flatTile(&doc.state.flat, t.shapes) catch &.{};
         for (pieces) |piece| {
             if (piece.shape.paint.fill != .none) fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
             const edge = piece.shape.paint.edge orelse continue;
-            const width: f32 = @max(px, @as(f32, @floatCast(piece.shape.paint.edge_width * state.view.ppm)));
+            const width: f32 = @max(px, @as(f32, @floatCast(piece.shape.paint.edge_width * doc.state.view.ppm)));
             for (piece.lines) |line| strokeLoop(area, line, o, width, docColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
         }
         if (flagged.missing) face.fill(.round(radius), .{ .color = .{ .color = colors.missing } });
@@ -10888,15 +10552,15 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         // A size its prototype does not allow: the body outlined in warning.
         if (flagged.size and !in_context) body.stroke(.round(radius), .{ .thickness = 1.5 * px, .color = .{ .color = colors.overflow } });
         if (in_context) {
-            const w = (if (state.context == .tile) @as(f32, 3) else 2) * px;
+            const w = (if (doc.state.context == .tile) @as(f32, 3) else 2) * px;
             glowRect(body, radius, w, colors.select);
             body.stroke(.round(radius), .{ .thickness = w, .color = .{ .color = colors.select } });
         }
-        if (in_context and state.context == .tile) drawTileTracks(area, pi, t);
+        if (in_context and doc.state.context == .tile) drawTileTracks(area, pi, t);
     }
     // Line art, over the tracks; the selected piece outlined.
     for (placed.art) |pa| {
-        const pieces = flatTile(&state.flat, pa.shapes) catch &.{};
+        const pieces = flatTile(&doc.state.flat, pa.shapes) catch &.{};
         if (pa.cutout) {
             // A hole: marked as one (an informational fill, in screen
             // units); its edge is the panel body's, which draws it, or on a
@@ -10907,21 +10571,21 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         } else for (pieces) |piece| {
             if (piece.shape.paint.fill != .none) fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
             const edge = piece.shape.paint.edge orelse continue;
-            const width: f32 = @max(px, @as(f32, @floatCast(piece.shape.paint.edge_width * state.view.ppm)));
+            const width: f32 = @max(px, @as(f32, @floatCast(piece.shape.paint.edge_width * doc.state.view.ppm)));
             for (piece.lines) |line| strokeLoop(area, line, o, width, docColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
         }
-        const sel = switch (state.context) {
+        const sel = switch (doc.state.context) {
             .art => |l| pi.eql(.{ .panel = l.panel }) and l.index == pa.index,
             else => false,
         };
         if (sel) {
-            const ma = state.model.panels.items[pi.panelIndex().?].art.items[pa.index];
+            const ma = doc.state.model.panels.items[pi.panelIndex().?].art.items[pa.index];
             if (ma.xf.isIdentity()) marchingBox(area, sheet_view.onSheet(pi, pa.box), colors.select, 1.5 * px) else marchingMapped(area, ma.localBox(), ma.matrix().then(geom.Affine.translate(o.x, o.y)), colors.select, 1.5 * px);
         }
     }
     // Paragraph rules, in their pens' ink.
     for (placed.rules) |r| {
-        const pieces = flatTile(&state.flat, r.shapes) catch &.{};
+        const pieces = flatTile(&doc.state.flat, r.shapes) catch &.{};
         for (pieces) |piece| if (piece.shape.paint.fill != .none) fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
     }
     const lifo = dvui.currentWindow().lifo();
@@ -10940,7 +10604,7 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         const turned = l.mapped();
         const fr = PxFrame.ofView(area, at).mapped(l.lin);
         const from_atlas = !turned and !show_construction and !exact_text and drawLabelGlyphs(area, l.render, at, ink);
-        const pieces = state.flat.getWith(l.render, faceTable(), from_atlas) catch continue;
+        const pieces = doc.state.flat.getWith(l.render, faceTable(), from_atlas) catch continue;
         for (pieces) |piece| {
             const color: dvui.Color = switch (piece.kind) {
                 .ink => ink,
@@ -10964,14 +10628,14 @@ fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.P
         eq_edit.drawCanvasEq(area, pi, l, o);
         if (caretIn(pi, l)) |c| {
             const f = l.frame().then(geom.Affine.translate(o.x, o.y));
-            const a = state.view.toPx(area, f.apply(.{ .x = c.x, .y = c.y0 }));
-            const b = state.view.toPx(area, f.apply(.{ .x = c.x, .y = c.y1 }));
+            const a = doc.state.view.toPx(area, f.apply(.{ .x = c.x, .y = c.y0 }));
+            const b = doc.state.view.toPx(area, f.apply(.{ .x = c.x, .y = c.y1 }));
             dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
         }
     }
-    if (state.model.spaces.items.len == 0) drawFlowMarks(area, pi, placed);
+    if (doc.state.model.spaces.items.len == 0) drawFlowMarks(area, pi, placed);
     // On whichever panel its segment lies: a thread runs across panels.
-    if (track_cursor) |c| if (canvas_eq == null) drawCursor(area, pi, placed, c);
+    if (doc.track_cursor) |c| if (doc.canvas_eq == null) drawCursor(area, pi, placed, c);
 }
 
 /// Draws the glyphs of render `r`, placed at worksheet point `at`, from the
@@ -11002,7 +10666,7 @@ pub const PxFrame = struct {
 
     /// Canvas view `state.view` in `area`, offset to worksheet point `at`.
     pub fn ofView(area: dvui.Rect.Physical, at: geom.Point) PxFrame {
-        const v = state.view;
+        const v = doc.state.view;
         return .{
             .ox = area.x + area.w / 2 + (at.x - v.cx) * v.ppm,
             .oy = area.y + area.h / 2 - (at.y - v.cy) * v.ppm,
@@ -11124,12 +10788,12 @@ fn infoFill(area: dvui.Rect.Physical, loops: []const []const geom.Point, at: geo
     for (loops, px_loops) |l, *o| {
         const pts = arena.alloc(geom.Point, l.len) catch return;
         for (l, pts) |q, *p| {
-            const v = state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
+            const v = doc.state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
             p.* = .{ .x = v.x, .y = v.y };
         }
         o.* = pts;
     }
-    const origin = state.view.toPx(area, .{ .x = 0, .y = 0 });
+    const origin = doc.state.view.toPx(area, .{ .x = 0, .y = 0 });
     infoFillPx(px_loops, .{ .x = origin.x, .y = origin.y }, style);
 }
 
@@ -11337,8 +11001,8 @@ fn uvOf(m: geom.Affine, q: geom.Point) @Vector(2, f32) {
 /// The texture of the document's image file `id` (made once from its
 /// bytes, and kept by DVUI); null when it is gone or cannot be read.
 fn imageFileTexture(id: layout.model.ObjectId) ?dvui.Texture {
-    const i = state.model.imageFileIndex(id) orelse return null;
-    const f = state.model.image_files.items[i];
+    const i = doc.state.model.imageFileIndex(id) orelse return null;
+    const f = doc.state.model.image_files.items[i];
     const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = f.data, .name = f.name } };
     return src.getTexture() catch null;
 }
@@ -11418,16 +11082,16 @@ fn drawConstruction(area: dvui.Rect.Physical, l: layout.place.PlacedLabel, at: g
         };
         for (lines) |line| {
             const y = line.y orelse continue;
-            const a = state.view.toPx(area, .{ .x = x0, .y = y });
-            const b = state.view.toPx(area, .{ .x = x1, .y = y });
+            const a = doc.state.view.toPx(area, .{ .x = x0, .y = y });
+            const b = doc.state.view.toPx(area, .{ .x = x1, .y = y });
             dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = px, .color = .{ .color = line.color.opacity(0.8) } });
         }
     }
     if (!l.render.ink.isEmpty()) {
         const ink = l.render.ink;
-        state.view.rect(area, .{ .x0 = ox + ink.x0, .y0 = oy + ink.y0, .x1 = ox + ink.x1, .y1 = oy + ink.y1 }).stroke(.square, .{ .thickness = px, .color = .{ .color = construction.box.opacity(0.7) } });
+        doc.state.view.rect(area, .{ .x0 = ox + ink.x0, .y0 = oy + ink.y0, .x1 = ox + ink.x1, .y1 = oy + ink.y1 }).stroke(.square, .{ .thickness = px, .color = .{ .color = construction.box.opacity(0.7) } });
     }
-    const c = state.view.toPx(area, .{ .x = ox, .y = oy });
+    const c = doc.state.view.toPx(area, .{ .x = ox, .y = oy });
     const r: f32 = 4 * px;
     const mark: dvui.ColorOrGradient = .{ .color = construction.baseline };
     dvui.Path.stroke(.{ .points = &.{ .{ .x = c.x - r, .y = c.y }, .{ .x = c.x + r, .y = c.y } } }, .{ .thickness = 1.5 * px, .color = mark });
@@ -11447,7 +11111,7 @@ const Tick = struct { step: f64, len: f32, label: bool };
 /// way), then halves, quarters, eighths … to the finest that fits.
 fn ticks(buf: []Tick) []Tick {
     const ns = dvui.windowNaturalScale();
-    const ppm = state.view.ppm;
+    const ppm = doc.state.view.ppm;
     const min_tick = 4 * ns;
     const min_label = 44 * ns;
     var n: usize = 0;
@@ -11537,15 +11201,15 @@ const ruler_gap = 36;
 /// A worksheet point as the rulers count it: on a canvas, as it is; on a
 /// worksheet, from its ruler origin (its own inverse).
 fn rulerCount(p: geom.Point) geom.Point {
-    return if (openCanvas()) p else state.model.sheet.toRuler(p);
+    return if (openCanvas()) p else doc.state.model.sheet.toRuler(p);
 }
 
 /// The rulers over canvas `area`, by the pointer, kept inside `central`.
 fn drawRulers(area: dvui.Rect.Physical, central: dvui.Rect.Physical) void {
-    const m = state.mouse orelse return;
-    if (!(state.view.ppm > 0) or central.w <= 0 or central.h <= 0) return;
+    const m = doc.state.mouse orelse return;
+    if (!(doc.state.view.ppm > 0) or central.w <= 0 or central.h <= 0) return;
     const ns = dvui.windowNaturalScale();
-    const p = state.view.toPx(area, m);
+    const p = doc.state.view.toPx(area, m);
     if (!area.contains(p)) return;
     const depth: f32 = ruler_size * ns;
     const gap: f32 = ruler_gap * ns;
@@ -11592,8 +11256,8 @@ fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: d
     }
 
     // Where the band starts and ends, as the rulers count.
-    const m0 = state.view.toMm(area, .{ .x = r.x, .y = r.y + r.h });
-    const m1 = state.view.toMm(area, .{ .x = r.x + r.w, .y = r.y });
+    const m0 = doc.state.view.toMm(area, .{ .x = r.x, .y = r.y + r.h });
+    const m1 = doc.state.view.toMm(area, .{ .x = r.x + r.w, .y = r.y });
     const c0 = rulerCount(m0);
     const c1 = rulerCount(m1);
     const lo = if (horizontal) @min(c0.x, c1.x) else @min(c0.y, c1.y);
@@ -11613,7 +11277,7 @@ fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: d
                 if (@abs(q - @round(q)) < 1e-6) continue :tick;
             }
             const mm = rulerCount(.{ .x = v, .y = v });
-            const at = if (horizontal) state.view.toPx(area, .{ .x = mm.x, .y = 0 }).x else state.view.toPx(area, .{ .x = 0, .y = mm.y }).y;
+            const at = if (horizontal) doc.state.view.toPx(area, .{ .x = mm.x, .y = 0 }).x else doc.state.view.toPx(area, .{ .x = 0, .y = mm.y }).y;
             const along = (at - (if (horizontal) r.x else r.y)) / len;
             if (along < 0 or along > 1) continue;
             const ink: dvui.ColorOrGradient = .{ .color = colors.ruler_ink };
@@ -11656,7 +11320,7 @@ fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: d
     else
         .{ .{ .x = r.x, .y = at }, .{ .x = r.x + r.w, .y = at } };
     dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = 1.5 * ns, .color = mark });
-    const here = rulerCount(state.view.toMm(area, p));
+    const here = rulerCount(doc.state.view.toMm(area, p));
     const v = (if (horizontal) here.x else here.y) * docUnits().perMm();
     // One decimal finer than the finest tick shows.
     const finest = list[list.len - 1].step * docUnits().perMm();
@@ -11684,31 +11348,31 @@ fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: d
 fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.model.ObjectId) void {
     const px = dvui.windowNaturalScale();
     // The workspace's own content layouts and grids, on its base layer.
-    if (space orelse if (shownParent()) |_| shown_space else null) |si| if (si < state.model.spaces.items.len) {
-        const on_base = if (layer) |l| l == state.model.spaces.items[si].base_layer else true;
+    if (space orelse if (shownParent()) |_| doc.shown_space else null) |si| if (si < doc.state.model.spaces.items.len) {
+        const on_base = if (layer) |l| l == doc.state.model.spaces.items[si].base_layer else true;
         if (on_base) if (placedOf(.{ .space = si })) |pl| drawPanel(area, .{ .space = si }, pl);
     };
-    for (0..state.model.panels.items.len) |pi| {
+    for (0..doc.state.model.panels.items.len) |pi| {
         if (space) |sp| {
-            if (state.model.spaceOf(pi) != sp) continue;
+            if (doc.state.model.spaceOf(pi) != sp) continue;
         } else if (!shownPanel(pi)) continue;
         if (layer) |l| if (panelLayer(pi) != l) continue;
-        const outline = state.view.rect(area, panelBox(pi));
-        const is_context = switch (state.context) {
+        const outline = doc.state.view.rect(area, panelBox(pi));
+        const is_context = switch (doc.state.context) {
             .panel => |c| c == pi,
             else => false,
         };
         // While dragged, compliance is shown live for the preview position.
-        const off = if (state.moving != null and state.moving.?.panel == pi) !state.model.compliantAt(pi, panelOrigin(pi)) else panelIssue(pi) != null;
+        const off = if (doc.state.moving != null and doc.state.moving.?.panel == pi) !doc.state.model.compliantAt(pi, panelOrigin(pi)) else panelIssue(pi) != null;
         // A panel past the sheet's edge is outlined in the warning colour;
         // a shape not promoted (a container only), as construction is.
-        const promoted = state.model.panels.items[pi].promoted;
+        const promoted = doc.state.model.panels.items[pi].promoted;
         const edge = if (is_context) colors.select else if (off) colors.overflow else if (!promoted) colors.guide.opacity(0.8) else colors.panel_edge;
         const thickness = if (is_context or off) 2 * px else px;
         // A panel made from a closed path is drawn as that path; its
         // margins (still a band inside its box) are not shown.
         const pl = placedOf(.{ .panel = pi });
-        const shaped = pl != null and state.model.panels.items[pi].edge != null and pl.?.edge != null;
+        const shaped = pl != null and doc.state.model.panels.items[pi].edge != null and pl.?.edge != null;
         // Its body: the edge with its holes and cutouts cut out (notches
         // where they cross it).
         const body: ?geom.Region = if (pl) |q| q.body else null;
@@ -11744,8 +11408,8 @@ var grid_dropped: layout.model.Model.Dropped = .leave;
 /// reaching half a step past the outer ones; the context grid's stronger.
 fn drawGrids(area: dvui.Rect.Physical, pi: Parent) void {
     const px = dvui.windowNaturalScale();
-    for (state.model.gridsIn(pi), 0..) |grid, gi| {
-        const sel = switch (state.context) {
+    for (doc.state.model.gridsIn(pi), 0..) |grid, gi| {
+        const sel = switch (doc.state.context) {
             .grid => |g| g.parent.eql(pi) and g.index == gi,
             else => false,
         };
@@ -11758,7 +11422,7 @@ fn drawGrids(area: dvui.Rect.Physical, pi: Parent) void {
         // An array's borders are its sketch's geometry, drawn as the
         // sketch.
         if (grid.array != null or grid.object != null) continue;
-        const sh = state.model.gridShape(pi, gi);
+        const sh = doc.state.model.gridShape(pi, gi);
         const colour = if (sel) colors.select.opacity(0.35) else colors.guide.opacity(0.15);
         const cols: f64 = @floatFromInt(sh.cols);
         const rows: f64 = @floatFromInt(sh.rows);
@@ -11795,7 +11459,7 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
     const toPx = struct {
         fn f(ar: dvui.Rect.Physical, p0: Parent, o: geom.Point, p: geom.Point) dvui.Point.Physical {
             const b = sheet_view.onSheet(p0, pointBox(.{ .x = o.x + p.x, .y = o.y + p.y }));
-            return state.view.toPx(ar, .{ .x = b.x0, .y = b.y0 });
+            return doc.state.view.toPx(ar, .{ .x = b.x0, .y = b.y0 });
         }
     }.f;
     for (s.geometry.items) |g| {
@@ -11808,7 +11472,7 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
                 for (segs.items) |seg| {
                     var pts: std.ArrayList(geom.Point) = .empty;
                     pts.append(a, seg.start()) catch return;
-                    flatten(a, &pts, seg, 0.5 / state.view.ppm) catch return;
+                    flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
                     const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
                     for (pts.items, phys) |p, *o| o.* = toPx(area, pi, at, p);
                     dvui.Path.stroke(.{ .points = phys }, .{ .thickness = px, .color = .{ .color = colour } });
@@ -11823,11 +11487,11 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
 /// allowed): straight on a Cartesian grid; on a polar one an arc or a ray,
 /// drawn in short pieces.
 fn gridLine(area: dvui.Rect.Physical, pi: Parent, gi: usize, c0: f64, r0: f64, c1: f64, r1: f64, colour: dvui.Color, px: f32) void {
-    const n: usize = if (state.model.gridShape(pi, gi).polar != null) 64 else 1;
-    var prev = sheet_view.onSheet(pi, pointBox(state.model.gridPoint(pi, gi, c0, r0)));
+    const n: usize = if (doc.state.model.gridShape(pi, gi).polar != null) 64 else 1;
+    var prev = sheet_view.onSheet(pi, pointBox(doc.state.model.gridPoint(pi, gi, c0, r0)));
     for (1..n + 1) |k| {
         const t = @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(n));
-        const q = sheet_view.onSheet(pi, pointBox(state.model.gridPoint(pi, gi, c0 + (c1 - c0) * t, r0 + (r1 - r0) * t)));
+        const q = sheet_view.onSheet(pi, pointBox(doc.state.model.gridPoint(pi, gi, c0 + (c1 - c0) * t, r0 + (r1 - r0) * t)));
         strokeLine(area, .{ .x = prev.x0, .y = prev.y0 }, .{ .x = q.x0, .y = q.y0 }, colour, px);
         prev = q;
     }
@@ -11839,7 +11503,7 @@ fn pointBox(p: geom.Point) geom.Box {
 
 /// A straight line between two sheet points.
 fn strokeLine(area: dvui.Rect.Physical, a: geom.Point, b: geom.Point, colour: dvui.Color, px: f32) void {
-    const pts = [_]dvui.Point.Physical{ state.view.toPx(area, a), state.view.toPx(area, b) };
+    const pts = [_]dvui.Point.Physical{ doc.state.view.toPx(area, a), doc.state.view.toPx(area, b) };
     dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = px, .color = .{ .color = colour } });
 }
 
@@ -11861,7 +11525,7 @@ fn panelFab(pi: usize) !void {
     defer popGroup(saved_group);
     const Fab = layout.model.Fab;
     const FabLayer = layout.model.FabLayer;
-    const fab: Fab = state.model.panels.items[pi].fab;
+    const fab: Fab = doc.state.model.panels.items[pi].fab;
     const ar = dvui.currentWindow().arena();
     var next = fab;
     const layers = try ar.dupe(FabLayer, fab.layers);
@@ -11884,7 +11548,7 @@ fn panelFab(pi: usize) !void {
     // The slots text may come from: every prototype's track names.
     var slots: std.ArrayList([]const u8) = .empty;
     try slots.append(ar, "every label");
-    for (state.model.prototypes.items) |pr| for (pr.tracks) |tt| {
+    for (doc.state.model.prototypes.items) |pr| for (pr.tracks) |tt| {
         for (slots.items[1..]) |sn| {
             if (std.mem.eql(u8, sn, tt.name)) break;
         } else try slots.append(ar, tt.name);
@@ -11934,7 +11598,7 @@ fn panelFab(pi: usize) !void {
                 propName("Line art");
                 var names: std.ArrayList([]const u8) = .empty;
                 try names.append(ar, "all of it");
-                for (state.model.panels.items[pi].art.items) |pa| {
+                for (doc.state.model.panels.items[pi].art.items) |pa| {
                     if (pa.cutout) continue;
                     for (names.items[1..]) |have| {
                         if (std.mem.eql(u8, have, pa.name)) break;
@@ -12069,7 +11733,7 @@ fn panelFab(pi: usize) !void {
 fn panelGrids(pi: usize) !void {
     const saved_group = pushGroup("panel.grids");
     defer popGroup(saved_group);
-    const panel = state.model.panels.items[pi];
+    const panel = doc.state.model.panels.items[pi];
     heading("Grids", .{}, 300);
     for (panel.grids.items, 0..) |g, gi| {
         keyButtonText(@src(), g.name, @intCast(gi), .{ .expand = .horizontal, .id_extra = 301 + gi, .tag = listTag("panel.grids", g.name) });
@@ -12088,7 +11752,7 @@ fn stampShape(pi: Parent, gi: usize, si: usize, st: layout.model.Stamp, n: usize
     const kinds = std.enums.values(Shape);
     const ready = [_][]const u8{ "Circle", "Rectangle", "Rounded rectangle", "Slot", "Hexagon" };
     const ar = dvui.currentWindow().arena();
-    const sketches = state.model.sketches.items;
+    const sketches = doc.state.model.sketches.items;
     var names: std.ArrayList([]const u8) = .empty;
     // What each entry after the ready-made ones is: a sketch's index.
     var others: std.ArrayList(usize) = .empty;
@@ -12099,7 +11763,7 @@ fn stampShape(pi: Parent, gi: usize, si: usize, st: layout.model.Stamp, n: usize
         try others.append(ar, i);
     };
     var choice: usize = 0;
-    const cur = if (st.sketch != .none) state.model.sketchIndex(st.sketch) else null;
+    const cur = if (st.sketch != .none) doc.state.model.sketchIndex(st.sketch) else null;
     if (cur) |ci| {
         if (sketches[ci].shape) |k| choice = 1 + @backingInt(k) else for (others.items, 0..) |o, k| {
             if (o == ci) choice = 1 + ready.len + k;
@@ -12112,7 +11776,7 @@ fn stampShape(pi: Parent, gi: usize, si: usize, st: layout.model.Stamp, n: usize
         if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n })) {
             var next = st;
             next.sketch = if (choice == 0) .none else if (choice <= ready.len)
-                state.model.sketches.items[try act(.addShapeSketch, .{kinds[choice - 1]})].id
+                doc.state.model.sketches.items[try act(.addShapeSketch, .{kinds[choice - 1]})].id
             else
                 sketches[others.items[choice - 1 - ready.len]].id;
             act(.setStamp, .{ pi, gi, si, next }) catch {
@@ -12124,7 +11788,7 @@ fn stampShape(pi: Parent, gi: usize, si: usize, st: layout.model.Stamp, n: usize
     const ci = cur orelse return;
     // Its parameters other than the size: the stamp's value, else the
     // sketch's.
-    const sk = &state.model.sketches.items[ci].sketch;
+    const sk = &doc.state.model.sketches.items[ci].sketch;
     for (sk.params.items, 0..) |p, k| {
         if (std.mem.eql(u8, p.name, "w") or std.mem.eql(u8, p.name, "h")) continue;
         var value = sk.paramValue(p.name) catch 0;
@@ -12148,22 +11812,22 @@ fn stampShape(pi: Parent, gi: usize, si: usize, st: layout.model.Stamp, n: usize
 fn gridProperties(pi: Parent, gi: usize) !void {
     const saved_group = pushGroup("grid");
     defer popGroup(saved_group);
-    const g = state.model.gridsIn(pi)[gi];
-    var sh = state.model.gridShape(pi, gi);
+    const g = doc.state.model.gridsIn(pi)[gi];
+    var sh = doc.state.model.gridShape(pi, gi);
     propValue("Name", g.default_name, "{s}", .{g.name}, 1);
-    propText("On", "{s}", .{state.model.parentName(pi)}, 2);
+    propText("On", "{s}", .{doc.state.model.parentName(pi)}, 2);
     // An array: its sketch, where its borders and captions are edited.
     if (g.sketch != .none) keyButton(@src(), "edit-its-sketch", 0, .{ .expand = .horizontal, .id_extra = 7 });
     // Its keys' legends as a sheet (theirs and those beside them).
     if (g.instances.items.len > 0) keyButton(@src(), "make-a-legend-sheet", 0, .{ .expand = .horizontal, .id_extra = 6 });
-    if (state.model.findGrid(g.link)) |src| {
-        const sg = state.model.gridsIn(src.parent)[src.index];
-        propText("Follows", "{s} on {s}", .{ sg.name, state.model.parentName(src.parent) }, 3);
+    if (doc.state.model.findGrid(g.link)) |src| {
+        const sg = doc.state.model.gridsIn(src.parent)[src.index];
+        propText("Follows", "{s} on {s}", .{ sg.name, doc.state.model.parentName(src.parent) }, 3);
         keyButton(@src(), "show-the-grid-it-follows", 0, .{ .expand = .horizontal, .id_extra = 4 });
         propText("", "Changing its shape here stops it following.", .{}, 5);
     } else {
         var followers: usize = 0;
-        for (0..state.model.parentCount()) |k| for (state.model.gridsIn(state.model.parentAt(k))) |o| {
+        for (0..doc.state.model.parentCount()) |k| for (doc.state.model.gridsIn(doc.state.model.parentAt(k))) |o| {
             if (o.link == g.id) followers += 1;
         };
         if (followers > 0) propText("Followed by", "{d} grids", .{followers}, 3);
@@ -12171,7 +11835,7 @@ fn gridProperties(pi: Parent, gi: usize) !void {
     heading("Points", .{}, 10);
     if (sh.fill) {
         // A grid fill's points are its tessellation's corners: set there.
-        const ns = state.model.gridNodes(dvui.currentWindow().arena(), pi, gi) catch &.{};
+        const ns = doc.state.model.gridNodes(dvui.currentWindow().arena(), pi, gi) catch &.{};
         propText("Points", "{d}: its tiles' corners inside the fill", .{ns.len}, 11);
         propText("Apart", "{d:.3} mm", .{sh.stepX()}, 12);
         propText("", "Its spacing, turn, offset and margin are the tessellation's, in the sketch.", .{}, 13);
@@ -12223,17 +11887,17 @@ fn gridProperties(pi: Parent, gi: usize) !void {
         if (changed) actM(mergeKey(.{ "grid", pi, gi }), .setGridShape, .{ pi, gi, sh, grid_dropped }) catch {
             tell("That shape cannot be used. ");
         };
-        const go = state.model.gridOrigin(pi, gi);
+        const go = doc.state.model.gridOrigin(pi, gi);
         if (numberProp("First point across, mm", go.x, -10000, 10000, 18)) |v| try actM(mergeKey(.{ "gridat", pi, gi }), .moveGrid, .{ pi, gi, geom.Point{ .x = v, .y = go.y } });
         if (numberProp("First point up, mm", go.y, -10000, 10000, 19)) |v| try actM(mergeKey(.{ "gridat", pi, gi }), .moveGrid, .{ pi, gi, geom.Point{ .x = go.x, .y = v } });
     }
 
     // Its stamps.
     const lifo = dvui.currentWindow().lifo();
-    const proto_names = try lifo.alloc([]const u8, state.model.prototypes.items.len);
+    const proto_names = try lifo.alloc([]const u8, doc.state.model.prototypes.items.len);
     defer lifo.free(proto_names);
-    for (state.model.prototypes.items, proto_names) |p, *nm| nm.* = p.name;
-    const stamps = state.model.gridsIn(pi)[gi].stamps.items;
+    for (doc.state.model.prototypes.items, proto_names) |p, *nm| nm.* = p.name;
+    const stamps = doc.state.model.gridsIn(pi)[gi].stamps.items;
     for (stamps, 0..) |st, si| {
         const n = 100 + si * 20;
         headingAs(scopeId("grid.stamp", st.name), "Stamp: {s}", .{st.name}, n);
@@ -12261,7 +11925,7 @@ fn gridProperties(pi: Parent, gi: usize) !void {
             propName("Prototype");
             var choice: usize = protoPos(st.prototype);
             if (tdropdown(@src(), proto_names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n + 3 })) {
-                next.prototype = state.model.prototypes.items[choice].id;
+                next.prototype = doc.state.model.prototypes.items[choice].id;
                 st_changed = true;
             }
         }
@@ -12329,7 +11993,7 @@ fn gridProperties(pi: Parent, gi: usize) !void {
         var others: std.ArrayList([]const u8) = .empty;
         var which: std.ArrayList(usize) = .empty;
         const arena = dvui.currentWindow().arena();
-        for (state.model.panels.items, 0..) |p, qi| {
+        for (doc.state.model.panels.items, 0..) |p, qi| {
             if (pi.eql(.{ .panel = qi })) continue;
             others.append(arena, p.name) catch {};
             which.append(arena, qi) catch {};
@@ -12342,8 +12006,8 @@ fn gridProperties(pi: Parent, gi: usize) !void {
             others.append(arena, "choose a part…") catch {};
             if (tdropdown(@src(), others.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 96 }) and choice < which.items.len) {
                 const qi = which.items[choice];
-                const ngi = try act(.addLinkedGrid, .{ Parent{ .panel = qi }, state.model.gridOrigin(pi, gi), g.id });
-                state.context = .{ .grid = .{ .parent = .{ .panel = qi }, .index = ngi } };
+                const ngi = try act(.addLinkedGrid, .{ Parent{ .panel = qi }, doc.state.model.gridOrigin(pi, gi), g.id });
+                doc.state.context = .{ .grid = .{ .parent = .{ .panel = qi }, .index = ngi } };
                 return;
             }
         }
@@ -12358,13 +12022,13 @@ fn gridProperties(pi: Parent, gi: usize) !void {
 fn instanceProperties(pi: Parent, gi: usize, ii: usize) !void {
     const saved_group = pushGroup("instance");
     defer popGroup(saved_group);
-    const g = state.model.gridsIn(pi)[gi];
+    const g = doc.state.model.gridsIn(pi)[gi];
     const inst = g.instances.items[ii];
-    const sh = state.model.gridShape(pi, gi);
+    const sh = doc.state.model.gridShape(pi, gi);
     _ = sh;
     next_element = "instance.grid";
     keyButtonText(@src(), g.name, 0, .{ .expand = .horizontal, .id_extra = 40 });
-    if (state.model.stampIndex(pi, gi, inst.stamp)) |si| propText("Stamp", "{s}", .{g.stamps.items[si].name}, 41);
+    if (doc.state.model.stampIndex(pi, gi, inst.stamp)) |si| propText("Stamp", "{s}", .{g.stamps.items[si].name}, 41);
     if (inst.loose) |c| {
         propText("Point", "none: left at ({d:.2}, {d:.2}) mm", .{ c.x, c.y }, 42);
         keyButton(@src(), "bind-to-the-nearest-point", 0, .{ .expand = .horizontal, .id_extra = 43 });
@@ -12377,7 +12041,7 @@ fn instanceProperties(pi: Parent, gi: usize, ii: usize) !void {
             tell("It would reach past the grid. ");
         };
     }
-    if (state.model.instanceBox(pi, gi, ii)) |b| propText("Box", "{d:.2} × {d:.2} mm", .{ b.width(), b.height() }, 46);
+    if (doc.state.model.instanceBox(pi, gi, ii)) |b| propText("Box", "{d:.2} × {d:.2} mm", .{ b.width(), b.height() }, 46);
     keyButton(@src(), "remove-from-the-grid", 0, .{ .expand = .horizontal, .id_extra = 47 });
 }
 
@@ -12390,44 +12054,40 @@ fn instanceProperties(pi: Parent, gi: usize, ii: usize) !void {
 // instance, Delete removes the picked instance; the mode is left with its
 // button, not a key.
 
-const PanelEdit = struct {
+pub const PanelEdit = struct {
     panel: usize,
     grid: usize = 0,
     stamp: usize = 0,
 };
 
-pub var panel_edit: ?PanelEdit = null;
 /// The grid point under the pointer, and where a press began.
-const GridAt = struct { col: u32, row: u32 };
-var pe_hover: ?GridAt = null;
-var pe_press: ?GridAt = null;
-
+pub const GridAt = struct { col: u32, row: u32 };
 fn enterPanelEdit(pi: usize) void {
-    panel_edit = .{ .panel = pi };
-    pe_hover = null;
-    pe_press = null;
-    shown_space = state.model.spaceOf(pi);
-    state.tool = .select;
-    selection.clearRetainingCapacity();
-    track_cursor = null;
-    state.view.fit = panelBox(pi);
+    doc.panel_edit = .{ .panel = pi };
+    doc.pe_hover = null;
+    doc.pe_press = null;
+    doc.shown_space = doc.state.model.spaceOf(pi);
+    doc.state.tool = .select;
+    doc.selection.clearRetainingCapacity();
+    doc.track_cursor = null;
+    doc.state.view.fit = panelBox(pi);
     if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
     tell("Panel editing: click a grid point to place the stamp there, drag across points to span them. ");
 }
 
 fn leavePanelEdit() void {
-    if (panel_edit) |pe| state.context = .{ .panel = pe.panel };
-    panel_edit = null;
-    pe_hover = null;
-    pe_press = null;
-    state.status = "";
+    if (doc.panel_edit) |pe| doc.state.context = .{ .panel = pe.panel };
+    doc.panel_edit = null;
+    doc.pe_hover = null;
+    doc.pe_press = null;
+    doc.state.status = "";
 }
 
 /// The panel editing mode's grid and stamp, when both exist.
 fn peTarget() ?struct { parent: Parent, grid: usize, stamp: usize } {
-    const pe = panel_edit orelse return null;
-    if (pe.panel >= state.model.panels.items.len) return null;
-    const grids = state.model.gridsIn(.{ .panel = pe.panel });
+    const pe = doc.panel_edit orelse return null;
+    if (pe.panel >= doc.state.model.panels.items.len) return null;
+    const grids = doc.state.model.gridsIn(.{ .panel = pe.panel });
     if (pe.grid >= grids.len) return null;
     if (pe.stamp >= grids[pe.grid].stamps.items.len) return null;
     return .{ .parent = .{ .panel = pe.panel }, .grid = pe.grid, .stamp = pe.stamp };
@@ -12436,16 +12096,16 @@ fn peTarget() ?struct { parent: Parent, grid: usize, stamp: usize } {
 /// The point of the mode's grid nearest `at` (space mm), when `at` lies
 /// within half a step of the grid's points.
 fn peGridAt(at: geom.Point) ?GridAt {
-    const pe = panel_edit orelse return null;
-    if (pe.panel >= state.model.panels.items.len or pe.grid >= state.model.gridsIn(.{ .panel = pe.panel }).len) return null;
-    const sh = state.model.gridShape(.{ .panel = pe.panel }, pe.grid);
+    const pe = doc.panel_edit orelse return null;
+    if (pe.panel >= doc.state.model.panels.items.len or pe.grid >= doc.state.model.gridsIn(.{ .panel = pe.panel }).len) return null;
+    const sh = doc.state.model.gridShape(.{ .panel = pe.panel }, pe.grid);
     if (sh.fill) {
         // The corner nearest, within half a side (`at` on the sheet).
         const po = onSheetPoint(.{ .panel = pe.panel }, .{ .x = 0, .y = 0 });
-        const n = state.model.nearestGridNode(.{ .panel = pe.panel }, pe.grid, .{ .x = at.x - po.x, .y = at.y - po.y }, sh.stepX() / 2) orelse return null;
+        const n = doc.state.model.nearestGridNode(.{ .panel = pe.panel }, pe.grid, .{ .x = at.x - po.x, .y = at.y - po.y }, sh.stepX() / 2) orelse return null;
         return .{ .col = n.col, .row = n.row };
     }
-    const o = onSheetPoint(.{ .panel = pe.panel }, state.model.gridPoint(.{ .panel = pe.panel }, pe.grid, 0, 0));
+    const o = onSheetPoint(.{ .panel = pe.panel }, doc.state.model.gridPoint(.{ .panel = pe.panel }, pe.grid, 0, 0));
     const c = @round((at.x - o.x) / sh.stepX());
     const r = @round((o.y - at.y) / sh.stepY());
     if (c < 0 or r < 0 or c >= @as(f64, @floatFromInt(sh.cols)) or r >= @as(f64, @floatFromInt(sh.rows))) return null;
@@ -12456,30 +12116,30 @@ fn peGridAt(at: geom.Point) ?GridAt {
 /// or over the points a drag spans.
 fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const px = dvui.windowNaturalScale();
-    const pe = panel_edit orelse return;
-    if (pe.panel >= state.model.panels.items.len) return;
+    const pe = doc.panel_edit orelse return;
+    if (pe.panel >= doc.state.model.panels.items.len) return;
     marchingBox(area, panelBox(pe.panel), colors.select, 1.5 * px);
     const t = peTarget() orelse return;
-    const hover = pe_hover orelse return;
-    const from = pe_press orelse hover;
+    const hover = doc.pe_hover orelse return;
+    const from = doc.pe_press orelse hover;
     const c0 = @min(from.col, hover.col);
     const r0 = @min(from.row, hover.row);
     const cols = @max(from.col, hover.col) - c0 + 1;
     const rows = @max(from.row, hover.row) - r0 + 1;
-    const st = state.model.gridsIn(t.parent)[t.grid].stamps.items[t.stamp];
-    const sh = state.model.gridShape(t.parent, t.grid);
+    const st = doc.state.model.gridsIn(t.parent)[t.grid].stamps.items[t.stamp];
+    const sh = doc.state.model.gridShape(t.parent, t.grid);
     if (sh.fill and (cols != 1 or rows != 1)) return;
     const w = st.w + @as(f64, @floatFromInt(cols - 1)) * sh.stepX();
     const h = st.h + @as(f64, @floatFromInt(rows - 1)) * sh.stepY();
-    const p = state.model.gridPoint(t.parent, t.grid, @as(f64, @floatFromInt(c0)) + @as(f64, @floatFromInt(cols - 1)) / 2, @as(f64, @floatFromInt(r0)) + @as(f64, @floatFromInt(rows - 1)) / 2);
+    const p = doc.state.model.gridPoint(t.parent, t.grid, @as(f64, @floatFromInt(c0)) + @as(f64, @floatFromInt(cols - 1)) / 2, @as(f64, @floatFromInt(r0)) + @as(f64, @floatFromInt(rows - 1)) / 2);
     const cx = p.x + st.offset.x;
     const cy = p.y + st.offset.y;
     guideBox(area, sheet_view.onSheet(t.parent, .{ .x0 = cx - w / 2, .x1 = cx + w / 2, .y0 = cy - h / 2, .y1 = cy + h / 2 }), colors.select, 1.5 * px);
 }
 
 fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
-    const pe = panel_edit orelse return;
-    if (pe.panel >= state.model.panels.items.len) {
+    const pe = doc.panel_edit orelse return;
+    if (pe.panel >= doc.state.model.panels.items.len) {
         leavePanelEdit();
         return;
     }
@@ -12489,18 +12149,18 @@ fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical
         const inv = keymap.match1(e, kmode("panel-edit")) orelse return;
         switch (inv.action) {
             kact("panel-edit.cancel") => {
-                if (pe_press != null) {
-                    pe_press = null;
-                } else state.context = .{ .panel = pe.panel };
+                if (doc.pe_press != null) {
+                    doc.pe_press = null;
+                } else doc.state.context = .{ .panel = pe.panel };
             },
             kact("panel-edit.remove-tile") => {
-                const id = switch (state.context) {
+                const id = switch (doc.state.context) {
                     .tile => |id| id,
                     else => return,
                 };
-                const at = state.model.gridInstanceOf(id) orelse return;
+                const at = doc.state.model.gridInstanceOf(id) orelse return;
                 act(.removeInstance, .{ at.parent, at.grid, at.index }) catch {};
-                state.context = .{ .panel = pe.panel };
+                doc.state.context = .{ .panel = pe.panel };
             },
             else => return,
         }
@@ -12511,15 +12171,15 @@ fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical
     if (e.evt != .mouse) return;
     if (!dvui.eventMatchSimple(e, box.data())) return;
     const me = e.evt.mouse;
-    const at = state.view.toMm(area, me.p);
+    const at = doc.state.view.toMm(area, me.p);
     switch (me.action) {
         .focus => {
             e.handle(@src(), box.data());
             dvui.focusWidget(box.data().id, null, e.num);
         },
         .position => {
-            state.mouse = at;
-            pe_hover = peGridAt(at);
+            doc.state.mouse = at;
+            doc.pe_hover = peGridAt(at);
             dvui.refresh(null, @src(), box.data().id);
         },
         .press => if (area.contains(me.p)) {
@@ -12530,23 +12190,23 @@ fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical
                 return;
             }
             if (!me.button.pointer()) return;
-            pe_press = peGridAt(at);
-            if (pe_press == null) pickInPanel(pe.panel, at);
+            doc.pe_press = peGridAt(at);
+            if (doc.pe_press == null) pickInPanel(pe.panel, at);
         },
         .motion => if (dvui.captured(box.data().id)) {
             e.handle(@src(), box.data());
-            pe_hover = peGridAt(at);
-            if (pe_press == null) if (dvui.dragging(me, null)) |d| {
-                state.view.fit = null;
-                state.view.cx -= d.x / state.view.ppm;
-                state.view.cy += d.y / state.view.ppm;
+            doc.pe_hover = peGridAt(at);
+            if (doc.pe_press == null) if (dvui.dragging(me, null)) |d| {
+                doc.state.view.fit = null;
+                doc.state.view.cx -= d.x / doc.state.view.ppm;
+                doc.state.view.cy += d.y / doc.state.view.ppm;
             };
             dvui.refresh(null, @src(), box.data().id);
         },
         .release => if (dvui.captured(box.data().id)) {
             e.handle(@src(), box.data());
-            if (pe_press) |from| if (peGridAt(at)) |to| peRelease(from, to);
-            pe_press = null;
+            if (doc.pe_press) |from| if (peGridAt(at)) |to| peRelease(from, to);
+            doc.pe_press = null;
             dvui.captureMouse(null, e.num);
             dvui.dragEnd(me.button);
             dvui.refresh(null, @src(), box.data().id);
@@ -12558,10 +12218,10 @@ fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical
 /// A click off the grid: picks what of the panel is there (an instance of
 /// another grid or stamp, the panel itself).
 fn pickInPanel(pi: usize, at: geom.Point) void {
-    state.context = .{ .panel = pi };
+    doc.state.context = .{ .panel = pi };
     const pl = placedOf(.{ .panel = pi }) orelse return;
     for (pl.tiles) |t| {
-        if (contains(sheet_view.onSheet(.{ .panel = pi }, t.pitch_box), at)) state.context = .{ .tile = t.id };
+        if (contains(sheet_view.onSheet(.{ .panel = pi }, t.pitch_box), at)) doc.state.context = .{ .tile = t.id };
     }
 }
 
@@ -12572,10 +12232,10 @@ fn peRelease(from: GridAt, to: GridAt) void {
         tell("Choose a grid and a stamp to place. ");
         return;
     };
-    const sid = state.model.gridsIn(t.parent)[t.grid].stamps.items[t.stamp].id;
+    const sid = doc.state.model.gridsIn(t.parent)[t.grid].stamps.items[t.stamp].id;
     if (from.col == to.col and from.row == to.row) {
-        if (state.model.instanceAt(t.parent, t.grid, sid, from.col, from.row)) |ii| {
-            state.context = .{ .tile = state.model.gridsIn(t.parent)[t.grid].instances.items[ii].tile };
+        if (doc.state.model.instanceAt(t.parent, t.grid, sid, from.col, from.row)) |ii| {
+            doc.state.context = .{ .tile = doc.state.model.gridsIn(t.parent)[t.grid].instances.items[ii].tile };
             return;
         }
     }
@@ -12585,7 +12245,7 @@ fn peRelease(from: GridAt, to: GridAt) void {
         tell("It could not be placed there. ");
         return;
     };
-    state.context = .{ .tile = id };
+    doc.state.context = .{ .tile = id };
 }
 
 /// The mode's own properties, above the context's: the grid and stamp to
@@ -12593,13 +12253,13 @@ fn peRelease(from: GridAt, to: GridAt) void {
 fn panelEditHeader() void {
     const saved_group = pushGroup("panel.editing");
     defer popGroup(saved_group);
-    if (panel_edit == null) return;
-    const p = &panel_edit.?;
-    if (p.panel >= state.model.panels.items.len) {
+    if (doc.panel_edit == null) return;
+    const p = &doc.panel_edit.?;
+    if (p.panel >= doc.state.model.panels.items.len) {
         leavePanelEdit();
         return;
     }
-    const panel = state.model.panels.items[p.panel];
+    const panel = doc.state.model.panels.items[p.panel];
     headingAs("panel.editing", "Editing {s}", .{panel.name}, 7000);
     const arena = dvui.currentWindow().arena();
     if (panel.grids.items.len == 0) {
@@ -12645,23 +12305,20 @@ fn panelEditHeader() void {
 // layers' objects cannot be picked. New panels and images go on the active
 // layer: the last one chosen in the space, else its base layer.
 
-/// The layer last chosen; new objects in its space go on it.
-var active_layer: layout.model.ObjectId = .none;
-
 /// The layer a panel is on, resolved (one on none is on its space's base
 /// layer).
 fn panelLayer(pi: usize) layout.model.ObjectId {
-    const p = state.model.panels.items[pi];
-    if (state.model.spaces.items.len == 0) return .none;
-    const sp = state.model.spaces.items[state.model.spaceOf(pi)];
+    const p = doc.state.model.panels.items[pi];
+    if (doc.state.model.spaces.items.len == 0) return .none;
+    const sp = doc.state.model.spaces.items[doc.state.model.spaceOf(pi)];
     return if (p.layer == .none) sp.base_layer else p.layer;
 }
 
 /// Whether what is on layer `id` of space `space` can be picked: the layer
 /// is shown and not locked.
 fn layerOpen(space: usize, id: layout.model.ObjectId) bool {
-    if (space >= state.model.spaces.items.len) return true;
-    const sp = state.model.spaces.items[space];
+    if (space >= doc.state.model.spaces.items.len) return true;
+    const sp = doc.state.model.spaces.items[space];
     const li = sp.layerIndex(id) orelse return true;
     const l = sp.layers.items[li];
     return l.visible and !l.locked;
@@ -12669,32 +12326,32 @@ fn layerOpen(space: usize, id: layout.model.ObjectId) bool {
 
 /// The layer new objects in the shown space go on.
 pub fn newObjectLayer() layout.model.ObjectId {
-    if (shown_space >= state.model.spaces.items.len) return .none;
-    const sp = state.model.spaces.items[shown_space];
-    return if (sp.layerIndex(active_layer) != null and active_layer != .none) active_layer else sp.base_layer;
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return .none;
+    const sp = doc.state.model.spaces.items[doc.shown_space];
+    return if (sp.layerIndex(doc.active_layer) != null and doc.active_layer != .none) doc.active_layer else sp.base_layer;
 }
 
 fn imageAt(space: usize, index: usize) ?layout.model.Image {
-    if (space >= state.model.spaces.items.len) return null;
-    const list = state.model.spaces.items[space].images.items;
+    if (space >= doc.state.model.spaces.items.len) return null;
+    const list = doc.state.model.spaces.items[space].images.items;
     return if (index < list.len) list[index] else null;
 }
 
 fn figurePlaceAt(space: usize, index: usize) ?layout.model.FigurePlace {
-    if (space >= state.model.spaces.items.len) return null;
-    const list = state.model.spaces.items[space].figure_places.items;
+    if (space >= doc.state.model.spaces.items.len) return null;
+    const list = doc.state.model.spaces.items[space].figure_places.items;
     return if (index < list.len) list[index] else null;
 }
 
 /// The placement with id `id`, if it is one.
 fn figurePlaceOf(id: layout.model.ObjectId) ?layout.model.FigurePlace {
-    for (state.model.spaces.items) |sp| for (sp.figure_places.items) |fp| if (fp.id == id) return fp;
+    for (doc.state.model.spaces.items) |sp| for (sp.figure_places.items) |fp| if (fp.id == id) return fp;
     return null;
 }
 
 /// A figure's ink as triangles in its own coordinates, worked out once
 /// per figure (its paths' identity) and kept.
-const FigureTris = struct {
+pub const FigureTris = struct {
     paths: [*]const layout.figure.Path,
     bounds: geom.Box,
     fills: []layout.art.Fill,
@@ -12703,31 +12360,26 @@ const FigureTris = struct {
     /// informational fill (screen units) instead of drawn as ink.
     cutouts: []const []const geom.Point = &.{},
 };
-var figure_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, FigureTris) = .empty;
-var figure_tris_arena: ?std.heap.ArenaAllocator = null;
-
 fn figureTris(fi: usize) ?FigureTris {
-    const f = state.model.figures.items[fi];
-    if (figure_tris.get(f.id)) |t| if (t.paths == f.paths.ptr) return t;
+    const f = doc.state.model.figures.items[fi];
+    if (doc.figure_tris.get(f.id)) |t| if (t.paths == f.paths.ptr) return t;
     const out = trisOfFigure(f) orelse return null;
-    figure_tris.put(state.gpa, f.id, out) catch {};
+    doc.figure_tris.put(doc.state.gpa, f.id, out) catch {};
     return out;
 }
 
-/// `figureTris` for a figure's draft paths (its sketch being edited).
-var figure_draft_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, FigureTris) = .empty;
 fn figureDraftTris(fi: usize) ?FigureTris {
-    var f = state.model.figures.items[fi];
-    if (figure_draft_tris.get(f.id)) |t| if (t.paths == f.draft.ptr) return t;
+    var f = doc.state.model.figures.items[fi];
+    if (doc.figure_draft_tris.get(f.id)) |t| if (t.paths == f.draft.ptr) return t;
     f.paths = f.draft;
     const out = trisOfFigure(f) orelse return null;
-    figure_draft_tris.put(state.gpa, f.id, out) catch {};
+    doc.figure_draft_tris.put(doc.state.gpa, f.id, out) catch {};
     return out;
 }
 
 fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
-    if (figure_tris_arena == null) figure_tris_arena = .init(state.gpa);
-    const a = figure_tris_arena.?.allocator();
+    if (doc.figure_tris_arena == null) doc.figure_tris_arena = .init(doc.state.gpa);
+    const a = doc.figure_tris_arena.?.allocator();
     // Cutout fills are marks, not ink: their areas kept apart.
     var inked: std.ArrayList(layout.figure.Path) = .empty;
     var cut: std.ArrayList([]const geom.Point) = .empty;
@@ -12795,7 +12447,7 @@ fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, alpha
             defer tb.deinit(lifo);
             for (part, 0..) |t, j| {
                 var v: [3]dvui.Point.Physical = undefined;
-                for (t, &v) |q, *o| o.* = state.view.toPx(area, .{ .x = ink.x0 + (q.x - fb.x0) * sx, .y = ink.y0 + (q.y - fb.y0) * sy });
+                for (t, &v) |q, *o| o.* = doc.state.view.toPx(area, .{ .x = ink.x0 + (q.x - fb.x0) * sx, .y = ink.y0 + (q.y - fb.y0) * sy });
                 for (v, t) |pos, q| tb.appendVertex(.{ .pos = pos, .col = pma, .uv = if (tex != null) uvOf(fill.image.uv, q) else @splat(0) });
                 const i: Index = @intCast(3 * j);
                 tb.appendTriangles(&ccw(v[0], v[1], v[2], i, i + 1, i + 2));
@@ -12810,12 +12462,12 @@ fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, alpha
         for (ft.cutouts, loops) |l, *o| {
             const pts = arena.alloc(geom.Point, l.len) catch return;
             for (l, pts) |q, *p| {
-                const v = state.view.toPx(area, .{ .x = ink.x0 + (q.x - fb.x0) * sx, .y = ink.y0 + (q.y - fb.y0) * sy });
+                const v = doc.state.view.toPx(area, .{ .x = ink.x0 + (q.x - fb.x0) * sx, .y = ink.y0 + (q.y - fb.y0) * sy });
                 p.* = .{ .x = v.x, .y = v.y };
             }
             o.* = pts;
         }
-        const origin = state.view.toPx(area, .{ .x = 0, .y = 0 });
+        const origin = doc.state.view.toPx(area, .{ .x = 0, .y = 0 });
         var style = InfoFill.cutout();
         style.colour = style.colour.opacity(alpha);
         infoFillPx(loops, .{ .x = origin.x, .y = origin.y }, style);
@@ -12825,17 +12477,17 @@ fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, alpha
 /// The figures placed in space `space` on layer `layer`: their ink; the
 /// chosen one's boundary.
 fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.model.ObjectId) void {
-    const sp = state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space];
     const px = dvui.windowNaturalScale();
     for (sp.figure_places.items, 0..) |fp, k| {
         if ((if (fp.layer == .none) sp.base_layer else fp.layer) != layer) continue;
-        if (state.model.figureIndex(fp.figure)) |fi| {
+        if (doc.state.model.figureIndex(fp.figure)) |fi| {
             drawFigureInk(area, fi, fp.inkBox(), 1);
         } else {
             // Its figure removed: where it was.
-            state.view.rect(area, fp.inkBox()).stroke(.square, .{ .thickness = px, .color = .{ .color = colors.overflow } });
+            doc.state.view.rect(area, fp.inkBox()).stroke(.square, .{ .thickness = px, .color = .{ .color = colors.overflow } });
         }
-        const sel = switch (state.context) {
+        const sel = switch (doc.state.context) {
             .figure_place => |c| c.space == space and c.index == k,
             else => false,
         };
@@ -12843,7 +12495,7 @@ fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.model.
         if (fp.border.fractions() != null) {
             const a = dvui.currentWindow().arena();
             const ol = fp.border.outline(a, fp.inkBox(), fp.margin) catch continue;
-            const bd = Boundary.outline(a, ol, 0.1 / state.view.ppm, .{ .x = 0, .y = 0 }) catch continue;
+            const bd = Boundary.outline(a, ol, 0.1 / doc.state.view.ppm, .{ .x = 0, .y = 0 }) catch continue;
             haloBoundary(area, bd, colors.select);
         } else marchingBox(area, fp.box(), colors.select, 2 * px);
     }
@@ -12851,15 +12503,15 @@ fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.model.
 
 /// The top-most placed figure of the shown space whose boundary holds `at`.
 fn figurePlaceUnder(at: geom.Point) ?Context {
-    if (shown_space >= state.model.spaces.items.len) return null;
-    const sp = state.model.spaces.items[shown_space];
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
+    const sp = doc.state.model.spaces.items[doc.shown_space];
     var hit: ?Context = null;
     var hit_layer: usize = 0;
     for (sp.figure_places.items, 0..) |fp, k| {
-        if (!contains(fp.box(), at) or !layerOpen(shown_space, fp.layer)) continue;
+        if (!contains(fp.box(), at) or !layerOpen(doc.shown_space, fp.layer)) continue;
         const li = sp.layerIndex(fp.layer) orelse 0;
         if (hit == null or li >= hit_layer) {
-            hit = .{ .figure_place = .{ .space = shown_space, .index = k } };
+            hit = .{ .figure_place = .{ .space = doc.shown_space, .index = k } };
             hit_layer = li;
         }
     }
@@ -12870,13 +12522,13 @@ fn figurePlaceUnder(at: geom.Point) ?Context {
 /// proportions, as large as the drag reaches on either axis, from
 /// `start` the way the drag goes. Null for a drag too short to size it.
 fn insertBox(from: geom.Point, at: geom.Point) ?geom.Box {
-    const fi = state.model.figureIndex(insert_figure) orelse return null;
-    const fb = state.model.figures.items[fi].bounds();
+    const fi = doc.state.model.figureIndex(doc.insert_figure) orelse return null;
+    const fb = doc.state.model.figures.items[fi].bounds();
     if (fb.isEmpty() or !(fb.width() > 0) or !(fb.height() > 0)) return null;
     const aspect = fb.width() / fb.height();
     const dx = at.x - from.x;
     const dy = at.y - from.y;
-    if (@max(@abs(dx), @abs(dy)) * state.view.ppm < 4 * dvui.windowNaturalScale()) return null;
+    if (@max(@abs(dx), @abs(dy)) * doc.state.view.ppm < 4 * dvui.windowNaturalScale()) return null;
     var w = @abs(dx);
     var h = @abs(dy);
     if (w < h * aspect) w = h * aspect else h = w / aspect;
@@ -12890,43 +12542,43 @@ fn insertBox(from: geom.Point, at: geom.Point) ?geom.Box {
 fn drawInsertPreview(area: dvui.Rect.Physical, from: geom.Point, at: geom.Point) void {
     const px = dvui.windowNaturalScale();
     const b = insertBox(from, at) orelse return;
-    if (state.model.figureIndex(insert_figure)) |fi| drawFigureInk(area, fi, b, 0.6);
+    if (doc.state.model.figureIndex(doc.insert_figure)) |fi| drawFigureInk(area, fi, b, 0.6);
     const g = layout.model.default_figure_margin;
     const outer: geom.Box = .{ .x0 = b.x0 - g, .y0 = b.y0 - g, .x1 = b.x1 + g, .y1 = b.y1 + g };
-    state.view.rect(area, outer).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
+    doc.state.view.rect(area, outer).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
 }
 
 /// Insert figure let go: the figure placed in the box dragged (its ink
 /// that size), or at its own size centred where clicked; it is then the
 /// selection, and the tool done.
 fn insertFigureFromDrag(from: geom.Point, at: geom.Point) void {
-    state.tool = .select;
-    const fi = state.model.figureIndex(insert_figure) orelse return;
+    doc.state.tool = .select;
+    const fi = doc.state.model.figureIndex(doc.insert_figure) orelse return;
     const b = insertBox(from, at) orelse blk: {
-        const fb = state.model.figures.items[fi].bounds();
+        const fb = doc.state.model.figures.items[fi].bounds();
         const w = fb.width();
         const h = fb.height();
         break :blk geom.Box{ .x0 = from.x - w / 2, .y0 = from.y - h / 2, .x1 = from.x + w / 2, .y1 = from.y + h / 2 };
     };
     // Started on a panel: line art on it, made with it.
     if (panelUnderForFigure(from)) |pi| {
-        const o = state.model.panels.items[pi].origin;
+        const o = doc.state.model.panels.items[pi].origin;
         const ai = act(.placeFigureOnPanel, .{ pi, fi, geom.Point{ .x = b.x0 - o.x, .y = b.y0 - o.y }, b.width() }) catch {
             tell("The figure was not placed. ");
             return;
         };
-        state.context = .{ .art = .{ .panel = pi, .index = ai } };
-        selection.clearRetainingCapacity();
-        if (objectOfContext(state.context)) |id| selection.append(state.gpa, id) catch {};
+        doc.state.context = .{ .art = .{ .panel = pi, .index = ai } };
+        doc.selection.clearRetainingCapacity();
+        if (objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         return;
     }
-    const k = act(.placeFigure, .{ shown_space, fi, geom.Point{ .x = b.x0, .y = b.y0 }, b.width(), newObjectLayer() }) catch {
+    const k = act(.placeFigure, .{ doc.shown_space, fi, geom.Point{ .x = b.x0, .y = b.y0 }, b.width(), newObjectLayer() }) catch {
         tell("The figure was not placed. ");
         return;
     };
-    state.context = .{ .figure_place = .{ .space = shown_space, .index = k } };
-    selection.clearRetainingCapacity();
-    if (objectOfContext(state.context)) |id| selection.append(state.gpa, id) catch {};
+    doc.state.context = .{ .figure_place = .{ .space = doc.shown_space, .index = k } };
+    doc.selection.clearRetainingCapacity();
+    if (objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
 }
 
 /// The smallest bounded panel shown whose box holds `at`: where Insert
@@ -12934,7 +12586,7 @@ fn insertFigureFromDrag(from: geom.Point, at: geom.Point) void {
 fn panelUnderForFigure(at: geom.Point) ?usize {
     var best: ?usize = null;
     var best_area: f64 = std.math.inf(f64);
-    for (state.model.panels.items, 0..) |p, pi| {
+    for (doc.state.model.panels.items, 0..) |p, pi| {
         _ = p;
         if (!shownPanel(pi)) continue;
         const b = panelBox(pi);
@@ -12953,7 +12605,7 @@ fn panelUnderForFigure(at: geom.Point) ?usize {
 const Proportions = struct { aspect: f64, margin: f64 };
 fn figureProportions(id: layout.model.ObjectId) ?Proportions {
     if (figurePlaceOf(id)) |fp| return if (fp.h > 0) .{ .aspect = fp.w / fp.h, .margin = fp.margin } else null;
-    for (state.model.panels.items) |p| for (p.art.items) |x| if (x.id == id and x.figure != .none) {
+    for (doc.state.model.panels.items) |p| for (p.art.items) |x| if (x.id == id and x.figure != .none) {
         const b = x.box();
         return if (b.height() > 0) .{ .aspect = b.width() / b.height(), .margin = 0 } else null;
     };
@@ -12989,28 +12641,22 @@ fn keepFigureProportions(pr: Proportions, was: geom.Box, b: geom.Box, edges: Edg
     return o;
 }
 
-/// A placed figure's properties: its figure, place, size (its
-/// proportions kept), margin, layer; Remove.
-/// The border being set in Properties for a figure's placement, until
-/// Apply: its kind and least radius (an object's own until changed).
-var border_pending: struct { obj: layout.model.ObjectId = .none, kind: layout.model.BorderKind = .box, radius: f64 = 3 } = .{};
-
 /// Border (Box or Dubins), its least radius, and Apply, for the
 /// placement `obj` bordered by `b`, in the current group.
 fn borderProps(obj: layout.model.ObjectId, b: layout.model.FigureBorder, n: usize) void {
-    if (border_pending.obj != obj) border_pending = .{ .obj = obj, .kind = b.kind, .radius = b.radius };
+    if (doc.border_pending.obj != obj) doc.border_pending = .{ .obj = obj, .kind = b.kind, .radius = b.radius };
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
         defer row.deinit();
         propName("Border");
         const names = [_][]const u8{ "Box", "Dubins" };
-        var choice: usize = @backingInt(border_pending.kind);
-        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n })) border_pending.kind = @fromBackingInt(@intCast(choice));
+        var choice: usize = @backingInt(doc.border_pending.kind);
+        if (tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n })) doc.border_pending.kind = @fromBackingInt(@intCast(choice));
     }
-    if (border_pending.kind == .dubins) {
+    if (doc.border_pending.kind == .dubins) {
         var rb: [32]u8 = undefined;
-        if (sizesProp("Min radius, mm", std.fmt.bufPrint(&rb, "{d:.2}", .{border_pending.radius}) catch "", n + 1)) |list| if (list.len == 1) {
-            if (list[0] >= 0) border_pending.radius = list[0] else tell("A radius cannot be negative. ");
+        if (sizesProp("Min radius, mm", std.fmt.bufPrint(&rb, "{d:.2}", .{doc.border_pending.radius}) catch "", n + 1)) |list| if (list.len == 1) {
+            if (list[0] >= 0) doc.border_pending.radius = list[0] else tell("A radius cannot be negative. ");
         };
     }
     keyButton(@src(), "apply-border", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
@@ -13020,7 +12666,7 @@ fn figurePlaceProperties(space: usize, index: usize) void {
     const saved_group = pushGroup("figure-place");
     defer popGroup(saved_group);
     const fp = figurePlaceAt(space, index) orelse return;
-    const fname = if (state.model.figureIndex(fp.figure)) |fi| state.model.figures.items[fi].name else "(removed)";
+    const fname = if (doc.state.model.figureIndex(fp.figure)) |fi| doc.state.model.figures.items[fi].name else "(removed)";
     propText("Figure", "{s}", .{fname}, 1);
     if (layerChoice(space, fp.layer, 2)) |l| act(.setFigurePlace, .{ space, index, fp.at, fp.w, fp.margin, l }) catch {};
     propText("Place", "({d:.2}, {d:.2}) mm", .{ fp.at.x, fp.at.y }, 3);
@@ -13045,13 +12691,13 @@ fn figurePlaceProperties(space: usize, index: usize) void {
 /// Space `space`'s layers, bottom first, each at its opacity: its images,
 /// views and panels on that layer.
 fn drawSpace(area: dvui.Rect.Physical, space: usize, depth: usize) void {
-    if (space >= state.model.spaces.items.len) return;
-    for (0..state.model.spaces.items[space].layers.items.len) |li| drawSpaceLayer(area, space, depth, li);
+    if (space >= doc.state.model.spaces.items.len) return;
+    for (0..doc.state.model.spaces.items[space].layers.items.len) |li| drawSpaceLayer(area, space, depth, li);
 }
 
 /// Layer `li` of space `space`, at its opacity (nothing when hidden).
 fn drawSpaceLayer(area: dvui.Rect.Physical, space: usize, depth: usize, li: usize) void {
-    const l = state.model.spaces.items[space].layers.items[li];
+    const l = doc.state.model.spaces.items[space].layers.items[li];
     if (!l.visible) return;
     const prev = dvui.alpha(@floatCast(l.opacity));
     defer dvui.alphaSet(prev);
@@ -13114,14 +12760,14 @@ pub const ViewLayer = enum {
 
     /// Shown in the shown space (the document's).
     pub fn shown(v: ViewLayer) bool {
-        return overlayOf(shown_space, v).shown;
+        return overlayOf(doc.shown_space, v).shown;
     }
 
     /// Shown or hidden in the shown space: a step of the document's.
     pub fn toggle(v: ViewLayer) void {
-        var st = overlayOf(shown_space, v);
+        var st = overlayOf(doc.shown_space, v);
         st.shown = !st.shown;
-        setOverlay(shown_space, v, st);
+        setOverlay(doc.shown_space, v, st);
     }
 
     /// The document's name for it.
@@ -13143,13 +12789,13 @@ const view_top: u16 = std.math.maxInt(u16);
 /// View layer `v`'s state in space `space`: the document's (defaults
 /// where there is no such space).
 pub fn overlayOf(space: usize, v: ViewLayer) layout.model.OverlayState {
-    if (space >= state.model.spaces.items.len) return (layout.model.Overlays{}).get(v.overlay());
-    return state.model.spaces.items[space].overlays.get(v.overlay());
+    if (space >= doc.state.model.spaces.items.len) return (layout.model.Overlays{}).get(v.overlay());
+    return doc.state.model.spaces.items[space].overlays.get(v.overlay());
 }
 
 /// View layer `v`'s state in space `space` set: one step of the document's.
 fn setOverlay(space: usize, v: ViewLayer, st: layout.model.OverlayState) void {
-    if (space >= state.model.spaces.items.len) return;
+    if (space >= doc.state.model.spaces.items.len) return;
     act(.setOverlay, .{ space, v.overlay(), st.shown, st.below }) catch {};
 }
 
@@ -13166,8 +12812,8 @@ fn checkShown(space: usize, l: CheckLayer) bool {
 
 /// Space `space`'s layers and the view's own, bottom first.
 fn drawStack(area: dvui.Rect.Physical, space: usize, active: bool) void {
-    if (space >= state.model.spaces.items.len) return;
-    const n = state.model.spaces.items[space].layers.items.len;
+    if (space >= doc.state.model.spaces.items.len) return;
+    const n = doc.state.model.spaces.items[space].layers.items.len;
     for (0..n + 1) |i| {
         inline for (comptime std.enums.values(ViewLayer)) |v| if (@min(overlayOf(space, v).below, n) == i) drawViewLayer(area, space, v, active);
         if (i < n) drawSpaceLayer(area, space, 0, i);
@@ -13192,17 +12838,17 @@ fn drawViewLayer(area: dvui.Rect.Physical, space: usize, v: ViewLayer, active: b
 /// The flow marks of space `space`'s panels: those whose own layer is
 /// shown.
 fn drawFlowMarksLayer(area: dvui.Rect.Physical, space: usize) void {
-    const sp = state.model.spaces.items[space];
-    for (0..@min(state.model.parentCount(), state.solved.items.len)) |k| {
-        const pi = state.model.parentAt(k);
-        if (state.model.spaceOfParent(pi) != space) continue;
+    const sp = doc.state.model.spaces.items[space];
+    for (0..@min(doc.state.model.parentCount(), doc.state.solved.items.len)) |k| {
+        const pi = doc.state.model.parentAt(k);
+        if (doc.state.model.spaceOfParent(pi) != space) continue;
         const lid = if (pi.panelIndex()) |i| panelLayer(i) else sp.base_layer;
         const visible = for (sp.layers.items) |l| {
             if (l.id == lid) break l.visible;
         } else true;
         if (!visible) continue;
-        drawThreads(area, pi, &state.solved.items[k]);
-        drawFlowMarks(area, pi, &state.solved.items[k]);
+        drawThreads(area, pi, &doc.state.solved.items[k]);
+        drawFlowMarks(area, pi, &doc.state.solved.items[k]);
     }
 }
 
@@ -13213,7 +12859,7 @@ pub const StackEntry = union(enum) { doc: usize, view: ViewLayer };
 /// Space `space`'s stack as the palette shows it, bottom first (view
 /// layers with nothing to show left out).
 pub fn stackEntries(space: usize, out: []StackEntry) []StackEntry {
-    const n = state.model.spaces.items[space].layers.items.len;
+    const n = doc.state.model.spaces.items[space].layers.items.len;
     var k: usize = 0;
     for (0..n + 1) |i| {
         for (std.enums.values(ViewLayer)) |v| if (@min(overlayOf(space, v).below, n) == i and v.present() and k < out.len) {
@@ -13243,11 +12889,11 @@ fn sdlBlend(b: layout.model.Blend) dvui.backend.c.SDL_BlendMode {
 /// The images of space `space` on layer `layer`, at their physical size,
 /// blended as the layer says.
 fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.ObjectId, blend: layout.model.Blend) void {
-    const sp = state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space];
     const px = dvui.windowNaturalScale();
     for (sp.images.items, 0..) |im, ii| {
         if ((if (im.layer == .none) sp.base_layer else im.layer) != layer) continue;
-        const r = state.view.rect(area, im.box());
+        const r = doc.state.view.rect(area, im.box());
         const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = im.data, .name = im.name } };
         const tex = src.getTexture() catch {
             r.stroke(.square, .{ .thickness = px, .color = .{ .color = colors.overflow } });
@@ -13261,7 +12907,7 @@ fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Object
         // The display's white level dims it; its gamma cannot reach pixels.
         dvui.renderTexture(tex, .{ .r = r, .s = px }, .{ .colormod = docColor(.{ .r = 255, .g = 255, .b = 255 }).opacity(a) }) catch {};
         dvui.alphaSet(a);
-        const sel = switch (state.context) {
+        const sel = switch (doc.state.context) {
             .image => |c| c.space == space and c.index == ii,
             else => false,
         };
@@ -13271,15 +12917,15 @@ fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Object
 
 /// The top-most image of the shown space under `at` on an open layer.
 fn imageUnder(at: geom.Point) ?Context {
-    if (shown_space >= state.model.spaces.items.len) return null;
-    const sp = state.model.spaces.items[shown_space];
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
+    const sp = doc.state.model.spaces.items[doc.shown_space];
     var hit: ?Context = null;
     var hit_layer: usize = 0;
     for (sp.images.items, 0..) |im, ii| {
-        if (!contains(im.box(), at) or !layerOpen(shown_space, im.layer)) continue;
+        if (!contains(im.box(), at) or !layerOpen(doc.shown_space, im.layer)) continue;
         const li = sp.layerIndex(im.layer) orelse 0;
         if (hit == null or li >= hit_layer) {
-            hit = .{ .image = .{ .space = shown_space, .index = ii } };
+            hit = .{ .image = .{ .space = doc.shown_space, .index = ii } };
             hit_layer = li;
         }
     }
@@ -13288,9 +12934,9 @@ fn imageUnder(at: geom.Point) ?Context {
 
 /// The layer flags of layer `li` of space `space`, as text lines.
 fn layerFlags(space: usize, li: usize, n: usize) void {
-    for (state.layer_issues) |iss| {
+    for (doc.state.layer_issues) |iss| {
         if (iss.space != space or iss.layer != li) continue;
-        const sp = state.model.spaces.items[space];
+        const sp = doc.state.model.spaces.items[space];
         const l = sp.layers.items[li];
         var buf: [160]u8 = undefined;
         const text = switch (iss.kind) {
@@ -13318,16 +12964,12 @@ fn layerFlags(space: usize, li: usize, n: usize) void {
 const manufacture = layout.model.manufacture;
 const ObjectId = layout.model.ObjectId;
 
-/// Operations hidden in manufacturing views, by plan and index; for the
-/// session.
-pub var op_hidden: std.AutoHashMapUnmanaged(u64, void) = .empty;
-
 pub fn opKey(plan: ObjectId, i: usize) u64 {
     return mergeKey(.{ "operation shown", plan, i });
 }
 
 pub fn opShown(plan: ObjectId, i: usize) bool {
-    return !op_hidden.contains(opKey(plan, i));
+    return !doc.op_hidden.contains(opKey(plan, i));
 }
 
 /// A dropdown row: `label`, then `names`; the entry chosen when it
@@ -13368,8 +13010,8 @@ fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileReg
         changed = true;
     }
     if (changed) actM(key, .setRing, .{ parent, ri, next }) catch tell("That ring cannot be used. ");
-    propText(asElement("track.items"), "{d}", .{state.model.flowItems(parent, ri).len}, 8);
-    if (region.prototype) |pid| if (state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{state.model.proto(pid).name}, 6);
+    propText(asElement("track.items"), "{d}", .{doc.state.model.flowItems(parent, ri).len}, 8);
+    if (region.prototype) |pid| if (doc.state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.proto(pid).name}, 6);
     if (placedOf(parent)) |pl| for (pl.issues) |i| {
         if (i.region != ri) continue;
         if (i.kind == .ring_uneven) propText(asElement("track.ring.issue"), "{d:.0} left over after sharing the sides evenly", .{i.amount}, 147);
@@ -13388,8 +13030,8 @@ pub fn choiceRow(label: []const u8, names: []const []const u8, current: usize, n
 }
 
 pub fn panelNameOf(id: ObjectId) []const u8 {
-    const pi = state.model.panelIndex(id) orelse return "(a panel no longer there)";
-    return state.model.panels.items[pi].name;
+    const pi = doc.state.model.panelIndex(id) orelse return "(a panel no longer there)";
+    return doc.state.model.panels.items[pi].name;
 }
 
 /// What a warning says.
@@ -13412,7 +13054,7 @@ pub fn warningText(buf: []u8, w: manufacture.Warning) []const u8 {
 /// The document's 3D references as meshes for a bed (plan 9): z up, mm,
 /// read once (`refMesh`); null where a file could not be read.
 fn bedRefMeshes(ar: std.mem.Allocator, tol: f64) []const ?layout.threemf.Mesh {
-    const m = &state.model;
+    const m = &doc.state.model;
     const out = ar.alloc(?layout.threemf.Mesh, m.references3d.items.len) catch return &.{};
     for (m.references3d.items, out) |r, *o| {
         o.* = null;
@@ -13432,7 +13074,7 @@ fn bedRefMeshes(ar: std.mem.Allocator, tol: f64) []const ?layout.threemf.Mesh {
 /// document's current placements (this frame's arena); null when it has
 /// none or its process is not an FDM printer.
 pub fn bedOfOp(id: ObjectId, k: usize) ?layout.produce.Bed {
-    const m = &state.model;
+    const m = &doc.state.model;
     const pi = m.planIndex(id) orelse return null;
     const p = m.plans.items[pi];
     if (k >= p.operations.len) return null;
@@ -13453,7 +13095,7 @@ pub fn bedOfOp(id: ObjectId, k: usize) ?layout.produce.Bed {
 /// An FDM operation's bed layout (plan 9): the build sheets whose 3D
 /// pieces it prints, laid out on the printer's bed, plate by plate.
 pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const ar = dvui.currentWindow().arena();
     const op = p.operations[k];
     var on = op.bed != null;
@@ -13504,20 +13146,14 @@ pub fn bedEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
 /// A plan's parts as made, from above, for drawing: per part, each stackup
 /// layer's geometry resolved; rebuilt when the document changes.
 const MfgLayer = struct { name: []const u8, cut: bool, own: ?layout.model.FabColour, region: geom.fill.Region };
-const MfgPart = struct { panel: usize, layers: []const MfgLayer };
-var mfg_arena: ?std.heap.ArenaAllocator = null;
-var mfg_parts: []const MfgPart = &.{};
-var mfg_rev: u64 = std.math.maxInt(u64);
-var mfg_gen: u64 = 0;
-var mfg_plan: ObjectId = .none;
-
+pub const MfgPart = struct { panel: usize, layers: []const MfgLayer };
 pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
-    const m = &state.model;
-    if (mfg_rev == m.revision and mfg_gen == doc_generation and mfg_plan == plan.id) return mfg_parts;
-    if (state.placed_rev != m.revision) return mfg_parts;
-    if (mfg_arena) |*ar| ar.deinit();
-    mfg_arena = .init(state.gpa);
-    const a = mfg_arena.?.allocator();
+    const m = &doc.state.model;
+    if (doc.mfg_rev == m.revision and doc.mfg_gen == doc.doc_generation and doc.mfg_plan == plan.id) return doc.mfg_parts;
+    if (doc.state.placed_rev != m.revision) return doc.mfg_parts;
+    if (doc.mfg_arena) |*ar| ar.deinit();
+    doc.mfg_arena = .init(doc.state.gpa);
+    const a = doc.mfg_arena.?.allocator();
     var parts: std.ArrayList(MfgPart) = .empty;
     for (plan.parts) |pt| {
         const pi = m.panelIndex(pt.panel) orelse continue;
@@ -13538,22 +13174,17 @@ pub fn mfgGeometry(plan: manufacture.Plan) []const MfgPart {
         }
         parts.append(a, .{ .panel = pi, .layers = layers.items }) catch continue;
     }
-    mfg_parts = parts.items;
-    mfg_rev = m.revision;
-    mfg_gen = doc_generation;
-    mfg_plan = plan.id;
-    return mfg_parts;
+    doc.mfg_parts = parts.items;
+    doc.mfg_rev = m.revision;
+    doc.mfg_gen = doc.doc_generation;
+    doc.mfg_plan = plan.id;
+    return doc.mfg_parts;
 }
 
 pub fn finishColor(f: layout.model.FabColour) dvui.Color {
     return display.fix(dvui.Color{ .r = f.color.r, .g = f.color.g, .b = f.color.b });
 }
 
-pub var plan_checks_arena: ?std.heap.ArenaAllocator = null;
-pub var plan_checks: []const manufacture_view.OpChecked = &.{};
-pub var plan_checks_plan: ObjectId = .none;
-pub var plan_checks_rev: u64 = 0;
-pub var plan_checks_gen: u64 = 0;
 const occt3d = @import("graven_occt3d");
 
 pub var env_cut_done = false;
@@ -13583,83 +13214,73 @@ const CheckLayer = enum {
     }
 };
 
-const Checked = struct {
+pub const Checked = struct {
     panel: usize,
     report: layout.check.Report,
     /// Each finding's area, triangulated for drawing (null: none).
     areas: []const ?geom.fill.Region,
 };
 
-pub var checks_arena: ?std.heap.ArenaAllocator = null;
-pub var checks: []const Checked = &.{};
-/// The revision and document they were run on.
-var checks_rev: u64 = 0;
-var checks_gen: u64 = 0;
-var checks_ms: f64 = 0;
-/// Shapes measured, kept for the session: a check again is quick.
-pub var check_cache: ?layout.check.Cache = null;
-pub var check_cache_gen: u64 = 0;
-
 pub fn checksCurrent() bool {
-    return checks.len > 0 and checks_gen == doc_generation;
+    return doc.checks.len > 0 and doc.checks_gen == doc.doc_generation;
 }
 
 pub fn checksStale() bool {
-    return checksCurrent() and checks_rev != state.model.revision;
+    return checksCurrent() and doc.checks_rev != doc.state.model.revision;
 }
 
 /// Drops the results (another document, or shutdown).
 fn clearChecks() void {
-    if (checks_arena) |*ar| ar.deinit();
-    checks_arena = null;
-    checks = &.{};
-    if (check_cache) |*c| c.deinit();
-    check_cache = null;
+    if (doc.checks_arena) |*ar| ar.deinit();
+    doc.checks_arena = null;
+    doc.checks = &.{};
+    if (doc.check_cache) |*c| c.deinit();
+    doc.check_cache = null;
 }
 
 /// What C checks: the context's panel when it has something to check (a
 /// process profile and fabrication layers), else every panel that has.
 pub fn checkTarget() ?usize {
-    const pi = switch (state.context) {
+    const pi = switch (doc.state.context) {
         .panel => |p| p,
         else => return null,
     };
-    if (pi >= state.model.panels.items.len) return null;
-    const p = state.model.panels.items[pi];
-    if (state.model.processOf(pi) == null or p.fab.layers.len == 0) return null;
+    if (pi >= doc.state.model.panels.items.len) return null;
+    const p = doc.state.model.panels.items[pi];
+    if (doc.state.model.processOf(pi) == null or p.fab.layers.len == 0) return null;
     return pi;
 }
 
 /// Runs the checks on panel `only`, else on every panel with a process
 /// profile and fabrication layers.
 pub fn runChecks(only: ?usize) void {
-    if (state.placed_rev != state.model.revision) {
+    if (doc.state.placed_rev != doc.state.model.revision) {
         tell("The panels are still being laid out: check again in a moment. ");
         return;
     }
-    if (check_cache != null and check_cache_gen != doc_generation) {
-        check_cache.?.deinit();
-        check_cache = null;
+    if (doc.check_cache != null and doc.check_cache_gen != doc.doc_generation) {
+        doc.check_cache.?.deinit();
+        doc.check_cache = null;
     }
-    if (check_cache == null) {
-        check_cache = .init(state.gpa);
-        check_cache_gen = doc_generation;
+    if (doc.check_cache == null) {
+        doc.check_cache = .init(doc.state.gpa);
+        doc.check_cache_gen = doc.doc_generation;
     }
-    if (checks_arena) |*ar| ar.deinit();
-    checks_arena = .init(state.gpa);
-    const a = checks_arena.?.allocator();
-    checks = &.{};
+    if (doc.checks_arena) |*ar| ar.deinit();
+    doc.checks_arena = .init(doc.state.gpa);
+    const a = doc.checks_arena.?.allocator();
+    doc.checks = &.{};
     var list: std.ArrayList(Checked) = .empty;
     const t0 = std.Io.Clock.awake.now(dvui.io);
     var skipped: usize = 0;
-    for (state.model.panels.items, 0..) |p, pi| {
+    for (doc.state.model.panels.items, 0..) |p, pi| {
         if (only) |o| if (o != pi) continue;
         const placed = placedOf(.{ .panel = pi }) orelse continue;
-        if (state.model.processOf(pi) == null or p.fab.layers.len == 0) {
+        if (doc.state.model.processOf(pi) == null or p.fab.layers.len == 0) {
             skipped += 1;
             continue;
         }
-        const report = layout.check.run(a, &state.model, pi, placed, faceTable(), &check_cache.?) catch {
+        const report = layout.check.run(a, &doc.state.model, pi, placed, faceTable(), &doc.check_cache.?) catch {
             tell("The checks could not be run. ");
             return;
         };
@@ -13676,12 +13297,12 @@ pub fn runChecks(only: ?usize) void {
         }
         list.append(a, .{ .panel = pi, .report = report, .areas = areas }) catch return;
     }
-    checks = list.items;
-    checks_rev = state.model.revision;
-    checks_gen = doc_generation;
-    checks_ms = @as(f64, @floatFromInt(t0.durationTo(std.Io.Clock.awake.now(dvui.io)).nanoseconds)) / 1e6;
-    if (checks.len == 0) {
-        state.status = if (only != null)
+    doc.checks = list.items;
+    doc.checks_rev = doc.state.model.revision;
+    doc.checks_gen = doc.doc_generation;
+    doc.checks_ms = @as(f64, @floatFromInt(t0.durationTo(std.Io.Clock.awake.now(dvui.io)).nanoseconds)) / 1e6;
+    if (doc.checks.len == 0) {
+        doc.state.status = if (only != null)
             "This panel has no process profile or no fabrication layers (its Fabrication): nothing to check. "
         else
             "No panel has a process profile and fabrication layers (a panel's Fabrication): nothing to check. ";
@@ -13689,12 +13310,12 @@ pub fn runChecks(only: ?usize) void {
     }
     var fails: usize = 0;
     var marginal: usize = 0;
-    for (checks) |ck| for (ck.report.findings) |f| switch (f.verdict) {
+    for (doc.checks) |ck| for (ck.report.findings) |f| switch (f.verdict) {
         .fail => fails += 1,
         .marginal => marginal += 1,
         .pass => {},
     };
-    tell(std.fmt.bufPrint(&check_status_buf, "Checked {d} panel{s} in {d:.0} ms: {d} failing, {d} marginal. The results are layers (Layers). ", .{ checks.len, if (checks.len == 1) "" else "s", checks_ms, fails, marginal }) catch "Checked. ");
+    tell(std.fmt.bufPrint(&check_status_buf, "Checked {d} panel{s} in {d:.0} ms: {d} failing, {d} marginal. The results are layers (Layers). ", .{ doc.checks.len, if (doc.checks.len == 1) "" else "s", doc.checks_ms, fails, marginal }) catch "Checked. ");
     dvui.refresh(null, @src(), null);
 }
 pub var check_status_buf: [160]u8 = undefined;
@@ -13705,23 +13326,23 @@ fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) void {
     const px = dvui.windowNaturalScale();
     const marginal = display.fix(dvui.Color{ .r = 0xe0, .g = 0x00, .b = 0xd0 });
     const failing = display.fix(dvui.Color{ .r = 0xe0, .g = 0x20, .b = 0x1b });
-    for (checks) |ck| {
+    for (doc.checks) |ck| {
         const pi = ck.panel;
-        if (pi >= state.model.panels.items.len) continue;
+        if (pi >= doc.state.model.panels.items.len) continue;
         if (space) |sp| {
-            if (state.model.spaceOf(pi) != sp) continue;
+            if (doc.state.model.spaceOf(pi) != sp) continue;
         } else if (!shownPanel(pi)) continue;
         const at = panelOrigin(pi);
-        if (checkShown(state.model.spaceOf(pi), .simulation) and (only == null or only.? == .simulation)) {
+        if (checkShown(doc.state.model.spaceOf(pi), .simulation) and (only == null or only.? == .simulation)) {
             const lifo = dvui.currentWindow().lifo();
             for (ck.report.paths) |path| {
                 if (path.points.len < 2) continue;
                 const pts = lifo.alloc(dvui.Point.Physical, path.points.len) catch continue;
                 defer lifo.free(pts);
-                for (path.points, pts) |q, *o| o.* = state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
+                for (path.points, pts) |q, *o| o.* = doc.state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
                 const c = path.colour.color;
                 // A bead a little narrower than laid, so neighbours part.
-                const w: f32 = @max(px, @as(f32, @floatCast(path.width * 0.8 * state.view.ppm)) * px);
+                const w: f32 = @max(px, @as(f32, @floatCast(path.width * 0.8 * doc.state.view.ppm)) * px);
                 dvui.Path.stroke(.{ .points = pts }, .{ .thickness = w, .color = .{ .color = display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }).opacity(0.75) }, .closed = true });
             }
         }
@@ -13731,13 +13352,13 @@ fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) void {
                 .gap => .gaps,
                 else => .other,
             };
-            if (!checkShown(state.model.spaceOf(pi), layer)) continue;
+            if (!checkShown(doc.state.model.spaceOf(pi), layer)) continue;
             if (only) |o| if (o != layer) continue;
             const colour = if (f.verdict == .fail) failing else marginal;
             if (region) |r| {
                 fillRegion(area, r, at, .{ .flat = colour.opacity(0.8) });
             } else {
-                state.view.rect(area, sheet_view.onSheet(.{ .panel = pi }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
+                doc.state.view.rect(area, sheet_view.onSheet(.{ .panel = pi }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
             }
         }
     }
@@ -13748,8 +13369,8 @@ fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) void {
 fn checkCounts(space: usize, layer: CheckLayer) struct { n: usize, fails: usize } {
     var n: usize = 0;
     var fails: usize = 0;
-    for (checks) |ck| {
-        if (ck.panel >= state.model.panels.items.len or state.model.spaceOf(ck.panel) != space) continue;
+    for (doc.checks) |ck| {
+        if (ck.panel >= doc.state.model.panels.items.len or doc.state.model.spaceOf(ck.panel) != space) continue;
         if (layer == .simulation) {
             n += ck.report.paths.len;
             continue;
@@ -13774,8 +13395,8 @@ fn checkLayersList(space: usize) void {
     const saved_group = pushGroup("checks");
     defer popGroup(saved_group);
     if (!checksCurrent()) return;
-    const any = for (checks) |ck| {
-        if (ck.panel < state.model.panels.items.len and state.model.spaceOf(ck.panel) == space) break true;
+    const any = for (doc.checks) |ck| {
+        if (ck.panel < doc.state.model.panels.items.len and doc.state.model.spaceOf(ck.panel) == space) break true;
     } else false;
     if (!any) return;
     headingAs("checks.results", "{s}", .{if (checksStale()) "Results (out of date)" else "Results"}, 690);
@@ -13819,7 +13440,7 @@ fn panelChecks(pi: usize) void {
     defer popGroup(saved_group);
     keyButton(@src(), "check-this-panel", 0, .{ .expand = .horizontal, .id_extra = 420, .margin = .{ .y = 6 } });
     if (!checksCurrent()) return;
-    const ck = for (checks) |c| {
+    const ck = for (doc.checks) |c| {
         if (c.panel == pi) break c;
     } else return;
     const r = ck.report;
@@ -13844,7 +13465,7 @@ fn layersList(space: usize) void {
     defer popGroup(saved_group);
     checkLayersList(space);
     heading("{s}", .{"Layers"}, 700);
-    const sp = state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space];
     const n = sp.layers.items.len;
     for (0..n) |k| {
         const li = n - 1 - k;
@@ -13858,7 +13479,7 @@ fn layersList(space: usize) void {
             act(.setLayer, .{ space, li, nl }) catch {};
         }
         var flagged = false;
-        for (state.layer_issues) |iss| {
+        for (doc.state.layer_issues) |iss| {
             if (iss.space == space and iss.layer == li) flagged = true;
         }
         var buf: [96]u8 = undefined;
@@ -13874,7 +13495,7 @@ fn layersList(space: usize) void {
 pub fn layerProperties(space: usize, li: usize) !void {
     const saved_group = pushGroup("layer");
     defer popGroup(saved_group);
-    const sp = state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space];
     if (li >= sp.layers.items.len) return;
     var l = sp.layers.items[li];
     var changed = false;
@@ -13967,7 +13588,7 @@ pub fn layerProperties(space: usize, li: usize) !void {
 /// A dropdown of space `space`'s layers; returns the chosen layer when it
 /// changes.
 fn layerChoice(space: usize, current: layout.model.ObjectId, n: usize) ?layout.model.ObjectId {
-    const sp = state.model.spaces.items[space];
+    const sp = doc.state.model.spaces.items[space];
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
     propName("Layer");
@@ -13998,13 +13619,13 @@ fn imageProperties(space: usize, index: usize) !void {
     propText("Pixels", "{d} × {d}", .{ im.px_w, im.px_h }, 6);
     propText("Resolution", "{d:.0} dpi at this size", .{im.dpi()}, 7);
     propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 8);
-    if (state.model.spaces.items[space].layerIndex(im.layer)) |li| layerFlags(space, li, 9);
+    if (doc.state.model.spaces.items[space].layerIndex(im.layer)) |li| layerFlags(space, li, 9);
     keyButton(@src(), "remove-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// Moves the selected image 1 mm the way an arrow points.
 fn moveImageKey(code: dvui.enums.Key) bool {
-    const c = switch (state.context) {
+    const c = switch (doc.state.context) {
         .image => |c| c,
         else => return false,
     };
@@ -14016,7 +13637,7 @@ fn moveImageKey(code: dvui.enums.Key) bool {
         .right => .{ .x = nudge_mm, .y = 0 },
         else => return false,
     };
-    actM(mergeKey(.{ "moveImageKey", state.context }), .setImage, .{ c.space, c.index, .{ .x = im.at.x + d.x, .y = im.at.y + d.y }, im.w, im.layer }) catch return false;
+    actM(mergeKey(.{ "moveImageKey", doc.state.context }), .setImage, .{ c.space, c.index, .{ .x = im.at.x + d.x, .y = im.at.y + d.y }, im.w, im.layer }) catch return false;
     return true;
 }
 
@@ -14140,7 +13761,7 @@ fn linkTarget(path: []const u8, bytes: []const u8) ?struct { path: []const u8, s
 
 /// The folder the open part's file is in (its links are relative to it).
 fn partDir() ?[]const u8 {
-    const fp = file_path orelse return null;
+    const fp = doc.file_path orelse return null;
     const a = dvui.currentWindow().arena();
     const abs = platform.absolutePath(dvui.io, a, fp) orelse fp;
     return std.fs.path.dirname(abs);
@@ -14170,18 +13791,18 @@ fn linkPartImages(base_dir: []const u8) void {
     const dir = project_dir orelse return;
     const a = dvui.currentWindow().arena();
     const images = std.fs.path.join(a, &.{ dir, "images" }) catch return;
-    const list = layout.linked.writeOut(&state.model, a, dvui.io, base_dir, images) catch {
+    const list = layout.linked.writeOut(&doc.state.model, a, dvui.io, base_dir, images) catch {
         tell("The part's images could not be written into the project's images folder. ");
         return;
     };
     for (list) |l| {
         switch (l.kind) {
             .image_file => {
-                const id = state.model.image_files.items[l.index].id;
+                const id = doc.state.model.image_files.items[l.index].id;
                 act(.linkImageFile, .{ id, l.path, @as([]const u8, &l.sha256) }) catch continue;
             },
             .reference => {
-                const id = state.model.spaces.items[l.space].images.items[l.index].id;
+                const id = doc.state.model.spaces.items[l.space].images.items[l.index].id;
                 act(.linkImage, .{ l.space, id, l.path, @as([]const u8, &l.sha256) }) catch continue;
             },
         }
@@ -14197,9 +13818,9 @@ const ImageProblem = struct { kind: @FieldType(layout.linked.Problem, "kind"), i
 
 fn clearImageProblems() void {
     for (image_problems.items) |p| {
-        state.gpa.free(p.name);
-        state.gpa.free(p.path);
-        state.gpa.free(p.part_dir);
+        doc.state.gpa.free(p.name);
+        doc.state.gpa.free(p.path);
+        doc.state.gpa.free(p.part_dir);
     }
     image_problems.clearRetainingCapacity();
 }
@@ -14210,16 +13831,16 @@ fn loadLinkedImages(path: []const u8) void {
     const a = dvui.currentWindow().arena();
     const abs = platform.absolutePath(dvui.io, a, path) orelse path;
     const dir = std.fs.path.dirname(abs) orelse ".";
-    const found = layout.linked.load(&state.model, a, dvui.io, dir) catch return;
+    const found = layout.linked.load(&doc.state.model, a, dvui.io, dir) catch return;
     for (found) |p| {
-        image_problems.append(state.gpa, .{
+        image_problems.append(doc.state.gpa, .{
             .kind = p.kind,
             .id = p.id,
-            .name = state.gpa.dupe(u8, p.name) catch continue,
-            .path = state.gpa.dupe(u8, p.path) catch continue,
+            .name = doc.state.gpa.dupe(u8, p.name) catch continue,
+            .path = doc.state.gpa.dupe(u8, p.path) catch continue,
             .state = p.state,
             .now = p.now,
-            .part_dir = state.gpa.dupe(u8, dir) catch continue,
+            .part_dir = doc.state.gpa.dupe(u8, dir) catch continue,
         }) catch {};
     }
     if (found.len > 0) {
@@ -14282,7 +13903,7 @@ fn acceptChangedImages() void {
         switch (p.kind) {
             .image_file => act(.linkImageFile, .{ p.id, @as([]const u8, p.path), @as([]const u8, &sha) }) catch continue,
             .reference => {
-                for (state.model.spaces.items, 0..) |sp, si| for (sp.images.items) |im| if (im.id == p.id) {
+                for (doc.state.model.spaces.items, 0..) |sp, si| for (sp.images.items) |im| if (im.id == p.id) {
                     act(.linkImage, .{ si, p.id, @as([]const u8, p.path), @as([]const u8, &sha) }) catch {};
                 };
             },
@@ -14296,11 +13917,11 @@ fn acceptChangedImages() void {
 /// Reads image file `path` into the document's images (Browser, Images):
 /// what image fills paint with. Its index, or null (said why).
 pub fn importImageFile(path: []const u8) ?usize {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(256 << 20)) catch {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(256 << 20)) catch {
         tell("That file could not be read. ");
         return null;
     };
-    defer state.gpa.free(bytes);
+    defer doc.state.gpa.free(bytes);
     var pw: c_int = 0;
     var ph: c_int = 0;
     var channels: c_int = 0;
@@ -14343,25 +13964,25 @@ pub fn importImageFile(path: []const u8) ?usize {
 /// The shown space's References layer (output none: shown, never made),
 /// made at the top of its stack if it has none.
 fn referenceLayer() ?layout.model.ObjectId {
-    if (shown_space >= state.model.spaces.items.len) return null;
-    for (state.model.spaces.items[shown_space].layers.items) |l| {
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
+    for (doc.state.model.spaces.items[doc.shown_space].layers.items) |l| {
         if (std.mem.eql(u8, l.name, "References") and l.output == .none) return l.id;
     }
-    const li = act(.addLayer, .{ shown_space, @as([]const u8, "References") }) catch return null;
-    var l = state.model.spaces.items[shown_space].layers.items[li];
+    const li = act(.addLayer, .{ doc.shown_space, @as([]const u8, "References") }) catch return null;
+    var l = doc.state.model.spaces.items[doc.shown_space].layers.items[li];
     l.output = .none;
-    act(.setLayer, .{ shown_space, li, l }) catch return null;
-    return state.model.spaces.items[shown_space].layers.items[li].id;
+    act(.setLayer, .{ doc.shown_space, li, l }) catch return null;
+    return doc.state.model.spaces.items[doc.shown_space].layers.items[li].id;
 }
 
 /// Reads image file `path` and places it in the shown space, as a
 /// reference image.
 fn placeImage(path: []const u8) void {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, state.gpa, .limited(256 << 20)) catch {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(256 << 20)) catch {
         tell("That file could not be read. ");
         return;
     };
-    defer state.gpa.free(bytes);
+    defer doc.state.gpa.free(bytes);
     var pw: c_int = 0;
     var ph: c_int = 0;
     var channels: c_int = 0;
@@ -14372,7 +13993,7 @@ fn placeImage(path: []const u8) void {
     // At 150 dpi, centred in the view.
     const w = @as(f64, @floatFromInt(pw)) / 150.0 * 25.4;
     const hgt = w * @as(f64, @floatFromInt(ph)) / @as(f64, @floatFromInt(pw));
-    const at: geom.Point = .{ .x = state.view.cx - w / 2, .y = state.view.cy - hgt / 2 };
+    const at: geom.Point = .{ .x = doc.state.view.cx - w / 2, .y = doc.state.view.cy - hgt / 2 };
     // A placed image is a reference to trace over (the owner, 2026-12-02):
     // on the space's References layer, which is shown but never made.
     // Images that are made go through image fills.
@@ -14381,16 +14002,16 @@ fn placeImage(path: []const u8) void {
         return;
     };
     const ii = if (linkTarget(path, bytes)) |ln|
-        act(.addLinkedImage, .{ shown_space, std.fs.path.basename(path), ln.path, @as([]const u8, &ln.sha256), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), at, w, layer }) catch {
+        act(.addLinkedImage, .{ doc.shown_space, std.fs.path.basename(path), ln.path, @as([]const u8, &ln.sha256), @as(u32, @intCast(pw)), @as(u32, @intCast(ph)), at, w, layer }) catch {
             tell("The image could not be placed. ");
             return;
         }
     else
-        act(.addImage, .{ shown_space, std.fs.path.basename(path), bytes, @intCast(pw), @intCast(ph), at, w, layer }) catch {
+        act(.addImage, .{ doc.shown_space, std.fs.path.basename(path), bytes, @intCast(pw), @intCast(ph), at, w, layer }) catch {
             tell("The image could not be placed. ");
             return;
         };
-    state.context = .{ .image = .{ .space = shown_space, .index = ii } };
+    doc.state.context = .{ .image = .{ .space = doc.shown_space, .index = ii } };
     tell("A reference image, at 150 dpi, on the References layer (never made): set its width in its properties. ");
 }
 
@@ -14406,8 +14027,8 @@ fn placeImage(path: []const u8) void {
 const view_depth = 6;
 
 fn insetAt(space: usize, index: usize) ?layout.model.Inset {
-    if (space >= state.model.spaces.items.len) return null;
-    const list = state.model.spaces.items[space].views.items;
+    if (space >= doc.state.model.spaces.items.len) return null;
+    const list = doc.state.model.spaces.items[space].views.items;
     return if (index < list.len) list[index] else null;
 }
 
@@ -14415,8 +14036,8 @@ fn insetAt(space: usize, index: usize) ?layout.model.Inset {
 /// source frame's boundary, else all the source holds.
 fn insetWindow(sv: layout.model.Inset) geom.Box {
     if (sv.window) |w| return w;
-    if (state.model.spaceIndex(sv.source)) |src| if (state.model.spaces.items[src].bound) |b| return b;
-    return extentsOf(state.model.spaceIndex(sv.source) orelse return .empty, 1);
+    if (doc.state.model.spaceIndex(sv.source)) |src| if (doc.state.model.spaces.items[src].bound) |b| return b;
+    return extentsOf(doc.state.model.spaceIndex(sv.source) orelse return .empty, 1);
 }
 
 /// Where a view lies in its host, mm.
@@ -14440,31 +14061,31 @@ fn withNameRoom(b: geom.Box) geom.Box {
 /// solved content, and its views.
 fn extentsOf(space: usize, depth: usize) geom.Box {
     var b: geom.Box = .empty;
-    for (state.model.panels.items, 0..) |p, pi| {
-        if (state.model.spaces.items.len > 0 and p.space != spaceId(space)) continue;
+    for (doc.state.model.panels.items, 0..) |p, pi| {
+        if (doc.state.model.spaces.items.len > 0 and p.space != spaceId(space)) continue;
         if (placedOf(.{ .panel = pi })) |pl| if (!pl.bounds.isEmpty()) {
             b = b.join(sheet_view.onSheet(.{ .panel = pi }, pl.bounds));
         };
         b = b.join(p.box());
     }
-    if (space < state.model.spaces.items.len) if (placedOf(.{ .space = space })) |pl| if (!pl.bounds.isEmpty()) {
+    if (space < doc.state.model.spaces.items.len) if (placedOf(.{ .space = space })) |pl| if (!pl.bounds.isEmpty()) {
         b = b.join(pl.bounds);
     };
-    if (space < state.model.spaces.items.len) for (state.model.spaces.items[space].images.items) |im| {
+    if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].images.items) |im| {
         b = b.join(im.box());
     };
-    if (space < state.model.spaces.items.len) for (state.model.spaces.items[space].figure_places.items) |fp| {
+    if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].figure_places.items) |fp| {
         b = b.join(fp.box());
     };
     // Sketches drawn in the space (a sketch's own space holds its sketch
     // this way): what they draw.
-    if (space < state.model.spaces.items.len) for (state.model.spaces.items[space].sketch_views.items) |v| {
-        const si = state.model.sketchIndex(v.sketch) orelse continue;
+    if (space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].sketch_views.items) |v| {
+        const si = doc.state.model.sketchIndex(v.sketch) orelse continue;
         b = b.join(sketchUseBox(si, v.at));
     };
-    if (depth < view_depth and space < state.model.spaces.items.len) for (state.model.spaces.items[space].views.items) |sv| {
-        const src = state.model.spaceIndex(sv.source) orelse continue;
-        if (sv.window == null and state.model.spaces.items[src].bound == null and extentsOf(src, depth + 1).isEmpty()) continue;
+    if (depth < view_depth and space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[space].views.items) |sv| {
+        const src = doc.state.model.spaceIndex(sv.source) orelse continue;
+        if (sv.window == null and doc.state.model.spaces.items[src].bound == null and extentsOf(src, depth + 1).isEmpty()) continue;
         b = b.join(withNameRoom(insetBox(sv)));
     };
     return b;
@@ -14475,26 +14096,26 @@ fn extentsOf(space: usize, depth: usize) geom.Box {
 /// one outlined. Views in the source are drawn inside, as deep as
 /// `view_depth`.
 fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: layout.model.ObjectId) void {
-    if (depth >= view_depth or host >= state.model.spaces.items.len) return;
+    if (depth >= view_depth or host >= doc.state.model.spaces.items.len) return;
     const px = dvui.windowNaturalScale();
-    const base = state.model.spaces.items[host].base_layer;
-    for (state.model.spaces.items[host].views.items, 0..) |sv, vi| {
+    const base = doc.state.model.spaces.items[host].base_layer;
+    for (doc.state.model.spaces.items[host].views.items, 0..) |sv, vi| {
         if ((if (sv.layer == .none) base else sv.layer) != layer) continue;
         const hb = insetBox(sv);
-        const r = state.view.rect(area, hb);
+        const r = doc.state.view.rect(area, hb);
         r.fill(.square, .{ .color = .{ .color = colors.paper.opacity(0.7) } });
         const w = insetWindow(sv);
         if (!w.isEmpty()) {
-            const prev = state.view;
+            const prev = doc.state.view;
             const prev_clip = dvui.clip(r);
-            state.view.ppm = prev.ppm * sv.scale;
-            state.view.cx = w.x0 + (prev.cx - sv.at.x) / sv.scale;
-            state.view.cy = w.y0 + (prev.cy - sv.at.y) / sv.scale;
-            if (state.model.spaceIndex(sv.source)) |src| drawSpace(area, src, depth + 1);
-            state.view = prev;
+            doc.state.view.ppm = prev.ppm * sv.scale;
+            doc.state.view.cx = w.x0 + (prev.cx - sv.at.x) / sv.scale;
+            doc.state.view.cy = w.y0 + (prev.cy - sv.at.y) / sv.scale;
+            if (doc.state.model.spaceIndex(sv.source)) |src| drawSpace(area, src, depth + 1);
+            doc.state.view = prev;
             dvui.clipSet(prev_clip);
         }
-        const sel = depth == 0 and switch (state.context) {
+        const sel = depth == 0 and switch (doc.state.context) {
             .view => |v| v.space == host and v.index == vi,
             else => false,
         };
@@ -14507,7 +14128,7 @@ fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: layout.
         // Its name above its corner, with the scale.
         var buf: [128]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{s} · {s}", .{ sv.name, scaleText(sv.scale) }) catch sv.name;
-        const corner = state.view.toPx(area, .{ .x = hb.x0, .y = hb.y1 });
+        const corner = doc.state.view.toPx(area, .{ .x = hb.x0, .y = hb.y1 });
         const font = dvui.Font.theme(.body).larger(-2);
         dvui.labelNoFmt(@src(), text, .{}, .{
             .id_extra = vi,
@@ -14539,10 +14160,10 @@ fn scaleText(scale: f64) []const u8 {
 
 /// The top-most view of the shown space under `at`, if any.
 fn viewUnder(at: geom.Point) ?Context {
-    if (shown_space >= state.model.spaces.items.len) return null;
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
     var hit: ?Context = null;
-    for (state.model.spaces.items[shown_space].views.items, 0..) |sv, vi| {
-        if (contains(insetBox(sv), at) and layerOpen(shown_space, sv.layer)) hit = .{ .view = .{ .space = shown_space, .index = vi } };
+    for (doc.state.model.spaces.items[doc.shown_space].views.items, 0..) |sv, vi| {
+        if (contains(insetBox(sv), at) and layerOpen(doc.shown_space, sv.layer)) hit = .{ .view = .{ .space = doc.shown_space, .index = vi } };
     }
     return hit;
 }
@@ -14554,8 +14175,8 @@ fn insetProperties(host: usize, index: usize) !void {
     defer popGroup(saved_group);
     const sv = insetAt(host, index) orelse return;
     propText("Name", "{s}", .{sv.name}, 1);
-    const src_i = state.model.spaceIndex(sv.source) orelse return;
-    const src = state.model.spaces.items[src_i];
+    const src_i = doc.state.model.spaceIndex(sv.source) orelse return;
+    const src = doc.state.model.spaces.items[src_i];
     propText("Shows", "{s}", .{if (src_i == 0) "the canvas" else src.name}, 2);
     const hb = insetBox(sv);
     propText("Place", "({d:.1}, {d:.1}) mm", .{ hb.x0, hb.y0 }, 3);
@@ -14579,8 +14200,8 @@ fn placeInsetButtons(space: usize) void {
     const saved_group = pushGroup("inset.place-in");
     defer popGroup(saved_group);
     var any = false;
-    for (state.model.spaces.items, 0..) |sp, host| {
-        if (state.model.viewWouldCycle(host, space)) continue;
+    for (doc.state.model.spaces.items, 0..) |sp, host| {
+        if (doc.state.model.viewWouldCycle(host, space)) continue;
         if (!any) {
             dvui.labelNoFmt(@src(), "Insets of it", .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .y = 8 } });
             any = true;
@@ -14600,15 +14221,15 @@ fn placeInset(source: usize, host: usize) void {
         tell("That inset would show itself. ");
         return;
     };
-    shown_space = host;
-    state.context = .{ .view = .{ .space = host, .index = vi } };
-    state.view.fit = contentExtents();
+    doc.shown_space = host;
+    doc.state.context = .{ .view = .{ .space = host, .index = vi } };
+    doc.state.view.fit = contentExtents();
     tell("Placed an inset: edits to its source show in it at once. ");
 }
 
 /// Moves the selected view 1 mm the way an arrow points.
 fn moveInsetKey(code: dvui.enums.Key) bool {
-    const v = switch (state.context) {
+    const v = switch (doc.state.context) {
         .view => |v| v,
         else => return false,
     };
@@ -14620,7 +14241,7 @@ fn moveInsetKey(code: dvui.enums.Key) bool {
         .right => .{ .x = nudge_mm, .y = 0 },
         else => return false,
     };
-    actM(mergeKey(.{ "moveViewKey", state.context }), .moveView, .{ v.space, v.index, .{ .x = sv.at.x + d.x, .y = sv.at.y + d.y } }) catch return false;
+    actM(mergeKey(.{ "moveViewKey", doc.state.context }), .moveView, .{ v.space, v.index, .{ .x = sv.at.x + d.x, .y = sv.at.y + d.y } }) catch return false;
     return true;
 }
 
@@ -14628,14 +14249,14 @@ fn moveInsetKey(code: dvui.enums.Key) bool {
 /// when a panel's manufacture reaches past it (an `outside_work_area`
 /// problem; annotations and construction never count).
 fn drawFrameBound(area: dvui.Rect.Physical) void {
-    if (state.model.isCanvas(shown_space) or shown_space >= state.model.spaces.items.len) return;
-    const sp = state.model.spaces.items[shown_space];
+    if (doc.state.model.isCanvas(doc.shown_space) or doc.shown_space >= doc.state.model.spaces.items.len) return;
+    const sp = doc.state.model.spaces.items[doc.shown_space];
     const b = sp.bound orelse return;
     const px = dvui.windowNaturalScale();
-    const past = workAreaPast(shown_space);
+    const past = workAreaPast(doc.shown_space);
     const colour = if (past) colors.overflow else colors.guide;
-    state.view.rect(area, b).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
-    const corner = state.view.toPx(area, .{ .x = b.x0, .y = b.y1 });
+    doc.state.view.rect(area, b).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
+    const corner = doc.state.view.toPx(area, .{ .x = b.x0, .y = b.y1 });
     const font = dvui.Font.theme(.body).larger(-1);
     dvui.labelNoFmt(@src(), sp.name, .{}, .{
         .rect = annotationRect(area, corner, font, 240),
@@ -14648,7 +14269,7 @@ fn drawFrameBound(area: dvui.Rect.Physical) void {
 /// What the shown space holds, in its coordinates: its panels' outlines
 /// and every solved bound of its panels.
 pub fn spaceExtents() geom.Box {
-    return extentsOf(shown_space, 0);
+    return extentsOf(doc.shown_space, 0);
 }
 
 /// The canvas's axes through its origin, faint, with a mark at the origin.
@@ -14666,8 +14287,8 @@ pub fn gridLook() bg_grid.Mode {
 /// decades, or the space's own spacing (lines at it, stronger every ten).
 fn gridLevels(lo: f64, buf: []bg_grid.Level) []bg_grid.Level {
     const unit_mm = 1 / docUnits().perMm();
-    const px_per_unit = state.view.ppm * unit_mm;
-    const spacing = if (shown_space < state.model.spaces.items.len) state.model.spaces.items[shown_space].grid_spacing else 0;
+    const px_per_unit = doc.state.view.ppm * unit_mm;
+    const spacing = if (doc.shown_space < doc.state.model.spaces.items.len) doc.state.model.spaces.items[doc.shown_space].grid_spacing else 0;
     if (spacing > 0) return bg_grid.fixed(spacing / unit_mm, px_per_unit, lo, buf);
     return bg_grid.levels(px_per_unit, lo, gridScale(), buf);
 }
@@ -14679,7 +14300,7 @@ const GridQuad = struct { r: dvui.Rect.Physical, col: dvui.Color.PMA };
 /// document's units, each line one device pixel wide on the pixel grid
 /// (or a dot at each crossing), all of it in a few batched draws.
 fn drawGrid(area: dvui.Rect.Physical) void {
-    if (!(state.view.ppm > 0)) return;
+    if (!(doc.state.view.ppm > 0)) return;
     const look = gridLook();
     const unit_mm = 1 / docUnits().perMm();
     const lo = if (look == .lines) bg_grid.fade_lo else bg_grid.dots_lo;
@@ -14689,8 +14310,8 @@ fn drawGrid(area: dvui.Rect.Physical) void {
     const a = dvui.currentWindow().arena();
     var quads: std.ArrayList(GridQuad) = .empty;
     // The visible span, document units.
-    const tl = state.view.toMm(area, .{ .x = area.x, .y = area.y });
-    const br = state.view.toMm(area, .{ .x = area.x + area.w, .y = area.y + area.h });
+    const tl = doc.state.view.toMm(area, .{ .x = area.x, .y = area.y });
+    const br = doc.state.view.toMm(area, .{ .x = area.x + area.w, .y = area.y + area.h });
     const x0 = tl.x / unit_mm;
     const x1 = br.x / unit_mm;
     const y0 = br.y / unit_mm;
@@ -14709,7 +14330,7 @@ fn drawGrid(area: dvui.Rect.Physical) void {
         }
 
         fn line(c: @This(), at: f64, s: f32) void {
-            const p = state.view.toPx(c.area, if (c.vertical) .{ .x = at * c.unit_mm, .y = 0 } else .{ .x = 0, .y = at * c.unit_mm });
+            const p = doc.state.view.toPx(c.area, if (c.vertical) .{ .x = at * c.unit_mm, .y = 0 } else .{ .x = 0, .y = at * c.unit_mm });
             // On the pixel grid: crisp at any pan.
             const r: dvui.Rect.Physical = if (c.vertical)
                 .{ .x = @floor(p.x), .y = c.area.y, .w = c.t, .h = c.area.h }
@@ -14738,7 +14359,7 @@ fn drawGrid(area: dvui.Rect.Physical) void {
                 var j: i64 = @intFromFloat(@ceil(y0 / l.step));
                 while (@as(f64, @floatFromInt(j)) * l.step <= y1) : (j += 1) {
                     if (coarser and @mod(i, l.ratio) == 0 and @mod(j, l.ratio) == 0) continue;
-                    const p = state.view.toPx(area, .{ .x = @as(f64, @floatFromInt(i)) * l.step * unit_mm, .y = @as(f64, @floatFromInt(j)) * l.step * unit_mm });
+                    const p = doc.state.view.toPx(area, .{ .x = @as(f64, @floatFromInt(i)) * l.step * unit_mm, .y = @as(f64, @floatFromInt(j)) * l.step * unit_mm });
                     // A dot is a few pixels where a line is a long run of them:
                     // it needs more contrast to read.
                     const dot: dvui.Color.PMA = .fromColor(colors.grid.opacity(@min(0.85, 3 * colors.grid_major * @sqrt(l.strength))));
@@ -14776,7 +14397,7 @@ fn drawGrid(area: dvui.Rect.Physical) void {
 
 fn drawAxes(area: dvui.Rect.Physical) void {
     const px = dvui.windowNaturalScale();
-    const o = state.view.toPx(area, .{ .x = 0, .y = 0 });
+    const o = doc.state.view.toPx(area, .{ .x = 0, .y = 0 });
     const axis: dvui.ColorOrGradient = .{ .color = colors.guide.opacity(0.3) };
     if (o.y >= area.y and o.y <= area.y + area.h) dvui.Path.stroke(.{ .points = &.{ .{ .x = area.x, .y = o.y }, .{ .x = area.x + area.w, .y = o.y } } }, .{ .thickness = px, .color = axis });
     if (o.x >= area.x and o.x <= area.x + area.w) dvui.Path.stroke(.{ .points = &.{ .{ .x = o.x, .y = area.y }, .{ .x = o.x, .y = area.y + area.h } } }, .{ .thickness = px, .color = axis });
@@ -14839,14 +14460,14 @@ fn altHeld() bool {
 
 /// The grid step drags snap to now (canvas mm), or null when they do not.
 fn snapStep() ?f64 {
-    if (!snapGridOn() or !ViewLayer.grid.shown() or !(state.view.ppm > 0)) return null;
+    if (!snapGridOn() or !ViewLayer.grid.shown() or !(doc.state.view.ppm > 0)) return null;
     const st = nudgeStep(false);
     return if (st > 0 and std.math.isFinite(st)) st else null;
 }
 
 /// How near a target pulls (canvas mm): 8 px at the zoom.
 fn snapTol() f64 {
-    return if (state.view.ppm > 0) 8 / state.view.ppm else 0;
+    return if (doc.state.view.ppm > 0) 8 / doc.state.view.ppm else 0;
 }
 
 /// The snapper for this frame, built once a frame for what is moving.
@@ -14859,10 +14480,10 @@ fn movesWith(id: layout.model.ObjectId, moving: []const layout.model.ObjectId) b
     var n: usize = 0;
     while (n < 64) : (n += 1) {
         for (moving) |mv| if (mv == at) return true;
-        const parent = constrain.parentOf(&state.model, at) orelse return false;
+        const parent = constrain.parentOf(&doc.state.model, at) orelse return false;
         switch (parent) {
             .space => return false,
-            .panel => |pi| at = state.model.panels.items[pi].id,
+            .panel => |pi| at = doc.state.model.panels.items[pi].id,
         }
     }
     return false;
@@ -14878,14 +14499,14 @@ fn dragSnapper(moving: []const layout.model.ObjectId) *const geom.snap.Snapper {
     if (snap_cache.frame == now_frame and snap_cache.key == key) return &snap_cache.s;
     const a = dvui.currentWindow().arena();
     var s: geom.snap.Snapper = .{ .grid = snapStep() };
-    if (snapObjectsOn() and state.view.ppm > 0) {
+    if (snapObjectsOn() and doc.state.view.ppm > 0) {
         for (constrainables(a)) |id| {
             if (isControlPoint(id) or movesWith(id, moving)) continue;
             const b = containerBox(id) orelse continue;
             s.addBox(a, b) catch {};
         }
-        if (shown_space < state.model.spaces.items.len) {
-            const sp = state.model.spaces.items[shown_space];
+        if (doc.shown_space < doc.state.model.spaces.items.len) {
+            const sp = doc.state.model.spaces.items[doc.shown_space];
             if (sp.bound) |b| s.addBox(a, b) catch {};
             if (ViewLayer.guides.shown()) for (sp.guides.items) |g| s.addLine(a, g.at, g.dir()) catch {};
             s.addCrossings(a) catch {};
@@ -14935,7 +14556,7 @@ fn snap(p: geom.Point) geom.Point {
 /// construction line, along it; to a crossing or a point, a ring; to the
 /// grid, a line across the canvas.
 fn drawSnapGuides(area: dvui.Rect.Physical) void {
-    const dragging = engage_drag != null or resize_drag != null or (sel_press != null and sel_press.?.moved) or state.moving != null or (state.drag != null and !band_drag) or (sk_drag != null and sk_drag.?.moved) or (sk_pull != null and sk_pull.?.moved) or (sk_seg_drag != null and sk_seg_drag.?.moved) or (sk_path_drag != null and sk_path_drag.?.moved);
+    const dragging = doc.engage_drag != null or doc.resize_drag != null or (doc.sel_press != null and doc.sel_press.?.moved) or doc.state.moving != null or (doc.state.drag != null and !band_drag) or (doc.sk_drag != null and doc.sk_drag.?.moved) or (sk_pull != null and sk_pull.?.moved) or (sk_seg_drag != null and sk_seg_drag.?.moved) or (sk_path_drag != null and sk_path_drag.?.moved);
     if (!dragging) {
         snap_guide = .{};
         return;
@@ -14951,13 +14572,13 @@ fn drawSnapGuides(area: dvui.Rect.Physical) void {
             const a0: geom.Point = if (vertical) .{ .x = g.lo, .y = g.at } else .{ .x = g.at, .y = g.lo };
             const a1: geom.Point = if (vertical) .{ .x = g.hi, .y = g.at } else .{ .x = g.at, .y = g.hi };
             if (full) {
-                const q = state.view.toPx(ar, .{ .x = g.at, .y = g.at });
+                const q = doc.state.view.toPx(ar, .{ .x = g.at, .y = g.at });
                 const pts: [2]dvui.Point.Physical = if (vertical) .{ .{ .x = ar.x, .y = q.y }, .{ .x = ar.x + ar.w, .y = q.y } } else .{ .{ .x = q.x, .y = ar.y }, .{ .x = q.x, .y = ar.y + ar.h } };
                 construction_style.line(&pts, if (g.kind == .grid) gi else oi, th);
                 return;
             }
-            const p0 = state.view.toPx(ar, a0);
-            const p1 = state.view.toPx(ar, a1);
+            const p0 = doc.state.view.toPx(ar, a0);
+            const p1 = doc.state.view.toPx(ar, a1);
             construction_style.line(&.{ p0, p1 }, oi, th);
             // Its ends marked, the points it lines up.
             for ([_]dvui.Point.Physical{ p0, p1 }) |c| construction_style.point(c, oi, 3.5);
@@ -14969,9 +14590,9 @@ fn drawSnapGuides(area: dvui.Rect.Physical) void {
         .none => {},
         .line => |l| {
             const g: layout.model.Guide = .{ .at = l.at, .angle = std.math.atan2(l.dir.y, l.dir.x) * 180 / std.math.pi };
-            if (g.clip(guideClipBox(area, shown_space))) |seg| construction_style.line(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, ink, 1.5 * t);
+            if (g.clip(guideClipBox(area, doc.shown_space))) |seg| construction_style.line(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, ink, 1.5 * t);
         },
-        .point => |p| construction_style.point(state.view.toPx(area, p), ink, 5),
+        .point => |p| construction_style.point(doc.state.view.toPx(area, p), ink, 5),
     }
 }
 
@@ -14997,38 +14618,38 @@ fn updateModeStack() void {
     push(&st, &n, kmode("global"));
     if (canvas_prompt) {
         push(&st, &n, kmode("start"));
-    } else if (activeKind() == .canvas and state.model.isEmptyPart()) {
+    } else if (activeKind() == .canvas and doc.state.model.isEmptyPart()) {
         push(&st, &n, kmode("part-start"));
     } else if (activeKind() == .sheet) {
         push(&st, &n, kmode("sheet"));
         if (sheet_view.sheet_editing) push(&st, &n, kmode("sheet.edit"));
-    } else if (sketch_edit != null) {
+    } else if (doc.sketch_edit != null) {
         push(&st, &n, kmode("sketch"));
         push(&st, &n, kmode("view"));
         if (sk_summary) push(&st, &n, kmode("sketch.summary"));
-    } else if (panel_edit != null) {
+    } else if (doc.panel_edit != null) {
         push(&st, &n, kmode("panel-edit"));
         push(&st, &n, kmode("view"));
     } else {
         push(&st, &n, kmode("canvas"));
         push(&st, &n, kmode("view"));
-        if ((engage_n > 0 or engage_lock != null) and engaging()) push(&st, &n, kmode("canvas.engage"));
-        if (selection.items.len > 0 and track_cursor == null) push(&st, &n, kmode("canvas.selection"));
+        if ((engage_n > 0 or doc.engage_lock != null) and engaging()) push(&st, &n, kmode("canvas.engage"));
+        if (doc.selection.items.len > 0 and doc.track_cursor == null) push(&st, &n, kmode("canvas.selection"));
         if (constrain_menu != null) push(&st, &n, kmode("canvas.constrain-menu"));
         if (constrain_objects_menu) push(&st, &n, kmode("canvas.constrain-objects"));
-        if (track_cursor != null) push(&st, &n, kmode("canvas.flow"));
-        if (track_cursor != null and flow_edit.case_picker) push(&st, &n, kmode("canvas.flow.case-picker"));
-        if (canvas_eq) |q| {
+        if (doc.track_cursor != null) push(&st, &n, kmode("canvas.flow"));
+        if (doc.track_cursor != null and flow_edit.case_picker) push(&st, &n, kmode("canvas.flow.case-picker"));
+        if (doc.canvas_eq) |q| {
             push(&st, &n, kmode("canvas.equation"));
             if (q.head != null) push(&st, &n, kmode("canvas.equation.head"));
         }
         if (expr_entry_id != null and expr_entry_id.? == dvui.focusedWidgetId()) {
             push(&st, &n, kmode("expression-line"));
             if (comp.items.len > 0) push(&st, &n, kmode("expression-line.completion"));
-            if (equation_edit != null) push(&st, &n, kmode("expression-line.run"));
+            if (doc.equation_edit != null) push(&st, &n, kmode("expression-line.run"));
         }
     }
-    if (filePromptOpen() or export_prompt or layout_prompt or image_prompt or constrain_prompt != null or display_window) {
+    if (filePromptOpen() or export_prompt or layout_prompt or image_prompt or doc.constrain_prompt != null or display_window) {
         push(&st, &n, kmode("dialog"));
     } else if (size_window) push(&st, &n, kmode("dialog.calibrate-size"));
     if (browser_pane.browserFocused()) push(&st, &n, kmode("browser"));
@@ -15042,19 +14663,17 @@ fn updateModeStack() void {
 // Every label is its element's property (labels.zig): text, or a text
 // sheet's cell. The sheets are the open document's.
 
-pub var label_store: ui_labels.Store = .{ .gpa = std.heap.page_allocator };
-
 /// The labels' sheets: the open document's text sheets.
 const label_sheets: ui_labels.Sheets = .{ .ctx = undefined, .find = labelSheetFind, .cell = labelSheetCell };
 
 pub fn labelSheetFind(_: *anyopaque, name: []const u8) ?u64 {
-    for (state.model.sheets.items) |sh| if (sh.texts and std.mem.eql(u8, sh.name, name)) return @backingInt(sh.id);
+    for (doc.state.model.sheets.items) |sh| if (sh.texts and std.mem.eql(u8, sh.name, name)) return @backingInt(sh.id);
     return null;
 }
 
 fn labelSheetCell(_: *anyopaque, id: u64, row: []const u8, column: ?[]const u8) ?[]const u8 {
-    const si = state.model.sheetIndex(@fromBackingInt(@intCast(@as(u32, @intCast(id))))) orelse return null;
-    const sh = &state.model.sheets.items[si];
+    const si = doc.state.model.sheetIndex(@fromBackingInt(@intCast(@as(u32, @intCast(id))))) orelse return null;
+    const sh = &doc.state.model.sheets.items[si];
     const col: usize = if (column) |c| blk: {
         if (c.len == 0) break :blk 0;
         // A language as the column's name, or its first part ("de" for
@@ -15073,20 +14692,20 @@ fn labelSheetCell(_: *anyopaque, id: u64, row: []const u8, column: ?[]const u8) 
 /// `sheet` (the sheet every other label is looked for in; `Interface`)
 /// and `language` (the column read; else the sheet's shown one).
 fn loadLabels(ps: *const settings_file.Store) void {
-    label_store.clear();
-    ui_labels.store = &label_store;
+    doc.label_store.clear();
+    ui_labels.store = &doc.label_store;
     ui_labels.reader = label_sheets;
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const keys = ps.keys(arena.allocator()) catch return;
     for (keys) |k| {
         if (!std.mem.startsWith(u8, k, "labels.")) continue;
         const v = ps.get(k) orelse continue;
-        if (v == .string) label_store.put(k["labels.".len..], v.string) catch {};
+        if (v == .string) doc.label_store.put(k["labels.".len..], v.string) catch {};
     }
-    if (ps.get("interface.sheet")) |v| if (v == .string) label_store.setSheet(v.string) catch {};
+    if (ps.get("interface.sheet")) |v| if (v == .string) doc.label_store.setSheet(v.string) catch {};
     if (ps.get("interface.language")) |v| if (v == .string) {
-        if (v.string.len > 0) label_store.setLanguage(v.string) catch {};
+        if (v.string.len > 0) doc.label_store.setLanguage(v.string) catch {};
         const n = @min(v.string.len, ui_lang_choice.len);
         @memcpy(ui_lang_choice[0..n], v.string[0..n]);
         ui_lang_choice_len = n;
@@ -15124,7 +14743,7 @@ var dg_miss_until: i128 = 0;
 /// characters, each value what they stand for ("" takes a built-in away).
 fn loadDigraphs(ps: *const settings_file.Store) void {
     dg_table.user.clearRetainingCapacity();
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const keys = ps.keys(arena.allocator()) catch return;
     var bad: usize = 0;
@@ -15135,7 +14754,7 @@ fn loadDigraphs(ps: *const settings_file.Store) void {
             bad += 1;
             continue;
         };
-        if (v != .string or !(dg_table.put(state.gpa, pair, v.string) catch false)) bad += 1;
+        if (v != .string or !(dg_table.put(doc.state.gpa, pair, v.string) catch false)) bad += 1;
     }
     if (bad > 0) tell("A [digraphs] entry is not two characters standing for some text: it is left out. ");
 }
@@ -15240,7 +14859,7 @@ fn keyChoiceHint() void {
     const h: f32 = 20 + line_h * @as(f32, @floatFromInt(rows + 1));
     // The canvas's lower left corner, over the expression bar (clear of the
     // drops that hang from the ribbon).
-    const ca = canvas_rect;
+    const ca = doc.canvas_rect;
     const foot: f32 = if (bottom_pane.drawn()) statusHeight() else 0;
     const at: dvui.Rect = .{ .x = ca.x + 12, .y = @max(ca.y, ca.y + ca.h - foot - h - 12), .w = w, .h = h };
     var fw: dvui.FloatingWidget = undefined;
@@ -15390,7 +15009,7 @@ fn digraphHint() void {
 /// for it, with `nudge_mm` set to the step. A selection takes the arrows
 /// itself (`selectionAction`).
 fn canvasNudge(e: *const dvui.Event) ?keymap.Direction {
-    if (selection.items.len > 0) return null;
+    if (doc.selection.items.len > 0) return null;
     const inv = keymap.match1(e, kmode("canvas")) orelse return null;
     const far = inv.action == kact("canvas.object.nudge-far");
     if (inv.action != kact("canvas.object.nudge") and !far) return null;
@@ -15445,7 +15064,7 @@ fn arrowCode(d: keymap.Direction) dvui.enums.Key {
 
 fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
     // A tool waiting for the canvas: Add panel (a drag) or Add label (a click).
-    const drawing = state.tool != .select;
+    const drawing = doc.state.tool != .select;
     flow_edit.canvas_id = box.data().id;
     if (canvas_focus_next) {
         canvas_focus_next = false;
@@ -15507,7 +15126,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         // The view's keys (zoom), in any mode the canvas is in; an
         // unchorded one only while no text field has the keyboard. The
         // sketch editor's own keys come first (C, U).
-        const sketch_key = sketch_edit != null and keymap.match1(e, kmode("sketch")) != null;
+        const sketch_key = doc.sketch_edit != null and keymap.match1(e, kmode("sketch")) != null;
         if (!sketch_key) if (keymap.match1(e, kmode("view"))) |inv| {
             if (inv.action == kact("view.pan-hold")) {
                 if (flow_edit.cursorKeysReach()) {
@@ -15581,7 +15200,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             continue;
         };
         // Ctrl+< and Ctrl+>: a level out or in, whatever is being edited.
-        if (!canvas_prompt and sketch_edit == null and flow_edit.cursorKeysReach()) if (keymap.match1(e, kmode("canvas"))) |inv| {
+        if (!canvas_prompt and doc.sketch_edit == null and flow_edit.cursorKeysReach()) if (keymap.match1(e, kmode("canvas"))) |inv| {
             // The ribbon's tools, each by its key; one with a drop runs on
             // release, its drop opening if the key is held.
             const an = keymap.R.actionName(inv.action);
@@ -15605,20 +15224,20 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         // track: the sketch is accepted and left, and the click is the
         // canvas's own (selects the track, or puts the cursor in its
         // text), as anywhere else.
-        if (sketch_edit != null) {
+        if (doc.sketch_edit != null) {
             if (!sketchLetsGo(e, area)) {
                 sketchEvent(e, box, area);
                 continue;
             }
             leaveSketch();
         }
-        if (panel_edit != null) {
+        if (doc.panel_edit != null) {
             panelEditEvent(e, box, area);
             continue;
         }
         // A selected track's arrow keys move it, while the canvas or the
         // palette has the keyboard.
-        if (track_cursor == null and state.context == .row and flow_edit.cursorKeysReach()) {
+        if (doc.track_cursor == null and doc.state.context == .row and flow_edit.cursorKeysReach()) {
             if (canvasNudge(e)) |d| {
                 // A track's segment moves by its own step (Shift: four,
                 // a whole unit of a quarter-step track).
@@ -15635,28 +15254,28 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         }
         // A tile's text edited on the canvas ends when the tile is no
         // longer the one selected.
-        if (canvas_eq) |q| if (q.target == .tile_track) {
-            const still = switch (state.context) {
+        if (doc.canvas_eq) |q| if (q.target == .tile_track) {
+            const still = switch (doc.state.context) {
                 .tile => |id| id == q.target.tile_track.tile,
                 else => false,
             };
-            if (!still) canvas_eq = null;
+            if (!still) doc.canvas_eq = null;
         };
         // Ctrl+\ on a selected tile: its text edited on the canvas.
-        if (canvas_eq == null and !canvas_prompt and flow_edit.cursorKeysReach() and state.context == .tile) {
+        if (doc.canvas_eq == null and !canvas_prompt and flow_edit.cursorKeysReach() and doc.state.context == .tile) {
             if (if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tile.edit-text") else false) {
                 e.handle(@src(), box.data());
-                eq_edit.enterTileTrack(state.context.tile);
+                eq_edit.enterTileTrack(doc.state.context.tile);
                 dvui.refresh(null, @src(), box.data().id);
                 continue;
             }
         }
         // Editing an equation on the canvas: its keys and its typing first.
-        if (canvas_eq != null and !e.handled and !canvas_prompt and flow_edit.cursorKeysReach()) {
+        if (doc.canvas_eq != null and !e.handled and !canvas_prompt and flow_edit.cursorKeysReach()) {
             // The head's keys first (when the caret is on a head), then
             // the equation's.
             const head_modes = [_]keymap.ModeId{ kmode("canvas.equation.head"), kmode("canvas.equation") };
-            const in: []const keymap.ModeId = if (canvas_eq.?.head != null) &head_modes else head_modes[1..];
+            const in: []const keymap.ModeId = if (doc.canvas_eq.?.head != null) &head_modes else head_modes[1..];
             if (keymap.match(e, in)) |inv| {
                 if (eq_edit.eqAction(inv)) {
                     e.handle(@src(), box.data());
@@ -15690,7 +15309,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             },
             else => {},
         };
-        if (e.evt == .text and !e.handled and track_cursor != null and !flow_edit.case_picker and !canvas_prompt and flow_edit.cursorKeysReach()) {
+        if (e.evt == .text and !e.handled and doc.track_cursor != null and !flow_edit.case_picker and !canvas_prompt and flow_edit.cursorKeysReach()) {
             const txt = switch (e.evt.text.action) {
                 .value => |v| v.txt,
                 else => "",
@@ -15703,7 +15322,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             }
         }
         // A selected group: arrow keys move all of it 1 mm.
-        if (state.context == .group and flow_edit.cursorKeysReach()) {
+        if (doc.state.context == .group and flow_edit.cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveGroupKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -15711,7 +15330,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             }
         }
         // A selected image: arrow keys move it 1 mm.
-        if (state.context == .image and flow_edit.cursorKeysReach()) {
+        if (doc.state.context == .image and flow_edit.cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveImageKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -15719,7 +15338,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             }
         }
         // A chosen generated object: arrow keys move it by the nudge step.
-        if (state.context == .generated and flow_edit.cursorKeysReach()) {
+        if (doc.state.context == .generated and flow_edit.cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveGeneratedKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -15727,7 +15346,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             }
         }
         // A selected view: arrow keys move it 1 mm.
-        if (state.context == .view and flow_edit.cursorKeysReach()) {
+        if (doc.state.context == .view and flow_edit.cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveInsetKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -15736,7 +15355,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         }
         // Selected line art: arrow keys move it 1 mm, and the tracks under
         // it reflow.
-        if (state.context == .art and flow_edit.cursorKeysReach()) {
+        if (doc.state.context == .art and flow_edit.cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveArtKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -15747,14 +15366,14 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         // of the last Ctrl-click (Shift+Tab back), Esc empties it, and the
         // arrows move it.
         // Engagement: Tab locks onto the point the pointer engages.
-        if ((engage_n > 0 or engage_lock != null) and engaging() and flow_edit.cursorKeysReach()) {
+        if ((engage_n > 0 or doc.engage_lock != null) and engaging() and flow_edit.cursorKeysReach()) {
             if (if (keymap.match1(e, kmode("canvas.engage"))) |inv| engageAction(inv) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
                 continue;
             }
         }
-        if (selection.items.len > 0 and track_cursor == null and flow_edit.cursorKeysReach()) {
+        if (doc.selection.items.len > 0 and doc.track_cursor == null and flow_edit.cursorKeysReach()) {
             if (if (keymap.match1(e, kmode("canvas.selection"))) |inv| selectionAction(inv) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -15763,7 +15382,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         }
         // The flow cursor's keys, while the canvas or the palette has the
         // keyboard: never from a text entry.
-        if (track_cursor != null and flow_edit.cursorKeysReach()) {
+        if (doc.track_cursor != null and flow_edit.cursorKeysReach()) {
             // Choosing a case: its keys first; any other key ends it.
             const picker = [_]keymap.ModeId{ kmode("canvas.flow.case-picker"), kmode("canvas.flow") };
             const in: []const keymap.ModeId = if (flow_edit.case_picker) &picker else picker[1..];
@@ -15791,10 +15410,10 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 continue;
             }
         }
-        if (e.evt == .key and state.moving != null) {
+        if (e.evt == .key and doc.state.moving != null) {
             if (if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tool.cancel") else false) {
                 e.handle(@src(), box.data());
-                state.moving = null;
+                doc.state.moving = null;
                 dvui.refresh(null, @src(), box.data().id);
             }
             continue;
@@ -15809,19 +15428,19 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             if (is(inv, kact("canvas.tool.cancel"))) {
                 e.handle(@src(), box.data());
                 // A construction line half made: dropped, the tool kept.
-                if (state.tool == .construction and guide_start != null) {
-                    guide_start = null;
+                if (doc.state.tool == .construction and doc.guide_start != null) {
+                    doc.guide_start = null;
                     guide_pending = false;
                     dvui.refresh(null, @src(), box.data().id);
                     continue;
                 }
-                state.tool = .select;
-                state.drag = null;
-                constrain_first = null;
-                constrain_hover = null;
-                polygon_pts.clearRetainingCapacity();
+                doc.state.tool = .select;
+                doc.state.drag = null;
+                doc.constrain_first = null;
+                doc.constrain_hover = null;
+                doc.polygon_pts.clearRetainingCapacity();
                 dvui.refresh(null, @src(), box.data().id);
-            } else if (is(inv, kact("canvas.tool.finish")) and state.tool == .add_art and polygon_pts.items.len > 0) {
+            } else if (is(inv, kact("canvas.tool.finish")) and doc.state.tool == .add_art and doc.polygon_pts.items.len > 0) {
                 e.handle(@src(), box.data());
                 finishPolygon();
                 dvui.refresh(null, @src(), box.data().id);
@@ -15836,43 +15455,43 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             // 2026-11-29, as in the sketch editor): a panel's art to its
             // panel, anything else to nothing chosen.
             const esc = if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tool.cancel") else false;
-            if (esc and state.tool == .select and track_cursor == null and state.moving == null and !std.meta.eql(state.context, workspaceContext())) {
+            if (esc and doc.state.tool == .select and doc.track_cursor == null and doc.state.moving == null and !std.meta.eql(doc.state.context, workspaceContext())) {
                 e.handle(@src(), box.data());
-                state.context = switch (state.context) {
+                doc.state.context = switch (doc.state.context) {
                     .art => |l| .{ .panel = l.panel },
                     else => workspaceContext(),
                 };
-                selection.clearRetainingCapacity();
-                segment_picks.clearRetainingCapacity();
-                picked_constraint = null;
+                doc.selection.clearRetainingCapacity();
+                doc.segment_picks.clearRetainingCapacity();
+                doc.picked_constraint = null;
                 dvui.refresh(null, @src(), box.data().id);
                 continue;
             }
-            if (del and picked_constraint != null) {
-                act(.removeConstraint, .{picked_constraint.?}) catch {};
-                picked_constraint = null;
+            if (del and doc.picked_constraint != null) {
+                act(.removeConstraint, .{doc.picked_constraint.?}) catch {};
+                doc.picked_constraint = null;
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
                 continue;
             }
-            if (del and path_selected != null and pathRegion() != null) {
-                act(.removeControlPoint, .{path_selected.?}) catch {};
-                path_selected = null;
+            if (del and doc.path_selected != null and pathRegion() != null) {
+                act(.removeControlPoint, .{doc.path_selected.?}) catch {};
+                doc.path_selected = null;
                 e.handle(@src(), box.data());
                 continue;
             }
-            if (del and state.context == .guide) {
+            if (del and doc.state.context == .guide) {
                 e.handle(@src(), box.data());
                 _ = runButtonAction(.{ .action = kact("guide.remove"), .arg = 0 });
                 dvui.refresh(null, @src(), box.data().id);
                 continue;
             }
-            if (del and state.moving == null) {
-                switch (state.context) {
+            if (del and doc.state.moving == null) {
+                switch (doc.state.context) {
                     .panel => |pi| {
                         e.handle(@src(), box.data());
                         actV(.removePanel, .{pi});
-                        state.context = workspaceContext();
+                        doc.state.context = workspaceContext();
                         dvui.refresh(null, @src(), box.data().id);
                     },
                     // The same action as its Remove button.
@@ -15884,32 +15503,32 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     .art => |l| {
                         e.handle(@src(), box.data());
                         actV(.removeArt, .{ l.panel, l.index });
-                        state.context = .{ .panel = l.panel };
+                        doc.state.context = .{ .panel = l.panel };
                         dvui.refresh(null, @src(), box.data().id);
                     },
                     .sketch => |sc| {
                         e.handle(@src(), box.data());
                         actV(.removeSketchView, .{ sc.space, sc.index });
-                        state.context = .{ .space = sc.space };
+                        doc.state.context = .{ .space = sc.space };
                         dvui.refresh(null, @src(), box.data().id);
                     },
                     .figure_place => |c| {
                         e.handle(@src(), box.data());
                         actV(.removeFigurePlace, .{ c.space, c.index });
-                        selection.clearRetainingCapacity();
-                        state.context = .{ .space = c.space };
+                        doc.selection.clearRetainingCapacity();
+                        doc.state.context = .{ .space = c.space };
                         dvui.refresh(null, @src(), box.data().id);
                     },
                     .image => |im| {
                         e.handle(@src(), box.data());
                         actV(.removeImage, .{ im.space, im.index });
-                        state.context = .{ .space = im.space };
+                        doc.state.context = .{ .space = im.space };
                         dvui.refresh(null, @src(), box.data().id);
                     },
                     .view => |v| {
                         e.handle(@src(), box.data());
                         actV(.removeView, .{ v.space, v.index });
-                        state.context = .{ .space = v.space };
+                        doc.state.context = .{ .space = v.space };
                         dvui.refresh(null, @src(), box.data().id);
                     },
                     // A tile leaves its track, which closes up behind it.
@@ -15919,9 +15538,9 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                         actV(.removeTile, .{id});
                         // Its track, while that still exists (a grid's tile
                         // may leave none behind), else its panel.
-                        state.context = if (found) |f| blk: {
-                            if (!state.model.hasParent(f.parent)) break :blk .worksheet;
-                            if (f.tile.region >= state.model.regionsIn(f.parent).len) break :blk parentContext(f.parent);
+                        doc.state.context = if (found) |f| blk: {
+                            if (!doc.state.model.hasParent(f.parent)) break :blk .worksheet;
+                            if (f.tile.region >= doc.state.model.regionsIn(f.parent).len) break :blk parentContext(f.parent);
                             break :blk .{ .row = .{ .parent = f.parent, .region = f.tile.region, .row = f.tile.row } };
                         } else .worksheet;
                         dvui.refresh(null, @src(), box.data().id);
@@ -15942,34 +15561,34 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             },
             .position => {
                 // The pointer's worksheet position, for the rulers and readout.
-                const at = state.view.toMm(area, me.p);
-                state.mouse = if (area.contains(me.p) and (openCanvas() or contains(state.model.sheet.box(), at))) at else null;
+                const at = doc.state.view.toMm(area, me.p);
+                doc.state.mouse = if (area.contains(me.p) and (openCanvas() or contains(doc.state.model.sheet.box(), at))) at else null;
                 // Engagement points near the pointer; a lock lets go when
                 // the pointer goes well away.
-                if (engage_drag == null) {
+                if (doc.engage_drag == null) {
                     // Redrawn only when what is engaged changes (a
                     // position event comes every frame).
                     const before = engageKey();
                     if (area.contains(me.p)) findEngagements(area, at) else engage_n = 0;
-                    if (engage_lock != null) {
+                    if (doc.engage_lock != null) {
                         const lx = me.p.x - engage_lock_px.x;
                         const ly = me.p.y - engage_lock_px.y;
                         const ns_ = dvui.windowNaturalScale();
-                        if (lx * lx + ly * ly > 60 * 60 * ns_ * ns_) engage_lock = null;
+                        if (lx * lx + ly * ly > 60 * 60 * ns_ * ns_) doc.engage_lock = null;
                     }
                     // Locked, the spark's offset from the pointer changes as
                     // it moves.
                     const moved = me.p.x != engage_last_px.x or me.p.y != engage_last_px.y;
                     engage_last_px = me.p;
-                    if (engageKey() != before or (engage_lock != null and moved)) dvui.refresh(null, @src(), box.data().id);
+                    if (engageKey() != before or (doc.engage_lock != null and moved)) dvui.refresh(null, @src(), box.data().id);
                 }
-                if (state.tool == .constrain) {
-                    const was = constrain_hover;
-                    constrain_hover = if (area.contains(me.p)) featureHit(at) else null;
-                    if (!std.meta.eql(was, constrain_hover)) dvui.refresh(null, @src(), box.data().id);
+                if (doc.state.tool == .constrain) {
+                    const was = doc.constrain_hover;
+                    doc.constrain_hover = if (area.contains(me.p)) featureHit(at) else null;
+                    if (!std.meta.eql(was, doc.constrain_hover)) dvui.refresh(null, @src(), box.data().id);
                 }
                 pointer_mark = null;
-                if (state.tool == .select and area.contains(me.p)) if (selectionPointer(at)) |c| {
+                if (doc.state.tool == .select and area.contains(me.p)) if (selectionPointer(at)) |c| {
                     // Over the selection: a hand to grab it, a lock where
                     // it cannot move, arrows on a resize handle. The hand
                     // and the lock are drawn here (no system cursor has
@@ -15987,13 +15606,13 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 // pointer moves.
                 if (me.p.x != pointer_last_px.x or me.p.y != pointer_last_px.y) dvui.refresh(null, @src(), box.data().id);
                 pointer_last_px = me.p;
-                if (pointer_mark != null or resize_drag != null) {
+                if (pointer_mark != null or doc.resize_drag != null) {
                     // Set above.
                 } else if (drawing) {
                     dvui.cursorSet(.hidden);
-                } else if (state.moving != null) {
+                } else if (doc.state.moving != null) {
                     dvui.cursorSet(.arrow_all);
-                } else if (panelToMove(state.view.toMm(area, me.p)) != null) {
+                } else if (panelToMove(doc.state.view.toMm(area, me.p)) != null) {
                     // Over a panel a drag would move, show that it can be.
                     dvui.cursorSet(.arrow_all);
                 }
@@ -16003,116 +15622,116 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 e.handle(@src(), box.data());
                 dvui.captureMouse(box.data(), e.num);
                 // A plain press lets go of the segment picks.
-                if (state.tool == .select and me.button.pointer() and !me.mod.shift()) segment_picks.clearRetainingCapacity();
-                if (state.tool == .construction and me.button.pointer()) {
+                if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift()) doc.segment_picks.clearRetainingCapacity();
+                if (doc.state.tool == .construction and me.button.pointer()) {
                     // Construction line: a drag from its first point, or a
                     // click there and a click at its second.
-                    const at = snap(state.view.toMm(area, me.p));
+                    const at = snap(doc.state.view.toMm(area, me.p));
                     if (guide_pending) {
-                        if (guide_start) |p0| addGuideThrough(p0, at, me.mod.shift());
-                        guide_start = null;
+                        if (doc.guide_start) |p0| addGuideThrough(p0, at, me.mod.shift());
+                        doc.guide_start = null;
                         guide_pending = false;
                     } else {
-                        guide_start = at;
+                        doc.guide_start = at;
                         guide_press_px = me.p;
                     }
-                    state.press_consumed = true;
-                } else if (state.tool == .transform and me.button.pointer()) {
+                    doc.state.press_consumed = true;
+                } else if (doc.state.tool == .transform and me.button.pointer()) {
                     // The chosen object's transform, dragged about its
                     // origin (rotate, skew or scale: M switches).
-                    if (xfTarget()) |t| xf_drag = .{ .start = state.view.toMm(area, me.p), .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
-                    state.press_consumed = true;
-                } else if (state.tool == .select_area and me.button.pointer()) {
-                    const at = state.view.toMm(area, me.p);
-                    state.drag = .{ .start = at, .at = at };
-                } else if (state.tool == .add_art and me.button.pointer()) {
+                    if (xfTarget()) |t| xf_drag = .{ .start = doc.state.view.toMm(area, me.p), .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
+                    doc.state.press_consumed = true;
+                } else if (doc.state.tool == .select_area and me.button.pointer()) {
+                    const at = doc.state.view.toMm(area, me.p);
+                    doc.state.drag = .{ .start = at, .at = at };
+                } else if (doc.state.tool == .add_art and me.button.pointer()) {
                     // Line art is drawn from a point on its panel; a polygon
                     // takes a click per corner.
                     // A shape: on the panel chosen, or straight on the
                     // canvas or frame shown.
-                    const at = state.view.toMm(area, me.p);
-                    if ((state.context == .panel and panelHolds(state.context.panel, at)) or state.context == .space) {
+                    const at = doc.state.view.toMm(area, me.p);
+                    if ((doc.state.context == .panel and panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
                         const p = snap(at);
-                        state.drag = .{ .start = p, .at = p };
+                        doc.state.drag = .{ .start = p, .at = p };
                     }
-                } else if (state.tool == .add_array and me.button.pointer()) {
+                } else if (doc.state.tool == .add_array and me.button.pointer()) {
                     // An array is a container: on the workspace, or on the
                     // panel chosen.
-                    const at = state.view.toMm(area, me.p);
-                    if ((state.context == .panel and panelHolds(state.context.panel, at)) or state.context == .space) {
+                    const at = doc.state.view.toMm(area, me.p);
+                    if ((doc.state.context == .panel and panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
                         const p = snap(at);
-                        state.drag = .{ .start = p, .at = p };
+                        doc.state.drag = .{ .start = p, .at = p };
                     }
-                } else if (state.tool == .add_tracks and me.button.pointer()) {
+                } else if (doc.state.tool == .add_tracks and me.button.pointer()) {
                     // Tracks are drawn from a point on the panel chosen for them.
-                    const at = state.view.toMm(area, me.p);
+                    const at = doc.state.view.toMm(area, me.p);
                     // Or anywhere on the workspace: a content layout is a
                     // container of its own there.
-                    if ((state.context == .panel and panelHolds(state.context.panel, at)) or state.context == .space) {
+                    if ((doc.state.context == .panel and panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
                         const p = snap(at);
-                        state.drag = .{ .start = p, .at = p };
+                        doc.state.drag = .{ .start = p, .at = p };
                     }
-                } else if (state.tool == .constrain and me.button.pointer()) {
+                } else if (doc.state.tool == .constrain and me.button.pointer()) {
                     constrainClick();
-                    state.press_consumed = true;
-                } else if (state.tool == .join and me.button.pointer()) {
-                    joinClick(state.view.toMm(area, me.p));
-                    state.press_consumed = true;
+                    doc.state.press_consumed = true;
+                } else if (doc.state.tool == .join and me.button.pointer()) {
+                    joinClick(doc.state.view.toMm(area, me.p));
+                    doc.state.press_consumed = true;
                 } else if (space_pan and me.button.pointer()) {
                     // Space held: a drag pans, whatever is under it.
-                    state.press_at = null;
+                    doc.state.press_at = null;
                     dvui.dragPreStart(me.button, me.p, .{ .cursor = .hand });
-                } else if (state.tool == .select and me.button.pointer() and !me.mod.shift() and !primaryMod(me.mod) and !engagingPoint() and !selectionHandleAt(state.view.toMm(area, me.p)) and outlinePress(state.view.toMm(area, me.p))) {
+                } else if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift() and !primaryMod(me.mod) and !engagingPoint() and !selectionHandleAt(doc.state.view.toMm(area, me.p)) and outlinePress(doc.state.view.toMm(area, me.p))) {
                     // On the outline of line art (or the like) drawn in a
                     // text track: that, not the text.
-                    state.press_consumed = true;
-                    last_click = null;
+                    doc.state.press_consumed = true;
+                    doc.last_click = null;
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (state.tool == .select and me.button.pointer() and !primaryMod(me.mod) and !engagingPoint() and !selectionHandleAt(state.view.toMm(area, me.p)) and flow_edit.textPress(state.view.toMm(area, me.p), me.mod.shift())) {
+                } else if (doc.state.tool == .select and me.button.pointer() and !primaryMod(me.mod) and !engagingPoint() and !selectionHandleAt(doc.state.view.toMm(area, me.p)) and flow_edit.textPress(doc.state.view.toMm(area, me.p), me.mod.shift())) {
                     // Well inside a used segment of a text track: the text
                     // cursor there, typing (see "Clicking into text").
-                    state.press_consumed = true;
+                    doc.state.press_consumed = true;
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (state.tool == .select and boundary_mode and me.button.pointer() and !me.mod.shift() and !primaryMod(me.mod) and !engagingPoint() and !selectionHandleAt(state.view.toMm(area, me.p)) and nearestBoundary(state.view.toMm(area, me.p)) != null) {
+                } else if (doc.state.tool == .select and boundary_mode and me.button.pointer() and !me.mod.shift() and !primaryMod(me.mod) and !engagingPoint() and !selectionHandleAt(doc.state.view.toMm(area, me.p)) and nearestBoundary(doc.state.view.toMm(area, me.p)) != null) {
                     // Select boundaries: the nearest boundary's container,
                     // made the selection (its drag points shown). With no
                     // boundary in reach, the press is a plain one: a click
                     // on the canvas or frame chooses it.
-                    _ = hoverPress(state.view.toMm(area, me.p));
-                    state.press_consumed = true;
-                    last_click = null;
+                    _ = hoverPress(doc.state.view.toMm(area, me.p));
+                    doc.state.press_consumed = true;
+                    doc.last_click = null;
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (state.tool == .select and me.button.pointer() and !me.mod.shift() and !primaryMod(me.mod) and !engagingPoint() and hoverPress(state.view.toMm(area, me.p))) {
+                } else if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift() and !primaryMod(me.mod) and !engagingPoint() and hoverPress(doc.state.view.toMm(area, me.p))) {
                     // Pointing: a container by its outline, content from
                     // inside (see "Pointing").
-                    state.press_consumed = true;
-                    last_click = null;
+                    doc.state.press_consumed = true;
+                    doc.last_click = null;
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (state.tool == .select and me.button.pointer() and me.mod.shift() and !primaryMod(me.mod) and !engagingPoint() and segmentPress(state.view.toMm(area, me.p))) {
+                } else if (doc.state.tool == .select and me.button.pointer() and me.mod.shift() and !primaryMod(me.mod) and !engagingPoint() and segmentPress(doc.state.view.toMm(area, me.p))) {
                     // Shift+click on a boundary: the segment of its path
                     // there (see "Segments of paths").
-                    state.press_consumed = true;
-                    last_click = null;
-                } else if (state.tool == .select and me.button.pointer() and (me.mod.shift() or primaryMod(me.mod))) {
+                    doc.state.press_consumed = true;
+                    doc.last_click = null;
+                } else if (doc.state.tool == .select and me.button.pointer() and (me.mod.shift() or primaryMod(me.mod))) {
                     // Shift-click (or Ctrl-click): the container there in
                     // or out of the selection.
-                    shiftClick(state.view.toMm(area, me.p));
-                    state.press_consumed = true;
-                } else if (state.tool == .select and me.button.pointer() and engaging() and engagePress(state.view.toMm(area, me.p))) {
+                    shiftClick(doc.state.view.toMm(area, me.p));
+                    doc.state.press_consumed = true;
+                } else if (doc.state.tool == .select and me.button.pointer() and engaging() and engagePress(doc.state.view.toMm(area, me.p))) {
                     hunt_clear();
-                } else if (state.tool == .select and me.button.pointer() and selectionPress(state.view.toMm(area, me.p))) {
+                } else if (doc.state.tool == .select and me.button.pointer() and selectionPress(doc.state.view.toMm(area, me.p))) {
                     hunt_clear();
-                } else if (state.tool == .select and me.button.pointer() and pathHit(state.view.toMm(area, me.p)) != null) {
-                    const at = state.view.toMm(area, me.p);
+                } else if (doc.state.tool == .select and me.button.pointer() and pathHit(doc.state.view.toMm(area, me.p)) != null) {
+                    const at = doc.state.view.toMm(area, me.p);
                     const hit = pathHit(at).?;
                     const t = pathRegion().?;
-                    path_drag = .{ .parent = t.parent, .region = t.region, .id = hit.id, .from_across = hit.across, .start = at, .at = at };
+                    doc.path_drag = .{ .parent = t.parent, .region = t.region, .id = hit.id, .from_across = hit.across, .start = at, .at = at };
                 } else if (drawing and me.button.pointer()) {
                     // A panel is drawn from a point on the sheet.
-                    const at = snap(state.view.toMm(area, me.p));
-                    if (openCanvas() or contains(state.model.sheet.box(), at)) state.drag = .{ .start = at, .at = at };
+                    const at = snap(doc.state.view.toMm(area, me.p));
+                    if (openCanvas() or contains(doc.state.model.sheet.box(), at)) doc.state.drag = .{ .start = at, .at = at };
                 } else {
-                    state.press_at = if (me.button.pointer()) state.view.toMm(area, me.p) else null;
+                    doc.state.press_at = if (me.button.pointer()) doc.state.view.toMm(area, me.p) else null;
                     dvui.dragPreStart(me.button, me.p, .{});
                 }
             },
@@ -16120,39 +15739,39 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 noteDrag(me.p);
                 if (flow_edit.text_drag) {
                     e.handle(@src(), box.data());
-                    flow_edit.textDragTo(state.view.toMm(area, me.p));
+                    flow_edit.textDragTo(doc.state.view.toMm(area, me.p));
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (dim_drag != null) {
+                } else if (doc.dim_drag != null) {
                     e.handle(@src(), box.data());
-                    dimMotion(state.view.toMm(area, me.p));
+                    dimMotion(doc.state.view.toMm(area, me.p));
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (engage_drag != null) {
+                } else if (doc.engage_drag != null) {
                     e.handle(@src(), box.data());
-                    engageMotion(state.view.toMm(area, me.p));
+                    engageMotion(doc.state.view.toMm(area, me.p));
                     dvui.refresh(null, @src(), box.data().id);
                 } else if (xf_drag != null) {
                     e.handle(@src(), box.data());
-                    xfDragTo(state.view.toMm(area, me.p), me.mod.shift(), me.p);
+                    xfDragTo(doc.state.view.toMm(area, me.p), me.mod.shift(), me.p);
                     dvui.refresh(null, @src(), box.data().id);
                 } else if (gen_objects.gen_drag != null) {
                     e.handle(@src(), box.data());
-                    gen_objects.genDragTo(state.view.toMm(area, me.p));
+                    gen_objects.genDragTo(doc.state.view.toMm(area, me.p));
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (resize_drag != null or sel_press != null) {
+                } else if (doc.resize_drag != null or doc.sel_press != null) {
                     e.handle(@src(), box.data());
-                    selectionDrag(state.view.toMm(area, me.p));
+                    selectionDrag(doc.state.view.toMm(area, me.p));
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (state.drag) |*d| {
+                } else if (doc.state.drag) |*d| {
                     e.handle(@src(), box.data());
-                    d.at = if (band_drag or state.tool == .select_area) state.view.toMm(area, me.p) else snap(state.view.toMm(area, me.p));
+                    d.at = if (band_drag or doc.state.tool == .select_area) doc.state.view.toMm(area, me.p) else snap(doc.state.view.toMm(area, me.p));
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (state.moving) |*mv| {
+                } else if (doc.state.moving) |*mv| {
                     e.handle(@src(), box.data());
-                    mv.at = state.view.toMm(area, me.p);
+                    mv.at = doc.state.view.toMm(area, me.p);
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (path_drag) |*pd| {
+                } else if (doc.path_drag) |*pd| {
                     e.handle(@src(), box.data());
-                    pd.at = state.view.toMm(area, me.p);
+                    pd.at = doc.state.view.toMm(area, me.p);
                     dvui.refresh(null, @src(), box.data().id);
                 } else if (dvui.dragging(me, null)) |d| {
                     e.handle(@src(), box.data());
@@ -16162,11 +15781,11 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     // with Ctrl draws out an area to select (or A, Select
                     // area, then a drag). Space held (or the middle
                     // button) pans too.
-                    const from = state.press_at;
+                    const from = doc.state.press_at;
                     const empty = from != null and !band_drag and grabbedPanel() == null and dragTakes(from.?) == null and gen_objects.generatedAt(from.?) == null;
-                    const plane = empty and !(primaryMod(me.mod) and track_cursor == null);
-                    if (from == null or space_pan or state.tool != .select or plane) {
-                        state.view.fit = null;
+                    const plane = empty and !(primaryMod(me.mod) and doc.track_cursor == null);
+                    if (from == null or space_pan or doc.state.tool != .select or plane) {
+                        doc.state.view.fit = null;
                         // Shift: along the axis the drag first went.
                         var dx = d.x;
                         var dy = d.y;
@@ -16177,30 +15796,30 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                                 .y => dx = 0,
                             };
                         } else pan_axis = null;
-                        state.view.cx -= dx / state.view.ppm;
-                        state.view.cy += dy / state.view.ppm;
+                        doc.state.view.cx -= dx / doc.state.view.ppm;
+                        doc.state.view.cy += dy / doc.state.view.ppm;
                     } else if (grabbedPanel() != null or (dragTakes(from.?) != null and isPanelId(dragTakes(from.?).?))) {
                         if (grabbedPanel() == null) clickAt(from.?, me.p);
-                        if (grabbedPanel()) |pi| state.moving = .{ .panel = pi, .start = from.?, .at = state.view.toMm(area, me.p) };
+                        if (grabbedPanel()) |pi| doc.state.moving = .{ .panel = pi, .start = from.?, .at = doc.state.view.toMm(area, me.p) };
                     } else if (gen_objects.gen_drag == null and gen_objects.generatedAt(from.?) != null) {
                         // A generated object: chosen, and moved as a whole.
                         const id = gen_objects.generatedAt(from.?).?;
                         _ = pressTarget(.{ .generated = id });
-                        if (state.model.generatedPtr(id)) |g| {
+                        if (doc.state.model.generatedPtr(id)) |g| {
                             drag_count += 1;
                             gen_objects.gen_drag = .{ .id = id, .start = from.?, .at0 = g.at, .key = mergeKey(.{ "genmove", drag_count }) };
-                            gen_objects.genDragTo(state.view.toMm(area, me.p));
+                            gen_objects.genDragTo(doc.state.view.toMm(area, me.p));
                         }
                     } else if (dragTakes(from.?)) |id| {
                         if (selectedAt(id) == null) {
                             pick(from.?);
-                            selection.clearRetainingCapacity();
-                            selection.append(state.gpa, id) catch {};
+                            doc.selection.clearRetainingCapacity();
+                            doc.selection.append(doc.state.gpa, id) catch {};
                         }
-                        if (selectionPress(from.?)) selectionDrag(state.view.toMm(area, me.p));
-                    } else if (track_cursor == null) {
+                        if (selectionPress(from.?)) selectionDrag(doc.state.view.toMm(area, me.p));
+                    } else if (doc.track_cursor == null) {
                         band_drag = true;
-                        state.drag = .{ .start = from.?, .at = state.view.toMm(area, me.p) };
+                        doc.state.drag = .{ .start = from.?, .at = doc.state.view.toMm(area, me.p) };
                     }
                     dvui.refresh(null, @src(), box.data().id);
                 }
@@ -16208,45 +15827,45 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             .release => if (dvui.captured(box.data().id)) {
                 pointer_dragged = false;
                 e.handle(@src(), box.data());
-                if (state.tool == .construction and guide_start != null and !guide_pending) {
+                if (doc.state.tool == .construction and doc.guide_start != null and !guide_pending) {
                     // Released where pressed (a few pixels allowed): the
                     // second point is a click; else the drag made the line.
                     const moved = @abs(me.p.x - guide_press_px.x) > 3 * dvui.windowNaturalScale() or @abs(me.p.y - guide_press_px.y) > 3 * dvui.windowNaturalScale();
                     if (moved) {
-                        addGuideThrough(guide_start.?, snap(state.view.toMm(area, me.p)), me.mod.shift());
-                        guide_start = null;
+                        addGuideThrough(doc.guide_start.?, snap(doc.state.view.toMm(area, me.p)), me.mod.shift());
+                        doc.guide_start = null;
                     } else guide_pending = true;
                 }
-                if (dim_drag != null) {
+                if (doc.dim_drag != null) {
                     _ = dimRelease();
-                } else if (engage_drag != null) {
+                } else if (doc.engage_drag != null) {
                     // A press on an engagement point that did not drag is
                     // a click.
-                    if (!engageRelease()) clickAt(state.view.toMm(area, me.p), me.p);
+                    if (!engageRelease()) clickAt(doc.state.view.toMm(area, me.p), me.p);
                 } else if (gen_objects.gen_drag != null) {
                     gen_objects.gen_drag = null;
                     snap_guide = .{};
-                } else if (resize_drag != null or sel_press != null) {
+                } else if (doc.resize_drag != null or doc.sel_press != null) {
                     // A click on a selected box that did not drag keeps
                     // its plain meaning.
-                    const clicked = sel_press != null and !sel_press.?.moved;
+                    const clicked = doc.sel_press != null and !doc.sel_press.?.moved;
                     selectionDragEnd();
-                    if (clicked) clickAt(state.view.toMm(area, me.p), me.p);
+                    if (clicked) clickAt(doc.state.view.toMm(area, me.p), me.p);
                 } else if (xf_drag != null) {
                     const clicked = !xf_drag.?.moved;
                     xf_drag = null;
-                    state.press_consumed = false;
-                    if (clicked) xfChoosePivot(snap(state.view.toMm(area, me.p)));
+                    doc.state.press_consumed = false;
+                    if (clicked) xfChoosePivot(snap(doc.state.view.toMm(area, me.p)));
                     refreshProblems();
-                } else if (state.drag != null and band_drag) {
-                    const d = state.drag.?;
-                    state.drag = null;
+                } else if (doc.state.drag != null and band_drag) {
+                    const d = doc.state.drag.?;
+                    doc.state.drag = null;
                     band_drag = false;
                     selectArea(dragBox(d.start, d.at));
-                    last_click = null;
-                } else if (state.drag) |d| {
-                    state.drag = null;
-                    switch (state.tool) {
+                    doc.last_click = null;
+                } else if (doc.state.drag) |d| {
+                    doc.state.drag = null;
+                    switch (doc.state.tool) {
                         .add_tracks => addTracksFromDrag(d.start, d.at),
                         .add_array => if (array_tool.polar) addPolarFromDrag(d.start, d.at) else addArrayFromDrag(dragBox(d.start, d.at)),
                         .add_art => addShapeFromDrag(dragBox(d.start, d.at)),
@@ -16254,16 +15873,16 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                         .insert_figure => insertFigureFromDrag(d.start, d.at),
                         else => addPanelFromDrag(dragBox(d.start, d.at)),
                     }
-                } else if (state.moving) |mv| {
+                } else if (doc.state.moving) |mv| {
                     finishMove(mv.panel);
-                } else if (path_drag != null) {
+                } else if (doc.path_drag != null) {
                     finishPathDrag();
-                } else if (state.press_consumed) {
-                    state.press_consumed = false;
+                } else if (doc.state.press_consumed) {
+                    doc.state.press_consumed = false;
                 } else if (dvui.dragging(me, null) == null) {
-                    clickAt(state.view.toMm(area, me.p), me.p);
+                    clickAt(doc.state.view.toMm(area, me.p), me.p);
                 }
-                state.press_at = null;
+                doc.state.press_at = null;
                 dvui.captureMouse(null, e.num);
                 dvui.dragEnd(me.button);
                 dvui.refresh(null, @src(), box.data().id);
@@ -16287,9 +15906,6 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
 // Panning: Space held and a drag, a middle-button drag, or the wheel.
 // A click that sets the flow cursor in a text track selects nothing (its
 // text is being typed into).
-
-/// Where and what the last plain click selected, to step out from.
-pub var last_click: ?struct { px: dvui.Point.Physical, depth: usize } = null;
 
 /// Space is held: a drag pans.
 var space_pan = false;
@@ -16327,18 +15943,18 @@ fn scrollPans() bool {
 /// Zooms by `z` keeping point `p` (device pixels in `area`) where it is.
 fn zoomAbout(area: dvui.Rect.Physical, p: dvui.Point.Physical, z: f64) void {
     if (!(z > 0) or !std.math.isFinite(z)) return;
-    const at = state.view.toMm(area, p);
-    state.view.ppm *= z;
-    state.view.fit = null;
-    state.view.cx = at.x - (at.x - state.view.cx) / z;
-    state.view.cy = at.y - (at.y - state.view.cy) / z;
+    const at = doc.state.view.toMm(area, p);
+    doc.state.view.ppm *= z;
+    doc.state.view.fit = null;
+    doc.state.view.cx = at.x - (at.x - doc.state.view.cx) / z;
+    doc.state.view.cy = at.y - (at.y - doc.state.view.cy) / z;
 }
 
 /// Whether event `e` was scrolling, a pinch or a Z-drag, done.
 fn viewNavEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) bool {
     if (e.evt != .mouse) return false;
     const me = e.evt.mouse;
-    const ppm = state.view.ppm;
+    const ppm = doc.state.view.ppm;
     if (!(ppm > 0)) return false;
     switch (me.action) {
         .wheel_y => |dy| {
@@ -16346,25 +15962,25 @@ fn viewNavEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) 
             e.handle(@src(), box.data());
             if (flow_view.galleyShown()) {
                 // A flow's workspace scrolls up and down only.
-                state.view.cy += dy / ppm;
-                state.view.fit = null;
+                doc.state.view.cy += dy / ppm;
+                doc.state.view.fit = null;
             } else if (primaryMod(me.mod) or (!scrollPans() and !me.mod.shift())) {
                 zoomAbout(area, me.p, @exp(@log(1.003) * @as(f64, dy)));
             } else if (!scrollPans()) {
                 // A wheel with Shift: across.
-                state.view.cx -= dy / ppm;
-                state.view.fit = null;
+                doc.state.view.cx -= dy / ppm;
+                doc.state.view.fit = null;
             } else {
-                state.view.cy += dy / ppm;
-                state.view.fit = null;
+                doc.state.view.cy += dy / ppm;
+                doc.state.view.fit = null;
             }
         },
         .wheel_x => |dx| {
             if (!dvui.eventMatchSimple(e, box.data())) return false;
             e.handle(@src(), box.data());
             if (flow_view.galleyShown()) return true;
-            state.view.cx -= dx / ppm;
-            state.view.fit = null;
+            doc.state.view.cx -= dx / ppm;
+            doc.state.view.fit = null;
         },
         .pinch_begin, .pinch_end => {
             if (!dvui.eventMatchSimple(e, box.data())) return false;
@@ -16406,10 +16022,10 @@ var band_drag = false;
 /// The container context `c` is, if it is one.
 pub fn objectOfContext(c: Context) ?layout.model.ObjectId {
     const id = switch (c) {
-        .panel => |pi| if (pi < state.model.panels.items.len) state.model.panels.items[pi].id else return null,
-        .region => |r| state.model.idAt(.{ .region = .{ .parent = r.parent, .index = r.region } }),
-        .row => |r| state.model.idAt(.{ .region = .{ .parent = r.parent, .index = r.region } }),
-        .art => |l| state.model.idAt(.{ .art = .{ .panel = l.panel, .index = l.index } }),
+        .panel => |pi| if (pi < doc.state.model.panels.items.len) doc.state.model.panels.items[pi].id else return null,
+        .region => |r| doc.state.model.idAt(.{ .region = .{ .parent = r.parent, .index = r.region } }),
+        .row => |r| doc.state.model.idAt(.{ .region = .{ .parent = r.parent, .index = r.region } }),
+        .art => |l| doc.state.model.idAt(.{ .art = .{ .panel = l.panel, .index = l.index } }),
         .group => |g| g,
         .image => |im| if (imageAt(im.space, im.index)) |image| image.id else return null,
         .figure_place => |fc| if (figurePlaceAt(fc.space, fc.index)) |fp| fp.id else return null,
@@ -16421,17 +16037,17 @@ pub fn objectOfContext(c: Context) ?layout.model.ObjectId {
 /// The context that shows container `id`: the panel holding it, for a
 /// panel; else the selection.
 fn contextOfObject(id: layout.model.ObjectId) Context {
-    for (state.model.panels.items, 0..) |p, pi| if (p.id == id) return .{ .panel = pi };
-    for (state.model.spaces.items, 0..) |sp, si| for (sp.figure_places.items, 0..) |fp, k| if (fp.id == id) return .{ .figure_place = .{ .space = si, .index = k } };
+    for (doc.state.model.panels.items, 0..) |p, pi| if (p.id == id) return .{ .panel = pi };
+    for (doc.state.model.spaces.items, 0..) |sp, si| for (sp.figure_places.items, 0..) |fp, k| if (fp.id == id) return .{ .figure_place = .{ .space = si, .index = k } };
     return .selection;
 }
 
 /// The container `id` sits in (a track's or line art's panel), if any.
 fn parentObject(id: layout.model.ObjectId) ?layout.model.ObjectId {
-    if (state.model.group(id) != null) return null;
-    const pr = constrain.parentOf(&state.model, id) orelse return null;
+    if (doc.state.model.group(id) != null) return null;
+    const pr = constrain.parentOf(&doc.state.model, id) orelse return null;
     return switch (pr) {
-        .panel => |pi| if (pi < state.model.panels.items.len) state.model.panels.items[pi].id else null,
+        .panel => |pi| if (pi < doc.state.model.panels.items.len) doc.state.model.panels.items[pi].id else null,
         .space => null,
     };
 }
@@ -16447,37 +16063,33 @@ fn parentObject(id: layout.model.ObjectId) ?layout.model.ObjectId {
 /// What Ctrl+> goes back into: what each Ctrl+< came out of, the last on
 /// top. An entry that no longer fits where one is (something else was
 /// chosen since) empties the trail.
-const LevelBack = union(enum) {
+pub const LevelBack = union(enum) {
     context: Context,
     cursor: flow_edit.TrackCursor,
     eq: eq_edit.CanvasEq,
 };
-var level_trail: [16]LevelBack = undefined;
-var level_trail_n: usize = 0;
-var level_back: ?LevelBack = null;
-
 fn levelPush(b: LevelBack) void {
-    if (level_trail_n == level_trail.len) {
-        std.mem.copyForwards(LevelBack, level_trail[0 .. level_trail.len - 1], level_trail[1..]);
-        level_trail_n -= 1;
+    if (doc.level_trail_n == doc.level_trail.len) {
+        std.mem.copyForwards(LevelBack, doc.level_trail[0 .. doc.level_trail.len - 1], doc.level_trail[1..]);
+        doc.level_trail_n -= 1;
     }
-    level_trail[level_trail_n] = b;
-    level_trail_n += 1;
+    doc.level_trail[doc.level_trail_n] = b;
+    doc.level_trail_n += 1;
 }
 
 /// The container holding context `c`'s, one level out; null at the top.
 fn levelParent(c: Context) ?Context {
     return switch (c) {
         .tile => |id| blk: {
-            if (state.model.gridInstanceOf(id)) |g| break :blk .{ .grid = .{ .parent = g.parent, .index = g.grid } };
+            if (doc.state.model.gridInstanceOf(id)) |g| break :blk .{ .grid = .{ .parent = g.parent, .index = g.grid } };
             const f = findTile(id) orelse break :blk null;
-            if (!state.model.hasParent(f.parent)) break :blk null;
+            if (!doc.state.model.hasParent(f.parent)) break :blk null;
             // The track it lies in: the segment of its flow that placed it,
             // which may be a later track of the thread than the flow's first.
             if (placedOf(f.parent)) |pl| for (pl.tracks) |tr| {
                 if (tr.region == f.tile.region and tr.track == f.tile.row and tr.flow_parent.eql(f.parent)) break :blk .{ .region = .{ .parent = tr.parent, .region = tr.member } };
             };
-            if (f.tile.region < state.model.regionsIn(f.parent).len) break :blk .{ .region = .{ .parent = f.parent, .region = f.tile.region } };
+            if (f.tile.region < doc.state.model.regionsIn(f.parent).len) break :blk .{ .region = .{ .parent = f.parent, .region = f.tile.region } };
             break :blk parentContext(f.parent);
         },
         .region => |r| parentContext(r.parent),
@@ -16485,8 +16097,8 @@ fn levelParent(c: Context) ?Context {
         .art => |l| .{ .panel = l.panel },
         .grid => |g| parentContext(g.parent),
         .panel => |pi| blk: {
-            if (pi >= state.model.panels.items.len or state.model.spaces.items.len == 0) break :blk null;
-            break :blk .{ .space = state.model.spaceOf(pi) };
+            if (pi >= doc.state.model.panels.items.len or doc.state.model.spaces.items.len == 0) break :blk null;
+            break :blk .{ .space = doc.state.model.spaceOf(pi) };
         },
         .space => null,
         .group, .selection, .image, .view, .sketch => blk: {
@@ -16494,9 +16106,9 @@ fn levelParent(c: Context) ?Context {
                 .image => |im| im.space,
                 .view => |v| v.space,
                 .sketch => |k| k.space,
-                else => shown_space,
+                else => doc.shown_space,
             };
-            break :blk if (sp < state.model.spaces.items.len) .{ .space = sp } else null;
+            break :blk if (sp < doc.state.model.spaces.items.len) .{ .space = sp } else null;
         },
         .worksheet => null,
         else => null,
@@ -16510,29 +16122,29 @@ fn levelParent(c: Context) ?Context {
 fn levelFirstChild(c: Context) ?Context {
     switch (c) {
         .worksheet, .file => {
-            if (state.model.panels.items.len > 0) return .{ .panel = 0 };
+            if (doc.state.model.panels.items.len > 0) return .{ .panel = 0 };
             return null;
         },
         .space => |si| {
-            if (si >= state.model.spaces.items.len) return null;
-            for (0..state.model.panels.items.len) |qi| if (state.model.spaceOf(qi) == si) return .{ .panel = qi };
+            if (si >= doc.state.model.spaces.items.len) return null;
+            for (0..doc.state.model.panels.items.len) |qi| if (doc.state.model.spaceOf(qi) == si) return .{ .panel = qi };
             // Content layouts straight on the workspace.
-            const sp = state.model.spaces.items[si];
+            const sp = doc.state.model.spaces.items[si];
             if (sp.regions.items.len > 0) return .{ .region = .{ .parent = .{ .space = si }, .region = 0 } };
             if (sp.grids.items.len > 0) return .{ .grid = .{ .parent = .{ .space = si }, .index = 0 } };
             return null;
         },
         .panel => |pi| {
-            if (pi >= state.model.panels.items.len) return null;
-            const p = state.model.panels.items[pi];
+            if (pi >= doc.state.model.panels.items.len) return null;
+            const p = doc.state.model.panels.items[pi];
             if (p.regions.items.len > 0) return .{ .region = .{ .parent = .{ .panel = pi }, .region = 0 } };
             if (p.grids.items.len > 0) return .{ .grid = .{ .parent = .{ .panel = pi }, .index = 0 } };
             if (p.art.items.len > 0) return .{ .art = .{ .panel = pi, .index = 0 } };
             return null;
         },
         .grid => |g| {
-            if (!state.model.hasParent(g.parent) or g.index >= state.model.gridsIn(g.parent).len) return null;
-            for (state.model.gridsIn(g.parent)[g.index].instances.items) |inst| return .{ .tile = inst.tile };
+            if (!doc.state.model.hasParent(g.parent) or g.index >= doc.state.model.gridsIn(g.parent).len) return null;
+            for (doc.state.model.gridsIn(g.parent)[g.index].instances.items) |inst| return .{ .tile = inst.tile };
             return null;
         },
         else => return null,
@@ -16540,28 +16152,28 @@ fn levelFirstChild(c: Context) ?Context {
 }
 
 fn levelSet(c: Context) void {
-    state.context = c;
-    selection.clearRetainingCapacity();
-    segment_picks.clearRetainingCapacity();
+    doc.state.context = c;
+    doc.selection.clearRetainingCapacity();
+    doc.segment_picks.clearRetainingCapacity();
     hunt_clear();
-    last_click = null;
+    doc.last_click = null;
     dvui.refresh(null, @src(), null);
 }
 
 /// The status after a level change: where one is now.
 fn levelStatus() []const u8 {
-    if (canvas_eq) |q| return if (q.head != null) "An object chosen: arrows nudge it, Tab the next; ⌃< out, ⌃> in. " else "Its text: type into it; ⌃< out to its container, ⌃> in to an object. ";
-    if (track_cursor != null) return "The track's content: the flow cursor; ⌃< out to the track, ⌃> in to the item after the cursor. ";
-    return std.fmt.bufPrint(&status_hunt_buf, "{s}: its size and place in the properties; ⌃< out, ⌃> in. ", .{state.context.kindName()}) catch "";
+    if (doc.canvas_eq) |q| return if (q.head != null) "An object chosen: arrows nudge it, Tab the next; ⌃< out, ⌃> in. " else "Its text: type into it; ⌃< out to its container, ⌃> in to an object. ";
+    if (doc.track_cursor != null) return "The track's content: the flow cursor; ⌃< out to the track, ⌃> in to the item after the cursor. ";
+    return std.fmt.bufPrint(&status_hunt_buf, "{s}: its size and place in the properties; ⌃< out, ⌃> in. ", .{doc.state.context.kindName()}) catch "";
 }
 
 /// Ctrl+<: one level out. Whether there was one.
 fn levelUp() bool {
-    if (panel_edit != null) {
+    if (doc.panel_edit != null) {
         leavePanelEdit();
         return true;
     }
-    if (canvas_eq) |q| {
+    if (doc.canvas_eq) |q| {
         if (q.head != null) {
             // An object chosen: what holds it, else back to typing.
             if (!eq_edit.eqOut()) eq_edit.eqRelease();
@@ -16573,116 +16185,116 @@ fn levelUp() bool {
         if (q.target == .tile_track) levelSet(.{ .tile = q.target.tile_track.tile });
         return true;
     }
-    if (track_cursor) |c| {
+    if (doc.track_cursor) |c| {
         // In a track's content: the track itself.
         levelPush(.{ .cursor = c });
-        track_cursor = null;
-        flow_anchor = null;
-        const ctx: Context = switch (state.context) {
-            .region, .row => state.context,
+        doc.track_cursor = null;
+        doc.flow_anchor = null;
+        const ctx: Context = switch (doc.state.context) {
+            .region, .row => doc.state.context,
             else => .{ .region = .{ .parent = c.parent, .region = c.region } },
         };
         levelSet(ctx);
         return true;
     }
-    const up = levelParent(state.context) orelse return false;
-    levelPush(.{ .context = state.context });
+    const up = levelParent(doc.state.context) orelse return false;
+    levelPush(.{ .context = doc.state.context });
     levelSet(up);
     return true;
 }
 
 /// Ctrl+>: one level in. Whether there was one.
 fn levelDown() bool {
-    if (panel_edit != null) return false;
-    level_back = if (level_trail_n > 0) level_trail[level_trail_n - 1] else null;
+    if (doc.panel_edit != null) return false;
+    doc.level_back = if (doc.level_trail_n > 0) doc.level_trail[doc.level_trail_n - 1] else null;
     const taken = levelDownInner();
     // The trail's top used, or no longer fitting: off it (all of it when
     // it did not fit: the way back is lost).
-    if (level_trail_n > 0) {
-        if (level_back == null) level_trail_n -= 1 else level_trail_n = 0;
+    if (doc.level_trail_n > 0) {
+        if (doc.level_back == null) doc.level_trail_n -= 1 else doc.level_trail_n = 0;
     }
-    level_back = null;
+    doc.level_back = null;
     return taken;
 }
 
 fn levelDownInner() bool {
-    if (canvas_eq) |q| {
+    if (doc.canvas_eq) |q| {
         // Typing: the object at the caret chosen; chosen: its first part.
         if (q.head == null) return eq_edit.eqChooseAtCaret();
         return eq_edit.eqIn();
     }
-    if (track_cursor) |c| {
+    if (doc.track_cursor) |c| {
         // In a track's content: the item after the cursor, a tile chosen
         // or a run's text edited; back where Ctrl+< left, if it left one.
-        if (level_back) |b| if (b == .eq) if (b.eq.target == .run) if (b.eq.target.run.parent.eql(c.parent) and b.eq.target.run.region == c.region and eq_edit.eqContent(b.eq) != null) {
-            canvas_eq = b.eq;
+        if (doc.level_back) |b| if (b == .eq) if (b.eq.target == .run) if (b.eq.target.run.parent.eql(c.parent) and b.eq.target.run.region == c.region and eq_edit.eqContent(b.eq) != null) {
+            doc.canvas_eq = b.eq;
             eq_edit.canvas_eq_seq += 1;
-            level_back = null;
+            doc.level_back = null;
             return true;
         };
-        const items = state.model.flowItems(c.parent, c.region);
+        const items = doc.state.model.flowItems(c.parent, c.region);
         if (c.index >= items.len) return false;
         switch (items[c.index].what) {
             .run => |r| {
-                flow_anchor = null;
-                canvas_eq = .{ .target = .{ .run = .{ .parent = c.parent, .region = c.region, .item = c.index } }, .math = r.equation, .offset = 0 };
+                doc.flow_anchor = null;
+                doc.canvas_eq = .{ .target = .{ .run = .{ .parent = c.parent, .region = c.region, .item = c.index } }, .math = r.equation, .offset = 0 };
                 eq_edit.canvas_eq_seq += 1;
                 eq_edit.eqMove(@min(c.offset, @as(u32, @intCast(r.content.len))), null);
                 return true;
             },
             else => {
                 const t = items[c.index].tileOf() orelse return false;
-                track_cursor = null;
+                doc.track_cursor = null;
                 levelSet(.{ .tile = t });
                 return true;
             },
         }
     }
     // Back the way Ctrl+< came out.
-    if (level_back) |b| switch (b) {
-        .context => |ctx| if (levelParent(ctx)) |par| if (std.meta.eql(par, state.context)) {
-            level_back = null;
+    if (doc.level_back) |b| switch (b) {
+        .context => |ctx| if (levelParent(ctx)) |par| if (std.meta.eql(par, doc.state.context)) {
+            doc.level_back = null;
             levelSet(ctx);
             return true;
         },
-        .cursor => |c| switch (state.context) {
+        .cursor => |c| switch (doc.state.context) {
             .region, .row => {
-                level_back = null;
-                track_cursor = c;
+                doc.level_back = null;
+                doc.track_cursor = c;
                 dvui.refresh(null, @src(), null);
                 return true;
             },
             else => {},
         },
-        .eq => |q| if (q.target == .tile_track and state.context == .tile and state.context.tile == q.target.tile_track.tile and eq_edit.eqContent(q) != null) {
-            level_back = null;
-            canvas_eq = q;
+        .eq => |q| if (q.target == .tile_track and doc.state.context == .tile and doc.state.context.tile == q.target.tile_track.tile and eq_edit.eqContent(q) != null) {
+            doc.level_back = null;
+            doc.canvas_eq = q;
             eq_edit.canvas_eq_seq += 1;
             return true;
         },
     };
-    switch (state.context) {
+    switch (doc.state.context) {
         // A tile: its slot's text edited.
         .tile => |id| {
             eq_edit.enterTileTrack(id);
-            return canvas_eq != null;
+            return doc.canvas_eq != null;
         },
         // A track: its content, the flow cursor at its start.
         .region, .row => {
-            const pr: struct { parent: Parent, region: usize } = switch (state.context) {
+            const pr: struct { parent: Parent, region: usize } = switch (doc.state.context) {
                 .region => |r| .{ .parent = r.parent, .region = r.region },
                 .row => |r| .{ .parent = r.parent, .region = r.region },
                 else => unreachable,
             };
-            const head = state.model.threadHead(pr.parent, pr.region);
-            state.context = .{ .region = .{ .parent = pr.parent, .region = pr.region } };
-            track_cursor = .{ .parent = head.parent, .region = head.region, .index = 0 };
+            const head = doc.state.model.threadHead(pr.parent, pr.region);
+            doc.state.context = .{ .region = .{ .parent = pr.parent, .region = pr.region } };
+            doc.track_cursor = .{ .parent = head.parent, .region = head.region, .index = 0 };
             dvui.refresh(null, @src(), null);
             return true;
         },
         else => {},
     }
-    const down = levelFirstChild(state.context) orelse return false;
+    const down = levelFirstChild(doc.state.context) orelse return false;
     levelSet(down);
     return true;
 }
@@ -16694,13 +16306,13 @@ fn levelDownInner() bool {
 /// Whether there was one to edit.
 fn editGridSketch() bool {
     const cg = contextGrid() orelse return false;
-    const g = state.model.gridsIn(cg.parent)[cg.index];
+    const g = doc.state.model.gridsIn(cg.parent)[cg.index];
     if (g.sketch == .none) return false;
     const space = switch (cg.parent) {
         .space => |si| si,
-        .panel => |pi| state.model.spaceOf(pi),
+        .panel => |pi| doc.state.model.spaceOf(pi),
     };
-    for (state.model.spaces.items[space].sketch_views.items, 0..) |v, k| if (v.sketch == g.sketch) {
+    for (doc.state.model.spaces.items[space].sketch_views.items, 0..) |v, k| if (v.sketch == g.sketch) {
         enterSketch(.{ .space = space, .index = k });
         return true;
     };
@@ -16713,13 +16325,13 @@ fn editGridSketch() bool {
 var grid_click_ns: i128 = 0;
 
 fn clickAt(at: geom.Point, p: dvui.Point.Physical) void {
-    picked_constraint = null;
+    doc.picked_constraint = null;
     const ns = dvui.windowNaturalScale();
-    const again = if (last_click) |lc| @abs(lc.px.x - p.x) <= 4 * ns and @abs(lc.px.y - p.y) <= 4 * ns else false;
+    const again = if (doc.last_click) |lc| @abs(lc.px.x - p.x) <= 4 * ns and @abs(lc.px.y - p.y) <= 4 * ns else false;
     const was_grid = contextGrid();
     pick(at);
-    if (track_cursor != null or sketch_edit != null) {
-        last_click = null;
+    if (doc.track_cursor != null or doc.sketch_edit != null) {
+        doc.last_click = null;
         return;
     }
     // An array's grid clicked twice: its sketch is edited (its borders,
@@ -16729,32 +16341,32 @@ fn clickAt(at: geom.Point, p: dvui.Point.Physical) void {
         if (again and was_grid != null and std.meta.eql(was_grid.?, cg) and now - grid_click_ns < 500 * std.time.ns_per_ms) {
             grid_click_ns = 0;
             if (editGridSketch()) {
-                last_click = null;
+                doc.last_click = null;
                 return;
             }
         }
         grid_click_ns = now;
     }
     // A tile is no container: clicked again, its track is the first one out.
-    const tile_track: ?layout.model.ObjectId = switch (state.context) {
+    const tile_track: ?layout.model.ObjectId = switch (doc.state.context) {
         // A grid's tile sits in no track: its panel, then.
         // The track it lies in (as Ctrl+< finds it), else its panel.
-        .tile => if (levelParent(state.context)) |up| switch (up) {
-            .region => |r| state.model.regionsIn(r.parent)[r.region].id,
-            .grid => |g| state.model.parentId(g.parent),
-            .panel => |pi| state.model.panels.items[pi].id,
+        .tile => if (levelParent(doc.state.context)) |up| switch (up) {
+            .region => |r| doc.state.model.regionsIn(r.parent)[r.region].id,
+            .grid => |g| doc.state.model.parentId(g.parent),
+            .panel => |pi| doc.state.model.panels.items[pi].id,
             else => null,
         } else null,
         else => null,
     };
-    const inner = objectOfContext(state.context) orelse tile_track orelse {
-        last_click = .{ .px = p, .depth = 0 };
+    const inner = objectOfContext(doc.state.context) orelse tile_track orelse {
+        doc.last_click = .{ .px = p, .depth = 0 };
         return;
     };
-    var depth: usize = if (again) last_click.?.depth + 1 else 0;
+    var depth: usize = if (again) doc.last_click.?.depth + 1 else 0;
     if (tile_track != null and !again) {
         // The tile itself, first: nothing selected.
-        last_click = .{ .px = p, .depth = 0 };
+        doc.last_click = .{ .px = p, .depth = 0 };
         return;
     }
     if (tile_track != null) depth -= 1;
@@ -16768,18 +16380,18 @@ fn clickAt(at: geom.Point, p: dvui.Point.Physical) void {
             break;
         };
     }
-    if (cur != inner or tile_track != null) state.context = contextOfObject(cur);
-    selection.clearRetainingCapacity();
-    selection.append(state.gpa, cur) catch {};
+    if (cur != inner or tile_track != null) doc.state.context = contextOfObject(cur);
+    doc.selection.clearRetainingCapacity();
+    doc.selection.append(doc.state.gpa, cur) catch {};
     hunt_clear();
-    last_click = .{ .px = p, .depth = if (tile_track != null) depth + 1 else depth };
+    doc.last_click = .{ .px = p, .depth = if (tile_track != null) depth + 1 else depth };
     if (cur != inner or tile_track != null) {
         tell(std.fmt.bufPrint(&status_hunt_buf, "Selected {s}, which holds it (click again: further out). ", .{objectName(cur)}) catch "");
     }
 }
 
 fn isPanelId(id: layout.model.ObjectId) bool {
-    for (state.model.panels.items) |p| if (p.id == id) return true;
+    for (doc.state.model.panels.items) |p| if (p.id == id) return true;
     return false;
 }
 
@@ -16801,7 +16413,7 @@ fn containerAt(at: geom.Point) ?layout.model.ObjectId {
     }
     // Grouped, it is taken as its group.
     if (best) |id| {
-        const top = state.model.topLevel(id);
+        const top = doc.state.model.topLevel(id);
         if (top != id) return top;
     }
     return best;
@@ -16815,9 +16427,9 @@ fn shiftClick(at: geom.Point) void {
         return;
     };
     hunt_clear();
-    track_cursor = null;
+    doc.track_cursor = null;
     toggleSelected(id);
-    state.context = if (selection.items.len == 0) workspaceContext() else if (selection.items.len == 1) contextOfObject(selection.items[0]) else .selection;
+    doc.state.context = if (doc.selection.items.len == 0) workspaceContext() else if (doc.selection.items.len == 1) contextOfObject(doc.selection.items[0]) else .selection;
 }
 
 /// Whether a drag from `at` should take what is there along: an
@@ -16826,24 +16438,24 @@ fn shiftClick(at: geom.Point) void {
 fn dragTakes(at: geom.Point) ?layout.model.ObjectId {
     const id = containerAt(at) orelse return null;
     if (selectedAt(id) != null) return id;
-    if (state.model.group(id) != null) return id;
-    for (state.model.panels.items) |pnl| {
+    if (doc.state.model.group(id) != null) return id;
+    for (doc.state.model.panels.items) |pnl| {
         if (pnl.id == id) return id;
         for (pnl.art.items) |x| if (x.id == id) return id;
     }
-    if (shown_space < state.model.spaces.items.len) for (state.model.spaces.items[shown_space].images.items) |im| if (im.id == id) return id;
-    if (shown_space < state.model.spaces.items.len) for (state.model.spaces.items[shown_space].figure_places.items) |fp| if (fp.id == id) return id;
+    if (doc.shown_space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[doc.shown_space].images.items) |im| if (im.id == id) return id;
+    if (doc.shown_space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[doc.shown_space].figure_places.items) |fp| if (fp.id == id) return id;
     return null;
 }
 
 /// The selected panel, when the pointer went down on it: a drag then moves it.
 fn grabbedPanel() ?usize {
-    return panelToMove(state.press_at orelse return null);
+    return panelToMove(doc.state.press_at orelse return null);
 }
 
 /// Whether worksheet point `at` lies on panel `pi`.
 fn panelHolds(pi: usize, at: geom.Point) bool {
-    return contains(state.model.panels.items[pi].box(), at);
+    return contains(doc.state.model.panels.items[pi].box(), at);
 }
 
 /// The panel a drag from worksheet point `at` would move: the selected
@@ -16851,12 +16463,12 @@ fn panelHolds(pi: usize, at: geom.Point) bool {
 /// under `at`, if exactly one is (where panels overlap, select one first).
 /// The context does not change.
 fn panelToMove(at: geom.Point) ?usize {
-    switch (state.context) {
+    switch (doc.state.context) {
         // The canvas itself never moves.
-        .panel => |pi| return if (contains(state.model.panels.items[pi].box(), at)) pi else null,
+        .panel => |pi| return if (contains(doc.state.model.panels.items[pi].box(), at)) pi else null,
         .worksheet => {
             var found: ?usize = null;
-            for (state.model.panels.items, 0..) |p, pi| {
+            for (doc.state.model.panels.items, 0..) |p, pi| {
                 if (!contains(p.box(), at)) continue;
                 if (found != null) return null;
                 found = pi;
@@ -16875,7 +16487,7 @@ pub fn contains(b: geom.Box, p: geom.Point) bool {
 /// stopped where it would stop complying; one that was not may end anywhere.
 fn finishMove(pi: usize) void {
     const target = panelOrigin(pi);
-    state.moving = null;
+    doc.state.moving = null;
     act(.movePanel, .{ pi, target }) catch |err| dvui.log.err("moving a panel: {s}", .{@errorName(err)});
 }
 
@@ -16885,48 +16497,48 @@ fn pick(at: geom.Point) void {
     // A click in a text track makes it the context and puts the flow
     // cursor there at once; in the context's tracks, the cursor too;
     // anywhere else picks as usual.
-    if (textTrackAt(at)) |t| state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
+    if (textTrackAt(at)) |t| doc.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
     if (flow_edit.cursorAt(at)) |c| {
-        track_cursor = c;
+        doc.track_cursor = c;
         return;
     }
-    track_cursor = null;
+    doc.track_cursor = null;
     // Empty space is the worksheet, or on a canvas the shown space itself.
-    state.context = workspaceContext();
-    selection.clearRetainingCapacity();
-    segment_picks.clearRetainingCapacity();
+    doc.state.context = workspaceContext();
+    doc.selection.clearRetainingCapacity();
+    doc.segment_picks.clearRetainingCapacity();
     // An image, then a view, by their boxes; anything over them wins.
-    if (imageUnder(at)) |im| state.context = im;
+    if (imageUnder(at)) |im| doc.state.context = im;
     if (figurePlaceUnder(at)) |fc| {
-        state.context = fc;
+        doc.state.context = fc;
         // The container is the selection: its drag points show.
-        if (objectOfContext(fc)) |id| selection.append(state.gpa, id) catch {};
+        if (objectOfContext(fc)) |id| doc.selection.append(doc.state.gpa, id) catch {};
     }
-    if (viewUnder(at)) |v| state.context = v;
+    if (viewUnder(at)) |v| doc.state.context = v;
     // A sketch, by its box; a second click on it soon after enters it.
     if (sketchUnder(at)) |sr| {
         pickSketch(sr);
-        if (sketch_edit != null) return;
+        if (doc.sketch_edit != null) return;
     }
-    for (0..state.model.parentCount()) |k| {
-        const pi = state.model.parentAt(k);
+    for (0..doc.state.model.parentCount()) |k| {
+        const pi = doc.state.model.parentAt(k);
         if (!shownIn(pi)) continue;
         if (pi.panelIndex()) |i| {
-            if (state.model.spaces.items.len > 0 and !layerOpen(state.model.spaceOf(i), panelLayer(i))) continue;
+            if (doc.state.model.spaces.items.len > 0 and !layerOpen(doc.state.model.spaceOf(i), panelLayer(i))) continue;
             // Inside its boundary path: a panel made from a sketch is its
             // edge's shape, not its bounding box.
-            const b = state.model.panels.items[i].box();
-            if (at.x >= b.x0 and at.x <= b.x1 and at.y >= b.y0 and at.y <= b.y1 and insideBoundary(.{ .panel = i }, at)) state.context = .{ .panel = i };
-        } else if (!layerOpen(shown_space, state.model.spaces.items[shown_space].base_layer)) continue;
+            const b = doc.state.model.panels.items[i].box();
+            if (at.x >= b.x0 and at.x <= b.x1 and at.y >= b.y0 and at.y <= b.y1 and insideBoundary(.{ .panel = i }, at)) doc.state.context = .{ .panel = i };
+        } else if (!layerOpen(doc.shown_space, doc.state.model.spaces.items[doc.shown_space].base_layer)) continue;
         const pl = placedOf(pi) orelse continue;
         for (pl.tiles) |t| {
             const body = sheet_view.onSheet(pi, t.body);
-            if (at.x >= body.x0 and at.x <= body.x1 and at.y >= body.y0 and at.y <= body.y1) state.context = .{ .tile = t.id };
+            if (at.x >= body.x0 and at.x <= body.x1 and at.y >= body.y0 and at.y <= body.y1) doc.state.context = .{ .tile = t.id };
         }
         // Line art, by its box: drawn over the tracks, it is picked over
         // what is under it.
         if (pi.panelIndex()) |i| for (pl.art) |pa| {
-            if (contains(sheet_view.onSheet(pi, pa.box), at) and insideBoundary(.{ .art = .{ .panel = i, .index = pa.index } }, at)) state.context = .{ .art = .{ .panel = i, .index = pa.index } };
+            if (contains(sheet_view.onSheet(pi, pa.box), at) and insideBoundary(.{ .art = .{ .panel = i, .index = pa.index } }, at)) doc.state.context = .{ .art = .{ .panel = i, .index = pa.index } };
         };
         for (pl.labels) |l| {
             if (l.tile != null) continue;
@@ -16934,15 +16546,15 @@ fn pick(at: geom.Point) void {
             // the context, with the cursor just after the run.
             if (l.run) |run| {
                 if (contains(sheet_view.onSheet(pi, l.box), at)) {
-                    state.context = .{ .region = .{ .parent = pi, .region = run.region } };
-                    track_cursor = .{ .parent = pi, .region = run.region, .index = run.item + 1 };
+                    doc.state.context = .{ .region = .{ .parent = pi, .region = run.region } };
+                    doc.track_cursor = .{ .parent = pi, .region = run.region, .index = run.item + 1 };
                 }
                 continue;
             }
         }
     }
     // A grouped object is picked as its group: one move places them all.
-    if (groupOf(state.context)) |g| state.context = .{ .group = g };
+    if (groupOf(doc.state.context)) |g| doc.state.context = .{ .group = g };
 }
 
 /// Adds the panel drawn out with the add panel tool. A drag under 1 mm on
@@ -16950,11 +16562,11 @@ fn pick(at: geom.Point) void {
 fn addPanelFromDrag(b: geom.Box) void {
     if (b.width() < 1 or b.height() < 1) return;
     var buf: [32]u8 = undefined;
-    const name = state.model.nextPanelName(&buf, state.model.spaces.items[shown_space].id, "Panel");
+    const name = doc.state.model.nextPanelName(&buf, doc.state.model.spaces.items[doc.shown_space].id, "Panel");
     const pi = act(.placePanel, .{.{
         .name = name,
         .default_name = true,
-        .space = spaceId(shown_space),
+        .space = spaceId(doc.shown_space),
         .origin = .{ .x = b.x0, .y = b.y0 },
         .w = b.width(),
         .h = b.height(),
@@ -16963,10 +16575,10 @@ fn addPanelFromDrag(b: geom.Box) void {
         return;
     };
     // On the layer last chosen in its space.
-    if (state.model.spaces.items.len > 0) hist.join(&state.model, .setPanelLayer, .{ pi, newObjectLayer() }) catch {};
+    if (doc.state.model.spaces.items.len > 0) doc.hist.join(&doc.state.model, .setPanelLayer, .{ pi, newObjectLayer() }) catch {};
     // Tools are not modes: a use ends the tool, and the context it was
     // chosen in stays, so the next panel is one press away.
-    state.tool = .select;
+    doc.state.tool = .select;
 }
 
 const Flags = struct { missing: bool = false, overflow: bool = false, size: bool = false };
@@ -17000,9 +16612,9 @@ fn tileFlag(placed: *const layout.place.Placed, id: TileId) Flags {
 pub fn layersPalette() void {
     const saved_group = pushGroup("layers-palette");
     defer popGroup(saved_group);
-    if (shown_space >= state.model.spaces.items.len) return;
-    const space = shown_space;
-    const sp = state.model.spaces.items[space];
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return;
+    const space = doc.shown_space;
+    const sp = doc.state.model.spaces.items[space];
     var ebuf: [64]StackEntry = undefined;
     const entries = stackEntries(space, &ebuf);
     const m = entries.len;
@@ -17031,8 +16643,8 @@ pub fn layersPalette() void {
                 before = k;
             }
             const name, const visible, const chosen, const arg: i32 = switch (e) {
-                .doc => |li| .{ sp.layers.items[li].name, sp.layers.items[li].visible, chosen_view_layer == null and sp.layers.items[li].id == newObjectLayer(), @intCast(li) },
-                .view => |v| .{ v.label(), v.shown(), chosen_view_layer == v, -1 - @as(i32, @backingInt(v)) },
+                .doc => |li| .{ sp.layers.items[li].name, sp.layers.items[li].visible, doc.chosen_view_layer == null and sp.layers.items[li].id == newObjectLayer(), @intCast(li) },
+                .view => |v| .{ v.label(), v.shown(), doc.chosen_view_layer == v, -1 - @as(i32, @backingInt(v)) },
             };
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = if (chosen) dvui.themeGet().color(.highlight, .fill) else dvui.themeGet().color(.window, .fill) }, .corners = .all(3), .margin = .{ .y = 1, .h = 1 } });
             defer row.deinit();
@@ -17118,7 +16730,7 @@ fn moveInStack(space: usize, entries: []const StackEntry, r: usize, b: usize) vo
     }
     // Each view layer: how many document layers now lie below it.
     var docs: u16 = 0;
-    const n = state.model.spaces.items[space].layers.items.len;
+    const n = doc.state.model.spaces.items[space].layers.items.len;
     for (order[0..m]) |e| switch (e) {
         .doc => docs += 1,
         .view => |v| {
@@ -17137,11 +16749,11 @@ fn moveInStack(space: usize, entries: []const StackEntry, r: usize, b: usize) vo
 fn moveLayerTo(space: usize, li_from: usize, to: usize) void {
     if (li_from == to) return;
     var li = li_from;
-    const key = mergeKey(.{ "layer-drag", space, hist.log.items.len });
+    const key = mergeKey(.{ "layer-drag", space, doc.hist.log.items.len });
     while (li != to) {
         li = actM(key, .moveLayer, .{ space, li, to > li }) catch return;
     }
-    if (state.context == .layer and state.context.layer.space == space and state.context.layer.index == li_from) state.context = .{ .layer = .{ .space = space, .index = to } };
+    if (doc.state.context == .layer and doc.state.context.layer.space == space and doc.state.context.layer.index == li_from) doc.state.context = .{ .layer = .{ .space = space, .index = to } };
 }
 
 /// The context's properties (and the active tool's choices), in whatever
@@ -17154,7 +16766,7 @@ fn propertiesBody() !void {
     defer body.deinit();
     setTagScope("{s}", .{"properties"});
     accepted.u_mm = null;
-    if (state.tool == .add_tracks) try tracksToolOptions();
+    if (doc.state.tool == .add_tracks) try tracksToolOptions();
     try properties();
 }
 
@@ -17165,19 +16777,19 @@ fn propertiesBody() !void {
 /// (the owner, 2026-11-22: rows could not be laid out on the canvas while
 /// the pane, which alone did this, was auto-hidden).
 fn validTracksSizeTo() void {
-    const protos = state.model.prototypes.items;
+    const protos = doc.state.model.prototypes.items;
     switch (tracks_tool.size_to) {
-        .prototype => |pid| if (state.model.protoIndex(pid) == null) {
+        .prototype => |pid| if (doc.state.model.protoIndex(pid) == null) {
             // Text first (the owner, 2026-11-23): a text style chosen in
             // the Text style panel, else the default one. Tiles only when
             // a prototype is chosen in the tool's options.
             _ = protos;
-            tracks_tool.size_to = if (text_style != null and state.model.styleIndex(text_style.?) != null)
-                .{ .style = text_style }
+            tracks_tool.size_to = if (doc.text_style != null and doc.state.model.styleIndex(doc.text_style.?) != null)
+                .{ .style = doc.text_style }
             else
                 .{ .style = null };
         },
-        .style => |sid| if (sid != null and state.model.styleIndex(sid.?) == null) {
+        .style => |sid| if (sid != null and doc.state.model.styleIndex(sid.?) == null) {
             tracks_tool.size_to = .{ .style = null };
         },
     }
@@ -17189,8 +16801,8 @@ fn tracksToolOptions() !void {
     const saved_group = pushGroup("tool.add-tracks");
     defer popGroup(saved_group);
     headingAs("tool.add-tracks", "{s}", .{tracksToolName()}, 9000);
-    const protos = state.model.prototypes.items;
-    const styles = state.model.styles.items;
+    const protos = doc.state.model.prototypes.items;
+    const styles = doc.state.model.styles.items;
     validTracksSizeTo();
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9001 });
@@ -17208,7 +16820,7 @@ fn tracksToolOptions() !void {
         for (styles, 0..) |st, i| names[protos.len + i] = try std.fmt.allocPrint(arena, "Text: {s}", .{st.name});
         var choice: usize = switch (tracks_tool.size_to) {
             .prototype => |pid| protoPos(pid),
-            .style => |sid| protos.len + (if (sid) |x| state.model.styleIndex(x) orelse 0 else 0),
+            .style => |sid| protos.len + (if (sid) |x| doc.state.model.styleIndex(x) orelse 0 else 0),
         };
         if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal })) {
             tracks_tool.size_to = if (choice < protos.len)
@@ -17236,7 +16848,7 @@ fn tracksToolOptions() !void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9004 });
         defer row.deinit();
         propName("Template");
-        const templates = state.model.templates.items;
+        const templates = doc.state.model.templates.items;
         const arena = dvui.currentWindow().arena();
         const names = try arena.alloc([]const u8, @max(1, templates.len));
         if (templates.len == 0) names[0] = "Default";
@@ -17248,12 +16860,12 @@ fn tracksToolOptions() !void {
         if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice < templates.len) {
             const t = templates[choice];
             tracks_tool.template = t.id;
-            if (state.model.styleIndex(t.text) != null) tracks_tool.size_to = .{ .style = t.text };
+            if (doc.state.model.styleIndex(t.text) != null) tracks_tool.size_to = .{ .style = t.text };
         }
     }
     var buf: [96]u8 = undefined;
     switch (tracks_tool.size_to) {
-        .prototype => |pid| if (state.model.protoIndex(pid)) |pidx| {
+        .prototype => |pid| if (doc.state.model.protoIndex(pid)) |pidx| {
             const p = protos[pidx];
             const along = p.smallest(tracks_tool.major, .along);
             const step_ = p.step(tracks_tool.major, .along);
@@ -17273,13 +16885,13 @@ const text_track_step = 0.5;
 /// A text style's baseline-to-baseline distance, mm, in the current font;
 /// for no style, what the default Label style's would be (3 mm caps).
 pub fn styleLinePitch(style: ?layout.model.StyleId) ?f64 {
-    const labels = if (state.labels) |*l| l else return null;
+    const labels = if (doc.state.labels) |*l| l else return null;
     if (style) |sid| {
         const st = labels.context(sid) orelse return null;
         return st.line_pitch;
     }
-    if (state.faces.len == 0) return null;
-    const f = state.faces[0];
+    if (doc.state.faces.len == 0) return null;
+    const f = doc.state.faces[0];
     const ext = f.extents();
     return (ext.ascender - ext.descender) * 3 / layout.legend.capUnits(f);
 }
@@ -17295,9 +16907,9 @@ fn setOrientationOf(pi: Parent, ri: usize, direction: f64, rotation: f64) void {
 /// last one's text kept, unplaced). Its panel becomes the context.
 fn removeRegionOf(pi: Parent, ri: usize) void {
     actV(.removeRegion, .{ pi, ri });
-    track_cursor = null;
-    path_selected = null;
-    state.context = parentContext(pi);
+    doc.track_cursor = null;
+    doc.path_selected = null;
+    doc.state.context = parentContext(pi);
 }
 
 /// "Row" or "Column".
@@ -17308,7 +16920,7 @@ pub fn trackWord(major: layout.model.Major) []const u8 {
 /// A prototype to draw tracks of: the first, made as a plain keycap when
 /// there is none.
 fn ensurePrototype() !void {
-    if (state.model.prototypes.items.len > 0) return;
+    if (doc.state.model.prototypes.items.len > 0) return;
     var p: layout.model.TilePrototype = .{
         .name = "Key",
         .unit = 19.05,
@@ -17317,7 +16929,7 @@ fn ensurePrototype() !void {
         // In the document's first style; the default Label style only when
         // it has none (made for it, it would stay behind unused once the
         // slot is given the style meant).
-        .tracks = &.{.{ .name = "top", .style = if (state.model.styles.items.len > 0) state.model.styles.items[0].id else try labelStyle(), .place = .{ .inset = .all(0.8) } }},
+        .tracks = &.{.{ .name = "top", .style = if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else try labelStyle(), .place = .{ .inset = .all(0.8) } }},
     };
     p.art = try layout.art.redrawKeycap(dvui.currentWindow().arena(), p, 19.05);
     _ = try act(.addPrototype, .{p});
@@ -17339,7 +16951,7 @@ const TrackPlan = struct {
 
 fn planTracks(from: geom.Point, at: geom.Point) ?TrackPlan {
     validTracksSizeTo();
-    const pi: Parent = switch (state.context) {
+    const pi: Parent = switch (doc.state.context) {
         .panel => |pi| .{ .panel = pi },
         .space => |si| .{ .space = si },
         else => return null,
@@ -17355,8 +16967,8 @@ fn planTracks(from: geom.Point, at: geom.Point) ?TrackPlan {
     var across: f64 = 1;
     switch (tracks_tool.size_to) {
         .prototype => |pid| {
-            if (state.model.protoIndex(pid) == null) return null;
-            const p = state.model.proto(pid).*;
+            if (doc.state.model.protoIndex(pid) == null) return null;
+            const p = doc.state.model.proto(pid).*;
             // Its own unit: a 1 u key is 19.05 mm in any track.
             pitch = p.unit orelse if (p.art) |art| art.pitch else 19.05;
             along_min = p.smallest(major, .along);
@@ -17386,9 +16998,9 @@ fn planTracks(from: geom.Point, at: geom.Point) ?TrackPlan {
 
 fn drawTrackPlan(area: dvui.Rect.Physical, plan: TrackPlan) void {
     const px = dvui.windowNaturalScale();
-    const fits = if (plan.parent.panelIndex()) |i| layout.model.within(plan.box, state.model.panels.items[i].box()) else true;
+    const fits = if (plan.parent.panelIndex()) |i| layout.model.within(plan.box, doc.state.model.panels.items[i].box()) else true;
     const colour = if (fits) colors.select else colors.overflow;
-    const r = state.view.rect(area, plan.box);
+    const r = doc.state.view.rect(area, plan.box);
     r.fill(.square, .{ .color = .{ .color = colour.opacity(0.12) } });
     r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
     // The lines between tracks.
@@ -17398,7 +17010,7 @@ fn drawTrackPlan(area: dvui.Rect.Physical, plan: TrackPlan) void {
         const b = plan.box;
         const a_pt: geom.Point = if (plan.major == .row) .{ .x = b.x0, .y = b.y1 - f * b.height() } else .{ .x = b.x0 + f * b.width(), .y = b.y1 };
         const b_pt: geom.Point = if (plan.major == .row) .{ .x = b.x1, .y = a_pt.y } else .{ .x = a_pt.x, .y = b.y0 };
-        dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, a_pt), state.view.toPx(area, b_pt) } }, .{ .thickness = px, .color = .{ .color = colour.opacity(0.6) } });
+        dvui.Path.stroke(.{ .points = &.{ doc.state.view.toPx(area, a_pt), doc.state.view.toPx(area, b_pt) } }, .{ .thickness = px, .color = .{ .color = colour.opacity(0.6) } });
     }
     var buf: [64]u8 = undefined;
     const word = if (tracks_tool.kind == .track) (if (plan.major == .row) "track, right" else "column, down") else if (plan.major == .row) "row" else "column";
@@ -17408,7 +17020,7 @@ fn drawTrackPlan(area: dvui.Rect.Physical, plan: TrackPlan) void {
         std.fmt.bufPrint(&buf, "{d} {s}{s} × {d:.1} mm", .{ n, word, plural, plan.length * plan.pitch }) catch ""
     else
         std.fmt.bufPrint(&buf, "{d} {s}{s} × {d} u", .{ n, word, plural, plan.length }) catch "";
-    const corner = state.view.toPx(area, .{ .x = plan.box.x0, .y = plan.box.y1 });
+    const corner = doc.state.view.toPx(area, .{ .x = plan.box.x0, .y = plan.box.y1 });
     const font = dvui.themeGet().font_body;
     dvui.labelNoFmt(@src(), text, .{}, .{
         // In the canvas's own coordinates, just above the region.
@@ -17427,7 +17039,7 @@ fn drawTrackPlan(area: dvui.Rect.Physical, plan: TrackPlan) void {
 /// The array being dragged out: its outline and its cells' borders.
 fn drawArrayPlan(area: dvui.Rect.Physical, b: geom.Box) void {
     const px = dvui.windowNaturalScale();
-    const r = state.view.rect(area, b);
+    const r = doc.state.view.rect(area, b);
     r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.08) } });
     r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
     const cols: f64 = @floatFromInt(array_tool.cols);
@@ -17480,7 +17092,7 @@ fn drawPolarPlan(area: dvui.Rect.Physical, c: geom.Point, at: geom.Point) void {
 /// distance, and a grid whose points are its cells' middles (column 0
 /// straight up, then clockwise).
 fn addPolarFromDrag(c: geom.Point, at: geom.Point) void {
-    defer state.tool = .select;
+    defer doc.state.tool = .select;
     const parent = arrayParent() orelse return;
     const R = @sqrt((at.x - c.x) * (at.x - c.x) + (at.y - c.y) * (at.y - c.y));
     if (!(R > 0.5)) {
@@ -17495,7 +17107,7 @@ fn addPolarFromDrag(c: geom.Point, at: geom.Point) void {
 
 /// Where a new array goes: the workspace shown, or the panel chosen.
 fn arrayParent() ?Parent {
-    return switch (state.context) {
+    return switch (doc.state.context) {
         .panel => |pi| .{ .panel = pi },
         .space => |si| .{ .space = si },
         else => null,
@@ -17508,14 +17120,14 @@ fn addArrayGrid(parent: Parent, at: geom.Point, polar: bool, cols: u32, rows: u3
         tell("The array was not added. ");
         return;
     };
-    state.context = .{ .grid = .{ .parent = parent, .index = gi } };
+    doc.state.context = .{ .grid = .{ .parent = parent, .index = gi } };
 }
 
 /// Add array: a rectangular array over box `b` (sheet mm): its sketch's
 /// borders, equally spaced, and a grid whose points are its cells'
 /// middles. On the workspace (canvas or frame) or the panel chosen.
 fn addArrayFromDrag(b: geom.Box) void {
-    defer state.tool = .select;
+    defer doc.state.tool = .select;
     const parent = arrayParent() orelse return;
     const w = b.x1 - b.x0;
     const h = b.y1 - b.y0;
@@ -17527,7 +17139,7 @@ fn addArrayFromDrag(b: geom.Box) void {
 }
 
 fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
-    defer state.tool = .select;
+    defer doc.state.tool = .select;
     const plan = planTracks(from, at) orelse return;
     const o = parentOrigin(plan.parent);
     // Tracks may run past the panel: flagged, to be fitted or the panel
@@ -17535,7 +17147,7 @@ fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
     var name_buf: [32]u8 = undefined;
     // Generated names are identifiers, numbered within the panel (or the
     // workspace).
-    const name = state.model.freshName(&name_buf, state.model.containerOf(plan.parent), if (tracks_tool.kind == .track) "Track" else if (plan.major == .row) "Column" else "Row");
+    const name = doc.state.model.freshName(&name_buf, doc.state.model.containerOf(plan.parent), if (tracks_tool.kind == .track) "Track" else if (plan.major == .row) "Column" else "Row");
     const r = act(.addTracks, .{ plan.parent, .{
         .name = name,
         .origin = .{ .x = plan.box.x0 - o.x, .y = plan.box.y1 - o.y },
@@ -17560,8 +17172,8 @@ fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
     // tool's options (the Default), in the same undo step.
     if (tracks_tool.size_to == .style) flow_view.styleNewFlow(plan.parent, r) catch {};
     // Empty tracks, the user fills them: the cursor waits at the start.
-    state.context = .{ .region = .{ .parent = plan.parent, .region = r } };
-    track_cursor = .{ .parent = plan.parent, .region = r, .index = 0 };
+    doc.state.context = .{ .region = .{ .parent = plan.parent, .region = r } };
+    doc.track_cursor = .{ .parent = plan.parent, .region = r, .index = 0 };
 }
 
 /// Tools for the current context, as icon buttons; with Add shape on,
@@ -17569,7 +17181,7 @@ fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
 pub fn toolPalette() void {
     const saved_group = pushGroup("tool");
     defer popGroup(saved_group);
-    if (sketch_edit != null) return sketchPalette();
+    if (doc.sketch_edit != null) return sketchPalette();
     var col = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
     defer col.deinit();
     // (The shape to draw is chosen in Add shape's drop, not here.)
@@ -17587,7 +17199,7 @@ fn toolBar() void {
     keyIcon(@src(), "zoom-to-context", icons.graven(.zoom_to_context) orelse dvui.entypo.resize_full_screen, 0, .{ .data_out = &wd });
     dvui.tooltip(@src(), .{ .active_rect = wd.borderRectScale().r }, "{s}", .{ui_labels.tip("tool.zoom-to-context", false)}, .{});
     {
-        const on = state.tool == .constrain;
+        const on = doc.state.tool == .constrain;
         var cwd: dvui.WidgetData = undefined;
         keyIcon(@src(), "constrain", icons.graven(.constrain) orelse dvui.entypo.ruler, 0, .{
             .data_out = &cwd,
@@ -17596,7 +17208,7 @@ fn toolBar() void {
         elementTip(@src(), cwd.borderRectScale().r, "tool.constrain", false, 0);
     }
 
-    switch (state.context) {
+    switch (doc.state.context) {
         .prototypes => {
             var pwd: dvui.WidgetData = undefined;
             keyIcon(@src(), "add-prototype", icons.graven(.add_prototype) orelse dvui.entypo.squared_plus, 0, .{ .data_out = &pwd });
@@ -17613,7 +17225,7 @@ fn toolBar() void {
         else => {},
     }
 
-    const on_canvas = state.context == .space;
+    const on_canvas = doc.state.context == .space;
     // In the ribbon every tool shows, faint where it does not apply to
     // the context yet; elsewhere only those that apply.
     // On a canvas or in a frame: start a sketch where the next click lands.
@@ -17634,7 +17246,7 @@ fn toolBar() void {
     // Shapes (containers): straight on the canvas or a frame, or on a
     // panel (the owner, 2026-12-02).
     if (showTool(inDrawingContainer() or on_canvas)) {
-        const art_on = state.tool == .add_art;
+        const art_on = doc.state.tool == .add_art;
         var awd: dvui.WidgetData = undefined;
         ribbon_pane.ribbon_next_drop = .shape;
         keyIcon(@src(), "add-shape", ribbon_pane.shapeIcon(@backingInt(shape_kind)), 0, .{
@@ -17644,8 +17256,8 @@ fn toolBar() void {
         elementTip(@src(), awd.borderRectScale().r, "tool.add-shape", false, 0);
     }
     // Containers: tracks, on a panel or on the canvas (or a frame).
-    if (showTool(state.context == .panel or state.context == .space)) {
-        const prev_a = faintUnless(state.context == .panel or state.context == .space);
+    if (showTool(doc.state.context == .panel or doc.state.context == .space)) {
+        const prev_a = faintUnless(doc.state.context == .panel or doc.state.context == .space);
         defer dvui.alphaSet(prev_a);
         // Two track modes, one button each: rows (tiles flow left to right)
         // and columns (top to bottom).
@@ -17656,7 +17268,7 @@ fn toolBar() void {
         // variant chosen last; each variant keeps its own keyboard key.
         const ids = [_][]const u8{ "tool.layout-column-of-rows", "tool.layout-row-of-columns", "tool.layout-single-track", "tool.layout-single-column" };
         const mi = ribbon_pane.trackVariant();
-        const mode_on = state.tool == .add_tracks;
+        const mode_on = doc.state.tool == .add_tracks;
         var twd: dvui.WidgetData = undefined;
         ribbon_pane.ribbon_next_drop = .tracks;
         switch (mi) {
@@ -17673,10 +17285,10 @@ fn toolBar() void {
     }
     // Array: a grid of cells, its counts chosen in its drop, then dragged
     // out on the canvas, a frame or a panel.
-    if (showTool(state.context == .panel or state.context == .space)) {
-        const prev_a = faintUnless(state.context == .panel or state.context == .space);
+    if (showTool(doc.state.context == .panel or doc.state.context == .space)) {
+        const prev_a = faintUnless(doc.state.context == .panel or doc.state.context == .space);
         defer dvui.alphaSet(prev_a);
-        const on = state.tool == .add_array;
+        const on = doc.state.tool == .add_array;
         var awd: dvui.WidgetData = undefined;
         ribbon_pane.ribbon_next_drop = .array;
         keyIcon(@src(), "add-array", (if (array_tool.polar) icons.graven(.tool_polar_array) else icons.graven(.tool_rect_array)) orelse dvui.entypo.grid, 0, .{
@@ -17685,8 +17297,8 @@ fn toolBar() void {
         });
         elementTip(@src(), awd.borderRectScale().r, "tool.add-array", false, 0);
     }
-    if (showTool(state.context == .region)) {
-        const prev_a = faintUnless(state.context == .region);
+    if (showTool(doc.state.context == .region)) {
+        const prev_a = faintUnless(doc.state.context == .region);
         defer dvui.alphaSet(prev_a);
         // Fit to tiles: the tracks shrink to what has been put in them.
         var fwd: dvui.WidgetData = undefined;
@@ -17703,9 +17315,9 @@ fn toolBar() void {
         });
         elementTip(@src(), bwd.borderRectScale().r, "tool.select-boundaries", false, 0);
     }
-    if (state.model.spaces.items.len > 0) {
+    if (doc.state.model.spaces.items.len > 0) {
         // Construction line: a mode tool on a canvas or in a frame.
-        const on = state.tool == .construction;
+        const on = doc.state.tool == .construction;
         var gwd: dvui.WidgetData = undefined;
         keyIcon(@src(), "construction-line", icons.graven(.construction_line) orelse dvui.entypo.flow_line, 0, .{
             .data_out = &gwd,
@@ -17713,10 +17325,10 @@ fn toolBar() void {
         });
         elementTip(@src(), gwd.borderRectScale().r, "tool.construction-line", false, 0);
     }
-    if (showTool(on_canvas or state.context == .selection or state.context == .group)) {
-        const prev_a = faintUnless(on_canvas or state.context == .selection or state.context == .group);
+    if (showTool(on_canvas or doc.state.context == .selection or doc.state.context == .group)) {
+        const prev_a = faintUnless(on_canvas or doc.state.context == .selection or doc.state.context == .group);
         defer dvui.alphaSet(prev_a);
-        const sel_on = state.tool == .select_area;
+        const sel_on = doc.state.tool == .select_area;
         var swd: dvui.WidgetData = undefined;
         keyIcon(@src(), "select-area", icons.graven(.select_area) orelse dvui.entypo.select_arrows, 0, .{
             .data_out = &swd,
@@ -17724,10 +17336,10 @@ fn toolBar() void {
         });
         elementTip(@src(), swd.borderRectScale().r, "tool.select-area", false, 0);
     }
-    if (showTool(on_canvas or state.context == .art)) {
+    if (showTool(on_canvas or doc.state.context == .art)) {
         const prev_a = faintUnless(xfTarget() != null);
         defer dvui.alphaSet(prev_a);
-        const on = state.tool == .transform;
+        const on = doc.state.tool == .transform;
         var twd: dvui.WidgetData = undefined;
         keyIcon(@src(), "transform", icons.graven(.transform) orelse dvui.entypo.cycle, 0, .{
             .data_out = &twd,
@@ -17738,11 +17350,11 @@ fn toolBar() void {
     // Insert figure: the figure chosen in the Browser, dragged out on the
     // canvas or frame shown.
     {
-        const applies = state.context == .figure_def or state.tool == .insert_figure;
+        const applies = doc.state.context == .figure_def or doc.state.tool == .insert_figure;
         if (showTool(applies)) {
             const prev_a = faintUnless(applies);
             defer dvui.alphaSet(prev_a);
-            const on = state.tool == .insert_figure;
+            const on = doc.state.tool == .insert_figure;
             var fwd: dvui.WidgetData = undefined;
             keyIcon(@src(), "insert-figure", icons.graven(.insert_figure) orelse dvui.entypo.flower, 0, .{
                 .data_out = &fwd,
@@ -17757,8 +17369,8 @@ fn toolBar() void {
 /// own nor a frame's (nothing is drawn directly on a canvas or in a
 /// frame; only inside a container: a panel, a sketch).
 fn inDrawingContainer() bool {
-    return switch (state.context) {
-        .panel => |pi| pi < state.model.panels.items.len,
+    return switch (doc.state.context) {
+        .panel => |pi| pi < doc.state.model.panels.items.len,
         else => false,
     };
 }
@@ -17774,10 +17386,10 @@ fn faintUnless(applies: bool) f32 {
 }
 
 fn lowerKind() []const u8 {
-    return switch (state.context) {
+    return switch (doc.state.context) {
         .file => "file",
         .worksheet => "worksheet",
-        .space => |si| if (state.model.isCanvas(si)) "canvas" else "frame",
+        .space => |si| if (doc.state.model.isCanvas(si)) "canvas" else "frame",
         .panel => "panel",
         .region => "region",
         .row => "row",
@@ -17902,7 +17514,7 @@ var drawn_frame: i128 = -1;
 
 pub fn pushButtonEvent(id: []const u8, arg: i32) void {
     if (button_events_n == button_events.len) return;
-    var e: ButtonEvent = .{ .arg = arg, .context = state.context };
+    var e: ButtonEvent = .{ .arg = arg, .context = doc.state.context };
     e.id_len = @min(id.len, e.id.len);
     @memcpy(e.id[0..e.id_len], id[0..e.id_len]);
     button_events[button_events_n] = e;
@@ -17937,14 +17549,14 @@ pub fn actionButton(src: std.builtin.SourceLocation, comptime id: []const u8, la
 pub fn recordDrawn(tag: []const u8, arg: i32) void {
     const now = dvui.frameTimeNS();
     if (now != drawn_frame) {
-        for (drawn_buttons_prev.items) |b| state.gpa.free(b.id);
+        for (drawn_buttons_prev.items) |b| doc.state.gpa.free(b.id);
         drawn_buttons_prev.clearRetainingCapacity();
         std.mem.swap(std.ArrayList(DrawnButton), &drawn_buttons, &drawn_buttons_prev);
         drawn_frame = now;
     }
     if (buttonActionId(tag) == null) return;
-    const keep = state.gpa.dupe(u8, tag) catch return;
-    drawn_buttons.append(state.gpa, .{ .id = keep, .arg = arg }) catch {};
+    const keep = doc.state.gpa.dupe(u8, tag) catch return;
+    drawn_buttons.append(doc.state.gpa, .{ .id = keep, .arg = arg }) catch {};
 }
 
 /// The action button `id` stands for (elements.zig; the keymap has every
@@ -17975,7 +17587,7 @@ fn dispatchButtons() void {
     for (button_events[0..n]) |e| {
         const id = e.id[0..e.id_len];
         const a = buttonActionId(id) orelse continue;
-        state.context = e.context;
+        doc.state.context = e.context;
         if (!runButtonAction(.{ .action = a, .arg = e.arg })) dvui.log.err("button {s} has no handler", .{id});
     }
 }
@@ -17997,58 +17609,58 @@ fn runButtonAction(inv: keymap.Invocation) bool {
     gen_objects.extHeard(keymap.R.actionName(inv.action));
     switch (inv.action) {
         kact("track.make-tracks") => regionMakeTracks(),
-        kact("track.remove") => switch (state.context) {
+        kact("track.remove") => switch (doc.state.context) {
             .region => |r| removeRegionOf(r.parent, r.region),
             else => return false,
         },
         kact("track.name-tiles") => regionNameKeys(),
         kact("panel.name-tiles") => panelNameKeys(),
-        kact("track.flow.show") => switch (state.context) {
-            .region => |r| if (state.model.trackFlow(r.parent, r.region)) |f| {
-                state.context = .{ .flow = f.id };
+        kact("track.flow.show") => switch (doc.state.context) {
+            .region => |r| if (doc.state.model.trackFlow(r.parent, r.region)) |f| {
+                doc.state.context = .{ .flow = f.id };
             },
             else => return false,
         },
-        kact("track.flow.join-after") => switch (state.context) {
+        kact("track.flow.join-after") => switch (doc.state.context) {
             .region => |r| {
-                join_from = .{ .parent = r.parent, .region = r.region };
-                state.tool = .join;
+                doc.join_from = .{ .parent = r.parent, .region = r.region };
+                doc.state.tool = .join;
             },
             else => return false,
         },
         kact("track.flow.take-out") => trackTakeOut(),
         kact("flows.new") => {
             var nb: [32]u8 = undefined;
-            const name = state.model.freshName(&nb, .flows, "Flow");
+            const name = doc.state.model.freshName(&nb, .flows, "Flow");
             if (act(.addFlow, .{name})) |id| {
-                state.context = .{ .flow = id };
+                doc.state.context = .{ .flow = id };
                 // In the editor's markup language.
-                if (flow_view.flow_editor_markup != .latex) hist.join(&state.model, .setFlowMarkup, .{ id, flow_view.flow_editor_markup }) catch {};
+                if (flow_view.flow_editor_markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, flow_view.flow_editor_markup }) catch {};
                 // Straight into its workspace, to be written.
                 flow_view.open_flow_pending = id;
                 dvui.refresh(null, @src(), null);
             } else |_| tell("The flow was not made. ");
         },
         kact("flow.remove") => flowRemove(),
-        kact("flow.open") => switch (state.context) {
+        kact("flow.open") => switch (doc.state.context) {
             .flow => |id| {
                 flow_view.open_flow_pending = id;
                 dvui.refresh(null, @src(), null);
             },
-            .region => |r| if (state.model.trackFlow(r.parent, r.region)) |f| {
+            .region => |r| if (doc.state.model.trackFlow(r.parent, r.region)) |f| {
                 flow_view.open_flow_pending = f.id;
                 dvui.refresh(null, @src(), null);
             },
             else => return false,
         },
-        kact("flow.make-independent") => switch (state.context) {
+        kact("flow.make-independent") => switch (doc.state.context) {
             .flow => |id| if (act(.setFlowFirstOrder, .{ id, true })) {
                 tell("The flow is an object of its own now, under Flows in the Browser: other tracks may run it. ");
             } else |_| tell("The flow was not changed. "),
             else => return false,
         },
-        kact("panel.edit") => switch (state.context) {
-            .panel => |pi| if (panel_edit == null) enterPanelEdit(pi),
+        kact("panel.edit") => switch (doc.state.context) {
+            .panel => |pi| if (doc.panel_edit == null) enterPanelEdit(pi),
             else => return false,
         },
         kact("panel.release") => panelRelease(),
@@ -18074,7 +17686,7 @@ fn runButtonAction(inv: keymap.Invocation) bool {
 
 /// The context region's rows (or columns) made tracks, where they lie.
 fn regionMakeTracks() void {
-    const r = switch (state.context) {
+    const r = switch (doc.state.context) {
         .region => |r| r,
         else => return,
     };
@@ -18084,7 +17696,7 @@ fn regionMakeTracks() void {
     const origins = a.alloc(geom.Point, placed_rows.len) catch return;
     for (placed_rows, origins) |t, *o| o.* = .{ .x = t.unmapped().x0, .y = t.unmapped().y1 };
     if (act(.splitIntoTracks, .{ r.parent, r.region, origins })) |n| {
-        track_cursor = null;
+        doc.track_cursor = null;
         tell(std.fmt.bufPrint(&import_status_buf, "{d} tracks, its flow running through them. ", .{n}) catch "Made tracks. ");
     } else |_| tell("The tracks were not made. ");
 }
@@ -18095,7 +17707,7 @@ var key_name_prefix_len: usize = 1;
 
 /// The context track's flow's keys named in order.
 fn regionNameKeys() void {
-    const r = switch (state.context) {
+    const r = switch (doc.state.context) {
         .region => |r| r,
         else => return,
     };
@@ -18108,7 +17720,7 @@ fn regionNameKeys() void {
 /// The context panel's keys named in order (its tracks in turn, each
 /// flow's keys): a keyboard of one flow a row named K1 … through all rows.
 fn panelNameKeys() void {
-    const pi = switch (state.context) {
+    const pi = switch (doc.state.context) {
         .panel => |pi| pi,
         else => return,
     };
@@ -18120,11 +17732,11 @@ fn panelNameKeys() void {
 
 /// The context track taken out of its flow.
 fn trackTakeOut() void {
-    const r = switch (state.context) {
+    const r = switch (doc.state.context) {
         .region => |r| r,
         else => return,
     };
-    const f = state.model.trackFlow(r.parent, r.region) orelse return;
+    const f = doc.state.model.trackFlow(r.parent, r.region) orelse return;
     const alone = f.tracks.items.len == 1;
     if (act(.detachTrack, .{ r.parent, r.region })) {
         tell(if (alone) "Taken out: its text is kept in the flow, now unplaced (under Flows in the Browser). " else "Taken out: the flow keeps all its text, on its other tracks. ");
@@ -18133,27 +17745,27 @@ fn trackTakeOut() void {
 
 /// The context flow removed; one holding anything takes a second press.
 fn flowRemove() void {
-    const id = switch (state.context) {
+    const id = switch (doc.state.context) {
         .flow => |id| id,
         else => return,
     };
-    const fi = state.model.flowIndex(id) orelse return;
-    const empty = state.model.flows.items[fi].items.items.len == 0;
-    const armed = if (flow_remove_armed) |x| x == id else false;
+    const fi = doc.state.model.flowIndex(id) orelse return;
+    const empty = doc.state.model.flows.items[fi].items.items.len == 0;
+    const armed = if (doc.flow_remove_armed) |x| x == id else false;
     if (!(empty or armed)) {
-        flow_remove_armed = id;
+        doc.flow_remove_armed = id;
         return;
     }
-    flow_remove_armed = null;
+    doc.flow_remove_armed = null;
     if (act(.removeFlow, .{id})) {
-        state.context = .flows;
+        doc.state.context = .flows;
         tell("Flow removed; its tracks have empty flows of their own. ");
     } else |_| tell("The flow was not removed. ");
 }
 
 /// The context panel released: its outline and contents loose again.
 fn panelRelease() void {
-    const pi = switch (state.context) {
+    const pi = switch (doc.state.context) {
         .panel => |pi| pi,
         else => return,
     };
@@ -18161,7 +17773,7 @@ fn panelRelease() void {
         tell("The panel could not be released. ");
         return;
     };
-    state.context = if (state.model.locate(id)) |loc| switch (loc) {
+    doc.state.context = if (doc.state.model.locate(id)) |loc| switch (loc) {
         .art => |l| .{ .art = .{ .panel = l.panel, .index = l.index } },
         else => .worksheet,
     } else .worksheet;
@@ -18189,7 +17801,7 @@ pub fn uniqueTag(base: []const u8) []const u8 {
         tags_given.clearRetainingCapacity();
         tags_frame = now;
     }
-    const e = tags_given.getOrPut(state.gpa, base) catch return base;
+    const e = tags_given.getOrPut(doc.state.gpa, base) catch return base;
     if (!e.found_existing) {
         // The key must outlive the frame's arena entry only for this frame.
         e.value_ptr.* = 1;
@@ -18659,8 +18271,8 @@ pub fn constrainMenu() void {
 fn holdGuide(lock: layout.model.GuideLock) void {
     const cm = constrain_menu orelse return;
     closeConstrainMenu();
-    if (cm.space >= state.model.spaces.items.len) return;
-    const list = state.model.spaces.items[cm.space].guides.items;
+    if (cm.space >= doc.state.model.spaces.items.len) return;
+    const list = doc.state.model.spaces.items[cm.space].guides.items;
     if (cm.index >= list.len) return;
     const g = list[cm.index];
     const angle: f64 = if (lock == .horizontal) 0 else 90;
@@ -18672,27 +18284,18 @@ fn holdGuide(lock: layout.model.GuideLock) void {
 /// first pick (its height or place across, along it); null for a line at
 /// another angle.
 fn guideFeature(space: usize, index: usize) ?FeatureHit {
-    if (space >= state.model.spaces.items.len) return null;
-    const list = state.model.spaces.items[space].guides.items;
+    if (space >= doc.state.model.spaces.items.len) return null;
+    const list = doc.state.model.spaces.items[space].guides.items;
     if (index >= list.len) return null;
     const g = list[index];
     const r = g.angle * std.math.pi / 180;
     const horizontal = @abs(@sin(r)) < 1e-9;
     if (!horizontal and @abs(@cos(r)) >= 1e-9) return null;
     const far = 1e5;
-    const clip: geom.Box = if (canvas_free) |cf| guideClipBox(cf.area, space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
+    const clip: geom.Box = if (doc.canvas_free) |cf| guideClipBox(cf.area, space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
     const seg = g.clip(clip) orelse return null;
     return .{ .end = .{ .object = g.id, .feature = if (horizontal) .origin_y else .origin_x }, .parent = .{ .space = space }, .p0 = seg[0], .p1 = seg[1] };
 }
-
-/// The text style chosen in the Text style panel: new text rows (Add rows,
-/// columns, a track) are set in it. Null: none chosen yet (the document's
-/// first style shows as chosen, or the default Label while it has none).
-pub var text_style: ?layout.model.StyleId = null;
-
-/// The view's own layer chosen in the Layers panel, its settings shown
-/// beside the list; null: the document layer new objects go on.
-pub var chosen_view_layer: ?ViewLayer = null;
 
 /// A button's effect, by its action (elements.zig: the button's id),
 /// working on the context it was pressed in and its argument.
@@ -18880,19 +18483,19 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.constrain", struct {
         fn f(_: i32) void {
-            state.drag = null;
-            constrain_first = null;
+            doc.state.drag = null;
+            doc.constrain_first = null;
             // A construction line chosen: the tool is applied to it, its
             // constraints offered (the owner, 2026-11-23).
-            if (state.tool != .constrain) if (state.context == .guide) {
-                openConstrainMenu(state.context.guide.space, state.context.guide.index);
+            if (doc.state.tool != .constrain) if (doc.state.context == .guide) {
+                openConstrainMenu(doc.state.context.guide.space, doc.state.context.guide.index);
                 return;
             };
             // Objects chosen: their constraints offered (W, H, G, T, B, L, R).
-            if (state.tool != .constrain) if (openObjectsMenu()) return;
-            constrain_batch = null;
+            if (doc.state.tool != .constrain) if (openObjectsMenu()) return;
+            doc.constrain_batch = null;
             constrain_measure = false;
-            state.tool = if (state.tool == .constrain) .select else .constrain;
+            doc.state.tool = if (doc.state.tool == .constrain) .select else .constrain;
         }
     }.f),
     handler("tool.add-prototype", struct {
@@ -18904,7 +18507,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.duplicate-prototype", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
@@ -18915,33 +18518,33 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.delete-prototype", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
             if (act(.removePrototype, .{id})) {
-                state.context = .prototypes;
+                doc.state.context = .prototypes;
             } else |err| tell(if (err == error.PrototypeInUse) "Tiles are still made from this prototype: switch them first. " else "The prototype was not deleted. ");
         }
     }.f),
     handler("tool.new-sketch", struct {
         fn f(_: i32) void {
-            state.drag = null;
+            doc.state.drag = null;
             new_sketch_pending = true;
             // A panel given depth as the context: the sketch on its top
             // face, as Part Design's (the owner, 2026-12-03).
-            new_sketch_on = if (contextPanel()) |pi| (if (state.model.panels.items[pi].fab.layers.len > 0) pi else null) else null;
+            new_sketch_on = if (contextPanel()) |pi| (if (doc.state.model.panels.items[pi].fab.layers.len > 0) pi else null) else null;
             dvui.refresh(null, @src(), null);
         }
     }.f),
     handler("tool.add-shape", struct {
         fn f(_: i32) void {
-            if (!inDrawingContainer() and state.context != .space and state.tool != .add_art) {
+            if (!inDrawingContainer() and doc.state.context != .space and doc.state.tool != .add_art) {
                 tell("Shapes are drawn on the canvas, a frame or a panel: choose one first. ");
                 return;
             }
-            state.drag = null;
-            state.tool = if (state.tool == .add_art) .select else .add_art;
+            doc.state.drag = null;
+            doc.state.tool = if (doc.state.tool == .add_art) .select else .add_art;
         }
     }.f),
     handler("tool.layout-column-of-rows", struct {
@@ -18966,7 +18569,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.fit-to-tiles", struct {
         fn f(_: i32) void {
-            const r = switch (state.context) {
+            const r = switch (doc.state.context) {
                 .region => |r| r,
                 else => return,
             };
@@ -18975,18 +18578,18 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.construction-line", struct {
         fn f(_: i32) void {
-            state.drag = null;
-            guide_start = null;
+            doc.state.drag = null;
+            doc.guide_start = null;
             guide_pending = false;
-            state.tool = if (state.tool == .construction) .select else .construction;
+            doc.state.tool = if (doc.state.tool == .construction) .select else .construction;
         }
     }.f),
     handler("guide.remove", struct {
         fn f(_: i32) void {
-            switch (state.context) {
+            switch (doc.state.context) {
                 .guide => |g| {
                     act(.removeGuide, .{ g.space, g.index }) catch return;
-                    state.context = workspaceContext();
+                    doc.state.context = workspaceContext();
                 },
                 else => {},
             }
@@ -18994,17 +18597,17 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.select-boundaries", struct {
         fn f(_: i32) void {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             boundary_mode = !boundary_mode;
             tell(if (boundary_mode) "Select boundaries on: the nearest boundary is highlighted; a click selects its container (B turns it off). " else "Select boundaries off. ");
         }
     }.f),
     handler("tool.transform", struct {
         fn f(_: i32) void {
-            state.drag = null;
+            doc.state.drag = null;
             xf_drag = null;
-            state.tool = if (state.tool == .transform) .select else .transform;
-            if (state.tool == .transform and xfTarget() == null) tell("Transform: choose an object first (a track, line art or a placed figure). ");
+            doc.state.tool = if (doc.state.tool == .transform) .select else .transform;
+            if (doc.state.tool == .transform and xfTarget() == null) tell("Transform: choose an object first (a track, line art or a placed figure). ");
         }
     }.f),
     handler("tool.transform-mode", struct {
@@ -19018,8 +18621,8 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.select-area", struct {
         fn f(_: i32) void {
-            state.drag = null;
-            state.tool = if (state.tool == .select_area) .select else .select_area;
+            doc.state.drag = null;
+            doc.state.tool = if (doc.state.tool == .select_area) .select else .select_area;
         }
     }.f),
     // The Tools pane's tabs, and the Layers palette (the active view's
@@ -19099,9 +18702,9 @@ const handlers_shell = [_]ButtonHandler{
     handler("tool.add-array", struct {
         fn f(_: i32) void {
             // On: off. Off: its drop, to choose the counts and Apply.
-            if (state.tool == .add_array) {
-                state.tool = .select;
-                state.drag = null;
+            if (doc.state.tool == .add_array) {
+                doc.state.tool = .select;
+                doc.state.drag = null;
                 return;
             }
             ribbon_pane.openDrop(.array);
@@ -19121,14 +18724,14 @@ const handlers_shell = [_]ButtonHandler{
         fn f(arg: i32) void {
             if (arg < 0 or arg >= ribbon_pane.shape_names.len) return;
             ribbon_pane.drop_open = null;
-            if (!inDrawingContainer() and state.context != .space) {
+            if (!inDrawingContainer() and doc.state.context != .space) {
                 tell("Shapes are drawn on the canvas, a frame or a panel: choose one first. ");
                 return;
             }
             shape_kind = @fromBackingInt(@intCast(arg));
-            polygon_pts.clearRetainingCapacity();
-            state.drag = null;
-            state.tool = .add_art;
+            doc.polygon_pts.clearRetainingCapacity();
+            doc.state.drag = null;
+            doc.state.tool = .add_art;
             ribbon_pane.drop_open = null;
         }
     }.f),
@@ -19196,7 +18799,7 @@ const handlers_shell = [_]ButtonHandler{
             const rec = &(recovery orelse return);
             rec.opened.model.deinit();
             rec.opened.history.deinit();
-            state.gpa.free(rec.path);
+            doc.state.gpa.free(rec.path);
             recovery = null;
         }
     }.f),
@@ -19225,20 +18828,20 @@ const handlers_shell = [_]ButtonHandler{
         fn f(_: i32) void {
             contention = null;
             after_save = null;
-            autosave_paused = true;
+            doc.autosave_paused = true;
             tell("Not written: the file was changed elsewhere. Autosave waits until you save. ");
         }
     }.f),
     handler("dialog.contention.load-theirs", struct {
         fn f(_: i32) void {
-            const path = file_path orelse return;
+            const path = doc.file_path orelse return;
             contention = null;
             after_save = null;
             // Mine first, as a copy beside it.
             var nb: [std.fs.max_path_bytes]u8 = undefined;
             const mine = sideName(&nb, path, "mine");
-            const theirs = state.gpa.dupe(u8, path) catch return;
-            defer state.gpa.free(theirs);
+            const theirs = doc.state.gpa.dupe(u8, path) catch return;
+            defer doc.state.gpa.free(theirs);
             if (!writeTo(mine, .save, true)) return;
             var kept: [std.fs.max_path_bytes]u8 = undefined;
             const kept_name = std.fmt.bufPrint(&kept, "{s}", .{std.fs.path.basename(mine)}) catch "";
@@ -19254,7 +18857,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("dialog.contention.overwrite-with-mine", struct {
         fn f(_: i32) void {
-            const path = file_path orelse return;
+            const path = doc.file_path orelse return;
             const kind = contention orelse return;
             contention = null;
             var bb: [std.fs.max_path_bytes]u8 = undefined;
@@ -19294,34 +18897,34 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("tool.insert-figure", struct {
         fn f(_: i32) void {
-            state.drag = null;
-            if (state.tool == .insert_figure) {
-                state.tool = .select;
+            doc.state.drag = null;
+            if (doc.state.tool == .insert_figure) {
+                doc.state.tool = .select;
                 return;
             }
-            const fi = switch (state.context) {
+            const fi = switch (doc.state.context) {
                 .figure_def => |i| i,
                 else => {
                     tell("Choose a figure in the Browser first: it is what is inserted. ");
                     return;
                 },
             };
-            if (fi >= state.model.figures.items.len) return;
-            if (state.model.figures.items[fi].bounds().isEmpty()) {
+            if (fi >= doc.state.model.figures.items.len) return;
+            if (doc.state.model.figures.items[fi].bounds().isEmpty()) {
                 tell("That figure has no ink to place. ");
                 return;
             }
-            insert_figure = state.model.figures.items[fi].id;
-            state.tool = .insert_figure;
+            doc.insert_figure = doc.state.model.figures.items[fi].id;
+            doc.state.tool = .insert_figure;
         }
     }.f),
     // Promote to panel (the owner, 2026-12-02): a shape, or an enclosed
     // sketch's view, becomes a panel, a part its process makes.
     handler("tool.promote-to-panel", struct {
         fn f(_: i32) void {
-            switch (state.context) {
+            switch (doc.state.context) {
                 .panel => |pi| {
-                    if (state.model.panels.items[pi].promoted) {
+                    if (doc.state.model.panels.items[pi].promoted) {
                         tell("It is a panel already. ");
                         return;
                     }
@@ -19330,9 +18933,9 @@ const handlers_shell = [_]ButtonHandler{
                 },
                 .sketch => |v| {
                     if (act(.makeSketchPanel, .{ v.space, v.index })) |pi| {
-                        state.context = .{ .panel = pi };
+                        doc.state.context = .{ .panel = pi };
                         tell("Promoted to a panel, made from the sketch's outlines: it follows the sketch. ");
-                    } else |err| state.status = switch (err) {
+                    } else |err| doc.state.status = switch (err) {
                         error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
                         else => "The panel was not made. ",
                     };
@@ -19368,8 +18971,8 @@ const handlers_sketch = [_]ButtonHandler{
                 tell("A distance needs the line horizontal or vertical first (H or V). ");
                 return;
             };
-            state.tool = .constrain;
-            constrain_first = hit;
+            doc.state.tool = .constrain;
+            doc.constrain_first = hit;
             tell("Distance: click what the line keeps to. ");
         }
     }.f),
@@ -19416,31 +19019,31 @@ const handlers_sketch = [_]ButtonHandler{
     handler("constrain-objects.measure", struct {
         fn f(_: i32) void {
             closeObjectsMenu();
-            constrain_batch = null;
-            state.tool = .constrain;
-            constrain_first = null;
+            doc.constrain_batch = null;
+            doc.state.tool = .constrain;
+            doc.constrain_first = null;
             constrain_measure = true;
             tell("Measure: pick a feature, then another. The dimension follows them and moves nothing. ");
         }
     }.f),
     handler("constraint.driving-or-reference", struct {
         fn f(_: i32) void {
-            const id = picked_constraint orelse return;
+            const id = doc.picked_constraint orelse return;
             toggleDriving(id);
         }
     }.f),
     handler("constrain-objects.close", struct {
         fn f(_: i32) void {
             closeObjectsMenu();
-            constrain_batch = null;
+            doc.constrain_batch = null;
         }
     }.f),
     handler("sketches.make-a-text-sheet", struct {
         fn f(_: i32) void {
             var nb: [96]u8 = undefined;
-            const name = state.model.freshName(&nb, .sheets, "Texts");
+            const name = doc.state.model.freshName(&nb, .sheets, "Texts");
             if (act(.makeTextSheet, .{ name, @as([]const []const u8, &.{ "de", "fr" }) })) |id| {
-                state.context = .{ .sheet = id };
+                doc.state.context = .{ .sheet = id };
                 openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
                 tell("Text sheet made, open beside the canvas: a row a caption, its default text, then a column a language (rename them in the sheet). ");
             } else |_| tell("The sheet was not made. ");
@@ -19449,19 +19052,19 @@ const handlers_sketch = [_]ButtonHandler{
     handler("array.apply", struct {
         fn f(_: i32) void {
             ribbon_pane.drop_open = null;
-            if (!(state.context == .space or state.context == .panel)) {
+            if (!(doc.state.context == .space or doc.state.context == .panel)) {
                 tell("An array goes on a canvas, a frame or a panel: choose one first. ");
                 return;
             }
-            state.drag = null;
-            state.tool = .add_array;
+            doc.state.drag = null;
+            doc.state.tool = .add_array;
             focusCanvas();
         }
     }.f),
     // Constraints.
     handler("constraint.place-it-as-at-first", struct {
         fn f(_: i32) void {
-            const id = picked_constraint orelse return;
+            const id = doc.picked_constraint orelse return;
             act(.setConstraintPlace, .{ id, .{} }) catch {};
         }
     }.f),
@@ -19472,9 +19075,9 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("constraint.remove", struct {
         fn f(_: i32) void {
-            const id = picked_constraint orelse return;
+            const id = doc.picked_constraint orelse return;
             act(.removeConstraint, .{id}) catch {};
-            picked_constraint = null;
+            doc.picked_constraint = null;
         }
     }.f),
     handler("constraints.origin-at.*", struct {
@@ -19522,7 +19125,7 @@ const handlers_sketch = [_]ButtonHandler{
         fn f(_: i32) void {
             const it = skItem() orelse return;
             const w = skSelectedWire(it.sketch) orelse return;
-            sk_sel.clearRetainingCapacity();
+            doc.sk_sel.clearRetainingCapacity();
             if (skEdit(.{ .unwire = w }) != null) tell("The marks are off the path. ");
         }
     }.f),
@@ -19530,7 +19133,7 @@ const handlers_sketch = [_]ButtonHandler{
         fn f(_: i32) void {
             sk_tool = .none;
             sk_ink_tool = .none;
-            sk_nclicks = 0;
+            doc.sk_nclicks = 0;
         }
     }.f),
     handler("sketch.palette.construction", struct {
@@ -19615,17 +19218,17 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.end.update", struct {
         fn f(_: i32) void {
-            if (sketch_edit) |r| skAccept(r.sketch);
+            if (doc.sketch_edit) |r| skAccept(r.sketch);
         }
     }.f),
     handler("ink.new-drawing", struct {
         fn f(_: i32) void {
-            const r = sketch_edit orelse return;
-            const it = state.model.sketches.items[r.sketch];
+            const r = doc.sketch_edit orelse return;
+            const it = doc.state.model.sketches.items[r.sketch];
             var nb: [96]u8 = undefined;
             const base = std.fmt.bufPrint(&nb, "{s} drawing", .{it.name}) catch "Drawing";
             var buf: [112]u8 = undefined;
-            const name = state.model.freshName(&buf, .figures, base);
+            const name = doc.state.model.freshName(&buf, .figures, base);
             _ = act(.addDrawing, .{ r.sketch, name }) catch {
                 tell("The drawing was not made. ");
                 return;
@@ -19645,7 +19248,7 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch-mode.finish-sketch", struct {
         fn f(_: i32) void {
-            sk_nclicks = 0;
+            doc.sk_nclicks = 0;
             sk_summary = true;
         }
     }.f),
@@ -19679,7 +19282,7 @@ const handlers_sketch = [_]ButtonHandler{
         fn f(_: i32) void {
             // Imported, and the current fill style painted with it.
             const ii = pickImageFile() orelse return;
-            const m = &state.model;
+            const m = &doc.state.model;
             const id = m.currentFill() orelse return;
             var st = m.fill_styles.items[m.fillStyleIndex(id) orelse return];
             if (st.pattern == .image) {
@@ -19736,7 +19339,7 @@ const handlers_sketch = [_]ButtonHandler{
     handler("sketch-mode.remove-constraint", struct {
         fn f(arg: i32) void {
             _ = skEdit(.{ .unconstrain = @intCast(arg) });
-            sk_sel.clearRetainingCapacity();
+            doc.sk_sel.clearRetainingCapacity();
         }
     }.f),
     handler("sketch.physical.set", struct {
@@ -19760,7 +19363,7 @@ const handlers_sketch = [_]ButtonHandler{
     // A sketch's view, a sketch, a panel made from one.
     handler("sketch-inset.edit-sketch", struct {
         fn f(_: i32) void {
-            const v = switch (state.context) {
+            const v = switch (doc.state.context) {
                 .sketch => |v| v,
                 else => return,
             };
@@ -19769,14 +19372,14 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch-inset.make-panel", struct {
         fn f(_: i32) void {
-            const v = switch (state.context) {
+            const v = switch (doc.state.context) {
                 .sketch => |v| v,
                 else => return,
             };
             if (act(.makeSketchPanel, .{ v.space, v.index })) |pi| {
-                state.context = .{ .panel = pi };
+                doc.state.context = .{ .panel = pi };
                 tell("A panel, made from the sketch's outlines: it follows the sketch. ");
-            } else |err| state.status = switch (err) {
+            } else |err| doc.state.status = switch (err) {
                 error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
                 else => "The panel was not made. ",
             };
@@ -19784,15 +19387,15 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.insert-as-a-panel-here", struct {
         fn f(_: i32) void {
-            const index = switch (state.context) {
+            const index = switch (doc.state.context) {
                 .sketch_def => |i| i,
                 else => return,
             };
-            const at: geom.Point = .{ .x = @round(state.view.cx), .y = @round(state.view.cy) };
-            if (act(.insertSketchPanel, .{ shown_space, index, at })) |pi| {
-                state.context = .{ .panel = pi };
+            const at: geom.Point = .{ .x = @round(doc.state.view.cx), .y = @round(doc.state.view.cy) };
+            if (act(.insertSketchPanel, .{ doc.shown_space, index, at })) |pi| {
+                doc.state.context = .{ .panel = pi };
                 tell("The sketch inserted as a panel: its edge follows the sketch. ");
-            } else |err| state.status = switch (err) {
+            } else |err| doc.state.status = switch (err) {
                 error.NotEnclosed => "Only an enclosed sketch makes a panel: one outermost closed outline. ",
                 else => "The panel was not made. ",
             };
@@ -19805,7 +19408,7 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.edit-in-its-own-space", struct {
         fn f(_: i32) void {
-            const index = switch (state.context) {
+            const index = switch (doc.state.context) {
                 .sketch_def => |i| i,
                 else => return,
             };
@@ -19818,13 +19421,13 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.place-an-inset-here", struct {
         fn f(_: i32) void {
-            const index = switch (state.context) {
+            const index = switch (doc.state.context) {
                 .sketch_def => |i| i,
                 else => return,
             };
-            const at: geom.Point = .{ .x = @round(state.view.cx), .y = @round(state.view.cy) };
-            if (act(.addSketchView, .{ shown_space, index, at })) |vi| {
-                state.context = .{ .sketch = .{ .space = shown_space, .index = vi } };
+            const at: geom.Point = .{ .x = @round(doc.state.view.cx), .y = @round(doc.state.view.cy) };
+            if (act(.addSketchView, .{ doc.shown_space, index, at })) |vi| {
+                doc.state.context = .{ .sketch = .{ .space = doc.shown_space, .index = vi } };
             } else |_| tell("The inset was not placed. ");
         }
     }.f),
@@ -19835,13 +19438,13 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("figure.replace-from-svg", struct {
         fn f(_: i32) void {
-            if (state.context != .figure_def) return;
+            if (doc.state.context != .figure_def) return;
             askForFile(.replace_figure);
         }
     }.f),
     handler("figure-place.show-figure", struct {
         fn f(_: i32) void {
-            const c = switch (state.context) {
+            const c = switch (doc.state.context) {
                 .figure_place => |c| c,
                 else => return,
             };
@@ -19851,22 +19454,22 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("figure-place.apply-border", struct {
         fn f(_: i32) void {
-            const c = switch (state.context) {
+            const c = switch (doc.state.context) {
                 .figure_place => |c| c,
                 else => return,
             };
-            act(.setPlaceBorder, .{ c.space, c.index, border_pending.kind, border_pending.radius }) catch {
+            act(.setPlaceBorder, .{ c.space, c.index, doc.border_pending.kind, doc.border_pending.radius }) catch {
                 tell("The border could not be made. ");
             };
         }
     }.f),
     handler("art.apply-border", struct {
         fn f(_: i32) void {
-            const l = switch (state.context) {
+            const l = switch (doc.state.context) {
                 .art => |l| l,
                 else => return,
             };
-            act(.setArtBorder, .{ l.panel, l.index, border_pending.kind, border_pending.radius }) catch {
+            act(.setArtBorder, .{ l.panel, l.index, doc.border_pending.kind, doc.border_pending.radius }) catch {
                 tell("The border could not be made. ");
             };
         }
@@ -19877,11 +19480,11 @@ const handlers_sketch = [_]ButtonHandler{
                 if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_pivot = .{ .object = obj, .point = null } });
                 return;
             }
-            switch (state.context) {
+            switch (doc.state.context) {
                 .art => |l| act(.setArtPivot, .{ l.panel, l.index, @as(?geom.Point, null) }) catch {},
                 .region => |r| act(.setRegionPivot, .{ r.parent, r.region, @as(?geom.Point, null) }) catch {},
                 .grid => |g| {
-                    const stamps = state.model.gridsIn(g.parent)[g.index].stamps.items;
+                    const stamps = doc.state.model.gridsIn(g.parent)[g.index].stamps.items;
                     const si: usize = @intCast(@max(0, arg));
                     if (si >= stamps.len) return;
                     var next = stamps[si];
@@ -19898,12 +19501,12 @@ const handlers_sketch = [_]ButtonHandler{
                 if (skSelectedObject(it)) |obj| _ = skEdit(.{ .object_transform = .{ .object = obj, .xf = .identity } });
                 return;
             }
-            switch (state.context) {
+            switch (doc.state.context) {
                 .art => |l| act(.setArtTransform, .{ l.panel, l.index, geom.Transform.identity }) catch {},
                 .region => |r| act(.setRegionTransform, .{ r.parent, r.region, geom.Transform.identity }) catch {},
                 // A stamp's (its index the argument).
                 .grid => |g| {
-                    const stamps = state.model.gridsIn(g.parent)[g.index].stamps.items;
+                    const stamps = doc.state.model.gridsIn(g.parent)[g.index].stamps.items;
                     const si: usize = @intCast(@max(0, arg));
                     if (si >= stamps.len) return;
                     var next = stamps[si];
@@ -19916,69 +19519,69 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("art.show-figure", struct {
         fn f(_: i32) void {
-            const l = switch (state.context) {
+            const l = switch (doc.state.context) {
                 .art => |l| l,
                 else => return,
             };
-            showFigure(state.model.panels.items[l.panel].art.items[l.index].figure);
+            showFigure(doc.state.model.panels.items[l.panel].art.items[l.index].figure);
         }
     }.f),
     handler("figure.remove-figure", struct {
         fn f(_: i32) void {
-            const index = switch (state.context) {
+            const index = switch (doc.state.context) {
                 .figure_def => |i| i,
                 else => return,
             };
             // Placed: asked first (the status says so; a second press
             // removes it and its placements).
-            const uses = state.model.figureUses(index);
-            const id = state.model.figures.items[index].id;
-            if (uses > 0 and remove_figure_armed != id) {
-                remove_figure_armed = id;
+            const uses = doc.state.model.figureUses(index);
+            const id = doc.state.model.figures.items[index].id;
+            if (uses > 0 and doc.remove_figure_armed != id) {
+                doc.remove_figure_armed = id;
                 tell(std.fmt.bufPrint(&import_status_buf, "Placed {d} {s}: press Remove figure again to remove it with {s}. ", .{ uses, if (uses == 1) "time" else "times", if (uses == 1) "its placement" else "its placements" }) catch "Placed: press Remove figure again to remove it with its placements. ");
                 return;
             }
-            remove_figure_armed = .none;
+            doc.remove_figure_armed = .none;
             if (act(.removeFigure, .{index})) {
-                state.context = .figures;
+                doc.state.context = .figures;
             } else |_| tell("The figure was not removed. ");
         }
     }.f),
     handler("sketch.delete-sketch", struct {
         fn f(_: i32) void {
-            const index = switch (state.context) {
+            const index = switch (doc.state.context) {
                 .sketch_def => |i| i,
                 else => return,
             };
-            if (index >= state.model.sketches.items.len) return;
-            const id = state.model.sketches.items[index].id;
-            for (state.model.panels.items) |pn| if (pn.sketch == id) {
+            if (index >= doc.state.model.sketches.items.len) return;
+            const id = doc.state.model.sketches.items[index].id;
+            for (doc.state.model.panels.items) |pn| if (pn.sketch == id) {
                 tell("A panel is made from this sketch: release it first. ");
                 return;
             };
             // At the next frame's start: its own space's tabs close first.
-            delete_sketch = id;
+            doc.delete_sketch = id;
             dvui.refresh(null, @src(), null);
         }
     }.f),
     handler("sketch-panel.edit-its-sketch", struct {
         fn f(_: i32) void {
             const pi = contextPanel() orelse return;
-            const pn = state.model.panels.items[pi];
-            const si = state.model.sketchIndex(pn.sketch) orelse return;
-            enterSketchAt(si, state.model.spaceOf(pi), pn.sketch_at);
-            state.context = .{ .panel = pi };
+            const pn = doc.state.model.panels.items[pi];
+            const si = doc.state.model.sketchIndex(pn.sketch) orelse return;
+            enterSketchAt(si, doc.state.model.spaceOf(pi), pn.sketch_at);
+            doc.state.context = .{ .panel = pi };
         }
     }.f),
     handler("figure-place.remove-figure", struct {
         fn f(_: i32) void {
-            const c = switch (state.context) {
+            const c = switch (doc.state.context) {
                 .figure_place => |c| c,
                 else => return,
             };
             actV(.removeFigurePlace, .{ c.space, c.index });
-            selection.clearRetainingCapacity();
-            state.context = .{ .space = c.space };
+            doc.selection.clearRetainingCapacity();
+            doc.state.context = .{ .space = c.space };
         }
     }.f),
 };
@@ -20031,9 +19634,9 @@ const handlers_canvas = [_]ButtonHandler{
                     // The first: the base itself, solid from the bottom up.
                     // After it: every label inlaid, 0.6 mm from the top down.
                     const layer: layout.model.FabLayer = if (l.items.len == 0)
-                        .{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = state.model.panels.items[pi].fab.thickness, .op = .{ .add = .{ .name = "black", .color = .hex("#1e1e1e") } } }
+                        .{ .name = "Base", .source = .edge, .surface = .base_bottom, .dir = .up, .depth = doc.state.model.panels.items[pi].fab.thickness, .op = .{ .add = .{ .name = "black", .color = .hex("#1e1e1e") } } }
                     else
-                        .{ .name = ar.dupe(u8, state.model.freshName(&nb, .{ .fab = pi }, "Layer")) catch return false, .source = .{ .text = "" }, .surface = .base_top, .dir = .down, .depth = 0.6, .op = .{ .inlay = .{ .name = "white", .color = .hex("#f2f2f2") } } };
+                        .{ .name = ar.dupe(u8, doc.state.model.freshName(&nb, .{ .fab = pi }, "Layer")) catch return false, .source = .{ .text = "" }, .surface = .base_top, .dir = .down, .depth = 0.6, .op = .{ .inlay = .{ .name = "white", .color = .hex("#f2f2f2") } } };
                     l.append(ar, layer) catch return false;
                     return true;
                 }
@@ -20044,13 +19647,13 @@ const handlers_canvas = [_]ButtonHandler{
     handler("panel.grids.*", struct {
         fn f(arg: i32) void {
             const pi = contextPanel() orelse return;
-            state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = @intCast(arg) } };
+            doc.state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = @intCast(arg) } };
         }
     }.f),
     handler("panel.grids.add-grid", struct {
         fn f(_: i32) void {
             const pi = contextPanel() orelse return;
-            const panel = state.model.panels.items[pi];
+            const panel = doc.state.model.panels.items[pi];
             // Points 13 mm apart filling the ink area, from its top-left.
             const step: f64 = 13.0;
             const inner_w = panel.w - panel.margins.left - panel.margins.right;
@@ -20062,16 +19665,16 @@ const handlers_canvas = [_]ButtonHandler{
                 tell("The grid could not be added. ");
                 return;
             };
-            state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = gi } };
+            doc.state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = gi } };
         }
     }.f),
     handler("grid.make-a-legend-sheet", struct {
         fn f(_: i32) void {
             const g = contextGrid() orelse return;
             var nb: [96]u8 = undefined;
-            const name = state.model.freshName(&nb, .sheets, "Legends");
-            if (act(.makeSheet, .{ name, state.model.gridsIn(g.parent)[g.index].id })) |id| {
-                state.context = .{ .sheet = id };
+            const name = doc.state.model.freshName(&nb, .sheets, "Legends");
+            if (act(.makeSheet, .{ name, doc.state.model.gridsIn(g.parent)[g.index].id })) |id| {
+                doc.state.context = .{ .sheet = id };
                 // Beside the canvas, to see its edits.
                 openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
                 tell("Sheet made, open beside the canvas: the keys' legends now come from it. ");
@@ -20081,8 +19684,8 @@ const handlers_canvas = [_]ButtonHandler{
     handler("grid.show-the-grid-it-follows", struct {
         fn f(_: i32) void {
             const g = contextGrid() orelse return;
-            const link = state.model.gridsIn(g.parent)[g.index].link;
-            if (state.model.findGrid(link)) |src| state.context = .{ .grid = .{ .parent = src.parent, .index = src.index } };
+            const link = doc.state.model.gridsIn(g.parent)[g.index].link;
+            if (doc.state.model.findGrid(link)) |src| doc.state.context = .{ .grid = .{ .parent = src.parent, .index = src.index } };
         }
     }.f),
     handler("grid.stamp.*.fill-empty-points", struct {
@@ -20118,28 +19721,28 @@ const handlers_canvas = [_]ButtonHandler{
         fn f(_: i32) void {
             const g = contextGrid() orelse return;
             act(.removeGrid, .{ g.parent, g.index }) catch return;
-            state.context = parentContext(g.parent);
+            doc.state.context = parentContext(g.parent);
         }
     }.f),
     // A tile on a grid.
     handler("instance.grid", struct {
         fn f(_: i32) void {
             const at = contextInstance() orelse return;
-            state.context = .{ .grid = .{ .parent = at.parent, .index = at.grid } };
+            doc.state.context = .{ .grid = .{ .parent = at.parent, .index = at.grid } };
         }
     }.f),
     handler("instance.bind-to-the-nearest-point", struct {
         fn f(_: i32) void {
             const at = contextInstance() orelse return;
-            const inst = state.model.gridsIn(at.parent)[at.grid].instances.items[at.index];
+            const inst = doc.state.model.gridsIn(at.parent)[at.grid].instances.items[at.index];
             const c = inst.loose orelse return;
-            const sh = state.model.gridShape(at.parent, at.grid);
+            const sh = doc.state.model.gridShape(at.parent, at.grid);
             if (sh.fill) {
-                const n = state.model.nearestGridNode(at.parent, at.grid, c, std.math.inf(f64)) orelse return tell("The grid fill has no points. ");
+                const n = doc.state.model.nearestGridNode(at.parent, at.grid, c, std.math.inf(f64)) orelse return tell("The grid fill has no points. ");
                 act(.bindInstance, .{ at.parent, at.grid, at.index, n.col, n.row }) catch tell("It does not fit on the grid. ");
                 return;
             }
-            const o = state.model.gridPoint(at.parent, at.grid, 0, 0);
+            const o = doc.state.model.gridPoint(at.parent, at.grid, 0, 0);
             const col = @min(@as(f64, @floatFromInt(sh.cols - inst.cols)), @max(0, @round((c.x - o.x) / sh.stepX())));
             const row = @min(@as(f64, @floatFromInt(sh.rows - inst.rows)), @max(0, @round((o.y - c.y) / sh.stepY())));
             act(.bindInstance, .{ at.parent, at.grid, at.index, @as(u32, @intFromFloat(col)), @as(u32, @intFromFloat(row)) }) catch {
@@ -20151,14 +19754,14 @@ const handlers_canvas = [_]ButtonHandler{
         fn f(_: i32) void {
             const at = contextInstance() orelse return;
             act(.removeInstance, .{ at.parent, at.grid, at.index }) catch return;
-            state.context = .{ .grid = .{ .parent = at.parent, .index = at.grid } };
+            doc.state.context = .{ .grid = .{ .parent = at.parent, .index = at.grid } };
         }
     }.f),
     // Panel editing.
     handler("panel.editing.grid-settings", struct {
         fn f(_: i32) void {
-            const p = panel_edit orelse return;
-            state.context = .{ .grid = .{ .parent = .{ .panel = p.panel }, .index = p.grid } };
+            const p = doc.panel_edit orelse return;
+            doc.state.context = .{ .grid = .{ .parent = .{ .panel = p.panel }, .index = p.grid } };
         }
     }.f),
     handler("panel.editing.leave-panel-editing", struct {
@@ -20200,7 +19803,7 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("layer.remove", struct {
         fn f(_: i32) void {
-            const l = switch (state.context) {
+            const l = switch (doc.state.context) {
                 .layer => |l| l,
                 else => return,
             };
@@ -20208,17 +19811,17 @@ const handlers_canvas = [_]ButtonHandler{
                 tell("Only an empty layer, other than the space's first, can be removed. ");
                 return;
             };
-            state.context = .{ .space = l.space };
+            doc.state.context = .{ .space = l.space };
         }
     }.f),
     // A tile prototype: its slots and art.
     handler("prototype.slot.*.remove-track", struct {
         fn f(arg: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
-            const tracks = state.model.proto(id).tracks;
+            const tracks = doc.state.model.proto(id).tracks;
             const k: usize = @intCast(arg);
             if (k >= tracks.len) return;
             act(.removePrototypeTrack, .{ id, tracks[k].id }) catch {};
@@ -20226,32 +19829,32 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("panel.add-closed-track", struct {
         fn f(_: i32) void {
-            const pi = switch (state.context) {
+            const pi = switch (doc.state.context) {
                 .panel => |pi| pi,
                 else => return,
             };
-            const panel = state.model.panels.items[pi];
+            const panel = doc.state.model.panels.items[pi];
             // Round the panel, 5 mm in, an eighth of its smaller side
             // deep; its pieces the document's first prototype.
             const inset = 5.0;
             const w = panel.w - 2 * inset;
             const h = panel.h - 2 * inset;
-            const proto: ?layout.model.PrototypeId = if (state.model.prototypes.items.len > 0) state.model.prototypes.items[0].id else null;
+            const proto: ?layout.model.PrototypeId = if (doc.state.model.prototypes.items.len > 0) doc.state.model.prototypes.items[0].id else null;
             const ri = act(.addClosedTrack, .{ Parent{ .panel = pi }, "Ring", geom.Point{ .x = inset, .y = panel.h - inset }, w, h, proto, layout.model.Ring{ .depth = @min(w, h) / 8 } }) catch {
                 tell("The panel is too small for a closed track. ");
                 return;
             };
-            state.context = .{ .region = .{ .parent = .{ .panel = pi }, .region = ri } };
+            doc.state.context = .{ .region = .{ .parent = .{ .panel = pi }, .region = ri } };
             showProperties();
         }
     }.f),
     handler("prototype.add-table", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
-            const p = state.model.proto(id).*;
+            const p = doc.state.model.proto(id).*;
             var nb: [32]u8 = undefined;
             var name: []const u8 = "Table";
             var k: usize = 2;
@@ -20265,22 +19868,22 @@ const handlers_canvas = [_]ButtonHandler{
             const ph = (p.unit orelse 19.05) * p.smallest(.row, .across);
             const top = b.top + fi.top + ph / 2;
             const inset: layout.model.Sides = .{ .left = b.left + fi.left + 2, .right = b.right + fi.right + 2, .top = top, .bottom = b.bottom + fi.bottom + 2 };
-            const style = if (p.tracks.len > 0) p.tracks[0].style else if (state.model.styles.items.len > 0) state.model.styles.items[0].id else layout.model.StyleId.none;
+            const style = if (p.tracks.len > 0) p.tracks[0].style else if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else layout.model.StyleId.none;
             _ = act(.addPrototypeTable, .{ id, name, inset, @as([]const layout.model.TableColumn, &.{ .{}, .{ .width = 15 } }), @as(u32, 3), style, @as([]const []const u8, &.{}), browser_pane.tablePen() }) catch {
                 tell("A table cannot be added here. ");
                 return;
             };
-            state.context = .{ .prototype = id };
+            doc.state.context = .{ .prototype = id };
             tell("A table on its face: each cell a track (named in Slots), so a build sheet's column of that name fills it on each piece. ");
         }
     }.f),
     handler("prototype.table.*.remove-table", struct {
         fn f(arg: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
-            const p = state.model.proto(id).*;
+            const p = doc.state.model.proto(id).*;
             const k: usize = @intCast(arg);
             if (k >= p.tables.len) return;
             act(.removePrototypeTable, .{ id, p.tables[k].id }) catch {};
@@ -20288,11 +19891,11 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("prototype.add-colour-slot", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
-            const p = state.model.proto(id).*;
+            const p = doc.state.model.proto(id).*;
             const ar = dvui.currentWindow().arena();
             var nb: [32]u8 = undefined;
             var name: []const u8 = "band";
@@ -20309,11 +19912,11 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("prototype.colour.*.remove-colour-slot", struct {
         fn f(arg: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
-            const p = state.model.proto(id).*;
+            const p = doc.state.model.proto(id).*;
             const k: usize = @intCast(arg);
             if (k >= p.colours.len) return;
             const ar = dvui.currentWindow().arena();
@@ -20324,11 +19927,11 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("prototype.add-colour-area", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
-            const p = state.model.proto(id).*;
+            const p = doc.state.model.proto(id).*;
             // A band across the top of its face, a fifth of its height, in
             // its first colour slot (or a new one, "band").
             const b = p.body_inset;
@@ -20345,27 +19948,27 @@ const handlers_canvas = [_]ButtonHandler{
                 });
                 return;
             };
-            state.context = .{ .prototype = id };
+            doc.state.context = .{ .prototype = id };
             tell("A colour area across its face, filled in a colour slot's colour: move or resize it in its face sketch. ");
         }
     }.f),
     handler("prototype.add-picture-slot", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
-            const p = state.model.proto(id).*;
+            const p = doc.state.model.proto(id).*;
             // Its window the face; the first image the document keeps.
             const b = p.body_inset;
             const fi = p.face_inset;
             const inset: layout.model.Sides = .{ .left = b.left + fi.left, .right = b.right + fi.right, .top = b.top + fi.top, .bottom = b.bottom + fi.bottom };
-            const image: layout.model.ObjectId = if (state.model.image_files.items.len > 0) state.model.image_files.items[0].id else .none;
+            const image: layout.model.ObjectId = if (doc.state.model.image_files.items.len > 0) doc.state.model.image_files.items[0].id else .none;
             var nb: [32]u8 = undefined;
             var name: []const u8 = "art";
             var k: usize = 2;
             while (pictureNamed(p, name)) : (k += 1) name = std.fmt.bufPrint(&nb, "art {d}", .{k}) catch return;
-            const before = state.model.spaces.items.len;
+            const before = doc.state.model.spaces.items.len;
             act(.addPictureSlot, .{ id, name, image, inset, skl.library.Fit.cover }) catch |err| {
                 tell(switch (err) {
                     error.NoSuchItem => "Its sketch has no rectangle to hold a picture to: draw its outline as a rectangle first. ",
@@ -20374,26 +19977,26 @@ const handlers_canvas = [_]ButtonHandler{
                 });
                 return;
             };
-            state.context = .{ .prototype = id };
-            if (state.model.spaces.items.len > before) tell("A picture slot: its face sketch made (in a space of its own); a build sheet's column of that name gives each piece its image. ") else tell("A picture slot in its sketch; a build sheet's column of that name gives each piece its image. ");
+            doc.state.context = .{ .prototype = id };
+            if (doc.state.model.spaces.items.len > before) tell("A picture slot: its face sketch made (in a space of its own); a build sheet's column of that name gives each piece its image. ") else tell("A picture slot in its sketch; a build sheet's column of that name gives each piece its image. ");
         }
     }.f),
     handler("prototype.add-a-back-face", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
             if (act(.addBackFace, .{id})) |back| {
                 tell("A back face: a prototype of its own, on the reverse of every piece of this one. ");
                 // Its face sketch has a space of its own: the canvas stays.
-                state.context = .{ .prototype = back };
+                doc.state.context = .{ .prototype = back };
             } else |_| tell("That prototype cannot have a back face. ");
         }
     }.f),
     handler("prototype.make-pieces-from-a-sheet", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
@@ -20402,13 +20005,13 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("prototype.add-track", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
-            const p = state.model.proto(id).*;
+            const p = doc.state.model.proto(id).*;
             var name_buf: [32]u8 = undefined;
-            const name = state.model.freshName(&name_buf, .{ .prototype = id }, "track");
+            const name = doc.state.model.freshName(&name_buf, .{ .prototype = id }, "track");
             const style: layout.model.StyleId = if (p.tracks.len > 0) p.tracks[0].style else .none;
             _ = act(.addPrototypeTrack, .{ id, layout.model.TileTrack{ .name = name, .style = style, .alignment = .centre, .place = .{ .inset = .all(0.8) } } }) catch {};
         }
@@ -20425,7 +20028,7 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("prototype.remove-art", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .prototype => |id| id,
                 else => return,
             };
@@ -20445,7 +20048,7 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("object.unlink", struct {
         fn f(arg: i32) void {
-            const it = state.model.sketchAt(plink.sketch) catch return;
+            const it = doc.state.model.sketchAt(plink.sketch) catch return;
             const g = it.sketch.groups.get(plink.object) catch return;
             const k: usize = @intCast(arg);
             if (k >= g.params.items.len) return;
@@ -20461,18 +20064,18 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("tile.show-the-row", struct {
         fn f(_: i32) void {
-            const t = switch (state.context) {
+            const t = switch (doc.state.context) {
                 .tile => |t| t,
                 else => return,
             };
-            const md = state.model.tileConst(t).made orelse return;
-            const si = state.model.sheetIndex(md.sheet) orelse return;
-            const row = for (state.model.sheets.items[si].rows.items, 0..) |r, k| {
+            const md = doc.state.model.tileConst(t).made orelse return;
+            const si = doc.state.model.sheetIndex(md.sheet) orelse return;
+            const row = for (doc.state.model.sheets.items[si].rows.items, 0..) |r, k| {
                 if (r.id == md.row) break k;
             } else return;
-            state.context = .{ .sheet = md.sheet };
+            doc.state.context = .{ .sheet = md.sheet };
             openBeside(.{ .kind = .sheet, .target = @backingInt(md.sheet) });
-            sheet_sel = .{ .sheet = md.sheet, .row = row, .col = 1 };
+            doc.sheet_sel = .{ .sheet = md.sheet, .row = row, .col = 1 };
         }
     }.f),
     // A style chosen in the Text style panel: new text rows are set in it
@@ -20483,19 +20086,19 @@ const handlers_canvas = [_]ButtonHandler{
                 (labelStyle() catch return)
             else blk: {
                 const i: usize = @intCast(arg);
-                if (i >= state.model.styles.items.len) return;
-                break :blk state.model.styles.items[i].id;
+                if (i >= doc.state.model.styles.items.len) return;
+                break :blk doc.state.model.styles.items[i].id;
             };
-            text_style = sid;
+            doc.text_style = sid;
             tracks_tool.size_to = .{ .style = sid };
         }
     }.f),
     handler("styles-palette.add-style", struct {
         fn f(_: i32) void {
             var buf: [32]u8 = undefined;
-            const name = state.model.freshName(&buf, .styles, "Style");
+            const name = doc.state.model.freshName(&buf, .styles, "Style");
             const sid = act(.addStyle, .{ name, layout.model.StyleSize{ .cap_height = 3 } }) catch return;
-            text_style = sid;
+            doc.text_style = sid;
             tracks_tool.size_to = .{ .style = sid };
         }
     }.f),
@@ -20507,13 +20110,13 @@ const handlers_canvas = [_]ButtonHandler{
                 if (k < std.enums.values(ViewLayer).len) std.enums.values(ViewLayer)[k].toggle();
                 return;
             }
-            if (shown_space >= state.model.spaces.items.len) return;
+            if (doc.shown_space >= doc.state.model.spaces.items.len) return;
             const li: usize = @intCast(arg);
-            const list = state.model.spaces.items[shown_space].layers.items;
+            const list = doc.state.model.spaces.items[doc.shown_space].layers.items;
             if (li >= list.len) return;
             var l = list[li];
             l.visible = !l.visible;
-            act(.setLayer, .{ shown_space, li, l }) catch {};
+            act(.setLayer, .{ doc.shown_space, li, l }) catch {};
         }
     }.f),
     handler("layers-palette.*.choose", struct {
@@ -20522,25 +20125,25 @@ const handlers_canvas = [_]ButtonHandler{
             // objects still go on the document layer chosen before.
             if (arg < 0) {
                 const k: usize = @intCast(-1 - arg);
-                if (k < std.enums.values(ViewLayer).len) chosen_view_layer = std.enums.values(ViewLayer)[k];
+                if (k < std.enums.values(ViewLayer).len) doc.chosen_view_layer = std.enums.values(ViewLayer)[k];
                 return;
             }
-            chosen_view_layer = null;
-            if (shown_space >= state.model.spaces.items.len) return;
+            doc.chosen_view_layer = null;
+            if (doc.shown_space >= doc.state.model.spaces.items.len) return;
             const li: usize = @intCast(arg);
-            const list = state.model.spaces.items[shown_space].layers.items;
+            const list = doc.state.model.spaces.items[doc.shown_space].layers.items;
             if (li >= list.len) return;
-            state.context = .{ .layer = .{ .space = shown_space, .index = li } };
-            active_layer = list[li].id;
+            doc.state.context = .{ .layer = .{ .space = doc.shown_space, .index = li } };
+            doc.active_layer = list[li].id;
         }
     }.f),
     handler("layers-palette.add-layer", struct {
         fn f(_: i32) void {
-            if (shown_space >= state.model.spaces.items.len) return;
+            if (doc.shown_space >= doc.state.model.spaces.items.len) return;
             var buf: [32]u8 = undefined;
-            const li = act(.addLayer, .{ shown_space, state.model.nextLayerName(shown_space, &buf) }) catch return;
-            state.context = .{ .layer = .{ .space = shown_space, .index = li } };
-            active_layer = state.model.spaces.items[shown_space].layers.items[li].id;
+            const li = act(.addLayer, .{ doc.shown_space, doc.state.model.nextLayerName(doc.shown_space, &buf) }) catch return;
+            doc.state.context = .{ .layer = .{ .space = doc.shown_space, .index = li } };
+            doc.active_layer = doc.state.model.spaces.items[doc.shown_space].layers.items[li].id;
         }
     }.f),
     // A space's layers.
@@ -20548,42 +20151,42 @@ const handlers_canvas = [_]ButtonHandler{
         fn f(arg: i32) void {
             const space = contextSpace();
             const li: usize = @intCast(arg);
-            if (li >= state.model.spaces.items[space].layers.items.len) return;
-            state.context = .{ .layer = .{ .space = space, .index = li } };
-            active_layer = state.model.spaces.items[space].layers.items[li].id;
+            if (li >= doc.state.model.spaces.items[space].layers.items.len) return;
+            doc.state.context = .{ .layer = .{ .space = space, .index = li } };
+            doc.active_layer = doc.state.model.spaces.items[space].layers.items[li].id;
         }
     }.f),
     handler("layers.add-layer", struct {
         fn f(_: i32) void {
             const space = contextSpace();
             var buf: [32]u8 = undefined;
-            const li = act(.addLayer, .{ space, state.model.nextLayerName(space, &buf) }) catch return;
-            state.context = .{ .layer = .{ .space = space, .index = li } };
-            active_layer = state.model.spaces.items[space].layers.items[li].id;
+            const li = act(.addLayer, .{ space, doc.state.model.nextLayerName(space, &buf) }) catch return;
+            doc.state.context = .{ .layer = .{ .space = space, .index = li } };
+            doc.active_layer = doc.state.model.spaces.items[space].layers.items[li].id;
         }
     }.f),
     // A view of another space.
     handler("inset.show-its-source", struct {
         fn f(_: i32) void {
-            const v = switch (state.context) {
+            const v = switch (doc.state.context) {
                 .view => |v| v,
                 else => return,
             };
             const sv = insetAt(v.space, v.index) orelse return;
-            const src_i = state.model.spaceIndex(sv.source) orelse return;
-            shown_space = src_i;
-            state.context = .{ .space = src_i };
-            state.view.fit = contentExtents();
+            const src_i = doc.state.model.spaceIndex(sv.source) orelse return;
+            doc.shown_space = src_i;
+            doc.state.context = .{ .space = src_i };
+            doc.state.view.fit = contentExtents();
         }
     }.f),
     handler("inset.remove-inset", struct {
         fn f(_: i32) void {
-            const v = switch (state.context) {
+            const v = switch (doc.state.context) {
                 .view => |v| v,
                 else => return,
             };
             actV(.removeView, .{ v.space, v.index });
-            state.context = .{ .space = v.space };
+            doc.state.context = .{ .space = v.space };
         }
     }.f),
     // The legend font.
@@ -20611,8 +20214,8 @@ const handlers_canvas = [_]ButtonHandler{
     handler("style.rules.add-a-rule", struct {
         fn f(arg: i32) void {
             const sid = argId(arg);
-            if (state.model.styleIndex(sid) == null) return;
-            const st = state.model.textStyle(sid).*;
+            if (doc.state.model.styleIndex(sid) == null) return;
+            const st = doc.state.model.textStyle(sid).*;
             // The first parameter it does not set for every object yet.
             const p = for (std.enums.values(glyphic.Param)) |q| {
                 const used = for (st.rules.items) |r| {
@@ -20626,8 +20229,8 @@ const handlers_canvas = [_]ButtonHandler{
     handler("styles.add-a-style", struct {
         fn f(_: i32) void {
             var buf: [32]u8 = undefined;
-            const name = state.model.freshName(&buf, .styles, "Style");
-            state.context = .{ .style = act(.addStyle, .{ name, layout.model.StyleSize{ .cap_height = 3 } }) catch return };
+            const name = doc.state.model.freshName(&buf, .styles, "Style");
+            doc.state.context = .{ .style = act(.addStyle, .{ name, layout.model.StyleSize{ .cap_height = 3 } }) catch return };
         }
     }.f),
     handler("styles.package.*", struct {
@@ -20636,13 +20239,13 @@ const handlers_canvas = [_]ButtonHandler{
             if (i >= layout.fonts.packages.len) return;
             const pkg = layout.fonts.packages[i];
             var lb: [64]u8 = undefined;
-            const name = if (style_props.styleNamed(pkg.name) == null) pkg.name else std.fmt.bufPrint(&lb, "{s} {d}", .{ pkg.name, state.model.styles.items.len + 1 }) catch pkg.name;
+            const name = if (style_props.styleNamed(pkg.name) == null) pkg.name else std.fmt.bufPrint(&lb, "{s} {d}", .{ pkg.name, doc.state.model.styles.items.len + 1 }) catch pkg.name;
             // One step: the style and the package's faces and rules on it.
-            const key = mergeKey(.{ "package style", pkg.name, state.model.styles.items.len });
+            const key = mergeKey(.{ "package style", pkg.name, doc.state.model.styles.items.len });
             const id = actM(key, .addStyle, .{ name, layout.model.StyleSize{} }) catch return;
             for (pkg.faces) |fc| _ = actM(key, .setStyleFace, .{ id, fc.role, @as(?layout.model.FontName, fc.font) }) catch {};
             for (pkg.rules) |r| _ = actM(key, .setStyleRule, .{ id, r.kind, r.param, r.value }) catch {};
-            state.context = .{ .style = id };
+            doc.state.context = .{ .style = id };
         }
     }.f),
     handler("style.fonts-every-face", struct {
@@ -20665,14 +20268,14 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("group.ungroup", struct {
         fn f(_: i32) void {
-            const id = switch (state.context) {
+            const id = switch (doc.state.context) {
                 .group => |id| id,
                 else => return,
             };
-            const parent = state.model.parentGroup(id);
-            const space = state.model.spaceOfId(id) orelse shown_space;
+            const parent = doc.state.model.parentGroup(id);
+            const space = doc.state.model.spaceOfId(id) orelse doc.shown_space;
             act(.ungroup, .{id}) catch return;
-            state.context = if (parent) |p| .{ .group = p } else .{ .space = space };
+            doc.state.context = if (parent) |p| .{ .group = p } else .{ .space = space };
         }
     }.f),
     handler("panel.checks.check-this-panel", struct {
@@ -20682,12 +20285,12 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("image.remove-image", struct {
         fn f(_: i32) void {
-            const im = switch (state.context) {
+            const im = switch (doc.state.context) {
                 .image => |im| im,
                 else => return,
             };
             actV(.removeImage, .{ im.space, im.index });
-            state.context = .{ .space = im.space };
+            doc.state.context = .{ .space = im.space };
         }
     }.f),
     handler("inset.place-in.*", struct {
@@ -20700,7 +20303,7 @@ const handlers_canvas = [_]ButtonHandler{
             const it = skItem() orelse return;
             const obj = skSelectedObject(it) orelse return;
             if (!skl.library.isObject(it.sketch, obj)) return;
-            sk_sel.clearRetainingCapacity();
+            doc.sk_sel.clearRetainingCapacity();
             if (skEdit(.{ .explode = obj }) != null) tell("Exploded: its geometry and constraints are ordinary now, as they were. ");
         }
     }.f),
@@ -20712,22 +20315,22 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("reference3d.remove", struct {
         fn f(_: i32) void {
-            const i = switch (state.context) {
+            const i = switch (doc.state.context) {
                 .reference3d => |i| i,
                 else => return,
             };
-            const m = &state.model;
+            const m = &doc.state.model;
             if (i >= m.references3d.items.len) return;
             act(.removeReference3d, .{m.references3d.items[i].id}) catch {
                 tell("Tiles carry that 3D reference: choose none for them in their prototype first. ");
                 return;
             };
-            state.context = .references3d;
+            doc.state.context = .references3d;
         }
     }.f),
     handler("images.import-image", struct {
         fn f(_: i32) void {
-            if (pickImageFile()) |ii| state.context = .{ .image_file = ii };
+            if (pickImageFile()) |ii| doc.state.context = .{ .image_file = ii };
         }
     }.f),
     handler("grid.edit-its-sketch", struct {
@@ -20739,8 +20342,8 @@ const handlers_canvas = [_]ButtonHandler{
     handler("prototype.sketch.apply-again", struct {
         fn f(_: i32) void {
             const id = contextPrototype() orelse return;
-            const ps = state.model.proto(id).sketch orelse return;
-            const fr = state.model.sketchIndex(ps.from) orelse return;
+            const ps = doc.state.model.proto(id).sketch orelse return;
+            const fr = doc.state.model.sketchIndex(ps.from) orelse return;
             act(.applySketch, .{ id, fr, ps.width_param, ps.height_param, ps.offset }) catch |err| {
                 tell(applyError(err));
             };
@@ -20754,15 +20357,15 @@ const handlers_canvas = [_]ButtonHandler{
     handler("prototype.sketch.apply-sketch-to-this-prototype", struct {
         fn f(_: i32) void {
             const id = contextPrototype() orelse return;
-            if (proto_sk_choice >= state.model.sketches.items.len) return;
-            const params = state.model.sketches.items[proto_sk_choice].sketch.params.items;
+            if (proto_sk_choice >= doc.state.model.sketches.items.len) return;
+            const params = doc.state.model.sketches.items[proto_sk_choice].sketch.params.items;
             // Choice 0 is no parameter: the sketch keeps its one size.
             if (proto_sk_w > params.len or proto_sk_h > params.len) return;
             const wn: []const u8 = if (proto_sk_w == 0) "" else params[proto_sk_w - 1].name;
             const hn: []const u8 = if (proto_sk_h == 0) "" else params[proto_sk_h - 1].name;
             const off: geom.Point = .{ .x = proto_sk_off[0], .y = proto_sk_off[1] };
             if (act(.applySketch, .{ id, proto_sk_choice, wn, hn, off })) {
-                const now = state.model.proto(id).sketch.?.centred;
+                const now = doc.state.model.proto(id).sketch.?.centred;
                 if (now != proto_sk_centred) actV(.setPrototypeSketchCentred, .{ id, proto_sk_centred });
                 tell("Applied: the prototype has its own copy of the sketch. ");
             } else |err| tell(applyError(err));
@@ -20770,11 +20373,11 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("panel.demote", struct {
         fn f(_: i32) void {
-            const pi = switch (state.context) {
+            const pi = switch (doc.state.context) {
                 .panel => |pi| pi,
                 else => return,
             };
-            if (state.model.panels.items[pi].construction == null) return;
+            if (doc.state.model.panels.items[pi].construction == null) return;
             act(.setPanelPromoted, .{ pi, false }) catch return;
             tell("A shape again: a container only, which no plan makes. ");
         }
@@ -20786,7 +20389,7 @@ const button_handlers = handlers_shell ++ handlers_sketch ++ handlers_canvas ++ 
 
 /// The context panel (a grid's or an instance's too), if any.
 fn contextPanel() ?usize {
-    return switch (state.context) {
+    return switch (doc.state.context) {
         .panel => |pi| pi,
         .grid => |g| g.parent.panelIndex(),
         .region => |r| r.parent.panelIndex(),
@@ -20796,7 +20399,7 @@ fn contextPanel() ?usize {
 
 /// The context grid.
 fn contextGrid() ?struct { parent: Parent, index: usize } {
-    return switch (state.context) {
+    return switch (doc.state.context) {
         .grid => |g| .{ .parent = g.parent, .index = g.index },
         else => null,
     };
@@ -20804,8 +20407,8 @@ fn contextGrid() ?struct { parent: Parent, index: usize } {
 
 /// The grid instance the context tile is.
 fn contextInstance() ?struct { parent: Parent, grid: usize, index: usize } {
-    return switch (state.context) {
-        .tile => |id| if (state.model.gridInstanceOf(id)) |at| .{ .parent = at.parent, .grid = at.grid, .index = at.index } else null,
+    return switch (doc.state.context) {
+        .tile => |id| if (doc.state.model.gridInstanceOf(id)) |at| .{ .parent = at.parent, .grid = at.grid, .index = at.index } else null,
         else => null,
     };
 }
@@ -20815,7 +20418,7 @@ fn contextInstance() ?struct { parent: Parent, grid: usize, index: usize } {
 fn fabEdit(edit: *const fn (layers: *std.ArrayList(layout.model.FabLayer), pi: usize, arg: i32) bool, arg: i32) void {
     const pi = contextPanel() orelse return;
     const ar = dvui.currentWindow().arena();
-    var next = state.model.panels.items[pi].fab;
+    var next = doc.state.model.panels.items[pi].fab;
     var layers: std.ArrayList(layout.model.FabLayer) = .empty;
     layers.appendSlice(ar, next.layers) catch return;
     if (!edit(&layers, pi, arg)) return;
@@ -20829,14 +20432,14 @@ fn fabEdit(edit: *const fn (layers: *std.ArrayList(layout.model.FabLayer), pi: u
 /// grid steps.
 fn addStampKind(name: []const u8, role: layout.model.GridRole, w: f64, h: f64, dy: f64) void {
     const g = contextGrid() orelse return;
-    const sh = state.model.gridShape(g.parent, g.index);
-    const proto_id = if (state.model.prototypes.items.len == 0) (act(.addPrototype, .{layout.model.TilePrototype{ .name = "Key", .tracks = &.{.{ .name = "top", .alignment = .centre }} }}) catch return) else state.model.prototypes.items[0].id;
+    const sh = doc.state.model.gridShape(g.parent, g.index);
+    const proto_id = if (doc.state.model.prototypes.items.len == 0) (act(.addPrototype, .{layout.model.TilePrototype{ .name = "Key", .tracks = &.{.{ .name = "top", .alignment = .centre }} }}) catch return) else doc.state.model.prototypes.items[0].id;
     // A second stamp of a kind is numbered ("Legends 2"): each has a name
     // of its own in the grid, to be told apart where it is chosen.
     var nb: [64]u8 = undefined;
     var free = name;
     var k: usize = 2;
-    while (for (state.model.gridsIn(g.parent)[g.index].stamps.items) |st| {
+    while (for (doc.state.model.gridsIn(g.parent)[g.index].stamps.items) |st| {
         if (std.mem.eql(u8, st.name, free)) break true;
     } else false) : (k += 1) free = std.fmt.bufPrint(&nb, "{s} {d}", .{ name, k }) catch return;
     _ = act(.addStamp, .{ g.parent, g.index, layout.model.Stamp{ .name = free, .prototype = proto_id, .role = role, .w = sh.stepX() * w, .h = sh.stepY() * h, .offset = .{ .x = 0, .y = sh.stepY() * dy } } }) catch {
@@ -20846,29 +20449,29 @@ fn addStampKind(name: []const u8, role: layout.model.GridRole, w: f64, h: f64, d
 
 /// The context prototype's art redrawn as a keycap from its insets.
 fn redrawPrototypeArt() void {
-    const id = switch (state.context) {
+    const id = switch (doc.state.context) {
         .prototype => |id| id,
         else => return,
     };
-    const p = state.model.proto(id).*;
+    const p = doc.state.model.proto(id).*;
     const art = layout.art.redrawKeycap(dvui.currentWindow().arena(), p, protoUnit(p)) catch return;
     act(.setPrototypeArt, .{ id, art }) catch {};
 }
 
 /// The context layer moved up or down among its space's.
 fn moveLayerOf(up: bool) void {
-    const l = switch (state.context) {
+    const l = switch (doc.state.context) {
         .layer => |l| l,
         else => return,
     };
-    state.context = .{ .layer = .{ .space = l.space, .index = act(.moveLayer, .{ l.space, l.index, up }) catch l.index } };
+    doc.state.context = .{ .layer = .{ .space = l.space, .index = act(.moveLayer, .{ l.space, l.index, up }) catch l.index } };
 }
 
 /// The legend font stepped to the next or the one before.
 fn stepFont(next: bool) void {
-    if (state.fonts.len == 0) return;
-    state.font_choice = if (next) (state.font_choice + 1) % state.fonts.len else (state.font_choice + state.fonts.len - 1) % state.fonts.len;
-    state.font_set = true;
+    if (doc.state.fonts.len == 0) return;
+    doc.state.font_choice = if (next) (doc.state.font_choice + 1) % doc.state.fonts.len else (doc.state.font_choice + doc.state.fonts.len - 1) % doc.state.fonts.len;
+    doc.state.font_set = true;
 }
 
 /// An object id as a button's argument, and back.
@@ -20882,8 +20485,8 @@ pub fn argId(arg: i32) ObjectId {
 
 /// The space whose layers the context shows: a frame's, else the canvas.
 fn contextSpace() usize {
-    return switch (state.context) {
-        .panel => |pi| state.model.spaceOf(pi),
+    return switch (doc.state.context) {
+        .panel => |pi| doc.state.model.spaceOf(pi),
         else => 0,
     };
 }
@@ -20891,7 +20494,7 @@ fn contextSpace() usize {
 /// The parameter that turns the selected construction curve's output on
 /// set from its field (Enter there, or its Set button).
 fn skSetPhysicalWhen() void {
-    const g = sk_pw_for orelse return;
+    const g = doc.sk_pw_for orelse return;
     const name = std.mem.trim(u8, std.mem.sliceTo(&sk_pw_text, 0), " ");
     if (name.len > 0 and !skl.expr.validName(name)) {
         tell("Not a parameter name. ");
@@ -20920,7 +20523,7 @@ fn skSetParam() void {
 
 /// The context prototype.
 fn contextPrototype() ?layout.model.PrototypeId {
-    return switch (state.context) {
+    return switch (doc.state.context) {
         .prototype => |id| id,
         else => null,
     };
@@ -20933,12 +20536,12 @@ fn focusCanvas() void {
 
 /// The Add rows, Add columns or Add track tool, on or off.
 fn tracksMode(major: layout.model.Major, kind: layout.model.TileRegion.Kind) void {
-    state.drag = null;
-    const on = state.tool == .add_tracks and tracks_tool.kind == kind and tracks_tool.major == major;
+    doc.state.drag = null;
+    const on = doc.state.tool == .add_tracks and tracks_tool.kind == kind and tracks_tool.major == major;
     if (on) {
-        state.tool = .select;
+        doc.state.tool = .select;
     } else {
-        state.tool = .add_tracks;
+        doc.state.tool = .add_tracks;
         tracks_tool.major = major;
         tracks_tool.kind = kind;
         // No keycap prototype made: tracks are of text unless a prototype
@@ -21088,9 +20691,9 @@ pub fn propName(name: []const u8) void {
 /// The object whose properties are shown (its measurements' units are
 /// kept by its ID); `.none` for what has none.
 fn measureOwner() layout.model.ObjectId {
-    const m = &state.model;
+    const m = &doc.state.model;
     const sp = m.spaces.items;
-    return switch (state.context) {
+    return switch (doc.state.context) {
         .panel => |pi| if (pi < m.panels.items.len) m.panels.items[pi].id else .none,
         .region => |r| if (m.hasParent(r.parent) and r.region < m.regionsIn(r.parent).len) m.regionsIn(r.parent)[r.region].id else .none,
         .grid => |g| if (m.hasParent(g.parent) and g.index < m.gridsIn(g.parent).len) m.gridsIn(g.parent)[g.index].id else .none,
@@ -21132,7 +20735,7 @@ fn measureKey(buf: []u8, id: []const u8) []const u8 {
 
 fn measureUnitGet(id: []const u8) ?layout.units.Unit {
     var buf: [256]u8 = undefined;
-    return state.model.measureUnit(measureKey(&buf, id));
+    return doc.state.model.measureUnit(measureKey(&buf, id));
 }
 
 /// A measurement's unit picked or typed: one undo step of its own.
@@ -21158,10 +20761,10 @@ fn worksheetProperties() !void {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
         defer row.deinit();
         propName("Name");
-        if (accepted.textField(@src(), state.model.sheet.name, .{ .expand = .horizontal, .font = styled(.theme(.body), state.model.sheet.default_name) }, .{}, accepted.nonEmpty)) |text| try act(.nameWorksheet, .{text});
+        if (accepted.textField(@src(), doc.state.model.sheet.name, .{ .expand = .horizontal, .font = styled(.theme(.body), doc.state.model.sheet.default_name) }, .{}, accepted.nonEmpty)) |text| try act(.nameWorksheet, .{text});
     }
 
-    const sheet = state.model.sheet;
+    const sheet = doc.state.model.sheet;
     const papers = layout.model.papers;
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
@@ -21260,11 +20863,11 @@ fn worksheetProperties() !void {
         }
     }
     if (changed) act(.setMargins, .{m}) catch {};
-    if (state.intrusions.len > 0) {
-        propValue("Ink in margins", false, "{d} text pieces", .{state.intrusions.len}, 70);
+    if (doc.state.intrusions.len > 0) {
+        propValue("Ink in margins", false, "{d} text pieces", .{doc.state.intrusions.len}, 70);
     }
-    if (state.panel_issues.len > 0) {
-        propValue("Out of compliance", false, "{d} panels", .{state.panel_issues.len}, 71);
+    if (doc.state.panel_issues.len > 0) {
+        propValue("Out of compliance", false, "{d} panels", .{doc.state.panel_issues.len}, 71);
     }
 }
 
@@ -21272,7 +20875,7 @@ fn worksheetProperties() !void {
 fn panelMargins(pi: usize) !void {
     const saved_group = pushGroup("panel.margins");
     defer popGroup(saved_group);
-    const panel = state.model.panels.items[pi];
+    const panel = doc.state.model.panels.items[pi];
     heading("Margins", .{}, 10);
     var m = panel.margins;
     var changed = false;
@@ -21303,19 +20906,19 @@ fn shapeParamLabel(name: []const u8) ?[]const u8 {
 /// an outline is not free): by panel index.
 var ink_cache: std.AutoHashMapUnmanaged(usize, geom.Region) = .empty;
 var ink_cache_rev: u64 = std.math.maxInt(u64);
-var ink_cache_gen: @TypeOf(doc_generation) = 0;
+var ink_cache_gen: @TypeOf(doc.doc_generation) = 0;
 var ink_cache_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
 
 fn inkRegionCached(pi: usize) ?geom.Region {
-    if (ink_cache_rev != state.model.revision or ink_cache_gen != doc_generation) {
+    if (ink_cache_rev != doc.state.model.revision or ink_cache_gen != doc.doc_generation) {
         ink_cache.clearRetainingCapacity();
         _ = ink_cache_arena.reset(.retain_capacity);
-        ink_cache_rev = state.model.revision;
-        ink_cache_gen = doc_generation;
+        ink_cache_rev = doc.state.model.revision;
+        ink_cache_gen = doc.doc_generation;
     }
     if (ink_cache.get(pi)) |o| return o;
-    const o = state.model.inkRegion(ink_cache_arena.allocator(), pi, 0.05) catch return null;
-    ink_cache.put(state.gpa, pi, o) catch {};
+    const o = doc.state.model.inkRegion(ink_cache_arena.allocator(), pi, 0.05) catch return null;
+    ink_cache.put(doc.state.gpa, pi, o) catch {};
     return o;
 }
 
@@ -21323,7 +20926,7 @@ fn inkRegionCached(pi: usize) ?geom.Region {
 /// container only).
 fn promotedPanels() usize {
     var n: usize = 0;
-    for (state.model.panels.items) |p| {
+    for (doc.state.model.panels.items) |p| {
         if (p.promoted) n += 1;
     }
     return n;
@@ -21338,7 +20941,7 @@ const wrap_names = [_][]const u8{ "Not at all", "Round its bounds", "Round its o
 fn shapedContainerProperties(pi: usize) void {
     const saved_group = pushGroup("panel.shape");
     defer popGroup(saved_group);
-    const panel = state.model.panels.items[pi];
+    const panel = doc.state.model.panels.items[pi];
     const sk = if (panel.construction) |*c| c else return;
     const obj = panel.object orelse return;
     const g = sk.groups.get(obj) catch return;
@@ -21379,15 +20982,15 @@ fn propFont(name: []const u8, n: usize) !void {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
     defer row.deinit();
     dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = label_width }, .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
-    if (state.fonts.len == 0) {
+    if (doc.state.fonts.len == 0) {
         dvui.labelNoFmt(@src(), "none found (fc-list)", .{}, .{});
         return;
     }
     const lifo = dvui.currentWindow().lifo();
-    const names = try lifo.alloc([]const u8, state.fonts.len);
+    const names = try lifo.alloc([]const u8, doc.state.fonts.len);
     defer lifo.free(names);
-    for (state.fonts, 0..) |f, i| names[i] = f.name;
-    if (tdropdown(@src(), names, .{ .choice = &state.font_choice }, .{}, .{ .expand = .horizontal, .max_size_content = .width(120), .font = styled(.theme(.body), !state.font_set) })) state.font_set = true;
+    for (doc.state.fonts, 0..) |f, i| names[i] = f.name;
+    if (tdropdown(@src(), names, .{ .choice = &doc.state.font_choice }, .{}, .{ .expand = .horizontal, .max_size_content = .width(120), .font = styled(.theme(.body), !doc.state.font_set) })) doc.state.font_set = true;
     keyIcon(@src(), "previous-font", dvui.entypo.chevron_left, 0, .{});
     keyIcon(@src(), "next-font", dvui.entypo.chevron_right, 0, .{});
 }
@@ -21396,35 +20999,35 @@ fn properties() !void {
     if (activeKind() == .sheet) return sheet_view.sheetViewProperties();
     // A manufacturing view: its plan, unless the plans or materials are
     // what was chosen in the Browser.
-    if (activeKind() == .manufacture) switch (state.context) {
+    if (activeKind() == .manufacture) switch (doc.state.context) {
         .plans, .plan, .materials, .material => {},
         else => return manufacture_view.planEditor(@fromBackingInt(@intCast(vl.views[vl.active].target))),
     };
-    if (sketch_edit != null) return sketchModeProperties();
+    if (doc.sketch_edit != null) return sketchModeProperties();
     // A constraint chosen in the Browser is the picked one.
-    if (state.context == .constraint) picked_constraint = state.context.constraint;
+    if (doc.state.context == .constraint) doc.picked_constraint = doc.state.context.constraint;
     if (pickedConstraintProperties()) return;
-    if (panel_edit != null) {
+    if (doc.panel_edit != null) {
         panelEditHeader();
-        if (panel_edit == null) return;
+        if (doc.panel_edit == null) return;
     }
     defer constraintProperties();
-    const on_canvas = state.context == .space;
-    const frame_root = switch (state.context) {
+    const on_canvas = doc.state.context == .space;
+    const frame_root = switch (doc.state.context) {
         .space => |si| si != 0,
         else => false,
     };
     // An expression edited on the canvas, a tile's slot or a run of a
     // flow: its section first, the same either way; what holds it after.
-    const expr_first = canvas_eq != null and exprTarget() != null;
+    const expr_first = doc.canvas_eq != null and exprTarget() != null;
     if (expr_first) try style_props.expressionProperties();
     // Its id is the context's kind, whatever the heading reads (a region
     // reads Track when it is one).
-    headingAs(if (frame_root) "frame" else if (on_canvas) "canvas" else @tagName(state.context), "{s}", .{if (frame_root) "Frame" else if (on_canvas) "Canvas" else state.context.kindName()}, 0);
+    headingAs(if (frame_root) "frame" else if (on_canvas) "canvas" else @tagName(doc.state.context), "{s}", .{if (frame_root) "Frame" else if (on_canvas) "Canvas" else doc.state.context.kindName()}, 0);
     // What the elements below are about: the context's kind.
-    setGroup("{s}", .{if (frame_root) "frame" else if (on_canvas) "canvas" else contextGroup(state.context)});
+    setGroup("{s}", .{if (frame_root) "frame" else if (on_canvas) "canvas" else contextGroup(doc.state.context)});
     setBase();
-    switch (state.context) {
+    switch (doc.state.context) {
         .file => {
             // The file's name is its path, set by saving; it is not a property.
             propValue("Saved", true, "not yet", .{}, 1);
@@ -21432,16 +21035,16 @@ fn properties() !void {
         },
         .worksheet => {
             try worksheetProperties();
-            propText("Panels", "{d}", .{state.model.panels.items.len}, 3);
-            propText("Tiles", "{d}", .{state.model.tiles.items.len}, 4);
+            propText("Panels", "{d}", .{doc.state.model.panels.items.len}, 3);
+            propText("Tiles", "{d}", .{doc.state.model.tiles.items.len}, 4);
             try propFont("Legend font", 5);
         },
-        .space => |si| if (si < state.model.spaces.items.len) {
-            if (state.model.isCanvas(si)) try canvasProperties() else try frameProperties(si);
+        .space => |si| if (si < doc.state.model.spaces.items.len) {
+            if (doc.state.model.isCanvas(si)) try canvasProperties() else try frameProperties(si);
         },
         .table => |t| browser_pane.canvasTableProperties(t.parent, t.id),
         .panel => |pi| {
-            const panel = state.model.panels.items[pi];
+            const panel = doc.state.model.panels.items[pi];
             if (textProp("Name", panel.name, 1)) |name| actM(mergeKey(.{ "panel name", pi }), .renamePanel, .{ pi, name }) catch {};
             // Typed exactly: where it sits (bottom left, mm) and, for a
             // rectangle, how big it is.
@@ -21471,7 +21074,7 @@ fn properties() !void {
             actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
             panelFoldProps(pi);
             if (panel.sketch != .none) sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
-            if (state.model.spaces.items.len > 0) if (layerChoice(state.model.spaceOf(pi), panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
+            if (doc.state.model.spaces.items.len > 0) if (layerChoice(doc.state.model.spaceOf(pi), panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
             var cutouts: usize = 0;
             for (panel.art.items) |pa| {
                 if (pa.cutout) cutouts += 1;
@@ -21483,18 +21086,18 @@ fn properties() !void {
                 if (i.ink_outside > 0) propText("Issue", "ink area {d:.2} mm in margin", .{i.ink_outside}, 21);
             }
             try propFont("Legend font", 5);
-            if (panel_edit == null) actionButton(@src(), "panel.edit", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
+            if (doc.panel_edit == null) actionButton(@src(), "panel.edit", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
             try panelGrids(pi);
             try panelFab(pi);
-            if (state.model.has_sheet) return;
+            if (doc.state.model.has_sheet) return;
             actionButton(@src(), "panel.release", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         },
         .region => |r| {
-            if (state.model.isReading(r.parent, r.region)) {
+            if (doc.state.model.isReading(r.parent, r.region)) {
                 flow_view.galleyProperties(r.parent, r.region);
                 return;
             }
-            const region = state.model.regionsIn(r.parent)[r.region];
+            const region = doc.state.model.regionsIn(r.parent)[r.region];
             if (textProp(asElement("track.name"), region.name, 1)) |name| actM(mergeKey(.{ "track name", r.parent, r.region }), .renameRegion, .{ r.parent, r.region, name }) catch {};
             if (region.ring) |g| {
                 closedTrackProperties(r.parent, r.region, region, g);
@@ -21534,9 +21137,9 @@ fn properties() !void {
                 if (flow_view.flowStyled(r.parent, r.region) == null) flow_view.leadingProps(r.parent, r.region);
             } else propText(asElement("track.pitch"), "{d:.2} mm", .{region.pitch}, 4);
             if (!is_track) propText(elementLabel("track.rows", if (region.major() == .row) null else "Columns"), "{d}", .{flow_edit.tracksIn(r.parent, r.region).len}, 5);
-            const head = state.model.threadHead(r.parent, r.region);
+            const head = doc.state.model.threadHead(r.parent, r.region);
             const is_head = head.parent.eql(r.parent) and head.region == r.region;
-            propText(asElement("track.items"), "{d}{s}", .{ state.model.flowItems(head.parent, head.region).len, if (!is_head) " in its flow" else "" }, 8);
+            propText(asElement("track.items"), "{d}{s}", .{ doc.state.model.flowItems(head.parent, head.region).len, if (!is_head) " in its flow" else "" }, 8);
             if (region.style == null) {
                 // Its keys named in flow order: the prefix, then 1, 2 …
                 const prefix = key_name_prefix[0..key_name_prefix_len];
@@ -21550,8 +21153,8 @@ fn properties() !void {
             if (placedOf(r.parent)) |pl| for (pl.issues) |i| {
                 if (i.kind == .region_outside and i.region == r.region) propText(asElement("track.outside-issue"), "{d:.2} mm past the panel", .{i.amount}, 7);
             };
-            if (region.prototype) |pid| if (state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{state.model.proto(pid).name}, 6);
-            if (region.style) |sid| if (state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ state.model.textStyle(sid).name, region.pitch }, 9);
+            if (region.prototype) |pid| if (doc.state.model.protoIndex(pid) != null) propText(asElement("track.prototype"), "{s}", .{doc.state.model.proto(pid).name}, 6);
+            if (region.style) |sid| if (doc.state.model.styleIndex(sid) != null) propText(asElement("track.style"), "{s}, one line ({d:.2} mm)", .{ doc.state.model.textStyle(sid).name, region.pitch }, 9);
             // A region's rows (or columns) as tracks of their own, where
             // they are now, its flow running on through them.
             if (!is_track) {
@@ -21574,8 +21177,8 @@ fn properties() !void {
             const member = if (pt) |x| x.member else r.region;
             const on = if (pt) |x| x.parent else r.parent;
             // A track that no longer exists shows nothing.
-            if (!state.model.hasParent(on) or member >= state.model.regionsIn(on).len) return;
-            const region = state.model.regionsIn(on)[member];
+            if (!doc.state.model.hasParent(on) or member >= doc.state.model.regionsIn(on).len) return;
+            const region = doc.state.model.regionsIn(on)[member];
             propText(trackWord(region.major()), "{d} of {d} in {s}", .{ (if (pt) |x| x.local else r.row) + 1, flow_edit.tracksIn(on, member).len, region.name }, 1);
             var where_buf: [96]u8 = undefined;
             propText("Placed", "{s}", .{trackWhere(&where_buf, r.parent, r.region, r.row)}, 2);
@@ -21609,7 +21212,7 @@ fn properties() !void {
         .reference3d => |i| reference3dProperties(i),
         .generated => |id| gen_objects.generatedProperties(id),
         .grid => |g| try gridProperties(g.parent, g.index),
-        .prototypes => propText("Prototypes", "{d}", .{state.model.prototypes.items.len}, 1),
+        .prototypes => propText("Prototypes", "{d}", .{doc.state.model.prototypes.items.len}, 1),
         .prototype => |id| {
             try prototypeProperties(id);
             prototypeSketch(id);
@@ -21619,7 +21222,7 @@ fn properties() !void {
         .sheets => sheet_view.sheetsProperties(),
         .styles => try style_props.stylesProperties(),
         .style => |sid| try style_props.styleProperties(sid),
-        .templates => propText("Style templates", "{d}", .{state.model.templates.items.len}, 1),
+        .templates => propText("Style templates", "{d}", .{doc.state.model.templates.items.len}, 1),
         .template => |id| try flow_view.templateProperties(id),
         .processes => manufacture_view.processesProperties(),
         .process => |id| manufacture_view.processProperties(id),
@@ -21695,11 +21298,11 @@ fn extensionProperties(i: usize) void {
 fn tileProperties(id: TileId) !void {
     const saved_group = pushGroup("tile");
     defer popGroup(saved_group);
-    const t = state.model.tileConst(id);
+    const t = doc.state.model.tileConst(id);
     propText("Designator", "{s}", .{t.designator}, 1);
-    if (t.made) |md| if (state.model.sheetIndex(md.sheet)) |si| {
+    if (t.made) |md| if (doc.state.model.sheetIndex(md.sheet)) |si| {
         // A build sheet's piece: its sheet, row and copy.
-        const sh = state.model.sheets.items[si];
+        const sh = doc.state.model.sheets.items[si];
         for (sh.rows.items, 0..) |r, ri| if (r.id == md.row) {
             const n = layout.Model.buildQuantity(&sh, &sh.rows.items[ri]);
             propText("Made from", "{s}, row {s} (copy {d} of {d})", .{ sh.name, r.key, md.copy + 1, n }, 2);
@@ -21709,14 +21312,14 @@ fn tileProperties(id: TileId) !void {
     };
     // Its u, for its measurements in u: its prototype's, in its track.
     accepted.u_mm = blk: {
-        const pidx = state.model.protoIndex(t.prototype) orelse break :blk null;
-        const at = flowPosOf(id) orelse break :blk state.model.prototypes.items[pidx].unit;
-        const rs = state.model.regionsIn(at.parent);
+        const pidx = doc.state.model.protoIndex(t.prototype) orelse break :blk null;
+        const at = flowPosOf(id) orelse break :blk doc.state.model.prototypes.items[pidx].unit;
+        const rs = doc.state.model.regionsIn(at.parent);
         if (at.region >= rs.len) break :blk null;
-        break :blk state.model.prototypes.items[pidx].unitIn(rs[at.region].pitch);
+        break :blk doc.state.model.prototypes.items[pidx].unitIn(rs[at.region].pitch);
     };
     defer accepted.u_mm = null;
-    const on_grid = state.model.gridInstanceOf(id);
+    const on_grid = doc.state.model.gridInstanceOf(id);
     if (on_grid) |at| try instanceProperties(at.parent, at.grid, at.index);
     if (on_grid == null) {
         try sizeProperty(id, .horizontal);
@@ -21730,7 +21333,7 @@ fn tileProperties(id: TileId) !void {
         propText("Row", "{d}", .{pt.row + 1}, 5);
     }
     if (on_grid == null) if (flowPosOf(id)) |at| {
-        const gap = state.model.flowItems(at.parent, at.region)[at.index].gap;
+        const gap = doc.state.model.flowItems(at.parent, at.region)[at.index].gap;
         if (numberProp("Gap before, u", gap, 0, 1000, 8)) |v| actM(mergeKey(.{ "tile gap", id }), .setItemGap, .{ at.parent, at.region, at.index, v }) catch {};
     };
 
@@ -21739,20 +21342,20 @@ fn tileProperties(id: TileId) !void {
         defer row.deinit();
         propName("Prototype");
         const lifo = dvui.currentWindow().lifo();
-        const names = try lifo.alloc([]const u8, state.model.prototypes.items.len);
+        const names = try lifo.alloc([]const u8, doc.state.model.prototypes.items.len);
         defer lifo.free(names);
-        for (state.model.prototypes.items, names) |p, *nm| nm.* = p.name;
+        for (doc.state.model.prototypes.items, names) |p, *nm| nm.* = p.name;
         var choice: usize = protoPos(t.prototype);
-        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and state.model.prototypes.items[choice].id != t.prototype) {
-            try act(.setTilePrototype, .{ id, state.model.prototypes.items[choice].id });
+        if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and doc.state.model.prototypes.items[choice].id != t.prototype) {
+            try act(.setTilePrototype, .{ id, doc.state.model.prototypes.items[choice].id });
         }
     }
 
-    for (state.model.prototypeOf(id).tracks, 0..) |tt, k| {
+    for (doc.state.model.prototypeOf(id).tracks, 0..) |tt, k| {
         const n = 3000 + k * 10;
         headingAs(scopeId("tile.slot", tt.name), "Track {s}", .{tt.name}, n);
         const arena = dvui.currentWindow().arena();
-        const text = state.model.tileTrackText(arena, id, tt.id) catch "";
+        const text = doc.state.model.tileTrackText(arena, id, tt.id) catch "";
         var te = dvui.textEntry(@src(), .{ .text_initial = text, .multiline = true }, .{
             .expand = .horizontal,
             .min_size_content = .{ .h = 40 },
@@ -21762,14 +21365,14 @@ fn tileProperties(id: TileId) !void {
         const offered = accepted.accept(te, text);
         const focused = te.data().id == dvui.focusedWidgetId();
         te.deinit();
-        if (focused) expr_track = tt.id;
+        if (focused) doc.expr_track = tt.id;
         if (offered) |now| try act(.setTileTrackText, .{ id, tt.id, now });
         propText("Runs", "{s}, {s}", .{ if (tt.major == .row) "in rows" else "down columns, a character at a time", @tagName(tt.alignment) }, n + 1);
         if (found) |f| {
             if (placedOf(f.parent)) |pl| for (pl.issues, 0..) |i, q| if (i.tile == id and i.slot == k) {
                 propText("Issue", "{s}", .{@tagName(i.kind)}, n + 2 + @min(q, 5));
             };
-            for (state.intrusions) |i| if (i.tile == id and i.slot == k) {
+            for (doc.state.intrusions) |i| if (i.tile == id and i.slot == k) {
                 propText("Issue", "ink {d:.2} mm into the sheet margin", .{i.amount}, n + 8);
             };
         }
@@ -21778,11 +21381,11 @@ fn tileProperties(id: TileId) !void {
 
 /// Where tile `id` is in a flow: the flow's first track and its index.
 fn flowPosOf(id: TileId) ?struct { parent: Parent, region: usize, index: usize } {
-    for (0..state.model.parentCount()) |pk| for (0..state.model.regionsIn(state.model.parentAt(pk)).len) |ri| {
-        const pi = state.model.parentAt(pk);
-        const head = state.model.threadHead(pi, ri);
+    for (0..doc.state.model.parentCount()) |pk| for (0..doc.state.model.regionsIn(doc.state.model.parentAt(pk)).len) |ri| {
+        const pi = doc.state.model.parentAt(pk);
+        const head = doc.state.model.threadHead(pi, ri);
         if (!head.parent.eql(pi) or head.region != ri) continue;
-        for (state.model.flowItems(pi, ri), 0..) |item, k| if (item.tileOf()) |t| {
+        for (doc.state.model.flowItems(pi, ri), 0..) |item, k| if (item.tileOf()) |t| {
             if (t == id) return .{ .parent = pi, .region = ri, .index = k };
         };
     };
@@ -21796,7 +21399,7 @@ fn flowPosOf(id: TileId) ?struct { parent: Parent, region: usize, index: usize }
 fn prototypeProperties(id: layout.model.PrototypeId) !void {
     const saved_group = pushGroup("prototype");
     defer popGroup(saved_group);
-    const p = state.model.proto(id).*;
+    const p = doc.state.model.proto(id).*;
     // Whole-prototype changes go through one copy, set once at the end.
     var next_proto = p;
     var proto_changed = false;
@@ -21804,7 +21407,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
         next_proto.name = name;
         proto_changed = true;
     }
-    propText("Used by", "{d} tiles", .{state.model.prototypeUses(id)}, 2);
+    propText("Used by", "{d} tiles", .{doc.state.model.prototypeUses(id)}, 2);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 3 });
         defer row.deinit();
@@ -21946,7 +21549,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 const c = tt.colour orelse layout.art.Color{ .r = 0, .g = 0, .b = 0 };
                 const shown = std.fmt.bufPrint(&hb, "#{x:0>2}{x:0>2}{x:0>2}", .{ c.r, c.g, c.b }) catch "";
                 if (textProp("Colour", shown, n * 8 + 6)) |typed| {
-                    if (state.model.colourOf(typed)) |col| {
+                    if (doc.state.model.colourOf(typed)) |col| {
                         next.colour = col;
                         changed = true;
                     } else tell("Not a colour: a CSS name (crimson), #rrggbb, or a document colour's name. ");
@@ -21980,7 +21583,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
         var hb: [16]u8 = undefined;
         const shown = std.fmt.bufPrint(&hb, "#{x:0>2}{x:0>2}{x:0>2}", .{ sl.color.r, sl.color.g, sl.color.b }) catch "";
         if (textProp("Default colour", shown, n + 1)) |typed| {
-            if (state.model.colourOf(typed)) |col| {
+            if (doc.state.model.colourOf(typed)) |col| {
                 const list = ar.dupe(layout.model.ColourSlot, p.colours) catch return;
                 list[k].color = col;
                 act(.setPrototypeColours, .{ id, list }) catch {};
@@ -22053,7 +21656,7 @@ fn protoUnit(p: layout.model.TilePrototype) f64 {
 /// indent after hard breaks, and the gap between rows the path makes.
 /// A caption's leader: its connection's properties.
 fn captionConnectorProperties(caption: ObjectId) void {
-    for (state.model.sketches.items, 0..) |it, ski| for (it.captions.items) |sc| {
+    for (doc.state.model.sketches.items, 0..) |it, ski| for (it.captions.items) |sc| {
         if (sc.id == caption) return connectionProperties(ski, sc.connector);
     };
 }
@@ -22063,7 +21666,7 @@ fn captionConnectorProperties(caption: ObjectId) void {
 /// (none: annotation) and end marks, which every connection in that style
 /// shares.
 fn connectionProperties(ski: usize, ci: u32) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const saved_group = pushGroup("connector");
     defer popGroup(saved_group);
     if (ski >= m.sketches.items.len) return;
@@ -22144,7 +21747,7 @@ fn connectionProperties(ski: usize, ci: u32) void {
 /// The composite object (a polygon, an array) a selected piece of the
 /// sketch belongs to, if any.
 fn skSelectedObject(it: SkPlace) ?skl.GroupId {
-    for (sk_sel.items) |p| {
+    for (doc.sk_sel.items) |p| {
         const g: skl.GeomId = switch (p) {
             .curve => |c| c,
             .point => |r| r.geom,
@@ -22202,14 +21805,14 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
                 // A macro's count goes no lower than its bindings along
                 // that run need (the owner, 2026-11-28): fewer, and some
                 // must be removed by hand first.
-                const floor: f64 = if (skl.composite.isMacro(g.kind)) @floatFromInt((if (sketch_edit) |r| state.model.objectCountFloor(dvui.currentWindow().arena(), r.sketch, obj, f.prop) else skl.composite.countFloor(it.sketch, dvui.currentWindow().arena(), obj, f.prop, &.{})) catch 1) else f.min;
+                const floor: f64 = if (skl.composite.isMacro(g.kind)) @floatFromInt((if (doc.sketch_edit) |r| doc.state.model.objectCountFloor(dvui.currentWindow().arena(), r.sketch, obj, f.prop) else skl.composite.countFloor(it.sketch, dvui.currentWindow().arena(), obj, f.prop, &.{})) catch 1) else f.min;
                 const too_few = n != v and n < floor;
                 // Told once for the value typed, not every frame it stays.
                 const told = sk_floor_told != null and sk_floor_told.?[0] == k and sk_floor_told.?[1] == n;
                 if (too_few and !told) {
                     sk_floor_told = .{ k, n };
                     tell(std.fmt.bufPrint(&sk_floor_buf, "Its bindings need at least {d} {s}: remove bindings first to go lower. ", .{ floor, f.prop }) catch "Too few for its bindings. ");
-                    sk_note = state.status;
+                    sk_note = doc.state.status;
                     sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
                 }
                 const set = n != v and !too_few and skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null;
@@ -22219,23 +21822,23 @@ fn objectProperties(it: SkPlace, obj: skl.GroupId) void {
                 // A macro's chosen pieces and bind points name indices that
                 // have just moved: they leave the selection.
                 if (set and skl.composite.isMacro(g.kind)) if (skl.composite.macroGeometry(it.sketch, obj)) |m| {
-                    var k2: usize = sk_sel.items.len;
+                    var k2: usize = doc.sk_sel.items.len;
                     while (k2 > 0) {
                         k2 -= 1;
-                        const stale = switch (sk_sel.items[k2]) {
+                        const stale = switch (doc.sk_sel.items[k2]) {
                             .piece => |pf| pf.geom == m,
                             .point => |pr| pr.geom == m and pr.role == .node,
                             else => false,
                         };
-                        if (stale) _ = sk_sel.orderedRemove(k2);
+                        if (stale) _ = doc.sk_sel.orderedRemove(k2);
                     }
                     // The object stays in Properties.
-                    if (sk_sel.items.len == 0) skSelectObject(it.sketch, obj, false, null);
+                    if (doc.sk_sel.items.len == 0) skSelectObject(it.sketch, obj, false, null);
                 };
                 if (set and !skl.composite.isMacro(g.kind)) {
                     // Made again: its old pieces are gone, so one of its
                     // new ones is chosen, keeping it in Properties.
-                    sk_sel.clearRetainingCapacity();
+                    doc.sk_sel.clearRetainingCapacity();
                     if (skItem()) |now| skSelectObject(now.sketch, obj, false, null);
                 }
             }
@@ -22265,7 +21868,7 @@ fn libraryProperties(it: SkPlace, obj: skl.GroupId) void {
             if (@abs(want - v) > 1e-12) {
                 if (skEdit(.{ .param_apply = .{ .object = obj, .param = id, .value = want } }) == null) {
                     tell(std.fmt.bufPrint(&sk_floor_buf, "{s} cannot be {d}: a dimension holds it otherwise, or the shape cannot take it. ", .{ p.name, nv }) catch "That value cannot be applied. ");
-                    sk_note = state.status;
+                    sk_note = doc.state.status;
                     sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
                 }
                 return;
@@ -22288,7 +21891,7 @@ fn pictureNamed(p: layout.model.TilePrototype, name: []const u8) bool {
 /// and how its frame is held to its window (the quick starts, each only
 /// constraints added).
 fn pictureProperties(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const a = dvui.currentWindow().arena();
     const link = it.sketch.pictureLink(obj);
     const name = if (link) |l| l.name else "";
@@ -22339,7 +21942,7 @@ var plink: struct { sketch: usize = 0, object: u32 = 0, param: usize = 0, sheet:
 /// built-ins the document has no copy of yet ("Built-in: …"); `ids`
 /// gets each one's sheet ID (`.none` for a built-in, `builtin` its id).
 fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *std.ArrayList(layout.model.ObjectId), builtins: *std.ArrayList([]const u8)) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     for (m.sheets.items) |sh| if (sh.data) {
         names.append(ar, sh.name) catch return;
         ids.append(ar, sh.id) catch return;
@@ -22361,7 +21964,7 @@ fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *s
 /// 2026-11-28): each link, how it stands, and Unlink; then the choices
 /// to link one (parameter, sheet, row, column) and Link.
 fn paramLinks(it: SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const index = m.sketchIndex(it.item.id) orelse return;
     const ar = dvui.currentWindow().arena();
     if (plink.sketch != index or plink.object != obj) plink = .{ .sketch = index, .object = obj };
@@ -22712,7 +22315,7 @@ fn dialProperties(it: SkPlace, obj: skl.GroupId) void {
         const v: f64 = @floatFromInt(f.value);
         if (numberProp(f.label, v, f.min, 1000, 9740 + k)) |nv| {
             const n = @round(nv);
-            const floor: f64 = @floatFromInt((if (sketch_edit) |r| state.model.objectCountFloor(ar, r.sketch, obj, f.prop) else skl.composite.countFloor(it.sketch, ar, obj, f.prop, &.{})) catch 0);
+            const floor: f64 = @floatFromInt((if (doc.sketch_edit) |r| doc.state.model.objectCountFloor(ar, r.sketch, obj, f.prop) else skl.composite.countFloor(it.sketch, ar, obj, f.prop, &.{})) catch 0);
             if (n != v and n < floor) {
                 tell(std.fmt.bufPrint(&sk_floor_buf, "Its bindings need at least {d} there: remove bindings first to go lower. ", .{floor}) catch "Too few for its bindings. ");
             } else if (n != v and skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null) {
@@ -22720,7 +22323,7 @@ fn dialProperties(it: SkPlace, obj: skl.GroupId) void {
                 refreshProblems();
                 // Its chosen bind points and pieces name indices that have
                 // just moved: the object alone stays chosen.
-                sk_sel.clearRetainingCapacity();
+                doc.sk_sel.clearRetainingCapacity();
                 if (skItem()) |now| skSelectObject(now.sketch, obj, false, null);
             }
         }
@@ -22729,14 +22332,14 @@ fn dialProperties(it: SkPlace, obj: skl.GroupId) void {
     next_element = "object.clockwise";
     if (tcheckbox(@src(), &cw, comptime elements.get("object.clockwise").label, .{ .id_extra = 9743 })) _ = skEdit(.{ .object_prop = .{ .object = obj, .name = "clockwise", .value = if (cw) 1 else 0 } });
     // Its labels: from a sheet's column.
-    const index = if (sketch_edit) |r| r.sketch else return;
-    const d = state.model.dialOf(index, obj);
+    const index = if (doc.sketch_edit) |r| r.sketch else return;
+    const d = doc.state.model.dialOf(index, obj);
     var names: std.ArrayList([]const u8) = .empty;
     var which: std.ArrayList([2]usize) = .empty;
     names.append(ar, "None") catch return;
     which.append(ar, .{ 0, 0 }) catch return;
     var cur: usize = 0;
-    for (state.model.sheets.items, 0..) |sh, si| for (sh.columns.items, 0..) |col, ci| {
+    for (doc.state.model.sheets.items, 0..) |sh, si| for (sh.columns.items, 0..) |col, ci| {
         const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col }) catch continue;
         if (d) |x| if (x.sheet == sh.id and x.col == ci) {
             cur = names.items.len;
@@ -22749,12 +22352,12 @@ fn dialProperties(it: SkPlace, obj: skl.GroupId) void {
         const key = mergeKey(.{ "dial labels", index, obj, k });
         const style = if (d) |x| x.style else labelStyleIn(key) catch return;
         const pitch = if (d) |x| x.pitch else styleLinePitch(style) orelse styleLinePitch(null) orelse 4;
-        const sheet: layout.model.ObjectId = if (k == 0) .none else state.model.sheets.items[which.items[k][0]].id;
+        const sheet: layout.model.ObjectId = if (k == 0) .none else doc.state.model.sheets.items[which.items[k][0]].id;
         _ = actM(key, .setDialLabels, .{ index, obj, sheet, which.items[k][1], style, pitch, if (d) |x| x.length else 3 * pitch }) catch {
             tell("The dial's labels could not be set. ");
         };
     }
-    const now = state.model.dialOf(index, obj) orelse return;
+    const now = doc.state.model.dialOf(index, obj) orelse return;
     if (now.sheet == .none) return;
     const stands = [_][]const u8{ "Upright", "Along its tangent" };
     next_element = "object.labels";
@@ -22774,7 +22377,7 @@ fn dialProperties(it: SkPlace, obj: skl.GroupId) void {
 }
 
 fn skSelectedConnection(it: SkPlace) ?u32 {
-    for (sk_sel.items) |p| {
+    for (doc.sk_sel.items) |p| {
         const g: skl.GeomId = switch (p) {
             .curve => |c| c,
             .point => |r| r.geom,
@@ -22794,7 +22397,7 @@ fn skSelectedConnection(it: SkPlace) ?u32 {
 /// selected point if there is one.
 fn skConnect() void {
     const it = skItem() orelse return;
-    const ski = sketch_edit.?.sketch;
+    const ski = doc.sketch_edit.?.sketch;
     const From = layout.model.sketch_.connector.From;
     var from: From = .{ .free = .{ .at = .{ .x = 0, .y = 0 }, .angle = std.math.pi / 4.0 } };
     var to: ?skl.PointRef = null;
@@ -22812,42 +22415,42 @@ fn skConnect() void {
         .point => |r| to = r,
         else => {},
     };
-    const key = mergeKey(.{ "connect", ski, state.model.revision });
+    const key = mergeKey(.{ "connect", ski, doc.state.model.revision });
     const ci = actM(key, .addConnection, .{ it.item.id, from, to, layout.model.sketch_.connector.Kind.segments }) catch |err| {
         tell(if (err == error.NotOnACurve) "Connect: from a point, a side, a circle or an arc (or nothing selected: from nowhere). " else "The connection could not be made. ");
         return;
     };
     // The new connection selected: its path's first piece.
-    const c = state.model.sketches.items[ski].sketch.connectors.items[ci];
-    sk_sel.clearRetainingCapacity();
-    if (c.path.items.len > 0) sk_sel.append(state.gpa, .{ .curve = c.path.items[0] }) catch {};
+    const c = doc.state.model.sketches.items[ski].sketch.connectors.items[ci];
+    doc.sk_sel.clearRetainingCapacity();
+    if (c.path.items.len > 0) doc.sk_sel.append(doc.state.gpa, .{ .curve = c.path.items[0] }) catch {};
     tell("Connection made: its kind, marks and style in Properties. ");
 }
 
 /// A new plain prototype with one track and keycap art, made the context.
 fn addPrototype() !void {
     var name_buf: [32]u8 = undefined;
-    const name = state.model.freshName(&name_buf, .prototypes, "Prototype");
+    const name = doc.state.model.freshName(&name_buf, .prototypes, "Prototype");
     var p: layout.model.TilePrototype = .{
         .name = name,
         .unit = 19.05,
         .body_inset = .all(0.5),
         .face_inset = .all(2),
         // In the document's first style, as `ensurePrototype` makes one.
-        .tracks = &.{.{ .name = "top", .style = if (state.model.styles.items.len > 0) state.model.styles.items[0].id else try labelStyle(), .place = .{ .inset = .all(0.8) } }},
+        .tracks = &.{.{ .name = "top", .style = if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else try labelStyle(), .place = .{ .inset = .all(0.8) } }},
     };
     p.art = try layout.art.redrawKeycap(dvui.currentWindow().arena(), p, protoUnit(p));
     const id = try act(.addPrototype, .{p});
-    state.context = .{ .prototype = id };
+    doc.state.context = .{ .prototype = id };
 }
 
 fn duplicatePrototype(id: layout.model.PrototypeId) !void {
     var name_buf: [64]u8 = undefined;
     var ib: [96]u8 = undefined;
     var cb: [100]u8 = undefined;
-    const stem = std.fmt.bufPrint(&cb, "{s}Copy", .{layout.names.identifier(&ib, state.model.proto(id).name, "Prototype")}) catch "PrototypeCopy";
-    const name = state.model.freshOrSame(&name_buf, .prototypes, stem, "PrototypeCopy");
-    state.context = .{ .prototype = try act(.duplicatePrototype, .{ id, name }) };
+    const stem = std.fmt.bufPrint(&cb, "{s}Copy", .{layout.names.identifier(&ib, doc.state.model.proto(id).name, "Prototype")}) catch "PrototypeCopy";
+    const name = doc.state.model.freshOrSame(&name_buf, .prototypes, stem, "PrototypeCopy");
+    doc.state.context = .{ .prototype = try act(.duplicatePrototype, .{ id, name }) };
 }
 
 pub fn textProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
@@ -22934,8 +22537,8 @@ pub fn bandProps(what: []const u8, own: ?process.Band, derived: process.Band, n:
 /// along that axis, a fixed 1 u where it may not grow, or the value alone
 /// where any size goes. A size outside the rules stays listed, marked.
 fn sizeProperty(id: TileId, axis: enum { horizontal, vertical }) !void {
-    const t = state.model.tileConst(id);
-    const proto = state.model.prototypeOf(id);
+    const t = doc.state.model.tileConst(id);
+    const proto = doc.state.model.prototypeOf(id);
     const horizontal = axis == .horizontal;
     const name = if (horizontal) "Width" else "Height";
     const size = if (horizontal) t.w else t.h;
@@ -23007,7 +22610,7 @@ fn statusContent() void {
     var missing: usize = 0;
     var lacking: usize = 0;
     var overflow: usize = 0;
-    for (state.solved.items) |*p| {
+    for (doc.state.solved.items) |*p| {
         tiles += p.tiles.len;
         labels += p.labels.len;
         for (p.issues) |i| switch (i.kind) {
@@ -23022,9 +22625,9 @@ fn statusContent() void {
 
     var pos_buf: [64]u8 = undefined;
     const u = docUnits();
-    const pos = if (state.mouse) |m_sheet| blk: {
+    const pos = if (doc.state.mouse) |m_sheet| blk: {
         // Shown as the rulers count: from the ruler origin (a canvas's own).
-        const m = if (openCanvas()) m_sheet else state.model.sheet.toRuler(m_sheet);
+        const m = if (openCanvas()) m_sheet else doc.state.model.sheet.toRuler(m_sheet);
         const k = u.perMm();
         break :blk switch (u) {
             .mm => std.fmt.bufPrint(&pos_buf, "x {d:.2}   y {d:.2} mm", .{ m.x * k, m.y * k }),
@@ -23048,25 +22651,25 @@ fn statusContent() void {
     // hue for faults.
     {
         var b1: [80]u8 = undefined;
-        const out = state.panel_issues.len;
+        const out = doc.state.panel_issues.len;
         statusSegment(std.fmt.bufPrint(&b1, "{d} panels{s}", .{ promotedPanels(), if (out > 0) std.fmt.bufPrint(b1[40..], " · {d} out of compliance", .{out}) catch "" else "" }) catch "", if (out > 0) status_amber else status_green, 1);
         var b2: [64]u8 = undefined;
         statusSegment(std.fmt.bufPrint(&b2, "{d} tiles · {d} text pieces", .{ tiles, labels }) catch "", null, 2);
         var b3: [200]u8 = undefined;
         var flags_buf: [40]u8 = undefined;
-        const layer_flags = if (state.layer_issues.len > 0) std.fmt.bufPrint(&flags_buf, " · {d} layer flag{s}", .{ state.layer_issues.len, if (state.layer_issues.len == 1) "" else "s" }) catch "" else "";
+        const layer_flags = if (doc.state.layer_issues.len > 0) std.fmt.bufPrint(&flags_buf, " · {d} layer flag{s}", .{ doc.state.layer_issues.len, if (doc.state.layer_issues.len == 1) "" else "s" }) catch "" else "";
         // Only when there are any: bold or italic the font lacks.
         var lack_buf: [48]u8 = undefined;
         const lack = if (lacking > 0) std.fmt.bufPrint(&lack_buf, " · {d} lacking bold/italic", .{lacking}) catch "" else "";
-        const faults = missing + overflow + state.intrusions.len + state.layer_issues.len + lacking;
+        const faults = missing + overflow + doc.state.intrusions.len + doc.state.layer_issues.len + lacking;
         statusSegment(std.fmt.bufPrint(&b3, "{d} missing glyphs{s} · {d} overflows · {d} in margins{s}{s}", .{
-            missing, lack, overflow, state.intrusions.len, layer_flags,
-            if (catching_up) " · reflowing flows…" else "",
-        }) catch "", if (catching_up) status_idle else if (faults > 0) colors.overflow else status_green, 3);
+            missing, lack, overflow, doc.state.intrusions.len, layer_flags,
+            if (doc.catching_up) " · reflowing flows…" else "",
+        }) catch "", if (doc.catching_up) status_idle else if (faults > 0) colors.overflow else status_green, 3);
     }
 
-    const hint = switch (if (sk_xf and sketch_edit != null) .transform else state.tool) {
-        .select => state.status,
+    const hint = switch (if (sk_xf and doc.sketch_edit != null) .transform else doc.state.tool) {
+        .select => doc.state.status,
         .add_panel => "Add panel: drag out its outline · Esc cancels",
         .add_art => if (shape_kind == .polygon) "Add polygon: click each corner; click the first again, or Enter, to close · Esc cancels" else "Add shape: drag out its box · Esc cancels",
         .select_area => "Select area: drag around the objects to pick · Esc cancels",
@@ -23083,14 +22686,14 @@ fn statusContent() void {
         else
             std.fmt.allocPrint(dvui.currentWindow().arena(), "Add array: drag out its {d} × {d} cells · Esc cancels", .{ array_tool.cols, array_tool.rows })) catch "Add array: drag out its cells · Esc cancels",
         .insert_figure => "Insert figure: drag out its size (its proportions kept), or click for its own size · Esc cancels",
-        .constrain => if (constrain_first == null) "Constrain: click an edge, center line or origin line of what is to move · Esc cancels" else "Constrain: click what it keeps to (its own, a peer's, or the parent's) · Esc cancels",
+        .constrain => if (doc.constrain_first == null) "Constrain: click an edge, center line or origin line of what is to move · Esc cancels" else "Constrain: click what it keeps to (its own, a peer's, or the parent's) · Esc cancels",
     };
     dvui.labelNoFmt(@src(), i18n.text(hint), .{}, field.override(.{ .expand = .horizontal }).override(muted));
 
     var right_buf: [160]u8 = undefined;
-    const font = if (state.fonts.len > 0) state.fonts[state.font_choice].name else "-";
+    const font = if (doc.state.fonts.len > 0) doc.state.fonts[doc.state.font_choice].name else "-";
     const fa = frameAverage();
-    const right = std.fmt.bufPrint(&right_buf, "{s} · {d:.1} px/mm · solve {d:.1} ms · frame {d:.1} ms", .{ font, state.view.ppm, state.solve_ms, fa.ms }) catch "";
+    const right = std.fmt.bufPrint(&right_buf, "{s} · {d:.1} px/mm · solve {d:.1} ms · frame {d:.1} ms", .{ font, doc.state.view.ppm, doc.state.solve_ms, fa.ms }) catch "";
     dvui.labelNoFmt(@src(), right, .{}, field.override(muted));
 }
 
@@ -23116,7 +22719,7 @@ fn statusKey(text: []const u8) @TypeOf(logged_status) {
 fn say(level: messages.Level, us_text: []const u8) void {
     // In the interface's language (a whole message: i18n.zig).
     const text = i18n.text(us_text);
-    state.status = text;
+    doc.state.status = text;
     logged_status = statusKey(text);
     msg_log.post(level, text, nowSeconds());
 }
@@ -23137,18 +22740,18 @@ fn sayFmt(level: messages.Level, comptime fmt: []const u8, args: anytype) void {
 
 /// Once a frame: a status message set without `say` goes into the log.
 fn logStatus() void {
-    if (state.status.len == 0) {
+    if (doc.state.status.len == 0) {
         logged_status = .{};
         return;
     }
-    const k = statusKey(state.status);
+    const k = statusKey(doc.state.status);
     if (std.meta.eql(k, logged_status)) return;
     logged_status = k;
-    msg_log.post(messages.guessLevel(state.status), state.status, nowSeconds());
+    msg_log.post(messages.guessLevel(doc.state.status), doc.state.status, nowSeconds());
 }
 
 /// The checks' counts, as last logged.
-const CheckCounts = struct {
+pub const CheckCounts = struct {
     outside: usize = 0,
     off_sheet: usize = 0,
     missing: usize = 0,
@@ -23159,8 +22762,6 @@ const CheckCounts = struct {
     markup: usize = 0,
     tiles: usize = 0,
 };
-var last_checks: CheckCounts = .{};
-
 /// What each count is, and how much it matters.
 const check_notes = [_]struct { field: []const u8, what: []const u8, level: messages.Level }{
     .{ .field = "outside", .what = "Tracks reaching past their panel's outline (what lies past it is clipped when made)", .level = .warning },
@@ -23176,8 +22777,8 @@ const check_notes = [_]struct { field: []const u8, what: []const u8, level: mess
 /// After the checks ran: each count that changed, logged (not put on the
 /// status line: it says what the user is doing).
 fn checkNotices() void {
-    var n: CheckCounts = .{ .off_sheet = state.panel_issues.len, .margins = state.intrusions.len, .layers = state.layer_issues.len };
-    for (state.solved.items) |*p| for (p.issues) |i| switch (i.kind) {
+    var n: CheckCounts = .{ .off_sheet = doc.state.panel_issues.len, .margins = doc.state.intrusions.len, .layers = doc.state.layer_issues.len };
+    for (doc.state.solved.items) |*p| for (p.issues) |i| switch (i.kind) {
         .region_outside => n.outside += 1,
         .missing_glyph => n.missing += 1,
         .variant_missing => n.lacking += 1,
@@ -23188,7 +22789,7 @@ fn checkNotices() void {
     };
     const now = nowSeconds();
     inline for (check_notes) |c| {
-        const was = @field(last_checks, c.field);
+        const was = @field(doc.last_checks, c.field);
         const is = @field(n, c.field);
         if (is != was) {
             if (is == 0)
@@ -23197,7 +22798,7 @@ fn checkNotices() void {
                 msg_log.postFmt(if (is > was) c.level else .info, now, "{s}: {d}.", .{ c.what, is });
         }
     }
-    last_checks = n;
+    doc.last_checks = n;
     refreshProblems();
 }
 
@@ -23436,8 +23037,8 @@ fn fixSetPasses(p: *const Problem) void {
     const id = p.plan orelse return;
     const k = p.operation orelse return;
     const need = p.need_passes orelse return;
-    const pi = state.model.planIndex(id) orelse return;
-    const plan = state.model.plans.items[pi];
+    const pi = doc.state.model.planIndex(id) orelse return;
+    const plan = doc.state.model.plans.items[pi];
     if (k >= plan.operations.len) return;
     const n = manufacture_view.planCopy(plan);
     @constCast(n.operations)[k].passes = need;
@@ -23450,10 +23051,10 @@ fn fixShowPast(p: *const Problem) void {
     var b: geom.Box = .empty;
     for (p.areas) |ar| b = b.join(ar.box);
     if (b.isEmpty()) return;
-    shown_space = si;
-    state.context = .{ .space = si };
+    doc.shown_space = si;
+    doc.state.context = .{ .space = si };
     const m = @max(5.0, 0.25 * @max(b.width(), b.height()));
-    state.view.fit = .{ .x0 = b.x0 - m, .y0 = b.y0 - m, .x1 = b.x1 + m, .y1 = b.y1 + m };
+    doc.state.view.fit = .{ .x0 = b.x0 - m, .y0 = b.y0 - m, .x1 = b.x1 + m, .y1 = b.y1 + m };
 }
 
 fn fixChoosePanel(p: *const Problem) void {
@@ -23462,8 +23063,8 @@ fn fixChoosePanel(p: *const Problem) void {
         .panel => |pi| pi,
         .space => return,
     };
-    if (sketch_edit != null) leaveSketch();
-    state.context = .{ .panel = pi };
+    if (doc.sketch_edit != null) leaveSketch();
+    doc.state.context = .{ .panel = pi };
     showProperties();
 }
 
@@ -23480,7 +23081,7 @@ fn fixFitWorkArea(p: *const Problem) void {
 /// features reach past that boundary: one problem a panel, each feature
 /// past it highlighted where it is outside (`layout.workarea`).
 fn workAreaProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     for (m.spaces.items, 0..) |sp, si| {
         if (m.isCanvas(si)) continue;
         const b = sp.bound orelse continue;
@@ -23527,13 +23128,13 @@ fn workAreaProblems(a: std.mem.Allocator, list: *std.ArrayList(Problem)) void {
 
 /// Whether a panel in frame `si` reaches past its boundary.
 fn workAreaPast(si: usize) bool {
-    for (problems) |p| if (p.kind == .outside_work_area and p.space == si) return true;
+    for (doc.problems) |p| if (p.kind == .outside_work_area and p.space == si) return true;
     return false;
 }
 
 /// An edit to document sketch `index`: its draft while it is being edited.
 fn fixSketchEdit(index: usize, edit: layout.model.SketchEdit) bool {
-    const done = if (sketch_edit != null and sketch_edit.?.sketch == index)
+    const done = if (doc.sketch_edit != null and doc.sketch_edit.?.sketch == index)
         act(.editSketchDraft, .{ index, edit })
     else
         act(.editSketch, .{ index, edit });
@@ -23569,22 +23170,22 @@ fn showProperties() void {
 fn fixChooseRegion(p: *const Problem) void {
     const parent = p.parent orelse return;
     const r = p.region orelse return;
-    if (sketch_edit != null) leaveSketch();
-    state.context = .{ .region = .{ .parent = parent, .region = r } };
+    if (doc.sketch_edit != null) leaveSketch();
+    doc.state.context = .{ .region = .{ .parent = parent, .region = r } };
     showProperties();
 }
 
 fn fixChooseTile(p: *const Problem) void {
     const t = p.tile orelse return;
-    if (sketch_edit != null) leaveSketch();
-    state.context = .{ .tile = t };
+    if (doc.sketch_edit != null) leaveSketch();
+    doc.state.context = .{ .tile = t };
     showProperties();
 }
 
 /// The grid instance of problem `p`'s tile.
 fn problemInstance(p: *const Problem) ?struct { parent: Parent, grid: usize, index: usize } {
     const t = p.tile orelse return null;
-    const at = state.model.gridInstanceOf(t) orelse return null;
+    const at = doc.state.model.gridInstanceOf(t) orelse return null;
     return .{ .parent = at.parent, .grid = at.grid, .index = at.index };
 }
 
@@ -23603,15 +23204,15 @@ fn fixUnbindInstance(p: *const Problem) void {
 fn fixChooseGrid(p: *const Problem) void {
     const parent = p.parent orelse return;
     const g = p.grid orelse return fixChooseTile(p);
-    if (sketch_edit != null) leaveSketch();
-    state.context = .{ .grid = .{ .parent = parent, .index = g } };
+    if (doc.sketch_edit != null) leaveSketch();
+    doc.state.context = .{ .grid = .{ .parent = parent, .index = g } };
     showProperties();
 }
 
 fn fixEditSketch(p: *const Problem) void {
     const index = p.sketch orelse return;
     const home = act(.homeSpace, .{index}) catch {
-        state.status = "The sketch's own space was not made. ";
+        doc.state.status = "The sketch's own space was not made. ";
         return;
     };
     openHome(home);
@@ -23620,7 +23221,7 @@ fn fixEditSketch(p: *const Problem) void {
 /// The sketch a tile is drawn from, and the grid holding it (if it is an
 /// array's instance): the stamp's sketch, else its prototype's.
 fn tileSketch(parent: Parent, tile: TileId) struct { sketch: ?usize = null, grid: ?usize = null, params: []const layout.model.TileParam = &.{} } {
-    const m = &state.model;
+    const m = &doc.state.model;
     for (m.gridsIn(parent), 0..) |g, gi| for (g.instances.items) |inst| {
         if (inst.tile != tile) continue;
         const st = g.stamps.items[m.stampIndex(parent, gi, inst.stamp) orelse continue];
@@ -23634,7 +23235,7 @@ fn tileSketch(parent: Parent, tile: TileId) struct { sketch: ?usize = null, grid
 
 /// Why a sketch gives no shape, in words, with what it was solved for.
 fn sketchFaultText(a: std.mem.Allocator, fault: ?layout.place.SketchFault, sketch: ?usize, tile: TileId, box: geom.Box, stamp_params: []const layout.model.TileParam) []const u8 {
-    const m = &state.model;
+    const m = &doc.state.model;
     const sk: ?*const layout.model.SketchItem = if (sketch) |i| &m.sketches.items[i] else null;
     const name = if (sk) |x| x.name else "?";
     const who = m.tileConst(tile).designator;
@@ -23662,19 +23263,13 @@ fn sketchFaultText(a: std.mem.Allocator, fault: ?layout.place.SketchFault, sketc
 
 fn fixChooseFont(p: *const Problem) void {
     const st = p.style orelse return fontwin.openFor(0, false);
-    fontwin.openFor(state.model.styleIndex(st) orelse 0, false);
+    fontwin.openFor(doc.state.model.styleIndex(st) orelse 0, false);
 }
 
 fn fixInstallFont(p: *const Problem) void {
-    const st = if (p.style) |s| state.model.styleIndex(s) orelse 0 else 0;
+    const st = if (p.style) |s| doc.state.model.styleIndex(s) orelse 0 else 0;
     fontwin.openFor(st, true);
 }
-
-/// The problems as last found, in `problems_arena`.
-pub var problems: []const Problem = &.{};
-var problems_arena: std.heap.ArenaAllocator = .init(std.heap.smp_allocator);
-/// The keys of the problems logged, so each is logged once while it lasts.
-var problems_logged: std.AutoHashMapUnmanaged(u64, void) = .empty;
 
 fn problemKey(kind: ProblemKind, parts: []const u64, name: []const u8) u64 {
     var h = std.hash.Wyhash.init(@as(u64, @backingInt(kind)) + 1);
@@ -23684,33 +23279,33 @@ fn problemKey(kind: ProblemKind, parts: []const u64, name: []const u8) u64 {
 }
 
 fn problemByKey(key: u64) ?*const Problem {
-    for (problems) |*p| if (p.key == key) return p;
+    for (doc.problems) |*p| if (p.key == key) return p;
     return null;
 }
 
 fn styleName(id: layout.model.StyleId) []const u8 {
-    const k = state.model.styleIndex(id) orelse return "?";
-    return state.model.styles.items[k].name;
+    const k = doc.state.model.styleIndex(id) orelse return "?";
+    return doc.state.model.styles.items[k].name;
 }
 
 /// Every parent's placed content, with the parent.
 fn placedParents(a: std.mem.Allocator) []const struct { parent: Parent, placed: *const layout.place.Placed } {
     const Item = struct { parent: Parent, placed: *const layout.place.Placed };
     var out: std.ArrayList(Item) = .empty;
-    for (0..state.model.spaces.items.len) |si| if (placedOf(.{ .space = si })) |pl| out.append(a, .{ .parent = .{ .space = si }, .placed = pl }) catch {};
-    for (0..state.model.panels.items.len) |pi| if (placedOf(.{ .panel = pi })) |pl| out.append(a, .{ .parent = .{ .panel = pi }, .placed = pl }) catch {};
+    for (0..doc.state.model.spaces.items.len) |si| if (placedOf(.{ .space = si })) |pl| out.append(a, .{ .parent = .{ .space = si }, .placed = pl }) catch {};
+    for (0..doc.state.model.panels.items.len) |pi| if (placedOf(.{ .panel = pi })) |pl| out.append(a, .{ .parent = .{ .panel = pi }, .placed = pl }) catch {};
     return @ptrCast(out.items);
 }
 
 /// Finds the problems again (after placement and the checks ran); logs
 /// those that are new.
 fn refreshProblems() void {
-    _ = problems_arena.reset(.retain_capacity);
-    const a = problems_arena.allocator();
+    _ = doc.problems_arena.reset(.retain_capacity);
+    const a = doc.problems_arena.allocator();
     var list: std.ArrayList(Problem) = .empty;
     const where = placedParents(a);
     // Fonts not installed, each style's once.
-    if (resolved) |*r| for (r.substitutions.items) |sub| {
+    if (doc.resolved) |*r| for (r.substitutions.items) |sub| {
         var areas: std.ArrayList(ProblemArea) = .empty;
         for (where) |w| for (w.placed.labels) |l| if (l.style == sub.style) areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, l.box) }) catch {};
         const text = std.fmt.allocPrint(a, "Font {s} {s} is not installed (style “{s}”): set {s}.", .{ sub.wanted.family, sub.wanted.style, styleName(sub.style), if (sub.got) |g| std.fmt.allocPrint(a, "in {s} {s} instead", .{ g.family, g.style }) catch "in another style" else "in the default face instead" }) catch continue;
@@ -23764,7 +23359,7 @@ fn refreshProblems() void {
                 list.append(a, .{ .kind = .sketch_fault, .key = problemKey(.sketch_fault, &.{ pk, @backingInt(t) }, if (iss.sketch_fault) |f| @tagName(f) else ""), .level = .warning, .text = text, .tile = t, .parent = w.parent, .grid = ts.grid, .sketch = ts.sketch, .areas = areas.items }) catch {};
             } else {
                 const o = iss.other.?;
-                const text = std.fmt.allocPrint(a, "Holes {s} and {s} overlap ({d:.2} mm² shared): the panel is cut by their union.", .{ state.model.tileConst(t).designator, state.model.tileConst(o).designator, iss.amount }) catch continue;
+                const text = std.fmt.allocPrint(a, "Holes {s} and {s} overlap ({d:.2} mm² shared): the panel is cut by their union.", .{ doc.state.model.tileConst(t).designator, doc.state.model.tileConst(o).designator, iss.amount }) catch continue;
                 list.append(a, .{ .kind = .holes_overlap, .key = problemKey(.holes_overlap, &.{ pk, @backingInt(t), @backingInt(o) }, ""), .level = .warning, .text = text, .tile = t, .parent = w.parent, .grid = ts.grid, .sketch = ts.sketch, .areas = areas.items }) catch {};
             }
         }
@@ -23781,12 +23376,12 @@ fn refreshProblems() void {
                     .panel => |q| q,
                     .space => continue,
                 };
-                const panel = state.model.panels.items[pn];
+                const panel = doc.state.model.panels.items[pn];
                 const fi: usize = @intFromFloat(iss.amount);
                 if (fi >= panel.folds.len) continue;
                 var areas: std.ArrayList(ProblemArea) = .empty;
                 areas.append(a, .{ .parent = w.parent, .box = sheet_view.onSheet(w.parent, iss.box orelse panel.folds[fi].band(panel.w, panel.h)) }) catch {};
-                const what = if (iss.tile) |t| state.model.tileConst(t).designator else "a text";
+                const what = if (iss.tile) |t| doc.state.model.tileConst(t).designator else "a text";
                 const text = std.fmt.allocPrint(a, "Text of {s} on panel “{s}” lies in a fold's hinge gap: on a folding board it falls on the crease.", .{ what, panel.name }) catch continue;
                 const subject: u64 = if (iss.tile) |t| @backingInt(t) else (iss.region orelse 0) + (1 << 40);
                 list.append(a, .{ .kind = .fold_gap, .key = problemKey(.fold_gap, &.{ pk, subject, iss.slot orelse 0, fi }, ""), .level = .warning, .text = text, .parent = w.parent, .tile = iss.tile, .areas = areas.items }) catch {};
@@ -23794,7 +23389,7 @@ fn refreshProblems() void {
             }
             if (iss.kind != .ring_uneven and iss.kind != .ring_short) continue;
             const ri = iss.region orelse continue;
-            const regs = state.model.regionsIn(w.parent);
+            const regs = doc.state.model.regionsIn(w.parent);
             if (ri >= regs.len) continue;
             var areas: std.ArrayList(ProblemArea) = .empty;
             for (w.placed.tracks) |tr| if (tr.member == ri and tr.parent.eql(w.parent)) {
@@ -23810,18 +23405,18 @@ fn refreshProblems() void {
     // Grid fills' instances whose corner has left the area.
     {
         var lost: std.ArrayList(layout.model.Model.Stranded) = .empty;
-        state.model.strandedInstances(a, &lost) catch {};
+        doc.state.model.strandedInstances(a, &lost) catch {};
         for (lost.items) |x| {
-            const g = state.model.gridsIn(x.parent)[x.grid];
+            const g = doc.state.model.gridsIn(x.parent)[x.grid];
             const inst = g.instances.items[x.index];
             var areas: std.ArrayList(ProblemArea) = .empty;
-            if (state.model.instanceBox(x.parent, x.grid, x.index)) |b| areas.append(a, .{ .parent = x.parent, .box = sheet_view.onSheet(x.parent, b) }) catch {};
-            const text = std.fmt.allocPrint(a, "{s} of {s}: its corner is outside the fill now; it stays where the pattern puts it.", .{ state.model.tileConst(inst.tile).designator, g.name }) catch continue;
-            list.append(a, .{ .kind = .grid_point_gone, .key = problemKey(.grid_point_gone, &.{ @backingInt(inst.tile), inst.col, inst.row }, ""), .level = .warning, .text = text, .tile = inst.tile, .parent = x.parent, .grid = x.grid, .sketch = state.model.sketchIndex(g.sketch), .areas = areas.items }) catch {};
+            if (doc.state.model.instanceBox(x.parent, x.grid, x.index)) |b| areas.append(a, .{ .parent = x.parent, .box = sheet_view.onSheet(x.parent, b) }) catch {};
+            const text = std.fmt.allocPrint(a, "{s} of {s}: its corner is outside the fill now; it stays where the pattern puts it.", .{ doc.state.model.tileConst(inst.tile).designator, g.name }) catch continue;
+            list.append(a, .{ .kind = .grid_point_gone, .key = problemKey(.grid_point_gone, &.{ @backingInt(inst.tile), inst.col, inst.row }, ""), .level = .warning, .text = text, .tile = inst.tile, .parent = x.parent, .grid = x.grid, .sketch = doc.state.model.sketchIndex(g.sketch), .areas = areas.items }) catch {};
         }
     }
     // Constraints on bind points a macro object's counts took away.
-    for (state.model.sketches.items, 0..) |*item, k| {
+    for (doc.state.model.sketches.items, 0..) |*item, k| {
         const sk = &item.sketch;
         var lost: std.ArrayList(skl.ConstraintId) = .empty;
         skl.composite.abandoned(sk, a, &lost) catch continue;
@@ -23843,8 +23438,8 @@ fn refreshProblems() void {
             sk.appendSegments(a, sk.geometry.items[g], &segs) catch {};
             var gb: geom.Box = .empty;
             for (segs.items) |sg| gb = gb.join(sg.bounds());
-            if (!gb.isEmpty()) for (state.model.spaces.items, 0..) |sp, si| for (sp.sketch_views.items) |v| {
-                if (state.model.sketchIndex(v.sketch) != k) continue;
+            if (!gb.isEmpty()) for (doc.state.model.spaces.items, 0..) |sp, si| for (sp.sketch_views.items) |v| {
+                if (doc.state.model.sketchIndex(v.sketch) != k) continue;
                 areas.append(a, .{ .parent = .{ .space = si }, .box = sheet_view.onSheet(.{ .space = si }, .{ .x0 = gb.x0 + v.at.x, .y0 = gb.y0 + v.at.y, .x1 = gb.x1 + v.at.x, .y1 = gb.y1 + v.at.y }) }) catch {};
             };
             const nc = skl.composite.countNeeded(sk, c, "columns");
@@ -23859,7 +23454,7 @@ fn refreshProblems() void {
     }
     // Constraints a transform leaves without meaning (a radius across a
     // skew): flagged, not applied.
-    for (state.model.sketches.items, 0..) |*item, k| {
+    for (doc.state.model.sketches.items, 0..) |*item, k| {
         const sk = &item.sketch;
         if (!sk.groups.transformed) continue;
         const st = sk.store();
@@ -23888,8 +23483,8 @@ fn refreshProblems() void {
         }
     }
     // Plans' cutting operations with too few passes for the part.
-    for (state.model.plans.items) |plan| {
-        const ws = manufacture.warnings(a, &state.model, plan) catch continue;
+    for (doc.state.model.plans.items) |plan| {
+        const ws = manufacture.warnings(a, &doc.state.model, plan) catch continue;
         for (ws) |w| {
             if (w.kind != .few_passes) continue;
             const k = w.operation orelse continue;
@@ -23900,22 +23495,22 @@ fn refreshProblems() void {
     }
     // Panels whose manufacture reaches past their work area.
     workAreaProblems(a, &list);
-    problems = list.items;
+    doc.problems = list.items;
     // Newly found: logged once (a missing font on the status line too, as
     // before); gone: forgotten, so it is logged again should it come back.
     var still: std.AutoHashMapUnmanaged(u64, void) = .empty;
     const now = nowSeconds();
-    for (problems) |*p| {
+    for (doc.problems) |*p| {
         still.put(std.heap.smp_allocator, p.key, {}) catch {};
-        if (problems_logged.contains(p.key)) continue;
+        if (doc.problems_logged.contains(p.key)) continue;
         if (p.kind == .missing_font) {
-            state.status = p.text;
+            doc.state.status = p.text;
             logged_status = statusKey(p.text);
         }
         msg_log.postAbout(p.level, p.text, now, p.key);
     }
-    problems_logged.deinit(std.heap.smp_allocator);
-    problems_logged = still;
+    doc.problems_logged.deinit(std.heap.smp_allocator);
+    doc.problems_logged = still;
     if (problem_menu) |pm| if (problemByKey(pm.key) == null and !pm.gone) {
         problem_menu.?.gone = true;
     };
@@ -23926,9 +23521,9 @@ fn refreshProblems() void {
 fn drawProblems(area: dvui.Rect.Physical) void {
     const px = dvui.windowNaturalScale();
     const hot = if (problem_menu) |pm| pm.key else 0;
-    for (problems) |p| for (p.areas) |ar| {
+    for (doc.problems) |p| for (p.areas) |ar| {
         if (!shownIn(ar.parent)) continue;
-        const r = state.view.rect(area, ar.box).outsetAll(2 * px);
+        const r = doc.state.view.rect(area, ar.box).outsetAll(2 * px);
         const c = colors.overflow;
         r.fill(.round(2 * px), .{ .color = .{ .color = c.opacity(if (p.key == hot) 0.22 else 0.10) } });
         glowRect(r, 2 * px, px, c);
@@ -23939,9 +23534,9 @@ fn drawProblems(area: dvui.Rect.Physical) void {
 /// The problem highlighted at `pt` (physical) on the canvas, if any.
 fn problemAt(area: dvui.Rect.Physical, pt: dvui.Point.Physical) ?u64 {
     const px = dvui.windowNaturalScale();
-    for (problems) |p| for (p.areas) |ar| {
+    for (doc.problems) |p| for (p.areas) |ar| {
         if (!shownIn(ar.parent)) continue;
-        if (state.view.rect(area, ar.box).outsetAll(2 * px).contains(pt)) return p.key;
+        if (doc.state.view.rect(area, ar.box).outsetAll(2 * px).contains(pt)) return p.key;
     };
     return null;
 }
@@ -24011,7 +23606,7 @@ fn problemMenu() void {
 const edge_px: f64 = 5;
 
 /// What the pointer is over.
-const HoverTarget = union(enum) {
+pub const HoverTarget = union(enum) {
     /// Near a container's outline: the container.
     tile: struct { id: TileId, box: geom.Box },
     track: struct { parent: Parent, region: usize, box: geom.Box },
@@ -24047,7 +23642,7 @@ const HoverTarget = union(enum) {
 
 /// The edge tolerance in mm at the view's zoom.
 pub fn edgeMm() f64 {
-    return edge_px / @max(state.view.ppm, 1e-6);
+    return edge_px / @max(doc.state.view.ppm, 1e-6);
 }
 
 /// How far `p` is from box `b`'s outline (inside or out), mm.
@@ -24120,10 +23715,10 @@ fn renderEnd(l: layout.place.PlacedLabel) u32 {
 pub fn hoverTargetAt(p: geom.Point) ?HoverTarget {
     const tol = edgeMm();
     // In an expression being edited: its objects first.
-    if (canvas_eq) |q| {
+    if (doc.canvas_eq) |q| {
         var best: ?struct { b: layout.render.ObjectBox, base: u32, pi: Parent, l: layout.place.PlacedLabel } = null;
-        for (state.solved.items, 0..) |placed, k| for (placed.labels) |l| {
-            const pi = state.model.parentAt(k);
+        for (doc.state.solved.items, 0..) |placed, k| for (placed.labels) |l| {
+            const pi = doc.state.model.parentAt(k);
             const piece = eq_edit.eqPiece(pi, l) orelse continue;
             const o = parentOrigin(pi);
             const local = eq_edit.eqLocal(l, o, p);
@@ -24145,10 +23740,10 @@ pub fn hoverTargetAt(p: geom.Point) ?HoverTarget {
         }
     }
     // A construction line, drawn over everything: near it, the line.
-    if (canvas_px) |area| if (guideNear(area, p)) |g| return .{ .guide = .{ .space = shown_space, .index = g.index, .seg = g.seg } };
+    if (doc.canvas_px) |area| if (guideNear(area, p)) |g| return .{ .guide = .{ .space = doc.shown_space, .index = g.index, .seg = g.seg } };
     // A tile: near its outline, the tile; inside, the slot nearest.
-    for (state.solved.items, 0..) |placed, pk| {
-        const pi = state.model.parentAt(pk);
+    for (doc.state.solved.items, 0..) |placed, pk| {
+        const pi = doc.state.model.parentAt(pk);
         if (!shownIn(pi)) continue;
         for (placed.tiles) |t| {
             if (t.spacer) continue;
@@ -24181,7 +23776,7 @@ pub fn hoverTargetAt(p: geom.Point) ?HoverTarget {
 /// handles (a press there drags it).
 fn selectionHandleAt(p: geom.Point) bool {
     var hb: [8]Handle = undefined;
-    const tol = 6 / state.view.ppm;
+    const tol = 6 / doc.state.view.ppm;
     for (hb[0..resizeHandles(&hb)]) |h| {
         if (@abs(h.at.x - p.x) <= tol and @abs(h.at.y - p.y) <= tol) return true;
     }
@@ -24308,8 +23903,6 @@ fn haloPoint(q: dvui.Point.Physical, half: f32, colour: dvui.Color) void {
 // end: it is drawn where it crosses the view. In a frame it ends at the
 // frame's boundary. Never output; a guide for alignment and attachment.
 
-/// The first point of a line being made, and where it was pressed.
-var guide_start: ?geom.Point = null;
 var guide_press_px: dvui.Point.Physical = .{};
 /// The first point was a click: the next click is the second.
 var guide_pending = false;
@@ -24317,9 +23910,9 @@ var guide_pending = false;
 /// What a space's lines are drawn within: a frame's boundary, or (the
 /// canvas) the view as it is now.
 fn guideClipBox(area: dvui.Rect.Physical, space: usize) geom.Box {
-    if (space < state.model.spaces.items.len) if (state.model.spaces.items[space].bound) |b| return b;
-    const a = state.view.toMm(area, .{ .x = area.x, .y = area.y });
-    const b = state.view.toMm(area, .{ .x = area.x + area.w, .y = area.y + area.h });
+    if (space < doc.state.model.spaces.items.len) if (doc.state.model.spaces.items[space].bound) |b| return b;
+    const a = doc.state.view.toMm(area, .{ .x = area.x, .y = area.y });
+    const b = doc.state.view.toMm(area, .{ .x = area.x + area.w, .y = area.y + area.h });
     return .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) };
 }
 
@@ -24329,42 +23922,42 @@ fn addGuideThrough(p0: geom.Point, p1: geom.Point, steps: bool) void {
     if (p0.x == p1.x and p0.y == p1.y) return;
     var angle = layout.model.lineAngle(p0, p1);
     angle = if (steps) @round(angle / 15) * 15 else @round(angle * 1000) / 1000;
-    const i = act(.addGuide, .{ shown_space, p0, angle }) catch return;
-    state.context = .{ .guide = .{ .space = shown_space, .index = i } };
-    selection.clearRetainingCapacity();
+    const i = act(.addGuide, .{ doc.shown_space, p0, angle }) catch return;
+    doc.state.context = .{ .guide = .{ .space = doc.shown_space, .index = i } };
+    doc.selection.clearRetainingCapacity();
     tell("Construction line added. ");
 }
 
 /// The shown space's construction lines, where they cross what is drawn.
 fn drawGuides(area: dvui.Rect.Physical) void {
-    if (shown_space >= state.model.spaces.items.len) return;
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return;
     const ns = dvui.windowNaturalScale();
-    const clip = guideClipBox(area, shown_space);
-    for (state.model.spaces.items[shown_space].guides.items, 0..) |g, gi| {
+    const clip = guideClipBox(area, doc.shown_space);
+    for (doc.state.model.spaces.items[doc.shown_space].guides.items, 0..) |g, gi| {
         const seg = g.clip(clip) orelse continue;
-        const chosen = switch (state.context) {
-            .guide => |c| c.space == shown_space and c.index == gi,
+        const chosen = switch (doc.state.context) {
+            .guide => |c| c.space == doc.shown_space and c.index == gi,
             else => false,
         };
         const c = if (chosen) colors.select else colors.construction;
-        if (fluorescent(c)) glowUnder(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, false, ns, c);
-        construction_style.line(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, c, (if (chosen) @as(f32, 1.6) else 1) * ns);
+        if (fluorescent(c)) glowUnder(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, false, ns, c);
+        construction_style.line(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, c, (if (chosen) @as(f32, 1.6) else 1) * ns);
     }
 }
 
 /// The line being made: through its first point and the pointer.
 fn drawConstructionPreview(area: dvui.Rect.Physical) void {
-    if (state.tool != .construction) return;
-    const p0 = guide_start orelse return;
-    const m = state.mouse orelse return;
+    if (doc.state.tool != .construction) return;
+    const p0 = doc.guide_start orelse return;
+    const m = doc.state.mouse orelse return;
     if (p0.x == m.x and p0.y == m.y) return;
     const ns = dvui.windowNaturalScale();
     var angle = layout.model.lineAngle(p0, m);
     if (shiftHeld()) angle = @round(angle / 15) * 15;
     const g: layout.model.Guide = .{ .at = p0, .angle = angle };
-    const seg = g.clip(guideClipBox(area, shown_space)) orelse return;
-    construction_style.line(&.{ state.view.toPx(area, seg[0]), state.view.toPx(area, seg[1]) }, colors.construction, ns);
-    construction_style.point(state.view.toPx(area, p0), colors.construction, 5);
+    const seg = g.clip(guideClipBox(area, doc.shown_space)) orelse return;
+    construction_style.line(&.{ doc.state.view.toPx(area, seg[0]), doc.state.view.toPx(area, seg[1]) }, colors.construction, ns);
+    construction_style.point(doc.state.view.toPx(area, p0), colors.construction, 5);
 }
 
 /// Whether Shift is held now.
@@ -24377,11 +23970,11 @@ fn shiftHeld() bool {
 const GuideHit = struct { index: usize, seg: [2]geom.Point };
 
 fn guideNear(area: dvui.Rect.Physical, p: geom.Point) ?GuideHit {
-    if (shown_space >= state.model.spaces.items.len or !ViewLayer.guides.shown()) return null;
-    const clip = guideClipBox(area, shown_space);
+    if (doc.shown_space >= doc.state.model.spaces.items.len or !ViewLayer.guides.shown()) return null;
+    const clip = guideClipBox(area, doc.shown_space);
     var best: ?GuideHit = null;
     var best_d = edgeMm();
-    for (state.model.spaces.items[shown_space].guides.items, 0..) |g, gi| {
+    for (doc.state.model.spaces.items[doc.shown_space].guides.items, 0..) |g, gi| {
         const seg = g.clip(clip) orelse continue;
         const d = g.distance(p);
         if (d <= best_d) {
@@ -24397,8 +23990,8 @@ fn guideNear(area: dvui.Rect.Physical, p: geom.Point) ?GuideHit {
 fn guideProperties(space: usize, index: usize) void {
     const saved_group = pushGroup("guide");
     defer popGroup(saved_group);
-    if (space >= state.model.spaces.items.len or index >= state.model.spaces.items[space].guides.items.len) return;
-    const g = state.model.spaces.items[space].guides.items[index];
+    if (space >= doc.state.model.spaces.items.len or index >= doc.state.model.spaces.items[space].guides.items.len) return;
+    const g = doc.state.model.spaces.items[space].guides.items[index];
     propText("Name", "{s}", .{g.name}, 1);
     if (numberProp("Through across, mm", g.at.x, -1e6, 1e6, 2)) |v| actM(mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, geom.Point{ .x = v, .y = g.at.y }, g.angle, g.lock }) catch {};
     if (numberProp("Through up, mm", g.at.y, -1e6, 1e6, 3)) |v| actM(mergeKey(.{ "guide", g.id }), .setGuide, .{ space, index, geom.Point{ .x = g.at.x, .y = v }, g.angle, g.lock }) catch {};
@@ -24508,8 +24101,8 @@ fn eachBoundary(k: anytype) void {
     const a = dvui.currentWindow().arena();
     // Curves flattened to a tenth of a pixel.
     const tol = 0.1 * edgeMm() / edge_px;
-    for (state.solved.items, 0..) |placed, pk| {
-        const pi = state.model.parentAt(pk);
+    for (doc.state.solved.items, 0..) |placed, pk| {
+        const pi = doc.state.model.parentAt(pk);
         if (!shownIn(pi)) continue;
         const o = parentOrigin(pi);
         for (placed.tiles) |t| {
@@ -24525,7 +24118,7 @@ fn eachBoundary(k: anytype) void {
         }
         // Each track once, whole: every row (or column) it has, filled or
         // not, inside one outline.
-        for (0..state.model.regionsIn(pi).len) |ri| {
+        for (0..doc.state.model.regionsIn(pi).len) |ri| {
             const pts = trackOutline(pi, ri);
             if (pts.len < 3) continue;
             var b = geom.Box.empty;
@@ -24535,15 +24128,15 @@ fn eachBoundary(k: anytype) void {
         }
         // Grids: the outline round all their cells (half a cell beyond
         // the outer rows and columns, as they are drawn).
-        for (0..state.model.gridsIn(pi).len) |gi| {
-            const sh = state.model.gridShape(pi, gi);
+        for (0..doc.state.model.gridsIn(pi).len) |gi| {
+            const sh = doc.state.model.gridShape(pi, gi);
             if (sh.cols == 0 or sh.rows == 0) continue;
             const cols: f64 = @floatFromInt(sh.cols);
             const rows: f64 = @floatFromInt(sh.rows);
             const corners = [4][2]f64{ .{ -0.5, -0.5 }, .{ cols - 0.5, -0.5 }, .{ cols - 0.5, rows - 0.5 }, .{ -0.5, rows - 0.5 } };
             const pts = a.alloc(geom.Point, 4) catch continue;
             for (corners, pts) |c, *q| {
-                const g = state.model.gridPoint(pi, gi, c[0], c[1]);
+                const g = doc.state.model.gridPoint(pi, gi, c[0], c[1]);
                 q.* = .{ .x = g.x + o.x, .y = g.y + o.y };
             }
             const bd = Boundary.polygon(a, pts) catch continue;
@@ -24572,8 +24165,8 @@ fn eachBoundary(k: anytype) void {
             }
             var bd: Boundary = if (rings.items.len > 0) .{ .rings = rings.items } else Boundary.box(a, b) catch continue;
             // A figure's with a wrap: its border.
-            if (pa.index < state.model.panels.items[ai].art.items.len) {
-                const ma = state.model.panels.items[ai].art.items[pa.index];
+            if (pa.index < doc.state.model.panels.items[ai].art.items.len) {
+                const ma = doc.state.model.panels.items[ai].art.items[pa.index];
                 if (ma.figure != .none and ma.border.fractions() != null) {
                     if (ma.borderOutline(a)) |ol| {
                         bd = Boundary.outline(a, ol, tol, o) catch bd;
@@ -24583,7 +24176,7 @@ fn eachBoundary(k: anytype) void {
             k.consider(.{ .art = .{ .panel = ai, .index = pa.index, .box = b } }, bd, false);
         };
     }
-    for (0..state.model.panels.items.len) |pi| {
+    for (0..doc.state.model.panels.items.len) |pi| {
         if (!shownPanel(pi)) continue;
         const b = panelBox(pi);
         // Its edge path when it has one (a sketch made a panel), else its
@@ -24593,45 +24186,45 @@ fn eachBoundary(k: anytype) void {
         k.consider(.{ .panel = .{ .panel = pi, .box = b } }, bd, false);
     }
     // Placed figures: their boundaries.
-    if (shown_space < state.model.spaces.items.len) for (state.model.spaces.items[shown_space].figure_places.items, 0..) |fp, fk| {
-        if (!layerOpen(shown_space, fp.layer)) continue;
+    if (doc.shown_space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[doc.shown_space].figure_places.items, 0..) |fp, fk| {
+        if (!layerOpen(doc.shown_space, fp.layer)) continue;
         const b = fp.box();
         const bd = (if (fp.border.fractions() != null)
             Boundary.outline(a, fp.border.outline(a, fp.inkBox(), fp.margin) catch continue, tol, .{ .x = 0, .y = 0 })
         else
             Boundary.box(a, b)) catch continue;
-        k.consider(.{ .figure_place = .{ .space = shown_space, .index = fk, .box = b } }, bd, false);
+        k.consider(.{ .figure_place = .{ .space = doc.shown_space, .index = fk, .box = b } }, bd, false);
     };
     // Construction lines in the shown space (while their layer shows): a
     // boundary too, by their distance from the pointer; a line has no
     // area, so it wins a tie with a box's edge it lies on.
-    if (shown_space < state.model.spaces.items.len and ViewLayer.guides.shown()) {
+    if (doc.shown_space < doc.state.model.spaces.items.len and ViewLayer.guides.shown()) {
         const far = 1e5;
-        const clip: geom.Box = if (canvas_free) |cf| guideClipBox(cf.area, shown_space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
-        for (state.model.spaces.items[shown_space].guides.items, 0..) |g, gi| {
+        const clip: geom.Box = if (doc.canvas_free) |cf| guideClipBox(cf.area, doc.shown_space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
+        for (doc.state.model.spaces.items[doc.shown_space].guides.items, 0..) |g, gi| {
             const seg = g.clip(clip) orelse continue;
             const bd = Boundary.segment(a, seg[0], seg[1]) catch continue;
-            k.consider(.{ .guide = .{ .space = shown_space, .index = gi, .seg = seg } }, bd, false);
+            k.consider(.{ .guide = .{ .space = doc.shown_space, .index = gi, .seg = seg } }, bd, false);
         }
     }
     // The shown frame: its boundary's edge (inside it is the frame's
     // content; a press there chooses the frame as a plain click does).
-    if (shown_space < state.model.spaces.items.len) if (state.model.spaces.items[shown_space].bound) |fb| {
-        if (Boundary.box(a, fb)) |bd| k.consider(.{ .frame = shown_space }, bd, true) else |_| {}
+    if (doc.shown_space < doc.state.model.spaces.items.len) if (doc.state.model.spaces.items[doc.shown_space].bound) |fb| {
+        if (Boundary.box(a, fb)) |bd| k.consider(.{ .frame = doc.shown_space }, bd, true) else |_| {}
     };
-    if (shown_space < state.model.spaces.items.len) {
-        const sp = state.model.spaces.items[shown_space];
+    if (doc.shown_space < doc.state.model.spaces.items.len) {
+        const sp = doc.state.model.spaces.items[doc.shown_space];
         // Views of other spaces, by the window they show.
         for (sp.views.items, 0..) |sv, vi| {
-            if (!layerOpen(shown_space, sv.layer)) continue;
+            if (!layerOpen(doc.shown_space, sv.layer)) continue;
             const bd = Boundary.box(a, insetBox(sv)) catch continue;
-            k.consider(.{ .view = .{ .space = shown_space, .index = vi } }, bd, false);
+            k.consider(.{ .view = .{ .space = doc.shown_space, .index = vi } }, bd, false);
         }
         // Raster images, by their boxes (an image is its rectangle).
         for (sp.images.items, 0..) |im, ii| {
-            if (!layerOpen(shown_space, im.layer)) continue;
+            if (!layerOpen(doc.shown_space, im.layer)) continue;
             const bd = Boundary.box(a, im.box()) catch continue;
-            k.consider(.{ .image = .{ .space = shown_space, .index = ii } }, bd, false);
+            k.consider(.{ .image = .{ .space = doc.shown_space, .index = ii } }, bd, false);
         }
         // Generated objects, by their boxes seen from above.
         for (sp.generated.items) |g| {
@@ -24642,8 +24235,8 @@ fn eachBoundary(k: anytype) void {
         // Sketches' views, by their curves: a sketch has no box round it
         // (the owner, 2026-12-01: sketches are not bounded).
         for (sp.sketch_views.items, 0..) |_, i| {
-            const bd = sketchBoundary(a, viewPlace(shown_space, i) orelse continue) orelse continue;
-            k.consider(.{ .sketch = .{ .space = shown_space, .index = i } }, bd, false);
+            const bd = sketchBoundary(a, viewPlace(doc.shown_space, i) orelse continue) orelse continue;
+            k.consider(.{ .sketch = .{ .space = doc.shown_space, .index = i } }, bd, false);
         }
     }
 }
@@ -24732,13 +24325,11 @@ fn boundariesOfObjects(ids: []const layout.model.ObjectId, out: []?Boundary) voi
 /// A turn sharper than this ends a segment.
 const segment_corner_deg: f64 = 20;
 
-const SegmentPick = struct {
+pub const SegmentPick = struct {
     owner: Context,
     /// The picked place, from the corner of the owner's boundary's bounds.
     rel: geom.Point,
 };
-
-var segment_picks: std.ArrayList(SegmentPick) = .empty;
 
 fn pathBounds(bd: Boundary) geom.Box {
     var b = geom.Box.empty;
@@ -24776,25 +24367,25 @@ fn segmentPress(p: geom.Point) bool {
     const s = segmentAt(p) orelse return false;
     const owner = targetContext(s.hit.target).?;
     // Already picked (the same run of the same object): out.
-    for (segment_picks.items, 0..) |sp, i| {
+    for (doc.segment_picks.items, 0..) |sp, i| {
         if (!std.meta.eql(sp.owner, owner)) continue;
         const run = pickedSegment(sp) orelse continue;
         if (sameRun(run, s.run)) {
-            _ = segment_picks.orderedRemove(i);
-            state.status = "Segment taken out of the picks. ";
+            _ = doc.segment_picks.orderedRemove(i);
+            doc.state.status = "Segment taken out of the picks. ";
             dvui.refresh(null, @src(), null);
             return true;
         }
     }
     const b = pathBounds(s.hit.boundary);
-    segment_picks.append(state.gpa, .{ .owner = owner, .rel = .{ .x = s.hit.at.x - b.x0, .y = s.hit.at.y - b.y0 } }) catch return false;
+    doc.segment_picks.append(doc.state.gpa, .{ .owner = owner, .rel = .{ .x = s.hit.at.x - b.x0, .y = s.hit.at.y - b.y0 } }) catch return false;
     const B = struct {
         var buf: [128]u8 = undefined;
     };
     const len = geom.path.ringLength(s.run);
     const chord = if (s.run.pts.len >= 2) std.math.hypot(s.run.pts[s.run.pts.len - 1].x - s.run.pts[0].x, s.run.pts[s.run.pts.len - 1].y - s.run.pts[0].y) else 0;
     const shape = if (s.run.closed) "closed" else if (@abs(len - chord) <= 1e-6 * @max(len, 1)) "straight" else "curved";
-    state.status = std.fmt.bufPrint(&B.buf, "Segment of {s} picked: {d:.2} mm, {s} ({d} picked; Shift+click again takes it out). ", .{ owner.kindName(), len, shape, segment_picks.items.len }) catch "";
+    doc.state.status = std.fmt.bufPrint(&B.buf, "Segment of {s} picked: {d:.2} mm, {s} ({d} picked; Shift+click again takes it out). ", .{ owner.kindName(), len, shape, doc.segment_picks.items.len }) catch "";
     dvui.refresh(null, @src(), null);
     return true;
 }
@@ -24817,12 +24408,12 @@ fn sameRun(x: geom.path.Ring, y: geom.path.Ring) bool {
 /// The segment picks haloed along their paths, and with Shift held the
 /// segment a click would pick, fainter.
 fn drawSegmentPicks(area: dvui.Rect.Physical) void {
-    for (segment_picks.items) |sp| {
+    for (doc.segment_picks.items) |sp| {
         const run = pickedSegment(sp) orelse continue;
         haloPath(area, .{ .rings = &.{run} }, colors.select);
     }
-    if (state.tool != .select or !shiftHeld() or state.drag != null or sketch_edit != null) return;
-    const m = state.mouse orelse return;
+    if (doc.state.tool != .select or !shiftHeld() or doc.state.drag != null or doc.sketch_edit != null) return;
+    const m = doc.state.mouse orelse return;
     const s = segmentAt(m) orelse return;
     haloPath(area, .{ .rings = &.{s.run} }, colors.select.opacity(0.55));
 }
@@ -24861,12 +24452,12 @@ fn haloPath(area: dvui.Rect.Physical, bd: Boundary, colour: dvui.Color) void {
     for (bd.rings) |r| {
         if (r.pts.len < 2) continue;
         if (!r.closed and r.pts.len == 2) {
-            haloSegment(state.view.toPx(area, r.pts[0]), state.view.toPx(area, r.pts[1]), colour);
+            haloSegment(doc.state.view.toPx(area, r.pts[0]), doc.state.view.toPx(area, r.pts[1]), colour);
             continue;
         }
         const q = lifo.alloc(dvui.Point.Physical, r.pts.len) catch continue;
         defer lifo.free(q);
-        for (r.pts, q) |p, *o| o.* = state.view.toPx(area, p);
+        for (r.pts, q) |p, *o| o.* = doc.state.view.toPx(area, p);
         // Opacity so far beneath (composited from the outside in).
         var below: f64 = 0;
         for (0..n) |i| {
@@ -24899,8 +24490,8 @@ fn haloBoundary(area: dvui.Rect.Physical, bd: Boundary, colour: dvui.Color) void
 fn haloBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color) void {
     const Index = dvui.Vertex.Index;
     const ns: f64 = dvui.windowNaturalScale();
-    const p0 = state.view.toPx(area, .{ .x = b.x0, .y = b.y0 });
-    const p1 = state.view.toPx(area, .{ .x = b.x1, .y = b.y1 });
+    const p0 = doc.state.view.toPx(area, .{ .x = b.x0, .y = b.y0 });
+    const p1 = doc.state.view.toPx(area, .{ .x = b.x1, .y = b.y1 });
     const x0: f64 = @min(p0.x, p1.x);
     const x1: f64 = @max(p0.x, p1.x);
     const y0: f64 = @min(p0.y, p1.y);
@@ -25000,9 +24591,6 @@ fn haloBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color) void {
     dvui.renderTriangles(tb.build_unowned(), null) catch {};
 }
 
-/// The hover target as last found (for drawing), and what was found for.
-pub var hover_target: ?HoverTarget = null;
-
 /// A pointer action is running: a drag on the canvas or in a sketch has
 /// gone past a few pixels and is not yet let go (a pan, a move, a box), or
 /// a quick zoom is held. Nothing the pointer passes over is highlighted
@@ -25022,14 +24610,14 @@ fn actionRunning() bool {
 /// Draws what the pointer is over: a container's outline, a slot's text,
 /// an object's box; and sets the pointer's shape.
 fn drawHover(area: dvui.Rect.Physical) void {
-    hover_target = null;
-    if (state.tool != .select or actionRunning()) return;
-    if (state.drag != null or panel_edit != null or sketch_edit != null or canvas_prompt or engagingPoint()) return;
-    const m = state.mouse orelse return;
+    doc.hover_target = null;
+    if (doc.state.tool != .select or actionRunning()) return;
+    if (doc.state.drag != null or doc.panel_edit != null or doc.sketch_edit != null or canvas_prompt or engagingPoint()) return;
+    const m = doc.state.mouse orelse return;
     const hit: ?BoundaryHit = if (boundary_mode) nearestBoundary(m) else null;
-    const over_text: ?HoverTarget = if (boundary_mode and canvas_eq == null) (if (slotTextAt(m)) |x| HoverTarget{ .slot = x } else null) else null;
+    const over_text: ?HoverTarget = if (boundary_mode and doc.canvas_eq == null) (if (slotTextAt(m)) |x| HoverTarget{ .slot = x } else null) else null;
     const t = over_text orelse (if (boundary_mode) (if (hit) |h| h.target else null) else hoverTargetAt(m)) orelse return;
-    hover_target = t;
+    doc.hover_target = t;
     const px = dvui.windowNaturalScale();
     const hover = colors.select.opacity(0.75);
     // Halos mark what can be selected only while Select boundaries is on
@@ -25037,19 +24625,19 @@ fn drawHover(area: dvui.Rect.Physical) void {
     // only while nothing is selected: with a selection its drag points
     // glow (drawSelection); while content is edited, nothing does (the
     // caret is the speckle).
-    const halo_ok = boundary_mode and selection.items.len == 0 and canvas_eq == null and track_cursor == null;
+    const halo_ok = boundary_mode and doc.selection.items.len == 0 and doc.canvas_eq == null and doc.track_cursor == null;
     // Select boundaries: the picked object's whole boundary haloed, and
     // the point on it nearest the pointer marked.
     if (over_text == null) if (hit) |h| if (halo_ok) {
         haloBoundary(area, h.boundary, colors.select);
-        const c = state.view.toPx(area, h.at);
+        const c = doc.state.view.toPx(area, h.at);
         skRing(c, 3 * px, colors.select, 1.5 * px);
     };
     switch (t) {
         .tile, .track, .row, .panel, .grid, .art, .guide, .figure_place, .frame, .view, .image, .sketch, .generated => {},
         .slot => |x| {
-            state.view.rect(area, x.box).fill(.square, .{ .color = .{ .color = colors.select.opacity(0.08) } });
-            state.view.rect(area, x.box).stroke(.square, .{ .thickness = px, .color = .{ .color = hover } });
+            doc.state.view.rect(area, x.box).fill(.square, .{ .color = .{ .color = colors.select.opacity(0.08) } });
+            doc.state.view.rect(area, x.box).stroke(.square, .{ .thickness = px, .color = .{ .color = hover } });
             dvui.cursorSet(.ibeam);
         },
         .eq_object => |x| eq_edit.strokeQuad(area, x.corners, x.at, x.lin, hover, 2.5 * px),
@@ -25081,79 +24669,79 @@ fn outlinePress(p: geom.Point) bool {
 fn pressTarget(t: HoverTarget) bool {
     switch (t) {
         .tile => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .tile = x.id });
         },
         .track => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .region = .{ .parent = x.parent, .region = x.region } });
             // The container is the selection: its drag points show.
-            if (objectOfContext(state.context)) |id| selection.append(state.gpa, id) catch {};
+            if (objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .panel => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .panel = x.panel });
             // The container is the selection: its drag points show.
-            if (objectOfContext(state.context)) |id| selection.append(state.gpa, id) catch {};
+            if (objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .grid => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .grid = .{ .parent = x.parent, .index = x.index } });
         },
         .row => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .row = .{ .parent = x.parent, .region = x.region, .row = x.row } });
         },
         .guide => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .guide = .{ .space = x.space, .index = x.index } });
         },
         .figure_place => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .figure_place = .{ .space = x.space, .index = x.index } });
             // The container is the selection: its drag points show.
-            if (objectOfContext(state.context)) |id| selection.append(state.gpa, id) catch {};
+            if (objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .art => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .art = .{ .panel = x.panel, .index = x.index } });
             // The container is the selection: its drag points show.
-            if (objectOfContext(state.context)) |id| selection.append(state.gpa, id) catch {};
+            if (objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .frame => |si| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .space = si });
         },
         .view => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .view = .{ .space = x.space, .index = x.index } });
         },
         .image => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
             levelSet(.{ .image = .{ .space = x.space, .index = x.index } });
-            if (objectOfContext(state.context)) |id| selection.append(state.gpa, id) catch {};
+            if (objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .sketch => |x| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
-            selection.clearRetainingCapacity();
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
+            doc.selection.clearRetainingCapacity();
             pickSketch(.{ .space = x.space, .index = x.index });
         },
         .generated => |id| {
-            if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-            track_cursor = null;
-            selection.clearRetainingCapacity();
+            if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+            doc.track_cursor = null;
+            doc.selection.clearRetainingCapacity();
             levelSet(.{ .generated = id });
         },
         .slot => |x| return slotPress(x),
@@ -25177,15 +24765,15 @@ const SlotHit = @FieldType(HoverTarget, "slot");
 pub fn slotPress(x: SlotHit) bool {
     const l = (placedOf(x.parent) orelse return false).labels[x.label];
     const k = l.slot;
-    const tracks = state.model.prototypeOf(x.tile).tracks;
+    const tracks = doc.state.model.prototypeOf(x.tile).tracks;
     if (k >= tracks.len) return false;
-    if (canvas_eq != null) eq_edit.leaveCanvasEquation();
-    track_cursor = null;
-    flow_anchor = null;
+    if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
+    doc.track_cursor = null;
+    doc.flow_anchor = null;
     levelSet(.{ .tile = x.tile });
-    expr_track = tracks[k].id;
+    doc.expr_track = tracks[k].id;
     eq_edit.enterTileTrack(x.tile);
-    if (canvas_eq == null) return true;
+    if (doc.canvas_eq == null) return true;
     // The caret: the press's place in this piece, past what comes before
     // the piece in the slot's text.
     const base: u32 = if (eq_edit.eqPiece(x.parent, l)) |pc| pc.base else 0;
@@ -25203,8 +24791,8 @@ pub fn slotTextAt(p: geom.Point) ?SlotHit {
     const tol = edgeMm();
     var best: ?SlotHit = null;
     var best_area: f64 = std.math.inf(f64);
-    for (state.solved.items, 0..) |placed, pk| {
-        const pi = state.model.parentAt(pk);
+    for (doc.state.solved.items, 0..) |placed, pk| {
+        const pi = doc.state.model.parentAt(pk);
         if (!shownIn(pi) or !parentLayerOpen(pi)) continue;
         for (placed.tiles) |t| {
             if (t.spacer) continue;
@@ -25227,8 +24815,8 @@ pub fn slotTextAt(p: geom.Point) ?SlotHit {
 /// Whether worksheet point `p` is on a tile's body (a sort in a flow is
 /// the tile's to take, not the flow's text).
 pub fn tileBodyAt(p: geom.Point) bool {
-    for (state.solved.items, 0..) |placed, pk| {
-        const pi = state.model.parentAt(pk);
+    for (doc.state.solved.items, 0..) |placed, pk| {
+        const pi = doc.state.model.parentAt(pk);
         if (!shownIn(pi) or !parentLayerOpen(pi)) continue;
         for (placed.tiles) |t| {
             if (!t.spacer and contains(sheet_view.onSheet(pi, t.body), p)) return true;
@@ -25242,10 +24830,10 @@ pub fn tileBodyAt(p: geom.Point) bool {
 /// structure with a head by its head, anything else with the caret at its
 /// start. Whether one was there.
 fn eqBoxPress(p: geom.Point) bool {
-    if (canvas_eq == null) return false;
+    if (doc.canvas_eq == null) return false;
     var best: ?struct { b: layout.render.ObjectBox, base: u32 } = null;
-    for (state.solved.items, 0..) |placed, k| {
-        const pi = state.model.parentAt(k);
+    for (doc.state.solved.items, 0..) |placed, k| {
+        const pi = doc.state.model.parentAt(k);
         const o = parentOrigin(pi);
         for (placed.labels) |l| {
             const piece = eq_edit.eqPiece(pi, l) orelse continue;
@@ -25297,7 +24885,7 @@ fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.
         // The cursor pulses: it is where typing goes.
         const focus = colors.select.opacity(pulse());
         // The segment, faintly, then the bar a little past its edges.
-        if (tm == null) state.view.rect(area, b).fill(.square, .{ .color = .{ .color = focus.opacity(0.06) } });
+        if (tm == null) doc.state.view.rect(area, b).fill(.square, .{ .color = .{ .color = focus.opacity(0.06) } });
         const over = 1.0;
         var p0: geom.Point = if (t.major == .row) .{ .x = b.x0 + pos, .y = b.y0 - over } else .{ .x = b.x0 - over, .y = b.y1 - pos };
         var p1: geom.Point = if (t.major == .row) .{ .x = b.x0 + pos, .y = b.y1 + over } else .{ .x = b.x1 + over, .y = b.y1 - pos };
@@ -25305,8 +24893,8 @@ fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.
         // slanted (12°, about its middle) for italic.
         const ar = dvui.currentWindow().arena();
         const here = flow_edit.flowPos(c);
-        const bold = state.model.emphasisOver(ar, c.parent, c.region, here, here, .bold) catch false;
-        const italic = state.model.emphasisOver(ar, c.parent, c.region, here, here, .italic) catch false;
+        const bold = doc.state.model.emphasisOver(ar, c.parent, c.region, here, here, .bold) catch false;
+        const italic = doc.state.model.emphasisOver(ar, c.parent, c.region, here, here, .italic) catch false;
         if (italic) {
             const lean = std.math.tan(12.0 * std.math.pi / 180.0) * (if (t.major == .row) p1.y - p0.y else p1.x - p0.x) / 2;
             if (t.major == .row) {
@@ -25321,8 +24909,8 @@ fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.
             p0 = mx.apply(p0);
             p1 = mx.apply(p1);
         }
-        speckleCaretWide(state.view.toPx(area, p0), state.view.toPx(area, p1), if (bold) 2.5 else 1);
-        markCaret(state.view.toPx(area, p0), state.view.toPx(area, p1));
+        speckleCaretWide(doc.state.view.toPx(area, p0), doc.state.view.toPx(area, p1), if (bold) 2.5 else 1);
+        markCaret(doc.state.view.toPx(area, p0), doc.state.view.toPx(area, p1));
         return;
     }
 }
@@ -25332,7 +24920,7 @@ fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.
 /// fixed in screen size whatever the zoom. Keeps the canvas redrawing
 /// while it shows.
 fn marchingBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color, width: f32) void {
-    const r = state.view.rect(area, b);
+    const r = doc.state.view.rect(area, b);
     marchingQuad(.{ .{ .x = r.x, .y = r.y }, .{ .x = r.x + r.w, .y = r.y }, .{ .x = r.x + r.w, .y = r.y + r.h }, .{ .x = r.x, .y = r.y + r.h } }, colour, width);
 }
 
@@ -25341,7 +24929,7 @@ fn marchingBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color, width:
 fn marchingMapped(area: dvui.Rect.Physical, b: geom.Box, m: geom.Affine, colour: dvui.Color, width: f32) void {
     const c = [_]geom.Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
     var pts: [4]dvui.Point.Physical = undefined;
-    for (c, &pts) |q, *o| o.* = state.view.toPx(area, m.apply(q));
+    for (c, &pts) |q, *o| o.* = doc.state.view.toPx(area, m.apply(q));
     marchingQuad(pts, colour, width);
 }
 
@@ -25461,7 +25049,7 @@ pub fn guideBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color, px: f
 /// Track `ri`'s boundary in panel `pi`, sheet mm: down one edge and back up
 /// the other, each a segment's half length from the path.
 fn trackOutline(pi: Parent, ri: usize) []const geom.Point {
-    const r = state.model.regionsIn(pi)[ri];
+    const r = doc.state.model.regionsIn(pi)[ri];
     const a = dvui.currentWindow().arena();
     const reach = r.crossLength();
     const n: usize = @intFromFloat(@min(1000, @max(8, @ceil(reach * 8))));
@@ -25487,7 +25075,7 @@ fn drawTileTracks(area: dvui.Rect.Physical, pi: Parent, t: layout.place.PlacedTi
     // laid out on its upright face, then turned with it, as its text is.
     const mx: ?geom.Affine = if (t.face_upright != null) t.xf orelse regionMatrix(pi, t.region) else null;
     const face = if (mx != null) t.face_upright.? else t.face;
-    for (state.model.prototypeOf(t.id).tracks) |tt| {
+    for (doc.state.model.prototypeOf(t.id).tracks) |tt| {
         const b = tt.place.inset.inset(face);
         if (!(b.width() > 0 and b.height() > 0)) continue;
         const strong = edited != null and edited.? == tt.id;
@@ -25502,7 +25090,7 @@ fn drawTileTracks(area: dvui.Rect.Physical, pi: Parent, t: layout.place.PlacedTi
 
 /// Track `ri`'s transform in `pi` (its turn and its transform), if any.
 fn regionMatrix(pi: Parent, ri: usize) ?geom.Affine {
-    const regs = state.model.regionsIn(pi);
+    const regs = doc.state.model.regionsIn(pi);
     if (ri >= regs.len) return null;
     return regs[ri].matrix();
 }
@@ -25517,7 +25105,7 @@ fn guideOutline(area: dvui.Rect.Physical, pts: []const geom.Point, colour: dvui.
     const lifo = dvui.currentWindow().lifo();
     const q = lifo.alloc(dvui.Point.Physical, pts.len + 1) catch return;
     defer lifo.free(q);
-    for (pts, q[0..pts.len]) |p, *o| o.* = state.view.toPx(area, p);
+    for (pts, q[0..pts.len]) |p, *o| o.* = doc.state.view.toPx(area, p);
     q[pts.len] = q[0];
     glowUnder(q[0..pts.len], true, px, colour);
     construction_style.line(q, colour, px);
@@ -25528,7 +25116,7 @@ fn guideOutline(area: dvui.Rect.Physical, pts: []const geom.Point, colour: dvui.
 /// shows content layouts as soft bands, without outlines, centre lines
 /// or origin marks.
 fn quietText() bool {
-    if (track_cursor == null or canvas_eq != null) return false;
+    if (doc.track_cursor == null or doc.canvas_eq != null) return false;
     return !primaryMod(dvui.currentWindow().modifiers);
 }
 
@@ -25545,7 +25133,7 @@ fn contentBand(area: dvui.Rect.Physical, pi: Parent, ri: usize, on: bool) void {
         b.y0 = @min(b.y0, q.y);
         b.y1 = @max(b.y1, q.y);
     }
-    const r = state.model.regionsIn(pi)[ri];
+    const r = doc.state.model.regionsIn(pi)[ri];
     const w = std.math.clamp(0.5 * r.pitch, 1, 4);
     const tint: dvui.Color = colors.construction.opacity(if (on) 0.16 else 0.09);
     const sides = [_]geom.Box{
@@ -25554,7 +25142,7 @@ fn contentBand(area: dvui.Rect.Physical, pi: Parent, ri: usize, on: bool) void {
         .{ .x0 = b.x0 - w, .x1 = b.x0, .y0 = b.y0, .y1 = b.y1 },
         .{ .x0 = b.x1, .x1 = b.x1 + w, .y0 = b.y0, .y1 = b.y1 },
     };
-    for (sides) |sd| state.view.rect(area, sd).fill(.square, .{ .color = .{ .color = tint } });
+    for (sides) |sd| doc.state.view.rect(area, sd).fill(.square, .{ .color = .{ .color = tint } });
 }
 
 /// Box `b` in a track's own frame, mapped by `tm`: its corners in pixels,
@@ -25568,7 +25156,7 @@ pub fn mappedBoxPx(area: dvui.Rect.Physical, tm: ?geom.Affine, b: geom.Box) [5]d
 
 /// Sheet point `q` in a track's own frame, mapped by `tm`, in pixels.
 fn mapPx(area: dvui.Rect.Physical, tm: ?geom.Affine, q: geom.Point) dvui.Point.Physical {
-    return state.view.toPx(area, if (tm) |m| m.apply(q) else q);
+    return doc.state.view.toPx(area, if (tm) |m| m.apply(q) else q);
 }
 
 /// What the flow holds that output leaves out, drawn faintly while editing:
@@ -25580,7 +25168,7 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     const px = dvui.windowNaturalScale();
     const ghost = colors.guide.opacity(0.55);
     for (placed.wraps) |w| {
-        const r = state.model.regionsIn(w.flow_parent)[w.region];
+        const r = doc.state.model.regionsIn(w.flow_parent)[w.region];
         if (r.major() != .row) continue;
         const ft = for (placed.tracks) |t| {
             if (t.region == w.region and t.flow_parent.eql(w.flow_parent) and t.track == w.segment) break t;
@@ -25612,9 +25200,9 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
         if (nx.region != it.region or !nx.flow_parent.eql(it.flow_parent) or nx.segment != it.segment) continue;
         _ = flow_edit.modelItem(pi, nx) orelse continue;
         _ = item;
-        const r = state.model.regionsIn(it.flow_parent)[it.region];
+        const r = doc.state.model.regionsIn(it.flow_parent)[it.region];
         // Bound by hand, or a letter tile to its word.
-        if (nx.index != it.index + 1 or !state.model.bound(state.model.flowItems(it.flow_parent, it.region), it.index)) continue;
+        if (nx.index != it.index + 1 or !doc.state.model.bound(doc.state.model.flowItems(it.flow_parent, it.region), it.index)) continue;
         const ft = for (placed.tracks) |t| {
             if (t.region == it.region and t.flow_parent.eql(it.flow_parent) and t.track == it.segment) break t;
         } else continue;
@@ -25630,7 +25218,7 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     }
     for (placed.items) |it| {
         const what = (flow_edit.modelItem(pi, it) orelse continue).what;
-        const r = state.model.regionsIn(it.flow_parent)[it.region];
+        const r = doc.state.model.regionsIn(it.flow_parent)[it.region];
         if (what != .hard_break and what != .paragraph and !(what == .run and what.run.content.len == 0)) continue;
         const ft = for (placed.tracks) |t| {
             if (t.region == it.region and t.flow_parent.eql(it.flow_parent) and t.track == it.segment) break t;
@@ -25700,9 +25288,9 @@ fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
 /// The step a region's tracks move in: the finer of its prototype's size
 /// steps along and across (0.25 u for keyboard keys).
 fn moveStep(panel: Parent, region: usize) f64 {
-    const r = state.model.regionsIn(panel)[region];
-    if (state.model.prototypes.items.len == 0) return 0.25;
-    const p = state.model.proto(r.prototype orelse state.model.prototypes.items[0].id).*;
+    const r = doc.state.model.regionsIn(panel)[region];
+    if (doc.state.model.prototypes.items.len == 0) return 0.25;
+    const p = doc.state.model.proto(r.prototype orelse doc.state.model.prototypes.items[0].id).*;
     return @min(p.step(r.major(), .along), p.step(r.major(), .across));
 }
 
@@ -25710,11 +25298,11 @@ const Arrow = enum { up, left, down, right };
 
 /// Moves the selected track one step the way an arrow points, on screen.
 fn moveTrackArrow(arrow: Arrow) void {
-    const t = switch (state.context) {
+    const t = switch (doc.state.context) {
         .row => |r| r,
         else => return,
     };
-    const major = state.model.regionsIn(t.parent)[t.region].major();
+    const major = doc.state.model.regionsIn(t.parent)[t.region].major();
     const s = moveStep(t.parent, t.region);
     // Rows run right and stack down; columns run down and set right.
     var along: f64 = 0;
@@ -25754,7 +25342,7 @@ fn moveTrackArrow(arrow: Arrow) void {
         tell("It did not move. ");
         return;
     };
-    state.status = "";
+    doc.state.status = "";
 }
 
 fn moveTrackKey(code: dvui.enums.Key) bool {
@@ -25775,7 +25363,7 @@ fn moveTrackKey(code: dvui.enums.Key) bool {
 fn trackWhere(buf: []u8, pi: Parent, region: usize, t: usize) []const u8 {
     const pt = flow_edit.placedTrack(pi, region, t) orelse return "";
     const o = pt.origin;
-    const member = state.model.regionsIn(pt.parent)[pt.member];
+    const member = doc.state.model.regionsIn(pt.parent)[pt.member];
     // Straight on from its track's origin, one thickness each.
     const across = o.across - @as(f64, @floatFromInt(pt.local));
     // Along, from where an unshaped track's segment sits (its middle on
@@ -25804,52 +25392,21 @@ const Feature = layout.model.Feature;
 
 /// A feature under the pointer: the end a constraint would take, the
 /// parent it is measured in, and its line, space mm.
-const FeatureHit = struct {
+pub const FeatureHit = struct {
     end: ConstraintEnd,
     parent: constrain.Parent,
     p0: geom.Point,
     p1: geom.Point,
 };
 
-var constrain_hover: ?FeatureHit = null;
-var constrain_first: ?FeatureHit = null;
-pub var constrain_prompt: ?struct {
-    a: ConstraintEnd,
-    b: ConstraintEnd,
-    equal: bool = false,
-    /// In the document's units, never negative.
-    value: f64,
-    /// Which way it runs, as measured (`Constraint.side`).
-    side: f64 = 1,
-    new: bool = true,
-    /// Made for every object of `constrain_batch` (end `a` each one's,
-    /// its side as measured), not only end `a`.
-    batch: bool = false,
-} = null;
-
-/// Several objects constrained at once (K on a selection): their IDs, and
-/// what is made: each one's `feature` kept to a feature picked next, or
-/// the gaps between neighbours, across or down.
-var constrain_batch: ?struct {
-    ids: [64]layout.model.ObjectId = undefined,
-    n: usize = 0,
-    kind: enum { edge, gap } = .edge,
-    feature: Feature = .left,
-    /// For gaps: stacked (gaps down), else across.
-    down: bool = false,
-} = null;
-
-var constraint_issues: []constrain.Issue = &.{};
-var constraint_issues_rev: u64 = std.math.maxInt(u64);
-
 /// The flagged constraints, checked again when the model has changed.
 fn constraintIssues() []const constrain.Issue {
-    if (constraint_issues_rev != state.model.revision) {
-        state.gpa.free(constraint_issues);
-        constraint_issues = constrain.check(&state.model, state.gpa) catch &.{};
-        constraint_issues_rev = state.model.revision;
+    if (doc.constraint_issues_rev != doc.state.model.revision) {
+        doc.state.gpa.free(doc.constraint_issues);
+        doc.constraint_issues = constrain.check(&doc.state.model, doc.state.gpa) catch &.{};
+        doc.constraint_issues_rev = doc.state.model.revision;
     }
-    return constraint_issues;
+    return doc.constraint_issues;
 }
 
 pub fn constraintIssue(id: layout.model.ObjectId) ?constrain.Issue {
@@ -25859,8 +25416,8 @@ pub fn constraintIssue(id: layout.model.ObjectId) ?constrain.Issue {
 
 /// The positioning object the context is, if it is one.
 fn contextObject() ?layout.model.ObjectId {
-    const m = &state.model;
-    return switch (state.context) {
+    const m = &doc.state.model;
+    return switch (doc.state.context) {
         .panel => |pi| m.panels.items[pi].id,
         .region => |r| m.regionsIn(r.parent)[r.region].id,
         .art => |l| m.panels.items[l.panel].art.items[l.index].id,
@@ -25873,13 +25430,13 @@ fn contextObject() ?layout.model.ObjectId {
 /// The objects constraints may be put on in the shown space.
 fn constrainables(a: std.mem.Allocator) []layout.model.ObjectId {
     var list: std.ArrayList(layout.model.ObjectId) = .empty;
-    const m = &state.model;
-    if (shown_space < m.spaces.items.len) for (m.spaces.items[shown_space].regions.items) |r| {
+    const m = &doc.state.model;
+    if (doc.shown_space < m.spaces.items.len) for (m.spaces.items[doc.shown_space].regions.items) |r| {
         list.append(a, r.id) catch {};
         for (r.path.items) |cp| list.append(a, cp.id) catch {};
     };
     for (m.panels.items) |p| {
-        if (p.space != spaceId(shown_space)) continue;
+        if (p.space != spaceId(doc.shown_space)) continue;
         list.append(a, p.id) catch {};
         for (p.regions.items) |r| {
             list.append(a, r.id) catch {};
@@ -25887,8 +25444,8 @@ fn constrainables(a: std.mem.Allocator) []layout.model.ObjectId {
         }
         for (p.art.items) |x| list.append(a, x.id) catch {};
     }
-    if (shown_space < m.spaces.items.len) for (m.spaces.items[shown_space].images.items) |im| list.append(a, im.id) catch {};
-    if (shown_space < m.spaces.items.len) for (m.spaces.items[shown_space].figure_places.items) |fp| list.append(a, fp.id) catch {};
+    if (doc.shown_space < m.spaces.items.len) for (m.spaces.items[doc.shown_space].images.items) |im| list.append(a, im.id) catch {};
+    if (doc.shown_space < m.spaces.items.len) for (m.spaces.items[doc.shown_space].figure_places.items) |fp| list.append(a, fp.id) catch {};
     return list.items;
 }
 
@@ -25901,7 +25458,7 @@ const all_features = [_]Feature{ .left, .centre_x, .right, .origin_x, .bottom, .
 /// Feature `f`'s line on box `b` (space mm), at `pos` on its axis; a point
 /// object's line is a short one through it.
 fn featureLine(f: Feature, pos: f64, b: geom.Box) [2]geom.Point {
-    const reach = 10 / state.view.ppm;
+    const reach = 10 / doc.state.view.ppm;
     if (f.vertical()) {
         const x0 = if (b.width() > 0) b.x0 else b.x0 - reach;
         const x1 = if (b.width() > 0) b.x1 else b.x1 + reach;
@@ -25916,9 +25473,9 @@ fn featureLine(f: Feature, pos: f64, b: geom.Box) [2]geom.Point {
 /// first is picked, one on its axis of the same object, a peer or the
 /// parent.
 fn featureHit(at: geom.Point) ?FeatureHit {
-    const m = &state.model;
+    const m = &doc.state.model;
     const a = dvui.currentWindow().arena();
-    const tol = 7 / state.view.ppm;
+    const tol = 7 / doc.state.view.ppm;
     var best: ?FeatureHit = null;
     var best_d: f64 = std.math.inf(f64);
     const consider = struct {
@@ -25947,7 +25504,7 @@ fn featureHit(at: geom.Point) ?FeatureHit {
             };
         }
     }.of;
-    const first = constrain_first;
+    const first = doc.constrain_first;
     const first_parent: ?constrain.Parent = if (first) |f| f.parent else null;
     // The parent panel, if the first pick's parent is one: its features
     // are offered as the parent's, not as a peer's.
@@ -25979,12 +25536,12 @@ fn featureHit(at: geom.Point) ?FeatureHit {
     // vertical one's place across (`origin_y`, `origin_x`: its point), each
     // offered along the line itself. A line at another angle has no single
     // place on either axis, so is not offered.
-    if (shown_space < m.spaces.items.len) {
-        const parent: constrain.Parent = .{ .space = shown_space };
-        if (first_parent == null or constrain.spaceOf(m, first_parent.?) == shown_space) {
+    if (doc.shown_space < m.spaces.items.len) {
+        const parent: constrain.Parent = .{ .space = doc.shown_space };
+        if (first_parent == null or constrain.spaceOf(m, first_parent.?) == doc.shown_space) {
             const far = 1e5;
-            const clip: geom.Box = if (canvas_free) |cf| guideClipBox(cf.area, shown_space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
-            for (m.spaces.items[shown_space].guides.items) |g| {
+            const clip: geom.Box = if (doc.canvas_free) |cf| guideClipBox(cf.area, doc.shown_space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
+            for (m.spaces.items[doc.shown_space].guides.items) |g| {
                 const r = g.angle * std.math.pi / 180;
                 const horizontal = @abs(@sin(r)) < 1e-9;
                 const vertical_line = @abs(@cos(r)) < 1e-9;
@@ -26016,28 +25573,25 @@ fn featureHit(at: geom.Point) ?FeatureHit {
     return best;
 }
 
-/// Removing a flow with content takes a second click: the flow armed.
-pub var flow_remove_armed: ?layout.model.ObjectId = null;
-
 /// A track's name, with its panel's when that is not panel `here`.
 pub fn trackLabel(buf: []u8, t: layout.model.TrackRef, here: Parent) []const u8 {
-    const name = state.model.regionsIn(t.parent)[t.region].name;
+    const name = doc.state.model.regionsIn(t.parent)[t.region].name;
     if (t.parent.eql(here)) return name;
-    return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, state.model.parentName(t.parent) }) catch name;
+    return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, doc.state.model.parentName(t.parent) }) catch name;
 }
 
 /// The track under `at` (sheet mm) in the shown space: the one a placed
 /// segment there lies in, or whose boundary holds it.
 fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
-    for (0..state.model.parentCount()) |pk| {
-        const pi = state.model.parentAt(pk);
+    for (0..doc.state.model.parentCount()) |pk| {
+        const pi = doc.state.model.parentAt(pk);
         if (!shownIn(pi)) continue;
         const pl = placedOf(pi) orelse continue;
         for (pl.tracks) |t| {
             const loc = flow_edit.trackLocal(pi, t, at);
             if (contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
         }
-        for (state.model.regionsIn(pi), 0..) |r, k| if (contains(sheet_view.onSheet(pi, r.bounds()), at)) return .{ .parent = pi, .region = k };
+        for (doc.state.model.regionsIn(pi), 0..) |r, k| if (contains(sheet_view.onSheet(pi, r.bounds()), at)) return .{ .parent = pi, .region = k };
     }
     return null;
 }
@@ -26045,9 +25599,9 @@ fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
 /// A click with the Join tool: the track clicked goes on after the one
 /// joining.
 fn joinClick(at: geom.Point) void {
-    const from = join_from orelse return;
-    state.tool = .select;
-    join_from = null;
+    const from = doc.join_from orelse return;
+    doc.state.tool = .select;
+    doc.join_from = null;
     const to = trackUnder(at) orelse {
         tell("No track there: nothing joined. ");
         return;
@@ -26072,7 +25626,7 @@ fn mappedAngle(mx: ?geom.Affine, angle: f64) f64 {
 /// that leaves and arrives along the tracks with a bounded bend
 /// (`geom.dubins`; the owner, 2026-11-22).
 fn drawThreads(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.Placed) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const px = dvui.windowNaturalScale();
     const ink: dvui.ColorOrGradient = .{ .color = colors.guide.opacity(0.7) };
     for (m.regionsIn(pi), 0..) |r, ri| {
@@ -26115,11 +25669,11 @@ fn drawThreads(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place
             radius,
         );
         var mm_buf: [256]geom.Point = undefined;
-        const tol = 0.3 / @max(state.view.ppm, 1e-6);
+        const tol = 0.3 / @max(doc.state.view.ppm, 1e-6);
         const mm_pts = rt.flatten(tol, &mm_buf);
         if (mm_pts.len < 2) continue;
         var px_buf: [256]dvui.Point.Physical = undefined;
-        for (mm_pts, 0..) |q, k| px_buf[k] = state.view.toPx(area, q);
+        for (mm_pts, 0..) |q, k| px_buf[k] = doc.state.view.toPx(area, q);
         const b = px_buf[mm_pts.len - 1];
         dvui.Path.stroke(.{ .points = px_buf[0..mm_pts.len] }, .{ .thickness = 1.25 * px, .color = ink });
         // An arrowhead where it enters, along the track (y down on screen).
@@ -26152,22 +25706,9 @@ pub fn onSheetPoint(pi: Parent, p: geom.Point) geom.Point {
 // leave freedom: the constraints are solved as the drag goes, so what
 // they bind stays and what keeps to the moved follows.
 
-/// The last Ctrl-click: where, the containers whose edges were near it
-/// (nearest first), and which of them it took.
-var hunt: ?struct { at: geom.Point, ids: []layout.model.ObjectId, k: usize } = null;
-
-/// A press on a selected container's box: once dragged, it moves the
-/// selection from where each was (boxes in their parents' frames).
-var sel_press: ?struct { start: geom.Point, moved: bool, key: u64, ids: []layout.model.ObjectId, boxes: []geom.Box } = null;
-
 /// A drag on a resize handle of the lone selected container.
-const Edges = struct { left: bool = false, right: bool = false, bottom: bool = false, top: bool = false };
+pub const Edges = struct { left: bool = false, right: bool = false, bottom: bool = false, top: bool = false };
 pub const Handle = struct { at: geom.Point, edges: Edges };
-var resize_drag: ?struct { id: layout.model.ObjectId, edges: Edges, start: geom.Point, box: geom.Box, key: u64 } = null;
-
-/// Which ways the lone selected container may move and resize, worked
-/// out once per document revision.
-var free_cache: ?struct { id: layout.model.ObjectId, rev: u64, f: constrain.Freedom } = null;
 var drag_count: u64 = 0;
 
 /// Whether Ctrl (or Cmd) is held for a click: as the event says, or as
@@ -26184,19 +25725,19 @@ fn primaryMod(mod: dvui.enums.Mod) bool {
 }
 
 pub fn hunt_clear() void {
-    if (hunt) |h| state.gpa.free(h.ids);
-    hunt = null;
+    if (doc.hunt) |h| doc.state.gpa.free(h.ids);
+    doc.hunt = null;
 }
 
 /// A container's box on the canvas (its space's frame), mm.
 fn containerBox(id: layout.model.ObjectId) ?geom.Box {
-    if (state.model.group(id) != null) {
+    if (doc.state.model.group(id) != null) {
         const b = idBox(id);
         return if (b.isEmpty()) null else b;
     }
-    const parent = constrain.parentOf(&state.model, id) orelse return null;
-    const b = constrain.boxOf(&state.model, id) orelse return null;
-    return offsetBox(b, constrain.frameOffset(&state.model, parent));
+    const parent = constrain.parentOf(&doc.state.model, id) orelse return null;
+    const b = constrain.boxOf(&doc.state.model, id) orelse return null;
+    return offsetBox(b, constrain.frameOffset(&doc.state.model, parent));
 }
 
 /// How far `p` is from box `b`'s edges, mm.
@@ -26212,7 +25753,7 @@ fn edgeDistance(b: geom.Box, p: geom.Point) f64 {
 /// of `at`, nearest first.
 fn containersNear(at: geom.Point) []layout.model.ObjectId {
     const a = dvui.currentWindow().arena();
-    const tol = 8 / state.view.ppm;
+    const tol = 8 / doc.state.view.ppm;
     const Near = struct { id: layout.model.ObjectId, d: f64 };
     var list: std.ArrayList(Near) = .empty;
     for (constrainables(a)) |id| {
@@ -26232,25 +25773,25 @@ fn containersNear(at: geom.Point) []layout.model.ObjectId {
 }
 
 fn selectedAt(id: layout.model.ObjectId) ?usize {
-    return std.mem.indexOfScalar(layout.model.ObjectId, selection.items, id);
+    return std.mem.indexOfScalar(layout.model.ObjectId, doc.selection.items, id);
 }
 
 /// Puts `id` in the selection, or takes it out. A container of another
 /// parent starts a new selection.
 fn toggleSelected(id: layout.model.ObjectId) void {
     if (selectedAt(id)) |k| {
-        _ = selection.orderedRemove(k);
+        _ = doc.selection.orderedRemove(k);
         return;
     }
-    if (selection.items.len > 0) {
-        const a = constrain.parentOf(&state.model, selection.items[0]);
-        const b = constrain.parentOf(&state.model, id);
+    if (doc.selection.items.len > 0) {
+        const a = constrain.parentOf(&doc.state.model, doc.selection.items[0]);
+        const b = constrain.parentOf(&doc.state.model, id);
         if (!std.meta.eql(a, b)) {
-            selection.clearRetainingCapacity();
+            doc.selection.clearRetainingCapacity();
             tell("A selection holds containers of one parent: a new one starts. ");
         }
     }
-    selection.append(state.gpa, id) catch {};
+    doc.selection.append(doc.state.gpa, id) catch {};
 }
 
 fn ctrlPick(at: geom.Point) void {
@@ -26260,22 +25801,22 @@ fn ctrlPick(at: geom.Point) void {
         tell("No container's edge there. ");
         return;
     }
-    hunt = .{ .at = at, .ids = state.gpa.dupe(layout.model.ObjectId, near) catch return, .k = 0 };
+    doc.hunt = .{ .at = at, .ids = doc.state.gpa.dupe(layout.model.ObjectId, near) catch return, .k = 0 };
     toggleSelected(near[0]);
-    state.context = .selection;
+    doc.state.context = .selection;
     if (near.len > 1) tell("Tab takes the next-nearest container instead. ");
 }
 
 /// Swaps the container the last Ctrl-click took for the next-nearest (or,
 /// back, the one before).
 fn huntNext(back: bool) bool {
-    if (hunt == null) return false;
-    const h = &hunt.?;
+    if (doc.hunt == null) return false;
+    const h = &doc.hunt.?;
     if (h.ids.len < 2) return false;
-    if (selectedAt(h.ids[h.k])) |k| _ = selection.orderedRemove(k);
+    if (selectedAt(h.ids[h.k])) |k| _ = doc.selection.orderedRemove(k);
     h.k = if (back) (h.k + h.ids.len - 1) % h.ids.len else (h.k + 1) % h.ids.len;
     if (selectedAt(h.ids[h.k]) == null) toggleSelected(h.ids[h.k]);
-    state.context = .selection;
+    doc.state.context = .selection;
     tell(std.fmt.bufPrint(&status_hunt_buf, "Selected {s}. ", .{objectName(h.ids[h.k])}) catch "");
     return true;
 }
@@ -26293,9 +25834,9 @@ fn selectionAction(inv: keymap.Invocation) bool {
             return true;
         },
         kact("canvas.selection.clear") => {
-            selection.clearRetainingCapacity();
+            doc.selection.clearRetainingCapacity();
             hunt_clear();
-            if (state.context == .selection) state.context = .worksheet;
+            if (doc.state.context == .selection) doc.state.context = .worksheet;
             return true;
         },
         kact("canvas.selection.nudge"), kact("canvas.selection.nudge-far") => {
@@ -26306,7 +25847,7 @@ fn selectionAction(inv: keymap.Invocation) bool {
                 .up => .{ .x = 0, .y = step },
                 .down => .{ .x = 0, .y = -step },
             };
-            moveSelectionBy(d, mergeKey(.{ "nudge", selection.items.len, selection.items[0] }));
+            moveSelectionBy(d, mergeKey(.{ "nudge", doc.selection.items.len, doc.selection.items[0] }));
             var lb: [32]u8 = undefined;
             tell(std.fmt.bufPrint(&nudge_status, "Moved {s}. ", .{lengthText(&lb, step)}) catch "");
             return true;
@@ -26321,9 +25862,9 @@ var nudge_status: [64]u8 = undefined;
 /// times its tiles' step; major: its pitch, a whole unit), else the grid's
 /// minor or major unit (`nudgeStep`).
 fn selectionStep(major: bool) f64 {
-    if (selection.items.len == 1) {
-        for (0..state.model.parentCount()) |k| for (state.model.regionsIn(state.model.parentAt(k)), 0..) |r, ri| {
-            if (r.id == selection.items[0]) return if (major) r.pitch else moveStep(state.model.parentAt(k), ri) * r.pitch;
+    if (doc.selection.items.len == 1) {
+        for (0..doc.state.model.parentCount()) |k| for (doc.state.model.regionsIn(doc.state.model.parentAt(k)), 0..) |r, ri| {
+            if (r.id == doc.selection.items[0]) return if (major) r.pitch else moveStep(doc.state.model.parentAt(k), ri) * r.pitch;
         };
     }
     return nudgeStep(major);
@@ -26335,12 +25876,12 @@ fn moveSelectionBy(d: geom.Point, key: u64) void {
     const a = dvui.currentWindow().arena();
     var ids: std.ArrayList(layout.model.ObjectId) = .empty;
     var boxes: std.ArrayList(geom.Box) = .empty;
-    for (selection.items) |id| if (state.model.group(id) != null) {
+    for (doc.selection.items) |id| if (doc.state.model.group(id) != null) {
         _ = actM(key, .moveGroup, .{ id, d.x, d.y }) catch {};
     };
-    for (selection.items) |id| {
-        if (state.model.group(id) != null) continue;
-        const b = constrain.boxOf(&state.model, id) orelse continue;
+    for (doc.selection.items) |id| {
+        if (doc.state.model.group(id) != null) continue;
+        const b = constrain.boxOf(&doc.state.model, id) orelse continue;
         ids.append(a, id) catch return;
         boxes.append(a, .{ .x0 = b.x0 + d.x, .x1 = b.x1 + d.x, .y0 = b.y0 + d.y, .y1 = b.y1 + d.y }) catch return;
     }
@@ -26351,18 +25892,18 @@ fn moveSelectionBy(d: geom.Point, key: u64) void {
 }
 
 fn freedomOf(id: layout.model.ObjectId) constrain.Freedom {
-    if (free_cache) |c| if (c.id == id and c.rev == state.model.revision) return c.f;
-    const f = constrain.freedom(state.gpa, &state.model, id) catch constrain.Freedom{};
-    free_cache = .{ .id = id, .rev = state.model.revision, .f = f };
+    if (doc.free_cache) |c| if (c.id == id and c.rev == doc.state.model.revision) return c.f;
+    const f = constrain.freedom(doc.state.gpa, &doc.state.model, id) catch constrain.Freedom{};
+    doc.free_cache = .{ .id = id, .rev = doc.state.model.revision, .f = f };
     return f;
 }
 
 /// The lone selected container's resize handles: where each is on the
 /// canvas, and which edges it moves. Only edges it may be resized by.
 pub fn resizeHandles(buf: []Handle) usize {
-    if (selection.items.len != 1) return 0;
-    const id = selection.items[0];
-    if (state.model.group(id) != null) return 0;
+    if (doc.selection.items.len != 1) return 0;
+    const id = doc.selection.items[0];
+    if (doc.state.model.group(id) != null) return 0;
     const b = containerBox(id) orelse return 0;
     const f = freedomOf(id);
     const mx = (b.x0 + b.x1) / 2;
@@ -26389,33 +25930,33 @@ pub fn resizeHandles(buf: []Handle) usize {
 /// A press with the select tool: on a resize handle, or on a selected
 /// container's box. Whether it was.
 fn selectionPress(at: geom.Point) bool {
-    if (selection.items.len == 0) return false;
+    if (doc.selection.items.len == 0) return false;
     drag_count += 1;
     var hb: [8]Handle = undefined;
-    const tol = 6 / state.view.ppm;
+    const tol = 6 / doc.state.view.ppm;
     for (hb[0..resizeHandles(&hb)]) |h| {
         if (@abs(h.at.x - at.x) > tol or @abs(h.at.y - at.y) > tol) continue;
-        const id = selection.items[0];
-        resize_drag = .{ .id = id, .edges = h.edges, .start = at, .box = constrain.boxOf(&state.model, id) orelse return false, .key = mergeKey(.{ "resize", drag_count }) };
+        const id = doc.selection.items[0];
+        doc.resize_drag = .{ .id = id, .edges = h.edges, .start = at, .box = constrain.boxOf(&doc.state.model, id) orelse return false, .key = mergeKey(.{ "resize", drag_count }) };
         return true;
     }
-    const on = for (selection.items) |id| {
+    const on = for (doc.selection.items) |id| {
         const b = containerBox(id) orelse continue;
         if (contains(b, at)) break true;
     } else false;
     if (!on) return false;
-    const ids = state.gpa.dupe(layout.model.ObjectId, selection.items) catch return false;
-    const boxes = state.gpa.alloc(geom.Box, ids.len) catch {
-        state.gpa.free(ids);
+    const ids = doc.state.gpa.dupe(layout.model.ObjectId, doc.selection.items) catch return false;
+    const boxes = doc.state.gpa.alloc(geom.Box, ids.len) catch {
+        doc.state.gpa.free(ids);
         return false;
     };
-    for (ids, boxes) |id, *b| b.* = constrain.boxOf(&state.model, id) orelse .empty;
-    sel_press = .{ .start = at, .moved = false, .key = mergeKey(.{ "selmove", drag_count }), .ids = ids, .boxes = boxes };
+    for (ids, boxes) |id, *b| b.* = constrain.boxOf(&doc.state.model, id) orelse .empty;
+    doc.sel_press = .{ .start = at, .moved = false, .key = mergeKey(.{ "selmove", drag_count }), .ids = ids, .boxes = boxes };
     return true;
 }
 
 fn selectionDrag(at: geom.Point) void {
-    if (resize_drag) |r| {
+    if (doc.resize_drag) |r| {
         const dx = at.x - r.start.x;
         const dy = at.y - r.start.y;
         var b = r.box;
@@ -26428,8 +25969,8 @@ fn selectionDrag(at: geom.Point) void {
         // offset).
         // And onto other objects' edges and centres, lines, the grid.
         snap_guide = .{};
-        if (constrain.parentOf(&state.model, r.id)) |parent| {
-            const off = constrain.frameOffset(&state.model, parent);
+        if (constrain.parentOf(&doc.state.model, r.id)) |parent| {
+            const off = constrain.frameOffset(&doc.state.model, parent);
             const mv = &[_]layout.model.ObjectId{r.id};
             const sx: [2]f64 = .{ b.y0 + off.y, b.y1 + off.y };
             const sy: [2]f64 = .{ b.x0 + off.x, b.x1 + off.x };
@@ -26442,12 +25983,12 @@ fn selectionDrag(at: geom.Point) void {
         _ = actM(r.key, .placeObjects, .{ &[_]layout.model.ObjectId{r.id}, &[_]geom.Box{b} }) catch {};
         return;
     }
-    if (sel_press == null) return;
-    const sp = &sel_press.?;
+    if (doc.sel_press == null) return;
+    const sp = &doc.sel_press.?;
     const dx = at.x - sp.start.x;
     const dy = at.y - sp.start.y;
     // A few pixels before it is a drag, not a click.
-    if (!sp.moved and @sqrt(dx * dx + dy * dy) * state.view.ppm < 4) return;
+    if (!sp.moved and @sqrt(dx * dx + dy * dy) * doc.state.view.ppm < 4) return;
     sp.moved = true;
     // Their box together snapped: its edges or centre onto another
     // object's or a line, else its top-left on the grid; all move alike.
@@ -26455,8 +25996,8 @@ fn selectionDrag(at: geom.Point) void {
     var my = dy;
     snap_guide = .{};
     var all = geom.Box.empty;
-    for (sp.ids, sp.boxes) |id, b| if (constrain.parentOf(&state.model, id)) |parent| {
-        all = all.join(offsetBox(b, constrain.frameOffset(&state.model, parent)));
+    for (sp.ids, sp.boxes) |id, b| if (constrain.parentOf(&doc.state.model, id)) |parent| {
+        all = all.join(offsetBox(b, constrain.frameOffset(&doc.state.model, parent)));
     };
     if (!all.isEmpty()) {
         const sh = snapMove(all, dx, dy, 0, 2, sp.ids);
@@ -26470,12 +26011,12 @@ fn selectionDrag(at: geom.Point) void {
 }
 
 fn selectionDragEnd() void {
-    resize_drag = null;
-    if (sel_press) |sp| {
-        state.gpa.free(sp.ids);
-        state.gpa.free(sp.boxes);
+    doc.resize_drag = null;
+    if (doc.sel_press) |sp| {
+        doc.state.gpa.free(sp.ids);
+        doc.state.gpa.free(sp.boxes);
     }
-    sel_press = null;
+    doc.sel_press = null;
 }
 
 /// What the pointer shows over the selection: a system cursor (resize
@@ -26485,15 +26026,15 @@ const PointerMark = union(enum) { cursor: dvui.enums.Cursor, grab, grabbing, loc
 var pointer_mark: ?struct { mark: PointerMark, p: dvui.Point.Physical } = null;
 
 fn selectionPointer(at: geom.Point) ?PointerMark {
-    if (selection.items.len == 0) return null;
-    if (resize_drag) |r| return .{ .cursor = edgesCursor(r.edges) };
-    if (sel_press) |sp| if (sp.moved) return .grabbing;
+    if (doc.selection.items.len == 0) return null;
+    if (doc.resize_drag) |r| return .{ .cursor = edgesCursor(r.edges) };
+    if (doc.sel_press) |sp| if (sp.moved) return .grabbing;
     var hb: [8]Handle = undefined;
-    const tol = 6 / state.view.ppm;
+    const tol = 6 / doc.state.view.ppm;
     for (hb[0..resizeHandles(&hb)]) |h| {
         if (@abs(h.at.x - at.x) <= tol and @abs(h.at.y - at.y) <= tol) return .{ .cursor = edgesCursor(h.edges) };
     }
-    const over = for (selection.items) |id| {
+    const over = for (doc.selection.items) |id| {
         const b = containerBox(id) orelse continue;
         if (contains(b, at)) break true;
     } else false;
@@ -26508,20 +26049,16 @@ fn edgesCursor(e: Edges) dvui.enums.Cursor {
     return if (h) .arrow_w_e else .arrow_n_s;
 }
 
-/// Whether the selection can move at all: every container in it free
-/// along one axis at least. Worked out once per revision and selection.
-var movable_cache: ?struct { rev: u64, key: u64, movable: bool } = null;
-
 fn selectionMovable() bool {
-    const key = mergeKey(.{selection.items});
-    if (movable_cache) |c| if (c.rev == state.model.revision and c.key == key) return c.movable;
+    const key = mergeKey(.{doc.selection.items});
+    if (doc.movable_cache) |c| if (c.rev == doc.state.model.revision and c.key == key) return c.movable;
     var movable = true;
-    for (selection.items) |id| {
-        if (state.model.group(id) != null) continue;
-        const f = if (selection.items.len == 1) freedomOf(id) else (constrain.freedom(state.gpa, &state.model, id) catch constrain.Freedom{});
+    for (doc.selection.items) |id| {
+        if (doc.state.model.group(id) != null) continue;
+        const f = if (doc.selection.items.len == 1) freedomOf(id) else (constrain.freedom(doc.state.gpa, &doc.state.model, id) catch constrain.Freedom{});
         if (!f.x and !f.y) movable = false;
     }
-    movable_cache = .{ .rev = state.model.revision, .key = key, .movable = movable };
+    doc.movable_cache = .{ .rev = doc.state.model.revision, .key = key, .movable = movable };
     return movable;
 }
 
@@ -26545,7 +26082,7 @@ fn selectionMovable() bool {
 /// What an engagement point does: the origin and the centre move the
 /// container (the origin is its grab point: a track's top-left mark); a
 /// corner resizes two edges, an edge's midpoint or the edge itself one.
-const EngageKind = enum { origin, centre, corner, edge_mid, edge, dim_value, dim_line };
+pub const EngageKind = enum { origin, centre, corner, edge_mid, edge, dim_value, dim_line };
 
 /// Whether a hit is a constraint's dimension (its `id` the constraint's).
 fn isDimKind(k: EngageKind) bool {
@@ -26557,7 +26094,7 @@ fn engageMoves(k: EngageKind) bool {
     return k == .origin or k == .centre;
 }
 
-const EngageHit = struct {
+pub const EngageHit = struct {
     id: layout.model.ObjectId,
     kind: EngageKind,
     /// The edges it moves (none: it moves the whole).
@@ -26570,49 +26107,29 @@ const EngageHit = struct {
 
 var engage_hits: [16]EngageHit = undefined;
 var engage_n: usize = 0;
-/// The hit Tab locked onto, and the pointer's place then (device pixels).
-var engage_lock: ?EngageHit = null;
 var engage_lock_px: dvui.Point.Physical = .{};
 var engage_lock_index: usize = 0;
-/// Where the pointer was when the points were found (canvas mm), and the
-/// model's revision then: a change (an undo, say) finds them again.
-var engage_at: ?geom.Point = null;
-var engage_rev: u64 = 0;
 /// Where the pointer was at the last position event (one comes every
 /// frame, moved or not).
 var engage_last_px: dvui.Point.Physical = .{};
-/// A drag from an engagement point: the container, what moves, its box at
-/// the start (its parent's frame), the frame's offset, where the point was
-/// and where the pointer was (canvas mm).
-var engage_drag: ?struct {
-    hit: EngageHit,
-    box: geom.Box,
-    offset: geom.Point,
-    pointer0: geom.Point,
-    moved: bool = false,
-    key: u64,
-    /// The point now (canvas mm), standing in for the pointer.
-    now: geom.Point,
-} = null;
-
 /// Whether engaging is on: the select tool, the canvas itself (no sketch,
 /// panel editing or equation on the canvas).
 /// Whether an engagement point or edge of the selection is under the
 /// pointer (or locked): moving and sizing come before pointing.
 fn engagingPoint() bool {
-    return engaging() and (engage_n > 0 or engage_lock != null);
+    return engaging() and (engage_n > 0 or doc.engage_lock != null);
 }
 
 fn engaging() bool {
-    return state.tool == .select and sketch_edit == null and panel_edit == null and canvas_eq == null and !canvas_prompt;
+    return doc.state.tool == .select and doc.sketch_edit == null and doc.panel_edit == null and doc.canvas_eq == null and !canvas_prompt;
 }
 
 /// Finds the engagement points near device point `px` (canvas mm `at`),
 /// nearest first: points within 10 px before edges within 6 px.
 fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
     engage_n = 0;
-    engage_at = at;
-    engage_rev = state.model.revision;
+    doc.engage_at = at;
+    doc.engage_rev = doc.state.model.revision;
     if (!engaging()) return;
     const a = dvui.currentWindow().arena();
     const ns = dvui.windowNaturalScale();
@@ -26620,24 +26137,24 @@ fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
     const edge_r: f32 = 6 * ns;
     var points: std.ArrayList(EngageHit) = .empty;
     var edges: std.ArrayList(EngageHit) = .empty;
-    const pp = state.view.toPx(area, at);
+    const pp = doc.state.view.toPx(area, at);
     for (constrainables(a)) |id| {
         if (isControlPoint(id)) continue;
         // Drag points are the selection's (decided 2026-11-21): with
         // nothing selected, the halo shows what a click would select.
-        if (std.mem.indexOfScalar(layout.model.ObjectId, selection.items, id) == null) continue;
+        if (std.mem.indexOfScalar(layout.model.ObjectId, doc.selection.items, id) == null) continue;
         const b = containerBox(id) orelse continue;
         const mx = (b.x0 + b.x1) / 2;
         const my = (b.y0 + b.y1) / 2;
-        const group = state.model.group(id) != null;
+        const group = doc.state.model.group(id) != null;
         // Its origin, on the canvas: where it is held from, its grab point.
-        const origin: ?geom.Point = if (group) null else if (constrain.originOf(&state.model, id)) |o| blk: {
-            const pr = constrain.parentOf(&state.model, id) orelse break :blk null;
-            const off = constrain.frameOffset(&state.model, pr);
+        const origin: ?geom.Point = if (group) null else if (constrain.originOf(&doc.state.model, id)) |o| blk: {
+            const pr = constrain.parentOf(&doc.state.model, id) orelse break :blk null;
+            const off = constrain.frameOffset(&doc.state.model, pr);
             break :blk geom.Point{ .x = o.x + off.x, .y = o.y + off.y };
         } else null;
         if (origin) |o| {
-            const q = state.view.toPx(area, o);
+            const q = doc.state.view.toPx(area, o);
             const d = @sqrt((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y));
             if (d <= point_r) points.append(a, .{ .id = id, .kind = .origin, .edges = .{}, .at = o, .d = d }) catch {};
         }
@@ -26655,7 +26172,7 @@ fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
         for (cands) |c| {
             // A group moves as a whole: only its centre.
             if (group and c.kind != .centre) continue;
-            const q = state.view.toPx(area, c.at);
+            const q = doc.state.view.toPx(area, c.at);
             const d = @sqrt((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y));
             if (d <= point_r) points.append(a, .{ .id = id, .kind = c.kind, .edges = c.edges, .at = c.at, .d = d }) catch {};
         }
@@ -26667,16 +26184,16 @@ fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
     // corner), moving before resizing.
     // Constraint dimensions: the value (a point) and the line (none while
     // the Constraints layer is hidden).
-    if (ViewLayer.constraints.shown()) for (state.model.constraints.items) |c| {
+    if (ViewLayer.constraints.shown()) for (doc.state.model.constraints.items) |c| {
         const g = dimGeom(c) orelse continue;
-        const lq = state.view.toPx(area, g.d.text_at);
+        const lq = doc.state.view.toPx(area, g.d.text_at);
         const dl = @sqrt((lq.x - pp.x) * (lq.x - pp.x) + (lq.y - pp.y) * (lq.y - pp.y));
         var tb: [32]u8 = undefined;
         if (strokefont.hit(dimText(&tb, c), dimTextPlace(area, g), .{ .x = pp.x, .y = pp.y }, 4 * ns)) {
             points.append(a, .{ .id = c.id, .kind = .dim_value, .edges = .{}, .at = g.d.text_at, .d = dl }) catch {};
             continue;
         }
-        const dd = segDistPx(pp, state.view.toPx(area, g.d.line[0]), state.view.toPx(area, g.d.line[1]));
+        const dd = segDistPx(pp, doc.state.view.toPx(area, g.d.line[0]), doc.state.view.toPx(area, g.d.line[1]));
         if (dd <= edge_r) edges.append(a, .{ .id = c.id, .kind = .dim_line, .edges = .{}, .at = at, .d = dd }) catch {};
     };
     const by_d = struct {
@@ -26701,12 +26218,12 @@ fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
 /// whether locked, where an edge's point is).
 fn engageKey() u64 {
     const t = engageTarget() orelse return 0;
-    return mergeKey(.{ t.id, @backingInt(t.kind), t.edges.left, t.edges.right, t.edges.bottom, t.edges.top, @as(i64, @intFromFloat(@round(t.at.x * 100))), @as(i64, @intFromFloat(@round(t.at.y * 100))), engage_lock != null });
+    return mergeKey(.{ t.id, @backingInt(t.kind), t.edges.left, t.edges.right, t.edges.bottom, t.edges.top, @as(i64, @intFromFloat(@round(t.at.x * 100))), @as(i64, @intFromFloat(@round(t.at.y * 100))), doc.engage_lock != null });
 }
 
 /// What a press would engage: the locked point, else the nearest.
 fn engageTarget() ?EngageHit {
-    if (engage_lock) |l| return l;
+    if (doc.engage_lock) |l| return l;
     if (engage_n > 0) return engage_hits[0];
     return null;
 }
@@ -26715,7 +26232,7 @@ fn engageTarget() ?EngageHit {
 /// the axes; for a resize, the edges. As in sketches, a point goes as far
 /// as its constraints let it: along a free axis though the other is held.
 fn engageFreedom(h: EngageHit) struct { x: bool, y: bool, edges: Edges } {
-    if (isDimKind(h.kind) or state.model.group(h.id) != null) return .{ .x = true, .y = true, .edges = h.edges };
+    if (isDimKind(h.kind) or doc.state.model.group(h.id) != null) return .{ .x = true, .y = true, .edges = h.edges };
     const f = freedomOf(h.id);
     return .{
         .x = f.x,
@@ -26790,29 +26307,26 @@ fn engageText(h: EngageHit) []const u8 {
 /// Tab: locks the pointer onto the nearest engagement point, then onto
 /// the next (Shift+Tab: the one before). Whether there was one.
 fn engageLock(back: bool) bool {
-    if (engage_n == 0 and engage_lock == null) return false;
+    if (engage_n == 0 and doc.engage_lock == null) return false;
     if (engage_n == 0) return true;
-    if (engage_lock == null) {
+    if (doc.engage_lock == null) {
         engage_lock_index = 0;
     } else {
         engage_lock_index = if (back) (engage_lock_index + engage_n - 1) % engage_n else (engage_lock_index + 1) % engage_n;
     }
-    engage_lock = engage_hits[@min(engage_lock_index, engage_n - 1)];
+    doc.engage_lock = engage_hits[@min(engage_lock_index, engage_n - 1)];
     engage_lock_px = dvui.currentWindow().mouse_pt;
-    warpPointerTo(engage_lock.?.at);
+    warpPointerTo(doc.engage_lock.?.at);
     return true;
 }
 
 /// Puts the system pointer on canvas point `p` where the system allows it
 /// (X11; not Wayland).
 fn warpPointerTo(p: geom.Point) void {
-    const area = canvas_px orelse return;
-    const q = state.view.toPx(area, p);
+    const area = doc.canvas_px orelse return;
+    const q = doc.state.view.toPx(area, p);
     if (warpPointerToPx(q)) engage_lock_px = q;
 }
-
-/// The canvas area last drawn, device pixels.
-pub var canvas_px: ?dvui.Rect.Physical = null;
 
 /// A press with the select tool at canvas point `at` on an engagement
 /// point: a drag from it starts. Whether it was on one (one held by a
@@ -26827,21 +26341,21 @@ fn engagePress(at: geom.Point) bool {
         tell(engageText(h));
         return true;
     }
-    const parent = constrain.parentOf(&state.model, h.id);
-    const offset = if (parent) |pr| constrain.frameOffset(&state.model, pr) else geom.Point{ .x = 0, .y = 0 };
-    const box = if (state.model.group(h.id) != null) (containerBox(h.id) orelse return false) else (constrain.boxOf(&state.model, h.id) orelse return false);
+    const parent = constrain.parentOf(&doc.state.model, h.id);
+    const offset = if (parent) |pr| constrain.frameOffset(&doc.state.model, pr) else geom.Point{ .x = 0, .y = 0 };
+    const box = if (doc.state.model.group(h.id) != null) (containerBox(h.id) orelse return false) else (constrain.boxOf(&doc.state.model, h.id) orelse return false);
     drag_count += 1;
-    engage_drag = .{ .hit = h, .box = box, .offset = offset, .pointer0 = at, .key = mergeKey(.{ "engage", drag_count }), .now = h.at };
+    doc.engage_drag = .{ .hit = h, .box = box, .offset = offset, .pointer0 = at, .key = mergeKey(.{ "engage", drag_count }), .now = h.at };
     return true;
 }
 
 /// The drag goes on: the engaged point follows the pointer's motion from
 /// where it was taken; its container moves or resizes to put it there.
 fn engageMotion(at: geom.Point) void {
-    const d = &(engage_drag orelse return);
+    const d = &(doc.engage_drag orelse return);
     const dx = at.x - d.pointer0.x;
     const dy = at.y - d.pointer0.y;
-    if (!d.moved and @sqrt(dx * dx + dy * dy) * state.view.ppm < 3) return;
+    if (!d.moved and @sqrt(dx * dx + dy * dy) * doc.state.view.ppm < 3) return;
     d.moved = true;
     // The point goes only where it may: a held axis keeps it in place.
     const fr0 = engageFreedom(d.hit);
@@ -26880,7 +26394,7 @@ fn engageMotion(at: geom.Point) void {
         const mx = if (fr.x) q.x - h0.x else 0;
         const my = if (fr.y) q.y - h0.y else 0;
         b = .{ .x0 = b.x0 + mx, .x1 = b.x1 + mx, .y0 = b.y0 + my, .y1 = b.y1 + my };
-        if (state.model.group(d.hit.id) != null) {
+        if (doc.state.model.group(d.hit.id) != null) {
             actM(mergeKey(.{ "moveGroupKey", d.key }), .moveGroup, .{ d.hit.id, b.x0 - groupBox0(d).x0, b.y0 - groupBox0(d).y0 }) catch {};
             return;
         }
@@ -26906,33 +26420,33 @@ fn groupBox0(d: anytype) geom.Box {
 
 /// The drag ends; a press that did not move was a click.
 fn engageRelease() bool {
-    const d = engage_drag orelse return false;
-    engage_drag = null;
-    engage_lock = null;
+    const d = doc.engage_drag orelse return false;
+    doc.engage_drag = null;
+    doc.engage_lock = null;
     return d.moved;
 }
 
 /// What engaging draws: the hovered point (a ring; an edge, thickened) and
 /// the annunciator; a locked or dragged point scintillates.
 fn drawEngagement(area: dvui.Rect.Physical) void {
-    canvas_px = area;
+    doc.canvas_px = area;
     if (!engaging()) return;
     // The model changed under them (an undo, a redo, an edit): the points
     // as they are now, and a lock on one no longer there lets go.
-    if (engage_drag == null and state.model.revision != engage_rev) {
-        if (engage_at) |at| findEngagements(area, at) else engage_n = 0;
-        engage_rev = state.model.revision;
-        if (engage_lock) |l| {
+    if (doc.engage_drag == null and doc.state.model.revision != doc.engage_rev) {
+        if (doc.engage_at) |at| findEngagements(area, at) else engage_n = 0;
+        doc.engage_rev = doc.state.model.revision;
+        if (doc.engage_lock) |l| {
             const still = for (engage_hits[0..engage_n]) |h| {
                 if (h.id == l.id and h.kind == l.kind and std.meta.eql(h.edges, l.edges)) break true;
             } else false;
-            if (!still) engage_lock = null;
+            if (!still) doc.engage_lock = null;
         }
     }
     const ns = dvui.windowNaturalScale();
-    if (engage_drag) |d| {
+    if (doc.engage_drag) |d| {
         if (!d.moved) return;
-        const q = state.view.toPx(area, d.now);
+        const q = doc.state.view.toPx(area, d.now);
         if (!sparkCursor(q, false)) {
             scintillate(q, 8 * ns);
             dvui.cursorSet(.hidden);
@@ -26940,12 +26454,12 @@ fn drawEngagement(area: dvui.Rect.Physical) void {
         annunciate(area, q, engageText(d.hit));
         return;
     }
-    if (dim_drag) |d| {
+    if (doc.dim_drag) |d| {
         if (d.moved) if (constraintById(d.id)) |c| if (dimGeom(c)) |g| annunciate(area, (struct {
             fn below(q: dvui.Point.Physical) dvui.Point.Physical {
                 return .{ .x = q.x, .y = q.y + 30 * dvui.windowNaturalScale() };
             }
-        }).below(state.view.toPx(area, g.d.text_at)), engageText(.{ .id = d.id, .kind = d.kind, .edges = .{}, .at = g.d.text_at, .d = 0 }));
+        }).below(doc.state.view.toPx(area, g.d.text_at)), engageText(.{ .id = d.id, .kind = d.kind, .edges = .{}, .at = g.d.text_at, .d = 0 }));
         return;
     }
     const h = engageTarget() orelse return;
@@ -26957,14 +26471,14 @@ fn drawEngagement(area: dvui.Rect.Physical) void {
     }
     const free = engageFree(h);
     const colour = if (free) colors.select else colors.overflow;
-    const q = state.view.toPx(area, h.at);
+    const q = doc.state.view.toPx(area, h.at);
     if (h.kind == .edge) {
         const b = containerBox(h.id) orelse return;
         const pts: [2]geom.Point = if (h.edges.left) .{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x0, .y = b.y1 } } else if (h.edges.right) .{ .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 } } else if (h.edges.bottom) .{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 } } else .{ .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x1, .y = b.y1 } };
         // The edge, haloed.
         haloBox(area, .{ .x0 = @min(pts[0].x, pts[1].x), .y0 = @min(pts[0].y, pts[1].y), .x1 = @max(pts[0].x, pts[1].x), .y1 = @max(pts[0].y, pts[1].y) }, colour);
     }
-    if (engage_lock != null) {
+    if (doc.engage_lock != null) {
         if (!sparkCursor(q, true)) scintillate(q, 8 * ns);
     } else {
         // The drag point, haloed.
@@ -27164,8 +26678,8 @@ fn engageAction(inv: keymap.Invocation) bool {
     switch (inv.action) {
         kact("canvas.engage.lock") => return engageLock(inv.arg == 1),
         kact("canvas.engage.release") => {
-            if (engage_lock == null) return false;
-            engage_lock = null;
+            if (doc.engage_lock == null) return false;
+            doc.engage_lock = null;
             return true;
         },
         else => return false,
@@ -27198,7 +26712,7 @@ fn drawnPointerWanted() bool {
     if (menus.open()) return false;
     // Selecting too (the owner, 2026-11-30): over the canvas the ring is
     // the pointer, unless a mark of its own stands in (a hand, a lock).
-    return pointer_mark == null or sketch_edit != null;
+    return pointer_mark == null or doc.sketch_edit != null;
 }
 
 /// Whether the topmost layer (DVUI subwindow: the main window, a floating
@@ -27267,11 +26781,11 @@ fn drawPointerMark() void {
 /// The selection: a translucent box over each selected container, and
 /// the lone one's resize handles.
 fn drawSelection(area: dvui.Rect.Physical) void {
-    if (selection.items.len == 0) return;
+    if (doc.selection.items.len == 0) return;
     const px = dvui.windowNaturalScale();
-    const bds = dvui.currentWindow().arena().alloc(?Boundary, selection.items.len) catch return;
-    boundariesOfObjects(selection.items, bds);
-    for (selection.items, bds) |id, maybe| {
+    const bds = dvui.currentWindow().arena().alloc(?Boundary, doc.selection.items.len) catch return;
+    boundariesOfObjects(doc.selection.items, bds);
+    for (doc.selection.items, bds) |id, maybe| {
         // A container whose boundary is not a plain rectangle (a panel
         // made from a sketch, line art, a figure's wrap): haloed along its
         // real path, not a box standing in for it.
@@ -27281,21 +26795,21 @@ fn drawSelection(area: dvui.Rect.Physical) void {
         };
         // A group: its members, each by its own boundary, not a box round
         // them all (the owner, 2026-12-01: nothing is bounded unasked).
-        if (state.model.group(id)) |grp| {
+        if (doc.state.model.group(id)) |grp| {
             drawGroupMembers(area, grp.members.items, 0);
             continue;
         }
         const b = containerBox(id) orelse continue;
-        const r = state.view.rect(area, b);
+        const r = doc.state.view.rect(area, b);
         r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.14) } });
         r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select.opacity(0.7) } });
     }
     var hb: [8]Handle = undefined;
     for (hb[0..resizeHandles(&hb)]) |h| {
-        const q = state.view.toPx(area, h.at);
+        const q = doc.state.view.toPx(area, h.at);
         const s: f32 = 4.5 * px;
         // A selection's drag points glow, set apart from the drawing.
-        if (canvas_eq == null and track_cursor == null) haloPoint(q, s, colors.select);
+        if (doc.canvas_eq == null and doc.track_cursor == null) haloPoint(q, s, colors.select);
         const grip: dvui.Rect.Physical = .{ .x = q.x - s, .y = q.y - s, .w = 2 * s, .h = 2 * s };
         grip.fill(.square, .{ .color = .{ .color = colors.paper } });
         grip.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select } });
@@ -27310,7 +26824,7 @@ fn drawGroupMembers(area: dvui.Rect.Physical, members: []const layout.model.Obje
     const bds = dvui.currentWindow().arena().alloc(?Boundary, members.len) catch return;
     boundariesOfObjects(members, bds);
     for (members, bds) |mid, maybe| {
-        if (state.model.group(mid)) |g| {
+        if (doc.state.model.group(mid)) |g| {
             drawGroupMembers(area, g.members.items, depth + 1);
             continue;
         }
@@ -27319,7 +26833,7 @@ fn drawGroupMembers(area: dvui.Rect.Physical, members: []const layout.model.Obje
             continue;
         };
         const b = containerBox(mid) orelse continue;
-        const r = state.view.rect(area, b);
+        const r = doc.state.view.rect(area, b);
         r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.14) } });
         r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colors.select.opacity(0.7) } });
     }
@@ -27328,11 +26842,11 @@ fn drawGroupMembers(area: dvui.Rect.Physical, members: []const layout.model.Obje
 /// The text track (one sized to a text style) whose segment `at` lies in,
 /// in the shown space.
 fn textTrackAt(at: geom.Point) ?struct { parent: Parent, region: usize } {
-    for (0..state.model.parentCount()) |pk| {
-        const pi = state.model.parentAt(pk);
+    for (0..doc.state.model.parentCount()) |pk| {
+        const pi = doc.state.model.parentAt(pk);
         if (!shownIn(pi)) continue;
         const pl = placedOf(pi) orelse continue;
-        const regions = state.model.regionsIn(pi);
+        const regions = doc.state.model.regionsIn(pi);
         for (pl.tracks) |t| {
             if (t.member >= regions.len or regions[t.member].style == null) continue;
             const loc = flow_edit.trackLocal(pi, t, at);
@@ -27345,45 +26859,45 @@ fn textTrackAt(at: geom.Point) ?struct { parent: Parent, region: usize } {
 /// A click with the Constrain tool: the first feature, then the second,
 /// which opens the prompt.
 fn constrainClick() void {
-    const hit = constrain_hover orelse return;
-    if (constrain_first) |first| {
-        if (constrain_batch != null and first.end.feature.vertical() != hit.end.feature.vertical()) {
+    const hit = doc.constrain_hover orelse return;
+    if (doc.constrain_first) |first| {
+        if (doc.constrain_batch != null and first.end.feature.vertical() != hit.end.feature.vertical()) {
             tell(if (first.end.feature.vertical()) "Pick a horizontal feature: a line, an edge, a top or bottom. " else "Pick a vertical feature: a line, an edge, a left or right. ");
             return;
         }
         if (constrain_measure) {
             constrain_measure = false;
-            constrain_first = null;
-            constrain_hover = null;
-            state.tool = .select;
+            doc.constrain_first = null;
+            doc.constrain_hover = null;
+            doc.state.tool = .select;
             addMeasure(first.end, hit.end);
             return;
         }
-        const value = constrain.measure(&state.model, .{ .a = first.end, .b = hit.end }) orelse 0;
+        const value = constrain.measure(&doc.state.model, .{ .a = first.end, .b = hit.end }) orelse 0;
         const k = docUnits().perMm();
-        constrain_prompt = .{ .a = first.end, .b = hit.end, .value = @round(@abs(value) * k * 10) / 10, .side = if (value < 0) -1 else 1, .batch = constrain_batch != null };
-        constrain_first = null;
-        constrain_hover = null;
-        state.tool = .select;
+        doc.constrain_prompt = .{ .a = first.end, .b = hit.end, .value = @round(@abs(value) * k * 10) / 10, .side = if (value < 0) -1 else 1, .batch = doc.constrain_batch != null };
+        doc.constrain_first = null;
+        doc.constrain_hover = null;
+        doc.state.tool = .select;
         return;
     }
     if (hit.end.object == .none) return;
-    constrain_batch = null;
-    constrain_first = hit;
+    doc.constrain_batch = null;
+    doc.constrain_first = hit;
 }
 
 /// The batch's constraints, one undo step: each object's feature kept
 /// `mm` from `to` (each on its own side, as measured), or each gap between
 /// neighbours `mm`.
 fn applyBatch(to: ConstraintEnd, mm: f64) void {
-    const cb = constrain_batch orelse return;
+    const cb = doc.constrain_batch orelse return;
     drag_count += 1;
     const key = mergeKey(.{ "constrain-batch", drag_count });
     var made: usize = 0;
     switch (cb.kind) {
         .edge => for (cb.ids[0..cb.n]) |id| {
             const a: ConstraintEnd = .{ .object = id, .feature = cb.feature };
-            const measured = constrain.measure(&state.model, .{ .a = a, .b = to }) orelse continue;
+            const measured = constrain.measure(&doc.state.model, .{ .a = a, .b = to }) orelse continue;
             _ = actM(key, .addConstraint, .{.{ .a = a, .b = to, .value = mm, .side = if (measured < 0) -1 else 1 }}) catch continue;
             made += 1;
         },
@@ -27410,13 +26924,13 @@ fn applyBatch(to: ConstraintEnd, mm: f64) void {
 /// object), into `out`; how many.
 fn chosenObjects(out: []layout.model.ObjectId) usize {
     var n: usize = 0;
-    for (selection.items) |id| {
+    for (doc.selection.items) |id| {
         if (n == out.len) break;
-        if (constrain.boxOf(&state.model, id) == null) continue;
+        if (constrain.boxOf(&doc.state.model, id) == null) continue;
         out[n] = id;
         n += 1;
     }
-    if (n == 0) if (objectOfContext(state.context)) |id| if (constrain.boxOf(&state.model, id) != null) {
+    if (n == 0) if (objectOfContext(doc.state.context)) |id| if (constrain.boxOf(&doc.state.model, id) != null) {
         out[0] = id;
         n = 1;
     };
@@ -27426,10 +26940,10 @@ fn chosenObjects(out: []layout.model.ObjectId) usize {
 /// K on chosen objects: their pop-up (equal widths and heights, gaps,
 /// edges to a feature picked next). Whether there were any.
 fn openObjectsMenu() bool {
-    var cb: @TypeOf(constrain_batch.?) = .{};
+    var cb: @TypeOf(doc.constrain_batch.?) = .{};
     cb.n = chosenObjects(&cb.ids);
     if (cb.n == 0) return false;
-    constrain_batch = cb;
+    doc.constrain_batch = cb;
     constrain_objects_menu = true;
     const m = dvui.currentWindow().mouse_pt;
     const ns = dvui.windowNaturalScale();
@@ -27457,7 +26971,7 @@ const objects_menu_ids = .{ "constrain-objects.equal-width", "constrain-objects.
 /// more objects dimmed with one.
 pub fn objectsMenu() void {
     if (!constrain_objects_menu) return;
-    const cb = constrain_batch orelse {
+    const cb = doc.constrain_batch orelse {
         constrain_objects_menu = false;
         return;
     };
@@ -27491,9 +27005,9 @@ pub fn objectsMenu() void {
 /// (no member a reference; the owner, 2026-11-24), the first chosen
 /// setting the starting size (2026-11-26), one undo step.
 fn equalSizes(vertical: bool) void {
-    const cb = constrain_batch orelse return;
+    const cb = doc.constrain_batch orelse return;
     closeObjectsMenu();
-    constrain_batch = null;
+    doc.constrain_batch = null;
     if (cb.n < 2) {
         tell("Equal sizes need two or more objects chosen. ");
         return;
@@ -27510,10 +27024,10 @@ fn equalSizes(vertical: bool) void {
 /// Gaps between the chosen objects: in order across (or down, when they
 /// are stacked), the value asked for, the first gap's as it is offered.
 fn gapsPrompt() void {
-    var cb = constrain_batch orelse return;
+    var cb = doc.constrain_batch orelse return;
     closeObjectsMenu();
     if (cb.n < 2) {
-        constrain_batch = null;
+        doc.constrain_batch = null;
         tell("Gaps need two or more objects chosen. ");
         return;
     }
@@ -27521,7 +27035,7 @@ fn gapsPrompt() void {
     var lo: geom.Point = .{ .x = std.math.inf(f64), .y = std.math.inf(f64) };
     var hi: geom.Point = .{ .x = -std.math.inf(f64), .y = -std.math.inf(f64) };
     for (cb.ids[0..cb.n]) |id| {
-        const b = constrain.boxOf(&state.model, id) orelse continue;
+        const b = constrain.boxOf(&doc.state.model, id) orelse continue;
         const c: geom.Point = .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
         lo = .{ .x = @min(lo.x, c.x), .y = @min(lo.y, c.y) };
         hi = .{ .x = @max(hi.x, c.x), .y = @max(hi.y, c.y) };
@@ -27531,38 +27045,38 @@ fn gapsPrompt() void {
     const Ctx = struct { down: bool };
     const order = struct {
         fn lt(cx: Ctx, x: layout.model.ObjectId, y: layout.model.ObjectId) bool {
-            const bx = constrain.boxOf(&state.model, x).?;
-            const by = constrain.boxOf(&state.model, y).?;
+            const bx = constrain.boxOf(&doc.state.model, x).?;
+            const by = constrain.boxOf(&doc.state.model, y).?;
             return if (cx.down) bx.y1 > by.y1 else bx.x0 < by.x0;
         }
     }.lt;
     std.mem.sort(layout.model.ObjectId, cb.ids[0..cb.n], Ctx{ .down = cb.down }, order);
-    constrain_batch = cb;
-    const b0 = constrain.boxOf(&state.model, cb.ids[0]).?;
-    const b1 = constrain.boxOf(&state.model, cb.ids[1]).?;
+    doc.constrain_batch = cb;
+    const b0 = constrain.boxOf(&doc.state.model, cb.ids[0]).?;
+    const b1 = constrain.boxOf(&doc.state.model, cb.ids[1]).?;
     const gap = if (cb.down) b0.y0 - b1.y1 else b1.x0 - b0.x1;
     const k = docUnits().perMm();
-    constrain_prompt = .{ .a = .{ .object = cb.ids[1], .feature = if (cb.down) .top else .left }, .b = .{ .object = cb.ids[0], .feature = if (cb.down) .bottom else .right }, .value = @round(@abs(gap) * k * 10) / 10, .batch = true };
+    doc.constrain_prompt = .{ .a = .{ .object = cb.ids[1], .feature = if (cb.down) .top else .left }, .b = .{ .object = cb.ids[0], .feature = if (cb.down) .bottom else .right }, .value = @round(@abs(gap) * k * 10) / 10, .batch = true };
 }
 
 /// Each chosen object's `f` kept to a feature: the next click picks it.
 fn edgesPick(f: Feature) void {
-    var cb = constrain_batch orelse return;
+    var cb = doc.constrain_batch orelse return;
     closeObjectsMenu();
     cb.kind = .edge;
     cb.feature = f;
-    constrain_batch = cb;
+    doc.constrain_batch = cb;
     const id = cb.ids[0];
-    const parent = constrain.parentOf(&state.model, id) orelse return;
-    const b = offsetBox(constrain.boxOf(&state.model, id) orelse return, constrain.frameOffset(&state.model, parent));
+    const parent = constrain.parentOf(&doc.state.model, id) orelse return;
+    const b = offsetBox(constrain.boxOf(&doc.state.model, id) orelse return, constrain.frameOffset(&doc.state.model, parent));
     const p0: geom.Point, const p1: geom.Point = switch (f) {
         .top => .{ .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x1, .y = b.y1 } },
         .bottom => .{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 } },
         .left => .{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x0, .y = b.y1 } },
         else => .{ .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 } },
     };
-    state.tool = .constrain;
-    constrain_first = .{ .end = .{ .object = id, .feature = f }, .parent = parent, .p0 = p0, .p1 = p1 };
+    doc.state.tool = .constrain;
+    doc.constrain_first = .{ .end = .{ .object = id, .feature = f }, .parent = parent, .p0 = p0, .p1 = p1 };
     tell(if (f.vertical()) "Click what their edges keep to: a horizontal line, an edge, a top or bottom. " else "Click what their edges keep to: a vertical line, an edge, a left or right. ");
 }
 
@@ -27570,8 +27084,8 @@ fn edgesPick(f: Feature) void {
 /// reference dimension instead (in the same undo step): it shows what is
 /// there, and moves nothing.
 fn keepOrMeasure(key: u64, id: layout.model.ObjectId) void {
-    const issues = constrain.check(&state.model, state.gpa) catch return;
-    defer state.gpa.free(issues);
+    const issues = constrain.check(&doc.state.model, doc.state.gpa) catch return;
+    defer doc.state.gpa.free(issues);
     for (issues) |i| if (i.constraint == id and (i.kind == .conflict or i.kind == .inverted)) {
         _ = actM(key, .setConstraintDriving, .{ id, false, 0.0, 1.0 }) catch return;
         tell("That contradicts the constraints already there: kept as a reference dimension (in parentheses). ");
@@ -27582,7 +27096,7 @@ fn keepOrMeasure(key: u64, id: layout.model.ObjectId) void {
 /// A reference dimension made between two picks (M): what they measure,
 /// shown, never driving.
 fn addMeasure(a: ConstraintEnd, b: ConstraintEnd) void {
-    const measured = constrain.measure(&state.model, .{ .a = a, .b = b }) orelse {
+    const measured = constrain.measure(&doc.state.model, .{ .a = a, .b = b }) orelse {
         tell("Those two cannot be measured. ");
         return;
     };
@@ -27615,14 +27129,14 @@ fn featureNameUs(f: Feature) []const u8 {
 }
 
 fn isControlPoint(id: layout.model.ObjectId) bool {
-    for (0..state.model.parentCount()) |k| for (state.model.regionsIn(state.model.parentAt(k))) |r| for (r.path.items) |cp| if (cp.id == id) return true;
+    for (0..doc.state.model.parentCount()) |k| for (doc.state.model.regionsIn(doc.state.model.parentAt(k))) |r| for (r.path.items) |cp| if (cp.id == id) return true;
     return false;
 }
 
 /// An object's name, as the tree shows it, or "the panel"/"the canvas"
 /// for a parent.
 fn objectName(id: layout.model.ObjectId) []const u8 {
-    const m = &state.model;
+    const m = &doc.state.model;
     if (id == .none) return "the parent";
     for (m.spaces.items) |sp| {
         if (sp.id == id) return sp.name;
@@ -27660,7 +27174,7 @@ fn endText(buf: []u8, end: ConstraintEnd, self: ?layout.model.ObjectId) []const 
 fn constrainPromptWindow() void {
     const saved_group = pushGroup("dialog.constrain");
     defer popGroup(saved_group);
-    const pr = &(constrain_prompt orelse return);
+    const pr = &(doc.constrain_prompt orelse return);
     const c = region_rect;
     if (c.w <= 0 or c.h <= 0) return;
     const w: f32 = 470;
@@ -27673,7 +27187,7 @@ fn constrainPromptWindow() void {
     dvui.labelNoFmt(@src(), "Constrain", .{}, .{ .font = dvui.Font.theme(.heading) });
     var b1: [120]u8 = undefined;
     var b2: [120]u8 = undefined;
-    if (pr.batch) if (constrain_batch) |cb| {
+    if (pr.batch) if (doc.constrain_batch) |cb| {
         if (cb.kind == .gap)
             dvui.label(@src(), "The {d} gaps between {d} objects, {s}", .{ cb.n - 1, cb.n, if (cb.down) "down" else "across" }, .{ .font = dvui.Font.theme(.body).larger(-1), .margin = .{ .y = 4 } })
         else
@@ -27700,7 +27214,7 @@ fn constrainPromptWindow() void {
         if (tdropdown(@src(), names[0..if (two_objects) 2 else 1], .{ .choice = &choice }, .{}, .{ .expand = .horizontal })) {
             pr.equal = choice == 1;
             const k = docUnits().perMm();
-            const measured = constrain.measure(&state.model, .{ .kind = if (pr.equal) .equal_size else .offset, .a = pr.a, .b = pr.b }) orelse 0;
+            const measured = constrain.measure(&doc.state.model, .{ .kind = if (pr.equal) .equal_size else .offset, .a = pr.a, .b = pr.b }) orelse 0;
             pr.value = if (pr.equal) 0 else @round(@abs(measured) * k * 10) / 10;
             pr.side = if (measured < 0) -1 else 1;
         }
@@ -27730,8 +27244,8 @@ fn constrainPromptWindow() void {
         if (dialogAnswered(kact("dialog.cancel"))) cancel = true;
     }
     if (cancel) {
-        constrain_prompt = null;
-        constrain_batch = null;
+        doc.constrain_prompt = null;
+        doc.constrain_batch = null;
         dvui.refresh(null, @src(), null);
         return;
     }
@@ -27739,8 +27253,8 @@ fn constrainPromptWindow() void {
     const value_mm = pr.value / docUnits().perMm();
     if (pr.batch) {
         applyBatch(pr.b, @abs(value_mm));
-        constrain_prompt = null;
-        constrain_batch = null;
+        doc.constrain_prompt = null;
+        doc.constrain_batch = null;
         // The keyboard back on the canvas (the prompt's window had it).
         const main_sw = dvui.currentWindow().data().id;
         dvui.focusSubwindow(main_sw, null);
@@ -27755,7 +27269,7 @@ fn constrainPromptWindow() void {
     } else |_| {
         tell("That constraint could not be added. ");
     }
-    constrain_prompt = null;
+    doc.constrain_prompt = null;
     if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
     dvui.refresh(null, @src(), null);
 }
@@ -27819,41 +27333,25 @@ fn alongPlace(a: dvui.Point.Physical, b: dvui.Point.Physical, t: f32) strokefont
 /// A layout dimension as drawn: what it measures and its drafting
 /// geometry (workspace mm, `graven_constraint.dimension`), and whether its
 /// features coincide on screen (an alignment, drawn as a double bar).
-const DimGeom = struct { ms: cdim.Measure, d: cdim.Drawn, aligned: bool };
+pub const DimGeom = struct { ms: cdim.Measure, d: cdim.Drawn, aligned: bool };
 
 fn dimGeom(c: layout.model.Constraint) ?DimGeom {
-    const m = &state.model;
+    const m = &doc.state.model;
     const parent = constrain.parentOf(m, c.a.object) orelse return null;
-    if (constrain.spaceOf(m, parent) != shown_space) return null;
+    if (constrain.spaceOf(m, parent) != doc.shown_space) return null;
     const ms = constrain.dimensionOf(m, c) orelse return null;
     var tb: [32]u8 = undefined;
     const px = dvui.windowNaturalScale();
     const w = strokefont.width(dimText(&tb, c)) * dim_cap * px;
-    const d = cdim.linear(ms, c.place, cdim.Style.screen(state.view.ppm / px, w / px));
+    const d = cdim.linear(ms, c.place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
     const span = @abs((ms.p1.x - ms.p0.x) * ms.dir.x + (ms.p1.y - ms.p0.y) * ms.dir.y);
-    return .{ .ms = ms, .d = d, .aligned = span * state.view.ppm < 2 };
+    return .{ .ms = ms, .d = d, .aligned = span * doc.state.view.ppm < 2 };
 }
-
-/// The constraint picked by a click on its dimension, while it is.
-var picked_constraint: ?layout.model.ObjectId = null;
-
-/// A drag of a dimension: which, the part taken, its place at the start,
-/// where the pointer was and the dimension's length then (canvas mm).
-var dim_drag: ?struct {
-    id: layout.model.ObjectId,
-    kind: EngageKind,
-    place: layout.model.ConstraintPlace,
-    pointer0: geom.Point,
-    /// What it measures (placing it moves nothing).
-    g: DimGeom,
-    moved: bool = false,
-    key: u64,
-} = null;
 
 /// A dimension's value as drawn, in the document's units.
 /// A reference dimension's in parentheses: what the geometry measures.
 fn dimText(buf: []u8, c: layout.model.Constraint) []const u8 {
-    const v = @round(constrain.shownValue(&state.model, c) * docUnits().perMm() * 100) / 100;
+    const v = @round(constrain.shownValue(&doc.state.model, c) * docUnits().perMm() * 100) / 100;
     return (if (c.driving) std.fmt.bufPrint(buf, "{d}", .{v}) else std.fmt.bufPrint(buf, "({d})", .{v})) catch "";
 }
 
@@ -27861,15 +27359,15 @@ fn dimText(buf: []u8, c: layout.model.Constraint) []const u8 {
 /// pixels).
 fn dimTextPlace(area: dvui.Rect.Physical, g: DimGeom) strokefont.Place {
     const d = g.d;
-    const q0 = state.view.toPx(area, d.text_at);
-    const q1 = state.view.toPx(area, .{ .x = d.text_at.x + d.text_dir.x, .y = d.text_at.y + d.text_dir.y });
+    const q0 = doc.state.view.toPx(area, d.text_at);
+    const q1 = doc.state.view.toPx(area, .{ .x = d.text_at.x + d.text_dir.x, .y = d.text_at.y + d.text_dir.y });
     var p = alongPlace(q0, q1, 0);
     p.at = .{ .x = q0.x, .y = q0.y };
     return p;
 }
 
 pub fn constraintById(id: layout.model.ObjectId) ?layout.model.Constraint {
-    for (state.model.constraints.items) |c| if (c.id == id) return c;
+    for (doc.state.model.constraints.items) |c| if (c.id == id) return c;
     return null;
 }
 
@@ -27889,16 +27387,16 @@ fn dimPress(h: EngageHit, at: geom.Point) void {
     const c = constraintById(h.id) orelse return;
     const g = dimGeom(c) orelse return;
     drag_count += 1;
-    dim_drag = .{ .id = h.id, .kind = h.kind, .place = c.place, .pointer0 = at, .g = g, .key = mergeKey(.{ "dim", drag_count }) };
+    doc.dim_drag = .{ .id = h.id, .kind = h.kind, .place = c.place, .pointer0 = at, .g = g, .key = mergeKey(.{ "dim", drag_count }) };
 }
 
 /// The dimension follows the pointer: the line sideways; the value along
 /// the line, and the line with it.
 fn dimMotion(at: geom.Point) void {
-    const d = &(dim_drag orelse return);
+    const d = &(doc.dim_drag orelse return);
     const dx = at.x - d.pointer0.x;
     const dy = at.y - d.pointer0.y;
-    if (!d.moved and @sqrt(dx * dx + dy * dy) * state.view.ppm < 3) return;
+    if (!d.moved and @sqrt(dx * dx + dy * dy) * doc.state.view.ppm < 3) return;
     d.moved = true;
     // The line through the pointer; the value, taken, at it along the line.
     const place = cdim.withinReach(d.g.ms, if (d.kind == .dim_value) cdim.textAt(d.g.ms, d.place, at) else cdim.offsetThrough(d.g.ms, d.place, at), dimReach());
@@ -27908,18 +27406,18 @@ fn dimMotion(at: geom.Point) void {
 /// How far a dimension may be dragged from what it measures, mm: 12 mm,
 /// or 90 points on screen when zoomed far out.
 fn dimReach() f64 {
-    return @max(12.0, 90.0 * @as(f64, dvui.windowNaturalScale()) / @as(f64, state.view.ppm));
+    return @max(12.0, 90.0 * @as(f64, dvui.windowNaturalScale()) / @as(f64, doc.state.view.ppm));
 }
 
 /// The drag ends; one that did not move picks the constraint. Whether
 /// there was one.
 fn dimRelease() bool {
-    const d = dim_drag orelse return false;
-    dim_drag = null;
+    const d = doc.dim_drag orelse return false;
+    doc.dim_drag = null;
     if (!d.moved) {
-        picked_constraint = d.id;
-        selection.clearRetainingCapacity();
-        track_cursor = null;
+        doc.picked_constraint = d.id;
+        doc.selection.clearRetainingCapacity();
+        doc.track_cursor = null;
         tell("Constraint picked: drag its line or value to place it; Delete removes it. ");
     }
     return true;
@@ -27930,9 +27428,9 @@ fn dimRelease() bool {
 fn pickedConstraintProperties() bool {
     const saved_group = pushGroup("constraint");
     defer popGroup(saved_group);
-    const id = picked_constraint orelse return false;
+    const id = doc.picked_constraint orelse return false;
     const c = constraintById(id) orelse {
-        picked_constraint = null;
+        doc.picked_constraint = null;
         return false;
     };
     heading("Constraint", .{}, 9580);
@@ -27979,7 +27477,7 @@ pub fn constraintText(buf: []u8, c: layout.model.Constraint) []const u8 {
     var b1: [120]u8 = undefined;
     var b2: [120]u8 = undefined;
     var vb: [32]u8 = undefined;
-    const gone = constrain.abandoned(&state.model, c);
+    const gone = constrain.abandoned(&doc.state.model, c);
     if (c.isSet()) {
         var sb: [260]u8 = undefined;
         return std.fmt.bufPrint(buf, "{s}{s}", .{ if (gone) "Abandoned: " else "", setText(&sb, c) }) catch "";
@@ -28003,7 +27501,7 @@ fn setText(buf: []u8, c: layout.model.Constraint) []const u8 {
     w.writeAll(if (c.a.feature.vertical()) "Equal heights: " else "Equal widths: ") catch return buf[0..0];
     var n: usize = 0;
     for (c.peers.items) |id| {
-        if (constrain.parentOf(&state.model, id) == null) continue;
+        if (constrain.parentOf(&doc.state.model, id) == null) continue;
         if (n > 0) w.writeAll(", ") catch break;
         w.writeAll(objectName(id)) catch break;
         n += 1;
@@ -28016,7 +27514,7 @@ fn setText(buf: []u8, c: layout.model.Constraint) []const u8 {
 fn constraintsProperties() void {
     const saved_group = pushGroup("constraints-list");
     defer popGroup(saved_group);
-    const m = &state.model;
+    const m = &doc.state.model;
     var gone: usize = 0;
     for (m.constraints.items) |c| if (constrain.abandoned(m, c)) {
         gone += 1;
@@ -28034,22 +27532,22 @@ fn constraintsProperties() void {
         var b: [300]u8 = undefined;
         const flagged = constrain.abandoned(m, c) or constraintIssue(c.id) != null;
         if (dvui.labelClick(@src(), "{s}", .{constraintText(&b, c)}, .{}, .{ .expand = .horizontal, .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = if (flagged) .{ .color = colors.overflow } else null, .id_extra = ci })) {
-            state.context = .{ .constraint = c.id };
-            picked_constraint = c.id;
+            doc.state.context = .{ .constraint = c.id };
+            doc.picked_constraint = c.id;
         }
     }
 }
 
 /// Every abandoned constraint removed: one step.
 fn removeAbandoned() void {
-    const m = &state.model;
+    const m = &doc.state.model;
     var ids: std.ArrayList(layout.model.ObjectId) = .empty;
-    defer ids.deinit(state.gpa);
-    for (m.constraints.items) |c| if (constrain.abandoned(m, c)) ids.append(state.gpa, c.id) catch return;
-    hist.beginStep();
-    for (ids.items) |id| _ = hist.join(m, .removeConstraint, .{id}) catch {};
-    if (picked_constraint) |p| if (constraintById(p) == null) {
-        picked_constraint = null;
+    defer ids.deinit(doc.state.gpa);
+    for (m.constraints.items) |c| if (constrain.abandoned(m, c)) ids.append(doc.state.gpa, c.id) catch return;
+    doc.hist.beginStep();
+    for (ids.items) |id| _ = doc.hist.join(m, .removeConstraint, .{id}) catch {};
+    if (doc.picked_constraint) |p| if (constraintById(p) == null) {
+        doc.picked_constraint = null;
     };
     tell("Abandoned constraints removed. ");
 }
@@ -28063,7 +27561,7 @@ fn toggleDriving(id: layout.model.ObjectId) void {
         tell("A reference dimension now: it follows what it measures. ");
         return;
     }
-    const measured = constrain.measure(&state.model, c) orelse return;
+    const measured = constrain.measure(&doc.state.model, c) orelse return;
     _ = act(.setConstraintDriving, .{ id, true, @abs(measured), @as(f64, if (measured < 0) -1 else 1) }) catch {};
     tell("Driving now: it holds what it measured. ");
 }
@@ -28081,13 +27579,13 @@ fn setConstraintValue(id: layout.model.ObjectId, mm: f64) void {
 /// The Constraints layer: space `space`'s constraints, as dimensions and
 /// equal marks.
 fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const px = dvui.windowNaturalScale();
     for (m.constraints.items) |c| {
         const parent = constrain.constraintParent(m, c) orelse continue;
         if (constrain.spaceOf(m, parent) != space) continue;
         const off = constrain.frameOffset(m, parent);
-        const hot = (picked_constraint != null and picked_constraint.? == c.id) or (if (engageTarget()) |h| isDimKind(h.kind) and h.id == c.id else false) or (dim_drag != null and dim_drag.?.id == c.id);
+        const hot = (doc.picked_constraint != null and doc.picked_constraint.? == c.id) or (if (engageTarget()) |h| isDimKind(h.kind) and h.id == c.id else false) or (doc.dim_drag != null and doc.dim_drag.?.id == c.id);
         const lit = if (constraintIssue(c.id) != null) colors.overflow else if (hot) colors.select else colors.guide;
         // A reference dimension: quieter, it only reports.
         const colour = if (c.driving or hot) lit else lit.opacity(0.6);
@@ -28099,7 +27597,7 @@ fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
                 const g = dimGeom(c) orelse continue;
                 if (g.aligned) {
                     // Aligned: a small double bar across the shared line.
-                    const q0 = state.view.toPx(area, g.d.ends[0]);
+                    const q0 = doc.state.view.toPx(area, g.d.ends[0]);
                     const t: f32 = 4 * px;
                     for ([_]f32{ -2, 2 }) |d| {
                         const pts: [2]dvui.Point.Physical = if (v) .{ .{ .x = q0.x + d * px, .y = q0.y - t }, .{ .x = q0.x + d * px, .y = q0.y + t } } else .{ .{ .x = q0.x - t, .y = q0.y + d * px }, .{ .x = q0.x + t, .y = q0.y + d * px } };
@@ -28117,7 +27615,7 @@ fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
                     const ep = constrain.parentOf(m, id) orelse continue;
                     const b = offsetBox(constrain.boxOf(m, id) orelse continue, constrain.frameOffset(m, ep));
                     const at: geom.Point = if (v) .{ .x = b.x1, .y = (b.y0 + b.y1) / 2 } else .{ .x = (b.x0 + b.x1) / 2, .y = b.y1 };
-                    const q = state.view.toPx(area, at);
+                    const q = doc.state.view.toPx(area, at);
                     strokeText("=", .{ .at = .{ .x = q.x + 3 * px, .y = q.y + 2 * px }, .size = dim_cap * px, .y_down = true, .align_y = 1 }, colour);
                 }
             },
@@ -28128,13 +27626,13 @@ fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
 /// The constraint marks of the view being worked in: the context object's
 /// origin and, while constraining, the picks.
 fn drawConstraintMarks(area: dvui.Rect.Physical) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const px = dvui.windowNaturalScale();
     // The context object's origin: a ring with a cross (not while text is
     // typed: `quietText`).
     if (!quietText()) if (contextObject()) |id| if (constrain.parentOf(m, id)) |parent| if (constrain.originOf(m, id)) |o| {
         const off = constrain.frameOffset(m, parent);
-        const q = state.view.toPx(area, .{ .x = o.x + off.x, .y = o.y + off.y });
+        const q = doc.state.view.toPx(area, .{ .x = o.x + off.x, .y = o.y + off.y });
         const r: f32 = 5 * px;
         var ring: [17]dvui.Point.Physical = undefined;
         for (&ring, 0..) |*p, k| {
@@ -28148,20 +27646,16 @@ fn drawConstraintMarks(area: dvui.Rect.Physical) void {
     };
     drawLayFlash(area);
     // While constraining: the first pick, and what is under the pointer.
-    if (state.tool == .constrain) {
-        if (constrain_first) |f| strokeFeature(area, f, colors.guide, 3);
-        if (constrain_hover) |h| strokeFeature(area, h, colors.select, 2.5);
+    if (doc.state.tool == .constrain) {
+        if (doc.constrain_first) |f| strokeFeature(area, f, colors.guide, 3);
+        if (doc.constrain_hover) |h| strokeFeature(area, h, colors.select, 2.5);
     }
 }
 
 fn strokeFeature(area: dvui.Rect.Physical, h: FeatureHit, colour: dvui.Color, width: f32) void {
     const px = dvui.windowNaturalScale();
-    dvui.Path.stroke(.{ .points = &.{ state.view.toPx(area, h.p0), state.view.toPx(area, h.p1) } }, .{ .thickness = width * px, .color = .{ .color = colour } });
+    dvui.Path.stroke(.{ .points = &.{ doc.state.view.toPx(area, h.p0), doc.state.view.toPx(area, h.p1) } }, .{ .thickness = width * px, .color = .{ .color = colour } });
 }
-
-/// A constraint's end picked in Properties, shown on the canvas while the
-/// context object stays the same.
-var lay_flash: ?struct { context: layout.model.ObjectId, c: layout.model.ObjectId, end: usize } = null;
 
 fn layConstraintIcon(c: layout.model.Constraint) icons.GIcon {
     if (c.kind == .equal_size) return .con_equal;
@@ -28174,20 +27668,20 @@ fn layFlashEnd(arg: i32) void {
     const id = contextObject() orelse return;
     const ci: usize = @intCast(@divTrunc(arg, 256));
     const e: usize = @intCast(@mod(arg, 256));
-    if (ci >= state.model.constraints.items.len) return;
-    const cid = state.model.constraints.items[ci].id;
-    if (lay_flash) |f| if (f.c == cid and f.end == e) {
-        lay_flash = null;
+    if (ci >= doc.state.model.constraints.items.len) return;
+    const cid = doc.state.model.constraints.items[ci].id;
+    if (doc.lay_flash) |f| if (f.c == cid and f.end == e) {
+        doc.lay_flash = null;
         return;
     };
-    lay_flash = .{ .context = id, .c = cid, .end = e };
+    doc.lay_flash = .{ .context = id, .c = cid, .end = e };
 }
 
 /// The picked constraint end, drawn: a feature's line across its object
 /// (or its parent), or for a size the object's box.
 fn drawLayFlash(area: dvui.Rect.Physical) void {
-    const f = lay_flash orelse return;
-    const m = &state.model;
+    const f = doc.lay_flash orelse return;
+    const m = &doc.state.model;
     const c = for (m.constraints.items) |x| {
         if (x.id == f.c) break x;
     } else return;
@@ -28206,7 +27700,7 @@ fn drawLayFlash(area: dvui.Rect.Physical) void {
     if (c.kind == .equal_size) {
         const pts = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };
         var q: [5]dvui.Point.Physical = undefined;
-        for (pts, &q) |p, *o| o.* = state.view.toPx(area, p);
+        for (pts, &q) |p, *o| o.* = doc.state.view.toPx(area, p);
         dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = flash_colour.opacity(0.35) } });
         dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = flash_colour } });
         return;
@@ -28223,15 +27717,15 @@ fn constraintProperties() void {
     const saved_group = pushGroup("constraints");
     defer popGroup(saved_group);
     // A flow's galley is placed by its workspace, never constrained.
-    if (state.context == .region and state.model.isReading(state.context.region.parent, state.context.region.region)) return;
+    if (doc.state.context == .region and doc.state.model.isReading(doc.state.context.region.parent, doc.state.context.region.region)) return;
     const id = contextObject() orelse return;
-    const m = &state.model;
+    const m = &doc.state.model;
     heading("Constraints", .{}, 9600);
     originPicker(id);
     var any = false;
     const k = docUnits().perMm();
-    if (lay_flash) |f| if (f.context != id) {
-        lay_flash = null;
+    if (doc.lay_flash) |f| if (f.context != id) {
+        doc.lay_flash = null;
     };
     for (m.constraints.items, 0..) |c, ci| {
         if (!c.names(id)) continue;
@@ -28263,7 +27757,7 @@ fn constraintProperties() void {
         for (0..n_ends) |ei| {
             if (c.isSet() and constrain.parentOf(m, c.peers.items[ei]) == null) continue;
             const e: ConstraintEnd = if (c.isSet()) .{ .object = c.peers.items[ei], .feature = c.a.feature } else eb[ei];
-            const on = if (lay_flash) |f| f.c == c.id and f.end == ei else false;
+            const on = if (doc.lay_flash) |f| f.c == c.id and f.end == ei else false;
             var nb: [120]u8 = undefined;
             const tip = if (c.kind == .equal_size) (std.fmt.bufPrint(&nb, "{s} size", .{if (e.object == .none) "The parent's" else objectName(e.object)}) catch "") else endText(&nb, e, null);
             keyIcon(@src(), "constraint-object", icons.gravenAny(if (c.kind == .equal_size) .geo_edge else .geo_segment) orelse dvui.entypo.dot_single, @intCast(ci * 256 + ei), .{
@@ -28320,7 +27814,7 @@ fn constraintProperties() void {
 /// Nine buttons, the object's box's corners, edge midpoints and centre:
 /// the one lit is its object origin. Choosing moves nothing.
 fn originPicker(id: layout.model.ObjectId) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const holds: layout.model.OriginPoint = blk: {
         for (m.panels.items) |p| {
             if (p.id == id) break :blk p.holds;
@@ -28365,19 +27859,9 @@ fn originPicker(id: layout.model.ObjectId) void {
 // click on the path adds a point, and a click on a point selects it, for
 // Delete. Rows keep their pitch: the path only sets where each starts.
 
-var path_drag: ?struct {
-    parent: Parent,
-    region: usize,
-    id: ?layout.model.ObjectId,
-    from_across: f64,
-    start: geom.Point,
-    at: geom.Point,
-} = null;
-var path_selected: ?layout.model.ObjectId = null;
-
 /// The track whose path is shown: the context's, or its row's.
 fn pathRegion() ?struct { parent: Parent, region: usize } {
-    return switch (state.context) {
+    return switch (doc.state.context) {
         .region => |r| .{ .parent = r.parent, .region = r.region },
         // The track the row lies in (in a thread, not always the flow's).
         .row => |r| if (flow_edit.placedTrack(r.parent, r.region, r.row)) |pt| .{ .parent = pt.parent, .region = pt.member } else .{ .parent = r.parent, .region = r.region },
@@ -28389,7 +27873,7 @@ fn pathRegion() ?struct { parent: Parent, region: usize } {
 /// start of a row, half a row in (the middle of its thickness).
 fn pathToMm(pi: Parent, ri: usize, along: f64, across: f64) geom.Point {
     const o = parentOrigin(pi);
-    const r = state.model.regionsIn(pi)[ri];
+    const r = doc.state.model.regionsIn(pi)[ri];
     var q: geom.Point = if (r.major() == .row)
         .{ .x = r.origin.x + along * r.pitch, .y = r.origin.y - (across + 0.5) * r.pitch }
     else
@@ -28401,7 +27885,7 @@ fn pathToMm(pi: Parent, ri: usize, along: f64, across: f64) geom.Point {
 
 fn pathFromMm(pi: Parent, ri: usize, p: geom.Point) struct { along: f64, across: f64 } {
     const o = parentOrigin(pi);
-    const r = state.model.regionsIn(pi)[ri];
+    const r = doc.state.model.regionsIn(pi)[ri];
     var q: geom.Point = .{ .x = p.x - o.x, .y = p.y - o.y };
     if (r.matrix()) |mx| if (mx.inverse()) |inv| {
         q = inv.apply(q);
@@ -28415,7 +27899,7 @@ fn pathFromMm(pi: Parent, ri: usize, p: geom.Point) struct { along: f64, across:
 /// How far across the path is drawn: its soft area, its last point, or
 /// its last row, whichever is furthest.
 fn pathReach(pi: Parent, ri: usize) f64 {
-    const r = state.model.regionsIn(pi)[ri];
+    const r = doc.state.model.regionsIn(pi)[ri];
     var reach = r.h;
     if (r.major() == .column) reach = r.w;
     for (r.path.items) |cp| reach = @max(reach, cp.across + 1);
@@ -28427,8 +27911,8 @@ fn pathReach(pi: Parent, ri: usize) f64 {
 /// place on the path (no ID), with where it is across.
 fn pathHit(at: geom.Point) ?struct { id: ?layout.model.ObjectId, across: f64 } {
     const t = pathRegion() orelse return null;
-    const r = state.model.regionsIn(t.parent)[t.region];
-    const tol = 7 / state.view.ppm;
+    const r = doc.state.model.regionsIn(t.parent)[t.region];
+    const tol = 7 / doc.state.view.ppm;
     for (r.path.items) |cp| {
         const q = pathToMm(t.parent, t.region, cp.along, cp.across);
         if (@abs(q.x - at.x) <= tol and @abs(q.y - at.y) <= tol) return .{ .id = cp.id, .across = cp.across };
@@ -28441,18 +27925,18 @@ fn pathHit(at: geom.Point) ?struct { id: ?layout.model.ObjectId, across: f64 } {
 }
 
 fn finishPathDrag() void {
-    const pd = path_drag orelse return;
-    path_drag = null;
+    const pd = doc.path_drag orelse return;
+    doc.path_drag = null;
     const moved = @abs(pd.at.x - pd.start.x) + @abs(pd.at.y - pd.start.y);
-    if (moved * state.view.ppm < 3) {
+    if (moved * doc.state.view.ppm < 3) {
         // A click: select the point, or add one where the path is.
         if (pd.id) |id| {
-            path_selected = id;
+            doc.path_selected = id;
             tell("Control point: drag it to bend the path; Delete removes it. ");
             return;
         }
-        const r = state.model.regionsIn(pd.parent)[pd.region];
-        path_selected = act(.addControlPoint, .{ pd.parent, pd.region, r.pathAt(pd.from_across), pd.from_across }) catch null;
+        const r = doc.state.model.regionsIn(pd.parent)[pd.region];
+        doc.path_selected = act(.addControlPoint, .{ pd.parent, pd.region, r.pathAt(pd.from_across), pd.from_across }) catch null;
         tell("A control point: drag it to bend the path. ");
         return;
     }
@@ -28460,11 +27944,11 @@ fn finishPathDrag() void {
     const across = @max(0, u.across);
     if (pd.id) |id| {
         act(.moveControlPoint, .{ id, u.along, across }) catch {};
-        path_selected = id;
+        doc.path_selected = id;
     } else {
-        path_selected = act(.bendPath, .{ pd.parent, pd.region, pd.from_across, u.along, across }) catch null;
+        doc.path_selected = act(.bendPath, .{ pd.parent, pd.region, pd.from_across, u.along, across }) catch null;
     }
-    state.status = "";
+    doc.state.status = "";
 }
 
 /// The context track's path, its control points (the selected one lit)
@@ -28472,11 +27956,11 @@ fn finishPathDrag() void {
 fn drawTrackPath(area: dvui.Rect.Physical) void {
     if (quietText()) return;
     const t = pathRegion() orelse {
-        path_selected = null;
+        doc.path_selected = null;
         return;
     };
-    if (!state.model.hasParent(t.parent) or t.region >= state.model.regionsIn(t.parent).len) return;
-    const r = state.model.regionsIn(t.parent)[t.region];
+    if (!doc.state.model.hasParent(t.parent) or t.region >= doc.state.model.regionsIn(t.parent).len) return;
+    const r = doc.state.model.regionsIn(t.parent)[t.region];
     const px = dvui.windowNaturalScale();
     const reach = pathReach(t.parent, t.region);
     var pts: std.ArrayList(dvui.Point.Physical) = .empty;
@@ -28484,21 +27968,21 @@ fn drawTrackPath(area: dvui.Rect.Physical) void {
     const steps: usize = @intFromFloat(@min(2000, @ceil(reach * 8)));
     for (0..steps + 1) |k| {
         const across = reach * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(@max(1, steps)));
-        pts.append(a, state.view.toPx(area, pathToMm(t.parent, t.region, r.pathAt(across), across))) catch return;
+        pts.append(a, doc.state.view.toPx(area, pathToMm(t.parent, t.region, r.pathAt(across), across))) catch return;
     }
     const ink: dvui.ColorOrGradient = .{ .color = colors.guide.opacity(0.85) };
     if (pts.items.len >= 2) dvui.Path.stroke(.{ .points = pts.items }, .{ .thickness = 1.5 * px, .color = ink });
     for (r.path.items) |cp| {
-        const dragged = if (path_drag) |pd| pd.id != null and pd.id.? == cp.id else false;
-        const at = if (dragged) path_drag.?.at else pathToMm(t.parent, t.region, cp.along, cp.across);
-        const q = state.view.toPx(area, at);
+        const dragged = if (doc.path_drag) |pd| pd.id != null and pd.id.? == cp.id else false;
+        const at = if (dragged) doc.path_drag.?.at else pathToMm(t.parent, t.region, cp.along, cp.across);
+        const q = doc.state.view.toPx(area, at);
         const s: f32 = 4 * px;
         const box: dvui.Rect.Physical = .{ .x = q.x - s, .y = q.y - s, .w = 2 * s, .h = 2 * s };
-        const lit = path_selected != null and path_selected.? == cp.id;
+        const lit = doc.path_selected != null and doc.path_selected.? == cp.id;
         box.fill(.square, .{ .color = .{ .color = if (lit) colors.select else colors.guide } });
     }
-    if (path_drag) |pd| if (pd.id == null) {
-        const q = state.view.toPx(area, pd.at);
+    if (doc.path_drag) |pd| if (pd.id == null) {
+        const q = doc.state.view.toPx(area, pd.at);
         const s: f32 = 4 * px;
         const box: dvui.Rect.Physical = .{ .x = q.x - s, .y = q.y - s, .w = 2 * s, .h = 2 * s };
         box.fill(.square, .{ .color = .{ .color = colors.select } });
@@ -28525,13 +28009,11 @@ fn drawTrackPath(area: dvui.Rect.Physical) void {
 const skl = layout.model.sketch_;
 
 /// A view of a sketch in a space.
-const SketchRef = struct { space: usize, index: usize };
+pub const SketchRef = struct { space: usize, index: usize };
 
 /// The sketch being edited, while sketch mode is on, and where its origin
 /// sits in the space shown (its view's place, or its panel's).
-const SkEdit = struct { sketch: usize, space: usize, at: geom.Point };
-pub var sketch_edit: ?SkEdit = null;
-
+pub const SkEdit = struct { sketch: usize, space: usize, at: geom.Point };
 /// A sketch with the place its origin sits, as drawn.
 const SkPlace = struct {
     item: *layout.model.SketchItem,
@@ -28542,8 +28024,8 @@ const SkPlace = struct {
     hidden: Tags = .{},
 
     fn of(index: usize, at: geom.Point) ?SkPlace {
-        if (index >= state.model.sketches.items.len) return null;
-        const it = &state.model.sketches.items[index];
+        if (index >= doc.state.model.sketches.items.len) return null;
+        const it = &doc.state.model.sketches.items[index];
         return .{ .item = it, .sketch = &it.sketch, .name = it.name, .at = at };
     }
 
@@ -28558,10 +28040,10 @@ const Tags = layout.tags.Tags;
 /// The layer (its index in space `space`) that sketch `sketch` drawn at
 /// `at` is on: its view's, else the space's base layer.
 fn sketchLayer(space: usize, sketch: usize, at: geom.Point) ?usize {
-    if (space >= state.model.spaces.items.len) return null;
-    const sp = state.model.spaces.items[space];
+    if (space >= doc.state.model.spaces.items.len) return null;
+    const sp = doc.state.model.spaces.items[space];
     for (sp.sketch_views.items) |v| {
-        if (state.model.sketchIndex(v.sketch) == sketch and v.at.x == at.x and v.at.y == at.y) return sp.layerIndex(v.layer);
+        if (doc.state.model.sketchIndex(v.sketch) == sketch and v.at.x == at.x and v.at.y == at.y) return sp.layerIndex(v.layer);
     }
     return sp.layerIndex(.none);
 }
@@ -28569,14 +28051,14 @@ fn sketchLayer(space: usize, sketch: usize, at: geom.Point) ?usize {
 /// What layer `li` of space `space` does not draw.
 fn layerHidden(space: usize, li: ?usize) Tags {
     const i = li orelse return .{};
-    if (space >= state.model.spaces.items.len or i >= state.model.spaces.items[space].layers.items.len) return .{};
-    return state.model.spaces.items[space].layers.items[i].hidden;
+    if (space >= doc.state.model.spaces.items.len or i >= doc.state.model.spaces.items[space].layers.items.len) return .{};
+    return doc.state.model.spaces.items[space].layers.items[i].hidden;
 }
 
 /// Layer `li` of space `space` hides `hidden`: one step of the document's.
 fn setLayerHidden(space: usize, li: usize, hidden: Tags) void {
-    if (space >= state.model.spaces.items.len or li >= state.model.spaces.items[space].layers.items.len) return;
-    var l = state.model.spaces.items[space].layers.items[li];
+    if (space >= doc.state.model.spaces.items.len or li >= doc.state.model.spaces.items[space].layers.items.len) return;
+    var l = doc.state.model.spaces.items[space].layers.items[li];
     if (l.hidden.eql(hidden)) return;
     l.hidden = hidden;
     act(.setLayer, .{ space, li, l }) catch {};
@@ -28584,7 +28066,7 @@ fn setLayerHidden(space: usize, li: usize, hidden: Tags) void {
 
 /// The layer of the sketch being edited.
 fn skEditLayer() ?struct { space: usize, li: usize } {
-    const r = sketch_edit orelse return null;
+    const r = doc.sketch_edit orelse return null;
     return .{ .space = r.space, .li = sketchLayer(r.space, r.sketch, r.at) orelse return null };
 }
 
@@ -28600,11 +28082,11 @@ fn skToggleInkOnly() void {
 
 /// A sketch view's sketch, placed.
 fn viewPlace(space: usize, view: usize) ?SkPlace {
-    const v = state.model.sketchView(space, view) catch return null;
-    var p = SkPlace.of(state.model.sketchIndex(v.sketch) orelse return null, v.at) orelse return null;
+    const v = doc.state.model.sketchView(space, view) catch return null;
+    var p = SkPlace.of(doc.state.model.sketchIndex(v.sketch) orelse return null, v.at) orelse return null;
     // A view is a use: it shows the sketch as last accepted.
     p.sketch = p.item.used();
-    p.hidden = layerHidden(space, state.model.spaces.items[space].layerIndex(v.layer));
+    p.hidden = layerHidden(space, doc.state.model.spaces.items[space].layerIndex(v.layer));
     return p;
 }
 
@@ -28680,8 +28162,8 @@ pub fn skChooseTool(t: SkTool) void {
     if (t == .tessellate and sk_tool != .tessellate) sk_area_level = 0;
     sk_tool = t;
     sk_ink_tool = .none;
-    sk_nclicks = 0;
-    sk_lock = null;
+    doc.sk_nclicks = 0;
+    doc.sk_lock = null;
     sk_xf = false;
     if (skGeoOf(t)) |g| sk_geo_last[@backingInt(g)] = t;
     // Selection first: closed paths chosen are tessellated at once.
@@ -28707,7 +28189,7 @@ fn skTessellateSelection() void {
     if (!skFoundCloses(it.sketch, fs)) return tell("Tessellate: the selection is not a closed path; click inside an area instead. ");
     if (skEdit(.{ .tessellate_pieces = .{ .found = fs, .sides = tess_sides, .whole = tess_whole } })) |g| {
         sk_area_tess = g;
-        sk_sel.clearRetainingCapacity();
+        doc.sk_sel.clearRetainingCapacity();
         if (skl.composite.objectOf(it.sketch, g)) |o| skSelectObject(it.sketch, o, false, null);
         tell("The selection tessellated; Ctrl+click adds more areas to it. ");
     }
@@ -28739,7 +28221,7 @@ fn skCycleTool() void {
 /// (`skl.composite.tagOf`): curves, and the curves of objects chosen.
 fn skTagged(s: *const skl.Sketch, a: std.mem.Allocator) []skl.GeomId {
     var out: std.ArrayList(skl.GeomId) = .empty;
-    for (sk_sel.items) |p| {
+    for (doc.sk_sel.items) |p| {
         const g: skl.GeomId = switch (p) {
             .curve => |g| g,
             .piece => |f| f.geom,
@@ -28806,19 +28288,15 @@ fn skToggleTransform() void {
     if (sk_xf) {
         sk_tool = .none;
         sk_ink_tool = .none;
-        sk_nclicks = 0;
+        doc.sk_nclicks = 0;
         if (xfTarget() == null) tell("Transform: choose an object first (a click on it). ");
     }
 }
 /// New geometry is construction geometry.
 var sk_construction = false;
-/// The clicks of the drawing tool so far, in the sketch's frame.
-pub var sk_clicks: [4]geom.Point = undefined;
-pub var sk_nclicks: usize = 0;
-
 /// Something picked in a sketch: a point of a geometry, a curve, or a
 /// constraint (from the list).
-const SkPick = union(enum) {
+pub const SkPick = union(enum) {
     point: skl.PointRef,
     curve: skl.GeomId,
     constraint: skl.ConstraintId,
@@ -28832,23 +28310,17 @@ const SkPick = union(enum) {
     /// A path divided in equal parts (`skl.wires`), by one of its marks.
     wire: u32,
 };
-pub var sk_sel: std.ArrayList(SkPick) = .empty;
-
 /// Points of interest near the pointer, nearest first (points before
 /// curves), with where each is (the sketch's frame).
-const SkHit = struct { pick: SkPick, at: geom.Point };
+pub const SkHit = struct { pick: SkPick, at: geom.Point };
 var sk_hits: [24]SkHit = undefined;
 var sk_nhits: usize = 0;
-/// The hit Tab locked the pointer onto, and where on the screen.
-var sk_lock: ?SkHit = null;
 var sk_lock_px: dvui.Point.Physical = .{};
 /// Where the pointer was at the last position event in sketch mode.
 var sk_last_px: dvui.Point.Physical = .{};
 var sk_lock_index: usize = 0;
 /// The pointer, in the sketch's frame.
 var sk_pointer: ?geom.Point = null;
-/// A point being dragged (`moved` once it has), each drag one undo step.
-var sk_drag: ?struct { p: skl.PointRef, moved: bool, start: geom.Point } = null;
 /// A Bézier curve being pulled by a point along it (the owner,
 /// 2026-11-29): its t there, where that point was and where the press was.
 var sk_pull: ?struct { g: skl.GeomId, t: f64, at: geom.Point, start: geom.Point, moved: bool, seq: u64 } = null;
@@ -28861,12 +28333,7 @@ var sk_path_n: usize = 0;
 /// round-rect's sides dragged out or in): where the pointer was last, and
 /// (a side of an object) the normal it moves along, else anywhere.
 var sk_seg_drag: ?struct { g: skl.GeomId, start: geom.Point, normal: ?geom.Point, moved: bool, seq: u64 } = null;
-/// A drag of a dimension's value: the value slides along its line and the
-/// line across with it (its placement, saved with it).
-var sk_dim_drag: ?struct { c: skl.ConstraintId, moved: bool, start: geom.Point, seq: u64 } = null;
 var sk_drag_seq: u64 = 0;
-/// A selection box being dragged out on empty space.
-var sk_box: ?struct { start: geom.Point, at: geom.Point, pan: bool = false } = null;
 /// A plain drag on nothing in the sketch pans: the pointer where it was
 /// last, and where it was pressed (device pixels).
 var sk_pan_px: dvui.Point.Physical = .{};
@@ -28879,21 +28346,11 @@ var sk_press_shift = false;
 /// shown.
 var sk_shift = false;
 var sk_summary = false;
-/// A dimension's value being entered.
-var sk_dim: ?struct { c: skl.ConstraintId, at: dvui.Point.Physical, fresh: bool = true, focus_tries: u8 = 6 } = null;
 var sk_status_buf: [320]u8 = undefined;
 var sk_dim_id: ?dvui.Id = null;
 
-/// The analysis of the sketch being edited, kept until the model changes.
-var sk_an: ?skl.solver.Analysis = null;
-var sk_an_arena: ?std.heap.ArenaAllocator = null;
-var sk_an_rev: u64 = std.math.maxInt(u64);
-
-/// Double-click: the last pick, when and on which sketch.
-var sk_last_pick: ?struct { ref: SketchRef, ns: i128 } = null;
-
 pub fn skItem() ?SkPlace {
-    const r = sketch_edit orelse return null;
+    const r = doc.sketch_edit orelse return null;
     var p = SkPlace.of(r.sketch, r.at) orelse return null;
     p.hidden = layerHidden(r.space, sketchLayer(r.space, r.sketch, r.at));
     return p;
@@ -28904,39 +28361,39 @@ fn skLocal(it: SkPlace, p: geom.Point) geom.Point {
 }
 
 fn skPx(area: dvui.Rect.Physical, it: anytype, p: geom.Point) dvui.Point.Physical {
-    return state.view.toPx(area, .{ .x = p.x + it.at.x, .y = p.y + it.at.y });
+    return doc.state.view.toPx(area, .{ .x = p.x + it.at.x, .y = p.y + it.at.y });
 }
 
 fn skAnalysis() ?skl.solver.Analysis {
     const it = skItem() orelse return null;
-    if (sk_an != null and sk_an_rev == state.model.revision) return sk_an;
-    if (sk_an_arena) |*ar| ar.deinit();
-    sk_an_arena = .init(state.gpa);
-    sk_an = it.sketch.analyse(state.gpa, sk_an_arena.?.allocator()) catch null;
-    sk_an_rev = state.model.revision;
-    return sk_an;
+    if (doc.sk_an != null and doc.sk_an_rev == doc.state.model.revision) return doc.sk_an;
+    if (doc.sk_an_arena) |*ar| ar.deinit();
+    doc.sk_an_arena = .init(doc.state.gpa);
+    doc.sk_an = it.sketch.analyse(doc.state.gpa, doc.sk_an_arena.?.allocator()) catch null;
+    doc.sk_an_rev = doc.state.model.revision;
+    return doc.sk_an;
 }
 
 /// Edits the sketch view `ref` shows, in the sketch's own space (the
 /// owner, 2026-12-01: sketches are not made or edited on a canvas; a
 /// view there shows one).
 pub fn editInOwnSpace(ref: SketchRef) void {
-    const v = state.model.sketchView(ref.space, ref.index) catch return;
-    open_sketch_pending = state.model.sketchIndex(v.sketch) orelse return;
+    const v = doc.state.model.sketchView(ref.space, ref.index) catch return;
+    open_sketch_pending = doc.state.model.sketchIndex(v.sketch) orelse return;
     dvui.refresh(null, @src(), null);
 }
 
 pub fn enterSketch(ref: SketchRef) void {
-    const v = state.model.sketchView(ref.space, ref.index) catch return;
-    enterSketchAt(state.model.sketchIndex(v.sketch) orelse return, ref.space, v.at);
-    state.context = .{ .sketch = .{ .space = ref.space, .index = ref.index } };
+    const v = doc.state.model.sketchView(ref.space, ref.index) catch return;
+    enterSketchAt(doc.state.model.sketchIndex(v.sketch) orelse return, ref.space, v.at);
+    doc.state.context = .{ .sketch = .{ .space = ref.space, .index = ref.index } };
 }
 
 /// GRAVEN_SAMPLE=flow-turned: the free columns joined into one flow, text
 /// running from the first, turned 15°, into the second and third.
 fn loadFlowTurned() !void {
     try samples.loadColumnsSampleWith(false);
-    const m = &state.model;
+    const m = &doc.state.model;
     const p: Parent = .{ .panel = m.panels.items.len - 1 };
     try m.joinTracks(p, 0, 1);
     try m.joinTracks(p, 1, 2);
@@ -28944,7 +28401,7 @@ fn loadFlowTurned() !void {
     var buf: [words.len * 8]u8 = undefined;
     for (0..8) |k| @memcpy(buf[k * words.len ..][0..words.len], words);
     try m.insertRun(p, 0, 0, .{ .style = try labelStyle(), .content = &buf });
-    try hist.snapshot(m);
+    try doc.hist.snapshot(m);
     try act(.setRegionTransform, .{ p, 0, geom.Transform{ .rotate = std.math.degreesToRadians(15.0) } });
 }
 
@@ -28974,25 +28431,23 @@ pub fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u
     return out;
 }
 
-/// A sample's sketch space to open and edit at the next frame.
-pub var sample_edit_home: ?usize = null;
 /// Edits sketch `index` with its origin at `at` in space `space`.
 fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
-    sketch_edit = .{ .sketch = index, .space = space, .at = at };
-    shown_space = space;
-    state.tool = .select;
+    doc.sketch_edit = .{ .sketch = index, .space = space, .at = at };
+    doc.shown_space = space;
+    doc.state.tool = .select;
     sk_tool = .none;
     sk_xf = false;
-    sk_nclicks = 0;
+    doc.sk_nclicks = 0;
     sk_nhits = 0;
-    sk_sel.clearRetainingCapacity();
-    sk_clicked.clearRetainingCapacity();
-    sk_lock = null;
+    doc.sk_sel.clearRetainingCapacity();
+    doc.sk_clicked.clearRetainingCapacity();
+    doc.sk_lock = null;
     sk_summary = false;
-    sk_dim = null;
-    sk_an_rev = std.math.maxInt(u64);
-    selection.clearRetainingCapacity();
-    track_cursor = null;
+    doc.sk_dim = null;
+    doc.sk_an_rev = std.math.maxInt(u64);
+    doc.selection.clearRetainingCapacity();
+    doc.track_cursor = null;
     if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
     tell("Sketch mode: draw from the palette; Tab locks the pointer; Enter shows the summary. ");
 }
@@ -29003,7 +28458,7 @@ fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
 /// pulled): where it started, whether it has moved, what a click on it
 /// alone would have chosen.
 fn skDragMoving() ?struct { start: geom.Point, moved: *bool, pick: SkPick } {
-    if (sk_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .point = d.p } };
+    if (doc.sk_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .point = d.p } };
     if (sk_seg_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
     if (sk_pull) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
     if (sk_path_drag) |*d| return .{ .start = d.start, .moved = &d.moved, .pick = .{ .curve = d.g } };
@@ -29016,7 +28471,7 @@ fn skDragMoving() ?struct { start: geom.Point, moved: *bool, pick: SkPick } {
 /// document's change when let go (the owner, 2026-11-29: drawing and
 /// moving through one path).
 fn skDragEdit(s: *const skl.Sketch, at: geom.Point) ?layout.model.SketchEdit {
-    if (sk_drag) |d| {
+    if (doc.sk_drag) |d| {
         // A point whose drag sets its object's parameter (a round-rect's
         // corner centre: its radius).
         if (skl.composite.objectOf(s, d.p.geom)) |o| if (skl.library.dragParam(s, o, d.p, at)) |dp|
@@ -29040,7 +28495,7 @@ fn skDragEdit(s: *const skl.Sketch, at: geom.Point) ?layout.model.SketchEdit {
 /// snapped (the pointer itself when snapping is off or Alt is held).
 fn skDragTo() ?geom.Point {
     if (skDragMoving() == null) return null;
-    if (sk_lock) |l| return l.at;
+    if (doc.sk_lock) |l| return l.at;
     return skSnap(sk_pointer orelse return null);
 }
 
@@ -29083,7 +28538,7 @@ fn skPathDragStart(target: anytype, q: geom.Point) bool {
     const g = tg.pick.curve;
     var n: usize = 0;
     var on = false;
-    for (sk_sel.items) |p| {
+    for (doc.sk_sel.items) |p| {
         const pg: skl.GeomId = switch (p) {
             .curve => |c| c,
             .piece => |f| f.geom,
@@ -29138,10 +28593,10 @@ fn skCaptionFrom() ?skl.caption.From {
 
 /// The sketch view being edited, by ID.
 fn skViewId() ?layout.model.ObjectId {
-    const r = sketch_edit orelse return null;
-    if (r.space >= state.model.spaces.items.len) return null;
-    const sid = state.model.sketches.items[r.sketch].id;
-    for (state.model.spaces.items[r.space].sketch_views.items) |v| {
+    const r = doc.sketch_edit orelse return null;
+    if (r.space >= doc.state.model.spaces.items.len) return null;
+    const sid = doc.state.model.sketches.items[r.sketch].id;
+    for (doc.state.model.spaces.items[r.space].sketch_views.items) |v| {
         if (v.sketch == sid and v.at.x == r.at.x and v.at.y == r.at.y) return v.id;
     }
     return null;
@@ -29158,7 +28613,7 @@ fn skAddCaption() void {
         tell("A caption needs the sketch placed on a canvas or panel: this one is only being defined. ");
         return;
     };
-    const key = mergeKey(.{ "caption", view, std.meta.activeTag(p), state.model.revision });
+    const key = mergeKey(.{ "caption", view, std.meta.activeTag(p), doc.state.model.revision });
     const style = labelStyleIn(key) catch {
         tell("Add caption: no text style for it. ");
         return;
@@ -29175,20 +28630,20 @@ fn skAddCaption() void {
     };
     // Its text in the caption's style, with no paragraph style, so the
     // track's alignment (toward the leader) holds.
-    if (state.model.trackFlow(cap.parent, cap.region)) |fl| {
+    if (doc.state.model.trackFlow(cap.parent, cap.region)) |fl| {
         const tid = style_props.defaultTemplate() catch null;
-        if (tid) |t| _ = hist.join(&state.model, .setFlowStyle, .{ fl.id, style, @as(?layout.model.ParaId, null), @as(?layout.model.Leading, null), t }) catch {};
+        if (tid) |t| _ = doc.hist.join(&doc.state.model, .setFlowStyle, .{ fl.id, style, @as(?layout.model.ParaId, null), @as(?layout.model.Leading, null), t }) catch {};
     }
     leaveSketch();
-    state.context = .{ .region = .{ .parent = cap.parent, .region = cap.region } };
-    track_cursor = .{ .parent = cap.parent, .region = cap.region, .index = 0 };
+    doc.state.context = .{ .region = .{ .parent = cap.parent, .region = cap.region } };
+    doc.track_cursor = .{ .parent = cap.parent, .region = cap.region, .index = 0 };
 }
 
 /// The selected curves and pieces of curves, as chosen pieces (a curve
 /// whole), for ink and fills.
 fn skFound(buf: []skl.pieces.Found) []skl.pieces.Found {
     var n: usize = 0;
-    for (sk_sel.items) |p| {
+    for (doc.sk_sel.items) |p| {
         const f: skl.pieces.Found = switch (p) {
             .curve => |g| .{ .geom = g },
             .piece => |f| f,
@@ -29207,7 +28662,7 @@ fn skFound(buf: []skl.pieces.Found) []skl.pieces.Found {
 /// already, the ink comes off. A piece ending where curves cross gets a
 /// point there, held on both.
 fn skInk() void {
-    const r = sketch_edit orelse return;
+    const r = doc.sketch_edit orelse return;
     var buf: [256]skl.pieces.Found = undefined;
     const fs = skFound(&buf);
     if (fs.len == 0) {
@@ -29215,18 +28670,18 @@ fn skInk() void {
         return;
     }
     var all = true;
-    for (fs) |f| if (!state.model.pieceInked(r.sketch, f)) {
+    for (fs) |f| if (!doc.state.model.pieceInked(r.sketch, f)) {
         all = false;
     };
-    const key = mergeKey(.{ "ink", r.sketch, state.model.revision });
+    const key = mergeKey(.{ "ink", r.sketch, doc.state.model.revision });
     _ = actM(key, .inkPiecesDraft, .{ r.sketch, fs, !all }) catch {};
     tell(if (all) "Ink taken off. " else "Inked in the current stroke style. ");
 }
 
 /// Whether every one of `fs` is stroked in the sketch's drawing.
 fn skAllStroked(fs: []const skl.pieces.Found) bool {
-    const r = sketch_edit orelse return false;
-    for (fs) |f| if (!state.model.pieceInked(r.sketch, f)) return false;
+    const r = doc.sketch_edit orelse return false;
+    for (fs) |f| if (!doc.state.model.pieceInked(r.sketch, f)) return false;
     return true;
 }
 
@@ -29256,7 +28711,7 @@ fn skToggleInkTool(t: SkInkTool) void {
     sk_area_level = 0;
     if (sk_ink_tool == .none) return tell(if (t == .stroke) "Stroke tool off. " else "Fill tool off. ");
     sk_tool = .none;
-    sk_nclicks = 0;
+    doc.sk_nclicks = 0;
     tell(if (t == .stroke) "Stroke tool: click a piece of a line or arc to stroke it in the current stroke style, again to take it off. " else "Fill tool: click inside an area to fill it (again to take it off); Tab for a larger area round the pointer; Ctrl+click adds more to the last fill. ");
 }
 
@@ -29323,11 +28778,11 @@ fn skAreaNote(all: []const skl.pieces.Area, k: u32) []const u8 {
 /// last click made, or comes out of it where it is in it already
 /// (even-odd: a face beside it joins it, a path inside it makes a hole).
 fn skFillAt(s: *const skl.Sketch, q: geom.Point, add: bool) void {
-    const r = sketch_edit orelse return;
+    const r = doc.sketch_edit orelse return;
     // Inside a tessellation's cell (the face level): that cell filled, or
     // its fill taken off; it stays that cell however the pattern changes.
     if (!add and sk_area_level == 0) if (skCellAt(s, q)) |cell| {
-        const fi = state.model.sketchFigure(state.model.sketches.items[r.sketch].id);
+        const fi = doc.state.model.sketchFigure(doc.state.model.sketches.items[r.sketch].id);
         const was = if (fi) |f| for (skMarks(f).fills) |fl| {
             if (fl.cell) |c| if (std.meta.eql(c, cell)) break true;
         } else false else false;
@@ -29348,13 +28803,13 @@ fn skFillAt(s: *const skl.Sketch, q: geom.Point, add: bool) void {
             return;
         };
         // Taken off whole: nothing left to add to.
-        if (state.model.sketchFigure(state.model.sketches.items[r.sketch].id)) |fi| {
+        if (doc.state.model.sketchFigure(doc.state.model.sketches.items[r.sketch].id)) |fi| {
             if (k >= skMarks(fi).fills.len) sk_area_fill = null;
         }
         tell("Fill changed: the area joined to it, or taken out of it. ");
         return;
     };
-    const was = state.model.piecesFill(r.sketch, area.found);
+    const was = doc.state.model.piecesFill(r.sketch, area.found);
     const on = was == null;
     // A path takes in what is inside it; a face leaves its islands out.
     const enclosed = area.kind == .path or fill_enclosed;
@@ -29362,7 +28817,7 @@ fn skFillAt(s: *const skl.Sketch, q: geom.Point, add: bool) void {
         tell(if (err == error.NotEnclosed) "Fill: that area's path does not close. " else "The fill could not be made. ");
         return;
     };
-    sk_area_fill = if (on) state.model.piecesFill(r.sketch, area.found) else null;
+    sk_area_fill = if (on) doc.state.model.piecesFill(r.sketch, area.found) else null;
     tell(if (on) "Filled in the current fill style; Ctrl+click adds more to it. " else "Fill taken off. ");
 }
 
@@ -29389,7 +28844,7 @@ fn skCellAt(s: *const skl.Sketch, q: geom.Point) ?layout.figure.Fill.Cell {
 /// Ctrl+click with the stroke tool: the piece under the pointer stroked
 /// in the current stroke style, or that stroke taken off.
 fn skStrokeAt(s: *const skl.Sketch) void {
-    const r = sketch_edit orelse return;
+    const r = doc.sketch_edit orelse return;
     const h = skCurveHit() orelse {
         tell("Stroke: no line or arc there. ");
         return;
@@ -29398,7 +28853,7 @@ fn skStrokeAt(s: *const skl.Sketch) void {
         tell(if (err == error.Unbounded) "That part of the line has no end: it needs a crossing or a point on it each side. " else "Not a piece of a curve. ");
         return;
     };
-    const on = !state.model.pieceInked(r.sketch, f);
+    const on = !doc.state.model.pieceInked(r.sketch, f);
     _ = act(.inkPiecesDraft, .{ r.sketch, &[_]skl.pieces.Found{f}, on }) catch {
         tell("That piece could not be stroked. ");
         return;
@@ -29414,7 +28869,7 @@ fn sketchInkProperties() void {
     heading("{s}", .{"Ink"}, 8195);
     var buf: [256]skl.GeomId = undefined;
     _ = &buf;
-    const m = &state.model;
+    const m = &doc.state.model;
     if (m.stroke_styles.items.len > 0) {
         const ar = dvui.currentWindow().arena();
         const names = ar.alloc([]const u8, m.stroke_styles.items.len) catch return;
@@ -29550,7 +29005,7 @@ fn strokeDashProps(st: layout.model.StrokeStyle) void {
 /// A new stroke style, like the current one (or a fine black pen), made
 /// current.
 fn newStrokeStyle() void {
-    const m = &state.model;
+    const m = &doc.state.model;
     var stroke: layout.figure.Stroke = .{ .color = .{ .r = 0, .g = 0, .b = 0 }, .width = 0.3, .cap = .round, .join = .round };
     if (m.currentStroke()) |id| stroke = m.stroke_styles.items[m.strokeStyleIndex(id).?].stroke;
     var buf: [32]u8 = undefined;
@@ -29567,21 +29022,21 @@ var fill_enclosed = false;
 /// The drawing's fill in the sketch being edited whose boundary is
 /// exactly the chosen pieces `fs` (any order), if any.
 fn skFillOf(fs: []const skl.pieces.Found) ?usize {
-    const r = sketch_edit orelse return null;
-    return state.model.piecesFill(r.sketch, fs);
+    const r = doc.sketch_edit orelse return null;
+    return doc.state.model.piecesFill(r.sketch, fs);
 }
 
 /// Fill (F): the area the selected curves close filled in the current
 /// fill style (its enclosed paths filled or left out as Properties says);
 /// a boundary filled already has its fill taken off.
 fn skFill() void {
-    const r = sketch_edit orelse return;
+    const r = doc.sketch_edit orelse return;
     var buf: [256]skl.pieces.Found = undefined;
     const fs = skFound(&buf);
     // No closed path chosen: the choice let go, and the fill tool on (or
     // off, pressed again), a click filling the area round it.
     if (!skSelEncloses(fs)) {
-        sk_sel.clearRetainingCapacity();
+        doc.sk_sel.clearRetainingCapacity();
         if (sk_ink_tool == .fill and sk_tool == .none) return skToggleInkTool(.fill);
         if (sk_ink_tool != .fill or sk_tool != .none) skToggleInkTool(.fill);
         return;
@@ -29614,15 +29069,15 @@ fn sketchFillProperties() void {
     // new fills take.
     const own: ?usize = if (gs.len > 0) skFillOf(gs) else null;
     if (own) |k| {
-        const r = sketch_edit.?;
-        const fi = state.model.sketchFigure(state.model.sketches.items[r.sketch].id).?;
+        const r = doc.sketch_edit.?;
+        const fi = doc.state.model.sketchFigure(doc.state.model.sketches.items[r.sketch].id).?;
         var on = skMarks(fi).fills[k].enclosed;
         if (tcheckbox(@src(), &on, "Fill enclosed paths", .{ .id_extra = 8181 })) {
             fill_enclosed = on;
             actV(.fillPiecesDraft, .{ r.sketch, gs, on, true });
         }
     } else _ = tcheckbox(@src(), &fill_enclosed, "Fill enclosed paths", .{ .id_extra = 8181 });
-    const m = &state.model;
+    const m = &doc.state.model;
     if (m.fill_styles.items.len == 0) {
         propText("Style", "{s}", .{"Hatch 45°, made with the first fill"}, 8182);
     } else {
@@ -29763,7 +29218,7 @@ fn sketchFillProperties() void {
 
 /// A new fill style, like the current one (or a 45° hatch), made current.
 fn newFillStyle() void {
-    const m = &state.model;
+    const m = &doc.state.model;
     var st: layout.model.FillStyle = .{ .name = "", .color = .{ .r = 0, .g = 0, .b = 0 }, .pattern = .{ .hatch = .{} }, .cutout = true };
     if (m.currentFill()) |id| st = m.fill_styles.items[m.fillStyleIndex(id).?];
     var buf: [32]u8 = undefined;
@@ -29777,23 +29232,18 @@ fn newFillStyle() void {
 /// editing left; edited in its own space, that space's tab closes too
 /// (at the next frame's start) and the next tab comes up.
 fn finishSketch() void {
-    const home: ?usize = if (sketch_edit) |r| (if (state.model.isHome(r.space)) r.space else null) else null;
+    const home: ?usize = if (doc.sketch_edit) |r| (if (doc.state.model.isHome(r.space)) r.space else null) else null;
     leaveSketch();
-    if (home) |h| close_home = h;
+    if (home) |h| doc.close_home = h;
 }
-/// A sketch's own space whose tabs close at the next frame's start.
-var close_home: ?usize = null;
-/// A sketch (its ID) Delete sketch removes at the next frame's start.
-var delete_sketch: layout.model.ObjectId = .none;
-
 /// Removes sketch `id` with its own space and drawings: its editing left
 /// and its space's tabs closed first.
 fn deleteSketchNow(id: layout.model.ObjectId) void {
-    if (sketch_edit) |r| if (r.sketch < state.model.sketches.items.len and state.model.sketches.items[r.sketch].id == id) leaveSketch();
-    if (state.model.homeOf(id)) |h| closeSpaceViewports(h);
-    const index = state.model.sketchIndex(id) orelse return;
+    if (doc.sketch_edit) |r| if (r.sketch < doc.state.model.sketches.items.len and doc.state.model.sketches.items[r.sketch].id == id) leaveSketch();
+    if (doc.state.model.homeOf(id)) |h| closeSpaceViewports(h);
+    const index = doc.state.model.sketchIndex(id) orelse return;
     if (act(.removeSketch, .{index})) {
-        state.context = .sketches;
+        doc.state.context = .sketches;
         tell("The sketch is deleted, with its own space and its drawings. ");
     } else |err| tell(if (err == error.SketchInUse) "A panel is made from this sketch: release it first. " else "The sketch was not deleted. ");
 }
@@ -29802,38 +29252,38 @@ fn deleteSketchNow(id: layout.model.ObjectId) void {
 fn closeSpaceViewports(space: usize) void {
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (!partView(j) or vl.views[j].kind != .canvas or viewSpace(j) != space) continue;
+        if (!doc.partView(j) or vl.views[j].kind != .canvas or viewSpace(j) != space) continue;
         closeView(j);
         if (vl.open[j] and viewSpace(j) == space) {
             // The only view: it shows the canvas instead.
-            const to = state.model.canvasIndex() orelse 0;
-            if (j == canvas_owner) shown_space = to else view_slots[j].space = to;
-            if (j == canvas_owner) state.view = originView();
+            const to = doc.state.model.canvasIndex() orelse 0;
+            if (j == doc.canvas_owner) doc.shown_space = to else view_slots[j].space = to;
+            if (j == doc.canvas_owner) doc.state.view = originView();
         }
     }
     // The context follows the view now active, not the sketch left.
-    if (vl.views[vl.active].kind == .canvas) state.context = .{ .space = viewSpace(vl.active) };
+    if (vl.views[vl.active].kind == .canvas) doc.state.context = .{ .space = viewSpace(vl.active) };
 }
 
 fn leaveSketch() void {
-    if (sketch_edit) |r| skAccept(r.sketch);
-    sketch_edit = null;
+    if (doc.sketch_edit) |r| skAccept(r.sketch);
+    doc.sketch_edit = null;
     sk_summary = false;
-    sk_dim = null;
-    sk_lock = null;
-    sk_drag = null;
+    doc.sk_dim = null;
+    doc.sk_lock = null;
+    doc.sk_drag = null;
     sk_pull = null;
     sk_path_drag = null;
     sk_seg_drag = null;
-    sk_dim_drag = null;
-    sk_box = null;
-    sk_sel.clearRetainingCapacity();
-    state.status = "";
+    doc.sk_dim_drag = null;
+    doc.sk_box = null;
+    doc.sk_sel.clearRetainingCapacity();
+    doc.state.status = "";
 }
 
 /// Accepts sketch `index`'s draft, if one is pending: its uses follow it.
 fn skAccept(index: usize) void {
-    if (index >= state.model.sketches.items.len or state.model.sketches.items[index].accepted == null) return;
+    if (index >= doc.state.model.sketches.items.len or doc.state.model.sketches.items[index].accepted == null) return;
     _ = act(.acceptSketch, .{index}) catch {
         tell("The sketch's changes were not accepted. ");
         return;
@@ -29843,8 +29293,8 @@ fn skAccept(index: usize) void {
 
 /// Whether the sketch being edited has changes not yet accepted.
 fn skPending() bool {
-    const r = sketch_edit orelse return false;
-    return r.sketch < state.model.sketches.items.len and state.model.sketches.items[r.sketch].accepted != null;
+    const r = doc.sketch_edit orelse return false;
+    return r.sketch < doc.state.model.sketches.items.len and doc.state.model.sketches.items[r.sketch].accepted != null;
 }
 
 /// A new sketch in a space of its own, shown in a tab of the active
@@ -29865,13 +29315,13 @@ var new_drawing = false;
 
 pub fn newSketchInOwnSpace() void {
     var buf: [32]u8 = undefined;
-    const name = state.model.freshName(&buf, .sketches, "Sketch");
+    const name = doc.state.model.freshName(&buf, .sketches, "Sketch");
     const idx = act(.addSketchSpace, .{name}) catch {
         tell("The sketch was not started. ");
         return;
     };
-    state.model.sketches.items[idx].default_name = true;
-    const home = state.model.homeOf(state.model.sketches.items[idx].id) orelse return;
+    doc.state.model.sketches.items[idx].default_name = true;
+    const home = doc.state.model.homeOf(doc.state.model.sketches.items[idx].id) orelse return;
     openHome(home);
 }
 
@@ -29893,8 +29343,8 @@ const pad_colour = layout.fab.stock_colour;
 /// edited, if it is on a face; else the newest sketch on a face of the
 /// chosen panel (or of any) that no layer takes yet.
 fn faceSketch() ?usize {
-    const m = &state.model;
-    const own: ?usize = if (sketch_edit) |r| r.sketch else switch (state.context) {
+    const m = &doc.state.model;
+    const own: ?usize = if (doc.sketch_edit) |r| r.sketch else switch (doc.state.context) {
         .sketch_def => |si| si,
         else => null,
     };
@@ -29918,7 +29368,7 @@ fn faceSketch() ?usize {
 /// The topmost face of panel `pi`'s solid: the top of the layer adding
 /// highest, else of its base.
 fn topFace(pi: usize) layout.model.FabFace {
-    const fab = state.model.panels.items[pi].fab;
+    const fab = doc.state.model.panels.items[pi].fab;
     var best: layout.model.FabFace = .{};
     var z = fab.thickness;
     for (fab.layers, 0..) |l, li| {
@@ -29936,7 +29386,7 @@ fn topFace(pi: usize) layout.model.FabFace {
 /// The layers given to `pi` as they are, `add` appended.
 fn addFabLayer(pi: usize, add: layout.model.FabLayer, key: []const u8) bool {
     const ar = dvui.currentWindow().arena();
-    const fab = state.model.panels.items[pi].fab;
+    const fab = doc.state.model.panels.items[pi].fab;
     var n = fab;
     const layers = ar.alloc(layout.model.FabLayer, fab.layers.len + 1) catch return false;
     @memcpy(layers[0..fab.layers.len], fab.layers);
@@ -29971,7 +29421,7 @@ fn otherViewport(focus: bool) bool {
     const space = viewSpace(from);
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (!partView(j) or vl.views[j].kind != fv.kind or vl.views[j].solid != want) continue;
+        if (!doc.partView(j) or vl.views[j].kind != fv.kind or vl.views[j].solid != want) continue;
         if (if (fv.kind == .canvas) viewSpace(j) != space else vl.views[j].target != fv.target) continue;
         // Its window shows it (another tab there gives way).
         if (vl.leafOf(j)) |leaf| {
@@ -29981,9 +29431,9 @@ fn otherViewport(focus: bool) bool {
         if (focus) activateView(j);
         return true;
     }
-    var view: docviews.View = .{ .kind = fv.kind, .target = if (fv.kind == .canvas) spaceTarget(space) else fv.target, .part = curPartId(), .solid = want };
+    var view: docviews.View = .{ .kind = fv.kind, .target = if (fv.kind == .canvas) spaceTarget(space) else fv.target, .part = doc.curPartId(), .solid = want };
     view.page = fv.page;
-    const look = state.view;
+    const look = doc.state.view;
     const nv = vl.split(from, .across, view) orelse {
         tell("No more viewports fit. ");
         return false;
@@ -30001,8 +29451,8 @@ fn otherViewport(focus: bool) bool {
 /// E: the chosen panel's outline padded (its holes cut through), or a
 /// sketch on a face padded up from it.
 fn partPad() void {
-    const m = &state.model;
-    if (contextPanel() == null or sketch_edit != null) if (faceSketch()) |si| return padSketch(si, false);
+    const m = &doc.state.model;
+    if (contextPanel() == null or doc.sketch_edit != null) if (faceSketch()) |si| return padSketch(si, false);
     const pi = contextPanel() orelse {
         tell("Pad: choose a panel (its outline is padded) or a sketch on a face. ");
         return;
@@ -30040,7 +29490,7 @@ fn partPad() void {
 /// OCCT makes the part's solid, in depth; pressed again, the same face's
 /// rounding is replaced (a fillet by a chamfer, or the other way).
 fn partRoundEdges(chamfer: bool) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const pi = contextPanel() orelse {
         tell(if (chamfer) "Chamfer: choose a panel: the edges round its top face are bevelled. " else "Fillet: choose a panel: the edges round its top face are rounded. ");
         return;
@@ -30074,7 +29524,7 @@ fn padSketch(si: usize, pocket: bool) void {
 }
 
 fn padOrPocket(si: usize, pocket: bool, through: bool) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const pi = m.panelIndex(m.sketches.items[si].support.panel) orelse {
         tell("The sketch's panel is gone. ");
         return;
@@ -30105,15 +29555,15 @@ fn padOrPocket(si: usize, pocket: bool, through: bool) void {
         sayFmt(.info, "{s}: {s}'s profiles cut through all. ", .{ name, sk.name });
     } else sayFmt(.info, "{s}: {s}'s profiles, {d} mm {s} (its depth, in the panel's Properties). ", .{ name, sk.name, depth.?, if (pocket) "deep" else "high" });
     // Back on the canvas, the panel chosen, in depth.
-    if (sketch_edit != null) leaveSketch();
+    if (doc.sketch_edit != null) leaveSketch();
     if (m.spaceIndex(m.panels.items[pi].space)) |sp| for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (partView(j) and vl.views[j].kind == .canvas and !vl.views[j].solid and viewSpace(j) == sp) {
+        if (doc.partView(j) and vl.views[j].kind == .canvas and !vl.views[j].solid and viewSpace(j) == sp) {
             activateView(j);
             break;
         }
     };
-    state.context = .{ .panel = pi };
+    doc.state.context = .{ .panel = pi };
     showDepth();
 }
 
@@ -30130,7 +29580,7 @@ fn partPocket(through: bool) void {
 /// space on the panel's top face, its origin the panel's, the face's
 /// edges (its outline and holes) in it as construction to draw against.
 fn newSketchOnFace(pi: usize) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const idx = faceSketchMade(pi, topFace(pi)) orelse {
         tell("The sketch was not started. ");
         return;
@@ -30139,14 +29589,14 @@ fn newSketchOnFace(pi: usize) void {
     openHome(home);
     // Framed on the face: its edges as the sketch has them.
     const b = panelBox(pi);
-    state.view.fit = .{ .x0 = 0, .y0 = 0, .x1 = b.width(), .y1 = b.height() };
+    doc.state.view.fit = .{ .x0 = 0, .y0 = 0, .x1 = b.width(), .y1 = b.height() };
     sayFmt(.info, "{s} on {s}'s top face, its edges as construction: draw closed shapes, then D pockets them (Shift+D through all), E pads them. ", .{ m.sketches.items[idx].name, m.panels.items[pi].name });
 }
 
 /// A new sketch on panel `pi`'s face `face` (see `newSketchOnFace`), not
 /// opened: its index.
 fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
-    const m = &state.model;
+    const m = &doc.state.model;
     // The face's edges, read before the new space shifts the solved parts.
     const ar = dvui.currentWindow().arena();
     var curves: std.ArrayList([]const geom.Point) = .empty;
@@ -30178,12 +29628,12 @@ fn faceSketchMade(pi: usize, face: layout.model.FabFace) ?usize {
 /// second through all (holes), a third padded up (a boss), in depth;
 /// GRAVEN_ROUND=fillet or chamfer: its top face's edges rounded.
 fn partDemo() void {
-    const m = &state.model;
-    const sid = if (shown_space < m.spaces.items.len) m.spaces.items[shown_space].id else ObjectId.none;
+    const m = &doc.state.model;
+    const sid = if (doc.shown_space < m.spaces.items.len) m.spaces.items[doc.shown_space].id else ObjectId.none;
     const pi = for (m.panels.items, 0..) |pn, k| {
         if (pn.space == sid and pn.promoted) break k;
     } else return;
-    state.context = .{ .panel = pi };
+    doc.state.context = .{ .panel = pi };
     if (m.panels.items[pi].fab.layers.len == 0) partPad();
     const b = panelBox(pi);
     const w = b.width();
@@ -30215,7 +29665,7 @@ fn partDemo() void {
     }
     // GRAVEN_ROUND=fillet or chamfer: then the top face's edges rounded.
     if (platform.env("GRAVEN_ROUND")) |r| {
-        state.context = .{ .panel = pi };
+        doc.state.context = .{ .panel = pi };
         partRoundEdges(std.mem.eql(u8, r, "chamfer"));
     }
 }
@@ -30227,40 +29677,40 @@ var env_export_mesh_done = false;
 /// Shows sketch space `home` in the active window (its tab, or a new
 /// one); showing it starts editing its sketch (`followHome`).
 fn openHome(home: usize) void {
-    if (sketch_edit != null) leaveSketch();
+    if (doc.sketch_edit != null) leaveSketch();
     const leaf = vl.leafOf(vl.active) orelse return;
     _ = openInWindow(leaf, .{ .target = spaceTarget(home) }, home, false);
     // The context the sketch: the shown space follows the context, and
     // the canvas's would take it back.
-    if (state.model.sketchIndex(state.model.spaces.items[home].home)) |ski| state.context = .{ .sketch_def = ski };
+    if (doc.state.model.sketchIndex(doc.state.model.spaces.items[home].home)) |ski| doc.state.context = .{ .sketch_def = ski };
 }
 
 /// A sketch's own space is only for editing it: shown (in the active
 /// view), its sketch is being edited; another space shown, an edit
 /// begun there is accepted and left.
 pub fn followHome() void {
-    if (state.model.isHome(shown_space)) {
-        if (sketch_edit) |r| if (r.space == shown_space) return;
-        if (sketch_edit != null) leaveSketch();
+    if (doc.state.model.isHome(doc.shown_space)) {
+        if (doc.sketch_edit) |r| if (r.space == doc.shown_space) return;
+        if (doc.sketch_edit != null) leaveSketch();
         // Its caption's text being typed: the sketch waits.
-        if (state.context == .region) return;
-        const ski = state.model.sketchIndex(state.model.spaces.items[shown_space].home) orelse return;
-        enterSketchAt(ski, shown_space, .{ .x = 0, .y = 0 });
+        if (doc.state.context == .region) return;
+        const ski = doc.state.model.sketchIndex(doc.state.model.spaces.items[doc.shown_space].home) orelse return;
+        enterSketchAt(ski, doc.shown_space, .{ .x = 0, .y = 0 });
         tell("The sketch in its own space: draw from the ribbon; U updates its uses. ");
-    } else if (sketch_edit) |r| if (state.model.isHome(r.space)) leaveSketch();
+    } else if (doc.sketch_edit) |r| if (doc.state.model.isHome(r.space)) leaveSketch();
 }
 
 /// Figure `fi`'s marks as the sketch editor shows them: pending, else
 /// its own.
 fn skMarks(fi: usize) layout.figure.Marks {
-    const f = state.model.figures.items[fi];
+    const f = doc.state.model.figures.items[fi];
     return f.pending orelse .{ .inks = f.inks, .fills = f.fills };
 }
 
 /// Drops the sketch being edited's draft (geometry, constraints, ink and
 /// fills): back to the sketch as last accepted.
 fn skDiscard() void {
-    const r = sketch_edit orelse return;
+    const r = doc.sketch_edit orelse return;
     if (!skPending()) {
         tell("Nothing to discard. ");
         return;
@@ -30269,12 +29719,12 @@ fn skDiscard() void {
         tell("The sketch's changes were not discarded. ");
         return;
     };
-    sk_sel.clearRetainingCapacity();
-    sk_drag = null;
+    doc.sk_sel.clearRetainingCapacity();
+    doc.sk_drag = null;
     sk_pull = null;
     sk_path_drag = null;
     sk_seg_drag = null;
-    sk_dim_drag = null;
+    doc.sk_dim_drag = null;
     tell("The sketch's changes since the last update are discarded. ");
 }
 
@@ -30284,14 +29734,14 @@ var sk_note: []const u8 = "";
 var sk_note_until: i128 = 0;
 
 pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
-    const r = sketch_edit orelse return null;
+    const r = doc.sketch_edit orelse return null;
     const done = if (sk_edit_merge) |k| actM(k, .editSketchDraft, .{ r.sketch, edit }) else act(.editSketchDraft, .{ r.sketch, edit });
     return done catch |err| {
         defer {
-            sk_note = state.status;
+            sk_note = doc.state.status;
             sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
         }
-        state.status = switch (err) {
+        doc.state.status = switch (err) {
             error.NotConstruction => "Infinite lines and rays are construction only. ",
             error.WrongKind, error.NoSuchPoint => "That constraint does not fit what is selected. ",
             error.Sealed => "Part of an object: change it in its properties, or constrain it to geometry outside it. ",
@@ -30304,8 +29754,8 @@ pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
 /// Whether the sketch being edited is drawn on a canvas or frame (where
 /// its box is its container), not in its own space.
 fn skOnWorkspace() bool {
-    const r = sketch_edit orelse return false;
-    return !state.model.isHome(r.space);
+    const r = doc.sketch_edit orelse return false;
+    return !doc.state.model.isHome(r.space);
 }
 
 /// The sketch's box in the space (its own box moved by its origin).
@@ -30351,17 +29801,17 @@ fn sketchExtent(it: SkPlace) ?geom.Box {
 /// The sketch under space point `at` in the shown space: one of its
 /// curves within reach of the pointer.
 fn sketchUnder(at: geom.Point) ?SketchRef {
-    if (shown_space >= state.model.spaces.items.len) return null;
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
     const a = dvui.currentWindow().arena();
-    const reach = if (state.view.ppm > 0) pick_radius * dvui.windowNaturalScale() / state.view.ppm else 1.0;
+    const reach = if (doc.state.view.ppm > 0) pick_radius * dvui.windowNaturalScale() / doc.state.view.ppm else 1.0;
     var found: ?SketchRef = null;
     var best = reach;
-    for (state.model.spaces.items[shown_space].sketch_views.items, 0..) |_, i| {
-        const bd = sketchBoundary(a, viewPlace(shown_space, i) orelse continue) orelse continue;
+    for (doc.state.model.spaces.items[doc.shown_space].sketch_views.items, 0..) |_, i| {
+        const bd = sketchBoundary(a, viewPlace(doc.shown_space, i) orelse continue) orelse continue;
         const n = bd.nearest(at) orelse continue;
         if (n.d <= best) {
             best = n.d;
-            found = .{ .space = shown_space, .index = i };
+            found = .{ .space = doc.shown_space, .index = i };
         }
     }
     return found;
@@ -30370,14 +29820,14 @@ fn sketchUnder(at: geom.Point) ?SketchRef {
 /// Picks a sketch for its properties; a second pick on it soon after
 /// enters it.
 fn pickSketch(ref: SketchRef) void {
-    state.context = .{ .sketch = .{ .space = ref.space, .index = ref.index } };
+    doc.state.context = .{ .sketch = .{ .space = ref.space, .index = ref.index } };
     const now = dvui.frameTimeNS();
-    if (sk_last_pick) |lp| if (std.meta.eql(lp.ref, ref) and now - lp.ns < 500 * std.time.ns_per_ms) {
-        sk_last_pick = null;
+    if (doc.sk_last_pick) |lp| if (std.meta.eql(lp.ref, ref) and now - lp.ns < 500 * std.time.ns_per_ms) {
+        doc.sk_last_pick = null;
         editInOwnSpace(ref);
         return;
     };
-    sk_last_pick = .{ .ref = ref, .ns = now };
+    doc.sk_last_pick = .{ .ref = ref, .ns = now };
 }
 
 // Geometry questions, in the sketch's frame -------------------------------------
@@ -30431,7 +29881,7 @@ fn skNearestDrawn(s: *const skl.Sketch, g: skl.Geometry, q: geom.Point) ?geom.Po
     for (segs.items) |seg| {
         var pts: std.ArrayList(geom.Point) = .empty;
         pts.append(a, seg.start()) catch return null;
-        flatten(a, &pts, seg, 0.1 / state.view.ppm) catch return null;
+        flatten(a, &pts, seg, 0.1 / doc.state.view.ppm) catch return null;
         for (pts.items[0 .. pts.items.len - 1], pts.items[1..]) |p0, p1| {
             const vx = p1.x - p0.x;
             const vy = p1.y - p0.y;
@@ -30652,14 +30102,14 @@ fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) vo
         if (sk_nhits >= sk_hits.len) break;
         if (c.place.hidden or !hidden.showsTag(.dimensions)) continue;
         const text_at: geom.Point, const near = if (skDimMeasure(s, c)) |ms| blk: {
-            const d = cdim.linear(ms, c.place, cdim.Style.screen(state.view.ppm / px, 0));
+            const d = cdim.linear(ms, c.place, cdim.Style.screen(doc.state.view.ppm / px, 0));
             break :blk .{ d.text_at, @min(skDist(d.text_at, q), segPointDist(d.line[0], d.line[1], q)) };
         } else if (skRound(s, c)) |m| blk: {
             var tb: [64]u8 = undefined;
             const w = strokefont.width(skDimLabel(&tb, c)) * dim_cap;
-            const d = cdim.radial(m, c.place, cdim.Style.screen(state.view.ppm / px, w));
+            const d = cdim.radial(m, c.place, cdim.Style.screen(doc.state.view.ppm / px, w));
             // The value sits above its line: its middle there picks it too.
-            const lift = dim_cap / 2 / state.view.ppm;
+            const lift = dim_cap / 2 / doc.state.view.ppm;
             const mid: geom.Point = .{ .x = d.text_at.x - d.text_dir.y * lift, .y = d.text_at.y + d.text_dir.x * lift };
             break :blk .{ d.text_at, @min(@min(skDist(d.text_at, q), skDist(mid, q)), segPointDist(d.line[0], d.line[1], q)) };
         } else continue;
@@ -30684,8 +30134,8 @@ fn skFindHits(s: *const skl.Sketch, q: geom.Point, radius: f64, hidden: Tags) vo
             const ci = skEqualMemberConstraint(s, m) orelse continue;
             const at = skMemberAt(s, m) orelse continue;
             const mark: []const u8 = if (m.kind == .angle) "≅" else "=";
-            const hw = strokefont.width(mark) * dim_cap * px / 2 / state.view.ppm;
-            const hh = dim_cap * px / 2 / state.view.ppm;
+            const hw = strokefont.width(mark) * dim_cap * px / 2 / doc.state.view.ppm;
+            const hh = dim_cap * px / 2 / doc.state.view.ppm;
             skMarkHit(.{ .at = at, .hw = hw, .hh = hh }, .{ .constraint = ci }, q, radius, &near_marks, &nnear);
         }
     }
@@ -30733,7 +30183,7 @@ fn skMarkSpot(s: *const skl.Sketch, ci: skl.ConstraintId, hidden: Tags) ?SkMarkS
     }
     const anchor = skAnchor(s, c) orelse return null;
     const px = dvui.windowNaturalScale();
-    const ppm = @max(state.view.ppm, 1e-6);
+    const ppm = @max(doc.state.view.ppm, 1e-6);
     if (c.kind == .coincident) return .{ .at = anchor, .hw = 5 * px / ppm, .hh = 5 * px / ppm };
     var tb: [64]u8 = undefined;
     const text = skMarkText(&tb, c);
@@ -30750,7 +30200,7 @@ fn skMarkHit(spot: SkMarkSpot, what: SkPick, q: geom.Point, radius: f64, near: [
     const dy = @max(@abs(q.y - spot.at.y) - spot.hh, 0);
     const d = @sqrt(dx * dx + dy * dy);
     if (d > radius) return;
-    if (d * state.view.ppm <= 3 * dvui.windowNaturalScale()) {
+    if (d * doc.state.view.ppm <= 3 * dvui.windowNaturalScale()) {
         if (sk_nhits >= sk_hits.len) return;
         sk_hits[sk_nhits] = .{ .pick = what, .at = spot.at };
         sk_nhits += 1;
@@ -30811,7 +30261,7 @@ fn segPointDist(a: geom.Point, b: geom.Point, q: geom.Point) f64 {
 
 /// What the pointer is on: the locked hit, else the nearest.
 fn skTarget() ?SkHit {
-    if (sk_lock) |l| return l;
+    if (doc.sk_lock) |l| return l;
     if (sk_nhits > 0) return sk_hits[0];
     return null;
 }
@@ -30821,7 +30271,7 @@ fn skTarget() ?SkHit {
 fn skClickPoint() ?geom.Point {
     sk_auto_on = null;
     sk_auto_level = null;
-    if (sk_lock) |l| return l.at;
+    if (doc.sk_lock) |l| return l.at;
     const p = sk_pointer orelse return null;
     return skAutoPoint(skTypedTarget(skSnap(p)));
 }
@@ -30867,7 +30317,7 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
     if (!skAutoTool(sk_tool) or altHeld()) return q;
     const it = skItem() orelse return q;
     const s = it.sketch;
-    const typed = sk_step_of.tool == sk_tool and sk_step_of.n == sk_nclicks;
+    const typed = sk_step_of.tool == sk_tool and sk_step_of.n == doc.sk_nclicks;
     // On a point already there: held to it.
     if (sk_auto.coincide) {
         const eps = 1e-6;
@@ -30885,10 +30335,10 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
     }
     // A line's second end near level: made level.
     var level_from: ?geom.Point = null;
-    if (sk_auto.level and sk_nclicks > 0 and (sk_tool == .segment or sk_tool == .polyline or (sk_tool == .slot and sk_nclicks == 1)) and
+    if (sk_auto.level and doc.sk_nclicks > 0 and (sk_tool == .segment or sk_tool == .polyline or (sk_tool == .slot and doc.sk_nclicks == 1)) and
         !(typed and (sk_step_typed[2] != null or sk_step_typed[3] != null)))
     {
-        const b = sk_clicks[sk_nclicks - 1];
+        const b = doc.sk_clicks[doc.sk_nclicks - 1];
         const dx = q.x - b.x;
         const dy = q.y - b.y;
         const k = sk_auto.level_pct / 100.0;
@@ -30905,7 +30355,7 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
     // Near a curve: placed on it (where a level line meets it, when the
     // line was made level), and held on it.
     if (sk_auto.on_curve) {
-        const reach = 6 * dvui.windowNaturalScale() / state.view.ppm;
+        const reach = 6 * dvui.windowNaturalScale() / doc.state.view.ppm;
         for (sk_hits[0..sk_nhits]) |h| switch (h.pick) {
             .curve => |cv| {
                 if (cv < 3 or cv >= s.geometry.items.len or !skAutoTarget(s, cv)) continue;
@@ -30942,7 +30392,7 @@ fn skAutoPoint(q0: geom.Point) geom.Point {
 /// being dragged (it and what lies on it are no targets).
 fn skSnap(p: geom.Point) geom.Point {
     const it = skItem() orelse return p;
-    const moving: ?geom.Point = if (sk_drag) |d| (it.sketch.point(d.p) catch null) else null;
+    const moving: ?geom.Point = if (doc.sk_drag) |d| (it.sketch.point(d.p) catch null) else null;
     const s = skSnapper(it, moving);
     const r = s.point(.{ .x = p.x + it.at.x, .y = p.y + it.at.y }, true, true, snapTol());
     snap_guide = r;
@@ -30956,7 +30406,7 @@ fn skSnapper(it: SkPlace, moving: ?geom.Point) *const geom.snap.Snapper {
     if (sk_snap_cache.frame == now_frame) return &sk_snap_cache.s;
     const a = dvui.currentWindow().arena();
     var s: geom.snap.Snapper = .{ .grid = snapStep() };
-    if (snapObjectsOn() and state.view.ppm > 0) {
+    if (snapObjectsOn() and doc.state.view.ppm > 0) {
         const sk = it.sketch;
         const o = it.at;
         const Add = struct {
@@ -31030,14 +30480,14 @@ fn skSnapper(it: SkPlace, moving: ?geom.Point) *const geom.snap.Snapper {
 const SkStepBase = struct { base: ?geom.Point, from_prev: bool, arc_end: bool };
 
 fn skStepBase() SkStepBase {
-    const n = sk_nclicks;
+    const n = doc.sk_nclicks;
     const arc_end = sk_tool == .arc_centre and n == 2;
     const from_prev = n > 0 and switch (sk_tool) {
         .segment, .ray, .line, .polyline, .circle => true,
         .arc_centre => n == 1,
         else => false,
     };
-    const base: ?geom.Point = if (arc_end) sk_clicks[0] else if (n > 0) sk_clicks[n - 1] else null;
+    const base: ?geom.Point = if (arc_end) doc.sk_clicks[0] else if (n > 0) doc.sk_clicks[n - 1] else null;
     return .{ .base = base, .from_prev = from_prev, .arc_end = arc_end };
 }
 
@@ -31045,11 +30495,11 @@ fn skStepBase() SkStepBase {
 /// typed length or angle (from the click before) wins over a typed x or
 /// y; what is not typed follows `p`.
 fn skTypedTarget(p: geom.Point) geom.Point {
-    if (sk_step_of.tool != sk_tool or sk_step_of.n != sk_nclicks) return p;
+    if (sk_step_of.tool != sk_tool or sk_step_of.n != doc.sk_nclicks) return p;
     const t = sk_step_typed;
     const sb = skStepBase();
     if ((sb.from_prev or sb.arc_end) and (t[2] != null or t[3] != null)) if (sb.base) |b| {
-        const r = if (sb.arc_end) skDist(sk_clicks[0], sk_clicks[1]) else t[2] orelse skDist(b, p);
+        const r = if (sb.arc_end) skDist(doc.sk_clicks[0], doc.sk_clicks[1]) else t[2] orelse skDist(b, p);
         const a = if (t[3]) |deg| deg * std.math.pi / 180 else std.math.atan2(p.y - b.y, p.x - b.x);
         return .{ .x = b.x + r * @cos(a), .y = b.y + r * @sin(a) };
     };
@@ -31090,7 +30540,7 @@ fn skToolClicks(t: SkTool) usize {
         .ellipse_arc, .bezier, .arc_slot, .arc_slot_flat => 4,
         .tessellate => 1,
         // A corner, then its size; or two edges, then its size.
-        .fillet, .chamfer => if (sk_nclicks > 0 and skCornerByEdges()) 3 else 2,
+        .fillet, .chamfer => if (doc.sk_nclicks > 0 and skCornerByEdges()) 3 else 2,
     };
 }
 
@@ -31098,20 +30548,20 @@ fn skToolClicks(t: SkTool) usize {
 /// first click on an edge), not by its corner (on a point where two
 /// edges' ends meet).
 fn skCornerByEdges() bool {
-    const on = sk_given[0].on orelse return false;
+    const on = doc.sk_given[0].on orelse return false;
     return on == .curve;
 }
 
 /// The corner a fillet or chamfer being placed rounds or cuts, from its
 /// clicks `c` (each edge keeping the side its click is on).
 fn skCornerFrom(s: *const skl.Sketch, c: [4]geom.Point) skl.fillet.Error!skl.fillet.Corner {
-    const on0 = sk_given[0].on orelse return error.NotACorner;
+    const on0 = doc.sk_given[0].on orelse return error.NotACorner;
     switch (on0) {
         .point => |r| return skl.fillet.cornerAt(s, r),
         .curve => |g0| {
             // Being placed, the second edge is the one under the pointer.
-            const hover: ?SkPick = if (sk_nclicks == 1 and sk_nhits > 0) sk_hits[0].pick else null;
-            const on1 = (if (sk_nclicks >= 2) sk_given[1].on else hover) orelse return error.NotACorner;
+            const hover: ?SkPick = if (doc.sk_nclicks == 1 and sk_nhits > 0) sk_hits[0].pick else null;
+            const on1 = (if (doc.sk_nclicks >= 2) doc.sk_given[1].on else hover) orelse return error.NotACorner;
             const g1: skl.GeomId = switch (on1) {
                 .curve => |g| g,
                 .point => |r| r.geom,
@@ -31170,8 +30620,7 @@ fn skCornerStart(on: *?SkPick) bool {
 /// What a drawing tool's click was given beyond where it is: the values
 /// typed for it (x, y, length or radius, angle; see `skStepFields`), and
 /// what it was locked onto (a point or a curve).
-const SkClickGiven = struct { typed: [4]?f64 = .{ null, null, null, null }, on: ?SkPick = null };
-pub var sk_given: [4]SkClickGiven = .{ .{}, .{}, .{}, .{} };
+pub const SkClickGiven = struct { typed: [4]?f64 = .{ null, null, null, null }, on: ?SkPick = null };
 /// Each drawing tool's geometry and the constraints its clicks give it
 /// are one undo step.
 var sk_tool_seq: u64 = 0;
@@ -31181,42 +30630,42 @@ var sk_edit_merge: ?u64 = null;
 /// What was typed for a click, or what it was locked onto, constrains the
 /// geometry made (`skClickConstraints`).
 fn skToolClick(p: geom.Point, given: SkClickGiven) void {
-    sk_clicks[sk_nclicks] = p;
-    sk_given[sk_nclicks] = given;
+    doc.sk_clicks[doc.sk_nclicks] = p;
+    doc.sk_given[doc.sk_nclicks] = given;
     // A tangent arc starts on an end, a tangent circle on a curve: the
     // one under the pointer, locked or not.
-    if ((sk_tool == .arc_tangent or sk_tool == .circle_tangent) and sk_nclicks == 0 and given.on == null and sk_nhits > 0)
-        sk_given[0].on = sk_hits[0].pick;
+    if ((sk_tool == .arc_tangent or sk_tool == .circle_tangent) and doc.sk_nclicks == 0 and given.on == null and sk_nhits > 0)
+        doc.sk_given[0].on = sk_hits[0].pick;
     // A fillet or chamfer starts on a corner or an edge, the one under
     // the pointer; by edges, its second click on the other edge.
     if (sk_tool == .fillet or sk_tool == .chamfer) {
-        if (given.on == null and sk_nhits > 0 and sk_nclicks < 2) sk_given[sk_nclicks].on = sk_hits[0].pick;
-        if (sk_nclicks == 0 and !skCornerStart(&sk_given[0].on)) return;
-        if (sk_nclicks == 1 and skCornerByEdges()) {
+        if (given.on == null and sk_nhits > 0 and doc.sk_nclicks < 2) doc.sk_given[doc.sk_nclicks].on = sk_hits[0].pick;
+        if (doc.sk_nclicks == 0 and !skCornerStart(&doc.sk_given[0].on)) return;
+        if (doc.sk_nclicks == 1 and skCornerByEdges()) {
             const it = skItem() orelse return;
-            _ = skCornerFrom(it.sketch, sk_clicks) catch |err| {
+            _ = skCornerFrom(it.sketch, doc.sk_clicks) catch |err| {
                 tell(skCornerRefusal(err));
                 return;
             };
         }
     }
     // Nothing to be tangent to: the first click is refused, not taken.
-    if (sk_nclicks == 0) {
-        if (sk_tool == .arc_tangent and skTangentFrom(sk_given[0]) == null) {
+    if (doc.sk_nclicks == 0) {
+        if (sk_tool == .arc_tangent and skTangentFrom(doc.sk_given[0]) == null) {
             tell("Start a tangent arc on the end of a line or an arc. ");
             return;
         }
-        if (sk_tool == .circle_tangent and skTangentAt(sk_given[0], p) == null) {
+        if (sk_tool == .circle_tangent and skTangentAt(doc.sk_given[0], p) == null) {
             tell("Start a tangent circle on a line, an arc or a circle. ");
             return;
         }
     }
-    sk_nclicks += 1;
+    doc.sk_nclicks += 1;
     // A polar grid's or dial's sweep is followed afresh from its first
     // side (not from a grid drawn before from the same place).
-    if ((sk_tool == .polar_grid or sk_tool == .dial) and sk_nclicks == 2) sk_grid = .{};
-    if (sk_nclicks < skToolClicks(sk_tool)) return;
-    const c = sk_clicks;
+    if ((sk_tool == .polar_grid or sk_tool == .dial) and doc.sk_nclicks == 2) doc.sk_grid = .{};
+    if (doc.sk_nclicks < skToolClicks(sk_tool)) return;
+    const c = doc.sk_clicks;
     const cons = sk_construction;
     sk_tool_seq += 1;
     sk_edit_merge = mergeKey(.{ "sktool", sk_tool_seq });
@@ -31231,11 +30680,11 @@ fn skToolClick(p: geom.Point, given: SkClickGiven) void {
     // A polyline goes on from its last point (joined to it); other tools
     // start again.
     if (sk_tool == .polyline) {
-        sk_clicks[0] = c[1];
-        sk_given[0] = .{};
-        if (made) |g| sk_given[0].on = .{ .point = .{ .geom = g, .role = .end } };
-        sk_nclicks = 1;
-    } else sk_nclicks = 0;
+        doc.sk_clicks[0] = c[1];
+        doc.sk_given[0] = .{};
+        if (made) |g| doc.sk_given[0].on = .{ .point = .{ .geom = g, .role = .end } };
+        doc.sk_nclicks = 1;
+    } else doc.sk_nclicks = 0;
 }
 
 /// Where a drawing tool's edits go (the owner, 2026-11-29: what a tool
@@ -31304,12 +30753,12 @@ fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u
         },
         // Tangent to a curve where the first click touches it, through
         // the second click (the owner, 2026-11-28); kept tangent.
-        .circle_tangent => if (skTangentAt(sk_given[0], c[0])) |at| {
+        .circle_tangent => if (skTangentAt(doc.sk_given[0], c[0])) |at| {
             if (skl.library.tangentCircle(at.p, at.n, c[1])) |tc| {
                 made = mk.edit(.{ .circle = .{ .c = tc.c, .r = tc.r, .construction = cons, .object = true } });
                 if (made) |g| _ = mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = at.curve, .b = g } } } });
                 roles = .{ .none, .on, .none };
-                if (mk.commits()) sk_given[0] = .{};
+                if (mk.commits()) doc.sk_given[0] = .{};
             } else mk.say("That point is on the tangent line: no circle touches there and passes through it. ");
         } else {
             mk.say("Start a tangent circle on a line, an arc or a circle. ");
@@ -31396,7 +30845,7 @@ fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u
             if (mk.edit(.{ .slot = .{ .c0 = c[0], .c1 = c[1], .r = r, .construction = cons } })) |g| {
                 made = g;
                 roles = .{ .{ .point = .centre }, .none, .none };
-                if (sk_given[1].typed[3]) |deg| {
+                if (doc.sk_given[1].typed[3]) |deg| {
                     const side = g + skl.library.Slot.side;
                     const m = @mod(deg, 180);
                     if (@abs(m) < 1e-9 or @abs(m - 180) < 1e-9) {
@@ -31497,7 +30946,7 @@ fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u
         // an arc, leaving it the way it runs, to the second click; joined
         // to it and tangent there (its radius normal to a line's end; to
         // an arc, tangent).
-        .arc_tangent => if (skTangentFrom(sk_given[0])) |from| {
+        .arc_tangent => if (skTangentFrom(doc.sk_given[0])) |from| {
             if (skl.library.tangentArc(from.p, from.t, c[1])) |ta| {
                 made = mk.edit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .construction = cons, .object = true } });
                 if (made) |g| {
@@ -31508,7 +30957,7 @@ fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u
                     else
                         mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = from.end.geom, .b = g } } } });
                     roles = .{ .none, .{ .point = if (ta.from_p) .end else .start }, .none };
-                    if (mk.commits()) sk_given[0] = .{};
+                    if (mk.commits()) doc.sk_given[0] = .{};
                 }
             } else mk.say("The end is in line with where the arc leaves: no arc turns there. ");
         } else {
@@ -31535,7 +30984,7 @@ fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made: ?u
             made = mk.edit(.{ .ellipse = .{ .c = c[0], .major = c[1], .b = b, .ends = .{ t0, t1 }, .construction = cons } });
             roles = .{ .{ .point = .centre }, .{ .point = .major }, .{ .point = .start } };
             // Its end, locked onto something: held there.
-            if (made) |g| if (sk_given[3].on) |on| switch (on) {
+            if (made) |g| if (doc.sk_given[3].on) |on| switch (on) {
                 .point => |q| _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, q } } } }),
                 .curve => |cv| _ = mk.edit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = .{ .geom = g, .role = .end }, .on = cv } } } }),
                 else => {},
@@ -31677,14 +31126,6 @@ fn skTangentAt(given: SkClickGiven, p: geom.Point) ?struct { curve: skl.GeomId, 
     return .{ .curve = g, .p = .{ .x = cc.x + n.x * r, .y = cc.y + n.y * r }, .n = n };
 }
 
-/// The polar grid tool's sweep: how far the pointer has turned about the
-/// grid's centre since its first side was placed (signed; at most a turn,
-/// and a turn when within a few degrees of one), followed frame by frame
-/// so it may go either way, and all the way round. Where the first side
-/// was clicked at the centre (radius 0), its angle is the pointer's as it
-/// first leaves the centre.
-var sk_grid: struct { from: ?geom.Point = null, last: ?f64 = null, t0: ?f64 = null, sweep: f64 = 0 } = .{};
-
 /// Within this of a polar grid's centre a click's radius is 0 (mm).
 fn skGridZero() f64 {
     return snapTol();
@@ -31692,27 +31133,27 @@ fn skGridZero() f64 {
 
 /// Follows the pointer at `p` for the polar grid's sweep (its third step).
 fn skGridFollow(p: geom.Point) void {
-    if ((sk_tool != .polar_grid and sk_tool != .dial) or sk_nclicks != 2) return;
-    const c = sk_clicks[0];
-    const first = sk_clicks[1];
-    if (sk_grid.from == null or skDist(sk_grid.from.?, first) > 1e-12) {
-        sk_grid = .{ .from = first };
-        if (skDist(first, c) > skGridZero()) sk_grid.t0 = std.math.atan2(first.y - c.y, first.x - c.x);
-        sk_grid.last = sk_grid.t0;
+    if ((sk_tool != .polar_grid and sk_tool != .dial) or doc.sk_nclicks != 2) return;
+    const c = doc.sk_clicks[0];
+    const first = doc.sk_clicks[1];
+    if (doc.sk_grid.from == null or skDist(doc.sk_grid.from.?, first) > 1e-12) {
+        doc.sk_grid = .{ .from = first };
+        if (skDist(first, c) > skGridZero()) doc.sk_grid.t0 = std.math.atan2(first.y - c.y, first.x - c.x);
+        doc.sk_grid.last = doc.sk_grid.t0;
     }
     // At the centre the angle means nothing: the sweep stays as it was.
     if (skDist(p, c) <= skGridZero()) return;
     const ang = std.math.atan2(p.y - c.y, p.x - c.x);
-    if (sk_grid.t0 == null) {
-        sk_grid.t0 = ang;
-        sk_grid.last = ang;
+    if (doc.sk_grid.t0 == null) {
+        doc.sk_grid.t0 = ang;
+        doc.sk_grid.last = ang;
         return;
     }
-    var d = ang - sk_grid.last.?;
+    var d = ang - doc.sk_grid.last.?;
     while (d > std.math.pi) d -= 2 * std.math.pi;
     while (d <= -std.math.pi) d += 2 * std.math.pi;
-    sk_grid.sweep = std.math.clamp(sk_grid.sweep + d, -2 * std.math.pi, 2 * std.math.pi);
-    sk_grid.last = ang;
+    doc.sk_grid.sweep = std.math.clamp(doc.sk_grid.sweep + d, -2 * std.math.pi, 2 * std.math.pi);
+    doc.sk_grid.last = ang;
 }
 
 /// The polar grid the three clicks (or two and the pointer) give: centre
@@ -31724,8 +31165,8 @@ fn skPolarGridStaged(c: geom.Point, a: geom.Point, b: geom.Point) ?struct { c: g
     const z = skGridZero();
     const ra = if (skDist(a, c) <= z) 0 else skDist(a, c);
     const rb = if (skDist(b, c) <= z) 0 else skDist(b, c);
-    const t0 = sk_grid.t0 orelse return null;
-    var sweep = sk_grid.sweep;
+    const t0 = doc.sk_grid.t0 orelse return null;
+    var sweep = doc.sk_grid.sweep;
     if (@abs(sweep) > 2 * std.math.pi - std.math.degreesToRadians(4)) sweep = std.math.copysign(@as(f64, 2 * std.math.pi), sweep);
     if (@abs(sweep) < 1e-6 or @abs(ra - rb) < 1e-9) return null;
     return .{ .c = c, .r = .{ ra, rb }, .t = .{ t0, t0 + sweep } };
@@ -31749,8 +31190,8 @@ fn skDialStaged(c: geom.Point, a: geom.Point, b: geom.Point) ?struct { c: geom.P
     skGridFollow(b);
     const r = skDist(a, c);
     if (r <= skGridZero()) return null;
-    const t0 = sk_grid.t0 orelse return null;
-    var sweep = sk_grid.sweep;
+    const t0 = doc.sk_grid.t0 orelse return null;
+    var sweep = doc.sk_grid.sweep;
     if (@abs(sweep) > 2 * std.math.pi - std.math.degreesToRadians(4)) sweep = std.math.copysign(@as(f64, 2 * std.math.pi), sweep);
     if (@abs(sweep) < 1e-6) return null;
     return .{ .c = c, .radii = dialRadii(r), .t = .{ t0, t0 + sweep } };
@@ -31785,7 +31226,7 @@ fn skClickConstraints(g: skl.GeomId, roles: [3]SkClickRole) void {
     const y_axis: skl.GeomId = 2;
     for (roles, 0..) |role, i| {
         if (i >= skToolClicks(sk_tool)) break;
-        const gv = sk_given[i];
+        const gv = doc.sk_given[i];
         const own: ?skl.PointRef = switch (role) {
             .point => |r| .{ .geom = g, .role = r },
             .node => |ij| .{ .geom = g, .role = .node, .i = ij[0], .j = ij[1] },
@@ -32008,7 +31449,7 @@ fn skParts() SkSelParts {
 /// A selected crossing's stand-in point reference, until it is made a
 /// point: an ID past any geometry.
 fn skCrossingRef(x: skl.pieces.Crossing) skl.PointRef {
-    for (sk_sel.items, 0..) |p, i| switch (p) {
+    for (doc.sk_sel.items, 0..) |p, i| switch (p) {
         .crossing => |y| if (std.meta.eql(x, y)) return .{ .geom = std.math.maxInt(u32) - @as(u32, @intCast(i)), .role = .point },
         else => {},
     };
@@ -32020,7 +31461,7 @@ fn skCrossingRef(x: skl.pieces.Crossing) skl.PointRef {
 fn skPartPoint(s: *const skl.Sketch, r: skl.PointRef) ?geom.Point {
     if (r.geom >= std.math.maxInt(u32) - 64) {
         const i = std.math.maxInt(u32) - r.geom;
-        if (i < sk_sel.items.len) switch (sk_sel.items[i]) {
+        if (i < doc.sk_sel.items.len) switch (doc.sk_sel.items[i]) {
             .crossing => |x| return x.at,
             else => {},
         };
@@ -32033,7 +31474,7 @@ fn skPartPoint(s: *const skl.Sketch, r: skl.PointRef) ?geom.Point {
 /// put in the selection in their place: what a constraint tool does
 /// before it constrains.
 fn skMakeCrossings() void {
-    for (sk_sel.items) |*p| switch (p.*) {
+    for (doc.sk_sel.items) |*p| switch (p.*) {
         .crossing => |x| {
             const id = skEdit(.{ .crossing = x }) orelse continue;
             p.* = .{ .point = .{ .geom = id, .role = .point } };
@@ -32047,10 +31488,10 @@ fn skMakeCrossings() void {
 fn skPruneSelection() void {
     const it = skItem() orelse return;
     const s = it.sketch;
-    var i: usize = sk_sel.items.len;
+    var i: usize = doc.sk_sel.items.len;
     while (i > 0) {
         i -= 1;
-        const keep = switch (sk_sel.items[i]) {
+        const keep = switch (doc.sk_sel.items[i]) {
             .curve => |g| g < s.geometry.items.len and !s.geometry.items[g].removed,
             .point => |r| r.geom < s.geometry.items.len and !s.geometry.items[r.geom].removed,
             .constraint => |c| c < s.constraints.items.len,
@@ -32058,18 +31499,18 @@ fn skPruneSelection() void {
             .crossing => |x| x.a < s.geometry.items.len and !s.geometry.items[x.a].removed and x.b < s.geometry.items.len and !s.geometry.items[x.b].removed,
             .wire => |w| skl.wires.get(s, w) != null,
         };
-        if (!keep) _ = sk_sel.orderedRemove(i);
+        if (!keep) _ = doc.sk_sel.orderedRemove(i);
     }
-    if (sk_sel.items.len == 0) sk_clicked.clearRetainingCapacity();
-    var k: usize = sk_clicked.items.len;
+    if (doc.sk_sel.items.len == 0) doc.sk_clicked.clearRetainingCapacity();
+    var k: usize = doc.sk_clicked.items.len;
     while (k > 0) {
         k -= 1;
-        const g = switch (sk_clicked.items[k].pick) {
+        const g = switch (doc.sk_clicked.items[k].pick) {
             .curve => |c| c,
             .point => |r| r.geom,
             .constraint, .crossing, .piece, .wire => continue,
         };
-        if (g >= s.geometry.items.len or s.geometry.items[g].removed) _ = sk_clicked.orderedRemove(k);
+        if (g >= s.geometry.items.len or s.geometry.items[g].removed) _ = doc.sk_clicked.orderedRemove(k);
     }
 }
 
@@ -32274,12 +31715,12 @@ fn skConstrain(kind: SkKind, area: dvui.Rect.Physical) void {
         if (c.kind == .joint_angle) skJointHandleFirst(c.kind.joint_angle);
         last = skEdit(.{ .constrain = c });
     }
-    sk_sel.clearRetainingCapacity();
+    doc.sk_sel.clearRetainingCapacity();
     if (last) |id| switch (kind) {
         .distance, .distance_x, .distance_y, .radius, .diameter, .angle => {
             skTurnClearOfOthers(id);
             const at = skDimAnchor(area, id) orelse dvui.Point.Physical{ .x = area.x + area.w / 2, .y = area.y + area.h / 2 };
-            sk_dim = .{ .c = id, .at = at };
+            doc.sk_dim = .{ .c = id, .at = at };
         },
         else => {},
     };
@@ -32502,7 +31943,7 @@ fn skConstraintTucked(s: *const skl.Sketch, ci: skl.ConstraintId) bool {
     if (!skl.composite.sealedConstraint(s, ci)) return false;
     const o = s.groups.objectOf(s.constraints.items[ci].group);
     if (skInside(s)) |in| if (in == o) return false;
-    if (sk_an) |an| {
+    if (doc.sk_an) |an| {
         for (an.conflicting) |k| if (k == ci) return false;
         for (an.redundant) |k| if (k == ci) return false;
     }
@@ -32726,7 +32167,7 @@ fn drawRound(area: dvui.Rect.Physical, at: geom.Point, m: cdim.Round, place: cdi
     }{ .at = at };
     const px = dvui.windowNaturalScale();
     const w = strokefont.width(text) * dim_cap * px;
-    const d = cdim.radial(m, place, cdim.Style.screen(state.view.ppm / px, w / px));
+    const d = cdim.radial(m, place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
     const thin: dvui.ColorOrGradient = .{ .color = colour.opacity(0.7) };
     dvui.Path.stroke(.{ .points = &.{ skPx(area, it, d.line[0]), skPx(area, it, d.line[1]) } }, .{ .thickness = if (hot) 2 * px else px, .color = thin });
     // A diameter's centre marked where its line crosses it.
@@ -32775,7 +32216,7 @@ fn drawDimension(area: dvui.Rect.Physical, at: geom.Point, ms: cdim.Measure, pla
     }{ .at = at };
     const px = dvui.windowNaturalScale();
     const w = strokefont.width(text) * dim_cap * px;
-    const d = cdim.linear(ms, place, cdim.Style.screen(state.view.ppm / px, w / px));
+    const d = cdim.linear(ms, place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
     const thin: dvui.ColorOrGradient = .{ .color = colour.opacity(0.7) };
     for (d.ext) |e| if (e) |pts| {
         dvui.Path.stroke(.{ .points = &.{ skPx(area, it, pts[0]), skPx(area, it, pts[1]) } }, .{ .thickness = px, .color = thin });
@@ -32836,7 +32277,7 @@ fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
             const ms = skDimMeasure(s, c) orelse break :blk null;
             // Where its value sits, as placed (the drafting rules may move a
             // value that does not fit; this is where it is picked).
-            const d = cdim.linear(ms, c.place, cdim.Style.screen(state.view.ppm / dvui.windowNaturalScale(), 0));
+            const d = cdim.linear(ms, c.place, cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), 0));
             break :blk d.text_at;
         },
         .line_distance => |d| s.point(d.p) catch null,
@@ -32844,7 +32285,7 @@ fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
             const m = skRound(s, c) orelse break :blk null;
             var tb: [64]u8 = undefined;
             const w = strokefont.width(skDimLabel(&tb, c)) * dim_cap;
-            break :blk cdim.radial(m, c.place, cdim.Style.screen(state.view.ppm / dvui.windowNaturalScale(), w)).text_at;
+            break :blk cdim.radial(m, c.place, cdim.Style.screen(doc.state.view.ppm / dvui.windowNaturalScale(), w)).text_at;
         },
         .angle => |a| curveMid(s, a.b),
         inline .parallel, .perpendicular, .tangent, .equal => |a| curveMid(s, a.b),
@@ -32856,7 +32297,7 @@ fn skAnchor(s: *const skl.Sketch, c: skl.Constraint) ?geom.Point {
         // Beside its joint.
         .joint_angle => |j| blk: {
             const q = s.point(j.a) catch break :blk null;
-            const off = 7 * dvui.windowNaturalScale() / @max(state.view.ppm, 1e-6);
+            const off = 7 * dvui.windowNaturalScale() / @max(doc.state.view.ppm, 1e-6);
             break :blk .{ .x = q.x + off, .y = q.y + off };
         },
         // Halfway along its path.
@@ -32876,8 +32317,8 @@ fn sketchLetsGo(e: *const dvui.Event, area: dvui.Rect.Physical) bool {
     if (e.handled or e.evt != .mouse) return false;
     const me = e.evt.mouse;
     if (me.action != .press or !me.button.pointer() or !area.contains(me.p)) return false;
-    if (sk_tool != .none or sk_summary or sk_dim != null or skTarget() != null) return false;
-    return trackUnder(state.view.toMm(area, me.p)) != null;
+    if (sk_tool != .none or sk_summary or doc.sk_dim != null or skTarget() != null) return false;
+    return trackUnder(doc.state.view.toMm(area, me.p)) != null;
 }
 
 /// Takes every canvas event while sketch mode is on.
@@ -32913,10 +32354,10 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 if ((skAreaTool() or skRegionPicking()) and sk_area_level > 0) {
                     sk_area_level = 0;
                     tell("Back to the face under the pointer. ");
-                } else if (sk_lock != null) {
-                    sk_lock = null;
-                } else if (sk_nclicks > 0) {
-                    sk_nclicks = 0;
+                } else if (doc.sk_lock != null) {
+                    doc.sk_lock = null;
+                } else if (doc.sk_nclicks > 0) {
+                    doc.sk_nclicks = 0;
                 } else if (sk_xf) {
                     sk_xf = false;
                     xf_drag = null;
@@ -32927,13 +32368,13 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 } else if (skInside(it.sketch)) |in| {
                     // Back out of the object worked in: it chosen whole
                     // again, its own constraint marks tucked away.
-                    const piece: ?SkPick = if (sk_sel.items.len > 0) sk_sel.items[0] else null;
-                    sk_sel.clearRetainingCapacity();
+                    const piece: ?SkPick = if (doc.sk_sel.items.len > 0) doc.sk_sel.items[0] else null;
+                    doc.sk_sel.clearRetainingCapacity();
                     skSelectObject(it.sketch, in, false, piece);
-                } else sk_sel.clearRetainingCapacity();
+                } else doc.sk_sel.clearRetainingCapacity();
             },
             kact("sketch.finish") => {
-                sk_nclicks = 0;
+                doc.sk_nclicks = 0;
                 sk_summary = true;
             },
             kact("sketch.delete") => skDeleteSelection(),
@@ -32970,7 +32411,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             kact("sketch.caption") => skAddCaption(),
             kact("sketch.connect") => skConnect(),
             kact("sketch.divide") => skDividePath(),
-            kact("sketch.end.update") => if (sketch_edit) |r| skAccept(r.sketch),
+            kact("sketch.end.update") => if (doc.sketch_edit) |r| skAccept(r.sketch),
             kact("sketch.end.discard") => skDiscard(),
             kact("sketch.show.ink-only") => skToggleInkOnly(),
             // A button's action on a key of the sketch's (the palette's
@@ -32987,7 +32428,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
     // Only the canvas's own: a click in a pane is the pane's.
     if (!dvui.eventMatchSimple(e, box.data())) return;
     const me = e.evt.mouse;
-    const at_space = state.view.toMm(area, me.p);
+    const at_space = doc.state.view.toMm(area, me.p);
     const q = skLocal(it, at_space);
     switch (me.action) {
         .focus => {
@@ -33003,15 +32444,15 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 sk_shift = me.mod.shift();
                 dvui.refresh(null, @src(), box.data().id);
             }
-            state.mouse = at_space;
+            doc.state.mouse = at_space;
             sk_pointer = q;
-            const radius = pick_radius * dvui.windowNaturalScale() / state.view.ppm;
+            const radius = pick_radius * dvui.windowNaturalScale() / doc.state.view.ppm;
             skFindHits(it.sketch, q, radius, it.hidden);
             // A lock lets go when the pointer goes well away.
-            if (sk_lock != null) {
+            if (doc.sk_lock != null) {
                 const dx = me.p.x - sk_lock_px.x;
                 const dy = me.p.y - sk_lock_px.y;
-                if (dx * dx + dy * dy > 60 * 60 * dvui.windowNaturalScale() * dvui.windowNaturalScale()) sk_lock = null;
+                if (dx * dx + dy * dy > 60 * 60 * dvui.windowNaturalScale() * dvui.windowNaturalScale()) doc.sk_lock = null;
             }
             dvui.cursorSet(.hidden);
             if (moved) dvui.refresh(null, @src(), box.data().id);
@@ -33029,7 +32470,7 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             sk_press_shift = me.mod.shift();
             if (sk_tool != .none) {
                 if (skClickPoint()) |p| skToolClick(p, skGivenNow(true));
-                sk_lock = null;
+                doc.sk_lock = null;
                 return;
             }
             if (sk_xf and !sk_press_shift and !sk_press_ctrl) if (xfTarget()) |t| {
@@ -33042,11 +32483,11 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
             // The fill and stroke tools: a click fills or strokes (no drag
             // of what is under it).
             if (sk_ink_tool != .none and sk_tool == .none and !sk_press_shift) {
-                sk_box = .{ .start = q, .at = q };
+                doc.sk_box = .{ .start = q, .at = q };
             } else if (sk_press_shift) {
-                sk_box = .{ .start = q, .at = q };
+                doc.sk_box = .{ .start = q, .at = q };
             } else if (target != null and target.?.pick == .point and !sk_press_ctrl) {
-                sk_drag = .{ .p = target.?.pick.point, .moved = false, .start = q };
+                doc.sk_drag = .{ .p = target.?.pick.point, .moved = false, .start = q };
                 sk_drag_seq += 1;
             } else if (!sk_press_ctrl and skPathDragStart(target, q)) {
                 // A selected path: dragged whole.
@@ -33059,14 +32500,14 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 sk_seg_drag = .{ .g = sd.g, .start = q, .normal = sd.normal, .moved = false, .seq = sk_drag_seq };
             } else if (target != null and target.?.pick == .constraint and !sk_press_ctrl and target.?.pick.constraint < it.sketch.constraints.items.len and skDimPlaceable(it.sketch, it.sketch.constraints.items[target.?.pick.constraint])) {
                 sk_drag_seq += 1;
-                sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sk_drag_seq };
+                doc.sk_dim_drag = .{ .c = target.?.pick.constraint, .moved = false, .start = q, .seq = sk_drag_seq };
             } else if (sk_press_ctrl) {
                 // Ctrl+drag: an area to select.
-                sk_box = .{ .start = q, .at = q };
+                doc.sk_box = .{ .start = q, .at = q };
             } else {
                 // A plain press on nothing to drag: a click picks, a drag
                 // pans the plane (the owner, 2026-12-05).
-                sk_box = .{ .start = q, .at = q, .pan = true };
+                doc.sk_box = .{ .start = q, .at = q, .pan = true };
                 sk_pan_px = me.p;
                 sk_pan_from = me.p;
             }
@@ -33080,9 +32521,9 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 // A drag is made in a sandbox while it goes (drawn at the
                 // pointer, where a snap puts it beside): the document
                 // changes once, when it is let go (`skDragEdit`).
-                if (!d.moved.* and skDist(d.start, q) * state.view.ppm > 3) d.moved.* = true;
-            } else if (sk_dim_drag) |*d| {
-                const moved_px = skDist(d.start, q) * state.view.ppm;
+                if (!d.moved.* and skDist(d.start, q) * doc.state.view.ppm > 3) d.moved.* = true;
+            } else if (doc.sk_dim_drag) |*d| {
+                const moved_px = skDist(d.start, q) * doc.state.view.ppm;
                 if (d.moved or moved_px > 3) {
                     d.moved = true;
                     const c = it.sketch.constraints.items[d.c];
@@ -33093,24 +32534,24 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                     else
                         null;
                     if (place) |pl| {
-                        const r = sketch_edit.?;
+                        const r = doc.sketch_edit.?;
                         _ = actM(mergeKey(.{ "skdim", d.seq }), .editSketchDraft, .{ r.sketch, .{ .place = .{ .c = d.c, .place = pl } } }) catch {};
                     }
                 }
-            } else if (sk_box) |*b| {
+            } else if (doc.sk_box) |*b| {
                 if (b.pan) {
                     // Panned by the pointer's travel; `at` stays in the
                     // sketch's frame as it moves under the pointer.
-                    state.view.fit = null;
-                    state.view.cx -= (me.p.x - sk_pan_px.x) / state.view.ppm;
-                    state.view.cy += (me.p.y - sk_pan_px.y) / state.view.ppm;
+                    doc.state.view.fit = null;
+                    doc.state.view.cx -= (me.p.x - sk_pan_px.x) / doc.state.view.ppm;
+                    doc.state.view.cy += (me.p.y - sk_pan_px.y) / doc.state.view.ppm;
                     sk_pan_px = me.p;
-                    b.at = skLocal(it, state.view.toMm(area, me.p));
+                    b.at = skLocal(it, doc.state.view.toMm(area, me.p));
                 } else b.at = q;
             } else if (dvui.dragging(me, null)) |d| {
-                state.view.fit = null;
-                state.view.cx -= d.x / state.view.ppm;
-                state.view.cy += d.y / state.view.ppm;
+                doc.state.view.fit = null;
+                doc.state.view.cx -= d.x / doc.state.view.ppm;
+                doc.state.view.cy += d.y / doc.state.view.ppm;
             }
             dvui.refresh(null, @src(), box.data().id);
         },
@@ -33126,19 +32567,19 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                 if (d.moved.*) {
                     if (skDragEdit(it.sketch, skDragTo() orelse skSnap(q))) |ed| _ = skEdit(ed);
                 } else skClickSelect(d.pick, false);
-                sk_drag = null;
+                doc.sk_drag = null;
                 sk_seg_drag = null;
                 sk_pull = null;
                 sk_path_drag = null;
                 sk_path_drag = null;
-            } else if (sk_dim_drag) |d| {
+            } else if (doc.sk_dim_drag) |d| {
                 if (!d.moved) skClickSelect(.{ .constraint = d.c }, false);
-                sk_dim_drag = null;
-            } else if (sk_box) |b| {
-                sk_box = null;
+                doc.sk_dim_drag = null;
+            } else if (doc.sk_box) |b| {
+                doc.sk_box = null;
                 if (b.pan and @abs(sk_pan_px.x - sk_pan_from.x) + @abs(sk_pan_px.y - sk_pan_from.y) > 4 * dvui.windowNaturalScale()) {
                     // Panned: nothing picked.
-                } else if (b.pan or skDist(b.start, b.at) * state.view.ppm < 4) {
+                } else if (b.pan or skDist(b.start, b.at) * doc.state.view.ppm < 4) {
                     if (sk_ink_tool == .fill and sk_tool == .none and !sk_press_shift) {
                         skFillAt(it.sketch, b.start, sk_press_ctrl);
                     } else if (sk_ink_tool == .stroke and sk_tool == .none and !sk_press_shift) {
@@ -33149,10 +32590,10 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
                         skClickSelect(t.pick, sk_press_ctrl);
                     } else if (skAreaAt(it.sketch, b.start)) |region| {
                         skRegionSelect(region, sk_press_ctrl);
-                    } else if (!sk_press_ctrl) sk_sel.clearRetainingCapacity();
+                    } else if (!sk_press_ctrl) doc.sk_sel.clearRetainingCapacity();
                 } else skBoxSelect(it.sketch, b.start, b.at, sk_press_ctrl);
             }
-            sk_lock = null;
+            doc.sk_lock = null;
             dvui.captureMouse(null, e.num);
             dvui.dragEnd(me.button);
             dvui.refresh(null, @src(), box.data().id);
@@ -33166,13 +32607,13 @@ fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) v
 fn skTab(area: dvui.Rect.Physical, back: bool) void {
     const it = skItem() orelse return;
     if (sk_nhits == 0) return;
-    if (sk_lock == null) {
+    if (doc.sk_lock == null) {
         sk_lock_index = 0;
     } else if (back) {
         sk_lock_index = if (sk_lock_index == 0) sk_nhits - 1 else sk_lock_index - 1;
     } else sk_lock_index = (sk_lock_index + 1) % sk_nhits;
-    sk_lock = sk_hits[sk_lock_index];
-    sk_lock_px = skPx(area, it, sk_lock.?.at);
+    doc.sk_lock = sk_hits[sk_lock_index];
+    sk_lock_px = skPx(area, it, doc.sk_lock.?.at);
 }
 
 /// The object the sketch editor is working inside (entered by a second
@@ -33184,9 +32625,9 @@ fn skTab(area: dvui.Rect.Physical, back: bool) void {
 /// but not the whole of it (plain geometry selected beside it, to be
 /// constrained to it, leaves it so). Clearing the selection steps out.
 fn skInside(s: *const skl.Sketch) ?skl.GroupId {
-    if (sk_sel.items.len == 0) return null;
+    if (doc.sk_sel.items.len == 0) return null;
     var obj: ?skl.GroupId = null;
-    for (sk_sel.items) |p| {
+    for (doc.sk_sel.items) |p| {
         const o = switch (p) {
             .curve => |c| skl.composite.objectOf(s, c),
             .point => |r| skl.composite.objectOf(s, r.geom),
@@ -33203,7 +32644,7 @@ fn skInside(s: *const skl.Sketch) ?skl.GroupId {
     const o = obj orelse return null;
     // Chosen whole: not inside (every piece of it selected).
     var picks: std.ArrayList(SkPick) = .empty;
-    defer picks.deinit(state.gpa);
+    defer picks.deinit(doc.state.gpa);
     skObjectPicks(s, o, &picks);
     for (picks.items) |q| if (!skSelected(q)) return o;
     return null;
@@ -33213,31 +32654,29 @@ fn skInside(s: *const skl.Sketch) ?skl.GroupId {
 /// the object where one piece is wanted (a constraint to geometry outside
 /// it, a caption, a connection), so a vertex or centre can be held from
 /// outside without first going inside.
-const SkClicked = struct { obj: skl.GroupId, pick: SkPick };
-var sk_clicked: std.ArrayList(SkClicked) = .empty;
-
+pub const SkClicked = struct { obj: skl.GroupId, pick: SkPick };
 /// The selection with each object chosen whole standing as the piece
 /// clicked to choose it (at the place of its first member). An object
 /// chosen with no piece known stays whole.
 fn skEffective(a: std.mem.Allocator) []const SkPick {
-    const it = skItem() orelse return sk_sel.items;
+    const it = skItem() orelse return doc.sk_sel.items;
     var out: std.ArrayList(SkPick) = .empty;
     var done: std.ArrayList(skl.GroupId) = .empty;
-    for (sk_sel.items) |p| {
+    for (doc.sk_sel.items) |p| {
         const o = skPickObject(it.sketch, p) orelse {
-            out.append(a, p) catch return sk_sel.items;
+            out.append(a, p) catch return doc.sk_sel.items;
             continue;
         };
-        const piece = for (sk_clicked.items) |x| {
+        const piece = for (doc.sk_clicked.items) |x| {
             if (x.obj == o) break x.pick;
         } else null;
         if (piece == null) {
-            out.append(a, p) catch return sk_sel.items;
+            out.append(a, p) catch return doc.sk_sel.items;
             continue;
         }
         if (std.mem.indexOfScalar(skl.GroupId, done.items, o) != null) continue;
-        done.append(a, o) catch return sk_sel.items;
-        out.append(a, piece.?) catch return sk_sel.items;
+        done.append(a, o) catch return doc.sk_sel.items;
+        out.append(a, piece.?) catch return doc.sk_sel.items;
     }
     return out.items;
 }
@@ -33270,12 +32709,12 @@ fn skPickObject(s: *const skl.Sketch, p: SkPick) ?skl.GroupId {
 /// Object `o`'s pieces as picks: its curves, and its lone points.
 fn skObjectPicks(s: *const skl.Sketch, o: skl.GroupId, out: *std.ArrayList(SkPick)) void {
     var geoms: std.ArrayList(skl.GeomId) = .empty;
-    defer geoms.deinit(state.gpa);
-    s.groups.internalGeometry(state.gpa, o, &geoms) catch return;
+    defer geoms.deinit(doc.state.gpa);
+    s.groups.internalGeometry(doc.state.gpa, o, &geoms) catch return;
     for (geoms.items) |g| {
         if (g >= s.geometry.items.len or s.geometry.items[g].removed) continue;
         const q: SkPick = if (s.geometry.items[g].kind == .point) .{ .point = .{ .geom = g, .role = .point } } else .{ .curve = g };
-        out.append(state.gpa, q) catch {};
+        out.append(doc.state.gpa, q) catch {};
     }
 }
 
@@ -33283,37 +32722,37 @@ fn skObjectPicks(s: *const skl.Sketch, o: skl.GroupId, out: *std.ArrayList(SkPic
 /// `piece` (when known) the piece clicked to choose it.
 pub fn skSelectObject(s: *const skl.Sketch, o: skl.GroupId, toggle: bool, piece: ?SkPick) void {
     var picks: std.ArrayList(SkPick) = .empty;
-    defer picks.deinit(state.gpa);
+    defer picks.deinit(doc.state.gpa);
     skObjectPicks(s, o, &picks);
     if (picks.items.len == 0) return;
     const all_in = for (picks.items) |q| {
         if (!skSelected(q)) break false;
     } else true;
-    for (sk_clicked.items, 0..) |x, i| if (x.obj == o) {
-        _ = sk_clicked.orderedRemove(i);
+    for (doc.sk_clicked.items, 0..) |x, i| if (x.obj == o) {
+        _ = doc.sk_clicked.orderedRemove(i);
         break;
     };
     if (toggle and all_in) {
-        for (picks.items) |q| for (sk_sel.items, 0..) |x, i| if (std.meta.eql(x, q)) {
-            _ = sk_sel.orderedRemove(i);
+        for (picks.items) |q| for (doc.sk_sel.items, 0..) |x, i| if (std.meta.eql(x, q)) {
+            _ = doc.sk_sel.orderedRemove(i);
             break;
         };
         return;
     }
     if (!toggle) {
-        sk_sel.clearRetainingCapacity();
-        sk_clicked.clearRetainingCapacity();
+        doc.sk_sel.clearRetainingCapacity();
+        doc.sk_clicked.clearRetainingCapacity();
     }
-    for (picks.items) |q| if (!skSelected(q)) sk_sel.append(state.gpa, q) catch {};
-    if (piece) |pc| sk_clicked.append(state.gpa, .{ .obj = o, .pick = pc }) catch {};
+    for (picks.items) |q| if (!skSelected(q)) doc.sk_sel.append(doc.state.gpa, q) catch {};
+    if (piece) |pc| doc.sk_clicked.append(doc.state.gpa, .{ .obj = o, .pick = pc }) catch {};
 }
 
 /// Whether object `o` is chosen whole, and nothing else.
 fn skObjectChosen(s: *const skl.Sketch, o: skl.GroupId) bool {
     var picks: std.ArrayList(SkPick) = .empty;
-    defer picks.deinit(state.gpa);
+    defer picks.deinit(doc.state.gpa);
     skObjectPicks(s, o, &picks);
-    if (picks.items.len == 0 or picks.items.len != sk_sel.items.len) return false;
+    if (picks.items.len == 0 or picks.items.len != doc.sk_sel.items.len) return false;
     for (picks.items) |q| if (!skSelected(q)) return false;
     return true;
 }
@@ -33328,28 +32767,28 @@ pub fn skClickSelect(p: SkPick, toggle: bool) void {
             // Chosen whole already by a click on it: in, the piece alone
             // selected (`skInside` reads that). One chosen by its tool
             // as it was made is not yet clicked: this click chooses it.
-            const clicked = for (sk_clicked.items) |x| {
+            const clicked = for (doc.sk_clicked.items) |x| {
                 if (x.obj == o) break true;
             } else false;
             if (!toggle and clicked and skObjectChosen(s, o)) {
-                sk_sel.clearRetainingCapacity();
-                sk_sel.append(state.gpa, p) catch {};
+                doc.sk_sel.clearRetainingCapacity();
+                doc.sk_sel.append(doc.state.gpa, p) catch {};
             } else skSelectObject(s, o, toggle, p);
             return;
         }
     }
-    for (sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
-        if (toggle) _ = sk_sel.orderedRemove(i);
+    for (doc.sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
+        if (toggle) _ = doc.sk_sel.orderedRemove(i);
         return;
     };
-    if (!toggle) sk_sel.clearRetainingCapacity();
-    sk_sel.append(state.gpa, p) catch {};
+    if (!toggle) doc.sk_sel.clearRetainingCapacity();
+    doc.sk_sel.append(doc.state.gpa, p) catch {};
 }
 
 /// The curve nearest the pointer, among the hits (within reach), and
 /// where on it.
 fn skCurveHit() ?struct { g: skl.GeomId, at: geom.Point } {
-    if (sk_lock) |l| if (l.pick == .curve) return .{ .g = l.pick.curve, .at = l.at };
+    if (doc.sk_lock) |l| if (l.pick == .curve) return .{ .g = l.pick.curve, .at = l.at };
     for (sk_hits[0..sk_nhits]) |h| switch (h.pick) {
         .curve => |g| return .{ .g = g, .at = h.at },
         else => {},
@@ -33389,11 +32828,11 @@ fn skPieceSelect(s: *const skl.Sketch, q: geom.Point) void {
     for (loop) |f| {
         const p = skFoundPick(f);
         if (all) {
-            for (sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
-                _ = sk_sel.orderedRemove(i);
+            for (doc.sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
+                _ = doc.sk_sel.orderedRemove(i);
                 break;
             };
-        } else if (!skSelected(p)) sk_sel.append(state.gpa, p) catch {};
+        } else if (!skSelected(p)) doc.sk_sel.append(doc.state.gpa, p) catch {};
     }
     tell(if (all) "Path taken out of the selection. " else "Path round the area selected: F fills it, I inks it. ");
 }
@@ -33404,7 +32843,7 @@ fn skPieceSelect(s: *const skl.Sketch, q: geom.Point) void {
 /// Shift+Tab step out and in), and a click selects its boundary.
 fn skRegionPicking() bool {
     return sk_tool == .none and (sk_ink_tool == .none or sk_ink_tool == .stroke) and !sk_shift and !sk_xf and
-        sk_box == null and sk_drag == null and sk_pointer != null and skTarget() == null;
+        doc.sk_box == null and doc.sk_drag == null and sk_pointer != null and skTarget() == null;
 }
 
 /// A click in region `r`: its boundary selected (Ctrl, `add`: in, or out
@@ -33414,15 +32853,15 @@ fn skRegionSelect(r: skl.pieces.Area, add: bool) void {
     if (add) for (r.found) |f| if (!skSelected(skFoundPick(f))) {
         all = false;
     };
-    if (!add) sk_sel.clearRetainingCapacity();
+    if (!add) doc.sk_sel.clearRetainingCapacity();
     for (r.found) |f| {
         const p = skFoundPick(f);
         if (all) {
-            for (sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
-                _ = sk_sel.orderedRemove(i);
+            for (doc.sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
+                _ = doc.sk_sel.orderedRemove(i);
                 break;
             };
-        } else if (!skSelected(p)) sk_sel.append(state.gpa, p) catch {};
+        } else if (!skSelected(p)) doc.sk_sel.append(doc.state.gpa, p) catch {};
     }
     tell(if (all) "Region's boundary taken out of the selection. " else "Region's boundary selected: F fills it, I inks it; Tab over it picks a larger one. ");
 }
@@ -33449,10 +32888,10 @@ fn skChainOnSecondPress(s: *const skl.Sketch, p: SkPick, add: bool) bool {
         sk_chain_click = null;
         const chain = skl.pieces.chainFrom(s, dvui.currentWindow().arena(), g) catch return false;
         if (chain.len == 0) return false;
-        if (!add) sk_sel.clearRetainingCapacity();
+        if (!add) doc.sk_sel.clearRetainingCapacity();
         for (chain) |f| {
             const q = skFoundPick(f);
-            if (!skSelected(q)) sk_sel.append(state.gpa, q) catch {};
+            if (!skSelected(q)) doc.sk_sel.append(doc.state.gpa, q) catch {};
         }
         tell(if (chain.len == 1) "Chain: that curve alone (nothing joined to its ends, or a branch there). " else "Chain selected: the curves joined end to end, up to any branch. ");
         return true;
@@ -33464,11 +32903,11 @@ fn skChainOnSecondPress(s: *const skl.Sketch, p: SkPick, add: bool) bool {
 /// `p` in or out of the selection as it is (never widened to an object:
 /// pieces and paths are the geometry's own).
 fn skTogglePick(p: SkPick) void {
-    for (sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
-        _ = sk_sel.orderedRemove(i);
+    for (doc.sk_sel.items, 0..) |x, i| if (std.meta.eql(x, p)) {
+        _ = doc.sk_sel.orderedRemove(i);
         return;
     };
-    sk_sel.append(state.gpa, p) catch {};
+    doc.sk_sel.append(doc.state.gpa, p) catch {};
 }
 
 /// A chosen piece as a pick: a whole curve as the curve itself.
@@ -33480,7 +32919,7 @@ fn skFoundPick(f: skl.pieces.Found) SkPick {
 
 /// Selects every point and whole curve inside the box.
 fn skBoxSelect(s: *const skl.Sketch, a: geom.Point, b: geom.Point, add: bool) void {
-    if (!add) sk_sel.clearRetainingCapacity();
+    if (!add) doc.sk_sel.clearRetainingCapacity();
     const x0 = @min(a.x, b.x);
     const x1 = @max(a.x, b.x);
     const y0 = @min(a.y, b.y);
@@ -33498,14 +32937,14 @@ fn skBoxSelect(s: *const skl.Sketch, a: geom.Point, b: geom.Point, add: bool) vo
         var all = pts.len > 0 and g.kind != .ray;
         for (pts) |r| {
             const p = s.point(r) catch continue;
-            if (inside(p, bx)) sk_sel.append(state.gpa, .{ .point = r }) catch {} else all = false;
+            if (inside(p, bx)) doc.sk_sel.append(doc.state.gpa, .{ .point = r }) catch {} else all = false;
         }
         if (g.kind == .circle) {
             const c = skVal(s, g.kind.circle.c);
             const r = s.vars.items[g.kind.circle.r];
             all = inside(.{ .x = c.x - r, .y = c.y - r }, bx) and inside(.{ .x = c.x + r, .y = c.y + r }, bx);
         }
-        if (all and g.kind != .point) sk_sel.append(state.gpa, .{ .curve = @intCast(gi) }) catch {};
+        if (all and g.kind != .point) doc.sk_sel.append(doc.state.gpa, .{ .curve = @intCast(gi) }) catch {};
     }
 }
 
@@ -33514,22 +32953,22 @@ fn skBoxSelect(s: *const skl.Sketch, a: geom.Point, b: geom.Point, add: bool) vo
 fn skDeleteSelection() void {
     const it = skItem() orelse return;
     var cons: std.ArrayList(skl.ConstraintId) = .empty;
-    defer cons.deinit(state.gpa);
+    defer cons.deinit(doc.state.gpa);
     var geos: std.ArrayList(skl.GeomId) = .empty;
-    defer geos.deinit(state.gpa);
+    defer geos.deinit(doc.state.gpa);
     // Objects chosen (not worked inside) go whole: a caption, an array,
     // a polygon is removed with everything of it.
     var objs: std.ArrayList(skl.GroupId) = .empty;
-    defer objs.deinit(state.gpa);
-    for (sk_sel.items) |p| {
+    defer objs.deinit(doc.state.gpa);
+    for (doc.sk_sel.items) |p| {
         if (skPickObject(it.sketch, p)) |o| {
-            if (std.mem.indexOfScalar(skl.GroupId, objs.items, o) == null) objs.append(state.gpa, o) catch {};
+            if (std.mem.indexOfScalar(skl.GroupId, objs.items, o) == null) objs.append(doc.state.gpa, o) catch {};
             continue;
         }
         switch (p) {
-            .constraint => |c| cons.append(state.gpa, c) catch {},
-            .curve => |g| geos.append(state.gpa, g) catch {},
-            .point => |r| if (r.role == .point) geos.append(state.gpa, r.geom) catch {},
+            .constraint => |c| cons.append(doc.state.gpa, c) catch {},
+            .curve => |g| geos.append(doc.state.gpa, g) catch {},
+            .point => |r| if (r.role == .point) geos.append(doc.state.gpa, r.geom) catch {},
             .piece => {},
             .crossing => {},
             .wire => |w| _ = skEdit(.{ .unwire = w }),
@@ -33542,11 +32981,11 @@ fn skDeleteSelection() void {
         if (g < it.sketch.geometry.items.len and !it.sketch.geometry.items[g].reference and !it.sketch.geometry.items[g].removed) _ = skEdit(.{ .remove = g });
     }
     for (objs.items) |o| _ = skEdit(.{ .remove_object = o });
-    sk_sel.clearRetainingCapacity();
+    doc.sk_sel.clearRetainingCapacity();
 }
 
 fn skSelected(p: SkPick) bool {
-    for (sk_sel.items) |x| if (std.meta.eql(x, p)) return true;
+    for (doc.sk_sel.items) |x| if (std.meta.eql(x, p)) return true;
     return false;
 }
 
@@ -33555,18 +32994,18 @@ fn skSelected(p: SkPick) bool {
 /// The shown space's sketches, other than the one being edited: what is
 /// output, and their construction faintly within their boxes.
 fn drawSketches(area: dvui.Rect.Physical) void {
-    if (shown_space >= state.model.spaces.items.len) return;
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return;
     const px = dvui.windowNaturalScale();
-    for (state.model.spaces.items[shown_space].sketch_views.items, 0..) |v, i| {
-        const ref: SketchRef = .{ .space = shown_space, .index = i };
-        const it = viewPlace(shown_space, i) orelse continue;
+    for (doc.state.model.spaces.items[doc.shown_space].sketch_views.items, 0..) |v, i| {
+        const ref: SketchRef = .{ .space = doc.shown_space, .index = i };
+        const it = viewPlace(doc.shown_space, i) orelse continue;
         // The one being edited draws in sketch mode.
-        if (sketch_edit) |e| if (e.space == shown_space and state.model.sketchIndex(v.sketch) == e.sketch and e.at.x == v.at.x and e.at.y == v.at.y) continue;
+        if (doc.sketch_edit) |e| if (e.space == doc.shown_space and doc.state.model.sketchIndex(v.sketch) == e.sketch and e.at.x == v.at.x and e.at.y == v.at.y) continue;
         const b = sketchBox(it) orelse continue;
         drawSketchPictures(area, it, 1);
         // Construction, clipped to the box (display only).
         {
-            const r = state.view.rect(area, b);
+            const r = doc.state.view.rect(area, b);
             const clip = dvui.clip(r);
             defer dvui.clipSet(clip);
             for (it.sketch.geometry.items) |g| {
@@ -33579,7 +33018,7 @@ fn drawSketches(area: dvui.Rect.Physical) void {
             skDrawGeometry(area, it, g, colors.ink, 1.5 * px, false);
         }
         if (it.shows(.ink)) drawSketchFigure(area, it, 1);
-        const picked = switch (state.context) {
+        const picked = switch (doc.state.context) {
             .sketch => |sc| sc.space == ref.space and sc.index == ref.index,
             else => false,
         };
@@ -33639,7 +33078,7 @@ fn drawSketchPictures(area: dvui.Rect.Physical, it: SkPlace, alpha: f32) void {
 /// The figure drawn over a sketch, if it has one: its ink where the
 /// sketch is.
 fn drawSketchFigure(area: dvui.Rect.Physical, it: SkPlace, alpha: f32) void {
-    const fi = state.model.sketchFigure(it.item.id) orelse return;
+    const fi = doc.state.model.sketchFigure(it.item.id) orelse return;
     // The editor shows the draft's ink; views, the accepted ink.
     const draft = it.sketch == &it.item.sketch and it.item.accepted != null;
     const ft = (if (draft) figureDraftTris(fi) else figureTris(fi)) orelse return;
@@ -33666,7 +33105,7 @@ fn skDrawGeometry(area: dvui.Rect.Physical, it: SkPlace, g: skl.Geometry, colour
             for (segs.items) |seg| {
                 var pts: std.ArrayList(geom.Point) = .empty;
                 pts.append(a, seg.start()) catch return;
-                flatten(a, &pts, seg, 0.5 / state.view.ppm) catch return;
+                flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
                 const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
                 for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
                 if (dashed) {
@@ -33680,7 +33119,7 @@ fn skDrawGeometry(area: dvui.Rect.Physical, it: SkPlace, g: skl.Geometry, colour
             var pts: std.ArrayList(geom.Point) = .empty;
             if (segs.items.len == 0) return;
             pts.append(a, segs.items[0].start()) catch return;
-            for (segs.items) |seg| flatten(a, &pts, seg, 0.5 / state.view.ppm) catch return;
+            for (segs.items) |seg| flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
             const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
             for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
             if (dashed) {
@@ -33690,7 +33129,7 @@ fn skDrawGeometry(area: dvui.Rect.Physical, it: SkPlace, g: skl.Geometry, colour
         .line, .ray => {
             const l = skLineOf(s, g) orelse return;
             // Far enough to cross the whole view.
-            const far = (area.w + area.h) / state.view.ppm * 2 + skDist(.{ .x = state.view.cx - it.at.x, .y = state.view.cy - it.at.y }, l.p);
+            const far = (area.w + area.h) / doc.state.view.ppm * 2 + skDist(.{ .x = doc.state.view.cx - it.at.x, .y = doc.state.view.cy - it.at.y }, l.p);
             const t0: f64 = if (g.kind == .ray) 0 else -far;
             const p0: geom.Point = .{ .x = l.p.x + t0 * l.d.x, .y = l.p.y + t0 * l.d.y };
             const p1: geom.Point = .{ .x = l.p.x + far * l.d.x, .y = l.p.y + far * l.d.y };
@@ -33765,7 +33204,7 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: SkPlace) void {
     const s = it.sketch;
     const px = dvui.windowNaturalScale();
     const ar = dvui.currentWindow().arena();
-    for (sk_sel.items) |p| switch (p) {
+    for (doc.sk_sel.items) |p| switch (p) {
         .piece => |f| skDrawFound(area, it, f, colors.select, 3 * px),
         .crossing => |x| {
             const q = skPx(area, it, x.at);
@@ -33775,7 +33214,7 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: SkPlace) void {
         else => {},
     };
     // Tessellate shows the area a click takes.
-    if (sk_tool == .tessellate and sk_box == null) {
+    if (sk_tool == .tessellate and doc.sk_box == null) {
         skDrawAreaPreview(area, it);
         return;
     }
@@ -33786,7 +33225,7 @@ fn skDrawPieces(area: dvui.Rect.Physical, it: SkPlace) void {
         skDrawAreaPreview(area, it);
         return;
     }
-    if (!(sk_shift or sk_ink_tool != .none) or sk_tool != .none or sk_box != null) return;
+    if (!(sk_shift or sk_ink_tool != .none) or sk_tool != .none or doc.sk_box != null) return;
     // The fill tool shows the area a click takes (at the level chosen).
     if (sk_ink_tool == .fill and !sk_shift) {
         skDrawAreaPreview(area, it);
@@ -33820,8 +33259,8 @@ fn skDividePath() void {
     if (fs.len == 0) return tell("Divide path: select a curve, or pieces of curves end to end (Shift+click), first. ");
     if (!skFoundOnePath(it.sketch, fs)) return tell("Divide path: the selection is not one path end to end. ");
     if (skEdit(.{ .wire = .{ .found = fs, .count = sk_wire_parts } })) |w| {
-        sk_sel.clearRetainingCapacity();
-        sk_sel.append(state.gpa, .{ .wire = w }) catch {};
+        doc.sk_sel.clearRetainingCapacity();
+        doc.sk_sel.append(doc.state.gpa, .{ .wire = w }) catch {};
         tell("The path is marked in equal parts; set how many in Properties. ");
     }
 }
@@ -33857,7 +33296,7 @@ fn skSelectionLength(s: *const skl.Sketch) ?f64 {
 
 /// The divided path chosen (its marks), if one is.
 fn skSelectedWire(s: *const skl.Sketch) ?u32 {
-    for (sk_sel.items) |p| switch (p) {
+    for (doc.sk_sel.items) |p| switch (p) {
         .wire => |w| if (skl.wires.get(s, w) != null) return w,
         else => {},
     };
@@ -33906,9 +33345,9 @@ fn skHoldWireLength(w: u32, per_part: bool) void {
     const v = if (per_part) len / @as(f64, @floatFromInt(wire.count)) else len;
     if (skWireLength(it.sketch, w)) |old| _ = skEdit(.{ .unconstrain = old });
     if (skEdit(.{ .constrain = .{ .kind = .{ .path_length = .{ .wire = w, .value = v, .per_part = per_part } } } })) |id| {
-        sk_sel.clearRetainingCapacity();
-        sk_sel.append(state.gpa, .{ .wire = w }) catch {};
-        sk_dim = .{ .c = id, .at = skDimAnchor(sk_last_area, id) orelse .{ .x = sk_last_area.x + sk_last_area.w / 2, .y = sk_last_area.y + sk_last_area.h / 2 } };
+        doc.sk_sel.clearRetainingCapacity();
+        doc.sk_sel.append(doc.state.gpa, .{ .wire = w }) catch {};
+        doc.sk_dim = .{ .c = id, .at = skDimAnchor(sk_last_area, id) orelse .{ .x = sk_last_area.x + sk_last_area.w / 2, .y = sk_last_area.y + sk_last_area.h / 2 } };
         tell(if (per_part) "The path's part length is held; type a new one. " else "The path's length is held; type a new one. ");
     }
 }
@@ -33932,7 +33371,7 @@ fn skDrawWires(area: dvui.Rect.Physical, it: SkPlace) void {
     if (!it.shows(.constraints)) return;
     const px = dvui.windowNaturalScale();
     const ar = dvui.currentWindow().arena();
-    const per_px = px / state.view.ppm;
+    const per_px = px / doc.state.view.ppm;
     for (s.wires.items, 0..) |w, wi| {
         if (w.removed) continue;
         const chosen = skSelected(.{ .wire = @intCast(wi) });
@@ -33943,7 +33382,7 @@ fn skDrawWires(area: dvui.Rect.Physical, it: SkPlace) void {
             for (segs.items) |sg| {
                 var pts: std.ArrayList(geom.Point) = .empty;
                 pts.append(ar, sg.start()) catch continue;
-                flatten(ar, &pts, sg, 0.5 / state.view.ppm) catch continue;
+                flatten(ar, &pts, sg, 0.5 / doc.state.view.ppm) catch continue;
                 const phys = ar.alloc(dvui.Point.Physical, pts.items.len) catch continue;
                 for (pts.items, phys) |q, *o| o.* = skPx(area, it, q);
                 dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 5 * px, .color = .{ .color = colors.select.opacity(0.25) } });
@@ -34062,7 +33501,7 @@ fn skDrawFound(area: dvui.Rect.Physical, it: SkPlace, f: skl.pieces.Found, colou
     if (segs.items.len == 0) return;
     var pts: std.ArrayList(geom.Point) = .empty;
     pts.append(a, segs.items[0].start()) catch return;
-    for (segs.items) |seg| flatten(a, &pts, seg, 0.5 / state.view.ppm) catch return;
+    for (segs.items) |seg| flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
     const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
     for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
     dvui.Path.stroke(.{ .points = phys }, .{ .thickness = thick, .color = .{ .color = colour } });
@@ -34070,7 +33509,7 @@ fn skDrawFound(area: dvui.Rect.Physical, it: SkPlace, f: skl.pieces.Found, colou
 
 /// The primitive picked in Properties' constraint list: haloed.
 fn skDrawFlash(area: dvui.Rect.Physical, it: SkPlace) void {
-    const r = sk_flash orelse return;
+    const r = doc.sk_flash orelse return;
     const s = it.sketch;
     const px = dvui.windowNaturalScale();
     const hi = flash_colour;
@@ -34230,7 +33669,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         if (!c.driving and !c.isDimension()) colour = colour.opacity(0.55);
         // Under the pointer (what a click picks): lit; chosen: the
         // selection's colour.
-        const hover = if (sk_lock == null and !actionRunning()) if (skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
+        const hover = if (doc.sk_lock == null and !actionRunning()) if (skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
         if (hover) colour = colors.select.opacity(0.7);
         if (skSelected(.{ .constraint = @intCast(ci) })) colour = colors.select;
         var tb: [64]u8 = undefined;
@@ -34258,12 +33697,12 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
         switch (c.kind) {
             .distance, .distance_x, .distance_y => if (skDimMeasure(s, c)) |ms| {
                 if (c.place.hidden) continue;
-                drawDimension(area, it.at, ms, c.place, text, colour, sk_dim_drag != null and sk_dim_drag.?.c == ci);
+                drawDimension(area, it.at, ms, c.place, text, colour, doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci);
                 continue;
             },
             .radius, .diameter => if (skRound(s, c)) |m| {
                 if (c.place.hidden) continue;
-                drawRound(area, it.at, m, c.place, text, colour, sk_dim_drag != null and sk_dim_drag.?.c == ci);
+                drawRound(area, it.at, m, c.place, text, colour, doc.sk_dim_drag != null and doc.sk_dim_drag.?.c == ci);
                 continue;
             },
             else => {},
@@ -34274,7 +33713,7 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     // None while an action runs (a drag, a pan, a box).
     if (if (actionRunning()) null else skTarget()) |t| {
         const q = skPx(area, it, t.at);
-        const locked = sk_lock != null;
+        const locked = doc.sk_lock != null;
         // Locked, it stands in for the pointer: it scintillates (drawn
         // beside the drawn pointer).
         if (locked) {
@@ -34295,31 +33734,31 @@ fn drawSketchMode(area: dvui.Rect.Physical) void {
     // owner, 2026-11-30). The pointer is a ring (`drawPointer`), showing
     // how far that is against the pick radius; the snapped place gets a ring.
     const to: ?geom.Point = if (skDragMoving() != null) skDragTo() else if (sk_tool != .none) skClickPoint() else null;
-    if (sk_tool != .none and sk_nclicks > 0) if (to) |p| {
+    if (sk_tool != .none and doc.sk_nclicks > 0) if (to) |p| {
         skToolPreview(area, it, p, px);
-        for (sk_clicks[0..sk_nclicks]) |c| construction_style.point(skPx(area, it, c), colors.construction, 5);
+        for (doc.sk_clicks[0..doc.sk_nclicks]) |c| construction_style.point(skPx(area, it, c), colors.construction, 5);
     };
-    if (to) |p| if (sk_pointer) |raw| if (sk_lock == null and skDist(raw, p) * state.view.ppm > 0.5)
+    if (to) |p| if (sk_pointer) |raw| if (doc.sk_lock == null and skDist(raw, p) * doc.state.view.ppm > 0.5)
         construction_style.point(skPx(area, it, p), colors.construction, 5);
-    if (sk_box) |b| if (!b.pan) {
-        const r = state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
+    if (doc.sk_box) |b| if (!b.pan) {
+        const r = doc.state.view.rect(area, .{ .x0 = @min(b.start.x, b.at.x) + it.at.x, .y0 = @min(b.start.y, b.at.y) + it.at.y, .x1 = @max(b.start.x, b.at.x) + it.at.x, .y1 = @max(b.start.y, b.at.y) + it.at.y });
         r.fill(.square, .{ .color = .{ .color = colors.select.opacity(0.1) } });
         r.stroke(.square, .{ .thickness = px, .color = .{ .color = colors.select } });
     };
     // The readout.
     if (an) |x| {
-        state.status = if (!x.solved)
+        doc.state.status = if (!x.solved)
             std.fmt.bufPrint(&sk_status_buf, "{s}: {d} conflicting constraint{s} · Enter for the summary ", .{ it.name, x.conflicting.len, if (x.conflicting.len == 1) "" else "s" }) catch ""
         else if (x.fully_constrained)
             std.fmt.bufPrint(&sk_status_buf, "{s}: fully constrained · Enter for the summary ", .{it.name}) catch ""
         else
             std.fmt.bufPrint(&sk_status_buf, "{s}: {d} degree{s} of freedom left · Enter for the summary ", .{ it.name, x.dof, if (x.dof == 1) "" else "s" }) catch "";
         if (sk_note.len > 0 and platform.monotonicNs() < sk_note_until) {
-            const readout = dvui.currentWindow().arena().dupe(u8, state.status) catch "";
+            const readout = dvui.currentWindow().arena().dupe(u8, doc.state.status) catch "";
             // Shown, not logged again: the note went into the log when
             // it was said, and the readout is redrawn every frame.
-            state.status = std.fmt.bufPrint(&sk_status_buf, "{s}· {s}", .{ sk_note, readout }) catch state.status;
-            logged_status = statusKey(state.status);
+            doc.state.status = std.fmt.bufPrint(&sk_status_buf, "{s}· {s}", .{ sk_note, readout }) catch doc.state.status;
+            logged_status = statusKey(doc.state.status);
         }
     }
     skDimEntry(area);
@@ -34336,8 +33775,8 @@ fn skToolPreview(area: dvui.Rect.Physical, it: SkPlace, p: geom.Point, px: f32) 
     // A Bézier curve's handles are guides of their own (drawn with the
     // curve below, each from the end it belongs to): no guide from the
     // last click, which is the other end or the other handle.
-    if (!(sk_tool == .bezier and sk_nclicks >= 2)) {
-        const last = sk_clicks[sk_nclicks - 1];
+    if (!(sk_tool == .bezier and doc.sk_nclicks >= 2)) {
+        const last = doc.sk_clicks[doc.sk_nclicks - 1];
         skDashed(&.{ skPx(area, it, last), skPx(area, it, p) }, colors.construction, px);
     }
     // Tessellating finds the area round each click: not done each frame.
@@ -34393,8 +33832,8 @@ fn skBezierHandles(area: dvui.Rect.Physical, it: SkPlace, s: anytype, bz: anytyp
 /// full turn for a sweep not yet given, a round-rect's starting radius,
 /// an ellipse half as wide as long, a Bézier curve's handles on its ends).
 fn skStageClicks(p: geom.Point) [4]geom.Point {
-    var c = sk_clicks;
-    const n = sk_nclicks;
+    var c = doc.sk_clicks;
+    const n = doc.sk_nclicks;
     const need = skToolClicks(sk_tool);
     for (n..@max(need, n + 1)) |i| if (i < c.len) {
         c[i] = p;
@@ -34452,7 +33891,7 @@ fn skPreview(area: dvui.Rect.Physical, it: SkPlace, segs: []const geom.Segment) 
     const a = dvui.currentWindow().arena();
     var pts: std.ArrayList(geom.Point) = .empty;
     pts.append(a, segs[0].start()) catch return;
-    for (segs) |seg| flatten(a, &pts, seg, 0.5 / state.view.ppm) catch return;
+    for (segs) |seg| flatten(a, &pts, seg, 0.5 / doc.state.view.ppm) catch return;
     const phys = a.alloc(dvui.Point.Physical, pts.items.len) catch return;
     for (pts.items, phys) |p, *o| o.* = skPx(area, it, p);
     dvui.Path.stroke(.{ .points = phys }, .{ .thickness = 1.5 * dvui.windowNaturalScale(), .color = .{ .color = colors.select } });
@@ -34461,10 +33900,10 @@ fn skPreview(area: dvui.Rect.Physical, it: SkPlace, segs: []const geom.Segment) 
 /// A dimension's value being entered, by the dimension: Enter sets it,
 /// Esc leaves it as it is.
 fn skDimEntry(area: dvui.Rect.Physical) void {
-    const d = &(sk_dim orelse return);
+    const d = &(doc.sk_dim orelse return);
     const it = skItem() orelse return;
     if (d.c >= it.sketch.constraints.items.len) {
-        sk_dim = null;
+        doc.sk_dim = null;
         return;
     }
     const c = it.sketch.constraints.items[d.c];
@@ -34513,7 +33952,7 @@ fn skDimEntry(area: dvui.Rect.Physical) void {
         if (!skl.expr.isNumber(text) and text.len > 0) {
             _ = skEdit(.{ .expr = .{ .c = d.c, .text = text } });
             if (skItem()) |it2| if (it2.sketch.exprError(d.c)) |err| {
-                state.status = switch (err) {
+                doc.state.status = switch (err) {
                     error.UnknownName => "That expression names a parameter the sketch does not have. ",
                     error.Syntax => "That expression cannot be read. ",
                     error.Cycle => "Those parameters refer to each other in a circle. ",
@@ -34534,7 +33973,7 @@ fn skDimEntry(area: dvui.Rect.Physical) void {
     }
     te.deinit();
     if (close) {
-        sk_dim = null;
+        doc.sk_dim = null;
         if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
     }
 }
@@ -34885,14 +34324,14 @@ const several_drawings_ui = false;
 /// contexts) ink and fills go into, and New drawing.
 fn skDrawingChoice() void {
     if (!several_drawings_ui) return;
-    const r = sketch_edit orelse return;
+    const r = doc.sketch_edit orelse return;
     const saved_group = pushGroup("ink");
     defer popGroup(saved_group);
     const ar = dvui.currentWindow().arena();
-    const sid = state.model.sketches.items[r.sketch].id;
+    const sid = doc.state.model.sketches.items[r.sketch].id;
     var names: std.ArrayList([]const u8) = .empty;
     var ids: std.ArrayList(layout.model.ObjectId) = .empty;
-    for (state.model.figures.items) |f| if (f.sketch == sid) {
+    for (doc.state.model.figures.items) |f| if (f.sketch == sid) {
         names.append(ar, f.name) catch return;
         ids.append(ar, f.id) catch return;
     };
@@ -34901,8 +34340,8 @@ fn skDrawingChoice() void {
         defer col.deinit();
         tagParent("Drawing");
         var choice: usize = 0;
-        if (state.model.sketchFigure(sid)) |fi| for (ids.items, 0..) |id, k| {
-            if (id == state.model.figures.items[fi].id) choice = k;
+        if (doc.state.model.sketchFigure(sid)) |fi| for (ids.items, 0..) |id, k| {
+            if (id == doc.state.model.figures.items[fi].id) choice = k;
         };
         if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .gravity_y = 0.5 })) {
             actV(.setSketchDrawing, .{ r.sketch, ids.items[choice] });
@@ -35012,7 +34451,7 @@ fn skToolId(t: SkTool) []const u8 {
 
 /// How many typed values the step being placed has (see `skStepFields`).
 fn skStepFieldCount() usize {
-    const n = sk_nclicks;
+    const n = doc.sk_nclicks;
     const arc_end = sk_tool == .arc_centre and n == 2;
     const from_prev = n > 0 and switch (sk_tool) {
         .segment, .ray, .line, .polyline, .circle => true,
@@ -35036,15 +34475,15 @@ fn skStepFields() void {
     const saved_group = pushGroup("sketch.step");
     defer popGroup(saved_group);
     const p = skClickPoint() orelse geom.Point{ .x = 0, .y = 0 };
-    const n = sk_nclicks;
-    const prev: ?geom.Point = if (n > 0) sk_clicks[n - 1] else null;
+    const n = doc.sk_nclicks;
+    const prev: ?geom.Point = if (n > 0) doc.sk_clicks[n - 1] else null;
     const arc_end = sk_tool == .arc_centre and n == 2;
     const from_prev = prev != null and switch (sk_tool) {
         .segment, .ray, .line, .polyline, .circle => true,
         .arc_centre => n == 1,
         else => false,
     };
-    const base: geom.Point = if (arc_end) sk_clicks[0] else prev orelse p;
+    const base: geom.Point = if (arc_end) doc.sk_clicks[0] else prev orelse p;
     const live_len = skDist(base, p);
     const live_ang = std.math.atan2(p.y - base.y, p.x - base.x) * 180 / std.math.pi;
     const radius_word = sk_tool == .circle or sk_tool == .arc_centre;
@@ -35085,7 +34524,7 @@ fn skStepFields() void {
     const target: geom.Point = switch (k) {
         0, 1 => .{ .x = vals[0], .y = vals[1] },
         else => blk: {
-            const r = if (arc_end) skDist(sk_clicks[0], sk_clicks[1]) else vals[2];
+            const r = if (arc_end) skDist(doc.sk_clicks[0], doc.sk_clicks[1]) else vals[2];
             const a = vals[3] * std.math.pi / 180;
             break :blk .{ .x = base.x + r * @cos(a), .y = base.y + r * @sin(a) };
         },
@@ -35097,8 +34536,8 @@ fn skStepFields() void {
 /// (`locked`: placed by a click) what the pointer is locked onto.
 fn skGivenNow(locked: bool) SkClickGiven {
     var g: SkClickGiven = .{};
-    if (sk_step_of.tool == sk_tool and sk_step_of.n == sk_nclicks) g.typed = sk_step_typed;
-    if (locked) if (sk_lock) |l| {
+    if (sk_step_of.tool == sk_tool and sk_step_of.n == doc.sk_nclicks) g.typed = sk_step_typed;
+    if (locked) if (doc.sk_lock) |l| {
         g.on = l.pick;
     };
     // What the auto-constraint modes found (`skAutoPoint`).
@@ -35114,7 +34553,7 @@ fn skGivenNow(locked: bool) SkClickGiven {
 /// The canvas area in physical pixels, from the last frame.
 fn canvasArea() dvui.Rect.Physical {
     const ns = dvui.windowNaturalScale();
-    return .{ .x = canvas_rect.x * ns, .y = canvas_rect.y * ns, .w = canvas_rect.w * ns, .h = canvas_rect.h * ns };
+    return .{ .x = doc.canvas_rect.x * ns, .y = doc.canvas_rect.y * ns, .w = doc.canvas_rect.w * ns, .h = doc.canvas_rect.h * ns };
 }
 
 /// The sketch being edited: its readout and its constraints.
@@ -35128,7 +34567,7 @@ fn sketchModeProperties() void {
         if (x.conflicting.len > 0) propText("Conflicts", "{d}", .{x.conflicting.len}, 3);
         if (x.redundant.len > 0) propText("Redundant", "{d}", .{x.redundant.len}, 4);
     }
-    if (skSelectedConnection(it)) |ci| connectionProperties(sketch_edit.?.sketch, ci);
+    if (skSelectedConnection(it)) |ci| connectionProperties(doc.sketch_edit.?.sketch, ci);
     if (skSelectedObject(it)) |obj| objectProperties(it, obj);
     skPathProperties(it);
     sketchInkProperties();
@@ -35157,7 +34596,7 @@ fn upToZ(up: layout.model.Up3d, p: [3]f64) [3]f64 {
 /// 3D reference `ri`'s faces, z up, centred as tiles carry it: the middle
 /// of its footprint at x = y = 0, its foot at z = 0.
 fn refFaces(ri: usize) ?[]const occt3d.Face {
-    const m = &state.model;
+    const m = &doc.state.model;
     if (ri >= m.references3d.items.len) return null;
     const ref = m.references3d.items[ri];
     const a = ref_faces_arena.allocator();
@@ -35219,7 +34658,7 @@ fn upFaces(a: std.mem.Allocator, faces: []const occt3d.Face) []usize {
 /// a 3D reference's faces that face up or down, each added as its edges
 /// seen from above (fixed, construction), centred as tiles carry the part.
 fn skExternalProperties() void {
-    const m = &state.model;
+    const m = &doc.state.model;
     if (m.references3d.items.len == 0) return;
     const saved_group = pushGroup("external");
     defer popGroup(saved_group);
@@ -35276,7 +34715,7 @@ fn surfaceName(sf: occt3d.Surface) []const u8 {
 /// Face `fi` of the 3D reference chosen in the sketch editor, added to
 /// the sketch as external geometry: its edges seen from above.
 fn skAddExternalFace(fi: usize) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const faces = refFaces(sk_ext_ref) orelse return;
     if (fi >= faces.len) return;
     const a = dvui.currentWindow().arena();
@@ -35307,9 +34746,6 @@ fn skAutoProperties() void {
     };
 }
 
-/// A primitive a constraint names, picked in Properties to show it on the
-/// canvas (drawn highlighted until picked again or the selection changes).
-var sk_flash: ?skl.Ref = null;
 /// What a constraint's object picked in Properties is drawn in: a pigment
 /// of its own, apart from the selection's.
 const flash_colour: dvui.Color = .{ .r = canvas_theme.fluor_construction.r, .g = canvas_theme.fluor_construction.g, .b = canvas_theme.fluor_construction.b };
@@ -35325,7 +34761,7 @@ fn skConstraintList(it: SkPlace) void {
     // The selected geometry.
     var picked: [32]skl.GeomId = undefined;
     var np: usize = 0;
-    for (sk_sel.items) |p| {
+    for (doc.sk_sel.items) |p| {
         const g: skl.GeomId = switch (p) {
             .curve => |c| c,
             .point => |r| r.geom,
@@ -35339,7 +34775,7 @@ fn skConstraintList(it: SkPlace) void {
         }
     }
     // A highlight lasts while the selection it was made for does.
-    if (sk_flash != null and sk_flash_sel != selHash()) sk_flash = null;
+    if (doc.sk_flash != null and sk_flash_sel != selHash()) doc.sk_flash = null;
     if (np == 0) heading("{s}", .{"Constraints"}, 8200) else heading("Constraints of the selection", .{}, 8200);
     const an = skAnalysis();
     var shown: usize = 0;
@@ -35380,7 +34816,7 @@ fn skConstraintList(it: SkPlace) void {
         var rb: [4]skl.Ref = undefined;
         for (skl.refs(c, &rb), 0..) |r, k| {
             var nb: [64]u8 = undefined;
-            const on = sk_flash != null and std.meta.eql(sk_flash.?, r);
+            const on = doc.sk_flash != null and std.meta.eql(doc.sk_flash.?, r);
             keyIcon(@src(), "constraint-object", icons.gravenAny(skRefIcon(s, r)) orelse dvui.entypo.dot_single, @intCast(ci * 4 + k), .{
                 .id_extra = 1 + k,
                 .gravity_y = 0.5,
@@ -35412,7 +34848,7 @@ fn skConstraintList(it: SkPlace) void {
 
 /// A hash of the selection, to tell when it changed.
 fn selHash() usize {
-    return std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(sk_sel.items));
+    return std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(doc.sk_sel.items));
 }
 
 /// Choosing a constraint from its icon: selected; a dimension opens for
@@ -35422,11 +34858,11 @@ fn skPickConstraint(ci: skl.ConstraintId) void {
     if (ci >= it.sketch.constraints.items.len) return;
     const c = it.sketch.constraints.items[ci];
     // Keep the geometry the list is for selected; the constraint joins it.
-    if (!skSelected(.{ .constraint = ci })) sk_sel.append(state.gpa, .{ .constraint = ci }) catch {};
+    if (!skSelected(.{ .constraint = ci })) doc.sk_sel.append(doc.state.gpa, .{ .constraint = ci }) catch {};
     sk_flash_sel = selHash();
     if (skShownValue(c) != null) {
         const at = skDimAnchor(canvasArea(), ci) orelse dvui.Point.Physical{ .x = 0, .y = 0 };
-        sk_dim = .{ .c = ci, .at = at };
+        doc.sk_dim = .{ .c = ci, .at = at };
     }
 }
 
@@ -35439,7 +34875,7 @@ fn skFlashRef(arg: i32) void {
     var rb: [4]skl.Ref = undefined;
     const rs = skl.refs(it.sketch.constraints.items[ci], &rb);
     if (k >= rs.len) return;
-    sk_flash = if (sk_flash != null and std.meta.eql(sk_flash.?, rs[k])) null else rs[k];
+    doc.sk_flash = if (doc.sk_flash != null and std.meta.eql(doc.sk_flash.?, rs[k])) null else rs[k];
     sk_flash_sel = selHash();
 }
 
@@ -35545,15 +34981,13 @@ fn skNodeName(buf: []u8, p: skl.PointRef) []const u8 {
 }
 
 var sk_pw_text: [64]u8 = @splat(0);
-var sk_pw_for: ?skl.GeomId = null;
-
 /// For one selected construction geometry: the parameter that makes it
 /// output while not 0 (a tile switches it on).
 fn sketchPhysicalWhen(it: SkPlace) void {
     const saved_group = pushGroup("sketch.physical");
     defer popGroup(saved_group);
-    if (sk_sel.items.len != 1) return;
-    const g: skl.GeomId = switch (sk_sel.items[0]) {
+    if (doc.sk_sel.items.len != 1) return;
+    const g: skl.GeomId = switch (doc.sk_sel.items[0]) {
         .curve => |c| c,
         .point => |r| if (r.role == .point) r.geom else return,
         .constraint => return,
@@ -35562,8 +34996,8 @@ fn sketchPhysicalWhen(it: SkPlace) void {
     };
     const geo = it.sketch.geometry.items[g];
     if (!geo.construction or geo.kind == .line or geo.kind == .ray) return;
-    if (sk_pw_for == null or sk_pw_for.? != g) {
-        sk_pw_for = g;
+    if (doc.sk_pw_for == null or doc.sk_pw_for.? != g) {
+        doc.sk_pw_for = g;
         @memset(&sk_pw_text, 0);
         @memcpy(sk_pw_text[0..@min(geo.physical_when.len, 63)], geo.physical_when[0..@min(geo.physical_when.len, 63)]);
     }
@@ -35626,9 +35060,9 @@ fn sketchProperties(space: usize, index: usize) void {
     propText("Sketch", "{s}", .{it.name}, 1);
     propText("Origin", "({d:.2}, {d:.2}) {s}", .{ it.at.x * docUnits().perMm(), it.at.y * docUnits().perMm(), docUnits().symbol() }, 2);
     if (sketchExtent(it)) |b| propText("Extent", "{d:.2} × {d:.2} {s}", .{ b.width() * docUnits().perMm(), b.height() * docUnits().perMm(), docUnits().symbol() }, 3);
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
-    if (it.sketch.analyse(state.gpa, arena.allocator())) |x| {
+    if (it.sketch.analyse(doc.state.gpa, arena.allocator())) |x| {
         propText("Constrained", "{s}", .{if (x.fully_constrained) "fully" else "not fully"}, 4);
     } else |_| {}
     keyButton(@src(), "edit-sketch", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
@@ -35642,38 +35076,38 @@ fn sketchProperties(space: usize, index: usize) void {
 fn sketchesProperties() void {
     const saved_group = pushGroup("sketches");
     defer popGroup(saved_group);
-    propText("Sketches", "{d}", .{state.model.sketches.items.len}, 1);
+    propText("Sketches", "{d}", .{doc.state.model.sketches.items.len}, 1);
     keyButton(@src(), "new-sketch", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     // Their captions' texts as a sheet: a row a caption, by name; the
     // default text, then a column a language.
     var captions: usize = 0;
-    for (state.model.sketches.items) |it| captions += it.captions.items.len;
+    for (doc.state.model.sketches.items) |it| captions += it.captions.items.len;
     if (captions > 0) keyButton(@src(), "make-a-text-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 fn sketchDefProperties(index: usize) void {
     const saved_group = pushGroup("sketch");
     defer popGroup(saved_group);
-    const sk = state.model.sketchAt(index) catch return;
+    const sk = doc.state.model.sketchAt(index) catch return;
     propText("Name", "{s}", .{sk.name}, 1);
     var views: usize = 0;
-    for (state.model.spaces.items) |sp| for (sp.sketch_views.items) |v| {
+    for (doc.state.model.spaces.items) |sp| for (sp.sketch_views.items) |v| {
         if (v.sketch == sk.id) views += 1;
     };
     var panels: usize = 0;
-    for (state.model.panels.items) |pn| {
+    for (doc.state.model.panels.items) |pn| {
         if (pn.sketch == sk.id) panels += 1;
     }
     propText("Insets", "{d}", .{views}, 2);
     propText("Panels", "{d}", .{panels}, 3);
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
-    if (sk.sketch.analyse(state.gpa, arena.allocator())) |x| {
+    if (sk.sketch.analyse(doc.state.gpa, arena.allocator())) |x| {
         propText("Constrained", "{s}", .{if (x.fully_constrained) "fully" else "not fully"}, 4);
     } else |_| {}
     // Shown in a canvas or a frame: a view of it at the middle of what is
     // shown, or (enclosed) a panel there, its edge the sketch's outline.
-    if (!state.model.isHome(shown_space)) {
+    if (!doc.state.model.isHome(doc.shown_space)) {
         keyButton(@src(), "place-an-inset-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         keyButton(@src(), "insert-as-a-panel-here", 0, .{ .expand = .horizontal, .margin = .{ .y = 2 } });
         keyButton(@src(), "edit-in-its-own-space", 0, .{ .expand = .horizontal, .margin = .{ .y = 2, .h = 8 } });
@@ -35687,7 +35121,7 @@ fn sketchDefProperties(index: usize) void {
 fn references3dProperties() void {
     const saved_group = pushGroup("references3d");
     defer popGroup(saved_group);
-    propText("3D references", "{d}", .{state.model.references3d.items.len}, 1);
+    propText("3D references", "{d}", .{doc.state.model.references3d.items.len}, 1);
     // A path typed (relative to the document's folder) adds it.
     if (textProp("Add from file", "", 3)) |path| addReference3d(path);
     keyButton(@src(), "add-a-3d-reference", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
@@ -35702,7 +35136,7 @@ fn addReference3d(path: []const u8) void {
         return;
     }
     var kept = path;
-    if (std.fs.path.isAbsolute(path)) if (fonts_from orelse file_path) |doc| if (std.fs.path.dirname(doc)) |dir| {
+    if (std.fs.path.isAbsolute(path)) if (doc.fonts_from orelse doc.file_path) |doc_path| if (std.fs.path.dirname(doc_path)) |dir| {
         const abs_dir: []const u8 = platform.absolutePath(dvui.io, dvui.currentWindow().arena(), dir) orelse dir;
         if (std.mem.startsWith(u8, path, abs_dir) and path.len > abs_dir.len + 1 and std.fs.path.isSep(path[abs_dir.len])) kept = path[abs_dir.len + 1 ..];
     };
@@ -35712,7 +35146,7 @@ fn addReference3d(path: []const u8) void {
         tell("That 3D reference could not be added. ");
         return;
     };
-    state.context = .{ .reference3d = i };
+    doc.state.context = .{ .reference3d = i };
     tell("3D reference added: give tiles it in their prototype's 3D references, and see it in a manufacturing view in 3D. ");
 }
 
@@ -35721,7 +35155,7 @@ fn addReference3d(path: []const u8) void {
 fn reference3dProperties(index: usize) void {
     const saved_group = pushGroup("reference3d");
     defer popGroup(saved_group);
-    const m = &state.model;
+    const m = &doc.state.model;
     if (index >= m.references3d.items.len) return;
     const r = m.references3d.items[index];
     var next = r;
@@ -35776,7 +35210,7 @@ fn reference3dProperties(index: usize) void {
 /// take (and each size given one), the reference its tiles of that size
 /// carry and how far it is turned.
 fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototype) void {
-    const m = &state.model;
+    const m = &doc.state.model;
     // In 3D, a tile with no 3D reference stands this high (0: flat).
     heading("In 3D", .{}, 1498);
     if (numberProp("Height in 3D, mm", p.depth orelse 0, 0, 1000, 1499)) |v| {
@@ -35845,7 +35279,7 @@ fn prototypeSolids(id: layout.model.PrototypeId, p: layout.model.TilePrototype) 
 fn imageFilesProperties() void {
     const saved_group = pushGroup("images");
     defer popGroup(saved_group);
-    propText("Images", "{d}", .{state.model.image_files.items.len}, 1);
+    propText("Images", "{d}", .{doc.state.model.image_files.items.len}, 1);
     keyButton(@src(), "import-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -35854,13 +35288,13 @@ fn imageFilesProperties() void {
 fn imageFileProperties(index: usize) void {
     const saved_group = pushGroup("image-file");
     defer popGroup(saved_group);
-    if (index >= state.model.image_files.items.len) return;
-    const f = state.model.image_files.items[index];
+    if (index >= doc.state.model.image_files.items.len) return;
+    const f = doc.state.model.image_files.items[index];
     propText("Name", "{s}", .{f.name}, 1);
     if (f.source.len > 0) propText("From", "{s}", .{f.source}, 2);
     propText("Pixels", "{d} × {d}", .{ f.px_w, f.px_h }, 3);
     var uses: usize = 0;
-    for (state.model.fill_styles.items) |st| if (st.pattern == .image and st.pattern.image.image == f.id) {
+    for (doc.state.model.fill_styles.items) |st| if (st.pattern == .image and st.pattern.image.image == f.id) {
         uses += 1;
     };
     propText("Fill styles", "{d}", .{uses}, 4);
@@ -35869,7 +35303,7 @@ fn imageFileProperties(index: usize) void {
 fn figuresProperties() void {
     const saved_group = pushGroup("figures");
     defer popGroup(saved_group);
-    propText("Figures", "{d}", .{state.model.figures.items.len}, 1);
+    propText("Figures", "{d}", .{doc.state.model.figures.items.len}, 1);
     keyButton(@src(), "import-svg", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -35878,13 +35312,13 @@ fn figuresProperties() void {
 fn figureProperties(index: usize) void {
     const saved_group = pushGroup("figure");
     defer popGroup(saved_group);
-    if (index >= state.model.figures.items.len) return;
-    const f = state.model.figures.items[index];
+    if (index >= doc.state.model.figures.items.len) return;
+    const f = doc.state.model.figures.items[index];
     if (textProp("Name", f.name, 1)) |v| act(.renameFigure, .{ index, v }) catch {};
     if (f.source.len > 0) propText("From", "{s}", .{f.source}, 2);
     // A drawing over a sketch: its ink follows the sketch, never a file.
-    const over = state.model.sketchIndex(f.sketch);
-    if (over) |ski| propText("Drawing over", "{s}", .{state.model.sketches.items[ski].name}, 7);
+    const over = doc.state.model.sketchIndex(f.sketch);
+    if (over) |ski| propText("Drawing over", "{s}", .{doc.state.model.sketches.items[ski].name}, 7);
     const ink = figureInk(index) orelse return;
     const b = layout.figure.inkBounds(ink);
     if (b.isEmpty()) propText("Size", "{s}", .{"no ink"}, 3) else propText("Size", "{d:.2} × {d:.2} mm", .{ b.width(), b.height() }, 3);
@@ -35893,7 +35327,7 @@ fn figureProperties(index: usize) void {
         if (p.stroke != null) strokes += 1;
     }
     propText("Paths", "{d} ({d} stroked)", .{ f.paths.len, strokes }, 4);
-    const uses = state.model.figureUses(index);
+    const uses = doc.state.model.figureUses(index);
     propText("Placed", "{d} {s}", .{ uses, if (uses == 1) "time" else "times" }, 6);
     // The ink, fitted into a box the pane's width.
     {
@@ -35905,18 +35339,14 @@ fn figureProperties(index: usize) void {
     keyButton(@src(), "remove-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
 }
 
-/// Remove figure pressed once on a figure still placed: the figure's id,
-/// so a second press removes it and its placements.
-var remove_figure_armed: layout.model.ObjectId = .none;
-
 /// Replace from SVG: the file's drawing becomes the chosen figure's, and
 /// every placement of it follows.
 fn replaceFigureFrom(path: []const u8) void {
-    const index = switch (state.context) {
+    const index = switch (doc.state.context) {
         .figure_def => |i| i,
         else => return,
     };
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const a = arena.allocator();
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, a, .limited(64 << 20)) catch {
@@ -35948,15 +35378,15 @@ var figure_ink: struct {
 } = .{};
 
 fn figureInk(index: usize) ?[]const layout.art.Shape {
-    if (index >= state.model.figures.items.len) return null;
+    if (index >= doc.state.model.figures.items.len) return null;
     const fi = &figure_ink;
-    if (fi.index == index and fi.revision == state.model.revision and fi.arena != null) return fi.shapes;
+    if (fi.index == index and fi.revision == doc.state.model.revision and fi.arena != null) return fi.shapes;
     if (fi.arena) |*ar| ar.deinit();
-    fi.arena = .init(state.gpa);
+    fi.arena = .init(doc.state.gpa);
     const a = fi.arena.?.allocator();
     fi.index = index;
-    fi.revision = state.model.revision;
-    fi.shapes = layout.figure.ink(a, state.model.figures.items[index], figure_tol) catch &.{};
+    fi.revision = doc.state.model.revision;
+    fi.shapes = layout.figure.ink(a, doc.state.model.figures.items[index], figure_tol) catch &.{};
     const regions = a.alloc(geom.fill.Region, fi.shapes.len) catch return fi.shapes;
     for (fi.shapes, regions) |sh, *r| {
         const lines = a.alloc([]const geom.Point, sh.outline.wires.len) catch return fi.shapes;
@@ -35976,12 +35406,12 @@ const figure_tol = layout.model.figure_tolerance;
 
 /// Figure `id` made the context: chosen in the Browser, its node shown.
 fn showFigure(id: layout.model.ObjectId) void {
-    const fi = state.model.figureIndex(id) orelse {
+    const fi = doc.state.model.figureIndex(id) orelse {
         tell("Its figure has been removed. ");
         return;
     };
-    selection.clearRetainingCapacity();
-    state.context = .{ .figure_def = fi };
+    doc.selection.clearRetainingCapacity();
+    doc.state.context = .{ .figure_def = fi };
 }
 
 /// Draws figure `index`'s ink (`shapes`, bounds `b`) fitted into `r`.
@@ -36025,7 +35455,7 @@ fn drawInk(r: dvui.Rect.Physical, index: usize, shapes: []const layout.art.Shape
 /// File, Import figure (SVG): the file's drawing as a new figure, named
 /// after the file, made the context.
 pub fn importFigure(path: []const u8) void {
-    var arena: std.heap.ArenaAllocator = .init(state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const a = arena.allocator();
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, a, .limited(64 << 20)) catch {
@@ -36043,15 +35473,15 @@ pub fn importFigure(path: []const u8) void {
     const base = std.fs.path.basename(path);
     const stem = base[0 .. base.len - std.fs.path.extension(base).len];
     var nb: [96]u8 = undefined;
-    const name = state.model.freshOrSame(&nb, .figures, stem, "Figure");
+    const name = doc.state.model.freshOrSame(&nb, .figures, stem, "Figure");
     const i = act(.addFigure, .{ name, r.paths, base }) catch {
         tell("The figure was not added. ");
         return;
     };
-    state.context = .{ .figure_def = i };
+    doc.state.context = .{ .figure_def = i };
     const rep = r.report;
     const sb = &import_status_buf;
-    state.status = if (rep.skipped() + rep.gradients + rep.dashes == 0)
+    doc.state.status = if (rep.skipped() + rep.gradients + rep.dashes == 0)
         std.fmt.bufPrint(sb, "Imported {d} shapes as figure {s}. ", .{ rep.shapes, name }) catch "Imported. "
     else
         std.fmt.bufPrint(sb, "Imported {d} shapes as figure {s}; not read yet: {d} text, {d} use, {d} images, {d} clipped or masked, {d} gradients (painted black), {d} dashed (drawn solid). ", .{ rep.shapes, name, rep.text, rep.uses, rep.images, rep.clips, rep.gradients, rep.dashes }) catch "Imported, with parts not read yet. ";
@@ -36061,15 +35491,15 @@ pub fn importFigure(path: []const u8) void {
 fn sketchPanelProperties(pi: usize) void {
     const saved_group = pushGroup("sketch-panel");
     defer popGroup(saved_group);
-    const pn = state.model.panels.items[pi];
-    const si = state.model.sketchIndex(pn.sketch) orelse return;
-    propText("Outline from", "{s}", .{state.model.sketches.items[si].name}, 70);
+    const pn = doc.state.model.panels.items[pi];
+    const si = doc.state.model.sketchIndex(pn.sketch) orelse return;
+    propText("Outline from", "{s}", .{doc.state.model.sketches.items[si].name}, 70);
     // Which of the sketch's drawings it carries.
     if (several_drawings_ui) {
         const ar = dvui.currentWindow().arena();
         var names: std.ArrayList([]const u8) = .empty;
         var ids: std.ArrayList(layout.model.ObjectId) = .empty;
-        for (state.model.figures.items) |f| if (f.sketch == pn.sketch) {
+        for (doc.state.model.figures.items) |f| if (f.sketch == pn.sketch) {
             names.append(ar, f.name) catch return;
             ids.append(ar, f.id) catch return;
         };
@@ -36078,8 +35508,8 @@ fn sketchPanelProperties(pi: usize) void {
             defer row.deinit();
             propName("Drawing");
             var choice: usize = 0;
-            if (state.model.panelDrawing(pi)) |fi| for (ids.items, 0..) |id, k| {
-                if (id == state.model.figures.items[fi].id) choice = k;
+            if (doc.state.model.panelDrawing(pi)) |fi| for (ids.items, 0..) |id, k| {
+                if (id == doc.state.model.figures.items[fi].id) choice = k;
             };
             if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 73 })) actV(.setPanelDrawing, .{ pi, ids.items[choice] });
         }
@@ -36111,12 +35541,12 @@ var proto_preview: [2]f64 = .{ 1, 1 };
 fn prototypeSketch(id: layout.model.PrototypeId) void {
     const saved_group = pushGroup("prototype.sketch");
     defer popGroup(saved_group);
-    const proto = state.model.proto(id).*;
+    const proto = doc.state.model.proto(id).*;
     heading("{s}", .{"Drawn from a sketch"}, 8400);
     if (proto.sketch) |ps| {
         // Its copy: where it came from, and how it sits on its tiles.
-        const from_ref: ?usize = state.model.sketchIndex(ps.from);
-        const from_name: []const u8 = if (from_ref) |fi| state.model.sketches.items[fi].name else "a sketch since removed";
+        const from_ref: ?usize = doc.state.model.sketchIndex(ps.from);
+        const from_name: []const u8 = if (from_ref) |fi| doc.state.model.sketches.items[fi].name else "a sketch since removed";
         propText("Copy of", "{s}", .{from_name}, 8401);
         propText("Width from", "{s}", .{if (ps.width_param.len == 0) "none: one size" else ps.width_param}, 8402);
         propText("Height from", "{s}", .{if (ps.height_param.len == 0) "none: one size" else ps.height_param}, 8403);
@@ -36141,14 +35571,14 @@ fn prototypeSketch(id: layout.model.PrototypeId) void {
         }
     }
     // Apply a sketch: which one, its size parameters, the offset.
-    const nsk = state.model.sketches.items.len;
+    const nsk = doc.state.model.sketches.items.len;
     if (nsk == 0) {
         propText("Sketches", "{s}", .{"none in the document yet"}, 8410);
         return;
     }
     const arena = dvui.currentWindow().arena();
     const names = arena.alloc([]const u8, nsk) catch return;
-    for (state.model.sketches.items, names) |sk_, *n| n.* = sk_.name;
+    for (doc.state.model.sketches.items, names) |sk_, *n| n.* = sk_.name;
     if (proto_sk_choice >= nsk) proto_sk_choice = 0;
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 8411 });
@@ -36157,7 +35587,7 @@ fn prototypeSketch(id: layout.model.PrototypeId) void {
         _ = tdropdown(@src(), names, .{ .choice = &proto_sk_choice }, .{}, .{ .expand = .horizontal });
     }
     const chosen = proto_sk_choice;
-    const sk = &state.model.sketches.items[chosen].sketch;
+    const sk = &doc.state.model.sketches.items[chosen].sketch;
     // "none" first: a sketch of one size (external geometry, say) takes no
     // size parameters.
     const pnames = arena.alloc([]const u8, sk.params.items.len + 1) catch return;
@@ -36191,15 +35621,15 @@ fn applyError(err: anyerror) []const u8 {
 
 /// The prototype's sketch solved at the preview size, drawn to fit a box.
 fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch) void {
-    const proto = state.model.proto(id).*;
+    const proto = doc.state.model.proto(id).*;
     const unit = proto.unit orelse 19.05;
     const w = proto_preview[0] * unit;
     const h = proto_preview[1] * unit;
     var box = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .{ .h = 140 }, .background = true, .color_fill = .{ .color = colors.paper }, .border = .all(1), .id_extra = 8420 });
     defer box.deinit();
     const r = box.data().contentRectScale().r;
-    if (state.labels == null) return;
-    const labels = &state.labels.?;
+    if (doc.state.labels == null) return;
+    const labels = &doc.state.labels.?;
     const pitch: geom.Box = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h };
     const shapes = (labels.sketchShapes(dvui.currentWindow().arena(), ps, &.{}, pitch, &.{}) catch null) orelse {
         dvui.labelNoFmt(@src(), "It does not solve at this size.", .{}, .{ .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = colors.overflow } });
@@ -36240,8 +35670,8 @@ fn sketchPreview(id: layout.model.PrototypeId, ps: layout.model.PrototypeSketch)
 fn tileSketchParams(id: TileId) void {
     const saved_group = pushGroup("tile.sketch");
     defer popGroup(saved_group);
-    const t = state.model.tileConst(id);
-    const ps = state.model.proto(t.prototype).sketch orelse return;
+    const t = doc.state.model.tileConst(id);
+    const ps = doc.state.model.proto(t.prototype).sketch orelse return;
     var seen: [16][]const u8 = undefined;
     var n: usize = 0;
     for (ps.sketch.geometry.items) |g| {
@@ -36309,7 +35739,7 @@ fn openUseCase(k: usize) void {
     if (canvas_prompt) return;
     guide = k;
     guide_done = @splat(false);
-    guide_part = cur_part;
+    guide_part = doc.cur_part;
 }
 
 /// The use-case cards, three to a row, in the start screen's middle.
@@ -36380,7 +35810,7 @@ fn useCaseCard(k: usize, w: f32, left: f32) bool {
 /// each a box to tick, and a × that puts it away.
 fn useCaseGuide() void {
     const k = guide orelse return;
-    if (canvas_prompt or cur_part != guide_part) return;
+    if (canvas_prompt or doc.cur_part != guide_part) return;
     const uc = use_cases.all[k];
     const w: f32 = 330;
     const S = struct {
@@ -36419,7 +35849,7 @@ fn useCaseGuide() void {
 /// 8 mm capital height; made as a 3 mm plate, the border and name
 /// engraved. The cursor is left at the name's end, so typing goes on it.
 fn loadNameplateStarter() void {
-    const m = &state.model;
+    const m = &doc.state.model;
     const index = act(.addShapeSketch, .{layout.model.ShapeSketch.rectangle}) catch return;
     m.sketches.items[index].shape = null;
     m.sketches.items[index].name = "Nameplate";
@@ -36449,7 +35879,7 @@ fn loadNameplateStarter() void {
             } else |_| {}
         }
     }
-    const pi_panel = act(.insertSketchPanel, .{ shown_space, index, geom.Point{ .x = W / 2, .y = H / 2 } }) catch return;
+    const pi_panel = act(.insertSketchPanel, .{ doc.shown_space, index, geom.Point{ .x = W / 2, .y = H / 2 } }) catch return;
     _ = act(.renamePanel, .{ pi_panel, @as([]const u8, "Nameplate") }) catch {};
     const cap: f64 = 8;
     const style = act(.addStyle, .{ "Name", layout.model.StyleSize{ .cap_height = cap } }) catch return;
@@ -36466,9 +35896,9 @@ fn loadNameplateStarter() void {
         .{ .name = "Border", .source = .{ .ink = "" }, .depth = 0.3, .op = .subtract },
         .{ .name = "Name", .source = .{ .text = "" }, .depth = 0.3, .op = .subtract },
     } } }) catch {};
-    hist.snapshot(m) catch {};
-    state.context = .{ .panel = pi_panel };
-    state.view.fit = m.panels.items[pi_panel].box();
+    doc.hist.snapshot(m) catch {};
+    doc.state.context = .{ .panel = pi_panel };
+    doc.state.view.fit = m.panels.items[pi_panel].box();
 }
 
 // The Guide pane (plan 11) ------------------------------------------------
@@ -36508,7 +35938,7 @@ fn toggleGuide() void {
         return;
     }
     guide_open = true;
-    if (open_parts.items.len == 0 and !project_open) {
+    if (doc.open_parts.items.len == 0 and !project_open) {
         startGuideChapter(0);
         return;
     }
@@ -36525,14 +35955,14 @@ fn adoptGuide() void {
 
 /// The file stem of open part `j`.
 pub fn partStem(j: usize) ?[]const u8 {
-    const f = (if (j == cur_part) file_path else open_parts.items[j].parked.file_path) orelse return null;
+    const f = (if (j == doc.cur_part) doc.file_path else doc.open_parts.items[j].parked.file_path) orelse return null;
     return std.fs.path.stem(f);
 }
 
 /// The open part chapter `ci` made, if any.
 fn guidePartOpen(ci: usize) ?usize {
     const key = activeGuide().chapters[ci].key;
-    for (open_parts.items, 0..) |_, j| if (partStem(j)) |s| if (std.mem.eql(u8, s, key)) return j;
+    for (doc.open_parts.items, 0..) |_, j| if (partStem(j)) |s| if (std.mem.eql(u8, s, key)) return j;
     return null;
 }
 
@@ -36546,8 +35976,8 @@ fn guidePartListed(ci: usize) ?usize {
 
 /// The chapter whose part is shown, if it is one of the guide's.
 fn guideChapterShown() ?usize {
-    if (canvas_prompt or open_parts.items.len == 0) return null;
-    const s = partStem(cur_part) orelse return null;
+    if (canvas_prompt or doc.open_parts.items.len == 0) return null;
+    const s = partStem(doc.cur_part) orelse return null;
     for (activeGuide().chapters, 0..) |c, i| if (std.mem.eql(u8, c.key, s)) return i;
     return null;
 }
@@ -36560,12 +35990,12 @@ fn startGuideChapter(ci: usize) void {
     if (ci >= g.chapters.len) return;
     guide_chapter = ci;
     guide_open = true;
-    if (open_parts.items.len == 0 and !project_open) {
+    if (doc.open_parts.items.len == 0 and !project_open) {
         if (!createProject(g.project)) return;
     }
     adoptGuide();
     if (guidePartOpen(ci)) |j| {
-        activatePart(open_parts.items[j].id);
+        activatePart(doc.open_parts.items[j].id);
         return;
     }
     if (guidePartListed(ci)) |k| if (project_dir) |dir| {
@@ -36610,7 +36040,7 @@ fn makeGuideStarter(ci: usize) void {
         .pieces => samples.loadPiecesSample(),
         .rulebook => samples.loadRulebookSample(),
     }
-    hist.reset(&state.model) catch {};
+    doc.hist.reset(&doc.state.model) catch {};
     keepPartInProject(c.key);
     if (guide_after) |n| {
         guide_after = null;
@@ -36620,7 +36050,7 @@ fn makeGuideStarter(ci: usize) void {
 
 /// Whether the document shows step check `c` done; null: no check.
 fn guideCheck(c: guides.Check) ?bool {
-    const m = &state.model;
+    const m = &doc.state.model;
     const Plans = struct {
         fn any(mm: *const layout.Model, comptime f: fn (manufacture.Operation) bool) bool {
             for (mm.plans.items) |p| for (p.operations) |op| if (f(op)) return true;
@@ -36667,13 +36097,13 @@ fn guideCheck(c: guides.Check) ?bool {
 
 /// The panel named `name`, by index.
 fn panelByName(name: []const u8) ?usize {
-    for (state.model.panels.items, 0..) |p, k| if (std.mem.eql(u8, p.name, name)) return k;
+    for (doc.state.model.panels.items, 0..) |p, k| if (std.mem.eql(u8, p.name, name)) return k;
     return null;
 }
 
 /// The newest open track (not a closed track's ring) on panel `pi`.
 fn newestOpenTrack(pi: usize) ?usize {
-    const rs = state.model.regionsIn(.{ .panel = pi });
+    const rs = doc.state.model.regionsIn(.{ .panel = pi });
     var k = rs.len;
     while (k > 0) {
         k -= 1;
@@ -36687,10 +36117,10 @@ fn newestOpenTrack(pi: usize) ?usize {
 fn filledTrack(name: []const u8) bool {
     const pi = panelByName(name) orelse return false;
     const p: Parent = .{ .panel = pi };
-    const rs = state.model.regionsIn(p);
+    const rs = doc.state.model.regionsIn(p);
     const placed = placedOf(p);
     for (rs, 0..) |r, k| {
-        if (r.ring != null or state.model.flowItems(p, k).len == 0) continue;
+        if (r.ring != null or doc.state.model.flowItems(p, k).len == 0) continue;
         const over = if (placed) |pl| for (pl.issues) |i| {
             if (i.region == k and (i.kind == .row_overflow or i.kind == .label_overflow)) break true;
         } else false else false;
@@ -36735,8 +36165,8 @@ fn guideCurrent() ?struct { ci: usize, si: usize, step: guides.Step } {
 fn beatSeen(b: guides.Beat) bool {
     return switch (b.what) {
         .press => false,
-        .pick => |name| switch (state.context) {
-            .panel => |pi| pi < state.model.panels.items.len and std.mem.eql(u8, state.model.panels.items[pi].name, name),
+        .pick => |name| switch (doc.state.context) {
+            .panel => |pi| pi < doc.state.model.panels.items.len and std.mem.eql(u8, doc.state.model.panels.items[pi].name, name),
             else => false,
         },
         .draw => |d| if (panelByName(d.panel)) |pi| newestOpenTrack(pi) != null else false,
@@ -36782,7 +36212,7 @@ fn ghostFor(p: Parent, region: usize) ?[]const u8 {
     };
     const pi = panelByName(f.panel) orelse return null;
     if (p != .panel or p.panel != pi or newestOpenTrack(pi) != region) return null;
-    if (state.model.flowItems(p, region).len != 0) return null;
+    if (doc.state.model.flowItems(p, region).len != 0) return null;
     return f.ghost;
 }
 
@@ -36790,11 +36220,11 @@ fn ghostFor(p: Parent, region: usize) ?[]const u8 {
 /// step; the owner, 2026-12-07).
 pub fn guideAcceptGhost(c: flow_edit.TrackCursor) bool {
     const text = ghostFor(c.parent, c.region) orelse return false;
-    const r = state.model.regionsIn(c.parent)[c.region];
+    const r = doc.state.model.regionsIn(c.parent)[c.region];
     const style = r.style orelse (labelStyle() catch return false);
     _ = act(.insertRun, .{ c.parent, c.region, @as(usize, 0), layout.model.Run{ .style = style, .content = text } }) catch return false;
-    track_cursor.?.index = 0;
-    track_cursor.?.offset = @intCast(text.len);
+    doc.track_cursor.?.index = 0;
+    doc.track_cursor.?.offset = @intCast(text.len);
     return true;
 }
 
@@ -36814,8 +36244,8 @@ fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
         .press => return,
     };
     const pi = panelByName(panel_name) orelse return;
-    const pn = state.model.panels.items[pi];
-    if (state.model.spaceIndex(pn.space) != space) return;
+    const pn = doc.state.model.panels.items[pi];
+    if (doc.state.model.spaceIndex(pn.space) != space) return;
     const o = pn.origin;
     const phase: f32 = @floatCast(@as(f64, @floatFromInt(@mod(dvui.frameTimeNS(), 2 * std.time.ns_per_s))) / @as(f64, std.time.ns_per_s));
     const beat_pulse = 0.65 + 0.35 * @sin(phase * std.math.pi);
@@ -36823,15 +36253,15 @@ fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
     switch (b.what) {
         .press => {},
         .pick => {
-            const lo = state.view.toPx(area, .{ .x = o.x, .y = o.y });
-            const hi = state.view.toPx(area, .{ .x = o.x + pn.w, .y = o.y + pn.h });
+            const lo = doc.state.view.toPx(area, .{ .x = o.x, .y = o.y });
+            const hi = doc.state.view.toPx(area, .{ .x = o.x + pn.w, .y = o.y + pn.h });
             const r: dvui.Rect.Physical = .{ .x = @min(lo.x, hi.x), .y = @min(lo.y, hi.y), .w = @abs(hi.x - lo.x), .h = @abs(hi.y - lo.y) };
             r.outsetAll(6 * ns).stroke(.all(8 * ns), .{ .thickness = 3 * ns, .color = .{ .color = colors.accent.opacity(beat_pulse) } });
             guide_anchor = .{ .x = r.x, .y = r.y, .w = r.w, .h = 0 };
         },
         .draw => |d| {
-            const p0 = state.view.toPx(area, .{ .x = o.x + d.from[0], .y = o.y + d.from[1] });
-            const p1 = state.view.toPx(area, .{ .x = o.x + d.to[0], .y = o.y + d.to[1] });
+            const p0 = doc.state.view.toPx(area, .{ .x = o.x + d.from[0], .y = o.y + d.from[1] });
+            const p1 = doc.state.view.toPx(area, .{ .x = o.x + d.to[0], .y = o.y + d.to[1] });
             construction_style.line(&.{ p0, p1 }, colors.accent.opacity(0.8), 1.5 * ns);
             const rad = 16 * ns;
             for ([_]dvui.Point.Physical{ p0, p1 }, 0..) |p, k| {
@@ -36852,8 +36282,8 @@ fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
             if (pts.len == 0) return;
             var bx = geom.Box.empty;
             for (pts) |q| bx = bx.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
-            const lo = state.view.toPx(area, .{ .x = bx.x0, .y = bx.y0 });
-            const hi = state.view.toPx(area, .{ .x = bx.x1, .y = bx.y1 });
+            const lo = doc.state.view.toPx(area, .{ .x = bx.x0, .y = bx.y0 });
+            const hi = doc.state.view.toPx(area, .{ .x = bx.x1, .y = bx.y1 });
             const r: dvui.Rect.Physical = .{ .x = @min(lo.x, hi.x), .y = @min(lo.y, hi.y), .w = @abs(hi.x - lo.x), .h = @abs(hi.y - lo.y) };
             guide_anchor = .{ .x = r.x, .y = r.y, .w = r.w, .h = 0 };
             if (ghostFor(.{ .panel = pi }, ri) == null) return;
@@ -36864,7 +36294,7 @@ fn guideSpaceDraw(area: dvui.Rect.Physical, space: usize) void {
             const unit = base.textSize(f.ghost);
             const scale = want_h / @max(unit.h, 1);
             const tw = unit.w * scale;
-            const al = state.model.regionsIn(.{ .panel = pi })[ri].alignment;
+            const al = doc.state.model.regionsIn(.{ .panel = pi })[ri].alignment;
             const x = switch (al) {
                 .centre => r.x + (r.w - tw) / 2,
                 .end => r.x + r.w - tw,
@@ -36975,10 +36405,10 @@ const app_host: wasm_widgets.App = .{
 };
 
 fn appOp(name: []const u8, json: []const u8, key: u64, out: *std.Io.Writer) i32 {
-    var arena = std.heap.ArenaAllocator.init(state.gpa);
+    var arena = std.heap.ArenaAllocator.init(doc.state.gpa);
     defer arena.deinit();
     const before = Abandoned.now();
-    const st = layout.extapi.op(&hist, &state.model, key, name, json, arena.allocator(), out);
+    const st = layout.extapi.op(&doc.hist, &doc.state.model, key, name, json, arena.allocator(), out);
     if (st == .ok) {
         before.dropNew();
         refreshProblems();
@@ -36988,7 +36418,7 @@ fn appOp(name: []const u8, json: []const u8, key: u64, out: *std.Io.Writer) i32 
 }
 
 fn appRead(path: []const u8, out: *std.Io.Writer) i32 {
-    return @backingInt(layout.extapi.read(&state.model, path, out));
+    return @backingInt(layout.extapi.read(&doc.state.model, path, out));
 }
 
 fn appOps(out: *std.Io.Writer) void {
@@ -37038,9 +36468,9 @@ fn appEvents(out: *std.Io.Writer) void {
     var s: std.json.Stringify = .{ .writer = out };
     s.beginObject() catch return;
     s.objectField("revision") catch return;
-    s.write(state.model.revision) catch return;
+    s.write(doc.state.model.revision) catch return;
     s.objectField("context") catch return;
-    s.write(@tagName(state.context)) catch return;
+    s.write(@tagName(doc.state.context)) catch return;
     s.objectField("heard") catch return;
     s.write(ext_heard[0..ext_heard_n]) catch return;
     s.endObject() catch {};
@@ -37252,16 +36682,3 @@ fn guidePane(h: f32) void {
         }
     }
 }
-
-// A part's own globals (in Parked), kept here.
-pub var track_cursor: ?flow_edit.TrackCursor = null;
-
-/// Where a selection in the flow started (Shift with a movement key): it
-/// runs from here to the cursor.
-pub var flow_anchor: ?struct { index: usize, offset: u32 } = null;
-
-/// The equation the expression line builds while equation mode is on;
-/// `shown` once the line has had the keyboard.
-pub var equation_edit: ?struct { parent: Parent, region: usize, item: usize, shown: bool = false } = null;
-
-pub var canvas_eq: ?eq_edit.CanvasEq = null;

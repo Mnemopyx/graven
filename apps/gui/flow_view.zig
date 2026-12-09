@@ -9,6 +9,7 @@ const app = @import("main.zig");
 const style_props = @import("style_props.zig");
 const flow_edit = @import("flow_edit.zig");
 const browser_pane = @import("browser_pane.zig");
+const doc = @import("doc.zig");
 
 /// The flow editor's face and size (the owner, 2026-12-05: the face a flow
 /// is edited in is the editor's comfort, not the flow's; its size real
@@ -53,7 +54,7 @@ const flow_editor_style_name = "Flow editor";
 /// The style a flow's galley is set in: the document's "Flow editor"
 /// style, made, or brought into line with the preferences.
 fn flowEditorStyle() ?layout.model.StyleId {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const face: layout.model.FontName = .{ .family = flow_editor_face };
     for (m.styles.items) |st| if (std.mem.eql(u8, st.name, flow_editor_style_name)) {
         const has = if (st.face("text")) |f| f.eql(face) else false;
@@ -68,7 +69,7 @@ fn flowEditorStyle() ?layout.model.StyleId {
 
 /// Whether the shown space is a flow's workspace.
 pub fn galleyShown() bool {
-    return app.shown_space < app.state.model.spaces.items.len and app.state.model.spaces.items[app.shown_space].galley != .none;
+    return doc.shown_space < doc.state.model.spaces.items.len and doc.state.model.spaces.items[doc.shown_space].galley != .none;
 }
 
 /// The flow workspace's margin round its content, natural pixels.
@@ -80,17 +81,17 @@ const galley_margin: f32 = 28;
 /// its last line. The galley's width is editor state: set straight on
 /// the model, outside the history.
 fn fitGalley(area: dvui.Rect.Physical) void {
-    const m = &app.state.model;
-    const sp = &m.spaces.items[app.shown_space];
+    const m = &doc.state.model;
+    const sp = &m.spaces.items[doc.shown_space];
     if (sp.regions.items.len == 0) return;
     const ns = dvui.windowNaturalScale();
     // At actual size: its text the editor's points on the screen.
-    if (app.state.view.fit != null or !(app.state.view.ppm > 0)) app.state.view.cy = std.math.floatMax(f64);
-    app.state.view.fit = null;
-    app.state.view.ppm = display.pxPerMm(ns);
-    const ppm = app.state.view.ppm;
+    if (doc.state.view.fit != null or !(doc.state.view.ppm > 0)) doc.state.view.cy = std.math.floatMax(f64);
+    doc.state.view.fit = null;
+    doc.state.view.ppm = display.pxPerMm(ns);
+    const ppm = doc.state.view.ppm;
     // What the panes leave clear of the view.
-    const clear = if (app.canvas_free) |cf| cf.free else area;
+    const clear = if (doc.canvas_free) |cf| cf.free else area;
     const margin: f64 = galley_margin * ns / ppm;
     const avail: f64 = @max(10, clear.w / ppm - 2 * margin);
     const r = &sp.regions.items[0];
@@ -107,15 +108,15 @@ fn fitGalley(area: dvui.Rect.Physical) void {
     }
     // Its content's depth: down to its last placed line.
     var bottom: f64 = -r.pitch;
-    if (app.placedOf(.{ .space = app.shown_space })) |pl| for (pl.tracks) |t| {
+    if (app.placedOf(.{ .space = doc.shown_space })) |pl| for (pl.tracks) |t| {
         bottom = @min(bottom, t.box.y0);
     };
     const half: f64 = area.h / 2 / ppm;
     const top_cy = margin - half;
     const low_cy = bottom - margin + half;
     // The galley's left edge at the clear part's, past the margin.
-    app.state.view.cx = -margin - (clear.x - area.x) / ppm + area.w / 2 / ppm;
-    app.state.view.cy = if (low_cy > top_cy) top_cy else std.math.clamp(app.state.view.cy, low_cy, top_cy);
+    doc.state.view.cx = -margin - (clear.x - area.x) / ppm + area.w / 2 / ppm;
+    doc.state.view.cy = if (low_cy > top_cy) top_cy else std.math.clamp(doc.state.view.cy, low_cy, top_cy);
 }
 
 /// The galley's text, as DVUI lays it out: where each flow item starts in
@@ -265,7 +266,7 @@ pub fn galleyLineKey(e: *dvui.Event, wd: *const dvui.WidgetData) bool {
         .down => 1,
         else => return false,
     };
-    if (app.track_cursor == null) return false;
+    if (doc.track_cursor == null) return false;
     e.handle(@src(), wd);
     galley_updown +|= d;
     galley_updown_select = ke.mod.shift();
@@ -292,9 +293,9 @@ fn galleyFontSize() f32 {
 pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) void {
     // A page to write on: the paper colour, nothing of the canvas.
     area.fill(.{}, .{ .color = .{ .color = app.colors.paper } });
-    const g: Parent = .{ .space = app.shown_space };
-    const items = app.state.model.flowItems(g, 0);
-    const a = app.state.gpa;
+    const g: Parent = .{ .space = doc.shown_space };
+    const items = doc.state.model.flowItems(g, 0);
+    const a = doc.state.gpa;
     galley_text.clearRetainingCapacity();
     galley_pos.clearRetainingCapacity();
     // The flow as text, its markup read: tags' content in the face's
@@ -309,22 +310,22 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
             galleyPut(a, &spans, " ", .{ .index = i - 1, .offset = before }, .text) catch return;
         }
         switch (it.what) {
-            .run => |r| galleyRun(a, &spans, i, r, app.state.model.markupOf(g, 0)) catch return,
+            .run => |r| galleyRun(a, &spans, i, r, doc.state.model.markupOf(g, 0)) catch return,
             .tile => galleyPut(a, &spans, "\u{25A1}", .{ .index = i }, .tile) catch return,
             .hard_break, .paragraph => galleyPut(a, &spans, "\n", .{ .index = i }, .text) catch return,
         }
     }
 
     // The flow cursor's place in it, and the selection's.
-    const in_galley = if (app.track_cursor) |c| c.parent.eql(g) and c.region == 0 else false;
+    const in_galley = if (doc.track_cursor) |c| c.parent.eql(g) and c.region == 0 else false;
     if (in_galley) {
-        const c = app.track_cursor.?;
+        const c = doc.track_cursor.?;
         const at = byteOf(c.index, c.offset);
         galley_set_byte = at;
         galley_sel.cursor = at;
         galley_sel.start = at;
         galley_sel.end = at;
-        if (app.flow_anchor) |fa| {
+        if (doc.flow_anchor) |fa| {
             const other = byteOf(fa.index, fa.offset);
             galley_sel.start = @min(at, other);
             galley_sel.end = @max(at, other);
@@ -336,7 +337,7 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     const ink = dvui.themeGet().color(.content, .text);
     var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .background = false });
     defer scroll.deinit();
-    const free = if (app.canvas_free) |cf| cf.free else box.data().contentRectScale().r;
+    const free = if (doc.canvas_free) |cf| cf.free else box.data().contentRectScale().r;
     const content = box.data().contentRectScale().r;
     const m: f32 = galley_margin;
     const left = m + (free.x - content.x) / ns;
@@ -379,22 +380,22 @@ pub fn drawGalley(box: *dvui.BoxWidget, area: dvui.Rect.Physical, active: bool) 
     for (dvui.events()) |e| if (e.evt == .mouse and e.evt.mouse.action == .press and area.contains(e.evt.mouse.p)) {
         if (dvui.focusedWidgetId() != box.data().id) dvui.focusWidget(box.data().id, null, null);
         if (!in_galley) {
-            app.track_cursor = .{ .parent = g, .region = 0, .index = items.len };
-            app.state.context = .{ .region = .{ .parent = g, .region = 0 } };
+            doc.track_cursor = .{ .parent = g, .region = 0, .index = items.len };
+            doc.state.context = .{ .region = .{ .parent = g, .region = 0 } };
         }
         break;
     };
     // A click or a line key moved the layout's cursor: the flow cursor follows.
-    if (galley_sel.cursor != galley_set_byte or (in_galley and !galley_sel.empty() and app.flow_anchor == null)) {
+    if (galley_sel.cursor != galley_set_byte or (in_galley and !galley_sel.empty() and doc.flow_anchor == null)) {
         const c = itemAt(galley_sel.cursor);
-        const was = app.track_cursor;
-        app.track_cursor = .{ .parent = g, .region = 0, .index = c.index, .offset = c.offset };
-        app.state.context = .{ .region = .{ .parent = g, .region = 0 } };
+        const was = doc.track_cursor;
+        doc.track_cursor = .{ .parent = g, .region = 0, .index = c.index, .offset = c.offset };
+        doc.state.context = .{ .region = .{ .parent = g, .region = 0 } };
         if (!galley_sel.empty()) {
             const other = if (galley_sel.cursor == galley_sel.start) galley_sel.end else galley_sel.start;
             const o = itemAt(other);
-            app.flow_anchor = .{ .index = o.index, .offset = o.offset };
-        } else app.flow_anchor = null;
+            doc.flow_anchor = .{ .index = o.index, .offset = o.offset };
+        } else doc.flow_anchor = null;
         if (was == null) dvui.focusWidget(box.data().id, null, null);
         dvui.refresh(null, @src(), null);
     }
@@ -413,7 +414,7 @@ fn byteOf(index: usize, offset: u32) usize {
 /// flow's end).
 fn itemAt(b: usize) layout.model.FlowPos {
     if (b < galley_pos.items.len) return galley_pos.items[b];
-    return .{ .index = app.state.model.flowItems(.{ .space = app.shown_space }, 0).len };
+    return .{ .index = doc.state.model.flowItems(.{ .space = doc.shown_space }, 0).len };
 }
 
 /// A flow whose workspace opens between frames (as a sketch's does).
@@ -428,7 +429,7 @@ var open_flow_tries: u8 = 0;
 /// prints, opened in a tab of the active window (brought forward if
 /// open), the galley made the context to type in.
 pub fn openFlowSpace(id: layout.model.ObjectId) void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const fi = m.flowIndex(id) orelse return;
     _ = fi;
     const style = flowEditorStyle() orelse {
@@ -455,7 +456,7 @@ pub fn openFlowSpace(id: layout.model.ObjectId) void {
     var shown = false;
     for (0..docviews.max_views) |k| {
         const j: u8 = @intCast(k);
-        if (!app.partView(j) or app.vl.views[j].kind != .canvas) continue;
+        if (!doc.partView(j) or app.vl.views[j].kind != .canvas) continue;
         if (app.viewSpace(j) == sp) {
             app.activateView(j);
             shown = true;
@@ -467,10 +468,10 @@ pub fn openFlowSpace(id: layout.model.ObjectId) void {
         _ = app.openInWindow(leaf, .{ .target = app.spaceTarget(sp) }, sp, false) orelse return;
     }
     // The galley the context, the cursor at the flow's end: ready to type.
-    if (app.state.model.spaces.items[sp].regions.items.len > 0) {
+    if (doc.state.model.spaces.items[sp].regions.items.len > 0) {
         const g: Parent = .{ .space = sp };
-        app.state.context = .{ .region = .{ .parent = g, .region = 0 } };
-        app.track_cursor = .{ .parent = g, .region = 0, .index = app.state.model.flowItems(g, 0).len };
+        doc.state.context = .{ .region = .{ .parent = g, .region = 0 } };
+        doc.track_cursor = .{ .parent = g, .region = 0, .index = doc.state.model.flowItems(g, 0).len };
     }
     app.tell("The flow's workspace: its content as markup, set in the editor's face (flow_editor.face). What you type here changes every track the flow runs through. ");
 }
@@ -479,31 +480,31 @@ pub fn openFlowSpace(id: layout.model.ObjectId) void {
 /// template `tid` (null: the Default), with no overrides, joined to the
 /// step under way.
 fn styleFlowFrom(pi: Parent, ri: usize, tid: ?layout.model.ObjectId) !void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const fid = (m.trackFlow(pi, ri) orelse return).id;
     const id = tid orelse try style_props.defaultTemplate();
     const t = (m.styleTemplate(id) orelse return).*;
-    _ = try app.hist.join(m, .setFlowStyle, .{ fid, t.text, t.paragraph, @as(?layout.model.Leading, null), id });
+    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, t.text, t.paragraph, @as(?layout.model.Leading, null), id });
 }
 
 /// A new text layout's flow: the styles of the template chosen in the
 /// Add tracks tool's options (the Default when none is, or it is gone).
 pub fn styleNewFlow(pi: Parent, ri: usize) !void {
     const tid = app.tracks_tool.template;
-    try styleFlowFrom(pi, ri, if (app.state.model.styleTemplate(tid) != null) tid else null);
+    try styleFlowFrom(pi, ri, if (doc.state.model.styleTemplate(tid) != null) tid else null);
 }
 
 /// The flow of track `ri` of panel `pi`, when it has a flow style.
 pub fn flowStyled(pi: Parent, ri: usize) ?*const layout.model.Flow {
-    const head = app.state.model.threadHead(pi, ri);
-    const fl = app.state.model.trackFlow(head.parent, head.region) orelse return null;
-    if (fl.style == .none or app.state.model.styleIndex(fl.style) == null) return null;
+    const head = doc.state.model.threadHead(pi, ri);
+    const fl = doc.state.model.trackFlow(head.parent, head.region) orelse return null;
+    if (fl.style == .none or doc.state.model.styleIndex(fl.style) == null) return null;
     return fl;
 }
 
 /// The template flow `fl` takes its styles from, if it has one.
 fn flowTemplate(fl: *const layout.model.Flow) ?layout.model.StyleTemplate {
-    return if (app.state.model.styleTemplate(fl.template)) |t| t.* else null;
+    return if (doc.state.model.styleTemplate(fl.template)) |t| t.* else null;
 }
 
 /// What a flow overrides of its template.
@@ -518,7 +519,7 @@ const Overrides = struct {
 };
 
 fn flowOverrides(fl: *const layout.model.Flow) Overrides {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const t = flowTemplate(fl) orelse return .{};
     const para = if (fl.paragraph_default == t.paragraph) false else if (fl.paragraph_default) |own| (if (t.paragraph) |tp| (if (m.paraStyle(own)) |a| (if (m.paraStyle(tp)) |b| !paraSame(a.*, b.*) else true) else false) else true) else true;
     return .{
@@ -540,7 +541,7 @@ fn paraSame(a: layout.model.ParagraphStyle, b: layout.model.ParagraphStyle) bool
 /// Flow `fid`'s own text style: made (based on its template's, joined to
 /// the step under way) when it takes the template's.
 fn flowOwnText(fid: layout.model.ObjectId) !layout.model.StyleId {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const fl = &m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
     const t = flowTemplate(fl) orelse return fl.style;
     if (fl.style != t.text) return fl.style;
@@ -549,17 +550,17 @@ fn flowOwnText(fid: layout.model.ObjectId) !layout.model.StyleId {
     // One made for it before and since let go, else a new one.
     const own = blk: {
         for (m.styles.items) |st| if (st.base == t.text and std.mem.eql(u8, st.name, name)) break :blk st.id;
-        break :blk try app.hist.join(m, .deriveStyle, .{ t.text, name });
+        break :blk try doc.hist.join(m, .deriveStyle, .{ t.text, name });
     };
     const f2 = m.flows.items[m.flowIndex(fid).?];
-    _ = try app.hist.join(m, .setFlowStyle, .{ fid, own, f2.paragraph_default, f2.leading, f2.template });
+    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, own, f2.paragraph_default, f2.leading, f2.template });
     return own;
 }
 
 /// Flow `fid`'s own paragraph style: a copy of its template's, made
 /// (joined to the step under way) when it takes the template's.
 fn flowOwnParagraph(fid: layout.model.ObjectId) !?layout.model.ParaId {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const fl = &m.flows.items[m.flowIndex(fid) orelse return error.NoSuchObject];
     const t = flowTemplate(fl) orelse return fl.paragraph_default;
     if (fl.paragraph_default != t.paragraph) return fl.paragraph_default;
@@ -568,10 +569,10 @@ fn flowOwnParagraph(fid: layout.model.ObjectId) !?layout.model.ParaId {
     const name = std.fmt.bufPrint(&nb, "{s} paragraph", .{fl.name}) catch "Flow paragraph";
     const own = blk: {
         for (m.paragraph_styles.items) |ps| if (std.mem.eql(u8, ps.name, name)) break :blk ps.id;
-        break :blk try app.hist.join(m, .copyParagraphStyle, .{ src, name });
+        break :blk try doc.hist.join(m, .copyParagraphStyle, .{ src, name });
     };
     const f2 = m.flows.items[m.flowIndex(fid).?];
-    _ = try app.hist.join(m, .setFlowStyle, .{ fid, f2.style, @as(?layout.model.ParaId, own), f2.leading, f2.template });
+    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, f2.style, @as(?layout.model.ParaId, own), f2.leading, f2.template });
     return own;
 }
 
@@ -579,7 +580,7 @@ fn flowOwnParagraph(fid: layout.model.ObjectId) !?layout.model.ParaId {
 /// paragraph settings, shared by every flow made from it (those that
 /// override one keep their own).
 pub fn templateProperties(id: layout.model.ObjectId) !void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const t = (m.styleTemplate(id) orelse return).*;
     if (app.textProp("Name", t.name, 1)) |name| _ = try app.act(.renameStyleTemplate, .{ id, name });
     if (m.styleIndex(t.text)) |si| app.propText("Text style", "{s}", .{m.styles.items[si].name}, 2);
@@ -612,9 +613,9 @@ pub fn templateProperties(id: layout.model.ObjectId) !void {
 /// The track the flow-style buttons act on: the context's, else the
 /// flow cursor's.
 fn flowStyleTrack() ?struct { Parent, usize } {
-    return switch (app.state.context) {
+    return switch (doc.state.context) {
         .region => |r| .{ r.parent, r.region },
-        else => if (app.track_cursor) |c| .{ c.parent, c.region } else null,
+        else => if (doc.track_cursor) |c| .{ c.parent, c.region } else null,
     };
 }
 
@@ -658,22 +659,22 @@ pub fn flowStyleUpdateAll() void {
 }
 
 fn updateTemplate(fid: layout.model.ObjectId, t: layout.model.StyleTemplate) !void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const f = m.flows.items[m.flowIndex(fid) orelse return];
-    app.hist.beginStep();
+    doc.hist.beginStep();
     if (f.style != t.text) {
         const own = m.textStyle(f.style).*;
-        if (own.em_size) |em| try app.hist.join(m, .setEmSize, .{ t.text, em }) else try app.hist.join(m, .setCapHeight, .{ t.text, own.cap_height });
+        if (own.em_size) |em| try doc.hist.join(m, .setEmSize, .{ t.text, em }) else try doc.hist.join(m, .setCapHeight, .{ t.text, own.cap_height });
     }
     if (f.paragraph_default) |pid| if (t.paragraph) |tp| if (pid != tp) {
         if (m.paraStyle(pid)) |own| if (m.paraStyle(tp)) |shared| {
             var ps = own.*;
             ps.name = shared.name;
-            _ = try app.hist.join(m, .setParagraphStyle, .{ tp, ps });
+            _ = try doc.hist.join(m, .setParagraphStyle, .{ tp, ps });
         };
     };
-    if (f.leading) |l| _ = try app.hist.join(m, .setTemplateLeading, .{ t.id, @as(?layout.model.Leading, l) });
-    _ = try app.hist.join(m, .setFlowStyle, .{ fid, t.text, t.paragraph, @as(?layout.model.Leading, null), t.id });
+    if (f.leading) |l| _ = try doc.hist.join(m, .setTemplateLeading, .{ t.id, @as(?layout.model.Leading, l) });
+    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, t.text, t.paragraph, @as(?layout.model.Leading, null), t.id });
 }
 
 /// A new style template from the flow's style; the flow then takes it.
@@ -688,7 +689,7 @@ pub fn flowStyleSaveTemplate() void {
 }
 
 fn saveTemplate(fid: layout.model.ObjectId) !void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const f = m.flows.items[m.flowIndex(fid) orelse return];
     const lead = m.flowLeading(&f);
     var nb: [32]u8 = undefined;
@@ -696,9 +697,9 @@ fn saveTemplate(fid: layout.model.ObjectId) !void {
     var b1: [64]u8 = undefined;
     const text = try app.act(.copyStyle, .{ f.style, std.fmt.bufPrint(&b1, "{s} text", .{tname}) catch "Template text" });
     var b2: [64]u8 = undefined;
-    const para: ?layout.model.ParaId = if (f.paragraph_default) |p| try app.hist.join(m, .copyParagraphStyle, .{ p, std.fmt.bufPrint(&b2, "{s} paragraph", .{tname}) catch "Template paragraph" }) else null;
-    const tid = try app.hist.join(m, .addStyleTemplate, .{ tname, text, para, lead });
-    _ = try app.hist.join(m, .setFlowStyle, .{ fid, text, para, @as(?layout.model.Leading, null), tid });
+    const para: ?layout.model.ParaId = if (f.paragraph_default) |p| try doc.hist.join(m, .copyParagraphStyle, .{ p, std.fmt.bufPrint(&b2, "{s} paragraph", .{tname}) catch "Template paragraph" }) else null;
+    const tid = try doc.hist.join(m, .addStyleTemplate, .{ tname, text, para, lead });
+    _ = try doc.hist.join(m, .setFlowStyle, .{ fid, text, para, @as(?layout.model.Leading, null), tid });
 }
 
 /// The flow style: its template (choosing another takes that one's
@@ -709,7 +710,7 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
     const fl = flowStyled(pi, ri) orelse return;
     const saved_group = app.pushGroup("flow-style");
     defer app.popGroup(saved_group);
-    const m = &app.state.model;
+    const m = &doc.state.model;
     app.heading("Flow style", .{}, 3000);
     // Its own box: the fields it shares with Text style and Paragraph
     // keep ids apart from theirs.
@@ -743,7 +744,7 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
     app.actionButton(@src(), "flow-style.save-as-template", null, 0, .{ .expand = .horizontal, .id_extra = 3006 });
     // Its text size: an override makes it a text style of its own.
     if (styleSizeFields(fl.style, false, o.size)) |e| {
-        app.hist.beginStep();
+        doc.hist.beginStep();
         const own = try flowOwnText(fid);
         try joinSize(own, e);
         return;
@@ -775,10 +776,10 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
         var ps = p.*;
         const ref: ?*const layout.model.ParagraphStyle = if (t) |tt| (if (tt.paragraph) |tp| m.paraStyle(tp) else null) else null;
         if (style_props.paragraphFields(&ps, 2000, ref)) {
-            app.hist.beginStep();
+            doc.hist.beginStep();
             const own = (try flowOwnParagraph(fid)) orelse return;
             ps.name = (m.paraStyle(own) orelse return).name;
-            _ = try app.hist.join(m, .setParagraphStyle, .{ own, ps });
+            _ = try doc.hist.join(m, .setParagraphStyle, .{ own, ps });
         }
     };
 }
@@ -787,9 +788,9 @@ pub fn flowStyleProperties(pi: Parent, ri: usize) !void {
 /// its style's font size ("+2pt", "+3mm", "+10%", "120%"); "auto" for the
 /// style's own line spacing. Below it, what it comes to.
 pub fn leadingProps(pi: Parent, ri: usize) void {
-    const region = app.state.model.regionsIn(pi)[ri];
+    const region = doc.state.model.regionsIn(pi)[ri];
     const sid = region.style orelse return;
-    if (app.state.model.styleIndex(sid) == null) return;
+    if (doc.state.model.styleIndex(sid) == null) return;
     const em = style_props.styleEmMm(sid);
     if (leadingProp(app.asElement("track.leading"), region.leading, em, 4)) |edit| switch (edit) {
         .auto => if (app.styleLinePitch(sid)) |p| app.act(.setLeading, .{ pi, ri, null, p }) catch {},
@@ -819,14 +820,14 @@ fn applySize(sid: layout.model.StyleId, e: SizeEdit) void {
         .em => |em| app.act(.setEmSize, .{ sid, em }) catch {},
         .cap => |c| app.act(.setCapHeight, .{ sid, c }) catch {},
     }
-    if (app.state.label_style == sid) app.state.label_style_set = true;
+    if (doc.state.label_style == sid) doc.state.label_style_set = true;
 }
 
 /// As `applySize`, joined to the step under way.
 fn joinSize(sid: layout.model.StyleId, e: SizeEdit) !void {
     switch (e) {
-        .em => |em| try app.hist.join(&app.state.model, .setEmSize, .{ sid, em }),
-        .cap => |c| try app.hist.join(&app.state.model, .setCapHeight, .{ sid, c }),
+        .em => |em| try doc.hist.join(&doc.state.model, .setEmSize, .{ sid, em }),
+        .cap => |c| try doc.hist.join(&doc.state.model, .setCapHeight, .{ sid, c }),
     }
 }
 
@@ -834,8 +835,8 @@ fn joinSize(sid: layout.model.StyleId, e: SizeEdit) !void {
 /// `marked`: both shown as overrides.
 fn styleSizeFields(sid: layout.model.StyleId, default: bool, marked: ?bool) ?SizeEdit {
     var edit: ?SizeEdit = null;
-    const style = app.state.model.textStyle(sid).*;
-    const ctx = if (app.state.labels) |*l| l.context(sid) else null;
+    const style = doc.state.model.textStyle(sid).*;
+    const ctx = if (doc.state.labels) |*l| l.context(sid) else null;
     const cap = if (ctx) |c| c.cap_height else style.cap_height;
     const em_mm = style.em_size orelse if (ctx) |c| cap * @as(f64, @floatFromInt(c.text.upem)) / layout.legend.capUnits(c.text) else cap / layout.model.cap_per_em;
     const by_em = style.em_size != null;
@@ -878,7 +879,7 @@ fn leadingProp(name: []const u8, lead: ?layout.model.Leading, em: ?f64, n: usize
 /// track comes in it, what it continues and goes on into, and buttons to
 /// join a track after it or take it out of its flow.
 pub fn threadProperties(pi: Parent, ri: usize) void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const before = m.threadBefore(pi, ri);
     const after = m.threadAfter(pi, ri);
     var buf: [160]u8 = undefined;
@@ -938,10 +939,10 @@ pub fn flowsProperties() void {
     const saved_group = app.pushGroup("flows");
     defer app.popGroup(saved_group);
     var unplaced: usize = 0;
-    for (app.state.model.flows.items) |f| {
+    for (doc.state.model.flows.items) |f| {
         if (f.tracks.items.len == 0) unplaced += 1;
     }
-    app.propText("Flows", "{d}", .{app.state.model.flows.items.len}, 1);
+    app.propText("Flows", "{d}", .{doc.state.model.flows.items.len}, 1);
     app.propText("Unplaced", "{d}", .{unplaced}, 2);
     app.actionButton(@src(), "flows.new", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
@@ -951,7 +952,7 @@ pub fn flowsProperties() void {
 pub fn flowProperties(id: layout.model.ObjectId) void {
     const saved_group = app.pushGroup("flow");
     defer app.popGroup(saved_group);
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const fi = m.flowIndex(id) orelse return;
     const f = m.flows.items[fi];
     {
@@ -1004,8 +1005,8 @@ pub fn flowProperties(id: layout.model.ObjectId) void {
     }
     app.actionButton(@src(), "flow.open", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     if (!f.first_order) app.actionButton(@src(), "flow.make-independent", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    if (app.flow_remove_armed != null and app.flow_remove_armed.? != id) app.flow_remove_armed = null;
-    const armed = app.flow_remove_armed != null;
+    if (doc.flow_remove_armed != null and doc.flow_remove_armed.? != id) doc.flow_remove_armed = null;
+    const armed = doc.flow_remove_armed != null;
     app.actionButton(@src(), "flow.remove", if (armed) "Remove it and all it holds: press again" else "Remove flow", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -1025,5 +1026,5 @@ pub fn galleyProperties(pi: Parent, ri: usize) void {
             if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 3 })) setFlowEditorMarkup(@fromBackingInt(@intCast(choice)));
         }
     }
-    if (app.state.model.trackFlow(pi, ri)) |f| flowProperties(f.id);
+    if (doc.state.model.trackFlow(pi, ri)) |f| flowProperties(f.id);
 }

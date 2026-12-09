@@ -8,6 +8,7 @@ const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const gen_objects = @import("../gen_objects.zig");
+const doc = @import("../doc.zig");
 
 /// What a 3D mesh shows: a manufacturing plan's parts as it makes them,
 /// or a canvas's panels in depth (their own design: `fab.depth`), the
@@ -65,7 +66,7 @@ pub fn clearMeshes() void {
 
 /// Part `pi`'s fabrication steps as plan `plan` makes them (`fab.madeBy`).
 pub fn planSteps(a: std.mem.Allocator, plan: manufacture.Plan, pi: usize) ![]const layout.fab.Step {
-    return layout.fab.madeBy(a, &app.state.model, plan, null, pi, app.placedOf(.{ .panel = pi }) orelse return &.{}, app.faceTable());
+    return layout.fab.madeBy(a, &doc.state.model, plan, null, pi, app.placedOf(.{ .panel = pi }) orelse return &.{}, app.faceTable());
 }
 
 /// A 3D build in the background: the slabs made here, OCCT's sweeping and
@@ -261,14 +262,14 @@ pub fn refFile(a: std.mem.Allocator, ref: layout.model.Reference3d) []const u8 {
 
 pub fn refPath(a: std.mem.Allocator, path: []const u8) []const u8 {
     if (std.fs.path.isAbsolute(path)) return path;
-    const doc = app.fonts_from orelse app.file_path orelse return path;
-    const dir = std.fs.path.dirname(doc) orelse return path;
+    const doc_path = doc.fonts_from orelse doc.file_path orelse return path;
+    const dir = std.fs.path.dirname(doc_path) orelse return path;
     return std.fs.path.join(a, &.{ dir, path }) catch path;
 }
 
 /// Whether any of panel `pi`'s tiles carries a 3D reference.
 pub fn panelCarriesSolids(pi: usize) bool {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const placed = app.placedOf(.{ .panel = pi }) orelse return false;
     for (placed.tiles) |pt| {
         const ti = m.tileIndex(pt.id) orelse continue;
@@ -282,7 +283,7 @@ pub fn panelCarriesSolids(pi: usize) bool {
 /// The 3D references panel `pi`'s tiles carry (their prototypes' solids
 /// for their sizes), each centred on its tile's body, standing at `z`.
 fn tileInstances(a: std.mem.Allocator, pi: usize, z: f64, into: *std.ArrayList(RefInstance)) !void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const placed = app.placedOf(.{ .panel = pi }) orelse return;
     const o = app.panelOrigin(pi);
     for (placed.tiles) |pt| {
@@ -340,7 +341,7 @@ fn meshJobCollect() void {
     const used = if (sl.src != null and sl.src.?.eql(job.src)) sl.used else mesh_tick;
     sl.clear();
     sl.* = .{ .arena = job.arena, .src = job.src, .mesh = job.result, .rev = job.rev, .gen = job.gen, .ms = job.ms, .failed = job.failed, .used = used };
-    app.state.gpa.destroy(job);
+    doc.state.gpa.destroy(job);
     mesh_job = null;
 }
 
@@ -350,7 +351,7 @@ fn meshJobWait() void {
     if (job.thread) |t| t.join();
     job.result.freeSolids();
     job.arena.deinit();
-    app.state.gpa.destroy(job);
+    doc.state.gpa.destroy(job);
     mesh_job = null;
 }
 
@@ -360,20 +361,20 @@ fn meshJobWait() void {
 /// document is edited. Null before the first is built (see
 /// `meshBuilding`). `tolerance`: OCCT's mesh deflection, mm.
 pub fn sourceMesh(src: MeshSource, tolerance: f64) ?*const MeshSlot {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     meshJobCollect();
     mesh_tick += 1;
     const slot = meshSlotOf(src);
     if (slot) |sl| {
         sl.used = mesh_tick;
-        if (sl.gen == app.doc_generation and sl.rev == m.revision) return sl;
+        if (sl.gen == doc.doc_generation and sl.rev == m.revision) return sl;
     }
     // One build at a time: a newer one starts when it is done.
-    if (mesh_job == null and app.state.placed_rev == m.revision) startMeshJob(src, tolerance);
+    if (mesh_job == null and doc.state.placed_rev == m.revision) startMeshJob(src, tolerance);
     if (mesh_job != null) dvui.refresh(null, @src(), null);
     meshJobCollect();
     const got = meshSlotOf(src) orelse return null;
-    return if (got.gen == app.doc_generation) got else null;
+    return if (got.gen == doc.doc_generation) got else null;
 }
 
 /// Panel `pi`'s steps simplified for viewing and added to `parts`, with
@@ -403,9 +404,9 @@ fn meshPart(a: std.mem.Allocator, pi: usize, exact: []const layout.fab.Slab, tol
 
 /// Starts building source `src`'s mesh in the background.
 fn startMeshJob(src: MeshSource, tolerance: f64) void {
-    const m = &app.state.model;
-    const job = app.state.gpa.create(MeshJob) catch return;
-    job.* = .{ .arena = .init(std.heap.c_allocator), .src = src, .rev = m.revision, .gen = app.doc_generation, .tolerance = tolerance, .parts = &.{} };
+    const m = &doc.state.model;
+    const job = doc.state.gpa.create(MeshJob) catch return;
+    job.* = .{ .arena = .init(std.heap.c_allocator), .src = src, .rev = m.revision, .gen = doc.doc_generation, .tolerance = tolerance, .parts = &.{} };
     const a = job.arena.allocator();
     var parts: std.ArrayList(@typeInfo(@TypeOf(job.parts)).pointer.child) = .empty;
     var instances: std.ArrayList(RefInstance) = .empty;

@@ -16,6 +16,7 @@ const flow_edit = @import("flow_edit.zig");
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const app = @import("main.zig");
+const doc = @import("doc.zig");
 
 /// The Browser's modes, atop it in developer mode: the document's tree, or
 /// the inspector (the owner, 2026-12-05: the inspector is the Browser's
@@ -115,8 +116,8 @@ pub fn treeContent() void {
     var body = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both });
     defer body.deinit();
     tree_box_id = body.data().id;
-    if (tree_seen == null or !tree_seen.?.eql(app.state.context)) {
-        tree_seen = app.state.context;
+    if (tree_seen == null or !tree_seen.?.eql(doc.state.context)) {
+        tree_seen = doc.state.context;
         tree_scroll_due = true;
     }
     tree_rows.clearRetainingCapacity();
@@ -125,23 +126,23 @@ pub fn treeContent() void {
     // listed with its state swapped in. A choice in a part not current
     // makes it current.
     projectRow();
-    const was = app.cur_part;
-    defer app.switchPart(was);
-    for (0..app.open_parts.items.len) |j| {
-        app.switchPart(j);
+    const was = doc.cur_part;
+    defer doc.switchPart(was);
+    for (0..doc.open_parts.items.len) |j| {
+        doc.switchPart(j);
         tree_part_current = j == was;
         if (tree_part_current) tree_sel_len = selPath(&tree_sel_path).len;
         @memset(&tree_chain, 0);
         @memset(&tree_vis_chain, 0);
         // Under the project.
-        var pb = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = app.open_parts.items[j].id, .margin = .{ .x = 14 } });
+        var pb = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .id_extra = doc.open_parts.items[j].id, .margin = .{ .x = 14 } });
         defer pb.deinit();
-        const before = app.state.context;
+        const before = doc.state.context;
         partTree();
-        if (j != was and !app.state.context.eql(before)) app.part_to_activate = app.open_parts.items[j].id;
+        if (j != was and !doc.state.context.eql(before)) app.part_to_activate = doc.open_parts.items[j].id;
     }
     // Graven's own, not the project's: after the parts, at the top level.
-    app.switchPart(was);
+    doc.switchPart(was);
     tree_part_current = true;
     @memset(&tree_chain, 0);
     @memset(&tree_vis_chain, 0);
@@ -232,46 +233,46 @@ var tree_part_current = true;
 fn partTree() void {
     // The file holds everything: its worksheet, and the tile prototypes its
     // tiles are made from.
-    if (!treeNode(.file, app.state.file_name, 0, true, !app.state.file_name_set)) return;
+    if (!treeNode(.file, doc.state.file_name, 0, true, !doc.state.file_name_set)) return;
     worksheetTree();
-    if (treeNode(.prototypes, "Tile prototypes", 1, app.state.model.prototypes.items.len > 0, false)) {
-        for (app.state.model.prototypes.items) |p| _ = treeNode(.{ .prototype = p.id }, p.name, 2, false, false);
+    if (treeNode(.prototypes, "Tile prototypes", 1, doc.state.model.prototypes.items.len > 0, false)) {
+        for (doc.state.model.prototypes.items) |p| _ = treeNode(.{ .prototype = p.id }, p.name, 2, false, false);
     }
     // Always listed: a document's styles are made here.
-    if (treeNode(.styles, "Text styles", 1, app.state.model.styles.items.len > 0, false)) {
-        for (app.state.model.styles.items) |st| _ = treeNode(.{ .style = st.id }, st.name, 2, false, false);
+    if (treeNode(.styles, "Text styles", 1, doc.state.model.styles.items.len > 0, false)) {
+        for (doc.state.model.styles.items) |st| _ = treeNode(.{ .style = st.id }, st.name, 2, false, false);
     }
     // What new flows' styles are copied from.
-    if (app.state.model.templates.items.len > 0) if (treeNode(.templates, "Style templates", 1, true, false)) {
-        for (app.state.model.templates.items) |t| _ = treeNode(.{ .template = t.id }, t.name, 2, false, false);
+    if (doc.state.model.templates.items.len > 0) if (treeNode(.templates, "Style templates", 1, true, false)) {
+        for (doc.state.model.templates.items) |t| _ = treeNode(.{ .template = t.id }, t.name, 2, false, false);
     };
     // Always listed: how panels are made is chosen here.
-    if (treeNode(.processes, "Processes", 1, app.state.model.processes.items.len > 0, false)) {
-        for (app.state.model.processes.items) |pr| _ = treeNode(.{ .process = pr.id }, pr.profile.name, 2, false, false);
+    if (treeNode(.processes, "Processes", 1, doc.state.model.processes.items.len > 0, false)) {
+        for (doc.state.model.processes.items) |pr| _ = treeNode(.{ .process = pr.id }, pr.profile.name, 2, false, false);
     }
     // Always listed: how the document's products are made.
-    if (treeNode(.plans, "Manufacturing plans", 1, app.state.model.plans.items.len > 0, false)) {
-        for (app.state.model.plans.items) |pl| _ = treeNode(.{ .plan = pl.id }, pl.name, 2, false, false);
+    if (treeNode(.plans, "Manufacturing plans", 1, doc.state.model.plans.items.len > 0, false)) {
+        for (doc.state.model.plans.items) |pl| _ = treeNode(.{ .plan = pl.id }, pl.name, 2, false, false);
     }
-    if (treeNode(.materials, "Materials", 1, app.state.model.materials.items.len > 0, false)) {
-        for (app.state.model.materials.items) |mt| _ = treeNode(.{ .material = mt.id }, mt.material.name, 2, false, false);
+    if (treeNode(.materials, "Materials", 1, doc.state.model.materials.items.len > 0, false)) {
+        for (doc.state.model.materials.items) |mt| _ = treeNode(.{ .material = mt.id }, mt.material.name, 2, false, false);
     }
-    if (app.state.model.sketches.items.len > 0) if (treeNode(.sketches, "Sketches", 1, true, false)) {
-        for (app.state.model.sketches.items, 0..) |sk, i| {
+    if (doc.state.model.sketches.items.len > 0) if (treeNode(.sketches, "Sketches", 1, true, false)) {
+        for (doc.state.model.sketches.items, 0..) |sk, i| {
             // What its own space holds (a caption's track) is listed
             // under it: whatever is made can be chosen again.
-            const home = app.state.model.homeOf(sk.id);
+            const home = doc.state.model.homeOf(sk.id);
             const pi: Parent = .{ .space = home orelse 0 };
-            const in_home = home != null and (app.state.model.regionsIn(pi).len > 0 or app.state.model.gridsIn(pi).len > 0);
+            const in_home = home != null and (doc.state.model.regionsIn(pi).len > 0 or doc.state.model.gridsIn(pi).len > 0);
             // Its drawings (figures over it) too: chosen here, they are
             // what Insert figure places. Also listed under Figures.
             var drawings: usize = 0;
-            for (app.state.model.figures.items) |f| {
+            for (doc.state.model.figures.items) |f| {
                 if (f.sketch == sk.id) drawings += 1;
             }
             const holds = in_home or drawings > 0;
             if (treeNode(.{ .sketch_def = i }, sk.name, 2, holds, sk.default_name) and holds) {
-                for (app.state.model.figures.items, 0..) |f, fi| {
+                for (doc.state.model.figures.items, 0..) |f, fi| {
                     if (f.sketch != sk.id) continue;
                     // Salted: the same drawing also has a row under Figures.
                     _ = treeNodeSalted(.{ .figure_def = fi }, f.name, 3, false, f.default_name, 0x5f20);
@@ -281,20 +282,20 @@ fn partTree() void {
         }
     };
     // Always listed: where figures are imported into.
-    if (treeNode(.figures, "Figures", 1, app.state.model.figures.items.len > 0, false)) {
-        for (app.state.model.figures.items, 0..) |f, i| _ = treeNode(.{ .figure_def = i }, f.name, 2, false, f.default_name);
+    if (treeNode(.figures, "Figures", 1, doc.state.model.figures.items.len > 0, false)) {
+        for (doc.state.model.figures.items, 0..) |f, i| _ = treeNode(.{ .figure_def = i }, f.name, 2, false, f.default_name);
     }
-    if (app.state.model.image_files.items.len > 0) if (treeNode(.image_files, "Images", 1, true, false)) {
-        for (app.state.model.image_files.items, 0..) |f, i| _ = treeNode(.{ .image_file = i }, f.name, 2, false, false);
+    if (doc.state.model.image_files.items.len > 0) if (treeNode(.image_files, "Images", 1, true, false)) {
+        for (doc.state.model.image_files.items, 0..) |f, i| _ = treeNode(.{ .image_file = i }, f.name, 2, false, false);
     };
     // Always listed: where 3D references are added.
-    if (treeNode(.references3d, "3D references", 1, app.state.model.references3d.items.len > 0, false)) {
-        for (app.state.model.references3d.items, 0..) |r, i| _ = treeNode(.{ .reference3d = i }, r.name, 2, false, false);
+    if (treeNode(.references3d, "3D references", 1, doc.state.model.references3d.items.len > 0, false)) {
+        for (doc.state.model.references3d.items, 0..) |r, i| _ = treeNode(.{ .reference3d = i }, r.name, 2, false, false);
     }
     // Every constraint, wherever it is and whether what it names is still
     // there (the owner, 2026-11-24): one place to choose any of them.
-    if (app.state.model.constraints.items.len > 0) if (treeNode(.constraints, "Constraints", 1, true, false)) {
-        for (app.state.model.constraints.items) |c| {
+    if (doc.state.model.constraints.items.len > 0) if (treeNode(.constraints, "Constraints", 1, true, false)) {
+        for (doc.state.model.constraints.items) |c| {
             var b: [300]u8 = undefined;
             _ = treeNode(.{ .constraint = c.id }, app.constraintText(&b, c), 2, false, false);
         }
@@ -305,16 +306,16 @@ fn partTree() void {
     // own flow is its track's, not listed here (an unplaced one is: its
     // track has gone). Always listed: where new flows are made.
     var listed: usize = 0;
-    for (app.state.model.flows.items) |f| {
+    for (doc.state.model.flows.items) |f| {
         if (f.first_order or f.tracks.items.len == 0) listed += 1;
     }
     if (treeNode(.flows, "Flows", 1, listed > 0, false)) {
-        for (app.state.model.flows.items) |f| {
+        for (doc.state.model.flows.items) |f| {
             if (!(f.first_order or f.tracks.items.len == 0)) continue;
             var lb: [96]u8 = undefined;
             const label = if (f.tracks.items.len == 0) std.fmt.bufPrint(&lb, "{s} · unplaced", .{f.name}) catch f.name else f.name;
             if (!treeNodeSalted(.{ .flow = f.id }, label, 2, f.tracks.items.len > 0, false, 0)) continue;
-            for (f.tracks.items) |tid| if (app.state.model.trackById(tid)) |t| {
+            for (f.tracks.items) |tid| if (doc.state.model.trackById(tid)) |t| {
                 var tb: [160]u8 = undefined;
                 const name = trackPlaceLabel(&tb, t);
                 // Salted: the same track also has a row on its panel.
@@ -384,7 +385,7 @@ pub fn tableLayoutProps(t: *layout.model.TileTable, n: usize) bool {
 /// The pen tables' rules are drawn in: the document's first stroke style,
 /// else a new hairline one.
 pub fn tablePen() layout.model.ObjectId {
-    if (app.state.model.stroke_styles.items.len > 0) return app.state.model.stroke_styles.items[0].id;
+    if (doc.state.model.stroke_styles.items.len > 0) return doc.state.model.stroke_styles.items[0].id;
     return app.act(.addStrokeStyle, .{ "Table rule", layout.figure.Stroke{ .color = .{ .r = 0x1d, .g = 0x1d, .b = 0x1b }, .width = 0.25 } }) catch .none;
 }
 
@@ -393,7 +394,7 @@ pub fn tablePen() layout.model.ObjectId {
 pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
     const saved_group = app.pushGroup("table");
     defer app.popGroup(saved_group);
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const t = for (m.tablesIn(parent)) |ct| {
         if (ct.id == id) break ct;
     } else return;
@@ -437,9 +438,9 @@ pub fn canvasTableProperties(parent: Parent, id: layout.model.ObjectId) void {
 /// A track's name with where it is: its panel's name, unless it lies on
 /// the canvas or a frame itself.
 pub fn trackPlaceLabel(buf: []u8, t: layout.model.TrackRef) []const u8 {
-    const name = app.state.model.regionsIn(t.parent)[t.region].name;
+    const name = doc.state.model.regionsIn(t.parent)[t.region].name;
     const pi = t.parent.panelIndex() orelse return name;
-    return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, app.state.model.panels.items[pi].name }) catch name;
+    return std.fmt.bufPrint(buf, "{s} (on {s})", .{ name, doc.state.model.panels.items[pi].name }) catch name;
 }
 
 /// The worksheet's branch: its panels, their labels, regions, rows and
@@ -447,16 +448,16 @@ pub fn trackPlaceLabel(buf: []u8, t: layout.model.TrackRef) []const u8 {
 fn worksheetTree() void {
     // A canvas: each space (the canvas, then its frames) with its groups,
     // its loose objects and its panels.
-    if (app.state.model.spaces.items.len > 0) {
+    if (doc.state.model.spaces.items.len > 0) {
         var tb: [64]u8 = undefined;
-        for (app.state.model.spaces.items, 0..) |sp, si| {
+        for (doc.state.model.spaces.items, 0..) |sp, si| {
             // A sketch's own space is the sketch's, under Sketches; a
             // flow's, the flow's, under Flows.
             if (sp.own()) continue;
-            const title = if (app.state.model.isCanvas(si)) std.fmt.bufPrint(&tb, "Canvas, {s}", .{app.state.model.units.symbol()}) catch "Canvas" else sp.name;
+            const title = if (doc.state.model.isCanvas(si)) std.fmt.bufPrint(&tb, "Canvas, {s}", .{doc.state.model.units.symbol()}) catch "Canvas" else sp.name;
             if (!treeNode(.{ .space = si }, title, 1, true, sp.default_name)) continue;
             for (sp.groups.items) |g| {
-                if (app.state.model.parentGroup(g.id) == null) groupTree(g.id, 2);
+                if (doc.state.model.parentGroup(g.id) == null) groupTree(g.id, 2);
             }
             for (sp.views.items, 0..) |sv, vi| _ = treeNode(.{ .view = .{ .space = si, .index = vi } }, sv.name, 2, false, false);
             for (sp.images.items, 0..) |im, ii| {
@@ -468,7 +469,7 @@ fn worksheetTree() void {
                 _ = treeNode(.{ .figure_place = .{ .space = si, .index = k } }, std.fmt.bufPrint(&fb, "Figure {s}", .{fp.name}) catch fp.name, 2, false, false);
             }
             parentChildren(.{ .space = si }, 2);
-            for (app.state.model.panels.items, 0..) |panel, pi| {
+            for (doc.state.model.panels.items, 0..) |panel, pi| {
                 if (panel.space != sp.id) continue;
                 if (!treeNode(.{ .panel = pi }, panel.name, 2, hasChildren(panel), panel.default_name)) continue;
                 parentChildren(.{ .panel = pi }, 3);
@@ -476,9 +477,9 @@ fn worksheetTree() void {
         }
         return;
     }
-    const sheet = app.state.model.sheet;
-    if (!treeNode(.worksheet, sheet.name, 1, app.state.model.panels.items.len > 0, sheet.default_name)) return;
-    for (app.state.model.panels.items, 0..) |panel, pi| {
+    const sheet = doc.state.model.sheet;
+    if (!treeNode(.worksheet, sheet.name, 1, doc.state.model.panels.items.len > 0, sheet.default_name)) return;
+    for (doc.state.model.panels.items, 0..) |panel, pi| {
         if (!treeNode(.{ .panel = pi }, panel.name, 2, hasChildren(panel), panel.default_name)) continue;
         parentChildren(.{ .panel = pi }, 3);
     }
@@ -486,16 +487,16 @@ fn worksheetTree() void {
 
 /// A group in the tree: its name and size, and the groups nested in it.
 fn groupTree(id: layout.model.ObjectId, d: usize) void {
-    const g = app.state.model.group(id) orelse return;
+    const g = doc.state.model.group(id) orelse return;
     var tb: [96]u8 = undefined;
     var nested = false;
     for (g.members.items) |mb| {
-        if (app.state.model.group(mb) != null) nested = true;
+        if (doc.state.model.group(mb) != null) nested = true;
     }
     const text = std.fmt.bufPrint(&tb, "Group “{s}” ({d})", .{ g.name, g.members.items.len }) catch g.name;
     if (!treeNode(.{ .group = id }, text, d, nested, false)) return;
     for (g.members.items) |mb| {
-        if (app.state.model.group(mb) != null) groupTree(mb, d + 1);
+        if (doc.state.model.group(mb) != null) groupTree(mb, d + 1);
     }
 }
 
@@ -508,12 +509,12 @@ fn hasChildren(panel: layout.model.Panel) bool {
 fn parentChildren(pi: Parent, d: usize) void {
     var name_buf: [64]u8 = undefined;
     {
-        if (pi.panelIndex()) |pn| for (app.state.model.panels.items[pn].art.items, 0..) |pa, ai| {
+        if (pi.panelIndex()) |pn| for (doc.state.model.panels.items[pn].art.items, 0..) |pa, ai| {
             _ = treeNode(.{ .art = .{ .panel = pn, .index = ai } }, pa.name, d, false, false);
         };
-        for (app.state.model.gridsIn(pi), 0..) |g, gi| _ = treeNode(.{ .grid = .{ .parent = pi, .index = gi } }, g.name, d, false, g.default_name);
-        for (app.state.model.tablesIn(pi)) |t| _ = treeNode(.{ .table = .{ .parent = pi, .id = t.id } }, t.name, d, false, false);
-        for (app.state.model.regionsIn(pi), 0..) |region, ri| {
+        for (doc.state.model.gridsIn(pi), 0..) |g, gi| _ = treeNode(.{ .grid = .{ .parent = pi, .index = gi } }, g.name, d, false, g.default_name);
+        for (doc.state.model.tablesIn(pi)) |t| _ = treeNode(.{ .table = .{ .parent = pi, .id = t.id } }, t.name, d, false, false);
+        for (doc.state.model.regionsIn(pi), 0..) |region, ri| {
             // The rows lying in it; in a thread, numbered through the
             // thread's flow, and named by their place in this track.
             const here = flow_edit.tracksIn(pi, ri);
@@ -535,11 +536,11 @@ fn parentChildren(pi: Parent, d: usize) void {
                     if (!it.flow_parent.eql(pt.flow_parent) or it.region != flow_ri or it.segment != rowi) continue;
                     // Blanks, runs and breaks are not things to select here.
                     const id = (flow_edit.modelItem(pi, it) orelse continue).tileOf() orelse continue;
-                    if (app.state.model.proto(app.state.model.tileConst(id).prototype).spacer) continue;
-                    const t = app.state.model.tileConst(id);
-                    const tracks = app.state.model.prototypeOf(id).tracks;
+                    if (doc.state.model.proto(doc.state.model.tileConst(id).prototype).spacer) continue;
+                    const t = doc.state.model.tileConst(id);
+                    const tracks = doc.state.model.prototypeOf(id).tracks;
                     const empty: []u8 = &.{};
-                    const legend: []u8 = if (tracks.len > 0) (app.state.model.tileTrackText(dvui.currentWindow().arena(), id, tracks[0].id) catch empty) else empty;
+                    const legend: []u8 = if (tracks.len > 0) (doc.state.model.tileTrackText(dvui.currentWindow().arena(), id, tracks[0].id) catch empty) else empty;
                     // One line in the tree.
                     for (legend) |*ch| if (ch.* == '\n') {
                         ch.* = ' ';
@@ -598,7 +599,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
     const vkey = fkey ^ salt;
     const matches = filtering and std.ascii.findIgnoreCase(text, treeFilter()) != null;
     if (matches) for (tree_vis_chain[0..d]) |k| {
-        if (k != 0) tree_filter_next.put(app.state.gpa, k, {}) catch {};
+        if (k != 0) tree_filter_next.put(doc.state.gpa, k, {}) catch {};
     };
     tree_chain[d] = fkey;
     @memset(tree_chain[d + 1 ..], 0);
@@ -609,8 +610,8 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
     // The row that holds the context, while it is closed: where the
     // context is, derived from it each frame.
     const holds = has_children and !open and tree_part_current and selPathHas(fkey);
-    const selected = app.state.context.eql(ctx);
-    if (tree_part_current) tree_rows.append(app.state.gpa, .{ .ctx = ctx, .fkey = fkey, .depth = depth, .has_children = has_children, .open = open, .match = matches }) catch {};
+    const selected = doc.state.context.eql(ctx);
+    if (tree_part_current) tree_rows.append(doc.state.gpa, .{ .ctx = ctx, .fkey = fkey, .depth = depth, .has_children = has_children, .open = open, .match = matches }) catch {};
     var row = dvui.box(@src(), .{ .dir = .horizontal }, treerow.rowOptions(depth, id, if (selected) app.colors.accent_tint else if (holds) dvui.themeGet().focus.opacity(0.16) else null));
     defer row.deinit();
     if ((selected or holds) and tree_scroll_due) {
@@ -628,7 +629,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
     } else treerow.noChevron();
     const flagged = switch (ctx) {
         .panel => |pi| app.panelIssue(pi) != null,
-        .constraint => |cid| if (app.constraintById(cid)) |c| constrain.abandoned(&app.state.model, c) or app.constraintIssue(cid) != null else false,
+        .constraint => |cid| if (app.constraintById(cid)) |c| constrain.abandoned(&doc.state.model, c) or app.constraintIssue(cid) != null else false,
         else => false,
     };
     var label_wd: dvui.WidgetData = undefined;
@@ -695,7 +696,7 @@ fn rowKind(ctx: app.Context) []const u8 {
 /// How many objects a Browser row holds, where it is a list or a
 /// container; null where that says nothing (a style, a tile).
 fn insideCount(ctx: app.Context) ?usize {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     return switch (ctx) {
         .sketches => m.sketches.items.len,
         .figures => m.figures.items.len,
@@ -739,7 +740,7 @@ var tree_click: struct { key: u64 = 0, ms: i64 = 0 } = .{};
 /// lies, the Browser keeping the keyboard (Enter hands it to the canvas;
 /// keys it does not take, Delete among them, still reach the canvas).
 fn chooseInBrowser(ctx: app.Context) void {
-    app.state.context = ctx;
+    doc.state.context = ctx;
     app.bringUpContext(ctx);
     focusBrowser();
 }
@@ -775,7 +776,7 @@ var tree_vis_chain: [16]u64 = @splat(0);
 /// A node's own key for its fold: by the object's id where it has one, so a
 /// fold stays with its object when others before it go.
 pub fn foldKey(ctx: app.Context) u64 {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     var h: std.hash.Wyhash = .init(0xf01d);
     switch (ctx) {
         .panel => |pi| if (pi < m.panels.items.len and m.panels.items[pi].id != .none) {
@@ -805,8 +806,8 @@ pub fn foldKey(ctx: app.Context) u64 {
 }
 
 fn regionId(p: Parent, region: usize) ?layout.model.ObjectId {
-    if (!app.state.model.hasParent(p)) return null;
-    const rs = app.state.model.regionsIn(p);
+    if (!doc.state.model.hasParent(p)) return null;
+    const rs = doc.state.model.regionsIn(p);
     if (region >= rs.len or rs[region].id == .none) return null;
     return rs[region].id;
 }
@@ -826,13 +827,13 @@ fn foldDefault(ctx: app.Context) bool {
 fn foldOpen(fkey: u64, depth: usize, default: bool) bool {
     var open = default;
     var at: u64 = 0;
-    if (app.state.expanded.get(fkey)) |f| if (f.at > 0) {
+    if (doc.state.expanded.get(fkey)) |f| if (f.at > 0) {
         open = f.open;
         at = f.at;
     };
     for (tree_chain[0..@min(depth, tree_chain.len)]) |k| {
         if (k == 0) continue;
-        const f = app.state.expanded.get(k) orelse continue;
+        const f = doc.state.expanded.get(k) orelse continue;
         if (f.branch_at > at) {
             open = f.branch_open;
             at = f.branch_at;
@@ -845,7 +846,7 @@ fn foldOpen(fkey: u64, depth: usize, default: bool) bool {
 /// `branch`.
 fn setFold(fkey: u64, open: bool, branch: bool) void {
     fold_clock += 1;
-    const gop = app.state.expanded.getOrPut(app.state.gpa, fkey) catch return;
+    const gop = doc.state.expanded.getOrPut(doc.state.gpa, fkey) catch return;
     if (!gop.found_existing) gop.value_ptr.* = .{};
     gop.value_ptr.open = open;
     gop.value_ptr.at = fold_clock;
@@ -869,10 +870,10 @@ fn selPath(buf: []u64) []u64 {
         }
     }.f;
     add(buf, &n, .file);
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const ParentPath = struct {
         fn of(b: []u64, len: *usize, p: Parent) void {
-            const mm = &app.state.model;
+            const mm = &doc.state.model;
             if (!mm.hasParent(p)) return;
             add(b, len, .worksheet);
             switch (p) {
@@ -884,7 +885,7 @@ fn selPath(buf: []u64) []u64 {
             }
         }
     };
-    switch (app.state.context) {
+    switch (doc.state.context) {
         .tile => |t| if (app.findTile(t)) |f| {
             ParentPath.of(buf, &n, f.parent);
             add(buf, &n, .{ .region = .{ .parent = f.parent, .region = f.tile.region } });
@@ -954,7 +955,7 @@ pub fn collapseBrowser() void {
     setFold(top, false, true);
     setFold(top, true, false);
     setFold(foldKey(.worksheet), true, false);
-    for (0..app.state.model.spaces.items.len) |si| setFold(foldKey(.{ .space = si }), true, false);
+    for (0..doc.state.model.spaces.items.len) |si| setFold(foldKey(.{ .space = si }), true, false);
     tree_scroll_due = true;
 }
 
@@ -998,7 +999,7 @@ fn treeFilter() []const u8 {
 /// The row the Browser's keys start from: the context's, else the closed
 /// row holding it.
 fn browserCurrent() ?usize {
-    for (tree_rows.items, 0..) |r, i| if (r.ctx.eql(app.state.context)) return i;
+    for (tree_rows.items, 0..) |r, i| if (r.ctx.eql(doc.state.context)) return i;
     for (tree_rows.items, 0..) |r, i| if (r.has_children and !r.open and selPathHas(r.fkey)) return i;
     return null;
 }

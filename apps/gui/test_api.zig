@@ -21,13 +21,14 @@ const flow_edit = @import("flow_edit.zig");
 const eq_edit = @import("eq_edit.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
+const doc = @import("doc.zig");
 
 /// For the GUI's tests (harness_test.zig), which run Graven's frames under
 /// DVUI's testing backend and drive its widgets by tag: the model and
 /// history as they stand.
 pub const testing_api = struct {
     pub fn model() *Model {
-        return &app.state.model;
+        return &doc.state.model;
     }
     /// Whether the Browser's row for the context is shown, or else which
     /// closed row it marks as holding it (its fold key; null: none).
@@ -42,13 +43,13 @@ pub const testing_api = struct {
     /// cleared or for another document), and whether out of date.
     pub fn checkedPanels() []const usize {
         if (!app.checksCurrent()) return &.{};
-        const out = dvui.currentWindow().arena().alloc(usize, app.checks.len) catch return &.{};
-        for (app.checks, out) |ck, *o| o.* = ck.panel;
+        const out = dvui.currentWindow().arena().alloc(usize, doc.checks.len) catch return &.{};
+        for (doc.checks, out) |ck, *o| o.* = ck.panel;
         return out;
     }
     pub fn checkReport(panel: usize) ?layout.check.Report {
         if (!app.checksCurrent()) return null;
-        for (app.checks) |ck| if (ck.panel == panel) return ck.report;
+        for (doc.checks) |ck| if (ck.panel == panel) return ck.report;
         return null;
     }
     pub fn checksOutOfDate() bool {
@@ -56,14 +57,14 @@ pub const testing_api = struct {
     }
     /// A plan's last checks: per operation and part.
     pub fn planChecks(id: layout.model.ObjectId) []const manufacture_view.OpChecked {
-        return if (manufacture_view.planChecksFor(id)) app.plan_checks else &.{};
+        return if (manufacture_view.planChecksFor(id)) doc.plan_checks else &.{};
     }
     /// How many parts are open, and the current one's name.
     pub fn partCount() usize {
-        return app.open_parts.items.len;
+        return doc.open_parts.items.len;
     }
     pub fn partName_() []const u8 {
-        return app.state.file_name;
+        return doc.state.file_name;
     }
     /// The active view's kind, and what it shows.
     pub fn activeView() docviews.View {
@@ -92,18 +93,18 @@ pub const testing_api = struct {
     }
     /// Another legend sheet over the first one's keys, named `name`.
     pub fn makeSheetLikeFirst(name: []const u8) bool {
-        if (app.state.model.sheets.items.len == 0) return false;
-        _ = app.act(.makeSheet, .{ name, app.state.model.sheets.items[0].scope }) catch return false;
+        if (doc.state.model.sheets.items.len == 0) return false;
+        _ = app.act(.makeSheet, .{ name, doc.state.model.sheets.items[0].scope }) catch return false;
         return true;
     }
     /// Sheet `i` opened as from the Browser (a double-click on it).
     pub fn openSheetFromBrowser(i: usize) void {
-        sheet_view.showSheetView(app.state.model.sheets.items[i].id);
+        sheet_view.showSheetView(doc.state.model.sheets.items[i].id);
     }
     /// How many views show sheet `i`.
     pub fn sheetViews(i: usize) usize {
         var buf: [docviews.max_views]u8 = undefined;
-        return app.vl.viewsOf(app.curPartId(), .sheet, @backingInt(app.state.model.sheets.items[i].id), &buf).len;
+        return app.vl.viewsOf(doc.curPartId(), .sheet, @backingInt(doc.state.model.sheets.items[i].id), &buf).len;
     }
     /// The split holding the active view's window: its direction (0 side
     /// by side, 1 stacked), share, and whether the active view's window is
@@ -119,15 +120,15 @@ pub const testing_api = struct {
     }
     /// The shown space's layers, bottom first.
     pub fn shownLayers() []const layout.model.Layer {
-        if (app.shown_space >= app.state.model.spaces.items.len) return &.{};
-        return app.state.model.spaces.items[app.shown_space].layers.items;
+        if (doc.shown_space >= doc.state.model.spaces.items.len) return &.{};
+        return doc.state.model.spaces.items[doc.shown_space].layers.items;
     }
     /// Whether the view's own layer named `name` (`grid`, `axes`,
     /// `guides` …) is shown, and how many document layers lie below it
     /// (`maxInt(u16)`: above them all).
     pub fn viewLayer(name: []const u8) ?struct { shown: bool, below: u16 } {
         const v = std.meta.stringToEnum(app.ViewLayer, name) orelse return null;
-        return .{ .shown = v.shown(), .below = app.overlayOf(app.shown_space, v).below };
+        return .{ .shown = v.shown(), .below = app.overlayOf(doc.shown_space, v).below };
     }
     /// The ribbon's drop open: "layers", "shape", "tracks", or "".
     pub fn dropRect() dvui.Rect.Physical {
@@ -166,8 +167,8 @@ pub const testing_api = struct {
     /// Canvas point `p` (mm) on the screen (physical pixels), while the
     /// canvas is shown.
     pub fn toScreen(p: geom.Point) ?dvui.Point.Physical {
-        const area = app.canvas_px orelse return null;
-        return app.state.view.toPx(area, p);
+        const area = doc.canvas_px orelse return null;
+        return doc.state.view.toPx(area, p);
     }
     /// Each pane's mode and where it was drawn, for a test's report.
     pub fn describePanes() void {
@@ -176,7 +177,7 @@ pub const testing_api = struct {
     /// The middle of the key named `designator` on the screen, as placed
     /// now (its body's centre).
     pub fn tileCenter(designator: []const u8) ?dvui.Point.Physical {
-        const id = app.state.model.findTile(designator) orelse return null;
+        const id = doc.state.model.findTile(designator) orelse return null;
         const f = app.findTile(id) orelse return null;
         const b = sheet_view.onSheet(f.parent, f.tile.body);
         return toScreen(.{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 });
@@ -186,8 +187,8 @@ pub const testing_api = struct {
     /// screen rectangles; and the one chosen's kind.
     pub fn eqBoxes(out: []dvui.Rect.Physical) []dvui.Rect.Physical {
         var n: usize = 0;
-        for (app.state.solved.items, 0..) |placed, k| {
-            const pi = app.state.model.parentAt(k);
+        for (doc.state.solved.items, 0..) |placed, k| {
+            const pi = doc.state.model.parentAt(k);
             const o = app.parentOrigin(pi);
             for (placed.labels) |l| {
                 _ = eq_edit.eqPiece(pi, l) orelse continue;
@@ -208,64 +209,64 @@ pub const testing_api = struct {
         return c.kind;
     }
     pub fn shownSpace() usize {
-        return app.shown_space;
+        return doc.shown_space;
     }
     pub fn contextIsCanvas() bool {
-        return switch (app.state.context) {
-            .space => |si| si < app.state.model.spaces.items.len,
+        return switch (doc.state.context) {
+            .space => |si| si < doc.state.model.spaces.items.len,
             else => false,
         };
     }
     pub fn contextTile() ?[]const u8 {
-        return switch (app.state.context) {
-            .tile => |id| app.state.model.tileConst(id).designator,
+        return switch (doc.state.context) {
+            .tile => |id| doc.state.model.tileConst(id).designator,
             else => null,
         };
     }
     /// The last tile in the document not removed: its designator.
     pub fn lastTile() ?[]const u8 {
-        var i = app.state.model.tiles.items.len;
+        var i = doc.state.model.tiles.items.len;
         while (i > 0) {
             i -= 1;
-            if (!app.state.model.tiles.items[i].removed) return app.state.model.tiles.items[i].designator;
+            if (!doc.state.model.tiles.items[i].removed) return doc.state.model.tiles.items[i].designator;
         }
         return null;
     }
     pub fn contextRegionName() ?[]const u8 {
-        return switch (app.state.context) {
-            .region => |r| app.state.model.regionsIn(r.parent)[r.region].name,
+        return switch (doc.state.context) {
+            .region => |r| doc.state.model.regionsIn(r.parent)[r.region].name,
             else => null,
         };
     }
     pub fn flowCursor() bool {
-        return app.track_cursor != null;
+        return doc.track_cursor != null;
     }
     pub fn eqEditing() bool {
-        return app.canvas_eq != null;
+        return doc.canvas_eq != null;
     }
     pub fn eqPicking() bool {
-        const q = app.canvas_eq orelse return false;
+        const q = doc.canvas_eq orelse return false;
         return q.head != null;
     }
     pub fn eqMeasured() bool {
-        const q = app.canvas_eq orelse return false;
+        const q = doc.canvas_eq orelse return false;
         const m = eq_edit.eq_measure orelse return false;
         return m.of.offset == q.offset and std.meta.eql(m.of.head, q.head) and std.meta.eql(m.of.head_end, q.head_end);
     }
     /// A point just inside tile `designator`'s outline (its left edge's
     /// middle): pointing there selects the tile, not its content.
     pub fn tileEdge(designator: []const u8) ?dvui.Point.Physical {
-        const id = app.state.model.findTile(designator) orelse return null;
+        const id = doc.state.model.findTile(designator) orelse return null;
         const f = app.findTile(id) orelse return null;
         const b = sheet_view.onSheet(f.parent, f.tile.body);
         return toScreen(.{ .x = b.x0 + 0.3 * app.edgeMm(), .y = (b.y0 + b.y1) / 2 });
     }
     /// The screen box of tile `designator`'s first slot text set.
     pub fn anySlotRect(designator: []const u8) ?dvui.Rect.Physical {
-        const id = app.state.model.findTile(designator) orelse return null;
-        for (app.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
+        const id = doc.state.model.findTile(designator) orelse return null;
+        for (doc.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
             if (l.tile == null or l.tile.? != id) continue;
-            const b = app.labelBox(app.state.model.parentAt(pk), l);
+            const b = app.labelBox(doc.state.model.parentAt(pk), l);
             const p0 = toScreen(.{ .x = b.x0, .y = b.y1 }) orelse return null;
             const p1 = toScreen(.{ .x = b.x1, .y = b.y0 }) orelse return null;
             return .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
@@ -274,14 +275,14 @@ pub const testing_api = struct {
     }
     /// The screen box of tile `designator`'s slot `slot`'s text.
     pub fn slotRect(designator: []const u8, slot: []const u8) ?dvui.Rect.Physical {
-        const id = app.state.model.findTile(designator) orelse return null;
-        const tracks = app.state.model.prototypeOf(id).tracks;
+        const id = doc.state.model.findTile(designator) orelse return null;
+        const tracks = doc.state.model.prototypeOf(id).tracks;
         const k = for (tracks, 0..) |t, i| {
             if (std.mem.eql(u8, t.name, slot)) break i;
         } else return null;
-        for (app.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
+        for (doc.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
             if (l.tile == null or l.tile.? != id or l.slot != k) continue;
-            const b = app.labelBox(app.state.model.parentAt(pk), l);
+            const b = app.labelBox(doc.state.model.parentAt(pk), l);
             const p0 = toScreen(.{ .x = b.x0, .y = b.y1 }) orelse return null;
             const p1 = toScreen(.{ .x = b.x1, .y = b.y0 }) orelse return null;
             return .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
@@ -292,8 +293,8 @@ pub const testing_api = struct {
         return toScreen(.{ .x = x, .y = y });
     }
     pub fn guides() []const layout.model.Guide {
-        if (app.shown_space >= app.state.model.spaces.items.len) return &.{};
-        return app.state.model.spaces.items[app.shown_space].guides.items;
+        if (doc.shown_space >= doc.state.model.spaces.items.len) return &.{};
+        return doc.state.model.spaces.items[doc.shown_space].guides.items;
     }
     pub fn boundaryMode() bool {
         return app.boundary_mode;
@@ -304,7 +305,7 @@ pub const testing_api = struct {
     /// A point just inside panel `name`'s left edge, mid-height.
     pub fn panelEdge(name: []const u8) ?dvui.Point.Physical {
         const pi = panelNamed(name) orelse return null;
-        const b = app.state.model.panels.items[pi].box();
+        const b = doc.state.model.panels.items[pi].box();
         return toScreen(.{ .x = b.x0 + 0.3 * app.edgeMm(), .y = (b.y0 + b.y1) / 2 });
     }
     pub fn handleCount() usize {
@@ -314,15 +315,15 @@ pub const testing_api = struct {
     /// The screen x of the left edges of glyphs `from` to `to` (exclusive,
     /// counting from 0 in drawing order) of tile `designator`'s slot `slot`.
     pub fn slotGlyphs(designator: []const u8, slot: []const u8, from: usize, to: usize) ?[3]f32 {
-        const id = app.state.model.findTile(designator) orelse return null;
-        const tracks = app.state.model.prototypeOf(id).tracks;
+        const id = doc.state.model.findTile(designator) orelse return null;
+        const tracks = doc.state.model.prototypeOf(id).tracks;
         const k = for (tracks, 0..) |t, i| {
             if (std.mem.eql(u8, t.name, slot)) break i;
         } else return null;
         var out: [3]f32 = undefined;
-        for (app.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
+        for (doc.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
             if (l.tile == null or l.tile.? != id or l.slot != k) continue;
-            const o = app.parentOrigin(app.state.model.parentAt(pk));
+            const o = app.parentOrigin(doc.state.model.parentAt(pk));
             var n: usize = 0;
             for (l.render.items) |it| switch (it) {
                 .glyph => |gl| {
@@ -339,10 +340,10 @@ pub const testing_api = struct {
         return null;
     }
     pub fn hoverKind() ?[]const u8 {
-        return if (app.hover_target) |t| @tagName(t) else null;
+        return if (doc.hover_target) |t| @tagName(t) else null;
     }
     pub fn eqText() ?[]const u8 {
-        const q = app.canvas_eq orelse return null;
+        const q = doc.canvas_eq orelse return null;
         return eq_edit.eqContent(q);
     }
     pub fn promptOpen() bool {
@@ -352,19 +353,19 @@ pub const testing_api = struct {
         return if (flow_edit.canvas_id) |id| dvui.focusedWidgetId() == id else false;
     }
     pub fn selectionCount() usize {
-        return app.selection.items.len;
+        return doc.selection.items.len;
     }
     pub fn panelEditing() bool {
-        return app.panel_edit != null;
+        return doc.panel_edit != null;
     }
     pub fn toolName() []const u8 {
-        return @tagName(app.state.tool);
+        return @tagName(doc.state.tool);
     }
     pub fn canvasRect() ?dvui.Rect.Physical {
-        return app.canvas_px;
+        return doc.canvas_px;
     }
     pub fn contextName() []const u8 {
-        return @tagName(app.state.context);
+        return @tagName(doc.state.context);
     }
     /// Adds the text sample (a track of three rows, two holding content)
     /// on the shown canvas, as GRAVEN_SAMPLE=text does; where it starts.
@@ -394,7 +395,7 @@ pub const testing_api = struct {
         samples.sample_fab = true;
         defer samples.sample_fab = false;
         samples.loadSketchPanelSample();
-        return switch (app.state.context) {
+        return switch (doc.state.context) {
             .panel => |pi| pi,
             else => null,
         };
@@ -406,30 +407,30 @@ pub const testing_api = struct {
         return app.constrain_objects_menu;
     }
     pub fn constraintPromptOpen() bool {
-        return app.constrain_prompt != null;
+        return doc.constrain_prompt != null;
     }
     pub fn constraintAt(i: usize) layout.model.Constraint {
-        return app.state.model.constraints.items[i];
+        return doc.state.model.constraints.items[i];
     }
     pub fn constraintCount() usize {
-        return app.state.model.constraints.items.len;
+        return doc.state.model.constraints.items.len;
     }
     /// The box of the object at name path `path`, in its parent's frame.
     pub fn boxAt(path: []const u8) ?geom.Box {
-        const ref = app.state.model.resolve(path) orelse return null;
-        return constrain.boxOf(&app.state.model, app.objectOfContext(app.contextOfRef(ref) orelse return null) orelse return null);
+        const ref = doc.state.model.resolve(path) orelse return null;
+        return constrain.boxOf(&doc.state.model, app.objectOfContext(app.contextOfRef(ref) orelse return null) orelse return null);
     }
     /// Chooses the objects at name paths `paths` together, as Ctrl-clicks
     /// do. False when one has no such name.
     pub fn chooseAll(paths: []const []const u8) bool {
-        app.selection.clearRetainingCapacity();
+        doc.selection.clearRetainingCapacity();
         for (paths) |path| {
-            const ref = app.state.model.resolve(path) orelse return false;
+            const ref = doc.state.model.resolve(path) orelse return false;
             const id = app.objectOfContext(app.contextOfRef(ref) orelse return false) orelse return false;
-            app.selection.append(app.state.gpa, id) catch return false;
+            doc.selection.append(doc.state.gpa, id) catch return false;
         }
-        app.track_cursor = null;
-        app.state.context = .selection;
+        doc.track_cursor = null;
+        doc.state.context = .selection;
         dvui.refresh(null, @src(), null);
         return true;
     }
@@ -437,14 +438,14 @@ pub const testing_api = struct {
     /// does; its index, null when nothing was imported.
     /// The document's figures' names, in the Browser's order.
     pub fn figureNames(a: std.mem.Allocator) ![]const []const u8 {
-        const out = try a.alloc([]const u8, app.state.model.figures.items.len);
-        for (app.state.model.figures.items, out) |f, *n| n.* = f.name;
+        const out = try a.alloc([]const u8, doc.state.model.figures.items.len);
+        for (doc.state.model.figures.items, out) |f, *n| n.* = f.name;
         return out;
     }
     pub fn importFigureFile(path: []const u8) ?usize {
-        const n = app.state.model.figures.items.len;
+        const n = doc.state.model.figures.items.len;
         app.importFigure(path);
-        return if (app.state.model.figures.items.len > n) n else null;
+        return if (doc.state.model.figures.items.len > n) n else null;
     }
     // Scripting by name (decided 2026-11-20): objects by name path, UI
     // elements by id (see "Element ids"), through the paths a person's
@@ -453,10 +454,10 @@ pub const testing_api = struct {
     /// Makes the object at name path `path` the context, as choosing it in
     /// the Browser does. False when nothing has that name.
     pub fn select(path: []const u8) bool {
-        const ref = app.state.model.resolve(path) orelse return false;
+        const ref = doc.state.model.resolve(path) orelse return false;
         const ctx = app.contextOfRef(ref) orelse return false;
-        app.track_cursor = null;
-        app.state.context = ctx;
+        doc.track_cursor = null;
+        doc.state.context = ctx;
         dvui.refresh(null, @src(), null);
         return true;
     }
@@ -464,22 +465,22 @@ pub const testing_api = struct {
     /// the flow) at `path`, the track made the context. False when the
     /// path names neither, or the flow is shorter.
     pub fn cursor(path: []const u8, index: usize) bool {
-        const ref = app.state.model.resolve(path) orelse return false;
+        const ref = doc.state.model.resolve(path) orelse return false;
         const t: layout.model.TrackRef = switch (ref) {
             .region => |r| .{ .parent = r.parent, .region = r.region },
             .flow => |id| blk: {
-                const fi = app.state.model.flowIndex(id) orelse return false;
-                const f = app.state.model.flows.items[fi];
+                const fi = doc.state.model.flowIndex(id) orelse return false;
+                const f = doc.state.model.flows.items[fi];
                 if (f.tracks.items.len == 0) return false;
-                const tr = app.state.model.trackById(f.tracks.items[0]) orelse return false;
+                const tr = doc.state.model.trackById(f.tracks.items[0]) orelse return false;
                 break :blk tr;
             },
             else => return false,
         };
-        const head = app.state.model.threadHead(t.parent, t.region);
-        if (index > app.state.model.flowItems(head.parent, head.region).len) return false;
-        app.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
-        app.track_cursor = .{ .parent = head.parent, .region = head.region, .index = index };
+        const head = doc.state.model.threadHead(t.parent, t.region);
+        if (index > doc.state.model.flowItems(head.parent, head.region).len) return false;
+        doc.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
+        doc.track_cursor = .{ .parent = head.parent, .region = head.region, .index = index };
         dvui.refresh(null, @src(), null);
         return true;
     }
@@ -566,7 +567,7 @@ pub const testing_api = struct {
     }
     /// The undo history's length, in steps.
     pub fn undoSteps() usize {
-        return app.hist.log.items.len;
+        return doc.hist.log.items.len;
     }
     /// The log's messages, oldest first (messages.zig).
     pub fn logEntries() []const messages.Entry {
@@ -575,11 +576,11 @@ pub const testing_api = struct {
     /// The problems found (a check's, with their fixes): their kinds'
     /// names, for tests.
     pub fn problemCount() usize {
-        return app.problems.len;
+        return doc.problems.len;
     }
     /// Opens problem `i`'s fixes pop-up, as a right-click on it does.
     pub fn openProblem(i: usize) void {
-        app.problem_menu = .{ .key = app.problems[i].key, .from = .{ .x = 100, .y = 100, .w = 1, .h = 1 } };
+        app.problem_menu = .{ .key = doc.problems[i].key, .from = .{ .x = 100, .y = 100, .w = 1, .h = 1 } };
         app.problem_menu_frame = 0;
     }
     pub fn fontsWindowOpen() bool {
@@ -593,15 +594,15 @@ pub const testing_api = struct {
     /// Grid `gi` of panel `pi`'s point at `col`, `row` on the screen.
     pub fn gridPoint(pi: usize, gi: usize, col: u32, row: u32) ?dvui.Point.Physical {
         const p: Parent = .{ .panel = pi };
-        return toScreen(app.onSheetPoint(p, app.state.model.gridPoint(p, gi, @floatFromInt(col), @floatFromInt(row))));
+        return toScreen(app.onSheetPoint(p, doc.state.model.gridPoint(p, gi, @floatFromInt(col), @floatFromInt(row))));
     }
     pub fn panelNamed(name: []const u8) ?usize {
-        for (app.state.model.panels.items, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return i;
+        for (doc.state.model.panels.items, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return i;
         return null;
     }
     /// The view centred on tile `designator`, at `ppm` px/mm.
     pub fn centreOnTile(designator: []const u8, ppm: f64) void {
-        const id = app.state.model.findTile(designator) orelse return;
+        const id = doc.state.model.findTile(designator) orelse return;
         const f = app.findTile(id) orelse return;
         const b = sheet_view.onSheet(f.parent, f.tile.body);
         setView((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, ppm);
@@ -609,24 +610,24 @@ pub const testing_api = struct {
     }
     /// Where the active canvas looks: centre (mm) and zoom (px/mm).
     pub fn viewNow() struct { cx: f64, cy: f64, ppm: f64 } {
-        return .{ .cx = app.state.view.cx, .cy = app.state.view.cy, .ppm = app.state.view.ppm };
+        return .{ .cx = doc.state.view.cx, .cy = doc.state.view.cy, .ppm = doc.state.view.ppm };
     }
     /// The canvas's clear part (what pinned panes leave), and the context's
     /// box on screen when it has a place of its own: for checking reveals.
     pub fn canvasClear() ?dvui.Rect.Physical {
-        return if (app.canvas_free) |cf| cf.free else null;
+        return if (doc.canvas_free) |cf| cf.free else null;
     }
     pub fn contextOnScreen() ?dvui.Rect.Physical {
         const b = app.revealBox() orelse return null;
-        const cf = app.canvas_free orelse return null;
-        return app.state.view.rect(cf.area, b);
+        const cf = doc.canvas_free orelse return null;
+        return doc.state.view.rect(cf.area, b);
     }
     /// The flow cursor's box on screen, if there is one.
     pub fn cursorOnScreen() ?dvui.Rect.Physical {
-        const c = app.track_cursor orelse return null;
+        const c = doc.track_cursor orelse return null;
         const b = app.cursorBox(c) orelse return null;
-        const cf = app.canvas_free orelse return null;
-        return app.state.view.rect(cf.area, b);
+        const cf = doc.canvas_free orelse return null;
+        return doc.state.view.rect(cf.area, b);
     }
     /// Where the active view (a manufacturing view) looks.
     pub fn setActiveLook(cx: f64, cy: f64, ppm: f64) void {
@@ -635,15 +636,15 @@ pub const testing_api = struct {
         app.vl.views[app.vl.active].ppm = ppm;
     }
     pub fn setView(cx: f64, cy: f64, ppm: f64) void {
-        app.state.view.cx = cx;
-        app.state.view.cy = cy;
-        app.state.view.ppm = ppm;
-        app.state.view.fit = null;
+        doc.state.view.cx = cx;
+        doc.state.view.cy = cy;
+        doc.state.view.ppm = ppm;
+        doc.state.view.fit = null;
     }
     pub fn history() *layout.history.History {
-        return &app.hist;
+        return &doc.hist;
     }
     pub fn statusText() []const u8 {
-        return app.state.status;
+        return doc.state.status;
     }
 };

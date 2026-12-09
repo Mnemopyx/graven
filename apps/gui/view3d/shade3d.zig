@@ -9,6 +9,7 @@ const ao3d = @import("../ao.zig");
 const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
+const doc = @import("../doc.zig");
 
 pub fn vsub(p: [3]f64, q: [3]f64) [3]f64 {
     return .{ p[0] - q[0], p[1] - q[1], p[2] - q[2] };
@@ -81,14 +82,14 @@ pub const hover_colour: dvui.Color = .{ .r = 0x2b, .g = 0x7f, .b = 0xd9 };
 pub fn vertexNormals(view: usize, ms: occt3d.Mesh) ?[]const [3]f32 {
     const slot = &vertex_normals[view % vertex_normals.len];
     if (slot.ptr == @intFromPtr(ms.pos.ptr) and slot.len == ms.pos.len and slot.tris == ms.tris.len) return slot.nrm;
-    app.state.gpa.free(slot.nrm);
+    doc.state.gpa.free(slot.nrm);
     slot.* = .{};
-    const out = app.state.gpa.alloc([3]f32, ms.pos.len) catch return null;
-    var acc = app.state.gpa.alloc([3]f64, ms.pos.len) catch {
-        app.state.gpa.free(out);
+    const out = doc.state.gpa.alloc([3]f32, ms.pos.len) catch return null;
+    var acc = doc.state.gpa.alloc([3]f64, ms.pos.len) catch {
+        doc.state.gpa.free(out);
         return null;
     };
-    defer app.state.gpa.free(acc);
+    defer doc.state.gpa.free(acc);
     @memset(acc, .{ 0, 0, 0 });
     for (ms.tris) |t| {
         const p0 = v64(ms.pos[t[0]]);
@@ -203,7 +204,7 @@ var gpu_mesh_box: [2][3]f64 = .{ .{ 0, 0, 0 }, .{ 0, 0, 0 } };
 /// its corrected colour. Its bounds; null where the GPU does not draw 3D.
 pub fn gpuMesh(ms: occt3d.Mesh) ?[2][3]f64 {
     if (!gpu.meshesOnGpu()) return null;
-    var h = std.hash.Wyhash.init(app.doc_generation);
+    var h = std.hash.Wyhash.init(doc.doc_generation);
     h.update(std.mem.asBytes(&display.get()));
     if (display.profileInUse()) |p| h.update(p.name);
     h.update(std.mem.asBytes(&ms.pos.ptr));

@@ -10,6 +10,7 @@ const Parent = layout.model.Parent;
 const eq_edit = @import("eq_edit.zig");
 const app = @import("main.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
+const doc = @import("doc.zig");
 
 /// Where things go in: before item `index` of a track's flow.
 /// The flow cursor: in the flow of track `region` of `panel` (the first of
@@ -34,11 +35,11 @@ const InsertPalette = struct {
 };
 
 fn paletteFor(panel: Parent, region: usize) ?InsertPalette {
-    if (app.state.model.prototypes.items.len == 0) return null;
-    const r = app.state.model.regionsIn(panel)[region];
+    if (doc.state.model.prototypes.items.len == 0) return null;
+    const r = doc.state.model.regionsIn(panel)[region];
     // The track's own prototype.
-    const id = if (r.prototype) |rp| (if (app.state.model.protoIndex(rp) != null) rp else app.state.model.prototypes.items[0].id) else app.state.model.prototypes.items[0].id;
-    const p = app.state.model.proto(id).*;
+    const id = if (r.prototype) |rp| (if (doc.state.model.protoIndex(rp) != null) rp else doc.state.model.prototypes.items[0].id) else doc.state.model.prototypes.items[0].id;
+    const p = doc.state.model.proto(id).*;
     var out: InsertPalette = .{ .prototype = id };
     const sizes = if (r.major() == .row) p.widths else p.heights;
     const grows = if (r.major() == .row) p.expand.horizontal else p.expand.vertical;
@@ -61,7 +62,7 @@ fn paletteFor(panel: Parent, region: usize) ?InsertPalette {
 /// The region the context is, which the flow cursor belongs to. A track
 /// as the context is for moving it, not filling it.
 fn contextRegion() ?struct { parent: Parent, region: usize } {
-    return switch (app.state.context) {
+    return switch (doc.state.context) {
         .region => |r| .{ .parent = r.parent, .region = r.region },
         else => null,
     };
@@ -78,14 +79,14 @@ fn indexAt(pi: Parent, region: usize, seg: usize, along: f64) usize {
         if ((it.span[0] + it.span[1]) / 2 > along) return it.index;
         after = it.index + 1;
     }
-    return after orelse app.state.model.flowItems(pi, region).len;
+    return after orelse doc.state.model.flowItems(pi, region).len;
 }
 
 /// How many rows or columns a track's flow reached in the last solve.
 pub fn segmentCount(pi: Parent, region: usize) usize {
     // A thread's flow has a part on each panel it runs through.
     var n: usize = 0;
-    for (app.state.solved.items) |pl| for (pl.flows) |f| {
+    for (doc.state.solved.items) |pl| for (pl.flows) |f| {
         if (f.flow_parent.eql(pi) and f.region == region) n = @max(n, f.segments);
     };
     return n;
@@ -96,7 +97,7 @@ pub fn segmentCount(pi: Parent, region: usize) usize {
 pub fn flowItems(pi: Parent, region: usize) []const layout.place.PlacedItem {
     var list: std.ArrayList(layout.place.PlacedItem) = .empty;
     const a = dvui.currentWindow().arena();
-    for (app.state.solved.items) |pl| for (pl.items) |it| {
+    for (doc.state.solved.items) |pl| for (pl.items) |it| {
         if (it.flow_parent.eql(pi) and it.region == region) list.append(a, it) catch {};
     };
     return list.items;
@@ -105,7 +106,7 @@ pub fn flowItems(pi: Parent, region: usize) []const layout.place.PlacedItem {
 /// Segment `t` of the flow of track `region` (the first of its thread), as
 /// the last solve placed it.
 pub fn placedTrack(pi: Parent, region: usize, t: usize) ?layout.place.PlacedTrack {
-    for (app.state.solved.items) |pl| for (pl.tracks) |tr| {
+    for (doc.state.solved.items) |pl| for (pl.tracks) |tr| {
         if (tr.flow_parent.eql(pi) and tr.region == region and tr.track == t) return tr;
     };
     return null;
@@ -131,9 +132,9 @@ pub fn segmentOrigin(pi: Parent, region: usize, t: usize) ?layout.model.Segment 
 pub fn modelItem(pi: Parent, it: layout.place.PlacedItem) ?layout.model.Item {
     _ = pi;
     // The flow is its thread's first track's, on whichever panel.
-    if (!app.state.model.hasParent(it.flow_parent)) return null;
-    if (it.region >= app.state.model.regionsIn(it.flow_parent).len) return null;
-    const items = app.state.model.flowItems(it.flow_parent, it.region);
+    if (!doc.state.model.hasParent(it.flow_parent)) return null;
+    if (it.region >= doc.state.model.regionsIn(it.flow_parent).len) return null;
+    const items = doc.state.model.flowItems(it.flow_parent, it.region);
     if (it.index >= items.len) return null;
     return items[it.index];
 }
@@ -158,12 +159,12 @@ pub fn trackLocal(pi: Parent, t: layout.place.PlacedTrack, at: geom.Point) struc
 }
 
 pub fn cursorAt(at_sheet: geom.Point) ?TrackCursor {
-    if (app.canvas_eq != null) eq_edit.leaveCanvasEquation();
+    if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
     const cr = contextRegion() orelse return null;
     const crp = app.placedOf(cr.parent) orelse return null;
     // In any of the context's thread's segments on its panel: a cursor in
     // the thread's flow.
-    const head = app.state.model.threadHead(cr.parent, cr.region);
+    const head = doc.state.model.threadHead(cr.parent, cr.region);
     for (crp.tracks) |t| {
         if (!t.flow_parent.eql(head.parent) or t.region != head.region) continue;
         const tl = trackLocal(cr.parent, t, at_sheet);
@@ -171,7 +172,7 @@ pub fn cursorAt(at_sheet: geom.Point) ?TrackCursor {
         const at = tl.at;
         if (!app.contains(b, at)) continue;
         const along = if (t.major == .row) at.x - b.x0 else b.y1 - at.y;
-        app.flow_anchor = null;
+        doc.flow_anchor = null;
         typing_seq += 1;
         // The nearest place in that segment the cursor can stop.
         var best: ?Stop = null;
@@ -184,10 +185,10 @@ pub fn cursorAt(at_sheet: geom.Point) ?TrackCursor {
     }
     // An empty flow has no segment placed yet: a click in one of its
     // tracks starts it, at its beginning.
-    if (app.state.model.flowItems(head.parent, head.region).len == 0) {
-        const r = app.state.model.regionsIn(cr.parent)[cr.region];
+    if (doc.state.model.flowItems(head.parent, head.region).len == 0) {
+        const r = doc.state.model.regionsIn(cr.parent)[cr.region];
         if (app.contains(sheet_view.onSheet(cr.parent, r.bounds()), at_sheet)) {
-            app.flow_anchor = null;
+            doc.flow_anchor = null;
             typing_seq += 1;
             return .{ .parent = head.parent, .region = head.region, .index = 0 };
         }
@@ -208,11 +209,11 @@ pub fn cursorAt(at_sheet: geom.Point) ?TrackCursor {
 /// quarter of the segment's height or width at most).
 fn textSegmentAt(at_sheet: geom.Point) ?struct { parent: Parent, region: usize } {
     const margin_full = 2 * app.edgeMm();
-    for (0..app.state.model.parentCount()) |k| {
-        const pi = app.state.model.parentAt(k);
+    for (0..doc.state.model.parentCount()) |k| {
+        const pi = doc.state.model.parentAt(k);
         if (!app.shownIn(pi) or !app.parentLayerOpen(pi)) continue;
         const pl = app.placedOf(pi) orelse continue;
-        const regions = app.state.model.regionsIn(pi);
+        const regions = doc.state.model.regionsIn(pi);
         for (pl.tracks) |t| {
             if (t.member >= regions.len or regions[t.member].style == null) continue;
             const tl = trackLocal(pi, t, at_sheet);
@@ -272,7 +273,7 @@ pub var text_drag = false;
 pub fn textPress(at: geom.Point, extend: bool) bool {
     // In an expression edited on the canvas: inside its text, the caret
     // there (with Shift, the selection to there), a drag selecting on.
-    if (app.canvas_eq != null) if (app.hoverTargetAt(at)) |h| switch (h) {
+    if (doc.canvas_eq != null) if (app.hoverTargetAt(at)) |h| switch (h) {
         .eq_caret => |x| {
             if (extend) eq_edit.eqExtend(x.offset) else {
                 eq_edit.canvas_eq_seq += 1;
@@ -280,7 +281,7 @@ pub fn textPress(at: geom.Point, extend: bool) bool {
             }
             text_drag = true;
             eq_drag = true;
-            app.last_click = null;
+            doc.last_click = null;
             return true;
         },
         // Near an object's box: the object chosen (hoverPress).
@@ -291,33 +292,33 @@ pub fn textPress(at: geom.Point, extend: bool) bool {
     // flow, or a key anywhere) edited where pressed. While an expression
     // is edited, its own objects and caret places come first (hoverPress).
     if (!extend) if (app.slotTextAt(at)) |x| {
-        const in_edited = if (app.canvas_eq != null) if (app.hoverTargetAt(at)) |h| h == .eq_object or h == .eq_caret else false else false;
+        const in_edited = if (doc.canvas_eq != null) if (app.hoverTargetAt(at)) |h| h == .eq_object or h == .eq_caret else false else false;
         if (!in_edited) return app.slotPress(x);
     };
     // A tile's body elsewhere is the tile's: not the flow's text.
     if (app.tileBodyAt(at)) return false;
     const t = textSegmentAt(at) orelse return false;
-    const head = app.state.model.threadHead(t.parent, t.region);
+    const head = doc.state.model.threadHead(t.parent, t.region);
     if (extend) {
-        const c = app.track_cursor orelse return false;
+        const c = doc.track_cursor orelse return false;
         if (!c.parent.eql(head.parent) or c.region != head.region) return false;
     }
     const pos = flowPlaceAt(t.parent, head, at, true) orelse return false;
-    if (app.canvas_eq != null) eq_edit.leaveCanvasEquation();
+    if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
     if (extend) {
-        const c = app.track_cursor.?;
-        if (app.flow_anchor == null) app.flow_anchor = .{ .index = c.index, .offset = c.offset };
+        const c = doc.track_cursor.?;
+        if (doc.flow_anchor == null) doc.flow_anchor = .{ .index = c.index, .offset = c.offset };
     } else {
-        app.flow_anchor = null;
+        doc.flow_anchor = null;
         app.hunt_clear();
-        app.selection.clearRetainingCapacity();
-        app.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
+        doc.selection.clearRetainingCapacity();
+        doc.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
     }
-    app.track_cursor = .{ .parent = head.parent, .region = head.region, .index = pos.index, .offset = pos.offset };
+    doc.track_cursor = .{ .parent = head.parent, .region = head.region, .index = pos.index, .offset = pos.offset };
     typing_seq += 1;
     text_drag = true;
     text_drag_parent = t.parent;
-    app.last_click = null;
+    doc.last_click = null;
     return true;
 }
 
@@ -330,18 +331,18 @@ pub var eq_drag = false;
 /// staying where the drag began.
 pub fn textDragTo(at: geom.Point) void {
     if (eq_drag) {
-        if (app.canvas_eq != null) if (app.hoverTargetAt(at)) |h| switch (h) {
-            .eq_caret => |x| if (x.offset != app.canvas_eq.?.offset) eq_edit.eqExtend(x.offset),
+        if (doc.canvas_eq != null) if (app.hoverTargetAt(at)) |h| switch (h) {
+            .eq_caret => |x| if (x.offset != doc.canvas_eq.?.offset) eq_edit.eqExtend(x.offset),
             else => {},
         };
         return;
     }
-    const c = app.track_cursor orelse return;
+    const c = doc.track_cursor orelse return;
     const pos = flowPlaceAt(text_drag_parent, .{ .parent = c.parent, .region = c.region }, at, true) orelse return;
     if (pos.index == c.index and pos.offset == c.offset) return;
-    if (app.flow_anchor == null) app.flow_anchor = .{ .index = c.index, .offset = c.offset };
-    app.track_cursor.?.index = pos.index;
-    app.track_cursor.?.offset = pos.offset;
+    if (doc.flow_anchor == null) doc.flow_anchor = .{ .index = c.index, .offset = c.offset };
+    doc.track_cursor.?.index = pos.index;
+    doc.track_cursor.?.offset = pos.offset;
 }
 
 // The character cursor ------------------------------------------------------
@@ -357,7 +358,7 @@ const Motion = layout.caret.Motion;
 /// Every place the cursor can stop in the flow of track `fr` of panel `fp`
 /// (the first of its thread), in order, from the last solve.
 pub fn flowStops(fp: Parent, fr: usize) []Stop {
-    return layout.caret.stops(dvui.currentWindow().arena(), &app.state.model, app.state.solved.items, fp, fr) catch &.{};
+    return layout.caret.stops(dvui.currentWindow().arena(), &doc.state.model, doc.state.solved.items, fp, fr) catch &.{};
 }
 
 /// The stop for flow position (`index`, `offset`): its own, else the last
@@ -376,7 +377,7 @@ var caret_column: ?f64 = null;
 fn motionStop(c: TrackCursor, move: Motion) ?Stop {
     const stops = flowStops(c.parent, c.region);
     const i = stopAt(stops, c.index, c.offset) orelse return null;
-    const items = app.state.model.flowItems(c.parent, c.region);
+    const items = doc.state.model.flowItems(c.parent, c.region);
     var j = layout.caret.motion(stops, items, i, move, caret_column);
     if (j == i and move == .line_start) j = layout.caret.motion(stops, items, i, .paragraph_start, null);
     if (j == i and move == .line_end) j = layout.caret.motion(stops, items, i, .paragraph_end, null);
@@ -397,17 +398,17 @@ fn textMotion(a: keymap.ActionId) ?struct { move: Motion, op: enum { move, selec
 /// A caret motion of the flow (`text.move.*`, or with Shift
 /// `text.select.*`); whether `a` was one.
 fn flowMoveAction(a: keymap.ActionId) bool {
-    const c = app.track_cursor orelse return false;
+    const c = doc.track_cursor orelse return false;
     const tm = textMotion(a) orelse return false;
     if (tm.op == .delete) return false;
     const vertical = tm.move == .line_up or tm.move == .line_down;
     // Without Shift, a selection collapses to its start or end first.
     if (tm.op == .move and !vertical and (tm.move == .char_prev or tm.move == .char_next)) if (orderedSelection()) |sel| {
         const to = if (tm.move == .char_prev) sel[0] else sel[1];
-        app.flow_anchor = null;
+        doc.flow_anchor = null;
         caret_column = null;
-        app.track_cursor.?.index = to.index;
-        app.track_cursor.?.offset = to.offset;
+        doc.track_cursor.?.index = to.index;
+        doc.track_cursor.?.offset = to.offset;
         return true;
     };
     if (vertical) {
@@ -418,16 +419,16 @@ fn flowMoveAction(a: keymap.ActionId) bool {
     } else caret_column = null;
     const j = motionStop(c, tm.move) orelse return true;
     if (tm.op == .select) {
-        if (app.flow_anchor == null) app.flow_anchor = .{ .index = c.index, .offset = c.offset };
-    } else app.flow_anchor = null;
-    app.track_cursor.?.index = j.index;
-    app.track_cursor.?.offset = j.offset;
+        if (doc.flow_anchor == null) doc.flow_anchor = .{ .index = c.index, .offset = c.offset };
+    } else doc.flow_anchor = null;
+    doc.track_cursor.?.index = j.index;
+    doc.track_cursor.?.offset = j.offset;
     return true;
 }
 
 /// The selection in the flow, faintly: across each segment it covers.
 pub fn drawFlowSelection(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.Placed, c: TrackCursor) void {
-    const an = app.flow_anchor orelse return;
+    const an = doc.flow_anchor orelse return;
     const stops = flowStops(c.parent, c.region);
     const a0 = stopAt(stops, an.index, an.offset) orelse return;
     const c0 = stopAt(stops, c.index, c.offset) orelse return;
@@ -484,8 +485,8 @@ pub fn cursorPlace(c: TrackCursor) ?struct { segment: usize, along: f64 } {
 /// cursor is in a track: the one just before the cursor, else the one just
 /// after it.
 pub fn runAtCursor() ?struct { parent: Parent, region: usize, item: usize } {
-    const c = app.track_cursor orelse return null;
-    const items = app.state.model.flowItems(c.parent, c.region);
+    const c = doc.track_cursor orelse return null;
+    const items = doc.state.model.flowItems(c.parent, c.region);
     if (c.offset > 0 and c.index < items.len and items[c.index].what == .run) return .{ .parent = c.parent, .region = c.region, .item = c.index };
     if (c.index > 0 and c.index <= items.len and items[c.index - 1].what == .run) return .{ .parent = c.parent, .region = c.region, .item = c.index - 1 };
     if (c.index < items.len and items[c.index].what == .run) return .{ .parent = c.parent, .region = c.region, .item = c.index };
@@ -498,7 +499,7 @@ pub fn fitRegion(pi: Parent, region: usize) bool {
     if (app.placedOf(pi) == null) return false;
     for (app.placedOf(pi).?.flows) |f| {
         if (f.region != region) continue;
-        const r = app.state.model.regionsIn(pi)[region];
+        const r = doc.state.model.regionsIn(pi)[region];
         if (!(f.natural > 0) or @abs(f.natural - r.segmentLength()) < 1e-9) return false;
         app.act(.setSegmentLength, .{ pi, region, f.natural }) catch return false;
         return true;
@@ -509,20 +510,20 @@ pub fn fitRegion(pi: Parent, region: usize) bool {
 /// Drops the cursor when its region stops being the context, and keeps it
 /// within the flow as items come and go.
 pub fn validateCursor() void {
-    const c = app.track_cursor orelse return;
+    const c = doc.track_cursor orelse return;
     const cr = contextRegion() orelse {
-        app.track_cursor = null;
+        doc.track_cursor = null;
         return;
     };
-    const head = app.state.model.threadHead(cr.parent, cr.region);
-    if (!head.parent.eql(c.parent) or head.region != c.region or !app.state.model.hasParent(c.parent)) {
-        app.track_cursor = null;
+    const head = doc.state.model.threadHead(cr.parent, cr.region);
+    if (!head.parent.eql(c.parent) or head.region != c.region or !doc.state.model.hasParent(c.parent)) {
+        doc.track_cursor = null;
         return;
     }
-    const r_items = app.state.model.flowItems(c.parent, c.region);
-    app.track_cursor.?.index = @min(c.index, r_items.len);
+    const r_items = doc.state.model.flowItems(c.parent, c.region);
+    doc.track_cursor.?.index = @min(c.index, r_items.len);
     // Within a run, only while there is a run there and the offset is in it.
-    const tc = &app.track_cursor.?;
+    const tc = &doc.track_cursor.?;
     if (tc.offset > 0) {
         const in_run = tc.index < r_items.len and r_items[tc.index].what == .run;
         if (!in_run) tc.offset = 0 else if (tc.offset >= r_items[tc.index].what.run.content.len) {
@@ -557,15 +558,15 @@ pub fn noteTextFocus() void {
 /// An action of mode `canvas.flow`, at the flow cursor; whether it was
 /// done.
 pub fn flowAction(inv: keymap.Invocation) bool {
-    const c = app.track_cursor orelse return false;
+    const c = doc.track_cursor orelse return false;
     // Movement as in a text field (the toolkit's bindings), Shift
     // selecting.
     if (flowMoveAction(inv.action)) {
         typing_seq += 1;
         return true;
     }
-    const region = app.state.model.regionsIn(c.parent)[c.region];
-    const len = app.state.model.flowItems(c.parent, c.region).len;
+    const region = doc.state.model.regionsIn(c.parent)[c.region];
+    const len = doc.state.model.flowItems(c.parent, c.region).len;
     switch (inv.action) {
         kact("text.edit.copy") => copyFlowSelection(false),
         kact("text.edit.cut") => copyFlowSelection(true),
@@ -591,9 +592,9 @@ pub fn flowAction(inv: keymap.Invocation) bool {
         kact("text.select.all") => {
             const stops = flowStops(c.parent, c.region);
             if (stops.len > 0) {
-                app.flow_anchor = .{ .index = stops[0].index, .offset = stops[0].offset };
-                app.track_cursor.?.index = stops[stops.len - 1].index;
-                app.track_cursor.?.offset = stops[stops.len - 1].offset;
+                doc.flow_anchor = .{ .index = stops[0].index, .offset = stops[0].offset };
+                doc.track_cursor.?.index = stops[stops.len - 1].index;
+                doc.track_cursor.?.offset = stops[stops.len - 1].offset;
             }
         },
         // Equation mode, typing going to the expression line.
@@ -611,7 +612,7 @@ pub fn flowAction(inv: keymap.Invocation) bool {
         // the row.
         kact("text.edit.new-paragraph"), kact("text.edit.new-line") => {
             _ = deleteFlowSelection();
-            const cc = app.track_cursor.?;
+            const cc = doc.track_cursor.?;
             const line = inv.action == kact("text.edit.new-line");
             const pos = app.act(.breakAt, .{ cc.parent, cc.region, flowPos(cc), !(line or region.style == null) }) catch return true;
             setFlowPos(pos);
@@ -686,11 +687,11 @@ pub fn flowAction(inv: keymap.Invocation) bool {
         },
         kact("canvas.flow.leave") => {
             // A selection first; then the cursor.
-            if (app.flow_anchor != null) {
-                app.flow_anchor = null;
+            if (doc.flow_anchor != null) {
+                doc.flow_anchor = null;
                 return true;
             }
-            app.track_cursor = null;
+            doc.track_cursor = null;
         },
         else => {
             // Deleting to where a motion goes (a word, the line's start).
@@ -710,7 +711,7 @@ pub fn flowAction(inv: keymap.Invocation) bool {
 pub var typing_seq: u64 = 0;
 
 fn typingKey() u64 {
-    const c = app.track_cursor orelse return 0;
+    const c = doc.track_cursor orelse return 0;
     return app.mergeKey(.{ "type", c.parent, c.region, typing_seq });
 }
 
@@ -719,24 +720,24 @@ pub fn flowPos(c: TrackCursor) layout.model.FlowPos {
 }
 
 fn setFlowPos(p: layout.model.FlowPos) void {
-    if (app.track_cursor) |*c| {
+    if (doc.track_cursor) |*c| {
         c.index = p.index;
         c.offset = p.offset;
     }
-    app.flow_anchor = null;
+    doc.flow_anchor = null;
 }
 
 /// The selection in the flow, when there is one: its two ends.
 pub fn flowSelection() ?[2]layout.model.FlowPos {
-    const c = app.track_cursor orelse return null;
-    const an = app.flow_anchor orelse return null;
+    const c = doc.track_cursor orelse return null;
+    const an = doc.flow_anchor orelse return null;
     if (an.index == c.index and an.offset == c.offset) return null;
     return .{ .{ .index = an.index, .offset = an.offset }, flowPos(c) };
 }
 
 /// Deletes the selection, if there is one; whether there was.
 pub fn deleteFlowSelection() bool {
-    const c = app.track_cursor orelse return false;
+    const c = doc.track_cursor orelse return false;
     const sel = flowSelection() orelse return false;
     const pos = app.actM(typingKey(), .deleteRange, .{ c.parent, c.region, sel[0], sel[1] }) catch return true;
     setFlowPos(pos);
@@ -774,12 +775,12 @@ pub var case_picker = false;
 fn caseAt(i: usize) ?layout.model.Case {
     const b = layout.model.builtin_cases;
     if (i < b.len) return b[i];
-    const d = app.state.model.cases.items;
+    const d = doc.state.model.cases.items;
     return if (i - b.len < d.len) d[i - b.len] else null;
 }
 
 fn caseCount() usize {
-    return layout.model.builtin_cases.len + app.state.model.cases.items.len;
+    return layout.model.builtin_cases.len + doc.state.model.cases.items.len;
 }
 
 fn chooseCase(i: ?usize) void {
@@ -882,14 +883,14 @@ pub fn caseSort(txt: []const u8) ?layout.model.Sort {
 pub fn insertSort(sort: layout.model.Sort) void {
     if (sort == .text) return typeIntoFlow(sort.text);
     _ = deleteFlowSelection();
-    const c = app.track_cursor orelse return;
+    const c = doc.track_cursor orelse return;
     const pal = paletteFor(c.parent, c.region) orelse return;
     const index = app.act(.splitAt, .{ c.parent, c.region, flowPos(c) }) catch return;
     setFlowPos(.{ .index = index });
     switch (sort) {
         .text => unreachable,
         .tile => |t| {
-            const proto = if (t.prototype) |p| (if (app.state.model.protoIndex(p) != null) p else pal.prototype) else pal.prototype;
+            const proto = if (t.prototype) |p| (if (doc.state.model.protoIndex(p) != null) p else pal.prototype) else pal.prototype;
             const size = switch (t.size) {
                 .units => |u| u,
                 .step => |k| if (k < pal.tile_count) pal.tiles[k] else return,
@@ -901,8 +902,8 @@ pub fn insertSort(sort: layout.model.Sort) void {
                 .units => |u| u,
                 .step => |k| if (k < pal.blanks.len) pal.blanks[k] else return,
             };
-            const r = app.state.model.regionsIn(c.parent)[c.region];
-            const unit = app.state.model.proto(pal.prototype).unitIn(r.pitch);
+            const r = doc.state.model.regionsIn(c.parent)[c.region];
+            const unit = doc.state.model.proto(pal.prototype).unitIn(r.pitch);
             _ = app.act(.insertBlank, .{ c.parent, c.region, index, size * unit / r.pitch }) catch return;
         },
     }
@@ -912,7 +913,7 @@ pub fn insertSort(sort: layout.model.Sort) void {
 /// A sort as a key of the overlay shows it: text as it is, a tile or a
 /// blank by its length.
 fn sortLabel(a: std.mem.Allocator, sort: layout.model.Sort) []const u8 {
-    const c = app.track_cursor;
+    const c = doc.track_cursor;
     const pal = if (c) |cc| paletteFor(cc.parent, cc.region) else null;
     // The length it would have here, for its short id.
     const size: ?layout.model.SortSize = switch (sort) {
@@ -933,7 +934,7 @@ fn sortLabel(a: std.mem.Allocator, sort: layout.model.Sort) []const u8 {
 /// it, its sort below, its upper case's above right. Keys the case leaves
 /// alone are faint.
 pub fn caseOverlay() void {
-    if (app.track_cursor == null or case_picker) return;
+    if (doc.track_cursor == null or case_picker) return;
     const ci = active_case orelse return;
     const cs = caseAt(ci) orelse return;
     const a = dvui.currentWindow().arena();
@@ -954,7 +955,7 @@ pub fn caseOverlay() void {
     const gap: f32 = 3;
     const w: f32 = 13.5 * (key_w + gap) + 16;
     const h: f32 = 4 * (key_h + gap) + 36;
-    const cr = app.canvas_rect;
+    const cr = doc.canvas_rect;
     if (cr.w < w * 0.5) return;
     // Clear of the expression line and status bar at the window's foot.
     const foot = @min(cr.y + cr.h, dvui.windowRect().h - 96);
@@ -1005,7 +1006,7 @@ pub fn caseOverlay() void {
 /// By the caret while a case is active: its name; while one is chosen,
 /// the cases with their digits.
 pub fn caseHint() void {
-    if (app.track_cursor == null) {
+    if (doc.track_cursor == null) {
         case_picker = false;
         return;
     }
@@ -1079,7 +1080,7 @@ fn transposeChars(c: TrackCursor) void {
     var i = stopAt(stops, c.index, c.offset) orelse return;
     if (i + 1 >= stops.len or stops[i + 1].segment != stops[i].segment or !stops[i + 1].parent.eql(stops[i].parent)) i -|= 1;
     if (i == 0 or i + 1 >= stops.len) return;
-    const items = app.state.model.flowItems(c.parent, c.region);
+    const items = doc.state.model.flowItems(c.parent, c.region);
     for ([_]Stop{ stops[i - 1], stops[i] }) |st| {
         if (st.index >= items.len or items[st.index].what != .run or items[st.index].what.run.equation) return;
     }
@@ -1087,8 +1088,8 @@ fn transposeChars(c: TrackCursor) void {
     const p1: layout.model.FlowPos = .{ .index = stops[i].index, .offset = stops[i].offset };
     const p2: layout.model.FlowPos = .{ .index = stops[i + 1].index, .offset = stops[i + 1].offset };
     const a = dvui.currentWindow().arena();
-    const t0 = app.state.model.flowText(a, c.parent, c.region, p0, p1) catch return;
-    const t1 = app.state.model.flowText(a, c.parent, c.region, p1, p2) catch return;
+    const t0 = doc.state.model.flowText(a, c.parent, c.region, p0, p1) catch return;
+    const t1 = doc.state.model.flowText(a, c.parent, c.region, p1, p2) catch return;
     if (t0.len == 0 or t1.len == 0 or std.mem.indexOfScalar(u8, t0, '\n') != null or std.mem.indexOfScalar(u8, t1, '\n') != null) return;
     const pos = app.actM(typingKey(), .deleteRange, .{ c.parent, c.region, p0, p2 }) catch return;
     setFlowPos(pos);
@@ -1098,7 +1099,7 @@ fn transposeChars(c: TrackCursor) void {
 /// Types `text` in at the cursor, over the selection if there is one.
 pub fn typeIntoFlow(text: []const u8) void {
     _ = deleteFlowSelection();
-    const c = app.track_cursor orelse return;
+    const c = doc.track_cursor orelse return;
     const style = typingStyle(c.parent, c.region) orelse return;
     const pos = app.actM(typingKey(), .insertText, .{ c.parent, c.region, flowPos(c), text, style }) catch return;
     setFlowPos(pos);
@@ -1119,32 +1120,32 @@ fn orderedSelection() ?[2]layout.model.FlowPos {
 
 /// Selects from `from` to `to` (the cursor there).
 fn setFlowSelection(from: layout.model.FlowPos, to: layout.model.FlowPos) void {
-    if (app.track_cursor) |*c| {
+    if (doc.track_cursor) |*c| {
         c.index = to.index;
         c.offset = to.offset;
     }
-    app.flow_anchor = .{ .index = from.index, .offset = from.offset };
+    doc.flow_anchor = .{ .index = from.index, .offset = from.offset };
 }
 
 /// Copies the selection as plain text (and with `cut`, deletes it); within
 /// one run of text, its markup is kept too, for Paste.
 fn copyFlowSelection(cut: bool) void {
-    const c = app.track_cursor orelse return;
+    const c = doc.track_cursor orelse return;
     const sel = orderedSelection() orelse return;
-    const text = app.state.model.flowText(app.state.gpa, c.parent, c.region, sel[0], sel[1]) catch return;
-    defer app.state.gpa.free(text);
+    const text = doc.state.model.flowText(doc.state.gpa, c.parent, c.region, sel[0], sel[1]) catch return;
+    defer doc.state.gpa.free(text);
     dvui.clipboardTextSet(text);
-    app.state.gpa.free(flow_clip.plain);
-    app.state.gpa.free(flow_clip.markup);
+    doc.state.gpa.free(flow_clip.plain);
+    doc.state.gpa.free(flow_clip.markup);
     flow_clip = .{};
-    flow_clip.plain = app.state.gpa.dupe(u8, text) catch &.{};
-    const items = app.state.model.flowItems(c.parent, c.region);
+    flow_clip.plain = doc.state.gpa.dupe(u8, text) catch &.{};
+    const items = doc.state.model.flowItems(c.parent, c.region);
     const to_end = sel[1].index == sel[0].index + 1 and sel[1].offset == 0;
     if ((sel[1].index == sel[0].index or to_end) and sel[0].index < items.len and items[sel[0].index].what == .run and !items[sel[0].index].what.run.equation) {
         const content = items[sel[0].index].what.run.content;
         const hi: u32 = if (to_end) @intCast(content.len) else sel[1].offset;
         const m = layout.edit.slice(dvui.currentWindow().arena(), content, sel[0].offset, hi) catch "";
-        flow_clip.markup = app.state.gpa.dupe(u8, m) catch &.{};
+        flow_clip.markup = doc.state.gpa.dupe(u8, m) catch &.{};
     }
     if (cut) {
         _ = deleteFlowSelection();
@@ -1156,7 +1157,7 @@ fn copyFlowSelection(cut: bool) void {
 /// the selection.
 fn pasteMarkup() void {
     _ = deleteFlowSelection();
-    const c = app.track_cursor orelse return;
+    const c = doc.track_cursor orelse return;
     const style = typingStyle(c.parent, c.region) orelse return;
     const pos = app.actM(typingKey(), .insertMarkup, .{ c.parent, c.region, flowPos(c), flow_clip.markup, style }) catch return;
     setFlowPos(pos);
@@ -1167,7 +1168,7 @@ fn pasteMarkup() void {
 /// face), the flow's, never the editor's (which is the editor's, not the
 /// content's).
 pub fn typingStyle(parent: Parent, region: usize) ?layout.model.StyleId {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     if (m.isReading(parent, region)) if (m.trackFlow(parent, region)) |f| {
         if (m.styleIndex(f.style) != null) return f.style;
         for (f.items.items) |it| if (it.what == .run) if (m.styleIndex(it.what.run.style) != null) return it.what.run.style;
@@ -1178,11 +1179,11 @@ pub fn typingStyle(parent: Parent, region: usize) ?layout.model.StyleId {
 /// Bold or italic on the selection: on, unless all of it has it already,
 /// then off. With no selection, for what is typed next at the cursor.
 fn toggleEmphasis(which: layout.edit.Emphasis) void {
-    const c = app.track_cursor orelse return;
+    const c = doc.track_cursor orelse return;
     const a = dvui.currentWindow().arena();
     const style = typingStyle(c.parent, c.region) orelse return;
     const sel = orderedSelection() orelse [2]layout.model.FlowPos{ flowPos(c), flowPos(c) };
-    const all = app.state.model.emphasisOver(a, c.parent, c.region, sel[0], sel[1], which) catch return;
+    const all = doc.state.model.emphasisOver(a, c.parent, c.region, sel[0], sel[1], which) catch return;
     const r = app.act(.setEmphasis, .{ c.parent, c.region, sel[0], sel[1], which, !all, style }) catch return;
     if (flowSelection() != null) setFlowSelection(r[0], r[1]) else setFlowPos(r[0]);
 }
@@ -1191,7 +1192,7 @@ fn toggleEmphasis(which: layout.edit.Emphasis) void {
 /// else at the end of the run before, else the item before.
 fn charBeforeCursor(c: TrackCursor) ?layout.model.FlowPos {
     const a = dvui.currentWindow().arena();
-    const items = app.state.model.flowItems(c.parent, c.region);
+    const items = doc.state.model.flowItems(c.parent, c.region);
     if (c.offset > 0 and c.index < items.len and items[c.index].what == .run) {
         const at = layout.edit.charBefore(a, items[c.index].what.run.content, c.offset, items[c.index].what.run.equation) catch null;
         return .{ .index = c.index, .offset = at orelse 0 };
@@ -1208,7 +1209,7 @@ fn charBeforeCursor(c: TrackCursor) ?layout.model.FlowPos {
 /// Where the character at the cursor ends.
 fn charAfterCursor(c: TrackCursor, len: usize) ?layout.model.FlowPos {
     if (c.index >= len) return null;
-    const items = app.state.model.flowItems(c.parent, c.region);
+    const items = doc.state.model.flowItems(c.parent, c.region);
     if (items[c.index].what == .run) {
         const content = items[c.index].what.run.content;
         const end = (layout.edit.charAfter(dvui.currentWindow().arena(), content, c.offset, items[c.index].what.run.equation) catch null) orelse @as(u32, @intCast(content.len));
@@ -1222,12 +1223,12 @@ fn charAfterCursor(c: TrackCursor, len: usize) ?layout.model.FlowPos {
 /// line then takes.
 fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: f64) void {
     // Within a run, for now, what is put in goes after it.
-    if (app.track_cursor) |*tc| if (tc.offset > 0) {
+    if (doc.track_cursor) |*tc| if (tc.offset > 0) {
         tc.index += 1;
         tc.offset = 0;
     };
-    app.flow_anchor = null;
-    const c = app.track_cursor orelse return;
+    doc.flow_anchor = null;
+    const c = doc.track_cursor orelse return;
     switch (kind) {
         .tile => {
             const pal = paletteFor(c.parent, c.region) orelse return;
@@ -1237,21 +1238,21 @@ fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: 
             const pal = paletteFor(c.parent, c.region) orelse return;
             // The palette's blanks are in the prototype's u, as its tiles
             // are; a blank is stored in its track's unit.
-            const r = app.state.model.regionsIn(c.parent)[c.region];
-            const unit = app.state.model.proto(pal.prototype).unitIn(r.pitch);
+            const r = doc.state.model.regionsIn(c.parent)[c.region];
+            const unit = doc.state.model.proto(pal.prototype).unitIn(r.pitch);
             _ = app.act(.insertBlank, .{ c.parent, c.region, c.index, size * unit / r.pitch }) catch return;
         },
         .hard_break => {
             // With the track's indent, a blank follows: the cursor goes past
             // it, to where the new paragraph's content starts.
             const n = app.act(.insertBreak, .{ c.parent, c.region, c.index }) catch return;
-            app.track_cursor.?.index += n;
+            doc.track_cursor.?.index += n;
             return;
         },
         .paragraph => {
             // The new paragraph takes the style of the one it splits; at
             // its end, that style's next (FrameMaker's Next ¶ Tag).
-            const style = app.state.model.paragraphStyleAfter(c.parent, c.region, c.index);
+            const style = doc.state.model.paragraphStyleAfter(c.parent, c.region, c.index);
             app.act(.insertParagraph, .{ c.parent, c.region, c.index, style }) catch return;
         },
         .run => {
@@ -1260,5 +1261,5 @@ fn insertAtCursor(kind: enum { tile, blank, run, hard_break, paragraph }, size: 
             eq_edit.focus_expression = true;
         },
     }
-    app.track_cursor.?.index += 1;
+    doc.track_cursor.?.index += 1;
 }

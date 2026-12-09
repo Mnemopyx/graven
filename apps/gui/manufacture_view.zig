@@ -17,12 +17,13 @@ const process = layout.model.process;
 const app = @import("main.zig");
 const flow_edit = @import("flow_edit.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
+const doc = @import("doc.zig");
 
 /// What of context `ctx` (the context now) manufacturing view `v` shows:
 /// its box, when it lies on one of the plan's parts (a part, or what a
 /// part holds); else null.
 pub fn planShows(v: u8, ctx: app.Context) ?geom.Box {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     if (app.vl.views[v].kind != .manufacture) return null;
     const pidx = m.planIndex(@fromBackingInt(@intCast(app.vl.views[v].target))) orelse return null;
     const b = app.revealBox() orelse return null;
@@ -40,7 +41,7 @@ pub fn planShows(v: u8, ctx: app.Context) ?geom.Box {
 pub fn plansProperties() void {
     const saved_group = app.pushGroup("plans");
     defer app.popGroup(saved_group);
-    const m = &app.state.model;
+    const m = &doc.state.model;
     app.propText("Plans", "{d}", .{m.plans.items.len}, 1);
     if (m.activePlan()) |p| app.propText("Active", "{s}", .{p.name}, 2);
     app.keyButton(@src(), "add-a-plan", 0, .{ .expand = .horizontal, .id_extra = 3, .margin = .{ .y = 6 } });
@@ -57,7 +58,7 @@ pub fn planProperties(id: ObjectId) void {
 /// Opens (or shows) a manufacturing view of plan `id`, as a tab.
 pub fn showManufactureView(id: ObjectId) void {
     var buf: [docviews.max_views]u8 = undefined;
-    const have = app.vl.viewsOf(app.curPartId(), .manufacture, @backingInt(id), &buf);
+    const have = app.vl.viewsOf(doc.curPartId(), .manufacture, @backingInt(id), &buf);
     if (have.len > 0) {
         app.activateView(have[0]);
         return;
@@ -84,7 +85,7 @@ pub fn planCopy(p: manufacture.Plan) manufacture.Plan {
 /// (chosen, one is added to the document). Returns the material's ID, or
 /// null when unchanged.
 fn materialChoice(label: []const u8, current: ObjectId, key: u64, n: usize) ?ObjectId {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const ar = dvui.currentWindow().arena();
     var names: std.ArrayList([]const u8) = .empty;
     var ids: std.ArrayList(?ObjectId) = .empty;
@@ -118,7 +119,7 @@ fn materialChoice(label: []const u8, current: ObjectId, key: u64, n: usize) ?Obj
 /// A process choice, as `materialChoice`, from the document's profiles and
 /// the built-ins.
 fn processChoiceRow(current: ObjectId, key: u64, n: usize) ?ObjectId {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const prc = layout.model.process;
     const ar = dvui.currentWindow().arena();
     var names: std.ArrayList([]const u8) = .empty;
@@ -157,7 +158,7 @@ fn processChoiceRow(current: ObjectId, key: u64, n: usize) ?ObjectId {
 pub fn planEditor(id: ObjectId) void {
     const saved_group = app.pushGroup("plan");
     defer app.popGroup(saved_group);
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const pi = m.planIndex(id) orelse return;
     const p = m.plans.items[pi];
     const ar = dvui.currentWindow().arena();
@@ -170,7 +171,7 @@ pub fn planEditor(id: ObjectId) void {
     // Its own output: its parts' prints and its cutting and engraving
     // drawings, into its folder.
     app.keyButton(@src(), "write-files-for-this-plan", 0, .{ .expand = .horizontal, .id_extra = 105 });
-    app.propText("Folder", "{s}", .{layout.produce.folder(ar, app.file_path, app.project_dir, p) catch ""}, 106);
+    app.propText("Folder", "{s}", .{layout.produce.folder(ar, doc.file_path, app.project_dir, p) catch ""}, 106);
     // The active plan: the one the canvas's colours and a plain 3MF
     // export follow.
     if (m.active_plan == id) {
@@ -252,7 +253,7 @@ pub fn planEditor(id: ObjectId) void {
 /// A print operation's imposition (plan 5): the build sheets whose pieces
 /// it lays out on media, how they are cut, and their backs.
 fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const ar = dvui.currentWindow().arena();
     const op = p.operations[k];
     var on = op.impose != null;
@@ -417,7 +418,7 @@ fn imposeEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) void {
 /// Plan `id`'s operation `k`'s imposition worked out over the document's
 /// current placements (this frame's arena); null when it imposes nothing.
 fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const pi = m.planIndex(id) orelse return null;
     const p = m.plans.items[pi];
     if (k >= p.operations.len) return null;
@@ -445,7 +446,7 @@ fn imposedOf(id: ObjectId, k: usize) ?layout.produce.Imposed {
 fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void {
     const saved_group = app.pushGroup("plan.operation");
     defer app.popGroup(saved_group);
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const ar = dvui.currentWindow().arena();
     const op = p.operations[k];
     app.headingAs(app.scopeIdN("plan.operation", k + 1), "{d}. {s}", .{ k + 1, op.name }, n0);
@@ -454,7 +455,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
         defer row.deinit();
         var shown = app.opShown(id, k);
         if (app.tcheckbox(@src(), &shown, "Shown", .{ .id_extra = n0 })) {
-            if (shown) _ = app.op_hidden.remove(app.opKey(id, k)) else app.op_hidden.put(app.state.gpa, app.opKey(id, k), {}) catch {};
+            if (shown) _ = doc.op_hidden.remove(app.opKey(id, k)) else doc.op_hidden.put(doc.state.gpa, app.opKey(id, k), {}) catch {};
         }
         if (k > 0) app.keyButton(@src(), "earlier", @intCast(k), .{ .id_extra = n0 + 1 });
         if (k + 1 < p.operations.len) app.keyButton(@src(), "later", @intCast(k), .{ .id_extra = n0 + 2 });
@@ -485,7 +486,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
             var fl: usize = 0;
             var mg: usize = 0;
             var worst_value: ?f64 = null;
-            for (app.plan_checks) |oc| if (oc.op == k) for (oc.report.findings) |f| if (f.kind == kind) {
+            for (doc.plan_checks) |oc| if (oc.op == k) for (oc.report.findings) |f| if (f.kind == kind) {
                 if (f.verdict == .fail) fl += 1 else mg += 1;
                 if (worst_value == null or f.value < worst_value.?) worst_value = f.value;
             };
@@ -574,7 +575,7 @@ fn operationEditor(id: ObjectId, p: manufacture.Plan, k: usize, n0: usize) !void
 pub fn materialsProperties() void {
     const saved_group = app.pushGroup("materials");
     defer app.popGroup(saved_group);
-    app.propText("Materials", "{d}", .{app.state.model.materials.items.len}, 1);
+    app.propText("Materials", "{d}", .{doc.state.model.materials.items.len}, 1);
     app.heading("Add from the library", .{}, 10);
     for (manufacture.library, 0..) |lm, i| {
         app.keyButtonText(@src(), lm.name, @intCast(i), .{ .expand = .horizontal, .id_extra = 11 + i, .tag = app.listTag("materials.library", lm.name) });
@@ -586,7 +587,7 @@ pub fn materialsProperties() void {
 pub fn materialProperties(id: ObjectId) void {
     const saved_group = app.pushGroup("material");
     defer app.popGroup(saved_group);
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const i = m.materialIndex(id) orelse return;
     const x = m.materials.items[i].material;
     if (app.textProp("Name", x.name, 1)) |v| {
@@ -637,36 +638,36 @@ var plan_findings_shown = true;
 var plan_simulation_shown = true;
 
 pub fn planChecksFor(id: ObjectId) bool {
-    return app.plan_checks_plan == id and app.plan_checks_gen == app.doc_generation and app.plan_checks_arena != null;
+    return doc.plan_checks_plan == id and doc.plan_checks_gen == doc.doc_generation and doc.plan_checks_arena != null;
 }
 
 pub fn clearPlanChecks() void {
-    if (app.plan_checks_arena) |*ar| ar.deinit();
-    app.plan_checks_arena = null;
-    app.plan_checks = &.{};
-    app.plan_checks_plan = .none;
+    if (doc.plan_checks_arena) |*ar| ar.deinit();
+    doc.plan_checks_arena = null;
+    doc.plan_checks = &.{};
+    doc.plan_checks_plan = .none;
 }
 
 /// Checks plan `id`: every operation, on each part it works on.
 pub fn runPlanChecks(id: ObjectId) void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const pi = m.planIndex(id) orelse return;
     const plan = m.plans.items[pi];
-    if (app.state.placed_rev != m.revision) {
+    if (doc.state.placed_rev != m.revision) {
         app.tell("The panels are still being laid out: check again in a moment. ");
         return;
     }
-    if (app.check_cache != null and app.check_cache_gen != app.doc_generation) {
-        app.check_cache.?.deinit();
-        app.check_cache = null;
+    if (doc.check_cache != null and doc.check_cache_gen != doc.doc_generation) {
+        doc.check_cache.?.deinit();
+        doc.check_cache = null;
     }
-    if (app.check_cache == null) {
-        app.check_cache = .init(app.state.gpa);
-        app.check_cache_gen = app.doc_generation;
+    if (doc.check_cache == null) {
+        doc.check_cache = .init(doc.state.gpa);
+        doc.check_cache_gen = doc.doc_generation;
     }
     clearPlanChecks();
-    app.plan_checks_arena = .init(app.state.gpa);
-    const a = app.plan_checks_arena.?.allocator();
+    doc.plan_checks_arena = .init(doc.state.gpa);
+    const a = doc.plan_checks_arena.?.allocator();
     var list: std.ArrayList(OpChecked) = .empty;
     const t0 = std.Io.Clock.awake.now(dvui.io);
     var fails: usize = 0;
@@ -680,7 +681,7 @@ pub fn runPlanChecks(id: ObjectId) void {
                 if (t.panel == pt.panel) break true;
             } else false;
             if (!any) continue;
-            const report = layout.check.runWith(a, m, panel, placed, app.faceTable(), &app.check_cache.?, .{ .profile = prof.*, .targets = op.targets, .tolerance = plan.tolerance }) catch continue;
+            const report = layout.check.runWith(a, m, panel, placed, app.faceTable(), &doc.check_cache.?, .{ .profile = prof.*, .targets = op.targets, .tolerance = plan.tolerance }) catch continue;
             const areas = a.alloc(?geom.fill.Region, report.findings.len) catch return;
             for (report.findings, areas) |f, *r| {
                 r.* = null;
@@ -700,10 +701,10 @@ pub fn runPlanChecks(id: ObjectId) void {
             list.append(a, .{ .op = k, .panel = panel, .report = report, .areas = areas }) catch return;
         }
     }
-    app.plan_checks = list.items;
-    app.plan_checks_plan = id;
-    app.plan_checks_rev = m.revision;
-    app.plan_checks_gen = app.doc_generation;
+    doc.plan_checks = list.items;
+    doc.plan_checks_plan = id;
+    doc.plan_checks_rev = m.revision;
+    doc.plan_checks_gen = doc.doc_generation;
     const ms = @as(f64, @floatFromInt(t0.durationTo(std.Io.Clock.awake.now(dvui.io)).nanoseconds)) / 1e6;
     app.tell(std.fmt.bufPrint(&app.check_status_buf, "Checked {s}'s {d} operation{s} in {d:.0} ms: {d} failing, {d} marginal. ", .{ plan.name, plan.operations.len, if (plan.operations.len == 1) "" else "s", ms, fails, marginal }) catch "Checked. ");
     dvui.refresh(null, @src(), null);
@@ -715,19 +716,19 @@ var plan_write_status: [600]u8 = undefined;
 /// part's print as 3MF (and STEP, where this build has OCCT), and a
 /// drawing for each operation that cuts or engraves it.
 pub fn writePlanFiles(id: ObjectId) void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const pi = m.planIndex(id) orelse return;
     const plan = m.plans.items[pi];
-    if (app.state.placed_rev != m.revision) {
-        app.state.status = "The panels are still being laid out: write again in a moment. ";
+    if (doc.state.placed_rev != m.revision) {
+        doc.state.status = "The panels are still being laid out: write again in a moment. ";
         return;
     }
-    var arena: std.heap.ArenaAllocator = .init(app.state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const dir = layout.produce.folder(a, app.file_path, app.project_dir, plan) catch return;
+    const dir = layout.produce.folder(a, doc.file_path, app.project_dir, plan) catch return;
     std.Io.Dir.cwd().createDirPath(dvui.io, dir) catch {
-        app.state.status = std.fmt.bufPrint(&plan_write_status, "The folder {s} could not be made. ", .{dir}) catch "The folder could not be made. ";
+        doc.state.status = std.fmt.bufPrint(&plan_write_status, "The folder {s} could not be made. ", .{dir}) catch "The folder could not be made. ";
         return;
     };
     var written: usize = 0;
@@ -752,7 +753,7 @@ pub fn writePlanFiles(id: ObjectId) void {
         }
         if (out.printed.len > 0) {
             const path = std.fmt.allocPrint(a, "{s}/{s}.step", .{ dir, out.print_stem }) catch continue;
-            occt3d.writeStep(app.state.gpa, a, out.printed, m.panels.items[panel].name, path) catch {
+            occt3d.writeStep(doc.state.gpa, a, out.printed, m.panels.items[panel].name, path) catch {
                 failed = std.fs.path.basename(path);
                 continue;
             };
@@ -796,7 +797,7 @@ pub fn writePlanFiles(id: ObjectId) void {
             bytes += f.data.len;
         }
     }
-    app.state.status = if (failed) |f|
+    doc.state.status = if (failed) |f|
         std.fmt.bufPrint(&plan_write_status, "Wrote {d} of {s}'s files to {s}; {s} could not be made. ", .{ written + steps, plan.name, dir, f }) catch "Some files could not be written. "
     else if (written == 0)
         std.fmt.bufPrint(&plan_write_status, "{s} makes nothing yet: give its operations processes and layers. ", .{plan.name}) catch "Nothing to write. "
@@ -811,7 +812,7 @@ fn opCheckCounts(id: ObjectId, k: usize) ?struct { fails: usize, marginal: usize
     var marginal: usize = 0;
     var paths: usize = 0;
     var any = false;
-    for (app.plan_checks) |oc| if (oc.op == k) {
+    for (doc.plan_checks) |oc| if (oc.op == k) {
         any = true;
         for (std.enums.values(layout.check.Kind)) |kind| {
             fails += oc.report.count(kind, .fail);
@@ -827,7 +828,7 @@ fn opCheckCounts(id: ObjectId, k: usize) ?struct { fails: usize, marginal: usize
 fn planChecksSection(id: ObjectId) void {
     const saved_group = app.pushGroup("plan.checks");
     defer app.popGroup(saved_group);
-    const stale = planChecksFor(id) and app.plan_checks_rev != app.state.model.revision;
+    const stale = planChecksFor(id) and doc.plan_checks_rev != doc.state.model.revision;
     app.headingAs("plan.checks", "{s}", .{if (stale) "Checks (out of date)" else "Checks"}, 140);
     app.keyButton(@src(), "check-this-plan", 0, .{ .expand = .horizontal, .id_extra = 141 });
     if (!planChecksFor(id)) return;
@@ -848,23 +849,23 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
     const marginal = display.fix(dvui.Color{ .r = 0xe0, .g = 0x00, .b = 0xd0 });
     const failing = display.fix(dvui.Color{ .r = 0xe0, .g = 0x20, .b = 0x1b });
     const lifo = dvui.currentWindow().lifo();
-    for (app.plan_checks) |oc| {
-        if (!app.opShown(id, oc.op) or oc.panel >= app.state.model.panels.items.len) continue;
+    for (doc.plan_checks) |oc| {
+        if (!app.opShown(id, oc.op) or oc.panel >= doc.state.model.panels.items.len) continue;
         const at = app.panelOrigin(oc.panel);
         if (plan_simulation_shown) for (oc.report.paths) |path| {
             if (path.points.len < 2) continue;
             const pts = lifo.alloc(dvui.Point.Physical, path.points.len) catch continue;
             defer lifo.free(pts);
-            for (path.points, pts) |q, *o| o.* = app.state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
+            for (path.points, pts) |q, *o| o.* = doc.state.view.toPx(area, .{ .x = q.x + at.x, .y = q.y + at.y });
             const c = path.colour.color;
-            const w: f32 = @max(px, @as(f32, @floatCast(path.width * 0.8 * app.state.view.ppm)) * px);
+            const w: f32 = @max(px, @as(f32, @floatCast(path.width * 0.8 * doc.state.view.ppm)) * px);
             dvui.Path.stroke(.{ .points = pts }, .{ .thickness = w, .color = .{ .color = display.fix(dvui.Color{ .r = c.r, .g = c.g, .b = c.b }).opacity(0.75) }, .closed = true });
         };
         if (plan_findings_shown) for (oc.report.findings, oc.areas) |f, region| {
             const colour = if (f.verdict == .fail) failing else marginal;
             if (region) |r| {
                 app.fillRegion(area, r, at, .{ .flat = colour.opacity(0.8) });
-            } else app.state.view.rect(area, sheet_view.onSheet(.{ .panel = oc.panel }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
+            } else doc.state.view.rect(area, sheet_view.onSheet(.{ .panel = oc.panel }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
         };
     }
 }
@@ -883,7 +884,7 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
 /// first, as the stock it shapes; the rest in the plan's order.
 /// The wheel zooms, a drag pans; it opens fitted to the parts.
 pub fn manufactureView(v: u8) void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const id: ObjectId = @fromBackingInt(@intCast(app.vl.views[v].target));
     const pidx = m.planIndex(id) orelse return;
     const plan = m.plans.items[pidx];
@@ -997,9 +998,9 @@ pub fn manufactureView(v: u8) void {
         cap3.deinit();
         return;
     }
-    const saved = app.state.view;
-    app.state.view = look;
-    defer app.state.view = saved;
+    const saved = doc.state.view;
+    doc.state.view = look;
+    defer doc.state.view = saved;
     const px = dvui.windowNaturalScale();
     for (parts) |pt| {
         const at = app.panelOrigin(pt.panel);
@@ -1026,7 +1027,7 @@ pub fn manufactureView(v: u8) void {
                 }
             }
         };
-        app.state.view.rect(area, app.panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.panel_edge.opacity(0.6) } });
+        doc.state.view.rect(area, app.panelBox(pt.panel)).stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.panel_edge.opacity(0.6) } });
     }
     drawContactSheets(area, plan, parts);
     drawPlates(area, plan, parts);
@@ -1062,7 +1063,7 @@ fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: an
                 if (back and !im.sheets[si].hasBack()) continue;
                 const y = if (back) at.y - size.y - gap else at.y;
                 const page: geom.Box = .{ .x0 = x, .y0 = y, .x1 = x + size.x, .y1 = y + size.y };
-                const r = app.state.view.rect(area, page);
+                const r = doc.state.view.rect(area, page);
                 var shadow = r;
                 shadow.x += 3 * px;
                 shadow.y += 3 * px;
@@ -1074,8 +1075,8 @@ fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: an
                 const mg = im.imp.media.margin;
                 app.guideBox(area, .{ .x0 = x + mg, .y0 = y + mg, .x1 = x + size.x - mg, .y1 = y + size.y - mg }, app.colors.construction.opacity(0.35), px);
                 for (im.sheets[si].marks) |mk| {
-                    const c = app.state.view.toPx(area, .{ .x = x + mk.x, .y = y + mk.y });
-                    const rad: f32 = @floatCast(layout.impose.mark_size / 2 * app.state.view.ppm);
+                    const c = doc.state.view.toPx(area, .{ .x = x + mk.x, .y = y + mk.y });
+                    const rad: f32 = @floatCast(layout.impose.mark_size / 2 * doc.state.view.ppm);
                     const mr: dvui.Rect.Physical = .{ .x = c.x - rad, .y = c.y - rad, .w = 2 * rad, .h = 2 * rad };
                     mr.fill(.all(rad), .{ .color = .{ .color = app.colors.ink } });
                 }
@@ -1111,7 +1112,7 @@ fn drawPlates(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: anytype) 
         at.y -= st.d;
         for (b.plates, 0..) |pl, n| {
             const x = at.x + @as(f64, @floatFromInt(n)) * (st.w + gap);
-            const r = app.state.view.rect(area, .{ .x0 = x, .y0 = at.y, .x1 = x + st.w, .y1 = at.y + st.d });
+            const r = doc.state.view.rect(area, .{ .x0 = x, .y0 = at.y, .x1 = x + st.w, .y1 = at.y + st.d });
             var shadow = r;
             shadow.x += 3 * px;
             shadow.y += 3 * px;
@@ -1172,7 +1173,7 @@ pub fn drawMeshTop(area: dvui.Rect.Physical, mesh: layout.threemf.Mesh, o: geom.
             var pts: [3]dvui.Point.Physical = undefined;
             for (t, &pts) |vi, *out| {
                 const q = mesh.vertices[vi];
-                out.* = app.state.view.toPx(area, .{ .x = o.x + c * q[0] - sn * q[1], .y = o.y + sn * q[0] + c * q[1] });
+                out.* = doc.state.view.toPx(area, .{ .x = o.x + c * q[0] - sn * q[1], .y = o.y + sn * q[0] + c * q[1] });
             }
             const col = app.docColor(.{ .r = @intFromFloat(@as(f32, @floatFromInt(colour.r)) * f.lit), .g = @intFromFloat(@as(f32, @floatFromInt(colour.g)) * f.lit), .b = @intFromFloat(@as(f32, @floatFromInt(colour.b)) * f.lit), .a = 255 });
             const pma: dvui.Color.PMA = .fromColor(col);
@@ -1188,23 +1189,23 @@ pub fn drawMeshTop(area: dvui.Rect.Physical, mesh: layout.threemf.Mesh, o: geom.
 /// bottom-left corner at worksheet point `o`.
 fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o: geom.Point) void {
     for (placed.art) |pa| {
-        const pieces = app.flatTile(&app.state.flat, pa.shapes) catch &.{};
+        const pieces = app.flatTile(&doc.state.flat, pa.shapes) catch &.{};
         for (pieces) |piece| {
             if (piece.shape.paint.fill != .none) app.fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
             const edge = piece.shape.paint.edge orelse continue;
-            const width: f32 = @max(dvui.windowNaturalScale(), @as(f32, @floatCast(piece.shape.paint.edge_width * app.state.view.ppm)));
+            const width: f32 = @max(dvui.windowNaturalScale(), @as(f32, @floatCast(piece.shape.paint.edge_width * doc.state.view.ppm)));
             for (piece.lines) |line| app.strokeLoop(area, line, o, width, app.docColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
         }
     }
     // A panel's tile (plan 8): its text clipped to what it prints.
-    const prev_clip = if (placed.clip) |c| dvui.clip(app.state.view.rect(area, .{ .x0 = c.x0 + o.x, .y0 = c.y0 + o.y, .x1 = c.x1 + o.x, .y1 = c.y1 + o.y })) else null;
+    const prev_clip = if (placed.clip) |c| dvui.clip(doc.state.view.rect(area, .{ .x0 = c.x0 + o.x, .y0 = c.y0 + o.y, .x1 = c.x1 + o.x, .y1 = c.y1 + o.y })) else null;
     defer if (prev_clip) |pc| dvui.clipSet(pc);
     for (placed.labels) |l| {
         const ink = if (l.color) |c| app.docColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else app.colors.ink;
         const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
         const fr = app.PxFrame.ofView(area, at).mapped(l.lin);
         const from_atlas = !l.mapped() and app.drawLabelGlyphs(area, l.render, at, ink);
-        const pieces = app.state.flat.getWith(l.render, app.faceTable(), from_atlas) catch continue;
+        const pieces = doc.state.flat.getWith(l.render, app.faceTable(), from_atlas) catch continue;
         for (pieces) |piece| if (piece.kind == .ink) app.fillRegionIn(piece.region, fr, .{ .flat = ink });
     }
 }
@@ -1223,9 +1224,9 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
 pub fn planRibbon() void {
     var bar = ribbon_pane.keyRow(@src(), .{ .padding = .{ .x = 2, .w = 2, .y = 3, .h = 3 }, .gravity_y = 0.5 });
     defer bar.deinit();
-    const prev = app.state.context;
-    defer app.state.context = prev;
-    app.state.context = .{ .plan = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target)) };
+    const prev = doc.state.context;
+    defer doc.state.context = prev;
+    doc.state.context = .{ .plan = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target)) };
     ribbon_pane.ribbonButton(@src(), "plan.add-an-operation", dvui.entypo.add_to_list, 1);
     ribbon_pane.ribbonGap(2);
     ribbon_pane.ribbonButton(@src(), "plan.checks.check-this-plan", dvui.entypo.check, 3);
@@ -1236,12 +1237,12 @@ pub fn planRibbon() void {
 
 /// The context plan's id and a copy of it to change.
 pub fn contextPlan() ?struct { id: ObjectId, plan: manufacture.Plan } {
-    const id = switch (app.state.context) {
+    const id = switch (doc.state.context) {
         .plan => |id| id,
         else => return null,
     };
-    const i = app.state.model.planIndex(id) orelse return null;
-    return .{ .id = id, .plan = planCopy(app.state.model.plans.items[i]) };
+    const i = doc.state.model.planIndex(id) orelse return null;
+    return .{ .id = id, .plan = planCopy(doc.state.model.plans.items[i]) };
 }
 
 /// An operation of the context plan moved by `by` (-1 earlier, +1 later).
@@ -1258,7 +1259,7 @@ pub fn moveOperation(k: usize, later: bool) void {
 pub fn processesProperties() void {
     const saved_group = app.pushGroup("processes");
     defer app.popGroup(saved_group);
-    app.propText("Profiles", "{d}", .{app.state.model.processes.items.len}, 1);
+    app.propText("Profiles", "{d}", .{doc.state.model.processes.items.len}, 1);
     app.heading("Add a profile", .{}, 10);
     for (process.builtins, 0..) |b, i| {
         if (!processOffered(b)) continue;
@@ -1276,7 +1277,7 @@ fn processOffered(b: anytype) bool {
 pub fn uniqueProcessName(buf: []u8, name: []const u8) []const u8 {
     var n: usize = 1;
     var candidate = name;
-    while (for (app.state.model.processes.items) |pr| {
+    while (for (doc.state.model.processes.items) |pr| {
         if (std.mem.eql(u8, pr.profile.name, candidate)) break true;
     } else false) : (n += 1) candidate = std.fmt.bufPrint(buf, "{s} ({d})", .{ name, n + 1 }) catch return name;
     return candidate;
@@ -1288,8 +1289,8 @@ pub fn uniqueProcessName(buf: []u8, name: []const u8) []const u8 {
 pub fn processProperties(id: layout.model.ObjectId) void {
     const saved_group = app.pushGroup("process");
     defer app.popGroup(saved_group);
-    const i = app.state.model.processIndex(id) orelse return;
-    const p = app.state.model.processes.items[i].profile;
+    const i = doc.state.model.processIndex(id) orelse return;
+    const p = doc.state.model.processes.items[i].profile;
     var next = p;
     var changed = false;
     var key: u64 = app.mergeKey(.{ "process", id });
@@ -1443,7 +1444,7 @@ pub fn processProperties(id: layout.model.ObjectId) void {
     }
     app.heading("Used by", .{}, 50);
     var used: usize = 0;
-    for (app.state.model.panels.items, 0..) |pn, pi| if (pn.fab.process == id) {
+    for (doc.state.model.panels.items, 0..) |pn, pi| if (pn.fab.process == id) {
         app.keyButtonText(@src(), pn.name, @intCast(pi), .{ .expand = .horizontal, .id_extra = 51 + pi, .tag = app.listTag("process.panel", pn.name) });
         used += 1;
     };
@@ -1463,14 +1464,14 @@ pub fn panelProcessChoice(pi: usize) void {
     names.append(ar, "none") catch return;
     ids.append(ar, .none) catch return;
     adds.append(ar, null) catch return;
-    for (app.state.model.processes.items) |pr| {
+    for (doc.state.model.processes.items) |pr| {
         names.append(ar, pr.profile.name) catch return;
         ids.append(ar, pr.id) catch return;
         adds.append(ar, null) catch return;
     }
     for (process.builtins, 0..) |b, k| {
         if (!processOffered(b)) continue;
-        const have = for (app.state.model.processes.items) |pr| {
+        const have = for (doc.state.model.processes.items) |pr| {
             if (std.mem.eql(u8, pr.profile.name, b.name)) break true;
         } else false;
         if (have) continue;
@@ -1481,7 +1482,7 @@ pub fn panelProcessChoice(pi: usize) void {
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 398 });
     defer row.deinit();
     app.propName("Process");
-    const current = app.state.model.panels.items[pi].fab.process;
+    const current = doc.state.model.panels.items[pi].fab.process;
     var choice: usize = 0;
     for (ids.items, 0..) |x, k| {
         if (x != null and x.? == current) choice = k;
@@ -1489,14 +1490,14 @@ pub fn panelProcessChoice(pi: usize) void {
     const before = choice;
     if (!app.tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) or choice == before) return;
     if (adds.items[choice]) |k| {
-        const key = app.mergeKey(.{ "panel process", pi, k, app.state.model.processes.items.len });
+        const key = app.mergeKey(.{ "panel process", pi, k, doc.state.model.processes.items.len });
         const id = app.actM(key, .addProcess, .{process.builtins[k]}) catch return;
         app.actM(key, .setPanelProcess, .{ pi, id }) catch {};
     } else app.act(.setPanelProcess, .{ pi, ids.items[choice].? }) catch {};
 }
 
 pub fn fixChoosePlan(p: *const app.Problem) void {
-    app.state.context = .{ .plan = p.plan orelse return };
+    doc.state.context = .{ .plan = p.plan orelse return };
 }
 
 /// Manufacturing's buttons: plans, processes, materials, checks.
@@ -1521,7 +1522,7 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
             var ops: std.ArrayList(manufacture.Operation) = .empty;
             ops.appendSlice(ar, c.plan.operations) catch return;
             var ob: [32]u8 = undefined;
-            const op_name = ar.dupe(u8, app.state.model.freshName(&ob, .{ .plan = c.id }, "Operation")) catch return;
+            const op_name = ar.dupe(u8, doc.state.model.freshName(&ob, .{ .plan = c.id }, "Operation")) catch return;
             ops.append(ar, .{ .name = op_name, .process = .none }) catch return;
             c.plan.operations = ops.items;
             app.act(.setPlan, .{ c.id, c.plan }) catch {};
@@ -1531,7 +1532,7 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
         fn f(_: i32) void {
             const c = contextPlan() orelse return;
             app.act(.removePlan, .{c.id}) catch {};
-            app.state.context = .plans;
+            doc.state.context = .plans;
         }
     }.f),
     app.handler("plan.operation.*.earlier", struct {
@@ -1560,12 +1561,12 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
     // A process profile.
     app.handler("process.use-the-limits-its-settings-give", struct {
         fn f(_: i32) void {
-            const id = switch (app.state.context) {
+            const id = switch (doc.state.context) {
                 .process => |id| id,
                 else => return,
             };
-            const i = app.state.model.processIndex(id) orelse return;
-            var next = app.state.model.processes.items[i].profile;
+            const i = doc.state.model.processIndex(id) orelse return;
+            var next = doc.state.model.processes.items[i].profile;
             next.stroke = null;
             next.gap = null;
             next.cap = null;
@@ -1574,17 +1575,17 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
     }.f),
     app.handler("process.panel.*", struct {
         fn f(arg: i32) void {
-            app.state.context = .{ .panel = @intCast(arg) };
+            doc.state.context = .{ .panel = @intCast(arg) };
         }
     }.f),
     app.handler("process.remove-this-profile", struct {
         fn f(_: i32) void {
-            const id = switch (app.state.context) {
+            const id = switch (doc.state.context) {
                 .process => |id| id,
                 else => return,
             };
             app.act(.removeProcess, .{id}) catch {};
-            app.state.context = .processes;
+            doc.state.context = .processes;
         }
     }.f),
     // Materials.
@@ -1592,22 +1593,22 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
         fn f(arg: i32) void {
             const i: usize = @intCast(arg);
             if (i >= manufacture.library.len) return;
-            app.state.context = .{ .material = app.act(.addMaterial, .{manufacture.library[i]}) catch return };
+            doc.state.context = .{ .material = app.act(.addMaterial, .{manufacture.library[i]}) catch return };
         }
     }.f),
     app.handler("material.plan.*", struct {
         fn f(arg: i32) void {
-            app.state.context = .{ .plan = app.argId(arg) };
+            doc.state.context = .{ .plan = app.argId(arg) };
         }
     }.f),
     app.handler("material.remove-this-material", struct {
         fn f(_: i32) void {
-            const id = switch (app.state.context) {
+            const id = switch (doc.state.context) {
                 .material => |id| id,
                 else => return,
             };
             app.act(.removeMaterial, .{id}) catch {};
-            app.state.context = .materials;
+            doc.state.context = .materials;
         }
     }.f),
     // Checks.
@@ -1624,21 +1625,21 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
     }.f),
     app.handler("checks.results.check-again", struct {
         fn f(_: i32) void {
-            const only: ?usize = if (app.checks.len == 1) app.checks[0].panel else null;
+            const only: ?usize = if (doc.checks.len == 1) doc.checks[0].panel else null;
             app.runChecks(only);
         }
     }.f),
     app.handler("checks.results.clear-results", struct {
         fn f(_: i32) void {
-            if (app.checks_arena) |*ar| ar.deinit();
-            app.checks_arena = null;
-            app.checks = &.{};
+            if (doc.checks_arena) |*ar| ar.deinit();
+            doc.checks_arena = null;
+            doc.checks = &.{};
         }
     }.f),
     // Plans, checks, images, views.
     app.handler("plans.add-a-plan", struct {
         fn f(_: i32) void {
-            const m = &app.state.model;
+            const m = &doc.state.model;
             // Over every panel with fabrication layers, or tiles carrying
             // 3D references, of no material yet.
             const ar = dvui.currentWindow().arena();
@@ -1649,7 +1650,7 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
             var pb: [32]u8 = undefined;
             const name = m.freshName(&pb, .plans, "Plan");
             const id = app.act(.addPlan, .{manufacture.Plan{ .name = name, .parts = parts.items }}) catch return;
-            app.state.context = .{ .plan = id };
+            doc.state.context = .{ .plan = id };
         }
     }.f),
     app.handler("plan.open-in-a-manufacturing-view", struct {
@@ -1665,7 +1666,7 @@ pub const handlers_manufacture = [_]app.ButtonHandler{
             var nb: [160]u8 = undefined;
             var named = layout.model.process.builtins[i];
             named.name = uniqueProcessName(&nb, named.name);
-            app.state.context = .{ .process = app.act(.addProcess, .{named}) catch return };
+            doc.state.context = .{ .process = app.act(.addProcess, .{named}) catch return };
         }
     }.f),
 };

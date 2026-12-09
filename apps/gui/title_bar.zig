@@ -18,6 +18,7 @@ const sheet_view = @import("sheet_view.zig");
 const flow_edit = @import("flow_edit.zig");
 const browser_pane = @import("browser_pane.zig");
 const app = @import("main.zig");
+const doc = @import("doc.zig");
 
 /// The title bar's rectangle and the controls on it, in physical pixels,
 /// from the last frame: the hit test reads them.
@@ -158,7 +159,7 @@ pub fn titleBar() ?dvui.App.Result {
         var title = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5, .gravity_y = 0.5 });
         defer title.deinit();
         // A bullet while there are unsaved changes.
-        if (!app.canvas_prompt and app.hist.isDirty()) dvui.labelNoFmt(@src(), "• ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+        if (!app.canvas_prompt and doc.hist.isDirty()) dvui.labelNoFmt(@src(), "• ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         // On the start screen there is no document to name.
         if (app.canvas_prompt) {
             dvui.labelNoFmt(@src(), "Graven", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
@@ -167,16 +168,16 @@ pub fn titleBar() ?dvui.App.Result {
             dvui.labelNoFmt(@src(), app.projectName(), .{}, .{ .font = app.styled(.theme(.body), app.project_dir == null), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
             dvui.labelNoFmt(@src(), "  —  Project", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         } else {
-            dvui.labelNoFmt(@src(), app.state.file_name, .{}, .{ .font = app.styled(.theme(.body), !app.state.file_name_set), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+            dvui.labelNoFmt(@src(), doc.state.file_name, .{}, .{ .font = app.styled(.theme(.body), !doc.state.file_name_set), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
             // Kept in sight: nothing will be written to it.
-            if (app.hist.read_only) dvui.labelNoFmt(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+            if (doc.hist.read_only) dvui.labelNoFmt(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         }
         if (app.activeKind() != .home) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         if (app.activeKind() == .home) {} else if (app.openCanvas()) {
             var tb: [64]u8 = undefined;
-            const t = if (app.canvas_prompt or app.state.model.isEmptyPart()) "Start" else if (!app.state.model.isCanvas(app.shown_space) and app.shown_space < app.state.model.spaces.items.len) std.fmt.bufPrint(&tb, "{s}, {s}", .{ app.state.model.spaces.items[app.shown_space].name, app.state.model.units.symbol() }) catch "Frame" else std.fmt.bufPrint(&tb, "Canvas, {s}", .{app.state.model.units.symbol()}) catch "Canvas";
+            const t = if (app.canvas_prompt or doc.state.model.isEmptyPart()) "Start" else if (!doc.state.model.isCanvas(doc.shown_space) and doc.shown_space < doc.state.model.spaces.items.len) std.fmt.bufPrint(&tb, "{s}, {s}", .{ doc.state.model.spaces.items[doc.shown_space].name, doc.state.model.units.symbol() }) catch "Frame" else std.fmt.bufPrint(&tb, "Canvas, {s}", .{doc.state.model.units.symbol()}) catch "Canvas";
             dvui.labelNoFmt(@src(), t, .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        } else dvui.labelNoFmt(@src(), app.state.model.sheet.name, .{}, .{ .font = app.styled(.theme(.body), app.state.model.sheet.default_name), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+        } else dvui.labelNoFmt(@src(), doc.state.model.sheet.name, .{}, .{ .font = app.styled(.theme(.body), doc.state.model.sheet.default_name), .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
     }
 
     if (!native_frame) if (windowButtons(app.desk.layout.rightSide())) |r| return r;
@@ -291,7 +292,7 @@ fn menu() ?dvui.App.Result {
         if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.export-3mf", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();
             if (app.exportPart()) |pi| {
-                if (app.state.model.panels.items[pi].fab.layers.len == 0) {
+                if (doc.state.model.panels.items[pi].fab.layers.len == 0) {
                     app.tell("This panel has no fabrication layers yet (its properties, Fabrication): there is nothing to make. ");
                 } else {
                     app.askForFile(.export_3mf);
@@ -350,18 +351,18 @@ fn menu() ?dvui.App.Result {
     if (app.tmenuE(@src(), "menu.edit", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
-        if (menuAction("menu.edit.undo", null, "global", kact("edit.undo"), 0, !app.hist.canUndo(), 1)) m.close();
-        if (menuAction("menu.edit.redo", null, "global", kact("edit.redo"), 0, !app.hist.canRedo(), 2)) {
+        if (menuAction("menu.edit.undo", null, "global", kact("edit.undo"), 0, !doc.hist.canUndo(), 1)) m.close();
+        if (menuAction("menu.edit.redo", null, "global", kact("edit.redo"), 0, !doc.hist.canRedo(), 2)) {
             m.close();
         }
         // Text in a track, at the flow cursor.
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 90 });
-        const no_sel = app.track_cursor == null or flow_edit.flowSelection() == null;
+        const no_sel = doc.track_cursor == null or flow_edit.flowSelection() == null;
         if (menuAction("menu.text.edit.cut", null, "canvas.flow", kact("text.edit.cut"), 0, no_sel, 3)) m.close();
         if (menuAction("menu.text.edit.copy", null, "canvas.flow", kact("text.edit.copy"), 0, no_sel, 4)) m.close();
-        if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, app.track_cursor == null, 5)) m.close();
-        if (menuAction("menu.text.edit.paste-plain", null, "canvas.flow", kact("text.edit.paste-plain"), 0, app.track_cursor == null, 7)) m.close();
-        if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, app.track_cursor == null, 6)) m.close();
+        if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, doc.track_cursor == null, 5)) m.close();
+        if (menuAction("menu.text.edit.paste-plain", null, "canvas.flow", kact("text.edit.paste-plain"), 0, doc.track_cursor == null, 7)) m.close();
+        if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, doc.track_cursor == null, 6)) m.close();
     }
     if (app.tmenuE(@src(), "menu.text", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
@@ -374,7 +375,7 @@ fn menu() ?dvui.App.Result {
         if (menuAction("menu.flows.new", null, "global", kact("flows.new"), 0, app.canvas_prompt, 10)) m.close();
         // At the flow cursor: bold and italic, and letter case.
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
-        const no_text = app.track_cursor == null;
+        const no_text = doc.track_cursor == null;
         const no_sel = no_text or flow_edit.flowSelection() == null;
         if (menuAction("menu.text.style.bold", null, "canvas.flow", kact("text.style.bold"), 0, no_text, 11)) m.close();
         if (menuAction("menu.text.style.italic", null, "canvas.flow", kact("text.style.italic"), 0, no_text, 12)) m.close();
@@ -558,5 +559,5 @@ fn menu() ?dvui.App.Result {
 
 /// What the inspector reads: the document, the context as a path in it.
 pub fn inspectorHost() inspector.Host {
-    return .{ .model = &app.state.model, .context = browser_pane.contextPath(app.state.context), .accent = app.colors.accent, .accent_tint = app.colors.accent_tint };
+    return .{ .model = &doc.state.model, .context = browser_pane.contextPath(doc.state.context), .accent = app.colors.accent, .accent_tint = app.colors.accent_tint };
 }

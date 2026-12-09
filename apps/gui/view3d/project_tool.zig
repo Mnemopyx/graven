@@ -8,6 +8,7 @@ const camera3d = @import("camera3d.zig");
 const cut_view = @import("cut_view.zig");
 const shade3d = @import("shade3d.zig");
 const gen_objects = @import("../gen_objects.zig");
+const doc = @import("../doc.zig");
 
 /// The view the tool is on in, if any.
 pub var proj_tool: ?u8 = null;
@@ -21,11 +22,11 @@ const ProjHit = struct { gen: ObjectId, p: [3]f64, n: [3]f64, tri: usize };
 
 /// The sketch the tool projects: the one chosen, else the newest.
 pub fn projSketch() ?usize {
-    switch (app.state.context) {
-        .sketch_def => |i| if (i < app.state.model.sketches.items.len) return i,
+    switch (doc.state.context) {
+        .sketch_def => |i| if (i < doc.state.model.sketches.items.len) return i,
         else => {},
     }
-    return if (app.state.model.sketches.items.len > 0) app.state.model.sketches.items.len - 1 else null;
+    return if (doc.state.model.sketches.items.len > 0) doc.state.model.sketches.items.len - 1 else null;
 }
 
 /// The face of space `si`'s generated objects under screen point `sp` in
@@ -39,7 +40,7 @@ fn projPick(si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d, sp: dvui.P
     const d = ax[2];
     var best: ?ProjHit = null;
     var best_t = std.math.inf(f64);
-    for (app.state.model.spaces.items[si].generated.items) |g| {
+    for (doc.state.model.spaces.items[si].generated.items) |g| {
         const gc = gen_objects.genCache(g) orelse continue;
         const at: [3]f64 = .{ g.at.x, g.at.y, 0 };
         for (gc.mesh.tris, 0..) |t, ti| {
@@ -94,7 +95,7 @@ fn projPlane(h: ProjHit) struct { o: [3]f64, x: [3]f64, n: [3]f64 } {
 /// there. True when it took the event.
 pub fn projEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical, cam: camera3d.Cam3d) bool {
     const me = e.evt.mouse;
-    const si = cut_view.cut_space orelse (if (app.openCanvas() and app.shown_space < app.state.model.spaces.items.len) app.shown_space else return false);
+    const si = cut_view.cut_space orelse (if (app.openCanvas() and doc.shown_space < doc.state.model.spaces.items.len) doc.shown_space else return false);
     switch (me.action) {
         .position, .motion => if (!dvui.captured(wd.id)) {
             proj_hit = projPick(si, area, cam, me.p);
@@ -111,14 +112,14 @@ pub fn projEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical,
             const k = projSketch() orelse return false;
             const pl = projPlane(h);
             const targets = dvui.currentWindow().arena().dupe(ObjectId, &.{h.gen}) catch return false;
-            const p: layout.model.Projection = .{ .sketch = app.state.model.sketches.items[k].id, .origin = pl.o, .x = pl.x, .normal = pl.n, .mode = .through, .targets = targets };
+            const p: layout.model.Projection = .{ .sketch = doc.state.model.sketches.items[k].id, .origin = pl.o, .x = pl.x, .normal = pl.n, .mode = .through, .targets = targets };
             if (dvui.captured(wd.id)) dvui.captureMouse(null, e.num);
             e.handle(@src(), wd);
             _ = app.act(.addProjection, .{ si, p }) catch {
                 app.tell("It could not be projected there. ");
                 return true;
             };
-            app.state.context = .{ .generated = h.gen };
+            doc.state.context = .{ .generated = h.gen };
             proj_tool = null;
             proj_hit = null;
             app.tell("Projected through the object; its modes are in Properties. ");
@@ -132,7 +133,7 @@ pub fn projEvent(e: *dvui.Event, wd: *dvui.WidgetData, area: dvui.Rect.Physical,
 /// The face under the pointer (`h`) tinted: its triangles, those joined to
 /// the one hit through shared vertices (OCCT gives each face its own).
 fn projFace(h: ProjHit, ax: [3][3]f64, cam: camera3d.Cam3d, cx: f64, cy: f64) void {
-    const g = (app.state.model.generatedPtr(h.gen) orelse return).*;
+    const g = (doc.state.model.generatedPtr(h.gen) orelse return).*;
     const gc = gen_objects.genCache(g) orelse return;
     const ms = gc.mesh;
     if (h.tri >= ms.tris.len) return;
@@ -183,7 +184,7 @@ pub fn projPreview(si: usize, area: dvui.Rect.Physical, cam: camera3d.Cam3d) voi
     const h = proj_hit orelse return;
     const k = projSketch() orelse return;
     const ar = dvui.currentWindow().arena();
-    const fs = app.state.model.sketches.items[k].usedConst().faces(ar) catch return;
+    const fs = doc.state.model.sketches.items[k].usedConst().faces(ar) catch return;
     const pl = projPlane(h);
     const y = shade3d.vcross(pl.n, pl.x);
     const ax = camera3d.camAxes(cam);

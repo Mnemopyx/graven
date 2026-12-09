@@ -9,6 +9,7 @@ const TileId = layout.TileId;
 const Parent = layout.model.Parent;
 const flow_edit = @import("flow_edit.zig");
 const app = @import("main.zig");
+const doc = @import("doc.zig");
 
 /// Set when a new run wants the expression line to take the keyboard.
 pub var focus_expression = false;
@@ -26,10 +27,10 @@ pub var focus_expression_at: ?usize = null;
 // points, the argument slots, for editing it in place.
 
 /// The equation being built, while it is still one.
-pub fn equationEdited() ?@TypeOf(app.equation_edit.?) {
-    const e = app.equation_edit orelse return null;
-    if (!app.state.model.hasParent(e.parent) or e.region >= app.state.model.regionsIn(e.parent).len) return null;
-    const items = app.state.model.flowItems(e.parent, e.region);
+pub fn equationEdited() ?@TypeOf(doc.equation_edit.?) {
+    const e = doc.equation_edit orelse return null;
+    if (!doc.state.model.hasParent(e.parent) or e.region >= doc.state.model.regionsIn(e.parent).len) return null;
+    const items = doc.state.model.flowItems(e.parent, e.region);
     if (e.item >= items.len or items[e.item].what != .run or !items[e.item].what.run.equation) return null;
     return e;
 }
@@ -38,7 +39,7 @@ pub fn equationEdited() ?@TypeOf(app.equation_edit.?) {
 /// just before it, else the one just after it; with the cursor's offset in
 /// its markup.
 pub fn equationAtCursor(c: flow_edit.TrackCursor) ?struct { item: usize, offset: u32 } {
-    const items = app.state.model.flowItems(c.parent, c.region);
+    const items = doc.state.model.flowItems(c.parent, c.region);
     const isEq = struct {
         fn f(its: []const layout.model.Item, i: usize) bool {
             return i < its.len and its[i].what == .run and its[i].what.run.equation;
@@ -54,36 +55,36 @@ pub fn equationAtCursor(c: flow_edit.TrackCursor) ?struct { item: usize, offset:
 /// cursor goes after it.
 pub fn leaveEquation(to_flow: bool) void {
     const e = equationEdited() orelse {
-        app.equation_edit = null;
+        doc.equation_edit = null;
         return;
     };
-    app.equation_edit = null;
+    doc.equation_edit = null;
     flow_edit.typing_seq += 1;
-    app.state.status = "";
-    const content = app.state.model.flowItems(e.parent, e.region)[e.item].what.run.content;
+    doc.state.status = "";
+    const content = doc.state.model.flowItems(e.parent, e.region)[e.item].what.run.content;
     // Empty: nothing typed (an equation of empty slots stays).
     if (content.len == 0) {
         const pos = app.act(.deleteRange, .{ e.parent, e.region, layout.model.FlowPos{ .index = e.item }, layout.model.FlowPos{ .index = e.item + 1 } }) catch return;
-        if (app.track_cursor) |*tc| if (tc.parent.eql(e.parent) and tc.region == e.region) {
+        if (doc.track_cursor) |*tc| if (tc.parent.eql(e.parent) and tc.region == e.region) {
             tc.index = pos.index;
             tc.offset = pos.offset;
         };
         return;
     }
     if (!to_flow) return;
-    if (app.track_cursor) |*tc| if (tc.parent.eql(e.parent) and tc.region == e.region) {
+    if (doc.track_cursor) |*tc| if (tc.parent.eql(e.parent) and tc.region == e.region) {
         tc.index = e.item + 1;
         tc.offset = 0;
     };
-    app.flow_anchor = null;
+    doc.flow_anchor = null;
 }
 
 /// Tab at or in an equation: the cursor goes to its next anchor point
 /// (with `back`, the one before), round from the last to the first.
 pub fn tabEquation(back: bool) void {
-    const c = app.track_cursor orelse return;
+    const c = doc.track_cursor orelse return;
     const eq = equationAtCursor(c) orelse return;
-    const content = app.state.model.flowItems(c.parent, c.region)[eq.item].what.run.content;
+    const content = doc.state.model.flowItems(c.parent, c.region)[eq.item].what.run.content;
     const anchors = layout.edit.slots(dvui.currentWindow().arena(), content) catch return;
     if (anchors.len == 0) {
         app.tell("This equation has no slots to go round. ");
@@ -108,9 +109,9 @@ pub fn tabEquation(back: bool) void {
             break;
         };
     }
-    app.track_cursor.?.index = eq.item;
-    app.track_cursor.?.offset = to;
-    app.flow_anchor = null;
+    doc.track_cursor.?.index = eq.item;
+    doc.track_cursor.?.offset = to;
+    doc.flow_anchor = null;
     flow_edit.typing_seq += 1;
 }
 
@@ -157,14 +158,14 @@ pub var canvas_eq_seq: u64 = 0;
 pub fn eqContent(q: CanvasEq) ?[]const u8 {
     switch (q.target) {
         .run => |r| {
-            if (!app.state.model.hasParent(r.parent) or r.region >= app.state.model.regionsIn(r.parent).len) return null;
-            const items = app.state.model.flowItems(r.parent, r.region);
+            if (!doc.state.model.hasParent(r.parent) or r.region >= doc.state.model.regionsIn(r.parent).len) return null;
+            const items = doc.state.model.flowItems(r.parent, r.region);
             if (r.item >= items.len or items[r.item].what != .run or items[r.item].what.run.equation != q.math) return null;
             return items[r.item].what.run.content;
         },
         .tile_track => |tt| {
-            if (app.state.model.tileIndex(tt.tile) == null or app.state.model.tileTrackIndex(tt.tile, tt.track) == null) return null;
-            return app.state.model.tileTrackText(dvui.currentWindow().arena(), tt.tile, tt.track) catch null;
+            if (doc.state.model.tileIndex(tt.tile) == null or doc.state.model.tileTrackIndex(tt.tile, tt.track) == null) return null;
+            return doc.state.model.tileTrackText(dvui.currentWindow().arena(), tt.tile, tt.track) catch null;
         },
     }
 }
@@ -180,7 +181,7 @@ fn eqParse(a: std.mem.Allocator, src: []const u8, math: bool) ?EqParse {
 /// Chooses the object whose source is [`start`, `end`).
 pub fn eqPick(from: u32, to: u32) void {
     eqMove(from, from);
-    app.canvas_eq.?.head_end = to;
+    doc.canvas_eq.?.head_end = to;
 }
 
 /// The object chosen in `q`, in parse `p`: by its span when its end is
@@ -251,21 +252,21 @@ fn eqStore(q: CanvasEq, text: []const u8) void {
 
 /// Sets the caret, leaving any head; the inspector follows it.
 pub fn eqMove(offset: u32, head: ?u32) void {
-    if (app.canvas_eq == null) return;
-    app.canvas_eq.?.offset = offset;
-    app.canvas_eq.?.head = head;
-    app.canvas_eq.?.head_end = null;
-    app.canvas_eq.?.anchor = null;
-    app.expr_inspect = .{ .key = app.canvas_eq.?.target.key(), .offset = offset };
+    if (doc.canvas_eq == null) return;
+    doc.canvas_eq.?.offset = offset;
+    doc.canvas_eq.?.head = head;
+    doc.canvas_eq.?.head_end = null;
+    doc.canvas_eq.?.anchor = null;
+    app.expr_inspect = .{ .key = doc.canvas_eq.?.target.key(), .offset = offset };
 }
 
 /// Moves the caret to `offset`, extending the selection (its anchor where
 /// the caret was, when there was none).
 pub fn eqExtend(offset: u32) void {
-    const q = app.canvas_eq orelse return;
+    const q = doc.canvas_eq orelse return;
     const anchor = q.anchor orelse q.offset;
     eqMove(offset, null);
-    if (anchor != offset) app.canvas_eq.?.anchor = anchor;
+    if (anchor != offset) doc.canvas_eq.?.anchor = anchor;
 }
 
 /// The selection in `q`'s source, [start, end), when there is one.
@@ -319,7 +320,7 @@ fn eqDeleteRange(a: std.mem.Allocator, src: []const u8, sel: [2]u32, math: bool)
 
 /// Deletes the selection, the caret where it began. Whether there was one.
 fn eqDeleteSelection() bool {
-    const q = app.canvas_eq orelse return false;
+    const q = doc.canvas_eq orelse return false;
     const sel = eqSelection(q) orelse return false;
     const src = eqContent(q) orelse return false;
     const next = eqDeleteRange(dvui.currentWindow().arena(), src, sel, q.math) orelse return false;
@@ -348,7 +349,7 @@ fn bracesBalanced(s: []const u8) bool {
 /// typed, when that stands on its own (its braces pair up); else what its
 /// characters read as.
 fn eqCopy(cut: bool) void {
-    const q = app.canvas_eq orelse return;
+    const q = doc.canvas_eq orelse return;
     const sel = eqSelection(q) orelse return;
     const src = eqContent(q) orelse return;
     const a = dvui.currentWindow().arena();
@@ -396,7 +397,7 @@ fn eqPlaces(a: std.mem.Allocator, src: []const u8, math: bool) []u32 {
 /// just after (past its closing $, or at the start of the item after a run
 /// ending in math), with the caret's place in that run's source.
 fn inlineMathAt(c: flow_edit.TrackCursor) ?struct { item: usize, offset: u32 } {
-    const items = app.state.model.flowItems(c.parent, c.region);
+    const items = doc.state.model.flowItems(c.parent, c.region);
     const isText = struct {
         fn f(its: []const layout.model.Item, i: usize) bool {
             return i < its.len and its[i].what == .run and !its[i].what.run.equation;
@@ -417,15 +418,15 @@ fn inlineMathAt(c: flow_edit.TrackCursor) ?struct { item: usize, offset: u32 } {
 }
 
 pub fn enterEquation() void {
-    const c = app.track_cursor orelse return;
+    const c = doc.track_cursor orelse return;
     var item: usize = 0;
     var offset: u32 = 0;
     // In a text run's math (between dollars): that run, its source edited
     // on the canvas as a legend.
     if (inlineMathAt(c)) |at| {
         {
-            app.flow_anchor = null;
-            app.canvas_eq = .{ .target = .{ .run = .{ .parent = c.parent, .region = c.region, .item = at.item } }, .math = false, .offset = at.offset };
+            doc.flow_anchor = null;
+            doc.canvas_eq = .{ .target = .{ .run = .{ .parent = c.parent, .region = c.region, .item = at.item } }, .math = false, .offset = at.offset };
             canvas_eq_seq += 1;
             eqMove(at.offset, null);
             app.tell("Inline math: type into it; Shift+arrows or a drag select; Tab: heads and fields; Up or a click chooses an object: arrows nudge it, Tab the next, o out, = - [ ] 0 i u b style it, l a large operator's limits, Esc back to typing; Esc leaves. ");
@@ -437,12 +438,12 @@ pub fn enterEquation() void {
         offset = eq.offset;
     } else {
         _ = flow_edit.deleteFlowSelection();
-        const cc = app.track_cursor orelse return;
+        const cc = doc.track_cursor orelse return;
         const style = flow_edit.typingStyle(cc.parent, cc.region) orelse return;
         item = app.act(.insertEquation, .{ cc.parent, cc.region, flow_edit.flowPos(cc), style }) catch return;
     }
-    app.flow_anchor = null;
-    app.canvas_eq = .{ .target = .{ .run = .{ .parent = c.parent, .region = c.region, .item = item } }, .math = true, .offset = offset };
+    doc.flow_anchor = null;
+    doc.canvas_eq = .{ .target = .{ .run = .{ .parent = c.parent, .region = c.region, .item = item } }, .math = true, .offset = offset };
     canvas_eq_seq += 1;
     eqMove(offset, null);
     app.tell("Equation: type into it; Shift+arrows or a drag select; Tab: heads and fields; Up or a click chooses an object: arrows nudge it, Tab the next, o out, = - [ ] 0 i u b style it, l a large operator's limits, Esc back to typing; Esc leaves. ");
@@ -453,9 +454,9 @@ pub fn enterEquation() void {
 pub fn enterTileTrack(id: TileId) void {
     const tr = app.exprTrackOf(id) orelse return;
     const target: app.ExprTarget = .{ .tile_track = .{ .tile = id, .track = tr } };
-    app.canvas_eq = .{ .target = target, .math = false, .offset = 0 };
-    const src = eqContent(app.canvas_eq.?) orelse {
-        app.canvas_eq = null;
+    doc.canvas_eq = .{ .target = target, .math = false, .offset = 0 };
+    const src = eqContent(doc.canvas_eq.?) orelse {
+        doc.canvas_eq = null;
         return;
     };
     canvas_eq_seq += 1;
@@ -466,10 +467,10 @@ pub fn enterTileTrack(id: TileId) void {
 /// Leaves the equation: one with nothing in it goes; the flow cursor goes
 /// after it (in a text run, after the math the caret was in).
 pub fn leaveCanvasEquation() void {
-    const q = app.canvas_eq orelse return;
+    const q = doc.canvas_eq orelse return;
     const content = eqContent(q);
-    app.canvas_eq = null;
-    app.state.status = "";
+    doc.canvas_eq = null;
+    doc.state.status = "";
     flow_edit.typing_seq += 1;
     const src = content orelse return;
     const r = switch (q.target) {
@@ -479,7 +480,7 @@ pub fn leaveCanvasEquation() void {
     };
     if (!q.math) {
         // A text run: the flow cursor after the math the caret was in.
-        if (app.track_cursor) |*tc| if (tc.parent.eql(r.parent) and tc.region == r.region) {
+        if (doc.track_cursor) |*tc| if (tc.parent.eql(r.parent) and tc.region == r.region) {
             const end = if (layout.edit.mathAt(src, q.offset)) |m| @min(m[1] + 1, @as(u32, @intCast(src.len))) else q.offset;
             tc.index = r.item;
             tc.offset = end;
@@ -488,35 +489,35 @@ pub fn leaveCanvasEquation() void {
                 tc.offset = 0;
             }
         };
-        app.flow_anchor = null;
+        doc.flow_anchor = null;
         return;
     }
     // Nothing in it (empty, or only empty structures): it goes.
     if (!(layout.edit.hasChars(dvui.currentWindow().arena(), src, true) catch true)) {
         const pos = app.act(.deleteRange, .{ r.parent, r.region, layout.model.FlowPos{ .index = r.item }, layout.model.FlowPos{ .index = r.item + 1 } }) catch return;
-        if (app.track_cursor) |*tc| {
+        if (doc.track_cursor) |*tc| {
             tc.index = pos.index;
             tc.offset = pos.offset;
         }
         return;
     }
-    if (app.track_cursor) |*tc| if (tc.parent.eql(r.parent) and tc.region == r.region) {
+    if (doc.track_cursor) |*tc| if (tc.parent.eql(r.parent) and tc.region == r.region) {
         tc.index = r.item + 1;
         tc.offset = 0;
     };
-    app.flow_anchor = null;
+    doc.flow_anchor = null;
 }
 
 /// Text typed into the equation (or, on a head, a head's key).
 pub fn eqType(txt: []const u8) void {
-    if (app.canvas_eq) |q0| if (eqSelection(q0) != null) {
+    if (doc.canvas_eq) |q0| if (eqSelection(q0) != null) {
         // Over a selection: it goes, the typing in its place (one undo
         // step with it).
         if (!eqDeleteSelection()) return;
     };
-    const q = app.canvas_eq orelse return;
+    const q = doc.canvas_eq orelse return;
     const src = eqContent(q) orelse {
-        app.canvas_eq = null;
+        doc.canvas_eq = null;
         return;
     };
     const a = dvui.currentWindow().arena();
@@ -540,7 +541,7 @@ pub fn eqType(txt: []const u8) void {
 /// While typing in an expression on the canvas: the object at the caret
 /// chosen (else its first object). Whether one was.
 pub fn eqChooseAtCaret() bool {
-    const q = app.canvas_eq orelse return false;
+    const q = doc.canvas_eq orelse return false;
     const src = eqContent(q) orelse return false;
     const a = dvui.currentWindow().arena();
     const p = eqParse(a, src, q.math) orelse return false;
@@ -561,7 +562,7 @@ pub fn eqChooseAtCaret() bool {
 /// The chosen object's holder (the structure its field belongs to)
 /// chosen. Whether it has one.
 pub fn eqOut() bool {
-    const q = app.canvas_eq orelse return false;
+    const q = doc.canvas_eq orelse return false;
     const src = eqContent(q) orelse return false;
     const a = dvui.currentWindow().arena();
     const p = eqParse(a, src, q.math) orelse return false;
@@ -576,7 +577,7 @@ pub fn eqOut() bool {
 
 /// Back to typing: the caret after what was chosen.
 pub fn eqRelease() void {
-    const q = app.canvas_eq orelse return;
+    const q = doc.canvas_eq orelse return;
     const a = dvui.currentWindow().arena();
     const p = if (eqContent(q)) |src| eqParse(a, src, q.math) else null;
     const end: u32 = if (p) |pp| (if (pickAt(&pp, q)) |id| @intCast(pp.spans.get(id).end) else q.offset) else q.offset;
@@ -587,7 +588,7 @@ pub fn eqRelease() void {
 /// The chosen object's first part chosen (the first object inside it).
 /// Whether it has one.
 pub fn eqIn() bool {
-    const q = app.canvas_eq orelse return false;
+    const q = doc.canvas_eq orelse return false;
     const src = eqContent(q) orelse return false;
     const a = dvui.currentWindow().arena();
     const p = eqParse(a, src, q.math) orelse return false;
@@ -609,7 +610,7 @@ const nudge_step: f32 = 0.02;
 /// A head's key: a parameter changed, or a slot opened, hidden or shown.
 /// `dx`, `dy`: an arrow's nudge, cap heights.
 fn eqHeadKey(ch: u8, dx: f32, dy: f32) void {
-    const q = app.canvas_eq orelse return;
+    const q = doc.canvas_eq orelse return;
     const head = q.head orelse return;
     const src = eqContent(q) orelse return;
     const a = dvui.currentWindow().arena();
@@ -699,7 +700,7 @@ fn eqHeadKey(ch: u8, dx: f32, dy: f32) void {
 /// (`\limits`), beside (`\nolimits`), written after its symbol as LaTeX
 /// has them. The head stays chosen.
 fn eqLimits(a: std.mem.Allocator, src: []const u8, p: *const EqParse, id: glyphic.Id) void {
-    const q = app.canvas_eq orelse return;
+    const q = doc.canvas_eq orelse return;
     const head = q.head orelse return;
     if (p.e.node(id).kind != .large_op) {
         app.tell("Only a large operator (Σ, ∏, ∫ …) has limits to place. ");
@@ -752,7 +753,7 @@ fn eqLimits(a: std.mem.Allocator, src: []const u8, p: *const EqParse, id: glyphi
     };
     const next = std.mem.concat(a, u8, &.{ src[0..sym_end], text, src[old_end..] }) catch return;
     eqStore(q, next);
-    app.state.status = switch (next_mode) {
+    doc.state.status = switch (next_mode) {
         .auto => "Limits: automatic (above and below in display style, beside in text). ",
         .stacked => "Limits: above and below. ",
         .side => "Limits: beside. ",
@@ -765,9 +766,9 @@ fn eqLimits(a: std.mem.Allocator, src: []const u8, p: *const EqParse, id: glyphi
 /// An action of mode `canvas.equation` (or, on a head,
 /// `canvas.equation.head`); whether it was done.
 pub fn eqAction(inv: keymap.Invocation) bool {
-    const q = app.canvas_eq orelse return false;
+    const q = doc.canvas_eq orelse return false;
     const src = eqContent(q) orelse {
-        app.canvas_eq = null;
+        doc.canvas_eq = null;
         return false;
     };
     const a = dvui.currentWindow().arena();
@@ -834,7 +835,7 @@ pub fn eqAction(inv: keymap.Invocation) bool {
         },
         kact("canvas.equation.tab") => {
             var p = eqParse(a, src, q.math) orelse return true;
-            var g = glyphic.Engine.init(app.state.gpa);
+            var g = glyphic.Engine.init(doc.state.gpa);
             defer g.deinit();
             const r = glyphic.Resolver.init(&g, &p.e, &.{});
             const on: ?glyphic.Id = if (q.head) |h| headAt(&p, h) else null;
@@ -847,7 +848,7 @@ pub fn eqAction(inv: keymap.Invocation) bool {
         kact("canvas.equation.select.all") => {
             canvas_eq_seq += 1;
             eqMove(@intCast(src.len), null);
-            if (src.len > 0) app.canvas_eq.?.anchor = 0;
+            if (src.len > 0) doc.canvas_eq.?.anchor = 0;
             return true;
         },
         kact("canvas.equation.copy"), kact("canvas.equation.cut") => {
@@ -932,7 +933,7 @@ pub fn eqAction(inv: keymap.Invocation) bool {
 const EqPiece = struct { from: u32, len: u32, base: u32 };
 
 pub fn eqPiece(pi: Parent, l: layout.place.PlacedLabel) ?EqPiece {
-    const q = app.canvas_eq orelse return null;
+    const q = doc.canvas_eq orelse return null;
     if (app.placedOf(pi) == null) return null;
     return switch (q.target) {
         .run => |t| blk: {
@@ -943,9 +944,9 @@ pub fn eqPiece(pi: Parent, l: layout.place.PlacedLabel) ?EqPiece {
         .tile_track => |tt| blk: {
             const tr = l.tile_run orelse return null;
             if (l.tile == null or l.tile.? != tt.tile) return null;
-            const k = app.state.model.tileTrackIndex(tt.tile, tt.track) orelse return null;
+            const k = doc.state.model.tileTrackIndex(tt.tile, tt.track) orelse return null;
             if (l.slot != k) return null;
-            const f = app.state.model.tileFlow(tt.tile, tt.track) orelse return null;
+            const f = doc.state.model.tileFlow(tt.tile, tt.track) orelse return null;
             var base: u32 = 0;
             for (f.items.items[0..@min(tr.item, f.items.items.len)]) |it| base += switch (it.what) {
                 .run => |r| @intCast(r.content.len),
@@ -973,7 +974,7 @@ const EqChoice = struct {
 };
 
 pub fn eqChoice(a: std.mem.Allocator) ?EqChoice {
-    const q = app.canvas_eq orelse return null;
+    const q = doc.canvas_eq orelse return null;
     const src = eqContent(q) orelse return null;
     const p = eqParse(a, src, q.math) orelse return null;
     const id = pickAt(&p, q) orelse glyphic.entry.objectAt(&p.e, p.spans, q.offset) orelse return null;
@@ -1024,13 +1025,13 @@ fn eqBoxOf(r: *const layout.render.Render, sp: ?EqChoice.Span, base: u32) ?layou
 pub fn eqTargetName(buf: []u8, q: CanvasEq) []const u8 {
     return switch (q.target) {
         .tile_track => |tt| blk: {
-            const t = app.state.model.tileConst(tt.tile);
-            const slot = for (app.state.model.prototypeOf(tt.tile).tracks) |tr| {
+            const t = doc.state.model.tileConst(tt.tile);
+            const slot = for (doc.state.model.prototypeOf(tt.tile).tracks) |tr| {
                 if (tr.id == tt.track) break tr.name;
             } else "?";
             break :blk std.fmt.bufPrint(buf, "{s}, slot {s}", .{ if (t.designator.len > 0) t.designator else "a tile", slot }) catch "a tile's slot";
         },
-        .run => |r| std.fmt.bufPrint(buf, "{s} {d} in {s}", .{ if (q.math) "equation" else "text run", r.item + 1, app.state.model.regionsIn(r.parent)[r.region].name }) catch "a run",
+        .run => |r| std.fmt.bufPrint(buf, "{s} {d} in {s}", .{ if (q.math) "equation" else "text run", r.item + 1, doc.state.model.regionsIn(r.parent)[r.region].name }) catch "a run",
     };
 }
 
@@ -1065,7 +1066,7 @@ pub fn eqLocal(l: layout.place.PlacedLabel, o: geom.Point, p: geom.Point) geom.P
 
 pub fn strokeQuad(area: dvui.Rect.Physical, c: [4]geom.Point, at: geom.Point, lin: geom.Affine, colour: dvui.Color, width: f32) void {
     var pts: [4]dvui.Point.Physical = undefined;
-    for (c, &pts) |q, *o| o.* = app.state.view.toPx(area, eqPt(lin, at, q));
+    for (c, &pts) |q, *o| o.* = doc.state.view.toPx(area, eqPt(lin, at, q));
     dvui.Path.stroke(.{ .points = &pts }, .{ .thickness = width, .color = .{ .color = colour }, .closed = true });
 }
 
@@ -1075,7 +1076,7 @@ pub fn strokeQuad(area: dvui.Rect.Physical, c: [4]geom.Point, at: geom.Point, li
 /// caret: a bar, or on a head nothing more (its box is the choice).
 /// Drawn at worksheet offset `o`.
 pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.PlacedLabel, o: geom.Point) void {
-    const q = app.canvas_eq orelse return;
+    const q = doc.canvas_eq orelse return;
     const piece = eqPiece(pi, l) orelse return;
     const px = dvui.windowNaturalScale();
     const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
@@ -1090,8 +1091,8 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
             x0 = @min(x0, b.baseline[0].x);
             x1 = @max(x1, b.baseline[1].x);
         }
-        const p0 = app.state.view.toPx(area, eqPt(l.lin, at, .{ .x = x0, .y = 0 }));
-        const p1 = app.state.view.toPx(area, eqPt(l.lin, at, .{ .x = x1, .y = 0 }));
+        const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = x0, .y = 0 }));
+        const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = x1, .y = 0 }));
         dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = px, .color = .{ .color = app.construction.baseline.opacity(0.7) } });
     }
     // Every object's box: fields faintest, then leaves and structures.
@@ -1109,8 +1110,8 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
         if (mine) |b| {
             strokeQuad(area, b.corners, at, l.lin, app.colors.select, 2 * px);
             // Its own baseline, where it stands.
-            const p0 = app.state.view.toPx(area, eqPt(l.lin, at, b.baseline[0]));
-            const p1 = app.state.view.toPx(area, eqPt(l.lin, at, b.baseline[1]));
+            const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, b.baseline[0]));
+            const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, b.baseline[1]));
             dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 2 * px, .color = .{ .color = app.construction.baseline } });
             const bb = boxBounds(b);
             const cap: f64 = if (b.element < r.elements.len) r.elements[b.element].cap_height else 1;
@@ -1135,8 +1136,8 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
     const local = q.offset - piece.base;
     if (piece.len > 0 and (local < piece.from or local > piece.from + piece.len)) return;
     const c = app.caretAt(r, local) orelse return;
-    const p0 = app.state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y0 }));
-    const p1 = app.state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y1 }));
+    const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y0 }));
+    const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y1 }));
     app.markCaret(p0, p1);
     app.speckleCaret(p0, p1);
 }
@@ -1186,7 +1187,7 @@ fn drawEqSelection(area: dvui.Rect.Physical, r: *const layout.render.Render, pie
 
 fn fillQuad(area: dvui.Rect.Physical, c: [4]geom.Point, at: geom.Point, lin: geom.Affine, colour: dvui.Color) void {
     var pts: [4]dvui.Point.Physical = undefined;
-    for (c, &pts) |q, *o| o.* = app.state.view.toPx(area, eqPt(lin, at, q));
+    for (c, &pts) |q, *o| o.* = doc.state.view.toPx(area, eqPt(lin, at, q));
     dvui.Path.fillConvex(.{ .points = &pts }, .{ .color = .{ .color = colour } });
 }
 

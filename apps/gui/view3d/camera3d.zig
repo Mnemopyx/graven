@@ -6,6 +6,7 @@ const occt3d = @import("graven_occt3d");
 const app = @import("../main.zig");
 const cut_view = @import("cut_view.zig");
 const shade3d = @import("shade3d.zig");
+const doc = @import("../doc.zig");
 
 pub const Cam3d = struct {
     set: bool = false,
@@ -60,7 +61,7 @@ fn flatCam(v: app.View) Cam3d {
 pub fn switchDepth(v: u8) void {
     const view = &app.vl.views[v];
     if (!view.solid) {
-        const look = if (v == app.vl.active) app.state.view else app.view_slots[v].view;
+        const look = if (v == app.vl.active) doc.state.view else app.view_slots[v].view;
         if (!(look.ppm > 0)) {
             view.solid = true;
             cams[v] = .{};
@@ -113,10 +114,10 @@ pub fn stepCamMove(v: u8, cam: *Cam3d) void {
         app.view_slots[v].view.ppm = look.ppm;
         app.view_slots[v].view.fit = null;
         if (v == app.vl.active) {
-            app.state.view.cx = look.cx;
-            app.state.view.cy = look.cy;
-            app.state.view.ppm = look.ppm;
-            app.state.view.fit = null;
+            doc.state.view.cx = look.cx;
+            doc.state.view.cy = look.cy;
+            doc.state.view.ppm = look.ppm;
+            doc.state.view.fit = null;
         }
         app.vl.views[v].solid = false;
         cams[v] = .{};

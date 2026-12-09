@@ -19,6 +19,7 @@ const sheet_view = @import("sheet_view.zig");
 const manufacture_view = @import("manufacture_view.zig");
 const style_props = @import("style_props.zig");
 const app = @import("main.zig");
+const doc = @import("doc.zig");
 
 /// The key-size pop-up (a right-click on the ribbon): open, where, and
 /// the frame it was asked for in (it is drawn from the next).
@@ -505,7 +506,7 @@ pub const shape_names = [_][]const u8{ "Rectangle", "Rounded rectangle", "Circle
 
 fn shapeMenu() void {
     var items: [shape_names.len]app.StripItem = undefined;
-    for (shape_names, 0..) |n, i| items[i] = .{ .tag = app.listTag("ribbon.shape", n), .icon = shapeIcon(i), .tip = n, .arg = @intCast(i), .on = app.state.tool == .add_art and @backingInt(app.shape_kind) == i };
+    for (shape_names, 0..) |n, i| items[i] = .{ .tag = app.listTag("ribbon.shape", n), .icon = shapeIcon(i), .tip = n, .arg = @intCast(i), .on = doc.state.tool == .add_art and @backingInt(app.shape_kind) == i };
     app.variantStrip(&items);
 }
 
@@ -575,7 +576,7 @@ const track_names = [_][]const u8{ "Layout: column of rows", "Layout: row of col
 
 fn tracksMenu() void {
     var items: [track_names.len]app.StripItem = undefined;
-    for (track_names, 0..) |n, i| items[i] = .{ .tag = app.listTag("ribbon.tracks", n), .icon = trackIcon(i), .tip = n, .arg = @intCast(i), .on = app.state.tool == .add_tracks and trackVariant() == i };
+    for (track_names, 0..) |n, i| items[i] = .{ .tag = app.listTag("ribbon.tracks", n), .icon = trackIcon(i), .tip = n, .arg = @intCast(i), .on = doc.state.tool == .add_tracks and trackVariant() == i };
     app.variantStrip(&items);
 }
 
@@ -600,8 +601,8 @@ pub fn trackIcon(i: usize) []const u8 {
 
 /// The style the Text style panel shows as chosen.
 fn chosenTextStyle() ?layout.model.StyleId {
-    if (app.text_style) |s| if (app.state.model.styleIndex(s) != null) return s;
-    if (app.state.model.styles.items.len > 0) return app.state.model.styles.items[0].id;
+    if (doc.text_style) |s| if (doc.state.model.styleIndex(s) != null) return s;
+    if (doc.state.model.styles.items.len > 0) return doc.state.model.styles.items[0].id;
     return null;
 }
 
@@ -618,7 +619,7 @@ fn stylesPanel() void {
         var left = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 300 }, .max_size_content = .width(300), .padding = .all(6) });
         defer left.deinit();
         dvui.labelNoFmt(@src(), "Text styles", .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) }, .margin = .{ .x = 2, .h = 4 } });
-        const styles = app.state.model.styles.items;
+        const styles = doc.state.model.styles.items;
         const n = @max(styles.len, 1);
         for (0..n) |k| {
             const name = if (styles.len == 0) "Label (default)" else styles[k].name;
@@ -647,8 +648,8 @@ fn stylesPanel() void {
         dvui.labelNoFmt(@src(), "Label: made when chosen, or when text is first set", .{}, .{ .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
         return;
     };
-    const si = app.state.model.styleIndex(sid) orelse return;
-    dvui.labelNoFmt(@src(), app.state.model.styles.items[si].name, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
+    const si = doc.state.model.styleIndex(sid) orelse return;
+    dvui.labelNoFmt(@src(), doc.state.model.styles.items[si].name, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
     style_props.styleProperties(sid) catch {};
 }
 
@@ -662,18 +663,18 @@ fn layersPanel() void {
         defer left.deinit();
         app.layersPalette();
     }
-    if (app.shown_space >= app.state.model.spaces.items.len) return;
-    const sp = app.state.model.spaces.items[app.shown_space];
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return;
+    const sp = doc.state.model.spaces.items[doc.shown_space];
     var right = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 340 }, .max_size_content = .width(340), .padding = .{ .x = 16, .y = 6 } });
     defer right.deinit();
-    if (app.chosen_view_layer) |v| {
+    if (doc.chosen_view_layer) |v| {
         dvui.labelNoFmt(@src(), v.label(), .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
-        viewLayerProperties(app.shown_space, v);
+        viewLayerProperties(doc.shown_space, v);
         return;
     }
     const li = sp.layerIndex(app.newObjectLayer()) orelse return;
     dvui.labelNoFmt(@src(), sp.layers.items[li].name, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
-    app.layerProperties(app.shown_space, li) catch {};
+    app.layerProperties(doc.shown_space, li) catch {};
 }
 
 /// A view layer's settings: what it is, shown or not, its place in the
@@ -696,11 +697,11 @@ fn viewLayerProperties(space: usize, v: app.ViewLayer) void {
         if (e == .view and e.view == v) break k;
     } else 0;
     app.propText(app.asElement("view-layer.place"), "{d} of {d}, from the bottom", .{ at + 1, entries.len }, 3);
-    if (v == .grid and space < app.state.model.spaces.items.len) {
+    if (v == .grid and space < doc.state.model.spaces.items.len) {
         // Its spacing (the document's), in the document's units; empty:
         // adaptive.
         const u = app.docUnits();
-        const spacing = app.state.model.spaces.items[space].grid_spacing;
+        const spacing = doc.state.model.spaces.items[space].grid_spacing;
         var sb: [32]u8 = undefined;
         const shown_text = if (spacing > 0) std.fmt.bufPrint(&sb, "{d}", .{@round(spacing * u.perMm() * 10000) / 10000}) catch "" else "";
         var lb: [32]u8 = undefined;
@@ -811,7 +812,7 @@ pub fn ribbon() void {
     }
     app.toolPalette();
     // The palettes, as drop panels.
-    if (app.state.model.spaces.items.len > 0) {
+    if (doc.state.model.spaces.items.len > 0) {
         ribbonGap(90);
         var lwd: dvui.WidgetData = undefined;
         const r = keyIconData(@src(), "layers", icons.graven(.layers) orelse dvui.entypo.layers, &lwd, "ribbon.layers");
@@ -850,7 +851,7 @@ pub fn ribbon() void {
 /// loaded (the one last chosen lit; using one again places another), then
 /// the Extensions key, whose pull-down loads and chooses one.
 fn extensionKeys() void {
-    if (!in_ribbon and app.state.context != .space) return;
+    if (!in_ribbon and doc.state.context != .space) return;
     const saved_group = app.pushGroup("tool");
     defer app.popGroup(saved_group);
     ribbonGap(91);

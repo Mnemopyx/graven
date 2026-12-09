@@ -15,11 +15,12 @@ const app = @import("main.zig");
 const style_props = @import("style_props.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
+const doc = @import("doc.zig");
 
 fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) void {
     for (m.sheets.items) |*sh| {
         if (sh.build == null) continue;
-        app.linked_list.append(app.state.gpa, .{ .part = stem, .sheet = sh }) catch return;
+        app.linked_list.append(doc.state.gpa, .{ .part = stem, .sheet = sh }) catch return;
         h.update(stem);
         h.update(sh.name);
         for (sh.rows.items) |r| {
@@ -33,10 +34,10 @@ fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) voi
 pub fn syncLinkedSheets() void {
     app.linked_list.clearRetainingCapacity();
     var h: std.hash.Wyhash = .init(0x11d);
-    if (app.project_open and app.open_parts.items.len > 0) {
-        const me = app.partStem(app.cur_part) orelse "";
-        for (app.open_parts.items, 0..) |op, j| {
-            if (j == app.cur_part) continue;
+    if (app.project_open and doc.open_parts.items.len > 0) {
+        const me = app.partStem(doc.cur_part) orelse "";
+        for (doc.open_parts.items, 0..) |op, j| {
+            if (j == doc.cur_part) continue;
             const stem = app.partStem(j) orelse continue;
             if (std.mem.eql(u8, stem, me)) continue;
             lendSheets(stem, &op.parked.state.model, &h);
@@ -44,7 +45,7 @@ pub fn syncLinkedSheets() void {
         if (app.project_dir) |dir| for (app.project.parts.items) |pt| {
             const stem = std.fs.path.stem(pt.file);
             if (std.mem.eql(u8, stem, me)) continue;
-            const open = for (app.open_parts.items, 0..) |_, j| {
+            const open = for (doc.open_parts.items, 0..) |_, j| {
                 if (app.partStem(j)) |s2| if (std.mem.eql(u8, s2, stem)) break true;
             } else false;
             if (open) continue;
@@ -53,15 +54,15 @@ pub fn syncLinkedSheets() void {
             lendSheets(stem, m, &h);
         };
     }
-    app.state.model.linked = app.linked_list.items;
+    doc.state.model.linked = app.linked_list.items;
     const got = h.final();
     // A change here, or in what is lent: references linked again (a cell
     // typed while the other part was not lent yet links once it is).
-    const lent_changed = got != app.state.model.linked_hash;
-    if (lent_changed or app.state.model.revision != app.state.model.linked_rev) {
-        app.state.model.linked_hash = got;
-        if (app.linked_list.items.len > 0 or lent_changed) app.state.model.syncSheets() catch {};
-        if (lent_changed) app.state.model.revision += 1;
+    const lent_changed = got != doc.state.model.linked_hash;
+    if (lent_changed or doc.state.model.revision != doc.state.model.linked_rev) {
+        doc.state.model.linked_hash = got;
+        if (app.linked_list.items.len > 0 or lent_changed) doc.state.model.syncSheets() catch {};
+        if (lent_changed) doc.state.model.revision += 1;
         if (platform.env("GRAVEN_LINK_LOG") != null) {
             var rows: usize = 0;
             var ided: usize = 0;
@@ -69,14 +70,14 @@ pub fn syncLinkedSheets() void {
                 rows += 1;
                 if (r.id != .none) ided += 1;
             };
-            std.debug.print("linked: {d} sheets, {d} rows ({d} with ids), part {s}\n", .{ app.linked_list.items.len, rows, ided, app.partStem(app.cur_part) orelse "?" });
-            for (app.state.model.sheets.items, 0..) |sh, si| for (sh.rows.items, 0..) |_, ri| for (sh.columns.items, 0..) |_, ci| if (sh.measure(ci).kind == .reference and ri < 3) {
-                std.debug.print("  {s} row {d} col {d}: {s} -> {any}\n", .{ sh.name, ri, ci, sh.rows.items[ri].cells.items[ci], app.state.model.cellRef(si, ri, ci) });
+            std.debug.print("linked: {d} sheets, {d} rows ({d} with ids), part {s}\n", .{ app.linked_list.items.len, rows, ided, app.partStem(doc.cur_part) orelse "?" });
+            for (doc.state.model.sheets.items, 0..) |sh, si| for (sh.rows.items, 0..) |_, ri| for (sh.columns.items, 0..) |_, ci| if (sh.measure(ci).kind == .reference and ri < 3) {
+                std.debug.print("  {s} row {d} col {d}: {s} -> {any}\n", .{ sh.name, ri, ci, sh.rows.items[ri].cells.items[ci], doc.state.model.cellRef(si, ri, ci) });
             };
         }
         // Seen as of now (a bump here made every frame a new revision:
         // the 3D views were rebuilt without end).
-        app.state.model.linked_rev = app.state.model.revision;
+        doc.state.model.linked_rev = doc.state.model.revision;
     }
 }
 
@@ -91,9 +92,9 @@ pub fn onSheet(pi: Parent, b: geom.Box) geom.Box {
 pub fn sheetToExport() ?layout.model.ObjectId {
     if (app.activeKind() == .sheet) {
         const id: layout.model.ObjectId = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target));
-        if (app.state.model.sheetIndex(id) != null) return id;
+        if (doc.state.model.sheetIndex(id) != null) return id;
     }
-    if (app.state.context == .sheet) if (app.state.model.sheetIndex(app.state.context.sheet) != null) return app.state.context.sheet;
+    if (doc.state.context == .sheet) if (doc.state.model.sheetIndex(doc.state.context.sheet) != null) return doc.state.context.sheet;
     return null;
 }
 
@@ -103,7 +104,7 @@ var sheet_export_name: [512]u8 = undefined;
 /// document when it has a file.
 pub fn sheetExportName() []const u8 {
     const id = sheetToExport() orelse return "";
-    const name = app.state.model.sheets.items[app.state.model.sheetIndex(id).?].name;
+    const name = doc.state.model.sheets.items[doc.state.model.sheetIndex(id).?].name;
     const dir = app.exportDir();
     return (if (dir.len > 0)
         std.fmt.bufPrint(&sheet_export_name, "{s}/{s}.csv", .{ dir, name })
@@ -114,9 +115,9 @@ pub fn sheetExportName() []const u8 {
 /// Writes the sheet to export as CSV at `path`.
 pub fn exportSheet(path: []const u8) void {
     const id = sheetToExport() orelse return;
-    var arena: std.heap.ArenaAllocator = .init(app.state.gpa);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
-    const csv = layout.import.sheetToCsv(arena.allocator(), &app.state.model, id) catch {
+    const csv = layout.import.sheetToCsv(arena.allocator(), &doc.state.model, id) catch {
         app.tell("The sheet could not be written out. ");
         return;
     };
@@ -124,19 +125,19 @@ pub fn exportSheet(path: []const u8) void {
         app.tell("That file could not be written. ");
         return;
     };
-    const sh = app.state.model.sheets.items[app.state.model.sheetIndex(id).?];
+    const sh = doc.state.model.sheets.items[doc.state.model.sheetIndex(id).?];
     app.tell(std.fmt.bufPrint(&app.import_status_buf, "Exported {d} row{s} and {d} column{s} to {s}. ", .{ sh.rows.items.len, if (sh.rows.items.len == 1) "" else "s", sh.columns.items.len + 1, if (sh.columns.items.len == 0) "" else "s", std.fs.path.basename(path) }) catch "Exported. ");
 }
 
 /// Where a legend table goes: into the sheet shown or chosen; else a new
 /// sheet over the grid, track or panel chosen.
 pub fn sheetImportTarget() ?layout.import.SheetTarget {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     if (app.activeKind() == .sheet) {
         const id: layout.model.ObjectId = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target));
         if (m.sheetIndex(id) != null) return .{ .into = id };
     }
-    return switch (app.state.context) {
+    return switch (doc.state.context) {
         .sheet => |id| if (m.sheetIndex(id) != null) .{ .into = id } else null,
         .grid => |g| .{ .new = .{ .name = "Legends", .scope = m.gridsIn(g.parent)[g.index].id } },
         .region => |r| .{ .new = .{ .name = "Legends", .scope = m.regionsIn(r.parent)[r.region].id } },
@@ -150,7 +151,7 @@ var sheet_import_title: [160]u8 = undefined;
 pub fn sheetImportTitle() []const u8 {
     const t = sheetImportTarget() orelse return "Import a legend sheet (CSV)";
     return switch (t) {
-        .into => |id| std.fmt.bufPrint(&sheet_import_title, "Import a table (CSV) into {s}", .{app.state.model.sheets.items[app.state.model.sheetIndex(id).?].name}) catch "Import a table into the sheet",
+        .into => |id| std.fmt.bufPrint(&sheet_import_title, "Import a table (CSV) into {s}", .{doc.state.model.sheets.items[doc.state.model.sheetIndex(id).?].name}) catch "Import a table into the sheet",
         .new => "Import a table (CSV) as a new legend sheet",
     };
 }
@@ -160,12 +161,12 @@ pub fn sheetImportTitle() []const u8 {
 /// as one undoable step; a new sheet opens beside the canvas.
 pub fn importSheet(path: []const u8) void {
     var target = sheetImportTarget() orelse return;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, app.state.gpa, .limited(16 << 20)) catch {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(16 << 20)) catch {
         app.tell("That file could not be read. ");
         return;
     };
-    defer app.state.gpa.free(bytes);
-    var arena: std.heap.ArenaAllocator = .init(app.state.gpa);
+    defer doc.state.gpa.free(bytes);
+    var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const aa = arena.allocator();
     const table = layout.import.parseTable(aa, bytes) catch return;
@@ -178,25 +179,25 @@ pub fn importSheet(path: []const u8) void {
     var sheet_name_buf: [100]u8 = undefined;
     if (target == .new) {
         const stem = std.fs.path.stem(path);
-        target.new.name = app.state.model.freshOrSame(&sheet_name_buf, .sheets, stem, "Legends");
+        target.new.name = doc.state.model.freshOrSame(&sheet_name_buf, .sheets, stem, "Legends");
     }
     app.import_count += 1;
     const key = app.mergeKey(.{ "sheet import", app.import_count });
-    const rep = layout.import.sheetFromTable(app.state.gpa, &app.hist, &app.state.model, key, target, table) catch {
+    const rep = layout.import.sheetFromTable(doc.state.gpa, &doc.hist, &doc.state.model, key, target, table) catch {
         app.tell("The table could not be imported. ");
         return;
     };
     {
         const abs = std.fs.path.resolve(aa, &.{path}) catch path;
-        const doc_dir: ?[]const u8 = if (app.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
+        const doc_dir: ?[]const u8 = if (doc.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
         const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
         const hash = layout.import.sha256Hex(bytes);
-        if (uri.len > 0) _ = app.hist.doMerged(&app.state.model, key, .addSheetSource, .{ rep.sheet, .{ .uri = uri, .sha256 = &hash, .imported = app.nowSeconds() } }) catch {};
+        if (uri.len > 0) _ = doc.hist.doMerged(&doc.state.model, key, .addSheetSource, .{ rep.sheet, .{ .uri = uri, .sha256 = &hash, .imported = app.nowSeconds() } }) catch {};
     }
     if (target == .new) app.openBeside(.{ .kind = .sheet, .target = @backingInt(rep.sheet) });
     var probs_rows: std.ArrayList(usize) = .empty;
     var probs_cols: std.ArrayList(usize) = .empty;
-    app.state.model.sheetProblems(aa, rep.sheet, &probs_rows, &probs_cols) catch {};
+    doc.state.model.sheetProblems(aa, rep.sheet, &probs_rows, &probs_cols) catch {};
     const msg = std.fmt.bufPrint(&app.import_status_buf, "Imported: {d} row{s} matched, {d} added, {d} column{s} added, {d} cell{s} set.{s}{s}{s} ", .{
         rep.rows_matched,                                                              if (rep.rows_matched == 1) "" else "s",
         rep.rows_added,                                                                rep.columns_added,
@@ -213,7 +214,7 @@ pub fn importSheet(path: []const u8) void {
 /// (or the one there is), chosen and opened beside.
 pub fn addMyFilaments() void {
     const name = "My filaments";
-    const id = for (app.state.model.sheets.items) |sh| {
+    const id = for (doc.state.model.sheets.items) |sh| {
         if (std.mem.eql(u8, sh.name, name)) break sh.id;
     } else blk: {
         const b = app.act(.addBuiltinSheet, .{"fdm-filaments"}) catch |e| {
@@ -225,33 +226,33 @@ pub fn addMyFilaments() void {
             return;
         };
     };
-    app.state.context = .{ .sheet = id };
+    doc.state.context = .{ .sheet = id };
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
 }
 
 pub fn addBuiltinSheet(builtin_id: []const u8) void {
     const id = app.act(.addBuiltinSheet, .{builtin_id}) catch return;
-    app.state.context = .{ .sheet = id };
+    doc.state.context = .{ .sheet = id };
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
 }
 
 /// What kind of sheet `id` is, for its properties' heading.
 pub fn sheetKindName(id: layout.model.ObjectId) []const u8 {
-    const si = app.state.model.sheetIndex(id) orelse return "Sheet";
-    const sh = app.state.model.sheets.items[si];
+    const si = doc.state.model.sheetIndex(id) orelse return "Sheet";
+    const sh = doc.state.model.sheets.items[si];
     return if (sh.data) "Data sheet" else if (sh.texts) "Text sheet" else if (sh.build != null) "Build sheet" else "Legend sheet";
 }
 
 /// The sheets, in the Browser: always there, for the built-ins (on its
 /// properties) even before the document has one.
 pub fn sheetsTree() void {
-    if (!browser_pane.treeNode(.sheets, "Sheets", 1, app.state.model.sheets.items.len > 0, false)) return;
-    for (app.state.model.sheets.items) |sh| _ = browser_pane.treeNode(.{ .sheet = sh.id }, sh.name, 2, false, false);
+    if (!browser_pane.treeNode(.sheets, "Sheets", 1, doc.state.model.sheets.items.len > 0, false)) return;
+    for (doc.state.model.sheets.items) |sh| _ = browser_pane.treeNode(.{ .sheet = sh.id }, sh.name, 2, false, false);
 }
 
 /// Whether tile `t` is a key a row of sheet `id` names, or beside one.
 pub fn sheetCovers(id: layout.model.ObjectId, t: layout.model.TileId) bool {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const si = m.sheetIndex(id) orelse return false;
     if (m.sheets.items[si].build != null) {
         const made = m.tileConst(t).made orelse return false;
@@ -272,7 +273,7 @@ pub fn sheetCovers(id: layout.model.ObjectId, t: layout.model.TileId) bool {
 pub fn sheetProperties(id: layout.model.ObjectId) void {
     const saved_group = app.pushGroup("sheet");
     defer app.popGroup(saved_group);
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const si = m.sheetIndex(id) orelse return;
     const sh = m.sheets.items[si];
     app.propText("Name", "{s}", .{sh.name}, 1);
@@ -335,7 +336,7 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
 /// A build sheet's properties: what it makes and where, the column its
 /// quantities come from, and how many pieces it has made.
 fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet, b: layout.model.SheetBuild) void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const a = dvui.currentWindow().arena();
     var made: usize = 0;
     for (m.tiles.items) |t| if (!t.removed) if (t.made) |md| if (md.sheet == id) {
@@ -401,7 +402,7 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
 /// As `showSpaceViewport`, for sheet `id`.
 pub fn showSheetView(id: layout.model.ObjectId) void {
     var buf: [docviews.max_views]u8 = undefined;
-    const have = app.vl.viewsOf(app.curPartId(), .sheet, @backingInt(id), &buf);
+    const have = app.vl.viewsOf(doc.curPartId(), .sheet, @backingInt(id), &buf);
     if (have.len > 0) {
         app.activateView(have[0]);
         app.vl.toggleMaximize(have[0]);
@@ -450,60 +451,60 @@ const sheet_col_w: f32 = 150;
 /// The key of row `row` of sheet `si`, in its scope.
 fn sheetRowKey(si: usize, row: usize) ?TileId {
     const id = sheetRowLink(si, row) orelse return null;
-    return if (app.state.model.tileIndex(id) != null) id else null;
+    return if (doc.state.model.tileIndex(id) != null) id else null;
 }
 
 /// What row `row` of sheet `si` is linked to (a key, a caption or a
 /// track), by its ID.
 fn sheetRowLink(si: usize, row: usize) ?layout.model.ObjectId {
-    const sh = &app.state.model.sheets.items[si];
+    const sh = &doc.state.model.sheets.items[si];
     if (row >= sh.rows.items.len) return null;
-    return app.state.model.sheetRowLink(dvui.currentWindow().arena(), sh, &sh.rows.items[row]) catch null;
+    return doc.state.model.sheetRowLink(dvui.currentWindow().arena(), sh, &sh.rows.items[row]) catch null;
 }
 
 /// The tile and slot the selected cell drives (its key, or a legend
 /// beside it with that slot), for the expression line.
 pub fn sheetCellTarget() ?app.ExprTarget {
     if (app.activeKind() != .sheet) return null;
-    const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return null;
-    const sh = app.state.model.sheets.items[si];
-    if (app.sheet_sel.col == 0 or app.sheet_sel.col > sh.columns.items.len) return null;
-    const key = sheetRowKey(si, app.sheet_sel.row) orelse return null;
-    const slot = sh.columns.items[app.sheet_sel.col - 1];
+    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return null;
+    const sh = doc.state.model.sheets.items[si];
+    if (doc.sheet_sel.col == 0 or doc.sheet_sel.col > sh.columns.items.len) return null;
+    const key = sheetRowKey(si, doc.sheet_sel.row) orelse return null;
+    const slot = sh.columns.items[doc.sheet_sel.col - 1];
     var near: std.ArrayList(TileId) = .empty;
-    app.state.model.companions(dvui.currentWindow().arena(), key, &near) catch return null;
-    for (near.items) |t| if (app.state.model.tileTrackNamed(t, slot)) |track| return .{ .tile_track = .{ .tile = t, .track = track } };
+    doc.state.model.companions(dvui.currentWindow().arena(), key, &near) catch return null;
+    for (near.items) |t| if (doc.state.model.tileTrackNamed(t, slot)) |track| return .{ .tile_track = .{ .tile = t, .track = track } };
     return null;
 }
 
 /// Moves the selected cell: 0 up, 1 down, 2 right (on to the next row),
 /// 3 left (back to the row before).
 fn sheetMove(dir: i32) void {
-    const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return;
-    const sh = app.state.model.sheets.items[si];
+    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
+    const sh = doc.state.model.sheets.items[si];
     const rows = sh.rows.items.len;
     const cols = sh.columns.items.len + 1;
     if (rows == 0) return;
     if (sheet_editing) sheetEdit(false);
     commitSheetName();
     switch (dir) {
-        0 => if (app.sheet_sel.row > 0) {
-            app.sheet_sel.row -= 1;
+        0 => if (doc.sheet_sel.row > 0) {
+            doc.sheet_sel.row -= 1;
         },
-        1 => if (app.sheet_sel.row + 1 < rows) {
-            app.sheet_sel.row += 1;
+        1 => if (doc.sheet_sel.row + 1 < rows) {
+            doc.sheet_sel.row += 1;
         },
-        2 => if (app.sheet_sel.col + 1 < cols) {
-            app.sheet_sel.col += 1;
-        } else if (app.sheet_sel.row + 1 < rows) {
-            app.sheet_sel.row += 1;
-            app.sheet_sel.col = 0;
+        2 => if (doc.sheet_sel.col + 1 < cols) {
+            doc.sheet_sel.col += 1;
+        } else if (doc.sheet_sel.row + 1 < rows) {
+            doc.sheet_sel.row += 1;
+            doc.sheet_sel.col = 0;
         },
-        else => if (app.sheet_sel.col > 0) {
-            app.sheet_sel.col -= 1;
-        } else if (app.sheet_sel.row > 0) {
-            app.sheet_sel.row -= 1;
-            app.sheet_sel.col = cols - 1;
+        else => if (doc.sheet_sel.col > 0) {
+            doc.sheet_sel.col -= 1;
+        } else if (doc.sheet_sel.row > 0) {
+            doc.sheet_sel.row -= 1;
+            doc.sheet_sel.col = cols - 1;
         },
     }
     sheetSelectKey(si);
@@ -511,20 +512,20 @@ fn sheetMove(dir: i32) void {
 
 /// The selected row's key as the context, so canvas views show it.
 fn sheetSelectKey(si: usize) void {
-    if (sheetRowKey(si, app.sheet_sel.row)) |key| {
-        app.state.context = .{ .tile = key };
-        sheet_seen_ctx = app.state.context.key();
+    if (sheetRowKey(si, doc.sheet_sel.row)) |key| {
+        doc.state.context = .{ .tile = key };
+        sheet_seen_ctx = doc.state.context.key();
     }
 }
 
 /// A name typed into the name column, given to the row and its key.
 fn commitSheetName() void {
-    const ne = app.sheet_name_edit orelse return;
-    app.sheet_name_edit = null;
-    const si = app.state.model.sheetIndex(ne.sheet) orelse return;
+    const ne = doc.sheet_name_edit orelse return;
+    doc.sheet_name_edit = null;
+    const si = doc.state.model.sheetIndex(ne.sheet) orelse return;
     const text = std.mem.trim(u8, ne.text[0..ne.len], " ");
-    if (ne.row >= app.state.model.sheets.items[si].rows.items.len or text.len == 0) return;
-    if (std.mem.eql(u8, app.state.model.sheets.items[si].rows.items[ne.row].key, text)) return;
+    if (ne.row >= doc.state.model.sheets.items[si].rows.items.len or text.len == 0) return;
+    if (std.mem.eql(u8, doc.state.model.sheets.items[si].rows.items[ne.row].key, text)) return;
     app.act(.setSheetCell, .{ ne.sheet, ne.row, 0, text }) catch |err| {
         app.tell(if (err == error.DuplicateDesignator) "That name is another key's: the row keeps its own. " else "The row was not renamed. ");
     };
@@ -532,11 +533,11 @@ fn commitSheetName() void {
 
 pub fn sheetView(v: u8) void {
     const id: layout.model.ObjectId = @fromBackingInt(@intCast(app.vl.views[v].target));
-    const si = app.state.model.sheetIndex(id) orelse return;
+    const si = doc.state.model.sheetIndex(id) orelse return;
     const active = v == app.vl.active;
     if (!active) sheet_focus_for = 0;
-    if (app.sheet_sel.sheet != id) {
-        app.sheet_sel = .{ .sheet = id };
+    if (doc.sheet_sel.sheet != id) {
+        doc.sheet_sel = .{ .sheet = id };
         sheet_editing = false;
     }
     var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .color_fill = .{ .color = app.colors.paper }, .id_extra = v });
@@ -546,21 +547,21 @@ pub fn sheetView(v: u8) void {
         if (!dvui.eventMatchSimple(e, box.data())) continue;
         if (e.evt == .mouse and e.evt.mouse.action == .press) app.view_to_activate = v;
     };
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const sh = m.sheets.items[si];
     const a = dvui.currentWindow().arena();
     // A key chosen elsewhere (on the canvas): its row.
-    if (app.state.context.key() != sheet_seen_ctx) {
-        sheet_seen_ctx = app.state.context.key();
-        if (app.state.context == .tile) {
-            const t = app.state.context.tile;
+    if (doc.state.context.key() != sheet_seen_ctx) {
+        sheet_seen_ctx = doc.state.context.key();
+        if (doc.state.context == .tile) {
+            const t = doc.state.context.tile;
             for (sh.rows.items, 0..) |_, r| {
                 const key = sheetRowKey(si, r) orelse continue;
                 var near: std.ArrayList(TileId) = .empty;
                 m.companions(a, key, &near) catch continue;
                 if (std.mem.indexOfScalar(TileId, near.items, t) != null) {
                     commitSheetName();
-                    app.sheet_sel.row = r;
+                    doc.sheet_sel.row = r;
                     break;
                 }
             }
@@ -638,7 +639,7 @@ pub fn sheetView(v: u8) void {
     const row_h: f32 = cell_font.lineHeight() + 14;
     const ink_text = dvui.themeGet().color(.content, .text);
     for (sh.rows.items, 0..) |row, r| {
-        const sel_row = r == app.sheet_sel.row;
+        const sel_row = r == doc.sheet_sel.row;
         // A row naming an interface element is a label, not a link.
         const missing = std.mem.indexOfScalar(usize, bad_rows.items, r) != null and !app.interfaceRow(row.key);
         var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = r, .background = true, .color_fill = .{ .color = if (sel_row) app.colors.paper.lerp(dvui.themeGet().focus, if (active) 0.08 else 0.2) else app.colors.paper }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.15) } });
@@ -646,10 +647,10 @@ pub fn sheetView(v: u8) void {
         for (0..sh.columns.items.len + 1) |c| {
             const w = if (c == 0) sheet_name_w else sheet_col_w;
             const text = if (c == 0) row.key else if (c - 1 < row.cells.items.len) row.cells.items[c - 1] else "";
-            const selected = active and sel_row and c == app.sheet_sel.col;
+            const selected = active and sel_row and c == doc.sheet_sel.col;
             if (selected and sheet_editing) {
                 // Edit mode: its markup, edited where it is.
-                var te = dvui.textEntry(@src(), .{ .text_initial = if (c == 0 and app.sheet_name_edit != null) app.sheet_name_edit.?.text[0..app.sheet_name_edit.?.len] else text }, .{ .min_size_content = .{ .w = w - 8 }, .max_size_content = .width(w - 8), .font = cell_font, .id_extra = (r << 8) + c, .margin = .all(1) });
+                var te = dvui.textEntry(@src(), .{ .text_initial = if (c == 0 and doc.sheet_name_edit != null) doc.sheet_name_edit.?.text[0..doc.sheet_name_edit.?.len] else text }, .{ .min_size_content = .{ .w = w - 8 }, .max_size_content = .width(w - 8), .font = cell_font, .id_extra = (r << 8) + c, .margin = .all(1) });
                 defer te.deinit();
                 sheet_editor_id = te.data().id;
                 // The keyboard, once: when the edit starts (not every
@@ -663,11 +664,11 @@ pub fn sheetView(v: u8) void {
                 }
                 const now = te.textGet();
                 if (c == 0) {
-                    if (!std.mem.eql(u8, now, row.key) or app.sheet_name_edit != null) {
-                        var ne = app.sheet_name_edit orelse @TypeOf(app.sheet_name_edit.?){ .sheet = id, .row = r };
+                    if (!std.mem.eql(u8, now, row.key) or doc.sheet_name_edit != null) {
+                        var ne = doc.sheet_name_edit orelse @TypeOf(doc.sheet_name_edit.?){ .sheet = id, .row = r };
                         ne.len = @min(now.len, ne.text.len);
                         @memcpy(ne.text[0..ne.len], now[0..ne.len]);
-                        app.sheet_name_edit = ne;
+                        doc.sheet_name_edit = ne;
                     }
                 } else if (te.text_changed) {
                     // Typed here: the cell takes it.
@@ -702,7 +703,7 @@ pub fn sheetView(v: u8) void {
                 // A measurement: as written, in the interface's figures,
                 // flagged when it does not read as one.
                 const ms = sh.measure(c - 1);
-                const ok = if (ms.kind == .reference) !app.state.model.cellBroken(si, r, c - 1) else ms.accepts(text);
+                const ok = if (ms.kind == .reference) !doc.state.model.cellBroken(si, r, c - 1) else ms.accepts(text);
                 if (ms.kind == .reference) {
                     // A reference: the name it holds, flagged when it
                     // names nothing of its column's kind.
@@ -731,7 +732,7 @@ pub fn sheetView(v: u8) void {
                 } else {
                     commitSheetName();
                     sheet_editing = false;
-                    app.sheet_sel = .{ .sheet = id, .row = r, .col = c };
+                    doc.sheet_sel = .{ .sheet = id, .row = r, .col = c };
                     sheet_focus_for = 0;
                     sheetSelectKey(si);
                 }
@@ -747,7 +748,7 @@ pub fn sheetView(v: u8) void {
 /// track the row holds the text of (a text sheet); `.none` (the first
 /// style) when nothing says.
 fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const sh = m.sheets.items[si];
     const link = sheetRowLink(si, row) orelse return .none;
     if (sh.texts) {
@@ -776,7 +777,7 @@ fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
 fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout.model.StyleId, markup: []const u8, ink: dvui.Color) bool {
     if (markup.len == 0) return true;
     if (!(rect.h > 2 and rect.w > 0)) return true;
-    const labels = if (app.state.labels) |*l| l else return false;
+    const labels = if (doc.state.labels) |*l| l else return false;
     const st = labels.context(style) orelse return false;
     const r = (labels.line(style, markup) catch return false) orelse return false;
     if (!(st.cap_height > 0)) return false;
@@ -789,7 +790,7 @@ fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout
     const prev_clip = dvui.clip(rect);
     defer dvui.clipSet(prev_clip);
     const from_atlas = app.drawRenderGlyphs(rect, r, fr, ink);
-    const pieces = app.state.flat.getWith(r, app.faceTable(), from_atlas) catch return from_atlas;
+    const pieces = doc.state.flat.getWith(r, app.faceTable(), from_atlas) catch return from_atlas;
     for (pieces) |piece| {
         const color: dvui.Color = switch (piece.kind) {
             .ink => ink,
@@ -816,8 +817,8 @@ fn sheetEdit(on: bool) void {
 
 /// Whether the selected cell's sheet is a built-in's read-only copy.
 fn sheetReadOnly() bool {
-    const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return false;
-    return app.state.model.sheets.items[si].readOnly();
+    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return false;
+    return doc.state.model.sheets.items[si].readOnly();
 }
 
 /// What the chosen cell's column holds (text, a measurement, a colour,
@@ -825,7 +826,7 @@ fn sheetReadOnly() bool {
 /// cell names; a cell naming a file that is not in the document yet
 /// offers to bring it in, linked.
 fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const sh = m.sheets.items[si];
     const id = sh.id;
     const cm = sh.measure(ci);
@@ -882,14 +883,14 @@ fn cellNamesFile(text: []const u8) bool {
 /// Typing on a shown cell: it is edited anew, with what was typed.
 fn sheetEditWith(typed: []const u8) void {
     if (sheetReadOnly()) return sheetEdit(true);
-    const id = app.sheet_sel.sheet;
-    if (app.sheet_sel.col == 0) {
-        var ne: @TypeOf(app.sheet_name_edit.?) = .{ .sheet = id, .row = app.sheet_sel.row };
+    const id = doc.sheet_sel.sheet;
+    if (doc.sheet_sel.col == 0) {
+        var ne: @TypeOf(doc.sheet_name_edit.?) = .{ .sheet = id, .row = doc.sheet_sel.row };
         ne.len = @min(typed.len, ne.text.len);
         @memcpy(ne.text[0..ne.len], typed[0..ne.len]);
-        app.sheet_name_edit = ne;
+        doc.sheet_name_edit = ne;
     } else {
-        _ = app.actM(app.mergeKey(.{ "sheet cell", @backingInt(id), app.sheet_sel.row, app.sheet_sel.col }), .setSheetCell, .{ id, app.sheet_sel.row, app.sheet_sel.col, typed }) catch {};
+        _ = app.actM(app.mergeKey(.{ "sheet cell", @backingInt(id), doc.sheet_sel.row, doc.sheet_sel.col }), .setSheetCell, .{ id, doc.sheet_sel.row, doc.sheet_sel.col, typed }) catch {};
     }
     sheetEdit(true);
 }
@@ -899,44 +900,44 @@ fn sheetEditWith(typed: []const u8) void {
 pub fn sheetViewProperties() void {
     const saved_group = app.pushGroup("sheet.cell");
     defer app.popGroup(saved_group);
-    const id = app.sheet_sel.sheet;
-    const m = &app.state.model;
+    const id = doc.sheet_sel.sheet;
+    const m = &doc.state.model;
     const si = m.sheetIndex(id) orelse return;
     const sh = m.sheets.items[si];
     app.headingAs("sheet.cell", "{s}", .{sh.name}, 9700);
-    if (app.sheet_sel.row < sh.rows.items.len) {
-        const row = sh.rows.items[app.sheet_sel.row];
-        app.propText("Row", "{d} of {d}", .{ app.sheet_sel.row + 1, sh.rows.items.len }, 9701);
+    if (doc.sheet_sel.row < sh.rows.items.len) {
+        const row = sh.rows.items[doc.sheet_sel.row];
+        app.propText("Row", "{d} of {d}", .{ doc.sheet_sel.row + 1, sh.rows.items.len }, 9701);
         if (sh.data) {
             // A data sheet (fastener sizes, a colour catalogue): its rows
             // stand on their own, named, linked to nothing.
             app.propText("Name", "{s}", .{row.key}, 9702);
-            if (app.sheet_sel.col > 0 and app.sheet_sel.col <= sh.columns.items.len) {
-                const ci = app.sheet_sel.col - 1;
+            if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columns.items.len) {
+                const ci = doc.sheet_sel.col - 1;
                 const text = if (ci < row.cells.items.len) row.cells.items[ci] else "";
                 app.propText(sh.columns.items[ci], "{s}", .{text}, 9703);
             }
         } else if (sh.texts) {
             // A text holder: a caption or a track, held by its ID.
-            const link = sheetRowLink(si, app.sheet_sel.row);
+            const link = sheetRowLink(si, doc.sheet_sel.row);
             if (link) |l| {
                 const what = if (m.trackWithId(l) != null) "track" else "caption";
                 app.propText("Linked to", "{s} {s}", .{ what, m.linkedName(l) orelse row.key }, 9702);
             } else app.propText("Linked to", "nothing named {s}", .{row.key}, 9702);
-            if (app.sheet_sel.col > 0 and app.sheet_sel.col <= sh.columns.items.len) {
-                const shown = app.sheet_sel.col - 1 == @min(sh.shown, sh.columns.items.len -| 1);
-                app.propText("Language", "{s}{s}", .{ sh.columns.items[app.sheet_sel.col - 1], if (shown) " (shown)" else "" }, 9703);
+            if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columns.items.len) {
+                const shown = doc.sheet_sel.col - 1 == @min(sh.shown, sh.columns.items.len -| 1);
+                app.propText("Language", "{s}{s}", .{ sh.columns.items[doc.sheet_sel.col - 1], if (shown) " (shown)" else "" }, 9703);
             }
-        } else if (sheetRowKey(si, app.sheet_sel.row)) |key| {
+        } else if (sheetRowKey(si, doc.sheet_sel.row)) |key| {
             const t = m.tileConst(key);
             app.propText("Tile", "{s} ({s})", .{ t.designator, m.prototypeOf(key).name }, 9702);
         } else app.propText("Tile", "none named {s} here", .{row.key}, 9702);
-        if (!sh.texts and !sh.data and app.sheet_sel.col > 0 and app.sheet_sel.col <= sh.columns.items.len) {
-            const slot = sh.columns.items[app.sheet_sel.col - 1];
+        if (!sh.texts and !sh.data and doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columns.items.len) {
+            const slot = sh.columns.items[doc.sheet_sel.col - 1];
             app.propText("Slot", "{s}{s}", .{ slot, if (sheetCellTarget() == null) " (not on this key)" else "" }, 9703);
         }
     }
-    if (app.sheet_sel.col > 0 and app.sheet_sel.col <= sh.columns.items.len and app.sheet_sel.row < sh.rows.items.len) cellColumnProperties(si, app.sheet_sel.row, app.sheet_sel.col - 1);
+    if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columns.items.len and doc.sheet_sel.row < sh.rows.items.len) cellColumnProperties(si, doc.sheet_sel.row, doc.sheet_sel.col - 1);
     if (!sh.texts and !sh.data and sh.build == null) {
         app.keyButton(@src(), "name-tiles-by-grid-position-r1c1", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         app.keyButton(@src(), "name-tiles-by-their-first-legend", 0, .{ .expand = .horizontal });
@@ -951,7 +952,7 @@ pub fn sheetViewProperties() void {
 /// letter, then letters and digits); a name taken gets a number (Enter1).
 /// One undo step.
 pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const id = m.sheets.items[si].id;
     app.import_count += 1;
     const key = app.mergeKey(.{ "name keys", app.import_count });
@@ -993,7 +994,7 @@ pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
 pub fn sheetsProperties() void {
     const saved_group = app.pushGroup("sheets");
     defer app.popGroup(saved_group);
-    app.propText("Sheets", "{d}", .{app.state.model.sheets.items.len}, 1);
+    app.propText("Sheets", "{d}", .{doc.state.model.sheets.items.len}, 1);
     // Graven's built-in sheets: a click adds a read-only copy (or shows
     // the one there is) and opens it beside the canvas.
     app.propText("Built-in", "fastener sizes from the standards; color names; 3D printing filaments", .{}, 2);
@@ -1002,7 +1003,7 @@ pub fn sheetsProperties() void {
     app.keyButton(@src(), "add-css-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     app.keyButton(@src(), "add-my-filaments", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     app.keyButton(@src(), "import-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    if (app.labelSheetFind(undefined, app.label_store.sheet) == null) app.keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    if (app.labelSheetFind(undefined, doc.label_store.sheet) == null) app.keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
 /// A text sheet of the interface's labels (named as `[interface]`'s
@@ -1023,11 +1024,11 @@ pub fn makeInterfaceSheet() void {
         if (e.tip.len > 0) rows.appendSlice(ar, &.{ std.fmt.allocPrint(ar, "{s}:tip", .{e.id}) catch return, e.tip }) catch return;
         if (e.tip_alt.len > 0) rows.appendSlice(ar, &.{ std.fmt.allocPrint(ar, "{s}:tip-alt", .{e.id}) catch return, e.tip_alt }) catch return;
     }
-    if (app.act(.makeRowsSheet, .{ app.label_store.sheet, @as([]const []const u8, &.{ "de", "fr" }), @as([]const []const u8, rows.items) })) |id| {
-        app.state.context = .{ .sheet = id };
+    if (app.act(.makeRowsSheet, .{ doc.label_store.sheet, @as([]const []const u8, &.{ "de", "fr" }), @as([]const []const u8, rows.items) })) |id| {
+        doc.state.context = .{ .sheet = id };
         app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
-        app.state.status = "Interface sheet made, open beside the canvas: a row a label, by its element's id; type a language's labels into its column and show that column. ";
-    } else |_| app.state.status = "The sheet was not made. ";
+        doc.state.status = "Interface sheet made, open beside the canvas: a row a label, by its element's id; type a language's labels into its column and show that column. ";
+    } else |_| doc.state.status = "The sheet was not made. ";
 }
 
 /// A legend sheet view's ribbon: its rows, its keys' names, and the canvas
@@ -1042,9 +1043,9 @@ pub fn sheetRibbon() void {
     ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-their-first-legend", dvui.entypo.text, 5);
     ribbon_pane.ribbonGap(6);
     // The canvas beside it, to see its keys change.
-    const prev = app.state.context;
-    defer app.state.context = prev;
-    app.state.context = .{ .sheet = app.sheet_sel.sheet };
+    const prev = doc.state.context;
+    defer doc.state.context = prev;
+    doc.state.context = .{ .sheet = doc.sheet_sel.sheet };
     ribbon_pane.ribbonButton(@src(), "sheet.open-it-beside-the-canvas", dvui.entypo.browser, 7);
 }
 
@@ -1064,7 +1065,7 @@ pub fn sheetRibbon() void {
 /// right of what it holds, three pieces across and `rows` deep, its flow
 /// the sheet's; the sheet chosen and opened beside. Returns its ID.
 pub fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.model.ObjectId {
-    const m = &app.state.model;
+    const m = &doc.state.model;
     const pi = app.shownParent() orelse {
         app.tell("Pieces go on a canvas: open one first. ");
         return null;
@@ -1086,7 +1087,7 @@ pub fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.mod
     const flow = m.trackFlow(pi, ri) orelse return null;
     var sb: [96]u8 = undefined;
     const id = app.act(.addBuildSheet, .{ std.fmt.bufPrint(&sb, "{s} sheet", .{p.name}) catch "Build sheet", proto, flow.id }) catch return null;
-    app.state.context = .{ .sheet = id };
+    doc.state.context = .{ .sheet = id };
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
     return id;
 }
@@ -1109,37 +1110,37 @@ pub const handlers_sheet = [_]app.ButtonHandler{
     }.f),
     app.handler("table.remove-table", struct {
         fn f(_: i32) void {
-            const t = switch (app.state.context) {
+            const t = switch (doc.state.context) {
                 .table => |t| t,
                 else => return,
             };
             app.act(.removeCanvasTable, .{ t.parent, t.id }) catch return;
-            app.state.context = .{ .space = app.shown_space };
+            doc.state.context = .{ .space = doc.shown_space };
         }
     }.f),
     app.handler("sheet.place-as-a-table", struct {
         fn f(_: i32) void {
-            const id = switch (app.state.context) {
+            const id = switch (doc.state.context) {
                 .sheet => |id| id,
                 else => return,
             };
-            const si = app.state.model.sheetIndex(id) orelse return;
-            const parent: Parent = .{ .space = app.shown_space };
-            const style = if (app.state.model.styles.items.len > 0) app.state.model.styles.items[0].id else layout.model.StyleId.none;
+            const si = doc.state.model.sheetIndex(id) orelse return;
+            const parent: Parent = .{ .space = doc.shown_space };
+            const style = if (doc.state.model.styles.items.len > 0) doc.state.model.styles.items[0].id else layout.model.StyleId.none;
             const width: f64 = 120;
-            const at: geom.Point = .{ .x = app.state.view.cx - width / 2, .y = app.state.view.cy + 40 };
-            const tid = app.act(.addCanvasTable, .{ parent, app.state.model.sheets.items[si].name, at, width, id, style, browser_pane.tablePen() }) catch {
+            const at: geom.Point = .{ .x = doc.state.view.cx - width / 2, .y = doc.state.view.cy + 40 };
+            const tid = app.act(.addCanvasTable, .{ parent, doc.state.model.sheets.items[si].name, at, width, id, style, browser_pane.tablePen() }) catch {
                 app.tell("This sheet cannot be placed as a table here. ");
                 return;
             };
-            app.state.context = .{ .table = .{ .parent = parent, .id = tid } };
+            doc.state.context = .{ .table = .{ .parent = parent, .id = tid } };
             app.tell("A table mirroring the sheet: its rows grow and shrink with the sheet's. ");
         }
     }.f),
     // A legend sheet, and its view's cell.
     app.handler("sheet.open-it-beside-the-canvas", struct {
         fn f(_: i32) void {
-            const id = switch (app.state.context) {
+            const id = switch (doc.state.context) {
                 .sheet => |id| id,
                 else => return,
             };
@@ -1148,15 +1149,15 @@ pub const handlers_sheet = [_]app.ButtonHandler{
     }.f),
     app.handler("sheet.make-an-editable-copy", struct {
         fn f(_: i32) void {
-            const id = switch (app.state.context) {
+            const id = switch (doc.state.context) {
                 .sheet => |id| id,
                 else => return,
             };
-            const si = app.state.model.sheetIndex(id) orelse return;
+            const si = doc.state.model.sheetIndex(id) orelse return;
             var nb: [160]u8 = undefined;
-            const name = std.fmt.bufPrint(&nb, "{s} (mine)", .{app.state.model.sheets.items[si].name}) catch "Sheet (mine)";
+            const name = std.fmt.bufPrint(&nb, "{s} (mine)", .{doc.state.model.sheets.items[si].name}) catch "Sheet (mine)";
             if (app.act(.copySheet, .{ id, name })) |copy| {
-                app.state.context = .{ .sheet = copy };
+                doc.state.context = .{ .sheet = copy };
                 app.openBeside(.{ .kind = .sheet, .target = @backingInt(copy) });
             } else |_| {}
         }
@@ -1188,7 +1189,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
     }.f),
     app.handler("sheet.stop-making-pieces", struct {
         fn f(_: i32) void {
-            const id = switch (app.state.context) {
+            const id = switch (doc.state.context) {
                 .sheet => |id| id,
                 else => return,
             };
@@ -1199,13 +1200,13 @@ pub const handlers_sheet = [_]app.ButtonHandler{
     }.f),
     app.handler("sheet.cell.bring-in-the-file", struct {
         fn f(_: i32) void {
-            const m = &app.state.model;
-            const si = m.sheetIndex(app.sheet_sel.sheet) orelse return;
+            const m = &doc.state.model;
+            const si = m.sheetIndex(doc.sheet_sel.sheet) orelse return;
             const sh = m.sheets.items[si];
-            if (app.sheet_sel.col == 0 or app.sheet_sel.col > sh.columns.items.len or app.sheet_sel.row >= sh.rows.items.len) return;
-            const ci = app.sheet_sel.col - 1;
+            if (doc.sheet_sel.col == 0 or doc.sheet_sel.col > sh.columns.items.len or doc.sheet_sel.row >= sh.rows.items.len) return;
+            const ci = doc.sheet_sel.col - 1;
             const cm = sh.measure(ci);
-            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.rows.items[app.sheet_sel.row].cells.items[ci], " ")) catch return;
+            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.rows.items[doc.sheet_sel.row].cells.items[ci], " ")) catch return;
             const name: []const u8 = switch (cm.of) {
                 .image => blk: {
                     const ii = app.importImageFile(path) orelse return;
@@ -1219,45 +1220,45 @@ pub const handlers_sheet = [_]app.ButtonHandler{
                 },
                 else => return,
             };
-            _ = app.act(.setSheetCell, .{ app.sheet_sel.sheet, app.sheet_sel.row, app.sheet_sel.col, name }) catch {};
+            _ = app.act(.setSheetCell, .{ doc.sheet_sel.sheet, doc.sheet_sel.row, doc.sheet_sel.col, name }) catch {};
         }
     }.f),
     app.handler("sheet.remove-sheet", struct {
         fn f(_: i32) void {
-            const id = switch (app.state.context) {
+            const id = switch (doc.state.context) {
                 .sheet => |id| id,
                 else => return,
             };
             if (app.act(.removeSheet, .{id})) {
-                app.state.context = .sheets;
+                doc.state.context = .sheets;
                 app.tell("Sheet removed: its keys keep their legends, now their own. ");
             } else |_| {}
         }
     }.f),
     app.handler("sheet.cell.name-tiles-by-grid-position-r1c1", struct {
         fn f(_: i32) void {
-            const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return;
+            const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
             nameSheetKeys(si, .position);
         }
     }.f),
     app.handler("sheet.cell.name-tiles-by-their-first-legend", struct {
         fn f(_: i32) void {
-            const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return;
+            const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
             nameSheetKeys(si, .legend);
         }
     }.f),
     app.handler("sheet.cell.add-a-row", struct {
         fn f(_: i32) void {
             var nb: [32]u8 = undefined;
-            const name = app.state.model.freshName(&nb, .keys, "Row");
-            app.act(.addSheetRow, .{ app.sheet_sel.sheet, app.sheet_sel.row + 1, name }) catch {};
+            const name = doc.state.model.freshName(&nb, .keys, "Row");
+            app.act(.addSheetRow, .{ doc.sheet_sel.sheet, doc.sheet_sel.row + 1, name }) catch {};
         }
     }.f),
     app.handler("sheet.cell.remove-this-row", struct {
         fn f(_: i32) void {
-            const si = app.state.model.sheetIndex(app.sheet_sel.sheet) orelse return;
-            app.act(.removeSheetRow, .{ app.sheet_sel.sheet, app.sheet_sel.row }) catch {};
-            if (app.sheet_sel.row > 0 and app.sheet_sel.row >= app.state.model.sheets.items[si].rows.items.len) app.sheet_sel.row -= 1;
+            const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
+            app.act(.removeSheetRow, .{ doc.sheet_sel.sheet, doc.sheet_sel.row }) catch {};
+            if (doc.sheet_sel.row > 0 and doc.sheet_sel.row >= doc.state.model.sheets.items[si].rows.items.len) doc.sheet_sel.row -= 1;
         }
     }.f),
 };

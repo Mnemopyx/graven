@@ -17,6 +17,7 @@ const mesh_jobs = @import("mesh_jobs.zig");
 const project_tool = @import("project_tool.zig");
 const shade3d = @import("shade3d.zig");
 const flow_edit = @import("../flow_edit.zig");
+const doc = @import("../doc.zig");
 
 pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh) void {
     defer camera3d.view_cube.draw(area, c.unsquashed());
@@ -151,7 +152,7 @@ pub fn canvasDepth(v: u8) void {
     }
     const prev_clip = dvui.clip(area);
     defer dvui.clipSet(prev_clip);
-    const sid: ObjectId = if (app.openCanvas() and app.shown_space < app.state.model.spaces.items.len) app.spaceId(app.shown_space) else .none;
+    const sid: ObjectId = if (app.openCanvas() and doc.shown_space < doc.state.model.spaces.items.len) app.spaceId(doc.shown_space) else .none;
     const src: mesh_jobs.MeshSource = .{ .space = sid };
     const slot = mesh_jobs.sourceMesh(src, mesh_jobs.depth_tolerance);
     const got: ?occt3d.Mesh = if (slot) |sl| (if (sl.failed == null) sl.mesh else null) else null;
@@ -168,7 +169,7 @@ pub fn canvasDepth(v: u8) void {
             }
             camera3d.fitCam(cam, area, ms);
             var b = geom.Box.empty;
-            for (app.state.model.panels.items, 0..) |pn, pi| if (pn.space == sid) {
+            for (doc.state.model.panels.items, 0..) |pn, pi| if (pn.space == sid) {
                 b = b.join(app.panelBox(pi));
             };
             if (!b.isEmpty() and platform.env("GRAVEN_CAM3D") == null) {
@@ -176,7 +177,7 @@ pub fn canvasDepth(v: u8) void {
                 cam.ppm = 0.8 * @min(area.w / @max(b.width(), 1), area.h / @max(b.height(), 1));
             }
         }
-        cut_view.cut_space = if (sid != .none) app.state.model.spaceIndex(sid) else null;
+        cut_view.cut_space = if (sid != .none) doc.state.model.spaceIndex(sid) else null;
         defer cut_view.cut_space = null;
         drawMesh(v, area, cam.*, ms);
         if (project_tool.proj_tool == v) if (cut_view.cut_space) |si| project_tool.projPreview(si, area, cam.*);
@@ -186,7 +187,7 @@ pub fn canvasDepth(v: u8) void {
     var cb: [200]u8 = undefined;
     if (got) |ms| {
         if (project_tool.proj_tool == v) {
-            const name = if (project_tool.projSketch()) |k| app.state.model.sketches.items[k].name else "";
+            const name = if (project_tool.projSketch()) |k| doc.state.model.sketches.items[k].name else "";
             cap.addText(std.fmt.bufPrint(&cb, "Project plane onto surface: click a face; {s} goes on the plane touching it there. Drag turns; 5 or Esc stops.", .{name}) catch "", .{ .color_text = .{ .color = app.colors.guide } });
         } else cap.addText(std.fmt.bufPrint(&cb, "In depth: {d} triangles, {d:.0} ms{s}. Drag turns, Shift-drag moves, wheel zooms; 3: the 2D view.", .{ ms.tris.len, slot.?.ms, if (mesh_jobs.meshBuilding(src)) " (updating)" else "" }) catch "", .{ .color_text = .{ .color = app.colors.guide } });
     } else if (mesh_jobs.mesh_job != null) {
