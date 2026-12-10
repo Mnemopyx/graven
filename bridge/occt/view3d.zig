@@ -6,7 +6,8 @@
 //! build, decided 2026-12-01).
 
 const std = @import("std");
-const c = @import("occt_shim");
+const occt = @import("occt_topo");
+const solid = occt.solid;
 const layout = @import("graven_layout");
 const fab = @import("fab.zig");
 const Allocator = std.mem.Allocator;
@@ -34,7 +35,7 @@ pub const Mesh = struct {
     pub const Kept = struct { solid: *Solid, at: [2]f64, colour: layout.model.FabColour, tris: [2]usize = .{ 0, 0 } };
 
     pub fn freeSolids(m: Mesh) void {
-        for (m.solids) |k| c.os_solid_free(k.solid);
+        for (m.solids) |k| freeSolid(k.solid);
     }
 };
 
@@ -47,11 +48,10 @@ pub fn meshSlabs(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, o
 /// `meshSlabs`, with edges rounded (`Fab.edges`) once each colour's solid
 /// is made.
 pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, rounds: []const layout.fab.Round, offset: [2]f64, deflection: f64, into: *Mesh) Error!void {
-    const built = try fab.build(gpa, a, slabs, .{ .rounds = rounds });
-    // Its solids kept with the mesh (freed with it); only the list goes.
-    defer gpa.free(built.parts);
+    var built = try fab.build(gpa, a, slabs, .{ .rounds = rounds });
+    defer built.deinit(gpa);
     var kept: std.ArrayList(Mesh.Kept) = .empty;
-    errdefer for (built.parts) |p| c.os_solid_free(p.solid);
+    errdefer for (kept.items[into.solids.len..]) |k| freeSolid(k.solid);
     try kept.appendSlice(a, into.solids);
     var pos: std.ArrayList([3]f32) = .empty;
     var tris: std.ArrayList([3]u32) = .empty;
@@ -61,18 +61,19 @@ pub fn meshRounded(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab,
     try colour.appendSlice(a, into.colour);
     var edges: std.ArrayList([2]u32) = .empty;
     try edges.appendSlice(a, into.edges);
-    for (built.parts) |p| {
-        var m: c.os_mesh = undefined;
-        if (c.os_solid_mesh(p.solid, deflection, 0.6, &m) != c.OS_OK) return error.Occt;
-        defer c.os_mesh_free(&m);
+    for (built.parts) |*p| {
+        const m = solid.mesh.mesh(gpa, &p.solid, deflection, 0.6) catch |e| return occtErr(e);
+        defer m.deinit(gpa);
+        const n_verts = m.xyz.len / 3;
+        const n_tris = m.idx.len / 3;
         const base: u32 = @intCast(pos.items.len);
-        try kept.append(a, .{ .solid = p.solid, .at = offset, .colour = p.colour, .tris = .{ tris.items.len, tris.items.len + m.n_tris } });
-        for (0..m.n_verts) |i| try pos.append(a, .{ m.xyz[3 * i] + @as(f32, @floatCast(offset[0])), m.xyz[3 * i + 1] + @as(f32, @floatCast(offset[1])), m.xyz[3 * i + 2] });
-        for (0..m.n_tris) |i| {
+        try kept.append(a, .{ .solid = try newSolid(p.solid.clone()), .at = offset, .colour = p.colour, .tris = .{ tris.items.len, tris.items.len + n_tris } });
+        for (0..n_verts) |i| try pos.append(a, .{ m.xyz[3 * i] + @as(f32, @floatCast(offset[0])), m.xyz[3 * i + 1] + @as(f32, @floatCast(offset[1])), m.xyz[3 * i + 2] });
+        for (0..n_tris) |i| {
             try tris.append(a, .{ base + m.idx[3 * i], base + m.idx[3 * i + 1], base + m.idx[3 * i + 2] });
             try colour.append(a, p.colour);
         }
-        for (0..m.n_edges) |i| try edges.append(a, .{ base + m.edges[2 * i], base + m.edges[2 * i + 1] });
+        for (0..m.edges.len / 2) |i| try edges.append(a, .{ base + m.edges[2 * i], base + m.edges[2 * i + 1] });
     }
     into.* = .{ .pos = pos.items, .tris = tris.items, .colour = colour.items, .edges = edges.items, .skipped = into.skipped + built.skipped.len, .solids = kept.items };
 }
@@ -87,20 +88,10 @@ pub const RefMesh = struct {
 
 /// STEP file `path` read and meshed (in `a`).
 pub fn meshStep(a: Allocator, path: []const u8, deflection: f64) Error!RefMesh {
-    const z = try a.dupeSentinel(u8, path, 0);
-    var s: ?*c.os_solid = null;
-    if (c.os_read_step(z.ptr, &s) != c.OS_OK) return error.Occt;
-    defer c.os_solid_free(s);
-    var m: c.os_mesh = undefined;
-    if (c.os_solid_mesh(s, deflection, 0.5, &m) != c.OS_OK) return error.Occt;
-    defer c.os_mesh_free(&m);
-    const pos = try a.alloc([3]f32, m.n_verts);
-    for (pos, 0..) |*p, i| p.* = .{ m.xyz[3 * i], m.xyz[3 * i + 1], m.xyz[3 * i + 2] };
-    const tris = try a.alloc([3]u32, m.n_tris);
-    for (tris, 0..) |*t, i| t.* = .{ m.idx[3 * i], m.idx[3 * i + 1], m.idx[3 * i + 2] };
-    const edges = try a.alloc([2]u32, m.n_edges);
-    for (edges, 0..) |*e, i| e.* = .{ m.edges[2 * i], m.edges[2 * i + 1] };
-    return .{ .pos = pos, .tris = tris, .edges = edges };
+    var s = try readStep(a, path);
+    defer s.deinit();
+    const m = try meshOf(a, &s, deflection);
+    return .{ .pos = m.pos, .tris = m.tris, .edges = m.edges };
 }
 
 /// A face of a 3D reference (`stepFaces`): its surface's kind, area (mm²),
@@ -118,33 +109,15 @@ pub const Surface = enum { plane, cylinder, cone, sphere, torus, bspline, other 
 
 /// STEP file `path`'s faces, their edges within `deflection` mm (in `a`).
 pub fn stepFaces(a: Allocator, path: []const u8, deflection: f64) Error![]const Face {
-    const z = try a.dupeSentinel(u8, path, 0);
-    var s: ?*c.os_solid = null;
-    if (c.os_read_step(z.ptr, &s) != c.OS_OK) return error.Occt;
-    defer c.os_solid_free(s);
-    var f: c.os_faces = undefined;
-    if (c.os_shape_faces(s, deflection, &f) != c.OS_OK) return error.Occt;
-    defer c.os_faces_free(&f);
-    const faces = try a.alloc(Face, f.n_faces);
-    for (faces, 0..) |*out, i| {
-        const fi = f.faces[i];
+    var s = try readStep(a, path);
+    defer s.deinit();
+    const f = solid.mesh.faces(a, &s, deflection) catch |e| return occtErr(e);
+    const faces = try a.alloc(Face, f.faces.len);
+    for (faces, f.faces) |*out, fi| {
         const polys = try a.alloc([]const [3]f64, fi.n_polys);
-        for (polys, 0..) |*pl, k| {
-            const p = f.polys[fi.first_poly + k];
-            const pts = try a.alloc([3]f64, p.n_pts);
-            for (pts, 0..) |*q, j| q.* = .{ f.pts[3 * (p.first_pt + j)], f.pts[3 * (p.first_pt + j) + 1], f.pts[3 * (p.first_pt + j) + 2] };
-            pl.* = pts;
-        }
+        for (polys, f.polys[fi.first_poly..][0..fi.n_polys]) |*pl, p| pl.* = f.pts[p[0]..][0..p[1]];
         out.* = .{
-            .surface = switch (fi.surface) {
-                c.OS_SURF_PLANE => .plane,
-                c.OS_SURF_CYLINDER => .cylinder,
-                c.OS_SURF_CONE => .cone,
-                c.OS_SURF_SPHERE => .sphere,
-                c.OS_SURF_TORUS => .torus,
-                c.OS_SURF_BSPLINE => .bspline,
-                else => .other,
-            },
+            .surface = @enumFromInt(@intFromEnum(fi.surface)),
             .area = fi.area,
             .centroid = fi.centroid,
             .normal = fi.normal,
@@ -159,12 +132,11 @@ pub fn stepFaces(a: Allocator, path: []const u8, deflection: f64) Error![]const 
 pub fn writeStep(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, name: []const u8, path: []const u8) Error!void {
     var built = try fab.build(gpa, a, slabs, .{});
     defer built.deinit(gpa);
-    var doc: ?*c.os_doc = null;
-    if (c.os_doc_new(&doc) != c.OS_OK) return error.Occt;
-    defer c.os_doc_free(doc);
-    try built.addTo(doc.?, name, a);
-    const z = try a.dupeSentinel(u8, path, 0);
-    if (c.os_doc_write_step(doc.?, z.ptr) != c.OS_OK) return error.Occt;
+    var doc: solid.doc.Doc = undefined;
+    doc.init() catch |e| return occtErr(e);
+    defer doc.deinit();
+    try built.addTo(&doc, name, a);
+    doc.writeStep(try a.dupeSentinel(u8, path, 0)) catch |e| return occtErr(e);
 }
 
 /// The bridge's last error, for messages.
@@ -172,46 +144,59 @@ pub fn lastError() []const u8 {
     return fab.lastError();
 }
 
-/// A solid made elsewhere (an extension's, wasm_geom.zig), owned by the
-/// caller: free with `freeSolid`.
-pub const Solid = c.os_solid;
+fn occtErr(e: anyerror) Error {
+    return fab.noted(e);
+}
+
+/// A solid kept past the call that made it (a mesh's, an extension's,
+/// wasm_geom.zig), on the heap: free with `freeSolid`.
+pub const Solid = occt.Shape;
+
+/// `sh` moved to the heap.
+pub fn newSolid(sh: Solid) Error!*Solid {
+    return occt.toHeap(sh);
+}
 
 pub fn freeSolid(s: *Solid) void {
-    c.os_solid_free(s);
+    occt.freeHeap(s);
+}
+
+/// The shape a STEP file holds.
+fn readStep(a: Allocator, path: []const u8) Error!Solid {
+    return solid.mesh.readStep(try a.dupeSentinel(u8, path, 0)) catch |e| occtErr(e);
 }
 
 /// Solid `s` moved by `d` (mm), a new solid.
 pub fn translate(s: *const Solid, d: [3]f64) Error!*Solid {
-    var out: ?*Solid = null;
-    if (c.os_solid_translate(s, d[0], d[1], d[2], &out) != c.OS_OK) return error.Occt;
-    return out.?;
+    return newSolid(solid.translate(s, d) catch |e| return occtErr(e));
+}
+
+const Tris = struct { pos: []const [3]f32, tris: []const [3]u32, edges: []const [2]u32 };
+
+fn meshOf(a: Allocator, s: *const Solid, deflection: f64) Error!Tris {
+    const m = solid.mesh.mesh(a, s, deflection, 0.5) catch |e| return occtErr(e);
+    return .{
+        .pos = std.mem.bytesAsSlice([3]f32, std.mem.sliceAsBytes(m.xyz)),
+        .tris = std.mem.bytesAsSlice([3]u32, std.mem.sliceAsBytes(m.idx)),
+        .edges = std.mem.bytesAsSlice([2]u32, std.mem.sliceAsBytes(m.edges)),
+    };
 }
 
 /// Solid `s` meshed within `deflection` mm, one colour (in `a`).
 pub fn meshSolid(a: Allocator, s: *const Solid, deflection: f64, colour: layout.model.FabColour) Error!Mesh {
-    var m: c.os_mesh = undefined;
-    if (c.os_solid_mesh(s, deflection, 0.5, &m) != c.OS_OK) return error.Occt;
-    defer c.os_mesh_free(&m);
-    const pos = try a.alloc([3]f32, m.n_verts);
-    for (pos, 0..) |*p, i| p.* = .{ m.xyz[3 * i], m.xyz[3 * i + 1], m.xyz[3 * i + 2] };
-    const tris = try a.alloc([3]u32, m.n_tris);
-    for (tris, 0..) |*t, i| t.* = .{ m.idx[3 * i], m.idx[3 * i + 1], m.idx[3 * i + 2] };
-    const edges = try a.alloc([2]u32, m.n_edges);
-    for (edges, 0..) |*e, i| e.* = .{ m.edges[2 * i], m.edges[2 * i + 1] };
-    const cols = try a.alloc(layout.model.FabColour, m.n_tris);
+    const m = try meshOf(a, s, deflection);
+    const cols = try a.alloc(layout.model.FabColour, m.tris.len);
     @memset(cols, colour);
-    return .{ .pos = pos, .tris = tris, .colour = cols, .edges = edges };
+    return .{ .pos = m.pos, .tris = m.tris, .colour = cols, .edges = m.edges };
 }
 
 /// Solid `s` written to a STEP file at `path`, named `name`, in `rgb` (0..1).
 pub fn writeSolidStep(a: Allocator, s: *const Solid, name: []const u8, rgb: [3]f64, path: []const u8) Error!void {
-    var doc: ?*c.os_doc = null;
-    if (c.os_doc_new(&doc) != c.OS_OK) return error.Occt;
-    defer c.os_doc_free(doc);
-    const n = try a.dupeSentinel(u8, name, 0);
-    if (c.os_doc_add_solid(doc.?, n.ptr, &rgb, s) != c.OS_OK) return error.Occt;
-    const z = try a.dupeSentinel(u8, path, 0);
-    if (c.os_doc_write_step(doc.?, z.ptr) != c.OS_OK) return error.Occt;
+    var doc: solid.doc.Doc = undefined;
+    doc.init() catch |e| return occtErr(e);
+    defer doc.deinit();
+    doc.addSolid(try a.dupeSentinel(u8, name, 0), rgb, s) catch |e| return occtErr(e);
+    doc.writeStep(try a.dupeSentinel(u8, path, 0)) catch |e| return occtErr(e);
 }
 
 /// What a 3D view is written as for other programs: glTF 2.0 binary (one
@@ -243,35 +228,28 @@ pub const PlacedSolid = struct { name: []const u8, solid: *const Solid, at: [2]f
 /// and `solids`, each moved to where it stands, meshed within
 /// `deflection` mm and written at `path` as `format`, colours kept.
 pub fn writeMeshFile(gpa: Allocator, a: Allocator, parts: []const NamedSlabs, solids: []const PlacedSolid, path: []const u8, format: MeshFormat, deflection: f64) Error!void {
-    var doc: ?*c.os_doc = null;
-    if (c.os_doc_new(&doc) != c.OS_OK) return error.Occt;
-    defer c.os_doc_free(doc);
+    var doc: solid.doc.Doc = undefined;
+    doc.init() catch |e| return occtErr(e);
+    defer doc.deinit();
     for (parts) |pt| {
         var built = try fab.build(gpa, a, pt.slabs, .{ .rounds = pt.rounds });
         defer built.deinit(gpa);
-        for (built.parts) |p| {
+        for (built.parts) |*p| {
             const name = try std.fmt.allocPrintSentinel(a, "{s} ({s})", .{ pt.name, p.colour.name }, 0);
-            const rgb = [3]f64{
-                @as(f64, @floatFromInt(p.colour.color.r)) / 255,
-                @as(f64, @floatFromInt(p.colour.color.g)) / 255,
-                @as(f64, @floatFromInt(p.colour.color.b)) / 255,
-            };
-            try addMoved(doc.?, name, rgb, p.solid, pt.offset);
+            try addMoved(&doc, name, fab.rgbOf(p.colour), &p.solid, pt.offset);
         }
     }
-    for (solids) |s| try addMoved(doc.?, try a.dupeSentinel(u8, s.name, 0), s.rgb, s.solid, s.at);
+    for (solids) |s| try addMoved(&doc, try a.dupeSentinel(u8, s.name, 0), s.rgb, s.solid, s.at);
     const z = try a.dupeSentinel(u8, path, 0);
-    const rc = switch (format) {
-        .glb => c.os_doc_write_gltf(doc.?, z.ptr, deflection, 1),
-        .gltf => c.os_doc_write_gltf(doc.?, z.ptr, deflection, 0),
-        .obj => c.os_doc_write_obj(doc.?, z.ptr, deflection),
-    };
-    if (rc != c.OS_OK) return error.Occt;
+    (switch (format) {
+        .glb => doc.writeGltf(z, deflection, true, "Graven"),
+        .gltf => doc.writeGltf(z, deflection, false, "Graven"),
+        .obj => doc.writeObj(z, deflection),
+    }) catch |e| return occtErr(e);
 }
 
-fn addMoved(doc: *c.os_doc, name: [:0]const u8, rgb: [3]f64, s: *const c.os_solid, at: [2]f64) Error!void {
-    var moved: ?*c.os_solid = null;
-    if (c.os_solid_translate(s, at[0], at[1], 0, &moved) != c.OS_OK) return error.Occt;
-    defer c.os_solid_free(moved);
-    if (c.os_doc_add_solid(doc, name.ptr, &rgb, moved.?) != c.OS_OK) return error.Occt;
+fn addMoved(doc: *solid.doc.Doc, name: [:0]const u8, rgb: [3]f64, s: *const Solid, at: [2]f64) Error!void {
+    var moved = solid.translate(s, .{ at[0], at[1], 0 }) catch |e| return occtErr(e);
+    defer moved.deinit();
+    doc.addSolid(name, rgb, &moved) catch |e| return occtErr(e);
 }

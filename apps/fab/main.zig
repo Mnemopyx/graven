@@ -4,7 +4,7 @@
 const std = @import("std");
 const layout = @import("graven_layout");
 const folders = @import("graven_fonts_folders");
-const c = @import("occt_shim");
+const occt = @import("occt_topo");
 const fab = @import("occt_fab");
 
 const usage =
@@ -170,16 +170,17 @@ fn onePart(gpa: std.mem.Allocator, m: *layout.Model, panel: usize, path_or_dir: 
         if (!part.valid or @abs(part.volume - part.expected) > 1e-6 * @max(1, part.expected)) sound = false;
     }
 
-    var doc: ?*c.os_doc = null;
-    if (c.os_doc_new(&doc) != c.OS_OK) return error.Occt;
-    defer c.os_doc_free(doc);
-    try r.addTo(doc.?, name, a);
+    var doc: occt.doc.Doc = undefined;
+    doc.init() catch |e| return fab.noted(e);
+    defer doc.deinit();
+    try r.addTo(&doc, name, a);
     const z = try a.dupeSentinel(u8, path, 0);
     _ = clock.lap();
-    if (c.os_doc_write_step(doc.?, z.ptr) != c.OS_OK) {
+    doc.writeStep(z) catch |e| {
+        const err = fab.noted(e);
         std.debug.print("  writing {s}: {s}\n", .{ path, fab.lastError() });
-        return error.Occt;
-    }
+        return err;
+    };
     std.debug.print("  wrote {s} in {d:.0} ms ({d:.0} ms in all)\n", .{ path, clock.lap(), total.lap() });
     return sound;
 }

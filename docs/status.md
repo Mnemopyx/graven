@@ -1635,3 +1635,18 @@ PCB, 2026-12-09 later: fill styles carry a finish (`FillStyle.finish`, sketch ed
 Plated holes (9 Dec): a cutout fill style can be "plated (copper ring)" (sketch fill style properties, "Holes on a board"). Its holes on a PCB panel go to `<stem>-PTH.drl` (slots as G85), with a copper ring (`Pcb.plated_ring`, 1 mm) on both sides and the mask opened round it; a plated shape that is neither round nor a slot is a `plated_shape` check finding. Eddy's mounting slots are plated under `GRAVEN_PCB`.
 
 Board look in 3D (9 Dec): a plan's 3D view (and its glTF/OBJ export) shows a part made of a board under solder mask as a board (`produce.pcbLook`): FR-4 core seen at the edges and in bare holes, a mask skin on both faces, plated holes as copper barrels with rings on both faces. The files are made from the plan's steps unchanged. Also fixed: the AO worker's refresh named no window (dvui error in the log).
+
+**Everything on the direct OCCT bindings; the C shim removed (2026-12-10, the owner: "My primary goal is to get everything onto the new Zig-based library").** `lib/topo/occt/occt_shim.h`/`.cpp` are deleted, and so are `occt_topo.ShimSolids` and the translate-C module. The generator binds 288 calls now, with enums, arrays, NCollection maps/lists/sequences, TopExp, BRepTools history, fillets, offsets, sewing, adaptors, BRepMesh, XDE, STEP and glTF/OBJ writers. On those calls the library's Zig 3D layer gained:
+- `solid.zig`: fuse, common, compound, translate, unify, cutFaces, edges/round/roundIn/roundAt, exact sweeps by prisms and revolutions;
+- `read.zig`: 2D booleans with history, sections, topology faces;
+- `mesh.zig`: meshes with crease edges, face descriptions, STEP read;
+- `doc.zig`: STEP/glTF/OBJ documents;
+- `project.zig`: projection modes.
+
+`occt_topo` (`backend.zig`) is the one module Graven imports. `Engine` provides every `topo.block.Solids` entry.
+
+graven-fab builds a part as a block (`layout.fab.program`, run on `Engine`). Its volumes are unchanged:
+- HP-15C plate: black 10875.949, gold 57.727 mm³;
+- keys: black 10731.565, white 74.119, blue 26.549 mm³.
+
+Writing STEP takes the same time as the shim did. The 3D views, STEP references, glTF/OBJ export, sections, projections and the Wasm extensions' solids all go through it. The ext-test bin volumes are unchanged (12449.6, 29355.3, 61112.8 mm³). occt-test checks it all against exact values.

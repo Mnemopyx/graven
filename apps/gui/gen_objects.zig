@@ -582,11 +582,23 @@ fn projectSpace(si: usize, key: u64) void {
             std.log.warn("projection {s} failed", .{p.name});
             continue;
         };
+        // Each result onto the heap (the old freed), the lists after.
+        defer {
+            a.free(r.out);
+            a.free(r.kept);
+        }
         for (solids.items, r.out, r.kept, 0..) |*sol, o, kp, i| {
+            const moved = occt3d.newSolid(o) catch continue;
             occt3d.freeSolid(sol.*);
-            sol.* = @ptrCast(o);
+            sol.* = moved;
             if (kp) |piece| {
-                if (p.keep) |kc| kept[i].append(a, .{ .solid = @ptrCast(piece), .colour = kc }) catch occt3d.freeSolid(@ptrCast(piece)) else occt3d.freeSolid(@ptrCast(piece));
+                if (p.keep) |kc| {
+                    const ps = occt3d.newSolid(piece) catch continue;
+                    kept[i].append(a, .{ .solid = ps, .colour = kc }) catch occt3d.freeSolid(ps);
+                } else {
+                    var pc = piece;
+                    pc.deinit();
+                }
             }
         }
     }

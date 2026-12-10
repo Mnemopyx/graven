@@ -5,8 +5,8 @@
 //! name in `topo.block.api` (`face` → `geom.face`, `extrude` →
 //! `solids.extrude`), through the "wasm" interface's session, which holds
 //! the values, checks the extension's granted domains and the handles,
-//! and fills the host's parameters (the 3D engine: the shim's,
-//! `occt_topo.ShimSolids`). A module holds `u32` handles (`rpc.Session.
+//! and fills the host's parameters (the 3D engine: OCCT through the
+//! direct bindings, `occt_topo.Engine`). A module holds `u32` handles (`rpc.Session.
 //! narrow`: an index and a generation, so a handle used after `release` is
 //! refused, not taken for another shape). Every call returns a status
 //! (`Status`); results go through out-pointers in the module's memory,
@@ -58,13 +58,12 @@
 
 const std = @import("std");
 const c = @import("wamr");
-const occt = @import("occt_shim");
 const topo = @import("graven_topo");
 pub const occt_topo = @import("occt_topo");
 const rpc = topo.rpc;
 
 /// An OCCT solid, as `Host.take` hands one over.
-pub const Solid = occt.os_solid;
+pub const Solid = occt_topo.Shape;
 
 const Allocator = std.mem.Allocator;
 const Arg = rpc.Arg;
@@ -94,29 +93,29 @@ pub const interface: rpc.Interface = .{ .name = "wasm", .exposes = .initMany(&.{
 /// One module's shapes, and what it gave back.
 pub const Host = struct {
     gpa: Allocator,
-    engine: *occt_topo.ShimSolids,
+    engine: *occt_topo.Engine,
     session: rpc.Session,
     /// The solid the extension handed over with `result`, Graven's to free.
-    result: ?*occt.os_solid = null,
+    result: ?*Solid = null,
     err: [256]u8 = undefined,
     err_len: usize = 0,
 
     /// A module's host, granted `granted` (of what `interface` exposes).
     pub fn init(gpa: Allocator, granted: rpc.Domains) Allocator.Error!Host {
-        const e = try gpa.create(occt_topo.ShimSolids);
+        const e = try gpa.create(occt_topo.Engine);
         e.* = .{ .gpa = gpa };
         return .{ .gpa = gpa, .engine = e, .session = .init(gpa, interface, granted, .{ .solids = e.solids() }) };
     }
 
     pub fn deinit(h: *Host) void {
         h.session.deinit();
-        if (h.result) |r| occt.os_solid_free(r);
+        if (h.result) |r| occt_topo.freeHeap(r);
         h.gpa.destroy(h.engine);
         h.* = undefined;
     }
 
     /// The solid handed over, now the caller's (null if none).
-    pub fn take(h: *Host) ?*occt.os_solid {
+    pub fn take(h: *Host) ?*Solid {
         defer h.result = null;
         return h.result;
     }
@@ -307,8 +306,12 @@ fn hRelease(h: u32) Status {
 fn hResult(sh: u32) Status {
     const h = host();
     const s = h.session.takeSolid(h.session.widen(sh)) catch |e| return statusOf("result", e);
-    if (h.result) |r| occt.os_solid_free(r);
-    h.result = occt_topo.shimSolid(s);
+    if (h.result) |r| occt_topo.freeHeap(r);
+    // Out of the engine's hands (its allocator) onto the heap Graven frees.
+    const made = occt_topo.Engine.shape(s);
+    const moved = made.*;
+    h.gpa.destroy(made);
+    h.result = occt_topo.toHeap(moved) catch return h.fail("result: out of memory", .{});
     return .ok;
 }
 

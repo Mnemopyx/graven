@@ -9,7 +9,7 @@
 
 const std = @import("std");
 const c = @import("wamr");
-const occt = @import("occt_shim");
+const occt = @import("occt_topo");
 const wasm_geom = @import("wasm_geom");
 
 const ext = @embedFile("gridfinity_wasm");
@@ -85,10 +85,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
             std.debug.print("bin {d}x{d}x{d}: status {d}, no result\n", .{ cs[0], cs[1], cs[2], status });
             return error.NoResult;
         };
-        defer occt.os_solid_free(bin);
-        var v: f64 = 0;
-        var valid: c_int = 0;
-        if (occt.os_solid_props(bin, &v, &valid) != occt.OS_OK) return error.Occt;
+        defer occt.freeHeap(bin);
+        const v = try bin.volume();
+        const valid: u1 = @intFromBool(try bin.valid());
         // Bounds of what is sensible: more than its walls, less than its box.
         const w = 42.0 * @as(f64, @floatFromInt(cs[0])) - 0.5;
         const d = 42.0 * @as(f64, @floatFromInt(cs[1])) - 0.5;
@@ -99,15 +98,14 @@ pub fn main(init: std.process.Init.Minimal) !void {
     };
 }
 
-fn writeObj(bin: *occt.os_solid, prefix: []const u8, cs: [4]u32) !void {
-    var m: occt.os_mesh = undefined;
-    if (occt.os_solid_mesh(bin, 0.02, 0.2, &m) != occt.OS_OK) return error.Occt;
-    defer occt.os_mesh_free(&m);
+fn writeObj(bin: *const occt.Shape, prefix: []const u8, cs: [4]u32) !void {
     const a = std.heap.page_allocator;
+    const m = try occt.mesh.mesh(a, bin, 0.02, 0.2);
+    defer m.deinit(a);
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(a);
-    for (0..m.n_verts) |i| try out.print(a, "v {d} {d} {d}\n", .{ m.xyz[3 * i], m.xyz[3 * i + 1], m.xyz[3 * i + 2] });
-    for (0..m.n_tris) |i| try out.print(a, "f {d} {d} {d}\n", .{ m.idx[3 * i] + 1, m.idx[3 * i + 1] + 1, m.idx[3 * i + 2] + 1 });
+    for (0..m.xyz.len / 3) |i| try out.print(a, "v {d} {d} {d}\n", .{ m.xyz[3 * i], m.xyz[3 * i + 1], m.xyz[3 * i + 2] });
+    for (0..m.idx.len / 3) |i| try out.print(a, "f {d} {d} {d}\n", .{ m.idx[3 * i] + 1, m.idx[3 * i + 1] + 1, m.idx[3 * i + 2] + 1 });
     const path = try std.fmt.allocPrintSentinel(a, "{s}-{d}x{d}x{d}.obj", .{ prefix, cs[0], cs[1], cs[2] }, 0);
     const f = std.c.fopen(path, "wb") orelse return error.Write;
     _ = std.c.fwrite(out.items.ptr, 1, out.items.len, f);
