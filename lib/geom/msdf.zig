@@ -31,7 +31,7 @@
 
 const std = @import("std");
 const root = @import("root.zig");
-const fill = @import("fill.zig");
+const fill = @import("root.zig").fill;
 
 const Allocator = std.mem.Allocator;
 const Point = root.Point;

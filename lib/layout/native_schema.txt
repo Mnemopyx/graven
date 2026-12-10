@@ -1749,6 +1749,7 @@ process.Pcb struct
   copper_clearance: f64
   mask_expansion: f64
   min_mask_web: f64
+  plated_ring: f64
   max_board: [2]f64
 
 process.Band struct

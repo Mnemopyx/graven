@@ -8,35 +8,36 @@ const std = @import("std");
 /// The basic types live in the topology library (lib/topo/curve.zig, the
 /// owner 2026-12-07: Graven's geometry folds into it); re-exported here so
 /// the rest of Graven keeps writing `geom.Point`.
-const curve = @import("graven_topo").curve;
+const topo = @import("graven_topo");
+const curve = topo.curve;
 
 pub const spring = @import("spring.zig");
 /// The nonzero region of overlapping polygons, as simple loops.
-pub const fill = @import("fill.zig");
+pub const fill = topo.fill;
 pub const boolean = curve.boolean;
-pub const earcut = @import("earcut.zig");
+pub const earcut = topo.earcut;
 /// Outlines grown outward: a heavier weight.
-pub const grow = @import("grow.zig");
-pub const simplify = @import("simplify.zig");
+pub const grow = topo.grow;
+pub const simplify = topo.simplify;
 /// Multi-channel signed distance fields: glyphs drawn at any size, grown.
 pub const msdf = @import("msdf.zig");
 /// A stroke font: text as polylines, turned and sized freely (annotations).
 pub const strokefont = @import("strokefont.zig");
 /// The shortest route between two directed ends, bending no more sharply
 /// than a given radius (Dubins paths, with straight leads).
-pub const dubins = @import("dubins.zig");
+pub const dubins = topo.dubins;
 /// Polyline paths (rings and lines): the nearest point on one to a point,
 /// inside, area.
-pub const path = @import("path.zig");
+pub const path = topo.path;
 /// Strokes: a path's ink at a pen width, with caps and joins.
-pub const stroke = @import("stroke.zig");
-pub const wrap = @import("wrap.zig");
+pub const stroke = topo.stroke;
+pub const wrap = topo.wrap;
 /// An open path shortened at its ends by lengths along it, and its end
 /// directions (a connection stopping at its end marks).
-pub const trim = @import("trim.zig");
+pub const trim = topo.trim;
 /// An area filled with tiles sharing their vertices (triangles, squares,
 /// hexagons), cut to it or whole only.
-pub const tessellate = @import("tessellate.zig");
+pub const tessellate = topo.tessellate;
 /// Snapping drags to targets (edges, centres, lines, points, the grid),
 /// with the guides that show it.
 pub const snap = @import("snap.zig");
@@ -69,17 +70,8 @@ pub const FillRule = curve.FillRule;
 test {
     _ = arclength;
     _ = spring;
-    _ = fill;
     _ = boolean;
-    _ = earcut;
-    _ = grow;
-    _ = simplify;
     _ = msdf;
     _ = strokefont;
-    _ = path;
-    _ = stroke;
-    _ = trim;
-    _ = tessellate;
-    _ = wrap;
     _ = snap;
 }
