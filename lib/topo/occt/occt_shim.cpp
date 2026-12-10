@@ -440,6 +440,13 @@ extern "C" int os_solid_extrude(const os_contour *contours, size_t n, double z0,
     });
 }
 
+extern "C" int os_solid_from_shape(const void *shape, os_solid **out) {
+    return guarded([&]() -> int {
+        *out = new os_solid{*static_cast<const TopoDS_Shape *>(shape)};
+        return OS_OK;
+    });
+}
+
 extern "C" int os_solid_extrude_face(const os_contour *contours, size_t n, double z0, double z1, os_solid **out) {
     return guarded([&]() -> int {
         if (n == 0) return fail("no contours");

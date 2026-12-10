@@ -65,6 +65,11 @@ int os_solid_extrude(const os_contour *contours, size_t n_contours, double z0, d
    path, for faces from exact 2D booleans). */
 int os_solid_extrude_face(const os_contour *contours, size_t n_contours, double z0, double z1, os_solid **out);
 
+/* A new os_solid holding a copy of `shape`, a TopoDS_Shape made through the
+   direct bindings (lib/topo/occt/direct.zig): the bridge while the shim's
+   callers move onto them. */
+int os_solid_from_shape(const void *shape, os_solid **out);
+
 /* a with b cut out of it; the overlap of a and b. */
 int os_solid_cut(const os_solid *a, const os_solid *b, os_solid **out);
 int os_solid_common(const os_solid *a, const os_solid *b, os_solid **out);
