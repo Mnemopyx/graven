@@ -565,3 +565,96 @@ test "a drawing's ink is stroked, so it is ink and not fill" {
     try testing.expect(ink.fill == null and ink.edge == null);
     try testing.expectApproxEqAbs(@as(f64, 10), @abs(ink.stroke.?.signedArea()), 1e-9);
 }
+
+/// One colour's solid in a part's block (`program`).
+pub const BlockPart = struct {
+    colour: model.FabColour,
+    solid: topo.block.Ref(.solid),
+    /// Its volume as the 2D areas and heights give it, mm³.
+    expected: f64,
+};
+
+/// The part's slabs as a program of the topology library's operations,
+/// recorded into `b` (the owner, 2026-12-10: everything on the library):
+/// each slab's colour regions as faces swept straight up, one optional
+/// extrusion per face (a face the kernel will not sweep is skipped and
+/// told in `b.skips()`, as before), each colour's pieces held as one
+/// compound, and the body colour's edges at each of `rounds`' heights
+/// rounded or bevelled (optional too: one that fails leaves the edges
+/// square). Run it with `b.end()` on a 3D engine.
+pub fn program(b: *topo.Block, a: Allocator, stack: []const Slab, round: []const Round) Allocator.Error![]const BlockPart {
+    const Acc = struct { colour: model.FabColour, pieces: std.ArrayList(topo.block.Ref(.solid)) = .empty, expected: f64 = 0 };
+    var accs: std.ArrayList(Acc) = .empty;
+    for (stack) |slab| for (slab.regions) |reg| {
+        const acc = for (accs.items) |*acc| {
+            if (std.mem.eql(u8, acc.colour.name, reg.colour.name)) break acc;
+        } else blk: {
+            try accs.append(a, .{ .colour = reg.colour });
+            break :blk &accs.items[accs.items.len - 1];
+        };
+        acc.expected += reg.outline.signedArea() * (slab.z1 - slab.z0);
+        // Segments of no length left out; then outers with their holes.
+        var wires: std.ArrayList(topo.Wire) = .empty;
+        for (reg.outline.wires) |w| {
+            var segs: std.ArrayList(geom.Segment) = .empty;
+            for (w.segments) |sg| if (!degenerate(sg)) try segs.append(a, sg);
+            if (segs.items.len > 0) try wires.append(a, .{ .segments = segs.items });
+        }
+        const faces = topo.facesOf(a, wires.items) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => continue,
+        };
+        for (faces) |f| {
+            const holes = try a.alloc(topo.block.Ref(.wire), f.holes.len);
+            for (f.holes, holes) |h, *d| d.* = b.wire(h);
+            const face = b.face(b.wire(f.outer), holes);
+            try acc.pieces.append(a, b.optional().extrude(face, .of(slab.z0), .of(slab.z1)));
+        }
+    };
+    const body = bodyColour(stack) orelse "";
+    const out = try a.alloc(BlockPart, accs.items.len);
+    for (accs.items, out) |acc, *o| {
+        var s = b.compound(acc.pieces.items);
+        if (std.mem.eql(u8, acc.colour.name, body)) for (round) |r| {
+            s = b.optional().roundAt(s, .of(r.z), .of(r.size), r.chamfer);
+        };
+        o.* = .{ .colour = acc.colour, .solid = s, .expected = acc.expected };
+    }
+    return out;
+}
+
+fn degenerate(sg: geom.Segment) bool {
+    if (sg == .arc) return @abs(sg.arc.sweep) * sg.arc.radius() <= 1e-9;
+    const pts = sg.points();
+    for (pts[1..]) |p| if (@abs(p.x - pts[0].x) > 1e-9 or @abs(p.y - pts[0].y) > 1e-9) return false;
+    return true;
+}
+
+test "fab: a part's slabs recorded as a block program" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sq = try topo.roundRect(a, 0, 0, 10, 10, 0, 1);
+    const ring = [_]geom.Wire{ sq, try (try topo.roundRect(a, 0, 0, 4, 4, 0, 2)).reversed(a) };
+    const white: model.FabColour = .{ .name = "white", .color = .{ .r = 255, .g = 255, .b = 255 } };
+    const black: model.FabColour = .{ .name = "black", .color = .{ .r = 0, .g = 0, .b = 0 } };
+    const stack = [_]Slab{
+        .{ .z0 = 0, .z1 = 2, .regions = &.{.{ .colour = white, .outline = .{ .wires = &ring } }} },
+        .{ .z0 = 2, .z1 = 3, .regions = &.{ .{ .colour = white, .outline = .{ .wires = &ring } }, .{ .colour = black, .outline = .{ .wires = &.{try topo.roundRect(a, 0, 0, 4, 4, 0, 3)} } } } },
+    };
+    var b: topo.Block = .init(std.testing.allocator, .{});
+    defer b.deinit();
+    const parts = try program(&b, a, &stack, &.{.{ .z = 3, .chamfer = false, .size = 0.5 }});
+    try std.testing.expectEqual(2, parts.len);
+    try std.testing.expectApproxEqAbs(84 * 3, parts[0].expected, 1e-9);
+    try std.testing.expectApproxEqAbs(16, parts[1].expected, 1e-9);
+    // Per face: the outer's wire, its hole's, the face, the extrusion;
+    // then a compound per colour, the body's rounding.
+    var kinds: [16]topo.block.OpKind = undefined;
+    for (b.program(), 0..) |op, i| kinds[i] = op.kind();
+    try std.testing.expectEqual(4 + 4 + 3 + 1 + 1 + 1, b.program().len);
+    try std.testing.expectEqual(topo.block.OpKind.round_at, kinds[b.program().len - 2]);
+    try std.testing.expect(b.program()[3].optional);
+    // No 3D engine here: the first extrusion is skipped, the compound fails.
+    try std.testing.expectError(error.Failed, b.end());
+}
