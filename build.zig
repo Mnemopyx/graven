@@ -56,8 +56,8 @@ pub fn build(b: *std.Build) void {
     // Libraries, dependencies one way only: topo <- geom <- font <- glyphic <- layout.
     const testdata = b.createModule(.{ .root_source_file = b.path("lib/testdata/root.zig") });
     // The topology library (lib/topo: Vertex, Edge, Wire, Face, and its
-    // OCCT backend), a library of its own inside Graven (lib/topo/build.zig),
-    // and Graven's exact backend for it.
+    // OCCT backend, exact 2D geometry and constraints), a library of its own
+    // inside Graven (lib/topo/build.zig).
     const topo = topo_lib.module(b, target, optimize);
     // Graven's geometry: its operations over the library's curves.
     const geom = b.addModule("graven_geom", .{
@@ -65,15 +65,6 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "graven_topo", .module = topo }},
-    });
-    const topo_exact = b.addModule("graven_topo_exact", .{
-        .root_source_file = b.path("lib/topo_exact/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "graven_topo", .module = topo },
-            .{ .name = "graven_geom", .module = geom },
-        },
     });
     const font = b.addModule("graven_font", .{
         .root_source_file = b.path("lib/font/root.zig"),
@@ -106,12 +97,7 @@ pub fn build(b: *std.Build) void {
     });
     // Constraints, generic: unknowns, a least-change solver and its
     // analysis, dimensions, units and expressions (sketches and layouts).
-    const constraint = b.addModule("graven_constraint", .{
-        .root_source_file = b.path("lib/constraint/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{ .{ .name = "graven_geom", .module = geom }, .{ .name = "graven_topo", .module = topo } },
-    });
+    const constraint = topo_lib.constraintModule(b, target, optimize, topo);
     // Parametric sketches: geometry held by constraints, solved together.
     const sketch = b.addModule("graven_sketch", .{
         .root_source_file = b.path("lib/sketch/root.zig"),
@@ -386,7 +372,7 @@ pub fn build(b: *std.Build) void {
     // (`-Dtest-filter=constraint`).
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
-    for ([_]*std.Build.Module{ geom, topo, topo_exact, font, layout, config, project, fontsearch, richtext, constraint, sketch, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, topo, font, layout, config, project, fontsearch, richtext, constraint, sketch, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).
@@ -487,7 +473,7 @@ pub fn build(b: *std.Build) void {
     }) })).step);
 
     // The OCCT bridge (OCCT resolved above): zig build occt-test, fab.
-    const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform, .topo = topo, .topo_exact = topo_exact };
+    const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform, .topo = topo };
     const occt_test_step = b.step("occt-test", "Build and run the OCCT bridge test");
     const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
     switch (occt) {
@@ -501,14 +487,14 @@ pub fn build(b: *std.Build) void {
 }
 
 /// The Graven modules graven-fab uses.
-const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module, topo: *std.Build.Module, topo_exact: *std.Build.Module };
+const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module, topo: *std.Build.Module };
 
 fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: topo_lib.Occt, mods: FabModules, test_step: *std.Build.Step, fab_step: *std.Build.Step) void {
     const shim = topo_lib.shim(b, target, optimize);
     // The library's OCCT test, its booleans checked against Graven's exact
     // backend.
     const occt_topo = topo_lib.occtBackend(b, target, optimize, shim, mods.topo);
-    const exe = topo_lib.occtTest(b, target, optimize, occt, shim, mods.topo, occt_topo, mods.topo_exact);
+    const exe = topo_lib.occtTest(b, target, optimize, occt, shim, mods.topo, occt_topo);
     b.installArtifact(exe);
     test_step.dependOn(&b.addRunArtifact(exe).step);
 
