@@ -75,6 +75,7 @@ The owner, 2026-12-10. This is a direction to refine, not a final design or anyt
 - **Structured data comes from running the program.** Exports (STEP, 3MF, SVG) and any snapshot representation are made by instantiating the actions. They are outputs, never the source.
 - **The reverse direction starts naive.** Imported or other structured data becomes actions by generating one literal build call per element. Recognising higher-level operations (a pad, a pattern) comes later.
 - **2D may stay as actions; 3D is external geometry.** Graven's UI is immediate mode, so 2D can stay stored as actions that are evaluated when needed (memoized by input hash) rather than as retained data structures. Imported 3D and 3D that OCCT generates are both an "external geometry" reference on the Zig side: a handle, the action and provenance that produced it, and a mesh cache. OCCT owns the B-rep.
+- **The geometric layer lives in the core library.** The format is still called Graven's file format. The code that integrates 2D and 3D becomes a new library (the z-named topology library, `lib/topo` for now): Graven's geometric core, with a hard dependency on OCCT for 3D and none on Graven. Its geometric actions, their replay and its external-geometry references live there. Graven's format layers its own actions (pages, flows, UI) on top.
 
 Trade-offs:
 
