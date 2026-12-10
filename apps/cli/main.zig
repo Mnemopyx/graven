@@ -917,6 +917,8 @@ fn printChecks(init: std.process.Init, m: *const layout.Model, pi: usize, placed
             .radius, .hole => std.debug.print(" {d:.3} mm", .{f.value}),
             .piece => std.debug.print(" {d:.2} mm2", .{f.value}),
             .size => std.debug.print(" {d:.1} x {d:.1} x {d:.1}", .{ f.extent[0], f.extent[1], f.extent[2] }),
+            .small_drill, .mask_web => std.debug.print(" {d:.3} mm", .{f.value}),
+            .silk_on_opening, .copper_at_edge, .plated_shape => {},
         }
         std.debug.print("\n", .{});
     }
