@@ -48,6 +48,10 @@ const field_budget = 128 << 20;
 /// Glyphs drawn larger than this (raster height, pixels) are drawn exactly.
 pub const max_px = 256.0;
 
+/// The most glyphs a sort is rastered with besides its first; a longer
+/// cluster is drawn exactly.
+pub const max_marks = 7;
+
 const FieldKey = struct { face: *layout.Face, gid: u32, level: u2 };
 const SlotKey = struct {
     face: *layout.Face,
@@ -60,6 +64,68 @@ const SlotKey = struct {
     /// Upright on the pixel grid (see `Atlas.alignedSlot`): its horizontal
     /// phase in quarter pixels; else 255.
     phase: u8 = 255,
+    /// The sort's other glyphs (`marksKey`): 0 for a sort of one glyph.
+    marks: u64 = 0,
+};
+
+/// A glyph of a sort other than its first: its face, glyph and where it
+/// sits, as a map from its font units to the first glyph's. A sort (a
+/// unit typed into a flow and taken out whole: a base and its combining
+/// marks, a cluster of several glyphs) is the indivisible unit of raster
+/// caching (the owner, 2026-12-10): it is rastered whole, into one raster,
+/// and drawn as one quad.
+pub const Mark = struct {
+    face: *layout.Face,
+    gid: u32,
+    rel: geom.Affine,
+};
+
+/// The key for a sort's marks: their faces, glyphs and placement (to a
+/// 64th of a font unit), hashed; 0 for none.
+fn marksKey(marks: []const Mark) u64 {
+    if (marks.len == 0) return 0;
+    var h: std.hash.Wyhash = .init(0x67726176);
+    for (marks) |mk| {
+        h.update(std.mem.asBytes(&@intFromPtr(mk.face)));
+        h.update(std.mem.asBytes(&mk.gid));
+        const r = mk.rel;
+        for ([_]f64{ r.a * 1e6, r.b * 1e6, r.c * 1e6, r.d * 1e6, r.e * 64, r.f * 64 }) |v| {
+            const q: i64 = @intFromFloat(std.math.clamp(@round(v), -1e15, 1e15));
+            h.update(std.mem.asBytes(&q));
+        }
+    }
+    const k = h.final();
+    return if (k == 0) 1 else k;
+}
+
+/// The ink bounds of a sort in its first glyph's font units: its first
+/// glyph and its `marks`; empty when all are blank.
+pub fn sortBounds(face: *layout.Face, gid: u32, marks: []const Mark) !geom.Box {
+    var b = (try face.outline(gid)).bounds();
+    for (marks) |mk| {
+        const mb = (try mk.face.outline(mk.gid)).bounds();
+        if (mb.isEmpty()) continue;
+        for ([_]geom.Point{ .{ .x = mb.x0, .y = mb.y0 }, .{ .x = mb.x1, .y = mb.y0 }, .{ .x = mb.x1, .y = mb.y1 }, .{ .x = mb.x0, .y = mb.y1 } }) |c| {
+            const q = mk.rel.apply(c);
+            if (b.isEmpty()) {
+                b = .{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y };
+            } else {
+                b.x0 = @min(b.x0, q.x);
+                b.y0 = @min(b.y0, q.y);
+                b.x1 = @max(b.x1, q.x);
+                b.y1 = @max(b.y1, q.y);
+            }
+        }
+    }
+    return b;
+}
+
+/// A mark's field, ready to raster: the map from the first glyph's font
+/// units to the mark's, and the mark's font units per first-glyph unit.
+const MarkField = struct {
+    field: geom.msdf.Field,
+    to_mark: geom.Affine,
+    k: f64,
 };
 
 /// Coverage is raised to 1/gamma before it is stored: above 1 darkens the
@@ -402,6 +468,12 @@ pub const Atlas = struct {
     /// grown by `grow` font units; null for a blank glyph, or one too large
     /// to raster (draw it exactly).
     pub fn slot(at: *Atlas, face: *layout.Face, gid: u32, px_per_unit: f64, grow: f64) !?Slot {
+        return at.sortSlot(face, gid, &.{}, px_per_unit, grow);
+    }
+
+    /// The raster of a sort: `gid` in `face` and its `marks`, whole, as
+    /// `slot`.
+    pub fn sortSlot(at: *Atlas, face: *layout.Face, gid: u32, marks: []const Mark, px_per_unit: f64, grow: f64) !?Slot {
         if (!(px_per_unit > 0)) return null;
         // Quarter octaves of size, eighths of a pixel of growth.
         const size_step: i16 = @intFromFloat(@round(4 * std.math.log2(px_per_unit)));
@@ -410,11 +482,11 @@ pub const Atlas = struct {
         const grow_step: i16 = @intFromFloat(@round((@max(0, grow) * s + darkening(cap0 * s)) * 8));
         const want = levelFor(cap0 * s);
         // A raster made already at the right level: no field needed.
-        const want_key: SlotKey = .{ .face = face, .gid = gid, .size = size_step, .grow = grow_step, .level = want };
+        const want_key: SlotKey = .{ .face = face, .gid = gid, .size = size_step, .grow = grow_step, .level = want, .marks = marksKey(marks) };
         if (at.slots.get(want_key)) |sl| return at.touch(sl);
 
         const g = @as(f64, @floatFromInt(grow_step)) / 8 / s;
-        const b = (try face.outline(gid)).bounds();
+        const b = try sortBounds(face, gid, marks);
         if (b.isEmpty()) {
             try at.slots.put(at.gpa, want_key, null);
             return null;
@@ -428,13 +500,15 @@ pub const Atlas = struct {
         var key = want_key;
         key.level = got.level;
         if (at.slots.get(key)) |sl| return at.touch(sl);
-        const f = got.field orelse {
+        var mf_buf: [max_marks]MarkField = undefined;
+        const mfs = try at.markFields(marks, got.level, &mf_buf);
+        if (got.field == null and mfs.len == 0) {
             try at.slots.put(at.gpa, key, null);
             return null;
-        };
+        }
         const origin: geom.Point = .{ .x = b.x0 - g - unit, .y = b.y0 - g - unit };
 
-        const sl = try at.raster(f, w, h, .{ .a = unit, .d = unit, .e = origin.x, .f = origin.y }, unit, g, origin, unit);
+        const sl = try at.raster(got.field, mfs, w, h, .{ .a = unit, .d = unit, .e = origin.x, .f = origin.y }, unit, g, origin, unit);
         try at.slots.put(at.gpa, key, sl);
         return sl;
     }
@@ -447,6 +521,12 @@ pub const Atlas = struct {
     /// the cap height a whole number of pixels, so the baseline and the
     /// cap line both lie on pixel rows. Null as `slot`.
     pub fn alignedSlot(at: *Atlas, face: *layout.Face, gid: u32, px_per_unit: f64, grow: f64, phase: u2) !?Slot {
+        return at.alignedSortSlot(face, gid, &.{}, px_per_unit, grow, phase);
+    }
+
+    /// The aligned raster of a sort: `gid` in `face` and its `marks`,
+    /// whole, as `alignedSlot`.
+    pub fn alignedSortSlot(at: *Atlas, face: *layout.Face, gid: u32, marks: []const Mark, px_per_unit: f64, grow: f64, phase: u2) !?Slot {
         if (!(px_per_unit > 0)) return null;
         // Sizes in 64ths of an octave: the quad is stretched by at most a
         // quarter of a percent.
@@ -458,11 +538,11 @@ pub const Atlas = struct {
         // The cap height on whole pixels (from 4 pixels up).
         const cap_px = cap * sx;
         const want = levelFor(cap_px);
-        const want_key: SlotKey = .{ .face = face, .gid = gid, .size = size_step, .grow = grow_step, .phase = phase, .level = want };
+        const want_key: SlotKey = .{ .face = face, .gid = gid, .size = size_step, .grow = grow_step, .phase = phase, .level = want, .marks = marksKey(marks) };
         if (at.slots.get(want_key)) |sl| return at.touch(sl);
         const sy = if (cap_px >= 4) @round(cap_px) / cap else sx;
         const g = @as(f64, @floatFromInt(grow_step)) / 8 / sx;
-        const b = (try face.outline(gid)).bounds();
+        const b = try sortBounds(face, gid, marks);
         if (b.isEmpty()) {
             try at.slots.put(at.gpa, want_key, null);
             return null;
@@ -482,12 +562,14 @@ pub const Atlas = struct {
         var key = want_key;
         key.level = got.level;
         if (at.slots.get(key)) |sl| return at.touch(sl);
-        const f = got.field orelse {
+        var mf_buf: [max_marks]MarkField = undefined;
+        const mfs = try at.markFields(marks, got.level, &mf_buf);
+        if (got.field == null and mfs.len == 0) {
             try at.slots.put(at.gpa, key, null);
             return null;
-        };
+        }
         const origin: geom.Point = .{ .x = (@as(f64, @floatFromInt(k)) - ph) / sx, .y = @as(f64, @floatFromInt(m)) / sy };
-        var sl = try at.raster(f, w, h, .{ .a = 1 / sx, .d = 1 / sy, .e = origin.x, .f = origin.y }, 1 / @sqrt(sx * sy), g, origin, 1 / sx);
+        var sl = try at.raster(got.field, mfs, w, h, .{ .a = 1 / sx, .d = 1 / sy, .e = origin.x, .f = origin.y }, 1 / @sqrt(sx * sy), g, origin, 1 / sx);
         sl.aligned = .{ .left = k, .bottom = -m };
         try at.slots.put(at.gpa, key, sl);
         return sl;
@@ -502,13 +584,41 @@ pub const Atlas = struct {
     /// Samples field `f` into a `w` × `h` raster (pixel to font units by
     /// `m`, `px` font units a pixel), grown by `g`, with the gamma, and
     /// packs it.
-    fn raster(at: *Atlas, f: geom.msdf.Field, w: u32, h: u32, m: geom.Affine, px: f64, g: f64, origin: geom.Point, unit: f64) !Slot {
+    /// The fields of a sort's `marks` at `level` (the level its first
+    /// glyph's raster is made from), blank ones left out; error.Pending
+    /// while one is still being made at that level.
+    fn markFields(at: *Atlas, marks: []const Mark, level: u2, buf: *[max_marks]MarkField) ![]MarkField {
+        if (marks.len > max_marks) return error.TooManyMarks;
+        var n: usize = 0;
+        for (marks) |mk| {
+            const got = try at.field(mk.face, mk.gid, level);
+            if (got.level != level) return error.Pending;
+            const f = got.field orelse continue;
+            const inv = mk.rel.inverse() orelse continue;
+            buf[n] = .{ .field = f, .to_mark = inv, .k = 1 / @sqrt(@abs(mk.rel.det())) };
+            n += 1;
+        }
+        return buf[0..n];
+    }
+
+    /// Rasters a sort: its first glyph's field `f` (null when blank) and
+    /// its marks' `mfs`, each mapped from the raster's pixels by `m` (then
+    /// its own map), into one coverage raster: the most coverage of any.
+    fn raster(at: *Atlas, f: ?geom.msdf.Field, mfs: []const MarkField, w: u32, h: u32, m: geom.Affine, px: f64, g: f64, origin: geom.Point, unit: f64) !Slot {
         const t0 = platform.monotonicNs();
         defer at.raster_ns += @intCast(@max(0, platform.monotonicNs() - t0));
         const place = try at.pack(w, h);
         var arena: std.heap.ArenaAllocator = .init(at.gpa);
         defer arena.deinit();
-        const cov = try f.rasterize(arena.allocator(), w, h, m, px, g);
+        const cov = if (f) |ff| try ff.rasterize(arena.allocator(), w, h, m, px, g) else blk: {
+            const z = try arena.allocator().alloc(u8, @as(usize, w) * h);
+            @memset(z, 0);
+            break :blk z;
+        };
+        for (mfs) |mf| {
+            const c2 = try mf.field.rasterize(arena.allocator(), w, h, m.then(mf.to_mark), px * mf.k, g * mf.k);
+            for (cov, c2) |*a, b| a.* = @max(a.*, b);
+        }
         const page = &at.pages.items[place.page];
         if (at.lut_gamma != gamma) {
             const inv = 1 / gamma;
