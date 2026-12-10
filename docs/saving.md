@@ -63,6 +63,25 @@ The owner: a single file someone can use without unpacking is worth having, and 
 - Past a history limit the oldest steps are folded into the checkpoint and can no longer be undone. `graven compact` folds them on demand; `graven dump` shows the document (`--log` adds the segments and steps).
 - **The part's views** (tabs, splits, zoom, Browser folds) are written into the file with every save and autosave. The owner, 2026-12-04: kept as it is, and noted in the blueprint to revisit (saved and scripted views may become part of a future tutorial interface). When several parts share a window, only that part's own views are meant to be written; that is noted as not yet built.
 
+## Direction: the save file as an action program (2026-12-10, to refine)
+
+The owner, 2026-12-10. This is a direction to refine, not a final design or anything built. A saved part becomes the minimal list of actions that regenerates its scene. OCCT's 3D results then count as derived data, like layout and meshes: rebuilt on open, never stored.
+
+- **The ops are the actions Graven already logs.** Undo already records these actions, and they are tagged by effect for extension and MCP permission scopes (domain protection is coming). They are the saved vocabulary, so there is no second vocabulary and no raw OCCT calls. A pad, pocket or sweep is saved as that action with its inputs.
+- **Parameterized objects are the precedent.** Macro and library objects already store the values they were made from, plus the type info needed to invoke their builder. The action program extends that model to the whole document.
+- **Two logs.** The undo log is fine-grained and per session, with every drag step in it. The saved program is the minimal op list, roughly a feature list with parameters. Flattening means answering "how would we generate the current scene minimally if starting fresh?". An edit such as a new pad depth changes that entry in place instead of appending one.
+- **References by provenance, not index.** An op names a face or edge by where it came from, such as "top face of pad 2" or "edge made from sketch line L4", never "face 7". An upstream edit that renumbers faces then breaks nothing. The topology library's provenance IDs are the hook.
+- **The file is independent of memory layout and kernel.** The format changes only when what an action means changes. In-memory structures, call layers and bindings can change underneath it. The OCCT version is pinned in the file.
+- **Structured data comes from running the program.** Exports (STEP, 3MF, SVG) and any snapshot representation are made by instantiating the actions. They are outputs, never the source.
+- **The reverse direction starts naive.** Imported or other structured data becomes actions by generating one literal build call per element. Recognising higher-level operations (a pad, a pattern) comes later.
+
+Trade-offs:
+
+- **The vocabulary is the format.** Each action needs a version, and a change in what an action means needs a migration of saved programs. Breaking changes are allowed until 1.0 (`file-format` policy, 2026-12-07).
+- **Opening replays the program.** OCCT-heavy parts cost time on open, so results are cached by a hash of each op's inputs. The cache is never saved in the part.
+- **Determinism.** The same program must give the same result across OCCT versions and platforms. Each new OCCT version is tested by rebuilding the examples and comparing them. Extension features already have to be deterministic.
+- **Open:** how the checkpoint and appended segments (above) map onto a program whose entries change in place, and whether undo history stays in the file.
+
 ## Autosave, recovery and other writers (built)
 
 - Every `files.autosave_minutes` (default 2, 0 turns it off, maximum 30), if anything changed, the steps since the last write are **appended to the document's own file**, marked as unsaved. The status line says "Autosaved at … (unsaved until you save)".
@@ -110,6 +129,7 @@ The owner, 2026-12-05: new work is always a project; a part may be self-containe
 ## Open issues
 
 1. **View state** in the part file: kept; to revisit with saved and scripted views (blueprint).
+2. **The save file as an action program** (direction, 2026-12-10, above): to refine before any build.
 
 ### Settled on 2026-12-04
 
