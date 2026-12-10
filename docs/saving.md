@@ -81,6 +81,7 @@ Trade-offs:
 - **The vocabulary is the format.** Each action needs a version, and a change in what an action means needs a migration of saved programs. Breaking changes are allowed until 1.0 (`file-format` policy, 2026-12-07).
 - **Opening replays the program.** OCCT-heavy parts cost time on open, so results are cached by a hash of each op's inputs. The cache is never saved in the part.
 - **Determinism.** The same program must give the same result across OCCT versions and platforms. Each new OCCT version is tested by rebuilding the examples and comparing them. Extension features already have to be deterministic.
+- **Lock-in trap.** Importing into Graven becomes easy, but other software can't read an action program, so getting Graven files out becomes hard. To consider: an opt-in save or export mode that embeds the final evaluated geometry (3D as STEP, 2D as flat paths) beside the program. It would be marked derived and stamped with its input hash, and Graven ignores it and rebuilds on open. It is a deliberate exception to "derived data is never saved".
 - **Open:** how the checkpoint and appended segments (above) map onto a program whose entries change in place, and whether undo history stays in the file.
 
 ## Autosave, recovery and other writers (built)
