@@ -99,16 +99,7 @@ pub fn build(b: *std.Build) void {
     // analysis, dimensions, units and expressions (sketches and layouts).
     const constraint = topo_lib.constraintModule(b, target, optimize, topo);
     // Parametric sketches: geometry held by constraints, solved together.
-    const sketch = b.addModule("graven_sketch", .{
-        .root_source_file = b.path("lib/sketch/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "graven_geom", .module = geom },
-            .{ .name = "graven_topo", .module = topo },
-            .{ .name = "graven_constraint", .module = constraint },
-        },
-    });
+    const sketch = topo_lib.sketchModule(b, target, optimize, topo, constraint);
 
     // Keyboards: key positions (ISO 9995 grid) and layouts, where bindings
     // and cases of sorts resolve keys named by position or symbol.
