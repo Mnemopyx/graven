@@ -308,9 +308,7 @@ fn hResult(sh: u32) Status {
     const s = h.session.takeSolid(h.session.widen(sh)) catch |e| return statusOf("result", e);
     if (h.result) |r| occt_topo.freeHeap(r);
     // Out of the engine's hands (its allocator) onto the heap Graven frees.
-    const made = occt_topo.Engine.shape(s);
-    const moved = made.*;
-    h.gpa.destroy(made);
+    const moved = h.engine.take(s);
     h.result = occt_topo.toHeap(moved) catch return h.fail("result: out of memory", .{});
     return .ok;
 }

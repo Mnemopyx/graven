@@ -1650,3 +1650,5 @@ graven-fab builds a part as a block (`layout.fab.program`, run on `Engine`). Its
 - keys: black 10731.565, white 74.119, blue 26.549 mm³.
 
 Writing STEP takes the same time as the shim did. The 3D views, STEP references, glTF/OBJ export, sections, projections and the Wasm extensions' solids all go through it. The ext-test bin volumes are unchanged (12449.6, 29355.3, 61112.8 mm³). occt-test checks it all against exact values.
+
+Face names on OCCT (2026-12-10): the engine keeps, for each solid's faces, the operation and role that made them (`FaceName`: bottom, top, side by 2D edge key, STEP face), carried through cut, fuse, common, compound, translate, unify, sweeps and fillets by OCCT's history (`lib/topo/occt/names.zig`). `round_faces` rounds the edges of named faces; occt-test checks a plate with a boss cut out, its top rounded (371.708 mm³, the same as rounding those edges by box) and a reference to a missing face (`NoSuchFace`). graven-fab's volumes are unchanged.
