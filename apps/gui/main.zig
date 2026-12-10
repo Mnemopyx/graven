@@ -10933,23 +10933,26 @@ pub fn drawRenderGlyphs(area: dvui.Rect.Physical, r: *const layout.Render, fr: P
             }
             if (hi.x < area.x - 2 or lo.x > area.x + area.w + 2 or hi.y < area.y - 2 or lo.y > area.y + area.h + 2) continue;
         }
-        // Upright (no rotation, mirror or slant): on the pixel grid.
-        const upright = m.b == 0 and m.c == 0 and m.a > 0 and m.d > 0;
+        // Upright, a quarter turn or a mirror of it (no slant, no other
+        // angle): on the pixel grid, texel for pixel, never resampled.
+        const lin = m.then(fr.lin);
+        const turn = glyphs.GridTurn.of(lin.a, -lin.b, lin.c, -lin.d);
         const color: dvui.Color.PMA = .fromColor(if (g.faint) ink.opacity(0.35) else ink);
-        if (upright) {
-            const o0 = map.map(.{ .x = 0, .y = 0 });
-            // The origin's pixel, its horizontal phase in quarters, the
-            // baseline on the nearest pixel row.
-            const fx = @floor(o0.x);
-            var phase: f32 = @round((o0.x - fx) * 4);
+        if (turn) |t| {
+            const o0 = t.local(map.map(.{ .x = 0, .y = 0 }));
+            // The origin's pixel, its phase along the glyph's x in
+            // quarters, the baseline on the nearest pixel row.
+            const fx = @floor(o0[0]);
+            var phase: f32 = @round((o0[0] - fx) * 4);
             var px = fx;
             if (phase >= 4) {
                 phase = 0;
                 px += 1;
             }
-            const py = @round(o0.y);
-            if (ga.alignedSlot(face, g.gid, mm * ppm, g.grow / mm, @intFromFloat(phase)) catch return false) |sl| {
-                quads.append(lifo, glyphs.alignedQuad(sl, px, py, color)) catch return false;
+            const py = @round(o0[1]);
+            const mm_lin = @sqrt(@abs(lin.a * lin.d - lin.b * lin.c));
+            if (ga.alignedSlot(face, g.gid, mm_lin * ppm, g.grow / mm_lin, @intFromFloat(phase)) catch return false) |sl| {
+                quads.append(lifo, glyphs.alignedQuadTurned(sl, t, px, py, color)) catch return false;
                 continue;
             }
         } else if (ga.slot(face, g.gid, mm * ppm, g.grow / mm) catch return false) |sl| {
