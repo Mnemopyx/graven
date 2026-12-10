@@ -662,14 +662,72 @@ pub fn quad(sl: Slot, to_px: anytype, col: dvui.Color.PMA) Quad {
 /// the pixel whose top-left corner is (`px`, `py`) (`py` the baseline's
 /// row's bottom edge).
 pub fn alignedQuad(sl: Slot, px: f32, py: f32, col: dvui.Color.PMA) Quad {
+    return alignedQuadTurned(sl, .upright, px, py, col);
+}
+
+/// A quarter turn or mirror of the pixel grid: where the glyph's +x and its
+/// "down" (−y) point on the screen, each a whole screen axis (±x or ±y,
+/// y down). An aligned raster is drawn texel for pixel in any of the eight,
+/// its texels moved, never resampled (the owner, 2026-12-10).
+pub const GridTurn = struct {
+    /// Screen direction of the glyph's +x.
+    u: [2]i2,
+    /// Screen direction of the glyph's −y (down its rows).
+    v: [2]i2,
+
+    pub const upright: GridTurn = .{ .u = .{ 1, 0 }, .v = .{ 0, 1 } };
+
+    /// The turn for a linear map whose glyph +x goes to screen (`xx`, `xy`)
+    /// and glyph +y to (`yx`, `yy`) (screen y down); null unless both are
+    /// along screen axes, square to each other and the same length.
+    pub fn of(xx: f64, xy: f64, yx: f64, yy: f64) ?GridTurn {
+        const len = @max(@abs(xx), @abs(xy));
+        if (!(len > 0)) return null;
+        const tol = len * 1e-9;
+        const ax = axis(xx, xy, tol) orelse return null;
+        const ay = axis(-yx, -yy, tol) orelse return null;
+        // Square to each other, and the same length (no stretch).
+        if (ax[0] * ay[0] + ax[1] * ay[1] != 0) return null;
+        const ylen = @max(@abs(yx), @abs(yy));
+        if (@abs(ylen - len) > len * 1e-6) return null;
+        return .{ .u = ax, .v = ay };
+    }
+
+    fn axis(x: f64, y: f64, tol: f64) ?[2]i2 {
+        if (@abs(y) <= tol and @abs(x) > tol) return .{ if (x > 0) 1 else -1, 0 };
+        if (@abs(x) <= tol and @abs(y) > tol) return .{ 0, if (y > 0) 1 else -1 };
+        return null;
+    }
+
+    /// Screen point `p` in the turned grid's coordinates (along u, along v).
+    pub fn local(t: GridTurn, p: dvui.Point.Physical) [2]f32 {
+        return .{
+            p.x * @as(f32, @floatFromInt(t.u[0])) + p.y * @as(f32, @floatFromInt(t.u[1])),
+            p.x * @as(f32, @floatFromInt(t.v[0])) + p.y * @as(f32, @floatFromInt(t.v[1])),
+        };
+    }
+
+    /// The screen point at turned-grid coordinates (`a`, `b`).
+    pub fn screen(t: GridTurn, a: f32, b: f32) dvui.Point.Physical {
+        return .{
+            .x = a * @as(f32, @floatFromInt(t.u[0])) + b * @as(f32, @floatFromInt(t.v[0])),
+            .y = a * @as(f32, @floatFromInt(t.u[1])) + b * @as(f32, @floatFromInt(t.v[1])),
+        };
+    }
+};
+
+/// The quad for aligned slot `sl` under quarter turn or mirror `t`: as
+/// `alignedQuad`, with `px`, `py` in the turned grid's coordinates
+/// (`GridTurn.local`); its corners land on whole screen pixels.
+pub fn alignedQuadTurned(sl: Slot, t: GridTurn, px: f32, py: f32, col: dvui.Color.PMA) Quad {
     const al = sl.aligned.?;
     const left = px + @as(f32, @floatFromInt(al.left));
     const bottom = py + @as(f32, @floatFromInt(al.bottom));
     const w: f32 = @floatFromInt(sl.w);
     const h: f32 = @floatFromInt(sl.h);
     var q: Quad = .{ .page = sl.page, .col = col, .pos = .{
-        .{ .x = left, .y = bottom },         .{ .x = left + w, .y = bottom },
-        .{ .x = left + w, .y = bottom - h }, .{ .x = left, .y = bottom - h },
+        t.screen(left, bottom),         t.screen(left + w, bottom),
+        t.screen(left + w, bottom - h), t.screen(left, bottom - h),
     }, .uv = undefined };
     const side: f32 = page_side;
     const ua = @as(f32, @floatFromInt(sl.x)) / side;
