@@ -74,6 +74,7 @@ The owner, 2026-12-10. This is a direction to refine, not a final design or anyt
 - **The file is independent of memory layout and kernel.** The format changes only when what an action means changes. In-memory structures, call layers and bindings can change underneath it. The OCCT version is pinned in the file.
 - **Structured data comes from running the program.** Exports (STEP, 3MF, SVG) and any snapshot representation are made by instantiating the actions. They are outputs, never the source.
 - **The reverse direction starts naive.** Imported or other structured data becomes actions by generating one literal build call per element. Recognising higher-level operations (a pad, a pattern) comes later.
+- **2D may stay as actions; 3D is external geometry.** Graven's UI is immediate mode, so 2D can stay stored as actions that are evaluated when needed (memoized by input hash) rather than as retained data structures. Imported 3D and 3D that OCCT generates are both an "external geometry" reference on the Zig side: a handle, the action and provenance that produced it, and a mesh cache. OCCT owns the B-rep.
 
 Trade-offs:
 
