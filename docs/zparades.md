@@ -1,0 +1,16 @@
+# zparades in Graven
+
+zparades (https://github.com/Mnemopyx/zparades) became a repository of its own on 2026-12-10, its history kept; Graven takes it as a package (`build.zig.zon`, pinned by commit; `zig build --fork=../zparades` for work on both). This table moved here from its README.
+
+## What in Graven uses it
+
+| User | Uses |
+| --- | --- |
+| `lib/geom` | re-exports the curves and the planar operations; keeps Graven's own: snap, spring, the stroke font, MSDF |
+| everything using `zparades_constraint` (`lib/sketch`, `lib/layout`, the GUI) | the constraint library |
+| `lib/layout/fab.zig` | `outlineOf`: Part Design's pad and pocket take faces |
+| `bridge/occt/fab.zig` (graven-fab, the GUI's 3D views) | a part recorded as a block (`layout.fab.program`) run on `zparades_occt.Engine`; parts hold `solid.Shape`s |
+| `bridge/occt/view3d.zig` | `solid.mesh`, `solid.doc` (STEP, glTF, OBJ), `mesh.readStep`/`faces` for 3D references |
+| `bridge/occt/wasm_geom.zig` (geometry for Wasm extensions) | `topo.rpc` sessions on `zparades_occt.Engine` |
+| the GUI (`gen_objects.zig`, `view3d/`) | `zparades_occt.section`, `zparades_occt.project` |
+

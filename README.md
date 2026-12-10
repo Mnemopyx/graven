@@ -78,10 +78,8 @@ Early, with a working editor. For the full inventory, what is agreed but not bui
 | `examples` | Example parts (HP-15C keypad, PC keyboard, Eurorack panel, hex tiles), read-only, with their fonts, keycap models and tests (see `examples/README.md`) |
 | `lib/testdata` | Test fonts with known glyph areas, made by `tools/make-test-fonts.py` |
 | `apps/cli` | `graven` command-line tool |
-| `lib/zparades` | The topology library, a library of its own inside Graven (to move to its own repository later): Vertex, Edge, Wire, Face with stable names through operations; backends per operation; its OCCT side over generated direct Zig bindings to OCCT 8, no C shim (`lib/zparades/occt`: solids, STEP with XDE names and colours, meshes, glTF, OBJ); its own build file. [lib/zparades/README.md](lib/zparades/README.md) lists its dependencies |
-| `lib/topo_exact` | Graven's backend for `lib/zparades`: its booleans on Graven's exact 2D geometry |
+| zparades | [github.com/Mnemopyx/zparades](https://github.com/Mnemopyx/zparades) (LGPL-3.0-or-later), a package in `build.zig.zon` pinned by commit: Graven's geometric core, split from Graven 2026-12-10 with its history. Exact 2D geometry (curves, wires, regions, booleans, the planar operations), constraints, parametric sketches, the builder, and its OCCT side over generated direct Zig bindings to OCCT 8 (solids, STEP, meshes, glTF, OBJ); its own build pins the prebuilt OCCT archives. What Graven uses of it: [docs/zparades.md](docs/zparades.md) |
 | `bridge/occt` | Graven's uses of OCCT through the topology library's OCCT side: parts as solids (`fab.zig`, graven-fab), the 3D views (`view3d.zig`), geometry for Wasm extensions (`wasm_geom.zig`) |
-| `scripts/build-occt.sh` | Builds a minimal static OCCT 8.0.1 with `zig c++` |
 
 Planned application not yet started: the proof sheet. Libraries never touch the file system or console; applications do.
 
@@ -121,36 +119,15 @@ OCCT 8.0.1 is part of Graven: the GUI (its 3D manufacturing views, STEP files an
 
 **macOS** has no prebuilt OCCT until after the first release: `zig build -Dtarget=aarch64-macos` builds the command-line tools, and the GUI and `graven-fab` steps say to build OCCT on a Mac with the script below and pass `-Docct=<prefix>`.
 
-The bridge needs OCCT built with the same C++ runtime as Zig (libc++), so to build it yourself use `zig c++`:
+OCCT comes through zparades: its `build.zig.zon` pins the prebuilt archives per target, its `scripts/build-occt.sh` builds one (the same zig, libc++, baseline CPU; about 17 minutes on 4 cores), and its **OCCT prebuilt** workflow publishes them. Graven's `-Docct=<prefix>` is passed on to it. `zig build occt-test` runs zparades' OCCT test against the OCCT Graven links.
+
+To work on zparades and Graven together, check zparades out beside Graven and build Graven against it with Zig's own override:
 
 ```sh
-scripts/build-occt.sh /opt/occt-8.0.1-zig     # about 17 minutes on 4 cores
-zig build occt-test -Docct=/opt/occt-8.0.1-zig
+zig build --fork=../zparades gui-build
 ```
 
-The script needs git, cmake and ninja. It applies one patch to OCCT: removing `stdc++` from `CSF_ThreadLibs` in `adm/cmake/occt_csf.cmake`, so GCC's libstdc++ is not linked beside libc++. It compiles for a baseline CPU of the architecture (`CPU=native` tunes for the build machine only), and writes a `MANIFEST` into the install: the OCCT tag, the zig version and target that built it, the CPU, and the script's SHA-256. An OCCT build only works with the zig that made it (its libc++), so `build.zig` refuses one from another zig version.
-
-#### Prebuilt OCCT
-
-Without `-Docct`, the build uses the package named `occt_<arch>_<os>_<abi>` in `build.zig.zon`, checked by its hash like any Zig dependency (`zig build occt-test` runs the bridge test against it). For now: `occt_x86_64_linux_gnu` (OCCT 8.0.1 for x86-64 Linux against glibc 2.28, zig 0.17.0, release `occt-8.0.1-x86_64-linux-gnu.2.28-zig0.17.0-440d5892`) and `occt_x86_64_windows_gnu` (cross-built the same way, release `occt-8.0.1-x86_64-windows-gnu-zig0.17.0-440d5892`). Without one for your target, the steps that need OCCT say so; build OCCT yourself and use `-Docct=<prefix>`.
-
-The archives are made by the **OCCT prebuilt** GitHub workflow (`.github/workflows/occt-prebuilt.yml`). Run it from the Actions tab (the file must be on the default branch), or push a tag named `occt-build-*` from any branch. It builds OCCT for a baseline CPU, checks the bridge against it, packages it with `scripts/package-occt.sh`, and publishes a release named after the archive, with the archive and its `.sha256`. Then record it:
-
-```sh
-zig fetch --save=occt_x86_64_linux_gnu https://github.com/Mnemopyx/graven/releases/download/<name>/<name>.tar.xz
-```
-
-An archive is named `occt-<version>-<target>-zig<version>-<recipe>.tar.xz`, where `<recipe>` is the first 8 hex digits of the build script's SHA-256, so a changed recipe gets a new name. Its files sit at the archive's root (unpack it into a directory of its own: `tar -xJf <archive> -C <dir>`), so Zig's package hash comes out the same however it is fetched. It holds the static libraries stripped of debug information (19 MB compressed, against 1.2 GB unstripped), the headers, the `MANIFEST`, OCCT's licence (LGPL 2.1 with the Open CASCADE exception), and a `SOURCE` note naming the source tag and our patch. `scripts/package-occt.sh <prefix> <occt-source> <out-dir>` makes one locally too; the tar is reproducible (sorted, fixed times and owners).
-
-The bridge test builds planar faces from line, quadratic and cubic edges (one with a hole), checks their areas against exact values, checks that a zero-length edge is rejected, and writes `legend_test.step`. It then builds solids, as colour FDM will: a plate with a round hole made of exact conic arcs (its volume matches the one computed with π), an "O" legend inlaid 0.6 mm into its top and cut out of the plate (the two volumes add up to the plate's and their overlap is empty), and an outline with a hole and an island in it (fused); every solid passes OCCT's checker. It writes them as two named, coloured solids to `fdm_test.step`.
-
-Solids come from `lib/zparades/occt/solid.zig` over generated direct bindings (`direct.zig`/`direct.cpp`, regenerated by `zig build occt-bind -Dbind` from `bind/spec.zig`); there is no C shim (removed 2026-12-10). Conic segments are rational quadratics and arcs are kept whole, so circles stay exact.
-
-Notes for OCCT code:
-
-- A class or method Graven needs goes in `lib/zparades/occt/bind/spec.zig`, then regenerate; every OCCT exception comes back as a Zig error (`solid.reason(err)` for its message).
-- Deprecated OCCT headers (old TopTools/TColStd typedefs) fail; spell the NCollection template instead.
-- XDE stores colours as 32-bit floats.
+When the zparades change is pushed, pin Graven to its commit: `zig fetch --save git+https://github.com/Mnemopyx/zparades#<commit>` (in a cloud session, where Zig cannot fetch through the proxy, `zig fetch <a clean git archive of that commit>` gives the hash and caches it; `scripts/zig-prefetch.py` fetches it afterwards).
 
 ## Licence
 

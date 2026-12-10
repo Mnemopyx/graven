@@ -1,7 +1,4 @@
 const std = @import("std");
-/// The topology library and its OCCT backend (lib/zparades), built by its own
-/// file so it can move to a repository of its own.
-const topo_lib = @import("lib/zparades/build.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -55,10 +52,20 @@ pub fn build(b: *std.Build) void {
 
     // Libraries, dependencies one way only: topo <- geom <- font <- glyphic <- layout.
     const testdata = b.createModule(.{ .root_source_file = b.path("lib/testdata/root.zig") });
-    // The topology library (lib/zparades, the zparades library: Vertex, Edge, Wire, Face, and its
-    // OCCT backend, exact 2D geometry and constraints), a library of its own
-    // inside Graven (lib/zparades/build.zig).
-    const topo = topo_lib.module(b, target, optimize);
+    // zparades (github.com/Mnemopyx/zparades, a package in build.zig.zon,
+    // pinned by commit; `zig build --fork=../zparades` builds against a
+    // local checkout): exact 2D geometry, constraints, sketches, the
+    // builder, and its OCCT side, which brings OCCT with it.
+    //   -Docct=<prefix>   an OCCT install built with zparades'
+    //                     scripts/build-occt.sh instead of the prebuilt
+    //                     archive for the target (a target with no prebuilt
+    //                     yet, such as macOS).
+    const occt_prefix = b.option([]const u8, "occt", "OCCT install prefix, instead of the prebuilt archive for the target");
+    const zp = if (occt_prefix) |p|
+        b.dependency("zparades", .{ .target = target, .optimize = optimize, .occt = p })
+    else
+        b.dependency("zparades", .{ .target = target, .optimize = optimize });
+    const topo = zp.module("zparades");
     // Graven's geometry: its operations over the library's curves.
     const geom = b.addModule("graven_geom", .{
         .root_source_file = b.path("lib/geom/root.zig"),
@@ -97,9 +104,9 @@ pub fn build(b: *std.Build) void {
     });
     // Constraints, generic: unknowns, a least-change solver and its
     // analysis, dimensions, units and expressions (sketches and layouts).
-    const constraint = topo_lib.constraintModule(b, target, optimize, topo);
+    const constraint = zp.module("zparades_constraint");
     // Parametric sketches: geometry held by constraints, solved together.
-    const sketch = topo_lib.sketchModule(b, target, optimize, topo, constraint);
+    const sketch = zp.module("zparades_sketch");
 
     // Keyboards: key positions (ISO 9995 grid) and layouts, where bindings
     // and cases of sorts resolve keys named by position or symbol.
@@ -252,24 +259,21 @@ pub fn build(b: *std.Build) void {
     b.step("schema", "Write the saved model's format to lib/layout/native_schema.txt").dependOn(&schema_run.step);
 
     // OCCT 8.0.1, part of Graven (decided 2026-12-01): the GUI (3D views,
-    // STEP files, 3D references), graven-fab and the bridge test link it.
-    // By default the prebuilt release archive for the target, a package in
-    // build.zig.zon named occt_<arch>_<os>_<abi> (scripts/package-occt.sh,
-    // published by the OCCT prebuilt workflow), fetched on first use;
-    //   -Docct=<prefix>   an install built with scripts/build-occt.sh instead
-    //                     (the workflow's own check; a target with no
-    //                     prebuilt yet, such as macOS).
+    // STEP files, 3D references) and graven-fab link it, through zparades'
+    // zparades_occt module (OCCT linked into whatever imports it). Missing
+    // while the target's archive is fetched (the build runs again then) or
+    // when the target has none: zparades' `occt` step then says why.
     // The command-line tools (graven, graven-fonts) do not need it.
-    const occt_prefix = b.option([]const u8, "occt", "OCCT install prefix, instead of the prebuilt archive for the target");
-    const occt = topo_lib.resolveOcct(b, target, occt_prefix);
+    const zparades_occt: ?*std.Build.Module = zp.builder.modules.get("zparades_occt");
+    const occt_missing = &zp.builder.top_level_steps.get("occt").?.step;
 
     // GUI editor: zig build gui (fetches DVUI and SDL3 on first use).
     const gui_step = b.step("gui", "Build and run the GUI editor");
     const gui_build_step = b.step("gui-build", "Build the GUI editor without running it");
-    if (occt == .missing) {
-        gui_step.dependOn(occt.missing);
-        gui_build_step.dependOn(occt.missing);
-    } else if (occt == .ok) {
+    if (zparades_occt == null) {
+        gui_step.dependOn(occt_missing);
+        gui_build_step.dependOn(occt_missing);
+    } else {
         if (b.lazyDependency("dvui", .{ .target = target, .optimize = dep_optimize, .backend = .sdl3 })) |dvui_dep| {
             // FreeType 2.14.1's autohinter subtracts from an empty contour's
             // sentinel (LONG_MIN) when it adjusts accents (aflatin.c, vertical
@@ -301,10 +305,9 @@ pub fn build(b: *std.Build) void {
                 }),
             });
             // Its 3D views, STEP files and 3D references, through OCCT.
-            const gui_occt = occtView3d(b, target, optimize, occt.ok, gui.root_module, layout, platform, topo);
-            gui.root_module.addImport("graven_occt3d", gui_occt.view3d);
+            gui.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, zparades_occt.?, layout, platform, topo));
             gui.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
-            addWasmWidgets(b, gui.root_module, target, optimize, dep_optimize, gui_occt.zparades_occt, topo) orelse return;
+            addWasmWidgets(b, gui.root_module, target, optimize, dep_optimize, zparades_occt.?, topo) orelse return;
             const install_gui = b.addInstallArtifact(gui, .{});
             const run_gui = b.addRunArtifact(gui);
             run_gui.step.dependOn(&install_gui.step);
@@ -319,9 +322,9 @@ pub fn build(b: *std.Build) void {
     // Only the GUI tests whose names hold this text (`-Dgui-filter=tabs`):
     // a change to the interface runs the tests about it.
     const gui_filter = b.option([]const u8, "gui-filter", "Run only the GUI tests whose names contain this");
-    if (occt == .missing) {
-        gui_test_step.dependOn(occt.missing);
-    } else if (occt == .ok) {
+    if (zparades_occt == null) {
+        gui_test_step.dependOn(occt_missing);
+    } else {
         if (b.lazyDependency("dvui", .{ .target = target, .optimize = optimize, .backend = .testing })) |dvui_dep| {
             const t = b.addTest(.{ .filters = if (gui_filter) |f| b.dupeStrings(&.{f}) else &.{}, .root_module = b.createModule(.{
                 .root_source_file = b.path("apps/gui/harness_test.zig"),
@@ -342,10 +345,9 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "graven_keys", .module = keys },
                 },
             }) });
-            const t_occt = occtView3d(b, target, optimize, occt.ok, t.root_module, layout, platform, topo);
-            t.root_module.addImport("graven_occt3d", t_occt.view3d);
+            t.root_module.addImport("graven_occt3d", occtView3d(b, target, optimize, zparades_occt.?, layout, platform, topo));
             t.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
-            addWasmWidgets(b, t.root_module, target, optimize, optimize, t_occt.zparades_occt, topo) orelse return;
+            addWasmWidgets(b, t.root_module, target, optimize, optimize, zparades_occt.?, topo) orelse return;
             const run = b.addRunArtifact(t);
             // From the repository's root: the examples and their fonts.
             run.setCwd(b.path("."));
@@ -363,7 +365,8 @@ pub fn build(b: *std.Build) void {
     // (`-Dtest-filter=constraint`).
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
-    for ([_]*std.Build.Module{ geom, topo, font, layout, config, project, fontsearch, richtext, constraint, sketch, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    // (zparades' own tests are in its repository.)
+    for ([_]*std.Build.Module{ geom, font, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).
@@ -463,32 +466,18 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     }) })).step);
 
-    // The OCCT bridge (OCCT resolved above): zig build occt-test, fab.
+    // The OCCT bridge: zig build occt-test (zparades' OCCT test), fab.
     const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform, .topo = topo };
-    const occt_test_step = b.step("occt-test", "Build and run the OCCT bridge test");
-    topo_lib.bindStep(b);
+    const occt_test_step = b.step("occt-test", "Build and run zparades' OCCT test against the OCCT Graven links");
+    occt_test_step.dependOn(&zp.builder.top_level_steps.get("occt-test").?.step);
     const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
-    switch (occt) {
-        .ok => |o| addOcctBridge(b, target, optimize, o, fab_mods, occt_test_step, fab_step),
-        .missing => |fail| {
-            occt_test_step.dependOn(fail);
-            fab_step.dependOn(fail);
-        },
-        .pending => {},
-    }
+    if (zparades_occt) |o| addOcctBridge(b, target, optimize, o, fab_mods, fab_step) else fab_step.dependOn(occt_missing);
 }
 
 /// The Graven modules graven-fab uses.
 const FabModules = struct { layout: *std.Build.Module, folders: *std.Build.Module, platform: *std.Build.Module, topo: *std.Build.Module };
 
-fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: topo_lib.Occt, mods: FabModules, test_step: *std.Build.Step, fab_step: *std.Build.Step) void {
-    // The library's OCCT test, its booleans checked against Graven's exact
-    // backend.
-    const zparades_occt = topo_lib.occtBackend(b, target, optimize, mods.topo);
-    const exe = topo_lib.occtTest(b, target, optimize, occt, mods.topo, zparades_occt);
-    b.installArtifact(exe);
-    test_step.dependOn(&b.addRunArtifact(exe).step);
-
+fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, zparades_occt: *std.Build.Module, mods: FabModules, fab_step: *std.Build.Step) void {
     // The example extension (a Gridfinity bin generator) run headless
     // through Graven's geometry imports: zig build ext-test.
     if (wamrModule(b, target, optimize, optimize)) |wamr| {
@@ -502,7 +491,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
                 .{ .name = "zparades_occt", .module = zparades_occt },
             },
         });
-        const ext_mod = topo_lib.occtModule(b, target, optimize, occt, b.path("bridge/occt/test/ext_main.zig"));
+        const ext_mod = b.createModule(.{ .root_source_file = b.path("bridge/occt/test/ext_main.zig"), .target = target, .optimize = optimize });
         ext_mod.addImport("zparades_occt", zparades_occt);
         ext_mod.addImport("zparades", mods.topo);
         ext_mod.addImport("wamr", wamr);
@@ -534,7 +523,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
             .{ .name = "graven_platform", .module = mods.platform },
         },
     });
-    const fab_mod = topo_lib.occtModule(b, target, optimize, occt, b.path("apps/fab/main.zig"));
+    const fab_mod = b.createModule(.{ .root_source_file = b.path("apps/fab/main.zig"), .target = target, .optimize = optimize });
     fab_mod.addImport("zparades_occt", zparades_occt);
     fab_mod.addImport("occt_fab", fab);
     fab_mod.addImport("graven_layout", mods.layout);
@@ -544,8 +533,8 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     fab_step.dependOn(&install_fab.step);
 }
 
-/// The GUI's 3D module through OCCT (bridge/occt/view3d.zig), with `gui`
-/// (its root module) linking OCCT.
+/// The GUI's 3D module through OCCT (bridge/occt/view3d.zig); OCCT comes
+/// linked with `zparades_occt`.
 /// The faces built into the GUI (the owner, 2026-12-05): Source Serif 4,
 /// the flow editor's default, from Adobe's release (fetched on first use),
 /// as `files` (name, bytes); null until the package is fetched.
@@ -563,10 +552,8 @@ fn editorFonts(b: *std.Build) ?*std.Build.Module {
     return b.createModule(.{ .root_source_file = wf.add("editor_fonts.zig", src.items) });
 }
 
-fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: topo_lib.Occt, gui: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module, topo: *std.Build.Module) struct { view3d: *std.Build.Module, zparades_occt: *std.Build.Module } {
-    const zparades_occt = topo_lib.occtBackend(b, target, optimize, topo);
-    topo_lib.linkOcct(b, gui, occt);
-    return .{ .zparades_occt = zparades_occt, .view3d = b.createModule(.{
+fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, zparades_occt: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module, topo: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
         .root_source_file = b.path("bridge/occt/view3d.zig"),
         .target = target,
         .optimize = optimize,
@@ -576,7 +563,7 @@ fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             .{ .name = "graven_layout", .module = layout },
             .{ .name = "graven_platform", .module = platform },
         },
-    }) };
+    });
 }
 
 /// WAMR (WebAssembly Micro Runtime) built from its sources with zig cc and
