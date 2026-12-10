@@ -6,6 +6,7 @@
 const std = @import("std");
 const platform = @import("graven_platform");
 const c = @import("occt_shim");
+const solid = @import("occt_solid");
 const layout = @import("graven_layout");
 const geom = @import("graven_layout").geom;
 const Allocator = std.mem.Allocator;
@@ -79,13 +80,18 @@ pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts:
         };
         acc.expected += reg.outline.signedArea() * (slab.z1 - slab.z0);
         for (try facesOf(a, reg.outline)) |face| {
-            const contours = try contoursOf(a, face);
-            if (contours.len == 0) continue;
-            var sd: ?*c.os_solid = null;
-            if (c.os_solid_extrude_face(contours.ptr, contours.len, slab.z0, slab.z1, &sd) != c.OS_OK) {
-                try skipped.append(a, try std.fmt.allocPrint(a, "{d}-{d} {s}: {s}", .{ slab.z0, slab.z1, reg.colour.name, lastError() }));
+            // Swept through the direct bindings to OCCT (no shim), then
+            // handed to the shim for compounds, rounds, meshes and files.
+            const wires = try wiresOf(a, face);
+            if (wires.len == 0) continue;
+            var sh = solid.extrudeFace(wires, slab.z0, slab.z1) catch |e| {
+                const why = if (e == error.NotDone) solid.why else solid.exceptionMessage();
+                try skipped.append(a, try std.fmt.allocPrint(a, "{d}-{d} {s}: {s} ({s})", .{ slab.z0, slab.z1, reg.colour.name, @errorName(e), why }));
                 continue;
-            }
+            };
+            defer sh.deinit();
+            var sd: ?*c.os_solid = null;
+            try check(c.os_solid_from_shape(&sh.s, &sd));
             try acc.solids.append(a, sd.?);
             faces_n += 1;
         }
@@ -171,52 +177,15 @@ fn inPoly(poly: []const geom.Point, p: geom.Point) bool {
     return inside;
 }
 
-/// An outline as the shim's contours, leaving out segments of no length.
-fn contoursOf(a: Allocator, o: geom.Region) Allocator.Error![]c.os_contour {
-    var out: std.ArrayList(c.os_contour) = .empty;
+/// A face's wires as segment lists, leaving out segments of no length.
+fn wiresOf(a: Allocator, o: geom.Region) Allocator.Error![]const []const geom.Segment {
+    var out: std.ArrayList([]const geom.Segment) = .empty;
     for (o.wires) |ct| {
-        var segs: std.ArrayList(c.os_segment) = .empty;
-        for (ct.segments) |sg| {
-            {
-            if (degenerate(sg)) continue;
-            var s: c.os_segment = .{ .kind = 0, .pts = @splat(0), .w = 0, .arc = @splat(0) };
-            switch (sg) {
-                .line => |p| {
-                    s.kind = c.OS_LINE;
-                    put(&s, &p);
-                },
-                .quad => |p| {
-                    s.kind = c.OS_QUAD;
-                    put(&s, &p);
-                },
-                .cubic => |p| {
-                    s.kind = c.OS_CUBIC;
-                    put(&s, &p);
-                },
-                .conic => |k| {
-                    s.kind = c.OS_CONIC;
-                    put(&s, &k.p);
-                    s.w = k.w;
-                },
-                .arc => |ar| {
-                    s.kind = c.OS_ARC;
-                    put(&s, &ar.ends);
-                    s.arc = .{ ar.c.x, ar.c.y, ar.u.x, ar.u.y, ar.v.x, ar.v.y, ar.from, ar.sweep };
-                },
-            }
-            try segs.append(a, s);
-            }
-        }
-        if (segs.items.len > 0) try out.append(a, .{ .segs = segs.items.ptr, .count = segs.items.len });
+        var segs: std.ArrayList(geom.Segment) = .empty;
+        for (ct.segments) |sg| if (!degenerate(sg)) try segs.append(a, sg);
+        if (segs.items.len > 0) try out.append(a, segs.items);
     }
     return out.items;
-}
-
-fn put(s: *c.os_segment, pts: []const geom.Point) void {
-    for (pts, 0..) |p, i| {
-        s.pts[2 * i] = p.x;
-        s.pts[2 * i + 1] = p.y;
-    }
 }
 
 fn degenerate(sg: geom.Segment) bool {

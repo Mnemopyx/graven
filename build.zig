@@ -310,7 +310,7 @@ pub fn build(b: *std.Build) void {
                 }),
             });
             // Its 3D views, STEP files and 3D references, through OCCT.
-            const gui_occt = occtView3d(b, target, optimize, occt.ok, gui.root_module, layout, platform);
+            const gui_occt = occtView3d(b, target, optimize, occt.ok, gui.root_module, layout, platform, topo);
             gui.root_module.addImport("graven_occt3d", gui_occt.view3d);
             gui.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
             addWasmWidgets(b, gui.root_module, target, optimize, dep_optimize, gui_occt.shim, topo) orelse return;
@@ -351,7 +351,7 @@ pub fn build(b: *std.Build) void {
                     .{ .name = "graven_keys", .module = keys },
                 },
             }) });
-            const t_occt = occtView3d(b, target, optimize, occt.ok, t.root_module, layout, platform);
+            const t_occt = occtView3d(b, target, optimize, occt.ok, t.root_module, layout, platform, topo);
             t.root_module.addImport("graven_occt3d", t_occt.view3d);
             t.root_module.addImport("graven_editor_fonts", editorFonts(b) orelse return);
             addWasmWidgets(b, t.root_module, target, optimize, optimize, t_occt.shim, topo) orelse return;
@@ -475,6 +475,7 @@ pub fn build(b: *std.Build) void {
     // The OCCT bridge (OCCT resolved above): zig build occt-test, fab.
     const fab_mods: FabModules = .{ .layout = layout, .folders = fonts_folders, .platform = platform, .topo = topo };
     const occt_test_step = b.step("occt-test", "Build and run the OCCT bridge test");
+    topo_lib.bindStep(b);
     const fab_step = b.step("fab", "Build graven-fab (parts as solids, through OCCT)");
     switch (occt) {
         .ok => |o| addOcctBridge(b, target, optimize, o, fab_mods, occt_test_step, fab_step),
@@ -537,6 +538,7 @@ fn addOcctBridge(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
         .optimize = optimize,
         .imports = &.{
             .{ .name = "occt_shim", .module = shim },
+            .{ .name = "occt_solid", .module = topo_lib.solidModule(b, target, optimize, mods.topo) },
             .{ .name = "graven_layout", .module = mods.layout },
             .{ .name = "graven_platform", .module = mods.platform },
         },
@@ -569,7 +571,7 @@ fn editorFonts(b: *std.Build) ?*std.Build.Module {
     return b.createModule(.{ .root_source_file = wf.add("editor_fonts.zig", src.items) });
 }
 
-fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: topo_lib.Occt, gui: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module) struct { view3d: *std.Build.Module, shim: *std.Build.Module } {
+fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: topo_lib.Occt, gui: *std.Build.Module, layout: *std.Build.Module, platform: *std.Build.Module, topo: *std.Build.Module) struct { view3d: *std.Build.Module, shim: *std.Build.Module } {
     const shim = topo_lib.shim(b, target, optimize);
     topo_lib.linkOcct(b, gui, occt);
     return .{ .shim = shim, .view3d = b.createModule(.{
@@ -578,6 +580,7 @@ fn occtView3d(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .optimize = optimize,
         .imports = &.{
             .{ .name = "occt_shim", .module = shim },
+            .{ .name = "occt_solid", .module = topo_lib.solidModule(b, target, optimize, topo) },
             .{ .name = "graven_layout", .module = layout },
             .{ .name = "graven_platform", .module = platform },
         },
