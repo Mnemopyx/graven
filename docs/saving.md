@@ -82,6 +82,7 @@ Trade-offs:
 - **Opening replays the program.** OCCT-heavy parts cost time on open, so results are cached by a hash of each op's inputs. The cache is never saved in the part.
 - **Determinism.** The same program must give the same result across OCCT versions and platforms. Each new OCCT version is tested by rebuilding the examples and comparing them. Extension features already have to be deterministic.
 - **Lock-in trap.** Importing into Graven becomes easy, but other software can't read an action program, so getting Graven files out becomes hard. To consider: an opt-in save or export mode that embeds the final evaluated geometry (3D as STEP, 2D as flat paths) beside the program. It would be marked derived and stamped with its input hash, and Graven ignores it and rebuilds on open. It is a deliberate exception to "derived data is never saved".
+- **File names (tentative, open).** The owner suggested two formats: `.gnf` (Graven native format) for the action program and `.gxf` (Graven export format) for the mode with embedded geometry. Parts are `.graven` today. The `.gxf` extension is already used, by Geosoft's grid exchange format and by SMPTE's GXF video format. One shape for the export: a plain zip container like 3MF, holding the actions, STEP, SVG and a manifest.
 - **Open:** how the checkpoint and appended segments (above) map onto a program whose entries change in place, and whether undo history stays in the file.
 
 ## Autosave, recovery and other writers (built)
