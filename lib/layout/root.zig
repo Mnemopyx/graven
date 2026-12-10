@@ -8,7 +8,7 @@
 pub const model = @import("model.zig");
 pub const tags = @import("tags.zig");
 pub const keys = @import("graven_keys");
-pub const units = @import("graven_constraint").units;
+pub const units = @import("zparades_constraint").units;
 pub const names = @import("names.zig");
 pub const place = @import("place.zig");
 pub const art = @import("art.zig");

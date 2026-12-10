@@ -113,18 +113,18 @@ pub const Fill = struct {
 };
 
 /// Part of a sketch's curve, between two points on it (`sketch.pieces`).
-pub const Piece = @import("graven_sketch").pieces.Piece;
+pub const Piece = @import("zparades_sketch").pieces.Piece;
 
 /// A sketch's geometry inked: drawn as a stroke in a stroke style.
 pub const Ink = struct {
     /// The geometry, in the figure's sketch.
     geom: u32,
     /// Which of its curves (a macro's ring or border, by index).
-    part: @import("graven_sketch").Part = .{},
+    part: @import("zparades_sketch").Part = .{},
     /// The piece of it inked, between these points on it (both null:
     /// the whole of it).
-    from: ?@import("graven_sketch").PointRef = null,
-    to: ?@import("graven_sketch").PointRef = null,
+    from: ?@import("zparades_sketch").PointRef = null,
+    to: ?@import("zparades_sketch").PointRef = null,
     /// Its stroke style (`Model.stroke_styles`).
     style: @import("model.zig").ObjectId,
 

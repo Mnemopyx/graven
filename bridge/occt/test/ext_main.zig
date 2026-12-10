@@ -9,7 +9,7 @@
 
 const std = @import("std");
 const c = @import("wamr");
-const occt = @import("occt_topo");
+const occt = @import("zparades_occt");
 const wasm_geom = @import("wasm_geom");
 
 const ext = @embedFile("gridfinity_wasm");

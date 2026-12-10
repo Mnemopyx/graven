@@ -546,7 +546,7 @@ fn spaceKey(si: usize) u64 {
 /// result back in its own frame with what the projections kept for it,
 /// cached under `key`. A projection that fails is passed over.
 fn projectSpace(si: usize, key: u64) void {
-    const occt_topo = wasm_widgets.wasm_geom.occt_topo;
+    const zparades_occt = wasm_widgets.wasm_geom.zparades_occt;
     const sp = doc.state.model.spaces.items[si];
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
@@ -572,13 +572,13 @@ fn projectSpace(si: usize, key: u64) void {
             for (v, idx.items) |*d, gi| d.* = std.mem.indexOfScalar(ObjectId, p.targets, gens[gi].id) != null;
             break :blk v;
         };
-        const mode: occt_topo.ProjectMode = switch (p.mode) {
+        const mode: zparades_occt.ProjectMode = switch (p.mode) {
             .first_hit => .first_hit,
             .through => .through,
             .single_wall => .single_wall,
             .follow => .follow,
         };
-        const r = occt_topo.project(a, @ptrCast(solids.items), chosen, .{ .o = p.origin, .x = p.x, .n = p.normal }, fs, mode, p.depth orelse std.math.inf(f64), p.raise) catch {
+        const r = zparades_occt.project(a, @ptrCast(solids.items), chosen, .{ .o = p.origin, .x = p.x, .n = p.normal }, fs, mode, p.depth orelse std.math.inf(f64), p.raise) catch {
             std.log.warn("projection {s} failed", .{p.name});
             continue;
         };

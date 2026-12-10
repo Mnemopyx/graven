@@ -6,7 +6,7 @@
 //! `solids.extrude`), through the "wasm" interface's session, which holds
 //! the values, checks the extension's granted domains and the handles,
 //! and fills the host's parameters (the 3D engine: OCCT through the
-//! direct bindings, `occt_topo.Engine`). A module holds `u32` handles (`rpc.Session.
+//! direct bindings, `zparades_occt.Engine`). A module holds `u32` handles (`rpc.Session.
 //! narrow`: an index and a generation, so a handle used after `release` is
 //! refused, not taken for another shape). Every call returns a status
 //! (`Status`); results go through out-pointers in the module's memory,
@@ -15,7 +15,7 @@
 //!
 //!   round_rect(cx, cy, w, h, r, *wire)      a rounded rectangle's wire
 //!   path_new(*path)                         a path drawn step by step
-//!                                           through lib/topo's builder:
+//!                                           through zparades' builder:
 //!   path_move(path, x, y)                     its start
 //!   path_line(path, x, y)                     a line to a point
 //!   path_arc_centre(path, cx, cy, x, y, cw)   an arc about a centre to a
@@ -58,12 +58,12 @@
 
 const std = @import("std");
 const c = @import("wamr");
-const topo = @import("graven_topo");
-pub const occt_topo = @import("occt_topo");
+const topo = @import("zparades");
+pub const zparades_occt = @import("zparades_occt");
 const rpc = topo.rpc;
 
 /// An OCCT solid, as `Host.take` hands one over.
-pub const Solid = occt_topo.Shape;
+pub const Solid = zparades_occt.Shape;
 
 const Allocator = std.mem.Allocator;
 const Arg = rpc.Arg;
@@ -93,7 +93,7 @@ pub const interface: rpc.Interface = .{ .name = "wasm", .exposes = .initMany(&.{
 /// One module's shapes, and what it gave back.
 pub const Host = struct {
     gpa: Allocator,
-    engine: *occt_topo.Engine,
+    engine: *zparades_occt.Engine,
     session: rpc.Session,
     /// The solid the extension handed over with `result`, Graven's to free.
     result: ?*Solid = null,
@@ -102,14 +102,14 @@ pub const Host = struct {
 
     /// A module's host, granted `granted` (of what `interface` exposes).
     pub fn init(gpa: Allocator, granted: rpc.Domains) Allocator.Error!Host {
-        const e = try gpa.create(occt_topo.Engine);
+        const e = try gpa.create(zparades_occt.Engine);
         e.* = .{ .gpa = gpa };
         return .{ .gpa = gpa, .engine = e, .session = .init(gpa, interface, granted, .{ .solids = e.solids() }) };
     }
 
     pub fn deinit(h: *Host) void {
         h.session.deinit();
-        if (h.result) |r| occt_topo.freeHeap(r);
+        if (h.result) |r| zparades_occt.freeHeap(r);
         h.gpa.destroy(h.engine);
         h.* = undefined;
     }
@@ -306,10 +306,10 @@ fn hRelease(h: u32) Status {
 fn hResult(sh: u32) Status {
     const h = host();
     const s = h.session.takeSolid(h.session.widen(sh)) catch |e| return statusOf("result", e);
-    if (h.result) |r| occt_topo.freeHeap(r);
+    if (h.result) |r| zparades_occt.freeHeap(r);
     // Out of the engine's hands (its allocator) onto the heap Graven frees.
     const moved = h.engine.take(s);
-    h.result = occt_topo.toHeap(moved) catch return h.fail("result: out of memory", .{});
+    h.result = zparades_occt.toHeap(moved) catch return h.fail("result: out of memory", .{});
     return .ok;
 }
 

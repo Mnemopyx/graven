@@ -50,7 +50,7 @@ fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struc
     }
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     const a = arena.allocator();
-    const occt_topo = wasm_widgets.wasm_geom.occt_topo;
+    const zparades_occt = wasm_widgets.wasm_geom.zparades_occt;
     var segs: std.ArrayList(section3d.Seg) = .empty;
     var n: usize = 0;
     const uv = axis.plane();
@@ -59,12 +59,12 @@ fn exactCut(view: usize, si: ?usize, ms: occt3d.Mesh, cut: section3d.Cut) ?struc
         fn f(al: std.mem.Allocator, out: *std.ArrayList(section3d.Seg), s: *occt3d.Solid, off: [3]f64, ax: section3d.Axis, at: f64, plane: [2]usize) bool {
             // The plane in the solid's own frame, its u and v as the
             // section's (`Axis.plane`), and the shift back.
-            const pl: occt_topo.Plane = switch (ax) {
+            const pl: zparades_occt.Plane = switch (ax) {
                 .x => .{ .o = .{ at - off[0], 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } },
                 .y => .{ .o = .{ 0, at - off[1], 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } },
                 .z => .{ .o = .{ 0, 0, at - off[2] }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } },
             };
-            const fs = occt_topo.section(al, s, pl) catch return false;
+            const fs = zparades_occt.section(al, s, pl) catch return false;
             for (fs) |fc| for (0..1 + fc.holes.len) |wi| {
                 const w = if (wi == 0) fc.outer else fc.holes[wi - 1];
                 const pts = geom.grow.flatten(al, w, 0.005) catch continue;

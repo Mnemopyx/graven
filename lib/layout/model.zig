@@ -28,8 +28,8 @@ const figure_ = @import("figure.zig");
 const linked_ = @import("linked.zig");
 pub const process = @import("process.zig");
 pub const manufacture = @import("manufacture.zig");
-pub const sketch_ = @import("graven_sketch");
-pub const topo_ = @import("graven_topo");
+pub const sketch_ = @import("zparades_sketch");
+pub const topo_ = @import("zparades");
 const constrain_ = @import("constrain.zig");
 const edit_ = @import("edit.zig");
 pub const tags_ = @import("tags.zig");
@@ -194,13 +194,13 @@ pub const Constraint = struct {
 };
 
 /// Where a constraint's dimension is drawn, after drafting practice
-/// (`graven_constraint.dimension.Placement`): its line `offset` mm from the
+/// (`zparades_constraint.dimension.Placement`): its line `offset` mm from the
 /// middle of its features (up for a horizontal dimension, left for a
 /// vertical one), its value `text` mm along the line from its middle,
 /// arrows outside, hidden. Saved with it; placement only: it changes
 /// nothing the constraint holds. (An older file's `across` and `along`
 /// are not read: its dimensions come back on their features.)
-pub const ConstraintPlace = @import("graven_constraint").dimension.Placement;
+pub const ConstraintPlace = @import("zparades_constraint").dimension.Placement;
 
 /// A named pen: what a stroke is drawn with (colour, width, caps, joins).
 /// Ink that takes it follows when it changes.
@@ -1373,8 +1373,8 @@ pub const MeasureUnit = struct {
     key: []const u8,
     unit: units_.Unit,
 };
-const units_ = @import("graven_constraint").units;
-const exprs_ = @import("graven_constraint").exprs;
+const units_ = @import("zparades_constraint").units;
+const exprs_ = @import("zparades_constraint").exprs;
 const datasheets_ = @import("datasheets.zig");
 const colour_ = @import("colour.zig");
 
@@ -2039,7 +2039,7 @@ pub const Layer = struct {
 /// A raster image placed in a space at a physical size. Its file (PNG or
 /// JPEG) is stored in the document.
 /// A sketch drawn in a space: its geometry and constraints (see
-/// `graven_sketch`), in its own frame, whose origin sits at `at`.
+/// `zparades_sketch`), in its own frame, whose origin sits at `at`.
 /// A caption of a sketch (the owner, 2026-11-25: captions are the
 /// sketch's): its leader is the sketch's own geometry; the text is held
 /// at the leader's end, in a track made with it (its base: the text
@@ -9386,7 +9386,7 @@ pub const Model = struct {
     }
 
     /// Sheet cells as values outside an expression table
-    /// (`graven_constraint.exprs.Outside`): a name found is kept by its
+    /// (`zparades_constraint.exprs.Outside`): a name found is kept by its
     /// handle, its value read from the document when asked.
     pub const CellOutside = struct {
         m: *const Model,

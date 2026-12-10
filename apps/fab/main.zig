@@ -4,7 +4,7 @@
 const std = @import("std");
 const layout = @import("graven_layout");
 const folders = @import("graven_fonts_folders");
-const occt = @import("occt_topo");
+const occt = @import("zparades_occt");
 const fab = @import("occt_fab");
 
 const usage =

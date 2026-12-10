@@ -1664,7 +1664,7 @@ pub fn skDimLabel(tb: []u8, c: skl.Constraint) []const u8 {
 }
 
 /// A radius or diameter drawn after drafting practice
-/// (`graven_constraint`'s `radial`), in screen sizes: its line through or
+/// (`zparades_constraint`'s `radial`), in screen sizes: its line through or
 /// from the centre, arrowheads on the curve, the value along it.
 pub fn drawRound(area: dvui.Rect.Physical, at: geom.Point, m: cdim.Round, place: cdim.Placement, text: []const u8, colour: dvui.Color, hot: bool) void {
     const it = struct {
@@ -1689,7 +1689,7 @@ pub fn drawRound(area: dvui.Rect.Physical, at: geom.Point, m: cdim.Round, place:
 }
 
 /// What a sketch distance measures, for drawing it after drafting practice
-/// (`graven_constraint`'s dimensions): a horizontal or vertical distance
+/// (`zparades_constraint`'s dimensions): a horizontal or vertical distance
 /// along its axis, its line placed up or left; an aligned one along the
 /// points' join, placed to its left.
 pub fn skDimMeasure(s: *const skl.Sketch, c: skl.Constraint) ?cdim.Measure {

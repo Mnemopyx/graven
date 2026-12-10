@@ -11,7 +11,7 @@ const place = @import("place.zig");
 const art = @import("art.zig");
 const manufacture = model.manufacture;
 const geom = @import("graven_geom");
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 const Allocator = std.mem.Allocator;
 
 pub const Step = struct {

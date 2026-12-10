@@ -9,7 +9,7 @@
 //! equation in one axis, and the axes solve apart.
 //!
 //! Each feature is a point of basic geometry, and each constraint one of
-//! `graven_constraint`'s on those points, solved there (see `solve`).
+//! `zparades_constraint`'s on those points, solved there (see `solve`).
 //!
 //! Constraints hold exactly. Within them, things move as little as they
 //! can, and what a constraint was applied to (its end `a`) moves before
@@ -29,7 +29,7 @@ const std = @import("std");
 const geom = @import("graven_geom");
 const model = @import("model.zig");
 const native = @import("native.zig");
-const gc = @import("graven_constraint");
+const gc = @import("zparades_constraint");
 
 const Allocator = std.mem.Allocator;
 const Model = model.Model;
@@ -586,7 +586,7 @@ pub fn featureInSpace(m: *const Model, parent: Parent, end: model.ConstraintEnd)
 }
 
 /// What constraint `c`'s dimension measures, for drawing it after drafting
-/// practice (`graven_constraint.dimension`), in its workspace's
+/// practice (`zparades_constraint.dimension`), in its workspace's
 /// coordinates: from end `b`'s feature to end `a`'s, each an edge with its
 /// extent across (a construction line's without end, a point's none).
 /// Null for equal sizes (drawn as marks) and for what cannot be measured.
@@ -651,7 +651,7 @@ fn acrossOf(m: *const Model, parent: Parent, end: model.ConstraintEnd, vertical:
 /// Solves every constraint, moving and resizing objects to meet them;
 /// appends what cannot be met to `issues` when given.
 ///
-/// Constraints act on basic geometry (`graven_constraint`; the owner,
+/// Constraints act on basic geometry (`zparades_constraint`; the owner,
 /// 2026-11-24): each end is a point, its feature's place in its
 /// workspace's coordinates. On a constrained object (an end `a`) that
 /// place is an affine form over the object's unknowns on the axis (its

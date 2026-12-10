@@ -1,14 +1,14 @@
 //! Planar geometry: Graven's operations on the topology library's curves
-//! (points, affine transforms, segments and contours: lib/topo/curve.zig).
+//! (points, affine transforms, segments and contours: lib/zparades/curve.zig).
 //!
 //! Units are whatever the caller works in: font units for glyph outlines,
 //! mm once placed. Coordinates are f64; y points up.
 
 const std = @import("std");
-/// The basic types live in the topology library (lib/topo/curve.zig, the
+/// The basic types live in the topology library (lib/zparades/curve.zig, the
 /// owner 2026-12-07: Graven's geometry folds into it); re-exported here so
 /// the rest of Graven keeps writing `geom.Point`.
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 const curve = topo.curve;
 
 pub const spring = @import("spring.zig");

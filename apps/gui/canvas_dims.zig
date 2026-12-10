@@ -65,7 +65,7 @@ pub fn alongPlace(a: dvui.Point.Physical, b: dvui.Point.Physical, t: f32) stroke
 // it, the line); a click selects the constraint, Delete removes it.
 
 /// A layout dimension as drawn: what it measures and its drafting
-/// geometry (workspace mm, `graven_constraint.dimension`), and whether its
+/// geometry (workspace mm, `zparades_constraint.dimension`), and whether its
 /// features coincide on screen (an alignment, drawn as a double bar).
 pub const DimGeom = struct { ms: sketch_ops.cdim.Measure, d: sketch_ops.cdim.Drawn, aligned: bool };
 

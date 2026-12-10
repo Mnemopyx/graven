@@ -5,8 +5,8 @@
 //! bindings). No 3D booleans: the colours cannot overlap.
 
 const std = @import("std");
-const occt = @import("occt_topo");
-const topo = @import("graven_topo");
+const occt = @import("zparades_occt");
+const topo = @import("zparades");
 const layout = @import("graven_layout");
 const solid = occt.solid;
 const Allocator = std.mem.Allocator;
@@ -66,7 +66,7 @@ pub fn noted(e: anyerror) Error {
 }
 
 /// Builds `slabs`: one solid (a compound of swept faces) per colour, as a
-/// block (`layout.fab.program`) run on OCCT (`occt_topo.Engine`). `a` holds
+/// block (`layout.fab.program`) run on OCCT (`zparades_occt.Engine`). `a` holds
 /// temporary geometry and the messages; the parts are allocated from `gpa`
 /// (free with `Result.deinit`).
 pub fn build(gpa: Allocator, a: Allocator, slabs: []const layout.fab.Slab, opts: struct {

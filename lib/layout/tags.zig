@@ -14,7 +14,7 @@
 //! is output (ink, panels), never by them.
 
 const std = @import("std");
-const sketch = @import("graven_sketch");
+const sketch = @import("zparades_sketch");
 
 /// The kinds. Stored by number in a layer's mask: add new ones at the end.
 pub const Tag = enum(u5) {

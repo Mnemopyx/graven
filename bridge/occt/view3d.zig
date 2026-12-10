@@ -6,7 +6,7 @@
 //! build, decided 2026-12-01).
 
 const std = @import("std");
-const occt = @import("occt_topo");
+const occt = @import("zparades_occt");
 const solid = occt.solid;
 const layout = @import("graven_layout");
 const fab = @import("fab.zig");
