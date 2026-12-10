@@ -68,7 +68,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         // The third round: fillet 2 and the finger notch.
         const fillet: f64 = @min(run, 2);
         const notch: u32 = @intFromBool(run == 3);
-        var host = wasm_geom.Host.init(std.heap.page_allocator);
+        var host = try wasm_geom.Host.init(std.heap.page_allocator, wasm_geom.interface.exposes);
         defer host.deinit();
         wasm_geom.current = &host;
         const fb: [2]u32 = @bitCast(fillet);

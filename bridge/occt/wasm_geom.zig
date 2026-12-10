@@ -1,11 +1,17 @@
 //! Geometry for Wasm extensions (blueprint, "Geometry API for extensions";
-//! the owner, 2026-12-06): host functions in import module "graven_geom"
-//! over lib/topo and OCCT. Shapes stay on the host; a module holds `u32`
-//! handles into its host's table (an index and a generation, so a handle
-//! used after `release` is refused, not taken for another shape). Every
-//! call returns a status (`Status`); results go through out-pointers in
-//! the module's memory, checked against its bounds. Freeing the host frees
-//! everything the module left in its table.
+//! the owner, 2026-12-06): host functions in import module "graven_geom".
+//! Each is a thin adapter onto the library's remote calls (`topo.rpc`, the
+//! owner, 2026-12-10): the call goes to the bound function of the same
+//! name in `topo.block.api` (`face` → `geom.face`, `extrude` →
+//! `solids.extrude`), through the "wasm" interface's session, which holds
+//! the values, checks the extension's granted domains and the handles,
+//! and fills the host's parameters (the 3D engine: the shim's,
+//! `occt_topo.ShimSolids`). A module holds `u32` handles (`rpc.Session.
+//! narrow`: an index and a generation, so a handle used after `release` is
+//! refused, not taken for another shape). Every call returns a status
+//! (`Status`); results go through out-pointers in the module's memory,
+//! checked against its bounds. Freeing the host frees everything the
+//! module left in its table.
 //!
 //!   round_rect(cx, cy, w, h, r, *wire)      a rounded rectangle's wire
 //!   path_new(*path)                         a path drawn step by step
@@ -55,11 +61,13 @@ const c = @import("wamr");
 const occt = @import("occt_shim");
 const topo = @import("graven_topo");
 pub const occt_topo = @import("occt_topo");
+const rpc = topo.rpc;
 
 /// An OCCT solid, as `Host.take` hands one over.
 pub const Solid = occt.os_solid;
 
 const Allocator = std.mem.Allocator;
+const Arg = rpc.Arg;
 
 pub const Status = enum(i32) {
     ok = 0,
@@ -73,43 +81,37 @@ pub const Status = enum(i32) {
     bad_pointer = 4,
     /// The table is full (`max_handles`).
     full = 5,
+    /// The extension was not granted the function's domain (`error` names
+    /// it).
+    not_granted = 6,
 };
 
 pub const max_handles = 1 << 16;
 
-const Value = union(enum) {
-    empty,
-    wire: topo.Wire,
-    face: topo.Face,
-    solid: *occt.os_solid,
-    path: *topo.Builder,
-    /// Several faces (a section).
-    faces: []const topo.Face,
-};
-
-const Entry = struct { gen: u16 = 0, v: Value = .empty };
+/// The remote interface Wasm extensions call through, and what it offers.
+pub const interface: rpc.Interface = .{ .name = "wasm", .exposes = .initMany(&.{ .geometry_2d, .solids }) };
 
 /// One module's shapes, and what it gave back.
 pub const Host = struct {
-    arena: std.heap.ArenaAllocator,
-    entries: std.ArrayList(Entry) = .empty,
+    gpa: Allocator,
+    engine: *occt_topo.ShimSolids,
+    session: rpc.Session,
     /// The solid the extension handed over with `result`, Graven's to free.
     result: ?*occt.os_solid = null,
     err: [256]u8 = undefined,
     err_len: usize = 0,
 
-    pub fn init(gpa: Allocator) Host {
-        return .{ .arena = .init(gpa) };
+    /// A module's host, granted `granted` (of what `interface` exposes).
+    pub fn init(gpa: Allocator, granted: rpc.Domains) Allocator.Error!Host {
+        const e = try gpa.create(occt_topo.ShimSolids);
+        e.* = .{ .gpa = gpa };
+        return .{ .gpa = gpa, .engine = e, .session = .init(gpa, interface, granted, .{ .solids = e.solids() }) };
     }
 
     pub fn deinit(h: *Host) void {
-        for (h.entries.items) |e| switch (e.v) {
-            .solid => |so| occt.os_solid_free(so),
-            .path => |b| b.deinit(),
-            else => {},
-        };
+        h.session.deinit();
         if (h.result) |r| occt.os_solid_free(r);
-        h.arena.deinit();
+        h.gpa.destroy(h.engine);
         h.* = undefined;
     }
 
@@ -121,33 +123,7 @@ pub const Host = struct {
 
     /// Shapes the module still holds.
     pub fn live(h: *const Host) usize {
-        var n: usize = 0;
-        for (h.entries.items) |e| n += @intFromBool(e.v != .empty);
-        return n;
-    }
-
-    fn put(h: *Host, v: Value) error{ OutOfMemory, Full }!u32 {
-        const a = h.arena.allocator();
-        for (h.entries.items, 0..) |*e, i| if (e.v == .empty) {
-            e.gen +%= 1;
-            e.v = v;
-            return handle(i, e.gen);
-        };
-        if (h.entries.items.len >= max_handles) return error.Full;
-        try h.entries.append(a, .{ .gen = 1, .v = v });
-        return handle(h.entries.items.len - 1, 1);
-    }
-
-    fn handle(i: usize, gen: u16) u32 {
-        return (@as(u32, gen) << 16) | @as(u32, @intCast(i + 1));
-    }
-
-    fn get(h: *Host, hd: u32) ?*Entry {
-        const i = hd & 0xffff;
-        if (i == 0 or i > h.entries.items.len) return null;
-        const e = &h.entries.items[i - 1];
-        if (e.gen != @as(u16, @truncate(hd >> 16)) or e.v == .empty) return null;
-        return e;
+        return h.session.live();
     }
 
     fn fail(h: *Host, comptime fmt: []const u8, args: anytype) Status {
@@ -170,301 +146,169 @@ const OutF64 = struct { p: *align(1) f64 };
 const F64s = struct { s: []align(1) const f64 };
 const Buf = struct { s: []u8 };
 
-fn wire(hd: u32) error{ Bad, Wrong }!topo.Wire {
-    const e = host().get(hd) orelse return error.Bad;
-    return switch (e.v) {
-        .wire => |w| w,
-        else => error.Wrong,
-    };
+/// A module's handle as the session's.
+fn hd(x: u32) Arg {
+    return .{ .handle = host().session.widen(x) };
 }
 
-fn face(hd: u32) error{ Bad, Wrong }!topo.Face {
-    const e = host().get(hd) orelse return error.Bad;
-    return switch (e.v) {
-        .face => |f| f,
-        else => error.Wrong,
-    };
+/// Numbers from the module's memory, copied (aligned) into the session.
+fn nums(p: F64s) error{OutOfMemory}!Arg {
+    const ns = try host().session.arena.allocator().alloc(f64, p.s.len);
+    for (ns, p.s) |*d, v| d.* = v;
+    return .{ .nums = ns };
 }
 
-fn solid(hd: u32) error{ Bad, Wrong }!*occt.os_solid {
-    const e = host().get(hd) orelse return error.Bad;
-    return switch (e.v) {
-        .solid => |s| s,
-        else => error.Wrong,
-    };
-}
-
-fn status(err: anyerror) Status {
+/// The status for a remote call's error, its message kept for `error`.
+fn statusOf(name: []const u8, err: rpc.Error) Status {
+    const h = host();
     return switch (err) {
-        error.Bad => .bad_handle,
-        error.Wrong => .wrong_kind,
-        error.Full => .full,
-        else => .failed,
+        error.BadHandle => .bad_handle,
+        error.WrongKind => .wrong_kind,
+        error.NotGranted, error.NotExposed => blk: {
+            _ = h.fail("{s}: not granted to this extension", .{name});
+            break :blk .not_granted;
+        },
+        error.Failed => blk: {
+            var buf: [200]u8 = undefined;
+            break :blk h.fail("{s}: {s}", .{ name, h.session.message(&buf) });
+        },
+        else => h.fail("{s}: {s}", .{ name, @errorName(err) }),
     };
 }
 
-fn give(v: Value, out: OutU32) Status {
-    const hd = host().put(v) catch |e| {
-        if (v == .solid) occt.os_solid_free(v.solid);
-        return status(e);
+fn call(comptime name: []const u8, args: []const Arg) rpc.Error!rpc.Result {
+    return host().session.callAny(name, args);
+}
+
+/// A call whose result is a new handle, written to `out`.
+fn toHandle(comptime name: []const u8, args: []const Arg, out: OutU32) Status {
+    const r = call(name, args) catch |e| return statusOf(name, e);
+    const n = rpc.Session.narrow(r.handle) orelse {
+        host().session.release(r.handle) catch {};
+        return .full;
     };
-    out.p.* = hd;
+    out.p.* = n;
     return .ok;
 }
 
-fn occtFailed(what: []const u8) Status {
-    return host().fail("{s}: {s}", .{ what, std.mem.span(occt.os_last_error()) });
+/// A call that changes what a handle holds (a path's step).
+fn toNone(comptime name: []const u8, args: []const Arg) Status {
+    _ = call(name, args) catch |e| return statusOf(name, e);
+    return .ok;
+}
+
+fn toNum(comptime name: []const u8, args: []const Arg) rpc.Error!f64 {
+    return (try call(name, args)).num;
 }
 
 fn hRoundRect(cx: f64, cy: f64, w: f64, h: f64, r: f64, out: OutU32) Status {
-    if (!(w > 0 and h > 0)) return host().fail("round_rect: width and height must be above 0", .{});
-    const wr = topo.roundRect(host().arena.allocator(), cx, cy, w, h, r, 0) catch return host().fail("round_rect: could not be made", .{});
-    return give(.{ .wire = wr }, out);
-}
-
-fn path(hd: u32) error{ Bad, Wrong }!*topo.Builder {
-    const e = host().get(hd) orelse return error.Bad;
-    return switch (e.v) {
-        .path => |b| b,
-        else => error.Wrong,
-    };
-}
-
-fn at(x: f64, y: f64) topo.builder.At {
-    return .at(x, y);
+    return toHandle("geom.round_rect", &.{ .{ .num = cx }, .{ .num = cy }, .{ .num = w }, .{ .num = h }, .{ .num = r } }, out);
 }
 
 fn hPathNew(out: OutU32) Status {
-    const h = host();
-    const a = h.arena.allocator();
-    const b = a.create(topo.Builder) catch return .failed;
-    // Keys: the path's edges are named by step, under a key per path.
-    b.* = .init(a, (@as(u64, h.entries.items.len) + 1) << 16);
-    return give(.{ .path = b }, out);
+    return toHandle("geom.path_new", &.{}, out);
 }
-
-fn step(ph: u32, comptime f: anytype, args: anytype) Status {
-    const b = path(ph) catch |e| return status(e);
-    _ = @call(.auto, f, .{b} ++ args);
-    return .ok;
-}
-
 fn hPathMove(ph: u32, x: f64, y: f64) Status {
-    return step(ph, topo.Builder.moveTo, .{at(x, y)});
+    return toNone("geom.path_move", &.{ hd(ph), .{ .num = x }, .{ .num = y } });
 }
 fn hPathLine(ph: u32, x: f64, y: f64) Status {
-    return step(ph, topo.Builder.lineTo, .{at(x, y)});
+    return toNone("geom.path_line", &.{ hd(ph), .{ .num = x }, .{ .num = y } });
 }
 fn hPathArcCentre(ph: u32, cx: f64, cy: f64, x: f64, y: f64, cw: u32) Status {
-    return step(ph, topo.Builder.arcCentre, .{ at(cx, cy), at(x, y), if (cw != 0) topo.builder.Turn.cw else .ccw });
+    return toNone("geom.path_arc_centre", &.{ hd(ph), .{ .num = cx }, .{ .num = cy }, .{ .num = x }, .{ .num = y }, .{ .word = if (cw != 0) "cw" else "ccw" } });
 }
 fn hPathArcThrough(ph: u32, tx: f64, ty: f64, x: f64, y: f64) Status {
-    return step(ph, topo.Builder.arcThrough, .{ at(tx, ty), at(x, y) });
+    return toNone("geom.path_arc_through", &.{ hd(ph), .{ .num = tx }, .{ .num = ty }, .{ .num = x }, .{ .num = y } });
 }
 fn hPathTangentArc(ph: u32, x: f64, y: f64) Status {
-    return step(ph, topo.Builder.tangentArcTo, .{at(x, y)});
+    return toNone("geom.path_tangent_arc", &.{ hd(ph), .{ .num = x }, .{ .num = y } });
 }
 fn hPathCubic(ph: u32, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) Status {
-    return step(ph, topo.Builder.cubicTo, .{ at(x1, y1), at(x2, y2), at(x, y) });
+    return toNone("geom.path_cubic", &.{ hd(ph), .{ .num = x1 }, .{ .num = y1 }, .{ .num = x2 }, .{ .num = y2 }, .{ .num = x }, .{ .num = y } });
 }
 fn hPathClose(ph: u32) Status {
-    return step(ph, topo.Builder.close, .{});
+    return toNone("geom.path_close", &.{hd(ph)});
 }
-
 fn hPathWire(ph: u32, out: OutU32) Status {
-    const b = path(ph) catch |e| return status(e);
-    const p = b.path() catch |e| return host().fail("path: {s}", .{@errorName(e)});
-    const w = p.wire(host().arena.allocator(), .none) catch |e| return host().fail("path_wire: {s}", .{@errorName(e)});
-    return give(.{ .wire = w }, out);
+    return toHandle("geom.path_wire", &.{hd(ph)}, out);
 }
 
 fn hPolygon(pts: F64s, out: OutU32) Status {
-    const a = host().arena.allocator();
-    const n = pts.s.len / 2;
-    if (n < 3) return host().fail("polygon: needs 3 points or more", .{});
-    const es = a.alloc(topo.Edge, n) catch return .failed;
-    for (es, 0..) |*e, i| {
-        const j = (i + 1) % n;
-        e.* = .line(.{ .x = pts.s[2 * i], .y = pts.s[2 * i + 1] }, .{ .x = pts.s[2 * j], .y = pts.s[2 * j + 1] }, .{ .key = i });
-    }
-    const w = topo.Wire.init(a, es) catch return host().fail("polygon: its points do not join", .{});
-    const f = topo.Face.fromWire(a, w) catch return host().fail("polygon: not a face", .{});
-    return give(.{ .face = f }, out);
+    const a = nums(pts) catch return .failed;
+    return toHandle("geom.polygon", &.{a}, out);
 }
 
 fn hFace(wh: u32, out: OutU32) Status {
-    const w = wire(wh) catch |e| return status(e);
-    const f = topo.Face.fromWire(host().arena.allocator(), w) catch return host().fail("face: the wire is not closed", .{});
-    return give(.{ .face = f }, out);
+    return toHandle("geom.face", &.{ hd(wh), .{ .handles = &.{} } }, out);
 }
 
 fn hSweep(fh: u32, wh: u32, out: OutU32) Status {
-    const f = face(fh) catch |e| return status(e);
-    const w = wire(wh) catch |e| return status(e);
-    const s = occt_topo.sweep(host().arena.allocator(), f, w) catch return occtFailed("sweep");
-    return give(.{ .solid = s }, out);
+    return toHandle("solids.sweep", &.{ hd(fh), hd(wh) }, out);
 }
 
 fn hExtrude(fh: u32, z0: f64, z1: f64, out: OutU32) Status {
-    const f = face(fh) catch |e| return status(e);
-    if (!(z1 > z0)) return host().fail("extrude: z1 must be above z0", .{});
-    const a = host().arena.allocator();
-    const cs = a.alloc(occt.os_contour, 1 + f.holes.len) catch return .failed;
-    for (cs, 0..) |*ct, i| {
-        const w = if (i == 0) f.outer else f.holes[i - 1];
-        const segs = occt_topo.toSegs(a, w) catch return .failed;
-        ct.* = .{ .segs = segs.ptr, .count = segs.len };
-    }
-    var s: ?*occt.os_solid = null;
-    if (occt.os_solid_extrude_face(cs.ptr, cs.len, z0, z1, &s) != occt.OS_OK) return occtFailed("extrude");
-    return give(.{ .solid = s.? }, out);
-}
-
-fn binary(comptime which: enum { fuse, cut, common }, ah: u32, bh: u32, out: OutU32) Status {
-    const a = solid(ah) catch |e| return status(e);
-    const b = solid(bh) catch |e| return status(e);
-    var s: ?*occt.os_solid = null;
-    const rc = switch (which) {
-        .fuse => occt.os_solid_fuse(&[_]*const occt.os_solid{ a, b }, 2, &s),
-        .cut => occt.os_solid_cut(a, b, &s),
-        .common => occt.os_solid_common(a, b, &s),
-    };
-    if (rc != occt.OS_OK) return occtFailed(@tagName(which));
-    return give(.{ .solid = s.? }, out);
+    return toHandle("solids.extrude", &.{ hd(fh), .{ .num = z0 }, .{ .num = z1 } }, out);
 }
 
 fn hFuse(a: u32, b: u32, out: OutU32) Status {
-    return binary(.fuse, a, b, out);
+    return toHandle("solids.fuse", &.{ hd(a), hd(b) }, out);
 }
 fn hCut(a: u32, b: u32, out: OutU32) Status {
-    return binary(.cut, a, b, out);
+    return toHandle("solids.cut", &.{ hd(a), hd(b) }, out);
 }
 fn hCommon(a: u32, b: u32, out: OutU32) Status {
-    return binary(.common, a, b, out);
+    return toHandle("solids.common", &.{ hd(a), hd(b) }, out);
 }
 
 fn hTranslate(sh: u32, dx: f64, dy: f64, dz: f64, out: OutU32) Status {
-    const s = solid(sh) catch |e| return status(e);
-    var m: ?*occt.os_solid = null;
-    if (occt.os_solid_translate(s, dx, dy, dz, &m) != occt.OS_OK) return occtFailed("translate");
-    return give(.{ .solid = m.? }, out);
-}
-
-fn rounding(comptime chamfer: bool, sh: u32, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, size: f64, out: OutU32) Status {
-    const what = if (chamfer) "chamfer_in" else "fillet_in";
-    const s = solid(sh) catch |e| return status(e);
-    if (!(size > 0)) return host().fail("{s}: the size must be above 0", .{what});
-    var info: [*c]occt.os_edge_info = null;
-    var n: usize = 0;
-    if (occt.os_solid_edges(s, &info, &n) != occt.OS_OK) return occtFailed(what);
-    defer occt.os_mem_free(info);
-    const a = host().arena.allocator();
-    var picked: std.ArrayList(c_uint) = .empty;
-    const lo = [3]f64{ @min(x0, x1), @min(y0, y1), @min(z0, z1) };
-    const hi = [3]f64{ @max(x0, x1), @max(y0, y1), @max(z0, z1) };
-    const tol = 1e-6;
-    for (0..n) |i| {
-        const e = info[i];
-        if (e.degenerate != 0) continue;
-        const inside = for ([_][3]f64{ e.a, e.b, e.mid }) |p| {
-            if (!(p[0] >= lo[0] - tol and p[0] <= hi[0] + tol and p[1] >= lo[1] - tol and p[1] <= hi[1] + tol and p[2] >= lo[2] - tol and p[2] <= hi[2] + tol)) break false;
-        } else true;
-        if (inside) picked.append(a, @intCast(i)) catch return .failed;
-    }
-    if (picked.items.len == 0) return host().fail("{s}: no edges lie in the box", .{what});
-    var m: ?*occt.os_solid = null;
-    const rc = if (chamfer)
-        occt.os_solid_chamfer(s, picked.items.ptr, picked.items.len, size, &m)
-    else
-        occt.os_solid_fillet(s, picked.items.ptr, picked.items.len, size, &m);
-    if (rc != occt.OS_OK) return occtFailed(what);
-    return give(.{ .solid = m.? }, out);
+    return toHandle("solids.translate", &.{ hd(sh), .{ .num = dx }, .{ .num = dy }, .{ .num = dz } }, out);
 }
 
 fn hFilletIn(sh: u32, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, r: f64, out: OutU32) Status {
-    return rounding(false, sh, x0, y0, z0, x1, y1, z1, r, out);
+    return toHandle("solids.fillet_in", &.{ hd(sh), .{ .num = x0 }, .{ .num = y0 }, .{ .num = z0 }, .{ .num = x1 }, .{ .num = y1 }, .{ .num = z1 }, .{ .num = r } }, out);
 }
 fn hChamferIn(sh: u32, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, d: f64, out: OutU32) Status {
-    return rounding(true, sh, x0, y0, z0, x1, y1, z1, d, out);
-}
-
-fn plane(p: F64s) ?occt_topo.Plane {
-    if (p.s.len != 9) return null;
-    var out: occt_topo.Plane = undefined;
-    for (0..3) |k| {
-        out.o[k] = p.s[k];
-        out.x[k] = p.s[3 + k];
-        out.n[k] = p.s[6 + k];
-    }
-    return out;
-}
-
-fn facesOf(hd: u32) error{ Bad, Wrong }![]const topo.Face {
-    const e = host().get(hd) orelse return error.Bad;
-    return switch (e.v) {
-        .face => |*f| @as(*const [1]topo.Face, f),
-        .faces => |fs| fs,
-        else => error.Wrong,
-    };
+    return toHandle("solids.chamfer_in", &.{ hd(sh), .{ .num = x0 }, .{ .num = y0 }, .{ .num = z0 }, .{ .num = x1 }, .{ .num = y1 }, .{ .num = z1 }, .{ .num = d } }, out);
 }
 
 fn hSection(sh: u32, p: F64s, out: OutU32) Status {
-    const s = solid(sh) catch |e| return status(e);
-    const pl = plane(p) orelse return host().fail("section: a plane is 9 numbers", .{});
-    const fs = occt_topo.section(host().arena.allocator(), s, pl) catch return occtFailed("section");
-    return give(.{ .faces = fs }, out);
+    if (p.s.len != 9) return host().fail("section: a plane is 9 numbers", .{});
+    const pl = nums(p) catch return .failed;
+    return toHandle("solids.section", &.{ hd(sh), pl }, out);
 }
 
-fn hFacesCount(hd: u32, out: OutU32) Status {
-    const fs = facesOf(hd) catch |e| return status(e);
-    out.p.* = @intCast(fs.len);
+fn hFacesCount(fh: u32, out: OutU32) Status {
+    const n = toNum("geom.faces_count", &.{hd(fh)}) catch |e| return statusOf("faces_count", e);
+    out.p.* = @intFromFloat(n);
     return .ok;
 }
 
-fn hArea(hd: u32, out: OutF64) Status {
-    const fs = facesOf(hd) catch |e| return status(e);
-    var a: f64 = 0;
-    for (fs) |f| a += @abs(f.area());
-    out.p.* = a;
+fn hArea(fh: u32, out: OutF64) Status {
+    out.p.* = toNum("geom.area", &.{hd(fh)}) catch |e| return statusOf("area", e);
     return .ok;
 }
 
 fn hCutFaces(sh: u32, p: F64s, fh: u32, d0: f64, d1: f64, out: OutU32) Status {
-    const s = solid(sh) catch |e| return status(e);
-    const pl = plane(p) orelse return host().fail("cut_faces: a plane is 9 numbers", .{});
-    const fs = facesOf(fh) catch |e| return status(e);
-    if (!(d1 > d0)) return host().fail("cut_faces: d1 must be beyond d0", .{});
-    const m = occt_topo.cutFaces(host().arena.allocator(), s, pl, fs, d0, d1) catch return occtFailed("cut_faces");
-    return give(.{ .solid = m }, out);
+    if (p.s.len != 9) return host().fail("cut_faces: a plane is 9 numbers", .{});
+    const pl = nums(p) catch return .failed;
+    return toHandle("solids.cut_faces", &.{ hd(sh), pl, hd(fh), .{ .num = d0 }, .{ .num = d1 } }, out);
 }
 
 fn hVolume(sh: u32, out: OutF64) Status {
-    const s = solid(sh) catch |e| return status(e);
-    var v: f64 = 0;
-    if (occt.os_solid_props(s, &v, null) != occt.OS_OK) return occtFailed("volume");
-    out.p.* = v;
+    out.p.* = toNum("solids.volume", &.{hd(sh)}) catch |e| return statusOf("volume", e);
     return .ok;
 }
 
-fn hRelease(hd: u32) Status {
-    const e = host().get(hd) orelse return .bad_handle;
-    switch (e.v) {
-        .solid => |so| occt.os_solid_free(so),
-        .path => |b| b.deinit(),
-        else => {},
-    }
-    // Wires and faces live in the host's arena until it goes.
-    e.v = .empty;
+fn hRelease(h: u32) Status {
+    host().session.release(host().session.widen(h)) catch |e| return statusOf("release", e);
     return .ok;
 }
 
 fn hResult(sh: u32) Status {
     const h = host();
-    const e = h.get(sh) orelse return .bad_handle;
-    if (e.v != .solid) return .wrong_kind;
+    const s = h.session.takeSolid(h.session.widen(sh)) catch |e| return statusOf("result", e);
     if (h.result) |r| occt.os_solid_free(r);
-    h.result = e.v.solid;
-    e.v = .empty;
+    h.result = occt_topo.shimSolid(s);
     return .ok;
 }
 

@@ -671,7 +671,9 @@ fn start(x: *Ext) void {
     if (x.inst == null) return fail(x, std.mem.sliceTo(&err_buf, 0));
     x.env = c.wasm_runtime_create_exec_env(x.inst, 64 * 1024);
     if (x.env == null) return fail(x, "no execution environment");
-    x.geom = .init(std.heap.page_allocator);
+    // Every domain the "wasm" interface exposes, until extensions are
+    // granted scopes one by one (blueprint, extension permissions).
+    x.geom = wasm_geom.Host.init(std.heap.page_allocator, wasm_geom.interface.exposes) catch return fail(x, "out of memory");
     x.frame_fn = c.wasm_runtime_lookup_function(x.inst, "frame");
     if (schemaOf(x)) |text| {
         x.ops = parseOps(std.heap.page_allocator, text) catch return fail(x, "its operations' schema (schema.json) could not be read");
