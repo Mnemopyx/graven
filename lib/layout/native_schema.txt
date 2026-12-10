@@ -197,6 +197,27 @@ units.Unit enum
   | u
   | percent
   | deg
+  | m
+  | km
+  | hm
+  | dam
+  | dm
+  | um
+  | nm
+  | pm
+  | fm
+  | am
+  | Mm
+  | Gm
+  | Tm
+  | Pm
+  | Em
+  | ft
+  | mi
+  | uin
+  | rad
+  | mrad
+  | urad
 
 model.Align enum
   | start
