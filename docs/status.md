@@ -280,6 +280,7 @@ The owner asked for Linux builds against glibc 2.28 and for all of OCCT that pul
 5. Compose-key and digraph Unicode entry. Digraphs built 2026-11-18 (see What exists, GUI); still open: OpenType features (ligatures) per text style on the HarfBuzz path, editing by grapheme cluster, the Unicode palettes showing each character's digraph.
 6. The tile palette returning together with the Unicode character palettes. The tile part is back (2026-11-18): the content palette, see What exists. Still to come: the Unicode character palettes as its sections in text tracks.
 7. Dictionary hyphenation.
+8. Merged cells in sheets (the owner, 2026-12-11: "We will need merged cells"). Proposed: a sheet keeps a list of merges (a rectangle of rows by ID and columns), saved; the top-left cell holds the content, the others are covered (their text kept, not shown, as Excel does); the view draws one cell across the block; formulas naming a covered cell read it as empty; `.xlsx` `<mergeCells>` maps onto it both ways. Not built.
 8. **Flows as objects, and text import** (decided 2026-11-18; blueprint "Flows as objects, and text import"):
    - **A flow is a document object** (name, content, first paragraph style, indent, and an ordered list of tracks on any panel); it may be unplaced. A track is shape only and belongs to at most one flow.
    - **Older files:** chains of joined tracks become flows.
