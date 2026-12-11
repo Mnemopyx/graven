@@ -26,7 +26,7 @@ model.Model struct
   cases: []model.Case
   flows: []model.Flow
   articles: []model.Article
-  sheets: []sheet.model.LegendSheet
+  sheets: []model.LegendSheet
   param_links: []model.ParamLink
   processes: []model.Process
   materials: []manufacture.DocMaterial
@@ -732,10 +732,10 @@ model.ProjectionMode enum
 
 model.FabColour struct
   name: bytes
-  color: art.Color
+  color: root.Color
   look: model.Look
 
-art.Color struct
+root.Color struct
   r: u8
   g: u8
   b: u8
@@ -959,27 +959,27 @@ art.Shape struct
 
 art.Paint struct
   fill: art.Fill
-  edge: ?art.Color
+  edge: ?root.Color
   edge_width: f64
   pen: bool
 
 art.Fill union
   | none: void
-  | solid: art.Color
+  | solid: root.Color
   | linear: art.Linear
   | image: art.ImagePaint
 
 art.Linear struct
   from: curve.Point
   to: curve.Point
-  start: art.Color
-  end: art.Color
+  start: root.Color
+  end: root.Color
 
 art.ImagePaint struct
   image: id u32
   uv: curve.Affine
   bleed: f64
-  tint: art.Color
+  tint: root.Color
 
 curve.Affine struct
   a: f64
@@ -1124,7 +1124,7 @@ model.TileTrack struct
   style: id u32
   alignment: model.Align
   colour_slot: bytes
-  colour: ?art.Color
+  colour: ?root.Color
   cell: ?model.TableCell
   text: bytes
 
@@ -1159,7 +1159,7 @@ model.PrototypeSketch struct
 
 model.ColourSlot struct
   name: bytes
-  color: art.Color
+  color: root.Color
 
 model.TileSolid struct
   w: f64
@@ -1240,7 +1240,7 @@ figure.Figure struct
 
 figure.Path struct
   subpaths: []figure.Subpath
-  fill: ?art.Color
+  fill: ?root.Color
   image: ?art.ImagePaint
   fill_rule: figure.FillRule
   stroke: ?figure.Stroke
@@ -1256,7 +1256,7 @@ figure.FillRule enum
   | evenodd
 
 figure.Stroke struct
-  color: art.Color
+  color: root.Color
   width: f64
   cap: stroke.Cap
   join: stroke.Join
@@ -1305,7 +1305,7 @@ model.ImageFile struct
   px_h: u32
   data: bytes
   source: bytes
-  tint: art.Color
+  tint: root.Color
   path: bytes
   sha256: bytes
 
@@ -1314,7 +1314,7 @@ model.Reference3d struct
   name: bytes
   path: bytes
   up: model.Up3d
-  colour: art.Color
+  colour: root.Color
   data: bytes
   sha256: bytes
   units: model.Units3d
@@ -1501,7 +1501,7 @@ model.ConnectorEnd enum
 model.FillStyle struct
   id: id u32
   name: bytes
-  color: art.Color
+  color: root.Color
   pattern: figure.Pattern
   cutout: bool
   colour: id u32
@@ -1528,15 +1528,15 @@ figure.Pattern.Image struct
 model.DocColour struct
   id: id u32
   name: bytes
-  value: colour.Value
+  value: root.Value
   sheet: id u32
   row: bytes
 
-colour.Value union
-  | srgb: art.Color
-  | lab: colour.Lab
+root.Value union
+  | srgb: root.Color
+  | lab: root.Lab
 
-colour.Lab struct
+root.Lab struct
   l: f64
   a: f64
   b: f64
@@ -1594,7 +1594,7 @@ model.Flow struct
   paragraph: ?id u32
   indent: f64
   items: []model.Item
-  sources: []model.FlowSource
+  sources: []root.Source
   style: id u32
   paragraph_default: ?id u32
   leading: ?units.Quantity
@@ -1602,7 +1602,7 @@ model.Flow struct
   first_order: bool
   markup: edit.Markup
 
-model.FlowSource struct
+root.Source struct
   uri: bytes
   sha256: bytes
   imported: i64
@@ -1622,41 +1622,41 @@ model.Article struct
   pages: u32
   made_from: u64
 
-sheet.model.LegendSheet struct
+model.LegendSheet struct
   id: id u32
   name: bytes
   scope: id u32
-  grid: []sheet.model.SheetRow
-  formats: []sheet.model.ColumnMeasure
+  grid: []model.SheetRow
+  formats: []model.ColumnMeasure
   columns: []u8 (read only: old_columns)
-  rows: []sheet.model.LegacySheetRow (read only: old_rows)
-  sources: []model.FlowSource
+  rows: []model.LegacySheetRow (read only: old_rows)
+  sources: []root.Source
   texts: bool
   shown: u64
   data: bool
-  measures: []sheet.model.ColumnMeasure (read only: old_measures)
+  measures: []model.ColumnMeasure (read only: old_measures)
   builtin: bytes
   builtin_version: u32
-  build: ?sheet.model.SheetBuild
-  merges: []sheet.model.CellMerge
-  style: sheet.style.Style
+  build: ?model.SheetBuild
+  merges: []model.CellMerge
+  style: style.Style
 
-sheet.model.SheetRow struct
+model.SheetRow struct
   id: id u32
   values: []u8
   target: id u32
-  links: []sheet.model.CellLink
+  links: []model.CellLink
 
-sheet.model.CellLink struct
+model.CellLink struct
   id: id u32
   name: bytes
 
-sheet.model.ColumnMeasure struct
-  kind: sheet.model.ColumnKind
+model.ColumnMeasure struct
+  kind: model.ColumnKind
   unit: units.Unit
-  of: sheet.model.RefKind
+  of: model.RefKind
 
-sheet.model.ColumnKind enum
+model.ColumnKind enum
   | markup
   | length
   | angle
@@ -1664,7 +1664,7 @@ sheet.model.ColumnKind enum
   | colour
   | reference
 
-sheet.model.RefKind enum
+model.RefKind enum
   | image
   | figure
   | sketch
@@ -1676,33 +1676,33 @@ sheet.model.RefKind enum
   | flow
   | row
 
-sheet.model.LegacySheetRow struct
+model.LegacySheetRow struct
   id: id u32
   key: bytes
   target: id u32
   cells: []u8
-  links: []sheet.model.CellLink
+  links: []model.CellLink
 
-sheet.model.SheetBuild struct
+model.SheetBuild struct
   prototype: id u32
   flow: id u32
   quantity: bytes
 
-sheet.model.CellMerge struct
+model.CellMerge struct
   row: u32
   col: u32
   rows: u32
   cols: u32
 
-sheet.style.Style struct
-  props: []sheet.style.Prop
+style.Style struct
+  props: []style.Prop
 
-sheet.style.Prop struct
-  target: sheet.style.Target
+style.Prop struct
+  target: style.Target
   key: bytes
   value: bytes
 
-sheet.style.Target struct
+style.Target struct
   row: u32
   col: u32
   rows: u32

@@ -1,4 +1,4 @@
-//! Colour values as written, and colour names matched loosely (the owner,
+//! Colours (`graven_colour`): sRGB colours, colour values as written, and colour names matched loosely (the owner,
 //! 2026-11-29: blueprint "Named colours for ink and fills").
 //!
 //! A colour is written in CSS Color 4 notation, one documented syntax for
@@ -9,13 +9,57 @@
 //! underscores, so "Steel Blue" finds `steelblue`.
 
 const std = @import("std");
-const art = @import("art.zig");
+
+/// The CSS named colours (`data/`), as a table: name, value.
+pub const css_named_csv = @embedFile("data/css-named-colours.csv");
+
+/// sRGB, with straight (not premultiplied) alpha.
+pub const Color = struct {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8 = 255,
+
+    /// From "#rrggbb".
+    pub fn hex(comptime s: []const u8) Color {
+        const v: u24 = comptime blk: {
+            if (s.len != 7 or s[0] != '#') @compileError("expected #rrggbb");
+            break :blk std.fmt.parseInt(u24, s[1..], 16) catch @compileError("expected #rrggbb");
+        };
+        return .{ .r = @truncate(v >> 16), .g = @truncate(v >> 8), .b = @truncate(v) };
+    }
+
+    /// From "#rrggbb" (or "rrggbb") typed at run time; null when it is not
+    /// one.
+    pub fn parse(text: []const u8) ?Color {
+        const t = std.mem.trimStart(u8, std.mem.trim(u8, text, " "), "#");
+        if (t.len != 6) return null;
+        const v = std.fmt.parseInt(u24, t, 16) catch return null;
+        return .{ .r = @truncate(v >> 16), .g = @truncate(v >> 8), .b = @truncate(v) };
+    }
+
+    /// "#rrggbb" (alpha is not written).
+    pub fn format(c: Color, buf: *[7]u8) []const u8 {
+        return std.fmt.bufPrint(buf, "#{x:0>2}{x:0>2}{x:0>2}", .{ c.r, c.g, c.b }) catch unreachable;
+    }
+
+    /// The colour `t` of the way from `a` to `b`, t in 0..1.
+    pub fn mix(a: Color, b: Color, t: f64) Color {
+        const k = std.math.clamp(t, 0, 1);
+        const f = struct {
+            fn ch(x: u8, y: u8, u: f64) u8 {
+                return @intFromFloat(@round(@as(f64, @floatFromInt(x)) * (1 - u) + @as(f64, @floatFromInt(y)) * u));
+            }
+        }.ch;
+        return .{ .r = f(a.r, b.r, k), .g = f(a.g, b.g, k), .b = f(a.b, b.b, k), .a = f(a.a, b.a, k) };
+    }
+};
 
 pub const Lab = struct { l: f64, a: f64, b: f64 };
 
 pub const Value = union(enum) {
     /// sRGB, uncorrected: shown as it is.
-    srgb: art.Color,
+    srgb: Color,
     /// CIELAB under D50.
     lab: Lab,
 
@@ -36,7 +80,7 @@ pub const Value = union(enum) {
     /// Color 4 conversion (Lab D50 → XYZ D50 → Bradford → XYZ D65 → sRGB).
     /// For swatches until subtractive colours go to the screen through its
     /// profile.
-    pub fn toSrgb(v: Value) art.Color {
+    pub fn toSrgb(v: Value) Color {
         return switch (v) {
             .srgb => |c| c,
             .lab => |l| labToSrgb(l),
@@ -55,7 +99,7 @@ pub fn parseNamed(text: []const u8) ?Value {
     if (parse(text)) |v| return v;
     const t = std.mem.trim(u8, text, " \t");
     if (t.len == 0) return null;
-    var lines = std.mem.tokenizeAny(u8, @embedFile("sheets/css-named-colours.csv"), "\r\n");
+    var lines = std.mem.tokenizeAny(u8, css_named_csv, "\r\n");
     while (lines.next()) |line| {
         const comma = std.mem.indexOfScalar(u8, line, ',') orelse continue;
         if (sameName(line[0..comma], t)) return parse(line[comma + 1 ..]);
@@ -173,7 +217,7 @@ pub fn labToXyz(l: Lab) [3]f64 {
     return xyz50;
 }
 
-fn labToSrgb(l: Lab) art.Color {
+fn labToSrgb(l: Lab) Color {
     const xyz50 = labToXyz(l);
     // Bradford D50 → D65, then XYZ → linear sRGB (CSS Color 4's matrices).
     const d50_to_d65 = [3][3]f64{
@@ -206,10 +250,10 @@ fn mul(m: [3][3]f64, v: [3]f64) [3]f64 {
 const testing = std.testing;
 
 test "CSS colour text: hex, rgb() and lab(); no alpha, nothing else" {
-    try testing.expectEqual(art.Color{ .r = 0x46, .g = 0x82, .b = 0xb4 }, parse("#4682b4").?.srgb);
-    try testing.expectEqual(art.Color{ .r = 0xff, .g = 0x00, .b = 0x99 }, parse(" #f09 ").?.srgb);
-    try testing.expectEqual(art.Color{ .r = 70, .g = 130, .b = 180 }, parse("rgb(70, 130, 180)").?.srgb);
-    try testing.expectEqual(art.Color{ .r = 255, .g = 128, .b = 0 }, parse("RGB(100% 50.2% 0%)").?.srgb);
+    try testing.expectEqual(Color{ .r = 0x46, .g = 0x82, .b = 0xb4 }, parse("#4682b4").?.srgb);
+    try testing.expectEqual(Color{ .r = 0xff, .g = 0x00, .b = 0x99 }, parse(" #f09 ").?.srgb);
+    try testing.expectEqual(Color{ .r = 70, .g = 130, .b = 180 }, parse("rgb(70, 130, 180)").?.srgb);
+    try testing.expectEqual(Color{ .r = 255, .g = 128, .b = 0 }, parse("RGB(100% 50.2% 0%)").?.srgb);
     const l = parse("lab(51.99 -8.36 -32.83)").?.lab;
     try testing.expectApproxEqAbs(@as(f64, -8.36), l.a, 1e-9);
     for ([_][]const u8{ "", "#12", "#gggggg", "rgb(1 2)", "rgb(1 2 3 / 0.5)", "rgb(300 0 0)", "lab(120 0 0)", "steelblue", "hsl(0 0% 0%)" }) |bad|
@@ -220,9 +264,9 @@ test "CSS colour text: hex, rgb() and lab(); no alpha, nothing else" {
 }
 
 test "Lab to sRGB: steelblue's Lab comes back as #4682b4; white and black exact" {
-    try testing.expectEqual(art.Color{ .r = 0x46, .g = 0x82, .b = 0xb4 }, parse("lab(51.99 -8.36 -32.83)").?.toSrgb());
-    try testing.expectEqual(art.Color{ .r = 255, .g = 255, .b = 255 }, parse("lab(100 0 0)").?.toSrgb());
-    try testing.expectEqual(art.Color{ .r = 0, .g = 0, .b = 0 }, parse("lab(0 0 0)").?.toSrgb());
+    try testing.expectEqual(Color{ .r = 0x46, .g = 0x82, .b = 0xb4 }, parse("lab(51.99 -8.36 -32.83)").?.toSrgb());
+    try testing.expectEqual(Color{ .r = 255, .g = 255, .b = 255 }, parse("lab(100 0 0)").?.toSrgb());
+    try testing.expectEqual(Color{ .r = 0, .g = 0, .b = 0 }, parse("lab(0 0 0)").?.toSrgb());
 }
 
 test "names match ignoring case, spaces, hyphens and underscores" {

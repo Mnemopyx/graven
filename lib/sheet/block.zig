@@ -1,6 +1,7 @@
 //! A block of edits to one sheet (the owner, 2026-12-11): recorded, not
-//! applied. Recording changes nothing; the controller commits a block
-//! whole (`controller.zig`): its edits applied in order, then the sheet's
+//! applied. Recording changes nothing; a document commits a block whole
+//! (`Model.applySheetBlock`, the sheet's own edits by `edit.zig`): its
+//! edits applied in order, then the sheet's
 //! formulas brought up to date once, what reads the sheet synced once,
 //! and the block logged as one action, one undo step.
 //!

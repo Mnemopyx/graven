@@ -50,7 +50,8 @@ pub fn build(b: *std.Build) void {
     const brotli = brotli_c.createModule();
     brotli.linkLibrary(brotli_dec);
 
-    // Libraries, dependencies one way only: topo <- geom <- font <- glyphic <- layout.
+    // Libraries, dependencies one way only: topo <- geom <- font <- glyphic <- layout;
+    // core <- colour <- sheet <- layout (docs/source-layout.md).
     const testdata = b.createModule(.{ .root_source_file = b.path("lib/testdata/root.zig") });
     // Sheets that live in extensions (their CSV files), for the library's
     // tests of reading them.
@@ -123,6 +124,32 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    // What every model shares (ids, import sources); colours; the sheet
+    // model (sheets as model, view and controller: the model a library
+    // of its own, docs/source-layout.md).
+    const core = b.addModule("graven_core", .{
+        .root_source_file = b.path("lib/core/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const colour = b.addModule("graven_colour", .{
+        .root_source_file = b.path("lib/colour/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const sheet = b.addModule("graven_sheet", .{
+        .root_source_file = b.path("lib/sheet/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "graven_core", .module = core },
+            .{ .name = "graven_colour", .module = colour },
+            .{ .name = "graven_testdata", .module = testdata },
+            .{ .name = "zparades", .module = topo },
+            .{ .name = "zparades_constraint", .module = constraint },
+        },
+    });
+
     const layout = b.addModule("graven_layout", .{
         .root_source_file = b.path("lib/layout/root.zig"),
         .target = target,
@@ -137,6 +164,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "zparades_constraint", .module = constraint },
             .{ .name = "graven_glyphic", .module = glyphic },
             .{ .name = "graven_keys", .module = keys },
+            .{ .name = "graven_core", .module = core },
+            .{ .name = "graven_colour", .module = colour },
+            .{ .name = "graven_sheet", .module = sheet },
         },
     });
 
@@ -373,7 +403,7 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
     // (zparades' own tests are in its repository.)
-    for ([_]*std.Build.Module{ geom, font, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).

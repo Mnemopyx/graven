@@ -13,7 +13,7 @@
 //! are added and removed (`shift`).
 
 const std = @import("std");
-const colour_ = @import("../colour.zig");
+const colour_ = @import("graven_colour");
 
 const Allocator = std.mem.Allocator;
 

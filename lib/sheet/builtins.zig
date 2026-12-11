@@ -15,8 +15,8 @@
 
 const std = @import("std");
 const model = @import("model.zig");
-const import = @import("import.zig");
-const colour = @import("colour.zig");
+const import = @import("csv.zig");
+const colour = @import("graven_colour");
 const Allocator = std.mem.Allocator;
 
 pub const Builtin = struct {
@@ -40,7 +40,7 @@ pub const builtins = [_]Builtin{
         .name = "CSS named colours",
         .version = 1,
         .standards = "CSS Color Module Level 4, \u{00a7}6.1 Named Colors (W3C): the 148 names and their sRGB values",
-        .csv = @embedFile("sheets/css-named-colours.csv"),
+        .csv = colour.css_named_csv,
         .colours = true,
     },
 };

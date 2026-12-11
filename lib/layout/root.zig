@@ -6,13 +6,16 @@
 //! structure that can be dumped, diffed and tested.
 
 pub const model = @import("model.zig");
-/// Sheets as model, view and controller (`sheet/`; the owner, 2026-12-11).
+/// Sheets as model, view and controller: the model is `graven_sheet`
+/// (lib/sheet), its edits `edit.zig` there; the document applies blocks
+/// (`Model.applySheetBlock`) and syncs what sheets drive.
 pub const sheet = struct {
-    pub const data = @import("sheet/model.zig");
-    pub const style = @import("sheet/style.zig");
-    pub const block = @import("sheet/block.zig");
-    pub const controller = @import("sheet/controller.zig");
-    pub const calc = @import("sheet/calc.zig");
+    const lib = @import("graven_sheet");
+    pub const data = lib.model;
+    pub const style = lib.style;
+    pub const block = lib.block;
+    pub const calc = lib.calc;
+    pub const edit = lib.edit;
 };
 pub const tags = @import("tags.zig");
 pub const keys = @import("graven_keys");
@@ -32,8 +35,8 @@ pub const history = @import("history.zig");
 pub const extapi = @import("extapi.zig");
 pub const fonts = @import("fonts.zig");
 pub const import = @import("import.zig");
-pub const datasheets = @import("datasheets.zig");
-pub const colour = @import("colour.zig");
+pub const datasheets = @import("graven_sheet").builtins;
+pub const colour = @import("graven_colour");
 pub const palette = @import("palette.zig");
 pub const constrain = @import("constrain.zig");
 pub const edit = @import("edit.zig");
@@ -65,7 +68,5 @@ pub const solve = place.solve;
 
 test {
     _ = @import("glyph_fill_test.zig");
-    _ = @import("sheet/controller.zig");
-    _ = @import("sheet/style.zig");
     @import("std").testing.refAllDecls(@This());
 }

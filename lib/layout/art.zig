@@ -26,47 +26,8 @@ const Point = geom.Point;
 const Box = geom.Box;
 const Segment = geom.Segment;
 
-/// sRGB, with straight (not premultiplied) alpha.
-pub const Color = struct {
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8 = 255,
-
-    /// From "#rrggbb".
-    pub fn hex(comptime s: []const u8) Color {
-        const v: u24 = comptime blk: {
-            if (s.len != 7 or s[0] != '#') @compileError("expected #rrggbb");
-            break :blk std.fmt.parseInt(u24, s[1..], 16) catch @compileError("expected #rrggbb");
-        };
-        return .{ .r = @truncate(v >> 16), .g = @truncate(v >> 8), .b = @truncate(v) };
-    }
-
-    /// From "#rrggbb" (or "rrggbb") typed at run time; null when it is not
-    /// one.
-    pub fn parse(text: []const u8) ?Color {
-        const t = std.mem.trimStart(u8, std.mem.trim(u8, text, " "), "#");
-        if (t.len != 6) return null;
-        const v = std.fmt.parseInt(u24, t, 16) catch return null;
-        return .{ .r = @truncate(v >> 16), .g = @truncate(v >> 8), .b = @truncate(v) };
-    }
-
-    /// "#rrggbb" (alpha is not written).
-    pub fn format(c: Color, buf: *[7]u8) []const u8 {
-        return std.fmt.bufPrint(buf, "#{x:0>2}{x:0>2}{x:0>2}", .{ c.r, c.g, c.b }) catch unreachable;
-    }
-
-    /// The colour `t` of the way from `a` to `b`, t in 0..1.
-    pub fn mix(a: Color, b: Color, t: f64) Color {
-        const k = std.math.clamp(t, 0, 1);
-        const f = struct {
-            fn ch(x: u8, y: u8, u: f64) u8 {
-                return @intFromFloat(@round(@as(f64, @floatFromInt(x)) * (1 - u) + @as(f64, @floatFromInt(y)) * u));
-            }
-        }.ch;
-        return .{ .r = f(a.r, b.r, k), .g = f(a.g, b.g, k), .b = f(a.b, b.b, k), .a = f(a.a, b.a, k) };
-    }
-};
+/// sRGB, with straight alpha (`graven_colour`).
+pub const Color = @import("graven_colour").Color;
 
 pub const Linear = struct {
     /// In art, fractions of the tile's pitch box (0, 0 at its bottom left,

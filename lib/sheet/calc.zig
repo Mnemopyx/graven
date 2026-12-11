@@ -15,11 +15,13 @@
 
 const std = @import("std");
 const live = @import("zparades").zliveval;
-const model = @import("../model.zig");
+const model = @import("model.zig");
 const units_ = @import("zparades_constraint").units;
 
 const Allocator = std.mem.Allocator;
-const Model = model.Model;
+/// The sheets a calc covers: a document's, in order (formulas name
+/// cells of any of them).
+const Sheets = []const model.LegendSheet;
 const Expr = live.Expr;
 const Names = live.text.Names;
 const PError = live.text.Error;
@@ -107,11 +109,11 @@ pub const Calc = struct {
     }
 
     /// A calc of `m`'s sheets as they are, in `a` (the model's arena).
-    pub fn make(a: Allocator, m: *const Model) Allocator.Error!*Calc {
+    pub fn make(a: Allocator, m: Sheets) Allocator.Error!*Calc {
         const c = try a.create(Calc);
         made += 1;
         c.* = .{ .a = a, .b = .init(a), .p = .init(a), .shape = shapeOf(m), .serial = made };
-        for (m.sheets.items, 0..) |sh, si| {
+        for (m, 0..) |sh, si| {
             for (0..sh.columnCount()) |ci| {
                 if (!computed(sh.measure(ci))) continue;
                 for (0..sh.dataRows().len) |ri| {
@@ -129,9 +131,9 @@ pub const Calc = struct {
     }
 
     /// The shape of `m`'s sheets: what a calc's cells are placed by.
-    pub fn shapeOf(m: *const Model) u64 {
+    pub fn shapeOf(m: Sheets) u64 {
         var h = std.hash.Wyhash.init(0x5ca1c);
-        for (m.sheets.items) |sh| {
+        for (m) |sh| {
             h.update(std.mem.asBytes(&sh.id));
             h.update(sh.name);
             h.update(std.mem.asBytes(&sh.dataRows().len));
@@ -149,8 +151,8 @@ pub const Calc = struct {
     }
 
     /// A cell's text; a cell a merge covers, empty.
-    fn cellText(m: *const Model, pl: Place) []const u8 {
-        const sh = &m.sheets.items[pl.s];
+    fn cellText(m: Sheets, pl: Place) []const u8 {
+        const sh = &m[pl.s];
         if (sh.covered(pl.r, pl.c)) return "";
         const cells = sh.dataRows()[pl.r].cells();
         return if (pl.c < cells.len) cells[pl.c] else "";
@@ -158,7 +160,7 @@ pub const Calc = struct {
 
     /// Takes the cells' texts as they are now: formulas edited given their
     /// new assignments, values their numbers; then runs what they reach.
-    pub fn sync(c: *Calc, m: *const Model) Allocator.Error!void {
+    pub fn sync(c: *Calc, m: Sheets) Allocator.Error!void {
         var changed: std.ArrayList(u32) = .empty;
         defer changed.deinit(c.a);
         for (c.cells.items, 0..) |*cell, i| {
@@ -194,7 +196,7 @@ pub const Calc = struct {
         for (changed.items) |i| {
             const cell = c.cells.items[i];
             const prm = c.b.paramOf(cell.param);
-            const ms = m.sheets.items[cell.place.s].measure(cell.place.c);
+            const ms = m[cell.place.s].measure(cell.place.c);
             const t = std.mem.trim(u8, cell.text.?, " ");
             const v: live.Value = if (cell.fault != null) .{ .err = .value } else if (t.len == 0) .{ .num = 0 } else if (ms.value(t)) |x| .{ .num = x } else .{ .err = .value };
             c.p.setValue(prm, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -218,9 +220,9 @@ pub const Calc = struct {
         if (moved) c.generation += 1;
     }
 
-    const Ctx = struct { c: *Calc, m: *const Model, sheet: u32 };
+    const Ctx = struct { c: *Calc, m: Sheets, sheet: u32 };
 
-    fn parse(c: *Calc, m: *const Model, sheet: u32, text: []const u8) PError!Expr {
+    fn parse(c: *Calc, m: Sheets, sheet: u32, text: []const u8) PError!Expr {
         var ctx: Ctx = .{ .c = c, .m = m, .sheet = sheet };
         return live.text.parse(&c.b, text, .{ .ctx = &ctx, .find = find, .range = range }, null);
     }
@@ -264,37 +266,37 @@ pub const Calc = struct {
 /// shows its addresses: column A the names, B the first column; row 1
 /// the titles, row 2 the first row. Null for one of those (not a value)
 /// or one past the sheet.
-pub fn address(m: *const Model, sheet: u32, text: []const u8) ?Place {
+pub fn address(m: Sheets, sheet: u32, text: []const u8) ?Place {
     var i: usize = 0;
     var col: usize = 0;
     while (i < text.len and std.ascii.isUpper(text[i])) : (i += 1) col = col * 26 + (text[i] - 'A' + 1);
     if (i == 0 or i == text.len or i > 3) return null;
     const row = std.fmt.parseInt(usize, text[i..], 10) catch return null;
     if (col < 2 or row < 2) return null;
-    const sh = m.sheets.items[sheet];
+    const sh = m[sheet];
     if (col - 2 >= sh.columnCount() or row - 2 >= sh.dataRows().len) return null;
     return .{ .s = sheet, .r = @intCast(row - 2), .c = @intCast(col - 2) };
 }
 
 /// The cell a formula in sheet `sheet` (index) names: `sheet.row.column`
 /// or `row.column` (see `Model.cellNamed`).
-fn placeOf(m: *const Model, sheet: u32, name: []const u8) ?Place {
-    if (m.cellNamed(name)) |c| return .{ .s = @intCast(m.sheetIndex(c.sheet).?), .r = @intCast(c.row), .c = @intCast(c.col) };
+fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
+    if (model.cellNamed(m, name)) |c| return .{ .s = @intCast(c.index), .r = @intCast(c.row), .c = @intCast(c.col) };
     if (address(m, sheet, name)) |pl| return pl;
     var it = std.mem.splitScalar(u8, name, '.');
     const rp = it.next() orelse return null;
     const cp = it.next() orelse return null;
     if (it.next() != null) return null;
-    const sh = m.sheets.items[sheet];
+    const sh = m[sheet];
     const row = for (sh.dataRows(), 0..) |r, i| {
-        if (Model.namePartIs(r.key(), rp)) break i;
+        if (model.namePartIs(r.key(), rp)) break i;
     } else {
         // `sheet.B3`: another sheet's cell by address.
-        for (m.sheets.items, 0..) |o, oi| if (Model.namePartIs(o.name, rp)) return address(m, @intCast(oi), cp);
+        for (m, 0..) |o, oi| if (model.namePartIs(o.name, rp)) return address(m, @intCast(oi), cp);
         return null;
     };
     const col = for (sh.titles(), 0..) |cn, i| {
-        if (Model.titlePartIs(cn, cp)) break i;
+        if (model.titlePartIs(cn, cp)) break i;
     } else return null;
     return .{ .s = sheet, .r = @intCast(row), .c = @intCast(col) };
 }
@@ -302,21 +304,21 @@ fn placeOf(m: *const Model, sheet: u32, name: []const u8) ?Place {
 /// What formula cell (`sheet` index, `row`, `col`) reads as: from `m`'s
 /// calc when it took the cell's text, else evaluated here (formulas it
 /// names evaluated in turn, a loop of them a cycle).
-pub fn resultOf(m: *const Model, sheet: usize, row: usize, col: usize, buf: []u8) Result {
+pub fn resultOf(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf: []u8) Result {
     const pl: Place = .{ .s = @intCast(sheet), .r = @intCast(row), .c = @intCast(col) };
     const text = Calc.cellText(m, pl);
-    if (m.sheet_calc) |c| if (c.result(pl, text)) |r| return r;
+    if (calc) |c| if (c.result(pl, text)) |r| return r;
     return direct(m, pl, buf);
 }
 
 const Direct = struct {
-    m: *const Model,
+    m: Sheets,
     sheet: u32,
     depth: u32,
     items: [256]Expr = undefined,
 
     fn cell(x: *Direct, b: *live.Builder, pl: Place) PError!?Expr {
-        const sh = x.m.sheets.items[pl.s];
+        const sh = x.m[pl.s];
         const ms = sh.measure(pl.c);
         if (!computed(ms)) return null;
         const t = std.mem.trim(u8, Calc.cellText(x.m, pl), " ");
@@ -352,7 +354,7 @@ const Direct = struct {
     }
 };
 
-fn direct(m: *const Model, pl: Place, buf: []u8) Result {
+fn direct(m: Sheets, pl: Place, buf: []u8) Result {
     var mem: [32 * 1024]u8 = undefined;
     var fba = std.heap.BufferFirstAllocator.init(&mem, std.heap.page_allocator);
     const a = fba.allocator();
@@ -375,14 +377,14 @@ fn direct(m: *const Model, pl: Place, buf: []u8) Result {
 
 /// A formula cell's result as the sheet shows it: a number in its
 /// column's unit, text, TRUE/FALSE, or an error's label.
-pub fn shown(m: *const Model, sheet: usize, row: usize, col: usize, buf: []u8) []const u8 {
+pub fn shown(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf: []u8) []const u8 {
     var tb: [128]u8 = undefined;
-    const r = resultOf(m, sheet, row, col, &tb);
+    const r = resultOf(m, calc, sheet, row, col, &tb);
     const v = switch (r) {
         .fault => |f| return f,
         .value => |v| v,
     };
-    const ms = m.sheets.items[sheet].measure(col);
+    const ms = m[sheet].measure(col);
     return switch (v) {
         .err => |e| e.label(),
         .bool => |t| if (t) "TRUE" else "FALSE",

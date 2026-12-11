@@ -15,7 +15,7 @@
 //! holds the catalogue whole and its log replays without the file.
 
 const std = @import("std");
-const colour = @import("colour.zig");
+const colour = @import("graven_colour");
 const art = @import("art.zig");
 const import = @import("import.zig");
 const Allocator = std.mem.Allocator;

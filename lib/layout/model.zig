@@ -41,7 +41,7 @@ pub const TileId = ObjectId;
 /// line art or a group keeps its ID for as long as it exists, wherever it
 /// moves, so references to it (groups, selections, later constraints) never
 /// go stale as other objects come and go. A copy gets a new one.
-pub const ObjectId = enum(u32) { none = 0, _ };
+pub const ObjectId = @import("graven_core").ObjectId;
 
 /// A tile prototype's ID: its own object ID.
 pub const PrototypeId = ObjectId;
@@ -785,11 +785,11 @@ pub const TileMade = struct {
     copy: u32 = 0,
 };
 
-// The sheet's data (`sheet/model.zig`), named here as before.
-const sheet_model_ = @import("sheet/model.zig");
-pub const sheet_block_ = @import("sheet/block.zig");
-const sheet_controller_ = @import("sheet/controller.zig");
-pub const sheet_style = @import("sheet/style.zig");
+// The sheet's data (`graven_sheet`, lib/sheet/model.zig), named here as before.
+const sheet_model_ = @import("graven_sheet").model;
+pub const sheet_block_ = @import("graven_sheet").block;
+const sheet_edit_ = @import("graven_sheet").edit;
+pub const sheet_style = @import("graven_sheet").style;
 pub const SheetBuild = sheet_model_.SheetBuild;
 pub const LegendSheet = sheet_model_.LegendSheet;
 pub const CellMerge = sheet_model_.CellMerge;
@@ -1134,11 +1134,7 @@ pub const StyleTemplate = struct {
 /// document when it lies in the document's folder, else absolute; a
 /// fragment may name a part of it), the SHA-256 of what was read (64 hex
 /// digits), so a change since can be seen, and when (Unix seconds).
-pub const FlowSource = struct {
-    uri: []const u8,
-    sha256: []const u8 = "",
-    imported: i64 = 0,
-};
+pub const FlowSource = @import("graven_core").Source;
 
 /// A region holding a track: one flow of items (tiles, blanks, runs of
 /// text or equations, hard breaks) poured in order through its segments,
@@ -1162,9 +1158,9 @@ pub const MeasureUnit = struct {
 };
 const units_ = @import("zparades_constraint").units;
 const exprs_ = @import("zparades_constraint").exprs;
-const sheet_calc_ = @import("sheet/calc.zig");
-const datasheets_ = @import("datasheets.zig");
-const colour_ = @import("colour.zig");
+const sheet_calc_ = @import("graven_sheet").calc;
+const datasheets_ = @import("graven_sheet").builtins;
+const colour_ = @import("graven_colour");
 
 /// A closed track (plan 7, the owner, 2026-12-06): a track whose path
 /// closes on itself, its flow's pieces set round it in order (a board's
@@ -3328,8 +3324,8 @@ pub const Model = struct {
     /// The sheets' formulas as one program (`sheet_calc.zig`): derived,
     /// never saved; made in `syncSheets`.
     sheet_calc: ?*sheet_calc_.Calc = null,
-    /// Above 0 while a sheet block's edits are applied (`sheet/
-    /// controller.zig`): syncs wait for the block's end. Never saved.
+    /// Above 0 while a sheet block's edits are applied
+    /// (`applySheetBlock`): syncs wait for the block's end. Never saved.
     sheet_hold: u32 = 0,
 
     pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict } || sketch_.Error;
@@ -9005,14 +9001,7 @@ pub const Model = struct {
     }
 
     fn shiftMerges(sh: *LegendSheet, col: bool, at: usize, by: i2) void {
-        sh.style.shift(col, at, by);
-        var i: usize = 0;
-        while (i < sh.merges.items.len) {
-            if (sh.merges.items[i].shifted(col, at, by)) |g| {
-                sh.merges.items[i] = g;
-                i += 1;
-            } else _ = sh.merges.orderedRemove(i);
-        }
+        sheet_edit_.shift(sh, col, at, by);
     }
 
     /// Merges the block of sheet `id` from row `row`, column `col` (from
@@ -9022,22 +9011,7 @@ pub const Model = struct {
     pub fn mergeSheetCells(m: *Model, id: ObjectId, row: usize, col: usize, rows: usize, cols: usize, across: bool) Error!void {
         const sh = try m.sheetById(id);
         if (sh.readOnly()) return error.Sealed;
-        if (row >= sh.dataRows().len or col >= sh.columnCount()) return error.NoSuchItem;
-        const nr: u32 = @intCast(@max(1, @min(rows, sh.dataRows().len - row)));
-        const nc: u32 = @intCast(@max(1, @min(cols, sh.columnCount() - col)));
-        if (nc < 2 and (across or nr < 2)) return;
-        for (0..if (across) nr else 1) |k| {
-            var g: CellMerge = .{ .row = @intCast(row + k), .col = @intCast(col), .rows = if (across) 1 else nr, .cols = nc };
-            // Every merge it meets joins it, until none is left that does.
-            var i: usize = 0;
-            while (i < sh.merges.items.len) {
-                if (sh.merges.items[i].meets(g)) {
-                    g = g.join(sh.merges.orderedRemove(i));
-                    i = 0;
-                } else i += 1;
-            }
-            try sh.merges.append(m.a(), g);
-        }
+        if (!try sheet_edit_.merge(sh, m.a(), row, col, rows, cols, across)) return;
         try m.syncSheets();
         m.revision += 1;
     }
@@ -9048,16 +9022,7 @@ pub const Model = struct {
     pub fn unmergeSheetCells(m: *Model, id: ObjectId, row: usize, col: usize, rows: usize, cols: usize) Error!void {
         const sh = try m.sheetById(id);
         if (sh.readOnly()) return error.Sealed;
-        const b: CellMerge = .{ .row = @intCast(row), .col = @intCast(col), .rows = @intCast(@max(rows, 1)), .cols = @intCast(@max(cols, 1)) };
-        var i: usize = 0;
-        var any = false;
-        while (i < sh.merges.items.len) {
-            if (sh.merges.items[i].meets(b)) {
-                _ = sh.merges.orderedRemove(i);
-                any = true;
-            } else i += 1;
-        }
-        if (!any) return;
+        if (!sheet_edit_.unmerge(sh, row, col, rows, cols)) return;
         try m.syncSheets();
         m.revision += 1;
     }
@@ -9110,12 +9075,27 @@ pub const Model = struct {
         return al.dupe(u8, buf[i..]);
     }
 
-    /// Commits a block of edits to sheet `id` (`sheet/block.zig`) whole,
-    /// through the sheets' controller (`sheet/controller.zig`): its edits
-    /// in order, then formulas and what sheets drive synced once. One
-    /// action, so one undo step.
+    /// Commits a block of edits to sheet `id` (`graven_sheet`'s
+    /// `block.zig`) whole: its edits in order (the sheet's own through
+    /// `graven_sheet`'s `edit.zig`; a row's name and a column made from
+    /// slots here, as the document must see them) with syncing held, then
+    /// formulas and what sheets drive synced once. One action, so one
+    /// undo step.
     pub fn applySheetBlock(m: *Model, id: ObjectId, edits: []const sheet_block_.Edit) Error!void {
-        try sheet_controller_.apply(m, id, edits);
+        if ((try m.sheetById(id)).readOnly()) return error.Sealed;
+        {
+            m.sheet_hold += 1;
+            defer m.sheet_hold -= 1;
+            for (edits) |e| {
+                if (sheet_edit_.sheetOnly(e)) {
+                    _ = try sheet_edit_.apply(try m.sheetById(id), m.a(), e);
+                } else switch (e) {
+                    .cell => |c| try m.setSheetCell(id, c.row, c.col, c.text),
+                    .insert_column => |c| try m.addSheetColumn(id, c.at, c.title),
+                    else => unreachable,
+                }
+            }
+        }
         try m.syncSheets();
         m.revision += 1;
     }
@@ -9287,7 +9267,7 @@ pub const Model = struct {
         const text = if (col < cells.len) cells[col] else "";
         if (sheet_calc_.isFormula(text) and col < sh.columnCount()) {
             var buf: [64]u8 = undefined;
-            return switch (sheet_calc_.resultOf(m, m.sheetIndex(id).?, row, col, &buf)) {
+            return switch (sheet_calc_.resultOf(m.sheets.items, m.sheet_calc, m.sheetIndex(id).?, row, col, &buf)) {
                 .value => |v| switch (v) {
                     .num, .len, .ang => |x| if (std.math.isFinite(x)) x else null,
                     .bool => |t| if (t) 1 else 0,
@@ -9307,55 +9287,25 @@ pub const Model = struct {
         if (row >= sh.dataRows().len or col >= sh.columnCount()) return null;
         const cells = sh.dataRows()[row].cells();
         if (col >= cells.len or !sheet_calc_.isFormula(cells[col])) return null;
-        return sheet_calc_.shown(m, sheet_index, row, col, buf);
+        return sheet_calc_.shown(m.sheets.items, m.sheet_calc, sheet_index, row, col, buf);
     }
 
     /// Brings the sheets' formula program up to date: made again when
     /// sheets, rows or columns changed, else only edited cells taken and
     /// what reads them run.
     fn syncSheetCalc(m: *Model) Error!void {
-        const shape = sheet_calc_.Calc.shapeOf(m);
-        if (m.sheet_calc == null or m.sheet_calc.?.shape != shape) m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m);
-        try m.sheet_calc.?.sync(m);
+        const shape = sheet_calc_.Calc.shapeOf(m.sheets.items);
+        if (m.sheet_calc == null or m.sheet_calc.?.shape != shape) m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m.sheets.items);
+        try m.sheet_calc.?.sync(m.sheets.items);
     }
 
-    /// Whether `part` names `display` in a dotted name: the same, each
-    /// character that cannot be in a name (a space, a bracket, a '.')
-    /// written as '_' ("Clearance normal" is `Clearance_normal`).
-    pub fn namePartIs(display: []const u8, part: []const u8) bool {
-        if (display.len != part.len) return false;
-        for (display, part) |d, p| {
-            const n = if (std.ascii.isAlphanumeric(d) or d == '_') d else '_';
-            if (n != p) return false;
-        }
-        return true;
-    }
+    /// Dotted names of sheets' cells (`graven_sheet`'s `names`).
+    pub const namePartIs = sheet_model_.namePartIs;
+    pub const titlePartIs = sheet_model_.titlePartIs;
 
-    /// Whether column title `t` is named by `part` (`namePartIs`), with or
-    /// without its unit ("Clearance normal (mm)": `Clearance_normal`).
-    pub fn titlePartIs(t: []const u8, part: []const u8) bool {
-        return namePartIs(t, part) or namePartIs(LegendSheet.stripUnit(t), part);
-    }
-
-    /// The sheet cell a dotted name `sheet.row.column` names (row by its
-    /// name, column by its heading, see `namePartIs`), or null.
-    pub fn cellNamed(m: *const Model, name: []const u8) ?struct { sheet: ObjectId, row: usize, col: usize } {
-        var it = std.mem.splitScalar(u8, name, '.');
-        const sp = it.next() orelse return null;
-        const rp = it.next() orelse return null;
-        const cp = it.next() orelse return null;
-        if (it.next() != null) return null;
-        for (m.sheets.items) |sh| {
-            if (!namePartIs(sh.name, sp)) continue;
-            const row = for (sh.dataRows(), 0..) |r, i| {
-                if (namePartIs(r.key(), rp)) break i;
-            } else continue;
-            const col = for (sh.titles(), 0..) |c, i| {
-                if (titlePartIs(c, cp)) break i;
-            } else continue;
-            return .{ .sheet = sh.id, .row = row, .col = col };
-        }
-        return null;
+    /// The sheet cell a dotted name `sheet.row.column` names, or null.
+    pub fn cellNamed(m: *const Model, name: []const u8) ?sheet_model_.CellName {
+        return sheet_model_.cellNamed(m.sheets.items, name);
     }
 
     /// The value of the cell dotted name `name` names, in base units.

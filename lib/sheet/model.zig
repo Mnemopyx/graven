@@ -1,20 +1,22 @@
 //! A sheet's data (the model of sheets' model, view and controller; the
 //! owner, 2026-12-11): its grid of cells, its columns' formats, its
 //! merges and its one style. Reads only; every change is an edit of a
-//! block (`block.zig`) the controller commits (`controller.zig`).
+//! block (`block.zig`), applied by `edit.zig` (the document applies
+//! blocks, `Model.applySheetBlock`). The `graven_sheet` library
+//! depends on no document and no GUI.
 
 const std = @import("std");
-const model = @import("../model.zig");
-const datasheets_ = @import("../datasheets.zig");
-const colour_ = @import("../colour.zig");
+const core = @import("graven_core");
+const datasheets_ = @import("builtins.zig");
+const colour_ = @import("graven_colour");
 const sheet_calc_ = @import("calc.zig");
 const units_ = @import("zparades_constraint").units;
 pub const Style = @import("style.zig").Style;
 
 const Allocator = std.mem.Allocator;
-const ObjectId = model.ObjectId;
-const PrototypeId = model.PrototypeId;
-const FlowSource = model.FlowSource;
+const ObjectId = core.ObjectId;
+const PrototypeId = core.ObjectId;
+const FlowSource = core.Source;
 
 /// What a build sheet makes (the owner, 2026-12-05: the board-game
 /// tutorial's decks, notes and deeds): a tile of `prototype` for each row,
@@ -504,3 +506,45 @@ pub const LegacySheetRow = struct {
     links: std.ArrayList(CellLink) = .empty,
 };
 
+
+/// Whether `part` names `display` in a dotted name: the same, each
+/// character that cannot be in a name (a space, a bracket, a '.')
+/// written as '_' ("Clearance normal" is `Clearance_normal`).
+pub fn namePartIs(display: []const u8, part: []const u8) bool {
+    if (display.len != part.len) return false;
+    for (display, part) |d, p| {
+        const n = if (std.ascii.isAlphanumeric(d) or d == '_') d else '_';
+        if (n != p) return false;
+    }
+    return true;
+}
+
+/// Whether column title `t` is named by `part` (`namePartIs`), with or
+/// without its unit ("Clearance normal (mm)": `Clearance_normal`).
+pub fn titlePartIs(t: []const u8, part: []const u8) bool {
+    return namePartIs(t, part) or namePartIs(LegendSheet.stripUnit(t), part);
+}
+
+/// A cell a dotted name names: its sheet (ID and index), row and column.
+pub const CellName = struct { sheet: ObjectId, index: usize, row: usize, col: usize };
+
+/// The cell among `sheets` a dotted name `sheet.row.column` names (row
+/// by its name, column by its heading, see `namePartIs`), or null.
+pub fn cellNamed(sheets: []const LegendSheet, name: []const u8) ?CellName {
+    var it = std.mem.splitScalar(u8, name, '.');
+    const sp = it.next() orelse return null;
+    const rp = it.next() orelse return null;
+    const cp = it.next() orelse return null;
+    if (it.next() != null) return null;
+    for (sheets, 0..) |sh, si| {
+        if (!namePartIs(sh.name, sp)) continue;
+        const row = for (sh.dataRows(), 0..) |r, i| {
+            if (namePartIs(r.key(), rp)) break i;
+        } else continue;
+        const col = for (sh.titles(), 0..) |c, i| {
+            if (titlePartIs(c, cp)) break i;
+        } else continue;
+        return .{ .sheet = sh.id, .index = si, .row = row, .col = col };
+    }
+    return null;
+}
