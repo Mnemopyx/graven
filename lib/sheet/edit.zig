@@ -80,9 +80,11 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
 }
 
 /// Merges and style kept in step with a row (`col` false) or column
-/// inserted at `at` (`by` 1) or removed there (`by` -1).
+/// inserted at `at` (`by` 1) or removed there (`by` -1), counted as merges
+/// count (after the titles and the names); the style counts the whole
+/// grid, one further.
 pub fn shift(sh: *Sheet, col: bool, at: usize, by: i2) void {
-    sh.style.shift(col, at, by);
+    sh.style.shift(col, at + 1, by);
     var i: usize = 0;
     while (i < sh.merges.items.len) {
         if (sh.merges.items[i].shifted(col, at, by)) |g| {

@@ -820,12 +820,20 @@ fn formulaShown(si: usize, r: usize, c: usize, buf: []u8) ?[]const u8 {
     return shown;
 }
 
+/// The chosen cell or block as a style target, in the grid's counting
+/// (row 1 and column A included, as any other cell).
+fn styleTarget(sh: *const layout.model.LegendSheet) ?sheet_style.Target {
+    if (doc.sheet_sel.head) return .cell(0, doc.sheet_sel.col);
+    if (doc.sheet_sel.col == 0 and doc.sheet_sel.anchor == null) return .cell(doc.sheet_sel.row + 1, 0);
+    const g = sheetBlock(sh) orelse return null;
+    return .{ .row = g.row + 1, .col = g.col + 1, .rows = g.rows, .cols = g.cols };
+}
+
 /// The chosen block's style: its known properties as fields, the others
 /// listed, and any property added as `key: value`. Each change one block.
 fn cellStyleProperties(sh: *const layout.model.LegendSheet) void {
-    if (doc.sheet_sel.col == 0 and doc.sheet_sel.anchor == null) return;
-    const g = sheetBlock(sh) orelse return;
-    const t: sheet_style.Target = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols };
+    const t = styleTarget(sh) orelse return;
+    const g: layout.model.CellMerge = .{ .row = t.row, .col = t.col, .rows = t.rows, .cols = t.cols };
     const st = &sh.style;
     app.propText("Cell style", "{s}", .{if (g.rows * g.cols > 1) "of the block chosen" else "of the cell chosen"}, 9720);
     if (app.textProp("Fill", st.get(g.row, g.col, "fill") orelse "", 9721)) |typed| setStyle(sh.id, t, "fill", typed);
@@ -1029,8 +1037,10 @@ pub fn sheetView(v: u8) void {
     var bad_rows: std.ArrayList(usize) = .empty;
     var bad_cols: std.ArrayList(usize) = .empty;
     m.sheetProblems(a, id, &bad_rows, &bad_cols) catch {};
-    const head_font = dvui.Font.theme(.body).larger(-1).withWeight(.bold);
     const cell_font = ghost_pane.fieldFont();
+    // A row as tall as a cell's editor (its line, padding, border and
+    // margin), so a cell takes the same room in either mode; row 1 too.
+    const row_h: f32 = cell_font.lineHeight() + 14;
     // Column addresses along the top (A: the names, B … the columns), the
     // chosen cell's (or block's) lit; then the titles as row 1.
     const addr_font = cell_font.larger(-1);
@@ -1051,15 +1061,16 @@ pub fn sheetView(v: u8) void {
     {
         var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = cell_fill }, .border = .{ .h = 1 }, .color_border = .{ .color = cell_rule } });
         defer hdr.deinit();
-        addrCell("1", sheet_addr_w, head_font.lineHeight() + 6, active and doc.sheet_sel.head, addr_font);
-        // Row 1: the titles, ordinary cells (A1 the names' title), chosen
-        // and edited like the others.
+        addrCell("1", sheet_addr_w, row_h, active and doc.sheet_sel.head, addr_font);
+        // Row 1: the titles, ordinary cells (A1 the names' title), chosen,
+        // edited and drawn like the others: nothing special unless styled
+        // (the owner, 2026-12-11).
         for (0..sh.columnCount() + 1) |c| {
             const w = if (c == 0) sheet_name_w else sheet_col_w;
             const text = if (c == 0) (if (sh.grid.items.len > 0) sh.grid.items[0].key() else "") else sh.title(c - 1);
             const selected = active and doc.sheet_sel.head and c == doc.sheet_sel.col;
             if (selected and sheet_editing) {
-                var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .min_size_content = .{ .w = w - 8 }, .max_size_content = .width(w - 8), .font = head_font, .id_extra = c, .margin = .all(1) });
+                var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .min_size_content = .{ .w = w - 8 }, .max_size_content = .width(w - 8), .font = cell_font, .id_extra = c, .margin = .all(1) });
                 defer te.deinit();
                 sheet_editor_id = te.data().id;
                 const here = (@as(u64, 0xffff) << 16) | c | (@as(u64, @backingInt(id)) << 32);
@@ -1081,19 +1092,21 @@ pub fn sheetView(v: u8) void {
             const shown = c > 0 and sh.texts and ci == @min(sh.shown, sh.columnCount() -| 1);
             var hb: [80]u8 = undefined;
             const label = if (shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{text}) catch text else text;
+            const hlook = cellLook(&sh, 0, c);
+            const hfont = if (hlook.bold) cell_font.withWeight(.bold) else cell_font;
             var cell = dvui.box(@src(), .{}, .{
-                .min_size_content = .{ .w = w, .h = head_font.lineHeight() + 6 },
-                .max_size_content = .{ .w = w, .h = head_font.lineHeight() + 6 },
+                .min_size_content = .{ .w = w, .h = row_h },
+                .max_size_content = .{ .w = w, .h = row_h },
                 .padding = .{ .x = 6 },
                 .background = true,
-                .color_fill = .{ .color = if (shown) dvui.themeGet().focus else cell_fill },
+                .color_fill = .{ .color = if (shown) dvui.themeGet().focus else hlook.fill orelse cell_fill },
                 .border = .{ .x = if (c == 0) 0 else 1 },
                 .color_border = .{ .color = cell_rule },
                 .id_extra = c,
             });
             defer cell.deinit();
             if (selected) selectionRing(cell.data());
-            dvui.labelNoFmt(@src(), label, .{}, .{ .font = head_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (unused) app.colors.overflow else if (shown) app.colors.paper else cell_ink } });
+            dvui.labelNoFmt(@src(), label, .{}, .{ .font = hfont, .gravity_y = 0.5, .gravity_x = gx(hlook.al, 0), .padding = .{}, .color_text = .{ .color = if (unused) app.colors.overflow else if (shown) app.colors.paper else hlook.ink orelse cell_ink } });
             for (dvui.events()) |*e| {
                 if (!dvui.eventMatchSimple(e, cell.data())) continue;
                 if (e.evt != .mouse or e.evt.mouse.action != .press or !e.evt.mouse.button.pointer()) continue;
@@ -1113,9 +1126,6 @@ pub fn sheetView(v: u8) void {
     }
     var scroll = dvui.scrollArea(@src(), .{ .horizontal = .auto }, .{ .expand = .both, .background = false });
     defer scroll.deinit();
-    // A row as tall as a cell's editor (its line, padding, border and
-    // margin), so a cell takes the same room in either mode.
-    const row_h: f32 = cell_font.lineHeight() + 14;
     const ink_text = cell_ink;
     // Merged cells: drawn as one over their cells' boxes, once these are
     // placed (the first cell's rect and the last's, by merge).
@@ -1179,7 +1189,7 @@ pub fn sheetView(v: u8) void {
             // Display mode: names as text, cells as the glyphics they set
             // (by the canvas's text path, in the style of what shows them).
             // Its look, from the sheet's style (`sheet/style.zig`).
-            const look = if (c == 0) Look{} else cellLook(&sh, r, c - 1);
+            const look = cellLook(&sh, r + 1, c);
             const look_font = if (look.bold) cell_font.withWeight(.bold) else cell_font;
             const ink: dvui.Color = if (c == 0 and missing) app.colors.overflow else look.ink orelse ink_text;
             const in_merge: ?usize = if (c == 0) null else for (sh.merges.items, 0..) |g, gi| {
@@ -1289,7 +1299,7 @@ pub fn sheetView(v: u8) void {
         const ns = dvui.windowNaturalScale();
         const chosen = active and doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col + 1;
         const row_chosen = active and doc.sheet_sel.row >= g.row and doc.sheet_sel.row < g.row + g.rows;
-        const look = cellLook(&sh, g.row, g.col);
+        const look = cellLook(&sh, g.row + 1, g.col + 1);
         const fill = if (many and block.?.meets(g)) cell_fill.lerp(dvui.themeGet().focus, 0.14) else if (row_chosen) cell_fill.lerp(dvui.themeGet().focus, 0.08) else look.fill orelse cell_fill;
         rr.fill(.{}, .{ .color = .{ .color = fill } });
         rr.stroke(.{}, .{ .thickness = if (chosen) ns else ns * 0.5, .color = .{ .color = if (chosen) dvui.themeGet().focus else app.colors.edge.opacity(0.3) } });

@@ -694,21 +694,22 @@ pub fn loadBuilderSample() void {
     for (formulas) |f| if (m.sheetRowNamed(mine, f[0])) |r| if (m.sheetColumnNamed(mine, f[1])) |c| {
         sb.setCell(r, c + 1, f[2]) catch {};
         // The sheet's style (`sheet/style.zig`): formulas in bold.
-        sb.setStyle(.cell(r, c), "weight", "bold") catch {};
+        sb.setStyle(.cell(r + 1, c + 1), "weight", "bold") catch {};
     };
     // Merged cells: M20 and M24's clearances as one cell.
     if (m.sheetRowNamed(mine, "M20")) |r| if (m.sheetColumnNamed(mine, "Clearance close")) |c| {
         sb.add(.{ .merge = .{ .row = @intCast(r), .col = @intCast(c), .rows = 2, .cols = 3 } }) catch {};
-        sb.setStyle(.{ .row = @intCast(r), .col = @intCast(c), .rows = 2, .cols = 3 }, "fill", "#dfe9f5") catch {};
-        sb.setStyle(.{ .row = @intCast(r), .col = @intCast(c), .rows = 2, .cols = 3 }, "align", "centre") catch {};
+        // Style targets count the whole grid (row 1, column A first).
+        sb.setStyle(.{ .row = @intCast(r + 1), .col = @intCast(c + 1), .rows = 2, .cols = 3 }, "fill", "#dfe9f5") catch {};
+        sb.setStyle(.{ .row = @intCast(r + 1), .col = @intCast(c + 1), .rows = 2, .cols = 3 }, "align", "centre") catch {};
     };
     // A column shaded, its values to two places; a property Graven does
     // not read, kept.
     if (m.sheetColumnNamed(mine, "Tap drill")) |c| {
-        sb.setStyle(.{ .col = @intCast(c), .cols = 1 }, "fill", "lightyellow") catch {};
-        sb.setStyle(.{ .col = @intCast(c), .cols = 1 }, "decimals", "2") catch {};
+        sb.setStyle(.{ .col = @intCast(c + 1), .cols = 1 }, "fill", "lightyellow") catch {};
+        sb.setStyle(.{ .col = @intCast(c + 1), .cols = 1 }, "decimals", "2") catch {};
     }
-    if (m.sheetRowNamed(mine, "M5")) |r| sb.setStyle(.{ .row = @intCast(r), .rows = 1 }, "ink", "firebrick") catch {};
+    if (m.sheetRowNamed(mine, "M5")) |r| sb.setStyle(.{ .row = @intCast(r + 1), .rows = 1 }, "ink", "firebrick") catch {};
     sb.setStyle(.sheet, "x-sample.note", "kept, not read") catch {};
     _ = app.act(.applySheetBlock, .{ mine, sb.edits.items }) catch {};
     if (platform.env("GRAVEN_SHEET") != null) {
