@@ -1626,13 +1626,15 @@ model.LegendSheet struct
   id: id u32
   name: bytes
   scope: id u32
-  columns: []u8
-  rows: []model.SheetRow
+  grid: []model.SheetRow
+  formats: []model.ColumnMeasure
+  columns: []u8 (read only: old_columns)
+  rows: []model.LegacySheetRow (read only: old_rows)
   sources: []model.FlowSource
   texts: bool
   shown: u64
   data: bool
-  measures: []model.ColumnMeasure
+  measures: []model.ColumnMeasure (read only: old_measures)
   builtin: bytes
   builtin_version: u32
   build: ?model.SheetBuild
@@ -1640,9 +1642,8 @@ model.LegendSheet struct
 
 model.SheetRow struct
   id: id u32
-  key: bytes
+  values: []u8
   target: id u32
-  cells: []u8
   links: []model.CellLink
 
 model.CellLink struct
@@ -1673,6 +1674,13 @@ model.RefKind enum
   | reference3d
   | flow
   | row
+
+model.LegacySheetRow struct
+  id: id u32
+  key: bytes
+  target: id u32
+  cells: []u8
+  links: []model.CellLink
 
 model.SheetBuild struct
   prototype: id u32

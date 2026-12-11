@@ -893,11 +893,11 @@ pub fn threadProperties(pi: Parent, ri: usize) void {
         var sb: [200]u8 = undefined;
         const from: []const u8 = for (m.sheets.items) |sh| {
             if (!sh.texts) continue;
-            const row = for (sh.rows.items) |rw| {
+            const row = for (sh.dataRows()) |rw| {
                 if (rw.target == tr.id or (tr.caption != .none and rw.target == tr.caption)) break rw;
             } else continue;
-            const col = if (sh.columns.items.len > 0) sh.columns.items[@min(sh.shown, sh.columns.items.len - 1)] else "default";
-            break std.fmt.bufPrint(&sb, "sheet {s}, row {s}, {s}", .{ sh.name, row.key, col }) catch sh.name;
+            const col = if (sh.columnCount() > 0) sh.title(@min(sh.shown, sh.columnCount() - 1)) else "default";
+            break std.fmt.bufPrint(&sb, "sheet {s}, row {s}, {s}", .{ sh.name, row.key(), col }) catch sh.name;
         } else if (m.isReading(pi, ri)) "the flow, read in its workspace" else if (m.trackFlow(pi, ri)) |f| (if (f.first_order) std.fmt.bufPrint(&sb, "flow {s}", .{f.name}) catch f.name else "its own flow") else "nothing";
         app.propText(app.asElement("track.text-from"), "{s}", .{from}, 31);
     }

@@ -82,6 +82,8 @@ pub const Column = struct {
 /// (each its name, then a cell per column, padded).
 pub const Parsed = struct {
     arena: std.heap.ArenaAllocator,
+    /// The name column's header ("Size", "Name").
+    name_title: []const u8 = "name",
     columns: []const Column,
     rows: []const []const []const u8,
 
@@ -118,7 +120,7 @@ pub fn parse(gpa: Allocator, csv: []const u8) !Parsed {
         for (cells, 0..) |*c, i| c.* = if (i < r.len) std.mem.trim(u8, r[i], " ") else "";
         try rows.append(a, cells);
     }
-    return .{ .arena = arena, .columns = cols, .rows = rows.items };
+    return .{ .arena = arena, .name_title = std.mem.trim(u8, head[0], " "), .columns = cols, .rows = rows.items };
 }
 
 const testing = std.testing;

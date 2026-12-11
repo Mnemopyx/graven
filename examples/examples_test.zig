@@ -45,10 +45,10 @@ test "the PC keyboard: 104 keys in 22.5 × 6.5 u, nothing overflowing, its legen
     // A sheet over the panel (each row is a flow of its own): a column a slot.
     const id = try m.makeSheet("Keyboard legends", m.panels.items[p].id);
     const sh = m.sheets.items[m.sheetIndex(id).?];
-    try testing.expectEqual(104, sh.rows.items.len);
-    try testing.expectEqualStrings("top", sh.columns.items[0]);
-    try testing.expectEqualStrings("bottom", sh.columns.items[1]);
-    try testing.expectEqualStrings("words", sh.columns.items[2]);
+    try testing.expectEqual(104, sh.dataRows().len);
+    try testing.expectEqualStrings("top", sh.title(0));
+    try testing.expectEqualStrings("bottom", sh.title(1));
+    try testing.expectEqualStrings("words", sh.title(2));
 }
 
 test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legends and CLEAR, fabrication layers" {
@@ -86,9 +86,9 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     // Its legends as a sheet: a row a key, white, blue and gold.
     const id = try m.makeSheet("Legends", kg.id);
     const sh = m.sheets.items[m.sheetIndex(id).?];
-    try testing.expectEqual(39, sh.rows.items.len);
-    try testing.expectEqualStrings("$\\sqrt{x}$", sh.rows.items[0].cells.items[0]);
-    try testing.expectEqualStrings("A", sh.rows.items[0].cells.items[2]);
+    try testing.expectEqual(39, sh.dataRows().len);
+    try testing.expectEqualStrings("$\\sqrt{x}$", sh.dataRows()[0].cell(0));
+    try testing.expectEqualStrings("A", sh.dataRows()[0].cell(2));
     var labels: layout.Labels = .init(testing.allocator, &.{});
     defer labels.deinit();
     for ([_]usize{ plate, keys }) |p| {

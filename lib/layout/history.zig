@@ -64,6 +64,7 @@ pub const actions = [_][:0]const u8{
     "setFlowFirstOrder", "galleySpace", "setFlowMarkup",
     "addGenerated", "setGeneratedArgs", "moveGenerated", "removeGenerated", "addProjection", "setProjection", "removeProjection", "addRefPlane", "setRefPlane", "removeRefPlane", "addReferencePlane",
     "mergeSheetCells", "unmergeSheetCells", "addWorksheet", "renameSheetColumn",
+    "setSheetTitle",
 };
 
 fn Fn(comptime name: []const u8) type {
@@ -1654,7 +1655,7 @@ test "a sheet's edits are steps undo takes back, and the sheet is kept in the fi
     text = try o.model.tileTrackText(gpa, k, top);
     defer gpa.free(text);
     try testing.expectEqualStrings("", text);
-    try testing.expectEqualStrings("", o.model.sheets.items[0].rows.items[0].cells.items[0]);
+    try testing.expectEqualStrings("", o.model.sheets.items[0].dataRows()[0].cell(0));
 }
 
 test "the app's views go with each segment, and the last intact one's come back" {

@@ -357,18 +357,19 @@ fn filaments() []const layout.model.FabColour {
         var col: ?usize = null;
         var gloss: ?usize = null;
         var metal: ?usize = null;
-        for (sh.columns.items, 0..) |cn, ci| {
+        for (sh.titles(), 0..) |cn_full, ci| {
+            const cn = layout.model.LegendSheet.stripUnit(cn_full);
             if (std.ascii.eqlIgnoreCase(cn, "Finish")) finish = ci;
             if (std.ascii.eqlIgnoreCase(cn, "Gloss")) gloss = ci;
             if (std.ascii.eqlIgnoreCase(cn, "Metallic")) metal = ci;
-            if (col == null and ci < sh.measures.items.len and sh.measures.items[ci].kind == .colour) col = ci;
+            if (col == null and sh.measure(ci).kind == .colour) col = ci;
         }
         if (finish == null or col == null) continue;
-        for (sh.rows.items) |r| {
+        for (sh.dataRows()) |r| {
             const cell = struct {
                 fn f(row: layout.model.SheetRow, i: ?usize) ?[]const u8 {
                     const k = i orelse return null;
-                    return if (k < row.cells.items.len) row.cells.items[k] else null;
+                    return if (k < row.cells().len) row.cell(k) else null;
                 }
             }.f;
             const num = struct {
@@ -376,7 +377,7 @@ fn filaments() []const layout.model.FabColour {
                     return std.fmt.parseFloat(f64, std.mem.trim(u8, t orelse return null, " ")) catch null;
                 }
             }.f;
-            Row.add(a, &list, &names, r.key, cell(r, col) orelse continue, num(cell(r, gloss)), num(cell(r, metal)));
+            Row.add(a, &list, &names, r.key(), cell(r, col) orelse continue, num(cell(r, gloss)), num(cell(r, metal)));
         }
     }
     // Then the built-in list.

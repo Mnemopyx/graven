@@ -460,7 +460,7 @@ pub fn imposed(a: Allocator, m: *const model.Model, imp: manufacture.Imposition,
             if (sid == made.sheet) break k;
         } else continue;
         const si = m.sheetIndex(made.sheet) orelse continue;
-        const row = for (m.sheets.items[si].rows.items, 0..) |r, k| {
+        const row = for (m.sheets.items[si].dataRows(), 0..) |r, k| {
             if (r.id == made.row) break k;
         } else continue;
         const back: ?usize = for (pl.backs, 0..) |b, k| {
@@ -673,7 +673,7 @@ test "an imposed deck: each piece's text moved onto its cell, backs behind front
     try m.setSheetCell(id, 0, 1, "One");
     try m.setSheetCell(id, 1, 1, "Two");
     const si = m.sheetIndex(id).?;
-    const bc = for (m.sheets.items[si].columns.items, 0..) |c, k| {
+    const bc = for (m.sheets.items[si].titles(), 0..) |c, k| {
         if (std.mem.eql(u8, c, "back title")) break k;
     } else return error.TestUnexpectedResult;
     try m.setSheetCell(id, 0, bc + 1, "Starward");
@@ -793,7 +793,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
         const sk = std.mem.indexOfScalar(model.ObjectId, bl.sheets, made.sheet) orelse continue;
         const si = m.sheetIndex(made.sheet) orelse continue;
         const sheet = m.sheets.items[si];
-        const row = for (sheet.rows.items, 0..) |r, k| {
+        const row = for (sheet.dataRows(), 0..) |r, k| {
             if (r.id == made.row) break k;
         } else continue;
         const pk = m.protoIndex(tile.prototype) orelse continue;
@@ -832,7 +832,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
             try colour_names.append(a, cname);
             break :blk colour_names.items.len - 1;
         });
-        const cells = sheet.rows.items[row].cells.items;
+        const cells = sheet.dataRows()[row].cells();
         const title = if (cells.len > 0) cells[0] else "";
         const name = try std.fmt.allocPrint(a, "{s} {s} {d}", .{ proto.name, title, made.copy + 1 });
         const parts = try a.dupe(threemf.Part, &.{.{ .name = name, .colour = cname, .color = color, .mesh = at.mesh }});

@@ -372,7 +372,7 @@ pub var preview_steps: usize = 0;
 /// The cell selected, in which sheet; `anchor`: the other corner of a
 /// block of cells selected (Shift+click, Shift+arrows), its column
 /// counted as `col` is (0: the names).
-pub var sheet_sel: struct { sheet: layout.model.ObjectId = .none, row: usize = 0, col: usize = 1, anchor: ?[2]usize = null } = .{};
+pub var sheet_sel: struct { sheet: layout.model.ObjectId = .none, row: usize = 0, col: usize = 1, anchor: ?[2]usize = null, head: bool = false } = .{};
 
 /// A name being typed, kept until done.
 pub var sheet_name_edit: ?struct { sheet: layout.model.ObjectId, row: usize, text: [128]u8 = undefined, len: usize = 0 } = null;

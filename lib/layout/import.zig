@@ -386,12 +386,12 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         };
         if (name.len == 0) continue;
         const sh = &m.sheets.items[m.sheetIndex(id).?];
-        cols[k] = for (sh.columns.items, 0..) |c, ci| {
+        cols[k] = for (sh.titles(), 0..) |c, ci| {
             if (std.mem.eql(u8, c, name)) break ci + 1;
         } else blk: {
             _ = try h.doMerged(m, key, .addSheetColumn, .{ id, null, name });
             rep.columns_added += 1;
-            break :blk m.sheets.items[m.sheetIndex(id).?].columns.items.len;
+            break :blk m.sheets.items[m.sheetIndex(id).?].columnCount();
         };
         if (measure) |cm| _ = try h.doMerged(m, key, .setSheetColumnMeasure, .{ id, cols[k].? - 1, cm });
     }
@@ -403,18 +403,18 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         if (name.len == 0) continue;
         if ((try seen.getOrPut(gpa, name)).found_existing) rep.repeated += 1;
         const sh = &m.sheets.items[m.sheetIndex(id).?];
-        const r = for (sh.rows.items, 0..) |sr, ri| {
-            if (std.mem.eql(u8, sr.key, name)) break ri;
+        const r = for (sh.dataRows(), 0..) |sr, ri| {
+            if (std.mem.eql(u8, sr.key(), name)) break ri;
         } else blk: {
             _ = try h.doMerged(m, key, .addSheetRow, .{ id, null, name });
             rep.rows_added += 1;
-            break :blk m.sheets.items[m.sheetIndex(id).?].rows.items.len - 1;
+            break :blk m.sheets.items[m.sheetIndex(id).?].dataRows().len - 1;
         };
         for (row[1..], 1..) |cell, k| {
             if (k >= cols.len) break;
             const c = cols[k] orelse continue;
-            const now = m.sheets.items[m.sheetIndex(id).?].rows.items[r];
-            if (c - 1 < now.cells.items.len and std.mem.eql(u8, now.cells.items[c - 1], cell)) continue;
+            const now = m.sheets.items[m.sheetIndex(id).?].dataRows()[r];
+            if (c - 1 < now.cells().len and std.mem.eql(u8, now.cell(c - 1), cell)) continue;
             _ = try h.doMerged(m, key, .setSheetCell, .{ id, r, c, cell });
             rep.cells_set += 1;
         }
@@ -434,16 +434,16 @@ pub fn sheetToCsv(a: Allocator, m: *const Model, id: model.ObjectId) Allocator.E
     const sh = m.sheets.items[si];
     var out: std.ArrayList(u8) = .empty;
     try csvField(a, &out, "name");
-    for (sh.columns.items) |c| {
+    for (sh.titles()) |c| {
         try out.append(a, ',');
         try csvField(a, &out, c);
     }
     try out.appendSlice(a, "\r\n");
-    for (sh.rows.items) |row| {
-        try csvField(a, &out, row.key);
-        for (0..sh.columns.items.len) |k| {
+    for (sh.dataRows()) |row| {
+        try csvField(a, &out, row.key());
+        for (0..sh.columnCount()) |k| {
             try out.append(a, ',');
-            try csvField(a, &out, if (k < row.cells.items.len) row.cells.items[k] else "");
+            try csvField(a, &out, if (k < row.cells().len) row.cell(k) else "");
         }
         try out.appendSlice(a, "\r\n");
     }
@@ -605,8 +605,8 @@ test "a table fills a sheet: rows by name, new columns and rows, one undo step" 
     const sheet = try h.do(&m, .makeSheet, .{ "Legends", scope });
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const names = m.sheets.items[0].rows.items;
-    const csv = try std.fmt.allocPrint(arena.allocator(), "key,top,blue\n{s},$\\sqrt{{x}}$,ABS\nK99,new,\n{s},again,\n", .{ names[0].key, names[0].key });
+    const names = m.sheets.items[0].dataRows();
+    const csv = try std.fmt.allocPrint(arena.allocator(), "key,top,blue\n{s},$\\sqrt{{x}}$,ABS\nK99,new,\n{s},again,\n", .{ names[0].key(), names[0].key() });
     const t = try parseTable(arena.allocator(), csv);
     const rep = try sheetFromTable(gpa, &h, &m, 9, .{ .into = sheet }, t);
     try testing.expectEqual(1, rep.rows_matched);
@@ -617,11 +617,11 @@ test "a table fills a sheet: rows by name, new columns and rows, one undo step" 
     const text = try m.tileTrackText(gpa, k1, m.tileTrackNamed(k1, "top").?);
     defer gpa.free(text);
     try testing.expectEqualStrings("again", text);
-    try testing.expectEqual(3, m.sheets.items[0].columns.items.len);
+    try testing.expectEqual(3, m.sheets.items[0].columnCount());
     // One undo: the sheet as made.
     _ = try h.undo(&m);
-    try testing.expectEqual(2, m.sheets.items[0].columns.items.len);
-    try testing.expectEqual(2, m.sheets.items[0].rows.items.len);
+    try testing.expectEqual(2, m.sheets.items[0].columnCount());
+    try testing.expectEqual(2, m.sheets.items[0].dataRows().len);
 }
 
 test "a table makes a new sheet over a keypad" {
@@ -674,8 +674,8 @@ test "a sheet as CSV reads back as it was" {
     const t = try parseTable(a, csv);
     try testing.expectEqual(3, t.rows.len);
     const sh = m.sheets.items[0];
-    for (sh.rows.items, t.rows[1..]) |row, got| {
-        try testing.expectEqualStrings(row.key, got[0]);
-        for (row.cells.items, got[1..]) |cell, f| try testing.expectEqualStrings(cell, f);
+    for (sh.dataRows(), t.rows[1..]) |row, got| {
+        try testing.expectEqualStrings(row.key(), got[0]);
+        for (row.cells(), got[1..]) |cell, f| try testing.expectEqualStrings(cell, f);
     }
 }

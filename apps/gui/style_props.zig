@@ -983,19 +983,19 @@ fn colourPopup() void {
     const ar = dvui.currentWindow().arena();
     for (m.sheets.items, 0..) |sh, si| {
         if (!sh.data) continue;
-        const col = for (0..sh.columns.items.len) |ci| {
+        const col = for (0..sh.columnCount()) |ci| {
             if (sh.measure(ci).kind == .colour) break ci;
         } else continue;
         var headed = false;
-        for (sh.rows.items) |row| {
+        for (sh.dataRows()) |row| {
             if (k >= most) break;
-            if (!colourNameMatches(row.key, filter)) continue;
-            const v = layout.colour.parse(if (col < row.cells.items.len) row.cells.items[col] else "") orelse continue;
-            if (m.colourNamedHere(row.key) != null) continue;
+            if (!colourNameMatches(row.key(), filter)) continue;
+            const v = layout.colour.parse(if (col < row.cells().len) row.cell(col) else "") orelse continue;
+            if (m.colourNamedHere(row.key()) != null) continue;
             if (!headed) colourHeading(sh.name, 9100 + si);
             headed = true;
-            if (first == null) first = row.key;
-            if (colourChoice(row.key, v, k)) chosen = row.key;
+            if (first == null) first = row.key();
+            if (colourChoice(row.key(), v, k)) chosen = row.key();
             k += 1;
         }
     }

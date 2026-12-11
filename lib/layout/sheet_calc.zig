@@ -85,9 +85,9 @@ pub const Calc = struct {
         const c = try a.create(Calc);
         c.* = .{ .a = a, .b = .init(a), .p = .init(a), .shape = shapeOf(m) };
         for (m.sheets.items, 0..) |sh, si| {
-            for (0..sh.columns.items.len) |ci| {
+            for (0..sh.columnCount()) |ci| {
                 if (!computed(sh.measure(ci))) continue;
-                for (0..sh.rows.items.len) |ri| {
+                for (0..sh.dataRows().len) |ri| {
                     var nb: [40]u8 = undefined;
                     const name = std.fmt.bufPrint(&nb, "{d}.{d}.{d}", .{ si, ri, ci }) catch unreachable;
                     const pl: Place = .{ .s = @intCast(si), .r = @intCast(ri), .c = @intCast(ci) };
@@ -107,13 +107,13 @@ pub const Calc = struct {
         for (m.sheets.items) |sh| {
             h.update(std.mem.asBytes(&sh.id));
             h.update(sh.name);
-            h.update(std.mem.asBytes(&sh.rows.items.len));
-            for (sh.columns.items, 0..) |col, ci| {
+            h.update(std.mem.asBytes(&sh.dataRows().len));
+            for (sh.titles(), 0..) |col, ci| {
                 h.update(col);
                 h.update(&.{ 0, @intFromEnum(sh.measure(ci).kind) });
             }
-            for (sh.rows.items) |r| {
-                h.update(r.key);
+            for (sh.dataRows()) |r| {
+                h.update(r.key());
                 h.update(&.{0});
             }
             h.update(std.mem.sliceAsBytes(sh.merges.items));
@@ -125,7 +125,7 @@ pub const Calc = struct {
     fn cellText(m: *const Model, pl: Place) []const u8 {
         const sh = &m.sheets.items[pl.s];
         if (sh.covered(pl.r, pl.c)) return "";
-        const cells = sh.rows.items[pl.r].cells.items;
+        const cells = sh.dataRows()[pl.r].cells();
         return if (pl.c < cells.len) cells[pl.c] else "";
     }
 
@@ -229,7 +229,7 @@ pub fn address(m: *const Model, sheet: u32, text: []const u8) ?Place {
     const row = std.fmt.parseInt(usize, text[i..], 10) catch return null;
     if (col < 2 or row < 2) return null;
     const sh = m.sheets.items[sheet];
-    if (col - 2 >= sh.columns.items.len or row - 2 >= sh.rows.items.len) return null;
+    if (col - 2 >= sh.columnCount() or row - 2 >= sh.dataRows().len) return null;
     return .{ .s = sheet, .r = @intCast(row - 2), .c = @intCast(col - 2) };
 }
 
@@ -243,15 +243,15 @@ fn placeOf(m: *const Model, sheet: u32, name: []const u8) ?Place {
     const cp = it.next() orelse return null;
     if (it.next() != null) return null;
     const sh = m.sheets.items[sheet];
-    const row = for (sh.rows.items, 0..) |r, i| {
-        if (Model.namePartIs(r.key, rp)) break i;
+    const row = for (sh.dataRows(), 0..) |r, i| {
+        if (Model.namePartIs(r.key(), rp)) break i;
     } else {
         // `sheet.B3`: another sheet's cell by address.
         for (m.sheets.items, 0..) |o, oi| if (Model.namePartIs(o.name, rp)) return address(m, @intCast(oi), cp);
         return null;
     };
-    const col = for (sh.columns.items, 0..) |cn, i| {
-        if (Model.namePartIs(cn, cp)) break i;
+    const col = for (sh.titles(), 0..) |cn, i| {
+        if (Model.titlePartIs(cn, cp)) break i;
     } else return null;
     return .{ .s = sheet, .r = @intCast(row), .c = @intCast(col) };
 }
