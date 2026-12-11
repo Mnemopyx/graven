@@ -41,6 +41,7 @@ pub const info: core.FormatInfo = .{
 
 /// Replaying op logs older files hold (`legacy.zig`).
 pub const legacy = @import("legacy.zig");
+pub const file = @import("file.zig");
 
 const std = @import("std");
 const model = @import("graven_layout").model;
@@ -1053,3 +1054,8 @@ test "the saved model's format matches schema.txt (zig build schema writes it ag
     }
 }
 
+
+test {
+    _ = legacy;
+    _ = file;
+}

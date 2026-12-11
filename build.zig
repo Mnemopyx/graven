@@ -201,6 +201,7 @@ pub fn build(b: *std.Build) void {
     }
     format_mods.rtf.addImport("graven_richtext", richtext);
     format_mods.gerber.addImport("graven_format_threemf", format_mods.threemf);
+    format_mods.native.addImport("graven_glyphic", glyphic);
     richtext.addImport("graven_format_rtf", format_mods.rtf);
     sheet.addImport("graven_format_csv", format_mods.csv);
     layout.addImport("graven_format_svg", format_mods.svg);

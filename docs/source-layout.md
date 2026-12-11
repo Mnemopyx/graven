@@ -45,7 +45,7 @@ One folder per file format Graven reads or writes **itself**, not through zparad
 
 | Folder | Format | Was |
 |---|---|---|
-| `native/` | Graven's own file (`.graven`, read and written): records only; OCCT 3D geometry is not stored, zparades re-creates it. `root.zig` (reflection writer/reader), `legacy.zig` (old action logs), `schema.txt` + `schema_main.zig` (`zig build schema`) | `lib/layout/native.zig`, `legacy.zig`, `native_schema.txt`, `schema_main.zig` |
+| `native/` | Graven's own file (`.graven`, read and written): records only; OCCT 3D geometry is not stored, zparades re-creates it. `root.zig` (reflection writer/reader), `file.zig` (the file's log: segments, saving, opening, metadata), `legacy.zig` (old action logs), `schema.txt` + `schema_main.zig` (`zig build schema`) | `lib/layout/native.zig`, `legacy.zig`, `native_schema.txt`, `schema_main.zig` |
 | `export/` | Graven's export file (`.gxf`): the records plus full 3D geometry, so it can be read without zparades or Graven. **Not built yet**: `info` and the intent only (`README.md`) | new |
 | `svg/` | SVG: `read.zig` (figures), `write.zig` (output) | `lib/layout/svg.zig`, `output.zig` |
 | `threemf/` | 3MF: `write.zig` (multi-colour parts), `read.zig` (meshes as 3D references) | `lib/layout/threemf.zig`, part of `meshfile.zig` |
@@ -55,7 +55,7 @@ One folder per file format Graven reads or writes **itself**, not through zparad
 | `rtf/` | RTF, read into styled text | `lib/richtext/rtf.zig` |
 | `toml/` | TOML, read (`toml.zig` stays dependency-free: the build script imports it) | `lib/config/toml.zig` |
 
-Formats use `layout` (the model they read and write) and `layout` imports some of them back; Zig allows the cycle between modules. The old names stay as re-exports (`layout.native`, `layout.svg`, `layout.output`, `layout.threemf`, `layout.gerber`, `sheet.csv`, `richtext.rtf`, `config.toml`), and `lib/layout/meshfile.zig` picks STL or 3MF by extension, its triangle mesh now `geom.TriMesh`. Still in `history.zig`: the native file's open, write and metadata code, to move into `native/` next.
+Formats use `layout` (the model they read and write) and `layout` imports some of them back; Zig allows the cycle between modules. The old names stay as re-exports (`layout.native`, `layout.svg`, `layout.output`, `layout.threemf`, `layout.gerber`, `sheet.csv`, `richtext.rtf`, `config.toml`), and `lib/layout/meshfile.zig` picks STL or 3MF by extension, its triangle mesh now `geom.TriMesh`. The native file's log (checkpoint, segments, trailers: writing, appending, metadata, opening) is `native/file.zig` (moved from `history.zig`, the owner 2026-12-11); `history.zig` keeps the op log and undo, and re-exports the file's names.
 
 ## apps/
 
