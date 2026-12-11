@@ -1,0 +1,16 @@
+# Graven extension: what it is, the host interfaces it was written for,
+# and the files packaged with it (apps/gui/ext_package.zig: every file of
+# this directory but its sources; its code loads what it wants of them).
+
+[extension]
+id = "filaments"
+name = "3D printing filaments"
+version = "0.1.0"
+kind = "widgets"
+# The module in the zip: its file name (the build compiles main.zig to it).
+module = "filaments.wasm"
+description = "A starting list of 3D printing filaments (material, colour, finish) as a sheet you keep up with your own spools."
+
+[api]
+graven = "1.0"
+graven_app = "1.0"

@@ -1,6 +1,9 @@
-//! Graven's built-in data sheets (the owner, 2026-11-28): fastener sizes
-//! from the standards, for holes that are sure to clear a screw, a bolt or
-//! a nut. Each is a table compiled in (`sheets/*.csv`), its first row the
+//! Graven's built-in data sheets and the CSV form every sheet table takes.
+//! Built in since 2026-12-11 (the owner: embedded resources belong in
+//! extensions; CSS colours stay built in, read-only): the CSS named
+//! colours alone. Fastener sizes live in the `fasteners` extension and 3D
+//! printing filaments in `filaments`, as `sheets/*.csv` their code imports
+//! (`Model.addSheetCsv`). A table's first row is the
 //! header: the name column, then each column's name with its unit in
 //! brackets ("Clearance medium [mm]", "Threads per inch [#]"); a column
 //! without one holds markup (a drill's name). A document takes a read-only
@@ -33,20 +36,6 @@ pub const Builtin = struct {
 
 pub const builtins = [_]Builtin{
     .{
-        .id = "iso-metric-coarse",
-        .name = "ISO metric screws (coarse)",
-        .version = 1,
-        .standards = "ISO 261/262 (pitch); ISO 273 (clearance holes: its fine, medium and coarse series as close, normal and loose); ISO 2306 (tap drill); ISO 4032 (hex nut across flats)",
-        .csv = @embedFile("sheets/iso-metric-coarse.csv"),
-    },
-    .{
-        .id = "unified-inch",
-        .name = "Unified inch screws (UNC, UNF)",
-        .version = 1,
-        .standards = "ASME B1.1 (threads); ASME B18.2.8 (clearance holes, close/normal/loose, with their drills); tap drills for a 75 % thread",
-        .csv = @embedFile("sheets/unified-inch.csv"),
-    },
-    .{
         .id = "css-named-colours",
         .name = "CSS named colours",
         .version = 1,
@@ -54,18 +43,11 @@ pub const builtins = [_]Builtin{
         .csv = @embedFile("sheets/css-named-colours.csv"),
         .colours = true,
     },
-    .{
-        // The owner, 2026-12-08: a sheet of 3D printing filament kept up by
-        // the user (copy it to edit), its colour a subtractive
-        // approximation of the plastic's, its finish how it shows (a 3D
-        // view's highlight: Gloss 0 to 1; Metallic 0 to 1 tints it).
-        .id = "fdm-filaments",
-        .name = "3D printing filaments",
-        .version = 1,
-        .standards = "Graven's starting list: generic filaments by material, colour and finish (colours approximate; measure your own spools and keep them in a copy)",
-        .csv = @embedFile("sheets/fdm-filaments.csv"),
-    },
 };
+
+/// Ids of built-ins since moved into extensions (the owner, 2026-12-11):
+/// a document's copy of one is an ordinary, editable sheet now.
+pub const moved = [_][]const u8{ "iso-metric-coarse", "unified-inch", "fdm-filaments" };
 
 /// The built-in with id `id`, or null.
 pub fn builtin(id: []const u8) ?Builtin {
@@ -125,8 +107,19 @@ pub fn parse(gpa: Allocator, csv: []const u8) !Parsed {
 
 const testing = std.testing;
 
-test "every built-in reads: named rows, every measurement cell a value" {
-    for (builtins) |b| {
+const testdata = @import("graven_testdata");
+const extension_sheets = [_][2][]const u8{
+    .{ "iso-metric-coarse", testdata.iso_metric_coarse_csv },
+    .{ "unified-inch", testdata.unified_inch_csv },
+    .{ "fdm-filaments", testdata.fdm_filaments_csv },
+};
+
+test "every built-in and extension sheet reads: named rows, every measurement cell a value" {
+    var all: [builtins.len + extension_sheets.len][2][]const u8 = undefined;
+    for (builtins, 0..) |b, i| all[i] = .{ b.id, b.csv };
+    for (extension_sheets, builtins.len..) |e, i| all[i] = e;
+    for (all) |entry| {
+        const b = struct { id: []const u8, csv: []const u8 }{ .id = entry[0], .csv = entry[1] };
         var p = try parse(testing.allocator, b.csv);
         defer p.deinit(testing.allocator);
         try testing.expect(p.rows.len >= 10);
@@ -141,9 +134,8 @@ test "every built-in reads: named rows, every measurement cell a value" {
 }
 
 test "clearance holes grow with the fit and clear the screw" {
-    for (builtins) |b| {
-        if (b.colours or std.mem.eql(u8, b.id, "fdm-filaments")) continue;
-        var p = try parse(testing.allocator, b.csv);
+    for (extension_sheets[0..2]) |e| {
+        var p = try parse(testing.allocator, e[1]);
         defer p.deinit(testing.allocator);
         var idx: [4]usize = undefined;
         const names = [_][]const u8{ "Diameter", "Clearance close", "Clearance normal", "Clearance loose" };
@@ -186,8 +178,7 @@ test "the CSS named colours: all 148, each an sRGB colour, found by loose names"
 }
 
 test "the filament sheet reads: a colour, a finish and numbers for each" {
-    const b = builtin("fdm-filaments").?;
-    var p = try parse(testing.allocator, b.csv);
+    var p = try parse(testing.allocator, testdata.fdm_filaments_csv);
     defer p.deinit(testing.allocator);
     try testing.expectEqual(@as(usize, 5), p.columns.len);
     try testing.expect(p.columns[1].measure.kind == .colour);

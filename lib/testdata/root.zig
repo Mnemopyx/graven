@@ -16,3 +16,9 @@ pub const cff_woff = @embedFile("GravenTest-CFF.woff");
 pub const truetype_woff2 = @embedFile("GravenTest-TT.woff2");
 pub const cff_woff2 = @embedFile("GravenTest-CFF.woff2");
 pub const collection_woff2 = @embedFile("GravenTest-TTC.woff2");
+
+/// Sheets that live in extensions (extensions/*/sheets/*.csv), for the
+/// tests of reading and importing them.
+pub const iso_metric_coarse_csv = @embedFile("iso_metric_coarse_csv");
+pub const unified_inch_csv = @embedFile("unified_inch_csv");
+pub const fdm_filaments_csv = @embedFile("fdm_filaments_csv");

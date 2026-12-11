@@ -459,6 +459,7 @@ fn decodeModelBlockAs(gpa: Allocator, b: Block, upgrade: bool) Error!model.Model
     m.upgradeOrientation();
     // An older document's sheets, as grids of cells.
     try m.upgradeSheetGrid();
+    m.releaseMovedBuiltins();
     // Its sketches' signed distances, as distances never negative.
     for (m.sketches.items) |*it| try it.sketch.upgradeSigns(m.arena.allocator());
     // Its sketches' groups' member lists, from their members.

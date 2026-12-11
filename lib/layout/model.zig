@@ -974,8 +974,9 @@ pub const LegendSheet = struct {
         return null;
     }
 
+    /// A copy of a built-in (the CSS colours: a standard's) is read-only.
     pub fn readOnly(sh: *const LegendSheet) bool {
-        return sh.builtin.len > 0;
+        return sh.builtin.len > 0 and datasheets_.builtin(sh.builtin) != null;
     }
 
     /// The merge the cell at `row`, `col` (from 0, after the name column)
@@ -11964,6 +11965,57 @@ pub const Model = struct {
         }
     }
 
+    /// An older document's copies of built-ins since moved into
+    /// extensions (`datasheets.moved`): ordinary, editable sheets now.
+    pub fn releaseMovedBuiltins(m: *Model) void {
+        for (m.sheets.items) |*sh| for (datasheets_.moved) |id| if (std.mem.eql(u8, sh.builtin, id)) {
+            sh.builtin = "";
+            sh.builtin_version = 0;
+        };
+    }
+
+    /// Sheet `id` made again from `csv` (its source's text: an
+    /// extension's file, `addSheetCsv`), `source` recorded; its name and
+    /// ID kept, its merges dropped. A reference sheet can't be (`Sealed`).
+    pub fn reloadSheetCsv(m: *Model, id: ObjectId, csv: []const u8, source: []const u8) Error!void {
+        const sh = try m.sheetById(id);
+        if (sh.readOnly()) return error.Sealed;
+        const al = m.arena.child_allocator;
+        var t = datasheets_.parse(al, csv) catch return error.BadValue;
+        defer t.deinit(al);
+        sh.grid = .empty;
+        sh.formats = .empty;
+        sh.merges = .empty;
+        try m.fillSheet(sh, &t);
+        sh.sources = .empty;
+        if (source.len > 0) try sh.sources.append(m.a(), .{ .uri = try m.a().dupe(u8, source) });
+        m.revision += 1;
+        try m.syncSheets();
+    }
+
+    /// Whether sheet `sh` holds what `csv` makes (its titles, names and
+    /// cells; formats from the header): unchanged since it was imported.
+    pub fn sheetMatchesCsv(m: *const Model, sh: *const LegendSheet, csv: []const u8) bool {
+        const al = m.arena.child_allocator;
+        var t = datasheets_.parse(al, csv) catch return false;
+        defer t.deinit(al);
+        if (sh.columnCount() != t.columns.len or sh.dataRows().len != t.rows.len) return false;
+        if (sh.grid.items.len == 0 or !std.mem.eql(u8, sh.grid.items[0].key(), t.name_title)) return false;
+        var buf: [256]u8 = undefined;
+        for (t.columns, 0..) |c, i| {
+            if (!std.meta.eql(sh.measure(i), c.measure)) return false;
+            var fba = std.heap.FixedBufferAllocator.init(&buf);
+            const want = titleWithUnit(fba.allocator(), c.name, c.measure) catch return false;
+            if (!std.mem.eql(u8, sh.title(i), want)) return false;
+        }
+        for (t.rows, sh.dataRows()) |r, row| {
+            if (!std.mem.eql(u8, row.key(), r[0])) return false;
+            for (r[1..], 0..) |cell, i| if (!std.mem.eql(u8, row.cell(i), cell)) return false;
+            if (row.cells().len > r.len - 1) for (row.cells()[r.len - 1 ..]) |extra| if (extra.len > 0) return false;
+        }
+        return true;
+    }
+
     pub fn upgradeOrientation(m: *Model) void {
         for (m.panels.items) |*p| for (p.regions.items) |*r| {
             if (r.old_major == .column and r.direction == 0 and r.rotation == 0) {
@@ -17027,12 +17079,14 @@ test "an array grid's spacing and first point, typed, move its object; a grid fo
     try std.testing.expectApproxEqAbs(50, m.gridOrigin(.{ .panel = plate }, gi).y, 1e-9);
 }
 
-test "a built-in data sheet: copied once, read-only, values in base units; an editable copy" {
+test "an extension's data sheet: values in base units; a read-only reference copy; an editable copy" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const id = try m.addBuiltinSheet("unified-inch");
-    try std.testing.expectEqual(id, try m.addBuiltinSheet("unified-inch"));
+    const id = try m.addSheetCsv("Unified inch", @import("graven_testdata").unified_inch_csv, "ext:fasteners@0.1.0/sheets/unified-inch.csv");
+    try std.testing.expect(m.sheetMatchesCsv(&m.sheets.items[0], @import("graven_testdata").unified_inch_csv));
+    // Read-only only as a copy of a built-in (pretended here).
+    m.sheets.items[0].builtin = "css-named-colours";
     try std.testing.expectEqual(@as(usize, 1), m.sheets.items.len);
     const row = m.sheetRowNamed(id, "1/4-20").?;
     const col = m.sheetColumnNamed(id, "Clearance normal").?;
@@ -17040,6 +17094,7 @@ test "a built-in data sheet: copied once, read-only, values in base units; an ed
     try std.testing.expectEqual(@as(?f64, 20), m.sheetValue(id, row, m.sheetColumnNamed(id, "Threads per inch").?));
     try std.testing.expectEqual(@as(?f64, null), m.sheetValue(id, row, m.sheetColumnNamed(id, "Normal drill").?));
     try std.testing.expectError(error.Sealed, m.setSheetCell(id, row, col + 1, "0.3"));
+    m.sheets.items[0].builtin = "";
     const copy = try m.copySheet(id, "My inch screws");
     try m.setSheetCell(copy, row, col + 1, "7mm");
     try std.testing.expectApproxEqAbs(7, m.sheetValue(copy, row, col).?, 1e-9);
@@ -17052,13 +17107,16 @@ test "a built-in data sheet: copied once, read-only, values in base units; an ed
     try m.setSheetCell(copy, row, col + 1, "7deg");
     try m.sheetProblems(std.testing.allocator, copy, &rows, &cols);
     try std.testing.expectEqualSlices(usize, &.{col}, cols.items);
-    // The file keeps both, the built-in's copy still read-only.
+    // The file keeps both, the first's source with it; an older copy of
+    // a built-in since moved into an extension opens editable.
+    m.sheets.items[0].builtin = "unified-inch";
     const native = @import("native.zig");
     const bytes = try native.encode(std.testing.allocator, &m);
     defer std.testing.allocator.free(bytes);
     var back = try native.decode(std.testing.allocator, bytes);
     defer back.deinit();
-    try std.testing.expect(back.sheets.items[0].readOnly());
+    try std.testing.expect(!back.sheets.items[0].readOnly());
+    try std.testing.expectEqualStrings("ext:fasteners@0.1.0/sheets/unified-inch.csv", back.sheets.items[0].sources.items[0].uri);
     try std.testing.expectEqual(ColumnKind.number, back.sheets.items[0].measure(m.sheetColumnNamed(id, "Threads per inch").?).kind);
 }
 
@@ -17128,7 +17186,7 @@ test "a parameter linked to a sheet's cell: applied, again when the cell changes
     const sk = &m.sketches.items[si].sketch;
     const obj = sk.geometry.items[g].group;
     const r = (try sk.groups.get(obj)).paramNamed("r").?.id;
-    const sheet = try m.copySheet(try m.addBuiltinSheet("iso-metric-coarse"), "Mine");
+    const sheet = try m.addSheetCsv("Mine", @import("graven_testdata").iso_metric_coarse_csv, "");
     _ = try m.linkParam(si, obj, r, sheet, "M3", "Clearance normal");
     try std.testing.expectApproxEqAbs(3.4, try sketch_.library.value(&m.sketches.items[si].sketch, obj, r), 1e-6);
     try std.testing.expectEqual(ParamLinkState.holds, m.paramLinkState(m.param_links.items[0]));
@@ -17364,7 +17422,7 @@ test "a sketch's expressions name sheet cells (sheet.row.column): solved again w
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const si = try m.addSketchSpace("Plate");
-    const sheet = try m.copySheet(try m.addBuiltinSheet("iso-metric-coarse"), "Mine");
+    const sheet = try m.addSheetCsv("Mine", @import("graven_testdata").iso_metric_coarse_csv, "");
     try std.testing.expectApproxEqAbs(3.4, m.cellValueNamed("Mine.M3.Clearance_normal").?, 1e-9);
     try std.testing.expect(m.cellValueNamed("Mine.M99.Clearance_normal") == null);
     _ = try m.editSketch(si, .{ .param = .{ .name = "hole", .expr = "Mine.M3.Clearance_normal * 2" } });
@@ -17388,7 +17446,7 @@ test "sheet formulas: cells named as sketches name them, ranges, errors; an edit
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const si = try m.addSketchSpace("Plate");
-    const sheet = try m.copySheet(try m.addBuiltinSheet("iso-metric-coarse"), "Mine");
+    const sheet = try m.addSheetCsv("Mine", @import("graven_testdata").iso_metric_coarse_csv, "");
     const sx = m.sheetIndex(sheet).?;
     const col = struct {
         fn f(mm: *Model, s: ObjectId, name: []const u8) usize {
@@ -17439,7 +17497,7 @@ test "merged cells: one cell shown, covered cells keep their text and read as em
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const sheet = try m.copySheet(try m.addBuiltinSheet("iso-metric-coarse"), "Mine");
+    const sheet = try m.addSheetCsv("Mine", @import("graven_testdata").iso_metric_coarse_csv, "");
     const sx = m.sheetIndex(sheet).?;
     const sh = &m.sheets.items[sx];
     const m2 = m.sheetRowNamed(sheet, "M2").?;
@@ -17501,7 +17559,7 @@ test "a builder's path drawn into a sketch: its width an expression of a paramet
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const si = try m.addSketchSpace("Slot");
-    _ = try m.copySheet(try m.addBuiltinSheet("iso-metric-coarse"), "Mine");
+    _ = try m.addSheetCsv("Mine", @import("graven_testdata").iso_metric_coarse_csv, "");
     _ = try m.editSketch(si, .{ .param = .{ .name = "w", .expr = "Mine.M3.Clearance_normal * 10" } });
     var b: topo_.Builder = .init(std.testing.allocator, 0);
     defer b.deinit();
@@ -17521,10 +17579,15 @@ test "the filament list added and copied to edit" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
-    const b = try m.addBuiltinSheet("fdm-filaments");
-    const mine = try m.copySheet(b, "My filaments");
-    const sh = m.sheets.items[m.sheetIndex(mine).?];
+    const csv = @import("graven_testdata").fdm_filaments_csv;
+    const mine = try m.addSheetCsv("My filaments", csv, "ext:filaments@0.1.0/sheets/fdm-filaments.csv");
+    const sh = &m.sheets.items[m.sheetIndex(mine).?];
     try std.testing.expect(sh.dataRows().len > 10);
+    try std.testing.expect(!sh.readOnly());
+    try m.setSheetCell(mine, 0, 0, "Mine");
+    try std.testing.expect(!m.sheetMatchesCsv(&m.sheets.items[m.sheetIndex(mine).?], csv));
+    try m.reloadSheetCsv(mine, csv, "ext:filaments@0.1.0/sheets/fdm-filaments.csv");
+    try std.testing.expect(m.sheetMatchesCsv(&m.sheets.items[m.sheetIndex(mine).?], csv));
 }
 
 test "older sheets become grids: titles in row 1 (units after lengths), names in column A" {

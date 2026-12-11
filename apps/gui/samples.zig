@@ -675,8 +675,9 @@ pub fn loadRoundRectSample() void {
 /// sheet's cell (`Mine.M3.Clearance_loose * 12`, a formula cell), its side 30;
 /// the sheet "Mine" with formulas (GRAVEN_SHEET: opened beside).
 pub fn loadBuilderSample() void {
-    const fid = app.act(.addBuiltinSheet, .{"iso-metric-coarse"}) catch return;
-    const mine = app.act(.copySheet, .{ fid, "Mine" }) catch return;
+    // ISO metric coarse sizes from the fasteners extension's file, as
+    // the sheet "Mine".
+    const mine = sheet_view.importFromExtension("fasteners", "sheets/iso-metric-coarse.csv", "Mine") orelse return;
     // Sheet formulas (zliveval, recomputed as the cells they read change):
     // a cell, a range, and an error.
     const m = &doc.state.model;

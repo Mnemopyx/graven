@@ -1,4 +1,5 @@
 const std = @import("std");
+const wasm_widgets = @import("wasm_widgets.zig");
 const title_bar = @import("title_bar.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
@@ -210,28 +211,6 @@ pub fn importSheet(path: []const u8) void {
     app.tell(msg);
 }
 
-/// Built-in sheet `builtin_id` in the document (added, read-only, if it
-/// is not there yet), chosen and opened beside the canvas.
-/// The user's own spools: an editable copy of the built-in filament list
-/// (or the one there is), chosen and opened beside.
-pub fn addMyFilaments() void {
-    const name = "My filaments";
-    const id = for (doc.state.model.sheets.items) |sh| {
-        if (std.mem.eql(u8, sh.name, name)) break sh.id;
-    } else blk: {
-        const b = app.act(.addBuiltinSheet, .{"fdm-filaments"}) catch |e| {
-            std.log.warn("filaments: {s}", .{@errorName(e)});
-            return;
-        };
-        break :blk app.act(.copySheet, .{ b, name }) catch |e| {
-            std.log.warn("filaments copied: {s}", .{@errorName(e)});
-            return;
-        };
-    };
-    doc.state.context = .{ .sheet = id };
-    app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
-}
-
 /// A new worksheet (`Model.addWorksheet`): five number columns, twenty
 /// rows, named Sheet1, Sheet2 … (the first not taken), open beside.
 pub fn newWorksheet() void {
@@ -273,6 +252,78 @@ pub fn addBuiltinSheet(builtin_id: []const u8) void {
     const id = app.act(.addBuiltinSheet, .{builtin_id}) catch return;
     doc.state.context = .{ .sheet = id };
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+}
+
+/// Extension `ext_id` opened (its tab): its code adds its sheets.
+fn openExtension(ext_id: []const u8) void {
+    const k = wasm_widgets.indexOf(ext_id) orelse {
+        app.tell("That extension is not installed. ");
+        return;
+    };
+    app.showExtension(k);
+}
+
+/// An extension file a sheet came from: `ext:<id>@<version>/<path>`.
+const ExtSource = struct { id: []const u8, version: []const u8, path: []const u8 };
+
+fn extSource(sh: *const layout.model.LegendSheet) ?ExtSource {
+    if (sh.sources.items.len == 0) return null;
+    const uri = sh.sources.items[0].uri;
+    if (!std.mem.startsWith(u8, uri, "ext:")) return null;
+    const rest = uri[4..];
+    const at = std.mem.indexOfScalar(u8, rest, '@') orelse return null;
+    const slash = std.mem.indexOfScalarPos(u8, rest, at, '/') orelse return null;
+    return .{ .id = rest[0..at], .version = rest[at + 1 .. slash], .path = rest[slash + 1 ..] };
+}
+
+/// Sheet `name` from extension `ext_id`'s file `path` (Graven reading
+/// it, for samples, tests and GRAVEN_SHEET; an extension's own code
+/// imports through `import_sheet`), chosen and opened beside; its ID.
+pub fn importFromExtension(ext_id: []const u8, path: []const u8, name: []const u8) ?layout.model.ObjectId {
+    const csv = wasm_widgets.extensionFile(ext_id, path) orelse return null;
+    const k = wasm_widgets.indexOf(ext_id).?;
+    var ub: [256]u8 = undefined;
+    const source = std.fmt.bufPrint(&ub, "ext:{s}@{s}/{s}", .{ ext_id, wasm_widgets.exts[k].version, path }) catch return null;
+    return app.act(.addSheetCsv, .{ name, csv, source }) catch null;
+}
+
+/// The chosen sheet made again from the extension file it came from.
+fn reloadFromExtension() void {
+    const id = switch (doc.state.context) {
+        .sheet => |id| id,
+        else => doc.sheet_sel.sheet,
+    };
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const src = extSource(&doc.state.model.sheets.items[si]) orelse return;
+    const csv = wasm_widgets.extensionFile(src.id, src.path) orelse {
+        app.tell("The extension it came from is not installed, or no longer has that file. ");
+        return;
+    };
+    const k = wasm_widgets.indexOf(src.id).?;
+    var ub: [256]u8 = undefined;
+    const source = std.fmt.bufPrint(&ub, "ext:{s}@{s}/{s}", .{ src.id, wasm_widgets.exts[k].version, src.path }) catch return;
+    app.act(.reloadSheetCsv, .{ id, csv, source }) catch {};
+}
+
+/// A sheet from an extension's file: whether it still holds what that
+/// file makes, and the way back to it (Reload from extension).
+fn sourceStatus(sh: *const layout.model.LegendSheet) void {
+    const src = extSource(sh) orelse return;
+    const saved_group = app.pushGroup("sheet");
+    defer app.popGroup(saved_group);
+    app.propText("From", "{s} {s}, {s}", .{ src.id, src.version, src.path }, 10);
+    const csv = wasm_widgets.extensionFile(src.id, src.path);
+    const matches = if (csv) |t| doc.state.model.sheetMatchesCsv(sh, t) else false;
+    const now = if (wasm_widgets.indexOf(src.id)) |k| wasm_widgets.exts[k].version else "";
+    const newer = !std.mem.eql(u8, now, src.version);
+    if (csv == null) {
+        app.propText("Source", "the extension or its file is not here", .{}, 11);
+    } else if (matches) {
+        app.propText("Source", "matches it{s}", .{if (newer) " (the extension is now newer)" else ""}, 11);
+    } else {
+        app.propText("Source", "edited since{s}", .{if (newer) "; the extension is now newer" else ""}, 11);
+    }
+    if (csv != null and !matches) app.keyButton(@src(), "reload-from-extension", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
 }
 
 /// What kind of sheet `id` is, for its properties' heading.
@@ -332,6 +383,7 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
             app.propText("Standards", "{s}", .{b.standards}, 8);
             app.propText("Read-only", "a copy of Graven's built-in sheet (version {d})", .{sh.builtin_version}, 9);
         }
+        sourceStatus(&sh);
         const a = dvui.currentWindow().arena();
         var rows: std.ArrayList(usize) = .empty;
         var cols: std.ArrayList(usize) = .empty;
@@ -1211,6 +1263,7 @@ pub fn sheetViewProperties() void {
     const si = m.sheetIndex(id) orelse return;
     const sh = m.sheets.items[si];
     app.headingAs("sheet.cell", "{s}", .{sh.name}, 9700);
+    sourceStatus(&sh);
     if (doc.sheet_sel.head) app.propText("Row", "1, the titles", .{}, 9701);
     if (!doc.sheet_sel.head and doc.sheet_sel.row < sh.dataRows().len) {
         const row = sh.dataRows()[doc.sheet_sel.row];
@@ -1310,13 +1363,13 @@ pub fn sheetsProperties() void {
     defer app.popGroup(saved_group);
     app.propText("Sheets", "{d}", .{doc.state.model.sheets.items.len}, 1);
     app.keyButton(@src(), "new-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    // Graven's built-in sheets: a click adds a read-only copy (or shows
-    // the one there is) and opens it beside the canvas.
-    app.propText("Built-in", "fastener sizes from the standards; color names; 3D printing filaments", .{}, 2);
-    app.keyButton(@src(), "add-iso-metric-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    app.keyButton(@src(), "add-unified-inch-screws", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    // Graven's built-in sheet (the CSS colours: a read-only copy), then
+    // the extensions that add sheets (opened: their code imports them).
+    app.propText("Built-in", "color names", .{}, 2);
     app.keyButton(@src(), "add-css-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-    app.keyButton(@src(), "add-my-filaments", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    app.propText("From extensions", "fastener sizes; 3D printing filaments", .{}, 3);
+    app.keyButton(@src(), "fastener-sheets", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
+    app.keyButton(@src(), "filaments", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     app.keyButton(@src(), "import-colours", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     if (app.labelSheetFind(undefined, doc.label_store.sheet) == null) app.keyButton(@src(), "make-interface-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
@@ -1483,24 +1536,24 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             } else |_| {}
         }
     }.f),
-    app.handler("sheets.add-iso-metric-screws", struct {
+    app.handler("sheets.fastener-sheets", struct {
         fn f(_: i32) void {
-            addBuiltinSheet("iso-metric-coarse");
+            openExtension("fasteners");
         }
     }.f),
-    app.handler("sheets.add-unified-inch-screws", struct {
+    app.handler("sheets.filaments", struct {
         fn f(_: i32) void {
-            addBuiltinSheet("unified-inch");
+            openExtension("filaments");
+        }
+    }.f),
+    app.handler("sheet.reload-from-extension", struct {
+        fn f(_: i32) void {
+            reloadFromExtension();
         }
     }.f),
     app.handler("sheets.import-colours", struct {
         fn f(_: i32) void {
             app.askForFile(.import_colours);
-        }
-    }.f),
-    app.handler("sheets.add-my-filaments", struct {
-        fn f(_: i32) void {
-            addMyFilaments();
         }
     }.f),
     app.handler("sheets.add-css-colours", struct {

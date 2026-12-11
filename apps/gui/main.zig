@@ -3445,13 +3445,26 @@ fn frame() !dvui.App.Result {
     dispatchButtons();
     // GRAVEN_SHEET=1: the document's first sheet opened beside the canvas,
     // once (for looking at sheets under a test display); the id of a
-    // built-in sheet (`iso-metric-coarse`): that one added, chosen and
-    // opened.
+    // built-in sheet (`css-named-colours`) or an extension's
+    // (`iso-metric-coarse`): that one added, chosen and opened.
     // (A few frames in: a sample is loaded first.)
     if (env_sheet_frames < 30) env_sheet_frames += 1;
     if (!env_sheet_opened and env_sheet_frames >= 5) if (platform.env("GRAVEN_SHEET")) |which| if (layout.datasheets.builtin(which) != null) {
         env_sheet_opened = true;
         sheet_view.addBuiltinSheet(which);
+    } else {
+        // An extension's sheet (`unified-inch`: an extension's
+        // sheets/unified-inch.csv), imported, chosen and opened.
+        var pb: [128]u8 = undefined;
+        const path = std.fmt.bufPrint(&pb, "sheets/{s}.csv", .{which}) catch "";
+        for (wasm_widgets.exts) |x| if (wasm_widgets.extensionFile(x.id, path) != null) {
+            env_sheet_opened = true;
+            if (sheet_view.importFromExtension(x.id, path, which)) |id| {
+                doc.state.context = .{ .sheet = id };
+                openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+            }
+            break;
+        };
     };
     // GRAVEN_FLOW=1: the workspace of the document's longest flow opened
     // (its galley), once; GRAVEN_FLOW=name: that flow's; =independent: the
@@ -6375,7 +6388,7 @@ pub fn extensionOpen() bool {
 /// owner, 2026-12-06: the parameterised interface belongs in the
 /// Properties pane of the view of the part it is made in). One that draws
 /// its own widgets opens in an extension space's tab.
-fn showExtension(index: usize) void {
+pub fn showExtension(index: usize) void {
     if (doc.open_parts.items.len == 0 or vl.isEmpty()) {
         tell("Open or make a part first. ");
         return;

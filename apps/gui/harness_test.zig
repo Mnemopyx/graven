@@ -21,6 +21,8 @@ const gui = @import("main.zig");
 const api = gui.testing_api;
 const layout = @import("graven_layout");
 const process = layout.model.process;
+const sheet_view = @import("sheet_view.zig");
+const wasm_widgets = @import("wasm_widgets.zig");
 
 const scratch = "/tmp/graven-gui-test";
 
@@ -3302,19 +3304,19 @@ test "Layout: single column: one upright column, its text stacked a character at
     try saveAs(&r, scratch ++ "/single-column.graven");
 }
 
-test "My 3D printing filaments: an editable copy of the built-in list, opened" {
+test "My 3D printing filaments: the filaments extension's list as an editable sheet, opened" {
     var r = try Run.start();
     defer r.stop();
     try r.key(.m, .none);
     try r.key(.c, .none);
     try r.frames(2);
-    try r.run("sheets.add-my-filaments");
+    try std.testing.expect(sheet_view.importFromExtension("filaments", "sheets/fdm-filaments.csv", "My filaments") != null);
     try r.frames(3);
     const m = api.model();
     const mine = for (m.sheets.items) |sh| {
         if (std.mem.eql(u8, sh.name, "My filaments")) break sh;
     } else return error.NoSheet;
-    try std.testing.expect(mine.rows.items.len > 10);
-    try std.testing.expect(mine.builtin.len == 0);
-    try std.testing.expectEqual(.sheet, api.activeView().kind);
+    try std.testing.expect(mine.dataRows().len > 10);
+    try std.testing.expect(!mine.readOnly());
+    try std.testing.expect(m.sheetMatchesCsv(&mine, wasm_widgets.extensionFile("filaments", "sheets/fdm-filaments.csv").?));
 }

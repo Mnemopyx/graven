@@ -380,10 +380,8 @@ fn filaments() []const layout.model.FabColour {
             Row.add(a, &list, &names, r.key(), cell(r, col) orelse continue, num(cell(r, gloss)), num(cell(r, metal)));
         }
     }
-    // Then the built-in list.
-    if (layout.datasheets.builtin("fdm-filaments")) |b| if (layout.datasheets.parse(a, b.csv)) |t| {
-        for (t.rows) |r| if (r.len >= 6) Row.add(a, &list, &names, r[0], r[2], std.fmt.parseFloat(f64, r[4]) catch null, std.fmt.parseFloat(f64, r[5]) catch null);
-    } else |_| {};
+    // (Graven carries no list of its own: the 3D printing filaments
+    // extension adds one, the owner 2026-12-11.)
     filament_list = list.items;
     filament_names = names.items;
     var fh = std.hash.Wyhash.init(7);

@@ -153,7 +153,7 @@ pub fn roleKey(index: usize, op_name: []const u8, role: []const u8) ?[]const u8 
 
 /// The built-in extensions (extensions/<id>/, packed by build.zig), then
 /// those installed (`loadInstalled`).
-const builtins = [_]Ext{ builtin("colour-mixer"), builtin("gridfinity"), builtin("app-probe"), builtin("fasteners") };
+const builtins = [_]Ext{ builtin("colour-mixer"), builtin("gridfinity"), builtin("app-probe"), builtin("fasteners"), builtin("filaments") };
 pub const max_exts = 64;
 var store: [max_exts]Ext = builtins ++ @as([max_exts - builtins.len]Ext, undefined);
 pub var exts: []Ext = store[0..builtins.len];
@@ -328,6 +328,16 @@ pub fn resourceOf(x: *const Ext, name: []const u8) ?[]const u8 {
     if (v != .string) return null;
     const e = ext_package.entry(x.pkg, v.string) orelse return null;
     return ext_package.read(a, e) catch null;
+}
+
+/// File `path` of extension `id`'s zip (read for the run), or null: for
+/// Graven's own use of an extension's files (whether a sheet still
+/// matches the file it came from, reloading it, samples and tests).
+pub fn extensionFile(id: []const u8, path: []const u8) ?[]const u8 {
+    if (!packagePath(path)) return null;
+    const k = indexOf(id) orelse return null;
+    const e = ext_package.entry(exts[k].pkg, path) orelse return null;
+    return ext_package.read(std.heap.page_allocator, e) catch null;
 }
 
 /// The one the window shows.

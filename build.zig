@@ -52,6 +52,13 @@ pub fn build(b: *std.Build) void {
 
     // Libraries, dependencies one way only: topo <- geom <- font <- glyphic <- layout.
     const testdata = b.createModule(.{ .root_source_file = b.path("lib/testdata/root.zig") });
+    // Sheets that live in extensions (their CSV files), for the library's
+    // tests of reading them.
+    for ([_][2][]const u8{
+        .{ "iso_metric_coarse_csv", "extensions/fasteners/sheets/iso-metric-coarse.csv" },
+        .{ "unified_inch_csv", "extensions/fasteners/sheets/unified-inch.csv" },
+        .{ "fdm_filaments_csv", "extensions/filaments/sheets/fdm-filaments.csv" },
+    }) |f| testdata.addAnonymousImport(f[0], .{ .root_source_file = b.path(f[1]) });
     // zparades (github.com/Mnemopyx/zparades, a package in build.zig.zon,
     // pinned by commit; `zig build --fork=../zparades` builds against a
     // local checkout): exact 2D geometry, constraints, sketches, the
@@ -810,7 +817,7 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
 
 /// The extensions Graven carries built in (directories under extensions/;
 /// wasm_widgets.zig lists the same).
-const builtin_extensions = [_][]const u8{ "colour-mixer", "gridfinity", "app-probe", "fasteners" };
+const builtin_extensions = [_][]const u8{ "colour-mixer", "gridfinity", "app-probe", "fasteners", "filaments" };
 
 const toml = @import("lib/config/toml.zig");
 
