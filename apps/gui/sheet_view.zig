@@ -224,7 +224,8 @@ pub fn newWorksheet() void {
     };
     const id = app.act(.addWorksheet, .{ name, @as(usize, 5), @as(usize, 20) }) catch return;
     doc.state.context = .{ .sheet = id };
-    doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 1 };
+    // The cursor starts in A1 (the owner, 2026-12-11).
+    doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 0, .head = true };
     // A part with nothing else in it: the sheet is its first viewport.
     if (doc.state.model.canvasIndex() == null) {
         const leaf = app.vl.leafOf(app.vl.active) orelse return;
@@ -548,8 +549,8 @@ pub var sheet_editing: bool = false;
 /// (display mode).
 const sheet_display_focus: u64 = std.math.maxInt(u64);
 
-const sheet_name_w: f32 = 90;
-
+/// Every column's width, column A's too: all cells start the same size
+/// (the owner, 2026-12-11).
 const sheet_col_w: f32 = 150;
 /// The row addresses' column (1, 2, 3 … down the left).
 const sheet_addr_w: f32 = 40;
@@ -1052,7 +1053,7 @@ pub fn sheetView(v: u8) void {
         for (0..sh.columnCount() + 1) |c| {
             // As wide as the cells below: their padding (6) and border
             // (1, the columns after the names) less this one's border.
-            const w = if (c == 0) sheet_name_w + 5 else sheet_col_w + 6;
+            const w = sheet_col_w + 6;
             const letters = layout.model.Model.columnLetters(a, c) catch "";
             const lit = active and (if (sel_block) |b| c > 0 and c - 1 >= b.col and c - 1 < b.col + b.cols else false or doc.sheet_sel.col == c);
             addrCell(letters, w, addr_font.lineHeight() + 4, lit, addr_font);
@@ -1066,7 +1067,7 @@ pub fn sheetView(v: u8) void {
         // edited and drawn like the others: nothing special unless styled
         // (the owner, 2026-12-11).
         for (0..sh.columnCount() + 1) |c| {
-            const w = if (c == 0) sheet_name_w else sheet_col_w;
+            const w = sheet_col_w;
             const text = if (c == 0) (if (sh.grid.items.len > 0) sh.grid.items[0].key() else "") else sh.title(c - 1);
             const selected = active and doc.sheet_sel.head and c == doc.sheet_sel.col;
             if (selected and sheet_editing) {
@@ -1100,7 +1101,7 @@ pub fn sheetView(v: u8) void {
                 .padding = .{ .x = 6 },
                 .background = true,
                 .color_fill = .{ .color = if (shown) dvui.themeGet().focus else hlook.fill orelse cell_fill },
-                .border = .{ .x = if (c == 0) 0 else 1 },
+                .border = .{ .x = 1 },
                 .color_border = .{ .color = cell_rule },
                 .id_extra = c,
             });
@@ -1150,7 +1151,7 @@ pub fn sheetView(v: u8) void {
             addrCell(std.fmt.bufPrint(&ab, "{d}", .{r + 2}) catch "", sheet_addr_w, row_h, lit, addr_font);
         }
         for (0..sh.columnCount() + 1) |c| {
-            const w = if (c == 0) sheet_name_w else sheet_col_w;
+            const w = sheet_col_w;
             const text = if (c == 0) row.key() else if (c - 1 < row.cells().len) row.cell(c - 1) else "";
             const selected = active and sel_row and c == doc.sheet_sel.col;
             if (selected and sheet_editing) {
@@ -1204,7 +1205,7 @@ pub fn sheetView(v: u8) void {
                 // shade apart; the selected cell ringed.
                 .background = true,
                 .color_fill = .{ .color = if (c == 0) row_fill else if (in_block) row_fill.lerp(dvui.themeGet().focus, 0.14) else if (sh.texts and c - 1 == @min(sh.shown, sh.columnCount() -| 1)) row_fill.lerp(dvui.themeGet().focus, 0.06) else look.fill orelse row_fill },
-                .border = .{ .x = if (c == 0) 0 else 1 },
+                .border = .{ .x = 1 },
                 .color_border = .{ .color = cell_rule },
                 .id_extra = (r << 8) + c,
             });
