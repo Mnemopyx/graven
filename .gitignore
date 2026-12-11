@@ -5,3 +5,7 @@ zig-pkg/
 fonts/
 __pycache__/
 !examples/keycaps/**/*.step
+
+# Written in the working folder by zparades' OCCT test (zig build test runs it).
+/*_test.step
+/fdm_test.*
