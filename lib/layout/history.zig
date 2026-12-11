@@ -65,6 +65,7 @@ pub const actions = [_][:0]const u8{
     "addGenerated", "setGeneratedArgs", "moveGenerated", "removeGenerated", "addProjection", "setProjection", "removeProjection", "addRefPlane", "setRefPlane", "removeRefPlane", "addReferencePlane",
     "mergeSheetCells", "unmergeSheetCells", "addWorksheet", "renameSheetColumn",
     "setSheetTitle", "addSheetCsv", "reloadSheetCsv",
+    "applySheetBlock",
 };
 
 fn Fn(comptime name: []const u8) type {

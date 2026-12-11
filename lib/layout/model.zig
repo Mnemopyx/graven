@@ -785,255 +785,28 @@ pub const TileMade = struct {
     copy: u32 = 0,
 };
 
-/// What a build sheet makes (the owner, 2026-12-05: the board-game
-/// tutorial's decks, notes and deeds): a tile of `prototype` for each row,
-/// or as many as its cell in column `quantity` says (empty: 1), in the
-/// sheet's order, placed in flow `flow`. The sheet drives their slots by
-/// column name, as a legend sheet drives its keys'. The tiles follow the
-/// rows: made, dropped and renamed after every action.
-pub const SheetBuild = struct {
-    prototype: PrototypeId,
-    flow: ObjectId,
-    /// The column giving each row's quantity, by name; "" for none (one
-    /// each).
-    quantity: []const u8 = "",
-};
+// The sheet's data (`sheet/model.zig`), named here as before.
+const sheet_model_ = @import("sheet/model.zig");
+pub const sheet_block_ = @import("sheet/block.zig");
+const sheet_controller_ = @import("sheet/controller.zig");
+pub const sheet_style = @import("sheet/style.zig");
+pub const SheetBuild = sheet_model_.SheetBuild;
+pub const LegendSheet = sheet_model_.LegendSheet;
+pub const CellMerge = sheet_model_.CellMerge;
+pub const ColumnKind = sheet_model_.ColumnKind;
+pub const RefKind = sheet_model_.RefKind;
+pub const LinkedSheet = sheet_model_.LinkedSheet;
+pub const linkedRowId = sheet_model_.linkedRowId;
+pub const isLinkedId = sheet_model_.isLinkedId;
+pub const CellLink = sheet_model_.CellLink;
+pub const ColumnMeasure = sheet_model_.ColumnMeasure;
+pub const titleWithUnit = sheet_model_.titleWithUnit;
+pub const unitTitled = sheet_model_.unitTitled;
+pub const SheetRow = sheet_model_.SheetRow;
+pub const LegacySheetRow = sheet_model_.LegacySheetRow;
+pub const SheetStyle = sheet_model_.Style;
 
 pub const TileParam = struct { name: []const u8, value: f64 };
-
-/// A legend sheet: the content of a keypad's keys' slots, as a table, as
-/// in a spreadsheet. Each row is a key, found by its name (its tile's
-/// designator) among the keys in the sheet's scope; each column a slot,
-/// by its name (a prototype track's), on the key or on a tile at the same
-/// grid place in a grid linked with the key's (a legend printed on the
-/// plate beside it). The sheet drives those slots: their content is the
-/// cells', and editing a slot on its key edits the cell (`syncSheets`).
-pub const LegendSheet = struct {
-    id: ObjectId = .none,
-    name: []const u8,
-    /// The keys it covers: those of a grid, of a track's flow, or of a
-    /// panel (its grids' and tracks'), by the ID of that object.
-    scope: ObjectId,
-    /// The sheet: a plain grid of cells (the owner, 2026-12-11). Its first
-    /// row holds the columns' titles (A1 the names' title), its first
-    /// column the rows' names; both are ordinary cells. What the model
-    /// reads from them: a legend sheet's titles name its slots and its
-    /// names its keys; a text sheet's titles its languages; a data
-    /// sheet's names and titles name its cells (`sheet.row.column`).
-    /// Rows and columns "of the sheet" below (`rows()`, `columnCount`,
-    /// `measure`, cell indices in actions) count from the first after
-    /// these: row 0 is the grid's second row, column 0 its second column.
-    grid: std.ArrayList(SheetRow) = .empty,
-    /// Each grid column's format (beside the grid's columns; the names'
-    /// first): text, or a measurement in a unit (`ColumnMeasure`).
-    formats: std.ArrayList(ColumnMeasure) = .empty,
-    /// Older files' titles and rows (before the grid): read (never
-    /// written), then made the grid on opening (`upgradeSheetGrid`).
-    old_columns: std.ArrayList([]const u8) = .empty,
-    old_rows: std.ArrayList(LegacySheetRow) = .empty,
-    /// Where it was imported from, if it was.
-    sources: std.ArrayList(FlowSource) = .empty,
-    /// A text sheet (the owner, 2026-11-25): each row a named text holder
-    /// (a caption, or any track, by name), its first column the default
-    /// text, each other column a language. Its scope is `.none`.
-    texts: bool = false,
-    /// A text sheet's column shown in its text holders (0: the default);
-    /// an empty cell shows the default.
-    shown: usize = 0,
-    /// A data sheet (the owner, 2026-11-28: fastener sizes): its rows
-    /// stand on their own, named, for parameters to read by name and then
-    /// hold by ID (`sheetValue`); its scope is `.none` and it drives no
-    /// slot.
-    data: bool = false,
-    /// Older files' column formats (see `old_columns`).
-    old_measures: std.ArrayList(ColumnMeasure) = .empty,
-    /// The built-in sheet it is a copy of (`datasheets.builtins`, its id),
-    /// and that built-in's version. A copy of a built-in is read-only
-    /// (its cells are a standard's); `copySheet` makes an editable one.
-    builtin: []const u8 = "",
-    builtin_version: u32 = 0,
-    /// A build sheet: it makes pieces from its rows (see `SheetBuild`).
-    /// Its scope is `.none`; its rows name the pieces they make.
-    build: ?SheetBuild = null,
-    /// Blocks of cells shown as one (`CellMerge`; the owner, 2026-12-11).
-    merges: std.ArrayList(CellMerge) = .empty,
-
-    /// The fields older files name otherwise: read from them, not written.
-    pub const file_names = .{ .old_columns = "columns", .old_rows = "rows", .old_measures = "measures" };
-
-    /// What column `col` (from 0, after the name column) holds.
-    pub fn measure(sh: *const LegendSheet, col: usize) ColumnMeasure {
-        return if (col + 1 < sh.formats.items.len) sh.formats.items[col + 1] else .{};
-    }
-
-    /// Its rows after the titles' (the sheet's rows, from 0).
-    pub fn dataRows(sh: *const LegendSheet) []SheetRow {
-        return if (sh.grid.items.len > 1) sh.grid.items[1..] else &.{};
-    }
-
-    /// How many columns it has after the names'.
-    pub fn columnCount(sh: *const LegendSheet) usize {
-        return if (sh.grid.items.len > 0) sh.grid.items[0].values.items.len -| 1 else 0;
-    }
-
-    /// Column `col`'s title (from 0, after the names'): its cell in the
-    /// first row.
-    pub fn title(sh: *const LegendSheet, col: usize) []const u8 {
-        return if (sh.grid.items.len > 0) sh.grid.items[0].cell(col) else "";
-    }
-
-    /// The titles after the names' (cells of the first row).
-    pub fn titles(sh: *const LegendSheet) []const []const u8 {
-        if (sh.grid.items.len == 0 or sh.grid.items[0].values.items.len == 0) return &.{};
-        return sh.grid.items[0].values.items[1..];
-    }
-
-    /// Whether `title_text` names `name`: the same, or the same before a
-    /// unit in brackets ("Clearance normal (mm)" names "Clearance normal").
-    pub fn titleIs(title_text: []const u8, name: []const u8) bool {
-        return std.mem.eql(u8, stripUnit(title_text), stripUnit(name));
-    }
-
-    /// A title without a trailing unit in brackets ("Pitch (mm)": "Pitch").
-    pub fn stripUnit(t: []const u8) []const u8 {
-        const s = std.mem.trimEnd(u8, t, " ");
-        if (s.len > 2 and (s[s.len - 1] == ')' or s[s.len - 1] == ']')) {
-            const open: u8 = if (s[s.len - 1] == ')') '(' else '[';
-            if (std.mem.lastIndexOfScalar(u8, s, open)) |k| if (k > 0 and s[k - 1] == ' ') return std.mem.trimEnd(u8, s[0..k], " ");
-        }
-        return s;
-    }
-
-    /// Makes sure it has its titles' row (A1 the names' title).
-    pub fn ensureTitles(sh: *LegendSheet, al: Allocator) Allocator.Error!void {
-        if (sh.grid.items.len > 0) return;
-        var r: SheetRow = .{};
-        try r.values.append(al, "name");
-        try sh.grid.append(al, r);
-    }
-
-    /// Column `col`'s title set to `text` (kept as given: the caller's).
-    pub fn setTitle(sh: *LegendSheet, al: Allocator, col: usize, text: []const u8) Allocator.Error!void {
-        try sh.ensureTitles(al);
-        try sh.grid.items[0].setCell(al, col, text);
-    }
-
-    /// Column `col`'s format.
-    pub fn setFormat(sh: *LegendSheet, al: Allocator, col: usize, f: ColumnMeasure) Allocator.Error!void {
-        while (sh.formats.items.len < col + 2) try sh.formats.append(al, .{});
-        sh.formats.items[col + 1] = f;
-    }
-
-    /// A column titled `text`, of format `f`, added at `at` (from 0, after
-    /// the names; past the last: last), its cells empty.
-    pub fn insertColumn(sh: *LegendSheet, al: Allocator, at: usize, text: []const u8, f: ColumnMeasure) Allocator.Error!void {
-        try sh.ensureTitles(al);
-        const k = @min(at, sh.columnCount());
-        for (sh.grid.items, 0..) |*r, ri| {
-            try r.pad(al, k);
-            try r.values.insert(al, k + 1, if (ri == 0) text else "");
-            if (k < r.links.items.len) try r.links.insert(al, k, .{});
-        }
-        while (sh.formats.items.len < k + 1) try sh.formats.append(al, .{});
-        try sh.formats.insert(al, k + 1, f);
-    }
-
-    /// A column titled `text`, of format `f`, added after the last.
-    pub fn addColumn(sh: *LegendSheet, al: Allocator, text: []const u8, f: ColumnMeasure) Allocator.Error!void {
-        try sh.insertColumn(al, sh.columnCount(), text, f);
-    }
-
-    /// Column `col` (from 0, after the names) removed.
-    pub fn removeColumn(sh: *LegendSheet, col: usize) void {
-        for (sh.grid.items) |*r| {
-            if (col + 1 < r.values.items.len) _ = r.values.orderedRemove(col + 1);
-            if (col < r.links.items.len) _ = r.links.orderedRemove(col);
-        }
-        if (col + 1 < sh.formats.items.len) _ = sh.formats.orderedRemove(col + 1);
-    }
-
-    /// Row `row` (from 0, after the titles) added at `at` (past the last:
-    /// last).
-    pub fn insertRow(sh: *LegendSheet, al: Allocator, at: usize, row: SheetRow) Allocator.Error!void {
-        try sh.ensureTitles(al);
-        try sh.grid.insert(al, 1 + @min(at, sh.dataRows().len), row);
-    }
-
-    pub fn appendRow(sh: *LegendSheet, al: Allocator, row: SheetRow) Allocator.Error!void {
-        try sh.ensureTitles(al);
-        try sh.grid.append(al, row);
-    }
-
-    pub fn removeRow(sh: *LegendSheet, row: usize) void {
-        _ = sh.grid.orderedRemove(row + 1);
-    }
-
-    /// The data column titled `name` (see `titleIs`), or null.
-    pub fn columnTitled(sh: *const LegendSheet, name: []const u8) ?usize {
-        for (sh.titles(), 0..) |t, i| if (titleIs(t, name)) return i;
-        return null;
-    }
-
-    /// A copy of a built-in (the CSS colours: a standard's) is read-only.
-    pub fn readOnly(sh: *const LegendSheet) bool {
-        return sh.builtin.len > 0 and datasheets_.builtin(sh.builtin) != null;
-    }
-
-    /// The merge the cell at `row`, `col` (from 0, after the name column)
-    /// is in, if any.
-    pub fn mergeAt(sh: *const LegendSheet, row: usize, col: usize) ?CellMerge {
-        for (sh.merges.items) |g| if (g.holds(row, col)) return g;
-        return null;
-    }
-
-    /// Whether the cell is covered by a merge: in one, not its first.
-    pub fn covered(sh: *const LegendSheet, row: usize, col: usize) bool {
-        const g = sh.mergeAt(row, col) orelse return false;
-        return row != g.row or col != g.col;
-    }
-};
-
-/// Cells merged into one (the owner, 2026-12-11): the block from row
-/// `row`, column `col` (from 0, after the name column), `rows` by `cols`,
-/// shown as one cell holding its first (top left) cell's content. The
-/// cells it covers keep their text, unshown (so unmerging gives it back;
-/// Excel drops it) and read as empty in formulas. Rows and columns by
-/// place, kept in step as rows and columns are added and removed.
-pub const CellMerge = struct {
-    row: u32,
-    col: u32,
-    rows: u32 = 1,
-    cols: u32 = 1,
-
-    pub fn holds(g: CellMerge, row: usize, col: usize) bool {
-        return row >= g.row and row < g.row + g.rows and col >= g.col and col < g.col + g.cols;
-    }
-
-    pub fn meets(g: CellMerge, o: CellMerge) bool {
-        return g.row < o.row + o.rows and o.row < g.row + g.rows and g.col < o.col + o.cols and o.col < g.col + g.cols;
-    }
-
-    /// The block covering both.
-    pub fn join(g: CellMerge, o: CellMerge) CellMerge {
-        const r0 = @min(g.row, o.row);
-        const c0 = @min(g.col, o.col);
-        return .{ .row = r0, .col = c0, .rows = @max(g.row + g.rows, o.row + o.rows) - r0, .cols = @max(g.col + g.cols, o.col + o.cols) - c0 };
-    }
-
-    /// `g` after a row (`col` false) or column inserted at `at` (`by` 1)
-    /// or removed there (`by` -1); null once it is a single cell.
-    pub fn shifted(g: CellMerge, col: bool, at: usize, by: i2) ?CellMerge {
-        var n = g;
-        const start = if (col) &n.col else &n.row;
-        const len = if (col) &n.cols else &n.rows;
-        if (by > 0) {
-            if (at <= start.*) start.* += 1 else if (at < start.* + len.*) len.* += 1;
-        } else {
-            if (at < start.*) start.* -= 1 else if (at < start.* + len.*) len.* -= 1;
-        }
-        return if (n.rows * n.cols < 2) null else n;
-    }
-};
 
 /// A library object's parameter taking its value from a sheet's cell (the
 /// owner, 2026-11-28: a hole's diameter from a fastener sheet's row). The
@@ -1063,242 +836,6 @@ pub const ParamLinkState = enum {
     differs,
     /// Its sheet, row or column is gone, or the cell is not a value.
     no_value,
-};
-
-/// What a sheet column's cells hold: markup (a legend's, a text's), or a
-/// measurement: a length or an angle in `unit` (a bare number in a cell is
-/// in it; a cell may name another unit of its kind), or a plain number (a
-/// count, threads per inch).
-pub const ColumnKind = enum {
-    markup,
-    length,
-    angle,
-    number,
-    /// A colour in CSS Color 4 notation (`colour.zig`): a colour
-    /// catalogue's values (the owner, 2026-11-29).
-    colour,
-    /// A reference: each cell names an object of one kind
-    /// (`ColumnMeasure.of`), found by its name once and then held by its
-    /// ID (the owner, 2026-12-05: sheet cells reference objects and
-    /// assets; one kind a column).
-    reference,
-};
-
-/// What a reference column's cells name.
-pub const RefKind = enum {
-    image,
-    figure,
-    sketch,
-    prototype,
-    text_style,
-    fill_style,
-    stroke_style,
-    reference3d,
-    flow,
-    /// A row of a build sheet (plan 7: a board lot naming its deed),
-    /// whose cells the row reads where its own are empty.
-    row,
-
-    /// As written in a column's header: `art [image]`.
-    pub fn symbol(k: RefKind) []const u8 {
-        return switch (k) {
-            .image => "image",
-            .figure => "figure",
-            .sketch => "sketch",
-            .prototype => "prototype",
-            .text_style => "text style",
-            .fill_style => "fill style",
-            .stroke_style => "stroke style",
-            .reference3d => "3D reference",
-            .flow => "flow",
-            .row => "row",
-        };
-    }
-
-    pub fn ofSymbol(sym: []const u8) ?RefKind {
-        for (std.enums.values(RefKind)) |k| {
-            if (std.ascii.eqlIgnoreCase(sym, k.symbol())) return k;
-        }
-        return null;
-    }
-};
-
-/// A reference cell's link: the object it names, held by ID, and its
-/// name when the link was made or last followed, so a rename of the
-/// object (the cell follows it) is told from an edit of the cell (it is
-/// looked up again).
-/// A build sheet of another part of the project (Travis, 7 Dec 2026: a
-/// game's board and its deeds in parts of their own), lent to this part
-/// so its row references may name that sheet's rows: never saved, set
-/// again by the app from the other part (open, or read from its file).
-pub const LinkedSheet = struct {
-    /// The other part's file stem: its rows' IDs here are tagged with it.
-    part: []const u8,
-    sheet: *const LegendSheet,
-};
-
-/// The ID here of row `row` of a sheet lent by part `part`: the top bit
-/// set (this part's own IDs never reach it), the part's name hashed into
-/// the next 11 bits, the row's own ID in the low 20. The same in every
-/// session, so a cell's link to it is saved like any other.
-pub fn linkedRowId(part: []const u8, row: ObjectId) ObjectId {
-    const h: u32 = @truncate(std.hash.Wyhash.hash(0x5eed, part));
-    return @fromBackingInt(0x8000_0000 | ((h & 0x7ff) << 20) | (@backingInt(row) & 0xf_ffff));
-}
-
-pub fn isLinkedId(id: ObjectId) bool {
-    return @backingInt(id) & 0x8000_0000 != 0;
-}
-
-pub const CellLink = struct {
-    id: ObjectId = .none,
-    name: []const u8 = "",
-};
-
-pub const ColumnMeasure = struct {
-    kind: ColumnKind = .markup,
-    unit: units_.Unit = .mm,
-    /// A reference column's: what its cells name.
-    of: RefKind = .image,
-
-    /// How the column's unit is written in a header: "mm", "in", "deg";
-    /// "#" for a plain number; "" for markup.
-    pub fn symbol(cm: ColumnMeasure) []const u8 {
-        return switch (cm.kind) {
-            .markup => "",
-            .number => "#",
-            .colour => "colour",
-            .reference => cm.of.symbol(),
-            .length, .angle => cm.unit.symbol(),
-        };
-    }
-
-    /// The measure a header's bracketed unit names ("mm", "in", "deg",
-    /// "#"), or null.
-    pub fn ofSymbol(sym: []const u8) ?ColumnMeasure {
-        if (std.mem.eql(u8, sym, "#")) return .{ .kind = .number };
-        if (std.mem.eql(u8, sym, "colour") or std.mem.eql(u8, sym, "color")) return .{ .kind = .colour };
-        if (RefKind.ofSymbol(sym)) |k| return .{ .kind = .reference, .of = k };
-        const u = units_.bySymbol(sym) orelse return null;
-        const d = u.def().dimension orelse return null;
-        return .{ .kind = if (d == .angle) .angle else .length, .unit = u };
-    }
-
-    /// A cell's value in base units (mm, degrees; a number as it is), or
-    /// null for an empty cell, markup, or text that is not one.
-    pub fn value(cm: ColumnMeasure, text: []const u8) ?f64 {
-        const t = std.mem.trim(u8, text, " ");
-        if (t.len == 0) return null;
-        switch (cm.kind) {
-            .markup, .colour, .reference => return null,
-            .number => return std.fmt.parseFloat(f64, t) catch null,
-            .length, .angle => {
-                const q = units_.Quantity.parse(t, cm.unit) orelse return null;
-                if (q.needsReference()) return null;
-                return q.resolve(null);
-            },
-        }
-    }
-
-    /// Whether a cell's text reads as the column holds it: anything in
-    /// markup; empty, or a value (a colour for a colour column).
-    pub fn accepts(cm: ColumnMeasure, text: []const u8) bool {
-        const t = std.mem.trim(u8, text, " ");
-        return switch (cm.kind) {
-            .markup, .reference => true,
-            .colour => t.len == 0 or colour_.parseNamed(t) != null,
-            else => t.len == 0 or cm.value(t) != null or sheet_calc_.isFormula(t),
-        };
-    }
-};
-
-/// `name` with a length's or an angle's unit after it in brackets
-/// ("Diameter (mm)"); others as they are.
-pub fn titleWithUnit(al: Allocator, name: []const u8, f: ColumnMeasure) Allocator.Error![]const u8 {
-    return switch (f.kind) {
-        .length, .angle => std.fmt.allocPrint(al, "{s} ({s})", .{ name, f.unit.symbol() }),
-        else => al.dupe(u8, name),
-    };
-}
-
-/// The title before its unit if `t` ends with format `f`'s unit in
-/// brackets ("Pitch (mm)" for mm: "Pitch"), else null.
-pub fn unitTitled(t: []const u8, f: ColumnMeasure) ?[]const u8 {
-    if (f.kind != .length and f.kind != .angle) return null;
-    const base = LegendSheet.stripUnit(t);
-    if (base.len == t.len) return null;
-    const rest = std.mem.trim(u8, t[base.len..], " ()[]");
-    return if (std.mem.eql(u8, rest, f.unit.symbol())) base else null;
-}
-
-/// A key's row: its name, and a cell for each column (markup; missing
-/// ones are empty).
-pub const SheetRow = struct {
-    /// Its own ID (a build sheet's rows: the pieces it makes hold it);
-    /// `.none` until it needs one.
-    id: ObjectId = .none,
-    /// Its cells, from column A: the first its name (of what it is linked
-    /// to, as last seen: kept equal to the object's own name,
-    /// `linkSheetRows`, so a rename in either place is seen in both).
-    values: std.ArrayList([]const u8) = .empty,
-    /// What it is linked to (a key; a caption or a track for a text
-    /// sheet): found by its name once, when the link is made, then held
-    /// by its ID (the owner, 2026-11-26). `.none` until it names one.
-    target: ObjectId = .none,
-    /// Its reference cells' links, by column after the name (see
-    /// `CellLink`); a column that is not a reference's has none.
-    links: std.ArrayList(CellLink) = .empty,
-
-    /// Its name: its cell in column A.
-    pub fn key(r: SheetRow) []const u8 {
-        return if (r.values.items.len > 0) r.values.items[0] else "";
-    }
-
-    /// Its cell in column `col` (from 0, after the name), or "".
-    pub fn cell(r: SheetRow, col: usize) []const u8 {
-        return if (col + 1 < r.values.items.len) r.values.items[col + 1] else "";
-    }
-
-    /// Its cells after the name.
-    pub fn cells(r: SheetRow) []const []const u8 {
-        return if (r.values.items.len > 1) r.values.items[1..] else &.{};
-    }
-
-    /// A row named `name`, its cells `cells_` (both kept as given).
-    pub fn of(al: Allocator, name: []const u8, cells_: []const []const u8) Allocator.Error!SheetRow {
-        var r: SheetRow = .{};
-        try r.values.append(al, name);
-        try r.values.appendSlice(al, cells_);
-        return r;
-    }
-
-    /// Cells up to column `col` (from 0, after the name) made, empty.
-    pub fn pad(r: *SheetRow, al: Allocator, col: usize) Allocator.Error!void {
-        if (r.values.items.len == 0) try r.values.append(al, "");
-        while (r.values.items.len < col + 1) try r.values.append(al, "");
-    }
-
-    /// Column `col`'s cell set to `text` (kept as given).
-    pub fn setCell(r: *SheetRow, al: Allocator, col: usize, text: []const u8) Allocator.Error!void {
-        try r.pad(al, col + 1);
-        r.values.items[col + 1] = text;
-    }
-
-    /// Its name set to `text` (kept as given).
-    pub fn setKey(r: *SheetRow, al: Allocator, text: []const u8) Allocator.Error!void {
-        try r.pad(al, 0);
-        r.values.items[0] = text;
-    }
-};
-
-/// A sheet's row as files before the grid held it (see
-/// `LegendSheet.columns`).
-pub const LegacySheetRow = struct {
-    id: ObjectId = .none,
-    key: []const u8,
-    target: ObjectId = .none,
-    cells: std.ArrayList([]const u8) = .empty,
-    links: std.ArrayList(CellLink) = .empty,
 };
 
 /// A tile prototype's own copy of a sketch (see `Model.applySketch`): how its
@@ -1625,7 +1162,7 @@ pub const MeasureUnit = struct {
 };
 const units_ = @import("zparades_constraint").units;
 const exprs_ = @import("zparades_constraint").exprs;
-const sheet_calc_ = @import("sheet_calc.zig");
+const sheet_calc_ = @import("sheet/calc.zig");
 const datasheets_ = @import("datasheets.zig");
 const colour_ = @import("colour.zig");
 
@@ -3791,6 +3328,9 @@ pub const Model = struct {
     /// The sheets' formulas as one program (`sheet_calc.zig`): derived,
     /// never saved; made in `syncSheets`.
     sheet_calc: ?*sheet_calc_.Calc = null,
+    /// Above 0 while a sheet block's edits are applied (`sheet/
+    /// controller.zig`): syncs wait for the block's end. Never saved.
+    sheet_hold: u32 = 0,
 
     pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict } || sketch_.Error;
 
@@ -8084,7 +7624,7 @@ pub const Model = struct {
         return null;
     }
 
-    fn sheetById(m: *Model, id: ObjectId) Error!*LegendSheet {
+    pub fn sheetById(m: *Model, id: ObjectId) Error!*LegendSheet {
         return &m.sheets.items[m.sheetIndex(id) orelse return error.NoSuchObject];
     }
 
@@ -8672,6 +8212,8 @@ pub const Model = struct {
     /// content. Run after every action (as constraints are solved), so
     /// the keys always show their sheets.
     pub fn syncSheets(m: *Model) Error!void {
+        // Inside a block being committed: once, after its last edit.
+        if (m.sheet_hold > 0) return;
         try m.syncSheetCalc();
         // Text sheets' cells in their text holders (a caption's base
         // among them), then a sketch's captions in its uses: content
@@ -9463,6 +9005,7 @@ pub const Model = struct {
     }
 
     fn shiftMerges(sh: *LegendSheet, col: bool, at: usize, by: i2) void {
+        sh.style.shift(col, at, by);
         var i: usize = 0;
         while (i < sh.merges.items.len) {
             if (sh.merges.items[i].shifted(col, at, by)) |g| {
@@ -9565,6 +9108,16 @@ pub const Model = struct {
             n /= 26;
         }
         return al.dupe(u8, buf[i..]);
+    }
+
+    /// Commits a block of edits to sheet `id` (`sheet/block.zig`) whole,
+    /// through the sheets' controller (`sheet/controller.zig`): its edits
+    /// in order, then formulas and what sheets drive synced once. One
+    /// action, so one undo step.
+    pub fn applySheetBlock(m: *Model, id: ObjectId, edits: []const sheet_block_.Edit) Error!void {
+        try sheet_controller_.apply(m, id, edits);
+        try m.syncSheets();
+        m.revision += 1;
     }
 
     /// Renames column `col` (from 0, after the name column) of sheet `id`.

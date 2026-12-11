@@ -6,6 +6,14 @@
 //! structure that can be dumped, diffed and tested.
 
 pub const model = @import("model.zig");
+/// Sheets as model, view and controller (`sheet/`; the owner, 2026-12-11).
+pub const sheet = struct {
+    pub const data = @import("sheet/model.zig");
+    pub const style = @import("sheet/style.zig");
+    pub const block = @import("sheet/block.zig");
+    pub const controller = @import("sheet/controller.zig");
+    pub const calc = @import("sheet/calc.zig");
+};
 pub const tags = @import("tags.zig");
 pub const keys = @import("graven_keys");
 pub const units = @import("zparades_constraint").units;
@@ -57,5 +65,7 @@ pub const solve = place.solve;
 
 test {
     _ = @import("glyph_fill_test.zig");
+    _ = @import("sheet/controller.zig");
+    _ = @import("sheet/style.zig");
     @import("std").testing.refAllDecls(@This());
 }

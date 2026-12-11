@@ -1,0 +1,68 @@
+//! A block of edits to one sheet (the owner, 2026-12-11): recorded, not
+//! applied. Recording changes nothing; the controller commits a block
+//! whole (`controller.zig`): its edits applied in order, then the sheet's
+//! formulas brought up to date once, what reads the sheet synced once,
+//! and the block logged as one action, one undo step.
+//!
+//! Rows and columns count as everywhere in a sheet's model: from 0, after
+//! the titles' row; a cell's column 0 is its row's name, 1 the first
+//! column after it (as `Model.setSheetCell` takes them).
+
+const std = @import("std");
+const style_ = @import("style.zig");
+
+const Allocator = std.mem.Allocator;
+
+pub const Edit = union(enum) {
+    /// A cell's text (column 0: the row's name).
+    cell: struct { row: u32, col: u32, text: []const u8 },
+    /// A style property (`style.zig`); an empty value clears the key.
+    style: struct { target: style_.Target, key: []const u8, value: []const u8 },
+    /// Cells merged; `across`: each row of the block on its own.
+    merge: struct { row: u32, col: u32, rows: u32, cols: u32, across: bool = false },
+    /// The merges meeting the block split.
+    unmerge: struct { row: u32, col: u32, rows: u32, cols: u32 },
+    /// A row named `name` added at `at` (past the last: last).
+    insert_row: struct { at: u32, name: []const u8 },
+    remove_row: struct { row: u32 },
+    /// A column titled `title` added at `at` (past the last: last).
+    insert_column: struct { at: u32, title: []const u8 },
+    remove_column: struct { col: u32 },
+};
+
+/// A block being recorded: edits held in `a` (the caller's; a frame's
+/// arena will do) until it is committed.
+pub const Block = struct {
+    a: Allocator,
+    edits: std.ArrayList(Edit) = .empty,
+
+    pub fn init(a: Allocator) Block {
+        return .{ .a = a };
+    }
+
+    pub fn deinit(b: *Block) void {
+        b.edits.deinit(b.a);
+    }
+
+    pub fn empty(b: *const Block) bool {
+        return b.edits.items.len == 0;
+    }
+
+    pub fn add(b: *Block, e: Edit) Allocator.Error!void {
+        try b.edits.append(b.a, e);
+    }
+
+    pub fn setCell(b: *Block, row: usize, col: usize, text: []const u8) Allocator.Error!void {
+        try b.add(.{ .cell = .{ .row = @intCast(row), .col = @intCast(col), .text = text } });
+    }
+
+    pub fn setStyle(b: *Block, target: style_.Target, key: []const u8, value: []const u8) Allocator.Error!void {
+        try b.add(.{ .style = .{ .target = target, .key = key, .value = value } });
+    }
+
+    /// Every cell of the block from `row`, `col` (`col` as `setCell`
+    /// counts), `rows` by `cols`, emptied.
+    pub fn clear(b: *Block, row: usize, col: usize, rows: usize, cols: usize) Allocator.Error!void {
+        for (row..row + rows) |r| for (col..col + cols) |c| try b.setCell(r, c, "");
+    }
+};

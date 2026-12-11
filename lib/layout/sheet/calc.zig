@@ -15,7 +15,7 @@
 
 const std = @import("std");
 const live = @import("zparades").zliveval;
-const model = @import("model.zig");
+const model = @import("../model.zig");
 const units_ = @import("zparades_constraint").units;
 
 const Allocator = std.mem.Allocator;
@@ -43,7 +43,7 @@ fn computed(ms: model.ColumnMeasure) bool {
 }
 
 /// A cell by place: sheet index, row, column (from 0, after the names).
-const Place = struct { s: u32, r: u32, c: u32 };
+pub const Place = struct { s: u32, r: u32, c: u32 };
 
 /// What a formula reads as: its value, or the label of why it has none.
 pub const Result = union(enum) {
@@ -60,6 +60,9 @@ fn faultLabel(err: anyerror) []const u8 {
     };
 }
 
+/// Calcs made so far (`Calc.serial`).
+var made: u64 = 0;
+
 pub const Calc = struct {
     a: Allocator,
     b: live.Builder,
@@ -69,6 +72,15 @@ pub const Calc = struct {
     at: std.AutoHashMapUnmanaged(Place, u32) = .empty,
     /// A range's items, while a formula is parsed.
     items: std.ArrayList(Expr) = .empty,
+    /// The cells whose text or value the last sync that changed any
+    /// changed (the controller's change list), and a count bumped with
+    /// it: a view refreshes only these when the count moves, and all of
+    /// them when the calc itself is another (made again).
+    changed: std.ArrayList(Place) = .empty,
+    generation: u64 = 0,
+    /// Which calc this is, among every one made in this run: a view
+    /// tells one made again from the last by it.
+    serial: u64 = 0,
 
     const Cell = struct {
         place: Place,
@@ -78,12 +90,27 @@ pub const Calc = struct {
         param: live.ParamId,
         formula: bool = false,
         fault: ?[]const u8 = null,
+        /// Its value as last run (texts by content), to tell a change.
+        last: ?live.Value = null,
     };
+
+    fn same(a: ?live.Value, b: ?live.Value) bool {
+        const x = a orelse return b == null;
+        const y = b orelse return false;
+        if (std.meta.activeTag(x) != std.meta.activeTag(y)) return false;
+        return switch (x) {
+            .text => |t| std.mem.eql(u8, t, y.text),
+            .num, .len, .ang => |v| v == y.number().?,
+            .bool => |v| v == y.bool,
+            .err => |e| e == y.err,
+        };
+    }
 
     /// A calc of `m`'s sheets as they are, in `a` (the model's arena).
     pub fn make(a: Allocator, m: *const Model) Allocator.Error!*Calc {
         const c = try a.create(Calc);
-        c.* = .{ .a = a, .b = .init(a), .p = .init(a), .shape = shapeOf(m) };
+        made += 1;
+        c.* = .{ .a = a, .b = .init(a), .p = .init(a), .shape = shapeOf(m), .serial = made };
         for (m.sheets.items, 0..) |sh, si| {
             for (0..sh.columnCount()) |ci| {
                 if (!computed(sh.measure(ci))) continue;
@@ -173,6 +200,22 @@ pub const Calc = struct {
             c.p.setValue(prm, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         }
         c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        // What changed: each cell whose text was taken, or whose value
+        // the run moved.
+        var moved = false;
+        for (c.cells.items, 0..) |*cell, i| {
+            const v = c.p.of(c.b.paramOf(cell.param));
+            const own = std.mem.indexOfScalar(u32, changed.items, @intCast(i)) != null;
+            if (!own and same(cell.last, v)) continue;
+            if (!moved) c.changed.clearRetainingCapacity();
+            moved = true;
+            cell.last = if (v) |x| switch (x) {
+                .text => |t| .{ .text = try c.a.dupe(u8, t) },
+                else => x,
+            } else null;
+            try c.changed.append(c.a, cell.place);
+        }
+        if (moved) c.generation += 1;
     }
 
     const Ctx = struct { c: *Calc, m: *const Model, sheet: u32 };

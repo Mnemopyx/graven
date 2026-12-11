@@ -125,6 +125,8 @@ pub const action_defs = [_]A{
     // a merged cell chosen: unmerged).
     .{ .name = "sheet.extend", .repeat = true, .param = .int },
     .{ .name = "sheet.merge", .param = .int },
+    // The block selected emptied, one step (the sheets' controller).
+    .{ .name = "sheet.clear" },
     // The selected cell's edit mode (its markup), and back to display mode
     // (the glyphics it sets).
     .{ .name = "sheet.edit" },
@@ -504,6 +506,8 @@ pub const binds = [_]B{
     .{ .mode = "sheet", .chord = "primary+m", .action = "sheet.merge", .arg = 0 },
     .{ .mode = "sheet", .chord = "primary+shift+m", .action = "sheet.merge", .arg = 1 },
     .{ .mode = "sheet", .chord = "enter", .action = "sheet.edit" },
+    .{ .mode = "sheet", .chord = "delete", .action = "sheet.clear" },
+    .{ .mode = "sheet", .chord = "backspace", .action = "sheet.clear" },
     .{ .mode = "sheet", .chord = "f2", .action = "sheet.edit" },
     .{ .mode = "sheet.edit", .chord = "up", .action = "sheet.move", .arg = 0 },
     .{ .mode = "sheet.edit", .chord = "down", .action = "sheet.move", .arg = 1 },

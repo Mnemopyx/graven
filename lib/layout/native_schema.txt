@@ -26,7 +26,7 @@ model.Model struct
   cases: []model.Case
   flows: []model.Flow
   articles: []model.Article
-  sheets: []model.LegendSheet
+  sheets: []sheet.model.LegendSheet
   param_links: []model.ParamLink
   processes: []model.Process
   materials: []manufacture.DocMaterial
@@ -1622,40 +1622,41 @@ model.Article struct
   pages: u32
   made_from: u64
 
-model.LegendSheet struct
+sheet.model.LegendSheet struct
   id: id u32
   name: bytes
   scope: id u32
-  grid: []model.SheetRow
-  formats: []model.ColumnMeasure
+  grid: []sheet.model.SheetRow
+  formats: []sheet.model.ColumnMeasure
   columns: []u8 (read only: old_columns)
-  rows: []model.LegacySheetRow (read only: old_rows)
+  rows: []sheet.model.LegacySheetRow (read only: old_rows)
   sources: []model.FlowSource
   texts: bool
   shown: u64
   data: bool
-  measures: []model.ColumnMeasure (read only: old_measures)
+  measures: []sheet.model.ColumnMeasure (read only: old_measures)
   builtin: bytes
   builtin_version: u32
-  build: ?model.SheetBuild
-  merges: []model.CellMerge
+  build: ?sheet.model.SheetBuild
+  merges: []sheet.model.CellMerge
+  style: sheet.style.Style
 
-model.SheetRow struct
+sheet.model.SheetRow struct
   id: id u32
   values: []u8
   target: id u32
-  links: []model.CellLink
+  links: []sheet.model.CellLink
 
-model.CellLink struct
+sheet.model.CellLink struct
   id: id u32
   name: bytes
 
-model.ColumnMeasure struct
-  kind: model.ColumnKind
+sheet.model.ColumnMeasure struct
+  kind: sheet.model.ColumnKind
   unit: units.Unit
-  of: model.RefKind
+  of: sheet.model.RefKind
 
-model.ColumnKind enum
+sheet.model.ColumnKind enum
   | markup
   | length
   | angle
@@ -1663,7 +1664,7 @@ model.ColumnKind enum
   | colour
   | reference
 
-model.RefKind enum
+sheet.model.RefKind enum
   | image
   | figure
   | sketch
@@ -1675,19 +1676,33 @@ model.RefKind enum
   | flow
   | row
 
-model.LegacySheetRow struct
+sheet.model.LegacySheetRow struct
   id: id u32
   key: bytes
   target: id u32
   cells: []u8
-  links: []model.CellLink
+  links: []sheet.model.CellLink
 
-model.SheetBuild struct
+sheet.model.SheetBuild struct
   prototype: id u32
   flow: id u32
   quantity: bytes
 
-model.CellMerge struct
+sheet.model.CellMerge struct
+  row: u32
+  col: u32
+  rows: u32
+  cols: u32
+
+sheet.style.Style struct
+  props: []sheet.style.Prop
+
+sheet.style.Prop struct
+  target: sheet.style.Target
+  key: bytes
+  value: bytes
+
+sheet.style.Target struct
   row: u32
   col: u32
   rows: u32

@@ -687,13 +687,30 @@ pub fn loadBuilderSample() void {
         .{ "M2", "Nut across flats", "=SUM(M1_6.Pitch:M2_5.Pitch) * 4" },
         .{ "M5", "Nut across flats", "=M5.Pitch / 0" },
     };
+    // All of it one block through the sheets' controller: one commit,
+    // one recalculation, one undo step.
+    var sb: layout.sheet.block.Block = .init(doc.state.gpa);
+    defer sb.deinit();
     for (formulas) |f| if (m.sheetRowNamed(mine, f[0])) |r| if (m.sheetColumnNamed(mine, f[1])) |c| {
-        _ = app.act(.setSheetCell, .{ mine, r, c + 1, f[2] }) catch {};
+        sb.setCell(r, c + 1, f[2]) catch {};
+        // The sheet's style (`sheet/style.zig`): formulas in bold.
+        sb.setStyle(.cell(r, c), "weight", "bold") catch {};
     };
     // Merged cells: M20 and M24's clearances as one cell.
     if (m.sheetRowNamed(mine, "M20")) |r| if (m.sheetColumnNamed(mine, "Clearance close")) |c| {
-        _ = app.act(.mergeSheetCells, .{ mine, r, c, @as(usize, 2), @as(usize, 3), false }) catch {};
+        sb.add(.{ .merge = .{ .row = @intCast(r), .col = @intCast(c), .rows = 2, .cols = 3 } }) catch {};
+        sb.setStyle(.{ .row = @intCast(r), .col = @intCast(c), .rows = 2, .cols = 3 }, "fill", "#dfe9f5") catch {};
+        sb.setStyle(.{ .row = @intCast(r), .col = @intCast(c), .rows = 2, .cols = 3 }, "align", "centre") catch {};
     };
+    // A column shaded, its values to two places; a property Graven does
+    // not read, kept.
+    if (m.sheetColumnNamed(mine, "Tap drill")) |c| {
+        sb.setStyle(.{ .col = @intCast(c), .cols = 1 }, "fill", "lightyellow") catch {};
+        sb.setStyle(.{ .col = @intCast(c), .cols = 1 }, "decimals", "2") catch {};
+    }
+    if (m.sheetRowNamed(mine, "M5")) |r| sb.setStyle(.{ .row = @intCast(r), .rows = 1 }, "ink", "firebrick") catch {};
+    sb.setStyle(.sheet, "x-sample.note", "kept, not read") catch {};
+    _ = app.act(.applySheetBlock, .{ mine, sb.edits.items }) catch {};
     if (platform.env("GRAVEN_SHEET") != null) {
         doc.open_texts_sheet = mine;
         app.env_sheet_opened = true;

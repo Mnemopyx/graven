@@ -695,6 +695,192 @@ fn sheetExtend(dir: i32) void {
     }
 }
 
+
+// The sheets' model, view and controller (the owner, 2026-12-11): this
+// view reads a sheet and its style; every edit it makes is a block of
+// edits committed through the controller (`layout.sheet.controller`), one
+// action and one undo step.
+
+const SheetBlock = layout.sheet.block.Block;
+const sheet_style = layout.sheet.style;
+
+/// Commits block `b` to sheet `id`; `key` joins it to the step before
+/// with the same key (typing into one cell).
+fn commitBlock(id: layout.model.ObjectId, b: *const SheetBlock, key: ?u64) layout.history.Error!void {
+    if (b.empty()) return;
+    if (key) |k| {
+        _ = try app.actM(k, .applySheetBlock, .{ id, b.edits.items });
+    } else try app.act(.applySheetBlock, .{ id, b.edits.items });
+}
+
+/// One cell's text (`col` 0: the row's name), as a block of one edit.
+fn setCellText(id: layout.model.ObjectId, row: usize, col: usize, text: []const u8, key: ?u64) layout.history.Error!void {
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    try b.setCell(row, col, text);
+    try commitBlock(id, &b, key);
+}
+
+/// Every cell of the block chosen emptied: one block, one step.
+pub fn sheetClear() void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    if (sh.readOnly()) {
+        doc.state.status = "A built-in sheet is read-only: make an editable copy to clear its cells. ";
+        return;
+    }
+    if (doc.sheet_sel.col == 0 and doc.sheet_sel.anchor == null) return;
+    const g = sheetBlock(sh) orelse return;
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    for (g.row..g.row + g.rows) |r| for (g.col..g.col + g.cols) |c| {
+        if (r >= sh.dataRows().len or sh.covered(r, c)) continue;
+        if (sh.dataRows()[r].cell(c).len == 0) continue;
+        b.setCell(r, c + 1, "") catch return;
+    };
+    commitBlock(id, &b, null) catch {};
+}
+
+/// How a cell looks, read from its sheet's style by contract.
+const Look = struct {
+    fill: ?dvui.Color = null,
+    ink: ?dvui.Color = null,
+    bold: bool = false,
+    al: ?sheet_style.Alignment = null,
+    decimals: ?u8 = null,
+};
+
+fn cellLook(sh: *const layout.model.LegendSheet, r: usize, c: usize) Look {
+    const st = &sh.style;
+    if (st.props.items.len == 0) return .{};
+    return .{
+        .fill = if (st.colour(r, c, "fill")) |v| style_props.screenColour(v) else null,
+        .ink = if (st.colour(r, c, "ink")) |v| style_props.screenColour(v) else null,
+        .bold = st.bold(r, c),
+        .al = st.alignment(r, c),
+        .decimals = st.decimals(r, c),
+    };
+}
+
+/// A label's place across its cell: the style's, else `default`.
+fn gx(al: ?sheet_style.Alignment, default: f32) f32 {
+    const a = al orelse return default;
+    return switch (a) {
+        .left => 0,
+        .centre => 0.5,
+        .right => 1,
+    };
+}
+
+/// `s` with `d` figures after the point, when it is a number and the
+/// style gives a count.
+fn withDecimals(buf: []u8, s: []const u8, d: ?u8) []const u8 {
+    const n = d orelse return s;
+    const x = std.fmt.parseFloat(f64, std.mem.trim(u8, s, " ")) catch return s;
+    return std.fmt.bufPrint(buf, "{[x]d:.[n]}", .{ .x = x, .n = n }) catch s;
+}
+
+/// Formula results as shown, kept between frames: the controller's change
+/// list (`Calc.changed`) says which to show afresh after a commit; another
+/// calc (made again: sheets, rows or columns changed), or a commit
+/// missed, and all are.
+const ShownKey = struct { s: u32, r: u32, c: u32 };
+const ShownText = struct { len: u8 = 0, none: bool = true, buf: [64]u8 = undefined };
+var shown_cache: std.AutoHashMapUnmanaged(ShownKey, ShownText) = .empty;
+var shown_serial: u64 = 0;
+var shown_gen: u64 = 0;
+
+fn formulaShown(si: usize, r: usize, c: usize, buf: []u8) ?[]const u8 {
+    const m = &doc.state.model;
+    const calc = m.sheet_calc orelse return m.sheetFormulaShown(si, r, c, buf);
+    if (calc.serial != shown_serial or calc.generation < shown_gen or calc.generation > shown_gen + 1) {
+        shown_cache.clearRetainingCapacity();
+    } else if (calc.generation == shown_gen + 1) {
+        for (calc.changed.items) |p| _ = shown_cache.remove(.{ .s = p.s, .r = p.r, .c = p.c });
+    }
+    shown_serial = calc.serial;
+    shown_gen = calc.generation;
+    const k: ShownKey = .{ .s = @intCast(si), .r = @intCast(r), .c = @intCast(c) };
+    if (shown_cache.get(k)) |got| return if (got.none) null else buf[0..blk: {
+        @memcpy(buf[0..got.len], got.buf[0..got.len]);
+        break :blk got.len;
+    }];
+    const shown = m.sheetFormulaShown(si, r, c, buf);
+    var e: ShownText = .{ .none = shown == null };
+    if (shown) |t| {
+        e.len = @intCast(@min(t.len, e.buf.len));
+        @memcpy(e.buf[0..e.len], t[0..e.len]);
+    }
+    shown_cache.put(doc.state.gpa, k, e) catch {};
+    return shown;
+}
+
+/// The chosen block's style: its known properties as fields, the others
+/// listed, and any property added as `key: value`. Each change one block.
+fn cellStyleProperties(sh: *const layout.model.LegendSheet) void {
+    if (doc.sheet_sel.col == 0 and doc.sheet_sel.anchor == null) return;
+    const g = sheetBlock(sh) orelse return;
+    const t: sheet_style.Target = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols };
+    const st = &sh.style;
+    app.propText("Cell style", "{s}", .{if (g.rows * g.cols > 1) "of the block chosen" else "of the cell chosen"}, 9720);
+    if (app.textProp("Fill", st.get(g.row, g.col, "fill") orelse "", 9721)) |typed| setStyle(sh.id, t, "fill", typed);
+    if (app.textProp("Ink", st.get(g.row, g.col, "ink") orelse "", 9722)) |typed| setStyle(sh.id, t, "ink", typed);
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9723 });
+        defer row.deinit();
+        app.propName("Weight");
+        const names = [_][]const u8{ "normal", "bold" };
+        var choice: usize = if (st.bold(g.row, g.col)) 1 else 0;
+        const was = choice;
+        if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9723 })) if (choice != was) setStyle(sh.id, t, "weight", names[choice]);
+    }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9724 });
+        defer row.deinit();
+        app.propName("Align");
+        const names = [_][]const u8{ "as its column", "left", "centre", "right" };
+        var choice: usize = if (st.alignment(g.row, g.col)) |a| @as(usize, @intFromEnum(a)) + 1 else 0;
+        const was = choice;
+        if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9724 })) if (choice != was) setStyle(sh.id, t, "align", if (choice == 0) "none" else names[choice]);
+    }
+    if (app.textProp("Decimals", st.get(g.row, g.col, "decimals") orelse "", 9725)) |typed| setStyle(sh.id, t, "decimals", typed);
+    // Properties Graven does not read: kept, saved, listed.
+    var other: std.ArrayList(u8) = .empty;
+    const a = dvui.currentWindow().arena();
+    for (st.props.items, 0..) |p, i| {
+        if (sheet_style.knownKey(p.key) != null or !p.target.holds(g.row, g.col)) continue;
+        const later = for (st.props.items[i + 1 ..]) |q| {
+            if (std.mem.eql(u8, q.key, p.key) and q.target.holds(g.row, g.col)) break true;
+        } else false;
+        if (later) continue;
+        if (other.items.len > 0) other.appendSlice(a, "; ") catch {};
+        other.print(a, "{s}: {s}", .{ p.key, p.value }) catch {};
+    }
+    if (other.items.len > 0) app.propText("Other properties", "{s}", .{other.items}, 9726);
+    if (app.textProp("Add a property", "", 9727)) |typed| {
+        const colon = std.mem.indexOfScalar(u8, typed, ':') orelse {
+            doc.state.status = "A property is written key: value (fill: lightyellow). ";
+            return;
+        };
+        const key = std.mem.trim(u8, typed[0..colon], " ");
+        if (key.len == 0) return;
+        setStyle(sh.id, t, key, typed[colon + 1 ..]);
+    }
+}
+
+/// `key: typed` on `t`, as a block of one edit; "none" (or nothing)
+/// clears it. A value its key's contract does not read is refused.
+fn setStyle(id: layout.model.ObjectId, t: sheet_style.Target, key: []const u8, typed: []const u8) void {
+    const v0 = std.mem.trim(u8, typed, " ");
+    const v = if (std.ascii.eqlIgnoreCase(v0, "none")) "" else v0;
+    if (v.len > 0 and !sheet_style.accepts(key, v)) {
+        doc.state.status = "That value does not read as the property takes it. ";
+        return;
+    }
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    b.setStyle(t, key, v) catch return;
+    commitBlock(id, &b, null) catch {};
+}
+
 /// Merges the block selected (0: into one cell, 1: each row on its own);
 /// a merged cell chosen alone (2, or 0 on one): unmerged. The selection
 /// then the merged cell's first.
@@ -709,13 +895,17 @@ pub fn sheetMerge(how: i32) void {
     const g = sheetBlock(sh) orelse return;
     const lone = sh.mergeAt(g.row, g.col) != null and (std.meta.eql(sh.mergeAt(g.row, g.col).?, g));
     if (how == 2 or (how == 0 and lone)) {
-        app.act(.unmergeSheetCells, .{ id, @as(usize, g.row), @as(usize, g.col), @as(usize, g.rows), @as(usize, g.cols) }) catch {};
+        var b: SheetBlock = .init(dvui.currentWindow().arena());
+        b.add(.{ .unmerge = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols } }) catch return;
+        commitBlock(id, &b, null) catch {};
     } else {
         if (g.rows * g.cols < 2) {
             doc.state.status = "Choose more than one cell to merge (Shift+click or Shift+arrows). ";
             return;
         }
-        app.act(.mergeSheetCells, .{ id, @as(usize, g.row), @as(usize, g.col), @as(usize, g.rows), @as(usize, g.cols), how == 1 }) catch {};
+        var b: SheetBlock = .init(dvui.currentWindow().arena());
+        b.add(.{ .merge = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols, .across = how == 1 } }) catch return;
+        commitBlock(id, &b, null) catch {};
     }
     doc.sheet_sel = .{ .sheet = id, .row = g.row, .col = g.col + 1 };
 }
@@ -736,7 +926,7 @@ fn commitSheetName() void {
     const text = std.mem.trim(u8, ne.text[0..ne.len], " ");
     if (ne.row >= doc.state.model.sheets.items[si].dataRows().len or text.len == 0) return;
     if (std.mem.eql(u8, doc.state.model.sheets.items[si].dataRows()[ne.row].key(), text)) return;
-    app.act(.setSheetCell, .{ ne.sheet, ne.row, 0, text }) catch |err| {
+    setCellText(ne.sheet, ne.row, 0, text, null) catch |err| {
         app.tell(if (err == error.DuplicateDesignator) "That name is another key's: the row keeps its own. " else "The row was not renamed. ");
     };
 }
@@ -818,6 +1008,9 @@ pub fn sheetView(v: u8) void {
         } else if (inv.action == kact("sheet.merge")) {
             e.handle(@src(), box.data());
             sheetMerge(inv.arg);
+        } else if (inv.action == kact("sheet.clear")) {
+            e.handle(@src(), box.data());
+            sheetClear();
         } else if (inv.action == kact("sheet.edit")) {
             e.handle(@src(), box.data());
             sheetEdit(true);
@@ -966,7 +1159,7 @@ pub fn sheetView(v: u8) void {
                     }
                 } else if (te.text_changed) {
                     // Typed here: the cell takes it.
-                    if (!std.mem.eql(u8, now, text)) _ = app.actM(app.mergeKey(.{ "sheet cell", @backingInt(id), r, c }), .setSheetCell, .{ id, r, c, now }) catch {};
+                    if (!std.mem.eql(u8, now, text)) setCellText(id, r, c, now, app.mergeKey(.{ "sheet cell", @backingInt(id), r, c })) catch {};
                 } else if (!std.mem.eql(u8, now, text)) {
                     // The cell changed elsewhere (an import, an undo, its
                     // key's legend typed on the canvas): the editor shows
@@ -977,7 +1170,10 @@ pub fn sheetView(v: u8) void {
             }
             // Display mode: names as text, cells as the glyphics they set
             // (by the canvas's text path, in the style of what shows them).
-            const ink: dvui.Color = if (c == 0 and missing) app.colors.overflow else ink_text;
+            // Its look, from the sheet's style (`sheet/style.zig`).
+            const look = if (c == 0) Look{} else cellLook(&sh, r, c - 1);
+            const look_font = if (look.bold) cell_font.withWeight(.bold) else cell_font;
+            const ink: dvui.Color = if (c == 0 and missing) app.colors.overflow else look.ink orelse ink_text;
             const in_merge: ?usize = if (c == 0) null else for (sh.merges.items, 0..) |g, gi| {
                 if (g.holds(r, c - 1)) break gi;
             } else null;
@@ -989,7 +1185,7 @@ pub fn sheetView(v: u8) void {
                 // The row's highlight shows through; the name column a
                 // shade apart; the selected cell ringed.
                 .background = true,
-                .color_fill = .{ .color = if (c == 0) app.colors.titlebar.opacity(0.5) else if (in_block) dvui.themeGet().focus.opacity(0.14) else if (sh.texts and c - 1 == @min(sh.shown, sh.columnCount() -| 1)) dvui.themeGet().focus.opacity(0.06) else app.colors.paper.opacity(0) },
+                .color_fill = .{ .color = if (c == 0) app.colors.titlebar.opacity(0.5) else if (in_block) dvui.themeGet().focus.opacity(0.14) else if (sh.texts and c - 1 == @min(sh.shown, sh.columnCount() -| 1)) dvui.themeGet().focus.opacity(0.06) else look.fill orelse app.colors.paper.opacity(0) },
                 .border = .{ .x = if (c == 0) 0 else 1 },
                 .color_border = .{ .color = app.colors.edge.opacity(0.15) },
                 .id_extra = (r << 8) + c,
@@ -1012,7 +1208,7 @@ pub fn sheetView(v: u8) void {
                 if (ms.kind == .reference) {
                     // A reference: the name it holds, flagged when it
                     // names nothing of its column's kind.
-                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
+                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = look_font, .gravity_y = 0.5, .gravity_x = gx(look.al, 0), .padding = .{}, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
                 } else if (ms.kind == .colour) {
                     // A colour: its swatch (shown as the screen shows it,
                     // not lit by the canvas), then its text.
@@ -1022,16 +1218,17 @@ pub fn sheetView(v: u8) void {
                     if (layout.colour.parseNamed(text)) |cv| {
                         _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = style_props.screenColour(cv) }, .border = .all(1), .color_border = .{ .color = app.colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
                     }
-                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
+                    dvui.labelNoFmt(@src(), text, .{}, .{ .font = look_font, .gravity_y = 0.5, .gravity_x = gx(look.al, 0), .padding = .{}, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
                 } else {
                     // A formula: its result (an error's label flagged).
                     var fb: [64]u8 = undefined;
-                    const shown = doc.state.model.sheetFormulaShown(si, r, c - 1, &fb);
+                    const shown = formulaShown(si, r, c - 1, &fb);
                     const fault = if (shown) |f| f.len > 0 and f[0] == '#' else false;
-                    dvui.labelNoFmt(@src(), shown orelse text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok and !fault) ink else app.colors.overflow } });
+                    var db: [64]u8 = undefined;
+                    dvui.labelNoFmt(@src(), withDecimals(&db, shown orelse text, look.decimals), .{}, .{ .font = look_font, .gravity_y = 0.5, .gravity_x = gx(look.al, 1), .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok and !fault) ink else app.colors.overflow } });
                 }
             } else if (c == 0 or (sh.data and c > 0) or !drawCellMarkup(rs.r, 0, cell_font.lineHeight() * 0.55 * rs.s, sheetCellStyle(si, r, c), text, ink)) {
-                dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = ink } });
+                dvui.labelNoFmt(@src(), text, .{}, .{ .font = look_font, .gravity_y = 0.5, .gravity_x = gx(look.al, 0), .padding = .{}, .color_text = .{ .color = ink } });
             }
             for (dvui.events()) |*e| {
                 if (!dvui.eventMatchSimple(e, cell.data())) continue;
@@ -1084,7 +1281,8 @@ pub fn sheetView(v: u8) void {
         const ns = dvui.windowNaturalScale();
         const chosen = active and doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col + 1;
         const row_chosen = active and doc.sheet_sel.row >= g.row and doc.sheet_sel.row < g.row + g.rows;
-        const fill = if (many and block.?.meets(g)) app.colors.paper.lerp(dvui.themeGet().focus, 0.14) else if (row_chosen) app.colors.paper.lerp(dvui.themeGet().focus, 0.08) else app.colors.paper;
+        const look = cellLook(&sh, g.row, g.col);
+        const fill = if (many and block.?.meets(g)) app.colors.paper.lerp(dvui.themeGet().focus, 0.14) else if (row_chosen) app.colors.paper.lerp(dvui.themeGet().focus, 0.08) else look.fill orelse app.colors.paper;
         rr.fill(.{}, .{ .color = .{ .color = fill } });
         rr.stroke(.{}, .{ .thickness = if (chosen) ns else ns * 0.5, .color = .{ .color = if (chosen) dvui.themeGet().focus else app.colors.edge.opacity(0.3) } });
         const cells = if (g.row < sh.dataRows().len) sh.dataRows()[g.row].cells() else &.{};
@@ -1098,16 +1296,18 @@ pub fn sheetView(v: u8) void {
             if (drawCellMarkup(inner, 0, cell_font.lineHeight() * 0.55 * ns, sheetCellStyle(si, g.row, g.col + 1), text, ink_text)) continue;
         }
         var fb: [64]u8 = undefined;
-        const shown = doc.state.model.sheetFormulaShown(si, g.row, g.col, &fb);
+        const shown = formulaShown(si, g.row, g.col, &fb);
         const fault = if (shown) |f| f.len > 0 and f[0] == '#' else false;
         const ok = ms.kind == .markup or ms.kind == .reference or ms.accepts(text);
-        const t = shown orelse text;
-        const size = cell_font.textSize(t);
+        var db: [64]u8 = undefined;
+        const t = withDecimals(&db, shown orelse text, look.decimals);
+        const mfont = if (look.bold) cell_font.withWeight(.bold) else cell_font;
+        const size = mfont.textSize(t);
         const tw = size.w * ns;
         const th = size.h * ns;
         const right = ms.kind != .markup and ms.kind != .reference and ms.kind != .colour;
-        const x = if (right) inner.x + inner.w - tw else inner.x;
-        dvui.renderText(.{ .font = cell_font, .text = t, .rs = .{ .r = rr, .s = ns }, .p = .{ .x = x, .y = rr.y + (rr.h - th) / 2 }, .color = if (ok and !fault) ink_text else app.colors.overflow }) catch {};
+        const x = inner.x + (inner.w - tw) * gx(look.al, if (right) 1 else 0);
+        dvui.renderText(.{ .font = mfont, .text = t, .rs = .{ .r = rr, .s = ns }, .p = .{ .x = x, .y = rr.y + (rr.h - th) / 2 }, .color = if (ok and !fault) look.ink orelse ink_text else app.colors.overflow }) catch {};
     }
 }
 
@@ -1263,7 +1463,7 @@ fn sheetEditWith(typed: []const u8) void {
         @memcpy(ne.text[0..ne.len], typed[0..ne.len]);
         doc.sheet_name_edit = ne;
     } else {
-        _ = app.actM(app.mergeKey(.{ "sheet cell", @backingInt(id), doc.sheet_sel.row, doc.sheet_sel.col }), .setSheetCell, .{ id, doc.sheet_sel.row, doc.sheet_sel.col, typed }) catch {};
+        setCellText(id, doc.sheet_sel.row, doc.sheet_sel.col, typed, app.mergeKey(.{ "sheet cell", @backingInt(id), doc.sheet_sel.row, doc.sheet_sel.col })) catch {};
     }
     sheetEdit(true);
 }
@@ -1326,6 +1526,8 @@ pub fn sheetViewProperties() void {
         app.keyButton(@src(), "merge-cells", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         app.keyButton(@src(), "merge-across", 0, .{ .expand = .horizontal });
         app.keyButton(@src(), "unmerge-cells", 0, .{ .expand = .horizontal });
+        app.keyButton(@src(), "clear-cells", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        cellStyleProperties(&sh);
     }
 }
 
@@ -1427,6 +1629,7 @@ pub fn sheetRibbon() void {
     ribbon_pane.ribbonButton(@src(), "sheet.cell.merge-cells", dvui.entypo.merge);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.merge-across", dvui.entypo.flow_parallel);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.unmerge-cells", dvui.entypo.flow_branch);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.clear-cells", dvui.entypo.eraser);
     ribbon_pane.ribbonGap(@src());
     ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-grid-position-r1c1", dvui.entypo.grid);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-their-first-legend", dvui.entypo.text);
@@ -1609,7 +1812,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
                 },
                 else => return,
             };
-            _ = app.act(.setSheetCell, .{ doc.sheet_sel.sheet, doc.sheet_sel.row, doc.sheet_sel.col, name }) catch {};
+            setCellText(doc.sheet_sel.sheet, doc.sheet_sel.row, doc.sheet_sel.col, name, null) catch {};
         }
     }.f),
     app.handler("sheet.remove-sheet", struct {
@@ -1675,6 +1878,11 @@ pub const handlers_sheet = [_]app.ButtonHandler{
     app.handler("sheet.cell.unmerge-cells", struct {
         fn f(_: i32) void {
             sheetMerge(2);
+        }
+    }.f),
+    app.handler("sheet.cell.clear-cells", struct {
+        fn f(_: i32) void {
+            sheetClear();
         }
     }.f),
     app.handler("sheet.cell.remove-this-row", struct {
