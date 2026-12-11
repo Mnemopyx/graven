@@ -10907,21 +10907,48 @@ pub fn drawRenderGlyphs(area: dvui.Rect.Physical, r: *const layout.Render, fr: P
             return self.fr.px(self.m.apply(q));
         }
     };
-    for (r.items) |item| {
-        const g = switch (item) {
+    // Each grapheme (a Unicode extended grapheme cluster: a letter, or a
+    // base and its combining marks; the glyphs shaping sets for one source
+    // byte in one element) is rastered and drawn whole, one quad: the
+    // grapheme is the unit of raster caching, never a word (the owner,
+    // 2026-12-11).
+    var marks_buf: [glyphs.max_marks]glyphs.Mark = undefined;
+    var i: usize = 0;
+    while (i < r.items.len) {
+        const g = switch (r.items[i]) {
             .glyph => |g| g,
-            .path => continue,
+            .path => {
+                i += 1;
+                continue;
+            },
         };
+        i += 1;
         if (g.face >= faces.len) return false;
         const face = faces[g.face];
         const m = g.transform;
+        const inv_m = m.inverse();
+        var n_marks: usize = 0;
+        while (i < r.items.len) : (i += 1) {
+            const mg = switch (r.items[i]) {
+                .glyph => |mg| mg,
+                .path => break,
+            };
+            if (mg.element != g.element or mg.source != g.source or mg.faint != g.faint or mg.grow != g.grow) break;
+            if (mg.face >= faces.len) return false;
+            // A grapheme longer than a raster takes: drawn exactly.
+            if (n_marks == glyphs.max_marks) return false;
+            const im = inv_m orelse return false;
+            marks_buf[n_marks] = .{ .face = faces[mg.face], .gid = mg.gid, .rel = mg.transform.then(im) };
+            n_marks += 1;
+        }
+        const marks = marks_buf[0..n_marks];
         // mm per font unit (the transform's scale, rotation aside).
         const mm = @sqrt(@abs(m.a * m.d - m.b * m.c));
         if (!(mm > 0)) continue;
         const map: Map = .{ .m = m, .fr = fr };
         // Off the canvas: nothing to draw, and no field or raster made for it.
         {
-            const ob = (face.outline(g.gid) catch return false).bounds();
+            const ob = glyphs.graphemeBounds(face, g.gid, marks) catch return false;
             if (ob.isEmpty()) continue;
             var lo: dvui.Point.Physical = .{ .x = std.math.inf(f32), .y = std.math.inf(f32) };
             var hi: dvui.Point.Physical = .{ .x = -std.math.inf(f32), .y = -std.math.inf(f32) };
@@ -10951,17 +10978,15 @@ pub fn drawRenderGlyphs(area: dvui.Rect.Physical, r: *const layout.Render, fr: P
             }
             const py = @round(o0[1]);
             const mm_lin = @sqrt(@abs(lin.a * lin.d - lin.b * lin.c));
-            if (ga.alignedSlot(face, g.gid, mm_lin * ppm, g.grow / mm_lin, @intFromFloat(phase)) catch return false) |sl| {
+            if (ga.alignedGraphemeSlot(face, g.gid, marks, mm_lin * ppm, g.grow / mm_lin, @intFromFloat(phase)) catch return false) |sl| {
                 quads.append(lifo, glyphs.alignedQuadTurned(sl, t, px, py, color)) catch return false;
                 continue;
             }
-        } else if (ga.slot(face, g.gid, mm * ppm, g.grow / mm) catch return false) |sl| {
+        } else if (ga.graphemeSlot(face, g.gid, marks, mm * ppm, g.grow / mm) catch return false) |sl| {
             quads.append(lifo, glyphs.quad(sl, map, color)) catch return false;
             continue;
         }
-        // Blank, or too large: only the latter needs outlines.
-        const o = face.outline(g.gid) catch return false;
-        if (o.wires.len == 0) continue;
+        // Too large to raster (blank sorts were skipped above): outlines.
         return false;
     }
     glyphs.drawQuads(ga, lifo, quads.items);
