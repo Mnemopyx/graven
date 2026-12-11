@@ -719,7 +719,13 @@ pub fn sheetView(v: u8) void {
                         _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = style_props.screenColour(cv) }, .border = .all(1), .color_border = .{ .color = app.colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
                     }
                     dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
-                } else dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
+                } else {
+                    // A formula: its result (an error's label flagged).
+                    var fb: [64]u8 = undefined;
+                    const shown = doc.state.model.sheetFormulaShown(si, r, c - 1, &fb);
+                    const fault = if (shown) |f| f.len > 0 and f[0] == '#' else false;
+                    dvui.labelNoFmt(@src(), shown orelse text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .gravity_x = 1, .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok and !fault) ink else app.colors.overflow } });
+                }
             } else if (c == 0 or (sh.data and c > 0) or !drawCellMarkup(rs.r, 0, cell_font.lineHeight() * 0.55 * rs.s, sheetCellStyle(si, r, c), text, ink)) {
                 dvui.labelNoFmt(@src(), text, .{}, .{ .font = cell_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = ink } });
             }

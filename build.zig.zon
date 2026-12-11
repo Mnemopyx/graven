@@ -21,8 +21,8 @@
         // zparades' own build.zig.zon. Pinned by commit; to build against a
         // local checkout: zig build --fork=../zparades.
         .zparades = .{
-            .url = "git+https://github.com/Mnemopyx/zparades#5f700564abffcb8a5a9a83a6713dd3863aa6c5b4",
-            .hash = "zparades-0.1.0-q78IvOHoHABIxrDorN8O8yGNiUcer1AhGoNOJ7iGjJez",
+            .url = "git+https://github.com/Mnemopyx/zparades#0d8ade51bd07f8ddd97eee2e9988726cd44e3656",
+            .hash = "zparades-0.1.0-q78IvCX0HACwd_uAqsjnsOFV5kBff106jjdf4iu-Uepp",
         },
         // Source Serif 4 4.005 (Adobe, SIL OFL), the flow editor's default
         // face, built into the GUI (the owner, 2026-12-05): fetched by the

@@ -672,14 +672,31 @@ pub fn loadRoundRectSample() void {
 /// GRAVEN_SAMPLE=builder: a sketch drawn through the topology builder
 /// (`SketchEdit.path`): a plate outline by lines and tangent arcs (its
 /// top corners), its width the parameter `w`, which names a fastener
-/// sheet's cell (`Mine.M3.Clearance_normal * 12`), its side 30.
+/// sheet's cell (`Mine.M3.Clearance_loose * 12`, a formula cell), its side 30;
+/// the sheet "Mine" with formulas (GRAVEN_SHEET: opened beside).
 pub fn loadBuilderSample() void {
     const fid = app.act(.addBuiltinSheet, .{"iso-metric-coarse"}) catch return;
-    _ = app.act(.copySheet, .{ fid, "Mine" }) catch return;
+    const mine = app.act(.copySheet, .{ fid, "Mine" }) catch return;
+    // Sheet formulas (zliveval, recomputed as the cells they read change):
+    // a cell, a range, and an error.
+    const m = &doc.state.model;
+    const formulas = [_][3][]const u8{
+        .{ "M3", "Clearance loose", "=M3.Clearance_normal + 0.4" },
+        .{ "M4", "Tap drill", "=M4.Diameter - M4.Pitch" },
+        .{ "M2", "Nut across flats", "=SUM(M1_6.Pitch:M2_5.Pitch) * 4" },
+        .{ "M5", "Nut across flats", "=M5.Pitch / 0" },
+    };
+    for (formulas) |f| if (m.sheetRowNamed(mine, f[0])) |r| if (m.sheetColumnNamed(mine, f[1])) |c| {
+        _ = app.act(.setSheetCell, .{ mine, r, c + 1, f[2] }) catch {};
+    };
+    if (platform.env("GRAVEN_SHEET") != null) {
+        doc.open_texts_sheet = mine;
+        app.env_sheet_opened = true;
+    }
     sketch_mode.newSketchInOwnSpace();
     sketch_mode.followHome();
     if (doc.sketch_edit == null) return;
-    _ = sketch_mode.skEdit(.{ .param = .{ .name = "w", .expr = "Mine.M3.Clearance_normal * 12" } });
+    _ = sketch_mode.skEdit(.{ .param = .{ .name = "w", .expr = "Mine.M3.Clearance_loose * 12" } });
     const topo = layout.model.topo_;
     var b: topo.Builder = .init(std.heap.page_allocator, 0);
     defer b.deinit();

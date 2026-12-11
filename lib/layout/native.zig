@@ -162,7 +162,7 @@ const Writer = struct {
 /// revision counter (a session's change count).
 /// A type may name fields of its own made again on reading (`unsaved`).
 fn skipped(comptime T: type, comptime field: []const u8) bool {
-    if (T == model.Model) return std.mem.eql(u8, field, "arena") or std.mem.eql(u8, field, "revision") or std.mem.eql(u8, field, "linked") or std.mem.eql(u8, field, "linked_hash") or std.mem.eql(u8, field, "linked_rev");
+    if (T == model.Model) return std.mem.eql(u8, field, "arena") or std.mem.eql(u8, field, "revision") or std.mem.eql(u8, field, "linked") or std.mem.eql(u8, field, "linked_hash") or std.mem.eql(u8, field, "linked_rev") or std.mem.eql(u8, field, "sheet_calc");
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {
         inline for (T.unsaved) |name| if (std.mem.eql(u8, name, field)) return true;
     }

@@ -9410,7 +9410,7 @@ pub fn showSpaceViewport(space: usize) void {
 }
 
 /// Whether GRAVEN_SHEET has been looked at (see `frame`).
-var env_sheet_opened = false;
+pub var env_sheet_opened = false;
 var env_palette_done = false;
 var env_sheet_frames: u8 = 0;
 pub var status_name_buf: [64]u8 = undefined;

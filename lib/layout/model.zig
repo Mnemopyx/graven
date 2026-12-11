@@ -1026,7 +1026,7 @@ pub const ColumnMeasure = struct {
         return switch (cm.kind) {
             .markup, .reference => true,
             .colour => t.len == 0 or colour_.parseNamed(t) != null,
-            else => t.len == 0 or cm.value(t) != null,
+            else => t.len == 0 or cm.value(t) != null or sheet_calc_.isFormula(t),
         };
     }
 };
@@ -1375,6 +1375,7 @@ pub const MeasureUnit = struct {
 };
 const units_ = @import("zparades_constraint").units;
 const exprs_ = @import("zparades_constraint").exprs;
+const sheet_calc_ = @import("sheet_calc.zig");
 const datasheets_ = @import("datasheets.zig");
 const colour_ = @import("colour.zig");
 
@@ -3537,6 +3538,9 @@ pub const Model = struct {
     measure_units: std.ArrayList(MeasureUnit) = .empty,
     /// Bumped by every action, so callers can tell when to re-solve.
     revision: u64 = 0,
+    /// The sheets' formulas as one program (`sheet_calc.zig`): derived,
+    /// never saved; made in `syncSheets`.
+    sheet_calc: ?*sheet_calc_.Calc = null,
 
     pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict } || sketch_.Error;
 
@@ -8415,6 +8419,7 @@ pub const Model = struct {
     /// content. Run after every action (as constraints are solved), so
     /// the keys always show their sheets.
     pub fn syncSheets(m: *Model) Error!void {
+        try m.syncSheetCalc();
         // Text sheets' cells in their text holders (a caption's base
         // among them), then a sketch's captions in its uses: content
         // driven from elsewhere, as a sheet's cells drive slots.
@@ -9343,13 +9348,45 @@ pub const Model = struct {
         const sh = &m.sheets.items[m.sheetIndex(id) orelse return null];
         if (row >= sh.rows.items.len) return null;
         const cells = sh.rows.items[row].cells.items;
-        return sh.measure(col).value(if (col < cells.len) cells[col] else "");
+        const text = if (col < cells.len) cells[col] else "";
+        if (sheet_calc_.isFormula(text) and col < sh.columns.items.len) {
+            var buf: [64]u8 = undefined;
+            return switch (sheet_calc_.resultOf(m, m.sheetIndex(id).?, row, col, &buf)) {
+                .value => |v| switch (v) {
+                    .num, .len, .ang => |x| if (std.math.isFinite(x)) x else null,
+                    .bool => |t| if (t) 1 else 0,
+                    else => null,
+                },
+                .fault => null,
+            };
+        }
+        return sh.measure(col).value(text);
+    }
+
+    /// A formula cell's result as its sheet shows it (a number in its
+    /// column's unit, or an error's label); null for a cell that is not
+    /// a formula.
+    pub fn sheetFormulaShown(m: *const Model, sheet_index: usize, row: usize, col: usize, buf: []u8) ?[]const u8 {
+        const sh = &m.sheets.items[sheet_index];
+        if (row >= sh.rows.items.len or col >= sh.columns.items.len) return null;
+        const cells = sh.rows.items[row].cells.items;
+        if (col >= cells.len or !sheet_calc_.isFormula(cells[col])) return null;
+        return sheet_calc_.shown(m, sheet_index, row, col, buf);
+    }
+
+    /// Brings the sheets' formula program up to date: made again when
+    /// sheets, rows or columns changed, else only edited cells taken and
+    /// what reads them run.
+    fn syncSheetCalc(m: *Model) Error!void {
+        const shape = sheet_calc_.Calc.shapeOf(m);
+        if (m.sheet_calc == null or m.sheet_calc.?.shape != shape) m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m);
+        try m.sheet_calc.?.sync(m);
     }
 
     /// Whether `part` names `display` in a dotted name: the same, each
     /// character that cannot be in a name (a space, a bracket, a '.')
     /// written as '_' ("Clearance normal" is `Clearance_normal`).
-    fn namePartIs(display: []const u8, part: []const u8) bool {
+    pub fn namePartIs(display: []const u8, part: []const u8) bool {
         if (display.len != part.len) return false;
         for (display, part) |d, p| {
             const n = if (std.ascii.isAlphanumeric(d) or d == '_') d else '_';
@@ -16932,6 +16969,58 @@ test "a sketch's expressions name sheet cells (sheet.row.column): solved again w
     const out = cells.outside();
     const d = try t.add(std.testing.allocator, "d", "Mine.M3.Clearance_normal + 1", out);
     try std.testing.expectApproxEqAbs(4.5, try t.value(std.testing.allocator, d, out, m.revision), 1e-9);
+}
+
+test "sheet formulas: cells named as sketches name them, ranges, errors; an edit recomputes what reads it" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const si = try m.addSketchSpace("Plate");
+    const sheet = try m.copySheet(try m.addBuiltinSheet("iso-metric-coarse"), "Mine");
+    const sx = m.sheetIndex(sheet).?;
+    const col = struct {
+        fn f(mm: *Model, s: ObjectId, name: []const u8) usize {
+            return mm.sheetColumnNamed(s, name).?;
+        }
+    }.f;
+    const m3 = m.sheetRowNamed(sheet, "M3").?;
+    const m2 = m.sheetRowNamed(sheet, "M2").?;
+    const normal = col(&m, sheet, "Clearance normal");
+    const loose = col(&m, sheet, "Clearance loose");
+    const nut = col(&m, sheet, "Nut across flats");
+    // Its own sheet's row.column, and another sheet's sheet.row.column.
+    try m.setSheetCell(sheet, m3, loose + 1, "=M3.Clearance_normal + 0.4");
+    try std.testing.expectApproxEqAbs(3.8, m.sheetValue(sheet, m3, loose).?, 1e-9);
+    _ = try m.editSketch(si, .{ .param = .{ .name = "slot", .expr = "Mine.M3.Clearance_loose * 2" } });
+    try m.syncSheets();
+    try std.testing.expectApproxEqAbs(7.6, try m.sketches.items[si].sketch.paramValue("slot"), 1e-9);
+    // A value edited: the formula reading it, and the sketch, follow;
+    // only what reads it ran.
+    try m.setSheetCell(sheet, m3, normal + 1, "3.5");
+    // Its add and the copy into the cell: two instructions.
+    try std.testing.expectEqual(@as(u32, 2), m.sheet_calc.?.p.last_ran);
+    try std.testing.expectApproxEqAbs(3.9, m.sheetValue(sheet, m3, loose).?, 1e-9);
+    try std.testing.expectApproxEqAbs(7.8, try m.sketches.items[si].sketch.paramValue("slot"), 1e-9);
+    // A range: the block between two cells.
+    try m.setSheetCell(sheet, m2, nut + 1, "=SUM(M1_6.Pitch:M2_5.Pitch)");
+    try std.testing.expectApproxEqAbs(1.2, m.sheetValue(sheet, m2, nut).?, 1e-9);
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("1.2", m.sheetFormulaShown(sx, m2, nut, &buf).?);
+    // Errors: shown by their labels, no value.
+    try m.setSheetCell(sheet, m2, nut + 1, "=1/0");
+    try std.testing.expectEqualStrings("#DIV/0!", m.sheetFormulaShown(sx, m2, nut, &buf).?);
+    try std.testing.expect(m.sheetValue(sheet, m2, nut) == null);
+    try m.setSheetCell(sheet, m2, nut + 1, "=nope + 1");
+    try std.testing.expectEqualStrings("#NAME?", m.sheetFormulaShown(sx, m2, nut, &buf).?);
+    try m.setSheetCell(sheet, m3, normal + 1, "=M3.Clearance_loose");
+    try std.testing.expectEqualStrings("#CYCLE!", m.sheetFormulaShown(sx, m3, normal, &buf).?);
+    // Back to a value: the cycle gone.
+    try m.setSheetCell(sheet, m3, normal + 1, "3.4");
+    try std.testing.expectApproxEqAbs(3.8, m.sheetValue(sheet, m3, loose).?, 1e-9);
+    try std.testing.expect(m.sheets.items[sx].measure(loose).accepts("=M3.Pitch"));
+    // A row added: the calc made again, the formulas the same.
+    try m.addSheetRow(sheet, null, "M99");
+    try std.testing.expectApproxEqAbs(3.8, m.sheetValue(sheet, m3, loose).?, 1e-9);
 }
 
 test "a builder's path drawn into a sketch: its width an expression of a parameter that names a sheet cell" {
