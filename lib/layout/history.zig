@@ -63,6 +63,7 @@ pub const actions = [_][:0]const u8{
     "makeRowsSheet",
     "setFlowFirstOrder", "galleySpace", "setFlowMarkup",
     "addGenerated", "setGeneratedArgs", "moveGenerated", "removeGenerated", "addProjection", "setProjection", "removeProjection", "addRefPlane", "setRefPlane", "removeRefPlane", "addReferencePlane",
+    "mergeSheetCells", "unmergeSheetCells",
 };
 
 fn Fn(comptime name: []const u8) type {

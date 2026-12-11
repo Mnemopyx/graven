@@ -488,6 +488,13 @@ fn sheetMove(dir: i32) void {
     if (rows == 0) return;
     if (sheet_editing) sheetEdit(false);
     commitSheetName();
+    doc.sheet_sel.anchor = null;
+    // From a merged cell, down or right leaves by its far side.
+    if (doc.sheet_sel.col > 0) if (sh.mergeAt(doc.sheet_sel.row, doc.sheet_sel.col - 1)) |g| switch (dir) {
+        1 => doc.sheet_sel.row = g.row + g.rows - 1,
+        2 => doc.sheet_sel.col = g.col + g.cols,
+        else => {},
+    };
     switch (dir) {
         0 => if (doc.sheet_sel.row > 0) {
             doc.sheet_sel.row -= 1;
@@ -508,7 +515,74 @@ fn sheetMove(dir: i32) void {
             doc.sheet_sel.col = cols - 1;
         },
     }
+    // Into a merged cell: its first cell.
+    if (doc.sheet_sel.col > 0) if (sh.mergeAt(doc.sheet_sel.row, doc.sheet_sel.col - 1)) |g| {
+        doc.sheet_sel.row = g.row;
+        doc.sheet_sel.col = g.col + 1;
+    };
     sheetSelectKey(si);
+}
+
+/// The block selected, in the sheet's cells (columns from 0, after the
+/// names; a merged cell its whole block): from the selected cell to the
+/// anchor, merges it meets taken in whole.
+pub fn sheetBlock(sh: *const layout.model.LegendSheet) ?layout.model.CellMerge {
+    if (sh.columns.items.len == 0 or sh.rows.items.len == 0) return null;
+    const a = doc.sheet_sel.anchor orelse .{ doc.sheet_sel.row, doc.sheet_sel.col };
+    const c0 = @max(@min(a[1], doc.sheet_sel.col), 1) - 1;
+    const c1 = @max(@max(a[1], doc.sheet_sel.col), 1) - 1;
+    var g: layout.model.CellMerge = .{ .row = @intCast(@min(a[0], doc.sheet_sel.row)), .col = @intCast(c0), .rows = @intCast(@max(a[0], doc.sheet_sel.row) - @min(a[0], doc.sheet_sel.row) + 1), .cols = @intCast(c1 - c0 + 1) };
+    var grew = true;
+    while (grew) {
+        grew = false;
+        for (sh.merges.items) |o| if (o.meets(g) and !std.meta.eql(o.join(g), g)) {
+            g = g.join(o);
+            grew = true;
+        };
+    }
+    return g;
+}
+
+/// Grows or shrinks the block selected a cell up (0), down (1), right
+/// (2) or left (3), its anchor where the selection started.
+fn sheetExtend(dir: i32) void {
+    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
+    const sh = doc.state.model.sheets.items[si];
+    if (sh.rows.items.len == 0) return;
+    if (sheet_editing) sheetEdit(false);
+    commitSheetName();
+    if (doc.sheet_sel.anchor == null) doc.sheet_sel.anchor = .{ doc.sheet_sel.row, doc.sheet_sel.col };
+    switch (dir) {
+        0 => doc.sheet_sel.row -|= 1,
+        1 => doc.sheet_sel.row = @min(doc.sheet_sel.row + 1, sh.rows.items.len - 1),
+        2 => doc.sheet_sel.col = @min(doc.sheet_sel.col + 1, sh.columns.items.len),
+        else => doc.sheet_sel.col = @max(doc.sheet_sel.col, 2) - 1,
+    }
+}
+
+/// Merges the block selected (0: into one cell, 1: each row on its own);
+/// a merged cell chosen alone (2, or 0 on one): unmerged. The selection
+/// then the merged cell's first.
+pub fn sheetMerge(how: i32) void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    if (sh.readOnly()) {
+        doc.state.status = "A built-in sheet is read-only: make an editable copy to merge its cells. ";
+        return;
+    }
+    const g = sheetBlock(sh) orelse return;
+    const lone = sh.mergeAt(g.row, g.col) != null and (std.meta.eql(sh.mergeAt(g.row, g.col).?, g));
+    if (how == 2 or (how == 0 and lone)) {
+        app.act(.unmergeSheetCells, .{ id, @as(usize, g.row), @as(usize, g.col), @as(usize, g.rows), @as(usize, g.cols) }) catch {};
+    } else {
+        if (g.rows * g.cols < 2) {
+            doc.state.status = "Choose more than one cell to merge (Shift+click or Shift+arrows). ";
+            return;
+        }
+        app.act(.mergeSheetCells, .{ id, @as(usize, g.row), @as(usize, g.col), @as(usize, g.rows), @as(usize, g.cols), how == 1 }) catch {};
+    }
+    doc.sheet_sel = .{ .sheet = id, .row = g.row, .col = g.col + 1 };
 }
 
 /// The selected row's key as the context, so canvas views show it.
@@ -603,6 +677,12 @@ pub fn sheetView(v: u8) void {
         if (inv.action == kact("sheet.move")) {
             e.handle(@src(), box.data());
             sheetMove(inv.arg);
+        } else if (inv.action == kact("sheet.extend")) {
+            e.handle(@src(), box.data());
+            sheetExtend(inv.arg);
+        } else if (inv.action == kact("sheet.merge")) {
+            e.handle(@src(), box.data());
+            sheetMerge(inv.arg);
         } else if (inv.action == kact("sheet.edit")) {
             e.handle(@src(), box.data());
             sheetEdit(true);
@@ -639,6 +719,14 @@ pub fn sheetView(v: u8) void {
     // margin), so a cell takes the same room in either mode.
     const row_h: f32 = cell_font.lineHeight() + 14;
     const ink_text = dvui.themeGet().color(.content, .text);
+    // Merged cells: drawn as one over their cells' boxes, once these are
+    // placed (the first cell's rect and the last's, by merge).
+    const ar = dvui.currentWindow().arena();
+    const merged: [][2]?dvui.Rect.Physical = ar.alloc([2]?dvui.Rect.Physical, sh.merges.items.len) catch &.{};
+    for (merged) |*mr| mr.* = .{ null, null };
+    const block = if (active) sheetBlock(&sh) else null;
+    // More than one cell chosen (not only a merged cell): shaded.
+    const many = if (block) |b| b.rows * b.cols > 1 and !(if (sh.mergeAt(b.row, b.col)) |g| std.meta.eql(g, b) else false) else false;
     for (sh.rows.items, 0..) |row, r| {
         const sel_row = r == doc.sheet_sel.row;
         // A row naming an interface element is a label, not a link.
@@ -685,6 +773,10 @@ pub fn sheetView(v: u8) void {
             // Display mode: names as text, cells as the glyphics they set
             // (by the canvas's text path, in the style of what shows them).
             const ink: dvui.Color = if (c == 0 and missing) app.colors.overflow else ink_text;
+            const in_merge: ?usize = if (c == 0) null else for (sh.merges.items, 0..) |g, gi| {
+                if (g.holds(r, c - 1)) break gi;
+            } else null;
+            const in_block = many and c > 0 and block.?.holds(r, c - 1);
             var cell = dvui.box(@src(), .{}, .{
                 .min_size_content = .{ .w = w, .h = row_h },
                 .max_size_content = .{ .w = w, .h = row_h },
@@ -692,7 +784,7 @@ pub fn sheetView(v: u8) void {
                 // The row's highlight shows through; the name column a
                 // shade apart; the selected cell ringed.
                 .background = true,
-                .color_fill = .{ .color = if (c == 0) app.colors.titlebar.opacity(0.5) else if (sh.texts and c - 1 == @min(sh.shown, sh.columns.items.len -| 1)) dvui.themeGet().focus.opacity(0.06) else app.colors.paper.opacity(0) },
+                .color_fill = .{ .color = if (c == 0) app.colors.titlebar.opacity(0.5) else if (in_block) dvui.themeGet().focus.opacity(0.14) else if (sh.texts and c - 1 == @min(sh.shown, sh.columns.items.len -| 1)) dvui.themeGet().focus.opacity(0.06) else app.colors.paper.opacity(0) },
                 .border = if (selected) .all(1) else .{ .x = if (c == 0) 0 else 1 },
                 .color_border = .{ .color = if (selected) dvui.themeGet().focus else app.colors.edge.opacity(0.15) },
                 .id_extra = (r << 8) + c,
@@ -700,7 +792,13 @@ pub fn sheetView(v: u8) void {
             defer cell.deinit();
             const rs = cell.data().contentRectScale();
             const value_cell = c > 0 and sh.measure(c - 1).kind != .markup;
-            if (value_cell) {
+            if (in_merge) |gi| {
+                // Drawn with its merge, after the rows.
+                const g = sh.merges.items[gi];
+                const br = cell.data().borderRectScale().r;
+                if (r == g.row and c - 1 == g.col) merged[gi][0] = br;
+                if (r == g.row + g.rows - 1 and c - 1 == g.col + g.cols - 1) merged[gi][1] = br;
+            } else if (value_cell) {
                 // A measurement: as written, in the interface's figures,
                 // flagged when it does not read as one.
                 const ms = sh.measure(c - 1);
@@ -733,9 +831,30 @@ pub fn sheetView(v: u8) void {
                 if (!dvui.eventMatchSimple(e, cell.data())) continue;
                 if (e.evt != .mouse or e.evt.mouse.action != .press or !e.evt.mouse.button.pointer()) continue;
                 e.handle(@src(), cell.data());
-                // A click on the selected cell edits it; elsewhere, selects.
-                if (selected) {
+                // A click on the selected cell edits it; with Shift, the
+                // block to it is chosen; elsewhere, selects (a merged
+                // cell: its first).
+                const shift = e.evt.mouse.mod.shift();
+                if (selected and !shift) {
                     sheetEdit(true);
+                } else if (shift and doc.sheet_sel.sheet == id) {
+                    commitSheetName();
+                    if (sheet_editing) sheetEdit(false);
+                    if (doc.sheet_sel.anchor == null) doc.sheet_sel.anchor = .{ doc.sheet_sel.row, doc.sheet_sel.col };
+                    doc.sheet_sel.row = r;
+                    doc.sheet_sel.col = c;
+                    sheet_focus_for = 0;
+                } else if (in_merge) |gi| {
+                    const g = sh.merges.items[gi];
+                    if (doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col + 1 and doc.sheet_sel.sheet == id and doc.sheet_sel.anchor == null) {
+                        sheetEdit(true);
+                    } else {
+                        commitSheetName();
+                        sheet_editing = false;
+                        doc.sheet_sel = .{ .sheet = id, .row = g.row, .col = g.col + 1 };
+                        sheet_focus_for = 0;
+                        sheetSelectKey(si);
+                    }
                 } else {
                     commitSheetName();
                     sheet_editing = false;
@@ -747,6 +866,42 @@ pub fn sheetView(v: u8) void {
                 dvui.refresh(null, @src(), cell.data().id);
             }
         }
+    }
+    // Each merge as one cell: its block filled over its cells' borders,
+    // ringed, its first cell's content in it (not while that is edited).
+    for (sh.merges.items, merged) |g, mr| {
+        const tl = mr[0] orelse continue;
+        const bl = mr[1] orelse continue;
+        const editing_it = sheet_editing and active and doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col + 1;
+        if (editing_it) continue;
+        const rr = tl.unionWith(bl);
+        const ns = dvui.windowNaturalScale();
+        const chosen = active and doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col + 1;
+        const row_chosen = active and doc.sheet_sel.row >= g.row and doc.sheet_sel.row < g.row + g.rows;
+        const fill = if (many and block.?.meets(g)) app.colors.paper.lerp(dvui.themeGet().focus, 0.14) else if (row_chosen) app.colors.paper.lerp(dvui.themeGet().focus, 0.08) else app.colors.paper;
+        rr.fill(.{}, .{ .color = .{ .color = fill } });
+        rr.stroke(.{}, .{ .thickness = if (chosen) ns else ns * 0.5, .color = .{ .color = if (chosen) dvui.themeGet().focus else app.colors.edge.opacity(0.3) } });
+        const cells = if (g.row < sh.rows.items.len) sh.rows.items[g.row].cells.items else &.{};
+        const text = if (g.col < cells.len) cells[g.col] else "";
+        const ms = sh.measure(g.col);
+        const pad = 6 * ns;
+        const inner: dvui.Rect.Physical = .{ .x = rr.x + pad, .y = rr.y, .w = @max(0, rr.w - 2 * pad), .h = rr.h };
+        const prev_clip = dvui.clip(rr);
+        defer dvui.clipSet(prev_clip);
+        if (ms.kind == .markup and !sh.data) {
+            if (drawCellMarkup(inner, 0, cell_font.lineHeight() * 0.55 * ns, sheetCellStyle(si, g.row, g.col + 1), text, ink_text)) continue;
+        }
+        var fb: [64]u8 = undefined;
+        const shown = doc.state.model.sheetFormulaShown(si, g.row, g.col, &fb);
+        const fault = if (shown) |f| f.len > 0 and f[0] == '#' else false;
+        const ok = ms.kind == .markup or ms.kind == .reference or ms.accepts(text);
+        const t = shown orelse text;
+        const size = cell_font.textSize(t);
+        const tw = size.w * ns;
+        const th = size.h * ns;
+        const right = ms.kind != .markup and ms.kind != .reference and ms.kind != .colour;
+        const x = if (right) inner.x + inner.w - tw else inner.x;
+        dvui.renderText(.{ .font = cell_font, .text = t, .rs = .{ .r = rr, .s = ns }, .p = .{ .x = x, .y = rr.y + (rr.h - th) / 2 }, .color = if (ok and !fault) ink_text else app.colors.overflow }) catch {};
     }
 }
 
@@ -952,6 +1107,11 @@ pub fn sheetViewProperties() void {
     if (sh.readOnly()) return;
     app.keyButton(@src(), "add-a-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     if (sh.rows.items.len > 0) app.keyButton(@src(), "remove-this-row", 0, .{ .expand = .horizontal });
+    if (sh.columns.items.len > 0 and sh.rows.items.len > 0) {
+        app.keyButton(@src(), "merge-cells", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+        app.keyButton(@src(), "merge-across", 0, .{ .expand = .horizontal });
+        app.keyButton(@src(), "unmerge-cells", 0, .{ .expand = .horizontal });
+    }
 }
 
 /// Names every key of sheet `si`: by its grid place (R1C1, from row 1,
@@ -1045,6 +1205,10 @@ pub fn sheetRibbon() void {
     defer bar.deinit();
     ribbon_pane.ribbonButton(@src(), "sheet.cell.add-a-row", dvui.entypo.add_to_list, 1);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.remove-this-row", dvui.entypo.circle_with_minus, 2);
+    ribbon_pane.ribbonGap(8);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.merge-cells", dvui.entypo.merge, 9);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.merge-across", dvui.entypo.flow_parallel, 10);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.unmerge-cells", dvui.entypo.flow_branch, 11);
     ribbon_pane.ribbonGap(3);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-grid-position-r1c1", dvui.entypo.grid, 4);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-their-first-legend", dvui.entypo.text, 5);
@@ -1259,6 +1423,21 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             var nb: [32]u8 = undefined;
             const name = doc.state.model.freshName(&nb, .keys, "Row");
             app.act(.addSheetRow, .{ doc.sheet_sel.sheet, doc.sheet_sel.row + 1, name }) catch {};
+        }
+    }.f),
+    app.handler("sheet.cell.merge-cells", struct {
+        fn f(_: i32) void {
+            sheetMerge(0);
+        }
+    }.f),
+    app.handler("sheet.cell.merge-across", struct {
+        fn f(_: i32) void {
+            sheetMerge(1);
+        }
+    }.f),
+    app.handler("sheet.cell.unmerge-cells", struct {
+        fn f(_: i32) void {
+            sheetMerge(2);
         }
     }.f),
     app.handler("sheet.cell.remove-this-row", struct {

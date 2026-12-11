@@ -32,6 +32,8 @@ v1 (`lib/engine`) was deleted on 2026-11-16 (step 5 of the route onto v2); glyph
 
 ### Layout model (`lib/layout`)
 
+- Sheet formulas and merged cells (2026-12-11): `=` cells in number, length and angle columns evaluated by zliveval (`sheet_calc.zig`, dependent recalculation). Merged cells (`LegendSheet.merges`, saved): a block shown as one cell with its first cell's content, the covered cells' text kept unshown and read as empty by formulas, merges kept in step as rows and columns are added or removed; in the sheet view a block is chosen by Shift+click or Shift+arrows, merged by Merge cells (Ctrl+M; on a merged cell it unmerges), Merge across (Ctrl+Shift+M) and Unmerge cells, in the ribbon and Properties. Not yet: xlsx import/export.
+
 - **Canvas:** units of mm, inches or mils, with an optional sheet.
 - **Spaces and frames:** frames are spaces of their own. Views place one space inside another. A canvas or frame is a workspace, not a container (2026-11-24): it holds containers (panels, content layouts, grids, placed figures, images) and construction lines, never content of its own.
 - **Structure:** layers, images, groups, and object IDs that last.
@@ -280,7 +282,6 @@ The owner asked for Linux builds against glibc 2.28 and for all of OCCT that pul
 5. Compose-key and digraph Unicode entry. Digraphs built 2026-11-18 (see What exists, GUI); still open: OpenType features (ligatures) per text style on the HarfBuzz path, editing by grapheme cluster, the Unicode palettes showing each character's digraph.
 6. The tile palette returning together with the Unicode character palettes. The tile part is back (2026-11-18): the content palette, see What exists. Still to come: the Unicode character palettes as its sections in text tracks.
 7. Dictionary hyphenation.
-8. Merged cells in sheets (the owner, 2026-12-11: "We will need merged cells"). Proposed: a sheet keeps a list of merges (a rectangle of rows by ID and columns), saved; the top-left cell holds the content, the others are covered (their text kept, not shown, as Excel does); the view draws one cell across the block; formulas naming a covered cell read it as empty; `.xlsx` `<mergeCells>` maps onto it both ways. Not built.
 8. **Flows as objects, and text import** (decided 2026-11-18; blueprint "Flows as objects, and text import"):
    - **A flow is a document object** (name, content, first paragraph style, indent, and an ordered list of tracks on any panel); it may be unplaced. A track is shape only and belongs to at most one flow.
    - **Older files:** chains of joined tracks become flows.

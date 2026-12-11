@@ -116,12 +116,16 @@ pub const Calc = struct {
                 h.update(r.key);
                 h.update(&.{0});
             }
+            h.update(std.mem.sliceAsBytes(sh.merges.items));
         }
         return h.final();
     }
 
+    /// A cell's text; a cell a merge covers, empty.
     fn cellText(m: *const Model, pl: Place) []const u8 {
-        const cells = m.sheets.items[pl.s].rows.items[pl.r].cells.items;
+        const sh = &m.sheets.items[pl.s];
+        if (sh.covered(pl.r, pl.c)) return "";
+        const cells = sh.rows.items[pl.r].cells.items;
         return if (pl.c < cells.len) cells[pl.c] else "";
     }
 

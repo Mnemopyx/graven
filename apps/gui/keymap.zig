@@ -120,6 +120,11 @@ pub const action_defs = [_]A{
     .{ .name = "views.page-next", .repeat = true, .param = .int },
     // To the cell above (0), below (1), after (2) or before (3).
     .{ .name = "sheet.move", .repeat = true, .param = .int },
+    // The block selected grown or shrunk a cell up (0), down (1), right
+    // (2) or left (3); merging it (0: into one, 1: each row on its own;
+    // a merged cell chosen: unmerged).
+    .{ .name = "sheet.extend", .repeat = true, .param = .int },
+    .{ .name = "sheet.merge", .param = .int },
     // The selected cell's edit mode (its markup), and back to display mode
     // (the glyphics it sets).
     .{ .name = "sheet.edit" },
@@ -488,6 +493,12 @@ pub const binds = [_]B{
     .{ .mode = "sheet", .chord = "left", .action = "sheet.move", .arg = 3 },
     .{ .mode = "sheet", .chord = "tab", .action = "sheet.move", .arg = 2 },
     .{ .mode = "sheet", .chord = "shift+tab", .action = "sheet.move", .arg = 3 },
+    .{ .mode = "sheet", .chord = "shift+up", .action = "sheet.extend", .arg = 0 },
+    .{ .mode = "sheet", .chord = "shift+down", .action = "sheet.extend", .arg = 1 },
+    .{ .mode = "sheet", .chord = "shift+right", .action = "sheet.extend", .arg = 2 },
+    .{ .mode = "sheet", .chord = "shift+left", .action = "sheet.extend", .arg = 3 },
+    .{ .mode = "sheet", .chord = "primary+m", .action = "sheet.merge", .arg = 0 },
+    .{ .mode = "sheet", .chord = "primary+shift+m", .action = "sheet.merge", .arg = 1 },
     .{ .mode = "sheet", .chord = "enter", .action = "sheet.edit" },
     .{ .mode = "sheet", .chord = "f2", .action = "sheet.edit" },
     .{ .mode = "sheet.edit", .chord = "up", .action = "sheet.move", .arg = 0 },

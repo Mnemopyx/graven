@@ -689,6 +689,10 @@ pub fn loadBuilderSample() void {
     for (formulas) |f| if (m.sheetRowNamed(mine, f[0])) |r| if (m.sheetColumnNamed(mine, f[1])) |c| {
         _ = app.act(.setSheetCell, .{ mine, r, c + 1, f[2] }) catch {};
     };
+    // Merged cells: M20 and M24's clearances as one cell.
+    if (m.sheetRowNamed(mine, "M20")) |r| if (m.sheetColumnNamed(mine, "Clearance close")) |c| {
+        _ = app.act(.mergeSheetCells, .{ mine, r, c, @as(usize, 2), @as(usize, 3), false }) catch {};
+    };
     if (platform.env("GRAVEN_SHEET") != null) {
         doc.open_texts_sheet = mine;
         app.env_sheet_opened = true;

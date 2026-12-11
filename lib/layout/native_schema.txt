@@ -1636,6 +1636,7 @@ model.LegendSheet struct
   builtin: bytes
   builtin_version: u32
   build: ?model.SheetBuild
+  merges: []model.CellMerge
 
 model.SheetRow struct
   id: id u32
@@ -1677,6 +1678,12 @@ model.SheetBuild struct
   prototype: id u32
   flow: id u32
   quantity: bytes
+
+model.CellMerge struct
+  row: u32
+  col: u32
+  rows: u32
+  cols: u32
 
 model.ParamLink struct
   id: id u32

@@ -843,6 +843,8 @@ pub const LegendSheet = struct {
     /// A build sheet: it makes pieces from its rows (see `SheetBuild`).
     /// Its scope is `.none`; its rows name the pieces they make.
     build: ?SheetBuild = null,
+    /// Blocks of cells shown as one (`CellMerge`; the owner, 2026-12-11).
+    merges: std.ArrayList(CellMerge) = .empty,
 
     /// What column `col` (from 0, after the name column) holds.
     pub fn measure(sh: *const LegendSheet, col: usize) ColumnMeasure {
@@ -851,6 +853,61 @@ pub const LegendSheet = struct {
 
     pub fn readOnly(sh: *const LegendSheet) bool {
         return sh.builtin.len > 0;
+    }
+
+    /// The merge the cell at `row`, `col` (from 0, after the name column)
+    /// is in, if any.
+    pub fn mergeAt(sh: *const LegendSheet, row: usize, col: usize) ?CellMerge {
+        for (sh.merges.items) |g| if (g.holds(row, col)) return g;
+        return null;
+    }
+
+    /// Whether the cell is covered by a merge: in one, not its first.
+    pub fn covered(sh: *const LegendSheet, row: usize, col: usize) bool {
+        const g = sh.mergeAt(row, col) orelse return false;
+        return row != g.row or col != g.col;
+    }
+};
+
+/// Cells merged into one (the owner, 2026-12-11): the block from row
+/// `row`, column `col` (from 0, after the name column), `rows` by `cols`,
+/// shown as one cell holding its first (top left) cell's content. The
+/// cells it covers keep their text, unshown (so unmerging gives it back;
+/// Excel drops it) and read as empty in formulas. Rows and columns by
+/// place, kept in step as rows and columns are added and removed.
+pub const CellMerge = struct {
+    row: u32,
+    col: u32,
+    rows: u32 = 1,
+    cols: u32 = 1,
+
+    pub fn holds(g: CellMerge, row: usize, col: usize) bool {
+        return row >= g.row and row < g.row + g.rows and col >= g.col and col < g.col + g.cols;
+    }
+
+    pub fn meets(g: CellMerge, o: CellMerge) bool {
+        return g.row < o.row + o.rows and o.row < g.row + g.rows and g.col < o.col + o.cols and o.col < g.col + g.cols;
+    }
+
+    /// The block covering both.
+    pub fn join(g: CellMerge, o: CellMerge) CellMerge {
+        const r0 = @min(g.row, o.row);
+        const c0 = @min(g.col, o.col);
+        return .{ .row = r0, .col = c0, .rows = @max(g.row + g.rows, o.row + o.rows) - r0, .cols = @max(g.col + g.cols, o.col + o.cols) - c0 };
+    }
+
+    /// `g` after a row (`col` false) or column inserted at `at` (`by` 1)
+    /// or removed there (`by` -1); null once it is a single cell.
+    pub fn shifted(g: CellMerge, col: bool, at: usize, by: i2) ?CellMerge {
+        var n = g;
+        const start = if (col) &n.col else &n.row;
+        const len = if (col) &n.cols else &n.rows;
+        if (by > 0) {
+            if (at <= start.*) start.* += 1 else if (at < start.* + len.*) len.* += 1;
+        } else {
+            if (at < start.*) start.* -= 1 else if (at < start.* + len.*) len.* -= 1;
+        }
+        return if (n.rows * n.cols < 2) null else n;
     }
 };
 
@@ -9155,7 +9212,9 @@ pub const Model = struct {
         if (sh.readOnly()) return error.Sealed;
         var row: SheetRow = .{ .key = try m.a().dupe(u8, key) };
         for (sh.columns.items) |_| try row.cells.append(m.a(), "");
-        try sh.rows.insert(m.a(), @min(at orelse sh.rows.items.len, sh.rows.items.len), row);
+        const k = @min(at orelse sh.rows.items.len, sh.rows.items.len);
+        try sh.rows.insert(m.a(), k, row);
+        shiftMerges(sh, false, k, 1);
         try m.syncSheets();
         m.revision += 1;
     }
@@ -9167,6 +9226,7 @@ pub const Model = struct {
         if (sh.readOnly()) return error.Sealed;
         if (row >= sh.rows.items.len) return error.NoSuchItem;
         _ = sh.rows.orderedRemove(row);
+        shiftMerges(sh, false, row, -1);
         try m.syncSheets();
         m.revision += 1;
     }
@@ -9181,6 +9241,7 @@ pub const Model = struct {
         const k = @min(at orelse sh.columns.items.len, sh.columns.items.len);
         if (k < sh.measures.items.len) try sh.measures.insert(m.a(), k, .{});
         try sh.columns.insert(m.a(), k, try m.a().dupe(u8, slot));
+        shiftMerges(sh, true, k, 1);
         var near: std.ArrayList(TileId) = .empty;
         defer near.deinit(al);
         for (sh.rows.items) |*row| {
@@ -9211,11 +9272,69 @@ pub const Model = struct {
         if (sh.readOnly()) return error.Sealed;
         if (col >= sh.columns.items.len) return error.NoSuchItem;
         _ = sh.columns.orderedRemove(col);
+        shiftMerges(sh, true, col, -1);
         if (col < sh.measures.items.len) _ = sh.measures.orderedRemove(col);
         for (sh.rows.items) |*row| {
             if (col < row.cells.items.len) _ = row.cells.orderedRemove(col);
             if (col < row.links.items.len) _ = row.links.orderedRemove(col);
         }
+        try m.syncSheets();
+        m.revision += 1;
+    }
+
+    fn shiftMerges(sh: *LegendSheet, col: bool, at: usize, by: i2) void {
+        var i: usize = 0;
+        while (i < sh.merges.items.len) {
+            if (sh.merges.items[i].shifted(col, at, by)) |g| {
+                sh.merges.items[i] = g;
+                i += 1;
+            } else _ = sh.merges.orderedRemove(i);
+        }
+    }
+
+    /// Merges the block of sheet `id` from row `row`, column `col` (from
+    /// 0, after the name column), `rows` by `cols` into one cell
+    /// (`CellMerge`); `across`: each of its rows on its own (Excel's Merge
+    /// Across). Merges it meets join it. A single cell merges nothing.
+    pub fn mergeSheetCells(m: *Model, id: ObjectId, row: usize, col: usize, rows: usize, cols: usize, across: bool) Error!void {
+        const sh = try m.sheetById(id);
+        if (sh.readOnly()) return error.Sealed;
+        if (row >= sh.rows.items.len or col >= sh.columns.items.len) return error.NoSuchItem;
+        const nr: u32 = @intCast(@max(1, @min(rows, sh.rows.items.len - row)));
+        const nc: u32 = @intCast(@max(1, @min(cols, sh.columns.items.len - col)));
+        if (nc < 2 and (across or nr < 2)) return;
+        for (0..if (across) nr else 1) |k| {
+            var g: CellMerge = .{ .row = @intCast(row + k), .col = @intCast(col), .rows = if (across) 1 else nr, .cols = nc };
+            // Every merge it meets joins it, until none is left that does.
+            var i: usize = 0;
+            while (i < sh.merges.items.len) {
+                if (sh.merges.items[i].meets(g)) {
+                    g = g.join(sh.merges.orderedRemove(i));
+                    i = 0;
+                } else i += 1;
+            }
+            try sh.merges.append(m.a(), g);
+        }
+        try m.syncSheets();
+        m.revision += 1;
+    }
+
+    /// Splits every merge of sheet `id` that meets the block from row
+    /// `row`, column `col`, `rows` by `cols`: its cells shown again, each
+    /// with the text it kept.
+    pub fn unmergeSheetCells(m: *Model, id: ObjectId, row: usize, col: usize, rows: usize, cols: usize) Error!void {
+        const sh = try m.sheetById(id);
+        if (sh.readOnly()) return error.Sealed;
+        const b: CellMerge = .{ .row = @intCast(row), .col = @intCast(col), .rows = @intCast(@max(rows, 1)), .cols = @intCast(@max(cols, 1)) };
+        var i: usize = 0;
+        var any = false;
+        while (i < sh.merges.items.len) {
+            if (sh.merges.items[i].meets(b)) {
+                _ = sh.merges.orderedRemove(i);
+                any = true;
+            } else i += 1;
+        }
+        if (!any) return;
         try m.syncSheets();
         m.revision += 1;
     }
@@ -9307,6 +9426,7 @@ pub const Model = struct {
             try sh.rows.append(m.a(), row);
         }
         for (from.sources.items) |src| try sh.sources.append(m.a(), src);
+        for (from.merges.items) |g| try sh.merges.append(m.a(), g);
         try m.sheets.append(m.a(), sh);
         m.revision += 1;
         try m.syncSheets();
@@ -9347,6 +9467,7 @@ pub const Model = struct {
     pub fn sheetValue(m: *const Model, id: ObjectId, row: usize, col: usize) ?f64 {
         const sh = &m.sheets.items[m.sheetIndex(id) orelse return null];
         if (row >= sh.rows.items.len) return null;
+        if (sh.covered(row, col)) return null;
         const cells = sh.rows.items[row].cells.items;
         const text = if (col < cells.len) cells[col] else "";
         if (sheet_calc_.isFormula(text) and col < sh.columns.items.len) {
@@ -17021,6 +17142,43 @@ test "sheet formulas: cells named as sketches name them, ranges, errors; an edit
     // A row added: the calc made again, the formulas the same.
     try m.addSheetRow(sheet, null, "M99");
     try std.testing.expectApproxEqAbs(3.8, m.sheetValue(sheet, m3, loose).?, 1e-9);
+}
+
+test "merged cells: one cell shown, covered cells keep their text and read as empty; merges follow rows and columns" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const sheet = try m.copySheet(try m.addBuiltinSheet("iso-metric-coarse"), "Mine");
+    const sx = m.sheetIndex(sheet).?;
+    const sh = &m.sheets.items[sx];
+    const m2 = m.sheetRowNamed(sheet, "M2").?;
+    const pitch = m.sheetColumnNamed(sheet, "Pitch").?;
+    // M2 and M2.5's Pitch and Clearance close as one cell.
+    try m.mergeSheetCells(sheet, m2, pitch, 2, 2, false);
+    try std.testing.expectEqual(@as(usize, 1), sh.merges.items.len);
+    try std.testing.expect(!sh.covered(m2, pitch));
+    try std.testing.expect(sh.covered(m2 + 1, pitch + 1));
+    try std.testing.expectEqual(@as(?f64, 0.4), m.sheetValue(sheet, m2, pitch));
+    try std.testing.expect(m.sheetValue(sheet, m2 + 1, pitch) == null);
+    // A formula reading a covered cell reads it as empty; a range skips it.
+    try m.setSheetCell(sheet, 0, pitch + 2, "=SUM(M1_6.Pitch:M3.Pitch) + M2_5.Pitch");
+    try std.testing.expectApproxEqAbs(0.35 + 0.4 + 0.5, m.sheetValue(sheet, 0, pitch + 1).?, 1e-9);
+    // A merge it meets joins it.
+    try m.mergeSheetCells(sheet, m2 + 1, pitch + 1, 2, 1, false);
+    try std.testing.expectEqual(@as(usize, 1), sh.merges.items.len);
+    try std.testing.expectEqual(CellMerge{ .row = @intCast(m2), .col = @intCast(pitch), .rows = 3, .cols = 2 }, sh.merges.items[0]);
+    // A row added inside it grows it; one removed above moves it.
+    try m.addSheetRow(sheet, m2 + 1, "Mx");
+    try std.testing.expectEqual(@as(u32, 4), sh.merges.items[0].rows);
+    try m.removeSheetRow(sheet, 0);
+    try std.testing.expectEqual(@as(u32, @intCast(m2 - 1)), sh.merges.items[0].row);
+    // Unmerged: the covered text back.
+    try m.unmergeSheetCells(sheet, m2, pitch, 1, 1);
+    try std.testing.expectEqual(@as(usize, 0), sh.merges.items.len);
+    try std.testing.expectEqual(@as(?f64, 0.45), m.sheetValue(sheet, m.sheetRowNamed(sheet, "M2.5").?, pitch));
+    // Merge across: a merge per row.
+    try m.mergeSheetCells(sheet, 0, 0, 3, 2, true);
+    try std.testing.expectEqual(@as(usize, 3), sh.merges.items.len);
 }
 
 test "a builder's path drawn into a sketch: its width an expression of a parameter that names a sheet cell" {
