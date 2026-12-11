@@ -1,4 +1,5 @@
 const std = @import("std");
+const title_bar = @import("title_bar.zig");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
@@ -485,6 +486,8 @@ const sheet_display_focus: u64 = std.math.maxInt(u64);
 const sheet_name_w: f32 = 90;
 
 const sheet_col_w: f32 = 150;
+/// The row addresses' column (1, 2, 3 … down the left).
+const sheet_addr_w: f32 = 40;
 
 /// The key of row `row` of sheet `si`, in its scope.
 fn sheetRowKey(si: usize, row: usize) ?TileId {
@@ -558,6 +561,14 @@ fn sheetMove(dir: i32) void {
         doc.sheet_sel.col = g.col + 1;
     };
     sheetSelectKey(si);
+}
+
+/// A row's or column's address (`1`, `B`): its own box, `w` by `h`, the
+/// text centred in it, lit when the selection is in it.
+fn addrCell(text: []const u8, w: f32, h: f32, lit: bool, font: dvui.Font) void {
+    var b = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = w, .h = h }, .max_size_content = .{ .w = w, .h = h }, .background = true, .color_fill = .{ .color = if (lit) app.colors.titlebar.lerp(dvui.themeGet().focus, 0.25) else app.colors.titlebar }, .border = .{ .w = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.25) }, .id_extra = title_bar.nameId(text, 0) });
+    defer b.deinit();
+    dvui.labelNoFmt(@src(), text, .{}, .{ .font = font, .gravity_x = 0.5, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = app.colors.ink.opacity(0.6) } });
 }
 
 /// The block selected, in the sheet's cells (columns from 0, after the
@@ -734,10 +745,27 @@ pub fn sheetView(v: u8) void {
     m.sheetProblems(a, id, &bad_rows, &bad_cols) catch {};
     const head_font = dvui.Font.theme(.body).larger(-1).withWeight(.bold);
     const cell_font = ghost_pane.fieldFont();
-    // The header.
+    // Column addresses along the top (A: the names, B … the columns), the
+    // chosen cell's (or block's) lit; then the titles as row 1.
+    const addr_font = cell_font.larger(-1);
+    const sel_block = if (active) sheetBlock(&sh) else null;
     {
-        var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = app.colors.titlebar }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.5) } });
+        var top = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = app.colors.titlebar }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.4) } });
+        defer top.deinit();
+        addrCell("", sheet_addr_w, addr_font.lineHeight() + 4, false, addr_font);
+        for (0..sh.columns.items.len + 1) |c| {
+            // As wide as the cells below: their padding (6) and border
+            // (1, the columns after the names) less this one's border.
+            const w = if (c == 0) sheet_name_w + 5 else sheet_col_w + 6;
+            const letters = layout.model.Model.columnLetters(a, c) catch "";
+            const lit = active and (if (sel_block) |b| c > 0 and c - 1 >= b.col and c - 1 < b.col + b.cols else false or doc.sheet_sel.col == c);
+            addrCell(letters, w, addr_font.lineHeight() + 4, lit, addr_font);
+        }
+    }
+    {
+        var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = app.colors.paper }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.15) } });
         defer hdr.deinit();
+        addrCell("1", sheet_addr_w, head_font.lineHeight() + 6, false, addr_font);
         dvui.labelNoFmt(@src(), "name", .{}, .{ .min_size_content = .{ .w = sheet_name_w }, .max_size_content = .width(sheet_name_w), .font = head_font, .padding = .{ .x = 6, .y = 3, .h = 3 } });
         for (sh.columns.items, 0..) |c, ci| {
             const unused = std.mem.indexOfScalar(usize, bad_cols.items, ci) != null;
@@ -770,6 +798,12 @@ pub fn sheetView(v: u8) void {
         const missing = std.mem.indexOfScalar(usize, bad_rows.items, r) != null and !app.interfaceRow(row.key);
         var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = r, .background = true, .color_fill = .{ .color = if (sel_row) app.colors.paper.lerp(dvui.themeGet().focus, if (active) 0.08 else 0.2) else app.colors.paper }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.15) } });
         defer line.deinit();
+        // Its address down the left: row 2 the first after the titles.
+        {
+            var ab: [16]u8 = undefined;
+            const lit = active and (if (sel_block) |b| r >= b.row and r < b.row + b.rows else sel_row);
+            addrCell(std.fmt.bufPrint(&ab, "{d}", .{r + 2}) catch "", sheet_addr_w, row_h, lit, addr_font);
+        }
         for (0..sh.columns.items.len + 1) |c| {
             const w = if (c == 0) sheet_name_w else sheet_col_w;
             const text = if (c == 0) row.key else if (c - 1 < row.cells.items.len) row.cells.items[c - 1] else "";

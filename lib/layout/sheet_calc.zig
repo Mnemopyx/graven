@@ -216,10 +216,28 @@ pub const Calc = struct {
     }
 };
 
+/// The cell at spreadsheet address `text` (`B3`: letters for the column,
+/// then the row's number) in sheet `sheet` (index), as the sheet view
+/// shows its addresses: column A the names, B the first column; row 1
+/// the titles, row 2 the first row. Null for one of those (not a value)
+/// or one past the sheet.
+pub fn address(m: *const Model, sheet: u32, text: []const u8) ?Place {
+    var i: usize = 0;
+    var col: usize = 0;
+    while (i < text.len and std.ascii.isUpper(text[i])) : (i += 1) col = col * 26 + (text[i] - 'A' + 1);
+    if (i == 0 or i == text.len or i > 3) return null;
+    const row = std.fmt.parseInt(usize, text[i..], 10) catch return null;
+    if (col < 2 or row < 2) return null;
+    const sh = m.sheets.items[sheet];
+    if (col - 2 >= sh.columns.items.len or row - 2 >= sh.rows.items.len) return null;
+    return .{ .s = sheet, .r = @intCast(row - 2), .c = @intCast(col - 2) };
+}
+
 /// The cell a formula in sheet `sheet` (index) names: `sheet.row.column`
 /// or `row.column` (see `Model.cellNamed`).
 fn placeOf(m: *const Model, sheet: u32, name: []const u8) ?Place {
     if (m.cellNamed(name)) |c| return .{ .s = @intCast(m.sheetIndex(c.sheet).?), .r = @intCast(c.row), .c = @intCast(c.col) };
+    if (address(m, sheet, name)) |pl| return pl;
     var it = std.mem.splitScalar(u8, name, '.');
     const rp = it.next() orelse return null;
     const cp = it.next() orelse return null;
@@ -227,7 +245,11 @@ fn placeOf(m: *const Model, sheet: u32, name: []const u8) ?Place {
     const sh = m.sheets.items[sheet];
     const row = for (sh.rows.items, 0..) |r, i| {
         if (Model.namePartIs(r.key, rp)) break i;
-    } else return null;
+    } else {
+        // `sheet.B3`: another sheet's cell by address.
+        for (m.sheets.items, 0..) |o, oi| if (Model.namePartIs(o.name, rp)) return address(m, @intCast(oi), cp);
+        return null;
+    };
     const col = for (sh.columns.items, 0..) |cn, i| {
         if (Model.namePartIs(cn, cp)) break i;
     } else return null;

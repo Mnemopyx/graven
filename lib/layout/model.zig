@@ -17239,6 +17239,9 @@ test "a new worksheet: number columns A, B …, rows R1 …, formulas between it
     try m.setSheetCell(id, 1, 1, "3");
     try m.setSheetCell(id, 3, 1, "=SUM(R1.A:R3.A)");
     try std.testing.expectEqual(@as(?f64, 5), m.sheetValue(id, 3, 0));
+    // Spreadsheet addresses: A the names, row 1 the titles, so R1.A is B2.
+    try m.setSheetCell(id, 3, 2, "=B2 * 10 + SUM(B2:B3) + Costs.B3");
+    try std.testing.expectEqual(@as(?f64, 2 * 10 + 5 + 3), m.sheetValue(id, 3, 1));
     try m.renameSheetColumn(id, 0, "Qty");
     try std.testing.expectEqual(@as(?f64, null), m.sheetValue(id, 3, 0));
     try m.setSheetCell(id, 3, 1, "=SUM(R1.Qty:R3.Qty)");
