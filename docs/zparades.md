@@ -8,6 +8,7 @@ zparades (https://github.com/Mnemopyx/zparades) became a repository of its own o
 | --- | --- |
 | `lib/geom` | re-exports the curves and the planar operations; keeps Graven's own: snap, spring, the stroke font, MSDF |
 | everything using `zparades_constraint` (`lib/sketch`, `lib/layout`, the GUI) | the constraint library |
+| sketch parameters and dimension expressions (their text, sheet cells by dotted name) | zliveval (zparades' runtime expressions, `zparades.zliveval`): the text is parsed by `zliveval.text` and evaluated as one zliveval program per sketch (since 2026-12-11) |
 | `lib/layout/fab.zig` | `outlineOf`: Part Design's pad and pocket take faces |
 | `bridge/occt/fab.zig` (graven-fab, the GUI's 3D views) | a part recorded as a block (`layout.fab.program`) run on `zparades_occt.Engine`; parts hold `solid.Shape`s |
 | `bridge/occt/view3d.zig` | `solid.mesh`, `solid.doc` (STEP, glTF, OBJ), `mesh.readStep`/`faces` for 3D references |
