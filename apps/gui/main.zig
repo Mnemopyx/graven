@@ -1985,7 +1985,8 @@ fn startScreen() void {
         var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .background = false });
         defer scroll.deinit();
         splash();
-        useCaseCards(mid_w - 8);
+        workspaceCards(mid_w - 8);
+        startTabs(mid_w - 8);
     }
     const h = @max(120, ar.h / ns - 2 * g);
     {
@@ -2360,6 +2361,7 @@ fn startKeys(wd: *dvui.WidgetData) void {
         switch (inv.action) {
             kact("start.new-part") => newProjectWork(if (inv.arg == 1) .inch else .mm),
             kact("start.open") => proceed(.open),
+            kact("start.workspace") => startWorkspace(@intCast(inv.arg)),
             kact("start.display-correction") => display_window = true,
             kact("start.open-recent") => openRecent(@intCast(inv.arg)),
             kact("start.new-part-last") => newProjectWork(last_units),
@@ -2374,18 +2376,22 @@ const graven_mark_png = @embedFile("logo/graven-mark.png");
 
 /// Graven's mark, its name, version and licence, centred.
 fn splash() void {
-    var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .margin = .{ .y = 4, .h = 18 } });
-    defer col.deinit();
+    // Compact (the owner, 2026-12-11: the start screen is about what to
+    // work on): the mark beside the name, the tagline and version.
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5, .margin = .{ .y = 2, .h = 12 } });
+    defer row.deinit();
     // The mark (the owner, 2026-12-01): the halftone grotesque in a
     // border, a capital G outlined over it, the image dimmed inside the G
     // (made by scripts/logo.py).
-    _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = graven_mark_png, .name = "graven-mark.png" } }, .shrink = .ratio }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = 72, .h = 72 }, .max_size_content = .{ .w = 72, .h = 72 }, .margin = .{ .h = 8 } });
-    dvui.labelNoFmt(@src(), "Graven", .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(6) });
+    _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = graven_mark_png, .name = "graven-mark.png" } }, .shrink = .ratio }, .{ .gravity_y = 0.5, .min_size_content = .{ .w = 64, .h = 64 }, .max_size_content = .{ .w = 64, .h = 64 }, .margin = .{ .w = 14 } });
+    var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_y = 0.5 });
+    defer col.deinit();
+    dvui.labelNoFmt(@src(), "Graven", .{}, .{ .font = dvui.Font.theme(.title).larger(2), .padding = .{} });
     tagline();
-    dvui.label(@src(), "Version {s} \u{00b7} {s}", .{ layout.version, i18n.text(licence_text) }, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+    dvui.label(@src(), "Version {s} \u{00b7} {s}", .{ layout.version, i18n.text(licence_text) }, .{ .padding = .{ .x = 0, .y = 0 }, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
     // Display correction, out of the way: faint until pointed at.
     const ink = dvui.themeGet().color(.window, .text);
-    if (dvui.button(@src(), i18n.text("Display correction… (D)"), .{}, .{ .gravity_x = 0.5, .margin = .{ .y = 4 }, .padding = .{ .x = 10, .w = 10, .y = 2, .h = 2 }, .corners = .all(6), .font = dvui.Font.theme(.body).larger(-3), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.5) } })) display_window = true;
+    if (dvui.button(@src(), i18n.text("Display correction… (D)"), .{}, .{ .margin = .{ .y = 0 }, .padding = .{ .x = 0, .w = 10, .y = 2, .h = 2 }, .corners = .all(6), .font = dvui.Font.theme(.body).larger(-3), .background = false, .border = .{}, .color_text = .{ .color = ink.opacity(0.5) } })) display_window = true;
 }
 
 /// The tagline under the name (the owner, 2026-12-01), its terms each
@@ -2401,7 +2407,7 @@ fn tagline() void {
         .{ .text = "graphic", .tip = "Graphic: of drawing and marks: line art, strokes, fills and images, placed and made with the text" },
         .{ .text = " representation" },
     };
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5, .padding = .{ .y = 4, .h = 10 } });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .padding = .{ .y = 2, .h = 4 } });
     defer row.deinit();
     const ink = dvui.themeGet().color(.window, .text);
     inline for (parts, 0..) |p, i| {
@@ -2537,22 +2543,19 @@ fn startChoices() void {
         }
         if (chosen) |k| openRecent(k);
     }
-    startHeading(.file, "Open example", 1, 14);
-    {
-        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .x = 8, .y = 0, .h = 4 } });
-        tl.addText(i18n.text("Each opens as a new project, a copy you can change."), .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) } });
-        tl.deinit();
-    }
+}
+
+/// The examples, in the start screen's Examples tab: a row each, its
+/// description under its title.
+fn startExamples() void {
     const examples = exampleList();
     if (examples.len == 0) {
         startEmpty("No examples found (Graven looks in examples/, where it was started).");
         return;
     }
-    var scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both });
-    defer scroll.deinit();
     var chosen: ?usize = null;
     for (examples, 0..) |ex, k| {
-        if (startRow(.file, ex.title, ex.sub, "", 40 + k, false, ex.description)) chosen = k;
+        if (startRow(.file, ex.title, ex.description, "", 40 + k, false, ex.sub)) chosen = k;
     }
     if (chosen) |k| leave(.{ .example = examples[k].path });
 }
@@ -22252,8 +22255,7 @@ fn openUseCase(k: usize) void {
 
 /// The use-case cards, three to a row, in the start screen's middle.
 fn useCaseCards(width: f32) void {
-    dvui.labelNoFmt(@src(), i18n.text("What would you like to make?"), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(2), .margin = .{ .y = 6, .h = 4 } });
-    dvui.labelNoFmt(@src(), i18n.text("Each starts a new project, ready to change, with the next steps beside it."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) }, .margin = .{ .h = 14 } });
+    dvui.labelNoFmt(@src(), i18n.text("Each starts a new project, ready to change, with the next steps beside it."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.65) }, .margin = .{ .h = 10 } });
     const gap: f32 = 14;
     const per_row: usize = if (width >= 3 * 200 + 2 * gap) 3 else 2;
     const card_w = @min(260, (width - gap * @as(f32, @floatFromInt(per_row - 1))) / @as(f32, @floatFromInt(per_row)));
@@ -23188,5 +23190,157 @@ fn guidePane(h: f32) void {
         if (all_done and ci + 1 < g.chapters.len) {
             if (dvui.button(@src(), i18n.text("Next chapter"), .{}, .{ .tag = "guide.next-chapter", .expand = .horizontal, .margin = .{ .y = 10, .h = 8 }, .style = .highlight }) or pressedByScript("guide.next-chapter")) startGuideChapter(ci + 1);
         }
+    }
+}
+
+// Workspaces on the start screen -----------------------------------------------
+//
+// The owner, 2026-12-11: the start screen presents Graven's functions in
+// the context of building parts, examples only one category among others.
+// Its middle asks "What are you working on?" over four workspace cards
+// (use_cases.workspaces: Sketch S, Text T, Worksheet W, Layout L), each
+// saying what it does and how it feeds a part, and each starting a new
+// project in that workspace; a line says how they connect. Below, tabs:
+// Guided projects (the use cases) and Examples.
+
+/// The start screen's tab: 0 guided projects, 1 examples.
+var start_tab: usize = 0;
+
+/// A new project, in workspace `k` (use_cases.workspaces).
+fn startWorkspace(k: usize) void {
+    switch (k) {
+        0 => sketch_mode.newDrawing(),
+        1 => {
+            newProjectWork(last_units);
+            if (canvas_prompt) return;
+            var nb: [32]u8 = undefined;
+            const name = doc.state.model.freshName(&nb, .flows, "Flow");
+            if (act(.addFlow, .{name})) |id| {
+                doc.state.context = .{ .flow = id };
+                if (flow_view.flow_editor_markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, flow_view.flow_editor_markup }) catch {};
+                flow_view.open_flow_pending = id;
+            } else |_| tell("The flow was not made. ");
+        },
+        2 => {
+            newProjectWork(last_units);
+            if (canvas_prompt) return;
+            sheet_view.newWorksheet();
+        },
+        3 => newProjectWork(last_units),
+        else => return,
+    }
+    dvui.refresh(null, @src(), null);
+}
+
+/// "What are you working on?": the four workspaces, two to a row, and how
+/// they go together.
+fn workspaceCards(width: f32) void {
+    const ink = dvui.themeGet().color(.window, .text);
+    dvui.labelNoFmt(@src(), i18n.text("What are you working on?"), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(2), .margin = .{ .y = 2, .h = 2 } });
+    dvui.labelNoFmt(@src(), i18n.text("Each starts a new project in that workspace. All of it can go into a part."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 12 } });
+    const gap: f32 = 12;
+    const card_w = @min(420, (width - gap) / 2);
+    var chosen: ?usize = null;
+    var r: usize = 0;
+    while (r < 2) : (r += 1) {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = r, .gravity_x = 0.5, .margin = .{ .h = gap } });
+        defer row.deinit();
+        for (0..2) |c| {
+            const k = 2 * r + c;
+            if (workspaceCard(k, card_w, if (c > 0) gap else 0)) chosen = k;
+        }
+    }
+    // How they connect.
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5, .margin = .{ .y = 2, .h = 6 } });
+        defer row.deinit();
+        const parts = [_]struct { t: []const u8, chip: bool }{
+            .{ .t = "Worksheet", .chip = true }, .{ .t = "drives", .chip = false },
+            .{ .t = "Sketch", .chip = true },    .{ .t = "shapes", .chip = false },
+            .{ .t = "Part", .chip = true },      .{ .t = "carries", .chip = false },
+            .{ .t = "Text", .chip = true },      .{ .t = "\u{00b7} placed in a", .chip = false },
+            .{ .t = "Layout", .chip = true },    .{ .t = "to make", .chip = false },
+        };
+        inline for (parts, 0..) |p, i| {
+            if (p.chip) {
+                dvui.labelNoFmt(@src(), i18n.text(p.t), .{}, .{ .id_extra = i, .font = dvui.Font.theme(.body).larger(-2), .padding = .{ .x = 8, .w = 8, .y = 1, .h = 2 }, .margin = .{ .x = 3, .w = 3 }, .background = true, .corners = .all(9), .color_fill = .{ .color = colors.accent_tint }, .color_text = .{ .color = ink.opacity(0.85) } });
+            } else {
+                dvui.labelNoFmt(@src(), i18n.text(p.t), .{}, .{ .id_extra = i, .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-2), .padding = .{ .x = 2, .w = 2 }, .color_text = .{ .color = ink.opacity(0.6) } });
+            }
+        }
+    }
+    if (chosen) |k| startWorkspace(k);
+}
+
+fn workspaceCard(k: usize, w: f32, left: f32) bool {
+    const ws = use_cases.workspaces[k];
+    const ink = dvui.themeGet().color(.window, .text);
+    var bw: dvui.ButtonWidget = undefined;
+    bw.init(@src(), .{}, .{
+        .id_extra = k,
+        .min_size_content = .{ .w = w, .h = 96 },
+        .max_size_content = .{ .w = w, .h = dvui.max_float_safe },
+        .margin = .{ .x = left },
+        .padding = .{ .x = 12, .w = 14, .y = 12, .h = 12 },
+        .corners = .all(10),
+        .border = .all(1),
+        .background = true,
+        .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) },
+        .color_border = .{ .color = ink.opacity(0.14) },
+        .label = .{ .text = ws.title },
+    });
+    bw.processEvents();
+    bw.drawBackground();
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        _ = dvui.image(@src(), .{ .source = .{ .imageFile = .{ .bytes = ws.picture, .name = ws.picture_name } }, .shrink = .ratio }, .{ .gravity_y = 0, .min_size_content = .{ .w = 56, .h = 56 }, .max_size_content = .{ .w = 56, .h = 56 }, .margin = .{ .w = 12 } });
+        var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal });
+        defer col.deinit();
+        {
+            var head = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+            defer head.deinit();
+            dvui.labelNoFmt(@src(), i18n.text(ws.title), .{}, .{ .font = dvui.Font.theme(.heading), .padding = .{} });
+            dvui.labelNoFmt(@src(), ws.key, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono).larger(-2), .padding = .{ .x = 6, .w = 6, .y = 0, .h = 1 }, .margin = .{ .x = 8 }, .background = true, .corners = .all(4), .color_fill = .{ .color = ink.opacity(0.08) }, .color_text = .{ .color = ink.opacity(0.7) } });
+        }
+        var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{ .y = 3, .h = 5 } });
+        tl.addText(i18n.text(ws.line), .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.8) } });
+        tl.deinit();
+        var tf = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .padding = .{} });
+        tf.addText(i18n.text(ws.feeds), .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = colors.accent } });
+        tf.deinit();
+    }
+    const clicked = bw.clicked();
+    bw.drawFocus();
+    bw.deinit();
+    return clicked;
+}
+
+/// The tabs under the workspaces: Guided projects, Examples.
+fn startTabs(width: f32) void {
+    const ink = dvui.themeGet().color(.window, .text);
+    const names = [_][]const u8{ "Guided projects", "Examples" };
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 14, .h = 10 } });
+        defer row.deinit();
+        for (names, 0..) |n, k| {
+            const on = start_tab == k;
+            var wd: dvui.WidgetData = undefined;
+            if (dvui.button(@src(), i18n.text(n), .{}, .{ .id_extra = k, .data_out = &wd, .padding = .{ .x = 4, .w = 4, .y = 4, .h = 6 }, .margin = .{ .w = 18 }, .background = false, .border = .{}, .corners = .all(0), .font = if (on) dvui.Font.theme(.heading).larger(-2) else dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(if (on) 1 else 0.65) } })) start_tab = k;
+            if (on) {
+                const br = wd.borderRectScale().r;
+                const ns = dvui.windowNaturalScale();
+                (dvui.Rect.Physical{ .x = br.x, .y = br.y + br.h - 2 * ns, .w = br.w, .h = 2 * ns }).fill(.{}, .{ .color = .{ .color = colors.accent } });
+            }
+        }
+    }
+    switch (start_tab) {
+        0 => useCaseCards(width),
+        else => {
+            var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .gravity_x = 0.5, .min_size_content = .{ .w = @min(width, 560), .h = 10 }, .max_size_content = .{ .w = @min(width, 560), .h = dvui.max_float_safe } });
+            defer col.deinit();
+            dvui.labelNoFmt(@src(), i18n.text("Each opens as a new project, a copy you can change."), .{}, .{ .font = dvui.Font.theme(.body).larger(-1), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 6 } });
+            startExamples();
+        },
     }
 }

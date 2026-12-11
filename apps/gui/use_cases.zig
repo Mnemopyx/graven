@@ -124,3 +124,53 @@ pub const all = [_]UseCase{
         .steps = &.{},
     },
 };
+
+/// The start screen's four workspaces (the owner, 2026-12-11): Graven's
+/// functions, each said in terms of how it goes into making parts. Each
+/// starts a new project in that workspace.
+pub const Workspace = struct {
+    title: []const u8,
+    /// Its key on the start screen.
+    key: []const u8,
+    /// What you do in it.
+    line: []const u8,
+    /// How it feeds a part.
+    feeds: []const u8,
+    picture: []const u8,
+    picture_name: []const u8,
+};
+
+pub const workspaces = [_]Workspace{
+    .{
+        .title = "Sketch",
+        .key = "S",
+        .line = "Draw exact 2D geometry, held by dimensions and constraints.",
+        .feeds = "Becomes a part's outline and holes, or a container for other content",
+        .picture = @embedFile("use-cases/ws-sketch.png"),
+        .picture_name = "ws-sketch.png",
+    },
+    .{
+        .title = "Text",
+        .key = "T",
+        .line = "Write rich, semantic content: headings, emphasis, maths, in Markdown, LaTeX-style or Typst-style.",
+        .feeds = "Fills the columns of a page layout, or is engraved onto a part",
+        .picture = @embedFile("use-cases/ws-text.png"),
+        .picture_name = "ws-text.png",
+    },
+    .{
+        .title = "Worksheet",
+        .key = "W",
+        .line = "Enter data and formulas in a table.",
+        .feeds = "Reflects and drives dimensions in sketches: one place to tweak one part or many",
+        .picture = @embedFile("use-cases/ws-sheet.png"),
+        .picture_name = "ws-sheet.png",
+    },
+    .{
+        .title = "Layout",
+        .key = "L",
+        .line = "Place text and graphics on a page, or parts and their outlines on stock.",
+        .feeds = "Pages to print, or parts arranged for manufacture",
+        .picture = @embedFile("use-cases/ws-layout.png"),
+        .picture_name = "ws-layout.png",
+    },
+};
