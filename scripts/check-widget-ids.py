@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Lists GUI helpers at risk of duplicate DVUI widget ids.
+
+A widget's id comes from its @src() and its id_extra. A helper that makes
+widgets with its own @src() and takes their id_extra from a number its
+callers pick (`.id_extra = n`, n a parameter) gives every call the same
+@src(), so two callers picking the same number collide ("duplicate widget
+id"). Such a helper should derive id_extra from its unique name instead
+(`title_bar.nameId(name, arg)`), as menuAction, keyButton, keyIcon and
+ribbonButton do. Exit status 1 when any is found outside the allowed list.
+
+    python3 scripts/check-widget-ids.py
+"""
+import glob
+import os
+import re
+import sys
+
+root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+# Helpers checked by hand: their number is a view's, leaf's or item's own
+# index or ID (unique by construction), not one picked per call site.
+allowed = {
+    "extensionView", "viewNode", "dividerGrip", "dividerMenu", "viewLeaf", "pageControl", "canvas",
+    "manufactureView", "view", "sheetView", "familyRow", "drawRow", "useCaseCard",
+}
+found = []
+for p in sorted(glob.glob(os.path.join(root, "apps", "gui", "**", "*.zig"), recursive=True)):
+    s = open(p, encoding="utf-8").read()
+    for m in re.finditer(r"\n\s*(?:pub )?fn (\w+)\(([^)]*)\)[^{]*\{", s):
+        params = {x.split(":")[0].replace("comptime", "").strip() for x in m.group(2).split(",") if ":" in x}
+        i, d = m.end(), 1
+        while d and i < len(s):
+            d += {"{": 1, "}": -1}.get(s[i], 0)
+            i += 1
+        body = s[m.end():i]
+        if "@src()" not in body:
+            continue
+        hits = set(re.findall(r"\.id_extra = (\w+)\b(?! *[-+*^|(])", body)) & params
+        if hits and m.group(1) not in allowed:
+            found.append(f"{os.path.relpath(p, root)}: {m.group(1)} takes id_extra from parameter {', '.join(sorted(hits))}")
+for f in found:
+    print(f)
+sys.exit(1 if found else 0)

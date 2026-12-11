@@ -219,6 +219,13 @@ pub fn menuText(label: []const u8, mark: ?bool) []const u8 {
     return std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}{s}", .{ if (on) "•  " else "    ", label }) catch label;
 }
 
+/// A widget's `id_extra` from its unique element name (and an argument,
+/// for one element drawn once per value): distinct names, distinct ids,
+/// with no numbers to keep apart by hand.
+pub fn nameId(name: []const u8, arg: i64) usize {
+    return @truncate(std.hash.Wyhash.hash(@bitCast(arg), name));
+}
+
 /// A name as an id part at compile time: `light_table`: light-table.
 pub fn kebabName(comptime name: []const u8) []const u8 {
     comptime {
@@ -234,12 +241,14 @@ pub fn kebabName(comptime name: []const u8) []const u8 {
 /// shown at its right from the keymap, so the two never disagree; `faint`
 /// when there is nothing for it to do. Whether it was chosen (and the
 /// action run).
-fn menuAction(comptime label_id: []const u8, mark: ?bool, comptime mode_name: []const u8, a: keymap.ActionId, arg: i32, faint: bool, id: usize) bool {
+fn menuAction(comptime label_id: []const u8, mark: ?bool, comptime mode_name: []const u8, a: keymap.ActionId, arg: i32, faint: bool) bool {
     if (maturity.hidden(keymap.R.actionName(a)) or maturity.hidden(label_id)) return false;
     const label = menuText(ui_labels.get(label_id), mark);
     // Its id is its action's name: menu.file.save.
     const tag = app.uniqueTag(std.fmt.allocPrint(dvui.currentWindow().arena(), "menu.{s}", .{keymap.R.actionName(a)}) catch "menu");
-    var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = id, .tag = tag });
+    // Its widget id from its name and argument, never a number picked by
+    // hand (two items picking the same one collided).
+    var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = nameId(label_id, arg), .tag = tag });
     defer mi.deinit();
     const chosen = mi.activeRect() != null or app.pressedByScript(tag);
     var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
@@ -262,15 +271,15 @@ fn menu() ?dvui.App.Result {
     if (app.tmenuE(@src(), "menu.file", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
-        if (menuAction("menu.file.new", null, "global", kact("file.new"), 0, false, 1)) m.close();
-        if (menuAction("menu.file.new-drawing", null, "global", kact("file.new-drawing"), 0, false, 5)) m.close();
-        if (menuAction("menu.file.open", null, "global", kact("file.open"), 0, false, 2)) m.close();
-        if (!app.canvas_prompt) if (menuAction("menu.file.close-part", null, "global", kact("file.close-part"), 0, false, 6)) m.close();
-        if (menuAction("menu.file.open-project", null, "global", kact("file.open-project"), 0, false, 7)) m.close();
-        if (!app.canvas_prompt) if (menuAction("menu.file.save-project", null, "global", kact("file.save-project"), 0, false, 8)) m.close();
+        if (menuAction("menu.file.new", null, "global", kact("file.new"), 0, false)) m.close();
+        if (menuAction("menu.file.new-drawing", null, "global", kact("file.new-drawing"), 0, false)) m.close();
+        if (menuAction("menu.file.open", null, "global", kact("file.open"), 0, false)) m.close();
+        if (!app.canvas_prompt) if (menuAction("menu.file.close-part", null, "global", kact("file.close-part"), 0, false)) m.close();
+        if (menuAction("menu.file.open-project", null, "global", kact("file.open-project"), 0, false)) m.close();
+        if (!app.canvas_prompt) if (menuAction("menu.file.save-project", null, "global", kact("file.save-project"), 0, false)) m.close();
         if (!app.canvas_prompt) {
-            if (menuAction("menu.file.save", null, "global", kact("file.save"), 0, false, 3)) m.close();
-            if (menuAction("menu.file.save-as", null, "global", kact("file.save-as"), 0, false, 4)) m.close();
+            if (menuAction("menu.file.save", null, "global", kact("file.save"), 0, false)) m.close();
+            if (menuAction("menu.file.save-as", null, "global", kact("file.save-as"), 0, false)) m.close();
         }
         if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.import-text", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();
@@ -314,7 +323,7 @@ fn menu() ?dvui.App.Result {
             m.close();
             app.askForDrawingSvg(true);
         };
-        if (!app.canvas_prompt) if (menuAction("menu.fab.check", null, "view", kact("fab.check"), 0, false, 40)) {
+        if (!app.canvas_prompt) if (menuAction("menu.fab.check", null, "view", kact("fab.check"), 0, false)) {
             m.close();
             app.runChecks(app.checkTarget());
         };
@@ -354,18 +363,18 @@ fn menu() ?dvui.App.Result {
     if (app.tmenuE(@src(), "menu.edit", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
-        if (menuAction("menu.edit.undo", null, "global", kact("edit.undo"), 0, !doc.hist.canUndo(), 1)) m.close();
-        if (menuAction("menu.edit.redo", null, "global", kact("edit.redo"), 0, !doc.hist.canRedo(), 2)) {
+        if (menuAction("menu.edit.undo", null, "global", kact("edit.undo"), 0, !doc.hist.canUndo())) m.close();
+        if (menuAction("menu.edit.redo", null, "global", kact("edit.redo"), 0, !doc.hist.canRedo())) {
             m.close();
         }
         // Text in a track, at the flow cursor.
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 90 });
         const no_sel = doc.track_cursor == null or flow_edit.flowSelection() == null;
-        if (menuAction("menu.text.edit.cut", null, "canvas.flow", kact("text.edit.cut"), 0, no_sel, 3)) m.close();
-        if (menuAction("menu.text.edit.copy", null, "canvas.flow", kact("text.edit.copy"), 0, no_sel, 4)) m.close();
-        if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, doc.track_cursor == null, 5)) m.close();
-        if (menuAction("menu.text.edit.paste-plain", null, "canvas.flow", kact("text.edit.paste-plain"), 0, doc.track_cursor == null, 7)) m.close();
-        if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, doc.track_cursor == null, 6)) m.close();
+        if (menuAction("menu.text.edit.cut", null, "canvas.flow", kact("text.edit.cut"), 0, no_sel)) m.close();
+        if (menuAction("menu.text.edit.copy", null, "canvas.flow", kact("text.edit.copy"), 0, no_sel)) m.close();
+        if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, doc.track_cursor == null)) m.close();
+        if (menuAction("menu.text.edit.paste-plain", null, "canvas.flow", kact("text.edit.paste-plain"), 0, doc.track_cursor == null)) m.close();
+        if (menuAction("menu.text.select.all", null, "canvas.flow", kact("text.select.all"), 0, doc.track_cursor == null)) m.close();
     }
     if (app.tmenuE(@src(), "menu.text", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
@@ -375,54 +384,54 @@ fn menu() ?dvui.App.Result {
             m.close();
         }
         // A new first-order flow, opened in its workspace to be written.
-        if (menuAction("menu.flows.new", null, "global", kact("flows.new"), 0, app.canvas_prompt, 10)) m.close();
+        if (menuAction("menu.flows.new", null, "global", kact("flows.new"), 0, app.canvas_prompt)) m.close();
         // At the flow cursor: bold and italic, and letter case.
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
         const no_text = doc.track_cursor == null;
         const no_sel = no_text or flow_edit.flowSelection() == null;
-        if (menuAction("menu.text.style.bold", null, "canvas.flow", kact("text.style.bold"), 0, no_text, 11)) m.close();
-        if (menuAction("menu.text.style.italic", null, "canvas.flow", kact("text.style.italic"), 0, no_text, 12)) m.close();
+        if (menuAction("menu.text.style.bold", null, "canvas.flow", kact("text.style.bold"), 0, no_text)) m.close();
+        if (menuAction("menu.text.style.italic", null, "canvas.flow", kact("text.style.italic"), 0, no_text)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
-        if (menuAction("menu.text.edit.case-upper", null, "canvas.flow", kact("text.edit.case-upper"), 0, no_sel, 13)) m.close();
-        if (menuAction("menu.text.edit.case-lower", null, "canvas.flow", kact("text.edit.case-lower"), 0, no_sel, 14)) m.close();
-        if (menuAction("menu.text.edit.case-title", null, "canvas.flow", kact("text.edit.case-title"), 0, no_sel, 15)) m.close();
+        if (menuAction("menu.text.edit.case-upper", null, "canvas.flow", kact("text.edit.case-upper"), 0, no_sel)) m.close();
+        if (menuAction("menu.text.edit.case-lower", null, "canvas.flow", kact("text.edit.case-lower"), 0, no_sel)) m.close();
+        if (menuAction("menu.text.edit.case-title", null, "canvas.flow", kact("text.edit.case-title"), 0, no_sel)) m.close();
     }
     if (app.tmenuE(@src(), "menu.view", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
         // Related choices gathered under one item each, their choices in
         // a submenu (the owner, 2026-12-01: a shorter View menu).
-        if (menuAction("menu.view.zoom-fit", false, "view", kact("view.zoom-fit"), 0, false, 1)) m.close();
-        if (menuAction("menu.view.zoom-all", false, "view", kact("view.zoom-all"), 0, false, 2)) m.close();
-        if (menuAction("menu.view.centre", false, "view", kact("view.centre"), 0, false, 13)) m.close();
-        if (menuAction("menu.view.zoom-selection", false, "view", kact("view.zoom-selection"), 0, false, 12)) m.close();
+        if (menuAction("menu.view.zoom-fit", false, "view", kact("view.zoom-fit"), 0, false)) m.close();
+        if (menuAction("menu.view.zoom-all", false, "view", kact("view.zoom-all"), 0, false)) m.close();
+        if (menuAction("menu.view.centre", false, "view", kact("view.centre"), 0, false)) m.close();
+        if (menuAction("menu.view.zoom-selection", false, "view", kact("view.zoom-selection"), 0, false)) m.close();
         if (app.tmenuE(@src(), "menu.view.zoom", false, .{ .submenu = true }, .{ .expand = .horizontal })) |zr| {
             var zm = menus.floatingMenu(@src(), .{ .from = zr }, .{});
             defer zm.deinit();
-            if (menuAction("menu.view.actual-size", false, "view", kact("view.zoom-to"), 100, false, 3)) m.close();
-            if (menuAction("menu.view.zoom-200", false, "view", kact("view.zoom-to"), 200, false, 4)) m.close();
-            if (menuAction("menu.view.zoom-in", false, "view", kact("view.zoom-in"), 0, false, 5)) m.close();
-            if (menuAction("menu.view.zoom-out", false, "view", kact("view.zoom-out"), 0, false, 6)) m.close();
+            if (menuAction("menu.view.actual-size", false, "view", kact("view.zoom-to"), 100, false)) m.close();
+            if (menuAction("menu.view.zoom-200", false, "view", kact("view.zoom-to"), 200, false)) m.close();
+            if (menuAction("menu.view.zoom-in", false, "view", kact("view.zoom-in"), 0, false)) m.close();
+            if (menuAction("menu.view.zoom-out", false, "view", kact("view.zoom-out"), 0, false)) m.close();
             _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
-            if (menuAction("menu.view.frame-edit", false, "view", kact("view.frame-edit"), 0, false, 7)) m.close();
-            if (menuAction("menu.view.reveal", false, "view", kact("view.reveal"), 0, false, 9)) m.close();
-            if (menuAction("menu.browser.reveal", false, "view", kact("browser.reveal"), 0, false, 10)) m.close();
-            if (menuAction("menu.browser.collapse", false, "browser", kact("browser.collapse"), 0, false, 11)) m.close();
+            if (menuAction("menu.view.frame-edit", false, "view", kact("view.frame-edit"), 0, false)) m.close();
+            if (menuAction("menu.view.reveal", false, "view", kact("view.reveal"), 0, false)) m.close();
+            if (menuAction("menu.browser.reveal", false, "view", kact("browser.reveal"), 0, false)) m.close();
+            if (menuAction("menu.browser.collapse", false, "browser", kact("browser.collapse"), 0, false)) m.close();
         }
         if (app.tmenuE(@src(), "menu.view.views", false, .{ .submenu = true }, .{ .expand = .horizontal })) |vr| {
             var vm = menus.floatingMenu(@src(), .{ .from = vr }, .{});
             defer vm.deinit();
-            if (menuAction("menu.views.split-across", false, "global", kact("views.split-across"), 0, false, 20)) m.close();
-            if (menuAction("menu.views.split-down", false, "global", kact("views.split-down"), 0, false, 21)) m.close();
-            if (menuAction("menu.views.maximize", app.vl.maximized != docviews.none, "global", kact("views.maximize"), 0, false, 22)) m.close();
-            if (menuAction("menu.views.next", false, "global", kact("views.next"), 0, false, 23)) m.close();
+            if (menuAction("menu.views.split-across", false, "global", kact("views.split-across"), 0, false)) m.close();
+            if (menuAction("menu.views.split-down", false, "global", kact("views.split-down"), 0, false)) m.close();
+            if (menuAction("menu.views.maximize", app.vl.maximized != docviews.none, "global", kact("views.maximize"), 0, false)) m.close();
+            if (menuAction("menu.views.next", false, "global", kact("views.next"), 0, false)) m.close();
             if (menuAction("menu.views.close", false, "global", kact("views.close"), 0, app.vl.open[app.vl.active] and blk: {
                 var c: usize = 0;
                 for (app.vl.open) |o| {
                     if (o) c += 1;
                 }
                 break :blk c <= 1;
-            }, 24)) m.close();
+            })) m.close();
         }
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
         // DVUI's interface font has no check mark; a bullet marks what is on.
@@ -444,17 +453,17 @@ fn menu() ?dvui.App.Result {
                 }
             }
             _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 94 });
-            if (menuAction("menu.view.snap-grid", app.snap_grid, "view", kact("view.snap-grid"), 0, false, 11)) m.close();
-            if (menuAction("menu.view.snap-objects", app.snap_objects, "view", kact("view.snap-objects"), 0, false, 12)) m.close();
+            if (menuAction("menu.view.snap-grid", app.snap_grid, "view", kact("view.snap-grid"), 0, false)) m.close();
+            if (menuAction("menu.view.snap-objects", app.snap_objects, "view", kact("view.snap-objects"), 0, false)) m.close();
         }
-        if (menuAction("menu.view.rulers", canvas_grids.show_rulers, "view", kact("view.rulers"), -1, false, 14)) m.close();
-        if (menuAction("menu.view.depth", false, "view", kact("view.depth"), 0, false, 13)) m.close();
-        if (menuAction("menu.view.depth-beside", false, "view", kact("view.depth-beside"), 0, false, 13)) m.close();
+        if (menuAction("menu.view.rulers", canvas_grids.show_rulers, "view", kact("view.rulers"), -1, false)) m.close();
+        if (menuAction("menu.view.depth", false, "view", kact("view.depth"), 0, false)) m.close();
+        if (menuAction("menu.view.depth-beside", false, "view", kact("view.depth-beside"), 0, false)) m.close();
         if (app.tmenuE(@src(), "menu.view.canvas-theme", false, .{ .submenu = true }, .{ .expand = .horizontal })) |tr| {
             var tm = menus.floatingMenu(@src(), .{ .from = tr }, .{});
             defer tm.deinit();
-            inline for (canvas_theme.all, 0..) |t, ti| {
-                if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @backingInt(t), false, 40 + ti)) m.close();
+            inline for (canvas_theme.all) |t| {
+                if (menuAction("menu.view.theme." ++ comptime kebabName(@tagName(t)), canvas_theme.current == t, "view", kact("view.canvas-theme"), @backingInt(t), false)) m.close();
             }
         }
         // The construction style: everything drawn to help drawing, in
@@ -493,9 +502,9 @@ fn menu() ?dvui.App.Result {
         if (app.tmenuE(@src(), "menu.view.scrolling", false, .{ .submenu = true }, .{ .expand = .horizontal })) |sr| {
             var sm = menus.floatingMenu(@src(), .{ .from = sr }, .{});
             defer sm.deinit();
-            if (menuAction("menu.view.scrolling-auto", app.scroll_mode == .auto, "view", kact("view.scrolling"), 0, false, 30)) m.close();
-            if (menuAction("menu.view.scrolling-zoom", app.scroll_mode == .zoom, "view", kact("view.scrolling"), 1, false, 31)) m.close();
-            if (menuAction("menu.view.scrolling-pan", app.scroll_mode == .pan, "view", kact("view.scrolling"), 2, false, 32)) m.close();
+            if (menuAction("menu.view.scrolling-auto", app.scroll_mode == .auto, "view", kact("view.scrolling"), 0, false)) m.close();
+            if (menuAction("menu.view.scrolling-zoom", app.scroll_mode == .zoom, "view", kact("view.scrolling"), 1, false)) m.close();
+            if (menuAction("menu.view.scrolling-pan", app.scroll_mode == .pan, "view", kact("view.scrolling"), 2, false)) m.close();
         }
         if (app.tmenuE(@src(), "menu.view.screen", false, .{ .submenu = true }, .{ .expand = .horizontal })) |dr| {
             var dm = menus.floatingMenu(@src(), .{ .from = dr }, .{});
@@ -522,15 +531,15 @@ fn menu() ?dvui.App.Result {
                 }
             }
             _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });
-            if (menuAction("menu.panes.layout-next", false, "global", kact("panes.layout-next"), 0, false, 20)) m.close();
-            if (menuAction("menu.panes.layout-save-as", false, "global", kact("panes.layout-save-as"), 0, false, 21)) m.close();
-            if (menuAction("menu.panes.layout-reset", false, "global", kact("panes.layout-reset"), 0, false, 22)) m.close();
+            if (menuAction("menu.panes.layout-next", false, "global", kact("panes.layout-next"), 0, false)) m.close();
+            if (menuAction("menu.panes.layout-save-as", false, "global", kact("panes.layout-save-as"), 0, false)) m.close();
+            if (menuAction("menu.panes.layout-reset", false, "global", kact("panes.layout-reset"), 0, false)) m.close();
         }
         // Each pane pinned in or auto-hide, as a click on its tab sets it.
         if (app.tmenuE(@src(), "menu.view.panes", false, .{ .submenu = true }, .{ .expand = .horizontal })) |pr| {
             var pm = menus.floatingMenu(@src(), .{ .from = pr }, .{});
             defer pm.deinit();
-            if (menuAction("menu.panes.toggle-auto", false, "global", kact("panes.toggle-auto"), 0, false, 8)) m.close();
+            if (menuAction("menu.panes.toggle-auto", false, "global", kact("panes.toggle-auto"), 0, false)) m.close();
             _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 9 });
             for (app.all_panes, 0..) |pane, pi| {
                 var buf: [96]u8 = undefined;
@@ -545,19 +554,19 @@ fn menu() ?dvui.App.Result {
     if (app.tmenuE(@src(), "menu.tools", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
-        if (menuAction("menu.tools.settings", false, "global", kact("settings.open"), 0, false, 5)) m.close();
+        if (menuAction("menu.tools.settings", false, "global", kact("settings.open"), 0, false)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 6 });
-        if (menuAction("menu.tools.developer-mode", maturity.on, "global", kact("tools.developer-mode"), 0, false, 1)) m.close();
+        if (menuAction("menu.tools.developer-mode", maturity.on, "global", kact("tools.developer-mode"), 0, false)) m.close();
         // Developer tools, below it: shown in developer mode only.
         if (maturity.on) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 2 });
-        if (menuAction("menu.tools.inspector", inspector.open, "global", kact("tools.inspector"), 0, false, 3)) m.close();
-        if (menuAction("menu.tools.wasm-widgets", app.extensionOpen(), "global", kact("tools.wasm-widgets"), 0, false, 4)) m.close();
+        if (menuAction("menu.tools.inspector", inspector.open, "global", kact("tools.inspector"), 0, false)) m.close();
+        if (menuAction("menu.tools.wasm-widgets", app.extensionOpen(), "global", kact("tools.wasm-widgets"), 0, false)) m.close();
     }
     // Help: the guides (plan 11).
     if (app.tmenuE(@src(), "menu.help", null, .{ .submenu = true }, .{})) |r| {
         var fw = menus.floatingMenu(@src(), .{ .from = r }, .{});
         defer fw.deinit();
-        if (menuAction("menu.help.guide", app.guide_open, "global", kact("help.guide"), 0, false, 1)) m.close();
+        if (menuAction("menu.help.guide", app.guide_open, "global", kact("help.guide"), 0, false)) m.close();
     }
     return null;
 }

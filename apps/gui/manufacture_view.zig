@@ -1343,12 +1343,12 @@ pub fn planRibbon() void {
     const prev = doc.state.context;
     defer doc.state.context = prev;
     doc.state.context = .{ .plan = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target)) };
-    ribbon_pane.ribbonButton(@src(), "plan.add-an-operation", dvui.entypo.add_to_list, 1);
+    ribbon_pane.ribbonButton(@src(), "plan.add-an-operation", dvui.entypo.add_to_list);
     ribbon_pane.ribbonGap(2);
-    ribbon_pane.ribbonButton(@src(), "plan.checks.check-this-plan", dvui.entypo.check, 3);
-    ribbon_pane.ribbonButton(@src(), "plan.checks.clear-results", dvui.entypo.erase, 4);
+    ribbon_pane.ribbonButton(@src(), "plan.checks.check-this-plan", dvui.entypo.check);
+    ribbon_pane.ribbonButton(@src(), "plan.checks.clear-results", dvui.entypo.erase);
     ribbon_pane.ribbonGap(5);
-    ribbon_pane.ribbonButton(@src(), "plan.write-files-for-this-plan", dvui.entypo.save, 6);
+    ribbon_pane.ribbonButton(@src(), "plan.write-files-for-this-plan", dvui.entypo.save);
 }
 
 /// The context plan's id and a copy of it to change.

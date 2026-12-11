@@ -326,6 +326,32 @@ test "the start screen's M makes a new part in millimetres; C starts it with a c
     try std.testing.expectEqual(@as(usize, 1), api.model().spaces.items.len);
 }
 
+test "every menu and submenu opens with no duplicate widget id (DVUI logs one as an error, which fails the test)" {
+    var r = try Run.start();
+    defer r.stop();
+    try r.key(.m, .none);
+    try r.key(.c, .none);
+    try r.frames(2);
+    for ([_][]const u8{ "menu.file", "menu.edit", "menu.text", "menu.view", "menu.tools", "menu.help" }) |top| {
+        try r.click(top);
+        try r.frames(2);
+        try r.key(.escape, .none);
+        try r.frames(1);
+    }
+    for ([_][]const u8{ "menu.view.zoom", "menu.view.views", "menu.view.grid-snap", "menu.view.canvas-theme", "menu.view.construction-style", "menu.view.scrolling", "menu.view.screen", "menu.view.pane-layout", "menu.view.panes" }) |sub| {
+        try r.click("menu.view");
+        try r.frames(1);
+        r.click(sub) catch |e| {
+            std.debug.print("submenu {s}: {s}; ", .{ sub, @errorName(e) });
+            return e;
+        };
+        try r.frames(2);
+        try r.key(.escape, .none);
+        try r.key(.escape, .none);
+        try r.frames(1);
+    }
+}
+
 test "parts: two open at once, the second started with a sketch and no canvas; closing it leaves the first" {
     var r = try Run.start();
     defer r.stop();

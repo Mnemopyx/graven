@@ -16537,6 +16537,8 @@ pub fn keyButtonText(src: std.builtin.SourceLocation, text: []const u8, arg: i32
         o.tag = tagFor(text);
     }
     const tag = o.tag.?;
+    // Its widget id from its unique name unless the caller gave one.
+    if (o.id_extra == null) o.id_extra = title_bar.nameId(tag, arg);
     if (hiddenButton(tag)) {
         // As `keyIcon`: a caller's `data_out` defined all the same.
         if (o.data_out) |out| out.* = dvui.parentGet().data().*;
@@ -16584,6 +16586,7 @@ pub fn keyIcon(src: std.builtin.SourceLocation, name_part: []const u8, tvg: []co
         o.tag = if (elem_group.len > 0) tagFor(name_part) else uniqueTag(std.fmt.allocPrint(dvui.currentWindow().arena(), "tool.{s}", .{name_part}) catch "tool");
     }
     const tag = o.tag.?;
+    if (o.id_extra == null) o.id_extra = title_bar.nameId(tag, arg);
     // Not drawn (its tooltip, `elementTip`, is not either). A caller's
     // `data_out` still gets defined data (its parent's), since callers
     // read its rect for that tooltip: left undefined, a release build

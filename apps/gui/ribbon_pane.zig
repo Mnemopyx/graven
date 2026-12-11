@@ -1,4 +1,5 @@
 const std = @import("std");
+const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const ghost_pane = @import("ghost.zig");
@@ -996,8 +997,10 @@ pub fn mix(a: dvui.Color, b: dvui.Color, t: f32) dvui.Color {
 
 /// A ribbon button for action `id` (a registry button), its tooltip the
 /// registry's label.
-pub fn ribbonButton(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8, id_extra: usize) void {
+pub fn ribbonButton(src: std.builtin.SourceLocation, comptime id: []const u8, tvg: []const u8) void {
     const e = comptime elements.get(id);
+    // Its widget id from the element's name (hand-picked numbers collided).
+    const id_extra = title_bar.nameId(id, 0);
     var wd: dvui.WidgetData = undefined;
     app.keyIcon(src, e.label, tvg, 0, .{ .data_out = &wd, .tag = app.uniqueTag(id), .id_extra = id_extra });
     dvui.tooltip(src, .{ .active_rect = wd.borderRectScale().r }, "{s}", .{e.label}, .{ .id_extra = tipExtra(id_extra) });
