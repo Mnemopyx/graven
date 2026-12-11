@@ -461,6 +461,14 @@ fn details(i: usize) void {
     } else |_| {}
     app.propText("Interfaces", "{s}", .{if (apis.items.len > 0) apis.items else "none"}, 9);
     app.propText("Resources", "{s}", .{if (res.items.len > 0) res.items else "none"}, 10);
+    // Other extensions it needs, loaded first. Only id and version are
+    // checked, not who signed them (an open item).
+    var reqs: std.ArrayList(u8) = .empty;
+    for (wasm_widgets.requirements(x)) |r| {
+        const have = if (wasm_widgets.indexOf(r.id)) |k| wasm_widgets.exts[k].version else "not installed";
+        reqs.print(a, "{s}{s} {s} or later ({s})", .{ if (reqs.items.len > 0) ", " else "", r.id, r.version, have }) catch {};
+    }
+    app.propText("Requires", "{s}", .{if (reqs.items.len > 0) reqs.items else "nothing"}, 11);
 
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 10 } });

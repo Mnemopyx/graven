@@ -90,7 +90,7 @@ pub fn generatedProperties(id: ObjectId) void {
         tl.addText(op.description, .{ .color_text = .{ .color = muted } });
         tl.deinit();
     }
-    _ = wasm_widgets.paramRows(op);
+    _ = wasm_widgets.paramRows(index, op);
     var buf: [2048]u8 = undefined;
     if (wasm_widgets.currentArgs(&buf, index, oi)) |args| {
         if (!std.mem.eql(u8, args, g.args) and dvui.captureMouseGet(null) == null) {

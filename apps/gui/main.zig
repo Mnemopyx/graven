@@ -5971,6 +5971,10 @@ fn loadPrefs() void {
     // Installed extensions (zips in the extensions folder), before
     // anything names one.
     wasm_widgets.pick_source = gen_objects.pickChoices;
+    // Graven as extensions reach it (graven_app): from the start, as an
+    // extension can be called outside its own view (a required one adding
+    // sheets for a pick in Properties).
+    wasm_widgets.app = app_host;
     wasm_widgets.loadInstalled();
     if (platform.env("GRAVEN_WASM")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
         ext_open_pending = true;

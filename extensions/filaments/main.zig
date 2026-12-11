@@ -75,6 +75,13 @@ fn import(path: []const u8) void {
     status_len = done.len;
 }
 
+/// Its sheets added to the document, for an extension that requires this
+/// one (Gridfinity's filament pick, when the document has none).
+export fn add_sheets() void {
+    if (!listed) list();
+    for (paths[0..path_n]) |p| import(p);
+}
+
 export fn frame() void {
     if (!listed) list();
     const h = "3D printing filaments";

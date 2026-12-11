@@ -19,3 +19,9 @@ graven_geom = "1.0"
 [resources]
 icon = "icon.svg"
 schema = "schema.json"
+
+# Other extensions it needs, loaded first (id = least version): its
+# filament pick lists the filament sheets the filaments extension adds.
+# Only id and version are checked, not who signed the required one.
+[requires]
+filaments = "0.1.0"

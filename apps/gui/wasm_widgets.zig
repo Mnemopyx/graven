@@ -62,7 +62,13 @@ pub const Ext = struct {
     /// in nanoseconds; 0 until it is.
     load_ns: u64 = 0,
     started: bool = false,
+    /// Being started (its required extensions first): one that requires
+    /// it back is refused, not looped on.
+    starting: bool = false,
     failed: ?[]const u8 = null,
+    /// What its extension.toml requires (`[requires]`, read once:
+    /// `requirements`).
+    reqs: ?[]const Requirement = null,
     module: c.wasm_module_t = null,
     inst: c.wasm_module_inst_t = null,
     env: c.wasm_exec_env_t = null,
@@ -82,6 +88,78 @@ pub const Ext = struct {
     status: ?[]const u8 = null,
     runs: u32 = 0,
 };
+
+/// Another extension one requires (`[requires] <id> = "<least version>"`
+/// in its extension.toml): loaded first; missing, older or failing, the
+/// requiring one is refused with the reason. Graven checks the id and
+/// version only, not who signed the required one (open item: a
+/// requirement is no trust in whoever supplied it, the owner 2026-12-11).
+pub const Requirement = struct { id: []const u8, version: []const u8 };
+
+/// Extension `x`'s requirements, read from its extension.toml once.
+pub fn requirements(x: *Ext) []const Requirement {
+    if (x.reqs) |r| return r;
+    const a = std.heap.page_allocator;
+    var list: std.ArrayList(Requirement) = .empty;
+    if (config.toml.parse(a, x.toml, null)) |doc| {
+        for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "requires.")) {
+            list.append(a, .{ .id = e.key["requires.".len..], .version = if (e.value == .string) e.value.string else "" }) catch {};
+        };
+    } else |_| {}
+    x.reqs = list.items;
+    return list.items;
+}
+
+/// Dotted version `have` at least `want` (numeric parts compared in
+/// order; a missing part is 0; an empty `want` asks for any).
+pub fn versionAtLeast(have: []const u8, want: []const u8) bool {
+    var h = std.mem.splitScalar(u8, have, '.');
+    var w = std.mem.splitScalar(u8, want, '.');
+    while (true) {
+        const ws = w.next();
+        const hs = h.next();
+        if (ws == null and hs == null) return true;
+        const wn = std.fmt.parseInt(u32, ws orelse "0", 10) catch 0;
+        const hn = std.fmt.parseInt(u32, hs orelse "0", 10) catch 0;
+        if (hn != wn) return hn > wn;
+    }
+}
+
+/// Why extension `x` may not start for what it requires (each required
+/// one started first); null: it may.
+fn requiresProblem(buf: []u8, x: *Ext) ?[]const u8 {
+    for (requirements(x)) |r| {
+        const k = indexOf(r.id) orelse return std.fmt.bufPrint(buf, "it requires the extension {s}, which is not installed", .{r.id}) catch "a required extension is not installed";
+        const y = &exts[k];
+        if (y.removed) return std.fmt.bufPrint(buf, "it requires the extension {s}, which was removed", .{r.id}) catch "a required extension was removed";
+        if (!versionAtLeast(y.version, r.version)) return std.fmt.bufPrint(buf, "it requires {s} {s} or later; {s} is installed", .{ r.id, r.version, if (y.version.len > 0) y.version else "an unversioned one" }) catch "a required extension is too old";
+        if (y.starting) return std.fmt.bufPrint(buf, "it and {s} require each other", .{r.id}) catch "extensions require each other";
+        if (!ready(k)) return std.fmt.bufPrint(buf, "it requires the extension {s}, which could not run: {s}", .{ r.id, y.failed orelse "" }) catch "a required extension could not run";
+    }
+    return null;
+}
+
+/// Extension `x`'s required extensions that offer to add what a pick of
+/// theirs lists (they export `add_sheets`): Properties offers them when
+/// the pick is empty.
+fn offerAdd(x: *Ext) void {
+    for (requirements(x), 0..) |r, n| {
+        const k = indexOf(r.id) orelse continue;
+        const y = &exts[k];
+        if (!isLoaded(k)) continue;
+        const f = c.wasm_runtime_lookup_function(y.inst, "add_sheets") orelse continue;
+        var lb: [96]u8 = undefined;
+        const label = std.fmt.bufPrint(&lb, "Add {s}", .{y.name}) catch "Add";
+        if (dvui.button(@src(), label, .{}, .{ .id_extra = n, .gravity_y = 0.5 })) {
+            const was = .{ calling_ext, calling };
+            defer calling_ext, calling = was;
+            calling_ext = y;
+            calling = y.id;
+            call_seq +%= 1;
+            if (!c.wasm_runtime_call_wasm(y.env, f, 0, null)) fail(y, exception(y));
+        }
+    }
+}
 
 /// A declared operation (the high-level interface, the owner 2026-12-06):
 /// its name, title and description, and its parameters, from the JSON
@@ -732,6 +810,10 @@ pub fn isLoaded(index: usize) bool {
 /// Module `x` loaded and instantiated, its init() run: once.
 fn start(x: *Ext) void {
     x.started = true;
+    x.starting = true;
+    defer x.starting = false;
+    var rb: [200]u8 = undefined;
+    if (requiresProblem(&rb, x)) |why| return fail(x, why);
     const t0 = std.Io.Clock.awake.now(dvui.io);
     defer x.load_ns = @intCast(@max(0, t0.untilNow(dvui.io, .awake).toNanoseconds()));
     if (!runtime_started) startRuntime();
@@ -1089,7 +1171,7 @@ fn generatedPanel(index: usize, x: *Ext, made: *const fn (*Solid) void, driver: 
             tl.addText(op.description, .{ .color_text = .{ .color = muted } });
             tl.deinit();
         }
-        _ = paramRows(op);
+        _ = paramRows(index, op);
         if (dvui.button(@src(), if (driver) |d| d.label else op.title, .{}, .{ .margin = .{ .y = 8 }, .style = .highlight })) {
             if (driver) |d| {
                 var buf: [2048]u8 = undefined;
@@ -1108,8 +1190,16 @@ fn generatedPanel(index: usize, x: *Ext, made: *const fn (*Solid) void, driver: 
 /// Operation `op`'s parameters as rows of widgets (a slider for a number,
 /// whole steps for an integer, a checkbox, a choice of buttons); whether
 /// one changed this frame.
-pub fn paramRows(op: *Operation) bool {
+pub fn paramRows(index: usize, op: *Operation) bool {
     var changed = false;
+    // A pick with nothing to choose: under the rows, what the extension's
+    // required extensions can add.
+    var offer = false;
+    defer if (offer and index < exts.len) {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 3 } });
+        defer row.deinit();
+        offerAdd(&exts[index]);
+    };
     for (op.params, 0..) |*p, pi| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = pi, .expand = .horizontal, .margin = .{ .y = 3 } });
         defer row.deinit();
@@ -1134,6 +1224,11 @@ pub fn paramRows(op: *Operation) bool {
                     p.value = @floatFromInt(k);
                     p.setPicked(p.choices[k]);
                     changed = true;
+                }
+                // None to pick: what a required extension can add.
+                if (p.choices.len == 0) {
+                    dvui.labelNoFmt(@src(), "none in the document", .{}, .{ .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.6) } });
+                    offer = true;
                 }
                 continue;
             }
