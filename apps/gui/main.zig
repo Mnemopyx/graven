@@ -23197,7 +23197,7 @@ fn guidePane(h: f32) void {
 //
 // The owner, 2026-12-11: the start screen presents Graven's functions in
 // the context of building parts, examples only one category among others.
-// Its middle asks "What are you working on?" over four workspace cards
+// Its middle asks "How would you like to start?" over four workspace cards
 // (use_cases.workspaces: Sketch S, Text T, Worksheet W, Layout L), each
 // saying what it does and how it feeds a part, and each starting a new
 // project in that workspace; a line says how they connect. Below, tabs:
@@ -23232,11 +23232,11 @@ fn startWorkspace(k: usize) void {
     dvui.refresh(null, @src(), null);
 }
 
-/// "What are you working on?": the four workspaces, two to a row, and how
+/// "How would you like to start?": the four workspaces, two to a row, and how
 /// they go together.
 fn workspaceCards(width: f32) void {
     const ink = dvui.themeGet().color(.window, .text);
-    dvui.labelNoFmt(@src(), i18n.text("What are you working on?"), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(2), .margin = .{ .y = 2, .h = 2 } });
+    dvui.labelNoFmt(@src(), i18n.text("How would you like to start?"), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.title).larger(2), .margin = .{ .y = 2, .h = 2 } });
     dvui.labelNoFmt(@src(), i18n.text("Each starts a new project in that workspace. All of it can go into a part."), .{}, .{ .gravity_x = 0.5, .font = dvui.Font.theme(.body), .color_text = .{ .color = ink.opacity(0.65) }, .margin = .{ .h = 12 } });
     const gap: f32 = 12;
     const card_w = @min(420, (width - gap) / 2);
