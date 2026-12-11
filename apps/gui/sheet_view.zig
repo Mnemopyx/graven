@@ -888,11 +888,12 @@ pub fn sheetView(v: u8) void {
                 .padding = .{ .x = 6 },
                 .background = true,
                 .color_fill = .{ .color = if (shown) dvui.themeGet().focus else if (c == 0) app.colors.titlebar.opacity(0.5) else app.colors.titlebar.opacity(0) },
-                .border = if (selected) .all(1) else .{ .x = if (c == 0) 0 else 1 },
-                .color_border = .{ .color = if (selected) dvui.themeGet().focus else app.colors.edge.opacity(0.3) },
+                .border = .{ .x = if (c == 0) 0 else 1 },
+                .color_border = .{ .color = app.colors.edge.opacity(0.3) },
                 .id_extra = c,
             });
             defer cell.deinit();
+            if (selected) selectionRing(cell.data());
             dvui.labelNoFmt(@src(), label, .{}, .{ .font = head_font, .gravity_y = 0.5, .padding = .{}, .color_text = if (unused) .{ .color = app.colors.overflow } else if (shown) .{ .color = app.colors.paper } else null });
             for (dvui.events()) |*e| {
                 if (!dvui.eventMatchSimple(e, cell.data())) continue;
@@ -989,11 +990,12 @@ pub fn sheetView(v: u8) void {
                 // shade apart; the selected cell ringed.
                 .background = true,
                 .color_fill = .{ .color = if (c == 0) app.colors.titlebar.opacity(0.5) else if (in_block) dvui.themeGet().focus.opacity(0.14) else if (sh.texts and c - 1 == @min(sh.shown, sh.columnCount() -| 1)) dvui.themeGet().focus.opacity(0.06) else app.colors.paper.opacity(0) },
-                .border = if (selected) .all(1) else .{ .x = if (c == 0) 0 else 1 },
-                .color_border = .{ .color = if (selected) dvui.themeGet().focus else app.colors.edge.opacity(0.15) },
+                .border = .{ .x = if (c == 0) 0 else 1 },
+                .color_border = .{ .color = app.colors.edge.opacity(0.15) },
                 .id_extra = (r << 8) + c,
             });
             defer cell.deinit();
+            if (selected) selectionRing(cell.data());
             const rs = cell.data().contentRectScale();
             const value_cell = c > 0 and sh.measure(c - 1).kind != .markup;
             if (in_merge) |gi| {
@@ -1683,3 +1685,17 @@ pub const handlers_sheet = [_]app.ButtonHandler{
         }
     }.f),
 };
+
+/// The chosen cell's ring (the owner, 2026-12-11: moving it must not
+/// nudge the cells): drawn inside the cell's own rectangle over its
+/// background, never as a border, so every cell keeps its size.
+fn selectionRing(wd: *dvui.WidgetData) void {
+    const r = wd.borderRectScale().r;
+    const ns = dvui.windowNaturalScale();
+    const t = 2 * ns;
+    const x0 = r.x + t / 2;
+    const y0 = r.y + t / 2;
+    const x1 = r.x + r.w - t / 2;
+    const y1 = r.y + r.h - t / 2;
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } } }, .{ .thickness = t, .color = .{ .color = dvui.themeGet().focus }, .closed = true });
+}
