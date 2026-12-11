@@ -10,11 +10,11 @@
 
 /// What a use case opens.
 pub const Starter = enum {
-    /// examples/eurorack.graven, as an untitled copy.
+    /// examples/eurorack.gnf, as an untitled copy.
     front_panel,
-    /// examples/hex-tiles.graven, as an untitled copy.
+    /// examples/hex-tiles.gnf, as an untitled copy.
     game_tiles,
-    /// examples/hp15c.graven, as an untitled copy.
+    /// examples/hp15c.gnf, as an untitled copy.
     keypad,
     /// A new part with a clock face and a gauge (GRAVEN_SAMPLE=dial).
     dial,

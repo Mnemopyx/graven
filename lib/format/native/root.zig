@@ -31,23 +31,25 @@ const core = @import("graven_core");
 
 pub const info: core.FormatInfo = .{
     .id = "native",
-    .name = "Graven file",
+    .name = "Graven native format",
     .description = "Graven's own file: a file's records (sheets, sketches, flows, spaces, styles, plans) and its action log, machine-independent binary. Holds no OCCT 3D geometry: zparades makes it again on opening.",
-    .extensions = &.{".graven"},
-    .media_type = "application/x-graven",
+    .extensions = &.{".gnf"},
+    .media_type = "application/x-graven-gnf",
     .reads = true,
     .writes = true,
 };
 
-/// Replaying op logs older files hold (`legacy.zig`).
-pub const legacy = @import("legacy.zig");
 pub const file = @import("file.zig");
 
 const std = @import("std");
 const model = @import("graven_layout").model;
 const Allocator = std.mem.Allocator;
 
-pub const magic = "GRAVEN\x00\x01";
+/// "GNF", then bytes a text-mode transfer would change (CR LF, ^Z, LF, as
+/// PNG's), then the format's major version. `.gnf` files (magic
+/// "GRAVEN\0\1") are not read: support for them was dropped before 1.0
+/// (the owner, 2026-12-11).
+pub const magic = "GNF\r\n\x1a\n\x01";
 
 /// The model block's type and the version written.
 pub const model_block = "MODL".*;
@@ -440,7 +442,7 @@ pub fn checksum(bytes: []const u8) u32 {
 
 /// The model held in a model block's payload, in a new model's arena.
 pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
-    var m = try decodeModelBlockKeepingRoots(gpa, b);
+    var m = try decodeModelBlockAs(gpa, b, true);
     errdefer m.deinit();
     // An older document's own panels for its workspaces' loose objects.
     m.upgradeRoots() catch |err| switch (err) {
@@ -450,14 +452,7 @@ pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
     return m;
 }
 
-/// As `decodeModelBlock`, but an older document's own panels for its
-/// workspaces are left as they were (see `legacy.zig`): for replaying an
-/// op log written then, after which `Model.upgradeRoots` is called.
-pub fn decodeModelBlockKeepingRoots(gpa: Allocator, b: Block) Error!model.Model {
-    return decodeModelBlockAs(gpa, b, true);
-}
-
-/// As `decodeModelBlockKeepingRoots`; `upgrade`: a document without
+/// As `decodeModelBlock`; `upgrade`: a document without
 /// processes or plans given them (an older file's). A snapshot in an
 /// op log is not upgraded: what it holds is as the session had it, and
 /// the ops after it number new objects from where it left off.
@@ -527,19 +522,6 @@ fn decodeModelBlockAs(gpa: Allocator, b: Block, upgrade: bool) Error!model.Model
         else => {},
     };
     return m;
-}
-
-/// As `decode`, keeping an older document's own panels for its
-/// workspaces (see `decodeModelBlockKeepingRoots`).
-pub fn decodeKeepingRoots(gpa: Allocator, bytes: []const u8) Error!model.Model {
-    if (bytes.len < magic.len or !std.mem.eql(u8, bytes[0..magic.len], magic)) return error.BadFile;
-    var i: usize = magic.len;
-    while (i < bytes.len) {
-        const b = try readBlock(bytes, i);
-        i = b.end;
-        if (std.mem.eql(u8, &b.kind, &model_block)) return decodeModelBlockKeepingRoots(gpa, b);
-    }
-    return error.NoModel;
 }
 
 /// Reads a native file into a new model, its strings and lists in the
@@ -1056,6 +1038,5 @@ test "the saved model's format matches schema.txt (zig build schema writes it ag
 
 
 test {
-    _ = legacy;
     _ = file;
 }

@@ -23,7 +23,7 @@ mkdir -p "$d/examples"
 for f in "$pre"/inst/bin/*; do case $f in *-test) ;; *) cp "$f" "$d/" ;; esac; done
 cp -r fonts "$d/fonts"
 # The example parts (read-only), their fonts and keycap models.
-cp examples/*.graven "$d/examples/"
+cp examples/*.gnf "$d/examples/"
 cp -r examples/fonts examples/keycaps "$d/examples/"
 cp -r examples/figures "$d/examples/"
 cp packaging/linux/README.md "$d/"

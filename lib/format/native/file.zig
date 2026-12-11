@@ -6,7 +6,6 @@
 const std = @import("std");
 const layout = @import("graven_layout");
 const native = @import("root.zig");
-const legacy = @import("legacy.zig");
 const history = layout.history;
 const model = layout.model;
 const constrain = layout.constrain;
@@ -17,10 +16,6 @@ const Op = history.Op;
 const Error = history.Error;
 const Limits = history.Limits;
 const Allocator = std.mem.Allocator;
-const LegacyEntry = history.LegacyEntry;
-const LegacySegment = history.LegacySegment;
-const LegacyOp = history.LegacyOp;
-const applyLegacy = history.applyLegacy;
 const applyOnly = history.applyOnly;
 const copyOp = history.copyOp;
 const apply = history.apply;
@@ -51,8 +46,7 @@ const testing = std.testing;
 
 pub const segment_block = "OPSG".*;
 pub const trailer_block = "TRLR".*;
-/// 3: parents are workspaces or panels (2026-11-24); older segments are
-/// read as `LegacySegment`.
+/// The segments' and trailers' version: the only one read.
 const segment_version: u16 = 3;
 
 /// Who writes: one run of an app. A new run is a new writer, so a crashed
@@ -119,7 +113,7 @@ pub fn readMeta(a: Allocator, bytes: []const u8) ?Meta {
     while (i < bytes.len) {
         const b = native.readBlock(bytes, i) catch break;
         if (std.mem.eql(u8, &b.kind, &segment_block)) {
-            pending = if (b.version >= segment_version) native.decodeValue(a, Meta, b.payload) catch null else null;
+            pending = if (b.version == segment_version) native.decodeValue(a, Meta, b.payload) catch null else null;
         } else if (std.mem.eql(u8, &b.kind, &trailer_block)) {
             if (pending) |p| meta = p;
             pending = null;
@@ -156,22 +150,16 @@ fn trailerBytes(t: Trailer) [trailer_len]u8 {
 }
 
 fn readTrailer(version: u16, p: []const u8) ?Trailer {
-    if (p.len < 32) return null;
-    var t: Trailer = .{
+    if (version != segment_version or p.len < trailer_len) return null;
+    return .{
         .segment_at = std.mem.readInt(u64, p[0..8], .little),
         .segment_len = std.mem.readInt(u64, p[8..16], .little),
         .segment_crc = std.mem.readInt(u32, p[16..20], .little),
         .previous = std.mem.readInt(u32, p[20..24], .little),
         .log_len = std.mem.readInt(u64, p[24..32], .little),
-        // Version 1 wrote only saves.
-        .saved = true,
+        .saved = std.mem.readInt(u32, p[32..36], .little) & 1 != 0,
+        .writer = p[36..52].*,
     };
-    if (version >= 2) {
-        if (p.len < trailer_len) return null;
-        t.saved = std.mem.readInt(u32, p[32..36], .little) & 1 != 0;
-        t.writer = p[36..52].*;
-    }
-    return t;
 }
 
 /// A file as this history last wrote or opened it, to append to it and to
@@ -409,47 +397,21 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     var unsaved: ?Unsaved = null;
     var views: []const u8 = &.{};
     var meta: Meta = .{};
-    // An older log (see `LegacyOp`), replayed as it was written.
-    var old_log: std.ArrayList(LegacyEntry) = .empty;
-    defer old_log.deinit(gpa);
-    var old_pending: ?LegacySegment = null;
-    var is_old = false;
     while (i < bytes.len) {
         const b = native.readBlock(bytes, i) catch {
             damaged = true;
             break;
         };
         if (std.mem.eql(u8, &b.kind, &segment_block)) {
-            if (b.version < segment_version) {
-                // Older segments only before newer ones: a file is written
-                // whole again once read.
-                if (h.log.items.len > 0) {
-                    damaged = true;
-                    break;
-                }
-                is_old = true;
-                old_pending = if (b.version < 2)
-                    .{ .entries = native.decodeValue(a, []const LegacyEntry, b.payload) catch {
-                        damaged = true;
-                        break;
-                    } }
-                else
-                    native.decodeValue(a, LegacySegment, b.payload) catch {
-                        damaged = true;
-                        break;
-                    };
-                const os = old_pending.?;
-                pending = .{ .writer = os.writer, .device = os.device, .time = os.time, .tool = os.tool, .first = os.first, .views = os.views };
-            } else {
-                if (is_old) {
-                    damaged = true;
-                    break;
-                }
-                pending = native.decodeValue(a, Segment, b.payload) catch {
-                    damaged = true;
-                    break;
-                };
+            // Segments of another version (an older file's): not read.
+            if (b.version != segment_version) {
+                damaged = true;
+                break;
             }
+            pending = native.decodeValue(a, Segment, b.payload) catch {
+                damaged = true;
+                break;
+            };
             pending_at = i;
         } else if (std.mem.eql(u8, &b.kind, &trailer_block)) {
             const t = readTrailer(b.version, b.payload) orelse {
@@ -460,8 +422,8 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
                 damaged = true;
                 break;
             };
-            const n_entries = if (old_pending) |os| os.entries.len else seg.entries.len;
-            const log_len = if (is_old) old_log.items.len else h.log.items.len;
+            const n_entries = seg.entries.len;
+            const log_len = h.log.items.len;
             const fits = t.segment_at == pending_at and t.previous == previous and seg.first <= log_len and
                 t.log_len == seg.first + n_entries and t.segment_at + t.segment_len <= bytes.len and
                 native.checksum(bytes[@intCast(t.segment_at)..@intCast(t.segment_at + t.segment_len)]) == t.segment_crc;
@@ -469,14 +431,8 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
                 damaged = true;
                 break;
             }
-            if (old_pending) |os| {
-                old_log.shrinkRetainingCapacity(@intCast(seg.first));
-                try old_log.appendSlice(gpa, os.entries);
-                old_pending = null;
-            } else {
-                h.log.shrinkRetainingCapacity(@intCast(seg.first));
-                try h.log.appendSlice(gpa, seg.entries);
-            }
+            h.log.shrinkRetainingCapacity(@intCast(seg.first));
+            try h.log.appendSlice(gpa, seg.entries);
             if (seg.views.len > 0) views = seg.views;
             meta = .{ .read_only = seg.read_only, .title = seg.title, .description = seg.description };
             pending = null;
@@ -498,28 +454,6 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     if (damaged) file.appendable = false;
     file.entries = h.log.items.len;
     file.unsaved = unsaved != null;
-    if (is_old) {
-        // The older log replayed as written, then the workspaces' own
-        // panels taken away. What was read becomes the checkpoint: undo
-        // starts from here, and the next write is the whole file.
-        var m = try native.decodeKeepingRoots(gpa, h.checkpoint);
-        errdefer m.deinit();
-        for (old_log.items) |e| applyLegacy(&m, e.op) catch {
-            damaged = true;
-            break;
-        };
-        try m.upgradeRoots();
-        m.revision = 1;
-        const fresh = try native.encode(gpa, &m);
-        gpa.free(h.checkpoint);
-        h.checkpoint = fresh;
-        h.log.clearRetainingCapacity();
-        h.next_step = 1;
-        h.saved = .{ .len = 0, .last = 0 };
-        h.file = .{ .len = 0, .appendable = false };
-        h.stable = 0;
-        return .{ .model = m, .history = h, .damaged = damaged, .views = views };
-    }
     var m = try native.decode(gpa, h.checkpoint);
     errdefer m.deinit();
     var max_step: u32 = 0;

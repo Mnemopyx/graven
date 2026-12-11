@@ -40,6 +40,7 @@ test "every format says what it is, and is found by its extension" {
         try std.testing.expect(f.name.len > 0 and f.description.len > 0 and f.extensions.len > 0);
         try std.testing.expectEqualStrings(f.id, byId(f.id).?.id);
     }
-    try std.testing.expectEqualStrings("native", ofPath("Keypad.GRAVEN").?.id);
+    try std.testing.expectEqualStrings("native", ofPath("Keypad.GNF").?.id);
+    try std.testing.expect(ofPath("keypad.graven") == null);
     try std.testing.expectEqualStrings(".gxf", byId("export").?.extension());
 }

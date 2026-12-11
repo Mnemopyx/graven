@@ -1,7 +1,7 @@
 //! A Graven project (the owner, 2026-11-28): the top level, above parts. A
 //! project is a folder holding a project file, `graven-project.toml`, at
 //! its root: the project's metadata (name, description, authors, licence,
-//! version), its parts (each a `.graven` file, one part each), the other
+//! version), its parts (each a `.gnf` file, one part each), the other
 //! files that go with it (fonts, images), and links to files distributed
 //! separately (by URI: a font that may not or need not be shipped with it),
 //! each pinned by its SHA-256 so what is fetched is what was meant.
@@ -16,7 +16,7 @@
 //!     licence = "CC-BY-4.0"
 //!
 //!     [parts.keypad]
-//!     file = "keypad.graven"
+//!     file = "keypad.gnf"
 //!
 //!     [files.inter-medium]
 //!     path = "fonts/Inter-Medium.otf"
@@ -478,10 +478,10 @@ test "a project file read and written again keeps its metadata, parts, files, li
         \\version = "0.1"
         \\
         \\[parts.keypad]
-        \\file = "parts/keypad.graven"
+        \\file = "parts/keypad.gnf"
         \\
         \\[parts.plate]
-        \\file = "parts/plate.graven"
+        \\file = "parts/plate.gnf"
         \\description = "Engraved"
         \\
         \\[files.inter-medium]
@@ -505,7 +505,7 @@ test "a project file read and written again keeps its metadata, parts, files, li
     try testing.expectEqualStrings("Calculator front", p.name);
     try testing.expectEqual(2, p.authors.len);
     try testing.expectEqual(2, p.parts.items.len);
-    try testing.expectEqualStrings("parts/plate.graven", p.parts.items[1].file);
+    try testing.expectEqualStrings("parts/plate.gnf", p.parts.items[1].file);
     try testing.expectEqualStrings("Engraved", p.parts.items[1].description);
     try testing.expectEqual(Role.font, p.files.items[0].role);
     try testing.expectEqualStrings("https://example.com/SomeFont.otf", p.links.items[0].uri);
@@ -523,11 +523,11 @@ test "a project file read and written again keeps its metadata, parts, files, li
 test "parts added by file get unique keys" {
     var p: Project = .init(testing.allocator);
     defer p.deinit();
-    _ = try p.addPart("parts/Key Pad.graven");
-    _ = try p.addPart("other/key-pad.graven");
+    _ = try p.addPart("parts/Key Pad.gnf");
+    _ = try p.addPart("other/key-pad.gnf");
     try testing.expectEqualStrings("key-pad", p.parts.items[0].key);
     try testing.expectEqualStrings("key-pad-2", p.parts.items[1].key);
-    try testing.expectEqual(@as(?usize, 1), p.partOf("other/key-pad.graven"));
+    try testing.expectEqual(@as(?usize, 1), p.partOf("other/key-pad.gnf"));
 }
 
 test "a linked file is kept by its hash, checked when read back, and a changed one refused" {

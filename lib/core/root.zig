@@ -26,7 +26,7 @@ pub const FormatInfo = struct {
     name: []const u8,
     /// A sentence on what it holds and what Graven uses it for.
     description: []const u8,
-    /// Extensions, the default first, with the dot (".graven").
+    /// Extensions, the default first, with the dot (".gnf").
     extensions: []const []const u8,
     /// Its media (MIME) type, "" when it has none.
     media_type: []const u8 = "",

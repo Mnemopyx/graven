@@ -25,7 +25,6 @@ const std = @import("std");
 const model = @import("model.zig");
 const native = @import("graven_format_native");
 const constrain = @import("constrain.zig");
-const legacy = @import("graven_format_native").legacy;
 const Model = model.Model;
 const Allocator = std.mem.Allocator;
 
@@ -113,82 +112,6 @@ pub const Op = blk: {
 };
 
 pub const Error = Model.Error || native.Error;
-
-// Logs written before workspaces held containers directly (segment version
-// 2 and older; 2026-11-24): a content layout's or a grid's parent was a
-// panel's index (a workspace's own panel among them), and Make panel took
-// loose line art. Such a log is read with these types and replayed by
-// `applyLegacy` (see `legacy.zig`).
-
-pub const legacy_actions = actions ++ [_][:0]const u8{"makePanel"};
-
-pub fn LegacyArgs(comptime name: []const u8) type {
-    if (std.mem.eql(u8, name, "makePanel")) return struct { usize, usize };
-    const A = Args(name);
-    const fields = @typeInfo(A).@"struct".field_types;
-    var types: [fields.len]type = undefined;
-    for (fields, &types) |f, *t| t.* = if (f == model.Parent) usize else f;
-    return @Tuple(&types);
-}
-
-pub const LegacyOp = blk: {
-    @setEvalBranchQuota(200_000);
-    var names: [legacy_actions.len + 1][]const u8 = undefined;
-    var types: [legacy_actions.len + 1]type = undefined;
-    for (legacy_actions, 0..) |a, i| {
-        names[i] = a;
-        types[i] = LegacyArgs(a);
-    }
-    names[legacy_actions.len] = "snapshot";
-    types[legacy_actions.len] = []const u8;
-    const Tags = @Enum(u16, .exhaustive, &names, &std.simd.iota(u16, names.len));
-    break :blk @Union(.auto, Tags, &names, &types, &@splat(.{}));
-};
-
-pub const LegacyEntry = struct {
-    op: LegacyOp,
-    step: u32,
-    size: u32 = 0,
-};
-
-pub const LegacySegment = struct {
-    writer: [16]u8 = @splat(0),
-    device: []const u8 = "",
-    time: i64 = 0,
-    tool: []const u8 = "",
-    first: u64 = 0,
-    entries: []const LegacyEntry = &.{},
-    views: []const u8 = &.{},
-};
-
-/// Applies an op of an older log to a model read with its workspaces' own
-/// panels kept (see `legacy.zig`), then solves its constraints.
-pub fn applyLegacy(m: *Model, op: LegacyOp) Error!void {
-    switch (op) {
-        .snapshot => |bytes| {
-            const next = try native.decodeKeepingRoots(m.arena.child_allocator, bytes);
-            const rev = m.revision;
-            m.deinit();
-            m.* = next;
-            m.revision = rev + 1;
-        },
-        .startCanvas => |args| _ = try legacy.startCanvas(m, args[0]),
-        .addFrame => |args| _ = try legacy.addFrame(m, args[0], args[1]),
-        .makePanel => |args| _ = try legacy.makePanel(m, args[0], args[1]),
-        .releasePanel => |args| _ = try legacy.releasePanel(m, args[0]),
-        inline else => |args, tag| {
-            @setEvalBranchQuota(100_000);
-            const A = Args(@tagName(tag));
-            var conv: A = undefined;
-            inline for (0..args.len) |k| {
-                conv[k] = if (@TypeOf(conv[k]) == model.Parent) .{ .panel = args[k] } else args[k];
-            }
-            try applyOnly(m, @unionInit(Op, @tagName(tag), conv));
-        },
-    }
-    try m.syncSheets();
-    try constrain.solve(m, m.arena.child_allocator, null);
-}
 
 /// Applies op `op` to `m`, then solves its constraints, so what they
 /// constrain follows (see `constrain`).

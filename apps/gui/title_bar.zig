@@ -352,7 +352,7 @@ fn menu() ?dvui.App.Result {
         }
         // The example documents (examples/, from where Graven was started),
         // each opened as an untitled copy.
-        inline for (.{ .{ "menu.file.example-pc-keyboard", "examples/pc-keyboard.graven" }, .{ "menu.file.example-hp15c", "examples/hp15c.graven" } }, 0..) |ex, k| {
+        inline for (.{ .{ "menu.file.example-pc-keyboard", "examples/pc-keyboard.gnf" }, .{ "menu.file.example-hp15c", "examples/hp15c.gnf" } }, 0..) |ex, k| {
             if (app.tmenuE(@src(), ex[0], null, .{}, .{ .expand = .horizontal, .id_extra = k }) != null) {
                 app.leave(.{ .example = ex[1] });
                 m.close();

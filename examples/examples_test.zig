@@ -24,7 +24,7 @@ fn panelNamed(m: *const layout.Model, name: []const u8) !usize {
 }
 
 test "the PC keyboard: 104 keys in 22.5 × 6.5 u, nothing overflowing, its legends one a slot" {
-    var o = try open(@embedFile("pc-keyboard.graven"));
+    var o = try open(@embedFile("pc-keyboard.gnf"));
     defer close(&o);
     const m = &o.model;
     const p = try panelNamed(m, "PC keyboard (ANSI 104)");
@@ -52,7 +52,7 @@ test "the PC keyboard: 104 keys in 22.5 × 6.5 u, nothing overflowing, its legen
 }
 
 test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legends and CLEAR, fabrication layers" {
-    var o = try open(@embedFile("hp15c.graven"));
+    var o = try open(@embedFile("hp15c.gnf"));
     defer close(&o);
     const m = &o.model;
     const plate = try panelNamed(m, "HP-15C plate");
@@ -99,7 +99,7 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
 }
 
 test "a key sized outside the key prototype's rules is flagged, not refused" {
-    var o = try open(@embedFile("pc-keyboard.graven"));
+    var o = try open(@embedFile("pc-keyboard.gnf"));
     defer close(&o);
     const m = &o.model;
     const p = try panelNamed(m, "PC keyboard (ANSI 104)");
@@ -122,7 +122,7 @@ test "a key sized outside the key prototype's rules is flagged, not refused" {
 
 test "the keyboard saved and read back lays out and exports exactly the same" {
     const gpa = testing.allocator;
-    var o = try open(@embedFile("pc-keyboard.graven"));
+    var o = try open(@embedFile("pc-keyboard.gnf"));
     defer close(&o);
     const m = &o.model;
     const p = try panelNamed(m, "PC keyboard (ANSI 104)");
@@ -151,7 +151,7 @@ test "the keyboard saved and read back lays out and exports exactly the same" {
 const manufacture = layout.model.manufacture;
 
 test "the HP-15C opens with its fabrication as a plan: both panels, of PLA, one print in the layers' colours, nothing to warn of" {
-    var o = try open(@embedFile("hp15c.graven"));
+    var o = try open(@embedFile("hp15c.gnf"));
     defer close(&o);
     const m = &o.model;
     try testing.expectEqual(1, m.plans.items.len);
@@ -170,7 +170,7 @@ test "the HP-15C opens with its fabrication as a plan: both panels, of PLA, one 
 }
 
 test "a plan's colour is what the part is made in; one the process cannot give is flagged; undone" {
-    var o = try open(@embedFile("hp15c.graven"));
+    var o = try open(@embedFile("hp15c.gnf"));
     defer close(&o);
     const m = &o.model;
     const h = &o.history;
@@ -219,7 +219,7 @@ test "a plan's colour is what the part is made in; one the process cannot give i
 }
 
 test "an aluminium plate waterjet cut, then engraved: unsuited and doubtful orders flagged, never refused" {
-    var o = try open(@embedFile("hp15c.graven"));
+    var o = try open(@embedFile("hp15c.gnf"));
     defer close(&o);
     const m = &o.model;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -262,7 +262,7 @@ test "an aluminium plate waterjet cut, then engraved: unsuited and doubtful orde
 
 test "plans and materials are saved and read back as they were, not upgraded again" {
     const gpa = testing.allocator;
-    var o = try open(@embedFile("hp15c.graven"));
+    var o = try open(@embedFile("hp15c.gnf"));
     defer close(&o);
     const m = &o.model;
     const bytes = try layout.native.encode(gpa, m);
@@ -276,7 +276,7 @@ test "plans and materials are saved and read back as they were, not upgraded aga
 }
 
 test "an operation checked on its own: the plate waterjet cut, its outline and holes only, a kerf path round each" {
-    var o = try open(@embedFile("hp15c.graven"));
+    var o = try open(@embedFile("hp15c.gnf"));
     defer close(&o);
     const m = &o.model;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -314,7 +314,7 @@ test "an operation checked on its own: the plate waterjet cut, its outline and h
 
 test "the keyboard is six tracks, one a row, laid out in advance, each its own flow" {
     const gpa = testing.allocator;
-    var o = try open(@embedFile("pc-keyboard.graven"));
+    var o = try open(@embedFile("pc-keyboard.gnf"));
     defer close(&o);
     const m = &o.model;
     const p = try panelNamed(m, "PC keyboard (ANSI 104)");
@@ -354,7 +354,7 @@ test "the keyboard is six tracks, one a row, laid out in advance, each its own f
 
 test "a track at an angle placement cannot set yet is flagged, and placed as the nearest axis" {
     const gpa = testing.allocator;
-    var o = try open(@embedFile("pc-keyboard.graven"));
+    var o = try open(@embedFile("pc-keyboard.gnf"));
     defer close(&o);
     const m = &o.model;
     const p = try panelNamed(m, "PC keyboard (ANSI 104)");

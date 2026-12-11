@@ -160,10 +160,10 @@ test "a document's folders: beside it, then the shared one, once each" {
     defer arena.deinit();
     const a = arena.allocator();
     if (platform.env("GRAVEN_FONTS") != null) return;
-    const dirs = try dirsFor(a, std.testing.io, "examples/hp15c.graven");
+    const dirs = try dirsFor(a, std.testing.io, "examples/hp15c.gnf");
     try std.testing.expectEqual(@as(usize, 2), dirs.len);
     try std.testing.expectEqualStrings("examples/fonts", dirs[0]);
     try std.testing.expectEqualStrings("fonts", dirs[1]);
-    try std.testing.expectEqual(@as(usize, 1), (try dirsFor(a, std.testing.io, "doc.graven")).len);
+    try std.testing.expectEqual(@as(usize, 1), (try dirsFor(a, std.testing.io, "doc.gnf")).len);
     try std.testing.expectEqual(@as(usize, 1), (try dirsFor(a, std.testing.io, null)).len);
 }

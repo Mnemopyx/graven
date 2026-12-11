@@ -631,7 +631,7 @@ fn namePart() void {
         var nb: [32]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "Part {d}", .{n}) catch return;
         // Taken when an open part has that name, or the file it gives
-        // ("Part 1": part-1.graven) once kept in the project.
+        // ("Part 1": part-1.gnf) once kept in the project.
         var kb: [64]u8 = undefined;
         const key = graven_project.keyFrom(&kb, name);
         const taken = for (0..doc.open_parts.items.len) |i| {
@@ -1005,7 +1005,7 @@ fn pathInside(dir: []const u8, path: []const u8) bool {
 
 /// The current part kept in the project's folder: a new part, or one
 /// brought in from elsewhere (`copy_in`), written there at once beside the
-/// project file as `<stem>.graven` (`stem` or its name), what it used
+/// project file as `<stem>.gnf` (`stem` or its name), what it used
 /// brought in with it, and listed in the project file; from then on it is
 /// autosaved. A part already in the folder is only listed.
 pub fn keepPartInProject(stem_hint: ?[]const u8) void {
@@ -1282,7 +1282,7 @@ fn saveProjectTo(dir_in: []const u8) void {
         "The project is saved. ");
 }
 
-/// `<dir>/<stem>.graven`, or with " 2", " 3" … after the stem when a file
+/// `<dir>/<stem>.gnf`, or with " 2", " 3" … after the stem when a file
 /// of that name is there already. From `a`.
 fn freePartName(a: std.mem.Allocator, dir: []const u8, stem: []const u8) ?[]const u8 {
     var k: usize = 1;
@@ -2570,7 +2570,7 @@ const Example = struct {
     description: []const u8,
 };
 
-/// The examples (`examples/*.graven`, from where Graven was started), by
+/// The examples (`examples/*.gnf`, from where Graven was started), by
 /// title; read once, when first asked for. From the gpa, for the run.
 var examples_read = false;
 var examples_list: []Example = &.{};
@@ -3827,7 +3827,7 @@ fn frame() !dvui.App.Result {
         }
     }
     if (desktop.take()) |s| applyDesktop(dvui.currentWindow(), s);
-    // `graven-gui file.graven` opens that document.
+    // `graven-gui file.gnf` opens that document.
     if (!opened_arg) {
         opened_arg = true;
         if (dvui.App.main_init) |mi| {
@@ -3862,7 +3862,7 @@ fn frame() !dvui.App.Result {
             if (canvas_prompt) createCanvas(.mm);
             // The two keyboards are example files (examples/, from the
             // repository's root), opened as untitled copies.
-            if (std.mem.eql(u8, which, "hp15c")) openExample("examples/hp15c.graven") else if (std.mem.eql(u8, which, "keyboard")) openExample("examples/pc-keyboard.graven") else if (std.mem.eql(u8, which, "text")) _ = loadText() catch {} else if (std.mem.eql(u8, which, "sketch")) samples.loadSketchSample() else if (std.mem.eql(u8, which, "diameters")) samples.loadDiametersSample() else if (std.mem.eql(u8, which, "sketch-panel")) samples.loadSketchPanelSample() else if (std.mem.eql(u8, which, "sketch-texts")) {
+            if (std.mem.eql(u8, which, "hp15c")) openExample("examples/hp15c.gnf") else if (std.mem.eql(u8, which, "keyboard")) openExample("examples/pc-keyboard.gnf") else if (std.mem.eql(u8, which, "text")) _ = loadText() catch {} else if (std.mem.eql(u8, which, "sketch")) samples.loadSketchSample() else if (std.mem.eql(u8, which, "diameters")) samples.loadDiametersSample() else if (std.mem.eql(u8, which, "sketch-panel")) samples.loadSketchPanelSample() else if (std.mem.eql(u8, which, "sketch-texts")) {
                 samples.sample_texts = true;
                 samples.loadSketchPanelSample();
             } else if (std.mem.eql(u8, which, "interface")) {
@@ -3876,7 +3876,7 @@ fn frame() !dvui.App.Result {
             } else if (std.mem.eql(u8, which, "drawing-panel")) samples.loadDrawingPanelSample() else if (std.mem.eql(u8, which, "transforms")) samples.loadTransformsSample() else if (std.mem.eql(u8, which, "faults")) samples.loadFaultsSample() else if (std.mem.eql(u8, which, "array")) samples.loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
                 samples.sample_sketch_space = true;
             } else if (std.mem.eql(u8, which, "keycap-sketch") or std.mem.eql(u8, which, "keycap-tile")) {
-                openExample("examples/pc-keyboard.graven");
+                openExample("examples/pc-keyboard.gnf");
                 samples.sample_keycap_sketch = true;
                 samples.sample_keycap_tile = std.mem.eql(u8, which, "keycap-tile");
             } else if (std.mem.eql(u8, which, "objects")) {
@@ -4124,7 +4124,7 @@ var after_save: ?Pending = null;
 var quit_now = false;
 
 /// The extension Graven's documents take.
-const doc_ext = ".graven";
+const doc_ext = ".gnf";
 
 fn setFilePath(path: ?[]const u8) void {
     // A document's fonts are found beside it from now on.
@@ -4224,7 +4224,7 @@ fn saveAs() void {
 var save_as_name: [std.fs.max_path_bytes]u8 = undefined;
 
 /// The name Save as offers: the file's own, or for a read-only file (only
-/// ever saved as another) "<name> copy.graven" beside it.
+/// ever saved as another) "<name> copy.gnf" beside it.
 fn saveAsName() []const u8 {
     const fp = doc.file_path orelse return "untitled" ++ doc_ext;
     if (!doc.hist.read_only) return fp;
@@ -4914,7 +4914,7 @@ pub fn openExample(path: []const u8) void {
 fn selfContainedName() []const u8 {
     const a = dvui.currentWindow().arena();
     const stem = std.fs.path.stem(doc.state.file_name);
-    const name = std.fmt.allocPrint(a, "{s}{s}", .{ if (stem.len > 0) stem else "part", doc_ext }) catch return "part.graven";
+    const name = std.fmt.allocPrint(a, "{s}{s}", .{ if (stem.len > 0) stem else "part", doc_ext }) catch return "part.gnf";
     const dir = exportDir();
     if (dir.len == 0) return name;
     return std.fs.path.join(a, &.{ dir, name }) catch name;
@@ -5308,7 +5308,7 @@ fn filePrompt(kind: FilePromptKind) void {
         .reference_part => "Refer to a part where it is",
         .add_file => "Add a file to the project (a font, an image …)",
         .add_link => "Link a file not shipped with the project (its web address)",
-        .open => "Open a part or a project (a .graven, a project's folder or its graven-project.toml)",
+        .open => "Open a part or a project (a .gnf, a project's folder or its graven-project.toml)",
         .save_as => "Save the document as",
         .import_text => importTitle(),
         .import_sheet => sheet_view.sheetImportTitle(),
@@ -22232,9 +22232,9 @@ fn openUseCase(k: usize) void {
     // project named after it, its starter the first part in it.
     if (!createProject(uc.title)) return;
     switch (uc.starter) {
-        .front_panel => leave(.{ .example = "examples/eurorack.graven" }),
-        .game_tiles => leave(.{ .example = "examples/hex-tiles.graven" }),
-        .keypad => leave(.{ .example = "examples/hp15c.graven" }),
+        .front_panel => leave(.{ .example = "examples/eurorack.gnf" }),
+        .game_tiles => leave(.{ .example = "examples/hex-tiles.gnf" }),
+        .keypad => leave(.{ .example = "examples/hp15c.gnf" }),
         .dial => {
             createCanvas(.mm);
             samples.sample_dial = true;
@@ -22537,7 +22537,7 @@ fn guideChapterOf(st: guides.Starter) ?usize {
 }
 
 /// The samples' step: chapter `ci`'s starter made in the new part, kept in
-/// the project as `<chapter key>.graven`, its making not undoable.
+/// the project as `<chapter key>.gnf`, its making not undoable.
 fn makeGuideStarter(ci: usize) void {
     const c = activeGuide().chapters[ci];
     starter_unfinished = true;

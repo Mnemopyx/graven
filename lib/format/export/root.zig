@@ -1,7 +1,7 @@
 //! Graven's export file, `.gxf` (`graven_format_export`; lib/format,
 //! docs/source-layout.md; the owner, 2026-12-11): a file's records with
 //! full 3D geometry in it, so a reader needs neither Graven nor zparades
-//! to get the 3D model (the native `.graven` holds none: zparades makes
+//! to get the 3D model (the native `.gnf` holds none: zparades makes
 //! it again). Load and store are not built yet: see README.md.
 
 const core = @import("graven_core");

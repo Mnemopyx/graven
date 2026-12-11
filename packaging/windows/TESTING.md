@@ -19,14 +19,14 @@ Nothing is installed: unzip anywhere (not inside `Program Files`) and run. Windo
 
 Double-click `graven-gui-log.bat` (best for testing), or `graven-gui.exe`. A console window opens beside the editor; please leave it open. Started from the .bat, Graven's messages go to `graven-log.txt`; started from the .exe, they show in the console.
 
-To open an example: File, Open, then `examples\hp15c.graven` or `examples\pc-keyboard.graven`. Or drag a `.graven` file onto the .bat or the .exe.
+To open an example: File, Open, then `examples\hp15c.gnf` or `examples\pc-keyboard.gnf`. Or drag a `.gnf` file onto the .bat or the .exe.
 
 From a command prompt in the folder:
 
 ```
-graven-gui.exe examples\hp15c.graven
-graven.exe export examples\hp15c.graven hp15c.svg
-graven.exe export examples\pc-keyboard.graven keyboard.3mf
+graven-gui.exe examples\hp15c.gnf
+graven.exe export examples\hp15c.gnf hp15c.svg
+graven.exe export examples\pc-keyboard.gnf keyboard.3mf
 ```
 
 ## What to try
@@ -34,7 +34,7 @@ graven.exe export examples\pc-keyboard.graven keyboard.3mf
 1. Start-up: the start screen, a new canvas in millimetres and in inches.
 2. Open both examples. Do the legends look right (no empty boxes for missing glyphs, the math on the HP-15C keys set properly)?
 3. Type: click into a track's text, type, use arrows, Home/End, Backspace, Ctrl+B and Ctrl+I, undo (Ctrl+Z) and redo.
-4. Save a document, close Graven, open it again. Try a folder and file name with spaces and non-English letters (for example `Документы\café.graven`).
+4. Save a document, close Graven, open it again. Try a folder and file name with spaces and non-English letters (for example `Документы\café.gnf`).
 5. Export from the editor and with `graven.exe`: SVG (open it in a browser) and 3MF (open it in a slicer such as Bambu Studio or PrusaSlicer).
 6. Screens: a high-DPI laptop screen at 150 % or 200 % scaling, and moving the window between two screens with different scaling. Is the text sharp, and is everything the right size?
 7. Keyboard layouts other than US, if you have them: do keys and shortcuts still do what they say?

@@ -138,7 +138,7 @@ pub var sample_fab = false;
 /// sheet, some of its German column filled in and shown: the interface's
 /// labels from a sheet.
 pub fn loadInterfaceSample() void {
-    app.openExample("examples/pc-keyboard.graven");
+    app.openExample("examples/pc-keyboard.gnf");
     sheet_view.makeInterfaceSheet();
     const id = doc.state.model.sheets.items[doc.state.model.sheets.items.len - 1].id;
     const de = [_][2][]const u8{
@@ -1307,8 +1307,8 @@ pub fn loadHexTilesSample() void {
         if (std.mem.eql(u8, c, "process")) doc.state.context = .{ .process = cutter };
         if (std.mem.eql(u8, c, "plan") and m.plans.items.len > 0) doc.state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
     }
-    // GRAVEN_SAVE=file.graven: the sample written there (as examples/
-    // hex-tiles.graven was made).
+    // GRAVEN_SAVE=file.gnf: the sample written there (as examples/
+    // hex-tiles.gnf was made).
     if (platform.env("GRAVEN_SAVE")) |path| _ = app.writeDocument(path);
     if (platform.env("GRAVEN_SKETCH_EDIT") != null) doc.sample_edit_home = app.act(.homeSpace, .{index}) catch null;
 }
@@ -1566,8 +1566,8 @@ pub fn loadEurorackSample() void {
         doc.state.context = .{ .plan = m.plans.items[m.plans.items.len - 1].id };
     };
     doc.state.view.fit = .{ .x0 = -10, .y0 = -5, .x1 = W + 10, .y1 = H + 5 };
-    // GRAVEN_SAVE=file.graven: the sample written there (as examples/
-    // eurorack.graven was made).
+    // GRAVEN_SAVE=file.gnf: the sample written there (as examples/
+    // eurorack.gnf was made).
     if (platform.env("GRAVEN_SAVE")) |path| _ = app.writeDocument(path);
 }
 

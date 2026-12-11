@@ -11,7 +11,7 @@ The owner opened an example from the repository, made a new sketch that had noth
 | What | File | Format | Holds |
 |---|---|---|---|
 | Project | `graven-project.toml` at the root of a project folder | TOML | Metadata, the list of parts, the files that go with them, links to files kept elsewhere |
-| Part | `<name>.graven` | Graven's native binary format | One document: its spaces (canvas, sketches), objects, styles, sheets, plans, image bytes, undo history, its views |
+| Part | `<name>.gnf` | Graven's native binary format | One document: its spaces (canvas, sketches), objects, styles, sheets, plans, image bytes, undo history, its views |
 | Project files | Anywhere in the folder (`fonts/`, `images/`, `keycaps/` …) | As they come (OTF/TTF, PNG/JPEG, STEP, licence texts) | Listed in the project file with role, SHA-256 and licence |
 | Linked files | Not in the project; fetched into `<cache>/links/<sha256>/<name>` | As they come | Fonts and other files that cannot or should not be shipped |
 | Exports | Wherever asked; a plan's go in a folder beside the part | SVG, 3MF, STEP (PDF planned) | What machines and services take; never read back as the design |
@@ -19,11 +19,11 @@ The owner opened an example from the repository, made a new sketch that had noth
 
 ## Project and parts (decided 2026-11-28, built)
 
-- **One instance holds several parts**, each its own `.graven` file with its own object tree, undo, autosave, selection and fonts. Split tabs can show different parts side by side. There is no implicit canvas: a new part asks whether to start with a canvas or a sketch.
+- **One instance holds several parts**, each its own `.gnf` file with its own object tree, undo, autosave, selection and fonts. Split tabs can show different parts side by side. There is no implicit canvas: a new part asks whether to start with a canvas or a sketch.
 - **The top level is the project**: a folder with `graven-project.toml` (agreed as "seems reasonable"). Named tables: `[project]` (name, description, authors, licence, version), `[parts.<key>]` (file, description), `[files.<key>]` (path, role, sha256, licence), `[links.<key>]` (uri, role, sha256, licence, note). Unknown keys are kept, so a hand-edited file survives a round trip.
-- **One project is open per window.** A `.graven` opened alone opens in the project whose folder it is in, or in an untitled project held in memory until Save project gives it a folder.
+- **One project is open per window.** A `.gnf` opened alone opens in the project whose folder it is in, or in an untitled project held in memory until Save project gives it a folder.
 - **Project metadata is saved with the project**, not in the parts: the home page writes it at once when the project has a folder.
-- **Parts sit at the project's root** (the owner, 2026-12-04), beside `graven-project.toml`. **Save project** writes each open part that has no file of its own (or was *loaded*, that is, copied in) to `<project>/<key>.graven` (with " 2", " 3" … when that name is taken), saves any other part that has changes where it already is, then writes the project file listing every part by its path relative to the folder. A read-only part is listed but never written; the status line counts any with changes. **Refer to a part** lists a part where it is, outside the folder if need be.
+- **Parts sit at the project's root** (the owner, 2026-12-04), beside `graven-project.toml`. **Save project** writes each open part that has no file of its own (or was *loaded*, that is, copied in) to `<project>/<key>.gnf` (with " 2", " 3" … when that name is taken), saves any other part that has changes where it already is, then writes the project file listing every part by its path relative to the folder. A read-only part is listed but never written; the status line counts any with changes. **Refer to a part** lists a part where it is, outside the folder if need be.
 - Not built: assemblies of parts; missing or mismatched links as Checks entries; editing a file's or link's role and licence on the home page.
 
 ## Fonts: by name, never embedded (built)
@@ -31,13 +31,13 @@ The owner opened an example from the repository, made a new sketch that had noth
 - A document names a font by family and style, never by file (`model.FontName`), so it opens alike on any machine that has the font.
 - Lookup order for a part: a `fonts/` folder beside it, then `<project>/fonts`, the folders of the project's font files, the cache folders of its fetched font links, then `$GRAVEN_FONTS` or `fonts/`, then installed fonts (`apps/fonts/folders.zig`; the CLI uses the same order).
 - A font the project may ship goes in its folder as a project file (the PC keyboard's Inter Medium and its OFL text). A font that should not be shipped is a link, by URI and SHA-256 (the HP-15C's STIX Two). A link without a hash is pinned to whatever is fetched first, and the project file is rewritten.
-- Font embedding permissions are indexed by the font search, but nothing embeds a font in a `.graven` or in an export's source. SVG exports carry outlines, not fonts.
+- Font embedding permissions are indexed by the font search, but nothing embeds a font in a `.gnf` or in an export's source. SVG exports carry outlines, not fonts.
 
 ## Images: embedded outside a project, linked inside one (decided and built 2026-12-04)
 
 The owner: a single file someone can use without unpacking is worth having, and a folder of assets lets files be swapped with ordinary tools, which could be dangerous. So both, by where the part is:
 
-- **A part in no project embeds its images**: reference images placed on a space (`Space.images`) and the image library image fills paint with (`Model.image_files`) keep their original PNG or JPEG bytes in the `.graven`.
+- **A part in no project embeds its images**: reference images placed on a space (`Space.images`) and the image library image fills paint with (`Model.image_files`) keep their original PNG or JPEG bytes in the `.gnf`.
 - **A part in a project links them**, by path (relative to the part's folder) and SHA-256, as 3D models are linked. Their bytes are not written into the part (`forSaving`); they are read from the file when the part opens, kept for the run by hash (`lib/layout/linked.zig`), and taken back from there after undo. An image imported or placed in a project is linked; one from outside the project's folder is copied into `<project>/images/` first. Each is listed in the project's files (role image, SHA-256). Save project links a part's embedded images the same way: written into `images/` (a file with the same bytes is reused), then linked, one step each.
 - **A swapped or missing file is never used silently.** On opening, each linked image whose file is missing or no longer matches its hash is left out (its fills show their flat tint; it is not made), and a notice lists them: "Hills (images/Hills.png): changed since it was linked, not used". **Use the files as they are now** takes the changed files as they stand (their hashes renewed, a step); **OK** leaves them out. The CLI prints the same as warnings.
 - An example opened as an untitled copy (File › Examples) embeds its images, being in no project.
@@ -56,7 +56,7 @@ The owner: a single file someone can use without unpacking is worth having, and 
 - Process profiles, materials and manufacturing plans are saved in the part.
 - Imported text records its source on the flow (URI, SHA-256, time); imported sheets do the same.
 
-## The `.graven` format and undo (built)
+## The `.gnf` format and undo (built)
 
 - A checkpoint (the document encoded at a point) followed by an operation log. Undo history is kept in the file, so undo still works after reopening.
 - A save normally **appends a segment** (the steps since the last write, then a trailer with checksums); it writes the whole file only when it has to (Save as, or a file changed elsewhere), beside it first and renamed over it, so there is never half a file.
@@ -84,13 +84,13 @@ Trade-offs:
 - **Opening replays the program.** OCCT-heavy parts cost time on open, so results are cached by a hash of each op's inputs. The cache is never saved in the part.
 - **Determinism.** The same program must give the same result across OCCT versions and platforms. Each new OCCT version is tested by rebuilding the examples and comparing them. Extension features already have to be deterministic.
 - **Lock-in trap.** Importing into Graven becomes easy, but other software can't read an action program, so getting Graven files out becomes hard. To consider: an opt-in save or export mode that embeds the final evaluated geometry (3D as STEP, 2D as flat paths) beside the program. It would be marked derived and stamped with its input hash, and Graven ignores it and rebuilds on open. It is a deliberate exception to "derived data is never saved".
-- **File names (tentative, open).** The owner suggested two formats: `.gnf` (Graven native format) for the action program and `.gxf` (Graven export format) for the mode with embedded geometry. Parts are `.graven` today. The `.gxf` extension is already used, by Geosoft's grid exchange format and by SMPTE's GXF video format. One shape for the export: a plain zip container like 3MF, holding the actions, STEP, SVG and a manifest.
+- **File names (decided, the owner 2026-12-11).** `.gnf` (Graven native format, `lib/format/native`, magic `GNF\r\n\x1a\n\x01`) is the native file; `.graven` files are no longer read (support dropped before 1.0) and the examples were written again as `.gnf`. `.gxf` (Graven export format, `lib/format/export`) holds embedded geometry; not built yet. The `.gxf` extension is already used, by Geosoft's grid exchange format and by SMPTE's GXF video format. One shape for the export: a plain zip container like 3MF, holding the actions, STEP, SVG and a manifest.
 - **Open:** how the checkpoint and appended segments (above) map onto a program whose entries change in place, and whether undo history stays in the file.
 
 ## Autosave, recovery and other writers (built)
 
 - Every `files.autosave_minutes` (default 2, 0 turns it off, maximum 30), if anything changed, the steps since the last write are **appended to the document's own file**, marked as unsaved. The status line says "Autosaved at … (unsaved until you save)".
-- On opening a file whose tail holds unsaved steps, Graven offers **Keep them, Discard them, Not now**. Discarding opens the file as last saved and keeps the file as it was as `<name> (backup <time>).graven`.
+- On opening a file whose tail holds unsaved steps, Graven offers **Keep them, Discard them, Not now**. Discarding opens the file as last saved and keeps the file as it was as `<name> (backup <time>).gnf`.
 - Closing without saving drops the autosaved steps from the file, so they are not offered back later.
 - Before every write the file is read again. If another run (or anything else) changed it, nothing is written and the user chooses **Load theirs, Overwrite with mine, Save mine as…**. Overwriting keeps a backup copy first.
 - A part with no file yet (untitled) is not autosaved.
@@ -98,9 +98,9 @@ Trade-offs:
 
 ## Read-only files (decided and built 2026-12-04)
 
-- The owner's proposal, adopted: the flag lives in the `.graven` file. It is written with each segment (`Segment.read_only`) and read from the last intact one (`History.read_only`), so it needs no change to the model.
+- The owner's proposal, adopted: the flag lives in the `.gnf` file. It is written with each segment (`Segment.read_only`) and read from the last intact one (`History.read_only`), so it needs no change to the model.
 - On opening, a notice says the file is read-only: changes are allowed in memory, nothing is written to its file, and autosave is off until it is saved under another name. **OK** (Enter, Esc) dismisses it; **Save as…** asks for the name at once. Opening a project with several read-only parts gives one notice ("… and 2 more are read-only").
-- The title shows "(read-only)". Save (Ctrl+S) goes to Save as, which offers `<name> copy.graven` beside it. Writing over the read-only file itself is refused. The copy written under another name is writable, and autosave works on it again. Save project lists a read-only part but never writes it.
+- The title shows "(read-only)". Save (Ctrl+S) goes to Save as, which offers `<name> copy.gnf` beside it. Writing over the read-only file itself is refused. The copy written under another name is writable, and autosave works on it again. Save project lists a read-only part but never writes it.
 - `graven read-only on|off <file>` sets or clears the flag (the file written whole, its history and views kept). `graven dump` prints `read_only: true` first.
 - The four example parts are read-only. Opening an example from File › Examples (or `GRAVEN_SAMPLE`) still makes an untitled, writable copy.
 
@@ -118,10 +118,10 @@ Trade-offs:
 
 The owner, 2026-12-05: new work is always a project; a part may be self-contained (one file to share) and is then brought into a project; Graven never edits other formats in place (import and export only); one project is open per running Graven.
 
-- **New work makes a project at once.** New project (M on the start screen, Ctrl+N with none open), a use-case card or an example makes a folder in the projects folder (`files.projects_folder` in the config, `~/` the home folder; else `Documents/Graven` in the home folder, or `Graven` there with no Documents; `GRAVEN_PROJECTS` for a run), named after it (" 2" … when taken), writes its `graven-project.toml`, and writes the first part into it straight away, so autosave covers it from the start. A use case's starter and an example are copied in under their own names (`eurorack.graven`, `dial-or-gauge-face.graven`).
+- **New work makes a project at once.** New project (M on the start screen, Ctrl+N with none open), a use-case card or an example makes a folder in the projects folder (`files.projects_folder` in the config, `~/` the home folder; else `Documents/Graven` in the home folder, or `Graven` there with no Documents; `GRAVEN_PROJECTS` for a run), named after it (" 2" … when taken), writes its `graven-project.toml`, and writes the first part into it straight away, so autosave covers it from the start. A use case's starter and an example are copied in under their own names (`eurorack.gnf`, `dial-or-gauge-face.gnf`).
 - **No part without a project.** Opening a part (Open, a recent file, the command line) with no project open: a part inside a project's folder opens that project, as before; any other asks "… needs a project": **Make a project for it** (Enter: a new project named after the file) or **Open a project…** (the project chosen, then the part brought into it), or Cancel.
 - **Brought in, not edited in place.** A part from outside the open project's folder is copied into it: its images linked from `images/`, its 3D references copied into `references/` (a STEP file a self-contained part carries written out there), the fonts in a `fonts/` folder beside it copied into the project's `fonts/`, all listed in the project file; the copy starts its own history (so nothing embedded stays in it) and is writable even when the file opened was read-only. The file opened is left as it was. **Refer to a part** (the home page) still lists a part where it is.
-- **Self-contained parts.** File › Export self-contained part… writes the current part as one `.graven` to share (to the project's `exports/`): its images and the STEP files of its 3D references in it (`Reference3d.data`, `sha256`), fonts still named, no undo history. A part in a project never keeps STEP bytes. Where a part carries them, Graven reads them from `<cache>/parts3d/<sha256>.step`.
+- **Self-contained parts.** File › Export self-contained part… writes the current part as one `.gnf` to share (to the project's `exports/`): its images and the STEP files of its 3D references in it (`Reference3d.data`, `sha256`), fonts still named, no undo history. A part in a project never keeps STEP bytes. Where a part carries them, Graven reads them from `<cache>/parts3d/<sha256>.step`.
 - **One project per running Graven.** Opening another project closes the open one's parts (each with unsaved changes asked about), then opens it.
 - Not built: offering to delete a project folder never saved by hand; a lock note so two runs cannot open the same project; the keycaps' licence file brought in with their STEP files; the CLI reading embedded STEP. The GUI's tests (and `GRAVEN_SAMPLE`) still open parts in an untitled project held in memory.
 
@@ -140,10 +140,10 @@ The owner, 2026-12-05: new work is always a project; a part may be self-containe
 
 | Question | The owner's answer | State |
 |---|---|---|
-| Read-only files: adopt, and where the flag goes | In `.graven` files | Built; the examples are read-only |
+| Read-only files: adopt, and where the flag goes | In `.gnf` files | Built; the examples are read-only |
 | Autosave into the document, or a recovery file | Into the document; no files the user is not told about | As before |
 | Parts at the root or in `parts/` | Project root | Built |
 | Images embedded or linked | Embedded in a part in no project, linked (path, SHA-256) in a project; a swapped file flagged | Built; the hex-tiles example (standalone) embeds its images |
 | Views in the part file | Keep; revisit for saved and scripted views | Blueprint item |
 | Where exports go | `exports/` in a project, beside the part otherwise | Built |
-| `eddy.graven` at 4.7 MB | Fixed in another thread: a placement's shapes are made again on reading, not stored (ui-dev 44b36f5) | Now 60 KB |
+| `eddy.gnf` at 4.7 MB | Fixed in another thread: a placement's shapes are made again on reading, not stored (ui-dev 44b36f5) | Now 60 KB |
