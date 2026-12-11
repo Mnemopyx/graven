@@ -692,13 +692,13 @@ pub fn loadBuilderSample() void {
     var sb: layout.sheet.block.Block = .init(doc.state.gpa);
     defer sb.deinit();
     for (formulas) |f| if (m.sheetRowNamed(mine, f[0])) |r| if (m.sheetColumnNamed(mine, f[1])) |c| {
-        sb.setCell(r, c + 1, f[2]) catch {};
+        sb.setCell(r + 1, c + 1, f[2]) catch {};
         // The sheet's style (`sheet/style.zig`): formulas in bold.
         sb.setStyle(.cell(r + 1, c + 1), "weight", "bold") catch {};
     };
     // Merged cells: M20 and M24's clearances as one cell.
     if (m.sheetRowNamed(mine, "M20")) |r| if (m.sheetColumnNamed(mine, "Clearance close")) |c| {
-        sb.add(.{ .merge = .{ .row = @intCast(r), .col = @intCast(c), .rows = 2, .cols = 3 } }) catch {};
+        sb.add(.{ .merge = .{ .row = @intCast(r + 1), .col = @intCast(c + 1), .rows = 2, .cols = 3 } }) catch {};
         // Style targets count the whole grid (row 1, column A first).
         sb.setStyle(.{ .row = @intCast(r + 1), .col = @intCast(c + 1), .rows = 2, .cols = 3 }, "fill", "#dfe9f5") catch {};
         sb.setStyle(.{ .row = @intCast(r + 1), .col = @intCast(c + 1), .rows = 2, .cols = 3 }, "align", "centre") catch {};

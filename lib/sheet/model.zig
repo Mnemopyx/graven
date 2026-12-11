@@ -205,8 +205,44 @@ pub const LegendSheet = struct {
         return sh.builtin.len > 0 and datasheets_.builtin(sh.builtin) != null;
     }
 
-    /// The merge the cell at `row`, `col` (from 0, after the name column)
-    /// is in, if any.
+    /// How many rows its grid has (row 1, the titles', first).
+    pub fn gridRows(sh: *const LegendSheet) usize {
+        return sh.grid.items.len;
+    }
+
+    /// How many columns its grid has (column A, the names', first).
+    pub fn gridCols(sh: *const LegendSheet) usize {
+        return sh.columnCount() + 1;
+    }
+
+    /// The grid cell at row `row`, column `col` (A1 = 0, 0), or "" past
+    /// the grid.
+    pub fn gridCell(sh: *const LegendSheet, row: usize, col: usize) []const u8 {
+        if (row >= sh.grid.items.len) return "";
+        const v = sh.grid.items[row].values.items;
+        return if (col < v.len) v[col] else "";
+    }
+
+    /// Grid column `col`'s format (A = 0, the names'); a column past the
+    /// grid's is general.
+    pub fn gridFormat(sh: *const LegendSheet, col: usize) ColumnMeasure {
+        if (col >= sh.gridCols() and sh.grid.items.len > 0) return .{ .kind = .general };
+        return if (col < sh.formats.items.len) sh.formats.items[col] else .{};
+    }
+
+    /// Whether grid cell `row`, `col` holds a value (a number, a formula's
+    /// result) rather than markup: every cell of a general column; a
+    /// typed column's (a number's, a length's …) after its title in row 1.
+    pub fn valueCell(sh: *const LegendSheet, row: usize, col: usize) bool {
+        const f = sh.gridFormat(col);
+        return switch (f.kind) {
+            .general => true,
+            .markup => false,
+            else => row > 0,
+        };
+    }
+
+    /// The merge the grid cell at `row`, `col` (A1 = 0, 0) is in, if any.
     pub fn mergeAt(sh: *const LegendSheet, row: usize, col: usize) ?CellMerge {
         for (sh.merges.items) |g| if (g.holds(row, col)) return g;
         return null;
@@ -219,8 +255,8 @@ pub const LegendSheet = struct {
     }
 };
 
-/// Cells merged into one (the owner, 2026-12-11): the block from row
-/// `row`, column `col` (from 0, after the name column), `rows` by `cols`,
+/// Cells merged into one (the owner, 2026-12-11): the block from grid row
+/// `row`, column `col` (A1 = 0, 0, as any cell), `rows` by `cols`,
 /// shown as one cell holding its first (top left) cell's content. The
 /// cells it covers keep their text, unshown (so unmerging gives it back;
 /// Excel drops it) and read as empty in formulas. Rows and columns by
@@ -278,6 +314,10 @@ pub const ColumnKind = enum {
     /// ID (the owner, 2026-12-05: sheet cells reference objects and
     /// assets; one kind a column).
     reference,
+    /// Anything, as a spreadsheet's cell holds it (the owner, 2026-12-11:
+    /// sheets behave as Excel's): a number shown right, text left,
+    /// nothing flagged; a formula calculated.
+    general,
 };
 
 /// What a reference column's cells name.
@@ -361,7 +401,7 @@ pub const ColumnMeasure = struct {
     /// "#" for a plain number; "" for markup.
     pub fn symbol(cm: ColumnMeasure) []const u8 {
         return switch (cm.kind) {
-            .markup => "",
+            .markup, .general => "",
             .number => "#",
             .colour => "colour",
             .reference => cm.of.symbol(),
@@ -387,7 +427,7 @@ pub const ColumnMeasure = struct {
         if (t.len == 0) return null;
         switch (cm.kind) {
             .markup, .colour, .reference => return null,
-            .number => return std.fmt.parseFloat(f64, t) catch null,
+            .number, .general => return std.fmt.parseFloat(f64, t) catch null,
             .length, .angle => {
                 const q = units_.Quantity.parse(t, cm.unit) orelse return null;
                 if (q.needsReference()) return null;
@@ -401,7 +441,7 @@ pub const ColumnMeasure = struct {
     pub fn accepts(cm: ColumnMeasure, text: []const u8) bool {
         const t = std.mem.trim(u8, text, " ");
         return switch (cm.kind) {
-            .markup, .reference => true,
+            .markup, .reference, .general => true,
             .colour => t.len == 0 or colour_.parseNamed(t) != null,
             else => t.len == 0 or cm.value(t) != null or sheet_calc_.isFormula(t),
         };

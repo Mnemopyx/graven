@@ -18630,7 +18630,7 @@ const handlers_canvas = [_]ButtonHandler{
             } else return;
             doc.state.context = .{ .sheet = md.sheet };
             openBeside(.{ .kind = .sheet, .target = @backingInt(md.sheet) });
-            doc.sheet_sel = .{ .sheet = md.sheet, .row = row, .col = 1 };
+            doc.sheet_sel = .{ .sheet = md.sheet, .row = row + 1, .col = 1 };
         }
     }.f),
     // A style chosen in the Text style panel: new text rows are set in it

@@ -8837,12 +8837,14 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+    /// Merges and style kept in step with row or column `at` (from 0,
+    /// after the titles and the names) inserted or removed.
     fn shiftMerges(sh: *LegendSheet, col: bool, at: usize, by: i2) void {
-        sheet_edit_.shift(sh, col, at, by);
+        sheet_edit_.shift(sh, col, at + 1, by);
     }
 
-    /// Merges the block of sheet `id` from row `row`, column `col` (from
-    /// 0, after the name column), `rows` by `cols` into one cell
+    /// Merges the block of sheet `id` from grid row `row`, column `col`
+    /// (A1 = 0, 0), `rows` by `cols` into one cell
     /// (`CellMerge`); `across`: each of its rows on its own (Excel's Merge
     /// Across). Merges it meets join it. A single cell merges nothing.
     pub fn mergeSheetCells(m: *Model, id: ObjectId, row: usize, col: usize, rows: usize, cols: usize, across: bool) Error!void {
@@ -8872,12 +8874,14 @@ pub const Model = struct {
     pub fn addWorksheet(m: *Model, name: []const u8, cols: usize, rows: usize) Error!ObjectId {
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = .none, .data = true };
         // Column A (the names) and row 1 (the titles) start empty, like
-        // every other cell (the owner, 2026-12-11).
+        // every other cell, and every column general: a spreadsheet's
+        // (the owner, 2026-12-11).
         for (0..cols) |_| {
-            try sh.addColumn(m.a(), "", .{ .kind = .number });
+            try sh.addColumn(m.a(), "", .{ .kind = .general });
         }
         try sh.ensureTitles(m.a());
         sh.grid.items[0].values.items[0] = "";
+        sh.formats.items[0] = .{ .kind = .general };
         for (0..rows) |_| {
             var row = try SheetRow.of(m.a(), "", &.{});
             try row.pad(m.a(), cols);
@@ -8932,7 +8936,11 @@ pub const Model = struct {
                 if (sheet_edit_.sheetOnly(e)) {
                     _ = try sheet_edit_.apply(try m.sheetById(id), m.a(), e);
                 } else switch (e) {
-                    .cell => |c| try m.setSheetCell(id, c.row, c.col, c.text),
+                    .cell => |c| {
+                        // A row's name (column A): what it names renamed.
+                        try sheet_edit_.grow(try m.sheetById(id), m.a(), c.row, c.col);
+                        try m.setSheetCell(id, c.row - 1, c.col, c.text);
+                    },
                     .insert_column => |c| try m.addSheetColumn(id, c.at, c.title),
                     else => unreachable,
                 }
@@ -9104,12 +9112,12 @@ pub const Model = struct {
     pub fn sheetValue(m: *const Model, id: ObjectId, row: usize, col: usize) ?f64 {
         const sh = &m.sheets.items[m.sheetIndex(id) orelse return null];
         if (row >= sh.dataRows().len) return null;
-        if (sh.covered(row, col)) return null;
+        if (sh.covered(row + 1, col + 1)) return null;
         const cells = sh.dataRows()[row].cells();
         const text = if (col < cells.len) cells[col] else "";
         if (sheet_calc_.isFormula(text) and col < sh.columnCount()) {
             var buf: [64]u8 = undefined;
-            return switch (sheet_calc_.resultOf(m.sheets.items, m.sheet_calc, m.sheetIndex(id).?, row, col, &buf)) {
+            return switch (sheet_calc_.resultOf(m.sheets.items, m.sheet_calc, m.sheetIndex(id).?, row + 1, col + 1, &buf)) {
                 .value => |v| switch (v) {
                     .num, .len, .ang => |x| if (std.math.isFinite(x)) x else null,
                     .bool => |t| if (t) 1 else 0,
@@ -9123,12 +9131,10 @@ pub const Model = struct {
 
     /// A formula cell's result as its sheet shows it (a number in its
     /// column's unit, or an error's label); null for a cell that is not
-    /// a formula.
+    /// a formula. By grid row and column (A1 = 0, 0).
     pub fn sheetFormulaShown(m: *const Model, sheet_index: usize, row: usize, col: usize, buf: []u8) ?[]const u8 {
         const sh = &m.sheets.items[sheet_index];
-        if (row >= sh.dataRows().len or col >= sh.columnCount()) return null;
-        const cells = sh.dataRows()[row].cells();
-        if (col >= cells.len or !sheet_calc_.isFormula(cells[col])) return null;
+        if (!sh.valueCell(row, col) or !sheet_calc_.isFormula(sh.gridCell(row, col))) return null;
         return sheet_calc_.shown(m.sheets.items, m.sheet_calc, sheet_index, row, col, buf);
     }
 
@@ -16696,15 +16702,15 @@ test "sheet formulas: cells named as sketches name them, ranges, errors; an edit
     try m.setSheetCell(sheet, m2, nut + 1, "=SUM(M1_6.Pitch:M2_5.Pitch)");
     try std.testing.expectApproxEqAbs(1.2, m.sheetValue(sheet, m2, nut).?, 1e-9);
     var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("1.2", m.sheetFormulaShown(sx, m2, nut, &buf).?);
+    try std.testing.expectEqualStrings("1.2", m.sheetFormulaShown(sx, m2 + 1, nut + 1, &buf).?);
     // Errors: shown by their labels, no value.
     try m.setSheetCell(sheet, m2, nut + 1, "=1/0");
-    try std.testing.expectEqualStrings("#DIV/0!", m.sheetFormulaShown(sx, m2, nut, &buf).?);
+    try std.testing.expectEqualStrings("#DIV/0!", m.sheetFormulaShown(sx, m2 + 1, nut + 1, &buf).?);
     try std.testing.expect(m.sheetValue(sheet, m2, nut) == null);
     try m.setSheetCell(sheet, m2, nut + 1, "=nope + 1");
-    try std.testing.expectEqualStrings("#NAME?", m.sheetFormulaShown(sx, m2, nut, &buf).?);
+    try std.testing.expectEqualStrings("#NAME?", m.sheetFormulaShown(sx, m2 + 1, nut + 1, &buf).?);
     try m.setSheetCell(sheet, m3, normal + 1, "=M3.Clearance_loose");
-    try std.testing.expectEqualStrings("#CYCLE!", m.sheetFormulaShown(sx, m3, normal, &buf).?);
+    try std.testing.expectEqualStrings("#CYCLE!", m.sheetFormulaShown(sx, m3 + 1, normal + 1, &buf).?);
     // Back to a value: the cycle gone.
     try m.setSheetCell(sheet, m3, normal + 1, "3.4");
     try std.testing.expectApproxEqAbs(3.8, m.sheetValue(sheet, m3, loose).?, 1e-9);
@@ -16724,34 +16730,36 @@ test "merged cells: one cell shown, covered cells keep their text and read as em
     const m2 = m.sheetRowNamed(sheet, "M2").?;
     const pitch = m.sheetColumnNamed(sheet, "Pitch").?;
     // M2 and M2.5's Pitch and Clearance close as one cell.
-    try m.mergeSheetCells(sheet, m2, pitch, 2, 2, false);
+    try m.mergeSheetCells(sheet, m2 + 1, pitch + 1, 2, 2, false);
     try std.testing.expectEqual(@as(usize, 1), sh.merges.items.len);
-    try std.testing.expect(!sh.covered(m2, pitch));
-    try std.testing.expect(sh.covered(m2 + 1, pitch + 1));
+    try std.testing.expect(!sh.covered(m2 + 1, pitch + 1));
+    try std.testing.expect(sh.covered(m2 + 2, pitch + 2));
     try std.testing.expectEqual(@as(?f64, 0.4), m.sheetValue(sheet, m2, pitch));
     try std.testing.expect(m.sheetValue(sheet, m2 + 1, pitch) == null);
     // A formula reading a covered cell reads it as empty; a range skips it.
     try m.setSheetCell(sheet, 0, pitch + 2, "=SUM(M1_6.Pitch:M3.Pitch) + M2_5.Pitch");
     try std.testing.expectApproxEqAbs(0.35 + 0.4 + 0.5, m.sheetValue(sheet, 0, pitch + 1).?, 1e-9);
     // A merge it meets joins it.
-    try m.mergeSheetCells(sheet, m2 + 1, pitch + 1, 2, 1, false);
+    try m.mergeSheetCells(sheet, m2 + 2, pitch + 2, 2, 1, false);
     try std.testing.expectEqual(@as(usize, 1), sh.merges.items.len);
-    try std.testing.expectEqual(CellMerge{ .row = @intCast(m2), .col = @intCast(pitch), .rows = 3, .cols = 2 }, sh.merges.items[0]);
+    try std.testing.expectEqual(CellMerge{ .row = @intCast(m2 + 1), .col = @intCast(pitch + 1), .rows = 3, .cols = 2 }, sh.merges.items[0]);
     // A row added inside it grows it; one removed above moves it.
     try m.addSheetRow(sheet, m2 + 1, "Mx");
     try std.testing.expectEqual(@as(u32, 4), sh.merges.items[0].rows);
     try m.removeSheetRow(sheet, 0);
-    try std.testing.expectEqual(@as(u32, @intCast(m2 - 1)), sh.merges.items[0].row);
+    try std.testing.expectEqual(@as(u32, @intCast(m2)), sh.merges.items[0].row);
     // Unmerged: the covered text back.
-    try m.unmergeSheetCells(sheet, m2, pitch, 1, 1);
+    try m.unmergeSheetCells(sheet, m2 + 1, pitch + 1, 1, 1);
     try std.testing.expectEqual(@as(usize, 0), sh.merges.items.len);
     try std.testing.expectEqual(@as(?f64, 0.45), m.sheetValue(sheet, m.sheetRowNamed(sheet, "M2.5").?, pitch));
-    // Merge across: a merge per row.
+    // Merge across: a merge per row; row 1 and column A merge as any
+    // cells do (the grid's counting: A1 = 0, 0).
     try m.mergeSheetCells(sheet, 0, 0, 3, 2, true);
     try std.testing.expectEqual(@as(usize, 3), sh.merges.items.len);
+    try std.testing.expect(sh.covered(0, 1));
 }
 
-test "a new worksheet: number columns, column A and row 1 empty, formulas between its cells" {
+test "a new worksheet: general columns, column A and row 1 empty, formulas between any of its cells" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
@@ -16773,6 +16781,25 @@ test "a new worksheet: number columns, column A and row 1 empty, formulas betwee
     var a = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer a.deinit();
     try std.testing.expectEqualStrings("AA", try Model.columnLetters(a.allocator(), 26));
+    // Column A and row 1 are cells like any other (the owner,
+    // 2026-12-11): typed into, read by formulas, and a block past the
+    // grid grows it.
+    var b: sheet_block_.Block = .init(std.testing.allocator);
+    defer b.deinit();
+    try b.setCell(0, 0, "7");
+    try b.setCell(1, 0, "=A1 * 2");
+    try b.setCell(0, 5, "=A1 + A2 + Z99");
+    try b.setCell(9, 7, "far");
+    try m.applySheetBlock(id, b.edits.items);
+    var buf: [64]u8 = undefined;
+    const sx = m.sheetIndex(id).?;
+    try std.testing.expectEqualStrings("14", m.sheetFormulaShown(sx, 1, 0, &buf).?);
+    try std.testing.expectEqualStrings("21", m.sheetFormulaShown(sx, 0, 5, &buf).?);
+    const grown = &m.sheets.items[sx];
+    try std.testing.expectEqual(@as(usize, 10), grown.gridRows());
+    try std.testing.expectEqual(@as(usize, 8), grown.gridCols());
+    try std.testing.expectEqualStrings("far", grown.gridCell(9, 7));
+    try std.testing.expect(grown.gridFormat(7).kind == .general);
 }
 
 test "a builder's path drawn into a sketch: its width an expression of a parameter that names a sheet cell" {

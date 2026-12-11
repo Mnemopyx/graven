@@ -782,9 +782,9 @@ test "a block is one step: its cells, style and merge undone together" {
     const before = h.stepCount();
     var b: model.sheet_block_.Block = .init(testing.allocator);
     defer b.deinit();
-    try b.setCell(0, 1, "2");
-    try b.setCell(1, 1, "3");
-    try b.setCell(2, 1, "=B2*B3");
+    try b.setCell(1, 1, "2");
+    try b.setCell(2, 1, "3");
+    try b.setCell(3, 1, "=B2*B3");
     try b.setStyle(.{ .col = 1, .cols = 1 }, "fill", "lightyellow");
     try b.setStyle(.cell(3, 1), "weight", "bold");
     try b.setStyle(.sheet, "x-mine.note", "kept, not read");
@@ -792,7 +792,7 @@ test "a block is one step: its cells, style and merge undone together" {
     try testing.expectEqual(before + 1, h.stepCount());
     const sh = &m.sheets.items[m.sheetIndex(id).?];
     var buf: [64]u8 = undefined;
-    try testing.expectEqualStrings("6", m.sheetFormulaShown(m.sheetIndex(id).?, 2, 0, &buf).?);
+    try testing.expectEqualStrings("6", m.sheetFormulaShown(m.sheetIndex(id).?, 3, 1, &buf).?);
     try testing.expect(sh.style.bold(3, 1));
     try testing.expectEqualStrings("kept, not read", sh.style.get(0, 3, "x-mine.note").?);
     const c = m.sheet_calc.?;

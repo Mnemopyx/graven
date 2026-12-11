@@ -1654,6 +1654,7 @@ model.ColumnKind enum
   | number
   | colour
   | reference
+  | general
 
 model.RefKind enum
   | image

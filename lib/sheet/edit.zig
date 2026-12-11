@@ -24,7 +24,7 @@ pub const Error = Allocator.Error || error{ Sealed, NoSuchItem, BadValue };
 /// object; a new column takes its slots' text).
 pub fn sheetOnly(e: block_.Edit) bool {
     return switch (e) {
-        .cell => |c| c.col > 0,
+        .cell => |c| c.col > 0 or c.row == 0,
         .insert_column => false,
         else => true,
     };
@@ -36,11 +36,11 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
     if (sh.readOnly()) return error.Sealed;
     switch (e) {
         .cell => |c| {
-            if (c.row >= sh.dataRows().len or c.col == 0 or c.col > sh.columnCount()) return error.NoSuchItem;
-            const r = &sh.dataRows()[c.row];
-            if (std.mem.eql(u8, r.cell(c.col - 1), c.text)) return false;
+            if (std.mem.eql(u8, sh.gridCell(c.row, c.col), c.text)) return false;
+            try grow(sh, al, c.row, c.col);
+            const r = &sh.grid.items[c.row];
             try r.pad(al, sh.columnCount());
-            try r.setCell(al, c.col - 1, try al.dupe(u8, c.text));
+            r.values.items[c.col] = try al.dupe(u8, c.text);
             return true;
         },
         .style => |s| {
@@ -55,36 +55,50 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
             try row.pad(al, sh.columnCount());
             const k = @min(r.at, sh.dataRows().len);
             try sh.insertRow(al, k, row);
-            shift(sh, false, k, 1);
+            shift(sh, false, k + 1, 1);
             return true;
         },
         .remove_row => |r| {
             if (r.row >= sh.dataRows().len) return error.NoSuchItem;
             sh.removeRow(r.row);
-            shift(sh, false, r.row, -1);
+            shift(sh, false, r.row + 1, -1);
             return true;
         },
         .remove_column => |c| {
             if (c.col >= sh.columnCount()) return error.NoSuchItem;
             sh.removeColumn(c.col);
-            shift(sh, true, c.col, -1);
+            shift(sh, true, c.col + 1, -1);
             return true;
         },
         .insert_column => |c| {
             const k = @min(c.at, sh.columnCount());
-            try sh.insertColumn(al, k, try al.dupe(u8, c.title), .{});
-            shift(sh, true, k, 1);
+            try sh.insertColumn(al, k, try al.dupe(u8, c.title), .{ .kind = .general });
+            shift(sh, true, k + 1, 1);
             return true;
         },
     }
 }
 
+/// The grid grown to hold cell `row`, `col` (A1 = 0, 0): rows added
+/// below, empty; columns added at the right, general (a spreadsheet's
+/// cells, as the owner asked 2026-12-11).
+pub fn grow(sh: *Sheet, al: Allocator, row: usize, col: usize) Allocator.Error!void {
+    try sh.ensureTitles(al);
+    // A sheet's names' column keeps a format of its own.
+    if (sh.formats.items.len == 0) try sh.formats.append(al, .{});
+    while (sh.columnCount() < col) try sh.addColumn(al, "", .{ .kind = .general });
+    while (sh.grid.items.len <= row) {
+        var r = try SheetRow.of(al, "", &.{});
+        try r.pad(al, sh.columnCount());
+        try sh.grid.append(al, r);
+    }
+}
+
 /// Merges and style kept in step with a row (`col` false) or column
-/// inserted at `at` (`by` 1) or removed there (`by` -1), counted as merges
-/// count (after the titles and the names); the style counts the whole
-/// grid, one further.
+/// inserted at grid row or column `at` (`by` 1) or removed there (`by`
+/// -1).
 pub fn shift(sh: *Sheet, col: bool, at: usize, by: i2) void {
-    sh.style.shift(col, at + 1, by);
+    sh.style.shift(col, at, by);
     var i: usize = 0;
     while (i < sh.merges.items.len) {
         if (sh.merges.items[i].shifted(col, at, by)) |g| {
@@ -94,14 +108,14 @@ pub fn shift(sh: *Sheet, col: bool, at: usize, by: i2) void {
     }
 }
 
-/// Merges the block from `row`, `col` (from 0, after the names), `rows`
-/// by `cols` into one cell (`across`: each row on its own); merges it
-/// meets join it. A single cell merges nothing.
+/// Merges the block from grid `row`, `col` (A1 = 0, 0), `rows` by `cols`
+/// into one cell (`across`: each row on its own), the grid grown to hold
+/// it; merges it meets join it. A single cell merges nothing.
 pub fn merge(sh: *Sheet, al: Allocator, row: usize, col: usize, rows: usize, cols: usize, across: bool) Error!bool {
-    if (row >= sh.dataRows().len or col >= sh.columnCount()) return error.NoSuchItem;
-    const nr: u32 = @intCast(@max(1, @min(rows, sh.dataRows().len - row)));
-    const nc: u32 = @intCast(@max(1, @min(cols, sh.columnCount() - col)));
+    const nr: u32 = @intCast(@max(1, rows));
+    const nc: u32 = @intCast(@max(1, cols));
     if (nc < 2 and (across or nr < 2)) return false;
+    try grow(sh, al, row + nr - 1, col + nc - 1);
     for (0..if (across) nr else 1) |k| {
         var g: CellMerge = .{ .row = @intCast(row + k), .col = @intCast(col), .rows = if (across) 1 else nr, .cols = nc };
         var i: usize = 0;
@@ -116,7 +130,7 @@ pub fn merge(sh: *Sheet, al: Allocator, row: usize, col: usize, rows: usize, col
     return true;
 }
 
-/// Splits every merge meeting the block from `row`, `col`, `rows` by
+/// Splits every merge meeting the block from grid `row`, `col`, `rows` by
 /// `cols`: its cells shown again, each with the text it kept.
 pub fn unmerge(sh: *Sheet, row: usize, col: usize, rows: usize, cols: usize) bool {
     const b: CellMerge = .{ .row = @intCast(row), .col = @intCast(col), .rows = @intCast(@max(rows, 1)), .cols = @intCast(@max(cols, 1)) };

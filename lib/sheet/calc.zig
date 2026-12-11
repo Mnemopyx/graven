@@ -39,12 +39,19 @@ fn oom(r: live.Error!void) Allocator.Error!void {
 /// Whether a column holds values a formula can give.
 fn computed(ms: model.ColumnMeasure) bool {
     return switch (ms.kind) {
-        .number, .length, .angle => true,
+        .number, .length, .angle, .general => true,
         else => false,
     };
 }
 
-/// A cell by place: sheet index, row, column (from 0, after the names).
+/// Whether grid cell `r`, `c` of `sh` is a calc's: a value cell
+/// (`valueCell`) of a column a formula can give.
+fn calcCell(sh: *const model.LegendSheet, r: usize, c: usize) bool {
+    return computed(sh.gridFormat(c)) and sh.valueCell(r, c);
+}
+
+/// A cell by place: sheet index, grid row, grid column (A1 = 0, 0; the
+/// owner, 2026-12-11: column A and row 1 are cells like any other).
 pub const Place = struct { s: u32, r: u32, c: u32 };
 
 /// What a formula reads as: its value, or the label of why it has none.
@@ -114,9 +121,10 @@ pub const Calc = struct {
         made += 1;
         c.* = .{ .a = a, .b = .init(a), .p = .init(a), .shape = shapeOf(m), .serial = made };
         for (m, 0..) |sh, si| {
-            for (0..sh.columnCount()) |ci| {
-                if (!computed(sh.measure(ci))) continue;
-                for (0..sh.dataRows().len) |ri| {
+            for (0..sh.gridCols()) |ci| {
+                if (!computed(sh.gridFormat(ci))) continue;
+                for (0..sh.gridRows()) |ri| {
+                    if (!sh.valueCell(ri, ci)) continue;
                     var nb: [40]u8 = undefined;
                     const name = std.fmt.bufPrint(&nb, "{d}.{d}.{d}", .{ si, ri, ci }) catch unreachable;
                     const pl: Place = .{ .s = @intCast(si), .r = @intCast(ri), .c = @intCast(ci) };
@@ -136,10 +144,10 @@ pub const Calc = struct {
         for (m) |sh| {
             h.update(std.mem.asBytes(&sh.id));
             h.update(sh.name);
-            h.update(std.mem.asBytes(&sh.dataRows().len));
-            for (sh.titles(), 0..) |col, ci| {
-                h.update(col);
-                h.update(&.{ 0, @intFromEnum(sh.measure(ci).kind) });
+            h.update(std.mem.asBytes(&sh.grid.items.len));
+            for (0..sh.gridCols()) |ci| {
+                h.update(sh.gridCell(0, ci));
+                h.update(&.{ 0, @intFromEnum(sh.gridFormat(ci).kind) });
             }
             for (sh.dataRows()) |r| {
                 h.update(r.key());
@@ -154,8 +162,7 @@ pub const Calc = struct {
     fn cellText(m: Sheets, pl: Place) []const u8 {
         const sh = &m[pl.s];
         if (sh.covered(pl.r, pl.c)) return "";
-        const cells = sh.dataRows()[pl.r].cells();
-        return if (pl.c < cells.len) cells[pl.c] else "";
+        return sh.gridCell(pl.r, pl.c);
     }
 
     /// Takes the cells' texts as they are now: formulas edited given their
@@ -196,9 +203,9 @@ pub const Calc = struct {
         for (changed.items) |i| {
             const cell = c.cells.items[i];
             const prm = c.b.paramOf(cell.param);
-            const ms = m[cell.place.s].measure(cell.place.c);
+            const ms = m[cell.place.s].gridFormat(cell.place.c);
             const t = std.mem.trim(u8, cell.text.?, " ");
-            const v: live.Value = if (cell.fault != null) .{ .err = .value } else if (t.len == 0) .{ .num = 0 } else if (ms.value(t)) |x| .{ .num = x } else .{ .err = .value };
+            const v: live.Value = if (cell.fault != null) .{ .err = .value } else if (t.len == 0) .{ .num = 0 } else if (ms.value(t)) |x| .{ .num = x } else if (ms.kind == .general) .{ .text = t } else .{ .err = .value };
             c.p.setValue(prm, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         }
         c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -230,7 +237,7 @@ pub const Calc = struct {
     fn find(p: *anyopaque, b: *live.Builder, name: []const u8) PError!?Expr {
         const x: *Ctx = @ptrCast(@alignCast(p));
         const pl = placeOf(x.m, x.sheet, name) orelse return null;
-        const i = x.c.at.get(pl) orelse return null;
+        const i = x.c.at.get(pl) orelse return if (pastGrid(x.m, pl)) b.num(0) else null;
         return b.paramOf(x.c.cells.items[i].param).value();
     }
 
@@ -261,27 +268,31 @@ pub const Calc = struct {
     }
 };
 
+/// Whether `pl` is past its sheet's grid: an empty cell, as a
+/// spreadsheet's are everywhere (it reads as 0).
+fn pastGrid(m: Sheets, pl: Place) bool {
+    const sh = &m[pl.s];
+    return pl.r >= sh.gridRows() or pl.c >= sh.gridCols();
+}
+
 /// The cell at spreadsheet address `text` (`B3`: letters for the column,
-/// then the row's number) in sheet `sheet` (index), as the sheet view
-/// shows its addresses: column A the names, B the first column; row 1
-/// the titles, row 2 the first row. Null for one of those (not a value)
-/// or one past the sheet.
+/// then the row's number) in sheet `sheet` (index): A1 the grid's first
+/// cell, as in any spreadsheet. A cell past the grid is one too (empty).
 pub fn address(m: Sheets, sheet: u32, text: []const u8) ?Place {
+    _ = m;
     var i: usize = 0;
     var col: usize = 0;
     while (i < text.len and std.ascii.isUpper(text[i])) : (i += 1) col = col * 26 + (text[i] - 'A' + 1);
     if (i == 0 or i == text.len or i > 3) return null;
-    const row = std.fmt.parseInt(usize, text[i..], 10) catch return null;
-    if (col < 2 or row < 2) return null;
-    const sh = m[sheet];
-    if (col - 2 >= sh.columnCount() or row - 2 >= sh.dataRows().len) return null;
-    return .{ .s = sheet, .r = @intCast(row - 2), .c = @intCast(col - 2) };
+    const row = std.fmt.parseInt(u32, text[i..], 10) catch return null;
+    if (row < 1 or row > 1_048_576) return null;
+    return .{ .s = sheet, .r = row - 1, .c = @intCast(col - 1) };
 }
 
 /// The cell a formula in sheet `sheet` (index) names: `sheet.row.column`
 /// or `row.column` (see `Model.cellNamed`).
 fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
-    if (model.cellNamed(m, name)) |c| return .{ .s = @intCast(c.index), .r = @intCast(c.row), .c = @intCast(c.col) };
+    if (model.cellNamed(m, name)) |c| return .{ .s = @intCast(c.index), .r = @intCast(c.row + 1), .c = @intCast(c.col + 1) };
     if (address(m, sheet, name)) |pl| return pl;
     var it = std.mem.splitScalar(u8, name, '.');
     const rp = it.next() orelse return null;
@@ -298,10 +309,10 @@ fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
     const col = for (sh.titles(), 0..) |cn, i| {
         if (model.titlePartIs(cn, cp)) break i;
     } else return null;
-    return .{ .s = sheet, .r = @intCast(row), .c = @intCast(col) };
+    return .{ .s = sheet, .r = @intCast(row + 1), .c = @intCast(col + 1) };
 }
 
-/// What formula cell (`sheet` index, `row`, `col`) reads as: from `m`'s
+/// What formula cell (`sheet` index, grid `row`, `col`) reads as: from `m`'s
 /// calc when it took the cell's text, else evaluated here (formulas it
 /// names evaluated in turn, a loop of them a cycle).
 pub fn resultOf(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf: []u8) Result {
@@ -318,9 +329,10 @@ const Direct = struct {
     items: [256]Expr = undefined,
 
     fn cell(x: *Direct, b: *live.Builder, pl: Place) PError!?Expr {
+        if (pastGrid(x.m, pl)) return b.num(0);
         const sh = x.m[pl.s];
-        const ms = sh.measure(pl.c);
-        if (!computed(ms)) return null;
+        const ms = sh.gridFormat(pl.c);
+        if (!calcCell(&sh, pl.r, pl.c)) return null;
         const t = std.mem.trim(u8, Calc.cellText(x.m, pl), " ");
         if (isFormula(t)) {
             if (x.depth >= 32) return error.Cycle;
@@ -328,7 +340,8 @@ const Direct = struct {
             return try live.text.parse(b, t, .{ .ctx = &inner, .find = find, .range = range }, null);
         }
         if (t.len == 0) return b.num(0);
-        return if (ms.value(t)) |v| b.num(v) else error.TypeMismatch;
+        if (ms.value(t)) |v| return b.num(v);
+        return if (ms.kind == .general) b.text(t) else error.TypeMismatch;
     }
 
     fn find(p: *anyopaque, b: *live.Builder, name: []const u8) PError!?Expr {
@@ -384,13 +397,13 @@ pub fn shown(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf:
         .fault => |f| return f,
         .value => |v| v,
     };
-    const ms = m[sheet].measure(col);
+    const ms = m[sheet].gridFormat(col);
     return switch (v) {
         .err => |e| e.label(),
         .bool => |t| if (t) "TRUE" else "FALSE",
         .text => |s| std.fmt.bufPrint(buf, "{s}", .{s}) catch s,
         .num, .len, .ang => |x| blk: {
-            const shownv = if (ms.kind == .number) x else units_.fromBase(x, ms.unit);
+            const shownv = if (ms.kind == .number or ms.kind == .general) x else units_.fromBase(x, ms.unit);
             break :blk std.fmt.bufPrint(buf, "{d}", .{@round(shownv * 1e9) / 1e9}) catch "";
         },
     };

@@ -5,9 +5,11 @@
 //! formulas brought up to date once, what reads the sheet synced once,
 //! and the block logged as one action, one undo step.
 //!
-//! Rows and columns count as everywhere in a sheet's model: from 0, after
-//! the titles' row; a cell's column 0 is its row's name, 1 the first
-//! column after it (as `Model.setSheetCell` takes them).
+//! Cells, merges and style count the whole grid, as a spreadsheet does
+//! (the owner, 2026-12-11): A1 is row 0, column 0 (row 1 the titles,
+//! column A the rows' names, ordinary cells). A cell past the grid grows
+//! it. Rows and columns inserted or removed count from 0 after the
+//! titles' row and the names' column (as `Model.addSheetRow` takes them).
 
 const std = @import("std");
 const style_ = @import("style.zig");
@@ -15,7 +17,7 @@ const style_ = @import("style.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Edit = union(enum) {
-    /// A cell's text (column 0: the row's name).
+    /// A grid cell's text (past the grid: the grid grown to it).
     cell: struct { row: u32, col: u32, text: []const u8 },
     /// A style property (`style.zig`); an empty value clears the key.
     style: struct { target: style_.Target, key: []const u8, value: []const u8 },
@@ -61,8 +63,8 @@ pub const Block = struct {
         try b.add(.{ .style = .{ .target = target, .key = key, .value = value } });
     }
 
-    /// Every cell of the block from `row`, `col` (`col` as `setCell`
-    /// counts), `rows` by `cols`, emptied.
+    /// Every cell of the block from grid `row`, `col`, `rows` by `cols`,
+    /// emptied.
     pub fn clear(b: *Block, row: usize, col: usize, rows: usize, cols: usize) Allocator.Error!void {
         for (row..row + rows) |r| for (col..col + cols) |c| try b.setCell(r, c, "");
     }

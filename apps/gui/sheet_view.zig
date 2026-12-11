@@ -225,7 +225,7 @@ pub fn newWorksheet() void {
     const id = app.act(.addWorksheet, .{ name, @as(usize, 5), @as(usize, 20) }) catch return;
     doc.state.context = .{ .sheet = id };
     // The cursor starts in A1 (the owner, 2026-12-11).
-    doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 0, .head = true };
+    doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 0 };
     // A part with nothing else in it: the sheet is its first viewport.
     if (doc.state.model.canvasIndex() == null) {
         const leaf = app.vl.leafOf(app.vl.active) orelse return;
@@ -242,7 +242,7 @@ pub fn newWorksheet() void {
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
 }
 
-/// A column added after the chosen one: a worksheet's a number column
+/// A column added after the chosen one: a worksheet's a general column
 /// named by the next free letters, another sheet's a text column.
 fn addColumn() void {
     const id = doc.sheet_sel.sheet;
@@ -258,7 +258,7 @@ fn addColumn() void {
         } else break n;
     };
     app.act(.addSheetColumn, .{ id, at, name }) catch return;
-    if (sh.data) app.act(.setSheetColumnMeasure, .{ id, at, layout.model.ColumnMeasure{ .kind = .number } }) catch {};
+    if (sh.data) app.act(.setSheetColumnMeasure, .{ id, at, layout.model.ColumnMeasure{ .kind = .general } }) catch {};
     doc.sheet_sel.col = at + 1;
 }
 
@@ -544,6 +544,8 @@ var sheet_editor_id: ?dvui.Id = null;
 /// Whether the selected cell is in edit mode (its markup in an editor)
 /// rather than display mode (the glyphics it sets).
 pub var sheet_editing: bool = false;
+/// The selection moved by keys: scrolled into view as it is drawn.
+var sheet_reveal: bool = false;
 
 /// `sheet_focus_for`'s value once the sheet itself has the keyboard
 /// (display mode).
@@ -575,8 +577,8 @@ pub fn sheetCellTarget() ?app.ExprTarget {
     if (app.activeKind() != .sheet) return null;
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return null;
     const sh = doc.state.model.sheets.items[si];
-    if (doc.sheet_sel.col == 0 or doc.sheet_sel.col > sh.columnCount()) return null;
-    const key = sheetRowKey(si, doc.sheet_sel.row) orelse return null;
+    if (doc.sheet_sel.col == 0 or doc.sheet_sel.col > sh.columnCount() or doc.sheet_sel.row == 0) return null;
+    const key = sheetRowKey(si, doc.sheet_sel.row - 1) orelse return null;
     const slot = sh.title(doc.sheet_sel.col - 1);
     var near: std.ArrayList(TileId) = .empty;
     doc.state.model.companions(dvui.currentWindow().arena(), key, &near) catch return null;
@@ -584,69 +586,36 @@ pub fn sheetCellTarget() ?app.ExprTarget {
     return null;
 }
 
-/// Moves the selected cell: 0 up, 1 down, 2 right (on to the next row),
-/// 3 left (back to the row before).
+/// How far a selection may go: a spreadsheet's cells go on past the
+/// grid (typing there grows it).
+const sheet_max_rows: usize = 100_000;
+const sheet_max_cols: usize = 702;
+
+/// Moves the selected cell (grid row and column, A1 = 0, 0): 0 up, 1
+/// down, 2 right, 3 left; into a merged cell, its first; out of one, by
+/// its far side.
 fn sheetMove(dir: i32) void {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
     const sh = doc.state.model.sheets.items[si];
-    const rows = sh.dataRows().len;
-    const cols = sh.columnCount() + 1;
     if (sheet_editing) sheetEdit(false);
     commitSheetName();
     doc.sheet_sel.anchor = null;
-    // In the titles' row (row 1): along it, or down into the rows.
-    if (doc.sheet_sel.head) {
-        switch (dir) {
-            1 => if (rows > 0) {
-                doc.sheet_sel.head = false;
-                doc.sheet_sel.row = 0;
-            },
-            2 => if (doc.sheet_sel.col + 1 < cols) {
-                doc.sheet_sel.col += 1;
-            },
-            3 => if (doc.sheet_sel.col > 0) {
-                doc.sheet_sel.col -= 1;
-            },
-            else => {},
-        }
-        return;
-    }
-    if (dir == 0 and doc.sheet_sel.row == 0) {
-        doc.sheet_sel.head = true;
-        return;
-    }
-    if (rows == 0) return;
-    // From a merged cell, down or right leaves by its far side.
-    if (doc.sheet_sel.col > 0) if (sh.mergeAt(doc.sheet_sel.row, doc.sheet_sel.col - 1)) |g| switch (dir) {
+    if (sh.mergeAt(doc.sheet_sel.row, doc.sheet_sel.col)) |g| switch (dir) {
         1 => doc.sheet_sel.row = g.row + g.rows - 1,
-        2 => doc.sheet_sel.col = g.col + g.cols,
+        2 => doc.sheet_sel.col = g.col + g.cols - 1,
         else => {},
     };
     switch (dir) {
-        0 => if (doc.sheet_sel.row > 0) {
-            doc.sheet_sel.row -= 1;
-        },
-        1 => if (doc.sheet_sel.row + 1 < rows) {
-            doc.sheet_sel.row += 1;
-        },
-        2 => if (doc.sheet_sel.col + 1 < cols) {
-            doc.sheet_sel.col += 1;
-        } else if (doc.sheet_sel.row + 1 < rows) {
-            doc.sheet_sel.row += 1;
-            doc.sheet_sel.col = 0;
-        },
-        else => if (doc.sheet_sel.col > 0) {
-            doc.sheet_sel.col -= 1;
-        } else if (doc.sheet_sel.row > 0) {
-            doc.sheet_sel.row -= 1;
-            doc.sheet_sel.col = cols - 1;
-        },
+        0 => doc.sheet_sel.row -|= 1,
+        1 => doc.sheet_sel.row = @min(doc.sheet_sel.row + 1, sheet_max_rows - 1),
+        2 => doc.sheet_sel.col = @min(doc.sheet_sel.col + 1, sheet_max_cols - 1),
+        else => doc.sheet_sel.col -|= 1,
     }
-    // Into a merged cell: its first cell.
-    if (doc.sheet_sel.col > 0) if (sh.mergeAt(doc.sheet_sel.row, doc.sheet_sel.col - 1)) |g| {
+    if (sh.mergeAt(doc.sheet_sel.row, doc.sheet_sel.col)) |g| {
         doc.sheet_sel.row = g.row;
-        doc.sheet_sel.col = g.col + 1;
-    };
+        doc.sheet_sel.col = g.col;
+    }
+    sheet_reveal = true;
     sheetSelectKey(si);
 }
 
@@ -658,16 +627,15 @@ fn addrCell(text: []const u8, w: f32, h: f32, lit: bool, font: dvui.Font) void {
     dvui.labelNoFmt(@src(), text, .{}, .{ .font = font, .gravity_x = 0.5, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = app.colors.ink.opacity(0.6) } });
 }
 
-/// The block selected, in the sheet's cells (columns from 0, after the
-/// names; a merged cell its whole block): from the selected cell to the
-/// anchor, merges it meets taken in whole.
+/// The block selected, in grid cells (A1 = 0, 0; a merged cell its whole
+/// block): from the selected cell to the anchor, merges it meets taken
+/// in whole.
 pub fn sheetBlock(sh: *const layout.model.LegendSheet) ?layout.model.CellMerge {
-    if (doc.sheet_sel.head) return null;
-    if (sh.columnCount() == 0 or sh.dataRows().len == 0) return null;
-    const a = doc.sheet_sel.anchor orelse .{ doc.sheet_sel.row, doc.sheet_sel.col };
-    const c0 = @max(@min(a[1], doc.sheet_sel.col), 1) - 1;
-    const c1 = @max(@max(a[1], doc.sheet_sel.col), 1) - 1;
-    var g: layout.model.CellMerge = .{ .row = @intCast(@min(a[0], doc.sheet_sel.row)), .col = @intCast(c0), .rows = @intCast(@max(a[0], doc.sheet_sel.row) - @min(a[0], doc.sheet_sel.row) + 1), .cols = @intCast(c1 - c0 + 1) };
+    const sel = doc.sheet_sel;
+    const a = sel.anchor orelse .{ sel.row, sel.col };
+    const r0 = @min(a[0], sel.row);
+    const c0 = @min(a[1], sel.col);
+    var g: layout.model.CellMerge = .{ .row = @intCast(r0), .col = @intCast(c0), .rows = @intCast(@max(a[0], sel.row) - r0 + 1), .cols = @intCast(@max(a[1], sel.col) - c0 + 1) };
     var grew = true;
     while (grew) {
         grew = false;
@@ -682,18 +650,16 @@ pub fn sheetBlock(sh: *const layout.model.LegendSheet) ?layout.model.CellMerge {
 /// Grows or shrinks the block selected a cell up (0), down (1), right
 /// (2) or left (3), its anchor where the selection started.
 fn sheetExtend(dir: i32) void {
-    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
-    const sh = doc.state.model.sheets.items[si];
-    if (sh.dataRows().len == 0 or doc.sheet_sel.head) return;
     if (sheet_editing) sheetEdit(false);
     commitSheetName();
     if (doc.sheet_sel.anchor == null) doc.sheet_sel.anchor = .{ doc.sheet_sel.row, doc.sheet_sel.col };
     switch (dir) {
         0 => doc.sheet_sel.row -|= 1,
-        1 => doc.sheet_sel.row = @min(doc.sheet_sel.row + 1, sh.dataRows().len - 1),
-        2 => doc.sheet_sel.col = @min(doc.sheet_sel.col + 1, sh.columnCount()),
-        else => doc.sheet_sel.col = @max(doc.sheet_sel.col, 2) - 1,
+        1 => doc.sheet_sel.row = @min(doc.sheet_sel.row + 1, sheet_max_rows - 1),
+        2 => doc.sheet_sel.col = @min(doc.sheet_sel.col + 1, sheet_max_cols - 1),
+        else => doc.sheet_sel.col -|= 1,
     }
+    sheet_reveal = true;
 }
 
 
@@ -714,7 +680,8 @@ fn commitBlock(id: layout.model.ObjectId, b: *const SheetBlock, key: ?u64) layou
     } else try app.act(.applySheetBlock, .{ id, b.edits.items });
 }
 
-/// One cell's text (`col` 0: the row's name), as a block of one edit.
+/// One grid cell's text (A1 = 0, 0; past the grid, it grows), as a block
+/// of one edit.
 fn setCellText(id: layout.model.ObjectId, row: usize, col: usize, text: []const u8, key: ?u64) layout.history.Error!void {
     var b: SheetBlock = .init(dvui.currentWindow().arena());
     try b.setCell(row, col, text);
@@ -730,13 +697,14 @@ pub fn sheetClear() void {
         doc.state.status = "A built-in sheet is read-only: make an editable copy to clear its cells. ";
         return;
     }
-    if (doc.sheet_sel.col == 0 and doc.sheet_sel.anchor == null) return;
     const g = sheetBlock(sh) orelse return;
     var b: SheetBlock = .init(dvui.currentWindow().arena());
-    for (g.row..g.row + g.rows) |r| for (g.col..g.col + g.cols) |c| {
-        if (r >= sh.dataRows().len or sh.covered(r, c)) continue;
-        if (sh.dataRows()[r].cell(c).len == 0) continue;
-        b.setCell(r, c + 1, "") catch return;
+    for (g.row..@min(g.row + g.rows, sh.gridRows())) |r| for (g.col..@min(g.col + g.cols, sh.gridCols())) |c| {
+        if (sh.covered(r, c) or sh.gridCell(r, c).len == 0) continue;
+        // A row's name naming a key or a text holder stays: emptied, it
+        // would unname what it drives.
+        if (c == 0 and r > 0 and sheetRowLink(si, r - 1) != null) continue;
+        b.setCell(r, c, "") catch return;
     };
     commitBlock(id, &b, null) catch {};
 }
@@ -824,10 +792,8 @@ fn formulaShown(si: usize, r: usize, c: usize, buf: []u8) ?[]const u8 {
 /// The chosen cell or block as a style target, in the grid's counting
 /// (row 1 and column A included, as any other cell).
 fn styleTarget(sh: *const layout.model.LegendSheet) ?sheet_style.Target {
-    if (doc.sheet_sel.head) return .cell(0, doc.sheet_sel.col);
-    if (doc.sheet_sel.col == 0 and doc.sheet_sel.anchor == null) return .cell(doc.sheet_sel.row + 1, 0);
     const g = sheetBlock(sh) orelse return null;
-    return .{ .row = g.row + 1, .col = g.col + 1, .rows = g.rows, .cols = g.cols };
+    return .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols };
 }
 
 /// The chosen block's style: its known properties as fields, the others
@@ -922,12 +888,13 @@ pub fn sheetMerge(how: i32) void {
         b.add(.{ .merge = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols, .across = how == 1 } }) catch return;
         commitBlock(id, &b, null) catch {};
     }
-    doc.sheet_sel = .{ .sheet = id, .row = g.row, .col = g.col + 1 };
+    doc.sheet_sel = .{ .sheet = id, .row = g.row, .col = g.col };
 }
 
 /// The selected row's key as the context, so canvas views show it.
 fn sheetSelectKey(si: usize) void {
-    if (sheetRowKey(si, doc.sheet_sel.row)) |key| {
+    if (doc.sheet_sel.row == 0) return;
+    if (sheetRowKey(si, doc.sheet_sel.row - 1)) |key| {
         doc.state.context = .{ .tile = key };
         sheet_seen_ctx = doc.state.context.key();
     }
@@ -939,8 +906,10 @@ fn commitSheetName() void {
     doc.sheet_name_edit = null;
     const si = doc.state.model.sheetIndex(ne.sheet) orelse return;
     const text = std.mem.trim(u8, ne.text[0..ne.len], " ");
-    if (ne.row >= doc.state.model.sheets.items[si].dataRows().len or text.len == 0) return;
-    if (std.mem.eql(u8, doc.state.model.sheets.items[si].dataRows()[ne.row].key(), text)) return;
+    if (ne.row == 0) return;
+    if (std.mem.eql(u8, doc.state.model.sheets.items[si].gridCell(ne.row, 0), text)) return;
+    // A row's name may be emptied only where it names nothing.
+    if (text.len == 0 and sheetRowLink(si, ne.row - 1) != null) return;
     setCellText(ne.sheet, ne.row, 0, text, null) catch |err| {
         app.tell(if (err == error.DuplicateDesignator) "That name is another key's: the row keeps its own. " else "The row was not renamed. ");
     };
@@ -976,7 +945,7 @@ pub fn sheetView(v: u8) void {
                 m.companions(a, key, &near) catch continue;
                 if (std.mem.indexOfScalar(TileId, near.items, t) != null) {
                     commitSheetName();
-                    doc.sheet_sel.row = r;
+                    doc.sheet_sel.row = r + 1;
                     break;
                 }
             }
@@ -1042,123 +1011,70 @@ pub fn sheetView(v: u8) void {
     // A row as tall as a cell's editor (its line, padding, border and
     // margin), so a cell takes the same room in either mode; row 1 too.
     const row_h: f32 = cell_font.lineHeight() + 14;
-    // Column addresses along the top (A: the names, B … the columns), the
-    // chosen cell's (or block's) lit; then the titles as row 1.
+    // The grid shown fills the view with cells past the sheet's own, as a
+    // spreadsheet's do (typing in one grows the sheet; the owner,
+    // 2026-12-11), and reaches the selection.
+    const view_r = box.data().contentRect();
+    const fit_rows: usize = @intFromFloat(@max(0, view_r.h / (row_h + 1)) + 2);
+    const fit_cols: usize = @intFromFloat(@max(0, (view_r.w - sheet_addr_w) / (sheet_col_w + 7)) + 1);
+    const nrows = @max(@max(sh.gridRows(), fit_rows), doc.sheet_sel.row + 1);
+    const ncols = @max(@max(sh.gridCols(), fit_cols), doc.sheet_sel.col + 1);
     const addr_font = cell_font.larger(-1);
-    const sel_block = if (active) sheetBlock(&sh) else null;
+    var scroll = dvui.scrollArea(@src(), .{ .horizontal = .auto }, .{ .expand = .both, .background = false });
+    defer scroll.deinit();
+    const block = if (active) sheetBlock(&sh) else null;
+    // Column addresses along the top (A, B, …), the chosen cell's (or
+    // block's) lit.
     {
         var top = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = app.colors.titlebar }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.4) } });
         defer top.deinit();
         addrCell("", sheet_addr_w, addr_font.lineHeight() + 4, false, addr_font);
-        for (0..sh.columnCount() + 1) |c| {
-            // As wide as the cells below: their padding (6) and border
-            // (1, the columns after the names) less this one's border.
-            const w = sheet_col_w + 6;
+        for (0..ncols) |c| {
             const letters = layout.model.Model.columnLetters(a, c) catch "";
-            const lit = active and (if (sel_block) |b| c > 0 and c - 1 >= b.col and c - 1 < b.col + b.cols else false or doc.sheet_sel.col == c);
-            addrCell(letters, w, addr_font.lineHeight() + 4, lit, addr_font);
+            const lit = active and (if (block) |b| c >= b.col and c < b.col + b.cols else doc.sheet_sel.col == c);
+            addrCell(letters, sheet_col_w + 6, addr_font.lineHeight() + 4, lit, addr_font);
         }
     }
-    {
-        var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = cell_fill }, .border = .{ .h = 1 }, .color_border = .{ .color = cell_rule } });
-        defer hdr.deinit();
-        addrCell("1", sheet_addr_w, row_h, active and doc.sheet_sel.head, addr_font);
-        // Row 1: the titles, ordinary cells (A1 the names' title), chosen,
-        // edited and drawn like the others: nothing special unless styled
-        // (the owner, 2026-12-11).
-        for (0..sh.columnCount() + 1) |c| {
-            const w = sheet_col_w;
-            const text = if (c == 0) (if (sh.grid.items.len > 0) sh.grid.items[0].key() else "") else sh.title(c - 1);
-            const selected = active and doc.sheet_sel.head and c == doc.sheet_sel.col;
-            if (selected and sheet_editing) {
-                var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .min_size_content = .{ .w = w - 8 }, .max_size_content = .width(w - 8), .font = cell_font, .id_extra = c, .margin = .all(1) });
-                defer te.deinit();
-                sheet_editor_id = te.data().id;
-                const here = (@as(u64, 0xffff) << 16) | c | (@as(u64, @backingInt(id)) << 32);
-                if (sheet_focus_for != here) {
-                    sheet_focus_for = here;
-                    dvui.focusWidget(te.data().id, null, null);
-                    te.textLayout.selection.moveCursor(te.len, false);
-                }
-                const now = te.textGet();
-                if (te.text_changed) {
-                    if (!std.mem.eql(u8, now, text)) _ = app.actM(app.mergeKey(.{ "sheet title", @backingInt(id), c }), .setSheetTitle, .{ id, c, now }) catch {};
-                } else if (!std.mem.eql(u8, now, text)) te.textSet(text, false);
-                continue;
-            }
-            const ci = c -| 1;
-            const unused = c > 0 and std.mem.indexOfScalar(usize, bad_cols.items, ci) != null;
-            // A text sheet's column its text holders show: marked, on
-            // the focus colour.
-            const shown = c > 0 and sh.texts and ci == @min(sh.shown, sh.columnCount() -| 1);
-            var hb: [80]u8 = undefined;
-            const label = if (shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{text}) catch text else text;
-            const hlook = cellLook(&sh, 0, c);
-            const hfont = if (hlook.bold) cell_font.withWeight(.bold) else cell_font;
-            var cell = dvui.box(@src(), .{}, .{
-                .min_size_content = .{ .w = w, .h = row_h },
-                .max_size_content = .{ .w = w, .h = row_h },
-                .padding = .{ .x = 6 },
-                .background = true,
-                .color_fill = .{ .color = if (shown) dvui.themeGet().focus else hlook.fill orelse cell_fill },
-                .border = .{ .x = 1 },
-                .color_border = .{ .color = cell_rule },
-                .id_extra = c,
-            });
-            defer cell.deinit();
-            if (selected) selectionRing(cell.data());
-            dvui.labelNoFmt(@src(), label, .{}, .{ .font = hfont, .gravity_y = 0.5, .gravity_x = gx(hlook.al, 0), .padding = .{}, .color_text = .{ .color = if (unused) app.colors.overflow else if (shown) app.colors.paper else hlook.ink orelse cell_ink } });
-            for (dvui.events()) |*e| {
-                if (!dvui.eventMatchSimple(e, cell.data())) continue;
-                if (e.evt != .mouse or e.evt.mouse.action != .press or !e.evt.mouse.button.pointer()) continue;
-                e.handle(@src(), cell.data());
-                if (selected) {
-                    sheetEdit(true);
-                } else {
-                    commitSheetName();
-                    sheet_editing = false;
-                    doc.sheet_sel = .{ .sheet = id, .row = 0, .col = c, .head = true };
-                    sheet_focus_for = 0;
-                }
-                app.view_to_activate = v;
-                dvui.refresh(null, @src(), cell.data().id);
-            }
-        }
-    }
-    var scroll = dvui.scrollArea(@src(), .{ .horizontal = .auto }, .{ .expand = .both, .background = false });
-    defer scroll.deinit();
     const ink_text = cell_ink;
     // Merged cells: drawn as one over their cells' boxes, once these are
     // placed (the first cell's rect and the last's, by merge).
     const ar = dvui.currentWindow().arena();
     const merged: [][2]?dvui.Rect.Physical = ar.alloc([2]?dvui.Rect.Physical, sh.merges.items.len) catch &.{};
     for (merged) |*mr| mr.* = .{ null, null };
-    const block = if (active) sheetBlock(&sh) else null;
     // More than one cell chosen (not only a merged cell): shaded.
     const many = if (block) |b| b.rows * b.cols > 1 and !(if (sh.mergeAt(b.row, b.col)) |g| std.meta.eql(g, b) else false) else false;
-    for (sh.dataRows(), 0..) |row, r| {
-        const sel_row = r == doc.sheet_sel.row and !doc.sheet_sel.head;
+    // A text sheet's column its text holders show (grid column).
+    const shown_col: ?usize = if (sh.texts and sh.columnCount() > 0) @min(sh.shown, sh.columnCount() - 1) + 1 else null;
+    for (0..nrows) |r| {
+        const sel_row = r == doc.sheet_sel.row;
         // Cells are filled opaque: a box's border is drawn under its fill.
         const row_fill = if (sel_row) cell_fill.lerp(dvui.themeGet().focus, if (active) 0.08 else 0.2) else cell_fill;
+        // The data row (after row 1): what rows link to.
+        const dr = r -| 1;
         // A row naming an interface element is a label, not a link.
-        const missing = std.mem.indexOfScalar(usize, bad_rows.items, r) != null and !app.interfaceRow(row.key());
+        const missing = r > 0 and r < sh.gridRows() and std.mem.indexOfScalar(usize, bad_rows.items, dr) != null and !app.interfaceRow(sh.gridCell(r, 0));
         var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = r, .background = true, .color_fill = .{ .color = row_fill }, .border = .{ .h = 1 }, .color_border = .{ .color = cell_rule } });
         defer line.deinit();
-        // Its address down the left: row 2 the first after the titles.
         {
             var ab: [16]u8 = undefined;
-            const lit = active and (if (sel_block) |b| r >= b.row and r < b.row + b.rows else sel_row);
-            addrCell(std.fmt.bufPrint(&ab, "{d}", .{r + 2}) catch "", sheet_addr_w, row_h, lit, addr_font);
+            const lit = active and (if (block) |b| r >= b.row and r < b.row + b.rows else sel_row);
+            addrCell(std.fmt.bufPrint(&ab, "{d}", .{r + 1}) catch "", sheet_addr_w, row_h, lit, addr_font);
         }
-        for (0..sh.columnCount() + 1) |c| {
+        for (0..ncols) |c| {
             const w = sheet_col_w;
-            const text = if (c == 0) row.key() else if (c - 1 < row.cells().len) row.cell(c - 1) else "";
+            const text = sh.gridCell(r, c);
             const selected = active and sel_row and c == doc.sheet_sel.col;
+            const cell_id = (r << 10) + c;
             if (selected and sheet_editing) {
-                // Edit mode: its markup, edited where it is.
-                var te = dvui.textEntry(@src(), .{ .text_initial = if (c == 0 and doc.sheet_name_edit != null) doc.sheet_name_edit.?.text[0..doc.sheet_name_edit.?.len] else text }, .{ .min_size_content = .{ .w = w - 8 }, .max_size_content = .width(w - 8), .font = cell_font, .id_extra = (r << 8) + c, .margin = .all(1) });
+                // Edit mode: its text, edited where it is.
+                const naming = c == 0 and r > 0;
+                var te = dvui.textEntry(@src(), .{ .text_initial = if (naming and doc.sheet_name_edit != null) doc.sheet_name_edit.?.text[0..doc.sheet_name_edit.?.len] else text }, .{ .min_size_content = .{ .w = w - 8 }, .max_size_content = .width(w - 8), .font = cell_font, .id_extra = cell_id, .margin = .all(1) });
                 defer te.deinit();
                 sheet_editor_id = te.data().id;
+                if (sheet_reveal) {
+                    sheet_reveal = false;
+                    dvui.scrollTo(.{ .screen_rect = te.data().borderRectScale().r });
+                }
                 // The keyboard, once: when the edit starts (not every
                 // frame, which would take it from a menu or a field
                 // elsewhere), the caret at the end.
@@ -1169,15 +1085,18 @@ pub fn sheetView(v: u8) void {
                     te.textLayout.selection.moveCursor(te.len, false);
                 }
                 const now = te.textGet();
-                if (c == 0) {
-                    if (!std.mem.eql(u8, now, row.key()) or doc.sheet_name_edit != null) {
+                if (naming) {
+                    // A row's name: given to it (and what it names) when
+                    // the edit ends.
+                    if (!std.mem.eql(u8, now, text) or doc.sheet_name_edit != null) {
                         var ne = doc.sheet_name_edit orelse @TypeOf(doc.sheet_name_edit.?){ .sheet = id, .row = r };
                         ne.len = @min(now.len, ne.text.len);
                         @memcpy(ne.text[0..ne.len], now[0..ne.len]);
                         doc.sheet_name_edit = ne;
                     }
                 } else if (te.text_changed) {
-                    // Typed here: the cell takes it.
+                    // Typed here: the cell takes it (past the grid, the
+                    // grid grows to it).
                     if (!std.mem.eql(u8, now, text)) setCellText(id, r, c, now, app.mergeKey(.{ "sheet cell", @backingInt(id), r, c })) catch {};
                 } else if (!std.mem.eql(u8, now, text)) {
                     // The cell changed elsewhere (an import, an undo, its
@@ -1187,43 +1106,45 @@ pub fn sheetView(v: u8) void {
                 }
                 continue;
             }
-            // Display mode: names as text, cells as the glyphics they set
-            // (by the canvas's text path, in the style of what shows them).
-            // Its look, from the sheet's style (`sheet/style.zig`).
-            const look = cellLook(&sh, r + 1, c);
+            // Display mode. Its look, from the sheet's style
+            // (`sheet/style.zig`).
+            const look = cellLook(&sh, r, c);
             const look_font = if (look.bold) cell_font.withWeight(.bold) else cell_font;
-            const ink: dvui.Color = if (c == 0 and missing) app.colors.overflow else look.ink orelse ink_text;
-            const in_merge: ?usize = if (c == 0) null else for (sh.merges.items, 0..) |g, gi| {
-                if (g.holds(r, c - 1)) break gi;
+            const unused = r == 0 and c > 0 and std.mem.indexOfScalar(usize, bad_cols.items, c - 1) != null;
+            const is_shown = if (shown_col) |sc| c == sc else false;
+            const ink: dvui.Color = if ((c == 0 and missing) or unused) app.colors.overflow else look.ink orelse ink_text;
+            const in_merge: ?usize = for (sh.merges.items, 0..) |g, gi| {
+                if (g.holds(r, c)) break gi;
             } else null;
-            const in_block = many and c > 0 and block.?.holds(r, c - 1);
+            const in_block = many and block.?.holds(r, c);
             var cell = dvui.box(@src(), .{}, .{
                 .min_size_content = .{ .w = w, .h = row_h },
                 .max_size_content = .{ .w = w, .h = row_h },
                 .padding = .{ .x = 6 },
-                // The row's highlight shows through; the name column a
-                // shade apart; the selected cell ringed.
                 .background = true,
-                .color_fill = .{ .color = if (c == 0) row_fill else if (in_block) row_fill.lerp(dvui.themeGet().focus, 0.14) else if (sh.texts and c - 1 == @min(sh.shown, sh.columnCount() -| 1)) row_fill.lerp(dvui.themeGet().focus, 0.06) else look.fill orelse row_fill },
+                .color_fill = .{ .color = if (in_block) row_fill.lerp(dvui.themeGet().focus, 0.14) else if (is_shown) row_fill.lerp(dvui.themeGet().focus, if (r == 0) 0.3 else 0.06) else look.fill orelse row_fill },
                 .border = .{ .x = 1 },
                 .color_border = .{ .color = cell_rule },
-                .id_extra = (r << 8) + c,
+                .id_extra = cell_id,
             });
             defer cell.deinit();
-            if (selected) selectionRing(cell.data());
+            if (selected) {
+                selectionRing(cell.data());
+                if (sheet_reveal) {
+                    sheet_reveal = false;
+                    dvui.scrollTo(.{ .screen_rect = cell.data().borderRectScale().r });
+                }
+            }
             const rs = cell.data().contentRectScale();
-            const value_cell = c > 0 and sh.measure(c - 1).kind != .markup;
             if (in_merge) |gi| {
                 // Drawn with its merge, after the rows.
                 const g = sh.merges.items[gi];
                 const br = cell.data().borderRectScale().r;
-                if (r == g.row and c - 1 == g.col) merged[gi][0] = br;
-                if (r == g.row + g.rows - 1 and c - 1 == g.col + g.cols - 1) merged[gi][1] = br;
-            } else if (value_cell) {
-                // A measurement: as written, in the interface's figures,
-                // flagged when it does not read as one.
-                const ms = sh.measure(c - 1);
-                const ok = if (ms.kind == .reference) !doc.state.model.cellBroken(si, r, c - 1) else ms.accepts(text);
+                if (r == g.row and c == g.col) merged[gi][0] = br;
+                if (r == g.row + g.rows - 1 and c == g.col + g.cols - 1) merged[gi][1] = br;
+            } else if (sh.valueCell(r, c)) {
+                const ms = sh.gridFormat(c);
+                const ok = if (ms.kind == .reference) (c == 0 or !doc.state.model.cellBroken(si, dr, c - 1)) else ms.accepts(text);
                 if (ms.kind == .reference) {
                     // A reference: the name it holds, flagged when it
                     // names nothing of its column's kind.
@@ -1238,16 +1159,21 @@ pub fn sheetView(v: u8) void {
                         _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = sw * 1.6, .h = sw * 0.8 }, .gravity_y = 0.5, .background = true, .color_fill = .{ .color = style_props.screenColour(cv) }, .border = .all(1), .color_border = .{ .color = app.colors.edge.opacity(0.5) }, .margin = .{ .w = 6 } }).deinit();
                     }
                     dvui.labelNoFmt(@src(), text, .{}, .{ .font = look_font, .gravity_y = 0.5, .gravity_x = gx(look.al, 0), .padding = .{}, .color_text = .{ .color = if (ok) ink else app.colors.overflow } });
-                } else {
-                    // A formula: its result (an error's label flagged).
+                } else if (text.len > 0) {
+                    // A value or a formula's result (an error's label
+                    // flagged): a number right, text left.
                     var fb: [64]u8 = undefined;
-                    const shown = formulaShown(si, r, c - 1, &fb);
+                    const shown = formulaShown(si, r, c, &fb);
                     const fault = if (shown) |f| f.len > 0 and f[0] == '#' else false;
                     var db: [64]u8 = undefined;
-                    dvui.labelNoFmt(@src(), withDecimals(&db, shown orelse text, look.decimals), .{}, .{ .font = look_font, .gravity_y = 0.5, .gravity_x = gx(look.al, 1), .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok and !fault) ink else app.colors.overflow } });
+                    const t = withDecimals(&db, shown orelse text, look.decimals);
+                    dvui.labelNoFmt(@src(), t, .{}, .{ .font = look_font, .gravity_y = 0.5, .gravity_x = gx(look.al, if (numeric(ms, t)) 1 else 0), .padding = .{ .w = 6 }, .color_text = .{ .color = if (ok and !fault) ink else app.colors.overflow } });
                 }
-            } else if (c == 0 or (sh.data and c > 0) or !drawCellMarkup(rs.r, 0, cell_font.lineHeight() * 0.55 * rs.s, sheetCellStyle(si, r, c), text, ink)) {
-                dvui.labelNoFmt(@src(), text, .{}, .{ .font = look_font, .gravity_y = 0.5, .gravity_x = gx(look.al, 0), .padding = .{}, .color_text = .{ .color = ink } });
+            } else if (r == 0 or c == 0 or sh.data or !drawCellMarkup(rs.r, 0, cell_font.lineHeight() * 0.55 * rs.s, sheetCellStyle(si, dr, c), text, ink)) {
+                // A title, a row's name, a data sheet's text: as text.
+                var hb: [80]u8 = undefined;
+                const label = if (r == 0 and is_shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{text}) catch text else text;
+                dvui.labelNoFmt(@src(), label, .{}, .{ .font = look_font, .gravity_y = 0.5, .gravity_x = gx(look.al, 0), .padding = .{}, .color_text = .{ .color = ink } });
             }
             for (dvui.events()) |*e| {
                 if (!dvui.eventMatchSimple(e, cell.data())) continue;
@@ -1268,12 +1194,12 @@ pub fn sheetView(v: u8) void {
                     sheet_focus_for = 0;
                 } else if (in_merge) |gi| {
                     const g = sh.merges.items[gi];
-                    if (doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col + 1 and doc.sheet_sel.sheet == id and doc.sheet_sel.anchor == null) {
+                    if (doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col and doc.sheet_sel.sheet == id and doc.sheet_sel.anchor == null) {
                         sheetEdit(true);
                     } else {
                         commitSheetName();
                         sheet_editing = false;
-                        doc.sheet_sel = .{ .sheet = id, .row = g.row, .col = g.col + 1 };
+                        doc.sheet_sel = .{ .sheet = id, .row = g.row, .col = g.col };
                         sheet_focus_for = 0;
                         sheetSelectKey(si);
                     }
@@ -1294,40 +1220,53 @@ pub fn sheetView(v: u8) void {
     for (sh.merges.items, merged) |g, mr| {
         const tl = mr[0] orelse continue;
         const bl = mr[1] orelse continue;
-        const editing_it = sheet_editing and active and doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col + 1;
-        if (editing_it) continue;
+        const chosen = active and doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col;
+        if (sheet_editing and chosen) continue;
         const rr = tl.unionWith(bl);
         const ns = dvui.windowNaturalScale();
-        const chosen = active and doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col + 1;
         const row_chosen = active and doc.sheet_sel.row >= g.row and doc.sheet_sel.row < g.row + g.rows;
-        const look = cellLook(&sh, g.row + 1, g.col + 1);
+        const look = cellLook(&sh, g.row, g.col);
         const fill = if (many and block.?.meets(g)) cell_fill.lerp(dvui.themeGet().focus, 0.14) else if (row_chosen) cell_fill.lerp(dvui.themeGet().focus, 0.08) else look.fill orelse cell_fill;
         rr.fill(.{}, .{ .color = .{ .color = fill } });
         rr.stroke(.{}, .{ .thickness = if (chosen) ns else ns * 0.5, .color = .{ .color = if (chosen) dvui.themeGet().focus else app.colors.edge.opacity(0.3) } });
-        const cells = if (g.row < sh.dataRows().len) sh.dataRows()[g.row].cells() else &.{};
-        const text = if (g.col < cells.len) cells[g.col] else "";
-        const ms = sh.measure(g.col);
+        const text = sh.gridCell(g.row, g.col);
+        const ms = sh.gridFormat(g.col);
+        const value = sh.valueCell(g.row, g.col);
         const pad = 6 * ns;
         const inner: dvui.Rect.Physical = .{ .x = rr.x + pad, .y = rr.y, .w = @max(0, rr.w - 2 * pad), .h = rr.h };
         const prev_clip = dvui.clip(rr);
         defer dvui.clipSet(prev_clip);
-        if (ms.kind == .markup and !sh.data) {
-            if (drawCellMarkup(inner, 0, cell_font.lineHeight() * 0.55 * ns, sheetCellStyle(si, g.row, g.col + 1), text, ink_text)) continue;
+        if (!value and !sh.data and g.row > 0 and g.col > 0) {
+            if (drawCellMarkup(inner, 0, cell_font.lineHeight() * 0.55 * ns, sheetCellStyle(si, g.row - 1, g.col), text, ink_text)) continue;
         }
         var fb: [64]u8 = undefined;
         const shown = formulaShown(si, g.row, g.col, &fb);
         const fault = if (shown) |f| f.len > 0 and f[0] == '#' else false;
-        const ok = ms.kind == .markup or ms.kind == .reference or ms.accepts(text);
+        const ok = !value or ms.kind == .reference or ms.accepts(text);
         var db: [64]u8 = undefined;
         const t = withDecimals(&db, shown orelse text, look.decimals);
         const mfont = if (look.bold) cell_font.withWeight(.bold) else cell_font;
         const size = mfont.textSize(t);
         const tw = size.w * ns;
         const th = size.h * ns;
-        const right = ms.kind != .markup and ms.kind != .reference and ms.kind != .colour;
+        const right = value and numeric(ms, t);
         const x = inner.x + (inner.w - tw) * gx(look.al, if (right) 1 else 0);
         dvui.renderText(.{ .font = mfont, .text = t, .rs = .{ .r = rr, .s = ns }, .p = .{ .x = x, .y = rr.y + (rr.h - th) / 2 }, .color = if (ok and !fault) look.ink orelse ink_text else app.colors.overflow }) catch {};
     }
+}
+
+/// Whether a value cell's shown text `t` stands right, as a number does:
+/// a number's, a length's or an angle's column always; a general one's
+/// when it reads as a number.
+fn numeric(ms: layout.model.ColumnMeasure, t: []const u8) bool {
+    return switch (ms.kind) {
+        .number, .length, .angle => true,
+        .general => blk: {
+            _ = std.fmt.parseFloat(f64, std.mem.trim(u8, t, " ")) catch break :blk false;
+            break :blk true;
+        },
+        else => false,
+    };
 }
 
 /// The text style cell `col` of row `row` of sheet `si` is shown in: that
@@ -1418,7 +1357,7 @@ fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
     const id = sh.id;
     const cm = sh.measure(ci);
     const kinds = std.enums.values(layout.model.RefKind);
-    const plain = [_][]const u8{ "text", "length, mm", "angle, °", "number", "colour" };
+    const plain = [_][]const u8{ "text", "length, mm", "angle, °", "number", "colour", "general" };
     const a = dvui.currentWindow().arena();
     const names = a.alloc([]const u8, plain.len + kinds.len) catch return;
     for (plain, 0..) |p, k| names[k] = p;
@@ -1429,6 +1368,7 @@ fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
         .angle => 2,
         .number => 3,
         .colour => 4,
+        .general => 5,
         .reference => plain.len + @backingInt(cm.of),
     };
     if (!sh.readOnly()) if (app.textProp("Column name", sh.title(ci), 9709)) |typed| {
@@ -1446,6 +1386,7 @@ fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
                 2 => .{ .kind = .angle, .unit = .deg },
                 3 => .{ .kind = .number },
                 4 => .{ .kind = .colour },
+                5 => .{ .kind = .general },
                 else => .{ .kind = .reference, .of = kinds[choice - plain.len] },
             };
             app.actV(.setSheetColumnMeasure, .{ id, ci, next });
@@ -1474,9 +1415,7 @@ fn cellNamesFile(text: []const u8) bool {
 fn sheetEditWith(typed: []const u8) void {
     if (sheetReadOnly()) return sheetEdit(true);
     const id = doc.sheet_sel.sheet;
-    if (doc.sheet_sel.head) {
-        _ = app.actM(app.mergeKey(.{ "sheet title", @backingInt(id), doc.sheet_sel.col }), .setSheetTitle, .{ id, doc.sheet_sel.col, typed }) catch {};
-    } else if (doc.sheet_sel.col == 0) {
+    if (doc.sheet_sel.col == 0 and doc.sheet_sel.row > 0) {
         var ne: @TypeOf(doc.sheet_name_edit.?) = .{ .sheet = id, .row = doc.sheet_sel.row };
         ne.len = @min(typed.len, ne.text.len);
         @memcpy(ne.text[0..ne.len], typed[0..ne.len]);
@@ -1498,10 +1437,12 @@ pub fn sheetViewProperties() void {
     const sh = m.sheets.items[si];
     app.headingAs("sheet.cell", "{s}", .{sh.name}, 9700);
     sourceStatus(&sh);
-    if (doc.sheet_sel.head) app.propText("Row", "1, the titles", .{}, 9701);
-    if (!doc.sheet_sel.head and doc.sheet_sel.row < sh.dataRows().len) {
-        const row = sh.dataRows()[doc.sheet_sel.row];
-        app.propText("Row", "{d} of {d}", .{ doc.sheet_sel.row + 1, sh.dataRows().len }, 9701);
+    // The selection's data row (after row 1), for what rows link to.
+    const dr = doc.sheet_sel.row -| 1;
+    if (doc.sheet_sel.row == 0 or doc.sheet_sel.row > sh.dataRows().len) app.propText("Row", "{d}", .{doc.sheet_sel.row + 1}, 9701);
+    if (doc.sheet_sel.row > 0 and dr < sh.dataRows().len) {
+        const row = sh.dataRows()[dr];
+        app.propText("Row", "{d}", .{doc.sheet_sel.row + 1}, 9701);
         if (sh.data) {
             // A data sheet (fastener sizes, a colour catalogue): its rows
             // stand on their own, named, linked to nothing.
@@ -1513,7 +1454,7 @@ pub fn sheetViewProperties() void {
             }
         } else if (sh.texts) {
             // A text holder: a caption or a track, held by its ID.
-            const link = sheetRowLink(si, doc.sheet_sel.row);
+            const link = sheetRowLink(si, dr);
             if (link) |l| {
                 const what = if (m.trackWithId(l) != null) "track" else "caption";
                 app.propText("Linked to", "{s} {s}", .{ what, m.linkedName(l) orelse row.key() }, 9702);
@@ -1522,7 +1463,7 @@ pub fn sheetViewProperties() void {
                 const shown = doc.sheet_sel.col - 1 == @min(sh.shown, sh.columnCount() -| 1);
                 app.propText("Language", "{s}{s}", .{ sh.title(doc.sheet_sel.col - 1), if (shown) " (shown)" else "" }, 9703);
             }
-        } else if (sheetRowKey(si, doc.sheet_sel.row)) |key| {
+        } else if (sheetRowKey(si, dr)) |key| {
             const t = m.tileConst(key);
             app.propText("Tile", "{s} ({s})", .{ t.designator, m.prototypeOf(key).name }, 9702);
         } else app.propText("Tile", "none named {s} here", .{row.key()}, 9702);
@@ -1531,17 +1472,17 @@ pub fn sheetViewProperties() void {
             app.propText("Slot", "{s}{s}", .{ slot, if (sheetCellTarget() == null) " (not on this key)" else "" }, 9703);
         }
     }
-    if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount() and (doc.sheet_sel.head or doc.sheet_sel.row < sh.dataRows().len)) cellColumnProperties(si, if (doc.sheet_sel.head) std.math.maxInt(usize) else doc.sheet_sel.row, doc.sheet_sel.col - 1);
+    if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount() and doc.sheet_sel.row <= sh.dataRows().len) cellColumnProperties(si, if (doc.sheet_sel.row == 0) std.math.maxInt(usize) else dr, doc.sheet_sel.col - 1);
     if (!sh.texts and !sh.data and sh.build == null) {
         app.keyButton(@src(), "name-tiles-by-grid-position-r1c1", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         app.keyButton(@src(), "name-tiles-by-their-first-legend", 0, .{ .expand = .horizontal });
     }
     if (sh.readOnly()) return;
     app.keyButton(@src(), "add-a-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
-    if (sh.dataRows().len > 0) app.keyButton(@src(), "remove-this-row", 0, .{ .expand = .horizontal });
+    if (doc.sheet_sel.row > 0 and dr < sh.dataRows().len) app.keyButton(@src(), "remove-this-row", 0, .{ .expand = .horizontal });
     app.keyButton(@src(), "add-a-column", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) app.keyButton(@src(), "remove-this-column", 0, .{ .expand = .horizontal });
-    if (sh.columnCount() > 0 and sh.dataRows().len > 0) {
+    {
         app.keyButton(@src(), "merge-cells", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         app.keyButton(@src(), "merge-across", 0, .{ .expand = .horizontal });
         app.keyButton(@src(), "unmerge-cells", 0, .{ .expand = .horizontal });
@@ -1814,10 +1755,10 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             const m = &doc.state.model;
             const si = m.sheetIndex(doc.sheet_sel.sheet) orelse return;
             const sh = m.sheets.items[si];
-            if (doc.sheet_sel.col == 0 or doc.sheet_sel.col > sh.columnCount() or doc.sheet_sel.row >= sh.dataRows().len) return;
+            if (doc.sheet_sel.col == 0 or doc.sheet_sel.col > sh.columnCount() or doc.sheet_sel.row == 0 or doc.sheet_sel.row > sh.dataRows().len) return;
             const ci = doc.sheet_sel.col - 1;
             const cm = sh.measure(ci);
-            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.dataRows()[doc.sheet_sel.row].cell(ci), " ")) catch return;
+            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.dataRows()[doc.sheet_sel.row - 1].cell(ci), " ")) catch return;
             const name: []const u8 = switch (cm.of) {
                 .image => blk: {
                     const ii = app.importImageFile(path) orelse return;
@@ -1862,7 +1803,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
         fn f(_: i32) void {
             var nb: [32]u8 = undefined;
             const name = doc.state.model.freshName(&nb, .keys, "Row");
-            app.act(.addSheetRow, .{ doc.sheet_sel.sheet, doc.sheet_sel.row + 1, name }) catch {};
+            app.act(.addSheetRow, .{ doc.sheet_sel.sheet, doc.sheet_sel.row, name }) catch {};
         }
     }.f),
     app.handler("sheets.new-sheet", struct {
@@ -1907,8 +1848,9 @@ pub const handlers_sheet = [_]app.ButtonHandler{
     app.handler("sheet.cell.remove-this-row", struct {
         fn f(_: i32) void {
             const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
-            app.act(.removeSheetRow, .{ doc.sheet_sel.sheet, doc.sheet_sel.row }) catch {};
-            if (doc.sheet_sel.row > 0 and doc.sheet_sel.row >= doc.state.model.sheets.items[si].dataRows().len) doc.sheet_sel.row -= 1;
+            if (doc.sheet_sel.row == 0) return;
+            app.act(.removeSheetRow, .{ doc.sheet_sel.sheet, doc.sheet_sel.row - 1 }) catch {};
+            if (doc.sheet_sel.row > 1 and doc.sheet_sel.row > doc.state.model.sheets.items[si].dataRows().len) doc.sheet_sel.row -= 1;
         }
     }.f),
 };
