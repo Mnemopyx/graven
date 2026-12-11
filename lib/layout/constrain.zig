@@ -28,7 +28,7 @@
 const std = @import("std");
 const geom = @import("graven_geom");
 const model = @import("model.zig");
-const native = @import("native.zig");
+const native = @import("graven_format_native");
 const gc = @import("zparades_constraint");
 
 const Allocator = std.mem.Allocator;

@@ -25,9 +25,25 @@
 //!
 //! Nothing depends on the machine: no struct layout, padding or pointer is
 //! written.
+//! (lib/format, docs/source-layout.md.)
+
+const core = @import("graven_core");
+
+pub const info: core.FormatInfo = .{
+    .id = "native",
+    .name = "Graven file",
+    .description = "Graven's own file: a file's records (sheets, sketches, flows, spaces, styles, plans) and its action log, machine-independent binary. Holds no OCCT 3D geometry: zparades makes it again on opening.",
+    .extensions = &.{".graven"},
+    .media_type = "application/x-graven",
+    .reads = true,
+    .writes = true,
+};
+
+/// Replaying op logs older files hold (`legacy.zig`).
+pub const legacy = @import("legacy.zig");
 
 const std = @import("std");
-const model = @import("model.zig");
+const model = @import("graven_layout").model;
 const Allocator = std.mem.Allocator;
 
 pub const magic = "GRAVEN\x00\x01";
@@ -493,7 +509,7 @@ fn decodeModelBlockAs(gpa: Allocator, b: Block, upgrade: bool) Error!model.Model
     };
     // Its equal sizes held to a reference, as sets of peers, solved once
     // so each knows the size its members share (the reference's).
-    if (try m.foldEqualSets()) try @import("constrain.zig").solve(&m, gpa, null);
+    if (try m.foldEqualSets()) try @import("graven_layout").constrain.solve(&m, gpa, null);
     if (upgrade) {
         m.upgradeProcesses() catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -682,7 +698,7 @@ fn dumpValue(w: *std.Io.Writer, comptime T: type, v: T, indent: usize) std.Io.Wr
 /// file and compared by a test, so a change to the saved model's types (a
 /// field renamed, retyped or moved) shows as a diff to accept on purpose,
 /// not as a side effect of a refactor. `zig build schema` writes it again.
-pub const schema_file = "native_schema.txt";
+pub const schema_file = "schema.txt";
 
 pub const SchemaError = Allocator.Error || std.Io.Writer.Error;
 
@@ -1025,14 +1041,14 @@ test "a library object reads back with its type, parameters and their IDs" {
     try testing.expect(o2.sealed);
 }
 
-test "the saved model's format matches native_schema.txt (zig build schema writes it again)" {
+test "the saved model's format matches schema.txt (zig build schema writes it again)" {
     const gpa = testing.allocator;
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     try schema(gpa, &out.writer, model.Model);
-    const want = @embedFile("native_schema.txt");
+    const want = @embedFile("schema.txt");
     if (!std.mem.eql(u8, want, out.written())) {
-        std.debug.print("\nThe saved model's format changed. If that is meant, run `zig build schema` and commit lib/layout/native_schema.txt with the change.\n", .{});
+        std.debug.print("\nThe saved model's format changed. If that is meant, run `zig build schema` and commit lib/format/native/schema.txt with the change.\n", .{});
         return error.SchemaChanged;
     }
 }

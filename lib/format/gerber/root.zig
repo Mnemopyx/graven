@@ -12,6 +12,19 @@
 //! again: overlapping pieces never cancel, and counters stay open.
 //! Lines and circular arcs are written as they are; other curves within
 //! `tol`.
+//! (lib/format, docs/source-layout.md.)
+
+const core = @import("graven_core");
+
+pub const info: core.FormatInfo = .{
+    .id = "gerber",
+    .name = "Gerber X2 + Excellon",
+    .description = "A panel made as a printed circuit board: outline, copper, mask and silkscreen layers (Gerber X2) and drills (Excellon), zipped for a board house.",
+    .extensions = &.{ ".zip", ".gbr", ".drl" },
+    .media_type = "application/zip",
+    .reads = false,
+    .writes = true,
+};
 
 const std = @import("std");
 const geom = @import("graven_geom");
@@ -600,7 +613,7 @@ pub fn profileFile(a: Allocator, wires: []const Wire, tol: f64) ![]u8 {
 
 /// The files in one ZIP, as a board house's order form takes them.
 pub fn zip(a: Allocator, fs: []const File) ![]u8 {
-    const T = @import("threemf.zig");
+    const T = @import("graven_format_threemf");
     const zs = try a.alloc(T.File, fs.len);
     for (fs, zs) |f, *z| z.* = .{ .name = f.name, .data = f.data };
     return T.zipFiles(a, zs);

@@ -1,4 +1,18 @@
 //! Tables read from CSV (and tab- or semicolon-separated text).
+//! (lib/format, docs/source-layout.md.)
+
+const core = @import("graven_core");
+
+pub const info: core.FormatInfo = .{
+    .id = "csv",
+    .name = "CSV table",
+    .description = "Rows of fields separated by commas (or tabs or semicolons): tables read into sheets.",
+    .extensions = &.{ ".csv", ".tsv", ".txt" },
+    .media_type = "text/csv",
+    .reads = true,
+    .writes = true,
+};
+
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

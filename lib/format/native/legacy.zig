@@ -11,8 +11,8 @@
 
 const std = @import("std");
 const geom = @import("graven_geom");
-const model = @import("model.zig");
-const art_ = @import("art.zig");
+const model = @import("graven_layout").model;
+const art_ = @import("graven_layout").art;
 
 const Model = model.Model;
 const Panel = model.Panel;

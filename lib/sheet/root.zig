@@ -11,7 +11,7 @@ pub const style = @import("style.zig");
 pub const block = @import("block.zig");
 pub const edit = @import("edit.zig");
 pub const calc = @import("calc.zig");
-pub const csv = @import("csv.zig");
+pub const csv = @import("graven_format_csv");
 pub const builtins = @import("builtins.zig");
 
 pub const Sheet = model.LegendSheet;

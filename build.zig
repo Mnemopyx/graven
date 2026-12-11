@@ -170,6 +170,52 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    // The file formats Graven reads or writes itself (lib/format, one
+    // module each, docs/source-layout.md); STEP, glTF and OBJ go through
+    // zparades and OCCT. A format imports the model it reads and writes;
+    // the document still imports some formats back while it is split up
+    // (module imports may go both ways).
+    const format_mods = .{
+        .csv = b.addModule("graven_format_csv", .{ .root_source_file = b.path("lib/format/csv/root.zig"), .target = target, .optimize = optimize }),
+        .rtf = b.addModule("graven_format_rtf", .{ .root_source_file = b.path("lib/format/rtf/root.zig"), .target = target, .optimize = optimize }),
+        .toml = b.addModule("graven_format_toml", .{ .root_source_file = b.path("lib/format/toml/root.zig"), .target = target, .optimize = optimize }),
+        .svg = b.addModule("graven_format_svg", .{ .root_source_file = b.path("lib/format/svg/root.zig"), .target = target, .optimize = optimize }),
+        .stl = b.addModule("graven_format_stl", .{ .root_source_file = b.path("lib/format/stl/root.zig"), .target = target, .optimize = optimize }),
+        .threemf = b.addModule("graven_format_threemf", .{ .root_source_file = b.path("lib/format/threemf/root.zig"), .target = target, .optimize = optimize }),
+        .gerber = b.addModule("graven_format_gerber", .{ .root_source_file = b.path("lib/format/gerber/root.zig"), .target = target, .optimize = optimize }),
+        .native = b.addModule("graven_format_native", .{ .root_source_file = b.path("lib/format/native/root.zig"), .target = target, .optimize = optimize }),
+        .@"export" = b.addModule("graven_format_export", .{ .root_source_file = b.path("lib/format/export/root.zig"), .target = target, .optimize = optimize }),
+    };
+    const format_list = [_]struct { []const u8, *std.Build.Module }{
+        .{ "csv", format_mods.csv },         .{ "rtf", format_mods.rtf },         .{ "toml", format_mods.toml },
+        .{ "svg", format_mods.svg },         .{ "stl", format_mods.stl },         .{ "threemf", format_mods.threemf },
+        .{ "gerber", format_mods.gerber },   .{ "native", format_mods.native },   .{ "export", format_mods.@"export" },
+    };
+    for (format_list) |f| {
+        const mod = f[1];
+        mod.addImport("graven_core", core);
+        mod.addImport("graven_geom", geom);
+        mod.addImport("graven_font", font);
+        mod.addImport("graven_layout", layout);
+        mod.addImport("graven_testdata", testdata);
+    }
+    format_mods.rtf.addImport("graven_richtext", richtext);
+    format_mods.gerber.addImport("graven_format_threemf", format_mods.threemf);
+    richtext.addImport("graven_format_rtf", format_mods.rtf);
+    sheet.addImport("graven_format_csv", format_mods.csv);
+    layout.addImport("graven_format_svg", format_mods.svg);
+    layout.addImport("graven_format_stl", format_mods.stl);
+    layout.addImport("graven_format_threemf", format_mods.threemf);
+    layout.addImport("graven_format_gerber", format_mods.gerber);
+    layout.addImport("graven_format_native", format_mods.native);
+    const format = b.addModule("graven_format", .{
+        .root_source_file = b.path("lib/format/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "graven_core", .module = core }},
+    });
+    for (format_list) |f| format.addImport(b.fmt("graven_format_{s}", .{f[0]}), f[1]);
+
     // Font search: describing, searching and comparing fonts from any
     // source. A separate tool's library; Graven may use it too.
     const fontsearch = b.addModule("graven_fontsearch", .{
@@ -199,6 +245,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("lib/config/root.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "graven_format_toml", .module = format_mods.toml }},
     });
 
     // Projects: the top level, a folder with its project file (metadata,
@@ -282,18 +329,18 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(fonts_tool);
 
-    // The saved model's format, written again to lib/layout/native_schema.txt
+    // The saved model's format, written again to lib/format/native/schema.txt
     // (a test compares it): zig build schema, after a change to the model's
     // types that is meant to change files.
     const schema_exe = b.addExecutable(.{ .name = "graven-schema", .root_module = b.createModule(.{
-        .root_source_file = b.path("lib/layout/schema_main.zig"),
+        .root_source_file = b.path("lib/format/native/schema_main.zig"),
         .target = b.graph.host,
         .optimize = .Debug,
         .imports = &.{.{ .name = "graven_layout", .module = layout }},
     }) });
     const schema_run = b.addRunArtifact(schema_exe);
     schema_run.setCwd(b.path("."));
-    b.step("schema", "Write the saved model's format to lib/layout/native_schema.txt").dependOn(&schema_run.step);
+    b.step("schema", "Write the saved model's format to lib/format/native/schema.txt").dependOn(&schema_run.step);
 
     // OCCT 8.0.1, part of Graven (decided 2026-12-01): the GUI (3D views,
     // STEP files, 3D references) and graven-fab link it, through zparades'
@@ -403,7 +450,7 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Run only the library tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
     // (zparades' own tests are in its repository.)
-    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
+    for ([_]*std.Build.Module{ geom, font, core, colour, sheet, format, format_mods.csv, format_mods.rtf, format_mods.toml, format_mods.svg, format_mods.stl, format_mods.threemf, format_mods.gerber, format_mods.native, layout, config, project, fontsearch, richtext, fonts_local, fonts_folders, glyphic, platform }) |mod| {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
     }
     // The GUI's window-free logic (hot edges' timing).
@@ -849,7 +896,7 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
 /// wasm_widgets.zig lists the same).
 const builtin_extensions = [_][]const u8{ "colour-mixer", "gridfinity", "app-probe", "fasteners", "filaments" };
 
-const toml = @import("lib/config/toml.zig");
+const toml = @import("lib/format/toml/toml.zig");
 
 /// Extension `id` built and packed (the owner, 2026-12-07: extensions
 /// are .zip files): its directory's `main.zig` compiled for

@@ -1,6 +1,6 @@
 # Source layout
 
-Which files live where (the owner asked for a plan, 2026-12-11). Status: **proposed**; stage 1 (sheets) is being built.
+Which files live where (the owner asked for a plan, 2026-12-11). Status: **proposed**; stage 1 (sheets) and `lib/format` are built. Whether the document is `lib/doc` or `lib/file` is open (the owner, 2026-12-11: "we're in transition").
 
 ## Rules
 
@@ -15,7 +15,7 @@ Which files live where (the owner asked for a plan, 2026-12-11). Status: **propo
 
 ## Dependency order (lowest first)
 
-`platform`, `config`, `testdata` → `core` (ids, source records) → `colour` → `sheet` → `geom` → `font` → `richtext`, `glyphic`, `keys` → `layout` → `doc` (the document; in `layout` for now) → `project` → `apps/*`.
+`platform`, `config`, `testdata` → `core` (ids, source records) → `colour` → `sheet` → `geom` → `font` → `richtext`, `glyphic`, `keys` → `layout` ⇄ `format` → `doc` (the document; in `layout` for now) → `project` → `apps/*`.
 
 zparades (`zparades`, `zparades_constraint`, `zparades_sketch`, `zparades_occt`) sits beside `geom`, and any of these may use it.
 
@@ -24,19 +24,38 @@ zparades (`zparades`, `zparades_constraint`, `zparades_sketch`, `zparades_occt`)
 | Folder | Module | Holds |
 |---|---|---|
 | `lib/platform` | graven_platform | OS differences, per-user folders |
-| `lib/config` | graven_config | TOML config |
+| `lib/config` | graven_config | the config (its TOML reader is `lib/format/toml`) |
 | `lib/testdata` | graven_testdata | test fonts, extension CSVs for tests |
 | `lib/core` *(new)* | graven_core | `ObjectId`, `Source` (where content was imported from): what every model shares |
 | `lib/colour` *(new)* | graven_colour | `Color` (sRGB), CSS Color 4 values, Lab, named colours; `data/css-named-colours.csv` (was `lib/layout/colour.zig`, `art.Color`, `lib/layout/sheets/`) |
-| `lib/sheet` *(new)* | graven_sheet | the sheet model: `model.zig` (grid, rows, merges, column formats), `style.zig`, `block.zig`, `calc.zig` (formulas over a set of sheets, zliveval), `csv.zig` (table reading), `builtins.zig` (built-in sheets, was `datasheets.zig`) |
+| `lib/sheet` *(new)* | graven_sheet | the sheet model: `model.zig` (grid, rows, merges, column formats), `style.zig`, `block.zig`, `calc.zig` (formulas over a set of sheets, zliveval), `builtins.zig` (built-in sheets, was `datasheets.zig`) |
 | `lib/geom` | graven_geom | geometry over zparades' curves, snapping, MSDF, stroke font |
 | `lib/font` | graven_font | faces, outlines, measures |
-| `lib/richtext` | graven_richtext | styled-text readers (RTF) |
+| `lib/richtext` | graven_richtext | styled text (its RTF reader is `lib/format/rtf`) |
+| `lib/format` | graven_format, graven_format_<id> | every file format Graven reads or writes itself (below) |
 | `lib/glyphic` | graven_glyphic | the legend engine |
 | `lib/keys` | graven_keys | key positions, layouts |
 | `lib/layout` | graven_layout | for now the document too (`model.zig`, history); later text layout, placement, fabrication and output only, the document moving to `lib/doc` |
 | `lib/fontsearch`, `lib/project` | | as now |
 | `lib/brotli`, `lib/hb` | | C headers |
+
+## lib/format/ (the owner, 2026-12-11)
+
+One folder per file format Graven reads or writes **itself**, not through zparades or OCCT (STEP, glTF and OBJ go through OCCT and are not here). Each folder is a module, `graven_format_<id>`, and its `root.zig` declares `pub const info: core.FormatInfo` (`lib/core`): `id`, `name`, `description`, `extensions` (the first is the default), `media_type`, `reads`, `writes`. `graven_format` (`lib/format/root.zig`) lists them all (`all`, `byId`, `ofPath`), so callers can ask what a format is and find one by a file's extension.
+
+| Folder | Format | Was |
+|---|---|---|
+| `native/` | Graven's own file (`.graven`, read and written): records only; OCCT 3D geometry is not stored, zparades re-creates it. `root.zig` (reflection writer/reader), `legacy.zig` (old action logs), `schema.txt` + `schema_main.zig` (`zig build schema`) | `lib/layout/native.zig`, `legacy.zig`, `native_schema.txt`, `schema_main.zig` |
+| `export/` | Graven's export file (`.gxf`): the records plus full 3D geometry, so it can be read without zparades or Graven. **Not built yet**: `info` and the intent only (`README.md`) | new |
+| `svg/` | SVG: `read.zig` (figures), `write.zig` (output) | `lib/layout/svg.zig`, `output.zig` |
+| `threemf/` | 3MF: `write.zig` (multi-colour parts), `read.zig` (meshes as 3D references) | `lib/layout/threemf.zig`, part of `meshfile.zig` |
+| `stl/` | STL, read (ASCII and binary) | part of `lib/layout/meshfile.zig` |
+| `gerber/` | Gerber X2 + Excellon (PCB panels), written | `lib/layout/gerber.zig` |
+| `csv/` | CSV tables, read and written | `lib/sheet/csv.zig` |
+| `rtf/` | RTF, read into styled text | `lib/richtext/rtf.zig` |
+| `toml/` | TOML, read (`toml.zig` stays dependency-free: the build script imports it) | `lib/config/toml.zig` |
+
+Formats use `layout` (the model they read and write) and `layout` imports some of them back; Zig allows the cycle between modules. The old names stay as re-exports (`layout.native`, `layout.svg`, `layout.output`, `layout.threemf`, `layout.gerber`, `sheet.csv`, `richtext.rtf`, `config.toml`), and `lib/layout/meshfile.zig` picks STL or 3MF by extension, its triangle mesh now `geom.TriMesh`. Still in `history.zig`: the native file's open, write and metadata code, to move into `native/` next.
 
 ## apps/
 

@@ -3638,7 +3638,7 @@ test "text on a canvas, with no sheet or panel, solves and exports" {
     const intrusions = try @import("drc.zig").marginIntrusions(gpa, &m, &.{s});
     defer gpa.free(intrusions);
     try testing.expectEqual(0, intrusions.len);
-    const svg = try @import("output.zig").panelSvg(gpa, &s, &faces, .{});
+    const svg = try @import("graven_format_svg").write.panelSvg(gpa, &s, &faces, .{});
     defer gpa.free(svg);
     try testing.expect(std.mem.indexOf(u8, svg, "<path") != null);
 }
@@ -3671,7 +3671,7 @@ test "a panel made from a rounded rectangle exports its outline with the cutouts
     defer s.deinit();
     try testing.expect(s.edge != null);
     try testing.expectEqual(1, s.labels.len);
-    const svg = try @import("output.zig").panelSvg(gpa, &s, &faces, .{});
+    const svg = try @import("graven_format_svg").write.panelSvg(gpa, &s, &faces, .{});
     defer gpa.free(svg);
     // One even-odd body path: the outline and two holes (three contours).
     const at = std.mem.indexOf(u8, svg, "fill-rule=\"evenodd\"") orelse return error.TestUnexpectedResult;

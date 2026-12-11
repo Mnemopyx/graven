@@ -41,6 +41,8 @@ pub const tessellate = topo.tessellate;
 /// Snapping drags to targets (edges, centres, lines, points, the grid),
 /// with the guides that show it.
 pub const snap = @import("snap.zig");
+/// Triangles read from mesh files (positions, corners).
+pub const TriMesh = @import("trimesh.zig").Mesh;
 /// Lengths along curves (exact where there is a closed form, integrated
 /// otherwise) and places at lengths along a path: equal subdivisions.
 pub const arclength = curve.arclength;

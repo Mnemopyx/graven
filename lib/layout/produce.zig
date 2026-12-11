@@ -17,9 +17,9 @@ const geom = @import("graven_geom");
 const model = @import("model.zig");
 const place = @import("place.zig");
 const fab = @import("fab.zig");
-const threemf = @import("threemf.zig");
-const output = @import("output.zig");
-const gerber = @import("gerber.zig");
+const threemf = @import("graven_format_threemf");
+const output = @import("graven_format_svg").write;
+const gerber = @import("graven_format_gerber");
 const manufacture = model.manufacture;
 const Allocator = std.mem.Allocator;
 

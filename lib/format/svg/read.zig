@@ -17,8 +17,8 @@
 
 const std = @import("std");
 const geom = @import("graven_geom");
-const art = @import("art.zig");
-const figure = @import("figure.zig");
+const art = @import("graven_layout").art;
+const figure = @import("graven_layout").figure;
 
 const Allocator = std.mem.Allocator;
 const Point = geom.Point;

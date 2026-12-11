@@ -6,9 +6,23 @@
 //! left out and counted (a table's cells come through as tab-separated
 //! paragraphs). Characters outside Unicode escapes are read in code page
 //! 1252 (Windows Western), the usual one; others are counted as unmapped.
+//! (lib/format, docs/source-layout.md.)
+
+const core = @import("graven_core");
+
+pub const info: core.FormatInfo = .{
+    .id = "rtf",
+    .name = "Rich Text Format",
+    .description = "Styled text (fonts, sizes, weights, colours, paragraphs) from word processors, imported into flows.",
+    .extensions = &.{".rtf"},
+    .media_type = "application/rtf",
+    .reads = true,
+    .writes = false,
+};
+
 
 const std = @import("std");
-const rt = @import("root.zig");
+const rt = @import("graven_richtext");
 
 const Allocator = std.mem.Allocator;
 

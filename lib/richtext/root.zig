@@ -5,7 +5,8 @@
 //! model, and only `writeMarkup` knows Graven's markup.
 
 const std = @import("std");
-pub const rtf = @import("rtf.zig");
+/// The RTF reader (`graven_format_rtf`, lib/format/rtf).
+pub const rtf = @import("graven_format_rtf");
 
 pub const Align = enum { start, centre, end, justify };
 pub const Script = enum { none, sup, sub };

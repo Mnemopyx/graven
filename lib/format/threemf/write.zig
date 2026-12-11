@@ -14,8 +14,8 @@
 
 const std = @import("std");
 
-const fab = @import("fab.zig");
-const art = @import("art.zig");
+const fab = @import("graven_layout").fab;
+const art = @import("graven_layout").art;
 const geom = @import("graven_geom");
 const Allocator = std.mem.Allocator;
 
@@ -552,7 +552,7 @@ fn partsOf(a: Allocator, slabs: []const fab.Slab, tol: f64, grouping: Grouping) 
 }
 
 fn colourParts(a: Allocator, slabs: []const fab.Slab, tol: f64) ![]const Part {
-    var names: std.ArrayList(@import("model.zig").FabColour) = .empty;
+    var names: std.ArrayList(@import("graven_layout").model.FabColour) = .empty;
     for (slabs) |sl| for (sl.regions) |reg| {
         for (names.items) |n| {
             if (std.mem.eql(u8, n.name, reg.colour.name)) break;
@@ -919,8 +919,8 @@ test "a part in two pieces apart: one object a piece, its colours inside it" {
     }.ring;
     // Two tiles 10 apart, each white with a black inlay on top: one region
     // of each colour spans both tiles, as a slab's boolean gives it.
-    const black: @import("model.zig").FabColour = .{ .name = "black", .color = .hex("#000000") };
-    const white: @import("model.zig").FabColour = .{ .name = "white", .color = .hex("#ffffff") };
+    const black: @import("graven_layout").model.FabColour = .{ .name = "black", .color = .hex("#000000") };
+    const white: @import("graven_layout").model.FabColour = .{ .name = "white", .color = .hex("#ffffff") };
     const base = geom.Region{ .wires = try a.dupe(geom.Wire, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 20, 0, 30, 10, true) }) };
     const pocketed = geom.Region{ .wires = try a.dupe(geom.Wire, &.{ try rect(a, 0, 0, 10, 10, true), try rect(a, 3, 3, 7, 7, false), try rect(a, 20, 0, 30, 10, true), try rect(a, 23, 3, 27, 7, false) }) };
     const inlay = geom.Region{ .wires = try a.dupe(geom.Wire, &.{ try rect(a, 3, 3, 7, 7, true), try rect(a, 23, 3, 27, 7, true) }) };

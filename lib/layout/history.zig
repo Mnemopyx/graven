@@ -23,9 +23,9 @@
 
 const std = @import("std");
 const model = @import("model.zig");
-const native = @import("native.zig");
+const native = @import("graven_format_native");
 const constrain = @import("constrain.zig");
-const legacy = @import("legacy.zig");
+const legacy = @import("graven_format_native").legacy;
 const Model = model.Model;
 const Allocator = std.mem.Allocator;
 

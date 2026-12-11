@@ -2,10 +2,10 @@
 
 const std = @import("std");
 const font = @import("graven_font");
-const place = @import("place.zig");
-const art = @import("art.zig");
-const figure = @import("figure.zig");
-const model = @import("model.zig");
+const place = @import("graven_layout").place;
+const art = @import("graven_layout").art;
+const figure = @import("graven_layout").figure;
+const model = @import("graven_layout").model;
 
 const geom = @import("graven_geom");
 

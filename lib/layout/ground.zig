@@ -169,7 +169,7 @@ pub const TrackGround = struct {
 const testing = std.testing;
 const testdata = @import("graven_testdata");
 const art = @import("art.zig");
-const native = @import("native.zig");
+const native = @import("graven_format_native");
 
 fn near(want: f64, got: f64) !void {
     try testing.expectApproxEqAbs(want, got, 1e-9);

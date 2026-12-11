@@ -3,7 +3,8 @@
 //! screen, its window layout). Where both set a key, the local file wins.
 
 const std = @import("std");
-pub const toml = @import("toml.zig");
+/// TOML (`graven_format_toml`, lib/format/toml).
+pub const toml = @import("graven_format_toml");
 
 /// Which file a setting belongs in when it is first written.
 pub const Home = enum { shared, local };

@@ -15,7 +15,7 @@
 
 const std = @import("std");
 const model = @import("model.zig");
-const import = @import("csv.zig");
+const import = @import("graven_format_csv");
 const colour = @import("graven_colour");
 const Allocator = std.mem.Allocator;
 

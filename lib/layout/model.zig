@@ -7428,7 +7428,7 @@ pub const Model = struct {
     /// The most curves may stray when output is made of them: the active
     /// plan's tolerance, else the library default (0.05 mm).
     pub fn exportTolerance(m: *const Model) f64 {
-        return if (m.activePlan()) |p| p.tolerance else @import("threemf.zig").default_tolerance;
+        return if (m.activePlan()) |p| p.tolerance else @import("graven_format_threemf").default_tolerance;
     }
 
     /// The plan exported, if any.
@@ -16486,7 +16486,7 @@ test "a sketch's drawing placed on a panel follows the sketch when accepted, at 
 }
 
 test "a linked image is written without its bytes, which come back from the run's store" {
-    const native = @import("native.zig");
+    const native = @import("graven_format_native");
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
@@ -16504,7 +16504,7 @@ test "a linked image is written without its bytes, which come back from the run'
 }
 
 test "a figure's placement is written without its ink, made again on reading at its width" {
-    const native = @import("native.zig");
+    const native = @import("graven_format_native");
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
@@ -16615,7 +16615,7 @@ test "an extension's data sheet: values in base units; a read-only reference cop
     // The file keeps both, the first's source with it; an older copy of
     // a built-in since moved into an extension opens editable.
     m.sheets.items[0].builtin = "unified-inch";
-    const native = @import("native.zig");
+    const native = @import("graven_format_native");
     const bytes = try native.encode(std.testing.allocator, &m);
     defer std.testing.allocator.free(bytes);
     var back = try native.decode(std.testing.allocator, bytes);
@@ -16657,7 +16657,7 @@ test "named colours: a CSS name taken by a pen and a fill, linked, detached, sav
     // Own colours: named once.
     _ = try m.addColour("Gold leaf", "#c8961e");
     try std.testing.expectError(error.BadValue, m.addColour("gold-leaf", "#000000"));
-    const native = @import("native.zig");
+    const native = @import("graven_format_native");
     const bytes = try native.encode(std.testing.allocator, &m);
     defer std.testing.allocator.free(bytes);
     var back = try native.decode(std.testing.allocator, bytes);
