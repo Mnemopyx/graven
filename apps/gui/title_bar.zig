@@ -176,7 +176,9 @@ pub fn titleBar() ?dvui.App.Result {
             if (doc.hist.read_only) dvui.labelNoFmt(@src(), " (read-only)", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
         }
         if (app.activeKind() != .home and app.activeKind() != .settings) dvui.labelNoFmt(@src(), "  —  ", .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
-        if (app.activeKind() == .home or app.activeKind() == .settings) {} else if (app.openCanvas()) {
+        if (app.activeKind() == .home or app.activeKind() == .settings) {} else if (app.activeKind() == .sheet and sheetShownName() != null) {
+            dvui.labelNoFmt(@src(), sheetShownName().?, .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
+        } else if (app.openCanvas()) {
             var tb: [64]u8 = undefined;
             const t = if (app.canvas_prompt or doc.state.model.isEmptyPart()) "Start" else if (!doc.state.model.isCanvas(doc.shown_space) and doc.shown_space < doc.state.model.spaces.items.len) std.fmt.bufPrint(&tb, "{s}, {s}", .{ doc.state.model.spaces.items[doc.shown_space].name, doc.state.model.units.symbol() }) catch "Frame" else std.fmt.bufPrint(&tb, "Canvas, {s}", .{doc.state.model.units.symbol()}) catch "Canvas";
             dvui.labelNoFmt(@src(), t, .{}, .{ .padding = .{ .x = 0, .w = 0, .y = 4, .h = 4 } });
@@ -575,4 +577,11 @@ fn menu() ?dvui.App.Result {
 /// What the inspector reads: the document, the context as a path in it.
 pub fn inspectorHost() inspector.Host {
     return .{ .model = &doc.state.model, .context = browser_pane.contextPath(doc.state.context), .accent = app.colors.accent, .accent_tint = app.colors.accent_tint };
+}
+
+/// The name of the worksheet the active view shows, if it shows one.
+fn sheetShownName() ?[]const u8 {
+    const id: @TypeOf(doc.state.model.sheets.items[0].id) = @fromBackingInt(@intCast(app.vl.views[app.vl.active].target));
+    const si = doc.state.model.sheetIndex(id) orelse return null;
+    return doc.state.model.sheets.items[si].name;
 }

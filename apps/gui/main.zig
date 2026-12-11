@@ -23206,13 +23206,22 @@ fn guidePane(h: f32) void {
 /// The start screen's tab: 0 guided projects, 1 examples.
 var start_tab: usize = 0;
 
+/// A new project with one part and nothing in it yet: no default canvas
+/// (the owner, 2026-12-11: the interface chosen at start becomes the
+/// first viewport). Whether it was made.
+fn emptyProjectPart() bool {
+    if (!project_open and !createProject("Untitled project")) return false;
+    newPart(last_units);
+    keepPartInProject(null);
+    return !canvas_prompt;
+}
+
 /// A new project, in workspace `k` (use_cases.workspaces).
 fn startWorkspace(k: usize) void {
     switch (k) {
         0 => sketch_mode.newDrawing(),
         1 => {
-            newProjectWork(last_units);
-            if (canvas_prompt) return;
+            if (!emptyProjectPart()) return;
             var nb: [32]u8 = undefined;
             const name = doc.state.model.freshName(&nb, .flows, "Flow");
             if (act(.addFlow, .{name})) |id| {
@@ -23222,8 +23231,7 @@ fn startWorkspace(k: usize) void {
             } else |_| tell("The flow was not made. ");
         },
         2 => {
-            newProjectWork(last_units);
-            if (canvas_prompt) return;
+            if (!emptyProjectPart()) return;
             sheet_view.newWorksheet();
         },
         3 => newProjectWork(last_units),

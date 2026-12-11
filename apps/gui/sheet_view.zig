@@ -225,6 +225,19 @@ pub fn newWorksheet() void {
     const id = app.act(.addWorksheet, .{ name, @as(usize, 5), @as(usize, 20) }) catch return;
     doc.state.context = .{ .sheet = id };
     doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 1 };
+    // A part with nothing else in it: the sheet is its first viewport.
+    if (doc.state.model.canvasIndex() == null) {
+        const leaf = app.vl.leafOf(app.vl.active) orelse return;
+        const nv = app.openInWindow(leaf, .{ .kind = .sheet, .target = @backingInt(id) }, 0, false) orelse return;
+        // The empty part's Start view gives way to it.
+        var j: usize = app.vl.nodes[leaf].tabList().len;
+        while (j > 0) {
+            j -= 1;
+            const t = app.vl.nodes[leaf].tabList()[j];
+            if (t != nv and app.vl.views[t].kind == .canvas and app.vl.views[t].part == doc.curPartId()) app.closeView(t);
+        }
+        return;
+    }
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
 }
 

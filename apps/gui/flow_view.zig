@@ -439,6 +439,9 @@ pub fn openFlowSpace(id: layout.model.ObjectId) void {
         app.tell("No text style to set the flow in. ");
         return;
     };
+    // A part with no panels yet (a flow its first content: no default
+    // canvas) has had no solve to make its styles' contexts: make them.
+    if (doc.state.labels) |*l| l.sync(&doc.state.model) catch {};
     const pitch = app.styleLinePitch(style) orelse {
         // A style just made is known to the setting a frame later.
         if (open_flow_tries < 10) {

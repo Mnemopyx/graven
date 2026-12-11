@@ -3992,7 +3992,9 @@ pub const Model = struct {
     /// Whether the part has nothing in it yet: no canvas, no sketch, no
     /// sheet (a new part, before its first content is chosen).
     pub fn isEmptyPart(m: *const Model) bool {
-        return !m.has_sheet and m.spaces.items.len == 0 and m.panels.items.len == 0;
+        // A worksheet or a flow alone is content: a part may start with
+        // either, no canvas made (the owner, 2026-12-11).
+        return !m.has_sheet and m.spaces.items.len == 0 and m.panels.items.len == 0 and m.sheets.items.len == 0 and m.flows.items.len == 0;
     }
 
     /// A new object ID.
