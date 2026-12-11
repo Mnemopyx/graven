@@ -9,6 +9,7 @@
 //! API. Font files are installed as user fonts here, and user font files
 //! removed, the removal saying first what goes with the file.
 
+const title_bar = @import("title_bar.zig");
 const std = @import("std");
 const i18n = @import("i18n.zig");
 const glyphic = @import("graven_glyphic");
@@ -547,7 +548,7 @@ fn styleIcon(id: usize, rec: ?usize, name: []const u8, visible: bool) void {
     const t = dvui.themeGet();
     const sel = rec != null and selected != null and selected.? == rec.?;
     var box = dvui.box(@src(), .{}, .{
-        .id_extra = id,
+        .id_extra = title_bar.nameId(name, @intCast(id)),
         .min_size_content = .{ .w = icon_side, .h = icon_side },
         .max_size_content = .size(.{ .w = icon_side, .h = icon_side }),
         .background = true,

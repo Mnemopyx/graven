@@ -18,6 +18,7 @@
 //! Paths name objects as code does (`panels[2].regions[0].style`); the
 //! tree follows the editor's context while "Follow" is on.
 
+const title_bar = @import("title_bar.zig");
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
@@ -872,7 +873,7 @@ fn listProps(host: Host, comptime I: type, list: []const I, p: *Path) void {
 fn fieldRow(host: Host, comptime F: type, ptr: *const F, name: []const u8, p: *Path, i: usize) void {
     _ = host;
     const ink = dvui.themeGet().color(.window, .text);
-    var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = i });
+    var r = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(i)) });
     defer r.deinit();
     dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = 120 }, .font = dvui.Font.theme(.mono), .color_text = .{ .color = ink.opacity(0.7) }, .gravity_y = 0.5 });
     var vb: [400]u8 = undefined;

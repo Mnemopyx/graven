@@ -12,6 +12,7 @@
 //!
 //! A settings view's `target` is its section.
 
+const title_bar = @import("title_bar.zig");
 const std = @import("std");
 const dvui = @import("dvui");
 const app = @import("main.zig");
@@ -116,14 +117,14 @@ pub fn view(v: u8) void {
 
 /// A paragraph, wrapped; `faint` in the muted ink.
 fn para(text: []const u8, id: usize, faint: bool) void {
-    var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .id_extra = id, .margin = .{ .y = 2, .h = 14 }, .padding = .all(0) });
+    var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .id_extra = title_bar.nameId(text, @intCast(id)), .margin = .{ .y = 2, .h = 14 }, .padding = .all(0) });
     defer tl.deinit();
     tl.addText(i18n.text(text), .{ .color_text = .{ .color = if (faint) app.colors.chrome_muted else app.colors.chrome_ink } });
 }
 
 /// A group's heading, small caps as the panes' are.
 fn heading(text: []const u8, id: usize) void {
-    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = id, .font = dvui.Font.theme(.body).larger(-1).withWeight(.bold), .color_text = .{ .color = app.colors.chrome_muted }, .margin = .{ .y = 14, .h = 6 } });
+    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = title_bar.nameId(text, @intCast(id)), .font = dvui.Font.theme(.body).larger(-1).withWeight(.bold), .color_text = .{ .color = app.colors.chrome_muted }, .margin = .{ .y = 14, .h = 6 } });
 }
 
 /// The sections, a column on the left: each its icon and name, the shown
@@ -196,13 +197,13 @@ fn rowName(name: []const u8) void {
 
 /// A setting's note, under its row.
 fn note(text: []const u8, id: usize) void {
-    var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .id_extra = id, .margin = .{ .x = 0, .y = 0, .h = 10 }, .padding = .all(0) });
+    var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .id_extra = title_bar.nameId(text, @intCast(id)), .margin = .{ .x = 0, .y = 0, .h = 10 }, .padding = .all(0) });
     defer tl.deinit();
     tl.addText(i18n.text(text), .{ .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = app.colors.chrome_muted } });
 }
 
 fn choice(comptime T: type, name: []const u8, value: *T, labels: []const []const u8, id: usize) bool {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 3 } });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(id)), .margin = .{ .y = 3 } });
     defer row.deinit();
     rowName(name);
     const all = std.enums.values(T);

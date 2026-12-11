@@ -1,4 +1,5 @@
 const std = @import("std");
+const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const glyphic = @import("graven_glyphic");
@@ -773,7 +774,7 @@ pub fn paintEditor(paint: layout.art.Paint, n: usize) ?layout.art.Paint {
 /// A colour as "#rrggbb", with a swatch. Returns a new colour once what is
 /// typed is one, or null (`allow_none`, emptied) for no colour.
 pub fn colourEntry(name: []const u8, colour: ?layout.art.Color, allow_none: bool, n: usize) ??layout.art.Color {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer row.deinit();
     app.prop_plain = true;
     app.propName(name);
@@ -788,7 +789,7 @@ pub fn colourEntry(name: []const u8, colour: ?layout.art.Color, allow_none: bool
     swatch.deinit();
     var buf: [7]u8 = undefined;
     const text: []const u8 = if (colour) |c| c.format(&buf) else "";
-    var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = .theme(.mono), .id_extra = n });
+    var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = .theme(.mono), .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer te.deinit();
     const offered = accepted.accept(te, text) orelse return null;
     const typed = std.mem.trim(u8, offered, " ");
@@ -815,7 +816,7 @@ const ColourPick = union(enum) { value: layout.art.Color, name: []const u8 };
 /// loosely ("Steel Blue"). Null until a different one is accepted.
 pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.model.ObjectId, n: usize) ?ColourPick {
     const m = &doc.state.model;
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer row.deinit();
     app.prop_plain = true;
     app.propName(name);
@@ -826,10 +827,10 @@ pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.
         const tag = app.uniqueTag("colour.choose");
         app.recordDrawn(tag, @intCast(n));
         var bw: dvui.ButtonWidget = undefined;
-        bw.init(@src(), .{}, .{ .id_extra = n, .tag = tag, .gravity_y = 0.5, .margin = .{ .w = 6 }, .padding = .all(2), .border = .all(1) });
+        bw.init(@src(), .{}, .{ .id_extra = title_bar.nameId(name, @intCast(n)), .tag = tag, .gravity_y = 0.5, .margin = .{ .w = 6 }, .padding = .all(2), .border = .all(1) });
         bw.processEvents();
         bw.drawBackground();
-        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 18, .h = 14 }, .background = true, .color_fill = .{ .color = shown }, .id_extra = n }).deinit();
+        _ = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 18, .h = 14 }, .background = true, .color_fill = .{ .color = shown }, .id_extra = title_bar.nameId(name, @intCast(n)) }).deinit();
         if (colour_pop_for == n) colour_pop_from = bw.data().rectScale().r.toNatural();
         if (bw.clicked()) app.pushButtonEvent(tag, @intCast(n));
         bw.deinit();
@@ -842,12 +843,12 @@ pub fn namedColourEntry(name: []const u8, colour: layout.art.Color, ref: layout.
     var buf: [7]u8 = undefined;
     const dc: ?layout.model.DocColour = if (m.colourIndex(ref)) |i| m.colours.items[i] else null;
     const text: []const u8 = if (dc) |c| c.name else colour.format(&buf);
-    var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = if (dc != null) null else .theme(.mono), .id_extra = n });
+    var te = dvui.textEntry(@src(), .{ .text_initial = text }, .{ .expand = .horizontal, .font = if (dc != null) null else .theme(.mono), .id_extra = title_bar.nameId(name, @intCast(n)) });
     const offered = accepted.accept(te, text);
     te.deinit();
     if (dc) |c| if (c.linked()) {
         const from = if (m.sheetIndex(c.sheet)) |si| m.sheets.items[si].name else "a removed sheet";
-        dvui.labelNoFmt(@src(), from, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-3), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) }, .margin = .{ .x = 6 }, .id_extra = n });
+        dvui.labelNoFmt(@src(), from, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.body).larger(-3), .color_text = .{ .color = dvui.themeGet().color(.window, .text).opacity(0.55) }, .margin = .{ .x = 6 }, .id_extra = title_bar.nameId(name, @intCast(n)) });
     };
     const typed = std.mem.trim(u8, offered orelse return null, " ");
     if (typed.len == 0 or std.mem.eql(u8, typed, text)) return null;
@@ -922,7 +923,7 @@ fn colourChoice(name: []const u8, v: layout.colour.Value, k: usize) bool {
     const tag = app.listTag("colour.choices", name);
     app.recordDrawn(tag, @intCast(k));
     var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = k, .tag = tag, .margin = .all(1), .padding = .{ .x = 6, .w = 6, .y = 2, .h = 2 } });
+    bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(k)), .tag = tag, .margin = .all(1), .padding = .{ .x = 6, .w = 6, .y = 2, .h = 2 } });
     bw.processEvents();
     bw.drawBackground();
     {
@@ -937,7 +938,7 @@ fn colourChoice(name: []const u8, v: layout.colour.Value, k: usize) bool {
 }
 
 fn colourHeading(text: []const u8, k: usize) void {
-    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = k, .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
+    dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .id_extra = title_bar.nameId(text, @intCast(k)), .font = dvui.Font.theme(.body).larger(-2), .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) }, .margin = .{ .x = 4, .y = 6 } });
 }
 
 /// The colours a colour field may take (the owner, 2026-11-29: a palette

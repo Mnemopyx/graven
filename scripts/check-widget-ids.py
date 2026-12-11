@@ -19,9 +19,15 @@ import sys
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 # Helpers checked by hand: their number is a view's, leaf's or item's own
 # index or ID (unique by construction), not one picked per call site.
+# Checked 2026-12-11; a new one needs the same check before it is added.
 allowed = {
+    # a view's, leaf's, pane's or list item's own index or ID
     "extensionView", "viewNode", "dividerGrip", "dividerMenu", "viewLeaf", "pageControl", "canvas",
-    "manufactureView", "view", "sheetView", "familyRow", "drawRow", "useCaseCard",
+    "manufactureView", "view", "sheetView", "familyRow", "drawRow", "useCaseCard", "canvasDepth",
+    "weightBox", "fileRow", "begin", "tab", "sideStrip", "panelMargins", "sectionIcon", "extensionRow",
+    "bedEditor", "imposeEditor", "operationEditor", "stampShape", "valueEditor", "statusSegment", "chip",
+    # one per properties section, callers' numbers apart
+    "borderProps", "layerChoice", "styleChoice",
 }
 found = []
 for p in sorted(glob.glob(os.path.join(root, "apps", "gui", "**", "*.zig"), recursive=True)):
@@ -33,7 +39,8 @@ for p in sorted(glob.glob(os.path.join(root, "apps", "gui", "**", "*.zig"), recu
             d += {"{": 1, "}": -1}.get(s[i], 0)
             i += 1
         body = s[m.end():i]
-        if "@src()" not in body:
+        # Ids from the caller's own place (`src`) are its to keep apart.
+        if "@src()" not in body or "std.builtin.SourceLocation" in m.group(2):
             continue
         hits = set(re.findall(r"\.id_extra = (\w+)\b(?! *[-+*^|(])", body)) & params
         if hits and m.group(1) not in allowed:

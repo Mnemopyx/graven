@@ -1,4 +1,5 @@
 const std = @import("std");
+const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
@@ -347,10 +348,10 @@ pub fn strokeLine(area: dvui.Rect.Physical, a: geom.Point, b: geom.Point, colour
 
 /// A number property row; returns the new value when it was changed.
 pub fn numberProp(name: []const u8, value: f64, min: f64, max: f64, n: usize) ?f64 {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer row.deinit();
     app.propName(name);
-    return accepted.numberField(@src(), f64, value, min, max, .{ .expand = .horizontal, .id_extra = n });
+    return accepted.numberField(@src(), f64, value, min, max, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
 }
 
 /// A panel's fabrication: the base's thickness and the process's layer

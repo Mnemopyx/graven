@@ -499,7 +499,7 @@ fn dropItem(comptime list: []const u8, name: []const u8, arg: i32, on: bool, id_
     const tag = app.listTag(list, name);
     app.recordDrawn(tag, arg);
     var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = id_extra, .tag = tag, .margin = .all(1), .padding = .{ .x = 10, .w = 14, .y = 4, .h = 5 }, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.3) } else null, .background = on });
+    bw.init(@src(), .{}, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(id_extra)), .tag = tag, .margin = .all(1), .padding = .{ .x = 10, .w = 14, .y = 4, .h = 5 }, .color_fill = if (on) .{ .color = dvui.themeGet().focus.opacity(0.3) } else null, .background = on });
     bw.processEvents();
     bw.drawBackground();
     dvui.labelNoFmt(@src(), name, .{}, .{ .padding = .all(0), .margin = .all(0) });
@@ -819,7 +819,7 @@ pub fn ribbon() void {
     app.toolPalette();
     // The palettes, as drop panels.
     if (doc.state.model.spaces.items.len > 0) {
-        ribbonGap(90);
+        ribbonGap(@src());
         var lwd: dvui.WidgetData = undefined;
         const r = keyIconData(@src(), "layers", icons.graven(.layers) orelse dvui.entypo.layers, &lwd, "ribbon.layers");
         drop_anchor.set(.layers, r.toNatural());
@@ -900,7 +900,7 @@ fn extensionKeys() void {
     if (!in_ribbon and doc.state.context != .space) return;
     const saved_group = app.pushGroup("tool");
     defer app.popGroup(saved_group);
-    ribbonGap(91);
+    ribbonGap(@src());
     for (wasm_widgets.loaded(), 0..) |li, n| {
         const i: usize = li;
         if (i >= wasm_widgets.exts.len) continue;
@@ -1015,8 +1015,9 @@ pub fn tipExtra(id_extra: usize) usize {
 
 /// A divider between groups of keys: a key's height (in the ribbon's
 /// flow, nothing stretches it).
-pub fn ribbonGap(id_extra: usize) void {
-    _ = dvui.separator(@src(), .{ .expand = .vertical, .min_size_content = .{ .h = ribbonPitch() - 8 }, .margin = .{ .x = 6, .w = 6, .y = 4, .h = 4 }, .id_extra = id_extra });
+/// Its widget id from the caller's place (`src`), not a picked number.
+pub fn ribbonGap(src: std.builtin.SourceLocation) void {
+    _ = dvui.separator(src, .{ .expand = .vertical, .min_size_content = .{ .h = ribbonPitch() - 8 }, .margin = .{ .x = 6, .w = 6, .y = 4, .h = 4 } });
 }
 
 /// A row of keys: in the ribbon, nothing of its own (its keys go straight

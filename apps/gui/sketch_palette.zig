@@ -65,9 +65,9 @@ pub fn sketchPalette() void {
             if (on) below = kr;
         }
     }
-    ribbon_pane.ribbonGap(1);
+    ribbon_pane.ribbonGap(@src());
     sketchConstrainKeys();
-    ribbon_pane.ribbonGap(2);
+    ribbon_pane.ribbonGap(@src());
     sketchInkKeys();
     _ = dvui.spacer(@src(), .{ .expand = .horizontal });
     {

@@ -1385,7 +1385,7 @@ pub fn showHome() void {
 /// A row of the home page: `label`, then a field for `value`; the text
 /// typed when it changed.
 fn homeField(label: []const u8, value: []const u8, id: usize, tag: []const u8) ?[]const u8 {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 2 } });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(label, @intCast(id)), .margin = .{ .y = 2 } });
     defer row.deinit();
     dvui.labelNoFmt(@src(), i18n.text(label), .{}, .{ .min_size_content = .{ .w = 110 }, .gravity_y = 0.5 });
     checkElement(tag, .field, label);
@@ -1521,7 +1521,7 @@ fn homeView() void {
 }
 
 fn homeHeading(text: []const u8, id: usize) void {
-    dvui.labelNoFmt(@src(), text, .{}, .{ .id_extra = id, .font = dvui.Font.theme(.heading), .margin = .{ .y = 18, .h = 6 } });
+    dvui.labelNoFmt(@src(), text, .{}, .{ .id_extra = title_bar.nameId(text, @intCast(id)), .font = dvui.Font.theme(.heading), .margin = .{ .y = 18, .h = 6 } });
 }
 
 /// A list row of the home page; whether it was clicked (pushed as the
@@ -1529,7 +1529,7 @@ fn homeHeading(text: []const u8, id: usize) void {
 fn homeRow(comptime i: icons.Icon, text: []const u8, tag: []const u8, arg: i32, id: usize) bool {
     recordDrawn(tag, arg);
     var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{ .id_extra = id, .expand = .horizontal, .tag = tag, .margin = .all(1), .padding = .{ .x = 6, .w = 6, .y = 4, .h = 4 }, .corners = .all(5) });
+    bw.init(@src(), .{}, .{ .id_extra = title_bar.nameId(text, @intCast(id)), .expand = .horizontal, .tag = tag, .margin = .all(1), .padding = .{ .x = 6, .w = 6, .y = 4, .h = 4 }, .corners = .all(5) });
     bw.processEvents();
     bw.drawBackground();
     {
@@ -2146,7 +2146,7 @@ fn screenProfileChoice() void {
 
 /// A slider from `lo` to `hi` with its value beside it.
 fn displaySlider(name: []const u8, v: *f32, lo: f32, hi: f32, id: usize) void {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = id, .margin = .{ .y = 4 } });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(id)), .margin = .{ .y = 4 } });
     defer row.deinit();
     dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = 80 }, .gravity_y = 0.5 });
     var frac = (v.* - lo) / (hi - lo);
@@ -2465,7 +2465,7 @@ fn motdPane() void {
 /// `tip`, when not empty, shows as its tooltip.
 fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []const u8, id: usize, faint: bool, tip: []const u8) bool {
     var bw: dvui.ButtonWidget = undefined;
-    bw.init(@src(), .{}, .{ .id_extra = id, .expand = .horizontal, .padding = .{ .x = 8, .w = 8, .y = 6, .h = 6 }, .margin = .{ .h = 2 }, .corners = .all(6), .label = .{ .text = label } });
+    bw.init(@src(), .{}, .{ .id_extra = title_bar.nameId(label, @intCast(id)), .expand = .horizontal, .padding = .{ .x = 8, .w = 8, .y = 6, .h = 6 }, .margin = .{ .h = 2 }, .corners = .all(6), .label = .{ .text = label } });
     bw.processEvents();
     bw.drawBackground();
     {
@@ -2482,7 +2482,7 @@ fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []c
         if (key.len > 0) dvui.labelNoFmt(@src(), key, .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.mono), .padding = .{ .x = 6, .w = 6, .y = 1, .h = 1 }, .background = true, .corners = .all(4), .color_fill = .{ .color = text_col.opacity(0.08) }, .color_text = .{ .color = text_col.opacity(0.7) } });
     }
     const clicked = bw.clicked();
-    if (tip.len > 0) dvui.tooltip(@src(), .{ .active_rect = bw.data().borderRectScale().r }, "{s}", .{tip}, .{ .id_extra = id, .max_size_content = .{ .w = 360, .h = dvui.max_float_safe } });
+    if (tip.len > 0) dvui.tooltip(@src(), .{ .active_rect = bw.data().borderRectScale().r }, "{s}", .{tip}, .{ .id_extra = title_bar.nameId(label, @intCast(id)), .max_size_content = .{ .w = 360, .h = dvui.max_float_safe } });
     bw.drawFocus();
     bw.deinit();
     return clicked;
@@ -2490,7 +2490,7 @@ fn startRow(comptime i: icons.Icon, label: []const u8, sub: []const u8, key: []c
 
 /// A section's heading on the start screen: an icon and a name.
 fn startHeading(comptime i: icons.Icon, text: []const u8, id: usize, top: f32) void {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = id, .expand = .horizontal, .margin = .{ .y = top, .h = 6 } });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = title_bar.nameId(text, @intCast(id)), .expand = .horizontal, .margin = .{ .y = top, .h = 6 } });
     defer row.deinit();
     icons.image(@src(), i, 20, 0, null);
     dvui.labelNoFmt(@src(), i18n.text(text), .{}, .{ .gravity_y = 0.5, .font = dvui.Font.theme(.heading).larger(-2), .padding = .{ .x = 8 } });
@@ -11480,12 +11480,12 @@ fn closedTrackProperties(parent: Parent, ri: usize, region: layout.model.TileReg
 }
 
 pub fn choiceRow(label: []const u8, names: []const []const u8, current: usize, n: usize) ?usize {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(label, @intCast(n)) });
     defer row.deinit();
     prop_plain = true;
     propName(label);
     var choice = current;
-    if (!tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n }) or choice == current) return null;
+    if (!tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = title_bar.nameId(label, @intCast(n)) }) or choice == current) return null;
     return choice;
 }
 
@@ -19206,7 +19206,7 @@ pub fn heading(comptime fmt: []const u8, args: anytype, n: usize) void {
     const text = i18n.format(&tb, fmt, args);
     var ub: [256]u8 = undefined;
     const upper = std.ascii.upperString(ub[0..text.len], text);
-    var hb = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = n, .expand = .horizontal, .margin = .{ .y = 10, .h = 4 }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.hairline } });
+    var hb = dvui.box(@src(), .{ .dir = .vertical }, .{ .id_extra = title_bar.nameId(fmt, @intCast(n)), .expand = .horizontal, .margin = .{ .y = 10, .h = 4 }, .border = .{ .h = 1 }, .color_border = .{ .color = colors.hairline } });
     dvui.labelNoFmt(@src(), upper, .{}, .{ .font = dvui.Font.theme(.heading).larger(-2), .color_text = .{ .color = colors.chrome_muted }, .padding = .{ .x = 0, .y = 2, .h = 4 } });
     hb.deinit();
     var buf: [160]u8 = undefined;
@@ -19235,7 +19235,7 @@ pub fn endSection() void {
 /// its text says (`plan.operation.2`, `tile.slot.top`).
 pub fn headingAs(id: []const u8, comptime fmt: []const u8, args: anytype, n: usize) void {
     var tb: [256]u8 = undefined;
-    dvui.labelNoFmt(@src(), i18n.format(&tb, fmt, args), .{}, .{ .font = dvui.Font.theme(.heading).larger(2), .color_text = .{ .color = colors.chrome_ink }, .id_extra = n, .padding = .{ .y = 8, .h = 4 } });
+    dvui.labelNoFmt(@src(), i18n.format(&tb, fmt, args), .{}, .{ .font = dvui.Font.theme(.heading).larger(2), .color_text = .{ .color = colors.chrome_ink }, .id_extra = title_bar.nameId(id, @intCast(n)), .padding = .{ .y = 8, .h = 4 } });
     tag_scope = std.fmt.bufPrint(&tag_scope_buf, "{s}", .{id}) catch "";
     setGroup("{s}", .{id});
 }
@@ -19574,7 +19574,7 @@ fn shapedContainerProperties(pi: usize) void {
 /// through them. All labels share one face for now; per-style fonts come
 /// with the style editor.
 fn propFont(name: []const u8, n: usize) !void {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer row.deinit();
     dvui.labelNoFmt(@src(), name, .{}, .{ .min_size_content = .{ .w = label_width }, .gravity_y = 0.5, .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.65) } });
     if (doc.state.fonts.len == 0) {
@@ -21038,22 +21038,22 @@ fn duplicatePrototype(id: layout.model.PrototypeId) !void {
 }
 
 pub fn textProp(name: []const u8, value: []const u8, n: usize) ?[]const u8 {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer row.deinit();
     propName(name);
-    return accepted.textField(@src(), value, .{ .expand = .horizontal, .id_extra = n }, .{}, accepted.nonEmpty);
+    return accepted.textField(@src(), value, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) }, .{}, accepted.nonEmpty);
 }
 
 /// A list of sizes typed as "1, 1.25, 2"; empty allows any. Returns the new
 /// list once what is typed reads as one.
 pub fn sizesProp(name: []const u8, shown: []const u8, n: usize) ?[]const f64 {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer row.deinit();
     prop_plain = true;
     propName(name);
     // Shown without the unit, as typed.
     const value = if (std.mem.eql(u8, shown, "any")) "" else std.mem.trimEnd(u8, shown, " u");
-    var te = dvui.textEntry(@src(), .{ .text_initial = value }, .{ .expand = .horizontal, .id_extra = n });
+    var te = dvui.textEntry(@src(), .{ .text_initial = value }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer te.deinit();
     const typed = accepted.accept(te, value) orelse return null;
     var list: std.ArrayList(f64) = .empty;

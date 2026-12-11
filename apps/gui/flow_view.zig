@@ -1,4 +1,5 @@
 const std = @import("std");
+const title_bar = @import("title_bar.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const display = @import("display.zig");
@@ -870,11 +871,11 @@ fn styleSizeFields(sid: layout.model.StyleId, default: bool, marked: ?bool) ?Siz
 /// `accepted.quantityField`); "auto" for none of its own. `em` is the font
 /// size its relative values are of.
 fn leadingProp(name: []const u8, lead: ?layout.model.Leading, em: ?f64, n: usize) ?accepted.QuantityEdit {
-    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n });
+    var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
     defer row.deinit();
     app.propName(name);
     accepted.measure_id = accepted.current_id;
-    return accepted.quantityField(@src(), lead, .pt, em, .{ .expand = .horizontal, .id_extra = n });
+    return accepted.quantityField(@src(), lead, .pt, em, .{ .expand = .horizontal, .id_extra = title_bar.nameId(name, @intCast(n)) });
 }
 
 /// A track's flow: which it is (chosen from the document's), where the
