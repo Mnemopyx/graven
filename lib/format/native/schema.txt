@@ -78,7 +78,6 @@ model.Space struct
   regions: []model.TileRegion
   tables: []model.CanvasTable
   grids: []model.Grid
-  root: id u32 (read only: old_root)
   bound: ?curve.Box
   groups: []model.Group
   generated: []model.Generated
@@ -130,7 +129,6 @@ model.TileRegion struct
   dial: id u32
   dial_tick: u32
   sheet_copy: ?bytes
-  major: model.Major (read only: old_major)
 
 curve.Point struct
   x: f64
@@ -237,10 +235,6 @@ model.Run struct
   style: id u32
   content: bytes
   equation: bool
-
-model.Major enum
-  | row
-  | column
 
 model.CanvasTable struct
   id: id u32
@@ -1024,10 +1018,6 @@ model.Fab struct
   layers: []model.FabLayer
   edges: []model.FabEdges
   process: id u32
-  layer_height: f64 (read only: old_layer_height)
-  min_stroke: f64 (read only: old_min_stroke)
-  min_gap: f64 (read only: old_min_gap)
-  min_cap: f64 (read only: old_min_cap)
 
 model.FabLayer struct
   name: bytes
@@ -1127,6 +1117,10 @@ model.TileTrack struct
   colour: ?root.Color
   cell: ?model.TableCell
   text: bytes
+
+model.Major enum
+  | row
+  | column
 
 model.TableCell struct
   table: id u32
@@ -1628,13 +1622,10 @@ model.LegendSheet struct
   scope: id u32
   grid: []model.SheetRow
   formats: []model.ColumnMeasure
-  columns: []u8 (read only: old_columns)
-  rows: []model.LegacySheetRow (read only: old_rows)
   sources: []root.Source
   texts: bool
   shown: u64
   data: bool
-  measures: []model.ColumnMeasure (read only: old_measures)
   builtin: bytes
   builtin_version: u32
   build: ?model.SheetBuild
@@ -1675,13 +1666,6 @@ model.RefKind enum
   | reference3d
   | flow
   | row
-
-model.LegacySheetRow struct
-  id: id u32
-  key: bytes
-  target: id u32
-  cells: []u8
-  links: []model.CellLink
 
 model.SheetBuild struct
   prototype: id u32

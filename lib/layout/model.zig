@@ -803,7 +803,6 @@ pub const ColumnMeasure = sheet_model_.ColumnMeasure;
 pub const titleWithUnit = sheet_model_.titleWithUnit;
 pub const unitTitled = sheet_model_.unitTitled;
 pub const SheetRow = sheet_model_.SheetRow;
-pub const LegacySheetRow = sheet_model_.LegacySheetRow;
 pub const SheetStyle = sheet_model_.Style;
 
 pub const TileParam = struct { name: []const u8, value: f64 };
@@ -1279,12 +1278,6 @@ pub const TileRegion = struct {
     /// an edit made in the track (which goes into the cell shown) from a
     /// change to the sheet. Null while no sheet drives it.
     sheet_copy: ?[]const u8 = null,
-    /// Older documents' orientation (read, never written): rows or
-    /// columns, turned into a direction on loading (`upgradeOrientation`).
-    old_major: Major = .row,
-
-    /// The older fields' names in files (read, never written).
-    pub const file_names = .{ .old_major = "major" };
 
     pub const Kind = enum { region, track };
     pub const Side = enum { right, left };
@@ -1595,10 +1588,6 @@ pub const Space = struct {
     tables: std.ArrayList(CanvasTable) = .empty,
     /// Grids set straight on it.
     grids: std.ArrayList(Grid) = .empty,
-    /// Older documents' own panel for loose objects (read, never written):
-    /// its content layouts and grids move onto the space on loading
-    /// (`upgradeRoots`), and the panel goes.
-    old_root: ObjectId = .none,
     /// The frame's boundary in its own coordinates, mm; null for the canvas,
     /// which has none. Content past it is flagged, not refused.
     bound: ?geom.Box = null,
@@ -1655,9 +1644,6 @@ pub const Space = struct {
     /// follow the zoom. How the grid is drawn (lines, dots, pluses) is the
     /// editor's preference, not the document's.
     grid_spacing: f64 = 0,
-
-    /// The older fields' names in files (read, never written).
-    pub const file_names = .{ .old_root = "root" };
 
     /// Whether it is an object's own space (a sketch's or a flow's), not
     /// the canvas or a frame.
@@ -2808,15 +2794,6 @@ pub const Fab = struct {
     /// which the manufacture stage checks the design against; none until
     /// one is chosen. Layout does not limit by it.
     process: ObjectId = .none,
-    /// Older documents' process settings, kept on the panel until
-    /// 2026-11-19: read, turned into a profile (`upgradeProcesses`), never
-    /// written.
-    old_layer_height: f64 = 0.2,
-    old_min_stroke: f64 = 0.4,
-    old_min_gap: f64 = 0.4,
-    old_min_cap: f64 = 1.0,
-
-    pub const file_names = .{ .old_layer_height = "layer_height", .old_min_stroke = "min_stroke", .old_min_gap = "min_gap", .old_min_cap = "min_cap" };
 };
 
 /// A process profile the document keeps: its ID, and the profile.
@@ -3624,6 +3601,18 @@ pub const Model = struct {
     }
 
     /// The grids in `parent`.
+    /// After reading a file: arrays' and panels' own construction has its
+    /// groups' member lists made again (they are not written).
+    pub fn rebuildConstructionGroups(m: *Model) Error!void {
+        for (m.spaces.items) |*sp| for (sp.grids.items) |*g| {
+            if (g.construction) |*c| try c.rebuildGroups(m.a());
+        };
+        for (m.panels.items) |*p| {
+            for (p.grids.items) |*g| if (g.construction) |*c| try c.rebuildGroups(m.a());
+            if (p.construction) |*c| try c.rebuildGroups(m.a());
+        }
+    }
+
     pub fn gridsIn(m: *const Model, parent: Parent) []Grid {
         return switch (parent) {
             .space => |i| m.spaces.items[i].grids.items,
@@ -6488,14 +6477,6 @@ pub const Model = struct {
         p.sketch_at = p.origin;
     }
 
-    /// On load: every plain panel made a promoted rectangle; shapes'
-    /// construction has its groups' member lists rebuilt.
-    pub fn ownPanelOutlines(m: *Model) Error!void {
-        for (m.panels.items) |*p| {
-            if (p.construction) |*c| try c.rebuildGroups(m.a()) else try m.ownRectOutline(p);
-        }
-    }
-
     /// Whether panel `p`'s own construction measures its size by `w` and
     /// `h` (a rectangle or round-rect).
     pub fn shapeSized(p: Panel) bool {
@@ -6535,60 +6516,6 @@ pub const Model = struct {
             shrunk = if (kept.len > 0) kept[0] else .{ .wires = &.{} };
         }
         return shrunk;
-    }
-
-    /// On load: each array's own construction has its groups' member
-    /// lists rebuilt, and an older array's hidden sketch (an array object
-    /// in a sketch no other grid, panel, drawing or space uses, placed in
-    /// the array's space by a view) is made the array's own construction,
-    /// the sketch and its view removed (the owner, 2026-12-01: arrays are
-    /// containers with construction of their own, in no sketch).
-    pub fn ownArrayConstruction(m: *Model) Error!void {
-        var parents: std.ArrayList(Parent) = .empty;
-        defer parents.deinit(m.arena.child_allocator);
-        for (0..m.spaces.items.len) |i| try parents.append(m.arena.child_allocator, .{ .space = i });
-        for (0..m.panels.items.len) |i| try parents.append(m.arena.child_allocator, .{ .panel = i });
-        for (parents.items) |parent| for (m.gridsIn(parent)) |*g| {
-            if (g.construction) |*c| try c.rebuildGroups(m.a());
-        };
-        for (parents.items) |parent| {
-            var gi: usize = 0;
-            while (gi < m.gridsIn(parent).len) : (gi += 1) {
-                const g = &m.gridsIn(parent)[gi];
-                if (g.construction != null or g.sketch == .none or g.object == null or g.shape.fill) continue;
-                const sid = g.sketch;
-                const si = m.sketchIndex(sid) orelse continue;
-                if (m.homeOf(sid) != null) continue;
-                var used = false;
-                for (m.panels.items) |pn| used = used or pn.sketch == sid;
-                for (m.figures.items) |f| used = used or f.sketch == sid;
-                var uses: usize = 0;
-                for (parents.items) |p2| for (m.gridsIn(p2)) |g2| {
-                    if (g2.sketch == sid) uses += 1;
-                };
-                if (used or uses != 1) continue;
-                const space = m.spaceOfParent(parent);
-                var at: ?geom.Point = null;
-                var views: usize = 0;
-                for (m.spaces.items) |sp| for (sp.sketch_views.items) |v| if (v.sketch == sid) {
-                    views += 1;
-                };
-                for (m.spaces.items[space].sketch_views.items) |v| if (v.sketch == sid) {
-                    at = v.at;
-                };
-                if (views != 1) continue;
-                var o = at orelse continue;
-                if (parent == .panel) {
-                    const po = m.panels.items[parent.panel].origin;
-                    o = .{ .x = o.x - po.x, .y = o.y - po.y };
-                }
-                const it = &m.sketches.items[si];
-                g.construction = it.accepted orelse it.sketch;
-                g.at = o;
-                g.sketch = .none;
-                try m.removeSketch(si);
-            }
-        }
     }
 
     /// Grid `gi`'s extent, mm in its parent's frame: its cells' outer
@@ -7374,38 +7301,6 @@ pub const Model = struct {
         m.revision += 1;
     }
 
-    /// Turns an older document's per-panel process settings into profiles:
-    /// each panel with fabrication layers and no profile is given one, the
-    /// built-in 0.4 mm FDM profile where its settings were the defaults (as
-    /// they all were), else a profile of its own settings, one for each
-    /// different set. Called on loading; does nothing to a newer document.
-    pub fn upgradeProcesses(m: *Model) Error!void {
-        for (m.panels.items) |*p| {
-            if (p.fab.layers.len == 0 or p.fab.process != .none) continue;
-            const f = p.fab;
-            const defaults = f.old_layer_height == 0.2 and f.old_min_stroke == 0.4 and f.old_min_gap == 0.4 and f.old_min_cap == 1.0;
-            var want: process.Profile = process.builtin("Generic FDM, 0.4 mm nozzle").?;
-            var name_buf: [96]u8 = undefined;
-            if (!defaults) {
-                want.name = std.fmt.bufPrint(&name_buf, "FDM, {d} mm layers (from an older file)", .{f.old_layer_height}) catch "FDM (from an older file)";
-                want.params.fdm.layer_height = f.old_layer_height;
-                want.params.fdm.first_layer = f.old_layer_height;
-                want.stroke = .{ .pass = f.old_min_stroke, .fail = @min(f.old_min_stroke, want.limits().stroke.fail) };
-                want.gap = .{ .pass = f.old_min_gap, .fail = @min(f.old_min_gap, want.limits().gap.fail) };
-                want.cap = .{ .pass = f.old_min_cap, .fail = @min(f.old_min_cap, want.limits().cap.fail) };
-            }
-            // One profile for each different set.
-            const found = for (m.processes.items) |q| {
-                if (std.mem.eql(u8, q.profile.name, want.name) and std.meta.eql(q.profile.params, want.params)) break q.id;
-            } else null;
-            p.fab.process = found orelse blk: {
-                const id = m.newId();
-                try m.processes.append(m.a(), .{ .id = id, .profile = try m.dupeProfile(want) });
-                break :blk id;
-            };
-        }
-    }
-
     // Materials and manufacturing plans ---------------------------------
 
     pub fn profileById(m: *const Model, id: ObjectId) ?*const process.Profile {
@@ -7552,64 +7447,6 @@ pub const Model = struct {
     pub fn planColour(m: *const Model, panel: usize, layer: []const u8) ?manufacture.Finish {
         const pl = m.activePlan() orelse return null;
         return pl.makes(m.panels.items[panel].id, layer, null).colour;
-    }
-
-    /// An older document's fabrication, as a plan: its panels with
-    /// fabrication layers and a process profile become one plan's parts,
-    /// of PLA (with the layers' colours among its finishes); for each
-    /// profile, one operation making every layer of its panels, each in
-    /// the colour the layer named. Called on loading; does nothing to a
-    /// document with plans.
-    pub fn upgradePlans(m: *Model) Error!void {
-        if (m.plans.items.len > 0) return;
-        var any = false;
-        for (m.panels.items) |p| {
-            if (p.fab.layers.len > 0 and p.fab.process != .none) any = true;
-        }
-        if (!any) return;
-        const al = m.a();
-        // The material: PLA, with every colour the layers named.
-        var mat = manufacture.libraryMaterial("PLA").?;
-        var finishes: std.ArrayList(manufacture.Finish) = .empty;
-        try finishes.appendSlice(al, mat.finishes);
-        for (m.panels.items) |p| for (p.fab.layers) |l| {
-            const c: ?manufacture.Finish = switch (l.op) {
-                .add, .inlay => |col| col,
-                .subtract => null,
-            };
-            const col = c orelse continue;
-            for (finishes.items) |f| {
-                if (std.mem.eql(u8, f.name, col.name)) break;
-            } else try finishes.append(al, col);
-        };
-        mat.finishes = finishes.items;
-        const mid = m.newId();
-        try m.materials.append(al, .{ .id = mid, .material = try m.dupeMaterial(mat) });
-        var parts: std.ArrayList(manufacture.Part) = .empty;
-        var ops: std.ArrayList(manufacture.Operation) = .empty;
-        for (m.panels.items) |p| {
-            if (p.fab.layers.len == 0 or p.fab.process == .none) continue;
-            if (p.id == .none) continue;
-            try parts.append(al, .{ .panel = p.id, .material = mid });
-            const op = for (ops.items) |*o| {
-                if (o.process == p.fab.process) break o;
-            } else blk: {
-                const prof = m.profileById(p.fab.process).?;
-                try ops.append(al, .{ .name = try std.fmt.allocPrint(al, "Print ({s})", .{prof.name}), .process = p.fab.process });
-                break :blk &ops.items[ops.items.len - 1];
-            };
-            var ts: std.ArrayList(manufacture.Target) = .empty;
-            try ts.appendSlice(al, op.targets);
-            for (p.fab.layers) |l| try ts.append(al, .{ .panel = p.id, .layer = l.name, .colour = switch (l.op) {
-                .add, .inlay => |col| col,
-                .subtract => null,
-            } });
-            op.targets = ts.items;
-        }
-        const pid = m.newId();
-        try m.plans.append(al, try m.dupePlan(.{ .id = pid, .name = "Plan1", .parts = parts.items, .operations = ops.items }));
-        m.plans.items[m.plans.items.len - 1].id = pid;
-        m.active_plan = pid;
     }
 
     // Legend sheets ------------------------------------------------------
@@ -11392,98 +11229,6 @@ pub const Model = struct {
         return null;
     }
 
-    /// An older document kept each workspace's loose objects on a panel of
-    /// its own (its `root`), standing in for the workspace. Called on
-    /// loading: that panel's content layouts and grids are set straight on
-    /// the workspace, where they were (the panel sat at the workspace's
-    /// origin), and the panel goes. Line art on it, which a workspace
-    /// cannot hold, goes onto a new panel around it, so nothing is lost.
-    pub fn upgradeRoots(m: *Model) Error!void {
-        for (m.spaces.items) |*sp| {
-            const root = sp.old_root;
-            sp.old_root = .none;
-            const pi = m.panelIndex(root) orelse continue;
-            const rp = m.panels.items[pi];
-            const d = rp.origin;
-            for (rp.regions.items) |r| {
-                var x = r;
-                x.origin = .{ .x = x.origin.x + d.x, .y = x.origin.y + d.y };
-                try sp.regions.append(m.a(), x);
-            }
-            for (rp.grids.items) |g| {
-                var x = g;
-                x.origin = .{ .x = x.origin.x + d.x, .y = x.origin.y + d.y };
-                try sp.grids.append(m.a(), x);
-            }
-            var art_panel: ?Panel = null;
-            if (rp.art.items.len > 0) {
-                var b: geom.Box = .empty;
-                for (rp.art.items) |x| b = b.join(x.box());
-                if (b.isEmpty()) b = .{ .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 };
-                var name_buf: [64]u8 = undefined;
-                const name = m.nextPanelName(&name_buf, sp.id, "Panel");
-                var np: Panel = .{
-                    .id = m.newId(),
-                    .name = try m.a().dupe(u8, name),
-                    .default_name = true,
-                    .space = sp.id,
-                    .origin = .{ .x = d.x + b.x0, .y = d.y + b.y0 },
-                    .w = @max(b.width(), 1),
-                    .h = @max(b.height(), 1),
-                    .margins = .all(0),
-                    .default_margins = false,
-                };
-                for (rp.art.items) |x| {
-                    var y = x;
-                    y.at = .{ .x = y.at.x - b.x0, .y = y.at.y - b.y0 };
-                    try np.art.append(m.a(), y);
-                }
-                art_panel = np;
-            }
-            m.forget(root);
-            _ = m.panels.orderedRemove(pi);
-            if (art_panel) |np| try m.panels.append(m.a(), np);
-        }
-    }
-
-    /// An older document's rows or columns, as directions (see
-    /// `TileRegion.oriented`). Called on loading; a newer document's
-    /// tracks keep theirs.
-    /// An older document's sheets (titles, rows and formats apart, before
-    /// the grid; the owner, 2026-12-11) made grids: A1 "name", row 1 the
-    /// titles (a length's or angle's with its unit), column A the names.
-    pub fn upgradeSheetGrid(m: *Model) Allocator.Error!void {
-        const al = m.a();
-        for (m.sheets.items) |*sh| {
-            if (sh.grid.items.len > 0 or (sh.old_columns.items.len == 0 and sh.old_rows.items.len == 0)) continue;
-            try sh.ensureTitles(al);
-            for (sh.old_columns.items, 0..) |c, i| {
-                const f: ColumnMeasure = if (i < sh.old_measures.items.len) sh.old_measures.items[i] else .{};
-                try sh.addColumn(al, try titleWithUnit(al, c, f), f);
-            }
-            for (sh.old_rows.items) |r| {
-                var row = try SheetRow.of(al, r.key, r.cells.items);
-                row.id = r.id;
-                row.target = r.target;
-                row.links = r.links;
-                try row.pad(al, sh.old_columns.items.len);
-                try sh.grid.append(al, row);
-            }
-            sh.old_columns = .empty;
-            sh.old_rows = .empty;
-            sh.old_measures = .empty;
-        }
-    }
-
-    /// An older document's copies of built-ins since moved into
-    /// extensions (`datasheets.moved`): ordinary, editable sheets now.
-    pub fn releaseMovedBuiltins(m: *Model) void {
-        for (m.sheets.items) |*sh| for (datasheets_.moved) |id| if (std.mem.eql(u8, sh.builtin, id)) {
-            sh.builtin = "";
-            sh.builtin_version = 0;
-        };
-    }
-
     /// Sheet `id` made again from `csv` (its source's text: an
     /// extension's file, `addSheetCsv`), `source` recorded; its name and
     /// ID kept, its merges dropped. A reference sheet can't be (`Sealed`).
@@ -11524,18 +11269,6 @@ pub const Model = struct {
             if (row.cells().len > r.len - 1) for (row.cells()[r.len - 1 ..]) |extra| if (extra.len > 0) return false;
         }
         return true;
-    }
-
-    pub fn upgradeOrientation(m: *Model) void {
-        for (m.panels.items) |*p| for (p.regions.items) |*r| {
-            if (r.old_major == .column and r.direction == 0 and r.rotation == 0) {
-                const o = TileRegion.oriented(.column);
-                r.direction = o.direction;
-                r.rotation = o.rotation;
-                r.stack = o.stack;
-            }
-            r.old_major = .row;
-        };
     }
 
     /// Inserts item `item` at position `index` of a track's flow (0
@@ -15872,28 +15605,6 @@ test "a track renamed, its keys named in order, a gap set before one" {
     try std.testing.expectEqualStrings("K1", m.tileConst(m.flowItems(.{ .panel = p }, r)[0].tileOf().?).designator);
 }
 
-test "an older file's per-panel process settings become profiles: the 0.4 mm built-in, or their own" {
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    const base: FabLayer = .{ .name = "Base", .source = .edge, .op = .{ .add = .{ .name = "black", .color = .hex("#000000") } } };
-    var ids: [3]usize = undefined;
-    for (&ids, 0..) |*pi, k| {
-        pi.* = try m.addPanel("P", 50, 30);
-        try m.setPanelFab(pi.*, .{ .layers = &.{base} });
-        // As an older file reads: its settings on the panel, no profile.
-        if (k > 0) m.panels.items[pi.*].fab.old_layer_height = 0.1;
-    }
-    try m.upgradeProcesses();
-    try std.testing.expectEqualStrings("Generic FDM, 0.4 mm nozzle", m.processOf(ids[0]).?.name);
-    // The two alike share one profile of their own settings.
-    try std.testing.expectEqual(m.panels.items[ids[1]].fab.process, m.panels.items[ids[2]].fab.process);
-    try std.testing.expectEqual(@as(?f64, 0.1), m.processOf(ids[1]).?.limits().layer);
-    try std.testing.expectEqual(@as(usize, 2), m.processes.items.len);
-    // Done again, nothing changes.
-    try m.upgradeProcesses();
-    try std.testing.expectEqual(@as(usize, 2), m.processes.items.len);
-}
-
 test "shaped containers: drawn on a canvas, sized by parameters, promoted; a plain panel is a promoted rectangle; margins offset the outline" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
@@ -17098,32 +16809,6 @@ test "the filament list added and copied to edit" {
     try std.testing.expect(!m.sheetMatchesCsv(&m.sheets.items[m.sheetIndex(mine).?], csv));
     try m.reloadSheetCsv(mine, csv, "ext:filaments@0.1.0/sheets/fdm-filaments.csv");
     try std.testing.expect(m.sheetMatchesCsv(&m.sheets.items[m.sheetIndex(mine).?], csv));
-}
-
-test "older sheets become grids: titles in row 1 (units after lengths), names in column A" {
-    var m: Model = .init(std.testing.allocator);
-    defer m.deinit();
-    const al = m.a();
-    var sh: LegendSheet = .{ .id = m.newId(), .name = "Old", .scope = .none, .data = true };
-    try sh.old_columns.append(al, "Pitch");
-    try sh.old_columns.append(al, "Note");
-    try sh.old_measures.append(al, .{ .kind = .length });
-    var r: LegacySheetRow = .{ .key = "M3" };
-    try r.cells.append(al, "0.5");
-    try sh.old_rows.append(al, r);
-    try m.sheets.append(al, sh);
-    try m.upgradeSheetGrid();
-    const g = &m.sheets.items[0];
-    try std.testing.expectEqual(2, g.grid.items.len);
-    try std.testing.expectEqualStrings("name", g.grid.items[0].key());
-    try std.testing.expectEqualStrings("Pitch (mm)", g.title(0));
-    try std.testing.expectEqualStrings("Note", g.title(1));
-    try std.testing.expectEqualStrings("M3", g.dataRows()[0].key());
-    try std.testing.expectEqualStrings("0.5", g.dataRows()[0].cell(0));
-    try std.testing.expectEqualStrings("", g.dataRows()[0].cell(1));
-    try std.testing.expectEqual(ColumnKind.length, g.measure(0).kind);
-    try std.testing.expectEqual(@as(?usize, 0), g.columnTitled("Pitch"));
-    try std.testing.expect(Model.titlePartIs(g.title(0), "Pitch"));
 }
 
 test "a sheet from CSV: titles, units as formats, names, its source; editable" {

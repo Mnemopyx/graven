@@ -45,10 +45,6 @@ pub const builtins = [_]Builtin{
     },
 };
 
-/// Ids of built-ins since moved into extensions (the owner, 2026-12-11):
-/// a document's copy of one is an ordinary, editable sheet now.
-pub const moved = [_][]const u8{ "iso-metric-coarse", "unified-inch", "fdm-filaments" };
-
 /// The built-in with id `id`, or null.
 pub fn builtin(id: []const u8) ?Builtin {
     for (builtins) |b| if (std.mem.eql(u8, b.id, id)) return b;

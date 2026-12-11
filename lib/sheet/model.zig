@@ -59,10 +59,6 @@ pub const LegendSheet = struct {
     /// Each grid column's format (beside the grid's columns; the names'
     /// first): text, or a measurement in a unit (`ColumnMeasure`).
     formats: std.ArrayList(ColumnMeasure) = .empty,
-    /// Older files' titles and rows (before the grid): read (never
-    /// written), then made the grid on opening (`upgradeSheetGrid`).
-    old_columns: std.ArrayList([]const u8) = .empty,
-    old_rows: std.ArrayList(LegacySheetRow) = .empty,
     /// Where it was imported from, if it was.
     sources: std.ArrayList(FlowSource) = .empty,
     /// A text sheet (the owner, 2026-11-25): each row a named text holder
@@ -77,8 +73,6 @@ pub const LegendSheet = struct {
     /// hold by ID (`sheetValue`); its scope is `.none` and it drives no
     /// slot.
     data: bool = false,
-    /// Older files' column formats (see `old_columns`).
-    old_measures: std.ArrayList(ColumnMeasure) = .empty,
     /// The built-in sheet it is a copy of (`datasheets.builtins`, its id),
     /// and that built-in's version. A copy of a built-in is read-only
     /// (its cells are a standard's); `copySheet` makes an editable one.
@@ -92,9 +86,6 @@ pub const LegendSheet = struct {
     /// Its one style: properties by contract (`style.zig`), not typed
     /// fields; what the view shows its cells in.
     style: Style = .{},
-
-    /// The fields older files name otherwise: read from them, not written.
-    pub const file_names = .{ .old_columns = "columns", .old_rows = "rows", .old_measures = "measures" };
 
     /// What column `col` (from 0, after the name column) holds.
     pub fn measure(sh: *const LegendSheet, col: usize) ColumnMeasure {
@@ -494,16 +485,6 @@ pub const SheetRow = struct {
         try r.pad(al, 0);
         r.values.items[0] = text;
     }
-};
-
-/// A sheet's row as files before the grid held it (see
-/// `LegendSheet.columns`).
-pub const LegacySheetRow = struct {
-    id: ObjectId = .none,
-    key: []const u8,
-    target: ObjectId = .none,
-    cells: std.ArrayList([]const u8) = .empty,
-    links: std.ArrayList(CellLink) = .empty,
 };
 
 

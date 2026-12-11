@@ -1246,37 +1246,6 @@ test "peers: a set held by a typed width refuses a drag; sets meeting merge" {
     try testing.expectEqual(0, issues.len);
 }
 
-test "peers: an older file's equal pairs are read as one set" {
-    const gpa = testing.allocator;
-    var m: Model = .init(gpa);
-    defer m.deinit();
-    _ = try m.startCanvas(.mm);
-    const sp = m.spaces.items[0].id;
-    for (0..3) |i| _ = try m.placePanel(.{ .name = "P", .space = sp, .origin = .{ .x = @as(f64, @floatFromInt(i)) * 60, .y = 0 }, .w = 20, .h = 10 });
-    const ids = [_]ObjectId{ m.panels.items[0].id, m.panels.items[1].id, m.panels.items[2].id };
-    // Each held to the first, as the editor made them (written as an
-    // older version did, not through `addConstraint`).
-    try m.constraints.append(m.arena.allocator(), .{ .id = m.newId(), .kind = .equal_size, .a = .{ .object = ids[1], .feature = .left }, .b = .{ .object = ids[0], .feature = .left } });
-    try m.constraints.append(m.arena.allocator(), .{ .id = m.newId(), .kind = .equal_size, .a = .{ .object = ids[2], .feature = .left }, .b = .{ .object = ids[0], .feature = .left } });
-    // A difference stays a pair.
-    _ = try m.addConstraint(.{ .kind = .equal_size, .a = .{ .object = ids[2], .feature = .bottom }, .b = .{ .object = ids[0], .feature = .bottom }, .value = 4 });
-    const bytes = try native.encode(gpa, &m);
-    defer gpa.free(bytes);
-    var back = try native.decode(gpa, bytes);
-    defer back.deinit();
-    try testing.expectEqual(2, back.constraints.items.len);
-    const set = back.constraints.items[0];
-    try testing.expect(set.isSet());
-    try testing.expectEqualSlices(ObjectId, &ids, set.peers.items);
-    try testing.expect(!back.constraints.items[1].isSet());
-    // Now a peer: the last made wider, the others follow.
-    var h: history.History = .init(gpa);
-    defer h.deinit();
-    try h.reset(&back);
-    try h.do(&back, .setPanelSize, .{ 2, 35, 10 });
-    for (0..3) |i| try testing.expectApproxEqAbs(@as(f64, 35), back.panels.items[i].w, 1e-9);
-}
-
 test "peers: an equal pair made is a set, the first chosen setting the size" {
     const gpa = testing.allocator;
     var m: Model = .init(gpa);
@@ -1532,15 +1501,6 @@ test "a column in a panel keeps to construction lines on the canvas; values are 
     try testing.expectError(error.BadConstraint, h.do(&m, .setConstraintValue, .{ top, -4 }));
     try h.do(&m, .setConstraintValue, .{ top, 4 });
     try testing.expectApproxEqAbs(@as(f64, 126), boxOf(&m, rid).?.y1, 1e-9);
-    // An older file's signed value reads as a distance and a side.
-    m.constraints.items[1].value = -7;
-    m.constraints.items[1].side = 1;
-    const bytes = try native.encode(gpa, &m);
-    defer gpa.free(bytes);
-    var back = try native.decode(gpa, bytes);
-    defer back.deinit();
-    try testing.expectEqual(7, back.constraints.items[1].value);
-    try testing.expectEqual(-1, back.constraints.items[1].side);
 }
 
 test "a reference dimension follows what it measures and moves nothing; made driving it holds" {

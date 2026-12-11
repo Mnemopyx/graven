@@ -196,16 +196,6 @@ fn fileName(comptime T: type, comptime field: []const u8) []const u8 {
     return field;
 }
 
-/// The name a field had in files before it was renamed, for types that
-/// cannot carry `file_names` (the topology library's, which know nothing of
-/// Graven's files): read under either name, written under the new one.
-fn formerName(comptime T: type, comptime field: []const u8) ?[]const u8 {
-    const geom = @import("graven_geom");
-    // Outline became Region, its contours its wires (2026-12-07).
-    if (T == geom.Region and std.mem.eql(u8, field, "wires")) return "contours";
-    return null;
-}
-
 fn readOnly(comptime T: type, comptime field: []const u8) bool {
     return @hasDecl(T, "file_names") and @hasField(@TypeOf(T.file_names), field);
 }
@@ -355,9 +345,7 @@ const Reader = struct {
                     if (end > r.in.len) return error.Truncated;
                     inline for (s.field_names, s.field_types) |fname, ftype| {
                         if (comptime skipped(T, fname)) continue;
-                        const former = comptime formerName(T, fname);
-                        const old_hash: ?u32 = comptime if (former) |f| nameHash(f) else null;
-                        if (h == (comptime nameHash(fileName(T, fname))) or (old_hash != null and h == old_hash.?)) {
+                        if (h == (comptime nameHash(fileName(T, fname)))) {
                             @field(out, fname) = try r.value(ftype);
                             if (r.i != end) return error.BadFile;
                         }
@@ -441,22 +429,10 @@ pub fn checksum(bytes: []const u8) u32 {
 }
 
 /// The model held in a model block's payload, in a new model's arena.
+/// Only the current version is read: no step converts an older file's
+/// model (the owner, 2026-12-11; told first whenever one would be
+/// needed).
 pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
-    var m = try decodeModelBlockAs(gpa, b, true);
-    errdefer m.deinit();
-    // An older document's own panels for its workspaces' loose objects.
-    m.upgradeRoots() catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => {},
-    };
-    return m;
-}
-
-/// As `decodeModelBlock`; `upgrade`: a document without
-/// processes or plans given them (an older file's). A snapshot in an
-/// op log is not upgraded: what it holds is as the session had it, and
-/// the ops after it number new objects from where it left off.
-fn decodeModelBlockAs(gpa: Allocator, b: Block, upgrade: bool) Error!model.Model {
     if (b.version > model_version) return error.TooNew;
     if (b.version < model_version) return error.TooOld;
     var m: model.Model = .init(gpa);
@@ -467,56 +443,17 @@ fn decodeModelBlockAs(gpa: Allocator, b: Block, upgrade: bool) Error!model.Model
     m = read;
     m.arena = arena;
     m.revision = 0;
-    // An older document's rows or columns, as directions.
-    m.upgradeOrientation();
-    // An older document's sheets, as grids of cells.
-    try m.upgradeSheetGrid();
-    m.releaseMovedBuiltins();
-    // Its sketches' signed distances, as distances never negative.
-    for (m.sketches.items) |*it| try it.sketch.upgradeSigns(m.arena.allocator());
-    // Its sketches' groups' member lists, from their members.
+    // What is not written (`forSaving`) made again: sketches', arrays'
+    // and panels' groups' member lists, from their members; sketch
+    // panels' ink.
     for (m.sketches.items) |*it| {
         try it.sketch.rebuildGroups(m.arena.allocator());
         if (it.accepted) |*acc| try acc.rebuildGroups(m.arena.allocator());
     }
-    // Its arrays' own construction: groups rebuilt; an older array's
-    // hidden sketch (used by it alone, placed by a view) made its own.
-    m.ownArrayConstruction() catch |err| switch (err) {
+    m.rebuildConstructionGroups() catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {},
     };
-    // Its plain panels as promoted rectangles; its shapes' construction's
-    // groups rebuilt.
-    m.ownPanelOutlines() catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => {},
-    };
-    // Its captions' leaders end level (connections were all level then).
-    for (m.sketches.items) |*it| for (it.captions.items) |sc| {
-        if (sc.connector < it.sketch.connectors.items.len) it.sketch.connectors.items[sc.connector].level = true;
-        if (it.accepted) |*acc| if (sc.connector < acc.connectors.items.len) {
-            acc.connectors.items[sc.connector].level = true;
-        };
-    };
-    // Its constraints' signed values, likewise: the sign as the side.
-    for (m.constraints.items) |*c| if (c.value < 0) {
-        c.value = -c.value;
-        c.side = -c.side;
-    };
-    // Its equal sizes held to a reference, as sets of peers, solved once
-    // so each knows the size its members share (the reference's).
-    if (try m.foldEqualSets()) try @import("graven_layout").constrain.solve(&m, gpa, null);
-    if (upgrade) {
-        m.upgradeProcesses() catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => {},
-        };
-        m.upgradePlans() catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => {},
-        };
-    }
-    // What is not written (`forSaving`) made again: its sketch panels' ink.
     m.restoreDerived() catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {},
@@ -537,25 +474,9 @@ pub fn decode(gpa: Allocator, bytes: []const u8) Error!model.Model {
     return error.NoModel;
 }
 
-/// As `decode`, for a snapshot in an op log (`history`): the model as
-/// it was logged, not upgraded as an older file is (`decodeModelBlockAs`).
+/// As `decode`, for a snapshot in an op log (`history`).
 pub fn decodeSnapshot(gpa: Allocator, bytes: []const u8) Error!model.Model {
-    if (bytes.len < magic.len or !std.mem.eql(u8, bytes[0..magic.len], magic)) return error.BadFile;
-    var i: usize = magic.len;
-    while (i < bytes.len) {
-        const b = try readBlock(bytes, i);
-        i = b.end;
-        if (std.mem.eql(u8, &b.kind, &model_block)) {
-            var m = try decodeModelBlockAs(gpa, b, false);
-            errdefer m.deinit();
-            m.upgradeRoots() catch |err| switch (err) {
-                error.OutOfMemory => return error.OutOfMemory,
-                else => {},
-            };
-            return m;
-        }
-    }
-    return error.NoModel;
+    return decode(gpa, bytes);
 }
 
 // Text dump --------------------------------------------------------------------
@@ -968,35 +889,6 @@ test "a model dumps as text, a field a line" {
     try testing.expect(std.mem.indexOf(u8, text, "content: \"Hello \\\"you\\\"\"") != null);
     try testing.expect(std.mem.indexOf(u8, text, "units: mm") != null);
     try testing.expect(std.mem.indexOf(u8, text, "arena") == null);
-}
-
-test "an older track's \"major\" is read as its old orientation, and not written" {
-    const gpa = testing.allocator;
-    const Old = struct { name: []const u8, pitch: f64, major: model.Major };
-    const bytes = try encodeValue(gpa, Old, .{ .name = "T", .pitch = 6, .major = .column });
-    defer gpa.free(bytes);
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
-    const r = try decodeValue(arena.allocator(), model.TileRegion, bytes);
-    try testing.expectEqual(model.Major.column, r.old_major);
-    const again = try encodeValue(gpa, model.TileRegion, r);
-    defer gpa.free(again);
-    try testing.expect(std.mem.indexOf(u8, again, "major") == null);
-}
-
-test "an outline saved before it became a region reads back: its contours as its wires" {
-    const gpa = testing.allocator;
-    const geom = @import("graven_geom");
-    const seg = [_]geom.Segment{.{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 } } }};
-    const Old = struct { contours: []const struct { segments: []const geom.Segment } };
-    const bytes = try encodeValue(gpa, Old, .{ .contours = &.{.{ .segments = &seg }} });
-    defer gpa.free(bytes);
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
-    const r = try decodeValue(arena.allocator(), geom.Region, bytes);
-    try testing.expectEqual(1, r.wires.len);
-    try testing.expectEqual(1, r.wires[0].segments.len);
-    try testing.expectEqual(geom.FillRule.nonzero, r.fill);
 }
 
 test "a library object reads back with its type, parameters and their IDs" {
