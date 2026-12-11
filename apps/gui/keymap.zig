@@ -139,6 +139,8 @@ pub const action_defs = [_]A{
     .{ .name = "file.new" },
     // A new drawing: a sketch in its own space (in a new part, if none).
     .{ .name = "file.new-drawing" },
+    // A new worksheet, open beside.
+    .{ .name = "file.new-sheet" },
     .{ .name = "file.open" },
     // The current part closed (asked about when unsaved).
     .{ .name = "file.close-part" },

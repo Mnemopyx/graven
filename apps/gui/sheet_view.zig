@@ -231,6 +231,43 @@ pub fn addMyFilaments() void {
     app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
 }
 
+/// A new worksheet (`Model.addWorksheet`): five number columns, twenty
+/// rows, named Sheet1, Sheet2 … (the first not taken), open beside.
+pub fn newWorksheet() void {
+    var nb: [32]u8 = undefined;
+    var k: usize = 1;
+    const name = while (true) : (k += 1) {
+        const n = std.fmt.bufPrint(&nb, "Sheet{d}", .{k}) catch "Sheet";
+        for (doc.state.model.sheets.items) |sh| {
+            if (std.mem.eql(u8, sh.name, n)) break;
+        } else break n;
+    };
+    const id = app.act(.addWorksheet, .{ name, @as(usize, 5), @as(usize, 20) }) catch return;
+    doc.state.context = .{ .sheet = id };
+    doc.sheet_sel = .{ .sheet = id, .row = 0, .col = 1 };
+    app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+}
+
+/// A column added after the chosen one: a worksheet's a number column
+/// named by the next free letters, another sheet's a text column.
+fn addColumn() void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = doc.state.model.sheets.items[si];
+    const at = @min(doc.sheet_sel.col, sh.columns.items.len);
+    const a = dvui.currentWindow().arena();
+    var k: usize = sh.columns.items.len;
+    const name = while (true) : (k += 1) {
+        const n = layout.model.Model.columnLetters(a, k) catch return;
+        for (sh.columns.items) |c| {
+            if (std.mem.eql(u8, c, n)) break;
+        } else break n;
+    };
+    app.act(.addSheetColumn, .{ id, at, name }) catch return;
+    if (sh.data) app.act(.setSheetColumnMeasure, .{ id, at, layout.model.ColumnMeasure{ .kind = .number } }) catch {};
+    doc.sheet_sel.col = at + 1;
+}
+
 pub fn addBuiltinSheet(builtin_id: []const u8) void {
     const id = app.act(.addBuiltinSheet, .{builtin_id}) catch return;
     doc.state.context = .{ .sheet = id };
@@ -1006,6 +1043,9 @@ fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
         .colour => 4,
         .reference => plain.len + @backingInt(cm.of),
     };
+    if (!sh.readOnly()) if (app.textProp("Column name", sh.columns.items[ci], 9709)) |typed| {
+        app.act(.renameSheetColumn, .{ id, ci, typed }) catch {};
+    };
     if (!sh.readOnly()) {
         const was = choice;
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9710 });
@@ -1107,6 +1147,8 @@ pub fn sheetViewProperties() void {
     if (sh.readOnly()) return;
     app.keyButton(@src(), "add-a-row", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
     if (sh.rows.items.len > 0) app.keyButton(@src(), "remove-this-row", 0, .{ .expand = .horizontal });
+    app.keyButton(@src(), "add-a-column", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
+    if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columns.items.len) app.keyButton(@src(), "remove-this-column", 0, .{ .expand = .horizontal });
     if (sh.columns.items.len > 0 and sh.rows.items.len > 0) {
         app.keyButton(@src(), "merge-cells", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         app.keyButton(@src(), "merge-across", 0, .{ .expand = .horizontal });
@@ -1162,6 +1204,7 @@ pub fn sheetsProperties() void {
     const saved_group = app.pushGroup("sheets");
     defer app.popGroup(saved_group);
     app.propText("Sheets", "{d}", .{doc.state.model.sheets.items.len}, 1);
+    app.keyButton(@src(), "new-sheet", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
     // Graven's built-in sheets: a click adds a read-only copy (or shows
     // the one there is) and opens it beside the canvas.
     app.propText("Built-in", "fastener sizes from the standards; color names; 3D printing filaments", .{}, 2);
@@ -1205,6 +1248,8 @@ pub fn sheetRibbon() void {
     defer bar.deinit();
     ribbon_pane.ribbonButton(@src(), "sheet.cell.add-a-row", dvui.entypo.add_to_list);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.remove-this-row", dvui.entypo.circle_with_minus);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.add-a-column", dvui.entypo.squared_plus);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.remove-this-column", dvui.entypo.squared_minus);
     ribbon_pane.ribbonGap(@src());
     ribbon_pane.ribbonButton(@src(), "sheet.cell.merge-cells", dvui.entypo.merge);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.merge-across", dvui.entypo.flow_parallel);
@@ -1423,6 +1468,25 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             var nb: [32]u8 = undefined;
             const name = doc.state.model.freshName(&nb, .keys, "Row");
             app.act(.addSheetRow, .{ doc.sheet_sel.sheet, doc.sheet_sel.row + 1, name }) catch {};
+        }
+    }.f),
+    app.handler("sheets.new-sheet", struct {
+        fn f(_: i32) void {
+            newWorksheet();
+        }
+    }.f),
+    app.handler("sheet.cell.add-a-column", struct {
+        fn f(_: i32) void {
+            addColumn();
+        }
+    }.f),
+    app.handler("sheet.cell.remove-this-column", struct {
+        fn f(_: i32) void {
+            const id = doc.sheet_sel.sheet;
+            if (doc.sheet_sel.col == 0) return;
+            app.act(.removeSheetColumn, .{ id, doc.sheet_sel.col - 1 }) catch return;
+            const si = doc.state.model.sheetIndex(id) orelse return;
+            doc.sheet_sel.col = @max(1, @min(doc.sheet_sel.col, doc.state.model.sheets.items[si].columns.items.len));
         }
     }.f),
     app.handler("sheet.cell.merge-cells", struct {

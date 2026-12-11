@@ -9339,6 +9339,52 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+/// A new worksheet (the owner, 2026-12-11: "a way to create a new
+    /// worksheet"): a data sheet standing on its own (no scope, driving no
+    /// slot), `cols` number columns named A, B, C … and `rows` rows named
+    /// R1, R2 …, its cells empty: a formula names a cell as `R1.A`.
+    pub fn addWorksheet(m: *Model, name: []const u8, cols: usize, rows: usize) Error!ObjectId {
+        var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = .none, .data = true };
+        for (0..cols) |c| {
+            try sh.columns.append(m.a(), try columnLetters(m.a(), c));
+            try sh.measures.append(m.a(), .{ .kind = .number });
+        }
+        for (0..rows) |r| {
+            var row: SheetRow = .{ .key = try std.fmt.allocPrint(m.a(), "R{d}", .{r + 1}) };
+            for (0..cols) |_| try row.cells.append(m.a(), "");
+            try sh.rows.append(m.a(), row);
+        }
+        try m.sheets.append(m.a(), sh);
+        m.revision += 1;
+        try m.syncSheets();
+        return sh.id;
+    }
+
+    /// A column's letters as a spreadsheet names it: A … Z, AA, AB ….
+    pub fn columnLetters(al: Allocator, col: usize) Allocator.Error![]const u8 {
+        var buf: [8]u8 = undefined;
+        var i: usize = buf.len;
+        var n = col + 1;
+        while (n > 0) {
+            n -= 1;
+            i -= 1;
+            buf[i] = 'A' + @as(u8, @intCast(n % 26));
+            n /= 26;
+        }
+        return al.dupe(u8, buf[i..]);
+    }
+
+    /// Renames column `col` (from 0, after the name column) of sheet `id`.
+    pub fn renameSheetColumn(m: *Model, id: ObjectId, col: usize, name: []const u8) Error!void {
+        const sh = try m.sheetById(id);
+        if (sh.readOnly()) return error.Sealed;
+        if (col >= sh.columns.items.len) return error.NoSuchItem;
+        if (std.mem.eql(u8, sh.columns.items[col], name)) return;
+        sh.columns.items[col] = try m.a().dupe(u8, name);
+        try m.syncSheets();
+        m.revision += 1;
+    }
+
     pub fn renameSheet(m: *Model, id: ObjectId, name: []const u8) Error!void {
         (try m.sheetById(id)).name = try m.a().dupe(u8, name);
         m.revision += 1;
@@ -17179,6 +17225,27 @@ test "merged cells: one cell shown, covered cells keep their text and read as em
     // Merge across: a merge per row.
     try m.mergeSheetCells(sheet, 0, 0, 3, 2, true);
     try std.testing.expectEqual(@as(usize, 3), sh.merges.items.len);
+}
+
+test "a new worksheet: number columns A, B …, rows R1 …, formulas between its cells" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const id = try m.addWorksheet("Costs", 3, 4);
+    const sh = &m.sheets.items[m.sheetIndex(id).?];
+    try std.testing.expectEqualStrings("C", sh.columns.items[2]);
+    try std.testing.expectEqualStrings("R4", sh.rows.items[3].key);
+    try m.setSheetCell(id, 0, 1, "2");
+    try m.setSheetCell(id, 1, 1, "3");
+    try m.setSheetCell(id, 3, 1, "=SUM(R1.A:R3.A)");
+    try std.testing.expectEqual(@as(?f64, 5), m.sheetValue(id, 3, 0));
+    try m.renameSheetColumn(id, 0, "Qty");
+    try std.testing.expectEqual(@as(?f64, null), m.sheetValue(id, 3, 0));
+    try m.setSheetCell(id, 3, 1, "=SUM(R1.Qty:R3.Qty)");
+    try std.testing.expectEqual(@as(?f64, 5), m.sheetValue(id, 3, 0));
+    var a = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer a.deinit();
+    try std.testing.expectEqualStrings("AA", try Model.columnLetters(a.allocator(), 26));
 }
 
 test "a builder's path drawn into a sketch: its width an expression of a parameter that names a sheet cell" {

@@ -273,6 +273,7 @@ fn menu() ?dvui.App.Result {
         defer fw.deinit();
         if (menuAction("menu.file.new", null, "global", kact("file.new"), 0, false)) m.close();
         if (menuAction("menu.file.new-drawing", null, "global", kact("file.new-drawing"), 0, false)) m.close();
+        if (menuAction("menu.file.new-sheet", null, "global", kact("file.new-sheet"), 0, false)) m.close();
         if (menuAction("menu.file.open", null, "global", kact("file.open"), 0, false)) m.close();
         if (!app.canvas_prompt) if (menuAction("menu.file.close-part", null, "global", kact("file.close-part"), 0, false)) m.close();
         if (menuAction("menu.file.open-project", null, "global", kact("file.open-project"), 0, false)) m.close();

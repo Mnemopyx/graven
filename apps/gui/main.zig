@@ -5618,6 +5618,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
         kact("panes.layout-reset") => resetLayout(),
         kact("file.new") => leave(.new_canvas),
         kact("file.new-drawing") => sketch_mode.newDrawing(),
+        kact("file.new-sheet") => if (!canvas_prompt) sheet_view.newWorksheet(),
         kact("file.open") => leave(.open),
         kact("file.close-part") => if (!canvas_prompt) leave(.close_part),
         kact("file.open-project") => askForFile(.open_project),
