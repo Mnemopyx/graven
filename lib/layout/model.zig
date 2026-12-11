@@ -9029,15 +9029,20 @@ pub const Model = struct {
 
 /// A new worksheet (the owner, 2026-12-11: "a way to create a new
     /// worksheet"): a data sheet standing on its own (no scope, driving no
-    /// slot), `cols` number columns named A, B, C … and `rows` rows named
-    /// R1, R2 …, its cells empty: a formula names a cell as `R1.A`.
+    /// slot), `cols` number columns and `rows` rows, every cell empty, the
+    /// names (column A) and titles (row 1) too: a formula names a cell by
+    /// its address (`B2`) until they are filled in (`R1.Qty`).
     pub fn addWorksheet(m: *Model, name: []const u8, cols: usize, rows: usize) Error!ObjectId {
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = .none, .data = true };
-        for (0..cols) |c| {
-            try sh.addColumn(m.a(), try columnLetters(m.a(), c), .{ .kind = .number });
+        // Column A (the names) and row 1 (the titles) start empty, like
+        // every other cell (the owner, 2026-12-11).
+        for (0..cols) |_| {
+            try sh.addColumn(m.a(), "", .{ .kind = .number });
         }
-        for (0..rows) |r| {
-            var row = try SheetRow.of(m.a(), try std.fmt.allocPrint(m.a(), "R{d}", .{r + 1}), &.{});
+        try sh.ensureTitles(m.a());
+        sh.grid.items[0].values.items[0] = "";
+        for (0..rows) |_| {
+            var row = try SheetRow.of(m.a(), "", &.{});
             try row.pad(m.a(), cols);
             try sh.appendRow(m.a(), row);
         }
@@ -17035,24 +17040,24 @@ test "merged cells: one cell shown, covered cells keep their text and read as em
     try std.testing.expectEqual(@as(usize, 3), sh.merges.items.len);
 }
 
-test "a new worksheet: number columns A, B …, rows R1 …, formulas between its cells" {
+test "a new worksheet: number columns, column A and row 1 empty, formulas between its cells" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
     const id = try m.addWorksheet("Costs", 3, 4);
     const sh = &m.sheets.items[m.sheetIndex(id).?];
-    try std.testing.expectEqualStrings("C", sh.title(2));
-    try std.testing.expectEqualStrings("R4", sh.dataRows()[3].key());
+    try std.testing.expectEqualStrings("", sh.title(2));
+    try std.testing.expectEqualStrings("", sh.dataRows()[3].key());
+    try std.testing.expectEqualStrings("", sh.grid.items[0].key());
     try m.setSheetCell(id, 0, 1, "2");
     try m.setSheetCell(id, 1, 1, "3");
-    try m.setSheetCell(id, 3, 1, "=SUM(R1.A:R3.A)");
+    // Spreadsheet addresses: A the names, row 1 the titles, so the first
+    // value cell is B2.
+    try m.setSheetCell(id, 3, 1, "=SUM(B2:B4)");
     try std.testing.expectEqual(@as(?f64, 5), m.sheetValue(id, 3, 0));
-    // Spreadsheet addresses: A the names, row 1 the titles, so R1.A is B2.
     try m.setSheetCell(id, 3, 2, "=B2 * 10 + SUM(B2:B3) + Costs.B3");
     try std.testing.expectEqual(@as(?f64, 2 * 10 + 5 + 3), m.sheetValue(id, 3, 1));
     try m.renameSheetColumn(id, 0, "Qty");
-    try std.testing.expectEqual(@as(?f64, null), m.sheetValue(id, 3, 0));
-    try m.setSheetCell(id, 3, 1, "=SUM(R1.Qty:R3.Qty)");
     try std.testing.expectEqual(@as(?f64, 5), m.sheetValue(id, 3, 0));
     var a = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer a.deinit();

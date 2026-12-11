@@ -740,6 +740,12 @@ pub fn sheetClear() void {
     commitBlock(id, &b, null) catch {};
 }
 
+/// A cell's look when its sheet's style says nothing: black glyphs on light
+/// grey, every cell alike, column A and row 1 too (the owner, 2026-12-11).
+const cell_fill: dvui.Color = .{ .r = 0xeb, .g = 0xeb, .b = 0xeb };
+const cell_ink: dvui.Color = .{ .r = 0, .g = 0, .b = 0 };
+const cell_rule: dvui.Color = .{ .r = 0xc8, .g = 0xc8, .b = 0xc8 };
+
 /// How a cell looks, read from its sheet's style by contract.
 const Look = struct {
     fill: ?dvui.Color = null,
@@ -1043,7 +1049,7 @@ pub fn sheetView(v: u8) void {
         }
     }
     {
-        var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = app.colors.paper }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.15) } });
+        var hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = cell_fill }, .border = .{ .h = 1 }, .color_border = .{ .color = cell_rule } });
         defer hdr.deinit();
         addrCell("1", sheet_addr_w, head_font.lineHeight() + 6, active and doc.sheet_sel.head, addr_font);
         // Row 1: the titles, ordinary cells (A1 the names' title), chosen
@@ -1080,14 +1086,14 @@ pub fn sheetView(v: u8) void {
                 .max_size_content = .{ .w = w, .h = head_font.lineHeight() + 6 },
                 .padding = .{ .x = 6 },
                 .background = true,
-                .color_fill = .{ .color = if (shown) dvui.themeGet().focus else if (c == 0) app.colors.titlebar.opacity(0.5) else app.colors.titlebar.opacity(0) },
+                .color_fill = .{ .color = if (shown) dvui.themeGet().focus else cell_fill },
                 .border = .{ .x = if (c == 0) 0 else 1 },
-                .color_border = .{ .color = app.colors.edge.opacity(0.3) },
+                .color_border = .{ .color = cell_rule },
                 .id_extra = c,
             });
             defer cell.deinit();
             if (selected) selectionRing(cell.data());
-            dvui.labelNoFmt(@src(), label, .{}, .{ .font = head_font, .gravity_y = 0.5, .padding = .{}, .color_text = if (unused) .{ .color = app.colors.overflow } else if (shown) .{ .color = app.colors.paper } else null });
+            dvui.labelNoFmt(@src(), label, .{}, .{ .font = head_font, .gravity_y = 0.5, .padding = .{}, .color_text = .{ .color = if (unused) app.colors.overflow else if (shown) app.colors.paper else cell_ink } });
             for (dvui.events()) |*e| {
                 if (!dvui.eventMatchSimple(e, cell.data())) continue;
                 if (e.evt != .mouse or e.evt.mouse.action != .press or !e.evt.mouse.button.pointer()) continue;
@@ -1110,7 +1116,7 @@ pub fn sheetView(v: u8) void {
     // A row as tall as a cell's editor (its line, padding, border and
     // margin), so a cell takes the same room in either mode.
     const row_h: f32 = cell_font.lineHeight() + 14;
-    const ink_text = dvui.themeGet().color(.content, .text);
+    const ink_text = cell_ink;
     // Merged cells: drawn as one over their cells' boxes, once these are
     // placed (the first cell's rect and the last's, by merge).
     const ar = dvui.currentWindow().arena();
@@ -1121,9 +1127,11 @@ pub fn sheetView(v: u8) void {
     const many = if (block) |b| b.rows * b.cols > 1 and !(if (sh.mergeAt(b.row, b.col)) |g| std.meta.eql(g, b) else false) else false;
     for (sh.dataRows(), 0..) |row, r| {
         const sel_row = r == doc.sheet_sel.row and !doc.sheet_sel.head;
+        // Cells are filled opaque: a box's border is drawn under its fill.
+        const row_fill = if (sel_row) cell_fill.lerp(dvui.themeGet().focus, if (active) 0.08 else 0.2) else cell_fill;
         // A row naming an interface element is a label, not a link.
         const missing = std.mem.indexOfScalar(usize, bad_rows.items, r) != null and !app.interfaceRow(row.key());
-        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = r, .background = true, .color_fill = .{ .color = if (sel_row) app.colors.paper.lerp(dvui.themeGet().focus, if (active) 0.08 else 0.2) else app.colors.paper }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.15) } });
+        var line = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = r, .background = true, .color_fill = .{ .color = row_fill }, .border = .{ .h = 1 }, .color_border = .{ .color = cell_rule } });
         defer line.deinit();
         // Its address down the left: row 2 the first after the titles.
         {
@@ -1185,9 +1193,9 @@ pub fn sheetView(v: u8) void {
                 // The row's highlight shows through; the name column a
                 // shade apart; the selected cell ringed.
                 .background = true,
-                .color_fill = .{ .color = if (c == 0) app.colors.titlebar.opacity(0.5) else if (in_block) dvui.themeGet().focus.opacity(0.14) else if (sh.texts and c - 1 == @min(sh.shown, sh.columnCount() -| 1)) dvui.themeGet().focus.opacity(0.06) else look.fill orelse app.colors.paper.opacity(0) },
+                .color_fill = .{ .color = if (c == 0) row_fill else if (in_block) row_fill.lerp(dvui.themeGet().focus, 0.14) else if (sh.texts and c - 1 == @min(sh.shown, sh.columnCount() -| 1)) row_fill.lerp(dvui.themeGet().focus, 0.06) else look.fill orelse row_fill },
                 .border = .{ .x = if (c == 0) 0 else 1 },
-                .color_border = .{ .color = app.colors.edge.opacity(0.15) },
+                .color_border = .{ .color = cell_rule },
                 .id_extra = (r << 8) + c,
             });
             defer cell.deinit();
@@ -1282,7 +1290,7 @@ pub fn sheetView(v: u8) void {
         const chosen = active and doc.sheet_sel.row == g.row and doc.sheet_sel.col == g.col + 1;
         const row_chosen = active and doc.sheet_sel.row >= g.row and doc.sheet_sel.row < g.row + g.rows;
         const look = cellLook(&sh, g.row, g.col);
-        const fill = if (many and block.?.meets(g)) app.colors.paper.lerp(dvui.themeGet().focus, 0.14) else if (row_chosen) app.colors.paper.lerp(dvui.themeGet().focus, 0.08) else look.fill orelse app.colors.paper;
+        const fill = if (many and block.?.meets(g)) cell_fill.lerp(dvui.themeGet().focus, 0.14) else if (row_chosen) cell_fill.lerp(dvui.themeGet().focus, 0.08) else look.fill orelse cell_fill;
         rr.fill(.{}, .{ .color = .{ .color = fill } });
         rr.stroke(.{}, .{ .thickness = if (chosen) ns else ns * 0.5, .color = .{ .color = if (chosen) dvui.themeGet().focus else app.colors.edge.opacity(0.3) } });
         const cells = if (g.row < sh.dataRows().len) sh.dataRows()[g.row].cells() else &.{};
