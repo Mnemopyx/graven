@@ -153,7 +153,7 @@ pub fn roleKey(index: usize, op_name: []const u8, role: []const u8) ?[]const u8 
 
 /// The built-in extensions (extensions/<id>/, packed by build.zig), then
 /// those installed (`loadInstalled`).
-const builtins = [_]Ext{ builtin("colour-mixer"), builtin("gridfinity"), builtin("app-probe") };
+const builtins = [_]Ext{ builtin("colour-mixer"), builtin("gridfinity"), builtin("app-probe"), builtin("fasteners") };
 pub const max_exts = 64;
 var store: [max_exts]Ext = builtins ++ @as([max_exts - builtins.len]Ext, undefined);
 pub var exts: []Ext = store[0..builtins.len];
@@ -522,6 +522,18 @@ var natives = [_]c.NativeSymbol{
 //   resource(name, buf) -> len    one of its own resources (a file its
 //                                 extension.toml names under [resources],
 //                                 packed in its zip); -1: none
+//   file(path, buf) -> len        any file of its own zip by its path
+//                                 there ("sheets/iso.csv"): its code
+//                                 decides what to load; -1: none
+//   files(prefix) -> status       its zip's file paths starting with
+//                                 prefix, a JSON array in the reply
+//   import_sheet(name, csv, path) -> status
+//                                 a sheet made from CSV text (a header
+//                                 row, units in brackets: "Pitch [mm]"),
+//                                 ordinary and editable, its source
+//                                 recorded as this extension's file
+//                                 `path` (ext:<id>@<version>/<path>); the
+//                                 reply its ID
 //
 // Statuses are extapi.Status's (0 ok, 1 unknown, 2 bad arguments, 3
 // refused, 4 not reachable). Ops made during one call into the module
@@ -601,6 +613,55 @@ fn aResource(name: []const u8, buf: []u8) i32 {
     return @intCast(data.len);
 }
 
+/// A path inside a package: relative, no "..", no backslashes.
+fn packagePath(path: []const u8) bool {
+    if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, '\\') != null) return false;
+    var it = std.mem.splitScalar(u8, path, '/');
+    while (it.next()) |part| if (part.len == 0 or std.mem.eql(u8, part, "..") or std.mem.eql(u8, part, ".")) return false;
+    return true;
+}
+
+/// Its own file `path` (any entry of its zip) copied into `buf` (as much
+/// as fits); its whole length, or -1 when there is none.
+fn aFile(path: []const u8, buf: []u8) i32 {
+    const x = calling_ext orelse return -1;
+    if (!packagePath(path)) return -1;
+    const e = ext_package.entry(x.pkg, path) orelse return -1;
+    const data = ext_package.read(std.heap.page_allocator, e) catch return -1;
+    const n = @min(data.len, buf.len);
+    @memcpy(buf[0..n], data[0..n]);
+    return @intCast(data.len);
+}
+
+/// Its zip's file paths that start with `prefix`, as a JSON array.
+fn aFiles(prefix: []const u8) i32 {
+    reply_buf.clearRetainingCapacity();
+    const x = calling_ext orelse return 1;
+    var s: std.json.Stringify = .{ .writer = &reply_buf.writer };
+    s.beginArray() catch return 1;
+    var it = ext_package.Entries.init(x.pkg) orelse return 1;
+    while (it.next()) |e| if (std.mem.startsWith(u8, e.name, prefix)) s.write(e.name) catch return 1;
+    s.endArray() catch return 1;
+    return 0;
+}
+
+/// A sheet from CSV text, through the op-log action `addSheetCsv` (one
+/// undo step with the call's other ops), its source this extension's
+/// file `path`.
+fn aImportSheet(name: []const u8, csv: []const u8, path: []const u8) i32 {
+    reply_buf.clearRetainingCapacity();
+    const x = calling_ext orelse return 3;
+    const ap = app orelse return 1;
+    const a = std.heap.page_allocator;
+    const source = std.fmt.allocPrint(a, "ext:{s}@{s}/{s}", .{ x.id, x.version, path }) catch return 2;
+    defer a.free(source);
+    var args: std.Io.Writer.Allocating = .init(a);
+    defer args.deinit();
+    var s: std.json.Stringify = .{ .writer = &args.writer };
+    s.write(.{ name, csv, source }) catch return 2;
+    return ap.op("addSheetCsv", args.written(), appKey(), &reply_buf.writer);
+}
+
 fn aReply(buf: []u8) i32 {
     const r = reply_buf.written();
     const n = @min(r.len, buf.len);
@@ -617,6 +678,9 @@ var app_natives = [_]c.NativeSymbol{
     sym("events", aEvents, "()i"),
     sym("reply", aReply, "(ii)i"),
     sym("resource", aResource, "(iiii)i"),
+    sym("file", aFile, "(iiii)i"),
+    sym("files", aFiles, "(ii)i"),
+    sym("import_sheet", aImportSheet, "(iiiiii)i"),
 };
 
 /// WAMR started and the host functions registered: once.

@@ -9618,6 +9618,30 @@ pub const Model = struct {
         return sh.id;
     }
 
+    /// Adds a sheet made from `csv` (a header row, its first cell the
+    /// names' title, units in brackets: "Pitch [mm]"; then a row per
+    /// name): an ordinary data sheet named `name` (made unique), editable,
+    /// `source` recorded as where it came from (an extension's file:
+    /// `ext:<id>@<version>/<path>`). Returns its ID.
+    pub fn addSheetCsv(m: *Model, name: []const u8, csv: []const u8, source: []const u8) Error!ObjectId {
+        const al = m.arena.child_allocator;
+        var t = datasheets_.parse(al, csv) catch return error.BadValue;
+        defer t.deinit(al);
+        const base = if (std.mem.trim(u8, name, " ").len > 0) std.mem.trim(u8, name, " ") else "Sheet";
+        var unique = try m.a().dupe(u8, base);
+        var k: usize = 2;
+        while (for (m.sheets.items) |o| {
+            if (std.mem.eql(u8, o.name, unique)) break true;
+        } else false) : (k += 1) unique = try std.fmt.allocPrint(m.a(), "{s} {d}", .{ base, k });
+        var sh: LegendSheet = .{ .id = m.newId(), .name = unique, .scope = .none, .data = true };
+        try m.fillSheet(&sh, &t);
+        if (source.len > 0) try sh.sources.append(m.a(), .{ .uri = try m.a().dupe(u8, source) });
+        try m.sheets.append(m.a(), sh);
+        m.revision += 1;
+        try m.syncSheets();
+        return sh.id;
+    }
+
     /// Adds a colour catalogue of the user's (blueprint "Named colours for
     /// ink and fills", stage 5): an editable data sheet named `name` (made
     /// unique) from `csv` in the catalogues' form ("Name,Colour [colour]",
@@ -17527,4 +17551,19 @@ test "older sheets become grids: titles in row 1 (units after lengths), names in
     try std.testing.expectEqual(ColumnKind.length, g.measure(0).kind);
     try std.testing.expectEqual(@as(?usize, 0), g.columnTitled("Pitch"));
     try std.testing.expect(Model.titlePartIs(g.title(0), "Pitch"));
+}
+
+test "a sheet from CSV: titles, units as formats, names, its source; editable" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const id = try m.addSheetCsv("Screws", "Size,Diameter [mm],Note\nM3,3,coarse\nM4,4,\n", "ext:fasteners@0.1.0/sheets/x.csv");
+    const sh = &m.sheets.items[m.sheetIndex(id).?];
+    try std.testing.expectEqualStrings("Size", sh.grid.items[0].key());
+    try std.testing.expectEqualStrings("Diameter (mm)", sh.title(0));
+    try std.testing.expectEqual(ColumnKind.length, sh.measure(0).kind);
+    try std.testing.expectEqualStrings("M4", sh.dataRows()[1].key());
+    try std.testing.expectEqualStrings("ext:fasteners@0.1.0/sheets/x.csv", sh.sources.items[0].uri);
+    try std.testing.expect(!sh.readOnly());
+    try m.setSheetCell(id, 0, 1, "3.1");
+    try std.testing.expect(m.cellNamed("Screws.M3.Diameter") != null);
 }

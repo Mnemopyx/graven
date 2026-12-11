@@ -1,0 +1,16 @@
+# Graven extension: what it is, the host interfaces it was written for,
+# and the files packaged with it (apps/gui/ext_package.zig: every file of
+# this directory but its sources; its code loads what it wants of them).
+
+[extension]
+id = "fasteners"
+name = "Fastener sheets"
+version = "0.1.0"
+kind = "widgets"
+# The module in the zip: its file name (the build compiles main.zig to it).
+module = "fasteners.wasm"
+description = "Screw and nut sizes (ISO metric coarse, Unified inch) as sheets a document can use and edit."
+
+[api]
+graven = "1.0"
+graven_app = "1.0"

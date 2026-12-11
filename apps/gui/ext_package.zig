@@ -9,7 +9,9 @@
 //!                    their versions it was written for (`[api]`), and
 //!                    its resources by name (`[resources]`: name = file)
 //!   <module>.wasm    the module, under the name `module` gives
-//!   <files>          each resource `[resources]` names, by its file name
+//!   <files>          every other file of its directory (its .zig sources
+//!                    apart), by its path there; `[resources]` gives some
+//!                    of them a role by name
 //!
 //! The build stores the entries uncompressed, so what Graven reads itself
 //! (the toml, the icon, the schema, the module) is a slice of the zip's

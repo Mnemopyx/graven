@@ -810,7 +810,7 @@ fn addWasmWidgets(b: *std.Build, gui: *std.Build.Module, target: std.Build.Resol
 
 /// The extensions Graven carries built in (directories under extensions/;
 /// wasm_widgets.zig lists the same).
-const builtin_extensions = [_][]const u8{ "colour-mixer", "gridfinity", "app-probe" };
+const builtin_extensions = [_][]const u8{ "colour-mixer", "gridfinity", "app-probe", "fasteners" };
 
 const toml = @import("lib/config/toml.zig");
 
@@ -866,8 +866,34 @@ fn packageExtension(b: *std.Build, id: []const u8) std.Build.LazyPath {
     run.addFileArg(exe.getEmittedBin());
     for (doc.entries.items) |e| if (std.mem.startsWith(u8, e.key, "resources.")) {
         if (e.value != .string) std.debug.panic("{s}: {s} must name a file", .{ toml_path, e.key });
-        run.addArg(e.value.string);
-        run.addFileArg(b.path(b.fmt("{s}/{s}", .{ dir_path, e.value.string })));
     };
+    // Every other file of its directory (its sources and extension.toml
+    // apart), under its path there: its code loads what it wants of them
+    // (graven_app `file`; the owner, 2026-12-11: an extension's code
+    // directs the loading of its own resources).
+    const dir_sub = if (b.root.sub_path.len == 0) dir_path else b.fmt("{s}/{s}", .{ b.root.sub_path, dir_path });
+    var dir = b.root.root_dir.handle.openDir(io, dir_sub, .{ .iterate = true }) catch
+        std.debug.panic("{s}: cannot be opened", .{dir_path});
+    defer dir.close(io);
+    var walker = dir.walk(b.allocator) catch @panic("OOM");
+    defer walker.deinit();
+    var names: std.ArrayList([]const u8) = .empty;
+    while (walker.next(io) catch |err| std.debug.panic("{s}: {t}", .{ dir_path, err })) |e| {
+        if (e.kind != .file) continue;
+        if (std.mem.endsWith(u8, e.basename, ".zig") or std.mem.eql(u8, e.path, "extension.toml")) continue;
+        names.append(b.allocator, b.dupe(e.path)) catch @panic("OOM");
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    for (names.items) |n| {
+        // Entry names use "/" whatever the build machine's separator.
+        const entry_name = b.allocator.dupe(u8, n) catch @panic("OOM");
+        std.mem.replaceScalar(u8, entry_name, '\\', '/');
+        run.addArg(entry_name);
+        run.addFileArg(b.path(b.fmt("{s}/{s}", .{ dir_path, n })));
+    }
     return out;
 }
