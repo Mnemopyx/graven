@@ -783,6 +783,16 @@ pub fn sheetView(v: u8) void {
 /// merged cell, kept within).
 fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usize, text: []const u8, cr: dvui.Rect.Physical, s: f32, font: dvui.Font, look: Look, ink: dvui.Color, geo: ?*const Geo, scroll: [2]f32, ox: f32, oy: f32, c_last: usize, cell_font: dvui.Font) void {
     if (text.len == 0) return;
+    // Math between dollars in any sheet's cell (not a title, not a
+    // formula), typeset inline on the cell's line as the canvas sets it
+    // (the owner, 2026-12-12); the input line and the cell's editor show
+    // the markup.
+    if (r > 0 and sh.data and text[0] != '=' and hasMath(text)) {
+        const inner: dvui.Rect.Physical = .{ .x = cr.x + 4 * s, .y = cr.y, .w = @max(0, cr.w - 8 * s), .h = cr.h };
+        const prev = dvui.clip(cr);
+        defer dvui.clipSet(prev);
+        if (drawCellMarkup(inner, 0, cell_font.lineHeight() * 0.55 * s, sheetCellStyle(si, r - 1, c), text, ink)) return;
+    }
     if (sh.valueCell(r, c)) {
         const ms = sh.gridFormat(c);
         const ok = if (ms.kind == .reference) (c == 0 or r == 0 or !doc.state.model.cellBroken(si, r - 1, c - 1)) else ms.accepts(text);
@@ -819,6 +829,18 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
     const label = if (is_shown) std.fmt.bufPrint(&hb, "{s} \u{2022} shown", .{text}) catch text else text;
     if (geo) |g| return spill(font, label, cr, s, look, ink, sh, r, c, g, scroll, ox, oy, c_last);
     drawText(font, label, cr, s, gx(look.al, 0), cr, ink);
+}
+
+/// Whether `text` holds math between dollars: a `$` (not `\$`) with
+/// another after it.
+fn hasMath(text: []const u8) bool {
+    var open = false;
+    for (text, 0..) |ch, i| {
+        if (ch != '$' or (i > 0 and text[i - 1] == '\\')) continue;
+        if (open) return true;
+        open = true;
+    }
+    return false;
 }
 
 /// Left-aligned text too wide for its cell runs on over the empty cells
