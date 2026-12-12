@@ -1144,7 +1144,8 @@ fn make15c(r: *Run) !void {
     try r.field("panel.fab.layer.3.color", "#3a7fc0");
 
     // The legends: a table, one row a grid point (rows, then columns:
-    // R1C1 to R4C10, the point under ENTER's foot empty), imported as a
+    // K1 to K40, named by the point's number as the keyboard's keys are;
+    // the point under ENTER's foot empty), imported as a
     // worksheet; the keys' and the plate's tracks read it by their tiles'
     // numbers, the point's, which a key and the gold legend above it
     // share (2026-12-12).
@@ -1153,7 +1154,7 @@ fn make15c(r: *Run) !void {
     const w = &out.writer;
     try w.writeAll("name,top,g,f,clear\r\n");
     for (keys15, 0..) |row, ri| for (row, 0..) |k, ci| {
-        try w.print("R{d}C{d}", .{ ri + 1, ci + 1 });
+        try w.print("K{d}", .{ri * 10 + ci + 1});
         if (ci == 5 and ri == 3) {
             try w.writeAll(",,,,\r\n");
             continue;
@@ -1818,11 +1819,11 @@ test "a slot edited on the canvas outlines its objects; a click chooses one, mea
     try r.frames(2);
     try openExample(&r, "HP-15C keypad");
     // Close in on the √x key, mid-canvas.
-    api.centreOnTile("R1C1", 30);
+    api.centreOnTile("K1", 30);
     try r.frames(2);
     // The √x key's top slot, edited on the canvas (the key selected by
     // its outline first).
-    try r.clickAt(api.tileEdge("R1C1").?);
+    try r.clickAt(api.tileEdge("K1").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
     try std.testing.expect(!api.eqEditing());
     try r.key(.backslash, .lcontrol);
@@ -1859,10 +1860,10 @@ test "objects chosen and nudged on the canvas: Up chooses, Tab steps, arrows nud
     try r.key(.c, .none);
     try r.frames(2);
     try openExample(&r, "HP-15C keypad");
-    api.centreOnTile("R1C1", 30);
+    api.centreOnTile("K1", 30);
     try r.frames(2);
     // The √x key's top slot: "$\sqrt{x}$" (the key selected by its outline).
-    try r.clickAt(api.tileEdge("R1C1").?);
+    try r.clickAt(api.tileEdge("K1").?);
     try std.testing.expectEqualStrings("tile", api.contextName());
     try r.key(.backslash, .lcontrol);
     try r.frames(2);
@@ -1882,7 +1883,7 @@ test "objects chosen and nudged on the canvas: Up chooses, Tab steps, arrows nud
     for (0..3) |_| try r.key(.right, .none);
     for (0..2) |_| try r.key(.up, .none);
     try r.frames(2);
-    const tile = api.model().findTile("R1C1").?;
+    const tile = api.model().findTile("K1").?;
     const track = api.model().prototypeOf(tile).tracks[0].id;
     const text = try api.model().tileTrackText(std.testing.allocator, tile, track);
     defer std.testing.allocator.free(text);
