@@ -63,6 +63,7 @@ pub fn formulaBar(id: layout.model.ObjectId, sh: *const layout.model.LegendSheet
             view.sheet_focus_for = sheet_line_focus;
         }
         if (edit.draft) |*d| d.set(te.textGet());
+        edit.point_from = null;
     } else if (!std.mem.eql(u8, te.textGet(), shown)) te.textSet(shown, false);
     // Enter: the cell takes what was typed, and the next one down is
     // chosen, the grid taking the keyboard back (as in a spreadsheet).

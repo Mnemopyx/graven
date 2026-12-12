@@ -115,6 +115,76 @@ const Draft = struct {
 
 pub var draft: ?Draft = null;
 
+/// While a formula is typed: where the address of a cell clicked (or the
+/// block dragged over) goes in the draft, the address put there last
+/// replaced by the next (Calc's pointing). Null once typed past.
+pub var point_from: ?usize = null;
+
+/// Where a cell clicked now would put its address in the draft: after
+/// `=`, an operator, `(` or `,`, or over the address pointed last.
+pub fn pointAt() ?usize {
+    const d = draft orelse return null;
+    const t = d.text();
+    if (t.len == 0 or t[0] != '=') return null;
+    if (point_from) |p| if (p <= t.len) return p;
+    const e = std.mem.trimEnd(u8, t, " ");
+    if (e.len == 0) return null;
+    return if (std.mem.indexOfScalar(u8, "=+-*/^(,;:<>&", e[e.len - 1]) != null) t.len else null;
+}
+
+/// Puts the address of the block from `r0`, `c0` to `r1`, `c1` (grid
+/// coordinates) in the draft where `pointAt` says.
+pub fn point(r0: usize, c0: usize, r1: usize, c1: usize) void {
+    const at = pointAt() orelse return;
+    const d = &draft.?;
+    const a = dvui.currentWindow().arena();
+    const ra = @min(r0, r1);
+    const rb = @max(r0, r1);
+    const ca = @min(c0, c1);
+    const cb = @max(c0, c1);
+    const l0 = layout.model.Model.columnLetters(a, ca) catch return;
+    const addr = if (ra == rb and ca == cb) std.fmt.allocPrint(a, "{s}{d}", .{ l0, ra + 1 }) catch return else blk: {
+        const l1 = layout.model.Model.columnLetters(a, cb) catch return;
+        break :blk std.fmt.allocPrint(a, "{s}{d}:{s}{d}", .{ l0, ra + 1, l1, rb + 1 }) catch return;
+    };
+    const t = std.fmt.allocPrint(a, "{s}{s}", .{ d.text()[0..at], addr }) catch return;
+    d.set(t);
+    point_from = at;
+    // The editor shows it, its cursor at the end.
+    view.sheet_focus_for = 0;
+}
+
+/// A function the formula's last word begins (`=SU` → SUM), while typed:
+/// its name and how much of the draft the word takes.
+pub fn completion() ?struct { name: []const u8, word: usize } {
+    const d = draft orelse return null;
+    const t = d.text();
+    if (t.len < 2 or t[0] != '=') return null;
+    var i = t.len;
+    while (i > 1 and std.ascii.isAlphabetic(t[i - 1])) i -= 1;
+    const word = t[i..];
+    if (word.len == 0) return null;
+    if (i > 1 and (std.ascii.isAlphanumeric(t[i - 1]) or t[i - 1] == '.' or t[i - 1] == '_')) return null;
+    for (layout.sheet.calc.functions) |f| {
+        if (f.len > word.len and std.ascii.startsWithIgnoreCase(f, word)) return .{ .name = f, .word = word.len };
+    }
+    return null;
+}
+
+/// Enter while a completion shows: the function's name and `(` typed in
+/// its place, the edit going on; whether there was one.
+pub fn acceptCompletion() bool {
+    const c = completion() orelse return false;
+    const d = &draft.?;
+    const t = d.text();
+    const a = dvui.currentWindow().arena();
+    const up = std.ascii.allocUpperString(a, c.name) catch return false;
+    d.set(std.fmt.allocPrint(a, "{s}{s}(", .{ t[0 .. t.len - c.word], up }) catch return false);
+    point_from = null;
+    view.sheet_focus_for = 0;
+    return true;
+}
+
 /// Whether a cell is being edited (the keymap's `sheet.edit` mode).
 pub var sheet_editing: bool = false;
 
@@ -149,6 +219,7 @@ pub fn startEdit(typed: ?[]const u8) void {
 pub fn commitDraft() void {
     const d = draft orelse return;
     draft = null;
+    point_from = null;
     sheet_editing = false;
     view.sheet_focus_for = 0;
     const si = doc.state.model.sheetIndex(d.sheet) orelse return;
@@ -166,6 +237,7 @@ pub fn commitDraft() void {
 /// Drops the edit: the cell keeps what it held (Escape).
 pub fn cancelDraft() void {
     draft = null;
+    point_from = null;
     sheet_editing = false;
     view.sheet_focus_for = 0;
 }

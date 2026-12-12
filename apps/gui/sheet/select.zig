@@ -129,6 +129,8 @@ pub var page_rows: usize = 20;
 /// merged cell, its first; out of one, by its far side.
 pub fn sheetMove(dir: i32) void {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
+    // Enter on a function's name being typed: the name completed.
+    if (dir == 9 and edit.acceptCompletion()) return;
     edit.commitDraft();
     const sh = &doc.state.model.sheets.items[si];
     doc.sheet_sel.anchor = null;

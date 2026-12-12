@@ -26,6 +26,9 @@ const Expr = live.Expr;
 const Names = live.text.Names;
 const PError = live.text.Error;
 
+/// The functions a formula may call (for completion while typing).
+pub const functions = live.text.functions;
+
 /// Whether `text` is a formula: its first non-space character `=`.
 pub fn isFormula(text: []const u8) bool {
     const t = std.mem.trimStart(u8, text, " ");

@@ -194,6 +194,8 @@ const Press = union(enum) {
     select,
     /// The fill handle dragged: to this cell.
     fill: [2]usize,
+    /// Cells pointed at while a formula is typed: from this cell.
+    point: [2]usize,
     /// A column's right edge dragged: its width when pressed, and where.
     col_size: struct { col: usize, w: f32, x: f32 },
     row_size: struct { row: usize, h: f32, y: f32 },
@@ -586,7 +588,17 @@ pub fn sheetView(v: u8) void {
                 scroll[0] = @max(0, scroll[0] - dx);
                 dvui.refresh(null, @src(), grid.data().id);
             },
-            .press => if (me.button.pointer()) {
+            .press => if (me.button.pointer() and !in_top and !in_left and on_bar == null and edit.draft != null and edit.draft.?.sheet == id and edit.pointAt() != null) {
+                // Typing a formula: the cell clicked (a block dragged over)
+                // goes into it as an address, the edit going on.
+                e.handle(@src(), grid.data());
+                const r = @min(geo.rowAt(py), select.sheet_max_rows - 1);
+                const c = @min(geo.colAt(px), select.sheet_max_cols - 1);
+                edit.point(r, c, r, c);
+                press = .{ .point = .{ r, c } };
+                dvui.captureMouse(grid.data(), e.num);
+                dvui.refresh(null, @src(), grid.data().id);
+            } else if (me.button.pointer()) {
                 e.handle(@src(), grid.data());
                 app.view_to_activate = v;
                 dvui.focusWidget(grid.data().id, null, e.num);
@@ -658,6 +670,7 @@ pub fn sheetView(v: u8) void {
                 switch (press) {
                     .select => doc.sheet_sel.anchor = if (r == doc.sheet_sel.row and c == doc.sheet_sel.col) null else .{ r, c },
                     .fill => press = .{ .fill = .{ r, c } },
+                    .point => |p0| edit.point(p0[0], p0[1], r, c),
                     .col_size => |cs| {
                         const w = @max(8, cs.w + (me.p.x - cs.x) / s);
                         edit.setStyleKeyed(id, .{ .col = @intCast(cs.col), .cols = 1 }, "width", w / px_per_pt, .{ "sheet width", @backingInt(id), cs.col });
@@ -825,8 +838,20 @@ pub fn sheetView(v: u8) void {
             te.textLayout.selection.moveCursor(te.len, false);
         } else if (te.text_changed) {
             d.set(te.textGet());
+            edit.point_from = null;
         } else if (!std.mem.eql(u8, te.textGet(), d.text())) te.textSet(d.text(), false);
     }
+    // A function the formula's last word begins: shown under the cell
+    // (or the input line), Enter takes it (as Calc's tip).
+    if (edit.draft != null and edit.draft.?.sheet == id) if (edit.completion()) |cp| {
+        const up = std.ascii.allocUpperString(a, cp.name) catch cp.name;
+        const tip = std.fmt.allocPrint(a, "{s}()  Enter", .{up}) catch up;
+        const at = editor_r orelse cellRect(&geo, scroll.*, ox, oy, s, edit.draft.?.row, edit.draft.?.col, 1, 1);
+        const sz = cell_font.textSize(tip);
+        const tr: dvui.Rect.Physical = .{ .x = at.x, .y = at.y + at.h + 2 * s, .w = (sz.w + 12) * s, .h = (sz.h + 6) * s };
+        tr.fill(.all(3 * s), .{ .color = .{ .color = dvui.Color{ .r = 0xff, .g = 0xff, .b = 0xe0 } } });
+        dvui.renderText(.{ .font = cell_font, .text = tip, .rs = .{ .r = tr, .s = s }, .p = .{ .x = tr.x + 6 * s, .y = tr.y + 3 * s }, .color = cell_ink }) catch {};
+    };
 }
 
 /// A cell's content drawn in its rect `cr`: a value (a number right, text
