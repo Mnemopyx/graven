@@ -175,7 +175,7 @@ pub const action_defs = [_]A{
     .{ .name = "file.save" },
     // Developer mode (maturity.zig): unfinished features shown, or not.
     .{ .name = "tools.developer-mode" },
-    // The Settings space (settings_view.zig): its tab brought forward, or
+    // The Settings space (settings/): its tab brought forward, or
     // a second one opened.
     .{ .name = "settings.open" },
     .{ .name = "settings.open-another" },
