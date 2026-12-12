@@ -95,6 +95,8 @@ pub const Kind = enum {
     /// A size in points (1/72 in), `pt` optional: `72` or `72pt`, more
     /// than 0, at most 2000.
     size,
+    /// `yes` or `no`.
+    flag,
 };
 
 pub const Known = struct { key: []const u8, kind: Kind, about: []const u8 };
@@ -109,6 +111,7 @@ pub const known = [_]Known{
     .{ .key = "format", .kind = .format, .about = "how a value shows: general, number, currency, percent or date" },
     .{ .key = "width", .kind = .size, .about = "a column's width, in points" },
     .{ .key = "height", .kind = .size, .about = "a row's height, in points" },
+    .{ .key = "freeze", .kind = .flag, .about = "on the first cell that scrolls: the rows above it and the columns left of it stay put (Calc's Freeze Cells)" },
 };
 
 pub fn knownKey(key: []const u8) ?Known {
@@ -119,10 +122,12 @@ pub fn knownKey(key: []const u8) ?Known {
 pub const Alignment = enum { left, centre, right };
 
 /// Whether `value` reads as key `key`'s contract says (an unknown key's:
-/// anything).
+/// anything; an empty one, clearing it: any key's).
 pub fn accepts(key: []const u8, value: []const u8) bool {
     const k = knownKey(key) orelse return true;
     const v = std.mem.trim(u8, value, " ");
+    // Empty: the key cleared, which any key takes.
+    if (v.len == 0) return true;
     return switch (k.kind) {
         .colour => colour_.parseNamed(v) != null,
         .weight => readWeight(v) != null,
@@ -130,7 +135,14 @@ pub fn accepts(key: []const u8, value: []const u8) bool {
         .count => readCount(v) != null,
         .format => readFormat(v) != null,
         .size => readSize(v) != null,
+        .flag => readFlag(v) != null,
     };
+}
+
+fn readFlag(v: []const u8) ?bool {
+    if (std.ascii.eqlIgnoreCase(v, "yes") or std.ascii.eqlIgnoreCase(v, "true")) return true;
+    if (std.ascii.eqlIgnoreCase(v, "no") or std.ascii.eqlIgnoreCase(v, "false")) return false;
+    return null;
 }
 
 fn readSize(v: []const u8) ?f32 {
@@ -235,6 +247,21 @@ pub const Style = struct {
     /// the column, or on the sheet).
     pub fn width(s: *const Style, col: usize) ?f32 {
         return readSize(std.mem.trim(u8, s.get(0, col, "width") orelse return null, " "));
+    }
+
+    /// The rows and columns frozen (Calc's Freeze Cells): those above
+    /// and left of the cell the last `freeze: yes` is on; null if none.
+    pub fn freeze(s: *const Style) ?[2]usize {
+        var i = s.props.items.len;
+        while (i > 0) {
+            i -= 1;
+            const p = s.props.items[i];
+            if (!std.mem.eql(u8, p.key, "freeze")) continue;
+            if (!(readFlag(std.mem.trim(u8, p.value, " ")) orelse false)) return null;
+            if (p.target.row == 0 and p.target.col == 0) return null;
+            return .{ p.target.row, p.target.col };
+        }
+        return null;
     }
 
     /// Row `row`'s height in points, if styled.

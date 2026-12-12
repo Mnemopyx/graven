@@ -313,6 +313,12 @@ fn fitRow(id: layout.model.ObjectId, r: usize) void {
     edit.commitBlock(id, &b, app.mergeKey(.{ "sheet height", @backingInt(id), r })) catch {};
 }
 
+/// A row's height when the sheet's style gives none: Calc's default
+/// (0.45 cm, 12.8 pt), or the cell font's line and a little, if taller.
+fn rowHeight(cell_font: dvui.Font) f32 {
+    return @max(@round(12.8 * px_per_pt), @round(cell_font.lineHeight() + 2));
+}
+
 /// The sheet's columns and rows as drawn: their widths and heights (the
 /// style's `width` and `height`, else the defaults), in interface units.
 const Geo = struct {
@@ -509,7 +515,7 @@ pub fn sheetView(v: u8) void {
     var bad_cols: std.ArrayList(usize) = .empty;
     m.sheetProblems(a, id, &bad_rows, &bad_cols) catch {};
     const addr_font = cell_font.larger(-1);
-    const geo = Geo.make(a, sh, @round(cell_font.lineHeight() + 6));
+    const geo = Geo.make(a, sh, rowHeight(cell_font));
     const head_h = addr_font.lineHeight() + 6;
     const addr_w = @max(40, addr_font.textSize("100000").w + 10);
     // The part overlays (the expression bar, pinned panes) leave clear.
@@ -527,6 +533,14 @@ pub fn sheetView(v: u8) void {
     const area_h = rs.r.h / s - head_h - bar_w;
     // Scrolled by the wheel and to the selection; kept per view.
     const scroll = dvui.dataGetPtrDefault(null, grid.data().id, "scroll", [2]f32, .{ 0, 0 });
+    // Frozen rows and columns (Calc's Freeze Cells): those above and left
+    // of the `freeze` cell stay put, `fx` and `fy` across and down; the
+    // rest scroll under them.
+    const frz = sh.style.freeze() orelse [2]usize{ 0, 0 };
+    const fr = @min(frz[0], select.sheet_max_rows - 1);
+    const fc = @min(frz[1], select.sheet_max_cols - 1);
+    const fx = @min(geo.colX(fc), area_w);
+    const fy = @min(geo.rowY(fr), area_h);
     if ((select.sheet_reveal or select.reveal_end) and active) {
         const at: [2]usize = if (select.reveal_end and !select.sheet_reveal) doc.sheet_sel.anchor orelse .{ doc.sheet_sel.row, doc.sheet_sel.col } else .{ doc.sheet_sel.row, doc.sheet_sel.col };
         select.sheet_reveal = false;
@@ -535,8 +549,12 @@ pub fn sheetView(v: u8) void {
         const x1 = x0 + geo.colW(at[1]);
         const y0 = geo.rowY(@min(at[0], select.sheet_max_rows - 1));
         const y1 = y0 + geo.rowH(at[0]);
-        if (x0 < scroll[0]) scroll[0] = x0 else if (x1 > scroll[0] + area_w) scroll[0] = @min(x0, x1 - area_w);
-        if (y0 < scroll[1]) scroll[1] = y0 else if (y1 > scroll[1] + area_h) scroll[1] = @min(y0, y1 - area_h);
+        if (at[1] >= fc) {
+            if (x0 - scroll[0] < fx) scroll[0] = @max(0, x0 - fx) else if (x1 - scroll[0] > area_w) scroll[0] = @max(0, @min(x0 - fx, x1 - area_w));
+        }
+        if (at[0] >= fr) {
+            if (y0 - scroll[1] < fy) scroll[1] = @max(0, y0 - fy) else if (y1 - scroll[1] > area_h) scroll[1] = @max(0, @min(y0 - fy, y1 - area_h));
+        }
     }
     select.page_rows = @max(1, @as(usize, @intFromFloat(area_h / geo.def_h)) -| 1);
     // Physical places: the cells' area starts right of the row numbers
@@ -563,8 +581,8 @@ pub fn sheetView(v: u8) void {
             break :blk .{ .track = tr, .thumb = .{ .x = tr.x + 2 * s, .y = tr.y + (tr.h - th) * @min(1, scroll[1] / @max(1, ext[1] - area_h)), .w = tr.w - 4 * s, .h = th } };
         },
     };
-    const c_first = geo.colAt(scroll[0]);
-    const r_first = geo.rowAt(scroll[1]);
+    const c_first = geo.colAt(fx + scroll[0]);
+    const r_first = geo.rowAt(fy + scroll[1]);
     var c_last = c_first;
     while (c_last + 1 < select.sheet_max_cols and geo.colX(c_last + 1) < scroll[0] + area_w) c_last += 1;
     var r_last = r_first;
@@ -576,6 +594,37 @@ pub fn sheetView(v: u8) void {
             return .{ .x = x + (x0 - sc[0]) * sl, .y = y + (y0 - sc[1]) * sl, .w = (gg.colX(c + cols) - x0) * sl, .h = (gg.rowY(r + rows) - y0) * sl };
         }
     }.f;
+    // The panes drawn: frozen rows and columns (not scrolled) and the
+    // rest, each clipped to its own part of the cells' area.
+    const Pane = struct { r0: usize, r1: usize, c0: usize, c1: usize, sc: [2]f32, clip: dvui.Rect.Physical };
+    var pane_buf: [4]Pane = undefined;
+    var pane_n: usize = 0;
+    for ([2]bool{ true, false }) |frozen_r| {
+        if (frozen_r and fr == 0) continue;
+        for ([2]bool{ true, false }) |frozen_c| {
+            if (frozen_c and fc == 0) continue;
+            const cy0 = if (frozen_r) 0 else fy;
+            const cy1 = if (frozen_r) fy else area_h;
+            const cx0 = if (frozen_c) 0 else fx;
+            const cx1 = if (frozen_c) fx else area_w;
+            pane_buf[pane_n] = .{
+                .r0 = if (frozen_r) 0 else r_first,
+                .r1 = if (frozen_r) fr - 1 else r_last,
+                .c0 = if (frozen_c) 0 else c_first,
+                .c1 = if (frozen_c) fc - 1 else c_last,
+                .sc = .{ if (frozen_c) 0 else scroll[0], if (frozen_r) 0 else scroll[1] },
+                .clip = .{ .x = ox + cx0 * s, .y = oy + cy0 * s, .w = @max(0, cx1 - cx0) * s, .h = @max(0, cy1 - cy0) * s },
+            };
+            pane_n += 1;
+        }
+    }
+    const panes = pane_buf[0..pane_n];
+    // The scroll a cell is drawn with: none in frozen rows and columns.
+    const scOf = struct {
+        fn f(sc: [2]f32, frow: usize, fcol: usize, r: usize, c: usize) [2]f32 {
+            return .{ if (c < fcol) 0 else sc[0], if (r < frow) 0 else sc[1] };
+        }
+    }.f;
     const block = select.sheetBlock(sh);
     const many = if (block) |b| b.rows * b.cols > 1 and !(if (sh.mergeAt(b.row, b.col)) |g| std.meta.eql(g, b) else false) else false;
     const shown_col: ?usize = if (sh.texts and sh.columnCount() > 0) @min(sh.shown, sh.columnCount() - 1) + 1 else null;
@@ -584,20 +633,22 @@ pub fn sheetView(v: u8) void {
     // The pointer: choosing, dragging the fill handle, sizing columns and
     // rows, the wheel.
     const handle_r: ?dvui.Rect.Physical = if (block) |b| blk: {
-        const br = cellRect(&geo, scroll.*, ox, oy, s, b.row, b.col, @min(b.rows, select.sheet_max_rows - b.row), @min(b.cols, select.sheet_max_cols - b.col));
+        const rows = @min(b.rows, select.sheet_max_rows - b.row);
+        const cols = @min(b.cols, select.sheet_max_cols - b.col);
+        const br = cellRect(&geo, scOf(scroll.*, fr, fc, b.row + rows - 1, b.col + cols - 1), ox, oy, s, b.row, b.col, rows, cols);
         break :blk .{ .x = br.x + br.w - 3.5 * s, .y = br.y + br.h - 3.5 * s, .w = 7 * s, .h = 7 * s };
     } else null;
     // The block's edge, where a drag moves it (as in Calc).
-    const block_r: ?dvui.Rect.Physical = if (block) |b| if (b.rows < select.sheet_max_rows and b.cols < select.sheet_max_cols and !sh.readOnly() and edit.draft == null) cellRect(&geo, scroll.*, ox, oy, s, b.row, b.col, b.rows, b.cols) else null else null;
-    const editor_r: ?dvui.Rect.Physical = if (edit.draft) |d| if (d.sheet == id and sheet_focus_for != formula_bar.sheet_line_focus) cellRect(&geo, scroll.*, ox, oy, s, d.row, d.col, 1, 1) else null else null;
+    const block_r: ?dvui.Rect.Physical = if (block) |b| if (b.rows < select.sheet_max_rows and b.cols < select.sheet_max_cols and !sh.readOnly() and edit.draft == null) cellRect(&geo, scOf(scroll.*, fr, fc, b.row, b.col), ox, oy, s, b.row, b.col, b.rows, b.cols) else null else null;
+    const editor_r: ?dvui.Rect.Physical = if (edit.draft) |d| if (d.sheet == id and sheet_focus_for != formula_bar.sheet_line_focus) cellRect(&geo, scOf(scroll.*, fr, fc, d.row, d.col), ox, oy, s, d.row, d.col, 1, 1) else null else null;
     for (dvui.events()) |*e| {
         if (e.handled or e.evt != .mouse) continue;
         const me = e.evt.mouse;
         const captured = dvui.captured(grid.data().id);
         if (!captured and !dvui.eventMatchSimple(e, grid.data())) continue;
         if (editor_r) |er| if (er.contains(me.p) and !captured) continue;
-        const px = (me.p.x - ox) / s + scroll[0];
-        const py = (me.p.y - oy) / s + scroll[1];
+        const px = (me.p.x - ox) / s + (if ((me.p.x - ox) / s >= fx) scroll[0] else 0);
+        const py = (me.p.y - oy) / s + (if ((me.p.y - oy) / s >= fy) scroll[1] else 0);
         const in_top = me.p.y < oy;
         const in_left = me.p.x < ox;
         // A column's or row's edge within 4 units.
@@ -777,11 +828,11 @@ pub fn sheetView(v: u8) void {
     // Cells: fills and rules first, then their content over them (text
     // runs on over empty cells right of it), merges, the selection, and
     // the column letters and row numbers last, over all.
-    {
-        const prev = dvui.clip(cells_clip);
+    for (panes) |pn| {
+        const prev = dvui.clip(pn.clip);
         defer dvui.clipSet(prev);
-        for (r_first..r_last + 1) |r| for (c_first..c_last + 1) |c| {
-            const cr = cellRect(&geo, scroll.*, ox, oy, s, r, c, 1, 1);
+        for (pn.r0..pn.r1 + 1) |r| for (pn.c0..pn.c1 + 1) |c| {
+            const cr = cellRect(&geo, pn.sc, ox, oy, s, r, c, 1, 1);
             const look = cellLook(sh, r, c);
             const is_shown = if (shown_col) |sc| c == sc else false;
             const fill = if (is_shown) cell_fill.lerp(focus, if (r == 0) 0.3 else 0.06) else look.fill orelse cell_fill;
@@ -790,45 +841,45 @@ pub fn sheetView(v: u8) void {
             line(cr.x, cr.y + cr.h, cr.x + cr.w, cr.y + cr.h, s, cell_rule);
         };
         // Content.
-        for (r_first..r_last + 1) |r| {
+        for (pn.r0..pn.r1 + 1) |r| {
             const dr = r -| 1;
             const missing = r > 0 and r < sh.gridRows() and std.mem.indexOfScalar(usize, bad_rows.items, dr) != null and !app.interfaceRow(sh.gridCell(r, 0));
-            for (c_first..c_last + 1) |c| {
+            for (pn.c0..pn.c1 + 1) |c| {
                 if (sh.mergeAt(r, c) != null) continue;
                 if (edit.draft) |d| if (d.row == r and d.col == c and editor_r != null) continue;
                 const text = sh.gridCell(r, c);
                 if (text.len == 0) continue;
-                const cr = cellRect(&geo, scroll.*, ox, oy, s, r, c, 1, 1);
+                const cr = cellRect(&geo, pn.sc, ox, oy, s, r, c, 1, 1);
                 const look = cellLook(sh, r, c);
                 const font = if (look.bold) cell_font.withWeight(.bold) else cell_font;
                 const unused = r == 0 and c > 0 and std.mem.indexOfScalar(usize, bad_cols.items, c - 1) != null;
                 const ink: dvui.Color = if ((c == 0 and missing) or unused) app.colors.overflow else look.ink orelse cell_ink;
-                cellContent(si, sh, r, c, text, cr, s, font, look, ink, &geo, scroll.*, ox, oy, c_last, cell_font);
+                cellContent(si, sh, r, c, text, cr, s, font, look, ink, &geo, pn.sc, ox, oy, pn.c1, cell_font);
             }
         }
         // Merges: their block filled over the cells' rules, their first
         // cell's content in it.
         for (sh.merges.items) |g| {
-            if (g.row > r_last or g.row + g.rows <= r_first or g.col > c_last or g.col + g.cols <= c_first) continue;
-            const rr = cellRect(&geo, scroll.*, ox, oy, s, g.row, g.col, g.rows, g.cols);
+            if (g.row > pn.r1 or g.row + g.rows <= pn.r0 or g.col > pn.c1 or g.col + g.cols <= pn.c0) continue;
+            const rr = cellRect(&geo, pn.sc, ox, oy, s, g.row, g.col, g.rows, g.cols);
             const look = cellLook(sh, g.row, g.col);
             rr.fill(.{}, .{ .color = .{ .color = look.fill orelse cell_fill } });
             line(rr.x + rr.w, rr.y, rr.x + rr.w, rr.y + rr.h, s, cell_rule);
             line(rr.x, rr.y + rr.h, rr.x + rr.w, rr.y + rr.h, s, cell_rule);
             if (edit.draft) |d| if (d.row == g.row and d.col == g.col and editor_r != null) continue;
             const font = if (look.bold) cell_font.withWeight(.bold) else cell_font;
-            cellContent(si, sh, g.row, g.col, sh.gridCell(g.row, g.col), rr, s, font, look, look.ink orelse cell_ink, null, scroll.*, ox, oy, c_last, cell_font);
+            cellContent(si, sh, g.row, g.col, sh.gridCell(g.row, g.col), rr, s, font, look, look.ink orelse cell_ink, null, pn.sc, ox, oy, pn.c1, cell_font);
         }
         // The selection: a block shaded, the chosen cell ringed, the fill
         // handle at the block's corner.
         if (blk) |b| {
-            const br = cellRect(&geo, scroll.*, ox, oy, s, b.row, b.col, @min(b.rows, select.sheet_max_rows - b.row), @min(b.cols, select.sheet_max_cols - b.col));
+            const br = cellRect(&geo, pn.sc, ox, oy, s, b.row, b.col, @min(b.rows, select.sheet_max_rows - b.row), @min(b.cols, select.sheet_max_cols - b.col));
             if (many) {
                 br.fill(.{}, .{ .color = .{ .color = focus.opacity(if (active) 0.16 else 0.08) } });
                 ring(br, s, focus.opacity(0.8));
             }
             const sel_g = sh.mergeAt(doc.sheet_sel.row, doc.sheet_sel.col);
-            const cr = if (sel_g) |g| cellRect(&geo, scroll.*, ox, oy, s, g.row, g.col, g.rows, g.cols) else cellRect(&geo, scroll.*, ox, oy, s, doc.sheet_sel.row, doc.sheet_sel.col, 1, 1);
+            const cr = if (sel_g) |g| cellRect(&geo, pn.sc, ox, oy, s, g.row, g.col, g.rows, g.cols) else cellRect(&geo, pn.sc, ox, oy, s, doc.sheet_sel.row, doc.sheet_sel.col, 1, 1);
             ring(cr, 2 * s, if (active) focus else focus.opacity(0.5));
             if (!sh.readOnly()) {
                 const hr: dvui.Rect.Physical = .{ .x = br.x + br.w - 3 * s, .y = br.y + br.h - 3 * s, .w = 6 * s, .h = 6 * s };
@@ -840,7 +891,7 @@ pub fn sheetView(v: u8) void {
             const mv = press.move;
             const r0 = @as(i64, @intCast(b.row)) + @as(i64, @intCast(mv.to[0])) - @as(i64, @intCast(mv.from[0]));
             const c0 = @as(i64, @intCast(b.col)) + @as(i64, @intCast(mv.to[1])) - @as(i64, @intCast(mv.from[1]));
-            if (r0 >= 0 and c0 >= 0) ring(cellRect(&geo, scroll.*, ox, oy, s, @intCast(r0), @intCast(c0), b.rows, b.cols), 2 * s, focus.opacity(0.7));
+            if (r0 >= 0 and c0 >= 0) ring(cellRect(&geo, pn.sc, ox, oy, s, @intCast(r0), @intCast(c0), b.rows, b.cols), 2 * s, focus.opacity(0.7));
         };
         // The fill handle being dragged: the cells it will fill outlined.
         if (press == .fill) if (blk) |b| {
@@ -848,7 +899,7 @@ pub fn sheetView(v: u8) void {
             const down = to[0] >= b.row + b.rows;
             const rows = if (down) to[0] + 1 - b.row else b.rows;
             const cols = if (!down and to[1] >= b.col + b.cols) to[1] + 1 - b.col else b.cols;
-            ring(cellRect(&geo, scroll.*, ox, oy, s, b.row, b.col, rows, cols), s, focus);
+            ring(cellRect(&geo, pn.sc, ox, oy, s, b.row, b.col, rows, cols), s, focus);
         };
     }
     // The column letters and row numbers, fixed while the cells scroll;
@@ -862,25 +913,27 @@ pub fn sheetView(v: u8) void {
         const top: dvui.Rect.Physical = .{ .x = rs.r.x, .y = rs.r.y, .w = rs.r.w, .h = head_h * s };
         top.fill(.{}, .{ .color = .{ .color = head_fill } });
         {
-            const prev = dvui.clip(.{ .x = ox, .y = rs.r.y, .w = cells_clip.w, .h = head_h * s });
-            defer dvui.clipSet(prev);
-            for (c_first..c_last + 1) |c| {
-                const x0 = ox + (geo.colX(c) - scroll[0]) * s;
+            for (panes) |pn| for (pn.c0..pn.c1 + 1) |c| {
+                if (pn.r0 != r_first) continue;
+                const prev = dvui.clip(.{ .x = pn.clip.x, .y = rs.r.y, .w = pn.clip.w, .h = head_h * s });
+                defer dvui.clipSet(prev);
+                const x0 = ox + (geo.colX(c) - pn.sc[0]) * s;
                 const w = geo.colW(c) * s;
                 const r: dvui.Rect.Physical = .{ .x = x0, .y = rs.r.y, .w = w, .h = head_h * s };
                 const lit = if (blk) |b| c >= b.col and c < b.col + b.cols else false;
                 if (lit) r.fill(.{}, .{ .color = .{ .color = lit_fill } });
                 line(x0 + w, rs.r.y, x0 + w, rs.r.y + head_h * s, s, app.colors.edge.opacity(0.3));
                 drawText(addr_font, layout.model.Model.columnLetters(a, c) catch "", r, s, 0.5, r, if (lit) lit_ink else ink);
-            }
+            };
         }
         const left: dvui.Rect.Physical = .{ .x = rs.r.x, .y = oy, .w = addr_w * s, .h = cells_clip.h };
         left.fill(.{}, .{ .color = .{ .color = head_fill } });
         {
-            const prev = dvui.clip(left);
-            defer dvui.clipSet(prev);
-            for (r_first..r_last + 1) |r| {
-                const y0 = oy + (geo.rowY(r) - scroll[1]) * s;
+            for (panes) |pn| for (pn.r0..pn.r1 + 1) |r| {
+                if (pn.c0 != c_first) continue;
+                const prev = dvui.clip(.{ .x = left.x, .y = pn.clip.y, .w = left.w, .h = pn.clip.h });
+                defer dvui.clipSet(prev);
+                const y0 = oy + (geo.rowY(r) - pn.sc[1]) * s;
                 const h = geo.rowH(r) * s;
                 const rr: dvui.Rect.Physical = .{ .x = rs.r.x, .y = y0, .w = addr_w * s, .h = h };
                 const lit = if (blk) |b| r >= b.row and r < b.row + b.rows else false;
@@ -888,10 +941,13 @@ pub fn sheetView(v: u8) void {
                 line(rs.r.x, y0 + h, rs.r.x + addr_w * s, y0 + h, s, app.colors.edge.opacity(0.3));
                 var nb: [16]u8 = undefined;
                 drawText(addr_font, std.fmt.bufPrint(&nb, "{d}", .{r + 1}) catch "", rr, s, 0.5, rr, if (lit) lit_ink else ink);
-            }
+            };
         }
         line(ox, rs.r.y, ox, rs.r.y + rs.r.h, s, app.colors.edge.opacity(0.4));
         line(rs.r.x, oy, rs.r.x + rs.r.w, oy, s, app.colors.edge.opacity(0.4));
+        // Where the frozen part ends: a firmer line, as Calc's.
+        if (fc > 0) line(ox + fx * s, rs.r.y, ox + fx * s, oy + area_h * s, s, app.colors.ink.opacity(0.7));
+        if (fr > 0) line(rs.r.x, oy + fy * s, ox + area_w * s, oy + fy * s, s, app.colors.ink.opacity(0.7));
     }
     // The scroll bars.
     for (bars) |b| {
@@ -923,7 +979,7 @@ pub fn sheetView(v: u8) void {
     if (edit.draft != null and edit.draft.?.sheet == id) if (edit.completion()) |cp| {
         const up = std.ascii.allocUpperString(a, cp.name) catch cp.name;
         const tip = std.fmt.allocPrint(a, "{s}()  Enter", .{up}) catch up;
-        const at = editor_r orelse cellRect(&geo, scroll.*, ox, oy, s, edit.draft.?.row, edit.draft.?.col, 1, 1);
+        const at = editor_r orelse cellRect(&geo, scOf(scroll.*, fr, fc, edit.draft.?.row, edit.draft.?.col), ox, oy, s, edit.draft.?.row, edit.draft.?.col, 1, 1);
         const sz = cell_font.textSize(tip);
         const tr: dvui.Rect.Physical = .{ .x = at.x, .y = at.y + at.h + 2 * s, .w = (sz.w + 12) * s, .h = (sz.h + 6) * s };
         tr.fill(.all(3 * s), .{ .color = .{ .color = dvui.Color{ .r = 0xff, .g = 0xff, .b = 0xe0 } } });
@@ -1279,6 +1335,8 @@ pub fn runSheet(inv: keymap.Invocation) bool {
         edit.sheetFill(inv.arg);
     } else if (act == kact("sheet.insert")) {
         edit.sheetInsert(inv.arg == 1);
+    } else if (act == kact("sheet.freeze")) {
+        edit.sheetFreeze(inv.arg);
     } else if (act == kact("sheet.delete")) {
         edit.sheetDelete(inv.arg == 1);
     } else if (act == kact("sheet.select-all")) {

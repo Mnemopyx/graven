@@ -144,6 +144,9 @@ pub const action_defs = [_]A{
     .{ .name = "sheet.clear", .param = .int },
     .{ .name = "sheet.insert", .param = .int },
     .{ .name = "sheet.delete", .param = .int },
+    // Rows and columns frozen: 0 above and left of the chosen cell (or
+    // unfrozen), 1 the first row, 2 the first column.
+    .{ .name = "sheet.freeze", .param = .int },
     // The selected cell's edit mode (its markup), and back to display mode
     // (the glyphics it sets), dropping what was typed.
     .{ .name = "sheet.edit" },

@@ -28,6 +28,10 @@ pub fn sheetRibbon() void {
     ribbon_pane.ribbonButton(@src(), "sheet.cell.unmerge-cells", dvui.entypo.flow_branch);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.clear-cells", dvui.entypo.eraser);
     ribbon_pane.ribbonGap(@src());
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.freeze-rows-and-columns", dvui.entypo.lock);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.freeze-first-row", dvui.entypo.align_top);
+    ribbon_pane.ribbonButton(@src(), "sheet.cell.freeze-first-column", dvui.entypo.align_left);
+    ribbon_pane.ribbonGap(@src());
     ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-grid-position-r1c1", dvui.entypo.grid);
     ribbon_pane.ribbonButton(@src(), "sheet.cell.name-tiles-by-their-first-legend", dvui.entypo.text);
     ribbon_pane.ribbonGap(@src());
@@ -224,6 +228,21 @@ pub const handlers_sheet = [_]app.ButtonHandler{
     app.handler("sheet.cell.unmerge-cells", struct {
         fn f(_: i32) void {
             edit.sheetMerge(2);
+        }
+    }.f),
+    app.handler("sheet.cell.freeze-rows-and-columns", struct {
+        fn f(_: i32) void {
+            edit.sheetFreeze(0);
+        }
+    }.f),
+    app.handler("sheet.cell.freeze-first-row", struct {
+        fn f(_: i32) void {
+            edit.sheetFreeze(1);
+        }
+    }.f),
+    app.handler("sheet.cell.freeze-first-column", struct {
+        fn f(_: i32) void {
+            edit.sheetFreeze(2);
         }
     }.f),
     app.handler("sheet.cell.clear-cells", struct {

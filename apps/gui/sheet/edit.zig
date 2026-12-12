@@ -542,3 +542,27 @@ pub fn moveBlock(g: layout.model.CellMerge, dr: i64, dc: i64) void {
     doc.sheet_sel.col = @intCast(@as(i64, @intCast(doc.sheet_sel.col)) + dc);
     if (doc.sheet_sel.anchor) |an| doc.sheet_sel.anchor = .{ @intCast(@as(i64, @intCast(an[0])) + dr), @intCast(@as(i64, @intCast(an[1])) + dc) };
 }
+
+/// Freezes rows and columns, as Calc's View › Freeze Cells: `how` 0 those
+/// above and left of the chosen cell (or unfreezes, if frozen), 1 the
+/// first row, 2 the first column. One `freeze` property, on the first
+/// cell that scrolls; one step.
+pub fn sheetFreeze(how: i32) void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    const frozen = sh.style.freeze();
+    const at: [2]usize = switch (how) {
+        1 => .{ 1, 0 },
+        2 => .{ 0, 1 },
+        else => if (frozen != null) .{ 0, 0 } else .{ doc.sheet_sel.row, doc.sheet_sel.col },
+    };
+    if (how == 0 and frozen == null and at[0] == 0 and at[1] == 0) {
+        app.tell("Choose the first cell that should scroll: the rows above it and the columns left of it stay put. ");
+        return;
+    }
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    b.setStyle(.sheet, "freeze", "") catch return;
+    if (at[0] != 0 or at[1] != 0) b.setStyle(.cell(at[0], at[1]), "freeze", "yes") catch return;
+    commitBlock(id, &b, null) catch {};
+}
