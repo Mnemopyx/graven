@@ -142,6 +142,8 @@ pub const action_defs = [_]A{
     // The block selected emptied, one step (the sheets' controller); arg
     // 1 (Backspace): then the cell edited afresh.
     .{ .name = "sheet.clear", .param = .int },
+    .{ .name = "sheet.insert", .param = .int },
+    .{ .name = "sheet.delete", .param = .int },
     // The selected cell's edit mode (its markup), and back to display mode
     // (the glyphics it sets), dropping what was typed.
     .{ .name = "sheet.edit" },
@@ -545,6 +547,11 @@ pub const binds = [_]B{
     .{ .mode = "sheet", .chord = "primary+d", .action = "sheet.fill", .arg = 0 },
     .{ .mode = "sheet", .chord = "primary+r", .action = "sheet.fill", .arg = 1 },
     .{ .mode = "sheet", .chord = "primary+a", .action = "sheet.select-all" },
+    // Calc's: rows (whole columns chosen: columns) inserted, deleted.
+    .{ .mode = "sheet", .chord = "primary+'+'", .action = "sheet.insert", .arg = 0 },
+    .{ .mode = "sheet", .chord = "primary+kp_add", .action = "sheet.insert", .arg = 0 },
+    .{ .mode = "sheet", .chord = "primary+'-'", .action = "sheet.delete", .arg = 0 },
+    .{ .mode = "sheet", .chord = "primary+kp_subtract", .action = "sheet.delete", .arg = 0 },
     .{ .mode = "sheet.edit", .chord = "up", .action = "sheet.move", .arg = 0 },
     .{ .mode = "sheet.edit", .chord = "down", .action = "sheet.move", .arg = 1 },
     .{ .mode = "sheet.edit", .chord = "right", .action = "sheet.edit.arrow", .arg = 2 },

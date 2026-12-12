@@ -418,3 +418,107 @@ fn sheetReadOnly() bool {
     const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return false;
     return doc.state.model.sheets.items[si].readOnly();
 }
+
+/// Inserts rows above the block chosen, as many as it has (Ctrl++, the
+/// context menu), or columns before it when whole columns are chosen
+/// (`cols` true: columns whatever is chosen). One step.
+pub fn sheetInsert(cols_asked: bool) void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    if (sh.readOnly()) return;
+    const g = select.sheetBlock(sh) orelse return;
+    commitDraft();
+    const key = app.mergeKey(.{ "sheet insert", @backingInt(id), g.row, g.col, doc.hist.stepCount() });
+    if (cols_asked or g.rows >= select.sheet_max_rows) {
+        // Column A holds the rows' names: new columns go after it.
+        const at: usize = @max(g.col, 1) - 1;
+        const a = dvui.currentWindow().arena();
+        for (0..g.cols) |_| {
+            const cur = &doc.state.model.sheets.items[si];
+            var k: usize = cur.columnCount();
+            const name = while (true) : (k += 1) {
+                const n = layout.model.Model.columnLetters(a, k) catch return;
+                for (cur.titles()) |c| {
+                    if (std.mem.eql(u8, c, n)) break;
+                } else break n;
+            };
+            _ = app.actM(key, .addSheetColumn, .{ id, @min(at, cur.columnCount()), name }) catch return;
+            if (cur.data) _ = app.actM(key, .setSheetColumnMeasure, .{ id, @min(at, cur.columnCount() - 1), layout.model.ColumnMeasure{ .kind = .general } }) catch {};
+        }
+    } else {
+        if (g.row == 0) {
+            app.tell("Row 1 holds the columns' titles: choose a row below it to insert above. ");
+            return;
+        }
+        // A worksheet's new rows are empty, as a spreadsheet's; a sheet
+        // naming keys gives each a name no row has.
+        var n: usize = 1;
+        for (0..g.rows) |_| {
+            const cur = &doc.state.model.sheets.items[si];
+            var nb: [32]u8 = undefined;
+            const name = if (cur.data) "" else while (true) : (n += 1) {
+                const t = std.fmt.bufPrint(&nb, "Row{d}", .{n}) catch return;
+                for (cur.dataRows()) |row| {
+                    if (std.mem.eql(u8, row.key(), t)) break;
+                } else break t;
+            };
+            _ = app.actM(key, .addSheetRow, .{ id, @as(?usize, g.row - 1), name }) catch return;
+        }
+    }
+}
+
+/// Deletes the rows of the block chosen (Ctrl+-, the context menu), or
+/// its columns when whole columns are chosen (`cols` true: columns
+/// whatever is chosen). One step.
+pub fn sheetDelete(cols_asked: bool) void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    if (sh.readOnly()) return;
+    const g = select.sheetBlock(sh) orelse return;
+    commitDraft();
+    const key = app.mergeKey(.{ "sheet delete", @backingInt(id), g.row, g.col, doc.hist.stepCount() });
+    if (cols_asked or g.rows >= select.sheet_max_rows) {
+        if (g.col == 0) {
+            app.tell("Column A holds the rows' names and stays. ");
+            return;
+        }
+        const n = @min(g.cols, sh.columnCount() -| (g.col - 1));
+        for (0..n) |_| _ = app.actM(key, .removeSheetColumn, .{ id, g.col - 1 }) catch return;
+    } else {
+        if (g.row == 0) {
+            app.tell("Row 1 holds the columns' titles and stays. ");
+            return;
+        }
+        const n = @min(g.rows, sh.dataRows().len -| (g.row - 1));
+        for (0..n) |_| _ = app.actM(key, .removeSheetRow, .{ id, g.row - 1 }) catch return;
+    }
+    doc.sheet_sel.anchor = null;
+}
+
+/// Moves the cells of block `g` by `dr` rows and `dc` columns (its edge
+/// dragged): the cells it leaves emptied, those it covers overwritten,
+/// the selection going with it. One step.
+pub fn moveBlock(g: layout.model.CellMerge, dr: i64, dc: i64) void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    if (sh.readOnly()) return;
+    const r0 = @as(i64, g.row) + dr;
+    const c0 = @as(i64, g.col) + dc;
+    if (r0 < 0 or c0 < 0) return;
+    const a = dvui.currentWindow().arena();
+    var b: SheetBlock = .init(a);
+    for (0..g.rows) |r| for (0..g.cols) |c| {
+        if (g.row + r < sh.gridRows() and g.col + c < sh.gridCols()) b.setCell(g.row + r, g.col + c, "") catch return;
+    };
+    for (0..g.rows) |r| for (0..g.cols) |c| {
+        const t = if (g.row + r < sh.gridRows() and g.col + c < sh.gridCols()) sh.gridCell(g.row + r, g.col + c) else "";
+        b.setCell(@as(usize, @intCast(r0)) + r, @as(usize, @intCast(c0)) + c, a.dupe(u8, t) catch return) catch return;
+    };
+    commitBlock(id, &b, null) catch return;
+    doc.sheet_sel.row = @intCast(@as(i64, @intCast(doc.sheet_sel.row)) + dr);
+    doc.sheet_sel.col = @intCast(@as(i64, @intCast(doc.sheet_sel.col)) + dc);
+    if (doc.sheet_sel.anchor) |an| doc.sheet_sel.anchor = .{ @intCast(@as(i64, @intCast(an[0])) + dr), @intCast(@as(i64, @intCast(an[1])) + dc) };
+}

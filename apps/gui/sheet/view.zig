@@ -7,6 +7,8 @@ const layout = @import("graven_layout");
 const ghost_pane = @import("../ghost.zig");
 const docviews = @import("../views.zig");
 const keymap = @import("../keymap.zig");
+const menus = @import("../menus.zig");
+const ui_labels = @import("../labels.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 const elements = @import("../elements.zig");
@@ -196,6 +198,9 @@ const Press = union(enum) {
     fill: [2]usize,
     /// Cells pointed at while a formula is typed: from this cell.
     point: [2]usize,
+    /// The block chosen dragged by its edge: the cell pressed, and the
+    /// cell the pointer is over now.
+    move: struct { from: [2]usize, to: [2]usize },
     /// A column's right edge dragged: its width when pressed, and where.
     col_size: struct { col: usize, w: f32, x: f32 },
     row_size: struct { row: usize, h: f32, y: f32 },
@@ -204,6 +209,62 @@ const Press = union(enum) {
     bar: struct { axis: u1, at: f32, from: f32 },
 };
 var press: Press = .none;
+
+/// The context menu, open in view `v` at `p` (a right click).
+var menu_at: ?struct { v: u8, p: dvui.Point.Natural } = null;
+
+/// The context menu's items: their element, action and argument.
+const menu_items = [_]struct { id: []const u8, action: []const u8, arg: i32 = 0, sep: bool = false }{
+    .{ .id = "sheet.menu.cut", .action = "sheet.cut" },
+    .{ .id = "sheet.menu.copy", .action = "sheet.copy" },
+    .{ .id = "sheet.menu.paste", .action = "sheet.paste" },
+    .{ .id = "sheet.menu.insert-rows-above", .action = "sheet.insert", .sep = true },
+    .{ .id = "sheet.menu.insert-columns-before", .action = "sheet.insert", .arg = 1 },
+    .{ .id = "sheet.menu.delete-rows", .action = "sheet.delete" },
+    .{ .id = "sheet.menu.delete-columns", .action = "sheet.delete", .arg = 1 },
+    .{ .id = "sheet.menu.clear-contents", .action = "sheet.clear", .sep = true },
+    .{ .id = "sheet.menu.merge-cells", .action = "sheet.merge" },
+    .{ .id = "sheet.menu.unmerge-cells", .action = "sheet.merge", .arg = 2 },
+};
+
+/// The context menu, while open: each item runs its sheet action, its
+/// key shown beside it.
+fn contextMenu(v: u8) void {
+    const at = menu_at orelse return;
+    if (at.v != v) return;
+    // Closed (an item, Escape, a click elsewhere): no longer open.
+    const prev_root = dvui.MenuWidget.Root.set(.{ .ptr = &menu_at, .close = struct {
+        fn f(_: *anyopaque, _: dvui.MenuWidget.CloseReason) void {
+            menu_at = null;
+        }
+    }.f });
+    defer _ = dvui.MenuWidget.Root.set(prev_root);
+    var fm = menus.floatingMenu(@src(), .{ .from = .{ .x = at.p.x, .y = at.p.y, .w = 0, .h = 0 } }, .{ .id_extra = v });
+    defer fm.deinit();
+    const saved = app.pushGroup("sheet.menu");
+    defer app.popGroup(saved);
+    const ink = dvui.themeGet().color(.window, .text);
+    inline for (menu_items, 0..) |it, i| {
+        if (it.sep and i > 0) _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = i });
+        const tag = app.uniqueTag(it.id);
+        var mi = dvui.menuItem(@src(), .{}, .{ .expand = .horizontal, .id_extra = i, .tag = tag });
+        defer mi.deinit();
+        const chosen = mi.activeRect() != null or app.pressedByScript(tag);
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
+        defer row.deinit();
+        const base = mi.style().strip().override(.{ .label = .{ .for_id = mi.data().id } });
+        dvui.labelNoFmt(@src(), ui_labels.get(it.id), .{}, base.override(.{ .expand = .horizontal }));
+        const a = kact(it.action);
+        var kb: [48]u8 = undefined;
+        if (keymap.shortcut(&kb, kmode("sheet"), a, it.arg)) |sc| {
+            dvui.labelNoFmt(@src(), sc, .{}, mi.style().strip().override(.{ .padding = .{ .x = 28, .y = 0, .w = 0, .h = 0 }, .color_text = .{ .color = ink.opacity(0.55) } }));
+        }
+        if (chosen) {
+            _ = runSheet(.{ .action = a, .arg = it.arg });
+            fm.close();
+        }
+    }
+}
 
 /// The last press on the grid, for double clicks: when (frame time), on
 /// what (0 a cell, 1 a column's edge, 2 a row's edge) and where.
@@ -350,6 +411,13 @@ fn line(x0: f32, y0: f32, x1: f32, y1: f32, w: f32, color: dvui.Color) void {
     dvui.Path.stroke(.{ .points = &.{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y1 } } }, .{ .thickness = w, .color = .{ .color = color } });
 }
 
+/// Whether `p` is within `d` of rect `r`'s outline.
+fn onEdge(r: dvui.Rect.Physical, p: dvui.Point.Physical, d: f32) bool {
+    const inside_outer = p.x >= r.x - d and p.x <= r.x + r.w + d and p.y >= r.y - d and p.y <= r.y + r.h + d;
+    const inside_inner = p.x > r.x + d and p.x < r.x + r.w - d and p.y > r.y + d and p.y < r.y + r.h - d;
+    return inside_outer and !inside_inner;
+}
+
 fn ring(r: dvui.Rect.Physical, w: f32, color: dvui.Color) void {
     const x0 = r.x + w / 2;
     const y0 = r.y + w / 2;
@@ -429,38 +497,7 @@ pub fn sheetView(v: u8) void {
             continue;
         }
         const inv = keymap.match1(e, if (edit.draft != null) kmode("sheet.edit") else kmode("sheet")) orelse continue;
-        const act = inv.action;
-        if (act == kact("sheet.move")) {
-            select.sheetMove(inv.arg);
-        } else if (act == kact("sheet.jump")) {
-            select.sheetMove(20 + inv.arg);
-        } else if (act == kact("sheet.extend")) {
-            select.sheetExtend(inv.arg);
-        } else if (act == kact("sheet.edit.arrow")) {
-            // Left and Right: the caret's, unless the edit began by
-            // typing over the cell.
-            if (edit.draft == null or !edit.draft.?.typed) continue;
-            select.sheetMove(inv.arg);
-        } else if (act == kact("sheet.merge")) {
-            edit.sheetMerge(inv.arg);
-        } else if (act == kact("sheet.clear")) {
-            edit.sheetClear();
-            if (inv.arg == 1) edit.startEdit("");
-        } else if (act == kact("sheet.edit")) {
-            edit.startEdit(null);
-        } else if (act == kact("sheet.edit.leave")) {
-            edit.cancelDraft();
-        } else if (act == kact("sheet.copy")) {
-            edit.sheetCopy();
-        } else if (act == kact("sheet.cut")) {
-            edit.sheetCut();
-        } else if (act == kact("sheet.paste")) {
-            edit.sheetPaste();
-        } else if (act == kact("sheet.fill")) {
-            edit.sheetFill(inv.arg);
-        } else if (act == kact("sheet.select-all")) {
-            select.sheetSelectAll();
-        } else continue;
+        if (!runSheet(inv)) continue;
         e.handle(@src(), grid.data());
         dvui.refresh(null, @src(), grid.data().id);
     };
@@ -548,6 +585,8 @@ pub fn sheetView(v: u8) void {
         const br = cellRect(&geo, scroll.*, ox, oy, s, b.row, b.col, @min(b.rows, select.sheet_max_rows - b.row), @min(b.cols, select.sheet_max_cols - b.col));
         break :blk .{ .x = br.x + br.w - 3.5 * s, .y = br.y + br.h - 3.5 * s, .w = 7 * s, .h = 7 * s };
     } else null;
+    // The block's edge, where a drag moves it (as in Calc).
+    const block_r: ?dvui.Rect.Physical = if (block) |b| if (b.rows < select.sheet_max_rows and b.cols < select.sheet_max_cols and !sh.readOnly() and edit.draft == null) cellRect(&geo, scroll.*, ox, oy, s, b.row, b.col, b.rows, b.cols) else null else null;
     const editor_r: ?dvui.Rect.Physical = if (edit.draft) |d| if (d.sheet == id and sheet_focus_for != formula_bar.sheet_line_focus) cellRect(&geo, scroll.*, ox, oy, s, d.row, d.col, 1, 1) else null else null;
     for (dvui.events()) |*e| {
         if (e.handled or e.evt != .mouse) continue;
@@ -573,10 +612,11 @@ pub fn sheetView(v: u8) void {
             break :blk null;
         } else null;
         const on_handle = if (handle_r) |h| h.contains(me.p) else false;
+        const on_edge = if (block_r) |br| !on_handle and onEdge(br, me.p, 3 * s) else false;
         const on_bar: ?u1 = if (bars[0].track.contains(me.p)) 0 else if (bars[1].track.contains(me.p)) 1 else null;
         switch (me.action) {
             .position => {
-                if (col_edge != null or press == .col_size) dvui.cursorSet(.arrow_w_e) else if (row_edge != null or press == .row_size) dvui.cursorSet(.arrow_n_s) else if (on_handle or press == .fill) dvui.cursorSet(.crosshair);
+                if (on_edge or press == .move) dvui.cursorSet(.arrow_all) else if (col_edge != null or press == .col_size) dvui.cursorSet(.arrow_w_e) else if (row_edge != null or press == .row_size) dvui.cursorSet(.arrow_n_s) else if (on_handle or press == .fill) dvui.cursorSet(.crosshair);
             },
             .wheel_y => |dy| {
                 e.handle(@src(), grid.data());
@@ -588,7 +628,25 @@ pub fn sheetView(v: u8) void {
                 scroll[0] = @max(0, scroll[0] - dx);
                 dvui.refresh(null, @src(), grid.data().id);
             },
-            .press => if (me.button.pointer() and !in_top and !in_left and on_bar == null and edit.draft != null and edit.draft.?.sheet == id and edit.pointAt() != null) {
+            .press => if (me.button == .right and on_bar == null) {
+                // The context menu, on the cell, row or column pressed
+                // (chosen first unless it is in the block chosen).
+                e.handle(@src(), grid.data());
+                app.view_to_activate = v;
+                edit.commitDraft();
+                const r = @min(geo.rowAt(@max(0, py)), select.sheet_max_rows - 1);
+                const c = @min(geo.colAt(@max(0, px)), select.sheet_max_cols - 1);
+                const inside = if (select.sheetBlock(sh)) |b| doc.sheet_sel.sheet == id and (in_top or r >= b.row and r < b.row + b.rows) and (in_left or c >= b.col and c < b.col + b.cols) else false;
+                if (!inside) {
+                    if (in_top and !in_left) {
+                        doc.sheet_sel = .{ .sheet = id, .row = 0, .col = c, .anchor = .{ select.sheet_max_rows - 1, c } };
+                    } else if (in_left and !in_top) {
+                        doc.sheet_sel = .{ .sheet = id, .row = r, .col = 0, .anchor = .{ r, select.sheet_max_cols - 1 } };
+                    } else if (!in_top and !in_left) doc.sheet_sel = .{ .sheet = id, .row = r, .col = c };
+                }
+                menu_at = .{ .v = v, .p = me.p.toNatural() };
+                dvui.refresh(null, @src(), grid.data().id);
+            } else if (me.button.pointer() and !in_top and !in_left and on_bar == null and edit.draft != null and edit.draft.?.sheet == id and edit.pointAt() != null) {
                 // Typing a formula: the cell clicked (a block dragged over)
                 // goes into it as an address, the edit going on.
                 e.handle(@src(), grid.data());
@@ -620,6 +678,8 @@ pub fn sheetView(v: u8) void {
                     if (doubleClick(1, 0, ce)) fitColumn(si, id, ce, cell_font) else press = .{ .col_size = .{ .col = ce, .w = geo.colW(ce), .x = me.p.x } };
                 } else if (row_edge) |re| {
                     if (doubleClick(2, re, 0)) fitRow(id, re) else press = .{ .row_size = .{ .row = re, .h = geo.rowH(re), .y = me.p.y } };
+                } else if (on_edge and !in_top and !in_left) {
+                    press = .{ .move = .{ .from = .{ r, c }, .to = .{ r, c } } };
                 } else if (on_handle and !sh.readOnly()) {
                     edit.commitDraft();
                     press = .{ .fill = .{ r, c } };
@@ -671,6 +731,7 @@ pub fn sheetView(v: u8) void {
                     .select => doc.sheet_sel.anchor = if (r == doc.sheet_sel.row and c == doc.sheet_sel.col) null else .{ r, c },
                     .fill => press = .{ .fill = .{ r, c } },
                     .point => |p0| edit.point(p0[0], p0[1], r, c),
+                    .move => |*mv| mv.to = .{ r, c },
                     .col_size => |cs| {
                         const w = @max(8, cs.w + (me.p.x - cs.x) / s);
                         edit.setStyleKeyed(id, .{ .col = @intCast(cs.col), .cols = 1 }, "width", w / px_per_pt, .{ "sheet width", @backingInt(id), cs.col });
@@ -694,6 +755,12 @@ pub fn sheetView(v: u8) void {
                 e.handle(@src(), grid.data());
                 switch (press) {
                     .fill => |to| edit.fillTo(to),
+                    .move => |mv| if (block) |b| {
+                        const dr = @as(i64, @intCast(mv.to[0])) - @as(i64, @intCast(mv.from[0]));
+                        const dc = @as(i64, @intCast(mv.to[1])) - @as(i64, @intCast(mv.from[1]));
+                        // Not moved: a click, on the cell pressed.
+                        if (dr != 0 or dc != 0) edit.moveBlock(b, dr, dc) else doc.sheet_sel = .{ .sheet = id, .row = mv.from[0], .col = mv.from[1] };
+                    },
                     else => {},
                 }
                 press = .none;
@@ -766,6 +833,13 @@ pub fn sheetView(v: u8) void {
                 hr.fill(.{}, .{ .color = .{ .color = focus } });
             }
         }
+        // The block being moved: where it will go outlined.
+        if (press == .move) if (blk) |b| {
+            const mv = press.move;
+            const r0 = @as(i64, @intCast(b.row)) + @as(i64, @intCast(mv.to[0])) - @as(i64, @intCast(mv.from[0]));
+            const c0 = @as(i64, @intCast(b.col)) + @as(i64, @intCast(mv.to[1])) - @as(i64, @intCast(mv.from[1]));
+            if (r0 >= 0 and c0 >= 0) ring(cellRect(&geo, scroll.*, ox, oy, s, @intCast(r0), @intCast(c0), b.rows, b.cols), 2 * s, focus.opacity(0.7));
+        };
         // The fill handle being dragged: the cells it will fill outlined.
         if (press == .fill) if (blk) |b| {
             const to = press.fill;
@@ -822,6 +896,7 @@ pub fn sheetView(v: u8) void {
         b.track.fill(.{}, .{ .color = .{ .color = app.colors.titlebar } });
         b.thumb.fill(.{}, .{ .color = .{ .color = app.colors.ink.opacity(if (press == .bar) 0.45 else 0.28) } });
     }
+    contextMenu(v);
     // The editor, in the cell being edited.
     sheet_editor_id = null;
     if (editor_r) |er| {
@@ -1163,5 +1238,47 @@ fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout
         };
         canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color });
     }
+    return true;
+}
+
+/// Runs a sheet action (a key's, or the context menu's) on the selection;
+/// whether it was one.
+pub fn runSheet(inv: keymap.Invocation) bool {
+    const act = inv.action;
+    if (act == kact("sheet.move")) {
+        select.sheetMove(inv.arg);
+    } else if (act == kact("sheet.jump")) {
+        select.sheetMove(20 + inv.arg);
+    } else if (act == kact("sheet.extend")) {
+        select.sheetExtend(inv.arg);
+    } else if (act == kact("sheet.edit.arrow")) {
+        // Left and Right: the caret's, unless the edit began by
+        // typing over the cell.
+        if (edit.draft == null or !edit.draft.?.typed) return false;
+        select.sheetMove(inv.arg);
+    } else if (act == kact("sheet.merge")) {
+        edit.sheetMerge(inv.arg);
+    } else if (act == kact("sheet.clear")) {
+        edit.sheetClear();
+        if (inv.arg == 1) edit.startEdit("");
+    } else if (act == kact("sheet.edit")) {
+        edit.startEdit(null);
+    } else if (act == kact("sheet.edit.leave")) {
+        edit.cancelDraft();
+    } else if (act == kact("sheet.copy")) {
+        edit.sheetCopy();
+    } else if (act == kact("sheet.cut")) {
+        edit.sheetCut();
+    } else if (act == kact("sheet.paste")) {
+        edit.sheetPaste();
+    } else if (act == kact("sheet.fill")) {
+        edit.sheetFill(inv.arg);
+    } else if (act == kact("sheet.insert")) {
+        edit.sheetInsert(inv.arg == 1);
+    } else if (act == kact("sheet.delete")) {
+        edit.sheetDelete(inv.arg == 1);
+    } else if (act == kact("sheet.select-all")) {
+        select.sheetSelectAll();
+    } else return false;
     return true;
 }
