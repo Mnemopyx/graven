@@ -20211,7 +20211,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 }
                 var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 12 });
                 defer row.deinit();
-                propName("Next tile's cell");
+                propName("Next cell");
                 const dirs = [_][]const u8{ "below", "to the right" };
                 var d: usize = @intFromEnum(sc.advance);
                 if (tdropdown(@src(), &dirs, .{ .choice = &d }, .{}, .{ .expand = .horizontal, .id_extra = n + 12 })) {

@@ -152,7 +152,7 @@ pub fn sheetImportTarget() ?layout.import.SheetTarget {
 var sheet_import_title: [160]u8 = undefined;
 
 pub fn sheetImportTitle() []const u8 {
-    const t = sheetImportTarget() orelse return "Import a legend sheet (CSV)";
+    const t = sheetImportTarget() orelse return "Import a table (CSV) as a new worksheet";
     return switch (t) {
         .into => |id| std.fmt.bufPrint(&sheet_import_title, "Import a table (CSV) into {s}", .{doc.state.model.sheets.items[doc.state.model.sheetIndex(id).?].name}) catch "Import a table into the sheet",
         .new => "Import a table (CSV) as a new legend sheet",
@@ -163,7 +163,6 @@ pub fn sheetImportTitle() []const u8 {
 /// legend sheet (see `sheetImportTarget`), recording where it came from,
 /// as one undoable step; a new sheet opens beside the canvas.
 pub fn importSheet(path: []const u8) void {
-    var target = sheetImportTarget() orelse return;
     const bytes = std.Io.Dir.cwd().readFileAlloc(dvui.io, path, doc.state.gpa, .limited(16 << 20)) catch {
         app.tell("That file could not be read. ");
         return;
@@ -172,6 +171,24 @@ pub fn importSheet(path: []const u8) void {
     var arena: std.heap.ArenaAllocator = .init(doc.state.gpa);
     defer arena.deinit();
     const aa = arena.allocator();
+    var target = sheetImportTarget() orelse {
+        // Nothing to go into: a worksheet of its own (the table as it is,
+        // its first row the titles, its first column the names), which
+        // tracks read by their tiles' numbers (2026-12-12).
+        const abs = std.fs.path.resolve(aa, &.{path}) catch path;
+        const doc_dir: ?[]const u8 = if (doc.file_path) |fp| std.fs.path.dirname(std.fs.path.resolve(aa, &.{fp}) catch fp) else null;
+        const uri = layout.import.sourceUri(aa, abs, doc_dir) catch "";
+        var sheet_name_buf: [100]u8 = undefined;
+        const name = doc.state.model.freshOrSame(&sheet_name_buf, .sheets, std.fs.path.stem(path), "Sheet");
+        const id = app.act(.addSheetCsv, .{ name, bytes, uri }) catch {
+            app.tell("The table could not be imported. ");
+            return;
+        };
+        doc.state.context = .{ .sheet = id };
+        app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+        app.tell("Imported as a new worksheet. ");
+        return;
+    };
     const table = layout.import.parseTable(aa, bytes) catch return;
     if (table.rows.len < 2) {
         app.tell("That table has no rows under its header. ");

@@ -681,12 +681,14 @@ fn makeKeyboard(r: *Run) !void {
     };
 
     try checkSaveable("gaps and heights");
-    // The legends: a table, one row a key, imported over the panel (the
-    // sheet covers every track's keys).
+    // The legends: a table, one row a key (K1 to K104, row 2 on), imported
+    // as a worksheet of its own; the key's tracks read it by each key's
+    // number on the panel (its tracks numbering on through each other),
+    // tile 1's cell in row 2, a column a track (2026-12-12).
     const csv = try legendsCsv(std.heap.c_allocator);
     defer std.heap.c_allocator.free(csv);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = scratch ++ "/keyboard-legends.csv", .data = csv });
-    try r.select(panel_path);
+    try r.select("Canvas");
     try r.click("menu.file");
     try r.click("menu.file.import-legend-sheet");
     try dvui.testing.pressKey(.a, .lcontrol);
@@ -696,6 +698,11 @@ fn makeKeyboard(r: *Run) !void {
     try r.key(.enter, .none);
     try r.frames(3);
     try r.run("views.close");
+    try r.select("Prototypes.key");
+    inline for (.{ .{ "top", "B2" }, .{ "bottom", "C2" }, .{ "words", "D2" }, .{ "front", "E2" } }) |slot| {
+        try r.choose("prototype.slot." ++ slot[0] ++ ".text-from", "sheet keyboardLegends by number");
+        try r.field("prototype.slot." ++ slot[0] ++ ".cell-for-tile-1", slot[1]);
+    }
 
     // Keycaps for its 3D view: the DSA profile's STEP files (beside the
     // example in keycaps/dsa, MIT licensed), y up in their files, added as
@@ -1136,18 +1143,21 @@ fn make15c(r: *Run) !void {
     try r.field("panel.fab.layer.3.color-name", "blue");
     try r.field("panel.fab.layer.3.color", "#3a7fc0");
 
-    // The legends: a sheet over the keys' grid, its keys named by their
-    // place, a table imported into it.
-    try r.press("panel.grids.grid1");
-    try r.press("grid.make-a-legend-sheet");
-    try r.press("sheet.cell.name-tiles-by-grid-position-r1c1");
+    // The legends: a table, one row a grid point (rows, then columns:
+    // R1C1 to R4C10, the point under ENTER's foot empty), imported as a
+    // worksheet; the keys' and the plate's tracks read it by their tiles'
+    // numbers, the point's, which a key and the gold legend above it
+    // share (2026-12-12).
     var out: std.Io.Writer.Allocating = .init(std.heap.c_allocator);
     defer out.deinit();
     const w = &out.writer;
     try w.writeAll("name,top,g,f,clear\r\n");
     for (keys15, 0..) |row, ri| for (row, 0..) |k, ci| {
-        if (ci == 5 and ri == 3) continue;
         try w.print("R{d}C{d}", .{ ri + 1, ci + 1 });
+        if (ci == 5 and ri == 3) {
+            try w.writeAll(",,,,\r\n");
+            continue;
+        }
         const clear = if (ri == clear15.row and ci == clear15.first) clear15.word else "";
         for ([_][]const u8{ k.top, k.g, k.f, clear }) |cell| {
             try w.writeByte(',');
@@ -1163,6 +1173,7 @@ fn make15c(r: *Run) !void {
         try w.writeAll("\r\n");
     };
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = scratch ++ "/hp15c-legends.csv", .data = out.written() });
+    try r.select("Canvas");
     try r.click("menu.file");
     try r.click("menu.file.import-legend-sheet");
     try dvui.testing.pressKey(.a, .lcontrol);
@@ -1171,6 +1182,13 @@ fn make15c(r: *Run) !void {
     try r.frames(1);
     try r.key(.enter, .none);
     try r.frames(3);
+    try r.run("views.close");
+    inline for (.{ .{ "\"15C key\"", "top", "B2" }, .{ "\"15C key\"", "g", "C2" }, .{ "\"15C ENTER key\"", "top", "B2" }, .{ "\"15C ENTER key\"", "g", "C2" }, .{ "\"15C gold legend\"", "f", "D2" }, .{ "\"15C CLEAR\"", "clear", "E2" } }) |slot| {
+        try r.select("Prototypes." ++ slot[0]);
+        var lb: [96]u8 = undefined;
+        try r.choose("prototype.slot." ++ slot[1] ++ ".text-from", try std.fmt.bufPrint(&lb, "sheet {s} by number", .{api.model().sheets.items[0].name}));
+        try r.field("prototype.slot." ++ slot[1] ++ ".cell-for-tile-1", slot[2]);
+    }
 }
 
 /// The white legend's track: from the keycap's back edge down to the front

@@ -42,7 +42,8 @@ test "the PC keyboard: 104 keys in 22.5 × 6.5 u, nothing overflowing, its legen
         if (!std.mem.startsWith(u8, st.name, "legend")) continue;
         try testing.expectEqualStrings("Inter", st.face("text").?.family);
     }
-    // A sheet over the panel (each row is a flow of its own): a column a slot.
+    // A legend sheet made over the panel (each row is a flow of its own):
+    // a column a slot.
     const id = try m.makeSheet("Keyboard legends", m.panels.items[p].id);
     const sh = m.sheets.items[m.sheetIndex(id).?];
     try testing.expectEqual(104, sh.dataRows().len);
@@ -83,7 +84,22 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
         try testing.expectEqualStrings("Generic FDM, 0.2 mm nozzle", pr.name);
         try testing.expectEqual(0.2, pr.params.fdm.nozzle);
     }
-    // Its legends as a sheet: a row a key, white, blue and gold.
+    // Its legends from a worksheet, a row a grid point (R1C1 to R4C10):
+    // each tile reads it by its point's number (2026-12-12), so a key and
+    // the gold legend above it on the plate share a row, and ENTER (on
+    // row 3, over row 4) takes its first point's.
+    try testing.expectEqual(1, m.sheets.items.len);
+    try testing.expect(m.sheets.items[0].data);
+    const enter_t = kg.instances.items[m.instanceAt(.{ .panel = keys }, 0, caps, 5, 3).?].tile;
+    try testing.expectEqual(@as(u32, 26), m.tileSequence(enter_t).?.n);
+    for (pg.instances.items) |inst| {
+        if (inst.stamp != pg.stamps.items[1].id) continue;
+        const key_t = kg.instances.items[m.instanceAt(.{ .panel = keys }, 0, caps, inst.col, inst.row).?].tile;
+        try testing.expectEqual(m.tileSequence(key_t).?.n, m.tileSequence(inst.tile).?.n);
+        const c = m.sequenceCellOf(inst.tile, m.tileTrackNamed(inst.tile, "f").?).?;
+        try testing.expectEqual(inst.row * 10 + inst.col + 1, c.row);
+    }
+    // A legend sheet made over the keys: a row a key, white, blue and gold.
     const id = try m.makeSheet("Legends", kg.id);
     const sh = m.sheets.items[m.sheetIndex(id).?];
     try testing.expectEqual(39, sh.dataRows().len);
@@ -328,15 +344,21 @@ test "the keyboard is six tracks, one a row, laid out in advance, each its own f
         for (regions[0 .. k - 1]) |q| try testing.expect(r.flow != q.flow);
         try testing.expectEqualStrings(try std.fmt.bufPrint(&nb, "row {d}", .{k}), m.trackFlow(.{ .panel = p }, k - 1).?.name);
     }
-    // Its keys by name, within their row; named K1 to K104 across the
-    // panel, so the legend sheet (over the panel) finds every one.
+    // Its keys by name, within their row, K1 to K104 across the panel;
+    // numbered the same, the rows numbering on through each other, so the
+    // key prototype's tracks read the legends worksheet (a row a key, from
+    // row 2) by number (2026-12-12).
     try testing.expect(m.resolve("\"PC keyboard (ANSI 104)\".Row6.K104") != null);
     try testing.expect(m.resolve("\"PC keyboard (ANSI 104)\".Row1.K1") != null);
     try testing.expectEqual(1, m.sheets.items.len);
-    try testing.expectEqual(m.panels.items[p].id, m.sheets.items[0].scope);
+    try testing.expect(m.sheets.items[0].data);
     for (1..105) |n| {
         var kb: [8]u8 = undefined;
-        try testing.expect((try m.keyInScope(gpa, m.sheets.items[0].scope, try std.fmt.bufPrint(&kb, "K{d}", .{n}))) != null);
+        const t = m.findTile(try std.fmt.bufPrint(&kb, "K{d}", .{n})).?;
+        try testing.expectEqual(@as(u32, @intCast(n)), m.tileSequence(t).?.n);
+        const c = m.sequenceCellOf(t, m.tileTrackNamed(t, "top").?).?;
+        try testing.expectEqual(@as(u32, @intCast(n)), c.row);
+        try testing.expectEqual(@as(u32, 1), c.col);
     }
     var labels: layout.Labels = .init(gpa, &.{});
     defer labels.deinit();
