@@ -493,6 +493,20 @@ pub fn sheetView(v: u8) void {
     if (active and on_sheet and edit.draft == null) dvui.wantTextInput(grid.data().contentRectScale().r.toNatural());
     if (active and (in_editor or on_sheet)) for (dvui.events()) |*e| {
         if (e.handled) continue;
+        // Typed on before the cell's editor has the keyboard (fast
+        // typing: the frame after the first key): added to the edit.
+        if (on_sheet and edit.draft != null and e.evt == .text and e.target_widgetId == grid.data().id) {
+            switch (e.evt.text.action) {
+                .value => |tv| if (tv.txt.len > 0 and edit.draft.?.sheet == id) {
+                    e.handle(@src(), grid.data());
+                    const d = &edit.draft.?;
+                    if (std.mem.concat(a, u8, &.{ d.text(), tv.txt })) |t| d.set(t) else |_| {}
+                    dvui.refresh(null, @src(), grid.data().id);
+                },
+                else => {},
+            }
+            continue;
+        }
         if (on_sheet and edit.draft == null and e.evt == .text and e.target_widgetId == grid.data().id) {
             switch (e.evt.text.action) {
                 .value => |tv| if (tv.txt.len > 0) {
