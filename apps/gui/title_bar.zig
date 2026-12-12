@@ -332,11 +332,8 @@ fn menu() ?dvui.App.Result {
         };
         if (!app.canvas_prompt) if (app.tmenuE(@src(), "menu.file.import-legend-sheet", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();
-            if (sheet_view.sheetImportTarget() == null) {
-                app.tell("Choose a sheet, or a grid, track or panel of keys, first: the table goes into it. ");
-            } else {
-                app.askForFile(.import_sheet);
-            }
+            // Into the sheet or over the keys chosen; else a worksheet of its own.
+            app.askForFile(.import_sheet);
         };
         if (app.tmenuE(@src(), "menu.file.place-image", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();

@@ -8154,50 +8154,71 @@ pub const Model = struct {
     // Sequence numbers ---------------------------------------------------
 
     /// A tile's sequence number (the owner, 2026-12-12): its place, from 1,
-    /// among the tiles in its container, a track (in its content's order)
-    /// or a grid (in rows, then columns). Derived from where it is, never
-    /// stored on the tile. Spacers (blanks) take no number.
+    /// in its container, derived from where it is, never stored on the
+    /// tile. In a grid, its point's: rows, then columns (a polar grid ring
+    /// by ring; a tile spanning points takes its first), so every stamp's
+    /// tile on a point, and the tile on the same point of a grid that
+    /// follows it, share the number, and an empty point keeps its own;
+    /// a grid fill's points have no such order, so its tiles are counted
+    /// in order. In tracks: in their content's order, a panel's (or
+    /// space's) tracks numbering on through each other in turn (K1 to
+    /// K104 over a keyboard's rows), spacers (blanks) taking none.
     pub const TileSequence = struct { container: ObjectId, name: []const u8, n: u32 };
+
+    pub const Numbered = struct { tile: TileId, n: u32 };
 
     /// Tile `t`'s sequence number, or null where it is in no track or grid.
     pub fn tileSequence(m: *const Model, t: TileId) ?TileSequence {
         const al = m.arena.child_allocator;
-        var list: std.ArrayList(TileId) = .empty;
+        var list: std.ArrayList(Numbered) = .empty;
         defer list.deinit(al);
         for (0..m.parentCount()) |k| {
             const pi = m.parentAt(k);
             for (m.gridsIn(pi)) |g| {
                 list.clearRetainingCapacity();
-                m.sequenceOf(al, .{ .grid = g }, &list) catch return null;
-                if (std.mem.indexOfScalar(TileId, list.items, t)) |i| return .{ .container = g.id, .name = g.name, .n = @intCast(i + 1) };
+                m.gridNumbers(al, g, &list) catch return null;
+                for (list.items) |x| if (x.tile == t) return .{ .container = g.id, .name = g.name, .n = x.n };
             }
-            for (m.regionsIn(pi), 0..) |r, ri| {
-                list.clearRetainingCapacity();
-                m.sequenceOf(al, .{ .track = .{ .parent = pi, .region = ri } }, &list) catch return null;
-                if (std.mem.indexOfScalar(TileId, list.items, t)) |i| return .{ .container = r.id, .name = r.name, .n = @intCast(i + 1) };
-            }
+            list.clearRetainingCapacity();
+            m.trackNumbers(al, pi, &list) catch return null;
+            for (list.items) |x| if (x.tile == t) return .{ .container = m.parentId(pi), .name = m.parentName(pi), .n = x.n };
         }
         return null;
     }
 
-    const SequenceContainer = union(enum) { grid: Grid, track: TrackRef };
-
-    /// The numbered tiles of a container in sequence order, into `out`.
-    fn sequenceOf(m: *const Model, al: Allocator, c: SequenceContainer, out: *std.ArrayList(TileId)) Allocator.Error!void {
-        const start = out.items.len;
-        switch (c) {
-            .grid => |g| try m.gridTiles(al, g, out),
-            .track => |tr| for (m.ownItems(tr.parent, tr.region)) |item| if (item.tileOf()) |t| {
-                if (m.tileIndex(t) != null and !m.tileConst(t).removed) try out.append(al, t);
-            },
+    /// Grid `g`'s tiles with their numbers, into `out`.
+    fn gridNumbers(m: *const Model, al: Allocator, g: Grid, out: *std.ArrayList(Numbered)) Allocator.Error!void {
+        if (g.fill) {
+            var ids: std.ArrayList(TileId) = .empty;
+            defer ids.deinit(al);
+            try m.gridTiles(al, g, &ids);
+            var n: u32 = 0;
+            for (ids.items) |t| if (!m.prototypeOf(t).spacer) {
+                n += 1;
+                try out.append(al, .{ .tile = t, .n = n });
+            };
+            return;
         }
-        // Spacers hold no content: they take no number.
-        var n = start;
-        for (out.items[start..]) |t| if (!m.prototypeOf(t).spacer) {
-            out.items[n] = t;
+        for (g.instances.items) |inst| {
+            if (m.tileIndex(inst.tile) == null or m.tileConst(inst.tile).removed or inst.loose != null) continue;
+            if (m.prototypeOf(inst.tile).spacer) continue;
+            // Holes show no text: numbered, but given none.
+            const hole = for (g.stamps.items) |st| {
+                if (st.id == inst.stamp) break st.role == .hole;
+            } else false;
+            if (hole) continue;
+            try out.append(al, .{ .tile = inst.tile, .n = inst.row * g.shape.cols + inst.col + 1 });
+        }
+    }
+
+    /// The tiles in parent `pi`'s tracks with their numbers, into `out`.
+    fn trackNumbers(m: *const Model, al: Allocator, pi: Parent, out: *std.ArrayList(Numbered)) Allocator.Error!void {
+        var n: u32 = 0;
+        for (0..m.regionsIn(pi).len) |ri| for (m.ownItems(pi, ri)) |item| if (item.tileOf()) |t| {
+            if (m.tileIndex(t) == null or m.tileConst(t).removed or m.prototypeOf(t).spacer) continue;
             n += 1;
+            try out.append(al, .{ .tile = t, .n = n });
         };
-        out.shrinkRetainingCapacity(n);
     }
 
     /// The text grid cell `row`, `col` of sheet `si` shows: a formula's
@@ -8224,30 +8245,29 @@ pub const Model = struct {
     /// reads (past the sheet: empty).
     fn syncSequenceSlots(m: *Model) Error!void {
         const al = m.arena.child_allocator;
-        var list: std.ArrayList(TileId) = .empty;
+        var list: std.ArrayList(Numbered) = .empty;
         defer list.deinit(al);
         for (0..m.parentCount()) |k| {
             const pi = m.parentAt(k);
             for (m.gridsIn(pi)) |g| {
                 list.clearRetainingCapacity();
-                try m.sequenceOf(al, .{ .grid = g }, &list);
+                try m.gridNumbers(al, g, &list);
                 try m.writeSequenceSlots(al, list.items);
             }
-            for (0..m.regionsIn(pi).len) |ri| {
-                list.clearRetainingCapacity();
-                try m.sequenceOf(al, .{ .track = .{ .parent = pi, .region = ri } }, &list);
-                try m.writeSequenceSlots(al, list.items);
-            }
+            list.clearRetainingCapacity();
+            try m.trackNumbers(al, pi, &list);
+            try m.writeSequenceSlots(al, list.items);
         }
     }
 
-    fn writeSequenceSlots(m: *Model, al: Allocator, tiles: []const TileId) Error!void {
-        for (tiles, 1..) |t, n| {
+    fn writeSequenceSlots(m: *Model, al: Allocator, tiles: []const Numbered) Error!void {
+        for (tiles) |x| {
+            const t = x.tile;
             const back_tracks: []const TileTrack = if (m.backOf(t)) |bp| bp.tracks else &.{};
             for ([_][]const TileTrack{ m.prototypeOf(t).tracks, back_tracks }) |list| for (list) |tt| {
                 const sc = tt.sequence orelse continue;
                 const si = m.sheetIndex(sc.sheet) orelse continue;
-                const c = sc.cellFor(@intCast(n));
+                const c = sc.cellFor(x.n);
                 const text = try m.sheetCellShown(al, si, c.row, c.col);
                 defer al.free(text);
                 const now = try m.tileTrackText(al, t, tt.id);
