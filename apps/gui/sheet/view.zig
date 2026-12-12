@@ -716,7 +716,9 @@ pub fn sheetView(v: u8) void {
     {
         const head_fill = app.colors.titlebar;
         const lit_fill = head_fill.lerp(focus, 0.3);
-        const ink = app.colors.ink.opacity(0.7);
+        // Light guides; those of the selection in the ink.
+        const ink = app.colors.chrome_muted.opacity(0.7);
+        const lit_ink = app.colors.ink.opacity(0.8);
         const top: dvui.Rect.Physical = .{ .x = rs.r.x, .y = rs.r.y, .w = rs.r.w, .h = head_h * s };
         top.fill(.{}, .{ .color = .{ .color = head_fill } });
         {
@@ -729,7 +731,7 @@ pub fn sheetView(v: u8) void {
                 const lit = if (blk) |b| c >= b.col and c < b.col + b.cols else false;
                 if (lit) r.fill(.{}, .{ .color = .{ .color = lit_fill } });
                 line(x0 + w, rs.r.y, x0 + w, rs.r.y + head_h * s, s, app.colors.edge.opacity(0.3));
-                drawText(addr_font, layout.model.Model.columnLetters(a, c) catch "", r, s, 0.5, r, ink);
+                drawText(addr_font, layout.model.Model.columnLetters(a, c) catch "", r, s, 0.5, r, if (lit) lit_ink else ink);
             }
         }
         const left: dvui.Rect.Physical = .{ .x = rs.r.x, .y = oy, .w = addr_w * s, .h = cells_clip.h };
@@ -745,7 +747,7 @@ pub fn sheetView(v: u8) void {
                 if (lit) rr.fill(.{}, .{ .color = .{ .color = lit_fill } });
                 line(rs.r.x, y0 + h, rs.r.x + addr_w * s, y0 + h, s, app.colors.edge.opacity(0.3));
                 var nb: [16]u8 = undefined;
-                drawText(addr_font, std.fmt.bufPrint(&nb, "{d}", .{r + 1}) catch "", rr, s, 0.5, rr, ink);
+                drawText(addr_font, std.fmt.bufPrint(&nb, "{d}", .{r + 1}) catch "", rr, s, 0.5, rr, if (lit) lit_ink else ink);
             }
         }
         line(ox, rs.r.y, ox, rs.r.y + rs.r.h, s, app.colors.edge.opacity(0.4));
