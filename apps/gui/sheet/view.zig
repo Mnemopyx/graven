@@ -718,7 +718,7 @@ pub fn sheetView(v: u8) void {
         const lit_fill = head_fill.lerp(focus, 0.3);
         // Light guides; those of the selection in the ink.
         const ink = app.colors.chrome_muted.opacity(0.7);
-        const lit_ink = app.colors.ink.opacity(0.8);
+        const lit_ink = dvui.themeGet().color(.window, .text);
         const top: dvui.Rect.Physical = .{ .x = rs.r.x, .y = rs.r.y, .w = rs.r.w, .h = head_h * s };
         top.fill(.{}, .{ .color = .{ .color = head_fill } });
         {
