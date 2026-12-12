@@ -12,9 +12,6 @@ const sheet_view = @import("sheet/root.zig");
 const manufacture_view = @import("manufacture_view.zig");
 const style_props = @import("style_props.zig");
 const doc = @import("doc.zig");
-const sketch_draw = @import("sketch/draw.zig");
-const sketch_mode = @import("sketch/mode.zig");
-const sketch_palette = @import("sketch/palette.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
@@ -23,6 +20,8 @@ const canvas_select = @import("canvas_select.zig");
 const app = @import("main.zig");
 const tracks_edit = @import("tracks_edit.zig");
 const flow_view = @import("flow/root.zig");
+const sketch_draw = @import("sketch/draw.zig");
+const sketch_pick = @import("sketch/pick.zig");
 
 /// Whether the rulers are shown (a preference, `view.rulers`).
 pub var show_rulers: bool = false;
@@ -304,7 +303,7 @@ fn drawArrayConstruction(area: dvui.Rect.Physical, pi: Parent, s: *const skl.Ske
     for (s.geometry.items) |g| {
         if (g.removed) continue;
         switch (g.kind) {
-            .point => |p| if (sel) sketch_draw.skDot(toPx(area, pi, at, sketch_mode.skVal(s, p)), 2 * px, colour),
+            .point => |p| if (sel) sketch_draw.skDot(toPx(area, pi, at, sketch_pick.skVal(s, p)), 2 * px, colour),
             .segment, .circle, .arc, .ellipse, .bezier, .polar_grid, .tessellation => {
                 var segs: std.ArrayList(geom.Segment) = .empty;
                 s.appendSegments(a, g, &segs) catch return;
@@ -1230,7 +1229,7 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
         if (p.cutout) |cs| {
             for (cs) |ct| {
                 var pts: std.ArrayList(geom.Point) = .empty;
-                for (ct.segments) |seg| app.flatten(a, &pts, seg, sketch_palette.figure_tol) catch {};
+                for (ct.segments) |seg| app.flatten(a, &pts, seg, layout.model.figure_tolerance) catch {};
                 cut.append(a, pts.items) catch return null;
             }
             if (p.stroke == null) continue;
@@ -1241,7 +1240,7 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
     }
     var g = f;
     g.paths = inked.items;
-    const shapes = layout.figure.ink(a, g, sketch_palette.figure_tol) catch return null;
+    const shapes = layout.figure.ink(a, g, layout.model.figure_tolerance) catch return null;
     const fills = a.alloc(layout.art.Fill, shapes.len) catch return null;
     const tris = a.alloc([]const [3]geom.Point, shapes.len) catch return null;
     for (shapes, fills, tris) |sh, *c, *t| {
@@ -1252,17 +1251,17 @@ fn trisOfFigure(f: layout.figure.Figure) ?FigureTris {
         const lines = a.alloc([]const geom.Point, sh.outline.wires.len) catch return null;
         for (sh.outline.wires, lines) |ct, *l| {
             var pts: std.ArrayList(geom.Point) = .empty;
-            for (ct.segments) |seg| app.flatten(a, &pts, seg, sketch_palette.figure_tol) catch {};
+            for (ct.segments) |seg| app.flatten(a, &pts, seg, layout.model.figure_tolerance) catch {};
             l.* = pts.items;
         }
-        const region = geom.fill.nonzero(a, lines, sketch_palette.figure_tol * 0.1) catch {
+        const region = geom.fill.nonzero(a, lines, layout.model.figure_tolerance * 0.1) catch {
             t.* = &.{};
             continue;
         };
         t.* = region.triangles;
     }
     // Its bounds are its whole ink's, as placement measures them.
-    const bounds = if (cut.items.len == 0) layout.figure.inkBounds(shapes) else layout.figure.inkBounds(layout.figure.ink(a, f, sketch_palette.figure_tol) catch return null);
+    const bounds = if (cut.items.len == 0) layout.figure.inkBounds(shapes) else layout.figure.inkBounds(layout.figure.ink(a, f, layout.model.figure_tolerance) catch return null);
     return .{ .paths = f.paths.ptr, .bounds = bounds, .fills = fills, .tris = tris, .cutouts = cut.items };
 }
 

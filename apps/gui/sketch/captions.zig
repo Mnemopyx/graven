@@ -1,0 +1,97 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const platform = @import("graven_platform");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const icons = @import("../icons.zig");
+const docviews = @import("../views.zig");
+const i18n = @import("../i18n.zig");
+const camera3d = @import("../view3d/camera3d.zig");
+const samples = @import("../samples.zig");
+const style_props = @import("../style_props.zig");
+const doc = @import("../doc.zig");
+const geom = layout.geom;
+const Boundary = geom.path.Path;
+const Parent = layout.model.Parent;
+const ObjectId = layout.model.ObjectId;
+const strokefont = geom.strokefont;
+const SkTool = @import("tools.zig").SkTool;
+const app = @import("../main.zig");
+const tracks_edit = @import("../tracks_edit.zig");
+const canvas_pointer = @import("../canvas_pointer.zig");
+const canvas_grids = @import("../canvas_grids.zig");
+const canvas_dims = @import("../canvas_dims.zig");
+const flow_view = @import("../flow/root.zig");
+const sketch_session = @import("session.zig");
+const sketch_select = @import("select.zig");
+const skl = layout.model.sketch_;
+const Tags = layout.tags.Tags;
+const pad_colour = layout.fab.stock_colour;
+
+/// What a caption may be added to: the one selected point (on a side, a
+/// circle or an arc), or the one selected side or curve (which
+/// `addCaption` checks).
+pub fn skCaptionFrom() ?skl.caption.From {
+    const picks = sketch_select.skEffective(dvui.currentWindow().arena());
+    if (picks.len != 1) return null;
+    return switch (picks[0]) {
+        .point => |r| .{ .point = r },
+        .curve => |g| blk: {
+            const it = sketch_session.skItem() orelse break :blk null;
+            if (g >= it.sketch.geometry.items.len) break :blk null;
+            break :blk switch (it.sketch.geometry.items[g].kind) {
+                .segment, .circle, .arc => .{ .curve = g },
+                else => null,
+            };
+        },
+        else => null,
+    };
+}
+
+/// The sketch view being edited, by ID.
+fn skViewId() ?layout.model.ObjectId {
+    const r = doc.sketch_edit orelse return null;
+    if (r.space >= doc.state.model.spaces.items.len) return null;
+    const sid = doc.state.model.sketches.items[r.sketch].id;
+    for (doc.state.model.spaces.items[r.space].sketch_views.items) |v| {
+        if (v.sketch == sid and v.at.x == r.at.x and v.at.y == r.at.y) return v.id;
+    }
+    return null;
+}
+
+/// Add caption: a leader from the selected point and a track of text held
+/// to its end; the sketch is left, the cursor waiting in the track.
+pub fn skAddCaption() void {
+    const p = skCaptionFrom() orelse {
+        app.tell("Add caption: select a point on a side or curve, or a side or curve. ");
+        return;
+    };
+    const view = skViewId() orelse {
+        app.tell("A caption needs the sketch placed on a canvas or panel: this one is only being defined. ");
+        return;
+    };
+    const key = app.mergeKey(.{ "caption", view, std.meta.activeTag(p), doc.state.model.revision });
+    const style = app.labelStyleIn(key) catch {
+        app.tell("Add caption: no text style for it. ");
+        return;
+    };
+    // A style just made is not set up until the next frame: the face's
+    // pitch at the Label style's 3 mm caps meanwhile.
+    const pitch = app.styleLinePitch(style) orelse app.styleLinePitch(null) orelse {
+        app.tell("Add caption: no text style for it. ");
+        return;
+    };
+    const cap = app.actM(key, .addCaption, .{ view, p, style, pitch, 30 }) catch |err| {
+        app.tell(if (err == error.NotOnACurve) "A caption goes on a side, a circle or an arc, or a point on one. " else "The caption could not be added. ");
+        return;
+    };
+    // Its text in the caption's style, with no paragraph style, so the
+    // track's alignment (toward the leader) holds.
+    if (doc.state.model.trackFlow(cap.parent, cap.region)) |fl| {
+        const tid = style_props.defaultTemplate() catch null;
+        if (tid) |t| _ = doc.hist.join(&doc.state.model, .setFlowStyle, .{ fl.id, style, @as(?layout.model.ParaId, null), @as(?layout.model.Leading, null), t }) catch {};
+    }
+    sketch_session.leaveSketch();
+    doc.state.context = .{ .region = .{ .parent = cap.parent, .region = cap.region } };
+    doc.track_cursor = .{ .parent = cap.parent, .region = cap.region, .index = 0 };
+}

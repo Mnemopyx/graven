@@ -87,16 +87,33 @@ const browser_pane = @import("browser_pane.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
-const sketch_draw = @import("sketch/draw.zig");
-const sketch_mode = @import("sketch/mode.zig");
-const sketch_ops = @import("sketch/ops.zig");
-const sketch_palette = @import("sketch/palette.zig");
 const canvas_dims = @import("canvas_dims.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
 const canvas_select = @import("canvas_select.zig");
 const tracks_edit = @import("tracks_edit.zig");
 const flow_view = @import("flow/root.zig");
+const sketch_session = @import("sketch/session.zig");
+const sketch_ribbon = @import("sketch/ribbon.zig");
+const sketch_draw = @import("sketch/draw.zig");
+const sketch_tools = @import("sketch/tools.zig");
+const part_design = @import("view3d/part_design.zig");
+const refs3d = @import("refs3d.zig");
+const figure_props = @import("figure_props.zig");
+const tile_sketch = @import("tile_sketch.zig");
+const sketch_pick = @import("sketch/pick.zig");
+const sketch_place = @import("sketch/place.zig");
+const sketch_make = @import("sketch/make.zig");
+const sketch_constrain = @import("sketch/constrain.zig");
+const sketch_select = @import("sketch/select.zig");
+const sketch_drag = @import("sketch/drag.zig");
+const sketch_ink = @import("sketch/ink.zig");
+const sketch_paths = @import("sketch/paths.zig");
+const sketch_captions = @import("sketch/captions.zig");
+const sketch_events = @import("sketch/events.zig");
+const sketch_properties = @import("sketch/properties.zig");
+const sketch_external = @import("sketch/external.zig");
+const sketch_on_canvas = @import("sketch/on_canvas.zig");
 /// What the GUI tests drive Graven through (apps/gui/test_api.zig).
 pub const testing_api = test_api.testing_api;
 
@@ -732,7 +749,7 @@ fn closePart(j: usize) void {
     if (j >= doc.open_parts.items.len) return;
     doc.switchPart(j);
     const id = doc.curPartId();
-    if (doc.sketch_edit != null) sketch_mode.leaveSketch();
+    if (doc.sketch_edit != null) sketch_session.leaveSketch();
     dropPartState();
     const rec = doc.open_parts.orderedRemove(j);
     doc.state.gpa.destroy(rec);
@@ -871,7 +888,7 @@ fn partStartChooser(active: bool) void {
     var ub: [64]u8 = undefined;
     const sub = std.fmt.bufPrint(&ub, "A workspace for panels and text, in {s}", .{doc.state.model.units.symbol()}) catch "";
     if (startRow(.file_plus, "Canvas", sub, "C", 101, false, "")) startPartCanvas(doc.state.model.units);
-    if (startRow(.file_plus, "Sketch", "Construction geometry, then ink, in its own tab", "S", 102, false, "")) sketch_mode.newDrawing();
+    if (startRow(.file_plus, "Sketch", "Construction geometry, then ink, in its own tab", "S", 102, false, "")) sketch_session.newDrawing();
 }
 
 /// C and S while an empty part's view is active.
@@ -881,7 +898,7 @@ fn partStartKeys(wd: *dvui.WidgetData) void {
         const inv = keymap.match1(e, kmode("part-start")) orelse continue;
         switch (inv.action) {
             kact("part-start.canvas") => startPartCanvas(doc.state.model.units),
-            kact("part-start.sketch") => sketch_mode.newDrawing(),
+            kact("part-start.sketch") => sketch_session.newDrawing(),
             else => continue,
         }
         e.handle(@src(), wd);
@@ -3536,18 +3553,18 @@ fn frame() !dvui.App.Result {
         if (platform.env("GRAVEN_PART") == null) env_part_done = true;
         if (!env_part_done and env_sheet_frames >= 20 and activeKind() == .canvas and !doc.state.model.isEmptyPart() and doc.state.placed_rev == doc.state.model.revision) {
             env_part_done = true;
-            sketch_mode.partDemo();
+            part_design.partDemo();
         }
         if (!env_part_done) dvui.refresh(null, @src(), null);
     }
-    if (!sketch_mode.env_export_mesh_done and env_part_done) {
+    if (!part_design.env_export_mesh_done and env_part_done) {
         if (platform.env("GRAVEN_EXPORT_MESH")) |f| {
             if (doc.state.placed_rev == doc.state.model.revision) {
-                sketch_mode.env_export_mesh_done = true;
+                part_design.env_export_mesh_done = true;
                 exportMesh(f);
                 std.debug.print("GRAVEN_EXPORT_MESH: {s}\n", .{doc.state.status});
             } else dvui.refresh(null, @src(), null);
-        } else sketch_mode.env_export_mesh_done = true;
+        } else part_design.env_export_mesh_done = true;
     }
     // GRAVEN_PLAN_CHECK=1: the last plan opened in a manufacturing view
     // (from above) and checked, once its panels are laid out.
@@ -3604,27 +3621,27 @@ fn frame() !dvui.App.Result {
     }
     if (doc.close_home) |h| {
         doc.close_home = null;
-        sketch_mode.closeSpaceViewports(h);
+        sketch_session.closeSpaceViewports(h);
     }
     if (doc.delete_sketch != .none) {
         const id = doc.delete_sketch;
         doc.delete_sketch = .none;
-        sketch_mode.deleteSketchNow(id);
+        sketch_session.deleteSketchNow(id);
     }
-    if (sketch_mode.new_drawing) {
-        sketch_mode.new_drawing = false;
-        sketch_mode.newSketchInOwnSpace();
-        sketch_mode.followHome();
+    if (sketch_session.new_drawing) {
+        sketch_session.new_drawing = false;
+        sketch_session.newSketchInOwnSpace();
+        sketch_session.followHome();
     }
     if (doc.sample_edit_home) |home| {
         doc.sample_edit_home = null;
-        sketch_mode.openHome(home);
-        sketch_mode.followHome();
+        sketch_session.openHome(home);
+        sketch_session.followHome();
         // The deck's card face: its picture chosen.
-        if (samples.sample_pick_picture) if (sketch_mode.skItem()) |it| {
+        if (samples.sample_pick_picture) if (sketch_session.skItem()) |it| {
             samples.sample_pick_picture = false;
             const pics = skl.library.pictures(it.sketch, dvui.currentWindow().arena()) catch &.{};
-            if (pics.len > 0) sketch_draw.skSelectObject(it.sketch, pics[0], false, null);
+            if (pics.len > 0) sketch_select.skSelectObject(it.sketch, pics[0], false, null);
         };
     }
     if (samples.sample_keycap_sketch) {
@@ -3633,25 +3650,25 @@ fn frame() !dvui.App.Result {
         // external geometry, the top chosen (Properties shows the object
         // and the faces to add).
         samples.sample_keycap_sketch = false;
-        sketch_mode.newSketchInOwnSpace();
-        sketch_mode.followHome();
+        sketch_session.newSketchInOwnSpace();
+        sketch_session.followHome();
         if (doc.sketch_edit != null) if (doc.state.model.reference3dByName("DSA 1u")) |ri| {
-            sketch_palette.sk_ext_ref = ri;
-            if (sketch_palette.refFaces(ri)) |faces| {
-                const ups = sketch_palette.upFaces(dvui.currentWindow().arena(), faces);
+            sketch_external.sk_ext_ref = ri;
+            if (sketch_external.refFaces(ri)) |faces| {
+                const ups = sketch_external.upFaces(dvui.currentWindow().arena(), faces);
                 if (ups.len > 0) {
                     // The foot as construction; the dish (one closed
                     // path) as the sketch's profile.
-                    sketch_mode.sk_construction = true;
-                    sketch_palette.skAddExternalFace(ups[ups.len - 1]);
-                    sketch_mode.sk_construction = false;
+                    sketch_tools.sk_construction = true;
+                    sketch_external.skAddExternalFace(ups[ups.len - 1]);
+                    sketch_tools.sk_construction = false;
                     const dish = for (ups) |fi| {
                         if (faces[fi].surface == .sphere) break fi;
                     } else ups[0];
-                    sketch_palette.skAddExternalFace(dish);
-                    if (sketch_mode.skItem()) |it| {
+                    sketch_external.skAddExternalFace(dish);
+                    if (sketch_session.skItem()) |it| {
                         const n = it.sketch.geometry.items.len;
-                        if (n > 0) sketch_draw.skClickSelect(.{ .curve = @intCast(n - 1) }, false);
+                        if (n > 0) sketch_select.skClickSelect(.{ .curve = @intCast(n - 1) }, false);
                     }
                 }
             }
@@ -3661,12 +3678,12 @@ fn frame() !dvui.App.Result {
         if (samples.sample_keycap_tile) if (doc.sketch_edit) |r| {
             samples.sample_keycap_tile = false;
             const index = r.sketch;
-            sketch_mode.finishSketch();
+            sketch_session.finishSketch();
             for (doc.state.model.prototypes.items) |pr| if (std.mem.eql(u8, pr.name, "key")) {
                 if (act(.applySketch, .{ pr.id, index, "", "", geom.Point{ .x = 0, .y = 0 } })) {
                     actV(.setPrototypeSketchCentred, .{ pr.id, true });
                     doc.state.context = .{ .prototype = pr.id };
-                } else |err| tell(sketch_palette.applyError(err));
+                } else |err| tell(tile_sketch.applyError(err));
                 break;
             };
         };
@@ -3674,11 +3691,11 @@ fn frame() !dvui.App.Result {
     ref_planes.samplePoll();
     if (samples.sample_sketch_space) {
         samples.sample_sketch_space = false;
-        sketch_mode.newSketchInOwnSpace();
-        sketch_mode.followHome();
+        sketch_session.newSketchInOwnSpace();
+        sketch_session.followHome();
         if (doc.sketch_edit != null) {
-            _ = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 12 } });
-            _ = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5 } });
+            _ = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 12 } });
+            _ = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 0 }, .r = 5 } });
         }
     }
     if (samples.sample_objects) {
@@ -3687,20 +3704,20 @@ fn frame() !dvui.App.Result {
         // Properties shows the object (GRAVEN_OBJECT_SIDES: its sides then
         // changed, as from Properties).
         samples.sample_objects = false;
-        sketch_mode.newSketchInOwnSpace();
-        sketch_mode.followHome();
+        sketch_session.newSketchInOwnSpace();
+        sketch_session.followHome();
         if (doc.sketch_edit != null) {
-            if (sketch_mode.skEdit(.{ .polygon = .{ .c = .{ .x = -18, .y = 0 }, .corner = .{ .x = -18, .y = 12 }, .sides = 5 } })) |side| sketch_draw.skClickSelect(.{ .curve = side }, false);
-            _ = sketch_mode.skEdit(.{ .array = .{ .polar = true, .at = .{ .x = 18, .y = 0 }, .to = .{ .x = 18, .y = 12 }, .cols = 8, .rows = 2 } });
+            if (sketch_session.skEdit(.{ .polygon = .{ .c = .{ .x = -18, .y = 0 }, .corner = .{ .x = -18, .y = 12 }, .sides = 5 } })) |side| sketch_select.skClickSelect(.{ .curve = side }, false);
+            _ = sketch_session.skEdit(.{ .array = .{ .polar = true, .at = .{ .x = 18, .y = 0 }, .to = .{ .x = 18, .y = 12 }, .cols = 8, .rows = 2 } });
             if (platform.env("GRAVEN_OBJECT_SIDES")) |v| {
                 const n = std.fmt.parseFloat(f64, v) catch 5;
-                if (sketch_mode.skItem()) |it| if (skSelectedObject(it)) |obj| {
-                    _ = sketch_mode.skEdit(.{ .object_prop = .{ .object = obj, .name = "sides", .value = n } });
+                if (sketch_session.skItem()) |it| if (skSelectedObject(it)) |obj| {
+                    _ = sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "sides", .value = n } });
                 };
                 doc.sk_sel.clearRetainingCapacity();
-                if (sketch_mode.skItem()) |it| for (it.sketch.geometry.items, 0..) |g, gi| {
+                if (sketch_session.skItem()) |it| for (it.sketch.geometry.items, 0..) |g, gi| {
                     if (!g.removed and g.kind == .segment and !g.construction and skl.composite.objectOf(it.sketch, @intCast(gi)) != null) {
-                        sketch_draw.skClickSelect(.{ .curve = @intCast(gi) }, false);
+                        sketch_select.skClickSelect(.{ .curve = @intCast(gi) }, false);
                         break;
                     }
                 };
@@ -3756,7 +3773,7 @@ fn frame() !dvui.App.Result {
     // was taken back).
     if (new_sketch_pending) {
         new_sketch_pending = false;
-        if (new_sketch_on) |pi| sketch_mode.newSketchOnFace(pi) else sketch_mode.newSketchInOwnSpace();
+        if (new_sketch_on) |pi| part_design.newSketchOnFace(pi) else sketch_session.newSketchInOwnSpace();
         new_sketch_on = null;
     }
     if (flow_view.view.open_flow_pending) |id| {
@@ -3765,7 +3782,7 @@ fn frame() !dvui.App.Result {
     }
     if (open_sketch_pending) |ski| {
         open_sketch_pending = null;
-        if (act(.homeSpace, .{ski})) |home| sketch_mode.openHome(home) else |_| tell("The sketch's own space was not made. ");
+        if (act(.homeSpace, .{ski})) |home| sketch_session.openHome(home) else |_| tell("The sketch's own space was not made. ");
     }
     if (samples.sample_wires) {
         samples.sample_wires = false;
@@ -3801,7 +3818,7 @@ fn frame() !dvui.App.Result {
             }
         }
     };
-    sketch_ops.skPruneSelection();
+    sketch_select.skPruneSelection();
     ghost_pane.fieldsFollowTheme();
     const frame_start: std.Io.Timestamp = .now(dvui.io, .awake);
     defer {
@@ -3922,7 +3939,7 @@ fn frame() !dvui.App.Result {
                 samples.sample_circles = true;
             } else if (std.mem.eql(u8, which, "arcs")) {
                 samples.sample_arcs = true;
-            } else if (std.mem.eql(u8, which, "columns")) samples.loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) samples.loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) sketch_mode.loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) samples.loadShapesSample() catch {};
+            } else if (std.mem.eql(u8, which, "columns")) samples.loadColumnsSample() catch {} else if (std.mem.eql(u8, which, "columns-free")) samples.loadColumnsSampleWith(false) catch {} else if (std.mem.eql(u8, which, "flow-turned")) samples.loadFlowTurned() catch {} else if (std.mem.eql(u8, which, "typography")) loadTypography() catch {} else if (std.mem.eql(u8, which, "shapes")) samples.loadShapesSample() catch {};
         }
         // GRAVEN_GUIDE_CHAPTER=n: the board-game guide's nth chapter
         // started (its project made), the Guide pane open.
@@ -3943,7 +3960,7 @@ fn frame() !dvui.App.Result {
         // the context.
         if (platform.env("GRAVEN_FIGURE")) |path| {
             if (canvas_prompt) createCanvas(.mm);
-            sketch_palette.importFigure(path);
+            figure_props.importFigure(path);
         }
         // GRAVEN_IMAGE=file.png: that image placed as a reference image,
         // made the context.
@@ -5232,8 +5249,8 @@ fn fileChosen(kind: FilePromptKind, path: []const u8) void {
         .import_text => importText(path),
         .import_sheet => sheet_view.importSheet(path),
         .import_colours => importColours(path),
-        .import_figure => sketch_palette.importFigure(path),
-        .replace_figure => sketch_palette.replaceFigureFrom(path),
+        .import_figure => figure_props.importFigure(path),
+        .replace_figure => figure_props.replaceFigureFrom(path),
         .open_profile => {
             screen_profile.set(.file, path);
             reloadScreenProfile();
@@ -5632,7 +5649,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
         },
         kact("panes.layout-reset") => resetLayout(),
         kact("file.new") => leave(.new_canvas),
-        kact("file.new-drawing") => sketch_mode.newDrawing(),
+        kact("file.new-drawing") => sketch_session.newDrawing(),
         kact("file.new-sheet") => if (!canvas_prompt) sheet_view.newWorksheet(),
         kact("file.open") => leave(.open),
         kact("file.close-part") => if (!canvas_prompt) leave(.close_part),
@@ -5657,17 +5674,17 @@ pub fn runAction(inv: keymap.Invocation) bool {
         },
         kact("tool.pad") => {
             if (canvas_prompt) return false;
-            sketch_mode.partPad();
+            part_design.partPad();
             return true;
         },
         kact("tool.pocket") => {
             if (canvas_prompt) return false;
-            sketch_mode.partPocket(inv.arg == 1);
+            part_design.partPocket(inv.arg == 1);
             return true;
         },
         kact("tool.round-edges") => {
             if (canvas_prompt) return false;
-            sketch_mode.partRoundEdges(inv.arg == 1);
+            part_design.partRoundEdges(inv.arg == 1);
             return true;
         },
         kact("view.depth") => {
@@ -5678,9 +5695,9 @@ pub fn runAction(inv: keymap.Invocation) bool {
                 camera3d.switchDepth(vl.active);
                 return true;
             }
-            return sketch_mode.otherViewport(true);
+            return part_design.otherViewport(true);
         },
-        kact("view.depth-beside") => return sketch_mode.otherViewport(true),
+        kact("view.depth-beside") => return part_design.otherViewport(true),
         kact("view.reference-plane") => {
             if (!vl.views[vl.active].solid) return false;
             if (!(openCanvas() and doc.shown_space < doc.state.model.spaces.items.len)) return false;
@@ -5807,7 +5824,7 @@ fn redo() void {
 /// the context, the selection and the flow cursor fall back to what still
 /// exists.
 fn afterHistory() void {
-    sketch_ops.skPruneSelection();
+    sketch_select.skPruneSelection();
     doc.selection.clearRetainingCapacity();
     doc.track_cursor = null;
     doc.state.moving = null;
@@ -5895,7 +5912,7 @@ const Prefs = struct {
     snap_objects: bool,
     rulers: bool,
     developer: bool,
-    sk_auto: sketch_mode.SkAuto,
+    sk_auto: sketch_place.SkAuto,
     boundary_mode: bool,
     canvas_theme: canvas_theme.Theme,
     construction: construction_style.Style,
@@ -5924,7 +5941,7 @@ var saved_prefs: ?Prefs = null;
 fn currentPrefs() Prefs {
     var name: [40]u8 = @splat(0);
     @memcpy(name[0..layout_name.len], layout_name);
-    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .rulers = canvas_grids.show_rulers, .developer = maturity.on, .sk_auto = sketch_mode.sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
+    return .{ .units = last_units, .show_construction = show_construction, .grid = grid_mode, .snap_grid = snap_grid, .snap_objects = snap_objects, .rulers = canvas_grids.show_rulers, .developer = maturity.on, .sk_auto = sketch_place.sk_auto, .boundary_mode = boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
 }
 
 /// Reads the config files and applies what they set; what they leave out
@@ -5993,16 +6010,16 @@ fn loadPrefs() void {
         maturity.on = v.boolean;
     };
     if (ps.get("sketch.auto_coincide")) |v| if (v == .boolean) {
-        sketch_mode.sk_auto.coincide = v.boolean;
+        sketch_place.sk_auto.coincide = v.boolean;
     };
     if (ps.get("sketch.auto_on_curve")) |v| if (v == .boolean) {
-        sketch_mode.sk_auto.on_curve = v.boolean;
+        sketch_place.sk_auto.on_curve = v.boolean;
     };
     if (ps.get("sketch.auto_level")) |v| if (v == .boolean) {
-        sketch_mode.sk_auto.level = v.boolean;
+        sketch_place.sk_auto.level = v.boolean;
     };
     if (ps.get("sketch.auto_level_percent")) |v| if (tomlFloat(v)) |f| {
-        sketch_mode.sk_auto.level_pct = std.math.clamp(f, 0, 50);
+        sketch_place.sk_auto.level_pct = std.math.clamp(f, 0, 50);
     };
     if (ps.get("flow_editor.face")) |v| if (v == .string) if (v.string.len > 0 and v.string.len <= flow_view.view.flow_editor_face_buf.len) {
         @memcpy(flow_view.view.flow_editor_face_buf[0..v.string.len], v.string);
@@ -7605,8 +7622,8 @@ pub fn revealBox() ?geom.Box {
 /// What sketch `si` drawn with its origin at `at` occupies (a sketch with
 /// nothing drawn: its origin).
 fn sketchUseBox(si: usize, at: geom.Point) geom.Box {
-    const it = sketch_mode.SkPlace.of(si, at) orelse return canvas_grids.pointBox(at);
-    return sketch_mode.sketchBox(it) orelse canvas_grids.pointBox(at);
+    const it = sketch_session.SkPlace.of(si, at) orelse return canvas_grids.pointBox(at);
+    return sketch_on_canvas.sketchBox(it) orelse canvas_grids.pointBox(at);
 }
 
 /// A use of a definition in a space, and what it occupies there.
@@ -9445,7 +9462,7 @@ var new_sketch_on: ?usize = null;
 /// at the next frame's start.
 pub var open_sketch_pending: ?usize = null;
 fn canvas(active: bool, view: u8) void {
-    if (active) sketch_mode.followHome();
+    if (active) sketch_session.followHome();
     var box = dvui.box(@src(), .{}, .{ .expand = .both, .background = true, .color_fill = .{ .color = colors.desk }, .id_extra = view });
     defer box.deinit();
     const area = box.data().contentRectScale().r;
@@ -9622,7 +9639,7 @@ fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
         drawChecks(area, null, null);
     }
     if (open) drawFrameBound(area);
-    if (open) sketch_draw.drawSketches(area);
+    if (open) sketch_on_canvas.drawSketches(area);
     drawProblems(area);
 }
 
@@ -10454,7 +10471,7 @@ pub var xf_drag: ?struct { start: geom.Point, xf: geom.Transform, pivot: geom.Po
 /// about, a ring with a cross (the owner, 2026-11-29: its centre unless
 /// another point is chosen; a click without a drag chooses one).
 fn drawPivot(area: dvui.Rect.Physical) void {
-    const on = if (doc.sketch_edit != null) sketch_mode.sk_xf else doc.state.tool == .transform;
+    const on = if (doc.sketch_edit != null) sketch_tools.sk_xf else doc.state.tool == .transform;
     if (!on) return;
     const t = xfTarget() orelse return;
     const ns = dvui.windowNaturalScale();
@@ -10476,11 +10493,11 @@ fn drawPivot(area: dvui.Rect.Physical) void {
 /// point under the pointer (none: nothing changes); for line art, the
 /// place clicked.
 pub fn xfChoosePivot(at: geom.Point) void {
-    if (sketch_mode.skItem()) |it| {
+    if (sketch_session.skItem()) |it| {
         const obj = skSelectedObject(it) orelse return;
-        const t = sketch_mode.skTarget() orelse return;
+        const t = sketch_pick.skTarget() orelse return;
         switch (t.pick) {
-            .point => |r| if (sketch_mode.skEdit(.{ .object_pivot = .{ .object = obj, .point = r } }) != null) tell("Turns about the point clicked (Pivot at center in Properties goes back). "),
+            .point => |r| if (sketch_session.skEdit(.{ .object_pivot = .{ .object = obj, .point = r } }) != null) tell("Turns about the point clicked (Pivot at center in Properties goes back). "),
             else => {},
         }
         return;
@@ -10510,7 +10527,7 @@ pub fn xfChoosePivot(at: geom.Point) void {
 /// one that has a transform.
 pub fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.Affine } {
     // In the sketch editor: the object chosen there.
-    if (sketch_mode.skItem()) |it| {
+    if (sketch_session.skItem()) |it| {
         const obj = skSelectedObject(it) orelse return null;
         const g = it.sketch.groups.get(obj) catch return null;
         const lp = skl.library.pivotOf(it.sketch, dvui.currentWindow().arena(), obj) catch return null;
@@ -10544,12 +10561,12 @@ pub fn xfTarget() ?struct { xf: geom.Transform, pivot: geom.Point, local: geom.A
 
 /// Sets the chosen object's transform (one step per drag).
 fn setXfTarget(xf: geom.Transform) void {
-    if (sketch_mode.skItem()) |it| {
+    if (sketch_session.skItem()) |it| {
         const obj = skSelectedObject(it) orelse return;
-        const saved = sketch_ops.sk_edit_merge;
-        sketch_ops.sk_edit_merge = mergeKey(.{ "xfDrag", it.item.id, obj });
-        defer sketch_ops.sk_edit_merge = saved;
-        _ = sketch_mode.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } });
+        const saved = sketch_make.sk_edit_merge;
+        sketch_make.sk_edit_merge = mergeKey(.{ "xfDrag", it.item.id, obj });
+        defer sketch_make.sk_edit_merge = saved;
+        _ = sketch_session.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } });
         return;
     }
     switch (doc.state.context) {
@@ -13038,7 +13055,7 @@ fn snap(p: geom.Point) geom.Point {
 /// construction line, along it; to a crossing or a point, a ring; to the
 /// grid, a line across the canvas.
 fn drawSnapGuides(area: dvui.Rect.Physical) void {
-    const dragging = doc.engage_drag != null or doc.resize_drag != null or (doc.sel_press != null and doc.sel_press.?.moved) or doc.state.moving != null or (doc.state.drag != null and !band_drag) or (doc.sk_drag != null and doc.sk_drag.?.moved) or (sketch_mode.sk_pull != null and sketch_mode.sk_pull.?.moved) or (sketch_mode.sk_seg_drag != null and sketch_mode.sk_seg_drag.?.moved) or (sketch_mode.sk_path_drag != null and sketch_mode.sk_path_drag.?.moved);
+    const dragging = doc.engage_drag != null or doc.resize_drag != null or (doc.sel_press != null and doc.sel_press.?.moved) or doc.state.moving != null or (doc.state.drag != null and !band_drag) or (doc.sk_drag != null and doc.sk_drag.?.moved) or (sketch_drag.sk_pull != null and sketch_drag.sk_pull.?.moved) or (sketch_drag.sk_seg_drag != null and sketch_drag.sk_seg_drag.?.moved) or (sketch_drag.sk_path_drag != null and sketch_drag.sk_path_drag.?.moved);
     if (!dragging) {
         snap_guide = .{};
         return;
@@ -13108,7 +13125,7 @@ fn updateModeStack() void {
     } else if (doc.sketch_edit != null) {
         push(&st, &n, kmode("sketch"));
         push(&st, &n, kmode("view"));
-        if (sketch_mode.sk_summary) push(&st, &n, kmode("sketch.summary"));
+        if (sketch_draw.sk_summary) push(&st, &n, kmode("sketch.summary"));
     } else if (doc.panel_edit != null) {
         push(&st, &n, kmode("panel-edit"));
         push(&st, &n, kmode("view"));
@@ -13409,11 +13426,11 @@ fn offerLabel(b: keymap.R.Binding) []const u8 {
     }
     if (b.action == kact("sketch.tool.*")) {
         const n: u8 = @intCast(b.arg);
-        if (std.enums.fromInt(SkTool, n)) |tl| return sketch_palette.skToolName(tl);
+        if (std.enums.fromInt(SkTool, n)) |tl| return sketch_tools.skToolName(tl);
     }
     const name = keymap.R.actionName(b.action);
     // A constraint's key: its kind's label, as on the ribbon.
-    inline for (sketch_palette.sk_constrain_kinds) |k| if (k.key_action) |ka| if (b.action == kact(ka)) return ui_labels.of(k.id) orelse k.id;
+    inline for (sketch_ribbon.sk_constrain_kinds) |k| if (k.key_action) |ka| if (b.action == kact(ka)) return ui_labels.of(k.id) orelse k.id;
     if (b.action == kact("sketch.constraint.horizontal-vertical")) return ui_labels.get("sketch.constrain.horizontal-vertical");
     if (b.action == kact("sketch.constraint.radius-diameter")) return ui_labels.get("sketch.constrain.radius-diameter");
     return ui_labels.of(name) orelse name;
@@ -13707,11 +13724,11 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         // canvas's own (selects the track, or puts the cursor in its
         // text), as anywhere else.
         if (doc.sketch_edit != null) {
-            if (!sketch_draw.sketchLetsGo(e, area)) {
-                sketch_draw.sketchEvent(e, box, area);
+            if (!sketch_events.sketchLetsGo(e, area)) {
+                sketch_events.sketchEvent(e, box, area);
                 continue;
             }
-            sketch_mode.leaveSketch();
+            sketch_session.leaveSketch();
         }
         if (doc.panel_edit != null) {
             canvas_grids.panelEditEvent(e, box, area);
@@ -14795,7 +14812,7 @@ fn editGridSketch() bool {
         .panel => |pi| doc.state.model.spaceOf(pi),
     };
     for (doc.state.model.spaces.items[space].sketch_views.items, 0..) |v, k| if (v.sketch == g.sketch) {
-        sketch_mode.enterSketch(.{ .space = space, .index = k });
+        sketch_session.enterSketch(.{ .space = space, .index = k });
         return true;
     };
     tell("The array's sketch is not placed in this space. ");
@@ -14998,8 +15015,8 @@ fn pick(at: geom.Point) void {
     }
     if (viewUnder(at)) |v| doc.state.context = v;
     // A sketch, by its box; a second click on it soon after enters it.
-    if (sketch_mode.sketchUnder(at)) |sr| {
-        sketch_mode.pickSketch(sr);
+    if (sketch_on_canvas.sketchUnder(at)) |sr| {
+        sketch_on_canvas.pickSketch(sr);
         if (doc.sketch_edit != null) return;
     }
     for (0..doc.state.model.parentCount()) |k| {
@@ -15673,7 +15690,7 @@ fn addTracksFromDrag(from: geom.Point, at: geom.Point) void {
 pub fn toolPalette() void {
     const saved_group = pushGroup("tool");
     defer popGroup(saved_group);
-    if (doc.sketch_edit != null) return sketch_palette.sketchPalette();
+    if (doc.sketch_edit != null) return sketch_ribbon.sketchPalette();
     var col = ribbon_pane.keyRow(@src(), .{ .gravity_y = 0.5 });
     defer col.deinit();
     // (The shape to draw is chosen in Add shape's drop, not here.)
@@ -17183,11 +17200,11 @@ const handlers_shell = [_]ButtonHandler{
     handler("ribbon.drop.sketch-tool", struct {
         fn f(arg: i32) void {
             const g: usize = @intCast(arg);
-            if (g >= sketch_mode.sk_geo_tools.len) return;
+            if (g >= sketch_tools.sk_geo_tools.len) return;
             // Its ▾ again: shut.
-            const same = ribbon_pane.drop_open == .sketch_tool and sketch_palette.drop_sk_group == g;
-            sketch_palette.drop_sk_group = g;
-            ribbon_pane.drop_anchor.set(.sketch_tool, sketch_palette.sk_key_rects[g]);
+            const same = ribbon_pane.drop_open == .sketch_tool and sketch_ribbon.drop_sk_group == g;
+            sketch_ribbon.drop_sk_group = g;
+            ribbon_pane.drop_anchor.set(.sketch_tool, sketch_ribbon.sk_key_rects[g]);
             if (same) ribbon_pane.openDrop(.sketch_tool) else {
                 ribbon_pane.drop_open = null;
                 ribbon_pane.openDrop(.sketch_tool);
@@ -17387,7 +17404,7 @@ const handlers_shell = [_]ButtonHandler{
     handler("views.new-sketch", struct {
         fn f(_: i32) void {
             tab_add_leaf = null;
-            sketch_mode.newSketchInOwnSpace();
+            sketch_session.newSketchInOwnSpace();
         }
     }.f),
     handler("tool.insert-figure", struct {
@@ -17445,7 +17462,7 @@ const handlers_shell = [_]ButtonHandler{
 const handlers_sketch = [_]ButtonHandler{
     handler("external.face.*", struct {
         fn f(arg: i32) void {
-            if (arg >= 0) sketch_palette.skAddExternalFace(@intCast(arg));
+            if (arg >= 0) sketch_external.skAddExternalFace(@intCast(arg));
         }
     }.f),
     handler("constrain-menu.horizontal", struct {
@@ -17589,131 +17606,131 @@ const handlers_sketch = [_]ButtonHandler{
     // The sketch editor.
     handler("sketch.summary.accept-and-leave", struct {
         fn f(_: i32) void {
-            sketch_mode.finishSketch();
+            sketch_session.finishSketch();
         }
     }.f),
     handler("sketch.summary.back-to-sketching", struct {
         fn f(_: i32) void {
-            sketch_mode.sk_summary = false;
+            sketch_draw.sk_summary = false;
         }
     }.f),
     handler("wire.hold-length", struct {
         fn f(_: i32) void {
-            const w = sketch_draw.skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
-            sketch_draw.skHoldWireLength(w, false);
+            const w = sketch_paths.skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
+            sketch_paths.skHoldWireLength(w, false);
         }
     }.f),
     handler("path.hold-length", struct {
         fn f(_: i32) void {
-            const w = sketch_draw.skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
-            sketch_draw.skHoldWireLength(w, false);
+            const w = sketch_paths.skPathToHold() orelse return tell("Hold length: select a path (curves end to end) first. ");
+            sketch_paths.skHoldWireLength(w, false);
         }
     }.f),
     handler("wire.hold-part-length", struct {
         fn f(_: i32) void {
-            const it = sketch_mode.skItem() orelse return;
-            const w = sketch_draw.skSelectedWire(it.sketch) orelse return;
-            sketch_draw.skHoldWireLength(w, true);
+            const it = sketch_session.skItem() orelse return;
+            const w = sketch_paths.skSelectedWire(it.sketch) orelse return;
+            sketch_paths.skHoldWireLength(w, true);
         }
     }.f),
     handler("wire.remove-marks", struct {
         fn f(_: i32) void {
-            const it = sketch_mode.skItem() orelse return;
-            const w = sketch_draw.skSelectedWire(it.sketch) orelse return;
+            const it = sketch_session.skItem() orelse return;
+            const w = sketch_paths.skSelectedWire(it.sketch) orelse return;
             doc.sk_sel.clearRetainingCapacity();
-            if (sketch_mode.skEdit(.{ .unwire = w }) != null) tell("The marks are off the path. ");
+            if (sketch_session.skEdit(.{ .unwire = w }) != null) tell("The marks are off the path. ");
         }
     }.f),
     handler("sketch.palette.select", struct {
         fn f(_: i32) void {
-            sketch_mode.sk_tool = .none;
-            sketch_mode.sk_ink_tool = .none;
+            sketch_tools.sk_tool = .none;
+            sketch_ink.sk_ink_tool = .none;
             doc.sk_nclicks = 0;
         }
     }.f),
     handler("sketch.palette.construction", struct {
         fn f(_: i32) void {
-            sketch_mode.skToggleConstruction();
+            sketch_tools.skToggleConstruction();
         }
     }.f),
     handler("sketch.palette.*", struct {
         fn f(arg: i32) void {
             const g: usize = @intCast(arg);
-            if (g >= sketch_mode.sk_geo_tools.len) return;
-            const want = sketch_mode.sk_geo_last[g];
-            sketch_mode.skChooseTool(if (sketch_mode.skToolAllowed(want)) want else sketch_mode.sk_geo_tools[g][0]);
+            if (g >= sketch_tools.sk_geo_tools.len) return;
+            const want = sketch_tools.sk_geo_last[g];
+            sketch_tools.skChooseTool(if (sketch_tools.skToolAllowed(want)) want else sketch_tools.sk_geo_tools[g][0]);
         }
     }.f),
     handler("tessellate.triangles", struct {
         fn f(arg: i32) void {
-            sketch_mode.tess_sides = @intCast(arg);
+            sketch_tools.tess_sides = @intCast(arg);
         }
     }.f),
     handler("tessellate.squares", struct {
         fn f(arg: i32) void {
-            sketch_mode.tess_sides = @intCast(arg);
+            sketch_tools.tess_sides = @intCast(arg);
         }
     }.f),
     handler("tessellate.hexagons", struct {
         fn f(arg: i32) void {
-            sketch_mode.tess_sides = @intCast(arg);
+            sketch_tools.tess_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.triangle", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.square", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.pentagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.hexagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.heptagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("polygon.octagon", struct {
         fn f(arg: i32) void {
-            if (arg >= 3) sketch_mode.polygon_sides = @intCast(arg);
+            if (arg >= 3) sketch_tools.polygon_sides = @intCast(arg);
         }
     }.f),
     handler("sketch.transform", struct {
         fn f(_: i32) void {
-            sketch_mode.skToggleTransform();
+            sketch_tools.skToggleTransform();
         }
     }.f),
     handler("sketch.tool.*", struct {
         fn f(arg: i32) void {
-            sketch_mode.skChooseTool(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))));
+            sketch_tools.skChooseTool(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))));
             // Chosen from its tool's strip: the strip shuts.
             if (ribbon_pane.drop_open == .sketch_tool) ribbon_pane.drop_open = null;
         }
     }.f),
     handler("sketch.constrain.*", struct {
         fn f(arg: i32) void {
-            sketch_ops.skConstrain(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))), sketch_palette.canvasArea());
+            sketch_constrain.skConstrain(@fromBackingInt(@intCast(@as(u8, @intCast(arg)))), sketch_ribbon.canvasArea());
         }
     }.f),
     handler("sketch.show.ink-only", struct {
         fn f(_: i32) void {
-            sketch_mode.skToggleInkOnly();
+            sketch_session.skToggleInkOnly();
         }
     }.f),
     handler("sketch.end.update", struct {
         fn f(_: i32) void {
-            if (doc.sketch_edit) |r| sketch_mode.skAccept(r.sketch);
+            if (doc.sketch_edit) |r| sketch_session.skAccept(r.sketch);
         }
     }.f),
     handler("ink.new-drawing", struct {
@@ -17733,26 +17750,26 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.end.discard", struct {
         fn f(_: i32) void {
-            sketch_mode.skDiscard();
+            sketch_session.skDiscard();
         }
     }.f),
     handler("sketch.end.finish", struct {
         fn f(_: i32) void {
-            sketch_mode.finishSketch();
+            sketch_session.finishSketch();
         }
     }.f),
     handler("sketch-mode.finish-sketch", struct {
         fn f(_: i32) void {
             doc.sk_nclicks = 0;
-            sketch_mode.sk_summary = true;
+            sketch_draw.sk_summary = true;
         }
     }.f),
     handler("sketch-mode.*", struct {
         fn f(arg: i32) void {
-            const it = sketch_mode.skItem() orelse return;
+            const it = sketch_session.skItem() orelse return;
             const ci: usize = @intCast(arg);
             if (ci >= it.sketch.constraints.items.len) return;
-            _ = sketch_mode.skEdit(.{ .reference = .{ .c = @intCast(ci), .on = it.sketch.constraints.items[ci].driving } });
+            _ = sketch_session.skEdit(.{ .reference = .{ .c = @intCast(ci), .on = it.sketch.constraints.items[ci].driving } });
         }
     }.f),
     handler("constraints.constraint", struct {
@@ -17765,12 +17782,12 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.fill", struct {
         fn f(_: i32) void {
-            sketch_mode.skFill();
+            sketch_ink.skFill();
         }
     }.f),
     handler("fill.new-fill-style", struct {
         fn f(_: i32) void {
-            sketch_mode.newFillStyle();
+            sketch_ink.newFillStyle();
         }
     }.f),
     handler("fill.import-image", struct {
@@ -17788,27 +17805,27 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.ink", struct {
         fn f(_: i32) void {
-            sketch_mode.skInk();
+            sketch_ink.skInk();
         }
     }.f),
     handler("sketch.stroke-tool", struct {
         fn f(_: i32) void {
-            sketch_mode.skStroke();
+            sketch_ink.skStroke();
         }
     }.f),
     handler("sketch.fill-tool", struct {
         fn f(_: i32) void {
-            sketch_mode.skToggleInkTool(.fill);
+            sketch_ink.skToggleInkTool(.fill);
         }
     }.f),
     handler("ink.new-stroke-style", struct {
         fn f(_: i32) void {
-            sketch_mode.newStrokeStyle();
+            sketch_ink.newStrokeStyle();
         }
     }.f),
     handler("sketch.caption", struct {
         fn f(_: i32) void {
-            sketch_mode.skAddCaption();
+            sketch_captions.skAddCaption();
         }
     }.f),
     handler("sketch.connect", struct {
@@ -17818,22 +17835,22 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.divide", struct {
         fn f(_: i32) void {
-            sketch_draw.skDividePath();
+            sketch_paths.skDividePath();
         }
     }.f),
     handler("sketch-mode.constraint", struct {
         fn f(arg: i32) void {
-            sketch_palette.skPickConstraint(@intCast(arg));
+            sketch_properties.skPickConstraint(@intCast(arg));
         }
     }.f),
     handler("sketch-mode.constraint-object", struct {
         fn f(arg: i32) void {
-            sketch_palette.skFlashRef(arg);
+            sketch_properties.skFlashRef(arg);
         }
     }.f),
     handler("sketch-mode.remove-constraint", struct {
         fn f(arg: i32) void {
-            _ = sketch_mode.skEdit(.{ .unconstrain = @intCast(arg) });
+            _ = sketch_session.skEdit(.{ .unconstrain = @intCast(arg) });
             doc.sk_sel.clearRetainingCapacity();
         }
     }.f),
@@ -17844,10 +17861,10 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketch.parameters.remove-parameter", struct {
         fn f(arg: i32) void {
-            const it = sketch_mode.skItem() orelse return;
+            const it = sketch_session.skItem() orelse return;
             const k: usize = @intCast(arg);
             if (k >= it.sketch.params.items.len) return;
-            _ = sketch_mode.skEdit(.{ .unparam = it.sketch.params.items[k].name });
+            _ = sketch_session.skEdit(.{ .unparam = it.sketch.params.items[k].name });
         }
     }.f),
     handler("sketch.parameters.set", struct {
@@ -17862,7 +17879,7 @@ const handlers_sketch = [_]ButtonHandler{
                 .sketch => |v| v,
                 else => return,
             };
-            sketch_mode.editInOwnSpace(.{ .space = v.space, .index = v.index });
+            sketch_session.editInOwnSpace(.{ .space = v.space, .index = v.index });
         }
     }.f),
     handler("sketch-inset.make-panel", struct {
@@ -17898,7 +17915,7 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("sketches.new-sketch", struct {
         fn f(_: i32) void {
-            sketch_mode.newSketchInOwnSpace();
+            sketch_session.newSketchInOwnSpace();
         }
     }.f),
     handler("sketch.edit-in-its-own-space", struct {
@@ -17911,7 +17928,7 @@ const handlers_sketch = [_]ButtonHandler{
                 tell("The sketch's own space was not made. ");
                 return;
             };
-            sketch_mode.openHome(home);
+            sketch_session.openHome(home);
         }
     }.f),
     handler("sketch.place-an-inset-here", struct {
@@ -17944,7 +17961,7 @@ const handlers_sketch = [_]ButtonHandler{
                 else => return,
             };
             const fp = canvas_grids.figurePlaceAt(c.space, c.index) orelse return;
-            sketch_palette.showFigure(fp.figure);
+            figure_props.showFigure(fp.figure);
         }
     }.f),
     handler("figure-place.apply-border", struct {
@@ -17971,8 +17988,8 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("transform.pivot-centre", struct {
         fn f(arg: i32) void {
-            if (sketch_mode.skItem()) |it| {
-                if (skSelectedObject(it)) |obj| _ = sketch_mode.skEdit(.{ .object_pivot = .{ .object = obj, .point = null } });
+            if (sketch_session.skItem()) |it| {
+                if (skSelectedObject(it)) |obj| _ = sketch_session.skEdit(.{ .object_pivot = .{ .object = obj, .point = null } });
                 return;
             }
             switch (doc.state.context) {
@@ -17992,8 +18009,8 @@ const handlers_sketch = [_]ButtonHandler{
     }.f),
     handler("transform.reset", struct {
         fn f(arg: i32) void {
-            if (sketch_mode.skItem()) |it| {
-                if (skSelectedObject(it)) |obj| _ = sketch_mode.skEdit(.{ .object_transform = .{ .object = obj, .xf = .identity } });
+            if (sketch_session.skItem()) |it| {
+                if (skSelectedObject(it)) |obj| _ = sketch_session.skEdit(.{ .object_transform = .{ .object = obj, .xf = .identity } });
                 return;
             }
             switch (doc.state.context) {
@@ -18018,7 +18035,7 @@ const handlers_sketch = [_]ButtonHandler{
                 .art => |l| l,
                 else => return,
             };
-            sketch_palette.showFigure(doc.state.model.panels.items[l.panel].art.items[l.index].figure);
+            figure_props.showFigure(doc.state.model.panels.items[l.panel].art.items[l.index].figure);
         }
     }.f),
     handler("figure.remove-figure", struct {
@@ -18064,7 +18081,7 @@ const handlers_sketch = [_]ButtonHandler{
             const pi = contextPanel() orelse return;
             const pn = doc.state.model.panels.items[pi];
             const si = doc.state.model.sketchIndex(pn.sketch) orelse return;
-            sketch_mode.enterSketchAt(si, doc.state.model.spaceOf(pi), pn.sketch_at);
+            sketch_session.enterSketchAt(si, doc.state.model.spaceOf(pi), pn.sketch_at);
             doc.state.context = .{ .panel = pi };
         }
     }.f),
@@ -18864,17 +18881,17 @@ const handlers_canvas = [_]ButtonHandler{
     }.f),
     handler("object.explode", struct {
         fn f(_: i32) void {
-            const it = sketch_mode.skItem() orelse return;
+            const it = sketch_session.skItem() orelse return;
             const obj = skSelectedObject(it) orelse return;
             if (!skl.library.isObject(it.sketch, obj)) return;
             doc.sk_sel.clearRetainingCapacity();
-            if (sketch_mode.skEdit(.{ .explode = obj }) != null) tell("Exploded: its geometry and constraints are ordinary now, as they were. ");
+            if (sketch_session.skEdit(.{ .explode = obj }) != null) tell("Exploded: its geometry and constraints are ordinary now, as they were. ");
         }
     }.f),
     handler("references3d.add-a-3d-reference", struct {
         fn f(_: i32) void {
             const path = (dvui.dialogNativeFileOpen(dvui.currentWindow().arena(), .{ .title = "Add a 3D reference", .filters = &.{ "*.step", "*.stp", "*.stl", "*.3mf" }, .filter_description = "STEP, STL and 3MF files" }) catch null) orelse return;
-            sketch_palette.addReference3d(path);
+            refs3d.addReference3d(path);
         }
     }.f),
     handler("reference3d.plane-top", struct {
@@ -18957,7 +18974,7 @@ const handlers_canvas = [_]ButtonHandler{
             const ps = doc.state.model.proto(id).sketch orelse return;
             const fr = doc.state.model.sketchIndex(ps.from) orelse return;
             act(.applySketch, .{ id, fr, ps.width_param, ps.height_param, ps.offset }) catch |err| {
-                tell(sketch_palette.applyError(err));
+                tell(tile_sketch.applyError(err));
             };
         }
     }.f),
@@ -18969,18 +18986,18 @@ const handlers_canvas = [_]ButtonHandler{
     handler("prototype.sketch.apply-sketch-to-this-prototype", struct {
         fn f(_: i32) void {
             const id = contextPrototype() orelse return;
-            if (sketch_palette.proto_sk_choice >= doc.state.model.sketches.items.len) return;
-            const params = doc.state.model.sketches.items[sketch_palette.proto_sk_choice].sketch.params.items;
+            if (tile_sketch.proto_sk_choice >= doc.state.model.sketches.items.len) return;
+            const params = doc.state.model.sketches.items[tile_sketch.proto_sk_choice].sketch.params.items;
             // Choice 0 is no parameter: the sketch keeps its one size.
-            if (sketch_palette.proto_sk_w > params.len or sketch_palette.proto_sk_h > params.len) return;
-            const wn: []const u8 = if (sketch_palette.proto_sk_w == 0) "" else params[sketch_palette.proto_sk_w - 1].name;
-            const hn: []const u8 = if (sketch_palette.proto_sk_h == 0) "" else params[sketch_palette.proto_sk_h - 1].name;
-            const off: geom.Point = .{ .x = sketch_palette.proto_sk_off[0], .y = sketch_palette.proto_sk_off[1] };
-            if (act(.applySketch, .{ id, sketch_palette.proto_sk_choice, wn, hn, off })) {
+            if (tile_sketch.proto_sk_w > params.len or tile_sketch.proto_sk_h > params.len) return;
+            const wn: []const u8 = if (tile_sketch.proto_sk_w == 0) "" else params[tile_sketch.proto_sk_w - 1].name;
+            const hn: []const u8 = if (tile_sketch.proto_sk_h == 0) "" else params[tile_sketch.proto_sk_h - 1].name;
+            const off: geom.Point = .{ .x = tile_sketch.proto_sk_off[0], .y = tile_sketch.proto_sk_off[1] };
+            if (act(.applySketch, .{ id, tile_sketch.proto_sk_choice, wn, hn, off })) {
                 const now = doc.state.model.proto(id).sketch.?.centred;
-                if (now != sketch_palette.proto_sk_centred) actV(.setPrototypeSketchCentred, .{ id, sketch_palette.proto_sk_centred });
+                if (now != tile_sketch.proto_sk_centred) actV(.setPrototypeSketchCentred, .{ id, tile_sketch.proto_sk_centred });
                 tell("Applied: the prototype has its own copy of the sketch. ");
-            } else |err| tell(sketch_palette.applyError(err));
+            } else |err| tell(tile_sketch.applyError(err));
         }
     }.f),
     handler("panel.demote", struct {
@@ -19107,18 +19124,18 @@ fn contextSpace() usize {
 /// set from its field (Enter there, or its Set button).
 pub fn skSetPhysicalWhen() void {
     const g = doc.sk_pw_for orelse return;
-    const name = std.mem.trim(u8, std.mem.sliceTo(&sketch_palette.sk_pw_text, 0), " ");
+    const name = std.mem.trim(u8, std.mem.sliceTo(&sketch_properties.sk_pw_text, 0), " ");
     if (name.len > 0 and !skl.expr.validName(name)) {
         tell("Not a parameter name. ");
         return;
     }
-    _ = sketch_mode.skEdit(.{ .physical_when = .{ .g = g, .param = name } });
+    _ = sketch_session.skEdit(.{ .physical_when = .{ .g = g, .param = name } });
 }
 
 /// A sketch parameter set from its field, "name = expression" (Enter
 /// there, or its Set button).
 pub fn skSetParam() void {
-    const line = std.mem.sliceTo(&sketch_palette.sk_param_text, 0);
+    const line = std.mem.sliceTo(&sketch_properties.sk_param_text, 0);
     const eq = std.mem.indexOfScalar(u8, line, '=') orelse {
         tell("Write a parameter as name = expression. ");
         return;
@@ -19129,8 +19146,8 @@ pub fn skSetParam() void {
         tell("A parameter's name is a letter or _, then letters, digits or _ (not a function's name). ");
         return;
     }
-    _ = sketch_mode.skEdit(.{ .param = .{ .name = name, .expr = text } });
-    @memset(&sketch_palette.sk_param_text, 0);
+    _ = sketch_session.skEdit(.{ .param = .{ .name = name, .expr = text } });
+    @memset(&sketch_properties.sk_param_text, 0);
 }
 
 /// The context prototype.
@@ -19618,7 +19635,7 @@ fn properties() !void {
         .plans, .plan, .materials, .material => {},
         else => return manufacture_view.planEditor(@fromBackingInt(@intCast(vl.views[vl.active].target))),
     };
-    if (doc.sketch_edit != null) return sketch_palette.sketchModeProperties();
+    if (doc.sketch_edit != null) return sketch_properties.sketchModeProperties();
     // A constraint chosen in the Browser is the picked one.
     if (doc.state.context == .constraint) doc.picked_constraint = doc.state.context.constraint;
     if (canvas_dims.pickedConstraintProperties()) return;
@@ -19688,7 +19705,7 @@ fn properties() !void {
             }
             actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
             panelFoldProps(pi);
-            if (panel.sketch != .none) sketch_palette.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
+            if (panel.sketch != .none) sketch_properties.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
             if (doc.state.model.spaces.items.len > 0) if (layerChoice(doc.state.model.spaceOf(pi), canvas_grids.panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
             var cutouts: usize = 0;
             for (panel.art.items) |pa| {
@@ -19805,7 +19822,7 @@ fn properties() !void {
         },
         .tile => |id| {
             try tileProperties(id);
-            sketch_palette.tileSketchParams(id);
+            tile_sketch.tileSketchParams(id);
             if (!expr_first) try style_props.expressionProperties();
         },
         .art => |l| try artProperties(l.panel, l.index),
@@ -19816,15 +19833,15 @@ fn properties() !void {
         .image => |im| try imageProperties(im.space, im.index),
         .figure_place => |c| canvas_grids.figurePlaceProperties(c.space, c.index),
         .guide => |g| tracks_edit.guideProperties(g.space, g.index),
-        .sketch => |sc| sketch_palette.sketchProperties(sc.space, sc.index),
-        .sketches => sketch_palette.sketchesProperties(),
-        .sketch_def => |i| sketch_palette.sketchDefProperties(i),
-        .figures => sketch_palette.figuresProperties(),
-        .figure_def => |i| sketch_palette.figureProperties(i),
-        .image_files => sketch_palette.imageFilesProperties(),
-        .image_file => |i| sketch_palette.imageFileProperties(i),
-        .references3d => sketch_palette.references3dProperties(),
-        .reference3d => |i| sketch_palette.reference3dProperties(i),
+        .sketch => |sc| sketch_properties.sketchProperties(sc.space, sc.index),
+        .sketches => sketch_properties.sketchesProperties(),
+        .sketch_def => |i| sketch_properties.sketchDefProperties(i),
+        .figures => figure_props.figuresProperties(),
+        .figure_def => |i| figure_props.figureProperties(i),
+        .image_files => figure_props.imageFilesProperties(),
+        .image_file => |i| figure_props.imageFileProperties(i),
+        .references3d => refs3d.references3dProperties(),
+        .reference3d => |i| refs3d.reference3dProperties(i),
         .generated => |id| gen_objects.generatedProperties(id),
         .face => |f| faces3d.faceProperties(f),
         .ref_plane => |id| ref_planes.properties(id),
@@ -19832,7 +19849,7 @@ fn properties() !void {
         .prototypes => propText("Prototypes", "{d}", .{doc.state.model.prototypes.items.len}, 1),
         .prototype => |id| {
             try prototypeProperties(id);
-            sketch_palette.prototypeSketch(id);
+            tile_sketch.prototypeSketch(id);
         },
         .flows => flow_view.flowsProperties(),
         .flow => |id| flow_view.flowProperties(id),
@@ -20274,7 +20291,7 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
     keyButton(@src(), "make-pieces-from-a-sheet", 0, .{ .id_extra = 798, .expand = .horizontal, .margin = .{ .y = 8 } });
     if (p.back == .none and p.back_of == .none) keyButton(@src(), "add-a-back-face", 0, .{ .id_extra = 799, .expand = .horizontal, .margin = .{ .y = 8 } });
 
-    sketch_palette.prototypeSolids(id, p);
+    refs3d.prototypeSolids(id, p);
 
     heading("Art", .{}, 600);
     const art = p.art orelse {
@@ -20403,7 +20420,7 @@ pub fn connectionProperties(ski: usize, ci: u32) void {
 /// its two points), if any.
 /// The composite object (a polygon, an array) a selected piece of the
 /// sketch belongs to, if any.
-pub fn skSelectedObject(it: sketch_mode.SkPlace) ?skl.GroupId {
+pub fn skSelectedObject(it: sketch_session.SkPlace) ?skl.GroupId {
     for (doc.sk_sel.items) |p| {
         const g: skl.GeomId = switch (p) {
             .curve => |c| c,
@@ -20419,7 +20436,7 @@ pub fn skSelectedObject(it: sketch_mode.SkPlace) ?skl.GroupId {
 
 /// A composite object's kind and construction properties: changing one
 /// makes it again where it is, one undo step.
-pub fn objectProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
+pub fn objectProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     const saved_group = pushGroup("object");
     defer popGroup(saved_group);
     const g = it.sketch.groups.get(obj) catch return;
@@ -20442,7 +20459,7 @@ pub fn objectProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
     // chamfer's: the edges it joins place it.
     const placed_by_edges = g.kind == .library and (std.mem.eql(u8, g.type_name, skl.fillet.fillet_type) or std.mem.eql(u8, g.type_name, skl.fillet.chamfer_type));
     if (!placed_by_edges) if (transformProps(g.xf, 9740, 0, g.pivot != null)) |xf| {
-        if (sketch_mode.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
+        if (sketch_session.skEdit(.{ .object_transform = .{ .object = obj, .xf = xf } }) == null) tell("A constraint outside the object holds its shape or its turn (a side held level, say): remove it to transform it so. ") else refreshProblems();
     };
     if (g.kind == .library) return libraryProperties(it, obj);
     if (g.kind == .tessellation) return tessellationProperties(it, obj);
@@ -20469,10 +20486,10 @@ pub fn objectProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
                 if (too_few and !told) {
                     sk_floor_told = .{ k, n };
                     tell(std.fmt.bufPrint(&sk_floor_buf, "Its bindings need at least {d} {s}: remove bindings first to go lower. ", .{ floor, f.prop }) catch "Too few for its bindings. ");
-                    sketch_mode.sk_note = doc.state.status;
-                    sketch_mode.sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
+                    sketch_session.sk_note = doc.state.status;
+                    sketch_session.sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
                 }
-                const set = n != v and !too_few and sketch_mode.skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null;
+                const set = n != v and !too_few and sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null;
                 // A macro's bind points may have gone (or come back).
                 if (!too_few) sk_floor_told = null;
                 if (set) refreshProblems();
@@ -20490,13 +20507,13 @@ pub fn objectProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
                         if (stale) _ = doc.sk_sel.orderedRemove(k2);
                     }
                     // The object stays in Properties.
-                    if (doc.sk_sel.items.len == 0) sketch_draw.skSelectObject(it.sketch, obj, false, null);
+                    if (doc.sk_sel.items.len == 0) sketch_select.skSelectObject(it.sketch, obj, false, null);
                 };
                 if (set and !skl.composite.isMacro(g.kind)) {
                     // Made again: its old pieces are gone, so one of its
                     // new ones is chosen, keeping it in Properties.
                     doc.sk_sel.clearRetainingCapacity();
-                    if (sketch_mode.skItem()) |now| sketch_draw.skSelectObject(now.sketch, obj, false, null);
+                    if (sketch_session.skItem()) |now| sketch_select.skSelectObject(now.sketch, obj, false, null);
                 }
             }
         }
@@ -20508,7 +20525,7 @@ pub fn objectProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
 /// parameter as the geometry measures it now, in a unit field (its unit
 /// in a pop-up beside it, kept per object); a value typed is applied, one
 /// step, nothing held after. Then Explode.
-fn libraryProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
+fn libraryProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     const g = it.sketch.groups.get(obj) catch return;
     propText(asElement("object.type"), "{s}", .{g.type_name}, 9760);
     if (std.mem.eql(u8, g.type_name, skl.library.picture_type)) pictureProperties(it, obj, g);
@@ -20523,10 +20540,10 @@ fn libraryProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
         if (canvas_grids.numberProp(label, shown, if (deg) -360 else 0.001, if (deg) 360 else 1e6, 9761 + k)) |nv| {
             const want = if (deg) nv * std.math.pi / 180 else nv;
             if (@abs(want - v) > 1e-12) {
-                if (sketch_mode.skEdit(.{ .param_apply = .{ .object = obj, .param = id, .value = want } }) == null) {
+                if (sketch_session.skEdit(.{ .param_apply = .{ .object = obj, .param = id, .value = want } }) == null) {
                     tell(std.fmt.bufPrint(&sk_floor_buf, "{s} cannot be {d}: a dimension holds it otherwise, or the shape cannot take it. ", .{ p.name, nv }) catch "That value cannot be applied. ");
-                    sketch_mode.sk_note = doc.state.status;
-                    sketch_mode.sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
+                    sketch_session.sk_note = doc.state.status;
+                    sketch_session.sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
                 }
                 return;
             }
@@ -20547,7 +20564,7 @@ fn pictureNamed(p: layout.model.TilePrototype, name: []const u8) bool {
 /// of that name gives each piece its own), the image it shows otherwise,
 /// and how its frame is held to its window (the quick starts, each only
 /// constraints added).
-fn pictureProperties(it: sketch_mode.SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
+fn pictureProperties(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
     const m = &doc.state.model;
     const a = dvui.currentWindow().arena();
     const link = it.sketch.pictureLink(obj);
@@ -20555,7 +20572,7 @@ fn pictureProperties(it: sketch_mode.SkPlace, obj: skl.GroupId, g: *const skl.gr
     const image: layout.model.ObjectId = if (link) |l| @fromBackingInt(@intCast(@as(u32, @intCast(l.image)))) else .none;
     next_element = "object.picture-name";
     if (textProp("Name", name, 9750)) |typed| {
-        _ = sketch_mode.skEdit(.{ .picture_link = .{ .object = obj, .name = a.dupe(u8, typed) catch return, .image = image } });
+        _ = sketch_session.skEdit(.{ .picture_link = .{ .object = obj, .name = a.dupe(u8, typed) catch return, .image = image } });
     }
     // Its image: one the document keeps, or none.
     const names = a.alloc([]const u8, m.image_files.items.len + 1) catch return;
@@ -20573,7 +20590,7 @@ fn pictureProperties(it: sketch_mode.SkPlace, obj: skl.GroupId, g: *const skl.gr
         if (tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9751 })) if (choice != was) {
             const f: ?layout.model.ImageFile = if (choice == 0) null else m.image_files.items[choice - 1];
             const aspect: f64 = if (f) |x| @as(f64, @floatFromInt(@max(x.px_w, 1))) / @as(f64, @floatFromInt(@max(x.px_h, 1))) else 1;
-            _ = sketch_mode.skEdit(.{ .picture_link = .{ .object = obj, .name = name, .image = if (f) |x| x.id else .none, .aspect = aspect } });
+            _ = sketch_session.skEdit(.{ .picture_link = .{ .object = obj, .name = name, .image = if (f) |x| x.id else .none, .aspect = aspect } });
         };
     }
     const fits = [_][]const u8{ "free (my constraints)", "cover the window", "fit inside the window", "stretch to the window" };
@@ -20584,7 +20601,7 @@ fn pictureProperties(it: sketch_mode.SkPlace, obj: skl.GroupId, g: *const skl.gr
         defer row.deinit();
         propName("Fit");
         if (tdropdown(@src(), &fits, .{ .choice = &fit }, .{}, .{ .expand = .horizontal, .id_extra = 9752 })) if (fit != was) {
-            if (sketch_mode.skEdit(.{ .picture_fit = .{ .object = obj, .fit = @fromBackingInt(@intCast(@as(u8, @intCast(fit)))) } }) != null) refreshProblems();
+            if (sketch_session.skEdit(.{ .picture_fit = .{ .object = obj, .fit = @fromBackingInt(@intCast(@as(u8, @intCast(fit)))) } }) != null) refreshProblems();
         };
     }
 }
@@ -20620,7 +20637,7 @@ fn plinkSheets(ar: std.mem.Allocator, names: *std.ArrayList([]const u8), ids: *s
 /// A library object's parameters linked to sheets' cells (the owner,
 /// 2026-11-28): each link, how it stands, and Unlink; then the choices
 /// to link one (parameter, sheet, row, column) and Link.
-fn paramLinks(it: sketch_mode.SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
+fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.Group) void {
     const m = &doc.state.model;
     const index = m.sketchIndex(it.item.id) orelse return;
     const ar = dvui.currentWindow().arena();
@@ -20908,7 +20925,7 @@ pub const starward_rules = [_][2][]const u8{
 /// kept, then its driving values (spacing centre to centre, turn, margin,
 /// the offset of the tile centred where it was clicked). Each change is a
 /// step; nothing is made again (a macro: its tiles follow these).
-fn tessellationProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
+fn tessellationProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     const m = skl.composite.macroGeometry(it.sketch, obj) orelse return;
     const t = switch (it.sketch.geometry.items[m].kind) {
         .tessellation => |x| x,
@@ -20917,15 +20934,15 @@ fn tessellationProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
     const v = it.sketch.vars.items;
     const Set = struct {
         fn f(o: skl.GroupId, name: []const u8, value: f64) void {
-            _ = sketch_mode.skEdit(.{ .object_prop = .{ .object = o, .name = name, .value = value } });
+            _ = sketch_session.skEdit(.{ .object_prop = .{ .object = o, .name = name, .value = value } });
         }
     };
     var cur: usize = 2;
-    for (sketch_palette.tess_tile_sides, 0..) |n, i| if (n == t.sides) {
+    for (sketch_ribbon.tess_tile_sides, 0..) |n, i| if (n == t.sides) {
         cur = i;
     };
     next_element = "object.tile";
-    if (choiceRow(comptime elements.get("object.tile").label, &sketch_palette.tess_names, cur, 9720)) |k| Set.f(obj, "sides", @floatFromInt(sketch_palette.tess_tile_sides[k]));
+    if (choiceRow(comptime elements.get("object.tile").label, &sketch_ribbon.tess_names, cur, 9720)) |k| Set.f(obj, "sides", @floatFromInt(sketch_ribbon.tess_tile_sides[k]));
     var whole = t.whole;
     if (tcheckbox(@src(), &whole, comptime elements.get("object.whole-tiles-only").label, .{ .id_extra = 9721 })) Set.f(obj, "whole", if (whole) 1 else 0);
     // A grid fill: its corners are points that take stamps.
@@ -20954,7 +20971,7 @@ fn tessellationProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
 /// way it runs, and its labels: the sheet column they come from (row k at
 /// large tick k), how they stand (upright, or along its tangent turned
 /// on), and their size.
-fn dialProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
+fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     const m = skl.composite.macroGeometry(it.sketch, obj) orelse return;
     const pg = switch (it.sketch.geometry.items[m].kind) {
         .polar_grid => |x| x,
@@ -20975,19 +20992,19 @@ fn dialProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
             const floor: f64 = @floatFromInt((if (doc.sketch_edit) |r| doc.state.model.objectCountFloor(ar, r.sketch, obj, f.prop) else skl.composite.countFloor(it.sketch, ar, obj, f.prop, &.{})) catch 0);
             if (n != v and n < floor) {
                 tell(std.fmt.bufPrint(&sk_floor_buf, "Its bindings need at least {d} there: remove bindings first to go lower. ", .{floor}) catch "Too few for its bindings. ");
-            } else if (n != v and sketch_mode.skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null) {
-                if (k == 0) sketch_ops.dial_tool.large = @intFromFloat(n) else sketch_ops.dial_tool.small = @intFromFloat(n);
+            } else if (n != v and sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = f.prop, .value = n } }) != null) {
+                if (k == 0) sketch_make.dial_tool.large = @intFromFloat(n) else sketch_make.dial_tool.small = @intFromFloat(n);
                 refreshProblems();
                 // Its chosen bind points and pieces name indices that have
                 // just moved: the object alone stays chosen.
                 doc.sk_sel.clearRetainingCapacity();
-                if (sketch_mode.skItem()) |now| sketch_draw.skSelectObject(now.sketch, obj, false, null);
+                if (sketch_session.skItem()) |now| sketch_select.skSelectObject(now.sketch, obj, false, null);
             }
         }
     }
     var cw = pg.sweep(it.sketch.vars.items) < 0;
     next_element = "object.clockwise";
-    if (tcheckbox(@src(), &cw, comptime elements.get("object.clockwise").label, .{ .id_extra = 9743 })) _ = sketch_mode.skEdit(.{ .object_prop = .{ .object = obj, .name = "clockwise", .value = if (cw) 1 else 0 } });
+    if (tcheckbox(@src(), &cw, comptime elements.get("object.clockwise").label, .{ .id_extra = 9743 })) _ = sketch_session.skEdit(.{ .object_prop = .{ .object = obj, .name = "clockwise", .value = if (cw) 1 else 0 } });
     // Its labels: from a sheet's column.
     const index = if (doc.sketch_edit) |r| r.sketch else return;
     const d = doc.state.model.dialOf(index, obj);
@@ -21033,7 +21050,7 @@ fn dialProperties(it: sketch_mode.SkPlace, obj: skl.GroupId) void {
     }
 }
 
-pub fn skSelectedConnection(it: sketch_mode.SkPlace) ?u32 {
+pub fn skSelectedConnection(it: sketch_session.SkPlace) ?u32 {
     for (doc.sk_sel.items) |p| {
         const g: skl.GeomId = switch (p) {
             .curve => |c| c,
@@ -21053,12 +21070,12 @@ pub fn skSelectedConnection(it: sketch_mode.SkPlace) ?u32 {
 /// curve (nowhere: from the sketch's origin), reaching the second
 /// selected point if there is one.
 pub fn skConnect() void {
-    const it = sketch_mode.skItem() orelse return;
+    const it = sketch_session.skItem() orelse return;
     const ski = doc.sketch_edit.?.sketch;
     const From = layout.model.sketch_.connector.From;
     var from: From = .{ .free = .{ .at = .{ .x = 0, .y = 0 }, .angle = std.math.pi / 4.0 } };
     var to: ?skl.PointRef = null;
-    const picks = sketch_draw.skEffective(dvui.currentWindow().arena());
+    const picks = sketch_select.skEffective(dvui.currentWindow().arena());
     if (picks.len >= 1) {
         switch (picks[0]) {
             .point => |r| from = .{ .point = r },
@@ -21325,7 +21342,7 @@ fn statusContent() void {
         }) catch "", if (doc.catching_up) status_idle else if (faults > 0) colors.overflow else status_green, 3);
     }
 
-    const hint = switch (if (sketch_mode.sk_xf and doc.sketch_edit != null) .transform else doc.state.tool) {
+    const hint = switch (if (sketch_tools.sk_xf and doc.sketch_edit != null) .transform else doc.state.tool) {
         .select => doc.state.status,
         .add_panel => "Add panel: drag out its outline · Esc cancels",
         .add_art => if (shape_kind == .polygon) "Add polygon: click each corner; click the first again, or Enter, to close · Esc cancels" else "Add shape: drag out its box · Esc cancels",
@@ -21720,7 +21737,7 @@ fn fixChoosePanel(p: *const Problem) void {
         .panel => |pi| pi,
         .space => return,
     };
-    if (doc.sketch_edit != null) sketch_mode.leaveSketch();
+    if (doc.sketch_edit != null) sketch_session.leaveSketch();
     doc.state.context = .{ .panel = pi };
     showProperties();
 }
@@ -21827,14 +21844,14 @@ fn showProperties() void {
 fn fixChooseRegion(p: *const Problem) void {
     const parent = p.parent orelse return;
     const r = p.region orelse return;
-    if (doc.sketch_edit != null) sketch_mode.leaveSketch();
+    if (doc.sketch_edit != null) sketch_session.leaveSketch();
     doc.state.context = .{ .region = .{ .parent = parent, .region = r } };
     showProperties();
 }
 
 fn fixChooseTile(p: *const Problem) void {
     const t = p.tile orelse return;
-    if (doc.sketch_edit != null) sketch_mode.leaveSketch();
+    if (doc.sketch_edit != null) sketch_session.leaveSketch();
     doc.state.context = .{ .tile = t };
     showProperties();
 }
@@ -21861,7 +21878,7 @@ fn fixUnbindInstance(p: *const Problem) void {
 fn fixChooseGrid(p: *const Problem) void {
     const parent = p.parent orelse return;
     const g = p.grid orelse return fixChooseTile(p);
-    if (doc.sketch_edit != null) sketch_mode.leaveSketch();
+    if (doc.sketch_edit != null) sketch_session.leaveSketch();
     doc.state.context = .{ .grid = .{ .parent = parent, .index = g } };
     showProperties();
 }
@@ -21872,7 +21889,7 @@ fn fixEditSketch(p: *const Problem) void {
         doc.state.status = "The sketch's own space was not made. ";
         return;
     };
-    sketch_mode.openHome(home);
+    sketch_session.openHome(home);
 }
 
 /// The sketch a tile is drawn from, and the grid holding it (if it is an
@@ -23271,7 +23288,7 @@ fn emptyProjectPart() bool {
 /// A new project, in workspace `k` (use_cases.workspaces).
 fn startWorkspace(k: usize) void {
     switch (k) {
-        0 => sketch_mode.newDrawing(),
+        0 => sketch_session.newDrawing(),
         1 => {
             if (!emptyProjectPart()) return;
             var nb: [32]u8 = undefined;

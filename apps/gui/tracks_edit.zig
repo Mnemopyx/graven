@@ -7,8 +7,6 @@ const gen_objects = @import("gen_objects.zig");
 const sheet_view = @import("sheet/root.zig");
 const eq_edit = @import("eq_edit.zig");
 const doc = @import("doc.zig");
-const sketch_draw = @import("sketch/draw.zig");
-const sketch_mode = @import("sketch/mode.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const TileId = layout.TileId;
@@ -19,6 +17,9 @@ const canvas_grids = @import("canvas_grids.zig");
 const canvas_select = @import("canvas_select.zig");
 const app = @import("main.zig");
 const flow_view = @import("flow/root.zig");
+const sketch_session = @import("sketch/session.zig");
+const sketch_draw = @import("sketch/draw.zig");
+const sketch_on_canvas = @import("sketch/on_canvas.zig");
 
 /// How near an outline counts as on it, in screen pixels.
 const edge_px: f64 = 5;
@@ -657,7 +658,7 @@ fn eachBoundary(k: anytype) void {
         // Sketches' views, by their curves: a sketch has no box round it
         // (the owner, 2026-12-01: sketches are not bounded).
         for (sp.sketch_views.items, 0..) |_, i| {
-            const bd = sketch_mode.sketchBoundary(a, sketch_mode.viewPlace(doc.shown_space, i) orelse continue) orelse continue;
+            const bd = sketch_on_canvas.sketchBoundary(a, sketch_session.viewPlace(doc.shown_space, i) orelse continue) orelse continue;
             k.consider(.{ .sketch = .{ .space = doc.shown_space, .index = i } }, bd, false);
         }
     }
@@ -1159,7 +1160,7 @@ pub fn pressTarget(t: HoverTarget) bool {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
             doc.selection.clearRetainingCapacity();
-            sketch_mode.pickSketch(.{ .space = x.space, .index = x.index });
+            sketch_on_canvas.pickSketch(.{ .space = x.space, .index = x.index });
         },
         .generated => |id| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();

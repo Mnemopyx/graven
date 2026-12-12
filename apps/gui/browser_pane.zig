@@ -15,11 +15,11 @@ const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const app = @import("main.zig");
 const doc = @import("doc.zig");
-const sketch_mode = @import("sketch/mode.zig");
 const canvas_select = @import("canvas_select.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const canvas_dims = @import("canvas_dims.zig");
 const flow_view = @import("flow/root.zig");
+const sketch_session = @import("sketch/session.zig");
 
 /// The Browser's modes, atop it in developer mode: the document's tree, or
 /// the inspector (the owner, 2026-12-05: the inspector is the Browser's
@@ -671,7 +671,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
                     return open;
                 },
                 .sketch => |v| {
-                    sketch_mode.editInOwnSpace(.{ .space = v.space, .index = v.index });
+                    sketch_session.editInOwnSpace(.{ .space = v.space, .index = v.index });
                     return open;
                 },
                 .flow => |fid| {

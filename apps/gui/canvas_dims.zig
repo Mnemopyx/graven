@@ -5,8 +5,6 @@ const icons = @import("icons.zig");
 const accepted = @import("fields.zig");
 const ui_labels = @import("labels.zig");
 const doc = @import("doc.zig");
-const sketch_ops = @import("sketch/ops.zig");
-const sketch_palette = @import("sketch/palette.zig");
 const geom = layout.geom;
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
@@ -17,6 +15,9 @@ const canvas_select = @import("canvas_select.zig");
 const app = @import("main.zig");
 const tracks_edit = @import("tracks_edit.zig");
 const flow_view = @import("flow/root.zig");
+const sketch_annotate = @import("sketch/annotate.zig");
+const sketch_properties = @import("sketch/properties.zig");
+const cdim = @import("graven_layout").model.sketch_.constraint.dimension;
 
 /// The cap height of dimension text, logical pixels.
 pub const dim_cap: f32 = 9;
@@ -67,7 +68,7 @@ pub fn alongPlace(a: dvui.Point.Physical, b: dvui.Point.Physical, t: f32) stroke
 /// A layout dimension as drawn: what it measures and its drafting
 /// geometry (workspace mm, `zparades_constraint.dimension`), and whether its
 /// features coincide on screen (an alignment, drawn as a double bar).
-pub const DimGeom = struct { ms: sketch_ops.cdim.Measure, d: sketch_ops.cdim.Drawn, aligned: bool };
+pub const DimGeom = struct { ms: cdim.Measure, d: cdim.Drawn, aligned: bool };
 
 pub fn dimGeom(c: layout.model.Constraint) ?DimGeom {
     const m = &doc.state.model;
@@ -77,7 +78,7 @@ pub fn dimGeom(c: layout.model.Constraint) ?DimGeom {
     var tb: [32]u8 = undefined;
     const px = dvui.windowNaturalScale();
     const w = strokefont.width(dimText(&tb, c)) * dim_cap * px;
-    const d = sketch_ops.cdim.linear(ms, c.place, sketch_ops.cdim.Style.screen(doc.state.view.ppm / px, w / px));
+    const d = cdim.linear(ms, c.place, cdim.Style.screen(doc.state.view.ppm / px, w / px));
     const span = @abs((ms.p1.x - ms.p0.x) * ms.dir.x + (ms.p1.y - ms.p0.y) * ms.dir.y);
     return .{ .ms = ms, .d = d, .aligned = span * doc.state.view.ppm < 2 };
 }
@@ -133,7 +134,7 @@ pub fn dimMotion(at: geom.Point) void {
     if (!d.moved and @sqrt(dx * dx + dy * dy) * doc.state.view.ppm < 3) return;
     d.moved = true;
     // The line through the pointer; the value, taken, at it along the line.
-    const place = sketch_ops.cdim.withinReach(d.g.ms, if (d.kind == .dim_value) sketch_ops.cdim.textAt(d.g.ms, d.place, at) else sketch_ops.cdim.offsetThrough(d.g.ms, d.place, at), dimReach());
+    const place = cdim.withinReach(d.g.ms, if (d.kind == .dim_value) cdim.textAt(d.g.ms, d.place, at) else cdim.offsetThrough(d.g.ms, d.place, at), dimReach());
     _ = app.actM(d.key, .setConstraintPlace, .{ d.id, place }) catch {};
 }
 
@@ -340,7 +341,7 @@ pub fn drawConstraintsLayer(area: dvui.Rect.Physical, space: usize) void {
                     continue;
                 }
                 var buf: [32]u8 = undefined;
-                sketch_ops.drawDimension(area, .{ .x = 0, .y = 0 }, g.ms, c.place, dimText(&buf, c), colour, hot);
+                sketch_annotate.drawDimension(area, .{ .x = 0, .y = 0 }, g.ms, c.place, dimText(&buf, c), colour, hot);
             },
             .equal_size => {
                 // "=" on each object's extent (each member's, of a set).
@@ -435,15 +436,15 @@ fn drawLayFlash(area: dvui.Rect.Physical) void {
         const pts = [_]geom.Point{ .{ .x = box.x0, .y = box.y0 }, .{ .x = box.x1, .y = box.y0 }, .{ .x = box.x1, .y = box.y1 }, .{ .x = box.x0, .y = box.y1 }, .{ .x = box.x0, .y = box.y0 } };
         var q: [5]dvui.Point.Physical = undefined;
         for (pts, &q) |p, *o| o.* = doc.state.view.toPx(area, p);
-        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = sketch_palette.flash_colour.opacity(0.35) } });
-        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = sketch_palette.flash_colour } });
+        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 8 * px, .color = .{ .color = sketch_properties.flash_colour.opacity(0.35) } });
+        dvui.Path.stroke(.{ .points = &q }, .{ .thickness = 2.5 * px, .color = .{ .color = sketch_properties.flash_colour } });
         return;
     }
     const pos = (constrain.featureAt(m, parent, end) orelse return) + if (end.feature.vertical()) off.y else off.x;
     const line = canvas_select.featureLine(end.feature, pos, box);
     const h: canvas_select.FeatureHit = .{ .end = end, .parent = parent, .p0 = line[0], .p1 = line[1] };
-    strokeFeature(area, h, sketch_palette.flash_colour.opacity(0.35), 9);
-    strokeFeature(area, h, sketch_palette.flash_colour, 3);
+    strokeFeature(area, h, sketch_properties.flash_colour.opacity(0.35), 9);
+    strokeFeature(area, h, sketch_properties.flash_colour, 3);
 }
 
 /// The context object's origin and constraints, below its properties.
@@ -501,9 +502,9 @@ pub fn constraintProperties() void {
                 .min_size_content = .{ .w = 22, .h = 22 },
                 .label = .{ .text = tip },
                 .background = true,
-                .color_fill = if (on) .{ .color = sketch_palette.flash_colour.opacity(0.45) } else null,
+                .color_fill = if (on) .{ .color = sketch_properties.flash_colour.opacity(0.45) } else null,
                 .border = if (on) .all(1) else null,
-                .color_border = if (on) .{ .color = sketch_palette.flash_colour } else null,
+                .color_border = if (on) .{ .color = sketch_properties.flash_colour } else null,
             });
         }
         _ = dvui.spacer(@src(), .{ .expand = .horizontal });

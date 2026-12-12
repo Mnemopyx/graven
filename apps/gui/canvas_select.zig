@@ -5,7 +5,6 @@ const keymap = @import("keymap.zig");
 const kact = keymap.act;
 const sheet_view = @import("sheet/root.zig");
 const doc = @import("doc.zig");
-const sketch_draw = @import("sketch/draw.zig");
 const geom = layout.geom;
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
@@ -18,6 +17,7 @@ const canvas_pointer = @import("canvas_pointer.zig");
 const app = @import("main.zig");
 const tracks_edit = @import("tracks_edit.zig");
 const flow_view = @import("flow/root.zig");
+const sketch_draw = @import("sketch/draw.zig");
 
 /// A feature under the pointer: the end a constraint would take, the
 /// parent it is measured in, and its line, space mm.

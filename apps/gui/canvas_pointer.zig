@@ -11,7 +11,6 @@ const kmode = keymap.mode;
 const elements = @import("elements.zig");
 const i18n = @import("i18n.zig");
 const doc = @import("doc.zig");
-const sketch_draw = @import("sketch/draw.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
@@ -22,6 +21,7 @@ const canvas_select = @import("canvas_select.zig");
 const app = @import("main.zig");
 const tracks_edit = @import("tracks_edit.zig");
 const flow_view = @import("flow/root.zig");
+const sketch_draw = @import("sketch/draw.zig");
 
 var spark_cursor: ?*dvui.backend.c.SDL_Cursor = null;
 

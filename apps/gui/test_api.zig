@@ -21,12 +21,12 @@ const eq_edit = @import("eq_edit.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
 const doc = @import("doc.zig");
-const sketch_palette = @import("sketch/palette.zig");
 const tracks_edit = @import("tracks_edit.zig");
 const canvas_select = @import("canvas_select.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const flow_view = @import("flow/root.zig");
+const figure_props = @import("figure_props.zig");
 
 /// For the GUI's tests (harness_test.zig), which run Graven's frames under
 /// DVUI's testing backend and drive its widgets by tag: the model and
@@ -459,7 +459,7 @@ pub const testing_api = struct {
     }
     pub fn importFigureFile(path: []const u8) ?usize {
         const n = doc.state.model.figures.items.len;
-        sketch_palette.importFigure(path);
+        figure_props.importFigure(path);
         return if (doc.state.model.figures.items.len > n) n else null;
     }
     // Scripting by name (decided 2026-11-20): objects by name path, UI

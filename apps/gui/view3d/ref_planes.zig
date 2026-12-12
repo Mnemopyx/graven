@@ -29,8 +29,8 @@ const occt3d = @import("graven_occt3d");
 const mesh_jobs = @import("mesh_jobs.zig");
 const gen_objects = @import("../gen_objects.zig");
 const wasm_widgets = @import("../wasm_widgets.zig");
-const sketch_mode = @import("../sketch/mode.zig");
 const platform = @import("graven_platform");
+const sketch_session = @import("../sketch/session.zig");
 
 /// The view the tool is on in, if any.
 pub var tool: ?u8 = null;
@@ -514,13 +514,13 @@ pub fn samplePoll() void {
     // The sketch first; its section on a later frame, once it is edited.
     if (!sample_sketch_made) {
         sample_sketch_made = true;
-        sketch_mode.newSketchInOwnSpace();
-        sketch_mode.followHome();
+        sketch_session.newSketchInOwnSpace();
+        sketch_session.followHome();
         return;
     }
     if (doc.sketch_edit == null) return;
     pending_section = null;
-    _ = sketch_mode.skEdit(.{ .external = .{ .curves = curves, .reference = id, .face = 0, .construction = false } });
+    _ = sketch_session.skEdit(.{ .external = .{ .curves = curves, .reference = id, .face = 0, .construction = false } });
 }
 
 var slots_sample_done = false;

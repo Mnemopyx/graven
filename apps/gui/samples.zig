@@ -14,9 +14,27 @@ const gen_objects = @import("gen_objects.zig");
 const ref_planes = @import("view3d/ref_planes.zig");
 const browser_pane = @import("browser_pane.zig");
 const doc = @import("doc.zig");
-const sketch_ops = @import("sketch/ops.zig");
-const sketch_mode = @import("sketch/mode.zig");
-const sketch_draw = @import("sketch/draw.zig");
+const builtin = @import("builtin");
+const icons = @import("icons.zig");
+const docviews = @import("views.zig");
+const i18n = @import("i18n.zig");
+const camera3d = @import("view3d/camera3d.zig");
+const samples = @import("samples.zig");
+const style_props = @import("style_props.zig");
+const Boundary = geom.path.Path;
+const strokefont = geom.strokefont;
+const SkTool = @import("sketch/tools.zig").SkTool;
+const tracks_edit = @import("tracks_edit.zig");
+const canvas_pointer = @import("canvas_pointer.zig");
+const canvas_grids = @import("canvas_grids.zig");
+const canvas_dims = @import("canvas_dims.zig");
+const flow_view = @import("flow/root.zig");
+const sketch_session = @import("sketch/session.zig");
+const sketch_tools = @import("sketch/tools.zig");
+const sketch_make = @import("sketch/make.zig");
+const sketch_select = @import("sketch/select.zig");
+const Tags = layout.tags.Tags;
+const pad_colour = layout.fab.stock_colour;
 
 /// A sketch (a round hole and a slanted slot) projected from the chosen
 /// generated object's front, a second like it placed behind it; the mode
@@ -621,18 +639,18 @@ pub fn loadRulebookSample() void {
 }
 
 pub fn loadDialSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     const r = doc.sketch_edit orelse return;
     const pi = std.math.pi;
     const Made = struct {
         fn obj(g: ?u32) ?skl.GroupId {
-            const it = sketch_mode.skItem() orelse return null;
+            const it = sketch_session.skItem() orelse return null;
             return skl.composite.objectOf(it.sketch, g orelse return null);
         }
     };
-    const clock = Made.obj(sketch_mode.skEdit(.{ .dial = .{ .c = .{ .x = -35, .y = 0 }, .radii = sketch_ops.dialRadii(30), .t = .{ pi / 2.0, pi / 2.0 - 2 * pi }, .large = 12, .small = 4 } })) orelse return;
-    const gauge = Made.obj(sketch_mode.skEdit(.{ .dial = .{ .c = .{ .x = 40, .y = 0 }, .radii = .{ 30, 25, 27.5, 20 }, .t = .{ 1.25 * pi, 1.25 * pi - 1.5 * pi }, .large = 10, .small = 1 } })) orelse return;
+    const clock = Made.obj(sketch_session.skEdit(.{ .dial = .{ .c = .{ .x = -35, .y = 0 }, .radii = sketch_make.dialRadii(30), .t = .{ pi / 2.0, pi / 2.0 - 2 * pi }, .large = 12, .small = 4 } })) orelse return;
+    const gauge = Made.obj(sketch_session.skEdit(.{ .dial = .{ .c = .{ .x = 40, .y = 0 }, .radii = .{ 30, 25, 27.5, 20 }, .t = .{ 1.25 * pi, 1.25 * pi - 1.5 * pi }, .large = 10, .small = 1 } })) orelse return;
     // A text sheet of the labels, a row each: its default column the
     // hours, a second the gauge's percentages.
     var rows: [24][]const u8 = undefined;
@@ -652,21 +670,21 @@ pub fn loadDialSample() void {
     _ = app.act(.setDialLabels, .{ r.sketch, clock, sheet, 0, style, pitch, 3 * pitch }) catch {};
     _ = app.act(.setDialLabels, .{ r.sketch, gauge, sheet, 1, style, 0.8 * pitch, 2.4 * pitch }) catch {};
     _ = app.act(.setDialOrientation, .{ r.sketch, gauge, false, 0 }) catch {};
-    if (sketch_mode.skItem()) |it| sketch_draw.skSelectObject(it.sketch, gauge, false, null);
+    if (sketch_session.skItem()) |it| sketch_select.skSelectObject(it.sketch, gauge, false, null);
 }
 
 pub fn loadRoundRectSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
     const lib = skl.library;
-    const a = sketch_mode.skEdit(.{ .round_rect = .{ .variant = .centre, .b = lib.roundRectBox(.centre, .{ .x = -30, .y = 0 }, .{ .x = -5, .y = 15 }) } }) orelse return;
-    const b = sketch_mode.skEdit(.{ .round_rect = .{ .variant = .corners, .b = .{ .x0 = 10, .y0 = -12, .x1 = 50, .y1 = 18 } } }) orelse return;
-    const it = sketch_mode.skItem() orelse return;
+    const a = sketch_session.skEdit(.{ .round_rect = .{ .variant = .centre, .b = lib.roundRectBox(.centre, .{ .x = -30, .y = 0 }, .{ .x = -5, .y = 15 }) } }) orelse return;
+    const b = sketch_session.skEdit(.{ .round_rect = .{ .variant = .corners, .b = .{ .x0 = 10, .y0 = -12, .x1 = 50, .y1 = 18 } } }) orelse return;
+    const it = sketch_session.skItem() orelse return;
     const oa = skl.composite.objectOf(it.sketch, a) orelse return;
     const ob = skl.composite.objectOf(it.sketch, b) orelse return;
-    if ((it.sketch.groups.get(ob) catch return).paramNamed("r")) |p| _ = sketch_mode.skEdit(.{ .param_apply = .{ .object = ob, .param = p.id, .value = 6 } });
-    if (sketch_mode.skItem()) |now| sketch_draw.skSelectObject(now.sketch, oa, false, null);
+    if ((it.sketch.groups.get(ob) catch return).paramNamed("r")) |p| _ = sketch_session.skEdit(.{ .param_apply = .{ .object = ob, .param = p.id, .value = 6 } });
+    if (sketch_session.skItem()) |now| sketch_select.skSelectObject(now.sketch, oa, false, null);
 }
 
 /// GRAVEN_SAMPLE=builder: a sketch drawn through the topology builder
@@ -716,10 +734,10 @@ pub fn loadBuilderSample() void {
         doc.open_texts_sheet = mine;
         app.env_sheet_opened = true;
     }
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
-    _ = sketch_mode.skEdit(.{ .param = .{ .name = "w", .expr = "Mine.M3.Clearance_loose * 12" } });
+    _ = sketch_session.skEdit(.{ .param = .{ .name = "w", .expr = "Mine.M3.Clearance_loose * 12" } });
     const topo = layout.model.topo_;
     var b: topo.Builder = .init(std.heap.page_allocator, 0);
     defer b.deinit();
@@ -738,46 +756,46 @@ pub fn loadBuilderSample() void {
     _ = b.constrain(.{ .length = .{ .edge = bottom, .value = .ref(w) } });
     _ = b.constrain(.{ .length = .{ .edge = right, .value = .ref(h) } });
     const path = b.path() catch return;
-    _ = sketch_mode.skEdit(.{ .path = .{ .path = path, .exprs = &.{ "w", "30", "w - 10" } } });
+    _ = sketch_session.skEdit(.{ .path = .{ .path = path, .exprs = &.{ "w", "30", "w - 10" } } });
 }
 
 pub fn loadSlotsSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
-    const a = sketch_mode.skEdit(.{ .slot = .{ .c0 = .{ .x = -40, .y = 12 }, .c1 = .{ .x = -10, .y = 12 }, .r = 6 } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = a + skl.library.Slot.side } } } });
-    _ = sketch_mode.skEdit(.{ .slot = .{ .c0 = .{ .x = -40, .y = -22 }, .c1 = .{ .x = -18, .y = -8 }, .r = 3.5 } });
-    _ = sketch_mode.skEdit(.{ .arc_slot = .{ .ends = .round, .c = .{ .x = 22, .y = -10 }, .r = 22, .t0 = std.math.degreesToRadians(30), .t1 = std.math.degreesToRadians(150), .w = 7 } });
-    _ = sketch_mode.skEdit(.{ .arc_slot = .{ .ends = .flat, .c = .{ .x = 22, .y = -10 }, .r = 12, .t0 = std.math.degreesToRadians(200), .t1 = std.math.degreesToRadians(340), .w = 5 } });
-    const it = sketch_mode.skItem() orelse return;
+    const a = sketch_session.skEdit(.{ .slot = .{ .c0 = .{ .x = -40, .y = 12 }, .c1 = .{ .x = -10, .y = 12 }, .r = 6 } }) orelse return;
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = a + skl.library.Slot.side } } } });
+    _ = sketch_session.skEdit(.{ .slot = .{ .c0 = .{ .x = -40, .y = -22 }, .c1 = .{ .x = -18, .y = -8 }, .r = 3.5 } });
+    _ = sketch_session.skEdit(.{ .arc_slot = .{ .ends = .round, .c = .{ .x = 22, .y = -10 }, .r = 22, .t0 = std.math.degreesToRadians(30), .t1 = std.math.degreesToRadians(150), .w = 7 } });
+    _ = sketch_session.skEdit(.{ .arc_slot = .{ .ends = .flat, .c = .{ .x = 22, .y = -10 }, .r = 12, .t0 = std.math.degreesToRadians(200), .t1 = std.math.degreesToRadians(340), .w = 5 } });
+    const it = sketch_session.skItem() orelse return;
     const oa = skl.composite.objectOf(it.sketch, a) orelse return;
-    sketch_draw.skSelectObject(it.sketch, oa, false, null);
+    sketch_select.skSelectObject(it.sketch, oa, false, null);
 }
 
 pub fn loadFilletsSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
     // A plate, 40 x 25, its corners joined, its sides level and upright,
     // its bottom left on the origin, its width and height dimensioned.
     const pts = [_]geom.Point{ .{ .x = 0, .y = 0 }, .{ .x = 40, .y = 0 }, .{ .x = 40, .y = 25 }, .{ .x = 0, .y = 25 } };
     var e: [4]u32 = undefined;
-    for (0..4) |i| e[i] = sketch_mode.skEdit(.{ .segment = .{ .a = pts[i], .b = pts[(i + 1) % 4] } }) orelse return;
-    for (0..4) |i| _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = e[i], .role = .end }, .{ .geom = e[(i + 1) % 4], .role = .start } } } } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = e[0], .role = .start }, .{ .geom = skl.origin } } } } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = e[0] } } } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = e[2] } } } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = e[1] } } } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = e[3] } } } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = e[0], .role = .start }, .b = .{ .geom = e[0], .role = .end }, .value = 40 } } } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = e[1], .role = .start }, .b = .{ .geom = e[1], .role = .end }, .value = 25 } } } });
+    for (0..4) |i| e[i] = sketch_session.skEdit(.{ .segment = .{ .a = pts[i], .b = pts[(i + 1) % 4] } }) orelse return;
+    for (0..4) |i| _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = e[i], .role = .end }, .{ .geom = e[(i + 1) % 4], .role = .start } } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = e[0], .role = .start }, .{ .geom = skl.origin } } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = e[0] } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .horizontal = .{ .geom = e[2] } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = e[1] } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .vertical = .{ .geom = e[3] } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = e[0], .role = .start }, .b = .{ .geom = e[0], .role = .end }, .value = 40 } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .distance = .{ .a = .{ .geom = e[1], .role = .start }, .b = .{ .geom = e[1], .role = .end }, .value = 25 } } } });
     // The top right rounded, 6; the bottom right cut, 4.
-    const f = sketch_mode.skEdit(.{ .fillet = .{ .kind = .fillet, .a = e[1], .keep_a = pts[1], .b = e[2], .keep_b = pts[3], .size = 6 } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .fillet = .{ .kind = .chamfer, .a = e[0], .keep_a = pts[0], .b = e[1], .keep_b = pts[2], .size = 4 } });
+    const f = sketch_session.skEdit(.{ .fillet = .{ .kind = .fillet, .a = e[1], .keep_a = pts[1], .b = e[2], .keep_b = pts[3], .size = 6 } }) orelse return;
+    _ = sketch_session.skEdit(.{ .fillet = .{ .kind = .chamfer, .a = e[0], .keep_a = pts[0], .b = e[1], .keep_b = pts[2], .size = 4 } });
     // A rectangle (a library object), its top right corner rounded, 3.
-    const r = sketch_mode.skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = 55, .y0 = 0, .x1 = 80, .y1 = 18 } } }) orelse return;
-    if (sketch_mode.skItem()) |it| if (skl.composite.objectOf(it.sketch, r)) |ro| {
+    const r = sketch_session.skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = 55, .y0 = 0, .x1 = 80, .y1 = 18 } } }) orelse return;
+    if (sketch_session.skItem()) |it| if (skl.composite.objectOf(it.sketch, r)) |ro| {
         if (it.sketch.groups.get(ro)) |g| {
             // Its two edges at (80, 18).
             var at: [2]u32 = undefined;
@@ -791,61 +809,61 @@ pub fn loadFilletsSample() void {
                     n += 1;
                 }
             }
-            if (n == 2) _ = sketch_mode.skEdit(.{ .fillet = .{ .kind = .fillet, .a = at[0], .keep_a = .{ .x = 55, .y = 0 }, .b = at[1], .keep_b = .{ .x = 55, .y = 0 }, .size = 3 } });
+            if (n == 2) _ = sketch_session.skEdit(.{ .fillet = .{ .kind = .fillet, .a = at[0], .keep_a = .{ .x = 55, .y = 0 }, .b = at[1], .keep_b = .{ .x = 55, .y = 0 }, .size = 3 } });
         } else |_| {}
     };
-    const it = sketch_mode.skItem() orelse return;
-    if (skl.composite.objectOf(it.sketch, f)) |o| sketch_draw.skSelectObject(it.sketch, o, false, null);
+    const it = sketch_session.skItem() orelse return;
+    if (skl.composite.objectOf(it.sketch, f)) |o| sketch_select.skSelectObject(it.sketch, o, false, null);
     // The tool on, its corner (the plate's top left) clicked.
     const want = platform.env("GRAVEN_FILLET_TOOL") orelse return;
-    sketch_mode.skChooseTool(if (std.mem.eql(u8, want, "chamfer")) .chamfer else .fillet);
+    sketch_tools.skChooseTool(if (std.mem.eql(u8, want, "chamfer")) .chamfer else .fillet);
     doc.sk_clicks[0] = pts[3];
     doc.sk_given[0] = .{ .on = .{ .point = .{ .geom = e[2], .role = .end } } };
     doc.sk_nclicks = 1;
 }
 
 pub fn loadArcsSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
     const lib = skl.library;
-    const a = sketch_mode.skEdit(.{ .arc = .{ .c = .{ .x = -35, .y = 0 }, .a = .{ .x = -20, .y = 0 }, .b = .{ .x = -35, .y = 15 }, .object = true } }) orelse return;
-    const it = sketch_mode.skItem() orelse return;
+    const a = sketch_session.skEdit(.{ .arc = .{ .c = .{ .x = -35, .y = 0 }, .a = .{ .x = -20, .y = 0 }, .b = .{ .x = -35, .y = 15 }, .object = true } }) orelse return;
+    const it = sketch_session.skItem() orelse return;
     const oa = skl.composite.objectOf(it.sketch, a) orelse return;
-    if ((it.sketch.groups.get(oa) catch return).paramNamed("end")) |p| _ = sketch_mode.skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(200) } });
-    if (sketch_ops.circleThrough(.{ .x = -5, .y = -5 }, .{ .x = 15, .y = -5 }, .{ .x = 5, .y = 8 })) |c| {
-        _ = sketch_mode.skEdit(.{ .arc = .{ .c = c, .a = .{ .x = 15, .y = -5 }, .b = .{ .x = -5, .y = -5 }, .by = .three_points, .through = .{ .x = 5, .y = 8 }, .object = true } });
+    if ((it.sketch.groups.get(oa) catch return).paramNamed("end")) |p| _ = sketch_session.skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(200) } });
+    if (sketch_make.circleThrough(.{ .x = -5, .y = -5 }, .{ .x = 15, .y = -5 }, .{ .x = 5, .y = 8 })) |c| {
+        _ = sketch_session.skEdit(.{ .arc = .{ .c = c, .a = .{ .x = 15, .y = -5 }, .b = .{ .x = -5, .y = -5 }, .by = .three_points, .through = .{ .x = 5, .y = 8 }, .object = true } });
     }
-    const line = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = 25, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;
-    if (lib.tangentArc(.{ .x = 45, .y = -10 }, .{ .x = 1, .y = 0 }, .{ .x = 55, .y = 5 })) |ta| if (sketch_mode.skEdit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .object = true } })) |g| {
+    const line = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = 25, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;
+    if (lib.tangentArc(.{ .x = 45, .y = -10 }, .{ .x = 1, .y = 0 }, .{ .x = 55, .y = 5 })) |ta| if (sketch_session.skEdit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .object = true } })) |g| {
         const at: skl.PointRef = .{ .geom = g, .role = if (ta.from_p) .start else .end };
-        _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, .{ .geom = line, .role = .end } } } } });
-        _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = line } } } });
+        _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, .{ .geom = line, .role = .end } } } } });
+        _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = line } } } });
     };
-    if (sketch_mode.skItem()) |now| sketch_draw.skSelectObject(now.sketch, oa, false, null);
+    if (sketch_session.skItem()) |now| sketch_select.skSelectObject(now.sketch, oa, false, null);
 }
 
 /// Circles as library objects: about a centre (its radius applied to
 /// 12, chosen), on a diameter, tangent to a line and tangent to a circle.
 pub fn loadCirclesSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
     const lib = skl.library;
-    const a = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = -40, .y = 0 }, .r = 8, .object = true } }) orelse return;
-    const it = sketch_mode.skItem() orelse return;
+    const a = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = -40, .y = 0 }, .r = 8, .object = true } }) orelse return;
+    const it = sketch_session.skItem() orelse return;
     const oa = skl.composite.objectOf(it.sketch, a) orelse return;
-    if ((it.sketch.groups.get(oa) catch return).paramNamed("r")) |p| _ = sketch_mode.skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = 12 } });
-    _ = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = -10, .y = 0 }, .r = 8, .object = true } });
-    const line = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = 5, .y = -12 }, .b = .{ .x = 40, .y = -12 } } }) orelse return;
-    if (lib.tangentCircle(.{ .x = 20, .y = -12 }, .{ .x = 0, .y = 1 }, .{ .x = 26, .y = 2 })) |tc| if (sketch_mode.skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .object = true } })) |g| {
-        _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = line, .b = g } } } });
+    if ((it.sketch.groups.get(oa) catch return).paramNamed("r")) |p| _ = sketch_session.skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = 12 } });
+    _ = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = -10, .y = 0 }, .r = 8, .object = true } });
+    const line = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = 5, .y = -12 }, .b = .{ .x = 40, .y = -12 } } }) orelse return;
+    if (lib.tangentCircle(.{ .x = 20, .y = -12 }, .{ .x = 0, .y = 1 }, .{ .x = 26, .y = 2 })) |tc| if (sketch_session.skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .object = true } })) |g| {
+        _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = line, .b = g } } } });
     };
-    const big = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = 50, .y = 0 }, .r = 7, .object = true } }) orelse return;
-    if (lib.tangentCircle(.{ .x = 57, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 61, .y = 6 })) |tc| if (sketch_mode.skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .object = true } })) |g| {
-        _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = big, .b = g } } } });
+    const big = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 50, .y = 0 }, .r = 7, .object = true } }) orelse return;
+    if (lib.tangentCircle(.{ .x = 57, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 61, .y = 6 })) |tc| if (sketch_session.skEdit(.{ .circle = .{ .c = tc.c, .r = tc.r, .object = true } })) |g| {
+        _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = big, .b = g } } } });
     };
-    if (sketch_mode.skItem()) |now| sketch_draw.skSelectObject(now.sketch, oa, false, null);
+    if (sketch_session.skItem()) |now| sketch_select.skSelectObject(now.sketch, oa, false, null);
 }
 
 /// GRAVEN_SAMPLE=sketch-transforms: objects in a sketch with transforms
@@ -855,23 +873,23 @@ pub fn loadCirclesSample() void {
 /// (30 × 20) turned 30°, a line's end held to its corner (after the turn).
 /// The circle is chosen: its parameter still says r 10.
 pub fn loadSketchTransformsSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
-    const c = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = -30, .y = 0 }, .r = 10, .object = true } }) orelse return;
-    var it = sketch_mode.skItem() orelse return;
+    const c = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = -30, .y = 0 }, .r = 10, .object = true } }) orelse return;
+    var it = sketch_session.skItem() orelse return;
     const oc = skl.composite.objectOf(it.sketch, c) orelse return;
-    _ = sketch_mode.skEdit(.{ .object_transform = .{ .object = oc, .xf = .{ .skew_x = std.math.degreesToRadians(30), .scale_y = 0.7 } } });
-    const line = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = -55, .y = -14 }, .b = .{ .x = -5, .y = -12 } } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = line, .b = c } } } });
+    _ = sketch_session.skEdit(.{ .object_transform = .{ .object = oc, .xf = .{ .skew_x = std.math.degreesToRadians(30), .scale_y = 0.7 } } });
+    const line = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = -55, .y = -14 }, .b = .{ .x = -5, .y = -12 } } }) orelse return;
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = line, .b = c } } } });
     // r as made, applied again: the tangent line follows.
-    it = sketch_mode.skItem() orelse return;
-    if ((it.sketch.groups.get(oc) catch return).paramNamed("r")) |p| _ = sketch_mode.skEdit(.{ .param_apply = .{ .object = oc, .param = p.id, .value = 10 } });
-    const rg = sketch_mode.skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = 10, .y0 = -10, .x1 = 40, .y1 = 10 } } }) orelse return;
-    it = sketch_mode.skItem() orelse return;
+    it = sketch_session.skItem() orelse return;
+    if ((it.sketch.groups.get(oc) catch return).paramNamed("r")) |p| _ = sketch_session.skEdit(.{ .param_apply = .{ .object = oc, .param = p.id, .value = 10 } });
+    const rg = sketch_session.skEdit(.{ .rect = .{ .variant = .corners, .b = .{ .x0 = 10, .y0 = -10, .x1 = 40, .y1 = 10 } } }) orelse return;
+    it = sketch_session.skItem() orelse return;
     const orr = skl.composite.objectOf(it.sketch, rg) orelse return;
     // Free to turn: its side held level let go.
-    it = sketch_mode.skItem() orelse return;
+    it = sketch_session.skItem() orelse return;
     {
         const bottom = (it.sketch.groups.get(orr) catch return).geometry.items[skl.library.Rect.bottom];
         var k = it.sketch.constraints.items.len;
@@ -879,31 +897,31 @@ pub fn loadSketchTransformsSample() void {
             k -= 1;
             const ck = it.sketch.constraints.items[k].kind;
             if (ck == .parallel and (ck.parallel.a == bottom or ck.parallel.b == bottom)) {
-                _ = sketch_mode.skEdit(.{ .unconstrain = @intCast(k) });
+                _ = sketch_session.skEdit(.{ .unconstrain = @intCast(k) });
                 break;
             }
         }
     }
-    _ = sketch_mode.skEdit(.{ .object_transform = .{ .object = orr, .xf = .{ .rotate = std.math.degreesToRadians(30) } } });
-    it = sketch_mode.skItem() orelse return;
+    _ = sketch_session.skEdit(.{ .object_transform = .{ .object = orr, .xf = .{ .rotate = std.math.degreesToRadians(30) } } });
+    it = sketch_session.skItem() orelse return;
     const top = (it.sketch.groups.get(orr) catch return).geometry.items[skl.library.Rect.top];
-    const lead = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = 60, .y = 25 }, .b = .{ .x = 45, .y = 15 } } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = lead, .role = .end }, .{ .geom = top, .role = .start } } } } });
-    if (sketch_mode.skItem()) |now| sketch_draw.skSelectObject(now.sketch, oc, false, null);
+    const lead = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = 60, .y = 25 }, .b = .{ .x = 45, .y = 15 } } }) orelse return;
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = lead, .role = .end }, .{ .geom = top, .role = .start } } } } });
+    if (sketch_session.skItem()) |now| sketch_select.skSelectObject(now.sketch, oc, false, null);
 }
 
 /// Ellipses as library objects: one turned 20° (chosen), and an
 /// elliptical arc beside it.
 pub fn loadEllipsesSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
-    const a = sketch_mode.skEdit(.{ .ellipse = .{ .c = .{ .x = -25, .y = 0 }, .major = .{ .x = -8, .y = 0 }, .b = 9 } }) orelse return;
-    const it = sketch_mode.skItem() orelse return;
+    const a = sketch_session.skEdit(.{ .ellipse = .{ .c = .{ .x = -25, .y = 0 }, .major = .{ .x = -8, .y = 0 }, .b = 9 } }) orelse return;
+    const it = sketch_session.skItem() orelse return;
     const oa = skl.composite.objectOf(it.sketch, a) orelse return;
-    if ((it.sketch.groups.get(oa) catch return).paramNamed("angle")) |p| _ = sketch_mode.skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(20) } });
-    _ = sketch_mode.skEdit(.{ .ellipse = .{ .c = .{ .x = 25, .y = 0 }, .major = .{ .x = 40, .y = 0 }, .b = 8, .ends = .{ -0.3, 3.6 } } });
-    if (sketch_mode.skItem()) |now| sketch_draw.skSelectObject(now.sketch, oa, false, null);
+    if ((it.sketch.groups.get(oa) catch return).paramNamed("angle")) |p| _ = sketch_session.skEdit(.{ .param_apply = .{ .object = oa, .param = p.id, .value = std.math.degreesToRadians(20) } });
+    _ = sketch_session.skEdit(.{ .ellipse = .{ .c = .{ .x = 25, .y = 0 }, .major = .{ .x = 40, .y = 0 }, .b = 8, .ends = .{ -0.3, 3.6 } } });
+    if (sketch_session.skItem()) |now| sketch_select.skSelectObject(now.sketch, oa, false, null);
 }
 
 /// GRAVEN_SAMPLE=bezier: Bézier curves in a new sketch: an S-curve
@@ -911,15 +929,15 @@ pub fn loadEllipsesSample() void {
 /// closed by a segment, its area filled. GRAVEN_BEZIER_PULL=x,y: the
 /// S-curve's middle then pulled to there.
 pub fn loadBezierSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
-    const s_curve = sketch_mode.skEdit(.{ .bezier = .{ .p = .{ .{ .x = -40, .y = -10 }, .{ .x = -30, .y = 25 }, .{ .x = -10, .y = -25 }, .{ .x = 0, .y = 10 } } } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = -45, .y = 0 }, .b = .{ .x = 5, .y = 0 } } });
-    const arch = sketch_mode.skEdit(.{ .bezier = .{ .p = .{ .{ .x = 15, .y = -10 }, .{ .x = 15, .y = 20 }, .{ .x = 45, .y = 20 }, .{ .x = 45, .y = -10 } } } }) orelse return;
-    const base = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = 15, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .start }, .{ .geom = base, .role = .start } } } } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .end }, .{ .geom = base, .role = .end } } } } });
+    const s_curve = sketch_session.skEdit(.{ .bezier = .{ .p = .{ .{ .x = -40, .y = -10 }, .{ .x = -30, .y = 25 }, .{ .x = -10, .y = -25 }, .{ .x = 0, .y = 10 } } } }) orelse return;
+    _ = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = -45, .y = 0 }, .b = .{ .x = 5, .y = 0 } } });
+    const arch = sketch_session.skEdit(.{ .bezier = .{ .p = .{ .{ .x = 15, .y = -10 }, .{ .x = 15, .y = 20 }, .{ .x = 45, .y = 20 }, .{ .x = 45, .y = -10 } } } }) orelse return;
+    const base = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = 15, .y = -10 }, .b = .{ .x = 45, .y = -10 } } }) orelse return;
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .start }, .{ .geom = base, .role = .start } } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arch, .role = .end }, .{ .geom = base, .role = .end } } } } });
     const r = doc.sketch_edit.?;
     for ([_]u32{ s_curve, arch, base }) |g| _ = app.act(.setInk, .{ r.sketch, g, true }) catch {};
     if (app.act(.addFillStyle, .{layout.model.FillStyle{ .name = "Blue", .color = .hex("#3a7fc0"), .pattern = .solid }})) |id| {
@@ -930,9 +948,9 @@ pub fn loadBezierSample() void {
         var parts = std.mem.splitScalar(u8, v, ',');
         const x = std.fmt.parseFloat(f64, parts.first()) catch 0;
         const y = std.fmt.parseFloat(f64, parts.next() orelse "0") catch 0;
-        _ = sketch_mode.skEdit(.{ .bezier_pull = .{ .g = s_curve, .t = 0.5, .to = .{ .x = x, .y = y } } });
+        _ = sketch_session.skEdit(.{ .bezier_pull = .{ .g = s_curve, .t = 0.5, .to = .{ .x = x, .y = y } } });
     }
-    sketch_draw.skClickSelect(.{ .curve = s_curve }, false);
+    sketch_select.skClickSelect(.{ .curve = s_curve }, false);
     doc.state.view.cx = 2;
     doc.state.view.cy = 0;
     doc.state.view.ppm = 12;
@@ -944,23 +962,23 @@ pub fn loadBezierSample() void {
 /// of a segment, a quarter arc and a segment in 8; the S-curve's marks
 /// chosen.
 pub fn loadWiresSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
-    const s_curve = sketch_mode.skEdit(.{ .bezier = .{ .p = .{ .{ .x = -60, .y = -10 }, .{ .x = -50, .y = 25 }, .{ .x = -30, .y = -25 }, .{ .x = -20, .y = 10 } } } }) orelse return;
-    const circle = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = 10, .y = 0 }, .r = 15 } }) orelse return;
+    const s_curve = sketch_session.skEdit(.{ .bezier = .{ .p = .{ .{ .x = -60, .y = -10 }, .{ .x = -50, .y = 25 }, .{ .x = -30, .y = -25 }, .{ .x = -20, .y = 10 } } } }) orelse return;
+    const circle = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 10, .y = 0 }, .r = 15 } }) orelse return;
     // Down, round a quarter (counter-clockwise from its left to its
     // bottom), then across.
-    const s1 = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = 35, .y = 15 }, .b = .{ .x = 35, .y = -5 } } }) orelse return;
-    const arc = sketch_mode.skEdit(.{ .arc = .{ .c = .{ .x = 45, .y = -5 }, .a = .{ .x = 35, .y = -5 }, .b = .{ .x = 45, .y = -15 } } }) orelse return;
-    const s2 = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = 45, .y = -15 }, .b = .{ .x = 65, .y = -15 } } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = s1, .role = .end }, .{ .geom = arc, .role = .start } } } } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arc, .role = .end }, .{ .geom = s2, .role = .start } } } } });
-    const w_s = sketch_mode.skEdit(.{ .wire = .{ .found = &.{.{ .geom = s_curve }}, .count = 12 } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .wire_count = .{ .w = w_s, .count = 12, .major = 3 } });
-    const w_c = sketch_mode.skEdit(.{ .wire = .{ .found = &.{.{ .geom = circle }}, .count = 24 } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .wire_count = .{ .w = w_c, .count = 24, .major = 6 } });
-    _ = sketch_mode.skEdit(.{ .wire = .{ .found = &.{ .{ .geom = s1 }, .{ .geom = arc }, .{ .geom = s2 } }, .count = 8 } });
+    const s1 = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = 35, .y = 15 }, .b = .{ .x = 35, .y = -5 } } }) orelse return;
+    const arc = sketch_session.skEdit(.{ .arc = .{ .c = .{ .x = 45, .y = -5 }, .a = .{ .x = 35, .y = -5 }, .b = .{ .x = 45, .y = -15 } } }) orelse return;
+    const s2 = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = 45, .y = -15 }, .b = .{ .x = 65, .y = -15 } } }) orelse return;
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = s1, .role = .end }, .{ .geom = arc, .role = .start } } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = arc, .role = .end }, .{ .geom = s2, .role = .start } } } } });
+    const w_s = sketch_session.skEdit(.{ .wire = .{ .found = &.{.{ .geom = s_curve }}, .count = 12 } }) orelse return;
+    _ = sketch_session.skEdit(.{ .wire_count = .{ .w = w_s, .count = 12, .major = 3 } });
+    const w_c = sketch_session.skEdit(.{ .wire = .{ .found = &.{.{ .geom = circle }}, .count = 24 } }) orelse return;
+    _ = sketch_session.skEdit(.{ .wire_count = .{ .w = w_c, .count = 24, .major = 6 } });
+    _ = sketch_session.skEdit(.{ .wire = .{ .found = &.{ .{ .geom = s1 }, .{ .geom = arc }, .{ .geom = s2 } }, .count = 8 } });
     doc.sk_sel.clearRetainingCapacity();
     doc.sk_sel.append(doc.state.gpa, .{ .wire = w_s }) catch {};
     doc.state.view.cx = 2;
@@ -970,32 +988,32 @@ pub fn loadWiresSample() void {
 }
 
 pub fn loadTessellationSample() void {
-    sketch_mode.newSketchInOwnSpace();
-    sketch_mode.followHome();
+    sketch_session.newSketchInOwnSpace();
+    sketch_session.followHome();
     if (doc.sketch_edit == null) return;
-    _ = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = -62, .y = -15 }, .b = .{ .x = -42, .y = -15 } } });
-    _ = sketch_mode.skEdit(.{ .arc = .{ .c = .{ .x = -42, .y = 0 }, .a = .{ .x = -42, .y = -15 }, .b = .{ .x = -42, .y = 15 } } });
-    _ = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = -42, .y = 15 }, .b = .{ .x = -62, .y = 15 } } });
-    _ = sketch_mode.skEdit(.{ .segment = .{ .a = .{ .x = -62, .y = 15 }, .b = .{ .x = -62, .y = -15 } } });
+    _ = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = -62, .y = -15 }, .b = .{ .x = -42, .y = -15 } } });
+    _ = sketch_session.skEdit(.{ .arc = .{ .c = .{ .x = -42, .y = 0 }, .a = .{ .x = -42, .y = -15 }, .b = .{ .x = -42, .y = 15 } } });
+    _ = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = -42, .y = 15 }, .b = .{ .x = -62, .y = 15 } } });
+    _ = sketch_session.skEdit(.{ .segment = .{ .a = .{ .x = -62, .y = 15 }, .b = .{ .x = -62, .y = -15 } } });
     const square = [_]geom.Point{ .{ .x = -15, .y = -15 }, .{ .x = 15, .y = -15 }, .{ .x = 15, .y = 15 }, .{ .x = -15, .y = 15 } };
-    for (square, 0..) |p, i| _ = sketch_mode.skEdit(.{ .segment = .{ .a = p, .b = square[(i + 1) % 4] } });
-    _ = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = 40, .y = 0 }, .r = 15 } });
+    for (square, 0..) |p, i| _ = sketch_session.skEdit(.{ .segment = .{ .a = p, .b = square[(i + 1) % 4] } });
+    _ = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 40, .y = 0 }, .r = 15 } });
     const Made = struct {
         fn obj(g: ?u32) ?skl.GroupId {
-            const it = sketch_mode.skItem() orelse return null;
+            const it = sketch_session.skItem() orelse return null;
             return skl.composite.objectOf(it.sketch, g orelse return null);
         }
         fn set(o: ?skl.GroupId, name: []const u8, v: f64) void {
-            _ = sketch_mode.skEdit(.{ .object_prop = .{ .object = o orelse return, .name = name, .value = v } });
+            _ = sketch_session.skEdit(.{ .object_prop = .{ .object = o orelse return, .name = name, .value = v } });
         }
     };
-    _ = sketch_mode.skEdit(.{ .tessellate = .{ .at = .{ .x = -50, .y = 0 }, .sides = 6, .spacing = 6 } });
-    const s = Made.obj(sketch_mode.skEdit(.{ .tessellate = .{ .at = .{ .x = 0, .y = 0 }, .sides = 4, .spacing = 7, .whole = true } }));
+    _ = sketch_session.skEdit(.{ .tessellate = .{ .at = .{ .x = -50, .y = 0 }, .sides = 6, .spacing = 6 } });
+    const s = Made.obj(sketch_session.skEdit(.{ .tessellate = .{ .at = .{ .x = 0, .y = 0 }, .sides = 4, .spacing = 7, .whole = true } }));
     Made.set(s, "angle", 15 * std.math.pi / 180.0);
     Made.set(s, "margin", 2);
-    const t = Made.obj(sketch_mode.skEdit(.{ .tessellate = .{ .at = .{ .x = 40, .y = 0 }, .sides = 3, .spacing = 5 } }));
+    const t = Made.obj(sketch_session.skEdit(.{ .tessellate = .{ .at = .{ .x = 40, .y = 0 }, .sides = 3, .spacing = 5 } }));
     Made.set(t, "margin", 1.5);
-    if (t) |o| if (sketch_mode.skItem()) |it| sketch_draw.skSelectObject(it.sketch, o, false, null);
+    if (t) |o| if (sketch_session.skItem()) |it| sketch_select.skSelectObject(it.sketch, o, false, null);
 }
 
 /// GRAVEN_WORK_AREA: a frame "Work area" bounded by `v` (x0,y0,x1,y1 mm)
@@ -1111,11 +1129,11 @@ pub fn loadSketchSample() void {
     // Placed on the canvas as New sketch places one (a view of it there),
     // so it stays there, chosen again, once left.
     const vi = app.act(.addSketchView, .{ doc.shown_space, index, geom.Point{ .x = 0, .y = 0 } }) catch return;
-    sketch_mode.enterSketch(.{ .space = doc.shown_space, .index = vi });
+    sketch_session.enterSketch(.{ .space = doc.shown_space, .index = vi });
     const sk = &doc.state.model.sketches.items[index].sketch;
     for (sk.constraints.items, 0..) |c, ci| {
-        if (std.mem.eql(u8, c.expr, "w")) _ = sketch_mode.skEdit(.{ .place = .{ .c = @intCast(ci), .place = .{ .offset = -12, .text = 3 } } });
-        if (std.mem.eql(u8, c.expr, "h")) _ = sketch_mode.skEdit(.{ .place = .{ .c = @intCast(ci), .place = .{ .offset = -10 } } });
+        if (std.mem.eql(u8, c.expr, "w")) _ = sketch_session.skEdit(.{ .place = .{ .c = @intCast(ci), .place = .{ .offset = -12, .text = 3 } } });
+        if (std.mem.eql(u8, c.expr, "h")) _ = sketch_session.skEdit(.{ .place = .{ .c = @intCast(ci), .place = .{ .offset = -10 } } });
     }
     doc.state.view.cx = 0;
     doc.state.view.cy = -3;
@@ -1129,16 +1147,16 @@ pub fn loadSketchSample() void {
 /// (arrows outside), an arc's diameter, a circle's radius.
 pub fn loadDiametersSample() void {
     loadSketchSample();
-    const big = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = -12, .y = 0 }, .r = 3 } }) orelse return;
-    const small = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = 17, .y = 5 }, .r = 0.6 } }) orelse return;
-    const arc = sketch_mode.skEdit(.{ .arc = .{ .c = .{ .x = 11, .y = -4 }, .a = .{ .x = 13, .y = -4 }, .b = .{ .x = 9, .y = -4 } } }) orelse return;
-    const ring = sketch_mode.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 9 }, .r = 2 } }) orelse return;
-    const d0 = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = big, .value = 6 } } } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .place = .{ .c = d0, .place = .{ .angle = std.math.pi / 6.0, .text = 5.5 } } });
-    const d1 = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = small, .value = 1.2 } } } }) orelse return;
-    _ = sketch_mode.skEdit(.{ .reference = .{ .c = d1, .on = true } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = arc, .value = 4 } } } });
-    _ = sketch_mode.skEdit(.{ .constrain = .{ .kind = .{ .radius = .{ .g = ring, .value = 2 } } } });
+    const big = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = -12, .y = 0 }, .r = 3 } }) orelse return;
+    const small = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 17, .y = 5 }, .r = 0.6 } }) orelse return;
+    const arc = sketch_session.skEdit(.{ .arc = .{ .c = .{ .x = 11, .y = -4 }, .a = .{ .x = 13, .y = -4 }, .b = .{ .x = 9, .y = -4 } } }) orelse return;
+    const ring = sketch_session.skEdit(.{ .circle = .{ .c = .{ .x = 0, .y = 9 }, .r = 2 } }) orelse return;
+    const d0 = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = big, .value = 6 } } } }) orelse return;
+    _ = sketch_session.skEdit(.{ .place = .{ .c = d0, .place = .{ .angle = std.math.pi / 6.0, .text = 5.5 } } });
+    const d1 = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = small, .value = 1.2 } } } }) orelse return;
+    _ = sketch_session.skEdit(.{ .reference = .{ .c = d1, .on = true } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .diameter = .{ .g = arc, .value = 4 } } } });
+    _ = sketch_session.skEdit(.{ .constrain = .{ .kind = .{ .radius = .{ .g = ring, .value = 2 } } } });
     doc.state.view.cx = 0;
     doc.state.view.cy = 1;
     doc.state.view.ppm = 28;
@@ -1443,7 +1461,7 @@ pub fn loadEurorackSample() void {
     // its slope at both ends), joined end to end and inked: editable
     // geometry, its handles dragged or the curve pulled by a point on it.
     {
-        const segs = sketch_mode.sineCubics(dvui.currentWindow().arena(), 13.0, 1.4, 2, 4) catch return;
+        const segs = sineCubics(dvui.currentWindow().arena(), 13.0, 1.4, 2, 4) catch return;
         var prev: ?u32 = null;
         for (segs) |sg| {
             var q = sg.cubic;
@@ -1877,4 +1895,46 @@ pub fn loadMoneySample() void {
     } else |_| {}
     doc.state.context = .{ .sheet = id };
     doc.state.view.fit = .{ .x0 = -10, .y0 = -6 * 60 - 10, .x1 = 4 * 120 + 10, .y1 = 10 };
+}
+
+/// GRAVEN_SAMPLE=flow-turned: the free columns joined into one flow, text
+/// running from the first, turned 15°, into the second and third.
+pub fn loadFlowTurned() !void {
+    try samples.loadColumnsSampleWith(false);
+    const m = &doc.state.model;
+    const p: Parent = .{ .panel = m.panels.items.len - 1 };
+    try m.joinTracks(p, 0, 1);
+    try m.joinTracks(p, 1, 2);
+    const words = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump. Sphinx of black quartz, judge my vow. ";
+    var buf: [words.len * 8]u8 = undefined;
+    for (0..8) |k| @memcpy(buf[k * words.len ..][0..words.len], words);
+    try m.insertRun(p, 0, 0, .{ .style = try app.labelStyle(), .content = &buf });
+    try doc.hist.snapshot(m);
+    try app.act(.setRegionTransform, .{ p, 0, geom.Transform{ .rotate = std.math.degreesToRadians(15.0) } });
+}
+
+/// `periods` periods of a sine wave `len` mm long, `amp` mm high either
+/// side of y = 0, from x = 0, as cubic Béziers: `per` to a period, each
+/// the Hermite cubic matching the sine and its slope at both ends (4 to a
+/// period: within about 1 % of the amplitude; 8: under 0.1 %).
+pub fn sineCubics(a: std.mem.Allocator, len: f64, amp: f64, periods: u32, per: u32) ![]geom.Segment {
+    const n = periods * per;
+    const out = try a.alloc(geom.Segment, n);
+    const k = 2.0 * std.math.pi * @as(f64, @floatFromInt(periods)) / len;
+    const h = len / @as(f64, @floatFromInt(n));
+    for (out, 0..) |*sg, i| {
+        const x0 = h * @as(f64, @floatFromInt(i));
+        const x1 = x0 + h;
+        const y0 = amp * @sin(k * x0);
+        const y1 = amp * @sin(k * x1);
+        const d0 = amp * k * @cos(k * x0);
+        const d1 = amp * k * @cos(k * x1);
+        sg.* = .{ .cubic = .{
+            .{ .x = x0, .y = y0 },
+            .{ .x = x0 + h / 3, .y = y0 + d0 * h / 3 },
+            .{ .x = x1 - h / 3, .y = y1 - d1 * h / 3 },
+            .{ .x = x1, .y = y1 },
+        } };
+    }
+    return out;
 }

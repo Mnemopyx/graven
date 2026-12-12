@@ -1,0 +1,377 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const platform = @import("graven_platform");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const icons = @import("../icons.zig");
+const docviews = @import("../views.zig");
+const i18n = @import("../i18n.zig");
+const camera3d = @import("../view3d/camera3d.zig");
+const samples = @import("../samples.zig");
+const style_props = @import("../style_props.zig");
+const doc = @import("../doc.zig");
+const geom = layout.geom;
+const Boundary = geom.path.Path;
+const Parent = layout.model.Parent;
+const ObjectId = layout.model.ObjectId;
+const strokefont = geom.strokefont;
+const SkTool = @import("tools.zig").SkTool;
+const app = @import("../main.zig");
+const tracks_edit = @import("../tracks_edit.zig");
+const canvas_pointer = @import("../canvas_pointer.zig");
+const canvas_grids = @import("../canvas_grids.zig");
+const canvas_dims = @import("../canvas_dims.zig");
+const flow_view = @import("../flow/root.zig");
+const sketch_draw = @import("draw.zig");
+const sketch_tools = @import("tools.zig");
+const sketch_pick = @import("pick.zig");
+const sketch_make = @import("make.zig");
+const sketch_drag = @import("drag.zig");
+
+const skl = layout.model.sketch_;
+
+/// A view of a sketch in a space.
+pub const SketchRef = struct { space: usize, index: usize };
+
+/// The sketch being edited, while sketch mode is on, and where its origin
+/// sits in the space shown (its view's place, or its panel's).
+pub const SkEdit = struct { sketch: usize, space: usize, at: geom.Point };
+
+/// A sketch with the place its origin sits, as drawn.
+pub const SkPlace = struct {
+    item: *layout.model.SketchItem,
+    sketch: *skl.Sketch,
+    name: []const u8,
+    at: geom.Point,
+    /// The kinds of thing its layer does not draw (`layout.tags`).
+    hidden: Tags = .{},
+
+    pub fn of(index: usize, at: geom.Point) ?SkPlace {
+        if (index >= doc.state.model.sketches.items.len) return null;
+        const it = &doc.state.model.sketches.items[index];
+        return .{ .item = it, .sketch = &it.sketch, .name = it.name, .at = at };
+    }
+
+    /// Whether things tagged `t` are drawn.
+    pub fn shows(p: SkPlace, t: layout.tags.Tag) bool {
+        return p.hidden.showsTag(t);
+    }
+};
+
+const Tags = layout.tags.Tags;
+
+/// The layer (its index in space `space`) that sketch `sketch` drawn at
+/// `at` is on: its view's, else the space's base layer.
+fn sketchLayer(space: usize, sketch: usize, at: geom.Point) ?usize {
+    if (space >= doc.state.model.spaces.items.len) return null;
+    const sp = doc.state.model.spaces.items[space];
+    for (sp.sketch_views.items) |v| {
+        if (doc.state.model.sketchIndex(v.sketch) == sketch and v.at.x == at.x and v.at.y == at.y) return sp.layerIndex(v.layer);
+    }
+    return sp.layerIndex(.none);
+}
+
+/// What layer `li` of space `space` does not draw.
+fn layerHidden(space: usize, li: ?usize) Tags {
+    const i = li orelse return .{};
+    if (space >= doc.state.model.spaces.items.len or i >= doc.state.model.spaces.items[space].layers.items.len) return .{};
+    return doc.state.model.spaces.items[space].layers.items[i].hidden;
+}
+
+/// Layer `li` of space `space` hides `hidden`: one step of the document's.
+fn setLayerHidden(space: usize, li: usize, hidden: Tags) void {
+    if (space >= doc.state.model.spaces.items.len or li >= doc.state.model.spaces.items[space].layers.items.len) return;
+    var l = doc.state.model.spaces.items[space].layers.items[li];
+    if (l.hidden.eql(hidden)) return;
+    l.hidden = hidden;
+    app.act(.setLayer, .{ space, li, l }) catch {};
+}
+
+/// The layer of the sketch being edited.
+fn skEditLayer() ?struct { space: usize, li: usize } {
+    const r = doc.sketch_edit orelse return null;
+    return .{ .space = r.space, .li = sketchLayer(r.space, r.sketch, r.at) orelse return null };
+}
+
+/// The sketch editor's Ink only: its layer shows the ink alone, or,
+/// showing it alone already, everything.
+pub fn skToggleInkOnly() void {
+    const l = skEditLayer() orelse return;
+    const ink_only = layout.tags.Preset.ink_only.hidden();
+    const now = layerHidden(l.space, l.li);
+    setLayerHidden(l.space, l.li, if (now.eql(ink_only)) Tags.none else ink_only);
+    app.tell(if (now.eql(ink_only)) "Everything shown again (W). " else "Ink only: the drawing as it will be output; W shows everything again. ");
+}
+
+/// A sketch view's sketch, placed.
+pub fn viewPlace(space: usize, view: usize) ?SkPlace {
+    const v = doc.state.model.sketchView(space, view) catch return null;
+    var p = SkPlace.of(doc.state.model.sketchIndex(v.sketch) orelse return null, v.at) orelse return null;
+    // A view is a use: it shows the sketch as last accepted.
+    p.sketch = p.item.used();
+    p.hidden = layerHidden(space, doc.state.model.spaces.items[space].layerIndex(v.layer));
+    return p;
+}
+
+pub fn skItem() ?SkPlace {
+    const r = doc.sketch_edit orelse return null;
+    var p = SkPlace.of(r.sketch, r.at) orelse return null;
+    p.hidden = layerHidden(r.space, sketchLayer(r.space, r.sketch, r.at));
+    return p;
+}
+
+pub fn skLocal(it: SkPlace, p: geom.Point) geom.Point {
+    return .{ .x = p.x - it.at.x, .y = p.y - it.at.y };
+}
+
+pub fn skPx(area: dvui.Rect.Physical, it: anytype, p: geom.Point) dvui.Point.Physical {
+    return doc.state.view.toPx(area, .{ .x = p.x + it.at.x, .y = p.y + it.at.y });
+}
+
+pub fn skAnalysis() ?skl.solver.Analysis {
+    const it = skItem() orelse return null;
+    if (doc.sk_an != null and doc.sk_an_rev == doc.state.model.revision) return doc.sk_an;
+    if (doc.sk_an_arena) |*ar| ar.deinit();
+    doc.sk_an_arena = .init(doc.state.gpa);
+    doc.sk_an = it.sketch.analyse(doc.state.gpa, doc.sk_an_arena.?.allocator()) catch null;
+    doc.sk_an_rev = doc.state.model.revision;
+    return doc.sk_an;
+}
+
+/// Edits the sketch view `ref` shows, in the sketch's own space (the
+/// owner, 2026-12-01: sketches are not made or edited on a canvas; a
+/// view there shows one).
+pub fn editInOwnSpace(ref: SketchRef) void {
+    const v = doc.state.model.sketchView(ref.space, ref.index) catch return;
+    app.open_sketch_pending = doc.state.model.sketchIndex(v.sketch) orelse return;
+    dvui.refresh(null, @src(), null);
+}
+
+pub fn enterSketch(ref: SketchRef) void {
+    const v = doc.state.model.sketchView(ref.space, ref.index) catch return;
+    enterSketchAt(doc.state.model.sketchIndex(v.sketch) orelse return, ref.space, v.at);
+    doc.state.context = .{ .sketch = .{ .space = ref.space, .index = ref.index } };
+}
+
+/// Edits sketch `index` with its origin at `at` in space `space`.
+pub fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
+    doc.sketch_edit = .{ .sketch = index, .space = space, .at = at };
+    doc.shown_space = space;
+    doc.state.tool = .select;
+    sketch_tools.sk_tool = .none;
+    sketch_tools.sk_xf = false;
+    doc.sk_nclicks = 0;
+    sketch_pick.sk_nhits = 0;
+    doc.sk_sel.clearRetainingCapacity();
+    doc.sk_clicked.clearRetainingCapacity();
+    doc.sk_lock = null;
+    sketch_draw.sk_summary = false;
+    doc.sk_dim = null;
+    doc.sk_an_rev = std.math.maxInt(u64);
+    doc.selection.clearRetainingCapacity();
+    doc.track_cursor = null;
+    if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
+    app.tell("Sketch mode: draw from the palette; Tab locks the pointer; Enter shows the summary. ");
+}
+
+/// Finish (accept and leave): the sketch's changes accepted and its
+/// editing left; edited in its own space, that space's tab closes too
+/// (at the next frame's start) and the next tab comes up.
+pub fn finishSketch() void {
+    const home: ?usize = if (doc.sketch_edit) |r| (if (doc.state.model.isHome(r.space)) r.space else null) else null;
+    leaveSketch();
+    if (home) |h| doc.close_home = h;
+}
+
+/// Removes sketch `id` with its own space and drawings: its editing left
+/// and its space's tabs closed first.
+pub fn deleteSketchNow(id: layout.model.ObjectId) void {
+    if (doc.sketch_edit) |r| if (r.sketch < doc.state.model.sketches.items.len and doc.state.model.sketches.items[r.sketch].id == id) leaveSketch();
+    if (doc.state.model.homeOf(id)) |h| closeSpaceViewports(h);
+    const index = doc.state.model.sketchIndex(id) orelse return;
+    if (app.act(.removeSketch, .{index})) {
+        doc.state.context = .sketches;
+        app.tell("The sketch is deleted, with its own space and its drawings. ");
+    } else |err| app.tell(if (err == error.SketchInUse) "A panel is made from this sketch: release it first. " else "The sketch was not deleted. ");
+}
+
+/// Closes every tab showing space `space`; a last tab shows the canvas.
+pub fn closeSpaceViewports(space: usize) void {
+    for (0..docviews.max_views) |k| {
+        const j: u8 = @intCast(k);
+        if (!doc.partView(j) or app.vl.views[j].kind != .canvas or app.viewSpace(j) != space) continue;
+        app.closeView(j);
+        if (app.vl.open[j] and app.viewSpace(j) == space) {
+            // The only view: it shows the canvas instead.
+            const to = doc.state.model.canvasIndex() orelse 0;
+            if (j == doc.canvas_owner) doc.shown_space = to else app.view_slots[j].space = to;
+            if (j == doc.canvas_owner) doc.state.view = app.originView();
+        }
+    }
+    // The context follows the view now active, not the sketch left.
+    if (app.vl.views[app.vl.active].kind == .canvas) doc.state.context = .{ .space = app.viewSpace(app.vl.active) };
+}
+
+pub fn leaveSketch() void {
+    if (doc.sketch_edit) |r| skAccept(r.sketch);
+    doc.sketch_edit = null;
+    sketch_draw.sk_summary = false;
+    doc.sk_dim = null;
+    doc.sk_lock = null;
+    doc.sk_drag = null;
+    sketch_drag.sk_pull = null;
+    sketch_drag.sk_path_drag = null;
+    sketch_drag.sk_seg_drag = null;
+    doc.sk_dim_drag = null;
+    doc.sk_box = null;
+    doc.sk_sel.clearRetainingCapacity();
+    doc.state.status = "";
+}
+
+/// Accepts sketch `index`'s draft, if one is pending: its uses follow it.
+pub fn skAccept(index: usize) void {
+    if (index >= doc.state.model.sketches.items.len or doc.state.model.sketches.items[index].accepted == null) return;
+    _ = app.act(.acceptSketch, .{index}) catch {
+        app.tell("The sketch's changes were not accepted. ");
+        return;
+    };
+    app.tell("The sketch's changes are accepted: what uses it follows them. ");
+}
+
+/// Whether the sketch being edited has changes not yet accepted.
+pub fn skPending() bool {
+    const r = doc.sketch_edit orelse return false;
+    return r.sketch < doc.state.model.sketches.items.len and doc.state.model.sketches.items[r.sketch].accepted != null;
+}
+
+/// A new sketch in a space of its own, shown in a tab of the active
+/// window and edited there.
+/// File, New drawing: a sketch in its own space, in the document open (a
+/// canvas in the last units first, when there is none). Started at the
+/// next frame's start, not in the middle of drawing a menu or the canvas.
+pub fn newDrawing() void {
+    if (app.canvas_prompt) {
+        if (!app.project_open and !builtin.is_test and !app.createProject("Untitled project")) return;
+        app.newPart(app.last_units);
+        app.keepPartInProject(null);
+    }
+    new_drawing = true;
+    dvui.refresh(null, @src(), null);
+}
+
+pub var new_drawing = false;
+
+pub fn newSketchInOwnSpace() void {
+    var buf: [32]u8 = undefined;
+    const name = doc.state.model.freshName(&buf, .sketches, "Sketch");
+    const idx = app.act(.addSketchSpace, .{name}) catch {
+        app.tell("The sketch was not started. ");
+        return;
+    };
+    doc.state.model.sketches.items[idx].default_name = true;
+    const home = doc.state.model.homeOf(doc.state.model.sketches.items[idx].id) orelse return;
+    openHome(home);
+}
+
+// Part Design on the canvas (the owner, 2026-12-03: "Bottom outline.
+// Extrude. Apply sketch at extruded face. Pocket to apply recesses/holes",
+// as FreeCAD's Part Design workbench) ----------------------------------------
+//
+// All of it is the panel's stack of layers (`model.Fab`), read by the
+// canvas in depth and by every plan alike: E pads the panel's outline
+// (its holes through), N with it chosen starts a sketch on its top face
+// (its edges there as construction to draw against), and D pockets that
+// sketch's closed profiles down from the face (Shift+D: through all); E
+// with such a sketch pads it up from the face instead.
+
+/// The stock a pad is made of until a plan says otherwise.
+const pad_colour = layout.fab.stock_colour;
+
+/// Shows sketch space `home` in the active window (its tab, or a new
+/// one); showing it starts editing its sketch (`followHome`).
+pub fn openHome(home: usize) void {
+    if (doc.sketch_edit != null) leaveSketch();
+    const leaf = app.vl.leafOf(app.vl.active) orelse return;
+    _ = app.openInWindow(leaf, .{ .target = app.spaceTarget(home) }, home, false);
+    // The context the sketch: the shown space follows the context, and
+    // the canvas's would take it back.
+    if (doc.state.model.sketchIndex(doc.state.model.spaces.items[home].home)) |ski| doc.state.context = .{ .sketch_def = ski };
+}
+
+/// A sketch's own space is only for editing it: shown (in the active
+/// view), its sketch is being edited; another space shown, an edit
+/// begun there is accepted and left.
+pub fn followHome() void {
+    if (doc.state.model.isHome(doc.shown_space)) {
+        if (doc.sketch_edit) |r| if (r.space == doc.shown_space) return;
+        if (doc.sketch_edit != null) leaveSketch();
+        // Its caption's text being typed: the sketch waits.
+        if (doc.state.context == .region) return;
+        const ski = doc.state.model.sketchIndex(doc.state.model.spaces.items[doc.shown_space].home) orelse return;
+        enterSketchAt(ski, doc.shown_space, .{ .x = 0, .y = 0 });
+        app.tell("The sketch in its own space: draw from the ribbon; U updates its uses. ");
+    } else if (doc.sketch_edit) |r| if (doc.state.model.isHome(r.space)) leaveSketch();
+}
+
+/// Figure `fi`'s marks as the sketch editor shows them: pending, else
+/// its own.
+pub fn skMarks(fi: usize) layout.figure.Marks {
+    const f = doc.state.model.figures.items[fi];
+    return f.pending orelse .{ .inks = f.inks, .fills = f.fills };
+}
+
+/// Drops the sketch being edited's draft (geometry, constraints, ink and
+/// fills): back to the sketch as last accepted.
+pub fn skDiscard() void {
+    const r = doc.sketch_edit orelse return;
+    if (!skPending()) {
+        app.tell("Nothing to discard. ");
+        return;
+    }
+    _ = app.act(.discardSketchDraft, .{r.sketch}) catch {
+        app.tell("The sketch's changes were not discarded. ");
+        return;
+    };
+    doc.sk_sel.clearRetainingCapacity();
+    doc.sk_drag = null;
+    sketch_drag.sk_pull = null;
+    sketch_drag.sk_path_drag = null;
+    sketch_drag.sk_seg_drag = null;
+    doc.sk_dim_drag = null;
+    app.tell("The sketch's changes since the last update are discarded. ");
+}
+
+/// Why the last sketch edit was refused, shown before the sketch's
+/// readout (which is written every frame) until `sk_note_until`.
+pub var sk_note: []const u8 = "";
+
+pub var sk_note_until: i128 = 0;
+
+pub fn skEdit(edit: layout.model.SketchEdit) ?u32 {
+    const r = doc.sketch_edit orelse return null;
+    const done = if (sketch_make.sk_edit_merge) |k| app.actM(k, .editSketchDraft, .{ r.sketch, edit }) else app.act(.editSketchDraft, .{ r.sketch, edit });
+    return done catch |err| {
+        defer {
+            sk_note = doc.state.status;
+            sk_note_until = platform.monotonicNs() + 5 * std.time.ns_per_s;
+        }
+        doc.state.status = switch (err) {
+            error.NotConstruction => "Infinite lines and rays are construction only. ",
+            error.WrongKind, error.NoSuchPoint => "That constraint does not fit what is selected. ",
+            error.Sealed => "Part of an object: change it in its properties, or constrain it to geometry outside it. ",
+            else => "That change could not be made. ",
+        };
+        return null;
+    };
+}
+
+/// Whether the sketch being edited is drawn on a canvas or frame (where
+/// its box is its container), not in its own space.
+pub fn skOnWorkspace() bool {
+    const r = doc.sketch_edit orelse return false;
+    return !doc.state.model.isHome(r.space);
+}
+
+/// At most this many points of one geometry are offered (a polar grid's
+/// bind points).
+pub const sk_points_max = 1024;

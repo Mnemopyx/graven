@@ -16,14 +16,15 @@ const ConstraintEnd = layout.model.ConstraintEnd;
 const Feature = layout.model.Feature;
 const skl = layout.model.sketch_;
 const app = @import("main.zig");
-const sketch_ops = @import("sketch/ops.zig");
-const sketch_mode = @import("sketch/mode.zig");
-const sketch_draw = @import("sketch/draw.zig");
 const tracks_edit = @import("tracks_edit.zig");
 const canvas_select = @import("canvas_select.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const canvas_dims = @import("canvas_dims.zig");
 const flow_view = @import("flow/root.zig");
+const sketch_session = @import("sketch/session.zig");
+const sketch_pick = @import("sketch/pick.zig");
+const sketch_make = @import("sketch/make.zig");
+const sketch_select = @import("sketch/select.zig");
 
 /// The figure Insert figure places (its id), chosen in the Browser.
 pub var insert_figure: layout.model.ObjectId = .none;
@@ -587,17 +588,17 @@ pub var path_drag: ?struct {
 
 pub var path_selected: ?layout.model.ObjectId = null;
 
-pub var sketch_edit: ?sketch_mode.SkEdit = null;
+pub var sketch_edit: ?sketch_session.SkEdit = null;
 
 /// The clicks of the drawing tool so far, in the sketch's frame.
 pub var sk_clicks: [4]geom.Point = undefined;
 
 pub var sk_nclicks: usize = 0;
 
-pub var sk_sel: std.ArrayList(sketch_mode.SkPick) = .empty;
+pub var sk_sel: std.ArrayList(sketch_pick.SkPick) = .empty;
 
 /// The hit Tab locked the pointer onto, and where on the screen.
-pub var sk_lock: ?sketch_mode.SkHit = null;
+pub var sk_lock: ?sketch_pick.SkHit = null;
 
 /// A point being dragged (`moved` once it has), each drag one undo step.
 pub var sk_drag: ?struct { p: skl.PointRef, moved: bool, start: geom.Point } = null;
@@ -620,7 +621,7 @@ pub var sk_an_arena: ?std.heap.ArenaAllocator = null;
 pub var sk_an_rev: u64 = std.math.maxInt(u64);
 
 /// Double-click: the last pick, when and on which sketch.
-pub var sk_last_pick: ?struct { ref: sketch_mode.SketchRef, ns: i128 } = null;
+pub var sk_last_pick: ?struct { ref: sketch_session.SketchRef, ns: i128 } = null;
 
 /// A sample's sketch space to open and edit at the next frame.
 pub var sample_edit_home: ?usize = null;
@@ -631,7 +632,7 @@ pub var close_home: ?usize = null;
 /// A sketch (its ID) Delete sketch removes at the next frame's start.
 pub var delete_sketch: layout.model.ObjectId = .none;
 
-pub var sk_given: [4]sketch_ops.SkClickGiven = .{ .{}, .{}, .{}, .{} };
+pub var sk_given: [4]sketch_make.SkClickGiven = .{ .{}, .{}, .{}, .{} };
 
 /// The polar grid tool's sweep: how far the pointer has turned about the
 /// grid's centre since its first side was placed (signed; at most a turn,
@@ -641,7 +642,7 @@ pub var sk_given: [4]sketch_ops.SkClickGiven = .{ .{}, .{}, .{}, .{} };
 /// first leaves the centre.
 pub var sk_grid: struct { from: ?geom.Point = null, last: ?f64 = null, t0: ?f64 = null, sweep: f64 = 0 } = .{};
 
-pub var sk_clicked: std.ArrayList(sketch_draw.SkClicked) = .empty;
+pub var sk_clicked: std.ArrayList(sketch_select.SkClicked) = .empty;
 
 /// A primitive a constraint names, picked in Properties to show it on the
 /// canvas (drawn highlighted until picked again or the selection changes).

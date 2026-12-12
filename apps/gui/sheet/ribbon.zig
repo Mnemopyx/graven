@@ -7,10 +7,10 @@ const app = @import("../main.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
-const sketch_palette = @import("../sketch/palette.zig");
 const edit = @import("edit.zig");
 const files = @import("files.zig");
 const links = @import("links.zig");
+const figure_props = @import("../figure_props.zig");
 
 /// A legend sheet view's ribbon: its rows, its keys' names, and the canvas
 /// beside it. (No single keys: letters type into the cells.)
@@ -151,7 +151,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
                 },
                 .figure => blk: {
                     const before = m.figures.items.len;
-                    sketch_palette.importFigure(path);
+                    figure_props.importFigure(path);
                     if (m.figures.items.len == before) return;
                     break :blk m.figures.items[m.figures.items.len - 1].name;
                 },

@@ -1,5 +1,239 @@
 //! The sketch editor's drawing tools, by name: shared by the editor
 //! (main.zig) and its keys (keymap.zig), whose bindings name a tool as the
 //! argument of `sketch.tool.*`.
+const std = @import("std");
+const builtin = @import("builtin");
+const platform = @import("graven_platform");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const icons = @import("../icons.zig");
+const docviews = @import("../views.zig");
+const i18n = @import("../i18n.zig");
+const camera3d = @import("../view3d/camera3d.zig");
+const samples = @import("../samples.zig");
+const style_props = @import("../style_props.zig");
+const doc = @import("../doc.zig");
+const geom = layout.geom;
+const Boundary = geom.path.Path;
+const Parent = layout.model.Parent;
+const ObjectId = layout.model.ObjectId;
+const strokefont = geom.strokefont;
+const app = @import("../main.zig");
+const tracks_edit = @import("../tracks_edit.zig");
+const canvas_pointer = @import("../canvas_pointer.zig");
+const canvas_grids = @import("../canvas_grids.zig");
+const canvas_dims = @import("../canvas_dims.zig");
+const flow_view = @import("../flow/root.zig");
+const skl = layout.model.sketch_;
+const Tags = layout.tags.Tags;
+const pad_colour = layout.fab.stock_colour;
+const canvas_theme = @import("../canvas_theme.zig");
+const keymap = @import("../keymap.zig");
+const kact = keymap.act;
+const kmode = keymap.mode;
+const accepted = @import("../fields.zig");
+const elements = @import("../elements.zig");
+const ui_labels = @import("../labels.zig");
+const mesh_jobs = @import("../view3d/mesh_jobs.zig");
+const ref_planes = @import("../view3d/ref_planes.zig");
+const ribbon_pane = @import("../ribbon_pane.zig");
+const title_bar = @import("../title_bar.zig");
+const TileId = layout.TileId;
+const occt3d = @import("graven_occt3d");
+const sketch_session = @import("session.zig");
+const sketch_ink = @import("ink.zig");
+const figure_tol = layout.model.figure_tolerance;
 
 pub const SkTool = enum { none, point, segment, polyline, bezier, arc_centre, arc_3pt, arc_tangent, ellipse_arc, circle, circle_2pt, circle_3pt, circle_tangent, ellipse_centre, ellipse_axis, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners, slot, arc_slot, arc_slot_flat, fillet, chamfer };
+
+/// The geometry buttons, in order, and each one's sub-options (its tools),
+/// the first its default. A button remembers the sub-option last used.
+pub const SkGeo = enum { point, line, polyline, arc, circle, polygon, array, tessellate, dial, round_rect, slot, fillet };
+
+pub const sk_geo_tools = [_][]const SkTool{ &.{.point}, &.{ .segment, .ray, .line }, &.{ .polyline, .bezier }, &.{ .arc_centre, .arc_3pt, .arc_tangent, .ellipse_arc }, &.{ .circle, .circle_2pt, .circle_3pt, .circle_tangent, .ellipse_centre, .ellipse_axis }, &.{.polygon}, &.{ .polar_grid, .rect_array }, &.{.tessellate}, &.{.dial}, &.{ .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners }, &.{ .slot, .arc_slot, .arc_slot_flat }, &.{ .fillet, .chamfer } };
+
+pub var sk_geo_last = [_]SkTool{ .point, .segment, .polyline, .arc_centre, .circle, .polygon, .polar_grid, .tessellate, .dial, .rect_corners, .slot, .fillet };
+
+/// The tessellate tool's tile (its sides) and whether it keeps whole
+/// tiles only, for the next tessellation.
+pub var tess_sides: u32 = 6;
+
+pub var tess_whole = false;
+
+/// The polygon tool's number of sides.
+pub var polygon_sides: u32 = 6;
+
+/// A geometry tool's icon (the click-point rule: its clicks hot).
+pub fn skToolIcon(t: SkTool) icons.GIcon {
+    return switch (t) {
+        .point => .tool_point,
+        .segment => .tool_segment,
+        .ray => .tool_ray,
+        .line => .tool_line,
+        .polyline => .tool_polyline,
+        .bezier => .tool_bezier,
+        .arc_centre => .tool_arc_centre,
+        .arc_3pt => .tool_arc_3pt,
+        .circle => .tool_circle_centre,
+        .circle_3pt => .tool_circle_3pt,
+        .circle_2pt => .tool_circle_2pt,
+        .circle_tangent => .tool_circle_tangent,
+        .arc_tangent => .tool_arc_tangent,
+        .ellipse_centre => .tool_ellipse_centre,
+        .ellipse_axis => .tool_ellipse_axis,
+        .ellipse_arc => .tool_ellipse_arc,
+        .polygon => .tool_polygon,
+        .polar_grid => .tool_polar_grid,
+        .rect_array => .tool_rect_array,
+        .tessellate => .tool_tessellate,
+        .dial => .tool_dial,
+        .rect_corners => .tool_rect_corners,
+        .rect_centre => .tool_rect_centre,
+        .round_rect_centre => .roundrect_centre,
+        .round_rect_corners => .roundrect_corners,
+        .slot => .tool_slot,
+        .arc_slot => .tool_arc_slot,
+        .arc_slot_flat => .tool_arc_slot_flat,
+        .fillet => .tool_fillet,
+        .chamfer => .tool_chamfer,
+        else => .geo_point,
+    };
+}
+
+/// The geometry button tool `t` belongs to.
+pub fn skGeoOf(t: SkTool) ?SkGeo {
+    for (sk_geo_tools, 0..) |tools, g| for (tools) |x| {
+        if (x == t) return @fromBackingInt(@intCast(g));
+    };
+    return null;
+}
+
+/// Whether tool `t` can be chosen now: rays and lines are construction
+/// geometry only.
+pub fn skToolAllowed(t: SkTool) bool {
+    return (t != .ray and t != .line) or sk_construction;
+}
+
+/// Chooses tool `t` (remembered for its button), starting it afresh.
+pub fn skChooseTool(t: SkTool) void {
+    if (!skToolAllowed(t)) return;
+    // An area tool starts at the face under the pointer.
+    if (t == .tessellate and sk_tool != .tessellate) sketch_ink.sk_area_level = 0;
+    sk_tool = t;
+    sketch_ink.sk_ink_tool = .none;
+    doc.sk_nclicks = 0;
+    doc.sk_lock = null;
+    sk_xf = false;
+    if (skGeoOf(t)) |g| sk_geo_last[@backingInt(g)] = t;
+    // Selection first: closed paths chosen are tessellated at once.
+    if (t == .tessellate) sketch_ink.skTessellateSelection();
+}
+
+/// M: the active button's next sub-option it allows.
+pub fn skCycleTool() void {
+    const g = skGeoOf(sk_tool) orelse return;
+    const tools = sk_geo_tools[@backingInt(g)];
+    var k: usize = for (tools, 0..) |x, i| {
+        if (x == sk_tool) break i;
+    } else 0;
+    for (0..tools.len) |_| {
+        k = (k + 1) % tools.len;
+        if (skToolAllowed(tools[k])) return skChooseTool(tools[k]);
+    }
+}
+
+/// The geometry selected that has a construction tag to show or change
+/// (`skl.composite.tagOf`): curves, and the curves of objects chosen.
+fn skTagged(s: *const skl.Sketch, a: std.mem.Allocator) []skl.GeomId {
+    var out: std.ArrayList(skl.GeomId) = .empty;
+    for (doc.sk_sel.items) |p| {
+        const g: skl.GeomId = switch (p) {
+            .curve => |g| g,
+            .piece => |f| f.geom,
+            .point, .constraint, .crossing, .wire => continue,
+        };
+        if (skl.composite.tagOf(s, g) == null) continue;
+        if (std.mem.indexOfScalar(skl.GeomId, out.items, g) != null) continue;
+        out.append(a, g) catch break;
+    }
+    return out.items;
+}
+
+/// What the construction key shows (the owner, 2026-12-02: as FreeCAD's
+/// toggle): with geometry selected, its tag (`.mixed` when it differs);
+/// with none, the tag new geometry gets. Read from the selection each
+/// time, never kept.
+const SkTagShown = enum { profile, construction, mixed };
+
+pub fn skConstructionShown() SkTagShown {
+    const default: SkTagShown = if (sk_construction) .construction else .profile;
+    const it = sketch_session.skItem() orelse return default;
+    const gs = skTagged(it.sketch, dvui.currentWindow().arena());
+    if (gs.len == 0) return default;
+    var any_on = false;
+    var any_off = false;
+    for (gs) |g| {
+        if (it.sketch.geometry.items[g].construction) any_on = true else any_off = true;
+    }
+    return if (any_on and any_off) .mixed else if (any_on) .construction else .profile;
+}
+
+/// The construction key (G): with geometry selected, its tag changed
+/// (mixed: all made construction), the default for new geometry left as
+/// it is; with none, the default for new geometry toggled.
+pub fn skToggleConstruction() void {
+    if (sketch_session.skItem()) |it| {
+        const gs = skTagged(it.sketch, dvui.currentWindow().arena());
+        if (gs.len > 0) {
+            const on = skConstructionShown() != .construction;
+            if (sketch_session.skEdit(.{ .construction = .{ .gs = gs, .on = on } }) != null)
+                app.tell(if (on) "Made construction: it guides, never output. " else "Made profile geometry: it is drawn and output. ");
+            return;
+        }
+    }
+    skSetConstruction(!sk_construction);
+    app.tell(if (sk_construction) "New geometry is construction (G N again: profile). " else "New geometry is profile geometry (G N again: construction). ");
+}
+
+/// Sets construction geometry on or off for new geometry; off, a ray or
+/// line tool falls back to the segment.
+fn skSetConstruction(on: bool) void {
+    sk_construction = on;
+    if (!on and (sk_tool == .ray or sk_tool == .line)) skChooseTool(.segment);
+    if (!on) sk_geo_last[@backingInt(SkGeo.line)] = .segment;
+}
+
+pub var sk_tool: SkTool = .none;
+
+/// The Transform tool in the sketch editor (Q): a drag rotates, skews or
+/// scales the chosen object about its origin (M switches), as on the
+/// canvas; a click with nothing chosen chooses.
+pub var sk_xf = false;
+
+pub fn skToggleTransform() void {
+    app.xf_drag = null;
+    sk_xf = !sk_xf;
+    if (sk_xf) {
+        sk_tool = .none;
+        sketch_ink.sk_ink_tool = .none;
+        doc.sk_nclicks = 0;
+        if (app.xfTarget() == null) app.tell("Transform: choose an object first (a click on it). ");
+    }
+}
+
+/// New geometry is construction geometry.
+pub var sk_construction = false;
+
+/// A sketch tool's label (its element, `sketch.tool.<name>`).
+pub fn skToolName(t: SkTool) []const u8 {
+    return switch (t) {
+        inline else => |x| ui_labels.get("sketch.tool." ++ comptime title_bar.kebabName(@tagName(x))),
+    };
+}
+
+/// A sketch tool's element id's last part.
+pub fn skToolId(t: SkTool) []const u8 {
+    return switch (t) {
+        inline else => |x| comptime title_bar.kebabName(@tagName(x)),
+    };
+}

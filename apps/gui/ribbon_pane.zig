@@ -21,11 +21,11 @@ const manufacture_view = @import("manufacture_view.zig");
 const style_props = @import("style_props.zig");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
-const sketch_palette = @import("sketch/palette.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const project_tool = @import("view3d/project_tool.zig");
 const ref_planes = @import("view3d/ref_planes.zig");
+const sketch_ribbon = @import("sketch/ribbon.zig");
 
 /// The key-size pop-up (a right-click on the ribbon): open, where, and
 /// the frame it was asked for in (it is drawn from the next).
@@ -376,7 +376,7 @@ pub fn ribbonDrops() void {
         .shape => shapeMenu(),
         .tracks => tracksMenu(),
         .array => arrayMenu(),
-        .sketch_tool => sketch_palette.skVariantStrip(),
+        .sketch_tool => sketch_ribbon.skVariantStrip(),
         .extensions => extensionsMenu(),
     }
 }
@@ -511,9 +511,9 @@ fn dropItem(comptime list: []const u8, name: []const u8, arg: i32, on: bool, id_
 pub const shape_names = [_][]const u8{ "Rectangle", "Rounded rectangle", "Circle", "Ellipse", "Polygon" };
 
 fn shapeMenu() void {
-    var items: [shape_names.len]sketch_palette.StripItem = undefined;
+    var items: [shape_names.len]sketch_ribbon.StripItem = undefined;
     for (shape_names, 0..) |n, i| items[i] = .{ .tag = app.listTag("ribbon.shape", n), .icon = shapeIcon(i), .tip = n, .arg = @intCast(i), .on = doc.state.tool == .add_art and @backingInt(app.shape_kind) == i };
-    sketch_palette.variantStrip(&items);
+    sketch_ribbon.variantStrip(&items);
 }
 
 /// The Extensions key's pull-down: every extension by name, what it does
@@ -554,9 +554,9 @@ const array_names = [_][]const u8{ "Rectangular array", "Polar array" };
 /// Add array's drop: its kind, its counts, and Apply (which arms the tool:
 /// the next drag lays out the cells).
 fn arrayMenu() void {
-    var items: [array_names.len]sketch_palette.StripItem = undefined;
+    var items: [array_names.len]sketch_ribbon.StripItem = undefined;
     for (array_names, 0..) |n, i| items[i] = .{ .tag = app.listTag("ribbon.array", n), .icon = (if (i == 1) icons.graven(.tool_polar_array) else icons.graven(.tool_rect_array)) orelse dvui.entypo.grid, .tip = n, .arg = @intCast(i), .on = (i == 1) == app.array_tool.polar };
-    sketch_palette.variantStrip(&items);
+    sketch_ribbon.variantStrip(&items);
     const saved = app.pushGroup("array");
     defer app.popGroup(saved);
     var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .min_size_content = .{ .w = 200 }, .padding = .{ .x = 10, .w = 10, .y = 4, .h = 6 } });
@@ -581,9 +581,9 @@ fn arrayMenu() void {
 const track_names = [_][]const u8{ "Layout: column of rows", "Layout: row of columns", "Layout: single track", "Layout: single column" };
 
 fn tracksMenu() void {
-    var items: [track_names.len]sketch_palette.StripItem = undefined;
+    var items: [track_names.len]sketch_ribbon.StripItem = undefined;
     for (track_names, 0..) |n, i| items[i] = .{ .tag = app.listTag("ribbon.tracks", n), .icon = trackIcon(i), .tip = n, .arg = @intCast(i), .on = doc.state.tool == .add_tracks and trackVariant() == i };
-    sketch_palette.variantStrip(&items);
+    sketch_ribbon.variantStrip(&items);
 }
 
 /// The content layout tool's variant now (its kind and direction), in
