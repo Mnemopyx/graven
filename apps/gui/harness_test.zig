@@ -907,14 +907,14 @@ fn sameAsExample(m: *layout.Model, path: []const u8, names: []const []const u8) 
 // of GSB to ←, 1.0 mm caps, in a band 2.8 to 4.7 mm above their keycaps.
 // The grid's points are the keycaps' middles.
 
-/// A legend style on the STIX Two style (EverCalc's faces: Geist SemiBold
+/// A legend style on the HP keypad style (EverCalc's faces: Geist SemiBold
 /// text, STIX Two Math): its cap height, 1.5 cap heights between lines,
 /// superscripts raised and subscripts dropped.
 fn make15cStyle(r: *Run, name: []const u8, cap: []const u8) !void {
     try r.select("Styles");
     try r.press("styles.add-a-style");
     try r.field("style.name", name);
-    try r.choose("style.based-on", "STIX Two");
+    try r.choose("style.based-on", "HP keypad");
     try r.field("style.cap-height", cap);
     try r.field("style.line-pitch", "1.5");
     try r.press("style.rules.add-a-rule");
@@ -1007,7 +1007,7 @@ fn make15c(r: *Run) !void {
     try r.key(.c, .none);
     try r.frames(2);
     try r.select("Styles");
-    try r.press("styles.package.stix-two");
+    try r.press("styles.package.hp-keypad");
     try make15cStyle(r, "15C key", "2.1");
     try make15cStyle(r, "15C g", "1.1");
     try make15cStyle(r, "15C f", "1.5");

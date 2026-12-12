@@ -674,6 +674,9 @@ pub const Labels = struct {
     /// keeps to; the caller resolves again when the model changes.
     resolved: ?*const fonts.Resolved = null,
     contexts: std.ArrayList(?Ctx) = .empty,
+    /// Legends in no style of their own (`plain_style`): math as KaTeX
+    /// sets it, in `fonts.plain_math`, text in the default face.
+    plain: ?legend.Style = null,
     /// The glyphic contexts the styles became, remade when one changes.
     g: ?glyphic.Engine = null,
     /// The style each of `contexts` is for, in the model's order.
@@ -950,12 +953,31 @@ pub const Labels = struct {
             // Renders cached under `.none` (the first style) too.
             if (i == 0) l.dropStyle(.none);
         }
-        if (!changed or n == 0) return;
+        if (!changed) return;
         // The glyphic contexts, made again for every style: renders keep
         // nothing of them, so those of unchanged styles stay.
         if (l.g) |*g| g.deinit();
         l.g = glyphic.Engine.init(l.gpa);
         const g = &l.g.?;
+        l.plain = null;
+        if (l.faces.len > 0) {
+            const plain_st: model.TextStyle = .{ .name = "plain", .cap_height = 1 };
+            const plain_roles: []const fonts.RoleFace = if (l.resolved) |r| r.plain.items else &.{};
+            // Its words (\mathrm) in the math face too, as KaTeX sets them
+            // in its own roman, else the default face.
+            const text_face = for (plain_roles) |rf| {
+                if (rf.face < l.faces.len) break l.faces[rf.face];
+            } else l.faces[0];
+            l.plain = legend.contextOf(g, l.faces, plain_st, plain_roles, text_face, "plain") catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => null,
+            };
+            // Variables in italic, as TeX sets them.
+            if (l.plain) |p| g.setFor(p.id, .{ .kind = .variable }, .shape, .{ .choice = @intFromEnum(glyphic.param.Shape.italic) }) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => {},
+            };
+        }
         var buf: [32]u8 = undefined;
         for (m.styles.items, 0..) |st, i| {
             // No faces at all: nothing can be set.
@@ -1051,9 +1073,14 @@ pub const Labels = struct {
         return if (i < l.contexts.items.len and l.contexts.items[i] != null) i else null;
     }
 
+    /// Legends in no style of the document's: ordinary math, as KaTeX sets
+    /// it (a sheet's cells; the owner, 2026-12-12).
+    pub const plain_style: StyleId = @enumFromInt(std.math.maxInt(u32));
+
     /// Text style `style` as legends are set in it (`.none`: the first
     /// style); null when it cannot be used.
     pub fn context(l: *const Labels, style: StyleId) ?*const legend.Style {
+        if (style == plain_style) return if (l.plain) |*p| p else null;
         const i = l.index(style) orelse return null;
         if (l.contexts.items[i].?.style) |*st| return st;
         return null;

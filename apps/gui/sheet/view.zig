@@ -799,7 +799,9 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
         const inner: dvui.Rect.Physical = .{ .x = cr.x + 4 * s, .y = cr.y, .w = @max(0, cr.w - 8 * s), .h = cr.h };
         const prev = dvui.clip(cr);
         defer dvui.clipSet(prev);
-        if (drawCellMixed(font, inner, s, cell_font.lineHeight() * 0.55 * s, sheetCellStyle(si, r - 1, c), text_in, ink)) return;
+        // Ordinary math, as KaTeX sets it, not in the style of the track
+        // the cell may feed (the owner, 2026-12-12).
+        if (drawCellMixed(font, inner, s, cell_font.lineHeight() * 0.55 * s, layout.Labels.plain_style, text_in, ink)) return;
     }
     var ub: [256]u8 = undefined;
     const text = if (r > 0 and sh.data and text_in[0] != '=') unescaped(&ub, text_in) else text_in;

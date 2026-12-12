@@ -105,8 +105,12 @@ pub const Resolved = struct {
     /// Every style's faces, in one list the styles' slices point into.
     roles: std.ArrayList(RoleFace) = .empty,
     substitutions: std.ArrayList(Substitution) = .empty,
+    /// The faces of legends in no style of their own (`Labels.plain_style`):
+    /// `plain_math` as "math" where it is installed.
+    plain: std.ArrayList(RoleFace) = .empty,
 
     pub fn deinit(r: *Resolved) void {
+        r.plain.deinit(r.gpa);
         r.faces.deinit(r.gpa);
         r.styles.deinit(r.gpa);
         r.roles.deinit(r.gpa);
@@ -242,6 +246,12 @@ pub fn resolveWith(gpa: Allocator, m: *const model.Model, catalog: Catalog, defa
         const end = if (i + 1 < starts.len) starts[i + 1] else r.roles.items.len;
         try r.styles.append(gpa, .{ .id = st.id, .faces = r.roles.items[start..end] });
     }
+    if (findDescribed(catalog.names, catalog.described, plain_math)) |hit| {
+        if (try s.load(hit.index)) |id| {
+            try r.plain.append(gpa, .{ .role = "math", .face = id });
+            try r.plain.append(gpa, .{ .role = "text", .face = id });
+        }
+    }
     return r;
 }
 
@@ -263,12 +273,26 @@ fn num(x: f32) glyphic.Value {
 
 const italic: glyphic.Value = .{ .choice = @intFromEnum(glyphic.param.Shape.italic) };
 
-/// STIX Two: Geist SemiBold text; STIX Two Math 2.12 for the constants and
-/// symbols; TeX Gyre Schola Bold Italic, 1.15 times, for variables
-/// (EverCalc's choices, 2026-11-02); STIX Two Text Bold as a fallback
-/// (Greek).
+/// STIX Two: STIX Two Math for math as KaTeX sets it (regular weight,
+/// variables in its mathematical italic); text in the document's face.
+/// The plain package, for ordinary `$…$` (the owner, 2026-12-12).
 pub const stix_two: Package = .{
     .name = "STIX Two",
+    .faces = &.{
+        .{ .role = "math", .font = .{ .family = "STIX Two Math", .style = "Regular" } },
+    },
+};
+
+/// The math face legends in no style of their own are set in where it is
+/// installed (sheet cells): `stix_two`'s.
+pub const plain_math: FontName = .{ .family = "STIX Two Math", .style = "Regular" };
+
+/// HP keypad: the HP-15C's keys as HP printed them. Geist SemiBold text;
+/// STIX Two Math 2.12 for the constants and symbols; TeX Gyre Schola Bold
+/// Italic, 1.15 times, for variables (EverCalc's choices, 2026-11-02);
+/// STIX Two Text Bold as a fallback (Greek).
+pub const hp_keypad: Package = .{
+    .name = "HP keypad",
     .faces = &.{
         .{ .role = "text", .font = .{ .family = "Geist", .style = "SemiBold" } },
         .{ .role = "math", .font = .{ .family = "STIX Two Math", .style = "Regular" } },
@@ -299,7 +323,7 @@ pub const libertinus: Package = .{
 };
 
 /// The packages Graven knows, by name.
-pub const packages = [_]*const Package{ &stix_two, &libertinus };
+pub const packages = [_]*const Package{ &stix_two, &hp_keypad, &libertinus };
 
 /// The package named `name` (any case; spaces or hyphens alike), or null.
 pub fn package(name: []const u8) ?*const Package {
