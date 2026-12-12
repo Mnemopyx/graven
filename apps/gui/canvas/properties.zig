@@ -119,6 +119,7 @@ const canvas_transform = @import("transform.zig");
 const canvas_layers = @import("layers.zig");
 const canvas_insets = @import("insets.zig");
 const app = @import("../main.zig");
+const canvas_figures = @import("figures.zig");
 
 /// A frame's properties: its name, its boundary (fitted to what it holds),
 /// and what it holds.
@@ -213,7 +214,7 @@ pub fn artProperties(pi: usize, index: usize) !void {
             };
         };
         app.keyButton(@src(), "show-figure", 0, .{ .expand = .horizontal, .margin = .{ .y = 4 } });
-        canvas_grids.borderProps(pa.id, pa.border, 22);
+        canvas_figures.borderProps(pa.id, pa.border, 22);
     }
     const b = pa.box();
     app.propText("Box", "({d:.1}, {d:.1}) to ({d:.1}, {d:.1}) mm", .{ b.x0, b.y0, b.x1, b.y1 }, 2);

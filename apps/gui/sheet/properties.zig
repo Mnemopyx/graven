@@ -201,7 +201,7 @@ fn cellStyleProperties(sh: *const layout.model.LegendSheet) void {
         defer row.deinit();
         app.propName("Align");
         const names = [_][]const u8{ "as its column", "left", "centre", "right" };
-        var choice: usize = if (st.alignment(g.row, g.col)) |a| @as(usize, @intFromEnum(a)) + 1 else 0;
+        var choice: usize = if (st.alignment(g.row, g.col)) |a| @as(usize, @backingInt(a)) + 1 else 0;
         const was = choice;
         if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9724 })) if (choice != was) edit.setStyle(sh.id, t, "align", if (choice == 0) "none" else names[choice]);
     }

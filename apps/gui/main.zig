@@ -129,6 +129,9 @@ const canvas_navigate = @import("canvas/navigate.zig");
 const canvas_arrays = @import("canvas/arrays.zig");
 const canvas_ribbon = @import("canvas/ribbon.zig");
 const canvas_handlers = @import("canvas/handlers.zig");
+const canvas_rulers = @import("canvas/rulers.zig");
+const canvas_panel_edit = @import("canvas/panel_edit.zig");
+const canvas_figures = @import("canvas/figures.zig");
 /// What the GUI tests drive Graven through (apps/gui/test_api.zig).
 pub const testing_api = test_api.testing_api;
 
@@ -1783,8 +1786,8 @@ pub fn workspaceContext() Context {
 pub fn parentLayerOpen(p: Parent) bool {
     if (doc.state.model.spaces.items.len == 0) return true;
     return switch (p) {
-        .space => |si| si < doc.state.model.spaces.items.len and canvas_grids.layerOpen(si, doc.state.model.spaces.items[si].base_layer),
-        .panel => |pi| canvas_grids.layerOpen(doc.state.model.spaceOf(pi), canvas_grids.panelLayer(pi)),
+        .space => |si| si < doc.state.model.spaces.items.len and canvas_layers.layerOpen(si, doc.state.model.spaces.items[si].base_layer),
+        .panel => |pi| canvas_layers.layerOpen(doc.state.model.spaceOf(pi), canvas_layers.panelLayer(pi)),
     };
 }
 
@@ -4741,7 +4744,7 @@ fn drawingToExport() ?usize {
             m.sketchFigure(m.spaces.items[sc.space].sketch_views.items[sc.index].sketch)
         else
             null,
-        .figure_place => |fc| if (canvas_grids.figurePlaceAt(fc.space, fc.index)) |fp| m.figureIndex(fp.figure) else null,
+        .figure_place => |fc| if (canvas_figures.figurePlaceAt(fc.space, fc.index)) |fp| m.figureIndex(fp.figure) else null,
         .panel => |pi| if (pi < m.panels.items.len and m.panels.items[pi].sketch != .none) m.panelDrawing(pi) else null,
         else => null,
     };
@@ -5761,7 +5764,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
             return true;
         },
         kact("view.rulers") => {
-            canvas_grids.setRulers(inv.arg);
+            canvas_rulers.setRulers(inv.arg);
             return true;
         },
         kact("view.reveal") => {
@@ -5956,7 +5959,7 @@ var saved_prefs: ?Prefs = null;
 fn currentPrefs() Prefs {
     var name: [40]u8 = @splat(0);
     @memcpy(name[0..layout_name.len], layout_name);
-    return .{ .units = last_units, .show_construction = canvas_paint.show_construction, .grid = canvas_grids.grid_mode, .snap_grid = canvas_snap.snap_grid, .snap_objects = canvas_snap.snap_objects, .rulers = canvas_grids.show_rulers, .developer = maturity.on, .sk_auto = sketch_place.sk_auto, .boundary_mode = canvas_snap.boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = canvas_navigate.scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
+    return .{ .units = last_units, .show_construction = canvas_paint.show_construction, .grid = canvas_grids.grid_mode, .snap_grid = canvas_snap.snap_grid, .snap_objects = canvas_snap.snap_objects, .rulers = canvas_rulers.show_rulers, .developer = maturity.on, .sk_auto = sketch_place.sk_auto, .boundary_mode = canvas_snap.boundary_mode, .canvas_theme = canvas_theme.current, .construction = construction_style.style, .scroll = canvas_navigate.scroll_mode, .ribbon = ribbon_size, .display = display.get(), .profile = std.hash.Wyhash.hash(0, screen_profile.configValue()), .px_per_mm = display.measuredPxPerMm(), .layout_name = name, .layout_name_len = layout_name.len, .layout = currentLayout() };
 }
 
 /// Reads the config files and applies what they set; what they leave out
@@ -5994,7 +5997,7 @@ fn loadPrefs() void {
         canvas_snap.snap_objects = v.boolean;
     };
     if (ps.get("view.rulers")) |v| if (v == .boolean) {
-        canvas_grids.show_rulers = v.boolean;
+        canvas_rulers.show_rulers = v.boolean;
     };
     // Developer mode (maturity.zig), unless GRAVEN_DEV forces it.
     if (platform.env("GRAVEN_DEV")) |v| if (v.len > 0 and !std.mem.eql(u8, v, "0")) {
@@ -7355,7 +7358,7 @@ fn contextExtents() geom.Box {
             const b = canvas_insets.insetBox(sv);
             if (!b.isEmpty()) return canvas_insets.withNameRoom(b);
         },
-        .image => |im| if (canvas_grids.imageAt(im.space, im.index)) |image| return image.box(),
+        .image => |im| if (canvas_images.imageAt(im.space, im.index)) |image| return image.box(),
         // A sketch placed in a space, a figure placed, a group, a track,
         // a definition (its uses in the shown space): what Reveal shows.
         .sketch, .figure_place, .group, .region, .sketch_def, .figure_def => if (revealBox()) |b| return b,
@@ -7599,7 +7602,7 @@ pub fn revealBox() ?geom.Box {
             for (canvas_tracks.trackOutline(rg.parent, rg.region)) |q| b = b.join(.{ .x0 = q.x, .y0 = q.y, .x1 = q.x, .y1 = q.y });
             return if (b.isEmpty()) null else b;
         },
-        .figure_place => |f| return if (canvas_grids.figurePlaceAt(f.space, f.index)) |fp| fp.box() else null,
+        .figure_place => |f| return if (canvas_figures.figurePlaceAt(f.space, f.index)) |fp| fp.box() else null,
         .sketch => |sv| {
             if (sv.space >= doc.state.model.spaces.items.len) return null;
             const views = doc.state.model.spaces.items[sv.space].sketch_views.items;
@@ -9847,7 +9850,7 @@ pub fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) vo
             if (doc.state.model.spaceOf(pi) != sp) continue;
         } else if (!shownPanel(pi)) continue;
         const at = panelOrigin(pi);
-        if (canvas_grids.checkShown(doc.state.model.spaceOf(pi), .simulation) and (only == null or only.? == .simulation)) {
+        if (canvas_layers.checkShown(doc.state.model.spaceOf(pi), .simulation) and (only == null or only.? == .simulation)) {
             const lifo = dvui.currentWindow().lifo();
             for (ck.report.paths) |path| {
                 if (path.points.len < 2) continue;
@@ -9866,7 +9869,7 @@ pub fn drawChecks(area: dvui.Rect.Physical, space: ?usize, only: ?CheckLayer) vo
                 .gap => .gaps,
                 else => .other,
             };
-            if (!canvas_grids.checkShown(doc.state.model.spaceOf(pi), layer)) continue;
+            if (!canvas_layers.checkShown(doc.state.model.spaceOf(pi), layer)) continue;
             if (only) |o| if (o != layer) continue;
             const colour = if (f.verdict == .fail) failing else marginal;
             if (region) |r| {
@@ -9917,17 +9920,17 @@ pub fn checkLayersList(space: usize) void {
     for (std.enums.values(CheckLayer), 0..) |l, k| {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 600 + k });
         defer row.deinit();
-        var vis = canvas_grids.checkShown(space, l);
+        var vis = canvas_layers.checkShown(space, l);
         if (tcheckbox(@src(), &vis, null, .{ .id_extra = 600 + k })) {
-            const v: canvas_grids.ViewLayer = switch (l) {
+            const v: canvas_layers.ViewLayer = switch (l) {
                 .strokes => .check_strokes,
                 .gaps => .check_gaps,
                 .other => .check_other,
                 .simulation => .simulation,
             };
-            var st = canvas_grids.overlayOf(space, v);
+            var st = canvas_layers.overlayOf(space, v);
             st.shown = vis;
-            canvas_grids.setOverlay(space, v, st);
+            canvas_layers.setOverlay(space, v, st);
         }
         const c = checkCounts(space, l);
         var buf: [128]u8 = undefined;
@@ -10675,7 +10678,7 @@ pub fn runButtonAction(inv: keymap.Invocation) bool {
             else => return false,
         },
         kact("panel.edit") => switch (doc.state.context) {
-            .panel => |pi| if (doc.panel_edit == null) canvas_grids.enterPanelEdit(pi),
+            .panel => |pi| if (doc.panel_edit == null) canvas_panel_edit.enterPanelEdit(pi),
             else => return false,
         },
         kact("panel.release") => panelRelease(),
@@ -11491,7 +11494,7 @@ const handlers_shell = [_]ButtonHandler{
     }.f),
     handler("view.rulers", struct {
         fn f(arg: i32) void {
-            canvas_grids.setRulers(arg);
+            canvas_rulers.setRulers(arg);
         }
     }.f),
     handler("view.zoom-fit", struct {
@@ -12466,7 +12469,7 @@ const handlers_sketch = [_]ButtonHandler{
                 .figure_place => |c| c,
                 else => return,
             };
-            const fp = canvas_grids.figurePlaceAt(c.space, c.index) orelse return;
+            const fp = canvas_figures.figurePlaceAt(c.space, c.index) orelse return;
             figure_props.showFigure(fp.figure);
         }
     }.f),
@@ -13231,7 +13234,7 @@ fn properties() !void {
     if (doc.state.context == .constraint) doc.picked_constraint = doc.state.context.constraint;
     if (canvas_dims.pickedConstraintProperties()) return;
     if (doc.panel_edit != null) {
-        canvas_grids.panelEditHeader();
+        canvas_panel_edit.panelEditHeader();
         if (doc.panel_edit == null) return;
     }
     defer canvas_dims.constraintProperties();
@@ -13297,7 +13300,7 @@ fn properties() !void {
             actionButton(@src(), "panel.add-closed-track", null, 0, .{ .expand = .horizontal, .id_extra = 32 });
             canvas_panels.panelFoldProps(pi);
             if (panel.sketch != .none) sketch_properties.sketchPanelProperties(pi) else if (panel.construction != null) shapedContainerProperties(pi) else propText("Outline", "{s}", .{if (panel.edge) |e| e.prim.label() else "Rectangle"}, 8);
-            if (doc.state.model.spaces.items.len > 0) if (canvas_layers.layerChoice(doc.state.model.spaceOf(pi), canvas_grids.panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
+            if (doc.state.model.spaces.items.len > 0) if (canvas_layers.layerChoice(doc.state.model.spaceOf(pi), canvas_layers.panelLayer(pi), 10)) |l| try act(.setPanelLayer, .{ pi, l });
             var cutouts: usize = 0;
             for (panel.art.items) |pa| {
                 if (pa.cutout) cutouts += 1;
@@ -13311,7 +13314,7 @@ fn properties() !void {
             try propFont("Legend font", 5);
             if (doc.panel_edit == null) actionButton(@src(), "panel.edit", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 6 } });
             try canvas_grids.panelGrids(pi);
-            try canvas_grids.panelFab(pi);
+            try canvas_panels.panelFab(pi);
             if (doc.state.model.has_sheet) return;
             actionButton(@src(), "panel.release", null, 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         },
@@ -13422,7 +13425,7 @@ fn properties() !void {
         .view => |v| try canvas_insets.insetProperties(v.space, v.index),
         .layer => |l| try canvas_layers.layerProperties(l.space, l.index),
         .image => |im| try canvas_images.imageProperties(im.space, im.index),
-        .figure_place => |c| canvas_grids.figurePlaceProperties(c.space, c.index),
+        .figure_place => |c| canvas_figures.figurePlaceProperties(c.space, c.index),
         .guide => |g| canvas_tracks.guideProperties(g.space, g.index),
         .sketch => |sc| sketch_properties.sketchProperties(sc.space, sc.index),
         .sketches => sketch_properties.sketchesProperties(),

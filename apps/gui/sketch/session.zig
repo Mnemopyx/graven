@@ -28,6 +28,23 @@ const sketch_pick = @import("pick.zig");
 const sketch_make = @import("make.zig");
 const sketch_drag = @import("drag.zig");
 
+// Sketch mode ------------------------------------------------------------------
+//
+// A sketch is entered to be drawn and constrained (New sketch, a
+// double-click on one, or Edit sketch in its properties); everything else
+// is dimmed and cannot be picked meanwhile. The pointer highlights the
+// nearest point of interest (a geometry's points first, then the nearest
+// place on a curve); Tab locks the pointer onto it, and further Tabs onto
+// the next-closest, so a click cannot slip off it (Esc releases the lock,
+// which adds no constraint). A held click on a point drags it as far as
+// its constraints let it. Drawing tools take clicks and add only the
+// geometry drawn: every constraint is added on purpose, from the
+// selection, by a palette button or a single key (C coincident, H
+// horizontal, V vertical, O on object, D distance, R radius, A angle). Esc
+// ends, in turn, the pointer lock, a dimension being entered, a drawing
+// tool, the selection; it never leaves sketch mode. Enter shows the
+// sketch's summary; there, Enter accepts and leaves, and Esc goes back.
+
 const skl = layout.model.sketch_;
 
 /// A view of a sketch in a space.

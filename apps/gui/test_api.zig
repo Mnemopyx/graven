@@ -29,6 +29,7 @@ const flow_view = @import("flow/root.zig");
 const figure_props = @import("figure_props.zig");
 const canvas_snap = @import("canvas/snap.zig");
 const canvas_levels = @import("canvas/levels.zig");
+const canvas_layers = @import("canvas/layers.zig");
 
 /// For the GUI's tests (harness_test.zig), which run Graven's frames under
 /// DVUI's testing backend and drive its widgets by tag: the model and
@@ -134,8 +135,8 @@ pub const testing_api = struct {
     /// `guides` …) is shown, and how many document layers lie below it
     /// (`maxInt(u16)`: above them all).
     pub fn viewLayer(name: []const u8) ?struct { shown: bool, below: u16 } {
-        const v = std.meta.stringToEnum(canvas_grids.ViewLayer, name) orelse return null;
-        return .{ .shown = v.shown(), .below = canvas_grids.overlayOf(doc.shown_space, v).below };
+        const v = std.meta.stringToEnum(canvas_layers.ViewLayer, name) orelse return null;
+        return .{ .shown = v.shown(), .below = canvas_layers.overlayOf(doc.shown_space, v).below };
     }
     /// The ribbon's drop open: "layers", "shape", "tracks", or "".
     pub fn dropRect() dvui.Rect.Physical {

@@ -30,6 +30,7 @@ const canvas_paint = @import("canvas/paint.zig");
 const canvas_layers = @import("canvas/layers.zig");
 const canvas_snap = @import("canvas/snap.zig");
 const canvas_ribbon = @import("canvas/ribbon.zig");
+const canvas_rulers = @import("canvas/rulers.zig");
 
 /// The key-size pop-up (a right-click on the ribbon): open, where, and
 /// the frame it was asked for in (it is drawn from the next).
@@ -682,7 +683,7 @@ fn layersPanel() void {
         viewLayerProperties(doc.shown_space, v);
         return;
     }
-    const li = sp.layerIndex(canvas_grids.newObjectLayer()) orelse return;
+    const li = sp.layerIndex(canvas_layers.newObjectLayer()) orelse return;
     dvui.labelNoFmt(@src(), sp.layers.items[li].name, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
     canvas_layers.layerProperties(doc.shown_space, li) catch {};
 }
@@ -690,7 +691,7 @@ fn layersPanel() void {
 /// A view layer's settings: what it is, shown or not, its place in the
 /// stack, and the grid's look for the grid. The view's, kept for the
 /// session, not saved with the document.
-fn viewLayerProperties(space: usize, v: canvas_grids.ViewLayer) void {
+fn viewLayerProperties(space: usize, v: canvas_layers.ViewLayer) void {
     const saved_group = app.pushGroup("view-layer");
     defer app.popGroup(saved_group);
     app.propText(app.asElement("view-layer.kind"), "{s}", .{"Drawn by the editor, in this canvas's or frame's stack"}, 1);
@@ -701,8 +702,8 @@ fn viewLayerProperties(space: usize, v: canvas_grids.ViewLayer) void {
         var on = v.shown();
         if (app.tcheckbox(@src(), &on, "Visible", .{ .id_extra = 2 })) v.toggle();
     }
-    var ebuf: [64]canvas_grids.StackEntry = undefined;
-    const entries = canvas_grids.stackEntries(space, &ebuf);
+    var ebuf: [64]canvas_layers.StackEntry = undefined;
+    const entries = canvas_layers.stackEntries(space, &ebuf);
     const at = for (entries, 0..) |e, k| {
         if (e == .view and e.view == v) break k;
     } else 0;
@@ -843,7 +844,7 @@ pub fn ribbon() void {
         var rwd: dvui.WidgetData = undefined;
         app.keyIcon(@src(), "rulers", icons.graven(.rulers) orelse dvui.entypo.ruler, -1, .{
             .data_out = &rwd,
-            .color_fill = if (canvas_grids.show_rulers) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
+            .color_fill = if (canvas_rulers.show_rulers) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         app.elementTip(@src(), rwd.borderRectScale().r, "tool.rulers", false, 0);
     }

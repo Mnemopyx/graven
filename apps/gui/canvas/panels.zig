@@ -117,6 +117,13 @@ const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_paint = @import("paint.zig");
 const app = @import("../main.zig");
+const canvas_transform = @import("transform.zig");
+const canvas_layers = @import("layers.zig");
+const canvas_insets = @import("insets.zig");
+const canvas_events = @import("events.zig");
+const canvas_levels = @import("levels.zig");
+const canvas_pick = @import("pick.zig");
+const canvas_panel_edit = @import("panel_edit.zig");
 
 /// The margins as translucent bands inside the sheet's edge, and the ink
 /// area's boundary as a thin line.
@@ -435,14 +442,6 @@ fn tileFlag(placed: *const layout.place.Placed, id: TileId) Flags {
     return f;
 }
 
-// The Layers palette ---------------------------------------------------------
-//
-// The active view's space's layers, top of the stack first: each shown or
-// hidden by its eye, chosen by its name (new objects go on the layer
-// chosen), and dragged by its grip to another place in the stack (the
-// compositing order: what is higher is drawn over what is lower). A drag
-// is one undo step.
-
 /// This operation's buttons (each an action's effect on the context).
 pub const handlers = [_]app.ButtonHandler{
     // Panel editing.
@@ -454,7 +453,223 @@ pub const handlers = [_]app.ButtonHandler{
     }.f),
     app.handler("panel.editing.leave-panel-editing", struct {
         fn f(_: i32) void {
-            canvas_grids.leavePanelEdit();
+            canvas_panel_edit.leavePanelEdit();
         }
     }.f),
 };
+
+/// A panel's fabrication: the base's thickness and the process's layer
+/// height and limits, then its layers in order, each made from part of
+/// the panel (its outline, holes, grid parts or a slot's text) by adding,
+/// cutting away or inlaying, from a surface of the base, up or down, to a
+/// depth or through. Every change is one step (merged while typing).
+pub fn panelFab(pi: usize) !void {
+    const saved_group = app.pushGroup("panel.fab");
+    defer app.popGroup(saved_group);
+    const Fab = layout.model.Fab;
+    const FabLayer = layout.model.FabLayer;
+    const fab: Fab = doc.state.model.panels.items[pi].fab;
+    const ar = dvui.currentWindow().arena();
+    var next = fab;
+    const layers = try ar.dupe(FabLayer, fab.layers);
+    var changed = false;
+    // A structural change (a layer added, removed or moved) is a step of
+    // its own; typing in a field merges with the field's last change.
+    var key: u64 = 0;
+    app.heading("Fabrication", .{}, 400);
+    manufacture_view.panelProcessChoice(pi);
+    app.panelChecks(pi);
+    // The whole stack, a material, a board house and a plan at once.
+    app.keyButton(@src(), "make-as-a-pcb", 0, .{ .expand = .horizontal, .id_extra = 399, .margin = .{ .y = 2 } });
+    inline for (.{
+        .{ "Thickness, mm", "thickness", 0.01, 1000.0 },
+    }, 0..) |f, k| {
+        if (canvas_grids.numberProp(f[0], @field(fab, f[1]), f[2], f[3], 401 + k)) |v| {
+            @field(next, f[1]) = v;
+            changed = true;
+            key = app.mergeKey(.{ "fab", pi, f[1] });
+        }
+    }
+    // The slots text may come from: every prototype's track names.
+    var slots: std.ArrayList([]const u8) = .empty;
+    try slots.append(ar, "every label");
+    for (doc.state.model.prototypes.items) |pr| for (pr.tracks) |tt| {
+        for (slots.items[1..]) |sn| {
+            if (std.mem.eql(u8, sn, tt.name)) break;
+        } else try slots.append(ar, tt.name);
+    };
+    for (layers, 0..) |*l, li| {
+        const n = 420 + li * 40;
+        app.setTagScope("fabLayer.{d}", .{li + 1});
+        app.setGroup("panel.fab.layer.{d}", .{li + 1});
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n, .margin = .{ .y = 6 } });
+            defer row.deinit();
+            dvui.label(@src(), "{d}. {s}", .{ li + 1, l.name }, .{ .font = dvui.Font.theme(.heading), .gravity_y = 0.5 });
+            if (li + 1 < layers.len) app.keyIcon(@src(), "later", dvui.entypo.arrow_down, @intCast(li), .{ .gravity_x = 1, .id_extra = 1 });
+            if (li > 0) app.keyIcon(@src(), "earlier", dvui.entypo.arrow_up, @intCast(li), .{ .gravity_x = 1, .id_extra = 2 });
+            app.keyIcon(@src(), "remove-layer", dvui.entypo.cross, @intCast(li), .{ .gravity_x = 1, .id_extra = 3 });
+        }
+        if (app.textProp("Name", l.name, n + 1)) |v| {
+            l.name = v;
+            changed = true;
+            key = app.mergeKey(.{ "fab", pi, li, "name" });
+        }
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 2 });
+            defer row.deinit();
+            app.propName("From");
+            const kinds = [_][]const u8{ "the outline", "holes and cutouts", "grid parts", "text", "line art's ink", "line art's fills", "a sketch on a face" };
+            var choice: usize = @backingInt(std.meta.activeTag(l.source));
+            // A sketch is chosen by drawing it on the face (N), not here.
+            if (app.tdropdown(@src(), &kinds, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(std.meta.activeTag(l.source)) and choice < 6) {
+                l.source = switch (choice) {
+                    0 => .edge,
+                    1 => .cutouts,
+                    2 => .parts,
+                    3 => .{ .text = "" },
+                    4 => .{ .ink = "" },
+                    else => .{ .fills = "" },
+                };
+                changed = true;
+            }
+        }
+        // Ink and fills: of every piece of line art, or of one by name (a
+        // drawing's, a figure's).
+        switch (l.source) {
+            .ink, .fills => |name| {
+                var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 5 });
+                defer row.deinit();
+                app.propName("Line art");
+                var names: std.ArrayList([]const u8) = .empty;
+                try names.append(ar, "all of it");
+                for (doc.state.model.panels.items[pi].art.items) |pa| {
+                    if (pa.cutout) continue;
+                    for (names.items[1..]) |have| {
+                        if (std.mem.eql(u8, have, pa.name)) break;
+                    } else try names.append(ar, pa.name);
+                }
+                var choice: usize = 0;
+                for (names.items[1..], 1..) |nm, k| {
+                    if (std.mem.eql(u8, nm, name)) choice = k;
+                }
+                if (name.len > 0 and choice == 0) {
+                    try names.append(ar, name);
+                    choice = names.items.len - 1;
+                }
+                if (app.tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal })) {
+                    const picked: []const u8 = if (choice == 0) "" else names.items[choice];
+                    l.source = if (l.source == .ink) .{ .ink = picked } else .{ .fills = picked };
+                    changed = true;
+                }
+            },
+            else => {},
+        }
+        if (l.source == .text) {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 3 });
+            defer row.deinit();
+            app.propName("Slot");
+            var choice: usize = 0;
+            for (slots.items[1..], 1..) |sn, k| {
+                if (std.mem.eql(u8, sn, l.source.text)) choice = k;
+            }
+            // A slot no prototype has now (renamed or gone) is listed as it is.
+            if (l.source.text.len > 0 and choice == 0) {
+                try slots.append(ar, l.source.text);
+                choice = slots.items.len - 1;
+            }
+            if (app.tdropdown(@src(), slots.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal })) {
+                l.source = .{ .text = if (choice == 0) "" else slots.items[choice] };
+                changed = true;
+            }
+        }
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 4 });
+            defer row.deinit();
+            app.propName("Makes");
+            const ops = [_][]const u8{ "solid, added", "a cut, away", "an inlay, cut and filled" };
+            var choice: usize = @backingInt(std.meta.activeTag(l.op));
+            if (app.tdropdown(@src(), &ops, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(std.meta.activeTag(l.op))) {
+                const colour: layout.model.FabColour = switch (l.op) {
+                    .add, .inlay => |c| c,
+                    .subtract => .{ .name = "white", .color = .hex("#f2f2f2") },
+                };
+                l.op = switch (choice) {
+                    0 => .{ .add = colour },
+                    1 => .subtract,
+                    else => .{ .inlay = colour },
+                };
+                changed = true;
+            }
+        }
+        switch (l.op) {
+            .add, .inlay => |c| {
+                var col = c;
+                var col_changed = false;
+                if (app.textProp("Color name", c.name, n + 5)) |v| {
+                    col.name = v;
+                    col_changed = true;
+                }
+                if (style_props.colourEntry("Color", c.color, false, n + 6)) |v| {
+                    col.color = v.?;
+                    col_changed = true;
+                }
+                if (col_changed) {
+                    l.op = if (l.op == .add) .{ .add = col } else .{ .inlay = col };
+                    changed = true;
+                    key = app.mergeKey(.{ "fab", pi, li, "colour" });
+                }
+            },
+            .subtract => {},
+        }
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 7 });
+            defer row.deinit();
+            app.propName("Starts at");
+            const surfaces = [_][]const u8{ "the base's bottom", "the base's top" };
+            var choice: usize = @backingInt(l.surface);
+            if (app.tdropdown(@src(), &surfaces, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(l.surface)) {
+                l.surface = @fromBackingInt(@intCast(choice));
+                changed = true;
+            }
+        }
+        if (canvas_grids.numberProp("Offset, mm", l.offset, -1000, 1000, n + 8)) |v| {
+            l.offset = v;
+            changed = true;
+            key = app.mergeKey(.{ "fab", pi, li, "offset" });
+        }
+        {
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 9 });
+            defer row.deinit();
+            app.propName("Goes");
+            const dirs = [_][]const u8{ "up", "down" };
+            var choice: usize = @backingInt(l.dir);
+            if (app.tdropdown(@src(), &dirs, .{ .choice = &choice }, .{}, .{ .expand = .horizontal }) and choice != @backingInt(l.dir)) {
+                l.dir = @fromBackingInt(@intCast(choice));
+                changed = true;
+            }
+        }
+        {
+            var through = l.depth == null;
+            if (app.tcheckbox(@src(), &through, "Through the whole part", .{ .id_extra = n + 10 })) {
+                l.depth = if (through) null else @min(fab.thickness, 0.6);
+                changed = true;
+            }
+        }
+        if (l.depth) |d| if (canvas_grids.numberProp("Depth, mm", d, 0.001, 1000, n + 11)) |v| {
+            l.depth = v;
+            changed = true;
+            key = app.mergeKey(.{ "fab", pi, li, "depth" });
+        };
+    }
+    app.setTagScope("{s}", .{"fabrication"});
+    // After its layers, the fabrication's own.
+    app.setGroup("{s}", .{app.base_group});
+    app.keyButton(@src(), "add-layer", 0, .{ .expand = .horizontal, .id_extra = 398, .margin = .{ .y = 6 } });
+    if (!changed) return;
+    next.layers = layers;
+    const done = if (key != 0) app.actM(key, .setPanelFab, .{ pi, next }) else app.act(.setPanelFab, .{ pi, next });
+    done catch {
+        app.tell("That is not a size fabrication can use. ");
+    };
+}

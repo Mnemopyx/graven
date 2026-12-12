@@ -118,6 +118,15 @@ const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_events = @import("events.zig");
 const canvas_pick = @import("pick.zig");
 const app = @import("../main.zig");
+const canvas_view = @import("view.zig");
+const canvas_layers = @import("layers.zig");
+
+// Views ---------------------------------------------------------------------
+//
+// A view is a live, read-only window onto another space, placed at a scale:
+// the source's panels are drawn through it from the same solve, so an edit
+// to the source shows in every view at once. Nothing in it is picked; the
+// view itself is, by its box.
 
 pub fn insetAt(space: usize, index: usize) ?layout.model.Inset {
     if (space >= doc.state.model.spaces.items.len) return null;
@@ -204,7 +213,7 @@ pub fn drawViews(area: dvui.Rect.Physical, host: usize, depth: usize, layer: lay
             doc.state.view.ppm = prev.ppm * sv.scale;
             doc.state.view.cx = w.x0 + (prev.cx - sv.at.x) / sv.scale;
             doc.state.view.cy = w.y0 + (prev.cy - sv.at.y) / sv.scale;
-            if (doc.state.model.spaceIndex(sv.source)) |src| canvas_grids.drawSpace(area, src, depth + 1);
+            if (doc.state.model.spaceIndex(sv.source)) |src| canvas_view.drawSpace(area, src, depth + 1);
             doc.state.view = prev;
             dvui.clipSet(prev_clip);
         }
@@ -254,7 +263,7 @@ pub fn viewUnder(at: geom.Point) ?app.Context {
     if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
     var hit: ?app.Context = null;
     for (doc.state.model.spaces.items[doc.shown_space].views.items, 0..) |sv, vi| {
-        if (canvas_pick.contains(insetBox(sv), at) and canvas_grids.layerOpen(doc.shown_space, sv.layer)) hit = .{ .view = .{ .space = doc.shown_space, .index = vi } };
+        if (canvas_pick.contains(insetBox(sv), at) and canvas_layers.layerOpen(doc.shown_space, sv.layer)) hit = .{ .view = .{ .space = doc.shown_space, .index = vi } };
     }
     return hit;
 }

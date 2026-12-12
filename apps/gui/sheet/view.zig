@@ -57,11 +57,9 @@ pub var sheet_seen_ctx: u64 = 0;
 /// it takes it only once; cleared when the sheet stops being active.
 pub var sheet_focus_for: u64 = 0;
 
-
 /// `sheet_focus_for`'s value once the sheet itself has the keyboard
 /// (display mode).
 const sheet_display_focus: u64 = std.math.maxInt(u64);
-
 
 const SheetBlock = layout.sheet.block.Block;
 const sheet_style = layout.sheet.style;

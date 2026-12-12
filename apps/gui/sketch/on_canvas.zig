@@ -32,6 +32,7 @@ const SkTool = @import("tools.zig").SkTool;
 const sketch_session = @import("session.zig");
 const sketch_draw = @import("draw.zig");
 const canvas_paint = @import("../canvas/paint.zig");
+const canvas_figures = @import("../canvas/figures.zig");
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
 
@@ -199,8 +200,8 @@ pub fn drawSketchFigure(area: dvui.Rect.Physical, it: sketch_session.SkPlace, al
     const fi = doc.state.model.sketchFigure(it.item.id) orelse return;
     // The editor shows the draft's ink; views, the accepted ink.
     const draft = it.sketch == &it.item.sketch and it.item.accepted != null;
-    const ft = (if (draft) canvas_grids.figureDraftTris(fi) else canvas_grids.figureTris(fi)) orelse return;
+    const ft = (if (draft) canvas_figures.figureDraftTris(fi) else canvas_figures.figureTris(fi)) orelse return;
     const fb = ft.bounds;
     if (fb.isEmpty()) return;
-    canvas_grids.drawFigureTris(area, ft, .{ .x0 = fb.x0 + it.at.x, .x1 = fb.x1 + it.at.x, .y0 = fb.y0 + it.at.y, .y1 = fb.y1 + it.at.y }, alpha);
+    canvas_figures.drawFigureTris(area, ft, .{ .x0 = fb.x0 + it.at.x, .x1 = fb.x1 + it.at.x, .y0 = fb.y0 + it.at.y, .y1 = fb.y1 + it.at.y }, alpha);
 }

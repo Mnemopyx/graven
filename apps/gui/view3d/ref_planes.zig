@@ -674,10 +674,10 @@ pub fn addFacing(index: usize, f: Facing) void {
     for (0..3) |k| o[k] = c[k] + ax.x[k] * um + ay[k] * vm + n[k] * reach;
     const pl = faces.planeAt(o, n);
     const names = [_][]const u8{ "Top", "Front", "Back", "Left", "Right", "Bottom" };
-    const id = app.act(.addReferencePlane, .{ ref.id, RefPlane{ .name = names[@intFromEnum(f)], .origin = pl.o, .x = pl.x, .y = shade3d.vunit(shade3d.vcross(pl.n, pl.x)), .size = 8 } }) catch {
+    const id = app.act(.addReferencePlane, .{ ref.id, RefPlane{ .name = names[@backingInt(f)], .origin = pl.o, .x = pl.x, .y = shade3d.vunit(shade3d.vcross(pl.n, pl.x)), .size = 8 } }) catch {
         app.tell("The plane could not be made. ");
         return;
     };
     _ = id;
-    app.sayFmt(.info, "{s} plane added to {s}. ", .{ names[@intFromEnum(f)], ref.name });
+    app.sayFmt(.info, "{s} plane added to {s}. ", .{ names[@backingInt(f)], ref.name });
 }

@@ -116,7 +116,7 @@ pub fn reference3dProperties(index: usize) void {
     // Reference planes on its faces (the owner, 2026-12-09: tracks of the
     // tiles carrying it set on them, projected onto it).
     app.heading("Reference planes", .{}, 6);
-    for (r.planes) |pl| dvui.labelNoFmt(@src(), pl.name, .{}, .{ .id_extra = @intFromEnum(pl.id) });
+    for (r.planes) |pl| dvui.labelNoFmt(@src(), pl.name, .{}, .{ .id_extra = @backingInt(pl.id) });
     {
         var tl = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .margin = .{ .h = 4 } });
         tl.addText("Add a plane on the face facing:", .{});

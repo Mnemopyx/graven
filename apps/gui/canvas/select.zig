@@ -23,6 +23,9 @@ const canvas_groups = @import("groups.zig");
 const canvas_snap = @import("snap.zig");
 const canvas_events = @import("events.zig");
 const canvas_pick = @import("pick.zig");
+const canvas_layers = @import("layers.zig");
+const canvas_images = @import("images.zig");
+const canvas_figures = @import("figures.zig");
 
 /// A feature under the pointer: the end a constraint would take, the
 /// parent it is measured in, and its line, space mm.
@@ -55,8 +58,8 @@ pub fn contextObject() ?layout.model.ObjectId {
         .panel => |pi| m.panels.items[pi].id,
         .region => |r| m.regionsIn(r.parent)[r.region].id,
         .art => |l| m.panels.items[l.panel].art.items[l.index].id,
-        .image => |im| if (canvas_grids.imageAt(im.space, im.index)) |image| image.id else null,
-        .figure_place => |c| if (canvas_grids.figurePlaceAt(c.space, c.index)) |fp| fp.id else null,
+        .image => |im| if (canvas_images.imageAt(im.space, im.index)) |image| image.id else null,
+        .figure_place => |c| if (canvas_figures.figurePlaceAt(c.space, c.index)) |fp| fp.id else null,
         else => null,
     };
 }
@@ -617,7 +620,7 @@ pub fn selectionDrag(at: geom.Point) void {
             if (r.edges.bottom) b.y0 = @min(canvas_snap.snapEdge(b.y0 + off.y, true, sy, mv) - off.y, b.y1 - min);
             if (r.edges.top) b.y1 = @max(canvas_snap.snapEdge(b.y1 + off.y, true, sy, mv) - off.y, b.y0 + min);
         }
-        if (canvas_grids.figureProportions(r.id)) |pr| b = canvas_grids.keepFigureProportions(pr, r.box, b, r.edges);
+        if (canvas_figures.figureProportions(r.id)) |pr| b = canvas_figures.keepFigureProportions(pr, r.box, b, r.edges);
         _ = app.actM(r.key, .placeObjects, .{ &[_]layout.model.ObjectId{r.id}, &[_]geom.Box{b} }) catch {};
         return;
     }
@@ -828,7 +831,7 @@ pub fn findEngagements(area: dvui.Rect.Physical, at: geom.Point) void {
     // corner), moving before resizing.
     // Constraint dimensions: the value (a point) and the line (none while
     // the Constraints layer is hidden).
-    if (canvas_grids.ViewLayer.constraints.shown()) for (doc.state.model.constraints.items) |c| {
+    if (canvas_layers.ViewLayer.constraints.shown()) for (doc.state.model.constraints.items) |c| {
         const g = canvas_dims.dimGeom(c) orelse continue;
         const lq = doc.state.view.toPx(area, g.d.text_at);
         const dl = @sqrt((lq.x - pp.x) * (lq.x - pp.x) + (lq.y - pp.y) * (lq.y - pp.y));
@@ -1052,7 +1055,7 @@ pub fn engageMotion(at: geom.Point) void {
         if (fr.edges.bottom) b.y0 = @min(q.y, b.y1 - min);
         if (fr.edges.top) b.y1 = @max(q.y, b.y0 + min);
         // A placed figure keeps its proportions.
-        if (canvas_grids.figureProportions(d.hit.id)) |pr| b = canvas_grids.keepFigureProportions(pr, d.box, b, fr.edges);
+        if (canvas_figures.figureProportions(d.hit.id)) |pr| b = canvas_figures.keepFigureProportions(pr, d.box, b, fr.edges);
     }
     _ = app.actM(d.key, .placeObjects, .{ &[_]layout.model.ObjectId{d.hit.id}, &[_]geom.Box{b} }) catch {};
 }
@@ -1131,14 +1134,3 @@ pub fn drawEngagement(area: dvui.Rect.Physical) void {
     }
     canvas_pointer.annunciate(area, q, engageText(h));
 }
-
-// The spark as the cursor --------------------------------------------------
-//
-// A point standing in for the pointer scintillates (see "Engagement
-// points"). Where SDL can make an animated cursor, the spark is the
-// cursor: its image holds the spark where the point is, off from the
-// hotspot by the point's offset from the pointer, and the compositor plays
-// it, so Graven draws nothing while it runs. Made afresh when the offset
-// changes; otherwise (no animated cursors, a point too far for a cursor's
-// image, or GRAVEN_DRAWN_SPARK set) the spark is drawn, redrawing the
-// canvas 25 times a second.

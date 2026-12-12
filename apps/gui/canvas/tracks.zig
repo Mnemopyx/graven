@@ -26,6 +26,7 @@ const canvas_snap = @import("snap.zig");
 const canvas_navigate = @import("navigate.zig");
 const canvas_levels = @import("levels.zig");
 const canvas_pick = @import("pick.zig");
+const canvas_layers = @import("layers.zig");
 
 /// How near an outline counts as on it, in screen pixels.
 const edge_px: f64 = 5;
@@ -399,7 +400,7 @@ fn shiftHeld() bool {
 const GuideHit = struct { index: usize, seg: [2]geom.Point };
 
 fn guideNear(area: dvui.Rect.Physical, p: geom.Point) ?GuideHit {
-    if (doc.shown_space >= doc.state.model.spaces.items.len or !canvas_grids.ViewLayer.guides.shown()) return null;
+    if (doc.shown_space >= doc.state.model.spaces.items.len or !canvas_layers.ViewLayer.guides.shown()) return null;
     const clip = guideClipBox(area, doc.shown_space);
     var best: ?GuideHit = null;
     var best_d = edgeMm();
@@ -616,7 +617,7 @@ fn eachBoundary(k: anytype) void {
     }
     // Placed figures: their boundaries.
     if (doc.shown_space < doc.state.model.spaces.items.len) for (doc.state.model.spaces.items[doc.shown_space].figure_places.items, 0..) |fp, fk| {
-        if (!canvas_grids.layerOpen(doc.shown_space, fp.layer)) continue;
+        if (!canvas_layers.layerOpen(doc.shown_space, fp.layer)) continue;
         const b = fp.box();
         const bd = (if (fp.border.fractions() != null)
             Boundary.outline(a, fp.border.outline(a, fp.inkBox(), fp.margin) catch continue, tol, .{ .x = 0, .y = 0 })
@@ -627,7 +628,7 @@ fn eachBoundary(k: anytype) void {
     // Construction lines in the shown space (while their layer shows): a
     // boundary too, by their distance from the pointer; a line has no
     // area, so it wins a tie with a box's edge it lies on.
-    if (doc.shown_space < doc.state.model.spaces.items.len and canvas_grids.ViewLayer.guides.shown()) {
+    if (doc.shown_space < doc.state.model.spaces.items.len and canvas_layers.ViewLayer.guides.shown()) {
         const far = 1e5;
         const clip: geom.Box = if (doc.canvas_free) |cf| guideClipBox(cf.area, doc.shown_space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
         for (doc.state.model.spaces.items[doc.shown_space].guides.items, 0..) |g, gi| {
@@ -645,13 +646,13 @@ fn eachBoundary(k: anytype) void {
         const sp = doc.state.model.spaces.items[doc.shown_space];
         // Views of other spaces, by the window they show.
         for (sp.views.items, 0..) |sv, vi| {
-            if (!canvas_grids.layerOpen(doc.shown_space, sv.layer)) continue;
+            if (!canvas_layers.layerOpen(doc.shown_space, sv.layer)) continue;
             const bd = Boundary.box(a, canvas_insets.insetBox(sv)) catch continue;
             k.consider(.{ .view = .{ .space = doc.shown_space, .index = vi } }, bd, false);
         }
         // Raster images, by their boxes (an image is its rectangle).
         for (sp.images.items, 0..) |im, ii| {
-            if (!canvas_grids.layerOpen(doc.shown_space, im.layer)) continue;
+            if (!canvas_layers.layerOpen(doc.shown_space, im.layer)) continue;
             const bd = Boundary.box(a, im.box()) catch continue;
             k.consider(.{ .image = .{ .space = doc.shown_space, .index = ii } }, bd, false);
         }
@@ -1804,14 +1805,3 @@ pub fn trackWhere(buf: []u8, pi: Parent, region: usize, t: usize) []const u8 {
     const along_word = if (rows) (if (along < 0) "left" else "right") else (if (along < 0) "up" else "down");
     return std.fmt.bufPrint(buf, "{d} u {s} · {d} u {s}", .{ @abs(across), across_word, @abs(along), along_word }) catch "";
 }
-
-// Constraints -------------------------------------------------------------------
-//
-// The Constrain tool picks a feature (an edge, centre line or origin line)
-// of an object, then a second on the same axis: of the same object, a peer
-// in the same parent, or the parent itself. A prompt then asks for the
-// relation and its value, offering the current measurement; applying it
-// moves the first object into place. Constraints show as dimension glyphs
-// in the annotation hue (flagged ones in the warning hue), and an object's
-// properties list its constraints, with their values to edit, and its
-// object origin to choose.

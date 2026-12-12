@@ -19,7 +19,6 @@ var proj_hit: ?faces.Hit = null;
 
 var proj_drag: ?dvui.Point.Physical = null;
 
-
 /// The face under the pointer with the tool on, for the view to tint.
 pub fn hoverFace() ?faces.FaceRef {
     return if (proj_hit) |h| h.face else null;

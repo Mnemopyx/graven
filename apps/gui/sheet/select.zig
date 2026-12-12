@@ -26,7 +26,6 @@ pub fn sheetBlock(sh: *const layout.model.LegendSheet) ?layout.model.CellMerge {
     return g;
 }
 
-
 // The sheets' model, view and controller (the owner, 2026-12-11): this
 // view reads a sheet and its style; every edit it makes is a block of
 // edits committed through the controller (`layout.sheet.controller`), one

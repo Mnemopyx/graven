@@ -119,6 +119,24 @@ const canvas_groups = @import("groups.zig");
 const canvas_insets = @import("insets.zig");
 const canvas_levels = @import("levels.zig");
 const app = @import("../main.zig");
+const canvas_layers = @import("layers.zig");
+const canvas_images = @import("images.zig");
+const canvas_figures = @import("figures.zig");
+
+// One selection -------------------------------------------------------------
+//
+// A click selects: the context (what the properties show) is what lies
+// under the pointer, as `pick` finds it, and the container it is (a panel,
+// a track, line art, an image, a group) is the selection, with its box
+// and the handles its constraints leave. Another click at the same place
+// selects the container it sits in, and so on out, then back in. Shift
+// (or Ctrl) and a click add the container there to the selection or take
+// it out. A drag on a selected container moves the selection; on an
+// unselected panel, line art, image or group it selects it and moves it;
+// on empty canvas it draws out an area, selecting what lies wholly inside.
+// Panning: Space held and a drag, a middle-button drag, or the wheel.
+// A click that sets the flow cursor in a text track selects nothing (its
+// text is being typed into).
 
 /// A plain click at canvas point `at` (device point `p`): picks, and
 /// selects the container picked, or (clicked again in the same place) the
@@ -329,8 +347,8 @@ pub fn pick(at: geom.Point) void {
     doc.selection.clearRetainingCapacity();
     doc.segment_picks.clearRetainingCapacity();
     // An image, then a view, by their boxes; anything over them wins.
-    if (canvas_grids.imageUnder(at)) |im| doc.state.context = im;
-    if (canvas_grids.figurePlaceUnder(at)) |fc| {
+    if (canvas_images.imageUnder(at)) |im| doc.state.context = im;
+    if (canvas_figures.figurePlaceUnder(at)) |fc| {
         doc.state.context = fc;
         // The container is the selection: its drag points show.
         if (canvas_levels.objectOfContext(fc)) |id| doc.selection.append(doc.state.gpa, id) catch {};
@@ -345,12 +363,12 @@ pub fn pick(at: geom.Point) void {
         const pi = doc.state.model.parentAt(k);
         if (!app.shownIn(pi)) continue;
         if (pi.panelIndex()) |i| {
-            if (doc.state.model.spaces.items.len > 0 and !canvas_grids.layerOpen(doc.state.model.spaceOf(i), canvas_grids.panelLayer(i))) continue;
+            if (doc.state.model.spaces.items.len > 0 and !canvas_layers.layerOpen(doc.state.model.spaceOf(i), canvas_layers.panelLayer(i))) continue;
             // Inside its boundary path: a panel made from a sketch is its
             // edge's shape, not its bounding box.
             const b = doc.state.model.panels.items[i].box();
             if (at.x >= b.x0 and at.x <= b.x1 and at.y >= b.y0 and at.y <= b.y1 and canvas_tracks.insideBoundary(.{ .panel = i }, at)) doc.state.context = .{ .panel = i };
-        } else if (!canvas_grids.layerOpen(doc.shown_space, doc.state.model.spaces.items[doc.shown_space].base_layer)) continue;
+        } else if (!canvas_layers.layerOpen(doc.shown_space, doc.state.model.spaces.items[doc.shown_space].base_layer)) continue;
         const pl = app.placedOf(pi) orelse continue;
         for (pl.tiles) |t| {
             const body = sheet_view.onSheet(pi, t.body);
@@ -400,7 +418,7 @@ pub fn addPanelFromDrag(b: geom.Box) void {
         return;
     };
     // On the layer last chosen in its space.
-    if (doc.state.model.spaces.items.len > 0) doc.hist.join(&doc.state.model, .setPanelLayer, .{ pi, canvas_grids.newObjectLayer() }) catch {};
+    if (doc.state.model.spaces.items.len > 0) doc.hist.join(&doc.state.model, .setPanelLayer, .{ pi, canvas_layers.newObjectLayer() }) catch {};
     // Tools are not modes: a use ends the tool, and the context it was
     // chosen in stays, so the next panel is one press away.
     doc.state.tool = .select;

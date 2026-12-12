@@ -120,6 +120,7 @@ const canvas_groups = @import("groups.zig");
 const canvas_snap = @import("snap.zig");
 const canvas_navigate = @import("navigate.zig");
 const app = @import("../main.zig");
+const canvas_panel_edit = @import("panel_edit.zig");
 
 /// The loupe turned on by a tap of Z.
 pub var loupe_on = false;
@@ -258,7 +259,7 @@ pub fn drawLoupe(area: dvui.Rect.Physical) void {
             sketch_draw.drawSketchMode(area);
             canvas_snap.drawSnapGuides(area);
         } else if (doc.panel_edit != null) {
-            canvas_grids.drawPanelEdit(area);
+            canvas_panel_edit.drawPanelEdit(area);
         } else {
             canvas_groups.drawPicked(area);
             canvas_pointer.drawSelection(area);

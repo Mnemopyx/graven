@@ -26,6 +26,9 @@ const sketch_pick = @import("sketch/pick.zig");
 const sketch_make = @import("sketch/make.zig");
 const sketch_select = @import("sketch/select.zig");
 const canvas_levels = @import("canvas/levels.zig");
+const canvas_panel_edit = @import("canvas/panel_edit.zig");
+const canvas_layers = @import("canvas/layers.zig");
+const canvas_figures = @import("canvas/figures.zig");
 
 /// The figure Insert figure places (its id), chosen in the Browser.
 pub var insert_figure: layout.model.ObjectId = .none;
@@ -377,21 +380,21 @@ pub var sheet_sel: struct { sheet: layout.model.ObjectId = .none, row: usize = 0
 
 pub var open_texts_sheet: ?layout.model.ObjectId = null;
 
-pub var panel_edit: ?canvas_grids.PanelEdit = null;
+pub var panel_edit: ?canvas_panel_edit.PanelEdit = null;
 
-pub var pe_hover: ?canvas_grids.GridAt = null;
+pub var pe_hover: ?canvas_panel_edit.GridAt = null;
 
-pub var pe_press: ?canvas_grids.GridAt = null;
+pub var pe_press: ?canvas_panel_edit.GridAt = null;
 
 /// The layer last chosen; new objects in its space go on it.
 pub var active_layer: layout.model.ObjectId = .none;
 
-pub var figure_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, canvas_grids.FigureTris) = .empty;
+pub var figure_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, canvas_figures.FigureTris) = .empty;
 
 pub var figure_tris_arena: ?std.heap.ArenaAllocator = null;
 
 /// `figureTris` for a figure's draft paths (its sketch being edited).
-pub var figure_draft_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, canvas_grids.FigureTris) = .empty;
+pub var figure_draft_tris: std.AutoHashMapUnmanaged(layout.model.ObjectId, canvas_figures.FigureTris) = .empty;
 
 /// A placed figure's properties: its figure, place, size (its
 /// proportions kept), margin, layer; Remove.
@@ -457,7 +460,7 @@ pub var text_style: ?layout.model.StyleId = null;
 
 /// The view's own layer chosen in the Layers panel, its settings shown
 /// beside the list; null: the document layer new objects go on.
-pub var chosen_view_layer: ?canvas_grids.ViewLayer = null;
+pub var chosen_view_layer: ?canvas_layers.ViewLayer = null;
 
 pub var last_checks: app.CheckCounts = .{};
 

@@ -22,6 +22,17 @@ const canvas_grids = @import("canvas/grids.zig");
 const flow_view = @import("flow/root.zig");
 const canvas_paint = @import("canvas/paint.zig");
 
+// Manufacturing plans and the manufacturing view ---------------------------------
+//
+// A plan (layout's manufacture.zig) says what a product's parts are made of
+// and the operations that make them. Its properties are the plan's editor:
+// its parts, each with a material; its operations in order, each a process
+// over stackup layers of the parts, with the colour it gives on each (from
+// what that process can give on that material); the warnings. A
+// manufacturing view shows the parts as the plan makes them, from above,
+// each operation a layer shown or hidden; a 3D view through OCCT is to
+// follow (blueprint "Manufacturing visualization through OCCT").
+
 /// What of context `ctx` (the context now) manufacturing view `v` shows:
 /// its box, when it lies on one of the plan's parts (a part, or what a
 /// part holds); else null.

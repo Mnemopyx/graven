@@ -118,6 +118,18 @@ const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_events = @import("events.zig");
 const canvas_levels = @import("levels.zig");
 const app = @import("../main.zig");
+const canvas_layers = @import("layers.zig");
+
+// Snapping to the grid ------------------------------------------------------
+//
+// A drag puts what it moves on the grid: the engaged point (or a resize
+// handle's edges, a moved selection's or panel's origin, a new panel's,
+// track's or line art's corners) goes to the nearest line of the finest
+// units the grid shows at the zoom (the nudge's minor unit), so the step
+// follows the zoom and the document's units (inches by ruler fractions).
+// Guides mark the lines it is on while it is dragged. Alt held flips it
+// (snapping while it is held if off, free if on; the owner, 2026-12-01); View › Snap to grid (%) turns it
+// off; no grid shown, no snapping.
 
 /// Whether drags snap to the grid.
 pub var snap_grid: bool = true;
@@ -161,7 +173,7 @@ pub fn altHeld() bool {
 
 /// The grid step drags snap to now (canvas mm), or null when they do not.
 pub fn snapStep() ?f64 {
-    if (!snapGridOn() or !canvas_grids.ViewLayer.grid.shown() or !(doc.state.view.ppm > 0)) return null;
+    if (!snapGridOn() or !canvas_layers.ViewLayer.grid.shown() or !(doc.state.view.ppm > 0)) return null;
     const st = canvas_events.nudgeStep(false);
     return if (st > 0 and std.math.isFinite(st)) st else null;
 }
@@ -209,7 +221,7 @@ pub fn dragSnapper(moving: []const layout.model.ObjectId) *const geom.snap.Snapp
         if (doc.shown_space < doc.state.model.spaces.items.len) {
             const sp = doc.state.model.spaces.items[doc.shown_space];
             if (sp.bound) |b| s.addBox(a, b) catch {};
-            if (canvas_grids.ViewLayer.guides.shown()) for (sp.guides.items) |g| s.addLine(a, g.at, g.dir()) catch {};
+            if (canvas_layers.ViewLayer.guides.shown()) for (sp.guides.items) |g| s.addLine(a, g.at, g.dir()) catch {};
             s.addCrossings(a) catch {};
         }
     }

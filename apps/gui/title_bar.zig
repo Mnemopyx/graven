@@ -24,6 +24,8 @@ const canvas_paint = @import("canvas/paint.zig");
 const canvas_images = @import("canvas/images.zig");
 const canvas_snap = @import("canvas/snap.zig");
 const canvas_navigate = @import("canvas/navigate.zig");
+const canvas_rulers = @import("canvas/rulers.zig");
+const canvas_layers = @import("canvas/layers.zig");
 
 /// The title bar's rectangle and the controls on it, in physical pixels,
 /// from the last frame: the hit test reads them.
@@ -445,9 +447,9 @@ fn menu() ?dvui.App.Result {
         if (app.tmenuE(@src(), "menu.view.grid-snap", false, .{ .submenu = true }, .{ .expand = .horizontal })) |gr| {
             var gm_ = menus.floatingMenu(@src(), .{ .from = gr }, .{});
             defer gm_.deinit();
-            const on = canvas_grids.ViewLayer.grid.shown();
+            const on = canvas_layers.ViewLayer.grid.shown();
             if (app.tmenuE(@src(), "menu.view.grid", on, .{}, .{ .expand = .horizontal, .id_extra = 3 }) != null) {
-                canvas_grids.ViewLayer.grid.toggle();
+                canvas_layers.ViewLayer.grid.toggle();
                 m.close();
             }
             inline for (.{ bg_grid.Mode.lines, bg_grid.Mode.dots, bg_grid.Mode.pluses }, 0..) |gm, gi| {
@@ -460,7 +462,7 @@ fn menu() ?dvui.App.Result {
             if (menuAction("menu.view.snap-grid", canvas_snap.snap_grid, "view", kact("view.snap-grid"), 0, false)) m.close();
             if (menuAction("menu.view.snap-objects", canvas_snap.snap_objects, "view", kact("view.snap-objects"), 0, false)) m.close();
         }
-        if (menuAction("menu.view.rulers", canvas_grids.show_rulers, "view", kact("view.rulers"), -1, false)) m.close();
+        if (menuAction("menu.view.rulers", canvas_rulers.show_rulers, "view", kact("view.rulers"), -1, false)) m.close();
         if (menuAction("menu.view.depth", false, "view", kact("view.depth"), 0, false)) m.close();
         if (menuAction("menu.view.depth-beside", false, "view", kact("view.depth-beside"), 0, false)) m.close();
         if (app.tmenuE(@src(), "menu.view.canvas-theme", false, .{ .submenu = true }, .{ .expand = .horizontal })) |tr| {

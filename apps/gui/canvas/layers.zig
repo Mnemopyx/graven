@@ -116,6 +116,22 @@ const Feature = layout.model.Feature;
 const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const app = @import("../main.zig");
+const canvas_panels = @import("panels.zig");
+const canvas_transform = @import("transform.zig");
+const canvas_paint = @import("paint.zig");
+const canvas_insets = @import("insets.zig");
+const canvas_events = @import("events.zig");
+const canvas_levels = @import("levels.zig");
+const canvas_pick = @import("pick.zig");
+const canvas_view = @import("view.zig");
+
+// Layers and images ---------------------------------------------------------
+//
+// Each space draws its layers bottom first: a hidden layer is skipped; the
+// rest are drawn at their opacity, images with their blend mode (vector
+// content of a blended layer is drawn normally for now). Locked and hidden
+// layers' objects cannot be picked. New panels and images go on the active
+// layer: the last one chosen in the space, else its base layer.
 
 /// A space's layers, top first, for its properties: each one shown or
 /// hidden, locked or not, and opened by its name; then Add layer.
@@ -142,7 +158,7 @@ pub fn layersList(space: usize) void {
             if (iss.space == space and iss.layer == li) flagged = true;
         }
         var buf: [96]u8 = undefined;
-        const active = l.id == canvas_grids.newObjectLayer();
+        const active = l.id == newObjectLayer();
         const text = std.fmt.bufPrint(&buf, "{s}{s}{s}{s}", .{ l.name, if (l.locked) ui_labels.get("layers.locked-mark") else "", if (active) ui_labels.get("layers.new-objects-mark") else "", if (flagged) ui_labels.get("layers.flagged-mark") else "" }) catch l.name;
         app.keyButtonText(@src(), text, @intCast(li), .{ .id_extra = li, .expand = .horizontal, .color_text = if (flagged) .{ .color = app.colors.overflow } else null });
     }
@@ -233,8 +249,8 @@ pub fn layerProperties(space: usize, li: usize) !void {
         }
     }
     if (changed) try app.act(.setLayer, .{ space, li, l });
-    app.propText("New objects", "{s}", .{if (l.id == canvas_grids.newObjectLayer()) "go on this layer" else "go elsewhere"}, 8);
-    canvas_grids.layerFlags(space, li, 9);
+    app.propText("New objects", "{s}", .{if (l.id == newObjectLayer()) "go on this layer" else "go elsewhere"}, 8);
+    layerFlags(space, li, 9);
     {
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
         defer row.deinit();
@@ -259,14 +275,22 @@ pub fn layerChoice(space: usize, current: layout.model.ObjectId, n: usize) ?layo
     return null;
 }
 
+// The Layers palette ---------------------------------------------------------
+//
+// The active view's space's layers, top of the stack first: each shown or
+// hidden by its eye, chosen by its name (new objects go on the layer
+// chosen), and dragged by its grip to another place in the stack (the
+// compositing order: what is higher is drawn over what is lower). A drag
+// is one undo step.
+
 pub fn layersPalette() void {
     const saved_group = app.pushGroup("layers-palette");
     defer app.popGroup(saved_group);
     if (doc.shown_space >= doc.state.model.spaces.items.len) return;
     const space = doc.shown_space;
     const sp = doc.state.model.spaces.items[space];
-    var ebuf: [64]canvas_grids.StackEntry = undefined;
-    const entries = canvas_grids.stackEntries(space, &ebuf);
+    var ebuf: [64]StackEntry = undefined;
+    const entries = stackEntries(space, &ebuf);
     const m = entries.len;
     var col = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = .all(6) });
     defer col.deinit();
@@ -293,7 +317,7 @@ pub fn layersPalette() void {
                 before = k;
             }
             const name, const visible, const chosen, const arg: i32 = switch (e) {
-                .doc => |li| .{ sp.layers.items[li].name, sp.layers.items[li].visible, doc.chosen_view_layer == null and sp.layers.items[li].id == canvas_grids.newObjectLayer(), @intCast(li) },
+                .doc => |li| .{ sp.layers.items[li].name, sp.layers.items[li].visible, doc.chosen_view_layer == null and sp.layers.items[li].id == newObjectLayer(), @intCast(li) },
                 .view => |v| .{ v.label(), v.shown(), doc.chosen_view_layer == v, -1 - @as(i32, @backingInt(v)) },
             };
             var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = if (chosen) dvui.themeGet().color(.highlight, .fill) else dvui.themeGet().color(.window, .fill) }, .corners = .all(3), .margin = .{ .y = 1, .h = 1 } });
@@ -352,12 +376,12 @@ pub fn layersPalette() void {
 /// `b` (`entries.len`: at the bottom): the stack in its new order. A
 /// document layer moves among the document's (one undo step); the view's
 /// own layers keep their places among them, counted afresh.
-fn moveInStack(space: usize, entries: []const canvas_grids.StackEntry, r: usize, b: usize) void {
+fn moveInStack(space: usize, entries: []const StackEntry, r: usize, b: usize) void {
     const m = entries.len;
     const to_row = if (b > r) b - 1 else b;
     if (to_row == r) return;
     // The new order, bottom first.
-    var order: [64]canvas_grids.StackEntry = undefined;
+    var order: [64]StackEntry = undefined;
     var k: usize = 0;
     const from = m - 1 - r;
     const to = m - 1 - to_row;
@@ -365,7 +389,7 @@ fn moveInStack(space: usize, entries: []const canvas_grids.StackEntry, r: usize,
         order[k] = e;
         k += 1;
     };
-    std.mem.copyBackwards(canvas_grids.StackEntry, order[to + 1 .. m], order[to .. m - 1]);
+    std.mem.copyBackwards(StackEntry, order[to + 1 .. m], order[to .. m - 1]);
     order[to] = entries[from];
     // A document layer: its new index among the document's.
     var step_made = false;
@@ -387,13 +411,13 @@ fn moveInStack(space: usize, entries: []const canvas_grids.StackEntry, r: usize,
     for (order[0..m]) |e| switch (e) {
         .doc => docs += 1,
         .view => |v| {
-            var st = canvas_grids.overlayOf(space, v);
-            const below: u16 = if (docs >= n) canvas_grids.view_top else docs;
+            var st = overlayOf(space, v);
+            const below: u16 = if (docs >= n) view_top else docs;
             if (st.below != below) {
                 st.below = below;
                 if (step_made) {
                     _ = doc.hist.join(&doc.state.model, .setOverlay, .{ space, v.overlay(), st.shown, st.below }) catch {};
-                } else canvas_grids.setOverlay(space, v, st);
+                } else setOverlay(space, v, st);
                 step_made = true;
             }
         },
@@ -458,3 +482,226 @@ pub const handlers = [_]app.ButtonHandler{
         }
     }.f),
 };
+
+/// The layer a panel is on, resolved (one on none is on its space's base
+/// layer).
+pub fn panelLayer(pi: usize) layout.model.ObjectId {
+    const p = doc.state.model.panels.items[pi];
+    if (doc.state.model.spaces.items.len == 0) return .none;
+    const sp = doc.state.model.spaces.items[doc.state.model.spaceOf(pi)];
+    return if (p.layer == .none) sp.base_layer else p.layer;
+}
+
+/// Whether what is on layer `id` of space `space` can be picked: the layer
+/// is shown and not locked.
+pub fn layerOpen(space: usize, id: layout.model.ObjectId) bool {
+    if (space >= doc.state.model.spaces.items.len) return true;
+    const sp = doc.state.model.spaces.items[space];
+    const li = sp.layerIndex(id) orelse return true;
+    const l = sp.layers.items[li];
+    return l.visible and !l.locked;
+}
+
+/// The layer new objects in the shown space go on.
+pub fn newObjectLayer() layout.model.ObjectId {
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return .none;
+    const sp = doc.state.model.spaces.items[doc.shown_space];
+    return if (sp.layerIndex(doc.active_layer) != null and doc.active_layer != .none) doc.active_layer else sp.base_layer;
+}
+
+// The view's own layers --------------------------------------------------------
+//
+// What the canvas draws besides the document's layers is in the same stack:
+// the grid (usually rearmost), the axes, the check results, the
+// construction lines, the flow marks. Each can be shown or hidden and moved among the
+// document's layers in the Layers palette. They are the view's, not the
+// document's: kept for the session, not saved with the file.
+
+pub const ViewLayer = enum {
+    grid,
+    axes,
+    check_strokes,
+    check_gaps,
+    check_other,
+    simulation,
+    guides,
+    /// What a flow holds that output leaves out (breaks, paragraph marks,
+    /// empty runs, forced wraps) and the routes from each track into the
+    /// next (the owner, 2026-11-22: one layer, moved and shown or hidden in
+    /// the Layers palette).
+    flow_marks,
+    /// Layout constraints: their dimensions and equal marks.
+    constraints,
+
+    pub fn label(v: ViewLayer) []const u8 {
+        return switch (v) {
+            .grid => "Grid",
+            .axes => "Axes",
+            .guides => "Construction lines",
+            .flow_marks => "Flow marks",
+            .constraints => "Constraints",
+            else => v.check().?.label(),
+        };
+    }
+
+    fn check(v: ViewLayer) ?app.CheckLayer {
+        return switch (v) {
+            .check_strokes => .strokes,
+            .check_gaps => .gaps,
+            .check_other => .other,
+            .simulation => .simulation,
+            else => null,
+        };
+    }
+
+    /// Whether it has anything to show now (check results only once run).
+    fn present(v: ViewLayer) bool {
+        return if (v.check() != null) app.checksCurrent() else true;
+    }
+
+    /// Shown in the shown space (the document's).
+    pub fn shown(v: ViewLayer) bool {
+        return overlayOf(doc.shown_space, v).shown;
+    }
+
+    /// Shown or hidden in the shown space: a step of the document's.
+    pub fn toggle(v: ViewLayer) void {
+        var st = overlayOf(doc.shown_space, v);
+        st.shown = !st.shown;
+        setOverlay(doc.shown_space, v, st);
+    }
+
+    /// The document's name for it.
+    pub fn overlay(v: ViewLayer) layout.model.Overlay {
+        return @fromBackingInt(@intCast(@backingInt(v)));
+    }
+
+    comptime {
+        // The same layers, in the same order, as the document's.
+        for (@typeInfo(ViewLayer).@"enum".field_names, @typeInfo(layout.model.Overlay).@"enum".field_names) |a_, b_| {
+            if (!std.mem.eql(u8, a_, b_)) @compileError("ViewLayer and model.Overlay differ: " ++ a_);
+        }
+    }
+};
+
+/// How many of the document's layers each view layer lies above: 0, below
+/// them all; `top`, above them all.
+pub const view_top: u16 = std.math.maxInt(u16);
+
+/// View layer `v`'s state in space `space`: the document's (defaults
+/// where there is no such space).
+pub fn overlayOf(space: usize, v: ViewLayer) layout.model.OverlayState {
+    if (space >= doc.state.model.spaces.items.len) return (layout.model.Overlays{}).get(v.overlay());
+    return doc.state.model.spaces.items[space].overlays.get(v.overlay());
+}
+
+/// View layer `v`'s state in space `space` set: one step of the document's.
+pub fn setOverlay(space: usize, v: ViewLayer, st: layout.model.OverlayState) void {
+    if (space >= doc.state.model.spaces.items.len) return;
+    app.act(.setOverlay, .{ space, v.overlay(), st.shown, st.below }) catch {};
+}
+
+/// Check layer `l` shown in space `space`.
+pub fn checkShown(space: usize, l: app.CheckLayer) bool {
+    const v: ViewLayer = switch (l) {
+        .strokes => .check_strokes,
+        .gaps => .check_gaps,
+        .other => .check_other,
+        .simulation => .simulation,
+    };
+    return overlayOf(space, v).shown;
+}
+
+/// Space `space`'s layers and the view's own, bottom first.
+pub fn drawStack(area: dvui.Rect.Physical, space: usize, active: bool) void {
+    if (space >= doc.state.model.spaces.items.len) return;
+    const n = doc.state.model.spaces.items[space].layers.items.len;
+    for (0..n + 1) |i| {
+        inline for (comptime std.enums.values(ViewLayer)) |v| if (@min(overlayOf(space, v).below, n) == i) drawViewLayer(area, space, v, active);
+        if (i < n) canvas_view.drawSpaceLayer(area, space, 0, i);
+    }
+    // The guide's current beat over it all (plan 13).
+    app.guideSpaceDraw(area, space);
+}
+
+fn drawViewLayer(area: dvui.Rect.Physical, space: usize, v: ViewLayer, active: bool) void {
+    if (!v.shown()) return;
+    switch (v) {
+        .grid => canvas_grids.drawGrid(area),
+        .axes => canvas_grids.drawAxes(area),
+        // Construction lines: the view being worked in.
+        .guides => if (active) canvas_tracks.drawGuides(area),
+        .flow_marks => drawFlowMarksLayer(area, space),
+        .constraints => canvas_dims.drawConstraintsLayer(area, space),
+        else => app.drawChecks(area, space, v.check().?),
+    }
+}
+
+/// The flow marks of space `space`'s panels: those whose own layer is
+/// shown.
+fn drawFlowMarksLayer(area: dvui.Rect.Physical, space: usize) void {
+    const sp = doc.state.model.spaces.items[space];
+    for (0..@min(doc.state.model.parentCount(), doc.state.solved.items.len)) |k| {
+        const pi = doc.state.model.parentAt(k);
+        if (doc.state.model.spaceOfParent(pi) != space) continue;
+        const lid = if (pi.panelIndex()) |i| panelLayer(i) else sp.base_layer;
+        const visible = for (sp.layers.items) |l| {
+            if (l.id == lid) break l.visible;
+        } else true;
+        if (!visible) continue;
+        canvas_select.drawThreads(area, pi, &doc.state.solved.items[k]);
+        canvas_tracks.drawFlowMarks(area, pi, &doc.state.solved.items[k]);
+    }
+}
+
+/// One entry of the Layers palette's stack: a document layer (its index,
+/// bottom first) or one of the view's own.
+pub const StackEntry = union(enum) { doc: usize, view: ViewLayer };
+
+/// Space `space`'s stack as the palette shows it, bottom first (view
+/// layers with nothing to show left out).
+pub fn stackEntries(space: usize, out: []StackEntry) []StackEntry {
+    const n = doc.state.model.spaces.items[space].layers.items.len;
+    var k: usize = 0;
+    for (0..n + 1) |i| {
+        for (std.enums.values(ViewLayer)) |v| if (@min(overlayOf(space, v).below, n) == i and v.present() and k < out.len) {
+            out[k] = .{ .view = v };
+            k += 1;
+        };
+        if (i < n and k < out.len) {
+            out[k] = .{ .doc = i };
+            k += 1;
+        }
+    }
+    return out[0..k];
+}
+
+/// The SDL blend mode for a layer's blend, on premultiplied colour.
+pub fn sdlBlend(b: layout.model.Blend) dvui.backend.c.SDL_BlendMode {
+    const c = dvui.backend.c;
+    return switch (b) {
+        .normal => c.SDL_ComposeCustomBlendMode(c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD, c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD),
+        // src·dst + dst·(1 − src alpha)
+        .multiply => c.SDL_ComposeCustomBlendMode(c.SDL_BLENDFACTOR_DST_COLOR, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD, c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD),
+        // src + dst·(1 − src)
+        .screen => c.SDL_ComposeCustomBlendMode(c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_COLOR, c.SDL_BLENDOPERATION_ADD, c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD),
+    };
+}
+
+/// The layer flags of layer `li` of space `space`, as text lines.
+pub fn layerFlags(space: usize, li: usize, n: usize) void {
+    for (doc.state.layer_issues) |iss| {
+        if (iss.space != space or iss.layer != li) continue;
+        const sp = doc.state.model.spaces.items[space];
+        const l = sp.layers.items[li];
+        var buf: [160]u8 = undefined;
+        const text = switch (iss.kind) {
+            .blend_ignored => std.fmt.bufPrint(&buf, "Opacity and blending mean nothing to {s}: what is made ignores them.", .{@tagName(l.output)}) catch "",
+            .low_resolution => std.fmt.bufPrint(&buf, "{s} prints at {d:.0} dpi, under {d:.0}.", .{ sp.images.items[iss.image.?].name, sp.images.items[iss.image.?].dpi(), layout.model.min_print_dpi }) catch "",
+        };
+        // Wrapped: a flag is read in full.
+        var tl = dvui.textLayout(@src(), .{}, .{ .id_extra = n + 100 * @as(usize, @backingInt(iss.kind)) + (iss.image orelse 0), .expand = .horizontal, .background = false, .margin = .{ .y = 4 } });
+        tl.addText(text, .{ .color_text = .{ .color = app.colors.overflow } });
+        tl.deinit();
+    }
+}

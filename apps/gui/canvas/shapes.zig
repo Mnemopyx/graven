@@ -117,6 +117,7 @@ const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_events = @import("events.zig");
 const app = @import("../main.zig");
+const canvas_layers = @import("layers.zig");
 
 /// Makes a shape from a finished drag (the owner, 2026-12-02): the kind
 /// chosen filling the box (a circle and a polygon in its shorter side), a
@@ -144,7 +145,7 @@ pub fn addShapeFromDrag(b: geom.Box) void {
         app.tell("The shape was not made. ");
         return;
     };
-    if (doc.state.model.spaces.items.len > 0) doc.hist.join(&doc.state.model, .setPanelLayer, .{ pi, canvas_grids.newObjectLayer() }) catch {};
+    if (doc.state.model.spaces.items.len > 0) doc.hist.join(&doc.state.model, .setPanelLayer, .{ pi, canvas_layers.newObjectLayer() }) catch {};
     doc.state.context = .{ .panel = pi };
 }
 

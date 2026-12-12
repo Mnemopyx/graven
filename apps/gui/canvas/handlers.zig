@@ -493,7 +493,7 @@ const handlers_styles = [_]app.ButtonHandler{
             // The view's own: -1 - its number.
             if (arg < 0) {
                 const k: usize = @intCast(-1 - arg);
-                if (k < std.enums.values(canvas_grids.ViewLayer).len) std.enums.values(canvas_grids.ViewLayer)[k].toggle();
+                if (k < std.enums.values(canvas_layers.ViewLayer).len) std.enums.values(canvas_layers.ViewLayer)[k].toggle();
                 return;
             }
             if (doc.shown_space >= doc.state.model.spaces.items.len) return;
@@ -511,7 +511,7 @@ const handlers_styles = [_]app.ButtonHandler{
             // objects still go on the document layer chosen before.
             if (arg < 0) {
                 const k: usize = @intCast(-1 - arg);
-                if (k < std.enums.values(canvas_grids.ViewLayer).len) doc.chosen_view_layer = std.enums.values(canvas_grids.ViewLayer)[k];
+                if (k < std.enums.values(canvas_layers.ViewLayer).len) doc.chosen_view_layer = std.enums.values(canvas_layers.ViewLayer)[k];
                 return;
             }
             doc.chosen_view_layer = null;

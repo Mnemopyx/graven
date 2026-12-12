@@ -26,6 +26,17 @@ const canvas_insets = @import("insets.zig");
 const canvas_levels = @import("levels.zig");
 const canvas_pick = @import("pick.zig");
 
+// The spark as the cursor --------------------------------------------------
+//
+// A point standing in for the pointer scintillates (see "Engagement
+// points"). Where SDL can make an animated cursor, the spark is the
+// cursor: its image holds the spark where the point is, off from the
+// hotspot by the point's offset from the pointer, and the compositor plays
+// it, so Graven draws nothing while it runs. Made afresh when the offset
+// changes; otherwise (no animated cursors, a point too far for a cursor's
+// image, or GRAVEN_DRAWN_SPARK set) the spark is drawn, redrawing the
+// canvas 25 times a second.
+
 var spark_cursor: ?*dvui.backend.c.SDL_Cursor = null;
 
 /// One made before, to free once it is no longer the cursor.
@@ -804,8 +815,3 @@ pub fn constrainPromptWindow() void {
     if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     dvui.refresh(null, @src(), null);
 }
-
-// Stroke text ----------------------------------------------------------------
-//
-// Dimension values and constraint marks are drawn in the stroke font
-// (geom.strokefont): polylines, turned to any angle, drawn each frame.

@@ -19,6 +19,11 @@ const sketch_annotate = @import("../sketch/annotate.zig");
 const sketch_properties = @import("../sketch/properties.zig");
 const cdim = @import("graven_layout").model.sketch_.constraint.dimension;
 
+// Stroke text ----------------------------------------------------------------
+//
+// Dimension values and constraint marks are drawn in the stroke font
+// (geom.strokefont): polylines, turned to any angle, drawn each frame.
+
 /// The cap height of dimension text, logical pixels.
 pub const dim_cap: f32 = 9;
 
@@ -54,6 +59,17 @@ pub fn alongPlace(a: dvui.Point.Physical, b: dvui.Point.Physical, t: f32) stroke
         .align_y = -0.45,
     };
 }
+
+// Constraints -------------------------------------------------------------------
+//
+// The Constrain tool picks a feature (an edge, centre line or origin line)
+// of an object, then a second on the same axis: of the same object, a peer
+// in the same parent, or the parent itself. A prompt then asks for the
+// relation and its value, offering the current measurement; applying it
+// moves the first object into place. Constraints show as dimension glyphs
+// in the annotation hue (flagged ones in the warning hue), and an object's
+// properties list its constraints, with their values to edit, and its
+// object origin to choose.
 
 // Constraint dimensions ------------------------------------------------------
 //
@@ -723,20 +739,3 @@ pub fn drawTrackPath(area: dvui.Rect.Physical) void {
         box.fill(.square, .{ .color = .{ .color = app.colors.select } });
     };
 }
-
-// Sketch mode ------------------------------------------------------------------
-//
-// A sketch is entered to be drawn and constrained (New sketch, a
-// double-click on one, or Edit sketch in its properties); everything else
-// is dimmed and cannot be picked meanwhile. The pointer highlights the
-// nearest point of interest (a geometry's points first, then the nearest
-// place on a curve); Tab locks the pointer onto it, and further Tabs onto
-// the next-closest, so a click cannot slip off it (Esc releases the lock,
-// which adds no constraint). A held click on a point drags it as far as
-// its constraints let it. Drawing tools take clicks and add only the
-// geometry drawn: every constraint is added on purpose, from the
-// selection, by a palette button or a single key (C coincident, H
-// horizontal, V vertical, O on object, D distance, R radius, A angle). Esc
-// ends, in turn, the pointer lock, a dimension being entered, a drawing
-// tool, the selection; it never leaves sketch mode. Enter shows the
-// sketch's summary; there, Enter accepts and leaves, and Esc goes back.

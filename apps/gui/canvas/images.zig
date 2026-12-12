@@ -118,13 +118,19 @@ const SkTool = @import("../sketch/tools.zig").SkTool;
 const canvas_layers = @import("layers.zig");
 const canvas_events = @import("events.zig");
 const app = @import("../main.zig");
+const canvas_panels = @import("panels.zig");
+const canvas_transform = @import("transform.zig");
+const canvas_paint = @import("paint.zig");
+const canvas_insets = @import("insets.zig");
+const canvas_levels = @import("levels.zig");
+const canvas_pick = @import("pick.zig");
 
 /// An image's properties: its layer, place, physical size, pixels and
 /// effective resolution.
 pub fn imageProperties(space: usize, index: usize) !void {
     const saved_group = app.pushGroup("image");
     defer app.popGroup(saved_group);
-    const im = canvas_grids.imageAt(space, index) orelse return;
+    const im = imageAt(space, index) orelse return;
     app.propText("Name", "{s}", .{im.name}, 1);
     if (canvas_layers.layerChoice(space, im.layer, 2)) |l| try app.act(.setImage, .{ space, index, im.at, im.w, l });
     app.propText("Place", "({d:.1}, {d:.1}) mm", .{ im.at.x, im.at.y }, 3);
@@ -138,7 +144,7 @@ pub fn imageProperties(space: usize, index: usize) !void {
     app.propText("Pixels", "{d} × {d}", .{ im.px_w, im.px_h }, 6);
     app.propText("Resolution", "{d:.0} dpi at this size", .{im.dpi()}, 7);
     app.propText("Moves", "{s}", .{"arrow keys, 1 mm"}, 8);
-    if (doc.state.model.spaces.items[space].layerIndex(im.layer)) |li| canvas_grids.layerFlags(space, li, 9);
+    if (doc.state.model.spaces.items[space].layerIndex(im.layer)) |li| canvas_layers.layerFlags(space, li, 9);
     app.keyButton(@src(), "remove-image", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
 }
 
@@ -148,7 +154,7 @@ pub fn moveImageKey(code: dvui.enums.Key) bool {
         .image => |c| c,
         else => return false,
     };
-    const im = canvas_grids.imageAt(c.space, c.index) orelse return false;
+    const im = imageAt(c.space, c.index) orelse return false;
     const d: geom.Point = switch (code) {
         .up => .{ .x = 0, .y = canvas_events.nudge_mm },
         .down => .{ .x = 0, .y = -canvas_events.nudge_mm },
@@ -537,9 +543,54 @@ pub fn placeImage(path: []const u8) void {
     app.tell("A reference image, at 150 dpi, on the References layer (never made): set its width in its properties. ");
 }
 
-// Views ---------------------------------------------------------------------
-//
-// A view is a live, read-only window onto another space, placed at a scale:
-// the source's panels are drawn through it from the same solve, so an edit
-// to the source shows in every view at once. Nothing in it is picked; the
-// view itself is, by its box.
+pub fn imageAt(space: usize, index: usize) ?layout.model.Image {
+    if (space >= doc.state.model.spaces.items.len) return null;
+    const list = doc.state.model.spaces.items[space].images.items;
+    return if (index < list.len) list[index] else null;
+}
+
+/// The images of space `space` on layer `layer`, at their physical size,
+/// blended as the layer says.
+pub fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.ObjectId, blend: layout.model.Blend) void {
+    const sp = doc.state.model.spaces.items[space];
+    const px = dvui.windowNaturalScale();
+    for (sp.images.items, 0..) |im, ii| {
+        if ((if (im.layer == .none) sp.base_layer else im.layer) != layer) continue;
+        const r = doc.state.view.rect(area, im.box());
+        const src: dvui.ImageSource = .{ .imageFile = .{ .bytes = im.data, .name = im.name } };
+        const tex = src.getTexture() catch {
+            r.stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.overflow } });
+            continue;
+        };
+        if (dvui.backend.kind == .sdl3) _ = dvui.backend.c.SDL_SetTextureBlendMode(@ptrCast(@alignCast(tex.ptr)), canvas_layers.sdlBlend(blend));
+        // The layer's opacity in the image's own colour: drawing may be
+        // replayed after the current alpha is back to 1.
+        const a = dvui.currentWindow().alpha;
+        dvui.alphaSet(1);
+        // The display's white level dims it; its gamma cannot reach pixels.
+        dvui.renderTexture(tex, .{ .r = r, .s = px }, .{ .colormod = app.docColor(.{ .r = 255, .g = 255, .b = 255 }).opacity(a) }) catch {};
+        dvui.alphaSet(a);
+        const sel = switch (doc.state.context) {
+            .image => |c| c.space == space and c.index == ii,
+            else => false,
+        };
+        if (sel) canvas_tracks.marchingBox(area, im.box(), app.colors.select, 2 * px);
+    }
+}
+
+/// The top-most image of the shown space under `at` on an open layer.
+pub fn imageUnder(at: geom.Point) ?app.Context {
+    if (doc.shown_space >= doc.state.model.spaces.items.len) return null;
+    const sp = doc.state.model.spaces.items[doc.shown_space];
+    var hit: ?app.Context = null;
+    var hit_layer: usize = 0;
+    for (sp.images.items, 0..) |im, ii| {
+        if (!canvas_pick.contains(im.box(), at) or !canvas_layers.layerOpen(doc.shown_space, im.layer)) continue;
+        const li = sp.layerIndex(im.layer) orelse 0;
+        if (hit == null or li >= hit_layer) {
+            hit = .{ .image = .{ .space = doc.shown_space, .index = ii } };
+            hit_layer = li;
+        }
+    }
+    return hit;
+}

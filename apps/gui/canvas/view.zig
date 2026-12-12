@@ -125,6 +125,14 @@ const canvas_snap = @import("snap.zig");
 const canvas_events = @import("events.zig");
 const canvas_arrays = @import("arrays.zig");
 const app = @import("../main.zig");
+const canvas_paint = @import("paint.zig");
+const canvas_layers = @import("layers.zig");
+const canvas_levels = @import("levels.zig");
+const canvas_pick = @import("pick.zig");
+const canvas_rulers = @import("rulers.zig");
+const canvas_panel_edit = @import("panel_edit.zig");
+const canvas_images = @import("images.zig");
+const canvas_figures = @import("figures.zig");
 
 /// Draws canvas view `v`: the owner of the canvas's state as the canvas
 /// always was (taking input when it is active); another with its own
@@ -191,7 +199,7 @@ fn canvas(active: bool, view: u8) void {
         app.revealNow(b, area);
     };
     // Drawn last, over everything: the rulers, by the pointer.
-    defer if (active and canvas_grids.show_rulers) if (doc.canvas_free) |cf| canvas_grids.drawRulers(area, app.centralArea(cf.free));
+    defer if (active and canvas_rulers.show_rulers) if (doc.canvas_free) |cf| canvas_rulers.drawRulers(area, app.centralArea(cf.free));
     const clip = dvui.clip(area);
     defer dvui.clipSet(clip);
 
@@ -253,7 +261,7 @@ fn canvas(active: bool, view: u8) void {
         return;
     }
     if (doc.panel_edit != null) {
-        canvas_grids.drawPanelEdit(area);
+        canvas_panel_edit.drawPanelEdit(area);
         return;
     }
 
@@ -284,7 +292,7 @@ fn canvas(active: bool, view: u8) void {
     } else if (doc.state.tool == .add_array) {
         if (app.array_tool.polar) canvas_arrays.drawPolarPlan(area, d.start, d.at) else canvas_arrays.drawArrayPlan(area, canvas_snap.dragBox(d.start, d.at));
     } else if (doc.state.tool == .insert_figure) {
-        canvas_grids.drawInsertPreview(area, d.start, d.at);
+        canvas_figures.drawInsertPreview(area, d.start, d.at);
     } else {
         const r = doc.state.view.rect(area, canvas_snap.dragBox(d.start, d.at));
         r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.12) } });
@@ -320,8 +328,8 @@ pub fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
     // An open canvas: the document's layers and the view's own (grid,
     // axes, check results, construction lines) in their stacking order;
     // then a frame's bound, over them.
-    if (open) canvas_grids.drawStack(area, doc.shown_space, active) else {
-        canvas_grids.drawSpacePanels(area, null, null);
+    if (open) canvas_layers.drawStack(area, doc.shown_space, active) else {
+        drawSpacePanels(area, null, null);
         app.drawChecks(area, null, null);
     }
     if (open) drawFrameBound(area);
@@ -360,4 +368,75 @@ fn drawFrameBound(area: dvui.Rect.Physical) void {
 /// and every solved bound of its panels.
 pub fn spaceExtents() geom.Box {
     return canvas_insets.extentsOf(doc.shown_space, 0);
+}
+
+/// The panels of `space` (or, when null, of the shown space), with their
+/// outlines and content, as the view maps them.
+pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.model.ObjectId) void {
+    const px = dvui.windowNaturalScale();
+    // The workspace's own content layouts and grids, on its base layer.
+    if (space orelse if (app.shownParent()) |_| doc.shown_space else null) |si| if (si < doc.state.model.spaces.items.len) {
+        const on_base = if (layer) |l| l == doc.state.model.spaces.items[si].base_layer else true;
+        if (on_base) if (app.placedOf(.{ .space = si })) |pl| canvas_panels.drawPanel(area, .{ .space = si }, pl);
+    };
+    for (0..doc.state.model.panels.items.len) |pi| {
+        if (space) |sp| {
+            if (doc.state.model.spaceOf(pi) != sp) continue;
+        } else if (!app.shownPanel(pi)) continue;
+        if (layer) |l| if (canvas_layers.panelLayer(pi) != l) continue;
+        const outline = doc.state.view.rect(area, app.panelBox(pi));
+        const is_context = switch (doc.state.context) {
+            .panel => |c| c == pi,
+            else => false,
+        };
+        // While dragged, compliance is shown live for the preview position.
+        const off = if (doc.state.moving != null and doc.state.moving.?.panel == pi) !doc.state.model.compliantAt(pi, app.panelOrigin(pi)) else canvas_panels.panelIssue(pi) != null;
+        // A panel past the sheet's edge is outlined in the warning colour;
+        // a shape not promoted (a container only), as construction is.
+        const promoted = doc.state.model.panels.items[pi].promoted;
+        const edge = if (is_context) app.colors.select else if (off) app.colors.overflow else if (!promoted) app.colors.guide.opacity(0.8) else app.colors.panel_edge;
+        const thickness = if (is_context or off) 2 * px else px;
+        // A panel made from a closed path is drawn as that path; its
+        // margins (still a band inside its box) are not shown.
+        const pl = app.placedOf(.{ .panel = pi });
+        const shaped = pl != null and doc.state.model.panels.items[pi].edge != null and pl.?.edge != null;
+        // Its body: the edge with its holes and cutouts cut out (notches
+        // where they cross it).
+        const body: ?geom.Region = if (pl) |q| q.body else null;
+        if (shaped) {
+            app.strokeOutline(area, body orelse pl.?.edge.?, app.panelOrigin(pi), thickness, edge);
+            // Its ink area: its outline moved in by its margins.
+            if (app.inkRegionCached(pi)) |ink| app.strokeOutline(area, ink, app.panelOrigin(pi), px, app.colors.guide.opacity(0.45));
+        } else {
+            canvas_panels.drawPanelMargins(area, pi);
+            // The selected panel's outline marches; others are content edges.
+            if (body) |b| {
+                app.strokeOutline(area, b, app.panelOrigin(pi), thickness, edge);
+                if (is_context and !off) canvas_tracks.marchingBox(area, app.panelBox(pi), edge, thickness);
+            } else if (is_context and !off) canvas_tracks.marchingBox(area, app.panelBox(pi), edge, thickness) else outline.stroke(.square, .{ .thickness = thickness, .color = .{ .color = edge } });
+        }
+        // A sketch's panel's drawing is its art (`sketch_ink`), drawn with it.
+        if (pl) |q| canvas_panels.drawPanel(area, .{ .panel = pi }, q);
+        canvas_panels.drawPanelFolds(area, pi);
+    }
+}
+
+/// Space `space`'s layers, bottom first, each at its opacity: its images,
+/// views and panels on that layer.
+pub fn drawSpace(area: dvui.Rect.Physical, space: usize, depth: usize) void {
+    if (space >= doc.state.model.spaces.items.len) return;
+    for (0..doc.state.model.spaces.items[space].layers.items.len) |li| drawSpaceLayer(area, space, depth, li);
+}
+
+/// Layer `li` of space `space`, at its opacity (nothing when hidden).
+pub fn drawSpaceLayer(area: dvui.Rect.Physical, space: usize, depth: usize, li: usize) void {
+    const l = doc.state.model.spaces.items[space].layers.items[li];
+    if (!l.visible) return;
+    const prev = dvui.alpha(@floatCast(l.opacity));
+    defer dvui.alphaSet(prev);
+    canvas_images.drawImages(area, space, l.id, l.blend);
+    if (li == 0) app.drawGenerated(area, space);
+    canvas_figures.drawFigurePlaces(area, space, l.id);
+    canvas_insets.drawViews(area, space, depth, l.id);
+    drawSpacePanels(area, space, l.id);
 }

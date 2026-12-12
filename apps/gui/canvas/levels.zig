@@ -116,6 +116,9 @@ const Feature = layout.model.Feature;
 const strokefont = geom.strokefont;
 const SkTool = @import("../sketch/tools.zig").SkTool;
 const app = @import("../main.zig");
+const canvas_panel_edit = @import("panel_edit.zig");
+const canvas_images = @import("images.zig");
+const canvas_figures = @import("figures.zig");
 
 /// A drag on empty canvas drawing out an area to select (in `state.drag`).
 pub var band_drag = false;
@@ -128,8 +131,8 @@ pub fn objectOfContext(c: app.Context) ?layout.model.ObjectId {
         .row => |r| doc.state.model.idAt(.{ .region = .{ .parent = r.parent, .index = r.region } }),
         .art => |l| doc.state.model.idAt(.{ .art = .{ .panel = l.panel, .index = l.index } }),
         .group => |g| g,
-        .image => |im| if (canvas_grids.imageAt(im.space, im.index)) |image| image.id else return null,
-        .figure_place => |fc| if (canvas_grids.figurePlaceAt(fc.space, fc.index)) |fp| fp.id else return null,
+        .image => |im| if (canvas_images.imageAt(im.space, im.index)) |image| image.id else return null,
+        .figure_place => |fc| if (canvas_figures.figurePlaceAt(fc.space, fc.index)) |fp| fp.id else return null,
         else => return null,
     };
     return if (id == .none) null else id;
@@ -272,7 +275,7 @@ pub fn levelStatus() []const u8 {
 /// Ctrl+<: one level out. Whether there was one.
 pub fn levelUp() bool {
     if (doc.panel_edit != null) {
-        canvas_grids.leavePanelEdit();
+        canvas_panel_edit.leavePanelEdit();
         return true;
     }
     if (doc.canvas_eq) |q| {

@@ -127,6 +127,8 @@ const canvas_levels = @import("levels.zig");
 const canvas_pick = @import("pick.zig");
 const canvas_arrays = @import("arrays.zig");
 const app = @import("../main.zig");
+const canvas_panel_edit = @import("panel_edit.zig");
+const canvas_figures = @import("figures.zig");
 
 /// The direction of `canvas.object.nudge` (or `…-far`) if event `e` asks
 /// for it, with `nudge_mm` set to the step. A selection takes the arrows
@@ -385,7 +387,7 @@ fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, 
         sketch_session.leaveSketch();
     }
     if (doc.panel_edit != null) {
-        canvas_grids.panelEditEvent(e, box, area);
+        canvas_panel_edit.panelEditEvent(e, box, area);
         return true;
     }
     return false;
@@ -1031,7 +1033,7 @@ fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me:
             .add_array => if (app.array_tool.polar) canvas_arrays.addPolarFromDrag(d.start, d.at) else canvas_arrays.addArrayFromDrag(canvas_snap.dragBox(d.start, d.at)),
             .add_art => canvas_shapes.addShapeFromDrag(canvas_snap.dragBox(d.start, d.at)),
             .select_area => canvas_groups.selectArea(canvas_snap.dragBox(d.start, d.at)),
-            .insert_figure => canvas_grids.insertFigureFromDrag(d.start, d.at),
+            .insert_figure => canvas_figures.insertFigureFromDrag(d.start, d.at),
             else => canvas_pick.addPanelFromDrag(canvas_snap.dragBox(d.start, d.at)),
         }
     } else if (doc.state.moving) |mv| {
@@ -1048,18 +1050,3 @@ fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me:
     dvui.dragEnd(me.button);
     dvui.refresh(null, @src(), box.data().id);
 }
-
-// One selection -------------------------------------------------------------
-//
-// A click selects: the context (what the properties show) is what lies
-// under the pointer, as `pick` finds it, and the container it is (a panel,
-// a track, line art, an image, a group) is the selection, with its box
-// and the handles its constraints leave. Another click at the same place
-// selects the container it sits in, and so on out, then back in. Shift
-// (or Ctrl) and a click add the container there to the selection or take
-// it out. A drag on a selected container moves the selection; on an
-// unselected panel, line art, image or group it selects it and moves it;
-// on empty canvas it draws out an area, selecting what lies wholly inside.
-// Panning: Space held and a drag, a middle-button drag, or the wheel.
-// A click that sets the flow cursor in a text track selects nothing (its
-// text is being typed into).
