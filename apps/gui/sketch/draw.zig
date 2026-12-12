@@ -319,7 +319,6 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
     if (sketch_drag.skDragTo()) |to| if (sketch_drag.skDragSandbox(it_doc.sketch, to)) |sb| {
         it.sketch = sb;
     };
-    const s = it.sketch;
     const px = dvui.windowNaturalScale();
     area.fill(.square, .{ .color = .{ .color = app.colors.paper.opacity(0.72) } });
     // The ink alone (Ink only), at full strength: as it will be output.
@@ -327,6 +326,22 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
     sketch_on_canvas.drawSketchPictures(area, it, if (ink_alone) 1 else 0.85);
     if (it.shows(.ink)) sketch_on_canvas.drawSketchFigure(area, it, if (ink_alone) 1 else 0.85);
     const an = sketch_session.skAnalysis();
+    drawGeometryLayer(area, it, an, px);
+    skDrawPieces(area, it);
+    sketch_paths.skDrawWires(area, it);
+    skDrawFlash(area, it);
+    drawConstraintLayer(area, it, an, px);
+    drawPointerTarget(area, it, px);
+    drawPlacing(area, it, px);
+    writeReadout(it, an);
+    sketch_constrain.skDimEntry(area);
+    if (sk_summary) skSummary(area);
+}
+
+/// The geometry, each curve as its layer, freedom and construction say,
+/// with its points (external geometry's corners only), handles of Béziers.
+fn drawGeometryLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solver.Analysis, px: f32) void {
+    const s = it.sketch;
     // Geometry the conflicting constraints touch.
     const conflicted = struct {
         fn f(anl: ?skl.solver.Analysis, sk_: *const skl.Sketch, g: skl.GeomId) bool {
@@ -391,9 +406,12 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
             skDot(sketch_session.skPx(area, it, p), rad * px, if (sel) app.colors.select else colour);
         }
     }
-    skDrawPieces(area, it);
-    sketch_paths.skDrawWires(area, it);
-    skDrawFlash(area, it);
+}
+
+/// Constraint glyphs and values, equal sets named once, dimensions after
+/// drafting practice.
+fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an: ?skl.solver.Analysis, px: f32) void {
+    const s = it.sketch;
     // Equal sizes and angles in named sets: each member marked with its
     // set's name, the set's value noted once.
     var eq_sets: sketch_annotate.EqualSets = .{};
@@ -459,6 +477,11 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
         }
         canvas_dims.strokeText(text, .{ .at = .{ .x = q.x + 6 * px, .y = q.y }, .size = canvas_dims.dim_cap * px, .y_down = true, .align_y = 1 }, colour);
     }
+}
+
+/// The pointer's point of interest.
+fn drawPointerTarget(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) void {
+    const s = it.sketch;
     // The pointer's point of interest: a ring; locked, a ring and a cross.
     // None while an action runs (a drag, a pan, a box).
     if (if (tracks_edit.actionRunning()) null else sketch_pick.skTarget()) |t| {
@@ -479,6 +502,11 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
             if (!ring) skRing(q, 4 * px, app.colors.select, 1.5 * px) else if (t.pick != .curve and t.pick != .constraint) skDot(q, 3.5 * px, app.colors.select);
         }
     }
+}
+
+/// What a tool is placing or a drag moving, where it lands, and a box
+/// being chosen.
+fn drawPlacing(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f32) void {
     // What is being drawn or dragged is drawn where a click (or letting
     // go) puts it: snapped when snapping is on, else at the pointer (the
     // owner, 2026-11-30). The pointer is a ring (`drawPointer`), showing
@@ -495,6 +523,10 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
         r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.1) } });
         r.stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.select } });
     };
+}
+
+/// The status line's readout: conflicts, or freedom left, and a note.
+fn writeReadout(it: sketch_session.SkPlace, an: ?skl.solver.Analysis) void {
     // The readout.
     if (an) |x| {
         doc.state.status = if (!x.solved)
@@ -511,8 +543,6 @@ pub fn drawSketchMode(area: dvui.Rect.Physical) void {
             app.logged_status = app.statusKey(doc.state.status);
         }
     }
-    sketch_constrain.skDimEntry(area);
-    if (sk_summary) skSummary(area);
 }
 
 /// The summary: what holds the sketch, before leaving it.

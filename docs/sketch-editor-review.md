@@ -185,7 +185,11 @@ These act on panels and 3D views; only "sketch on a face" touches sketches.
 - equal-set computation;
 - `skFoundCloses` and `skFoundOnePath`.
 
-## Proposed layout (not built)
+## Layout (built 2026-12-12, the owner: "Proceed with the proposed refactoring")
+
+Built as proposed: ui-dev 3a76238 moved the declarations; then `sketchEvent` split into `onSummaryKey`, `onKey`, `skCancel`, `onPosition`, `onPress`, `onMotion`, `onRelease`; `drawSketchMode` into `drawGeometryLayer`, `drawConstraintLayer`, `drawPointerTarget`, `drawPlacing`, `writeReadout`; `skToolMake` into `makeLines`, `makeRound`, `makeShapes`, `makeMacros`, `makeCorners`. Not done: moving model-level logic into zparades_sketch; splitting `sketchFillProperties`, `skConstraintsFor`, `skFindHits`.
+
+The proposal was:
 
 `apps/gui/sketch/`, one operation a file:
 

@@ -248,51 +248,41 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
     var roles = [3]SkClickRole{ .none, .none, .none };
     var made: ?u32 = null;
     switch (sketch_tools.sk_tool) {
+        .none, .point, .segment, .polyline, .bezier, .line, .ray => makeLines(mk, c, cons, &made, &roles),
+        .circle, .circle_2pt, .circle_3pt, .circle_tangent, .arc_centre, .arc_3pt, .arc_tangent, .ellipse_centre, .ellipse_axis, .ellipse_arc => makeRound(mk, c, cons, &made, &roles),
+        .rect_corners, .rect_centre, .round_rect_centre, .round_rect_corners, .slot, .arc_slot, .arc_slot_flat, .polygon => makeShapes(mk, c, cons, &made, &roles),
+        .polar_grid, .dial, .rect_array, .tessellate => makeMacros(mk, c, cons, &made, &roles),
+        .fillet, .chamfer => makeCorners(mk, c, cons, &made, &roles),
+    }
+    return .{ .made = made, .roles = roles };
+}
+
+/// Points, segments and polylines, Béziers, lines and rays.
+fn makeLines(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, roles: *[3]SkClickRole) void {
+    switch (sketch_tools.sk_tool) {
         .none => {},
         .point => {
-            made = mk.edit(.{ .point = .{ .at = c[0], .construction = cons } });
-            roles[0] = .{ .point = .point };
+            made.* = mk.edit(.{ .point = .{ .at = c[0], .construction = cons } });
+            roles.*[0] = .{ .point = .point };
         },
         .segment, .polyline => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .segment = .{ .a = c[0], .b = c[1], .construction = cons } });
-            roles = .{ .{ .point = .start }, .{ .point = .end }, .none };
+            made.* = mk.edit(.{ .segment = .{ .a = c[0], .b = c[1], .construction = cons } });
+            roles.* = .{ .{ .point = .start }, .{ .point = .end }, .none };
         },
         // A cubic Bézier curve (the owner, 2026-11-29): where it starts,
         // where it ends, then the start's handle (it leaves toward it),
         // then the end's (it arrives from it).
         .bezier => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .bezier = .{ .p = .{ c[0], c[2], c[3], c[1] }, .construction = cons } });
-            roles = .{ .{ .point = .start }, .{ .point = .end }, .none };
-        },
-        .circle => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .circle = .{ .c = c[0], .r = sketch_pick.skDist(c[0], c[1]), .construction = cons, .object = true } });
-            roles = .{ .{ .point = .centre }, .on, .none };
-        },
-        // Two points: the ends of a diameter (the owner, 2026-11-28).
-        .circle_2pt => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
-            const mid: geom.Point = .{ .x = (c[0].x + c[1].x) / 2, .y = (c[0].y + c[1].y) / 2 };
-            made = mk.edit(.{ .circle = .{ .c = mid, .r = sketch_pick.skDist(c[0], c[1]) / 2, .construction = cons, .object = true } });
-            roles = .{ .on, .on, .none };
-        },
-        // Tangent to a curve where the first click touches it, through
-        // the second click (the owner, 2026-11-28); kept tangent.
-        .circle_tangent => if (skTangentAt(doc.sk_given[0], c[0])) |at| {
-            if (skl.library.tangentCircle(at.p, at.n, c[1])) |tc| {
-                made = mk.edit(.{ .circle = .{ .c = tc.c, .r = tc.r, .construction = cons, .object = true } });
-                if (made) |g| _ = mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = at.curve, .b = g } } } });
-                roles = .{ .none, .on, .none };
-                if (mk.commits()) doc.sk_given[0] = .{};
-            } else mk.say("That point is on the tangent line: no circle touches there and passes through it. ");
-        } else {
-            mk.say("Start a tangent circle on a line, an arc or a circle. ");
+            made.* = mk.edit(.{ .bezier = .{ .p = .{ c[0], c[2], c[3], c[1] }, .construction = cons } });
+            roles.* = .{ .{ .point = .start }, .{ .point = .end }, .none };
         },
         .line => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .line = .{ .through = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
-            roles = .{ .on, .on, .none };
+            made.* = mk.edit(.{ .line = .{ .through = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
+            roles.* = .{ .on, .on, .none };
         },
         .ray => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .ray = .{ .o = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
-            roles = .{ .{ .point = .origin }, .on, .none };
+            made.* = mk.edit(.{ .ray = .{ .o = c[0], .angle = std.math.atan2(c[1].y - c[0].y, c[1].x - c[0].x) } });
+            roles.* = .{ .{ .point = .origin }, .on, .none };
         },
         // An array: its centre then its edge (its first border there), or
         // two corners; its counts from the array tool's.
@@ -300,37 +290,118 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
         // centre, held; its first angle and radius, held; its second
         // angle and radius (the sweep as the pointer went round). Its
         // counts are the last used, changed after in its properties.
-        .polar_grid => if (skPolarGridStaged(c[0], c[1], c[2])) |pg| {
-            made = mk.edit(.{ .polar_grid = .{ .c = pg.c, .r = pg.r, .t = pg.t, .cols = app.array_tool.around, .rings = app.array_tool.rings } });
-            roles = .{ .{ .point = .centre }, .{ .node = .{ 0, 0 } }, .{ .node = .{ skl.geometry.last, skl.geometry.last } } };
-        } else {
-            mk.say("A polar grid needs a radius and an angle between its two sides. ");
+        else => {},
+    }
+}
+
+/// Circles, arcs and ellipses (by centre, points or tangency).
+fn makeRound(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, roles: *[3]SkClickRole) void {
+    switch (sketch_tools.sk_tool) {
+        .circle => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
+            made.* = mk.edit(.{ .circle = .{ .c = c[0], .r = sketch_pick.skDist(c[0], c[1]), .construction = cons, .object = true } });
+            roles.* = .{ .{ .point = .centre }, .on, .none };
         },
-        // A dial, placed in stages as a polar grid is (the owner,
-        // 2026-11-28): its centre, held; its first angle and rim radius,
-        // held; turned either way, its last angle. Its ticks' lengths and
-        // labels' radius in proportion, its counts a clock's; all changed
-        // after (dragged, constrained, in Properties).
-        .dial => if (skDialStaged(c[0], c[1], c[2])) |d| {
-            made = mk.edit(.{ .dial = .{ .c = d.c, .radii = d.radii, .t = d.t, .large = dial_tool.large, .small = dial_tool.small } });
-            roles = .{ .{ .point = .centre }, .{ .node = .{ 0, 0 } }, .none };
-            if (made) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                mk.select(it.sketch, o, false, null);
+        // Two points: the ends of a diameter (the owner, 2026-11-28).
+        .circle_2pt => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
+            const mid: geom.Point = .{ .x = (c[0].x + c[1].x) / 2, .y = (c[0].y + c[1].y) / 2 };
+            made.* = mk.edit(.{ .circle = .{ .c = mid, .r = sketch_pick.skDist(c[0], c[1]) / 2, .construction = cons, .object = true } });
+            roles.* = .{ .on, .on, .none };
+        },
+        // Tangent to a curve where the first click touches it, through
+        // the second click (the owner, 2026-11-28); kept tangent.
+        .circle_tangent => if (skTangentAt(doc.sk_given[0], c[0])) |at| {
+            if (skl.library.tangentCircle(at.p, at.n, c[1])) |tc| {
+                made.* = mk.edit(.{ .circle = .{ .c = tc.c, .r = tc.r, .construction = cons, .object = true } });
+                if (made.*) |g| _ = mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = at.curve, .b = g } } } });
+                roles.* = .{ .none, .on, .none };
+                if (mk.commits()) doc.sk_given[0] = .{};
+            } else mk.say("That point is on the tangent line: no circle touches there and passes through it. ");
+        } else {
+            mk.say("Start a tangent circle on a line, an arc or a circle. ");
+        },
+        .arc_centre => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
+            made.* = mk.edit(.{ .arc = .{ .c = c[0], .a = c[1], .b = c[2], .construction = cons, .object = true } });
+            roles.* = .{ .{ .point = .centre }, .{ .point = .start }, .none };
+        },
+        // A tangent arc (the owner, 2026-11-28): from the end of a line or
+        // an arc, leaving it the way it runs, to the second click; joined
+        // to it and tangent there (its radius normal to a line's end; to
+        // an arc, tangent).
+        .arc_tangent => if (skTangentFrom(doc.sk_given[0])) |from| {
+            if (skl.library.tangentArc(from.p, from.t, c[1])) |ta| {
+                made.* = mk.edit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .construction = cons, .object = true } });
+                if (made.*) |g| {
+                    const at: skl.PointRef = .{ .geom = g, .role = if (ta.from_p) .start else .end };
+                    _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, from.end } } } });
+                    _ = if (from.line)
+                        mk.edit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = from.end.geom } } } })
+                    else
+                        mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = from.end.geom, .b = g } } } });
+                    roles.* = .{ .none, .{ .point = if (ta.from_p) .end else .start }, .none };
+                    if (mk.commits()) doc.sk_given[0] = .{};
+                }
+            } else mk.say("The end is in line with where the arc leaves: no arc turns there. ");
+        } else {
+            mk.say("Start a tangent arc on the end of a line or an arc. ");
+        },
+        // An ellipse (the owner, 2026-11-28): its centre, the end of its
+        // first axis, a point it passes through; or both ends of its first
+        // axis, then a point it passes through.
+        .ellipse_centre, .ellipse_axis => {
+            const centre = if (sketch_tools.sk_tool == .ellipse_centre) c[0] else sketch_annotate.skMid(c[0], c[1]);
+            if (ellipseMinor(centre, c[1], c[2])) |b| {
+                made.* = mk.edit(.{ .ellipse = .{ .c = centre, .major = c[1], .b = b, .construction = cons } });
+                roles.* = if (sketch_tools.sk_tool == .ellipse_centre) .{ .{ .point = .centre }, .{ .point = .major }, .on } else .{ .on, .{ .point = .major }, .on };
+            } else mk.say("The point is on its axis: no ellipse passes through it there. ");
+        },
+        // An elliptical arc: its centre, the end of its first axis, where
+        // it starts (it passes through), where it ends; counter-clockwise.
+        .ellipse_arc => if (ellipseMinor(c[0], c[1], c[2])) |b| {
+            const u: geom.Point = .{ .x = c[1].x - c[0].x, .y = c[1].y - c[0].y };
+            const l = std.math.hypot(u.x, u.y);
+            const v: geom.Point = .{ .x = -u.y / l * b, .y = u.x / l * b };
+            const t0 = skl.ellipseParam(c[0], u, v, c[2]);
+            const t1 = skl.ellipseParam(c[0], u, v, c[3]);
+            made.* = mk.edit(.{ .ellipse = .{ .c = c[0], .major = c[1], .b = b, .ends = .{ t0, t1 }, .construction = cons } });
+            roles.* = .{ .{ .point = .centre }, .{ .point = .major }, .{ .point = .start } };
+            // Its end, locked onto something: held there.
+            if (made.*) |g| if (doc.sk_given[3].on) |on| switch (on) {
+                .point => |q| _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, q } } } }),
+                .curve => |cv| _ = mk.edit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = .{ .geom = g, .role = .end }, .on = cv } } } }),
+                else => {},
             };
-            mk.say("Dial made: its counts, direction and labels are in Properties. ");
+        } else mk.say("The start is on its axis: no ellipse passes through it there. "),
+        .circle_3pt => if (circleThrough(c[0], c[1], c[2])) |centre| {
+            made.* = mk.edit(.{ .circle = .{ .c = centre, .r = sketch_pick.skDist(centre, c[0]), .construction = cons, .object = true } });
+            roles.* = .{ .on, .on, .on };
         } else {
-            mk.say("A dial needs a radius and an angle between its ends. ");
+            mk.say("The three points are in line: no circle passes through them. ");
         },
-        .rect_array => if (@abs(c[0].x - c[1].x) > 1e-9 and @abs(c[0].y - c[1].y) > 1e-9) {
-            _ = mk.edit(.{ .array = .{ .polar = false, .at = c[0], .to = c[1], .cols = app.array_tool.cols, .rows = app.array_tool.rows } });
+        .arc_3pt => if (circleThrough(c[0], c[2], c[1])) |centre| {
+            // From the first click to the second, through the third: the
+            // way round that passes it, counter-clockwise.
+            const a0 = std.math.atan2(c[0].y - centre.y, c[0].x - centre.x);
+            const sweep = sketch_pick.normAngle(std.math.atan2(c[1].y - centre.y, c[1].x - centre.x) - a0);
+            const through = sketch_pick.normAngle(std.math.atan2(c[2].y - centre.y, c[2].x - centre.x) - a0);
+            // A three-point arc it stays (the owner, 2026-12-02): the
+            // third click is its point `through`, a handle like its ends.
+            if (through < sweep) {
+                made.* = mk.edit(.{ .arc = .{ .c = centre, .a = c[0], .b = c[1], .by = .three_points, .through = c[2], .construction = cons, .object = true } });
+                roles.* = .{ .{ .point = .start }, .{ .point = .end }, .{ .point = .through } };
+            } else {
+                made.* = mk.edit(.{ .arc = .{ .c = centre, .a = c[1], .b = c[0], .by = .three_points, .through = c[2], .construction = cons, .object = true } });
+                roles.* = .{ .{ .point = .end }, .{ .point = .start }, .{ .point = .through } };
+            }
+        } else {
+            mk.say("The three points are in line: no arc passes through them. ");
         },
-        // A round-rect, a library object (the owner, 2026-11-28): its
-        // centre (held as a point of it, the object mirrored about it)
-        // then a corner; or two opposite corners; then its corners pulled
-        // in (below). Its size and corners its parameters.
-        // A rectangle (the owner, 2026-11-28): about its centre (held as a
-        // point of it, mirrored about it) then a corner; or two opposite
-        // corners. Its width and height its parameters.
+        else => {},
+    }
+}
+
+/// Rectangles, round-rects, slots, arc slots and polygons: composite objects.
+fn makeShapes(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, roles: *[3]SkClickRole) void {
+    switch (sketch_tools.sk_tool) {
         .rect_corners, .rect_centre => {
             const variant: skl.library.RoundRectVariant = if (sketch_tools.sk_tool == .rect_centre) .centre else .corners;
             const b = skl.library.roundRectBox(variant, c[0], c[1]);
@@ -338,7 +409,7 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
                 if (mk.edit(.{ .rect = .{ .variant = variant, .b = b, .construction = cons } })) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                     if (variant == .centre) skClickConstraints(g + skl.library.Rect.centre, .{ .{ .point = .point }, .none, .none });
                     mk.select(it.sketch, o, false, null);
-                    mk.say("Rectangle made: drag it to resize; its width and height are in Properties. ");
+                    mk.say("Rectangle made.*: drag it to resize; its width and height are in Properties. ");
                 };
             } else mk.say("A rectangle needs a width and a height. ");
         },
@@ -355,7 +426,7 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
                     // centre there.
                     if (variant == .centre) skClickConstraints(g + skl.library.RoundRect.centre, .{ .{ .point = .point }, .none, .none });
                     mk.select(it.sketch, o, false, null);
-                    mk.say("Round-rect made: drag it to resize; its width, height and corner radius are in Properties. ");
+                    mk.say("Round-rect made.*: drag it to resize; its width, height and corner radius are in Properties. ");
                 };
             } else mk.say("A round-rect needs a width and a height. ");
         },
@@ -366,8 +437,8 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
         .slot => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
             const r = skl.library.slotRadius(c[0], c[1], c[2]);
             if (mk.edit(.{ .slot = .{ .c0 = c[0], .c1 = c[1], .r = r, .construction = cons } })) |g| {
-                made = g;
-                roles = .{ .{ .point = .centre }, .none, .none };
+                made.* = g;
+                roles.* = .{ .{ .point = .centre }, .none, .none };
                 if (doc.sk_given[1].typed[3]) |deg| {
                     const side = g + skl.library.Slot.side;
                     const m = @mod(deg, 180);
@@ -379,7 +450,7 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
                     // The second centre held where its click was locked.
                     skClickConstraints(g + skl.library.Slot.second, .{ .none, .{ .point = .centre }, .none });
                     mk.select(it.sketch, o, false, null);
-                    mk.say("Slot made: drag it to change it; its length, radius and angle are in Properties. ");
+                    mk.say("Slot made.*: drag it to change it; its length, radius and angle are in Properties. ");
                 };
             }
         } else mk.say("A slot needs its two ends' centres apart. "),
@@ -394,11 +465,11 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
             if (sweep > 1e-6) {
                 const ends: skl.library.ArcSlotEnds = if (sketch_tools.sk_tool == .arc_slot) .round else .flat;
                 if (mk.edit(.{ .arc_slot = .{ .ends = ends, .c = c[0], .r = r, .t0 = t0, .t1 = t0 + sweep, .w = w, .construction = cons } })) |g| {
-                    made = g;
-                    roles = .{ .{ .point = .centre }, .none, .none };
+                    made.* = g;
+                    roles.* = .{ .{ .point = .centre }, .none, .none };
                     if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                         mk.select(it.sketch, o, false, null);
-                        mk.say("Arc slot made: drag it to change it; its radius, width and ends' angles are in Properties. ");
+                        mk.say("Arc slot made.*: drag it to change it; its radius, width and ends' angles are in Properties. ");
                     };
                 }
             } else mk.say("An arc slot needs an angle between its ends. ");
@@ -408,8 +479,76 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
         // far from the corner as the pointer (the arc's or line's middle
         // there). The corner stays a construction point on both edges,
         // the constraints that held it moved onto it.
+        .polygon => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
+            _ = mk.edit(.{ .polygon = .{ .c = c[0], .corner = c[1], .sides = sketch_tools.polygon_sides, .construction = cons } });
+        },
+        // A tessellation (the owner, 2026-11-28): one click inside a
+        // closed path fills it, a tile centred there; its spacing, turn,
+        // margin and offset are its properties after.
+        else => {},
+    }
+}
+
+/// Macros: a polar grid, a dial, a rectangular array, a tessellation.
+fn makeMacros(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, roles: *[3]SkClickRole) void {
+    _ = cons;
+    switch (sketch_tools.sk_tool) {
+        .polar_grid => if (skPolarGridStaged(c[0], c[1], c[2])) |pg| {
+            made.* = mk.edit(.{ .polar_grid = .{ .c = pg.c, .r = pg.r, .t = pg.t, .cols = app.array_tool.around, .rings = app.array_tool.rings } });
+            roles.* = .{ .{ .point = .centre }, .{ .node = .{ 0, 0 } }, .{ .node = .{ skl.geometry.last, skl.geometry.last } } };
+        } else {
+            mk.say("A polar grid needs a radius and an angle between its two sides. ");
+        },
+        // A dial, placed in stages as a polar grid is (the owner,
+        // 2026-11-28): its centre, held; its first angle and rim radius,
+        // held; turned either way, its last angle. Its ticks' lengths and
+        // labels' radius in proportion, its counts a clock's; all changed
+        // after (dragged, constrained, in Properties).
+        .dial => if (skDialStaged(c[0], c[1], c[2])) |d| {
+            made.* = mk.edit(.{ .dial = .{ .c = d.c, .radii = d.radii, .t = d.t, .large = dial_tool.large, .small = dial_tool.small } });
+            roles.* = .{ .{ .point = .centre }, .{ .node = .{ 0, 0 } }, .none };
+            if (made.*) |g| if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                mk.select(it.sketch, o, false, null);
+            };
+            mk.say("Dial made.*: its counts, direction and labels are in Properties. ");
+        } else {
+            mk.say("A dial needs a radius and an angle between its ends. ");
+        },
+        .rect_array => if (@abs(c[0].x - c[1].x) > 1e-9 and @abs(c[0].y - c[1].y) > 1e-9) {
+            _ = mk.edit(.{ .array = .{ .polar = false, .at = c[0], .to = c[1], .cols = app.array_tool.cols, .rows = app.array_tool.rows } });
+        },
+        // A round-rect, a library object (the owner, 2026-11-28): its
+        // centre (held as a point of it, the object mirrored about it)
+        // then a corner; or two opposite corners; then its corners pulled
+        // in (below). Its size and corners its parameters.
+        // A rectangle (the owner, 2026-11-28): about its centre (held as a
+        // point of it, mirrored about it) then a corner; or two opposite
+        // corners. Its width and height its parameters.
+        .tessellate => if (sketch_events.sk_press_ctrl and sketch_ink.sk_area_tess != null) {
+            // Ctrl+click: the area joins the last tessellation made.* (or
+            // comes out of it).
+            if (mk.edit(.{ .tessellate_area = .{ .g = sketch_ink.sk_area_tess.?, .at = c[0], .level = sketch_ink.sk_area_level } })) |_| {
+                mk.say("Tessellation changed: the area joined to it, or taken out of it. ");
+            } else mk.say("That area cannot be joined to the tessellation. ");
+        } else if (mk.edit(.{ .tessellate = .{ .at = c[0], .sides = sketch_tools.tess_sides, .whole = sketch_tools.tess_whole, .level = sketch_ink.sk_area_level } })) |g| {
+            if (mk.commits()) sketch_ink.sk_area_tess = g;
+            if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
+                mk.select(it.sketch, o, false, null);
+            };
+            mk.say("Tessellation made.*: Ctrl+click adds more areas to it; drag its center to move the pattern; its spacing, turn and margin are in Properties. ");
+        } else {
+            mk.say("No closed path round that place to fill. ");
+        },
+        else => {},
+    }
+}
+
+/// A fillet or a chamfer at a corner.
+fn makeCorners(mk: *const SkMake, c: [4]geom.Point, cons: bool, made: *?u32, roles: *[3]SkClickRole) void {
+    _ = roles;
+    switch (sketch_tools.sk_tool) {
         .fillet, .chamfer => {
-            const s: *const skl.Sketch = if (mk.sandbox) |sb| sb else if (sketch_session.skItem()) |it| it.sketch else return .{ .made = null, .roles = roles };
+            const s: *const skl.Sketch = if (mk.sandbox) |sb| sb else if (sketch_session.skItem()) |it| it.sketch else return;
             const last = skToolClicks(sketch_tools.sk_tool) - 1;
             if (skCornerFrom(s, c)) |cr| {
                 const kind: skl.fillet.Kind = if (sketch_tools.sk_tool == .fillet) .fillet else .chamfer;
@@ -422,123 +561,26 @@ pub fn skToolMake(mk: *const SkMake, c: [4]geom.Point, cons: bool) struct { made
                 if (!(size > 0)) {
                     mk.say("Move away from the corner to give it a size. ");
                 } else if (mk.edit(.{ .fillet = .{ .kind = kind, .a = cr.a.g, .keep_a = far(cr.k, cr.a), .b = cr.b.g, .keep_b = far(cr.k, cr.b), .size = size, .construction = cons } })) |g| {
-                    made = g;
+                    made.* = g;
                     if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
                         mk.select(it.sketch, o, false, null);
                         const an = sketch_session.skAnalysis();
                         if (an != null and an.?.conflicting.len > 0) {
                             mk.say(if (kind == .fillet)
-                                "Fillet made, but it conflicts with constraints at the corner: marked in the list; Ctrl+Z takes it back. "
+                                "Fillet made.*, but it conflicts with constraints at the corner: marked in the list; Ctrl+Z takes it back. "
                             else
-                                "Chamfer made, but it conflicts with constraints at the corner: marked in the list; Ctrl+Z takes it back. ");
+                                "Chamfer made.*, but it conflicts with constraints at the corner: marked in the list; Ctrl+Z takes it back. ");
                         } else mk.say(if (kind == .fillet)
-                            "Fillet made, the corner kept as a construction point with its constraints; its radius is in Properties. "
+                            "Fillet made.*, the corner kept as a construction point with its constraints; its radius is in Properties. "
                         else
-                            "Chamfer made, the corner kept as a construction point with its constraints; its distance is in Properties. ");
+                            "Chamfer made.*, the corner kept as a construction point with its constraints; its distance is in Properties. ");
                     };
                 }
             } else |err| mk.say(skCornerRefusal(err));
         },
         // A regular polygon: its centre, then a corner.
-        .polygon => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
-            _ = mk.edit(.{ .polygon = .{ .c = c[0], .corner = c[1], .sides = sketch_tools.polygon_sides, .construction = cons } });
-        },
-        // A tessellation (the owner, 2026-11-28): one click inside a
-        // closed path fills it, a tile centred there; its spacing, turn,
-        // margin and offset are its properties after.
-        .tessellate => if (sketch_events.sk_press_ctrl and sketch_ink.sk_area_tess != null) {
-            // Ctrl+click: the area joins the last tessellation made (or
-            // comes out of it).
-            if (mk.edit(.{ .tessellate_area = .{ .g = sketch_ink.sk_area_tess.?, .at = c[0], .level = sketch_ink.sk_area_level } })) |_| {
-                mk.say("Tessellation changed: the area joined to it, or taken out of it. ");
-            } else mk.say("That area cannot be joined to the tessellation. ");
-        } else if (mk.edit(.{ .tessellate = .{ .at = c[0], .sides = sketch_tools.tess_sides, .whole = sketch_tools.tess_whole, .level = sketch_ink.sk_area_level } })) |g| {
-            if (mk.commits()) sketch_ink.sk_area_tess = g;
-            if (mk.item()) |it| if (skl.composite.objectOf(it.sketch, g)) |o| {
-                mk.select(it.sketch, o, false, null);
-            };
-            mk.say("Tessellation made: Ctrl+click adds more areas to it; drag its center to move the pattern; its spacing, turn and margin are in Properties. ");
-        } else {
-            mk.say("No closed path round that place to fill. ");
-        },
-        .arc_centre => if (sketch_pick.skDist(c[0], c[1]) > 1e-9) {
-            made = mk.edit(.{ .arc = .{ .c = c[0], .a = c[1], .b = c[2], .construction = cons, .object = true } });
-            roles = .{ .{ .point = .centre }, .{ .point = .start }, .none };
-        },
-        // A tangent arc (the owner, 2026-11-28): from the end of a line or
-        // an arc, leaving it the way it runs, to the second click; joined
-        // to it and tangent there (its radius normal to a line's end; to
-        // an arc, tangent).
-        .arc_tangent => if (skTangentFrom(doc.sk_given[0])) |from| {
-            if (skl.library.tangentArc(from.p, from.t, c[1])) |ta| {
-                made = mk.edit(.{ .arc = .{ .c = ta.c, .a = ta.a, .b = ta.b, .by = .tangent, .construction = cons, .object = true } });
-                if (made) |g| {
-                    const at: skl.PointRef = .{ .geom = g, .role = if (ta.from_p) .start else .end };
-                    _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ at, from.end } } } });
-                    _ = if (from.line)
-                        mk.edit(.{ .constrain = .{ .kind = .{ .normal = .{ .from = .{ .geom = g, .role = .centre }, .to = at, .line = from.end.geom } } } })
-                    else
-                        mk.edit(.{ .constrain = .{ .kind = .{ .tangent = .{ .a = from.end.geom, .b = g } } } });
-                    roles = .{ .none, .{ .point = if (ta.from_p) .end else .start }, .none };
-                    if (mk.commits()) doc.sk_given[0] = .{};
-                }
-            } else mk.say("The end is in line with where the arc leaves: no arc turns there. ");
-        } else {
-            mk.say("Start a tangent arc on the end of a line or an arc. ");
-        },
-        // An ellipse (the owner, 2026-11-28): its centre, the end of its
-        // first axis, a point it passes through; or both ends of its first
-        // axis, then a point it passes through.
-        .ellipse_centre, .ellipse_axis => {
-            const centre = if (sketch_tools.sk_tool == .ellipse_centre) c[0] else sketch_annotate.skMid(c[0], c[1]);
-            if (ellipseMinor(centre, c[1], c[2])) |b| {
-                made = mk.edit(.{ .ellipse = .{ .c = centre, .major = c[1], .b = b, .construction = cons } });
-                roles = if (sketch_tools.sk_tool == .ellipse_centre) .{ .{ .point = .centre }, .{ .point = .major }, .on } else .{ .on, .{ .point = .major }, .on };
-            } else mk.say("The point is on its axis: no ellipse passes through it there. ");
-        },
-        // An elliptical arc: its centre, the end of its first axis, where
-        // it starts (it passes through), where it ends; counter-clockwise.
-        .ellipse_arc => if (ellipseMinor(c[0], c[1], c[2])) |b| {
-            const u: geom.Point = .{ .x = c[1].x - c[0].x, .y = c[1].y - c[0].y };
-            const l = std.math.hypot(u.x, u.y);
-            const v: geom.Point = .{ .x = -u.y / l * b, .y = u.x / l * b };
-            const t0 = skl.ellipseParam(c[0], u, v, c[2]);
-            const t1 = skl.ellipseParam(c[0], u, v, c[3]);
-            made = mk.edit(.{ .ellipse = .{ .c = c[0], .major = c[1], .b = b, .ends = .{ t0, t1 }, .construction = cons } });
-            roles = .{ .{ .point = .centre }, .{ .point = .major }, .{ .point = .start } };
-            // Its end, locked onto something: held there.
-            if (made) |g| if (doc.sk_given[3].on) |on| switch (on) {
-                .point => |q| _ = mk.edit(.{ .constrain = .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, q } } } }),
-                .curve => |cv| _ = mk.edit(.{ .constrain = .{ .kind = .{ .point_on = .{ .p = .{ .geom = g, .role = .end }, .on = cv } } } }),
-                else => {},
-            };
-        } else mk.say("The start is on its axis: no ellipse passes through it there. "),
-        .circle_3pt => if (circleThrough(c[0], c[1], c[2])) |centre| {
-            made = mk.edit(.{ .circle = .{ .c = centre, .r = sketch_pick.skDist(centre, c[0]), .construction = cons, .object = true } });
-            roles = .{ .on, .on, .on };
-        } else {
-            mk.say("The three points are in line: no circle passes through them. ");
-        },
-        .arc_3pt => if (circleThrough(c[0], c[2], c[1])) |centre| {
-            // From the first click to the second, through the third: the
-            // way round that passes it, counter-clockwise.
-            const a0 = std.math.atan2(c[0].y - centre.y, c[0].x - centre.x);
-            const sweep = sketch_pick.normAngle(std.math.atan2(c[1].y - centre.y, c[1].x - centre.x) - a0);
-            const through = sketch_pick.normAngle(std.math.atan2(c[2].y - centre.y, c[2].x - centre.x) - a0);
-            // A three-point arc it stays (the owner, 2026-12-02): the
-            // third click is its point `through`, a handle like its ends.
-            if (through < sweep) {
-                made = mk.edit(.{ .arc = .{ .c = centre, .a = c[0], .b = c[1], .by = .three_points, .through = c[2], .construction = cons, .object = true } });
-                roles = .{ .{ .point = .start }, .{ .point = .end }, .{ .point = .through } };
-            } else {
-                made = mk.edit(.{ .arc = .{ .c = centre, .a = c[1], .b = c[0], .by = .three_points, .through = c[2], .construction = cons, .object = true } });
-                roles = .{ .{ .point = .end }, .{ .point = .start }, .{ .point = .through } };
-            }
-        } else {
-            mk.say("The three points are in line: no arc passes through them. ");
-        },
+        else => {},
     }
-    return .{ .made = made, .roles = roles };
 }
 
 /// Where a tangent arc starts (its first click, locked onto the end of a
