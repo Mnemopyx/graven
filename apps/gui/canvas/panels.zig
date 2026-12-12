@@ -442,3 +442,19 @@ fn tileFlag(placed: *const layout.place.Placed, id: TileId) Flags {
 // chosen), and dragged by its grip to another place in the stack (the
 // compositing order: what is higher is drawn over what is lower). A drag
 // is one undo step.
+
+/// This operation's buttons (each an action's effect on the context).
+pub const handlers = [_]app.ButtonHandler{
+    // Panel editing.
+    app.handler("panel.editing.grid-settings", struct {
+        fn f(_: i32) void {
+            const p = doc.panel_edit orelse return;
+            doc.state.context = .{ .grid = .{ .parent = .{ .panel = p.panel }, .index = p.grid } };
+        }
+    }.f),
+    app.handler("panel.editing.leave-panel-editing", struct {
+        fn f(_: i32) void {
+            canvas_grids.leavePanelEdit();
+        }
+    }.f),
+};

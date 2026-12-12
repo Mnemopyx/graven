@@ -2137,3 +2137,121 @@ pub fn drawAxes(area: dvui.Rect.Physical) void {
 // Guides mark the lines it is on while it is dragged. Alt held flips it
 // (snapping while it is held if off, free if on; the owner, 2026-12-01); View › Snap to grid (%) turns it
 // off; no grid shown, no snapping.
+
+/// This operation's buttons (each an action's effect on the context).
+pub const handlers = [_]app.ButtonHandler{
+    // A panel's grids.
+    app.handler("panel.grids.*", struct {
+        fn f(arg: i32) void {
+            const pi = app.contextPanel() orelse return;
+            doc.state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = @intCast(arg) } };
+        }
+    }.f),
+    app.handler("panel.grids.add-grid", struct {
+        fn f(_: i32) void {
+            const pi = app.contextPanel() orelse return;
+            const panel = doc.state.model.panels.items[pi];
+            // Points 13 mm apart filling the ink area, from its top-left.
+            const step: f64 = 13.0;
+            const inner_w = panel.w - panel.margins.left - panel.margins.right;
+            const inner_h = panel.h - panel.margins.top - panel.margins.bottom;
+            const cols: u32 = @intFromFloat(@max(1, @floor(inner_w / step)));
+            const rows: u32 = @intFromFloat(@max(1, @floor(inner_h / step)));
+            const origin: geom.Point = .{ .x = panel.margins.left + step / 2, .y = panel.h - panel.margins.top - step / 2 };
+            const gi = app.act(.addGrid, .{ Parent{ .panel = pi }, origin, layout.model.GridShape{ .cols = cols, .rows = rows, .pitch_x = step, .pitch_y = step } }) catch {
+                app.tell("The grid could not be added. ");
+                return;
+            };
+            doc.state.context = .{ .grid = .{ .parent = .{ .panel = pi }, .index = gi } };
+        }
+    }.f),
+    app.handler("grid.make-a-legend-sheet", struct {
+        fn f(_: i32) void {
+            const g = app.contextGrid() orelse return;
+            var nb: [96]u8 = undefined;
+            const name = doc.state.model.freshName(&nb, .sheets, "Legends");
+            if (app.act(.makeSheet, .{ name, doc.state.model.gridsIn(g.parent)[g.index].id })) |id| {
+                doc.state.context = .{ .sheet = id };
+                // Beside the canvas, to see its edits.
+                app.openBeside(.{ .kind = .sheet, .target = @backingInt(id) });
+                app.tell("Sheet made, open beside the canvas: the keys' legends now come from it. ");
+            } else |_| app.tell("The sheet was not made. ");
+        }
+    }.f),
+    app.handler("grid.show-the-grid-it-follows", struct {
+        fn f(_: i32) void {
+            const g = app.contextGrid() orelse return;
+            const link = doc.state.model.gridsIn(g.parent)[g.index].link;
+            if (doc.state.model.findGrid(link)) |src| doc.state.context = .{ .grid = .{ .parent = src.parent, .index = src.index } };
+        }
+    }.f),
+    app.handler("grid.stamp.*.fill-empty-points", struct {
+        fn f(arg: i32) void {
+            const g = app.contextGrid() orelse return;
+            const made = app.act(.fillGrid, .{ g.parent, g.index, @as(usize, @intCast(arg)) }) catch 0;
+            var buf: [64]u8 = undefined;
+            app.tell(dvui.currentWindow().arena().dupe(u8, std.fmt.bufPrint(&buf, "{d} placed. ", .{made}) catch "") catch "");
+        }
+    }.f),
+    app.handler("grid.stamp.*.remove-stamp", struct {
+        fn f(arg: i32) void {
+            const g = app.contextGrid() orelse return;
+            app.act(.removeStamp, .{ g.parent, g.index, @as(usize, @intCast(arg)) }) catch {};
+        }
+    }.f),
+    app.handler("grid.add-stamp.parts", struct {
+        fn f(_: i32) void {
+            app.addStampKind("Parts", .part, 0.75, 0.75, 0);
+        }
+    }.f),
+    app.handler("grid.add-stamp.holes", struct {
+        fn f(_: i32) void {
+            app.addStampKind("Holes", .hole, 0.85, 0.85, 0);
+        }
+    }.f),
+    app.handler("grid.add-stamp.legends", struct {
+        fn f(_: i32) void {
+            app.addStampKind("Legends", .legend, 0.8, 0.25, 0.6);
+        }
+    }.f),
+    app.handler("grid.remove-grid", struct {
+        fn f(_: i32) void {
+            const g = app.contextGrid() orelse return;
+            app.act(.removeGrid, .{ g.parent, g.index }) catch return;
+            doc.state.context = app.parentContext(g.parent);
+        }
+    }.f),
+    // A tile on a grid.
+    app.handler("instance.grid", struct {
+        fn f(_: i32) void {
+            const at = app.contextInstance() orelse return;
+            doc.state.context = .{ .grid = .{ .parent = at.parent, .index = at.grid } };
+        }
+    }.f),
+    app.handler("instance.bind-to-the-nearest-point", struct {
+        fn f(_: i32) void {
+            const at = app.contextInstance() orelse return;
+            const inst = doc.state.model.gridsIn(at.parent)[at.grid].instances.items[at.index];
+            const c = inst.loose orelse return;
+            const sh = doc.state.model.gridShape(at.parent, at.grid);
+            if (sh.fill) {
+                const n = doc.state.model.nearestGridNode(at.parent, at.grid, c, std.math.inf(f64)) orelse return app.tell("The grid fill has no points. ");
+                app.act(.bindInstance, .{ at.parent, at.grid, at.index, n.col, n.row }) catch app.tell("It does not fit on the grid. ");
+                return;
+            }
+            const o = doc.state.model.gridPoint(at.parent, at.grid, 0, 0);
+            const col = @min(@as(f64, @floatFromInt(sh.cols - inst.cols)), @max(0, @round((c.x - o.x) / sh.stepX())));
+            const row = @min(@as(f64, @floatFromInt(sh.rows - inst.rows)), @max(0, @round((o.y - c.y) / sh.stepY())));
+            app.act(.bindInstance, .{ at.parent, at.grid, at.index, @as(u32, @intFromFloat(col)), @as(u32, @intFromFloat(row)) }) catch {
+                app.tell("It does not fit on the grid. ");
+            };
+        }
+    }.f),
+    app.handler("instance.remove-from-the-grid", struct {
+        fn f(_: i32) void {
+            const at = app.contextInstance() orelse return;
+            app.act(.removeInstance, .{ at.parent, at.grid, at.index }) catch return;
+            doc.state.context = .{ .grid = .{ .parent = at.parent, .index = at.grid } };
+        }
+    }.f),
+};

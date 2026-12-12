@@ -335,3 +335,31 @@ pub fn moveInsetKey(code: dvui.enums.Key) bool {
     app.actM(app.mergeKey(.{ "moveViewKey", doc.state.context }), .moveView, .{ v.space, v.index, .{ .x = sv.at.x + d.x, .y = sv.at.y + d.y } }) catch return false;
     return true;
 }
+
+/// This operation's buttons (each an action's effect on the context).
+pub const handlers = [_]app.ButtonHandler{
+    // A view of another space.
+    app.handler("inset.show-its-source", struct {
+        fn f(_: i32) void {
+            const v = switch (doc.state.context) {
+                .view => |v| v,
+                else => return,
+            };
+            const sv = insetAt(v.space, v.index) orelse return;
+            const src_i = doc.state.model.spaceIndex(sv.source) orelse return;
+            doc.shown_space = src_i;
+            doc.state.context = .{ .space = src_i };
+            doc.state.view.fit = app.contentExtents();
+        }
+    }.f),
+    app.handler("inset.remove-inset", struct {
+        fn f(_: i32) void {
+            const v = switch (doc.state.context) {
+                .view => |v| v,
+                else => return,
+            };
+            app.actV(.removeView, .{ v.space, v.index });
+            doc.state.context = .{ .space = v.space };
+        }
+    }.f),
+};

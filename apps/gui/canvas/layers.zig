@@ -411,3 +411,50 @@ fn moveLayerTo(space: usize, li_from: usize, to: usize) void {
     }
     if (doc.state.context == .layer and doc.state.context.layer.space == space and doc.state.context.layer.index == li_from) doc.state.context = .{ .layer = .{ .space = space, .index = to } };
 }
+
+/// This operation's buttons (each an action's effect on the context).
+pub const handlers = [_]app.ButtonHandler{
+    // A layer of a space.
+    app.handler("layer.move-up", struct {
+        fn f(_: i32) void {
+            app.moveLayerOf(true);
+        }
+    }.f),
+    app.handler("layer.move-down", struct {
+        fn f(_: i32) void {
+            app.moveLayerOf(false);
+        }
+    }.f),
+    app.handler("layer.remove", struct {
+        fn f(_: i32) void {
+            const l = switch (doc.state.context) {
+                .layer => |l| l,
+                else => return,
+            };
+            app.act(.removeLayer, .{ l.space, l.index }) catch {
+                app.tell("Only an empty layer, other than the space's first, can be removed. ");
+                return;
+            };
+            doc.state.context = .{ .space = l.space };
+        }
+    }.f),
+    // A space's layers.
+    app.handler("layers.*", struct {
+        fn f(arg: i32) void {
+            const space = app.contextSpace();
+            const li: usize = @intCast(arg);
+            if (li >= doc.state.model.spaces.items[space].layers.items.len) return;
+            doc.state.context = .{ .layer = .{ .space = space, .index = li } };
+            doc.active_layer = doc.state.model.spaces.items[space].layers.items[li].id;
+        }
+    }.f),
+    app.handler("layers.add-layer", struct {
+        fn f(_: i32) void {
+            const space = app.contextSpace();
+            var buf: [32]u8 = undefined;
+            const li = app.act(.addLayer, .{ space, doc.state.model.nextLayerName(space, &buf) }) catch return;
+            doc.state.context = .{ .layer = .{ .space = space, .index = li } };
+            doc.active_layer = doc.state.model.spaces.items[space].layers.items[li].id;
+        }
+    }.f),
+};

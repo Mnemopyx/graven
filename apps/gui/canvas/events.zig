@@ -198,480 +198,11 @@ pub fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
     style_props.followLeading();
     const in_galley = flow_view.galleyShown();
     for (dvui.events()) |*e| {
-        // In a flow's workspace the pointer and the line keys are the
-        // galley's text layout's (drawGalley).
-        if (in_galley and !e.handled) {
-            if (e.evt == .mouse) continue;
-            if (e.evt == .key and flow_view.galleyLineKey(e, box.data())) continue;
-        }
-        // The Browser's keys while it has the keyboard (it may be drawn
-        // after the canvas).
-        if (browser_pane.browserKey(e)) {
-            e.handle(@src(), box.data());
-            continue;
-        }
-        // While a new canvas's units are asked for, the canvas takes no
-        // input but Enter, which makes it (unless an open or save prompt
-        // is on top, which takes the Enter).
-        if (app.canvas_prompt) {
-            if (!app.filePromptOpen() and if (keymap.match1(e, kmode("start"))) |inv| inv.action == kact("start.new-part-last") else false) {
-                e.handle(@src(), box.data());
-                app.newPart(app.last_units);
-                dvui.refresh(null, @src(), box.data().id);
-            }
-            continue;
-        }
-        // With a menu open, the pointer over the canvas only dismisses it
-        // (`menus`): a press gives the canvas the focus and does nothing
-        // else (its release finds nothing captured); moving shows no hover.
-        // The focus event is left to close the menu.
-        if (e.evt == .mouse and !e.handled and menus.open()) {
-            const me = e.evt.mouse;
-            if (me.floating_win == dvui.subwindowCurrentId() and area.contains(me.p)) switch (me.action) {
-                .press => {
-                    e.handle(@src(), box.data());
-                    dvui.focusWidget(box.data().id, null, e.num);
-                    dvui.refresh(null, @src(), box.data().id);
-                    continue;
-                },
-                .motion, .position, .wheel_x, .wheel_y => continue,
-                else => {},
-            };
-        }
-        // A right-click on a problem's highlight: its fixes.
-        if (e.evt == .mouse and !e.handled) {
-            const me = e.evt.mouse;
-            if (me.action == .press and me.button == .right and area.contains(me.p)) if (app.problemAt(area, me.p)) |key| {
-                e.handle(@src(), box.data());
-                app.openProblemMenu(key, me.p);
-                continue;
-            };
-        }
-        // The view's keys (zoom), in any mode the canvas is in; an
-        // unchorded one only while no text field has the keyboard. The
-        // sketch editor's own keys come first (C, U).
-        const sketch_key = doc.sketch_edit != null and keymap.match1(e, kmode("sketch")) != null;
-        if (!sketch_key) if (keymap.match1(e, kmode("view"))) |inv| {
-            if (inv.action == kact("view.pan-hold")) {
-                if (flow_view.cursorKeysReach()) {
-                    canvas_navigate.space_pan = true;
-                    canvas_navigate.pan_axis = null;
-                    dvui.cursorSet(.hand);
-                    e.handle(@src(), box.data());
-                    continue;
-                }
-            } else if (inv.action == kact("view.zoom-hold")) {
-                if (flow_view.cursorKeysReach()) {
-                    // A key repeating while held keeps the hold it began.
-                    if (canvas_navigate.zoom_hold == null) canvas_navigate.zoom_hold = .{ .out = inv.arg == 1, .since = dvui.frameTimeNS() };
-                    e.handle(@src(), box.data());
-                    continue;
-                }
-            } else if ((inv.chorded or flow_view.cursorKeysReach()) and app.runAction(inv)) {
-                e.handle(@src(), box.data());
-                continue;
-            }
-        };
-        if (canvas_navigate.space_pan and keymap.released(e, kmode("view")) == kact("view.pan-hold")) {
-            canvas_navigate.space_pan = false;
-            e.handle(@src(), box.data());
-            continue;
-        }
-        if (ribbon_pane.key_hold) |h| if (keymap.released(e, kmode("canvas")) == h.inv.action) {
-            // Tapped: its action; held: the drop stays while the pointer is
-            // in it.
-            ribbon_pane.key_hold = null;
-            e.handle(@src(), box.data());
-            if (!h.opened) {
-                _ = app.runAction(h.inv);
-            } else if (!ribbon_pane.drop_entered) ribbon_pane.drop_open = null;
-            dvui.refresh(null, @src(), box.data().id);
-            continue;
-        };
-        if (canvas_navigate.zoom_hold != null and keymap.released(e, kmode("view")) == kact("view.zoom-hold")) {
-            // Tapped, no drag: a step about the pointer.
-            const zh = canvas_navigate.zoom_hold.?;
-            canvas_navigate.zoom_hold = null;
-            if (zh.used) {
-                // A Z-drag zoomed the view.
-            } else if (zh.out) {
-                // Shift+Z tapped: a zoom step out about the pointer.
-                const pct = app.zoomPercent();
-                const to = display.nextZoom(pct, false);
-                if (pct > 0) canvas_navigate.zoomAbout(area, dvui.currentWindow().mouse_pt, to / pct);
-            } else if (dvui.frameTimeNS() - zh.since < canvas_loupe.loupe_hold_ns) {
-                // Z tapped: the loupe on or off. (Held, it showed only
-                // while held.)
-                canvas_loupe.loupe_on = !canvas_loupe.loupe_on;
-            }
-            e.handle(@src(), box.data());
-            dvui.refresh(null, @src(), box.data().id);
-            continue;
-        }
-        // Scrolling, pinching and Z-drags, whatever mode the canvas is in.
-        if (canvas_navigate.viewNavEvent(e, box, area)) continue;
-        // The constraint pop-up's keys (H, V, D, Escape) while it is open.
-        if (app.constrain_menu != null) if (keymap.match1(e, kmode("canvas.constrain-menu"))) |inv| {
-            e.handle(@src(), box.data());
-            _ = app.runAction(inv);
-            dvui.refresh(null, @src(), box.data().id);
-            continue;
-        };
-        if (canvas_pointer.constrain_objects_menu) if (keymap.match1(e, kmode("canvas.constrain-objects"))) |inv| {
-            e.handle(@src(), box.data());
-            _ = app.runAction(inv);
-            dvui.refresh(null, @src(), box.data().id);
-            continue;
-        };
-        // Ctrl+< and Ctrl+>: a level out or in, whatever is being edited.
-        if (!app.canvas_prompt and doc.sketch_edit == null and flow_view.cursorKeysReach()) if (keymap.match1(e, kmode("canvas"))) |inv| {
-            // The ribbon's tools, each by its key; one with a drop runs on
-            // release, its drop opening if the key is held.
-            const an = keymap.R.actionName(inv.action);
-            if (std.mem.startsWith(u8, an, "tool.") or std.mem.startsWith(u8, an, "ribbon.")) {
-                e.handle(@src(), box.data());
-                if (ribbon_pane.Drop.heldBy(inv.action) != null) {
-                    if (ribbon_pane.key_hold == null) ribbon_pane.key_hold = .{ .inv = inv, .t0 = std.Io.Clock.awake.now(dvui.io).toMilliseconds() };
-                } else _ = app.runAction(inv);
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-            if (inv.action == kact("level.up") or inv.action == kact("level.down")) {
-                e.handle(@src(), box.data());
-                const moved = if (inv.action == kact("level.up")) canvas_levels.levelUp() else canvas_levels.levelDown();
-                app.tell(if (moved) canvas_levels.levelStatus() else if (inv.action == kact("level.up")) "Nothing further out. " else "Nothing further in. ");
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        };
-        // Sketch mode takes the canvas's events, but for a click on a
-        // track: the sketch is accepted and left, and the click is the
-        // canvas's own (selects the track, or puts the cursor in its
-        // text), as anywhere else.
-        if (doc.sketch_edit != null) {
-            if (!sketch_events.sketchLetsGo(e, area)) {
-                sketch_events.sketchEvent(e, box, area);
-                continue;
-            }
-            sketch_session.leaveSketch();
-        }
-        if (doc.panel_edit != null) {
-            canvas_grids.panelEditEvent(e, box, area);
-            continue;
-        }
-        // A selected track's arrow keys move it, while the canvas or the
-        // palette has the keyboard.
-        if (doc.track_cursor == null and doc.state.context == .row and flow_view.cursorKeysReach()) {
-            if (canvasNudge(e)) |d| {
-                // A track's segment moves by its own step (Shift: four,
-                // a whole unit of a quarter-step track).
-                for (0..@as(usize, if (nudge_far) 4 else 1)) |_| canvas_tracks.moveTrackArrow(switch (d) {
-                    .left => .left,
-                    .right => .right,
-                    .up => .up,
-                    .down => .down,
-                });
-                e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        // A tile's text edited on the canvas ends when the tile is no
-        // longer the one selected.
-        if (doc.canvas_eq) |q| if (q.target == .tile_track) {
-            const still = switch (doc.state.context) {
-                .tile => |id| id == q.target.tile_track.tile,
-                else => false,
-            };
-            if (!still) doc.canvas_eq = null;
-        };
-        // Ctrl+\ on a selected tile: its text edited on the canvas.
-        if (doc.canvas_eq == null and !app.canvas_prompt and flow_view.cursorKeysReach() and doc.state.context == .tile) {
-            if (if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tile.edit-text") else false) {
-                e.handle(@src(), box.data());
-                eq_edit.enterTileTrack(doc.state.context.tile);
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        // Editing an equation on the canvas: its keys and its typing first.
-        if (doc.canvas_eq != null and !e.handled and !app.canvas_prompt and flow_view.cursorKeysReach()) {
-            // The head's keys first (when the caret is on a head), then
-            // the equation's.
-            const head_modes = [_]keymap.ModeId{ kmode("canvas.equation.head"), kmode("canvas.equation") };
-            const in: []const keymap.ModeId = if (doc.canvas_eq.?.head != null) &head_modes else head_modes[1..];
-            if (keymap.match(e, in)) |inv| {
-                if (eq_edit.eqAction(inv)) {
-                    e.handle(@src(), box.data());
-                    dvui.refresh(null, @src(), box.data().id);
-                    continue;
-                }
-            }
-            if (e.evt == .text) {
-                const txt = switch (e.evt.text.action) {
-                    .value => |v| v.txt,
-                    else => "",
-                };
-                if (txt.len > 0 and txt[0] >= ' ') {
-                    e.handle(@src(), box.data());
-                    eq_edit.eqType(txt);
-                    dvui.refresh(null, @src(), box.data().id);
-                    continue;
-                }
-            }
-        }
-        // Typing at the flow cursor goes into the flow.
-        // The text of a key taken by its place (a case picked by digit).
-        if (flow_view.edit.swallow_text) switch (e.evt) {
-            .text => {
-                flow_view.edit.swallow_text = false;
-                e.handle(@src(), box.data());
-                continue;
-            },
-            .key => |k| if (k.action == .down and !flow_view.isModifierKey(k.code)) {
-                flow_view.edit.swallow_text = false;
-            },
-            else => {},
-        };
-        if (e.evt == .text and !e.handled and doc.track_cursor != null and !flow_view.cases.case_picker and !app.canvas_prompt and flow_view.cursorKeysReach()) {
-            const txt = switch (e.evt.text.action) {
-                .value => |v| v.txt,
-                else => "",
-            };
-            if (txt.len > 0 and txt[0] >= ' ') {
-                e.handle(@src(), box.data());
-                if (flow_view.caseSort(txt)) |sort| flow_view.insertSort(sort) else flow_view.typeIntoFlow(txt);
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        // A selected group: arrow keys move all of it 1 mm.
-        if (doc.state.context == .group and flow_view.cursorKeysReach()) {
-            if (if (canvasNudge(e)) |d| canvas_groups.moveGroupKey(arrowCode(d)) else false) {
-                e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        // A selected image: arrow keys move it 1 mm.
-        if (doc.state.context == .image and flow_view.cursorKeysReach()) {
-            if (if (canvasNudge(e)) |d| canvas_images.moveImageKey(arrowCode(d)) else false) {
-                e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        // A chosen generated object: arrow keys move it by the nudge step.
-        if (doc.state.context == .generated and flow_view.cursorKeysReach()) {
-            if (if (canvasNudge(e)) |d| app.moveGeneratedKey(arrowCode(d)) else false) {
-                e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        // A selected view: arrow keys move it 1 mm.
-        if (doc.state.context == .view and flow_view.cursorKeysReach()) {
-            if (if (canvasNudge(e)) |d| canvas_insets.moveInsetKey(arrowCode(d)) else false) {
-                e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        // Selected line art: arrow keys move it 1 mm, and the tracks under
-        // it reflow.
-        if (doc.state.context == .art and flow_view.cursorKeysReach()) {
-            if (if (canvasNudge(e)) |d| canvas_shapes.moveArtKey(arrowCode(d)) else false) {
-                e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        // The selection's keys: Tab hunts on to the next-nearest container
-        // of the last Ctrl-click (Shift+Tab back), Esc empties it, and the
-        // arrows move it.
-        // Engagement: Tab locks onto the point the pointer engages.
-        if ((canvas_select.engage_n > 0 or doc.engage_lock != null) and canvas_select.engaging() and flow_view.cursorKeysReach()) {
-            if (if (keymap.match1(e, kmode("canvas.engage"))) |inv| canvas_pointer.engageAction(inv) else false) {
-                e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        if (doc.selection.items.len > 0 and doc.track_cursor == null and flow_view.cursorKeysReach()) {
-            if (if (keymap.match1(e, kmode("canvas.selection"))) |inv| canvas_select.selectionAction(inv) else false) {
-                e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        // The flow cursor's keys, while the canvas or the palette has the
-        // keyboard: never from a text entry.
-        if (doc.track_cursor != null and flow_view.cursorKeysReach()) {
-            // Choosing a case: its keys first; any other key ends it.
-            const picker = [_]keymap.ModeId{ kmode("canvas.flow.case-picker"), kmode("canvas.flow") };
-            const in: []const keymap.ModeId = if (flow_view.cases.case_picker) &picker else picker[1..];
-            const inv = keymap.match(e, in);
-            // (A printable key's own key-down is left: its text follows;
-            // so are the modifiers.)
-            const ends = switch (e.evt) {
-                .text => true,
-                .key => |k| k.action == .down and !keymap.printable(k.code) and !flow_view.isModifierKey(k.code),
-                else => false,
-            };
-            if (flow_view.cases.case_picker and !e.handled and ends and (inv == null or !keymap.actionUnder(inv.?.action, "canvas.flow.case-picker"))) {
-                // Typed characters search the cases' names.
-                if (e.evt == .text and inv == null) {
-                    if (e.evt.text.action == .value) flow_view.caseQueryAdd(e.evt.text.action.value.txt);
-                    e.handle(@src(), box.data());
-                    dvui.refresh(null, @src(), box.data().id);
-                    continue;
-                }
-                flow_view.cases.case_picker = false;
-            }
-            if (if (inv) |v| flow_view.flowAction(v) else false) {
-                e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-        }
-        if (e.evt == .key and doc.state.moving != null) {
-            if (if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tool.cancel") else false) {
-                e.handle(@src(), box.data());
-                doc.state.moving = null;
-                dvui.refresh(null, @src(), box.data().id);
-            }
-            continue;
-        }
-        if (e.evt == .key and drawing) {
-            const inv = keymap.match1(e, kmode("canvas"));
-            const is = struct {
-                fn f(i: ?keymap.Invocation, a: keymap.ActionId) bool {
-                    return if (i) |x| x.action == a else false;
-                }
-            }.f;
-            if (is(inv, kact("canvas.tool.cancel"))) {
-                e.handle(@src(), box.data());
-                // A construction line half made: dropped, the tool kept.
-                if (doc.state.tool == .construction and doc.guide_start != null) {
-                    doc.guide_start = null;
-                    canvas_tracks.guide_pending = false;
-                    dvui.refresh(null, @src(), box.data().id);
-                    continue;
-                }
-                doc.state.tool = .select;
-                doc.state.drag = null;
-                doc.constrain_first = null;
-                doc.constrain_hover = null;
-                doc.polygon_pts.clearRetainingCapacity();
-                dvui.refresh(null, @src(), box.data().id);
-            } else if (is(inv, kact("canvas.tool.finish")) and doc.state.tool == .add_art and doc.polygon_pts.items.len > 0) {
-                e.handle(@src(), box.data());
-                canvas_shapes.finishPolygon();
-                dvui.refresh(null, @src(), box.data().id);
-            }
-            continue;
-        }
+        if (beforeCanvas(e, box, area, in_galley)) continue;
+        if (objectKeys(e, box, drawing)) continue;
         if (!dvui.eventMatchSimple(e, box.data())) continue;
         if (e.evt == .key) {
-            // Keys reach the canvas only while it has focus.
-            const del = if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.object.delete") else false;
-            // Esc with an object chosen steps back out (the owner,
-            // 2026-11-29, as in the sketch editor): a panel's art to its
-            // panel, anything else to nothing chosen.
-            const esc = if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tool.cancel") else false;
-            if (esc and doc.state.tool == .select and doc.track_cursor == null and doc.state.moving == null and !std.meta.eql(doc.state.context, app.workspaceContext())) {
-                e.handle(@src(), box.data());
-                doc.state.context = switch (doc.state.context) {
-                    .art => |l| .{ .panel = l.panel },
-                    else => app.workspaceContext(),
-                };
-                doc.selection.clearRetainingCapacity();
-                doc.segment_picks.clearRetainingCapacity();
-                doc.picked_constraint = null;
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-            if (del and doc.picked_constraint != null) {
-                app.act(.removeConstraint, .{doc.picked_constraint.?}) catch {};
-                doc.picked_constraint = null;
-                e.handle(@src(), box.data());
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-            if (del and doc.path_selected != null and canvas_dims.pathRegion() != null) {
-                app.act(.removeControlPoint, .{doc.path_selected.?}) catch {};
-                doc.path_selected = null;
-                e.handle(@src(), box.data());
-                continue;
-            }
-            if (del and doc.state.context == .guide) {
-                e.handle(@src(), box.data());
-                _ = app.runButtonAction(.{ .action = kact("guide.remove"), .arg = 0 });
-                dvui.refresh(null, @src(), box.data().id);
-                continue;
-            }
-            if (del and doc.state.moving == null) {
-                switch (doc.state.context) {
-                    .panel => |pi| {
-                        e.handle(@src(), box.data());
-                        app.actV(.removePanel, .{pi});
-                        doc.state.context = app.workspaceContext();
-                        dvui.refresh(null, @src(), box.data().id);
-                    },
-                    // The same action as its Remove button.
-                    .region => {
-                        e.handle(@src(), box.data());
-                        _ = app.runButtonAction(.{ .action = kact("track.remove"), .arg = 0 });
-                        dvui.refresh(null, @src(), box.data().id);
-                    },
-                    .art => |l| {
-                        e.handle(@src(), box.data());
-                        app.actV(.removeArt, .{ l.panel, l.index });
-                        doc.state.context = .{ .panel = l.panel };
-                        dvui.refresh(null, @src(), box.data().id);
-                    },
-                    .sketch => |sc| {
-                        e.handle(@src(), box.data());
-                        app.actV(.removeSketchView, .{ sc.space, sc.index });
-                        doc.state.context = .{ .space = sc.space };
-                        dvui.refresh(null, @src(), box.data().id);
-                    },
-                    .figure_place => |c| {
-                        e.handle(@src(), box.data());
-                        app.actV(.removeFigurePlace, .{ c.space, c.index });
-                        doc.selection.clearRetainingCapacity();
-                        doc.state.context = .{ .space = c.space };
-                        dvui.refresh(null, @src(), box.data().id);
-                    },
-                    .image => |im| {
-                        e.handle(@src(), box.data());
-                        app.actV(.removeImage, .{ im.space, im.index });
-                        doc.state.context = .{ .space = im.space };
-                        dvui.refresh(null, @src(), box.data().id);
-                    },
-                    .view => |v| {
-                        e.handle(@src(), box.data());
-                        app.actV(.removeView, .{ v.space, v.index });
-                        doc.state.context = .{ .space = v.space };
-                        dvui.refresh(null, @src(), box.data().id);
-                    },
-                    // A tile leaves its track, which closes up behind it.
-                    .tile => |id| {
-                        e.handle(@src(), box.data());
-                        const found = app.findTile(id);
-                        app.actV(.removeTile, .{id});
-                        // Its track, while that still exists (a grid's tile
-                        // may leave none behind), else its panel.
-                        doc.state.context = if (found) |f| blk: {
-                            if (!doc.state.model.hasParent(f.parent)) break :blk .worksheet;
-                            if (f.tile.region >= doc.state.model.regionsIn(f.parent).len) break :blk app.parentContext(f.parent);
-                            break :blk .{ .row = .{ .parent = f.parent, .region = f.tile.region, .row = f.tile.row } };
-                        } else .worksheet;
-                        dvui.refresh(null, @src(), box.data().id);
-                    },
-                    else => {},
-                }
-            }
+            onCanvasKey(e, box);
             continue;
         }
         if (e.evt != .mouse) continue;
@@ -683,337 +214,839 @@ pub fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                 e.handle(@src(), box.data());
                 dvui.focusWidget(box.data().id, null, e.num);
             },
-            .position => {
-                // The pointer's worksheet position, for the rulers and readout.
-                const at = doc.state.view.toMm(area, me.p);
-                doc.state.mouse = if (area.contains(me.p) and (app.openCanvas() or canvas_pick.contains(doc.state.model.sheet.box(), at))) at else null;
-                // Engagement points near the pointer; a lock lets go when
-                // the pointer goes well away.
-                if (doc.engage_drag == null) {
-                    // Redrawn only when what is engaged changes (a
-                    // position event comes every frame).
-                    const before = canvas_select.engageKey();
-                    if (area.contains(me.p)) canvas_select.findEngagements(area, at) else canvas_select.engage_n = 0;
-                    if (doc.engage_lock != null) {
-                        const lx = me.p.x - canvas_select.engage_lock_px.x;
-                        const ly = me.p.y - canvas_select.engage_lock_px.y;
-                        const ns_ = dvui.windowNaturalScale();
-                        if (lx * lx + ly * ly > 60 * 60 * ns_ * ns_) doc.engage_lock = null;
-                    }
-                    // Locked, the spark's offset from the pointer changes as
-                    // it moves.
-                    const moved = me.p.x != canvas_select.engage_last_px.x or me.p.y != canvas_select.engage_last_px.y;
-                    canvas_select.engage_last_px = me.p;
-                    if (canvas_select.engageKey() != before or (doc.engage_lock != null and moved)) dvui.refresh(null, @src(), box.data().id);
-                }
-                if (doc.state.tool == .constrain) {
-                    const was = doc.constrain_hover;
-                    doc.constrain_hover = if (area.contains(me.p)) canvas_select.featureHit(at) else null;
-                    if (!std.meta.eql(was, doc.constrain_hover)) dvui.refresh(null, @src(), box.data().id);
-                }
-                canvas_select.pointer_mark = null;
-                if (doc.state.tool == .select and area.contains(me.p)) if (canvas_select.selectionPointer(at)) |c| {
-                    // Over the selection: a hand to grab it, a lock where
-                    // it cannot move, arrows on a resize handle. The hand
-                    // and the lock are drawn here (no system cursor has
-                    // them).
-                    switch (c) {
-                        .cursor => |sys| dvui.cursorSet(sys),
-                        else => {
-                            dvui.cursorSet(.hidden);
-                            canvas_select.pointer_mark = .{ .mark = c, .p = me.p };
-                        },
-                    }
-                    dvui.refresh(null, @src(), box.data().id);
-                };
-                // The drawn pointer (`drawPointer`), redrawn as the
-                // pointer moves.
-                if (me.p.x != canvas_pointer.pointer_last_px.x or me.p.y != canvas_pointer.pointer_last_px.y) dvui.refresh(null, @src(), box.data().id);
-                canvas_pointer.pointer_last_px = me.p;
-                if (canvas_select.pointer_mark != null or doc.resize_drag != null) {
-                    // Set above.
-                } else if (drawing) {
-                    dvui.cursorSet(.hidden);
-                } else if (doc.state.moving != null) {
-                    dvui.cursorSet(.arrow_all);
-                } else if (canvas_pick.panelToMove(doc.state.view.toMm(area, me.p)) != null) {
-                    // Over a panel a drag would move, show that it can be.
-                    dvui.cursorSet(.arrow_all);
-                }
-            },
-            .press => if ((me.button.pointer() or me.button == .middle) and area.contains(me.p)) {
-                canvas_tracks.press_px = me.p;
+            .position => onPosition(box, area, drawing, me),
+            .press => if ((me.button.pointer() or me.button == .middle) and area.contains(me.p)) onPress(e, box, area, drawing, me),
+            .motion => if (dvui.captured(box.data().id)) onMotion(e, box, area, me),
+            .release => if (dvui.captured(box.data().id)) onRelease(e, box, area, me),
+            else => {},
+        }
+    }
+}
+
+/// What takes an event before the canvas: the galley, the Browser, a
+/// prompt, an open menu, problems, the view's keys and holds, scrolling,
+/// pop-ups, levels, the sketch and panel editors. Whether it was taken.
+fn beforeCanvas(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, in_galley: bool) bool {
+    // In a flow's workspace the pointer and the line keys are the
+    // galley's text layout's (drawGalley).
+    if (in_galley and !e.handled) {
+        if (e.evt == .mouse) return true;
+        if (e.evt == .key and flow_view.galleyLineKey(e, box.data())) return true;
+    }
+    // The Browser's keys while it has the keyboard (it may be drawn
+    // after the canvas).
+    if (browser_pane.browserKey(e)) {
+        e.handle(@src(), box.data());
+        return true;
+    }
+    // While a new canvas's units are asked for, the canvas takes no
+    // input but Enter, which makes it (unless an open or save prompt
+    // is on top, which takes the Enter).
+    if (app.canvas_prompt) {
+        if (!app.filePromptOpen() and if (keymap.match1(e, kmode("start"))) |inv| inv.action == kact("start.new-part-last") else false) {
+            e.handle(@src(), box.data());
+            app.newPart(app.last_units);
+            dvui.refresh(null, @src(), box.data().id);
+        }
+        return true;
+    }
+    // With a menu open, the pointer over the canvas only dismisses it
+    // (`menus`): a press gives the canvas the focus and does nothing
+    // else (its release finds nothing captured); moving shows no hover.
+    // The focus event is left to close the menu.
+    if (e.evt == .mouse and !e.handled and menus.open()) {
+        const me = e.evt.mouse;
+        if (me.floating_win == dvui.subwindowCurrentId() and area.contains(me.p)) switch (me.action) {
+            .press => {
                 e.handle(@src(), box.data());
-                dvui.captureMouse(box.data(), e.num);
-                // A plain press lets go of the segment picks.
-                if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift()) doc.segment_picks.clearRetainingCapacity();
-                if (doc.state.tool == .construction and me.button.pointer()) {
-                    // Construction line: a drag from its first point, or a
-                    // click there and a click at its second.
-                    const at = canvas_snap.snap(doc.state.view.toMm(area, me.p));
-                    if (canvas_tracks.guide_pending) {
-                        if (doc.guide_start) |p0| canvas_tracks.addGuideThrough(p0, at, me.mod.shift());
-                        doc.guide_start = null;
-                        canvas_tracks.guide_pending = false;
-                    } else {
-                        doc.guide_start = at;
-                        canvas_tracks.guide_press_px = me.p;
-                    }
-                    doc.state.press_consumed = true;
-                } else if (doc.state.tool == .transform and me.button.pointer()) {
-                    // The chosen object's transform, dragged about its
-                    // origin (rotate, skew or scale: M switches).
-                    if (canvas_transform.xfTarget()) |t| canvas_transform.xf_drag = .{ .start = doc.state.view.toMm(area, me.p), .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
-                    doc.state.press_consumed = true;
-                } else if (doc.state.tool == .select_area and me.button.pointer()) {
-                    const at = doc.state.view.toMm(area, me.p);
-                    doc.state.drag = .{ .start = at, .at = at };
-                } else if (doc.state.tool == .add_art and me.button.pointer()) {
-                    // Line art is drawn from a point on its panel; a polygon
-                    // takes a click per corner.
-                    // A shape: on the panel chosen, or straight on the
-                    // canvas or frame shown.
-                    const at = doc.state.view.toMm(area, me.p);
-                    if ((doc.state.context == .panel and canvas_pick.panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
-                        const p = canvas_snap.snap(at);
-                        doc.state.drag = .{ .start = p, .at = p };
-                    }
-                } else if (doc.state.tool == .add_array and me.button.pointer()) {
-                    // An array is a container: on the workspace, or on the
-                    // panel chosen.
-                    const at = doc.state.view.toMm(area, me.p);
-                    if ((doc.state.context == .panel and canvas_pick.panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
-                        const p = canvas_snap.snap(at);
-                        doc.state.drag = .{ .start = p, .at = p };
-                    }
-                } else if (doc.state.tool == .add_tracks and me.button.pointer()) {
-                    // Tracks are drawn from a point on the panel chosen for them.
-                    const at = doc.state.view.toMm(area, me.p);
-                    // Or anywhere on the workspace: a content layout is a
-                    // container of its own there.
-                    if ((doc.state.context == .panel and canvas_pick.panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
-                        const p = canvas_snap.snap(at);
-                        doc.state.drag = .{ .start = p, .at = p };
-                    }
-                } else if (doc.state.tool == .constrain and me.button.pointer()) {
-                    canvas_pointer.constrainClick();
-                    doc.state.press_consumed = true;
-                } else if (doc.state.tool == .join and me.button.pointer()) {
-                    canvas_select.joinClick(doc.state.view.toMm(area, me.p));
-                    doc.state.press_consumed = true;
-                } else if (canvas_navigate.space_pan and me.button.pointer()) {
-                    // Space held: a drag pans, whatever is under it.
-                    doc.state.press_at = null;
-                    dvui.dragPreStart(me.button, me.p, .{ .cursor = .hand });
-                } else if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !canvas_tracks.selectionHandleAt(doc.state.view.toMm(area, me.p)) and canvas_tracks.outlinePress(doc.state.view.toMm(area, me.p))) {
-                    // On the outline of line art (or the like) drawn in a
-                    // text track: that, not the text.
-                    doc.state.press_consumed = true;
-                    doc.last_click = null;
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.state.tool == .select and me.button.pointer() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !canvas_tracks.selectionHandleAt(doc.state.view.toMm(area, me.p)) and flow_view.textPress(doc.state.view.toMm(area, me.p), me.mod.shift())) {
-                    // Well inside a used segment of a text track: the text
-                    // cursor there, typing (see "Clicking into text").
-                    doc.state.press_consumed = true;
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.state.tool == .select and canvas_snap.boundary_mode and me.button.pointer() and !me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !canvas_tracks.selectionHandleAt(doc.state.view.toMm(area, me.p)) and canvas_tracks.nearestBoundary(doc.state.view.toMm(area, me.p)) != null) {
-                    // Select boundaries: the nearest boundary's container,
-                    // made the selection (its drag points shown). With no
-                    // boundary in reach, the press is a plain one: a click
-                    // on the canvas or frame chooses it.
-                    _ = canvas_tracks.hoverPress(doc.state.view.toMm(area, me.p));
-                    doc.state.press_consumed = true;
-                    doc.last_click = null;
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and canvas_tracks.hoverPress(doc.state.view.toMm(area, me.p))) {
-                    // Pointing: a container by its outline, content from
-                    // inside (see "Pointing").
-                    doc.state.press_consumed = true;
-                    doc.last_click = null;
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.state.tool == .select and me.button.pointer() and me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and canvas_tracks.segmentPress(doc.state.view.toMm(area, me.p))) {
-                    // Shift+click on a boundary: the segment of its path
-                    // there (see "Segments of paths").
-                    doc.state.press_consumed = true;
-                    doc.last_click = null;
-                } else if (doc.state.tool == .select and me.button.pointer() and (me.mod.shift() or canvas_select.primaryMod(me.mod))) {
-                    // Shift-click (or Ctrl-click): the container there in
-                    // or out of the selection.
-                    canvas_pick.shiftClick(doc.state.view.toMm(area, me.p));
-                    doc.state.press_consumed = true;
-                } else if (doc.state.tool == .select and me.button.pointer() and canvas_select.engaging() and canvas_select.engagePress(doc.state.view.toMm(area, me.p))) {
-                    canvas_select.hunt_clear();
-                } else if (doc.state.tool == .select and me.button.pointer() and canvas_select.selectionPress(doc.state.view.toMm(area, me.p))) {
-                    canvas_select.hunt_clear();
-                } else if (doc.state.tool == .select and me.button.pointer() and canvas_dims.pathHit(doc.state.view.toMm(area, me.p)) != null) {
-                    const at = doc.state.view.toMm(area, me.p);
-                    const hit = canvas_dims.pathHit(at).?;
-                    const t = canvas_dims.pathRegion().?;
-                    doc.path_drag = .{ .parent = t.parent, .region = t.region, .id = hit.id, .from_across = hit.across, .start = at, .at = at };
-                } else if (drawing and me.button.pointer()) {
-                    // A panel is drawn from a point on the sheet.
-                    const at = canvas_snap.snap(doc.state.view.toMm(area, me.p));
-                    if (app.openCanvas() or canvas_pick.contains(doc.state.model.sheet.box(), at)) doc.state.drag = .{ .start = at, .at = at };
-                } else {
-                    doc.state.press_at = if (me.button.pointer()) doc.state.view.toMm(area, me.p) else null;
-                    dvui.dragPreStart(me.button, me.p, .{});
-                }
+                dvui.focusWidget(box.data().id, null, e.num);
+                dvui.refresh(null, @src(), box.data().id);
+                return true;
             },
-            .motion => if (dvui.captured(box.data().id)) {
-                canvas_tracks.noteDrag(me.p);
-                if (flow_view.caret.text_drag) {
-                    e.handle(@src(), box.data());
-                    flow_view.textDragTo(doc.state.view.toMm(area, me.p));
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.dim_drag != null) {
-                    e.handle(@src(), box.data());
-                    canvas_dims.dimMotion(doc.state.view.toMm(area, me.p));
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.engage_drag != null) {
-                    e.handle(@src(), box.data());
-                    canvas_select.engageMotion(doc.state.view.toMm(area, me.p));
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (canvas_transform.xf_drag != null) {
-                    e.handle(@src(), box.data());
-                    canvas_transform.xfDragTo(doc.state.view.toMm(area, me.p), me.mod.shift(), me.p);
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (gen_objects.gen_drag != null) {
-                    e.handle(@src(), box.data());
-                    gen_objects.genDragTo(doc.state.view.toMm(area, me.p));
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.resize_drag != null or doc.sel_press != null) {
-                    e.handle(@src(), box.data());
-                    canvas_select.selectionDrag(doc.state.view.toMm(area, me.p));
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.state.drag) |*d| {
-                    e.handle(@src(), box.data());
-                    d.at = if (canvas_levels.band_drag or doc.state.tool == .select_area) doc.state.view.toMm(area, me.p) else canvas_snap.snap(doc.state.view.toMm(area, me.p));
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.state.moving) |*mv| {
-                    e.handle(@src(), box.data());
-                    mv.at = doc.state.view.toMm(area, me.p);
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.path_drag) |*pd| {
-                    e.handle(@src(), box.data());
-                    pd.at = doc.state.view.toMm(area, me.p);
-                    dvui.refresh(null, @src(), box.data().id);
-                } else if (dvui.dragging(me, null)) |d| {
-                    e.handle(@src(), box.data());
-                    // A drag from a panel moves it; from line art, an
-                    // image or a group, selects and moves it; from empty
-                    // canvas, pans the plane (the owner, 2026-12-05), and
-                    // with Ctrl draws out an area to select (or A, Select
-                    // area, then a drag). Space held (or the middle
-                    // button) pans too.
-                    const from = doc.state.press_at;
-                    const empty = from != null and !canvas_levels.band_drag and canvas_pick.grabbedPanel() == null and canvas_pick.dragTakes(from.?) == null and gen_objects.generatedAt(from.?) == null;
-                    const plane = empty and !(canvas_select.primaryMod(me.mod) and doc.track_cursor == null);
-                    if (from == null or canvas_navigate.space_pan or doc.state.tool != .select or plane) {
-                        doc.state.view.fit = null;
-                        // Shift: along the axis the drag first went.
-                        var dx = d.x;
-                        var dy = d.y;
-                        if (me.mod.shift()) {
-                            if (canvas_navigate.pan_axis == null and (@abs(dx) > 0 or @abs(dy) > 0)) canvas_navigate.pan_axis = if (@abs(dx) >= @abs(dy)) .x else .y;
-                            if (canvas_navigate.pan_axis) |ax| switch (ax) {
-                                .x => dy = 0,
-                                .y => dx = 0,
-                            };
-                        } else canvas_navigate.pan_axis = null;
-                        doc.state.view.cx -= dx / doc.state.view.ppm;
-                        doc.state.view.cy += dy / doc.state.view.ppm;
-                    } else if (canvas_pick.grabbedPanel() != null or (canvas_pick.dragTakes(from.?) != null and canvas_pick.isPanelId(canvas_pick.dragTakes(from.?).?))) {
-                        if (canvas_pick.grabbedPanel() == null) canvas_pick.clickAt(from.?, me.p);
-                        if (canvas_pick.grabbedPanel()) |pi| doc.state.moving = .{ .panel = pi, .start = from.?, .at = doc.state.view.toMm(area, me.p) };
-                    } else if (gen_objects.gen_drag == null and gen_objects.generatedAt(from.?) != null) {
-                        // A generated object: chosen, and moved as a whole.
-                        const id = gen_objects.generatedAt(from.?).?;
-                        _ = canvas_tracks.pressTarget(.{ .generated = id });
-                        if (doc.state.model.generatedPtr(id)) |g| {
-                            canvas_select.drag_count += 1;
-                            gen_objects.gen_drag = .{ .id = id, .start = from.?, .at0 = g.at, .key = app.mergeKey(.{ "genmove", canvas_select.drag_count }) };
-                            gen_objects.genDragTo(doc.state.view.toMm(area, me.p));
-                        }
-                    } else if (canvas_pick.dragTakes(from.?)) |id| {
-                        if (canvas_select.selectedAt(id) == null) {
-                            canvas_pick.pick(from.?);
-                            doc.selection.clearRetainingCapacity();
-                            doc.selection.append(doc.state.gpa, id) catch {};
-                        }
-                        if (canvas_select.selectionPress(from.?)) canvas_select.selectionDrag(doc.state.view.toMm(area, me.p));
-                    } else if (doc.track_cursor == null) {
-                        canvas_levels.band_drag = true;
-                        doc.state.drag = .{ .start = from.?, .at = doc.state.view.toMm(area, me.p) };
-                    }
-                    dvui.refresh(null, @src(), box.data().id);
-                }
-            },
-            .release => if (dvui.captured(box.data().id)) {
-                canvas_tracks.pointer_dragged = false;
+            .motion, .position, .wheel_x, .wheel_y => return true,
+            else => {},
+        };
+    }
+    // A right-click on a problem's highlight: its fixes.
+    if (e.evt == .mouse and !e.handled) {
+        const me = e.evt.mouse;
+        if (me.action == .press and me.button == .right and area.contains(me.p)) if (app.problemAt(area, me.p)) |key| {
+            e.handle(@src(), box.data());
+            app.openProblemMenu(key, me.p);
+            return true;
+        };
+    }
+    // The view's keys (zoom), in any mode the canvas is in; an
+    // unchorded one only while no text field has the keyboard. The
+    // sketch editor's own keys come first (C, U).
+    const sketch_key = doc.sketch_edit != null and keymap.match1(e, kmode("sketch")) != null;
+    if (!sketch_key) if (keymap.match1(e, kmode("view"))) |inv| {
+        if (inv.action == kact("view.pan-hold")) {
+            if (flow_view.cursorKeysReach()) {
+                canvas_navigate.space_pan = true;
+                canvas_navigate.pan_axis = null;
+                dvui.cursorSet(.hand);
                 e.handle(@src(), box.data());
-                if (doc.state.tool == .construction and doc.guide_start != null and !canvas_tracks.guide_pending) {
-                    // Released where pressed (a few pixels allowed): the
-                    // second point is a click; else the drag made the line.
-                    const moved = @abs(me.p.x - canvas_tracks.guide_press_px.x) > 3 * dvui.windowNaturalScale() or @abs(me.p.y - canvas_tracks.guide_press_px.y) > 3 * dvui.windowNaturalScale();
-                    if (moved) {
-                        canvas_tracks.addGuideThrough(doc.guide_start.?, canvas_snap.snap(doc.state.view.toMm(area, me.p)), me.mod.shift());
-                        doc.guide_start = null;
-                    } else canvas_tracks.guide_pending = true;
-                }
-                if (doc.dim_drag != null) {
-                    _ = canvas_dims.dimRelease();
-                } else if (doc.engage_drag != null) {
-                    // A press on an engagement point that did not drag is
-                    // a click.
-                    if (!canvas_select.engageRelease()) canvas_pick.clickAt(doc.state.view.toMm(area, me.p), me.p);
-                } else if (gen_objects.gen_drag != null) {
-                    gen_objects.gen_drag = null;
-                    canvas_snap.snap_guide = .{};
-                } else if (doc.resize_drag != null or doc.sel_press != null) {
-                    // A click on a selected box that did not drag keeps
-                    // its plain meaning.
-                    const clicked = doc.sel_press != null and !doc.sel_press.?.moved;
-                    canvas_select.selectionDragEnd();
-                    if (clicked) canvas_pick.clickAt(doc.state.view.toMm(area, me.p), me.p);
-                } else if (canvas_transform.xf_drag != null) {
-                    const clicked = !canvas_transform.xf_drag.?.moved;
-                    canvas_transform.xf_drag = null;
-                    doc.state.press_consumed = false;
-                    if (clicked) canvas_transform.xfChoosePivot(canvas_snap.snap(doc.state.view.toMm(area, me.p)));
-                    app.refreshProblems();
-                } else if (doc.state.drag != null and canvas_levels.band_drag) {
-                    const d = doc.state.drag.?;
-                    doc.state.drag = null;
-                    canvas_levels.band_drag = false;
-                    canvas_groups.selectArea(canvas_snap.dragBox(d.start, d.at));
-                    doc.last_click = null;
-                } else if (doc.state.drag) |d| {
-                    doc.state.drag = null;
-                    switch (doc.state.tool) {
-                        .add_tracks => canvas_arrays.addTracksFromDrag(d.start, d.at),
-                        .add_array => if (app.array_tool.polar) canvas_arrays.addPolarFromDrag(d.start, d.at) else canvas_arrays.addArrayFromDrag(canvas_snap.dragBox(d.start, d.at)),
-                        .add_art => canvas_shapes.addShapeFromDrag(canvas_snap.dragBox(d.start, d.at)),
-                        .select_area => canvas_groups.selectArea(canvas_snap.dragBox(d.start, d.at)),
-                        .insert_figure => canvas_grids.insertFigureFromDrag(d.start, d.at),
-                        else => canvas_pick.addPanelFromDrag(canvas_snap.dragBox(d.start, d.at)),
-                    }
-                } else if (doc.state.moving) |mv| {
-                    canvas_pick.finishMove(mv.panel);
-                } else if (doc.path_drag != null) {
-                    canvas_dims.finishPathDrag();
-                } else if (doc.state.press_consumed) {
-                    doc.state.press_consumed = false;
-                } else if (dvui.dragging(me, null) == null) {
-                    canvas_pick.clickAt(doc.state.view.toMm(area, me.p), me.p);
-                }
-                doc.state.press_at = null;
-                dvui.captureMouse(null, e.num);
-                dvui.dragEnd(me.button);
+                return true;
+            }
+        } else if (inv.action == kact("view.zoom-hold")) {
+            if (flow_view.cursorKeysReach()) {
+                // A key repeating while held keeps the hold it began.
+                if (canvas_navigate.zoom_hold == null) canvas_navigate.zoom_hold = .{ .out = inv.arg == 1, .since = dvui.frameTimeNS() };
+                e.handle(@src(), box.data());
+                return true;
+            }
+        } else if ((inv.chorded or flow_view.cursorKeysReach()) and app.runAction(inv)) {
+            e.handle(@src(), box.data());
+            return true;
+        }
+    };
+    if (canvas_navigate.space_pan and keymap.released(e, kmode("view")) == kact("view.pan-hold")) {
+        canvas_navigate.space_pan = false;
+        e.handle(@src(), box.data());
+        return true;
+    }
+    if (ribbon_pane.key_hold) |h| if (keymap.released(e, kmode("canvas")) == h.inv.action) {
+        // Tapped: its action; held: the drop stays while the pointer is
+        // in it.
+        ribbon_pane.key_hold = null;
+        e.handle(@src(), box.data());
+        if (!h.opened) {
+            _ = app.runAction(h.inv);
+        } else if (!ribbon_pane.drop_entered) ribbon_pane.drop_open = null;
+        dvui.refresh(null, @src(), box.data().id);
+        return true;
+    };
+    if (canvas_navigate.zoom_hold != null and keymap.released(e, kmode("view")) == kact("view.zoom-hold")) {
+        // Tapped, no drag: a step about the pointer.
+        const zh = canvas_navigate.zoom_hold.?;
+        canvas_navigate.zoom_hold = null;
+        if (zh.used) {
+            // A Z-drag zoomed the view.
+        } else if (zh.out) {
+            // Shift+Z tapped: a zoom step out about the pointer.
+            const pct = app.zoomPercent();
+            const to = display.nextZoom(pct, false);
+            if (pct > 0) canvas_navigate.zoomAbout(area, dvui.currentWindow().mouse_pt, to / pct);
+        } else if (dvui.frameTimeNS() - zh.since < canvas_loupe.loupe_hold_ns) {
+            // Z tapped: the loupe on or off. (Held, it showed only
+            // while held.)
+            canvas_loupe.loupe_on = !canvas_loupe.loupe_on;
+        }
+        e.handle(@src(), box.data());
+        dvui.refresh(null, @src(), box.data().id);
+        return true;
+    }
+    // Scrolling, pinching and Z-drags, whatever mode the canvas is in.
+    if (canvas_navigate.viewNavEvent(e, box, area)) return true;
+    // The constraint pop-up's keys (H, V, D, Escape) while it is open.
+    if (app.constrain_menu != null) if (keymap.match1(e, kmode("canvas.constrain-menu"))) |inv| {
+        e.handle(@src(), box.data());
+        _ = app.runAction(inv);
+        dvui.refresh(null, @src(), box.data().id);
+        return true;
+    };
+    if (canvas_pointer.constrain_objects_menu) if (keymap.match1(e, kmode("canvas.constrain-objects"))) |inv| {
+        e.handle(@src(), box.data());
+        _ = app.runAction(inv);
+        dvui.refresh(null, @src(), box.data().id);
+        return true;
+    };
+    // Ctrl+< and Ctrl+>: a level out or in, whatever is being edited.
+    if (!app.canvas_prompt and doc.sketch_edit == null and flow_view.cursorKeysReach()) if (keymap.match1(e, kmode("canvas"))) |inv| {
+        // The ribbon's tools, each by its key; one with a drop runs on
+        // release, its drop opening if the key is held.
+        const an = keymap.R.actionName(inv.action);
+        if (std.mem.startsWith(u8, an, "tool.") or std.mem.startsWith(u8, an, "ribbon.")) {
+            e.handle(@src(), box.data());
+            if (ribbon_pane.Drop.heldBy(inv.action) != null) {
+                if (ribbon_pane.key_hold == null) ribbon_pane.key_hold = .{ .inv = inv, .t0 = std.Io.Clock.awake.now(dvui.io).toMilliseconds() };
+            } else _ = app.runAction(inv);
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+        if (inv.action == kact("level.up") or inv.action == kact("level.down")) {
+            e.handle(@src(), box.data());
+            const moved = if (inv.action == kact("level.up")) canvas_levels.levelUp() else canvas_levels.levelDown();
+            app.tell(if (moved) canvas_levels.levelStatus() else if (inv.action == kact("level.up")) "Nothing further out. " else "Nothing further in. ");
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    };
+    // Sketch mode takes the canvas's events, but for a click on a
+    // track: the sketch is accepted and left, and the click is the
+    // canvas's own (selects the track, or puts the cursor in its
+    // text), as anywhere else.
+    if (doc.sketch_edit != null) {
+        if (!sketch_events.sketchLetsGo(e, area)) {
+            sketch_events.sketchEvent(e, box, area);
+            return true;
+        }
+        sketch_session.leaveSketch();
+    }
+    if (doc.panel_edit != null) {
+        canvas_grids.panelEditEvent(e, box, area);
+        return true;
+    }
+    return false;
+}
+
+/// Keys for what is chosen or being typed into: tracks, equations, the
+/// flow cursor, arrows moving objects, a drag or drawing in hand.
+/// Whether the event was taken.
+fn objectKeys(e: *dvui.Event, box: *dvui.BoxWidget, drawing: bool) bool {
+    // A selected track's arrow keys move it, while the canvas or the
+    // palette has the keyboard.
+    if (doc.track_cursor == null and doc.state.context == .row and flow_view.cursorKeysReach()) {
+        if (canvasNudge(e)) |d| {
+            // A track's segment moves by its own step (Shift: four,
+            // a whole unit of a quarter-step track).
+            for (0..@as(usize, if (nudge_far) 4 else 1)) |_| canvas_tracks.moveTrackArrow(switch (d) {
+                .left => .left,
+                .right => .right,
+                .up => .up,
+                .down => .down,
+            });
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    // A tile's text edited on the canvas ends when the tile is no
+    // longer the one selected.
+    if (doc.canvas_eq) |q| if (q.target == .tile_track) {
+        const still = switch (doc.state.context) {
+            .tile => |id| id == q.target.tile_track.tile,
+            else => false,
+        };
+        if (!still) doc.canvas_eq = null;
+    };
+    // Ctrl+\ on a selected tile: its text edited on the canvas.
+    if (doc.canvas_eq == null and !app.canvas_prompt and flow_view.cursorKeysReach() and doc.state.context == .tile) {
+        if (if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tile.edit-text") else false) {
+            e.handle(@src(), box.data());
+            eq_edit.enterTileTrack(doc.state.context.tile);
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    // Editing an equation on the canvas: its keys and its typing first.
+    if (doc.canvas_eq != null and !e.handled and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+        // The head's keys first (when the caret is on a head), then
+        // the equation's.
+        const head_modes = [_]keymap.ModeId{ kmode("canvas.equation.head"), kmode("canvas.equation") };
+        const in: []const keymap.ModeId = if (doc.canvas_eq.?.head != null) &head_modes else head_modes[1..];
+        if (keymap.match(e, in)) |inv| {
+            if (eq_edit.eqAction(inv)) {
+                e.handle(@src(), box.data());
+                dvui.refresh(null, @src(), box.data().id);
+                return true;
+            }
+        }
+        if (e.evt == .text) {
+            const txt = switch (e.evt.text.action) {
+                .value => |v| v.txt,
+                else => "",
+            };
+            if (txt.len > 0 and txt[0] >= ' ') {
+                e.handle(@src(), box.data());
+                eq_edit.eqType(txt);
+                dvui.refresh(null, @src(), box.data().id);
+                return true;
+            }
+        }
+    }
+    // Typing at the flow cursor goes into the flow.
+    // The text of a key taken by its place (a case picked by digit).
+    if (flow_view.edit.swallow_text) switch (e.evt) {
+        .text => {
+            flow_view.edit.swallow_text = false;
+            e.handle(@src(), box.data());
+            return true;
+        },
+        .key => |k| if (k.action == .down and !flow_view.isModifierKey(k.code)) {
+            flow_view.edit.swallow_text = false;
+        },
+        else => {},
+    };
+    if (e.evt == .text and !e.handled and doc.track_cursor != null and !flow_view.cases.case_picker and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+        const txt = switch (e.evt.text.action) {
+            .value => |v| v.txt,
+            else => "",
+        };
+        if (txt.len > 0 and txt[0] >= ' ') {
+            e.handle(@src(), box.data());
+            if (flow_view.caseSort(txt)) |sort| flow_view.insertSort(sort) else flow_view.typeIntoFlow(txt);
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    // A selected group: arrow keys move all of it 1 mm.
+    if (doc.state.context == .group and flow_view.cursorKeysReach()) {
+        if (if (canvasNudge(e)) |d| canvas_groups.moveGroupKey(arrowCode(d)) else false) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    // A selected image: arrow keys move it 1 mm.
+    if (doc.state.context == .image and flow_view.cursorKeysReach()) {
+        if (if (canvasNudge(e)) |d| canvas_images.moveImageKey(arrowCode(d)) else false) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    // A chosen generated object: arrow keys move it by the nudge step.
+    if (doc.state.context == .generated and flow_view.cursorKeysReach()) {
+        if (if (canvasNudge(e)) |d| app.moveGeneratedKey(arrowCode(d)) else false) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    // A selected view: arrow keys move it 1 mm.
+    if (doc.state.context == .view and flow_view.cursorKeysReach()) {
+        if (if (canvasNudge(e)) |d| canvas_insets.moveInsetKey(arrowCode(d)) else false) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    // Selected line art: arrow keys move it 1 mm, and the tracks under
+    // it reflow.
+    if (doc.state.context == .art and flow_view.cursorKeysReach()) {
+        if (if (canvasNudge(e)) |d| canvas_shapes.moveArtKey(arrowCode(d)) else false) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    // The selection's keys: Tab hunts on to the next-nearest container
+    // of the last Ctrl-click (Shift+Tab back), Esc empties it, and the
+    // arrows move it.
+    // Engagement: Tab locks onto the point the pointer engages.
+    if ((canvas_select.engage_n > 0 or doc.engage_lock != null) and canvas_select.engaging() and flow_view.cursorKeysReach()) {
+        if (if (keymap.match1(e, kmode("canvas.engage"))) |inv| canvas_pointer.engageAction(inv) else false) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    if (doc.selection.items.len > 0 and doc.track_cursor == null and flow_view.cursorKeysReach()) {
+        if (if (keymap.match1(e, kmode("canvas.selection"))) |inv| canvas_select.selectionAction(inv) else false) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    // The flow cursor's keys, while the canvas or the palette has the
+    // keyboard: never from a text entry.
+    if (doc.track_cursor != null and flow_view.cursorKeysReach()) {
+        // Choosing a case: its keys first; any other key ends it.
+        const picker = [_]keymap.ModeId{ kmode("canvas.flow.case-picker"), kmode("canvas.flow") };
+        const in: []const keymap.ModeId = if (flow_view.cases.case_picker) &picker else picker[1..];
+        const inv = keymap.match(e, in);
+        // (A printable key's own key-down is left: its text follows;
+        // so are the modifiers.)
+        const ends = switch (e.evt) {
+            .text => true,
+            .key => |k| k.action == .down and !keymap.printable(k.code) and !flow_view.isModifierKey(k.code),
+            else => false,
+        };
+        if (flow_view.cases.case_picker and !e.handled and ends and (inv == null or !keymap.actionUnder(inv.?.action, "canvas.flow.case-picker"))) {
+            // Typed characters search the cases' names.
+            if (e.evt == .text and inv == null) {
+                if (e.evt.text.action == .value) flow_view.caseQueryAdd(e.evt.text.action.value.txt);
+                e.handle(@src(), box.data());
+                dvui.refresh(null, @src(), box.data().id);
+                return true;
+            }
+            flow_view.cases.case_picker = false;
+        }
+        if (if (inv) |v| flow_view.flowAction(v) else false) {
+            e.handle(@src(), box.data());
+            dvui.refresh(null, @src(), box.data().id);
+            return true;
+        }
+    }
+    if (e.evt == .key and doc.state.moving != null) {
+        if (if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tool.cancel") else false) {
+            e.handle(@src(), box.data());
+            doc.state.moving = null;
+            dvui.refresh(null, @src(), box.data().id);
+        }
+        return true;
+    }
+    if (e.evt == .key and drawing) {
+        const inv = keymap.match1(e, kmode("canvas"));
+        const is = struct {
+            fn f(i: ?keymap.Invocation, a: keymap.ActionId) bool {
+                return if (i) |x| x.action == a else false;
+            }
+        }.f;
+        if (is(inv, kact("canvas.tool.cancel"))) {
+            e.handle(@src(), box.data());
+            // A construction line half made: dropped, the tool kept.
+            if (doc.state.tool == .construction and doc.guide_start != null) {
+                doc.guide_start = null;
+                canvas_tracks.guide_pending = false;
+                dvui.refresh(null, @src(), box.data().id);
+                return true;
+            }
+            doc.state.tool = .select;
+            doc.state.drag = null;
+            doc.constrain_first = null;
+            doc.constrain_hover = null;
+            doc.polygon_pts.clearRetainingCapacity();
+            dvui.refresh(null, @src(), box.data().id);
+        } else if (is(inv, kact("canvas.tool.finish")) and doc.state.tool == .add_art and doc.polygon_pts.items.len > 0) {
+            e.handle(@src(), box.data());
+            canvas_shapes.finishPolygon();
+            dvui.refresh(null, @src(), box.data().id);
+        }
+        return true;
+    }
+    return false;
+}
+
+/// A key while the canvas has the focus: Delete, Escape and the tools' keys.
+fn onCanvasKey(e: *dvui.Event, box: *dvui.BoxWidget) void {
+    // Keys reach the canvas only while it has focus.
+    const del = if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.object.delete") else false;
+    // Esc with an object chosen steps back out (the owner,
+    // 2026-11-29, as in the sketch editor): a panel's art to its
+    // panel, anything else to nothing chosen.
+    const esc = if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tool.cancel") else false;
+    if (esc and doc.state.tool == .select and doc.track_cursor == null and doc.state.moving == null and !std.meta.eql(doc.state.context, app.workspaceContext())) {
+        e.handle(@src(), box.data());
+        doc.state.context = switch (doc.state.context) {
+            .art => |l| .{ .panel = l.panel },
+            else => app.workspaceContext(),
+        };
+        doc.selection.clearRetainingCapacity();
+        doc.segment_picks.clearRetainingCapacity();
+        doc.picked_constraint = null;
+        dvui.refresh(null, @src(), box.data().id);
+        return;
+    }
+    if (del and doc.picked_constraint != null) {
+        app.act(.removeConstraint, .{doc.picked_constraint.?}) catch {};
+        doc.picked_constraint = null;
+        e.handle(@src(), box.data());
+        dvui.refresh(null, @src(), box.data().id);
+        return;
+    }
+    if (del and doc.path_selected != null and canvas_dims.pathRegion() != null) {
+        app.act(.removeControlPoint, .{doc.path_selected.?}) catch {};
+        doc.path_selected = null;
+        e.handle(@src(), box.data());
+        return;
+    }
+    if (del and doc.state.context == .guide) {
+        e.handle(@src(), box.data());
+        _ = app.runButtonAction(.{ .action = kact("guide.remove"), .arg = 0 });
+        dvui.refresh(null, @src(), box.data().id);
+        return;
+    }
+    if (del and doc.state.moving == null) {
+        switch (doc.state.context) {
+            .panel => |pi| {
+                e.handle(@src(), box.data());
+                app.actV(.removePanel, .{pi});
+                doc.state.context = app.workspaceContext();
+                dvui.refresh(null, @src(), box.data().id);
+            },
+            // The same action as its Remove button.
+            .region => {
+                e.handle(@src(), box.data());
+                _ = app.runButtonAction(.{ .action = kact("track.remove"), .arg = 0 });
+                dvui.refresh(null, @src(), box.data().id);
+            },
+            .art => |l| {
+                e.handle(@src(), box.data());
+                app.actV(.removeArt, .{ l.panel, l.index });
+                doc.state.context = .{ .panel = l.panel };
+                dvui.refresh(null, @src(), box.data().id);
+            },
+            .sketch => |sc| {
+                e.handle(@src(), box.data());
+                app.actV(.removeSketchView, .{ sc.space, sc.index });
+                doc.state.context = .{ .space = sc.space };
+                dvui.refresh(null, @src(), box.data().id);
+            },
+            .figure_place => |c| {
+                e.handle(@src(), box.data());
+                app.actV(.removeFigurePlace, .{ c.space, c.index });
+                doc.selection.clearRetainingCapacity();
+                doc.state.context = .{ .space = c.space };
+                dvui.refresh(null, @src(), box.data().id);
+            },
+            .image => |im| {
+                e.handle(@src(), box.data());
+                app.actV(.removeImage, .{ im.space, im.index });
+                doc.state.context = .{ .space = im.space };
+                dvui.refresh(null, @src(), box.data().id);
+            },
+            .view => |v| {
+                e.handle(@src(), box.data());
+                app.actV(.removeView, .{ v.space, v.index });
+                doc.state.context = .{ .space = v.space };
+                dvui.refresh(null, @src(), box.data().id);
+            },
+            // A tile leaves its track, which closes up behind it.
+            .tile => |id| {
+                e.handle(@src(), box.data());
+                const found = app.findTile(id);
+                app.actV(.removeTile, .{id});
+                // Its track, while that still exists (a grid's tile
+                // may leave none behind), else its panel.
+                doc.state.context = if (found) |f| blk: {
+                    if (!doc.state.model.hasParent(f.parent)) break :blk .worksheet;
+                    if (f.tile.region >= doc.state.model.regionsIn(f.parent).len) break :blk app.parentContext(f.parent);
+                    break :blk .{ .row = .{ .parent = f.parent, .region = f.tile.region, .row = f.tile.row } };
+                } else .worksheet;
                 dvui.refresh(null, @src(), box.data().id);
             },
             else => {},
         }
     }
+}
+
+/// Where the pointer is: hover, engagement and the spark.
+fn onPosition(box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawing: bool, me: dvui.Event.Mouse) void {
+    // The pointer's worksheet position, for the rulers and readout.
+    const at = doc.state.view.toMm(area, me.p);
+    doc.state.mouse = if (area.contains(me.p) and (app.openCanvas() or canvas_pick.contains(doc.state.model.sheet.box(), at))) at else null;
+    // Engagement points near the pointer; a lock lets go when
+    // the pointer goes well away.
+    if (doc.engage_drag == null) {
+        // Redrawn only when what is engaged changes (a
+        // position event comes every frame).
+        const before = canvas_select.engageKey();
+        if (area.contains(me.p)) canvas_select.findEngagements(area, at) else canvas_select.engage_n = 0;
+        if (doc.engage_lock != null) {
+            const lx = me.p.x - canvas_select.engage_lock_px.x;
+            const ly = me.p.y - canvas_select.engage_lock_px.y;
+            const ns_ = dvui.windowNaturalScale();
+            if (lx * lx + ly * ly > 60 * 60 * ns_ * ns_) doc.engage_lock = null;
+        }
+        // Locked, the spark's offset from the pointer changes as
+        // it moves.
+        const moved = me.p.x != canvas_select.engage_last_px.x or me.p.y != canvas_select.engage_last_px.y;
+        canvas_select.engage_last_px = me.p;
+        if (canvas_select.engageKey() != before or (doc.engage_lock != null and moved)) dvui.refresh(null, @src(), box.data().id);
+    }
+    if (doc.state.tool == .constrain) {
+        const was = doc.constrain_hover;
+        doc.constrain_hover = if (area.contains(me.p)) canvas_select.featureHit(at) else null;
+        if (!std.meta.eql(was, doc.constrain_hover)) dvui.refresh(null, @src(), box.data().id);
+    }
+    canvas_select.pointer_mark = null;
+    if (doc.state.tool == .select and area.contains(me.p)) if (canvas_select.selectionPointer(at)) |c| {
+        // Over the selection: a hand to grab it, a lock where
+        // it cannot move, arrows on a resize handle. The hand
+        // and the lock are drawn here (no system cursor has
+        // them).
+        switch (c) {
+            .cursor => |sys| dvui.cursorSet(sys),
+            else => {
+                dvui.cursorSet(.hidden);
+                canvas_select.pointer_mark = .{ .mark = c, .p = me.p };
+            },
+        }
+        dvui.refresh(null, @src(), box.data().id);
+    };
+    // The drawn pointer (`drawPointer`), redrawn as the
+    // pointer moves.
+    if (me.p.x != canvas_pointer.pointer_last_px.x or me.p.y != canvas_pointer.pointer_last_px.y) dvui.refresh(null, @src(), box.data().id);
+    canvas_pointer.pointer_last_px = me.p;
+    if (canvas_select.pointer_mark != null or doc.resize_drag != null) {
+        // Set above.
+    } else if (drawing) {
+        dvui.cursorSet(.hidden);
+    } else if (doc.state.moving != null) {
+        dvui.cursorSet(.arrow_all);
+    } else if (canvas_pick.panelToMove(doc.state.view.toMm(area, me.p)) != null) {
+        // Over a panel a drag would move, show that it can be.
+        dvui.cursorSet(.arrow_all);
+    }
+}
+
+/// A press on the canvas: picks, starts a drag, or places what a tool draws.
+fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, drawing: bool, me: dvui.Event.Mouse) void {
+    canvas_tracks.press_px = me.p;
+    e.handle(@src(), box.data());
+    dvui.captureMouse(box.data(), e.num);
+    // A plain press lets go of the segment picks.
+    if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift()) doc.segment_picks.clearRetainingCapacity();
+    if (doc.state.tool == .construction and me.button.pointer()) {
+        // Construction line: a drag from its first point, or a
+        // click there and a click at its second.
+        const at = canvas_snap.snap(doc.state.view.toMm(area, me.p));
+        if (canvas_tracks.guide_pending) {
+            if (doc.guide_start) |p0| canvas_tracks.addGuideThrough(p0, at, me.mod.shift());
+            doc.guide_start = null;
+            canvas_tracks.guide_pending = false;
+        } else {
+            doc.guide_start = at;
+            canvas_tracks.guide_press_px = me.p;
+        }
+        doc.state.press_consumed = true;
+    } else if (doc.state.tool == .transform and me.button.pointer()) {
+        // The chosen object's transform, dragged about its
+        // origin (rotate, skew or scale: M switches).
+        if (canvas_transform.xfTarget()) |t| canvas_transform.xf_drag = .{ .start = doc.state.view.toMm(area, me.p), .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
+        doc.state.press_consumed = true;
+    } else if (doc.state.tool == .select_area and me.button.pointer()) {
+        const at = doc.state.view.toMm(area, me.p);
+        doc.state.drag = .{ .start = at, .at = at };
+    } else if (doc.state.tool == .add_art and me.button.pointer()) {
+        // Line art is drawn from a point on its panel; a polygon
+        // takes a click per corner.
+        // A shape: on the panel chosen, or straight on the
+        // canvas or frame shown.
+        const at = doc.state.view.toMm(area, me.p);
+        if ((doc.state.context == .panel and canvas_pick.panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
+            const p = canvas_snap.snap(at);
+            doc.state.drag = .{ .start = p, .at = p };
+        }
+    } else if (doc.state.tool == .add_array and me.button.pointer()) {
+        // An array is a container: on the workspace, or on the
+        // panel chosen.
+        const at = doc.state.view.toMm(area, me.p);
+        if ((doc.state.context == .panel and canvas_pick.panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
+            const p = canvas_snap.snap(at);
+            doc.state.drag = .{ .start = p, .at = p };
+        }
+    } else if (doc.state.tool == .add_tracks and me.button.pointer()) {
+        // Tracks are drawn from a point on the panel chosen for them.
+        const at = doc.state.view.toMm(area, me.p);
+        // Or anywhere on the workspace: a content layout is a
+        // container of its own there.
+        if ((doc.state.context == .panel and canvas_pick.panelHolds(doc.state.context.panel, at)) or doc.state.context == .space) {
+            const p = canvas_snap.snap(at);
+            doc.state.drag = .{ .start = p, .at = p };
+        }
+    } else if (doc.state.tool == .constrain and me.button.pointer()) {
+        canvas_pointer.constrainClick();
+        doc.state.press_consumed = true;
+    } else if (doc.state.tool == .join and me.button.pointer()) {
+        canvas_select.joinClick(doc.state.view.toMm(area, me.p));
+        doc.state.press_consumed = true;
+    } else if (canvas_navigate.space_pan and me.button.pointer()) {
+        // Space held: a drag pans, whatever is under it.
+        doc.state.press_at = null;
+        dvui.dragPreStart(me.button, me.p, .{ .cursor = .hand });
+    } else if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !canvas_tracks.selectionHandleAt(doc.state.view.toMm(area, me.p)) and canvas_tracks.outlinePress(doc.state.view.toMm(area, me.p))) {
+        // On the outline of line art (or the like) drawn in a
+        // text track: that, not the text.
+        doc.state.press_consumed = true;
+        doc.last_click = null;
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (doc.state.tool == .select and me.button.pointer() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !canvas_tracks.selectionHandleAt(doc.state.view.toMm(area, me.p)) and flow_view.textPress(doc.state.view.toMm(area, me.p), me.mod.shift())) {
+        // Well inside a used segment of a text track: the text
+        // cursor there, typing (see "Clicking into text").
+        doc.state.press_consumed = true;
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (doc.state.tool == .select and canvas_snap.boundary_mode and me.button.pointer() and !me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !canvas_tracks.selectionHandleAt(doc.state.view.toMm(area, me.p)) and canvas_tracks.nearestBoundary(doc.state.view.toMm(area, me.p)) != null) {
+        // Select boundaries: the nearest boundary's container,
+        // made the selection (its drag points shown). With no
+        // boundary in reach, the press is a plain one: a click
+        // on the canvas or frame chooses it.
+        _ = canvas_tracks.hoverPress(doc.state.view.toMm(area, me.p));
+        doc.state.press_consumed = true;
+        doc.last_click = null;
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (doc.state.tool == .select and me.button.pointer() and !me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and canvas_tracks.hoverPress(doc.state.view.toMm(area, me.p))) {
+        // Pointing: a container by its outline, content from
+        // inside (see "Pointing").
+        doc.state.press_consumed = true;
+        doc.last_click = null;
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (doc.state.tool == .select and me.button.pointer() and me.mod.shift() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and canvas_tracks.segmentPress(doc.state.view.toMm(area, me.p))) {
+        // Shift+click on a boundary: the segment of its path
+        // there (see "Segments of paths").
+        doc.state.press_consumed = true;
+        doc.last_click = null;
+    } else if (doc.state.tool == .select and me.button.pointer() and (me.mod.shift() or canvas_select.primaryMod(me.mod))) {
+        // Shift-click (or Ctrl-click): the container there in
+        // or out of the selection.
+        canvas_pick.shiftClick(doc.state.view.toMm(area, me.p));
+        doc.state.press_consumed = true;
+    } else if (doc.state.tool == .select and me.button.pointer() and canvas_select.engaging() and canvas_select.engagePress(doc.state.view.toMm(area, me.p))) {
+        canvas_select.hunt_clear();
+    } else if (doc.state.tool == .select and me.button.pointer() and canvas_select.selectionPress(doc.state.view.toMm(area, me.p))) {
+        canvas_select.hunt_clear();
+    } else if (doc.state.tool == .select and me.button.pointer() and canvas_dims.pathHit(doc.state.view.toMm(area, me.p)) != null) {
+        const at = doc.state.view.toMm(area, me.p);
+        const hit = canvas_dims.pathHit(at).?;
+        const t = canvas_dims.pathRegion().?;
+        doc.path_drag = .{ .parent = t.parent, .region = t.region, .id = hit.id, .from_across = hit.across, .start = at, .at = at };
+    } else if (drawing and me.button.pointer()) {
+        // A panel is drawn from a point on the sheet.
+        const at = canvas_snap.snap(doc.state.view.toMm(area, me.p));
+        if (app.openCanvas() or canvas_pick.contains(doc.state.model.sheet.box(), at)) doc.state.drag = .{ .start = at, .at = at };
+    } else {
+        doc.state.press_at = if (me.button.pointer()) doc.state.view.toMm(area, me.p) else null;
+        dvui.dragPreStart(me.button, me.p, .{});
+    }
+}
+
+/// The pointer moving with the canvas holding it: the drag in hand.
+fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: dvui.Event.Mouse) void {
+    canvas_tracks.noteDrag(me.p);
+    if (flow_view.caret.text_drag) {
+        e.handle(@src(), box.data());
+        flow_view.textDragTo(doc.state.view.toMm(area, me.p));
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (doc.dim_drag != null) {
+        e.handle(@src(), box.data());
+        canvas_dims.dimMotion(doc.state.view.toMm(area, me.p));
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (doc.engage_drag != null) {
+        e.handle(@src(), box.data());
+        canvas_select.engageMotion(doc.state.view.toMm(area, me.p));
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (canvas_transform.xf_drag != null) {
+        e.handle(@src(), box.data());
+        canvas_transform.xfDragTo(doc.state.view.toMm(area, me.p), me.mod.shift(), me.p);
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (gen_objects.gen_drag != null) {
+        e.handle(@src(), box.data());
+        gen_objects.genDragTo(doc.state.view.toMm(area, me.p));
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (doc.resize_drag != null or doc.sel_press != null) {
+        e.handle(@src(), box.data());
+        canvas_select.selectionDrag(doc.state.view.toMm(area, me.p));
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (doc.state.drag) |*d| {
+        e.handle(@src(), box.data());
+        d.at = if (canvas_levels.band_drag or doc.state.tool == .select_area) doc.state.view.toMm(area, me.p) else canvas_snap.snap(doc.state.view.toMm(area, me.p));
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (doc.state.moving) |*mv| {
+        e.handle(@src(), box.data());
+        mv.at = doc.state.view.toMm(area, me.p);
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (doc.path_drag) |*pd| {
+        e.handle(@src(), box.data());
+        pd.at = doc.state.view.toMm(area, me.p);
+        dvui.refresh(null, @src(), box.data().id);
+    } else if (dvui.dragging(me, null)) |d| {
+        e.handle(@src(), box.data());
+        // A drag from a panel moves it; from line art, an
+        // image or a group, selects and moves it; from empty
+        // canvas, pans the plane (the owner, 2026-12-05), and
+        // with Ctrl draws out an area to select (or A, Select
+        // area, then a drag). Space held (or the middle
+        // button) pans too.
+        const from = doc.state.press_at;
+        const empty = from != null and !canvas_levels.band_drag and canvas_pick.grabbedPanel() == null and canvas_pick.dragTakes(from.?) == null and gen_objects.generatedAt(from.?) == null;
+        const plane = empty and !(canvas_select.primaryMod(me.mod) and doc.track_cursor == null);
+        if (from == null or canvas_navigate.space_pan or doc.state.tool != .select or plane) {
+            doc.state.view.fit = null;
+            // Shift: along the axis the drag first went.
+            var dx = d.x;
+            var dy = d.y;
+            if (me.mod.shift()) {
+                if (canvas_navigate.pan_axis == null and (@abs(dx) > 0 or @abs(dy) > 0)) canvas_navigate.pan_axis = if (@abs(dx) >= @abs(dy)) .x else .y;
+                if (canvas_navigate.pan_axis) |ax| switch (ax) {
+                    .x => dy = 0,
+                    .y => dx = 0,
+                };
+            } else canvas_navigate.pan_axis = null;
+            doc.state.view.cx -= dx / doc.state.view.ppm;
+            doc.state.view.cy += dy / doc.state.view.ppm;
+        } else if (canvas_pick.grabbedPanel() != null or (canvas_pick.dragTakes(from.?) != null and canvas_pick.isPanelId(canvas_pick.dragTakes(from.?).?))) {
+            if (canvas_pick.grabbedPanel() == null) canvas_pick.clickAt(from.?, me.p);
+            if (canvas_pick.grabbedPanel()) |pi| doc.state.moving = .{ .panel = pi, .start = from.?, .at = doc.state.view.toMm(area, me.p) };
+        } else if (gen_objects.gen_drag == null and gen_objects.generatedAt(from.?) != null) {
+            // A generated object: chosen, and moved as a whole.
+            const id = gen_objects.generatedAt(from.?).?;
+            _ = canvas_tracks.pressTarget(.{ .generated = id });
+            if (doc.state.model.generatedPtr(id)) |g| {
+                canvas_select.drag_count += 1;
+                gen_objects.gen_drag = .{ .id = id, .start = from.?, .at0 = g.at, .key = app.mergeKey(.{ "genmove", canvas_select.drag_count }) };
+                gen_objects.genDragTo(doc.state.view.toMm(area, me.p));
+            }
+        } else if (canvas_pick.dragTakes(from.?)) |id| {
+            if (canvas_select.selectedAt(id) == null) {
+                canvas_pick.pick(from.?);
+                doc.selection.clearRetainingCapacity();
+                doc.selection.append(doc.state.gpa, id) catch {};
+            }
+            if (canvas_select.selectionPress(from.?)) canvas_select.selectionDrag(doc.state.view.toMm(area, me.p));
+        } else if (doc.track_cursor == null) {
+            canvas_levels.band_drag = true;
+            doc.state.drag = .{ .start = from.?, .at = doc.state.view.toMm(area, me.p) };
+        }
+        dvui.refresh(null, @src(), box.data().id);
+    }
+}
+
+/// A release: ends the drag in hand (a move, a resize, a drawn area or shape).
+fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, me: dvui.Event.Mouse) void {
+    canvas_tracks.pointer_dragged = false;
+    e.handle(@src(), box.data());
+    if (doc.state.tool == .construction and doc.guide_start != null and !canvas_tracks.guide_pending) {
+        // Released where pressed (a few pixels allowed): the
+        // second point is a click; else the drag made the line.
+        const moved = @abs(me.p.x - canvas_tracks.guide_press_px.x) > 3 * dvui.windowNaturalScale() or @abs(me.p.y - canvas_tracks.guide_press_px.y) > 3 * dvui.windowNaturalScale();
+        if (moved) {
+            canvas_tracks.addGuideThrough(doc.guide_start.?, canvas_snap.snap(doc.state.view.toMm(area, me.p)), me.mod.shift());
+            doc.guide_start = null;
+        } else canvas_tracks.guide_pending = true;
+    }
+    if (doc.dim_drag != null) {
+        _ = canvas_dims.dimRelease();
+    } else if (doc.engage_drag != null) {
+        // A press on an engagement point that did not drag is
+        // a click.
+        if (!canvas_select.engageRelease()) canvas_pick.clickAt(doc.state.view.toMm(area, me.p), me.p);
+    } else if (gen_objects.gen_drag != null) {
+        gen_objects.gen_drag = null;
+        canvas_snap.snap_guide = .{};
+    } else if (doc.resize_drag != null or doc.sel_press != null) {
+        // A click on a selected box that did not drag keeps
+        // its plain meaning.
+        const clicked = doc.sel_press != null and !doc.sel_press.?.moved;
+        canvas_select.selectionDragEnd();
+        if (clicked) canvas_pick.clickAt(doc.state.view.toMm(area, me.p), me.p);
+    } else if (canvas_transform.xf_drag != null) {
+        const clicked = !canvas_transform.xf_drag.?.moved;
+        canvas_transform.xf_drag = null;
+        doc.state.press_consumed = false;
+        if (clicked) canvas_transform.xfChoosePivot(canvas_snap.snap(doc.state.view.toMm(area, me.p)));
+        app.refreshProblems();
+    } else if (doc.state.drag != null and canvas_levels.band_drag) {
+        const d = doc.state.drag.?;
+        doc.state.drag = null;
+        canvas_levels.band_drag = false;
+        canvas_groups.selectArea(canvas_snap.dragBox(d.start, d.at));
+        doc.last_click = null;
+    } else if (doc.state.drag) |d| {
+        doc.state.drag = null;
+        switch (doc.state.tool) {
+            .add_tracks => canvas_arrays.addTracksFromDrag(d.start, d.at),
+            .add_array => if (app.array_tool.polar) canvas_arrays.addPolarFromDrag(d.start, d.at) else canvas_arrays.addArrayFromDrag(canvas_snap.dragBox(d.start, d.at)),
+            .add_art => canvas_shapes.addShapeFromDrag(canvas_snap.dragBox(d.start, d.at)),
+            .select_area => canvas_groups.selectArea(canvas_snap.dragBox(d.start, d.at)),
+            .insert_figure => canvas_grids.insertFigureFromDrag(d.start, d.at),
+            else => canvas_pick.addPanelFromDrag(canvas_snap.dragBox(d.start, d.at)),
+        }
+    } else if (doc.state.moving) |mv| {
+        canvas_pick.finishMove(mv.panel);
+    } else if (doc.path_drag != null) {
+        canvas_dims.finishPathDrag();
+    } else if (doc.state.press_consumed) {
+        doc.state.press_consumed = false;
+    } else if (dvui.dragging(me, null) == null) {
+        canvas_pick.clickAt(doc.state.view.toMm(area, me.p), me.p);
+    }
+    doc.state.press_at = null;
+    dvui.captureMouse(null, e.num);
+    dvui.dragEnd(me.button);
+    dvui.refresh(null, @src(), box.data().id);
 }
 
 // One selection -------------------------------------------------------------

@@ -427,3 +427,77 @@ pub fn drawPicked(area: dvui.Rect.Physical) void {
         else => {},
     }
 }
+
+/// This operation's buttons (each an action's effect on the context).
+pub const handlers = [_]app.ButtonHandler{
+    // The selection.
+    app.handler("selection.make-tile", struct {
+        fn f(_: i32) void {
+            makeTileFromArea();
+        }
+    }.f),
+    app.handler("group.make-tile", struct {
+        fn f(_: i32) void {
+            const g = switch (doc.state.context) {
+                .group => |g| g,
+                else => return,
+            };
+            var nb: [64]u8 = undefined;
+            const gname = if (doc.state.model.group(g)) |gr| gr.name else "Part";
+            const name = doc.state.model.freshOrSame(&nb, .prototypes, gname, "Part");
+            const t = app.act(.makeTileFromGroup, .{ g, name }) catch |e| {
+                app.tell(switch (e) {
+                    error.WrongKind => "Only a group of a panel's own line art and plain tracks, all on one panel, can be made a tile. ",
+                    error.BadJoin => "One of its tracks shares its flow with another: unthread it first. ",
+                    else => "A tile could not be made from that group. ",
+                });
+                return;
+            };
+            doc.state.context = .{ .tile = t };
+        }
+    }.f),
+    app.handler("tile.explode", struct {
+        fn f(_: i32) void {
+            const id = switch (doc.state.context) {
+                .tile => |t| t,
+                else => return,
+            };
+            const g = app.act(.explodePanelTile, .{id}) catch return app.tell("It could not be exploded. ");
+            doc.state.context = .{ .group = g };
+        }
+    }.f),
+    app.handler("tile.place-another", struct {
+        fn f(_: i32) void {
+            const id = switch (doc.state.context) {
+                .tile => |t| t,
+                else => return,
+            };
+            const at = doc.state.model.panelTileOf(id) orelse return;
+            const pt = doc.state.model.panels.items[at.panel].tiles.items[at.index];
+            const proto = doc.state.model.prototypeOf(id);
+            const w = if (proto.on_panel) |op| op.box.width() else 10;
+            const n = app.act(.placePanelTile, .{ at.panel, proto.id, geom.Point{ .x = pt.at.x + w, .y = pt.at.y } }) catch return app.tell("Another could not be placed. ");
+            doc.state.context = .{ .tile = n };
+        }
+    }.f),
+    app.handler("selection.group", struct {
+        fn f(_: i32) void {
+            groupSelection();
+        }
+    }.f),
+    app.handler("selection.move-to-a-new-frame", struct {
+        fn f(_: i32) void {
+            transferSelection(null, false);
+        }
+    }.f),
+    app.handler("selection.copy-to-a-new-frame", struct {
+        fn f(_: i32) void {
+            transferSelection(null, true);
+        }
+    }.f),
+    app.handler("selection.*", struct {
+        fn f(arg: i32) void {
+            transferSelection(@intCast(arg), false);
+        }
+    }.f),
+};
