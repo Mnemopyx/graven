@@ -783,18 +783,22 @@ pub fn sheetView(v: u8) void {
 /// colour's swatch, a legend's glyphics as the canvas sets them, or text,
 /// which runs on over the empty cells right of it (`geo`; null for a
 /// merged cell, kept within).
-fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usize, text: []const u8, cr: dvui.Rect.Physical, s: f32, font: dvui.Font, look: Look, ink: dvui.Color, geo: ?*const Geo, scroll: [2]f32, ox: f32, oy: f32, c_last: usize, cell_font: dvui.Font) void {
-    if (text.len == 0) return;
+fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usize, text_in: []const u8, cr: dvui.Rect.Physical, s: f32, font: dvui.Font, look: Look, ink: dvui.Color, geo: ?*const Geo, scroll: [2]f32, ox: f32, oy: f32, c_last: usize, cell_font: dvui.Font) void {
+    if (text_in.len == 0) return;
     // Math between dollars in any sheet's cell (not a title, not a
     // formula), typeset inline on the cell's line as the canvas sets it
     // (the owner, 2026-12-12); the input line and the cell's editor show
-    // the markup.
-    if (r > 0 and sh.data and text[0] != '=' and hasMath(text)) {
+    // the markup. A command outside math (\textbf{…}) is set as markup
+    // too; an escaped character (\%, \$) is shown without its backslash
+    // (`unescaped`, below), the input line and the editor keeping it.
+    if (r > 0 and sh.data and text_in[0] != '=' and (hasMath(text_in) or hasCommand(text_in))) {
         const inner: dvui.Rect.Physical = .{ .x = cr.x + 4 * s, .y = cr.y, .w = @max(0, cr.w - 8 * s), .h = cr.h };
         const prev = dvui.clip(cr);
         defer dvui.clipSet(prev);
-        if (drawCellMarkup(inner, 0, cell_font.lineHeight() * 0.55 * s, sheetCellStyle(si, r - 1, c), text, ink)) return;
+        if (drawCellMarkup(inner, 0, cell_font.lineHeight() * 0.55 * s, sheetCellStyle(si, r - 1, c), text_in, ink)) return;
     }
+    var ub: [256]u8 = undefined;
+    const text = if (r > 0 and sh.data and text_in[0] != '=') unescaped(&ub, text_in) else text_in;
     if (sh.valueCell(r, c)) {
         const ms = sh.gridFormat(c);
         const ok = if (ms.kind == .reference) (c == 0 or r == 0 or !doc.state.model.cellBroken(si, r - 1, c - 1)) else ms.accepts(text);
@@ -843,6 +847,26 @@ fn hasMath(text: []const u8) bool {
         open = true;
     }
     return false;
+}
+
+/// Whether `text` holds a markup command: a backslash and a letter.
+fn hasCommand(text: []const u8) bool {
+    for (text[0 .. text.len -| 1], 0..) |ch, i| if (ch == '\\' and std.ascii.isAlphabetic(text[i + 1])) return true;
+    return false;
+}
+
+/// `text` with each escaped character (`\%`, `\$`, `\\`) as itself, in
+/// `buf` (`text` as it is when it has none, or is too long).
+fn unescaped(buf: []u8, text: []const u8) []const u8 {
+    if (std.mem.indexOfScalar(u8, text, '\\') == null or text.len > buf.len) return text;
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < text.len) : (i += 1) {
+        if (text[i] == '\\' and i + 1 < text.len and !std.ascii.isAlphanumeric(text[i + 1]) and text[i + 1] != ' ') i += 1;
+        buf[n] = text[i];
+        n += 1;
+    }
+    return buf[0..n];
 }
 
 /// Left-aligned text too wide for its cell runs on over the empty cells
