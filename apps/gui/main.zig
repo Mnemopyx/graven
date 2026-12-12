@@ -79,7 +79,7 @@ const shade3d = @import("view3d/shade3d.zig");
 const samples = @import("samples.zig");
 const test_api = @import("test_api.zig");
 const gen_objects = @import("gen_objects.zig");
-const sheet_view = @import("sheet_view.zig");
+const sheet_view = @import("sheet/root.zig");
 const manufacture_view = @import("manufacture_view.zig");
 const flow_view = @import("flow_view.zig");
 const eq_edit = @import("eq_edit.zig");
@@ -13105,7 +13105,7 @@ fn updateModeStack() void {
         push(&st, &n, kmode("part-start"));
     } else if (activeKind() == .sheet) {
         push(&st, &n, kmode("sheet"));
-        if (sheet_view.sheet_editing) push(&st, &n, kmode("sheet.edit"));
+        if (sheet_view.edit.sheet_editing) push(&st, &n, kmode("sheet.edit"));
     } else if (doc.sketch_edit != null) {
         push(&st, &n, kmode("sketch"));
         push(&st, &n, kmode("view"));
