@@ -203,6 +203,51 @@ const Press = union(enum) {
 };
 var press: Press = .none;
 
+/// The last press on the grid, for double clicks: when (frame time), on
+/// what (0 a cell, 1 a column's edge, 2 a row's edge) and where.
+var last_press: struct { t: i128 = 0, what: u2 = 0, r: usize = std.math.maxInt(usize), c: usize = std.math.maxInt(usize) } = .{};
+
+/// Whether a press on `what` at `r`, `c` is the second of a double click
+/// (as the system's double-click time, about: half a second); remembered.
+fn doubleClick(what: u2, r: usize, c: usize) bool {
+    const now = dvui.frameTimeNS();
+    const dbl = last_press.what == what and last_press.r == r and last_press.c == c and now - last_press.t < 500 * std.time.ns_per_ms;
+    last_press = if (dbl) .{} else .{ .t = now, .what = what, .r = r, .c = c };
+    return dbl;
+}
+
+/// Column `c` as wide as its widest content (a double click on its
+/// right edge, as in a spreadsheet).
+fn fitColumn(si: usize, id: layout.model.ObjectId, c: usize, font: dvui.Font) void {
+    const sh = &doc.state.model.sheets.items[si];
+    var w: f32 = 0;
+    for (0..sh.gridRows()) |r| {
+        const t = sh.gridCell(r, c);
+        if (t.len == 0 or sh.mergeAt(r, c) != null) continue;
+        var fb: [64]u8 = undefined;
+        const shown = if (t[0] == '=') formulaShown(si, r, c, &fb) orelse t else t;
+        // Markup as set (one line), else the text as shown.
+        var mw: f32 = 0;
+        if (r > 0 and sh.data and t[0] != '=' and (hasMath(t) or hasCommand(t)) and
+            drawCellMixed(font, .{ .w = 10_000, .h = font.lineHeight() }, 1, font.lineHeight() * 0.55, layout.Labels.plain_style, t, .black, &mw))
+        {
+            w = @max(w, mw);
+            continue;
+        }
+        var ub: [256]u8 = undefined;
+        w = @max(w, font.textSize(if (r > 0 and sh.data and t[0] != '=') unescaped(&ub, shown) else shown).w);
+    }
+    if (w == 0) return;
+    edit.setStyleKeyed(id, .{ .col = @intCast(c), .cols = 1 }, "width", @max(16, (w + 10) / px_per_pt), .{ "sheet width", @backingInt(id), c });
+}
+
+/// Row `r` back to the default height (a double click on its lower edge).
+fn fitRow(id: layout.model.ObjectId, r: usize) void {
+    var b: edit.SheetBlock = .init(dvui.currentWindow().arena());
+    b.setStyle(.{ .row = @intCast(r), .rows = 1 }, "height", "") catch return;
+    edit.commitBlock(id, &b, app.mergeKey(.{ "sheet height", @backingInt(id), r })) catch {};
+}
+
 /// The sheet's columns and rows as drawn: their widths and heights (the
 /// style's `width` and `height`, else the defaults), in interface units.
 const Geo = struct {
@@ -560,9 +605,9 @@ pub fn sheetView(v: u8) void {
                     const page = if (ax == 0) area_w else area_h;
                     if (p < t0) scroll[ax] = @max(0, scroll[ax] - page) else if (p > t1) scroll[ax] += page else press = .{ .bar = .{ .axis = ax, .at = scroll[ax], .from = p } };
                 } else if (col_edge) |ce| {
-                    press = .{ .col_size = .{ .col = ce, .w = geo.colW(ce), .x = me.p.x } };
+                    if (doubleClick(1, 0, ce)) fitColumn(si, id, ce, cell_font) else press = .{ .col_size = .{ .col = ce, .w = geo.colW(ce), .x = me.p.x } };
                 } else if (row_edge) |re| {
-                    press = .{ .row_size = .{ .row = re, .h = geo.rowH(re), .y = me.p.y } };
+                    if (doubleClick(2, re, 0)) fitRow(id, re) else press = .{ .row_size = .{ .row = re, .h = geo.rowH(re), .y = me.p.y } };
                 } else if (on_handle and !sh.readOnly()) {
                     edit.commitDraft();
                     press = .{ .fill = .{ r, c } };
@@ -590,8 +635,10 @@ pub fn sheetView(v: u8) void {
                     const g = sh.mergeAt(r, c);
                     const rr = if (g) |gg| gg.row else r;
                     const cc = if (g) |gg| gg.col else c;
-                    if (doc.sheet_sel.row == rr and doc.sheet_sel.col == cc and doc.sheet_sel.anchor == null and edit.draft == null) {
-                        // A click on the chosen cell edits it.
+                    if (doubleClick(0, rr, cc) and doc.sheet_sel.row == rr and doc.sheet_sel.col == cc and edit.draft == null) {
+                        // A double click edits the cell (a single one on
+                        // the chosen cell does nothing, as in Calc).
+                        doc.sheet_sel.anchor = null;
                         edit.startEdit(null);
                     } else {
                         edit.commitDraft();
@@ -767,7 +814,7 @@ pub fn sheetView(v: u8) void {
     if (editor_r) |er| {
         const d = &edit.draft.?;
         const nat: dvui.Rect = .{ .x = (er.x - rs.r.x) / s, .y = (er.y - rs.r.y) / s, .w = @max(er.w / s, 40), .h = er.h / s };
-        var te = dvui.textEntry(@src(), .{}, .{ .rect = nat, .font = cell_font, .id_extra = v, .margin = .{}, .padding = .{ .x = 3, .w = 3 }, .border = .all(2), .color_border = .{ .color = focus }, .background = true, .color_fill = .{ .color = dvui.Color.white } });
+        var te = dvui.textEntry(@src(), .{}, .{ .rect = nat, .font = cell_font, .id_extra = v, .margin = .{}, .padding = .{ .x = 3, .w = 3 }, .border = .all(2), .color_border = .{ .color = focus }, .background = true, .color_fill = .{ .color = dvui.Color.white }, .color_text = .{ .color = cell_ink } });
         defer te.deinit();
         sheet_editor_id = te.data().id;
         const here = (@as(u64, d.row) << 16) | d.col | (@as(u64, @backingInt(id)) << 32);
@@ -801,7 +848,7 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
         defer dvui.clipSet(prev);
         // Ordinary math, as KaTeX sets it, not in the style of the track
         // the cell may feed (the owner, 2026-12-12).
-        if (drawCellMixed(font, inner, s, cell_font.lineHeight() * 0.55 * s, layout.Labels.plain_style, text_in, ink)) return;
+        if (drawCellMixed(font, inner, s, cell_font.lineHeight() * 0.55 * s, layout.Labels.plain_style, text_in, ink, null)) return;
     }
     var ub: [256]u8 = undefined;
     const text = if (r > 0 and sh.data and text_in[0] != '=') unescaped(&ub, text_in) else text_in;
@@ -920,7 +967,7 @@ fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
 /// 2026-12-12: not the legend style's face), its math between dollars and
 /// its commands set by glyphic in `style` on the same baseline, at cap
 /// height `cap_px`. False when a piece cannot be set.
-fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32, style: layout.model.StyleId, text: []const u8, ink: dvui.Color) bool {
+fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32, style: layout.model.StyleId, text: []const u8, ink: dvui.Color, width: ?*f32) bool {
     const labels = if (doc.state.labels) |*l| l else return false;
     const st = labels.context(style) orelse return false;
     if (!(st.cap_height > 0)) return false;
@@ -955,6 +1002,10 @@ fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32,
     const top = rect.y + (rect.h - lh * s) / 2;
     const base = top + asc * s;
     var x = rect.x;
+    // Only measured (`width`: its width, unscaled).
+    defer if (width) |w| {
+        w.* = (x - rect.x) / s;
+    };
     const prev = dvui.clip(rect);
     defer dvui.clipSet(prev);
     for (pieces[0..n]) |p| {
@@ -962,7 +1013,7 @@ fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32,
         if (!p.set) {
             var ub: [256]u8 = undefined;
             const u = unescaped(&ub, t);
-            dvui.renderText(.{ .font = font, .text = u, .rs = .{ .r = rect, .s = s }, .p = .{ .x = x, .y = top }, .color = ink }) catch {};
+            if (width == null) dvui.renderText(.{ .font = font, .text = u, .rs = .{ .r = rect, .s = s }, .p = .{ .x = x, .y = top }, .color = ink }) catch {};
             x += font.textSize(u).w * s;
             continue;
         }
@@ -970,6 +1021,10 @@ fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32,
         const r = (labels.line(style, emptyBase(&mb, t)) catch return false) orelse return false;
         const d = r.design;
         const fr: canvas_paint.PxFrame = .{ .ox = x - d.x0 * gs, .oy = base, .s = gs };
+        if (width != null) {
+            x += @floatCast((d.x1 - d.x0) * gs);
+            continue;
+        }
         const from_atlas = canvas_paint.drawRenderGlyphs(rect, r, fr, ink);
         const flat = doc.state.flat.getWith(r, app.faceTable(), from_atlas) catch &.{};
         for (flat) |piece| {

@@ -33,7 +33,7 @@ fn parseAddress(text: []const u8) ?[2]usize {
 
 /// The name box and the input line over the grid.
 pub fn formulaBar(id: layout.model.ObjectId, sh: *const layout.model.LegendSheet, cell_font: dvui.Font, v: u8) void {
-    var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = app.colors.paper }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.3) }, .padding = .all(2) });
+    var bar = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .background = true, .color_fill = .{ .color = dvui.themeGet().color(.window, .fill) }, .border = .{ .h = 1 }, .color_border = .{ .color = app.colors.edge.opacity(0.3) }, .padding = .all(2) });
     defer bar.deinit();
     const a = dvui.currentWindow().arena();
     const name = if (select.sheetBlock(sh)) |g| blockName(a, g) else "";

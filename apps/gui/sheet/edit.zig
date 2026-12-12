@@ -3,7 +3,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
-const SheetBlock = layout.sheet.block.Block;
+pub const SheetBlock = layout.sheet.block.Block;
 const sheet_style = layout.sheet.style;
 const calc_ = layout.sheet.calc;
 const links = @import("links.zig");
@@ -12,7 +12,7 @@ const view = @import("view.zig");
 
 /// Commits block `b` to sheet `id`; `key` joins it to the step before
 /// with the same key (typing into one cell).
-fn commitBlock(id: layout.model.ObjectId, b: *const SheetBlock, key: ?u64) layout.history.Error!void {
+pub fn commitBlock(id: layout.model.ObjectId, b: *const SheetBlock, key: ?u64) layout.history.Error!void {
     if (b.empty()) return;
     if (key) |k| {
         _ = try app.actM(k, .applySheetBlock, .{ id, b.edits.items });
