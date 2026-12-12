@@ -15,9 +15,8 @@ const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const app = @import("main.zig");
 const samples = @import("samples.zig");
-const sheet_view = @import("sheet_view.zig");
+const sheet_view = @import("sheet/root.zig");
 const manufacture_view = @import("manufacture_view.zig");
-const flow_edit = @import("flow_edit.zig");
 const eq_edit = @import("eq_edit.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
@@ -27,6 +26,7 @@ const tracks_edit = @import("tracks_edit.zig");
 const canvas_select = @import("canvas_select.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
 const canvas_grids = @import("canvas_grids.zig");
+const flow_view = @import("flow/root.zig");
 
 /// For the GUI's tests (harness_test.zig), which run Graven's frames under
 /// DVUI's testing backend and drive its widgets by tag: the model and
@@ -365,7 +365,7 @@ pub const testing_api = struct {
         return app.filePromptOpen() or app.contention != null or app.leave_prompt != null or app.recovery != null;
     }
     pub fn canvasHasKeyboard() bool {
-        return if (flow_edit.canvas_id) |id| dvui.focusedWidgetId() == id else false;
+        return if (flow_view.caret.canvas_id) |id| dvui.focusedWidgetId() == id else false;
     }
     pub fn selectionCount() usize {
         return doc.selection.items.len;

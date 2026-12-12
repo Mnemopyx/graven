@@ -3,8 +3,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const keymap = @import("keymap.zig");
 const kact = keymap.act;
-const sheet_view = @import("sheet_view.zig");
-const flow_edit = @import("flow_edit.zig");
+const sheet_view = @import("sheet/root.zig");
 const doc = @import("doc.zig");
 const sketch_draw = @import("sketch_draw.zig");
 const geom = layout.geom;
@@ -18,6 +17,7 @@ const canvas_grids = @import("canvas_grids.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
 const app = @import("main.zig");
 const tracks_edit = @import("tracks_edit.zig");
+const flow_view = @import("flow/root.zig");
 
 /// A feature under the pointer: the end a constraint would take, the
 /// parent it is measured in, and its line, space mm.
@@ -217,7 +217,7 @@ pub fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
         if (!app.shownIn(pi)) continue;
         const pl = app.placedOf(pi) orelse continue;
         for (pl.tracks) |t| {
-            const loc = flow_edit.trackLocal(pi, t, at);
+            const loc = flow_view.trackLocal(pi, t, at);
             if (app.contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
         }
         for (doc.state.model.regionsIn(pi), 0..) |r, k| if (app.contains(sheet_view.onSheet(pi, r.bounds()), at)) return .{ .parent = pi, .region = k };

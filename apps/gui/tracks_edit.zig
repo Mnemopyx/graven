@@ -4,9 +4,8 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const construction_style = @import("construction.zig");
 const gen_objects = @import("gen_objects.zig");
-const sheet_view = @import("sheet_view.zig");
+const sheet_view = @import("sheet/root.zig");
 const eq_edit = @import("eq_edit.zig");
-const flow_edit = @import("flow_edit.zig");
 const doc = @import("doc.zig");
 const sketch_draw = @import("sketch_draw.zig");
 const sketch_mode = @import("sketch_mode.zig");
@@ -19,6 +18,7 @@ const canvas_dims = @import("canvas_dims.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const canvas_select = @import("canvas_select.zig");
 const app = @import("main.zig");
+const flow_view = @import("flow/root.zig");
 
 /// How near an outline counts as on it, in screen pixels.
 const edge_px: f64 = 5;
@@ -1287,14 +1287,14 @@ fn insideQuad(c: [4]geom.Point, p: geom.Point) bool {
 }
 
 /// The cursor: a bar across its row or column between items.
-pub fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.Placed, c: flow_edit.TrackCursor) void {
-    flow_edit.drawFlowSelection(area, pi, placed, c);
-    const stops = flow_edit.flowStops(c.parent, c.region);
-    const at: struct { segment: usize, along: f64 } = if (flow_edit.stopAt(stops, c.index, c.offset)) |k| blk: {
+pub fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.Placed, c: flow_view.TrackCursor) void {
+    flow_view.drawFlowSelection(area, pi, placed, c);
+    const stops = flow_view.flowStops(c.parent, c.region);
+    const at: struct { segment: usize, along: f64 } = if (flow_view.stopAt(stops, c.index, c.offset)) |k| blk: {
         if (!stops[k].parent.eql(pi)) return;
         break :blk .{ .segment = stops[k].segment, .along = stops[k].along };
     } else blk: {
-        const p = flow_edit.cursorPlace(c) orelse return;
+        const p = flow_view.cursorPlace(c) orelse return;
         break :blk .{ .segment = p.segment, .along = p.along };
     };
     for (placed.tracks) |t| {
@@ -1315,7 +1315,7 @@ pub fn drawCursor(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pl
         // What typing here takes, shown by the caret: wider for bold,
         // slanted (12°, about its middle) for italic.
         const ar = dvui.currentWindow().arena();
-        const here = flow_edit.flowPos(c);
+        const here = flow_view.flowPos(c);
         const bold = doc.state.model.emphasisOver(ar, c.parent, c.region, here, here, .bold) catch false;
         const italic = doc.state.model.emphasisOver(ar, c.parent, c.region, here, here, .italic) catch false;
         if (italic) {
@@ -1460,7 +1460,7 @@ fn pulse() f32 {
 /// Keeps the canvas redrawing about 25 times a second while something on
 /// it moves.
 pub fn animate() void {
-    const id = flow_edit.canvas_id orelse return;
+    const id = flow_view.caret.canvas_id orelse return;
     if (dvui.timerDoneOrNone(id)) dvui.timer(id, 40_000);
 }
 
@@ -1617,11 +1617,11 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
     // Groups: a tie along the foot of the row (or the side of the column)
     // from each item to the next one it is bound to.
     for (placed.items, 0..) |it, k| {
-        const item = flow_edit.modelItem(pi, it) orelse continue;
+        const item = flow_view.modelItem(pi, it) orelse continue;
         if (k + 1 >= placed.items.len) break;
         const nx = placed.items[k + 1];
         if (nx.region != it.region or !nx.flow_parent.eql(it.flow_parent) or nx.segment != it.segment) continue;
-        _ = flow_edit.modelItem(pi, nx) orelse continue;
+        _ = flow_view.modelItem(pi, nx) orelse continue;
         _ = item;
         const r = doc.state.model.regionsIn(it.flow_parent)[it.region];
         // Bound by hand, or a letter tile to its word.
@@ -1640,7 +1640,7 @@ pub fn drawFlowMarks(area: dvui.Rect.Physical, pi: Parent, placed: *const layout
         dvui.Path.stroke(.{ .points = &.{ mapPx(area, tm, p0), mapPx(area, tm, p1) } }, .{ .thickness = 2 * px, .color = .{ .color = app.colors.select.opacity(0.7) } });
     }
     for (placed.items) |it| {
-        const what = (flow_edit.modelItem(pi, it) orelse continue).what;
+        const what = (flow_view.modelItem(pi, it) orelse continue).what;
         const r = doc.state.model.regionsIn(it.flow_parent)[it.region];
         if (what != .hard_break and what != .paragraph and !(what == .run and what.run.content.len == 0)) continue;
         const ft = for (placed.tracks) |t| {
@@ -1759,7 +1759,7 @@ pub fn moveTrackArrow(arrow: Arrow) void {
         app.tell("Rows keep an even pitch: move a row along, or set paragraph spacing. ");
         return;
     }
-    const pt = flow_edit.placedTrack(t.parent, t.region, t.row) orelse return;
+    const pt = flow_view.placedTrack(t.parent, t.region, t.row) orelse return;
     const o = pt.origin;
     _ = app.actM(app.mergeKey(.{ "bend", pt.parent, pt.member, t.row }), .bendPath, .{ pt.parent, pt.member, o.across, o.along + along, o.across }) catch {
         app.tell("It did not move. ");
@@ -1784,7 +1784,7 @@ fn moveTrackKey(code: dvui.enums.Key) bool {
 /// plain words: "0.25 u up · 1.5 u left" (a row) or "1 u right · 0.5 u
 /// down" (a column).
 pub fn trackWhere(buf: []u8, pi: Parent, region: usize, t: usize) []const u8 {
-    const pt = flow_edit.placedTrack(pi, region, t) orelse return "";
+    const pt = flow_view.placedTrack(pi, region, t) orelse return "";
     const o = pt.origin;
     const member = doc.state.model.regionsIn(pt.parent)[pt.member];
     // Straight on from its track's origin, one thickness each.

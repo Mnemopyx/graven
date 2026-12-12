@@ -10,9 +10,7 @@ const keymap = @import("keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 const ui_labels = @import("labels.zig");
-const sheet_view = @import("sheet_view.zig");
-const flow_view = @import("flow_view.zig");
-const flow_edit = @import("flow_edit.zig");
+const sheet_view = @import("sheet/root.zig");
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const app = @import("main.zig");
@@ -21,6 +19,7 @@ const sketch_mode = @import("sketch_mode.zig");
 const canvas_select = @import("canvas_select.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const canvas_dims = @import("canvas_dims.zig");
+const flow_view = @import("flow/root.zig");
 
 /// The Browser's modes, atop it in developer mode: the document's tree, or
 /// the inspector (the owner, 2026-12-05: the inspector is the Browser's
@@ -521,7 +520,7 @@ fn parentChildren(pi: Parent, d: usize) void {
         for (doc.state.model.regionsIn(pi), 0..) |region, ri| {
             // The rows lying in it; in a thread, numbered through the
             // thread's flow, and named by their place in this track.
-            const here = flow_edit.tracksIn(pi, ri);
+            const here = flow_view.tracksIn(pi, ri);
             // A track is one line: its keys straight under it, no row.
             const one = region.kind == .track;
             const has = if (one) for (here) |pt| {
@@ -539,7 +538,7 @@ fn parentChildren(pi: Parent, d: usize) void {
                 for (placed_items) |it| {
                     if (!it.flow_parent.eql(pt.flow_parent) or it.region != flow_ri or it.segment != rowi) continue;
                     // Blanks, runs and breaks are not things to select here.
-                    const id = (flow_edit.modelItem(pi, it) orelse continue).tileOf() orelse continue;
+                    const id = (flow_view.modelItem(pi, it) orelse continue).tileOf() orelse continue;
                     if (doc.state.model.proto(doc.state.model.tileConst(id).prototype).spacer) continue;
                     const t = doc.state.model.tileConst(id);
                     const tracks = doc.state.model.prototypeOf(id).tracks;
@@ -562,7 +561,7 @@ fn parentChildren(pi: Parent, d: usize) void {
 fn segmentFilled(pi: Parent, pt: layout.place.PlacedTrack) bool {
     const placed_items: []const layout.place.PlacedItem = if (app.placedOf(pi)) |pl_| pl_.items else &.{};
     for (placed_items) |it| {
-        if (it.flow_parent.eql(pt.flow_parent) and it.region == pt.region and it.segment == pt.track and !flow_edit.isBreak(pi, it)) return true;
+        if (it.flow_parent.eql(pt.flow_parent) and it.region == pt.region and it.segment == pt.track and !flow_view.isBreak(pi, it)) return true;
     }
     return false;
 }
@@ -676,7 +675,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
                     return open;
                 },
                 .flow => |fid| {
-                    flow_view.open_flow_pending = fid;
+                    flow_view.view.open_flow_pending = fid;
                     dvui.refresh(null, @src(), null);
                     return open;
                 },

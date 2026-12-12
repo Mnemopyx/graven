@@ -7,10 +7,10 @@ const kact = keymap.act;
 const geom = layout.geom;
 const TileId = layout.TileId;
 const Parent = layout.model.Parent;
-const flow_edit = @import("flow_edit.zig");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
 const tracks_edit = @import("tracks_edit.zig");
+const flow_view = @import("flow/root.zig");
 
 /// Set when a new run wants the expression line to take the keyboard.
 pub var focus_expression = false;
@@ -39,7 +39,7 @@ pub fn equationEdited() ?@TypeOf(doc.equation_edit.?) {
 /// The equation at or around the cursor: the one it is in, else the one
 /// just before it, else the one just after it; with the cursor's offset in
 /// its markup.
-pub fn equationAtCursor(c: flow_edit.TrackCursor) ?struct { item: usize, offset: u32 } {
+pub fn equationAtCursor(c: flow_view.TrackCursor) ?struct { item: usize, offset: u32 } {
     const items = doc.state.model.flowItems(c.parent, c.region);
     const isEq = struct {
         fn f(its: []const layout.model.Item, i: usize) bool {
@@ -60,7 +60,7 @@ pub fn leaveEquation(to_flow: bool) void {
         return;
     };
     doc.equation_edit = null;
-    flow_edit.typing_seq += 1;
+    flow_view.edit.typing_seq += 1;
     doc.state.status = "";
     const content = doc.state.model.flowItems(e.parent, e.region)[e.item].what.run.content;
     // Empty: nothing typed (an equation of empty slots stays).
@@ -113,7 +113,7 @@ pub fn tabEquation(back: bool) void {
     doc.track_cursor.?.index = eq.item;
     doc.track_cursor.?.offset = to;
     doc.flow_anchor = null;
-    flow_edit.typing_seq += 1;
+    flow_view.edit.typing_seq += 1;
 }
 
 // Editing an equation on the canvas -------------------------------------------
@@ -397,7 +397,7 @@ fn eqPlaces(a: std.mem.Allocator, src: []const u8, math: bool) []u32 {
 /// The text run whose math (between dollars) the flow cursor is in, or
 /// just after (past its closing $, or at the start of the item after a run
 /// ending in math), with the caret's place in that run's source.
-fn inlineMathAt(c: flow_edit.TrackCursor) ?struct { item: usize, offset: u32 } {
+fn inlineMathAt(c: flow_view.TrackCursor) ?struct { item: usize, offset: u32 } {
     const items = doc.state.model.flowItems(c.parent, c.region);
     const isText = struct {
         fn f(its: []const layout.model.Item, i: usize) bool {
@@ -438,10 +438,10 @@ pub fn enterEquation() void {
         item = eq.item;
         offset = eq.offset;
     } else {
-        _ = flow_edit.deleteFlowSelection();
+        _ = flow_view.deleteFlowSelection();
         const cc = doc.track_cursor orelse return;
-        const style = flow_edit.typingStyle(cc.parent, cc.region) orelse return;
-        item = app.act(.insertEquation, .{ cc.parent, cc.region, flow_edit.flowPos(cc), style }) catch return;
+        const style = flow_view.typingStyle(cc.parent, cc.region) orelse return;
+        item = app.act(.insertEquation, .{ cc.parent, cc.region, flow_view.flowPos(cc), style }) catch return;
     }
     doc.flow_anchor = null;
     doc.canvas_eq = .{ .target = .{ .run = .{ .parent = c.parent, .region = c.region, .item = item } }, .math = true, .offset = offset };
@@ -472,7 +472,7 @@ pub fn leaveCanvasEquation() void {
     const content = eqContent(q);
     doc.canvas_eq = null;
     doc.state.status = "";
-    flow_edit.typing_seq += 1;
+    flow_view.edit.typing_seq += 1;
     const src = content orelse return;
     const r = switch (q.target) {
         .run => |r| r,

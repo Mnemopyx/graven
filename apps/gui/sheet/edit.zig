@@ -1,0 +1,348 @@
+const std = @import("std");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const app = @import("../main.zig");
+const doc = @import("../doc.zig");
+const SheetBlock = layout.sheet.block.Block;
+const sheet_style = layout.sheet.style;
+const calc_ = layout.sheet.calc;
+const links = @import("links.zig");
+const select = @import("select.zig");
+const view = @import("view.zig");
+
+/// Commits block `b` to sheet `id`; `key` joins it to the step before
+/// with the same key (typing into one cell).
+fn commitBlock(id: layout.model.ObjectId, b: *const SheetBlock, key: ?u64) layout.history.Error!void {
+    if (b.empty()) return;
+    if (key) |k| {
+        _ = try app.actM(k, .applySheetBlock, .{ id, b.edits.items });
+    } else try app.act(.applySheetBlock, .{ id, b.edits.items });
+}
+
+/// One grid cell's text (A1 = 0, 0; past the grid, it grows), as a block
+/// of one edit.
+pub fn setCellText(id: layout.model.ObjectId, row: usize, col: usize, text: []const u8, key: ?u64) layout.history.Error!void {
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    try b.setCell(row, col, text);
+    try commitBlock(id, &b, key);
+}
+
+/// Every cell of the block chosen emptied: one block, one step.
+pub fn sheetClear() void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    if (sh.readOnly()) {
+        doc.state.status = "A built-in sheet is read-only: make an editable copy to clear its cells. ";
+        return;
+    }
+    const g = select.sheetBlock(sh) orelse return;
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    for (g.row..@min(g.row + g.rows, sh.gridRows())) |r| for (g.col..@min(g.col + g.cols, sh.gridCols())) |c| {
+        if (sh.covered(r, c) or sh.gridCell(r, c).len == 0) continue;
+        // A row's name naming a key or a text holder stays: emptied, it
+        // would unname what it drives.
+        if (c == 0 and r > 0 and links.sheetRowLink(si, r - 1) != null) continue;
+        b.setCell(r, c, "") catch return;
+    };
+    commitBlock(id, &b, null) catch {};
+}
+
+/// `key: typed` on `t`, as a block of one edit; "none" (or nothing)
+/// clears it. A value its key's contract does not read is refused.
+pub fn setStyle(id: layout.model.ObjectId, t: sheet_style.Target, key: []const u8, typed: []const u8) void {
+    const v0 = std.mem.trim(u8, typed, " ");
+    const v = if (std.ascii.eqlIgnoreCase(v0, "none")) "" else v0;
+    if (v.len > 0 and !sheet_style.accepts(key, v)) {
+        doc.state.status = "That value does not read as the property takes it. ";
+        return;
+    }
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    b.setStyle(t, key, v) catch return;
+    commitBlock(id, &b, null) catch {};
+}
+
+/// Merges the block selected (0: into one cell, 1: each row on its own);
+/// a merged cell chosen alone (2, or 0 on one): unmerged. The selection
+/// then the merged cell's first.
+pub fn sheetMerge(how: i32) void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    if (sh.readOnly()) {
+        doc.state.status = "A built-in sheet is read-only: make an editable copy to merge its cells. ";
+        return;
+    }
+    const g = select.usedBlock(sh) orelse return;
+    const lone = sh.mergeAt(g.row, g.col) != null and (std.meta.eql(sh.mergeAt(g.row, g.col).?, g));
+    if (how == 2 or (how == 0 and lone)) {
+        var b: SheetBlock = .init(dvui.currentWindow().arena());
+        b.add(.{ .unmerge = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols } }) catch return;
+        commitBlock(id, &b, null) catch {};
+    } else {
+        if (g.rows * g.cols < 2) {
+            doc.state.status = "Choose more than one cell to merge (Shift+click or Shift+arrows). ";
+            return;
+        }
+        var b: SheetBlock = .init(dvui.currentWindow().arena());
+        b.add(.{ .merge = .{ .row = g.row, .col = g.col, .rows = g.rows, .cols = g.cols, .across = how == 1 } }) catch return;
+        commitBlock(id, &b, null) catch {};
+    }
+    doc.sheet_sel = .{ .sheet = id, .row = g.row, .col = g.col };
+}
+
+/// The cell being edited: its text as typed so far (committed when the
+/// edit ends, dropped by Escape), and whether it began by typing over the
+/// cell (Left and Right then end it and move: a spreadsheet's enter mode)
+/// or by F2, a click or the input line (they move the caret: edit mode).
+const Draft = struct {
+    sheet: layout.model.ObjectId,
+    row: usize,
+    col: usize,
+    typed: bool,
+    len: usize = 0,
+    buf: [1024]u8 = undefined,
+
+    pub fn text(d: *const Draft) []const u8 {
+        return d.buf[0..d.len];
+    }
+
+    pub fn set(d: *Draft, t: []const u8) void {
+        d.len = @min(t.len, d.buf.len);
+        @memcpy(d.buf[0..d.len], t[0..d.len]);
+    }
+};
+
+pub var draft: ?Draft = null;
+
+/// Whether a cell is being edited (the keymap's `sheet.edit` mode).
+pub var sheet_editing: bool = false;
+
+/// Cells copied (Ctrl+C): where from, and their text as written, so a
+/// paste here moves formulas' addresses (the clipboard gets the values
+/// shown, tab-separated, for other programs).
+var clip: struct { sheet: layout.model.ObjectId = .none, row: usize = 0, col: usize = 0, rows: usize = 0, cols: usize = 0, cells: std.ArrayList([]const u8) = .empty, tsv: std.ArrayList(u8) = .empty } = .{};
+
+/// The selected cell's text as written (a merged cell's first).
+pub fn selText(sh: *const layout.model.LegendSheet) []const u8 {
+    return sh.gridCell(doc.sheet_sel.row, doc.sheet_sel.col);
+}
+
+/// Starts editing the selected cell: with its text (F2, a click, the
+/// input line), or afresh with `typed` (typing over it).
+pub fn startEdit(typed: ?[]const u8) void {
+    if (sheetReadOnly()) {
+        app.tell("A built-in sheet is read-only: Make an editable copy in its properties to change it. ");
+        return;
+    }
+    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
+    var d: Draft = .{ .sheet = doc.sheet_sel.sheet, .row = doc.sheet_sel.row, .col = doc.sheet_sel.col, .typed = typed != null };
+    d.set(typed orelse selText(&doc.state.model.sheets.items[si]));
+    draft = d;
+    sheet_editing = true;
+    view.sheet_focus_for = 0;
+    select.sheet_reveal = true;
+}
+
+/// Ends the edit, its text given to the cell (one step); a row's name
+/// renames what the row names.
+pub fn commitDraft() void {
+    const d = draft orelse return;
+    draft = null;
+    sheet_editing = false;
+    view.sheet_focus_for = 0;
+    const si = doc.state.model.sheetIndex(d.sheet) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    const t = d.text();
+    if (std.mem.eql(u8, sh.gridCell(d.row, d.col), t)) return;
+    // A row's name may be emptied only where it names nothing.
+    if (d.col == 0 and d.row > 0 and std.mem.trim(u8, t, " ").len == 0 and links.sheetRowLink(si, d.row - 1) != null) return;
+    const a = dvui.currentWindow().arena();
+    setCellText(d.sheet, d.row, d.col, a.dupe(u8, t) catch return, null) catch |err| {
+        app.tell(if (err == error.DuplicateDesignator) "That name is another key's: the row keeps its own. " else "The cell was not changed. ");
+    };
+}
+
+/// Drops the edit: the cell keeps what it held (Escape).
+pub fn cancelDraft() void {
+    draft = null;
+    sheet_editing = false;
+    view.sheet_focus_for = 0;
+}
+
+/// Typing on a shown cell: it is edited afresh, with what was typed.
+pub fn sheetEditWith(typed: []const u8) void {
+    startEdit(typed);
+}
+
+/// Copies the block chosen (Ctrl+C): its cells as written kept here, the
+/// values shown on the clipboard, a row a line, cells split by tabs.
+pub fn sheetCopy() void {
+    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    const g = select.usedBlock(sh) orelse return;
+    const al = doc.state.gpa;
+    for (clip.cells.items) |t| al.free(t);
+    clip.cells.clearRetainingCapacity();
+    clip.tsv.clearRetainingCapacity();
+    clip.sheet = sh.id;
+    clip.row = g.row;
+    clip.col = g.col;
+    clip.rows = g.rows;
+    clip.cols = g.cols;
+    for (g.row..g.row + g.rows) |r| {
+        for (g.col..g.col + g.cols) |c| {
+            const t = sh.gridCell(r, c);
+            clip.cells.append(al, al.dupe(u8, t) catch "") catch return;
+            var fb: [64]u8 = undefined;
+            const shown = if (calc_.isFormula(t)) doc.state.model.sheetFormulaShown(si, r, c, &fb) orelse t else t;
+            if (c > g.col) clip.tsv.append(al, '\t') catch {};
+            for (shown) |ch| clip.tsv.append(al, if (ch == '\t' or ch == '\n') ' ' else ch) catch {};
+        }
+        clip.tsv.append(al, '\n') catch {};
+    }
+    dvui.clipboardTextSet(clip.tsv.items);
+    doc.state.status = "Copied. ";
+}
+
+/// Copies the block chosen and empties it (Ctrl+X).
+pub fn sheetCut() void {
+    sheetCopy();
+    sheetClear();
+}
+
+/// Pastes at the selected cell (Ctrl+V): what was copied here as written,
+/// formulas' addresses moved by as far as it moved; else the clipboard's
+/// text, a row a line, cells split by tabs. One step.
+pub fn sheetPaste() void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    if (doc.state.model.sheets.items[si].readOnly()) return startEdit(null);
+    commitDraft();
+    const a = dvui.currentWindow().arena();
+    const r0 = doc.sheet_sel.row;
+    const c0 = doc.sheet_sel.col;
+    var b: SheetBlock = .init(a);
+    const text = dvui.clipboardText();
+    if (clip.cells.items.len > 0 and std.mem.eql(u8, std.mem.trimEnd(u8, text, "\r\n"), std.mem.trimEnd(u8, clip.tsv.items, "\n"))) {
+        const dr = @as(i64, @intCast(r0)) - @as(i64, @intCast(clip.row));
+        const dc = @as(i64, @intCast(c0)) - @as(i64, @intCast(clip.col));
+        for (0..clip.rows) |r| for (0..clip.cols) |c| {
+            const t = calc_.shiftRefs(a, clip.cells.items[r * clip.cols + c], dr, dc) catch return;
+            b.setCell(r0 + r, c0 + c, t) catch return;
+        };
+        doc.sheet_sel.anchor = .{ r0 + clip.rows - 1, c0 + clip.cols - 1 };
+    } else {
+        var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, text, "\r\n"), '\n');
+        var r: usize = 0;
+        var wide: usize = 1;
+        while (lines.next()) |ln| : (r += 1) {
+            var cells = std.mem.splitScalar(u8, std.mem.trimEnd(u8, ln, "\r"), '\t');
+            var c: usize = 0;
+            while (cells.next()) |t| : (c += 1) b.setCell(r0 + r, c0 + c, a.dupe(u8, t) catch return) catch return;
+            wide = @max(wide, c);
+        }
+        if (r > 1 or wide > 1) doc.sheet_sel.anchor = .{ r0 + r - 1, c0 + wide - 1 };
+    }
+    commitBlock(id, &b, null) catch {};
+}
+
+/// Fills the block chosen from its first row down (0, Ctrl+D) or its
+/// first column right (1, Ctrl+R): formulas' addresses moved. A single
+/// cell takes the cell above it, or left of it.
+pub fn sheetFill(how: i32) void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    if (sh.readOnly()) return;
+    commitDraft();
+    var g = select.sheetBlock(sh) orelse return;
+    if (g.rows >= select.sheet_max_rows) g.rows = @intCast(sh.gridRows() -| g.row);
+    if (g.cols >= select.sheet_max_cols) g.cols = @intCast(sh.gridCols() -| g.col);
+    const a = dvui.currentWindow().arena();
+    var b: SheetBlock = .init(a);
+    if (how == 0) {
+        const single = g.rows == 1;
+        if (single and g.row == 0) return;
+        const from = if (single) g.row - 1 else g.row;
+        for (g.col..g.col + g.cols) |c| for (from + 1..g.row + g.rows) |r| {
+            b.setCell(r, c, calc_.shiftRefs(a, sh.gridCell(from, c), @intCast(r - from), 0) catch return) catch return;
+        };
+    } else {
+        const single = g.cols == 1;
+        if (single and g.col == 0) return;
+        const from = if (single) g.col - 1 else g.col;
+        for (g.row..g.row + g.rows) |r| for (from + 1..g.col + g.cols) |c| {
+            b.setCell(r, c, calc_.shiftRefs(a, sh.gridCell(r, from), 0, @intCast(c - from)) catch return) catch return;
+        };
+    }
+    commitBlock(id, &b, null) catch {};
+}
+
+/// The fill handle dragged from the block chosen to cell `to` (down or
+/// right of it): each line of the block carried on: numbers (two or more,
+/// no formulas) as a series of the same step, anything else copied over
+/// and over, formulas' addresses moved.
+pub fn fillTo(to: [2]usize) void {
+    const id = doc.sheet_sel.sheet;
+    const si = doc.state.model.sheetIndex(id) orelse return;
+    const sh = &doc.state.model.sheets.items[si];
+    if (sh.readOnly()) return;
+    const g = select.sheetBlock(sh) orelse return;
+    const down = to[0] >= g.row + g.rows;
+    const right = !down and to[1] >= g.col + g.cols;
+    if (!down and !right) return;
+    const a = dvui.currentWindow().arena();
+    var b: SheetBlock = .init(a);
+    const n = if (down) g.rows else g.cols;
+    const lines = if (down) g.cols else g.rows;
+    const end = if (down) to[0] + 1 - g.row else to[1] + 1 - g.col;
+    for (0..lines) |li| {
+        const at = struct {
+            fn f(gg: layout.model.CellMerge, dn: bool, l: usize, k: usize) [2]usize {
+                return if (dn) .{ gg.row + k, gg.col + l } else .{ gg.row + l, gg.col + k };
+            }
+        }.f;
+        // A series: two or more numbers, nothing else.
+        var xs: [64]f64 = undefined;
+        var series = n >= 2 and n <= xs.len;
+        if (series) for (0..n) |k| {
+            const p = at(g, down, li, k);
+            xs[k] = std.fmt.parseFloat(f64, std.mem.trim(u8, sh.gridCell(p[0], p[1]), " ")) catch {
+                series = false;
+                break;
+            };
+        };
+        const step = if (series) (xs[n - 1] - xs[0]) / @as(f64, @floatFromInt(n - 1)) else 0;
+        for (n..end) |k| {
+            const p = at(g, down, li, k);
+            if (series) {
+                const v = xs[n - 1] + step * @as(f64, @floatFromInt(k - n + 1));
+                b.setCell(p[0], p[1], std.fmt.allocPrint(a, "{d}", .{@round(v * 1e9) / 1e9}) catch return) catch return;
+            } else {
+                const src = at(g, down, li, k % n);
+                const t = calc_.shiftRefs(a, sh.gridCell(src[0], src[1]), @as(i64, @intCast(p[0])) - @as(i64, @intCast(src[0])), @as(i64, @intCast(p[1])) - @as(i64, @intCast(src[1]))) catch return;
+                b.setCell(p[0], p[1], t) catch return;
+            }
+        }
+    }
+    commitBlock(id, &b, null) catch {};
+    doc.sheet_sel.anchor = if (down) .{ to[0], g.col + g.cols - 1 } else .{ g.row + g.rows - 1, to[1] };
+    doc.sheet_sel.row = g.row;
+    doc.sheet_sel.col = g.col;
+}
+
+/// `key: value` (a size in points) on `t`, joined with the step before
+/// under the same `key_parts` (one undo step for a drag).
+pub fn setStyleKeyed(id: layout.model.ObjectId, t: sheet_style.Target, key: []const u8, pt: f32, key_parts: anytype) void {
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    const v = std.fmt.allocPrint(dvui.currentWindow().arena(), "{d}", .{@round(pt * 10) / 10}) catch return;
+    b.setStyle(t, key, v) catch return;
+    commitBlock(id, &b, app.mergeKey(key_parts)) catch {};
+}
+
+/// Whether the selected cell's sheet is a built-in's read-only copy.
+fn sheetReadOnly() bool {
+    const si = doc.state.model.sheetIndex(doc.sheet_sel.sheet) orelse return false;
+    return doc.state.model.sheets.items[si].readOnly();
+}

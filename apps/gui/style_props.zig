@@ -9,11 +9,11 @@ const display = @import("display.zig");
 const accepted = @import("fields.zig");
 const ui_labels = @import("labels.zig");
 const i18n = @import("i18n.zig");
-const flow_view = @import("flow_view.zig");
 const eq_edit = @import("eq_edit.zig");
 const Parent = layout.model.Parent;
 const app = @import("main.zig");
 const doc = @import("doc.zig");
+const flow_view = @import("flow/root.zig");
 
 pub fn trackFlowProperties(pi: Parent, ri: usize) !void {
     const region = doc.state.model.regionsIn(pi)[ri];

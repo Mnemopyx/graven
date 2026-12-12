@@ -11,7 +11,7 @@ of its destination file (made when missing).
 
 Then every file involved is rewritten: an identifier naming a top-level
 declaration that now lives in another file is qualified with that file's
-alias (`app` for the source file, the file's stem otherwise), its import
+alias (`app` for main.zig as the source, the file's stem otherwise), its import
 added at the top, and the declaration made `pub`. Zig forbids shadowing a
 top-level name, so a bare identifier that matches one is that one, except
 after `.` (a field or enum literal) or before `:` (a field, a label).
@@ -165,7 +165,8 @@ def rel_import(from_file, to_file):
 
 def main():
     src_path, plan_path = sys.argv[1], sys.argv[2]
-    src_alias = 'app'
+    # `app` for main.zig (what the moved files call it), else the stem.
+    src_alias = 'app' if os.path.basename(src_path) == 'main.zig' else alias_of(src_path)
     plan = []
     for line in open(plan_path):
         line = line.split('#')[0].strip()

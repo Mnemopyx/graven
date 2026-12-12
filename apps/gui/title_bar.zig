@@ -14,12 +14,12 @@ const kact = keymap.act;
 const kmode = keymap.mode;
 const bg_grid = @import("grid.zig");
 const ui_labels = @import("labels.zig");
-const sheet_view = @import("sheet_view.zig");
-const flow_edit = @import("flow_edit.zig");
+const sheet_view = @import("sheet/root.zig");
 const browser_pane = @import("browser_pane.zig");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
 const canvas_grids = @import("canvas_grids.zig");
+const flow_view = @import("flow/root.zig");
 
 /// The title bar's rectangle and the controls on it, in physical pixels,
 /// from the last frame: the hit test reads them.
@@ -369,7 +369,7 @@ fn menu() ?dvui.App.Result {
         }
         // Text in a track, at the flow cursor.
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 90 });
-        const no_sel = doc.track_cursor == null or flow_edit.flowSelection() == null;
+        const no_sel = doc.track_cursor == null or flow_view.flowSelection() == null;
         if (menuAction("menu.text.edit.cut", null, "canvas.flow", kact("text.edit.cut"), 0, no_sel)) m.close();
         if (menuAction("menu.text.edit.copy", null, "canvas.flow", kact("text.edit.copy"), 0, no_sel)) m.close();
         if (menuAction("menu.text.edit.paste", null, "canvas.flow", kact("text.edit.paste"), 0, doc.track_cursor == null)) m.close();
@@ -388,7 +388,7 @@ fn menu() ?dvui.App.Result {
         // At the flow cursor: bold and italic, and letter case.
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 91 });
         const no_text = doc.track_cursor == null;
-        const no_sel = no_text or flow_edit.flowSelection() == null;
+        const no_sel = no_text or flow_view.flowSelection() == null;
         if (menuAction("menu.text.style.bold", null, "canvas.flow", kact("text.style.bold"), 0, no_text)) m.close();
         if (menuAction("menu.text.style.italic", null, "canvas.flow", kact("text.style.italic"), 0, no_text)) m.close();
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 92 });

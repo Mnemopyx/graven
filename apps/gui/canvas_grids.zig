@@ -8,9 +8,8 @@ const keymap = @import("keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
 const accepted = @import("fields.zig");
-const sheet_view = @import("sheet_view.zig");
+const sheet_view = @import("sheet/root.zig");
 const manufacture_view = @import("manufacture_view.zig");
-const flow_edit = @import("flow_edit.zig");
 const style_props = @import("style_props.zig");
 const doc = @import("doc.zig");
 const sketch_draw = @import("sketch_draw.zig");
@@ -23,6 +22,7 @@ const canvas_dims = @import("canvas_dims.zig");
 const canvas_select = @import("canvas_select.zig");
 const app = @import("main.zig");
 const tracks_edit = @import("tracks_edit.zig");
+const flow_view = @import("flow/root.zig");
 
 /// Whether the rulers are shown (a preference, `view.rulers`).
 pub var show_rulers: bool = false;
@@ -913,7 +913,7 @@ pub fn enterPanelEdit(pi: usize) void {
     doc.selection.clearRetainingCapacity();
     doc.track_cursor = null;
     doc.state.view.fit = app.panelBox(pi);
-    if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
+    if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     app.tell("Panel editing: click a grid point to place the stamp there, drag across points to span them. ");
 }
 
@@ -987,7 +987,7 @@ pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Phys
     }
     if (e.handled) return;
     if (e.evt == .key) {
-        if (!flow_edit.cursorKeysReach()) return;
+        if (!flow_view.cursorKeysReach()) return;
         const inv = keymap.match1(e, kmode("panel-edit")) orelse return;
         switch (inv.action) {
             kact("panel-edit.cancel") => {

@@ -4,7 +4,6 @@ const layout = @import("graven_layout");
 const icons = @import("icons.zig");
 const accepted = @import("fields.zig");
 const ui_labels = @import("labels.zig");
-const flow_edit = @import("flow_edit.zig");
 const doc = @import("doc.zig");
 const sketch_ops = @import("sketch_ops.zig");
 const sketch_palette = @import("sketch_palette.zig");
@@ -17,6 +16,7 @@ const canvas_pointer = @import("canvas_pointer.zig");
 const canvas_select = @import("canvas_select.zig");
 const app = @import("main.zig");
 const tracks_edit = @import("tracks_edit.zig");
+const flow_view = @import("flow/root.zig");
 
 /// The cap height of dimension text, logical pixels.
 pub const dim_cap: f32 = 9;
@@ -598,7 +598,7 @@ pub fn pathRegion() ?struct { parent: Parent, region: usize } {
     return switch (doc.state.context) {
         .region => |r| .{ .parent = r.parent, .region = r.region },
         // The track the row lies in (in a thread, not always the flow's).
-        .row => |r| if (flow_edit.placedTrack(r.parent, r.region, r.row)) |pt| .{ .parent = pt.parent, .region = pt.member } else .{ .parent = r.parent, .region = r.region },
+        .row => |r| if (flow_view.placedTrack(r.parent, r.region, r.row)) |pt| .{ .parent = pt.parent, .region = pt.member } else .{ .parent = r.parent, .region = r.region },
         else => null,
     };
 }
@@ -637,7 +637,7 @@ fn pathReach(pi: Parent, ri: usize) f64 {
     var reach = r.h;
     if (r.major() == .column) reach = r.w;
     for (r.path.items) |cp| reach = @max(reach, cp.across + 1);
-    if (flow_edit.segmentOrigin(pi, ri, flow_edit.segmentCount(pi, ri) -| 1)) |o| reach = @max(reach, o.across + 1);
+    if (flow_view.segmentOrigin(pi, ri, flow_view.segmentCount(pi, ri) -| 1)) |o| reach = @max(reach, o.across + 1);
     return reach;
 }
 

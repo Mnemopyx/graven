@@ -21,7 +21,7 @@ const gui = @import("main.zig");
 const api = gui.testing_api;
 const layout = @import("graven_layout");
 const process = layout.model.process;
-const sheet_view = @import("sheet_view.zig");
+const sheet_view = @import("sheet/root.zig");
 const wasm_widgets = @import("wasm_widgets.zig");
 
 const scratch = "/tmp/graven-gui-test";

@@ -7,7 +7,6 @@ const construction_style = @import("construction.zig");
 const keymap = @import("keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
-const flow_edit = @import("flow_edit.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const doc = @import("doc.zig");
 const geom = layout.geom;
@@ -20,6 +19,7 @@ const canvas_select = @import("canvas_select.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const canvas_dims = @import("canvas_dims.zig");
+const flow_view = @import("flow/root.zig");
 
 /// A press with Select on, nothing of the sketch under the pointer, and a
 /// track there: the sketch editor lets it go to the canvas.
@@ -42,7 +42,7 @@ pub fn sketchEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physica
     if (e.evt == .key) {
         // Keys reach the sketch only while the canvas has the keyboard (a
         // dimension's entry takes its own).
-        if (!flow_edit.cursorKeysReach()) return;
+        if (!flow_view.cursorKeysReach()) return;
         if (sketch_mode.sk_summary) {
             const inv = keymap.match1(e, kmode("sketch.summary")) orelse return;
             switch (inv.action) {
@@ -1686,7 +1686,7 @@ fn skDimEntry(area: dvui.Rect.Physical) void {
     te.deinit();
     if (close) {
         doc.sk_dim = null;
-        if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
+        if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     }
 }
 

@@ -8,7 +8,6 @@ const docviews = @import("views.zig");
 const i18n = @import("i18n.zig");
 const camera3d = @import("view3d/camera3d.zig");
 const samples = @import("samples.zig");
-const flow_edit = @import("flow_edit.zig");
 const style_props = @import("style_props.zig");
 const doc = @import("doc.zig");
 const geom = layout.geom;
@@ -25,6 +24,7 @@ const tracks_edit = @import("tracks_edit.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const canvas_dims = @import("canvas_dims.zig");
+const flow_view = @import("flow/root.zig");
 
 const skl = layout.model.sketch_;
 
@@ -498,7 +498,7 @@ pub fn enterSketchAt(index: usize, space: usize, at: geom.Point) void {
     doc.sk_an_rev = std.math.maxInt(u64);
     doc.selection.clearRetainingCapacity();
     doc.track_cursor = null;
-    if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
+    if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     app.tell("Sketch mode: draw from the palette; Tab locks the pointer; Enter shows the summary. ");
 }
 
