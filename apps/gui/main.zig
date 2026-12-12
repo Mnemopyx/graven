@@ -81,9 +81,7 @@ const test_api = @import("test_api.zig");
 const gen_objects = @import("gen_objects.zig");
 const sheet_view = @import("sheet/root.zig");
 const manufacture_view = @import("manufacture_view.zig");
-const flow_view = @import("flow_view.zig");
 const eq_edit = @import("eq_edit.zig");
-const flow_edit = @import("flow_edit.zig");
 const style_props = @import("style_props.zig");
 const browser_pane = @import("browser_pane.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
@@ -98,6 +96,7 @@ const canvas_grids = @import("canvas_grids.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
 const canvas_select = @import("canvas_select.zig");
 const tracks_edit = @import("tracks_edit.zig");
+const flow_view = @import("flow/root.zig");
 /// What the GUI tests drive Graven through (apps/gui/test_api.zig).
 pub const testing_api = test_api.testing_api;
 
@@ -3116,7 +3115,7 @@ fn update() !void {
     for (&view_slots) |*sl| if (sl.flat) |*f| f.reset(f.tol);
     // A selected row the flow no longer reaches gives way to its track.
     switch (doc.state.context) {
-        .row => |r| if (flow_edit.placedTrack(r.parent, r.region, r.row) == null and doc.state.model.hasParent(r.parent) and r.region < doc.state.model.regionsIn(r.parent).len) {
+        .row => |r| if (flow_view.placedTrack(r.parent, r.region, r.row) == null and doc.state.model.hasParent(r.parent) and r.region < doc.state.model.regionsIn(r.parent).len) {
             doc.state.context = .{ .region = .{ .parent = r.parent, .region = r.region } };
         },
         else => {},
@@ -3408,7 +3407,7 @@ var elements_log_opened = false;
 
 fn frame() !dvui.App.Result {
     keymap.beginFrame();
-    defer flow_edit.noteTextFocus();
+    defer flow_view.noteTextFocus();
     // The part a Browser click in another part asked for; then the active
     // view's part the current one (a part drawn in another view, or listed
     // in the Browser, was made current for that).
@@ -3472,8 +3471,8 @@ fn frame() !dvui.App.Result {
     // GRAVEN_FLOW=1: the workspace of the document's longest flow opened
     // (its galley), once; GRAVEN_FLOW=name: that flow's; =independent: the
     // longest made first-order (under Flows in the Browser), then opened.
-    if (!flow_view.env_flow_done and env_sheet_frames >= 5) {
-        flow_view.env_flow_done = true;
+    if (!flow_view.view.env_flow_done and env_sheet_frames >= 5) {
+        flow_view.view.env_flow_done = true;
         if (platform.env("GRAVEN_FLOW")) |which| {
             var best: ?layout.model.ObjectId = null;
             var most: usize = 0;
@@ -3491,7 +3490,7 @@ fn frame() !dvui.App.Result {
             if (best) |id| if (std.mem.eql(u8, which, "independent")) {
                 _ = act(.setFlowFirstOrder, .{ id, true }) catch {};
             };
-            flow_view.open_flow_pending = best;
+            flow_view.view.open_flow_pending = best;
         }
     }
     // GRAVEN_VIEW3D=1: the document's first plan opened in a manufacturing
@@ -3760,8 +3759,8 @@ fn frame() !dvui.App.Result {
         if (new_sketch_on) |pi| sketch_mode.newSketchOnFace(pi) else sketch_mode.newSketchInOwnSpace();
         new_sketch_on = null;
     }
-    if (flow_view.open_flow_pending) |id| {
-        flow_view.open_flow_pending = null;
+    if (flow_view.view.open_flow_pending) |id| {
+        flow_view.view.open_flow_pending = null;
         flow_view.openFlowSpace(id);
     }
     if (open_sketch_pending) |ski| {
@@ -3975,8 +3974,8 @@ fn frame() !dvui.App.Result {
     defer {
         digraphHint();
         keyChoiceHint();
-        flow_edit.caseHint();
-        flow_edit.caseOverlay();
+        flow_view.caseHint();
+        flow_view.caseOverlay();
         text_wanted = dvui.currentWindow().textInputRequested();
     }
 
@@ -5761,7 +5760,7 @@ pub fn runAction(inv: keymap.Invocation) bool {
         // A button's action given a key: its handler, on the context.
         else => {
             // The flow cursor's actions, from a menu: at the cursor.
-            if (doc.track_cursor != null and flow_edit.flowAction(inv)) {
+            if (doc.track_cursor != null and flow_view.flowAction(inv)) {
                 dvui.refresh(null, @src(), null);
                 return true;
             }
@@ -5827,7 +5826,7 @@ fn contextValid(c: Context) bool {
         .space => |si| si < m.spaces.items.len,
         .panel => |pi| pi < np,
         .region => |r| m.hasParent(r.parent) and r.region < m.regionsIn(r.parent).len,
-        .row => |r| m.hasParent(r.parent) and r.region < m.regionsIn(r.parent).len and r.row < flow_edit.segmentCount(r.parent, r.region),
+        .row => |r| m.hasParent(r.parent) and r.region < m.regionsIn(r.parent).len and r.row < flow_view.segmentCount(r.parent, r.region),
         .tile => |id| m.tileIndex(id) != null and !m.tileConst(id).removed,
         .art => |l| l.panel < np and l.index < m.panels.items[l.panel].art.items.len,
         .group => |g| m.group(g) != null,
@@ -6005,15 +6004,15 @@ fn loadPrefs() void {
     if (ps.get("sketch.auto_level_percent")) |v| if (tomlFloat(v)) |f| {
         sketch_mode.sk_auto.level_pct = std.math.clamp(f, 0, 50);
     };
-    if (ps.get("flow_editor.face")) |v| if (v == .string) if (v.string.len > 0 and v.string.len <= flow_view.flow_editor_face_buf.len) {
-        @memcpy(flow_view.flow_editor_face_buf[0..v.string.len], v.string);
-        flow_view.flow_editor_face = flow_view.flow_editor_face_buf[0..v.string.len];
+    if (ps.get("flow_editor.face")) |v| if (v == .string) if (v.string.len > 0 and v.string.len <= flow_view.view.flow_editor_face_buf.len) {
+        @memcpy(flow_view.view.flow_editor_face_buf[0..v.string.len], v.string);
+        flow_view.view.flow_editor_face = flow_view.view.flow_editor_face_buf[0..v.string.len];
     };
     if (ps.get("flow_editor.size_pt")) |v| if (tomlFloat(v)) |f| {
-        flow_view.flow_editor_pt = std.math.clamp(f, 6, 48);
+        flow_view.view.flow_editor_pt = std.math.clamp(f, 6, 48);
     };
     if (ps.get("flow_editor.markup")) |v| if (v == .string) if (std.meta.stringToEnum(layout.model.Markup, v.string)) |k| {
-        flow_view.flow_editor_markup = k;
+        flow_view.view.flow_editor_markup = k;
     };
     if (ps.get("ribbon.size")) |v| if (v == .string) if (std.meta.stringToEnum(RibbonSize, v.string)) |z| {
         ribbon_size = z;
@@ -6796,7 +6795,7 @@ pub fn applyTab(p: *ghost_pane.Pane, r: ghost_pane.TabResult) void {
     if (r == .none) return;
     const had = p.interactive();
     ghost_pane.apply(&all_panes, p, r);
-    if (had and !p.interactive()) if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
+    if (had and !p.interactive()) if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     dvui.refresh(null, @src(), null);
 }
 
@@ -6972,7 +6971,7 @@ pub fn exprTarget() ?ExprTarget {
     if (eq_edit.equationEdited()) |e| return .{ .run = .{ .parent = e.parent, .region = e.region, .item = e.item } };
     return switch (doc.state.context) {
         .tile => |id| if (exprTrackOf(id)) |tr| .{ .tile_track = .{ .tile = id, .track = tr } } else null,
-        .region => if (flow_edit.runAtCursor()) |r| .{ .run = .{ .parent = r.parent, .region = r.region, .item = r.item } } else null,
+        .region => if (flow_view.runAtCursor()) |r| .{ .run = .{ .parent = r.parent, .region = r.region, .item = r.item } } else null,
         else => null,
     };
 }
@@ -7074,7 +7073,7 @@ fn expressionLine() !void {
     };
     if (back_to_flow) {
         eq_edit.leaveEquation(true);
-        if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
+        if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
         dvui.refresh(null, @src(), null);
         return;
     }
@@ -7421,10 +7420,10 @@ fn frameEdit() void {
             };
         };
     } else if (doc.track_cursor) |c| {
-        const stops = flow_edit.flowStops(c.parent, c.region);
-        const at: ?struct { parent: Parent, segment: usize, along: f64 } = if (flow_edit.stopAt(stops, c.index, c.offset)) |k|
+        const stops = flow_view.flowStops(c.parent, c.region);
+        const at: ?struct { parent: Parent, segment: usize, along: f64 } = if (flow_view.stopAt(stops, c.index, c.offset)) |k|
             .{ .parent = stops[k].parent, .segment = stops[k].segment, .along = stops[k].along }
-        else if (flow_edit.cursorPlace(c)) |cp| .{ .parent = c.parent, .segment = cp.segment, .along = cp.along } else null;
+        else if (flow_view.cursorPlace(c)) |cp| .{ .parent = c.parent, .segment = cp.segment, .along = cp.along } else null;
         if (at) |a| if (placedOf(a.parent)) |pl| {
             var track: geom.Box = .empty;
             for (pl.tracks) |t| {
@@ -7690,7 +7689,7 @@ fn usesOf(a: std.mem.Allocator, ctx: Context) []Use {
 // never reveals: what is pointed at is in view.
 
 /// The context and the flow cursor, as one value to compare.
-const StepSig = struct { ctx: u64, cursor: ?flow_edit.TrackCursor, steps: usize };
+const StepSig = struct { ctx: u64, cursor: ?flow_view.TrackCursor, steps: usize };
 
 fn stepSignature() StepSig {
     return .{ .ctx = doc.state.context.key(), .cursor = doc.track_cursor, .steps = doc.hist.stepCount() };
@@ -7734,14 +7733,14 @@ fn revealStep(from: StepSig) void {
 
 /// The flow cursor's place on the worksheet: the bar across its segment,
 /// with a little room either side, as drawn by `drawCursor`.
-pub fn cursorBox(c: flow_edit.TrackCursor) ?geom.Box {
-    const stops = flow_edit.flowStops(c.parent, c.region);
+pub fn cursorBox(c: flow_view.TrackCursor) ?geom.Box {
+    const stops = flow_view.flowStops(c.parent, c.region);
     var stop_panel: ?Parent = null;
-    const at: struct { segment: usize, along: f64 } = if (flow_edit.stopAt(stops, c.index, c.offset)) |k| blk: {
+    const at: struct { segment: usize, along: f64 } = if (flow_view.stopAt(stops, c.index, c.offset)) |k| blk: {
         stop_panel = stops[k].parent;
         break :blk .{ .segment = stops[k].segment, .along = stops[k].along };
     } else blk: {
-        const p = flow_edit.cursorPlace(c) orelse return null;
+        const p = flow_view.cursorPlace(c) orelse return null;
         break :blk .{ .segment = p.segment, .along = p.along };
     };
     for (doc.state.solved.items, 0..) |*placed, k| {
@@ -8262,7 +8261,7 @@ pub fn activateView(to: u8) void {
     vl.select(to);
     // Keys go to the view now active.
     if (vl.views[to].kind == .canvas) {
-        if (flow_edit.canvas_id) |cid| dvui.focusWidget(cid, null, null);
+        if (flow_view.caret.canvas_id) |cid| dvui.focusWidget(cid, null, null);
     }
 }
 
@@ -9497,7 +9496,7 @@ fn canvas(active: bool, view: u8) void {
     // label, at the flow cursor it goes into the flow, and in an equation
     // or a tile's text edited on the canvas, into that: ask for text
     // input, which the backend sends only on request.
-    if (active and ((doc.state.context == .panel and doc.track_cursor == null) or doc.track_cursor != null or doc.canvas_eq != null) and !canvas_prompt and flow_edit.cursorKeysReach()) {
+    if (active and ((doc.state.context == .panel and doc.track_cursor == null) or doc.track_cursor != null or doc.canvas_eq != null) and !canvas_prompt and flow_view.cursorKeysReach()) {
         const ns_ = dvui.windowNaturalScale();
         dvui.wantTextInput(.{ .x = area.x / ns_, .y = area.y / ns_, .w = area.w / ns_, .h = area.h / ns_ });
     }
@@ -9998,7 +9997,7 @@ fn groupSelection() void {
     };
     doc.selection.clearRetainingCapacity();
     doc.state.context = .{ .group = g };
-    if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
+    if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
 }
 
 /// Moves (or copies) the selection to space `dest` (a new frame, fitted
@@ -10034,7 +10033,7 @@ fn transferSelection(dest: ?usize, copy: bool) void {
     doc.shown_space = target;
     doc.state.context = .{ .group = g };
     // The keyboard goes to the canvas, for the arrow keys.
-    if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
+    if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     const brought = arrived_size -| group_size;
     doc.state.status = std.fmt.bufPrint(&transfer_status_buf, "Arrived as one group{s}{s}: arrow keys move it into place.{s} ", .{
         if (brought > 0) ", with what is constrained to it" else "",
@@ -10719,7 +10718,7 @@ pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.pla
     // the context's track.
     const soft_region: ?usize = switch (doc.state.context) {
         .region => |r| if (r.parent.eql(pi)) r.region else null,
-        .row => |r| if (flow_edit.placedTrack(r.parent, r.region, r.row)) |pt| (if (pt.parent.eql(pi)) pt.member else null) else (if (r.parent.eql(pi)) r.region else null),
+        .row => |r| if (flow_view.placedTrack(r.parent, r.region, r.row)) |pt| (if (pt.parent.eql(pi)) pt.member else null) else (if (r.parent.eql(pi)) r.region else null),
         else => null,
     };
     for (0..doc.state.model.regionsIn(pi).len) |ri| {
@@ -13121,7 +13120,7 @@ fn updateModeStack() void {
         if (constrain_menu != null) push(&st, &n, kmode("canvas.constrain-menu"));
         if (canvas_pointer.constrain_objects_menu) push(&st, &n, kmode("canvas.constrain-objects"));
         if (doc.track_cursor != null) push(&st, &n, kmode("canvas.flow"));
-        if (doc.track_cursor != null and flow_edit.case_picker) push(&st, &n, kmode("canvas.flow.case-picker"));
+        if (doc.track_cursor != null and flow_view.cases.case_picker) push(&st, &n, kmode("canvas.flow.case-picker"));
         if (doc.canvas_eq) |q| {
             push(&st, &n, kmode("canvas.equation"));
             if (q.head != null) push(&st, &n, kmode("canvas.equation.head"));
@@ -13548,12 +13547,12 @@ fn arrowCode(d: keymap.Direction) dvui.enums.Key {
 fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
     // A tool waiting for the canvas: Add panel (a drag) or Add label (a click).
     const drawing = doc.state.tool != .select;
-    flow_edit.canvas_id = box.data().id;
+    flow_view.caret.canvas_id = box.data().id;
     if (canvas_focus_next) {
         canvas_focus_next = false;
         dvui.focusWidget(box.data().id, null, null);
     }
-    flow_edit.validateCursor();
+    flow_view.validateCursor();
     style_props.followLeading();
     const in_galley = flow_view.galleyShown();
     for (dvui.events()) |*e| {
@@ -13612,7 +13611,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         const sketch_key = doc.sketch_edit != null and keymap.match1(e, kmode("sketch")) != null;
         if (!sketch_key) if (keymap.match1(e, kmode("view"))) |inv| {
             if (inv.action == kact("view.pan-hold")) {
-                if (flow_edit.cursorKeysReach()) {
+                if (flow_view.cursorKeysReach()) {
                     space_pan = true;
                     pan_axis = null;
                     dvui.cursorSet(.hand);
@@ -13620,13 +13619,13 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     continue;
                 }
             } else if (inv.action == kact("view.zoom-hold")) {
-                if (flow_edit.cursorKeysReach()) {
+                if (flow_view.cursorKeysReach()) {
                     // A key repeating while held keeps the hold it began.
                     if (zoom_hold == null) zoom_hold = .{ .out = inv.arg == 1, .since = dvui.frameTimeNS() };
                     e.handle(@src(), box.data());
                     continue;
                 }
-            } else if ((inv.chorded or flow_edit.cursorKeysReach()) and runAction(inv)) {
+            } else if ((inv.chorded or flow_view.cursorKeysReach()) and runAction(inv)) {
                 e.handle(@src(), box.data());
                 continue;
             }
@@ -13683,7 +13682,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             continue;
         };
         // Ctrl+< and Ctrl+>: a level out or in, whatever is being edited.
-        if (!canvas_prompt and doc.sketch_edit == null and flow_edit.cursorKeysReach()) if (keymap.match1(e, kmode("canvas"))) |inv| {
+        if (!canvas_prompt and doc.sketch_edit == null and flow_view.cursorKeysReach()) if (keymap.match1(e, kmode("canvas"))) |inv| {
             // The ribbon's tools, each by its key; one with a drop runs on
             // release, its drop opening if the key is held.
             const an = keymap.R.actionName(inv.action);
@@ -13720,7 +13719,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         }
         // A selected track's arrow keys move it, while the canvas or the
         // palette has the keyboard.
-        if (doc.track_cursor == null and doc.state.context == .row and flow_edit.cursorKeysReach()) {
+        if (doc.track_cursor == null and doc.state.context == .row and flow_view.cursorKeysReach()) {
             if (canvasNudge(e)) |d| {
                 // A track's segment moves by its own step (Shift: four,
                 // a whole unit of a quarter-step track).
@@ -13745,7 +13744,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             if (!still) doc.canvas_eq = null;
         };
         // Ctrl+\ on a selected tile: its text edited on the canvas.
-        if (doc.canvas_eq == null and !canvas_prompt and flow_edit.cursorKeysReach() and doc.state.context == .tile) {
+        if (doc.canvas_eq == null and !canvas_prompt and flow_view.cursorKeysReach() and doc.state.context == .tile) {
             if (if (keymap.match1(e, kmode("canvas"))) |inv| inv.action == kact("canvas.tile.edit-text") else false) {
                 e.handle(@src(), box.data());
                 eq_edit.enterTileTrack(doc.state.context.tile);
@@ -13754,7 +13753,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             }
         }
         // Editing an equation on the canvas: its keys and its typing first.
-        if (doc.canvas_eq != null and !e.handled and !canvas_prompt and flow_edit.cursorKeysReach()) {
+        if (doc.canvas_eq != null and !e.handled and !canvas_prompt and flow_view.cursorKeysReach()) {
             // The head's keys first (when the caret is on a head), then
             // the equation's.
             const head_modes = [_]keymap.ModeId{ kmode("canvas.equation.head"), kmode("canvas.equation") };
@@ -13781,31 +13780,31 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         }
         // Typing at the flow cursor goes into the flow.
         // The text of a key taken by its place (a case picked by digit).
-        if (flow_edit.swallow_text) switch (e.evt) {
+        if (flow_view.edit.swallow_text) switch (e.evt) {
             .text => {
-                flow_edit.swallow_text = false;
+                flow_view.edit.swallow_text = false;
                 e.handle(@src(), box.data());
                 continue;
             },
-            .key => |k| if (k.action == .down and !flow_edit.isModifierKey(k.code)) {
-                flow_edit.swallow_text = false;
+            .key => |k| if (k.action == .down and !flow_view.isModifierKey(k.code)) {
+                flow_view.edit.swallow_text = false;
             },
             else => {},
         };
-        if (e.evt == .text and !e.handled and doc.track_cursor != null and !flow_edit.case_picker and !canvas_prompt and flow_edit.cursorKeysReach()) {
+        if (e.evt == .text and !e.handled and doc.track_cursor != null and !flow_view.cases.case_picker and !canvas_prompt and flow_view.cursorKeysReach()) {
             const txt = switch (e.evt.text.action) {
                 .value => |v| v.txt,
                 else => "",
             };
             if (txt.len > 0 and txt[0] >= ' ') {
                 e.handle(@src(), box.data());
-                if (flow_edit.caseSort(txt)) |sort| flow_edit.insertSort(sort) else flow_edit.typeIntoFlow(txt);
+                if (flow_view.caseSort(txt)) |sort| flow_view.insertSort(sort) else flow_view.typeIntoFlow(txt);
                 dvui.refresh(null, @src(), box.data().id);
                 continue;
             }
         }
         // A selected group: arrow keys move all of it 1 mm.
-        if (doc.state.context == .group and flow_edit.cursorKeysReach()) {
+        if (doc.state.context == .group and flow_view.cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveGroupKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -13813,7 +13812,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             }
         }
         // A selected image: arrow keys move it 1 mm.
-        if (doc.state.context == .image and flow_edit.cursorKeysReach()) {
+        if (doc.state.context == .image and flow_view.cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveImageKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -13821,7 +13820,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             }
         }
         // A chosen generated object: arrow keys move it by the nudge step.
-        if (doc.state.context == .generated and flow_edit.cursorKeysReach()) {
+        if (doc.state.context == .generated and flow_view.cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveGeneratedKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -13829,7 +13828,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             }
         }
         // A selected view: arrow keys move it 1 mm.
-        if (doc.state.context == .view and flow_edit.cursorKeysReach()) {
+        if (doc.state.context == .view and flow_view.cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveInsetKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -13838,7 +13837,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         }
         // Selected line art: arrow keys move it 1 mm, and the tracks under
         // it reflow.
-        if (doc.state.context == .art and flow_edit.cursorKeysReach()) {
+        if (doc.state.context == .art and flow_view.cursorKeysReach()) {
             if (if (canvasNudge(e)) |d| moveArtKey(arrowCode(d)) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -13849,14 +13848,14 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         // of the last Ctrl-click (Shift+Tab back), Esc empties it, and the
         // arrows move it.
         // Engagement: Tab locks onto the point the pointer engages.
-        if ((canvas_select.engage_n > 0 or doc.engage_lock != null) and canvas_select.engaging() and flow_edit.cursorKeysReach()) {
+        if ((canvas_select.engage_n > 0 or doc.engage_lock != null) and canvas_select.engaging() and flow_view.cursorKeysReach()) {
             if (if (keymap.match1(e, kmode("canvas.engage"))) |inv| canvas_pointer.engageAction(inv) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
                 continue;
             }
         }
-        if (doc.selection.items.len > 0 and doc.track_cursor == null and flow_edit.cursorKeysReach()) {
+        if (doc.selection.items.len > 0 and doc.track_cursor == null and flow_view.cursorKeysReach()) {
             if (if (keymap.match1(e, kmode("canvas.selection"))) |inv| canvas_select.selectionAction(inv) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
@@ -13865,29 +13864,29 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
         }
         // The flow cursor's keys, while the canvas or the palette has the
         // keyboard: never from a text entry.
-        if (doc.track_cursor != null and flow_edit.cursorKeysReach()) {
+        if (doc.track_cursor != null and flow_view.cursorKeysReach()) {
             // Choosing a case: its keys first; any other key ends it.
             const picker = [_]keymap.ModeId{ kmode("canvas.flow.case-picker"), kmode("canvas.flow") };
-            const in: []const keymap.ModeId = if (flow_edit.case_picker) &picker else picker[1..];
+            const in: []const keymap.ModeId = if (flow_view.cases.case_picker) &picker else picker[1..];
             const inv = keymap.match(e, in);
             // (A printable key's own key-down is left: its text follows;
             // so are the modifiers.)
             const ends = switch (e.evt) {
                 .text => true,
-                .key => |k| k.action == .down and !keymap.printable(k.code) and !flow_edit.isModifierKey(k.code),
+                .key => |k| k.action == .down and !keymap.printable(k.code) and !flow_view.isModifierKey(k.code),
                 else => false,
             };
-            if (flow_edit.case_picker and !e.handled and ends and (inv == null or !keymap.actionUnder(inv.?.action, "canvas.flow.case-picker"))) {
+            if (flow_view.cases.case_picker and !e.handled and ends and (inv == null or !keymap.actionUnder(inv.?.action, "canvas.flow.case-picker"))) {
                 // Typed characters search the cases' names.
                 if (e.evt == .text and inv == null) {
-                    if (e.evt.text.action == .value) flow_edit.caseQueryAdd(e.evt.text.action.value.txt);
+                    if (e.evt.text.action == .value) flow_view.caseQueryAdd(e.evt.text.action.value.txt);
                     e.handle(@src(), box.data());
                     dvui.refresh(null, @src(), box.data().id);
                     continue;
                 }
-                flow_edit.case_picker = false;
+                flow_view.cases.case_picker = false;
             }
-            if (if (inv) |v| flow_edit.flowAction(v) else false) {
+            if (if (inv) |v| flow_view.flowAction(v) else false) {
                 e.handle(@src(), box.data());
                 dvui.refresh(null, @src(), box.data().id);
                 continue;
@@ -14170,7 +14169,7 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
                     doc.state.press_consumed = true;
                     doc.last_click = null;
                     dvui.refresh(null, @src(), box.data().id);
-                } else if (doc.state.tool == .select and me.button.pointer() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !tracks_edit.selectionHandleAt(doc.state.view.toMm(area, me.p)) and flow_edit.textPress(doc.state.view.toMm(area, me.p), me.mod.shift())) {
+                } else if (doc.state.tool == .select and me.button.pointer() and !canvas_select.primaryMod(me.mod) and !canvas_select.engagingPoint() and !tracks_edit.selectionHandleAt(doc.state.view.toMm(area, me.p)) and flow_view.textPress(doc.state.view.toMm(area, me.p), me.mod.shift())) {
                     // Well inside a used segment of a text track: the text
                     // cursor there, typing (see "Clicking into text").
                     doc.state.press_consumed = true;
@@ -14220,9 +14219,9 @@ fn canvasEvents(box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
             },
             .motion => if (dvui.captured(box.data().id)) {
                 tracks_edit.noteDrag(me.p);
-                if (flow_edit.text_drag) {
+                if (flow_view.caret.text_drag) {
                     e.handle(@src(), box.data());
-                    flow_edit.textDragTo(doc.state.view.toMm(area, me.p));
+                    flow_view.textDragTo(doc.state.view.toMm(area, me.p));
                     dvui.refresh(null, @src(), box.data().id);
                 } else if (doc.dim_drag != null) {
                     e.handle(@src(), box.data());
@@ -14548,7 +14547,7 @@ fn parentObject(id: layout.model.ObjectId) ?layout.model.ObjectId {
 /// chosen since) empties the trail.
 pub const LevelBack = union(enum) {
     context: Context,
-    cursor: flow_edit.TrackCursor,
+    cursor: flow_view.TrackCursor,
     eq: eq_edit.CanvasEq,
 };
 fn levelPush(b: LevelBack) void {
@@ -14981,7 +14980,7 @@ fn pick(at: geom.Point) void {
     // cursor there at once; in the context's tracks, the cursor too;
     // anywhere else picks as usual.
     if (canvas_pointer.textTrackAt(at)) |t| doc.state.context = .{ .region = .{ .parent = t.parent, .region = t.region } };
-    if (flow_edit.cursorAt(at)) |c| {
+    if (flow_view.cursorAt(at)) |c| {
         doc.track_cursor = c;
         return;
     }
@@ -16128,20 +16127,20 @@ pub fn runButtonAction(inv: keymap.Invocation) bool {
             if (act(.addFlow, .{name})) |id| {
                 doc.state.context = .{ .flow = id };
                 // In the editor's markup language.
-                if (flow_view.flow_editor_markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, flow_view.flow_editor_markup }) catch {};
+                if (flow_view.view.flow_editor_markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, flow_view.view.flow_editor_markup }) catch {};
                 // Straight into its workspace, to be written.
-                flow_view.open_flow_pending = id;
+                flow_view.view.open_flow_pending = id;
                 dvui.refresh(null, @src(), null);
             } else |_| tell("The flow was not made. ");
         },
         kact("flow.remove") => flowRemove(),
         kact("flow.open") => switch (doc.state.context) {
             .flow => |id| {
-                flow_view.open_flow_pending = id;
+                flow_view.view.open_flow_pending = id;
                 dvui.refresh(null, @src(), null);
             },
             .region => |r| if (doc.state.model.trackFlow(r.parent, r.region)) |f| {
-                flow_view.open_flow_pending = f.id;
+                flow_view.view.open_flow_pending = f.id;
                 dvui.refresh(null, @src(), null);
             },
             else => return false,
@@ -16183,7 +16182,7 @@ fn regionMakeTracks() void {
         .region => |r| r,
         else => return,
     };
-    const placed_rows = flow_edit.tracksIn(r.parent, r.region);
+    const placed_rows = flow_view.tracksIn(r.parent, r.region);
     if (placed_rows.len == 0) return;
     const a = dvui.currentWindow().arena();
     const origins = a.alloc(geom.Point, placed_rows.len) catch return;
@@ -16728,7 +16727,7 @@ pub fn closeConstrainMenu() void {
     constrain_menu = null;
     const main_sw = dvui.currentWindow().data().id;
     dvui.focusSubwindow(main_sw, null);
-    if (flow_edit.canvas_id) |id| dvui.focusWidget(id, main_sw, null);
+    if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, main_sw, null);
 }
 
 /// The pop-up: Horizontal, Vertical, and Distance from… (a line already
@@ -17069,7 +17068,7 @@ const handlers_shell = [_]ButtonHandler{
                 .region => |r| r,
                 else => return,
             };
-            tell(if (flow_edit.fitRegion(r.parent, r.region)) "" else "The tracks already fit their content (or hold none). ");
+            tell(if (flow_view.fitRegion(r.parent, r.region)) "" else "The tracks already fit their content (or hold none). ");
         }
     }.f),
     handler("tool.construction-line", struct {
@@ -19144,7 +19143,7 @@ fn contextPrototype() ?layout.model.PrototypeId {
 
 /// The keyboard back to the canvas (after a palette button).
 fn focusCanvas() void {
-    if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
+    if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
 }
 
 /// The Add rows, Add columns or Add track tool, on or off.
@@ -19752,7 +19751,7 @@ fn properties() !void {
             if (region.style != null) {
                 if (flow_view.flowStyled(r.parent, r.region) == null) flow_view.leadingProps(r.parent, r.region);
             } else propText(asElement("track.pitch"), "{d:.2} mm", .{region.pitch}, 4);
-            if (!is_track) propText(elementLabel("track.rows", if (region.major() == .row) null else "Columns"), "{d}", .{flow_edit.tracksIn(r.parent, r.region).len}, 5);
+            if (!is_track) propText(elementLabel("track.rows", if (region.major() == .row) null else "Columns"), "{d}", .{flow_view.tracksIn(r.parent, r.region).len}, 5);
             const head = doc.state.model.threadHead(r.parent, r.region);
             const is_head = head.parent.eql(r.parent) and head.region == r.region;
             propText(asElement("track.items"), "{d}{s}", .{ doc.state.model.flowItems(head.parent, head.region).len, if (!is_head) " in its flow" else "" }, 8);
@@ -19774,7 +19773,7 @@ fn properties() !void {
             // A region's rows (or columns) as tracks of their own, where
             // they are now, its flow running on through them.
             if (!is_track) {
-                const placed_rows = flow_edit.tracksIn(r.parent, r.region);
+                const placed_rows = flow_view.tracksIn(r.parent, r.region);
                 var lb: [48]u8 = undefined;
                 const label = std.fmt.bufPrint(&lb, "Make tracks of its {d} {s}", .{ placed_rows.len, if (region.major() == .row) "rows" else "columns" }) catch "Make tracks";
                 if (placed_rows.len > 0) actionButton(@src(), "track.make-tracks", label, 0, .{ .expand = .horizontal, .id_extra = 134, .margin = .{ .y = 6 } });
@@ -19789,18 +19788,18 @@ fn properties() !void {
             if (!expr_first) try style_props.expressionProperties();
         },
         .row => |r| {
-            const pt = flow_edit.placedTrack(r.parent, r.region, r.row);
+            const pt = flow_view.placedTrack(r.parent, r.region, r.row);
             const member = if (pt) |x| x.member else r.region;
             const on = if (pt) |x| x.parent else r.parent;
             // A track that no longer exists shows nothing.
             if (!doc.state.model.hasParent(on) or member >= doc.state.model.regionsIn(on).len) return;
             const region = doc.state.model.regionsIn(on)[member];
-            propText(trackWord(region.major()), "{d} of {d} in {s}", .{ (if (pt) |x| x.local else r.row) + 1, flow_edit.tracksIn(on, member).len, region.name }, 1);
+            propText(trackWord(region.major()), "{d} of {d} in {s}", .{ (if (pt) |x| x.local else r.row) + 1, flow_view.tracksIn(on, member).len, region.name }, 1);
             var where_buf: [96]u8 = undefined;
             propText("Placed", "{s}", .{tracks_edit.trackWhere(&where_buf, r.parent, r.region, r.row)}, 2);
             var held: usize = 0;
-            for (flow_edit.flowItems(r.parent, r.region)) |it| {
-                if (it.segment == r.row and !flow_edit.isBreak(r.parent, it)) held += 1;
+            for (flow_view.flowItems(r.parent, r.region)) |it| {
+                if (it.segment == r.row and !flow_view.isBreak(r.parent, it)) held += 1;
             }
             propText("Items", "{d}", .{held}, 3);
         },
@@ -22781,7 +22780,7 @@ fn ghostFor(p: Parent, region: usize) ?[]const u8 {
 
 /// Tab in an empty ghosted track: the ghost becomes its content (one undo
 /// step; the owner, 2026-12-07).
-pub fn guideAcceptGhost(c: flow_edit.TrackCursor) bool {
+pub fn guideAcceptGhost(c: flow_view.TrackCursor) bool {
     const text = ghostFor(c.parent, c.region) orelse return false;
     const r = doc.state.model.regionsIn(c.parent)[c.region];
     const style = r.style orelse (labelStyle() catch return false);
@@ -23279,8 +23278,8 @@ fn startWorkspace(k: usize) void {
             const name = doc.state.model.freshName(&nb, .flows, "Flow");
             if (act(.addFlow, .{name})) |id| {
                 doc.state.context = .{ .flow = id };
-                if (flow_view.flow_editor_markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, flow_view.flow_editor_markup }) catch {};
-                flow_view.open_flow_pending = id;
+                if (flow_view.view.flow_editor_markup != .latex) doc.hist.join(&doc.state.model, .setFlowMarkup, .{ id, flow_view.view.flow_editor_markup }) catch {};
+                flow_view.view.open_flow_pending = id;
             } else |_| tell("The flow was not made. ");
         },
         2 => {

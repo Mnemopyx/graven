@@ -10,7 +10,6 @@ const kact = keymap.act;
 const kmode = keymap.mode;
 const elements = @import("elements.zig");
 const i18n = @import("i18n.zig");
-const flow_edit = @import("flow_edit.zig");
 const doc = @import("doc.zig");
 const sketch_draw = @import("sketch_draw.zig");
 const geom = layout.geom;
@@ -22,6 +21,7 @@ const Feature = layout.model.Feature;
 const canvas_select = @import("canvas_select.zig");
 const app = @import("main.zig");
 const tracks_edit = @import("tracks_edit.zig");
+const flow_view = @import("flow/root.zig");
 
 var spark_cursor: ?*dvui.backend.c.SDL_Cursor = null;
 
@@ -377,7 +377,7 @@ pub fn textTrackAt(at: geom.Point) ?struct { parent: Parent, region: usize } {
         const regions = doc.state.model.regionsIn(pi);
         for (pl.tracks) |t| {
             if (t.member >= regions.len or regions[t.member].style == null) continue;
-            const loc = flow_edit.trackLocal(pi, t, at);
+            const loc = flow_view.trackLocal(pi, t, at);
             if (app.contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
         }
     }
@@ -786,7 +786,7 @@ pub fn constrainPromptWindow() void {
         // The keyboard back on the canvas (the prompt's window had it).
         const main_sw = dvui.currentWindow().data().id;
         dvui.focusSubwindow(main_sw, null);
-        if (flow_edit.canvas_id) |id| dvui.focusWidget(id, main_sw, null);
+        if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, main_sw, null);
         dvui.refresh(null, @src(), null);
         return;
     }
@@ -798,7 +798,7 @@ pub fn constrainPromptWindow() void {
         app.tell("That constraint could not be added. ");
     }
     doc.constrain_prompt = null;
-    if (flow_edit.canvas_id) |id| dvui.focusWidget(id, null, null);
+    if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     dvui.refresh(null, @src(), null);
 }
 

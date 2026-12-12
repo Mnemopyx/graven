@@ -8,7 +8,6 @@ const glyphs = @import("glyphs.zig");
 const ui_labels = @import("labels.zig");
 const manufacture_view = @import("manufacture_view.zig");
 const eq_edit = @import("eq_edit.zig");
-const flow_edit = @import("flow_edit.zig");
 const geom = layout.geom;
 const Parent = layout.model.Parent;
 const ObjectId = layout.model.ObjectId;
@@ -24,6 +23,7 @@ const tracks_edit = @import("tracks_edit.zig");
 const canvas_select = @import("canvas_select.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const canvas_dims = @import("canvas_dims.zig");
+const flow_view = @import("flow/root.zig");
 
 /// The figure Insert figure places (its id), chosen in the Browser.
 pub var insert_figure: layout.model.ObjectId = .none;
@@ -654,7 +654,7 @@ pub var sk_pw_for: ?skl.GeomId = null;
 pub var remove_figure_armed: layout.model.ObjectId = .none;
 
 // A part's own globals (in Parked), kept here.
-pub var track_cursor: ?flow_edit.TrackCursor = null;
+pub var track_cursor: ?flow_view.TrackCursor = null;
 
 /// Where a selection in the flow started (Shift with a movement key): it
 /// runs from here to the cursor.

@@ -65,7 +65,7 @@ Formats use `layout` (the model they read and write) and `layout` imports some o
 | `apps/fab` | `graven-fab` (OCCT) |
 | `apps/fonts` | `graven-fonts`, document font folders |
 | `apps/tools` | `ext_pack` and other build tools |
-| `apps/gui` | the editor. The proposed later stage splits it by activity: `sheet/` (done 2026-12-12, the owner: each viewport type gets a directory: view, formula_bar, select, edit, properties, files, links, ribbon, and `root.zig` naming what other files use), `flow/` (`flow_view`, `flow_edit`), `sketch/` (`sketch_*`), `canvas/` (`canvas_*`, `tracks_edit`, `construction`), `view3d/` (already), `panes/` (`browser_pane`, `ribbon_pane`, `ghost`, `title_bar`, `layouts`), `text/` (`glyphs`, `eq_edit`, `style_props`, `digraphs`), and `main.zig`, `doc.zig`, `actions.zig`, `keymap.zig`, `elements.zig` at the top |
+| `apps/gui` | the editor. The proposed later stage splits it by activity: `sheet/` (done 2026-12-12, the owner: each viewport type gets a directory: view, formula_bar, select, edit, properties, files, links, ribbon, and `root.zig` naming what other files use), `flow/` (done 2026-12-12: view, styles, props, caret, edit, cases, and `root.zig`), `sketch/` (`sketch_*`), `canvas/` (`canvas_*`, `tracks_edit`, `construction`), `view3d/` (already), `panes/` (`browser_pane`, `ribbon_pane`, `ghost`, `title_bar`, `layouts`), `text/` (`glyphs`, `eq_edit`, `style_props`, `digraphs`), and `main.zig`, `doc.zig`, `actions.zig`, `keymap.zig`, `elements.zig` at the top |
 
 ## Stages
 

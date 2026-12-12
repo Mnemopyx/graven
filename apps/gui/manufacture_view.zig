@@ -15,11 +15,11 @@ const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const process = layout.model.process;
 const app = @import("main.zig");
-const flow_edit = @import("flow_edit.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const doc = @import("doc.zig");
 const tracks_edit = @import("tracks_edit.zig");
 const canvas_grids = @import("canvas_grids.zig");
+const flow_view = @import("flow/root.zig");
 
 /// What of context `ctx` (the context now) manufacturing view `v` shows:
 /// its box, when it lies on one of the plan's parts (a part, or what a
@@ -1061,8 +1061,8 @@ pub fn manufactureView(v: u8) void {
             },
             .release => if (dvui.captured(box.data().id)) {
                 e.handle(@src(), box.data());
-                flow_edit.text_drag = false;
-                flow_edit.eq_drag = false;
+                flow_view.caret.text_drag = false;
+                flow_view.caret.eq_drag = false;
 
                 dvui.captureMouse(null, e.num);
             },

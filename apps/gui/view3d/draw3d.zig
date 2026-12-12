@@ -19,8 +19,8 @@ const faces = @import("faces.zig");
 const slots3d = @import("slots3d.zig");
 const ref_planes = @import("ref_planes.zig");
 const shade3d = @import("shade3d.zig");
-const flow_edit = @import("../flow_edit.zig");
 const doc = @import("../doc.zig");
+const flow_view = @import("../flow/root.zig");
 
 pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh, owners: []const faces.Owned) void {
     defer camera3d.view_cube.draw(area, c.unsquashed());
@@ -199,7 +199,7 @@ pub fn canvasDepth(v: u8) void {
                 ref_planes.tool = null;
                 app.tell("Reference plane: off. ");
             } else if (active) if (keymap.match1(e, kmode("view"))) |inv| {
-                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (flow_edit.canvas_id == null or f != flow_edit.canvas_id.?)) continue;
+                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (flow_view.caret.canvas_id == null or f != flow_view.caret.canvas_id.?)) continue;
                 if (inv.action == kact("view.depth") or inv.action == kact("view.depth-beside") or inv.action == kact("view.cut-plane") or inv.action == kact("view.project-plane") or inv.action == kact("view.reference-plane")) {
                     e.handle(@src(), box.data());
                     _ = app.runAction(inv);
@@ -210,7 +210,7 @@ pub fn canvasDepth(v: u8) void {
             } else if (keymap.match1(e, kmode("canvas"))) |inv| {
                 // Part Design's keys work in depth too: E pads, N sketches
                 // on the chosen panel's top face, D pockets.
-                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (flow_edit.canvas_id == null or f != flow_edit.canvas_id.?)) continue;
+                if (dvui.focusedWidgetId()) |f| if (f != box.data().id and (flow_view.caret.canvas_id == null or f != flow_view.caret.canvas_id.?)) continue;
                 if (inv.action == kact("tool.pad") or inv.action == kact("tool.pocket") or inv.action == kact("tool.new-sketch") or inv.action == kact("tool.round-edges")) {
                     e.handle(@src(), box.data());
                     _ = app.runAction(inv);
