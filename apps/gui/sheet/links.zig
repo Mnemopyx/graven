@@ -83,8 +83,8 @@ pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
             },
             .legend => {
                 const row = m.sheets.items[si].dataRows()[r];
-                for (row.cells()) |cell| {
-                    const t = std.mem.trim(u8, cell, " ");
+                for (row.dataCells()) |cell| {
+                    const t = std.mem.trim(u8, cell.text, " ");
                     if (t.len == 0) continue;
                     if (layout.names.isIdentifier(t)) want = t;
                     break;

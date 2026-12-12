@@ -99,7 +99,7 @@ pub const LegendSheet = struct {
 
     /// How many columns it has after the names'.
     pub fn columnCount(sh: *const LegendSheet) usize {
-        return if (sh.grid.items.len > 0) sh.grid.items[0].values.items.len -| 1 else 0;
+        return if (sh.grid.items.len > 0) sh.grid.items[0].cells.items.len -| 1 else 0;
     }
 
     /// Column `col`'s title (from 0, after the names'): its cell in the
@@ -109,9 +109,9 @@ pub const LegendSheet = struct {
     }
 
     /// The titles after the names' (cells of the first row).
-    pub fn titles(sh: *const LegendSheet) []const []const u8 {
-        if (sh.grid.items.len == 0 or sh.grid.items[0].values.items.len == 0) return &.{};
-        return sh.grid.items[0].values.items[1..];
+    pub fn titles(sh: *const LegendSheet) []const Cell {
+        if (sh.grid.items.len == 0 or sh.grid.items[0].cells.items.len == 0) return &.{};
+        return sh.grid.items[0].cells.items[1..];
     }
 
     /// Whether `title_text` names `name`: the same, or the same before a
@@ -134,7 +134,7 @@ pub const LegendSheet = struct {
     pub fn ensureTitles(sh: *LegendSheet, al: Allocator) Allocator.Error!void {
         if (sh.grid.items.len > 0) return;
         var r: SheetRow = .{};
-        try r.values.append(al, "name");
+        try r.cells.append(al, .{ .text = "name" });
         try sh.grid.append(al, r);
     }
 
@@ -157,11 +157,11 @@ pub const LegendSheet = struct {
         const k = @min(at, sh.columnCount());
         for (sh.grid.items, 0..) |*r, ri| {
             try r.pad(al, k);
-            try r.values.insert(al, k + 1, if (ri == 0) text else "");
-            if (k < r.links.items.len) try r.links.insert(al, k, .{});
+            try r.cells.insert(al, k + 1, .{ .text = if (ri == 0) text else "" });
         }
         while (sh.formats.items.len < k + 1) try sh.formats.append(al, .{});
         try sh.formats.insert(al, k + 1, f);
+        try sh.shiftAll(al, true, k + 1, 1);
     }
 
     /// A column titled `text`, of format `f`, added after the last.
@@ -170,19 +170,21 @@ pub const LegendSheet = struct {
     }
 
     /// Column `col` (from 0, after the names) removed.
-    pub fn removeColumn(sh: *LegendSheet, col: usize) void {
+    pub fn removeColumn(sh: *LegendSheet, al: Allocator, col: usize) Allocator.Error!void {
         for (sh.grid.items) |*r| {
-            if (col + 1 < r.values.items.len) _ = r.values.orderedRemove(col + 1);
-            if (col < r.links.items.len) _ = r.links.orderedRemove(col);
+            if (col + 1 < r.cells.items.len) _ = r.cells.orderedRemove(col + 1);
         }
         if (col + 1 < sh.formats.items.len) _ = sh.formats.orderedRemove(col + 1);
+        try sh.shiftAll(al, true, col + 1, -1);
     }
 
     /// Row `row` (from 0, after the titles) added at `at` (past the last:
     /// last).
     pub fn insertRow(sh: *LegendSheet, al: Allocator, at: usize, row: SheetRow) Allocator.Error!void {
         try sh.ensureTitles(al);
-        try sh.grid.insert(al, 1 + @min(at, sh.dataRows().len), row);
+        const k = 1 + @min(at, sh.dataRows().len);
+        try sh.grid.insert(al, k, row);
+        try sh.shiftAll(al, false, k, 1);
     }
 
     pub fn appendRow(sh: *LegendSheet, al: Allocator, row: SheetRow) Allocator.Error!void {
@@ -190,13 +192,34 @@ pub const LegendSheet = struct {
         try sh.grid.append(al, row);
     }
 
-    pub fn removeRow(sh: *LegendSheet, row: usize) void {
+    pub fn removeRow(sh: *LegendSheet, al: Allocator, row: usize) Allocator.Error!void {
         _ = sh.grid.orderedRemove(row + 1);
+        try sh.shiftAll(al, false, row + 1, -1);
+    }
+
+    /// What lies over the cells kept in step with a row (`col` false) or
+    /// column inserted at grid row or column `at` (`by` 1) or removed
+    /// there (`by` -1): the style's targets, merges, and the addresses in
+    /// formulas. The cells themselves move whole, as wrappers (`Cell`).
+    /// Every row and column inserted or removed comes through here, so
+    /// nothing is left behind (Mnemopyx, 2026-12-12).
+    fn shiftAll(sh: *LegendSheet, al: Allocator, col: bool, at: usize, by: i2) Allocator.Error!void {
+        sh.style.shift(col, at, by);
+        var i: usize = 0;
+        while (i < sh.merges.items.len) {
+            if (sh.merges.items[i].shifted(col, at, by)) |g| {
+                sh.merges.items[i] = g;
+                i += 1;
+            } else _ = sh.merges.orderedRemove(i);
+        }
+        for (sh.grid.items) |*r| for (r.cells.items) |*c| {
+            c.text = try sheet_calc_.adjustRefs(al, c.text, col, at, by);
+        };
     }
 
     /// The data column titled `name` (see `titleIs`), or null.
     pub fn columnTitled(sh: *const LegendSheet, name: []const u8) ?usize {
-        for (sh.titles(), 0..) |t, i| if (titleIs(t, name)) return i;
+        for (sh.titles(), 0..) |t, i| if (titleIs(t.text, name)) return i;
         return null;
     }
 
@@ -219,8 +242,8 @@ pub const LegendSheet = struct {
     /// the grid.
     pub fn gridCell(sh: *const LegendSheet, row: usize, col: usize) []const u8 {
         if (row >= sh.grid.items.len) return "";
-        const v = sh.grid.items[row].values.items;
-        return if (col < v.len) v[col] else "";
+        const v = sh.grid.items[row].cells.items;
+        return if (col < v.len) v[col].text else "";
     }
 
     /// Grid column `col`'s format (A = 0, the names'); a column past the
@@ -467,8 +490,20 @@ pub fn unitTitled(t: []const u8, f: ColumnMeasure) ?[]const u8 {
     return if (std.mem.eql(u8, rest, f.unit.symbol())) base else null;
 }
 
-/// A key's row: its name, and a cell for each column (markup; missing
-/// ones are empty).
+/// One cell of a sheet's grid: all it holds, in one wrapper, so that a
+/// row or column inserted, removed or moved takes all of it, whatever it
+/// holds (the owner, 2026-12-12: "it moves the wrapper"). What a cell
+/// comes to hold later goes here, never in a list beside the cells.
+pub const Cell = struct {
+    /// What was typed: markup, a value, a formula.
+    text: []const u8 = "",
+    /// A reference cell's link (what it names, found by name once, then
+    /// held by ID); none in other cells.
+    link: ?CellLink = null,
+};
+
+/// A key's row: its name, and a cell for each column (missing ones are
+/// empty).
 pub const SheetRow = struct {
     /// Its own ID (a build sheet's rows: the pieces it makes hold it);
     /// `.none` until it needs one.
@@ -476,54 +511,64 @@ pub const SheetRow = struct {
     /// Its cells, from column A: the first its name (of what it is linked
     /// to, as last seen: kept equal to the object's own name,
     /// `linkSheetRows`, so a rename in either place is seen in both).
-    values: std.ArrayList([]const u8) = .empty,
+    cells: std.ArrayList(Cell) = .empty,
     /// What it is linked to (a key; a caption or a track for a text
     /// sheet): found by its name once, when the link is made, then held
     /// by its ID (the owner, 2026-11-26). `.none` until it names one.
     target: ObjectId = .none,
-    /// Its reference cells' links, by column after the name (see
-    /// `CellLink`); a column that is not a reference's has none.
-    links: std.ArrayList(CellLink) = .empty,
 
     /// Its name: its cell in column A.
     pub fn key(r: SheetRow) []const u8 {
-        return if (r.values.items.len > 0) r.values.items[0] else "";
+        return if (r.cells.items.len > 0) r.cells.items[0].text else "";
     }
 
     /// Its cell in column `col` (from 0, after the name), or "".
     pub fn cell(r: SheetRow, col: usize) []const u8 {
-        return if (col + 1 < r.values.items.len) r.values.items[col + 1] else "";
+        return if (col + 1 < r.cells.items.len) r.cells.items[col + 1].text else "";
+    }
+
+    /// How many cells it has after the name.
+    pub fn dataCount(r: SheetRow) usize {
+        return r.cells.items.len -| 1;
     }
 
     /// Its cells after the name.
-    pub fn cells(r: SheetRow) []const []const u8 {
-        return if (r.values.items.len > 1) r.values.items[1..] else &.{};
+    pub fn dataCells(r: SheetRow) []Cell {
+        return if (r.cells.items.len > 1) r.cells.items[1..] else &.{};
+    }
+
+    /// Column `col`'s (from 0, after the name) link, made if missing.
+    pub fn linkAt(r: *SheetRow, al: Allocator, col: usize) Allocator.Error!*CellLink {
+        try r.pad(al, col + 1);
+        const c = &r.cells.items[col + 1];
+        if (c.link == null) c.link = .{};
+        return &c.link.?;
     }
 
     /// A row named `name`, its cells `cells_` (both kept as given).
     pub fn of(al: Allocator, name: []const u8, cells_: []const []const u8) Allocator.Error!SheetRow {
         var r: SheetRow = .{};
-        try r.values.append(al, name);
-        try r.values.appendSlice(al, cells_);
+        try r.cells.append(al, .{ .text = name });
+        for (cells_) |t| try r.cells.append(al, .{ .text = t });
         return r;
     }
 
     /// Cells up to column `col` (from 0, after the name) made, empty.
     pub fn pad(r: *SheetRow, al: Allocator, col: usize) Allocator.Error!void {
-        if (r.values.items.len == 0) try r.values.append(al, "");
-        while (r.values.items.len < col + 1) try r.values.append(al, "");
+        if (r.cells.items.len == 0) try r.cells.append(al, .{});
+        while (r.cells.items.len < col + 1) try r.cells.append(al, .{});
     }
 
     /// Column `col`'s cell set to `text` (kept as given).
     pub fn setCell(r: *SheetRow, al: Allocator, col: usize, text: []const u8) Allocator.Error!void {
         try r.pad(al, col + 1);
-        r.values.items[col + 1] = text;
+        r.cells.items[col + 1].text = text;
     }
 
     /// Its name set to `text` (kept as given).
     pub fn setKey(r: *SheetRow, al: Allocator, text: []const u8) Allocator.Error!void {
         try r.pad(al, 0);
-        r.values.items[0] = text;
+        r.cells.items[0].text = text;
     }
 };
 
@@ -563,7 +608,7 @@ pub fn cellNamed(sheets: []const LegendSheet, name: []const u8) ?CellName {
             if (namePartIs(r.key(), rp)) break i;
         } else continue;
         const col = for (sh.titles(), 0..) |c, i| {
-            if (titlePartIs(c, cp)) break i;
+            if (titlePartIs(c.text, cp)) break i;
         } else continue;
         return .{ .sheet = sh.id, .index = si, .row = row, .col = col };
     }

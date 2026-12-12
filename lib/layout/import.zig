@@ -310,7 +310,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
         if (name.len == 0) continue;
         const sh = &m.sheets.items[m.sheetIndex(id).?];
         cols[k] = for (sh.titles(), 0..) |c, ci| {
-            if (std.mem.eql(u8, c, name)) break ci + 1;
+            if (std.mem.eql(u8, c.text, name)) break ci + 1;
         } else blk: {
             _ = try h.doMerged(m, key, .addSheetColumn, .{ id, null, name });
             rep.columns_added += 1;
@@ -337,7 +337,7 @@ pub fn sheetFromTable(gpa: Allocator, h: *history.History, m: *Model, key: u64, 
             if (k >= cols.len) break;
             const c = cols[k] orelse continue;
             const now = m.sheets.items[m.sheetIndex(id).?].dataRows()[r];
-            if (c - 1 < now.cells().len and std.mem.eql(u8, now.cell(c - 1), cell)) continue;
+            if (c - 1 < now.dataCount() and std.mem.eql(u8, now.cell(c - 1), cell)) continue;
             _ = try h.doMerged(m, key, .setSheetCell, .{ id, r, c, cell });
             rep.cells_set += 1;
         }
@@ -359,14 +359,14 @@ pub fn sheetToCsv(a: Allocator, m: *const Model, id: model.ObjectId) Allocator.E
     try csvField(a, &out, "name");
     for (sh.titles()) |c| {
         try out.append(a, ',');
-        try csvField(a, &out, c);
+        try csvField(a, &out, c.text);
     }
     try out.appendSlice(a, "\r\n");
     for (sh.dataRows()) |row| {
         try csvField(a, &out, row.key());
         for (0..sh.columnCount()) |k| {
             try out.append(a, ',');
-            try csvField(a, &out, if (k < row.cells().len) row.cell(k) else "");
+            try csvField(a, &out, if (k < row.dataCount()) row.cell(k) else "");
         }
         try out.appendSlice(a, "\r\n");
     }
@@ -599,6 +599,6 @@ test "a sheet as CSV reads back as it was" {
     const sh = m.sheets.items[0];
     for (sh.dataRows(), t.rows[1..]) |row, got| {
         try testing.expectEqualStrings(row.key(), got[0]);
-        for (row.cells(), got[1..]) |cell, f| try testing.expectEqualStrings(cell, f);
+        for (row.dataCells(), got[1..]) |cell, f| try testing.expectEqualStrings(cell.text, f);
     }
 }

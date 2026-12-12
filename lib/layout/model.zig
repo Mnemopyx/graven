@@ -7052,7 +7052,7 @@ pub const Model = struct {
             for (m.proto(id).tracks) |tt| {
                 if (tt.cell == null or tt.text.len > 0) continue;
                 const has = for (sh.titles()) |c| {
-                    if (LegendSheet.titleIs(c, tt.name)) break true;
+                    if (LegendSheet.titleIs(c.text, tt.name)) break true;
                 } else false;
                 if (has) continue;
                 try m.addSheetColumn(sh.id, null, tt.name);
@@ -7577,14 +7577,14 @@ pub const Model = struct {
         for (m.sheets.items, 0..) |sh, si| {
             if (sh.texts or sh.data) continue;
             const col = for (sh.titles(), 0..) |c, k| {
-                if (LegendSheet.titleIs(c, slot)) break k;
+                if (LegendSheet.titleIs(c.text, slot)) break k;
             } else continue;
             if (sh.build != null) {
                 // A piece it made: its row's cell.
                 const made = m.tileConst(t).made orelse continue;
                 if (made.sheet != sh.id) continue;
                 for (sh.dataRows(), 0..) |row, ri| if (row.id == made.row) {
-                    if (col >= row.cells().len) return null;
+                    if (col >= row.dataCount()) return null;
                     return .{ .sheet = si, .row = ri, .col = col };
                 };
                 continue;
@@ -7905,7 +7905,7 @@ pub const Model = struct {
                 // Its column found again by name should it have moved.
                 var col = d.col;
                 if (col >= sh.columnCount() or !LegendSheet.titleIs(sh.title(col), d.column)) {
-                    for (sh.titles(), 0..) |c, ci| if (LegendSheet.titleIs(c, d.column)) {
+                    for (sh.titles(), 0..) |c, ci| if (LegendSheet.titleIs(c.text, d.column)) {
                         col = ci;
                     };
                 }
@@ -8135,9 +8135,9 @@ pub const Model = struct {
                 near.clearRetainingCapacity();
                 try m.companions(al, key, &near);
                 for (sh.titles(), 0..) |col, ci| {
-                    const text = if (ci < row.cells().len) row.cell(ci) else "";
+                    const text = if (ci < row.dataCount()) row.cell(ci) else "";
                     for (near.items) |t| {
-                        const track = m.tileTrackNamed(t, col) orelse continue;
+                        const track = m.tileTrackNamed(t, col.text) orelse continue;
                         if (m.tileTrackOf(t, track).?.sequence != null) continue;
                         const gop = try done.getOrPut(al, .{ @backingInt(t), @backingInt(track) });
                         if (gop.found_existing) continue;
@@ -8391,17 +8391,17 @@ pub const Model = struct {
     pub fn rowCellNamed(m: *const Model, si: usize, ri: usize, name: []const u8) ?RowCell {
         var got: ?RowCell = null;
         const sh = &m.sheets.items[si];
-        for (sh.titles(), 0..) |c, ci| if (LegendSheet.titleIs(c, name)) {
+        for (sh.titles(), 0..) |c, ci| if (LegendSheet.titleIs(c.text, name)) {
             const row = sh.dataRows()[ri];
-            got = .{ .text = if (ci < row.cells().len) row.cell(ci) else "", .kind = sh.measure(ci).kind };
+            got = .{ .text = if (ci < row.dataCount()) row.cell(ci) else "", .kind = sh.measure(ci).kind };
             break;
         };
         if (got) |g| if (std.mem.trim(u8, g.text, " ").len > 0) return g;
         const ref = m.rowReferenced(si, ri) orelse return got;
         const o = ref.sheet;
-        for (o.titles(), 0..) |c, ci| if (LegendSheet.titleIs(c, name)) {
+        for (o.titles(), 0..) |c, ci| if (LegendSheet.titleIs(c.text, name)) {
             const row = o.dataRows()[ref.ri];
-            return .{ .text = if (ci < row.cells().len) row.cell(ci) else "", .kind = o.measure(ci).kind };
+            return .{ .text = if (ci < row.dataCount()) row.cell(ci) else "", .kind = o.measure(ci).kind };
         };
         return got;
     }
@@ -8479,7 +8479,7 @@ pub const Model = struct {
         for (sk.picture_links.items) |l| {
             if (l.name.len == 0) continue;
             for (sh.titles(), 0..) |c, ci| {
-                if (!LegendSheet.titleIs(c, l.name)) continue;
+                if (!LegendSheet.titleIs(c.text, l.name)) continue;
                 const cm = sh.measure(ci);
                 if (cm.kind != .reference or cm.of != .image) continue;
                 const id = m.cellRef(si, ri, ci) orelse break;
@@ -8501,7 +8501,7 @@ pub const Model = struct {
         const cm = sh.measure(ci);
         if (cm.kind != .reference or ri >= sh.dataRows().len) return null;
         const row = &sh.dataRows()[ri];
-        if (ci < row.links.items.len) if (m.refName(cm.of, row.links.items[ci].id) != null) return row.links.items[ci].id;
+        if (ci + 1 < row.cells.items.len) if (row.cells.items[ci + 1].link) |l| if (m.refName(cm.of, l.id) != null) return l.id;
         return null;
     }
 
@@ -8526,9 +8526,7 @@ pub const Model = struct {
                 const cm = sh.measure(ci);
                 if (cm.kind != .reference) continue;
                 for (sh.dataRows()) |*row| {
-                    while (row.links.items.len <= ci) try row.links.append(m.a(), .{});
-                    try row.pad(m.a(), ci + 1);
-                    const link = &row.links.items[ci];
+                    const link = try row.linkAt(m.a(), ci);
                     const text = row.cell(ci);
                     if (m.refName(cm.of, link.id)) |now| {
                         if (std.mem.eql(u8, text, link.name)) {
@@ -8561,9 +8559,9 @@ pub const Model = struct {
         const b = sh.build orelse return 0;
         if (b.quantity.len == 0) return 1;
         const col = for (sh.titles(), 0..) |c, k| {
-            if (LegendSheet.titleIs(c, b.quantity)) break k;
+            if (LegendSheet.titleIs(c.text, b.quantity)) break k;
         } else return 1;
-        const text = std.mem.trim(u8, if (col < row.cells().len) row.cell(col) else "", " ");
+        const text = std.mem.trim(u8, if (col < row.dataCount()) row.cell(col) else "", " ");
         if (text.len == 0) return 1;
         const n = std.fmt.parseInt(u32, text, 10) catch return 1;
         return @min(n, 10_000);
@@ -8762,7 +8760,7 @@ pub const Model = struct {
         var row = try SheetRow.of(m.a(), try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{s}1", .{base}) catch "Piece1"), &.{});
         row.id = m.newId();
         try row.pad(m.a(), sh.columnCount());
-        for (sh.titles(), 0..) |c, ci| if (std.mem.eql(u8, c, "Quantity")) {
+        for (sh.titles(), 0..) |c, ci| if (std.mem.eql(u8, c.text, "Quantity")) {
             try row.setCell(m.a(), ci, "1");
         };
         try sh.appendRow(m.a(), row);
@@ -8822,7 +8820,7 @@ pub const Model = struct {
         } else return;
         const n = buildQuantity(sh, &sh.dataRows()[ri]);
         var col = for (sh.titles(), 0..) |c, k| {
-            if (sh.build.?.quantity.len > 0 and LegendSheet.titleIs(c, sh.build.?.quantity)) break k;
+            if (sh.build.?.quantity.len > 0 and LegendSheet.titleIs(c.text, sh.build.?.quantity)) break k;
         } else null;
         if (col == null) {
             const k = sh.columnCount();
@@ -8885,14 +8883,14 @@ pub const Model = struct {
             try m.companions(al, k, &near);
             for (sh.titles()) |c| {
                 var text: []const u8 = "";
-                for (near.items) |t| if (m.tileTrackNamed(t, c)) |track| {
+                for (near.items) |t| if (m.tileTrackNamed(t, c.text)) |track| {
                     const got = try m.tileTrackText(m.a(), t, track);
                     if (got.len > 0) {
                         text = got;
                         break;
                     }
                 };
-                try row.values.append(m.a(), text);
+                try row.cells.append(m.a(), .{ .text = text });
             }
             try sh.appendRow(m.a(), row);
         }
@@ -8936,7 +8934,6 @@ pub const Model = struct {
         try row.pad(m.a(), sh.columnCount());
         const k = @min(at orelse sh.dataRows().len, sh.dataRows().len);
         try sh.insertRow(m.a(), k, row);
-        shiftMerges(sh, false, k, 1);
         try m.syncSheets();
         m.revision += 1;
     }
@@ -8947,8 +8944,7 @@ pub const Model = struct {
         const sh = try m.sheetById(id);
         if (sh.readOnly()) return error.Sealed;
         if (row >= sh.dataRows().len) return error.NoSuchItem;
-        sh.removeRow(row);
-        shiftMerges(sh, false, row, -1);
+        try sh.removeRow(m.a(), row);
         try m.syncSheets();
         m.revision += 1;
     }
@@ -8962,7 +8958,6 @@ pub const Model = struct {
         if (sh.readOnly()) return error.Sealed;
         const k = @min(at orelse sh.columnCount(), sh.columnCount());
         try sh.insertColumn(m.a(), k, try m.a().dupe(u8, slot), .{});
-        shiftMerges(sh, true, k, 1);
         var near: std.ArrayList(TileId) = .empty;
         defer near.deinit(al);
         for (sh.dataRows()) |*row| {
@@ -8990,17 +8985,11 @@ pub const Model = struct {
         const sh = try m.sheetById(id);
         if (sh.readOnly()) return error.Sealed;
         if (col >= sh.columnCount()) return error.NoSuchItem;
-        sh.removeColumn(col);
-        shiftMerges(sh, true, col, -1);
+        try sh.removeColumn(m.a(), col);
         try m.syncSheets();
         m.revision += 1;
     }
 
-    /// Merges and style kept in step with row or column `at` (from 0,
-    /// after the titles and the names) inserted or removed.
-    fn shiftMerges(sh: *LegendSheet, col: bool, at: usize, by: i2) void {
-        sheet_edit_.shift(sh, col, at + 1, by);
-    }
 
     /// Merges the block of sheet `id` from grid row `row`, column `col`
     /// (A1 = 0, 0), `rows` by `cols` into one cell
@@ -9039,7 +9028,7 @@ pub const Model = struct {
             try sh.addColumn(m.a(), "", .{ .kind = .general });
         }
         try sh.ensureTitles(m.a());
-        sh.grid.items[0].values.items[0] = "";
+        sh.grid.items[0].cells.items[0].text = "";
         sh.formats.items[0] = .{ .kind = .general };
         for (0..rows) |_| {
             var row = try SheetRow.of(m.a(), "", &.{});
@@ -9057,11 +9046,11 @@ pub const Model = struct {
     /// "Diameter (mm)"), each column's format its measure.
     fn fillSheet(m: *Model, sh: *LegendSheet, t: *const datasheets_.Parsed) Error!void {
         try sh.ensureTitles(m.a());
-        sh.grid.items[0].values.items[0] = try m.a().dupe(u8, t.name_title);
+        sh.grid.items[0].cells.items[0].text = try m.a().dupe(u8, t.name_title);
         for (t.columns) |c| try sh.addColumn(m.a(), try titleWithUnit(m.a(), c.name, c.measure), c.measure);
         for (t.rows) |r| {
             var row: SheetRow = .{};
-            for (r) |cell| try row.values.append(m.a(), try m.a().dupe(u8, cell));
+            for (r) |cell| try row.cells.append(m.a(), .{ .text = try m.a().dupe(u8, cell) });
             try sh.appendRow(m.a(), row);
         }
     }
@@ -9221,13 +9210,15 @@ pub const Model = struct {
         const from = m.sheets.items[m.sheetIndex(id) orelse return error.NoSuchObject];
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = from.scope, .texts = from.texts, .data = from.data, .shown = from.shown };
         for (from.grid.items) |r| {
+            // Whole cells: all they hold.
             var row: SheetRow = .{};
-            try row.values.appendSlice(m.a(), r.values.items);
+            try row.cells.appendSlice(m.a(), r.cells.items);
             try sh.grid.append(m.a(), row);
         }
         try sh.formats.appendSlice(m.a(), from.formats.items);
         for (from.sources.items) |src| try sh.sources.append(m.a(), src);
         for (from.merges.items) |g| try sh.merges.append(m.a(), g);
+        try sh.style.props.appendSlice(m.a(), from.style.props.items);
         try m.sheets.append(m.a(), sh);
         m.revision += 1;
         try m.syncSheets();
@@ -9260,7 +9251,7 @@ pub const Model = struct {
     /// column), or null.
     pub fn sheetColumnNamed(m: *const Model, id: ObjectId, name: []const u8) ?usize {
         const sh = m.sheets.items[m.sheetIndex(id) orelse return null];
-        for (sh.titles(), 0..) |c, i| if (LegendSheet.titleIs(c, name)) return i;
+        for (sh.titles(), 0..) |c, i| if (LegendSheet.titleIs(c.text, name)) return i;
         return null;
     }
 
@@ -9272,8 +9263,8 @@ pub const Model = struct {
         const sh = &m.sheets.items[m.sheetIndex(id) orelse return null];
         if (row >= sh.dataRows().len) return null;
         if (sh.covered(row + 1, col + 1)) return null;
-        const cells = sh.dataRows()[row].cells();
-        const text = if (col < cells.len) cells[col] else "";
+        const cells = sh.dataRows()[row].dataCells();
+        const text = if (col < cells.len) cells[col].text else "";
         if (sheet_calc_.isFormula(text) and col < sh.columnCount()) {
             var buf: [64]u8 = undefined;
             return switch (sheet_calc_.resultOf(m.sheets.items, m.sheet_calc, m.sheetIndex(id).?, row + 1, col + 1, &buf)) {
@@ -9524,11 +9515,11 @@ pub const Model = struct {
                 if (std.mem.indexOfScalar(PrototypeId, protos.items, pr) == null) try protos.append(al, pr);
             }
             for (sh.titles(), 0..) |c, ci| {
-                if (std.mem.eql(u8, c, b.quantity)) continue;
+                if (std.mem.eql(u8, c.text, b.quantity)) continue;
                 const cm = sh.measure(ci);
                 if (cm.kind == .reference and cm.of == .prototype) continue;
                 const used = for (protos.items) |pid| {
-                    if (protoUses(m.proto(pid).*, c)) break true;
+                    if (protoUses(m.proto(pid).*, c.text)) break true;
                 } else false;
                 if (!used) try cols.append(al, ci);
             }
@@ -9541,7 +9532,7 @@ pub const Model = struct {
                 const cm = sh.measure(ci);
                 if (cm.kind == .markup) continue;
                 for (sh.dataRows()) |row| {
-                    const text = if (ci < row.cells().len) row.cell(ci) else "";
+                    const text = if (ci < row.dataCount()) row.cell(ci) else "";
                     if (!cm.accepts(text)) {
                         try cols.append(al, ci);
                         break;
@@ -9570,7 +9561,7 @@ pub const Model = struct {
             };
             near.clearRetainingCapacity();
             try m.companions(al, key, &near);
-            for (sh.titles(), 0..) |c, ci| for (near.items) |t| if (m.tileTrackNamed(t, c) != null) {
+            for (sh.titles(), 0..) |c, ci| for (near.items) |t| if (m.tileTrackNamed(t, c.text) != null) {
                 used[ci] = true;
             };
         }
@@ -11431,7 +11422,7 @@ pub const Model = struct {
         for (t.rows, sh.dataRows()) |r, row| {
             if (!std.mem.eql(u8, row.key(), r[0])) return false;
             for (r[1..], 0..) |cell, i| if (!std.mem.eql(u8, row.cell(i), cell)) return false;
-            if (row.cells().len > r.len - 1) for (row.cells()[r.len - 1 ..]) |extra| if (extra.len > 0) return false;
+            if (row.dataCount() > r.len - 1) for (row.dataCells()[r.len - 1 ..]) |extra| if (extra.text.len > 0) return false;
         }
         return true;
     }
@@ -12789,7 +12780,7 @@ pub const Model = struct {
             } else continue;
             for (sh.dataRows()) |row| {
                 if (!colour_.sameName(row.key(), name)) continue;
-                const text = if (col < row.cells().len) row.cell(col) else "";
+                const text = if (col < row.dataCount()) row.cell(col) else "";
                 const v = colour_.parse(text) orelse continue;
                 return .{ .sheet = sh.id, .row = row.key(), .value = v };
             }

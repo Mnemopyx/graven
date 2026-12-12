@@ -18,7 +18,7 @@ fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) voi
         for (sh.dataRows()) |r| {
             h.update(r.key());
             std.hash.autoHash(h, r.id);
-            for (r.cells()) |c| h.update(c);
+            for (r.dataCells()) |c| h.update(c.text);
         }
     }
 }
@@ -253,7 +253,7 @@ pub fn addColumn() void {
     const name = while (true) : (k += 1) {
         const n = layout.model.Model.columnLetters(a, k) catch return;
         for (sh.titles()) |c| {
-            if (std.mem.eql(u8, c, n)) break;
+            if (std.mem.eql(u8, c.text, n)) break;
         } else break n;
     };
     app.act(.addSheetColumn, .{ id, at, name }) catch return;

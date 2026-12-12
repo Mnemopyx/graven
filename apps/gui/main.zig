@@ -10059,12 +10059,12 @@ fn labelSheetCell(_: *anyopaque, id: u64, row: []const u8, column: ?[]const u8) 
         if (c.len == 0) break :blk 0;
         // A language as the column's name, or its first part ("de" for
         // "de-CH").
-        for (sh.titles(), 0..) |n, k| if (std.ascii.eqlIgnoreCase(n, c)) break :blk k;
+        for (sh.titles(), 0..) |n, k| if (std.ascii.eqlIgnoreCase(n.text, c)) break :blk k;
         const lang = c[0 .. std.mem.indexOfAny(u8, c, "-_") orelse c.len];
-        for (sh.titles(), 0..) |n, k| if (std.ascii.eqlIgnoreCase(n, lang)) break :blk k;
+        for (sh.titles(), 0..) |n, k| if (std.ascii.eqlIgnoreCase(n.text, lang)) break :blk k;
         return null;
     } else sh.shown;
-    for (sh.dataRows()) |r| if (std.mem.eql(u8, r.key(), row)) return if (col < r.cells().len) r.cell(col) else "";
+    for (sh.dataRows()) |r| if (std.mem.eql(u8, r.key(), row)) return if (col < r.dataCount()) r.cell(col) else "";
     return null;
 }
 
@@ -14301,7 +14301,7 @@ fn paramLinks(it: sketch_session.SkPlace, obj: skl.GroupId, g: *const skl.group.
     // Its columns of the parameter's kind (a length, an angle).
     const want: layout.model.ColumnKind = if (g.params.items[plink.param].dimension == .angle) .angle else .length;
     var cnames: std.ArrayList([]const u8) = .empty;
-    for (sh.titles(), 0..) |c, ci| if (sh.measure(ci).kind == want) cnames.append(ar, c) catch return;
+    for (sh.titles(), 0..) |c, ci| if (sh.measure(ci).kind == want) cnames.append(ar, c.text) catch return;
     if (cnames.items.len == 0) return;
     plink.column = @min(plink.column, cnames.items.len - 1);
     {
@@ -14608,7 +14608,7 @@ fn dialProperties(it: sketch_session.SkPlace, obj: skl.GroupId) void {
     which.append(ar, .{ 0, 0 }) catch return;
     var cur: usize = 0;
     for (doc.state.model.sheets.items, 0..) |sh, si| for (sh.titles(), 0..) |col, ci| {
-        const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col }) catch continue;
+        const label = std.fmt.allocPrint(ar, "{s}: {s}", .{ sh.name, col.text }) catch continue;
         if (d) |x| if (x.sheet == sh.id and x.col == ci) {
             cur = names.items.len;
         };

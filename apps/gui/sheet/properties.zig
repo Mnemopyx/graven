@@ -58,7 +58,7 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
     var cb: [200]u8 = undefined;
     var n: usize = 0;
     for (sh.titles(), 0..) |c, k| {
-        const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", c }) catch break;
+        const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", c.text }) catch break;
         n += piece.len;
     }
     app.propText("Columns", "name, {s}", .{cb[0..n]}, 2);
@@ -90,7 +90,10 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
             defer row.deinit();
             app.propName("Shown");
             var choice: usize = sh.shown;
-            if (app.tdropdown(@src(), sh.titles(), .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) app.actV(.setSheetShown, .{ id, choice });
+            const ts = sh.titles();
+            const names = dvui.currentWindow().arena().alloc([]const u8, ts.len) catch return;
+            for (ts, names) |t, *nm| nm.* = t.text;
+            if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) app.actV(.setSheetShown, .{ id, choice });
         }
         app.propText("", "Each row names a text holder (a caption, or a track of that name). They show the column chosen; an empty cell shows the default. Editing the text edits its cell.", .{}, 6);
         app.keyButton(@src(), "open-it-beside-the-canvas", 0, .{ .expand = .horizontal, .margin = .{ .y = 8 } });
@@ -159,8 +162,8 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
         names[0] = "one each";
         var choice: usize = 0;
         for (sh.titles(), 0..) |c, k| {
-            names[k + 1] = c;
-            if (b.quantity.len > 0 and std.mem.eql(u8, c, b.quantity)) choice = k + 1;
+            names[k + 1] = c.text;
+            if (b.quantity.len > 0 and std.mem.eql(u8, c.text, b.quantity)) choice = k + 1;
         }
         const was = choice;
         var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 12 });
@@ -326,7 +329,7 @@ pub fn sheetViewProperties() void {
             app.propText("Name", "{s}", .{row.key()}, 9702);
             if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) {
                 const ci = doc.sheet_sel.col - 1;
-                const text = if (ci < row.cells().len) row.cell(ci) else "";
+                const text = if (ci < row.dataCount()) row.cell(ci) else "";
                 app.propText(sh.title(ci), "{s}", .{text}, 9703);
             }
         } else if (sh.texts) {

@@ -310,7 +310,7 @@ fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
         return null;
     };
     const col = for (sh.titles(), 0..) |cn, i| {
-        if (model.titlePartIs(cn, cp)) break i;
+        if (model.titlePartIs(cn.text, cp)) break i;
     } else return null;
     return .{ .s = sheet, .r = @intCast(row + 1), .c = @intCast(col + 1) };
 }
@@ -460,6 +460,78 @@ pub fn shiftRefs(al: Allocator, text: []const u8, dr: i64, dc: i64) Allocator.Er
 }
 
 /// `B3` as grid row and column (2, 1); null for anything else.
+/// Formula `text` after a row (`col` false) or column inserted at grid
+/// row or column `at` (A1 = 0, 0; `by` 1) or removed there (`by` -1): each
+/// address at or past it moved with its cell, as a spreadsheet keeps its
+/// references (Mnemopyx, 2026-12-12). An address of a removed cell is
+/// `#REF!`, unless it ends a range (`A1:A5` with row 5 removed: `A1:A4`)
+/// or begins one (the cells after it move up into its place). Text in
+/// quotes and names stay; text that is not a formula is returned as it is.
+pub fn adjustRefs(al: Allocator, text: []const u8, col: bool, at: usize, by: i2) Allocator.Error![]const u8 {
+    if (!isFormula(text)) return text;
+    var out: std.ArrayList(u8) = .empty;
+    var changed = false;
+    var i: usize = 0;
+    while (i < text.len) {
+        const ch = text[i];
+        if (ch == '"') {
+            const end = if (std.mem.indexOfScalarPos(u8, text, i + 1, '"')) |k| k + 1 else text.len;
+            try out.appendSlice(al, text[i..end]);
+            i = end;
+            continue;
+        }
+        if (!(std.ascii.isAlphanumeric(ch) or ch == '_' or ch == '.')) {
+            try out.append(al, ch);
+            i += 1;
+            continue;
+        }
+        var j = i;
+        while (j < text.len and (std.ascii.isAlphanumeric(text[j]) or text[j] == '_' or text[j] == '.')) j += 1;
+        const tok = text[i..j];
+        const call = j < text.len and text[j] == '(';
+        if (!call and std.mem.indexOfScalar(u8, tok, '.') == null) if (splitAddress(tok)) |ad| {
+            var r: i64 = ad.row;
+            var c: i64 = ad.col;
+            const idx = if (col) &c else &r;
+            const a: i64 = @intCast(at);
+            var gone = false;
+            if (by > 0) {
+                if (idx.* >= a) idx.* += 1;
+            } else if (idx.* > a) {
+                idx.* -= 1;
+            } else if (idx.* == a) {
+                const ends_range = i > 0 and text[i - 1] == ':';
+                const begins_range = j < text.len and text[j] == ':';
+                if (ends_range) idx.* -= 1 else if (!begins_range) gone = true;
+            }
+            if (gone or r < 0 or c < 0) {
+                try out.appendSlice(al, "#REF!");
+            } else {
+                try appendLetters(al, &out, @intCast(c));
+                try out.print(al, "{d}", .{r + 1});
+            }
+            if (gone or r != ad.row or c != ad.col) changed = true;
+            i = j;
+            continue;
+        };
+        try out.appendSlice(al, tok);
+        i = j;
+    }
+    return if (changed) out.items else text;
+}
+
+test "rows and columns inserted and removed: the addresses follow their cells" {
+    var a = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer a.deinit();
+    const al = a.allocator();
+    try std.testing.expectEqualStrings("=A1+A4", try adjustRefs(al, "=A1+A3", false, 1, 1));
+    try std.testing.expectEqualStrings("=SUM(A2:A6)", try adjustRefs(al, "=SUM(A2:A5)", false, 2, 1));
+    try std.testing.expectEqualStrings("=SUM(A2:A4)", try adjustRefs(al, "=SUM(A2:A5)", false, 4, -1));
+    try std.testing.expectEqualStrings("=#REF!+B2", try adjustRefs(al, "=A2+C2", true, 0, -1));
+    try std.testing.expectEqualStrings("=C1&\"B1\"", try adjustRefs(al, "=B1&\"B1\"", true, 1, 1));
+    try std.testing.expectEqualStrings("plain B1", try adjustRefs(al, "plain B1", true, 0, 1));
+}
+
 fn splitAddress(tok: []const u8) ?struct { row: u32, col: u32 } {
     var i: usize = 0;
     var col: u32 = 0;

@@ -1645,9 +1645,12 @@ model.LegendSheet struct
 
 model.SheetRow struct
   id: id u32
-  values: []u8
+  cells: []model.Cell
   target: id u32
-  links: []model.CellLink
+
+model.Cell struct
+  text: bytes
+  link: ?model.CellLink
 
 model.CellLink struct
   id: id u32

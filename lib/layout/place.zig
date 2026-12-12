@@ -521,7 +521,7 @@ fn canvasTableCells(a: Allocator, m: *const Model, t: model.CanvasTable) Allocat
         const row = sh.dataRows()[sp.row0 + r];
         for (0..sp.cols) |c| {
             const vc = sp.col0 + c;
-            const text = if (vc == 0) row.key() else if (vc - 1 < row.cells().len) row.cell(vc - 1) else "";
+            const text = if (vc == 0) row.key() else if (vc - 1 < row.dataCount()) row.cell(vc - 1) else "";
             try cells.append(a, .{ .row = r + head, .col = c, .style = t.style, .items = try run(a, t.style, text) });
         }
     }
@@ -4126,7 +4126,7 @@ test "a picture slot: each piece shows its row's image, covering its window, hel
     // The sheet has a column of images for the picture, by its name.
     const si = m.sheetIndex(id).?;
     const col = for (m.sheets.items[si].titles(), 0..) |c, k| {
-        if (std.mem.eql(u8, c, "art")) break k;
+        if (std.mem.eql(u8, c.text, "art")) break k;
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(model.ColumnKind.reference, m.sheets.items[si].measure(col).kind);
     try m.setSheetCell(id, 0, col + 1, "Wide");
@@ -4172,7 +4172,7 @@ test "colour slots: each piece's text in its row's colour, by name, else the slo
     try m.addSheetRow(id, null, "Three");
     const si = m.sheetIndex(id).?;
     const col = for (m.sheets.items[si].titles(), 0..) |c, k| {
-        if (std.mem.eql(u8, c, "band")) break k;
+        if (std.mem.eql(u8, c.text, "band")) break k;
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(model.ColumnKind.colour, m.sheets.items[si].measure(col).kind);
     for (0..3) |r| try m.setSheetCell(id, r, 1, "Lot");
@@ -4230,7 +4230,7 @@ test "a prototype table: its cells take the piece's row by column name, rows as 
     const si = m.sheetIndex(id).?;
     const colOf = struct {
         fn f(mm: *Model, s: usize, name: []const u8) !usize {
-            for (mm.sheets.items[s].titles(), 0..) |c, k| if (std.mem.eql(u8, c, name)) return k;
+            for (mm.sheets.items[s].titles(), 0..) |c, k| if (std.mem.eql(u8, c.text, name)) return k;
             return error.TestUnexpectedResult;
         }
     }.f;

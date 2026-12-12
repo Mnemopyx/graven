@@ -40,7 +40,7 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
             try grow(sh, al, c.row, c.col);
             const r = &sh.grid.items[c.row];
             try r.pad(al, sh.columnCount());
-            r.values.items[c.col] = try al.dupe(u8, c.text);
+            r.cells.items[c.col].text = try al.dupe(u8, c.text);
             return true;
         },
         .style => |s| {
@@ -55,25 +55,21 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
             try row.pad(al, sh.columnCount());
             const k = @min(r.at, sh.dataRows().len);
             try sh.insertRow(al, k, row);
-            shift(sh, false, k + 1, 1);
             return true;
         },
         .remove_row => |r| {
             if (r.row >= sh.dataRows().len) return error.NoSuchItem;
-            sh.removeRow(r.row);
-            shift(sh, false, r.row + 1, -1);
+            try sh.removeRow(al, r.row);
             return true;
         },
         .remove_column => |c| {
             if (c.col >= sh.columnCount()) return error.NoSuchItem;
-            sh.removeColumn(c.col);
-            shift(sh, true, c.col + 1, -1);
+            try sh.removeColumn(al, c.col);
             return true;
         },
         .insert_column => |c| {
             const k = @min(c.at, sh.columnCount());
             try sh.insertColumn(al, k, try al.dupe(u8, c.title), .{ .kind = .general });
-            shift(sh, true, k + 1, 1);
             return true;
         },
     }
@@ -94,19 +90,6 @@ pub fn grow(sh: *Sheet, al: Allocator, row: usize, col: usize) Allocator.Error!v
     }
 }
 
-/// Merges and style kept in step with a row (`col` false) or column
-/// inserted at grid row or column `at` (`by` 1) or removed there (`by`
-/// -1).
-pub fn shift(sh: *Sheet, col: bool, at: usize, by: i2) void {
-    sh.style.shift(col, at, by);
-    var i: usize = 0;
-    while (i < sh.merges.items.len) {
-        if (sh.merges.items[i].shifted(col, at, by)) |g| {
-            sh.merges.items[i] = g;
-            i += 1;
-        } else _ = sh.merges.orderedRemove(i);
-    }
-}
 
 /// Merges the block from grid `row`, `col` (A1 = 0, 0), `rows` by `cols`
 /// into one cell (`across`: each row on its own), the grid grown to hold

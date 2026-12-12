@@ -991,7 +991,7 @@ fn colourPopup() void {
         for (sh.dataRows()) |row| {
             if (k >= most) break;
             if (!colourNameMatches(row.key(), filter)) continue;
-            const v = layout.colour.parse(if (col < row.cells().len) row.cell(col) else "") orelse continue;
+            const v = layout.colour.parse(if (col < row.dataCount()) row.cell(col) else "") orelse continue;
             if (m.colourNamedHere(row.key()) != null) continue;
             if (!headed) colourHeading(sh.name, 9100 + si);
             headed = true;

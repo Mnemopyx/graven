@@ -66,7 +66,7 @@ pub var sheet_reveal: bool = false;
 pub fn lastUsed(sh: *const layout.model.LegendSheet) [2]usize {
     var r: usize = 0;
     var c: usize = 0;
-    for (sh.grid.items, 0..) |row, ri| for (row.values.items, 0..) |v, ci| if (v.len > 0) {
+    for (sh.grid.items, 0..) |row, ri| for (row.cells.items, 0..) |v, ci| if (v.text.len > 0) {
         r = @max(r, ri);
         c = @max(c, ci);
     };
