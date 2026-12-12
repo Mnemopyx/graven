@@ -28,7 +28,7 @@ pub const Kind = enum {
     extension,
     /// The Settings space (the owner, 2026-12-07): preferences in widgets,
     /// one tab unless opened again on purpose; its target the section
-    /// shown (settings_view.zig).
+    /// shown (settings/).
     settings,
 };
 
