@@ -923,8 +923,8 @@ fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32,
     const st = labels.context(style) orelse return false;
     if (!(st.cap_height > 0)) return false;
     const gs: f64 = cap_px / st.cap_height;
-    // Pieces: [from, to) and whether glyphic sets it.
-    var pieces: [32]struct { a: usize, b: usize, set: bool } = undefined;
+    // Pieces: text, and whether glyphic sets it.
+    var pieces: [32]Piece = undefined;
     var n: usize = 0;
     var i: usize = 0;
     var start: usize = 0;
@@ -938,24 +938,15 @@ fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32,
         var j = i + 1;
         while (j < text.len and !(text[j] == '$' and text[j - 1] != '\\')) : (j += 1) {}
         if (j >= text.len) break;
-        if (n + 2 > pieces.len) return false;
-        if (i > start) {
-            pieces[n] = .{ .a = start, .b = i, .set = hasCommand(text[start..i]) };
-            n += 1;
-        }
-        pieces[n] = .{ .a = i, .b = j + 1, .set = true };
-        n += 1;
+        if (i > start) if (!splitText(&pieces, &n, text[start..i], false)) return false;
+        if (!splitText(&pieces, &n, text[i + 1 .. j], true)) return false;
         start = j + 1;
         i = j;
     }
-    if (start < text.len) {
-        if (n + 1 > pieces.len) return false;
-        pieces[n] = .{ .a = start, .b = text.len, .set = hasCommand(text[start..]) };
-        n += 1;
-    }
+    if (start < text.len) if (!splitText(&pieces, &n, text[start..], false)) return false;
     for (pieces[0..n]) |p| if (p.set) {
         var mb: [256]u8 = undefined;
-        _ = (labels.line(style, emptyBase(&mb, text[p.a..p.b])) catch return false) orelse return false;
+        _ = (labels.line(style, emptyBase(&mb, p.t)) catch return false) orelse return false;
     };
     var asc: f32 = 0;
     const lh = font.textSizeEx("Xg", .{ .ascent_out = &asc }).h;
@@ -965,7 +956,7 @@ fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32,
     const prev = dvui.clip(rect);
     defer dvui.clipSet(prev);
     for (pieces[0..n]) |p| {
-        const t = text[p.a..p.b];
+        const t = p.t;
         if (!p.set) {
             var ub: [256]u8 = undefined;
             const u = unescaped(&ub, t);
@@ -989,6 +980,65 @@ fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32,
         }
         x += @floatCast((d.x1 - d.x0) * gs);
     }
+    return true;
+}
+
+const Piece = struct { t: []const u8, set: bool };
+
+/// Adds `src` (math between dollars when `math`, without them) to
+/// `pieces`, a top-level `\\text{…}` (not a script's) split out as plain
+/// text in the cell's font, its spaces kept; false when they are full.
+fn splitText(pieces: []Piece, n: *usize, src: []const u8, math: bool) bool {
+    const a = dvui.currentWindow().arena();
+    var depth: usize = 0;
+    var from: usize = 0;
+    var i: usize = 0;
+    while (i < src.len) : (i += 1) {
+        switch (src[i]) {
+            '{' => depth += 1,
+            '}' => depth -|= 1,
+            '\\' => {
+                const rest = src[i..];
+                const len: usize = if (std.mem.startsWith(u8, rest, "\\textrm{")) 8 else if (std.mem.startsWith(u8, rest, "\\text{")) 6 else 0;
+                if (len == 0 or depth > 0 or scriptBefore(src[from..i])) {
+                    i += 1;
+                    continue;
+                }
+                var j = i + len;
+                var d: usize = 1;
+                while (j < src.len) : (j += 1) {
+                    if (src[j] == '{') d += 1;
+                    if (src[j] == '}') {
+                        d -= 1;
+                        if (d == 0) break;
+                    }
+                }
+                if (!addPiece(pieces, n, a, src[from..i], math)) return false;
+                if (n.* >= pieces.len) return false;
+                pieces[n.*] = .{ .t = src[i + len .. @min(j, src.len)], .set = false };
+                n.* += 1;
+                i = @min(j, src.len);
+                from = @min(j + 1, src.len);
+            },
+            else => {},
+        }
+    }
+    return addPiece(pieces, n, a, src[from..], math);
+}
+
+/// Whether math `before` ends on a script mark (`x^`), whose argument the
+/// next group is.
+fn scriptBefore(before: []const u8) bool {
+    const t = std.mem.trimEnd(u8, before, " ");
+    return t.len > 0 and (t[t.len - 1] == '^' or t[t.len - 1] == '_');
+}
+
+fn addPiece(pieces: []Piece, n: *usize, a: std.mem.Allocator, t: []const u8, math: bool) bool {
+    if (std.mem.trim(u8, t, " ").len == 0 and math) return true;
+    if (t.len == 0) return true;
+    if (n.* >= pieces.len) return false;
+    pieces[n.*] = if (math) .{ .t = std.fmt.allocPrint(a, "${s}$", .{t}) catch return false, .set = true } else .{ .t = t, .set = hasCommand(t) };
+    n.* += 1;
     return true;
 }
 

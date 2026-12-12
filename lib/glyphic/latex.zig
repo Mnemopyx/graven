@@ -496,7 +496,20 @@ const Parser = struct {
                 text = p.src[s..p.i];
                 if (!p.eof()) p.i += 1;
             }
-            return p.add(r, .word, text, start, "\\mathrm");
+            // \text keeps its spaces and is set in the text face (in a
+            // sheet's cell, the cell's font); \mathrm is upright math, its
+            // spaces dropped as TeX drops them (the owner, 2026-12-12).
+            if (is(cmd, "\\text") or is(cmd, "\\textrm")) return p.add(r, .word, text, start, "\\text");
+            var nb: [256]u8 = undefined;
+            var n: usize = 0;
+            const tight = if (text.len <= nb.len) blk: {
+                for (text) |ch| if (ch != ' ') {
+                    nb[n] = ch;
+                    n += 1;
+                };
+                break :blk nb[0..n];
+            } else text;
+            return p.add(r, .word, tight, start, "\\mathrm");
         }
         if (is(cmd, "\\limits") or is(cmd, "\\nolimits")) {
             const items = p.e.node(r).items.items;
@@ -651,7 +664,7 @@ const Writer = struct {
             .word => {
                 if (std.mem.eql(u8, n.tags.source, "?")) return wr.raw(n.text);
                 if (n.tags.source.len > 1 and n.tags.source[0] == '\\' and symbols.isOperatorName(n.tags.source[1..])) return wr.raw(n.tags.source);
-                try wr.raw("\\mathrm");
+                try wr.raw(if (std.mem.eql(u8, n.tags.source, "\\text")) "\\text" else "\\mathrm");
                 try wr.w.writeByte('{');
                 try wr.w.writeAll(n.text);
                 try wr.w.writeByte('}');
