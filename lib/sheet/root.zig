@@ -11,6 +11,7 @@ pub const style = @import("style.zig");
 pub const block = @import("block.zig");
 pub const edit = @import("edit.zig");
 pub const calc = @import("calc.zig");
+pub const numfmt = @import("numfmt.zig");
 pub const csv = @import("graven_format_csv");
 pub const builtins = @import("builtins.zig");
 

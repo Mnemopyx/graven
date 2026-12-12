@@ -89,6 +89,9 @@ pub const Kind = enum {
     alignment,
     /// A whole number, 0 to 12.
     count,
+    /// How a value shows: `general`, `number`, `currency`, `percent` or
+    /// `date` (`Format`).
+    format,
     /// A size in points (1/72 in), `pt` optional: `72` or `72pt`, more
     /// than 0, at most 2000.
     size,
@@ -103,6 +106,7 @@ pub const known = [_]Known{
     .{ .key = "weight", .kind = .weight, .about = "the text's weight" },
     .{ .key = "align", .kind = .alignment, .about = "the text's place across the cell" },
     .{ .key = "decimals", .kind = .count, .about = "figures after the point in a value" },
+    .{ .key = "format", .kind = .format, .about = "how a value shows: general, number, currency, percent or date" },
     .{ .key = "width", .kind = .size, .about = "a column's width, in points" },
     .{ .key = "height", .kind = .size, .about = "a row's height, in points" },
 };
@@ -124,6 +128,7 @@ pub fn accepts(key: []const u8, value: []const u8) bool {
         .weight => readWeight(v) != null,
         .alignment => readAlignment(v) != null,
         .count => readCount(v) != null,
+        .format => readFormat(v) != null,
         .size => readSize(v) != null,
     };
 }
@@ -144,6 +149,15 @@ fn readAlignment(v: []const u8) ?Alignment {
     if (std.ascii.eqlIgnoreCase(v, "left")) return .left;
     if (std.ascii.eqlIgnoreCase(v, "right")) return .right;
     if (std.ascii.eqlIgnoreCase(v, "centre") or std.ascii.eqlIgnoreCase(v, "center")) return .centre;
+    return null;
+}
+
+/// How a value shows (the `format` key), as a spreadsheet's number
+/// formats (the owner, 2026-12-12: Calc's gaps).
+pub const Format = enum { general, number, currency, percent, date };
+
+fn readFormat(v: []const u8) ?Format {
+    for (std.enums.values(Format)) |f| if (std.ascii.eqlIgnoreCase(v, @tagName(f))) return f;
     return null;
 }
 
@@ -207,6 +221,10 @@ pub const Style = struct {
 
     pub fn alignment(s: *const Style, row: usize, col: usize) ?Alignment {
         return readAlignment(std.mem.trim(u8, s.get(row, col, "align") orelse return null, " "));
+    }
+
+    pub fn format(s: *const Style, row: usize, col: usize) ?Format {
+        return readFormat(std.mem.trim(u8, s.get(row, col, "format") orelse return null, " "));
     }
 
     pub fn decimals(s: *const Style, row: usize, col: usize) ?u8 {

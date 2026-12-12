@@ -83,6 +83,7 @@ const Look = struct {
     bold: bool = false,
     al: ?sheet_style.Alignment = null,
     decimals: ?u8 = null,
+    format: ?sheet_style.Format = null,
 };
 
 fn cellLook(sh: *const layout.model.LegendSheet, r: usize, c: usize) Look {
@@ -94,6 +95,7 @@ fn cellLook(sh: *const layout.model.LegendSheet, r: usize, c: usize) Look {
         .bold = st.bold(r, c),
         .al = st.alignment(r, c),
         .decimals = st.decimals(r, c),
+        .format = st.format(r, c),
     };
 }
 
@@ -969,8 +971,10 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
         const shown = if (ms.kind == .reference or ms.kind == .colour) null else formulaShown(si, r, c, &fb);
         const fault = if (shown) |f| f.len > 0 and f[0] == '#' else false;
         var db: [64]u8 = undefined;
-        const t = withDecimals(&db, shown orelse text, look.decimals);
-        const right = numeric(ms, t);
+        const raw = shown orelse text;
+        const right = numeric(ms, raw);
+        // In its number format (a number shown so), else its decimals.
+        const t = if (look.format) |f| (if (std.fmt.parseFloat(f64, std.mem.trim(u8, raw, " "))) |x| layout.sheet.numfmt.show(&db, x, f, look.decimals) else |_| raw) else withDecimals(&db, raw, look.decimals);
         if (!right and geo != null) return spill(font, t, cr, s, look, if (ok and !fault) ink else app.colors.overflow, sh, r, c, geo.?, scroll, ox, oy, c_last);
         drawText(font, t, cr, s, gx(look.al, if (right) 1 else 0), cr, if (ok and !fault) ink else app.colors.overflow);
         return;

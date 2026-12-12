@@ -195,7 +195,17 @@ var clip: struct { sheet: layout.model.ObjectId = .none, row: usize = 0, col: us
 
 /// The selected cell's text as written (a merged cell's first).
 pub fn selText(sh: *const layout.model.LegendSheet) []const u8 {
-    return sh.gridCell(doc.sheet_sel.row, doc.sheet_sel.col);
+    const r = doc.sheet_sel.row;
+    const c = doc.sheet_sel.col;
+    const t = sh.gridCell(r, c);
+    // A percentage and a date are entered as shown (12%, 2026-12-12),
+    // as in a spreadsheet's input line.
+    const f = sh.style.format(r, c) orelse return t;
+    if (f != .percent and f != .date) return t;
+    const x = std.fmt.parseFloat(f64, std.mem.trim(u8, t, " ")) catch return t;
+    const buf = dvui.currentWindow().arena().alloc(u8, 64) catch return t;
+    if (f == .date) return layout.sheet.numfmt.show(buf, x, f, null);
+    return std.fmt.bufPrint(buf, "{d}%", .{@round(x * 100 * 1e10) / 1e10}) catch t;
 }
 
 /// Starts editing the selected cell: with its text (F2, a click, the
@@ -229,6 +239,16 @@ pub fn commitDraft() void {
     // A row's name may be emptied only where it names nothing.
     if (d.col == 0 and d.row > 0 and std.mem.trim(u8, t, " ").len == 0 and links.sheetRowLink(si, d.row - 1) != null) return;
     const a = dvui.currentWindow().arena();
+    // A value typed with its format (12%, $1,234.50, 2026-12-12) in a
+    // worksheet's cell: the value kept, the format given to the cell, as
+    // a spreadsheet reads it.
+    if (sh.data and d.row > 0 and d.col > 0 and sh.valueCell(d.row, d.col) and sh.gridFormat(d.col).kind == .general) if (layout.sheet.numfmt.recognise(t)) |got| {
+        var b: SheetBlock = .init(a);
+        b.setCell(d.row, d.col, std.fmt.allocPrint(a, "{d}", .{got.value}) catch return) catch return;
+        if (sh.style.format(d.row, d.col) != got.format) b.setStyle(.cell(@intCast(d.row), @intCast(d.col)), "format", @tagName(got.format)) catch return;
+        commitBlock(d.sheet, &b, null) catch {};
+        return;
+    };
     setCellText(d.sheet, d.row, d.col, a.dupe(u8, t) catch return, null) catch |err| {
         app.tell(if (err == error.DuplicateDesignator) "That name is another key's: the row keeps its own. " else "The cell was not changed. ");
     };

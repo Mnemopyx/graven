@@ -205,6 +205,15 @@ fn cellStyleProperties(sh: *const layout.model.LegendSheet) void {
         const was = choice;
         if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9724 })) if (choice != was) edit.setStyle(sh.id, t, "align", if (choice == 0) "none" else names[choice]);
     }
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = 9728 });
+        defer row.deinit();
+        app.propName("Format");
+        const names = [_][]const u8{ "general", "number", "currency", "percent", "date" };
+        var choice: usize = if (st.format(g.row, g.col)) |f| @intFromEnum(f) else 0;
+        const was = choice;
+        if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 9728 })) if (choice != was) edit.setStyle(sh.id, t, "format", names[choice]);
+    }
     if (app.textProp("Decimals", st.get(g.row, g.col, "decimals") orelse "", 9725)) |typed| edit.setStyle(sh.id, t, "decimals", typed);
     // Properties Graven does not read: kept, saved, listed.
     var other: std.ArrayList(u8) = .empty;
