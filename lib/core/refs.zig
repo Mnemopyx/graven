@@ -72,9 +72,22 @@ pub const Hooks = struct {
     text: *const fn (ctx: *anyopaque, sheet: SheetKey, content: u32) []const u8,
     /// A formula's new value for a cell (null: the client keeps none).
     write: ?*const fn (ctx: *anyopaque, sheet: SheetKey, cell: CellId, v: live.Value) void = null,
+    /// Whether a name as shown (a sheet's name, a row's first cell, a
+    /// column's first cell) is the one written in a formula (null: the
+    /// same text, trimmed).
+    same: ?*const fn (ctx: *anyopaque, shown: []const u8, written: []const u8, what: Naming) bool = null,
+    /// How a name as shown is written in a formula (null: as it is, and
+    /// only a name of one word is printed).
+    spell: ?*const fn (ctx: *anyopaque, shown: []const u8, what: Naming, out: *std.ArrayList(u8), gpa: Allocator) Allocator.Error!void = null,
 };
 
+/// What a name names.
+pub const Naming = enum { sheet, row, col };
+
 pub const Sheet = struct { key: SheetKey, name: []const u8, grid: *Grid };
+
+/// A reference as found in a formula's text: where, and what it names.
+pub const Noted = struct { at: u32, len: u32, ref: Ref, flags: RefFlags };
 
 pub const Book = struct {
     gpa: Allocator,
@@ -87,6 +100,12 @@ pub const Book = struct {
     /// Watched ranges' blocks, kept until positions change.
     boxes: std.ArrayList(struct { ref: Ref, sheet: SheetKey, box: Box }) = .empty,
     boxes_at: u64 = std.math.maxInt(u64),
+    /// While set, each reference resolved is noted here, with where it
+    /// stood in the text starting at `noted_from` (a formula's source:
+    /// its references can then be printed again in place, the rest of
+    /// the text kept as typed, as Excel keeps it).
+    noted: ?*std.ArrayList(Noted) = null,
+    noted_from: usize = 0,
 
     pub fn init(gpa: Allocator, hooks: Hooks) Book {
         return .{ .gpa = gpa, .hooks = hooks };
@@ -155,11 +174,30 @@ pub const Book = struct {
 
     fn resolve(ctx: *anyopaque, s: []const u8) ?live.Provider.Found {
         const bk = of(ctx);
+        const f = bk.resolveAt(s) orelse return null;
+        if (bk.noted) |list| list.append(bk.gpa, .{ .at = @intCast(@intFromPtr(s.ptr) - bk.noted_from), .len = @intCast(f.len), .ref = f.ref, .flags = f.flags }) catch {};
+        return f;
+    }
+
+    /// A reference's text now, as a formula prints it (`print`).
+    pub fn printRef(bk: *Book, r: Ref, f: RefFlags, out: *std.ArrayList(u8), gpa: Allocator) Allocator.Error!void {
+        return print(bk, r, f, out, gpa);
+    }
+
+    fn resolveAt(bk: *Book, s: []const u8) ?live.Provider.Found {
         var key = bk.current;
         var i: usize = 0;
         // A sheet's name before '.' (the longest that fits).
         var best: usize = 0;
-        for (bk.sheets.items) |sh| {
+        if (bk.hooks.same) |same| {
+            if (word(s, 0)) |w| if (w.end < s.len and s[w.end] == '.') for (bk.sheets.items) |sh| {
+                if (same(bk.hooks.ctx, sh.name, s[0..w.end], .sheet)) {
+                    best = w.end;
+                    key = sh.key;
+                    break;
+                }
+            };
+        } else for (bk.sheets.items) |sh| {
             if (sh.name.len > best and s.len > sh.name.len and std.mem.startsWith(u8, s, sh.name) and s[sh.name.len] == '.') {
                 best = sh.name.len;
                 key = sh.key;
@@ -203,22 +241,35 @@ pub const Book = struct {
             };
             return .{ .ref = cellRef(key, c0), .len = a.end, .flags = f };
         }
-        // By names: Row.Col.
+        // By names: Row.Col, and a range of two (`M3.Pitch:M8.Pitch`).
+        const n1 = bk.namedAt(key, g, s, i) orelse return null;
+        f.named = true;
+        if (n1.end < s.len and s[n1.end] == ':') if (bk.namedAt(key, g, s, n1.end + 1)) |n2| {
+            const id = g.range(.{ .cells = .{ n1.cell, n2.cell } }) catch return null;
+            return .{ .ref = rangeRef(key, id), .len = n2.end, .flags = f };
+        };
+        return .{ .ref = cellRef(key, n1.cell), .len = n1.end, .flags = f };
+    }
+
+    /// The cell `Row.Col` at `s[i..]` names, and where its text ends.
+    fn namedAt(bk: *const Book, key: SheetKey, g: *Grid, s: []const u8, i: usize) ?struct { cell: CellId, end: usize } {
         const w1 = word(s, i) orelse return null;
         if (w1.end >= s.len or s[w1.end] != '.') return null;
         const w2 = word(s, w1.end + 1) orelse return null;
         if (w2.end < s.len and (s[w2.end] == '.' or s[w2.end] == '(')) return null;
         const c = bk.named(key, g, s[i..w1.end], s[w1.end + 1 .. w2.end]) orelse return null;
-        f.named = true;
-        return .{ .ref = cellRef(key, c), .len = w2.end, .flags = f };
+        return .{ .cell = c, .end = w2.end };
     }
 
     const Match = struct {
         bk: *const Book,
         key: SheetKey,
         name: []const u8,
+        what: Naming,
         fn eq(m: @This(), content: u32) bool {
-            return std.mem.eql(u8, std.mem.trim(u8, m.bk.hooks.text(m.bk.hooks.ctx, m.key, content), " "), m.name);
+            const shown = std.mem.trim(u8, m.bk.hooks.text(m.bk.hooks.ctx, m.key, content), " ");
+            if (m.bk.hooks.same) |same| return same(m.bk.hooks.ctx, shown, m.name, m.what);
+            return std.mem.eql(u8, shown, m.name);
         }
     };
 
@@ -226,8 +277,8 @@ pub const Book = struct {
     /// first cell reads `col`.
     fn named(bk: *const Book, key: SheetKey, g: *Grid, row: []const u8, col: []const u8) ?CellId {
         if (g.rows.len() == 0 or g.cols.len() == 0) return null;
-        const rc = g.find(.cols, g.cols.at(0), Match{ .bk = bk, .key = key, .name = row }, Match.eq) orelse return null;
-        const cc = g.find(.rows, g.rows.at(0), Match{ .bk = bk, .key = key, .name = col }, Match.eq) orelse return null;
+        const rc = g.find(.cols, g.cols.at(0), Match{ .bk = bk, .key = key, .name = row, .what = .row }, Match.eq) orelse return null;
+        const cc = g.find(.rows, g.rows.at(0), Match{ .bk = bk, .key = key, .name = col, .what = .col }, Match.eq) orelse return null;
         return g.cellOn(g.tracksOf(rc)[0], g.tracksOf(cc)[1]) catch null;
     }
 
@@ -238,7 +289,7 @@ pub const Book = struct {
         const g = sh.grid;
         const start = out.items.len;
         if (d.sheet != bk.current) {
-            try out.appendSlice(gpa, sh.name);
+            try bk.spelled(sh.name, .sheet, out, gpa);
             try out.append(gpa, '.');
         }
         switch (d.kind) {
@@ -248,12 +299,7 @@ pub const Book = struct {
                     out.shrinkRetainingCapacity(start);
                     return out.appendSlice(gpa, "#REF!");
                 };
-                if (f.named) if (bk.names(d.sheet, g, p)) |n| {
-                    try out.appendSlice(gpa, n[0]);
-                    try out.append(gpa, '.');
-                    try out.appendSlice(gpa, n[1]);
-                    return;
-                };
+                if (f.named and try bk.printNames(d.sheet, g, p, out, gpa)) return;
                 try printCell(p, f.abs_col, f.abs_row, out, gpa);
             },
             .range => {
@@ -264,9 +310,19 @@ pub const Book = struct {
                 }
                 switch (g.rangeOf(id)) {
                     .cells => |c| {
-                        try printCell(g.pos(c[0]).?, f.abs_col, f.abs_row, out, gpa);
+                        const p0 = g.pos(c[0]).?;
+                        const p1 = g.pos(c[1]).?;
+                        if (f.named) {
+                            const at = out.items.len;
+                            if (try bk.printNames(d.sheet, g, p0, out, gpa)) {
+                                try out.append(gpa, ':');
+                                if (try bk.printNames(d.sheet, g, p1, out, gpa)) return;
+                            }
+                            out.shrinkRetainingCapacity(at);
+                        }
+                        try printCell(p0, f.abs_col, f.abs_row, out, gpa);
                         try out.append(gpa, ':');
-                        try printCell(g.pos(c[1]).?, f.abs_col2, f.abs_row2, out, gpa);
+                        try printCell(p1, f.abs_col2, f.abs_row2, out, gpa);
                     },
                     .cols => |t| {
                         if (f.abs_col) try out.append(gpa, '$');
@@ -287,24 +343,40 @@ pub const Book = struct {
         }
     }
 
-    /// The names a cell at position `p` has now: its row's first cell's
-    /// text and its column's (null: either empty, or a name others share).
-    fn names(bk: *const Book, key: SheetKey, g: *Grid, p: [2]u32) ?[2][]const u8 {
-        if (p[0] == 0 or p[1] == 0) return null;
-        const rn = bk.textAt(key, g, p[0], 0) orelse return null;
-        const cn = bk.textAt(key, g, 0, p[1]) orelse return null;
+    /// A name as a formula writes it (`Hooks.spell`).
+    fn spelled(bk: *const Book, shown: []const u8, what: Naming, out: *std.ArrayList(u8), gpa: Allocator) Allocator.Error!void {
+        if (bk.hooks.spell) |sp| return sp(bk.hooks.ctx, shown, what, out, gpa);
+        try out.appendSlice(gpa, shown);
+    }
+
+    /// The cell at position `p` printed by the names it has now (its
+    /// row's first cell, its column's), if both are set and still name
+    /// it alone; false (nothing printed) else.
+    fn printNames(bk: *const Book, key: SheetKey, g: *Grid, p: [2]u32, out: *std.ArrayList(u8), gpa: Allocator) Allocator.Error!bool {
+        if (p[0] == 0 or p[1] == 0) return false;
+        const rn = bk.textAt(key, g, p[0], 0) orelse return false;
+        const cn = bk.textAt(key, g, 0, p[1]) orelse return false;
+        const start = out.items.len;
+        try bk.spelled(rn, .row, out, gpa);
+        const mid = out.items.len;
+        try out.append(gpa, '.');
+        try bk.spelled(cn, .col, out, gpa);
         // Still unique: the names find this cell.
-        const back = bk.named(key, g, rn, cn) orelse return null;
-        const bp = g.pos(back) orelse return null;
-        if (bp[0] != p[0] or bp[1] != p[1]) return null;
-        return .{ rn, cn };
+        const ok = blk: {
+            const back = bk.named(key, g, out.items[start..mid], out.items[mid + 1 ..]) orelse break :blk false;
+            const bp = g.pos(back) orelse break :blk false;
+            break :blk bp[0] == p[0] and bp[1] == p[1];
+        };
+        if (!ok) out.shrinkRetainingCapacity(start);
+        return ok;
     }
 
     fn textAt(bk: *const Book, key: SheetKey, g: *const Grid, r: u32, c: u32) ?[]const u8 {
         const id = g.peek(r, c) orelse return null;
         const pl = g.placement(id) orelse return null;
         const t = std.mem.trim(u8, bk.hooks.text(bk.hooks.ctx, key, pl.content), " ");
-        if (t.len == 0 or word(t, 0) == null or word(t, 0).?.end != t.len) return null;
+        if (t.len == 0) return null;
+        if (bk.hooks.spell == null and (word(t, 0) == null or word(t, 0).?.end != t.len)) return null;
         return t;
     }
 

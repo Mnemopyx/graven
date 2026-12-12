@@ -450,6 +450,11 @@ pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
         try it.sketch.rebuildGroups(m.arena.allocator());
         if (it.accepted) |*acc| try acc.rebuildGroups(m.arena.allocator());
     }
+    // Sheets' formulas: their texts as saved are as printed from their
+    // programs (`Cell.kept`).
+    for (m.sheets.items) |*sh| for (sh.grid.items) |*row| for (row.cells.items) |*c| {
+        if (c.program.len > 0) c.printed = c.text;
+    };
     m.rebuildConstructionGroups() catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {},

@@ -79,15 +79,7 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
 /// below, empty; columns added at the right, general (a spreadsheet's
 /// cells, as the owner asked 2026-12-11).
 pub fn grow(sh: *Sheet, al: Allocator, row: usize, col: usize) Allocator.Error!void {
-    try sh.ensureTitles(al);
-    // A sheet's names' column keeps a format of its own.
-    if (sh.formats.items.len == 0) try sh.formats.append(al, .{});
-    while (sh.columnCount() < col) try sh.addColumn(al, "", .{ .kind = .general });
-    while (sh.grid.items.len <= row) {
-        var r = try SheetRow.of(al, "", &.{});
-        try r.pad(al, sh.columnCount());
-        try sh.grid.append(al, r);
-    }
+    try sh.growTo(al, row, col);
 }
 
 

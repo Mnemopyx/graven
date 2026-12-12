@@ -86,6 +86,169 @@ pub const LegendSheet = struct {
     /// Its one style: properties by contract (`style.zig`), not typed
     /// fields; what the view shows its cells in.
     style: Style = .{},
+    /// Each grid column's track: its identity on the sheet's grid
+    /// (`graven_core` grid), kept while columns are inserted and removed
+    /// around it, as each row's is in its wrapper (`SheetRow.track`).
+    /// References name cells by their tracks, never by place (Mnemopyx,
+    /// 2026-12-12). Columns past the list get theirs when next needed
+    /// (`ensureTracks`).
+    col_tracks: std.ArrayList(u32) = .empty,
+    /// The next track number to give, rows and columns alike (from 1).
+    next_track: u32 = 1,
+    /// Tracks of rows past the grid's last that formulas name (`B30` in
+    /// a sheet of 10 rows: a spreadsheet's cells are everywhere). A row
+    /// added at the end takes the first, so what named it names the row.
+    /// Columns past the grid are `col_tracks` past `gridCols()`.
+    row_tail: std.ArrayList(u32) = .empty,
+    /// The cells references have named, by their row and column tracks,
+    /// in order of their cell IDs (from 1): a reference saved in a
+    /// formula holds a cell ID (Mnemopyx, 2026-12-12).
+    cell_tracks: std.ArrayList([2]u32) = .empty,
+    /// The ranges references have named (`A1:C9`, `B:D`), in order of
+    /// their IDs (from 0): two corner cells' IDs, or two tracks.
+    ranges: std.ArrayList(core.grid.SavedRange) = .empty,
+
+    /// Every row and column given its track (those new since the last
+    /// time: rows appended, columns grown at the end, a file from before
+    /// tracks). Deterministic, so replaying actions gives the same IDs.
+    pub fn ensureTracks(sh: *LegendSheet, al: Allocator) Allocator.Error!void {
+        if (sh.next_track == 0) sh.next_track = 1;
+        // A row copied from another keeps its track: the copy gets a new
+        // one (the first in order keeps it).
+        var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
+        defer seen.deinit(al);
+        for (sh.grid.items, 0..) |*r, ri| {
+            if (r.track != 0 and r.track < sh.next_track) {
+                if (!(try seen.getOrPut(al, r.track)).found_existing) continue;
+            }
+            // A row added at the end: the first track past the grid.
+            const at_end = for (sh.grid.items[ri..]) |x| {
+                if (x.track != 0) break false;
+            } else true;
+            if (at_end and sh.row_tail.items.len > 0) {
+                r.track = sh.row_tail.orderedRemove(0);
+                continue;
+            }
+            r.track = sh.next_track;
+            sh.next_track += 1;
+        }
+        while (sh.col_tracks.items.len < sh.gridCols()) {
+            try sh.col_tracks.append(al, sh.next_track);
+            sh.next_track += 1;
+        }
+    }
+
+    /// The grid grown to hold grid row `row`, column `col` (A1 = 0, 0):
+    /// rows and columns added, empty (general columns).
+    pub fn growTo(sh: *LegendSheet, al: Allocator, row: usize, col: usize) Allocator.Error!void {
+        try sh.ensureTitles(al);
+        // A sheet's names' column keeps a format of its own.
+        if (sh.formats.items.len == 0) try sh.formats.append(al, .{});
+        while (sh.columnCount() < col) try sh.addColumn(al, "", .{ .kind = .general });
+        while (sh.grid.items.len <= row) {
+            var r = try SheetRow.of(al, "", &.{});
+            try r.pad(al, sh.columnCount());
+            try sh.grid.append(al, r);
+        }
+    }
+
+    const Axis = enum { rows, cols };
+
+    /// The track at grid position `at` of an axis, and its neighbours'
+    /// (0: none).
+    fn trackAt(sh: *const LegendSheet, ax: Axis, at: usize) u32 {
+        return switch (ax) {
+            .rows => if (at < sh.grid.items.len) sh.grid.items[at].track else 0,
+            .cols => if (at < sh.col_tracks.items.len) sh.col_tracks.items[at] else 0,
+        };
+    }
+
+    fn rankOf(sh: *const LegendSheet, ax: Axis, t: u32) ?usize {
+        return switch (ax) {
+            .rows => sh.rowOfTrack(t),
+            .cols => sh.colOfTrack(t),
+        };
+    }
+
+    /// The cell ID of the cell at tracks `r`, `c` in the cell table
+    /// (added if it is not there).
+    fn cellOn(sh: *LegendSheet, al: Allocator, r: u32, c: u32) Allocator.Error!u32 {
+        for (sh.cell_tracks.items, 1..) |t, id| if (t[0] == r and t[1] == c) return @intCast(id);
+        try sh.cell_tracks.append(al, .{ r, c });
+        return @intCast(sh.cell_tracks.items.len);
+    }
+
+    /// Ranges' corners on the track at grid position `at`, which is being
+    /// removed, moved to the next track inside the range (Excel: `A1:A5`
+    /// with row 5 removed is `A1:A4`); a range of that track alone is
+    /// left to be gone (`#REF!`). References to cells on it stay on
+    /// them: those cells are gone.
+    fn shrinkRanges(sh: *LegendSheet, al: Allocator, ax: Axis, at: usize) Allocator.Error!void {
+        const t = sh.trackAt(ax, at);
+        if (t == 0) return;
+        const before = if (at > 0) sh.trackAt(ax, at - 1) else 0;
+        const after = sh.trackAt(ax, at + 1);
+        ranges: for (sh.ranges.items) |*rg| {
+            const cells = rg.kind == .cells;
+            if (!cells and @intFromEnum(rg.kind) != @intFromEnum(ax) + 1) continue;
+            // The corners' tracks along this axis.
+            var ends: [2]u32 = .{ rg.a, rg.b };
+            if (cells) for (&ends) |*e| {
+                if (e.* == 0 or e.* > sh.cell_tracks.items.len) continue :ranges;
+                e.* = sh.cell_tracks.items[e.* - 1][@intFromEnum(ax)];
+            };
+            const ra = sh.rankOf(ax, ends[0]) orelse continue :ranges;
+            const rb = sh.rankOf(ax, ends[1]) orelse continue :ranges;
+            if (ra == rb) continue :ranges;
+            for (0..2) |k| {
+                if (ends[k] != t) continue;
+                const lower = (if (k == 0) ra else rb) < (if (k == 0) rb else ra);
+                const to = if (lower) after else before;
+                if (to == 0) continue;
+                const slot = if (k == 0) &rg.a else &rg.b;
+                if (cells) {
+                    const ct = sh.cell_tracks.items[slot.* - 1];
+                    slot.* = if (ax == .rows) try sh.cellOn(al, to, ct[1]) else try sh.cellOn(al, ct[0], to);
+                } else slot.* = to;
+            }
+        }
+    }
+
+    /// Its rows' tracks, in order (`ensureTracks` first), then those
+    /// past the grid (`row_tail`).
+    pub fn rowTracks(sh: *const LegendSheet, al: Allocator) Allocator.Error![]u32 {
+        const n = sh.grid.items.len;
+        const out = try al.alloc(u32, n + sh.row_tail.items.len);
+        for (sh.grid.items, out[0..n]) |r, *t| t.* = r.track;
+        @memcpy(out[n..], sh.row_tail.items);
+        return out;
+    }
+
+    /// Tracks made to reach grid row `row`, column `col` (A1 = 0, 0)
+    /// past the grid, for a formula naming it; the grid stays as it is.
+    pub fn reach(sh: *LegendSheet, al: Allocator, row: usize, col: usize) Allocator.Error!void {
+        try sh.ensureTracks(al);
+        while (sh.grid.items.len + sh.row_tail.items.len <= row) {
+            try sh.row_tail.append(al, sh.next_track);
+            sh.next_track += 1;
+        }
+        while (sh.col_tracks.items.len <= col) {
+            try sh.col_tracks.append(al, sh.next_track);
+            sh.next_track += 1;
+        }
+    }
+
+    /// The grid row whose track is `t`, if one is.
+    pub fn rowOfTrack(sh: *const LegendSheet, t: u32) ?usize {
+        for (sh.grid.items, 0..) |r, i| if (r.track == t) return i;
+        if (std.mem.indexOfScalar(u32, sh.row_tail.items, t)) |k| return sh.grid.items.len + k;
+        return null;
+    }
+
+    /// The grid column whose track is `t`, if one is.
+    pub fn colOfTrack(sh: *const LegendSheet, t: u32) ?usize {
+        return std.mem.indexOfScalar(u32, sh.col_tracks.items, t);
+    }
 
     /// What column `col` (from 0, after the name column) holds.
     pub fn measure(sh: *const LegendSheet, col: usize) ColumnMeasure {
@@ -154,7 +317,10 @@ pub const LegendSheet = struct {
     /// the names; past the last: last), its cells empty.
     pub fn insertColumn(sh: *LegendSheet, al: Allocator, at: usize, text: []const u8, f: ColumnMeasure) Allocator.Error!void {
         try sh.ensureTitles(al);
+        try sh.ensureTracks(al);
         const k = @min(at, sh.columnCount());
+        try sh.col_tracks.insert(al, k + 1, sh.next_track);
+        sh.next_track += 1;
         for (sh.grid.items, 0..) |*r, ri| {
             try r.pad(al, k);
             try r.cells.insert(al, k + 1, .{ .text = if (ri == 0) text else "" });
@@ -171,6 +337,9 @@ pub const LegendSheet = struct {
 
     /// Column `col` (from 0, after the names) removed.
     pub fn removeColumn(sh: *LegendSheet, al: Allocator, col: usize) Allocator.Error!void {
+        try sh.ensureTracks(al);
+        try sh.shrinkRanges(al, .cols, col + 1);
+        if (col + 1 < sh.col_tracks.items.len) _ = sh.col_tracks.orderedRemove(col + 1);
         for (sh.grid.items) |*r| {
             if (col + 1 < r.cells.items.len) _ = r.cells.orderedRemove(col + 1);
         }
@@ -183,7 +352,10 @@ pub const LegendSheet = struct {
     pub fn insertRow(sh: *LegendSheet, al: Allocator, at: usize, row: SheetRow) Allocator.Error!void {
         try sh.ensureTitles(al);
         const k = 1 + @min(at, sh.dataRows().len);
-        try sh.grid.insert(al, k, row);
+        var r = row;
+        r.track = sh.next_track;
+        sh.next_track += 1;
+        try sh.grid.insert(al, k, r);
         try sh.shiftAll(al, false, k, 1);
     }
 
@@ -193,6 +365,8 @@ pub const LegendSheet = struct {
     }
 
     pub fn removeRow(sh: *LegendSheet, al: Allocator, row: usize) Allocator.Error!void {
+        try sh.ensureTracks(al);
+        try sh.shrinkRanges(al, .rows, row + 1);
         _ = sh.grid.orderedRemove(row + 1);
         try sh.shiftAll(al, false, row + 1, -1);
     }
@@ -212,7 +386,11 @@ pub const LegendSheet = struct {
                 i += 1;
             } else _ = sh.merges.orderedRemove(i);
         }
+        // A formula kept as its program names cells by ID: its text is
+        // printed again at the next sync. Only formula text not yet
+        // parsed has its addresses moved here.
         for (sh.grid.items) |*r| for (r.cells.items) |*c| {
+            if (c.kept()) continue;
             c.text = try sheet_calc_.adjustRefs(al, c.text, col, at, by);
         };
     }
@@ -495,12 +673,38 @@ pub fn unitTitled(t: []const u8, f: ColumnMeasure) ?[]const u8 {
 /// holds (the owner, 2026-12-12: "it moves the wrapper"). What a cell
 /// comes to hold later goes here, never in a list beside the cells.
 pub const Cell = struct {
-    /// What was typed: markup, a value, a formula.
+    /// What was typed: markup, a value, a formula. A formula's text keeps
+    /// what was typed, but its references (`refs`) are printed again with
+    /// the addresses and names their cells have now (Excel keeps a
+    /// formula's spacing too).
     text: []const u8 = "",
+    /// A formula as zliveval bytecode, its references by cell ID
+    /// (Mnemopyx, 2026-12-12: "stored as execution bytecode with
+    /// references by ID"); empty for any other cell. Made from the text
+    /// when it is typed (`calc.zig`).
+    program: []const u8 = "",
+    /// A formula's references, where they stand in `text` (byte offset
+    /// and length) and what they name, by cell or range ID.
+    refs: []const RefSpan = &.{},
+    /// The text last printed from `program` (by identity): text that is
+    /// another was typed since, and is parsed again. Never saved.
+    printed: []const u8 = "",
     /// A reference cell's link (what it names, found by name once, then
     /// held by ID); none in other cells.
     link: ?CellLink = null,
+
+    pub const unsaved = .{"printed"};
+
+    /// Whether it is a formula kept as its program, its text as printed
+    /// from it (nothing typed since).
+    pub fn kept(c: Cell) bool {
+        return c.program.len > 0 and c.printed.ptr == c.text.ptr and c.printed.len == c.text.len;
+    }
 };
+
+/// A formula's reference in its text (`Cell.refs`): byte offset, length,
+/// the reference (zliveval's), how it was written (its `RefFlags`).
+pub const RefSpan = struct { at: u32, len: u32, ref: u64, flags: u8 };
 
 /// A key's row: its name, and a cell for each column (missing ones are
 /// empty).
@@ -516,6 +720,9 @@ pub const SheetRow = struct {
     /// sheet): found by its name once, when the link is made, then held
     /// by its ID (the owner, 2026-11-26). `.none` until it names one.
     target: ObjectId = .none,
+    /// Its track: its identity on the sheet's grid, moving with it (see
+    /// `LegendSheet.col_tracks`); 0 until given (`ensureTracks`).
+    track: u32 = 0,
 
     /// Its name: its cell in column A.
     pub fn key(r: SheetRow) []const u8 {

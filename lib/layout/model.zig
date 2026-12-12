@@ -9211,10 +9211,20 @@ pub const Model = struct {
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = from.scope, .texts = from.texts, .data = from.data, .shown = from.shown };
         for (from.grid.items) |r| {
             // Whole cells: all they hold.
-            var row: SheetRow = .{};
+            // Its track too: references inside the copy name its own
+            // cells, as the original's do (the sheet's ID is new).
+            var row: SheetRow = .{ .track = r.track };
             try row.cells.appendSlice(m.a(), r.cells.items);
+            // Formulas parsed again from their text in the copy: what
+            // they name on their own sheet is then the copy's (Excel).
+            for (row.cells.items) |*c| {
+                c.program = "";
+                c.printed = "";
+            }
             try sh.grid.append(m.a(), row);
         }
+        try sh.col_tracks.appendSlice(m.a(), from.col_tracks.items);
+        sh.next_track = from.next_track;
         try sh.formats.appendSlice(m.a(), from.formats.items);
         for (from.sources.items) |src| try sh.sources.append(m.a(), src);
         for (from.merges.items) |g| try sh.merges.append(m.a(), g);
@@ -9292,9 +9302,11 @@ pub const Model = struct {
     /// sheets, rows or columns changed, else only edited cells taken and
     /// what reads them run.
     fn syncSheetCalc(m: *Model) Error!void {
+        try sheet_calc_.growForFormulas(m.sheets.items, m.a());
+        for (m.sheets.items) |*sh| try sh.ensureTracks(m.a());
         const shape = sheet_calc_.Calc.shapeOf(m.sheets.items);
         if (m.sheet_calc == null or m.sheet_calc.?.shape != shape) m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m.sheets.items);
-        try m.sheet_calc.?.sync(m.sheets.items);
+        try m.sheet_calc.?.sync(m.sheets.items, m.a());
     }
 
     /// Dotted names of sheets' cells (`graven_sheet`'s `names`).
@@ -17007,6 +17019,44 @@ test "a new worksheet: general columns, column A and row 1 empty, formulas betwe
     try std.testing.expectEqual(@as(usize, 8), grown.gridCols());
     try std.testing.expectEqualStrings("far", grown.gridCell(9, 7));
     try std.testing.expect(grown.gridFormat(7).kind == .general);
+}
+
+test "sheet formulas held by cell ID: rows inserted and removed in any sheet, ranges shrink, saved as programs" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const a = try m.addWorksheet("A", 3, 6);
+    const b = try m.addWorksheet("Other", 3, 6);
+    // B2..B4 on A: 1, 2, 3.
+    try m.setSheetCell(a, 0, 1, "1");
+    try m.setSheetCell(a, 1, 1, "2");
+    try m.setSheetCell(a, 2, 1, "3");
+    try m.setSheetCell(a, 4, 1, "=SUM(B2:B4) + B3");
+    try m.setSheetCell(b, 0, 1, "=A.B4 * 10");
+    const ax = m.sheetIndex(a).?;
+    const bx = m.sheetIndex(b).?;
+    try std.testing.expectEqual(@as(?f64, 8), m.sheetValue(a, 4, 0));
+    try std.testing.expectEqual(@as(?f64, 30), m.sheetValue(b, 0, 0));
+    // A row inserted above them on A: both formulas, on A and on the
+    // other sheet, print their cells' new addresses.
+    try m.addSheetRow(a, 0, "");
+    try std.testing.expectEqualStrings("=SUM(B3:B5) + B4", m.sheets.items[ax].gridCell(6, 1));
+    try std.testing.expectEqualStrings("=A.B5 * 10", m.sheets.items[bx].gridCell(1, 1));
+    try std.testing.expectEqual(@as(?f64, 8), m.sheetValue(a, 5, 0));
+    // The range's last row removed: it shrinks (Excel); the cell the
+    // other formula names is gone: #REF!.
+    try m.removeSheetRow(a, 3);
+    try std.testing.expectEqualStrings("=SUM(B3:B4) + B4", m.sheets.items[ax].gridCell(5, 1));
+    try std.testing.expectEqualStrings("=#REF! * 10", m.sheets.items[bx].gridCell(1, 1));
+    try std.testing.expectEqual(@as(?f64, 5), m.sheetValue(a, 4, 0));
+    // Saved: the program, not the text; read back, the text is printed.
+    const native = @import("graven_format_native");
+    const bytes = try native.encode(std.testing.allocator, &m);
+    defer std.testing.allocator.free(bytes);
+    var r = try native.decode(std.testing.allocator, bytes);
+    defer r.deinit();
+    try r.syncSheets();
+    try std.testing.expectEqualStrings("=SUM(B3:B4) + B4", r.sheets.items[ax].gridCell(5, 1));
+    try std.testing.expectEqual(@as(?f64, 5), r.sheetValue(a, 4, 0));
 }
 
 test "a builder's path drawn into a sketch: its width an expression of a parameter that names a sheet cell" {

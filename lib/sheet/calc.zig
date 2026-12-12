@@ -16,6 +16,8 @@
 const std = @import("std");
 const live = @import("zparades").zliveval;
 const model = @import("model.zig");
+const book_ = @import("book.zig");
+const core = @import("graven_core");
 const units_ = @import("zparades_constraint").units;
 
 const Allocator = std.mem.Allocator;
@@ -53,9 +55,9 @@ fn calcCell(sh: *const model.LegendSheet, r: usize, c: usize) bool {
     return computed(sh.gridFormat(c)) and sh.valueCell(r, c);
 }
 
-/// A cell by place: sheet index, grid row, grid column (A1 = 0, 0; the
-/// owner, 2026-12-11: column A and row 1 are cells like any other).
-pub const Place = struct { s: u32, r: u32, c: u32 };
+/// A cell by place: sheet index, grid row, grid column (A1 = 0, 0; Mnemopyx,
+/// 2026-12-11: column A and row 1 are cells like any other).
+pub const Place = book_.Place;
 
 /// What a formula reads as: its value, or the label of why it has none.
 pub const Result = union(enum) {
@@ -75,15 +77,20 @@ fn faultLabel(err: anyerror) []const u8 {
 /// Calcs made so far (`Calc.serial`).
 var made: u64 = 0;
 
+/// Every formula of a document's sheets as one zliveval program, its
+/// references cells by ID through the sheets' grids (`book.zig`;
+/// Mnemopyx, 2026-12-12). A formula is kept as bytecode in its cell
+/// (`Cell.program`); its text is printed from it, so references follow
+/// their cells as rows and columns are inserted and removed, in any
+/// sheet, and a removed cell reads `#REF!`.
 pub const Calc = struct {
     a: Allocator,
     b: live.Builder,
     p: live.Program,
+    books: *book_.Books,
     shape: u64 = 0,
     cells: std.ArrayList(Cell) = .empty,
     at: std.AutoHashMapUnmanaged(Place, u32) = .empty,
-    /// A range's items, while a formula is parsed.
-    items: std.ArrayList(Expr) = .empty,
     /// The cells whose text or value the last sync that changed any
     /// changed (the controller's change list), and a count bumped with
     /// it: a view refreshes only these when the count moves, and all of
@@ -99,8 +106,8 @@ pub const Calc = struct {
         /// The text last taken (null: none yet); compared by identity, as
         /// an edit always gives a cell new text.
         text: ?[]const u8 = null,
-        param: live.ParamId,
-        formula: bool = false,
+        /// A formula's parameter (its cell's reference).
+        param: ?live.ParamId = null,
         fault: ?[]const u8 = null,
         /// Its value as last run (texts by content), to tell a change.
         last: ?live.Value = null,
@@ -118,26 +125,24 @@ pub const Calc = struct {
         };
     }
 
-    /// A calc of `m`'s sheets as they are, in `a` (the model's arena).
+    /// A calc of sheets `m` as they are (their tracks given:
+    /// `ensureTracks`), in `a` (the model's arena).
     pub fn make(a: Allocator, m: Sheets) Allocator.Error!*Calc {
         const c = try a.create(Calc);
         made += 1;
-        c.* = .{ .a = a, .b = .init(a), .p = .init(a), .shape = shapeOf(m), .serial = made };
+        c.* = .{ .a = a, .b = .init(a), .p = .init(a), .books = try book_.Books.make(a, m), .shape = shapeOf(m), .serial = made };
+        c.b.provider = c.books.provider();
         for (m, 0..) |sh, si| {
             for (0..sh.gridCols()) |ci| {
                 if (!computed(sh.gridFormat(ci))) continue;
                 for (0..sh.gridRows()) |ri| {
                     if (!sh.valueCell(ri, ci)) continue;
-                    var nb: [40]u8 = undefined;
-                    const name = std.fmt.bufPrint(&nb, "{d}.{d}.{d}", .{ si, ri, ci }) catch unreachable;
                     const pl: Place = .{ .s = @intCast(si), .r = @intCast(ri), .c = @intCast(ci) };
-                    const prm = c.b.param(name);
                     try c.at.put(a, pl, @intCast(c.cells.items.len));
-                    try c.cells.append(a, .{ .place = pl, .param = prm.id });
+                    try c.cells.append(a, .{ .place = pl });
                 }
             }
         }
-        if (c.b.failure()) |e| return @errorCast(e);
         return c;
     }
 
@@ -152,6 +157,9 @@ pub const Calc = struct {
                 h.update(sh.gridCell(0, ci));
                 h.update(&.{ 0, @intFromEnum(sh.gridFormat(ci).kind) });
             }
+            for (sh.grid.items) |r| h.update(std.mem.asBytes(&r.track));
+            h.update(std.mem.sliceAsBytes(sh.col_tracks.items));
+            h.update(std.mem.sliceAsBytes(sh.row_tail.items));
             for (sh.dataRows()) |r| {
                 h.update(r.key());
                 h.update(&.{0});
@@ -168,55 +176,105 @@ pub const Calc = struct {
         return sh.gridCell(pl.r, pl.c);
     }
 
-    /// Takes the cells' texts as they are now: formulas edited given their
-    /// new assignments, values their numbers; then runs what they reach.
-    pub fn sync(c: *Calc, m: Sheets) Allocator.Error!void {
+    /// The sheet cell at `pl`, if it was made.
+    fn cellAt(m: []model.LegendSheet, pl: Place) ?*model.Cell {
+        const sh = &m[pl.s];
+        if (pl.r >= sh.grid.items.len) return null;
+        const cs = sh.grid.items[pl.r].cells.items;
+        return if (pl.c < cs.len) &cs[pl.c] else null;
+    }
+
+    /// Takes the cells as they are now: a formula typed is parsed and kept
+    /// as its program, a formula's program (loaded, or unchanged) taken as
+    /// it is, values given to what reads them; then runs what they reach
+    /// and prints every formula's text again with the addresses and names
+    /// its references have now. `al`: the sheets' allocator (programs and
+    /// printed texts are written into them).
+    pub fn sync(c: *Calc, m: []model.LegendSheet, al: Allocator) Allocator.Error!void {
+        c.books.sheets = m;
         var changed: std.ArrayList(u32) = .empty;
         defer changed.deinit(c.a);
+        var parsed = false;
         for (c.cells.items, 0..) |*cell, i| {
             const t = cellText(m, cell.place);
             if (cell.text) |old| if (old.ptr == t.ptr and old.len == t.len) continue;
             cell.text = t;
             cell.fault = null;
-            const prm = c.b.paramOf(cell.param);
-            if (isFormula(t)) {
-                cell.formula = true;
-                const e = c.parse(m, cell.place.s, t) catch |err| {
+            try c.books.content(cell.place, std.mem.trim(u8, t, " ").len > 0);
+            try changed.append(c.a, @intCast(i));
+            const sc = cellAt(m, cell.place);
+            const kept = if (sc) |x| x.kept() else false;
+            if (kept or isFormula(t)) {
+                c.books.setCurrent(cell.place.s);
+                const prm = c.b.ref(try c.books.refAt(cell.place));
+                cell.param = prm.id;
+                var noted: std.ArrayList(core.refs.Noted) = .empty;
+                if (!kept) {
+                    c.books.book.noted = &noted;
+                    c.books.book.noted_from = @intFromPtr(t.ptr);
+                }
+                const got: PError!live.Expr = if (kept) c.b.loadExpr(sc.?.program) catch |err| switch (err) {
+                    error.BadProgram => error.Syntax,
+                    else => |e| e,
+                } else live.text.parse(&c.b, t, .{ .ctx = undefined, .find = noName }, null);
+                c.books.book.noted = null;
+                const e = got catch |err| {
                     if (err == error.OutOfMemory) return error.OutOfMemory;
                     c.b.err = null;
                     cell.fault = faultLabel(err);
                     try oom(prm.unassign());
-                    try changed.append(c.a, @intCast(i));
+                    if (sc) |x| {
+                        x.program = "";
+                        x.refs = &.{};
+                    }
                     continue;
+                };
+                // Kept as its program and its references' places in the
+                // text, even when it cannot run now (a cycle).
+                if (!kept) if (sc) |x| {
+                    var out: std.ArrayList(u8) = .empty;
+                    try c.b.saveExpr(al, e, &out);
+                    x.program = out.items;
+                    const spans = try al.alloc(model.RefSpan, noted.items.len);
+                    for (noted.items, spans) |n, *sp| sp.* = .{ .at = n.at, .len = n.len, .ref = @intFromEnum(n.ref), .flags = @bitCast(n.flags) };
+                    x.refs = spans;
+                    x.printed = x.text;
+                    parsed = true;
                 };
                 prm.reassign(e) catch |err| {
                     if (err == error.OutOfMemory) return error.OutOfMemory;
                     c.b.err = null;
                     cell.fault = faultLabel(err);
                     try oom(prm.unassign());
-                    try changed.append(c.a, @intCast(i));
+                    continue;
                 };
             } else {
-                if (cell.formula) try oom(prm.unassign());
-                cell.formula = false;
-                try changed.append(c.a, @intCast(i));
+                if (sc) |x| {
+                    x.program = "";
+                    x.refs = &.{};
+                }
+                if (cell.param) |q| {
+                    try oom(c.b.paramOf(q).unassign());
+                    cell.param = null;
+                }
             }
         }
+        if (parsed) try c.books.keep(m, al);
         c.p.lower(&c.b) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         for (changed.items) |i| {
             const cell = c.cells.items[i];
-            const prm = c.b.paramOf(cell.param);
-            const ms = m[cell.place.s].gridFormat(cell.place.c);
-            const t = std.mem.trim(u8, cell.text.?, " ");
-            const v: live.Value = if (cell.fault != null) .{ .err = .value } else if (t.len == 0) .{ .num = 0 } else if (ms.value(t)) |x| .{ .num = x } else if (ms.kind == .general) .{ .text = t } else .{ .err = .value };
-            c.p.setValue(prm, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+            if (cell.param != null) continue;
+            const r = c.books.peekAt(cell.place) orelse continue;
+            const v = book_.valueOf(&m[cell.place.s], cell.place.r, cell.place.c, cell.text.?);
+            c.p.setRef(&c.b, r, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         }
         c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        try c.reprint(m, al);
         // What changed: each cell whose text was taken, or whose value
         // the run moved.
         var moved = false;
         for (c.cells.items, 0..) |*cell, i| {
-            const v = c.p.of(c.b.paramOf(cell.param));
+            const v = if (cell.param) |q| c.p.of(c.b.paramOf(q)) else null;
             const own = std.mem.indexOfScalar(u32, changed.items, @intCast(i)) != null;
             if (!own and same(cell.last, v)) continue;
             if (!moved) c.changed.clearRetainingCapacity();
@@ -230,33 +288,42 @@ pub const Calc = struct {
         if (moved) c.generation += 1;
     }
 
-    const Ctx = struct { c: *Calc, m: Sheets, sheet: u32 };
-
-    fn parse(c: *Calc, m: Sheets, sheet: u32, text: []const u8) PError!Expr {
-        var ctx: Ctx = .{ .c = c, .m = m, .sheet = sheet };
-        return live.text.parse(&c.b, text, .{ .ctx = &ctx, .find = find, .range = range }, null);
+    /// Every formula's references printed again in its text: the
+    /// addresses and names their cells have now (`#REF!` for one
+    /// removed), the rest of the text as typed. A text that changes is
+    /// written into its cell, and taken as printed.
+    fn reprint(c: *Calc, m: []model.LegendSheet, al: Allocator) Allocator.Error!void {
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(c.a);
+        var spans: std.ArrayList(model.RefSpan) = .empty;
+        defer spans.deinit(c.a);
+        for (c.cells.items) |*cell| {
+            const sc = cellAt(m, cell.place) orelse continue;
+            if (!sc.kept() or sc.refs.len == 0) continue;
+            c.books.setCurrent(cell.place.s);
+            out.clearRetainingCapacity();
+            spans.clearRetainingCapacity();
+            var from: usize = 0;
+            for (sc.refs) |sp| {
+                if (sp.at < from or sp.at + sp.len > sc.text.len) break;
+                try out.appendSlice(c.a, sc.text[from..sp.at]);
+                const at = out.items.len;
+                try c.books.book.printRef(@enumFromInt(sp.ref), @bitCast(sp.flags), &out, c.a);
+                try spans.append(c.a, .{ .at = @intCast(at), .len = @intCast(out.items.len - at), .ref = sp.ref, .flags = sp.flags });
+                from = sp.at + sp.len;
+            }
+            if (spans.items.len != sc.refs.len) continue;
+            try out.appendSlice(c.a, sc.text[from..]);
+            if (std.mem.eql(u8, out.items, sc.text)) continue;
+            sc.text = try al.dupe(u8, out.items);
+            sc.refs = try al.dupe(model.RefSpan, spans.items);
+            sc.printed = sc.text;
+            cell.text = sc.text;
+        }
     }
 
-    fn find(p: *anyopaque, b: *live.Builder, name: []const u8) PError!?Expr {
-        const x: *Ctx = @ptrCast(@alignCast(p));
-        const pl = placeOf(x.m, x.sheet, name) orelse return null;
-        const i = x.c.at.get(pl) orelse return if (pastGrid(x.m, pl)) b.num(0) else null;
-        return b.paramOf(x.c.cells.items[i].param).value();
-    }
-
-    fn range(p: *anyopaque, b: *live.Builder, from: []const u8, to: []const u8) PError!?[]const Expr {
-        const x: *Ctx = @ptrCast(@alignCast(p));
-        const f = placeOf(x.m, x.sheet, from) orelse return null;
-        const t = placeOf(x.m, x.sheet, to) orelse return null;
-        if (f.s != t.s) return null;
-        x.c.items.clearRetainingCapacity();
-        for (@min(f.r, t.r)..@max(f.r, t.r) + 1) |r| for (@min(f.c, t.c)..@max(f.c, t.c) + 1) |col| {
-            const pl: Place = .{ .s = f.s, .r = @intCast(r), .c = @intCast(col) };
-            const i = x.c.at.get(pl) orelse continue;
-            if (std.mem.trim(u8, cellText(x.m, pl), " ").len == 0) continue;
-            try x.c.items.append(x.c.a, b.paramOf(x.c.cells.items[i].param).value());
-        };
-        return x.c.items.items;
+    fn noName(_: *anyopaque, _: *live.Builder, _: []const u8) PError!?Expr {
+        return null;
     }
 
     /// What the cell at `pl` reads as, if this calc took its text `text`.
@@ -266,10 +333,71 @@ pub const Calc = struct {
         const t = cell.text orelse return null;
         if (t.ptr != text.ptr or t.len != text.len) return null;
         if (cell.fault) |f| return .{ .fault = f };
-        const v = c.p.of(c.b.paramOf(cell.param)) orelse return null;
+        const q = cell.param orelse return null;
+        const v = c.p.of(c.b.paramOf(q)) orelse return null;
         return .{ .value = v };
     }
 };
+
+/// Tracks made for the cells formulas' addresses name past a sheet's
+/// grid (`B30` past the last row), as a spreadsheet's cells exist
+/// everywhere: a reference then holds the cell by ID like any other, and
+/// a row added there later is that cell's (`LegendSheet.reach`). Formulas
+/// typed since the last sync only (kept programs name cells that have
+/// tracks).
+pub fn growForFormulas(m: []model.LegendSheet, al: Allocator) Allocator.Error!void {
+    // By index: growing a sheet moves its rows and cells.
+    for (0..m.len) |si| {
+        var ri: usize = 0;
+        while (ri < m[si].grid.items.len) : (ri += 1) {
+            var ci: usize = 0;
+            while (ci < m[si].grid.items[ri].cells.items.len) : (ci += 1) {
+                const cl = m[si].grid.items[ri].cells.items[ci];
+                if (!isFormula(cl.text)) continue;
+                if (cl.kept()) continue;
+                try growFor(m, si, cl.text, al);
+            }
+        }
+    }
+}
+
+fn growFor(m: []model.LegendSheet, own: usize, text: []const u8, al: Allocator) Allocator.Error!void {
+    var i: usize = 0;
+    while (i < text.len) {
+        const ch = text[i];
+        if (ch == '"') {
+            i = if (std.mem.indexOfScalarPos(u8, text, i + 1, '"')) |k| k + 1 else text.len;
+            continue;
+        }
+        if (!(std.ascii.isAlphanumeric(ch) or ch == '_' or ch == '.' or ch == '$')) {
+            i += 1;
+            continue;
+        }
+        var j = i;
+        while (j < text.len and (std.ascii.isAlphanumeric(text[j]) or text[j] == '_' or text[j] == '.' or text[j] == '$')) j += 1;
+        const tok = text[i..j];
+        i = j;
+        if (j < text.len and text[j] == '(') continue;
+        var sheet = own;
+        var at = tok;
+        if (std.mem.indexOfScalar(u8, tok, '.')) |d| {
+            if (std.mem.indexOfScalarPos(u8, tok, d + 1, '.') != null) continue;
+            sheet = for (m, 0..) |o, oi| {
+                if (model.namePartIs(o.name, tok[0..d])) break oi;
+            } else continue;
+            at = tok[d + 1 ..];
+        }
+        var bare: [16]u8 = undefined;
+        var n: usize = 0;
+        for (at) |x| if (x != '$') {
+            if (n == bare.len) break;
+            bare[n] = x;
+            n += 1;
+        };
+        const ad = splitAddress(bare[0..n]) orelse continue;
+        try m[sheet].reach(al, ad.row, ad.col);
+    }
+}
 
 /// Whether `pl` is past its sheet's grid: an empty cell, as a
 /// spreadsheet's are everywhere (it reads as 0).

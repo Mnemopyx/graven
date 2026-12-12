@@ -46,6 +46,20 @@ pub const Axis = struct {
         return a;
     }
 
+    /// An axis of tracks `ids`, in that order, as a client kept them (a
+    /// sheet's rows and columns, saved with it); `next` above every ID
+    /// given (new tracks are numbered from it).
+    pub fn initIds(gpa: Allocator, ids: []const u32, next: u32) Allocator.Error!Axis {
+        var a = try init(gpa);
+        errdefer a.deinit();
+        try a.leaf_of.appendNTimes(gpa, nil, @max(next, 1) - 1);
+        for (ids, 0..) |id, k| {
+            std.debug.assert(id != 0 and id < a.leaf_of.items.len and a.leaf_of.items[id] == nil);
+            try a.insertOne(@intCast(k), id);
+        }
+        return a;
+    }
+
     pub fn deinit(a: *Axis) void {
         a.nodes.deinit(a.gpa);
         a.leaf_of.deinit(a.gpa);

@@ -55,6 +55,30 @@ pub const Range = union(enum) {
     cols: [2]TrackId,
 };
 
+/// A range as a client saves it: which kind, and its two corner cells'
+/// IDs or two tracks.
+pub const SavedRange = struct {
+    kind: enum(u8) { cells, rows, cols },
+    a: u32,
+    b: u32,
+
+    pub fn range(s: SavedRange) Range {
+        return switch (s.kind) {
+            .cells => .{ .cells = .{ @enumFromInt(s.a), @enumFromInt(s.b) } },
+            .rows => .{ .rows = .{ @enumFromInt(s.a), @enumFromInt(s.b) } },
+            .cols => .{ .cols = .{ @enumFromInt(s.a), @enumFromInt(s.b) } },
+        };
+    }
+
+    pub fn of(r: Range) SavedRange {
+        return switch (r) {
+            .cells => |c| .{ .kind = .cells, .a = @intFromEnum(c[0]), .b = @intFromEnum(c[1]) },
+            .rows => |t| .{ .kind = .rows, .a = @intFromEnum(t[0]), .b = @intFromEnum(t[1]) },
+            .cols => |t| .{ .kind = .cols, .a = @intFromEnum(t[0]), .b = @intFromEnum(t[1]) },
+        };
+    }
+};
+
 /// A block of positions now: first and last row, first and last column.
 pub const Box = struct {
     r0: u32,
@@ -102,6 +126,40 @@ pub const Grid = struct {
         _ = try g.rows.insert(0, n_rows);
         _ = try g.cols.insert(0, n_cols);
         return g;
+    }
+
+    /// A grid whose rows and columns are the tracks a client kept (a
+    /// sheet's, saved with it), in order; `next` above every ID.
+    /// `cells`: the cells made so far, by their tracks, in order of their
+    /// IDs (from 1), so references saved by cell ID find them again;
+    /// `ranges` the same for ranges (IDs from 0).
+    pub fn initTracks(gpa: Allocator, rows: []const u32, cols: []const u32, next: u32, cells: []const [2]u32, ranges: []const SavedRange) Allocator.Error!Grid {
+        var g: Grid = .{ .gpa = gpa, .rows = try .initIds(gpa, rows, next), .cols = undefined };
+        errdefer g.rows.deinit();
+        g.cols = try .initIds(gpa, cols, next);
+        errdefer g.deinit();
+        try g.tracks.append(gpa, .{ .none, .none });
+        for (cells) |c| {
+            const r: TrackId = @enumFromInt(c[0]);
+            const k: TrackId = @enumFromInt(c[1]);
+            const gop = try g.cell_of.getOrPut(gpa, .{ r, k });
+            const id: CellId = @enumFromInt(g.tracks.items.len);
+            if (!gop.found_existing) gop.value_ptr.* = id;
+            try g.tracks.append(gpa, .{ r, k });
+        }
+        for (ranges) |sr| {
+            const r = sr.range();
+            const gop = try g.range_of.getOrPut(gpa, r);
+            if (!gop.found_existing) gop.value_ptr.* = @enumFromInt(g.ranges.items.len);
+            try g.ranges.append(gpa, r);
+            try g.gone.append(gpa, false);
+        }
+        return g;
+    }
+
+    /// Range `id` as a client keeps it (`SavedRange`).
+    pub fn saved(g: *const Grid, id: RangeId) SavedRange {
+        return .of(g.rangeOf(id));
     }
 
     pub fn deinit(g: *Grid) void {
