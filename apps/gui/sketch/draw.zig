@@ -3,23 +3,23 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
-const construction_style = @import("construction.zig");
-const keymap = @import("keymap.zig");
+const construction_style = @import("../construction.zig");
+const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
-const ribbon_pane = @import("ribbon_pane.zig");
-const doc = @import("doc.zig");
+const ribbon_pane = @import("../ribbon_pane.zig");
+const doc = @import("../doc.zig");
 const geom = layout.geom;
-const app = @import("main.zig");
-const sketch_mode = @import("sketch_mode.zig");
-const sketch_ops = @import("sketch_ops.zig");
-const sketch_palette = @import("sketch_palette.zig");
-const tracks_edit = @import("tracks_edit.zig");
-const canvas_select = @import("canvas_select.zig");
-const canvas_pointer = @import("canvas_pointer.zig");
-const canvas_grids = @import("canvas_grids.zig");
-const canvas_dims = @import("canvas_dims.zig");
-const flow_view = @import("flow/root.zig");
+const app = @import("../main.zig");
+const sketch_mode = @import("mode.zig");
+const sketch_ops = @import("ops.zig");
+const sketch_palette = @import("palette.zig");
+const tracks_edit = @import("../tracks_edit.zig");
+const canvas_select = @import("../canvas_select.zig");
+const canvas_pointer = @import("../canvas_pointer.zig");
+const canvas_grids = @import("../canvas_grids.zig");
+const canvas_dims = @import("../canvas_dims.zig");
+const flow_view = @import("../flow/root.zig");
 
 /// A press with Select on, nothing of the sketch under the pointer, and a
 /// track there: the sketch editor lets it go to the canvas.

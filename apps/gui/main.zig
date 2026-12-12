@@ -87,10 +87,10 @@ const browser_pane = @import("browser_pane.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
-const sketch_draw = @import("sketch_draw.zig");
-const sketch_mode = @import("sketch_mode.zig");
-const sketch_ops = @import("sketch_ops.zig");
-const sketch_palette = @import("sketch_palette.zig");
+const sketch_draw = @import("sketch/draw.zig");
+const sketch_mode = @import("sketch/mode.zig");
+const sketch_ops = @import("sketch/ops.zig");
+const sketch_palette = @import("sketch/palette.zig");
 const canvas_dims = @import("canvas_dims.zig");
 const canvas_grids = @import("canvas_grids.zig");
 const canvas_pointer = @import("canvas_pointer.zig");
@@ -22265,7 +22265,7 @@ const Feature = layout.model.Feature;
 
 const strokefont = geom.strokefont;
 
-const SkTool = @import("sketch_tools.zig").SkTool;
+const SkTool = @import("sketch/tools.zig").SkTool;
 
 /// The use case whose steps show, while a part opened from it is shown.
 var guide: ?usize = null;

@@ -17,7 +17,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const actions = @import("actions.zig");
 const kb = @import("graven_keys");
-const SkTool = @import("sketch_tools.zig").SkTool;
+const SkTool = @import("sketch/tools.zig").SkTool;
 const maturity = @import("maturity.zig");
 
 pub const Direction = actions.Direction;
