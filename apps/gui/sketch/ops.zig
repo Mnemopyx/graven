@@ -2,14 +2,14 @@ const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
-const doc = @import("doc.zig");
+const doc = @import("../doc.zig");
 const geom = layout.geom;
 const strokefont = geom.strokefont;
-const SkTool = @import("sketch_tools.zig").SkTool;
-const app = @import("main.zig");
-const sketch_draw = @import("sketch_draw.zig");
-const sketch_mode = @import("sketch_mode.zig");
-const canvas_dims = @import("canvas_dims.zig");
+const SkTool = @import("tools.zig").SkTool;
+const app = @import("../main.zig");
+const sketch_draw = @import("draw.zig");
+const sketch_mode = @import("mode.zig");
+const canvas_dims = @import("../canvas_dims.zig");
 
 /// The corner of box `b` nearest `p`.
 fn skNearestCorner(b: geom.Box, p: geom.Point) geom.Point {

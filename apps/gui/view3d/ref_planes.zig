@@ -29,7 +29,7 @@ const occt3d = @import("graven_occt3d");
 const mesh_jobs = @import("mesh_jobs.zig");
 const gen_objects = @import("../gen_objects.zig");
 const wasm_widgets = @import("../wasm_widgets.zig");
-const sketch_mode = @import("../sketch_mode.zig");
+const sketch_mode = @import("../sketch/mode.zig");
 const platform = @import("graven_platform");
 
 /// The view the tool is on in, if any.

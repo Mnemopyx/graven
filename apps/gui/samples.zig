@@ -14,9 +14,9 @@ const gen_objects = @import("gen_objects.zig");
 const ref_planes = @import("view3d/ref_planes.zig");
 const browser_pane = @import("browser_pane.zig");
 const doc = @import("doc.zig");
-const sketch_ops = @import("sketch_ops.zig");
-const sketch_mode = @import("sketch_mode.zig");
-const sketch_draw = @import("sketch_draw.zig");
+const sketch_ops = @import("sketch/ops.zig");
+const sketch_mode = @import("sketch/mode.zig");
+const sketch_draw = @import("sketch/draw.zig");
 
 /// A sketch (a round hole and a slanted slot) projected from the chosen
 /// generated object's front, a second like it placed behind it; the mode
