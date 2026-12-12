@@ -15,11 +15,13 @@ const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const app = @import("main.zig");
 const doc = @import("doc.zig");
-const canvas_select = @import("canvas_select.zig");
-const canvas_grids = @import("canvas_grids.zig");
-const canvas_dims = @import("canvas_dims.zig");
+const canvas_select = @import("canvas/select.zig");
+const canvas_grids = @import("canvas/grids.zig");
+const canvas_dims = @import("canvas/dims.zig");
 const flow_view = @import("flow/root.zig");
 const sketch_session = @import("sketch/session.zig");
+const canvas_panels = @import("canvas/panels.zig");
+const canvas_arrays = @import("canvas/arrays.zig");
 
 /// The Browser's modes, atop it in developer mode: the document's tree, or
 /// the inspector (the owner, 2026-12-05: the inspector is the Browser's
@@ -530,7 +532,7 @@ fn parentChildren(pi: Parent, d: usize) void {
             for (here) |pt| {
                 const rowi = pt.track;
                 const flow_ri = pt.region;
-                const title = std.fmt.bufPrint(&name_buf, "{s} {d}", .{ app.trackWord(region.major()), pt.local + 1 }) catch "Row";
+                const title = std.fmt.bufPrint(&name_buf, "{s} {d}", .{ canvas_arrays.trackWord(region.major()), pt.local + 1 }) catch "Row";
                 // What the flow put in this segment, from the last solve.
                 const placed_items: []const layout.place.PlacedItem = if (app.placedOf(pi)) |pl| pl.items else &.{};
                 const filled = segmentFilled(pi, pt);
@@ -633,7 +635,7 @@ fn treeNodeSalted(ctx: app.Context, text: []const u8, depth: usize, has_children
         }
     } else treerow.noChevron();
     const flagged = switch (ctx) {
-        .panel => |pi| app.panelIssue(pi) != null,
+        .panel => |pi| canvas_panels.panelIssue(pi) != null,
         .constraint => |cid| if (canvas_dims.constraintById(cid)) |c| constrain.abandoned(&doc.state.model, c) or canvas_select.constraintIssue(cid) != null else false,
         else => false,
     };

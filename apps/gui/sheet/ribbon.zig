@@ -11,6 +11,7 @@ const edit = @import("edit.zig");
 const files = @import("files.zig");
 const links = @import("links.zig");
 const figure_props = @import("../figure_props.zig");
+const canvas_images = @import("../canvas/images.zig");
 
 /// A legend sheet view's ribbon: its rows, its keys' names, and the canvas
 /// beside it. (No single keys: letters type into the cells.)
@@ -146,7 +147,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.dataRows()[doc.sheet_sel.row - 1].cell(ci), " ")) catch return;
             const name: []const u8 = switch (cm.of) {
                 .image => blk: {
-                    const ii = app.importImageFile(path) orelse return;
+                    const ii = canvas_images.importImageFile(path) orelse return;
                     break :blk m.image_files.items[ii].name;
                 },
                 .figure => blk: {

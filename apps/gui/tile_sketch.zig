@@ -4,7 +4,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const icons = @import("icons.zig");
-const canvas_theme = @import("canvas_theme.zig");
+const canvas_theme = @import("canvas/theme.zig");
 const keymap = @import("keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -22,7 +22,7 @@ const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
 const SkTool = @import("sketch/tools.zig").SkTool;
 const app = @import("main.zig");
-const canvas_grids = @import("canvas_grids.zig");
+const canvas_grids = @import("canvas/grids.zig");
 const figure_tol = layout.model.figure_tolerance;
 
 pub var proto_sk_choice: usize = 0;

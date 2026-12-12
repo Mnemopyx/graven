@@ -14,6 +14,7 @@ const Parent = layout.model.Parent;
 const app = @import("main.zig");
 const doc = @import("doc.zig");
 const flow_view = @import("flow/root.zig");
+const canvas_arrays = @import("canvas/arrays.zig");
 
 pub fn trackFlowProperties(pi: Parent, ri: usize) !void {
     const region = doc.state.model.regionsIn(pi)[ri];
@@ -485,7 +486,7 @@ pub fn followLeading() void {
         const flow_lead = if (fl) |f| doc.state.model.flowLeading(f) else null;
         if (flow_styled and flow_lead == null) {
             // The flow style's leading is its font's own: auto.
-            if (app.styleLinePitch(sid)) |lp| if (rg.leading != null or @abs(lp - rg.pitch) > 1e-6) {
+            if (canvas_arrays.styleLinePitch(sid)) |lp| if (rg.leading != null or @abs(lp - rg.pitch) > 1e-6) {
                 _ = doc.hist.join(&doc.state.model, .setLeading, .{ pi, ri, null, lp }) catch {};
             };
             continue;

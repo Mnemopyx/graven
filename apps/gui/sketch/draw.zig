@@ -3,7 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
-const construction_style = @import("../construction.zig");
+const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -11,11 +11,11 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
-const tracks_edit = @import("../tracks_edit.zig");
-const canvas_select = @import("../canvas_select.zig");
-const canvas_pointer = @import("../canvas_pointer.zig");
-const canvas_grids = @import("../canvas_grids.zig");
-const canvas_dims = @import("../canvas_dims.zig");
+const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_select = @import("../canvas/select.zig");
+const canvas_pointer = @import("../canvas/pointer.zig");
+const canvas_grids = @import("../canvas/grids.zig");
+const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const builtin = @import("builtin");
 const icons = @import("../icons.zig");
@@ -437,7 +437,7 @@ fn drawConstraintLayer(area: dvui.Rect.Physical, it: sketch_session.SkPlace, an:
         if (!c.driving and !c.isDimension()) colour = colour.opacity(0.55);
         // Under the pointer (what a click picks): lit; chosen: the
         // selection's colour.
-        const hover = if (doc.sk_lock == null and !tracks_edit.actionRunning()) if (sketch_pick.skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
+        const hover = if (doc.sk_lock == null and !canvas_tracks.actionRunning()) if (sketch_pick.skTarget()) |t| t.pick == .constraint and t.pick.constraint == ci else false else false;
         if (hover) colour = app.colors.select.opacity(0.7);
         if (sketch_select.skSelected(.{ .constraint = @intCast(ci) })) colour = app.colors.select;
         var tb: [64]u8 = undefined;
@@ -484,7 +484,7 @@ fn drawPointerTarget(area: dvui.Rect.Physical, it: sketch_session.SkPlace, px: f
     const s = it.sketch;
     // The pointer's point of interest: a ring; locked, a ring and a cross.
     // None while an action runs (a drag, a pan, a box).
-    if (if (tracks_edit.actionRunning()) null else sketch_pick.skTarget()) |t| {
+    if (if (canvas_tracks.actionRunning()) null else sketch_pick.skTarget()) |t| {
         const q = sketch_session.skPx(area, it, t.at);
         const locked = doc.sk_lock != null;
         // Locked, it stands in for the pointer: it scintillates (drawn

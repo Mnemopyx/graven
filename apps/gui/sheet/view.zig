@@ -22,6 +22,7 @@ const edit = @import("edit.zig");
 const formula_bar = @import("formula_bar.zig");
 const links = @import("links.zig");
 const select = @import("select.zig");
+const canvas_paint = @import("../canvas/paint.zig");
 
 /// As `showSpaceViewport`, for sheet `id`.
 pub fn showSheetView(id: layout.model.ObjectId) void {
@@ -881,10 +882,10 @@ fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout
     const dh = d.y1 - d.y0;
     const room: f64 = rect.h - 2;
     if (dh > 0 and dh * s > room) s = room / dh;
-    const fr: app.PxFrame = .{ .ox = rect.x + pad - d.x0 * s, .oy = rect.y + rect.h / 2 + (d.y0 + d.y1) / 2 * s, .s = s };
+    const fr: canvas_paint.PxFrame = .{ .ox = rect.x + pad - d.x0 * s, .oy = rect.y + rect.h / 2 + (d.y0 + d.y1) / 2 * s, .s = s };
     const prev_clip = dvui.clip(rect);
     defer dvui.clipSet(prev_clip);
-    const from_atlas = app.drawRenderGlyphs(rect, r, fr, ink);
+    const from_atlas = canvas_paint.drawRenderGlyphs(rect, r, fr, ink);
     const pieces = doc.state.flat.getWith(r, app.faceTable(), from_atlas) catch return from_atlas;
     for (pieces) |piece| {
         const color: dvui.Color = switch (piece.kind) {
@@ -892,7 +893,7 @@ fn drawCellMarkup(rect: dvui.Rect.Physical, pad: f32, cap_px: f32, style: layout
             .faint => ink.opacity(0.35),
             .placeholder => app.colors.select.opacity(0.7),
         };
-        app.fillRegionIn(piece.region, fr, .{ .flat = color });
+        canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color });
     }
     return true;
 }

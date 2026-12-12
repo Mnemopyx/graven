@@ -4,7 +4,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const icons = @import("icons.zig");
-const canvas_theme = @import("canvas_theme.zig");
+const canvas_theme = @import("canvas/theme.zig");
 const keymap = @import("keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -22,7 +22,8 @@ const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
 const SkTool = @import("sketch/tools.zig").SkTool;
 const app = @import("main.zig");
-const canvas_grids = @import("canvas_grids.zig");
+const canvas_grids = @import("canvas/grids.zig");
+const canvas_paint = @import("canvas/paint.zig");
 const figure_tol = layout.model.figure_tolerance;
 
 /// The document's image files: how many, and Import image.
@@ -192,7 +193,7 @@ fn drawInk(r: dvui.Rect.Physical, index: usize, shapes: []const layout.art.Shape
                 for (t, &v) |q, *o| o.* = .{ .x = @floatCast(ox + (q.x - b.x0) * s), .y = @floatCast(oy - (q.y - b.y0) * s) };
                 for (v) |pos| tb.appendVertex(.{ .pos = pos, .col = pma });
                 const i: Index = @intCast(3 * j);
-                tb.appendTriangles(&app.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+                tb.appendTriangles(&canvas_paint.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
             }
             dvui.renderTriangles(tb.build_unowned(), null) catch {};
         }

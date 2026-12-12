@@ -21,11 +21,15 @@ const manufacture_view = @import("manufacture_view.zig");
 const style_props = @import("style_props.zig");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
-const canvas_pointer = @import("canvas_pointer.zig");
-const canvas_grids = @import("canvas_grids.zig");
+const canvas_pointer = @import("canvas/pointer.zig");
+const canvas_grids = @import("canvas/grids.zig");
 const project_tool = @import("view3d/project_tool.zig");
 const ref_planes = @import("view3d/ref_planes.zig");
 const sketch_ribbon = @import("sketch/ribbon.zig");
+const canvas_paint = @import("canvas/paint.zig");
+const canvas_layers = @import("canvas/layers.zig");
+const canvas_snap = @import("canvas/snap.zig");
+const canvas_ribbon = @import("canvas/ribbon.zig");
 
 /// The key-size pop-up (a right-click on the ribbon): open, where, and
 /// the frame it was asked for in (it is drawn from the next).
@@ -319,7 +323,7 @@ fn dropCorner(d: Drop, cz: dvui.Rect.Physical, key: dvui.Rect.Physical, id_extra
     const col: dvui.Color.PMA = .fromColor(ink);
     const p = [3]dvui.Point.Physical{ .{ .x = cx - hw, .y = cy - hh }, .{ .x = cx + hw, .y = cy - hh }, .{ .x = cx, .y = cy + hh } };
     for (p) |q| tb.appendVertex(.{ .pos = q, .col = col });
-    tb.appendTriangles(&app.ccw(p[0], p[1], p[2], 0, 1, 2));
+    tb.appendTriangles(&canvas_paint.ccw(p[0], p[1], p[2], 0, 1, 2));
     dvui.renderTriangles(tb.build_unowned(), null) catch {};
     // The drop hangs from the key (a sketch tool's from the key whose ▾
     // opened it: `skKeyRects`).
@@ -667,7 +671,7 @@ fn layersPanel() void {
     {
         var left = dvui.box(@src(), .{ .dir = .vertical }, .{ .min_size_content = .{ .w = 300 }, .max_size_content = .width(300) });
         defer left.deinit();
-        app.layersPalette();
+        canvas_layers.layersPalette();
     }
     if (doc.shown_space >= doc.state.model.spaces.items.len) return;
     const sp = doc.state.model.spaces.items[doc.shown_space];
@@ -680,7 +684,7 @@ fn layersPanel() void {
     }
     const li = sp.layerIndex(canvas_grids.newObjectLayer()) orelse return;
     dvui.labelNoFmt(@src(), sp.layers.items[li].name, .{}, .{ .font = dvui.Font.theme(.heading), .margin = .{ .h = 4 } });
-    app.layerProperties(doc.shown_space, li) catch {};
+    canvas_layers.layerProperties(doc.shown_space, li) catch {};
 }
 
 /// A view layer's settings: what it is, shown or not, its place in the
@@ -723,13 +727,13 @@ fn viewLayerProperties(space: usize, v: canvas_grids.ViewLayer) void {
         defer row.deinit();
         app.propName(app.asElement("view-layer.look"));
         const names = [_][]const u8{ "Lines", "Dots", "Pluses" };
-        var choice: usize = switch (app.gridLook()) {
+        var choice: usize = switch (canvas_grids.gridLook()) {
             .dots => 1,
             .pluses => 2,
             else => 0,
         };
         if (app.tdropdown(@src(), &names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 4 })) {
-            app.grid_mode = switch (choice) {
+            canvas_grids.grid_mode = switch (choice) {
                 1 => .dots,
                 2 => .pluses,
                 else => .lines,
@@ -816,7 +820,7 @@ pub fn ribbon() void {
         .home, .extension, .settings => return,
         .canvas => {},
     }
-    app.toolPalette();
+    canvas_ribbon.toolPalette();
     // The palettes, as drop panels.
     if (doc.state.model.spaces.items.len > 0) {
         ribbonGap(@src());
@@ -830,7 +834,7 @@ pub fn ribbon() void {
         var gwd: dvui.WidgetData = undefined;
         app.keyIcon(@src(), "snap-grid", icons.graven(.snap_grid) orelse dvui.entypo.grid, 0, .{
             .data_out = &gwd,
-            .color_fill = if (app.snapGridOn()) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
+            .color_fill = if (canvas_snap.snapGridOn()) .{ .color = dvui.themeGet().focus.opacity(0.35) } else null,
         });
         app.elementTip(@src(), gwd.borderRectScale().r, "tool.snap-grid", false, 0);
     }
@@ -955,8 +959,8 @@ fn dropBridge(key: dvui.Rect.Physical, panel_top: f32, colour: dvui.Color) void 
     // The stem: the key's foot down to the panel's colour.
     const p = [4]dvui.Point.Physical{ .{ .x = x0, .y = top }, .{ .x = x1, .y = top }, .{ .x = x1, .y = bottom }, .{ .x = x0, .y = bottom } };
     for (p) |q| b.appendVertex(.{ .pos = q, .col = at(q.y, top, bottom, foot, colour) });
-    b.appendTriangles(&app.ccw(p[0], p[1], p[2], 0, 1, 2));
-    b.appendTriangles(&app.ccw(p[0], p[2], p[3], 0, 2, 3));
+    b.appendTriangles(&canvas_paint.ccw(p[0], p[1], p[2], 0, 1, 2));
+    b.appendTriangles(&canvas_paint.ccw(p[0], p[2], p[3], 0, 2, 3));
     // Each fillet: a fan from the stem's foot corner over a quarter arc
     // centred out and up from it, coloured as the stem is at each height.
     var vi: dvui.Vertex.Index = 4;
@@ -975,7 +979,7 @@ fn dropBridge(key: dvui.Rect.Physical, panel_top: f32, colour: dvui.Color) void 
         }
         for (0..n_arc) |i| {
             const k: dvui.Vertex.Index = @intCast(i);
-            b.appendTriangles(&app.ccw(corner, arc[i], arc[i + 1], first, first + 1 + k, first + 2 + k));
+            b.appendTriangles(&canvas_paint.ccw(corner, arc[i], arc[i + 1], first, first + 1 + k, first + 2 + k));
         }
     }
     // Past the ribbon's own clip, down to the panel.

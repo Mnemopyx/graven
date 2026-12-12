@@ -11,8 +11,8 @@ const eq_edit = @import("../eq_edit.zig");
 const app = @import("../main.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
-const tracks_edit = @import("../tracks_edit.zig");
-const canvas_select = @import("../canvas_select.zig");
+const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_select = @import("../canvas/select.zig");
 const caret = @import("caret.zig");
 const cases = @import("cases.zig");
 

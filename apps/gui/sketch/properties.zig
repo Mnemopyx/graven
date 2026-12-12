@@ -3,7 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
-const construction_style = @import("../construction.zig");
+const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -11,11 +11,11 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
-const tracks_edit = @import("../tracks_edit.zig");
-const canvas_select = @import("../canvas_select.zig");
-const canvas_pointer = @import("../canvas_pointer.zig");
-const canvas_grids = @import("../canvas_grids.zig");
-const canvas_dims = @import("../canvas_dims.zig");
+const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_select = @import("../canvas/select.zig");
+const canvas_pointer = @import("../canvas/pointer.zig");
+const canvas_grids = @import("../canvas/grids.zig");
+const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const builtin = @import("builtin");
 const icons = @import("../icons.zig");
@@ -31,7 +31,7 @@ const strokefont = geom.strokefont;
 const SkTool = @import("tools.zig").SkTool;
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
-const canvas_theme = @import("../canvas_theme.zig");
+const canvas_theme = @import("../canvas/theme.zig");
 const accepted = @import("../fields.zig");
 const elements = @import("../elements.zig");
 const ui_labels = @import("../labels.zig");
@@ -50,6 +50,7 @@ const sketch_ink = @import("ink.zig");
 const sketch_paths = @import("paths.zig");
 const sketch_external = @import("external.zig");
 const sketch_on_canvas = @import("on_canvas.zig");
+const canvas_images = @import("../canvas/images.zig");
 const figure_tol = layout.model.figure_tolerance;
 
 /// Ink in sketch-mode Properties: inking the selection, and the stroke
@@ -241,7 +242,7 @@ pub fn sketchFillProperties() void {
                 if (k == 2) {
                     // The document's first image, or one asked for.
                     if (m.image_files.items.len == 0) {
-                        if (app.pickImageFile()) |ii| {
+                        if (canvas_images.pickImageFile()) |ii| {
                             next.pattern = .{ .image = .{ .image = m.image_files.items[ii].id } };
                             changed = true;
                         }

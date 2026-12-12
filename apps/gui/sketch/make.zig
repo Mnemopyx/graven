@@ -3,7 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
-const construction_style = @import("../construction.zig");
+const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -11,11 +11,11 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
-const tracks_edit = @import("../tracks_edit.zig");
-const canvas_select = @import("../canvas_select.zig");
-const canvas_pointer = @import("../canvas_pointer.zig");
-const canvas_grids = @import("../canvas_grids.zig");
-const canvas_dims = @import("../canvas_dims.zig");
+const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_select = @import("../canvas/select.zig");
+const canvas_pointer = @import("../canvas/pointer.zig");
+const canvas_grids = @import("../canvas/grids.zig");
+const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const strokefont = geom.strokefont;
 const SkTool = @import("tools.zig").SkTool;
@@ -27,6 +27,7 @@ const sketch_annotate = @import("annotate.zig");
 const sketch_select = @import("select.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_events = @import("events.zig");
+const canvas_snap = @import("../canvas/snap.zig");
 const cdim = skl.constraint.dimension;
 
 /// The corner of box `b` nearest `p`.
@@ -693,7 +694,7 @@ fn skTangentAt(given: SkClickGiven, p: geom.Point) ?struct { curve: skl.GeomId, 
 
 /// Within this of a polar grid's centre a click's radius is 0 (mm).
 fn skGridZero() f64 {
-    return app.snapTol();
+    return canvas_snap.snapTol();
 }
 
 /// Follows the pointer at `p` for the polar grid's sweep (its third step).

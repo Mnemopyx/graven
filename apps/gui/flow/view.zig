@@ -10,8 +10,9 @@ const app = @import("../main.zig");
 const style_props = @import("../style_props.zig");
 const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
-const canvas_select = @import("../canvas_select.zig");
-const canvas_grids = @import("../canvas_grids.zig");
+const canvas_select = @import("../canvas/select.zig");
+const canvas_grids = @import("../canvas/grids.zig");
+const canvas_arrays = @import("../canvas/arrays.zig");
 
 /// The flow editor's face and size (the owner, 2026-12-05: the face a flow
 /// is edited in is the editor's comfort, not the flow's; its size real
@@ -98,7 +99,7 @@ fn fitGalley(area: dvui.Rect.Physical) void {
     const avail: f64 = @max(10, clear.w / ppm - 2 * margin);
     const r = &sp.regions.items[0];
     // Its line pitch: the editor style's, should its size have changed.
-    if (r.style) |st| if (app.styleLinePitch(st)) |p| if (@abs(r.pitch - p) > 1e-9) {
+    if (r.style) |st| if (canvas_arrays.styleLinePitch(st)) |p| if (@abs(r.pitch - p) > 1e-9) {
         r.h = r.h * r.pitch / p;
         r.pitch = p;
         m.revision += 1;
@@ -441,7 +442,7 @@ pub fn openFlowSpace(id: layout.model.ObjectId) void {
     // A part with no panels yet (a flow its first content: no default
     // canvas) has had no solve to make its styles' contexts: make them.
     if (doc.state.labels) |*l| l.sync(&doc.state.model) catch {};
-    const pitch = app.styleLinePitch(style) orelse {
+    const pitch = canvas_arrays.styleLinePitch(style) orelse {
         // A style just made is known to the setting a frame later.
         if (open_flow_tries < 10) {
             open_flow_tries += 1;

@@ -21,12 +21,14 @@ const eq_edit = @import("eq_edit.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const browser_pane = @import("browser_pane.zig");
 const doc = @import("doc.zig");
-const tracks_edit = @import("tracks_edit.zig");
-const canvas_select = @import("canvas_select.zig");
-const canvas_pointer = @import("canvas_pointer.zig");
-const canvas_grids = @import("canvas_grids.zig");
+const canvas_tracks = @import("canvas/tracks.zig");
+const canvas_select = @import("canvas/select.zig");
+const canvas_pointer = @import("canvas/pointer.zig");
+const canvas_grids = @import("canvas/grids.zig");
 const flow_view = @import("flow/root.zig");
 const figure_props = @import("figure_props.zig");
+const canvas_snap = @import("canvas/snap.zig");
+const canvas_levels = @import("canvas/levels.zig");
 
 /// For the GUI's tests (harness_test.zig), which run Graven's frames under
 /// DVUI's testing backend and drive its widgets by tag: the model and
@@ -274,14 +276,14 @@ pub const testing_api = struct {
         const id = doc.state.model.findTile(designator) orelse return null;
         const f = app.findTile(id) orelse return null;
         const b = sheet_view.onSheet(f.parent, f.tile.body);
-        return toScreen(.{ .x = b.x0 + 0.3 * tracks_edit.edgeMm(), .y = (b.y0 + b.y1) / 2 });
+        return toScreen(.{ .x = b.x0 + 0.3 * canvas_tracks.edgeMm(), .y = (b.y0 + b.y1) / 2 });
     }
     /// The screen box of tile `designator`'s first slot text set.
     pub fn anySlotRect(designator: []const u8) ?dvui.Rect.Physical {
         const id = doc.state.model.findTile(designator) orelse return null;
         for (doc.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
             if (l.tile == null or l.tile.? != id) continue;
-            const b = tracks_edit.labelBox(doc.state.model.parentAt(pk), l);
+            const b = canvas_tracks.labelBox(doc.state.model.parentAt(pk), l);
             const p0 = toScreen(.{ .x = b.x0, .y = b.y1 }) orelse return null;
             const p1 = toScreen(.{ .x = b.x1, .y = b.y0 }) orelse return null;
             return .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
@@ -297,7 +299,7 @@ pub const testing_api = struct {
         } else return null;
         for (doc.state.solved.items, 0..) |placed, pk| for (placed.labels) |l| {
             if (l.tile == null or l.tile.? != id or l.slot != k) continue;
-            const b = tracks_edit.labelBox(doc.state.model.parentAt(pk), l);
+            const b = canvas_tracks.labelBox(doc.state.model.parentAt(pk), l);
             const p0 = toScreen(.{ .x = b.x0, .y = b.y1 }) orelse return null;
             const p1 = toScreen(.{ .x = b.x1, .y = b.y0 }) orelse return null;
             return .{ .x = @min(p0.x, p1.x), .y = @min(p0.y, p1.y), .w = @abs(p1.x - p0.x), .h = @abs(p1.y - p0.y) };
@@ -312,16 +314,16 @@ pub const testing_api = struct {
         return doc.state.model.spaces.items[doc.shown_space].guides.items;
     }
     pub fn boundaryMode() bool {
-        return app.boundary_mode;
+        return canvas_snap.boundary_mode;
     }
     pub fn setBoundaryMode(on: bool) void {
-        app.boundary_mode = on;
+        canvas_snap.boundary_mode = on;
     }
     /// A point just inside panel `name`'s left edge, mid-height.
     pub fn panelEdge(name: []const u8) ?dvui.Point.Physical {
         const pi = panelNamed(name) orelse return null;
         const b = doc.state.model.panels.items[pi].box();
-        return toScreen(.{ .x = b.x0 + 0.3 * tracks_edit.edgeMm(), .y = (b.y0 + b.y1) / 2 });
+        return toScreen(.{ .x = b.x0 + 0.3 * canvas_tracks.edgeMm(), .y = (b.y0 + b.y1) / 2 });
     }
     pub fn handleCount() usize {
         var hb: [8]canvas_select.Handle = undefined;
@@ -433,7 +435,7 @@ pub const testing_api = struct {
     /// The box of the object at name path `path`, in its parent's frame.
     pub fn boxAt(path: []const u8) ?geom.Box {
         const ref = doc.state.model.resolve(path) orelse return null;
-        return constrain.boxOf(&doc.state.model, app.objectOfContext(app.contextOfRef(ref) orelse return null) orelse return null);
+        return constrain.boxOf(&doc.state.model, canvas_levels.objectOfContext(app.contextOfRef(ref) orelse return null) orelse return null);
     }
     /// Chooses the objects at name paths `paths` together, as Ctrl-clicks
     /// do. False when one has no such name.
@@ -441,7 +443,7 @@ pub const testing_api = struct {
         doc.selection.clearRetainingCapacity();
         for (paths) |path| {
             const ref = doc.state.model.resolve(path) orelse return false;
-            const id = app.objectOfContext(app.contextOfRef(ref) orelse return false) orelse return false;
+            const id = canvas_levels.objectOfContext(app.contextOfRef(ref) orelse return false) orelse return false;
             doc.selection.append(doc.state.gpa, id) catch return false;
         }
         doc.track_cursor = null;

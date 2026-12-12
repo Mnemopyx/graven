@@ -3,7 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
-const construction_style = @import("../construction.zig");
+const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -11,11 +11,11 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
-const tracks_edit = @import("../tracks_edit.zig");
-const canvas_select = @import("../canvas_select.zig");
-const canvas_pointer = @import("../canvas_pointer.zig");
-const canvas_grids = @import("../canvas_grids.zig");
-const canvas_dims = @import("../canvas_dims.zig");
+const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_select = @import("../canvas/select.zig");
+const canvas_pointer = @import("../canvas/pointer.zig");
+const canvas_grids = @import("../canvas/grids.zig");
+const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const builtin = @import("builtin");
 const icons = @import("../icons.zig");
@@ -31,6 +31,7 @@ const strokefont = geom.strokefont;
 const SkTool = @import("tools.zig").SkTool;
 const sketch_session = @import("session.zig");
 const sketch_draw = @import("draw.zig");
+const canvas_paint = @import("../canvas/paint.zig");
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
 
@@ -71,7 +72,7 @@ pub fn sketchBoundary(a: std.mem.Allocator, it: sketch_session.SkPlace) ?Boundar
 /// How far a sketch's curves reach, across and up (no margin added).
 pub fn sketchExtent(it: sketch_session.SkPlace) ?geom.Box {
     const bd = sketchBoundary(dvui.currentWindow().arena(), it) orelse return null;
-    return tracks_edit.pathBounds(bd);
+    return canvas_tracks.pathBounds(bd);
 }
 
 /// The sketch under space point `at` in the shown space: one of its
@@ -140,7 +141,7 @@ pub fn drawSketches(area: dvui.Rect.Physical) void {
             else => false,
         };
         // Chosen: its curves haloed (a sketch has no box round it).
-        if (picked) if (sketchBoundary(dvui.currentWindow().arena(), it)) |bd| tracks_edit.haloPath(area, bd, app.colors.select);
+        if (picked) if (sketchBoundary(dvui.currentWindow().arena(), it)) |bd| canvas_tracks.haloPath(area, bd, app.colors.select);
     }
 }
 
@@ -155,7 +156,7 @@ pub fn drawSketchPictures(area: dvui.Rect.Physical, it: sketch_session.SkPlace, 
     for (pics) |g| {
         const link = s.pictureLink(g) orelse continue;
         if (link.image == 0) continue;
-        const tex = app.imageFileTexture(@fromBackingInt(@intCast(@as(u32, @intCast(link.image))))) orelse continue;
+        const tex = canvas_paint.imageFileTexture(@fromBackingInt(@intCast(@as(u32, @intCast(link.image))))) orelse continue;
         const shp = lib.pictureShape(s, g) orelse continue;
         const uv = shp.uv() orelse continue;
         const quad = [4]geom.Point{ shp.bl, shp.br, .{ .x = shp.br.x + shp.tl.x - shp.bl.x, .y = shp.br.y + shp.tl.y - shp.bl.y }, shp.tl };
@@ -183,10 +184,10 @@ pub fn drawSketchPictures(area: dvui.Rect.Physical, it: sketch_session.SkPlace, 
                 const q = sg.start();
                 const pos = sketch_session.skPx(area, it, q);
                 v.append(a, pos) catch break;
-                tb.appendVertex(.{ .pos = pos, .col = pma, .uv = app.uvOf(uv, q) });
+                tb.appendVertex(.{ .pos = pos, .col = pma, .uv = canvas_paint.uvOf(uv, q) });
             }
             if (v.items.len != n) continue;
-            for (1..n - 1) |k| tb.appendTriangles(&app.ccw(v.items[0], v.items[k], v.items[k + 1], 0, @intCast(k), @intCast(k + 1)));
+            for (1..n - 1) |k| tb.appendTriangles(&canvas_paint.ccw(v.items[0], v.items[k], v.items[k + 1], 0, @intCast(k), @intCast(k + 1)));
             dvui.renderTriangles(tb.build_unowned(), tex) catch {};
         }
     }

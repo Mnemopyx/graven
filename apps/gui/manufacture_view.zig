@@ -17,9 +17,10 @@ const process = layout.model.process;
 const app = @import("main.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const doc = @import("doc.zig");
-const tracks_edit = @import("tracks_edit.zig");
-const canvas_grids = @import("canvas_grids.zig");
+const canvas_tracks = @import("canvas/tracks.zig");
+const canvas_grids = @import("canvas/grids.zig");
 const flow_view = @import("flow/root.zig");
+const canvas_paint = @import("canvas/paint.zig");
 
 /// What of context `ctx` (the context now) manufacturing view `v` shows:
 /// its box, when it lies on one of the plan's parts (a part, or what a
@@ -977,7 +978,7 @@ fn drawPlanChecks(area: dvui.Rect.Physical, id: ObjectId) void {
         if (plan_findings_shown) for (oc.report.findings, oc.areas) |f, region| {
             const colour = if (f.verdict == .fail) failing else marginal;
             if (region) |r| {
-                app.fillRegion(area, r, at, .{ .flat = colour.opacity(0.8) });
+                canvas_paint.fillRegion(area, r, at, .{ .flat = colour.opacity(0.8) });
             } else doc.state.view.rect(area, sheet_view.onSheet(.{ .panel = oc.panel }, f.box)).stroke(.square, .{ .thickness = 2 * px, .color = .{ .color = colour } });
         };
     }
@@ -1134,11 +1135,11 @@ pub fn manufactureView(v: u8) void {
                 for (pt.layers) |l| {
                     if (!std.mem.eql(u8, l.name, t.layer) or l.cut != cut_pass) continue;
                     if (l.cut) {
-                        app.fillRegion(area, l.region, at, .{ .flat = backdrop });
+                        canvas_paint.fillRegion(area, l.region, at, .{ .flat = backdrop });
                         for (l.region.loops) |loop| app.strokeLoop(area, loop, at, px, app.colors.guide);
                     } else {
                         const c = t.colour orelse mat_colour orelse l.own orelse continue;
-                        app.fillRegion(area, l.region, at, .{ .flat = app.finishColor(c) });
+                        canvas_paint.fillRegion(area, l.region, at, .{ .flat = app.finishColor(c) });
                     }
                 }
             };
@@ -1189,7 +1190,7 @@ fn drawContactSheets(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: an
                 drawSheetSide(area, &side, .{ .x = x, .y = y });
                 // The printable area, faintly.
                 const mg = im.imp.media.margin;
-                tracks_edit.guideBox(area, .{ .x0 = x + mg, .y0 = y + mg, .x1 = x + size.x - mg, .y1 = y + size.y - mg }, app.colors.construction.opacity(0.35), px);
+                canvas_tracks.guideBox(area, .{ .x0 = x + mg, .y0 = y + mg, .x1 = x + size.x - mg, .y1 = y + size.y - mg }, app.colors.construction.opacity(0.35), px);
                 for (im.sheets[si].marks) |mk| {
                     const c = doc.state.view.toPx(area, .{ .x = x + mk.x, .y = y + mk.y });
                     const rad: f32 = @floatCast(layout.impose.mark_size / 2 * doc.state.view.ppm);
@@ -1234,7 +1235,7 @@ fn drawPlates(area: dvui.Rect.Physical, plan: manufacture.Plan, parts: anytype) 
             shadow.y += 3 * px;
             shadow.fill(.all(6 * px), .{ .color = .{ .color = dvui.Color.black.opacity(0.18) } });
             r.fill(.all(6 * px), .{ .color = .{ .color = .{ .r = 0x3a, .g = 0x3d, .b = 0x42, .a = 255 } } });
-            tracks_edit.guideBox(area, .{ .x0 = x + st.margin, .y0 = at.y + st.margin, .x1 = x + st.w - st.margin, .y1 = at.y + st.d - st.margin }, dvui.Color.white.opacity(0.25), px);
+            canvas_tracks.guideBox(area, .{ .x0 = x + st.margin, .y0 = at.y + st.margin, .x1 = x + st.w - st.margin, .y1 = at.y + st.d - st.margin }, dvui.Color.white.opacity(0.25), px);
             for (pl.spots) |sp| {
                 const pc = b.pieces[sp.item];
                 const dx = x + sp.box.x0 + (if (sp.turn != 0) pc.h else 0);
@@ -1295,7 +1296,7 @@ pub fn drawMeshTop(area: dvui.Rect.Physical, mesh: layout.threemf.Mesh, o: geom.
             const pma: dvui.Color.PMA = .fromColor(col);
             for (pts) |pp| bld.appendVertex(.{ .pos = pp, .col = pma });
             const ii: dvui.Vertex.Index = @intCast(3 * k);
-            bld.appendTriangles(&app.ccw(pts[0], pts[1], pts[2], ii, ii + 1, ii + 2));
+            bld.appendTriangles(&canvas_paint.ccw(pts[0], pts[1], pts[2], ii, ii + 1, ii + 2));
         }
         dvui.renderTriangles(bld.build_unowned(), null) catch {};
     }
@@ -1307,7 +1308,7 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
     for (placed.art) |pa| {
         const pieces = app.flatTile(&doc.state.flat, pa.shapes) catch &.{};
         for (pieces) |piece| {
-            if (piece.shape.paint.fill != .none) app.fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
+            if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
             const edge = piece.shape.paint.edge orelse continue;
             const width: f32 = @max(dvui.windowNaturalScale(), @as(f32, @floatCast(piece.shape.paint.edge_width * doc.state.view.ppm)));
             for (piece.lines) |line| app.strokeLoop(area, line, o, width, app.docColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
@@ -1319,10 +1320,10 @@ fn drawSheetSide(area: dvui.Rect.Physical, placed: *const layout.place.Placed, o
     for (placed.labels) |l| {
         const ink = if (l.color) |c| app.docColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else app.colors.ink;
         const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
-        const fr = app.PxFrame.ofView(area, at).mapped(l.lin);
-        const from_atlas = !l.mapped() and app.drawLabelGlyphs(area, l.render, at, ink);
+        const fr = canvas_paint.PxFrame.ofView(area, at).mapped(l.lin);
+        const from_atlas = !l.mapped() and canvas_paint.drawLabelGlyphs(area, l.render, at, ink);
         const pieces = doc.state.flat.getWith(l.render, app.faceTable(), from_atlas) catch continue;
-        for (pieces) |piece| if (piece.kind == .ink) app.fillRegionIn(piece.region, fr, .{ .flat = ink });
+        for (pieces) |piece| if (piece.kind == .ink) canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = ink });
     }
 }
 

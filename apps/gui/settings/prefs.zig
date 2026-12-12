@@ -2,10 +2,11 @@ const std = @import("std");
 const dvui = @import("dvui");
 const app = @import("../main.zig");
 const maturity = @import("../maturity.zig");
-const canvas_theme = @import("../canvas_theme.zig");
+const canvas_theme = @import("../canvas/theme.zig");
 const browser_pane = @import("../browser_pane.zig");
 const layout = @import("graven_layout");
 const controls = @import("controls.zig");
+const canvas_navigate = @import("../canvas/navigate.zig");
 
 pub fn general() void {
     controls.heading("New work", 1);
@@ -56,7 +57,7 @@ pub fn appearance() void {
     }
     {
         const names = [_][]const u8{ "Automatic", "Wheel zooms", "Wheel pans" };
-        _ = controls.choice(app.ScrollMode, "Scrolling", &app.scroll_mode, &names, 4);
+        _ = controls.choice(canvas_navigate.ScrollMode, "Scrolling", &canvas_navigate.scroll_mode, &names, 4);
         controls.note("What the mouse wheel does on the canvas. Automatic tells a mouse from a touchpad.", 5);
     }
     controls.heading("Ribbon", 6);

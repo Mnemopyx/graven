@@ -17,13 +17,14 @@ const ObjectId = layout.model.ObjectId;
 const strokefont = geom.strokefont;
 const SkTool = @import("tools.zig").SkTool;
 const app = @import("../main.zig");
-const tracks_edit = @import("../tracks_edit.zig");
-const canvas_pointer = @import("../canvas_pointer.zig");
-const canvas_grids = @import("../canvas_grids.zig");
-const canvas_dims = @import("../canvas_dims.zig");
+const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_pointer = @import("../canvas/pointer.zig");
+const canvas_grids = @import("../canvas/grids.zig");
+const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const sketch_session = @import("session.zig");
 const sketch_select = @import("select.zig");
+const canvas_arrays = @import("../canvas/arrays.zig");
 const skl = layout.model.sketch_;
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
@@ -77,7 +78,7 @@ pub fn skAddCaption() void {
     };
     // A style just made is not set up until the next frame: the face's
     // pitch at the Label style's 3 mm caps meanwhile.
-    const pitch = app.styleLinePitch(style) orelse app.styleLinePitch(null) orelse {
+    const pitch = canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse {
         app.tell("Add caption: no text style for it. ");
         return;
     };

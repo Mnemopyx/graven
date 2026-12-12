@@ -7,6 +7,7 @@ const elements = @import("../elements.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
 const doc = @import("../doc.zig");
+const canvas_view = @import("../canvas/view.zig");
 
 fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) void {
     for (m.sheets.items) |*sh| {
@@ -369,7 +370,7 @@ pub fn startBuildSheet(proto: layout.model.PrototypeId, rows: usize) ?layout.mod
     const unit = p.unit orelse 19.05;
     const pitch = unit * p.smallest(.row, .across);
     const w = p.smallest(.row, .along) * unit / pitch;
-    const held = app.spaceExtents();
+    const held = canvas_view.spaceExtents();
     const at: geom.Point = if (held.isEmpty()) .{ .x = 0, .y = 0 } else .{ .x = held.x1 + 20, .y = held.y1 };
     var nb: [64]u8 = undefined;
     var ib: [64]u8 = undefined;

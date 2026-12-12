@@ -7,6 +7,7 @@ const Parent = layout.model.Parent;
 const app = @import("../main.zig");
 const style_props = @import("../style_props.zig");
 const doc = @import("../doc.zig");
+const canvas_arrays = @import("../canvas/arrays.zig");
 
 /// Gives the flow of text layout `ri` of panel `pi` the styles of
 /// template `tid` (null: the Default), with no overrides, joined to the
@@ -325,7 +326,7 @@ pub fn leadingProps(pi: Parent, ri: usize) void {
     if (doc.state.model.styleIndex(sid) == null) return;
     const em = style_props.styleEmMm(sid);
     if (leadingProp(app.asElement("track.leading"), region.leading, em, 4)) |edit| switch (edit) {
-        .auto => if (app.styleLinePitch(sid)) |p| app.act(.setLeading, .{ pi, ri, null, p }) catch {},
+        .auto => if (canvas_arrays.styleLinePitch(sid)) |p| app.act(.setLeading, .{ pi, ri, null, p }) catch {},
         .quantity => |l| app.act(.setLeading, .{ pi, ri, l, l.resolve(em) orelse 0 }) catch {
             app.tell("That leading is too small: baselines must be apart. ");
         },

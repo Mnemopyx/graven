@@ -24,15 +24,17 @@ const style_props = @import("style_props.zig");
 const Boundary = geom.path.Path;
 const strokefont = geom.strokefont;
 const SkTool = @import("sketch/tools.zig").SkTool;
-const tracks_edit = @import("tracks_edit.zig");
-const canvas_pointer = @import("canvas_pointer.zig");
-const canvas_grids = @import("canvas_grids.zig");
-const canvas_dims = @import("canvas_dims.zig");
+const canvas_tracks = @import("canvas/tracks.zig");
+const canvas_pointer = @import("canvas/pointer.zig");
+const canvas_grids = @import("canvas/grids.zig");
+const canvas_dims = @import("canvas/dims.zig");
 const flow_view = @import("flow/root.zig");
 const sketch_session = @import("sketch/session.zig");
 const sketch_tools = @import("sketch/tools.zig");
 const sketch_make = @import("sketch/make.zig");
 const sketch_select = @import("sketch/select.zig");
+const canvas_images = @import("canvas/images.zig");
+const canvas_arrays = @import("canvas/arrays.zig");
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
 
@@ -211,7 +213,7 @@ pub fn loadDeckSample() void {
     var first_image: layout.model.ObjectId = .none;
     for ([_][]const u8{ "Desert", "Mountains", "Field", "Pasture", "Hills", "Forest" }) |n| {
         var pb: [96]u8 = undefined;
-        _ = app.importImageFile(std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue);
+        _ = canvas_images.importImageFile(std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue);
         if (first_image == .none) if (doc.state.model.imageFileByName(n)) |ii| {
             first_image = doc.state.model.image_files.items[ii].id;
         };
@@ -666,7 +668,7 @@ pub fn loadDialSample() void {
         _ = app.act(.setSheetCell, .{ sheet, k, 2, std.fmt.bufPrint(&b, "{d}", .{k * 10}) catch "" }) catch {};
     }
     const style = app.labelStyleIn(null) catch return;
-    const pitch = app.styleLinePitch(style) orelse app.styleLinePitch(null) orelse 4;
+    const pitch = canvas_arrays.styleLinePitch(style) orelse canvas_arrays.styleLinePitch(null) orelse 4;
     _ = app.act(.setDialLabels, .{ r.sketch, clock, sheet, 0, style, pitch, 3 * pitch }) catch {};
     _ = app.act(.setDialLabels, .{ r.sketch, gauge, sheet, 1, style, 0.8 * pitch, 2.4 * pitch }) catch {};
     _ = app.act(.setDialOrientation, .{ r.sketch, gauge, false, 0 }) catch {};
@@ -1266,7 +1268,7 @@ pub fn loadHexTilesSample() void {
     for (names) |n| {
         var pb: [96]u8 = undefined;
         const path = std.fmt.bufPrint(&pb, "examples/terrain/{s}.png", .{n}) catch continue;
-        const ii = app.importImageFile(path) orelse continue;
+        const ii = canvas_images.importImageFile(path) orelse continue;
         const im = m.image_files.items[ii];
         styles[made] = app.act(.addFillStyle, .{layout.model.FillStyle{ .name = n, .color = im.tint, .pattern = .{ .image = .{ .image = im.id, .bleed = 1.5 } } }}) catch continue;
         made += 1;

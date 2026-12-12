@@ -3,7 +3,7 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
-const construction_style = @import("../construction.zig");
+const construction_style = @import("../canvas/construction.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -11,11 +11,11 @@ const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
 const geom = layout.geom;
 const app = @import("../main.zig");
-const tracks_edit = @import("../tracks_edit.zig");
-const canvas_select = @import("../canvas_select.zig");
-const canvas_pointer = @import("../canvas_pointer.zig");
-const canvas_grids = @import("../canvas_grids.zig");
-const canvas_dims = @import("../canvas_dims.zig");
+const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_select = @import("../canvas/select.zig");
+const canvas_pointer = @import("../canvas/pointer.zig");
+const canvas_grids = @import("../canvas/grids.zig");
+const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const builtin = @import("builtin");
 const icons = @import("../icons.zig");
@@ -43,6 +43,7 @@ const sketch_ink = @import("ink.zig");
 const sketch_paths = @import("paths.zig");
 const sketch_captions = @import("captions.zig");
 const cdim = @import("graven_layout").model.sketch_.constraint.dimension;
+const canvas_transform = @import("../canvas/transform.zig");
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
 
@@ -155,7 +156,7 @@ fn onKey(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkI
         kact("sketch.constraint.diameter") => sketch_constrain.skConstrain(.diameter, area),
         kact("sketch.constraint.radius-diameter") => sketch_constrain.skConstrain(sketch_constrain.skRadiusOrDiameter(), area),
         kact("sketch.tool.next") => if (sketch_tools.sk_xf) {
-            app.xf_mode = switch (app.xf_mode) {
+            canvas_transform.xf_mode = switch (canvas_transform.xf_mode) {
                 .rotate => .skew,
                 .skew => .scale,
                 .scale => .rotate,
@@ -195,7 +196,7 @@ fn skCancel(it: SkIt) void {
         doc.sk_nclicks = 0;
     } else if (sketch_tools.sk_xf) {
         sketch_tools.sk_xf = false;
-        app.xf_drag = null;
+        canvas_transform.xf_drag = null;
     } else if (sketch_tools.sk_tool != .none) {
         sketch_tools.sk_tool = .none;
     } else if (sketch_ink.sk_ink_tool != .none) {
@@ -236,7 +237,7 @@ fn onPosition(box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: ge
 /// A press: a tool's click, a Transform drag, or what the press starts
 /// (a chain, a point, path or curve drag, a dimension placed, a box, a pan).
 fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Point) void {
-    tracks_edit.press_px = me.p;
+    canvas_tracks.press_px = me.p;
     e.handle(@src(), box.data());
     dvui.captureMouse(box.data(), e.num);
     if (me.button == .middle) {
@@ -251,8 +252,8 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
         doc.sk_lock = null;
         return;
     }
-    if (sketch_tools.sk_xf and !sk_press_shift and !sk_press_ctrl) if (app.xfTarget()) |t| {
-        app.xf_drag = .{ .start = at_space, .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
+    if (sketch_tools.sk_xf and !sk_press_shift and !sk_press_ctrl) if (canvas_transform.xfTarget()) |t| {
+        canvas_transform.xf_drag = .{ .start = at_space, .xf = t.xf, .pivot = t.pivot, .local = t.local, .start_px = me.p };
         return;
     };
     const target = sketch_pick.skTarget();
@@ -293,10 +294,10 @@ fn onPress(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse,
 
 /// A drag under way.
 fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Point) void {
-    tracks_edit.noteDrag(me.p);
+    canvas_tracks.noteDrag(me.p);
     e.handle(@src(), box.data());
-    if (app.xf_drag != null) {
-        app.xfDragTo(at_space, me.mod.shift(), me.p);
+    if (canvas_transform.xf_drag != null) {
+        canvas_transform.xfDragTo(at_space, me.mod.shift(), me.p);
     } else if (sketch_drag.skDragMoving()) |d| {
         // A drag is made in a sandbox while it goes (drawn at the
         // pointer, where a snap puts it beside): the document
@@ -338,12 +339,12 @@ fn onMotion(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical, it: 
 
 /// Let go: a drag made (one edit), a click picked or filled, a box chosen.
 fn onRelease(e: *dvui.Event, box: *dvui.BoxWidget, it: SkIt, me: dvui.Event.Mouse, at_space: geom.Point, q: geom.Point) void {
-    tracks_edit.pointer_dragged = false;
+    canvas_tracks.pointer_dragged = false;
     e.handle(@src(), box.data());
-    if (app.xf_drag != null) {
-        const clicked = !app.xf_drag.?.moved;
-        app.xf_drag = null;
-        if (clicked) app.xfChoosePivot(at_space);
+    if (canvas_transform.xf_drag != null) {
+        const clicked = !canvas_transform.xf_drag.?.moved;
+        canvas_transform.xf_drag = null;
+        if (clicked) canvas_transform.xfChoosePivot(at_space);
         app.refreshProblems();
     } else if (sketch_drag.skDragMoving()) |d| {
         if (d.moved.*) {

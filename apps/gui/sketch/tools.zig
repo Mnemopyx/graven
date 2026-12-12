@@ -19,15 +19,15 @@ const Parent = layout.model.Parent;
 const ObjectId = layout.model.ObjectId;
 const strokefont = geom.strokefont;
 const app = @import("../main.zig");
-const tracks_edit = @import("../tracks_edit.zig");
-const canvas_pointer = @import("../canvas_pointer.zig");
-const canvas_grids = @import("../canvas_grids.zig");
-const canvas_dims = @import("../canvas_dims.zig");
+const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_pointer = @import("../canvas/pointer.zig");
+const canvas_grids = @import("../canvas/grids.zig");
+const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const skl = layout.model.sketch_;
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
-const canvas_theme = @import("../canvas_theme.zig");
+const canvas_theme = @import("../canvas/theme.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -42,6 +42,7 @@ const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
 const sketch_session = @import("session.zig");
 const sketch_ink = @import("ink.zig");
+const canvas_transform = @import("../canvas/transform.zig");
 const figure_tol = layout.model.figure_tolerance;
 
 pub const SkTool = enum { none, point, segment, polyline, bezier, arc_centre, arc_3pt, arc_tangent, ellipse_arc, circle, circle_2pt, circle_3pt, circle_tangent, ellipse_centre, ellipse_axis, line, ray, polar_grid, rect_array, polygon, tessellate, dial, rect_corners, rect_centre, round_rect_centre, round_rect_corners, slot, arc_slot, arc_slot_flat, fillet, chamfer };
@@ -211,13 +212,13 @@ pub var sk_tool: SkTool = .none;
 pub var sk_xf = false;
 
 pub fn skToggleTransform() void {
-    app.xf_drag = null;
+    canvas_transform.xf_drag = null;
     sk_xf = !sk_xf;
     if (sk_xf) {
         sk_tool = .none;
         sketch_ink.sk_ink_tool = .none;
         doc.sk_nclicks = 0;
-        if (app.xfTarget() == null) app.tell("Transform: choose an object first (a click on it). ");
+        if (canvas_transform.xfTarget() == null) app.tell("Transform: choose an object first (a click on it). ");
     }
 }
 

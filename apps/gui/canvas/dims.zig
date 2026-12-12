@@ -1,22 +1,22 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
-const icons = @import("icons.zig");
-const accepted = @import("fields.zig");
-const ui_labels = @import("labels.zig");
-const doc = @import("doc.zig");
+const icons = @import("../icons.zig");
+const accepted = @import("../fields.zig");
+const ui_labels = @import("../labels.zig");
+const doc = @import("../doc.zig");
 const geom = layout.geom;
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const ConstraintEnd = layout.model.ConstraintEnd;
 const strokefont = geom.strokefont;
-const canvas_pointer = @import("canvas_pointer.zig");
-const canvas_select = @import("canvas_select.zig");
-const app = @import("main.zig");
-const tracks_edit = @import("tracks_edit.zig");
-const flow_view = @import("flow/root.zig");
-const sketch_annotate = @import("sketch/annotate.zig");
-const sketch_properties = @import("sketch/properties.zig");
+const canvas_pointer = @import("pointer.zig");
+const canvas_select = @import("select.zig");
+const app = @import("../main.zig");
+const canvas_tracks = @import("tracks.zig");
+const flow_view = @import("../flow/root.zig");
+const sketch_annotate = @import("../sketch/annotate.zig");
+const sketch_properties = @import("../sketch/properties.zig");
 const cdim = @import("graven_layout").model.sketch_.constraint.dimension;
 
 /// The cap height of dimension text, logical pixels.
@@ -365,7 +365,7 @@ pub fn drawConstraintMarks(area: dvui.Rect.Physical) void {
     const px = dvui.windowNaturalScale();
     // The context object's origin: a ring with a cross (not while text is
     // typed: `quietText`).
-    if (!tracks_edit.quietText()) if (canvas_select.contextObject()) |id| if (constrain.parentOf(m, id)) |parent| if (constrain.originOf(m, id)) |o| {
+    if (!canvas_tracks.quietText()) if (canvas_select.contextObject()) |id| if (constrain.parentOf(m, id)) |parent| if (constrain.originOf(m, id)) |o| {
         const off = constrain.frameOffset(m, parent);
         const q = doc.state.view.toPx(area, .{ .x = o.x + off.x, .y = o.y + off.y });
         const r: f32 = 5 * px;
@@ -689,7 +689,7 @@ pub fn finishPathDrag() void {
 /// The context track's path, its control points (the selected one lit)
 /// and, while one is dragged, where it goes.
 pub fn drawTrackPath(area: dvui.Rect.Physical) void {
-    if (tracks_edit.quietText()) return;
+    if (canvas_tracks.quietText()) return;
     const t = pathRegion() orelse {
         doc.path_selected = null;
         return;

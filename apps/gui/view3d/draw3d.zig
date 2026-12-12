@@ -21,6 +21,7 @@ const ref_planes = @import("ref_planes.zig");
 const shade3d = @import("shade3d.zig");
 const doc = @import("../doc.zig");
 const flow_view = @import("../flow/root.zig");
+const canvas_paint = @import("../canvas/paint.zig");
 
 pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: occt3d.Mesh, owners: []const faces.Owned) void {
     defer camera3d.view_cube.draw(area, c.unsquashed());
@@ -147,7 +148,7 @@ pub fn drawMesh(view: usize, area: dvui.Rect.Physical, c: camera3d.Cam3d, ms: oc
                 b.appendVertex(.{ .pos = o.*, .col = .fromColor(lit) });
             }
             const i: dvui.Vertex.Index = @intCast(3 * k);
-            b.appendTriangles(&app.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+            b.appendTriangles(&canvas_paint.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
         }
         dvui.renderTriangles(b.build_unowned(), null) catch |e| std.debug.print("3D view: not drawn: {s}\n", .{@errorName(e)});
     }

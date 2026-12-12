@@ -10,9 +10,10 @@ const eq_edit = @import("../eq_edit.zig");
 const app = @import("../main.zig");
 const ribbon_pane = @import("../ribbon_pane.zig");
 const doc = @import("../doc.zig");
-const tracks_edit = @import("../tracks_edit.zig");
-const canvas_select = @import("../canvas_select.zig");
+const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_select = @import("../canvas/select.zig");
 const flow_edit = @import("edit.zig");
+const canvas_pick = @import("../canvas/pick.zig");
 
 /// Where things go in: before item `index` of a track's flow.
 /// The flow cursor: in the flow of track `region` of `panel` (the first of
@@ -134,7 +135,7 @@ pub fn cursorAt(at_sheet: geom.Point) ?TrackCursor {
         const tl = trackLocal(cr.parent, t, at_sheet);
         const b = tl.b;
         const at = tl.at;
-        if (!app.contains(b, at)) continue;
+        if (!canvas_pick.contains(b, at)) continue;
         const along = if (t.major == .row) at.x - b.x0 else b.y1 - at.y;
         doc.flow_anchor = null;
         flow_edit.typing_seq += 1;
@@ -151,7 +152,7 @@ pub fn cursorAt(at_sheet: geom.Point) ?TrackCursor {
     // tracks starts it, at its beginning.
     if (doc.state.model.flowItems(head.parent, head.region).len == 0) {
         const r = doc.state.model.regionsIn(cr.parent)[cr.region];
-        if (app.contains(sheet_view.onSheet(cr.parent, r.bounds()), at_sheet)) {
+        if (canvas_pick.contains(sheet_view.onSheet(cr.parent, r.bounds()), at_sheet)) {
             doc.flow_anchor = null;
             flow_edit.typing_seq += 1;
             return .{ .parent = head.parent, .region = head.region, .index = 0 };
@@ -172,7 +173,7 @@ pub fn cursorAt(at_sheet: geom.Point) ?TrackCursor {
 /// clearly inside: farther than a couple of edge widths from its sides (a
 /// quarter of the segment's height or width at most).
 fn textSegmentAt(at_sheet: geom.Point) ?struct { parent: Parent, region: usize } {
-    const margin_full = 2 * tracks_edit.edgeMm();
+    const margin_full = 2 * canvas_tracks.edgeMm();
     for (0..doc.state.model.parentCount()) |k| {
         const pi = doc.state.model.parentAt(k);
         if (!app.shownIn(pi) or !app.parentLayerOpen(pi)) continue;
@@ -237,7 +238,7 @@ pub var text_drag = false;
 pub fn textPress(at: geom.Point, extend: bool) bool {
     // In an expression edited on the canvas: inside its text, the caret
     // there (with Shift, the selection to there), a drag selecting on.
-    if (doc.canvas_eq != null) if (tracks_edit.hoverTargetAt(at)) |h| switch (h) {
+    if (doc.canvas_eq != null) if (canvas_tracks.hoverTargetAt(at)) |h| switch (h) {
         .eq_caret => |x| {
             if (extend) eq_edit.eqExtend(x.offset) else {
                 eq_edit.canvas_eq_seq += 1;
@@ -255,12 +256,12 @@ pub fn textPress(at: geom.Point, extend: bool) bool {
     // The innermost text first: a slot's text in a tile (a sort in this
     // flow, or a key anywhere) edited where pressed. While an expression
     // is edited, its own objects and caret places come first (hoverPress).
-    if (!extend) if (tracks_edit.slotTextAt(at)) |x| {
-        const in_edited = if (doc.canvas_eq != null) if (tracks_edit.hoverTargetAt(at)) |h| h == .eq_object or h == .eq_caret else false else false;
-        if (!in_edited) return tracks_edit.slotPress(x);
+    if (!extend) if (canvas_tracks.slotTextAt(at)) |x| {
+        const in_edited = if (doc.canvas_eq != null) if (canvas_tracks.hoverTargetAt(at)) |h| h == .eq_object or h == .eq_caret else false else false;
+        if (!in_edited) return canvas_tracks.slotPress(x);
     };
     // A tile's body elsewhere is the tile's: not the flow's text.
-    if (tracks_edit.tileBodyAt(at)) return false;
+    if (canvas_tracks.tileBodyAt(at)) return false;
     const t = textSegmentAt(at) orelse return false;
     const head = doc.state.model.threadHead(t.parent, t.region);
     if (extend) {
@@ -295,7 +296,7 @@ pub var eq_drag = false;
 /// staying where the drag began.
 pub fn textDragTo(at: geom.Point) void {
     if (eq_drag) {
-        if (doc.canvas_eq != null) if (tracks_edit.hoverTargetAt(at)) |h| switch (h) {
+        if (doc.canvas_eq != null) if (canvas_tracks.hoverTargetAt(at)) |h| switch (h) {
             .eq_caret => |x| if (x.offset != doc.canvas_eq.?.offset) eq_edit.eqExtend(x.offset),
             else => {},
         };
@@ -413,7 +414,7 @@ pub fn drawFlowSelection(area: dvui.Rect.Physical, pi: Parent, placed: *const la
             const b = sheet_view.onSheet(pi, t.unmapped());
             const x1 = if (e < hi) b.x1 else b.x0 + to;
             const r: geom.Box = .{ .x0 = b.x0 + st.along, .x1 = @max(b.x0 + st.along, x1), .y0 = b.y0, .y1 = b.y1 };
-            const sel_px = tracks_edit.mappedBoxPx(area, sheet_view.sheetMap(pi, t), r);
+            const sel_px = canvas_tracks.mappedBoxPx(area, sheet_view.sheetMap(pi, t), r);
             dvui.Path.fillConvex(.{ .points = sel_px[0..4] }, .{ .color = .{ .color = app.colors.select.opacity(0.22) } });
             break;
         };

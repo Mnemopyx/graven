@@ -24,6 +24,7 @@ const shade3d = @import("shade3d.zig");
 const mesh_jobs = @import("mesh_jobs.zig");
 const doc = @import("../doc.zig");
 const ref_planes = @import("ref_planes.zig");
+const canvas_paint = @import("../canvas/paint.zig");
 
 /// What a run of a mesh's triangles was made from.
 pub const Owner = union(enum) {
@@ -343,7 +344,7 @@ pub fn drawFace(s: Shown, ref: FaceRef, area: dvui.Rect.Physical, cam: camera3d.
             b.appendVertex(.{ .pos = o.*, .col = .fromColor(tint) });
         }
         const i: dvui.Vertex.Index = @intCast(3 * k);
-        b.appendTriangles(&app.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+        b.appendTriangles(&canvas_paint.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
         k += 1;
     }
     if (k == 0) return;

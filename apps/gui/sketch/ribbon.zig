@@ -4,7 +4,7 @@ const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
 const icons = @import("../icons.zig");
-const canvas_theme = @import("../canvas_theme.zig");
+const canvas_theme = @import("../canvas/theme.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -22,12 +22,13 @@ const TileId = layout.TileId;
 const occt3d = @import("graven_occt3d");
 const SkTool = @import("tools.zig").SkTool;
 const app = @import("../main.zig");
-const canvas_grids = @import("../canvas_grids.zig");
+const canvas_grids = @import("../canvas/grids.zig");
 const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_constrain = @import("constrain.zig");
 const sketch_ink = @import("ink.zig");
 const sketch_captions = @import("captions.zig");
+const canvas_ribbon = @import("../canvas/ribbon.zig");
 
 pub fn sketchPalette() void {
     // The sketch editor's ribbon, in groups (the owner, 2026-11-25: one
@@ -77,7 +78,7 @@ pub fn sketchPalette() void {
         defer app.popGroup(saved_group);
         {
             const pending = sketch_session.skPending();
-            const prev_a = app.faintUnless(pending);
+            const prev_a = canvas_ribbon.faintUnless(pending);
             defer dvui.alphaSet(prev_a);
             var uwd: dvui.WidgetData = undefined;
             app.keyIcon(@src(), "update", icons.graven(.sketch_update) orelse dvui.entypo.cycle, 0, .{ .data_out = &uwd, .color_fill = if (pending) .{ .color = app.colors.overflow.opacity(0.25) } else null });
@@ -85,7 +86,7 @@ pub fn sketchPalette() void {
         }
         {
             const pending = sketch_session.skPending();
-            const prev_a = app.faintUnless(pending);
+            const prev_a = canvas_ribbon.faintUnless(pending);
             defer dvui.alphaSet(prev_a);
             var dwd: dvui.WidgetData = undefined;
             app.keyIcon(@src(), "discard", icons.graven(.sketch_discard) orelse dvui.entypo.back_in_time, 0, .{ .data_out = &dwd });
@@ -149,7 +150,7 @@ pub fn variantStrip(items: []const StripItem) void {
     for (items, 0..) |it, i| {
         var cell = dvui.box(@src(), .{}, .{ .id_extra = i });
         defer cell.deinit();
-        const prev_a = app.faintUnless(it.allowed);
+        const prev_a = canvas_ribbon.faintUnless(it.allowed);
         defer dvui.alphaSet(prev_a);
         var nb: [4]u8 = undefined;
         ribbon_pane.ribbon_next_badge = std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch null;
@@ -251,7 +252,7 @@ fn sketchConstrainKeys() void {
     inline for (kinds, 0..) |k, i| {
         var buf: [8]skl.Constraint = undefined;
         const fits = sketch_constrain.skConstraintsFor(k.k, &buf) > 0;
-        const prev_a = app.faintUnless(fits);
+        const prev_a = canvas_ribbon.faintUnless(fits);
         defer dvui.alphaSet(prev_a);
         // Its key: the keymap's for the constraint, in the sketch's keys.
         var kb: [48]u8 = undefined;
@@ -296,7 +297,7 @@ fn sketchInkKeys() void {
     {
         const saved_group = app.pushGroup("caption");
         defer app.popGroup(saved_group);
-        const prev_a = app.faintUnless(sketch_captions.skCaptionFrom() != null);
+        const prev_a = canvas_ribbon.faintUnless(sketch_captions.skCaptionFrom() != null);
         defer dvui.alphaSet(prev_a);
         var wd: dvui.WidgetData = undefined;
         app.keyIcon(@src(), "add-caption", icons.graven(.add_caption) orelse dvui.entypo.message, 0, .{ .data_out = &wd });
@@ -310,7 +311,7 @@ fn sketchInkKeys() void {
         const saved_group = app.pushGroup("wire");
         defer app.popGroup(saved_group);
         var fbuf: [256]skl.pieces.Found = undefined;
-        const prev_a = app.faintUnless(sketch_ink.skFound(&fbuf).len > 0);
+        const prev_a = canvas_ribbon.faintUnless(sketch_ink.skFound(&fbuf).len > 0);
         defer dvui.alphaSet(prev_a);
         var wd: dvui.WidgetData = undefined;
         app.keyIcon(@src(), "divide-path", icons.graven(.divide_path) orelse dvui.entypo.dots_three_horizontal, 0, .{ .data_out = &wd });

@@ -2,26 +2,29 @@ const std = @import("std");
 const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
-const icons = @import("icons.zig");
-const menus = @import("menus.zig");
-const spark = @import("cursor.zig");
-const keymap = @import("keymap.zig");
+const icons = @import("../icons.zig");
+const menus = @import("../menus.zig");
+const spark = @import("../cursor.zig");
+const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
-const elements = @import("elements.zig");
-const i18n = @import("i18n.zig");
-const doc = @import("doc.zig");
+const elements = @import("../elements.zig");
+const i18n = @import("../i18n.zig");
+const doc = @import("../doc.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const ConstraintEnd = layout.model.ConstraintEnd;
 const Feature = layout.model.Feature;
-const canvas_select = @import("canvas_select.zig");
-const app = @import("main.zig");
-const tracks_edit = @import("tracks_edit.zig");
-const flow_view = @import("flow/root.zig");
-const sketch_draw = @import("sketch/draw.zig");
+const canvas_select = @import("select.zig");
+const app = @import("../main.zig");
+const canvas_tracks = @import("tracks.zig");
+const flow_view = @import("../flow/root.zig");
+const sketch_draw = @import("../sketch/draw.zig");
+const canvas_insets = @import("insets.zig");
+const canvas_levels = @import("levels.zig");
+const canvas_pick = @import("pick.zig");
 
 var spark_cursor: ?*dvui.backend.c.SDL_Cursor = null;
 
@@ -158,7 +161,7 @@ pub fn sparkFrameEnd() void {
 pub fn annunciate(area: dvui.Rect.Physical, q: dvui.Point.Physical, text: []const u8) void {
     const font = dvui.Font.theme(.body).larger(-2);
     const ns = dvui.windowNaturalScale();
-    var r = app.annotationRect(area, .{ .x = q.x + 14 * ns, .y = q.y - 6 * ns }, font, 300);
+    var r = canvas_insets.annotationRect(area, .{ .x = q.x + 14 * ns, .y = q.y - 6 * ns }, font, 300);
     // Its text, its padding and its border.
     r.w = font.textSize(text).w + 2 * (app.annotation_pad + 2) + 8;
     dvui.labelNoFmt(@src(), text, .{}, .{
@@ -179,7 +182,7 @@ pub fn annunciate(area: dvui.Rect.Physical, q: dvui.Point.Physical, text: []cons
 /// in two colours that trade places, brightening and dimming quickly, so
 /// the eye finds it at once (the interface's sign for it).
 pub fn scintillate(q: dvui.Point.Physical, r: f32) void {
-    tracks_edit.animate();
+    canvas_tracks.animate();
     const t: f32 = @floatCast(@as(f64, @floatFromInt(@divTrunc(dvui.frameTimeNS(), std.time.ns_per_ms))) / 1000);
     const ns = dvui.windowNaturalScale();
     const glow = spark.glow(t);
@@ -312,13 +315,13 @@ pub fn drawSelection(area: dvui.Rect.Physical) void {
     if (doc.selection.items.len == 0) return;
     const px = dvui.windowNaturalScale();
     const bds = dvui.currentWindow().arena().alloc(?Boundary, doc.selection.items.len) catch return;
-    tracks_edit.boundariesOfObjects(doc.selection.items, bds);
+    canvas_tracks.boundariesOfObjects(doc.selection.items, bds);
     for (doc.selection.items, bds) |id, maybe| {
         // A container whose boundary is not a plain rectangle (a panel
         // made from a sketch, line art, a figure's wrap): haloed along its
         // real path, not a box standing in for it.
         if (maybe) |bd| if (bd.asBox() == null) {
-            tracks_edit.haloPath(area, bd, app.colors.select);
+            canvas_tracks.haloPath(area, bd, app.colors.select);
             continue;
         };
         // A group: its members, each by its own boundary, not a box round
@@ -337,7 +340,7 @@ pub fn drawSelection(area: dvui.Rect.Physical) void {
         const q = doc.state.view.toPx(area, h.at);
         const s: f32 = 4.5 * px;
         // A selection's drag points glow, set apart from the drawing.
-        if (doc.canvas_eq == null and doc.track_cursor == null) tracks_edit.haloPoint(q, s, app.colors.select);
+        if (doc.canvas_eq == null and doc.track_cursor == null) canvas_tracks.haloPoint(q, s, app.colors.select);
         const grip: dvui.Rect.Physical = .{ .x = q.x - s, .y = q.y - s, .w = 2 * s, .h = 2 * s };
         grip.fill(.square, .{ .color = .{ .color = app.colors.paper } });
         grip.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.select } });
@@ -350,14 +353,14 @@ pub fn drawGroupMembers(area: dvui.Rect.Physical, members: []const layout.model.
     if (depth > 16) return;
     const px = dvui.windowNaturalScale();
     const bds = dvui.currentWindow().arena().alloc(?Boundary, members.len) catch return;
-    tracks_edit.boundariesOfObjects(members, bds);
+    canvas_tracks.boundariesOfObjects(members, bds);
     for (members, bds) |mid, maybe| {
         if (doc.state.model.group(mid)) |g| {
             drawGroupMembers(area, g.members.items, depth + 1);
             continue;
         }
         if (maybe) |bd| if (bd.asBox() == null) {
-            tracks_edit.haloPath(area, bd, app.colors.select);
+            canvas_tracks.haloPath(area, bd, app.colors.select);
             continue;
         };
         const b = canvas_select.containerBox(mid) orelse continue;
@@ -378,7 +381,7 @@ pub fn textTrackAt(at: geom.Point) ?struct { parent: Parent, region: usize } {
         for (pl.tracks) |t| {
             if (t.member >= regions.len or regions[t.member].style == null) continue;
             const loc = flow_view.trackLocal(pi, t, at);
-            if (app.contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
+            if (canvas_pick.contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
         }
     }
     return null;
@@ -458,7 +461,7 @@ fn chosenObjects(out: []layout.model.ObjectId) usize {
         out[n] = id;
         n += 1;
     }
-    if (n == 0) if (app.objectOfContext(doc.state.context)) |id| if (constrain.boxOf(&doc.state.model, id) != null) {
+    if (n == 0) if (canvas_levels.objectOfContext(doc.state.context)) |id| if (constrain.boxOf(&doc.state.model, id) != null) {
         out[0] = id;
         n = 1;
     };
@@ -801,7 +804,6 @@ pub fn constrainPromptWindow() void {
     if (flow_view.caret.canvas_id) |id| dvui.focusWidget(id, null, null);
     dvui.refresh(null, @src(), null);
 }
-
 
 // Stroke text ----------------------------------------------------------------
 //

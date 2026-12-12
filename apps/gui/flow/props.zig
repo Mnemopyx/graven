@@ -6,8 +6,8 @@ const Parent = layout.model.Parent;
 const app = @import("../main.zig");
 const browser_pane = @import("../browser_pane.zig");
 const doc = @import("../doc.zig");
-const canvas_select = @import("../canvas_select.zig");
-const canvas_grids = @import("../canvas_grids.zig");
+const canvas_select = @import("../canvas/select.zig");
+const canvas_grids = @import("../canvas/grids.zig");
 const flow_view = @import("view.zig");
 
 /// A track's flow: which it is (chosen from the document's), where the

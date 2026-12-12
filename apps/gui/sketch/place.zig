@@ -17,15 +17,15 @@ const ObjectId = layout.model.ObjectId;
 const strokefont = geom.strokefont;
 const SkTool = @import("tools.zig").SkTool;
 const app = @import("../main.zig");
-const tracks_edit = @import("../tracks_edit.zig");
-const canvas_pointer = @import("../canvas_pointer.zig");
-const canvas_grids = @import("../canvas_grids.zig");
-const canvas_dims = @import("../canvas_dims.zig");
+const canvas_tracks = @import("../canvas/tracks.zig");
+const canvas_pointer = @import("../canvas/pointer.zig");
+const canvas_grids = @import("../canvas/grids.zig");
+const canvas_dims = @import("../canvas/dims.zig");
 const flow_view = @import("../flow/root.zig");
 const skl = layout.model.sketch_;
 const Tags = layout.tags.Tags;
 const pad_colour = layout.fab.stock_colour;
-const canvas_theme = @import("../canvas_theme.zig");
+const canvas_theme = @import("../canvas/theme.zig");
 const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
@@ -42,6 +42,7 @@ const sketch_session = @import("session.zig");
 const sketch_tools = @import("tools.zig");
 const sketch_pick = @import("pick.zig");
 const sketch_make = @import("make.zig");
+const canvas_snap = @import("../canvas/snap.zig");
 const figure_tol = layout.model.figure_tolerance;
 
 /// Where a click lands: on the locked point of interest, else at the
@@ -95,7 +96,7 @@ fn skAutoTarget(s: *const skl.Sketch, g: skl.GeomId) bool {
 /// Click point `q` (snapped) as the auto-constraint modes take it.
 fn skAutoPoint(q0: geom.Point) geom.Point {
     var q = q0;
-    if (!skAutoTool(sketch_tools.sk_tool) or app.altHeld()) return q;
+    if (!skAutoTool(sketch_tools.sk_tool) or canvas_snap.altHeld()) return q;
     const it = sketch_session.skItem() orelse return q;
     const s = it.sketch;
     const typed = sk_step_of.tool == sketch_tools.sk_tool and sk_step_of.n == doc.sk_nclicks;
@@ -175,8 +176,8 @@ pub fn skSnap(p: geom.Point) geom.Point {
     const it = sketch_session.skItem() orelse return p;
     const moving: ?geom.Point = if (doc.sk_drag) |d| (it.sketch.point(d.p) catch null) else null;
     const s = skSnapper(it, moving);
-    const r = s.point(.{ .x = p.x + it.at.x, .y = p.y + it.at.y }, true, true, app.snapTol());
-    app.snap_guide = r;
+    const r = s.point(.{ .x = p.x + it.at.x, .y = p.y + it.at.y }, true, true, canvas_snap.snapTol());
+    canvas_snap.snap_guide = r;
     return .{ .x = p.x + r.dx, .y = p.y + r.dy };
 }
 
@@ -186,8 +187,8 @@ fn skSnapper(it: sketch_session.SkPlace, moving: ?geom.Point) *const geom.snap.S
     const now_frame = dvui.frameTimeNS();
     if (sk_snap_cache.frame == now_frame) return &sk_snap_cache.s;
     const a = dvui.currentWindow().arena();
-    var s: geom.snap.Snapper = .{ .grid = app.snapStep() };
-    if (app.snapObjectsOn() and doc.state.view.ppm > 0) {
+    var s: geom.snap.Snapper = .{ .grid = canvas_snap.snapStep() };
+    if (canvas_snap.snapObjectsOn() and doc.state.view.ppm > 0) {
         const sk = it.sketch;
         const o = it.at;
         const Add = struct {

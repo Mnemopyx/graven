@@ -6,8 +6,8 @@ const fontwin = @import("fontwin.zig");
 const inspector = @import("inspector.zig");
 const menus = @import("menus.zig");
 const maturity = @import("maturity.zig");
-const canvas_theme = @import("canvas_theme.zig");
-const construction_style = @import("construction.zig");
+const canvas_theme = @import("canvas/theme.zig");
+const construction_style = @import("canvas/construction.zig");
 const docviews = @import("views.zig");
 const keymap = @import("keymap.zig");
 const kact = keymap.act;
@@ -18,8 +18,12 @@ const sheet_view = @import("sheet/root.zig");
 const browser_pane = @import("browser_pane.zig");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
-const canvas_grids = @import("canvas_grids.zig");
+const canvas_grids = @import("canvas/grids.zig");
 const flow_view = @import("flow/root.zig");
+const canvas_paint = @import("canvas/paint.zig");
+const canvas_images = @import("canvas/images.zig");
+const canvas_snap = @import("canvas/snap.zig");
+const canvas_navigate = @import("canvas/navigate.zig");
 
 /// The title bar's rectangle and the controls on it, in physical pixels,
 /// from the last frame: the hit test reads them.
@@ -338,9 +342,9 @@ fn menu() ?dvui.App.Result {
         if (app.tmenuE(@src(), "menu.file.place-image", null, .{}, .{ .expand = .horizontal }) != null) {
             m.close();
             if (!app.canvas_prompt and app.openCanvas()) {
-                app.image_prompt = true;
-                app.image_prompt_new = true;
-                app.image_prompt_system = app.systemFileDialog();
+                canvas_images.image_prompt = true;
+                canvas_images.image_prompt_new = true;
+                canvas_images.image_prompt_system = app.systemFileDialog();
             }
         }
         if (app.tmenuE(@src(), "menu.file.export-svg", null, .{}, .{ .expand = .horizontal }) != null) {
@@ -447,14 +451,14 @@ fn menu() ?dvui.App.Result {
                 m.close();
             }
             inline for (.{ bg_grid.Mode.lines, bg_grid.Mode.dots, bg_grid.Mode.pluses }, 0..) |gm, gi| {
-                if (app.tmenuE(@src(), "menu.view.grids-as." ++ @tagName(gm), app.gridLook() == gm, .{}, .{ .expand = .horizontal, .id_extra = gi }) != null) {
-                    app.grid_mode = gm;
+                if (app.tmenuE(@src(), "menu.view.grids-as." ++ @tagName(gm), canvas_grids.gridLook() == gm, .{}, .{ .expand = .horizontal, .id_extra = gi }) != null) {
+                    canvas_grids.grid_mode = gm;
                     m.close();
                 }
             }
             _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 94 });
-            if (menuAction("menu.view.snap-grid", app.snap_grid, "view", kact("view.snap-grid"), 0, false)) m.close();
-            if (menuAction("menu.view.snap-objects", app.snap_objects, "view", kact("view.snap-objects"), 0, false)) m.close();
+            if (menuAction("menu.view.snap-grid", canvas_snap.snap_grid, "view", kact("view.snap-grid"), 0, false)) m.close();
+            if (menuAction("menu.view.snap-objects", canvas_snap.snap_objects, "view", kact("view.snap-objects"), 0, false)) m.close();
         }
         if (menuAction("menu.view.rulers", canvas_grids.show_rulers, "view", kact("view.rulers"), -1, false)) m.close();
         if (menuAction("menu.view.depth", false, "view", kact("view.depth"), 0, false)) m.close();
@@ -494,17 +498,17 @@ fn menu() ?dvui.App.Result {
                 }
             }
         }
-        if (app.tmenuE(@src(), "menu.view.show-text-construction", app.show_construction, .{}, .{ .expand = .horizontal }) != null) {
-            app.show_construction = !app.show_construction;
+        if (app.tmenuE(@src(), "menu.view.show-text-construction", canvas_paint.show_construction, .{}, .{ .expand = .horizontal }) != null) {
+            canvas_paint.show_construction = !canvas_paint.show_construction;
             m.close();
         }
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .id_extra = 93 });
         if (app.tmenuE(@src(), "menu.view.scrolling", false, .{ .submenu = true }, .{ .expand = .horizontal })) |sr| {
             var sm = menus.floatingMenu(@src(), .{ .from = sr }, .{});
             defer sm.deinit();
-            if (menuAction("menu.view.scrolling-auto", app.scroll_mode == .auto, "view", kact("view.scrolling"), 0, false)) m.close();
-            if (menuAction("menu.view.scrolling-zoom", app.scroll_mode == .zoom, "view", kact("view.scrolling"), 1, false)) m.close();
-            if (menuAction("menu.view.scrolling-pan", app.scroll_mode == .pan, "view", kact("view.scrolling"), 2, false)) m.close();
+            if (menuAction("menu.view.scrolling-auto", canvas_navigate.scroll_mode == .auto, "view", kact("view.scrolling"), 0, false)) m.close();
+            if (menuAction("menu.view.scrolling-zoom", canvas_navigate.scroll_mode == .zoom, "view", kact("view.scrolling"), 1, false)) m.close();
+            if (menuAction("menu.view.scrolling-pan", canvas_navigate.scroll_mode == .pan, "view", kact("view.scrolling"), 2, false)) m.close();
         }
         if (app.tmenuE(@src(), "menu.view.screen", false, .{ .submenu = true }, .{ .expand = .horizontal })) |dr| {
             var dm = menus.floatingMenu(@src(), .{ .from = dr }, .{});

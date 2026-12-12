@@ -9,8 +9,9 @@ const TileId = layout.TileId;
 const Parent = layout.model.Parent;
 const app = @import("main.zig");
 const doc = @import("doc.zig");
-const tracks_edit = @import("tracks_edit.zig");
+const canvas_tracks = @import("canvas/tracks.zig");
 const flow_view = @import("flow/root.zig");
+const canvas_paint = @import("canvas/paint.zig");
 
 /// Set when a new run wants the expression line to take the keyboard.
 pub var focus_expression = false;
@@ -1094,7 +1095,7 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
         }
         const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = x0, .y = 0 }));
         const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = x1, .y = 0 }));
-        dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = px, .color = .{ .color = app.construction.baseline.opacity(0.7) } });
+        dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = px, .color = .{ .color = canvas_paint.construction.baseline.opacity(0.7) } });
     }
     // Every object's box: fields faintest, then leaves and structures.
     for (r.boxes) |b| {
@@ -1113,7 +1114,7 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
             // Its own baseline, where it stands.
             const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, b.baseline[0]));
             const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, b.baseline[1]));
-            dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 2 * px, .color = .{ .color = app.construction.baseline } });
+            dvui.Path.stroke(.{ .points = &.{ p0, p1 } }, .{ .thickness = 2 * px, .color = .{ .color = canvas_paint.construction.baseline } });
             const bb = boxBounds(b);
             const cap: f64 = if (b.element < r.elements.len) r.elements[b.element].cap_height else 1;
             const m: EqMeasure = .{
@@ -1136,11 +1137,11 @@ pub fn drawCanvasEq(area: dvui.Rect.Physical, pi: Parent, l: layout.place.Placed
     if (q.offset < piece.base) return;
     const local = q.offset - piece.base;
     if (piece.len > 0 and (local < piece.from or local > piece.from + piece.len)) return;
-    const c = tracks_edit.caretAt(r, local) orelse return;
+    const c = canvas_tracks.caretAt(r, local) orelse return;
     const p0 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y0 }));
     const p1 = doc.state.view.toPx(area, eqPt(l.lin, at, .{ .x = c.x, .y = c.y1 }));
     app.markCaret(p0, p1);
-    tracks_edit.speckleCaret(p0, p1);
+    canvas_tracks.speckleCaret(p0, p1);
 }
 
 /// The selection in an expression edited on the canvas, over what piece
@@ -1176,8 +1177,8 @@ fn drawEqSelection(area: dvui.Rect.Physical, r: *const layout.render.Render, pie
         // A leaf partly selected: between the carets at the selection's
         // ends within its characters.
         if (b.kind != .leaf or b.inner_end <= lo or b.inner_start >= hi) continue;
-        const c0 = tracks_edit.caretAt(r, @max(lo, b.inner_start)) orelse continue;
-        const c1 = tracks_edit.caretAt(r, @min(hi, b.inner_end)) orelse continue;
+        const c0 = canvas_tracks.caretAt(r, @max(lo, b.inner_start)) orelse continue;
+        const c1 = canvas_tracks.caretAt(r, @min(hi, b.inner_end)) orelse continue;
         const bb = boxBounds(b);
         const x0 = @min(c0.x, c1.x);
         const x1 = @max(c0.x, c1.x);

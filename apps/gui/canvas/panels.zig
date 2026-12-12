@@ -1,0 +1,444 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const platform = @import("graven_platform");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const skl = layout.model.sketch_;
+const glyphic = @import("graven_glyphic");
+const text_sample = @import("../text_sample.zig");
+const desktop = @import("../desktop.zig");
+const ghost_pane = @import("../ghost.zig");
+const settings_file = @import("../settings.zig");
+const graven_project = @import("graven_project");
+const history = layout.history;
+const locale = @import("../locale.zig");
+const fontwin = @import("../fontwin.zig");
+const inspector = @import("../inspector.zig");
+const treerow = @import("../treerow.zig");
+const folders = @import("graven_fonts_folders");
+const editor_fonts = @import("graven_editor_fonts");
+const richtext = @import("graven_richtext");
+const icons = @import("../icons.zig");
+const ext_icon = @import("../ext_icon.zig");
+const settings_view = @import("../settings/root.zig");
+const menus = @import("../menus.zig");
+const maturity = @import("../maturity.zig");
+const wasm_widgets = @import("../wasm_widgets.zig");
+const iconfile = @import("../iconfile.zig");
+const motd = @import("../motd.zig");
+const use_cases = @import("../use_cases.zig");
+const guides = @import("../guide.zig");
+const links = @import("../links.zig");
+const display = @import("../display.zig");
+const gpu = @import("../gpu.zig");
+const screen_profile = @import("../screen_profile.zig");
+const canvas_theme = @import("theme.zig");
+const chrome = @import("../chrome.zig");
+const construction_style = @import("construction.zig");
+const spark = @import("../cursor.zig");
+const layouts = @import("../layouts.zig");
+const docviews = @import("../views.zig");
+const section3d = @import("../section3d.zig");
+const ao3d = @import("../ao.zig");
+const keymap = @import("../keymap.zig");
+const digraphs = @import("../digraphs.zig");
+const kact = keymap.act;
+const kmode = keymap.mode;
+const bg_grid = @import("../grid.zig");
+const reflow = @import("../reflow.zig");
+const glyphs = @import("../glyphs.zig");
+const accepted = @import("../fields.zig");
+const elements = @import("../elements.zig");
+const ui_labels = @import("../labels.zig");
+const messages = @import("../messages.zig");
+const i18n = @import("../i18n.zig");
+const camera3d = @import("../view3d/camera3d.zig");
+const cut_view = @import("../view3d/cut_view.zig");
+const draw3d = @import("../view3d/draw3d.zig");
+const mesh_jobs = @import("../view3d/mesh_jobs.zig");
+const project_tool = @import("../view3d/project_tool.zig");
+const faces3d = @import("../view3d/faces.zig");
+const ref_planes = @import("../view3d/ref_planes.zig");
+const shade3d = @import("../view3d/shade3d.zig");
+const samples = @import("../samples.zig");
+const test_api = @import("../test_api.zig");
+const gen_objects = @import("../gen_objects.zig");
+const sheet_view = @import("../sheet/root.zig");
+const manufacture_view = @import("../manufacture_view.zig");
+const eq_edit = @import("../eq_edit.zig");
+const style_props = @import("../style_props.zig");
+const browser_pane = @import("../browser_pane.zig");
+const ribbon_pane = @import("../ribbon_pane.zig");
+const title_bar = @import("../title_bar.zig");
+const doc = @import("../doc.zig");
+const canvas_dims = @import("dims.zig");
+const canvas_grids = @import("grids.zig");
+const canvas_pointer = @import("pointer.zig");
+const canvas_select = @import("select.zig");
+const canvas_tracks = @import("tracks.zig");
+const flow_view = @import("../flow/root.zig");
+const sketch_session = @import("../sketch/session.zig");
+const sketch_ribbon = @import("../sketch/ribbon.zig");
+const sketch_draw = @import("../sketch/draw.zig");
+const sketch_tools = @import("../sketch/tools.zig");
+const part_design = @import("../view3d/part_design.zig");
+const refs3d = @import("../refs3d.zig");
+const figure_props = @import("../figure_props.zig");
+const tile_sketch = @import("../tile_sketch.zig");
+const sketch_pick = @import("../sketch/pick.zig");
+const sketch_place = @import("../sketch/place.zig");
+const sketch_make = @import("../sketch/make.zig");
+const sketch_constrain = @import("../sketch/constrain.zig");
+const sketch_select = @import("../sketch/select.zig");
+const sketch_drag = @import("../sketch/drag.zig");
+const sketch_ink = @import("../sketch/ink.zig");
+const sketch_paths = @import("../sketch/paths.zig");
+const sketch_captions = @import("../sketch/captions.zig");
+const sketch_events = @import("../sketch/events.zig");
+const sketch_properties = @import("../sketch/properties.zig");
+const sketch_external = @import("../sketch/external.zig");
+const sketch_on_canvas = @import("../sketch/on_canvas.zig");
+const testing_api = test_api.testing_api;
+const geom = layout.geom;
+const Boundary = geom.path.Path;
+const Model = layout.Model;
+const TileId = layout.TileId;
+const Parent = layout.model.Parent;
+const main = dvui.App.main;
+const panic = dvui.App.panic;
+const manufacture = layout.model.manufacture;
+const ObjectId = layout.model.ObjectId;
+const occt3d = @import("graven_occt3d");
+const process = layout.model.process;
+const constrain = layout.constrain;
+const ConstraintEnd = layout.model.ConstraintEnd;
+const Feature = layout.model.Feature;
+const strokefont = geom.strokefont;
+const SkTool = @import("../sketch/tools.zig").SkTool;
+const canvas_paint = @import("paint.zig");
+const app = @import("../main.zig");
+
+/// The margins as translucent bands inside the sheet's edge, and the ink
+/// area's boundary as a thin line.
+pub fn drawMargins(area: dvui.Rect.Physical, sheet: layout.model.Sheet) void {
+    const px = dvui.windowNaturalScale();
+    const s = sheet.box();
+    const ink = sheet.inkArea();
+    const band: dvui.ColorOrGradient = .{ .color = app.colors.guide.opacity(0.10) };
+    for ([_]geom.Box{
+        .{ .x0 = s.x0, .y0 = s.y0, .x1 = ink.x0, .y1 = s.y1 },
+        .{ .x0 = ink.x1, .y0 = s.y0, .x1 = s.x1, .y1 = s.y1 },
+        .{ .x0 = ink.x0, .y0 = ink.y1, .x1 = ink.x1, .y1 = s.y1 },
+        .{ .x0 = ink.x0, .y0 = s.y0, .x1 = ink.x1, .y1 = ink.y0 },
+    }) |b| {
+        if (b.width() > 0 and b.height() > 0) doc.state.view.rect(area, b).fill(.square, .{ .color = band });
+    }
+    doc.state.view.rect(area, ink).stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.guide.opacity(0.7) } });
+}
+
+/// Panel `pi`'s compliance issue, if it has one.
+pub fn panelIssue(pi: usize) ?layout.drc.PanelIssue {
+    for (doc.state.panel_issues) |i| if (i.panel == pi) return i;
+    return null;
+}
+
+/// A panel's margins as a light translucent band inside its outline, and
+/// its ink area's boundary as a thin line.
+pub fn drawPanelMargins(area: dvui.Rect.Physical, pi: usize) void {
+    const px = dvui.windowNaturalScale();
+    const p = doc.state.model.panels.items[pi];
+    const b = app.panelBox(pi);
+    const ink = p.margins.inset(b);
+    const band: dvui.ColorOrGradient = .{ .color = app.colors.guide.opacity(0.07) };
+    for ([_]geom.Box{
+        .{ .x0 = b.x0, .y0 = b.y0, .x1 = ink.x0, .y1 = b.y1 },
+        .{ .x0 = ink.x1, .y0 = b.y0, .x1 = b.x1, .y1 = b.y1 },
+        .{ .x0 = ink.x0, .y0 = ink.y1, .x1 = ink.x1, .y1 = b.y1 },
+        .{ .x0 = ink.x0, .y0 = b.y0, .x1 = ink.x1, .y1 = ink.y0 },
+    }) |r| {
+        if (r.width() > 0 and r.height() > 0) doc.state.view.rect(area, r).fill(.square, .{ .color = band });
+    }
+    if (ink.width() > 0 and ink.height() > 0) doc.state.view.rect(area, ink).stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.guide.opacity(0.45) } });
+}
+
+/// Panel `pi`'s folds in its Properties (plan 8): none, a bifold either
+/// way or a quad-fold, and the hinges' gap.
+pub fn panelFoldProps(pi: usize) void {
+    const p = doc.state.model.panels.items[pi];
+    const F = layout.model.Fold;
+    const presets = [_]F.Preset{ .none, .bifold_upright, .bifold_level, .quad };
+    const names = [_][]const u8{ "None", "Bifold, upright", "Bifold, level", "Quad-fold", "Custom" };
+    const gap: f64 = if (p.folds.len > 0) p.folds[0].gap else 4;
+    const ar = dvui.currentWindow().arena();
+    var current: usize = 4;
+    for (presets, 0..) |pr, j| {
+        const want = F.preset(ar, pr, p.w, p.h, gap) catch continue;
+        if (want.len == p.folds.len and for (want, p.folds) |x, y| {
+            if (x.upright != y.upright or @abs(x.at - y.at) > 1e-6 or @abs(x.gap - y.gap) > 1e-6) break false;
+        } else true) current = j;
+    }
+    const shown = if (current == 4) names[0..5] else names[0..4];
+    if (app.choiceRow(app.asElement("panel.folds"), shown, current, 33)) |c| if (c < 4) {
+        const f = F.preset(ar, presets[c], p.w, p.h, gap) catch return;
+        app.act(.setPanelFolds, .{ pi, f }) catch app.tell("Those folds do not fit the panel. ");
+    };
+    if (p.folds.len > 0) if (canvas_grids.numberProp(app.asElement("panel.hinge-gap"), gap, 0, 50, 34)) |v| {
+        const f = ar.dupe(F, p.folds) catch return;
+        for (f) |*x| x.gap = v;
+        app.actM(app.mergeKey(.{ "hinge gap", pi }), .setPanelFolds, .{ pi, f }) catch app.tell("That gap does not fit. ");
+    };
+}
+
+/// Panel `pi`'s folds (plan 8): each hinge's gap a faint band, its line
+/// in the construction style; never printed.
+pub fn drawPanelFolds(area: dvui.Rect.Physical, pi: usize) void {
+    const p = doc.state.model.panels.items[pi];
+    if (p.folds.len == 0) return;
+    const px = dvui.windowNaturalScale();
+    const o = app.panelOrigin(pi);
+    for (p.folds) |f| {
+        const b = f.band(p.w, p.h);
+        const shown: geom.Box = .{ .x0 = b.x0 + o.x, .y0 = b.y0 + o.y, .x1 = b.x1 + o.x, .y1 = b.y1 + o.y };
+        if (f.gap > 0) doc.state.view.rect(area, shown).fill(.square, .{ .color = .{ .color = app.colors.construction.opacity(0.12) } });
+        const p0: geom.Point = if (f.upright) .{ .x = o.x + f.at, .y = o.y } else .{ .x = o.x, .y = o.y + f.at };
+        const p1: geom.Point = if (f.upright) .{ .x = o.x + f.at, .y = o.y + p.h } else .{ .x = o.x + p.w, .y = o.y + f.at };
+        const pts = [_]dvui.Point.Physical{ doc.state.view.toPx(area, p0), doc.state.view.toPx(area, p1) };
+        construction_style.line(&pts, app.colors.construction, 1.5 * px);
+    }
+}
+
+fn inMargin(pi: Parent, tile: ?TileId, slot: usize, run_region: ?usize) bool {
+    for (doc.state.intrusions) |i| if (i.parent.eql(pi) and i.tile == tile and i.slot == slot and i.run_region == run_region) return true;
+    return false;
+}
+
+/// Tiles and legends of panel `pi`, moved onto the worksheet.
+pub fn drawPanel(area: dvui.Rect.Physical, pi: Parent, placed: *const layout.place.Placed) void {
+    const px = dvui.windowNaturalScale();
+    const radius: f32 = @floatCast(1.0 * doc.state.view.ppm);
+    const o = app.parentOrigin(pi);
+    // While text is typed, the scaffolding steps back (the owner,
+    // 2026-11-23): each content layout is a soft band around where its
+    // content may go, with no outlines; holding Ctrl shows them again.
+    const quiet = canvas_tracks.quietText();
+    // The flow editor's galley is content only (the owner, 2026-12-05):
+    // no bands, outlines or tints.
+    const galley = flow_view.galleyShown();
+    // Every track's band, faintly, so empty tracks show where tiles go.
+    for (placed.tracks) |t| {
+        if (quiet or galley) break;
+        // A dial's labels are its own, not scaffolding to fill.
+        if (t.parent.eql(pi) and t.member < doc.state.model.regionsIn(pi).len and doc.state.model.regionsIn(pi)[t.member].dial != .none) continue;
+        // Past the panel's edge: in the warning colour.
+        const outside = for (placed.issues) |i| {
+            if (i.kind == .region_outside and i.region == t.region) break true;
+        } else false;
+        // Past its track's soft area: in the warning colour, lighter.
+        const past_soft = for (placed.issues) |i| {
+            if (i.kind == .past_soft_area and i.region == t.region and i.row == t.track) break true;
+        } else false;
+        const colour = if (outside) app.colors.overflow else if (past_soft) app.colors.overflow.opacity(0.5) else app.colors.construction.opacity(0.45);
+        const seg_px = canvas_tracks.mappedBoxPx(area, sheet_view.sheetMap(pi, t), sheet_view.onSheet(pi, t.unmapped()));
+        construction_style.line(&seg_px, colour, if (outside) 1.5 * px else px);
+    }
+    // Every track's full extent, which its rows or columns expand into,
+    // as a thin outline (a segment's length centred on its path, as far
+    // across as the space it was drawn out for): faint, and stronger for
+    // the context's track.
+    const soft_region: ?usize = switch (doc.state.context) {
+        .region => |r| if (r.parent.eql(pi)) r.region else null,
+        .row => |r| if (flow_view.placedTrack(r.parent, r.region, r.row)) |pt| (if (pt.parent.eql(pi)) pt.member else null) else (if (r.parent.eql(pi)) r.region else null),
+        else => null,
+    };
+    for (0..doc.state.model.regionsIn(pi).len) |ri| {
+        if (galley) break;
+        const on = soft_region != null and soft_region.? == ri;
+        if (!on and doc.state.model.regionsIn(pi)[ri].dial != .none) continue;
+        if (quiet) {
+            canvas_tracks.contentBand(area, pi, ri, on);
+            continue;
+        }
+        canvas_tracks.guideOutline(area, canvas_tracks.trackOutline(pi, ri), app.colors.construction.opacity(if (on) 0.8 else 0.45), px);
+    }
+    // Flow marks are a view layer of their own; a document without spaces
+    // (no layer stack) draws them with its panels.
+    if (doc.state.model.spaces.items.len == 0) canvas_select.drawThreads(area, pi, placed);
+    canvas_grids.drawGrids(area, pi);
+    for (placed.tiles) |t| {
+        const in_context = app.inContext(pi, t);
+        // Bound to a grid: a hole is outlined in the panel's edge colour;
+        // a legend's box shows faintly while editing (its label is drawn
+        // with the others).
+        if (t.grid) |role| if (role != .part) {
+            const sel = in_context and doc.state.context == .tile;
+            if (role == .hole) {
+                // A hole: marked as one; its outline is the panel body's
+                // unless it is in context (or there is no body).
+                const pieces = app.flatTile(&doc.state.flat, t.shapes) catch &.{};
+                var style = canvas_paint.InfoFill.cutout();
+                if (!in_context and placed.body != null) style.edge = 0;
+                if (in_context) style.colour = app.colors.select;
+                for (pieces) |piece| canvas_paint.infoFill(area, piece.lines, o, style);
+            } else {
+                canvas_tracks.guideBox(area, sheet_view.onSheet(pi, t.pitch_box), if (in_context) app.colors.select else app.colors.construction.opacity(0.45), px);
+            }
+            if (sel) canvas_tracks.marchingBox(area, sheet_view.onSheet(pi, t.pitch_box), app.colors.select, 1.5 * px);
+            continue;
+        };
+        // A blank (a spacer tile): a faint outline while editing, nothing in
+        // output.
+        if (t.spacer) {
+            const sel = in_context and doc.state.context == .tile;
+            canvas_tracks.guideBox(area, sheet_view.onSheet(pi, t.pitch_box), if (sel) app.colors.select else app.colors.construction.opacity(0.4), (if (sel) @as(f32, 2) else 1) * px);
+            continue;
+        }
+        // The galley shows content, not problems (they show where the flow is placed).
+        const flagged: Flags = if (galley) .{} else tileFlag(placed, t.id);
+        const body = doc.state.view.rect(area, sheet_view.onSheet(pi, t.body));
+        const face = doc.state.view.rect(area, sheet_view.onSheet(pi, t.face));
+        // The tile's art, as placement stretched it: fills, then edges.
+        const pieces = app.flatTile(&doc.state.flat, t.shapes) catch &.{};
+        for (pieces) |piece| {
+            if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
+            const edge = piece.shape.paint.edge orelse continue;
+            const width: f32 = @max(px, @as(f32, @floatCast(piece.shape.paint.edge_width * doc.state.view.ppm)));
+            for (piece.lines) |line| app.strokeLoop(area, line, o, width, app.docColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
+        }
+        if (flagged.missing) face.fill(.round(radius), .{ .color = .{ .color = app.colors.missing } });
+        if (flagged.overflow) face.stroke(.round(radius), .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.overflow } });
+        // A size its prototype does not allow: the body outlined in warning.
+        if (flagged.size and !in_context) body.stroke(.round(radius), .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.overflow } });
+        if (in_context) {
+            const w = (if (doc.state.context == .tile) @as(f32, 3) else 2) * px;
+            app.glowRect(body, radius, w, app.colors.select);
+            body.stroke(.round(radius), .{ .thickness = w, .color = .{ .color = app.colors.select } });
+        }
+        if (in_context and doc.state.context == .tile) canvas_tracks.drawTileTracks(area, pi, t);
+    }
+    // Line art, over the tracks; the selected piece outlined.
+    for (placed.art) |pa| {
+        const pieces = app.flatTile(&doc.state.flat, pa.shapes) catch &.{};
+        if (pa.cutout) {
+            // A hole: marked as one (an informational fill, in screen
+            // units); its edge is the panel body's, which draws it, or on a
+            // canvas (no body) the mark's own outline.
+            var style = canvas_paint.InfoFill.cutout();
+            if (placed.body != null) style.edge = 0;
+            for (pieces) |piece| canvas_paint.infoFill(area, piece.lines, o, style);
+        } else for (pieces) |piece| {
+            if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
+            const edge = piece.shape.paint.edge orelse continue;
+            const width: f32 = @max(px, @as(f32, @floatCast(piece.shape.paint.edge_width * doc.state.view.ppm)));
+            for (piece.lines) |line| app.strokeLoop(area, line, o, width, app.docColor(.{ .r = edge.r, .g = edge.g, .b = edge.b, .a = edge.a }));
+        }
+        const sel = switch (doc.state.context) {
+            .art => |l| pi.eql(.{ .panel = l.panel }) and l.index == pa.index,
+            else => false,
+        };
+        if (sel) {
+            const ma = doc.state.model.panels.items[pi.panelIndex().?].art.items[pa.index];
+            if (ma.xf.isIdentity()) canvas_tracks.marchingBox(area, sheet_view.onSheet(pi, pa.box), app.colors.select, 1.5 * px) else canvas_tracks.marchingMapped(area, ma.localBox(), ma.matrix().then(geom.Affine.translate(o.x, o.y)), app.colors.select, 1.5 * px);
+        }
+    }
+    // Paragraph rules, in their pens' ink.
+    for (placed.rules) |r| {
+        const pieces = app.flatTile(&doc.state.flat, r.shapes) catch &.{};
+        for (pieces) |piece| if (piece.shape.paint.fill != .none) canvas_paint.fillRegion(area, piece.region, o, .{ .art = piece.shape.paint.fill });
+    }
+    const lifo = dvui.currentWindow().lifo();
+    for (placed.labels) |l| {
+        // Ink in the sheet's margins is drawn in the warning colour.
+        const ink = if (inMargin(pi, l.tile, l.slot, if (l.run) |r| r.region else null)) app.colors.overflow else if (l.color) |c| app.docColor(.{ .r = c.r, .g = c.g, .b = c.b, .a = c.a }) else app.colors.ink;
+        const at: geom.Point = .{ .x = l.origin.x + o.x, .y = l.origin.y + o.y };
+        // Glyphs from the atlas, rules and marks from their outlines;
+        // exact outlines throughout when construction is shown or a glyph
+        // is too large to raster.
+        if (app.dump_path != null) for (l.render.items) |item| switch (item) {
+            .glyph => |g| if (g.face < app.faceTable().len) app.dumpGlyph(area, app.faceTable()[g.face], g, at),
+            .path => {},
+        };
+        // A turned track's glyphs from their outlines, mapped.
+        const turned = l.mapped();
+        const fr = canvas_paint.PxFrame.ofView(area, at).mapped(l.lin);
+        const from_atlas = !turned and !canvas_paint.show_construction and !app.exact_text and canvas_paint.drawLabelGlyphs(area, l.render, at, ink);
+        const pieces = doc.state.flat.getWith(l.render, app.faceTable(), from_atlas) catch continue;
+        for (pieces) |piece| {
+            const color: dvui.Color = switch (piece.kind) {
+                .ink => ink,
+                .faint => ink.opacity(0.35),
+                .placeholder => app.colors.select.opacity(0.7),
+            };
+            if (canvas_paint.show_construction and piece.kind == .ink) {
+                // Outlines over a translucent fill, so the lines show through.
+                canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color.opacity(0.18) });
+                for (piece.region.loops) |loop| {
+                    const pts = lifo.alloc(dvui.Point.Physical, loop.len) catch break;
+                    defer lifo.free(pts);
+                    for (loop, pts) |q, *out| out.* = fr.px(q);
+                    dvui.Path.stroke(.{ .points = pts }, .{ .thickness = px, .color = .{ .color = color }, .closed = true });
+                }
+            } else {
+                canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color });
+            }
+        }
+        if (canvas_paint.show_construction) canvas_paint.drawConstruction(area, l, o);
+        eq_edit.drawCanvasEq(area, pi, l, o);
+        if (caretIn(pi, l)) |c| {
+            const f = l.frame().then(geom.Affine.translate(o.x, o.y));
+            const a = doc.state.view.toPx(area, f.apply(.{ .x = c.x, .y = c.y0 }));
+            const b = doc.state.view.toPx(area, f.apply(.{ .x = c.x, .y = c.y1 }));
+            dvui.Path.stroke(.{ .points = &.{ a, b } }, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.select } });
+        }
+    }
+    if (doc.state.model.spaces.items.len == 0) canvas_tracks.drawFlowMarks(area, pi, placed);
+    // On whichever panel its segment lies: a thread runs across panels.
+    if (doc.track_cursor) |c| if (doc.canvas_eq == null) canvas_tracks.drawCursor(area, pi, placed, c);
+}
+
+/// The expression line's cursor in placed label `l` of panel `pi`, if it
+/// is the one being edited.
+fn caretIn(pi: Parent, l: layout.place.PlacedLabel) ?layout.render.Caret {
+    const c = app.expr_caret orelse return null;
+    const mine = switch (c.target) {
+        // A tile track's text is set piece by piece with no offsets kept:
+        // no caret in it yet.
+        .tile_track => false,
+        .run => |t| t.parent.eql(pi) and l.run != null and l.run.?.region == t.region and l.run.?.item == t.item,
+    };
+    if (!mine) return null;
+    // A run set piece by piece: the piece the caret is in (or just after)
+    // draws it. Pieces keep the run's source offsets.
+    if (l.run) |run| if (run.len > 0) {
+        const off: u32 = @intCast(c.offset);
+        if (off < run.from or off > run.from + run.len) return null;
+    };
+    return l.render.caret(@intCast(c.offset));
+}
+
+const Flags = struct { missing: bool = false, overflow: bool = false, size: bool = false };
+
+fn tileFlag(placed: *const layout.place.Placed, id: TileId) Flags {
+    var f: Flags = .{};
+    for (placed.issues) |i| {
+        if (i.tile != id) continue;
+        switch (i.kind) {
+            // A face lacking a character, or a weight or slant: both
+            // the font's to fix.
+            .missing_glyph, .variant_missing => f.missing = true,
+            .label_overflow => f.overflow = true,
+            // Reaching back into rows already filled: outlined as a size
+            // problem is, in the warning colour.
+            .tile_size, .tall_item => f.size = true,
+            else => {},
+        }
+    }
+    return f;
+}
+
+// The Layers palette ---------------------------------------------------------
+//
+// The active view's space's layers, top of the stack first: each shown or
+// hidden by its eye, chosen by its name (new objects go on the layer
+// chosen), and dragged by its grip to another place in the stack (the
+// compositing order: what is higher is drawn over what is lower). A drag
+// is one undo step.

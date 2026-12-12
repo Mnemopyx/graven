@@ -16,15 +16,16 @@ const ConstraintEnd = layout.model.ConstraintEnd;
 const Feature = layout.model.Feature;
 const skl = layout.model.sketch_;
 const app = @import("main.zig");
-const tracks_edit = @import("tracks_edit.zig");
-const canvas_select = @import("canvas_select.zig");
-const canvas_grids = @import("canvas_grids.zig");
-const canvas_dims = @import("canvas_dims.zig");
+const canvas_tracks = @import("canvas/tracks.zig");
+const canvas_select = @import("canvas/select.zig");
+const canvas_grids = @import("canvas/grids.zig");
+const canvas_dims = @import("canvas/dims.zig");
 const flow_view = @import("flow/root.zig");
 const sketch_session = @import("sketch/session.zig");
 const sketch_pick = @import("sketch/pick.zig");
 const sketch_make = @import("sketch/make.zig");
 const sketch_select = @import("sketch/select.zig");
+const canvas_levels = @import("canvas/levels.zig");
 
 /// The figure Insert figure places (its id), chosen in the Browser.
 pub var insert_figure: layout.model.ObjectId = .none;
@@ -443,11 +444,11 @@ pub var label_store: ui_labels.Store = .{ .gpa = std.heap.page_allocator };
 /// Where and what the last plain click selected, to step out from.
 pub var last_click: ?struct { px: dvui.Point.Physical, depth: usize } = null;
 
-pub var level_trail: [16]app.LevelBack = undefined;
+pub var level_trail: [16]canvas_levels.LevelBack = undefined;
 
 pub var level_trail_n: usize = 0;
 
-pub var level_back: ?app.LevelBack = null;
+pub var level_back: ?canvas_levels.LevelBack = null;
 
 /// The text style chosen in the Text style panel: new text rows (Add rows,
 /// columns, a track) are set in it. Null: none chosen yet (the document's
@@ -471,10 +472,10 @@ pub var problems_logged: std.AutoHashMapUnmanaged(u64, void) = .empty;
 /// The first point of a line being made, and where it was pressed.
 pub var guide_start: ?geom.Point = null;
 
-pub var segment_picks: std.ArrayList(tracks_edit.SegmentPick) = .empty;
+pub var segment_picks: std.ArrayList(canvas_tracks.SegmentPick) = .empty;
 
 /// The hover target as last found (for drawing), and what was found for.
-pub var hover_target: ?tracks_edit.HoverTarget = null;
+pub var hover_target: ?canvas_tracks.HoverTarget = null;
 
 pub var constrain_hover: ?canvas_select.FeatureHit = null;
 

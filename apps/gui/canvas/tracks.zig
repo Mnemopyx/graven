@@ -3,23 +3,29 @@ const platform = @import("graven_platform");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const construction_style = @import("construction.zig");
-const gen_objects = @import("gen_objects.zig");
-const sheet_view = @import("sheet/root.zig");
-const eq_edit = @import("eq_edit.zig");
-const doc = @import("doc.zig");
+const gen_objects = @import("../gen_objects.zig");
+const sheet_view = @import("../sheet/root.zig");
+const eq_edit = @import("../eq_edit.zig");
+const doc = @import("../doc.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const TileId = layout.TileId;
 const Parent = layout.model.Parent;
 const ObjectId = layout.model.ObjectId;
-const canvas_dims = @import("canvas_dims.zig");
-const canvas_grids = @import("canvas_grids.zig");
-const canvas_select = @import("canvas_select.zig");
-const app = @import("main.zig");
-const flow_view = @import("flow/root.zig");
-const sketch_session = @import("sketch/session.zig");
-const sketch_draw = @import("sketch/draw.zig");
-const sketch_on_canvas = @import("sketch/on_canvas.zig");
+const canvas_dims = @import("dims.zig");
+const canvas_grids = @import("grids.zig");
+const canvas_select = @import("select.zig");
+const app = @import("../main.zig");
+const flow_view = @import("../flow/root.zig");
+const sketch_session = @import("../sketch/session.zig");
+const sketch_draw = @import("../sketch/draw.zig");
+const sketch_on_canvas = @import("../sketch/on_canvas.zig");
+const canvas_paint = @import("paint.zig");
+const canvas_insets = @import("insets.zig");
+const canvas_snap = @import("snap.zig");
+const canvas_navigate = @import("navigate.zig");
+const canvas_levels = @import("levels.zig");
+const canvas_pick = @import("pick.zig");
 
 /// How near an outline counts as on it, in screen pixels.
 const edge_px: f64 = 5;
@@ -145,7 +151,7 @@ pub fn hoverTargetAt(p: geom.Point) ?HoverTarget {
                 if (b.kind == .field) continue;
                 const bb = eq_edit.boxBounds(b);
                 const grown: geom.Box = .{ .x0 = bb.x0 - tol, .y0 = bb.y0 - tol, .x1 = bb.x1 + tol, .y1 = bb.y1 + tol };
-                if (!app.contains(grown, local)) continue;
+                if (!canvas_pick.contains(grown, local)) continue;
                 if (best == null or b.nest > best.?.b.nest) best = .{ .b = b, .base = piece.base, .pi = pi, .l = l };
             }
         };
@@ -168,13 +174,13 @@ pub fn hoverTargetAt(p: geom.Point) ?HoverTarget {
             if (t.spacer) continue;
             const body = sheet_view.onSheet(pi, t.body);
             const grown: geom.Box = .{ .x0 = body.x0 - tol, .y0 = body.y0 - tol, .x1 = body.x1 + tol, .y1 = body.y1 + tol };
-            if (!app.contains(grown, p)) continue;
+            if (!canvas_pick.contains(grown, p)) continue;
             if (outlineDistance(body, p) <= tol) return .{ .tile = .{ .id = t.id, .box = body } };
             var best: ?struct { k: usize, d: f64, box: geom.Box } = null;
             for (placed.labels, 0..) |l, k| {
                 if (l.tile == null or l.tile.? != t.id) continue;
                 const lb = labelBox(pi, l);
-                const d = outlineDistance(lb, p) * @as(f64, if (app.contains(lb, p)) -1 else 1);
+                const d = outlineDistance(lb, p) * @as(f64, if (canvas_pick.contains(lb, p)) -1 else 1);
                 if (best == null or d < best.?.d) best = .{ .k = k, .d = d, .box = lb };
             }
             const hit = best orelse return .{ .tile = .{ .id = t.id, .box = body } };
@@ -265,8 +271,8 @@ fn haloSegment(p0: dvui.Point.Physical, p1: dvui.Point.Physical, colour: dvui.Co
         const c: Index = @intCast((j + 1) * per + i);
         const d: Index = @intCast((j + 1) * per + (i + 1) % per);
         const v = tb.vertexes.items;
-        tb.appendTriangles(&app.ccw(v[a].pos, v[b].pos, v[c].pos, a, b, c));
-        tb.appendTriangles(&app.ccw(v[b].pos, v[d].pos, v[c].pos, b, d, c));
+        tb.appendTriangles(&canvas_paint.ccw(v[a].pos, v[b].pos, v[c].pos, a, b, c));
+        tb.appendTriangles(&canvas_paint.ccw(v[b].pos, v[d].pos, v[c].pos, b, d, c));
     };
     dvui.renderTriangles(tb.build_unowned(), null) catch {};
 }
@@ -311,8 +317,8 @@ pub fn haloPoint(q: dvui.Point.Physical, half: f32, colour: dvui.Color) void {
         const c: Index = @intCast((j + 1) * seg + i);
         const d: Index = @intCast((j + 1) * seg + (i + 1) % seg);
         const v = tb.vertexes.items;
-        tb.appendTriangles(&app.ccw(v[a].pos, v[b].pos, v[c].pos, a, b, c));
-        tb.appendTriangles(&app.ccw(v[b].pos, v[d].pos, v[c].pos, b, d, c));
+        tb.appendTriangles(&canvas_paint.ccw(v[a].pos, v[b].pos, v[c].pos, a, b, c));
+        tb.appendTriangles(&canvas_paint.ccw(v[b].pos, v[d].pos, v[c].pos, b, d, c));
     };
     dvui.renderTriangles(tb.build_unowned(), null) catch {};
 }
@@ -640,7 +646,7 @@ fn eachBoundary(k: anytype) void {
         // Views of other spaces, by the window they show.
         for (sp.views.items, 0..) |sv, vi| {
             if (!canvas_grids.layerOpen(doc.shown_space, sv.layer)) continue;
-            const bd = Boundary.box(a, app.insetBox(sv)) catch continue;
+            const bd = Boundary.box(a, canvas_insets.insetBox(sv)) catch continue;
             k.consider(.{ .view = .{ .space = doc.shown_space, .index = vi } }, bd, false);
         }
         // Raster images, by their boxes (an image is its rectangle).
@@ -725,7 +731,7 @@ pub fn boundariesOfObjects(ids: []const layout.model.ObjectId, out: []?Boundary)
                 else => {},
             }
             const tc = targetContext(t) orelse return;
-            const oid = app.objectOfContext(tc) orelse return;
+            const oid = canvas_levels.objectOfContext(tc) orelse return;
             const i = std.mem.indexOfScalar(layout.model.ObjectId, k.ids, oid) orelse return;
             if (k.out[i] == null) k.out[i] = bd;
         }
@@ -1008,8 +1014,8 @@ pub fn haloBox(area: dvui.Rect.Physical, b: geom.Box, colour: dvui.Color) void {
         const vb = tb.vertexes.items[bb].pos;
         const vc = tb.vertexes.items[c].pos;
         const vd = tb.vertexes.items[d].pos;
-        tb.appendTriangles(&app.ccw(va, vb, vc, a, bb, c));
-        tb.appendTriangles(&app.ccw(vb, vd, vc, bb, d, c));
+        tb.appendTriangles(&canvas_paint.ccw(va, vb, vc, a, bb, c));
+        tb.appendTriangles(&canvas_paint.ccw(vb, vd, vc, bb, d, c));
     };
     dvui.renderTriangles(tb.build_unowned(), null) catch {};
 }
@@ -1028,7 +1034,7 @@ pub fn noteDrag(p: dvui.Point.Physical) void {
 }
 
 pub fn actionRunning() bool {
-    return pointer_dragged or app.zoom_hold != null;
+    return pointer_dragged or canvas_navigate.zoom_hold != null;
 }
 
 /// Draws what the pointer is over: a container's outline, a slot's text,
@@ -1038,9 +1044,9 @@ pub fn drawHover(area: dvui.Rect.Physical) void {
     if (doc.state.tool != .select or actionRunning()) return;
     if (doc.state.drag != null or doc.panel_edit != null or doc.sketch_edit != null or app.canvas_prompt or canvas_select.engagingPoint()) return;
     const m = doc.state.mouse orelse return;
-    const hit: ?BoundaryHit = if (app.boundary_mode) nearestBoundary(m) else null;
-    const over_text: ?HoverTarget = if (app.boundary_mode and doc.canvas_eq == null) (if (slotTextAt(m)) |x| HoverTarget{ .slot = x } else null) else null;
-    const t = over_text orelse (if (app.boundary_mode) (if (hit) |h| h.target else null) else hoverTargetAt(m)) orelse return;
+    const hit: ?BoundaryHit = if (canvas_snap.boundary_mode) nearestBoundary(m) else null;
+    const over_text: ?HoverTarget = if (canvas_snap.boundary_mode and doc.canvas_eq == null) (if (slotTextAt(m)) |x| HoverTarget{ .slot = x } else null) else null;
+    const t = over_text orelse (if (canvas_snap.boundary_mode) (if (hit) |h| h.target else null) else hoverTargetAt(m)) orelse return;
     doc.hover_target = t;
     const px = dvui.windowNaturalScale();
     const hover = app.colors.select.opacity(0.75);
@@ -1049,7 +1055,7 @@ pub fn drawHover(area: dvui.Rect.Physical) void {
     // only while nothing is selected: with a selection its drag points
     // glow (drawSelection); while content is edited, nothing does (the
     // caret is the speckle).
-    const halo_ok = app.boundary_mode and doc.selection.items.len == 0 and doc.canvas_eq == null and doc.track_cursor == null;
+    const halo_ok = canvas_snap.boundary_mode and doc.selection.items.len == 0 and doc.canvas_eq == null and doc.track_cursor == null;
     // Select boundaries: the picked object's whole boundary haloed, and
     // the point on it nearest the pointer marked.
     if (over_text == null) if (hit) |h| if (halo_ok) {
@@ -1073,7 +1079,7 @@ pub fn drawHover(area: dvui.Rect.Physical) void {
 /// (a container selected, a slot's text edited there, an object chosen,
 /// the caret put). Whether it took the press.
 pub fn hoverPress(p: geom.Point) bool {
-    const t = (if (app.boundary_mode) (if (nearestBoundary(p)) |h| h.target else null) else hoverTargetAt(p)) orelse return false;
+    const t = (if (canvas_snap.boundary_mode) (if (nearestBoundary(p)) |h| h.target else null) else hoverTargetAt(p)) orelse return false;
     return pressTarget(t);
 }
 
@@ -1082,7 +1088,7 @@ pub fn hoverPress(p: geom.Point) bool {
 /// that thing, before the press would go into the text (item 48: what is
 /// drawn there is picked by its real outline). Whether it took the press.
 pub fn outlinePress(p: geom.Point) bool {
-    const h = nearestBoundaryWithin(p, edgeMm(), false, if (app.boundary_mode) .all else .default) orelse return false;
+    const h = nearestBoundaryWithin(p, edgeMm(), false, if (canvas_snap.boundary_mode) .all else .default) orelse return false;
     switch (h.target) {
         .art, .figure_place, .grid, .guide, .image, .view, .sketch, .generated => return pressTarget(h.target),
         else => return false,
@@ -1095,66 +1101,66 @@ pub fn pressTarget(t: HoverTarget) bool {
         .tile => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .tile = x.id });
+            canvas_levels.levelSet(.{ .tile = x.id });
         },
         .track => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .region = .{ .parent = x.parent, .region = x.region } });
+            canvas_levels.levelSet(.{ .region = .{ .parent = x.parent, .region = x.region } });
             // The container is the selection: its drag points show.
-            if (app.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
+            if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .panel => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .panel = x.panel });
+            canvas_levels.levelSet(.{ .panel = x.panel });
             // The container is the selection: its drag points show.
-            if (app.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
+            if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .grid => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .grid = .{ .parent = x.parent, .index = x.index } });
+            canvas_levels.levelSet(.{ .grid = .{ .parent = x.parent, .index = x.index } });
         },
         .row => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .row = .{ .parent = x.parent, .region = x.region, .row = x.row } });
+            canvas_levels.levelSet(.{ .row = .{ .parent = x.parent, .region = x.region, .row = x.row } });
         },
         .guide => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .guide = .{ .space = x.space, .index = x.index } });
+            canvas_levels.levelSet(.{ .guide = .{ .space = x.space, .index = x.index } });
         },
         .figure_place => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .figure_place = .{ .space = x.space, .index = x.index } });
+            canvas_levels.levelSet(.{ .figure_place = .{ .space = x.space, .index = x.index } });
             // The container is the selection: its drag points show.
-            if (app.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
+            if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .art => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .art = .{ .panel = x.panel, .index = x.index } });
+            canvas_levels.levelSet(.{ .art = .{ .panel = x.panel, .index = x.index } });
             // The container is the selection: its drag points show.
-            if (app.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
+            if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .frame => |si| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .space = si });
+            canvas_levels.levelSet(.{ .space = si });
         },
         .view => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .view = .{ .space = x.space, .index = x.index } });
+            canvas_levels.levelSet(.{ .view = .{ .space = x.space, .index = x.index } });
         },
         .image => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
-            app.levelSet(.{ .image = .{ .space = x.space, .index = x.index } });
-            if (app.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
+            canvas_levels.levelSet(.{ .image = .{ .space = x.space, .index = x.index } });
+            if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         },
         .sketch => |x| {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
@@ -1166,7 +1172,7 @@ pub fn pressTarget(t: HoverTarget) bool {
             if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
             doc.track_cursor = null;
             doc.selection.clearRetainingCapacity();
-            app.levelSet(.{ .generated = id });
+            canvas_levels.levelSet(.{ .generated = id });
         },
         .slot => |x| return slotPress(x),
         .eq_object => |x| {
@@ -1194,7 +1200,7 @@ pub fn slotPress(x: SlotHit) bool {
     if (doc.canvas_eq != null) eq_edit.leaveCanvasEquation();
     doc.track_cursor = null;
     doc.flow_anchor = null;
-    app.levelSet(.{ .tile = x.tile });
+    canvas_levels.levelSet(.{ .tile = x.tile });
     doc.expr_track = tracks[k].id;
     eq_edit.enterTileTrack(x.tile);
     if (doc.canvas_eq == null) return true;
@@ -1221,11 +1227,11 @@ pub fn slotTextAt(p: geom.Point) ?SlotHit {
         for (placed.tiles) |t| {
             if (t.spacer) continue;
             const body = sheet_view.onSheet(pi, t.body);
-            if (!app.contains(body, p) or outlineDistance(body, p) <= tol) continue;
+            if (!canvas_pick.contains(body, p) or outlineDistance(body, p) <= tol) continue;
             for (placed.labels, 0..) |l, k| {
                 if (l.tile == null or l.tile.? != t.id) continue;
                 const lb = labelBox(pi, l);
-                if (!app.contains(lb, p)) continue;
+                if (!canvas_pick.contains(lb, p)) continue;
                 const ar = lb.width() * lb.height();
                 if (ar >= best_area) continue;
                 best_area = ar;
@@ -1243,7 +1249,7 @@ pub fn tileBodyAt(p: geom.Point) bool {
         const pi = doc.state.model.parentAt(pk);
         if (!app.shownIn(pi) or !app.parentLayerOpen(pi)) continue;
         for (placed.tiles) |t| {
-            if (!t.spacer and app.contains(sheet_view.onSheet(pi, t.body), p)) return true;
+            if (!t.spacer and canvas_pick.contains(sheet_view.onSheet(pi, t.body), p)) return true;
         }
     }
     return false;
@@ -1445,8 +1451,8 @@ fn speckleCaretWide(p0: dvui.Point.Physical, p1: dvui.Point.Physical, wide: f32)
         tb.appendVertex(.{ .pos = .{ .x = cx + h, .y = cy + h }, .col = col });
         tb.appendVertex(.{ .pos = .{ .x = cx - h, .y = cy + h }, .col = col });
         const v = tb.vertexes.items;
-        tb.appendTriangles(&app.ccw(v[base].pos, v[base + 1].pos, v[base + 2].pos, base, base + 1, base + 2));
-        tb.appendTriangles(&app.ccw(v[base].pos, v[base + 2].pos, v[base + 3].pos, base, base + 2, base + 3));
+        tb.appendTriangles(&canvas_paint.ccw(v[base].pos, v[base + 1].pos, v[base + 2].pos, base, base + 1, base + 2));
+        tb.appendTriangles(&canvas_paint.ccw(v[base].pos, v[base + 2].pos, v[base + 3].pos, base, base + 2, base + 3));
         k += 1;
     };
     if (k > 0) dvui.renderTriangles(tb.build_unowned(), null) catch {};

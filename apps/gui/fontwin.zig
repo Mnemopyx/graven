@@ -1314,7 +1314,7 @@ const Place = struct {
     baseline: f32,
     cap: f32,
 
-    fn px(p: Place, q: geom.Point) dvui.Point.Physical {
+    pub fn px(p: Place, q: geom.Point) dvui.Point.Physical {
         return .{ .x = p.x + @as(f32, @floatCast(q.x)) * p.cap, .y = p.baseline - @as(f32, @floatCast(q.y)) * p.cap };
     }
 };

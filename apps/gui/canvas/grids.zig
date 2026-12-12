@@ -1,27 +1,128 @@
 const std = @import("std");
-const title_bar = @import("title_bar.zig");
+const title_bar = @import("../title_bar.zig");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
 const skl = layout.model.sketch_;
-const guides = @import("guide.zig");
-const keymap = @import("keymap.zig");
+const guides = @import("../guide.zig");
+const keymap = @import("../keymap.zig");
 const kact = keymap.act;
 const kmode = keymap.mode;
-const accepted = @import("fields.zig");
-const sheet_view = @import("sheet/root.zig");
-const manufacture_view = @import("manufacture_view.zig");
-const style_props = @import("style_props.zig");
-const doc = @import("doc.zig");
+const accepted = @import("../fields.zig");
+const sheet_view = @import("../sheet/root.zig");
+const manufacture_view = @import("../manufacture_view.zig");
+const style_props = @import("../style_props.zig");
+const doc = @import("../doc.zig");
 const geom = layout.geom;
 const Boundary = geom.path.Path;
 const Parent = layout.model.Parent;
-const canvas_dims = @import("canvas_dims.zig");
-const canvas_select = @import("canvas_select.zig");
-const app = @import("main.zig");
-const tracks_edit = @import("tracks_edit.zig");
-const flow_view = @import("flow/root.zig");
-const sketch_draw = @import("sketch/draw.zig");
-const sketch_pick = @import("sketch/pick.zig");
+const canvas_dims = @import("dims.zig");
+const canvas_select = @import("select.zig");
+const app = @import("../main.zig");
+const canvas_tracks = @import("tracks.zig");
+const flow_view = @import("../flow/root.zig");
+const sketch_draw = @import("../sketch/draw.zig");
+const sketch_pick = @import("../sketch/pick.zig");
+const builtin = @import("builtin");
+const platform = @import("graven_platform");
+const glyphic = @import("graven_glyphic");
+const text_sample = @import("../text_sample.zig");
+const desktop = @import("../desktop.zig");
+const ghost_pane = @import("../ghost.zig");
+const settings_file = @import("../settings.zig");
+const graven_project = @import("graven_project");
+const history = layout.history;
+const locale = @import("../locale.zig");
+const fontwin = @import("../fontwin.zig");
+const inspector = @import("../inspector.zig");
+const treerow = @import("../treerow.zig");
+const folders = @import("graven_fonts_folders");
+const editor_fonts = @import("graven_editor_fonts");
+const richtext = @import("graven_richtext");
+const icons = @import("../icons.zig");
+const ext_icon = @import("../ext_icon.zig");
+const settings_view = @import("../settings/root.zig");
+const menus = @import("../menus.zig");
+const maturity = @import("../maturity.zig");
+const wasm_widgets = @import("../wasm_widgets.zig");
+const iconfile = @import("../iconfile.zig");
+const motd = @import("../motd.zig");
+const use_cases = @import("../use_cases.zig");
+const links = @import("../links.zig");
+const display = @import("../display.zig");
+const gpu = @import("../gpu.zig");
+const screen_profile = @import("../screen_profile.zig");
+const canvas_theme = @import("theme.zig");
+const chrome = @import("../chrome.zig");
+const construction_style = @import("construction.zig");
+const spark = @import("../cursor.zig");
+const layouts = @import("../layouts.zig");
+const docviews = @import("../views.zig");
+const section3d = @import("../section3d.zig");
+const ao3d = @import("../ao.zig");
+const digraphs = @import("../digraphs.zig");
+const bg_grid = @import("../grid.zig");
+const reflow = @import("../reflow.zig");
+const glyphs = @import("../glyphs.zig");
+const elements = @import("../elements.zig");
+const ui_labels = @import("../labels.zig");
+const messages = @import("../messages.zig");
+const i18n = @import("../i18n.zig");
+const camera3d = @import("../view3d/camera3d.zig");
+const cut_view = @import("../view3d/cut_view.zig");
+const draw3d = @import("../view3d/draw3d.zig");
+const mesh_jobs = @import("../view3d/mesh_jobs.zig");
+const project_tool = @import("../view3d/project_tool.zig");
+const faces3d = @import("../view3d/faces.zig");
+const ref_planes = @import("../view3d/ref_planes.zig");
+const shade3d = @import("../view3d/shade3d.zig");
+const samples = @import("../samples.zig");
+const test_api = @import("../test_api.zig");
+const gen_objects = @import("../gen_objects.zig");
+const eq_edit = @import("../eq_edit.zig");
+const browser_pane = @import("../browser_pane.zig");
+const ribbon_pane = @import("../ribbon_pane.zig");
+const canvas_pointer = @import("pointer.zig");
+const sketch_session = @import("../sketch/session.zig");
+const sketch_ribbon = @import("../sketch/ribbon.zig");
+const sketch_tools = @import("../sketch/tools.zig");
+const part_design = @import("../view3d/part_design.zig");
+const refs3d = @import("../refs3d.zig");
+const figure_props = @import("../figure_props.zig");
+const tile_sketch = @import("../tile_sketch.zig");
+const sketch_place = @import("../sketch/place.zig");
+const sketch_make = @import("../sketch/make.zig");
+const sketch_constrain = @import("../sketch/constrain.zig");
+const sketch_select = @import("../sketch/select.zig");
+const sketch_drag = @import("../sketch/drag.zig");
+const sketch_ink = @import("../sketch/ink.zig");
+const sketch_paths = @import("../sketch/paths.zig");
+const sketch_captions = @import("../sketch/captions.zig");
+const sketch_events = @import("../sketch/events.zig");
+const sketch_properties = @import("../sketch/properties.zig");
+const sketch_external = @import("../sketch/external.zig");
+const sketch_on_canvas = @import("../sketch/on_canvas.zig");
+const testing_api = test_api.testing_api;
+const Model = layout.Model;
+const TileId = layout.TileId;
+const main = dvui.App.main;
+const panic = dvui.App.panic;
+const manufacture = layout.model.manufacture;
+const ObjectId = layout.model.ObjectId;
+const occt3d = @import("graven_occt3d");
+const process = layout.model.process;
+const constrain = layout.constrain;
+const ConstraintEnd = layout.model.ConstraintEnd;
+const Feature = layout.model.Feature;
+const strokefont = geom.strokefont;
+const SkTool = @import("../sketch/tools.zig").SkTool;
+const canvas_panels = @import("panels.zig");
+const canvas_transform = @import("transform.zig");
+const canvas_paint = @import("paint.zig");
+const canvas_layers = @import("layers.zig");
+const canvas_insets = @import("insets.zig");
+const canvas_events = @import("events.zig");
+const canvas_levels = @import("levels.zig");
+const canvas_pick = @import("pick.zig");
 
 /// Whether the rulers are shown (a preference, `view.rulers`).
 pub var show_rulers: bool = false;
@@ -54,8 +155,8 @@ pub fn drawRulers(area: dvui.Rect.Physical, central: dvui.Rect.Physical) void {
     const prev = dvui.clip(area);
     defer dvui.clipSet(prev);
 
-    var buf: [12]app.Tick = undefined;
-    const list = app.ticks(&buf);
+    var buf: [12]Tick = undefined;
+    const list = ticks(&buf);
     if (list.len == 0) return;
 
     // Across: before the pointer (above, left) where that is inside the
@@ -76,7 +177,7 @@ pub fn drawRulers(area: dvui.Rect.Physical, central: dvui.Rect.Physical) void {
 /// One ruler in `r`: its band, ticks and numbers, and the pointer `p`
 /// marked. `near_start`: the pointer's side is the band's top (horizontal)
 /// or left (vertical) edge, so its ticks grow from there.
-fn rulerBar(area: dvui.Rect.Physical, list: []const app.Tick, horizontal: bool, r: dvui.Rect.Physical, near_start: bool, p: dvui.Point.Physical) void {
+fn rulerBar(area: dvui.Rect.Physical, list: []const Tick, horizontal: bool, r: dvui.Rect.Physical, near_start: bool, p: dvui.Point.Physical) void {
     const len = if (horizontal) r.w else r.h;
     if (len <= 1) return;
     const ns = dvui.windowNaturalScale();
@@ -188,7 +289,7 @@ pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.m
     // The workspace's own content layouts and grids, on its base layer.
     if (space orelse if (app.shownParent()) |_| doc.shown_space else null) |si| if (si < doc.state.model.spaces.items.len) {
         const on_base = if (layer) |l| l == doc.state.model.spaces.items[si].base_layer else true;
-        if (on_base) if (app.placedOf(.{ .space = si })) |pl| app.drawPanel(area, .{ .space = si }, pl);
+        if (on_base) if (app.placedOf(.{ .space = si })) |pl| canvas_panels.drawPanel(area, .{ .space = si }, pl);
     };
     for (0..doc.state.model.panels.items.len) |pi| {
         if (space) |sp| {
@@ -201,7 +302,7 @@ pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.m
             else => false,
         };
         // While dragged, compliance is shown live for the preview position.
-        const off = if (doc.state.moving != null and doc.state.moving.?.panel == pi) !doc.state.model.compliantAt(pi, app.panelOrigin(pi)) else app.panelIssue(pi) != null;
+        const off = if (doc.state.moving != null and doc.state.moving.?.panel == pi) !doc.state.model.compliantAt(pi, app.panelOrigin(pi)) else canvas_panels.panelIssue(pi) != null;
         // A panel past the sheet's edge is outlined in the warning colour;
         // a shape not promoted (a container only), as construction is.
         const promoted = doc.state.model.panels.items[pi].promoted;
@@ -219,16 +320,16 @@ pub fn drawSpacePanels(area: dvui.Rect.Physical, space: ?usize, layer: ?layout.m
             // Its ink area: its outline moved in by its margins.
             if (app.inkRegionCached(pi)) |ink| app.strokeOutline(area, ink, app.panelOrigin(pi), px, app.colors.guide.opacity(0.45));
         } else {
-            app.drawPanelMargins(area, pi);
+            canvas_panels.drawPanelMargins(area, pi);
             // The selected panel's outline marches; others are content edges.
             if (body) |b| {
                 app.strokeOutline(area, b, app.panelOrigin(pi), thickness, edge);
-                if (is_context and !off) tracks_edit.marchingBox(area, app.panelBox(pi), edge, thickness);
-            } else if (is_context and !off) tracks_edit.marchingBox(area, app.panelBox(pi), edge, thickness) else outline.stroke(.square, .{ .thickness = thickness, .color = .{ .color = edge } });
+                if (is_context and !off) canvas_tracks.marchingBox(area, app.panelBox(pi), edge, thickness);
+            } else if (is_context and !off) canvas_tracks.marchingBox(area, app.panelBox(pi), edge, thickness) else outline.stroke(.square, .{ .thickness = thickness, .color = .{ .color = edge } });
         }
         // A sketch's panel's drawing is its art (`sketch_ink`), drawn with it.
-        if (pl) |q| app.drawPanel(area, .{ .panel = pi }, q);
-        app.drawPanelFolds(area, pi);
+        if (pl) |q| canvas_panels.drawPanel(area, .{ .panel = pi }, q);
+        canvas_panels.drawPanelFolds(area, pi);
     }
 }
 
@@ -795,7 +896,7 @@ pub fn gridProperties(pi: Parent, gi: usize) !void {
                 st_changed = true;
             }
         }
-        if (app.transformProps(st.xf, n + 12, @intCast(si), st.pivot.x != 0 or st.pivot.y != 0)) |xf| {
+        if (canvas_transform.transformProps(st.xf, n + 12, @intCast(si), st.pivot.x != 0 or st.pivot.y != 0)) |xf| {
             next.xf = xf;
             st_changed = true;
         }
@@ -959,7 +1060,7 @@ pub fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const px = dvui.windowNaturalScale();
     const pe = doc.panel_edit orelse return;
     if (pe.panel >= doc.state.model.panels.items.len) return;
-    tracks_edit.marchingBox(area, app.panelBox(pe.panel), app.colors.select, 1.5 * px);
+    canvas_tracks.marchingBox(area, app.panelBox(pe.panel), app.colors.select, 1.5 * px);
     const t = peTarget() orelse return;
     const hover = doc.pe_hover orelse return;
     const from = doc.pe_press orelse hover;
@@ -975,7 +1076,7 @@ pub fn drawPanelEdit(area: dvui.Rect.Physical) void {
     const p = doc.state.model.gridPoint(t.parent, t.grid, @as(f64, @floatFromInt(c0)) + @as(f64, @floatFromInt(cols - 1)) / 2, @as(f64, @floatFromInt(r0)) + @as(f64, @floatFromInt(rows - 1)) / 2);
     const cx = p.x + st.offset.x;
     const cy = p.y + st.offset.y;
-    tracks_edit.guideBox(area, sheet_view.onSheet(t.parent, .{ .x0 = cx - w / 2, .x1 = cx + w / 2, .y0 = cy - h / 2, .y1 = cy + h / 2 }), app.colors.select, 1.5 * px);
+    canvas_tracks.guideBox(area, sheet_view.onSheet(t.parent, .{ .x0 = cx - w / 2, .x1 = cx + w / 2, .y0 = cy - h / 2, .y1 = cy + h / 2 }), app.colors.select, 1.5 * px);
 }
 
 pub fn panelEditEvent(e: *dvui.Event, box: *dvui.BoxWidget, area: dvui.Rect.Physical) void {
@@ -1062,7 +1163,7 @@ fn pickInPanel(pi: usize, at: geom.Point) void {
     doc.state.context = .{ .panel = pi };
     const pl = app.placedOf(.{ .panel = pi }) orelse return;
     for (pl.tiles) |t| {
-        if (app.contains(sheet_view.onSheet(.{ .panel = pi }, t.pitch_box), at)) doc.state.context = .{ .tile = t.id };
+        if (canvas_pick.contains(sheet_view.onSheet(.{ .panel = pi }, t.pitch_box), at)) doc.state.context = .{ .tile = t.id };
     }
 }
 
@@ -1278,7 +1379,7 @@ pub fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, a
     const lifo = dvui.currentWindow().lifo();
     const Index = dvui.Vertex.Index;
     for (ft.tris, ft.fills) |tris, fill| {
-        const tex: ?dvui.Texture = if (fill == .image) app.imageFileTexture(fill.image.image) else null;
+        const tex: ?dvui.Texture = if (fill == .image) canvas_paint.imageFileTexture(fill.image.image) else null;
         const col = if (tex != null) layout.art.Color{ .r = 255, .g = 255, .b = 255 } else fill.at(.{ .x = 0, .y = 0 }) orelse continue;
         const pma: dvui.Color.PMA = .fromColor(app.docColor(.{ .r = col.r, .g = col.g, .b = col.b, .a = col.a }).opacity(alpha * dvui.currentWindow().alpha));
         const batch = 20000;
@@ -1290,9 +1391,9 @@ pub fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, a
             for (part, 0..) |t, j| {
                 var v: [3]dvui.Point.Physical = undefined;
                 for (t, &v) |q, *o| o.* = doc.state.view.toPx(area, .{ .x = ink.x0 + (q.x - fb.x0) * sx, .y = ink.y0 + (q.y - fb.y0) * sy });
-                for (v, t) |pos, q| tb.appendVertex(.{ .pos = pos, .col = pma, .uv = if (tex != null) app.uvOf(fill.image.uv, q) else @splat(0) });
+                for (v, t) |pos, q| tb.appendVertex(.{ .pos = pos, .col = pma, .uv = if (tex != null) canvas_paint.uvOf(fill.image.uv, q) else @splat(0) });
                 const i: Index = @intCast(3 * j);
-                tb.appendTriangles(&app.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
+                tb.appendTriangles(&canvas_paint.ccw(v[0], v[1], v[2], i, i + 1, i + 2));
             }
             dvui.renderTriangles(tb.build_unowned(), tex) catch {};
         }
@@ -1310,9 +1411,9 @@ pub fn drawFigureTris(area: dvui.Rect.Physical, ft: FigureTris, ink: geom.Box, a
             o.* = pts;
         }
         const origin = doc.state.view.toPx(area, .{ .x = 0, .y = 0 });
-        var style = app.InfoFill.cutout();
+        var style = canvas_paint.InfoFill.cutout();
         style.colour = style.colour.opacity(alpha);
-        app.infoFillPx(loops, .{ .x = origin.x, .y = origin.y }, style);
+        canvas_paint.infoFillPx(loops, .{ .x = origin.x, .y = origin.y }, style);
     }
 }
 
@@ -1338,8 +1439,8 @@ fn drawFigurePlaces(area: dvui.Rect.Physical, space: usize, layer: layout.model.
             const a = dvui.currentWindow().arena();
             const ol = fp.border.outline(a, fp.inkBox(), fp.margin) catch continue;
             const bd = Boundary.outline(a, ol, 0.1 / doc.state.view.ppm, .{ .x = 0, .y = 0 }) catch continue;
-            tracks_edit.haloBoundary(area, bd, app.colors.select);
-        } else tracks_edit.marchingBox(area, fp.box(), app.colors.select, 2 * px);
+            canvas_tracks.haloBoundary(area, bd, app.colors.select);
+        } else canvas_tracks.marchingBox(area, fp.box(), app.colors.select, 2 * px);
     }
 }
 
@@ -1350,7 +1451,7 @@ pub fn figurePlaceUnder(at: geom.Point) ?app.Context {
     var hit: ?app.Context = null;
     var hit_layer: usize = 0;
     for (sp.figure_places.items, 0..) |fp, k| {
-        if (!app.contains(fp.box(), at) or !layerOpen(doc.shown_space, fp.layer)) continue;
+        if (!canvas_pick.contains(fp.box(), at) or !layerOpen(doc.shown_space, fp.layer)) continue;
         const li = sp.layerIndex(fp.layer) orelse 0;
         if (hit == null or li >= hit_layer) {
             hit = .{ .figure_place = .{ .space = doc.shown_space, .index = k } };
@@ -1411,7 +1512,7 @@ pub fn insertFigureFromDrag(from: geom.Point, at: geom.Point) void {
         };
         doc.state.context = .{ .art = .{ .panel = pi, .index = ai } };
         doc.selection.clearRetainingCapacity();
-        if (app.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
+        if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
         return;
     }
     const k = app.act(.placeFigure, .{ doc.shown_space, fi, geom.Point{ .x = b.x0, .y = b.y0 }, b.width(), newObjectLayer() }) catch {
@@ -1420,7 +1521,7 @@ pub fn insertFigureFromDrag(from: geom.Point, at: geom.Point) void {
     };
     doc.state.context = .{ .figure_place = .{ .space = doc.shown_space, .index = k } };
     doc.selection.clearRetainingCapacity();
-    if (app.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
+    if (canvas_levels.objectOfContext(doc.state.context)) |id| doc.selection.append(doc.state.gpa, id) catch {};
 }
 
 /// The smallest bounded panel shown whose box holds `at`: where Insert
@@ -1432,7 +1533,7 @@ fn panelUnderForFigure(at: geom.Point) ?usize {
         _ = p;
         if (!app.shownPanel(pi)) continue;
         const b = app.panelBox(pi);
-        if (!app.contains(b, at)) continue;
+        if (!canvas_pick.contains(b, at)) continue;
         const ar = b.width() * b.height();
         if (ar < best_area) {
             best_area = ar;
@@ -1511,7 +1612,7 @@ pub fn figurePlaceProperties(space: usize, index: usize) void {
     const fp = figurePlaceAt(space, index) orelse return;
     const fname = if (doc.state.model.figureIndex(fp.figure)) |fi| doc.state.model.figures.items[fi].name else "(removed)";
     app.propText("Figure", "{s}", .{fname}, 1);
-    if (app.layerChoice(space, fp.layer, 2)) |l| app.act(.setFigurePlace, .{ space, index, fp.at, fp.w, fp.margin, l }) catch {};
+    if (canvas_layers.layerChoice(space, fp.layer, 2)) |l| app.act(.setFigurePlace, .{ space, index, fp.at, fp.w, fp.margin, l }) catch {};
     app.propText("Place", "({d:.2}, {d:.2}) mm", .{ fp.at.x, fp.at.y }, 3);
     var buf: [32]u8 = undefined;
     if (app.sizesProp("Width, mm", std.fmt.bufPrint(&buf, "{d:.2}", .{fp.w}) catch "", 4)) |list| if (list.len == 1) {
@@ -1547,7 +1648,7 @@ fn drawSpaceLayer(area: dvui.Rect.Physical, space: usize, depth: usize, li: usiz
     drawImages(area, space, l.id, l.blend);
     if (li == 0) app.drawGenerated(area, space);
     drawFigurePlaces(area, space, l.id);
-    app.drawViews(area, space, depth, l.id);
+    canvas_insets.drawViews(area, space, depth, l.id);
     drawSpacePanels(area, space, l.id);
 }
 
@@ -1669,10 +1770,10 @@ pub fn drawStack(area: dvui.Rect.Physical, space: usize, active: bool) void {
 fn drawViewLayer(area: dvui.Rect.Physical, space: usize, v: ViewLayer, active: bool) void {
     if (!v.shown()) return;
     switch (v) {
-        .grid => app.drawGrid(area),
-        .axes => app.drawAxes(area),
+        .grid => drawGrid(area),
+        .axes => drawAxes(area),
         // Construction lines: the view being worked in.
-        .guides => if (active) tracks_edit.drawGuides(area),
+        .guides => if (active) canvas_tracks.drawGuides(area),
         .flow_marks => drawFlowMarksLayer(area, space),
         .constraints => canvas_dims.drawConstraintsLayer(area, space),
         else => app.drawChecks(area, space, v.check().?),
@@ -1692,7 +1793,7 @@ fn drawFlowMarksLayer(area: dvui.Rect.Physical, space: usize) void {
         } else true;
         if (!visible) continue;
         canvas_select.drawThreads(area, pi, &doc.state.solved.items[k]);
-        tracks_edit.drawFlowMarks(area, pi, &doc.state.solved.items[k]);
+        canvas_tracks.drawFlowMarks(area, pi, &doc.state.solved.items[k]);
     }
 }
 
@@ -1755,7 +1856,7 @@ fn drawImages(area: dvui.Rect.Physical, space: usize, layer: layout.model.Object
             .image => |c| c.space == space and c.index == ii,
             else => false,
         };
-        if (sel) tracks_edit.marchingBox(area, im.box(), app.colors.select, 2 * px);
+        if (sel) canvas_tracks.marchingBox(area, im.box(), app.colors.select, 2 * px);
     }
 }
 
@@ -1766,7 +1867,7 @@ pub fn imageUnder(at: geom.Point) ?app.Context {
     var hit: ?app.Context = null;
     var hit_layer: usize = 0;
     for (sp.images.items, 0..) |im, ii| {
-        if (!app.contains(im.box(), at) or !layerOpen(doc.shown_space, im.layer)) continue;
+        if (!canvas_pick.contains(im.box(), at) or !layerOpen(doc.shown_space, im.layer)) continue;
         const li = sp.layerIndex(im.layer) orelse 0;
         if (hit == null or li >= hit_layer) {
             hit = .{ .image = .{ .space = doc.shown_space, .index = ii } };
@@ -1804,3 +1905,235 @@ pub fn layerFlags(space: usize, li: usize, n: usize) void {
 // manufacturing view shows the parts as the plan makes them, from above,
 // each operation a layer shown or hidden; a 3D view through OCCT is to
 // follow (blueprint "Manufacturing visualization through OCCT").
+
+/// One kind of ruler tick: every `step` mm, `len` of the ruler's depth
+/// long, numbered or not.
+pub const Tick = struct { step: f64, len: f32, label: bool };
+
+/// The ticks for the worksheet's units at the current zoom. Metric: numbered
+/// centimetres (thinned out to 2, 5, 10 cm … when crowded), then 5 mm and
+/// 1 mm ticks where they fit. Imperial: numbered inches (thinned the same
+/// way), then halves, quarters, eighths … to the finest that fits.
+pub fn ticks(buf: []Tick) []Tick {
+    const ns = dvui.windowNaturalScale();
+    const ppm = doc.state.view.ppm;
+    const min_tick = 4 * ns;
+    const min_label = 44 * ns;
+    var n: usize = 0;
+    switch (app.docUnits()) {
+        .mil => {
+            // Labels at round numbers of mils, ticks at a half and a tenth.
+            const mil = 0.0254;
+            var label: f64 = 10;
+            for ([_]f64{ 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000 }) |st| {
+                label = st;
+                if (st * mil * ppm >= min_label) break;
+            }
+            buf[n] = .{ .step = label * mil, .len = 0.7, .label = true };
+            n += 1;
+            for ([_]Tick{ .{ .step = label * mil / 2, .len = 0.45, .label = false }, .{ .step = label * mil / 10, .len = 0.25, .label = false } }) |t| {
+                if (t.step * ppm >= min_tick and n < buf.len) {
+                    buf[n] = t;
+                    n += 1;
+                }
+            }
+        },
+        .mm => {
+            var label: f64 = 10;
+            for ([_]f64{ 10, 20, 50, 100, 200, 500, 1000, 2000 }) |st| {
+                label = st;
+                if (st * ppm >= min_label) break;
+            }
+            buf[n] = .{ .step = label, .len = 0.7, .label = true };
+            n += 1;
+            for ([_]Tick{ .{ .step = 10, .len = 0.5, .label = false }, .{ .step = 5, .len = 0.35, .label = false }, .{ .step = 1, .len = 0.2, .label = false } }) |t| {
+                if (t.step < label and t.step * ppm >= min_tick and n < buf.len) {
+                    buf[n] = t;
+                    n += 1;
+                }
+            }
+        },
+        .inch => {
+            var label: f64 = 1;
+            for ([_]f64{ 1, 2, 5, 10, 20, 50, 100 }) |st| {
+                label = st;
+                if (st * 25.4 * ppm >= min_label) break;
+            }
+            buf[n] = .{ .step = label * 25.4, .len = 0.7, .label = true };
+            n += 1;
+            if (label > 1 and 25.4 * ppm >= min_tick) {
+                buf[n] = .{ .step = 25.4, .len = 0.5, .label = false };
+                n += 1;
+            }
+            var k: u6 = 1;
+            while (n < buf.len) : (k += 1) {
+                const step = 25.4 / @as(f64, @floatFromInt(@as(u64, 1) << k));
+                if (step * ppm < min_tick) break;
+                buf[n] = .{ .step = step, .len = @max(0.14, 0.45 - 0.07 * @as(f32, @floatFromInt(k))), .label = false };
+                n += 1;
+            }
+        },
+    }
+    return buf[0..n];
+}
+
+// Rulers ---------------------------------------------------------------------
+//
+// A reading aid, not a source of guides (Graven places things by
+// constraints; the owner, 2026-12-04): two rulers drawn over the view,
+// translucent, a fixed distance from the pointer, above it and to its
+// left, each across the whole view so distances can be gauged anywhere in
+// it. Across, each keeps inside the view's central area (`centralArea`,
+// the one a reveal uses): when the pointer nears an edge, a ruler goes to
+// the same distance on the pointer's other side. Ticks in the document's
+// units, finer as the view zooms in; the pointer marked on each with its
+// coordinate. Off by default. View › Rulers, the ribbon's
+// key, ; or Ctrl+R (`view.rulers`: shown, hidden or toggled).
+
+/// The canvas's axes through its origin, faint, with a mark at the origin.
+/// View › Grid: graph paper behind the canvas (grid.zig).
+/// How grids are drawn (a preference, kept in the settings): lines, dots
+/// or pluses. Whether a canvas or frame has a grid, and its spacing, are
+/// the document's (`Space.overlays`, `Space.grid_spacing`).
+pub var grid_mode: bg_grid.Mode = .lines;
+
+pub fn gridLook() bg_grid.Mode {
+    return if (grid_mode == .none) .lines else grid_mode;
+}
+
+/// The grid's levels in the shown space, document units: adaptive
+/// decades, or the space's own spacing (lines at it, stronger every ten).
+pub fn gridLevels(lo: f64, buf: []bg_grid.Level) []bg_grid.Level {
+    const unit_mm = 1 / app.docUnits().perMm();
+    const px_per_unit = doc.state.view.ppm * unit_mm;
+    const spacing = if (doc.shown_space < doc.state.model.spaces.items.len) doc.state.model.spaces.items[doc.shown_space].grid_spacing else 0;
+    if (spacing > 0) return bg_grid.fixed(spacing / unit_mm, px_per_unit, lo, buf);
+    return bg_grid.levels(px_per_unit, lo, canvas_events.gridScale(), buf);
+}
+
+/// One rectangle of the grid, device pixels, and its colour.
+const GridQuad = struct { r: dvui.Rect.Physical, col: dvui.Color.PMA };
+
+/// The background grid across `area`, under everything drawn on it: in the
+/// document's units, each line one device pixel wide on the pixel grid
+/// (or a dot at each crossing), all of it in a few batched draws.
+pub fn drawGrid(area: dvui.Rect.Physical) void {
+    if (!(doc.state.view.ppm > 0)) return;
+    const look = gridLook();
+    const unit_mm = 1 / app.docUnits().perMm();
+    const lo = if (look == .lines) bg_grid.fade_lo else bg_grid.dots_lo;
+    var buf: [8]bg_grid.Level = undefined;
+    const lv = gridLevels(lo, &buf);
+    if (lv.len == 0) return;
+    const a = dvui.currentWindow().arena();
+    var quads: std.ArrayList(GridQuad) = .empty;
+    // The visible span, document units.
+    const tl = doc.state.view.toMm(area, .{ .x = area.x, .y = area.y });
+    const br = doc.state.view.toMm(area, .{ .x = area.x + area.w, .y = area.y + area.h });
+    const x0 = tl.x / unit_mm;
+    const x1 = br.x / unit_mm;
+    const y0 = br.y / unit_mm;
+    const y1 = tl.y / unit_mm;
+    const t: f32 = @max(1, @round(dvui.windowNaturalScale()));
+    const Ctx = struct {
+        a: std.mem.Allocator,
+        quads: *std.ArrayList(GridQuad),
+        area: dvui.Rect.Physical,
+        unit_mm: f64,
+        t: f32,
+        vertical: bool,
+
+        fn col(s: f32) dvui.Color.PMA {
+            return .fromColor(app.colors.grid.opacity(app.colors.grid_major * s));
+        }
+
+        fn line(c: @This(), at: f64, s: f32) void {
+            const p = doc.state.view.toPx(c.area, if (c.vertical) .{ .x = at * c.unit_mm, .y = 0 } else .{ .x = 0, .y = at * c.unit_mm });
+            // On the pixel grid: crisp at any pan.
+            const r: dvui.Rect.Physical = if (c.vertical)
+                .{ .x = @floor(p.x), .y = c.area.y, .w = c.t, .h = c.area.h }
+            else
+                .{ .x = c.area.x, .y = @floor(p.y), .w = c.area.w, .h = c.t };
+            c.quads.append(c.a, .{ .r = r, .col = col(s) }) catch {};
+        }
+    };
+    if (look == .lines) {
+        const base: Ctx = .{ .a = a, .quads = &quads, .area = area, .unit_mm = unit_mm, .t = t, .vertical = true };
+        bg_grid.lines(lv, x0, x1, base, Ctx.line);
+        var h = base;
+        h.vertical = false;
+        bg_grid.lines(lv, y0, y1, h, Ctx.line);
+    } else {
+        // Dots at the crossings, each at the strength of the coarsest
+        // decade both its lines are on.
+        const d: f32 = @max(2, @round(2 * dvui.windowNaturalScale()));
+        for (lv, 0..) |l, k| {
+            if (l.strength <= 0) continue;
+            // Never more dots than a screen could show (a view gone wrong).
+            if (!((x1 - x0) / l.step <= bg_grid.max_lines and (y1 - y0) / l.step <= bg_grid.max_lines)) continue;
+            const coarser = k + 1 < lv.len;
+            var i: i64 = @intFromFloat(@ceil(x0 / l.step));
+            while (@as(f64, @floatFromInt(i)) * l.step <= x1) : (i += 1) {
+                var j: i64 = @intFromFloat(@ceil(y0 / l.step));
+                while (@as(f64, @floatFromInt(j)) * l.step <= y1) : (j += 1) {
+                    if (coarser and @mod(i, l.ratio) == 0 and @mod(j, l.ratio) == 0) continue;
+                    const p = doc.state.view.toPx(area, .{ .x = @as(f64, @floatFromInt(i)) * l.step * unit_mm, .y = @as(f64, @floatFromInt(j)) * l.step * unit_mm });
+                    // A dot is a few pixels where a line is a long run of them:
+                    // it needs more contrast to read.
+                    const dot: dvui.Color.PMA = .fromColor(app.colors.grid.opacity(@min(0.85, 3 * app.colors.grid_major * @sqrt(l.strength))));
+                    if (look == .pluses) {
+                        // A plus: two short bars a line's width, crossing.
+                        const arm = 3 * d;
+                        quads.append(a, .{ .r = .{ .x = @floor(p.x - arm / 2), .y = @floor(p.y), .w = arm, .h = t }, .col = dot }) catch {};
+                        quads.append(a, .{ .r = .{ .x = @floor(p.x), .y = @floor(p.y - arm / 2), .w = t, .h = arm }, .col = dot }) catch {};
+                    } else quads.append(a, .{ .r = .{ .x = @floor(p.x - d / 2), .y = @floor(p.y - d / 2), .w = d, .h = d }, .col = dot }) catch {};
+                }
+            }
+        }
+    }
+    // Vertex indices may be 16-bit: in batches.
+    const Index = dvui.Vertex.Index;
+    const batch = 12000;
+    const lifo = dvui.currentWindow().lifo();
+    var from: usize = 0;
+    while (from < quads.items.len) : (from += batch) {
+        const part = quads.items[from..@min(from + batch, quads.items.len)];
+        var b = dvui.Triangles.Builder.init(lifo, 4 * part.len, 6 * part.len) catch return;
+        defer b.deinit(lifo);
+        for (part, 0..) |q, k| {
+            const r = q.r;
+            b.appendVertex(.{ .pos = .{ .x = r.x, .y = r.y }, .col = q.col });
+            b.appendVertex(.{ .pos = .{ .x = r.x, .y = r.y + r.h }, .col = q.col });
+            b.appendVertex(.{ .pos = .{ .x = r.x + r.w, .y = r.y + r.h }, .col = q.col });
+            b.appendVertex(.{ .pos = .{ .x = r.x + r.w, .y = r.y }, .col = q.col });
+            const i: Index = @intCast(4 * k);
+            b.appendTriangles(&.{ i, i + 1, i + 2, i, i + 2, i + 3 });
+        }
+        dvui.renderTriangles(b.build_unowned(), null) catch {};
+    }
+}
+
+pub fn drawAxes(area: dvui.Rect.Physical) void {
+    const px = dvui.windowNaturalScale();
+    const o = doc.state.view.toPx(area, .{ .x = 0, .y = 0 });
+    const axis: dvui.ColorOrGradient = .{ .color = app.colors.guide.opacity(0.3) };
+    if (o.y >= area.y and o.y <= area.y + area.h) dvui.Path.stroke(.{ .points = &.{ .{ .x = area.x, .y = o.y }, .{ .x = area.x + area.w, .y = o.y } } }, .{ .thickness = px, .color = axis });
+    if (o.x >= area.x and o.x <= area.x + area.w) dvui.Path.stroke(.{ .points = &.{ .{ .x = o.x, .y = area.y }, .{ .x = o.x, .y = area.y + area.h } } }, .{ .thickness = px, .color = axis });
+    const r: f32 = 4 * px;
+    const mark: dvui.ColorOrGradient = .{ .color = app.colors.guide.opacity(0.7) };
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = o.x - r, .y = o.y }, .{ .x = o.x + r, .y = o.y } } }, .{ .thickness = 1.5 * px, .color = mark });
+    dvui.Path.stroke(.{ .points = &.{ .{ .x = o.x, .y = o.y - r }, .{ .x = o.x, .y = o.y + r } } }, .{ .thickness = 1.5 * px, .color = mark });
+}
+
+// Snaps a worksheet point to the 1 mm grid the add panel tool uses. A
+// panel starts on the sheet but may be drawn past its edge, flagged.
+// Snapping to the grid ------------------------------------------------------
+//
+// A drag puts what it moves on the grid: the engaged point (or a resize
+// handle's edges, a moved selection's or panel's origin, a new panel's,
+// track's or line art's corners) goes to the nearest line of the finest
+// units the grid shows at the zoom (the nudge's minor unit), so the step
+// follows the zoom and the document's units (inches by ruler fractions).
+// Guides mark the lines it is on while it is dragged. Alt held flips it
+// (snapping while it is held if off, free if on; the owner, 2026-12-01); View › Snap to grid (%) turns it
+// off; no grid shown, no snapping.

@@ -1,23 +1,28 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const layout = @import("graven_layout");
-const keymap = @import("keymap.zig");
+const keymap = @import("../keymap.zig");
 const kact = keymap.act;
-const sheet_view = @import("sheet/root.zig");
-const doc = @import("doc.zig");
+const sheet_view = @import("../sheet/root.zig");
+const doc = @import("../doc.zig");
 const geom = layout.geom;
 const Parent = layout.model.Parent;
 const constrain = layout.constrain;
 const ConstraintEnd = layout.model.ConstraintEnd;
 const Feature = layout.model.Feature;
 const strokefont = geom.strokefont;
-const canvas_dims = @import("canvas_dims.zig");
-const canvas_grids = @import("canvas_grids.zig");
-const canvas_pointer = @import("canvas_pointer.zig");
-const app = @import("main.zig");
-const tracks_edit = @import("tracks_edit.zig");
-const flow_view = @import("flow/root.zig");
-const sketch_draw = @import("sketch/draw.zig");
+const canvas_dims = @import("dims.zig");
+const canvas_grids = @import("grids.zig");
+const canvas_pointer = @import("pointer.zig");
+const app = @import("../main.zig");
+const canvas_tracks = @import("tracks.zig");
+const flow_view = @import("../flow/root.zig");
+const sketch_draw = @import("../sketch/draw.zig");
+const canvas_loupe = @import("loupe.zig");
+const canvas_groups = @import("groups.zig");
+const canvas_snap = @import("snap.zig");
+const canvas_events = @import("events.zig");
+const canvas_pick = @import("pick.zig");
 
 /// A feature under the pointer: the end a constraint would take, the
 /// parent it is measured in, and its line, space mm.
@@ -169,7 +174,7 @@ pub fn featureHit(at: geom.Point) ?FeatureHit {
         const parent: constrain.Parent = .{ .space = doc.shown_space };
         if (first_parent == null or constrain.spaceOf(m, first_parent.?) == doc.shown_space) {
             const far = 1e5;
-            const clip: geom.Box = if (doc.canvas_free) |cf| tracks_edit.guideClipBox(cf.area, doc.shown_space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
+            const clip: geom.Box = if (doc.canvas_free) |cf| canvas_tracks.guideClipBox(cf.area, doc.shown_space) else .{ .x0 = -far, .x1 = far, .y0 = -far, .y1 = far };
             for (m.spaces.items[doc.shown_space].guides.items) |g| {
                 const r = g.angle * std.math.pi / 180;
                 const horizontal = @abs(@sin(r)) < 1e-9;
@@ -218,9 +223,9 @@ pub fn trackUnder(at: geom.Point) ?struct { parent: Parent, region: usize } {
         const pl = app.placedOf(pi) orelse continue;
         for (pl.tracks) |t| {
             const loc = flow_view.trackLocal(pi, t, at);
-            if (app.contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
+            if (canvas_pick.contains(loc.b, loc.at)) return .{ .parent = pi, .region = t.member };
         }
-        for (doc.state.model.regionsIn(pi), 0..) |r, k| if (app.contains(sheet_view.onSheet(pi, r.bounds()), at)) return .{ .parent = pi, .region = k };
+        for (doc.state.model.regionsIn(pi), 0..) |r, k| if (canvas_pick.contains(sheet_view.onSheet(pi, r.bounds()), at)) return .{ .parent = pi, .region = k };
     }
     return null;
 }
@@ -364,7 +369,7 @@ pub fn hunt_clear() void {
 /// A container's box on the canvas (its space's frame), mm.
 pub fn containerBox(id: layout.model.ObjectId) ?geom.Box {
     if (doc.state.model.group(id) != null) {
-        const b = app.idBox(id);
+        const b = canvas_groups.idBox(id);
         return if (b.isEmpty()) null else b;
     }
     const parent = constrain.parentOf(&doc.state.model, id) orelse return null;
@@ -482,7 +487,7 @@ pub fn selectionAction(inv: keymap.Invocation) bool {
             };
             moveSelectionBy(d, app.mergeKey(.{ "nudge", doc.selection.items.len, doc.selection.items[0] }));
             var lb: [32]u8 = undefined;
-            app.tell(std.fmt.bufPrint(&nudge_status, "Moved {s}. ", .{app.lengthText(&lb, step)}) catch "");
+            app.tell(std.fmt.bufPrint(&nudge_status, "Moved {s}. ", .{canvas_events.lengthText(&lb, step)}) catch "");
             return true;
         },
         else => return false,
@@ -497,10 +502,10 @@ var nudge_status: [64]u8 = undefined;
 fn selectionStep(major: bool) f64 {
     if (doc.selection.items.len == 1) {
         for (0..doc.state.model.parentCount()) |k| for (doc.state.model.regionsIn(doc.state.model.parentAt(k)), 0..) |r, ri| {
-            if (r.id == doc.selection.items[0]) return if (major) r.pitch else tracks_edit.moveStep(doc.state.model.parentAt(k), ri) * r.pitch;
+            if (r.id == doc.selection.items[0]) return if (major) r.pitch else canvas_tracks.moveStep(doc.state.model.parentAt(k), ri) * r.pitch;
         };
     }
-    return app.nudgeStep(major);
+    return canvas_events.nudgeStep(major);
 }
 
 /// Moves the selection by `d` mm from where each is now (a group as a
@@ -575,7 +580,7 @@ pub fn selectionPress(at: geom.Point) bool {
     }
     const on = for (doc.selection.items) |id| {
         const b = containerBox(id) orelse continue;
-        if (app.contains(b, at)) break true;
+        if (canvas_pick.contains(b, at)) break true;
     } else false;
     if (!on) return false;
     const ids = doc.state.gpa.dupe(layout.model.ObjectId, doc.selection.items) catch return false;
@@ -601,16 +606,16 @@ pub fn selectionDrag(at: geom.Point) void {
         // The edges it moves on the grid (the canvas's, so in the frame's
         // offset).
         // And onto other objects' edges and centres, lines, the grid.
-        app.snap_guide = .{};
+        canvas_snap.snap_guide = .{};
         if (constrain.parentOf(&doc.state.model, r.id)) |parent| {
             const off = constrain.frameOffset(&doc.state.model, parent);
             const mv = &[_]layout.model.ObjectId{r.id};
             const sx: [2]f64 = .{ b.y0 + off.y, b.y1 + off.y };
             const sy: [2]f64 = .{ b.x0 + off.x, b.x1 + off.x };
-            if (r.edges.left) b.x0 = @min(app.snapEdge(b.x0 + off.x, false, sx, mv) - off.x, b.x1 - min);
-            if (r.edges.right) b.x1 = @max(app.snapEdge(b.x1 + off.x, false, sx, mv) - off.x, b.x0 + min);
-            if (r.edges.bottom) b.y0 = @min(app.snapEdge(b.y0 + off.y, true, sy, mv) - off.y, b.y1 - min);
-            if (r.edges.top) b.y1 = @max(app.snapEdge(b.y1 + off.y, true, sy, mv) - off.y, b.y0 + min);
+            if (r.edges.left) b.x0 = @min(canvas_snap.snapEdge(b.x0 + off.x, false, sx, mv) - off.x, b.x1 - min);
+            if (r.edges.right) b.x1 = @max(canvas_snap.snapEdge(b.x1 + off.x, false, sx, mv) - off.x, b.x0 + min);
+            if (r.edges.bottom) b.y0 = @min(canvas_snap.snapEdge(b.y0 + off.y, true, sy, mv) - off.y, b.y1 - min);
+            if (r.edges.top) b.y1 = @max(canvas_snap.snapEdge(b.y1 + off.y, true, sy, mv) - off.y, b.y0 + min);
         }
         if (canvas_grids.figureProportions(r.id)) |pr| b = canvas_grids.keepFigureProportions(pr, r.box, b, r.edges);
         _ = app.actM(r.key, .placeObjects, .{ &[_]layout.model.ObjectId{r.id}, &[_]geom.Box{b} }) catch {};
@@ -627,13 +632,13 @@ pub fn selectionDrag(at: geom.Point) void {
     // object's or a line, else its top-left on the grid; all move alike.
     var mx = dx;
     var my = dy;
-    app.snap_guide = .{};
+    canvas_snap.snap_guide = .{};
     var all = geom.Box.empty;
     for (sp.ids, sp.boxes) |id, b| if (constrain.parentOf(&doc.state.model, id)) |parent| {
         all = all.join(offsetBox(b, constrain.frameOffset(&doc.state.model, parent)));
     };
     if (!all.isEmpty()) {
-        const sh = app.snapMove(all, dx, dy, 0, 2, sp.ids);
+        const sh = canvas_snap.snapMove(all, dx, dy, 0, 2, sp.ids);
         mx = sh.x;
         my = sh.y;
     }
@@ -670,7 +675,7 @@ pub fn selectionPointer(at: geom.Point) ?PointerMark {
     }
     const over = for (doc.selection.items) |id| {
         const b = containerBox(id) orelse continue;
-        if (app.contains(b, at)) break true;
+        if (canvas_pick.contains(b, at)) break true;
     } else false;
     if (!over) return null;
     return if (selectionMovable()) .grab else .locked;
@@ -921,7 +926,7 @@ fn engageText(h: EngageHit) []const u8 {
         var b1: [120]u8 = undefined;
         var lb: [32]u8 = undefined;
         var b2: [120]u8 = undefined;
-        return std.fmt.bufPrint(&engage_text_buf, "{s}: {s} from {s} · drag {s} to place it, click to pick it", .{ app.lengthText(&lb, @abs(c.value)), canvas_pointer.endText(&b1, c.a, null), canvas_pointer.endText(&b2, c.b, c.a.object), if (h.kind == .dim_value) "the value" else "the line" }) catch "";
+        return std.fmt.bufPrint(&engage_text_buf, "{s}: {s} from {s} · drag {s} to place it, click to pick it", .{ canvas_events.lengthText(&lb, @abs(c.value)), canvas_pointer.endText(&b1, c.a, null), canvas_pointer.endText(&b2, c.b, c.a.object), if (h.kind == .dim_value) "the value" else "the line" }) catch "";
     }
     const name = canvas_pointer.objectName(h.id);
     if (!engageFree(h)) {
@@ -964,7 +969,7 @@ pub fn engageLock(back: bool) bool {
 fn warpPointerTo(p: geom.Point) void {
     const area = doc.canvas_px orelse return;
     const q = doc.state.view.toPx(area, p);
-    if (app.warpPointerToPx(q)) engage_lock_px = q;
+    if (canvas_loupe.warpPointerToPx(q)) engage_lock_px = q;
 }
 
 /// A press with the select tool at canvas point `at` on an engagement
@@ -1006,22 +1011,22 @@ pub fn engageMotion(at: geom.Point) void {
     // and lines), else the point on the grid; a resize snaps the point.
     var p = raw;
     if (engageMoves(d.hit.kind)) {
-        const sn = app.dragSnapper(mv);
-        const tol = app.snapTol();
+        const sn = canvas_snap.dragSnapper(mv);
+        const tol = canvas_snap.snapTol();
         const b0: geom.Box = .{ .x0 = d.box.x0 + d.offset.x, .x1 = d.box.x1 + d.offset.x, .y0 = d.box.y0 + d.offset.y, .y1 = d.box.y1 + d.offset.y };
         const sx = raw.x - d.hit.at.x;
         const sy = raw.y - d.hit.at.y;
         const m: geom.Box = .{ .x0 = b0.x0 + sx, .x1 = b0.x1 + sx, .y0 = b0.y0 + sy, .y1 = b0.y1 + sy };
-        app.snap_guide = .{};
+        canvas_snap.snap_guide = .{};
         if (free_x) if (sn.axis(false, &.{ m.x0, (m.x0 + m.x1) / 2, m.x1 }, .{ m.y0, m.y1 }, tol) orelse sn.gridAxis(raw.x)) |h| {
             p.x += h.shift;
-            app.snap_guide.x = h.guide;
+            canvas_snap.snap_guide.x = h.guide;
         };
         if (free_y) if (sn.axis(true, &.{ m.y0, (m.y0 + m.y1) / 2, m.y1 }, .{ m.x0, m.x1 }, tol) orelse sn.gridAxis(raw.y)) |h| {
             p.y += h.shift;
-            app.snap_guide.y = h.guide;
+            canvas_snap.snap_guide.y = h.guide;
         };
-    } else p = app.snapPointOf(raw, free_x, free_y, mv);
+    } else p = canvas_snap.snapPointOf(raw, free_x, free_y, mv);
     d.now = p;
     // The point in the container's parent's frame.
     const q: geom.Point = .{ .x = p.x - d.offset.x, .y = p.y - d.offset.y };
@@ -1115,13 +1120,13 @@ pub fn drawEngagement(area: dvui.Rect.Physical) void {
         const b = containerBox(h.id) orelse return;
         const pts: [2]geom.Point = if (h.edges.left) .{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x0, .y = b.y1 } } else if (h.edges.right) .{ .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 } } else if (h.edges.bottom) .{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 } } else .{ .{ .x = b.x0, .y = b.y1 }, .{ .x = b.x1, .y = b.y1 } };
         // The edge, haloed.
-        tracks_edit.haloBox(area, .{ .x0 = @min(pts[0].x, pts[1].x), .y0 = @min(pts[0].y, pts[1].y), .x1 = @max(pts[0].x, pts[1].x), .y1 = @max(pts[0].y, pts[1].y) }, colour);
+        canvas_tracks.haloBox(area, .{ .x0 = @min(pts[0].x, pts[1].x), .y0 = @min(pts[0].y, pts[1].y), .x1 = @max(pts[0].x, pts[1].x), .y1 = @max(pts[0].y, pts[1].y) }, colour);
     }
     if (doc.engage_lock != null) {
         if (!canvas_pointer.sparkCursor(q, true)) canvas_pointer.scintillate(q, 8 * ns);
     } else {
         // The drag point, haloed.
-        tracks_edit.haloPoint(q, 4 * ns, colour);
+        canvas_tracks.haloPoint(q, 4 * ns, colour);
         sketch_draw.skRing(q, 6 * ns, colour, 1.5 * ns);
     }
     canvas_pointer.annunciate(area, q, engageText(h));

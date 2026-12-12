@@ -11,6 +11,8 @@ const ObjectId = layout.model.ObjectId;
 const occt3d = @import("graven_occt3d");
 const app = @import("main.zig");
 const doc = @import("doc.zig");
+const canvas_snap = @import("canvas/snap.zig");
+const canvas_pick = @import("canvas/pick.zig");
 
 /// Generated object `g`'s box seen from above, where it stands.
 pub fn genBox(g: layout.model.Generated, gc: *const GenCache) geom.Box {
@@ -26,7 +28,7 @@ pub fn generatedAt(p: geom.Point) ?ObjectId {
     while (k > 0) {
         k -= 1;
         const gc = genCache(list[k]) orelse continue;
-        if (app.contains(genBox(list[k], gc), p)) return list[k].id;
+        if (canvas_pick.contains(genBox(list[k], gc), p)) return list[k].id;
     }
     return null;
 }
@@ -43,9 +45,9 @@ pub fn genDragTo(p: geom.Point) void {
     const gc = genCache(g.*) orelse return;
     var dx = p.x - d.start.x;
     var dy = p.y - d.start.y;
-    app.snap_guide = .{};
+    canvas_snap.snap_guide = .{};
     const b0: geom.Box = .{ .x0 = d.at0.x + gc.box.x0, .y0 = d.at0.y + gc.box.y0, .x1 = d.at0.x + gc.box.x1, .y1 = d.at0.y + gc.box.y1 };
-    const sh = app.snapMove(b0, dx, dy, 0, 2, &.{});
+    const sh = canvas_snap.snapMove(b0, dx, dy, 0, 2, &.{});
     dx = sh.x;
     dy = sh.y;
     _ = app.actM(d.key, .moveGenerated, .{ d.id, geom.Point{ .x = d.at0.x + dx, .y = d.at0.y + dy } }) catch {};

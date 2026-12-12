@@ -1,0 +1,363 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const platform = @import("graven_platform");
+const dvui = @import("dvui");
+const layout = @import("graven_layout");
+const skl = layout.model.sketch_;
+const glyphic = @import("graven_glyphic");
+const text_sample = @import("../text_sample.zig");
+const desktop = @import("../desktop.zig");
+const ghost_pane = @import("../ghost.zig");
+const settings_file = @import("../settings.zig");
+const graven_project = @import("graven_project");
+const history = layout.history;
+const locale = @import("../locale.zig");
+const fontwin = @import("../fontwin.zig");
+const inspector = @import("../inspector.zig");
+const treerow = @import("../treerow.zig");
+const folders = @import("graven_fonts_folders");
+const editor_fonts = @import("graven_editor_fonts");
+const richtext = @import("graven_richtext");
+const icons = @import("../icons.zig");
+const ext_icon = @import("../ext_icon.zig");
+const settings_view = @import("../settings/root.zig");
+const menus = @import("../menus.zig");
+const maturity = @import("../maturity.zig");
+const wasm_widgets = @import("../wasm_widgets.zig");
+const iconfile = @import("../iconfile.zig");
+const motd = @import("../motd.zig");
+const use_cases = @import("../use_cases.zig");
+const guides = @import("../guide.zig");
+const links = @import("../links.zig");
+const display = @import("../display.zig");
+const gpu = @import("../gpu.zig");
+const screen_profile = @import("../screen_profile.zig");
+const canvas_theme = @import("theme.zig");
+const chrome = @import("../chrome.zig");
+const construction_style = @import("construction.zig");
+const spark = @import("../cursor.zig");
+const layouts = @import("../layouts.zig");
+const docviews = @import("../views.zig");
+const section3d = @import("../section3d.zig");
+const ao3d = @import("../ao.zig");
+const keymap = @import("../keymap.zig");
+const digraphs = @import("../digraphs.zig");
+const kact = keymap.act;
+const kmode = keymap.mode;
+const bg_grid = @import("../grid.zig");
+const reflow = @import("../reflow.zig");
+const glyphs = @import("../glyphs.zig");
+const accepted = @import("../fields.zig");
+const elements = @import("../elements.zig");
+const ui_labels = @import("../labels.zig");
+const messages = @import("../messages.zig");
+const i18n = @import("../i18n.zig");
+const camera3d = @import("../view3d/camera3d.zig");
+const cut_view = @import("../view3d/cut_view.zig");
+const draw3d = @import("../view3d/draw3d.zig");
+const mesh_jobs = @import("../view3d/mesh_jobs.zig");
+const project_tool = @import("../view3d/project_tool.zig");
+const faces3d = @import("../view3d/faces.zig");
+const ref_planes = @import("../view3d/ref_planes.zig");
+const shade3d = @import("../view3d/shade3d.zig");
+const samples = @import("../samples.zig");
+const test_api = @import("../test_api.zig");
+const gen_objects = @import("../gen_objects.zig");
+const sheet_view = @import("../sheet/root.zig");
+const manufacture_view = @import("../manufacture_view.zig");
+const eq_edit = @import("../eq_edit.zig");
+const style_props = @import("../style_props.zig");
+const browser_pane = @import("../browser_pane.zig");
+const ribbon_pane = @import("../ribbon_pane.zig");
+const title_bar = @import("../title_bar.zig");
+const doc = @import("../doc.zig");
+const canvas_dims = @import("dims.zig");
+const canvas_grids = @import("grids.zig");
+const canvas_pointer = @import("pointer.zig");
+const canvas_select = @import("select.zig");
+const canvas_tracks = @import("tracks.zig");
+const flow_view = @import("../flow/root.zig");
+const sketch_session = @import("../sketch/session.zig");
+const sketch_ribbon = @import("../sketch/ribbon.zig");
+const sketch_draw = @import("../sketch/draw.zig");
+const sketch_tools = @import("../sketch/tools.zig");
+const part_design = @import("../view3d/part_design.zig");
+const refs3d = @import("../refs3d.zig");
+const figure_props = @import("../figure_props.zig");
+const tile_sketch = @import("../tile_sketch.zig");
+const sketch_pick = @import("../sketch/pick.zig");
+const sketch_place = @import("../sketch/place.zig");
+const sketch_make = @import("../sketch/make.zig");
+const sketch_constrain = @import("../sketch/constrain.zig");
+const sketch_select = @import("../sketch/select.zig");
+const sketch_drag = @import("../sketch/drag.zig");
+const sketch_ink = @import("../sketch/ink.zig");
+const sketch_paths = @import("../sketch/paths.zig");
+const sketch_captions = @import("../sketch/captions.zig");
+const sketch_events = @import("../sketch/events.zig");
+const sketch_properties = @import("../sketch/properties.zig");
+const sketch_external = @import("../sketch/external.zig");
+const sketch_on_canvas = @import("../sketch/on_canvas.zig");
+const testing_api = test_api.testing_api;
+const geom = layout.geom;
+const Boundary = geom.path.Path;
+const Model = layout.Model;
+const TileId = layout.TileId;
+const Parent = layout.model.Parent;
+const main = dvui.App.main;
+const panic = dvui.App.panic;
+const manufacture = layout.model.manufacture;
+const ObjectId = layout.model.ObjectId;
+const occt3d = @import("graven_occt3d");
+const process = layout.model.process;
+const constrain = layout.constrain;
+const ConstraintEnd = layout.model.ConstraintEnd;
+const Feature = layout.model.Feature;
+const strokefont = geom.strokefont;
+const SkTool = @import("../sketch/tools.zig").SkTool;
+const canvas_loupe = @import("loupe.zig");
+const canvas_panels = @import("panels.zig");
+const canvas_groups = @import("groups.zig");
+const canvas_shapes = @import("shapes.zig");
+const canvas_transform = @import("transform.zig");
+const canvas_insets = @import("insets.zig");
+const canvas_snap = @import("snap.zig");
+const canvas_events = @import("events.zig");
+const canvas_arrays = @import("arrays.zig");
+const app = @import("../main.zig");
+
+/// Draws canvas view `v`: the owner of the canvas's state as the canvas
+/// always was (taking input when it is active); another with its own
+/// state swapped in for the drawing.
+pub fn canvasView(v: u8) void {
+    const was = doc.cur_part;
+    if (!doc.enterViewPart(v)) return;
+    defer doc.switchPart(was);
+    if (doc.state.model.isEmptyPart()) return app.partStartChooser(v == app.vl.active);
+    // In depth (3): the canvas's panels as solids on its plane.
+    if (app.vl.views[v].solid) {
+        if (v != doc.canvas_owner) app.swapView(v);
+        defer if (v != doc.canvas_owner) app.swapView(v);
+        return draw3d.canvasDepth(v);
+    }
+    if (v == doc.canvas_owner) return canvas(v == app.vl.active, v);
+    app.swapView(v);
+    if (doc.shown_space >= @max(1, doc.state.model.spaces.items.len)) doc.shown_space = 0;
+    canvas(false, v);
+    app.swapView(v);
+}
+
+fn canvas(active: bool, view: u8) void {
+    if (active) sketch_session.followHome();
+    var box = dvui.box(@src(), .{}, .{ .expand = .both, .background = true, .color_fill = .{ .color = app.colors.desk }, .id_extra = view });
+    defer box.deinit();
+    const area = box.data().contentRectScale().r;
+    const rw: f32 = app.ruler_size * dvui.windowNaturalScale();
+    if (area.w <= 3 * rw or area.h <= 3 * rw) return;
+    const sheet = doc.state.model.sheet;
+    const open = app.openCanvas();
+
+    // The first frame fits the worksheet, leaving room for its rulers; a
+    // canvas shows the space around its origin.
+    if (doc.state.view.ppm == 0 and doc.state.view.fit == null) doc.state.view.fit = if (open) app.canvas_default_box else sheet.box();
+    const ns = dvui.windowNaturalScale();
+    doc.canvas_rect = .{ .x = area.x / ns, .y = area.y / ns, .w = area.w / ns, .h = area.h / ns };
+    {
+        // The part of the canvas overlays leave clear, for fitting.
+        const ins = app.overlayInsets();
+        doc.canvas_free = .{
+            .area = area,
+            .free = .{ .x = area.x + ins.left * ns, .y = area.y, .w = @max(1, area.w - (ins.left + ins.right) * ns), .h = @max(1, area.h - ins.bottom * ns) },
+            .rw = rw,
+        };
+    }
+    if (view < app.fit_content.len and app.fit_content[view]) {
+        app.fit_content[view] = false;
+        const b = app.workspaceContent();
+        if (!b.isEmpty()) doc.state.view.fit = b;
+    }
+    if (doc.state.view.origin) {
+        doc.state.view.origin = false;
+        doc.state.view.fit = null;
+        doc.state.view.ppm = display.pxPerMm(ns);
+        app.centreOn(.{ .x = 0, .y = 0 });
+    }
+    if (doc.state.view.fit) |b| {
+        doc.state.view.ppm = app.fitPpm(b);
+        app.centreOn(.{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 });
+    }
+    if (view == doc.canvas_owner) if (doc.reveal_pending) |b| {
+        doc.reveal_pending = null;
+        app.revealNow(b, area);
+    };
+    // Drawn last, over everything: the rulers, by the pointer.
+    defer if (active and canvas_grids.show_rulers) if (doc.canvas_free) |cf| canvas_grids.drawRulers(area, app.centralArea(cf.free));
+    const clip = dvui.clip(area);
+    defer dvui.clipSet(clip);
+
+    // With a panel or the canvas as the context, typed text makes a
+    // label, at the flow cursor it goes into the flow, and in an equation
+    // or a tile's text edited on the canvas, into that: ask for text
+    // input, which the backend sends only on request.
+    if (active and ((doc.state.context == .panel and doc.track_cursor == null) or doc.track_cursor != null or doc.canvas_eq != null) and !app.canvas_prompt and flow_view.cursorKeysReach()) {
+        const ns_ = dvui.windowNaturalScale();
+        dvui.wantTextInput(.{ .x = area.x / ns_, .y = area.y / ns_, .w = area.w / ns_, .h = area.h / ns_ });
+    }
+    // The loupe's pointer: inside it, the hand moves the canvas pointer at
+    // a third of its speed, so what is under the reticle moves with it.
+    if (active) canvas_loupe.loupePointer(box, area);
+    // DVUI stamps the next frame's button and position events with the
+    // window's pointer: give it back the real one when the canvas is done.
+    defer if (active and canvas_loupe.loupe_anchor != null) {
+        dvui.currentWindow().mouse_pt = canvas_loupe.loupe_real;
+    };
+    // An inactive view only shows: a press in it makes it the active one.
+    if (active) canvas_events.canvasEvents(box, area) else for (dvui.events()) |*e| {
+        if (!dvui.eventMatchSimple(e, box.data())) continue;
+        if (e.evt == .mouse and e.evt.mouse.action == .press) {
+            e.handle(@src(), box.data());
+            app.view_to_activate = view;
+            dvui.refresh(null, @src(), box.data().id);
+        }
+    }
+    if (flow_view.galleyShown()) {
+        flow_view.drawGalley(box, area, active);
+        return;
+    }
+    const px = dvui.windowNaturalScale();
+    if (!open) {
+        // Work happens on the worksheet: the view's centre stays on the sheet.
+        doc.state.view.cx = std.math.clamp(doc.state.view.cx, 0, sheet.w);
+        doc.state.view.cy = std.math.clamp(doc.state.view.cy, 0, sheet.h);
+    }
+
+    // Re-flatten label outlines when the zoom has moved more than 2x.
+    const tol = 0.2 / doc.state.view.ppm;
+    if (doc.state.flat.tol == 0 or tol < doc.state.flat.tol / 2 or tol > doc.state.flat.tol * 2) doc.state.flat.reset(tol);
+
+    // The quick zoom, over everything but the rulers (deferred after them,
+    // so it runs first, while the canvas's clip still holds).
+    defer if (active) canvas_loupe.drawLoupe(area);
+    drawDocument(area, active);
+    // What only the active view shows: modes and the pointer's marks.
+    if (!active) {
+        canvas_groups.drawPicked(area);
+        canvas_dims.drawConstraintMarks(area);
+        return;
+    }
+    if (doc.sketch_edit != null) {
+        sketch_draw.drawSketchMode(area);
+        canvas_snap.drawSnapGuides(area);
+        canvas_transform.drawPivot(area);
+        canvas_pointer.drawPointer(area);
+        return;
+    }
+    if (doc.panel_edit != null) {
+        canvas_grids.drawPanelEdit(area);
+        return;
+    }
+
+    // A flow's workspace is its content alone (the owner, 2026-12-05):
+    // the cursor and the text selection, nothing of the canvas's.
+    if (flow_view.galleyShown()) {
+        canvas_pointer.drawPointer(area);
+        return;
+    }
+    canvas_groups.drawPicked(area);
+    canvas_pointer.drawSelection(area);
+    canvas_tracks.drawSegmentPicks(area);
+    canvas_shapes.drawPolygonDraft(area);
+    canvas_dims.drawTrackPath(area);
+    canvas_dims.drawConstraintMarks(area);
+    canvas_pointer.drawPointerMark();
+    canvas_tracks.drawConstructionPreview(area);
+    canvas_tracks.drawHover(area);
+    canvas_select.drawEngagement(area);
+    canvas_snap.drawSnapGuides(area);
+    canvas_transform.drawPivot(area);
+    canvas_pointer.drawPointer(area);
+
+    // Tracks being drawn out: the region they snap to, divided into them,
+    // and their count and length.
+    if (doc.state.drag) |d| if (doc.state.tool == .add_tracks) {
+        if (canvas_arrays.planTracks(d.start, d.at)) |plan| canvas_arrays.drawTrackPlan(area, plan);
+    } else if (doc.state.tool == .add_array) {
+        if (app.array_tool.polar) canvas_arrays.drawPolarPlan(area, d.start, d.at) else canvas_arrays.drawArrayPlan(area, canvas_snap.dragBox(d.start, d.at));
+    } else if (doc.state.tool == .insert_figure) {
+        canvas_grids.drawInsertPreview(area, d.start, d.at);
+    } else {
+        const r = doc.state.view.rect(area, canvas_snap.dragBox(d.start, d.at));
+        r.fill(.square, .{ .color = .{ .color = app.colors.select.opacity(0.12) } });
+        r.stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = app.colors.select } });
+    };
+    if (doc.state.tool == .add_panel and doc.state.model.panels.items.len == 0 and doc.state.drag == null) {
+        dvui.labelNoFmt(@src(), "Drag out the new panel on the sheet. Esc cancels.", .{}, .{
+            .gravity_x = 0.5,
+            .gravity_y = 0.05,
+            .color_text = .{ .color = dvui.themeGet().color(.control, .text).opacity(0.6) },
+        });
+    }
+}
+
+/// The surface and the document's own drawing, as the view shows it: the
+/// sheet or open canvas, the layers, frames, sketches and problems.
+pub fn drawDocument(area: dvui.Rect.Physical, active: bool) void {
+    const px = dvui.windowNaturalScale();
+    const sheet = doc.state.model.sheet;
+    const open = app.openCanvas();
+    if (open) {
+        // An open canvas: drafting surface everywhere, and its axes
+        // through the origin.
+        area.fill(.square, .{ .color = .{ .color = app.colors.paper } });
+    } else {
+        const sheet_rect = doc.state.view.rect(area, sheet.box());
+        sheet_rect.fill(.square, .{ .color = .{ .color = app.colors.paper } });
+        // The grid across the whole canvas, desk and sheet alike.
+        canvas_grids.drawGrid(area);
+        canvas_panels.drawMargins(area, sheet);
+        sheet_rect.stroke(.square, .{ .thickness = px, .color = .{ .color = app.colors.edge } });
+    }
+    // An open canvas: the document's layers and the view's own (grid,
+    // axes, check results, construction lines) in their stacking order;
+    // then a frame's bound, over them.
+    if (open) canvas_grids.drawStack(area, doc.shown_space, active) else {
+        canvas_grids.drawSpacePanels(area, null, null);
+        app.drawChecks(area, null, null);
+    }
+    if (open) drawFrameBound(area);
+    if (open) sketch_on_canvas.drawSketches(area);
+    app.drawProblems(area);
+}
+
+// The quick zoom (Z): a loupe round the pointer showing what is under it
+// three times larger (the wheel over it: 1.5 to 12), on every design space
+// (canvas, frame, sketch), the pointer slowed inside it to match. Z
+// tapped (let go within 300 ms) turns it on or off; Z held longer shows
+// it until let go; Z held and dragged zooms the view instead, as before.
+
+/// The shown frame's boundary, with its name above it: in the warning colour
+/// when a panel's manufacture reaches past it (an `outside_work_area`
+/// problem; annotations and construction never count).
+fn drawFrameBound(area: dvui.Rect.Physical) void {
+    if (doc.state.model.isCanvas(doc.shown_space) or doc.shown_space >= doc.state.model.spaces.items.len) return;
+    const sp = doc.state.model.spaces.items[doc.shown_space];
+    const b = sp.bound orelse return;
+    const px = dvui.windowNaturalScale();
+    const past = app.workAreaPast(doc.shown_space);
+    const colour = if (past) app.colors.overflow else app.colors.guide;
+    doc.state.view.rect(area, b).stroke(.square, .{ .thickness = 1.5 * px, .color = .{ .color = colour } });
+    const corner = doc.state.view.toPx(area, .{ .x = b.x0, .y = b.y1 });
+    const font = dvui.Font.theme(.body).larger(-1);
+    dvui.labelNoFmt(@src(), sp.name, .{}, .{
+        .rect = canvas_insets.annotationRect(area, corner, font, 240),
+        .padding = .{ .x = 0, .w = 0, .y = app.annotation_pad, .h = app.annotation_pad },
+        .color_text = .{ .color = colour },
+        .font = font,
+    });
+}
+
+/// What the shown space holds, in its coordinates: its panels' outlines
+/// and every solved bound of its panels.
+pub fn spaceExtents() geom.Box {
+    return canvas_insets.extentsOf(doc.shown_space, 0);
+}
