@@ -16939,7 +16939,7 @@ test "sheet formulas: cells named as sketches name them, ranges, errors; an edit
     try std.testing.expectApproxEqAbs(3.8, m.sheetValue(sheet, m3, loose).?, 1e-9);
 }
 
-test "merged cells: one cell shown, covered cells keep their text and read as empty; merges follow rows and columns" {
+test "merged cells: one cell shown, covered cells emptied (Excel) and read as empty; merges follow rows and columns" {
     var m: Model = .init(std.testing.allocator);
     defer m.deinit();
     _ = try m.startCanvas(.mm);
@@ -16967,10 +16967,11 @@ test "merged cells: one cell shown, covered cells keep their text and read as em
     try std.testing.expectEqual(@as(u32, 4), sh.merges.items[0].rows);
     try m.removeSheetRow(sheet, 0);
     try std.testing.expectEqual(@as(u32, @intCast(m2)), sh.merges.items[0].row);
-    // Unmerged: the covered text back.
+    // Unmerged: the covered cells stay empty (merging deleted them, as
+    // Excel's does; undo brings them back).
     try m.unmergeSheetCells(sheet, m2 + 1, pitch + 1, 1, 1);
     try std.testing.expectEqual(@as(usize, 0), sh.merges.items.len);
-    try std.testing.expectEqual(@as(?f64, 0.45), m.sheetValue(sheet, m.sheetRowNamed(sheet, "M2.5").?, pitch));
+    try std.testing.expectEqualStrings("", sh.gridCell(m.sheetRowNamed(sheet, "M2.5").? + 1, pitch + 1));
     // Merge across: a merge per row; row 1 and column A merge as any
     // cells do (the grid's counting: A1 = 0, 0).
     try m.mergeSheetCells(sheet, 0, 0, 3, 2, true);
@@ -17057,6 +17058,50 @@ test "sheet formulas held by cell ID: rows inserted and removed in any sheet, ra
     try r.syncSheets();
     try std.testing.expectEqualStrings("=SUM(B3:B4) + B4", r.sheets.items[ax].gridCell(5, 1));
     try std.testing.expectEqual(@as(?f64, 5), r.sheetValue(a, 4, 0));
+}
+
+test "sheet cells moved (cut and paste, drag): references follow, overwritten ones #REF!, ranges moved in part stay; merging empties covered cells" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const a = try m.addWorksheet("A", 4, 8);
+    const ax = m.sheetIndex(a).?;
+    var b: sheet_block_.Block = .init(std.testing.allocator);
+    defer b.deinit();
+    // B2 5, C2 =B2*2, D2 =SUM(B2:B4), B3 1, B4 2, E2 =F6 (F6 7).
+    try b.setCell(1, 1, "5");
+    try b.setCell(1, 2, "=B2*2");
+    try b.setCell(1, 3, "=SUM(B2:B4)");
+    try b.setCell(2, 1, "1");
+    try b.setCell(3, 1, "2");
+    try b.setCell(5, 5, "7");
+    try b.setCell(1, 4, "=F6");
+    try m.applySheetBlock(a, b.edits.items);
+    const sh = struct {
+        fn cell(mm: *Model, x: usize, r: usize, c: usize) []const u8 {
+            return mm.sheets.items[x].gridCell(r, c);
+        }
+    }.cell;
+    // B2 moved to F2: what read it reads it there; the range it began
+    // (moved in part) stays B2:B4; the moved cell is the same value.
+    b.edits.clearRetainingCapacity();
+    try b.move(1, 1, 1, 1, 1, 5);
+    try m.applySheetBlock(a, b.edits.items);
+    try std.testing.expectEqualStrings("=F2*2", sh(&m, ax, 1, 2));
+    try std.testing.expectEqualStrings("=SUM(B2:B4)", sh(&m, ax, 1, 3));
+    try std.testing.expectEqualStrings("5", sh(&m, ax, 1, 5));
+    try std.testing.expectEqualStrings("", sh(&m, ax, 1, 1));
+    // Something moved onto F6, which E2 reads: E2 is #REF! (Excel).
+    b.edits.clearRetainingCapacity();
+    try b.move(2, 1, 1, 1, 5, 5);
+    try m.applySheetBlock(a, b.edits.items);
+    try std.testing.expectEqualStrings("=#REF!", sh(&m, ax, 1, 4));
+    try std.testing.expectEqualStrings("1", sh(&m, ax, 5, 5));
+    // Merging C2:D2 empties D2 (Excel's merge deletes covered content).
+    b.edits.clearRetainingCapacity();
+    try b.add(.{ .merge = .{ .row = 1, .col = 2, .rows = 1, .cols = 2 } });
+    try m.applySheetBlock(a, b.edits.items);
+    try std.testing.expectEqualStrings("", sh(&m, ax, 1, 3));
+    try std.testing.expectEqualStrings("=F2*2", sh(&m, ax, 1, 2));
 }
 
 test "a builder's path drawn into a sketch: its width an expression of a parameter that names a sheet cell" {

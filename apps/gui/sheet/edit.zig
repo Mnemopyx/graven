@@ -191,7 +191,9 @@ pub var sheet_editing: bool = false;
 /// Cells copied (Ctrl+C): where from, and their text as written, so a
 /// paste here moves formulas' addresses (the clipboard gets the values
 /// shown, tab-separated, for other programs).
-var clip: struct { sheet: layout.model.ObjectId = .none, row: usize = 0, col: usize = 0, rows: usize = 0, cols: usize = 0, cells: std.ArrayList([]const u8) = .empty, tsv: std.ArrayList(u8) = .empty } = .{};
+/// `cut`: the block was cut (Ctrl+X), not copied: pasting moves it,
+/// references following (Excel), once.
+var clip: struct { sheet: layout.model.ObjectId = .none, row: usize = 0, col: usize = 0, rows: usize = 0, cols: usize = 0, cells: std.ArrayList([]const u8) = .empty, tsv: std.ArrayList(u8) = .empty, cut: bool = false } = .{};
 
 /// The selected cell's text as written (a merged cell's first).
 pub fn selText(sh: *const layout.model.LegendSheet) []const u8 {
@@ -278,6 +280,7 @@ pub fn sheetCopy() void {
     clip.cells.clearRetainingCapacity();
     clip.tsv.clearRetainingCapacity();
     clip.sheet = sh.id;
+    clip.cut = false;
     clip.row = g.row;
     clip.col = g.col;
     clip.rows = g.rows;
@@ -297,10 +300,14 @@ pub fn sheetCopy() void {
     doc.state.status = "Copied. ";
 }
 
-/// Copies the block chosen and empties it (Ctrl+X).
+/// Cuts the block chosen (Ctrl+X): copied, and marked to move where it
+/// is pasted next (Excel: the cells stay until then; references to them
+/// follow them).
 pub fn sheetCut() void {
     sheetCopy();
-    sheetClear();
+    if (clip.cells.items.len == 0) return;
+    clip.cut = true;
+    doc.state.status = "Cut: paste to move it. ";
 }
 
 /// Pastes at the selected cell (Ctrl+V): what was copied here as written,
@@ -316,7 +323,16 @@ pub fn sheetPaste() void {
     const c0 = doc.sheet_sel.col;
     var b: SheetBlock = .init(a);
     const text = dvui.clipboardText();
-    if (clip.cells.items.len > 0 and std.mem.eql(u8, std.mem.trimEnd(u8, text, "\r\n"), std.mem.trimEnd(u8, clip.tsv.items, "\n"))) {
+    const ours = clip.cells.items.len > 0 and std.mem.eql(u8, std.mem.trimEnd(u8, text, "\r\n"), std.mem.trimEnd(u8, clip.tsv.items, "\n"));
+    if (ours and clip.cut and clip.sheet == id) {
+        // A cut pasted on its own sheet: the cells moved.
+        clip.cut = false;
+        b.move(clip.row, clip.col, clip.rows, clip.cols, r0, c0) catch return;
+        doc.sheet_sel.anchor = .{ r0 + clip.rows - 1, c0 + clip.cols - 1 };
+        commitBlock(id, &b, null) catch {};
+        return;
+    }
+    if (ours) {
         const dr = @as(i64, @intCast(r0)) - @as(i64, @intCast(clip.row));
         const dc = @as(i64, @intCast(c0)) - @as(i64, @intCast(clip.col));
         for (0..clip.rows) |r| for (0..clip.cols) |c| {
@@ -324,6 +340,15 @@ pub fn sheetPaste() void {
             b.setCell(r0 + r, c0 + c, t) catch return;
         };
         doc.sheet_sel.anchor = .{ r0 + clip.rows - 1, c0 + clip.cols - 1 };
+        // A cut pasted on another sheet: its cells there emptied.
+        if (clip.cut) {
+            clip.cut = false;
+            var e: SheetBlock = .init(a);
+            e.clear(clip.row, clip.col, clip.rows, clip.cols) catch return;
+            commitBlock(id, &b, null) catch {};
+            commitBlock(clip.sheet, &e, null) catch {};
+            return;
+        }
     } else {
         var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, text, "\r\n"), '\n');
         var r: usize = 0;
@@ -519,7 +544,8 @@ pub fn sheetDelete(cols_asked: bool) void {
 
 /// Moves the cells of block `g` by `dr` rows and `dc` columns (its edge
 /// dragged): the cells it leaves emptied, those it covers overwritten,
-/// the selection going with it. One step.
+/// references following the content (Excel), the selection going with
+/// it. One step.
 pub fn moveBlock(g: layout.model.CellMerge, dr: i64, dc: i64) void {
     const id = doc.sheet_sel.sheet;
     const si = doc.state.model.sheetIndex(id) orelse return;
@@ -528,15 +554,8 @@ pub fn moveBlock(g: layout.model.CellMerge, dr: i64, dc: i64) void {
     const r0 = @as(i64, g.row) + dr;
     const c0 = @as(i64, g.col) + dc;
     if (r0 < 0 or c0 < 0) return;
-    const a = dvui.currentWindow().arena();
-    var b: SheetBlock = .init(a);
-    for (0..g.rows) |r| for (0..g.cols) |c| {
-        if (g.row + r < sh.gridRows() and g.col + c < sh.gridCols()) b.setCell(g.row + r, g.col + c, "") catch return;
-    };
-    for (0..g.rows) |r| for (0..g.cols) |c| {
-        const t = if (g.row + r < sh.gridRows() and g.col + c < sh.gridCols()) sh.gridCell(g.row + r, g.col + c) else "";
-        b.setCell(@as(usize, @intCast(r0)) + r, @as(usize, @intCast(c0)) + c, a.dupe(u8, t) catch return) catch return;
-    };
+    var b: SheetBlock = .init(dvui.currentWindow().arena());
+    b.move(g.row, g.col, g.rows, g.cols, @intCast(r0), @intCast(c0)) catch return;
     commitBlock(id, &b, null) catch return;
     doc.sheet_sel.row = @intCast(@as(i64, @intCast(doc.sheet_sel.row)) + dr);
     doc.sheet_sel.col = @intCast(@as(i64, @intCast(doc.sheet_sel.col)) + dc);

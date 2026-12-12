@@ -1,4 +1,4 @@
-//! Edits to one sheet (the owner, 2026-12-11: edit logic lives with the
+//! Edits to one sheet (Mnemopyx, 2026-12-11: edit logic lives with the
 //! model, as Blender's kernel and Zed's model crates keep theirs; see
 //! docs/source-layout.md): what a block's edits (`block.zig`) do to the
 //! sheet itself. What a sheet drives elsewhere in a document (keys'
@@ -67,6 +67,10 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
             try sh.removeColumn(al, c.col);
             return true;
         },
+        .move => |v| {
+            try sh.moveCells(al, v.row, v.col, v.rows, v.cols, v.to_row, v.to_col);
+            return true;
+        },
         .insert_column => |c| {
             const k = @min(c.at, sh.columnCount());
             try sh.insertColumn(al, k, try al.dupe(u8, c.title), .{ .kind = .general });
@@ -77,7 +81,7 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
 
 /// The grid grown to hold cell `row`, `col` (A1 = 0, 0): rows added
 /// below, empty; columns added at the right, general (a spreadsheet's
-/// cells, as the owner asked 2026-12-11).
+/// cells, as Mnemopyx asked 2026-12-11).
 pub fn grow(sh: *Sheet, al: Allocator, row: usize, col: usize) Allocator.Error!void {
     try sh.growTo(al, row, col);
 }
@@ -101,12 +105,22 @@ pub fn merge(sh: *Sheet, al: Allocator, row: usize, col: usize, rows: usize, col
             } else i += 1;
         }
         try sh.merges.append(al, g);
+        // Excel's merge: the covered cells' content is deleted (Mnemopyx,
+        // 2026-12-12: "Go with the Excel delete behavior of underlying
+        // cells"); undo brings it back. References to them read empty.
+        for (g.row..g.row + g.rows) |r| {
+            try sh.grid.items[r].pad(al, sh.columnCount());
+            for (g.col..g.col + g.cols) |c| {
+                if (r == g.row and c == g.col) continue;
+                sh.grid.items[r].cells.items[c] = .{};
+            }
+        }
     }
     return true;
 }
 
 /// Splits every merge meeting the block from grid `row`, `col`, `rows` by
-/// `cols`: its cells shown again, each with the text it kept.
+/// `cols`: its cells shown again (empty: merging deleted their content).
 pub fn unmerge(sh: *Sheet, row: usize, col: usize, rows: usize, cols: usize) bool {
     const b: CellMerge = .{ .row = @intCast(row), .col = @intCast(col), .rows = @intCast(@max(rows, 1)), .cols = @intCast(@max(cols, 1)) };
     var i: usize = 0;

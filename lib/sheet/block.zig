@@ -31,6 +31,10 @@ pub const Edit = union(enum) {
     /// A column titled `title` added at `at` (past the last: last).
     insert_column: struct { at: u32, title: []const u8 },
     remove_column: struct { col: u32 },
+    /// The block from `row`, `col`, `rows` by `cols` moved to `to_row`,
+    /// `to_col` (cut and paste, an edge dragged): references follow it
+    /// (`LegendSheet.moveCells`).
+    move: struct { row: u32, col: u32, rows: u32, cols: u32, to_row: u32, to_col: u32 },
 };
 
 /// A block being recorded: edits held in `a` (the caller's; a frame's
@@ -61,6 +65,10 @@ pub const Block = struct {
 
     pub fn setStyle(b: *Block, target: style_.Target, key: []const u8, value: []const u8) Allocator.Error!void {
         try b.add(.{ .style = .{ .target = target, .key = key, .value = value } });
+    }
+
+    pub fn move(b: *Block, row: usize, col: usize, rows: usize, cols: usize, to_row: usize, to_col: usize) Allocator.Error!void {
+        try b.add(.{ .move = .{ .row = @intCast(row), .col = @intCast(col), .rows = @intCast(rows), .cols = @intCast(cols), .to_row = @intCast(to_row), .to_col = @intCast(to_col) } });
     }
 
     /// Every cell of the block from grid `row`, `col`, `rows` by `cols`,

@@ -160,6 +160,7 @@ pub const Calc = struct {
             for (sh.grid.items) |r| h.update(std.mem.asBytes(&r.track));
             h.update(std.mem.sliceAsBytes(sh.col_tracks.items));
             h.update(std.mem.sliceAsBytes(sh.row_tail.items));
+            h.update(std.mem.asBytes(&sh.moves));
             for (sh.dataRows()) |r| {
                 h.update(r.key());
                 h.update(&.{0});
@@ -541,10 +542,13 @@ pub fn shown(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf:
 }
 
 /// Formula `text` copied `dr` rows and `dc` columns away (fill, paste):
-/// each cell address in it (`B3`) moved with it, as a spreadsheet moves
-/// relative references; one moved off the sheet's top or left becomes
-/// `#REF!`. Text in quotes and names (`M3.Pitch`, `SUM`) stay. Text that
-/// is not a formula is returned as it is.
+/// each address in it moved with it, as a spreadsheet moves relative
+/// references, its `$` parts kept (`$A1` keeps its column, `A$1` its
+/// row, `$A$1` both); one moved off the sheet's top or left becomes
+/// `#REF!`. Another sheet's addresses (`Mine.B3`) move too. Text in
+/// quotes and names (`M3.Pitch`, `SUM`) stay. Text that is not a formula
+/// is returned as it is. The copy is parsed again where it lands (its
+/// references found there: Mnemopyx, 2026-12-12).
 pub fn shiftRefs(al: Allocator, text: []const u8, dr: i64, dc: i64) Allocator.Error![]const u8 {
     if (!isFormula(text) or (dr == 0 and dc == 0)) return text;
     var out: std.ArrayList(u8) = .empty;
@@ -557,34 +561,65 @@ pub fn shiftRefs(al: Allocator, text: []const u8, dr: i64, dc: i64) Allocator.Er
             i = end;
             continue;
         }
-        const word = std.ascii.isAlphanumeric(ch) or ch == '_' or ch == '.';
-        if (!word) {
+        const wordc = struct {
+            fn f(x: u8) bool {
+                return std.ascii.isAlphanumeric(x) or x == '_' or x == '.' or x == '$';
+            }
+        }.f;
+        if (!wordc(ch)) {
             try out.append(al, ch);
             i += 1;
             continue;
         }
         var j = i;
-        while (j < text.len and (std.ascii.isAlphanumeric(text[j]) or text[j] == '_' or text[j] == '.')) j += 1;
+        while (j < text.len and wordc(text[j])) j += 1;
         const tok = text[i..j];
-        // A function's name (followed by a bracket) or a dotted name is
-        // no address.
+        i = j;
+        // A function's name (followed by a bracket) is no address.
         const call = j < text.len and text[j] == '(';
-        if (!call and std.mem.indexOfScalar(u8, tok, '.') == null) if (splitAddress(tok)) |ad| {
-            const r = @as(i64, ad.row) + dr;
-            const c = @as(i64, ad.col) + dc;
+        // `Sheet.B3`: the part after the sheet's name; `Row.Col` names
+        // and `Sheet.Row.Col` stay.
+        var head: []const u8 = "";
+        var at = tok;
+        if (std.mem.lastIndexOfScalar(u8, tok, '.')) |d| {
+            head = tok[0 .. d + 1];
+            at = tok[d + 1 ..];
+            if (std.mem.indexOfScalar(u8, head[0..d], '.') != null) at = "";
+        }
+        const ad = if (call) null else dollarAddress(at);
+        if (ad) |x| {
+            const r = if (x.abs_row) @as(i64, x.row) else @as(i64, x.row) + dr;
+            const c = if (x.abs_col) @as(i64, x.col) else @as(i64, x.col) + dc;
             if (r < 0 or c < 0) {
                 try out.appendSlice(al, "#REF!");
             } else {
+                try out.appendSlice(al, head);
+                if (x.abs_col) try out.append(al, '$');
                 try appendLetters(al, &out, @intCast(c));
+                if (x.abs_row) try out.append(al, '$');
                 try out.print(al, "{d}", .{r + 1});
             }
-            i = j;
-            continue;
-        };
-        try out.appendSlice(al, tok);
-        i = j;
+        } else try out.appendSlice(al, tok);
     }
     return out.items;
+}
+
+/// `$B$3`-style: grid row and column, which parts are absolute.
+fn dollarAddress(tok: []const u8) ?struct { row: u32, col: u32, abs_col: bool, abs_row: bool } {
+    var i: usize = 0;
+    const abs_col = i < tok.len and tok[i] == '$';
+    if (abs_col) i += 1;
+    const c0 = i;
+    var col: u32 = 0;
+    while (i < tok.len and std.ascii.isUpper(tok[i])) : (i += 1) col = col * 26 + (tok[i] - 'A' + 1);
+    if (i == c0 or i - c0 > 3) return null;
+    const abs_row = i < tok.len and tok[i] == '$';
+    if (abs_row) i += 1;
+    if (i == tok.len) return null;
+    for (tok[i..]) |d| if (!std.ascii.isDigit(d)) return null;
+    const row = std.fmt.parseInt(u32, tok[i..], 10) catch return null;
+    if (row < 1) return null;
+    return .{ .row = row - 1, .col = col - 1, .abs_col = abs_col, .abs_row = abs_row };
 }
 
 /// `B3` as grid row and column (2, 1); null for anything else.
@@ -693,4 +728,5 @@ test "a formula filled or pasted elsewhere: its addresses move with it" {
     try std.testing.expectEqualStrings("=#REF!+\"A1\"", try shiftRefs(al, "=A1+\"A1\"", -1, 0));
     try std.testing.expectEqualStrings("=AA1", try shiftRefs(al, "=Z1", 0, 1));
     try std.testing.expectEqualStrings("plain A1", try shiftRefs(al, "plain A1", 1, 1));
+    try std.testing.expectEqualStrings("=$A2+B$1+$C$3+Mine.C4", try shiftRefs(al, "=$A1+A$1+$C$3+Mine.B3", 1, 1));
 }

@@ -107,6 +107,11 @@ pub const LegendSheet = struct {
     /// The ranges references have named (`A1:C9`, `B:D`), in order of
     /// their IDs (from 0): two corner cells' IDs, or two tracks.
     ranges: std.ArrayList(core.grid.SavedRange) = .empty,
+    /// Bumped by every move of content (`moveCells`): the cells' places
+    /// changed with no row or column added or removed. Never saved.
+    moves: u32 = 0,
+
+    pub const unsaved = .{"moves"};
 
     /// Every row and column given its track (those new since the last
     /// time: rows appended, columns grown at the end, a file from before
@@ -212,6 +217,77 @@ pub const LegendSheet = struct {
                 } else slot.* = to;
             }
         }
+    }
+
+    /// The block from grid `row`, `col`, `rows` by `cols` moved so its
+    /// first cell is at `to_row`, `to_col` (cut and paste, an edge
+    /// dragged; Excel's rules, Mnemopyx 2026-12-12): its cells' content
+    /// moves whole (text, program, links), the cells it leaves are
+    /// emptied and those it lands on overwritten. References follow the
+    /// content: a reference to a moved cell names its new place, one to
+    /// a cell overwritten is `#REF!`, a range moved whole moves, a range
+    /// moved in part stays where it was. The grid grows to hold it.
+    pub fn moveCells(sh: *LegendSheet, al: Allocator, row: usize, col: usize, rows: usize, cols: usize, to_row: usize, to_col: usize) Allocator.Error!void {
+        if (rows == 0 or cols == 0 or (row == to_row and col == to_col)) return;
+        try sh.growTo(al, @max(row + rows, to_row + rows) - 1, @max(col + cols, to_col + cols) - 1);
+        try sh.ensureTracks(al);
+        for (sh.grid.items) |*r| try r.pad(al, sh.columnCount());
+        // Content taken out first (the blocks may overlap).
+        const n = rows * cols;
+        const taken = try al.alloc(Cell, n);
+        for (0..rows) |r| for (0..cols) |c| {
+            const cell = &sh.grid.items[row + r].cells.items[col + c];
+            taken[r * cols + c] = cell.*;
+            cell.* = .{};
+        };
+        for (0..rows) |r| for (0..cols) |c| {
+            sh.grid.items[to_row + r].cells.items[to_col + c] = taken[r * cols + c];
+        };
+        // The cell table: places by tracks, before and after.
+        const Pair = [2]u32;
+        const src = try al.alloc(Pair, n);
+        const dst = try al.alloc(Pair, n);
+        for (0..rows) |r| for (0..cols) |c| {
+            src[r * cols + c] = .{ sh.grid.items[row + r].track, sh.col_tracks.items[col + c] };
+            dst[r * cols + c] = .{ sh.grid.items[to_row + r].track, sh.col_tracks.items[to_col + c] };
+        };
+        const indexOf = struct {
+            fn f(list: []const Pair, p: Pair) ?usize {
+                for (list, 0..) |q, i| if (q[0] == p[0] and q[1] == p[1]) return i;
+                return null;
+            }
+        }.f;
+        // Ranges with a corner among the moved cells but not moved whole
+        // keep that corner where it was (Excel): noted now, given a cell
+        // at the old place once the table is moved.
+        const Fix = struct { range: usize, second: bool, at: Pair };
+        var fixes: std.ArrayList(Fix) = .empty;
+        for (sh.ranges.items, 0..) |rg, ri| {
+            if (rg.kind != .cells) continue;
+            const ids = [2]u32{ rg.a, rg.b };
+            var inside: [2]bool = undefined;
+            for (ids, 0..) |id, k| inside[k] = id > 0 and id <= sh.cell_tracks.items.len and indexOf(src, sh.cell_tracks.items[id - 1]) != null;
+            if (inside[0] == inside[1]) continue;
+            for (0..2) |k| if (inside[k]) try fixes.append(al, .{ .range = ri, .second = k == 1, .at = sh.cell_tracks.items[ids[k] - 1] });
+        }
+        // Each cell ID at a moved cell's place now names its new place;
+        // one at a place landed on (and not itself moved) is gone.
+        const moved_ids = try al.alloc(bool, sh.cell_tracks.items.len);
+        @memset(moved_ids, false);
+        for (sh.cell_tracks.items, 0..) |t, i| if (indexOf(src, t)) |k| {
+            moved_ids[i] = true;
+            sh.cell_tracks.items[i] = dst[k];
+        };
+        for (sh.cell_tracks.items, 0..) |*t, i| {
+            if (!moved_ids[i] and indexOf(dst, t.*) != null) t.* = .{ 0, 0 };
+        }
+        for (fixes.items) |f| {
+            try sh.cell_tracks.append(al, f.at);
+            const fresh: u32 = @intCast(sh.cell_tracks.items.len);
+            const rg = &sh.ranges.items[f.range];
+            if (f.second) rg.b = fresh else rg.a = fresh;
+        }
+        sh.moves +%= 1;
     }
 
     /// Its rows' tracks, in order (`ensureTracks` first), then those
@@ -459,8 +535,8 @@ pub const LegendSheet = struct {
 /// Cells merged into one (the owner, 2026-12-11): the block from grid row
 /// `row`, column `col` (A1 = 0, 0, as any cell), `rows` by `cols`,
 /// shown as one cell holding its first (top left) cell's content. The
-/// cells it covers keep their text, unshown (so unmerging gives it back;
-/// Excel drops it) and read as empty in formulas. Rows and columns by
+/// cells it covers are emptied when it is made, as Excel's merge deletes
+/// them (Mnemopyx, 2026-12-12); undo brings them back. Rows and columns by
 /// place, kept in step as rows and columns are added and removed.
 pub const CellMerge = struct {
     row: u32,
