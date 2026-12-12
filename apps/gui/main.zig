@@ -3873,7 +3873,7 @@ fn frame() !dvui.App.Result {
             } else if (std.mem.eql(u8, which, "sketch-fab")) {
                 samples.sample_fab = true;
                 samples.loadSketchPanelSample();
-            } else if (std.mem.eql(u8, which, "drawing-panel")) samples.loadDrawingPanelSample() else if (std.mem.eql(u8, which, "transforms")) samples.loadTransformsSample() else if (std.mem.eql(u8, which, "faults")) samples.loadFaultsSample() else if (std.mem.eql(u8, which, "array")) samples.loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
+            } else if (std.mem.eql(u8, which, "drawing-panel")) samples.loadDrawingPanelSample() else if (std.mem.eql(u8, which, "transforms")) samples.loadTransformsSample() else if (std.mem.eql(u8, which, "faults")) samples.loadFaultsSample() else if (std.mem.eql(u8, which, "sequence")) samples.loadSequenceSample() else if (std.mem.eql(u8, which, "array")) samples.loadArraySample() else if (std.mem.eql(u8, which, "sketch-space")) {
                 samples.sample_sketch_space = true;
             } else if (std.mem.eql(u8, which, "keycap-sketch") or std.mem.eql(u8, which, "keycap-tile")) {
                 openExample("examples/pc-keyboard.gnf");
@@ -19895,6 +19895,8 @@ fn tileProperties(id: TileId) !void {
     defer popGroup(saved_group);
     const t = doc.state.model.tileConst(id);
     propText("Designator", "{s}", .{t.designator}, 1);
+    // Its sequence number: its place in its track or grid (2026-12-12).
+    if (doc.state.model.tileSequence(id)) |seq| propText("Number", "{d} in {s}", .{ seq.n, seq.name }, 3);
     if (t.made) |md| if (doc.state.model.sheetIndex(md.sheet)) |si| {
         // A build sheet's piece: its sheet, row and copy.
         const sh = doc.state.model.sheets.items[si];
@@ -20166,6 +20168,57 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 @field(next.place.inset, side[1]) = v;
                 changed = true;
             }
+        }
+        // Its text from a sheet by each tile's number in its track or
+        // grid (2026-12-12): the sheet, tile 1's cell, and which way on.
+        {
+            const ar = dvui.currentWindow().arena();
+            const m = &doc.state.model;
+            var names: std.ArrayList([]const u8) = .empty;
+            names.append(ar, "the tile") catch return;
+            for (m.sheets.items) |sh| names.append(ar, std.fmt.allocPrint(ar, "sheet {s} by number", .{sh.name}) catch sh.name) catch return;
+            var choice: usize = 0;
+            if (tt.sequence) |sc| if (m.sheetIndex(sc.sheet)) |si| {
+                choice = si + 1;
+            };
+            const was = choice;
+            {
+                var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 11 });
+                defer row.deinit();
+                propName("Text from");
+                if (tdropdown(@src(), names.items, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = n + 11 })) if (choice != was) {
+                    next.sequence = if (choice == 0) null else .{
+                        .sheet = m.sheets.items[choice - 1].id,
+                        .row = if (tt.sequence) |sc| sc.row else 1,
+                        .col = if (tt.sequence) |sc| sc.col else 1,
+                        .advance = if (tt.sequence) |sc| sc.advance else .down,
+                    };
+                    changed = true;
+                };
+            }
+            if (tt.sequence) |sc| if (choice > 0) {
+                const letters = layout.model.Model.columnLetters(ar, sc.col) catch "";
+                const addr = std.fmt.allocPrint(ar, "{s}{d}", .{ letters, sc.row + 1 }) catch "";
+                if (textProp("Cell for tile 1", addr, n * 8 + 4)) |typed| {
+                    var up: [16]u8 = undefined;
+                    const t = std.mem.trim(u8, typed, " ");
+                    const u = std.ascii.upperString(up[0..@min(t.len, up.len)], t[0..@min(t.len, up.len)]);
+                    if (layout.model.sheet_calc_.address(m.sheets.items, 0, u)) |pl| {
+                        next.sequence.?.row = pl.r;
+                        next.sequence.?.col = pl.c;
+                        changed = true;
+                    } else tell("Not a cell address: a column's letters, then a row's number (B2). ");
+                }
+                var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 12 });
+                defer row.deinit();
+                propName("Next tile's cell");
+                const dirs = [_][]const u8{ "below", "to the right" };
+                var d: usize = @intFromEnum(sc.advance);
+                if (tdropdown(@src(), &dirs, .{ .choice = &d }, .{}, .{ .expand = .horizontal, .id_extra = n + 12 })) {
+                    next.sequence.?.advance = if (d == 0) .down else .right;
+                    changed = true;
+                }
+            };
         }
         if (changed) actM(mergeKey(.{ "proto track", id, tt.id }), .setPrototypeTrack, .{ id, tt.id, next }) catch {
             tell("That track cannot be set so. ");

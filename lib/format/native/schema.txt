@@ -1117,6 +1117,7 @@ model.TileTrack struct
   colour: ?root.Color
   cell: ?model.TableCell
   text: bytes
+  sequence: ?model.SequenceCell
 
 model.Major enum
   | row
@@ -1126,6 +1127,16 @@ model.TableCell struct
   table: id u32
   row: u32
   col: u32
+
+model.SequenceCell struct
+  sheet: id u32
+  row: u32
+  col: u32
+  advance: model.SequenceCell.Advance
+
+model.SequenceCell.Advance enum
+  | down
+  | right
 
 model.Expand struct
   horizontal: bool

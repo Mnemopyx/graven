@@ -1757,6 +1757,55 @@ pub fn loadFaultsSample() void {
     doc.state.view.fit = .{ .x0 = -5, .y0 = -5, .x1 = 75, .y1 = 45 };
 }
 
+/// GRAVEN_SAMPLE=sequence (the owner, 2026-12-12): tiles numbered by
+/// their place in a grid and in a track, their labels read from a
+/// worksheet by that number: tile n's "label" from B(n+1), its "word"
+/// from C(n+1). No column of cell addresses in the sheet.
+pub fn loadSequenceSample() void {
+    const m = &doc.state.model;
+    const pi = m.addPanel("Keypad", 70, 60) catch return;
+    const ws = m.addWorksheet("Labels", 3, 7) catch return;
+    const labels = [_][2][]const u8{ .{ "7", "seven" }, .{ "8", "eight" }, .{ "9", "nine" }, .{ "4", "four" }, .{ "5", "five" }, .{ "6", "six" } };
+    var edits: [labels.len * 2 + 2]layout.model.sheet_block_.Edit = undefined;
+    edits[0] = .{ .cell = .{ .row = 0, .col = 1, .text = "Label" } };
+    edits[1] = .{ .cell = .{ .row = 0, .col = 2, .text = "Word" } };
+    for (labels, 0..) |l, i| {
+        edits[2 + i * 2] = .{ .cell = .{ .row = @intCast(i + 1), .col = 1, .text = l[0] } };
+        edits[3 + i * 2] = .{ .cell = .{ .row = @intCast(i + 1), .col = 2, .text = l[1] } };
+    }
+    m.applySheetBlock(ws, &edits) catch return;
+    const style = m.addStyle("Key label", .{ .cap_height = 3 }) catch .none;
+    const small = m.addStyle("Key word", .{ .cap_height = 1.3 }) catch .none;
+    const p = m.addPrototype(.{
+        .name = "Button",
+        .body_inset = .{ .left = 0.5, .right = 0.5, .top = 0.5, .bottom = 0.5 },
+        .face_inset = .{ .left = 1, .right = 1, .top = 1, .bottom = 1 },
+        .tracks = &.{
+            .{ .name = "label", .style = style, .alignment = .centre, .place = .{ .inset = .{ .bottom = 4 } }, .sequence = .{ .sheet = ws, .row = 1, .col = 1 } },
+            .{ .name = "word", .style = small, .alignment = .centre, .place = .{ .inset = .{ .top = 7 } }, .sequence = .{ .sheet = ws, .row = 1, .col = 2 } },
+        },
+    }) catch return;
+    const g = m.addGrid(.{ .panel = pi }, .{ .x = 15, .y = 50 }, .{ .cols = 3, .rows = 2, .pitch_x = 14, .pitch_y = 14 }) catch return;
+    _ = m.addStamp(.{ .panel = pi }, g, .{ .name = "Buttons", .prototype = p, .w = 12, .h = 12 }) catch return;
+    _ = m.fillGrid(.{ .panel = pi }, g, 0) catch return;
+    // A track below: a blank after the first takes no number.
+    const ri = m.addRegion(.{ .panel = pi }, .{ .name = "Row1", .origin = .{ .x = 8, .y = 20 }, .w = 5, .h = 1, .pitch = 12, .kind = .track, .prototype = p }) catch return;
+    _ = m.insertTile(.{ .panel = pi }, ri, 0, p, 1) catch return;
+    _ = m.insertTile(.{ .panel = pi }, ri, 1, m.blankPrototype() catch return, 1) catch return;
+    _ = m.insertTile(.{ .panel = pi }, ri, 2, p, 1) catch return;
+    _ = m.insertTile(.{ .panel = pi }, ri, 3, p, 1) catch return;
+    m.syncSheets() catch {};
+    doc.hist.snapshot(m) catch {};
+    // The middle of the grid's second row chosen: its number shows.
+    doc.state.context = .{ .panel = pi };
+    for (m.panels.items[pi].grids.items[g].instances.items) |inst| if (inst.row == 1 and inst.col == 1) {
+        doc.state.context = .{ .tile = inst.tile };
+    };
+    // GRAVEN_SEQUENCE_PROTOTYPE: the prototype chosen instead (its tracks' sources).
+    if (platform.env("GRAVEN_SEQUENCE_PROTOTYPE") != null) doc.state.context = .{ .prototype = p };
+    doc.state.view.fit = .{ .x0 = -5, .y0 = -5, .x1 = 75, .y1 = 65 };
+}
+
 pub var sample_nameplate = false;
 
 /// A starter made by the samples' step this frame: kept in the project's

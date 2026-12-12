@@ -538,6 +538,33 @@ pub const TileTrack = struct {
     /// Text every piece shows here (a table's row label): set, no build
     /// sheet column fills it.
     text: []const u8 = "",
+    /// Its text from a sheet by the tile's sequence number (`Model.tileSequence`):
+    /// null for none.
+    sequence: ?SequenceCell = null,
+};
+
+/// Where a prototype track takes its text by its tile's sequence number
+/// (the owner, 2026-12-12): tiles placed in a track or a grid are numbered
+/// from 1 by their place in it (not a property of the tile), so tile `n`
+/// reads the cell `n - 1` cells on from `row`, `col` (the cell for tile 1,
+/// A1 = 0, 0) in the direction `advance`. No column of cell addresses is
+/// needed in the sheet.
+pub const SequenceCell = struct {
+    sheet: ObjectId = .none,
+    row: u32 = 0,
+    col: u32 = 0,
+    advance: Advance = .down,
+
+    pub const Advance = enum { down, right };
+
+    /// The grid cell tile number `n` (from 1) reads.
+    pub fn cellFor(sc: SequenceCell, n: u32) struct { row: u32, col: u32 } {
+        const k = n -| 1;
+        return switch (sc.advance) {
+            .down => .{ .row = sc.row + k, .col = sc.col },
+            .right => .{ .row = sc.row, .col = sc.col + k },
+        };
+    }
 };
 
 /// Where a track lies in a table: the table's ID, its row and column.
@@ -1157,7 +1184,7 @@ pub const MeasureUnit = struct {
 };
 const units_ = @import("zparades_constraint").units;
 const exprs_ = @import("zparades_constraint").exprs;
-const sheet_calc_ = @import("graven_sheet").calc;
+pub const sheet_calc_ = @import("graven_sheet").calc;
 const datasheets_ = @import("graven_sheet").builtins;
 const colour_ = @import("graven_colour");
 
@@ -7225,6 +7252,9 @@ pub const Model = struct {
     pub fn setTileTrackText(m: *Model, tile_id: TileId, track: ObjectId, text: []const u8) Error!void {
         if (m.tileIndex(tile_id) == null) return error.NoSuchTile;
         const tt = m.tileTrackOf(tile_id, track) orelse return error.NoSuchTrack;
+        if (m.sequenceCellOf(tile_id, track)) |c| {
+            return m.applySheetBlock(c.sheet, &.{.{ .cell = .{ .row = c.row, .col = c.col, .text = try m.a().dupe(u8, text) } }});
+        }
         if (m.sheetCellOf(tile_id, tt.name)) |c| {
             try m.sheets.items[c.sheet].dataRows()[c.row].setCell(m.a(), c.col, try m.a().dupe(u8, text));
             try m.syncSheets();
@@ -8089,6 +8119,7 @@ pub const Model = struct {
                     // or from the row it names (plan 7).
                     const back_tracks: []const TileTrack = if (m.backOf(t.id)) |bp| bp.tracks else &.{};
                     for ([_][]const TileTrack{ m.prototypeOf(t.id).tracks, back_tracks }) |list| for (list) |tt| {
+                        if (tt.sequence != null) continue;
                         const cell = m.rowCellNamed(si, ri, tt.name) orelse continue;
                         const now = try m.tileTrackText(al, t.id, tt.id);
                         defer al.free(now);
@@ -8107,6 +8138,7 @@ pub const Model = struct {
                     const text = if (ci < row.cells().len) row.cell(ci) else "";
                     for (near.items) |t| {
                         const track = m.tileTrackNamed(t, col) orelse continue;
+                        if (m.tileTrackOf(t, track).?.sequence != null) continue;
                         const gop = try done.getOrPut(al, .{ @backingInt(t), @backingInt(track) });
                         if (gop.found_existing) continue;
                         const now = try m.tileTrackText(al, t, track);
@@ -8115,6 +8147,113 @@ pub const Model = struct {
                     }
                 }
             }
+        }
+        try m.syncSequenceSlots();
+    }
+
+    // Sequence numbers ---------------------------------------------------
+
+    /// A tile's sequence number (the owner, 2026-12-12): its place, from 1,
+    /// among the tiles in its container, a track (in its content's order)
+    /// or a grid (in rows, then columns). Derived from where it is, never
+    /// stored on the tile. Spacers (blanks) take no number.
+    pub const TileSequence = struct { container: ObjectId, name: []const u8, n: u32 };
+
+    /// Tile `t`'s sequence number, or null where it is in no track or grid.
+    pub fn tileSequence(m: *const Model, t: TileId) ?TileSequence {
+        const al = m.arena.child_allocator;
+        var list: std.ArrayList(TileId) = .empty;
+        defer list.deinit(al);
+        for (0..m.parentCount()) |k| {
+            const pi = m.parentAt(k);
+            for (m.gridsIn(pi)) |g| {
+                list.clearRetainingCapacity();
+                m.sequenceOf(al, .{ .grid = g }, &list) catch return null;
+                if (std.mem.indexOfScalar(TileId, list.items, t)) |i| return .{ .container = g.id, .name = g.name, .n = @intCast(i + 1) };
+            }
+            for (m.regionsIn(pi), 0..) |r, ri| {
+                list.clearRetainingCapacity();
+                m.sequenceOf(al, .{ .track = .{ .parent = pi, .region = ri } }, &list) catch return null;
+                if (std.mem.indexOfScalar(TileId, list.items, t)) |i| return .{ .container = r.id, .name = r.name, .n = @intCast(i + 1) };
+            }
+        }
+        return null;
+    }
+
+    const SequenceContainer = union(enum) { grid: Grid, track: TrackRef };
+
+    /// The numbered tiles of a container in sequence order, into `out`.
+    fn sequenceOf(m: *const Model, al: Allocator, c: SequenceContainer, out: *std.ArrayList(TileId)) Allocator.Error!void {
+        const start = out.items.len;
+        switch (c) {
+            .grid => |g| try m.gridTiles(al, g, out),
+            .track => |tr| for (m.ownItems(tr.parent, tr.region)) |item| if (item.tileOf()) |t| {
+                if (m.tileIndex(t) != null and !m.tileConst(t).removed) try out.append(al, t);
+            },
+        }
+        // Spacers hold no content: they take no number.
+        var n = start;
+        for (out.items[start..]) |t| if (!m.prototypeOf(t).spacer) {
+            out.items[n] = t;
+            n += 1;
+        };
+        out.shrinkRetainingCapacity(n);
+    }
+
+    /// The text grid cell `row`, `col` of sheet `si` shows: a formula's
+    /// result, else its text.
+    fn sheetCellShown(m: *const Model, al: Allocator, si: usize, row: usize, col: usize) Allocator.Error![]const u8 {
+        var buf: [256]u8 = undefined;
+        if (m.sheetFormulaShown(si, row, col, &buf)) |s| return al.dupe(u8, s);
+        return al.dupe(u8, m.sheets.items[si].gridCell(row, col));
+    }
+
+    /// The sheet cell that drives slot `track` of tile `t` by its sequence
+    /// number, if the slot takes its text so.
+    pub fn sequenceCellOf(m: *const Model, t: TileId, track: ObjectId) ?struct { sheet: ObjectId, row: u32, col: u32 } {
+        const tt = m.tileTrackOf(t, track) orelse return null;
+        const sc = tt.sequence orelse return null;
+        if (m.sheetIndex(sc.sheet) == null) return null;
+        const seq = m.tileSequence(t) orelse return null;
+        const c = sc.cellFor(seq.n);
+        return .{ .sheet = sc.sheet, .row = c.row, .col = c.col };
+    }
+
+    /// Writes every slot that takes its text by sequence number: each
+    /// numbered tile's in every track and grid, from the cell its number
+    /// reads (past the sheet: empty).
+    fn syncSequenceSlots(m: *Model) Error!void {
+        const al = m.arena.child_allocator;
+        var list: std.ArrayList(TileId) = .empty;
+        defer list.deinit(al);
+        for (0..m.parentCount()) |k| {
+            const pi = m.parentAt(k);
+            for (m.gridsIn(pi)) |g| {
+                list.clearRetainingCapacity();
+                try m.sequenceOf(al, .{ .grid = g }, &list);
+                try m.writeSequenceSlots(al, list.items);
+            }
+            for (0..m.regionsIn(pi).len) |ri| {
+                list.clearRetainingCapacity();
+                try m.sequenceOf(al, .{ .track = .{ .parent = pi, .region = ri } }, &list);
+                try m.writeSequenceSlots(al, list.items);
+            }
+        }
+    }
+
+    fn writeSequenceSlots(m: *Model, al: Allocator, tiles: []const TileId) Error!void {
+        for (tiles, 1..) |t, n| {
+            const back_tracks: []const TileTrack = if (m.backOf(t)) |bp| bp.tracks else &.{};
+            for ([_][]const TileTrack{ m.prototypeOf(t).tracks, back_tracks }) |list| for (list) |tt| {
+                const sc = tt.sequence orelse continue;
+                const si = m.sheetIndex(sc.sheet) orelse continue;
+                const c = sc.cellFor(@intCast(n));
+                const text = try m.sheetCellShown(al, si, c.row, c.col);
+                defer al.free(text);
+                const now = try m.tileTrackText(al, t, tt.id);
+                defer al.free(now);
+                if (!std.mem.eql(u8, now, text)) try m.writeSlot(t, tt.id, text);
+            };
         }
     }
 
@@ -15536,6 +15675,63 @@ test "the sheet drives the slots: a cell sets them, an edit on the key sets the 
     try m.removeSheetColumn(id, 0);
     try m.setTileTrackText(fx.b, m.tileTrackNamed(fx.b, "top").?, "own");
     try std.testing.expectEqualStrings("ASIN", m.sheets.items[si].dataRows()[0].cell(0));
+}
+
+test "tiles are numbered by their place in a grid, and a slot reads its cell by that number" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const plate = try m.addPanel("Plate", 60, 30);
+    const ws = try m.addWorksheet("Labels", 3, 4);
+    // Labels in B2 down; C2 across.
+    try m.applySheetBlock(ws, &.{
+        .{ .cell = .{ .row = 1, .col = 1, .text = "one" } },
+        .{ .cell = .{ .row = 2, .col = 1, .text = "two" } },
+        .{ .cell = .{ .row = 3, .col = 1, .text = "three" } },
+        .{ .cell = .{ .row = 1, .col = 2, .text = "x" } },
+        .{ .cell = .{ .row = 1, .col = 3, .text = "y" } },
+    });
+    const p = try m.addPrototype(.{ .name = "cap", .tracks = &.{
+        .{ .name = "down", .sequence = .{ .sheet = ws, .row = 1, .col = 1 } },
+        .{ .name = "across", .sequence = .{ .sheet = ws, .row = 1, .col = 2, .advance = .right } },
+    } });
+    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 2, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
+    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
+    // Placed out of order: numbered by place (rows, then columns).
+    const c = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
+    const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
+    const b = try m.addInstance(.{ .panel = plate }, g, st, 1, 0);
+    try m.syncSheets();
+    try std.testing.expectEqual(@as(u32, 1), m.tileSequence(a).?.n);
+    try std.testing.expectEqual(@as(u32, 2), m.tileSequence(b).?.n);
+    try std.testing.expectEqual(@as(u32, 3), m.tileSequence(c).?.n);
+    inline for (.{ .{ a, "one", "x" }, .{ b, "two", "y" }, .{ c, "three", "" } }) |want| {
+        const d = try slotText(&m, want[0], "down");
+        defer std.testing.allocator.free(d);
+        try std.testing.expectEqualStrings(want[1], d);
+        const r = try slotText(&m, want[0], "across");
+        defer std.testing.allocator.free(r);
+        try std.testing.expectEqualStrings(want[2], r);
+    }
+    // Typed on the tile: its cell takes it.
+    try m.setTileTrackText(b, m.tileTrackNamed(b, "down").?, "TWO");
+    try std.testing.expectEqualStrings("TWO", m.sheets.items[m.sheetIndex(ws).?].gridCell(2, 1));
+    // A cell's formula: its result.
+    try m.applySheetBlock(ws, &.{.{ .cell = .{ .row = 3, .col = 1, .text = "=1+2" } }});
+    const f = try slotText(&m, c, "down");
+    defer std.testing.allocator.free(f);
+    try std.testing.expectEqualStrings("3", f);
+    // A track: in its content's order, a blank taking no number.
+    const ri = try m.addRegion(.{ .panel = plate }, .{ .name = "Row1", .origin = .{ .x = 5, .y = 28 }, .w = 4, .h = 1, .pitch = 10, .kind = .track, .prototype = p });
+    const t1 = try m.insertTile(.{ .panel = plate }, ri, 0, p, 1);
+    _ = try m.insertTile(.{ .panel = plate }, ri, 1, try m.blankPrototype(), 1);
+    const t2 = try m.insertTile(.{ .panel = plate }, ri, 2, p, 1);
+    try m.syncSheets();
+    try std.testing.expectEqual(@as(u32, 1), m.tileSequence(t1).?.n);
+    try std.testing.expectEqual(@as(u32, 2), m.tileSequence(t2).?.n);
+    const r2 = try slotText(&m, t2, "down");
+    defer std.testing.allocator.free(r2);
+    try std.testing.expectEqualStrings("TWO", r2);
 }
 
 test "a sheet's problems: rows naming no key, columns no key has" {
