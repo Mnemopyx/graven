@@ -57,6 +57,9 @@ pub var sheet_seen_ctx: u64 = 0;
 /// it takes it only once; cleared when the sheet stops being active.
 pub var sheet_focus_for: u64 = 0;
 
+/// Enter pressed in the input line: the grid takes the keyboard back.
+pub var line_done: bool = false;
+
 /// `sheet_focus_for`'s value once the sheet itself has the keyboard
 /// (display mode).
 const sheet_display_focus: u64 = std.math.maxInt(u64);
@@ -357,7 +360,8 @@ pub fn sheetView(v: u8) void {
     const focused = dvui.focusedWidgetId();
     const in_editor = (if (sheet_editor_id) |eid| focused == eid else false) or (if (sheet_line_id) |lid| focused == lid else false);
     const on_sheet = focused == grid.data().id;
-    if (active and edit.draft == null and sheet_focus_for != sheet_display_focus and !(if (sheet_line_id) |lid| focused == lid else false)) {
+    if (active and edit.draft == null and sheet_focus_for != sheet_display_focus and (line_done or !(if (sheet_line_id) |lid| focused == lid else false))) {
+        line_done = false;
         // The keyboard, once (not every frame, which would take it from
         // a menu or a field elsewhere).
         sheet_focus_for = sheet_display_focus;
