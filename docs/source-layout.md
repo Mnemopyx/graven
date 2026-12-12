@@ -26,7 +26,7 @@ zparades (`zparades`, `zparades_constraint`, `zparades_sketch`, `zparades_occt`)
 | `lib/platform` | graven_platform | OS differences, per-user folders |
 | `lib/config` | graven_config | the config (its TOML reader is `lib/format/toml`) |
 | `lib/testdata` | graven_testdata | test fonts, extension CSVs for tests |
-| `lib/core` *(new)* | graven_core | `ObjectId`, `Source` (where content was imported from): what every model shares |
+| `lib/core` *(new)* | graven_core | `ObjectId`, `Source` (where content was imported from): what every model shares; the grid sheets (and later tracks and grids of tiles) stand on (`axis.zig` a counted B+ tree of track IDs, `grid.zig` cells by ID, placements with spans, ranges, structural edits and moves, step/edge/find) and `refs.zig`, the references formulas hold into a project's grids: zliveval's reference provider (Mnemopyx, 2026-12-12: everything new for grids and references goes here; it imports zliveval and nothing of Graven) |
 | `lib/colour` *(new)* | graven_colour | `Color` (sRGB), CSS Color 4 values, Lab, named colours; `data/css-named-colours.csv` (was `lib/layout/colour.zig`, `art.Color`, `lib/layout/sheets/`) |
 | `lib/sheet` *(new)* | graven_sheet | the sheet model: `model.zig` (grid, rows, merges, column formats), `style.zig`, `block.zig`, `calc.zig` (formulas over a set of sheets, zliveval), `builtins.zig` (built-in sheets, was `datasheets.zig`) |
 | `lib/geom` | graven_geom | geometry over zparades' curves, snapping, MSDF, stroke font |
