@@ -89,6 +89,9 @@ pub const Kind = enum {
     alignment,
     /// A whole number, 0 to 12.
     count,
+    /// A size in points (1/72 in), `pt` optional: `72` or `72pt`, more
+    /// than 0, at most 2000.
+    size,
 };
 
 pub const Known = struct { key: []const u8, kind: Kind, about: []const u8 };
@@ -100,6 +103,8 @@ pub const known = [_]Known{
     .{ .key = "weight", .kind = .weight, .about = "the text's weight" },
     .{ .key = "align", .kind = .alignment, .about = "the text's place across the cell" },
     .{ .key = "decimals", .kind = .count, .about = "figures after the point in a value" },
+    .{ .key = "width", .kind = .size, .about = "a column's width, in points" },
+    .{ .key = "height", .kind = .size, .about = "a row's height, in points" },
 };
 
 pub fn knownKey(key: []const u8) ?Known {
@@ -119,7 +124,14 @@ pub fn accepts(key: []const u8, value: []const u8) bool {
         .weight => readWeight(v) != null,
         .alignment => readAlignment(v) != null,
         .count => readCount(v) != null,
+        .size => readSize(v) != null,
     };
+}
+
+fn readSize(v: []const u8) ?f32 {
+    const t = std.mem.trim(u8, if (std.mem.endsWith(u8, v, "pt")) v[0 .. v.len - 2] else v, " ");
+    const x = std.fmt.parseFloat(f32, t) catch return null;
+    return if (x > 0 and x <= 2000) x else null;
 }
 
 fn readWeight(v: []const u8) ?bool {
@@ -199,6 +211,17 @@ pub const Style = struct {
 
     pub fn decimals(s: *const Style, row: usize, col: usize) ?u8 {
         return readCount(std.mem.trim(u8, s.get(row, col, "decimals") orelse return null, " "));
+    }
+
+    /// Column `col`'s width in points, if styled (a `width` property on
+    /// the column, or on the sheet).
+    pub fn width(s: *const Style, col: usize) ?f32 {
+        return readSize(std.mem.trim(u8, s.get(0, col, "width") orelse return null, " "));
+    }
+
+    /// Row `row`'s height in points, if styled.
+    pub fn height(s: *const Style, row: usize) ?f32 {
+        return readSize(std.mem.trim(u8, s.get(row, 0, "height") orelse return null, " "));
     }
 };
 

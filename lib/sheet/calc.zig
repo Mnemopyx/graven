@@ -408,3 +408,86 @@ pub fn shown(m: Sheets, calc: ?*Calc, sheet: usize, row: usize, col: usize, buf:
         },
     };
 }
+
+/// Formula `text` copied `dr` rows and `dc` columns away (fill, paste):
+/// each cell address in it (`B3`) moved with it, as a spreadsheet moves
+/// relative references; one moved off the sheet's top or left becomes
+/// `#REF!`. Text in quotes and names (`M3.Pitch`, `SUM`) stay. Text that
+/// is not a formula is returned as it is.
+pub fn shiftRefs(al: Allocator, text: []const u8, dr: i64, dc: i64) Allocator.Error![]const u8 {
+    if (!isFormula(text) or (dr == 0 and dc == 0)) return text;
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < text.len) {
+        const ch = text[i];
+        if (ch == '"') {
+            const end = if (std.mem.indexOfScalarPos(u8, text, i + 1, '"')) |k| k + 1 else text.len;
+            try out.appendSlice(al, text[i..end]);
+            i = end;
+            continue;
+        }
+        const word = std.ascii.isAlphanumeric(ch) or ch == '_' or ch == '.';
+        if (!word) {
+            try out.append(al, ch);
+            i += 1;
+            continue;
+        }
+        var j = i;
+        while (j < text.len and (std.ascii.isAlphanumeric(text[j]) or text[j] == '_' or text[j] == '.')) j += 1;
+        const tok = text[i..j];
+        // A function's name (followed by a bracket) or a dotted name is
+        // no address.
+        const call = j < text.len and text[j] == '(';
+        if (!call and std.mem.indexOfScalar(u8, tok, '.') == null) if (splitAddress(tok)) |ad| {
+            const r = @as(i64, ad.row) + dr;
+            const c = @as(i64, ad.col) + dc;
+            if (r < 0 or c < 0) {
+                try out.appendSlice(al, "#REF!");
+            } else {
+                try appendLetters(al, &out, @intCast(c));
+                try out.print(al, "{d}", .{r + 1});
+            }
+            i = j;
+            continue;
+        };
+        try out.appendSlice(al, tok);
+        i = j;
+    }
+    return out.items;
+}
+
+/// `B3` as grid row and column (2, 1); null for anything else.
+fn splitAddress(tok: []const u8) ?struct { row: u32, col: u32 } {
+    var i: usize = 0;
+    var col: u32 = 0;
+    while (i < tok.len and std.ascii.isUpper(tok[i])) : (i += 1) col = col * 26 + (tok[i] - 'A' + 1);
+    if (i == 0 or i > 3 or i == tok.len) return null;
+    for (tok[i..]) |d| if (!std.ascii.isDigit(d)) return null;
+    const row = std.fmt.parseInt(u32, tok[i..], 10) catch return null;
+    if (row < 1) return null;
+    return .{ .row = row - 1, .col = col - 1 };
+}
+
+fn appendLetters(al: Allocator, out: *std.ArrayList(u8), col: usize) Allocator.Error!void {
+    var buf: [8]u8 = undefined;
+    var k: usize = buf.len;
+    var n = col + 1;
+    while (n > 0) {
+        n -= 1;
+        k -= 1;
+        buf[k] = 'A' + @as(u8, @intCast(n % 26));
+        n /= 26;
+    }
+    try out.appendSlice(al, buf[k..]);
+}
+
+test "a formula filled or pasted elsewhere: its addresses move with it" {
+    var a = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer a.deinit();
+    const al = a.allocator();
+    try std.testing.expectEqualStrings("=A2*2", try shiftRefs(al, "=A1*2", 1, 0));
+    try std.testing.expectEqualStrings("=SUM(B2:B4)+M3.Pitch", try shiftRefs(al, "=SUM(A2:A4)+M3.Pitch", 0, 1));
+    try std.testing.expectEqualStrings("=#REF!+\"A1\"", try shiftRefs(al, "=A1+\"A1\"", -1, 0));
+    try std.testing.expectEqualStrings("=AA1", try shiftRefs(al, "=Z1", 0, 1));
+    try std.testing.expectEqualStrings("plain A1", try shiftRefs(al, "plain A1", 1, 1));
+}

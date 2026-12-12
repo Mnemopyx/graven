@@ -133,7 +133,6 @@ const Parked = struct {
     chosen_view_layer: @TypeOf(chosen_view_layer),
     open_texts_sheet: @TypeOf(open_texts_sheet),
     sheet_sel: @TypeOf(sheet_sel),
-    sheet_name_edit: @TypeOf(sheet_name_edit),
     border_pending: @TypeOf(border_pending),
     lay_flash: @TypeOf(lay_flash),
     level_trail: @TypeOf(level_trail),
@@ -373,9 +372,6 @@ pub var preview_steps: usize = 0;
 /// as a spreadsheet counts); `anchor`: the other corner of a block of
 /// cells selected (Shift+click, Shift+arrows).
 pub var sheet_sel: struct { sheet: layout.model.ObjectId = .none, row: usize = 0, col: usize = 0, anchor: ?[2]usize = null } = .{};
-
-/// A row's name being typed (column A, by grid row), kept until done.
-pub var sheet_name_edit: ?struct { sheet: layout.model.ObjectId, row: usize, text: [128]u8 = undefined, len: usize = 0 } = null;
 
 pub var open_texts_sheet: ?layout.model.ObjectId = null;
 

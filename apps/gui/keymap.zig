@@ -118,17 +118,32 @@ pub const action_defs = [_]A{
     // A paged context's pages: arg 0 one page, 1 to the first or last.
     .{ .name = "views.page-prev", .repeat = true, .param = .int },
     .{ .name = "views.page-next", .repeat = true, .param = .int },
-    // To the cell above (0), below (1), after (2) or before (3).
+    // To the cell above (0), below (1), after (2) or before (3); 4 column
+    // A, 5 A1, 6 the last cell used, 7 and 8 a page up and down, 9 Enter
+    // (down, back to where a run of Tabs began), 10 Shift+Enter, 11 Tab,
+    // 12 Shift+Tab (sheet_view.sheetMove).
     .{ .name = "sheet.move", .repeat = true, .param = .int },
+    // To the edge of the data up (0), down (1), right (2), left (3).
+    .{ .name = "sheet.jump", .repeat = true, .param = .int },
+    // While editing, Left (3) and Right (2): the next cell when the edit
+    // began by typing over the cell, else the caret's.
+    .{ .name = "sheet.edit.arrow", .repeat = true, .param = .int },
+    // Copy, cut, paste; fill down (0) or right (1); every cell.
+    .{ .name = "sheet.copy" },
+    .{ .name = "sheet.cut" },
+    .{ .name = "sheet.paste" },
+    .{ .name = "sheet.fill", .param = .int },
+    .{ .name = "sheet.select-all" },
     // The block selected grown or shrunk a cell up (0), down (1), right
     // (2) or left (3); merging it (0: into one, 1: each row on its own;
     // a merged cell chosen: unmerged).
     .{ .name = "sheet.extend", .repeat = true, .param = .int },
     .{ .name = "sheet.merge", .param = .int },
-    // The block selected emptied, one step (the sheets' controller).
-    .{ .name = "sheet.clear" },
+    // The block selected emptied, one step (the sheets' controller); arg
+    // 1 (Backspace): then the cell edited afresh.
+    .{ .name = "sheet.clear", .param = .int },
     // The selected cell's edit mode (its markup), and back to display mode
-    // (the glyphics it sets).
+    // (the glyphics it sets), dropping what was typed.
     .{ .name = "sheet.edit" },
     .{ .name = "sheet.edit.leave" },
     // The pane layouts (layouts.zig): the next one, the panes as they are
@@ -497,23 +512,47 @@ pub const binds = [_]B{
     .{ .mode = "sheet", .chord = "down", .action = "sheet.move", .arg = 1 },
     .{ .mode = "sheet", .chord = "right", .action = "sheet.move", .arg = 2 },
     .{ .mode = "sheet", .chord = "left", .action = "sheet.move", .arg = 3 },
-    .{ .mode = "sheet", .chord = "tab", .action = "sheet.move", .arg = 2 },
-    .{ .mode = "sheet", .chord = "shift+tab", .action = "sheet.move", .arg = 3 },
+    .{ .mode = "sheet", .chord = "home", .action = "sheet.move", .arg = 4 },
+    .{ .mode = "sheet", .chord = "primary+home", .action = "sheet.move", .arg = 5 },
+    .{ .mode = "sheet", .chord = "primary+end", .action = "sheet.move", .arg = 6 },
+    .{ .mode = "sheet", .chord = "page_up", .action = "sheet.move", .arg = 7 },
+    .{ .mode = "sheet", .chord = "page_down", .action = "sheet.move", .arg = 8 },
+    .{ .mode = "sheet", .chord = "enter", .action = "sheet.move", .arg = 9 },
+    .{ .mode = "sheet", .chord = "shift+enter", .action = "sheet.move", .arg = 10 },
+    .{ .mode = "sheet", .chord = "tab", .action = "sheet.move", .arg = 11 },
+    .{ .mode = "sheet", .chord = "shift+tab", .action = "sheet.move", .arg = 12 },
+    .{ .mode = "sheet", .chord = "primary+up", .action = "sheet.jump", .arg = 0 },
+    .{ .mode = "sheet", .chord = "primary+down", .action = "sheet.jump", .arg = 1 },
+    .{ .mode = "sheet", .chord = "primary+right", .action = "sheet.jump", .arg = 2 },
+    .{ .mode = "sheet", .chord = "primary+left", .action = "sheet.jump", .arg = 3 },
     .{ .mode = "sheet", .chord = "shift+up", .action = "sheet.extend", .arg = 0 },
     .{ .mode = "sheet", .chord = "shift+down", .action = "sheet.extend", .arg = 1 },
     .{ .mode = "sheet", .chord = "shift+right", .action = "sheet.extend", .arg = 2 },
     .{ .mode = "sheet", .chord = "shift+left", .action = "sheet.extend", .arg = 3 },
+    .{ .mode = "sheet", .chord = "primary+shift+up", .action = "sheet.extend", .arg = 4 },
+    .{ .mode = "sheet", .chord = "primary+shift+down", .action = "sheet.extend", .arg = 5 },
+    .{ .mode = "sheet", .chord = "primary+shift+right", .action = "sheet.extend", .arg = 6 },
+    .{ .mode = "sheet", .chord = "primary+shift+left", .action = "sheet.extend", .arg = 7 },
+    .{ .mode = "sheet", .chord = "shift+home", .action = "sheet.extend", .arg = 8 },
     .{ .mode = "sheet", .chord = "primary+m", .action = "sheet.merge", .arg = 0 },
     .{ .mode = "sheet", .chord = "primary+shift+m", .action = "sheet.merge", .arg = 1 },
-    .{ .mode = "sheet", .chord = "enter", .action = "sheet.edit" },
-    .{ .mode = "sheet", .chord = "delete", .action = "sheet.clear" },
-    .{ .mode = "sheet", .chord = "backspace", .action = "sheet.clear" },
     .{ .mode = "sheet", .chord = "f2", .action = "sheet.edit" },
+    .{ .mode = "sheet", .chord = "delete", .action = "sheet.clear", .arg = 0 },
+    .{ .mode = "sheet", .chord = "backspace", .action = "sheet.clear", .arg = 1 },
+    .{ .mode = "sheet", .chord = "primary+c", .action = "sheet.copy" },
+    .{ .mode = "sheet", .chord = "primary+x", .action = "sheet.cut" },
+    .{ .mode = "sheet", .chord = "primary+v", .action = "sheet.paste" },
+    .{ .mode = "sheet", .chord = "primary+d", .action = "sheet.fill", .arg = 0 },
+    .{ .mode = "sheet", .chord = "primary+r", .action = "sheet.fill", .arg = 1 },
+    .{ .mode = "sheet", .chord = "primary+a", .action = "sheet.select-all" },
     .{ .mode = "sheet.edit", .chord = "up", .action = "sheet.move", .arg = 0 },
     .{ .mode = "sheet.edit", .chord = "down", .action = "sheet.move", .arg = 1 },
-    .{ .mode = "sheet.edit", .chord = "enter", .action = "sheet.move", .arg = 1 },
-    .{ .mode = "sheet.edit", .chord = "tab", .action = "sheet.move", .arg = 2 },
-    .{ .mode = "sheet.edit", .chord = "shift+tab", .action = "sheet.move", .arg = 3 },
+    .{ .mode = "sheet.edit", .chord = "right", .action = "sheet.edit.arrow", .arg = 2 },
+    .{ .mode = "sheet.edit", .chord = "left", .action = "sheet.edit.arrow", .arg = 3 },
+    .{ .mode = "sheet.edit", .chord = "enter", .action = "sheet.move", .arg = 9 },
+    .{ .mode = "sheet.edit", .chord = "shift+enter", .action = "sheet.move", .arg = 10 },
+    .{ .mode = "sheet.edit", .chord = "tab", .action = "sheet.move", .arg = 11 },
+    .{ .mode = "sheet.edit", .chord = "shift+tab", .action = "sheet.move", .arg = 12 },
     .{ .mode = "sheet.edit", .chord = "escape", .action = "sheet.edit.leave" },
     .{ .mode = "global", .chord = "primary+shift+tab", .action = "views.next", .arg = 1 },
     .{ .mode = "global", .chord = "primary+o", .action = "file.open" },
