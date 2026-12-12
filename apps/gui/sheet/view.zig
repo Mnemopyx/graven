@@ -799,7 +799,7 @@ fn cellContent(si: usize, sh: *const layout.model.LegendSheet, r: usize, c: usiz
         const inner: dvui.Rect.Physical = .{ .x = cr.x + 4 * s, .y = cr.y, .w = @max(0, cr.w - 8 * s), .h = cr.h };
         const prev = dvui.clip(cr);
         defer dvui.clipSet(prev);
-        if (drawCellMarkup(inner, 0, cell_font.lineHeight() * 0.55 * s, sheetCellStyle(si, r - 1, c), text_in, ink)) return;
+        if (drawCellMixed(font, inner, s, cell_font.lineHeight() * 0.55 * s, sheetCellStyle(si, r - 1, c), text_in, ink)) return;
     }
     var ub: [256]u8 = undefined;
     const text = if (r > 0 and sh.data and text_in[0] != '=') unescaped(&ub, text_in) else text_in;
@@ -911,6 +911,92 @@ fn sheetCellStyle(si: usize, row: usize, col: usize) layout.model.StyleId {
         for (m.prototypeOf(t).tracks) |tt| if (tt.id == track) return tt.style;
     };
     return .none;
+}
+
+/// A data sheet's cell mixing text and markup, on one line in `rect`: its
+/// plain text in the cell's own font, as any cell's (the owner,
+/// 2026-12-12: not the legend style's face), its math between dollars and
+/// its commands set by glyphic in `style` on the same baseline, at cap
+/// height `cap_px`. False when a piece cannot be set.
+fn drawCellMixed(font: dvui.Font, rect: dvui.Rect.Physical, s: f32, cap_px: f32, style: layout.model.StyleId, text: []const u8, ink: dvui.Color) bool {
+    const labels = if (doc.state.labels) |*l| l else return false;
+    const st = labels.context(style) orelse return false;
+    if (!(st.cap_height > 0)) return false;
+    const gs: f64 = cap_px / st.cap_height;
+    // Pieces: [from, to) and whether glyphic sets it.
+    var pieces: [32]struct { a: usize, b: usize, set: bool } = undefined;
+    var n: usize = 0;
+    var i: usize = 0;
+    var start: usize = 0;
+    while (i < text.len) : (i += 1) {
+        if (text[i] == '\\') {
+            i += 1;
+            continue;
+        }
+        if (text[i] != '$') continue;
+        // The closing dollar.
+        var j = i + 1;
+        while (j < text.len and !(text[j] == '$' and text[j - 1] != '\\')) : (j += 1) {}
+        if (j >= text.len) break;
+        if (n + 2 > pieces.len) return false;
+        if (i > start) {
+            pieces[n] = .{ .a = start, .b = i, .set = hasCommand(text[start..i]) };
+            n += 1;
+        }
+        pieces[n] = .{ .a = i, .b = j + 1, .set = true };
+        n += 1;
+        start = j + 1;
+        i = j;
+    }
+    if (start < text.len) {
+        if (n + 1 > pieces.len) return false;
+        pieces[n] = .{ .a = start, .b = text.len, .set = hasCommand(text[start..]) };
+        n += 1;
+    }
+    for (pieces[0..n]) |p| if (p.set) {
+        var mb: [256]u8 = undefined;
+        _ = (labels.line(style, emptyBase(&mb, text[p.a..p.b])) catch return false) orelse return false;
+    };
+    var asc: f32 = 0;
+    const lh = font.textSizeEx("Xg", .{ .ascent_out = &asc }).h;
+    const top = rect.y + (rect.h - lh * s) / 2;
+    const base = top + asc * s;
+    var x = rect.x;
+    const prev = dvui.clip(rect);
+    defer dvui.clipSet(prev);
+    for (pieces[0..n]) |p| {
+        const t = text[p.a..p.b];
+        if (!p.set) {
+            var ub: [256]u8 = undefined;
+            const u = unescaped(&ub, t);
+            dvui.renderText(.{ .font = font, .text = u, .rs = .{ .r = rect, .s = s }, .p = .{ .x = x, .y = top }, .color = ink }) catch {};
+            x += font.textSize(u).w * s;
+            continue;
+        }
+        var mb: [256]u8 = undefined;
+        const r = (labels.line(style, emptyBase(&mb, t)) catch return false) orelse return false;
+        const d = r.design;
+        const fr: canvas_paint.PxFrame = .{ .ox = x - d.x0 * gs, .oy = base, .s = gs };
+        const from_atlas = canvas_paint.drawRenderGlyphs(rect, r, fr, ink);
+        const flat = doc.state.flat.getWith(r, app.faceTable(), from_atlas) catch &.{};
+        for (flat) |piece| {
+            const color: dvui.Color = switch (piece.kind) {
+                .ink => ink,
+                .faint => ink.opacity(0.35),
+                .placeholder => app.colors.select.opacity(0.7),
+            };
+            canvas_paint.fillRegionIn(piece.region, fr, .{ .flat = color });
+        }
+        x += @floatCast((d.x1 - d.x0) * gs);
+    }
+    return true;
+}
+
+/// Math opening on a script (`$^{-1}$`, after text in a cell) with an
+/// empty base before it, as TeX sets it, not a placeholder.
+fn emptyBase(buf: []u8, t: []const u8) []const u8 {
+    if (!(t.len > 2 and t.len + 2 <= buf.len and t[0] == '$' and (t[1] == '^' or t[1] == '_'))) return t;
+    return std.fmt.bufPrint(buf, "$\u{200B}{s}", .{t[1..]}) catch t;
 }
 
 /// Draws legend markup `markup` in style `style` as the canvas does (the
