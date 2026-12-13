@@ -31,10 +31,10 @@ pub fn Actions(comptime Seq: type) type {
 
         pub const Error = Seq.Error;
 
-        /// Carries out `act` on `s`. With `inverse`, appends the actions
-        /// that undo it (applied in order); slices in them are made in
-        /// `a`. Refused whole: nothing changed, nothing appended.
-        pub fn apply(s: *Seq, act: Action, a: Allocator, inverse: ?*std.ArrayList(Action)) Error!void {
+        /// Carries out `act` on `s`, whose memory is `gpa`'s (the
+        /// allocator it was made with). With `inverse`, appends the
+        /// actions that undo it (applied in order), made in `a`. Refused whole: nothing changed, nothing appended.
+        pub fn apply(s: *Seq, gpa: Allocator, act: Action, a: Allocator, inverse: ?*std.ArrayList(Action)) Error!void {
             const undo: ?Action = if (inverse != null) switch (act) {
                 .insert => |x| .{ .remove = .{ .at = x.at, .n = @intCast(x.ids.len) } },
                 .remove => |x| blk: {
@@ -46,9 +46,9 @@ pub fn Actions(comptime Seq: type) type {
                 .move => |x| .{ .move = .{ .from = x.to, .n = x.n, .to = x.from } },
             } else null;
             switch (act) {
-                .insert => |x| try s.insert(x.at, x.ids),
-                .remove => |x| try s.remove(x.at, x.n),
-                .move => |x| try s.move(x.from, x.n, x.to),
+                .insert => |x| try s.insert(gpa, x.at, x.ids),
+                .remove => |x| try s.remove(gpa, x.at, x.n),
+                .move => |x| try s.move(gpa, x.from, x.n, x.to),
             }
             if (inverse) |list| try list.append(a, undo.?);
         }

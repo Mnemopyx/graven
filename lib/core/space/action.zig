@@ -44,17 +44,17 @@ pub fn Actions(comptime S: type) type {
 
         /// Carries out `act` on `s`. With `inverse`, appends the action
         /// that undoes it; slices in it are made in `a`. Refused whole.
-        pub fn apply(s: *S, act: Action, a: Allocator, inverse: ?*std.ArrayList(Action)) Error!void {
+        pub fn apply(s: *S, gpa: Allocator, act: Action, a: Allocator, inverse: ?*std.ArrayList(Action)) Error!void {
             const undo: ?Action = if (inverse != null) try undoOf(s, act, a) else null;
             switch (act) {
-                .create_space => |x| try s.createSpace(x.id, .initMany(x.admits)),
-                .destroy_space => |x| try s.destroySpace(x.id),
-                .add_layer => |x| try s.addLayer(x.space, x.at, x.layer),
-                .remove_layer => |x| try s.removeLayer(x.layer),
-                .move_layer => |x| try s.moveLayer(x.layer, x.to),
-                .add => |x| try s.add(x.layer, x.at, x.object, x.kind),
-                .remove => |x| try s.remove(x.object),
-                .move => |x| try s.move(x.object, x.layer, x.at),
+                .create_space => |x| try s.createSpace(gpa, x.id, .initMany(x.admits)),
+                .destroy_space => |x| try s.destroySpace(gpa, x.id),
+                .add_layer => |x| try s.addLayer(gpa, x.space, x.at, x.layer),
+                .remove_layer => |x| try s.removeLayer(gpa, x.layer),
+                .move_layer => |x| try s.moveLayer(gpa, x.layer, x.to),
+                .add => |x| try s.add(gpa, x.layer, x.at, x.object, x.kind),
+                .remove => |x| try s.remove(gpa, x.object),
+                .move => |x| try s.move(gpa, x.object, x.layer, x.at),
             }
             if (inverse) |list| try list.append(a, undo.?);
         }
@@ -137,33 +137,34 @@ const TestKind = enum(u8) { panel, text, grid, sketch };
 
 test "spaces: layers, nesting, admission" {
     const S = @import("model.zig").Spaces(TestKind);
-    var s = try S.init(testing.allocator);
-    defer s.deinit();
+    const gpa = testing.allocator;
+    var s = try S.init(gpa);
+    defer s.deinit(gpa);
     var ids: [6]Id = undefined;
     Id.generateInto(testing.io, &ids);
     const canvas, const panel, const base, const top, const label, const inner = ids;
-    try s.createSpace(canvas, .initMany(&.{ .panel, .text, .grid }));
-    try s.createSpace(panel, .initMany(&.{ .text, .panel }));
-    try s.addLayer(canvas, 0, base);
-    try s.addLayer(canvas, 1, top);
-    try s.add(base, 0, panel, .panel);
-    try s.add(top, 0, label, .text);
+    try s.createSpace(gpa, canvas, .initMany(&.{ .panel, .text, .grid }));
+    try s.createSpace(gpa, panel, .initMany(&.{ .text, .panel }));
+    try s.addLayer(gpa, canvas, 0, base);
+    try s.addLayer(gpa, canvas, 1, top);
+    try s.add(gpa, base, 0, panel, .panel);
+    try s.add(gpa, top, 0, label, .text);
     try testing.expectEqual(canvas, s.spaceOf(panel).?);
     try testing.expect(s.within(panel, canvas));
     // Not admitted; a space inside itself.
-    try testing.expectError(error.NotAdmitted, s.add(top, 0, Id.generate(testing.io), .sketch));
-    try s.addLayer(panel, 0, inner);
-    try testing.expectError(error.NotAdmitted, s.add(inner, 0, canvas, .grid));
-    try testing.expectError(error.Cycle, s.add(inner, 0, canvas, .panel));
-    try testing.expectError(error.Cycle, s.move(panel, inner, 0));
+    try testing.expectError(error.NotAdmitted, s.add(gpa, top, 0, Id.generate(testing.io), .sketch));
+    try s.addLayer(gpa, panel, 0, inner);
+    try testing.expectError(error.NotAdmitted, s.add(gpa, inner, 0, canvas, .grid));
+    try testing.expectError(error.Cycle, s.add(gpa, inner, 0, canvas, .panel));
+    try testing.expectError(error.Cycle, s.move(gpa, panel, inner, 0));
     // The label moved into the panel; layers reordered.
-    try s.move(label, inner, 0);
+    try s.move(gpa, label, inner, 0);
     try testing.expectEqual(panel, s.spaceOf(label).?);
     try testing.expect(s.within(label, canvas));
-    try s.moveLayer(top, 0);
+    try s.moveLayer(gpa, top, 0);
     try testing.expectEqual(top, s.layersOf(canvas).?.at(0));
-    try testing.expectError(error.NotEmpty, s.removeLayer(base));
-    try testing.expectError(error.Contained, s.destroySpace(panel));
+    try testing.expectError(error.NotEmpty, s.removeLayer(gpa, base));
+    try testing.expectError(error.Contained, s.destroySpace(gpa, panel));
     try s.verify();
 }
 

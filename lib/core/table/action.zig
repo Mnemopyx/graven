@@ -49,21 +49,21 @@ pub fn Actions(comptime G: type) type {
 
         pub const Error = G.Error;
 
-        /// Carries out `act` on `g`. With `inverse`, appends the actions
-        /// that undo it (applied in order); slices in them are made in
-        /// `a`. Refused whole: nothing changed, nothing appended.
-        pub fn apply(g: *G, act: Action, a: Allocator, inverse: ?*std.ArrayList(Action)) Error!void {
+        /// Carries out `act` on `g`, whose memory is `gpa`'s. With
+        /// `inverse`, appends the actions that undo it (applied in
+        /// order), made in `a`. Refused whole: nothing changed, nothing appended.
+        pub fn apply(g: *G, gpa: Allocator, act: Action, a: Allocator, inverse: ?*std.ArrayList(Action)) Error!void {
             var undo: std.ArrayList(Action) = .empty;
             if (inverse != null) try undoOf(g, act, a, &undo);
             switch (act) {
-                .insert_tracks => |x| try g.insertTracks(x.axis, x.at, x.ids),
-                .remove_tracks => |x| try g.removeTracks(x.axis, x.at, x.n),
-                .move_tracks => |x| try g.moveTracks(x.axis, x.from, x.n, x.to),
-                .place => |x| try g.place(x.cell, x.content),
+                .insert_tracks => |x| try g.insertTracks(gpa, x.axis, x.at, x.ids),
+                .remove_tracks => |x| try g.removeTracks(gpa, x.axis, x.at, x.n),
+                .move_tracks => |x| try g.moveTracks(gpa, x.axis, x.from, x.n, x.to),
+                .place => |x| try g.place(gpa, x.cell, x.content),
                 .take => |x| try g.take(x.cell),
-                .span => |x| try g.setSpan(x.cell, x.end),
-                .move_block => |x| try g.moveBlock(x.from, x.to),
-                .range => |x| try g.setRange(x.id, x.value),
+                .span => |x| try g.setSpan(gpa, x.cell, x.end),
+                .move_block => |x| try g.moveBlock(gpa, x.from, x.to),
+                .range => |x| try g.setRange(gpa, x.id, x.value),
             }
             if (inverse) |list| try list.appendSlice(a, undo.items);
         }
@@ -185,51 +185,52 @@ fn newIds(n: usize) ![]Id {
 
 test "table: cells are their tracks; content follows them through inserts, goes with removed tracks; spans shrink" {
     const G = model.Table(void);
-    var g = try G.init(testing.allocator);
-    defer g.deinit();
+    const gpa = testing.allocator;
+    var g = try G.init(gpa);
+    defer g.deinit(gpa);
     const rows = try newIds(5);
     defer testing.allocator.free(rows);
     const cols = try newIds(4);
     defer testing.allocator.free(cols);
-    try g.insertTracks(.rows, 0, rows);
-    try g.insertTracks(.cols, 0, cols);
+    try g.insertTracks(gpa, .rows, 0, rows);
+    try g.insertTracks(gpa, .cols, 0, cols);
     // Content in B3 (1, 2 from 0) and C5; a span B2:C4.
     const b3 = g.cellAt(.{ .row = 2, .col = 1 });
     const x = Id.generate(testing.io);
-    try g.place(b3, x);
+    try g.place(gpa, b3, x);
     const c5 = g.cellAt(.{ .row = 4, .col = 2 });
     const y = Id.generate(testing.io);
-    try g.place(c5, y);
-    try g.setSpan(g.cellAt(.{ .row = 1, .col = 1 }), g.cellAt(.{ .row = 3, .col = 2 }));
+    try g.place(gpa, c5, y);
+    try g.setSpan(gpa, g.cellAt(.{ .row = 1, .col = 1 }), g.cellAt(.{ .row = 3, .col = 2 }));
     try g.verify();
     // Two rows inserted at the top: B3's content is in B5 now, the same cell.
     const more = try newIds(2);
     defer testing.allocator.free(more);
-    try g.insertTracks(.rows, 0, more);
+    try g.insertTracks(gpa, .rows, 0, more);
     try testing.expectEqual(Pos{ .row = 4, .col = 1 }, g.posOf(g.cellOf(x).?).?);
     try testing.expectEqual(x, g.contentAt(b3).?);
     // The span's last row (now index 5) removed: it shrinks to two rows.
-    try g.removeTracks(.rows, 5, 1);
+    try g.removeTracks(gpa, .rows, 5, 1);
     try testing.expectEqual(Box{ .row = 3, .col = 1, .rows = 2, .cols = 2 }, g.spanOf(g.cellAt(.{ .row = 3, .col = 1 })).?);
     try g.verify();
     // C5's row removed: its content is gone, and the cell can't be found.
-    try g.removeTracks(.rows, 5, 1);
+    try g.removeTracks(gpa, .rows, 5, 1);
     try testing.expectEqual(@as(?Cell, null), g.cellOf(y));
     try testing.expectEqual(@as(?Pos, null), g.posOf(c5));
     try g.verify();
     // A row moved out of the span, or into it, is refused.
-    try testing.expectError(error.SplitsSpan, g.moveTracks(.rows, 3, 1, 0));
-    try testing.expectError(error.SplitsSpan, g.moveTracks(.rows, 0, 1, 3));
+    try testing.expectError(error.SplitsSpan, g.moveTracks(gpa, .rows, 3, 1, 0));
+    try testing.expectError(error.SplitsSpan, g.moveTracks(gpa, .rows, 0, 1, 3));
     // A move onto content takes it out; content moved keeps its ID.
     const z = Id.generate(testing.io);
-    try g.place(g.cellAt(.{ .row = 0, .col = 3 }), z);
+    try g.place(gpa, g.cellAt(.{ .row = 0, .col = 3 }), z);
     // The span (B4:C5 now, x in its B5) moved whole to C1.
-    try g.moveBlock(.{ .row = 3, .col = 1, .rows = 2, .cols = 2 }, .{ .row = 0, .col = 2 });
+    try g.moveBlock(gpa, .{ .row = 3, .col = 1, .rows = 2, .cols = 2 }, .{ .row = 0, .col = 2 });
     try testing.expectEqual(Pos{ .row = 1, .col = 2 }, g.posOf(g.cellOf(x).?).?);
     try testing.expectEqual(@as(?Cell, null), g.cellOf(z));
     try testing.expectEqual(Box{ .row = 0, .col = 2, .rows = 2, .cols = 2 }, g.spanOf(g.cellAt(.{ .row = 0, .col = 2 })).?);
     // A move cutting through the span is refused.
-    try testing.expectError(error.SplitsSpan, g.moveBlock(.{ .row = 1, .col = 2 }, .{ .row = 4, .col = 0 }));
+    try testing.expectError(error.SplitsSpan, g.moveBlock(gpa, .{ .row = 1, .col = 2 }, .{ .row = 4, .col = 0 }));
     try g.verify();
 }
 
@@ -289,49 +290,51 @@ test "table: random actions, refused ones, record, replay, program and undo" {
 
 test "table: kept ranges follow tracks, shrink as Excel's, move whole with a block" {
     const G = model.Table(void);
-    var g = try G.init(testing.allocator);
-    defer g.deinit();
+    const gpa = testing.allocator;
+    var g = try G.init(gpa);
+    defer g.deinit(gpa);
     const rows = try newIds(6);
     defer testing.allocator.free(rows);
     const cols = try newIds(4);
     defer testing.allocator.free(cols);
-    try g.insertTracks(.rows, 0, rows);
-    try g.insertTracks(.cols, 0, cols);
+    try g.insertTracks(gpa, .rows, 0, rows);
+    try g.insertTracks(gpa, .cols, 0, cols);
     // B2:C5 (rows 1..4, cols 1..2) and the whole rows 3:4 (2..3).
     const r = Id.generate(testing.io);
-    try g.setRange(r, .{ .cells = .{ .a = g.cellAt(.{ .row = 1, .col = 1 }), .b = g.cellAt(.{ .row = 4, .col = 2 }) } });
+    try g.setRange(gpa, r, .{ .cells = .{ .a = g.cellAt(.{ .row = 1, .col = 1 }), .b = g.cellAt(.{ .row = 4, .col = 2 }) } });
     const w = Id.generate(testing.io);
-    try g.setRange(w, .{ .rows = .{ .a = rows[2], .b = rows[3] } });
+    try g.setRange(gpa, w, .{ .rows = .{ .a = rows[2], .b = rows[3] } });
     // Its last row removed: B2:C4.
-    try g.removeTracks(.rows, 4, 1);
+    try g.removeTracks(gpa, .rows, 4, 1);
     try testing.expectEqual(Box{ .row = 1, .col = 1, .rows = 3, .cols = 2 }, g.boxOf(g.rangeOf(r).?).?);
     // Its first column removed: B2:B4 (what was column C).
-    try g.removeTracks(.cols, 1, 1);
+    try g.removeTracks(gpa, .cols, 1, 1);
     try testing.expectEqual(Box{ .row = 1, .col = 1, .rows = 3, .cols = 1 }, g.boxOf(g.rangeOf(r).?).?);
     // Rows 3:4 both removed: the whole-rows range is gone.
-    try g.removeTracks(.rows, 2, 2);
+    try g.removeTracks(gpa, .rows, 2, 2);
     try testing.expectEqual(@as(?model.Range, null), g.rangeOf(w));
     try testing.expectEqual(Box{ .row = 1, .col = 1, .rows = 1, .cols = 1 }, g.boxOf(g.rangeOf(r).?).?);
     // A block holding it moved: it moves with the block.
-    try g.moveBlock(.{ .row = 0, .col = 0, .rows = 2, .cols = 2 }, .{ .row = 1, .col = 1 });
+    try g.moveBlock(gpa, .{ .row = 0, .col = 0, .rows = 2, .cols = 2 }, .{ .row = 1, .col = 1 });
     try testing.expectEqual(Box{ .row = 2, .col = 2, .rows = 1, .cols = 1 }, g.boxOf(g.rangeOf(r).?).?);
     try g.verify();
 }
 
 test "table: step, edge (Ctrl+arrow), find" {
     const G = model.Table(void);
-    var g = try G.init(testing.allocator);
-    defer g.deinit();
+    const gpa = testing.allocator;
+    var g = try G.init(gpa);
+    defer g.deinit(gpa);
     const rows = try newIds(8);
     defer testing.allocator.free(rows);
     const cols = try newIds(2);
     defer testing.allocator.free(cols);
-    try g.insertTracks(.rows, 0, rows);
-    try g.insertTracks(.cols, 0, cols);
+    try g.insertTracks(gpa, .rows, 0, rows);
+    try g.insertTracks(gpa, .cols, 0, cols);
     // Column A: content in rows 1, 2, 3 and 6.
     var ids: [4]Id = undefined;
     Id.generateInto(testing.io, &ids);
-    for ([_]u32{ 1, 2, 3, 6 }, ids) |r, id| try g.place(g.cellAt(.{ .row = r, .col = 0 }), id);
+    for ([_]u32{ 1, 2, 3, 6 }, ids) |r, id| try g.place(gpa, g.cellAt(.{ .row = r, .col = 0 }), id);
     const at = struct {
         fn f(t: *const G, r: u32) Cell {
             return t.cellAt(.{ .row = r, .col = 0 });

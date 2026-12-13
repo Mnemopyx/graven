@@ -42,7 +42,6 @@ pub fn Spaces(comptime Kind: type) type {
         };
         pub const Object = struct { layer: Id, kind: Kind };
 
-        gpa: Allocator,
         spaces: std.AutoHashMapUnmanaged(Id, Space) = .empty,
         layers: std.AutoHashMapUnmanaged(Id, Layer) = .empty,
         /// Every contained object: its layer and kind.
@@ -63,17 +62,18 @@ pub fn Spaces(comptime Kind: type) type {
         };
 
         pub fn init(gpa: Allocator) Allocator.Error!S {
-            return .{ .gpa = gpa };
+            _ = gpa;
+            return .{};
         }
 
-        pub fn deinit(s: *S) void {
+        pub fn deinit(s: *S, gpa: Allocator) void {
             var it = s.spaces.valueIterator();
-            while (it.next()) |sp| sp.layers.deinit();
+            while (it.next()) |sp| sp.layers.deinit(gpa);
             var li = s.layers.valueIterator();
-            while (li.next()) |l| l.members.deinit();
-            s.spaces.deinit(s.gpa);
-            s.layers.deinit(s.gpa);
-            s.objects.deinit(s.gpa);
+            while (li.next()) |l| l.members.deinit(gpa);
+            s.spaces.deinit(gpa);
+            s.layers.deinit(gpa);
+            s.objects.deinit(gpa);
         }
 
         // ------------------------------------------------------ reading
@@ -127,83 +127,83 @@ pub fn Spaces(comptime Kind: type) type {
         // ------------------------------------------------------ changing
 
         /// Makes space `id`, empty, admitting `kinds`.
-        pub fn createSpace(s: *S, id: Id, kinds: Kinds) Error!void {
+        pub fn createSpace(s: *S, gpa: Allocator, id: Id, kinds: Kinds) Error!void {
             if (id == .none or s.spaces.contains(id) or s.layers.contains(id) or s.objects.contains(id)) return error.Duplicate;
-            try s.spaces.ensureUnusedCapacity(s.gpa, 1);
-            s.spaces.putAssumeCapacity(id, .{ .admits = kinds, .layers = try .init(s.gpa) });
+            try s.spaces.ensureUnusedCapacity(gpa, 1);
+            s.spaces.putAssumeCapacity(id, .{ .admits = kinds, .layers = try .init(gpa) });
             s.generation += 1;
         }
 
         /// Ends space `id`: it must lie in no space and have no layers.
-        pub fn destroySpace(s: *S, id: Id) Error!void {
+        pub fn destroySpace(s: *S, gpa: Allocator, id: Id) Error!void {
             const sp = s.spaces.getPtr(id) orelse return error.NoSuchSpace;
             if (s.objects.contains(id)) return error.Contained;
             if (sp.layers.len() > 0) return error.NotEmpty;
-            sp.layers.deinit();
+            sp.layers.deinit(gpa);
             _ = s.spaces.remove(id);
             s.generation += 1;
         }
 
         /// Adds layer `layer` to `space` before index `at` of its layers.
-        pub fn addLayer(s: *S, space: Id, at: u32, layer: Id) Error!void {
+        pub fn addLayer(s: *S, gpa: Allocator, space: Id, at: u32, layer: Id) Error!void {
             const sp = s.spaces.getPtr(space) orelse return error.NoSuchSpace;
             if (layer == .none or s.layers.contains(layer) or s.spaces.contains(layer) or s.objects.contains(layer)) return error.Duplicate;
             if (at > sp.layers.len()) return error.OutOfRange;
-            try s.layers.ensureUnusedCapacity(s.gpa, 1);
-            var members: Sequence = try .init(s.gpa);
-            errdefer members.deinit();
-            try sp.layers.insert(at, &.{layer});
+            try s.layers.ensureUnusedCapacity(gpa, 1);
+            var members: Sequence = try .init(gpa);
+            errdefer members.deinit(gpa);
+            try sp.layers.insert(gpa, at, &.{layer});
             s.layers.putAssumeCapacity(layer, .{ .space = space, .members = members });
             s.generation += 1;
         }
 
         /// Removes an empty layer.
-        pub fn removeLayer(s: *S, layer: Id) Error!void {
+        pub fn removeLayer(s: *S, gpa: Allocator, layer: Id) Error!void {
             const l = s.layers.getPtr(layer) orelse return error.NoSuchLayer;
             if (l.members.len() > 0) return error.NotEmpty;
             const sp = s.spaces.getPtr(l.space).?;
-            try sp.layers.remove(sp.layers.indexOf(layer).?, 1);
-            l.members.deinit();
+            try sp.layers.remove(gpa, sp.layers.indexOf(layer).?, 1);
+            l.members.deinit(gpa);
             _ = s.layers.remove(layer);
             s.generation += 1;
         }
 
         /// Moves a layer to index `to` among its space's layers.
-        pub fn moveLayer(s: *S, layer: Id, to: u32) Error!void {
+        pub fn moveLayer(s: *S, gpa: Allocator, layer: Id, to: u32) Error!void {
             const l = s.layers.get(layer) orelse return error.NoSuchLayer;
             const seq = &s.spaces.getPtr(l.space).?.layers;
-            try seq.move(seq.indexOf(layer).?, 1, to);
+            try seq.move(gpa, seq.indexOf(layer).?, 1, to);
             s.generation += 1;
         }
 
         /// Adds `object`, of `kind`, to `layer` before index `at`. Its
         /// space must admit the kind; a space added may not hold the
         /// space it is added to.
-        pub fn add(s: *S, layer: Id, at: u32, object: Id, kind: Kind) Error!void {
+        pub fn add(s: *S, gpa: Allocator, layer: Id, at: u32, object: Id, kind: Kind) Error!void {
             const l = s.layers.getPtr(layer) orelse return error.NoSuchLayer;
             if (object == .none or s.objects.contains(object) or s.layers.contains(object)) return error.Duplicate;
             if (!s.admits(l.space, kind)) return error.NotAdmitted;
             if (s.within(l.space, object)) return error.Cycle;
             if (at > l.members.len()) return error.OutOfRange;
-            try s.objects.ensureUnusedCapacity(s.gpa, 1);
-            try l.members.insert(at, &.{object});
+            try s.objects.ensureUnusedCapacity(gpa, 1);
+            try l.members.insert(gpa, at, &.{object});
             s.objects.putAssumeCapacity(object, .{ .layer = layer, .kind = kind });
             s.generation += 1;
         }
 
         /// Takes `object` out of its layer (a space taken out keeps what
         /// it holds).
-        pub fn remove(s: *S, object: Id) Error!void {
+        pub fn remove(s: *S, gpa: Allocator, object: Id) Error!void {
             const o = s.objects.get(object) orelse return error.NoSuchObject;
             const members = &s.layers.getPtr(o.layer).?.members;
-            try members.remove(members.indexOf(object).?, 1);
+            try members.remove(gpa, members.indexOf(object).?, 1);
             _ = s.objects.remove(object);
             s.generation += 1;
         }
 
         /// Moves `object` to `layer` (of this space or another), before
         /// index `at` of that layer once the object is out of its own.
-        pub fn move(s: *S, object: Id, layer: Id, at: u32) Error!void {
+        pub fn move(s: *S, gpa: Allocator, object: Id, layer: Id, at: u32) Error!void {
             const o = s.objects.getPtr(object) orelse return error.NoSuchObject;
             const to = s.layers.getPtr(layer) orelse return error.NoSuchLayer;
             if (!s.admits(to.space, o.kind)) return error.NotAdmitted;
@@ -212,11 +212,11 @@ pub fn Spaces(comptime Kind: type) type {
             const i = from.indexOf(object).?;
             if (o.layer == layer) {
                 if (at > from.len() - 1) return error.OutOfRange;
-                try from.move(i, 1, at);
+                try from.move(gpa, i, 1, at);
             } else {
                 if (at > to.members.len()) return error.OutOfRange;
-                try to.members.insert(at, &.{object});
-                try from.remove(i, 1);
+                try to.members.insert(gpa, at, &.{object});
+                try from.remove(gpa, i, 1);
                 o.layer = layer;
             }
             s.generation += 1;

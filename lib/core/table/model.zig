@@ -72,7 +72,6 @@ pub fn Table(comptime Summary: type) type {
         const G = @This();
         pub const Seq = sequence.Sequence(Summary);
 
-        gpa: Allocator,
         rows: Seq,
         cols: Seq,
         /// The content placed in each cell that has some.
@@ -92,17 +91,17 @@ pub fn Table(comptime Summary: type) type {
 
         pub fn init(gpa: Allocator) Allocator.Error!G {
             var rows = try Seq.init(gpa);
-            errdefer rows.deinit();
-            return .{ .gpa = gpa, .rows = rows, .cols = try Seq.init(gpa) };
+            errdefer rows.deinit(gpa);
+            return .{ .rows = rows, .cols = try Seq.init(gpa) };
         }
 
-        pub fn deinit(g: *G) void {
-            g.rows.deinit();
-            g.cols.deinit();
-            g.content.deinit(g.gpa);
-            g.cell_of.deinit(g.gpa);
-            g.spans.deinit(g.gpa);
-            g.ranges.deinit(g.gpa);
+        pub fn deinit(g: *G, gpa: Allocator) void {
+            g.rows.deinit(gpa);
+            g.cols.deinit(gpa);
+            g.content.deinit(gpa);
+            g.cell_of.deinit(gpa);
+            g.spans.deinit(gpa);
+            g.ranges.deinit(gpa);
         }
 
         // ------------------------------------------------------ reading
@@ -251,8 +250,8 @@ pub fn Table(comptime Summary: type) type {
 
         /// Inserts tracks `ids` on `which` before index `at`. A span the
         /// new tracks fall inside grows over them (Excel).
-        pub fn insertTracks(g: *G, which: Axis, at: u32, ids: []const Id) Error!void {
-            try g.axisMut(which).insert(at, ids);
+        pub fn insertTracks(g: *G, gpa: Allocator, which: Axis, at: u32, ids: []const Id) Error!void {
+            try g.axisMut(which).insert(gpa, at, ids);
             g.generation += 1;
         }
 
@@ -260,18 +259,18 @@ pub fn Table(comptime Summary: type) type {
         /// on them. A span whose far end goes ends on the last track before
         /// it that stays (Excel shrinks a merge); one whose top-left goes
         /// is dropped; one left a single cell ends.
-        pub fn removeTracks(g: *G, which: Axis, at: u32, n: u32) Error!void {
+        pub fn removeTracks(g: *G, gpa: Allocator, which: Axis, at: u32, n: u32) Error!void {
             const seq = g.axisMut(which);
             if (@as(u64, at) + n > seq.len()) return error.OutOfRange;
             var fixes: std.ArrayList(struct { Cell, ?Cell }) = .empty;
-            defer fixes.deinit(g.gpa);
+            defer fixes.deinit(gpa);
             var it = g.spans.iterator();
             while (it.next()) |e| {
                 const tl = e.key_ptr.*;
                 var end = e.value_ptr.*;
                 const tl_i, const end_i = g.spanExtent(which, tl, end);
                 if (tl_i >= at and tl_i < at + n) {
-                    try fixes.append(g.gpa, .{ tl, null });
+                    try fixes.append(gpa, .{ tl, null });
                     continue;
                 }
                 if (end_i < at) continue;
@@ -280,23 +279,23 @@ pub fn Table(comptime Summary: type) type {
                 if (k == end_i) continue;
                 if (which == .rows) end.row = seq.at(k) else end.col = seq.at(k);
                 const one = end.row == tl.row and end.col == tl.col;
-                try fixes.append(g.gpa, .{ tl, if (one) null else end });
+                try fixes.append(gpa, .{ tl, if (one) null else end });
             }
             var range_fixes: std.ArrayList(struct { Id, ?Range }) = .empty;
-            defer range_fixes.deinit(g.gpa);
+            defer range_fixes.deinit(gpa);
             var ri = g.ranges.iterator();
             while (ri.next()) |e| {
                 const r2 = g.shrunk(e.value_ptr.*, which, at, n);
-                if (r2 == null or !std.meta.eql(r2.?, e.value_ptr.*)) try range_fixes.append(g.gpa, .{ e.key_ptr.*, r2 });
+                if (r2 == null or !std.meta.eql(r2.?, e.value_ptr.*)) try range_fixes.append(gpa, .{ e.key_ptr.*, r2 });
             }
             var gone: std.ArrayList(Cell) = .empty;
-            defer gone.deinit(g.gpa);
+            defer gone.deinit(gpa);
             var ci = g.content.keyIterator();
             while (ci.next()) |c| {
                 const i = seq.indexOf(trackOf(c.*, which)).?;
-                if (i >= at and i < at + n) try gone.append(g.gpa, c.*);
+                if (i >= at and i < at + n) try gone.append(gpa, c.*);
             }
-            try seq.remove(at, n);
+            try seq.remove(gpa, at, n);
             for (gone.items) |c| {
                 const id = g.content.get(c).?;
                 _ = g.content.remove(c);
@@ -367,7 +366,7 @@ pub fn Table(comptime Summary: type) type {
 
         /// Keeps range `value` as `id` (replacing what `id` was), or drops
         /// it (null). Its tracks must exist.
-        pub fn setRange(g: *G, id: Id, value: ?Range) Error!void {
+        pub fn setRange(g: *G, gpa: Allocator, id: Id, value: ?Range) Error!void {
             const r = value orelse {
                 if (g.ranges.remove(id)) g.generation += 1;
                 return;
@@ -379,7 +378,7 @@ pub fn Table(comptime Summary: type) type {
                 .cols => |t| g.cols.contains(t.a) and g.cols.contains(t.b),
             };
             if (!ok) return error.NoSuchCell;
-            try g.ranges.put(g.gpa, id, r);
+            try g.ranges.put(gpa, id, r);
             g.generation += 1;
         }
 
@@ -397,7 +396,7 @@ pub fn Table(comptime Summary: type) type {
         /// rest (`Sequence.move`), their content with them. Refused when
         /// it would take part of a span away or land inside one (Excel
         /// will not move part of a merged cell).
-        pub fn moveTracks(g: *G, which: Axis, from: u32, n: u32, to: u32) Error!void {
+        pub fn moveTracks(g: *G, gpa: Allocator, which: Axis, from: u32, n: u32, to: u32) Error!void {
             const seq = g.axisMut(which);
             if (@as(u64, from) + n > seq.len() or to > seq.len() - n) return error.OutOfRange;
             var it = g.spans.iterator();
@@ -414,17 +413,17 @@ pub fn Table(comptime Summary: type) type {
                 const hi2 = if (hi >= from + n) hi - n else hi;
                 if (to > lo2 and to <= hi2) return error.SplitsSpan;
             }
-            try seq.move(from, n, to);
+            try seq.move(gpa, from, n, to);
             g.generation += 1;
         }
 
         /// Places `content` (new to the table) in empty cell `cell`.
-        pub fn place(g: *G, cell: Cell, content: Id) Error!void {
+        pub fn place(g: *G, gpa: Allocator, cell: Cell, content: Id) Error!void {
             if (g.posOf(cell) == null) return error.NoSuchCell;
             if (content == .none or g.cell_of.contains(content)) return error.Duplicate;
             if (g.content.contains(cell)) return error.Occupied;
-            try g.content.ensureUnusedCapacity(g.gpa, 1);
-            try g.cell_of.ensureUnusedCapacity(g.gpa, 1);
+            try g.content.ensureUnusedCapacity(gpa, 1);
+            try g.cell_of.ensureUnusedCapacity(gpa, 1);
             g.content.putAssumeCapacity(cell, content);
             g.cell_of.putAssumeCapacity(content, cell);
             g.generation += 1;
@@ -440,7 +439,7 @@ pub fn Table(comptime Summary: type) type {
         /// Makes `cell` the top-left of a span to `end`, or ends its span
         /// (null, or `end` the cell itself). A span may not overlap
         /// another.
-        pub fn setSpan(g: *G, cell: Cell, end: ?Cell) Error!void {
+        pub fn setSpan(g: *G, gpa: Allocator, cell: Cell, end: ?Cell) Error!void {
             const a = g.posOf(cell) orelse return error.NoSuchCell;
             const e = end orelse {
                 if (g.spans.remove(cell)) g.generation += 1;
@@ -456,7 +455,7 @@ pub fn Table(comptime Summary: type) type {
             }
             if (b.rows == 1 and b.cols == 1) {
                 _ = g.spans.remove(cell);
-            } else try g.spans.put(g.gpa, cell, e);
+            } else try g.spans.put(gpa, cell, e);
             g.generation += 1;
         }
 
@@ -464,12 +463,12 @@ pub fn Table(comptime Summary: type) type {
         /// block of the same size at `to`. Content already in the
         /// destination (and not itself moved) is taken out, and so are
         /// spans there. A span only partly in `from` refuses the move.
-        pub fn moveBlock(g: *G, from: Box, to: Pos) Error!void {
-            try g.moveBlockInner(from, to);
+        pub fn moveBlock(g: *G, gpa: Allocator, from: Box, to: Pos) Error!void {
+            try g.moveBlockInner(gpa, from, to);
             g.generation += 1;
         }
 
-        fn moveBlockInner(g: *G, from: Box, to: Pos) Error!void {
+        fn moveBlockInner(g: *G, gpa: Allocator, from: Box, to: Pos) Error!void {
             if (from.rows == 0 or from.cols == 0) return;
             if (@as(u64, from.row) + from.rows > g.rows.len() or @as(u64, from.col) + from.cols > g.cols.len()) return error.OutOfRange;
             if (@as(u64, to.row) + from.rows > g.rows.len() or @as(u64, to.col) + from.cols > g.cols.len()) return error.OutOfRange;
@@ -477,41 +476,41 @@ pub fn Table(comptime Summary: type) type {
             const dst: Box = .{ .row = to.row, .col = to.col, .rows = from.rows, .cols = from.cols };
             // Spans: wholly inside `from` move; partly inside refuses.
             var moved_spans: std.ArrayList(struct { Pos, Pos }) = .empty;
-            defer moved_spans.deinit(g.gpa);
+            defer moved_spans.deinit(gpa);
             var dropped_spans: std.ArrayList(Cell) = .empty;
-            defer dropped_spans.deinit(g.gpa);
+            defer dropped_spans.deinit(gpa);
             var it = g.spans.keyIterator();
             while (it.next()) |c| {
                 const b = g.spanOf(c.*).?;
                 const inside = b.row >= from.row and b.col >= from.col and b.row + b.rows <= from.row + from.rows and b.col + b.cols <= from.col + from.cols;
                 if (inside) {
-                    try moved_spans.append(g.gpa, .{ .{ .row = b.row, .col = b.col }, .{ .row = b.row + b.rows - 1, .col = b.col + b.cols - 1 } });
+                    try moved_spans.append(gpa, .{ .{ .row = b.row, .col = b.col }, .{ .row = b.row + b.rows - 1, .col = b.col + b.cols - 1 } });
                 } else if (b.overlaps(from)) {
                     return error.SplitsSpan;
                 } else if (b.overlaps(dst)) {
-                    try dropped_spans.append(g.gpa, c.*);
+                    try dropped_spans.append(gpa, c.*);
                 }
             }
             // Ranges wholly inside `from` move with it (Excel); others stay.
             var moved_ranges: std.ArrayList(struct { Id, Pos, Pos }) = .empty;
-            defer moved_ranges.deinit(g.gpa);
+            defer moved_ranges.deinit(gpa);
             var ri = g.ranges.iterator();
             while (ri.next()) |e| {
                 if (!g.rangeInside(e.value_ptr.*, from)) continue;
                 const c = e.value_ptr.cells;
-                try moved_ranges.append(g.gpa, .{ e.key_ptr.*, g.posOf(c.a).?, g.posOf(c.b).? });
+                try moved_ranges.append(gpa, .{ e.key_ptr.*, g.posOf(c.a).?, g.posOf(c.b).? });
             }
             // Content taken out of `from`, then out of the destination,
             // then put down.
             const Taken = struct { at: Pos, id: Id };
             var taken: std.ArrayList(Taken) = .empty;
-            defer taken.deinit(g.gpa);
+            defer taken.deinit(gpa);
             for (0..from.rows) |r| for (0..from.cols) |c| {
                 const p: Pos = .{ .row = from.row + @as(u32, @intCast(r)), .col = from.col + @as(u32, @intCast(c)) };
                 const cell = g.cellAt(p);
                 if (g.content.fetchRemove(cell)) |kv| {
                     _ = g.cell_of.remove(kv.value);
-                    try taken.append(g.gpa, .{ .at = p, .id = kv.value });
+                    try taken.append(gpa, .{ .at = p, .id = kv.value });
                 }
             };
             for (0..dst.rows) |r| for (0..dst.cols) |c| {
@@ -527,12 +526,12 @@ pub fn Table(comptime Summary: type) type {
             }.f;
             for (taken.items) |t| {
                 const cell = g.cellAt(shift(t.at, dr, dc));
-                try g.content.put(g.gpa, cell, t.id);
-                try g.cell_of.put(g.gpa, t.id, cell);
+                try g.content.put(gpa, cell, t.id);
+                try g.cell_of.put(gpa, t.id, cell);
             }
             for (dropped_spans.items) |c| _ = g.spans.remove(c);
             for (moved_spans.items) |sp| _ = g.spans.remove(g.cellAt(sp[0]));
-            for (moved_spans.items) |sp| try g.spans.put(g.gpa, g.cellAt(shift(sp[0], dr, dc)), g.cellAt(shift(sp[1], dr, dc)));
+            for (moved_spans.items) |sp| try g.spans.put(gpa, g.cellAt(shift(sp[0], dr, dc)), g.cellAt(shift(sp[1], dr, dc)));
             for (moved_ranges.items) |m| g.ranges.getPtr(m[0]).?.* = .{ .cells = .{ .a = g.cellAt(shift(m[1], dr, dc)), .b = g.cellAt(shift(m[2], dr, dc)) } };
         }
 

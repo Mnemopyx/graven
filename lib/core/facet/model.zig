@@ -24,7 +24,6 @@ pub fn Facet(comptime T: type) type {
         const Tb = @This();
         pub const Value = T;
 
-        gpa: Allocator,
         values: std.AutoHashMapUnmanaged(Id, T) = .empty,
         /// Bumped by every change.
         generation: u64 = 0,
@@ -32,11 +31,12 @@ pub fn Facet(comptime T: type) type {
         pub const Error = Allocator.Error || error{ NoSuchEntry, Duplicate };
 
         pub fn init(gpa: Allocator) Allocator.Error!Tb {
-            return .{ .gpa = gpa };
+            _ = gpa;
+            return .{};
         }
 
-        pub fn deinit(t: *Tb) void {
-            t.values.deinit(t.gpa);
+        pub fn deinit(t: *Tb, gpa: Allocator) void {
+            t.values.deinit(gpa);
         }
 
         pub fn get(t: *const Tb, id: Id) ?T {
@@ -52,9 +52,9 @@ pub fn Facet(comptime T: type) type {
         }
 
         /// Gives `id` the value `v` (its first, or a new one).
-        pub fn set(t: *Tb, id: Id, v: T) Error!void {
+        pub fn set(t: *Tb, gpa: Allocator, id: Id, v: T) Error!void {
             if (id == .none) return error.Duplicate;
-            try t.values.put(t.gpa, id, v);
+            try t.values.put(gpa, id, v);
             t.generation += 1;
         }
 

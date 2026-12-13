@@ -47,21 +47,20 @@ pub fn CountedTree(comptime Summary: type) type {
             vals: [cap]Summary = undefined,
         };
 
-        gpa: Allocator,
         nodes: std.ArrayList(Node) = .empty,
         root: u32 = 0,
         /// Per key, the leaf holding it (nil: not in the tree).
         leaf_of: std.ArrayList(u32) = .empty,
 
         pub fn init(gpa: Allocator) Allocator.Error!Tree {
-            var t: Tree = .{ .gpa = gpa };
+            var t: Tree = .{};
             try t.nodes.append(gpa, .{ .leaf = true });
             return t;
         }
 
-        pub fn deinit(t: *Tree) void {
-            t.nodes.deinit(t.gpa);
-            t.leaf_of.deinit(t.gpa);
+        pub fn deinit(t: *Tree, gpa: Allocator) void {
+            t.nodes.deinit(gpa);
+            t.leaf_of.deinit(gpa);
         }
 
         fn zero() Summary {
@@ -174,10 +173,10 @@ pub fn CountedTree(comptime Summary: type) type {
 
         /// Inserts `key` (not in the tree) before position `pos` (`len()`:
         /// at the end), carrying summary `s`.
-        pub fn insert(t: *Tree, pos: u32, key: u32, s: Summary) Allocator.Error!void {
+        pub fn insert(t: *Tree, gpa: Allocator, pos: u32, key: u32, s: Summary) Allocator.Error!void {
             std.debug.assert(pos <= t.len());
             std.debug.assert(!t.contains(key));
-            if (key >= t.leaf_of.items.len) try t.leaf_of.appendNTimes(t.gpa, nil, key + 1 - t.leaf_of.items.len);
+            if (key >= t.leaf_of.items.len) try t.leaf_of.appendNTimes(gpa, nil, key + 1 - t.leaf_of.items.len);
             // The leaf and the slot in it.
             var node = t.root;
             var p = pos;
@@ -196,7 +195,7 @@ pub fn CountedTree(comptime Summary: type) type {
                 node = chosen.?;
             }
             if (t.nodes.items[node].n == cap) {
-                const right = try t.split(node);
+                const right = try t.split(gpa, node);
                 const left_n = t.nodes.items[node].n;
                 if (p > left_n) {
                     p -= left_n;
@@ -296,26 +295,26 @@ pub fn CountedTree(comptime Summary: type) type {
             return acc;
         }
 
-        fn newNode(t: *Tree, nd: Node) Allocator.Error!u32 {
-            try t.nodes.append(t.gpa, nd);
+        fn newNode(t: *Tree, gpa: Allocator, nd: Node) Allocator.Error!u32 {
+            try t.nodes.append(gpa, nd);
             return @intCast(t.nodes.items.len - 1);
         }
 
         /// Splits full node `x` in two (its upper half a new node after it
         /// in its parent, the parent split first if full); returns the new
         /// node.
-        fn split(t: *Tree, x: u32) Allocator.Error!u32 {
+        fn split(t: *Tree, gpa: Allocator, x: u32) Allocator.Error!u32 {
             if (t.nodes.items[x].parent == nil) {
-                const r = try t.newNode(.{ .leaf = false, .n = 1, .count = t.nodes.items[x].count, .sum = t.nodes.items[x].sum });
+                const r = try t.newNode(gpa, .{ .leaf = false, .n = 1, .count = t.nodes.items[x].count, .sum = t.nodes.items[x].sum });
                 t.nodes.items[r].keys[0] = x;
                 t.nodes.items[x].parent = r;
                 t.root = r;
             } else if (t.nodes.items[t.nodes.items[x].parent].n == cap) {
-                _ = try t.split(t.nodes.items[x].parent);
+                _ = try t.split(gpa, t.nodes.items[x].parent);
             }
             const parent = t.nodes.items[x].parent;
             const half = cap / 2;
-            const y = try t.newNode(.{ .leaf = t.nodes.items[x].leaf, .parent = parent });
+            const y = try t.newNode(gpa, .{ .leaf = t.nodes.items[x].leaf, .parent = parent });
             const xn = &t.nodes.items[x];
             const yn = &t.nodes.items[y];
             @memcpy(yn.keys[0 .. xn.n - half], xn.keys[half..xn.n]);
@@ -406,7 +405,7 @@ pub const Size = struct {
 test "counted tree: positions and keys through inserts and removals, checked each step" {
     const ga = std.testing.allocator;
     var t = try CountedTree(void).init(ga);
-    defer t.deinit();
+    defer t.deinit(ga);
     var model: std.ArrayList(u32) = .empty;
     defer model.deinit(ga);
     var prng = std.Random.DefaultPrng.init(12);
@@ -420,7 +419,7 @@ test "counted tree: positions and keys through inserts and removals, checked eac
             try std.testing.expect(!t.contains(key));
         } else {
             const pos = rnd.uintLessThan(u32, @intCast(model.items.len + 1));
-            try t.insert(pos, next, {});
+            try t.insert(ga, pos, next, {});
             try model.insert(ga, pos, next);
             next += 1;
         }
@@ -440,9 +439,9 @@ test "counted tree: positions and keys through inserts and removals, checked eac
 test "counted tree with sizes: running totals, seeking an offset, a size changed" {
     const ga = std.testing.allocator;
     var t = try CountedTree(Size).init(ga);
-    defer t.deinit();
+    defer t.deinit(ga);
     // 1000 rows, row i i+1 high.
-    for (0..1000) |i| try t.insert(@intCast(i), @intCast(i), .{ .size = @floatFromInt(i + 1) });
+    for (0..1000) |i| try t.insert(ga, @intCast(i), @intCast(i), .{ .size = @floatFromInt(i + 1) });
     try t.verify();
     try std.testing.expectEqual(@as(f64, 500500), t.total().size);
     // Rows 0..9 come to 55.

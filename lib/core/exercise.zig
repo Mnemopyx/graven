@@ -5,9 +5,11 @@
 //! action by its recorded inverse goes back through each state seen, to
 //! the empty model.
 //!
-//! A model `M` has `init(gpa)`, `deinit`, `eql`, `verify` and a
-//! `generation`; its action layer `A` has `Action`, `apply(m, act, a,
-//! inverse)` (inverse null: not kept) and `program(m, a, out)`.
+//! A model `M` has `init(gpa)`, `deinit(gpa)`, `eql`, `verify` and a
+//! `generation`, and keeps no allocator (each change is given the one it
+//! was made with); its action layer `A` has `Action`, `apply(m, gpa, act,
+//! a, inverse)` (inverse null: not kept; made in `a`) and `program(m, a,
+//! out)`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -23,7 +25,7 @@ pub fn exercise(comptime M: type, comptime A: type, gen: anytype, steps: usize) 
     const arena = arena_state.allocator();
 
     var m = try M.init(ga);
-    defer m.deinit();
+    defer m.deinit(ga);
     var log: std.ArrayList(u8) = .empty;
     defer log.deinit(ga);
     // Each applied action's inverse, and copies of the model as it was at
@@ -33,7 +35,7 @@ pub fn exercise(comptime M: type, comptime A: type, gen: anytype, steps: usize) 
     const Mark = struct { at: usize, copy: M };
     var marks: std.ArrayList(Mark) = .empty;
     defer {
-        for (marks.items) |*k| k.copy.deinit();
+        for (marks.items) |*k| k.copy.deinit(ga);
         marks.deinit(ga);
     }
     var applied: usize = 0;
@@ -43,7 +45,7 @@ pub fn exercise(comptime M: type, comptime A: type, gen: anytype, steps: usize) 
         const act = (try gen.next(&m, arena)) orelse continue;
         var inv: std.ArrayList(A.Action) = .empty;
         const before = m.generation;
-        A.apply(&m, act, arena, &inv) catch |e| {
+        A.apply(&m, ga, act, arena, &inv) catch |e| {
             if (e == error.OutOfMemory) return e;
             // Refused: nothing changed.
             try testing.expectEqual(before, m.generation);
@@ -64,8 +66,8 @@ pub fn exercise(comptime M: type, comptime A: type, gen: anytype, steps: usize) 
     {
         var r: codec.Reader = .{ .s = log.items };
         var n = try M.init(ga);
-        defer n.deinit();
-        while (!r.done()) try A.apply(&n, try codec.decode(A.Action, arena, &r), arena, null);
+        defer n.deinit(ga);
+        while (!r.done()) try A.apply(&n, ga, try codec.decode(A.Action, arena, &r), arena, null);
         try n.verify();
         try testing.expect(m.eql(&n));
     }
@@ -78,21 +80,21 @@ pub fn exercise(comptime M: type, comptime A: type, gen: anytype, steps: usize) 
         for (prog.items) |a| try codec.encode(A.Action, a, ga, &bytes);
         var r: codec.Reader = .{ .s = bytes.items };
         var n = try M.init(ga);
-        defer n.deinit();
-        while (!r.done()) try A.apply(&n, try codec.decode(A.Action, arena, &r), arena, null);
+        defer n.deinit(ga);
+        while (!r.done()) try A.apply(&n, ga, try codec.decode(A.Action, arena, &r), arena, null);
         try n.verify();
         try testing.expect(m.eql(&n));
     }
     // Undone, action by action, by the inverses.
     var k = marks.items.len;
     while (undo.pop()) |inv| {
-        for (inv) |a| try A.apply(&m, a, arena, null);
+        for (inv) |a| try A.apply(&m, ga, a, arena, null);
         try m.verify();
         while (k > 0 and marks.items[k - 1].at > undo.items.len) k -= 1;
         if (k > 0 and marks.items[k - 1].at == undo.items.len) try testing.expect(m.eql(&marks.items[k - 1].copy));
     }
     var empty = try M.init(ga);
-    defer empty.deinit();
+    defer empty.deinit(ga);
     try testing.expect(m.eql(&empty));
 }
 
@@ -100,7 +102,7 @@ fn copyOf(comptime M: type, comptime A: type, m: *const M, arena: Allocator) !M 
     var prog: std.ArrayList(A.Action) = .empty;
     try A.program(m, arena, &prog);
     var n = try M.init(testing.allocator);
-    errdefer n.deinit();
-    for (prog.items) |a| try A.apply(&n, a, arena, null);
+    errdefer n.deinit(testing.allocator);
+    for (prog.items) |a| try A.apply(&n, testing.allocator, a, arena, null);
     return n;
 }

@@ -18,13 +18,13 @@ pub fn Actions(comptime Tb: type) type {
 
         pub const Error = Tb.Error;
 
-        pub fn apply(t: *Tb, act: Action, a: Allocator, inverse: ?*std.ArrayList(Action)) Error!void {
+        pub fn apply(t: *Tb, gpa: Allocator, act: Action, a: Allocator, inverse: ?*std.ArrayList(Action)) Error!void {
             const undo: ?Action = if (inverse != null) switch (act) {
                 .set => |x| if (t.get(x.id)) |old| .{ .set = .{ .id = x.id, .value = old } } else .{ .clear = .{ .id = x.id } },
                 .clear => |x| .{ .set = .{ .id = x.id, .value = t.get(x.id) orelse return error.NoSuchEntry } },
             } else null;
             switch (act) {
-                .set => |x| try t.set(x.id, x.value),
+                .set => |x| try t.set(gpa, x.id, x.value),
                 .clear => |x| try t.clear(x.id),
             }
             if (inverse) |list| try list.append(a, undo.?);

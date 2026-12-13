@@ -18,6 +18,7 @@ const counted_tree = @import("graven_core").counted_tree;
 pub const TrackId = enum(u32) { none = 0, _ };
 
 pub const Axis = struct {
+    gpa: Allocator,
     tree: Tree,
     /// The ID the next new track gets.
     next: u32 = 1,
@@ -25,7 +26,7 @@ pub const Axis = struct {
     const Tree = counted_tree.CountedTree(void);
 
     pub fn init(gpa: Allocator) Allocator.Error!Axis {
-        return .{ .tree = try .init(gpa) };
+        return .{ .gpa = gpa, .tree = try .init(gpa) };
     }
 
     /// An axis of tracks `ids`, in that order, as a client kept them (a
@@ -37,13 +38,13 @@ pub const Axis = struct {
         a.next = @max(next, 1);
         for (ids, 0..) |id, k| {
             std.debug.assert(id != 0 and id < a.next and !a.tree.contains(id));
-            try a.tree.insert(@intCast(k), id, {});
+            try a.tree.insert(a.gpa, @intCast(k), id, {});
         }
         return a;
     }
 
     pub fn deinit(a: *Axis) void {
-        a.tree.deinit();
+        a.tree.deinit(a.gpa);
     }
 
     /// How many tracks.
@@ -72,7 +73,7 @@ pub const Axis = struct {
         std.debug.assert(pos <= a.len());
         const first = a.next;
         for (0..n) |k| {
-            try a.tree.insert(pos + @as(u32, @intCast(k)), a.next, {});
+            try a.tree.insert(a.gpa, pos + @as(u32, @intCast(k)), a.next, {});
             a.next += 1;
         }
         return @enumFromInt(first);

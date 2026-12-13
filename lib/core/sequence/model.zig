@@ -30,7 +30,6 @@ pub fn Sequence(comptime Summary: type) type {
         const Seq = @This();
         const Tree = counted_tree.CountedTree(Summary);
 
-        gpa: Allocator,
         /// The order, by handle (a member's slot in `ids`: in memory only,
         /// never saved, never a name).
         tree: Tree,
@@ -46,14 +45,14 @@ pub fn Sequence(comptime Summary: type) type {
         pub const Error = Allocator.Error || error{ OutOfRange, Duplicate };
 
         pub fn init(gpa: Allocator) Allocator.Error!Seq {
-            return .{ .gpa = gpa, .tree = try .init(gpa) };
+            return .{ .tree = try .init(gpa) };
         }
 
-        pub fn deinit(s: *Seq) void {
-            s.tree.deinit();
-            s.ids.deinit(s.gpa);
-            s.handle_of.deinit(s.gpa);
-            s.free.deinit(s.gpa);
+        pub fn deinit(s: *Seq, gpa: Allocator) void {
+            s.tree.deinit(gpa);
+            s.ids.deinit(gpa);
+            s.handle_of.deinit(gpa);
+            s.free.deinit(gpa);
         }
 
         pub fn len(s: *const Seq) u32 {
@@ -96,21 +95,21 @@ pub fn Sequence(comptime Summary: type) type {
 
         /// Inserts `ids` (none already a member, none twice) before the member
         /// at `index` (`len()`: at the end), in that order.
-        pub fn insert(s: *Seq, index: u32, ids: []const Id) Error!void {
+        pub fn insert(s: *Seq, gpa: Allocator, index: u32, ids: []const Id) Error!void {
             if (index > s.len()) return error.OutOfRange;
             for (ids, 0..) |id, k| {
                 if (id == .none or s.contains(id)) return error.Duplicate;
                 for (ids[0..k]) |o| if (o == id) return error.Duplicate;
             }
-            try s.handle_of.ensureUnusedCapacity(s.gpa, @intCast(ids.len));
-            for (ids, 0..) |id, k| try s.put(index + @as(u32, @intCast(k)), id);
+            try s.handle_of.ensureUnusedCapacity(gpa, @intCast(ids.len));
+            for (ids, 0..) |id, k| try s.put(gpa, index + @as(u32, @intCast(k)), id);
             s.generation += 1;
         }
 
         /// Removes `n` members from `index` on.
-        pub fn remove(s: *Seq, index: u32, n: u32) Error!void {
+        pub fn remove(s: *Seq, gpa: Allocator, index: u32, n: u32) Error!void {
             if (@as(u64, index) + n > s.len()) return error.OutOfRange;
-            try s.free.ensureUnusedCapacity(s.gpa, n);
+            try s.free.ensureUnusedCapacity(gpa, n);
             for (0..n) |_| s.take(index);
             s.generation += 1;
         }
@@ -118,14 +117,14 @@ pub fn Sequence(comptime Summary: type) type {
         /// Moves `n` members from index `from` to stand before the member
         /// now at index `to` of what is left once they are out (`len() -
         /// n`: at the end).
-        pub fn move(s: *Seq, from: u32, n: u32, to: u32) Error!void {
+        pub fn move(s: *Seq, gpa: Allocator, from: u32, n: u32, to: u32) Error!void {
             if (@as(u64, from) + n > s.len() or to > s.len() - n) return error.OutOfRange;
-            const moved = try s.gpa.alloc(Id, n);
-            defer s.gpa.free(moved);
+            const moved = try gpa.alloc(Id, n);
+            defer gpa.free(moved);
             for (moved, 0..) |*id, k| id.* = s.at(from + @as(u32, @intCast(k)));
-            try s.free.ensureUnusedCapacity(s.gpa, n);
+            try s.free.ensureUnusedCapacity(gpa, n);
             for (0..n) |_| s.take(from);
-            for (moved, 0..) |id, k| try s.put(to + @as(u32, @intCast(k)), id);
+            for (moved, 0..) |id, k| try s.put(gpa, to + @as(u32, @intCast(k)), id);
             s.generation += 1;
         }
 
@@ -134,14 +133,14 @@ pub fn Sequence(comptime Summary: type) type {
             for (out, 0..) |*id, k| id.* = s.at(index + @as(u32, @intCast(k)));
         }
 
-        fn put(s: *Seq, i: u32, id: Id) Allocator.Error!void {
+        fn put(s: *Seq, gpa: Allocator, i: u32, id: Id) Allocator.Error!void {
             const h: u32 = if (s.free.pop()) |f| f else blk: {
-                try s.ids.append(s.gpa, .none);
+                try s.ids.append(gpa, .none);
                 break :blk @intCast(s.ids.items.len - 1);
             };
             s.ids.items[h] = id;
-            try s.handle_of.put(s.gpa, id, h);
-            try s.tree.insert(i, h, if (Summary == void) {} else Summary.zero);
+            try s.handle_of.put(gpa, id, h);
+            try s.tree.insert(gpa, i, h, if (Summary == void) {} else Summary.zero);
         }
 
         fn take(s: *Seq, i: u32) void {
