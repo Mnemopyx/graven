@@ -1752,7 +1752,7 @@ fn tileRegions(a: Allocator, m: *const Model, labels: *Labels, tiles: []const Pl
             const along = (if (tt.major == .row) box.width() else box.height()) / pitch;
             const across = (if (tt.major == .row) box.height() else box.width()) / pitch;
             try out.append(a, .{
-                .id = if (m.tileFlow(pt.id, tt.id)) |f| f.id else tt.id,
+                .id = tt.id,
                 .name = tt.name,
                 .origin = .{ .x = box.x0, .y = box.y1 },
                 .w = if (tt.major == .row) along else across,

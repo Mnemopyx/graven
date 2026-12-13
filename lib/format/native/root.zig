@@ -481,6 +481,8 @@ pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
             if (c.code.len > 0) c.printed = c.text;
         }
     }
+    // Tiles' own content in one form (`Model.normalTileFlows`).
+    m.normalTileFlows();
     m.rebuildConstructionGroups() catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {},

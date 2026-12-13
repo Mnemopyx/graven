@@ -1071,7 +1071,6 @@ model.Tile struct
   made: ?model.TileMade
 
 model.TileFlow struct
-  id: id u32
   track: id u32
   items: []model.Item
 

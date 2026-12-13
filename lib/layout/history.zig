@@ -26,6 +26,8 @@ const model = @import("model.zig");
 const native = @import("graven_format_native");
 const constrain = @import("constrain.zig");
 const core_id = @import("graven_core").id;
+const sheet_edit = @import("graven_sheet").edit;
+const SheetEdit = model.sheet_block_.Edit;
 const Model = model.Model;
 const Allocator = std.mem.Allocator;
 
@@ -161,7 +163,41 @@ pub const Entry = struct {
     /// The IDs the op made, in order (Mnemopyx, 2026-12-13: each ID made
     /// once and kept): given back when it is replayed (`applyEntry`).
     ids: []const core_id.Id = &.{},
+    /// How to undo it without replaying the log: the sheet edits that
+    /// undo its block (in order of the block's edits; applied in reverse),
+    /// and a hash of the model before it, which undo must reach again
+    /// (else it replays). Only sheet blocks have one yet.
+    undo: ?SheetUndo = null,
 };
+
+pub const SheetUndo = struct {
+    sheet: model.ObjectId,
+    edits: []const SheetEdit,
+    before: u64,
+};
+
+/// A hash of what `m` saves: two models hashing alike are the same
+/// document (what is derived, rebuilt on open, aside).
+pub fn modelHash(gpa: Allocator, m: *const Model) Allocator.Error!u64 {
+    const bytes = try native.encode(gpa, m);
+    defer gpa.free(bytes);
+    return std.hash.Wyhash.hash(0, bytes);
+}
+
+/// Sheet edits deep-copied into `a`: nothing in them points into a
+/// model's arena, which a rebuild frees.
+fn copyEdits(a: Allocator, edits: []const SheetEdit) Error![]const SheetEdit {
+    var buf: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer buf.deinit();
+    const bytes = try native.encodeValue(buf.allocator(), []const SheetEdit, edits);
+    return native.decodeValue(a, []const SheetEdit, bytes);
+}
+
+fn copyEntry(a: Allocator, e: *Entry) Error!void {
+    e.op = try copyOp(a, e.op);
+    e.ids = try a.dupe(core_id.Id, e.ids);
+    if (e.undo) |*u| u.edits = try copyEdits(a, u.edits);
+}
 
 /// Applies logged op `e` (undo's and redo's replay, opening a file) with
 /// the IDs it made the first time given back. An op logged before it made
@@ -223,6 +259,10 @@ pub const History = struct {
     /// replaced: no undo or redo reaches it again.
     saved_lost: bool = false,
     limits: Limits = .{},
+    /// Undos done by inverse edits, and by replaying the log (counts for
+    /// tests and timing).
+    inverse_undos: u32 = 0,
+    replayed_undos: u32 = 0,
     /// The file this history was last written to or opened from, as it
     /// was then; null when there is none.
     file: ?FileState = null,
@@ -352,6 +392,14 @@ pub const History = struct {
         const before = core_id.active;
         core_id.active = &src;
         defer core_id.active = before;
+        // A sheet block: the edits undoing it, and the model it undoes to.
+        var sink: model.SheetUndoSink = .{};
+        const sheet_block = tag == .applySheetBlock;
+        const hash_before: u64 = if (sheet_block) try modelHash(h.gpa, m) else 0;
+        if (sheet_block) model.sheet_undo = &sink;
+        defer if (sheet_block) {
+            model.sheet_undo = null;
+        };
         const result = if (@typeInfo(R) == .error_union) try @call(.auto, f, .{m} ++ args) else @call(.auto, f, .{m} ++ args);
         // The keys show their sheets, and what constraints hold follows,
         // as replaying the op does.
@@ -363,7 +411,13 @@ pub const History = struct {
         defer h.gpa.free(bytes);
         const copy = try native.decodeValue(h.arena.allocator(), Args(@tagName(tag)), bytes);
         try h.record(@unionInit(Op, @tagName(tag), copy), @intCast(bytes.len), mode);
-        if (src.made.items.len > 0) h.log.items[h.log.items.len - 1].ids = try h.arena.allocator().dupe(core_id.Id, src.made.items);
+        const last = &h.log.items[h.log.items.len - 1];
+        if (src.made.items.len > 0) last.ids = try h.arena.allocator().dupe(core_id.Id, src.made.items);
+        if (sheet_block and sink.whole and sink.sheet != .none) last.undo = .{
+            .sheet = sink.sheet,
+            .edits = try copyEdits(h.arena.allocator(), sink.edits),
+            .before = hash_before,
+        };
         return result;
     }
 
@@ -464,8 +518,8 @@ pub const History = struct {
         var arena: std.heap.ArenaAllocator = .init(h.gpa);
         errdefer arena.deinit();
         const a = arena.allocator();
-        for (h.log.items[n..]) |*e| e.op = try copyOp(a, e.op);
-        for (h.redo.items) |*e| e.op = try copyOp(a, e.op);
+        for (h.log.items[n..]) |*e| try copyEntry(a, e);
+        for (h.redo.items) |*e| try copyEntry(a, e);
         h.arena.deinit();
         h.arena = arena;
         std.mem.copyForwards(Entry, h.log.items, h.log.items[n..]);
@@ -503,8 +557,45 @@ pub const History = struct {
         h.log.shrinkRetainingCapacity(first);
         h.stable = @min(h.stable, first);
         h.merge_key = null;
-        try h.rebuild(m);
+        const step_entries = h.redo.items[h.redo.items.len - (items.len - first) ..];
+        if (try undoByInverse(h, m, step_entries)) {
+            h.inverse_undos += 1;
+        } else {
+            h.replayed_undos += 1;
+            try h.rebuild(m);
+        }
         return true;
+    }
+
+    /// Undoes `step` on `m` by its entries' inverse edits, without
+    /// replaying the log (Mnemopyx, 2026-12-13: undo by inverse actions).
+    /// True when `m` is then the model as it was before the step (its
+    /// hash); false (`m` perhaps part undone) when an entry has no
+    /// inverse or what the sheets drive did not come back the same, and
+    /// the caller rebuilds.
+    fn undoByInverse(h: *History, m: *Model, step: []const Entry) Error!bool {
+        for (step) |e| if (e.undo == null) return false;
+        const al = m.arena.allocator();
+        {
+            m.sheet_hold += 1;
+            defer m.sheet_hold -= 1;
+            var i = step.len;
+            while (i > 0) {
+                i -= 1;
+                const u = step[i].undo.?;
+                const sh = m.sheetById(u.sheet) catch return false;
+                const edits = try copyEdits(al, u.edits);
+                var k = edits.len;
+                while (k > 0) {
+                    k -= 1;
+                    _ = sheet_edit.apply(sh, al, edits[k], null) catch return false;
+                }
+            }
+        }
+        try m.syncSheets();
+        try constrain.solve(m, h.gpa, null);
+        m.revision += 1;
+        return try modelHash(h.gpa, m) == step[0].undo.?.before;
     }
 
     /// Redoes the step undone last. Returns false when there is none.
@@ -827,4 +918,39 @@ test "a block is one step: its cells, style and merge undone together" {
     const back = &m.sheets.items[m.sheetIndex(id).?];
     try testing.expectEqualStrings("", back.dataCell(2, 0));
     try testing.expect(back.style.props.items.len == 0);
+    // Undone by its inverse edits, not by replaying.
+    try testing.expectEqual(@as(u32, 1), h.inverse_undos);
+    try testing.expectEqual(@as(u32, 0), h.replayed_undos);
+}
+
+test "sheet blocks undone by inverse edits reach each state again, then redo" {
+    var m: Model = .init(testing.allocator);
+    defer m.deinit();
+    var h: History = .init(testing.allocator);
+    defer h.deinit();
+    try h.reset(&m);
+    const id = try h.do(&m, .addWorksheet, .{ "Costs", @as(usize, 3), @as(usize, 4) });
+    var hashes: std.ArrayList(u64) = .empty;
+    defer hashes.deinit(testing.allocator);
+    const blocks = [_][]const model.sheet_block_.Edit{
+        &.{ .{ .cell = .{ .row = 1, .col = 1, .text = "2" } }, .{ .cell = .{ .row = 2, .col = 1, .text = "=B2*3" } } },
+        &.{.{ .insert_row = .{ .at = 1, .name = "" } }},
+        &.{.{ .merge = .{ .row = 1, .col = 1, .rows = 2, .cols = 2 } }},
+        &.{.{ .style = .{ .target = .cell(3, 2), .key = "weight", .value = "bold" } }},
+        &.{ .{ .remove_column = .{ .col = 2 } }, .{ .cell = .{ .row = 4, .col = 2, .text = "=SUM(B1:B4)" } } },
+        &.{.{ .move = .{ .row = 3, .col = 1, .rows = 2, .cols = 1, .to_row = 5, .to_col = 3 } }},
+    };
+    for (blocks) |b| {
+        try hashes.append(testing.allocator, try modelHash(testing.allocator, &m));
+        try h.do(&m, .applySheetBlock, .{ id, b });
+    }
+    const end = try modelHash(testing.allocator, &m);
+    while (hashes.pop()) |want| {
+        try testing.expect(try h.undo(&m));
+        try testing.expectEqual(want, try modelHash(testing.allocator, &m));
+    }
+    try testing.expectEqual(@as(u32, blocks.len), h.inverse_undos);
+    try testing.expectEqual(@as(u32, 0), h.replayed_undos);
+    for (blocks) |_| try testing.expect(try h.redoStep(&m));
+    try testing.expectEqual(end, try modelHash(testing.allocator, &m));
 }

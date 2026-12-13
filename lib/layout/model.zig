@@ -653,8 +653,9 @@ pub const CanvasTable = struct {
 /// A tile's content in one of its prototype's tracks: runs of text and
 /// equations, and hard breaks (no tiles). It has an ID of its own, so the
 /// tile's track can be connected to by ID.
+/// Named by its tile and track, with no ID of its own: a slot a sheet
+/// drives is dropped when emptied and made again, the same content.
 pub const TileFlow = struct {
-    id: ObjectId = .none,
     /// The prototype track it fills.
     track: ObjectId,
     items: std.ArrayList(Item) = .empty,
@@ -815,6 +816,18 @@ pub const TileMade = struct {
 // The sheet's data (`graven_sheet`, lib/sheet/model.zig), named here as before.
 const sheet_model_ = @import("graven_sheet").model;
 pub const sheet_block_ = @import("graven_sheet").block;
+
+/// While set (`History.doIn`), `applySheetBlock` leaves here the edits
+/// undoing its block, made in the model's arena: inverse undo
+/// (`History.undo`). `whole` is false when the block held edits the
+/// document did itself (a row's name, a column from slots), which have
+/// no inverse yet.
+pub var sheet_undo: ?*SheetUndoSink = null;
+pub const SheetUndoSink = struct {
+    sheet: ObjectId = .none,
+    edits: []const sheet_block_.Edit = &.{},
+    whole: bool = true,
+};
 const sheet_edit_ = @import("graven_sheet").edit;
 pub const sheet_style = @import("graven_sheet").style;
 pub const SheetBuild = sheet_model_.SheetBuild;
@@ -7269,11 +7282,24 @@ pub const Model = struct {
     }
 
     /// Sets a slot's content as `setTileTrackText` does, whatever drives it.
+    /// A slot a sheet drives set to `text`, as `writeSlot`, but emptied
+    /// by dropping the tile's flow for it: a slot's content is then a
+    /// function of its cell (no flow and an empty one read alike, and
+    /// undoing a sheet edit by its inverse gives the model back exactly).
+    fn writeDrivenSlot(m: *Model, tile_id: TileId, track: ObjectId, text: []const u8) Error!void {
+        if (text.len > 0) return m.writeSlot(tile_id, track, text);
+        const t = m.tile(tile_id);
+        for (t.flows.items, 0..) |f, i| if (f.track == track) {
+            _ = t.flows.orderedRemove(i);
+            return;
+        };
+    }
+
     fn writeSlot(m: *Model, tile_id: TileId, track: ObjectId, text: []const u8) Error!void {
         const tt = m.tileTrackOf(tile_id, track) orelse return error.NoSuchTrack;
         const f = m.tileFlow(tile_id, track) orelse blk: {
             const t = m.tile(tile_id);
-            try t.flows.append(m.a(), .{ .id = m.newId(), .track = track });
+            try t.flows.append(m.a(), .{ .track = track });
             break :blk &t.flows.items[t.flows.items.len - 1];
         };
         try m.setItemsText(&f.items, tt.style, text);
@@ -8072,6 +8098,33 @@ pub const Model = struct {
     pub fn syncSheets(m: *Model) Error!void {
         // Inside a block being committed: once, after its last edit.
         if (m.sheet_hold > 0) return;
+        try m.syncSheetsNow();
+        m.normalTileFlows();
+    }
+
+    /// Every tile's own content in one form, whatever order it was
+    /// written in: its flows by track, none empty (no flow and an empty
+    /// one read alike). What sheets drive is then a function of the
+    /// sheets, so undoing a sheet edit by its inverse gives the model
+    /// back exactly.
+    pub fn normalTileFlows(m: *Model) void {
+        const lessThan = struct {
+            fn f(_: void, x: TileFlow, y: TileFlow) bool {
+                return @intFromEnum(x.track) < @intFromEnum(y.track);
+            }
+        }.f;
+        for (m.tiles.items) |*t| {
+            var k: usize = 0;
+            while (k < t.flows.items.len) {
+                if (t.flows.items[k].items.items.len == 0) {
+                    _ = t.flows.orderedRemove(k);
+                } else k += 1;
+            }
+            std.sort.insertion(TileFlow, t.flows.items, {}, lessThan);
+        }
+    }
+
+    fn syncSheetsNow(m: *Model) Error!void {
         try m.syncSheetCalc();
         // Text sheets' cells in their text holders (a caption's base
         // among them), then a sketch's captions in its uses: content
@@ -8118,7 +8171,7 @@ pub const Model = struct {
                         const cell = m.rowCellNamed(si, ri, tt.name) orelse continue;
                         const now = try m.tileTrackText(al, t.id, tt.id);
                         defer al.free(now);
-                        if (!std.mem.eql(u8, now, cell.text)) try m.writeSlot(t.id, tt.id, cell.text);
+                        if (!std.mem.eql(u8, now, cell.text)) try m.writeDrivenSlot(t.id, tt.id, cell.text);
                     };
                 }
                 continue;
@@ -8138,7 +8191,7 @@ pub const Model = struct {
                         if (gop.found_existing) continue;
                         const now = try m.tileTrackText(al, t, track);
                         defer al.free(now);
-                        if (!std.mem.eql(u8, now, text)) try m.writeSlot(t, track, text);
+                        if (!std.mem.eql(u8, now, text)) try m.writeDrivenSlot(t, track, text);
                     }
                 }
             }
@@ -8267,7 +8320,7 @@ pub const Model = struct {
                 defer al.free(text);
                 const now = try m.tileTrackText(al, t, tt.id);
                 defer al.free(now);
-                if (!std.mem.eql(u8, now, text)) try m.writeSlot(t, tt.id, text);
+                if (!std.mem.eql(u8, now, text)) try m.writeDrivenSlot(t, tt.id, text);
             };
         }
     }
@@ -9060,9 +9113,10 @@ pub const Model = struct {
         {
             m.sheet_hold += 1;
             defer m.sheet_hold -= 1;
+            var inv: std.ArrayList(sheet_block_.Edit) = .empty;
             for (edits) |e| {
                 if (sheet_edit_.sheetOnly(e)) {
-                    _ = try sheet_edit_.apply(try m.sheetById(id), m.a(), e, null);
+                    _ = try sheet_edit_.apply(try m.sheetById(id), m.a(), e, if (sheet_undo != null) &inv else null);
                 } else switch (e) {
                     .cell => |c| {
                         // A row's name (column A): what it names renamed.
@@ -9072,6 +9126,13 @@ pub const Model = struct {
                     .insert_column => |c| try m.addSheetColumn(id, c.at, c.title),
                     else => unreachable,
                 }
+                if (!sheet_edit_.sheetOnly(e)) if (sheet_undo) |u| {
+                    u.whole = false;
+                };
+            }
+            if (sheet_undo) |u| {
+                u.sheet = id;
+                u.edits = inv.items;
             }
         }
         try m.syncSheets();
@@ -14648,10 +14709,10 @@ pub const Model = struct {
         if (copy.prototype == .none) copy.prototype = m.prototypes.items[0].id;
         if (m.protoIndex(copy.prototype) == null) return error.NoSuchPrototype;
         copy.designator = try m.a().dupe(u8, t.designator);
-        // Its own copy of what is in its tracks, each with an ID of its own.
+        // Its own copy of what is in its tracks.
         copy.flows = .empty;
         for (t.flows.items) |f| {
-            var c: TileFlow = .{ .id = m.newId(), .track = f.track };
+            var c: TileFlow = .{ .track = f.track };
             for (f.items.items) |it| {
                 var ci = it;
                 if (ci.what == .run) ci.what.run.content = try m.a().dupe(u8, it.what.run.content);

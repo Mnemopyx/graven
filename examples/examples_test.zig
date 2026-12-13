@@ -390,3 +390,37 @@ test "a track at an angle placement cannot set yet is flagged, and placed as the
     for (placed.issues) |i| flagged = flagged or i.kind == .unsupported_direction;
     try testing.expect(flagged);
 }
+
+test "sheet edits in the examples are undone by their inverse edits, the keys' legends with them" {
+    const History = layout.history;
+    const Edit = layout.model.sheet_block_.Edit;
+    for ([_][]const u8{ @embedFile("hp15c.gnf"), @embedFile("pc-keyboard.gnf") }) |bytes| {
+        var o = try open(bytes);
+        defer close(&o);
+        const m = &o.model;
+        const h = &o.history;
+        // The sheet the keys read their legends from.
+        const sh = for (m.sheets.items) |s| {
+            if (s.data) break s.id;
+        } else return error.TestUnexpectedResult;
+        const blocks = [_][]const Edit{
+            &.{.{ .cell = .{ .row = 1, .col = 1, .text = "Q" } }},
+            &.{.{ .insert_row = .{ .at = 1, .name = "" } }},
+            &.{.{ .remove_column = .{ .col = 2 } }},
+        };
+        var hashes: [blocks.len]u64 = undefined;
+        for (blocks, &hashes) |b, *hs| {
+            hs.* = try History.modelHash(testing.allocator, m);
+            try h.do(m, .applySheetBlock, .{ sh, b });
+        }
+        var i = blocks.len;
+        while (i > 0) {
+            i -= 1;
+            try testing.expect(try h.undo(m));
+            try testing.expectEqual(hashes[i], try History.modelHash(testing.allocator, m));
+        }
+        // Each by its inverse edits: none replayed the log.
+        try testing.expectEqual(@as(u32, blocks.len), h.inverse_undos);
+        try testing.expectEqual(@as(u32, 0), h.replayed_undos);
+    }
+}
