@@ -195,7 +195,7 @@ fn details(i: usize) void {
 
 /// A button with an icon and its label (elements.zig `id`), a virtual key
 /// as every button is.
-fn iconButton(src: std.builtin.SourceLocation, comptime id: []const u8, comptime icon: icons.Icon, arg: i32, opts: dvui.Options) void {
+pub fn iconButton(src: std.builtin.SourceLocation, comptime id: []const u8, comptime icon: icons.Icon, arg: i32, opts: dvui.Options) void {
     const e = comptime @import("../elements.zig").get(id);
     const tag = app.uniqueTag(id);
     var bw: dvui.ButtonWidget = undefined;

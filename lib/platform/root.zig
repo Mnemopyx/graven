@@ -103,6 +103,9 @@ pub const AppDir = enum {
     data,
     /// What can be made again (the font index, the message of the day).
     cache,
+    /// This machine's working state, kept across restarts: staged saves,
+    /// action logs, transfers not yet finished (`workFolder`).
+    state,
 };
 
 /// The folder of kind `which`, from `a`; error.NoHome when the variables
@@ -124,9 +127,281 @@ pub fn appDir(a: Allocator, which: AppDir) ![]u8 {
         .config, .machine => .{ "XDG_CONFIG_HOME", ".config" },
         .data => .{ "XDG_DATA_HOME", ".local/share" },
         .cache => .{ "XDG_CACHE_HOME", ".cache" },
+        .state => .{ "XDG_STATE_HOME", ".local/state" },
     };
     if (env(xdg)) |x| return std.fs.path.join(a, &.{ x, "graven" });
     return std.fs.path.join(a, &.{ home() orelse return error.NoHome, under_home, "graven" });
+}
+
+/// The work folder Graven uses unless the settings name another
+/// (`files.work_folder`, Mnemopyx 2026-12-13): fast, local, persistent
+/// storage, never RAM-backed, where saves are staged and action logs
+/// kept. Linux: `$XDG_STATE_HOME/graven/work` (`~/.local/state`);
+/// Windows: `%LOCALAPPDATA%\Graven\work`; macOS: Application Support.
+pub fn workFolder(a: Allocator) ![]u8 {
+    return appFile(a, .state, "work");
+}
+
+/// What kind of storage a folder is on.
+pub const Storage = enum {
+    /// A disk of this machine's.
+    local,
+    /// Memory (tmpfs, ramfs, a RAM disk): lost at a restart, and it uses
+    /// the memory a large save needs.
+    ram,
+    /// Across a network (NFS, SMB, a FUSE mount): slow, and its
+    /// guarantees are loose.
+    network,
+    /// Not known here (macOS for now, or the folder unreadable).
+    unknown,
+};
+
+/// What `folderStorage` found: the storage, and the bytes free there.
+pub const StorageCheck = struct {
+    storage: Storage = .unknown,
+    free: ?u64 = null,
+};
+
+/// The storage `path` is on (its nearest existing folder when it does not
+/// exist yet), and the room left there.
+pub fn folderStorage(path: []const u8) StorageCheck {
+    var buf: [4096]u8 = undefined;
+    var at = path;
+    while (true) {
+        if (at.len == 0 or at.len >= buf.len) return .{};
+        const r = storageAt(&buf, at);
+        if (r) |c| return c;
+        at = std.fs.path.dirname(at) orelse return .{};
+    }
+}
+
+fn storageAt(buf: *[4096]u8, path: []const u8) ?StorageCheck {
+    if (os == .linux) {
+        @memcpy(buf[0..path.len], path);
+        buf[path.len] = 0;
+        var st: LinuxStatfs = undefined;
+        const rc = std.os.linux.syscall2(.statfs, @intFromPtr(buf), @intFromPtr(&st));
+        if (std.os.linux.errno(rc) != .SUCCESS) return null;
+        return .{ .storage = linuxStorage(@bitCast(st.f_type)), .free = st.f_bavail * @as(u64, @bitCast(st.f_bsize)) };
+    }
+    if (is_windows) {
+        var wide: [4096:0]u16 = undefined;
+        const n = std.unicode.utf8ToUtf16Le(&wide, path) catch return .{};
+        wide[n] = 0;
+        var root: [300:0]u16 = undefined;
+        if (win32.GetVolumePathNameW(&wide, &root, root.len) == 0) return null;
+        var free: u64 = 0;
+        const has_free = win32.GetDiskFreeSpaceExW(&root, &free, null, null) != 0;
+        const storage: Storage = switch (win32.GetDriveTypeW(&root)) {
+            2, 3 => .local, // removable, fixed
+            4 => .network,
+            6 => .ram,
+            else => .unknown,
+        };
+        return .{ .storage = storage, .free = if (has_free) free else null };
+    }
+    return .{};
+}
+
+/// Linux's `struct statfs` on 64-bit targets (asm-generic and x86-64 alike).
+const LinuxStatfs = extern struct {
+    f_type: i64,
+    f_bsize: i64,
+    f_blocks: u64,
+    f_bfree: u64,
+    f_bavail: u64,
+    f_files: u64,
+    f_ffree: u64,
+    f_fsid: [2]i32,
+    f_namelen: i64,
+    f_frsize: i64,
+    f_flags: i64,
+    f_spare: [4]i64,
+};
+
+/// The storage a Linux file system's magic number names.
+pub fn linuxStorage(magic: u64) Storage {
+    return switch (magic & 0xffff_ffff) {
+        0x01021994, 0x858458f6 => .ram, // tmpfs, ramfs
+        0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x65735546, 0x00c36400, 0x5346414f, 0x01021997, 0x013111a8 => .network, // NFS, SMB, CIFS, SMB2, FUSE, Ceph, AFS, 9P, IBRIX
+        else => .local,
+    };
+}
+
+test "Linux file systems: tmpfs is RAM, NFS and FUSE are network, ext4 local" {
+    try testing.expectEqual(Storage.ram, linuxStorage(0x01021994));
+    try testing.expectEqual(Storage.network, linuxStorage(0x6969));
+    try testing.expectEqual(Storage.network, linuxStorage(0x65735546));
+    try testing.expectEqual(Storage.local, linuxStorage(0xEF53));
+}
+
+/// What makes a work folder unfit, each a warning to show.
+pub const WorkProblem = enum {
+    /// It cannot be made, or a file cannot be written in it.
+    not_writable,
+    /// It is in memory (tmpfs, ramfs, a RAM disk).
+    in_memory,
+    /// It is across a network.
+    on_network,
+    /// Under `min_work_free` bytes left.
+    little_room,
+    /// What it is on could not be told (warned, not refused).
+    unknown_storage,
+};
+
+/// The room a work folder should have: a large save is staged there whole.
+pub const min_work_free: u64 = 1 << 30;
+
+/// What `checkWorkFolder` found.
+pub const WorkCheck = struct {
+    storage: StorageCheck = .{},
+    writable: bool = false,
+    problems: std.EnumSet(WorkProblem) = .empty,
+
+    /// Fit for use: writable, on local storage, with room. (Storage not
+    /// known is only warned of.)
+    pub fn fit(c: WorkCheck) bool {
+        var bad = c.problems;
+        bad.remove(.unknown_storage);
+        return bad.count() == 0;
+    }
+};
+
+/// Checks `path` as a work folder: made if missing, a file written and
+/// removed in it, what it is on, and its room.
+pub fn checkWorkFolder(io: std.Io, path: []const u8) WorkCheck {
+    var c: WorkCheck = .{ .storage = folderStorage(path) };
+    c.writable = probeWritable(io, path);
+    if (!c.writable) c.problems.insert(.not_writable);
+    switch (c.storage.storage) {
+        .local => {},
+        .ram => c.problems.insert(.in_memory),
+        .network => c.problems.insert(.on_network),
+        .unknown => c.problems.insert(.unknown_storage),
+    }
+    if (c.storage.free) |f| if (f < min_work_free) c.problems.insert(.little_room);
+    return c;
+}
+
+/// Makes folder `path` and those it is in, as needed. (std's
+/// `createDirPath` loops for ever on some paths it cannot make, such as
+/// one under /proc.)
+pub fn makeFolder(io: std.Io, path: []const u8) bool {
+    var i: usize = 0;
+    while (i <= path.len) : (i += 1) {
+        const end = i == path.len or path[i] == '/' or (is_windows and path[i] == '\\');
+        if (!end or i == 0) continue;
+        if (is_windows and i == 2 and path[1] == ':') continue;
+        std.Io.Dir.cwd().createDir(io, path[0..i], .default_dir) catch |e| switch (e) {
+            error.PathAlreadyExists => {},
+            // A root it may not make (a share's, a drive's): fine if it
+            // is there.
+            else => {
+                var d = std.Io.Dir.cwd().openDir(io, path[0..i], .{}) catch return false;
+                d.close(io);
+            },
+        };
+    }
+    return true;
+}
+
+fn probeWritable(io: std.Io, path: []const u8) bool {
+    if (!makeFolder(io, path)) return false;
+    var dir = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
+    defer dir.close(io);
+    const probe = ".graven-probe";
+    var f = dir.createFile(io, probe, .{}) catch return false;
+    const ok = if (f.writePositionalAll(io, "graven", 0)) |_| true else |_| false;
+    f.close(io);
+    dir.deleteFile(io, probe) catch return false;
+    return ok;
+}
+
+/// This running Graven's own folder inside the work folder
+/// (`<work>/instances/<random>`), held by an exclusive lock on its `lock`
+/// file for as long as Graven runs: two Gravens never share one, and a
+/// folder whose lock nobody holds was left by one that ended without
+/// closing it (`leftInstances`).
+pub const Instance = struct {
+    path: []u8,
+    lock: std.Io.File,
+
+    pub fn begin(io: std.Io, a: Allocator, work: []const u8) !Instance {
+        var r: [8]u8 = undefined;
+        io.random(&r);
+        const hex = std.fmt.bytesToHex(r, .lower);
+        const path = try std.fs.path.join(a, &.{ work, "instances", &hex });
+        errdefer a.free(path);
+        if (!makeFolder(io, path)) return error.AccessDenied;
+        var dir = try std.Io.Dir.cwd().openDir(io, path, .{});
+        defer dir.close(io);
+        const f = try dir.createFile(io, "lock", .{ .lock = .exclusive, .lock_nonblocking = true });
+        return .{ .path = path, .lock = f };
+    }
+
+    /// Lets the lock go and removes the folder (what is in it is done
+    /// with).
+    pub fn end(inst: *Instance, io: std.Io, a: Allocator) void {
+        inst.lock.close(io);
+        std.Io.Dir.cwd().deleteTree(io, inst.path) catch {};
+        a.free(inst.path);
+    }
+};
+
+/// The instance folders in work folder `work` that no running Graven
+/// holds: what they hold (staged saves, logs, transfers) is to be
+/// recovered. Each path from `a`.
+pub fn leftInstances(io: std.Io, a: Allocator, work: []const u8) ![][]u8 {
+    var out: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (out.items) |p| a.free(p);
+        out.deinit(a);
+    }
+    const root = try std.fs.path.join(a, &.{ work, "instances" });
+    defer a.free(root);
+    var dir = std.Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch return out.toOwnedSlice(a);
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (try it.next(io)) |e| {
+        if (e.kind != .directory) continue;
+        const lock_path = try std.fs.path.join(a, &.{ e.name, "lock" });
+        defer a.free(lock_path);
+        var f = dir.openFile(io, lock_path, .{ .mode = .read_write }) catch continue;
+        defer f.close(io);
+        const free = f.tryLock(io, .exclusive) catch false;
+        if (!free) continue;
+        f.unlock(io);
+        try out.append(a, try std.fs.path.join(a, &.{ root, e.name }));
+    }
+    return out.toOwnedSlice(a);
+}
+
+test "a work folder is checked, an instance holds its folder, and one left is found" {
+    const io = testing.io;
+    const a = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const work = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(work);
+    const c = checkWorkFolder(io, work);
+    try testing.expect(c.writable);
+    // An instance's folder is held while it runs.
+    var inst = try Instance.begin(io, a, work);
+    const held = try leftInstances(io, a, work);
+    defer a.free(held);
+    try testing.expectEqual(0, held.len);
+    // One that ended without closing (its lock let go, its folder left).
+    inst.lock.close(io);
+    const left = try leftInstances(io, a, work);
+    defer {
+        for (left) |p| a.free(p);
+        a.free(left);
+    }
+    try testing.expectEqual(1, left.len);
+    try testing.expectEqualStrings(inst.path, left[0]);
+    a.free(inst.path);
+    // A folder that cannot be made is not writable.
+    try testing.expect(!checkWorkFolder(io, "/proc/graven-cannot-be-here").writable);
 }
 
 /// The path of `file` in Graven's folder of kind `which`.
@@ -249,6 +524,9 @@ const win32 = if (is_windows) struct {
     extern "gdi32" fn AddFontResourceW(file: [*:0]const u16) callconv(.winapi) c_int;
     extern "gdi32" fn RemoveFontResourceW(file: [*:0]const u16) callconv(.winapi) c_int;
     extern "user32" fn PostMessageW(wnd: HWND, msg: u32, wp: usize, lp: isize) callconv(.winapi) c_int;
+    extern "kernel32" fn GetVolumePathNameW(path: [*:0]const u16, root: [*:0]u16, len: u32) callconv(.winapi) c_int;
+    extern "kernel32" fn GetDriveTypeW(root: [*:0]const u16) callconv(.winapi) u32;
+    extern "kernel32" fn GetDiskFreeSpaceExW(root: [*:0]const u16, free: ?*u64, total: ?*u64, total_free: ?*u64) callconv(.winapi) c_int;
 } else struct {};
 
 test "a user font's registry value is named for its file" {
@@ -268,7 +546,7 @@ const testing = std.testing;
 test "Graven's folders end in its own name" {
     if (home() == null and !is_windows) return error.SkipZigTest;
     const a = testing.allocator;
-    inline for (.{ AppDir.config, AppDir.machine, AppDir.data, AppDir.cache }) |w| {
+    inline for (.{ AppDir.config, AppDir.machine, AppDir.data, AppDir.cache, AppDir.state }) |w| {
         const d = try appDir(a, w);
         defer a.free(d);
         try testing.expect(std.ascii.endsWithIgnoreCase(d, "graven"));

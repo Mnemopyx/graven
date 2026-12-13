@@ -42,6 +42,9 @@ pub fn general() void {
         }
     }
     controls.note("Autosave writes the document itself; Graven keeps no hidden recovery files.", 8);
+    controls.heading("This computer", 9);
+    @import("work_folder.zig").rows(10);
+    controls.note("Saves are put together here before they are written where you save them, and the recovery log is kept here. It must be on this computer's own disk, not in memory or across a network, with room for your largest file. This computer's setting only (files.work_folder in its local settings).", 20);
 }
 
 // Appearance ------------------------------------------------------------------

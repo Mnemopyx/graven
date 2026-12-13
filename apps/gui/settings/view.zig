@@ -31,6 +31,7 @@ const layout = @import("graven_layout");
 const i18n = @import("../i18n.zig");
 const controls = @import("controls.zig");
 const ext_manager = @import("ext_manager.zig");
+const work_folder = @import("work_folder.zig");
 const prefs = @import("prefs.zig");
 
 pub const Section = enum(u8) {
@@ -212,6 +213,21 @@ pub const handlers = [_]app.ButtonHandler{
     app.handler("settings.extensions.install", struct {
         fn f(_: i32) void {
             app.askForFile(.install_extension);
+        }
+    }.f),
+    app.handler("settings.show-work-folder", struct {
+        fn f(_: i32) void {
+            work_folder.show();
+        }
+    }.f),
+    app.handler("settings.check-work-folder", struct {
+        fn f(_: i32) void {
+            work_folder.recheck();
+        }
+    }.f),
+    app.handler("settings.default-work-folder", struct {
+        fn f(_: i32) void {
+            work_folder.set("");
         }
     }.f),
     app.handler("settings.extensions.show-folder", struct {

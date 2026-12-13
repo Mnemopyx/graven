@@ -87,6 +87,7 @@ const browser_pane = @import("browser_pane.zig");
 const ribbon_pane = @import("ribbon_pane.zig");
 const title_bar = @import("title_bar.zig");
 const doc = @import("doc.zig");
+const settings_work_folder = @import("settings/work_folder.zig");
 const canvas_dims = @import("canvas/dims.zig");
 const canvas_grids = @import("canvas/grids.zig");
 const canvas_pointer = @import("canvas/pointer.zig");
@@ -5979,6 +5980,7 @@ fn loadPrefs() void {
     if (ps.get("files.projects_folder")) |v| if (v == .string) {
         projects_folder_pref = doc.state.gpa.dupe(u8, v.string) catch null;
     };
+    if (ps.get("files.work_folder")) |v| if (v == .string) settings_work_folder.load(v.string);
     if (ps.get("files.autosave_minutes")) |v| if (v == .integer) {
         autosave_minutes = @intCast(std.math.clamp(v.integer, 0, 30));
     };
