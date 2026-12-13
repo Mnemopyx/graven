@@ -1,9 +1,11 @@
-//! A table of values attached by ID (Mnemopyx, 2026-12-13: properties are
-//! separate models, spatial, styling and later behavioural, "attached by
-//! ID" to logical objects). Core knows nothing of what the values mean:
-//! a spatial model is a `Table(Placement)`, a styling model a
-//! `Table(Style)`, each defined above core; this is only the storage and
-//! its actions.
+//! A model facet: values attached by ID to logical objects (Mnemopyx,
+//! 2026-12-13: properties are separate models, spatial, styling and later
+//! behavioural, attached by ID; "these are model facets, as opposed to
+//! their users/interpreters: controller facets and view facets"). Core
+//! knows nothing of what the values mean: the spatial model facet is a
+//! `Facet(Placement)`, the styling one a `Facet(Style)`, each defined
+//! above core with the controller facet that edits and derives it and the
+//! view facet that draws it; this is only the storage and its actions.
 //!
 //! A value is plain data with no pointers (checked when the table is
 //! made), so the table owns it outright, an action carries it whole, and
@@ -16,7 +18,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Id = @import("../id.zig").Id;
 
-pub fn Table(comptime T: type) type {
+pub fn Facet(comptime T: type) type {
     comptime plain(T);
     return struct {
         const Tb = @This();
@@ -88,6 +90,6 @@ fn plain(comptime T: type) void {
         .@"union" => |u| for (u.field_types) |F| plain(F),
         .optional => |o| plain(o.child),
         .array => |a| plain(a.child),
-        else => @compileError("an attached value must be plain data: " ++ @typeName(T)),
+        else => @compileError("a facet value must be plain data: " ++ @typeName(T)),
     }
 }

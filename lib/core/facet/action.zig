@@ -1,4 +1,4 @@
-//! An attached table's actions (as `sequence/action.zig`): `set` and
+//! A model facet's actions (as `sequence/action.zig`): `set` and
 //! `clear`, each undone by putting the old value back or clearing it.
 
 const std = @import("std");
@@ -44,10 +44,10 @@ pub fn Actions(comptime Tb: type) type {
     };
 }
 
-test "attached: random sets and clears, record, replay, program and undo" {
+test "facet: random sets and clears, record, replay, program and undo" {
     // A spatial-like value: a placement with an optional turn.
     const Placement = struct { x: f64, y: f64, turn: ?f32 = null, layer_index: u16 = 0 };
-    const Tb = @import("model.zig").Table(Placement);
+    const Tb = @import("model.zig").Facet(Placement);
     const A = Actions(Tb);
     const Gen = struct {
         prng: std.Random.DefaultPrng,
