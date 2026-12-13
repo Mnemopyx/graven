@@ -58,6 +58,10 @@ pub const Part = struct {
     /// The part's file, relative to the project folder.
     file: []const u8,
     description: []const u8 = "",
+    /// Its number in the project, from 1, kept for the part's life and
+    /// never reused: the high bits of its sheets' keys when another part's
+    /// formulas refer to them (`graven_core.refs.SheetKey`). 0 until given.
+    number: u16 = 0,
 };
 
 /// A file shipped in the project folder.
@@ -124,8 +128,23 @@ pub const Project = struct {
         var kb: [64]u8 = undefined;
         const base = std.fs.path.stem(file);
         const key = try p.uniqueKey(keyFrom(&kb, base), .parts);
-        try p.parts.append(p.a(), .{ .key = key, .file = try p.own(file) });
+        try p.parts.append(p.a(), .{ .key = key, .file = try p.own(file), .number = p.nextNumber() });
         return p.parts.items.len - 1;
+    }
+
+    /// The number a new part gets: one past the highest held.
+    fn nextNumber(p: *const Project) u16 {
+        var n: u16 = 0;
+        for (p.parts.items) |pt| n = @max(n, pt.number);
+        return n + 1;
+    }
+
+    /// Numbers the parts read without one (a file from before numbers),
+    /// in their order.
+    fn numberParts(p: *Project) void {
+        for (p.parts.items) |*pt| if (pt.number == 0) {
+            pt.number = p.nextNumber();
+        };
     }
 
     /// The part whose file is `file`, if any.
@@ -186,6 +205,7 @@ pub const Project = struct {
         for (p.parts.items) |pt| {
             try d.set(path(&kb, "parts", pt.key, "file"), .{ .string = pt.file });
             try putStr(&d, path(&kb, "parts", pt.key, "description"), pt.description);
+            if (pt.number > 0) try d.set(path(&kb, "parts", pt.key, "number"), .{ .integer = pt.number });
         }
         for (p.files.items) |f| {
             try d.set(path(&kb, "files", f.key, "path"), .{ .string = f.path });
@@ -290,12 +310,26 @@ pub fn parse(gpa: Allocator, text: []const u8, diag: ?*toml.Diagnostic) ParseErr
             const key = it.next() orelse continue;
             const field = it.rest();
             if (str) |s| if (try setField(&p, table, key, field, s)) continue;
+            if (e.value == .integer and std.mem.eql(u8, table, "parts") and std.mem.eql(u8, field, "number") and e.value.integer > 0 and e.value.integer <= max_part_number) {
+                const pt = for (p.parts.items) |*x| {
+                    if (std.mem.eql(u8, x.key, key)) break x;
+                } else blk: {
+                    try p.parts.append(a, .{ .key = try a.dupe(u8, key), .file = "" });
+                    break :blk &p.parts.items[p.parts.items.len - 1];
+                };
+                pt.number = @intCast(e.value.integer);
+                continue;
+            }
         }
         // Not Graven's: kept as it was.
         try p.unknown.append(a, .{ .key = try a.dupe(u8, e.key), .value = try dupeValue(a, e.value) });
     }
+    p.numberParts();
     return p;
 }
+
+/// The highest part number: a sheet key holds it in 10 bits.
+pub const max_part_number = 1023;
 
 fn setField(p: *Project, table: []const u8, key: []const u8, field: []const u8, s: []const u8) Allocator.Error!bool {
     const a = p.a();
@@ -528,6 +562,18 @@ test "parts added by file get unique keys" {
     try testing.expectEqualStrings("key-pad", p.parts.items[0].key);
     try testing.expectEqualStrings("key-pad-2", p.parts.items[1].key);
     try testing.expectEqual(@as(?usize, 1), p.partOf("other/key-pad.gnf"));
+    try testing.expectEqual(@as(u16, 1), p.parts.items[0].number);
+    try testing.expectEqual(@as(u16, 2), p.parts.items[1].number);
+}
+
+test "part numbers are kept in the project file and never reused" {
+    var p = try parse(testing.allocator, "[parts.a]\nfile = \"a.gnf\"\nnumber = 5\n\n[parts.b]\nfile = \"b.gnf\"\n", null);
+    defer p.deinit();
+    try testing.expectEqual(@as(u16, 5), p.parts.items[0].number);
+    try testing.expectEqual(@as(u16, 6), p.parts.items[1].number);
+    _ = try p.addPart("c.gnf");
+    try testing.expectEqual(@as(u16, 7), p.parts.items[2].number);
+    try testing.expectEqual(@as(usize, 0), p.unknown.items.len);
 }
 
 test "a linked file is kept by its hash, checked when read back, and a changed one refused" {

@@ -25,20 +25,42 @@
 
 const std = @import("std");
 const live = @import("zliveval");
-const grid_ = @import("grid.zig");
+const grid = @import("grid.zig");
 
 const Allocator = std.mem.Allocator;
-const Grid = grid_.Grid;
-const CellId = grid_.CellId;
-const RangeId = grid_.RangeId;
-const Box = grid_.Box;
+const Grid = grid.Grid;
+const CellId = grid.CellId;
+const RangeId = grid.RangeId;
+const Box = grid.Box;
 const Ref = live.Ref;
 const RefFlags = live.RefFlags;
 
 /// A sheet's key: unique in the project, kept for the sheet's life (30
-/// bits: it shares a reference's 64 with the kind and an ID).
+/// bits: it shares a reference's 64 with the kind and an ID). Its high 10
+/// bits are the part holding the sheet (its project number), its low 20
+/// the sheet's number in that part. Part 0 is the part holding the
+/// reference itself, so a part's references to its own sheets never
+/// depend on the project it is in, and a part copied to another project
+/// keeps them.
 pub const SheetKey = u32;
 pub const max_sheet_key: SheetKey = (1 << 30) - 1;
+pub const max_part: u32 = (1 << 10) - 1;
+pub const max_local_sheet: u32 = (1 << 20) - 1;
+
+pub fn sheetKey(part: u32, local: u32) SheetKey {
+    std.debug.assert(part <= max_part and local <= max_local_sheet);
+    return (part << 20) | local;
+}
+
+/// The part a key names (0: the reference's own).
+pub fn partOf(k: SheetKey) u32 {
+    return k >> 20;
+}
+
+/// The sheet's number within its part.
+pub fn localOf(k: SheetKey) u32 {
+    return k & max_local_sheet;
+}
 
 pub const Kind = enum(u2) { cell = 0, range = 1 };
 
@@ -507,7 +529,7 @@ fn address(s: []const u8, i_in: usize) ?Addr {
 const Tracks = struct { a: u32, z: u32, abs_a: bool, abs_z: bool, end: usize };
 
 /// `B:D` (columns) or `3:5` (rows), `$` allowed before each end; 1-based.
-fn tracks(s: []const u8, i_in: usize, which: grid_.Dir) ?Tracks {
+fn tracks(s: []const u8, i_in: usize, which: grid.Dir) ?Tracks {
     var i = i_in;
     var ends: [2]u32 = undefined;
     var abs: [2]bool = undefined;
@@ -678,7 +700,7 @@ test "refs: formulas across sheets, by address and by names, through edits" {
     try std.testing.expectEqualStrings("Mine.C5*2", try Print.of(&b, params[0], &out));
 
     // M4's row deleted: #REF!.
-    var removed: std.ArrayList(struct { CellId, grid_.Placement }) = .empty;
+    var removed: std.ArrayList(struct { CellId, grid.Placement }) = .empty;
     defer removed.deinit(ga);
     try mine.remove(.rows, 4, 1, &removed);
     try p.setRef(&b, cellRef(1, pitch_m4), .{ .err = .ref });
@@ -695,9 +717,9 @@ test "refs: formulas across sheets, by address and by names, through edits" {
     try p.lower(&b);
     try p.run();
     try std.testing.expectApproxEqAbs(@as(f64, 5), p.num(p6).?, 1e-12);
-    var moved: std.ArrayList(grid_.Moved) = .empty;
+    var moved: std.ArrayList(grid.Moved) = .empty;
     defer moved.deinit(ga);
-    var replaced: std.ArrayList(grid_.Placement) = .empty;
+    var replaced: std.ArrayList(grid.Placement) = .empty;
     defer replaced.deinit(ga);
     try mine.moveBlock(.{ .r0 = 1, .c0 = 1, .r1 = 1, .c1 = 1 }, 9, 3, &moved, &replaced);
     for (moved.items) |m| try b.retarget(cellRef(1, m.from), cellRef(1, m.to));

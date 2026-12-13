@@ -9098,6 +9098,17 @@ pub const Model = struct {
         m.revision += 1;
     }
 
+    /// A block of sheet `from`'s cells cut and pasted on sheet `to`
+    /// (`graven_sheet.book.moveAcross`): moved, references following.
+    pub fn moveSheetCells(m: *Model, from: ObjectId, row: usize, col: usize, rows: usize, cols: usize, to: ObjectId, to_row: usize, to_col: usize) Error!void {
+        if ((try m.sheetById(from)).readOnly() or (try m.sheetById(to)).readOnly()) return error.Sealed;
+        const fi = m.sheetIndex(from) orelse return error.NoSuchItem;
+        const ti = m.sheetIndex(to) orelse return error.NoSuchItem;
+        try @import("graven_sheet").book.moveAcross(m.a(), m.sheets.items, fi, row, col, rows, cols, ti, to_row, to_col);
+        try m.syncSheets();
+        m.revision += 1;
+    }
+
     /// Renames column `col` (from 0, after the name column) of sheet `id`.
     pub fn renameSheetColumn(m: *Model, id: ObjectId, col: usize, name: []const u8) Error!void {
         const sh = try m.sheetById(id);
@@ -17102,6 +17113,37 @@ test "sheet cells moved (cut and paste, drag): references follow, overwritten on
     try m.applySheetBlock(a, b.edits.items);
     try std.testing.expectEqualStrings("", sh(&m, ax, 1, 3));
     try std.testing.expectEqualStrings("=F2*2", sh(&m, ax, 1, 2));
+}
+
+test "sheet cells cut and pasted on another sheet: references follow them there, ones landed on #REF!" {
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    const a = try m.addWorksheet("A", 4, 8);
+    const bs = try m.addWorksheet("B", 4, 8);
+    var b: sheet_block_.Block = .init(std.testing.allocator);
+    defer b.deinit();
+    // A: B2 5, C2 =B2*2, D2 =C2+1. B: G5 9, H1 =G5.
+    try b.setCell(1, 1, "5");
+    try b.setCell(1, 2, "=B2*2");
+    try b.setCell(1, 3, "=C2 + 1");
+    try m.applySheetBlock(a, b.edits.items);
+    b.edits.clearRetainingCapacity();
+    try b.setCell(4, 6, "9");
+    try b.setCell(0, 7, "=G5");
+    try m.applySheetBlock(bs, b.edits.items);
+    const sh = struct {
+        fn cell(mm: *Model, id: ObjectId, r: usize, c: usize) []const u8 {
+            return mm.sheets.items[mm.sheetIndex(id).?].gridCell(r, c);
+        }
+    }.cell;
+    // A's B2:C2 to B's F5:G5.
+    try m.moveSheetCells(a, 1, 1, 1, 2, bs, 4, 5);
+    try std.testing.expectEqualStrings("", sh(&m, a, 1, 1));
+    try std.testing.expectEqualStrings("", sh(&m, a, 1, 2));
+    try std.testing.expectEqualStrings("=B.G5 + 1", sh(&m, a, 1, 3));
+    try std.testing.expectEqualStrings("5", sh(&m, bs, 4, 5));
+    try std.testing.expectEqualStrings("=F5*2", sh(&m, bs, 4, 6));
+    try std.testing.expectEqualStrings("=#REF!", sh(&m, bs, 0, 7));
 }
 
 test "a builder's path drawn into a sketch: its width an expression of a parameter that names a sheet cell" {

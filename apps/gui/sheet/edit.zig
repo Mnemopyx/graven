@@ -340,13 +340,11 @@ pub fn sheetPaste() void {
             b.setCell(r0 + r, c0 + c, t) catch return;
         };
         doc.sheet_sel.anchor = .{ r0 + clip.rows - 1, c0 + clip.cols - 1 };
-        // A cut pasted on another sheet: its cells there emptied.
+        // A cut pasted on another sheet: its cells moved there, references
+        // following them.
         if (clip.cut) {
             clip.cut = false;
-            var e: SheetBlock = .init(a);
-            e.clear(clip.row, clip.col, clip.rows, clip.cols) catch return;
-            commitBlock(id, &b, null) catch {};
-            commitBlock(clip.sheet, &e, null) catch {};
+            app.act(.moveSheetCells, .{ clip.sheet, clip.row, clip.col, clip.rows, clip.cols, id, r0, c0 }) catch {};
             return;
         }
     } else {

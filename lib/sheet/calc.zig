@@ -16,7 +16,7 @@
 const std = @import("std");
 const live = @import("zparades").zliveval;
 const model = @import("model.zig");
-const book_ = @import("book.zig");
+const book = @import("book.zig");
 const core = @import("graven_core");
 const units_ = @import("zparades_constraint").units;
 
@@ -57,7 +57,7 @@ fn calcCell(sh: *const model.LegendSheet, r: usize, c: usize) bool {
 
 /// A cell by place: sheet index, grid row, grid column (A1 = 0, 0; Mnemopyx,
 /// 2026-12-11: column A and row 1 are cells like any other).
-pub const Place = book_.Place;
+pub const Place = book.Place;
 
 /// What a formula reads as: its value, or the label of why it has none.
 pub const Result = union(enum) {
@@ -87,7 +87,7 @@ pub const Calc = struct {
     a: Allocator,
     b: live.Builder,
     p: live.Program,
-    books: *book_.Books,
+    books: *book.Books,
     shape: u64 = 0,
     cells: std.ArrayList(Cell) = .empty,
     at: std.AutoHashMapUnmanaged(Place, u32) = .empty,
@@ -130,7 +130,7 @@ pub const Calc = struct {
     pub fn make(a: Allocator, m: Sheets) Allocator.Error!*Calc {
         const c = try a.create(Calc);
         made += 1;
-        c.* = .{ .a = a, .b = .init(a), .p = .init(a), .books = try book_.Books.make(a, m), .shape = shapeOf(m), .serial = made };
+        c.* = .{ .a = a, .b = .init(a), .p = .init(a), .books = try book.Books.make(a, m), .shape = shapeOf(m), .serial = made };
         c.b.provider = c.books.provider();
         for (m, 0..) |sh, si| {
             for (0..sh.gridCols()) |ci| {
@@ -266,7 +266,7 @@ pub const Calc = struct {
             const cell = c.cells.items[i];
             if (cell.param != null) continue;
             const r = c.books.peekAt(cell.place) orelse continue;
-            const v = book_.valueOf(&m[cell.place.s], cell.place.r, cell.place.c, cell.text.?);
+            const v = book.valueOf(&m[cell.place.s], cell.place.r, cell.place.c, cell.text.?);
             c.p.setRef(&c.b, r, v) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
         }
         c.p.run() catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;

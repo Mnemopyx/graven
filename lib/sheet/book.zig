@@ -52,10 +52,12 @@ pub const Books = struct {
         return bs;
     }
 
-    /// A sheet's key among the project's: its ID (unique in the document;
-    /// across a project's documents later).
+    /// A sheet's key as its own part's formulas name it: part 0 (this
+    /// part), the sheet's ID as its number in the part. Another part's
+    /// formulas would name it with this part's project number in the high
+    /// bits (`refs.sheetKey`; not evaluated yet).
     pub fn key(sh: *const Sheet) refs.SheetKey {
-        return @intFromEnum(sh.id) & refs.max_sheet_key;
+        return refs.sheetKey(0, @intCast(@intFromEnum(sh.id) & refs.max_local_sheet));
     }
 
     pub fn provider(bs: *Books) live.Provider {
@@ -174,4 +176,76 @@ pub fn valueOf(sh: *const Sheet, r: u32, c: u32, raw: []const u8) live.Value {
     if (t[0] == '=') return .{ .err = .value };
     if (ms.value(t)) |x| return .{ .num = x };
     return if (ms.kind == .general or ms.kind == .markup) .{ .text = t } else .{ .err = .value };
+}
+
+/// Cut and pasted on another sheet (Excel): the block of `rows` × `cols`
+/// cells at `row`, `col` of `sheets[from]` moves, wrappers and all, to
+/// `to_row`, `to_col` of `sheets[to]`, its place on `from` left empty.
+/// Every reference to a moved cell, in any sheet's formula, follows it to
+/// the other sheet (its program and noted spans rewritten in place); one to
+/// a cell landed on reads #REF!; a moved formula's references to cells
+/// left behind keep naming them, printed with their sheet's name. Ranges
+/// stay on their sheet. Both sheets' `moves` change, so the calculation
+/// is made again.
+pub fn moveAcross(al: Allocator, sheets: []Sheet, from: usize, row: usize, col: usize, rows: usize, cols: usize, to: usize, to_row: usize, to_col: usize) Allocator.Error!void {
+    if (rows == 0 or cols == 0) return;
+    if (from == to) return sheets[from].moveCells(al, row, col, rows, cols, to_row, to_col);
+    const a = &sheets[from];
+    const b = &sheets[to];
+    try a.growTo(al, row + rows - 1, col + cols - 1);
+    try b.growTo(al, to_row + rows - 1, to_col + cols - 1);
+    try a.ensureTracks(al);
+    try b.ensureTracks(al);
+    for (a.grid.items) |*r| try r.pad(al, a.columnCount());
+    for (b.grid.items) |*r| try r.pad(al, b.columnCount());
+    const Pair = [2]u32;
+    const Map = struct {
+        from: live.Ref,
+        to: live.Ref,
+    };
+    var map: std.ArrayList(Map) = .empty;
+    const ka = Books.key(a);
+    const kb = Books.key(b);
+    for (0..rows) |r| for (0..cols) |c| {
+        const src: Pair = .{ a.grid.items[row + r].track, a.col_tracks.items[col + c] };
+        const dst: Pair = .{ b.grid.items[to_row + r].track, b.col_tracks.items[to_col + c] };
+        // The cells on `to` landed on: gone (their references read #REF!).
+        for (b.cell_tracks.items) |*t| if (t[0] == dst[0] and t[1] == dst[1]) {
+            t.* = .{ 0, 0 };
+        };
+        // Each ID naming the moved cell: a new one there.
+        var fresh: ?live.Ref = null;
+        for (a.cell_tracks.items, 0..) |t, i| if (t[0] == src[0] and t[1] == src[1]) {
+            if (fresh == null) {
+                try b.cell_tracks.append(al, dst);
+                fresh = refs.cellRef(kb, @enumFromInt(@as(u32, @intCast(b.cell_tracks.items.len))));
+            }
+            try map.append(al, .{ .from = refs.cellRef(ka, @enumFromInt(@as(u32, @intCast(i + 1)))), .to = fresh.? });
+        };
+        const cell = &a.grid.items[row + r].cells.items[col + c];
+        b.grid.items[to_row + r].cells.items[to_col + c] = cell.*;
+        cell.* = .{};
+    };
+    const Ctx = struct {
+        map: []const Map,
+        fn f(cx: @This(), r: live.Ref) ?live.Ref {
+            for (cx.map) |m| if (m.from == r) return m.to;
+            return null;
+        }
+    };
+    const cx: Ctx = .{ .map = map.items };
+    if (map.items.len > 0) for (sheets) |*sh| for (sh.grid.items) |*sr| for (sr.cells.items) |*cell| {
+        if (cell.program.len == 0) continue;
+        const bytes = try al.dupe(u8, cell.program);
+        const n = live.Builder.mapExprRefs(bytes, cx, Ctx.f) catch continue;
+        if (n == 0) continue;
+        cell.program = bytes;
+        const spans = try al.dupe(model.RefSpan, cell.refs);
+        for (spans) |*sp| if (cx.f(@enumFromInt(sp.ref))) |t| {
+            sp.ref = @intFromEnum(t);
+        };
+        cell.refs = spans;
+    };
+    a.moves +%= 1;
+    b.moves +%= 1;
 }
