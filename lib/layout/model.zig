@@ -9062,7 +9062,7 @@ pub const Model = struct {
             defer m.sheet_hold -= 1;
             for (edits) |e| {
                 if (sheet_edit_.sheetOnly(e)) {
-                    _ = try sheet_edit_.apply(try m.sheetById(id), m.a(), e);
+                    _ = try sheet_edit_.apply(try m.sheetById(id), m.a(), e, null);
                 } else switch (e) {
                     .cell => |c| {
                         // A row's name (column A): what it names renamed.

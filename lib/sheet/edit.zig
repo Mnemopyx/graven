@@ -31,10 +31,52 @@ pub fn sheetOnly(e: block_.Edit) bool {
 }
 
 /// Applies `e` (`sheetOnly`) to `sh`, its text and keys copied into `al`
-/// (the sheet's). Returns whether the sheet changed.
-pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
+/// (the sheet's). Returns whether the sheet changed. With `inverse`,
+/// appends the edit that undoes it (made in `al`): what a cell held, the
+/// style's properties, or for an edit that adds, removes or moves rows,
+/// columns or cells the sheet as it was (`LegendSheet.snapshot`).
+/// Refused: nothing changed, nothing appended.
+pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit, inverse: ?*std.ArrayList(block_.Edit)) Error!bool {
     if (sh.readOnly()) return error.Sealed;
+    const undo: ?block_.Edit = if (inverse != null) try inverseOf(sh, al, e) else null;
+    const changed = try applyOne(sh, al, e);
+    if (changed) if (inverse) |list| try list.append(al, undo.?);
+    return changed;
+}
+
+/// The edit undoing `e` on `sh` as it is now.
+fn inverseOf(sh: *const Sheet, al: Allocator, e: block_.Edit) Allocator.Error!block_.Edit {
     switch (e) {
+        .cell => |c| if (c.row < sh.grid.items.len and c.col <= sh.columnCount() and sh.formats.items.len > 0) return putBack(sh, c.row, c.col),
+        .put => |c| if (c.row < sh.cells.table.rows.len() and c.col < sh.cells.table.cols.len()) return putBack(sh, c.row, c.col),
+        .style, .style_props => return .{ .style_props = try al.dupe(style_.Prop, sh.style.props.items) },
+        else => {},
+    }
+    return .{ .restore = try sh.snapshot(al) };
+}
+
+fn putBack(sh: *const Sheet, row: u32, col: u32) block_.Edit {
+    const t = &sh.cells.table;
+    const id = t.contentAt(t.cellAt(.{ .row = row, .col = col })) orelse return .{ .put = .{ .row = row, .col = col } };
+    return .{ .put = .{ .row = row, .col = col, .id = id, .cell = sh.cells.content.get(id).? } };
+}
+
+fn applyOne(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
+    switch (e) {
+        .put => |p| {
+            sh.clearCell(p.row, p.col);
+            if (p.cell) |c| try sh.putContent(al, p.row, p.col, p.id, c);
+            return true;
+        },
+        .style_props => |props| {
+            sh.style.props = .empty;
+            try sh.style.props.appendSlice(al, props);
+            return true;
+        },
+        .restore => |x| {
+            try sh.restore(al, x);
+            return true;
+        },
         .cell => |c| {
             if (std.mem.eql(u8, sh.gridCell(c.row, c.col), c.text)) return false;
             try grow(sh, al, c.row, c.col);
@@ -125,4 +167,56 @@ pub fn unmerge(sh: *Sheet, row: usize, col: usize, rows: usize, cols: usize) boo
         } else i += 1;
     }
     return any;
+}
+
+test "sheet edits: random edits undone by their inverses, back through each state" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const al = arena_state.allocator();
+    var sh: Sheet = .{ .id = @enumFromInt(1), .name = "Data", .scope = .none, .data = true };
+    try sh.growTo(al, 4, 3);
+    var prng = std.Random.DefaultPrng.init(42);
+    const rnd = prng.random();
+    const texts = [_][]const u8{ "", "7", "=A1*2", "=SUM(B2:C4)", "x", "=B3+Z9" };
+    const Step = struct { before: model.Snapshot, undo: []const block_.Edit };
+    var steps: std.ArrayList(Step) = .empty;
+    var kinds: [12]u32 = @splat(0);
+    for (0..600) |_| {
+        const rows: u32 = @intCast(sh.gridRows());
+        const cols: u32 = @intCast(sh.gridCols());
+        const e: block_.Edit = switch (rnd.uintLessThan(u8, 10)) {
+            0, 1, 2 => .{ .cell = .{ .row = rnd.uintLessThan(u32, rows + 2), .col = rnd.uintLessThan(u32, cols + 2), .text = texts[rnd.uintLessThan(usize, texts.len)] } },
+            3 => .{ .style = .{ .target = .cell(rnd.uintLessThan(u32, rows), rnd.uintLessThan(u32, cols)), .key = "weight", .value = if (rnd.boolean()) "bold" else "" } },
+            4 => .{ .merge = .{ .row = rnd.uintLessThan(u32, rows), .col = rnd.uintLessThan(u32, cols), .rows = 2, .cols = 2 } },
+            5 => .{ .unmerge = .{ .row = 0, .col = 0, .rows = rows, .cols = cols } },
+            6 => .{ .insert_row = .{ .at = rnd.uintLessThan(u32, rows), .name = "" } },
+            7 => .{ .remove_row = .{ .row = rnd.uintLessThan(u32, rows) } },
+            8 => if (rnd.boolean()) .{ .remove_column = .{ .col = rnd.uintLessThan(u32, cols) } } else .{ .insert_column = .{ .at = rnd.uintLessThan(u32, cols), .title = "" } },
+            else => .{ .move = .{ .row = rnd.uintLessThan(u32, rows), .col = rnd.uintLessThan(u32, cols), .rows = 2, .cols = 1, .to_row = rnd.uintLessThan(u32, rows), .to_col = rnd.uintLessThan(u32, cols) } },
+        };
+        const before = try sh.snapshot(al);
+        var inv: std.ArrayList(block_.Edit) = .empty;
+        const did = apply(&sh, al, e, &inv) catch |err| switch (err) {
+            error.NoSuchItem => {
+                try std.testing.expectEqual(@as(usize, 0), inv.items.len);
+                try std.testing.expect(try sh.matches(al, before));
+                continue;
+            },
+            else => return err,
+        };
+        if (!did) {
+            try std.testing.expectEqual(@as(usize, 0), inv.items.len);
+            continue;
+        }
+        kinds[@intFromEnum(std.meta.activeTag(e))] += 1;
+        try std.testing.expectEqual(@as(usize, 1), inv.items.len);
+        try steps.append(al, .{ .before = before, .undo = inv.items });
+    }
+    try std.testing.expect(steps.items.len > 300);
+    for (kinds[0..9]) |k| try std.testing.expect(k > 0);
+    // Undone, edit by edit: each state seen again exactly (IDs too).
+    while (steps.pop()) |st| {
+        for (st.undo) |u| _ = try apply(&sh, al, u, null);
+        try std.testing.expect(try sh.matches(al, st.before));
+    }
 }

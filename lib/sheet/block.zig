@@ -13,6 +13,8 @@
 
 const std = @import("std");
 const style_ = @import("style.zig");
+const model = @import("model.zig");
+const Id = @import("graven_core").Id;
 
 const Allocator = std.mem.Allocator;
 
@@ -35,6 +37,14 @@ pub const Edit = union(enum) {
     /// `to_col` (cut and paste, an edge dragged): references follow it
     /// (`LegendSheet.moveCells`).
     move: struct { row: u32, col: u32, rows: u32, cols: u32, to_row: u32, to_col: u32 },
+    /// What a grid cell holds put back whole, its content's ID with it
+    /// (null: nothing); an edit's inverse (`edit.apply`).
+    put: struct { row: u32, col: u32, id: Id = .none, cell: ?model.Cell = null },
+    /// The style's properties put back as they were; an inverse.
+    style_props: []const style_.Prop,
+    /// The sheet put back as it was (`LegendSheet.snapshot`): the inverse
+    /// of an edit that adds, removes or moves rows, columns or cells.
+    restore: model.Snapshot,
 };
 
 /// A block being recorded: edits held in `a` (the caller's; a frame's

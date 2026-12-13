@@ -577,6 +577,46 @@ pub const LegendSheet = struct {
         }
     }
 
+    /// What it holds that edits change, copied whole into `al` (an
+    /// edit's inverse puts it back: `restore`).
+    pub fn snapshot(sh: *const LegendSheet, al: Allocator) Allocator.Error!Snapshot {
+        return .{
+            .grid = try al.dupe(SheetRow, sh.grid.items),
+            .formats = try al.dupe(ColumnMeasure, sh.formats.items),
+            .merges = try al.dupe(CellMerge, sh.merges.items),
+            .style = try al.dupe(@import("style.zig").Prop, sh.style.props.items),
+            .kept_ranges = try al.dupe(KeptRange, sh.kept_ranges.items),
+            .cells = try sh.cells.toFile(al),
+            .width = sh.width,
+        };
+    }
+
+    /// The sheet as `snapshot` copied it (its lists made again in `al`).
+    pub fn restore(sh: *LegendSheet, al: Allocator, x: Snapshot) Allocator.Error!void {
+        sh.grid = .empty;
+        try sh.grid.appendSlice(al, x.grid);
+        sh.formats = .empty;
+        try sh.formats.appendSlice(al, x.formats);
+        sh.merges = .empty;
+        try sh.merges.appendSlice(al, x.merges);
+        sh.style.props = .empty;
+        try sh.style.props.appendSlice(al, x.style);
+        sh.kept_ranges = .empty;
+        try sh.kept_ranges.appendSlice(al, x.kept_ranges);
+        sh.cells = Cells.fromFile(x.cells, al) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => unreachable,
+        };
+        sh.width = x.width;
+        sh.moves +%= 1;
+    }
+
+    /// Whether it holds what `x` holds (IDs, cells, styles, merges).
+    pub fn matches(sh: *const LegendSheet, al: Allocator, x: Snapshot) Allocator.Error!bool {
+        const y = try sh.snapshot(al);
+        return deepEql(x, y);
+    }
+
     /// The data column titled `name` (see `titleIs`), or null.
     pub fn columnTitled(sh: *const LegendSheet, name: []const u8) ?usize {
         for (0..sh.columnCount()) |i| if (titleIs(sh.title(i), name)) return i;
@@ -978,6 +1018,51 @@ pub const SheetRow = struct {
 
     pub const file_names = .{ .old_cells = "cells", .old_track = "track_id" };
 };
+
+/// A sheet as edits find it (`LegendSheet.snapshot`): plain data, so an
+/// edit's inverse can carry it.
+pub const Snapshot = struct {
+    grid: []const SheetRow = &.{},
+    formats: []const ColumnMeasure = &.{},
+    merges: []const CellMerge = &.{},
+    style: []const @import("style.zig").Prop = &.{},
+    kept_ranges: []const KeptRange = &.{},
+    cells: CellsFile = .{},
+    width: u32 = 0,
+};
+
+/// Equal by value, through slices, optionals and unions (for checks).
+pub fn deepEql(x: anytype, y: @TypeOf(x)) bool {
+    const T = @TypeOf(x);
+    switch (@typeInfo(T)) {
+        .pointer => |p| {
+            if (p.size != .slice) return x == y;
+            if (x.len != y.len) return false;
+            for (x, y) |a, b| if (!deepEql(a, b)) return false;
+            return true;
+        },
+        .optional => {
+            if (x == null or y == null) return x == null and y == null;
+            return deepEql(x.?, y.?);
+        },
+        .@"struct" => |st| {
+            if (@hasField(T, "items") and @hasField(T, "capacity")) return deepEql(x.items, y.items);
+            inline for (st.field_names) |f| if (!deepEql(@field(x, f), @field(y, f))) return false;
+            return true;
+        },
+        .@"union" => {
+            if (std.meta.activeTag(x) != std.meta.activeTag(y)) return false;
+            return switch (x) {
+                inline else => |v, tag| deepEql(v, @field(y, @tagName(tag))),
+            };
+        },
+        .array => {
+            for (x, y) |a, b| if (!deepEql(a, b)) return false;
+            return true;
+        },
+        else => return std.meta.eql(x, y),
+    }
+}
 
 /// A sheet's cells (`LegendSheet.cells`): the core table and what each
 /// cell holds, by its content's ID. Written as `CellsFile`.
