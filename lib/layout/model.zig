@@ -3331,6 +3331,10 @@ pub const Model = struct {
     /// Above 0 while a sheet block's edits are applied
     /// (`applySheetBlock`): syncs wait for the block's end. Never saved.
     sheet_hold: u32 = 0,
+    /// The model was read from a file of an older kind and brought up to
+    /// date (sheets' cells into their tables): `file.openFile` writes its
+    /// checkpoint again. Never saved.
+    upgraded: bool = false,
 
     pub const Error = Allocator.Error || error{ NoRoom, DuplicateDesignator, NoSuchPrototype, NoSuchTile, NoSuchTrack, NoSuchLayer, DuplicateTrack, PrototypeInUse, NoSuchRow, NoSuchItem, NoSuchStyle, BadSize, OffSheet, NotCompliant, ViewCycle, StyleLoop, BadValue, NoSuchObject, BadConstraint, BadJoin, NotFullyConstrained, NotEnclosed, SketchInUse, ReferenceInUse, ProcessInUse, MaterialInUse, NotOnACurve, Sealed, Conflict } || sketch_.Error;
 
@@ -7051,7 +7055,7 @@ pub const Model = struct {
             if (b.prototype != front) continue;
             for (m.proto(id).tracks) |tt| {
                 if (tt.cell == null or tt.text.len > 0) continue;
-                const has = for (sh.titles()) |c| {
+                const has = for (0..sh.columnCount()) |_ci| { const c = sh.titleCell(_ci);
                     if (LegendSheet.titleIs(c.text, tt.name)) break true;
                 } else false;
                 if (has) continue;
@@ -7256,7 +7260,7 @@ pub const Model = struct {
             return m.applySheetBlock(c.sheet, &.{.{ .cell = .{ .row = c.row, .col = c.col, .text = try m.a().dupe(u8, text) } }});
         }
         if (m.sheetCellOf(tile_id, tt.name)) |c| {
-            try m.sheets.items[c.sheet].dataRows()[c.row].setCell(m.a(), c.col, try m.a().dupe(u8, text));
+            try m.sheets.items[c.sheet].setDataCell(m.a(), c.row, c.col, try m.a().dupe(u8, text));
             try m.syncSheets();
             m.revision += 1;
             return;
@@ -7576,7 +7580,7 @@ pub const Model = struct {
         defer near.deinit(al);
         for (m.sheets.items, 0..) |sh, si| {
             if (sh.texts or sh.data) continue;
-            const col = for (sh.titles(), 0..) |c, k| {
+            const col = for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
                 if (LegendSheet.titleIs(c.text, slot)) break k;
             } else continue;
             if (sh.build != null) {
@@ -7584,13 +7588,13 @@ pub const Model = struct {
                 const made = m.tileConst(t).made orelse continue;
                 if (made.sheet != sh.id) continue;
                 for (sh.dataRows(), 0..) |row, ri| if (row.id == made.row) {
-                    if (col >= row.dataCount()) return null;
+                    if (col >= sh.columnCount()) return null;
                     return .{ .sheet = si, .row = ri, .col = col };
                 };
                 continue;
             }
-            for (sh.dataRows(), 0..) |*row, ri| {
-                const key = (m.sheetRowLink(al, &sh, row) catch return null) orelse continue;
+            for (0..sh.dataRows().len) |ri| {
+                const key = (m.sheetRowLink(al, &sh, ri) catch return null) orelse continue;
                 if (m.tileIndex(key) == null) continue;
                 near.clearRetainingCapacity();
                 m.companions(al, key, &near) catch return null;
@@ -7681,14 +7685,15 @@ pub const Model = struct {
 
     /// What row `row` of sheet `sh` is linked to: its held ID while that
     /// object is there, else what its name finds (the link being made).
-    pub fn sheetRowLink(m: *const Model, al: Allocator, sh: *const LegendSheet, row: *const SheetRow) Allocator.Error!?ObjectId {
+    pub fn sheetRowLink(m: *const Model, al: Allocator, sh: *const LegendSheet, ri: usize) Allocator.Error!?ObjectId {
+        const row = &sh.dataRows()[ri];
         if (sh.build != null) {
             // A build sheet's row: the first piece it made.
             for (m.tiles.items) |t| if (!t.removed) if (t.made) |made| if (made.sheet == sh.id and made.row == row.id and made.copy == 0) return t.id;
             return null;
         }
         if (m.linkedName(row.target) != null) return row.target;
-        return m.sheetLookup(al, sh, row.key());
+        return m.sheetLookup(al, sh, sh.key(ri));
     }
 
     /// Makes and keeps every sheet row's link: a row not yet linked (or
@@ -7696,16 +7701,16 @@ pub const Model = struct {
     /// its object's name, renamed since. Run first in `syncSheets`.
     fn linkSheetRows(m: *Model) Error!void {
         const al = m.arena.child_allocator;
-        for (m.sheets.items) |*sh| for (sh.dataRows()) |*row| {
+        for (m.sheets.items) |*sh| for (sh.dataRows(), 0..) |*row, ri| {
             if (sh.build != null) continue;
             if (m.linkedName(row.target)) |name| {
-                if (!std.mem.eql(u8, name, row.key())) {
-                    try row.setKey(m.a(), try m.a().dupe(u8, name));
+                if (!std.mem.eql(u8, name, sh.key(ri))) {
+                    try sh.setKey(m.a(), ri, try m.a().dupe(u8, name));
                     m.revision += 1;
                 }
                 continue;
             }
-            if (try m.sheetLookup(al, sh, row.key())) |id| if (id != row.target) {
+            if (try m.sheetLookup(al, sh, sh.key(ri))) |id| if (id != row.target) {
                 row.target = id;
                 m.revision += 1;
             };
@@ -7905,7 +7910,7 @@ pub const Model = struct {
                 // Its column found again by name should it have moved.
                 var col = d.col;
                 if (col >= sh.columnCount() or !LegendSheet.titleIs(sh.title(col), d.column)) {
-                    for (sh.titles(), 0..) |c, ci| if (LegendSheet.titleIs(c.text, d.column)) {
+                    for (0..sh.columnCount()) |ci| if (LegendSheet.titleIs(sh.title(ci), d.column)) {
                         col = ci;
                     };
                 }
@@ -7941,16 +7946,14 @@ pub const Model = struct {
                     }
                     // Its text: the cell (an edit in the track into it).
                     if (k >= sh.dataRows().len or col >= sh.columnCount()) continue;
-                    const row = &sh.dataRows()[k];
-                    try row.pad(m.a(), sh.columnCount());
                     const fi = m.flowIndex(r.flow) orelse continue;
                     const f = &m.flows.items[fi];
                     const now = try itemsText(al, f.items.items);
                     defer al.free(now);
                     if (r.sheet_copy) |last| if (!std.mem.eql(u8, now, last)) {
-                        try row.setCell(m.a(), col, try m.a().dupe(u8, now));
+                        try sh.setDataCell(m.a(), k, col, try m.a().dupe(u8, now));
                     };
-                    const text = row.cell(col);
+                    const text = sh.dataCell(k, col);
                     if (!std.mem.eql(u8, now, text)) {
                         try m.setItemsText(&f.items, d.style, text);
                         m.revision += 1;
@@ -7981,8 +7984,7 @@ pub const Model = struct {
         const al = m.arena.child_allocator;
         for (m.sheets.items) |*sh| {
             if (!sh.texts) continue;
-            for (sh.dataRows()) |*row| {
-                try row.pad(m.a(), sh.columnCount());
+            for (sh.dataRows(), 0..) |*row, ri| {
                 // Its holder, by the ID it is linked to: a caption's base
                 // (its uses follow it), or a track.
                 const link = row.target;
@@ -8000,10 +8002,10 @@ pub const Model = struct {
                         const col = @min(sh.shown, sh.columnCount() -| 1);
                         if (r.sheet_copy) |last| if (!std.mem.eql(u8, now, last)) {
                             // Edited in the track: into the cell shown.
-                            try row.setCell(m.a(), col, try m.a().dupe(u8, now));
+                            try sh.setDataCell(m.a(), ri, col, try m.a().dupe(u8, now));
                         };
-                        const cell = row.cell(col);
-                        const text = if (cell.len == 0) row.cell(0) else cell;
+                        const cell = sh.dataCell(ri, col);
+                        const text = if (cell.len == 0) sh.dataCell(ri, 0) else cell;
                         if (!std.mem.eql(u8, now, text)) try m.setItemsText(&f.items, if (r.style) |st| st else f.style, text);
                         if (r.sheet_copy == null or !std.mem.eql(u8, r.sheet_copy.?, text)) r.sheet_copy = try m.a().dupe(u8, text);
                     }
@@ -8021,14 +8023,10 @@ pub const Model = struct {
         try sh.setTitle(m.a(), 0, "Default");
         for (languages, 1..) |l, k| try sh.setTitle(m.a(), k, try m.a().dupe(u8, l));
         for (m.sketches.items) |it| for (it.captions.items) |sc| {
-            var row = try SheetRow.of(m.a(), try m.a().dupe(u8, sc.name), &.{});
-            row.target = sc.id;
             const base = m.regionWithId(sc.base);
             const text = if (base) |b| if (m.flowIndex(b.flow)) |fi| try itemsText(al, m.flows.items[fi].items.items) else try al.alloc(u8, 0) else try al.alloc(u8, 0);
             defer al.free(text);
-            try row.setCell(m.a(), 0, try m.a().dupe(u8, text));
-            try row.pad(m.a(), languages.len + 1);
-            try sh.appendRow(m.a(), row);
+            try sh.appendRow(m.a(), .{ .target = sc.id }, &.{ try m.a().dupe(u8, sc.name), try m.a().dupe(u8, text) });
         };
         try m.sheets.append(m.a(), sh);
         m.revision += 1;
@@ -8047,10 +8045,7 @@ pub const Model = struct {
         for (languages, 1..) |l, k| try sh.setTitle(m.a(), k, try m.a().dupe(u8, l));
         var i: usize = 0;
         while (i + 1 < rows.len) : (i += 2) {
-            var row = try SheetRow.of(m.a(), try m.a().dupe(u8, rows[i]), &.{});
-            try row.setCell(m.a(), 0, try m.a().dupe(u8, rows[i + 1]));
-            try row.pad(m.a(), languages.len + 1);
-            try sh.appendRow(m.a(), row);
+            try sh.appendRow(m.a(), .{}, &.{ try m.a().dupe(u8, rows[i]), try m.a().dupe(u8, rows[i + 1]) });
         }
         try m.sheets.append(m.a(), sh);
         m.revision += 1;
@@ -8128,14 +8123,14 @@ pub const Model = struct {
                 }
                 continue;
             }
-            for (sh.dataRows()) |row| {
+            for (sh.dataRows(), 0..) |row, ri| {
                 // Its key, by the ID it is linked to.
                 const key = row.target;
                 if (m.tileIndex(key) == null or m.linkedName(key) == null) continue;
                 near.clearRetainingCapacity();
                 try m.companions(al, key, &near);
-                for (sh.titles(), 0..) |col, ci| {
-                    const text = if (ci < row.dataCount()) row.cell(ci) else "";
+                for (0..sh.columnCount()) |ci| { const col = sh.titleCell(ci);
+                    const text = sh.dataCell(ri, ci);
                     for (near.items) |t| {
                         const track = m.tileTrackNamed(t, col.text) orelse continue;
                         if (m.tileTrackOf(t, track).?.sequence != null) continue;
@@ -8314,12 +8309,12 @@ pub const Model = struct {
             .row => {
                 for (m.sheets.items, 0..) |sh, sj| {
                     if (sh.build == null or from == sj) continue;
-                    for (sh.dataRows()) |r| if (r.id != .none and std.mem.eql(u8, r.key(), t)) {
+                    for (sh.dataRows(), 0..) |r, ri| if (r.id != .none and std.mem.eql(u8, sh.key(ri), t)) {
                         found = r.id;
                         n += 1;
                     };
                 }
-                for (m.linked) |ls| for (ls.sheet.dataRows()) |r| if (r.id != .none and std.mem.eql(u8, r.key(), t)) {
+                for (m.linked) |ls| for (ls.sheet.dataRows(), 0..) |r, ri| if (r.id != .none and std.mem.eql(u8, ls.sheet.key(ri), t)) {
                     found = linkedRowId(ls.part, r.id);
                     n += 1;
                 };
@@ -8348,8 +8343,8 @@ pub const Model = struct {
             .stroke_style => S.look(m.stroke_styles.items, id),
             .reference3d => S.look(m.references3d.items, id),
             .flow => S.look(m.flows.items, id),
-            .row => if (m.linkedRow(id)) |lr| lr.sheet.dataRows()[lr.ri].key() else for (m.sheets.items) |sh| {
-                for (sh.dataRows()) |r| if (r.id == id) return r.key();
+            .row => if (m.linkedRow(id)) |lr| lr.sheet.key(lr.ri) else for (m.sheets.items) |sh| {
+                for (sh.dataRows(), 0..) |r, ri| if (r.id == id) return sh.key(ri);
             } else null,
         };
     }
@@ -8370,7 +8365,7 @@ pub const Model = struct {
 
     pub fn rowReferenced(m: *const Model, si: usize, ri: usize) ?SheetAt {
         const sh = &m.sheets.items[si];
-        for (sh.titles(), 0..) |_, ci| {
+        for (0..sh.columnCount()) |ci| {
             const cm = sh.measure(ci);
             if (cm.kind != .reference or cm.of != .row) continue;
             const id = m.cellRef(si, ri, ci) orelse return null;
@@ -8391,17 +8386,15 @@ pub const Model = struct {
     pub fn rowCellNamed(m: *const Model, si: usize, ri: usize, name: []const u8) ?RowCell {
         var got: ?RowCell = null;
         const sh = &m.sheets.items[si];
-        for (sh.titles(), 0..) |c, ci| if (LegendSheet.titleIs(c.text, name)) {
-            const row = sh.dataRows()[ri];
-            got = .{ .text = if (ci < row.dataCount()) row.cell(ci) else "", .kind = sh.measure(ci).kind };
+        for (0..sh.columnCount()) |ci| if (LegendSheet.titleIs(sh.title(ci), name)) {
+            got = .{ .text = sh.dataCell(ri, ci), .kind = sh.measure(ci).kind };
             break;
         };
         if (got) |g| if (std.mem.trim(u8, g.text, " ").len > 0) return g;
         const ref = m.rowReferenced(si, ri) orelse return got;
         const o = ref.sheet;
-        for (o.titles(), 0..) |c, ci| if (LegendSheet.titleIs(c.text, name)) {
-            const row = o.dataRows()[ref.ri];
-            return .{ .text = if (ci < row.dataCount()) row.cell(ci) else "", .kind = o.measure(ci).kind };
+        for (0..o.columnCount()) |ci| if (LegendSheet.titleIs(o.title(ci), name)) {
+            return .{ .text = o.dataCell(ref.ri, ci), .kind = o.measure(ci).kind };
         };
         return got;
     }
@@ -8478,7 +8471,7 @@ pub const Model = struct {
         var out: std.ArrayList(PictureImage) = .empty;
         for (sk.picture_links.items) |l| {
             if (l.name.len == 0) continue;
-            for (sh.titles(), 0..) |c, ci| {
+            for (0..sh.columnCount()) |ci| { const c = sh.titleCell(ci);
                 if (!LegendSheet.titleIs(c.text, l.name)) continue;
                 const cm = sh.measure(ci);
                 if (cm.kind != .reference or cm.of != .image) continue;
@@ -8500,8 +8493,7 @@ pub const Model = struct {
         const sh = &m.sheets.items[si];
         const cm = sh.measure(ci);
         if (cm.kind != .reference or ri >= sh.dataRows().len) return null;
-        const row = &sh.dataRows()[ri];
-        if (ci + 1 < row.cells.items.len) if (row.cells.items[ci + 1].link) |l| if (m.refName(cm.of, l.id) != null) return l.id;
+        if (sh.cellAt(ri + 1, ci + 1)) |c| if (c.link) |l| if (m.refName(cm.of, l.id) != null) return l.id;
         return null;
     }
 
@@ -8510,8 +8502,7 @@ pub const Model = struct {
     pub fn cellBroken(m: *const Model, si: usize, ri: usize, ci: usize) bool {
         const sh = &m.sheets.items[si];
         if (sh.measure(ci).kind != .reference or ri >= sh.dataRows().len) return false;
-        const row = &sh.dataRows()[ri];
-        const text = std.mem.trim(u8, row.cell(ci), " ");
+        const text = std.mem.trim(u8, sh.dataCell(ri, ci), " ");
         return text.len > 0 and m.cellRef(si, ri, ci) == null;
     }
 
@@ -8522,18 +8513,20 @@ pub const Model = struct {
     /// column's kind has it. Run in `syncSheets`, after every action.
     fn syncSheetRefs(m: *Model) Error!void {
         for (m.sheets.items, 0..) |*sh, si| {
-            for (sh.titles(), 0..) |_, ci| {
+            for (0..sh.columnCount()) |ci| {
                 const cm = sh.measure(ci);
                 if (cm.kind != .reference) continue;
-                for (sh.dataRows()) |*row| {
-                    const link = try row.linkAt(m.a(), ci);
-                    const text = row.cell(ci);
+                for (0..sh.dataRows().len) |ri| {
+                    const cell = try sh.cellMut(m.a(), ri + 1, ci + 1);
+                    if (cell.link == null) cell.link = .{};
+                    const link = &cell.link.?;
+                    const text = cell.text;
                     if (m.refName(cm.of, link.id)) |now| {
                         if (std.mem.eql(u8, text, link.name)) {
                             // The object renamed: the cell follows it.
                             if (!std.mem.eql(u8, now, link.name)) {
                                 const name = try m.a().dupe(u8, now);
-                                try row.setCell(m.a(), ci, name);
+                                cell.text = name;
                                 link.name = name;
                                 m.revision += 1;
                             }
@@ -8555,13 +8548,13 @@ pub const Model = struct {
 
     /// How many pieces row `row` of build sheet `sh` makes: its quantity
     /// cell as a whole number (empty, missing or not a number: 1).
-    pub fn buildQuantity(sh: *const LegendSheet, row: *const SheetRow) u32 {
+    pub fn buildQuantity(sh: *const LegendSheet, ri: usize) u32 {
         const b = sh.build orelse return 0;
         if (b.quantity.len == 0) return 1;
-        const col = for (sh.titles(), 0..) |c, k| {
+        const col = for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
             if (LegendSheet.titleIs(c.text, b.quantity)) break k;
         } else return 1;
-        const text = std.mem.trim(u8, if (col < row.dataCount()) row.cell(col) else "", " ");
+        const text = std.mem.trim(u8, sh.dataCell(ri, col), " ");
         if (text.len == 0) return 1;
         const n = std.fmt.parseInt(u32, text, 10) catch return 1;
         return @min(n, 10_000);
@@ -8596,7 +8589,7 @@ pub const Model = struct {
     pub fn rowPrototype(m: *const Model, si: usize, ri: usize) PrototypeId {
         const sh = &m.sheets.items[si];
         const b = sh.build orelse return .none;
-        for (sh.titles(), 0..) |_, ci| {
+        for (0..sh.columnCount()) |ci| {
             const cm = sh.measure(ci);
             if (cm.kind != .reference or cm.of != .prototype) continue;
             if (m.cellRef(si, ri, ci)) |id| if (m.protoIndex(id) != null) return id;
@@ -8619,7 +8612,7 @@ pub const Model = struct {
             var wanted: std.ArrayList(Key) = .empty;
             defer wanted.deinit(al);
             for (sh.dataRows(), 0..) |*row, ri| {
-                const q = buildQuantity(sh, row);
+                const q = buildQuantity(sh, ri);
                 const pr = m.rowPrototype(si, ri);
                 for (0..q) |c| try wanted.append(al, .{ .row = row.id, .copy = @intCast(c), .ri = ri, .proto = pr });
             }
@@ -8668,7 +8661,7 @@ pub const Model = struct {
                     const id = if (old.fetchRemove(.{ @backingInt(w.row), w.copy })) |kv| kv.value else blk: {
                         var nb: [128]u8 = undefined;
                         var fb: [128]u8 = undefined;
-                        const want = pieceName(&nb, sh.dataRows()[w.ri].key(), w.copy);
+                        const want = pieceName(&nb, sh.key(w.ri), w.copy);
                         const name = m.freshOrSame(&fb, .keys, want, "Piece");
                         const id = try m.addTile(.{ .designator = name, .prototype = w.proto, .w = size.x, .h = size.y });
                         m.tile(id).made = .{ .sheet = sh.id, .row = w.row, .copy = w.copy };
@@ -8695,14 +8688,14 @@ pub const Model = struct {
                 const t = item.tileOf() orelse continue;
                 const made = m.tileConst(t).made orelse continue;
                 if (made.sheet != sh.id) continue;
-                const row = for (sh.dataRows()) |r| {
-                    if (r.id == made.row) break r;
+                const ri = for (sh.dataRows(), 0..) |r, k| {
+                    if (r.id == made.row) break k;
                 } else continue;
                 var nb: [128]u8 = undefined;
-                const want = pieceName(&nb, row.key(), made.copy);
+                const want = pieceName(&nb, sh.key(ri), made.copy);
                 if (std.mem.eql(u8, m.tileConst(t).designator, want)) continue;
                 var ib: [96]u8 = undefined;
-                const base = names.identifier(&ib, row.key(), "Piece");
+                const base = names.identifier(&ib, sh.key(ri), "Piece");
                 // A name another tile holds is left; the piece keeps its own
                 // unless it no longer starts from its row's.
                 if (m.findTile(want) != null) {
@@ -8757,13 +8750,10 @@ pub const Model = struct {
         var ib: [96]u8 = undefined;
         var nb: [100]u8 = undefined;
         const base = names.identifier(&ib, m.proto(prototype).name, "Piece");
-        var row = try SheetRow.of(m.a(), try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{s}1", .{base}) catch "Piece1"), &.{});
-        row.id = m.newId();
-        try row.pad(m.a(), sh.columnCount());
-        for (sh.titles(), 0..) |c, ci| if (std.mem.eql(u8, c.text, "Quantity")) {
-            try row.setCell(m.a(), ci, "1");
+        try sh.appendRow(m.a(), .{ .id = m.newId() }, &.{try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{s}1", .{base}) catch "Piece1")});
+        for (0..sh.columnCount()) |ci| if (std.mem.eql(u8, sh.title(ci), "Quantity")) {
+            try sh.setDataCell(m.a(), 0, ci, "1");
         };
-        try sh.appendRow(m.a(), row);
         try m.sheets.append(m.a(), sh);
         try m.syncSheets();
         m.revision += 1;
@@ -8818,20 +8808,19 @@ pub const Model = struct {
         const ri = for (sh.dataRows(), 0..) |r, k| {
             if (r.id == made.row) break k;
         } else return;
-        const n = buildQuantity(sh, &sh.dataRows()[ri]);
-        var col = for (sh.titles(), 0..) |c, k| {
+        const n = buildQuantity(sh, ri);
+        var col = for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
             if (sh.build.?.quantity.len > 0 and LegendSheet.titleIs(c.text, sh.build.?.quantity)) break k;
         } else null;
         if (col == null) {
             const k = sh.columnCount();
             try sh.addColumn(m.a(), "Quantity", .{ .kind = .number });
-            for (sh.dataRows()) |*r| try r.setCell(m.a(), k, "1");
+            for (0..sh.dataRows().len) |r| try sh.setDataCell(m.a(), r, k, "1");
             sh.build.?.quantity = "Quantity";
             col = k;
         }
-        const r = &sh.dataRows()[ri];
         var nb: [16]u8 = undefined;
-        try r.setCell(m.a(), col.?, try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{d}", .{if (n > 0) n - 1 else 0}) catch "0"));
+        try sh.setDataCell(m.a(), ri, col.?, try m.a().dupe(u8, std.fmt.bufPrint(&nb, "{d}", .{if (n > 0) n - 1 else 0}) catch "0"));
         for (m.tiles.items) |*t| if (t.made) |*tm| if (!t.removed and tm.sheet == made.sheet and tm.row == made.row and tm.copy > made.copy) {
             tm.copy -= 1;
         };
@@ -8877,11 +8866,11 @@ pub const Model = struct {
         const id = try m.addSheet(name, scope, cols.items);
         const sh = &m.sheets.items[m.sheetIndex(id).?];
         for (keys.items) |k| {
-            var row = try SheetRow.of(m.a(), try m.a().dupe(u8, m.tileConst(k).designator), &.{});
-            row.target = k;
+            try sh.appendRow(m.a(), .{ .target = k }, &.{try m.a().dupe(u8, m.tileConst(k).designator)});
+            const ri = sh.dataRows().len - 1;
             near.clearRetainingCapacity();
             try m.companions(al, k, &near);
-            for (sh.titles()) |c| {
+            for (0..sh.columnCount()) |_ci| { const c = sh.titleCell(_ci);
                 var text: []const u8 = "";
                 for (near.items) |t| if (m.tileTrackNamed(t, c.text)) |track| {
                     const got = try m.tileTrackText(m.a(), t, track);
@@ -8890,9 +8879,8 @@ pub const Model = struct {
                         break;
                     }
                 };
-                try row.cells.append(m.a(), .{ .text = text });
+                try sh.setDataCell(m.a(), ri, _ci, text);
             }
-            try sh.appendRow(m.a(), row);
         }
         try m.syncSheets();
         return id;
@@ -8905,21 +8893,19 @@ pub const Model = struct {
         const sh = try m.sheetById(id);
         if (sh.readOnly()) return error.Sealed;
         if (row >= sh.dataRows().len or col > sh.columnCount()) return error.NoSuchItem;
-        const r = &sh.dataRows()[row];
         if (col == 0) {
             // The name: the object it is linked to is renamed with it
             // (a row not yet linked looks its new name up).
-            if (std.mem.eql(u8, r.key(), text)) return;
+            if (std.mem.eql(u8, sh.key(row), text)) return;
             const al = m.arena.child_allocator;
             // A build sheet's pieces take the new name as they sync.
-            if (sh.build == null) if (try m.sheetRowLink(al, sh, r)) |t| try m.renameLinked(t, text);
-            for (m.param_links.items) |*l| if (l.sheet == id and std.mem.eql(u8, l.row, r.key())) {
+            if (sh.build == null) if (try m.sheetRowLink(al, sh, row)) |t| try m.renameLinked(t, text);
+            for (m.param_links.items) |*l| if (l.sheet == id and std.mem.eql(u8, l.row, sh.key(row))) {
                 l.row = try m.a().dupe(u8, text);
             };
-            try m.sheets.items[m.sheetIndex(id).?].dataRows()[row].setKey(m.a(), try m.a().dupe(u8, text));
+            try m.sheets.items[m.sheetIndex(id).?].setKey(m.a(), row, try m.a().dupe(u8, text));
         } else {
-            try r.pad(m.a(), sh.columnCount());
-            try r.setCell(m.a(), col - 1, try m.a().dupe(u8, text));
+            try sh.setDataCell(m.a(), row, col - 1, try m.a().dupe(u8, text));
         }
         try m.syncSheets();
         m.revision += 1;
@@ -8930,10 +8916,8 @@ pub const Model = struct {
     pub fn addSheetRow(m: *Model, id: ObjectId, at: ?usize, key: []const u8) Error!void {
         const sh = try m.sheetById(id);
         if (sh.readOnly()) return error.Sealed;
-        var row = try SheetRow.of(m.a(), try m.a().dupe(u8, key), &.{});
-        try row.pad(m.a(), sh.columnCount());
         const k = @min(at orelse sh.dataRows().len, sh.dataRows().len);
-        try sh.insertRow(m.a(), k, row);
+        try sh.insertRow(m.a(), k, .{}, &.{try m.a().dupe(u8, key)});
         try m.syncSheets();
         m.revision += 1;
     }
@@ -8960,9 +8944,9 @@ pub const Model = struct {
         try sh.insertColumn(m.a(), k, try m.a().dupe(u8, slot), .{});
         var near: std.ArrayList(TileId) = .empty;
         defer near.deinit(al);
-        for (sh.dataRows()) |*row| {
+        for (0..sh.dataRows().len) |ri| {
             var text: []const u8 = "";
-            if (try m.keyInScope(al, sh.scope, row.key())) |key| {
+            if (try m.keyInScope(al, sh.scope, sh.key(ri))) |key| {
                 near.clearRetainingCapacity();
                 try m.companions(al, key, &near);
                 for (near.items) |t| if (m.tileTrackNamed(t, slot)) |track| {
@@ -8973,7 +8957,7 @@ pub const Model = struct {
                     }
                 };
             }
-            try row.setCell(m.a(), k, text);
+            try sh.setDataCell(m.a(), ri, k, text);
         }
         try m.syncSheets();
         m.revision += 1;
@@ -9028,13 +9012,9 @@ pub const Model = struct {
             try sh.addColumn(m.a(), "", .{ .kind = .general });
         }
         try sh.ensureTitles(m.a());
-        sh.grid.items[0].cells.items[0].text = "";
+        try sh.setGridCell(m.a(), 0, 0, "");
         sh.formats.items[0] = .{ .kind = .general };
-        for (0..rows) |_| {
-            var row = try SheetRow.of(m.a(), "", &.{});
-            try row.pad(m.a(), cols);
-            try sh.appendRow(m.a(), row);
-        }
+        for (0..rows) |_| try sh.appendRow(m.a(), .{}, &.{});
         try m.sheets.append(m.a(), sh);
         m.revision += 1;
         try m.syncSheets();
@@ -9046,12 +9026,12 @@ pub const Model = struct {
     /// "Diameter (mm)"), each column's format its measure.
     fn fillSheet(m: *Model, sh: *LegendSheet, t: *const datasheets_.Parsed) Error!void {
         try sh.ensureTitles(m.a());
-        sh.grid.items[0].cells.items[0].text = try m.a().dupe(u8, t.name_title);
+        try sh.setGridCell(m.a(), 0, 0, try m.a().dupe(u8, t.name_title));
         for (t.columns) |c| try sh.addColumn(m.a(), try titleWithUnit(m.a(), c.name, c.measure), c.measure);
         for (t.rows) |r| {
-            var row: SheetRow = .{};
-            for (r) |cell| try row.cells.append(m.a(), .{ .text = try m.a().dupe(u8, cell) });
-            try sh.appendRow(m.a(), row);
+            const texts = try m.a().alloc([]const u8, r.len);
+            for (r, texts) |cell, *x| x.* = try m.a().dupe(u8, cell);
+            try sh.appendRow(m.a(), .{}, texts);
         }
     }
 
@@ -9128,8 +9108,8 @@ pub const Model = struct {
         if (col > sh.columnCount()) return error.NoSuchItem;
         if (col > 0) return m.renameSheetColumn(id, col - 1, text);
         try sh.ensureTitles(m.a());
-        if (std.mem.eql(u8, sh.grid.items[0].key(), text)) return;
-        try sh.grid.items[0].setKey(m.a(), try m.a().dupe(u8, text));
+        if (std.mem.eql(u8, sh.gridCell(0, 0), text)) return;
+        try sh.setGridCell(m.a(), 0, 0, try m.a().dupe(u8, text));
         m.revision += 1;
     }
 
@@ -9220,18 +9200,20 @@ pub const Model = struct {
     pub fn copySheet(m: *Model, id: ObjectId, name: []const u8) Error!ObjectId {
         const from = m.sheets.items[m.sheetIndex(id) orelse return error.NoSuchObject];
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = from.scope, .texts = from.texts, .data = from.data, .shown = from.shown };
-        for (from.grid.items) |r| {
-            // Whole cells: all they hold. Its rows and columns get new
-            // IDs (`ensureTracks`): a copy is new.
-            var row: SheetRow = .{};
-            try row.cells.appendSlice(m.a(), r.cells.items);
-            // Formulas parsed again from their text in the copy: what
-            // they name on their own sheet is then the copy's (Excel).
-            for (row.cells.items) |*c| {
-                c.forget();
-                c.printed = "";
-            }
-            try sh.grid.append(m.a(), row);
+        // Whole cells: all they hold. Its rows, columns and contents get
+        // new IDs: a copy is new.
+        for (from.grid.items) |_| try sh.grid.append(m.a(), .{});
+        sh.width = from.width;
+        sh.cells = from.cells.copy(m.a()) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => unreachable,
+        };
+        // Formulas parsed again from their text in the copy: what they
+        // name on their own sheet is then the copy's (Excel).
+        var it = sh.cells.content.valueIterator();
+        while (it.next()) |c| {
+            c.forget();
+            c.printed = "";
         }
         try sh.formats.appendSlice(m.a(), from.formats.items);
         for (from.sources.items) |src| try sh.sources.append(m.a(), src);
@@ -9261,7 +9243,7 @@ pub const Model = struct {
     /// The row of sheet `id` named `name`, or null.
     pub fn sheetRowNamed(m: *const Model, id: ObjectId, name: []const u8) ?usize {
         const sh = m.sheets.items[m.sheetIndex(id) orelse return null];
-        for (sh.dataRows(), 0..) |r, i| if (std.mem.eql(u8, r.key(), name)) return i;
+        for (0..sh.dataRows().len) |i| if (std.mem.eql(u8, sh.key(i), name)) return i;
         return null;
     }
 
@@ -9269,7 +9251,7 @@ pub const Model = struct {
     /// column), or null.
     pub fn sheetColumnNamed(m: *const Model, id: ObjectId, name: []const u8) ?usize {
         const sh = m.sheets.items[m.sheetIndex(id) orelse return null];
-        for (sh.titles(), 0..) |c, i| if (LegendSheet.titleIs(c.text, name)) return i;
+        for (0..sh.columnCount()) |i| if (LegendSheet.titleIs(sh.title(i), name)) return i;
         return null;
     }
 
@@ -9281,8 +9263,7 @@ pub const Model = struct {
         const sh = &m.sheets.items[m.sheetIndex(id) orelse return null];
         if (row >= sh.dataRows().len) return null;
         if (sh.covered(row + 1, col + 1)) return null;
-        const cells = sh.dataRows()[row].dataCells();
-        const text = if (col < cells.len) cells[col].text else "";
+        const text = sh.dataCell(row, col);
         if (sheet_calc_.isFormula(text) and col < sh.columnCount()) {
             var buf: [64]u8 = undefined;
             return switch (sheet_calc_.resultOf(m.sheets.items, m.sheet_calc, m.sheetIndex(id).?, row + 1, col + 1, &buf)) {
@@ -9519,7 +9500,7 @@ pub const Model = struct {
         const si = m.sheetIndex(id) orelse return;
         const sh = m.sheets.items[si];
         // Reference columns: a cell naming nothing of its kind.
-        for (sh.titles(), 0..) |_, ci| {
+        for (0..sh.columnCount()) |ci| {
             if (sh.measure(ci).kind != .reference) continue;
             for (0..sh.dataRows().len) |ri| if (m.cellBroken(si, ri, ci)) {
                 try cols.append(al, ci);
@@ -9538,7 +9519,7 @@ pub const Model = struct {
                 const pr = m.rowPrototype(si, ri);
                 if (std.mem.indexOfScalar(PrototypeId, protos.items, pr) == null) try protos.append(al, pr);
             }
-            for (sh.titles(), 0..) |c, ci| {
+            for (0..sh.columnCount()) |ci| { const c = sh.titleCell(ci);
                 if (std.mem.eql(u8, c.text, b.quantity)) continue;
                 const cm = sh.measure(ci);
                 if (cm.kind == .reference and cm.of == .prototype) continue;
@@ -9552,11 +9533,11 @@ pub const Model = struct {
         if (sh.data) {
             // A data sheet: columns of measurements whose cells do not
             // read as one; its rows stand on their own.
-            for (sh.titles(), 0..) |_, ci| {
+            for (0..sh.columnCount()) |ci| {
                 const cm = sh.measure(ci);
                 if (cm.kind == .markup) continue;
-                for (sh.dataRows()) |row| {
-                    const text = if (ci < row.dataCount()) row.cell(ci) else "";
+                for (0..sh.dataRows().len) |ri| {
+                    const text = sh.dataCell(ri, ci);
                     if (!cm.accepts(text)) {
                         try cols.append(al, ci);
                         break;
@@ -9568,8 +9549,8 @@ pub const Model = struct {
         if (sh.texts) {
             // A text sheet: rows naming no text holder; its columns are
             // languages, none unused.
-            for (sh.dataRows(), 0..) |*row, ri| {
-                if (try m.sheetRowLink(al, &sh, row) == null) try rows.append(al, ri);
+            for (0..sh.dataRows().len) |ri| {
+                if (try m.sheetRowLink(al, &sh, ri) == null) try rows.append(al, ri);
             }
             return;
         }
@@ -9578,14 +9559,14 @@ pub const Model = struct {
         var used = try al.alloc(bool, sh.columnCount());
         defer al.free(used);
         @memset(used, false);
-        for (sh.dataRows(), 0..) |*row, ri| {
-            const key = (try m.sheetRowLink(al, &sh, row)) orelse {
+        for (0..sh.dataRows().len) |ri| {
+            const key = (try m.sheetRowLink(al, &sh, ri)) orelse {
                 try rows.append(al, ri);
                 continue;
             };
             near.clearRetainingCapacity();
             try m.companions(al, key, &near);
-            for (sh.titles(), 0..) |c, ci| for (near.items) |t| if (m.tileTrackNamed(t, c.text) != null) {
+            for (0..sh.columnCount()) |ci| for (near.items) |t| if (m.tileTrackNamed(t, sh.title(ci)) != null) {
                 used[ci] = true;
             };
         }
@@ -11419,6 +11400,8 @@ pub const Model = struct {
         var t = datasheets_.parse(al, csv) catch return error.BadValue;
         defer t.deinit(al);
         sh.grid = .empty;
+        sh.cells = .{};
+        sh.width = 0;
         sh.formats = .empty;
         sh.merges = .empty;
         try m.fillSheet(sh, &t);
@@ -11435,7 +11418,7 @@ pub const Model = struct {
         var t = datasheets_.parse(al, csv) catch return false;
         defer t.deinit(al);
         if (sh.columnCount() != t.columns.len or sh.dataRows().len != t.rows.len) return false;
-        if (sh.grid.items.len == 0 or !std.mem.eql(u8, sh.grid.items[0].key(), t.name_title)) return false;
+        if (sh.grid.items.len == 0 or !std.mem.eql(u8, sh.gridCell(0, 0), t.name_title)) return false;
         var buf: [256]u8 = undefined;
         for (t.columns, 0..) |c, i| {
             if (!std.meta.eql(sh.measure(i), c.measure)) return false;
@@ -11443,11 +11426,13 @@ pub const Model = struct {
             const want = titleWithUnit(fba.allocator(), c.name, c.measure) catch return false;
             if (!std.mem.eql(u8, sh.title(i), want)) return false;
         }
-        for (t.rows, sh.dataRows()) |r, row| {
-            if (!std.mem.eql(u8, row.key(), r[0])) return false;
-            for (r[1..], 0..) |cell, i| if (!std.mem.eql(u8, row.cell(i), cell)) return false;
-            if (row.dataCount() > r.len - 1) for (row.dataCells()[r.len - 1 ..]) |extra| if (extra.text.len > 0) return false;
+        for (t.rows, 0..) |r, ri| {
+            if (!std.mem.eql(u8, sh.key(ri), r[0])) return false;
+            for (r[1..], 0..) |cell, i| if (!std.mem.eql(u8, sh.dataCell(ri, i), cell)) return false;
         }
+        // Nothing past the CSV's columns.
+        var it = sh.eachCell();
+        while (it.next()) |e| if (e.row > 0 and e.row <= t.rows.len and e.col > t.columns.len and e.cell.text.len > 0) return false;
         return true;
     }
 
@@ -12802,11 +12787,10 @@ pub const Model = struct {
             const col = for (0..sh.columnCount()) |ci| {
                 if (sh.measure(ci).kind == .colour) break ci;
             } else continue;
-            for (sh.dataRows()) |row| {
-                if (!colour_.sameName(row.key(), name)) continue;
-                const text = if (col < row.dataCount()) row.cell(col) else "";
-                const v = colour_.parse(text) orelse continue;
-                return .{ .sheet = sh.id, .row = row.key(), .value = v };
+            for (0..sh.dataRows().len) |ri| {
+                if (!colour_.sameName(sh.key(ri), name)) continue;
+                const v = colour_.parse(sh.dataCell(ri, col)) orelse continue;
+                return .{ .sheet = sh.id, .row = sh.key(ri), .value = v };
             }
         }
         return null;
@@ -15666,10 +15650,10 @@ test "a sheet made from a keypad holds what its keys and the legends beside them
     try std.testing.expectEqualStrings("top", sh.title(0));
     try std.testing.expectEqualStrings("f", sh.title(2));
     try std.testing.expectEqual(2, sh.dataRows().len);
-    try std.testing.expectEqualStrings("SIN", sh.dataRows()[0].key());
-    try std.testing.expectEqualStrings("COS", sh.dataRows()[1].cell(0));
-    try std.testing.expectEqualStrings("ACOS", sh.dataRows()[1].cell(2));
-    try std.testing.expectEqualStrings("", sh.dataRows()[0].cell(2));
+    try std.testing.expectEqualStrings("SIN", sh.key(0));
+    try std.testing.expectEqualStrings("COS", sh.dataCell(1, 0));
+    try std.testing.expectEqualStrings("ACOS", sh.dataCell(1, 2));
+    try std.testing.expectEqualStrings("", sh.dataCell(0, 2));
 }
 
 test "the sheet drives the slots: a cell sets them, an edit on the key sets the cell" {
@@ -15689,7 +15673,7 @@ test "the sheet drives the slots: a cell sets them, an edit on the key sets the 
     // On the key: the cell changes, and so the slot.
     try m.setTileTrackText(fx.a, m.tileTrackNamed(fx.a, "g").?, "ASIN");
     const si = m.sheetIndex(id).?;
-    try std.testing.expectEqualStrings("ASIN", m.sheets.items[si].dataRows()[0].cell(1));
+    try std.testing.expectEqualStrings("ASIN", m.sheets.items[si].dataCell(0, 1));
     const t3 = try slotText(&m, fx.a, "g");
     defer std.testing.allocator.free(t3);
     try std.testing.expectEqualStrings("ASIN", t3);
@@ -15701,7 +15685,7 @@ test "the sheet drives the slots: a cell sets them, an edit on the key sets the 
     // drives it.
     try m.renameTile(fx.a, "SINE");
     try m.syncSheets();
-    try std.testing.expectEqualStrings("SINE", m.sheets.items[si].dataRows()[0].key());
+    try std.testing.expectEqualStrings("SINE", m.sheets.items[si].key(0));
     try m.setSheetCell(id, 0, 1, "asin");
     const t4 = try slotText(&m, fx.a, "top");
     defer std.testing.allocator.free(t4);
@@ -15709,7 +15693,7 @@ test "the sheet drives the slots: a cell sets them, an edit on the key sets the 
     // A column removed: its slots keep what they show, no longer driven.
     try m.removeSheetColumn(id, 0);
     try m.setTileTrackText(fx.b, m.tileTrackNamed(fx.b, "top").?, "own");
-    try std.testing.expectEqualStrings("ASIN", m.sheets.items[si].dataRows()[0].cell(0));
+    try std.testing.expectEqualStrings("ASIN", m.sheets.items[si].dataCell(0, 0));
 }
 
 test "tiles are numbered by their place in a grid, and a slot reads its cell by that number" {
@@ -16156,8 +16140,8 @@ test "a text sheet: a caption's text by its name, default and a language, edited
     const p = try m.insertSketchPanel(0, si, .{ .x = 50, .y = 50 });
     const id = try m.makeTextSheet("Texts", &.{ "de", "fr" });
     const sh = m.sheets.items[m.sheetIndex(id).?];
-    try std.testing.expectEqualStrings("Caption1", sh.dataRows()[0].key());
-    try std.testing.expectEqualStrings("Volume", sh.dataRows()[0].cell(0));
+    try std.testing.expectEqualStrings("Caption1", sh.key(0));
+    try std.testing.expectEqualStrings("Volume", sh.dataCell(0, 0));
     try m.setSheetCell(id, 0, 2, "Lautstärke");
     // German shown: the base and the panel's copy say it.
     try m.setSheetShown(id, 1);
@@ -16181,8 +16165,8 @@ test "a text sheet: a caption's text by its name, default and a language, edited
     // Typed in the caption: into the cell shown.
     _ = try m.insertText(cap.parent, cap.region, .{ .index = 0 }, "Le ", style);
     try m.syncSheets();
-    try std.testing.expectEqualStrings("Le Volume", m.sheets.items[m.sheetIndex(id).?].dataRows()[0].cell(2));
-    try std.testing.expectEqualStrings("Volume", m.sheets.items[m.sheetIndex(id).?].dataRows()[0].cell(0));
+    try std.testing.expectEqualStrings("Le Volume", m.sheets.items[m.sheetIndex(id).?].dataCell(0, 2));
+    try std.testing.expectEqualStrings("Volume", m.sheets.items[m.sheetIndex(id).?].dataCell(0, 0));
 }
 
 test "a sheet's rows are linked by ID: renamed on the object or in the sheet, both follow" {
@@ -16203,7 +16187,7 @@ test "a sheet's rows are linked by ID: renamed on the object or in the sheet, bo
     // Renamed on the object (its track): the sheet's row follows.
     try m.renameRegion(cap.parent, cap.region, "Knob");
     try m.syncSheets();
-    try std.testing.expectEqualStrings("Knob", m.sheets.items[0].dataRows()[0].key());
+    try std.testing.expectEqualStrings("Knob", m.sheets.items[0].key(0));
     try std.testing.expectEqualStrings("Knob", m.sketches.items[si].captions.items[0].name);
     // Renamed in the sheet: the caption and its tracks follow.
     try m.setSheetCell(id, 0, 0, "Gain");
@@ -16726,7 +16710,7 @@ test "a build sheet makes a piece per row and copy, in its order, and follows it
     const copy3 = m.findTile("MeteorShowerCopy3").?;
     try m.setTileTrackText(copy3, m.tileTrackNamed(copy3, "value").?, "50");
     const si = m.sheetIndex(id).?;
-    try std.testing.expectEqualStrings("50", m.sheets.items[si].dataRows()[1].cell(1));
+    try std.testing.expectEqualStrings("50", m.sheets.items[si].dataCell(1, 1));
     const t2 = try slotText(&m, m.findTile("MeteorShower").?, "value");
     defer std.testing.allocator.free(t2);
     try std.testing.expectEqualStrings("50", t2);
@@ -16734,7 +16718,7 @@ test "a build sheet makes a piece per row and copy, in its order, and follows it
     const copy2 = m.findTile("MeteorShowerCopy2").?;
     m.removeTile(copy2);
     try m.syncSheets();
-    try std.testing.expectEqualStrings("2", m.sheets.items[si].dataRows()[1].cell(2));
+    try std.testing.expectEqualStrings("2", m.sheets.items[si].dataCell(1, 2));
     try std.testing.expectEqualStrings("SolarFlare MeteorShower MeteorShowerCopy2", flowNames(&m, deck, &buf));
     // The same tile, renamed, not a new one.
     try std.testing.expectEqual(copy3, m.findTile("MeteorShowerCopy2").?);
@@ -16777,7 +16761,7 @@ test "a reference column: cells name objects of its kind, held by ID, following 
     // The object renamed: the cell follows it, still linked.
     m.proto(rocket).name = "Saucer";
     try m.syncSheets();
-    try std.testing.expectEqualStrings("Saucer", m.sheets.items[si].dataRows()[0].cell(col));
+    try std.testing.expectEqualStrings("Saucer", m.sheets.items[si].dataCell(0, col));
     try std.testing.expectEqual(rocket, m.cellRef(si, 0, col).?);
     // The cell edited: looked up again; a name nothing has is broken.
     try m.setSheetCell(id, 0, col + 1, "Card");
@@ -16998,8 +16982,8 @@ test "a new worksheet: general columns, column A and row 1 empty, formulas betwe
     const id = try m.addWorksheet("Costs", 3, 4);
     const sh = &m.sheets.items[m.sheetIndex(id).?];
     try std.testing.expectEqualStrings("", sh.title(2));
-    try std.testing.expectEqualStrings("", sh.dataRows()[3].key());
-    try std.testing.expectEqualStrings("", sh.grid.items[0].key());
+    try std.testing.expectEqualStrings("", sh.key(3));
+    try std.testing.expectEqualStrings("", sh.gridCell(0, 0));
     try m.setSheetCell(id, 0, 1, "2");
     try m.setSheetCell(id, 1, 1, "3");
     // Spreadsheet addresses: A the names, row 1 the titles, so the first
@@ -17188,10 +17172,10 @@ test "a sheet from CSV: titles, units as formats, names, its source; editable" {
     defer m.deinit();
     const id = try m.addSheetCsv("Screws", "Size,Diameter [mm],Note\nM3,3,coarse\nM4,4,\n", "ext:fasteners@0.1.0/sheets/x.csv");
     const sh = &m.sheets.items[m.sheetIndex(id).?];
-    try std.testing.expectEqualStrings("Size", sh.grid.items[0].key());
+    try std.testing.expectEqualStrings("Size", sh.gridCell(0, 0));
     try std.testing.expectEqualStrings("Diameter (mm)", sh.title(0));
     try std.testing.expectEqual(ColumnKind.length, sh.measure(0).kind);
-    try std.testing.expectEqualStrings("M4", sh.dataRows()[1].key());
+    try std.testing.expectEqualStrings("M4", sh.key(1));
     try std.testing.expectEqualStrings("ext:fasteners@0.1.0/sheets/x.csv", sh.sources.items[0].uri);
     try std.testing.expect(!sh.readOnly());
     try m.setSheetCell(id, 0, 1, "3.1");

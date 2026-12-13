@@ -988,15 +988,16 @@ fn colourPopup() void {
             if (sh.measure(ci).kind == .colour) break ci;
         } else continue;
         var headed = false;
-        for (sh.dataRows()) |row| {
+        for (0..sh.dataRows().len) |ri| {
             if (k >= most) break;
-            if (!colourNameMatches(row.key(), filter)) continue;
-            const v = layout.colour.parse(if (col < row.dataCount()) row.cell(col) else "") orelse continue;
-            if (m.colourNamedHere(row.key()) != null) continue;
+            const name = sh.key(ri);
+            if (!colourNameMatches(name, filter)) continue;
+            const v = layout.colour.parse(sh.dataCell(ri, col)) orelse continue;
+            if (m.colourNamedHere(name) != null) continue;
             if (!headed) colourHeading(sh.name, 9100 + si);
             headed = true;
-            if (first == null) first = row.key();
-            if (colourChoice(row.key(), v, k)) chosen = row.key();
+            if (first == null) first = name;
+            if (colourChoice(name, v, k)) chosen = name;
             k += 1;
         }
     }

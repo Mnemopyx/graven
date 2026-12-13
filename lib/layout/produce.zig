@@ -673,7 +673,7 @@ test "an imposed deck: each piece's text moved onto its cell, backs behind front
     try m.setSheetCell(id, 0, 1, "One");
     try m.setSheetCell(id, 1, 1, "Two");
     const si = m.sheetIndex(id).?;
-    const bc = for (m.sheets.items[si].titles(), 0..) |c, k| {
+    const bc = for (0..m.sheets.items[si].columnCount()) |k| { const c = m.sheets.items[si].titleCell(k);
         if (std.mem.eql(u8, c.text, "back title")) break k;
     } else return error.TestUnexpectedResult;
     try m.setSheetCell(id, 0, bc + 1, "Starward");
@@ -832,8 +832,7 @@ pub fn bedOf(a: Allocator, m: *const model.Model, bl: manufacture.BedLayout, fdm
             try colour_names.append(a, cname);
             break :blk colour_names.items.len - 1;
         });
-        const cells = sheet.dataRows()[row].dataCells();
-        const title = if (cells.len > 0) cells[0].text else "";
+        const title = sheet.dataCell(row, 0);
         const name = try std.fmt.allocPrint(a, "{s} {s} {d}", .{ proto.name, title, made.copy + 1 });
         const parts = try a.dupe(threemf.Part, &.{.{ .name = name, .colour = cname, .color = color, .mesh = at.mesh }});
         try found.append(a, .{ .sheet = sk, .row = row, .copy = made.copy, .piece = .{ .tile = pt.id, .name = name, .parts = parts, .w = at.w, .h = at.h, .colours = try a.dupe(u32, &.{ci}) } });

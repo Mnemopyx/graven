@@ -89,10 +89,12 @@ pub fn Table(comptime Summary: type) type {
 
         pub const Error = Seq.Error || error{ NoSuchCell, Occupied, SplitsSpan, Overlaps };
 
+        /// An empty table (nothing allocated), for a field's default.
+        pub const empty: G = .{ .rows = .empty, .cols = .empty };
+
         pub fn init(gpa: Allocator) Allocator.Error!G {
-            var rows = try Seq.init(gpa);
-            errdefer rows.deinit(gpa);
-            return .{ .rows = rows, .cols = try Seq.init(gpa) };
+            _ = gpa;
+            return .empty;
         }
 
         pub fn deinit(g: *G, gpa: Allocator) void {

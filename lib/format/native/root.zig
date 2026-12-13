@@ -43,6 +43,7 @@ pub const file = @import("file.zig");
 
 const std = @import("std");
 const model = @import("graven_layout").model;
+const sheet_model_ = @import("graven_sheet").model;
 const Allocator = std.mem.Allocator;
 
 /// "GNF", then bytes a text-mode transfer would change (CR LF, ^Z, LF, as
@@ -144,6 +145,13 @@ const Writer = struct {
             },
             .@"struct" => |s| {
                 if (comptime isList(T)) return w.value(@TypeOf(v.items), v.items);
+                // A type whose memory is not plain data (a tree, a map)
+                // says what it is written as (`File`), made by `toFile`.
+                if (comptime hasFile(T)) {
+                    var scratch: std.heap.ArenaAllocator = .init(w.gpa);
+                    defer scratch.deinit();
+                    return w.value(T.File, try v.toFile(scratch.allocator()));
+                }
                 // A type whose values carry what is made again on reading
                 // (a cache, derived geometry) says what of it is written:
                 // `forSaving` (the owner, 2026-12-04: no cache in files).
@@ -181,7 +189,7 @@ const Writer = struct {
 /// revision counter (a session's change count).
 /// A type may name fields of its own made again on reading (`unsaved`).
 fn skipped(comptime T: type, comptime field: []const u8) bool {
-    if (T == model.Model) return std.mem.eql(u8, field, "arena") or std.mem.eql(u8, field, "revision") or std.mem.eql(u8, field, "linked") or std.mem.eql(u8, field, "linked_hash") or std.mem.eql(u8, field, "linked_rev") or std.mem.eql(u8, field, "sheet_calc") or std.mem.eql(u8, field, "sheet_hold");
+    if (T == model.Model) return std.mem.eql(u8, field, "arena") or std.mem.eql(u8, field, "revision") or std.mem.eql(u8, field, "linked") or std.mem.eql(u8, field, "linked_hash") or std.mem.eql(u8, field, "linked_rev") or std.mem.eql(u8, field, "sheet_calc") or std.mem.eql(u8, field, "sheet_hold") or std.mem.eql(u8, field, "upgraded");
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "unsaved")) {
         inline for (T.unsaved) |name| if (std.mem.eql(u8, name, field)) return true;
     }
@@ -198,6 +206,12 @@ fn fileName(comptime T: type, comptime field: []const u8) []const u8 {
 
 fn readOnly(comptime T: type, comptime field: []const u8) bool {
     return @hasDecl(T, "file_names") and @hasField(@TypeOf(T.file_names), field);
+}
+
+/// A type written as another (`T.File`): `toFile(v, a)` makes it,
+/// `fromFile(f, a)` reads it back.
+fn hasFile(comptime T: type) bool {
+    return @typeInfo(T) == .@"struct" and @hasDecl(T, "File");
 }
 
 fn isList(comptime T: type) bool {
@@ -328,6 +342,10 @@ const Reader = struct {
                 return error.UnknownTag;
             },
             .@"struct" => |s| {
+                if (comptime hasFile(T)) return T.fromFile(try r.value(T.File), r.a) catch |e| switch (e) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => return error.BadFile,
+                };
                 if (comptime isList(T)) {
                     const Item = @typeInfo(@FieldType(T, "items")).pointer.child;
                     const items = try r.value([]Item);
@@ -374,6 +392,7 @@ fn defaultOf(comptime T: type) T {
         .@"union" => |u| return @unionInit(T, u.field_names[0], defaultOf(u.field_types[0])),
         .@"struct" => |s| {
             if (comptime isList(T)) return .empty;
+            if (comptime hasFile(T)) return .{};
             var out: T = undefined;
             inline for (s.field_names, s.field_types, s.field_attrs) |fname, ftype, fattrs| {
                 if (comptime fattrs.defaultValue(ftype)) |d| {
@@ -452,9 +471,16 @@ pub fn decodeModelBlock(gpa: Allocator, b: Block) Error!model.Model {
     }
     // Sheets' formulas: their texts as saved are as printed from their
     // programs (`Cell.kept`).
-    for (m.sheets.items) |*sh| for (sh.grid.items) |*row| for (row.cells.items) |*c| {
-        if (c.code.len > 0) c.printed = c.text;
-    };
+    for (m.sheets.items) |*sh| {
+        // A file from before the cells' table (2026-12-13): its rows'
+        // cells put in the table. The file's checkpoint is then written
+        // again (`file.openFile`), so the IDs made here are made once.
+        if (try sheet_model_.upgradeCells(sh, m.arena.allocator())) m.upgraded = true;
+        var it = sh.cells.content.valueIterator();
+        while (it.next()) |c| {
+            if (c.code.len > 0) c.printed = c.text;
+        }
+    }
     m.rebuildConstructionGroups() catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {},
@@ -587,6 +613,12 @@ fn dumpValue(w: *std.Io.Writer, comptime T: type, v: T, indent: usize) std.Io.Wr
         },
         .@"struct" => |st| {
             if (comptime isList(T)) return dumpList(w, @typeInfo(@TypeOf(v.items)).pointer.child, v.items, indent);
+            if (comptime hasFile(T)) {
+                var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+                defer scratch.deinit();
+                const f = v.toFile(scratch.allocator()) catch return error.WriteFailed;
+                return dumpValue(w, T.File, f, indent);
+            }
             if (st.field_names.len == 0) return w.writeAll("{}");
             inline for (st.field_names, st.field_types) |fname, ftype| {
                 if (comptime skipped(T, fname)) continue;
@@ -701,7 +733,7 @@ fn base(comptime T: type) type {
         .optional => |o| base(o.child),
         .array => |a| base(a.child),
         .pointer => |p| base(p.child),
-        .@"struct" => if (isList(T)) base(@TypeOf(@as(T, undefined).items)) else T,
+        .@"struct" => if (isList(T)) base(@TypeOf(@as(T, undefined).items)) else if (hasFile(T)) base(T.File) else T,
         else => T,
     };
 }
@@ -746,7 +778,7 @@ fn desc(comptime T: type) []const u8 {
         .optional => |o| "?" ++ desc(o.child),
         .array => |a| std.fmt.comptimePrint("[{d}]", .{a.len}) ++ desc(a.child),
         .pointer => |p| if (p.child == u8) "bytes" else "[]" ++ desc(p.child),
-        .@"struct" => if (isList(T)) "[]" ++ desc(base(T)) else if (anonymous(T)) "struct" else @typeName(T),
+        .@"struct" => if (isList(T)) "[]" ++ desc(base(T)) else if (hasFile(T)) desc(T.File) else if (anonymous(T)) "struct" else @typeName(T),
         .@"union" => if (anonymous(T)) "union" else @typeName(T),
         else => @typeName(T),
     };

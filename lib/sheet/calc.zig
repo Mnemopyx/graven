@@ -157,12 +157,14 @@ pub const Calc = struct {
                 h.update(sh.gridCell(0, ci));
                 h.update(&.{ 0, @intFromEnum(sh.gridFormat(ci).kind) });
             }
-            for (sh.grid.items) |r| h.update(std.mem.asBytes(&r.track_id));
-            h.update(std.mem.sliceAsBytes(sh.col_ids.items));
-            h.update(std.mem.sliceAsBytes(sh.tail_ids.items));
+            for ([_]model.LegendSheet.Axis{ .rows, .cols }) |ax| {
+                const seq = sh.cells.table.axis(ax);
+                h.update(std.mem.asBytes(&seq.len()));
+                for (0..seq.len()) |k| h.update(std.mem.asBytes(&seq.at(@intCast(k))));
+            }
             h.update(std.mem.asBytes(&sh.moves));
-            for (sh.dataRows()) |r| {
-                h.update(r.key());
+            for (0..sh.dataRows().len) |r| {
+                h.update(sh.key(r));
                 h.update(&.{0});
             }
             h.update(std.mem.sliceAsBytes(sh.merges.items));
@@ -179,10 +181,7 @@ pub const Calc = struct {
 
     /// The sheet cell at `pl`, if it was made.
     fn cellAt(m: []model.LegendSheet, pl: Place) ?*model.Cell {
-        const sh = &m[pl.s];
-        if (pl.r >= sh.grid.items.len) return null;
-        const cs = sh.grid.items[pl.r].cells.items;
-        return if (pl.c < cs.len) &cs[pl.c] else null;
+        return m[pl.s].cellAt(pl.r, pl.c);
     }
 
     /// Takes the cells as they are now: a formula typed is parsed and kept
@@ -394,19 +393,18 @@ pub const Calc = struct {
 /// typed since the last sync only (kept programs name cells that have
 /// tracks).
 pub fn growForFormulas(m: []model.LegendSheet, al: Allocator) Allocator.Error!void {
-    // By index: growing a sheet moves its rows and cells.
-    for (0..m.len) |si| {
-        var ri: usize = 0;
-        while (ri < m[si].grid.items.len) : (ri += 1) {
-            var ci: usize = 0;
-            while (ci < m[si].grid.items[ri].cells.items.len) : (ci += 1) {
-                const cl = m[si].grid.items[ri].cells.items[ci];
-                if (!isFormula(cl.text)) continue;
-                if (cl.kept()) continue;
-                try growFor(m, si, cl.text, al);
-            }
+    // The texts first: growing a sheet adds rows and columns.
+    var texts: std.ArrayList(struct { usize, []const u8 }) = .empty;
+    defer texts.deinit(al);
+    for (m, 0..) |*sh, si| {
+        var it = sh.eachCell();
+        while (it.next()) |e| {
+            if (e.row >= sh.grid.items.len) continue;
+            if (!isFormula(e.cell.text) or e.cell.kept()) continue;
+            try texts.append(al, .{ si, e.cell.text });
         }
     }
+    for (texts.items) |x| try growFor(m, x[0], x[1], al);
 }
 
 fn growFor(m: []model.LegendSheet, own: usize, text: []const u8, al: Allocator) Allocator.Error!void {
@@ -478,14 +476,14 @@ fn placeOf(m: Sheets, sheet: u32, name: []const u8) ?Place {
     const cp = it.next() orelse return null;
     if (it.next() != null) return null;
     const sh = m[sheet];
-    const row = for (sh.dataRows(), 0..) |r, i| {
-        if (model.namePartIs(r.key(), rp)) break i;
+    const row = for (0..sh.dataRows().len) |i| {
+        if (model.namePartIs(sh.key(i), rp)) break i;
     } else {
         // `sheet.B3`: another sheet's cell by address.
         for (m, 0..) |o, oi| if (model.namePartIs(o.name, rp)) return address(m, @intCast(oi), cp);
         return null;
     };
-    const col = for (sh.titles(), 0..) |cn, i| {
+    const col = for (0..sh.columnCount()) |i| { const cn = sh.titleCell(i);
         if (model.titlePartIs(cn.text, cp)) break i;
     } else return null;
     return .{ .s = sheet, .r = @intCast(row + 1), .c = @intCast(col + 1) };

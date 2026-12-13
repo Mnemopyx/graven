@@ -513,15 +513,14 @@ fn canvasTableCells(a: Allocator, m: *const Model, t: model.CanvasTable) Allocat
     const run = textItems;
     if (head == 1) for (0..sp.cols) |c| {
         const vc = sp.col0 + c;
-        const text = if (vc == 0) (if (sh.grid.items.len > 0) sh.grid.items[0].key() else "Name") else sh.title(vc - 1);
+        const text = if (vc == 0) (if (sh.grid.items.len > 0) sh.gridCell(0, 0) else "Name") else sh.title(vc - 1);
         const st = if (t.header_style != .none) t.header_style else t.style;
         try cells.append(a, .{ .row = 0, .col = c, .style = st, .items = try run(a, st, text) });
     };
     for (0..sp.rows) |r| {
-        const row = sh.dataRows()[sp.row0 + r];
         for (0..sp.cols) |c| {
             const vc = sp.col0 + c;
-            const text = if (vc == 0) row.key() else if (vc - 1 < row.dataCount()) row.cell(vc - 1) else "";
+            const text = sh.gridCell(sp.row0 + r + 1, vc);
             try cells.append(a, .{ .row = r + head, .col = c, .style = t.style, .items = try run(a, t.style, text) });
         }
     }
@@ -4125,7 +4124,7 @@ test "a picture slot: each piece shows its row's image, covering its window, hel
     try m.addSheetRow(id, null, "Two");
     // The sheet has a column of images for the picture, by its name.
     const si = m.sheetIndex(id).?;
-    const col = for (m.sheets.items[si].titles(), 0..) |c, k| {
+    const col = for (0..m.sheets.items[si].columnCount()) |k| { const c = m.sheets.items[si].titleCell(k);
         if (std.mem.eql(u8, c.text, "art")) break k;
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(model.ColumnKind.reference, m.sheets.items[si].measure(col).kind);
@@ -4171,7 +4170,7 @@ test "colour slots: each piece's text in its row's colour, by name, else the slo
     try m.addSheetRow(id, null, "Two");
     try m.addSheetRow(id, null, "Three");
     const si = m.sheetIndex(id).?;
-    const col = for (m.sheets.items[si].titles(), 0..) |c, k| {
+    const col = for (0..m.sheets.items[si].columnCount()) |k| { const c = m.sheets.items[si].titleCell(k);
         if (std.mem.eql(u8, c.text, "band")) break k;
     } else return error.TestUnexpectedResult;
     try testing.expectEqual(model.ColumnKind.colour, m.sheets.items[si].measure(col).kind);
@@ -4230,7 +4229,7 @@ test "a prototype table: its cells take the piece's row by column name, rows as 
     const si = m.sheetIndex(id).?;
     const colOf = struct {
         fn f(mm: *Model, s: usize, name: []const u8) !usize {
-            for (mm.sheets.items[s].titles(), 0..) |c, k| if (std.mem.eql(u8, c.text, name)) return k;
+            for (0..mm.sheets.items[s].columnCount()) |k| if (std.mem.eql(u8, mm.sheets.items[s].title(k), name)) return k;
             return error.TestUnexpectedResult;
         }
     }.f;

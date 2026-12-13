@@ -43,7 +43,7 @@ pub fn sheetRowKey(si: usize, row: usize) ?TileId {
 pub fn sheetRowLink(si: usize, row: usize) ?layout.model.ObjectId {
     const sh = &doc.state.model.sheets.items[si];
     if (row >= sh.dataRows().len) return null;
-    return doc.state.model.sheetRowLink(dvui.currentWindow().arena(), sh, &sh.dataRows()[row]) catch null;
+    return doc.state.model.sheetRowLink(dvui.currentWindow().arena(), sh, row) catch null;
 }
 
 /// The tile and slot the selected cell drives (its key, or a legend
@@ -82,9 +82,9 @@ pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
                 want = std.fmt.bufPrint(&nb, "R{d}C{d}", .{ inst.row + 1, inst.col + 1 }) catch continue;
             },
             .legend => {
-                const row = m.sheets.items[si].dataRows()[r];
-                for (row.dataCells()) |cell| {
-                    const t = std.mem.trim(u8, cell.text, " ");
+                const sh = &m.sheets.items[si];
+                for (0..sh.columnCount()) |ci| {
+                    const t = std.mem.trim(u8, sh.dataCell(r, ci), " ");
                     if (t.len == 0) continue;
                     if (layout.names.isIdentifier(t)) want = t;
                     break;
@@ -95,7 +95,7 @@ pub fn nameSheetKeys(si: usize, how: enum { position, legend }) void {
         // Taken by another key: numbered.
         var nb2: [72]u8 = undefined;
         const name = if (m.findTile(want)) |other| (if (other == tile) want else m.freshName(&nb2, .keys, want)) else want;
-        if (std.mem.eql(u8, m.sheets.items[si].dataRows()[r].key(), name)) continue;
+        if (std.mem.eql(u8, m.sheets.items[si].key(r), name)) continue;
         _ = app.actM(key, .setSheetCell, .{ id, r, 0, name }) catch continue;
         named += 1;
     }

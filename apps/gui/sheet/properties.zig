@@ -57,7 +57,7 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
     app.propText("Name", "{s}", .{sh.name}, 1);
     var cb: [200]u8 = undefined;
     var n: usize = 0;
-    for (sh.titles(), 0..) |c, k| {
+    for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
         const piece = std.fmt.bufPrint(cb[n..], "{s}{s}", .{ if (k > 0) ", " else "", c.text }) catch break;
         n += piece.len;
     }
@@ -90,9 +90,8 @@ pub fn sheetProperties(id: layout.model.ObjectId) void {
             defer row.deinit();
             app.propName("Shown");
             var choice: usize = sh.shown;
-            const ts = sh.titles();
-            const names = dvui.currentWindow().arena().alloc([]const u8, ts.len) catch return;
-            for (ts, names) |t, *nm| nm.* = t.text;
+            const names = dvui.currentWindow().arena().alloc([]const u8, sh.columnCount()) catch return;
+            for (names, 0..) |*nm, k| nm.* = sh.title(k);
             if (app.tdropdown(@src(), names, .{ .choice = &choice }, .{}, .{ .expand = .horizontal, .id_extra = 7 })) app.actV(.setSheetShown, .{ id, choice });
         }
         app.propText("", "Each row names a text holder (a caption, or a track of that name). They show the column chosen; an empty cell shows the default. Editing the text edits its cell.", .{}, 6);
@@ -161,7 +160,7 @@ fn buildSheetProperties(id: layout.model.ObjectId, sh: layout.model.LegendSheet,
         const names = a.alloc([]const u8, sh.columnCount() + 1) catch return;
         names[0] = "one each";
         var choice: usize = 0;
-        for (sh.titles(), 0..) |c, k| {
+        for (0..sh.columnCount()) |k| { const c = sh.titleCell(k);
             names[k + 1] = c.text;
             if (b.quantity.len > 0 and std.mem.eql(u8, c.text, b.quantity)) choice = k + 1;
         }
@@ -288,7 +287,7 @@ fn cellColumnProperties(si: usize, ri: usize, ci: usize) void {
         };
     }
     if (cm.kind != .reference or ri >= sh.dataRows().len) return;
-    const text = std.mem.trim(u8, sh.dataRows()[ri].cell(ci), " ");
+    const text = std.mem.trim(u8, sh.dataCell(ri, ci), " ");
     if (m.cellRef(si, ri, ci)) |rid| {
         app.propText("Names", "{s} {s}", .{ cm.of.symbol(), m.refName(cm.of, rid) orelse text }, 9711);
     } else if (text.len > 0) {
@@ -321,15 +320,15 @@ pub fn sheetViewProperties() void {
     const dr = doc.sheet_sel.row -| 1;
     if (doc.sheet_sel.row == 0 or doc.sheet_sel.row > sh.dataRows().len) app.propText("Row", "{d}", .{doc.sheet_sel.row + 1}, 9701);
     if (doc.sheet_sel.row > 0 and dr < sh.dataRows().len) {
-        const row = sh.dataRows()[dr];
+        const row_name = sh.key(dr);
         app.propText("Row", "{d}", .{doc.sheet_sel.row + 1}, 9701);
         if (sh.data) {
             // A data sheet (fastener sizes, a colour catalogue): its rows
             // stand on their own, named, linked to nothing.
-            app.propText("Name", "{s}", .{row.key()}, 9702);
+            app.propText("Name", "{s}", .{row_name}, 9702);
             if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) {
                 const ci = doc.sheet_sel.col - 1;
-                const text = if (ci < row.dataCount()) row.cell(ci) else "";
+                const text = sh.dataCell(dr, ci);
                 app.propText(sh.title(ci), "{s}", .{text}, 9703);
             }
         } else if (sh.texts) {
@@ -337,8 +336,8 @@ pub fn sheetViewProperties() void {
             const link = links.sheetRowLink(si, dr);
             if (link) |l| {
                 const what = if (m.trackWithId(l) != null) "track" else "caption";
-                app.propText("Linked to", "{s} {s}", .{ what, m.linkedName(l) orelse row.key() }, 9702);
-            } else app.propText("Linked to", "nothing named {s}", .{row.key()}, 9702);
+                app.propText("Linked to", "{s} {s}", .{ what, m.linkedName(l) orelse row_name }, 9702);
+            } else app.propText("Linked to", "nothing named {s}", .{row_name}, 9702);
             if (doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) {
                 const shown = doc.sheet_sel.col - 1 == @min(sh.shown, sh.columnCount() -| 1);
                 app.propText("Language", "{s}{s}", .{ sh.title(doc.sheet_sel.col - 1), if (shown) " (shown)" else "" }, 9703);
@@ -346,7 +345,7 @@ pub fn sheetViewProperties() void {
         } else if (links.sheetRowKey(si, dr)) |key| {
             const t = m.tileConst(key);
             app.propText("Tile", "{s} ({s})", .{ t.designator, m.prototypeOf(key).name }, 9702);
-        } else app.propText("Tile", "none named {s} here", .{row.key()}, 9702);
+        } else app.propText("Tile", "none named {s} here", .{row_name}, 9702);
         if (!sh.texts and !sh.data and doc.sheet_sel.col > 0 and doc.sheet_sel.col <= sh.columnCount()) {
             const slot = sh.title(doc.sheet_sel.col - 1);
             app.propText("Slot", "{s}{s}", .{ slot, if (links.sheetCellTarget() == null) " (not on this key)" else "" }, 9703);

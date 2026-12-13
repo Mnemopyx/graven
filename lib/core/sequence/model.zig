@@ -44,8 +44,12 @@ pub fn Sequence(comptime Summary: type) type {
 
         pub const Error = Allocator.Error || error{ OutOfRange, Duplicate };
 
+        /// An empty sequence (nothing allocated), for a field's default.
+        pub const empty: Seq = .{ .tree = .empty };
+
         pub fn init(gpa: Allocator) Allocator.Error!Seq {
-            return .{ .tree = try .init(gpa) };
+            _ = gpa;
+            return .empty;
         }
 
         pub fn deinit(s: *Seq, gpa: Allocator) void {

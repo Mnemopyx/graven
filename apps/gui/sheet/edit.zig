@@ -482,7 +482,7 @@ pub fn sheetInsert(cols_asked: bool) void {
             var k: usize = cur.columnCount();
             const name = while (true) : (k += 1) {
                 const n = layout.model.Model.columnLetters(a, k) catch return;
-                for (cur.titles()) |c| {
+                for (0..cur.columnCount()) |_ci| { const c = cur.titleCell(_ci);
                     if (std.mem.eql(u8, c.text, n)) break;
                 } else break n;
             };
@@ -502,8 +502,8 @@ pub fn sheetInsert(cols_asked: bool) void {
             var nb: [32]u8 = undefined;
             const name = if (cur.data) "" else while (true) : (n += 1) {
                 const t = std.fmt.bufPrint(&nb, "Row{d}", .{n}) catch return;
-                for (cur.dataRows()) |row| {
-                    if (std.mem.eql(u8, row.key(), t)) break;
+                for (0..cur.dataRows().len) |ri| {
+                    if (std.mem.eql(u8, cur.key(ri), t)) break;
                 } else break t;
             };
             _ = app.actM(key, .addSheetRow, .{ id, @as(?usize, g.row - 1), name }) catch return;

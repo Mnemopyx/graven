@@ -103,8 +103,8 @@ test "the HP-15C: 39 keys and holes at 11.43 mm, ENTER over two rows, gold legen
     const id = try m.makeSheet("Legends", kg.id);
     const sh = m.sheets.items[m.sheetIndex(id).?];
     try testing.expectEqual(39, sh.dataRows().len);
-    try testing.expectEqualStrings("$\\sqrt{x}$", sh.dataRows()[0].cell(0));
-    try testing.expectEqualStrings("A", sh.dataRows()[0].cell(2));
+    try testing.expectEqualStrings("$\\sqrt{x}$", sh.dataCell(0, 0));
+    try testing.expectEqualStrings("A", sh.dataCell(0, 2));
     var labels: layout.Labels = .init(testing.allocator, &.{});
     defer labels.deinit();
     for ([_]usize{ plate, keys }) |p| {

@@ -52,10 +52,13 @@ pub fn CountedTree(comptime Summary: type) type {
         /// Per key, the leaf holding it (nil: not in the tree).
         leaf_of: std.ArrayList(u32) = .empty,
 
+        /// An empty tree; it makes its root at its first insert, so it
+        /// can be a field's default.
+        pub const empty: Tree = .{};
+
         pub fn init(gpa: Allocator) Allocator.Error!Tree {
-            var t: Tree = .{};
-            try t.nodes.append(gpa, .{ .leaf = true });
-            return t;
+            _ = gpa;
+            return .empty;
         }
 
         pub fn deinit(t: *Tree, gpa: Allocator) void {
@@ -73,11 +76,13 @@ pub fn CountedTree(comptime Summary: type) type {
 
         /// How many keys.
         pub fn len(t: *const Tree) u32 {
+            if (t.nodes.items.len == 0) return 0;
             return t.nodes.items[t.root].count;
         }
 
         /// The sum of every key's summary.
         pub fn total(t: *const Tree) Summary {
+            if (t.nodes.items.len == 0) return zero();
             return t.nodes.items[t.root].sum;
         }
 
@@ -121,6 +126,7 @@ pub fn CountedTree(comptime Summary: type) type {
         pub fn prefix(t: *const Tree, pos: u32) Summary {
             std.debug.assert(pos <= t.len());
             var acc = zero();
+            if (t.nodes.items.len == 0) return acc;
             var node = t.root;
             var p = pos;
             while (!t.nodes.items[node].leaf) {
@@ -149,6 +155,7 @@ pub fn CountedTree(comptime Summary: type) type {
         pub fn seek(t: *const Tree, ctx: anytype, comptime before: fn (@TypeOf(ctx), Summary, Summary) bool) u32 {
             var acc = zero();
             var pos: u32 = 0;
+            if (t.nodes.items.len == 0) return 0;
             var node = t.root;
             while (!t.nodes.items[node].leaf) {
                 const nd = &t.nodes.items[node];
@@ -177,6 +184,7 @@ pub fn CountedTree(comptime Summary: type) type {
             std.debug.assert(pos <= t.len());
             std.debug.assert(!t.contains(key));
             if (key >= t.leaf_of.items.len) try t.leaf_of.appendNTimes(gpa, nil, key + 1 - t.leaf_of.items.len);
+            if (t.nodes.items.len == 0) try t.nodes.append(gpa, .{ .leaf = true });
             // The leaf and the slot in it.
             var node = t.root;
             var p = pos;
@@ -354,6 +362,10 @@ pub fn CountedTree(comptime Summary: type) type {
         pub fn verify(t: *const Tree) Invalid!void {
             var seen_keys: u32 = 0;
             var leaf_depth: ?u32 = null;
+            if (t.nodes.items.len == 0) {
+                for (t.leaf_of.items) |lf| if (lf != nil) return error.Invalid;
+                return;
+            }
             const r = &t.nodes.items[t.root];
             if (r.parent != nil) return error.Invalid;
             const c = try t.check(t.root, 0, &leaf_depth, &seen_keys);

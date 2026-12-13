@@ -38,9 +38,7 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
         .cell => |c| {
             if (std.mem.eql(u8, sh.gridCell(c.row, c.col), c.text)) return false;
             try grow(sh, al, c.row, c.col);
-            const r = &sh.grid.items[c.row];
-            try r.pad(al, sh.columnCount());
-            r.cells.items[c.col].text = try al.dupe(u8, c.text);
+            try sh.setGridCell(al, c.row, c.col, try al.dupe(u8, c.text));
             return true;
         },
         .style => |s| {
@@ -51,10 +49,8 @@ pub fn apply(sh: *Sheet, al: Allocator, e: block_.Edit) Error!bool {
         .merge => |g| return merge(sh, al, g.row, g.col, g.rows, g.cols, g.across),
         .unmerge => |g| return unmerge(sh, g.row, g.col, g.rows, g.cols),
         .insert_row => |r| {
-            var row = try SheetRow.of(al, try al.dupe(u8, r.name), &.{});
-            try row.pad(al, sh.columnCount());
             const k = @min(r.at, sh.dataRows().len);
-            try sh.insertRow(al, k, row);
+            try sh.insertRow(al, k, .{}, &.{try al.dupe(u8, r.name)});
             return true;
         },
         .remove_row => |r| {
@@ -108,13 +104,10 @@ pub fn merge(sh: *Sheet, al: Allocator, row: usize, col: usize, rows: usize, col
         // Excel's merge: the covered cells' content is deleted (Mnemopyx,
         // 2026-12-12: "Go with the Excel delete behavior of underlying
         // cells"); undo brings it back. References to them read empty.
-        for (g.row..g.row + g.rows) |r| {
-            try sh.grid.items[r].pad(al, sh.columnCount());
-            for (g.col..g.col + g.cols) |c| {
-                if (r == g.row and c == g.col) continue;
-                sh.grid.items[r].cells.items[c] = .{};
-            }
-        }
+        for (g.row..g.row + g.rows) |r| for (g.col..g.col + g.cols) |c| {
+            if (r == g.row and c == g.col) continue;
+            sh.clearCell(r, c);
+        };
     }
     return true;
 }

@@ -15,10 +15,10 @@ fn lendSheets(stem: []const u8, m: *const layout.Model, h: *std.hash.Wyhash) voi
         app.linked_list.append(doc.state.gpa, .{ .part = stem, .sheet = sh }) catch return;
         h.update(stem);
         h.update(sh.name);
-        for (sh.dataRows()) |r| {
-            h.update(r.key());
+        for (sh.dataRows(), 0..) |r, ri| {
+            h.update(sh.key(ri));
             std.hash.autoHash(h, r.id);
-            for (r.dataCells()) |c| h.update(c.text);
+            for (0..sh.columnCount()) |ci| h.update(sh.dataCell(ri, ci));
         }
     }
 }
@@ -63,8 +63,8 @@ pub fn syncLinkedSheets() void {
                 if (r.id != .none) ided += 1;
             };
             std.debug.print("linked: {d} sheets, {d} rows ({d} with ids), part {s}\n", .{ app.linked_list.items.len, rows, ided, app.partStem(doc.cur_part) orelse "?" });
-            for (doc.state.model.sheets.items, 0..) |sh, si| for (sh.dataRows(), 0..) |_, ri| for (sh.titles(), 0..) |_, ci| if (sh.measure(ci).kind == .reference and ri < 3) {
-                std.debug.print("  {s} row {d} col {d}: {s} -> {any}\n", .{ sh.name, ri, ci, sh.dataRows()[ri].cell(ci), doc.state.model.cellRef(si, ri, ci) });
+            for (doc.state.model.sheets.items, 0..) |sh, si| for (sh.dataRows(), 0..) |_, ri| for (0..sh.columnCount()) |ci| if (sh.measure(ci).kind == .reference and ri < 3) {
+                std.debug.print("  {s} row {d} col {d}: {s} -> {any}\n", .{ sh.name, ri, ci, sh.dataCell(ri, ci), doc.state.model.cellRef(si, ri, ci) });
             };
         }
         // Seen as of now (a bump here made every frame a new revision:
@@ -252,7 +252,7 @@ pub fn addColumn() void {
     var k: usize = sh.columnCount();
     const name = while (true) : (k += 1) {
         const n = layout.model.Model.columnLetters(a, k) catch return;
-        for (sh.titles()) |c| {
+        for (0..sh.columnCount()) |_ci| { const c = sh.titleCell(_ci);
             if (std.mem.eql(u8, c.text, n)) break;
         } else break n;
     };

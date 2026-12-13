@@ -1642,15 +1642,17 @@ model.LegendSheet struct
   build: ?model.SheetBuild
   merges: []model.CellMerge
   style: style.Style
-  col_ids: []id u128
-  tail_ids: []id u128
+  cells: model.CellsFile
+  width: u32
+  col_ids: []id u128 (read only: old_col_ids)
+  tail_ids: []id u128 (read only: old_tail_ids)
   kept_ranges: []model.KeptRange
 
 model.SheetRow struct
   id: id u32
-  cells: []model.Cell
   target: id u32
-  track_id: id u128
+  cells: []model.Cell (read only: old_cells)
+  track_id: id u128 (read only: old_track)
 
 model.Cell struct
   text: bytes
@@ -1728,6 +1730,17 @@ style.Target struct
   col: u32
   rows: u32
   cols: u32
+
+model.CellsFile struct
+  rows: []id u128
+  cols: []id u128
+  placed: []model.Placed
+
+model.Placed struct
+  row: u32
+  col: u32
+  id: id u128
+  cell: model.Cell
 
 model.KeptRange struct
   id: id u128

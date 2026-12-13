@@ -1,6 +1,6 @@
 //! A document's sheets on the grids references resolve through: each
-//! sheet's rows and columns (their IDs, `SheetRow.track_id`,
-//! `LegendSheet.col_ids`) numbered for its grid, its kept ranges interned,
+//! sheet's rows and columns (their IDs, the tracks of
+//! `LegendSheet.cells`) numbered for its grid, its kept ranges interned,
 //! and every cell with something in it placed. The `Book` over them is
 //! zliveval's reference provider: formulas name cells through it, read
 //! their values and print their current addresses and names.
@@ -79,8 +79,9 @@ pub const Books = struct {
             const row_ids = try sh.rowTracks(a);
             const rows = try a.alloc(u32, row_ids.len);
             for (row_ids, rows) |id, *k| k.* = try n.number(a, id);
-            const cols = try a.alloc(u32, sh.col_ids.items.len);
-            for (sh.col_ids.items, cols) |id, *k| k.* = try n.number(a, id);
+            const col_ids = try sh.trackIds(a, .cols);
+            const cols = try a.alloc(u32, col_ids.len);
+            for (col_ids, cols) |id, *k| k.* = try n.number(a, id);
             const g = try a.create(Grid);
             g.* = try .initTracks(a, rows, cols, @intCast(n.ids.items.len), &.{}, &.{});
             for (sh.kept_ranges.items) |kr| {
@@ -93,11 +94,12 @@ pub const Books = struct {
             try bs.numbers.append(a, n);
             try bs.grids.append(a, g);
             try bs.book.put(key(sh), sh.name, g);
-            for (sh.grid.items, 0..) |r, ri| for (r.cells.items, 0..) |c, ci| {
-                if (ci >= g.cols.len()) break;
-                if (std.mem.trim(u8, c.text, " ").len == 0) continue;
-                try bs.placeAt(@intCast(si), @intCast(ri), @intCast(ci));
-            };
+            var it = sh.eachCell();
+            while (it.next()) |e| {
+                if (e.row >= sh.grid.items.len) continue;
+                if (std.mem.trim(u8, e.cell.text, " ").len == 0) continue;
+                try bs.placeAt(@intCast(si), @intCast(e.row), @intCast(e.col));
+            }
         }
         return bs;
     }
@@ -317,17 +319,20 @@ pub fn moveAcross(al: Allocator, sheets: []Sheet, from: usize, row: usize, col: 
         try b.growTo(al, to_row + rows - 1, to_col + cols - 1);
         try a.ensureTracks(al);
         try b.ensureTracks(al);
-        for (a.grid.items) |*r| try r.pad(al, a.columnCount());
-        for (b.grid.items) |*r| try r.pad(al, b.columnCount());
         const ka = a.refKey();
         const kb = b.refKey();
+        // Taken out first, then put down: the content keeps its ID.
+        const Taken = struct { id: Id, cell: model.Cell };
+        const taken = try al.alloc(?Taken, rows * cols);
         for (0..rows) |r| for (0..cols) |c| {
-            const dst: RefTarget = .cellAt(kb, b.grid.items[to_row + r].track_id, b.col_ids.items[to_col + c]);
-            try moved.append(al, .{ .from = .cellAt(ka, a.grid.items[row + r].track_id, a.col_ids.items[col + c]), .to = dst });
+            const dst: RefTarget = .cellAt(kb, b.trackAt(.rows, to_row + r), b.trackAt(.cols, to_col + c));
+            try moved.append(al, .{ .from = .cellAt(ka, a.trackAt(.rows, row + r), a.trackAt(.cols, col + c)), .to = dst });
             try landed.append(al, dst);
-            const cell = &a.grid.items[row + r].cells.items[col + c];
-            b.grid.items[to_row + r].cells.items[to_col + c] = cell.*;
-            cell.* = .{};
+            taken[r * cols + c] = if (a.takeContent(row + r, col + c)) |t| .{ .id = t.id, .cell = t.cell } else null;
+        };
+        for (0..rows) |r| for (0..cols) |c| {
+            b.clearCell(to_row + r, to_col + c);
+            if (taken[r * cols + c]) |t| try b.putContent(al, to_row + r, to_col + c, t.id, t.cell);
         };
         a.moves +%= 1;
         b.moves +%= 1;

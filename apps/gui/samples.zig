@@ -178,7 +178,7 @@ pub fn loadInterfaceSample() void {
         .{ "sheet.remove-sheet", "Blatt entfernen" },
     };
     const sh = doc.state.model.sheets.items[doc.state.model.sheets.items.len - 1];
-    for (de) |pair| for (sh.dataRows(), 0..) |r, ri| if (std.mem.eql(u8, r.key(), pair[0])) {
+    for (de) |pair| for (0..sh.dataRows().len) |ri| if (std.mem.eql(u8, sh.key(ri), pair[0])) {
         _ = app.act(.setSheetCell, .{ id, ri, 2, pair[1] }) catch {};
     };
     _ = app.act(.setSheetShown, .{ id, @as(usize, 1) }) catch {};
@@ -224,10 +224,10 @@ pub fn loadDeckSample() void {
     if (doc.state.model.spaces.items.len > space_before) doc.state.context = .{ .space = 0 };
     const id = sheet_view.startBuildSheet(card, 4) orelse return;
     const si = doc.state.model.sheetIndex(id) orelse return;
-    const cols = doc.state.model.sheets.items[si].titles();
+    const cols = &doc.state.model.sheets.items[si];
     const Col = struct {
-        pub fn of(names: anytype, name: []const u8) ?usize {
-            for (names, 0..) |c, k| if (std.mem.eql(u8, c.text, name)) return k + 1; // cell 0 is the row's name
+        pub fn of(sh: *const layout.model.LegendSheet, name: []const u8) ?usize {
+            for (0..sh.columnCount()) |k| if (std.mem.eql(u8, sh.title(k), name)) return k + 1; // cell 0 is the row's name
             return null;
         }
     };
@@ -334,7 +334,7 @@ pub fn loadDeedsSample() void {
     const Col = struct {
         pub fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
             const k = doc.state.model.sheetIndex(sid) orelse return null;
-            for (doc.state.model.sheets.items[k].titles(), 0..) |c, j| if (std.mem.eql(u8, c.text, name)) return j + 1; // cell 0 is the row's name
+            for (0..doc.state.model.sheets.items[k].columnCount()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].title(j), name)) return j + 1; // cell 0 is the row's name
             return null;
         }
     };
@@ -462,7 +462,7 @@ pub fn loadBoardSample() void {
     const Col = struct {
         pub fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
             const k = doc.state.model.sheetIndex(sid) orelse return null;
-            for (doc.state.model.sheets.items[k].titles(), 0..) |c, j| if (std.mem.eql(u8, c.text, name)) return j + 1;
+            for (0..doc.state.model.sheets.items[k].columnCount()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].title(j), name)) return j + 1;
             return null;
         }
     };
@@ -550,7 +550,7 @@ pub fn loadPiecesSample() void {
     const Col = struct {
         pub fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
             const k = doc.state.model.sheetIndex(sid) orelse return null;
-            for (doc.state.model.sheets.items[k].titles(), 0..) |c, j| if (std.mem.eql(u8, c.text, name)) return j + 1;
+            for (0..doc.state.model.sheets.items[k].columnCount()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].title(j), name)) return j + 1;
             return null;
         }
     };
@@ -1865,7 +1865,7 @@ pub fn loadMoneySample() void {
     const Col = struct {
         pub fn of(sid: layout.model.ObjectId, name: []const u8) ?usize {
             const k = doc.state.model.sheetIndex(sid) orelse return null;
-            for (doc.state.model.sheets.items[k].titles(), 0..) |c, j| if (std.mem.eql(u8, c.text, name)) return j + 1; // cell 0 is the row's name
+            for (0..doc.state.model.sheets.items[k].columnCount()) |j| if (std.mem.eql(u8, doc.state.model.sheets.items[k].title(j), name)) return j + 1; // cell 0 is the row's name
             return null;
         }
     };

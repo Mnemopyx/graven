@@ -456,6 +456,15 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     file.unsaved = unsaved != null;
     var m = try native.decode(gpa, h.checkpoint);
     errdefer m.deinit();
+    // An older kind of file brought up to date: its checkpoint written
+    // again, so undo starts from it (what the upgrade made, IDs among it,
+    // is made once), and the file is written whole at the next save.
+    if (m.upgraded) {
+        gpa.free(h.checkpoint);
+        h.checkpoint = try native.encode(gpa, &m);
+        m.upgraded = false;
+        file.appendable = false;
+    }
     var max_step: u32 = 0;
     for (h.log.items) |*e| {
         try history.applyEntry(&m, e, h.arena.allocator());
@@ -793,7 +802,7 @@ test "a sheet's edits are steps undo takes back, and the sheet is kept in the fi
     text = try o.model.tileTrackText(gpa, k, top);
     defer gpa.free(text);
     try testing.expectEqualStrings("", text);
-    try testing.expectEqualStrings("", o.model.sheets.items[0].dataRows()[0].cell(0));
+    try testing.expectEqualStrings("", o.model.sheets.items[0].dataCell(0, 0));
 }
 
 test "a sheet's rows and columns keep the IDs their edits made, through undo, redo and reopening" {
@@ -813,8 +822,10 @@ test "a sheet's rows and columns keep the IDs their edits made, through undo, re
         fn of(md: *const Model) @This() {
             var x: @This() = .{};
             const sh = &md.sheets.items[md.sheets.items.len - 1];
-            for (sh.grid.items[0..@min(8, sh.grid.items.len)], 0..) |r, i| x.rows[i] = r.track_id;
-            for (sh.col_ids.items[0..@min(8, sh.col_ids.items.len)], 0..) |c, i| x.cols[i] = c;
+            for (0..@min(8, sh.cells.table.rows.len())) |i| x.rows[i] = sh.trackAt(.rows, i);
+            for (0..@min(8, sh.cells.table.cols.len())) |i| x.cols[i] = sh.trackAt(.cols, i);
+            // And what the cells hold keeps its IDs too.
+            if (sh.cells.table.contentAt(sh.cells.table.cellAt(.{ .row = 1, .col = 2 }))) |c| x.rows[7] = c;
             return x;
         }
     };

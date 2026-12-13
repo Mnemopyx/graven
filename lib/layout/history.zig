@@ -825,6 +825,6 @@ test "a block is one step: its cells, style and merge undone together" {
     try testing.expect(c.changed.items.len >= 3);
     _ = try h.undo(&m);
     const back = &m.sheets.items[m.sheetIndex(id).?];
-    try testing.expectEqualStrings("", back.dataRows()[2].cell(0));
+    try testing.expectEqualStrings("", back.dataCell(2, 0));
     try testing.expect(back.style.props.items.len == 0);
 }

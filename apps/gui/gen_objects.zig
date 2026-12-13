@@ -359,7 +359,7 @@ fn filaments() []const layout.model.FabColour {
         var col: ?usize = null;
         var gloss: ?usize = null;
         var metal: ?usize = null;
-        for (sh.titles(), 0..) |cn_full, ci| {
+        for (0..sh.columnCount()) |ci| { const cn_full = sh.titleCell(ci);
             const cn = layout.model.LegendSheet.stripUnit(cn_full.text);
             if (std.ascii.eqlIgnoreCase(cn, "Finish")) finish = ci;
             if (std.ascii.eqlIgnoreCase(cn, "Gloss")) gloss = ci;
@@ -367,11 +367,11 @@ fn filaments() []const layout.model.FabColour {
             if (col == null and sh.measure(ci).kind == .colour) col = ci;
         }
         if (finish == null or col == null) continue;
-        for (sh.dataRows()) |r| {
+        for (0..sh.dataRows().len) |r| {
             const cell = struct {
-                fn f(row: layout.model.SheetRow, i: ?usize) ?[]const u8 {
+                fn f(s: *const layout.model.LegendSheet, row: usize, i: ?usize) ?[]const u8 {
                     const k = i orelse return null;
-                    return if (k < row.dataCount()) row.cell(k) else null;
+                    return s.dataCell(row, k);
                 }
             }.f;
             const num = struct {
@@ -379,7 +379,7 @@ fn filaments() []const layout.model.FabColour {
                     return std.fmt.parseFloat(f64, std.mem.trim(u8, t orelse return null, " ")) catch null;
                 }
             }.f;
-            Row.add(a, &list, &names, r.key(), cell(r, col) orelse continue, num(cell(r, gloss)), num(cell(r, metal)));
+            Row.add(a, &list, &names, sh.key(r), cell(&sh, r, col) orelse continue, num(cell(&sh, r, gloss)), num(cell(&sh, r, metal)));
         }
     }
     // (Graven carries no list of its own: the 3D printing filaments

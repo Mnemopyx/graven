@@ -148,7 +148,7 @@ pub const handlers_sheet = [_]app.ButtonHandler{
             if (doc.sheet_sel.col == 0 or doc.sheet_sel.col > sh.columnCount() or doc.sheet_sel.row == 0 or doc.sheet_sel.row > sh.dataRows().len) return;
             const ci = doc.sheet_sel.col - 1;
             const cm = sh.measure(ci);
-            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.dataRows()[doc.sheet_sel.row - 1].cell(ci), " ")) catch return;
+            const path = dvui.currentWindow().arena().dupe(u8, std.mem.trim(u8, sh.dataCell(doc.sheet_sel.row - 1, ci), " ")) catch return;
             const name: []const u8 = switch (cm.of) {
                 .image => blk: {
                     const ii = canvas_images.importImageFile(path) orelse return;
