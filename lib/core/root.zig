@@ -1,6 +1,6 @@
 //! The logical core of Graven's data model (Mnemopyx, 2026-12-13: "Core
 //! contains logical data models and their data-agnostic manipulation"):
-//! IDs, the counted tree, sequences, the logical grid, spaces and model facets
+//! IDs, the counted tree, sequences, tables, spaces and model facets
 //! (values attached by ID), and text addressing as a layer over 0-based
 //! indices. Nothing here has a size, a place in space or a style: those
 //! are models attached by ID above it. It depends on nothing of Graven,
@@ -23,9 +23,10 @@ pub const CountedTree = counted_tree.CountedTree;
 /// Members in order, by ID and by index.
 pub const sequence = @import("sequence/root.zig");
 pub const Sequence = sequence.Sequence;
-/// Two sequences and what lies where they cross.
-pub const grid = @import("grid/root.zig");
-pub const Grid = grid.Grid;
+/// Tables: two sequences and what lies where they cross (content by ID,
+/// spans, ranges, moves).
+pub const table = @import("table/root.zig");
+pub const Table = table.Table;
 /// Spaces: objects by ID in layers, nested, admitted by kind.
 pub const space = @import("space/root.zig");
 pub const Spaces = space.Spaces;
@@ -99,7 +100,7 @@ test {
     _ = id;
     _ = counted_tree;
     _ = sequence;
-    _ = grid;
+    _ = table;
     _ = space;
     _ = facet;
     _ = codec;

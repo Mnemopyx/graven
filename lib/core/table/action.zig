@@ -1,10 +1,10 @@
-//! A grid's actions: the layer through which Graven changes a grid (as
+//! A table's actions: the layer through which Graven changes a table (as
 //! `sequence/action.zig` for sequences). Plain data, every new ID among
 //! the arguments; tags numbered, only appended to. `apply` calls the
-//! model's function and gives the actions that undo it, read from the grid
+//! model's function and gives the actions that undo it, read from the table
 //! before the change: putting back removed tracks with their content and
 //! spans, content a move covered, spans it dropped. `program` gives the
-//! fewest actions that make the grid as it is.
+//! fewest actions that make the table as it is.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -112,7 +112,7 @@ pub fn Actions(comptime G: type) type {
             }
         }
 
-        /// The fewest actions that make `g` from an empty grid: its rows,
+        /// The fewest actions that make `g` from an empty table: its rows,
         /// its columns, its content in reading order, its spans.
         pub fn program(g: *const G, a: Allocator, out: *std.ArrayList(Action)) Allocator.Error!void {
             inline for (.{ Axis.rows, Axis.cols }) |which| {
@@ -151,8 +151,8 @@ fn newIds(n: usize) ![]Id {
     return ids;
 }
 
-test "grid: cells are their tracks; content follows them through inserts, goes with removed tracks; spans shrink" {
-    const G = model.Grid(void);
+test "table: cells are their tracks; content follows them through inserts, goes with removed tracks; spans shrink" {
+    const G = model.Table(void);
     var g = try G.init(testing.allocator);
     defer g.deinit();
     const rows = try newIds(5);
@@ -201,8 +201,8 @@ test "grid: cells are their tracks; content follows them through inserts, goes w
     try g.verify();
 }
 
-test "grid: random actions, refused ones, record, replay, program and undo" {
-    const G = model.Grid(void);
+test "table: random actions, refused ones, record, replay, program and undo" {
+    const G = model.Table(void);
     const A = Actions(G);
     const Gen = struct {
         prng: std.Random.DefaultPrng,

@@ -1,14 +1,15 @@
-//! The logical grid (Mnemopyx, 2026-12-13): "The base grid is a logical
-//! construct." Two sequences, its rows and its columns (`sequence.zig`),
-//! and what exists where they cross. Nothing here has a size, a position in
-//! space or a style: controllers and views give those, as models attached
-//! by ID.
+//! The table (Mnemopyx, 2026-12-13: "The grid model goes beyond basic
+//! grids. I think this is what becomes table."): a logical construct of
+//! two sequences, its rows and its columns (`sequence/model.zig`), and
+//! what exists where they cross. Nothing here has a size, a position in
+//! space or a style: controller and view facets give those, from model
+//! facets attached by ID.
 //!
 //! - A **cell** has no ID of its own: it is the pair (row ID, column ID),
 //!   so it stays itself when rows or columns are inserted or removed
 //!   elsewhere, and an empty cell can be named.
 //! - **Content** placed in a cell has an ID (made by whoever places it),
-//!   which models attach to. The grid stores it and moves it, and never
+//!   which model facets attach to. The table stores it and moves it, and never
 //!   reads it.
 //! - A **span** joins a block of cells into one, kept on its top-left cell
 //!   as the cell at its far corner.
@@ -19,9 +20,9 @@
 //! layers above (`address/a1.zig`).
 //!
 //! This file is the model: the struct, its reads and its operations as
-//! plain functions. Graven changes a grid only through `action.zig`, which
+//! plain functions. Graven changes a table only through `action.zig`, which
 //! calls them, gives each change's inverse and the program re-creating
-//! the grid. Each operation checks first and changes nothing when it
+//! the table. Each operation checks first and changes nothing when it
 //! refuses; each change bumps `generation`.
 
 const std = @import("std");
@@ -59,12 +60,12 @@ pub const Range = union(enum) {
     cols: struct { a: Id, b: Id },
 };
 
-/// Which of a grid's two sequences.
+/// Which of a table's two sequences.
 pub const Axis = enum(u8) { rows = 0, cols = 1 };
 
-/// A grid whose tracks carry `Summary` (`void` for none; a controller's
+/// A table whose tracks carry `Summary` (`void` for none; a controller's
 /// sizes otherwise).
-pub fn Grid(comptime Summary: type) type {
+pub fn Table(comptime Summary: type) type {
     return struct {
         const G = @This();
         pub const Seq = sequence.Sequence(Summary);
@@ -119,7 +120,7 @@ pub fn Grid(comptime Summary: type) type {
             return .{ seq.indexOf(trackOf(tl, which)).?, seq.indexOf(trackOf(end, which)).? };
         }
 
-        /// The cell at `p` (inside the grid).
+        /// The cell at `p` (inside the table).
         pub fn cellAt(g: *const G, p: Pos) Cell {
             return .{ .row = g.rows.at(p.row), .col = g.cols.at(p.col) };
         }
@@ -253,7 +254,7 @@ pub fn Grid(comptime Summary: type) type {
             g.generation += 1;
         }
 
-        /// Places `content` (new to the grid) in empty cell `cell`.
+        /// Places `content` (new to the table) in empty cell `cell`.
         pub fn place(g: *G, cell: Cell, content: Id) Error!void {
             if (g.posOf(cell) == null) return error.NoSuchCell;
             if (content == .none or g.cell_of.contains(content)) return error.Duplicate;
@@ -265,7 +266,7 @@ pub fn Grid(comptime Summary: type) type {
             g.generation += 1;
         }
 
-        /// Takes the content in `cell` out of the grid.
+        /// Takes the content in `cell` out of the table.
         pub fn take(g: *G, cell: Cell) Error!void {
             const kv = g.content.fetchRemove(cell) orelse return error.NoSuchCell;
             _ = g.cell_of.remove(kv.value);
@@ -379,7 +380,7 @@ pub fn Grid(comptime Summary: type) type {
         pub const Invalid = error{Invalid};
 
         /// Both sequences' invariants; content and its places agreeing,
-        /// every cell named on tracks that exist; spans inside the grid,
+        /// every cell named on tracks that exist; spans inside the table,
         /// not overlapping.
         pub fn verify(g: *const G) Invalid!void {
             try g.rows.verify();

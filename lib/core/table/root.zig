@@ -1,8 +1,8 @@
-//! Logical grids: the model (`model.zig`) and its actions (`action.zig`).
+//! Tables: the model (`model.zig`) and its actions (`action.zig`).
 
 pub const model = @import("model.zig");
 pub const action = @import("action.zig");
-pub const Grid = model.Grid;
+pub const Table = model.Table;
 pub const Actions = action.Actions;
 pub const Cell = model.Cell;
 pub const Pos = model.Pos;
