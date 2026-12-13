@@ -54,7 +54,9 @@ pub const Box = struct {
 
 /// Cells named by tracks: a block between two corner cells, the rows
 /// between two rows (every column), the columns between two columns.
-pub const Range = union(enum) {
+pub const RangeKind = enum(u16) { cells = 1, rows = 2, cols = 3 };
+
+pub const Range = union(RangeKind) {
     cells: struct { a: Cell, b: Cell },
     rows: struct { a: Id, b: Id },
     cols: struct { a: Id, b: Id },
@@ -79,6 +81,10 @@ pub fn Table(comptime Summary: type) type {
         cell_of: std.AutoHashMapUnmanaged(Id, Cell) = .empty,
         /// Spans: top-left cell to far-corner cell.
         spans: std.AutoHashMapUnmanaged(Cell, Cell) = .empty,
+        /// Ranges kept by the table (references hold their IDs): they
+        /// follow their tracks, and shrink when tracks at their ends are
+        /// removed, as Excel's do; one with nothing left is dropped.
+        ranges: std.AutoHashMapUnmanaged(Id, Range) = .empty,
         /// Bumped by every change.
         generation: u64 = 0,
 
@@ -96,6 +102,7 @@ pub fn Table(comptime Summary: type) type {
             g.content.deinit(g.gpa);
             g.cell_of.deinit(g.gpa);
             g.spans.deinit(g.gpa);
+            g.ranges.deinit(g.gpa);
         }
 
         // ------------------------------------------------------ reading
@@ -173,6 +180,73 @@ pub fn Table(comptime Summary: type) type {
             return .{ .row = r0, .col = c0, .rows = @max(a.row, z.row) - r0 + 1, .cols = @max(a.col, z.col) - c0 + 1 };
         }
 
+        /// Kept range `id` as it is now; null if it is not kept (or was
+        /// dropped: a reference to it reads `#REF!`).
+        pub fn rangeOf(g: *const G, id: Id) ?Range {
+            return g.ranges.get(id);
+        }
+
+        /// The cell `dr` rows and `dc` columns from `c`; null past the
+        /// table's edge.
+        pub fn step(g: *const G, c: Cell, dr: i64, dc: i64) ?Cell {
+            const p = g.posOf(c) orelse return null;
+            const r = @as(i64, p.row) + dr;
+            const k = @as(i64, p.col) + dc;
+            if (r < 0 or k < 0 or r >= g.rows.len() or k >= g.cols.len()) return null;
+            return g.cellAt(.{ .row = @intCast(r), .col = @intCast(k) });
+        }
+
+        /// Where Ctrl+arrow goes from `c` along `which` (forward: down or
+        /// right), as Excel does: from content into content, to the last
+        /// of that run; otherwise to the next cell with content; with none,
+        /// to the table's edge.
+        pub fn edge(g: *const G, c: Cell, which: Axis, forward: bool) Cell {
+            const p = g.posOf(c).?;
+            const len = g.axis(which).len();
+            var i: i64 = if (which == .rows) p.row else p.col;
+            const d: i64 = if (forward) 1 else -1;
+            const at = struct {
+                fn f(t: *const G, q: Pos, w: Axis, k: i64) ?Id {
+                    if (k < 0 or k >= t.axis(w).len()) return null;
+                    var x = q;
+                    if (w == .rows) x.row = @intCast(k) else x.col = @intCast(k);
+                    return t.content.get(t.cellAt(x));
+                }
+                fn cell(t: *const G, q: Pos, w: Axis, k: i64) Cell {
+                    var x = q;
+                    if (w == .rows) x.row = @intCast(k) else x.col = @intCast(k);
+                    return t.cellAt(x);
+                }
+            };
+            if (len == 0) return c;
+            const here = at.f(g, p, which, i) != null;
+            const next = at.f(g, p, which, i + d) != null;
+            if (here and next) {
+                while (at.f(g, p, which, i + d) != null) i += d;
+                return at.cell(g, p, which, i);
+            }
+            i += d;
+            while (i >= 0 and i < len) : (i += d) {
+                if (at.f(g, p, which, i) != null) return at.cell(g, p, which, i);
+            }
+            return at.cell(g, p, which, if (forward) len - 1 else 0);
+        }
+
+        /// The first cell along track `track` (a row when `which` is
+        /// `.rows`: its cells left to right; a column: top to bottom)
+        /// whose content `match` accepts.
+        pub fn find(g: *const G, which: Axis, track: Id, ctx: anytype, comptime match: fn (@TypeOf(ctx), Id) bool) ?Cell {
+            const other: Axis = if (which == .rows) .cols else .rows;
+            if (!g.axis(which).contains(track)) return null;
+            const seq = g.axis(other);
+            for (0..seq.len()) |k| {
+                const t = seq.at(@intCast(k));
+                const c: Cell = if (which == .rows) .{ .row = track, .col = t } else .{ .row = t, .col = track };
+                if (g.content.get(c)) |id| if (match(ctx, id)) return c;
+            }
+            return null;
+        }
+
         // ------------------------------------------------------ changing
 
         /// Inserts tracks `ids` on `which` before index `at`. A span the
@@ -208,6 +282,13 @@ pub fn Table(comptime Summary: type) type {
                 const one = end.row == tl.row and end.col == tl.col;
                 try fixes.append(g.gpa, .{ tl, if (one) null else end });
             }
+            var range_fixes: std.ArrayList(struct { Id, ?Range }) = .empty;
+            defer range_fixes.deinit(g.gpa);
+            var ri = g.ranges.iterator();
+            while (ri.next()) |e| {
+                const r2 = g.shrunk(e.value_ptr.*, which, at, n);
+                if (r2 == null or !std.meta.eql(r2.?, e.value_ptr.*)) try range_fixes.append(g.gpa, .{ e.key_ptr.*, r2 });
+            }
             var gone: std.ArrayList(Cell) = .empty;
             defer gone.deinit(g.gpa);
             var ci = g.content.keyIterator();
@@ -226,7 +307,90 @@ pub fn Table(comptime Summary: type) type {
                     g.spans.getPtr(f[0]).?.* = end;
                 } else _ = g.spans.remove(f[0]);
             }
+            for (range_fixes.items) |f| {
+                if (f[1]) |r| {
+                    g.ranges.getPtr(f[0]).?.* = r;
+                } else _ = g.ranges.remove(f[0]);
+            }
             g.generation += 1;
+        }
+
+        /// Range `r` once `n` tracks on `which` from `at` are removed
+        /// (read before they are): an end on a removed track comes in to
+        /// the nearest track left inside the range; null when nothing of
+        /// it is left.
+        pub fn shrunk(g: *const G, r: Range, which: Axis, at: u32, n: u32) ?Range {
+            const seq = g.axis(which);
+            switch (r) {
+                .rows => |t| {
+                    if (which != .rows) return r;
+                    const e = survive(seq, t.a, t.b, at, n) orelse return null;
+                    return .{ .rows = .{ .a = e[0], .b = e[1] } };
+                },
+                .cols => |t| {
+                    if (which != .cols) return r;
+                    const e = survive(seq, t.a, t.b, at, n) orelse return null;
+                    return .{ .cols = .{ .a = e[0], .b = e[1] } };
+                },
+                .cells => |c| {
+                    const e = survive(seq, trackOf(c.a, which), trackOf(c.b, which), at, n) orelse return null;
+                    var a = c.a;
+                    var b = c.b;
+                    if (which == .rows) {
+                        a.row = e[0];
+                        b.row = e[1];
+                    } else {
+                        a.col = e[0];
+                        b.col = e[1];
+                    }
+                    return .{ .cells = .{ .a = a, .b = b } };
+                },
+            }
+        }
+
+        /// New tracks for a range's two ends `ta`, `tb` (in that order)
+        /// when tracks `at .. at+n` go; null if none of it is left.
+        fn survive(seq: *const Seq, ta: Id, tb: Id, at: u32, n: u32) ?[2]Id {
+            const ia = seq.indexOf(ta).?;
+            const ib = seq.indexOf(tb).?;
+            const lo = @min(ia, ib);
+            const hi = @max(ia, ib);
+            const gone = struct {
+                fn f(i: u32, a: u32, k: u32) bool {
+                    return i >= a and i < a + k;
+                }
+            }.f;
+            const new_lo = if (!gone(lo, at, n)) seq.at(lo) else if (at + n <= hi) seq.at(at + n) else return null;
+            const new_hi = if (!gone(hi, at, n)) seq.at(hi) else if (at > lo) seq.at(at - 1) else return null;
+            return if (ia <= ib) .{ new_lo, new_hi } else .{ new_hi, new_lo };
+        }
+
+        /// Keeps range `value` as `id` (replacing what `id` was), or drops
+        /// it (null). Its tracks must exist.
+        pub fn setRange(g: *G, id: Id, value: ?Range) Error!void {
+            const r = value orelse {
+                if (g.ranges.remove(id)) g.generation += 1;
+                return;
+            };
+            if (id == .none) return error.Duplicate;
+            const ok = switch (r) {
+                .cells => |c| g.posOf(c.a) != null and g.posOf(c.b) != null,
+                .rows => |t| g.rows.contains(t.a) and g.rows.contains(t.b),
+                .cols => |t| g.cols.contains(t.a) and g.cols.contains(t.b),
+            };
+            if (!ok) return error.NoSuchCell;
+            try g.ranges.put(g.gpa, id, r);
+            g.generation += 1;
+        }
+
+        /// Whether kept range `r` lies wholly inside block `b` (only a
+        /// block of cells can).
+        pub fn rangeInside(g: *const G, r: Range, b: Box) bool {
+            const c = switch (r) {
+                .cells => |c| c,
+                else => return false,
+            };
+            return b.has(g.posOf(c.a).?) and b.has(g.posOf(c.b).?);
         }
 
         /// Moves `n` tracks on `which` from `from` to before `to` of the
@@ -328,6 +492,15 @@ pub fn Table(comptime Summary: type) type {
                     try dropped_spans.append(g.gpa, c.*);
                 }
             }
+            // Ranges wholly inside `from` move with it (Excel); others stay.
+            var moved_ranges: std.ArrayList(struct { Id, Pos, Pos }) = .empty;
+            defer moved_ranges.deinit(g.gpa);
+            var ri = g.ranges.iterator();
+            while (ri.next()) |e| {
+                if (!g.rangeInside(e.value_ptr.*, from)) continue;
+                const c = e.value_ptr.cells;
+                try moved_ranges.append(g.gpa, .{ e.key_ptr.*, g.posOf(c.a).?, g.posOf(c.b).? });
+            }
             // Content taken out of `from`, then out of the destination,
             // then put down.
             const Taken = struct { at: Pos, id: Id };
@@ -360,6 +533,7 @@ pub fn Table(comptime Summary: type) type {
             for (dropped_spans.items) |c| _ = g.spans.remove(c);
             for (moved_spans.items) |sp| _ = g.spans.remove(g.cellAt(sp[0]));
             for (moved_spans.items) |sp| try g.spans.put(g.gpa, g.cellAt(shift(sp[0], dr, dc)), g.cellAt(shift(sp[1], dr, dc)));
+            for (moved_ranges.items) |m| g.ranges.getPtr(m[0]).?.* = .{ .cells = .{ .a = g.cellAt(shift(m[1], dr, dc)), .b = g.cellAt(shift(m[2], dr, dc)) } };
         }
 
         /// Whether `o` has the same tracks in the same order and the same
@@ -374,13 +548,20 @@ pub fn Table(comptime Summary: type) type {
                 const end = o.spans.get(e.key_ptr.*) orelse return false;
                 if (!std.meta.eql(end, e.value_ptr.*)) return false;
             }
+            if (g.ranges.count() != o.ranges.count()) return false;
+            var ri = g.ranges.iterator();
+            while (ri.next()) |e| {
+                const r = o.ranges.get(e.key_ptr.*) orelse return false;
+                if (!std.meta.eql(r, e.value_ptr.*)) return false;
+            }
             return true;
         }
 
         pub const Invalid = error{Invalid};
 
         /// Both sequences' invariants; content and its places agreeing,
-        /// every cell named on tracks that exist; spans inside the table,
+        /// every cell named on tracks that exist; kept ranges on tracks that
+        /// exist; spans inside the table,
         /// not overlapping.
         pub fn verify(g: *const G) Invalid!void {
             try g.rows.verify();
@@ -404,6 +585,8 @@ pub fn Table(comptime Summary: type) type {
                     if (g.spanOf(c.*).?.overlaps(b)) return error.Invalid;
                 }
             }
+            var ri = g.ranges.iterator();
+            while (ri.next()) |e| if (g.boxOf(e.value_ptr.*) == null) return error.Invalid;
         }
     };
 }
