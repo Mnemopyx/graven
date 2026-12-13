@@ -1,22 +1,29 @@
-//! What every Graven model shares (the documents' and the activities'
-//! models, `lib/sheet` among them): object IDs, where imported content
-//! came from, and the grid that sheets (and later tracks and grids of
-//! tiles) stand on, with the references formulas hold into it (Mnemopyx,
-//! 2026-12-12: everything new for grids and references goes here). It
-//! depends on zliveval (it is zliveval's reference provider) and on
-//! nothing of Graven outside itself.
+//! The logical core of Graven's data model (Mnemopyx, 2026-12-13: "Core
+//! contains logical data models and their data-agnostic manipulation"):
+//! IDs, the counted tree, sequences and the logical grid, the actions that
+//! change them and their record, and text addressing as a layer over
+//! 0-based indices. Nothing here has a size, a place in space, a style or
+//! a layer: those are models attached by ID above it. It depends on
+//! nothing of Graven, nor anything outside the standard library.
 
-/// One axis of tracks: a counted B+ tree of track IDs.
-pub const axis = @import("axis.zig");
-/// Cells, content placed at them, spans, ranges, structural edits, moves.
+/// IDs: 128 random bits, made once by an action, kept.
+pub const id = @import("id.zig");
+pub const Id = id.Id;
+/// The counted B+ tree, generic over a summary.
+pub const counted_tree = @import("counted_tree.zig");
+pub const CountedTree = counted_tree.CountedTree;
+/// Members in order, by ID and by index.
+pub const sequence = @import("sequence.zig");
+pub const Sequence = sequence.Sequence;
+/// Two sequences and what lies where they cross.
 pub const grid = @import("grid.zig");
-/// References into a project's grids: zliveval's provider.
-pub const refs = @import("refs.zig");
-
-pub const TrackId = axis.TrackId;
 pub const Grid = grid.Grid;
-pub const CellId = grid.CellId;
-pub const Book = refs.Book;
+/// Actions written and read by reflection.
+pub const codec = @import("codec.zig");
+/// Text addresses over indices.
+pub const address = struct {
+    pub const a1 = @import("address/a1.zig");
+};
 
 /// An object's ID in its document: unique, kept for its life, never
 /// reused; `.none` for no object.
@@ -75,7 +82,10 @@ fn lower(b: u8) u8 {
 }
 
 test {
-    _ = axis;
+    _ = id;
+    _ = counted_tree;
+    _ = sequence;
     _ = grid;
-    _ = refs;
+    _ = codec;
+    _ = address.a1;
 }

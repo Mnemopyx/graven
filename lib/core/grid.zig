@@ -1,717 +1,516 @@
-//! A grid: two axes of tracks (`axis.zig`), cells as places named by
-//! their tracks, and content placed at cells (Mnemopyx, 2026-12-12; the
-//! blueprint's "Cells and tiles on one grid" and "References: decisions").
+//! The logical grid (Mnemopyx, 2026-12-13): "The base grid is a logical
+//! construct." Two sequences, its rows and its columns (`sequence.zig`),
+//! and what exists where they cross. Nothing here has a size, a position in
+//! space or a style: controllers and views give those, as models attached
+//! by ID.
 //!
-//! - A **cell** (`CellId`) is a place: one row track and one column
-//!   track. It keeps its ID while rows and columns are inserted, removed
-//!   or moved around it, and is gone when either track is removed.
-//!   References name cells; positions only exist while looking one up.
-//!   Cells are made when first needed (written, referred to) and are
-//!   cheap: a sparse sheet holds only those.
-//! - **Content** is placed at a cell: the client's own handle (a sheet's
-//!   cell wrapper, a tile), and a span when it covers more than one place
-//!   (merged cells, a tile spanning grid points). The span belongs to the
-//!   content and moves with it. It is held as its last row and column
-//!   tracks, so inserting inside it grows it and removing tracks inside
-//!   shrinks it, as Excel's merged cells do.
-//! - **Ranges** are interned: two corner cells, or two tracks for whole
-//!   rows or columns (`3:5`, `B:D`). Their corners follow their cells; a
-//!   corner removed moves to the nearest track left inside the range (the
-//!   range shrinks); a range with nothing left is gone (`#REF!`).
-//! - **Moving content** (cut and paste, drag) moves it to other cells and
-//!   says which cell went where, so references can be retargeted; a range
-//!   moved whole moves with it, one moved in part stays (Excel's rules).
+//! - A **cell** has no ID of its own: it is the pair (row ID, column ID),
+//!   so it stays itself when rows or columns are inserted or removed
+//!   elsewhere, and an empty cell can be named.
+//! - **Content** placed in a cell has an ID (made by whoever places it),
+//!   which models attach to. The grid stores it and moves it, and never
+//!   reads it.
+//! - A **span** joins a block of cells into one, kept on its top-left cell
+//!   as the cell at its far corner.
+//! - A **range** names cells by their tracks (two corner cells, or two
+//!   rows, or two columns), so it grows and shrinks as tracks come and go.
 //!
-//! Depends on nothing of Graven: what content means is the client's.
+//! Positions are 0-based indices (`Pos`); A1 and other text addresses are
+//! layers above (`address/a1.zig`). The grid changes only through its
+//! `Action`s, plain data with every new ID among their arguments, so a
+//! record of them replays to the same grid, and `program` gives the fewest
+//! that make it as it is.
 
 const std = @import("std");
-const axis_ = @import("axis.zig");
-
 const Allocator = std.mem.Allocator;
-pub const Axis = axis_.Axis;
-pub const TrackId = axis_.TrackId;
+const Id = @import("id.zig").Id;
+const sequence = @import("sequence.zig");
 
-/// A cell: a place on the grid, named by its row and column tracks.
-pub const CellId = enum(u32) { none = 0, _ };
+/// A cell: its row and its column.
+pub const Cell = struct { row: Id, col: Id };
 
-/// A range's ID (interned).
-pub const RangeId = enum(u32) { _ };
+/// A place by index: row, column, from 0.
+pub const Pos = struct { row: u32, col: u32 };
 
-/// Which axis.
-pub const Dir = enum { rows, cols };
-
-/// Content placed at a cell: the client's handle, and the last row and
-/// column tracks it covers when it spans more than one place.
-pub const Placement = struct {
-    content: u32,
-    span: ?struct { row: TrackId, col: TrackId } = null,
-};
-
-/// A range: two corner cells, or two tracks of one axis (whole rows or
-/// columns), as written (corners not ordered).
-pub const Range = union(enum) {
-    cells: [2]CellId,
-    rows: [2]TrackId,
-    cols: [2]TrackId,
-};
-
-/// A range as a client saves it: which kind, and its two corner cells'
-/// IDs or two tracks.
-pub const SavedRange = struct {
-    kind: enum(u8) { cells, rows, cols },
-    a: u32,
-    b: u32,
-
-    pub fn range(s: SavedRange) Range {
-        return switch (s.kind) {
-            .cells => .{ .cells = .{ @enumFromInt(s.a), @enumFromInt(s.b) } },
-            .rows => .{ .rows = .{ @enumFromInt(s.a), @enumFromInt(s.b) } },
-            .cols => .{ .cols = .{ @enumFromInt(s.a), @enumFromInt(s.b) } },
-        };
-    }
-
-    pub fn of(r: Range) SavedRange {
-        return switch (r) {
-            .cells => |c| .{ .kind = .cells, .a = @intFromEnum(c[0]), .b = @intFromEnum(c[1]) },
-            .rows => |t| .{ .kind = .rows, .a = @intFromEnum(t[0]), .b = @intFromEnum(t[1]) },
-            .cols => |t| .{ .kind = .cols, .a = @intFromEnum(t[0]), .b = @intFromEnum(t[1]) },
-        };
-    }
-};
-
-/// A block of positions now: first and last row, first and last column.
+/// A block by index: its top-left place and its size.
 pub const Box = struct {
-    r0: u32,
-    c0: u32,
-    r1: u32,
-    c1: u32,
+    row: u32,
+    col: u32,
+    rows: u32 = 1,
+    cols: u32 = 1,
 
-    pub fn has(b: Box, r: u32, c: u32) bool {
-        return r >= b.r0 and r <= b.r1 and c >= b.c0 and c <= b.c1;
+    pub fn has(b: Box, p: Pos) bool {
+        return p.row >= b.row and p.row < b.row + b.rows and p.col >= b.col and p.col < b.col + b.cols;
     }
-    pub fn rows(b: Box) u32 {
-        return b.r1 - b.r0 + 1;
-    }
-    pub fn cols(b: Box) u32 {
-        return b.c1 - b.c0 + 1;
+
+    pub fn overlaps(b: Box, o: Box) bool {
+        return b.row < o.row + o.rows and o.row < b.row + b.rows and b.col < o.col + o.cols and o.col < b.col + b.cols;
     }
 };
 
-/// A move of content from one cell to another (`moveBlock`).
-pub const Moved = struct { from: CellId, to: CellId };
+/// Cells named by tracks: a block between two corner cells, the rows
+/// between two rows (every column), the columns between two columns.
+pub const Range = union(enum) {
+    cells: struct { a: Cell, b: Cell },
+    rows: struct { a: Id, b: Id },
+    cols: struct { a: Id, b: Id },
+};
 
-pub const Grid = struct {
-    gpa: Allocator,
-    rows: Axis,
-    cols: Axis,
-    /// Per cell, its row and column tracks (index 0: `none`).
-    tracks: std.ArrayList([2]TrackId) = .empty,
-    /// The cell at each pair of tracks.
-    cell_of: std.AutoHashMapUnmanaged([2]TrackId, CellId) = .empty,
-    /// Content placed at cells.
-    placed: std.AutoHashMapUnmanaged(CellId, Placement) = .empty,
-    ranges: std.ArrayList(Range) = .empty,
-    /// Per range, whether it is gone (nothing of it left).
-    gone: std.ArrayList(bool) = .empty,
-    range_of: std.AutoHashMapUnmanaged(Range, RangeId) = .empty,
-    /// Bumped by every structural edit (positions changed).
-    generation: u64 = 0,
+/// A grid whose tracks carry `Summary` (`void` for none; a controller's
+/// sizes otherwise).
+pub fn Grid(comptime Summary: type) type {
+    return struct {
+        const G = @This();
+        pub const Seq = sequence.Sequence(Summary);
 
-    pub fn init(gpa: Allocator, n_rows: u32, n_cols: u32) Allocator.Error!Grid {
-        var g: Grid = .{ .gpa = gpa, .rows = try .init(gpa), .cols = undefined };
-        errdefer g.rows.deinit();
-        g.cols = try .init(gpa);
-        errdefer g.cols.deinit();
-        try g.tracks.append(gpa, .{ .none, .none });
-        _ = try g.rows.insert(0, n_rows);
-        _ = try g.cols.insert(0, n_cols);
-        return g;
-    }
+        gpa: Allocator,
+        rows: Seq,
+        cols: Seq,
+        /// The content placed in each cell that has some.
+        content: std.AutoHashMapUnmanaged(Cell, Id) = .empty,
+        /// Where each content is.
+        cell_of: std.AutoHashMapUnmanaged(Id, Cell) = .empty,
+        /// Spans: top-left cell to far-corner cell.
+        spans: std.AutoHashMapUnmanaged(Cell, Cell) = .empty,
 
-    /// A grid whose rows and columns are the tracks a client kept (a
-    /// sheet's, saved with it), in order; `next` above every ID.
-    /// `cells`: the cells made so far, by their tracks, in order of their
-    /// IDs (from 1), so references saved by cell ID find them again;
-    /// `ranges` the same for ranges (IDs from 0).
-    pub fn initTracks(gpa: Allocator, rows: []const u32, cols: []const u32, next: u32, cells: []const [2]u32, ranges: []const SavedRange) Allocator.Error!Grid {
-        var g: Grid = .{ .gpa = gpa, .rows = try .initIds(gpa, rows, next), .cols = undefined };
-        errdefer g.rows.deinit();
-        g.cols = try .initIds(gpa, cols, next);
-        errdefer g.deinit();
-        try g.tracks.append(gpa, .{ .none, .none });
-        for (cells) |c| {
-            const r: TrackId = @enumFromInt(c[0]);
-            const k: TrackId = @enumFromInt(c[1]);
-            const gop = try g.cell_of.getOrPut(gpa, .{ r, k });
-            const id: CellId = @enumFromInt(g.tracks.items.len);
-            if (!gop.found_existing) gop.value_ptr.* = id;
-            try g.tracks.append(gpa, .{ r, k });
-        }
-        for (ranges) |sr| {
-            const r = sr.range();
-            const gop = try g.range_of.getOrPut(gpa, r);
-            if (!gop.found_existing) gop.value_ptr.* = @enumFromInt(g.ranges.items.len);
-            try g.ranges.append(gpa, r);
-            try g.gone.append(gpa, false);
-        }
-        return g;
-    }
-
-    /// Range `id` as a client keeps it (`SavedRange`).
-    pub fn saved(g: *const Grid, id: RangeId) SavedRange {
-        return .of(g.rangeOf(id));
-    }
-
-    pub fn deinit(g: *Grid) void {
-        g.rows.deinit();
-        g.cols.deinit();
-        g.tracks.deinit(g.gpa);
-        g.cell_of.deinit(g.gpa);
-        g.placed.deinit(g.gpa);
-        g.ranges.deinit(g.gpa);
-        g.gone.deinit(g.gpa);
-        g.range_of.deinit(g.gpa);
-    }
-
-    pub fn axis(g: *Grid, d: Dir) *Axis {
-        return if (d == .rows) &g.rows else &g.cols;
-    }
-    fn axisC(g: *const Grid, d: Dir) *const Axis {
-        return if (d == .rows) &g.rows else &g.cols;
-    }
-
-    // ------------------------------------------------------------ cells
-
-    /// The cell at row and column tracks `r`, `c` (made if need be).
-    pub fn cellOn(g: *Grid, r: TrackId, c: TrackId) Allocator.Error!CellId {
-        const gop = try g.cell_of.getOrPut(g.gpa, .{ r, c });
-        if (gop.found_existing) return gop.value_ptr.*;
-        errdefer _ = g.cell_of.remove(.{ r, c });
-        const id: CellId = @enumFromInt(g.tracks.items.len);
-        try g.tracks.append(g.gpa, .{ r, c });
-        gop.value_ptr.* = id;
-        return id;
-    }
-
-    /// The cell at position `row`, `col` now (made if need be).
-    pub fn cellAt(g: *Grid, row: u32, col: u32) Allocator.Error!CellId {
-        return g.cellOn(g.rows.at(row), g.cols.at(col));
-    }
-
-    /// The cell at a position, if it was ever made.
-    pub fn peek(g: *const Grid, row: u32, col: u32) ?CellId {
-        return g.cell_of.get(.{ g.rows.at(row), g.cols.at(col) });
-    }
-
-    /// A cell's row and column tracks.
-    pub fn tracksOf(g: *const Grid, id: CellId) [2]TrackId {
-        return g.tracks.items[@intFromEnum(id)];
-    }
-
-    /// A cell's position now; null: a track of it was removed.
-    pub fn pos(g: *const Grid, id: CellId) ?[2]u32 {
-        const i = @intFromEnum(id);
-        if (i == 0 or i >= g.tracks.items.len) return null;
-        const t = g.tracks.items[i];
-        return .{ g.rows.rank(t[0]) orelse return null, g.cols.rank(t[1]) orelse return null };
-    }
-
-    /// Whether a cell is still on the grid.
-    pub fn alive(g: *const Grid, id: CellId) bool {
-        return g.pos(id) != null;
-    }
-
-    /// The cell `dr` rows down and `dc` columns across from `id`, by
-    /// position now (made if need be); null: off the grid, or `id` gone.
-    pub fn step(g: *Grid, id: CellId, dr: i64, dc: i64) Allocator.Error!?CellId {
-        const p = g.pos(id) orelse return null;
-        const r = @as(i64, p[0]) + dr;
-        const c = @as(i64, p[1]) + dc;
-        if (r < 0 or c < 0 or r >= g.rows.len() or c >= g.cols.len()) return null;
-        return try g.cellAt(@intCast(r), @intCast(c));
-    }
-
-    /// The Ctrl+arrow step from `id` towards `toward` (`.rows`: down or
-    /// up by `forward`; `.cols`: right or left): from content, the last
-    /// content before an empty cell; from an empty cell or the edge of a
-    /// block, the next content; else the grid's edge. By position now.
-    pub fn edge(g: *Grid, id: CellId, toward: Dir, forward: bool) Allocator.Error!?CellId {
-        const p = g.pos(id) orelse return null;
-        const along = if (toward == .rows) p[0] else p[1];
-        const across = if (toward == .rows) p[1] else p[0];
-        const n = g.axisC(toward).len();
-        // The content's positions along this line, in order.
-        var filled: std.ArrayList(u32) = .empty;
-        defer filled.deinit(g.gpa);
-        var it = g.placed.keyIterator();
-        while (it.next()) |c| {
-            const q = g.pos(c.*) orelse continue;
-            const qa = if (toward == .rows) q[0] else q[1];
-            const qx = if (toward == .rows) q[1] else q[0];
-            if (qx == across) try filled.append(g.gpa, qa);
-        }
-        std.mem.sort(u32, filled.items, {}, std.sort.asc(u32));
-        const isFilled = struct {
-            fn f(l: []const u32, v: i64) bool {
-                if (v < 0) return false;
-                return std.sort.binarySearch(u32, l, @as(u32, @intCast(v)), struct {
-                    fn o(a: u32, b: u32) std.math.Order {
-                        return std.math.order(a, b);
-                    }
-                }.o) != null;
-            }
-        }.f;
-        const d: i64 = if (forward) 1 else -1;
-        var at: i64 = along;
-        const last: i64 = if (forward) n - 1 else 0;
-        if (at == last) return id;
-        const here = isFilled(filled.items, at);
-        const next = isFilled(filled.items, at + d);
-        if (here and next) {
-            // To the block's end.
-            while (at != last and isFilled(filled.items, at + d)) at += d;
-        } else {
-            // To the next content, or the grid's edge.
-            at += d;
-            while (at != last and !isFilled(filled.items, at)) at += d;
-        }
-        const r: u32 = @intCast(if (toward == .rows) at else across);
-        const c: u32 = @intCast(if (toward == .rows) across else at);
-        return try g.cellAt(r, c);
-    }
-
-    /// The first cell along track `t` of axis `on` (a row: across its
-    /// columns; a column: down its rows) whose content `match` accepts,
-    /// by position now. A scan of the content (an index per track when a
-    /// profile asks).
-    pub fn find(g: *const Grid, on: Dir, t: TrackId, ctx: anytype, match: fn (@TypeOf(ctx), u32) bool) ?CellId {
-        var best: ?CellId = null;
-        var best_at: u32 = std.math.maxInt(u32);
-        var it = g.placed.iterator();
-        while (it.next()) |e| {
-            const tr = g.tracksOf(e.key_ptr.*);
-            if (tr[if (on == .rows) 0 else 1] != t) continue;
-            const q = g.pos(e.key_ptr.*) orelse continue;
-            const along = if (on == .rows) q[1] else q[0];
-            if (along < best_at and match(ctx, e.value_ptr.content)) {
-                best = e.key_ptr.*;
-                best_at = along;
-            }
-        }
-        return best;
-    }
-
-    // ---------------------------------------------------------- content
-
-    pub fn placement(g: *const Grid, id: CellId) ?Placement {
-        return g.placed.get(id);
-    }
-
-    /// Places content at cell `id` (replacing what was there).
-    pub fn place(g: *Grid, id: CellId, p: Placement) Allocator.Error!void {
-        try g.placed.put(g.gpa, id, p);
-    }
-
-    /// Takes content off cell `id` (what was there, if anything).
-    pub fn take(g: *Grid, id: CellId) ?Placement {
-        const kv = g.placed.fetchRemove(id) orelse return null;
-        return kv.value;
-    }
-
-    /// The block a cell's content covers now (1 × 1 without a span).
-    pub fn spanBox(g: *const Grid, id: CellId) ?Box {
-        const p = g.pos(id) orelse return null;
-        var b: Box = .{ .r0 = p[0], .c0 = p[1], .r1 = p[0], .c1 = p[1] };
-        if (g.placed.get(id)) |pl| if (pl.span) |s| {
-            b.r1 = g.rows.rank(s.row) orelse b.r1;
-            b.c1 = g.cols.rank(s.col) orelse b.c1;
+        pub const Action = union(enum) {
+            /// The rows or the columns changed (new tracks' IDs given).
+            rows: Seq.Action,
+            cols: Seq.Action,
+            /// Content `content` (new to the grid) placed in empty cell
+            /// `cell`.
+            place: struct { cell: Cell, content: Id },
+            /// The content in `cell` taken out (gone from the grid).
+            take: struct { cell: Cell },
+            /// `cell` made the top-left of a span to `end`, or its span
+            /// ended (null). A span may not overlap another.
+            span: struct { cell: Cell, end: ?Cell },
+            /// The content and spans of block `from` moved, whole, to the
+            /// block of the same size at `to`. Content already in the
+            /// destination (and not itself moved) is taken out. A span
+            /// only partly in `from` refuses the move.
+            move: struct { from: Box, to: Pos },
         };
-        return b;
-    }
 
-    /// Merges block `b`: the content at its first cell spans it, and the
-    /// content of the cells it covers is taken off (Mnemopyx, 2026-12-12:
-    /// Excel's behaviour; undo brings it back), appended to `cleared`.
-    /// A first cell with no content gets `empty` as its content.
-    pub fn merge(g: *Grid, b: Box, empty: u32, cleared: *std.ArrayList(Placement)) Allocator.Error!void {
-        const first = try g.cellAt(b.r0, b.c0);
-        for (b.r0..b.r1 + 1) |r| for (b.c0..b.c1 + 1) |c| {
-            if (r == b.r0 and c == b.c0) continue;
-            const id = g.peek(@intCast(r), @intCast(c)) orelse continue;
-            if (g.take(id)) |p| try cleared.append(g.gpa, p);
-        };
-        var p = g.placed.get(first) orelse Placement{ .content = empty };
-        p.span = if (b.r1 == b.r0 and b.c1 == b.c0) null else .{ .row = g.rows.at(b.r1), .col = g.cols.at(b.c1) };
-        try g.place(first, p);
-    }
+        pub const ApplyError = Seq.ApplyError || error{ NoSuchCell, Occupied, SplitsSpan, Overlaps };
 
-    /// The content whose span covers position `row`, `col` (its first
-    /// cell), if any other than the cell there.
-    pub fn coveredBy(g: *const Grid, row: u32, col: u32) ?CellId {
-        var it = g.placed.iterator();
-        while (it.next()) |e| {
-            if (e.value_ptr.span == null) continue;
-            const b = g.spanBox(e.key_ptr.*) orelse continue;
-            if (b.has(row, col) and !(b.r0 == row and b.c0 == col)) return e.key_ptr.*;
+        pub fn init(gpa: Allocator) Allocator.Error!G {
+            var rows = try Seq.init(gpa);
+            errdefer rows.deinit();
+            return .{ .gpa = gpa, .rows = rows, .cols = try Seq.init(gpa) };
         }
-        return null;
-    }
 
-    // ------------------------------------------------------ structure
+        pub fn deinit(g: *G) void {
+            g.rows.deinit();
+            g.cols.deinit();
+            g.content.deinit(g.gpa);
+            g.cell_of.deinit(g.gpa);
+            g.spans.deinit(g.gpa);
+        }
 
-    /// Inserts `n` tracks of axis `d` before position `at`. Cells, content,
-    /// spans and ranges follow their tracks: a span or range the new
-    /// tracks fall inside grows.
-    pub fn insert(g: *Grid, d: Dir, at: u32, n: u32) Allocator.Error!void {
-        _ = try g.axis(d).insert(at, n);
-        g.generation += 1;
-    }
+        // ------------------------------------------------------ reading
 
-    /// Removes `n` tracks of axis `d` from position `at`. The cells on
-    /// them are gone (references to them read `#REF!`), with their
-    /// content (appended to `removed`, with its cell); spans and ranges
-    /// with an end removed shrink to what is left, a range with nothing
-    /// left is gone.
-    pub fn remove(g: *Grid, d: Dir, at: u32, n: u32, removed: *std.ArrayList(struct { CellId, Placement })) Allocator.Error!void {
-        const ax = g.axis(d);
-        std.debug.assert(at + n <= ax.len());
-        // Ranges' and spans' new ends, found while positions are old.
-        const Fix = struct { k: u32, a: ?TrackId, b: ?TrackId };
-        var fixes: std.ArrayList(Fix) = .empty;
-        defer fixes.deinit(g.gpa);
-        for (g.ranges.items, 0..) |r, k| {
-            if (g.gone.items[k]) continue;
-            const ends = g.rangeEnds(r, d) orelse continue;
-            try fixes.append(g.gpa, .{ .k = @intCast(k), .a = g.survivor(d, ends, at, n, true), .b = g.survivor(d, ends, at, n, false) });
+        /// The cell at `p` (inside the grid).
+        pub fn cellAt(g: *const G, p: Pos) Cell {
+            return .{ .row = g.rows.at(p.row), .col = g.cols.at(p.col) };
         }
-        var span_fixes: std.ArrayList(struct { CellId, ?TrackId }) = .empty;
-        defer span_fixes.deinit(g.gpa);
-        var it = g.placed.iterator();
-        while (it.next()) |e| {
-            const s = e.value_ptr.span orelse continue;
-            const b = g.spanBox(e.key_ptr.*) orelse continue;
-            const lo = if (d == .rows) b.r0 else b.c0;
-            const hi = if (d == .rows) b.r1 else b.c1;
-            const end = if (d == .rows) s.row else s.col;
-            if (hi >= at and hi < at + n) try span_fixes.append(g.gpa, .{ e.key_ptr.*, g.survivor(d, .{ lo, hi }, at, n, false) });
-            _ = end;
-        }
-        var gone_tracks: std.AutoHashMapUnmanaged(TrackId, void) = .empty;
-        defer gone_tracks.deinit(g.gpa);
-        for (0..n) |_| try gone_tracks.put(g.gpa, ax.remove(at), {});
-        g.generation += 1;
-        // Content on removed tracks goes with them.
-        var dead: std.ArrayList(CellId) = .empty;
-        defer dead.deinit(g.gpa);
-        var it2 = g.placed.iterator();
-        while (it2.next()) |e| {
-            const t = g.tracksOf(e.key_ptr.*)[if (d == .rows) 0 else 1];
-            if (gone_tracks.contains(t)) try dead.append(g.gpa, e.key_ptr.*);
-        }
-        for (dead.items) |id| try removed.append(g.gpa, .{ id, g.take(id).? });
-        for (span_fixes.items) |sf| {
-            const p = g.placed.getPtr(sf[0]) orelse continue;
-            const s = &(p.span orelse continue);
-            if (sf[1]) |t| {
-                if (d == .rows) s.row = t else s.col = t;
-            }
-            const b = g.spanBox(sf[0]).?;
-            if (b.r0 == b.r1 and b.c0 == b.c1) p.span = null;
-        }
-        for (fixes.items) |f| try g.refit(f.k, d, f.a, f.b);
-    }
 
-    /// A range's two ends on axis `d` as positions (first, last), or null
-    /// when it does not lie along `d` (whole columns, when removing rows).
-    fn rangeEnds(g: *const Grid, r: Range, d: Dir) ?[2]u32 {
-        switch (r) {
-            .cells => |c| {
-                const a = g.pos(c[0]) orelse return null;
-                const b = g.pos(c[1]) orelse return null;
-                const i: usize = if (d == .rows) 0 else 1;
-                return .{ @min(a[i], b[i]), @max(a[i], b[i]) };
-            },
-            .rows => |t| {
-                if (d != .rows) return null;
-                const a = g.rows.rank(t[0]) orelse return null;
-                const b = g.rows.rank(t[1]) orelse return null;
-                return .{ @min(a, b), @max(a, b) };
-            },
-            .cols => |t| {
-                if (d != .cols) return null;
-                const a = g.cols.rank(t[0]) orelse return null;
-                const b = g.cols.rank(t[1]) orelse return null;
-                return .{ @min(a, b), @max(a, b) };
-            },
+        /// Where cell `c` is now; null if a track of it is gone.
+        pub fn posOf(g: *const G, c: Cell) ?Pos {
+            return .{ .row = g.rows.indexOf(c.row) orelse return null, .col = g.cols.indexOf(c.col) orelse return null };
         }
-    }
 
-    /// The track a range's first (`low`) or last end lands on when tracks
-    /// `at .. at+n` go: itself if it stays, else the nearest left inside
-    /// the range; null: nothing of the range is left.
-    fn survivor(g: *const Grid, d: Dir, ends: [2]u32, at: u32, n: u32, low: bool) ?TrackId {
-        const ax = g.axisC(d);
-        const e = if (low) ends[0] else ends[1];
-        if (e < at or e >= at + n) return ax.at(e);
-        if (low) {
-            if (at + n <= ends[1]) return ax.at(at + n);
-        } else {
-            if (at > ends[0]) return ax.at(at - 1);
+        pub fn contentAt(g: *const G, c: Cell) ?Id {
+            return g.content.get(c);
         }
-        return null;
-    }
 
-    /// Range `k`'s ends on axis `d` set to tracks `a` (first), `b` (last),
-    /// or the range gone when nothing is left.
-    fn refit(g: *Grid, k: u32, d: Dir, a: ?TrackId, b: ?TrackId) Allocator.Error!void {
-        const old = g.ranges.items[k];
-        if (a == null or b == null) {
-            g.gone.items[k] = true;
-            _ = g.range_of.remove(old);
-            return;
+        pub fn cellOf(g: *const G, content: Id) ?Cell {
+            return g.cell_of.get(content);
         }
-        var r = old;
-        switch (r) {
-            .rows, .cols => |*t| t.* = .{ a.?, b.? },
-            .cells => |*c| {
-                // The corners as written: which one is first along `d`.
-                const i: usize = if (d == .rows) 0 else 1;
-                const t0 = g.tracksOf(c[0]);
-                const t1 = g.tracksOf(c[1]);
-                const first_is_0 = (g.axisC(d).rank(t0[i]) orelse 0) <= (g.axisC(d).rank(t1[i]) orelse std.math.maxInt(u32));
-                const new_lo = a.?;
-                const new_hi = b.?;
-                var n0 = t0;
-                var n1 = t1;
-                n0[i] = if (first_is_0) new_lo else new_hi;
-                n1[i] = if (first_is_0) new_hi else new_lo;
-                c.* = .{ try g.cellOn(n0[0], n0[1]), try g.cellOn(n1[0], n1[1]) };
-            },
-        }
-        if (std.meta.eql(r, old)) return;
-        _ = g.range_of.remove(old);
-        g.ranges.items[k] = r;
-        try g.range_of.put(g.gpa, r, @enumFromInt(k));
-    }
 
-    /// Moves the content of block `src` to the block of its size whose
-    /// first cell is `dst_row`, `dst_col` (cut and paste, drag), replacing
-    /// what was there (appended to `replaced`). Appends to `moved` which
-    /// cell's content went where, for references to follow (Excel: every
-    /// reference to a moved cell follows it, `$` or not); a range lying
-    /// wholly inside `src` moves with it, others stay.
-    pub fn moveBlock(g: *Grid, src: Box, dst_row: u32, dst_col: u32, moved: *std.ArrayList(Moved), replaced: *std.ArrayList(Placement)) Allocator.Error!void {
-        const dr = @as(i64, dst_row) - src.r0;
-        const dc = @as(i64, dst_col) - src.c0;
-        // The pairs, positions now.
-        var pairs: std.ArrayList(Moved) = .empty;
-        defer pairs.deinit(g.gpa);
-        for (src.r0..src.r1 + 1) |r| for (src.c0..src.c1 + 1) |c| {
-            const from = try g.cellAt(@intCast(r), @intCast(c));
-            const to = try g.cellAt(@intCast(@as(i64, @intCast(r)) + dr), @intCast(@as(i64, @intCast(c)) + dc));
-            try pairs.append(g.gpa, .{ .from = from, .to = to });
-        };
-        // Ranges wholly inside the source move with it.
-        for (g.ranges.items, 0..) |*r, k| {
-            if (g.gone.items[k]) continue;
-            const c = switch (r.*) {
-                .cells => |c| c,
-                else => continue,
+        /// The block cell `c`'s span covers (it is the span's top-left);
+        /// null if it starts none.
+        pub fn spanOf(g: *const G, c: Cell) ?Box {
+            const end = g.spans.get(c) orelse return null;
+            const a = g.posOf(c).?;
+            const z = g.posOf(end).?;
+            return .{ .row = a.row, .col = a.col, .rows = z.row - a.row + 1, .cols = z.col - a.col + 1 };
+        }
+
+        /// The top-left cell of the span covering `p`, if one does.
+        pub fn coveredBy(g: *const G, p: Pos) ?Cell {
+            var it = g.spans.keyIterator();
+            while (it.next()) |c| if (g.spanOf(c.*).?.has(p)) return c.*;
+            return null;
+        }
+
+        /// The block a range covers now (its corners in either order);
+        /// null if a track naming it is gone.
+        pub fn boxOf(g: *const G, r: Range) ?Box {
+            const a: Pos, const z: Pos = switch (r) {
+                .cells => |c| .{ g.posOf(c.a) orelse return null, g.posOf(c.b) orelse return null },
+                .rows => |t| .{
+                    .{ .row = g.rows.indexOf(t.a) orelse return null, .col = 0 },
+                    .{ .row = g.rows.indexOf(t.b) orelse return null, .col = g.cols.len() -| 1 },
+                },
+                .cols => |t| .{
+                    .{ .row = 0, .col = g.cols.indexOf(t.a) orelse return null },
+                    .{ .row = g.rows.len() -| 1, .col = g.cols.indexOf(t.b) orelse return null },
+                },
             };
-            const a = g.pos(c[0]) orelse continue;
-            const b = g.pos(c[1]) orelse continue;
-            if (!src.has(a[0], a[1]) or !src.has(b[0], b[1])) continue;
-            const old = r.*;
-            r.* = .{ .cells = .{
-                try g.cellAt(@intCast(@as(i64, a[0]) + dr), @intCast(@as(i64, a[1]) + dc)),
-                try g.cellAt(@intCast(@as(i64, b[0]) + dr), @intCast(@as(i64, b[1]) + dc)),
-            } };
-            _ = g.range_of.remove(old);
-            try g.range_of.put(g.gpa, r.*, @enumFromInt(k));
+            const r0 = @min(a.row, z.row);
+            const c0 = @min(a.col, z.col);
+            return .{ .row = r0, .col = c0, .rows = @max(a.row, z.row) - r0 + 1, .cols = @max(a.col, z.col) - c0 + 1 };
         }
-        // Content lifted, then put down (source and destination may overlap).
-        var lifted: std.ArrayList(?Placement) = .empty;
-        defer lifted.deinit(g.gpa);
-        for (pairs.items) |p| try lifted.append(g.gpa, g.take(p.from));
-        for (pairs.items, lifted.items) |p, l| {
-            if (g.take(p.to)) |old| try replaced.append(g.gpa, old);
-            if (l) |pl| {
-                var np = pl;
-                if (pl.span) |s| {
-                    // The span keeps its size at the destination.
-                    const er = (g.rows.rank(s.row) orelse 0);
-                    const ec = (g.cols.rank(s.col) orelse 0);
-                    np.span = .{
-                        .row = g.rows.at(@intCast(@as(i64, er) + dr)),
-                        .col = g.cols.at(@intCast(@as(i64, ec) + dc)),
+
+        // ------------------------------------------------------ changing
+
+        /// Carries out `act`; refused whole (nothing changed) when it does
+        /// not fit the grid as it is.
+        pub fn apply(g: *G, act: Action) ApplyError!void {
+            switch (act) {
+                .rows => |a| try g.tracks(.rows, a),
+                .cols => |a| try g.tracks(.cols, a),
+                .place => |pl| {
+                    if (g.posOf(pl.cell) == null) return error.NoSuchCell;
+                    if (pl.content == .none or g.cell_of.contains(pl.content)) return error.Duplicate;
+                    if (g.content.contains(pl.cell)) return error.Occupied;
+                    try g.content.put(g.gpa, pl.cell, pl.content);
+                    try g.cell_of.put(g.gpa, pl.content, pl.cell);
+                },
+                .take => |t| {
+                    const id = g.content.get(t.cell) orelse return error.NoSuchCell;
+                    _ = g.content.remove(t.cell);
+                    _ = g.cell_of.remove(id);
+                },
+                .span => |sp| {
+                    const a = g.posOf(sp.cell) orelse return error.NoSuchCell;
+                    const end = sp.end orelse {
+                        _ = g.spans.remove(sp.cell);
+                        return;
                     };
+                    const z = g.posOf(end) orelse return error.NoSuchCell;
+                    if (z.row < a.row or z.col < a.col) return error.OutOfRange;
+                    const b: Box = .{ .row = a.row, .col = a.col, .rows = z.row - a.row + 1, .cols = z.col - a.col + 1 };
+                    var it = g.spans.keyIterator();
+                    while (it.next()) |c| {
+                        if (std.meta.eql(c.*, sp.cell)) continue;
+                        if (g.spanOf(c.*).?.overlaps(b)) return error.Overlaps;
+                    }
+                    if (b.rows == 1 and b.cols == 1) {
+                        _ = g.spans.remove(sp.cell);
+                    } else try g.spans.put(g.gpa, sp.cell, end);
+                },
+                .move => |mv| try g.moveBlock(mv.from, mv.to),
+            }
+        }
+
+        const Which = enum { rows, cols };
+
+        fn tracks(g: *G, which: Which, a: Seq.Action) ApplyError!void {
+            const seq = if (which == .rows) &g.rows else &g.cols;
+            if (a != .remove) return seq.apply(a);
+            const rm = a.remove;
+            if (@as(u64, rm.at) + rm.n > seq.len()) return error.OutOfRange;
+            // Spans ending on a removed track end on the last track before
+            // it that stays (Excel shrinks a merge); one whose top-left
+            // goes is dropped; one left a single cell ends.
+            var fixes: std.ArrayList(struct { Cell, ?Cell }) = .empty;
+            defer fixes.deinit(g.gpa);
+            var it = g.spans.iterator();
+            while (it.next()) |e| {
+                const tl = e.key_ptr.*;
+                var end = e.value_ptr.*;
+                const tl_i = seq.indexOf(if (which == .rows) tl.row else tl.col).?;
+                const end_i = seq.indexOf(if (which == .rows) end.row else end.col).?;
+                if (tl_i >= rm.at and tl_i < rm.at + rm.n) {
+                    try fixes.append(g.gpa, .{ tl, null });
+                    continue;
                 }
-                try g.place(p.to, np);
+                if (end_i < rm.at) continue;
+                // Removed tracks inside the span: its far end comes back to
+                // the last one that stays.
+                var k = end_i;
+                while (k >= rm.at and k < rm.at + rm.n) k -= 1;
+                if (k == end_i) continue;
+                if (which == .rows) end.row = seq.at(k) else end.col = seq.at(k);
+                const one = end.row == tl.row and end.col == tl.col;
+                try fixes.append(g.gpa, .{ tl, if (one) null else end });
+            }
+            // Content on removed tracks: gone.
+            var gone: std.ArrayList(Cell) = .empty;
+            defer gone.deinit(g.gpa);
+            var ci = g.content.keyIterator();
+            while (ci.next()) |c| {
+                const i = seq.indexOf(if (which == .rows) c.row else c.col).?;
+                if (i >= rm.at and i < rm.at + rm.n) try gone.append(g.gpa, c.*);
+            }
+            try seq.apply(a);
+            for (gone.items) |c| {
+                const id = g.content.get(c).?;
+                _ = g.content.remove(c);
+                _ = g.cell_of.remove(id);
+            }
+            for (fixes.items) |f| {
+                if (f[1]) |end| {
+                    g.spans.getPtr(f[0]).?.* = end;
+                } else _ = g.spans.remove(f[0]);
             }
         }
-        try moved.appendSlice(g.gpa, pairs.items);
-    }
 
-    // --------------------------------------------------------- ranges
-
-    /// The range's ID (the same for the same range).
-    pub fn range(g: *Grid, r: Range) Allocator.Error!RangeId {
-        if (g.range_of.get(r)) |id| return id;
-        try g.ranges.append(g.gpa, r);
-        errdefer _ = g.ranges.pop();
-        try g.gone.append(g.gpa, false);
-        errdefer _ = g.gone.pop();
-        const id: RangeId = @enumFromInt(g.ranges.items.len - 1);
-        try g.range_of.put(g.gpa, r, id);
-        return id;
-    }
-
-    pub fn rangeOf(g: *const Grid, id: RangeId) Range {
-        return g.ranges.items[@intFromEnum(id)];
-    }
-
-    /// A range's block now (whole rows or columns: the grid's extent
-    /// across); null: gone.
-    pub fn box(g: *const Grid, id: RangeId) ?Box {
-        const k = @intFromEnum(id);
-        if (g.gone.items[k]) return null;
-        switch (g.ranges.items[k]) {
-            .cells => |c| {
-                const a = g.pos(c[0]) orelse return null;
-                const b = g.pos(c[1]) orelse return null;
-                return .{ .r0 = @min(a[0], b[0]), .c0 = @min(a[1], b[1]), .r1 = @max(a[0], b[0]), .c1 = @max(a[1], b[1]) };
-            },
-            .rows => |t| {
-                const a = g.rows.rank(t[0]) orelse return null;
-                const b = g.rows.rank(t[1]) orelse return null;
-                if (g.cols.len() == 0) return null;
-                return .{ .r0 = @min(a, b), .r1 = @max(a, b), .c0 = 0, .c1 = g.cols.len() - 1 };
-            },
-            .cols => |t| {
-                const a = g.cols.rank(t[0]) orelse return null;
-                const b = g.cols.rank(t[1]) orelse return null;
-                if (g.rows.len() == 0) return null;
-                return .{ .c0 = @min(a, b), .c1 = @max(a, b), .r0 = 0, .r1 = g.rows.len() - 1 };
-            },
-        }
-    }
-
-    /// The cells holding content in block `b`, row by row (by position).
-    pub fn contentIn(g: *Grid, b: Box, out: *std.ArrayList(CellId)) Allocator.Error!void {
-        const area = @as(u64, b.rows()) * b.cols();
-        if (area <= g.placed.count()) {
-            for (b.r0..b.r1 + 1) |r| for (b.c0..b.c1 + 1) |c| {
-                const id = g.peek(@intCast(r), @intCast(c)) orelse continue;
-                if (g.placed.contains(id)) try out.append(g.gpa, id);
+        fn moveBlock(g: *G, from: Box, to: Pos) ApplyError!void {
+            if (from.rows == 0 or from.cols == 0) return;
+            if (@as(u64, from.row) + from.rows > g.rows.len() or @as(u64, from.col) + from.cols > g.cols.len()) return error.OutOfRange;
+            if (@as(u64, to.row) + from.rows > g.rows.len() or @as(u64, to.col) + from.cols > g.cols.len()) return error.OutOfRange;
+            if (from.row == to.row and from.col == to.col) return;
+            const dst: Box = .{ .row = to.row, .col = to.col, .rows = from.rows, .cols = from.cols };
+            // Spans: wholly inside `from` move; partly inside refuses.
+            var moved_spans: std.ArrayList(struct { Pos, Pos }) = .empty;
+            defer moved_spans.deinit(g.gpa);
+            var dropped_spans: std.ArrayList(Cell) = .empty;
+            defer dropped_spans.deinit(g.gpa);
+            var it = g.spans.keyIterator();
+            while (it.next()) |c| {
+                const b = g.spanOf(c.*).?;
+                const inside = b.row >= from.row and b.col >= from.col and b.row + b.rows <= from.row + from.rows and b.col + b.cols <= from.col + from.cols;
+                if (inside) {
+                    try moved_spans.append(g.gpa, .{ .{ .row = b.row, .col = b.col }, .{ .row = b.row + b.rows - 1, .col = b.col + b.cols - 1 } });
+                } else if (b.overlaps(from)) {
+                    return error.SplitsSpan;
+                } else if (b.overlaps(dst)) {
+                    try dropped_spans.append(g.gpa, c.*);
+                }
+            }
+            // Content taken out of `from`, then out of the destination,
+            // then put down.
+            const Taken = struct { at: Pos, id: Id };
+            var taken: std.ArrayList(Taken) = .empty;
+            defer taken.deinit(g.gpa);
+            for (0..from.rows) |r| for (0..from.cols) |c| {
+                const p: Pos = .{ .row = from.row + @as(u32, @intCast(r)), .col = from.col + @as(u32, @intCast(c)) };
+                const cell = g.cellAt(p);
+                if (g.content.fetchRemove(cell)) |kv| {
+                    _ = g.cell_of.remove(kv.value);
+                    try taken.append(g.gpa, .{ .at = p, .id = kv.value });
+                }
             };
-            return;
-        }
-        // A big block over sparse content: the content, filtered, sorted.
-        const start = out.items.len;
-        var it = g.placed.keyIterator();
-        while (it.next()) |id| {
-            const p = g.pos(id.*) orelse continue;
-            if (b.has(p[0], p[1])) try out.append(g.gpa, id.*);
-        }
-        const Ctx = struct {
-            g: *const Grid,
-            fn lt(cx: @This(), x: CellId, y: CellId) bool {
-                const a = cx.g.pos(x).?;
-                const q = cx.g.pos(y).?;
-                return a[0] < q[0] or (a[0] == q[0] and a[1] < q[1]);
+            for (0..dst.rows) |r| for (0..dst.cols) |c| {
+                const cell = g.cellAt(.{ .row = dst.row + @as(u32, @intCast(r)), .col = dst.col + @as(u32, @intCast(c)) });
+                if (g.content.fetchRemove(cell)) |kv| _ = g.cell_of.remove(kv.value);
+            };
+            const dr = @as(i64, to.row) - from.row;
+            const dc = @as(i64, to.col) - from.col;
+            const shift = struct {
+                fn f(p: Pos, r: i64, c: i64) Pos {
+                    return .{ .row = @intCast(@as(i64, p.row) + r), .col = @intCast(@as(i64, p.col) + c) };
+                }
+            }.f;
+            for (taken.items) |t| {
+                const cell = g.cellAt(shift(t.at, dr, dc));
+                try g.content.put(g.gpa, cell, t.id);
+                try g.cell_of.put(g.gpa, t.id, cell);
             }
-        };
-        std.mem.sort(CellId, out.items[start..], Ctx{ .g = g }, Ctx.lt);
-    }
-};
+            for (dropped_spans.items) |c| _ = g.spans.remove(c);
+            for (moved_spans.items) |sp| _ = g.spans.remove(g.cellAt(sp[0]));
+            for (moved_spans.items) |sp| try g.spans.put(g.gpa, g.cellAt(shift(sp[0], dr, dc)), g.cellAt(shift(sp[1], dr, dc)));
+        }
 
-test "grid: cells follow their tracks; spans and ranges grow and shrink" {
-    const ga = std.testing.allocator;
-    var g = try Grid.init(ga, 10, 5);
-    defer g.deinit();
-    const b3 = try g.cellAt(2, 1);
-    try g.place(b3, .{ .content = 7 });
-    const rng = try g.range(.{ .cells = .{ try g.cellAt(1, 1), try g.cellAt(4, 1) } }); // B2:B5
-    const cols = try g.range(.{ .cols = .{ g.cols.at(1), g.cols.at(3) } }); // B:D
-    // A merged C2:D3.
-    var cleared: std.ArrayList(Placement) = .empty;
-    defer cleared.deinit(ga);
-    try g.place(try g.cellAt(2, 3), .{ .content = 9 });
-    try g.merge(.{ .r0 = 1, .c0 = 2, .r1 = 2, .c1 = 3 }, 0, &cleared);
-    try std.testing.expectEqual(@as(usize, 1), cleared.items.len); // D3's content cleared
-    const c2 = try g.cellAt(1, 2);
+        // ------------------------------------------------------ saving
 
-    // A row inserted above row 3: B3 is now B4, B2:B5 is B2:B6, the merge
-    // (rows 2..3) grows to rows 2..4.
-    try g.insert(.rows, 2, 1);
-    try std.testing.expectEqual([2]u32{ 3, 1 }, g.pos(b3).?);
-    try std.testing.expectEqual(Box{ .r0 = 1, .c0 = 1, .r1 = 5, .c1 = 1 }, g.box(rng).?);
-    try std.testing.expectEqual(Box{ .r0 = 1, .c0 = 2, .r1 = 3, .c1 = 3 }, g.spanBox(c2).?);
-    // A column inserted inside B:D: B:E.
-    try g.insert(.cols, 2, 1);
-    try std.testing.expectEqual(Box{ .r0 = 0, .c0 = 1, .r1 = 9 + 1, .c1 = 4 }, g.box(cols).?);
+        /// The fewest actions that make this grid from an empty one: its
+        /// rows, its columns, its content in reading order, its spans.
+        pub fn program(g: *const G, a: Allocator, out: *std.ArrayList(Action)) Allocator.Error!void {
+            var rows: std.ArrayList(Seq.Action) = .empty;
+            try g.rows.program(a, &rows);
+            for (rows.items) |x| try out.append(a, .{ .rows = x });
+            var cols: std.ArrayList(Seq.Action) = .empty;
+            try g.cols.program(a, &cols);
+            for (cols.items) |x| try out.append(a, .{ .cols = x });
+            const Placed = struct { p: Pos, cell: Cell, id: Id };
+            var placed: std.ArrayList(Placed) = .empty;
+            var it = g.content.iterator();
+            while (it.next()) |e| try placed.append(a, .{ .p = g.posOf(e.key_ptr.*).?, .cell = e.key_ptr.*, .id = e.value_ptr.* });
+            const byPlace = struct {
+                fn lt(_: void, x: Placed, y: Placed) bool {
+                    return x.p.row < y.p.row or (x.p.row == y.p.row and x.p.col < y.p.col);
+                }
+            }.lt;
+            std.mem.sort(Placed, placed.items, {}, byPlace);
+            for (placed.items) |p| try out.append(a, .{ .place = .{ .cell = p.cell, .content = p.id } });
+            var spans: std.ArrayList(Placed) = .empty;
+            var si = g.spans.iterator();
+            while (si.next()) |e| try spans.append(a, .{ .p = g.posOf(e.key_ptr.*).?, .cell = e.key_ptr.*, .id = .none });
+            std.mem.sort(Placed, spans.items, {}, byPlace);
+            for (spans.items) |s| try out.append(a, .{ .span = .{ .cell = s.cell, .end = g.spans.get(s.cell).? } });
+        }
 
-    // The range's last row removed: it shrinks to B2:B5.
-    var removed: std.ArrayList(struct { CellId, Placement }) = .empty;
-    defer removed.deinit(ga);
-    try g.remove(.rows, 5, 1, &removed);
-    try std.testing.expectEqual(Box{ .r0 = 1, .c0 = 1, .r1 = 4, .c1 = 1 }, g.box(rng).?);
-    // B4 (was B3) removed with its row: the cell is gone, its content listed.
-    try g.remove(.rows, 3, 1, &removed);
-    try std.testing.expect(!g.alive(b3));
-    try std.testing.expectEqual(@as(u32, 7), removed.items[0][1].content);
-    try std.testing.expectEqual(Box{ .r0 = 1, .c0 = 1, .r1 = 3, .c1 = 1 }, g.box(rng).?);
-    // The whole range removed: gone.
-    try g.remove(.rows, 1, 3, &removed);
-    try std.testing.expect(g.box(rng) == null);
-    // Column B removed from B:E: C:E, now B:D.
-    try g.remove(.cols, 1, 1, &removed);
-    try std.testing.expectEqual(@as(u32, 1), g.box(cols).?.c0);
-    try std.testing.expectEqual(@as(u32, 3), g.box(cols).?.c1);
-}
+        /// Whether `o` has the same tracks in the same order and the same
+        /// content and spans in the same cells.
+        pub fn eql(g: *const G, o: *const G) bool {
+            if (!g.rows.eql(&o.rows) or !g.cols.eql(&o.cols)) return false;
+            if (g.content.count() != o.content.count() or g.spans.count() != o.spans.count()) return false;
+            var it = g.content.iterator();
+            while (it.next()) |e| if (o.content.get(e.key_ptr.*) != e.value_ptr.*) return false;
+            var si = g.spans.iterator();
+            while (si.next()) |e| {
+                const end = o.spans.get(e.key_ptr.*) orelse return false;
+                if (!std.meta.eql(end, e.value_ptr.*)) return false;
+            }
+            return true;
+        }
 
-test "grid: moving content, step, edge, find" {
-    const ga = std.testing.allocator;
-    var g = try Grid.init(ga, 20, 4);
-    defer g.deinit();
-    for ([_]u32{ 0, 1, 2, 6, 7 }) |r| try g.place(try g.cellAt(r, 0), .{ .content = r + 100 });
-    const a1 = try g.cellAt(0, 0);
-    // Ctrl+down from A1: the block's end (A3); from there, the next
-    // content (A7); from A8, the grid's edge.
-    const a3 = (try g.edge(a1, .rows, true)).?;
-    try std.testing.expectEqual([2]u32{ 2, 0 }, g.pos(a3).?);
-    const a7 = (try g.edge(a3, .rows, true)).?;
-    try std.testing.expectEqual([2]u32{ 6, 0 }, g.pos(a7).?);
-    const a8 = (try g.edge(a7, .rows, true)).?;
-    try std.testing.expectEqual([2]u32{ 19, 0 }, g.pos((try g.edge(a8, .rows, true)).?).?);
-    try std.testing.expectEqual([2]u32{ 2, 2 }, g.pos((try g.step(a1, 2, 2)).?).?);
-    try std.testing.expect((try g.step(a1, -1, 0)) == null);
+        pub const Invalid = error{Invalid};
 
-    const Want = struct {
-        v: u32,
-        fn m(w: @This(), c: u32) bool {
-            return c == w.v;
+        /// Both sequences' invariants; content and its places agreeing,
+        /// every cell named on tracks that exist; spans inside the grid,
+        /// not overlapping.
+        pub fn verify(g: *const G) Invalid!void {
+            try g.rows.verify();
+            try g.cols.verify();
+            if (g.content.count() != g.cell_of.count()) return error.Invalid;
+            var it = g.content.iterator();
+            while (it.next()) |e| {
+                if (g.posOf(e.key_ptr.*) == null) return error.Invalid;
+                const back = g.cell_of.get(e.value_ptr.*) orelse return error.Invalid;
+                if (!std.meta.eql(back, e.key_ptr.*)) return error.Invalid;
+            }
+            var si = g.spans.iterator();
+            while (si.next()) |e| {
+                const a = g.posOf(e.key_ptr.*) orelse return error.Invalid;
+                const z = g.posOf(e.value_ptr.*) orelse return error.Invalid;
+                if (z.row < a.row or z.col < a.col or (z.row == a.row and z.col == a.col)) return error.Invalid;
+                const b = g.spanOf(e.key_ptr.*).?;
+                var sj = g.spans.keyIterator();
+                while (sj.next()) |c| {
+                    if (std.meta.eql(c.*, e.key_ptr.*)) continue;
+                    if (g.spanOf(c.*).?.overlaps(b)) return error.Invalid;
+                }
+            }
         }
     };
-    try std.testing.expectEqual([2]u32{ 6, 0 }, g.pos(g.find(.cols, g.cols.at(0), Want{ .v = 106 }, Want.m).?).?);
+}
 
-    // A1:A3 moved to C11: content and a range inside it move; a range
-    // over A1:A8 (only partly moved) stays.
-    const inside = try g.range(.{ .cells = .{ a1, try g.cellAt(1, 0) } });
-    const over = try g.range(.{ .cells = .{ a1, a8 } });
-    var moved: std.ArrayList(Moved) = .empty;
-    defer moved.deinit(ga);
-    var replaced: std.ArrayList(Placement) = .empty;
-    defer replaced.deinit(ga);
-    try g.moveBlock(.{ .r0 = 0, .c0 = 0, .r1 = 2, .c1 = 0 }, 10, 2, &moved, &replaced);
-    try std.testing.expectEqual(@as(usize, 3), moved.items.len);
-    try std.testing.expect(g.placement(a1) == null);
-    try std.testing.expectEqual(@as(u32, 100), g.placement(moved.items[0].to).?.content);
-    try std.testing.expectEqual(Box{ .r0 = 10, .c0 = 2, .r1 = 11, .c1 = 2 }, g.box(inside).?);
-    try std.testing.expectEqual(Box{ .r0 = 0, .c0 = 0, .r1 = 7, .c1 = 0 }, g.box(over).?);
+const testing = std.testing;
 
-    var cells: std.ArrayList(CellId) = .empty;
-    defer cells.deinit(ga);
-    try g.contentIn(g.box(over).?, &cells);
-    try std.testing.expectEqual(@as(usize, 2), cells.items.len); // A7, A8
+fn newIds(n: usize) ![]Id {
+    const ids = try testing.allocator.alloc(Id, n);
+    Id.generateInto(testing.io, ids);
+    return ids;
+}
+
+test "grid: cells are their tracks; content follows them through inserts, goes with removed tracks; spans shrink" {
+    const G = Grid(void);
+    var g = try G.init(testing.allocator);
+    defer g.deinit();
+    const rows = try newIds(5);
+    defer testing.allocator.free(rows);
+    const cols = try newIds(4);
+    defer testing.allocator.free(cols);
+    try g.apply(.{ .rows = .{ .insert = .{ .at = 0, .ids = rows } } });
+    try g.apply(.{ .cols = .{ .insert = .{ .at = 0, .ids = cols } } });
+    // Content in B3 (1, 2 from 0) and C5; a span B2:C4.
+    const b3 = g.cellAt(.{ .row = 2, .col = 1 });
+    const x = Id.generate(testing.io);
+    try g.apply(.{ .place = .{ .cell = b3, .content = x } });
+    const c5 = g.cellAt(.{ .row = 4, .col = 2 });
+    const y = Id.generate(testing.io);
+    try g.apply(.{ .place = .{ .cell = c5, .content = y } });
+    try g.apply(.{ .span = .{ .cell = g.cellAt(.{ .row = 1, .col = 1 }), .end = g.cellAt(.{ .row = 3, .col = 2 }) } });
+    try g.verify();
+    // Two rows inserted at the top: B3's content is in B5 now, the same cell.
+    const more = try newIds(2);
+    defer testing.allocator.free(more);
+    try g.apply(.{ .rows = .{ .insert = .{ .at = 0, .ids = more } } });
+    try testing.expectEqual(Pos{ .row = 4, .col = 1 }, g.posOf(g.cellOf(x).?).?);
+    try testing.expectEqual(x, g.contentAt(b3).?);
+    // The span's last row (now index 5) removed: it shrinks to two rows.
+    try g.apply(.{ .rows = .{ .remove = .{ .at = 5, .n = 1 } } });
+    try testing.expectEqual(Box{ .row = 3, .col = 1, .rows = 2, .cols = 2 }, g.spanOf(g.cellAt(.{ .row = 3, .col = 1 })).?);
+    try g.verify();
+    // C5's row removed: its content is gone, and the cell can't be found.
+    try g.apply(.{ .rows = .{ .remove = .{ .at = 5, .n = 1 } } });
+    try testing.expectEqual(@as(?Cell, null), g.cellOf(y));
+    try testing.expectEqual(@as(?Pos, null), g.posOf(c5));
+    try g.verify();
+    // A move onto content takes it out; content moved keeps its ID.
+    const z = Id.generate(testing.io);
+    try g.apply(.{ .place = .{ .cell = g.cellAt(.{ .row = 0, .col = 3 }), .content = z } });
+    // The span (B4:C5 now, x in its B5) moved whole to C1.
+    try g.apply(.{ .move = .{ .from = .{ .row = 3, .col = 1, .rows = 2, .cols = 2 }, .to = .{ .row = 0, .col = 2 } } });
+    try testing.expectEqual(Pos{ .row = 1, .col = 2 }, g.posOf(g.cellOf(x).?).?);
+    try testing.expectEqual(@as(?Cell, null), g.cellOf(z));
+    try testing.expectEqual(Box{ .row = 0, .col = 2, .rows = 2, .cols = 2 }, g.spanOf(g.cellAt(.{ .row = 0, .col = 2 })).?);
+    // A move cutting through the span is refused.
+    try testing.expectError(error.SplitsSpan, g.apply(.{ .move = .{ .from = .{ .row = 1, .col = 2 }, .to = .{ .row = 4, .col = 0 } } }));
+    try g.verify();
+}
+
+test "grid: random actions recorded, replayed, and the grid's program, make the same grid" {
+    const codec = @import("codec.zig");
+    const ga = testing.allocator;
+    const G = Grid(void);
+    var g = try G.init(ga);
+    defer g.deinit();
+    var log: std.ArrayList(u8) = .empty;
+    defer log.deinit(ga);
+    var prng = std.Random.DefaultPrng.init(3);
+    const rnd = prng.random();
+    var ids: [3]Id = undefined;
+    for (0..800) |_| {
+        const nr = g.rows.len();
+        const nc = g.cols.len();
+        const act: G.Action = switch (rnd.uintLessThan(u8, 10)) {
+            0, 1 => blk: {
+                Id.generateInto(testing.io, &ids);
+                break :blk .{ .rows = .{ .insert = .{ .at = rnd.uintLessThan(u32, nr + 1), .ids = &ids } } };
+            },
+            2, 3 => blk: {
+                Id.generateInto(testing.io, &ids);
+                break :blk .{ .cols = .{ .insert = .{ .at = rnd.uintLessThan(u32, nc + 1), .ids = &ids } } };
+            },
+            4 => if (nr > 4) .{ .rows = .{ .remove = .{ .at = rnd.uintLessThan(u32, nr), .n = 1 } } } else continue,
+            5 => if (nc > 4) .{ .cols = .{ .remove = .{ .at = rnd.uintLessThan(u32, nc), .n = 1 } } } else continue,
+            6, 7 => if (nr > 0 and nc > 0) .{ .place = .{
+                .cell = g.cellAt(.{ .row = rnd.uintLessThan(u32, nr), .col = rnd.uintLessThan(u32, nc) }),
+                .content = Id.generate(testing.io),
+            } } else continue,
+            8 => if (nr > 2 and nc > 2) blk: {
+                const r = rnd.uintLessThan(u32, nr - 1);
+                const c = rnd.uintLessThan(u32, nc - 1);
+                break :blk .{ .span = .{ .cell = g.cellAt(.{ .row = r, .col = c }), .end = g.cellAt(.{ .row = r + 1, .col = c + 1 }) } };
+            } else continue,
+            else => if (nr > 2 and nc > 2) .{ .move = .{
+                .from = .{ .row = rnd.uintLessThan(u32, nr - 1), .col = rnd.uintLessThan(u32, nc - 1), .rows = 2, .cols = 2 },
+                .to = .{ .row = rnd.uintLessThan(u32, nr - 1), .col = rnd.uintLessThan(u32, nc - 1) },
+            } } else continue,
+        };
+        // Refused actions change nothing and are not recorded.
+        g.apply(act) catch |e| switch (e) {
+            error.Occupied, error.Overlaps, error.SplitsSpan => continue,
+            else => return e,
+        };
+        try g.verify();
+        try codec.encode(G.Action, act, ga, &log);
+    }
+    var arena: std.heap.ArenaAllocator = .init(ga);
+    defer arena.deinit();
+    var h = try G.init(ga);
+    defer h.deinit();
+    var r: codec.Reader = .{ .s = log.items };
+    while (!r.done()) try h.apply(try codec.decode(G.Action, arena.allocator(), &r));
+    try h.verify();
+    try testing.expect(g.eql(&h));
+    var prog: std.ArrayList(G.Action) = .empty;
+    try g.program(arena.allocator(), &prog);
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(ga);
+    for (prog.items) |a| try codec.encode(G.Action, a, ga, &bytes);
+    var k = try G.init(ga);
+    defer k.deinit();
+    var pr: codec.Reader = .{ .s = bytes.items };
+    while (!pr.done()) try k.apply(try codec.decode(G.Action, arena.allocator(), &pr));
+    try k.verify();
+    try testing.expect(g.eql(&k));
+    // The program is short: two track inserts, the content, the spans.
+    try testing.expectEqual(2 + g.content.count() + g.spans.count(), @as(u32, @intCast(prog.items.len)));
 }

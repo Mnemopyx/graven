@@ -127,14 +127,13 @@ pub fn build(b: *std.Build) void {
     // What every model shares (ids, import sources); colours; the sheet
     // model (sheets as model, view and controller: the model a library
     // of its own, docs/source-layout.md).
-    // lib/core depends on zliveval (Mnemopyx, 2026-12-12: core registers
-    // into it as a reference provider; never the reverse) and nothing of
-    // Graven outside itself.
+    // lib/core: the logical models only, depending on nothing (Mnemopyx,
+    // 2026-12-13). The sheets' reference provider for zliveval is in
+    // lib/sheet/cells.
     const core = b.addModule("graven_core", .{
         .root_source_file = b.path("lib/core/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "zliveval", .module = zp.module("zliveval") }},
     });
     const colour = b.addModule("graven_colour", .{
         .root_source_file = b.path("lib/colour/root.zig"),

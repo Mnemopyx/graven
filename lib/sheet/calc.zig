@@ -209,7 +209,7 @@ pub const Calc = struct {
                 c.books.setCurrent(cell.place.s);
                 const prm = c.b.ref(try c.books.refAt(cell.place));
                 cell.param = prm.id;
-                var noted: std.ArrayList(core.refs.Noted) = .empty;
+                var noted: std.ArrayList(@import("cells/root.zig").refs.Noted) = .empty;
                 if (!kept) {
                     c.books.book.noted = &noted;
                     c.books.book.noted_from = @intFromPtr(t.ptr);

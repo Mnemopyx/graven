@@ -60,7 +60,7 @@ pub const Part = struct {
     description: []const u8 = "",
     /// Its number in the project, from 1, kept for the part's life and
     /// never reused: the high bits of its sheets' keys when another part's
-    /// formulas refer to them (`graven_core.refs.SheetKey`). 0 until given.
+    /// formulas refer to them (`graven_sheet.cells.refs.SheetKey`). 0 until given.
     number: u16 = 0,
 };
 

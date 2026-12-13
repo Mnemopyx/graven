@@ -1646,7 +1646,7 @@ model.LegendSheet struct
   next_track: u32
   row_tail: []u32
   cell_tracks: []u32
-  ranges: []grid.SavedRange
+  ranges: []cells.grid.SavedRange
 
 model.SheetRow struct
   id: id u32
@@ -1721,7 +1721,7 @@ style.Target struct
   rows: u32
   cols: u32
 
-grid.SavedRange struct
+cells.grid.SavedRange struct
   kind: enum
     | cells
     | rows

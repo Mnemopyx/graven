@@ -106,7 +106,7 @@ pub const LegendSheet = struct {
     cell_tracks: std.ArrayList([2]u32) = .empty,
     /// The ranges references have named (`A1:C9`, `B:D`), in order of
     /// their IDs (from 0): two corner cells' IDs, or two tracks.
-    ranges: std.ArrayList(core.grid.SavedRange) = .empty,
+    ranges: std.ArrayList(@import("cells/root.zig").grid.SavedRange) = .empty,
     /// Bumped by every move of content (`moveCells`): the cells' places
     /// changed with no row or column added or removed. Never saved.
     moves: u32 = 0,

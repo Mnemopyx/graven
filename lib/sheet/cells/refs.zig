@@ -24,8 +24,9 @@
 //! starts a number.
 
 const std = @import("std");
-const live = @import("zliveval");
+const live = @import("zparades").zliveval;
 const grid = @import("grid.zig");
+const a1 = @import("graven_core").address.a1;
 
 const Allocator = std.mem.Allocator;
 const Grid = grid.Grid;
@@ -230,7 +231,7 @@ pub const Book = struct {
         const g = sh.grid;
         var f: RefFlags = .{};
         // Whole columns, whole rows.
-        if (tracks(s, i, .cols)) |t| {
+        if (a1.tracks(s, i, .cols)) |t| {
             const a = t.a - 1;
             const z = t.z - 1;
             if (a >= g.cols.len() or z >= g.cols.len()) return null;
@@ -239,7 +240,7 @@ pub const Book = struct {
             const id = g.range(.{ .cols = .{ g.cols.at(a), g.cols.at(z) } }) catch return null;
             return .{ .ref = rangeRef(key, id), .len = t.end, .flags = f };
         }
-        if (tracks(s, i, .rows)) |t| {
+        if (a1.tracks(s, i, .rows)) |t| {
             const a = t.a - 1;
             const z = t.z - 1;
             if (a >= g.rows.len() or z >= g.rows.len()) return null;
@@ -248,12 +249,12 @@ pub const Book = struct {
             const id = g.range(.{ .rows = .{ g.rows.at(a), g.rows.at(z) } }) catch return null;
             return .{ .ref = rangeRef(key, id), .len = t.end, .flags = f };
         }
-        if (address(s, i)) |a| {
+        if (a1.address(s, i)) |a| {
             if (a.row >= g.rows.len() or a.col >= g.cols.len()) return null;
             const c0 = g.cellAt(a.row, a.col) catch return null;
             f.abs_col = a.abs_col;
             f.abs_row = a.abs_row;
-            if (a.end < s.len and s[a.end] == ':') if (address(s, a.end + 1)) |z| {
+            if (a.end < s.len and s[a.end] == ':') if (a1.address(s, a.end + 1)) |z| {
                 if (z.row >= g.rows.len() or z.col >= g.cols.len()) return null;
                 const c1 = g.cellAt(z.row, z.col) catch return null;
                 f.abs_col2 = z.abs_col;
@@ -322,7 +323,7 @@ pub const Book = struct {
                     return out.appendSlice(gpa, "#REF!");
                 };
                 if (f.named and try bk.printNames(d.sheet, g, p, out, gpa)) return;
-                try printCell(p, f.abs_col, f.abs_row, out, gpa);
+                try a1.printCell(p, f.abs_col, f.abs_row, out, gpa);
             },
             .range => {
                 const id: RangeId = @enumFromInt(d.id);
@@ -342,16 +343,16 @@ pub const Book = struct {
                             }
                             out.shrinkRetainingCapacity(at);
                         }
-                        try printCell(p0, f.abs_col, f.abs_row, out, gpa);
+                        try a1.printCell(p0, f.abs_col, f.abs_row, out, gpa);
                         try out.append(gpa, ':');
-                        try printCell(p1, f.abs_col2, f.abs_row2, out, gpa);
+                        try a1.printCell(p1, f.abs_col2, f.abs_row2, out, gpa);
                     },
                     .cols => |t| {
                         if (f.abs_col) try out.append(gpa, '$');
-                        try letters(g.cols.rank(t[0]).?, out, gpa);
+                        try a1.letters(g.cols.rank(t[0]).?, out, gpa);
                         try out.append(gpa, ':');
                         if (f.abs_col2) try out.append(gpa, '$');
-                        try letters(g.cols.rank(t[1]).?, out, gpa);
+                        try a1.letters(g.cols.rank(t[1]).?, out, gpa);
                     },
                     .rows => |t| {
                         if (f.abs_row) try out.append(gpa, '$');
@@ -505,55 +506,6 @@ pub const Book = struct {
 
 // ------------------------------------------------------------- lexing
 
-const Addr = struct { row: u32, col: u32, abs_col: bool, abs_row: bool, end: usize };
-
-/// `$A$1`-style at `s[i..]`, not followed by more of a name.
-fn address(s: []const u8, i_in: usize) ?Addr {
-    var i = i_in;
-    const abs_col = i < s.len and s[i] == '$';
-    if (abs_col) i += 1;
-    const c0 = i;
-    var col: u64 = 0;
-    while (i < s.len and std.ascii.isUpper(s[i]) and i - c0 < 4) : (i += 1) col = col * 26 + (s[i] - 'A' + 1);
-    if (i == c0) return null;
-    const abs_row = i < s.len and s[i] == '$';
-    if (abs_row) i += 1;
-    const r0 = i;
-    var row: u64 = 0;
-    while (i < s.len and std.ascii.isDigit(s[i]) and i - r0 < 9) : (i += 1) row = row * 10 + (s[i] - '0');
-    if (i == r0 or row == 0) return null;
-    if (i < s.len and (std.ascii.isAlphanumeric(s[i]) or s[i] == '_' or s[i] == '.' or s[i] == '(')) return null;
-    return .{ .row = @intCast(row - 1), .col = @intCast(col - 1), .abs_col = abs_col, .abs_row = abs_row, .end = i };
-}
-
-const Tracks = struct { a: u32, z: u32, abs_a: bool, abs_z: bool, end: usize };
-
-/// `B:D` (columns) or `3:5` (rows), `$` allowed before each end; 1-based.
-fn tracks(s: []const u8, i_in: usize, which: grid.Dir) ?Tracks {
-    var i = i_in;
-    var ends: [2]u32 = undefined;
-    var abs: [2]bool = undefined;
-    for (0..2) |k| {
-        if (k == 1) {
-            if (i >= s.len or s[i] != ':') return null;
-            i += 1;
-        }
-        abs[k] = i < s.len and s[i] == '$';
-        if (abs[k]) i += 1;
-        const st = i;
-        var v: u64 = 0;
-        if (which == .cols) {
-            while (i < s.len and std.ascii.isUpper(s[i]) and i - st < 4) : (i += 1) v = v * 26 + (s[i] - 'A' + 1);
-        } else {
-            while (i < s.len and std.ascii.isDigit(s[i]) and i - st < 9) : (i += 1) v = v * 10 + (s[i] - '0');
-        }
-        if (i == st or v == 0) return null;
-        ends[k] = @intCast(v);
-    }
-    if (i < s.len and (std.ascii.isAlphanumeric(s[i]) or s[i] == '_' or s[i] == '.')) return null;
-    return .{ .a = ends[0], .z = ends[1], .abs_a = abs[0], .abs_z = abs[1], .end = i };
-}
-
 /// A name: letters, digits, underscores, starting with a letter or `_`
 /// (or a digit: row names such as "10" are allowed).
 fn word(s: []const u8, i: usize) ?struct { end: usize } {
@@ -561,27 +513,6 @@ fn word(s: []const u8, i: usize) ?struct { end: usize } {
     while (j < s.len and (std.ascii.isAlphanumeric(s[j]) or s[j] == '_')) j += 1;
     if (j == i) return null;
     return .{ .end = j };
-}
-
-fn letters(col: u32, out: *std.ArrayList(u8), gpa: Allocator) Allocator.Error!void {
-    var buf: [8]u8 = undefined;
-    var n: usize = 0;
-    var c = col + 1;
-    while (c > 0) : (c = (c - 1) / 26) {
-        buf[n] = @intCast('A' + (c - 1) % 26);
-        n += 1;
-    }
-    while (n > 0) {
-        n -= 1;
-        try out.append(gpa, buf[n]);
-    }
-}
-
-fn printCell(p: [2]u32, abs_col: bool, abs_row: bool, out: *std.ArrayList(u8), gpa: Allocator) Allocator.Error!void {
-    if (abs_col) try out.append(gpa, '$');
-    try letters(p[1], out, gpa);
-    if (abs_row) try out.append(gpa, '$');
-    try out.print(gpa, "{d}", .{p[0] + 1});
 }
 
 test "refs: formulas across sheets, by address and by names, through edits" {

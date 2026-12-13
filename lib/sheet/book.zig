@@ -16,9 +16,10 @@ const live = @import("zparades").zliveval;
 const model = @import("model.zig");
 
 const Allocator = std.mem.Allocator;
-const refs = core.refs;
-const Grid = core.Grid;
-const CellId = core.CellId;
+const cells = @import("cells/root.zig");
+const refs = cells.refs;
+const Grid = cells.Grid;
+const CellId = cells.CellId;
 const Sheet = model.LegendSheet;
 
 /// A cell by place: sheet index, grid row, grid column (A1 = 0, 0).
