@@ -1,6 +1,7 @@
 //! Actions as bytes (Mnemopyx, 2026-12-13: every operation on the logical
 //! models is an action, recorded for undo and replay, and the save file is
-//! a minimal program of them). An action is plain data: integers, enums
+//! a minimal program of them). An action is plain data: integers, floats
+//! (their bits), fixed arrays, enums
 //! (an `Id` among them), booleans, structs, tagged unions, optionals and
 //! slices of these. `encode` writes one by reflection over its type and
 //! `decode` reads it back, so an action's argument struct is its record:
@@ -21,6 +22,8 @@ pub fn encode(comptime T: type, v: T, gpa: Allocator, out: *std.ArrayList(u8)) A
             std.mem.writeInt(T, &b, v, .little);
             try out.appendSlice(gpa, &b);
         },
+        .float => |f| try encode(@Int(.unsigned, f.bits), @bitCast(v), gpa, out),
+        .array => |a| for (v) |x| try encode(a.child, x, gpa, out),
         .bool => try out.append(gpa, @intFromBool(v)),
         .@"enum" => |e| try encode(e.tag_type, @intFromEnum(v), gpa, out),
         .@"struct" => |s| inline for (s.field_names, s.field_types) |name, F| try encode(F, @field(v, name), gpa, out),
@@ -52,6 +55,12 @@ pub const Error = Allocator.Error || error{BadRecord};
 pub fn decode(comptime T: type, a: Allocator, r: *Reader) Error!T {
     switch (@typeInfo(T)) {
         .int => return std.mem.readInt(T, (try r.take(@sizeOf(T)))[0..@sizeOf(T)], .little),
+        .float => |f| return @bitCast(try decode(@Int(.unsigned, f.bits), a, r)),
+        .array => |ar| {
+            var v: T = undefined;
+            for (&v) |*x| x.* = try decode(ar.child, a, r);
+            return v;
+        },
         .bool => return switch ((try r.take(1))[0]) {
             0 => false,
             1 => true,

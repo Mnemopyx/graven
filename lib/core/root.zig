@@ -1,10 +1,18 @@
 //! The logical core of Graven's data model (Mnemopyx, 2026-12-13: "Core
 //! contains logical data models and their data-agnostic manipulation"):
-//! IDs, the counted tree, sequences and the logical grid, the actions that
-//! change them and their record, and text addressing as a layer over
-//! 0-based indices. Nothing here has a size, a place in space, a style or
-//! a layer: those are models attached by ID above it. It depends on
-//! nothing of Graven, nor anything outside the standard library.
+//! IDs, the counted tree, sequences, the logical grid, spaces and tables of
+//! values attached by ID, and text addressing as a layer over 0-based
+//! indices. Nothing here has a size, a place in space or a style: those
+//! are models attached by ID above it. It depends on nothing of Graven,
+//! nor anything outside the standard library.
+//!
+//! Each model is a folder: `model.zig`, the struct with its reads and its
+//! operations as plain functions (views read it directly); `action.zig`,
+//! the layer through which Graven changes it: actions as plain data,
+//! `apply` giving each change's inverse (undo), `program` the fewest
+//! actions re-creating it (saving). Every model has a `generation` its
+//! changes bump, which derived caches compare (Mnemopyx, 2026-12-13: no
+//! manual redraw, ever).
 
 /// IDs: 128 random bits, made once by an action, kept.
 pub const id = @import("id.zig");
@@ -13,11 +21,17 @@ pub const Id = id.Id;
 pub const counted_tree = @import("counted_tree.zig");
 pub const CountedTree = counted_tree.CountedTree;
 /// Members in order, by ID and by index.
-pub const sequence = @import("sequence.zig");
+pub const sequence = @import("sequence/root.zig");
 pub const Sequence = sequence.Sequence;
 /// Two sequences and what lies where they cross.
-pub const grid = @import("grid.zig");
+pub const grid = @import("grid/root.zig");
 pub const Grid = grid.Grid;
+/// Spaces: objects by ID in layers, nested, admitted by kind.
+pub const space = @import("space/root.zig");
+pub const Spaces = space.Spaces;
+/// Values attached by ID (the spatial, styling … models' storage).
+pub const attached = @import("attached/root.zig");
+pub const Table = attached.Table;
 /// Actions written and read by reflection.
 pub const codec = @import("codec.zig");
 /// Text addresses over indices.
@@ -86,6 +100,8 @@ test {
     _ = counted_tree;
     _ = sequence;
     _ = grid;
+    _ = space;
+    _ = attached;
     _ = codec;
     _ = address.a1;
 }
