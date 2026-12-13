@@ -9221,21 +9221,18 @@ pub const Model = struct {
         const from = m.sheets.items[m.sheetIndex(id) orelse return error.NoSuchObject];
         var sh: LegendSheet = .{ .id = m.newId(), .name = try m.a().dupe(u8, name), .scope = from.scope, .texts = from.texts, .data = from.data, .shown = from.shown };
         for (from.grid.items) |r| {
-            // Whole cells: all they hold.
-            // Its track too: references inside the copy name its own
-            // cells, as the original's do (the sheet's ID is new).
-            var row: SheetRow = .{ .track = r.track };
+            // Whole cells: all they hold. Its rows and columns get new
+            // IDs (`ensureTracks`): a copy is new.
+            var row: SheetRow = .{};
             try row.cells.appendSlice(m.a(), r.cells.items);
             // Formulas parsed again from their text in the copy: what
             // they name on their own sheet is then the copy's (Excel).
             for (row.cells.items) |*c| {
-                c.program = "";
+                c.forget();
                 c.printed = "";
             }
             try sh.grid.append(m.a(), row);
         }
-        try sh.col_tracks.appendSlice(m.a(), from.col_tracks.items);
-        sh.next_track = from.next_track;
         try sh.formats.appendSlice(m.a(), from.formats.items);
         for (from.sources.items) |src| try sh.sources.append(m.a(), src);
         for (from.merges.items) |g| try sh.merges.append(m.a(), g);
@@ -9316,7 +9313,11 @@ pub const Model = struct {
         try sheet_calc_.growForFormulas(m.sheets.items, m.a());
         for (m.sheets.items) |*sh| try sh.ensureTracks(m.a());
         const shape = sheet_calc_.Calc.shapeOf(m.sheets.items);
-        if (m.sheet_calc == null or m.sheet_calc.?.shape != shape) m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m.sheets.items);
+        // Made again when the shape changed, or when the model was moved
+        // (undo's rebuild, opening a file): the calc's allocator points
+        // into the model it was made in.
+        const stale = if (m.sheet_calc) |c| c.shape != shape or c.a.ptr != m.a().ptr else true;
+        if (stale) m.sheet_calc = try sheet_calc_.Calc.make(m.a(), m.sheets.items);
         try m.sheet_calc.?.sync(m.sheets.items, m.a());
     }
 

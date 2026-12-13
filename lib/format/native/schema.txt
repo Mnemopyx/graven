@@ -1642,28 +1642,36 @@ model.LegendSheet struct
   build: ?model.SheetBuild
   merges: []model.CellMerge
   style: style.Style
-  col_tracks: []u32
-  next_track: u32
-  row_tail: []u32
-  cell_tracks: []u32
-  ranges: []cells.grid.SavedRange
+  col_ids: []id u128
+  tail_ids: []id u128
+  kept_ranges: []model.KeptRange
 
 model.SheetRow struct
   id: id u32
   cells: []model.Cell
   target: id u32
-  track: u32
+  track_id: id u128
 
 model.Cell struct
   text: bytes
-  program: bytes
-  refs: []model.RefSpan
+  code: bytes
+  targets: []model.RefTarget
+  spans: []model.RefSpan
   link: ?model.CellLink
+
+model.RefTarget struct
+  kind: enum
+    | cell
+    | range
+    | dead
+  sheet: u32
+  a: id u128
+  b: id u128
 
 model.RefSpan struct
   at: u32
   len: u32
-  ref: u64
+  target: u32
   flags: u8
 
 model.CellLink struct
@@ -1721,13 +1729,14 @@ style.Target struct
   rows: u32
   cols: u32
 
-cells.grid.SavedRange struct
+model.KeptRange struct
+  id: id u128
   kind: enum
     | cells
     | rows
     | cols
-  a: u32
-  b: u32
+  a: [2]id u128
+  b: [2]id u128
 
 model.ParamLink struct
   id: id u32

@@ -80,7 +80,7 @@ var made: u64 = 0;
 /// Every formula of a document's sheets as one zliveval program, its
 /// references cells by ID through the sheets' grids (`book.zig`;
 /// Mnemopyx, 2026-12-12). A formula is kept as bytecode in its cell
-/// (`Cell.program`); its text is printed from it, so references follow
+/// (`Cell.code`); its text is printed from it, so references follow
 /// their cells as rows and columns are inserted and removed, in any
 /// sheet, and a removed cell reads `#REF!`.
 pub const Calc = struct {
@@ -157,9 +157,9 @@ pub const Calc = struct {
                 h.update(sh.gridCell(0, ci));
                 h.update(&.{ 0, @intFromEnum(sh.gridFormat(ci).kind) });
             }
-            for (sh.grid.items) |r| h.update(std.mem.asBytes(&r.track));
-            h.update(std.mem.sliceAsBytes(sh.col_tracks.items));
-            h.update(std.mem.sliceAsBytes(sh.row_tail.items));
+            for (sh.grid.items) |r| h.update(std.mem.asBytes(&r.track_id));
+            h.update(std.mem.sliceAsBytes(sh.col_ids.items));
+            h.update(std.mem.sliceAsBytes(sh.tail_ids.items));
             h.update(std.mem.asBytes(&sh.moves));
             for (sh.dataRows()) |r| {
                 h.update(r.key());
@@ -214,7 +214,7 @@ pub const Calc = struct {
                     c.books.book.noted = &noted;
                     c.books.book.noted_from = @intFromPtr(t.ptr);
                 }
-                const got: PError!live.Expr = if (kept) c.b.loadExpr(sc.?.program) catch |err| switch (err) {
+                const got: PError!live.Expr = if (kept) c.b.loadExpr(try c.withHandles(sc.?)) catch |err| switch (err) {
                     error.BadProgram => error.Syntax,
                     else => |e| e,
                 } else live.text.parse(&c.b, t, .{ .ctx = undefined, .find = noName }, null);
@@ -224,10 +224,7 @@ pub const Calc = struct {
                     c.b.err = null;
                     cell.fault = faultLabel(err);
                     try oom(prm.unassign());
-                    if (sc) |x| {
-                        x.program = "";
-                        x.refs = &.{};
-                    }
+                    if (sc) |x| x.forget();
                     continue;
                 };
                 // Kept as its program and its references' places in the
@@ -235,10 +232,18 @@ pub const Calc = struct {
                 if (!kept) if (sc) |x| {
                     var out: std.ArrayList(u8) = .empty;
                     try c.b.saveExpr(al, e, &out);
-                    x.program = out.items;
+                    // Its references kept as targets, the code naming
+                    // them by index.
+                    var handles: Handles = .{ .a = c.a };
+                    _ = live.Builder.mapExprRefs(out.items, &handles, Handles.index) catch {};
+                    if (handles.oom) return error.OutOfMemory;
                     const spans = try al.alloc(model.RefSpan, noted.items.len);
-                    for (noted.items, spans) |n, *sp| sp.* = .{ .at = n.at, .len = n.len, .ref = @intFromEnum(n.ref), .flags = @bitCast(n.flags) };
-                    x.refs = spans;
+                    for (noted.items, spans) |n, *sp| sp.* = .{ .at = n.at, .len = n.len, .target = try handles.add(n.ref), .flags = @bitCast(n.flags) };
+                    const targets = try al.alloc(model.RefTarget, handles.list.items.len);
+                    for (handles.list.items, targets) |h, *tg| tg.* = try c.books.targetOf(h);
+                    x.code = out.items;
+                    x.targets = targets;
+                    x.spans = spans;
                     x.printed = x.text;
                     parsed = true;
                 };
@@ -250,10 +255,7 @@ pub const Calc = struct {
                     continue;
                 };
             } else {
-                if (sc) |x| {
-                    x.program = "";
-                    x.refs = &.{};
-                }
+                if (sc) |x| x.forget();
                 if (cell.param) |q| {
                     try oom(c.b.paramOf(q).unassign());
                     cell.param = null;
@@ -300,28 +302,73 @@ pub const Calc = struct {
         defer spans.deinit(c.a);
         for (c.cells.items) |*cell| {
             const sc = cellAt(m, cell.place) orelse continue;
-            if (!sc.kept() or sc.refs.len == 0) continue;
+            if (!sc.kept() or sc.spans.len == 0) continue;
             c.books.setCurrent(cell.place.s);
             out.clearRetainingCapacity();
             spans.clearRetainingCapacity();
             var from: usize = 0;
-            for (sc.refs) |sp| {
-                if (sp.at < from or sp.at + sp.len > sc.text.len) break;
+            for (sc.spans) |sp| {
+                if (sp.at < from or sp.at + sp.len > sc.text.len or sp.target >= sc.targets.len) break;
                 try out.appendSlice(c.a, sc.text[from..sp.at]);
                 const at = out.items.len;
-                try c.books.book.printRef(@enumFromInt(sp.ref), @bitCast(sp.flags), &out, c.a);
-                try spans.append(c.a, .{ .at = @intCast(at), .len = @intCast(out.items.len - at), .ref = sp.ref, .flags = sp.flags });
+                try c.books.book.printRef(try c.books.handleOf(sc.targets[sp.target]), @bitCast(sp.flags), &out, c.a);
+                try spans.append(c.a, .{ .at = @intCast(at), .len = @intCast(out.items.len - at), .target = sp.target, .flags = sp.flags });
                 from = sp.at + sp.len;
             }
-            if (spans.items.len != sc.refs.len) continue;
+            if (spans.items.len != sc.spans.len) continue;
             try out.appendSlice(c.a, sc.text[from..]);
             if (std.mem.eql(u8, out.items, sc.text)) continue;
             sc.text = try al.dupe(u8, out.items);
-            sc.refs = try al.dupe(model.RefSpan, spans.items);
+            sc.spans = try al.dupe(model.RefSpan, spans.items);
             sc.printed = sc.text;
             cell.text = sc.text;
         }
     }
+
+    /// A kept formula's code with its references, kept as target
+    /// indices, turned into this build's references (in `c.a`).
+    fn withHandles(c: *Calc, sc: *const model.Cell) Allocator.Error![]const u8 {
+        const bytes = try c.a.dupe(u8, sc.code);
+        const Ctx = struct {
+            c: *Calc,
+            targets: []const model.RefTarget,
+            oom: bool = false,
+            fn f(x: *@This(), r: live.Ref) ?live.Ref {
+                const i = @intFromEnum(r);
+                const t: model.RefTarget = if (i < x.targets.len) x.targets[@intCast(i)] else .{};
+                return x.c.books.handleOf(t) catch {
+                    x.oom = true;
+                    return null;
+                };
+            }
+        };
+        var cx: Ctx = .{ .c = c, .targets = sc.targets };
+        _ = live.Builder.mapExprRefs(bytes, &cx, Ctx.f) catch return "";
+        if (cx.oom) return error.OutOfMemory;
+        return bytes;
+    }
+
+    /// A formula's references while its code is kept: each distinct one
+    /// given an index (what the code holds instead).
+    const Handles = struct {
+        a: Allocator,
+        list: std.ArrayList(live.Ref) = .empty,
+        oom: bool = false,
+
+        fn add(h: *Handles, r: live.Ref) Allocator.Error!u32 {
+            if (std.mem.indexOfScalar(live.Ref, h.list.items, r)) |i| return @intCast(i);
+            try h.list.append(h.a, r);
+            return @intCast(h.list.items.len - 1);
+        }
+
+        fn index(h: *Handles, r: live.Ref) ?live.Ref {
+            const i = h.add(r) catch {
+                h.oom = true;
+                return null;
+            };
+            return @enumFromInt(i);
+        }
+    };
 
     fn noName(_: *anyopaque, _: *live.Builder, _: []const u8) PError!?Expr {
         return null;

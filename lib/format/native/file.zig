@@ -457,8 +457,8 @@ pub fn openFile(gpa: Allocator, bytes: []const u8) Error!Opened {
     var m = try native.decode(gpa, h.checkpoint);
     errdefer m.deinit();
     var max_step: u32 = 0;
-    for (h.log.items) |e| {
-        try apply(&m, e.op);
+    for (h.log.items) |*e| {
+        try history.applyEntry(&m, e, h.arena.allocator());
         max_step = @max(max_step, e.step);
     }
     m.revision = 1;
@@ -794,6 +794,43 @@ test "a sheet's edits are steps undo takes back, and the sheet is kept in the fi
     defer gpa.free(text);
     try testing.expectEqualStrings("", text);
     try testing.expectEqualStrings("", o.model.sheets.items[0].dataRows()[0].cell(0));
+}
+
+test "a sheet's rows and columns keep the IDs their edits made, through undo, redo and reopening" {
+    const gpa = testing.allocator;
+    var m: Model = .init(gpa);
+    defer m.deinit();
+    var h: History = .init(gpa);
+    defer h.deinit();
+    try h.reset(&m);
+    _ = try h.do(&m, .startCanvas, .{.mm});
+    const sheet = try h.do(&m, .addWorksheet, .{ "Data", 3, 3 });
+    _ = try h.do(&m, .setSheetCell, .{ sheet, 0, 1, "1" });
+    _ = try h.do(&m, .setSheetCell, .{ sheet, 1, 1, "2" });
+    const Ids = struct {
+        rows: [8]@import("graven_core").Id = @splat(.none),
+        cols: [8]@import("graven_core").Id = @splat(.none),
+        fn of(md: *const Model) @This() {
+            var x: @This() = .{};
+            const sh = &md.sheets.items[md.sheets.items.len - 1];
+            for (sh.grid.items[0..@min(8, sh.grid.items.len)], 0..) |r, i| x.rows[i] = r.track_id;
+            for (sh.col_ids.items[0..@min(8, sh.col_ids.items.len)], 0..) |c, i| x.cols[i] = c;
+            return x;
+        }
+    };
+    const before = Ids.of(&m);
+    try testing.expect(before.rows[0] != .none and before.cols[0] != .none);
+    // Undo replays from the checkpoint: the same IDs come back.
+    try testing.expect(try h.undo(&m));
+    try testing.expect(try h.redoStep(&m));
+    try testing.expectEqual(before, Ids.of(&m));
+    // Saved and opened again: the same.
+    const bytes = try fileBytes(&h, gpa, test_writer, 1);
+    defer gpa.free(bytes);
+    var o = try openFile(gpa, bytes);
+    defer o.model.deinit();
+    defer o.history.deinit();
+    try testing.expectEqual(before, Ids.of(&o.model));
 }
 
 test "the app's views go with each segment, and the last intact one's come back" {

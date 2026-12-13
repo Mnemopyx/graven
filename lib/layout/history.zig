@@ -25,6 +25,7 @@ const std = @import("std");
 const model = @import("model.zig");
 const native = @import("graven_format_native");
 const constrain = @import("constrain.zig");
+const core_id = @import("graven_core").id;
 const Model = model.Model;
 const Allocator = std.mem.Allocator;
 
@@ -157,7 +158,24 @@ pub const Entry = struct {
     step: u32,
     /// The op's encoded size: what it costs to keep, for the limits.
     size: u32 = 0,
+    /// The IDs the op made, in order (Mnemopyx, 2026-12-13: each ID made
+    /// once and kept): given back when it is replayed (`applyEntry`).
+    ids: []const core_id.Id = &.{},
 };
+
+/// Applies logged op `e` (undo's and redo's replay, opening a file) with
+/// the IDs it made the first time given back. An op logged before it made
+/// IDs makes new ones: kept in the entry (`a` holds them), so they are made
+/// once from then on.
+pub fn applyEntry(m: *Model, e: *Entry, a: Allocator) Error!void {
+    var src: core_id.Source = .{ .gpa = m.arena.child_allocator, .replay = e.ids };
+    defer src.deinit();
+    const before = core_id.active;
+    core_id.active = &src;
+    defer core_id.active = before;
+    try apply(m, e.op);
+    if (src.made.items.len > 0) e.ids = try src.used(a);
+}
 
 /// How much history is kept. Past either limit the oldest steps are folded
 /// into the checkpoint, down to three quarters of it, so folding is
@@ -328,16 +346,24 @@ pub const History = struct {
     pub fn doIn(h: *History, m: *Model, comptime tag: Tag, args: Args(@tagName(tag)), mode: Mode) Error!Result(@tagName(tag)) {
         const f = @field(Model, @tagName(tag));
         const R = @typeInfo(@TypeOf(f)).@"fn".return_type.?;
+        // The IDs it makes, recorded with it.
+        var src: core_id.Source = .{ .gpa = h.gpa };
+        defer src.deinit();
+        const before = core_id.active;
+        core_id.active = &src;
+        defer core_id.active = before;
         const result = if (@typeInfo(R) == .error_union) try @call(.auto, f, .{m} ++ args) else @call(.auto, f, .{m} ++ args);
         // The keys show their sheets, and what constraints hold follows,
         // as replaying the op does.
         try m.syncSheets();
         try constrain.solve(m, h.gpa, null);
+        core_id.active = before;
         // The arguments, copied: what the caller passed may not outlive it.
         const bytes = try native.encodeValue(h.gpa, Args(@tagName(tag)), args);
         defer h.gpa.free(bytes);
         const copy = try native.decodeValue(h.arena.allocator(), Args(@tagName(tag)), bytes);
         try h.record(@unionInit(Op, @tagName(tag), copy), @intCast(bytes.len), mode);
+        if (src.made.items.len > 0) h.log.items[h.log.items.len - 1].ids = try h.arena.allocator().dupe(core_id.Id, src.made.items);
         return result;
     }
 
@@ -420,7 +446,7 @@ pub const History = struct {
     pub fn fold(h: *History, n: usize) Error!void {
         var m = try native.decode(h.gpa, h.checkpoint);
         defer m.deinit();
-        for (h.log.items[0..n]) |e| try apply(&m, e.op);
+        for (h.log.items[0..n]) |*e| try applyEntry(&m, e, h.arena.allocator());
         const bytes = try native.encode(h.gpa, &m);
         h.gpa.free(h.checkpoint);
         h.checkpoint = bytes;
@@ -488,7 +514,7 @@ pub const History = struct {
         const step = items[items.len - 1].step;
         var first = items.len;
         while (first > 0 and items[first - 1].step == step) first -= 1;
-        for (items[first..]) |e| try apply(m, e.op);
+        for (items[first..]) |*e| try applyEntry(m, e, h.arena.allocator());
         try h.log.appendSlice(h.gpa, items[first..]);
         h.redo.shrinkRetainingCapacity(first);
         h.merge_key = null;
@@ -500,7 +526,7 @@ pub const History = struct {
         const rev = m.revision;
         var next = try native.decode(m.arena.child_allocator, h.checkpoint);
         errdefer next.deinit();
-        for (h.log.items) |e| try apply(&next, e.op);
+        for (h.log.items) |*e| try applyEntry(&next, e, h.arena.allocator());
         m.deinit();
         m.* = next;
         // A new revision, so whatever caches the model's layout redoes it.
