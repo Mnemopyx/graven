@@ -913,11 +913,20 @@ pub const BindTarget = union(enum) {
     /// A library object's parameter: the sketch (`SketchItem.id`), the
     /// object in it, the parameter's ID.
     param: struct { sketch: ObjectId, object: u32, param: u32 },
+    /// A tile prototype's track (a slot), for every tile made from it:
+    /// evaluated per tile, `n` its sequence number (`Model.tileSequence`),
+    /// so `=INDEX(Labels.B:B, n + 1)` gives tile n the cell n rows down.
+    slot: struct { prototype: ObjectId, track: ObjectId },
 
     pub fn eql(a: BindTarget, b: BindTarget) bool {
         return switch (a) {
             .param => |x| switch (b) {
                 .param => |y| x.sketch == y.sketch and x.object == y.object and x.param == y.param,
+                else => false,
+            },
+            .slot => |x| switch (b) {
+                .slot => |y| x.prototype == y.prototype and x.track == y.track,
+                else => false,
             },
         };
     }
@@ -7339,6 +7348,9 @@ pub const Model = struct {
     pub fn setTileTrackText(m: *Model, tile_id: TileId, track: ObjectId, text: []const u8) Error!void {
         if (m.tileIndex(tile_id) == null) return error.NoSuchTile;
         const tt = m.tileTrackOf(tile_id, track) orelse return error.NoSuchTrack;
+        // A slot an expression drives: edited in its expression.
+        if (m.bindingOf(.{ .slot = .{ .prototype = m.prototypeOf(tile_id).id, .track = track } }) != null) return error.Sealed;
+        if (m.backOf(tile_id)) |bp| if (m.bindingOf(.{ .slot = .{ .prototype = bp.id, .track = track } }) != null) return error.Sealed;
         if (m.sequenceCellOf(tile_id, track)) |c| {
             // A workbook's cell is edited in the workbook.
             if (m.lentSheet(c.sheet) != null) return error.Sealed;
@@ -8407,7 +8419,16 @@ pub const Model = struct {
         for (tiles) |x| {
             const t = x.tile;
             const back_tracks: []const TileTrack = if (m.backOf(t)) |bp| bp.tracks else &.{};
-            for ([_][]const TileTrack{ m.prototypeOf(t).tracks, back_tracks }) |list| for (list) |tt| {
+            const back_id: PrototypeId = if (m.backOf(t)) |bp| bp.id else .none;
+            for ([_][]const TileTrack{ m.prototypeOf(t).tracks, back_tracks }, [_]PrototypeId{ m.prototypeOf(t).id, back_id }) |list, pid| for (list) |tt| {
+                if (m.bindingOf(.{ .slot = .{ .prototype = pid, .track = tt.id } })) |bk| {
+                    const text = try m.slotBound(al, bk, x.n) orelse continue;
+                    defer al.free(text);
+                    const now = try m.tileTrackText(al, t, tt.id);
+                    defer al.free(now);
+                    if (!std.mem.eql(u8, now, text)) try m.writeDrivenSlot(t, tt.id, text);
+                    continue;
+                }
                 const sc = tt.sequence orelse continue;
                 const c = sc.cellFor(x.n);
                 const text = if (m.sheetIndex(sc.sheet)) |si|
@@ -8422,6 +8443,19 @@ pub const Model = struct {
                 if (!std.mem.eql(u8, now, text)) try m.writeDrivenSlot(t, tt.id, text);
             };
         }
+    }
+
+    /// Slot binding `k`'s text for the tile numbered `n` (in `al`), as a
+    /// cell shows a value; null without a calculation.
+    fn slotBound(m: *Model, al: Allocator, k: usize, n: u32) Allocator.Error!?[]const u8 {
+        const c = m.sheet_calc orelse return null;
+        const v = c.boundFor(k, @floatFromInt(n)) orelse return try al.dupe(u8, if (m.bindingFault(k)) |f| f else "");
+        return switch (v) {
+            .err => |e| try al.dupe(u8, e.label()),
+            .bool => |b| try al.dupe(u8, if (b) "TRUE" else "FALSE"),
+            .text => |s| try al.dupe(u8, s),
+            .num, .len, .ang => |x| try std.fmt.allocPrint(al, "{d}", .{@round(x * 1e9) / 1e9}),
+        };
     }
 
     // Reference cells ---------------------------------------------------
@@ -9496,10 +9530,45 @@ pub const Model = struct {
         const it = try m.sketchAt(index);
         const g = it.sketch.groups.get(object) catch return error.NoSuchObject;
         if (g.param(param) == null) return error.NoSuchItem;
+        return m.bindTo(.{ .param = .{ .sketch = it.id, .object = object, .param = param } }, text);
+    }
+
+    /// Binds prototype `prototype`'s track `track` (a slot of every tile
+    /// made from it) to expression `text`, evaluated per tile with `n` its
+    /// sequence number; it replaces the track's taking its text from a
+    /// sheet by number (`TileTrack.sequence`), if it did.
+    pub fn bindSlot(m: *Model, prototype: PrototypeId, track: ObjectId, text: []const u8) Error!ObjectId {
+        const pi = m.protoIndex(prototype) orelse return error.NoSuchPrototype;
+        const tt = for (m.prototypes.items[pi].tracks) |*x| {
+            if (x.id == track) break x;
+        } else return error.NoSuchTrack;
+        if (tt.sequence != null) {
+            const list = try m.a().dupe(TileTrack, m.prototypes.items[pi].tracks);
+            for (list) |*x| if (x.id == track) {
+                x.sequence = null;
+            };
+            m.prototypes.items[pi].tracks = list;
+        }
+        return m.bindTo(.{ .slot = .{ .prototype = prototype, .track = track } }, text);
+    }
+
+    /// Takes the binding off prototype `prototype`'s track `track`: its
+    /// tiles keep what they show.
+    pub fn unbindSlot(m: *Model, prototype: PrototypeId, track: ObjectId) Error!void {
+        const k = m.bindingOf(.{ .slot = .{ .prototype = prototype, .track = track } }) orelse return error.NoSuchItem;
+        _ = m.bindings.orderedRemove(k);
+        m.revision += 1;
+        try m.syncSheets();
+    }
+
+    /// Binds `target` to expression `text` (a leading `=` optional),
+    /// replacing any binding it had. Refused (`BadValue`) when the
+    /// expression cannot be read, or (but for a slot, which is evaluated
+    /// per tile) gives no number.
+    pub fn bindTo(m: *Model, target: BindTarget, text: []const u8) Error!ObjectId {
         const t = std.mem.trim(u8, text, " ");
         if (t.len == 0 or (t.len == 1 and t[0] == '=')) return error.BadValue;
         const full = if (t[0] == '=') try m.a().dupe(u8, t) else try std.fmt.allocPrint(m.a(), "={s}", .{t});
-        const target: BindTarget = .{ .param = .{ .sketch = it.id, .object = object, .param = param } };
         const k = m.bindingOf(target) orelse blk: {
             try m.bindings.append(m.a(), .{ .id = m.newId(), .target = target });
             break :blk m.bindings.items.len - 1;
@@ -9509,7 +9578,9 @@ pub const Model = struct {
         m.bindings.items[k].applied = null;
         m.revision += 1;
         try m.syncSheets();
-        if (m.bindingValue(m.bindingOf(target).?) == null) {
+        const now = m.bindingOf(target).?;
+        const bad = if (target == .slot) m.bindingFault(now) != null else m.bindingValue(now) == null;
+        if (bad) {
             // Put back as it was.
             const at = m.bindingOf(target).?;
             if (was.formula.text.len > 0) m.bindings.items[at] = was else _ = m.bindings.orderedRemove(at);
@@ -9574,6 +9645,20 @@ pub const Model = struct {
                         _ = m.editSketch(si.?, .{ .param_apply = .{ .object = p.object, .param = p.param, .value = v } }) catch {};
                         m.revision += 1;
                     };
+                },
+                .slot => |sl| {
+                    // Written per tile with the sequence numbers
+                    // (`syncSequenceSlots`).
+                    const pi = m.protoIndex(sl.prototype);
+                    const there = if (pi) |i| for (m.prototypes.items[i].tracks) |x| {
+                        if (x.id == sl.track) break true;
+                    } else false else false;
+                    if (!there) {
+                        _ = m.bindings.orderedRemove(k);
+                        m.revision += 1;
+                        dropped += 1;
+                        continue;
+                    }
                 },
             }
             k += 1;
@@ -17635,4 +17720,44 @@ test "a parameter bound to an expression of a workbook's cells: applied, again w
     _ = try m.editSketch(si, .{ .explode = obj });
     try m.syncSheets();
     try std.testing.expectEqual(@as(usize, 0), m.bindings.items.len);
+}
+
+test "a slot bound to an expression of its tile's number reads a workbook's cells" {
+    var wb: Model = .init(std.testing.allocator);
+    defer wb.deinit();
+    wb.workbook = true;
+    const ws = try wb.addWorksheet("Labels", 3, 4);
+    try wb.applySheetBlock(ws, &.{
+        .{ .cell = .{ .row = 1, .col = 1, .text = "one" } },
+        .{ .cell = .{ .row = 2, .col = 1, .text = "=2*21" } },
+    });
+    try wb.syncSheets();
+    var m: Model = .init(std.testing.allocator);
+    defer m.deinit();
+    _ = try m.startCanvas(.mm);
+    const books = [_]Workbook{.{ .model = &wb, .number = 3, .name = "book-1" }};
+    m.workbooks = &books;
+    const plate = try m.addPanel("Plate", 60, 30);
+    const p = try m.addPrototype(.{ .name = "cap", .tracks = &.{ .{ .name = "down" }, .{ .name = "num" } } });
+    const g = try m.addGrid(.{ .panel = plate }, .{ .x = 10, .y = 10 }, .{ .cols = 1, .rows = 2, .pitch_x = 12, .pitch_y = 12 });
+    const st = try m.addStamp(.{ .panel = plate }, g, .{ .name = "Caps", .prototype = p, .w = 8, .h = 8 });
+    const a = try m.addInstance(.{ .panel = plate }, g, st, 0, 0);
+    const b = try m.addInstance(.{ .panel = plate }, g, st, 0, 1);
+    const down = m.tileTrackNamed(a, "down").?;
+    _ = try m.bindSlot(p, down, "INDEX(Labels.B:B, n + 1)");
+    _ = try m.bindSlot(p, m.tileTrackNamed(a, "num").?, "=n * 10");
+    inline for (.{ .{ a, "one", "10" }, .{ b, "42", "20" } }) |want| {
+        const d = try slotText(&m, want[0], "down");
+        defer std.testing.allocator.free(d);
+        try std.testing.expectEqualStrings(want[1], d);
+        const n = try slotText(&m, want[0], "num");
+        defer std.testing.allocator.free(n);
+        try std.testing.expectEqualStrings(want[2], n);
+    }
+    try std.testing.expectError(error.Sealed, m.setTileTrackText(a, down, "x"));
+    // A typo: refused, the binding kept.
+    try std.testing.expectError(error.BadValue, m.bindSlot(p, down, "=INDEX(Labels.B:B, n +"));
+    try std.testing.expectEqualStrings("=INDEX(Labels.B:B, n + 1)", m.bindings.items[0].formula.text);
+    try m.unbindSlot(p, down);
+    try std.testing.expectEqual(@as(usize, 1), m.bindings.items.len);
 }

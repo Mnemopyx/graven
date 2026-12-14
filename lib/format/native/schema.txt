@@ -1773,6 +1773,9 @@ model.BindTarget union
     sketch: id u32
     object: u32
     param: u32
+  | slot: struct
+    prototype: id u32
+    track: id u32
 
 model.Process struct
   id: id u32

@@ -13908,6 +13908,25 @@ fn prototypeProperties(id: layout.model.PrototypeId) !void {
                 }
             };
         }
+        // Its text as an expression (a binding), evaluated per tile with
+        // `n` its number: `=INDEX(Labels.B:B, n + 1)`, `=n * 10`.
+        {
+            const m = &doc.state.model;
+            const bi = m.bindingOf(.{ .slot = .{ .prototype = id, .track = tt.id } });
+            const shown = if (bi) |b| m.bindings.items[b].formula.text else "";
+            var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .id_extra = n + 13 });
+            defer row.deinit();
+            propName("Expression");
+            if (accepted.textField(@src(), shown, .{ .expand = .horizontal, .id_extra = n + 13 }, .{}, accepted.anyText)) |typed| {
+                const t = std.mem.trim(u8, typed, " ");
+                if (t.len == 0 or (t.len == 1 and t[0] == '=')) {
+                    if (bi != null) act(.unbindSlot, .{ id, tt.id }) catch {};
+                } else _ = act(.bindSlot, .{ id, tt.id, t }) catch {
+                    tell("That expression cannot be read: name cells with their sheet (Labels.B2), and the tile's number as n (=INDEX(Labels.B:B, n + 1)). ");
+                };
+                return;
+            }
+        }
         if (changed) actM(mergeKey(.{ "proto track", id, tt.id }), .setPrototypeTrack, .{ id, tt.id, next }) catch {
             tell("That track cannot be set so. ");
         };

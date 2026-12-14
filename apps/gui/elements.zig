@@ -1035,6 +1035,7 @@ pub const all = [_]Element{
     .{ .id = "prototype.slot.*.remove-track", .kind = .button, .label = "Remove track" },
     .{ .id = "prototype.slot.*.runs", .kind = .choice, .label = "Runs" },
     .{ .id = "prototype.slot.*.set-from", .kind = .choice, .label = "Set from" },
+    .{ .id = "prototype.slot.*.expression", .kind = .field, .label = "Expression", .tip = "The slot's text as an expression for each tile, n its number: =INDEX(Labels.B:B, n + 1), =n * 10; empty: the tile's own text" },
     .{ .id = "prototype.slot.*.text-from", .kind = .choice, .label = "Text from", .tip = "The tile's own text, or a sheet's cell by the tile's number" },
     .{ .id = "prototype.slot.*.cell-for-tile-1", .kind = .field, .label = "Cell for tile 1", .tip = "The sheet cell tile 1 reads (B2)" },
     .{ .id = "prototype.slot.*.next-cell", .kind = .choice, .label = "Next cell", .tip = "Where the next tile's cell is: below or to the right" },

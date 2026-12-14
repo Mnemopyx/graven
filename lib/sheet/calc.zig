@@ -144,6 +144,8 @@ pub const Calc = struct {
         made += 1;
         c.* = .{ .a = a, .b = .init(a), .p = .init(a), .books = try book.Books.make(a, m, lent), .shape = shapeOf(m), .serial = made };
         c.b.provider = c.books.provider();
+        // A binding's `n`: the tile's sequence number, set per tile.
+        _ = c.b.number(seq_name);
         for (m, 0..) |sh, si| {
             for (0..sh.gridCols()) |ci| {
                 if (!computed(sh.gridFormat(ci))) continue;
@@ -220,7 +222,7 @@ pub const Calc = struct {
                 c.books.setCurrent(cell.place.s);
                 const prm = c.b.ref(try c.books.refAt(cell.place));
                 cell.param = prm.id;
-                if (try c.compile(prm, sc, t, kept, al, &cell.fault)) parsed = true;
+                if (try c.compile(prm, sc, t, kept, al, &cell.fault, noName)) parsed = true;
             } else {
                 if (sc) |x| x.forget();
                 if (cell.param) |q| {
@@ -263,7 +265,7 @@ pub const Calc = struct {
     /// and its references' targets and places in the text. Returns
     /// whether one was parsed (ranges named may need keeping); a fault
     /// goes in `fault`, `prm` then unassigned.
-    fn compile(c: *Calc, prm: live.Param, sc: ?*model.Cell, t: []const u8, kept: bool, al: Allocator, fault: *?[]const u8) Allocator.Error!bool {
+    fn compile(c: *Calc, prm: live.Param, sc: ?*model.Cell, t: []const u8, kept: bool, al: Allocator, fault: *?[]const u8, find: Find) Allocator.Error!bool {
         var parsed = false;
         var noted: std.ArrayList(@import("cells/root.zig").refs.Noted) = .empty;
         if (!kept) {
@@ -273,7 +275,7 @@ pub const Calc = struct {
         const got: PError!live.Expr = if (kept) c.b.loadExpr(try c.withHandles(sc.?)) catch |err| switch (err) {
             error.BadProgram => error.Syntax,
             else => |e| e,
-        } else live.text.parse(&c.b, t, .{ .ctx = undefined, .find = noName }, null);
+        } else live.text.parse(&c.b, t, .{ .ctx = undefined, .find = find }, null);
         c.books.book.noted = null;
         const e = got catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
@@ -348,7 +350,7 @@ pub const Calc = struct {
                 try oom(prm.unassign());
                 continue;
             }
-            if (try c.compile(prm, f, t, kept, al, &bd.fault)) parsed = true;
+            if (try c.compile(prm, f, t, kept, al, &bd.fault, seqName)) parsed = true;
         }
         if (!any) return;
         if (parsed) {
@@ -457,6 +459,30 @@ pub const Calc = struct {
 
     fn noName(_: *anyopaque, _: *live.Builder, _: []const u8) PError!?Expr {
         return null;
+    }
+
+    const Find = *const fn (ctx: *anyopaque, b: *live.Builder, name: []const u8) PError!?Expr;
+
+    /// The parameter a binding's `n` reads (a name no cell reference or
+    /// function can have).
+    const seq_name = "#n";
+
+    /// A binding's names: `n`, the sequence number of the tile it is
+    /// evaluated for (`boundFor`).
+    fn seqName(_: *anyopaque, b: *live.Builder, name: []const u8) PError!?Expr {
+        if (std.mem.eql(u8, name, "n")) return b.number(seq_name).value();
+        return null;
+    }
+
+    /// Binding `k`'s result with its `n` set to `n` (a tile's sequence
+    /// number): run again for that value (only what reads `n`).
+    pub fn boundFor(c: *Calc, k: usize, n: f64) ?live.Value {
+        if (k >= c.bound.items.len) return null;
+        const bd = c.bound.items[k];
+        if (bd.fault != null) return null;
+        c.p.setValue(c.b.number(seq_name), .{ .num = n }) catch return null;
+        c.p.run() catch return null;
+        return c.p.of(c.b.paramOf(bd.param orelse return null));
     }
 
     /// What the cell at `pl` reads as, if this calc took its text `text`.
